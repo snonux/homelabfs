@@ -11,9 +11,12 @@
 # The watcher's files that go into the evidence under watcher/ (part 6).
 WATCH_FILES=(minutes.jsonl ended not-ended watcher.log state swap-warning read-only)
 LATE_S=120 # a heartbeat this old is the dead-man's time (canary-watch.sh)
-LOOK_S=${CANARY_LOOK_S:-5} # between two readings of look
+# The pause between two readings of look. Its own name: LOOK_S is guestgate.sh's
+# time limit of status, heartbeat and fail, and this file is read after it
+# (review 7 of tk5, V1: the pause of 5 s had become that limit).
+READ_PAUSE_S=${CANARY_LOOK_S:-5}
 JUMP_S=5 # a heartbeat this far in the future is a clock set back (canary-watch.sh)
-CALLS_S=$LOOK_S # between two looks for a call that still runs (nothing_runs)
+CALLS_S=$READ_PAUSE_S # between two looks for a call that still runs (nothing_runs)
 STATUS_S=${CANARY_STATUS_S:-30} # for the daemon's first status with its program's hash
 
 watcher() { f3_tool canary-watch.sh "$1" --run "$RUN" --name "$CVOL" "${@:2}"; }
@@ -298,8 +301,8 @@ look_settled() {
 			[ "${seen[$VERDICT]}" -lt 2 ] || return 0
 		fi
 		[ "$n" -lt 3 ] || break
-		say "reading again in $LOOK_S s: $WHY"
-		sleep "$LOOK_S"
+		say "reading again in $READ_PAUSE_S s: $WHY"
+		sleep "$READ_PAUSE_S"
 	done
 	[ "$VERDICT" = unknown ] || WHY="three readings did not agree; the last: $WHY"
 	VERDICT=unknown

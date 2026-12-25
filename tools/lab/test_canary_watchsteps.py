@@ -723,6 +723,68 @@ class Static(unittest.TestCase):
         self.assertEqual(ends, ['serve fail', 'serve heartbeat', 'serve logs', 'serve start', 'serve status', 'serve stop', 'watcher finish', 'watcher start',
                                 'watcher status', 'watcher stop'])
 
+    # A file that is sourced later sets a name of a file it sources: its value there is gone for every function
+    # of the earlier file too (review 7 of tk5, V1: LOOK_S, the pause of look, was guestgate.sh's limit of status,
+    # heartbeat and fail). Each such name is here with its reason; any other is red.
+    CHAIN = {'canary': ('canary-window.sh', 'canary-steps.sh', 'canary-watchsteps.sh'), 'guestgate.sh': ('guestgate.sh',),
+             'nfs7-window.sh': ('nfs7-window.sh',), 'fence-owed.sh': ('fence-owed.sh',)}
+    SOURCES = (('canary', 'guestgate.sh'), ('canary', 'nfs7-window.sh'), ('canary', 'fence-owed.sh'), ('guestgate.sh', 'nfs7-window.sh'),
+               ('guestgate.sh', 'fence-owed.sh'), ('nfs7-window.sh', 'fence-owed.sh'))
+    SETTINGS = {  # a limit or a setting of the sourced file, replaced on purpose
+        ('canary', 'guestgate.sh', 'CALL_S'): "the canary's limit of a call, 180 s (above canary-dataset.sh's 60 s); `remotes` is called again with it",
+        ('canary', 'guestgate.sh', 'RETRY_S'): "only CANARY_RETRY_S replaces it; the default is the gate's",
+        ('canary', 'guestgate.sh', 'LIST'): "the canary's values in place of the gate's placeholders: values_ok and value read LIST",
+        ('canary', 'guestgate.sh', 'TOOLS'): "the artifacts that plan records are the canary's",
+        ('canary', 'nfs7-window.sh', 'TOOLS'): "the canary's artifacts again, over the window's list",
+        ('guestgate.sh', 'nfs7-window.sh', 'TOOLS'): "the gate's own artifacts",
+        ('canary', 'guestgate.sh', 'SELF'): "the command that runs, for the handoff and the one command of a last line",
+        ('canary', 'guestgate.sh', 'OWN'): "the evidence directory of the reviewed copy that runs",
+        ('canary', 'nfs7-window.sh', 'REPO'): "the handoff: from there on the reviewed copy counts (and a subshell for `owing`)",
+        ('canary', 'nfs7-window.sh', 'LAB'): "the handoff",
+        ('guestgate.sh', 'nfs7-window.sh', 'REPO'): "the gate's handoff",
+        ('guestgate.sh', 'nfs7-window.sh', 'LAB'): "the gate's handoff",
+        ('guestgate.sh', 'nfs7-window.sh', 'F3'): "`remotes`: every call gets its time limit",
+        ('guestgate.sh', 'nfs7-window.sh', 'ROCKY'): "`remotes`: the same for Rocky",
+    }
+    STATE = {  # what one run works with: empty in the sourced file, filled by whoever parses the command
+        ('canary', 'nfs7-window.sh'): 'ACTION AF APPLY BIN E RUN PARTS', ('canary', 'guestgate.sh'): 'D WHY',
+        ('guestgate.sh', 'nfs7-window.sh'): 'ACTION AF APPLY BIN E RUN STEP WD_ACTED',
+    }
+    TOKEN = re.compile(r'(?:^|[\s;({])([A-Z][A-Z0-9_]*)(?:\[[^]]*\])?\+?=')
+
+    def names(self, files, top):
+        """The upper-case names that FILES set: at the top level only, or anywhere but in a line of `local`."""
+        out = set()
+        for f in files:
+            for line in (HERE / f).read_text().splitlines():
+                s = line.strip()
+                if s.startswith(('#', 'local ')) or top and not re.match(r'[A-Z][A-Z0-9_]*(\[[^]]*\])?=', line):
+                    continue
+                out |= set(self.TOKEN.findall(line))
+        return out
+
+    def test_no_file_sets_a_limit_or_setting_of_a_file_it_sources_but_the_named_ones(self):
+        found = {(a, b, n) for a, b in self.SOURCES for n in self.names(self.CHAIN[a], False) & self.names(self.CHAIN[b], True)}
+        want = set(self.SETTINGS) | {(a, b, n) for (a, b), names in self.STATE.items() for n in names.split()}
+        self.assertEqual(found - want, set(), 'set again by a file that sources it, and not named here with a reason')
+        self.assertEqual(want - found, set(), 'named here, and no more set twice: take it out')
+        self.assertTrue(all(len(r) > 8 for r in self.SETTINGS.values()))
+        # The names that are limits (seconds) and are set twice: only these two, and LOOK_S is none of them.
+        self.assertEqual({n for _, _, n in found if n.endswith('_S')}, {'CALL_S', 'RETRY_S'})
+        # The pause of look has a name that no other script of the lab has.
+        for f in HERE.glob('*.sh'):
+            if f.name != 'canary-watchsteps.sh':
+                self.assertNotRegex(f.read_text(), r'\bREAD_PAUSE_S\b', f.name)
+        self.assertNotRegex(self.TOOL.read_text(), r'(?m)^\s*LOOK_S=')
+
+    def test_the_parts_of_the_canary_do_not_set_each_others_settings(self):
+        """canary-steps.sh and canary-watchsteps.sh are read after canary-window.sh's settings, and one after the other."""
+        w, s, ws_ = (self.names((f,), True) for f in self.CHAIN['canary'])
+        later = self.names(('canary-steps.sh', 'canary-watchsteps.sh'), False)
+        self.assertEqual(later & w, {'D'})  # the folder of one action's reads: reads_dir sets it, the steps use it
+        self.assertEqual(self.names(('canary-watchsteps.sh',), False) & s, {'STEPS'})  # the folder of one action's steps
+        self.assertEqual(ws_ & (w | s), set())
+
     def test_functions_are_short(self):
         text = self.TOOL.read_text()
         for m in re.finditer(r'(?ms)^(\w+)\(\) \{\n(.*?)^\}', text):

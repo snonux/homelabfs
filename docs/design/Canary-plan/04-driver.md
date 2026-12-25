@@ -105,7 +105,9 @@ settles. A folder that cannot be listed is not true.
 ## Calls to a host
 
 Each call has the driver's own time limit, `CANARY_CALL_S` (180 s; each call inside `canary-dataset.sh` ends after
-60 s). A call that the limit ended is **not known**: what it found, and whether it still runs on the host, is not
+60 s). `status`, `heartbeat` and `fail` of `nfs7-serve.sh` have 40 s instead (`guestgate.sh`'s `LOOK_S`, in its
+`serve`; the watcher gives its own status 30 s). The pause between two readings of `look` is `READ_PAUSE_S`, 5 s,
+and no limit of any call (review 7, V1: under the name `LOOK_S` it had made that limit 5 s). A call that the limit ended is **not known**: what it found, and whether it still runs on the host, is not
 known. It is never said as failed or done, it is not tried again, and its points are not true. A call that ssh itself
 could not make or lost (status 255) is tried three times. What a tool answered stands and is not asked again. B13 also
 looks for a changing `zfs` command that an earlier call left running on f3.

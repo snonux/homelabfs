@@ -205,7 +205,7 @@ cstep() {
 	124 | 137 | 255)
 		jline "not-known $name rc=$rc limit=$CALL_S" || true
 		NOT_KNOWN=$name
-		say "NOT KNOWN $name: its call was ended by the driver's time limit of $CALL_S s, or ssh lost it (status $rc). What it did, and whether it still runs on the host, is not known; it is not tried again ($f)"
+		say "NOT KNOWN $name: its call was ended by the driver's time limit of $CALL_S s ($LOOK_S s for status, heartbeat and fail of nfs7-serve.sh), or ssh lost it (status $rc). What it did, and whether it still runs on the host, is not known; it is not tried again ($f)"
 		return 4
 		;;
 	esac

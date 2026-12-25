@@ -221,7 +221,6 @@ class Limits(ws.Rig):
         (self.t / 'bin/ssh').write_text(text.replace(old, "open(T + '/limits', 'a').write('%%s %%s\\n' %% (key, open('/proc/%%d/cmdline' %% os.getppid()).read().split('\\0')[3]))\n"
                                                      "if key == %r:\n    time.sleep(%r)\n" % (key, seconds) + old, 1))
 
-    @open_finding
     def test_V1_every_call_has_the_limit_that_the_driver_says(self):
         """As on the lab: CANARY_LOOK_S is not set. The text of a cut call says 180 s."""
         del self.env['CANARY_LOOK_S']
@@ -235,14 +234,12 @@ class Limits(ws.Rig):
         self.assertTrue({'start', 'status', 'heartbeat', 'fail'} <= {k for k, _ in limits}, limits)
         self.assertEqual({(k, n) for k, n in limits if int(n) < 30}, set())  # 30 s: what the watcher itself gives the same question
 
-    @open_finding
     def test_V1_a_slow_status_does_not_end_the_canary_that_begins(self):
         self.prepared()
         self.slow('status', 2)
         p = self.act('watch', '--apply')
         self.assertRegex(p.last, '^RESULT PASS watch', 'the daemon lives and serves; its status took 2 s with a pause of 1 s set')
 
-    @open_finding
     def test_V1_a_slow_status_does_not_leave_what_nobody_guards(self):
         self.watched()
         self.status(WATCHER='no', DEADMAN='not seen (deadman.pid: none)', GUARD=NOBODY)
