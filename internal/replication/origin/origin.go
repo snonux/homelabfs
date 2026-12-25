@@ -27,6 +27,7 @@
 // and let it go on with the next one, if nothing is in doubt. With
 // Config.Resume what is in doubt is sent again instead (resume.go).
 // ForgetAnswered (forget.go) drops what is over; without it every operation stays.
+// Config.Right (right.go) is what a takeover stops.
 //
 // BARRIER (barrier.go) serves fsync, fdatasync and directory fsync: O submits
 // it to A, durably records the all-origin cut A captured as a NormalBarrier
@@ -130,6 +131,10 @@ type Config struct {
 	// Resume lets Return go on with operations in doubt, which Resume then
 	// sends again. It needs an A that answers CANCEL and repeats its answers.
 	Resume bool
+
+	// Right is asked before every step that chooses or tells what was chosen. Nil, the
+	// default, asks nobody.
+	Right Right
 }
 
 // State is one operation's origin-side phase.
@@ -177,7 +182,8 @@ type Origin struct {
 	claims   record.UUID // the first session: claims compare under it after a Return
 	m        record.Launch
 	next     uint64
-	expected int // submitted operations without a durable fragment
+	entered  bool // a handler has the right now (enter)
+	expected int  // submitted operations without a durable fragment
 	ops      map[record.UUID]*operation
 	grants   map[record.NormalRef]*operation
 	barriers map[record.UUID]*barrierOp
@@ -268,12 +274,12 @@ func admitted(a record.NormalAuthority, node record.UUID) bool {
 // send error the REQUEST may have arrived and is not sent again: A could deny
 // the first and grant the second.
 func (o *Origin) Submit(ctx context.Context, req record.Request) (Status, error) {
-	canon, err := o.canonical(req)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	canon, err := o.canonical(req) // reads the session, which Return writes
 	if err != nil {
 		return Status{}, err
 	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
 	if _, ok := o.barriers[req.Operation]; ok {
 		return Status{}, ErrIDConflict
 	}
@@ -284,9 +290,11 @@ func (o *Origin) Submit(ctx context.Context, req record.Request) (Status, error)
 	if ok {
 		return op.status(), nil
 	}
-	if o.blocked != nil {
-		return Status{}, o.blocked
+	leave, err := o.enter()
+	if err != nil {
+		return Status{}, err
 	}
+	defer leave()
 	op = &operation{id: req.Operation, request: canon, state: Submitted, done: make(chan struct{})}
 	// Once A grants the request, this stream must take its fragment, choice
 	// and result, so their room is needed before it is sent.
@@ -369,8 +377,8 @@ func (o *Origin) cancel(ctx context.Context, op *operation) (Status, error) {
 	case Cancelled, Declined:
 		return op.status(), nil
 	case Staged:
-		if o.blocked != nil {
-			return op.status(), o.blocked
+		if err := o.barsDecline(); err != nil {
+			return op.status(), err
 		}
 		op.cancelled = true
 		err := o.choose(ctx, op, choiceDecline, nil)
@@ -407,7 +415,8 @@ func (o *Origin) Unresolved() []record.NormalRef {
 	return out
 }
 
-// Wait blocks until the operation is Replied, Withdrawn, Denied or Uncertain.
+// Wait blocks until the operation is Replied, Withdrawn, Denied or Uncertain, or the right
+// to choose is stopped (ErrStopped): then nobody learns here what becomes of it.
 // Cancelling ctx only detaches the waiter; it never changes the operation.
 func (o *Origin) Wait(ctx context.Context, id record.UUID) (Status, error) {
 	o.mu.Lock()
@@ -418,14 +427,26 @@ func (o *Origin) Wait(ctx context.Context, id record.UUID) (Status, error) {
 	}
 	select {
 	case <-op.done:
+	case <-o.stopping():
 	case <-ctx.Done():
 		return Status{}, ctx.Err()
 	}
-	st, _ := o.Status(id)
-	if st.State == Uncertain {
-		return st, ErrUncertain
+	o.mu.Lock() // a step that had the right ends first
+	defer o.mu.Unlock()
+	if op = o.ops[id]; op == nil {
+		return Status{}, nil // forgotten meanwhile
 	}
-	return st, nil
+	if !op.finished {
+		o.stop(errStop)
+	}
+	switch st := op.status(); {
+	case st.State == Uncertain:
+		return st, ErrUncertain
+	case op.halted && !op.closed():
+		return st, o.blocked
+	default:
+		return st, nil
+	}
 }
 
 // Revoke records a known loss of authority or session eligibility. Every

@@ -69,10 +69,21 @@ func (s *SessionCarrier) orderReady(ctx context.Context, l carrierLink) error {
 }
 
 // phaseFrame takes a DATA about a phase grant; false: it is another one.
+//
+// A node with runs that has no End now, and gets a phase frame, is in one of two states.
+// An install ended the frame's session and took the End away, under the lock of the
+// Replication, after the Authorizer had let the frame in: then it is refused as every
+// other frame of an ended session, not READY, and the sender has it again on the next one.
+// Or the session is READY and this node has no role in the order: then the frame is
+// another one, which the Replication refuses as not routed.
 func (s *SessionCarrier) phaseFrame(ctx context.Context, l carrierLink, frame []byte) (bool, error) {
-	e := s.orderEnd()
-	if e == nil || !orderwire.Phase(frame) {
+	if s.order == nil || !orderwire.Phase(frame) {
 		return false, nil
+	}
+	e := s.order()
+	if e == nil {
+		err := s.repl.Admit(reversed(l.header)) // it waits for the install, which has the lock
+		return err != nil, err
 	}
 	return true, e.Frame(ctx, l.launch, frame, orderSender{s, l})
 }

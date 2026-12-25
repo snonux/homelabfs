@@ -151,9 +151,9 @@ private mode 0700 directory owned by the effective daemon UID; the socket is mod
 0600 and owned by that UID. Ancestor symlinks are refused. Existing socket paths
 are preserved and refused, including stale sockets after a crash. Inspect a stale
 path and confirm no daemon owns it before an administrator removes it. The daemon never
-deletes one; only the [CSI supervisor](CSI-supervisor.md#the-stale-admin-socket) does. Keep the absolute socket
-path within the platform's Unix socket pathname limit (typically 104 bytes on
-FreeBSD and 108 bytes on Linux, including the terminating NUL).
+deletes one; only the [CSI supervisor](CSI-supervisor.md#the-stale-admin-socket) does. The socket's path, as
+written, may have at most 103 bytes on FreeBSD and 107 on Linux; a longer one is
+[refused by the commands that use it](Configuration.md#socket-path-limit) (il5).
 
 Both server and client inspect credentials on the actual connected socket.
 Linux uses `SO_PEERCRED` (UID, GID and PID); FreeBSD uses

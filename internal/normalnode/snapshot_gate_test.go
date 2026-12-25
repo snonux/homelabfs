@@ -28,11 +28,14 @@ type gateWorld struct {
 	id   record.UUID
 }
 
-func newGateWorld(t *testing.T) *gateWorld {
+func newGateWorld(t *testing.T, before ...func(*simWorld)) *gateWorld {
 	t.Helper()
 	w, b := newRoleWorld(t, 1)
 	g := &gateWorld{roleBus: b, a: w.nodes[roleA].r}
 	g.a.attachSnapshotGate(nil, nil)
+	for _, edit := range before {
+		edit(w)
+	}
 	w.install()
 	b.connectAll()
 	in, ok := g.a.SnapshotInstalled()

@@ -210,6 +210,21 @@ class Keep(ck.World):
                 self.assertNotIn('rc=0\n', out)
 
 
+TK5_ROLLBACK = """rolled_back() {
+	[ -f "$JOURNAL" ] || return 1
+	grep -E ' intent (jail-apply|tester-make|self-test)$| result jail-rollback rc=0$' "$JOURNAL" | tail -n 1 | grep -q ' result jail-rollback rc=0$'
+	if rolled_back; then
+		for i in "$HEND" "$JEND" "$THEND" "$TJEND"; do
+			! on_host "$i" || refuse "interface $i is there after this run's rollback came to its end: it is another run's; left as it is"
+		if jail_up "$JAIL" || jail_up "$TJAIL"; then
+			refuse "a jail is up after this run's rollback came to its end: it is another run's; left as it is"
+		fi
+		say "this run's rollback came to its end before; nothing is left"
+	if jail_up "$JAIL" && [ "$(jls -j "$JAIL" path 2>/dev/null)" != "$RUNDIR" ]; then
+		refuse "jail $JAIL is up with another path than $RUNDIR: it is another run's; left as it is"
+""".splitlines()
+
+
 class OldPaths(unittest.TestCase):
     """The apply paths that the recorder does not take: the code of jail and serve is
     main's but for the name, the usage and the one more key."""
@@ -218,7 +233,9 @@ class OldPaths(unittest.TestCase):
         def code(text):
             text = re.sub(r'(?ms)^usage\(\) \{.*?^\}\n', '', text)
             return [l for l in text.splitlines() if l.strip() and not l.lstrip().startswith('#')]
-        for tool, lines in (('nfs7-jail.sh', 1), ('nfs7-client.sh', 1), ('nfs7-serve.sh', 5)):
+        # nfs7-jail.sh: 12 more lines since tk5 (reviews of tk5, D1 and E5), all in rollback, each held below: it leaves
+        # a jail whose path is another run's, and takes nothing after its own rollback came to its end.
+        for tool, lines in (('nfs7-jail.sh', 13), ('nfs7-client.sh', 1), ('nfs7-serve.sh', 5)):
             with self.subTest(tool):
                 p = subprocess.run(['git', '-C', str(ck.REPO), 'show', OldCheckout.BASE + ':tools/lab/' + tool], text=True, capture_output=True)
                 if p.returncode:
@@ -227,7 +244,8 @@ class OldPaths(unittest.TestCase):
                 more = [l for l in new if l not in old]
                 self.assertEqual(len(more), lines, more)
                 for l in more:
-                    self.assertRegex(l, r'nfs7\|canary|MORE_|nfs_logical_bytes')
+                    if l not in TK5_ROLLBACK:
+                        self.assertRegex(l, r'nfs7\|canary|MORE_|nfs_logical_bytes')
 
 
 if __name__ == '__main__':

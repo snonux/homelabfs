@@ -121,9 +121,11 @@ func (o *Origin) SubmitBarrier(ctx context.Context, id record.UUID, scope Barrie
 	if b != nil && b.sent {
 		return b.status(), nil
 	}
-	if o.blocked != nil {
-		return BarrierStatus{}, o.blocked
+	leave, err := o.enter()
+	if err != nil {
+		return BarrierStatus{}, err
 	}
+	defer leave()
 	if b == nil {
 		// A holds the closure from the capture until O's frame is durable, so
 		// a barrier this stream has no room for must not reach A.
@@ -184,9 +186,11 @@ func (o *Origin) barrierRoom(id record.UUID) error {
 func (o *Origin) HandleBarrier(ctx context.Context, id record.UUID, body record.NormalBarrier) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.blocked != nil {
-		return o.blocked
+	leave, err := o.enter()
+	if err != nil {
+		return err
 	}
+	defer leave()
 	b := o.barriers[id]
 	switch {
 	case b == nil:
@@ -290,9 +294,11 @@ func (o *Origin) checkBarrier(b record.NormalBarrier) error {
 func (o *Origin) HandleBarrierDone(_ context.Context, id record.UUID, barrier *record.NormalRef, code fsapi.Errno) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.blocked != nil {
-		return o.blocked
+	leave, err := o.enter()
+	if err != nil {
+		return err
 	}
+	defer leave()
 	b := o.barriers[id]
 	switch {
 	case b == nil:
@@ -343,6 +349,12 @@ func (o *Origin) WaitBarrier(ctx context.Context, id record.UUID) (BarrierStatus
 	}
 	select {
 	case <-b.done:
+	case <-o.stopping():
+		o.mu.Lock() // a step that had the right ends first
+		if !b.finished {
+			o.stop(errStop)
+		}
+		o.mu.Unlock()
 	case <-ctx.Done():
 		return BarrierStatus{}, ctx.Err()
 	}

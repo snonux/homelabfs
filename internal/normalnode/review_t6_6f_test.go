@@ -1,0 +1,247 @@
+package normalnode
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/fence"
+	"git.buetow.org/homelabfs/internal/transport"
+)
+
+// Review of T6 slice 6f-1 (1ac0be59). "Shows" in a name: it passes while its finding is open.
+
+func stopAndDrain(t *testing.T, p *fence.Participant) {
+	t.Helper()
+	p.Stop()
+	ctx, cancel := context.WithTimeout(t.Context(), gcWait)
+	defer cancel()
+	if err := p.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// B and C write, read and look names up all at once, while A sweeps and makes checkpoints. The
+// right of A is stopped somewhere in it. After Drain the stream of A does not grow and A sends nothing but denials, no call ends
+// with OK that began later, every call ends, a write is OK only with a published slot, and one that
+// was told Unavailable has none.
+func TestReviewT66fAStopAmongMany(t *testing.T) {
+	const writers, each = 4, 5
+	denied, done := 0, 0
+	for seed := uint64(1); seed <= 10; seed++ {
+		g := newGateLife(t, 7100+seed, withRights)
+		g.writes(roleC, "one")
+		g.clients[roleB].timeout, g.clients[roleC].timeout = 50*time.Millisecond, 50*time.Millisecond // nobody answers after the stop
+		cl, right := g.closureOfA(), rightOf(t, g.nodes[roleA].r, fence.SequencerGate)
+		at, frames := int64(2+seed*9), atomic.Int64{}
+		drained := make(chan struct{})
+		var over atomic.Bool
+		var end atomic.Uint64
+		var line atomic.Int64
+		g.mu.Lock()
+		g.each = func() {
+			if frames.Add(1) != at {
+				return
+			}
+			right.Stop()
+			go func() {
+				defer close(drained)
+				if err := right.Drain(context.Background()); err != nil {
+					t.Error(err)
+				}
+				end.Store(cl.serial.Next())
+				line.Store(int64(len(g.all())))
+				over.Store(true)
+			}()
+		}
+		g.mu.Unlock()
+		var mu sync.Mutex
+		codes := map[string]fsapi.Errno{}
+		var calls, helpers sync.WaitGroup
+		for w := range writers {
+			calls.Add(1)
+			go func() {
+				defer calls.Done()
+				node := []int{roleB, roleC}[w%2]
+				for i := range each {
+					name, late := fmt.Sprintf("w%d-%d", w, i), over.Load()
+					code := fsapi.Unavailable // no session with A: the call is not taken
+					if r, err := g.create(node, name); err == nil {
+						code = g.code(r)
+					}
+					if late && code == fsapi.OK {
+						t.Errorf("seed %d: a write that began after Drain is OK", seed)
+					}
+					mu.Lock()
+					codes[name] = code
+					mu.Unlock()
+					late = over.Load()
+					if code := g.read(node); late && code == fsapi.OK {
+						t.Errorf("seed %d: a read that began after Drain is OK", seed)
+					}
+				}
+			}()
+		}
+		quit := make(chan struct{})
+		for _, step := range []func(){
+			func() { _ = cl.checkHolder(time.Now, time.Hour) },
+			func() { _ = g.p.pass(t.Context()) },
+		} {
+			helpers.Add(1)
+			go func() {
+				defer helpers.Done()
+				for {
+					select {
+					case <-quit:
+						return
+					case <-time.After(time.Millisecond):
+						step()
+					}
+				}
+			}()
+		}
+		calls.Wait()
+		close(quit)
+		helpers.Wait()
+		select {
+		case <-drained:
+		case <-time.After(gcWait):
+			t.Fatalf("seed %d: no stop after %d frames, or no end of Drain", seed, frames.Load())
+		}
+		g.net.settle()
+		if next := cl.serial.Next(); next != end.Load() {
+			t.Errorf("seed %d: A's stream went from %d to %d after Drain", seed, end.Load(), next)
+		}
+		for _, said := range g.all()[line.Load():] {
+			if !harmless(said) && !strings.Contains(said, "ReadReply") { // finding 50
+				t.Errorf("seed %d: after Drain %q", seed, said)
+			}
+		}
+		slots := map[string]bool{}
+		for _, c := range g.everyClaim() {
+			slots[c.Stage.Operations[0].Entries[0].After.Name] = c.Evidence != nil
+		}
+		for name, code := range codes {
+			published, claimed := slots[name]
+			switch code {
+			case fsapi.OK:
+				if done++; !published {
+					t.Errorf("seed %d: %s is OK without a slot", seed, name)
+				}
+			case fsapi.Unavailable:
+				if denied++; claimed {
+					t.Errorf("seed %d: %s has a grant and was told Unavailable", seed, name)
+				}
+			case fsapi.IO:
+			default:
+				t.Errorf("seed %d: %s ended with %v", seed, name, code)
+			}
+		}
+	}
+	if denied < 30 || done < 10 {
+		t.Fatalf("%d denied and %d done say little", denied, done)
+	}
+}
+
+// Finding 49: the receiver of A's daemon writes its checkpoints into A's own stream beside the gate.
+func TestReviewT66fShowsAStoppedStreamThatGrows(t *testing.T) {
+	c := newCatchUpWorldWith(t, 7200, CatchUpOptions{Interval: time.Millisecond}, catchUpLimits, func(c *catchUpWorld) {
+		r := c.w.nodes[roleA].r
+		r.roles.reset(record.Hash{}) // the closure of the first install has no gate
+		giveRights(r)
+		c.w.install()
+	})
+	c.openAll()
+	a := c.w.nodes[roleA].r
+	stopAndDrain(t, rightOf(t, a, fence.SequencerGate))
+	cl, err := a.roles.closureFor(a.hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.serial.stopped(); err == nil {
+		t.Fatal("the gate is open")
+	}
+	c.tick()
+	next := c.own(roleA).Next()
+	c.write(roleC, 3)
+	c.until("finding 49: A's stopped stream grows; if it does not, turn this test round", func() bool { return c.own(roleA).Next() > next })
+}
+
+// Finding 50: an answer that was read under the right leaves A after Drain, however late.
+func TestReviewT66fShowsAReadAnswerAfterTheDrain(t *testing.T) {
+	c := newClientWorldLimited(t, 7300, ClientOptions{ReadTimeout: gcWait}, simLimits, withRights)
+	c.writes(roleC, "first")
+	held, on := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	c.net.refuse.set(func(f transport.Frame) error {
+		if b, err := record.DecodeControl(f.Body); err == nil {
+			if _, ok := b.Payload.(record.ReadReply); ok {
+				once.Do(func() { close(held); <-on })
+			}
+		}
+		return nil
+	})
+	r, err := c.dispatch(roleC, fsapi.Command{Operation: fsapi.Lookup, Parent: c.rootOf(roleC), Name: "first", Unreferenced: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-held
+	stopAndDrain(t, rightOf(t, c.nodes[roleA].r, fence.SequencerGate)) // it does not wait for the answer
+	close(on)
+	if code := c.code(r); code != fsapi.OK {
+		t.Fatalf("finding 50 is closed: %v; turn this test round", code)
+	}
+}
+
+// Finding 51: the pointer to a checkpoint moves after Drain, if the stop comes after the last look.
+func TestReviewT66fShowsAPointerThatMovesAfterTheDrain(t *testing.T) {
+	g := newGateLife(t, 7400, withRights)
+	g.fed(3)
+	right := rightOf(t, g.nodes[roleA].r, fence.SequencerGate)
+	pointers := 0
+	step := func(op string) error {
+		if strings.HasPrefix(op, "rename ") && strings.HasSuffix(op, "/CURRENT") {
+			if pointers++; pointers == 2 { // the first is that of an empty store
+				stopAndDrain(t, right)
+			}
+		}
+		return nil
+	}
+	g.disk.step.Store(&step)
+	err := g.p.pass(t.Context())
+	g.disk.step.Store(nil)
+	if pointers < 2 {
+		t.Fatal("no pointer was written:", err)
+	}
+	if n := g.p.observed().Published; n != 1 {
+		t.Fatalf("finding 51 is closed: %d published, %v; turn this test round", n, err)
+	}
+	if n := len(g.live()); n != 3 {
+		t.Fatal("claims were given up after the stop:", n)
+	}
+}
+
+// Finding 52: runs and rights exclude each other at A only. A node B with both builds the kept
+// roles, and they go on after its right PartnerMemory is stopped.
+func TestReviewT66fShowsRunsAtABWithRights(t *testing.T) {
+	r := newRunWorldWith(t, 7500, func(role int, c *RoleConfig) {
+		if role == roleB {
+			withRights(c)
+		}
+	})
+	b := r.nodes[roleB].r
+	if !b.Installed() || b.roles.order.end.Load() == nil {
+		t.Fatal("finding 52 is closed: B has no roles for runs; turn this test round")
+	}
+	stopAndDrain(t, rightOf(t, b, fence.PartnerMemory))
+	r.ready()
+	if out := answered(r, r.rename(1, "one", "two")); out.State != fsapi.Committed {
+		t.Fatalf("finding 52 is closed: %+v; turn this test round", out)
+	}
+}

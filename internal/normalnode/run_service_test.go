@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/sim"
 	"git.buetow.org/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/transport"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -30,7 +32,7 @@ type testDomain struct {
 	blocks chan struct{} // if set, Hold says here that it waits, and waits until its context ends
 }
 
-func (d *testDomain) clean() error {
+func (d *testDomain) clean(context.Context) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.dirty
@@ -204,15 +206,97 @@ func TestAnInstallEndsTheServiceInItsBarrier(t *testing.T) {
 			later.Volumes = slices.Clone(later.Volumes)
 			later.Volumes[0].Epoch++
 			for name, x := range map[string]record.NormalAuthority{"the same": next, "one of a new epoch": later, "the first": r.authority} {
-				if err := a.Install(x); !errors.Is(err, errHeld) || !errors.Is(a.Ready(), ErrNotReady) {
+				err := a.Install(x)
+				if !errors.Is(err, errHeld) || !errors.Is(a.Ready(), ErrNotReady) {
 					t.Fatalf("%s, after the reader or the domain has gone: %v, ready %v", name, err, a.Ready())
 				}
+				r.saysRestart(err, "its COMMIT is decided,")
 			}
 			if err := cl.view.Close(); !errors.Is(err, fsapi.Busy) {
 				t.Fatalf("the view gave the decided transaction up: %v", err)
 			}
 		})
 	}
+}
+
+// saysRestart wants the status WAITING(restart) for the first request of the session, with
+// what it says of the decision, and the refused install err to say all of it too.
+func (r *runWorld) saysRestart(err error, decision string) {
+	r.t.Helper()
+	status := r.nodes[roleA].r.RestartWait()
+	if status == nil || err == nil || !strings.Contains(err.Error(), status.Error()) {
+		r.t.Fatalf("the install says %v, and the status %v", err, status)
+	}
+	for _, word := range []string{"WAITING(restart)", "transaction 1 of session " + r.session.Nonce.String(), decision, "no later install", "Start the node again", "recovers the transaction from the disks"} {
+		if !strings.Contains(status.Error(), word) {
+			r.t.Fatalf("the status lacks %q: %v", word, status)
+		}
+	}
+}
+
+// undecided is a run world whose first rename has the view and is not decided: B heard the
+// first phases of it, and none after them.
+func undecided(t *testing.T, seed uint64) (*runWorld, *fsapi.Completion[fsapi.TransactionOutcome]) {
+	t.Helper()
+	for through := 1; ; through++ {
+		r := newDomainWorld(t, seed, &testDomain{})
+		if status := r.nodes[roleA].r.RestartWait(); status != nil {
+			t.Fatal(status)
+		}
+		var heard atomic.Int64
+		r.net.lose.set(func(f transport.Frame) bool {
+			return f.Destination == r.nodes[roleB].launch.Node && f.Kind == transport.Data && heard.Add(1) > int64(through)
+		})
+		c := r.rename(1, "one", "two")
+		r.closure().drive(t.Context())
+		r.net.settle()
+		_, commit, ok := r.closure().runs.service.Reserved()
+		if commit || through > 64 {
+			t.Fatalf("no step at which the transaction has the view and is not decided (%d)", through)
+		}
+		if ok {
+			return r, c
+		}
+	}
+}
+
+// The status WAITING(restart) is for a view that a transaction keeps, and for nothing else.
+// One that was not decided when its service ended keeps the view too, and the status does
+// not call it decided. A closure that is held for its published claims alone says what it
+// said before: a retirement can give that one back.
+func TestTheStatusNamesAViewThatStaysReserved(t *testing.T) {
+	t.Run("a transaction before its decision", func(t *testing.T) {
+		r, c := undecided(t, 85)
+		a := r.nodes[roleA].r
+		next := r.authority
+		next.RegistryRevision++
+		err := a.Install(next)
+		if !errors.Is(err, errHeld) {
+			t.Fatal(err)
+		}
+		if r.saysRestart(err, "was not told whether its COMMIT is decided"); strings.Contains(err.Error(), "COMMIT is decided,") {
+			t.Fatal(err)
+		}
+		if out, err := c.Wait(t.Context()); err != nil || out.State != fsapi.Indeterminate {
+			t.Fatalf("%+v, %v", out, err)
+		}
+	})
+	t.Run("published claims alone", func(t *testing.T) {
+		r := newRunWorld(t, 86)
+		r.ready()
+		a := r.nodes[roleA].r
+		next := r.authority
+		next.RegistryRevision++
+		if err := a.Install(next); !errors.Is(err, errHeld) || strings.Contains(err.Error(), "WAITING(restart)") || a.RestartWait() != nil {
+			t.Fatalf("the install says %v, and the status %v", err, a.RestartWait())
+		}
+	})
+	t.Run("without roles", func(t *testing.T) {
+		r, err := NewReplication(record.Launch{Node: sim.UUID(87, "node"), Incarnation: sim.UUID(87, "incarnation")}, nil)
+		if err != nil || r.RestartWait() != nil {
+			t.Fatal(err, r.RestartWait())
+		}
+	})
 }
 
 // The service's log is A's journal, which has every other frame of A too. Only phase frames

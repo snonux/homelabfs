@@ -187,7 +187,27 @@ func (s *earlierScan) frame(ctx context.Context, name string, info vfs.Info) (sl
 	if err != nil {
 		return slot, false, err
 	}
+	if h, phase := phaseSlot(r.Payload); phase {
+		return h, true, nil
+	}
 	return slotOf(r.Payload)
+}
+
+// phaseSlot is the slot of a phase grant of the transaction engine, or of the fragment that
+// carries one. slotOf knows ordinary writes alone and calls such a fragment one without a
+// grant, so the look named a healthy journal of transactions damaged (O1 of the review of
+// 4d-4d). The look only asks whose data it is; whoever takes a frame for a write still asks
+// slotOf, and is refused.
+func phaseSlot(payload any) (record.OrderedSlot, bool) {
+	if f, ok := payload.(record.OriginFragment); ok {
+		r, err := record.DecodeNormal(f.GrantBytes)
+		if err != nil {
+			return record.OrderedSlot{}, false
+		}
+		payload = r.Payload
+	}
+	h, phase := record.PhaseGrant(payload)
+	return h.Slot, phase
 }
 
 func (s *earlierScan) read(ctx context.Context, name string, size int64) ([]byte, error) {
@@ -315,6 +335,9 @@ func (n *Node) refuseEarlierData(ctx context.Context, a record.NormalAuthority) 
 // again. Only a read error is looked at again (earlierFinding.keep). A pass is not kept:
 // the next authority that is installed may write.
 func (n *Node) lookForEarlierData(ctx context.Context, a record.NormalAuthority) error {
+	if n.repl != nil && n.repl.roles != nil && n.repl.roles.cfg.runs != nil { // a node may have no Replication
+		return nil // each install looks itself, at more, and can go on from what it proves (Replication.beginRuns)
+	}
 	hash, err := record.NormalAuthorityHash(a)
 	if err != nil {
 		return err

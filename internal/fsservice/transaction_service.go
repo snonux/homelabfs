@@ -57,6 +57,18 @@ type TransactionCarrier interface {
 	Send(origintxn.Message) error
 }
 
+// TransactionCuts is A's record of the cuts that a reader may name
+// (docs/spec/Transactions/07-one-order-visible-cuts.md). A transaction has one, that of its
+// COMMITTED COMPLETE; no other phase slot is ever handed to it. It is called under the
+// service's lock and may not wait.
+type TransactionCuts interface {
+	// Note records cut before the view shows it. It reports whether this call added it.
+	// An error refuses the publication: the view is not asked then.
+	Note(cut record.SelectedRef) (added bool, err error)
+	// TakeBack removes a cut that Note added and that the view then refused.
+	TakeBack(cut record.SelectedRef)
+}
+
 // TransactionLog is A's origin journal, which can prove what it does not hold.
 type TransactionLog interface {
 	origintxn.Log
@@ -99,6 +111,9 @@ type TransactionConfig struct {
 	Room         origintxn.Gate
 	Place        origintxn.Placer
 	Lock         sync.Locker
+	// Cuts is told of each transaction's one cut around the view's step that shows it. Nil:
+	// nobody keeps the cuts, as without a read server that verifies what a reader names.
+	Cuts TransactionCuts
 	// Stuck says why the closure's holder may never end, or nil: with one order for all
 	// grants the Machine's (sequencer.Machine.Stuck). Nil: nothing is ever stuck.
 	Stuck func() error
@@ -268,7 +283,7 @@ func buildTransactionService(c TransactionConfig, chain func(origintxn.Config) (
 	}
 	c.Views, c.Caches = slices.Clone(c.Views), slices.Clone(c.Caches)
 	ctx, cancel := context.WithCancel(context.Background())
-	planner := &transactionPlanner{ctx: ctx, view: c.View, views: views, clock: c.Clock, limits: c.StorageLimits, logicalBytes: c.LogicalBytes}
+	planner := &transactionPlanner{ctx: ctx, view: c.View, views: views, clock: c.Clock, limits: c.StorageLimits, logicalBytes: c.LogicalBytes, cuts: c.Cuts}
 	streams := origintxn.NewPlacedStreams(c.Authority.Sequencer, c.Journals, c.Place)
 	seq, err := chain(origintxn.Config{Authority: c.Authority, Streams: streams, Journals: c.Journals, Baseline: c.Baseline, Planner: planner, Domains: domains, Order: c.Order, Gate: c.Room})
 	if err != nil {
@@ -330,11 +345,33 @@ func (s *TransactionService) Generation() uint64 {
 // Close stops the barrier goroutine and answers every waiter INDETERMINATE. It
 // resolves nothing: a transaction in progress keeps its view reservation.
 func (s *TransactionService) Close() {
+	s.End()
+	s.wg.Wait()
+}
+
+// End is Close without the wait for the barrier goroutine, for a caller with locks that
+// others need: a cache domain that does not honour its context keeps that goroutine for as
+// long as it is silent. What the domain says after this is not looked at: nothing is
+// acknowledged, sent or shown on it.
+func (s *TransactionService) End() {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.closed = true
 	s.abandon()
-	s.mu.Unlock()
-	s.wg.Wait()
+}
+
+// Reserved names the transaction that has the view's reservation, or ok is false. A service
+// that ended or failed keeps it for good: nobody finishes that transaction in this process,
+// so its view never closes. commit says that its COMMIT is decided, as far as the service
+// was told (an INSTALL of it is protected, or it was adopted as one). False is no word that
+// it is not: only the disks say that.
+func (s *TransactionService) Reserved() (id record.TxnID, commit, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if a := s.planner.active; a != nil {
+		return a.id, a.commit, true
+	}
+	return record.TxnID{}, false, false
 }
 
 func (s *TransactionService) down() bool { return s.closed || s.failed != nil }
@@ -748,7 +785,9 @@ func (s *TransactionService) hold(b *transactionBarrierRun) {
 	select {
 	case <-b.drained:
 	case <-s.ctx.Done():
-		return
+	}
+	if s.ctx.Err() != nil {
+		return // both may have come at once
 	}
 	generation := s.config.View.Generation()
 	evidence := map[fsapi.UUID]record.Hash{generation: sha256.Sum256(append([]byte("homelabfs readers drained\x00"), generation[:]...))}

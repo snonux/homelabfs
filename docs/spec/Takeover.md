@@ -7,7 +7,7 @@
 > (RC02), promise persistence and domain close (RC01), and the scoped
 > fixed-owner v1 appendix. **When:** before touching internal/recovery,
 > internal/fencebroker, internal/coord reservations, promotion or accept-loss; load
-> only the part that holds your section. **Parts:** 12, in the table below;
+> only the part that holds your section. **Parts:** 14, in the table below;
 > every old section link lands in the section map at the end. This summary is
 > not normative; the text below decides.
 
@@ -53,6 +53,7 @@ other, are marked in place; most are in
 | [11. The broker process](Takeover/11-broker-process.md) | The broker process, before it is built | new |
 | [12. The messages to a participant](Takeover/12-participant-messages.md) | Scope; The three messages; Refusals; Who may ask; A request at the node; The registry revision; Sizes; One request at a time; The takeover session; A restarted node; Gates that stay stopped; What the asker does | new |
 | [13. Building the messages](Takeover/13-building-the-messages.md) | The steps of T6; The slices of step 6; Open | new |
+| [14. The rights of a serving node](Takeover/14-the-rights-of-a-serving-node.md) | The rights are made at the install; The origin's choice; A stop in the middle; Every path of the origin; The transaction service | new |
 
 ## Section map
 

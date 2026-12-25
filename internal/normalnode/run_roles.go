@@ -116,11 +116,78 @@ func (r *closureRuns) stepped() {
 	}
 }
 
-// close ends the service, whose waiters hear INDETERMINATE. It takes the stream lock.
+// close ends the gate and the service, whose waiters hear INDETERMINATE. It takes the stream
+// lock. The caller has the Replication's lock too, so it waits for no cache domain: not
+// for one that is silent in its barrier although its context has ended (B1), and not for
+// one that is silent in Clean, where a transaction waits with the stream lock (B2). The
+// gate goes first for that.
 func (r *closureRuns) close() {
-	if r != nil && r.service != nil {
-		r.service.Close()
+	if r == nil {
+		return
 	}
+	if r.gate != nil {
+		r.gate.Close()
+	}
+	if r.service != nil {
+		r.service.End()
+	}
+}
+
+// restartWait is the status of a node whose view stays reserved for a transaction
+// (docs/spec/Transactions/07-one-order-visible-cuts.md, item 5). An install, or a stop of
+// the role, ended the service while the transaction had the view. Nobody in this process
+// can finish it: the service is gone, and a new one would need a new view beside this one,
+// which A never builds (errHeld). So no later install of this process makes the node A
+// again, under whatever authority, and no reader, domain or retirement that goes changes
+// that (TestAnInstallEndsTheServiceInItsBarrier). Only a new start does: its RAM is empty,
+// and a new authority recovers the transaction from the disks. It is an errHeld.
+type restartWait struct {
+	authority record.Hash
+	id        record.TxnID
+	commit    bool
+}
+
+func (w *restartWait) Error() string {
+	decided := "this process was not told whether its COMMIT is decided; the disks say it"
+	if w.commit {
+		decided = "its COMMIT is decided, so it must be finished and may have been seen"
+	}
+	return fmt.Sprintf("WAITING(restart): A's view of authority %x stays reserved for transaction %d of session %v, whose service ended in an install or a stop of the role; %s. "+
+		"Nobody in this process can finish it, so no later install here makes this node A again, under no authority, and this never ends by itself. "+
+		"Start the node again: a new authority then recovers the transaction from the disks. The node may still be B or C",
+		w.authority[:6], w.id.Request.Number, w.id.Request.Session.Nonce, decided)
+}
+
+func (w *restartWait) Unwrap() error { return errHeld }
+
+// reserved is the restartWait of a released closure of authority, or nil if no transaction
+// has its view. It takes the stream lock.
+func (r *closureRuns) reserved(authority record.Hash) *restartWait {
+	if r == nil || r.service == nil {
+		return nil
+	}
+	id, commit, ok := r.service.Reserved()
+	if !ok {
+		return nil
+	}
+	return &restartWait{authority: authority, id: id, commit: commit}
+}
+
+// RestartWait reports that this process can never be A again, because the view of a
+// released closure stays reserved for a transaction, or nil. The install that is refused
+// for it says the same. It holds no lock while it asks the roles, and they take theirs alone.
+func (r *Replication) RestartWait() error {
+	r.mu.Lock()
+	roles := r.roles
+	r.mu.Unlock()
+	if roles == nil {
+		return nil
+	}
+	var wait *restartWait
+	if errors.As(roles.heldErr(), &wait) {
+		return wait
+	}
+	return nil
 }
 
 // letTrim lets the trim go on: a Machine that is gone asks for no certificate. The caller
@@ -212,6 +279,13 @@ func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequ
 	if s.order.repl.snapshot != nil {
 		return fmt.Errorf("normalnode: runs beside the snapshot barrier, which does not wait for a transaction: %w", fsapi.Unsupported)
 	}
+	if s.cfg.rights != nil {
+		return errRunsWithoutRights
+	}
+	begins, err := s.beginning(a)
+	if err != nil {
+		return err
+	}
 	src, err := ownSource(c.source)
 	if err != nil {
 		return err
@@ -221,7 +295,7 @@ func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequ
 	r.unpin = unpin
 	m.Network = runNetwork{c.published, r}
 	lock := &streamLock{s: c.serial}
-	c.machine, err = sequencer.NewWithRuns(context.Background(), m, sequencer.RunInputs{Stop: stop, Now: s.cfg.runs.now,
+	c.machine, err = sequencer.NewWithRuns(context.Background(), m, sequencer.RunInputs{Stop: stop, Now: s.cfg.runs.now, Base: begins.base,
 		Certificates: JournalCertificates{Journal: func(of record.OriginStream) *segment.OriginSource {
 			if of != stream {
 				return nil
@@ -233,15 +307,17 @@ func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequ
 			return err
 		}
 		gate.disk, r.gate = s.cfg.room, gate // the room that everything else that writes asks too
+		gate.c.CleanLimit = s.cfg.runs.cleanLimit
 		if r.order, err = memory.NewOneOrder(s.local, a, m.Baseline, machine.Last); err != nil {
 			return err
 		}
 		held := machine.HeldBy(lock.context)
-		r.service, err = s.newChain(a, src, fsservice.TransactionConfig{View: c.view, Authority: a, Baseline: m.Baseline, Carrier: r,
+		r.service, err = s.chain(a, src, fsservice.TransactionConfig{View: c.view, Authority: a, Baseline: m.Baseline, Carrier: r,
 			Journals: func(node, _ record.UUID) record.OriginStream { return originStream(a, node, s.cfg.Journal) },
 			Caches:   s.cfg.runs.caches(), StorageLimits: r.limits,
 			Views: []fsservice.TransactionView{{ID: s.cfg.PermissionView, Volume: stream.Volume}},
-			Order: held, Room: gate, Place: held.PlaceFrame, Lock: lock, Stuck: machine.Stuck})
+			Cuts:  c.published, // the one cut of each transaction (part 7 of the transactions)
+			Order: held, Room: gate, Place: held.PlaceFrame, Lock: lock, Stuck: machine.Stuck}, begins)
 		return err
 	})
 	if err != nil {
