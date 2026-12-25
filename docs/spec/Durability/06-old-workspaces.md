@@ -8,7 +8,8 @@ runtime, or a start with `trim`.
 
 Without the key each start leaves its workspace, as before, and a full dataset
 [opens once more](05-full-dataset.md#the-start). The markers and `LAST` below are written all the
-same, so that the key finds them when it is turned on, and the log names what would go.
+same, so that the key finds them when it is turned on, and the log names what would go. For that
+the journal is not read, so question 6 below is not asked.
 
 ## What a volume opens from
 
