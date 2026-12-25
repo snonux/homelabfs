@@ -71,7 +71,12 @@ STEPS = ('check', 'prepare', 'smoke-before', 'restart', 'smoke-after', 'watch', 
          'stop-workload', 'remount', 'final-check', 'cleanup')
 PLANNED = ('F1', 'F2', 'F3')
 STATE_KEYS = ('datasets', 'listeners', 'pf_rules', 'vms')
-MINUTE_KEYS = ('at', 'dataset_used_bytes', 'heartbeat', 'history_operations', 'rss_bytes', 'serving', 'swap_bytes')
+MINUTE_KEYS = ('at', 'dataset_used_bytes', 'free_bytes', 'heartbeat', 'history_operations', 'inactive_bytes', 'laundry_bytes', 'rss_bytes',
+               'serving', 'swap_bytes', 'swap_out_pages', 'swap_total_bytes')
+MINUTE_NUMBERS = tuple(k for k in MINUTE_KEYS if k not in ('at', 'heartbeat', 'serving'))
+SWAP_WARN, SWAP_END = 50, 75   # percent of f3's swap in use: said, and where the watcher ends the canary
+LOW_FREE = 1024 * MIB          # under so much free memory, pages that go out to swap count
+STEADY = 240                   # seconds: five lines a minute apart, each with pages going out and little free
 FACTS = {  # what CN8 records of each planned failure: key -> (its type, the rule a value must keep)
     'F1': {'daemon_status': (int, lambda v: v == 137), 'daemons_ended': (int, lambda v: v == 1),
            'ready_seconds': (int, lambda v: v <= 100), 'writes_resumed_seconds': (int, lambda v: v <= RESUMED)},
@@ -97,7 +102,8 @@ FILES = (
     ('workload/acks.log.run', 'CN4', 'the run\'s identity, as in the log\'s first line'),
     ('workload/paced-NN.out', 'CN5', 'the output of every lifetime of the workload, of this run, from `watch` to `stop-workload`'),
     ('workload/check-final.out', 'CN5', 'the last check, on a fresh mount, in `final-check`: pass, direct, all rounds'),
-    ('watcher/minutes.jsonl', 'CN7', 'a line a minute, no gap over 3 min, the limits, an end line with the run'),
+    ('watcher/minutes.jsonl', 'CN7', 'a line a minute, no gap over 3 min, the limits, f3\'s swap and memory, an end line with the run'),
+    ('watcher/ended', 'CN7', 'only if the watcher ended the volume: the time and the reason; "host:" is f3\'s memory'),
     ('failures/Fn.json', 'CN8', 'F1, F2, F3: run, ok, began, ended (inside the journal\'s step), facts'),
     ('failures/Fn-check.out', 'CN8', 'a check of the workload\'s log after each, in its step: pass'),
     ('client/kernel.log', 'CN5', 'the guest\'s kernel log with times and the two marks; "not responding" only in a planned failure; ends with END'),
@@ -685,13 +691,12 @@ def minute_of(i, row, ev, c):
         raise Gap('watcher/minutes.jsonl line %d has not exactly the fields %s' % (i, ', '.join(MINUTE_KEYS)))
     at = seconds(row['at'], 'watcher/minutes.jsonl line %d' % i)
     away = inside(ev.windows(), at)
-    numbers = ('rss_bytes', 'swap_bytes', 'history_operations', 'dataset_used_bytes')
-    if any(row[k] is None for k in numbers + ('serving',)) and away:
+    daemon = ('rss_bytes', 'history_operations', 'dataset_used_bytes', 'serving')
+    if any(row[k] is None for k in daemon) and away and all(row[k] is None or whole_number(row[k]) for k in MINUTE_NUMBERS):
         return at  # no daemon to ask in a planned failure
-    if not all(whole_number(row[k]) for k in numbers) or type(row['serving']) is not bool or type(row['heartbeat']) is not bool:
+    if not all(whole_number(row[k]) for k in MINUTE_NUMBERS) or type(row['serving']) is not bool or type(row['heartbeat']) is not bool:
         raise Gap('watcher/minutes.jsonl line %d has a value that is no number or no flag' % i)
     for bad, what in ((row['rss_bytes'] >= RSS_LIMIT, 'memory %d bytes, the limit is %d' % (row['rss_bytes'], RSS_LIMIT)),
-                      (row['swap_bytes'] > 0, 'swap %d bytes' % row['swap_bytes']),
                       (row['history_operations'] * 10 >= OPERATIONS * 8, 'history %d operations, 80%% of %d' % (row['history_operations'], OPERATIONS)),
                       (row['dataset_used_bytes'] > DATASET_LIMIT, 'dataset %d bytes, the limit is %d' % (row['dataset_used_bytes'], DATASET_LIMIT))):
         if bad:
@@ -699,6 +704,38 @@ def minute_of(i, row, ev, c):
     if not away and not (row['serving'] and row['heartbeat']):
         ev.unexcused(c, 'watcher at %s: not serving, or no heartbeat, outside a planned failure' % row['at'])
     return at
+
+
+def host_memory(ev, rows, c):
+    """f3's own swap and memory (Paul, 2026-12-25): a full swap makes FreeBSD kill the largest
+    process, so the watcher ends the canary before. That is the host's business, not a loss:
+    INCONCLUSIVE. ROWS: the whole lines that have the host's numbers. The growth is always said."""
+    rows = [r for r in rows if all(whole_number(r.get(k)) for k in ('swap_bytes', 'swap_total_bytes', 'swap_out_pages', 'free_bytes'))]
+    if not rows:
+        return
+    at = [seconds(r['at'], 'watcher/minutes.jsonl') for r in rows]
+    top = max(rows, key=lambda r: r['swap_bytes'])
+    hours = max(1, at[-1] - at[0]) / 3600
+    ev.notes.append('host swap: %d bytes at %s, %d at %s, %d bytes an hour; the most %d of %d' % (
+        rows[0]['swap_bytes'], rows[0]['at'], rows[-1]['swap_bytes'], rows[-1]['at'], (rows[-1]['swap_bytes'] - rows[0]['swap_bytes']) / hours,
+        top['swap_bytes'], top['swap_total_bytes']))
+    for percent, tell in ((SWAP_END, c.gap), (SWAP_WARN, ev.notes.append)):
+        over = [r for r in rows if r['swap_total_bytes'] and r['swap_bytes'] * 100 >= r['swap_total_bytes'] * percent]
+        if over:
+            tell('host: swap at %d%% or more from %s: %d of %d bytes' % (percent, over[0]['at'], over[0]['swap_bytes'], over[0]['swap_total_bytes']))
+            break
+    since = None
+    for t, r in zip(at, rows):
+        since = (since if since is not None else t) if r['swap_out_pages'] > 0 and r['free_bytes'] < LOW_FREE else None
+        if since is not None and t - since >= STEADY:
+            c.gap('host: pages went out to swap from %d s before %s on, with under %d bytes free' % (t - since, r['at'], LOW_FREE))
+            break
+
+
+def ended_by_watcher(ev, c):
+    """watcher/ended is there only if the watcher ended the volume itself: never a PASS."""
+    if 'watcher/ended' in ev.names():
+        c.gap('the watcher ended the volume: %s' % ' '.join(ev.text('watcher/ended').split())[:300])
 
 
 def rising(ev, rows, c):
@@ -736,13 +773,16 @@ def part_watcher(ev, c):
     except Gap:
         end = {}
     body = lines[:-1] if sorted(end) == ['end', 'minutes', 'run'] else lines
-    rows = []
+    rows, whole = [], []
     for i, line in enumerate(body, 1):
         try:
             row = ev.json(name, line)
             rows.append((minute_of(i, row, ev, c), row['rss_bytes']))
+            whole.append(row)
         except Gap as e:  # the lines after it are still looked at
             c.gap(str(e))
+    host_memory(ev, whole, c)
+    ended_by_watcher(ev, c)
     if cut or body is lines or end['minutes'] != len(body) or not body:
         raise Gap('%s does not end with its end line and the number of its lines: cut' % name)
     named(c, name, end, ev)

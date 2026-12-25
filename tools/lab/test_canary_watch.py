@@ -39,14 +39,19 @@ NAME = 'w6'
 TOOL = HERE / 'canary-watch.sh'
 START = te.T0 + 1810
 BOOT = START - 5000
-PID = 4242
+PID = 5004242  # above any pid_max: no real process of the test machine has it
 BEGAN = 'Thu Dec 24 00:20:00 2026'
 MIB = 1 << 20
+GIB = 1 << 30
 BASE = '/var/tmp'  # where the other canary tests work; btrfs on the test machines
 
-# Every fake counts itself; at FAKE/kill-at the watcher is killed before the command runs.
-COUNT = '''n=$(($(/bin/cat "$FAKE/n" 2>/dev/null || echo 0) + 1)); echo "$n" >"$FAKE/n"
-if [ "$n" = "$(/bin/cat "$FAKE/kill-at" 2>/dev/null)" ]; then kill -9 "$(/bin/cat "$FAKE/pid")"; exit 137; fi
+# Every fake counts itself, one byte appended to FAKE/n (the commands of a pipe run at
+# the same time). The first that sees FAKE/kill-at reached kills the watcher before it runs.
+COUNT = '''printf x >>"$FAKE/n"
+if [ -e "$FAKE/kill-at" ] && [ "$(/usr/bin/wc -c <"$FAKE/n")" -ge "$(/bin/cat "$FAKE/kill-at")" ] && /bin/mkdir "$FAKE/killed" 2>/dev/null; then
+	kill -9 "$(/bin/cat "$FAKE/pid")"
+	exit 137
+fi
 '''
 DATE = '''c=$(/bin/cat "$FAKE/clock")
 case "$*" in
@@ -60,17 +65,27 @@ c=$(($(/bin/cat "$FAKE/clock") + ${s:-0} + $(/bin/cat "$FAKE/oversleep" 2>/dev/n
 /bin/rm -f "$FAKE/oversleep"
 echo "$c" >"$FAKE/clock"
 [ ! -x "$FAKE/events" ] || "$FAKE/events" "$c"'''
-SYSCTL = '''[ "$*" = "-n kern.boottime" ] || exit 64
-[ ! -e "$FAKE/boot-fails" ] || exit 1
-echo "{ sec = $(/bin/cat "$FAKE/boot"), usec = 0 } Thu Dec 24 00:00:00 2026"'''
+SYSCTL = '''case "$*" in
+"-n kern.boottime")
+	[ ! -e "$FAKE/boot-fails" ] || exit 1
+	echo "{ sec = $(/bin/cat "$FAKE/boot"), usec = 0 } Thu Dec 24 00:00:00 2026" ;;
+"-n vm.stats.vm.v_swappgsout vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count vm.stats.vm.v_laundry_count hw.pagesize")
+	[ ! -e "$FAKE/vm-fails" ] || exit 1
+	date +%s >>"$FAKE/vm-reads"
+	/bin/cat "$FAKE/vm" ;;
+*) echo "sysctl $*" >>"$FAKE/forbidden"; exit 64 ;;
+esac'''
+SWAPINFO = '''[ "$*" = "-k" ] || { echo "swapinfo $*" >>"$FAKE/forbidden"; exit 64; }
+[ ! -e "$FAKE/swapinfo-fails" ] || exit 1
+/bin/cat "$FAKE/swapinfo"'''
 TIMEOUT = '''n=$1; shift
-for a; do case $a in status | metrics | zfs) what=$a; break ;; esac; done
+for a; do case $a in status | metrics | zfs | swapinfo) what=$a; break ;; esac; done
 if [ -e "$FAKE/hang-$what" ]; then
 	echo "$(($(/bin/cat "$FAKE/clock") + n))" >"$FAKE/clock"
 	exit 124
 fi
 exec "$@"'''
-PS = '''case "$*" in "-o lstart= -p "*) if [ -f "$FAKE/lstart-$4" ]; then /bin/cat "$FAKE/lstart-$4"; exit 0; fi ;; esac
+PS = '''case "$*" in "-o state= -o lstart= -p "*) if [ -f "$FAKE/lstart-$6" ]; then /bin/sed "s/^./S &/" "$FAKE/lstart-$6"; exit 0; fi ;; esac
 exec /bin/ps "$@"'''
 JEXEC = '''[ "$1 $3" = "hfsnfs7 metrics" ] || exit 64
 [ ! -e "$FAKE/metrics-fails" ] || exit 1
@@ -82,7 +97,10 @@ DAEMON = 'echo "daemon $*" >>"$FAKE/daemons"'
 SERVE = '''#!/bin/sh
 V=$(dirname "$0")/../%s
 case $1 in
-status) [ ! -e "$FAKE/status-fails" ] || exit 1; /bin/cat "$FAKE/status" ;;
+status)
+	[ ! -e "$FAKE/status-fails" ] || exit 1
+	if [ -e "$FAKE/status-once" ]; then /bin/mv "$FAKE/status-once" "$FAKE/status-fails"; fi  # this answer, then none
+	/bin/cat "$FAKE/status" ;;
 heartbeat) date +%%s >>"$FAKE/beats"; [ ! -e "$FAKE/heartbeat-fails" ] || exit 1; date +%%s >"$V/heartbeat" ;;
 fail) date +%%s >>"$FAKE/fails"; echo "fake fail $*"; [ ! -e "$FAKE/fail-refused" ] || exit 2 ;;
 *) echo "serve $*" >>"$FAKE/forbidden" ;;
@@ -112,7 +130,8 @@ class Played(unittest.TestCase):
         self.vol, self.w = self.rundir / NAME, self.rundir / 'watcher'
         for d in (self.fake, self.bin, self.rundir / 'bin', self.vol, self.w / 'metrics'):
             d.mkdir(parents=True)
-        fakes = {'date': DATE, 'sleep': SLEEP, 'sysctl': SYSCTL, 'timeout': TIMEOUT, 'ps': PS, 'jexec': JEXEC, 'zfs': ZFS, 'daemon': DAEMON}
+        fakes = {'date': DATE, 'sleep': SLEEP, 'sysctl': SYSCTL, 'timeout': TIMEOUT, 'ps': PS, 'jexec': JEXEC, 'zfs': ZFS, 'daemon': DAEMON,
+                 'swapinfo': SWAPINFO, 'awk': 'exec /usr/bin/awk "$@"'}
         fakes.update({n: 'exec %s "$@"' % shutil.which(n, path='/usr/bin:/bin') for n in WRAPPED})
         for name, body in fakes.items():
             self.program(self.bin / name, '#!/bin/sh\n' + COUNT + body + '\n')
@@ -131,6 +150,8 @@ class Played(unittest.TestCase):
         (self.fake / ('lstart-%d' % PID)).write_text(BEGAN + '\n')
         (self.fake / 'used').write_text('%d\n' % (1 << 30))
         self.history(2500)
+        self.swap(0)
+        self.vm()
         self.status()
         (self.w / 'end').write_text('%d\n' % (START + 86400))
         (self.w / 'dataset').write_text('zroot/hfs-canary/%s\n' % RUN)
@@ -143,10 +164,21 @@ class Played(unittest.TestCase):
     def clock(self, at):
         (self.fake / 'clock').write_text('%d\n' % at)
 
+    def swap(self, used_kib, total_kib=2 * 1024 * 1024, devices=1, name='swapinfo'):
+        """swapinfo -k as FreeBSD prints it; with two devices a Total line follows."""
+        rows = ['Device          1K-blocks     Used    Avail Capacity']
+        rows += ['/dev/ada%dp3 %d %d %d %d%%' % (i, total_kib // devices, used_kib // devices, (total_kib - used_kib) // devices, 0) for i in range(devices)]
+        if devices > 1:
+            rows.append('Total %d %d %d 0%%' % (total_kib, used_kib, total_kib - used_kib))
+        (self.fake / name).write_text(''.join(r + '\n' for r in rows))
+
+    def vm(self, out=1000, free=3 * GIB // 4096, inactive=GIB // 4096, laundry=0, page=4096, name='vm'):
+        (self.fake / name).write_text(''.join('%d\n' % v for v in (out, free, inactive, laundry, page)))
+
     def history(self, operations):
         (self.fake / 'prom').write_text(PROM % operations)
 
-    def status_text(self, alive=True, pid=PID, life='life-1', mode='run', rss=100 * 1024, swap=0, serving=True, closed=False, nfs=True):
+    def status_text(self, alive=True, pid=PID, life='life-1', mode='run', rss=100 * 1024, swap='-', serving=True, closed=False, nfs=True):
         lines = ['VOLUME x', 'JAIL up', 'LIFETIME %s MODE %s' % (life, mode)]
         lines += ['ALIVE yes PID %s' % pid, 'RSS %s' % rss] if alive else ['ALIVE no', 'RSS -']
         lines += ['SWAP %s' % swap, 'READY {"profile":"disposable-validation","fail_for_good":true}']
@@ -225,7 +257,9 @@ class Good(Played):
         for r in rows:
             self.assertEqual(sorted(r), list(ce.MINUTE_KEYS))
             self.assertEqual(r, dict(r, rss_bytes=100 * MIB, swap_bytes=0, history_operations=2500, dataset_used_bytes=1 << 30,
-                                     serving=True, heartbeat=True))
+                                     serving=True, heartbeat=True, swap_total_bytes=2 * GIB, swap_out_pages=0, free_bytes=3 * GIB,
+                                     inactive_bytes=GIB, laundry_bytes=0))
+        self.assertEqual(self.times('vm-reads'), list(range(0, 601, 60)), 'the host is read once a minute')
 
     def test_the_heartbeat_is_the_serve_tools_file(self):
         self.watch(20)
@@ -277,8 +311,8 @@ class NotKnown(Played):
     """A value that cannot be read: no heartbeat, null in the line, no end by the watcher."""
 
     CASES = {
-        'status hangs': ('touch "$FAKE/hang-status"', '/bin/rm "$FAKE/hang-status"', ('rss_bytes', 'swap_bytes', 'serving')),
-        'status fails': ('touch "$FAKE/status-fails"', '/bin/rm "$FAKE/status-fails"', ('rss_bytes', 'swap_bytes', 'serving')),
+        'status hangs': ('touch "$FAKE/hang-status"', '/bin/rm "$FAKE/hang-status"', ('rss_bytes', 'serving')),
+        'status fails': ('touch "$FAKE/status-fails"', '/bin/rm "$FAKE/status-fails"', ('rss_bytes', 'serving')),
         'metrics hang': ('touch "$FAKE/hang-metrics"', '/bin/rm "$FAKE/hang-metrics"', ('history_operations',)),
         'metrics fail': ('touch "$FAKE/metrics-fails"', '/bin/rm "$FAKE/metrics-fails"', ('history_operations',)),
         'no such series': ('/bin/cp "$FAKE/prom" "$FAKE/prom.was"; echo "homelabfs_up 1" >"$FAKE/prom"', '/bin/cp "$FAKE/prom.was" "$FAKE/prom"',
@@ -310,8 +344,32 @@ class NotKnown(Played):
                 self.assertIn('no heartbeat:', self.log())
                 self.assertHarmless()
 
-    def test_memory_or_swap_that_status_could_not_read(self):
-        for kw, key in (({'rss': '-'}, 'rss_bytes'), ({'swap': '-'}, 'swap_bytes'), ({'rss': '12x'}, 'rss_bytes')):
+    def test_the_hosts_memory_that_cannot_be_read(self):
+        """Read once a minute: the look at 60 s finds it unreadable, the one at 120 s readable again."""
+        host = ('free_bytes', 'inactive_bytes', 'laundry_bytes', 'swap_out_pages')
+        for what, breaks, cures, nulls in (
+                ('swapinfo fails', 'touch "$FAKE/swapinfo-fails"', '/bin/rm "$FAKE/swapinfo-fails"', ('swap_bytes', 'swap_total_bytes')),
+                ('swapinfo hangs', 'touch "$FAKE/hang-swapinfo"', '/bin/rm "$FAKE/hang-swapinfo"', ('swap_bytes', 'swap_total_bytes')),
+                ('swapinfo says a word', '/bin/cp "$FAKE/swapinfo" "$FAKE/sw"; echo "x y z" >"$FAKE/swapinfo"; echo "d a b c" >>"$FAKE/swapinfo"',
+                 '/bin/cp "$FAKE/sw" "$FAKE/swapinfo"', ('swap_bytes', 'swap_total_bytes')),
+                ('sysctl fails', 'touch "$FAKE/vm-fails"', '/bin/rm "$FAKE/vm-fails"', host),
+                ('four values', '/bin/cp "$FAKE/vm" "$FAKE/vm.was"; /bin/sed 1d "$FAKE/vm.was" >"$FAKE/vm"', '/bin/cp "$FAKE/vm.was" "$FAKE/vm"', host),
+                ('a word', '/bin/cp "$FAKE/vm" "$FAKE/vm.was"; /bin/sed "2s/.*/many/" "$FAKE/vm.was" >"$FAKE/vm"', '/bin/cp "$FAKE/vm.was" "$FAKE/vm"', host)):
+            with self.subTest(what):
+                self.setUp()
+                self.at(50, breaks)
+                self.at(110, cures)
+                self.watch(150)
+                beats = self.beats()
+                self.assertEqual([b for b in beats if 60 <= b < 120], [], beats)
+                self.assertEqual(len([b for b in beats if b < 60 or b >= 120]), 10, beats)
+                bad = [r for r in self.rows() if not r['heartbeat']]
+                self.assertEqual(sorted(k for k, v in bad[0].items() if v is None), sorted(nulls))
+                self.assertEqual((self.fails(), self.ended()), ([], ''))
+                self.assertHarmless()
+
+    def test_memory_that_status_could_not_read(self):
+        for kw, key in (({'rss': '-'}, 'rss_bytes'), ({'rss': '12x'}, 'rss_bytes')):
             with self.subTest(key=key, kw=kw):
                 self.setUp()
                 self.status(**kw)
@@ -361,7 +419,10 @@ class NotKnown(Played):
 
 class Limits(Played):
     def ends(self, at=20, why=None, **change):
-        if 'history' in change:
+        if 'swap' in change:
+            self.swap(*change['swap'], name='swapinfo.next')
+            self.at(at, '/bin/cp "$FAKE/swapinfo.next" "$FAKE/swapinfo"')
+        elif 'history' in change:
             self.at(at, '/bin/sed "s/ 2500$/ %d/" "$FAKE/prom" >"$FAKE/prom.new"; /bin/mv "$FAKE/prom.new" "$FAKE/prom"' % change['history'])
         elif 'used' in change:
             self.at(at, 'echo %d >"$FAKE/used"' % change['used'])
@@ -386,8 +447,63 @@ class Limits(Played):
     def test_memory_one_step_below(self):
         self.ends(rss=512 * 1024 - 1)
 
-    def test_any_swap(self):
-        self.ends(swap=4, why='swap 4096 bytes')
+    def test_swap_in_use_alone_ends_nothing(self):
+        """Paul, 2026-12-25: the plan's "swap 0" is replaced; f3 swaps with Rocky's VM up."""
+        self.ends(at=60, swap=(1024 * 1024 - 1,))
+        self.assertFalse((self.w / 'swap-warning').exists())
+
+    def test_half_of_the_swap_is_a_warning(self):
+        self.ends(at=60, swap=(1024 * 1024,))
+        self.assertIn('swap 1073741824 of 2147483648 bytes', (self.w / 'swap-warning').read_text())
+        self.assertIn('host: swap 1073741824 of 2147483648 bytes in use, 50% or more', self.log())
+
+    def test_three_quarters_of_the_swap_end_the_canary(self):
+        self.ends(at=60, swap=(1536 * 1024,), why='host: swap 1610612736 of 2147483648 bytes in use, 75% or more')
+        self.setUp()
+        self.ends(at=60, swap=(1536 * 1024 - 1,))
+
+    def test_swap_on_two_devices(self):
+        self.swap(1536 * 1024, devices=2)
+        self.watch()
+        self.assertEqual(self.fails(), [0])
+        self.assertEqual(self.rows()[0]['swap_total_bytes'], 2 * GIB)
+
+    def test_a_host_without_swap(self):
+        self.swap(0, 0)
+        self.watch(60)
+        self.assertEqual((self.fails(), self.rows()[0]['swap_total_bytes']), ([], 0))
+
+    def paging(self, minutes, free=GIB // 4096 - 1, quiet=None):
+        """The counter of pages swapped out goes on by 7 in every minute but the quiet one."""
+        out = 1000
+        for i in range(1, minutes + 1):
+            out += 0 if i == quiet else 7
+            self.vm(out=out, free=free, name='vm-%d' % i)
+            self.at(60 * i, '/bin/cp "$FAKE/vm-%d" "$FAKE/vm"' % i)
+
+    def test_pages_going_out_for_five_minutes_with_little_free(self):
+        self.paging(8)
+        self.watch(600)
+        self.assertEqual(self.fails(), [300])
+        self.assertIn('host: pages went out to swap in each of the last 5 minutes with under 1073741824 bytes free', self.ended())
+        self.assertEqual([r['swap_out_pages'] for r in self.rows()[:6]], [0, 7, 7, 7, 7, 7])
+
+    def test_pages_going_out_with_enough_free(self):
+        self.paging(8, free=GIB // 4096)
+        self.watch(600)
+        self.assertEqual((self.fails(), self.ended()), ([], ''))
+
+    def test_a_minute_without_pages_going_out_begins_anew(self):
+        self.paging(8, quiet=4)
+        self.watch(600)
+        self.assertEqual(self.fails(), [], [r['swap_out_pages'] for r in self.rows()])
+
+    def test_a_homelabfs_limit_is_said_before_the_hosts(self):
+        self.swap(2 * 1024 * 1024)
+        self.status(rss=600 * 1024)
+        self.watch()
+        self.assertIn('memory 629145600 bytes', self.ended())
+        self.assertNotIn('host:', self.ended())
 
     def test_the_dataset_over_its_limit(self):
         self.ends(used=2684354561, why='dataset 2684354561 bytes')
@@ -435,7 +551,7 @@ class Limits(Played):
 
     def test_a_refused_fail_is_left_to_the_dead_man(self):
         (self.fake / 'fail-refused').touch()
-        self.status(swap=8)
+        self.status(rss=600 * 1024)
         p = self.watch()
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual((self.beats(), self.fails()), ([], [0]))
@@ -445,7 +561,7 @@ class Limits(Played):
         (self.vol / 'current').write_text('1\n')
         (self.vol / 'life-1').mkdir()
         (self.vol / 'life-1/deadman.fired').touch()
-        self.status(swap=8)
+        self.status(rss=600 * 1024)
         self.watch()
         self.assertEqual(self.fails(), [])
         self.assertIn('the dead-man has failed the volume already', self.log())
@@ -472,13 +588,13 @@ class Identity(Played):
 
     def test_a_pid_without_a_process_gets_none(self):
         (self.fake / ('lstart-%d' % PID)).write_text('')
-        self.status(swap=8)
+        self.status(rss=600 * 1024)
         self.watch()
         self.assertEqual((self.beats(), self.fails()), ([], []))
 
     def test_the_identity_is_read_again_right_before_the_signal(self):
         """The look saw the daemon; when the limit is found it is another lifetime's: seen new, and that one is signalled by the tool."""
-        self.status(swap=8)
+        self.status(rss=600 * 1024)
         (self.fake / 'daemon.other').write_text('life-0|1|x\n')
         self.watch()
         self.assertEqual(self.fails(), [0])
@@ -486,13 +602,21 @@ class Identity(Played):
 
     def test_no_answer_right_before_the_signal_uses_the_last_look(self):
         (self.w / 'end').write_text('%d\n' % (START + 15))
-        self.at(20, 'touch "$FAKE/status-fails"')
+        self.at(20, 'touch "$FAKE/status-once"')
         self.watch()
         self.assertEqual(self.fails(), [20])
+        self.assertTrue((self.fake / 'status-fails').exists())
+
+    def test_no_answer_at_all_is_left_to_the_dead_man(self):
+        (self.w / 'end').write_text('%d\n' % (START + 15))
+        self.at(20, 'touch "$FAKE/status-fails"')
+        self.watch()
+        self.assertEqual(self.fails(), [])
+        self.assertIn('no signal', self.log())
 
     def test_the_script_sends_no_signal_itself(self):
         text = TOOL.read_text()
-        code = '\n'.join(l for l in text.splitlines() if not l.lstrip().startswith('#'))
+        code = '\n'.join(l.split(' # ')[0] for l in text.splitlines() if not l.lstrip().startswith('#'))
         for word in ('kill', 'pkill', 'pgrep', 'killall', 'pfctl', 'zfs set', 'zfs destroy', 'zfs inherit', 'vm ', 'bhyve', 'ssh', 'service '):
             self.assertNotRegex(code, r'(^|[\s;|&(])%s' % re.escape(word), word)
         self.assertEqual(re.findall(r'\bzfs [a-z]+', code), ['zfs get'])
@@ -601,13 +725,13 @@ class FullDisk(Played):
 
     def test_a_log_that_cannot_be_written_stops_nothing(self):
         self.full('watcher.log')
-        self.status_at(30, swap=4)
+        self.status_at(30, rss=600 * 1024)
         self.watch()
         self.assertEqual((self.beats(), self.fails()), ([0, 10, 20], [30]))
 
     def test_the_end_mark_that_cannot_be_written(self):
         self.full('ended.new')
-        self.status(swap=4)
+        self.status(rss=600 * 1024)
         self.watch()
         self.assertEqual(self.fails(), [0])
 
@@ -630,11 +754,11 @@ class Killed(Played):
 
     def steps(self):
         self.watch(10, pid=True)
-        return int((self.fake / 'n').read_text())
+        return (self.fake / 'n').stat().st_size
 
     def test_killed_at_each_step(self):
         n = self.steps()
-        self.assertGreater(n, 60)
+        self.assertGreater(n, 100)
         seen = {}
         for k in range(1, n + 1):
             self.setUp()
@@ -666,12 +790,12 @@ class Killed(Played):
 
     def test_killed_while_it_ends_the_volume(self):
         """At each command of a look that finds a limit: at most one fail call, never a heartbeat."""
-        self.status(swap=4)
+        self.status(rss=600 * 1024)
         self.watch(pid=True)
-        n = int((self.fake / 'n').read_text())
+        n = (self.fake / 'n').stat().st_size
         for k in range(1, n + 1):
             self.setUp()
-            self.status(swap=4)
+            self.status(rss=600 * 1024)
             (self.fake / 'kill-at').write_text('%d\n' % k)
             self.watch(pid=True)
             (self.fake / 'kill-at').unlink()
@@ -776,7 +900,7 @@ class Driver(Played):
         self.assertEqual(self.act('finish').returncode, 0)
         self.assertEqual(len(self.rows()), 3, 'a dry run wrote')
         self.assertEqual(self.act('finish', '--apply').returncode, 0)
-        self.assertEqual(self.rows()[-1], {'end': te.iso(1810 + 120), 'minutes': 3})
+        self.assertEqual(self.rows()[-1], {'end': te.iso(1810 + 120), 'minutes': 3, 'run': RUN})
         again = self.act('finish', '--apply')
         self.assertEqual((again.returncode, 'has its end line' in again.stderr), (2, True))
         self.assertEqual(len(self.rows()), 4)
@@ -785,17 +909,17 @@ class Driver(Played):
         (self.w / 'minutes.jsonl').write_text('{"at":"2026-12-24T00:30:10Z","dataset_used_bytes":1,"heart')
         p = self.act('finish', '--apply')
         self.assertEqual((p.returncode, 'cut line' in p.stderr), (2, True))
-        self.assertEqual((self.w / 'minutes.jsonl').read_text()[-6:], ',"heart')
+        self.assertEqual((self.w / 'minutes.jsonl').read_text()[-7:], ',"heart')
 
     def test_status_reads_only(self):
         (self.w / 'end').write_text('%d\n' % (START + 86400))
         (self.w / 'dataset').write_text('zroot/x\n')
-        self.status_at(20, swap=4)
+        self.status_at(20, rss=600 * 1024)
         self.watch()
         before = self.tree()
         out = self.act('status').stdout
         self.assertIn('WATCHER no\nEND %d NOW %d\n' % (START + 86400, START + 20), out)
-        self.assertRegex(out, r'ENDED 2026-12-24T00:30:30Z swap 4096 bytes in use')
+        self.assertRegex(out, r'ENDED 2026-12-24T00:30:30Z memory 629145600 bytes')
         self.assertIn('LAST {"at":"2026-12-24T00:30:30Z"', out)
         self.assertEqual(self.tree(), before)
 
@@ -807,8 +931,8 @@ class Static(unittest.TestCase):
         self.assertTrue(text.startswith('#!/bin/sh\n'))
         self.assertEqual(subprocess.run(['dash', '-n', str(TOOL)], capture_output=True, text=True).stderr, '')
         code = '\n'.join(l.split(' # ')[0] for l in text.splitlines() if not l.lstrip().startswith('#'))
-        for form in (r'\[\[', r'\blocal\b', r'\bfunction\b', r"\$'", r'\bdeclare\b', r'<<<', r'\bpython', r'\bbash\b', r'&>', r'\$\{[A-Za-z_]+(:[0-9]|/|\^|,)',
-                     r'\bseq\b', r'\bflock\b', r'\bsetsid\b', r'\bnohup\b', r'==', r'\bsource\b', r'\$RANDOM', r'\bjq\b'):
+        for form in (r'\[\[', r'\blocal\b', r'\bfunction\b', r"(^|[\s(=;])\$'", r'\bdeclare\b', r'<<<', r'\bpython', r'\bbash\b', r'&>', r'\$\{[A-Za-z_]+(:[0-9]|/|\^|,)',
+                     r'\bseq\b', r'\bflock\b', r'\bsetsid\b', r'\bnohup\b', r'\[ [^\]\n]*==', r'\bsource\b', r'\$RANDOM', r'\bjq\b'):
             self.assertNotRegex(code, form)
 
     def test_no_function_of_50_lines(self):
@@ -819,9 +943,9 @@ class Static(unittest.TestCase):
             self.assertLess(end - i + 1, 50, lines[i])
 
     def test_nothing_of_a_host_in_the_text(self):
-        for f in (TOOL, HERE / 'canary-watch-vm.sh', Path(__file__)):
+        for f in (TOOL, HERE / 'canary-watch-vm.sh'):
             text = f.read_text() if f.exists() else ''
-            self.assertNotRegex(text, r'/home/[a-z]|/Users/|ssh-(rsa|ed25519) ')
+            self.assertNotRegex(text, r'/home/[a-z]|/Users/|ssh-(rsa|ed25519) |\b\d+\.\d+\.\d+\.\d+\b|([0-9a-f]{2}:){5}[0-9a-f]{2}')
 
     def test_the_limits_are_the_evaluators(self):
         text = TOOL.read_text()
@@ -843,9 +967,14 @@ HOMELABFS = nt.HOMELABFS.replace("refuse = '--refuse-all' in a\n", '''if a[0] ==
 refuse = '--refuse-all' in a
 ''', 1)
 assert "a[0] == 'metrics'" in HOMELABFS
-DEADMAN = 4  # the dead-man's time in these tests, for its 120 s
+DEADMAN = 6  # the dead-man's time in these tests, for its 120 s
+SWAPINFO_REAL = 'echo "Device 1K-blocks Used Avail Capacity"; echo "/dev/ada0p3 2097152 $(cat "$FAKE/swap-kib") 0 0%"'
 ZFS_REAL = '[ "$1 $2 $3 $4 $5" = "get -Hp -o value used" ] || exit 64\ncat "$FAKE/used"'
-SYSCTL_REAL = '[ "$*" = "-n kern.boottime" ] && echo "{ sec = $(cat "$FAKE/boot"), usec = 0 } x" || cat "$FAKE/forwarding"'
+SYSCTL_REAL = '''case "$*" in
+"-n kern.boottime") echo "{ sec = $(cat "$FAKE/boot"), usec = 0 } x" ;;
+"-n vm.stats.vm."*) printf '%s\\n' 1000 786432 262144 0 4096 ;;
+*) cat "$FAKE/forwarding" ;;
+esac'''
 
 
 def alive(pid):
@@ -861,7 +990,7 @@ class Real(unittest.TestCase):
     """The watcher beside the real dead-man: what ends the volume, and how soon."""
 
     def setUp(self):
-        self.r = nt.Rig(self, 'nfs7-serve.sh', dict(nt.SERVE_FAKES, zfs=ZFS_REAL, sysctl=SYSCTL_REAL), base=BASE)
+        self.r = nt.Rig(self, 'nfs7-serve.sh', dict(nt.SERVE_FAKES, zfs=ZFS_REAL, sysctl=SYSCTL_REAL, swapinfo=SWAPINFO_REAL), base=BASE)
         nt.serve_host(self.r)
         self.r.text = self.r.text.replace('\nGRACE_S=10\n', '\nGRACE_S=1\n').replace('\nPOLL_S=5\n', '\nPOLL_S=0.2\n') \
             .replace('\nREADY_S=15\n', '\nREADY_S=5\n').replace('\nDEADMAN_S=120\n', '\nDEADMAN_S=%d\n' % DEADMAN)
@@ -880,7 +1009,7 @@ class Real(unittest.TestCase):
         self.script.write_text(text)
         self.vol, self.w = self.rundir / NAME, self.rundir / 'watcher'
         model.ready_jail(self.r.fake, self.rundir)
-        for name, value in (('used', 1 << 30), ('history', 2500), ('boot', int(time.time()) - 5000)):
+        for name, value in (('used', 1 << 30), ('history', 2500), ('boot', int(time.time()) - 5000), ('swap-kib', 0)):
             (self.r.fake / name).write_text('%d\n' % value)
         (self.r.fake / 'status.json').write_text(NFSSTATUS % ('true', 'false'))
         self.env = {'PATH': '%s:/usr/bin:/bin:/usr/sbin:/sbin' % self.r.bin, 'FAKE': str(self.r.fake), 'LC_ALL': 'C'}
@@ -905,7 +1034,8 @@ class Real(unittest.TestCase):
         time.sleep(0.3)
 
     def watcher(self, *args, action='start', end=3600):
-        more = ('--dataset', 'zroot/hfs-canary/' + RUN, '--end', str(int(time.time()) + end)) if action == 'start' else ()
+        """END: seconds from now, for the first start; None for a later one, which keeps the run's."""
+        more = ('--dataset', 'zroot/hfs-canary/' + RUN) + (('--end', str(int(time.time()) + end)) if end else ()) if action == 'start' else ()
         return subprocess.run(['dash', str(self.script), action, '--run', RUN, '--name', NAME, '--apply', *more, *args],
                               env=self.env, capture_output=True, text=True, timeout=60)
 
@@ -925,8 +1055,10 @@ class Real(unittest.TestCase):
             time.sleep(0.05)
         return None
 
-    def started(self):
-        p = self.watcher()
+    def started(self, end=3600):
+        """As the driver does it: a heartbeat of its own right before, so the dead-man waits for the watcher's first."""
+        self.assertEqual(self.r.run('heartbeat', '--run', RUN, '--name', NAME, '--apply').returncode, 0)
+        p = self.watcher(end=end)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn('PASS watcher %d of %s runs' % (self.pid(), RUN), p.stdout)
         return self.pid()
@@ -994,7 +1126,7 @@ class Real(unittest.TestCase):
 
     def test_two_watchers(self):
         pid = self.started()
-        for p in (self.watcher(), self.watcher(action='run')):
+        for p in (self.watcher(end=None), self.watcher(action='run')):
             self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
         self.assertEqual(self.pid(), pid)
         self.assertTrue(alive(pid))
@@ -1004,7 +1136,7 @@ class Real(unittest.TestCase):
         pid = self.started()
         time.sleep(1)
         os.kill(pid, signal.SIGKILL)
-        new = self.started()
+        new = self.started(end=None)
         self.assertNotEqual(new, pid)
         self.assertIsNone(self.failed_within(2 * DEADMAN), self.log())
 

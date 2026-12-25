@@ -57,7 +57,8 @@ def smoke_line(workload, **more):
 def minutes(rss=lambda at: 100 << 20, serving=lambda at: True):
     begin, end, f3 = STEP_AT['watch'], STEP_AT['stop-workload'], STEP_AT['F3']
     rows = [{'at': iso(at), 'rss_bytes': rss(at), 'swap_bytes': 0, 'history_operations': 2000 + min(at, 12600) // 20,
-             'dataset_used_bytes': 1 << 30, 'serving': serving(at), 'heartbeat': True}
+             'dataset_used_bytes': 1 << 30, 'serving': serving(at), 'heartbeat': True,
+             'swap_total_bytes': 2 << 30, 'swap_out_pages': 0, 'free_bytes': 3 << 30, 'inactive_bytes': 1 << 30, 'laundry_bytes': 0}
             for at in range(begin + 60, end + 1, 60) if not f3 < at < f3 + FAILURE_TAKES['F3']]  # the watcher pauses in F3
     return ''.join(dump(r) for r in rows) + dump({'end': iso(end), 'minutes': len(rows), 'run': RUN})
 
@@ -260,7 +261,8 @@ class Good(Whole):
         for name in self.names():
             self.assertTrue(any(Path(name).match(pattern(p)) and name.count('/') == p.count('/') for p in listed), name)
         for p in listed:
-            self.assertTrue(any(Path(name).match(pattern(p)) for name in self.names()), p)
+            if p != 'watcher/ended':  # there only if the watcher ended the volume
+                self.assertTrue(any(Path(name).match(pattern(p)) for name in self.names()), p)
         self.assertEqual({line.split()[1] for line in out.getvalue().splitlines()}, {'CN4', 'CN5', 'CN6', 'CN7', 'CN8'})
 
     def test_a_report_may_be_added(self):
@@ -692,7 +694,7 @@ class Watcher(Whole):
         self.put_rows(rows)
 
     def test_the_limits(self):
-        for values, why in (({'rss_bytes': 512 << 20}, 'memory'), ({'swap_bytes': 1}, 'swap'), ({'history_operations': 13108}, 'history'),
+        for values, why in (({'rss_bytes': 512 << 20}, 'memory'), ({'history_operations': 13108}, 'history'),
                             ({'dataset_used_bytes': (2560 << 20) + 1}, 'dataset'), ({'serving': False}, 'not serving'),
                             ({'heartbeat': False}, 'not serving, or no heartbeat')):
             with self.subTest(why=why):
@@ -709,8 +711,8 @@ class Watcher(Whole):
         self.with_row(3000, **away)
         self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'no number')
         self.put('watcher/minutes.jsonl', minutes())
-        self.with_row(STEP_AT['F1'] + 60, serving=False, heartbeat=False, swap_bytes=4096)  # a limit holds there too
-        self.assertVerdict(ce.FAIL, 'watcher', 'swap')
+        self.with_row(STEP_AT['F1'] + 60, serving=False, heartbeat=False, rss_bytes=600 << 20)  # a limit holds there too
+        self.assertVerdict(ce.FAIL, 'watcher', 'memory')
 
     def test_a_gap_of_more_than_three_minutes(self):
         rows = self.rows()
@@ -749,9 +751,60 @@ class Watcher(Whole):
     def test_a_bad_line_does_not_hide_a_broken_limit_after_it(self):
         rows = self.rows()
         rows[0]['at'] = 'soon'
-        rows[40]['swap_bytes'] = 1
+        rows[40]['rss_bytes'] = 600 << 20
         self.put_rows(rows)
-        self.assertVerdict(ce.FAIL, 'watcher', 'swap')
+        self.assertVerdict(ce.FAIL, 'watcher', 'memory')
+
+    def test_the_hosts_swap_is_inconclusive_not_fail(self):
+        """Paul, 2026-12-25: f3's swap fills with Rocky's VM up; the watcher ends the canary at 75%.
+        That is the host, not HomelabFS: INCONCLUSIVE, unless something else failed."""
+        gib = 1 << 30
+        self.with_row(3000, swap_bytes=gib - 1)  # under 50% of 2 GiB: nothing
+        v = self.assertVerdict(ce.PASS)
+        self.assertIn('host swap: 0 bytes at %s, 0 at %s, 0 bytes an hour; the most %d of %d' % (iso(1860), iso(12600), gib - 1, 2 * gib), v['notes'])
+        self.with_row(3000, swap_bytes=gib)  # 50%: said
+        v = self.assertVerdict(ce.PASS)
+        self.assertIn('host: swap at 50%% or more from %s: %d of %d bytes' % (iso(3000), gib, 2 * gib), v['notes'])
+        self.with_row(3000, swap_bytes=gib + gib // 2 - 1)
+        self.assertVerdict(ce.PASS)
+        self.with_row(3000, swap_bytes=gib + gib // 2)  # 75%
+        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'host: swap at 75%% or more from %s' % iso(3000))
+        self.with_row(3060, rss_bytes=600 << 20)  # something else failed
+        self.assertVerdict(ce.FAIL, 'watcher', 'memory')
+
+    def test_the_growth_of_swap_is_said(self):
+        rows = self.rows()
+        for i, r in enumerate(rows[:-1]):
+            r['swap_bytes'] = i * 1000000
+        self.put_rows(rows)
+        v = self.assertVerdict(ce.PASS)
+        self.assertTrue(any(n.startswith('host swap: 0 bytes at') and n.split(', ')[2] == '56983240 bytes an hour; the most 170000000 of 2147483648' for n in v['notes']), v['notes'])
+        self.assertIn('NOTE host swap: ', self.run_eval()[1])
+
+    def test_pages_going_out_with_little_free(self):
+        low = dict(swap_out_pages=10, free_bytes=(1 << 30) - 1)
+        for n, want in ((4, ce.PASS), (5, ce.INCONCLUSIVE)):  # five lines a minute apart
+            self.put('watcher/minutes.jsonl', minutes(), seal=False)
+            for i in range(n):
+                self.with_row(3000 + 60 * i, **low)
+            v = self.assertVerdict(want)
+        self.assertIn('host: pages went out to swap from 240 s before %s on, with under 1073741824 bytes free' % iso(3240), v['parts']['watcher']['inconclusive'])
+        for values in (dict(low, swap_out_pages=0), dict(low, free_bytes=1 << 30)):  # one minute without: not steady
+            self.put('watcher/minutes.jsonl', minutes(), seal=False)
+            for i in range(9):
+                self.with_row(3000 + 60 * i, **(values if i == 4 else low))
+            self.assertVerdict(ce.PASS)
+
+    def test_a_hosts_number_that_was_not_read(self):
+        for key in ('swap_bytes', 'swap_total_bytes', 'swap_out_pages', 'free_bytes', 'inactive_bytes', 'laundry_bytes'):
+            self.with_row(3000, **{key: None})
+            self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'no number')
+            self.put('watcher/minutes.jsonl', minutes())
+
+    def test_the_watcher_ended_the_volume(self):
+        (self.ev / 'watcher' / 'ended').write_text('%s host: swap 1700000000 of 2147483648 bytes in use, 75%% or more\n' % iso(3000))
+        self.seal()
+        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'the watcher ended the volume: %s host: swap 1700000000' % iso(3000))
 
     def test_memory_that_rises_from_hour_to_hour(self):
         empty = self.top / 'empty'  # no record of F1: one series
@@ -773,8 +826,9 @@ class Watcher(Whole):
     def test_memory_is_judged_for_each_daemon_and_always_said(self):
         """Review uk5, E5: F1 kills the daemon. The hours before it and after it are two series, and the output names both."""
         v = self.verdict()
-        self.assertEqual(v['notes'], ['watched for 3 h 00 min; the plan wants 3 h', 'memory before F1: not judged, it needs four hours',
-                                      'memory after F1: not judged, it needs four hours'])
+        self.assertEqual(v['notes'], ['watched for 3 h 00 min; the plan wants 3 h',
+                                      'host swap: 0 bytes at %s, 0 at %s, 0 bytes an hour; the most 0 of 2147483648' % (iso(1860), iso(12600)),
+                                      'memory before F1: not judged, it needs four hours', 'memory after F1: not judged, it needs four hours'])
         self.assertIn('NOTE watched for 3 h 00 min; the plan wants 3 h\n', self.run_eval()[1])
         ev = ce.Evidence(self.ev)
         rows = [(T0 + at, (400 << 20) + (at if at < 7200 else at - 7200) * 4000) for at in range(-20 * 3600, 6 * 3600, 60)]
