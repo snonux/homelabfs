@@ -116,16 +116,11 @@ type Node struct {
 	journal       segment.Backend // ClientOptions.Journal, or nil: no check for earlier data
 	earlierMu     sync.Mutex      // guards earlier; a transition looks without installMu
 	earlier       earlierFinding
-	// phaseLook lets the look for earlier data read the whole disk for phase slots, and
-	// refuse this node's own chain if it holds one (lookAtEarlierData). The key for runs
-	// must set it on every node that has no runs; nothing sets it today, as no daemon can
-	// write a phase slot.
-	phaseLook bool
-	askTime   time.Duration // of one ask of a takeover step
-	answered  answeredGates // without Takeover: the answers of an earlier launch with it
-	closed    bool          // guarded by mu
-	closeOnce sync.Once
-	closeErr  error // written inside closeOnce
+	askTime       time.Duration // of one ask of a takeover step
+	answered      answeredGates // without Takeover: the answers of an earlier launch with it
+	closed        bool          // guarded by mu
+	closeOnce     sync.Once
+	closeErr      error // written inside closeOnce
 }
 
 // An uncertain closer cannot safely release its local exclusion even if its

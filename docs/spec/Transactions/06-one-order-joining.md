@@ -162,12 +162,10 @@ owner's delegation, and the owner may override.
      *Second step, built: the refusal.* The look for earlier data (`lookAtEarlierData`) names phase
      slots. Over another authority's chain it read the whole disk already; its refusal now adds
      `ErrPhaseSlots` with the first such file and slot, by default. Over the node's own chain the
-     look ends at the first frame of that authority, so it sees no phase slot behind it; with
-     `Node.phaseLook` it reads the whole disk and refuses the own chain too
-     (`UNSUPPORTED(phase-slots)`, kept like every finding; nothing is installed, so nothing is
-     written). Defaults taken: `phaseLook` is off, as it costs a read of every frame at each install
-     and no daemon can write a phase slot today; the key (4d-6) must set it on every node without
-     runs, which is one more of its conditions. A frame of the own chain that cannot be decoded is
+     look ended at the first frame of that authority; a running node's look now reads the whole
+     disk and refuses the own chain too (`UNSUPPORTED(phase-slots)`, kept like every finding;
+     nothing is installed, so nothing is written). It was a switch (`Node.phaseLook`, off) in the
+     second step and is the default since D1's first half, below. A frame of the own chain that cannot be decoded is
      no phase slot to the look, as it is no refusal without it: a power cut leaves such a frame, and
      the journal's readers decide on it.
      *Third step, built: the operator's command,* `authority-replace --config FILE --authority SRC
@@ -207,12 +205,12 @@ owner's delegation, and the owner may override.
      *V1, cured (4d-6, first step):* with the option a recorded pair is read again whole: each of
      A and B must be the launch that answers now and still eligible, and B must build the one
      order.
-     *D1:* by default a disk with phase slots is taken in silence whenever it holds a frame of the
-     authority that is asked for: A's disk under the old authority and under the successor, and
-     B's disk with a copy of A's journal under the old one. `phaseLook` cures that only in a build
-     that has it and sets it. So the key needs `phaseLook` on in every build that can meet such a
-     disk, and it needs something that a build before it already refuses, for an older build
-     cannot have the look.
+     *D1, first half cured (4d-6):* a running node's look for earlier data reads the whole disk by
+     default and refuses its own chain too if it holds a phase slot (`UNSUPPORTED(phase-slots)`);
+     the switch `phaseLook` is gone. It costs a read of every frame at each install. The offline
+     installer's look still ends at the first frame of the authority that is asked for; the node
+     looks again before it installs. *Second half, open:* a build before this one has no such
+     look, so the key needs something that an older build already refuses.
      Before `authorityReplaceOn` is set outside tests:
      *R1:* the file's rule takes more than the same closure with another B: a replica less in a
      volume, another generation or configuration of a volume, a fence less or another lineage,
