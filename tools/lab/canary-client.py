@@ -19,14 +19,18 @@ One round, in --dir (a directory of the canary's own below the mount point):
   4. read one older data file back with O_DIRECT and compare it
 The directory and the root of its mount are held open. Every call goes to the
 held directory and follows no symbolic link; before a round both are compared
-with what the paths lead to now, so nothing is written beside the mount.
+with what the paths lead to now, and the kernel is asked which mount an open
+directory is on, so nothing is written beside the mount or on one that hides it.
+A list of the directory alone never says that a file is missing: a name that
+the log wants and the list lacks is opened by its name too.
 
 The log outside the volume (--log) begins with the run's own random identity,
 which the ledger's chain starts from: no two runs have the same ledger. It
 gets a line before the round (INTENT) and one after every step that the
 volume acknowledged (ACK), then END; a failed check is written there too
 (FAILED) and stays. A line carries its own checksum. LOG.run keeps the
-identity and LOG.lock keeps a second workload out.
+identity, and a check compares the two. A lock on the log itself and on
+LOG.lock keeps a second workload out, whatever name the log is given by.
 
   fail     an acknowledged entry or file is missing, changed or in another
            place; the volume has an entry or a file that the log does not
@@ -34,8 +38,10 @@ identity and LOG.lock keeps a second workload out.
            round without its lines, or an earlier failure
   unknown  a round was cut off before its END (what it had not acknowledged
            may or may not be there), no round was completed, the log is
-           lost, the directory is no longer the one that was opened, or
-           something could not be read
+           lost or not this run's, a line of it was torn between two rounds,
+           the directory is no longer the one that was opened, a list and an
+           open by name do not agree, the client's own .nfsXXXX name of a
+           removed file is still there, or something could not be read
   pass     everything else. A cut round is never counted as passed.
 
 Exit status: 0 pass, 1 fail, 2 refused, 3 unknown.
@@ -47,6 +53,7 @@ import hashlib
 import importlib.util
 import math
 import os
+import re
 import signal
 import stat
 import sys
@@ -65,6 +72,7 @@ STEPS = ('ledger', 'file', 'remove')
 MARKS = ('START', 'STOP', 'READONLY', 'SKIP', 'RERR', 'TORN')  # lines between rounds
 EXIT = {'pass': 0, 'fail': 1, 'unknown': 3}
 NOFOLLOW = os.O_NOFOLLOW | os.O_CLOEXEC
+OWN_NAME = re.compile(r'\.nfs[0-9a-f]{8,}')  # Linux' NFS client: a removal of an open file is a rename to this
 
 
 class Moved(Exception):
@@ -77,6 +85,12 @@ def errname(e):
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def shown(name):
+    """A name from the volume for a line of text: a damaged directory may hold one that is no
+    text, or one with a line break."""
+    return name if re.fullmatch(r'[A-Za-z0-9._-]+', name) else ascii(name)
 
 
 def content(seed, n):
@@ -196,7 +210,13 @@ def _texts(text, seed, bad):
 
 def parse_log(text, seed):
     """(rounds, failures) of the outside log. A round is complete or cut."""
-    rounds, failures, cur = [], [], None
+    return read_rounds(text, seed)[:2]
+
+
+def read_rounds(text, seed):
+    """(rounds, failures, torn): torn counts the lines that were cut while no round was open.
+    What such a line said, a FAILED perhaps, is not known and never will be."""
+    rounds, failures, cur, torn = [], [], None, 0
 
     def bad(what):
         failures.append('outside log: ' + what)
@@ -207,6 +227,7 @@ def parse_log(text, seed):
         if not fields:
             bad('line %d is damaged' % i)
         elif fields[0] in MARKS:
+            torn += fields[0] == 'TORN' and not cur
             if cur:
                 cur['state'], cur = 'cut', None
             if fields[0] == 'READONLY' and rounds and fields[-1].isdigit():
@@ -218,6 +239,8 @@ def parse_log(text, seed):
             cur = _intent(fields, seed, first, rounds, bad)
             if cur:
                 rounds.append(cur)
+        elif fields[0] == 'ERR' and not cur and rounds and rounds[-1]['state'] == 'complete' and fields[1:2] == [str(rounds[-1]['n'])]:
+            pass  # END was in the log and its fsync failed: the log's own disk, after the round was whole
         elif fields[0] in ('ACK', 'READ', 'END', 'ERR'):
             if _step(fields, cur, bad):
                 cur = None
@@ -229,7 +252,9 @@ def parse_log(text, seed):
             bad('line %d is of no known kind' % i)
     if cur:
         cur['state'] = 'cut'
-    return rounds, failures
+    elif text and not text.endswith('\n'):  # the log ends in a cut line, and no round was open
+        torn += 1
+    return rounds, failures, torn
 
 
 # --- the ledger and the files on the volume -------------------------------------------------
@@ -319,7 +344,10 @@ def judge_files(seed, rounds, files, failures, unknown):
             failures.append('%s is not what was written' % name_of(n))
     wanted = {name_of(n) for n in present | maybe} | tmp
     for name in sorted(set(files) - wanted):
-        failures.append('%s is on the volume and belongs to no round' % name)
+        if OWN_NAME.fullmatch(name):  # removed while a process on this client had it open: gone at its last close
+            unknown.append('%s is the client\'s own name of a removed file that is still open' % name)
+        else:
+            failures.append('%s is on the volume and belongs to no round' % shown(name))
 
 
 def judge(seed, log_text, ledger, files):
@@ -331,7 +359,9 @@ def judge(seed, log_text, ledger, files):
         unknown.append('the outside log cannot be read: %s' % str(log_text).lstrip('!'))
         unreadable = True
     else:
-        rounds, failures = parse_log(log_text, seed)
+        rounds, failures, torn = read_rounds(log_text, seed)
+        if torn:
+            unknown.append('the outside log has %d torn line(s) between two rounds: what was said there is not known' % torn)
     if isinstance(ledger, str):
         if ledger == 'ENOENT' and any(r['acks'] for r in rounds):
             failures.append('the volume\'s directory is gone: everything acknowledged is lost')
@@ -353,15 +383,39 @@ def judge(seed, log_text, ledger, files):
 
 # --- the place: the directory and its mount, held open ------------------------------------------
 
-def mount_point(path, mountinfo='/proc/self/mountinfo'):
-    """The mount point that holds path: the longest, and of equal ones the last, which lies on top."""
-    best = ''
+def picked(path, mountinfo='/proc/self/mountinfo'):
+    """(mount point, mount ID) for path as nfs7-client.py's mount_of picks it: the longest
+    point, and of equal ones the last. A mount over a parent, or one moved over the point,
+    hides that one: on_top asks the kernel."""
+    best = ('', None)
     with open(mountinfo) as f:
         for line in f:
-            point = line.split()[4].replace('\\040', ' ')
-            if (path == point or path.startswith(point.rstrip('/') + '/')) and len(point) >= len(best):
-                best = point
+            fields = line.split()
+            point = fields[4].replace('\\040', ' ')
+            if (path == point or path.startswith(point.rstrip('/') + '/')) and len(point) >= len(best[0]):
+                best = (point, fields[0])
     return best
+
+
+def mount_point(path, mountinfo='/proc/self/mountinfo'):
+    return picked(path, mountinfo)[0]
+
+
+def mount_id(fd):
+    """The mount that an open file is on, as the kernel says it; None if it does not say."""
+    try:
+        with open('/proc/self/fdinfo/%d' % fd) as f:
+            for line in f:
+                if line.startswith('mnt_id:'):
+                    return line.split()[1]
+    except OSError:
+        pass
+    return None
+
+
+def on_top(fd, path):
+    """True if the mount that was looked at for path is the one fd is really on."""
+    return mount_id(fd) is not None and mount_id(fd) == picked(path)[1]
 
 
 def same(a, b):
@@ -386,18 +440,29 @@ def open_place(a):
     base.require_nfs(a.dir)  # again: what was opened is what was looked at
     if os.fstat(a.dirfd).st_dev != os.fstat(a.rootfd).st_dev:
         raise base.Refused('%s is not on the mount at %s' % (a.dir, a.point))
+    if not (on_top(a.dirfd, real) and on_top(a.rootfd, real)):
+        raise base.Refused('%s is not on the mount that /proc/self/mountinfo names for it: another mount hides that one' % a.dir)
 
 
 def still_there(a):
     """Before a round: the paths lead to the held directory and the held mount."""
     try:
         ok = same(os.stat(a.point), os.fstat(a.rootfd)) and same(os.stat(os.path.realpath(a.dir), follow_symlinks=False), os.fstat(a.dirfd))
-        ok = ok and mount_point(os.path.realpath(a.dir)) == a.point
+        ok = ok and mount_point(os.path.realpath(a.dir)) == a.point and reached(os.path.realpath(a.dir))
         base.require_nfs(a.dir)
     except (OSError, base.Refused) as e:
         raise Moved('%s cannot be compared with the directory that was opened: %s' % (a.dir, e))
     if not ok:
         raise Moved('%s is no longer the directory that was opened, or its mount is another' % a.dir)
+
+
+def reached(path):
+    """True if a new open of path lands on the mount that was looked at for it."""
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW)
+    try:
+        return on_top(fd, path)
+    finally:
+        os.close(fd)
 
 
 def read_name(a, name):
@@ -418,22 +483,55 @@ def list_names(dirfd):
         os.close(fd)
 
 
-def read_volume(run, a):
-    """(ledger, files) of the held directory; an error is kept by its name."""
+LOOKS = 3  # at a name that the list and an open by name do not agree on
+
+
+def wanted_names(a):
+    """The names that the log says must or may be on the volume."""
+    text = read_log(a.log)
+    if text.startswith('!'):
+        return []
+    rounds, _ = parse_log(text, a.seed)
+    present, maybe = expected_files(rounds)
+    return ['ledger'] + [name_of(n) for n in sorted(present | maybe)]
+
+
+def look(run, a, wanted):
+    """(names, read, hidden): one list through an open of its own, every name of it and every
+    wanted one read by its name. hidden: the wanted names that the list lacks and the open finds."""
     def get(name):
         try:
             return run.op('read-direct', read_name, a, name)[0]
         except FileNotFoundError:
-            return None  # removed between the list and the read
+            return None  # the list had it and it is gone, or neither has it
         except OSError as e:
             return errname(e)
+    names = run.op('list', list_names, a.dirfd)[0]
+    read = {n: get(n) for n in sorted(set(names) | set(wanted))}
+    return names, read, sorted(n for n in wanted if n not in names and read[n] is not None)
+
+
+def read_volume(run, a):
+    """(ledger, files) of the held directory; an error is kept by its name.
+
+    A list alone never says that a file is missing: a client may list from its memory, and a
+    list of several replies may end early. A name that the log wants and the list lacks is
+    opened by its name too. Missing is what both say; if they differ after LOOKS looks, that
+    name is not known."""
     try:
-        names = run.op('list', list_names, a.dirfd)[0]
+        wanted = wanted_names(a)
+        for i in range(LOOKS):
+            names, read, hidden = look(run, a, wanted)
+            if not hidden:
+                break
+            if i + 1 < LOOKS:
+                time.sleep(0.2)
     except OSError as e:
         return errname(e), {}
-    ledger = get('ledger') if 'ledger' in names else None
-    files = {n: get(n) for n in sorted(names) if n != 'ledger'}
-    return (b'' if ledger is None else ledger), {n: data for n, data in files.items() if data is not None}
+    for name in hidden:
+        read[name] = 'the list of the directory does not show it, an open by its name finds it'
+    ledger = read.pop('ledger', None)
+    return (b'' if ledger is None else ledger), {n: data for n, data in read.items() if data is not None}
 
 
 def read_log(path):
@@ -442,6 +540,29 @@ def read_log(path):
             return f.read()
     except OSError as e:
         return '!' + errname(e)
+
+
+def other_run(a, text):
+    """Why this log is not the log of the run that LOG.run names, or None."""
+    if text.startswith('!'):
+        return None
+    try:
+        with open(a.log + '.run', encoding='ascii', errors='replace') as f:
+            kept = f.read()
+    except OSError as e:
+        return 'the run\'s identity beside the log cannot be read: %s' % errname(e)
+    if kept != '%s\n' % ident_of(text):
+        return 'the log is of another run than the identity beside it'
+    return None
+
+
+def identified(a, text, v):
+    """v, never a pass for a log that is not shown to be this run's."""
+    why = other_run(a, text)
+    if why:
+        v['unknown'].append(why)
+        v['verdict'] = 'fail' if v['failures'] else 'unknown'
+    return v
 
 
 def full_check(run, a):
@@ -456,7 +577,7 @@ def full_check(run, a):
         before = read_log(a.log)
         ledger, files = read_volume(run, a)
         if read_log(a.log) == before:
-            return judge(a.seed, before, ledger, files)
+            return identified(a, before, judge(a.seed, before, ledger, files))
         time.sleep(0.2)
     v = judge(a.seed, before, 'busy', {})
     v['unknown'] = ['a workload wrote to the log every time the volume was read: check again when it has stopped']
@@ -476,23 +597,40 @@ def write_all(fd, data):
         data = data[os.write(fd, data):]
 
 
-class Log:
-    """The outside log: every line is on the disk before the next step."""
+def lock(fd, what):
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        raise base.Refused('another workload holds %s' % what)
 
-    def __init__(self, path, first):
+
+class Log:
+    """The outside log: every line is on the disk before the next step. The lifetime holds
+    a lock on the log itself; `locked` says that take_lock has it already."""
+
+    def __init__(self, path, first, locked=False):
         self.fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC, 0o600)
-        size = os.fstat(self.fd).st_size
-        if not size:
-            self.add(first)
-        elif os.pread(self.fd, 1, size - 1) != b'\n':  # the last lifetime died in a line: end it
-            write_all(self.fd, b'\n')
+        try:
+            if not locked:
+                lock(self.fd, path)
+            size = os.fstat(self.fd).st_size
+            if not size:
+                self.add(first)
+            elif os.pread(self.fd, 1, size - 1) != b'\n':  # the last lifetime died in a line: end it
+                write_all(self.fd, b'\n')
+        except BaseException:
+            os.close(self.fd)
+            raise
 
     def add(self, text):
+        text = text.encode('ascii', 'backslashreplace').decode().replace('\n', '\\n')  # one line, whatever a name holds
         write_all(self.fd, seal(text).encode())
         os.fsync(self.fd)
 
     def close(self):
-        os.close(self.fd)
+        if self.fd is not None:
+            os.close(self.fd)  # and the lock on the log is free
+            self.fd = None
 
 
 def one_round(run, a, log, st):
@@ -549,16 +687,23 @@ def read_older(run, a, log, st, tag):
 
 
 def take_lock(a):
-    """One workload on a log: a second one is refused before it writes anything."""
-    inside = os.path.realpath(a.log).startswith(os.path.realpath(a.dir).rstrip('/') + '/')
-    if inside or (base.REQUIRE_MOUNT is not None and base.mount_of(os.path.dirname(os.path.abspath(a.log)))[0] in ('nfs', 'nfs4')):
+    """One workload on a log: a second one is refused before it writes anything. The log is
+    known by where it really is, whatever name was given. Two locks: LOG.lock, for the time
+    before the log exists, and the log itself, which nobody tidies away."""
+    a.log = os.path.realpath(a.log)
+    inside = a.log.startswith(os.path.realpath(a.dir).rstrip('/') + '/')
+    if inside or (base.REQUIRE_MOUNT is not None and base.mount_of(os.path.dirname(a.log))[0] in ('nfs', 'nfs4')):
         raise base.Refused('the log %s must be outside the volume' % a.log)
     fd = os.open(a.log + '.lock', os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
     a.held.append(fd)
+    lock(fd, a.log + '.lock')
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        raise base.Refused('another workload holds %s.lock' % a.log)
+        fd = os.open(a.log, os.O_RDWR | os.O_APPEND | os.O_CLOEXEC | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return  # the first start: Log locks it when it makes it
+    a.held.append(fd)
+    lock(fd, a.log)
+    a.log_locked = True
 
 
 def lost(a, why):
@@ -592,9 +737,9 @@ def begin(run, a):
         raise base.Refused('--first, and %s is there' % a.log)
     text = read_log(a.log)
     ledger, files = read_volume(run, a)
-    v = judge(a.seed, text, ledger, files)
-    if v['failures'] or v['unreadable'] or (ledger and not ledger.endswith(b'\n')):
-        return None, v  # no write after a wrong entry, an unreadable volume or a cut ledger line
+    v = identified(a, text, judge(a.seed, text, ledger, files))
+    if v['failures'] or v['unreadable'] or other_run(a, text) or (ledger and not ledger.endswith(b'\n')):
+        return None, v  # no write after a wrong entry, an unreadable volume, a foreign log or a cut ledger line
     a.ident = ident_of(text)
     rounds, _ = parse_log(text, a.seed)
     entries, _, _ = parse_ledger(ledger, genesis(a.seed, a.ident))
@@ -626,7 +771,11 @@ def checked(run, a, log, life):
     """A full check in a lifetime. A failure is written to the log and stays."""
     v = full_check(run, a)
     if v['failures']:
-        log.add('FAILED %s' % v['failures'][0])
+        life['failed'] = life['failed'] or v['failures'][0]
+        try:
+            log.add('FAILED %s' % v['failures'][0])
+        except OSError as e:  # the log's own disk: the RESULT still says it
+            life['unlogged'] = errname(e)
     elif len(v['unknown']) > len(v['cut']):  # more than the cut rounds of earlier lifetimes, which stay unknown
         life['cause'] = v['unknown'][-1]
     return v
@@ -653,7 +802,6 @@ def rounds_of(run, a, log, st, life, stop):
 def stopped(run, a, log, st, life, cause):
     """The end of a lifetime that could not go on: the outcome of its last step is not known."""
     log.add(cause[0] if st['open'] else cause[1])
-    log.close()
     run.finish(False, verdict='unknown', lifetime_rounds=life['ran'], skipped_rounds=life['skipped'], **cause[2])
     return EXIT['unknown']
 
@@ -667,8 +815,15 @@ def w_paced(run, a):
         return EXIT[v['verdict']]
     stop = []
     signal.signal(signal.SIGTERM, lambda *_: stop.append('SIGTERM'))
-    life = {'start': time.monotonic(), 'slot': 0, 'done': 0, 'ran': 0, 'skipped': 0, 'why': 'rounds', 'cause': ''}
-    log = Log(a.log, header(a.seed, a.ident))
+    life = {'start': time.monotonic(), 'slot': 0, 'done': 0, 'ran': 0, 'skipped': 0, 'why': 'rounds', 'cause': '', 'failed': '', 'unlogged': ''}
+    log = Log(a.log, header(a.seed, a.ident), a.log_locked)
+    try:
+        return lifetime(run, a, log, st, life, stop)
+    finally:  # also when the log could not take a line
+        log.close()
+
+
+def lifetime(run, a, log, st, life, stop):
     log.add('START %.3f' % time.time())
     try:
         ok = rounds_of(run, a, log, st, life, stop)
@@ -678,11 +833,24 @@ def w_paced(run, a):
     except Moved as e:
         return stopped(run, a, log, st, life, ('STOP %.3f' % time.time(), 'STOP %.3f' % time.time(), {'moved': str(e)}))
     v = checked(run, a, log, life)
-    log.add('STOP %.3f' % time.time())
-    log.close()
-    if not ok and v['verdict'] == 'pass':  # what ended the lifetime is not there any more
-        v['verdict'] = 'unknown' if life['cause'] else 'fail'
-        v['unknown' if life['cause'] else 'failures'].append(life['cause'] or 'a check or a read-back in this lifetime failed')
+    try:
+        log.add('STOP %.3f' % time.time())
+    except OSError as e:
+        life['unlogged'] = life['unlogged'] or errname(e)
+    return finish(run, a, v, ok, life, stop)
+
+
+def finish(run, a, v, ok, life, stop):
+    """The lifetime's RESULT: what ended it stays in it, also if the last look no longer shows it."""
+    if life['failed'] and not v['failures']:
+        v['failures'].append('an earlier check in this lifetime failed: %s' % life['failed'])
+    elif not ok and not v['failures'] and not life['cause']:
+        v['failures'].append('a read-back in this lifetime failed')
+    elif not ok and life['cause'] and life['cause'] not in v['unknown']:
+        v['unknown'].append(life['cause'])
+    if life['unlogged']:
+        v['unknown'].append('the log could not take a line: %s' % life['unlogged'])
+    v['verdict'] = 'fail' if v['failures'] else 'unknown' if v['unknown'] else 'pass'
     run.finish(v['verdict'] == 'pass', lifetime_rounds=life['ran'], skipped_rounds=life['skipped'],
                ended_by=stop[0] if stop else life['why'], direct=not a.buffered, **v)
     return EXIT[v['verdict']]
@@ -710,7 +878,8 @@ def parser():
 
 def main(argv=None, out=sys.stdout):
     a = parser().parse_args(argv)
-    a.held, a.dirfd, a.rootfd, a.ident = [], None, None, None
+    a.held, a.dirfd, a.rootfd, a.ident, a.log_locked = [], None, None, None, False
+    a.log = os.path.realpath(a.log)  # one name for the log, the lock and the identity beside it
     run = base.Run(a.workload, 10**6, out)
     try:
         if not 0 < a.rounds <= MAX_ROUNDS or a.interval < 0 or not a.seed.isascii() or ' ' in a.seed or (a.first and a.resume):
