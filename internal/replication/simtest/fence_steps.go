@@ -6,6 +6,9 @@ import (
 	"crypto/sha256"
 	"slices"
 
+	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/fence"
 	takeover "git.buetow.org/homelabfs/internal/recovery/participant"
@@ -119,12 +122,39 @@ func (fw *FenceWorld) askNode(n Node, preds []record.NormalAuthority, r takeover
 		}
 		cfg.Closures = append(cfg.Closures, c)
 	}
-	door, err := takeover.NewDoor(func() error { return nil }) // this world has no emergency
+	attempt := reservedFor{fw.P2, r, preds, fw.Launch(NodeB)} // this world has no etcd here, and no emergency
+	door, err := takeover.NewDoor(func() error { return nil }, attempt)
 	if err == nil {
 		err = door.Open(cfg, func() error { return nil }) // nor an authority to install
 	}
 	if err != nil {
 		fw.fatal("steps of %s: %v", n, err)
 	}
-	return door.Ask(fw.Ctx, r)
+	return door.Ask(fw.Ctx, attempt.controller, r)
+}
+
+// reservedFor is what etcd has if the attempt of r was reserved as it should be.
+type reservedFor struct {
+	p          record.TransitionPromise
+	r          takeover.Request
+	preds      []record.NormalAuthority
+	controller record.Launch
+}
+
+func (e reservedFor) GetAttempt(_ context.Context, id fsapi.UUID) (coord.AttemptRecord, error) {
+	a := coord.Attempt{Attempt: id, Controller: coord.Launch{Node: e.controller.Node, Incarnation: e.controller.Incarnation}, Trigger: coord.TriggerSequencer}
+	for _, c := range e.r.Closes {
+		a.Predecessors = append(a.Predecessors, hexHash(c.Predecessor))
+	}
+	for _, p := range e.preds {
+		for _, v := range p.Volumes {
+			a.Members = append(a.Members, v.Volume)
+			a.Reserved = append(a.Reserved, coord.MemberReservation{Volume: v.Volume, History: cluster.History{Epoch: e.p.Epoch, CoordinatorTerm: e.p.Term}})
+		}
+	}
+	return coord.AttemptRecord{Attempt: a}, nil
+}
+
+func (e reservedFor) GetReservation(_ context.Context, v fsapi.UUID) (coord.ReservationRecord, error) {
+	return coord.ReservationRecord{Reservation: coord.Reservation{Volume: v, Attempt: e.r.Key.Attempt}}, nil
 }

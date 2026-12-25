@@ -116,7 +116,7 @@ func TestReviewT63OneVolumeIsComplete(t *testing.T) {
 // the node has its rights. Never both.
 func TestReviewT63NoInstallOverAnAnsweredGate(t *testing.T) {
 	gate := func(h *heldNode, n *Node, d *participant.Door) error {
-		_, err := d.Ask(h.t.Context(), h.ask(n, participant.StepGate))
+		_, err := askDoor(h.t.Context(), d, h.ask(n, participant.StepGate))
 		return err
 	}
 	for name, before := range map[string]bool{"before the door is shut": true, "after the look": false} {
@@ -166,7 +166,7 @@ func TestReviewT63AStoredGateHoldsTheNode(t *testing.T) {
 			h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
 			h.grants.say(errAway)
 			n := h.start()
-			if _, err := h.steps(n).Ask(t.Context(), h.ask(n, participant.StepGate)); err != nil {
+			if _, err := askDoor(t.Context(), h.steps(n), h.ask(n, participant.StepGate)); err != nil {
 				t.Fatal(err)
 			}
 			if err := n.Close(); err != nil {

@@ -46,11 +46,17 @@ const (
 	// ReasonSharedVolume: two predecessors of the request are over one volume.
 	// The promise for the first would make the second a conflict.
 	ReasonSharedVolume
+	_ // not-the-controller, which nobody is told any more
+	// ReasonDiffers: etcd's record of the attempt has another trigger, predecessor, volume or counter.
+	ReasonDiffers
+	// ReasonNotReserved: a volume of the predecessor is not reserved by the attempt.
+	ReasonNotReserved
 )
 
 func (r Reason) String() string {
 	return map[Reason]string{ReasonRevision: "registry-revision", ReasonExhausted: "counters-exhausted", ReasonRetired: "retired",
-		ReasonInvalid: "invalid-promise", ReasonSize: "answer-too-large", ReasonConflict: "conflict-too-large", ReasonSharedVolume: "two-predecessors-of-one-volume"}[r]
+		ReasonInvalid: "invalid-promise", ReasonSize: "answer-too-large", ReasonConflict: "conflict-too-large", ReasonSharedVolume: "two-predecessors-of-one-volume",
+		ReasonDiffers: "attempt-differs", ReasonNotReserved: "not-reserved"}[r]
 }
 
 // Refusal is an ErrNever with its reason. Epoch and Term are the floor at ReasonRevision and

@@ -68,8 +68,11 @@ func refusedAs(t *testing.T, r Request, err error, name string) record.StepRefus
 	if err == nil {
 		t.Fatalf("no refusal, want %s", name)
 	}
+	if shown, ok := errors.AsType[*shownError](err); ok {
+		err = shown.error // as if this asker had not been shown
+	}
 	ask := askOf(r)
-	body, ok := Refused{Err: err, Shown: true, Waiting: 1500 * time.Millisecond}.Reply(ask)
+	body, ok := Refused{Err: &shownError{err}, Waiting: 1500 * time.Millisecond}.Reply(ask)
 	if !ok || body.Name() != name {
 		t.Fatalf("%s (%v), want %s, for: %v", body.Name(), ok, name, err)
 	}
@@ -97,21 +100,21 @@ func TestRefusedFromTheRealError(t *testing.T) {
 		var barred error
 		_, d, door := behindDoor(t, func() error { return barred })
 		r := requestTo(t, StepGate, launch(nodeA, life1))
-		again, err := NewDoor(noEmergency)
+		again, err := NewDoor(noEmergency, &reservedAll{attempt: id(9), counter: 2})
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = again.Ask(t.Context(), r)
+		_, err = askDoor(t, again, r)
 		refusedAs(t, r, err, "PERSON(other)") // no steps
 		barred = errors.New("latched")
-		_, err = door.Ask(t.Context(), r)
+		_, err = askDoor(t, door, r)
 		refusedAs(t, r, err, "PERSON(emergency)")
 		barred = nil
 		done, err := door.Shut()
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = door.Ask(t.Context(), r)
+		_, err = askDoor(t, door, r)
 		refusedAs(t, r, err, "BUSY")
 		done(false)
 		d.node.busy <- struct{}{} // another request is being answered
@@ -143,8 +146,8 @@ func TestRefusedFromTheRealError(t *testing.T) {
 		_, d := fresh(t)
 		r := requestTo(t, StepGate, launch(nodeB, life1))
 		_, err := d.node.Handle(t.Context(), r)
-		for _, shown := range []bool{false, true} {
-			if body, ok := (Refused{Err: err, Shown: shown}).Reply(askOf(r)); ok || !reflect.DeepEqual(body, record.StepRefusal{}) {
+		for _, err := range []error{err, &shownError{err}} {
+			if body, ok := (Refused{Err: err}).Reply(askOf(r)); ok || !reflect.DeepEqual(body, record.StepRefusal{}) {
 				t.Fatalf("a request that no controller sends got %+v", body)
 			}
 		}
@@ -434,7 +437,8 @@ func TestRefusedOfManyErrors(t *testing.T) {
 		{"PERSON(other)", []error{&RevisionAhead{Promise: 3}}}, // without its number
 		{"PERSON(other)", []error{never(ReasonRevision, 0)}},
 		{"PERSON(other)", []error{never(0, 0)}},
-		{"PERSON(other)", []error{never(ReasonSharedVolume+1, 0)}},
+		{"PERSON(other)", []error{never(ReasonSharedVolume+1, 0)}}, // not-the-controller
+		{"PERSON(other)", []error{never(ReasonNotReserved+1, 0)}},
 		{"PERSON(other)", []error{&Refusal{Reason: ReasonRetired, Predecessor: record.Hash{0xff}}}}, // not asked for
 		{"PERSON(revision-ahead)", []error{ErrNotYet, &RevisionAhead{Promise: 3, Own: 2}}},
 		{"NEVER(retired)", []error{ErrNotYet, never(ReasonRetired, 0)}},
@@ -453,7 +457,7 @@ func TestRefusedOfManyErrors(t *testing.T) {
 	if got, ok := (Refused{}).Reply(askOf(r)); !ok || got.Name() != "PERSON(refused)" {
 		t.Fatalf("%+v", got)
 	}
-	if got, _ := (Refused{Err: ErrBusy, Shown: true, Waiting: -time.Hour}).Reply(askOf(r)); got.Waiting != 0 {
+	if got, _ := (Refused{Err: &shownError{ErrBusy}, Waiting: -time.Hour}).Reply(askOf(r)); got.Waiting != 0 {
 		t.Fatalf("%+v", got)
 	}
 	for _, other := range []record.StepRefusal{{Verdict: record.StepBusy}, {Verdict: record.StepNever, Reason: 2}, {Verdict: record.StepNotYet, Reason: 1}, {Verdict: record.StepNotYet, Reason: 10}, {Verdict: 9, Reason: 1}} {

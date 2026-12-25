@@ -30,3 +30,18 @@ func TestTakeoverWithTheBootGate(t *testing.T) {
 		}
 	}
 }
+
+// The door reads etcd by the client of the grants, and without one it knows no controller.
+func TestTakeoverReadsAttemptsByTheGrantClient(t *testing.T) {
+	g := &reopeningGrants{}
+	c := Config{AllOriginTakeover: true}
+	if got := serveReplication(c, nil, g).Takeover.Attempts; got != participant.Attempts(g) {
+		t.Fatalf("%T", got)
+	}
+	if got := serveReplication(c, nil, nil).Takeover.Attempts; got != nil {
+		t.Fatalf("%T", got)
+	}
+	if got := serveReplication(Config{}, nil, g).Takeover; got != nil {
+		t.Fatal("without the key")
+	}
+}

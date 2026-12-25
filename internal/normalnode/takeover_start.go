@@ -27,8 +27,23 @@ import (
 )
 
 // TakeoverOptions turns that start on. It needs Promises. Pause is the least time
-// between two grant reads of a startup floor that is not complete; zero is 5 s.
-type TakeoverOptions struct{ Pause time.Duration }
+// between two grant reads of a startup floor that is not complete; zero is 5 s. Attempts tells
+// from etcd whose a takeover attempt is; without it every ask is refused.
+type TakeoverOptions struct {
+	Pause    time.Duration
+	Attempts participant.Attempts
+}
+
+// noAttempts is a node without a client for etcd: nobody is the controller of anything.
+type noAttempts struct{}
+
+func (noAttempts) GetAttempt(context.Context, fsapi.UUID) (coord.AttemptRecord, error) {
+	return coord.AttemptRecord{}, errNoGrants
+}
+
+func (noAttempts) GetReservation(context.Context, fsapi.UUID) (coord.ReservationRecord, error) {
+	return coord.ReservationRecord{}, errNoGrants
+}
 
 const startupPause = 5 * time.Second
 
@@ -112,7 +127,11 @@ func (n *Node) startTakeover(ctx context.Context, controlDir string, cluster rec
 		return fmt.Errorf("answers of takeover steps: %w", err)
 	}
 	n.services = append(n.services, t.answers)
-	if t.door, err = participant.NewDoor(n.barred); err != nil {
+	attempts := o.Attempts
+	if attempts == nil {
+		attempts = noAttempts{}
+	}
+	if t.door, err = participant.NewDoor(n.barred, attempts); err != nil {
 		return err
 	}
 	n.takeover = t

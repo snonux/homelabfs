@@ -17,10 +17,9 @@ import (
 
 // Refused is an ask that got no answer. The zero values tell the asker least.
 type Refused struct {
-	Err error // of the Door
-	// Shown: etcd named the asker as the controller of the attempt. Without it the asker is told
-	// that it is refused, and no more. Only the check of who asks (slice 6d) may set it.
-	Shown bool
+	// Err is what the Door gave. It knows whether etcd named the asker as the controller of the
+	// attempt; without that the asker is told that it is refused, and no more.
+	Err error
 	// Waiting is since when the node is at the other request, or waits for the same thing.
 	Waiting time.Duration
 }
@@ -29,7 +28,7 @@ type Refused struct {
 // false for a request that no controller sends: then the session ends, and there is no reply.
 func (r Refused) Reply(ask record.StepAsk) (body record.StepRefusal, ok bool) {
 	body, ok = r.Named(ask)
-	if !ok || r.Shown {
+	if _, shown := errors.AsType[*shownError](r.Err); !ok || shown {
 		return body, ok
 	}
 	bare := record.StepRefusal{Ask: ask.Ask, Attempt: ask.Attempt, Step: ask.Step, Verdict: record.StepPerson, Reason: record.StepPersonRefused}
@@ -74,7 +73,7 @@ func (r Refused) Named(ask record.StepAsk) (body record.StepRefusal, ok bool) {
 
 // complete: the asker can act on it, and takes it (record.CheckStepReply).
 func complete(why *Refusal, ask record.StepAsk) bool {
-	if why.Reason < ReasonRevision || why.Reason > ReasonSharedVolume || why.Reason == ReasonRevision && why.Kept == 0 {
+	if why.Reason.String() == "" || why.Reason == ReasonRevision && why.Kept == 0 {
 		return false
 	}
 	for _, c := range ask.Closes {
@@ -120,10 +119,12 @@ func named(err error) (verdict uint8, reason uint16) {
 		return person(record.StepPersonOtherRequest)
 	case is(ErrUnknownPredecessor):
 		return person(record.StepPersonPredecessor)
-	case is(promise.ErrGrantDenied):
+	case is(promise.ErrGrantDenied, errDenied):
 		return person(record.StepPersonDenied)
-	case is(promise.ErrGrantUnreadable):
+	case is(promise.ErrGrantUnreadable, errUnread):
 		return person(record.StepPersonUnreadable)
+	case is(errNoAttempt):
+		return person(record.StepPersonAttemptUnknown)
 	case ahead != nil && ahead.Own != 0:
 		return person(record.StepPersonRevisionAhead)
 	case why != nil:

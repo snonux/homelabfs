@@ -35,6 +35,7 @@ import (
 	"git.buetow.org/homelabfs/internal/emergency/hostreg"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"golang.org/x/sys/unix"
 )
@@ -165,7 +166,8 @@ func serveReplication(c Config, roles *normalnode.RoleConfig, grants promise.Gra
 		r.Promises = &normalnode.PromiseOptions{Generation: generation, Grants: grants}
 	}
 	if c.AllOriginTakeover {
-		r.Takeover = &normalnode.TakeoverOptions{} // T6
+		attempts, _ := grants.(participant.Attempts)                 // the client of the grants; nobody asks it yet
+		r.Takeover = &normalnode.TakeoverOptions{Attempts: attempts} // T6
 	}
 	if c.AllOriginPlacement {
 		r.Placement = &normalnode.PlacementOptions{} // W6 (task q15)

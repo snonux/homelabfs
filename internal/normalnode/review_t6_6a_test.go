@@ -109,7 +109,7 @@ func TestReviewT66aStrangeStores(t *testing.T) {
 func TestReviewT66aTwoAnswers(t *testing.T) {
 	h := afterAnswer(t, participant.StepGate)
 	n := h.start()
-	if _, err := h.steps(n).Ask(t.Context(), h.ask(n, participant.StepPreserve)); err != nil {
+	if _, err := askDoor(t.Context(), h.steps(n), h.ask(n, participant.StepPreserve)); err != nil {
 		t.Logf("the second step: %v", err)
 	}
 	reviewDo(t, n.Close())

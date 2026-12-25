@@ -23,11 +23,11 @@ func behindDoor(t *testing.T, barred func() error) (*faultFS, daemon, *Door) {
 	t.Helper()
 	root := newDisk(t, 1, vfs.Lose)
 	d := start(t, root, launch(nodeA, life1))
-	door, err := NewDoor(barred)
+	door, err := NewDoor(barred, &reservedAll{attempt: id(9), counter: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := door.Ask(t.Context(), requestTo(t, StepGate, launch(nodeA, life1))); !errors.Is(err, ErrNoSteps) {
+	if _, err := askDoor(t, door, requestTo(t, StepGate, launch(nodeA, life1))); !errors.Is(err, ErrNoSteps) {
 		t.Fatalf("a door without steps: %v", err)
 	}
 	door.node = d.node
@@ -35,10 +35,10 @@ func behindDoor(t *testing.T, barred func() error) (*faultFS, daemon, *Door) {
 }
 
 func TestDoorNeedsAnEmergencyCheck(t *testing.T) {
-	if d, err := NewDoor(nil); d != nil || !errors.Is(err, ErrInvalid) {
+	if d, err := NewDoor(nil, &reservedAll{}); d != nil || !errors.Is(err, ErrInvalid) {
 		t.Fatalf("%v, %v", d, err)
 	}
-	d, err := NewDoor(noEmergency)
+	d, err := NewDoor(noEmergency, &reservedAll{attempt: id(9), counter: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestDoorNeedsAnEmergencyCheck(t *testing.T) {
 func TestDoorShut(t *testing.T) {
 	_, d, door := behindDoor(t, noEmergency)
 	ask := requestTo(t, StepGate, launch(nodeA, life1))
-	first, err := door.Ask(t.Context(), ask)
+	first, err := askDoor(t, door, ask)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestDoorShut(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := door.Ask(t.Context(), ask); !errors.Is(err, ErrInstalling) {
+		if _, err := askDoor(t, door, ask); !errors.Is(err, ErrInstalling) {
 			t.Fatalf("through a shut door: %v", err)
 		}
 		if _, err := door.Shut(); !errors.Is(err, ErrAsked) {
@@ -76,7 +76,7 @@ func TestDoorShut(t *testing.T) {
 			t.Fatalf("new steps behind a shut door: %v", err)
 		}
 		done(installed)
-		again, err := door.Ask(t.Context(), ask)
+		again, err := askDoor(t, door, ask)
 		if installed != errors.Is(err, ErrNoSteps) || !installed && (err != nil || string(again.Answer) != string(first.Answer)) {
 			t.Fatalf("installed %v: %v", installed, err)
 		}
@@ -95,7 +95,7 @@ func TestDoorWhileAsked(t *testing.T) {
 		}
 		return nil
 	})
-	if _, err := door.Ask(t.Context(), requestTo(t, StepGate, launch(nodeA, life1))); err != nil {
+	if _, err := askDoor(t, door, requestTo(t, StepGate, launch(nodeA, life1))); err != nil {
 		t.Fatal(err)
 	}
 	if !errors.Is(shut, ErrAsked) || !errors.Is(open, ErrAsked) || door.node != d.node {
@@ -118,7 +118,7 @@ func TestDoorInAnEmergency(t *testing.T) {
 	self := launch(nodeA, life1)
 	refused := func(r Request) {
 		t.Helper()
-		if resp, err := door.Ask(t.Context(), r); !errors.Is(err, ErrEmergency) || !errors.Is(err, why) || resp.Answer != nil {
+		if resp, err := askDoor(t, door, r); !errors.Is(err, ErrEmergency) || !errors.Is(err, why) || resp.Answer != nil {
 			t.Fatalf("step %d: %+v, %v", r.Key.Code, resp, err)
 		}
 	}
@@ -130,7 +130,7 @@ func TestDoorInAnEmergency(t *testing.T) {
 	if root.n != 0 || len(d.node.store.gates.stopped) != 0 {
 		t.Fatal("a refused ask did something")
 	}
-	barred, turns = nil, calls+2
+	barred, turns = nil, calls+3 // before the look, before the effect, before the answer goes out
 	ask := requestTo(t, StepGate, self)
 	refused(ask)
 	if root.n == 0 || len(d.node.store.gates.stopped) == 0 {
@@ -138,7 +138,7 @@ func TestDoorInAnEmergency(t *testing.T) {
 	}
 	refused(ask) // stored now
 	barred = nil
-	if resp, err := door.Ask(t.Context(), ask); err != nil || len(resp.Answer) == 0 {
+	if resp, err := askDoor(t, door, ask); err != nil || len(resp.Answer) == 0 {
 		t.Fatalf("after the emergency: %v", err)
 	}
 }
@@ -308,7 +308,7 @@ func TestDoorAsksBeforeItGetsSteps(t *testing.T) {
 	if !errors.Is(err, why) || door.node != nil {
 		t.Fatalf("%v", err)
 	}
-	if _, err := door.Ask(t.Context(), ask); !errors.Is(err, ErrNoSteps) {
+	if _, err := askDoor(t, door, ask); !errors.Is(err, ErrNoSteps) {
 		t.Fatalf("asked: %v", err)
 	}
 }
