@@ -589,12 +589,24 @@ cleanup_end() {
 	say "RESULT PASS cleanup: both hosts are as before prepare; the files of the run are in $E/home"
 }
 
+# journal_lost: no line in the journal, but the folders of a prepare or a
+# cleanup are there: the run began and what it did is not known. The dry run
+# says the same as the applied one (fourth look at tk5, F1).
+journal_lost() {
+	[ ! -s "$E/journal" ] || return 1
+	[ -e "$E/before" ] || [ -e "$E/prepare" ] || [ -e "$E/cleanup" ] || [ -e "$E/home" ] || return 1
+	LOST="this run's journal is gone or empty, but its folders of a prepare or a cleanup are there ($E). What it did is not known. A person brings the journal back (git, another copy) or looks at both hosts"
+}
+
 cleanup_dry() {
 	local rc=0
 	STEPS=$E/cleanup-dry
 	may_undo || rc=$?
 	if [ -s "$E/journal" ]; then
 		say "+ would undo, of what the journal names: $(sed -n 's/^[^ ]* intent //p' "$E/journal" | sort -u | paste -sd, -)"
+	elif journal_lost; then
+		say "RESULT STOP cleanup: $LOST. Nothing was changed"
+		return 1
 	else
 		say "no journal yet: nothing to undo"
 	fi
@@ -615,8 +627,8 @@ canary_cleanup() {
 	STEPS=$E/cleanup
 	canary_lock
 	if [ ! -s "$E/journal" ]; then
-		if [ -e "$E/before" ] || [ -e "$E/prepare" ] || [ -e "$E/cleanup" ] || [ -e "$E/home" ]; then
-			say "RESULT STOP cleanup: this run's journal is gone or empty, but its folders of a prepare or a cleanup are there ($E). What it did is not known, and nothing was changed. A person brings the journal back (git, another copy) or looks at both hosts"
+		if journal_lost; then
+			say "RESULT STOP cleanup: $LOST, and nothing was changed"
 			return 1
 		fi
 		canary_end
