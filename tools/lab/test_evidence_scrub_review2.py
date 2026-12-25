@@ -37,7 +37,6 @@ def scanned(*texts):
 
 
 class Text(unittest.TestCase):
-    @gap
     def test_a_disk_s_name_that_ends_in_a_line(self):
         """F1: the program ends with a traceback and exit 1, the number that also means "cleaned, look at this". Nothing was cleaned."""
         for text in ('/dev/disk/by-id/ata-Make_', 'by-id/usb-Make_Disk__\n', 'ID_SERIAL=Make_\n', 'ata-Make_Disk_ ...'):
@@ -149,7 +148,6 @@ class Printed(unittest.TestCase):
         """F5: a shell pattern gives several names, and argparse prints those that it did not want."""
         self.assertNotIn(MAC, self.check('run-' + MAC))
 
-    @gap
     def test_a_crash_is_exit_2(self):
         """F1: with exit 1 a script goes on with evidence that was not touched."""
         (self.d / 'a').write_text('by-id/ata-Make_ \n%s\n' % MAC)

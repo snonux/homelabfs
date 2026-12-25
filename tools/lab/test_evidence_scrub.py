@@ -384,6 +384,58 @@ class Outside(Base):
         self.assertEqual(self.tree(), before)
 
 
+class Status(Base):
+    """1 means "cleaned, look at this" or "found". No error ends with it."""
+    def main(self, *args):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            rc = scrub.main([str(self.d), *args])
+        return rc, out.getvalue()
+
+    def test_an_error_that_nobody_expected(self):
+        self.put(MAC)
+        for error in (AttributeError(MAC), RecursionError(MAC), MemoryError(), KeyboardInterrupt(), SystemExit(1)):
+            for args in ((), ('--check',)):
+                with self.subTest(error=type(error).__name__, args=args), mock.patch.object(scrub, 'examine', side_effect=error):
+                    rc, out = self.main(*args)
+                    self.assertEqual(rc, 2)
+                    self.assertRegex(out, r'^REFUSED .*%s; nothing was changed\n$' % type(error).__name__)
+                    self.assertEqual((self.d / 'a.txt').read_text(), MAC)
+
+    def test_an_error_after_the_first_rename_says_how_many(self):
+        for name in 'abc':
+            self.put(MAC, name)
+        real = os.rename
+
+        def broken(new, name, **kw):
+            if name == 'b':
+                raise ValueError(MAC)
+            return real(new, name, **kw)
+        with mock.patch.object(scrub.os, 'rename', broken):
+            rc, out = self.main()
+        self.assertEqual((rc, 'ValueError; 1 of 3 files are cleaned already: throw this copy away' in out, MAC in out), (2, True, False), out)
+        self.assertEqual(self.main()[0], 2)
+
+    def test_an_error_after_the_last_rename_does_not_say_that_nothing_changed(self):
+        self.put(MAC)
+        with mock.patch.object(scrub, 'print_looks', side_effect=OSError(5, 'Input/output error')):
+            rc, out = self.main()
+        self.assertEqual((rc, out), (2, 'REFUSED Input/output error; 1 of 1 files are cleaned already: %s\n' % scrub.AGAIN))
+
+    def test_a_disk_s_name_with_a_line_behind_its_number(self):
+        self.assertEqual(self.scrubbed('by-id/ata-Make_%s_ by-id/ata-_ by-id/_\n' % SERIAL, rc=1), 'by-id/ata-Make_SERIAL-1_ by-id/ata-_ by-id/_\n')
+
+    def test_an_output_that_nobody_reads(self):
+        self.put(MAC)
+        r = subprocess.run(['bash', '-c', '"$@" > /dev/full; echo $?', 'bash', sys.executable, '-B', str(TOOL), str(self.d), '--check'],
+                           text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(r.stdout, '2\n')
+
+    def test_without_its_other_file(self):
+        shutil.copy(TOOL, self.t / 'tool.py')
+        r = subprocess.run([sys.executable, '-B', str(self.t / 'tool.py'), str(self.d)], env={}, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual((r.returncode, r.stdout), (2, 'REFUSED ModuleNotFoundError in evidence_forms.py; nothing was changed\n'))
+
+
 class Keep(Base):
     def keep(self, text):
         p = self.t / 'keep'

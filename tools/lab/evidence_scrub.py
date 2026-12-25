@@ -40,7 +40,8 @@ leaves (.HEX.scrub-PID) show this, and a folder with such a file is refused: thr
 copy away and start again from a new copy of the raw evidence.
 
 Exit 0: nothing found, or all of it replaced. 1: --check found something, or something is
-left that a person must look at. 2: refused or failed.
+left that a person must look at. 2: refused or failed, whatever the error was, also one
+that nobody expected: the last line says whether files were changed.
 """
 import argparse
 import contextlib
@@ -48,9 +49,14 @@ import os
 import re
 import stat
 import sys
+import types
 
-import evidence_forms as forms
-from evidence_forms import KINDS
+try:
+    import evidence_forms as forms
+    from evidence_forms import KINDS
+except Exception as broken:  # Python itself would end with 1, which means "look at this" here
+    print('REFUSED %s in evidence_forms.py; nothing was changed' % type(broken).__name__)
+    sys.exit(2)
 
 NOT_SEEN = """Not seen, and not named either: names of hosts and users; keys; public IPv4 and other IPv6
 addresses; an address of the lab's own; a private IPv4 address written with dashes; base64
@@ -320,10 +326,10 @@ def unchanged(fd, name, e, show):
         raise Refused('%s changed meanwhile' % show(e.path))
 
 
-def rewrite(top, changed, texts, show):
-    """All new files first, then the names. Nothing has changed if this fails before the first name.
+def rewrite(top, changed, texts, show, done):
+    """All new files first, then the names; done counts those. Nothing has changed if this fails before the first name.
     After that the new files that are left stay, so that the next run refuses the folder."""
-    ready, renamed = [], 0
+    ready, done.of = [], len(changed)
     try:
         for e, text in zip(changed, texts):
             with folder(top, e.path) as (fd, name):
@@ -335,13 +341,9 @@ def rewrite(top, changed, texts, show):
             with folder(top, e.path) as (fd, name):
                 unchanged(fd, name, e, show)  # once more: a line written since then would be lost
                 os.rename(new, name, src_dir_fd=fd, dst_dir_fd=fd)
-            renamed += 1
-    except (OSError, Refused) as error:
-        why = str(error) if isinstance(error, Refused) else error.strerror
-        raise Refused('%s; %s' % (why, 'nothing was changed' if not renamed else
-                                  '%d of %d files are cleaned already: %s' % (renamed, len(ready), AGAIN))) from None
+                done.cleaned += 1
     finally:
-        for e, new in ready if not renamed else ():
+        for e, new in ready if not done.cleaned else ():
             with folder(top, e.path) as (fd, _):
                 os.unlink(new, dir_fd=fd)
 
@@ -410,20 +412,20 @@ def check(entries, trouble, scrubber):
     return 1
 
 
-def clean(top, entries, trouble, scrubber):
+def clean(top, entries, trouble, scrubber, done):
     changed = [e for e in entries if e.spans]
     texts = [scrubber.replace(e.text, e.spans) for e in changed]
     for e, text in zip(changed, texts):
         if scrubber.find(text):
-            raise Refused('%s still holds a value after it was cleaned; nothing was changed' % scrubber.masked(e.path))
-    rewrite(top, changed, texts, scrubber.masked)
+            raise Refused('%s still holds a value after it was cleaned' % scrubber.masked(e.path))
+    rewrite(top, changed, texts, scrubber.masked, done)
     looks = print_looks(entries, scrubber)
     print(NOT_SEEN)
     print('replaced: %s; to look at: %d; %d of %d files written' % (counts(entries, True), looks, len(changed), sum(not e.trouble for e in entries)))
     return 1 if trouble or looks else 0
 
 
-def run(args):
+def run(args, done):
     scrubber = Scrubber(read_keep(args.keep_from))
     top = os.open(args.directory.rstrip('/') or '/', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
@@ -433,9 +435,21 @@ def run(args):
             print('%s:-: %s' % (scrubber.masked(path), kind))
         if args.check:
             return check(entries, trouble, scrubber)
-        return clean(top, entries, trouble, scrubber)
+        return clean(top, entries, trouble, scrubber, done)
     finally:
         os.close(top)
+
+
+def refuse(why, done):
+    """Exit status 2, also if nobody reads the output any more."""
+    state = 'nothing was changed'
+    if done.cleaned:
+        state = '%d of %d files are cleaned already: %s' % (done.cleaned, done.of, AGAIN)
+    try:
+        print('REFUSED %s; %s' % (why, state), flush=True)
+    except (OSError, ValueError):
+        os.dup2(os.open(os.devnull, os.O_WRONLY), 1)  # or Python fails once more when it ends
+    return 2
 
 
 def main(argv=None):
@@ -444,13 +458,17 @@ def main(argv=None):
     p.add_argument('--check', action='store_true', help='change nothing; print file, line and kind')
     p.add_argument('--keep-from', action='append', default=[], metavar='FILE', help='keep the UUIDs that FILE lists')
     args = p.parse_args(argv)
+    done = types.SimpleNamespace(cleaned=0, of=0)
     try:
-        return run(args)
+        result = run(args, done)
+        sys.stdout.flush()
+        return result
     except Refused as error:
-        print('REFUSED %s' % error)
+        return refuse(error, done)
     except OSError as error:  # without its file name, which can hold a value
-        print('REFUSED %s; nothing was changed' % error.strerror)
-    return 2
+        return refuse(error.strerror, done)
+    except BaseException as error:  # its text can hold a value too
+        return refuse('for an error in this tool or a stop, %s' % type(error).__name__, done)
 
 
 if __name__ == '__main__':

@@ -330,7 +330,7 @@ def disk_names(v, is_known):
         else:
             yield serial(v, *m.span(1))
     for m in BY_ID.finditer(v):
-        name = re.sub(r'(?:-\d+:\d+)?(?:-part\d+)?$', '', m[1])
+        name = re.sub(r'(?:-\d+:\d+)?(?:-part\d+)?$', '', m[1]).rstrip('_')  # a script had no number to put behind the last _
         a, b = m.start(1), m.start(1) + len(name)
         if re.match(r'(?:wwn|dm|md|lvm|google)-|(?:nvme|scsi)-(?:eui|naa|nvme|uuid|[0-9a-f])', name):
             yield serial(v, a + name.index('-') + 1, b)
