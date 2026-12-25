@@ -228,7 +228,7 @@ func reviewSum(t *testing.T, kind int, edit func(*traced, *Config)) (sum string,
 	h, words := sha256.New(), map[string]int{}
 	for seed := range uint64(30) {
 		for _, l := range reviewLife(t, seed, kind, edit).lines {
-			fmt.Fprintln(h, l)
+			_, _ = fmt.Fprintln(h, l)
 			for _, w := range []string{"stream full", "uncertain", "not sent", "released", "session with", "already committed", "conflict", "barrier done", "lost", "hears 7"} {
 				if strings.Contains(l, w) {
 					words[w]++
