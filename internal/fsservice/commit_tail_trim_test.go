@@ -45,7 +45,7 @@ type trimTail struct {
 func newTrimTail(t *testing.T, interval int64, pass time.Duration) *trimTail {
 	t.Helper()
 	f := setup(t, "sim")
-	x := &trimTail{fixture: f, sim: f.c.Source.(*vfs.Simulator), src: &checkedSource{Filesystem: f.c.Source}}
+	x := &trimTail{fixture: f, sim: f.c.Source.(*vfs.Simulator), src: &checkedSource{Filesystem: &harmedSource{Filesystem: f.c.Source}}}
 	f.c.Source = x.src
 	f.c.Storage.Reuse, f.c.Storage.Trim = true, true
 	f.c.Storage.IntervalBytes = interval
