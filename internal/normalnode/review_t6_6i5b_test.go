@@ -53,7 +53,7 @@ func (c *toldClients) writer(node int, names ...string) {
 func (c *toldClients) stopping() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.fourth
+	return c.stops
 }
 
 func (c *toldClients) creates(node int, name string) fsapi.Errno {
@@ -75,11 +75,24 @@ func (c *toldClients) creates(node int, name string) fsapi.Errno {
 // D3 or D4 came to A, B or C, at each message and disk step, ends, and what it was told is what A has: OK only
 // with a published slot, Unavailable only without a claim, also after the others went on.
 func TestReviewT66i5bWhatTheClientsWereTold(t *testing.T) {
+	whatTheClientsWereTold(t, [2][]uint16{everyStep[:2], everyStep[1:2]})
+}
+
+// The same with a C2, behind a C1 and alone (T6 slice 6i-6).
+func TestWhatTheClientsWereToldBesideC2(t *testing.T) {
+	whatTheClientsWereTold(t, [2][]uint16{everyStep[2:], everyStep[3:]})
+}
+
+func whatTheClientsWereTold(t *testing.T, rows [2][]uint16) {
+	t.Helper()
 	for victim, name := range roleNames {
 		run := func(t *testing.T, seed uint64, at int) (points int, told map[fsapi.Errno]int, lateOK int) {
-			c := &toldClients{endless: at == 0, stopLife: newStopLife(t, seed, false, victim, at, at%2 == 0, false), open: map[string]*fsapi.Request{}, late: map[string]bool{}, code: map[string]fsapi.Errno{}}
+			c := &toldClients{endless: at == 0, stopLife: newStopLife(t, seed, false, victim, at, rows[at%2], false), open: map[string]*fsapi.Request{}, late: map[string]bool{}, code: map[string]fsapi.Errno{}}
 			var first sync.Once
-			hook := func(string) error {
+			hook := func(op string) error {
+				if !ofAnAnswer(op) {
+					return nil
+				}
 				first.Do(func() {
 					c.mine.Lock()
 					defer c.mine.Unlock()
@@ -198,7 +211,7 @@ func (p *pickyEtcd) GetReservation(ctx context.Context, v fsapi.UUID) (coord.Res
 	return r, err
 }
 
-// Nobody who is not entitled stops anything of a node that serves, with D3 or D4, in any role. The same steps and
+// Nobody who is not entitled stops anything of a node that serves, with any of the four steps, in any role. The same steps and
 // rights are behind this door as behind the node's own.
 func TestReviewT66i5bNothingBeforeTheRightOfTheAsker(t *testing.T) {
 	type wrong struct {
@@ -243,8 +256,7 @@ func TestReviewT66i5bNothingBeforeTheRightOfTheAsker(t *testing.T) {
 			if err := door.Open(steps, func() error { return nil }); err != nil {
 				t.Fatal(err)
 			}
-			door.Served(h.hash())
-			for _, step := range []uint16{participant.StepGate, participant.StepPreserve} {
+			for _, step := range everyStep {
 				r := h.ask(n, step)
 				if c.ask != nil {
 					c.ask(&r)
@@ -326,7 +338,6 @@ func TestReviewT66i5bALostAnswerAndASecondAsker(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				again.Served(h.hash())
 				var asks sync.WaitGroup
 				var mu sync.Mutex
 				got := map[record.UUID][][]byte{}
@@ -426,12 +437,14 @@ func TestReviewT66i5bABuildThatFailsBehindItsReserve(t *testing.T) {
 		c.room = nil // the Machine is refused, which is built behind the reserve
 	})
 	r := w.nodes[roleA].r
-	served := false
-	r.served = func(record.Hash) { served = true }
+	hash, err := record.NormalAuthorityHash(w.authority)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := r.Install(w.authority); !errors.Is(err, fsapi.Unsupported) || !strings.Contains(err.Error(), "room") {
 		t.Fatal("not the failure behind the reserve: ", err)
 	}
-	if served {
+	if _, none := r.roles.closureFor(hash); none == nil {
 		t.Fatal("it is served")
 	}
 	ledger := (&Node{repl: r}).ledgerFor(w.authority, r.local)

@@ -14,28 +14,23 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
-// One without the right hears the same whether this launch served under the predecessor, holds it, has another or
-// has no steps. The controller hears PERSON(other) of a served one, and what is unknown is named before that. It
-// asks for a promise: a D3 is answered there since slice 6i-5b.
-func TestReviewT66i5aServedIsToldToTheControllerOnly(t *testing.T) {
+// One without the right hears the same whether this launch holds the predecessor, has another or has no steps. The
+// controller hears PERSON(other) where there are none. Until slice 6i-6 the door also knew whether this launch had
+// served, and told the controller so; now it asks nobody that, so there is nothing that it could tell anyone.
+func TestReviewT66i5aTheStateIsToldToTheControllerOnly(t *testing.T) {
 	_, d, door := behindDoor(t, noEmergency)
 	s, _ := sessionsOf(t, door)
 	r := under(t, requestTo(t, StepPromise, launch(nodeA, life1)))
 	stranger, owner := dialled(t, s, launch(nodeC, life1)), dialled(t, s, controller)
-	hash := r.Closes[0].Predecessor
 	for _, state := range []struct {
 		name, told string
 		node       *Node
-		served     bool
-	}{{"held", "", d.node, false}, {"served", "PERSON(other)", d.node, true}, {"no steps", "PERSON(other)", nil, true}} {
+	}{{"held", "", d.node}, {"no steps", "PERSON(other)", nil}} {
 		done, err := door.Shut(record.Hash{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		door.node = state.node
-		if state.served {
-			door.Served(hash)
-		}
 		done(false)
 		if body := stranger.refused(t, r); body.Name() != "PERSON(refused)" || body.Detail != "" {
 			t.Fatalf("%s: %+v", state.name, body)

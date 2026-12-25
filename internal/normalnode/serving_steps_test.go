@@ -1,6 +1,6 @@
 package normalnode
 
-// D3 and D4 at a node that serves, at every message and every step of a disk (T6 slice 6i-5b, task ad5;
+// The steps at a node that serves, at every message and every step of a disk (T6 slices 6i-5b and 6i-6, task ad5;
 // docs/spec/Takeover/16-the-steps-at-a-serving-node.md). The node is one of a whole life: writes of B and C,
 // a denial, reads, a session that is lost, a snapshot and a checkpoint.
 
@@ -21,6 +21,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/sim"
@@ -29,14 +30,15 @@ import (
 )
 
 // stopLife is a life in which one node, the victim, is asked at the at-th thing that happens at it: a message
-// that it sends or gets, or a step of one of its disks. Its journals and its answers lose at a crash what is
-// not synced. No node has the snapshot gate and checkpoints beside clients, so there are two kinds of life.
+// that it sends or gets, or a step of one of its disks. Its journals, its answers and its promises lose at a crash
+// what is not synced. No node has the snapshot gate and checkpoints beside clients, so there are two kinds of life.
 type stopLife struct {
 	*clientWorld
 	checkpoints *retireWorld // nil in a life with a snapshot
 	victim, at  int
-	gate        bool // a D3 first, and the D4 behind its answer
-	power       bool // the journal of the victim takes nothing more from the answer to D4 on
+	row         []uint16 // the steps, one behind the answer to the other
+	power       bool     // the journal of the victim takes nothing more from the last answer on
+	floor       *liveFloor
 
 	journals [roles]*gcDisk
 	link     SnapshotLink
@@ -47,21 +49,53 @@ type stopLife struct {
 	door     *participant.Door
 	told     chan struct{}
 
-	mu       sync.Mutex
-	seen     int
-	fourth   bool              // D4 was asked: the next step at the disk of the answers begins its answer
-	sent     []transport.Frame // of the victim
-	mark     int               // how many of them there were when that answer was begun, -1 before
-	next     uint64            // the first frame of the victim's journal behind it
-	current  record.Hash       // the checkpoint that A had then
-	raw      map[uint16][]byte // the answers
-	fourthIs participant.Result
-	failed   error
+	mu      sync.Mutex
+	seen    int
+	stops   bool              // every right is being stopped
+	final   bool              // the last step was asked: the next write of an answer begins its answer
+	sent    []transport.Frame // of the victim
+	mark    int               // how many of them there were when that answer was begun, -1 before
+	next    uint64            // the first frame of the victim's journal behind it
+	current record.Hash       // the checkpoint that A had then
+	raw     map[uint16][]byte // the answers
+	finalIs participant.Result
+	failed  error
 }
 
-func newStopLife(t *testing.T, seed uint64, snapshot bool, victim, at int, gate, power bool) *stopLife {
+// liveFloor is the promise floor of a node, on its control disk, as Node.startPromises binds it. The first
+// authority that somebody asks about says whose it is.
+type liveFloor struct {
+	*promise.Store
+	t       *testing.T
+	root    promise.Root
+	changed func()
+	once    sync.Once
+}
+
+func (f *liveFloor) open(a record.NormalAuthority) *promise.Store {
+	f.once.Do(func() {
+		var err error
+		if f.Store, err = promise.Open(context.Background(), f.root, promise.Config{Cluster: a.Cluster, Generation: a.RecoveryGeneration}); err != nil {
+			f.t.Error(err)
+			return
+		}
+		for _, v := range a.Volumes {
+			if state, err := f.Startup(context.Background(), promise.Lineage{Cluster: a.Cluster, Generation: a.RecoveryGeneration, Volume: v.Volume}, nil, &noGrant{}); err != nil || state != promise.StartupReady {
+				f.t.Error(state, err)
+			}
+		}
+		if err := f.OnChange(f.changed); err != nil {
+			f.t.Error(err)
+		}
+	})
+	return f.Store
+}
+
+func (f *liveFloor) Closed(a record.NormalAuthority) error { return f.open(a).Closed(a) }
+
+func newStopLife(t *testing.T, seed uint64, snapshot bool, victim, at int, row []uint16, power bool) *stopLife {
 	t.Helper()
-	s := &stopLife{victim: victim, at: at, gate: gate, power: power, told: make(chan struct{}), mark: -1, raw: map[uint16][]byte{}}
+	s := &stopLife{victim: victim, at: at, row: row, power: power, told: make(chan struct{}), mark: -1, raw: map[uint16][]byte{}, answers: newStoreDisk(t, vfs.Config{})}
 	role := 0
 	edit := func(c *RoleConfig) {
 		disk := &gcDisk{faultDisk: &faultDisk{Simulator: c.Journals.(SegmentJournals).Backend.(*vfs.Simulator)}}
@@ -72,7 +106,15 @@ func newStopLife(t *testing.T, seed uint64, snapshot bool, victim, at int, gate,
 		if snapshot && role != roleC {
 			carrier.repl.attachSnapshotGate(carrier, nil)
 		}
-		s.givesRights(c, carrier.repl.local)
+		floor := fence.PromiseStore(openFloor{})
+		if role == victim {
+			s.floor = &liveFloor{t: t, root: s.answers, changed: func() { carrier.repl.lease.interrupt(errAuthorityFloor) }}
+			if err := carrier.repl.auth.SetPromiseFloor(s.floor); err != nil {
+				t.Fatal(err)
+			}
+			floor = s.floor
+		}
+		s.givesRights(c, carrier.repl.local, floor)
 		role++
 	}
 	if snapshot {
@@ -89,8 +131,7 @@ func newStopLife(t *testing.T, seed uint64, snapshot bool, victim, at int, gate,
 	})
 	r := s.nodes[victim].r
 	s.hash, s.rights = r.hash, r.roles.rights[r.hash]
-	s.answers = newStoreDisk(t, vfs.Config{})
-	s.store, s.door = s.doorOf(r.local, s.rights, true)
+	s.store, s.door = s.doorOf(r.local, s.rights, s.floor)
 	s.hooks()
 	return s
 }
@@ -107,12 +148,12 @@ func (s *stopLife) snapshots() {
 	})
 }
 
-// givesRights gives a role the rights of a node with ReplicationConfig.Takeover, over a floor that is open.
-func (s *stopLife) givesRights(c *RoleConfig, self record.Launch) {
+// givesRights gives a role the rights of a node with ReplicationConfig.Takeover, over floor.
+func (s *stopLife) givesRights(c *RoleConfig, self record.Launch, floor fence.PromiseStore) {
 	issued := new(sequencer.Issued)
 	c.rights = func(a record.NormalAuthority, hash record.Hash) (out []*fence.Participant, err error) {
 		for _, key := range participant.Rights(a, hash, self) {
-			cfg := fence.ParticipantConfig{Domain: fence.Domain{Key: key}, Predecessor: a, Store: openFloor{}}
+			cfg := fence.ParticipantConfig{Domain: fence.Domain{Key: key}, Predecessor: a, Store: floor, Grants: &noGrant{}}
 			if key.Kind == fence.SequencerGate {
 				cfg.Flush = issuedFrontier{issued}
 			}
@@ -127,7 +168,7 @@ func (s *stopLife) givesRights(c *RoleConfig, self record.Launch) {
 }
 
 // doorOf is the door of launch self at the victim, over the ledger that the node has for its steps.
-func (s *stopLife) doorOf(self record.Launch, rights []*fence.Participant, serves bool) (*participant.Store, *participant.Door) {
+func (s *stopLife) doorOf(self record.Launch, rights []*fence.Participant, floor *liveFloor) (*participant.Store, *participant.Door) {
 	s.t.Helper()
 	store, err := participant.OpenStore(s.t.Context(), s.answers, s.authority.Cluster, self.Node)
 	if err != nil {
@@ -138,13 +179,10 @@ func (s *stopLife) doorOf(self record.Launch, rights []*fence.Participant, serve
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	if err := door.Open(participant.Config{Self: self, Store: store, Promises: keptPromises{}, Revision: func() uint64 { return s.authority.RegistryRevision },
+	if err := door.Open(participant.Config{Self: self, Store: store, Promises: floor.open(s.authority), Revision: func() uint64 { return s.authority.RegistryRevision },
 		Closures: []participant.Closure{{Authority: s.authority, Rights: rights, Ledger: s.hosts[s.victim].ledgerFor(s.authority, self)}}},
 		func() error { return nil }); err != nil {
 		s.t.Fatal(err)
-	}
-	if serves {
-		door.Served(s.hash)
 	}
 	return store, door
 }
@@ -165,6 +203,7 @@ func (s *stopLife) request(step uint16) participant.Request {
 // hooks see everything that happens at the victim.
 func (s *stopLife) hooks() {
 	self := s.nodes[s.victim].launch.Node
+	s.net.closed = s.closed
 	s.net.refuse.set(func(f transport.Frame) error {
 		if f.Source == self || f.Destination == self {
 			s.happens()
@@ -186,7 +225,12 @@ func (s *stopLife) hooks() {
 		return nil
 	}
 	s.journals[s.victim].step.Store(&journal)
-	answer := func(string) error { s.answering(); return nil }
+	answer := func(op string) error {
+		if ofAnAnswer(op) {
+			s.answering()
+		}
+		return nil
+	}
 	s.answers.step.Store(&answer)
 	if s.victim != roleA || s.checkpoints == nil {
 		return
@@ -221,11 +265,14 @@ func (s *stopLife) happens() {
 	}
 }
 
-// answering runs at the first step of the answer to D4: from here on somebody may hear it.
+// ofAnAnswer tells the steps of the control disk for an answer from those for a promise, which come before.
+func ofAnAnswer(op string) bool { return strings.Contains(op, participant.Directory) }
+
+// answering runs at the first step of the last answer: from here on somebody may hear it.
 func (s *stopLife) answering() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.fourth || s.mark >= 0 {
+	if !s.final || s.mark >= 0 {
 		return
 	}
 	s.mark, s.next, s.current = len(s.sent), 1, s.pointed()
@@ -238,18 +285,26 @@ func (s *stopLife) answering() {
 	}
 }
 
-// stop asks in the middle of what happens. When it returns every right is stopped, and D4 runs beside.
+// stop asks in the middle of what happens. When it returns every right is stopped. The first step that waits for what
+// goes on runs beside, and so does the rest of the row.
 func (s *stopLife) stop() {
-	if s.gate {
-		s.ask(participant.StepGate)
+	row := s.row
+	for len(row) > 1 && (row[0] == participant.StepGate || row[0] == participant.StepPromise) { // they wait for nothing
+		s.ask(row[0])
 		s.admitsNothing()
+		row = row[1:]
 	}
 	s.mu.Lock()
-	s.fourth = true
+	s.stops = true
 	s.mu.Unlock()
 	go func() {
 		defer close(s.told)
-		s.ask(participant.StepPreserve)
+		for i, step := range row {
+			s.mu.Lock()
+			s.final = i == len(row)-1
+			s.mu.Unlock()
+			s.ask(step)
+		}
 	}()
 	for _, r := range s.rights {
 		select {
@@ -270,8 +325,8 @@ func (s *stopLife) ask(step uint16) {
 	switch {
 	case err != nil || len(a.Results) != 1:
 		s.failed = errors.Join(s.failed, fmt.Errorf("step %s: %+v: %w", stepNames[step], a, err))
-	case step == participant.StepPreserve:
-		s.fourthIs = a.Results[0]
+	case step == s.row[len(s.row)-1]:
+		s.finalIs = a.Results[0]
 	}
 	s.raw[step] = got.Answer
 }
@@ -285,20 +340,18 @@ func (s *stopLife) admitsNothing() {
 	}
 }
 
-// refusesPromises: this launch served, so it gives no C1 and no C2, and nothing of them has an effect.
-func (s *stopLife) refusesPromises(when string) {
-	s.t.Helper()
-	for _, step := range promiseSteps {
-		if r, err := askDoor(s.t.Context(), s.door, s.request(step)); !errors.Is(err, participant.ErrServed) || r.Answer != nil {
-			s.t.Fatalf("%s, %s: %v", when, stepNames[step], err)
-		}
-	}
+// closed: the promise of the victim closes the authority there. No session with it begins any more.
+func (s *stopLife) closed() bool {
+	return errors.Is(s.floor.Closed(s.authority), promise.ErrClosed)
 }
 
 // opens gives A the sessions again that a refusal ended.
 func (s *stopLife) opens() {
 	s.net.settle()
 	for _, i := range []int{roleB, roleC} {
+		if s.closed() && (s.victim == roleA || s.victim == i) {
+			continue
+		}
 		at := [2]int{roleA, i}
 		if now := s.net.b.sessions[at]; !s.nodes[roleA].r.SessionReady(now) || !s.nodes[i].r.SessionReady(now) {
 			s.away(i, now)
@@ -364,7 +417,7 @@ func (s *stopLife) life() (ends []string) {
 func (s *stopLife) patience() time.Duration {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.fourth {
+	if s.stops {
 		return 50 * time.Millisecond
 	}
 	return time.Second
@@ -393,7 +446,7 @@ func declines(body []byte) bool {
 	return err == nil && ok && c.Choice == 2
 }
 
-// judge holds the life against the answer to D4, and then the disk after a crash.
+// judge holds the life against the last answer, and then the disk after a crash.
 func (s *stopLife) judge() {
 	s.t.Helper()
 	s.mu.Lock()
@@ -401,8 +454,8 @@ func (s *stopLife) judge() {
 	if s.failed != nil {
 		s.t.Fatal(s.failed)
 	}
-	if got := s.fourthIs; got.RAM != participant.RAMEmpty || len(got.Frames) != 0 || s.mark < 0 {
-		s.t.Fatalf("D4 says %+v", got)
+	if got := s.finalIs; s.mark < 0 || s.ends(participant.StepPreserve) && (got.RAM != participant.RAMEmpty || len(got.Frames) != 0) {
+		s.t.Fatalf("the last answer says %+v", got)
 	}
 	replies := 0
 	for _, f := range s.sent[s.mark:] {
@@ -422,6 +475,57 @@ func (s *stopLife) judge() {
 	s.crashes()
 }
 
+// ends: step is the last of the row.
+func (s *stopLife) ends(step uint16) bool { return s.row[len(s.row)-1] == step }
+
+// grantOf is the slot that a frame grants, or 0.
+func grantOf(raw []byte) uint64 {
+	if r, err := record.DecodeNormal(raw); err == nil {
+		if g, ok := r.Payload.(record.NormalGrant); ok {
+			return g.Slot.Serial
+		}
+	}
+	return 0
+}
+
+// closedAt holds a C2 against what the journal of the victim has behind the crash: refs, and granted as its highest
+// grant. The answer names each right, for A with exactly that slot, which is no lower than any grant that it sent.
+// Last is a frame that is there, and behind it are only refusals to choose, which need no right.
+func (s *stopLife) closedAt(refs []record.NormalRef, granted uint64) {
+	s.t.Helper()
+	self := s.nodes[s.victim].r.local
+	var want []participant.Right
+	for _, key := range participant.Rights(s.authority, s.hash, self) {
+		r := participant.Right{Kind: key.Kind}
+		if key.Kind == fence.SequencerGate {
+			r.Frontier = granted
+		}
+		want = append(want, r)
+	}
+	if got := s.finalIs; got.Outcome != participant.Done || !slices.Equal(got.Rights, want) {
+		s.t.Errorf("C2 says %+v, and the disk %+v", got.Rights, want)
+	}
+	for _, f := range s.sent {
+		if serial := grantOf(f.Body); s.victim == roleA && serial > granted {
+			s.t.Errorf("slot %d was granted, and A closes at %d", serial, granted)
+		}
+	}
+	before := refs
+	for len(before) > 0 && before[len(before)-1].Sequence >= s.next {
+		before = before[:len(before)-1]
+	}
+	switch got := s.finalIs; {
+	case got.Last == nil:
+		if got.LastState != participant.NoLast || len(before) > 0 {
+			s.t.Errorf("C2 names no last frame (%v), and %d are there", got.LastState, len(before))
+		}
+	case !slices.Contains(refs, *got.Last):
+		s.t.Errorf("the last frame of C2 is not on the disk: %+v", *got.Last)
+	case len(before) > 0 && got.Last.Sequence > before[len(before)-1].Sequence:
+		s.t.Errorf("the last frame of C2 is one from behind its answer: %+v", *got.Last)
+	}
+}
+
 // crashes cuts the power of the victim. What it had told anybody by the answer is on its disk, and behind the
 // answer is no frame that needs a right.
 func (s *stopLife) crashes() {
@@ -431,15 +535,20 @@ func (s *stopLife) crashes() {
 	disk.Crash()
 	stream := originStream(s.authority, self.local.Node, self.roles.cfg.Journal)
 	var refs []record.NormalRef
+	granted := uint64(0)
 	if self.roles.cfg.Journals.(*SharedJournals).opened(stream) != nil {
 		if err := segment.ScanOriginSource(s.t.Context(), disk, stream, sharedLimits, func(ref record.NormalRef, raw []byte) error {
 			if refs = append(refs, ref); ref.Sequence >= s.next && !declines(raw) {
 				s.t.Errorf("%s was written behind the answer", bodyName(raw))
 			}
+			granted = max(granted, grantOf(raw))
 			return nil
 		}); err != nil {
 			s.t.Fatal(err)
 		}
+	}
+	if s.ends(participant.StepRights) {
+		s.closedAt(refs, granted)
 	}
 	sent := s.sent
 	if s.power {
@@ -461,13 +570,16 @@ func (s *stopLife) starts() {
 	s.answers.step.Store(nil)
 	s.answers.Crash()
 	self := record.Launch{Node: s.nodes[s.victim].launch.Node, Incarnation: sim.UUID(s.seed, "the next launch")}
-	rights := RoleConfig{}
-	s.givesRights(&rights, self)
+	rights, floor := RoleConfig{}, &liveFloor{t: s.t, root: s.answers, changed: func() {}}
+	if err := floor.Closed(s.authority); errors.Is(err, promise.ErrClosed) != keepsPromise(s.row) {
+		s.t.Fatal("the floor of the next launch: ", err)
+	}
+	s.givesRights(&rights, self, floor)
 	again, err := rights.rights(s.authority, s.hash)
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	store, door := s.doorOf(self, again, false)
+	store, door := s.doorOf(self, again, floor)
 	if err := store.Held(s.hash); !errors.Is(err, participant.ErrGatesStopped) || errors.Is(err, participant.ErrGatesUnanswered) {
 		s.t.Fatal("the next launch may install it: ", err)
 	}
@@ -486,7 +598,6 @@ func (s *stopLife) starts() {
 // runs is one life with its judgement.
 func (s *stopLife) runs() {
 	s.t.Helper()
-	s.refusesPromises("before")
 	s.life()
 	s.mu.Lock()
 	missed := s.seen < s.at
@@ -497,10 +608,9 @@ func (s *stopLife) runs() {
 	select {
 	case <-s.told:
 	case <-time.After(gcWait):
-		s.t.Fatal("D4 gets no answer")
+		s.t.Fatal("the last step gets no answer")
 	}
 	s.admitsNothing()
-	s.refusesPromises("after")
 	by := []int{s.victim}
 	if s.victim == roleA {
 		by = []int{roleB, roleC}
@@ -522,13 +632,25 @@ func (s *stopLife) runs() {
 // Each node is asked at each point of its life, once a D3 whose answer is there before that point goes on, with
 // the D4 behind it, and once a D4 alone.
 func TestD3AndD4AtEveryPointOfALife(t *testing.T) {
+	atEveryPoint(t, func(int) [2][]uint16 { return [2][]uint16{everyStep[:2], everyStep[1:2]} })
+}
+
+// The same with a C2 at the end: once alone, as at a node that heard nothing before, and once behind the C1 or behind
+// all three steps of its attempt. The promise closes the floor of the node in the middle of what it does.
+func TestC2AtEveryPointOfALife(t *testing.T) {
+	atEveryPoint(t, func(at int) [2][]uint16 { return [2][]uint16{everyStep[at%2*2:], everyStep[3:]} })
+}
+
+// atEveryPoint is one life for each point of a whole one and each of the two rows of steps that rows gives it.
+func atEveryPoint(t *testing.T, rows func(at int) [2][]uint16) {
+	t.Helper()
 	for _, l := range []struct {
 		name     string
 		victim   int
 		snapshot bool
 		least    int
 	}{{"A", roleA, false, 60}, {"B", roleB, false, 20}, {"C", roleC, false, 40}, {"A with a snapshot", roleA, true, 40}, {"B with a snapshot", roleB, true, 20}} {
-		whole := newStopLife(t, 9900, l.snapshot, l.victim, 0, true, false)
+		whole := newStopLife(t, 9900, l.snapshot, l.victim, 0, everyStep, false)
 		ends := whole.life()
 		for _, end := range ends {
 			if !strings.HasSuffix(end, " "+fsapi.OK.Error()) && !strings.HasSuffix(end, " <nil>") && end != "again "+fsapi.Exists.Error() {
@@ -542,11 +664,11 @@ func TestD3AndD4AtEveryPointOfALife(t *testing.T) {
 			t.Fatal("a life without a checkpoint")
 		}
 		for at := 1; at <= whole.seen; at++ {
-			for _, gate := range []bool{true, false} {
-				t.Run(fmt.Sprintf("%s/%d/gate=%v", l.name, at, gate), func(t *testing.T) {
+			for i, row := range rows(at) {
+				t.Run(fmt.Sprintf("%s/%d/%d", l.name, at, row), func(t *testing.T) {
 					t.Parallel()
 					// Each point has both, a power cut at the answer and a life that goes on.
-					newStopLife(t, 10000+uint64(at), l.snapshot, l.victim, at, gate, (at%2 == 0) == gate).runs()
+					newStopLife(t, 10000+uint64(at), l.snapshot, l.victim, at, row, at%2 == i).runs()
 				})
 			}
 		}

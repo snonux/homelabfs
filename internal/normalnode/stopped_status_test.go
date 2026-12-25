@@ -119,31 +119,26 @@ func TestAFailedStoreStopsNothingByItself(t *testing.T) {
 	h.tells(n, "nobody asked", "")
 }
 
-// A kept promise decides, with an answer or without: no restart helps. The door of the node keeps none
-// before slice 6i-6, so this one does it in its place, over the same steps.
+// A kept promise decides, with an answer or without: no restart helps, and the next start says the same.
 func TestAStoppedNodeThatKeptAPromise(t *testing.T) {
-	for _, step := range []uint16{participant.StepPromise, participant.StepRights} {
-		h, n, root := serves(t, roleC)
-		steps, err := n.stepsUnder(h.auth, h.hash())
-		if err != nil {
-			t.Fatal(err)
+	for role := range roleNames {
+		for _, step := range promiseSteps {
+			for _, answered := range []bool{true, false} {
+				h, n, root := serves(t, role)
+				ask := h.ask(n, step)
+				if !answered {
+					root.fail = ask.Key.Attempt.String()
+				}
+				if _, err := askDoor(t.Context(), n.takeover.door, ask); answered != (err == nil) || !answered && !errors.Is(err, participant.ErrFailed) {
+					t.Fatal(err)
+				}
+				if err := n.promises.Shut(h.auth); !errors.Is(err, promise.ErrClosed) {
+					t.Fatal(err)
+				}
+				h.tells(n, "the promise is kept", HeldClosed)
+				h.held(h.restarted(n), HeldClosed, FloorComplete)
+			}
 		}
-		door, err := participant.NewDoor(func() error { return nil }, &attemptsOver{h}, time.Minute)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := door.Open(steps, func() error { return nil }); err != nil {
-			t.Fatal(err)
-		}
-		ask := h.ask(n, step)
-		root.fail = ask.Key.Attempt.String()
-		if _, err := askDoor(t.Context(), door, ask); !errors.Is(err, participant.ErrFailed) {
-			t.Fatal(err)
-		}
-		if err := n.promises.Shut(h.auth); !errors.Is(err, promise.ErrClosed) {
-			t.Fatal(err)
-		}
-		h.tells(n, "the promise is kept", HeldClosed)
 	}
 }
 

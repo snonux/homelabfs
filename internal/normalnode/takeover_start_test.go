@@ -145,11 +145,16 @@ func (h *heldNode) held(n *Node, reason, floor string) Held {
 
 func (h *heldNode) promise(epoch uint64) []byte {
 	h.t.Helper()
+	return h.promiseAt(epoch, h.auth.RegistryRevision)
+}
+
+func (h *heldNode) promiseAt(epoch, revision uint64) []byte {
+	h.t.Helper()
 	hash, err := record.NormalAuthorityHash(h.auth)
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	raw, err := record.EncodeTransitionPromise(record.TransitionPromise{Transition: id(90), PredecessorAuthority: hash, RegistryRevision: h.auth.RegistryRevision, Epoch: epoch, Term: epoch,
+	raw, err := record.EncodeTransitionPromise(record.TransitionPromise{Transition: id(90), PredecessorAuthority: hash, RegistryRevision: revision, Epoch: epoch, Term: epoch,
 		Exclusions: []record.NormalRef{{Stream: record.OriginStream{Cluster: id(1), Volume: id(13), Generation: id(14), Configuration: id(15), Epoch: 1, Origin: id(3), Journal: id(6)},
 			Sequence: 1, Creator: record.Launch{Node: id(3), Incarnation: id(30)}, Kind: record.NormalCloseKind, SHA256: record.Hash{2}}}})
 	if err != nil {

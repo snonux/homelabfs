@@ -177,7 +177,7 @@ func TestReviewT66i5aTheServingRightsAreNotStoppedByAnotherInstall(t *testing.T)
 			}
 			leave()
 		}
-		h.refusesAll(n, when, participant.ErrServed)
+		h.refusesAll(n, when, errAhead)
 	}
 	bad := onVolume(h, id(77))
 	n.grants = &foreignGrants{h.grants, id(77)}
@@ -229,16 +229,17 @@ func (orderless) SendPhase(context.Context, origintxn.Message) error     { retur
 func (orderless) CertificatesAhead(context.Context, record.Launch) error { return errNoCarrier }
 func (orderless) TellOrder()                                             {}
 
-// noBaseline is a committed state that cannot be read.
-type noBaseline struct{}
+// noBaseline is a committed state that cannot be read. It runs asked when somebody tries.
+type noBaseline struct{ asked func() }
 
-func (noBaseline) Baseline(context.Context) (storage.Snapshot, storage.Limits, error) {
+func (b noBaseline) Baseline(context.Context) (storage.Snapshot, storage.Limits, error) {
+	b.asked()
 	return storage.Snapshot{}, storage.Limits{}, errInjected
 }
 
-// B serves from the moment that the transport lets the authority in: if its role cannot be built right behind
-// that, the node is held, and answers nothing about it any more. If A's role cannot be built at all, nothing
-// was served, and the held node goes on answering.
+// B serves from the moment that the transport lets the authority in: its role may fail to be built right behind
+// that. A's role may fail to be built at all, before it. Either node is held then, and closes its rights.
+// Until slice 6i-6 the one at B gave no C1 and no C2.
 func TestReviewT66i5aWhenServingBegins(t *testing.T) {
 	for _, role := range []int{roleB, roleA} {
 		h, n := inRole(t, role)
@@ -247,29 +248,21 @@ func TestReviewT66i5aWhenServingBegins(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg := &n.repl.roles.cfg
-		cfg.Committed = noBaseline{}
+		let := false
+		cfg.Committed = noBaseline{func() { let = permitted(n) }}
 		if role == roleB {
 			cfg.runs, cfg.Carrier = &runsConfig{}, orderless{}
-		}
-		let := false
-		served := n.repl.served
-		n.repl.served = func(hash record.Hash) {
-			let = permitted(n)
-			served(hash)
 		}
 		if err := n.repl.Install(h.auth); !errors.Is(err, errInjected) || n.repl.Installed() || permitted(n) {
 			t.Fatalf("role %d: %v", role, err)
 		}
-		if role == roleB {
-			if !let {
-				t.Fatal("B was never let in")
-			}
-			h.refusesAll(n, "B was let in", participant.ErrServed)
-			continue
+		if let != (role == roleB) {
+			t.Fatalf("role %d was let in: %v", role, let)
 		}
 		if _, err := askDoor(t.Context(), h.steps(n), h.ask(n, participant.StepGate)); err != nil {
-			t.Fatalf("A was not built: %v", err)
+			t.Fatalf("role %d: %v", role, err)
 		}
+		h.closes(n, 0)
 	}
 }
 
