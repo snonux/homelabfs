@@ -9,7 +9,6 @@ cured, unittest says "unexpected success" and the mark goes.
     python3 -B -m unittest discover -s tools/lab -p 'test_canary_review_seam.py' -v
 """
 import os
-import re
 import shutil
 import signal
 import subprocess
@@ -35,10 +34,6 @@ def real():
     for a, b in SERVE_TIMES if '# nfs7-serve.sh' in head else WATCH_TIMES:
         t = t.replace('\n' + a, '\n' + b, 1)
     env = {'PATH': T + '/realbin:/usr/bin:/bin:/usr/sbin:/sbin', 'FAKE': T + '/realfake', 'LC_ALL': 'C'}
-    hook = '%s/hook-%s' % (T, words[0])
-    if os.path.exists(hook):
-        os.rename(hook, hook + '-ran')
-        subprocess.run(['sh', hook + '-ran'], env=dict(env, T=T, ROOTDIR=root))
     p = subprocess.run(['sh', '-s', '--'] + words, input=t, text=True, env=env)
     sys.exit(p.returncode)
 serve = watch = real
@@ -292,10 +287,11 @@ class Findings(Seam):
     def test_F6_one_ps_that_fails_does_not_end_a_healthy_canary(self):
         self.begun()
         real = (self.t / 'realbin/ps').read_text()
-        # ps gives no answer during the one status call of look, and answers before and after it.
-        (self.t / 'hook-status').write_text(': >"$T/ps-quiet"\n')
-        (self.t / 'realbin/ps').write_text(real.replace('#!/bin/sh\n', '#!/bin/sh\n[ ! -e "%s/ps-quiet" ] || { [ "$(cat /proc/$PPID/comm 2>/dev/null)" ] && case "$*" in *"lstart= -p"*) mkdir "%s/one" 2>/dev/null && exit 1 ;; esac; }\n' % (self.t, self.t), 1))
+        # The first ps of look's own status call (its text comes on stdin: sh -s -- status) gives no answer; the watcher's own do.
+        quiet = '#!/bin/sh\ncase "$(tr "\\0" " " </proc/$PPID/cmdline)" in *"-s -- status "*) ! mkdir "%s/one" 2>/dev/null || exit 1 ;; esac\n' % self.t
+        (self.t / 'realbin/ps').write_text(real.replace('#!/bin/sh\n', quiet, 1))
         p = self.act('look', '--apply')
+        self.assertTrue((self.t / 'one').is_dir())
         self.assertEqual(self.got('USR1'), [], p.last)
 
     @open_finding
