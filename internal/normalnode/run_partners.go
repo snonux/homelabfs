@@ -100,6 +100,13 @@ func (k *KeptPartners) For(cfg memory.Config, random io.Reader, tell func()) (*K
 	return p, nil
 }
 
+// of is the partner of the authority with hash, or nil if this process has none.
+func (k *KeptPartners) of(hash record.Hash) *KeptPartner {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.kept[hash]
+}
+
 // Seal ends B's phase role under the authority with hash, for a recovery, and returns what
 // it kept of A's own work (origintxn.Memory.Seal). ErrLost: this process has no such role, or
 // lost what it held, and its launch counts as ended (RecoverInput.Gone).
