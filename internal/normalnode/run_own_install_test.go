@@ -384,3 +384,47 @@ func TestAStopOfTheSequencerAloneNamesTheSlotAndEndsTheWait(t *testing.T) {
 		}
 	}
 }
+
+// K2: the same at an A with runs and without the client path, where nothing looks at the
+// holder by the clock. The stop of the sequencer's right itself sweeps: with an own slot open
+// A names it, and who waits at A's origin hears that it is stopped, without any look.
+func TestAStopOfTheSequencerAloneWithoutTheClientPath(t *testing.T) {
+	t.Parallel()
+	named := 0
+	for cut := 0; ; cut++ {
+		r := newRunWorldWith(t, 189, func(_ int, c *RoleConfig) { withRunRights(c) })
+		r.readyChecked()
+		_, lost := r.cutAfter(cut)
+		w := r.asks("own")
+		wasLost := lost()
+		r.net.lose.set(nil)
+		a := r.nodes[roleA].r
+		if a.resumes() {
+			t.Fatal("this world has the client path")
+		}
+		stopAll(t, a, fence.SequencerGate)
+		r.net.settle()
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		_, werr := w.origin.Wait(ctx, w.operation)
+		cancel()
+		_, open := r.closure().machine.Holder()
+		var wait *ownWait
+		isNamed := errors.As(a.RestartWait(), &wait)
+		switch {
+		case open && (!isNamed || !errors.Is(werr, origin.ErrStopped)):
+			t.Fatalf("cut %d: an own slot is open at a stopped sequencer; A names it: %v (%v); who waits hears: %v", cut, isNamed, a.RestartWait(), werr)
+		case !open && (isNamed || errors.Is(werr, context.DeadlineExceeded)):
+			t.Fatalf("cut %d: no slot is open; A names one: %v; who waits hears: %v; the write is %+v", cut, isNamed, werr, w.status())
+		}
+		if open {
+			named++
+		}
+		r.carriersWell()
+		if wasLost == 0 {
+			if named < 3 {
+				t.Fatalf("%d cuts, and only %d of them leave an own slot open", cut+1, named)
+			}
+			return
+		}
+	}
+}

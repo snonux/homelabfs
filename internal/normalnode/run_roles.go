@@ -52,6 +52,7 @@ type closureRuns struct {
 	order   *memory.OneOrder // of A as M
 	unpin   func()
 	stopOwn func() // stops A's own origin once the sequencer's right is gone (roleState.stopOwnOrigin)
+	sweep   func() // closure.checkHolder, once a right of the service is stopped (watchRights)
 	steps   uint64 // of the Machine, under the stream lock
 	gate    *RunGate
 	limits  storage.Limits                                                             // of the captured baseline

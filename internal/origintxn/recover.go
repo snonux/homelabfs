@@ -115,6 +115,63 @@ type OwnWrite struct {
 	Operation record.UUID
 	Commit    bool
 	Result    *record.NormalRef
+	// Volume and Mutation are the grant's: the redo of a COMMIT, as A's view applied it.
+	Volume   record.UUID
+	Mutation record.Mutation
+
+	at place
+}
+
+// place is where a slot stands in the closure's order: its authority, counted from the
+// first one of the recovery, and its serial under it.
+type place struct {
+	chain  int
+	serial uint64
+}
+
+func (p place) before(q place) bool {
+	return p.chain < q.chain || p.chain == q.chain && p.serial < q.serial
+}
+
+// Effect is one change of the successor's starting view: a terminal COMMITTED transaction
+// or a chosen COMMIT of an own write of A. Exactly one of the two is set.
+type Effect struct {
+	Transaction *RecoveredTransaction
+	Own         *OwnWrite
+}
+
+// Effects lists what Visible and the COMMITs of OwnWrites have, in the one order of the
+// closure. A run holds the closure until it ends, so a transaction stands as a whole where
+// its result does. Applied in this order over the first baseline they are the successor's
+// starting view.
+func (r *Recovered) Effects() []Effect {
+	type placed struct {
+		Effect
+		at place
+	}
+	var all []placed
+	for _, t := range r.Visible() {
+		all = append(all, placed{Effect{Transaction: &t}, t.at})
+	}
+	for _, w := range r.OwnWrites() {
+		if w.Commit {
+			all = append(all, placed{Effect{Own: &w}, w.at})
+		}
+	}
+	slices.SortStableFunc(all, func(a, b placed) int {
+		switch {
+		case a.at.before(b.at):
+			return -1
+		case b.at.before(a.at):
+			return 1
+		}
+		return 0
+	})
+	out := make([]Effect, len(all))
+	for i, e := range all {
+		out[i] = e.Effect
+	}
+	return out
 }
 
 // Witness is what the sealed disk of one admitted node says of every journal of one
@@ -146,7 +203,9 @@ type RecoveredTransaction struct {
 	Outcome   *record.TxnOutcome
 	Result    record.NormalRef
 
-	bound bool
+	bound   bool
+	at      place // of its result
+	claimed place
 }
 
 type recoveredSession struct {
@@ -431,7 +490,9 @@ func (r *Recovered) ownWrites(c *lineage) {
 		if _, chosen := c.chosen[slot.Grant]; !chosen || !c.ownWrite(g) {
 			continue
 		}
-		w := OwnWrite{Authority: c.hash, Serial: slot.Serial, Grant: slot.Grant, Operation: g.rec.Operation, Commit: slot.Outcome == selection.OutcomeCommit}
+		p := g.rec.Payload.(record.NormalGrant)
+		w := OwnWrite{Authority: c.hash, Serial: slot.Serial, Grant: slot.Grant, Operation: g.rec.Operation, Commit: slot.Outcome == selection.OutcomeCommit,
+			Volume: p.Origin.Volume, Mutation: p.Mutation, at: place{len(r.predecessors), slot.Serial}}
 		if i := slices.IndexFunc(c.results, func(x selection.Result) bool { return x.Grant == slot.Grant }); i >= 0 {
 			w.Result = &c.results[i].Ref
 		}
@@ -619,6 +680,7 @@ func (r *Recovered) transaction(c *lineage, v selection.TxnVerdict) error {
 			return fmt.Errorf("%w: claimed behind an open transaction", ErrContradiction)
 		}
 		i = len(r.transactions)
+		defer func() { r.transactions[i].claimed = place{len(r.predecessors), claim.header.Slot.Serial} }()
 		r.transactions = append(r.transactions, &RecoveredTransaction{ID: v.ID, Original: content.Original, Creds: content.Credentials, Operation: claim.rec.Operation, Origin: claim.header.OriginLaunch})
 	}
 	t := r.transactions[i]
@@ -725,6 +787,7 @@ func (r *Recovered) terminal(c *lineage, t *RecoveredTransaction, ref record.Nor
 		return fmt.Errorf("%w: the result reverses an older decision", ErrContradiction)
 	}
 	t.Action, t.Outcome, t.Result = selection.TxnKeep, &outcome, ref
+	t.at = place{len(r.predecessors), c.grants[ref].header.Slot.Serial}
 	r.frames[ref] = c.grants[ref].raw
 	if result.Complete != nil {
 		complete := c.grants[*result.Complete]
@@ -736,6 +799,14 @@ func (r *Recovered) terminal(c *lineage, t *RecoveredTransaction, ref record.Nor
 
 // close checks what the engine relies on.
 func (r *Recovered) close() error {
+	for _, t := range r.transactions {
+		// The successor publishes an open transaction after its start, so an own write
+		// behind its claim would come into the view before it. A run holds the closure, so
+		// there is none; if the evidence shows one all the same, nothing is built over it.
+		if t.Outcome == nil && slices.ContainsFunc(r.own, func(w OwnWrite) bool { return t.claimed.before(w.at) }) {
+			return fmt.Errorf("%w: an own write of A behind the open transaction of request %d", ErrUnsupported, t.ID.Request.Number)
+		}
+	}
 	for _, t := range r.transactions {
 		if t.Commit && t.Plan.Source == (record.ObjectID{}) {
 			return fmt.Errorf("%w: intent %d", ErrUnsupported, t.Plan.Intent.Kind)
