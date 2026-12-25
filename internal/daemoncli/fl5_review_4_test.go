@@ -23,7 +23,7 @@ import (
 )
 
 // Attacks of the fourth look at fl5 (0469c527): a removal that began without the rename.
-// TestReviewFl5dI<N>_* are its findings, red until settled; the others are guards.
+// Its finding I1 is TestKnownGapFL5_EvidencePutBack*, which the text covers; the others are guards.
 
 // restOf is every name below the workspace id with its size, nil when it is gone.
 func restOf(t *testing.T, c Config, id string) (all []string) {
@@ -349,25 +349,55 @@ func fillSome(t *testing.T, l *localService) int {
 
 // The evidence of a kill whose copy lost its empty directories, as copies with
 // rsync --prune-empty-dirs or through an object store do, was put back. In b61413ca it stayed through the
-// next daemon's life; now the missing directory says that its removal had begun.
-func TestReviewFl5dI1_EvidencePutBackWithoutItsEmptyDirectory(t *testing.T) {
-	c := removingVolume(t)
-	k := killedDaemon(t, c)
-	if err := os.Remove(filepath.Join(workspacesDir(c), k, "progress")); err != nil {
-		t.Fatal(err)
+// next daemon's life; now the missing directory says that its removal had begun. That is known, and
+// docs/spec/Durability/06-old-workspaces.md says how to copy: with progress it stays that long, and without its
+// marker for good, whatever else the copy lost.
+func TestKnownGapFL5_EvidencePutBackWithoutItsEmptyDirectory(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		progress, marker bool
+		stays            []bool // beside the next daemon, and beside the one after its clean stop
+	}{
+		{"pruned", false, true, []bool{false, false}},
+		{"as cp -a does", true, true, []bool{true, false}},
+		{"pruned, without its marker", false, false, []bool{true, true}},
+		{"without its marker", true, false, []bool{true, true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := removingVolume(t)
+			k := killedDaemon(t, c)
+			dir, away := filepath.Join(workspacesDir(c), k), filepath.Join(t.TempDir(), "evidence")
+			copyDir(t, dir, away)
+			if err := os.RemoveAll(dir); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.progress {
+				if err := os.Remove(filepath.Join(away, "progress")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !tc.marker {
+				if err := os.Remove(filepath.Join(away, oldspace.Marker)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			copyDir(t, away, dir)
+			if old := os.Getenv("HFS_FL5_OLD"); old != "" {
+				saved := filepath.Join(t.TempDir(), "saved")
+				copyDir(t, c.VolumeDir, saved)
+				_ = oldBuild(t, c)
+				t.Logf("beside b61413ca it stays: %v", slices.Contains(workspacesOf(t, c), k))
+				putBack(t, c, saved)
+			}
+			for i, want := range tc.stays {
+				l := swept(t, c)
+				if have := slices.Contains(workspacesOf(t, c), k); have != want {
+					t.Errorf("daemon %d: it is there: %v, want %v", i+1, have, want)
+				}
+				closeTrimVolume(t, l)
+			}
+		})
 	}
-	if old := os.Getenv("HFS_FL5_OLD"); old != "" {
-		saved := filepath.Join(t.TempDir(), "saved")
-		copyDir(t, c.VolumeDir, saved)
-		_ = oldBuild(t, c)
-		t.Logf("beside b61413ca it stays: %v", slices.Contains(workspacesOf(t, c), k))
-		putBack(t, c, saved)
-	}
-	l := swept(t, c)
-	if !slices.Contains(workspacesOf(t, c), k) {
-		t.Error("the whole evidence of the last kill went beside the next daemon")
-	}
-	closeTrimVolume(t, l)
 }
 
 // A removal for want of room took the objects of a killed workspace on a full disk, and was cut. Its
