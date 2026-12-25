@@ -283,6 +283,7 @@ func TestTheEndOfTheDaemonEndsTheSteps(t *testing.T) {
 // C68: a disk that never returns. The end waits as long as one ask, and says which step it is.
 func TestTheEndOfTheDaemonBesideADiskThatNeverReturns(t *testing.T) {
 	root, _, door := behindDoor(t, noEmergency)
+	door.limit = time.Second // enough to come to the disk
 	ask := requestTo(t, StepGate, launch(nodeA, life1))
 	hangs, let := make(chan struct{}), make(chan struct{})
 	root.set(func(n int, _, _ string) error {
@@ -295,12 +296,9 @@ func TestTheEndOfTheDaemonBesideADiskThatNeverReturns(t *testing.T) {
 	told := make(chan error, 1)
 	go func() { _, err := askDoor(t, door, ask); told <- err }()
 	<-hangs
-	door.life.Lock() // the asker has its limit already
-	door.limit = shortAsk
-	door.life.Unlock()
 	began := time.Now()
 	err := within(t, "the end", door.End)
-	if !errors.Is(err, ErrHangs) || !strings.Contains(err.Error(), ask.Key.Attempt.String()) || time.Since(began) < shortAsk {
+	if !errors.Is(err, ErrHangs) || !strings.Contains(err.Error(), ask.Key.Attempt.String()) || time.Since(began) < door.limit {
 		t.Fatalf("after %v: %v", time.Since(began), err)
 	}
 	close(let)
