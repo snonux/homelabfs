@@ -20,6 +20,9 @@ var (
 	ErrRole = errors.New("orderwire: not for this node's role")
 	// ErrNotOpened is a grant to B whose certificates nobody noted (Opened).
 	ErrNotOpened = errors.New("orderwire: a grant to B without its certificates")
+	// ErrNoCertificate: A would send B the result of a write of its own, and does not hold
+	// its certificate of that slot, which goes before it.
+	ErrNoCertificate = errors.New("orderwire: a result of A's own without its certificate")
 )
 
 // Sender sends to one peer on one session. The peer gets what one Sender sent in this
@@ -59,6 +62,10 @@ type Config struct {
 	// gets its answer. The messages of a phase slot go again by themselves (Ready). err is a
 	// failure to read certificates back, which may pass. Nil: nobody asks.
 	Said func(ctx context.Context, err error)
+	// Frame gives A a frame that it retains. A needs it for a write of its own: its
+	// certificate of the slot goes to B directly before the origin's result. Nil: nothing
+	// goes before a result, and B's memory role refuses one whose certificate it lacks.
+	Frame func(record.NormalRef) ([]byte, bool)
 }
 
 // End is one node's end.
@@ -360,8 +367,33 @@ func (e *End) Data(ctx context.Context, to record.Launch, frame []byte, s Sender
 				return err
 			}
 		}
+		if err := e.certificateOf(ctx, frame, s); err != nil {
+			return err
+		}
 	}
 	return s.Data(ctx, frame)
+}
+
+// certificateOf sends B, directly before the result of a write of A's own, A's certificate
+// of that slot, each time that the result is sent: B needs it for RESULT_ACCEPT, and forgets
+// what waited with a session. Any other frame gets nothing before it.
+func (e *End) certificateOf(ctx context.Context, frame []byte, s Sender) error {
+	r, err := record.DecodeNormal(frame)
+	if err != nil {
+		return err
+	}
+	result, ok := r.Payload.(record.NormalResult)
+	if !ok {
+		return nil
+	}
+	if e.c.Frame == nil {
+		return nil // as before part 2 of the own writes: B refuses a result whose certificate it lacks
+	}
+	certificate, held := e.c.Frame(result.Selected.Certificate)
+	if !held {
+		return fmt.Errorf("%w: A does not hold it", ErrNoCertificate)
+	}
+	return s.Data(ctx, certificate)
 }
 
 // opening returns the grant that frame opens at its memory m.

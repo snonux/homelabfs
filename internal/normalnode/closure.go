@@ -315,6 +315,7 @@ func (s *roleState) buildOrigin(a record.NormalAuthority, hash record.Hash, sess
 			return fmt.Errorf("%w: owner origin without A's closure", ErrNotReady)
 		}
 		cfg.Shared = ownerStream{s.closure.serial}
+		cfg.Evidence = s.cfg.runs != nil // A reads its own frames as the evidence of its slot (run_own.go)
 	} else {
 		src, next, err := s.cfg.Journals.Open(context.Background(), cfg.Stream)
 		if err != nil {

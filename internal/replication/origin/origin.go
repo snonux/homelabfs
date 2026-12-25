@@ -132,6 +132,10 @@ type Config struct {
 	// sends again. It needs an A that answers CANCEL and repeats its answers.
 	Resume bool
 
+	// Evidence keeps the durable frames of an operation until its reply also without Resume,
+	// for Own: a sequencer that is its own origin reads the evidence of its slot there.
+	Evidence bool
+
 	// Right is asked before every step that chooses or tells what was chosen. Nil, the
 	// default, asks nobody.
 	Right Right

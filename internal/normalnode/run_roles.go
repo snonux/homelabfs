@@ -348,6 +348,7 @@ func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequ
 	r.end, err = orderwire.New(orderwire.Config{Self: s.local, Authority: a, Machine: c.machine,
 		Locked:  c.lockedOrder,
 		Deliver: c.deliverPhase,
+		Frame:   c.frames.Frame,
 		// What came of the reader's error is asked again with the next part that is due.
 		Said: func(ctx context.Context, _ error) { r.service.Recheck(); c.drive(ctx) }})
 	if err == nil {
@@ -426,6 +427,7 @@ func (s *roleState) joinOrder(ctx context.Context, a record.NormalAuthority, has
 		if err != nil {
 			return err
 		}
+		p.releases(s.cfg.holds)
 		end, err := orderwire.New(orderwire.Config{Self: s.local, Authority: a, Partner: p.Partner, Locked: p.Locked, Right: s.memoryRight(hash), Deliver: func(_ context.Context, m origintxn.Message) error {
 			return fmt.Errorf("normalnode: a phase message for no role of B: %w", origintxn.ErrRole)
 		}})
