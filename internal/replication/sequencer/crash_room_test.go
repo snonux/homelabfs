@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/origintxn"
+	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -40,9 +43,10 @@ func (w *crashWorld) fill(v record.UUID, n int) {
 }
 
 // aFullA has small journals and the gate of the daemon.
-func aFullA(t *testing.T, clean func() error) *crashWorld {
+func aFullA(t *testing.T, clean func() error, domains ...logicalview.Domain) *crashWorld {
 	t.Helper()
 	w := newCrashWorldWith(t, simulated(t, 5, vfs.Lose), func(w *crashWorld) {
+		w.domains = domains
 		w.limits = segment.OriginLimits{Instance: segment.Limits{Segments: 96, Bytes: 4 << 20}, Instances: 6}
 		w.gates = func() (origintxn.Gate, error) {
 			view := w.f.view
@@ -109,7 +113,8 @@ func TestAFullARefusesBeforeItGrants(t *testing.T) {
 // see, and a cache domain that is not clean.
 func TestTheGateRefusesBeforeAnyGrant(t *testing.T) {
 	var dirty error
-	w := aFullA(t, func() error { return dirty })
+	asked := 0
+	w := aFullA(t, func() error { asked++; return dirty }, cacheDomain)
 	gate := w.gate.(*normalnode.RunGate)
 	before := len(w.slots())
 	w.rename(w.nodes[inO1], 1)
@@ -119,11 +124,8 @@ func TestTheGateRefusesBeforeAnyGrant(t *testing.T) {
 	}
 	w.rename(w.nodes[inA], 1)
 	w.settle()
-	if err := gate.Refused(); err != nil || w.told[1].State != origintxn.Committed {
-		t.Fatalf("the same of A: %v, %+v", err, w.told[1])
-	}
-	if len(w.f.view.Domains()) == 0 {
-		return
+	if err := gate.Refused(); err != nil || w.told[1].State != origintxn.Committed || asked != 1 {
+		t.Fatalf("the same of A: %v, %+v, the domain was asked %d times", err, w.told[1], asked)
 	}
 	dirty = fmt.Errorf("dirty: %w", fsapi.Busy)
 	before = len(w.slots())
@@ -131,5 +133,65 @@ func TestTheGateRefusesBeforeAnyGrant(t *testing.T) {
 	w.settle()
 	if err := gate.Refused(); !errors.Is(err, fsapi.Busy) || w.told[2].State != origintxn.Unknown || len(w.slots()) != before {
 		t.Fatalf("a dirty domain: %v, %+v", err, w.told[2])
+	}
+}
+
+var cacheDomain = logicalview.Domain{ID: uid(83), Session: uid(84)}
+
+// A successor's first run with a decided COMMIT waits for a cache domain that is not clean.
+// What A says meanwhile is what the domain says and who must act, and not that B is to be
+// replaced. It ends once the domain is clean, without a write through A. If B is lost while
+// it waits, A names B.
+func TestAFirstRunSaysWhyItWaitsAtTheGate(t *testing.T) {
+	for _, lost := range []bool{false, true} {
+		t.Run(fmt.Sprintf("B lost %v", lost), func(t *testing.T) {
+			t.Parallel()
+			waited := 0
+			for k := 20; k < 90 && waited < 2; k += 2 {
+				var dirty error
+				w := aFullA(t, func() error { return dirty }, cacheDomain)
+				w.rename(w.nodes[inA], 1)
+				for range k {
+					w.move()
+				}
+				w.crash(w.nodes[inA])
+				dirty = fmt.Errorf("dirty: %w", fsapi.Busy)
+				if err := w.takeover(inA, inB); err != nil {
+					t.Fatal(err)
+				}
+				if w.machine.Unfinished() == nil {
+					continue
+				}
+				waited++
+				w.settle()
+				u, ok := errors.AsType[*sequencer.Unfinished](w.machine.Unfinished())
+				if !ok || !u.AtGate || !errors.Is(u.Why, fsapi.Busy) {
+					t.Fatalf("after message %d: %+v", k, u)
+				}
+				if says := u.Error(); strings.Contains(says, "must install") || !strings.Contains(says, "cache domain "+cacheDomain.ID.String()) || !strings.Contains(says, "unmount") {
+					t.Fatalf("after message %d A says %s", k, says)
+				}
+				if lost {
+					b := w.nodes[inB]
+					b.mu.Lock()
+					b.partner.Phases().Lose()
+					b.mu.Unlock()
+					b.idle() // it says so
+					w.settle()
+					if u, ok = errors.AsType[*sequencer.Unfinished](w.machine.Unfinished()); !ok || u.AtGate || errors.Is(u.Why, fsapi.Busy) || !strings.Contains(u.Error(), "must install") {
+						t.Fatalf("after message %d, B lost: stuck %v, blocked %v: %v", k, w.machine.Stuck(), w.machine.RunsBlocked(), u)
+					}
+					continue
+				}
+				dirty = nil
+				w.settle()
+				if err := w.machine.Unfinished(); err != nil || w.seq.Err() != nil || w.errs() != "" {
+					t.Fatalf("after message %d, clean: %v, engine %v, %s", k, err, w.seq.Err(), w.errs())
+				}
+			}
+			if waited == 0 {
+				t.Fatal("no step left a decided COMMIT without its result")
+			}
+		})
 	}
 }

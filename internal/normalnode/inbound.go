@@ -48,7 +48,7 @@ func (r *Replication) Request(ctx context.Context, c record.NormalControl, p Pla
 // which is never taken inside the stream lock (release waits the other way).
 func (r *Replication) enqueue(ctx context.Context, cl *closure, q sequencer.Request) (e sequencer.Event, err error) {
 	unconfirmed := r.FirstWriteWait() != nil // it takes r.mu too
-	err = cl.serial.Sequence(ctx, func(ctx context.Context) error {
+	err = cl.sequence(ctx, func(ctx context.Context) error {
 		if denied, refused, err := cl.refuseFirst(ctx, q, unconfirmed); refused {
 			e = denied
 			return err
@@ -297,7 +297,7 @@ func (c *closure) isEvidence(ref record.NormalRef) bool {
 // that O sends again gets the acceptance it has (repeat).
 func (c *closure) accept(ctx context.Context, to record.Launch, step func() (memory.Acceptance, error), next func(context.Context, record.NormalRef) error) error {
 	var a memory.Acceptance
-	err := c.serial.Sequence(ctx, func(ctx context.Context) error {
+	err := c.sequence(ctx, func(ctx context.Context) error {
 		var err error
 		if a, err = step(); err != nil {
 			return err

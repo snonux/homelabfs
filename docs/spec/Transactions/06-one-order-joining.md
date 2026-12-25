@@ -13,7 +13,7 @@ owner's delegation, and the owner may override.
    - *The word* is a message of B for one authority and one launch. *Owner:* it is tied to
      B's two roles really sharing one order. One function builds the order and both roles,
      and only what it returns can make the word; no setting and no other code can. The
-     daemon builds no memory role on B today, so it gives no word until 4d-4.
+     daemon builds no memory role on B today, so it gives no word until 4d-4b.
    - *Before the install* there is no authority at B and no role, so nobody can give the word
      then. A launch says "I build both roles over one order" as a plain property of the
      launch, like its version. The choice of B reads that; the word itself comes after.
@@ -117,32 +117,32 @@ owner's delegation, and the owner may override.
    - *A first run with a decided COMMIT* is not taken back: it is the exception of item 3.
 6. **Who answers a write that cannot be proved** (C1 of 4b): `checkHolder`, as part 5 says.
 7. **The joining.** The Machine is the only giver of serials.
-   - The view has one pending thing: an ordinary candidate or a reserved transaction, else `BUSY`.
-     Both need the Machine's turn, so they never meet; the check stays as a second lock.
+   - The view has one pending thing: an ordinary candidate or a reserved transaction, else `BUSY`. Both need the Machine's turn, so they never meet; the check stays as a second lock.
    - `Config.Order` and `Memory.Share` are mandatory; tests and the simulator have `Alone`.
    - A run that the order refuses is answered `UNAVAILABLE` and may come again. A recovered request or session
      stays, `INDETERMINATE`, and the resumption is not over. A missing affinity waits for this chain's first protected slot.
-   - `newJoined` returns the Machine only after the service submitted a successor's first run.
+   - `NewWithRuns` returns the Machine only after the service submitted a successor's first run.
    - All calls of the engine, of both roles and of `Machine.Last` run under A's one stream lock.
    - `normalnode.RunGate` asks for the room at M, in the view, on A's disk and in the domains, and
-     refuses, never waits; `KeepRun` holds A's journal. It refuses a run of another node, whose journal A cannot see.
+     refuses, never waits; `KeepRun` holds A's journal. It refuses a run of another node, whose journal A cannot see. A cache
+     domain is made clean by its own front end (stop, give up unwritten data, or unmount), never by a write through A.
 8. **The parts.** Each is switched off and can be merged alone.
    - *4d-1, the smallest one:* in the library, no wire. The function of item 1 with the word as
      a value (authority, launch, `Order`, `Last`), which replaces the bare launch in
      `PartnerKnowsOrder`; the limits and answers of items 3 to 5 in the Machine; `Learn` of
      C5. What it cannot have itself, its caller hands in, and tests hand in doubles: the reader
-     of A's streams, the trim's stop, and the clock. `Machine.AnswerOverdue` does what is due
-     after 5 s; nobody calls it before 4d-4.
+     of A's streams, the trim's stop, and the clock. `Machine.AnswerOverdue` does what is due after 5 s.
    - *4d-2, the wire:* bit 3, kinds 47 and 48, the Authorizer, and items 2 and 5 over a
      connection (`orderwire`); the service answers `Stuck` with `INDETERMINATE`.
    - *4d-3, the joining:* item 7 but its last point, and crashes, restarts and failed syncs of
      A, B and O in a run over the real carrier.
    - *4d-4, the daemon's parts:* `Gate`, `KeepRun`, both roles on B, kept by authority hash (item 5); the
      reader of A's streams, the trim that stops (item 4); `checkHolder` calls `AnswerOverdue`; no reads in the
-     exception until its run has ended, and the status. *4d-4b:* the daemon's roles build all this and the `End`,
-     and call `Opened` with a grant for B, `CertificatesAhead` and `Recheck`.
+     exception until its run has ended, and the status. *4d-4b:* the daemon's roles build all this and the `End`, and call `Opened`,
+     `CertificatesAhead` and `Recheck` (`RoleConfig.runs`, which only tests set). *4d-4c, open:* the service with its log and `Recover`, who asks
+     it, B's ordinary role for A's own writes, and phase cuts in `PublishedLog`: a read with such an `AtLeast` is refused `INVALID`, and the manifest names an older cut.
    - *4d-5, the choice of B:* the property of item 1 at each launch, the transition that reads
-     it, the operator's command of item 3, and the refusal of a chain with phase slots by a node without the key. Needs 4d-4b.
+     it, the operator's command of item 3, and the refusal of a chain with phase slots by a node without the key. Needs 4d-4c.
    - *4d-6, the key:* off by default. It offers bits 2 and 3 and calls `allowRuns`. Not before
      slice 5 reads a mixed chain and a checkpoint carries phase slots, as part 5 demands.
 9. **Not solved here:** the six points before a key offers bit 2 (who checks the asker of
