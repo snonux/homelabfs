@@ -161,7 +161,8 @@ near() { [ $(($1 - $2)) -le "$SAME_S" ] && [ $(($2 - $1)) -le "$SAME_S" ]; }
 # one written down did: by the seconds since boot (which a step of the clock
 # leaves where it moves lstart), or by ps's lstart to the second (on a system
 # whose step leaves lstart and moves the other). SINCE must be a number.
-same_start() { number "$1" && { near "$1" "$P_SINCE" || [ "$2" = "$P_LSTART" ]; }; }
+# ps's age is of some moment in the P_SLOW seconds that ps took (review vk5, Z3).
+same_start() { number "$1" && { { [ $(($1 - P_SINCE)) -le "$SAME_S" ] && [ $((P_SINCE - P_SLOW - $1)) -le "$SAME_S" ]; } || [ "$2" = "$P_LSTART" ]; }; }
 # shows OUT PID: ps's answer OUT has a line of PID.
 shows() { printf '%s\n' "$1" | awk -v p="$2" '$1 == p {f = 1} END {exit !f}'; }
 
@@ -170,7 +171,8 @@ shows() { printf '%s\n' "$1" | awk -v p="$2" '$1 == p {f = 1} END {exit !f}'; }
 # "gone". P_SINCE: when it began, in seconds since boot; P_LSTART: as ps
 # prints it. A step of the clock changes P_LSTART and not P_SINCE.
 proc() {
-	P=unknown P_SINCE='' P_LSTART=''
+	P=unknown P_SINCE='' P_LSTART='' P_SLOW=0
+	pa=$(mono)
 	out=$(ps -o pid= -o state= -o etimes= -o lstart= -p "$1,$$" 2>/dev/null) || true
 	pm=$(mono)
 	shows "$out" "$$" || return 0
@@ -181,8 +183,8 @@ proc() {
 	case $2 in Z*) P=gone; return 0 ;; esac
 	e=$3
 	shift 3
-	number "${e#-}" && [ -n "$pm" ] || return 0
-	P=lives P_SINCE=$((pm - e)) P_LSTART=$*
+	number "${e#-}" && [ -n "$pm" ] && [ -n "$pa" ] && [ "$pm" -ge "$pa" ] || return 0
+	P=lives P_SINCE=$((pm - e)) P_LSTART=$* P_SLOW=$((pm - pa))
 }
 
 # --- one watcher at a time ---------------------------------------------------
@@ -341,7 +343,14 @@ identity() {
 		spid=${rest%%|*} rest=${rest#*|}
 		if [ "$spid" = "$PID" ] && same_start "${rest%%|*}" "${rest#*|}"; then SAME=yes BEGAN=${rest#*|}; fi
 		;;
-	*) if put "$W/daemon.seen" "$LIFE|$PID|$P_SINCE|$P_LSTART"; then SAME=yes; else SAME=unwritten; fi ;;
+	*)
+		# Written down only from a reading with the time since boot before
+		# and after ps at most 1 s apart (review vk5, Z3): else the start is
+		# late, and no proof before the watcher's own signal would pass.
+		if [ "$P_SLOW" -gt 1 ]; then
+			SAME=unknown
+		elif put "$W/daemon.seen" "$LIFE|$PID|$P_SINCE|$P_LSTART"; then SAME=yes; else SAME=unwritten; fi
+		;;
 	esac
 }
 

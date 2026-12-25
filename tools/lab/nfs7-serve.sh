@@ -198,10 +198,28 @@ SINCE_TRIES=5
 record_since() {
 	rs_i=0
 	while [ "$rs_i" -lt "$SINCE_TRIES" ]; do
+		rs_a=$(mono)
 		rs_e=$(ps -o etimes= -p "$1" 2>/dev/null | tr -d ' ') || rs_e=''
 		rs_m=$(mono)
-		if whole "$rs_m" && whole "$rs_e" && (echo $((rs_m - rs_e)) >"$2") 2>/dev/null; then return 0; fi
+		# Only from a reading with the time since boot before and after ps at
+		# most 1 s apart (review vk5, Z3): a start written down by a slow ps
+		# is late, and no later proof would pass. A wrong start is worse than
+		# none, which goes by launched.since.
+		if whole "$rs_a" && whole "$rs_m" && whole "$rs_e" && [ "$rs_m" -ge "$rs_a" ] && [ $((rs_m - rs_a)) -le 1 ] &&
+			(echo $((rs_m - rs_e)) >"$2") 2>/dev/null; then return 0; fi
 		rs_i=$((rs_i + 1))
+		sleep 0.2
+	done
+	rm -f "$2"
+	return 1
+}
+# mono_again: the time since boot, read up to SINCE_TRIES times (Z4).
+mono_again() {
+	ma_i=0
+	while [ "$ma_i" -lt "$SINCE_TRIES" ]; do
+		ma=$(mono)
+		if whole "$ma"; then echo "$ma"; return 0; fi
+		ma_i=$((ma_i + 1))
 		sleep 0.2
 	done
 	return 1
@@ -314,14 +332,50 @@ mode_of() { cat "$1/mode" 2>/dev/null || true; }
 ready_line() { grep -h '^{"profile"' "$1/server.out" "$1/server.log" 2>/dev/null | head -n 1; }
 declares() { ready_line "$1" | grep -q "\"$2\":true"; }
 
-# alive DIR: the lifetime's PID runs and is this volume's nfs-serve.
+# alive DIR: 0 only if the lifetime's PID runs and is this volume's nfs-serve.
+# ALIVE has one of three answers (review vk5, Z1): `lives`; `gone`; or
+# `unknown`, when a reading failed. "No reading" is never "no daemon": nothing
+# is started, signalled or called done on it.
+# - gone with a PID: a second ps shows this shell and not the PID, or the PID
+#   with another command line (as in the proof, a ps that failed shows neither).
+# - without a PID (server.pid is not there or no number; on a full disk it
+#   could not be written): gone only if there is no such lifetime, its exit
+#   status is written, or nothing listens on the port: a dead daemon does not.
+ALIVE=unknown
 alive() {
-	pid=$(cat "$1/server.pid" 2>/dev/null) || return 1
-	case $pid in '' | *[!0-9]*) return 1 ;; esac
-	kill -0 "$pid" 2>/dev/null || return 1
-	ps -ww -p "$pid" -o command= 2>/dev/null | grep -qF -- "nfs-serve --config $JCONFIG"
+	ALIVE=unknown
+	pid=$(cat "$1/server.pid" 2>/dev/null) || pid=''
+	case $pid in '' | *[!0-9]*)
+		if [ ! -d "$1" ] || [ -s "$1/server.exit" ] || port_free; then ALIVE=gone; fi
+		return 1
+		;;
+	esac
+	if kill -0 "$pid" 2>/dev/null && ps -ww -p "$pid" -o command= 2>/dev/null | grep -qF -- "nfs-serve --config $JCONFIG"; then
+		ALIVE=lives
+		return 0
+	fi
+	al=$(ps -ww -o pid= -o command= -p "$pid,$$" 2>/dev/null) || true
+	if printf '%s\n' "$al" | awk -v me="$$" -v p="$pid" -v w="nfs-serve --config $JCONFIG" \
+		'$1 == me {s++} $1 == p {n++; if (index($0, w)) d++} END {exit !(s == 1 && !d && n <= 1)}'; then ALIVE=gone; fi
+	return 1
 }
-live() { [ -n "$(current)" ] && alive "$(life)"; }
+# live: the current lifetime, as alive. A `current` that is there and names
+# nothing is no reading.
+live() {
+	if [ -z "$(current)" ]; then
+		if [ -e "$VOL/current" ]; then ALIVE=unknown; else ALIVE=gone; fi
+		return 1
+	fi
+	alive "$(life)"
+}
+# gone DIR, dead: the lifetime, or the current one, is gone for sure.
+gone() { ! alive "$1" && [ "$ALIVE" = gone ]; }
+dead() { ! live && [ "$ALIVE" = gone ]; }
+# not_known WHAT: an action refuses; the dead-man (UNPROVED=4) asks again.
+not_known() {
+	printf 'REFUSED %s\n' "whether lifetime $(current) of $VOL lives is not known at this moment (ps gave no answer, or its PID is not written down while port $PORT is in use): $1" >&2
+	exit "${UNPROVED:-2}"
+}
 # jail_up: the server's jail exists and its root is this run's directory.
 jail_up() { [ "$(jls -j "$JAIL" path 2>/dev/null)" = "$RUNDIR" ]; }
 # port_free: nothing listens on the port in the jail. netstat reads its own
@@ -352,7 +406,7 @@ dry_check() { say "+ check: $* (made with --apply; checked then)"; }
 launch_names() {
 	# The launch's time since boot, before anything is started (Y3): what
 	# the proof before a signal goes by if the start cannot be read later.
-	lm=$(mono)
+	lm=$(mono_again) || lm=''
 	[ -n "$lm" ] && (echo "$lm" >"$L/launched.since") 2>/dev/null || { say "FAIL the time since boot could not be read or written: nothing was started"; return 1; }
 	(printf '%s\n' "$1" >"$L/mode") 2>/dev/null || return 1
 	(printf '%s\n' "$2" >"$VOL/current.new.$$") 2>/dev/null && mv -f "$VOL/current.new.$$" "$VOL/current"
@@ -558,6 +612,7 @@ start() {
 	if live; then
 		refuse "lifetime $(current) still runs; stop it first"
 	fi
+	[ "$ALIVE" = gone ] || [ "$APPLY" = 0 ] || not_known "nothing is started"
 	if [ "$APPLY" = 0 ] && ! jail_up; then
 		dry_check "jail $JAIL with root $RUNDIR exists (nfs7-jail.sh apply)"
 	else
@@ -579,25 +634,31 @@ start() {
 # daemon, only if its ready line declared KEY.
 signal_daemon() {
 	L=$(life)
-	live || refuse "no live nfs-serve of $VOL"
+	if ! live; then
+		[ "$ALIVE" = gone ] || not_known "no SIG$1"
+		refuse "no live nfs-serve of $VOL"
+	fi
 	[ "$(mode_of "$L")" = run ] || refuse "lifetime $(current) is refuse-all; nothing to signal"
 	declares "$L" "$2" || refuse "lifetime $(current) did not declare \"$2\":true; SIGUSR would end the process"
 	pid=$(cat "$L/server.pid")
 	journal "intent $1 life-$(current) pid=$pid"
 	watchdog "SIG$1 to nfs-serve PID $pid (life-$(current), $2)"
 	send "$1" "$pid" "$L/server.since"
-	journal "result $1 rc=0"
+	# The signal is sent: nothing after it may change the exit status (review
+	# vk5, Z2). On a full disk this line fails, and the dead-man took that
+	# for a refusal: SIGQUIT to a daemon that had failed the volume as asked.
+	(journal "result $1 rc=0") 2>/dev/null || true
 }
 
 # wait_exit DIR SECONDS: the daemon has exited; 1 if it still runs.
 wait_exit() {
 	i=0
 	while [ "$i" -lt $(($2 * 10)) ]; do
-		alive "$1" || return 0
+		! gone "$1" || return 0
 		sleep 0.1
 		i=$((i + 1))
 	done
-	! alive "$1"
+	gone "$1"
 }
 
 hung() {
@@ -616,6 +677,7 @@ hung() {
 			exit 3
 		fi
 	else
+		[ "$ALIVE" = gone ] && port_free || not_known "no SIGQUIT and no refuse-all"
 		watchdog "no nfs-serve of $NAME runs: refuse-all at once"
 	fi
 	launch refuse-all
@@ -624,7 +686,11 @@ hung() {
 
 stop_one() {
 	L=$(life)
-	live || { say "no live lifetime"; return 0; }
+	if ! live; then
+		[ "$ALIVE" = gone ] || not_known "nothing is stopped"
+		say "no live lifetime"
+		return 0
+	fi
 	if [ "$(mode_of "$L")" = refuse-all ]; then
 		send TERM "$(cat "$L/supervisor.pid")" "$L/supervisor.since" "$(cat "$L/server.pid")"
 	else
@@ -661,6 +727,11 @@ stop() {
 	[ "$APPLY" = 1 ] || { [ -z "$AFTER" ] || say "+ then: $AFTER"; return 0; }
 	port_free || { say "FAIL port $PORT still in use in jail $JAIL, or netstat failed"; rc=1; }
 	journal "result stop rc=$rc"
+	after_stop
+}
+# after_stop: what follows the stop, by --then-refuse-all, --restart or --g8;
+# without one of them the dead-man is sent home. Returns stop's rc.
+after_stop() {
 	case $AFTER in
 	then-refuse-all) launch refuse-all ;;
 	restart)
@@ -672,9 +743,11 @@ stop() {
 			# `current` would leave it, and no tool would find it again.
 			# A new daemon that runs and did not pass is stopped first,
 			# with its proof; if it stays, nothing is launched over it.
+			# "No reading" and a PID that could not be written are no "gone"
+			# (Z1): gone for sure, and nothing listens on the port.
 			if live; then (stop_one) || true; fi
-			if live; then
-				watchdog "lifetime $(current) still lives: NO refuse-all over it; fail or stop it"
+			if ! dead || ! port_free; then
+				watchdog "lifetime $(current) lives, or whether it does is not known (port $PORT): NO refuse-all over it; fail or stop it"
 				return 1
 			fi
 			launch refuse-all
@@ -682,7 +755,15 @@ stop() {
 		fi
 		;;
 	g8) now >"$VOL/g8-deadline.start" && say "G8 window: refuse-all in $G8_S s unless release" ;;
-	'') printf 'stopped\n' >"$VOL/deadman.stop" ;;
+	'')
+		# The dead-man is sent home only when the daemon is gone for sure (Z1).
+		if dead; then
+			printf 'stopped\n' >"$VOL/deadman.stop"
+		else
+			say "FAIL lifetime $(current) lives, or whether it does is not known: the dead-man goes on"
+			rc=1
+		fi
+		;;
 	esac
 	return "$rc"
 }
@@ -710,32 +791,51 @@ jail_seen() {
 # deadman_tick: one look. Heartbeat older than DEADMAN_S: fail a live run
 # lifetime once, or start refuse-all when no daemon is left. A G8 window
 # that ends without `release`: refuse-all.
+# not_known_said WHAT: "no reading" is not "no daemon" (Z1): nothing is done,
+# the next tick asks again, and it says so at the first try and once a minute.
+UNKNOWN=0
+not_known_said() {
+	UNKNOWN=$((UNKNOWN + 1))
+	[ "$UNKNOWN" = 1 ] || [ $((UNKNOWN % 12)) = 0 ] || return 0
+	watchdog "dead-man: whether a daemon of ${L##*/} lives is NOT KNOWN at this moment (ps gave no answer, or no PID is written down while port $PORT is in use; try $UNKNOWN): $1; it asks again at every look" 2>/dev/null || true
+}
 deadman_tick() {
 	jail_seen || return 0
 	t=$(now)
 	beat=$(cat "$VOL/heartbeat" 2>/dev/null || echo 0)
 	L=$(life)
-	if [ -f "$VOL/g8-deadline.start" ] && [ ! -f "$VOL/released" ] && ! alive "$L" &&
+	live || true
+	if [ -f "$VOL/g8-deadline.start" ] && [ ! -f "$VOL/released" ] && [ "$ALIVE" != lives ] &&
 		[ $((t - $(cat "$VOL/g8-deadline.start"))) -ge "$G8_S" ]; then
+		[ "$ALIVE" = gone ] && port_free || { not_known_said "the G8 window is over, and no refuse-all is started"; return 0; }
 		watchdog "dead-man: G8 window over without release: refuse-all"
 		rm -f "$VOL/g8-deadline.start"
 		launch refuse-all || true
 		return 0
 	fi
+	# A heartbeat that came again, or a new lifetime, ends the tries (Z5).
+	if [ $((t - beat)) -lt "$DEADMAN_S" ] || [ "$TRIES_OF" != "$L" ]; then TRIES=0 UNKNOWN=0 TRIES_OF=$L; fi
 	[ $((t - beat)) -ge "$DEADMAN_S" ] || return 0
-	if alive "$L" && [ "$(mode_of "$L")" = refuse-all ]; then return 0; fi
-	if alive "$L"; then
-		if [ -f "$L/deadman.fired" ] || [ "$FIRED" = "$L" ]; then
-			# Fired, but the daemon gave no answer and its SIGQUIT had no proof: again.
-			[ "$QUIT_OWED" != "$L" ] || deadman_hung
-			return 0
-		fi
-		[ "$TRIES" != 0 ] || watchdog "dead-man: no heartbeat for $((t - beat)) s"
-		deadman_fail
-	elif [ ! -f "$VOL/g8-deadline.start" ]; then
+	case $ALIVE in
+	lives) deadman_lives ;;
+	gone)
+		[ ! -f "$VOL/g8-deadline.start" ] || return 0
+		port_free || { not_known_said "no refuse-all is started"; return 0; }
 		watchdog "dead-man: no heartbeat for $((t - beat)) s and no daemon"
 		launch refuse-all || true
+		;;
+	*) not_known_said "no heartbeat for $((t - beat)) s, and nothing is signalled or started" ;;
+	esac
+}
+deadman_lives() {
+	[ "$(mode_of "$L")" != refuse-all ] || return 0
+	if [ -f "$L/deadman.fired" ] || [ "$FIRED" = "$L" ]; then
+		# Fired, but the daemon gave no answer and its SIGQUIT had no proof: again.
+		[ "$QUIT_OWED" != "$L" ] || deadman_hung
+		return 0
 	fi
+	[ "$TRIES" != 0 ] || watchdog "dead-man: no heartbeat for $((t - beat)) s"
+	deadman_fail
 }
 
 # deadman_fail: SIGUSR1; with no nfs-status answer within the grace after it
@@ -745,7 +845,7 @@ deadman_tick() {
 # tick asks again, until the signal is sent or the daemon is gone. It says so
 # at the first try and then once a minute: the last guard never gives up in
 # silence. The mark deadman.fired means "SIGUSR1 was sent".
-TRIES=0 QUIT_OWED=''
+TRIES=0 TRIES_OF='' QUIT_OWED=''
 unproved() {
 	TRIES=$((TRIES + 1))
 	[ "$TRIES" = 1 ] || [ $((TRIES % 12)) = 0 ] || return 0
@@ -764,7 +864,11 @@ deadman_fail() {
 	touch "$L/deadman.fired" 2>/dev/null || true
 	if [ "$rc" = 0 ]; then
 		sleep "$GRACE_S"
-		alive "$L" || return 0
+		if ! alive "$L"; then
+			# Gone: done. No reading: the question is owed to the next tick.
+			[ "$ALIVE" = gone ] || QUIT_OWED=$L
+			return 0
+		fi
 		nfs_status >/dev/null 2>&1 && return 0
 		watchdog "dead-man: no nfs-status answer $GRACE_S s after SIGUSR1: hung"
 	fi
@@ -905,7 +1009,7 @@ status() {
 		rss=$(ps -o rss= -p "$(cat "$L/server.pid")" 2>/dev/null | tr -d ' ') || rss=''
 		say "RSS ${rss:--}"
 	else
-		say "ALIVE no"
+		say "ALIVE $(if [ "$ALIVE" = gone ]; then echo no; else echo 'unknown (no reading)'; fi)"
 		say "RSS -"
 	fi
 	say "SWAP $(swap_used)"
@@ -921,6 +1025,7 @@ status() {
 cleanup_ok() {
 	[ -f "$VOL/PASSED" ] && [ ! -f "$VOL/FAILED" ] || refuse "$VOL is not a passed volume; kept for inspection"
 	! alive "$(life)" || refuse "a lifetime of $VOL still runs"
+	[ "$ALIVE" = gone ] || not_known "nothing is removed"
 }
 
 cleanup() {

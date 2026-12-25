@@ -68,7 +68,7 @@ ended_by_itself() {
 	last=$(current)
 	while [ "$k" -le "${last:-0}" ]; do
 		D=$VOL/life-$k
-		if [ "$(mode_of "$D")" = run ] && ! alive "$D"; then
+		if [ "$(mode_of "$D")" = run ] && gone "$D"; then
 			found=$(sed -n "s/^[^ ]* $NAME found life-$k ended by itself status=\([^ ]*\)\$/\1/p" "$JOURNAL" 2>/dev/null | tail -n 1)
 			if [ -z "$found" ] && ! meant "$k"; then
 				i=0
@@ -100,6 +100,8 @@ kill9() {
 	[ -n "$NAME" ] || usage
 	L=$(life)
 	if ! live; then
+		# "No reading" is not "no daemon" (review vk5, Z1).
+		[ "$ALIVE" = gone ] || [ "$APPLY" = 0 ] || not_known "nothing is killed"
 		ended_by_itself
 		[ "$APPLY" = 0 ] || refuse "no live nfs-serve of $VOL to kill"
 		dry_check "the daemon of $VOL runs"

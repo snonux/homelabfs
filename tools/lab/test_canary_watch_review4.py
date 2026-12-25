@@ -2,8 +2,8 @@
 
     python3 -B -m unittest discover -s tools/lab -p 'test_canary_watch_review4.py' -v
 
-A test marked expectedFailure states what should hold and does not yet; its
-number (Z1 to Z5) is the condition's in REVIEW-vk5.md, "One more look".
+The marks of expected failures (Z1 to Z5 in REVIEW-vk5.md, "One more look") are
+off since their cures on vk5-alive.
 """
 from pathlib import Path
 import os
@@ -21,7 +21,6 @@ sys.path.insert(0, str(HERE))
 import test_canary_watch as tw  # noqa: E402
 import test_canary_watch_review3 as third  # noqa: E402
 
-gap = unittest.expectedFailure
 RUN, NAME, DAEMON, function = tw.RUN, tw.NAME, third.DAEMON, third.function
 SERVE, WATCH = 'nfs7-serve.sh', 'canary-watch.sh'
 
@@ -76,7 +75,6 @@ class Proof(unittest.TestCase):
                     self.assertEqual(self.ask(tool, age, at=(5000, after)), good)
             self.assertFalse(self.ask(tool, 4010, at=(5000, 5010), jid=0))
 
-    @gap
     def test_a_start_that_was_written_down_by_a_slow_ps(self):
         """Z3: at the start ps was asked at 1003 (the age is 3) and answered at 1008: 1008 - 3 is written down, 5 s late.
         Every later proof fails, for good: a wrong start is worse than none, which would go by launched.since."""
@@ -91,7 +89,6 @@ class Proof(unittest.TestCase):
 
 
 class SlowStart(tw.Played):
-    @gap
     def test_the_first_look_with_a_slow_ps(self):
         """Z3: the watcher's own daemon.seen has the same: its first look had a ps of 5 s, all later ones are fast."""
         ps = self.bin / 'ps'
@@ -189,7 +186,6 @@ esac
         time.sleep(tw.DEADMAN + 2)
         self.assertEqual(((self.vol / 'current').read_text(), self.log().count('USR1')), ('1\n', 0))
 
-    @gap
     def test_the_second_time_without_a_heartbeat(self):
         """Z5: the count of tries is kept when a heartbeat comes again. The next time it does not say that the heartbeat is
         missing, and its first word on the missing proof can be 11 looks late."""
@@ -210,17 +206,14 @@ esac
     def test_one_ps_that_fails_at_the_first_question(self):
         self.one_ps(1)
 
-    @gap
     def test_one_ps_that_fails_at_the_second_question(self):
         """Z1: `alive` takes a ps that gave no answer for "no daemon": refuse-all beside the living daemon."""
         self.one_ps(2)
 
-    @gap
     def test_one_ps_that_fails_at_the_third_question(self):
         """Z1: the same in signal_daemon: `fail` refuses, which is taken for a daemon that hangs: SIGQUIT."""
         self.one_ps(3)
 
-    @gap
     def test_a_restart_whose_pid_could_not_be_written_down(self):
         """Z1: the new daemon runs, but server.pid could not be written (a full disk): not `live`, so refuse-all is launched over it."""
         real = shutil.which('mkdir', path='/usr/bin:/bin')
@@ -235,7 +228,6 @@ esac
         self.assertTrue(tw.alive(second), self.log())
         self.assertFalse((self.vol / 'life-3').exists(), p.stdout + p.stderr)
 
-    @gap
     def test_a_stop_whose_ps_failed_once(self):
         """Z1: "no live lifetime", the port is still in use, rc 1; but deadman.stop is written: the daemon lives and nobody guards it."""
         self.beat()
@@ -244,7 +236,6 @@ esac
         time.sleep(1)
         self.assertFalse(tw.alive(self.daemon) and (self.vol / 'deadman.stop').exists(), p.stdout + p.stderr)
 
-    @gap
     def test_a_healthy_daemon_on_a_full_disk(self):
         """Z2: SIGUSR1 was sent, and then the journal's line cannot be written: signal_daemon returns 1, the grace and the
         question to nfs-status are skipped, and SIGQUIT ends the daemon that answers. refuse-all cannot start on that disk: nobody answers the mount."""
@@ -264,7 +255,6 @@ esac
         time.sleep(3)
         self.assertNotIn('QUIT', self.log())
 
-    @gap
     def test_a_restart_with_one_reading_of_the_time_since_boot_that_fails(self):
         """Z4: launch_names reads it once. A planned restart becomes refuse-all."""
         sysctl = self.r.bin / 'sysctl'
