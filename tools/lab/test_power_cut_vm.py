@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 import unittest
 
+import left_running
 import test_power_cut as pc
 from test_power_cut import RUN, write
 
@@ -80,7 +81,7 @@ def tearDownModule():
 class VM(unittest.TestCase):
     def setUp(self):
         self.t = t = pathlib.Path(tempfile.mkdtemp(prefix='pcvm-'))
-        self.addCleanup(shutil.rmtree, t)
+        self.addCleanup(self.clean)
         self.addCleanup(self.off)
         for name, text in (('zfs', pc.ZFS), ('zpool', '#!/bin/sh\n[ "$1" != list ] || echo ONLINE\n'), ('sysctl', pc.GUEST_SYSCTL),
                            ('gpart', '#!/bin/sh\n'), ('sha256', '#!/bin/sh\nsha256sum "$2" | cut -d" " -f1\n')):
@@ -101,6 +102,11 @@ class VM(unittest.TestCase):
         write(t / 'refused', TORN)
         write(t / 'front', OPENS % 41)
         self.env = dict(os.environ, T=str(t), HFS_POWERCUT_VM_WAIT='60')
+
+    def clean(self):
+        """After off: nothing of this test may still write into the directory that goes."""
+        self.assertEqual(left_running.end(self.t), [], 'processes of this test that do not end')
+        shutil.rmtree(self.t)
 
     def off(self):
         try:
