@@ -119,7 +119,7 @@ func TestLook4d4TheGateAndASuccessorsFirstRun(t *testing.T) {
 		t.Run(fmt.Sprintf("next A is node %d", next[0]), func(t *testing.T) {
 			t.Parallel()
 			resumed, unfinished := 0, 0
-			for k := 1; ; k += 3 {
+			for k := 1; ; k += shortStride(3) {
 				w := aFullA(t, func() error { return nil })
 				w.rename(w.nodes[inA], 1)
 				ended := false

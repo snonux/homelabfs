@@ -131,6 +131,11 @@ change gets a quick set, and the full suite runs once per ten merges:
   lines (code without a test, a removed test) are for the reviewer.
   Of a failed step it prints the cause and the path of the whole output in `$TMPDIR`:
   keep that file and name it in the report, since a rare failure may not come again.
+  With `-short`, five sweeps over crash points in `internal/replication/sequencer` take every
+  third point (`shortStride`): `TestACrashAtEveryMessageOfARun`, `TestAFailedSyncInARun`,
+  `TestTheServiceDiesAndItsSuccessorGoesOn`, `TestLook4d3ATornFrameInARun` and
+  `TestLook4d4TheGateAndASuccessorsFirstRun`. The full run and a run of a changed test have no
+  `-short` and take every point as before.
 - While writing, anchor the names, because `-run TestFoo` also runs `TestFooBar`:
   `go test -race -run '^TestFoo$' <package>`, for a subtest `-run '^TestParent$/^Sub$'`.
 - `HFS_ALL_KILLS=1` runs every case of `internal/smokeadapter`; without it, as in the quick set, its large
