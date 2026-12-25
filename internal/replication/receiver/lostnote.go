@@ -13,7 +13,6 @@ import (
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
-	"git.buetow.org/homelabfs/internal/recovery/tornwitness"
 )
 
 // The note of a loss (task 9d5, way 1 and condition P3 of docs/design/Core-client-release.md,
@@ -97,21 +96,41 @@ func (r *Receiver) own(s record.OriginStream) bool {
 // whole, so the receiver opens no copy.
 var ErrNotingUnfinished = errors.New("receiver: the notes of a loss on this disk are not whole, and this start could not finish them")
 
-const notedOwnFile = lostRoot + "/" + tornwitness.NotedOwnName
+const notedOwnFile = lostRoot + "/" + segment.NotedOwnName
 
 // readNotedOwn returns the names in the list; nil if there is no list.
 func (r *Receiver) readNotedOwn(ctx context.Context) ([]record.OriginStream, error) {
-	raw, err := readBounded(ctx, r.cfg.Backend, notedOwnFile, tornwitness.MaxNotedOwn)
+	raw, err := readBounded(ctx, r.cfg.Backend, notedOwnFile, segment.MaxNotedOwn)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err == nil {
 		var listed []record.OriginStream
-		if listed, err = tornwitness.DecodeNotedOwn(raw); err == nil {
+		if listed, err = decodeNotedOwn(raw); err == nil {
 			return listed, nil
 		}
 	}
 	return nil, fmt.Errorf("%w: %s cannot be read: %w. What to do: stop this node, move that file out of the journal root, keep it, and start again; the start then notes every journal on the disk and writes the list anew", ErrNotingUnfinished, notedOwnFile, err)
+}
+
+// decodeNotedOwn reads a whole list whose names are journals; not nil without an error.
+func decodeNotedOwn(raw []byte) ([]record.OriginStream, error) {
+	names, err := segment.DecodeNotedOwn(raw)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]record.OriginStream, 0, len(names))
+	for _, name := range names {
+		s, ok := record.OriginStream{}, false
+		if parts := strings.Split(name, "/"); len(parts) == 7 {
+			s, ok = streamAt(parts)
+		}
+		if !ok {
+			return nil, fmt.Errorf("%q names no journal", name)
+		}
+		out = append(out, s)
+	}
+	return out, nil
 }
 
 // ownNoted lists this node's own journals that have a note on the disk, or the directory of one.
@@ -129,17 +148,21 @@ func (r *Receiver) writeNotedOwn(ctx context.Context, listed []record.OriginStre
 	if noted, err := r.streamsBelow(ctx, lostRoot, nil); err != nil || len(noted) == 0 && listed == nil {
 		return err // nothing was noted: a disk without a note needs no list
 	}
-	raw, err := tornwitness.EncodeNotedOwn(append(own, listed...))
+	names := make([]string, 0, len(own)+len(listed))
+	for _, s := range append(own, listed...) {
+		names = append(names, streamSuffix(s))
+	}
+	raw, err := segment.EncodeNotedOwn(names)
 	if err != nil {
 		return err
 	}
-	if old, err := readBounded(ctx, r.cfg.Backend, notedOwnFile, tornwitness.MaxNotedOwn); err == nil && bytes.Equal(old, raw) {
+	if old, err := readBounded(ctx, r.cfg.Backend, notedOwnFile, segment.MaxNotedOwn); err == nil && bytes.Equal(old, raw) {
 		return r.cfg.Backend.SyncDir(ctx, lostRoot)
 	}
 	if err := mkdirAll(ctx, r.cfg.Backend, lostRoot); err != nil {
 		return err
 	}
-	return publish(ctx, r.cfg.Backend, lostRoot, tornwitness.NotedOwnName, raw, nil)
+	return publish(ctx, r.cfg.Backend, lostRoot, segment.NotedOwnName, raw, nil)
 }
 
 // finishNoting is the first thing that Open does to the disk: if it has notes of a loss and
