@@ -285,21 +285,19 @@ func TestReviewT66i5bNothingBeforeTheRightOfTheAsker(t *testing.T) {
 
 // The answer to a step is lost at each step of the disk: whoever asked is gone. Another attempt comes in the middle
 // and gets BUSY. The repeat gets the answer, byte for byte the same from then on, and the other one gets its own.
+// With a promise the other one has the higher counters, and whichever comes first, both get an answer that stays.
 func TestReviewT66i5bALostAnswerAndASecondAsker(t *testing.T) {
 	for role := range roleNames {
-		for _, step := range []uint16{participant.StepGate, participant.StepPreserve} {
+		for _, step := range everyStep {
 			for at := 1; ; at++ {
-				h, n := inRole(t, role)
-				alone(t, n)
-				disk := newStoreDisk(t, vfs.Config{})
-				h.answersAt(n, disk)
-				h.grants.say(nil)
-				if ok, err := n.InstallAuthority(); !ok || err != nil {
-					t.Fatal(ok, err)
-				}
+				h, n, disk := servesOn(t, role)
 				door, ask := n.takeover.door, h.ask(n, step)
-				other := ask
-				other.Key.Attempt = id(93)
+				other, reason := ask, HeldGates
+				other.Key.Attempt = laterAttempt
+				if step >= participant.StepPromise {
+					other.Closes = []participant.Close{{Predecessor: h.hash(), Promise: h.promiseOf(laterAttempt, countersOf(laterAttempt), h.auth.RegistryRevision)}}
+					reason = HeldClosed
+				}
 				ctx, cancel := context.WithCancel(t.Context())
 				seen := 0
 				hook := func(string) error {
@@ -370,7 +368,7 @@ func TestReviewT66i5bALostAnswerAndASecondAsker(t *testing.T) {
 				if len(got) != 2 {
 					t.Fatal("not both attempts are answered")
 				}
-				h.tells(n, "both are answered", HeldGates)
+				h.tells(n, "both are answered", reason)
 			}
 		}
 	}
@@ -382,14 +380,7 @@ func TestReviewT66i5bThePowerGoesWhileItAnswers(t *testing.T) {
 	saw := map[string]int{}
 	for _, step := range []uint16{participant.StepGate, participant.StepPreserve} {
 		for at := 1; ; at++ {
-			h, n := inRole(t, roleC)
-			alone(t, n)
-			disk := newStoreDisk(t, vfs.Config{})
-			h.answersAt(n, disk)
-			h.grants.say(nil)
-			if ok, err := n.InstallAuthority(); !ok || err != nil {
-				t.Fatal(ok, err)
-			}
+			h, n, disk := servesOn(t, roleC)
 			seen := 0
 			hook := func(string) error {
 				if seen++; seen >= at {

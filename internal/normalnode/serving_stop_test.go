@@ -133,10 +133,11 @@ func (h *heldNode) nextLaunch(n *Node, reason string, asks []participant.Request
 
 // Beside each point of a step an install of the successor finds that the step runs, and one of the same
 // authority finds that or the stop. Neither changes what is installed or the answer. Behind the step the same
-// authority stays refused and installed, and the successor gets in.
+// authority stays refused and installed, and the successor gets in. Behind a promise that is only one with its
+// counters: another one is refused, by the floor.
 func TestAnInstallAtEachPointOfAStep(t *testing.T) {
 	for role, name := range roleNames {
-		for _, step := range []uint16{participant.StepGate, participant.StepPreserve} {
+		for _, step := range everyStep {
 			t.Run(name+stepNames[step], func(t *testing.T) {
 				for at := 1; ; at++ {
 					if points := installBeside(t, role, step, at); at > points {
@@ -155,13 +156,12 @@ func TestAnInstallAtEachPointOfAStep(t *testing.T) {
 // before its first effect, and each step of the disk.
 func installBeside(t *testing.T, role int, step uint16, at int) (points int) {
 	t.Helper()
-	h, n := inRole(t, role)
-	alone(t, n)
-	disk := newStoreDisk(t, vfs.Config{})
-	h.answersAt(n, disk)
-	h.grants.say(nil)
-	if ok, err := n.InstallAuthority(); !ok || err != nil {
-		t.Fatal(ok, err)
+	h, n, disk := servesOn(t, role)
+	reason, successor := HeldGates, successorOf(h)
+	if keepsPromise([]uint16{step}) {
+		reason = HeldClosed
+		successor.Volumes = slices.Clone(successor.Volumes)
+		successor.Volumes[0].Epoch = 5
 	}
 	stays := func(when string) {
 		t.Helper()
@@ -173,10 +173,10 @@ func installBeside(t *testing.T, role int, step uint16, at int) (points int) {
 		if points++; points != at {
 			return
 		}
-		if err := n.repl.Install(h.auth); !errors.Is(err, participant.ErrAsked) && !errors.Is(err, participant.ErrGatesStopped) {
+		if err := n.repl.Install(h.auth); !errors.Is(err, participant.ErrAsked) && !errors.Is(err, participant.ErrGatesStopped) && !errors.Is(err, promise.ErrClosed) {
 			t.Errorf("point %d, the same authority: %v", at, err)
 		}
-		if err := n.repl.Install(successorOf(h)); !errors.Is(err, participant.ErrAsked) {
+		if err := n.repl.Install(successor); !errors.Is(err, participant.ErrAsked) {
 			t.Errorf("point %d, the successor: %v", at, err)
 		}
 		stays("beside the step")
@@ -187,21 +187,25 @@ func installBeside(t *testing.T, role int, step uint16, at int) (points int) {
 		t.Fatalf("point %d: the step: %v", at, err)
 	}
 	disk.step.Store(nil)
-	if err := n.repl.Install(h.auth); !errors.Is(err, participant.ErrGatesStopped) {
+	if err := n.repl.Install(h.auth); !errors.Is(err, participant.ErrGatesStopped) { // the stored answer is looked at first
 		t.Fatalf("point %d, behind the step: %v", at, err)
 	}
+	if reason == HeldClosed && role != roleA {
+		if err := n.promises.Closed(successorOf(h)); !errors.Is(err, promise.ErrClosed) {
+			t.Fatalf("point %d, a successor below the promise: %v", at, err)
+		}
+	}
 	stays("behind the step")
-	h.tells(n, "behind the step", HeldGates)
+	h.tells(n, "behind the step", reason)
 	if role != roleA { // the view of a successor is a new one there, which this test has no baseline for
-		h.succeeds(n)
+		h.succeeds(n, successor)
 	}
 	return points
 }
 
-// succeeds installs the successor at n, which brings its steps.
-func (h *heldNode) succeeds(n *Node) {
+// succeeds installs the successor next at n, which brings its steps.
+func (h *heldNode) succeeds(n *Node, next record.NormalAuthority) {
 	h.t.Helper()
-	next := successorOf(h)
 	if err := n.repl.Install(next); err != nil {
 		h.t.Fatal("the successor behind the step: ", err)
 	}

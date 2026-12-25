@@ -19,13 +19,35 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // inRole is a daemon's node with roles and shared journals. It waits for etcd, and its authority, which it has
 // found on its disk, gives this very launch the role.
 func inRole(t *testing.T, role int) (*heldNode, *Node) {
 	t.Helper()
+	return inRoleOn(t, role, nil)
+}
+
+// servesOn is inRole with the authority installed, and with its promises and its answers on one disk that a test
+// commands and that loses at a crash what is not synced.
+func servesOn(t *testing.T, role int) (*heldNode, *Node, *gcDisk) {
+	t.Helper()
+	disk := newStoreDisk(t, vfs.Config{})
+	h, n := inRoleOn(t, role, disk)
+	alone(t, n)
+	h.answersAt(n, disk)
+	h.grants.say(nil)
+	if ok, err := n.InstallAuthority(); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	return h, n, disk
+}
+
+func inRoleOn(t *testing.T, role int, promises promise.Root) (*heldNode, *Node) {
+	t.Helper()
 	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	h.cfg.Replication.Promises.root = promises
 	h.cfg.Replication.AuthorityFile = filepath.Join(t.TempDir(), "authority")
 	h.cfg.Replication.Roles = &RoleConfig{Committed: StoreBaseline{Store: roleStore(t, h.auth), Exclusive: new(sync.Mutex), Limits: storeLimits, MaxBytes: 1 << 20},
 		Trust: allowChecks{}, Journals: NewSharedJournals(newSyncDisk(t), sharedLimits), Carrier: carrier{}, Journal: id(60), PermissionView: id(77), Budget: viewBudget(t), Limits: simLimits}

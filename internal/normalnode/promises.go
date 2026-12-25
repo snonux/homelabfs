@@ -29,6 +29,8 @@ import (
 type PromiseOptions struct {
 	Generation record.UUID
 	Grants     promise.GrantReader
+
+	root promise.Root // of a test; nil is the node's control root
 }
 
 // ErrPromiseStartup refuses an install while a volume's startup floor is
@@ -40,11 +42,15 @@ func (n *Node) startPromises(ctx context.Context, controlDir string, cluster rec
 	if o == nil {
 		return nil
 	}
-	root, err := vfs.NewOS(ctx, controlDir)
-	if err != nil {
-		return err
+	root := o.root
+	if root == nil {
+		disk, err := vfs.NewOS(ctx, controlDir)
+		if err != nil {
+			return err
+		}
+		n.services = append(n.services, disk)
+		root = disk
 	}
-	n.services = append(n.services, root)
 	store, err := promise.Open(ctx, root, promise.Config{Cluster: cluster, Generation: o.Generation})
 	if err != nil {
 		return err
