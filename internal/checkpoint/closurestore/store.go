@@ -434,13 +434,14 @@ func (s *Store) get(ctx context.Context, ref record.ArtifactRef) ([]byte, error)
 // Publish makes m durable and then current. m must succeed the current
 // checkpoint exactly, and every artifact it names must have been made durable
 // by this store. permit, if set, is asked right before the pointer moves; its
-// error leaves the old checkpoint current. Publishing the current one again
+// error leaves the old checkpoint current, and leave is called once the pointer
+// has moved and is durable, or has failed to be. Publishing the current one again
 // does nothing.
 //
 // beside are artifacts that m needs and does not name itself, such as the claim artifacts
 // that its baseline names. They too must have been made durable by this store, or have been
 // read and verified by it (Get).
-func (s *Store) Publish(ctx context.Context, m record.ClosureCheckpoint, permit func() error, beside ...record.ArtifactRef) (Checkpoint, error) {
+func (s *Store) Publish(ctx context.Context, m record.ClosureCheckpoint, permit func() (leave func(), err error), beside ...record.ArtifactRef) (Checkpoint, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.ready(ctx); err != nil {
@@ -475,10 +476,12 @@ func (s *Store) Publish(ctx context.Context, m record.ClosureCheckpoint, permit 
 		return Checkpoint{}, err
 	}
 	if permit != nil {
-		if err := permit(); err != nil {
+		leave, err := permit()
+		if err != nil {
 			_ = s.b.Unlink(context.WithoutCancel(ctx), temp)
 			return Checkpoint{}, err
 		}
+		defer leave()
 	}
 	if err := s.expose(ctx, temp, s.dir+"/"+pointerName); err != nil {
 		return Checkpoint{}, err

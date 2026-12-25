@@ -150,14 +150,25 @@ func (r *Replication) SnapshotChanged() <-chan struct{} {
 // authority still permits this node: a promise that closes the authority, or
 // a takeover that stops A's right, ends it before any install does.
 func (r *Replication) SnapshotCurrent(generation uint64) error {
+	leave, err := r.holdCurrent(generation)
+	if err == nil {
+		leave()
+	}
+	return err
+}
+
+// holdCurrent is SnapshotCurrent for a step that must not go on past a stop: the right of A is
+// held until leave. A step that waits for the old roles to be released must not hold it.
+func (r *Replication) holdCurrent(generation uint64) (leave func(), err error) {
 	_, hash, now, ok := r.installedAt()
 	if !ok || now != generation || r.auth.Permitted(r.local) == 0 {
-		return ErrSnapshotAuthority
+		return nil, ErrSnapshotAuthority
 	}
-	if err := r.gateStopped(hash); err != nil {
-		return fmt.Errorf("%w: %w", ErrSnapshotAuthority, err)
+	leave, err = r.gateRight(hash)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrSnapshotAuthority, err)
 	}
-	return nil
+	return leave, nil
 }
 
 // SnapshotHolds returns who holds admission closed, sorted; none without the

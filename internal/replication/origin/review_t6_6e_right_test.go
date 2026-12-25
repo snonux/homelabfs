@@ -149,10 +149,9 @@ func TestReviewT66eEverythingAtOnce(t *testing.T) {
 	}
 }
 
-// Finding 44, shown while it is open: a reason that comes after the stop does not bar the
-// DECLINE any more. The order of the two decides, and part 14 says that a stopped origin writes
-// one "only where it did before".
-func TestReviewT66eShowsADeclineAfterStopAndRevoke(t *testing.T) {
+// Finding 44, cured by C47 and turned round: a reason that comes after the stop bars the DECLINE
+// as one before it does. Part 14 says that a stopped origin writes one "only where it did before".
+func TestReviewT66eNoDeclineAfterStopAndRevoke(t *testing.T) {
 	for _, first := range []string{"revoke", "stop"} {
 		w := newWorld(t)
 		right := w.rightOf(&floor{})
@@ -165,18 +164,15 @@ func TestReviewT66eShowsADeclineAfterStopAndRevoke(t *testing.T) {
 		w.o.Revoke(errors.New("role state released"))
 		_, err := w.o.Cancel(ctx, uid(0xad))
 		wrote := len(w.source.frames) - 1
-		if first == "revoke" && (wrote != 0 || !errors.Is(err, ErrBlocked)) {
-			t.Fatalf("revoked first: %d frames, %v", wrote, err)
-		}
-		if first == "stop" && (wrote != 1 || err != nil) {
-			t.Fatalf("finding 44 is closed: %d frames, %v; turn this test round", wrote, err)
+		if wrote != 0 || !errors.Is(err, ErrBlocked) || errors.Is(err, ErrStopped) {
+			t.Fatalf("%s first: %d frames, %v", first, wrote, err)
 		}
 	}
 }
 
-// The same for a sync that failed: the stopped origin goes on with the next DECLINE, at the
-// position of the frame whose fate nobody knows.
-func TestReviewT66eShowsADeclineAfterAnUncertainOne(t *testing.T) {
+// The same for a sync that failed, turned round: a stopped origin too writes no second DECLINE at
+// the position of the frame whose fate nobody knows.
+func TestReviewT66eNoDeclineAfterAnUncertainOne(t *testing.T) {
 	for _, stop := range []bool{false, true} {
 		w := newWorld(t)
 		right := w.rightOf(&floor{})
@@ -195,11 +191,8 @@ func TestReviewT66eShowsADeclineAfterAnUncertainOne(t *testing.T) {
 		if !errors.Is(first, ErrUncertain) {
 			t.Fatal(first)
 		}
-		if !stop && (n != 1 || !errors.Is(second, ErrUncertain)) {
-			t.Fatalf("without a stop: %d appends, %v", n, second)
-		}
-		if stop && (n != 2 || second != nil) {
-			t.Fatalf("finding 44 is closed: %d appends, %v; turn this test round", n, second)
+		if n != 1 || !errors.Is(second, ErrUncertain) {
+			t.Fatalf("stopped %v: %d appends, %v", stop, n, second)
 		}
 	}
 }
