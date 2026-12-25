@@ -171,7 +171,8 @@ func TestReviewEl5F2_EachStartRemovesTheOlderWorkspace(t *testing.T) {
 func TestDeathAtEachChangeOfTheRemoval(t *testing.T) {
 	const files = 3
 	died, evidence := 0, 0
-	for _, before := range []bool{false, true} {
+	for _, tc := range []struct{ before, full bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		before := tc.before
 		for n := 0; ; n++ {
 			c := removingVolume(t)
 			l := openVolumeWith(t, c, nfsDefault)
@@ -180,7 +181,7 @@ func TestDeathAtEachChangeOfTheRemoval(t *testing.T) {
 			if before { // a killed start, for the removal that makes room
 				killedStart(t, c)
 			}
-			if !dieAt(t, c, n, before) {
+			if !dieAt(t, c, n, before, tc.full) {
 				break
 			}
 			died++
@@ -189,7 +190,7 @@ func TestDeathAtEachChangeOfTheRemoval(t *testing.T) {
 				checkTailFiles(t, l, files)
 				left := remains(t, c, currentOf(l))
 				if len(left) > 1 || len(left) == 1 && (later > 0 || !present(filepath.Join(workspacesDir(c), left[0], oldspace.Marker))) {
-					t.Fatalf("change %d, before %v: %q stay after start %d", n, before, left, later+1)
+					t.Fatalf("change %d, %+v: %q stay after start %d", n, tc, left, later+1)
 				}
 				evidence += len(left)
 				closeTrimVolume(t, l)
@@ -197,7 +198,7 @@ func TestDeathAtEachChangeOfTheRemoval(t *testing.T) {
 		}
 	}
 	t.Logf("%d deaths, %d of them left evidence", died, evidence)
-	if died < 60 || evidence == 0 {
+	if died < 120 || evidence == 0 {
 		t.Fatal("too few")
 	}
 }
@@ -218,14 +219,21 @@ func remains(t *testing.T, c Config, current string) (left []string) {
 }
 
 // dieAt starts the volume and lets only n changes of workspaces through. It reports whether
-// that was too few. With room the removal comes first, as for want of space.
-func dieAt(t *testing.T, c Config, n int, room bool) bool {
+// that was too few. With room the removal comes first, as for want of space. With full the disk
+// refuses the rename with which a removal begins.
+func dieAt(t *testing.T, c Config, n int, room, full bool) bool {
 	t.Helper()
 	var cut *oldspacetest.Cut
 	// A start serves also on a disk that refuses its marker, so the death must end it.
 	alive, die := context.WithCancel(t.Context())
 	defer die()
-	oldSpaceFS = func(f oldspace.FS) oldspace.FS { cut = oldspacetest.New(f, n); cut.Dead = die; return cut }
+	disk := func(f oldspace.FS) oldspace.FS {
+		if full {
+			return oldspacetest.Full{FS: f}
+		}
+		return f
+	}
+	oldSpaceFS = func(f oldspace.FS) oldspace.FS { cut = oldspacetest.New(disk(f), n); cut.Dead = die; return cut }
 	defer func() { oldSpaceFS = func(f oldspace.FS) oldspace.FS { return f } }()
 	l, err := openLocalWith(alive, c, func(v volumeIdentity) (fsservice.Config, error) {
 		fc, err := nfsDefault(v)
@@ -239,7 +247,7 @@ func dieAt(t *testing.T, c Config, n int, room bool) bool {
 			first := cut
 			_ = o.sweep(t.Context(), func(context.Context, time.Duration) error { return nil })
 			_ = o.close(nil, false)
-			oldSpaceFS = func(f oldspace.FS) oldspace.FS { cut = first.Go(f); return cut }
+			oldSpaceFS = func(f oldspace.FS) oldspace.FS { cut = first.Go(disk(f)); return cut }
 		}
 		return fc, err
 	})

@@ -87,9 +87,9 @@ that minute, and then a clean stop, a second kill or a start without room before
 
 A second gap is damage that looks whole. After a power cut on a file system that **reorders writes** an index can
 have its newest meta page and have lost others, and where they belong an older page lies, whose number and CRC are good. With a
-quarter of the last commit's pages lost, 10 of 2,810 such indexes read as whole ones that know less
+quarter of the last commit's pages lost, about 1 of 100 such indexes (10 and 23 of 2,810) read as whole ones that know less
 (`TestKnownGapFL5_ALostPageIsReadAsAnOlderIndex`). For a loss the journal must have lost its end as well. It cannot happen on ZFS, which keeps
-the order, nor by a kill alone. It is not cured: to refuse pages that the index's own list calls free left 4 of the 10, and to
+the order, nor by a kill alone. It is not cured: to refuse pages that the index's own list calls free left 4 of 2,810, and to
 find all of them a start would have to read the whole index.
 
 ## How a removal begins, also on a full dataset
@@ -171,7 +171,7 @@ that stays, with the reason. `nfs-status` has `old_workspaces_removed` (by this 
 
 `internal/daemoncli`, with the key on:
 
-- `TestDeathAtEachChangeOfTheRemoval`: the daemon ends at each of 108 changes, also of a removal before
+- `TestDeathAtEachChangeOfTheRemoval`: the daemon ends at each of 234 changes, also of a removal before
   the start; the next start has every acknowledged byte.
 - `TestFullVolumeKilledAtAnyMoment`: 30 times SIGKILL in a start or just after it, on a full disk.
 - `TestReviewEl5F2_*`: a full volume opens again and again, and takes writes when emptied.

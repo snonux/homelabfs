@@ -157,9 +157,9 @@ func TestOnlyACleanStopIsWrittenDown(t *testing.T) {
 // Of a killed daemon too, and with room or without.
 func TestAJournalWithoutTheLastWrite(t *testing.T) {
 	for _, tc := range []struct {
-		name         string
-		killed, room bool
-	}{{"stopped", false, true}, {"killed", true, true}, {"stopped, no room", false, false}} {
+		name                string
+		killed, room, begun bool // begun: a removal on a full disk had begun, and was cut
+	}{{"stopped", false, true, false}, {"killed", true, true, false}, {"stopped, no room", false, false, false}, {"begun", false, true, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := removingVolume(t)
 			l := swept(t, c)
@@ -179,6 +179,12 @@ func TestAJournalWithoutTheLastWrite(t *testing.T) {
 			if tc.killed {
 				dir := filepath.Join(workspacesDir(c), ahead)
 				if err := os.Rename(filepath.Join(dir, oldspace.Stopped), filepath.Join(dir, oldspace.Marker)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.begun {
+				dir := filepath.Join(workspacesDir(c), ahead)
+				if err := errors.Join(os.Remove(filepath.Join(dir, "progress")), os.RemoveAll(filepath.Join(dir, "data", "objects"))); err != nil {
 					t.Fatal(err)
 				}
 			}

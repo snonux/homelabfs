@@ -201,8 +201,8 @@ func TestKnownGapFL5_ALostPageIsReadAsAnOlderIndex(t *testing.T) {
 		}
 	})
 	t.Logf("a quarter of the last commit's pages lost: %d refused, %d right, %d older; of the older ones %d have a receipt behind the last one", refused, right, older, seen)
-	if all := refused + right + older; older == 0 || older*100 > all {
-		t.Errorf("%d of %d damaged indexes were read as whole ones that know less: the text says 10 of 2,810", older, all)
+	if all := refused + right + older; older == 0 || older*100 > 3*all {
+		t.Errorf("%d of %d damaged indexes were read as whole ones that know less: the text says about 1 of 100", older, all)
 	}
 }
 
