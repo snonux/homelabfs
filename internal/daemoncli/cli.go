@@ -162,7 +162,7 @@ func parseVolumeFlags(args []string, stderr io.Writer) (volumeFlags, error) {
 	f.BoolVar(&v.selfClient, "self-client", false, "admit only this executable's controlled immutable-credential client")
 	f.BoolVar(&v.selfTest, "self-test", false, "perform bounded built-in synthetic I/O then normally unmount")
 	f.BoolVar(&v.refuseAll, "refuse-all", false, "nfs-serve only: open no volume and answer every volume call NFS3ERR_IO (task 865, hard-mount lab safety)")
-	f.BoolVar(&v.tightStart, tightStartFlag, false, "nfs-serve only: start although the free space is less than the start may need; it can fail in the middle and leave a part of a workspace that takes even more")
+	f.BoolVar(&v.tightStart, tightStartFlag, false, "nfs-serve only: start although the free space is less than the start may need, to copy the data out: writes and mostly removes too get no space; it can fail in the middle and leave a part of a workspace that takes even more")
 	f.StringVar(&v.textfile, "textfile", "", "nfs-supervise only: node_exporter textfile directory for the supervisor's state")
 	f.StringVar(&v.confirm, "confirm", "", "volume-repair-tail only: the digest of the plan that a run without this flag printed")
 	if err := f.Parse(args[1:]); err != nil {

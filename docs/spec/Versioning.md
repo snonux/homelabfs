@@ -442,6 +442,11 @@ closed. Rolling a unit back means restoring the preserved old unit from its
 separate destination (Emergency-format l.859–862), under its own approval; the
 newer unit is kept, not deleted.
 
+**For the runbook of an upgrade:** a newer build that keeps its takeover answers in a directory of its own
+(`participant-v2` and later) bars the way back as soon as it was **started once**, also if it never answered. The
+older build then refuses the store by name, and only the newer build may be started on that node
+([why](Takeover/07-rc09-rc12-rc01-promise-store.md#stored-answers-and-record-codecs-t5)). Never remove the directory to get back.
+
 ## Foreign identity
 
 A marker, binding or frame that names a cluster, node or volume other than the
