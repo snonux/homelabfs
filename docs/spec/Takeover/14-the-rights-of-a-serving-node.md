@@ -177,7 +177,7 @@ Slice 6g. `C2` closes the right `SequencerGate` with A's **issued frontier:** th
 2. **It is taken back only if the frame was refused unwritten** (no room, or it could not be kept): then nobody has the number, and the next grant gets it.
 3. **Any other end is uncertain, and then there is no frontier and no answer,** not even the number before it: the grant may be on the disk. That lasts as long as the launch, also after its role was released. The step ends with an error (`PERSON(other)` with `Detail`), and no answer of `C2` is stored. The promise that it kept stays, and what was stopped stays stopped.
 4. **One count for each authority, for the life of the launch,** as for the rights: whoever builds a role of A, or asks for rights, gets the same. So a released role takes nothing with it.
-5. **It is read after `Stop` and `Drain`.** A step that has the right may still grant; after it no path can, as [every step on A's stream](#who-asks-as-stream) asks the right first.
+5. **It is read after `Stop` and `Drain`.** A step that has the right may still grant; after it no path can: only A's Machine writes a grant, and [each of its steps](#who-asks-as-stream) asks the right first. What else may still be written to that stream grants nothing.
 6. **A right of A without a count gives no answer,** and no role of A is built on it.
 
 **What 0 says:** this launch granted nothing under this authority. It says nothing of the slots below the authority's base, which are of its predecessors, so whoever uses the number (`L1`, T9) takes the higher of the two.
@@ -204,4 +204,4 @@ C36. The ordinary writes of the one order go through the origin above. The trans
 3. `SequencerGate` around its grants, decisions, selections and publications, and around the phase slots that the Machine gives it. Its stream lock (`streamLock`) goes past `Sequence`, and so past the gate;
 4. `PartnerMemory` around the acceptances of the memory roles that B keeps for them, and around B's certificates.
 
-Half of that would be a false stop, so all of it is **slice 6f-2**. **Until then the two exclude each other:** roles with transactions are not built at a node that has rights. Whoever wants both joins them first.
+Half of that would be a false stop, so all of it is **slice 6f-2**. **Until then the two exclude each other:** roles with transactions are not built at a node that has rights, neither those of A nor those of B, and the install fails. Whoever wants both joins them first.

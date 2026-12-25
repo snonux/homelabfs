@@ -2,6 +2,7 @@ package normalnode
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -227,21 +228,23 @@ func TestReviewT66fShowsAPointerThatMovesAfterTheDrain(t *testing.T) {
 	}
 }
 
-// Finding 52: runs and rights exclude each other at A only. A node B with both builds the kept
-// roles, and they go on after its right PartnerMemory is stopped.
-func TestReviewT66fShowsRunsAtABWithRights(t *testing.T) {
+// Finding 52, closed: runs and rights exclude each other at B as at A. Such a B does not install the
+// authority, has no roles for runs, and keeps none. C, which has none, may have both switches.
+func TestReviewT66fNoRunsAtABWithRights(t *testing.T) {
 	r := newRunWorldWith(t, 7500, func(role int, c *RoleConfig) {
-		if role == roleB {
+		if role == roleC {
 			withRights(c)
 		}
 	})
-	b := r.nodes[roleB].r
-	if !b.Installed() || b.roles.order.end.Load() == nil {
-		t.Fatal("finding 52 is closed: B has no roles for runs; turn this test round")
+	if c := r.nodes[roleC].r; !c.Installed() || c.roles.order.end.Load() != nil {
+		t.Fatal("C has no authority, or roles for runs")
 	}
-	stopAndDrain(t, rightOf(t, b, fence.PartnerMemory))
-	r.ready()
-	if out := answered(r, r.rename(1, "one", "two")); out.State != fsapi.Committed {
-		t.Fatalf("finding 52 is closed: %+v; turn this test round", out)
+	b := r.nodes[roleB].r
+	if b.roles.order.end.Load() == nil {
+		t.Fatal("B without rights has no roles for runs")
+	}
+	b.roles.cfg.rights = func(record.NormalAuthority, record.Hash) ([]*fence.Participant, error) { return nil, nil }
+	if err := b.Install(r.authority); !errors.Is(err, errRunsWithoutRights) || b.Installed() || b.roles.order.end.Load() != nil {
+		t.Fatalf("B with rights and runs: %v, installed %v", err, b.Installed())
 	}
 }

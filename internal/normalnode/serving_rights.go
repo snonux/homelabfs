@@ -82,5 +82,6 @@ func (s *roleState) takeRights(authority record.NormalAuthority, hash record.Has
 	return nil
 }
 
-// errRunsWithoutRights: the transaction service does not hold the rights yet (C36).
+// errRunsWithoutRights: neither the transaction service nor the memory roles that B keeps for it
+// hold the rights yet (C36), so neither A nor B of an authority has both (C53).
 var errRunsWithoutRights = fmt.Errorf("normalnode: transactions beside a takeover, which could not stop them: %w", fsapi.Unsupported)

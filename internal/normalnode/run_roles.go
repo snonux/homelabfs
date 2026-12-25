@@ -318,6 +318,9 @@ func (s *roleState) joinOrder(ctx context.Context, a record.NormalAuthority, has
 		}
 		s.order.end.Store(c.runs.end)
 	case a.OwnerPartner:
+		if s.cfg.rights != nil {
+			return errRunsWithoutRights // PartnerMemory would not stop these roles
+		}
 		_, _, baseline, err := s.baseline(ctx, a)
 		if err != nil {
 			return err
