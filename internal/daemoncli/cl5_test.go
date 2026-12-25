@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -485,5 +486,30 @@ func TestCl5M1NotesOfABuildOfToday(t *testing.T) {
 	cl5Refused(t, planned, said, "noted a loss", "none does", "There is no way out")
 	if _, w := s.witness(1, ofA, 6); w.Disk.Incomplete != "" || w.Disk.Younger != nil {
 		t.Fatalf("B's witness after the start: %+v", w.Disk)
+	}
+}
+
+// REVIEW-cl5.md, M3: the mark takes --stream NAME with any end, so that the one command which
+// the refusal of a damaged mark prints holds for every journal. The name must be the journal's.
+func TestCl5M3TheMarkTakesTheNameWithAnyEnd(t *testing.T) {
+	s, old, ofA := cl5Short(t)
+	name := tornwitness.StreamText(old)
+	mark := []string{"--mark-lost", old.Journal.String(), "--ends-at", "4", "--stream"}
+	for why, c := range map[string]struct {
+		args []string
+		want string
+	}{
+		"the name of another journal":  {append(slices.Clone(mark), tornwitness.StreamText(ofA)), "--stream names no journal"},
+		"no name of a journal":         {append(slices.Clone(mark), "x"), "names no journal"},
+		"the name without the mark":    {[]string{"--stream", name}, "--stream NAME goes with --mark-lost"},
+		"the end 0 without the name":   {[]string{"--mark-lost", old.Journal.String(), "--ends-at", "0"}, "--ends-at 0 needs it"},
+		"the name and the end, asking": {append(slices.Clone(mark), name), "--ends-at 4 --stream " + name + " --no-longer-a-witness"},
+	} {
+		if out, err := s.command(1, "journal-repair-tail", c.args...); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v\n%s", why, err, out)
+		}
+	}
+	if out, err := s.command(1, "journal-repair-tail", append(mark, name, "--no-longer-a-witness")...); err != nil || !strings.Contains(out, "marked: journal") {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }

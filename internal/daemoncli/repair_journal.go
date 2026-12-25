@@ -90,8 +90,9 @@ func parseRepairJournal(args []string, stderr io.Writer) (v repairJournalFlags, 
 	if v.noWitness && v.markLost == "" {
 		return v, errors.New("--no-longer-a-witness and --mark-lost go together")
 	}
-	if (v.gone != "") != (endsAt && v.endsAt == 0) {
-		return v, errors.New("--stream NAME and --ends-at 0 go together: they mark a journal of which no whole frame is left")
+	// --stream may be given with any end, so that one printed command holds for every journal (REVIEW-cl5.md, M3).
+	if v.gone != "" && v.markLost == "" || v.gone == "" && endsAt && v.endsAt == 0 {
+		return v, errors.New("--stream NAME goes with --mark-lost, and --ends-at 0 needs it: they mark a journal of which no whole frame is left")
 	}
 	return v, nil
 }

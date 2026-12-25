@@ -468,7 +468,7 @@ func (s *scan) lostNote(name string, raw []byte) error {
 	}
 	mark, err := DecodeShortMark(raw)
 	if err != nil || len(raw) > maxShortMark || mark.Journal != StreamText(stream) {
-		return unread(name, errors.Join(fmt.Errorf("no whole mark of this journal. What to do: move that file out of the journal root, keep it, and make the mark again (homelabfs journal-repair-tail --config FILE --disposable-validation --mark-lost %s --ends-at N, with the journal's last whole frame); the notes beside it stay, so until then the disk counts as it did before the mark", stream.Journal), err))
+		return unread(name, errors.Join(fmt.Errorf("no whole mark of this journal. What to do: move that file out of the journal root, keep it, and make the mark again (homelabfs journal-repair-tail --config FILE --disposable-validation --mark-lost %s --ends-at N --stream %s, with the journal's last whole frame, 0 if it has none); the notes beside it stay, so until then the disk counts as it did before the mark", stream.Journal, StreamText(stream)), err))
 	}
 	if s.out.Marked == nil {
 		s.out.Marked = map[string]ShortMark{}
