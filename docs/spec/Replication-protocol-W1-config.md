@@ -80,6 +80,7 @@ log says why.
   readable, or of another cluster), `CLOSED` (by the promise floor), `RETIRED`,
   `GATES_STOPPED` (the node [answered a takeover step](Takeover/12-participant-messages.md#a-stored-answer-holds-the-node) about it),
   `ANSWER_UNREADABLE` (a stored answer cannot be read, so it may be about any authority),
+  `BEING_ASKED` (a takeover step [is being answered](Takeover/12-participant-messages.md#the-one-door), which keeps an install out; tried again),
   `QUARANTINED`, `STORE_FAILED`, `FOREIGN_GENERATION`, `EARLIER_DATA`, `STARTUP_FLOOR`,
   `EMERGENCY`, `OTHER`; `error` has the text. What the disk alone closes is told while etcd
   is away. If several hold, the log has all of them; `error` is cut at 120 bytes. `OTHER` is

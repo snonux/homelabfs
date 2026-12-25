@@ -18,6 +18,7 @@ import (
 	em "git.buetow.org/homelabfs/internal/journal/emergency"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
@@ -246,5 +247,49 @@ func TestAskWithoutAnAnswerHoldsItsLaunch(t *testing.T) {
 	}
 	if n = h.start(); !n.Replication().Installed() || !permitted(n) {
 		t.Fatal("the next launch is held, and nothing was answered")
+	}
+}
+
+// Whatever becomes of an install, the door is open after it: with the steps if it was refused or
+// failed, and else without them, and the node may learn them anew.
+func TestDoorAfterAnInstall(t *testing.T) {
+	gate := func(h *heldNode, n *Node, want error) {
+		t.Helper()
+		if _, err := n.takeover.door.Ask(t.Context(), h.ask(n, participant.StepGate)); !errors.Is(err, want) {
+			t.Fatalf("asked: %v, want %v", err, want)
+		}
+	}
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	h.grants.say(errAway)
+	n := h.start()
+	// The authorizer refuses it, after the door was shut: the floor is not complete.
+	if err := n.repl.Install(h.auth); !errors.Is(err, promise.ErrIncomplete) {
+		t.Fatalf("installed: %v", err)
+	}
+	gate(h, n, nil)
+	if err := n.repl.Install(h.auth); !errors.Is(err, participant.ErrGatesStopped) {
+		t.Fatalf("installed: %v", err)
+	}
+	gate(h, n, nil)
+
+	h = newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	h.grants.say(errAway)
+	n = h.start()
+	h.grants.say(nil)
+	if ok, err := n.InstallAuthority(); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	gate(h, n, participant.ErrNoSteps)
+	if err := n.knowClosure(h.auth); err != nil {
+		t.Fatal(err)
+	}
+	gate(h, n, nil)
+}
+
+// An emergency that was active at the start bars the steps whatever its gate says later.
+func TestBarredByTheStart(t *testing.T) {
+	n := &Node{emergencyActive: true, emergencyBarred: func() error { return nil }}
+	if err := n.barred(); !errors.Is(err, ErrEmergencyActive) {
+		t.Fatal(err)
 	}
 }
