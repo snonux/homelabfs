@@ -37,6 +37,7 @@ controlled runtime still refuse `all_origin`). Code:
 | `all_origin_checkpoints` | `ClientOptions.Checkpoints` over the journal root through a second `vfs.OS`; needs client io |
 | `all_origin_retirement` | `ClientOptions.Retirement`: A's memory role releases ([design](../design/Core-client-release.md)); also `Limits.Ledger`, the permanent ledger ([design](../design/Core-client-ledger.md)); needs checkpoints |
 | `all_origin_nameless_end` | `RoleConfig.NamelessEnd`: `logicalview.Config.NamelessEnd` of A's view ([design](../design/Core-client-receipts.md#the-space-of-an-object-without-a-name-tg5)); needs retirement |
+| `all_origin_takeover` | none yet (ad5, [T6 step 2](Takeover/12-participant-messages.md#the-steps-of-t6)); needs retirement, readiness and the etcd keys |
 
 ## Defaults
 

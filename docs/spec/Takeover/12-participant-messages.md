@@ -41,7 +41,7 @@ A body that does not decode, or a request that no controller sends (`ErrInvalid`
 
 A refusal is a reply. It is not silence, closes nothing, is not stored, completes no step and is no evidence. **It does not say that nothing was stopped:** rights that an
 earlier or this request stopped stay stopped. `Waiting` is in milliseconds, by the node's monotonic clock. `Detail` is the last error for a person, UTF-8 without control characters; no program decides by it, and no key, token or
-certificate goes into it. A field that the table does not name is zero.
+certificate goes into it. A field that the table does not name is zero, `Predecessor` too; for a verdict or reason of a later version nobody can check that.
 
 | `Verdict` | Meaning | Fields |
 | --- | --- | --- |
@@ -144,7 +144,7 @@ The same holds after `PERSON(revision-ahead)` if the node's registry is the one 
 
 ## Sizes
 
-The daemon's connection takes messages of 1 MiB (1,048,576 bytes), with the envelope. A stored answer may have 1 MiB today, so the largest could never be sent.
+The daemon's connection takes messages of 1 MiB (1,048,576 bytes), with the envelope. A stored answer of 1 MiB could never be sent, so its limit went down.
 
 | What | At most |
 | --- | ---: |
@@ -153,12 +153,12 @@ The daemon's connection takes messages of 1 MiB (1,048,576 bytes), with the enve
 | `Closes`, encoded, with all promises | 1,040,384 bytes |
 | `Detail` | 1,024 bytes |
 
-- **Answer.** The node checks the largest possible answer before it stops anything, as today (`answer-too-large`, `conflict-too-large`), but against the new number. The limit of the record goes down to it in step 2. No store exists outside of tests, so nothing old gets unreadable.
+- **Answer.** The node checks the largest possible answer before it stops anything, as today (`answer-too-large`, `conflict-too-large`), but against the new number. That is the limit of the record too, since step 2. No store exists outside of tests, so nothing old gets unreadable.
 - **Request.** The controller checks it before it writes the INTENT of the step. Too large: `NEEDS_OPERATOR(request-too-large)`, and nothing is sent. One promise with 4,096 exclusions has about 730,000 bytes and fits; two of them do not.
   A closure of so many predecessors is outside the first version (one volume).
 - **No parts.** A message is never split: half a request or half an answer would be a state of its own at both ends.
-- **Handshake.** Both ends must offer at least 1 MiB for a message, else there is no takeover session.
-- Lengths and counts are compared with the bytes that are left before room for them is made.
+- **Handshake.** Both ends must offer at least 1 MiB for a message, else there is no takeover session: a greeting with 18 and less does not decode.
+- Lengths and counts are compared with the bytes that are left before room for them is made. A refused body is named by its field (`StepAsk.To: ...`).
 
 ## One request at a time
 
@@ -248,7 +248,7 @@ Each is a change of its own, with its review, and shows that without the key not
 | # | Step | Shown by |
 | ---: | --- | --- |
 | 1 | This text. **Written** 2026-12-25 | review |
-| 2 | Codecs of 49 to 51 and of `features` 18, the new sizes, the check of a reply against its ask; **the key** `all_origin_takeover`, which is read and refused without what it needs, and offers nothing yet | a frame written by hand; limits on both sides; an old node refuses 18 and keeps its normal session; without the key equal bytes |
+| 2 | Codecs of 49 to 51 and of `features` 18, the new sizes, the check of a reply against its ask; **the key** `all_origin_takeover`, which is read and refused without what it needs, and offers nothing yet. **Built** 2026-12-25: `record` (`normal_step_control.go`), `transport` (no `Endpoint` offers or takes 18), and the key, which needs retirement (and so checkpoints, client I/O, retention, promises, admin), readiness and the etcd keys | a frame written by hand; limits on both sides; an old node refuses 18 and keeps its normal session; without the key equal bytes |
 | 3 | **Starts, installs nothing, offers nothing.** A node whose floor is closed or not complete, or that may not install over its data, goes on running, with answer store and closures from its own disk. `Startup` is repeated, also after a **named** error, whose name stays until a read is answered; since when and the last error in the status; the refused certificate (finding 9) | etcd away, denied, back; kill and restart after `C1`: no right is given, nothing is offered |
 | 4 | The takeover session, at both ends. **C17:** kept by peer and by who dialled, and replaced only within the same direction. **C18:** an ask goes only onto a session that lives as long as its reply may take, else onto a new one | a restarted peer gets in, the pin and the normal session stay; replaced, lost, no authority; the connection limit from both sides; two nodes that ask each other at once, neither cut off; an ask after a pause |
 | 5 | **The real `Ledger`:** the node's own stream and RAM behind `MaxPending`, `Preserve` and `Last`. Until then a daemon answers `D3` and `C1` only, and refuses `D4` and `C2` before any effect, `PERSON(other)` | power cut before and after each sync; frames pending in each role; a later launch |
