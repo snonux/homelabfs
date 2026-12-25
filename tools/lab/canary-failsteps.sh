@@ -653,7 +653,19 @@ undo_client() {
 	cstep undo-load '^PASS stop' load stop --apply || return
 	rd client-status '' client status || { say "$RD_WHY"; return 1; }
 	! grep -q '^MOUNT ' "$RD" || cstep undo-umount '^PASS umount ' client umount --mnt a --apply || return
-	cstep undo-ns-down '^(PASS ns-down|no live holder)$' client ns-down --apply
+	cstep undo-ns-down '^(PASS ns-down|no live holder)$' client ns-down --apply || return
+	records_home
+}
+
+# records_home: a record that f3 has and the evidence has not: its way home was cut.
+records_home() {
+	local f n
+	for f in F1 F2 F3; do
+		n=hfs-nfs7-$RUN/failures/$f.json
+		[ ! -e "$E/failures/$f.json" ] && named "$f" || continue
+		fetch f3 "$n" || return 1
+		[ ! -f "$E/home/f3/$n" ] || put_ev "failures/$f.json" "$E/home/f3/$n" 0 || return 1
+	done
 }
 
 ROCKY_RUN_FILES=(client.journal client.log holder.pid holder.log)

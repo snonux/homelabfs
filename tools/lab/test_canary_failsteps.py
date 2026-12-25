@@ -77,7 +77,7 @@ def client():
         rocky_model(mounted=True)
         return print('PASS mount a')
     if words[0] == 'umount':
-        if m['mounted'] and (m.get('pinned') or not serves_now()):
+        if m['mounted'] and (m.get('pinned') or not os.path.exists('%s/f3root/var/tmp/hfs-nfs7-%s/canary/alive' % (T, run))):  # refuse-all answers too
             sys.exit(print('PINNED') or 3)
         rocky_model(mounted=False)
         return print('PASS umount a')
@@ -94,10 +94,9 @@ def kill9():
     if not os.path.exists(vol + '/alive'):
         sys.exit(print('REFUSED no live nfs-serve to kill') or 2)
     lives = len([d for d in os.listdir(vol) if d.startswith('life-')])
-    os.unlink(vol + '/alive')
-    os.unlink(vol + '/deadman')
+    os.unlink(vol + '/alive')  # its dead-man goes on
     for l in list(state('ps')):
-        if ' deadman --run ' in l or ' nfs-serve --config ' in l:
+        if ' nfs-serve --config ' in l:
             state('ps', drop=l)
     rocky_model(hurt=True)
     print('KILLED pid=419910 life=%d status=%s' % (lives, open(HS + 'f3/kill-status').read()))
@@ -379,8 +378,18 @@ class Rig(ws.Rig):
 
     def ended(self):
         self.guard_ends()
+        if self.model()['mounted'] and not self.f3(VOL + '/alive').exists():
+            # Nobody answers the hard mount yet: cleanup stops and says so. Then 120 s are over, and the dead-man's refuse-all answers.
+            p = self.act('cleanup', '--apply')
+            self.assertEqual((p.returncode, p.last[:19], self.model()['mounted']), (3, 'RESULT STOP cleanup', True), p.stdout + p.stderr)
+            self.assertIn('refuse-all', p.last)
+            self.assertTrue(self.f3(VOL + '/deadman').exists())
+            for f in ('alive', 'failed'):
+                self.f3(VOL + '/' + f).write_text('')
         self.kept()
         m = self.model()
+        for f in ev.PLANNED:  # what f3 recorded is in the evidence, also when its way home was cut
+            self.assertEqual((self.e / ('failures/%s.json' % f)).exists() or not self.f3(OUT + '/%s.json' % f).exists(), True, f)
         self.assertEqual((m['unit'], m['mounted'], m['holder']), ('inactive', False, False))
         self.assertFalse((self.t / 'rockyroot' / RUNDIR).exists())
         self.assertEqual((self.e / 'workload/acks.log').read_text(), 'workload/acks.log\n')

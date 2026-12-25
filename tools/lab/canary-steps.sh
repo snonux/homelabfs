@@ -679,7 +679,7 @@ canary_cleanup() {
 	fi
 	may_undo_steps || return
 	undo_client || rc=$?
-	[ "$rc" = 0 ] || { say "RESULT STOP cleanup: the workload, its mount or its namespace on Rocky did not end (above); the daemon and everything else stay as they are. Again: $(way_out)"; return "$rc"; }
+	[ "$rc" = 0 ] || { say "RESULT STOP cleanup: the workload, its mount or its namespace on Rocky did not end (above); the daemon and everything else stay as they are. If no daemon answers, the dead-man starts refuse-all 120 s after the last heartbeat, and then the unmount can end. Again: $(way_out)"; return "$rc"; }
 	may_undo || return
 	# shellcheck disable=SC2046 # names without blanks, one word each
 	{ fetch f3 $(f3_names) && fetch rocky $(rocky_names); } || rc=1

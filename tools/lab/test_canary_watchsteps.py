@@ -726,7 +726,7 @@ class Static(unittest.TestCase):
     # A file that is sourced later sets a name of a file it sources: its value there is gone for every function
     # of the earlier file too (review 7 of tk5, V1: LOOK_S, the pause of look, was guestgate.sh's limit of status,
     # heartbeat and fail). Each such name is here with its reason; any other is red.
-    CHAIN = {'canary': ('canary-window.sh', 'canary-steps.sh', 'canary-watchsteps.sh'), 'guestgate.sh': ('guestgate.sh',),
+    CHAIN = {'canary': ('canary-window.sh', 'canary-steps.sh', 'canary-watchsteps.sh', 'canary-failsteps.sh'), 'guestgate.sh': ('guestgate.sh',),
              'nfs7-window.sh': ('nfs7-window.sh',), 'fence-owed.sh': ('fence-owed.sh',)}
     SOURCES = (('canary', 'guestgate.sh'), ('canary', 'nfs7-window.sh'), ('canary', 'fence-owed.sh'), ('guestgate.sh', 'nfs7-window.sh'),
                ('guestgate.sh', 'fence-owed.sh'), ('nfs7-window.sh', 'fence-owed.sh'))
@@ -778,12 +778,16 @@ class Static(unittest.TestCase):
         self.assertNotRegex(self.TOOL.read_text(), r'(?m)^\s*LOOK_S=')
 
     def test_the_parts_of_the_canary_do_not_set_each_others_settings(self):
-        """canary-steps.sh and canary-watchsteps.sh are read after canary-window.sh's settings, and one after the other."""
-        w, s, ws_ = (self.names((f,), True) for f in self.CHAIN['canary'])
+        """canary-steps.sh, canary-watchsteps.sh and canary-failsteps.sh are read after canary-window.sh's settings, and one after the other."""
+        w, s, ws_, fs = (self.names((f,), True) for f in self.CHAIN['canary'])
         later = self.names(('canary-steps.sh', 'canary-watchsteps.sh'), False)
         self.assertEqual(later & w, {'D'})  # the folder of one action's reads: reads_dir sets it, the steps use it
         self.assertEqual(self.names(('canary-watchsteps.sh',), False) & s, {'STEPS'})  # the folder of one action's steps
         self.assertEqual(ws_ & (w | s), set())
+        # canary-failsteps.sh: its folder, the call that is not known with its reason, Rocky's lines for the removal, and BACK,
+        # which canary_lock reads; it adds its tools to the list.
+        self.assertEqual(self.names(('canary-failsteps.sh',), False) & (w | s | ws_), {'STEPS', 'NOT_KNOWN', 'RD_WHY', 'CLIENT_LINES', 'BACK', 'TOOLS'})
+        self.assertEqual(fs & (w | s | ws_), set())
 
     def test_functions_are_short(self):
         text = self.TOOL.read_text()

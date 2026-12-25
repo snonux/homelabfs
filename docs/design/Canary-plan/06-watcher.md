@@ -178,7 +178,7 @@ without an owner, or a left `lock.break`, is never removed by the tool: it names
 ## The calls the driver must make
 
 The driver makes the calls of `prepare`, of the step `watch`, of `status`, of the clean end and of the copy since
-`tk5-watcher` ([part 4](04-driver.md#the-daemon-and-its-watcher)); F3's two rows wait for CN8. On f3, as the other
+`tk5-watcher` ([part 4](04-driver.md#the-daemon-and-its-watcher)); F3's two rows are in `fail F3` ([part 7](07-failures.md)). On f3, as the other
 staged tools: `doas -n /bin/sh /var/tmp/hfs-nfs7-RUN/bin/canary-watch.sh ACTION --run RUN --name NAME [--apply]`.
 
 | When | Call | Note |

@@ -138,8 +138,8 @@ watching between two. The first one that fails ends the canary; the others are n
 | | F1: daemon killed | F2: network gone | F3: client host restarted |
 |---|---|---|---|
 | Done | f3: `kill9` of the run's daemon, then `start` | f3: the host end of the run's own epair is taken down for 60 s, then up | R: workload stopped, unmount, `pin-check`. f3: daemon stopped cleanly, `release` (ends the dead-man), `vms.sh stop-rocky`, `start-rocky`. R: `prep-net` again. f3: `start`. R: mount |
-| Exists | `guestgate-f3.sh` `kill9`, passed in G3, G8 and G9 | Nothing: no tool in `tools/lab` cuts a link | `vms.sh`; the driver's 13 GiB admission; `boot-check` |
-| Missing | Its call from the canary driver (CN8) | The step, with the way back armed on f3 **before** the cut (CN8) | The order as one step (CN8). `prep-net` keeps nothing over a boot, and a second one in the same run was not tried |
+| Exists | `guestgate-f3.sh` `kill9`, passed in G3, G8 and G9 | `canary-fail.sh` (CN8) | `vms.sh`; the driver's 13 GiB admission; `boot-check` |
+| Built | All three by CN8, off the lab only ([part 7](Canary-plan/07-failures.md)) | The way back is armed on f3 **before** the cut | `prep-net` keeps nothing over a boot, and a second one in the same run was not tried |
 | Good | Exactly one daemon ended with status 137; the open files go on; every acknowledged entry is there; writes again within 2 min | No error in the workload; writes wait and go on within 2 min after the link is up; the daemon did not restart | Rocky is back with the same kernel; the volume mounts; every acknowledged entry is there |
 | Stops it | A second daemon, no ready line in 100 s, a lost entry | The link is not up again after 90 s; an I/O error | `pin-check` is not clear: then Rocky is **not** stopped. Less than 13 GiB: wait, as after power cut r5 |
 | Way back | `start`; else the dead-man answers with refuse-all | The armed step puts the link up without the workstation; else the jail's rollback after the unmount | Rocky's console; `vms.sh start-rocky`. Never by force |
@@ -232,7 +232,7 @@ can go side by side.
 | **CN5** Driver, installation and cleanup (built, `tk5`; `prepare` and `cleanup` not yet run on the lab) | `canary-window.sh` `plan`, `check`, `prepare`, `status`, `cleanup`, with dry runs, on the functions of `guestgate.sh` | Cut off after each step, `cleanup` ends in the state before; every point B1 to B13 refused once | CN2, CN3 | M | no |
 | **CN6** Evidence and verdict | The evaluator, the list of files, `SHA256SUMS` | Each file missing, cut or changed is INCONCLUSIVE; a lost entry is FAIL; the same result twice | CN4 | S | no |
 | **CN7** Watcher on f3 | The background watcher: checks, limits, minutes, heartbeat with an end time; `watch` in the driver | Watcher killed, stopped (SIGSTOP), daemon hung, end time over: the volume is failed in 130 s each time; the workstation is gone for an hour and nothing ends | CN5 | M | no |
-| **CN8** Planned failures | `fail F1`, `F2`, `F3`; F2 with its way back armed on f3 first | F2 in a FreeBSD VM: the driver is killed during the cut and the link comes back; F3 refuses with a pin, with too little memory, and a second `prep-net` after a boot works | CN5, CN7 | M | no |
+| **CN8** Planned failures ([built](Canary-plan/07-failures.md), not run) | `fail F1`, `F2`, `F3`; F2 with its way back armed on f3 first | F2 in a FreeBSD VM: the driver is killed during the cut and the link comes back; F3 refuses with a pin, with too little memory, and a second `prep-net` after a boot works | CN5, CN7 | M | no |
 | **CN9** Rehearsal | The whole canary, shortened to 1 h, with a FreeBSD VM and a stock Rocky VM off the lab, in the manner of `guestgate-rehearse.sh` | One passed run, and one with a planted lost write that is FAIL; F3's order included | CN1, CN6, CN8 | M | no |
 | **CN10** Run sheet | `docs/lab/Canary-run.md`: commands, last lines, faults, by hand | A reviewer who did not write it follows it on the rehearsal | CN9 | S | no |
 | **CN11** The canary run | The run on f3 and Rocky, its evidence and report | `PASS` from the evaluator, cleanup with nothing left; or a kept volume and a finding | CN10, B1 to B14 | M | **yes** |
@@ -260,6 +260,7 @@ Covered by open tasks, so no new one:
 | [4](Canary-plan/04-driver.md) | CN5, `canary-window.sh`: `plan`, `check` and `status`; how each point B1 to B13 is read; calls that were cut off; `prepare`, `cleanup` and a cut call; the canary that is kept and its end by a person (`kept`); **who removes a canary's keep directories** |
 | [5](Canary-plan/05-evidence.md) | CN6, `canary_eval.py`: what a run's evidence holds, **the form of every file that CN5, CN7 and CN8 write**, and how the verdict is computed |
 | [6](Canary-plan/06-watcher.md) | CN7, `canary-watch.sh`: the looks, the limits, f3's swap and memory, not known, time, who gets the signal, **the calls the driver must make**, what only a real FreeBSD can show |
+| [7](Canary-plan/07-failures.md) | CN8, `fail F1`, `F2`, `F3`: what each step does in order, what it refuses, **the way back from every point**, the workload's names, what only a real host can show |
 
 ## Where older documents disagree
 
@@ -340,6 +341,15 @@ Open points, each with the safest default taken. A review may change them.
 | D66 | A start that cannot be read (Y3) | five readings; then the proof goes by the launch's time (`launched.since`, 15 s wide); never refuse-all over a living daemon |
 | D67 | A slow `ps` (Y5) | the start must fit between the readings of before and after `ps`, with 2 s; over 30 s is no reading |
 | D68 | `guestgate-f3.sh kill9` (Y1) | SIGKILL only through `send` and its proof |
+| D71 | The order of the failures (CN8) | F1, F2, F3, each once; the first that is open or did not pass ends them. A free order would need rules for every pair |
+| D72 | The 900 s between two (CN8) | from the later of the record's `ended` and the journal's result, as part 5 has both |
+| D73 | A failure near the watcher's end (CN8) | refused with less than 900 s (F1, F2) or 2,700 s (F3) left: its limit, and time to end the canary |
+| D74 | The last 15 s before a round (CN8, to D45) | not used: 60 to 15 s before; f3 itself refuses a call that comes later |
+| D75 | F2's way back (CN8) | a process on f3 that counts 60 s itself; it and the cut take one directory, so no cut begins without it. No `at` or cron: they are f3's own configuration |
+| D76 | The workload's unit, log and directory (CN8) | the names in part 7; transient, so that nothing of it is left after a boot |
+| D77 | f3's swap in F3 (CN8) | must be 0 before Rocky is stopped and before it is started, as in every window. If f3 always swaps, F3 is refused and the canary is `INCONCLUSIVE`: the rule is not weakened here; CN9 decides |
+| D78 | F3 cut with Rocky down (CN8) | `fail F3 --apply` again only starts Rocky, by the same memory rule; `cleanup` starts no VM. That canary is over |
+| D79 | What gets no record (CN8) | what is not known, and what the host kept from being made. `ok: false` is only for a volume that did not survive |
 | D18 | A read error in a round that only reads (CN4) | that lifetime is `unknown`; a later check that reads everything decides anew |
 
 ## Not checked
