@@ -123,7 +123,10 @@ kstat.zfs.misc.arcstats.size: 664540568
 kstat.zfs.misc.arcstats.c_min: 527494912
 net.inet.ip.forwarding: 0
 == daemons
+== bhyve
+ 6387 9437184 bhyve: rocky (bhyve)
 == sockstat
+== end
 '''
 KEEP = '== run dirs\n== keep\nnfs7-20261223-r8\n== end\n'
 GOOD = {
@@ -132,7 +135,7 @@ GOOD = {
     'f3-net': 'DRY RUN: nothing is changed (add --apply)\nf3 state for %s (read-only)\nrocky: Running\nswitch hfsnfs: present\nforwarding: 0\n' % RUN,
     'rocky-status': 'DRY RUN: nothing is changed (add --apply)\nlo UNKNOWN\nnfs-utils-2.5.4-38.el9.x86_64\n',
     'rocky-lan': 'network1: enp0s6 (MAC of the plan)\nPASS lan-check: the LAN card is named by 10-hfs-lan.link\n',
-    'rocky-pins': '',
+    'rocky-pins': 'RESULT NOT PINNED\n',
     'rocky-left': 'LEFT END\n',
     'rocky-iormesh': '== time\n== eBPF programs\niormesh-check: clean\n',
     'rocky-keep': KEEP,
@@ -762,9 +765,35 @@ class Check(Rig):
         self.refuted('B12', "the read 'f3-net' failed \\(status 2")
         self.assertEqual(sorted(k for k, _ in self.calls()), sorted(READS))
 
+    def test_a_read_without_its_last_line_is_not_known(self):
+        """C1: a text that was cut on its way runs its first lines, or none, and ends with 0."""
+        for key, text, points, why in (
+                ('f3', F3_TXT.replace('== end\n', ''), 'B9 B10 B13', "the read 'f3' did not come to its last line '== end'.*not known"),
+                ('f3', F3_TXT[:F3_TXT.index('== sysctl')], 'B9 B10 B13', "did not come to its last line"),
+                ('rocky-pins', '', 'B13', "the read 'rocky-pins' did not come to its last line 'RESULT NOT PINNED'.*not known"),
+                ('rocky-pins', 'RESULT NOT PINNED\nmore\n', 'B13', 'did not come to its last line')):
+            with self.subTest(key=key, text=text[-30:]):
+                self.answer(key, text, 0)
+                self.refuted(points, why)
+                self.good(key)
+
+    def test_a_command_of_the_first_read_that_failed_is_not_known(self):
+        """C1: ps, swapinfo, sysctl or vm list failed on f3: its section must not read as "nothing"."""
+        for old, new, points in (('== daemons\n', '== daemons\nFAILED ps\n', 'B9 B10 B13'),
+                                 ('== sockstat\n', '== sockstat\nx sockstat failed: no\n', 'B9 B10 B13'),
+                                 ('net.inet.ip.forwarding: 0\n', 'net.inet.ip.forwarding: 0\nFAILED sysctl\n', 'B9 B10 B13')):
+            with self.subTest(new):
+                self.change('f3', old, new)
+                self.refuted(points, 'f3: a command of the read failed .*not known')
+        self.change('f3', 'Device          1K-blocks     Used    Avail Capacity\n/dev/ada0p3       2097152        0  2097152     0%\n', 'swapinfo: kvm_open: no\n')
+        self.refuted('B10', 'swap is in use on f3, or was not read')
+        self.change('f3-more', '== zfs calls\n', '== zfs calls\nFAILED ps\n')
+        self.good('f3')
+        self.refuted('B13', 'the processes were not read \\(ps failed\\): not known')
+
     def test_an_empty_answer_with_status_0_is_not_true(self):
         for key in READS:
-            if key in ('f3-dataset', 'rocky-pins'):  # the tool runs for real; pin-check says nothing when nothing is mounted
+            if key == 'f3-dataset':  # the tool runs for real
                 continue
             with self.subTest(key):
                 self.answer(key, '', 0)
@@ -807,6 +836,14 @@ class Status(Rig):
         self.assertIn('2026-12-25T10:05:00Z result prepare rc=0\n', out)
         self.assertIn('this run owes: prepare is not undone\n', out)
         self.assertIn('mounts from the server on Rocky: left, or not read', out)
+
+    def test_a_pin_check_without_its_last_line_is_not_none(self):
+        for text in ('', 'PIN 4242 nfs /mnt/a\n'):
+            with self.subTest(text):
+                self.answer('rocky-pins', text, 0)
+                out = self.status()
+                self.assertIn('mounts from the server on Rocky: not known: pin-check did not come to its last line', out)
+                self.assertNotIn('Rocky: none', out)
 
     def test_a_call_that_was_cut_off_is_not_known(self):
         for key, start in (('rocky-pins', 'mounts from the server on Rocky: '), ('f3-dataset', 'dataset: ')):

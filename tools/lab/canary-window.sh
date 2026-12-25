@@ -95,10 +95,25 @@ done
 echo "== keep"
 if [ -e /var/tmp/hfs-nfs7-keep ]; then ls -A /var/tmp/hfs-nfs7-keep || echo "FAILED ls"; fi
 echo "== end"'
+# The first read of f3: the sections of the window's snapshot (nfs7-window.sh) as
+# the driver's own text, and what Rocky's bhyve holds (B10). A command that
+# failed leaves a line FAILED, and the text ends with a mark: a text that was cut
+# on its way runs only its first lines and ends with 0 (C1 of the review of tk5).
+# ps is read before it is searched, so no grep is in its list.
+# shellcheck disable=SC2016 # f3's sh expands it
+F3_FIRST='echo "== vm list"; vm list || echo "FAILED vm list"
+echo "== vmm"; ls /dev/vmm 2>/dev/null || true
+echo "== swap"; swapinfo -k || echo "FAILED swapinfo"
+echo "== sysctl"; sysctl hw.physmem hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count kstat.zfs.misc.arcstats.size kstat.zfs.misc.arcstats.c_min net.inet.ip.forwarding || echo "FAILED sysctl"
+p=$(ps -ax -ww -o pid= -o rss= -o args=) || p="FAILED ps"
+echo "== daemons"; printf "%s\n" "$p" | grep -E "^FAILED|nfs-serve --config /var/tmp/hfs-nfs7-|hfs-zq3-" || true
+echo "== bhyve"; printf "%s\n" "$p" | grep -E "^FAILED|bhyve" || true
+echo "== sockstat"; s=$(sockstat -4l -p 32049 2>&1) || s="x sockstat failed: $s"; printf "%s\n" "$s" | awk "NR > 1 || /^x /"
+echo "== end"'
 # shellcheck disable=SC2016 # f3's sh expands it
 F3_MORE='echo "== jails"; j=$(jls name 2>&1) || j="FAILED $j"; echo "jails:" $j
 echo "== interfaces"; i=$(ifconfig -l 2>&1) || i="FAILED $i"; echo "interfaces:" $i
-echo "== zfs calls"; ps -ax -ww -o pid= -o args= | grep -E "(^|[ /])zfs (create|destroy|mount|unmount|set|rename) " | grep -v grep || true
+echo "== zfs calls"; p=$(ps -ax -ww -o pid= -o args=) || p="FAILED ps"; printf "%s\n" "$p" | grep -E "^FAILED|(^|[ /])zfs (create|destroy|mount|unmount|set|rename) " || true
 '$KEEP_READ
 
 # --- arguments, plan ---------------------------------------------------------------------
@@ -252,6 +267,25 @@ got() {
 	[ "$rc" = 0 ] || { echo "the read '$1' failed (status ${rc:-none}; $D/$1.txt): it counts as not true"; return 1; }
 }
 
+# whole NAME LINE: the read ended with 0 and with LINE as its last line. Without
+# it nobody knows how far the text got on the host: not known, so not true.
+whole() {
+	got "$1" || return 1
+	[ "$(tail -n 1 "$D/$1.txt")" = "$2" ] && return 0
+	echo "the read '$1' did not come to its last line '$2' ($D/$1.txt): not known what it would have found; it counts as not true"
+	return 1
+}
+
+# f3_first: the first read of f3 came to its end mark and no command in it failed.
+f3_first() {
+	local bad
+	whole f3 '== end' || return 1
+	bad=$(grep -m 1 -E '^(FAILED|x sockstat failed)' "$D/f3.txt") || return 0
+	echo "f3: a command of the read failed ($bad): not known what it would have shown; it counts as not true"
+	return 1
+}
+
+f3_first_read() { f3_sh "$F3_FIRST"; }
 f3_more() { f3_sh "$F3_MORE"; }
 rocky_keep() { "${ROCKY[@]}" 'bash -s' <<<"$KEEP_READ"; }
 rocky_iormesh() {
@@ -261,7 +295,7 @@ rocky_iormesh() {
 }
 # read_hosts: every read of check, each bounded by itself; the calls feed their own stdin.
 read_hosts() {
-	look f3 once_f3_snapshot
+	look f3 f3_first_read
 	look f3-more f3_more
 	look f3-net f3_tool nfs7-net.sh status --run "$RUN"
 	look f3-dataset f3_tool canary-dataset.sh create --run "$RUN"
@@ -430,7 +464,7 @@ point_B8() {
 
 point_B9() {
 	local rc=0
-	got f3 && only_rocky_runs "$D/f3.txt" || rc=1
+	f3_first && only_rocky_runs "$D/f3.txt" || rc=1
 	if [ -e "$D/rocky-iormesh.cut" ]; then
 		got rocky-iormesh
 		rc=1
@@ -441,10 +475,14 @@ point_B9() {
 	return "$rc"
 }
 
+# swap_read FILE: the section is swapinfo's own table: its header, then devices
+# with a number in use. An error text in its place is not "no swap in use".
+swap_read() { snap_section "$1" swap | awk 'NR == 1 && $1 != "Device" {bad = 1} NR > 1 && $3 !~ /^[0-9]+$/ {bad = 1} END {exit bad || NR < 1}'; }
+
 point_B10() {
 	local m0
-	got f3 || return 1
-	[ -n "$(snap_section "$D/f3.txt" swap)" ] && [ "$(swap_used "$D/f3.txt")" = 0 ] || { echo "swap is in use on f3, or was not read"; return 1; }
+	f3_first || return 1
+	swap_read "$D/f3.txt" && [ "$(swap_used "$D/f3.txt")" = 0 ] || { echo "swap is in use on f3, or was not read"; return 1; }
 	m0=$(mem_available "$D/f3.txt") || { echo "f3's memory was not read"; return 1; }
 	[ $((m0 + 12 * GIB)) -ge $((13 * GIB)) ] || { echo "$m0 bytes available + Rocky's 12 GiB is under 13 GiB: a restart of Rocky (F3) could not be admitted"; return 1; }
 }
@@ -495,24 +533,35 @@ kept() {
 	return "$rc"
 }
 
-point_B13() {
-	local rc=0 s debt
-	debt=$(debt_text "$E" "$RUN")
-	[ -z "$debt" ] || { echo "this run's own journal has steps ($debt): check is for before prepare; see status"; rc=1; }
-	if got f3; then
+# b13_f3: nothing of a run on f3, from its two reads.
+b13_f3() {
+	local rc=0 s
+	if f3_first; then
 		grep -qx '== daemons' "$D/f3.txt" && grep -qx '== sockstat' "$D/f3.txt" || { echo "f3: processes and listeners were not read"; rc=1; }
 		[ -z "$(snap_section "$D/f3.txt" daemons)" ] || { echo "f3: an nfs-serve process runs"; rc=1; }
 		[ -z "$(snap_section "$D/f3.txt" sockstat)" ] || { echo "f3: something listens on port 32049"; rc=1; }
 	else rc=1; fi
-	if got f3-more; then
-		s=$(snap_section "$D/f3-more.txt" jails)$'\n'$(snap_section "$D/f3-more.txt" interfaces)
-		[[ $s == jails:*$'\n'interfaces:* && $s != *FAILED* ]] || { echo "f3: jails and interfaces were not read"; rc=1; }
-		s=$(tr ' ' '\n' <<<"$s" | grep -E '^(hfsnfs7|epair[0-9])' | paste -sd' ' -)
-		[ -z "$s" ] || { echo "f3: a jail or an epair is left: $s"; rc=1; }
-		[ -z "$(snap_section "$D/f3-more.txt" 'zfs calls')" ] || { echo "f3: a changing zfs command still runs: $(snap_section "$D/f3-more.txt" 'zfs calls' | head -n 1)"; rc=1; }
-		kept f3 f3-more || rc=1
-	else rc=1; fi
-	got rocky-pins || { echo "Rocky: a mount from the server is left, or could not be ruled out"; rc=1; }
+	got f3-more || return 1
+	s=$(snap_section "$D/f3-more.txt" jails)$'\n'$(snap_section "$D/f3-more.txt" interfaces)
+	[[ $s == jails:*$'\n'interfaces:* && $s != *FAILED* ]] || { echo "f3: jails and interfaces were not read"; rc=1; }
+	s=$(tr ' ' '\n' <<<"$s" | grep -E '^(hfsnfs7|epair[0-9])' | paste -sd' ' -)
+	[ -z "$s" ] || { echo "f3: a jail or an epair is left: $s"; rc=1; }
+	s=$(snap_section "$D/f3-more.txt" 'zfs calls')
+	case $s in
+	'') ;;
+	FAILED*) echo "f3: the processes were not read (ps failed): not known whether a zfs command still runs; it counts as not true"; rc=1 ;;
+	*) echo "f3: a changing zfs command still runs: $(head -n 1 <<<"$s")"; rc=1 ;;
+	esac
+	kept f3 f3-more || rc=1
+	return "$rc"
+}
+
+# b13_rocky: no mount, connection, table or holder on Rocky, and nothing of a
+# canary in its /var/tmp. pin-check counts only with its own last line: a text
+# that was cut on its way prints nothing and ends with 0 (C1).
+b13_rocky() {
+	local rc=0 s
+	whole rocky-pins 'RESULT NOT PINNED' || { echo "Rocky: a mount from the server is left, or could not be ruled out"; rc=1; }
 	if got rocky-left && [ "$(tail -n 1 "$D/rocky-left.txt")" = 'LEFT END' ]; then
 		s=$(sed -n 's/^LEFT //p' "$D/rocky-left.txt" | grep -vx END | paste -sd, -)
 		[ -z "$s" ] || { echo "Rocky: still there: ${s//,/, }"; rc=1; }
@@ -521,6 +570,15 @@ point_B13() {
 		rc=1
 	fi
 	if got rocky-keep; then kept Rocky rocky-keep || rc=1; else rc=1; fi
+	return "$rc"
+}
+
+point_B13() {
+	local rc=0 debt
+	debt=$(debt_text "$E" "$RUN")
+	[ -z "$debt" ] || { echo "this run's own journal has steps ($debt): check is for before prepare; see status"; rc=1; }
+	b13_f3 || rc=1
+	b13_rocky || rc=1
 	return "$rc"
 }
 
@@ -560,8 +618,10 @@ status() {
 	look status-pins pins pin-check
 	if [ -e "$D/status-pins.cut" ]; then
 		say "mounts from the server on Rocky: $(got status-pins)"
+	elif [ "$(cat "$D/status-pins.rc")" = 0 ]; then
+		say "mounts from the server on Rocky: $(whole status-pins 'RESULT NOT PINNED' >/dev/null && echo none || echo "not known: pin-check did not come to its last line ($D/status-pins.txt)")"
 	else
-		say "mounts from the server on Rocky: $(got status-pins >/dev/null && echo none || echo "left, or not read ($D/status-pins.txt)")"
+		say "mounts from the server on Rocky: left, or not read ($D/status-pins.txt)"
 	fi
 	look status-dataset f3_tool canary-dataset.sh verify --run "$RUN"
 	if [ -e "$D/status-dataset.cut" ]; then
