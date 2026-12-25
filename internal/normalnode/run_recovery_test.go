@@ -513,7 +513,9 @@ func TestRecoverAfterACutInTheRecovery(t *testing.T) {
 				kept += len(w.kept)
 				return true
 			})
-			t.Logf("%d copies kept", kept)
+			if t.Logf("%d copies kept", kept); (kept == 0) != (x.one && x.other) {
+				t.Fatal("A did not keep what B alone had")
+			}
 		})
 	}
 }
@@ -568,6 +570,107 @@ func TestRecoverRefusesWhatItCannotProve(t *testing.T) {
 			}
 			w.finish() // the evidence came
 		})
+	}
+}
+
+// lastFrame is the newest file of A's own journal under the last authority that it had.
+func (w *powerWorld) lastFrame() string {
+	w.t.Helper()
+	last := w.lineage[len(w.lineage)-1]
+	hash, err := record.NormalAuthorityHash(last)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	l := &diskLook{root: w.disks[roleA], node: w.nodes[roleA].launch.Node, authorities: w.lineage}
+	if err := l.walk(w.t.Context()); err != nil || len(l.streams[hash]) != 1 {
+		w.t.Fatalf("%v, %d journals", err, len(l.streams[hash]))
+	}
+	dir := segment.OriginDirectory(l.streams[hash][0])
+	entries, err := readEntries(w.t.Context(), w.disks[roleA], dir)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	entries = slices.DeleteFunc(entries, func(e vfs.Entry) bool { return !strings.HasPrefix(e.Name, "s") })
+	return dir + "/" + entries[len(entries)-1].Name
+}
+
+// The beginning of a frame at the end of A's journal is a write that nobody acted on. But the
+// disk alone cannot tell that from the loss of a frame that was synced: only with what B kept
+// does the recovery go on. And with B's copy, but without A's disk, it does not: nobody could
+// say then which serials A gave out.
+func TestRecoverWithAnEndThatWasCutOff(t *testing.T) {
+	for _, both := range []bool{false, true} {
+		t.Run(fmt.Sprintf("B too %v", both), func(t *testing.T) {
+			w := newPowerWorld(t, 96, vfs.Lose)
+			if !w.begin() || !w.work(1) {
+				t.Fatal("dark")
+			}
+			w.cut(both)
+			f, err := w.disks[roleA].Open(t.Context(), w.lastFrame(), os.O_RDWR, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := errors.Join(f.Truncate(t.Context(), 100), f.Sync(t.Context()), f.Close()); err != nil {
+				t.Fatal(err)
+			}
+			a := w.nodes[roleA].r
+			if both {
+				if err := a.Install(w.authority); !errors.Is(err, fsapi.Unavailable) || !strings.Contains(err.Error(), "was cut off") {
+					t.Fatal(err)
+				}
+				return
+			}
+			w.hide = func(e *runEvidence) { e.Disks = e.Disks[1:] }
+			if err := a.Install(w.authority); !errors.Is(err, fsapi.Unavailable) {
+				t.Fatalf("without A's disk: %v", err)
+			} else {
+				t.Log(err)
+			}
+			w.hide = nil
+			w.finish()
+		})
+	}
+}
+
+// The successor's serials go on after every one that was given out. A node that installs the
+// authority when A has written under it already recovers the same.
+func TestRecoverGoesOnBehindEverySerial(t *testing.T) {
+	w := newPowerWorld(t, 97, vfs.Lose)
+	if !w.begin() || !w.work(1) {
+		t.Fatal("dark")
+	}
+	last := w.closure().machine.Last()
+	w.cut(true)
+	if !w.begin() {
+		t.Fatal("dark")
+	}
+	for resumed, deadline := false, time.Now().Add(gcWait); !resumed; { // nobody asks for anything
+		if time.Now().After(deadline) {
+			t.Fatal("the recovered sessions wait for a client that asks")
+		}
+		w.closure().drive(t.Context())
+		w.net.settle()
+		select {
+		case <-w.closure().runs.service.Resumed():
+			resumed = true
+		default:
+		}
+	}
+	if !w.work(2) {
+		t.Fatal("dark")
+	}
+	begins := w.nodes[roleA].r.roles.begins
+	if last == nil || begins.base != last.Slot.Serial {
+		t.Fatalf("A goes on behind %d, and the last serial was %+v", begins.base, last)
+	}
+	c := w.nodes[roleC].r.roles
+	e, err := w.evidence(t.Context(), w.authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	late, err := c.recoverRuns(t.Context(), c.cfg.Journals.(*SharedJournals).limits, w.authority, e)
+	if err != nil || late.base != begins.base || late.history.Baseline() != begins.history.Baseline() {
+		t.Fatalf("a node that comes later: %+v, %v", late, err)
 	}
 }
 

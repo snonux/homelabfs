@@ -55,7 +55,6 @@ type closureRuns struct {
 	held    func(context.Context, record.TxnID, logicalview.Domain, record.Hash) error // runsConfig.held
 	looked  func() error                                                               // Replication.everyNodeLooked, until it was nil once
 	unasked atomic.Pointer[error]
-	resume  atomic.Bool // the successor has not begun its first run yet
 }
 
 var _ record.TxnFrames = (*closureRuns)(nil)
@@ -249,7 +248,6 @@ func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequ
 			Caches:   s.cfg.runs.caches(), StorageLimits: r.limits,
 			Views: []fsservice.TransactionView{{ID: s.cfg.PermissionView, Volume: stream.Volume}},
 			Order: held, Room: gate, Place: held.PlaceFrame, Lock: lock, Stuck: machine.Stuck}, begins)
-		r.resume.Store(begins.history != nil)
 		return err
 	})
 	if err != nil {
@@ -292,9 +290,6 @@ func (c *closure) drive(ctx context.Context) {
 		return
 	}
 	c.runs.look()
-	if c.runs.resume.CompareAndSwap(true, false) {
-		c.runs.service.Resume()
-	}
 	for range 64 {
 		c.runs.service.Advance()
 		moved := false
