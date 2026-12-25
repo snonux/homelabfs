@@ -44,13 +44,16 @@ func (h *heldNode) answerFile(step string) string {
 func (h *heldNode) without(want error) {
 	h.t.Helper()
 	tree := h.tree()
+	reads := h.grants.count()
 	n := h.start()
 	defer func() { _ = n.Close() }()
-	reads := h.grants.count()
 	for range 2 {
 		if ok, err := n.InstallAuthority(); ok || !errors.Is(err, ErrStoppedGates) || !errors.Is(err, want) {
 			h.t.Fatalf("without the key: installed %v, %v; want %v", ok, err, want)
 		}
+	}
+	if err := n.repl.Install(h.auth); !errors.Is(err, ErrStoppedGates) { // the way of a transition
+		h.t.Fatalf("without the key: an install past the authority file: %v", err)
 	}
 	if n.Replication().Installed() || permitted(n) || n.Replication().Ready() == nil {
 		h.t.Fatal("without the key: the node has its rights")
@@ -173,6 +176,30 @@ func TestUnreadableAnswerHoldsARestartedNode(t *testing.T) {
 			h.cfg.Replication.Takeover = nil
 			h.without(participant.ErrBlocked)
 		})
+	}
+}
+
+// Without the key a file that is read again is not taken from the look before.
+func TestLookWithoutTheKeyReadsAgain(t *testing.T) {
+	h := answered(t, participant.StepGate)
+	h.cfg.Replication.Takeover = nil
+	file := h.answerFile("s00019.hfsntpa")
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(file, 0); err != nil {
+		t.Fatal(err)
+	}
+	n := h.start()
+	if _, err := n.InstallAuthority(); !errors.Is(err, participant.ErrBlocked) {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.InstallAuthority(); !errors.Is(err, participant.ErrGatesStopped) {
+		t.Fatalf("the file can be read again: %v", err)
 	}
 }
 
