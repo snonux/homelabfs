@@ -352,8 +352,11 @@ class Prepare(Steps):
         self.assertTrue((home / 'rocky/hfs-nfs7-keep' / RUN / 'rocky.journal').exists())
         self.assertEqual((home / 'rocky/hfs-nfs7-keep' / RUN / 'hfsnfs7.nft').read_text(), 'table inet hfsnfs7 {}\n')
         self.assertEqual((home / 'f3/daemon.log').read_text(), 'LOGS END\n')
-        p = self.cleaned()  # again, after its end: nothing is there, and it says so the same way
-        self.assertFalse(set(p.changing) & {'mark', 'vol-cleanup', 'ds-create'})
+        for args in (('--apply',), ()):  # again, after its end: a closed run stays closed, and no call is made (D1)
+            p = self.act('cleanup', *args)
+            self.assertEqual((p.returncode, p.steps), (2, []), p.stdout + p.stderr)
+            self.assertIn("this run is closed: its journal ends with 'undone'", p.stderr)
+            self.clean()
 
     def test_the_lock_first_then_every_point_again(self):
         """C3: an earlier check counts for nothing. prepare holds the lock from before its first read to its end."""

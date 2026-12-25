@@ -506,6 +506,11 @@ cleanup_dry() {
 # cleanup: from every state, any number of times. Rocky's mounts decide first.
 canary_cleanup() {
 	local rc=0
+	# A closed run stays closed (D1 of the second review of tk5): its tools'
+	# journals on a host still name a jail and a table, and those names are
+	# every run's. A cleanup typed once more could take a later run's.
+	[ "$(tail -n 1 "$E/journal" 2>/dev/null | cut -d' ' -f2-)" != undone ] ||
+		die "this run is closed: its journal ends with 'undone'. cleanup does nothing more, and makes no call"
 	[ "$APPLY" = 1 ] || { cleanup_dry; return; }
 	STEPS=$E/cleanup
 	canary_lock

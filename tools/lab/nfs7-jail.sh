@@ -344,6 +344,12 @@ rollback() {
 		say "no jail was made by this run"
 		return 0
 	fi
+	# The jail's name is every run's, and the journal keeps "intent jail-apply"
+	# after this run's own rollback. A jail that is up is this run's only if its
+	# path is this run's directory (second review of tk5, D1).
+	if jail_up "$JAIL" && [ "$(jls -j "$JAIL" path 2>/dev/null)" != "$RUNDIR" ]; then
+		refuse "jail $JAIL is up with another path than $RUNDIR: it is another run's; left as it is"
+	fi
 	# A self-test that was killed leaves its server.
 	if [ -d "$RUNDIR/$SELF" ] && [ -f "$SERVE" ]; then
 		say "+ nfs7-serve.sh stop --name $SELF"
