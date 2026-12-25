@@ -201,8 +201,8 @@ first (observer decisions under Paul's standing rule):
   condition (`Quiesced`). If it is not reached, the volume stays open until
   process exit (fail closed).
 - On a dataset that runs short of space growing commands get `NO_SPACE`, reads and removes
-  go on, and the volume opens again: **once** without `trim`, since each start leaves its
-  workspace behind
+  go on, and the volume opens again: without `trim` each
+  start removes the [older workspace](spec/Durability/06-old-workspaces.md)
   ([el5](spec/Durability/05-full-dataset.md)).
 - Status is the read-only admin operation `nfs` (`homelabfs nfs-status`);
   `status` itself is unchanged.

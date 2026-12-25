@@ -104,10 +104,11 @@ question scans the volume or waits for the worker or a disk.
 | Member | Meaning |
 | --- | --- |
 | `used_bytes` | What counts against `logical_bytes`, as in `df` on the guest: the sizes of all files, with holes, and of removed files until they are reclaimed. Current: copied before each answer to a command. |
-| `disk_bytes` | Blocks that the volume's directory takes, without the history: the present workspace, those of earlier starts (each start without `trim` leaves one) and the reservations. |
+| `disk_bytes` | Blocks that the volume's directory takes, without the history: the present workspace, those of earlier starts (`nfs-serve` removes [older ones](Durability/06-old-workspaces.md)) and the reservations. |
 | `history_disk_bytes` | Blocks that the journal's history takes. It grows with every write, also when `used_bytes` does not. |
 | `disk_age_seconds` | How long ago the look for these two began. |
 | `reserve_bytes` | How much must be free on that disk for a command that grows the volume, besides what the command itself takes; below it such a command gets `NO_SPACE` ([the reserve](Durability/05-full-dataset.md)). As of the last command. What is left to grow is `host.fs_free_bytes` less this, as old as that one is. No metric. |
+| `old_workspaces_removed`, `old_workspaces_kept` | How many workspaces of earlier starts this daemon removed, and how many stay beside its own, with the reason in the log ([rule](Durability/06-old-workspaces.md)). No metric. |
 | `host.boot_id` | The kernel's random ID of this boot, 32 hexadecimal digits. Another one: the host was started again. |
 | `host.daemon_uptime_seconds` | How long this daemon runs, not the host. |
 | `host.daemon_memory_bytes` | What the daemon's Go runtime holds now. |
@@ -120,7 +121,7 @@ question scans the volume or waits for the worker or a disk.
   look every minute. The look reads the names and sizes of the files
   of the present workspace and the journal, never their contents, and takes at most
   a hundredth of the time, so after one of over 1.8 s `disk_age_seconds` can pass 180; earlier
-  workspaces are read once in a daemon's life. If a question hangs or is
+  workspaces are read once, and again when some were removed. If a question hangs or is
   refused, the last answer stays and its age grows: check the age. A young answer
   does not prove a healthy disk: a suspended ZFS pool may answer from memory (not tried).
 - **After an unclean stop** `used_bytes` is exact: a start counts it from what it recovered,

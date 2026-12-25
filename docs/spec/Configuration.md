@@ -526,8 +526,8 @@ A nonblocking exclusive file lock on the volume manifest prevents two compliant
 daemons from opening the same source writer. It remains held through service
 close. Each recovery creates a new UUID-named private workspace and replays the
 verified genesis history. The logical root/allocation identities survive; old
-serving handles and generations do not. All prior workspaces remain, including
-failed attempts. Allocation reservations live outside these fresh workspaces;
+serving handles and generations do not. Prior workspaces remain, including
+failed attempts, but `nfs-serve` without `trim` removes those that [no start needs](Durability/06-old-workspaces.md). Allocation reservations live outside these fresh workspaces;
 one lasts only as long as its create, and a start removes leftovers (task vb5,
 [Durability](Durability.md#removal-of-reservation-files-task-vb5-2026-12-22)).
 No other cleanup/GC is implicit.

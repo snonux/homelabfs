@@ -79,7 +79,7 @@ with the file, so a larger one is no worse. Another record size is: with 16 KiB 
 1/64 of the data, all that the bound had then, and with 8 KiB 1/32. So the part is 1/32 now.
 
 **What it costs.** Without `trim` the dataset must hold the payload three times: in the
-journal, in the workspace and in the reserve, besides older workspaces, which nobody deletes.
+journal, in the workspace and in the reserve, besides an older workspace until it is removed.
 For 64 MiB of data on a dataset of 4 GiB the reserve is about 85 MB with 16 files of 4 MiB
 (2 % of the dataset; 77 MB before the wider bounds), and about 281 MB with 3,584 files of
 16 KiB, where the history ends (7 %; 204 MB before). There it only means that so much must
@@ -123,12 +123,13 @@ and no configuration key does it. What may happen:
 
 It takes away the question and nothing else: every write, sync and check is as in any start.
 
-**Without `trim` a full volume opens again once, not twice** (review of el5, F2). Every start leaves
-its workspace behind, and the reserve has room for one. The second start on the same full
-dataset is refused, also after a supervisor's restart. Emptying the volume does not
-help the client either: the reserve follows the most that the payloads ever took at once, so a
-volume that was full and is empty may still refuse a small write. Use `trim` for a dataset with
-a tight quota, or leave room for more starts. Removing old workspaces is task fl5.
+**A full volume opens again each time**, also without `trim`: the reserve has room for one new
+workspace, and each start then removes the older one ([part 6](06-old-workspaces.md)). Before that
+(review of el5, F2) it opened once. The next start is still refused when a failed start or an
+older program left a workspace, or while a snapshot holds the removed one.
+
+The reserve follows the most that the payloads ever took at once, and does not fall when the
+client removes files. An emptied volume takes writes again, but not as much as a new one.
 
 ## Snapshots
 
@@ -138,7 +139,7 @@ commands get `NO_SPACE` until the snapshots that hold the blocks are gone; nothi
 destroys one. The reserve has room for one remove of every name for that case. A truncate
 that would give back more than it takes goes on too, and under a snapshot it does not, so many
 cuts there can use the room of the next start. If others take the room, removes get `NO_SPACE` as well, the volume keeps serving reads, and it needs
-space from outside. Without `trim` the journal and the old workspaces keep their space too, so
+space from outside. Without `trim` the journal keeps its space too, so
 a remove frees only the payload in the present workspace.
 
 ## What is decided otherwise than in 5.3
@@ -161,9 +162,8 @@ single write of a start, commands and a stop; a tmpfs that ends at each of 48 si
 the index meets it too; `trim`. `start_room_test.go` in `internal/daemoncli`: the same over NFS
 with the real daemon, and the refused start, which leaves every name, size and time as it was.
 
-`el5_review_test.go` in both packages has the attacks of the independent review. Its
-`TestKnownGapFL5_*` tests hold what F2 found: they assert what is so today, and turn red when old
-workspaces are removed (task fl5).
+`el5_review_test.go` in both packages has the attacks of the independent review. Those
+of F2 are in `internal/daemoncli/oldworkspaces_test.go`.
 
 `TestZFSFullDatasets` (`internal/daemoncli`) is run by hand on ZFS, all cases in one call
 ([how](../../Test-automation.md#small-files-on-a-full-zfs-dataset-task-el5)): empty, small and

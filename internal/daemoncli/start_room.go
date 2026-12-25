@@ -25,7 +25,8 @@ var errStartRoom = errors.New("not enough free space for a start")
 
 // checkStartRoom refuses a start that has no room for its new workspace (task el5,
 // docs/spec/Durability/05-full-dataset.md). It writes nothing: a start that fails in the middle
-// leaves a part of a workspace behind, which nobody deletes, and has even less room next time.
+// leaves a part of a workspace behind, which stays as evidence (oldworkspaces.go), and has even
+// less room next time.
 // A journal that does not read is no matter of room: the start itself says what is wrong.
 func checkStartRoom(ctx context.Context, c Config, fc fsservice.Config) (err error) {
 	if !fc.DiskReserve {
