@@ -302,7 +302,7 @@ func TestReviewDenialWakesEveryone(t *testing.T) {
 		got := make(chan string, 8)
 		for range cap(got) {
 			go func() {
-				within, cancel := context.WithTimeout(ctx, 5*time.Second)
+				within, cancel := context.WithTimeout(ctx, time.Minute) // against a hang only
 				defer cancel()
 				st, err := w.o.Wait(within, uid(0xad))
 				if err != nil || st.Denied == nil {

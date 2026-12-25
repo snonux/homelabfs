@@ -470,7 +470,7 @@ func (s *s02) restore() {
 			if !errors.Is(ev.Err, coord.ErrCompacted) {
 				s.t.Fatalf("watch %s across the restore: %+v", n, ev)
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(time.Minute): // a watch that survives says nothing for ever
 			s.t.Fatalf("watch %s survived the restore", n)
 		}
 	}

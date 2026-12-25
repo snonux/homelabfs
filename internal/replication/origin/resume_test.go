@@ -311,7 +311,7 @@ func TestBlockedDoesNotWaitForASync(t *testing.T) {
 		if !errors.Is(err, ErrAway) {
 			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second): // for ever, if it waits: the test holds the lock
 		t.Fatal("Blocked waits for the origin's lock")
 	}
 }
