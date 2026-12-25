@@ -63,7 +63,9 @@ func fill(t *testing.T, f FS, name string, files int) {
 	t.Helper()
 	for _, p := range parts {
 		mkdir(t, f, path.Join(name, p))
-		put(t, f, path.Join(name, p, "format.json"))
+		if p != sign {
+			put(t, f, path.Join(name, p, "format.json"))
+		}
 	}
 	mkdir(t, f, path.Join(name, "data", "objects"))
 	for i := range files {
@@ -130,23 +132,38 @@ func unmarked(all []string) (some []string) {
 
 // The power goes at each single change from the pointer to the last removal, and what was not
 // synced is lost, kept or a mixture. There is always a proven workspace, whole; what has no
-// marker is as it was; and after the cut the same steps end the work.
+// marker is as it was; one that lost anything says that its removal began; and after the cut the
+// same steps end the work. All that also on a disk that refuses the rename to REMOVING.
 func TestPowerCutAtEachStep(t *testing.T) {
 	modes := []vfs.Config{{}, {DataLoss: vfs.Keep, NamespaceLoss: vfs.Keep}}
 	for seed := range uint64(12) {
 		modes = append(modes, vfs.Config{Seed: seed, DataLoss: vfs.Random, NamespaceLoss: vfs.Random})
 	}
-	for _, mode := range modes {
-		cuts := 0
-		for ; cutAt(t, mode, cuts); cuts++ {
-		}
-		if cuts < 50 {
-			t.Fatalf("only %d changes", cuts)
+	for _, full := range []bool{false, true} {
+		for _, mode := range modes {
+			cuts := 0
+			for ; cutAt(t, mode, cuts, full); cuts++ {
+			}
+			if cuts < 50 {
+				t.Fatalf("only %d changes", cuts)
+			}
 		}
 	}
 }
 
-func cutAt(t *testing.T, mode vfs.Config, n int) (cutOff bool) {
+// begunIfSmaller requires that w is whole, or says that its removal began, or is an empty rest.
+func begunIfSmaller(t *testing.T, sim FS, before []string, w string) {
+	t.Helper()
+	after := below(tree(t, sim, "."), w)
+	if len(after) <= 1 || slices.Equal(unmarked(below(before, w)), unmarked(after)) {
+		return
+	}
+	if have, err := inspect(t.Context(), sim, volume, w); err != nil || have.State != Removing {
+		t.Fatalf("a part of %s went and it says %q, %v: %q", w, have.State, err, after)
+	}
+}
+
+func cutAt(t *testing.T, mode vfs.Config, n int, full bool) (cutOff bool) {
 	t.Helper()
 	sim, err := vfs.NewSimulator(mode)
 	must(t, err)
@@ -160,7 +177,11 @@ func cutAt(t *testing.T, mode vfs.Config, n int) (cutOff bool) {
 	must(t, Unmark(t.Context(), sim, failed))
 	workspace(t, sim, next, 5)
 	before := tree(t, sim, ".")
-	c := oldspacetest.New(sim, n)
+	var disk FS = sim
+	if full {
+		disk = oldspacetest.Full{FS: sim}
+	}
+	c := oldspacetest.New(disk, n)
 	start := func(f FS) error {
 		if err := Proven(t.Context(), f, volume, next); err != nil {
 			return err
@@ -190,13 +211,16 @@ func cutAt(t *testing.T, mode vfs.Config, n int) (cutOff bool) {
 			t.Fatalf("cut %d: %s changed: %q", n, whole, below(after, whole))
 		}
 	}
+	for _, w := range []string{older, proven, killed} {
+		begunIfSmaller(t, sim, before, w)
+	}
 	// The next start, before it has a workspace of its own, and then this one again.
-	must(t, sweep(t.Context(), sim, ""))
+	must(t, sweep(t.Context(), disk, ""))
 	if last == proven && len(below(tree(t, sim, "."), proven)) == 0 {
 		t.Fatalf("cut %d: the only proven workspace went", n)
 	}
 	if last == next {
-		must(t, start(sim))
+		must(t, start(disk))
 		for _, w := range []string{older, proven, killed} {
 			if left := below(tree(t, sim, "."), w); len(left) > 1 { // an empty directory may stay
 				t.Fatalf("cut %d: %q is left", n, left)
@@ -288,6 +312,58 @@ func TestListOfAnotherStart(t *testing.T) {
 	if _, err := Remove(t.Context(), sim, volume, id(1), noPause); err == nil {
 		t.Fatal("what LAST names was removed")
 	}
+}
+
+// How a removal begins when the disk refuses the rename.
+func TestRemovalWithoutTheRename(t *testing.T) {
+	set := func(t *testing.T) *vfs.Simulator {
+		sim, err := vfs.NewSimulator(vfs.Config{})
+		must(t, err)
+		ended(t, sim, id(1), true)
+		workspace(t, sim, id(2), 1)
+		must(t, Proven(t.Context(), sim, volume, id(2)))
+		return sim
+	}
+	t.Run("it goes", func(t *testing.T) {
+		sim := set(t)
+		_, err := Remove(t.Context(), oldspacetest.Full{FS: sim}, volume, id(1), noPause)
+		must(t, err)
+		if left := below(tree(t, sim, "."), id(1)); len(left) != 0 {
+			t.Fatal(left)
+		}
+	})
+	t.Run("something is in progress", func(t *testing.T) {
+		sim := set(t)
+		put(t, sim, path.Join(id(1), sign, "notes"))
+		before := tree(t, sim, ".")
+		if _, err := Remove(t.Context(), oldspacetest.Full{FS: sim}, volume, id(1), noPause); err == nil {
+			t.Error("removed")
+		}
+		if after := tree(t, sim, "."); !slices.Equal(before, after) {
+			t.Fatalf("%q", after)
+		}
+	})
+	t.Run("the index outlives the objects", func(t *testing.T) {
+		sim := set(t)
+		put(t, sim, path.Join(id(1), "data", "index.db"))
+		seen := false
+		for n := 0; ; n++ {
+			if _, err := Remove(t.Context(), oldspacetest.New(oldspacetest.Full{FS: sim}, 3), volume, id(1), noPause); err == nil || n > 200 {
+				break
+			}
+			names := below(tree(t, sim, "."), id(1))
+			has := func(s string) bool {
+				return slices.ContainsFunc(names, func(n string) bool { return strings.Contains(n, s) })
+			}
+			if has("/objects") && !has("index.db") {
+				t.Fatalf("%q", names)
+			}
+			seen = seen || has("index.db") && !has("/objects")
+		}
+		if !seen {
+			t.Error("this shows nothing")
+		}
+	})
 }
 
 // The removal pauses after each step, and ends at the next name once it is told to.
