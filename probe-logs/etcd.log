@@ -1,0 +1,34 @@
+== 1.1.log
+--- PASS: TestEtcdWatchStoppedAndBack (3.80s)
+=== RUN   TestEtcdWatchFrozenAndBack
+--- PASS: TestEtcdWatchFrozenAndBack (2.03s)
+=== RUN   TestEtcdWatchQuorumLost
+--- PASS: TestEtcdWatchQuorumLost (6.20s)
+=== RUN   TestEtcdWatchChangesNoWrite
+--- PASS: TestEtcdWatchChangesNoWrite (6.95s)
+=== RUN   TestEtcdWatchStoppedAndBack
+--- PASS: TestEtcdWatchStoppedAndBack (4.09s)
+=== RUN   TestEtcdWatchFrozenAndBack
+--- PASS: TestEtcdWatchFrozenAndBack (1.60s)
+=== RUN   TestEtcdWatchQuorumLost
+    etcdwatch_linux_test.go:262: daemon 0 logged [NO_QUORUM ANSWERS], want []:
+        {"time":"2026-12-25T23:28:42.605493921Z","level":"WARN","msg":"etcd watch: etcd cannot be read; nothing on this node changes because of it","state":"NO_QUORUM","error":"coordination unavailable: context deadline exceeded"}
+        {"time":"2026-12-25T23:28:42.63121326Z","level":"INFO","msg":"etcd watch: etcd answers again; this opens nothing that was closed","state":"ANSWERS"}
+--- FAIL: TestEtcdWatchQuorumLost (6.87s)
+== 2.3.log
+--- PASS: TestEtcdWatchStoppedAndBack (10.44s)
+=== RUN   TestEtcdWatchFrozenAndBack
+--- PASS: TestEtcdWatchFrozenAndBack (1.94s)
+=== RUN   TestEtcdWatchQuorumLost
+--- PASS: TestEtcdWatchQuorumLost (7.25s)
+=== RUN   TestEtcdWatchChangesNoWrite
+--- PASS: TestEtcdWatchChangesNoWrite (9.03s)
+=== RUN   TestEtcdWatchStoppedAndBack
+--- PASS: TestEtcdWatchStoppedAndBack (3.91s)
+=== RUN   TestEtcdWatchFrozenAndBack
+--- PASS: TestEtcdWatchFrozenAndBack (2.28s)
+=== RUN   TestEtcdWatchQuorumLost
+    etcdwatch_linux_test.go:262: daemon 0 logged [NO_QUORUM ANSWERS], want []:
+        {"time":"2026-12-25T23:32:01.102125378Z","level":"WARN","msg":"etcd watch: etcd cannot be read; nothing on this node changes because of it","state":"NO_QUORUM","error":"coordination unavailable: context deadline exceeded"}
+        {"time":"2026-12-25T23:32:01.144505313Z","level":"INFO","msg":"etcd watch: etcd answers again; this opens nothing that was closed","state":"ANSWERS"}
+--- FAIL: TestEtcdWatchQuorumLost (6.34s)

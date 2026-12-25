@@ -1,0 +1,68 @@
+=== RUN   TestReviewLowNodesInEveryOrderWithARestart
+    review_8l5_test.go:247: 2 low nodes, "restart" in the middle: ended by order: map[ABC:[[0 1 2] [0 2 1] [1 0 2] [1 2 0] [2 0 1] [2 1 0]]]
+==================
+WARNING: DATA RACE
+Write at 0x00c0043786b0 by goroutine 9:
+  git.buetow.org/homelabfs/internal/normalnode.newCatchUpTransport()
+      /w/rare3/internal/normalnode/catchup_transport.go:87 +0x54a
+  git.buetow.org/homelabfs/internal/normalnode.newCatchUp()
+      /w/rare3/internal/normalnode/catchup.go:166 +0x744
+  git.buetow.org/homelabfs/internal/normalnode.(*catchUpWorld).startService()
+      /w/rare3/internal/normalnode/catchup_test.go:139 +0x34b
+  git.buetow.org/homelabfs/internal/normalnode.(*trimWorld).relaunchAs()
+      /w/rare3/internal/normalnode/retention_streams_test.go:339 +0x646
+  git.buetow.org/homelabfs/internal/normalnode.(*trimWorld).relaunch()
+      /w/rare3/internal/normalnode/retention_streams_test.go:323 +0xa4
+  git.buetow.org/homelabfs/internal/normalnode.lowNodesInEveryOrder()
+      /w/rare3/internal/normalnode/review_8l5_test.go:204 +0xd9d
+  git.buetow.org/homelabfs/internal/normalnode.TestReviewLowNodesInEveryOrderWithARestart()
+      /w/rare3/internal/normalnode/review_8l5_test.go:156 +0x32
+  testing.tRunner()
+      /usr/lib/golang/src/testing/testing.go:2195 +0x21c
+  testing.(*T).Run.gowrap1()
+      /usr/lib/golang/src/testing/testing.go:2260 +0x38
+
+Previous read at 0x00c0043786b0 by goroutine 3208:
+  git.buetow.org/homelabfs/internal/normalnode.(*SessionCarrier).dispatch()
+      /w/rare3/internal/normalnode/carrier_recv.go:146 +0x35e
+  git.buetow.org/homelabfs/internal/normalnode.(*SessionCarrier).receive()
+      /w/rare3/internal/normalnode/early_live.go:27 +0x4c4
+  git.buetow.org/homelabfs/internal/normalnode.(*SessionCarrier).run()
+      /w/rare3/internal/normalnode/carrier_recv.go:93 +0x373
+  git.buetow.org/homelabfs/internal/normalnode.NewSessionCarrier.gowrap1()
+      /w/rare3/internal/normalnode/carrier.go:150 +0x2e
+
+Goroutine 9 (running) created at:
+  testing.(*T).Run()
+      /usr/lib/golang/src/testing/testing.go:2260 +0xb12
+  testing.runTests.func1()
+      /usr/lib/golang/src/testing/testing.go:2744 +0x84
+  testing.tRunner()
+      /usr/lib/golang/src/testing/testing.go:2195 +0x21c
+  testing.runTests()
+      /usr/lib/golang/src/testing/testing.go:2742 +0x9e9
+  testing.(*M).Run()
+      /usr/lib/golang/src/testing/testing.go:2602 +0xf44
+  main.main()
+      _testmain.go:2466 +0x164
+
+Goroutine 3208 (running) created at:
+  git.buetow.org/homelabfs/internal/normalnode.NewSessionCarrier()
+      /w/rare3/internal/normalnode/carrier.go:150 +0x48c
+  git.buetow.org/homelabfs/internal/normalnode.newCarrierWorldWith()
+      /w/rare3/internal/normalnode/carrier_sim_test.go:258 +0x6e4
+  git.buetow.org/homelabfs/internal/normalnode.newCatchUpWorldWith()
+      /w/rare3/internal/normalnode/catchup_test.go:92 +0x217
+  git.buetow.org/homelabfs/internal/normalnode.newTrimWorldWith()
+      /w/rare3/internal/normalnode/retention_streams_test.go:55 +0x3b0
+  git.buetow.org/homelabfs/internal/normalnode.newTrimWorld()
+      /w/rare3/internal/normalnode/retention_streams_test.go:44 +0x6f
+  git.buetow.org/homelabfs/internal/normalnode.lowNodesInEveryOrder()
+      /w/rare3/internal/normalnode/review_8l5_test.go:165 +0x755
+  git.buetow.org/homelabfs/internal/normalnode.TestReviewLowNodesInEveryOrderWithARestart()
+      /w/rare3/internal/normalnode/review_8l5_test.go:156 +0x32
+  testing.tRunner()
+      /usr/lib/golang/src/testing/testing.go:2195 +0x21c
+  testing.(*T).Run.gowrap1()
+      /usr/lib/golang/src/testing/testing.go:2260 +0x38
+==================
