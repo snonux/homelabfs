@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
-	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/logicalview"
@@ -22,23 +21,12 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// emptyRunLog is A's journal for the service: the Machine writes and syncs each frame.
-type emptyRunLog struct{}
-
-func (emptyRunLog) Append([]byte) error             { return nil }
-func (emptyRunLog) Sync() error                     { return nil }
-func (emptyRunLog) Empty() (bool, error)            { return true, nil }
-func (emptyRunLog) Holds(record.Hash) (bool, error) { return false, nil }
-func (emptyRunLog) Closed() bool                    { return false }
-
 // runWorld is the carrier world whose roles have runs, as RoleConfig.runs switches them on.
 type runWorld struct {
 	*simWorld
-	a        *watchedCarrier // A's
-	net      *memNet
-	services int
-	gate     *RunGate // of the last service
-	session  fsapi.SessionID
+	a       *watchedCarrier // A's
+	net     *memNet
+	session fsapi.SessionID
 }
 
 // watchedCarrier is A's carrier. It counts how often B is offered certificates, and keeps
@@ -72,6 +60,11 @@ func (c *watchedCarrier) Control(ctx context.Context, to record.Launch, m record
 
 func newRunWorld(t *testing.T, seed uint64) *runWorld {
 	t.Helper()
+	return newRunWorldWith(t, seed, func(int, *RoleConfig) {})
+}
+
+func newRunWorldWith(t *testing.T, seed uint64, edit func(role int, c *RoleConfig)) *runWorld {
+	t.Helper()
 	r := &runWorld{}
 	w, n := newCarrierWorldWith(t, seed, true, func(role int, c *RoleConfig) {
 		c.Limits = logicalview.Limits{MaxSnapshotBytes: 64 << 10, MaxClaimBytes: 64 << 10, Versions: 64, Claims: 64, Handles: 8, Readers: 8, Dependencies: 64, Identities: 128}
@@ -80,17 +73,13 @@ func newRunWorld(t *testing.T, seed uint64) *runWorld {
 			t.Fatal(err)
 		}
 		c.Journals = NewSharedJournals(disk, segment.OriginLimits{})
-		c.room = newDiskRoom(func(context.Context) (vfs.Space, error) { return vfs.Space{Free: 1 << 40}, nil }, c.Limits)
+		c.room = roomFor(c)
 		if role == roleA {
 			r.a = &watchedCarrier{SessionCarrier: c.Carrier.(*SessionCarrier)}
 			c.Carrier = r.a
 		}
-		c.runs = &runsConfig{now: time.Now, over: func(tc fsservice.TransactionConfig) (*fsservice.TransactionService, error) {
-			r.services++
-			r.gate = tc.Room.(*RunGate)
-			tc.Log, tc.FreshHistory, tc.Gate = emptyRunLog{}, true, emptyRunLog{}
-			return fsservice.NewTransactionService(tc)
-		}}
+		c.runs = &runsConfig{now: time.Now}
+		edit(role, c)
 	})
 	r.simWorld, r.net = w, n
 	r.a.self = w.nodes[roleA].launch
@@ -101,6 +90,11 @@ func newRunWorld(t *testing.T, seed uint64) *runWorld {
 	r.session = fsapi.SessionID{Principal: fsapi.Principal{Realm: sim.UUID(seed, "realm"), Subject: "u"}, Anchor: w.authority.Volumes[0].Volume, Nonce: sim.UUID(seed, "nonce")}
 	w.install()
 	return r
+}
+
+// roomFor is the disk room that the client path would give the roles.
+func roomFor(c *RoleConfig) *diskRoom {
+	return newDiskRoom(func(context.Context) (vfs.Space, error) { return vfs.Space{Free: 1 << 40}, nil }, c.Limits)
 }
 
 func (r *runWorld) closure() *closure {
@@ -216,7 +210,7 @@ func TestTheRolesJoinTheOneOrder(t *testing.T) {
 	if err := r.closure().machine.RunsBlocked(); err != nil {
 		t.Fatalf("behind READY: %v", err)
 	}
-	if room := r.nodes[roleA].r.roles.cfg.room; room == nil || r.gate.disk != room {
+	if room := r.nodes[roleA].r.roles.cfg.room; room == nil || r.closure().runs.gate.disk != room {
 		t.Fatal("the gate holds room that the other writers of A do not see")
 	}
 	r.create("one")
@@ -233,10 +227,11 @@ func TestTheRolesJoinTheOneOrder(t *testing.T) {
 	}
 	r.carriersWell()
 	b := r.nodes[roleB].r
+	service := r.closure().runs.service
 	end, partner := b.order.end.Load(), b.roles.partners.kept[b.hash]
 	r.install()
-	if b.order.end.Load() == end || b.roles.partners.kept[b.hash] != partner || r.services != 1 {
-		t.Fatalf("the second install: %d services", r.services)
+	if b.order.end.Load() == end || b.roles.partners.kept[b.hash] != partner || r.closure().runs.service != service {
+		t.Fatal("the second install made a part again")
 	}
 	r.net.open(roleA, roleB)
 	r.net.open(roleA, roleC)
@@ -407,6 +402,44 @@ func TestCertificatesGoBeforeAnOwnGrantToB(t *testing.T) {
 	}
 }
 
+// A phase frame that comes to the Machine beside the service is refused, also while the
+// service has the stream, and nothing of it is written (L1). The Machine is poisoned then,
+// as for any append outside its call.
+func TestAPhaseFrameBesideTheServiceIsRefused(t *testing.T) {
+	r := newRunWorld(t, 56)
+	r.ready()
+	cl := r.closure()
+	before := cl.serial.Next()
+	raw, ok := cl.frames.Frame(cl.machine.Last().Certificate)
+	if !ok {
+		raw, ok = cl.runs.Frame(cl.machine.Last().Certificate)
+	}
+	again, err := record.DecodeNormal(raw)
+	if !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	lock := &streamLock{s: cl.serial}
+	if err := cl.serial.Sequence(t.Context(), func(context.Context) error {
+		return cl.serial.Ledger().Install(lock.context(), record.NormalRef{}, nil)
+	}); err == nil || !strings.Contains(err.Error(), "outside its Sequence call") {
+		t.Fatalf("a call of the service without its lock, beside another call: %v", err)
+	}
+	lock.Lock()
+	err = cl.machine.PlaceFrame(cl.serial.Stream().Volume, func(at uint64) ([]byte, record.NormalRef, error) {
+		again.Sequence = at
+		frame, err := record.EncodeNormal(again)
+		if err != nil {
+			return nil, record.NormalRef{}, err
+		}
+		ref, err := record.NormalReference(frame)
+		return frame, ref, err
+	})
+	lock.Unlock()
+	if !errors.Is(err, sequencer.ErrPoisoned) || !strings.Contains(err.Error(), "outside its Sequence call") || cl.serial.Next() != before {
+		t.Fatalf("%v; the stream is at %d, was at %d", err, cl.serial.Next(), before)
+	}
+}
+
 // Without RoleConfig.runs nothing of it is there. With it, what cannot work is refused at
 // once, and a journal that keeps no reserve at the install.
 func TestRunsAreOffInTheRoles(t *testing.T) {
@@ -423,31 +456,33 @@ func TestRunsAreOffInTheRoles(t *testing.T) {
 	if cl.runs != nil || !errors.Is(cl.machine.PartnerSays(origintxn.OrderKnown{}), fsapi.Permission) {
 		t.Fatal("A has runs")
 	}
-	over := func(fsservice.TransactionConfig) (*fsservice.TransactionService, error) {
-		return nil, fsapi.Unsupported
-	}
-	for name, c := range map[string]*runsConfig{"no service": {now: time.Now}, "no clock": {over: over}} {
+	d := &testDomain{}
+	for name, c := range map[string]*runsConfig{"no clock": {}, "a domain without its word": {now: time.Now, domains: []runDomain{{Barrier: d, Held: d.heldFor}}},
+		"a domain without a barrier": {now: time.Now, domains: []runDomain{{RunDomain: RunDomain{Clean: d.clean}, Held: d.heldFor}}},
+		"a domain without a proof":   {now: time.Now, domains: []runDomain{{RunDomain: RunDomain{Clean: d.clean}, Barrier: d}}}} {
 		if err := c.check(n.carriers[0]); !errors.Is(err, fsapi.Invalid) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	on := &runsConfig{over: over, now: time.Now}
+	on := &runsConfig{now: time.Now}
 	if err := on.check(noCarrier{}); !errors.Is(err, fsapi.Invalid) {
 		t.Errorf("a carrier without the order: %v", err)
 	}
-	bare, _ := newCarrierWorldWith(t, 57, true, func(_ int, c *RoleConfig) { c.runs = on })
+	bare, _ := newCarrierWorldWith(t, 57, true, func(_ int, c *RoleConfig) { c.runs, c.room = on, roomFor(c) })
 	a := bare.nodes[roleA].r
 	if err := a.Install(bare.authority); !errors.Is(err, segment.ErrLimit) || a.Ready() == nil {
 		t.Errorf("a journal that does not roll: %v", err)
 	}
-	refused, _ := newCarrierWorldWith(t, 58, true, func(_ int, c *RoleConfig) {
+	gated, _ := newCarrierWorldWith(t, 58, true, func(_ int, c *RoleConfig) {
 		disk, err := vfs.NewSimulator(vfs.Config{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		c.runs, c.Journals = on, NewSharedJournals(disk, segment.OriginLimits{})
+		c.runs, c.room, c.Journals = on, roomFor(c), NewSharedJournals(disk, segment.OriginLimits{})
 	})
-	if err := refused.nodes[roleA].r.Install(refused.authority); !errors.Is(err, fsapi.Unsupported) || refused.nodes[roleA].r.order.end.Load() != nil {
-		t.Errorf("no service over the Machine: %v", err)
+	a = gated.nodes[roleA].r
+	a.attachSnapshotGate(nil, nil)
+	if err := a.Install(gated.authority); !errors.Is(err, fsapi.Unsupported) || !strings.Contains(err.Error(), "snapshot barrier") || a.order.end.Load() != nil {
+		t.Errorf("runs beside the snapshot barrier: %v", err)
 	}
 }

@@ -37,6 +37,9 @@ type RunGateConfig struct {
 	Machine interface{ RunBytes() int64 }
 	// Domains has exactly one entry for each cache domain of the view.
 	Domains []RunDomain
+	// FirstWait says why nothing may be granted under this authority yet, or nil, as
+	// Replication.FirstWriteWait does for a write. It may take no lock. Nil: nothing waits.
+	FirstWait func() error
 	// Space is the disk of A's journals, or nil if it has no floor, as without the client path.
 	Space SpaceSource
 	// Limits are the view's, which give the size of an ordinary write (write_floor.go).
@@ -95,6 +98,11 @@ func (g *RunGate) Enter(r origintxn.RunRequest) (bool, error) {
 func (g *RunGate) enter(r origintxn.RunRequest) error {
 	if r.Slots == 0 {
 		return nil // it writes nothing
+	}
+	if g.c.FirstWait != nil {
+		if err := g.c.FirstWait(); err != nil {
+			return fmt.Errorf("%w: %w", err, fsapi.Unavailable)
+		}
 	}
 	if r.Remote {
 		return fmt.Errorf("a run with work of another node, whose room A does not see: %w", fsapi.Unsupported)
