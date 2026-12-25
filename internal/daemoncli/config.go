@@ -134,8 +134,9 @@ type Config struct {
 	AllOriginNamelessEnd bool `json:"all_origin_nameless_end,omitempty"`
 	// AllOriginTakeover will let this node ask and answer the messages of a takeover (ad5,
 	// T6; docs/spec/Takeover/12-participant-messages.md); needs AllOriginRetirement,
-	// AllOriginReadiness and the etcd keys. So far it is only read and checked: set or
-	// absent, nothing is offered, accepted or sent.
+	// AllOriginReadiness and the etcd keys. So far a node whose promise floor closed its
+	// authority, or is not complete, runs on under none and says why (takeoverstart.go);
+	// nothing of a takeover is offered, accepted or sent. Absent, such a start fails.
 	AllOriginTakeover bool `json:"all_origin_takeover,omitempty"`
 	// PassPeriodMS is the period of the store's background checksum pass
 	// in milliseconds (g55, storage step S4a A6). The pass is always on;

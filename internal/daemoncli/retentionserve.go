@@ -56,5 +56,8 @@ func (s *replicationServe) grantSource() promise.GrantReader {
 	if s.opts.grants != nil {
 		return s.opts.grants
 	}
+	if s.reopening != nil {
+		return s.reopening
+	}
 	return grantReader(s.grants)
 }

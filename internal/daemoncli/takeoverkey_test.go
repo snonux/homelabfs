@@ -55,8 +55,8 @@ func TestTakeoverKeyNeeds(t *testing.T) {
 	}
 }
 
-// Set or not, the key changes nothing in what the daemon is built from: it offers nothing yet.
-func TestTakeoverKeyHasNoEffectYet(t *testing.T) {
+// The key adds the takeover start to what the daemon is built from, and nothing else.
+func TestTakeoverKeyAddsTheStart(t *testing.T) {
 	c, err := loadTakeover(t, func(*Config) {})
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +64,11 @@ func TestTakeoverKeyHasNoEffectYet(t *testing.T) {
 	roles := &normalnode.RoleConfig{}
 	on := serveReplication(c, roles, nil)
 	c.AllOriginTakeover = false
-	if off := serveReplication(c, roles, nil); !reflect.DeepEqual(on, off) {
+	off := serveReplication(c, roles, nil)
+	if on.Takeover == nil || off.Takeover != nil {
+		t.Fatalf("with the key %v, without %v", on.Takeover, off.Takeover)
+	}
+	if on.Takeover = nil; !reflect.DeepEqual(on, off) {
 		t.Fatalf("%+v\n%+v", on, off)
 	}
 }

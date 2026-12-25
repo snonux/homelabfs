@@ -1,0 +1,129 @@
+package daemoncli
+
+// all_origin_takeover (task ad5, T6 step 3; docs/spec/Takeover/12-participant-messages.md):
+// what a daemon with the key does while it may not install its authority. Off by default.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+
+	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
+)
+
+// startupPauseTicks is the pause between two grant reads of a held node, in ticks of the dial
+// loop: 5 s by default.
+const startupPauseTicks = 5
+
+// grantClient is what reopeningGrants needs of a coord.Client.
+type grantClient interface {
+	promise.GrantReader
+	Close() error
+}
+
+// reopeningGrants takes a new client after each read that etcd did not answer. The library
+// waits up to two minutes before it connects again, and a connection whose other end is gone
+// can hang for longer: with either, an etcd that is back would be missed. A new client reads
+// the certificate files again and knows only the refusals of its own time, so that an old one
+// does not count beside a new one.
+type reopeningGrants struct {
+	open func() (grantClient, error)
+
+	mu     sync.RWMutex // held for reading over a read, so that nobody closes its client
+	client grantClient
+}
+
+// openTakeoverGrants is openGrants with the key. The client is quiet: the reads are repeated
+// without end and the daemon tells their errors itself, and only a quiet one notes refusals.
+func openTakeoverGrants(ctx context.Context, c Config, cluster fsapi.UUID, opts serveOptions) (*reopeningGrants, error) {
+	// A killed daemon leaves its admin socket, and admin.Listen refuses the next start until
+	// a person removes it. The answer store lists the same directory before that and would
+	// refuse too, in words that nobody understands.
+	if _, err := os.Lstat(filepath.Join(c.ControlDir, serveAdminSocket)); err == nil {
+		return nil, fmt.Errorf("existing admin socket path preserved: %s", serveAdminSocket)
+	}
+	config := etcdConfig(c, cluster, opts.etcdTimeout)
+	config.Quiet = true
+	g := &reopeningGrants{open: func() (grantClient, error) { return coord.NewEtcd(ctx, config) }}
+	var err error
+	if g.client, err = g.open(); err != nil {
+		return nil, fmt.Errorf("all_origin_etcd: %w", err)
+	}
+	return g, nil
+}
+
+// GetGrant implements promise.GrantReader.
+func (g *reopeningGrants) GetGrant(ctx context.Context, volume fsapi.UUID) (coord.Allocation, error) {
+	g.mu.RLock()
+	client := g.client
+	a, err := client.GetGrant(ctx, volume)
+	g.mu.RUnlock()
+	if errors.Is(err, coord.ErrUnavailable) && ctx.Err() == nil {
+		if e := g.reopen(client); e != nil {
+			err = fmt.Errorf("%w; no new client: %w", err, e)
+		}
+	}
+	return a, err
+}
+
+// reopen replaces old, unless another read did it. If that fails, old stays in use.
+func (g *reopeningGrants) reopen(old grantClient) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.client != old {
+		return nil
+	}
+	client, err := g.open()
+	if err != nil {
+		return err
+	}
+	_ = old.Close() // its reads have ended, and the last error is told
+	g.client = client
+	return nil
+}
+
+func (g *reopeningGrants) Close() error {
+	if g == nil {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.client.Close()
+}
+
+type lagHook = func(context.Context) (admin.ReplicationLag, error)
+
+// notInstalledLag adds to replication-lag why this node runs without an authority. Before one
+// is installed the hook has nothing else to say and fails.
+func notInstalledLag(node *normalnode.Node, hook lagHook) lagHook {
+	return func(ctx context.Context) (admin.ReplicationLag, error) {
+		lag, err := orNoAuthority(hook(ctx))
+		if err == nil {
+			lag.NotInstalled = node.AdminNotInstalled()
+			normalnode.FitLag(&lag) // the hook made it fit without this
+		}
+		return lag, err
+	}
+}
+
+// orNoAuthority turns the refusal of a node without an authority into a status that says so.
+func orNoAuthority(lag admin.ReplicationLag, err error) (admin.ReplicationLag, error) {
+	if errors.Is(err, normalnode.ErrNotReady) {
+		return admin.ReplicationLag{Stopped: "no authority is installed", Disconnected: []string{}, Entries: []admin.LagEntry{}}, nil
+	}
+	return lag, err
+}
+
+// logBlockedAttempts tells once per start which takeover attempts this node answers no more.
+func (s *replicationServe) logBlockedAttempts() {
+	for attempt, err := range s.node.BlockedAttempts() {
+		s.log.Warn("takeover: an answer of this node cannot be read, so it answers this attempt no more", "attempt", attempt.String(), "error", cutError(err))
+	}
+}
