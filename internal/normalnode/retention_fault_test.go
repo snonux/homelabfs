@@ -7,12 +7,14 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/replication/delivery"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
 	"git.buetow.org/homelabfs/internal/retention"
 )
 
@@ -410,5 +412,41 @@ func TestRetentionDeliveredReleaseSurvivesCrash(t *testing.T) {
 		}
 		f.write(1)
 		waitObservation(t, start(), delivered)
+	}
+}
+
+// A send that is already inside a replica when the origin is closed. setOffline stops only
+// the sends that begin after it, so the Close that follows cancels this one in the middle.
+//
+// The replica must take frames and confirm them afterwards all the same, and the next lifetime
+// of the origin must finish its trim: the cancellation of a sender ends at the wire, a real
+// receiver works under the context of its own service (catchUpTransport.read).
+func TestRetentionCloseCutsASendInsideAReplica(t *testing.T) {
+	for _, crash := range []bool{false, true} {
+		f := newGCFixture(t, 9, 7)
+		r := f.replicas[id(4)]
+		entered, once := make(chan struct{}), sync.Once{}
+		hold := func(ctx context.Context) {
+			first := false
+			once.Do(func() { first = true })
+			if first {
+				close(entered)
+				<-ctx.Done() // the Close below
+			}
+		}
+		r.inside.Store(&hold)
+		n := f.start(t)
+		<-entered
+		f.setOffline(true)
+		if err := n.Close(); err != nil {
+			t.Fatal(err)
+		}
+		r.inside.Store(nil)
+		if st := r.rcv.Status(deliveryStream(id(2))); st.State > receiver.StateHole {
+			t.Fatalf("crash %v: the replica's copy after a send that was cut: %+v", crash, st)
+		}
+		f.write(1)
+		f.setOffline(false)
+		f.wantUsable(t, crash)
 	}
 }
