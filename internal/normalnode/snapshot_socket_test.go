@@ -91,12 +91,13 @@ func TestSnapshotAskKeepsAStalledSession(t *testing.T) {
 func TestSnapshotCallerLeavesAStalledAsk(t *testing.T) {
 	p := newSocketPartner(t, 52)
 	release := p.stall()
+	// One that waits for the answer all the same waits for snapshotAskTimeout.
 	for n := range uint64(5) {
 		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 		start := time.Now()
 		err := p.store(ctx, n)
 		cancel()
-		if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took > 2*time.Second {
+		if took := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || took >= snapshotAskTimeout-time.Second {
 			t.Fatalf("ask %d returned after %v: %v", n, took, err)
 		}
 	}

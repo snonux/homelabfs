@@ -3,6 +3,7 @@ package normalnode
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -712,7 +713,7 @@ func TestPlacementOffByDefault(t *testing.T) {
 		if on {
 			cfg.Replication.Placement = &PlacementOptions{}
 		}
-		before := settledGoroutines()
+		mark := markGoroutines()
 		n, err := Start(context.Background(), cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -724,7 +725,7 @@ func TestPlacementOffByDefault(t *testing.T) {
 		if same := fs == fsapi.Filesystem(b); same == on || (n.placement != nil) != on || (err == nil) != on || len(b.cmds) != 1 {
 			t.Fatalf("on %v: same filesystem %v, state %v, summary error %v", on, same, n.placement, err)
 		}
-		during := settledGoroutines()
+		mark.want(t, 1, fmt.Sprintf("on %v, started", on))
 		files := controlListing(t, cfg.ControlDir, n.lifetime.Identity().Incarnation.String())
 		if len(n.services) != 1 {
 			t.Fatalf("on %v: %d services", on, len(n.services))
@@ -732,8 +733,9 @@ func TestPlacementOffByDefault(t *testing.T) {
 		if err := n.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if after := settledGoroutines(); during != before+1 || after != before || !slices.Equal(files, listing) {
-			t.Fatalf("on %v: goroutines %d -> %d -> %d, files %q", on, before, during, after, files)
+		mark.want(t, 0, fmt.Sprintf("on %v, closed", on))
+		if !slices.Equal(files, listing) {
+			t.Fatalf("on %v: files %q", on, files)
 		}
 	}
 	cfg, _ := setup(t)

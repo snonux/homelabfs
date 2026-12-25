@@ -65,7 +65,8 @@ func TestReviewT66eAStopOfTheOriginOfB(t *testing.T) {
 		}
 		start := time.Now()
 		c.clients[roleB].drain()
-		if d := time.Since(start); d > clientDrainWait/2 {
+		// One that waits, waits for clientDrainWait.
+		if d := time.Since(start); d >= clientDrainWait {
 			t.Fatalf("stop %d: the node stops only after %v", k, d)
 		}
 	}

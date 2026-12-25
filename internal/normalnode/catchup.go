@@ -215,6 +215,36 @@ func (c *CatchUp) askRoom(ctx context.Context) {
 	}
 }
 
+// releaseRoles lets the memory roles of this node go through what its copies have by now: A's
+// (client_release.go), and B's ordinary role on a node that is B with runs
+// (run_partner_release.go).
+func (c *CatchUp) releaseRoles() {
+	if cl := c.repl.releasing(); cl != nil {
+		c.release(cl)
+	}
+	if mine, err := c.repl.releaseOwn(); mine {
+		c.o.Report("memory role of B", record.UUID{}, err)
+	}
+}
+
+// lookPin notes B's pin of its copy of A's stream on a node that is B with runs
+// (run_partner_pin.go), and reports a full pin and a disk that cannot say what it covers.
+func (c *CatchUp) lookPin(ctx context.Context, rcv *receiver.Receiver) {
+	if rcv == nil {
+		return
+	}
+	for _, s := range rcv.Copies() {
+		if !c.repl.pinsCopy(s) {
+			continue
+		}
+		ev, err := rcv.CopyEvidence(s)
+		if err == nil {
+			err = c.repl.notePin(ctx, s, ev.Source)
+		}
+		c.o.Report("pin of B's copy of A's stream", record.UUID{}, err)
+	}
+}
+
 // step brings the round in line with the installed authority, writes the due
 // checkpoints and sends them, and lets A's memory role go through what the copies
 // have by now.
@@ -237,10 +267,9 @@ func (c *CatchUp) step(ctx context.Context) {
 			return
 		}
 	}
-	if cl := c.repl.releasing(); cl != nil {
-		c.release(cl)
-	}
 	r := c.current()
+	c.lookPin(ctx, r.receiver) // before the release, which a full pin refuses
+	c.releaseRoles()
 	if now := c.replicas(r.volume); !slices.Equal(now, r.replicas) {
 		r.replicas = now
 		r.delivery.sender.SetReplicas(now)
@@ -254,13 +283,7 @@ func (c *CatchUp) step(ctx context.Context) {
 	if cerr != nil {
 		return
 	}
-	c.transport.roomAgain(func(s record.OriginStream) bool {
-		st := r.receiver.Status(s)
-		if st.TrimWaits != receiver.Ordinary {
-			return c.roles.room.with(c.hold()).sparesCopy(ctx, 0, st.TrimWaits)
-		}
-		return st.State != receiver.StateCapped && c.roles.room.sparesAgain(ctx)
-	})
+	c.transport.roomAgain(func(s record.OriginStream) bool { return c.roomAgain(ctx, r, s) })
 	if r.trims != nil {
 		c.transport.table.reached(func(s record.OriginStream) uint64 { return r.receiver.Status(s).Through })
 	}
@@ -344,7 +367,8 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 		},
 		Room: func(size int, frame receiver.CopyFrame) bool {
 			return c.roles.room.with(c.hold()).sparesCopy(context.Background(), size, frame)
-		}})
+		},
+		Pinned: c.repl.pinFull}) // refuses nothing without runs (run_partner_pin.go)
 	if err != nil {
 		return err
 	}
@@ -507,4 +531,30 @@ func (c *CatchUp) DeliveryObservation() (DeliveryObservation, bool) {
 		return DeliveryObservation{}, false
 	}
 	return r.delivery.observe(), true
+}
+
+// roomAgain reports whether the copy of s, which took no frame for want of room, has room now, so
+// that its creator is asked to send again what it refused.
+//
+// A stream whose first frames were refused has no copy, and so no checkpoint to ask with (task
+// ll5). Need opens the empty copy and makes the checkpoint that says "nothing yet" due; the next
+// flush writes it, and the transport sends it twice, as for any other copy. That happens once
+// for a stream: from then on it has a copy.
+func (c *CatchUp) roomAgain(ctx context.Context, r *catchUpRound, s record.OriginStream) bool {
+	if p := c.repl.PartnerPin(); p != nil && p.Stream == s && p.Full {
+		return false // B's pin of this copy is full (run_partner_pin.go): asking again brings the same refusal
+	}
+	st := r.receiver.Status(s)
+	if st.TrimWaits != receiver.Ordinary {
+		return c.roles.room.with(c.hold()).sparesCopy(ctx, 0, st.TrimWaits)
+	}
+	if st.State == receiver.StateCapped || !c.roles.room.sparesAgain(ctx) {
+		return false
+	}
+	if st.State != 0 {
+		return true
+	}
+	_, err := r.receiver.Need(ctx, s)
+	c.o.Report("a copy that found no room", s.Origin, err)
+	return err == nil
 }

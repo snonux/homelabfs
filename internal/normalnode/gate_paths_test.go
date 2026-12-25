@@ -144,6 +144,9 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"inbound.go closure.accept: carrier.Data",
 			"inbound.go closure.accept: serial.Ledger",
 			"inbound.go closure.asserted: machine.Choose",
+			"run_own.go closure.ownAccepted: c.sequence", // an own write of A: B's acceptance, kept and stepped in c.sequence, which has the right
+			"run_own.go closure.stepOwn: machine.Choose", // inside that c.sequence
+			"run_own.go closure.stepOwn: machine.Protect",
 			"inbound.go closure.asserted: machine.Protect",
 			"inbound.go closure.asserted: recipient.Choose",
 			"inbound.go closure.asserted: recipient.Result",
@@ -163,7 +166,6 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"slot_holder.go closure.checkHolder: c.sequence",
 			"slot_holder.go closure.checkHolder: machine.AnswerOverdue",
 			"slot_holder.go closure.checkHolder: machine.DenyQueued",
-			"slot_holder.go closure.checkHolder: machine.Holder",
 			"slot_holder.go closure.deny: published.Reply",
 			"slot_holder.go closure.refuseBehind: machine.Holder",
 			"slot_holder.go closure.refuseBehind: machine.InUse",
@@ -185,6 +187,10 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"stream.go serialLedger.Install: alloc.Install",
 		},
 		"builds it, or tells": {
+			// It reads who holds the slot, for the status (RestartWait's own slot), and changes nothing: under
+			// the right in checkHolder's c.sequence, and at a stopped A inside denyLeft's quiet, where nothing runs.
+			"slot_holder.go closure.noteHolder: machine.Holder",
+			"slot_holder.go closure.noteHolder: machine.RunSlot", // whether that slot is a run's: it tells only
 			"checkpoint.go checkpointer.gather: cl.serial",
 			"client_retire.go closure.recipientNode: c.serial",
 			"closure.go memoryStream.Next: m.serial",
@@ -197,6 +203,9 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"closure.go roleState.sequencer: machine.Unfinished",
 			"closure.go roleState.sequencer: serial.Ledger",
 			"closure.go roleState.stream: c.serial",
+			// K1: it asks only whether the right is gone, and then stops A's own origin, which takes
+			// rights away and gives none. It steps nothing of the stream.
+			"run_own.go roleState.stopOwnOrigin: serial.stopped",
 			"serving_gate.go Replication.gateRight: serial.enter",
 			"serving_gate.go roleState.takeGate: serial.gate",
 			"slot_holder.go Replication.SlotWait: machine.Unfinished",
@@ -293,6 +302,9 @@ func TestWhoShowsACut(t *testing.T) {
 			"client_retire.go checkpointer.leaving: view.Retirable",
 			"client_retire.go closure.behind: published.complete",
 			"client_retire.go roleState.makesRoom: published.Newest",
+		},
+		"not A's view: B's ordinary role names the type of what it is asked, and reads no disk there": {
+			"run_partner_release.go KeptPartner.VerifyCoverage: memory.Coverage",
 		},
 		"not A's view": {
 			"client_calls.go Client.claim: c.view",

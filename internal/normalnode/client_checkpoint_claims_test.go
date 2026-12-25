@@ -847,6 +847,23 @@ func peak(do func()) uint64 {
 	return most.Load() - min(before, most.Load())
 }
 
+// held runs do and returns how much more the heap holds after it than before, garbage
+// taken away: for what do keeps. peak counts garbage that no collection has taken yet too,
+// which is right for one pass and wrong for a loop that repeats one to add up what it keeps.
+func held(do func()) uint64 {
+	heap := func() uint64 {
+		var m runtime.MemStats
+		runtime.GC()
+		runtime.GC()
+		runtime.ReadMemStats(&m)
+		return m.HeapAlloc
+	}
+	before := heap()
+	do()
+	after := heap()
+	return after - min(before, after)
+}
+
 // The memory of a pass with a ledger as full as the daemon's, 32,768 IDs and objects, and
 // claims as large as the view takes them, against what the pass reserves.
 func TestCheckpointMemory(t *testing.T) {

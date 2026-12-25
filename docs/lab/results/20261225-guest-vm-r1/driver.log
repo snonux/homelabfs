@@ -1,0 +1,212 @@
+== 2026-12-25T17:41:35Z facts apply=0 pid 192711
+PASS every fact on f3 (facts/f3-facts.txt)
+PASS doas lets the helper be uploaded (tee)
+PASS VM states: Rocky runs, every other VM is Stopped
+PASS f3 swap 0
+console: crw--w----  1 root tty 0x88 Dec 25 12:44 /dev/nmdm-rocky.1B vnc 127.0.0.1:5900 
+PASS VNC rescue console
+PASS replication done, no error
+PASS no NFS7 pin
+PASS Rocky baseline (facts/rocky.txt)
+initramfs: -rw-r--r--   1 root     root        41440 Sep 12 15:54 usr/lib/modules/5.14.0-741.35.1.el9_9.x86_64/kernel/drivers/net/virtio_net.ko.xz
+initramfs: -rw-r--r--   1 root     root          763 Sep 12 15:54 usr/lib/systemd/network/99-default.link
+PASS lan-check: 10.20.0.123 on enp0s5 (MAC-1), named by /etc/systemd/network/10-hfs-lan.link, connection UUID-7 bound by MAC
+PASS Rocky LAN
+PASS boot-check: enp0s5f1; wait-online 55 ms; wg0 active 7410 ms after boot
+PASS Rocky boot units
++ vms.sh --approved-action stop-rocky
+PASS Rocky could be stopped now (nobody logged in, iormesh clean)
+admission: available 14565116296 bytes
+PASS Rocky could be started again (13 GiB rule, projected)
+PASS what the canary and hfs-test1 need on f3 (facts/guest-vm.txt)
+OK 44860012 KiB free in /var/tmp
+PASS room on Rocky
+RESULT PASS facts
+== 2026-12-25T17:42:28Z install apply=0 pid 194244
++ mkdir -m 0700 /var/tmp/hfs-guest-vm-20261225-r1
++ mkdir -m 0700 /var/tmp/hfs-guest-vm-20261225-r1/bin /var/tmp/hfs-guest-vm-20261225-r1/log /var/tmp/hfs-guest-vm-20261225-r1/home
++ upload the two FreeBSD binaries; TestRealTable as root and as the daemon's user; TestRealClient for Rocky
++ new keys and a new, empty volume; etcd and the daemon on f3 (vm-public, no jail); the first claim
++ Rocky: a folder in /var/tmp with the Linux binary; IO before a stage, one stage, then an answer. No mount
+RESULT DRY RUN install: nothing was done
+== 2026-12-25T17:42:29Z window apply=0 pid 195132
+== Rocky stops cleanly
++ the canary must still serve Rocky; then its claim store stops
+PASS no NFS7 pin
+PASS Rocky is up, on its default kernel, without NFS
+PASS VM states: Rocky runs, every other VM is Stopped
+PASS f3 swap 0
+PASS nothing on f3 bars a start of Rocky or the guest
+admission: available 14596981920 bytes
+PASS Rocky could be started again (13 GiB rule, projected)
++ vms.sh --approved-action stop-rocky
+PASS the look at f3's processes is 5 s old where Rocky's stop would be asked for, limit 60
+== case guest-end
++ wait for the recorded end; kill the daemon; start its claim store and the daemon again
++ guest-end, as in docs/lab/Guest-vm-window.md
+== case two-guests
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ f3: guest-vm-host.sh start-lab guest-vm-20261225-r1  apply
++ two-guests, as in docs/lab/Guest-vm-window.md
+== case duplicate
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ f3: guest-vm-host.sh start-lab guest-vm-20261225-r1  apply
++ duplicate, as in docs/lab/Guest-vm-window.md
+== case end-reboot
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ end-reboot, as in docs/lab/Guest-vm-window.md
+== case end-shutdown
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ end-shutdown, as in docs/lab/Guest-vm-window.md
+== case end-stop
++ f3: fence-host.sh rocky-down; fence-host.sh guests-down (both must pass)
++ vms.sh --approved-action start-guest0; wait for its ssh
++ end-stop, as in docs/lab/Guest-vm-window.md
++ f3: guest-vm-host.sh stop guest-vm-20261225-r1 serve apply
++ f3: guest-vm-host.sh stop guest-vm-20261225-r1 etcd apply
+== finish
++ if this run's hfs-test1 runs: shutdown -p now inside it, then vm stop
++ if this run's hfs-test0 runs: vms.sh --approved-action stop-lab, then shutdown -p now inside it
++ when nothing shows a guest: start Rocky under the 13 GiB rule, wait for ssh, compare with facts/rocky.txt
+Rocky on f3 now: running. A dry run starts nothing: only finish --apply does
++ with Rocky back: start the canary again; IO or JUKEBOX, a stage of the new boot, an answer; stop the canary
+RESULT DRY RUN window: nothing was done
+== 2026-12-25T17:42:48Z install apply=1 pid 196540
++ mkdir -m 0700 /var/tmp/hfs-guest-vm-20261225-r1
++ mkdir -m 0700 /var/tmp/hfs-guest-vm-20261225-r1/bin /var/tmp/hfs-guest-vm-20261225-r1/log /var/tmp/hfs-guest-vm-20261225-r1/home
+OK the binaries are the reviewed ones
+PASS TestRealTable as root and as the daemon's user
+PASS VM 2 with the address of VM 2: right
+OK etcd runs, pid 77151
+OK serve runs, pid 77183
+PASS before a stage the export answers IO
+PASS the staged export serves Rocky
+PASS the claim names the stage
+RESULT PASS install
+== 2026-12-25T17:50:00Z window apply=1 pid 200653
+== Rocky stops cleanly
+PASS the canary still serves Rocky
++ as_daemon kill -TERM 77151
+OK etcd ended
+PASS no NFS7 pin
+PASS Rocky is up, on its default kernel, without NFS
+PASS VM states: Rocky runs, every other VM is Stopped
+PASS f3 swap 0
+PASS nothing on f3 bars a start of Rocky or the guest
+admission: available 14557364768 bytes
+PASS Rocky could be started again (13 GiB rule, projected)
+Sending ACPI shutdown to rocky
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+== case guest-end
+the end is decided and not complete: the daemon is killed now
++ as_daemon kill -KILL 77183
+OK killed 77183
+OK etcd runs, pid 80322
+OK serve runs, pid 80357
+PASS the next daemon finished the end: no stage, one unproven stage in the claim
++ as_daemon kill -TERM 80357
+OK serve ended
++ as_daemon kill -TERM 80322
+OK etcd ended
+PASS case guest-end
+== case two-guests
+hfs-test0 runs: pid 82507, start Fri_Dec_25_17:50:35_2026
+OK admitted: 14206864904 bytes available, 13116780544 of them free pages
+Starting hfs-test1
+  * found guest in /zroot/bhyve/homelabfs-lab/hfs-test1
+  * booting...
+hfs-test1 runs beside hfs-test0
+PASS VM 0 with the address of VM 0: right
+PASS VM 1 with the address of VM 1: right
+PASS VM 0 with the address of VM 1: wrong
+PASS VM 1 with the address of VM 0: wrong
+PASS case two-guests
+== case duplicate
+alias on vtnet0
+round 1: VM 0 with the doubled address: refused
+round 1: VM 1 with the doubled address: proved
+round 2: VM 0 with the doubled address: refused
+round 2: VM 1 with the doubled address: proved
+round 3: VM 0 with the doubled address: refused
+round 3: VM 1 with the doubled address: proved
+the wrong proof was seen: hfs-test1 passed for the client with the address of hfs-test0
+PASS VM 0 with the address of VM 0: right
+PASS VM 1 with the address of VM 0: wrong
+PASS case duplicate
+== case end-reboot
+Shutdown NOW!
+Shutdown NOW!
+
+System shutdown time has arrived
+shutdown: [pid 1257]
+    watch_freebsd_amd64_test.go:44:    0.021s ended=false runs=the first run taps=tap0:82507
+    watch_freebsd_amd64_test.go:44:    5.063s ended=true runs=none taps=
+    watch_freebsd_amd64_test.go:44:    9.000s ended=true runs=bhyve/1 hfs-test0 HOST BOOT 1278667000 86050 259538690026000 taps=tap0:86050
+PASS the end of the process was seen, again
+PASS case end-reboot
+== case end-shutdown
+    watch_freebsd_amd64_test.go:44:    0.021s ended=false runs=the first run taps=tap0:86050
+    watch_freebsd_amd64_test.go:44:    8.233s ended=true runs=none taps=
+PASS the end of the process was seen, gone
+PASS case end-shutdown
+== case end-stop
+hfs-test0 runs: pid 89105, start Fri_Dec_25_17:51:49_2026
+    watch_freebsd_amd64_test.go:44:    0.021s ended=false runs=the first run taps=tap0:89105
+    watch_freebsd_amd64_test.go:44:    9.278s ended=true runs=none taps=
+PASS the end of the process was seen, gone
+PASS case end-stop
+OK serve does not run
+OK etcd does not run
+== finish
+admission: available 14709809024 bytes
+Starting rocky
+  * found guest in /zroot/bhyve/rocky
+  * booting...
+NAME       DATASTORE  LOADER     CPU  MEMORY  VNC  AUTO     STATE
+freebsd    default    bhyveload  4    1G      -    No       Stopped
+iom1       default    uefi       2    2G      -    No       Stopped
+iom2       default    uefi       2    2G      -    No       Stopped
+iom3       default    uefi       2    2G      -    No       Stopped
+rocky      default    uefi       4    12G     -    Yes [1]  Stopped
+hfs-test0  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test1  hfslab     bhyveload  2    2G      -    No       Stopped
+hfs-test2  hfslab     bhyveload  2    2G      -    No       Stopped
+initramfs: -rw-r--r--   1 root     root        41440 Sep 12 15:54 usr/lib/modules/5.14.0-741.35.1.el9_9.x86_64/kernel/drivers/net/virtio_net.ko.xz
+initramfs: -rw-r--r--   1 root     root          763 Sep 12 15:54 usr/lib/systemd/network/99-default.link
+PASS lan-check: 10.20.0.123 on enp0s5 (MAC-1), named by /etc/systemd/network/10-hfs-lan.link, connection UUID-7 bound by MAC
+PASS boot-check: enp0s5f1; wait-online 55 ms; wg0 active 7990 ms after boot
+PASS Rocky is healthy
+== Rocky's new boot asks the canary
+OK etcd runs, pid 93734
+OK serve runs, pid 93769
+PASS the new boot gets IO or JUKEBOX before its own stage
+PASS the new boot's stage serves
+PASS one stage of the new boot, one unproven stage
++ as_daemon kill -TERM 93769
+OK serve ended
++ as_daemon kill -TERM 93734
+OK etcd ended
+RESULT PASS window
+== 2026-12-25T17:52:56Z uninstall apply=0 pid 205503
++ f3: guest-vm-host.sh stop guest-vm-20261225-r1 serve apply
++ f3: guest-vm-host.sh stop guest-vm-20261225-r1 etcd apply
++ f3: guest-vm-host.sh remove guest-vm-20261225-r1  apply
++ Rocky: guest-vm-rocky.sh remove guest-vm-20261225-r1
+RESULT DRY RUN uninstall: nothing was done
+== 2026-12-25T17:53:14Z uninstall apply=1 pid 206506
+OK serve does not run
+OK etcd does not run
++ rm -r /var/tmp/hfs-guest-vm-20261225-r1
+RESULT PASS uninstall

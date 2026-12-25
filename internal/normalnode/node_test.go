@@ -129,7 +129,7 @@ func TestCloseHoldsNoLockWhileServicesClose(t *testing.T) {
 			go func() { defer close(done); call() }()
 			select {
 			case <-done:
-			case <-time.After(5 * time.Second):
+			case <-time.After(gcWait): // what is at fault here never ends, so only a loaded machine felt a shorter wait
 				errs = append(errs, fmt.Errorf("%s waits for Close, which waits for it", name))
 			}
 		}

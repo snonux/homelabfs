@@ -143,14 +143,16 @@ func TestLocalRunnerFailuresAreNoAnswer(t *testing.T) {
 }
 
 // The end of the caller's time does not cut an arm in two: the helper goes on
-// with its lock held, and the same arm asked again finds it done.
+// with its lock held, and the same arm asked again finds it done. The helper
+// stands still until its lock is seen: it may take it after the caller's time.
 func TestLocalRunnerLeavesALateHelperAlone(t *testing.T) {
 	t.Parallel()
 	h := newHost(t)
 	g := h.enrol().Guests[0]
 	h.put("slow-sync", "")
+	h.put("hold-sync", "")
 	h.client.run = h.here()
-	if err := h.client.arm(t.Context(), replyMargin+150*time.Millisecond, g); !errors.Is(err, ErrNoAnswer) || !errors.Is(err, context.DeadlineExceeded) {
+	if err := h.client.arm(t.Context(), replyMargin+500*time.Millisecond, g); !errors.Is(err, ErrNoAnswer) || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("arm without time: %v", err)
 	}
 	f, err := os.Open(filepath.Join(h.dir, "root/lock"))
@@ -158,9 +160,16 @@ func TestLocalRunnerLeavesALateHelperAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = f.Close() }()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
-		t.Fatal("the lock is free while the helper works, or it has not begun")
-	}
+	until(t, "the helper has its lock", func() bool {
+		if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+			return true
+		}
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_UN); err != nil {
+			t.Fatal(err)
+		}
+		return false
+	})
+	h.remove("hold-sync")
 	if err := h.client.arm(t.Context(), rpc, g); err != nil {
 		t.Fatalf("the same arm again: %v", err)
 	}

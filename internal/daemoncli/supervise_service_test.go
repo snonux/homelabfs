@@ -161,10 +161,10 @@ func newRCScript(t *testing.T, r *csiRig, conf string, env ...string) *rcScript 
 	t.Cleanup(func() {
 		for _, line := range regexp.MustCompile(`"pid":(\d+)`).FindAllStringSubmatch(string(x.read(x.log)), -1) {
 			pid, _ := strconv.Atoi(line[1])
-			_ = syscall.Kill(pid, syscall.SIGKILL)
+			endOurs(r.config, pid)
 		}
 		if pid := x.supervisor(); pid > 1 {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
+			endOurs(r.config, pid)
 		}
 		if t.Failed() {
 			t.Logf("log:\n%s", x.read(x.log))

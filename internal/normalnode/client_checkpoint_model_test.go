@@ -3,8 +3,10 @@ package normalnode
 import (
 	"errors"
 	"math/rand/v2"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"testing"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
@@ -29,6 +31,7 @@ type modelProducer struct {
 	loops   []*checkpointer
 	kind    int
 	refused atomic.Int64
+	kept    atomic.Pointer[string] // the last report that passes kept the claims (keptAgain)
 }
 
 // producerSeeds are the seeds from first on that run with a producer: every step
@@ -74,11 +77,23 @@ func (m *model) produce(seed uint64) {
 }
 
 // reported takes only the failures that this model causes.
+//
+// One of them is a pass that kept the claims five times over the same slot (keptAgain). A's
+// memory role holds a slot until A's own copy has the origin's frames and a release has asked
+// for it, and in a model both are the work of a goroutine of the test, beside producers that
+// pass every 2 ms: on a busy machine five passes fit between two of its turns (task zl5). So
+// the report is taken while the run goes on, and judgeCheckpoints wants that the last pass
+// keeps nothing: a hold that stays is still red.
 func (m *model) reported(err error) {
 	if err == nil {
 		return
 	}
 	m.producer.refused.Add(1)
+	if errors.Is(err, errKept) {
+		why := err.Error()
+		m.producer.kept.Store(&why)
+		return
+	}
 	for _, known := range []error{errInjected, errCutSlotOpen, fsapi.Busy, vfs.ErrLocked, closurestore.ErrUncertain} {
 		if errors.Is(err, known) {
 			return
@@ -89,7 +104,8 @@ func (m *model) reported(err error) {
 
 // judgeCheckpoints stops the producers, lets a last one publish if A has nothing
 // open, and judges every checkpoint ever published against A's ledger: it holds
-// each slot up to its cut, and the files as they were after that slot.
+// each slot up to its cut, and the files as they were after that slot. That last
+// pass must not keep claims: whatever held one during the run has ended by then.
 func (m *model) judgeCheckpoints(tally *modelTally) {
 	m.t.Helper()
 	for _, p := range m.producer.loops {
@@ -102,6 +118,9 @@ func (m *model) judgeCheckpoints(tally *modelTally) {
 	if !open {
 		last := m.producerAt(roleA, m.producer.disk, 1)
 		m.mustPass(last)
+		if kept := last.observed().Kept; kept != nil {
+			m.t.Errorf("the last pass kept its claims: %v; A's memory role holds the slots %v", kept, m.held())
+		}
 		stopProducer(m.t, last)
 	}
 	chain, ledger := m.chain(m.producer.disk.Simulator), m.everyClaim()
@@ -125,4 +144,35 @@ func (m *model) judgeCheckpoints(tally *modelTally) {
 	}
 	tally.checkpoints.Add(int64(len(chain)))
 	tally.passesRefused.Add(m.producer.refused.Load())
+}
+
+// The seed that was red in the full suite (zl5 C), with the two things that end a hold kept
+// away until the run is over: A's copies are not fed and nothing is released. The producer
+// then reports for as long as it lasts that the memory role holds a slot, and the hold ends
+// with the first feeding and release: nothing is held, and the next pass keeps no claim.
+func TestLedgerModelAHoldEndsWithTheCopy(t *testing.T) {
+	const seed = 30029
+	m := newModelLimited(t, seed, ClientOptions{ReadTimeout: time.Second, HolderWait: modelHolderWait, Retirement: true}, ledgerLimits(1000))
+	copies := copiesFor(m.clientWorld)
+	m.produce(seed)
+	m.run()
+	m.finish()
+	m.until("the producer says that the claims are kept", func() bool { return m.producer.kept.Load() != nil })
+	if held := m.held(); len(held) == 0 {
+		t.Fatal("nothing is held without a copy")
+	}
+	if why := *m.producer.kept.Load(); !strings.Contains(why, "the memory role still holds slot") {
+		t.Fatal(why)
+	}
+	if err := copies.beside()(); err != nil { // one feeding and one release
+		t.Fatal(err)
+	}
+	if held := m.held(); m.quiescent() && len(held) != 0 {
+		t.Fatalf("the slots %v are held after the copies were fed", held)
+	}
+	var tally modelTally
+	m.judge(&tally)
+	m.judgeCheckpoints(&tally)
+	m.enters()
+	m.judgeLedgers()
 }

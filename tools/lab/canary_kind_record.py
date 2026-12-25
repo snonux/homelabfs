@@ -45,11 +45,17 @@ FIXED = [(re.compile(p), w) for p, w in (
     (r'kill -([A-Z0-9]+) \d+', r'kill -\1 <N>'),
     (r'\bps -p \d+', 'ps -p <N>'),
     (r'\bps -o rss= -p \d+', 'ps -o rss= -p <N>'),
+    # The forms of the proof before a signal (review vk5, X1, X10): none of them is in a record of before it.
+    (r'\bps -ww -p \d+', 'ps -ww -p <N>'),
+    (r'\bps -o etimes= -p \d+', 'ps -o etimes= -p <N>'),
+    (r'(-o uid= -o command= -p) \d+(,\d+)*', r'\1 <N>'),
+    (r'\bps -ww -o pid= -o command= -p \d+,\d+', 'ps -ww -o pid= -o command= -p <N>'),  # alive's second question (Z1)
     (r'(?m)^RSS \d+$', 'RSS <N>'),
     # The dead-man's tick may hold the volume lock for a moment: not the tool's answer.
     (r'(?m)^waiting for the lock .*\n', ''),
 )]
-NUMBERS = {'heartbeat'}  # files that hold a time in seconds
+# Files that hold a time in seconds; the *.since ones are the proof's (review vk5, X1, Y3): seconds since boot.
+NUMBERS = {'heartbeat', 'launched.since', 'server.since', 'supervisor.since', 'since'}
 
 
 class Cleanups:
@@ -92,7 +98,21 @@ def files(root, *roots):
 
 
 # nfs7-serve.sh, alive: asked every 0.1 s by wait_exit while the daemon dies.
-POLLS = ('ps -p <N> -o command=',)
+POLLS = ('ps -p <N> -o command=', 'ps -ww -p <N> -o command=', 'ps -ww -o pid= -o command= -p <N>')
+
+
+def once(calls):
+    """CALLS with every look of POLLS once in each row of such looks: alive asks one or two questions each time."""
+    out, row = [], set()
+    for c in calls:
+        if c not in POLLS:
+            row = set()
+        elif c in row:
+            continue
+        else:
+            row.add(c)
+        out.append(c)
+    return out
 
 
 class Tool:
@@ -110,7 +130,7 @@ class Tool:
         tmp = self.r.tmp
         calls = [fixed(c, tmp) for c in p.calls if c not in self.beside]
         # A look that a tool repeats until a process has ended comes once or more, by the machine's load: it counts once.
-        calls = [c for i, c in enumerate(calls) if not (c in POLLS and i and calls[i - 1] == c)]
+        calls = once(calls)
         self.steps.append({'args': list(args), 'rc': p.returncode, 'stdout': fixed(p.stdout, tmp), 'stderr': fixed(p.stderr, tmp), 'calls': calls})
         return p
 

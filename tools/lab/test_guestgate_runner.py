@@ -1034,14 +1034,40 @@ class Pinned(Driver):
 
 
 PS_OF_THIS_TEST = r"""#!/bin/sh
-# ps -ax: only the processes with this test's FAKE in their environment
-[ "$1" = -ax ] || exec /bin/ps "$@"
+# ps -ax: only the processes with this test's FAKE in their environment. Every
+# other call is the rig's own ps, which knows the proof before a signal (jid).
+[ "$1" = -ax ] || exec "${0%/*}/ps-of-the-rig" "$@"
+[ ! -e "$FAKE/ax-fails" ] || exit 1
 /bin/ps -ax -o pid= | while read -r pid; do
 	tr '\0' '\n' 2>/dev/null <"/proc/$pid/environ" | grep -qxF "FAKE=$FAKE" || continue
 	/bin/ps -ww -p "$pid" -o command=
 done
 exit 0
 """
+
+
+class NamesOnF3(unittest.TestCase):
+    """On f3 guestgate-f3.sh is joined onto nfs7-serve.sh, and canary-watch.sh calls nfs7-serve.sh as a process.
+    The static test of the driver's chain (test_canary_watchsteps, names set twice) does not see these three."""
+
+    AGAIN = {  # a name of nfs7-serve.sh that guestgate-f3.sh sets again, each with its reason
+        'READY_S': "the gate's start waits 100 s for the ready line; the proof's window from launched.since follows it",
+        'LOGICAL': "the journal's limit of the gate's volume, from JOURNAL_LOGICAL",
+    }
+
+    def test_the_joined_file_sets_only_the_named_ones_again(self):
+        import test_canary_watchsteps as ws
+        names = ws.Static('test_functions_are_short').names
+        found = names(('guestgate-f3.sh',), False) & names(('nfs7-serve.sh',), True)
+        self.assertEqual(found, set(self.AGAIN))
+        self.assertTrue(all(len(r) > 8 for r in self.AGAIN.values()))
+
+    def test_the_watcher_and_the_serve_tool_source_nothing(self):
+        """Neither takes another file's names; and the driver's names for its pause and its limit are not theirs."""
+        for f in ('canary-watch.sh', 'nfs7-serve.sh', 'guestgate-f3.sh'):
+            text = (HERE / f).read_text()
+            self.assertNotRegex(text, r'(?m)^\s*(\.|source)\s+\S', f)
+            self.assertNotRegex(text, r'\b(READ_PAUSE_S|LOOK_S|CANARY_LOOK_S)\b', f)
 
 
 class Kill(nfs7.Serve):
@@ -1056,6 +1082,8 @@ class Kill(nfs7.Serve):
         # every test. `ps -ax` shows only this test's processes, or two tests that
         # run at once take each other's server for a second one of their volume.
         ps = self.r.bin / 'ps'
+        (self.r.bin / 'ps-of-the-rig').write_text(ps.read_text())
+        (self.r.bin / 'ps-of-the-rig').chmod(0o700)
         ps.write_text(PS_OF_THIS_TEST)
         ps.chmod(0o700)
 
@@ -1205,6 +1233,51 @@ class Kill(nfs7.Serve):
         self.init()
         self.start()
         self.assertEqual(self.gate('stop', '--name', 'w6', '--pin', 'clear', '--apply').returncode, 0)
+
+    def test_a_process_list_without_an_answer_keeps_the_admin_socket(self):
+        """Review vk5, Z1: `ps -ax` that fails is not "no other daemon of the volume"."""
+        import socket
+        self.init()
+        self.start()
+        vid = json.loads((self.vol / 'config.json').read_text())['volume_id']
+        control = self.vol / 'control'
+        control.mkdir(exist_ok=True)
+        s = socket.socket(socket.AF_UNIX)
+        self.addCleanup(s.close)
+        cwd = os.getcwd()
+        os.chdir(control)
+        try:
+            s.bind('admin-%s.sock' % vid)
+        finally:
+            os.chdir(cwd)
+        (self.r.fake / 'ax-fails').touch()
+        p = self.gate('kill9', '--name', 'w6', '--apply')
+        self.assertEqual((p.returncode, 'the process list gave no answer' in p.stdout + p.stderr), (1, True), p.stdout + p.stderr)
+        self.assertEqual([f.name for f in control.iterdir()], ['admin-%s.sock' % vid])
+
+    def test_no_sigkill_without_the_proof(self):
+        """Review vk5, Y1: f3 runs a production VM. kill9 goes through nfs7-serve.sh's `send`: a PID that ps shows on
+        the host, in another jail, or begun at another time is not killed, and no intent is written."""
+        self.init()
+        self.start()
+        life = self.vol / 'life-1'
+        pid = int((life / 'server.pid').read_text())
+        since = (life / 'server.since').read_text()
+        for how in ('ps jid (the host)', 'ps jid (another jail)', 'begun at another time'):
+            with self.subTest(how):
+                if how.startswith('ps jid'):
+                    (self.r.fake / 'ps-jid').write_text(nfs7.fx.ASSUMED[how])
+                else:
+                    (life / 'server.since').write_text('%d\n' % (int(since) + 5))
+                p = self.gate('kill9', '--name', 'w6', '--apply')
+                self.assertEqual((p.returncode, 'no SIGKILL' in p.stderr), (2, True), p.stdout + p.stderr)
+                self.assertTrue(nfs7.alive(pid))
+                self.assertNotIn('intent kill9', (self.vol.parent / 'serve.journal').read_text())
+                (self.r.fake / 'ps-jid').unlink(missing_ok=True)
+                (life / 'server.since').write_text(since)
+        p = self.gate('kill9', '--name', 'w6', '--apply')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse(nfs7.alive(pid))
 
     def test_refusals(self):
         self.init()

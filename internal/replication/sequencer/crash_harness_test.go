@@ -42,6 +42,7 @@ type crashWorld struct {
 	authority record.NormalAuthority
 	base      uint64
 	recovered *origintxn.Recovered // of the present authority, or nil
+	ownWrites bool                 // RecoverInput.OwnWrites of the next takeover
 	nodes     [5]*crashNode
 	f         *fixture // of the present authority: view, planner, budget, frames
 	machine   *sequencer.Machine
@@ -835,7 +836,7 @@ func (w *crashWorld) takeover(a, b int) error {
 		}
 		n.failed = nil
 	}
-	in := origintxn.RecoverInput{Predecessors: slices.Clone(w.lineage), Successor: w.next(a, b), Baseline: sha256.Sum256([]byte("baseline")), Equivalents: slices.Clone(w.equiv), Gone: slices.Clone(w.ended)}
+	in := origintxn.RecoverInput{Predecessors: slices.Clone(w.lineage), Successor: w.next(a, b), Baseline: sha256.Sum256([]byte("baseline")), Equivalents: slices.Clone(w.equiv), Gone: slices.Clone(w.ended), OwnWrites: w.ownWrites}
 	disks, highest := map[int][][]byte{}, uint64(0)
 	for i, n := range w.nodes {
 		if n.refused != nil {

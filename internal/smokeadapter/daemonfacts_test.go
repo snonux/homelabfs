@@ -49,13 +49,11 @@ func TestDaemonFactsAreOff(t *testing.T) {
 	m := writing(t, "").asks(t)
 	m.ranClean(t)
 	m.req.Plan.Live.DaemonFacts = false
-	for operation, want := range map[string]string{"L09": noUsedBytes, "L10": noFacts} {
-		r, err := m.step(t, operation)
-		if err != nil || r.Success || !strings.Contains(r.Message, want) || !strings.Contains(r.Message, noFacts) {
-			t.Errorf("%s: %q, %v", operation, r.Message, err)
-		}
-		if operation == "L10" {
-			break // it has unmounted
+	// L10 comes last, for it unmounts. Over a map it came first in half of the runs, and L09 was not asked.
+	for _, x := range []struct{ operation, want string }{{"L09", noUsedBytes}, {"L10", noFacts}} {
+		r, err := m.step(t, x.operation)
+		if err != nil || r.Success || !strings.Contains(r.Message, x.want) || !strings.Contains(r.Message, noFacts) {
+			t.Errorf("%s: %q, %v", x.operation, r.Message, err)
 		}
 	}
 	var made made

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"sync/atomic"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -101,6 +102,8 @@ func (s *roleState) build(ctx context.Context, a record.NormalAuthority) (*closu
 	if s.cfg.runs != nil {
 		c.runs = &closureRuns{partner: a.OwnerPartner, carrier: s.cfg.Carrier.(orderCarrier), held: s.cfg.runs.held, looked: func() error { return s.order.repl.everyNodeLooked(hash) }}
 		c.runs.unasked.Store(&errNotLooked)
+		c.runs.stopOwn = func() { s.stopOwnOrigin(c) }
+		c.runs.sweep = func() { c.runs.swept(c.checkHolder(time.Now, time.Hour)) }
 	}
 	baseline, err := s.view(ctx, a, c)
 	if err == nil {
@@ -315,6 +318,7 @@ func (s *roleState) buildOrigin(a record.NormalAuthority, hash record.Hash, sess
 			return fmt.Errorf("%w: owner origin without A's closure", ErrNotReady)
 		}
 		cfg.Shared = ownerStream{s.closure.serial}
+		cfg.Evidence = s.cfg.runs != nil // A reads its own frames as the evidence of its slot (run_own.go)
 	} else {
 		src, next, err := s.cfg.Journals.Open(context.Background(), cfg.Stream)
 		if err != nil {
@@ -446,8 +450,9 @@ func (b *boundOrigin) release() {
 	}
 }
 
-// reset releases the roles of an earlier install. The origin is always
-// released (its session ended with the install). A's closure is kept only
+// reset releases the roles of an earlier install. The origin is
+// released (its session ended with the install), but for A's own origin with runs,
+// which is kept with A's closure (keepsOwnOrigin). A's closure is kept only
 // when keep names its authority: a re-install of the identical authority
 // keeps A's Machine, committed view and published history, which readers'
 // AtLeast cuts still name. Replication calls it with the new authority
@@ -463,8 +468,10 @@ func (b *boundOrigin) release() {
 func (s *roleState) reset(keep record.Hash) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.origin.release()
-	s.origin = nil
+	if !s.keepsOwnOrigin(keep) {
+		s.origin.release()
+		s.origin = nil
+	}
 	s.unwatch()
 	if s.closure != nil && (keep == (record.Hash{}) || s.closure.hash != keep) {
 		s.held = append(s.held, s.closure)
@@ -489,6 +496,17 @@ func (s *roleState) reset(keep record.Hash) {
 	}
 	clear(s.held[len(kept):])
 	s.held = kept
+}
+
+// keepsOwnOrigin reports that a reset for keep keeps the origin: it is A's own origin with
+// runs, and A's closure of the same authority is kept. The slot of an own write is in the
+// Machine of that closure, and only this origin has what ends it, the choice and the result;
+// a new origin would know nothing of the slot, which would stay open for good (A1 of the
+// review of 4d-4g part 2; part 8 of the transactions, item 6). Its sessions ended with the
+// install, so it is away, and returns on the next READY session with B. The caller has s.mu.
+func (s *roleState) keepsOwnOrigin(keep record.Hash) bool {
+	return s.cfg.runs != nil && keep != (record.Hash{}) && s.origin != nil && s.origin.hash == keep &&
+		s.closure != nil && s.closure.hash == keep // only A has a closure
 }
 
 // errHeld refuses a new closure while a released one is still held.

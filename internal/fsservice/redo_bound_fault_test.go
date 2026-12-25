@@ -109,10 +109,13 @@ func (f *fixture) reopens(acknowledged int64) {
 	}
 }
 
-// writeUntil writes until a write is not acknowledged within a second, or
-// refused, or most are done. It returns the last acknowledged write, the answer
-// that ended it (OK while one still waits), and what waits for that one.
-func (l *historyLoad) writeUntil(most int64) (last int64, code fsapi.Errno, wait func()) {
+// writeUntil writes until a write is refused, or most are done, or, once hung is
+// closed, a write is not acknowledged within a second. It returns the last
+// acknowledged write, the answer that ended it (OK while one still waits), and
+// what waits for that one. Before hung a write that takes long is only slow: it
+// waits for a commit that a loaded machine has not finished yet. With hung nil
+// no write may wait for ever.
+func (l *historyLoad) writeUntil(most int64, hung <-chan struct{}) (last int64, code fsapi.Errno, wait func()) {
 	l.f.t.Helper()
 	answers := make(chan fsapi.Errno)
 	var stop atomic.Bool
@@ -128,13 +131,22 @@ func (l *historyLoad) writeUntil(most int64) (last int64, code fsapi.Errno, wait
 		}
 	}
 	for last = -1; ; last++ {
-		select {
-		case code, more := <-answers:
-			if !more || code != fsapi.OK {
-				return last, code, drain
+		var stands <-chan time.Time
+		forever, hangs := time.After(time.Minute), hung
+		for answered := false; !answered; {
+			select {
+			case code, more := <-answers:
+				if !more || code != fsapi.OK {
+					return last, code, drain
+				}
+				answered = true
+			case <-hangs:
+				hangs, stands = nil, time.After(time.Second)
+			case <-stands:
+				return last, fsapi.OK, drain
+			case <-forever:
+				l.f.t.Fatalf("write %d has no answer in a minute, and no commit was made to hang", last+1)
 			}
-		case <-time.After(time.Second):
-			return last, fsapi.OK, drain
 		}
 	}
 }
@@ -166,7 +178,7 @@ func TestHungCommitStopsWrites(t *testing.T) {
 					t.Fatal(err)
 				}
 				const most = 200
-				last, code, wait := l.writeUntil(most)
+				last, code, wait := l.writeUntil(most, hang.Triggered())
 				defer wait()
 				defer hang.Release()
 				select {
@@ -241,7 +253,7 @@ func TestFailedCommitStopsWrites(t *testing.T) {
 					}
 					l.h = h
 					data.fail.Store(&fault)
-					last, code, wait := l.writeUntil(200)
+					last, code, wait := l.writeUntil(200, nil)
 					wait()
 					if code == fsapi.OK || last < 0 {
 						t.Fatalf("%d writes, %v; want some and then a refusal", last+1, code)
@@ -277,7 +289,7 @@ func TestFirstCheckpointWithoutRoom(t *testing.T) {
 	}
 	var full error = syscall.ENOSPC
 	data.fail.Store(&full)
-	last, code, wait := (&historyLoad{f: k, h: h}).writeUntil(200)
+	last, code, wait := (&historyLoad{f: k, h: h}).writeUntil(200, nil)
 	wait()
 	if code == fsapi.OK || k.service.State() != Blocked || k.service.Trim().Removed != 0 {
 		t.Fatalf("%d writes, then %v; state %v, trim %+v", last+1, code, k.service.State(), k.service.Trim())

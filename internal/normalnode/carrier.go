@@ -72,6 +72,7 @@ type SessionCarrier struct {
 	links   map[fsapi.UUID]*carrierLink // by peer node
 	early   map[fsapi.UUID][]inbound    // by session, before the peer's READY (receive)
 	inbox   []inbound
+	own     []ownMessage // of this node to itself, for the worker (carrier_own.go)
 	closing []fsapi.UUID // sessions to close on the worker
 	lastErr error
 	busy    bool // the worker is dispatching a message
@@ -223,7 +224,7 @@ func (s *SessionCarrier) LastError() error {
 func (s *SessionCarrier) Settled() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.inbox) == 0 && len(s.closing) == 0 && !s.busy && !s.orderDue
+	return len(s.inbox) == 0 && len(s.own) == 0 && len(s.closing) == 0 && !s.busy && !s.orderDue
 }
 
 // Close stops the worker and the socket readers; queued messages are

@@ -1,5 +1,11 @@
 # Cross-volume transactions, part 6: the joining of the one order (r15 slice 4d)
 
+> **What:** how runs of phase slots and ordinary writes join in A's one order, and what B must say
+> first. **When:** before changing B's word, the joining, or the key that turns runs on.
+> **Sections:** 1 B's word; 2 the messages; 3 no word; 4 B does not answer; 5 B is lost; 6 who
+> answers a write that cannot be proved; 7 the joining; 8 the parts, with the key's conditions;
+> 9 not solved here.
+
 Status: text of 2026-12-24, corrected after its review and that of 4d-1 the same day. It fills in 4d of
 [part 5](05-one-order.md), whose words it uses. *Owner* marks what the owner decided; the rest is decided under the
 owner's delegation, and the owner may override.
@@ -144,7 +150,20 @@ owner's delegation, and the owner may override.
    - *4d-5, the choice of B:* the property of item 1 at each launch, the transition that reads
      it, the operator's command of item 3, and the refusal of a chain with phase slots by a node without the key. Needs 4d-4f.
    - *4d-6, the key:* off by default. It offers bits 2 and 3 and calls `allowRuns`. Not before
-     slice 5 reads a mixed chain and a checkpoint carries phase slots, as part 5 demands.
+     slice 5 reads a mixed chain and a checkpoint carries phase slots, as part 5 demands. And not
+     before the resync of a replica (Checkpoints E5) brings A's checkpoint to B's disk: without it
+     nothing ends B's pin of its copy of A's stream but a takeover, and every B with runs reaches
+     `PIN_FULL` (part 9, item 4, P4). That transfer is a task of its own.
+     Two more from the review of that pin, before the key:
+     *N1:* a launch of B's node that finds its copy of A's stream empty at its first look (a lost
+     disk) notes the end 0 and pins nothing of what it copies afterwards, under the old authority
+     and under the successor; the rule's reason does not hold for a disk that is filled again. Due
+     with the task that lets such a launch take a round.
+     *W1:* `PartnerWait` speaks only from looks at the holder, so it is silent on an A without the
+     client path however long a writer hangs; at a stopped A no look goes through, so it goes on
+     saying that a B with room ends the wait, beside `RestartWait`, which says that only a restart
+     does; and it compares with the constant `slotHolderWait`, not with `ClientOptions.HolderWait`.
+     Nothing in a daemon shows it. Due when the status goes to the admin socket.
 9. **Not solved here:** the six points before a key offers bit 2 (who checks the asker of
    Cancel and Status first), and a closure of more than one volume in the daemon, without
    which no rename crosses volumes there.

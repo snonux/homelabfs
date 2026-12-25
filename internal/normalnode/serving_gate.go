@@ -140,6 +140,7 @@ func (c *closure) denyStopped(ctx context.Context, q sequencer.Request, why erro
 func (c *closure) denyLeft() error {
 	return c.serial.quiet(func() error {
 		c.withdrawEnded()
+		c.noteHolder() // a slot that is open at a stopped A stays, and RestartWait names an own one
 		return c.machine.DenyUngranted(context.Background(), fsapi.Unavailable)
 	})
 }

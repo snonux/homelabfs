@@ -80,8 +80,14 @@ func (p *partnerWorld) answer(_ context.Context, ask record.SnapshotAsk, authori
 	return a, err
 }
 
+// ask waits for an answer that comes, on a loaded machine after more than a moment.
 func (p *partnerWorld) ask(op uint8) (record.SnapshotAnswer, error) {
-	ctx, cancel := context.WithTimeout(p.t.Context(), 200*time.Millisecond)
+	return p.askWithin(gcWait, op)
+}
+
+// askWithin is for an answer that may never come.
+func (p *partnerWorld) askWithin(limit time.Duration, op uint8) (record.SnapshotAnswer, error) {
+	ctx, cancel := context.WithTimeout(p.t.Context(), limit)
 	defer cancel()
 	a := record.SnapshotAsk{Op: op}
 	if op == record.SnapshotDecide {
@@ -145,7 +151,7 @@ func TestSnapshotDecisionEndsWithThePromise(t *testing.T) {
 	}
 	p.wantDecision(record.SnapshotBusy)
 	b.Authorizer().Uninstall()
-	if a, err := p.ask(record.SnapshotDecide); err == nil || p.ran.Load() != 0 {
+	if a, err := p.askWithin(200*time.Millisecond, record.SnapshotDecide); err == nil || p.ran.Load() != 0 {
 		t.Fatalf("B without roles: %+v %v", a, err)
 	}
 	hash, err := record.NormalAuthorityHash(p.authority)

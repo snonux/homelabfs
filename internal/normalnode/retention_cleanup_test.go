@@ -46,6 +46,15 @@ func (f *gcFixture) putSpooled(name string) {
 	}
 }
 
+// reached: all that the checkpoint covers is gone, that is every whole
+// instance of three frames. Nothing more can go until more is covered.
+func (f *gcFixture) reached(o RetentionObservation) bool {
+	var cover uint64
+	f.leases.set(func(l *gcLeases) { cover = l.cover })
+	whole := uint64(gcLimits.Instance.Segments)
+	return o.Through == cover/whole*whole
+}
+
 // Finished trims do not pile up intents, and the spool files of an earlier
 // lifetime's crashed trims go, but not those of a resync install (task ib5).
 func TestRetentionRetiresOldIntentsAndSpoolFiles(t *testing.T) {
@@ -54,13 +63,21 @@ func TestRetentionRetiresOldIntentsAndSpoolFiles(t *testing.T) {
 	f.putSpooled(lease)
 	f.putSpooled(install)
 	n := f.start(t)
-	waitGC(t, n, func(o RetentionObservation) bool { return o.Trims == 1 && o.Cleanup.Spooled == 1 })
-	for i := 2; i <= 4; i++ {
+	// Every step waits until no trim can follow and all intents but the newest are retired. A
+	// number of trims is no such state: a pass that runs before a replica has the newest frames
+	// stops one instance earlier, the next one takes the rest, and one that began after the last
+	// look left a second intent in the list below.
+	settled := func(o RetentionObservation) bool {
+		return f.reached(o) && o.Cleanup.Err == nil && o.Cleanup.Intents == o.Trims-1
+	}
+	waitGC(t, n, func(o RetentionObservation) bool { return settled(o) && o.Cleanup.Spooled == 1 })
+	const steps = 3
+	for range steps {
 		f.write(3)
 		f.leases.set(func(l *gcLeases) { l.cover = nextSeq(f.src) - 2 })
-		waitGC(t, n, func(o RetentionObservation) bool { return o.Trims == i && o.Cleanup.Intents == i-1 })
+		waitGC(t, n, settled)
 	}
-	if o := morePasses(t, n, 2); o.Err != nil || o.Cleanup.Err != nil {
+	if o := morePasses(t, n, 2); o.Err != nil || !settled(o) || o.Trims < steps+1 || o.Cleanup.Intents < steps {
 		t.Fatalf("%+v", o)
 	}
 	if got := f.list(gcIntents); len(got) != 1 {
@@ -202,30 +219,58 @@ func TestRetentionOneUndischargedRelease(t *testing.T) {
 
 // The loop goes on past the anchor bound, and a failed compaction is reported,
 // holds up no other trim and is retried (task ib5).
+//
+// Each step waits for a state and not for a number of trims. A pass that runs
+// before a replica has the newest frames rightly stops one instance earlier,
+// and the next one takes the rest: then a step has two trims, and a count that
+// is met only in passing is stepped over (137 of 1500 runs under load had seven
+// trims instead of six).
 func TestRetentionCompactsAnchors(t *testing.T) {
 	limit := gcLimits
 	limit.Anchors = 2
 	f := newGCFixtureLimits(t, 8, 7, limit)
 	f.disk.failAnchorUnlink.Store(true)
 	n := f.start(t)
-	next := func(trims int) {
-		t.Helper()
-		waitGC(t, n, func(o RetentionObservation) bool { return o.Trims == trims })
+	atBound := func(o RetentionObservation) bool {
+		return errors.Is(o.Err, retention.ErrAnchors) && errors.Is(o.Cleanup.Err, errInjected)
+	}
+	const steps = 5
+	step := 0
+	more := func() {
+		step++
 		f.write(3)
 		f.leases.set(func(l *gcLeases) { l.cover = nextSeq(f.src) - 2 })
 	}
-	next(1)
-	next(2)
-	waitGC(t, n, func(o RetentionObservation) bool {
-		return o.Trims == 2 && errors.Is(o.Err, retention.ErrAnchors) && errors.Is(o.Cleanup.Err, errInjected)
-	})
-	f.disk.failAnchorUnlink.Store(false)
-	for i := 3; i <= 5; i++ {
-		next(i)
+	// To the bound: no compaction succeeds, so each trim leaves an anchor, and
+	// the trims below the bound go on all the same.
+	var o RetentionObservation
+	for {
+		o = waitGC(t, n, func(o RetentionObservation) bool { return f.reached(o) || atBound(o) })
+		if !f.reached(o) {
+			break
+		}
+		if step == steps {
+			t.Fatalf("never at the anchor bound: %+v", o)
+		}
+		more()
 	}
-	waitGC(t, n, func(o RetentionObservation) bool {
-		return o.Trims == 6 && o.Cleanup.Anchors == 5 && o.Cleanup.Err == nil
-	})
+	if o.Trims != limit.Anchors || o.Cleanup.Anchors != 0 {
+		t.Fatalf("at the bound after %d trims, %d anchors compacted", o.Trims, o.Cleanup.Anchors)
+	}
+	f.disk.failAnchorUnlink.Store(false)
+	// Past it: every step ends with all anchors but the newest compacted.
+	compacted := func(o RetentionObservation) bool {
+		return f.reached(o) && o.Cleanup.Err == nil && o.Cleanup.Anchors == o.Trims-1
+	}
+	for o = waitGC(t, n, compacted); step < steps; o = waitGC(t, n, compacted) {
+		more()
+	}
+	// One trim at least for the frames of the start and of each step, so five
+	// compactions at least: as many as before this test waited for states.
+	if o.Trims < steps+1 || o.Cleanup.Anchors < steps {
+		t.Fatalf("%d trims, %d anchors compacted", o.Trims, o.Cleanup.Anchors)
+	}
+	t.Logf("%d trims through %d, %d anchors compacted", o.Trims, o.Through, o.Cleanup.Anchors)
 	if err := n.Close(); err != nil {
 		t.Fatal(err)
 	}

@@ -26,7 +26,7 @@ func (c *catchUpWorld) lowNode(m int) (free *atomic.Uint64, room *diskRoom) {
 	free = &atomic.Uint64{}
 	free.Store(1 << 40)
 	room = newDiskRoom(func(context.Context) (vfs.Space, error) { return vfs.Space{Free: free.Load()}, nil }, simLimits)
-	c.svc[m].roles.room = room
+	setRoom(c.svc[m], room)
 	return free, room
 }
 
@@ -208,11 +208,11 @@ func TestReviewReleaseRoomLockOrder(t *testing.T) {
 	hung, answer := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	asked := b.releaseRoom(b.current())
-	b.roles.room = newDiskRoom(func(context.Context) (vfs.Space, error) {
+	setRoom(b, newDiskRoom(func(context.Context) (vfs.Space, error) {
 		once.Do(func() { close(hung) })
 		<-answer
 		return vfs.Space{Free: 1 << 40}, nil
-	}, simLimits)
+	}, simLimits))
 	wrote := make(chan error, 1)
 	go func() {
 		wrote <- w.own(roleB).Exclusive(context.Background(), func() error {

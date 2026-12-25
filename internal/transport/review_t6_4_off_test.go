@@ -68,10 +68,7 @@ func TestReviewT64KeyOffIsAsBefore(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_ = c.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
-			_, err = c.Read(make([]byte, 1))
-			timeout, ok := err.(net.Error)
-			say("limit %d, silent %d: waits %v", limit, i, ok && timeout.Timeout())
+			say("limit %d, silent %d: waits %v", limit, i, waits(t, e, c))
 		}
 		_, err := e.Dial(t.Context(), uid(2), netip.MustParseAddrPort("127.0.0.2:1"), Control)
 		say("a dial: %v", err)
@@ -82,6 +79,29 @@ func TestReviewT64KeyOffIsAsBefore(t *testing.T) {
 	if got := hex.EncodeToString(digest.Sum(nil)); got != before {
 		t.Fatalf("not as before: %s", got)
 	}
+}
+
+// waits tells whether e keeps the silent connection c, which then has its place at e, or refuses it,
+// which ends it. That c hears nothing for a while is no proof of the first: a refusal can be late.
+func waits(t *testing.T, e *Endpoint, c net.Conn) bool {
+	t.Helper()
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); {
+		e.mu.Lock()
+		for kept := range e.conns {
+			if kept.raw.RemoteAddr().String() == c.LocalAddr().String() {
+				e.mu.Unlock()
+				return true
+			}
+		}
+		e.mu.Unlock()
+		_ = c.SetReadDeadline(time.Now().Add(5 * time.Millisecond))
+		_, err := c.Read(make([]byte, 1))
+		if timeout, ok := err.(net.Error); !ok || !timeout.Timeout() {
+			return false
+		}
+	}
+	t.Fatal("the connection is neither kept nor refused")
+	return false
 }
 
 // anyHello is a HELLO by hand, in 3.0 for features above 0 and else in 1.0.

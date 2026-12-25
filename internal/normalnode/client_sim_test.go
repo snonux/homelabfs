@@ -196,7 +196,7 @@ func TestClientSessionLostAtEveryMessage(t *testing.T) {
 // the wait and must not cancel that Send: the transport closes a connection
 // whose Send is cancelled, and with it every other call of the session.
 func TestClientReplyDoesNotCancelTheSend(t *testing.T) {
-	c := newClientWorld(t, 150, 20*time.Second)
+	c := newClientWorld(t, 150, 2*gcWait)
 	r, err := c.create(roleC, "file")
 	if err != nil || c.code(r) != fsapi.OK {
 		t.Fatalf("create: %v", err)
@@ -223,8 +223,13 @@ func TestClientReplyDoesNotCancelTheSend(t *testing.T) {
 		case record.Request, record.ReadRequest:
 			// An origin that notes the denial itself first waits for its own
 			// Submit, so a denial may not overtake. A read's answer always can.
+			// It comes, so the wait for it is long: a second was too short on a loaded machine.
 			_, read := m.Payload.(record.ReadRequest)
-			for deadline := time.Now().Add(time.Second); !answered() && time.Now().Before(deadline); {
+			limit := time.Second
+			if read {
+				limit = gcWait
+			}
+			for deadline := time.Now().Add(limit); !answered() && time.Now().Before(deadline); {
 				time.Sleep(time.Millisecond)
 			}
 			if read && !answered() || ctx.Err() != nil {

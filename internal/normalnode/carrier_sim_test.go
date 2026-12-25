@@ -37,6 +37,10 @@ type memNet struct {
 	links     map[fsapi.UUID][2]*memLink
 	holdReady bool           // keeps every READY of C in readies
 	readies   []func() error // each delivers one
+	// ends says that the session may end while open still delivers what was held. The
+	// side that ended it refuses the rest (ErrNotReady), which is right then and fatal
+	// in every other test.
+	ends bool
 	// The four hooks are set and cleared by tests while carriers send. So they are
 	// no plain fields: "net.lose = f" does not compile; write net.lose.set(f), and
 	// net.lose.set(nil) to clear it.
@@ -291,6 +295,9 @@ func (n *memNet) open(x, y int) fsapi.UUID {
 	}
 	for _, l := range links {
 		if err := l.start(); err != nil {
+			if n.ends && errors.Is(err, ErrNotReady) && (!w.nodes[x].r.SessionReady(id) || !w.nodes[y].r.SessionReady(id)) {
+				break // the connection is gone: what is still held goes nowhere
+			}
 			for i, c := range n.carriers {
 				w.t.Logf("carrier %d: %v", i, c.LastError())
 			}

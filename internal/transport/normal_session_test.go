@@ -30,7 +30,8 @@ func normalConfig(t *testing.T, n byte, features uint64) Config {
 }
 
 // firstFrame dials from e to a raw listener on peer 3's address and returns
-// the bytes of the first frame e sends.
+// the bytes of the first frame e sends. The dial ends when the listener has
+// read that frame and closes; its time is only a guard.
 func firstFrame(t *testing.T, e *Endpoint, class Class) []byte {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.3:0")
@@ -46,11 +47,11 @@ func firstFrame(t *testing.T, e *Endpoint, class Class) []byte {
 			return
 		}
 		defer func() { _ = c.Close() }()
-		_ = c.SetReadDeadline(time.Now().Add(3 * time.Second))
+		_ = c.SetReadDeadline(time.Now().Add(30 * time.Second))
 		b, _ := readRaw(c, MaxMessage)
 		got <- b
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	addr, err := observed(l.Addr())
 	if err != nil {

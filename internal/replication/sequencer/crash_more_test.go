@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -163,6 +164,35 @@ func TestAMixedChainIsNotResumed(t *testing.T) {
 			if len(w.told) != told {
 				t.Fatal("somebody was told something")
 			}
+		}
+	}
+}
+
+// With the reading of A's own writes switched on (part 9 of the transactions, slice 3a), a
+// chain with a chosen ordinary write of another origin than A stays refused by the same
+// name: the recovery reads own writes only (item 5).
+func TestAnOrdinaryWriteOfAnotherOriginStaysRefused(t *testing.T) {
+	for _, k := range []int{0, 40, 1000} {
+		w := newCrashWorld(t, simulated(t, uint64(k), vfs.Lose))
+		w.settle()
+		w.setup(w.nodes[inO1])
+		w.settle()
+		w.write(w.nodes[inO2])
+		w.settle()
+		w.rename(w.nodes[inO1], 1)
+		for range k {
+			if !w.move() {
+				break
+			}
+		}
+		w.crash(w.nodes[inA])
+		told := len(w.told)
+		w.ownWrites = true
+		if err := w.takeover(inA, inB); !errors.Is(err, origintxn.ErrUnsupported) || !strings.Contains(err.Error(), "ordinary operation") {
+			t.Fatalf("after %d messages: %v", k, err)
+		}
+		if len(w.told) != told {
+			t.Fatal("somebody was told something")
 		}
 	}
 }

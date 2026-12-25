@@ -816,7 +816,9 @@ class Static(unittest.TestCase):
 
     def test_parse_lint_and_function_length(self):
         subprocess.run(['bash', '-n', str(self.TOOL)], check=True)
-        if shutil.which('shellcheck'):
+        with self.subTest(part='shellcheck'):  # of its own, so that a skip is seen (hl5)
+            if not shutil.which('shellcheck'):
+                self.skipTest('shellcheck is not installed: the lint of canary-window.sh did not run')
             p = subprocess.run(['shellcheck', '-x', '-P', str(HERE), '-e', 'SC2015', '-S', 'warning', str(HERE / 'canary-window.sh')], capture_output=True, text=True)
             self.assertEqual(p.returncode, 0, p.stdout)
         name, start = None, 0
@@ -836,7 +838,7 @@ class Static(unittest.TestCase):
             self.assertFalse([l for l in code if re.search(word, l)], word)
         # Root's shell gets a command line of the driver's own only to take a file on stdin: to NAME.part, renamed when its hash is right.
         own = [l.strip() for l in code if 'doas -n /bin/sh -c' in l]
-        self.assertEqual(len(own), 2, own)
+        self.assertEqual(len(own), 4, own)  # the program, the serve tool, the watcher, the way back of F2
         self.assertTrue(all(re.fullmatch(r"\"\$\{F3\[@\]\}\" \"doas -n /bin/sh -c '\$\(stage_text \"\$dir\" \S+ \"\$\{WANT\[\S+\]\}\" 0[67]00\)'\" <.* \|\| return", l) for l in own), own)
         # A file goes only by unlink of one name with its hash, a directory only by rmdir.
         removing = [l.strip() for l in code if re.search(r'\b(unlink|rmdir) "\$p"', l)]

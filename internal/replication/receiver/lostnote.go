@@ -50,9 +50,28 @@ func (c *copyState) unnoted(err error) error {
 	return c.err
 }
 
-// noteAll notes the journals that lie on this disk, and more. The present own journal is among
-// them if it has a frame. One that begins later has no note.
+// whatToDo is for a noting that cannot be written (REVIEW-cl5.md, P2).
+const whatToDo = "What to do: if the disk is full, make room; the next new copy or the next doubt repeats the noting. If a file, or a directory that cannot be written, lies in the way below " + lostRoot + ", stop this node, move it out of the journal root, keep it, and start again. If " + lostRoot + " itself is no directory, never only move it away, since the disk would then look as if it never lost anything: move it away, keep it, and make an empty directory of that name in its place (REVIEW-cl5-6.md, Q4). Until then this node takes no frame for a copy that needs the note"
+
+// noteAll makes the trace of a loss durable, the directory lostRoot itself, also on a disk
+// without a journal, and then notes the journals that lie on this disk, and more. The trace
+// is what the repair asks for (docs/spec/Checkpoints-W3-noted-disks.md): a disk that has it is
+// in no repair, whatever is left of the notes. An error says what a person does.
 func (r *Receiver) noteAll(ctx context.Context, text string, more ...record.OriginStream) error {
+	err := r.noteAllNow(ctx, text, more...)
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("the noting of a loss could not be written: %w. %s", err, whatToDo)
+}
+
+func (r *Receiver) noteAllNow(ctx context.Context, text string, more ...record.OriginStream) error {
+	if err := mkdirAll(ctx, r.cfg.Backend, lostRoot); err != nil {
+		return err
+	}
+	if err := r.cfg.Backend.SyncDir(ctx, lostRoot); err != nil {
+		return err
+	}
 	streams, err := r.journalsHere(ctx)
 	if err != nil {
 		return err
@@ -196,10 +215,30 @@ func (r *Receiver) noteOpened(ctx context.Context, c *copyState) error {
 	if last := c.lostBehind(); last > 0 {
 		return r.noteLoss(ctx, c, last)
 	}
-	if r.doubt {
-		if err := r.writeLossNote(ctx, c.stream, doubtText); err != nil {
+	if r.doubt { // the whole noting again: an earlier one can have failed at its first write (REVIEW-cl5.md, N2)
+		if err := r.noteAll(ctx, doubtText, c.stream); err != nil {
 			return c.unnoted(err)
 		}
 	}
 	return nil
+}
+
+// shortMark is the file beside lossNote that says where an own journal of this node ended when
+// an operator marked its loss (docs/spec/Checkpoints-W3-daemon-retention.md, "An own journal
+// that is short"). journal-repair-tail writes it, with no daemon running, and tornwitness reads it.
+const shortMark = "short"
+
+// MarkLost is for a stopped node whose own journal s lost a frame, which nobody gives back: it
+// writes the note of a loss for every journal on the disk, as noteLoss does for a copy, and
+// then, last, mark beside the note of s. So whoever finds the mark knows that all the notes
+// are durable. It returns the journals that have a note now.
+func MarkLost(ctx context.Context, backend segment.Backend, s record.OriginStream, text string, mark []byte) ([]record.OriginStream, error) {
+	r := &Receiver{cfg: Config{Backend: backend}, noted: map[record.OriginStream]bool{}}
+	if err := r.noteAll(ctx, text, s); err != nil {
+		return nil, err
+	}
+	if err := publish(ctx, backend, lostRoot+"/"+streamSuffix(s), shortMark, mark, nil); err != nil {
+		return nil, err
+	}
+	return slices.SortedFunc(maps.Keys(r.noted), func(x, y record.OriginStream) int { return strings.Compare(streamSuffix(x), streamSuffix(y)) }), nil
 }

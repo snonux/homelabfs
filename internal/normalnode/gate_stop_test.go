@@ -226,8 +226,8 @@ func TestEveryCallerOfAStoppedA(t *testing.T) {
 	if err := g.p.pass(t.Context()); !errors.Is(err, ErrSnapshotAuthority) {
 		t.Fatal("a pass:", err)
 	}
-	began := time.Now()
-	if _, err := g.p.awaitCut(t.Context(), g.authority, cl); !errors.Is(err, ErrGateStopped) || time.Since(began) > time.Second {
+	// It gives up at the first look: a cut that waited says "no moment between two slots".
+	if _, err := g.p.awaitCut(t.Context(), g.authority, cl); !errors.Is(err, ErrGateStopped) || strings.Contains(err.Error(), "no moment") {
 		t.Fatal("a cut:", err)
 	}
 	if err := a.SnapshotCurrent(a.generation); !errors.Is(err, ErrSnapshotAuthority) || !errors.Is(err, ErrGateStopped) {
@@ -431,7 +431,7 @@ func TestAStoppedGateEndsAPass(t *testing.T) {
 // that is missing is NOT_FOUND, also at a node whose own right is stopped. After the stop of A there
 // is no such answer: every one of them is Unavailable, and nothing was sent.
 func TestAWriteByNameAfterTheStop(t *testing.T) {
-	c := newClientWorldLimited(t, 9550, ClientOptions{ReadTimeout: 100 * time.Millisecond}, simLimits, withRights)
+	c := newClientWorldLimited(t, 9550, ClientOptions{ReadTimeout: gcWait}, simLimits, withRights)
 	c.writes(roleC, "first")
 	calls := func(name string) (out []fsapi.Errno) {
 		root := c.rootOf(roleC)
@@ -446,6 +446,8 @@ func TestAWriteByNameAfterTheStop(t *testing.T) {
 	if got := calls("missing"); !slices.Equal(got, []fsapi.Errno{none, none, none}) {
 		t.Fatal(got)
 	}
+	// Only now a read has an end: before, each one was answered, on a loaded machine after more than that.
+	c.clients[roleC].timeout = 100 * time.Millisecond
 	rightOf(t, c.nodes[roleA].r, fence.SequencerGate).Stop()
 	sent := c.net.requestsSent()
 	for _, name := range []string{"missing", "first"} {

@@ -743,13 +743,19 @@ func TestRetireCountsTheFramesThatWereRead(t *testing.T) {
 }
 
 // What a pass holds for one claim that may go is in its reserve.
+//
+// It is measured as what 200 rounds keep, after a collection. The rounds read the frames below
+// the cut again each time and leave about 520 KiB of garbage a round, thirty times what they
+// keep; the highest heap seen meanwhile counted whatever of that no collection had taken yet,
+// up to twice the reserve in 1 run of 40 (task zl5). The garbage is that of one pass in the
+// daemon, and the next round's is not held beside it.
 func TestLeavingBytes(t *testing.T) {
 	w := newRetireWorld(t, 9996, 3)
 	w.fed(3)
 	cut := w.r9Cut(3)
 	const rounds = 200
 	kept := make([]*retirement, rounds)
-	size := peak(func() {
+	size := held(func() {
 		for i := range kept {
 			kept[i] = w.p.leaving(w.closureOfA(), cut)
 			kept[i].old = kept[i].cl.framesBelow(cut.Slot)

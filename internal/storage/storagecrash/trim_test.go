@@ -112,7 +112,8 @@ func trimmedVolume(t *testing.T, seed uint64, ops int) (volume, map[string][]byt
 	want := map[string][]byte{}
 	for i, o := range script(seed, ops) {
 		if err := n.run(o, func(string) {}, func() {}); err != nil {
-			t.Fatalf("op %d (%v): %v", i, o, err)
+			// A write that fails alone says IO; the service knows why it stopped.
+			t.Fatalf("op %d (%v): %v; the service: %+v", i, o, err, n.service.Status())
 		}
 		o.applyTo(want)
 	}
@@ -233,25 +234,112 @@ func runRound(t *testing.T, n *node, round int, seed uint64, ops int, want map[s
 	}
 }
 
-// TestTrimLostCommitAndStaleIndex (S6, B8; D4, R2): the floor trails the
-// committed records by one. Record P names next_floor N above its floor;
-// commit P+1 raises the floor to N and its T2 unlinks up to N. When P+1
-// is lost (here: index.db is put back to record P, copied while P+1 was
-// held at C3), the start still reuses the store from N and serves every
-// byte. An index older than that, after the journal was trimmed past its
-// next_floor, is a stale index: the start refuses, rebuilds nothing and
-// leaves journal and workspace as they are.
-func TestTrimLostCommitAndStaleIndex(t *testing.T) {
-	v, want := trimmedVolume(t, 1, 120)
-	indexDB := filepath.Join(workspaceDir(v.Base, 1), "data", "index.db")
-	saved := filepath.Join(t.TempDir(), "index.db")
+// heldCommit is what recordHeldCommits saw at C3 of two commits in a row.
+type heldCommit struct {
+	rec storage.Committed
+	err error
+}
 
+// recordHeldCommits holds every commit at C3 until save has copied the index with
+// the first record P that names a next_floor above its floor. It then lets commit
+// P+1 go and reports P, and at the C3 after that it reports the record of P+1. That
+// hold ends by itself: the writer waits for a held commit under the source lock,
+// which the trim of P+1 needs.
+func recordHeldCommits(n *node, ctl *failpoint.Control, save func() error) (record, successor <-chan heldCommit, _ error) {
+	hold := func() (*failpoint.Activation, error) {
+		return ctl.Enable(failpoint.StorageCommitFloorChosen, failpoint.Rule{Action: failpoint.Block})
+	}
+	held, err := hold()
+	if err != nil {
+		return nil, nil, err
+	}
+	p, after, service := make(chan heldCommit, 1), make(chan heldCommit, 1), n.service
+	go func() {
+		for fits := false; !fits; {
+			<-held.Triggered()
+			// The commit waits at C3: the record before it is the durable one and the
+			// committer has no write transaction open.
+			r := heldCommit{rec: service.Status().Catalog}
+			if fits = storage.MarkSequence(r.rec.NextFloor) > storage.MarkSequence(r.rec.Floor); fits {
+				r.err = save()
+			}
+			// The new rule holds the next commit and lets this one go.
+			last := held
+			var err error
+			if held, err = hold(); err != nil {
+				r.err, fits = errors.Join(r.err, err), true
+			}
+			last.Release()
+			if fits {
+				p <- r
+			}
+			if err != nil {
+				after <- heldCommit{err: err}
+				return
+			}
+		}
+		<-held.Triggered()
+		after <- heldCommit{rec: service.Status().Catalog}
+		held.Release()
+	}()
+	return p, after, nil
+}
+
+// padUntil creates empty files until the record comes.
+func padUntil(t *testing.T, n *node, want map[string][]byte, record <-chan heldCommit) storage.Committed {
+	t.Helper()
+	for i := range 5000 {
+		select {
+		case r := <-record:
+			if r.err != nil {
+				t.Fatal(r.err)
+			}
+			return r.rec
+		default:
+			o := op{Kind: "create", Name: fmt.Sprintf("r0-pad%04d", i)}
+			if err := n.run(o, func(string) {}, func() {}); err != nil {
+				t.Fatalf("pad %d: %v", i, err)
+			}
+			o.applyTo(want)
+		}
+	}
+	t.Fatal("commit P+1 never reached C3")
+	return storage.Committed{}
+}
+
+// lostAmongCreates returns a stopped volume whose index was put back to record P,
+// after commit P+1 raised the floor to P's next_floor and trimmed up to it; saved is
+// the copy of that index.
+//
+// Nothing holds commit P+2 (recordHeldCommits), so on a loaded machine its trim may
+// be done before the test stops the trims (seen once, 2026-12-25). Two durable
+// commits are then missing: another volume than the test asks for, so it is made
+// again. That P+1 itself allowed no more than P's next_floor is checked each time.
+func lostAmongCreates(t *testing.T) (v volume, want map[string][]byte, saved string, p storage.Committed) {
+	t.Helper()
+	for range 5 {
+		var ok bool
+		if v, want, saved, p, ok = tryLostAmongCreates(t); ok {
+			return v, want, saved, p
+		}
+	}
+	t.Fatal("fixture: the trim of a later commit ran first, five times")
+	return
+}
+
+func tryLostAmongCreates(t *testing.T) (v volume, want map[string][]byte, saved string, p storage.Committed, ok bool) {
+	t.Helper()
+	v, want = trimmedVolume(t, 1, 120)
+	indexDB := filepath.Join(workspaceDir(v.Base, 1), "data", "index.db")
+	saved = filepath.Join(t.TempDir(), "index.db")
 	reg, ctl := failpoint.NewForTesting()
 	n := attach(t, v, reg)
+	defer n.close()
 	n.v.Reuse = true
 	if err := n.start(0); err != nil {
 		t.Fatal(err)
 	}
+	anchor := func() uint64 { return storage.MarkSequence(n.service.Trim().Anchor) }
 	// Record P's copy must not roll back a sum whose payload bytes stay:
 	// the index syncs every transaction while Reuse is on (K18), so a lost
 	// commit loses catalog records, never such a sum, and a copy that did
@@ -261,63 +349,65 @@ func TestTrimLostCommitAndStaleIndex(t *testing.T) {
 	// kept store writes no payload block.
 	runRound(t, n, 0, 21, 160, want, func() bool {
 		c := n.service.Status().Catalog
-		return storage.MarkSequence(c.NextFloor) > storage.MarkSequence(c.Floor) && storage.MarkSequence(c.NextFloor) > storage.MarkSequence(n.service.Trim().Anchor)
+		return storage.MarkSequence(c.NextFloor) > storage.MarkSequence(c.Floor) && storage.MarkSequence(c.NextFloor) > anchor()
 	})
-	held, err := ctl.Enable(failpoint.StorageCommitFloorChosen, failpoint.Rule{Action: failpoint.Block})
+	record, successor, err := recordHeldCommits(n, ctl, func() error { return copyIndex(indexDB, saved) })
 	if err != nil {
 		t.Fatal(err)
 	}
-	copied := make(chan storage.Committed, 1)
-	go func() {
-		<-held.Triggered()
-		// Commit P+1 waits at C3: record P is the durable one and the
-		// committer has no write transaction open.
-		rec := n.service.Status().Catalog
-		raw, err := os.ReadFile(indexDB)
-		if err == nil {
-			err = os.WriteFile(saved, raw, 0o600)
-		}
-		if err != nil {
-			panic(err)
-		}
-		held.Release()
-		copied <- rec
-	}()
-	var p storage.Committed
-	for i := 0; ; i++ {
-		select {
-		case p = <-copied:
-		default:
-			if i == 5000 {
-				t.Fatal("commit P+1 never reached C3")
-			}
-			o := op{Kind: "create", Name: fmt.Sprintf("r0-pad%04d", i)}
-			if err := n.run(o, func(string) {}, func() {}); err != nil {
-				t.Fatalf("pad %d: %v", i, err)
-			}
-			o.applyTo(want)
-			continue
-		}
-		break
-	}
+	p = padUntil(t, n, want, record)
+	next := storage.MarkSequence(p.NextFloor)
 	// Commit P+1's T2 runs after the release; then no more trims, so only
 	// commit P+1 (and the clean stop's) will be lost.
-	for deadline := time.Now().Add(time.Minute); storage.MarkSequence(n.service.Trim().Anchor) < storage.MarkSequence(p.NextFloor) && time.Now().Before(deadline); {
+	for deadline := time.Now().Add(time.Minute); anchor() < next && time.Now().Before(deadline); {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if _, err = ctl.Enable(failpoint.StorageTrimBeforeUnlink, failpoint.Rule{Action: failpoint.ReturnError, Err: errors.New("test: no more trims")}); err != nil {
 		t.Fatal(err)
 	}
 	st := n.service.Trim()
-	if storage.MarkSequence(st.Anchor) != storage.MarkSequence(p.NextFloor) {
-		t.Fatalf("trim after record P (floor %d, next_floor %d): %+v", storage.MarkSequence(p.Floor), storage.MarkSequence(p.NextFloor), st)
-	}
-	if err := n.stop(); err != nil {
+	if err := n.stop(); err != nil { // its commit is P+2 at the latest
 		t.Fatal(err)
 	}
-	n.close()
+	checkSuccessor(t, p, successor)
+	at := storage.MarkSequence(st.Anchor)
+	if at < next {
+		t.Fatalf("trim after record P (floor %d, next_floor %d): %+v", storage.MarkSequence(p.Floor), next, st)
+	}
+	if at > next {
+		t.Logf("the trim of a commit after P+1 ran first: anchor %d, next_floor %d", at, next)
+		return v, want, saved, p, false
+	}
 	copyFile(t, saved, indexDB) // the commits after record P are lost
-	n, err = reopenReuse(t, v, false)
+	return v, want, saved, p, true
+}
+
+// checkSuccessor (D4): the commit after record P raises the floor to P's next_floor
+// and no further, whatever trims ran since.
+func checkSuccessor(t *testing.T, p storage.Committed, successor <-chan heldCommit) {
+	t.Helper()
+	select {
+	case s := <-successor:
+		if s.err != nil || s.rec.Epoch != p.Epoch+1 || s.rec.Floor != p.NextFloor {
+			t.Fatalf("the commit after record P (epoch %d, next_floor %d): %v, epoch %d, floor %d", p.Epoch, storage.MarkSequence(p.NextFloor), s.err, s.rec.Epoch, storage.MarkSequence(s.rec.Floor))
+		}
+	case <-time.After(time.Minute):
+		t.Fatal("no commit followed commit P+1, not even that of the clean stop")
+	}
+}
+
+// TestTrimLostCommitAndStaleIndex (S6, B8; D4, R2): the floor trails the
+// committed records by one. Record P names next_floor N above its floor;
+// commit P+1 raises the floor to N and its T2 unlinks up to N. When P+1
+// is lost (here: index.db is put back to record P, copied while P+1 was
+// held at C3), the start still reuses the store from N and serves every
+// byte. An index older than that, after the journal was trimmed past its
+// next_floor, is a stale index: the start refuses, rebuilds nothing and
+// leaves journal and workspace as they are.
+func TestTrimLostCommitAndStaleIndex(t *testing.T) {
+	v, want, saved, p := lostAmongCreates(t)
+	indexDB := filepath.Join(workspaceDir(v.Base, 1), "data", "index.db")
+	n, err := reopenReuse(t, v, false)
 	if err != nil {
 		t.Fatalf("lost commit after a trim: %v", err)
 	}

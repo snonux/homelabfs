@@ -25,6 +25,12 @@ import (
 const (
 	armed    = "one automatic restart after a kill is allowed again"
 	spentLog = "the one restart was made after the kill of"
+
+	// restartProbe is probeEnv where a kill must be followed by a restart. A daemon that gave no
+	// good answer for more than one interval may have hung, and then the supervisor is right to
+	// restart nothing. With 100 ms a loaded machine alone is late enough for that. The restarted
+	// daemon is asked every superviseRetry all the same until it has proven itself.
+	restartProbe = "5s"
 )
 
 // restartRig is an etcdRig with nfs_restart_after_kill and a recorded stage, whose last daemon
@@ -64,7 +70,7 @@ func (s *supervised) refuses(why string) {
 // new supervisor, until SIGHUP; then one restart is allowed again.
 func TestRestartOnce(t *testing.T) {
 	r := restartRig(t)
-	s := supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"=100ms")
+	s := supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"="+restartProbe)
 	pid := s.want("serving", "").PID
 	stage := r.ready().Stage.Generation
 	g := r.guest()
@@ -95,7 +101,7 @@ func TestRestartOnce(t *testing.T) {
 	// The refusal outlives the supervisor.
 	s.signal(syscall.SIGKILL)
 	_ = s.ends()
-	s = supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"=100ms")
+	s = supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"="+restartProbe)
 	s.want("refusing", "the last supervisor refused")
 	g.want("a new supervisor", nfs3StatusIO)
 	s.signal(syscall.SIGHUP)
@@ -110,10 +116,10 @@ func TestRestartOnce(t *testing.T) {
 	kill(t, s.cmd.Process.Pid)
 	_ = s.ends()
 	daemonGone(t, r)
-	s = supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"=100ms")
+	s = supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"="+restartProbe)
 	pid = s.want("serving", "").PID
 	g.want("a new supervisor starts it", 0)
-	time.Sleep(500 * time.Millisecond) // it was asked and serves, but no operator asked for it
+	time.Sleep(5500 * time.Millisecond) // it was asked again (restartProbe) and serves, but no operator asked for it
 	kill(t, pid)
 	s.refuses(spentLog)
 }
@@ -121,7 +127,7 @@ func TestRestartOnce(t *testing.T) {
 // TestRestartPlannedArms: SIGHUP to a serving daemon allows the next restart too.
 func TestRestartPlannedArms(t *testing.T) {
 	r := restartRig(t)
-	s := supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"=100ms")
+	s := supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"="+restartProbe)
 	kill(t, s.want("serving", "").PID)
 	s.want("serving", "")
 	s.signal(syscall.SIGHUP)

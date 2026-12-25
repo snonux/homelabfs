@@ -32,7 +32,15 @@ func (s *roleState) originReturns(hash record.Hash, session fsapi.UUID, manifest
 	}
 	// The hook of the session before may still be on its way (sessionClosed).
 	o.origin.Away(o.session)
-	if o.origin.Return(session, m.Selected) == nil {
+	cut := m.Selected
+	if s.cfg.runs != nil && s.closure != nil && s.closure.hash == hash {
+		// A's own origin, whose M is B (part 8 of the transactions, item 6). B's manifest names
+		// the cut of B's copy of the volume, not what its memory role holds, so it says nothing
+		// about what B acknowledged. That is B's word of the order: a B that lost what it held
+		// says so, and A then gives no grant of its own. What A published to itself is A's word.
+		cut = o.origin.Newest()
+	}
+	if o.origin.Return(session, cut) == nil {
 		o.session = session
 	}
 	return true, nil

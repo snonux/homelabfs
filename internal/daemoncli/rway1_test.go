@@ -216,7 +216,7 @@ func TestRway1WitnessOfTheOlderFormat(t *testing.T) {
 	s, b, _ := rway1(t)
 	s.drop(0, b, 6)
 	_, w := s.witness(0, b, 6)
-	for format, taken := range map[string]bool{"homelabfs.journal-witness/4": true, "homelabfs.journal-witness/3": false, "homelabfs.journal-witness/2": false} {
+	for format, taken := range map[string]bool{"homelabfs.journal-witness/8": true, "homelabfs.journal-witness/7": false, "homelabfs.journal-witness/6": false, "homelabfs.journal-witness/5": false, "homelabfs.journal-witness/4": false, "homelabfs.journal-witness/3": false, "homelabfs.journal-witness/2": false} {
 		w.Format, w.Check = format, ""
 		raw, err := json.Marshal(w)
 		if err != nil {
@@ -245,7 +245,7 @@ func TestRway1NothingIsShortBesideCheckpoints(t *testing.T) {
 	for n := range 10 {
 		s.must(1+n%2, createCommand(s.root(1+n%2), fmt.Sprint("file ", n)))
 	}
-	s.await("two checkpoints", func() bool { return s.checkpoints(0).Published >= 2 })
+	s.writesUntil(2, 10)
 	b := s.own(1)
 	s.stop()
 	last := s.lastFrame(1, b)

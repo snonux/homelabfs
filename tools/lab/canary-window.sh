@@ -10,6 +10,8 @@
 #   canary-window.sh cleanup --run RUN [--apply]   takes back what the journal names
 #   canary-window.sh kept    --run RUN --apply     a person closes a canary that keeps something
 #   canary-window.sh state|texts|dry-dataset|dry-net --run RUN   read-only, before the first prepare
+#   canary-window.sh watch|look|unwatch --run RUN [--apply]      the daemon with its watcher; the look at both; their clean end
+#   canary-window.sh fail F1|F2|F3 --run RUN [--apply]           one planned failure: daemon killed, link cut, Rocky restarted
 #
 # RUN is canary-YYYYMMDD-rN. plan writes the evidence directory on this machine
 # and only with --apply; check and status only read. prepare, cleanup and kept
@@ -19,7 +21,7 @@
 # It sources guestgate.sh and uses its functions: the bounded remote calls, the
 # reviewed copy of every tool that is sent, the plan check, the reads of f3 and
 # Rocky. guestgate.sh sources nfs7-window.sh and that fence-owed.sh (the lock).
-# So, as in the gate: no step stops or starts a VM; every action but plan runs
+# So, as in the gate: no step but `fail F3` stops or starts a VM; every action but plan runs
 # from the copy that plan made; what is sent is compared with the plan first.
 #
 # What is its own:
@@ -31,7 +33,7 @@
 # - check reads the journal of every canary it finds itself (the review of rk5:
 #   an old checkout's undo can drop a canary's line from the lock).
 # - A canary's dataset is refused while a zrepl job covers it; check says the
-#   line that a person adds.
+#   line and where it is put (the file may be rendered by a configuration tool).
 #
 # Exit status: 0 done or PASS, 1 a point is not true or a STOP, 2 refused, 3 a
 # dry run (it ends with "RESULT DRY RUN ...") or cleanup with a mount left on
@@ -47,7 +49,7 @@ NAME_RE='^canary-([0-9]{8})-(r[0-9]{1,3})$'
 # made, before anything else of this checkout is read (as guestgate.sh's).
 canary_handoff() {
 	local args=("$@") run='' e='' copy
-	case ${1-} in check | status | prepare | cleanup | kept | state | texts | dry-dataset | dry-net) ;; *) return 0 ;; esac
+	case ${1-} in check | status | prepare | cleanup | kept | state | texts | dry-dataset | dry-net | watch | look | unwatch | fail) ;; *) return 0 ;; esac
 	while [ $# -gt 0 ]; do
 		case $1 in --run) run=${2-} ;; --evidence) e=${2-} ;; esac
 		shift
@@ -73,13 +75,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then canary_handoff "$@"; fi
 SELF=$CANARY_SELF OWN=$CANARY_OWN
 
 CALL_S=${CANARY_CALL_S:-180} # one call to a host; above the 60 s of each call in canary-dataset.sh
+# nfs7-serve.sh's status, heartbeat and fail have guestgate.sh's LOOK_S (40 s; GUESTGATE_LOOK_S), in its serve.
 RETRY_S=${CANARY_RETRY_S:-$RETRY_S}
 READS_S=${CANARY_READS_S:-600} # from the first read of the hosts to the verdict of check (reads_fresh)
 LIST=${CANARY_VALUES:-$REPO/docs/lab/canary-values.json}
 TOOLS=(nfs7-net.sh nfs7-jail.sh nfs7-rocky.sh nfs7-serve.sh nfs7-client.sh nfs7-client.py nfs7-window.sh fence-owed.sh
-	guestgate.sh guestgate_eval.py guestgate-f3.sh guestgate-rocky.sh rocky-iormesh-check.sh canary-dataset.sh canary-window.sh canary-steps.sh)
+	guestgate.sh guestgate_eval.py guestgate-f3.sh guestgate-rocky.sh rocky-iormesh-check.sh canary-dataset.sh canary-window.sh canary-steps.sh
+	canary-watchsteps.sh canary-watch.sh canary-failsteps.sh)
 POINTS=(B1 B2 B3 B4 B5 B6 B7 B8 B9 B10 B11 B12 B13)
-SUITE='' RESULTS='' D=''
+SUITE='' RESULTS='' D='' FAIL_WORD=''
 declare -A VAL=() # the plan's values, read once (canary_plan_ok)
 declare -A EV=()  # the plan's hashes of the evidence that B1 to B3, B6 and B7 read
 # The evidence that B1 to B3 and B7 name, below docs/lab/results of the checkout
@@ -149,7 +153,7 @@ echo "== zfs calls"; p=$(ps -ax -ww -o pid= -o args=) || p="FAILED ps"; printf "
 # --- arguments, plan ---------------------------------------------------------------------
 
 usage() {
-	sed -n '6,12p' "$CANARY_SELF" >&2
+	sed -n '6,14p' "$CANARY_SELF" >&2
 	exit 2
 }
 
@@ -165,6 +169,7 @@ parse() {
 			case $1 in --run) RUN=$2 ;; --evidence) E=$2 ;; --bin) BIN=$2 ;; --suite) SUITE=$2 ;; esac
 			shift
 			;;
+		F1 | F2 | F3) [ "$ACTION" = fail ] && [ -z "$FAIL_WORD" ] && FAIL_WORD=$1 || usage ;;
 		*) usage ;;
 		esac
 		shift
@@ -187,6 +192,22 @@ import json, sys
 names = [e["name"] for e in json.load(open(sys.argv[1]))["placeholders"]]
 sys.exit(sorted(names) != ["FULL_SUITE_COMMAND", "HOMELABFS_COMMIT", "HOMELABFS_SHA256", "SMOKE_GATE"])' "$1" 2>/dev/null ||
 		die "$1 is not the list of the canary's four values (docs/lab/canary-values.json)"
+}
+
+# plan_numbers FILE: "HOURS PACE ROUNDS" for plan.json, as part 5 reads them:
+# the hours of watching, the workload's pace, and the rounds that must be
+# complete (nine tenths of what fits, if the list does not say). The watcher
+# takes an end at most 26 h away, and one hour is kept for the clean end.
+plan_numbers() {
+	python3 -c '
+import json, sys
+v = json.load(open(sys.argv[1]))
+h, p = v.get("watch_hours", 24), v.get("pace_seconds", 300)
+ok = type(h) is int and 1 <= h <= 25 and type(p) is int and 1 <= p <= 3600
+m = v.get("min_rounds", min(300, max(1, h * 3600 // p * 9 // 10)) if ok else None)
+if not ok or type(m) is not int or not 1 <= m <= 300:
+    sys.exit(1)
+print(h, p, m)' "$1" 2>/dev/null
 }
 
 # plan_text: "NAME SHA-256" of everything the plan records, from the checkout.
@@ -222,10 +243,11 @@ plan_evidence() {
 
 # plan: without --apply it says what it would record and writes nothing.
 plan() {
-	local t copy=$E/reviewed text ev
+	local t copy=$E/reviewed text ev numbers
 	[ -f "$BIN" ] && [ -f "$SUITE" ] || die "plan needs --bin (FreeBSD homelabfs) and --suite (the record of the full suite on its commit: B4)"
 	[ ! -e "$E/plan.json" ] || die "$E/plan.json exists: a run has one plan"
 	values_ok "$LIST"
+	numbers=$(plan_numbers "$LIST") || die "$LIST: watch_hours (1 to 25), pace_seconds (1 to 3600) or min_rounds (1 to 300) is no whole number in its range"
 	for t in "${TOOLS[@]}"; do [ -f "$LAB/$t" ] || die "$LAB/$t is missing"; done
 	text=$(plan_text) || die "a tool could not be read"
 	ev=$(plan_evidence) || die "the evidence of B1 to B7 could not be read"
@@ -244,7 +266,9 @@ plan() {
 import json, sys
 arts = dict(l.split() for l in sys.stdin)
 ev = dict(l.split() for l in sys.argv[4].splitlines())
-json.dump({"run": sys.argv[1], "kind": "canary", "artifacts": arts, "evidence": ev, "placeholders": json.load(open(sys.argv[2]))["placeholders"]}, open(sys.argv[3], "w"), indent=1, sort_keys=True)' "$RUN" "$LIST" "$E/plan.json" "$ev" <<<"$text" ||
+h, p, m = map(int, sys.argv[5].split())
+json.dump({"run": sys.argv[1], "kind": "canary", "artifacts": arts, "evidence": ev, "placeholders": json.load(open(sys.argv[2]))["placeholders"],
+           "binary_sha256": arts["homelabfs"], "watch_hours": h, "pace_seconds": p, "min_rounds": m}, open(sys.argv[3], "w"), indent=1, sort_keys=True)' "$RUN" "$LIST" "$E/plan.json" "$ev" "$numbers" <<<"$text" ||
 		die "plan.json could not be written"
 	sha_of "$E/plan.json" >"$E/plan.sha256"
 	REPO=$copy LAB=$copy/tools/lab # from here on the copy is what counts
@@ -687,17 +711,22 @@ b10_age() {
 # the review of tk5). All three are told, not only the first. It says nothing
 # about a day later: prepare reads again, and F3 before it stops Rocky.
 point_B10() {
-	local f=$D/f3.txt m0 held phys after bad=0 ps
+	local f=$D/f3.txt bad=0
 	f3_first || return 1
 	b10_swap "$f" || bad=1
 	b10_age "$f" || bad=1
+	b10_room "$f" || bad=1
+	return "$bad"
+}
+b10_room() {
+	local f=$1 m0 held phys after ps
 	m0=$(mem_available "$f") || { echo "f3's memory was not read"; return 1; }
 	held=$(rocky_holds "$f") || { echo "what Rocky's bhyve holds was not read (its one line of ps, by the PID of vm list)"; return 1; }
 	phys=$(sysctl_of "$f" hw.physmem) ps=$(sysctl_of "$f" hw.pagesize)
 	[[ $phys =~ ^[0-9]+$ ]] || { echo "f3's memory was not read (hw.physmem)"; return 1; }
 	after=$((m0 + held * 1024))
 	[ "$after" -le "$phys" ] || after=$phys
-	[ "$after" -ge $((13 * GIB)) ] && return "$bad"
+	[ "$after" -ge $((13 * GIB)) ] && return 0
 	echo "f3 has $m0 bytes available ($(sysctl_of "$f" vm.stats.vm.v_free_count) pages free + $(sysctl_of "$f" vm.stats.vm.v_inactive_count) inactive of $ps bytes, + what the ARC can give back: $(sysctl_of "$f" kstat.zfs.misc.arcstats.size) - $(sysctl_of "$f" kstat.zfs.misc.arcstats.c_min)); with the $((held * 1024)) that Rocky's bhyve holds, at most the $phys of f3, that is under 13 GiB: a restart of Rocky (F3) could not be admitted"
 	return 1
 }
@@ -711,7 +740,7 @@ point_B11() {
 		return 1
 	fi
 	if grep -Eq 'a zrepl job selects the dataset|cannot be read with certainty' "$f"; then
-		echo "a zrepl job on f3 covers the canary's dataset. A person adds this line under 'filesystems:' of every job that covers zroot, in /usr/local/etc/zrepl/zrepl.yml on f3, then 'zrepl configcheck' and 'service zrepl restart' (docs/design/Canary-plan/01-dataset-tool.md, the exclusion on f3):"
+		echo "a zrepl job on f3 covers the canary's dataset. This line belongs under 'filesystems:' of every job that covers zroot in f3's /usr/local/etc/zrepl/zrepl.yml. Change it where the file is made: in the configuration tool's source if one renders the file, else in the file; then 'zrepl configcheck' and one 'service zrepl restart' (docs/design/Canary-plan/01-dataset-tool.md, the exclusion on f3):"
 		echo "    $ZREPL_LINE"
 	fi
 	[ "$(cat "$D/f3-dataset.rc" 2>/dev/null)" = 0 ] && [ "$(tail -n 1 "$f")" = 'RESULT DRY RUN create: nothing was done' ] && ! grep -Eq '^(FAIL|REFUSED) ' "$f" && return 0
@@ -863,11 +892,23 @@ status() {
 	else
 		say "dataset: $(grep -E '^(PASS|FAIL|REFUSED) ' "$D/status-dataset.txt" | head -n 3 | paste -sd';' - | sed 's/;/; /g; s/^$/not read/')"
 	fi
+	# The daemon and its watcher, as look says them; nothing is changed here.
+	if named daemon; then
+		STEPS=$D
+		look_judge
+		[ "$KIND" = firm ] || say "one reading only: look reads again before it says or does this"
+		[ "$VERDICT" != end ] || say "RESULT END IT look: $WHY. With: $CANARY_SELF look --run $RUN --evidence $E --apply"
+		look_end || true
+	fi
 	return 0
 }
 
 # shellcheck source=canary-steps.sh
 . "$(dirname "$CANARY_SELF")/canary-steps.sh" # prepare, cleanup, kept
+# shellcheck source=canary-watchsteps.sh
+. "$(dirname "$CANARY_SELF")/canary-watchsteps.sh" # watch, look, unwatch, driver.log, taken.list
+# shellcheck source=canary-failsteps.sh
+. "$(dirname "$CANARY_SELF")/canary-failsteps.sh" # fail F1, F2, F3
 
 # limits_ok: the limits that the environment may set are numbers in their
 # range. READS_S can only be lowered.
@@ -898,7 +939,7 @@ canary_main() {
 		canary_plan_ok
 		"canary_${ACTION//-/_}"
 		;;
-	prepare | cleanup | kept)
+	prepare | cleanup | kept | watch | look | unwatch | fail)
 		canary_plan_ok
 		"canary_$ACTION" # guestgate.sh has a prepare and a cleanup of its own
 		;;

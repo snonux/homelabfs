@@ -157,7 +157,7 @@ func TestReviewLaunchFails(t *testing.T) {
 // is not ready. Without the key the export answers IO by then.
 func TestReviewFenceInTheGap(t *testing.T) {
 	r := restartRig(t)
-	s := supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"=100ms")
+	s := supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"="+restartProbe)
 	pid := s.want("serving", "").PID
 	g := r.guest()
 	g.want("staged", 0)
@@ -177,7 +177,7 @@ func TestReviewSupervisorKilledInTheGap(t *testing.T) {
 		if err := os.Remove(name); err != nil && !os.IsNotExist(err) {
 			t.Fatal(err)
 		}
-		s := supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"=100ms")
+		s := supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"="+restartProbe)
 		kill(t, s.want("serving", "").PID)
 		time.Sleep(delay * time.Millisecond)
 		kill(t, s.cmd.Process.Pid)
@@ -187,7 +187,7 @@ func TestReviewSupervisorKilledInTheGap(t *testing.T) {
 		if err != nil && !os.IsNotExist(err) {
 			t.Fatalf("after %d ms the evidence is damaged: %v", delay, err)
 		}
-		s = supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"=100ms")
+		s = supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"="+restartProbe)
 		var st superviseState
 		for st.Supervisor != "serving" && st.Supervisor != "waiting" && st.Supervisor != "refusing" {
 			select {
@@ -201,8 +201,8 @@ func TestReviewSupervisorKilledInTheGap(t *testing.T) {
 		case "waiting": // the daemon of the killed supervisor lives on, alone
 			r.ready()
 			r.wantNFS("the orphan serves", 0)
-			daemonGone(t, r)
-			s.want("refusing", "")
+			killDaemon(t, r) // s waits for the lock, and may have it before this test could look
+			s.want("refusing", "has ended")
 		case "serving":
 			kill(t, st.PID)
 			if spent {
@@ -214,7 +214,7 @@ func TestReviewSupervisorKilledInTheGap(t *testing.T) {
 		_ = s.cmd.Process.Kill()
 		_ = s.ends()
 		if pid := daemonPID(t, &supervisor{config: r.config}); pid != 0 {
-			kill(t, pid)
+			killGone(t, pid)
 		}
 	}
 }
@@ -223,7 +223,7 @@ func TestReviewSupervisorKilledInTheGap(t *testing.T) {
 // which it waited for. That daemon is healthy; it answers IO only because no stage is left.
 func TestReviewUnstageWhileProving(t *testing.T) {
 	r := restartRig(t)
-	s := supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"=100ms")
+	s := supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"="+restartProbe)
 	pid := s.want("serving", "").PID
 	stage := r.ready().Stage.Generation
 	kill(t, pid)
