@@ -421,7 +421,7 @@ func TestReviewT66dTogether(t *testing.T) {
 		wg.Go(func() {
 			for n := range 200 {
 				resp, err := door.Ask(t.Context(), from, attemptAt(t, 40, fourSteps[(n+i)%4], self, counter))
-				if from != owner && (err == nil || resp.Answer != nil) || from == owner && err != nil && !errors.Is(err, ErrInstalling) {
+				if from != owner && (err == nil || resp.Answer != nil) || from == owner && err != nil && !errors.Is(err, ErrInstalling) && !errors.Is(err, ErrBusy) && !errors.Is(err, ErrNotYet) {
 					t.Errorf("%v: %v", from, err)
 				}
 			}
@@ -435,6 +435,11 @@ func TestReviewT66dTogether(t *testing.T) {
 		}
 	})
 	wg.Wait()
+	// Two asks of one node at once: one of them may be told to come again (6i-2b, one look at a
+	// time for each asking node). With nobody beside it the controller has its answer.
+	if resp, err := door.Ask(t.Context(), owner, attemptAt(t, 40, fourSteps[0], self, counter)); err != nil || resp.Answer == nil {
+		t.Errorf("the controller alone: %v", err)
+	}
 	if _, err := door.node.promises.Floor(promise.Lineage{Cluster: cluster, Generation: id(3), Volume: id(0x20)}); err != nil {
 		t.Fatal(err)
 	}
