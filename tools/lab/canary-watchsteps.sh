@@ -12,6 +12,7 @@
 WATCH_FILES=(minutes.jsonl ended not-ended watcher.log state swap-warning read-only)
 LATE_S=120 # a heartbeat this old is the dead-man's time (canary-watch.sh)
 LOOK_S=${CANARY_LOOK_S:-5} # between two readings of look
+STATUS_S=${CANARY_STATUS_S:-30} # for the daemon's first status with its program's hash
 
 watcher() { f3_tool canary-watch.sh "$1" --run "$RUN" --name "$CVOL" "${@:2}"; }
 utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
@@ -74,14 +75,31 @@ take_all() {
 
 # --- watch ---------------------------------------------------------------------------------
 
-# daemon_up: nfs7-serve.sh start, then its status must show the daemon; the
-# NFSSTATUS line is the run's nfs-status.json.
+# daemon_up: nfs7-serve.sh start, then its status must show the daemon. The
+# NFSSTATUS line becomes the run's nfs-status.json, once: so only a line that
+# serves and has the plan's hash is taken (review 5, F3). The daemon hashes
+# its program after its ready line: the line is asked for until STATUS_S.
 daemon_up() {
+	local want line says t0
+	want=$(plan_field binary_sha256)
 	serve start --name "$CVOL" --apply || return
-	rd daemon-status '^HEARTBEAT ' serve status --name "$CVOL" || { echo "$RD_WHY"; return 1; }
-	grep -q '^ALIVE yes PID [0-9][0-9]*$' "$RD" || { echo "the daemon is not alive after its start ($RD)"; return 1; }
-	sed -n 's/^NFSSTATUS //p' "$RD" >"$STEPS/nfs-status.json"
-	[ -s "$STEPS/nfs-status.json" ] && put_ev nfs-status.json "$STEPS/nfs-status.json" 1 || { echo "no NFSSTATUS line ($RD)"; return 1; }
+	t0=$(date +%s)
+	while :; do
+		rd daemon-status '^HEARTBEAT ' serve status --name "$CVOL" || { echo "$RD_WHY"; return 1; }
+		grep -q '^ALIVE yes PID [0-9][0-9]*$' "$RD" || { echo "the daemon is not alive after its start ($RD)"; return 1; }
+		line=$(sed -n 's/^NFSSTATUS //p' "$RD")
+		says=$(nfs_says "$line")
+		case $says in
+		"serves $want") break ;;
+		closed) echo "the daemon does not serve after its start ($RD)"; return 1 ;;
+		'serves -' | '') ;;
+		*) echo "the daemon runs another program than the plan's: ${says#serves } and not $want ($RD)"; return 1 ;;
+		esac
+		[ $(($(date +%s) - t0)) -lt "$STATUS_S" ] || { echo "no NFSSTATUS line that serves and has the program's hash within $STATUS_S s ($RD)"; return 1; }
+		sleep 2
+	done
+	printf '%s\n' "$line" >"$STEPS/nfs-status.json"
+	put_ev nfs-status.json "$STEPS/nfs-status.json" 1 || return 1
 	echo "DAEMON ok"
 }
 
@@ -123,14 +141,14 @@ watch_dry() {
 	return 3
 }
 
-plan_hours() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["watch_hours"])' "$E/plan.json" 2>/dev/null; }
+plan_field() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$E/plan.json" "$1" 2>/dev/null; }
 
 canary_watch() {
 	local rc=0
 	grep -q '^[^ ]* settled ' "$E/journal" 2>/dev/null || die "watch needs a prepare of this run that passed (its journal has no line 'settled')"
 	! named daemon || die "this run's daemon was started before: watch runs once. Go on with look, unwatch, or: $(way_out)"
 	! grep -q '^[^ ]* intent undo-' "$E/journal" || die "this run's cleanup has begun: no daemon is started. Go on with: $(way_out)"
-	HOURS=$(plan_hours) && [[ $HOURS =~ ^[0-9]+$ ]] || die "plan.json has no watch_hours: this plan is older than the watcher's steps; a new run is planned"
+	HOURS=$(plan_field watch_hours) && [[ $HOURS =~ ^[0-9]+$ ]] || die "plan.json has no watch_hours: this plan is older than the watcher's steps; a new run is planned"
 	[ "$APPLY" = 1 ] || { watch_dry; return; }
 	STEPS=$E/watch
 	dlog_on
@@ -147,8 +165,8 @@ canary_watch() {
 
 # --- look ----------------------------------------------------------------------------------
 
-# nfs_says LINE: `serves` (serving true and the domain open), `closed`, or
-# nothing for a line that does not say both.
+# nfs_says LINE: `serves HASH` (serving true and the domain open; HASH is its
+# binary_sha256, or -), `closed`, or nothing for a line that does not say both.
 nfs_says() {
 	python3 -c 'import json, sys
 try:
@@ -157,7 +175,8 @@ try:
 except Exception:
     sys.exit(0)
 if a is True and b is False:
-    print("serves")
+    h = s.get("binary_sha256")
+    print("serves", h if isinstance(h, str) and h else "-")
 elif isinstance(a, bool) and isinstance(b, bool):
     print("closed")' "$1"
 }
@@ -186,7 +205,7 @@ look_judge() {
 		{ WHY="the daemon's status does not say a live daemon in mode run ($d)"; return 0; }
 	says=$(nfs_says "$(sed -n 's/^NFSSTATUS //p' "$d")")
 	[ -n "$says" ] || { WHY="the daemon gave no NFSSTATUS line that says serving and domain_closed ($d)"; return 0; }
-	look_rules "$w" "$says"
+	look_rules "$w" "${says%% *}"
 }
 
 # look_rules W SAYS: the rows of the table for a daemon that lives.

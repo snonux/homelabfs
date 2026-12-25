@@ -83,7 +83,10 @@ class Seam(ws.Rig):
         p = self.tool('nfs7-serve.sh', 'volume-init', '--bin-sha', cs.sha(binary), '--apply')
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
-    def nfs(self, serving='true', extra=',"binary_sha256":"%s"' % ('a' * 64)):
+    def nfs(self, serving='true', extra=None):
+        """The fake daemon's answer; its hash is the plan's, as watch asks since F3."""
+        if extra is None:
+            extra = ',"binary_sha256":"%s"' % cs.json.loads((self.e / 'plan.json').read_text())['binary_sha256']
         (self.fake / 'status.json').write_text((tw.NFSSTATUS % (serving, 'false'))[:-1] + extra + '}')
 
     def tool(self, name, action, *args):
@@ -226,15 +229,35 @@ class Findings(Seam):
         p = self.act('look')
         self.assertNotRegex(p.last, '^RESULT GOOD', p.stdout)
 
-    @open_finding
     def test_F3_a_status_without_the_binary_is_not_taken(self):
         """The daemon hashes its program in the background after its ready line: the first answer may lack it."""
         self.nfs(extra='')
         self.act('watch', '--apply')
         f = self.e / 'nfs-status.json'
         self.assertFalse(f.exists() and 'binary_sha256' not in f.read_text(), 'taken for good, and the evidence can never pass')
+        self.assertFalse(f.exists())
+        self.assertIn('result daemon rc=1', self.journal())
+        self.assertFalse(tw.alive(self.daemon_pid()), 'no daemon stays without its watcher')
 
-    @open_finding
+    def test_F3_the_hash_comes_a_little_later_and_another_hash_ends_the_start(self):
+        self.nfs(extra='')
+        w = subprocess.Popen(['bash', str(self.repo / 'tools/lab/canary-window.sh'), 'watch', '--run', RUN, '--evidence', str(self.e), '--apply'],
+                             env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.until(lambda: len(list((self.e / 'watch').glob('*daemon-status*.txt'))) >= 2, 60)
+        self.nfs()
+        out = w.communicate(timeout=120)[0]
+        self.assertEqual(w.returncode, 0, out)
+        self.assertIn(cs.sha(self.bin), (self.e / 'nfs-status.json').read_text())
+        self.act('cleanup', '--apply')
+        self.reap()
+
+    def test_F3_another_program_than_the_plans(self):
+        self.nfs(extra=',"binary_sha256":"%s"' % ('a' * 64))
+        p = self.act('watch', '--apply')
+        self.assertEqual((p.returncode, (self.e / 'nfs-status.json').exists()), (1, False), p.stdout)
+        self.assertIn("the daemon runs another program than the plan's", self.steps_text('watch'))
+        self.assertFalse(tw.alive(self.daemon_pid()))
+
     def test_F3_no_answer_of_the_daemon_is_not_taken(self):
         (self.fake / 'status-mute').touch()
         self.act('watch', '--apply')
