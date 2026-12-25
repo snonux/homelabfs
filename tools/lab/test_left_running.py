@@ -1,6 +1,7 @@
 """left_running.py: what a test left running in its directory is found, waited for and ended;
 and nothing else is: it refuses every directory that is not a test's own."""
 import os
+import pwd
 import shutil
 import subprocess
 import sys
@@ -143,7 +144,10 @@ class Refused(Own):
         self.refused(tempfile.gettempdir(), 'not below the temporary directory')
         self.refused(tempfile.gettempdir() + '/', 'no absolute, normalised')
 
-    def test_a_home(self): self.refused(os.path.expanduser('~'), 'not below|does not end|No such file')
+    def test_a_home(self):
+        """The user's own, from the password file: the fixtures of other tests here set HOME
+        to a directory from mkdtemp, and that one would rightly be taken."""
+        self.refused(pwd.getpwuid(os.getuid()).pw_dir, 'not below|does not end|No such file')
 
     def test_a_relative_path(self):
         self.refused(os.path.relpath(self.t), 'no absolute')
