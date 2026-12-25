@@ -65,16 +65,27 @@ func TestReviewT66i2bAnAskThatEndsAtAnyTime(t *testing.T) {
 		root, d, door := behindDoor(t, noEmergency)
 		full := d.open()
 		slow := rand.New(rand.NewPCG(seed, 6201))
-		root.set(func(int, string, string) error {
-			time.Sleep(time.Duration(slow.IntN(150)) * time.Microsecond)
-			return nil
-		})
 		step := fourSteps[rng.IntN(4)]
 		ask := requestTo(t, step, launch(nodeA, life1))
 		ctx, end := context.WithCancel(t.Context())
-		if rng.IntN(3) == 0 {
+		root.set(func(_ int, op, name string) error {
+			time.Sleep(time.Duration(slow.IntN(150)) * time.Microsecond)
+			if seed%20 == 2 && op == "rename" && strings.Contains(name, ask.Key.Attempt.String()) {
+				end() // while the answer is being stored
+			}
+			return nil
+		})
+		// The three kinds that are counted at the end are certain, however fast or slow the machine
+		// is: on a fast one no time of the others may be short enough for a step that does not begin.
+		switch limited := rng.IntN(3) == 0; {
+		case seed%20 == 0:
+			end() // over before it begins
+		case seed%20 == 1:
+			door.limit = time.Minute // all the time it needs
+		case seed%20 == 2: // it ends with its answer under way
+		case limited:
 			door.limit = time.Duration(1+rng.IntN(4000)) * time.Microsecond
-		} else {
+		default:
 			time.AfterFunc(time.Duration(rng.IntN(4000))*time.Microsecond, end)
 		}
 		stop, watched := make(chan struct{}), make(chan struct{})
@@ -91,7 +102,7 @@ func TestReviewT66i2bAnAskThatEndsAtAnyTime(t *testing.T) {
 				}
 			}
 		}()
-		ends := rng.IntN(5) == 0
+		ends := rng.IntN(5) == 0 && seed%20 > 2
 		if ends {
 			time.AfterFunc(time.Duration(rng.IntN(3000))*time.Microsecond, func() { door.life.end() })
 		}
