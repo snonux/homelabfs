@@ -1,8 +1,8 @@
 # Review of ad5, T6: the stopped session, the takeover session, what a node says of its frames
 
-> **What:** independent safety review of steps 3 (rest), 4 and 5 and slices 6a and 6b of T6 and of the cut of step 6, with verdicts, conditions and findings 31 to 38.
+> **What:** independent safety review of steps 3 (rest), 4 and 5 and slices 6a to 6c of T6 and of the cut of step 6, with verdicts, conditions and findings 31 to 41.
 > **When:** before a slice of step 6 or T9 is built, or when a condition from C26 on is closed.
-> **Sections:** the two tables; Part 1 (94e5e859); Part 2 (1745852b); Part 3 (b0813386); Part 4 (e98db69f and the cut); Part 5 (8711c30b); Part 6 (3c0592a7); Do the attacks notice anything?; What ran; Not checked.
+> **Sections:** the two tables; Part 1 (94e5e859); Part 2 (1745852b); Part 3 (b0813386); Part 4 (e98db69f and the cut); Part 5 (8711c30b); Part 6 (3c0592a7); Part 7 (5377c4ac); Do the attacks notice anything?; What ran; Not checked.
 
 Independent safety review of 2026-12-25. It continues `REVIEW-ad5-t5-2.md`, which is full;
 findings go on from 31 and conditions from C31. Report only: no product code or text changed.
@@ -11,7 +11,8 @@ Tests: branch `ad5-review-t6-tests`, `review_t6_4_test.go` and `review_t6_4_off_
 name passes while its finding is open. Part 3: branch `ad5-review-t6-5-tests`, `review_t6_5_test.go`
 and `review_t6_5_off_test.go` in `internal/normalnode`. Part 4: branch `ad5-review-t6-6a-tests`,
 `review_t6_6a_test.go` in `internal/daemoncli`, `internal/normalnode` and `internal/recovery/participant`. Parts 5 and 6: branch `ad5-review-t6-6b-tests`,
-`review_t6_6b_test.go` in `internal/daemoncli` and `internal/normalnode`.
+`review_t6_6b_test.go` in `internal/daemoncli` and `internal/normalnode`. Part 7: branch `ad5-review-t6-6c-tests`,
+`review_t6_6c_test.go` in `internal/journal/record`, `internal/recovery/participant` and `internal/normalnode`.
 
 | Part | What | Verdict |
 |---|---|---|
@@ -22,6 +23,7 @@ and `review_t6_5_off_test.go` in `internal/normalnode`. Part 4: branch `ad5-revi
 | 4 | the cut of step 6 into 6a to 6j | **PASS with conditions**, C33 to C37 |
 | 5 | `ad5-t6-6a`, 8711c30b, slice 6a again | **PASS** |
 | 6 | `ad5-t6-6b`, 3c0592a7 against 8711c30b, slice 6b | **PASS with conditions**, C38 to C41 |
+| 7 | `ad5-t6-6c`, 5377c4ac against 4fb4cbd1, slice 6c and C38 | **PASS with conditions**, C42 to C44 |
 
 | Condition | Due | State |
 |---|---|---|
@@ -36,10 +38,14 @@ and `review_t6_5_off_test.go` in `internal/normalnode`. Part 4: branch `ad5-revi
 | **C35**, one list of what 6i needs | before 6b | **met** |
 | **C36**, B's paths and the transaction service in the list of rights | 6f | open; it stands in part 12 |
 | **C37**, no reads after `D3`, with its limits | 6f | open; it stands in part 12 |
-| **C38**, no steps beside an authority | before 6i | new |
-| **C39**, an install that waits goes first | 6i | new |
-| **C40**, an emergency that begins while the daemon runs | text before 6i, code before 6j | new |
-| **C41**, a stop without an answer has its own words | 6h | new |
+| C16, C23, C24, the refusals of the registry revision | 6c | **met**; the words of the way out are C44 |
+| **C38**, no steps beside an authority | before 6i | **met** |
+| **C39**, an install that waits goes first | 6i | open; it stands in part 13 |
+| **C40**, an emergency that begins while the daemon runs | text before 6i, code before 6j | the text stands; the code is open |
+| **C41**, a stop without an answer has its own words | 6h | open; it stands in part 13 |
+| **C42**, without the right, only the look at etcd decides what is said | 6d | new |
+| **C43**, a refusal for the revision does not hide a worse one | 6h | new |
+| **C44**, the way out says all that part 12 says | 6h | new |
 
 ## Part 1: 94e5e859, runs in every daemon
 
@@ -432,6 +438,78 @@ For the slices, yes: *6a to 6g, all of them*, the two texts C33 and C34 in the r
 | **C40** | The door of a running daemon learns of an emergency that begins after its start; until it does, part 12 says that it does not | the sentence before 6i is merged, the code before 6j is |
 | **C41** | The status tells a gate that stopped **with** a stored answer (a successor) from one that stopped **without** (a restart), and the configuration page says both | in 6h |
 
+## Part 7: 5377c4ac, slice 6c, the refusals by name, and C38
+
+**PASS with three conditions.** Nothing sends a refusal yet, and none of the findings is a wrong yes, a wrong wait or a lost
+promise. They are about what an operator and an asker are told, and must be cured before somebody is told it.
+
+### Finding 39: the refusal without the right follows the wrong error
+
+Part 12 says that an asker whose right could not be looked up, as etcd is away, is told `NOT_YET(not-shown)`. `Refused.Reply` decides
+by `Err`, "of the Door". Steps: etcd is away; the true controller asks the launch that was there before a restart. The door
+says `ErrOtherLaunch`, and the reply is `PERSON(refused)`. So the controller holds for a person, where it has only to wait.
+The other way round, anybody can tell from the two replies what the door found: with 20 asks my test gets
+the node's registry revision, and it sees if a launch is the living one. **That is little today:** a takeover session exists only
+between equal registry revisions, and the greeting names the launch. But the same difference is there for a predecessor that is
+not known, a key that was answered for other bytes and a promise that is gone, which the text promises to tell nobody.
+Test: `TestReviewT66cShowsTheBareRefusalTellsMore`.
+
+### Finding 40: the first predecessor hides a worse refusal of the second
+
+Steps: a node keeps for X a promise with revision 9; the floor of Y is at 2^64 - 1. An attempt over both with revision 4 gets
+`NEVER(registry-revision)`, `Kept` 9, and the way out: stop all guests, raise the registry everywhere, start all daemons. The next
+attempt has revision 9 and gets `NEVER(counters-exhausted)`, which it would have got before too. The whole outage was for nothing.
+Inside one predecessor the promise store takes care of just this: "a floor that explains the refusal comes before a registry revision".
+It costs availability, no safety. A closure of several predecessors is outside the first version. Test: `TestReviewT66cShowsAHiddenEnd`.
+
+### Finding 41: what the operator is told leaves out four things
+
+`participant.WayOut` is what whoever shows the refusal has to tell. Against the text of part 12:
+
+1. **The promise is wrong, not the node** (`revision-ahead`). A session exists only between equal revisions, so the controller's node has the
+   same registry as this one, and a promise above both is a fault of the controller. That is the likely case, and `WayOut` has no word for it.
+   All that it names is raising the registry, "if the node is behind". Whoever does it makes the node take the wrong promise, and it then keeps
+   the wrong revision for good. That is the one dangerous step that I found.
+2. **`Kept` at every node first, and the highest of them.** Without it each node with a higher one costs one more stop of all guests.
+3. **At 2^64 - 1** this works once, and the registry can never change again. `WayOut` tells it like any other number.
+4. **The order.** It begins with "Raise the registry", and says two sentences later that the guests are stopped first. In an outage the first sentence is done first.
+
+Test: `TestReviewT66cShowsTheWayOutLeavesOut`. **"Restart" against "install a successor" is right:** it says that the restart ends every launch, that each of them
+then needs its exclusion, and that only a `COLD` attempt goes on. No step in it opens a stopped gate or touches the promise file.
+
+### The attacks
+
+| Question | Result |
+|---|---|
+| A refusal read as an answer, a wait or a yes | **No.** All 256 verdicts with 70 reasons each, as fields and through the codec: a wait only for `BUSY` and the five known reasons of `NOT_YET`, another launch only for `OTHER_LAUNCH` without a reason. An unknown reason is `PERSON`, or stays `NEVER`. A reason with the wrong verdict is refused by the codec, or read as `PERSON` |
+| Cut or changed | Every change of one byte is an error by the checksum. With a checksum that fits again, 517,000 changed bodies: an error or a refusal, never an answer or an ask. A body cut at any place in a whole frame, as kind 49, 50 or 51: always an error |
+| An older reader | It would take `NOT_YET(not-shown)` for a wait, which it is, and `PERSON(refused)` for an unknown `PERSON`. No older build asks |
+| A promise above the node's revision | **No effect:** no write, no floor, no right stopped, no note of a stop, no call of the ledger, over two predecessors, at `C1` and `C2`, three times. The same request is taken once the registry rose. The node's revision is read at each ask, so a new registry counts at once |
+| `Kept` too low or too high | **Exact** in 60 random histories over three predecessors: one less is refused again with the same number, and exactly `Kept` is taken by all. One floor that cannot be read gives that error and no number. So nobody gives up a right takeover for it, but for finding 40 |
+| The bit without the right | It is one of two bodies, equal but for the ask's own names, whatever the error has in it. What the bit says is finding 39 |
+| A refusal that ends the session | Only for a request that no controller sends, seen before anything of the node. The node's own failure to encode is `PERSON(other)` |
+| C38, finding 37 | **Cured.** The test of finding 37, turned round by the author, is still the same attack, and the door has no steps. Then 80 rounds in which the steps are made anew, a successor is installed, an install fails and `InstallAuthority` runs, all at once, with the race detector: never steps beside an authority, and `known` always says what is behind the door |
+| C38, waiting for each other | From reading: the door's lock is only tried, never waited for, by `Open`, `Ask` and `Shut`. Under it the locks of the node's state and of the replication are taken, and nobody takes them the other way round |
+
+**The older review tests that the author changed** still attack the same thing; those of cured findings are turned round and none is weaker.
+
+### Parts 12 and 13: was a rule lost?
+
+I compared both texts line by line, the split alone (5ef632e6) and then the change. **The split lost and changed nothing** but the summary and
+where links lead. The change replaced one rule: "a new reason never gets a verdict that is milder than the old reader's" is gone,
+and rightly, as an old reader now takes every unknown reason for `PERSON`. `not-the-controller` and `attempt-unknown` are not
+sent any more, and their numbers stay taken. *A note, no finding:* the table says that `Detail` of `BUSY` names the attempt and step that the node is at. The
+error of today does not have them; 6i, which builds the place, has to add them.
+
+### Conditions
+
+- **C42, due in 6d:** what an asker without the right is told follows only from the look at etcd: no reply from etcd, or no look, is `NOT_YET(not-shown)`,
+  whatever the door says; all else `PERSON(refused)`. A test asks with etcd away for another launch, an unknown predecessor and an answered key.
+- **C43, due in 6h, before anybody is shown a way out:** a refusal for the registry revision is given only if no other predecessor of the
+  request refuses for good; else that one is told.
+- **C44, due in 6h, before `WayOut` has a caller:** the four points of finding 41. At `revision-ahead` the text first says to compare the registries of
+  both nodes, and not to raise anything if they are equal.
+
 ## Do the attacks notice anything?
 
 I broke a copy of 1745852b in seven ways. Six are noticed: live connections of an old session go on; a
@@ -455,6 +533,10 @@ Part 6: eight changes in a copy of 3c0592a7, all noticed. By my tests: an instal
 Only by the author's: no second look at the emergency; no note of a stop without an answer; a look before the door is shut; a
 refused install that leaves the door shut; an ask that waits; no look after the door.
 
+Part 7: twelve changes in a copy of 5377c4ac, all noticed by my tests: an unknown reason keeps its verdict; a reason with the wrong verdict is known;
+no look at the node's revision; that look after the note of a stop; refused at the same revision too; `Kept` of the first predecessor only, of the last,
+and one too high; the last word outside the door's lock; no look for an authority; `known` set although the door refused; the node's own fault ends the session.
+
 ## What ran
 
 - My tests, also with the race detector in `transport`: pass.
@@ -469,6 +551,11 @@ refused install that leaves the door shut; an ask that waits; no look after the 
 - Parts 5 and 6: my tests, three times with the race detector: pass. Quick set of the tests branch against 8711c30b: **PASS**, 204 s. Its
   note on a removed test is about mine for finding 26, which the author turned round as the finding is cured.
 
+- Part 7: **`internal/normalnode` and `internal/daemoncli` whole on 5377c4ac,** in four parts beside each other: 940 and 634 tests, each ran,
+  **none failed**; 831 s for the longest part, without the race detector. 22 are skipped: helpers that run only as a child, the lab, ZFS and FUSE tests, one of
+  17 minutes, one that asks for a figure, one that needs a user who is not root. My tests with the race detector: pass. Quick set of the tests branch
+  against 4fb4cbd1: **PASS**, 223 s. Its note on a removed test is about mine for finding 11, turned round as it is cured.
+
 ## Not checked
 
 - The merge of `main` inside `ad5-t6-3`: only its own two commits were reviewed.
@@ -476,4 +563,5 @@ refused install that leaves the door shut; an ask that waits; no look after the 
 - Part 3: a node that serves (step 6), the report of `S1` (T8), the reader (T9), FreeBSD and the lab.
 - Part 4: a really full disk, FreeBSD and the lab; the other `daemoncli` tests on e98db69f.
 - Parts 5 and 6: a transition between real daemons, as none runs one; an emergency at a real daemon with a session; FreeBSD and the lab.
-- Slices 6c to 6j, steps 7 and 8. Finding 31 was shown with the gate's pin, not with a gate that runs.
+- Part 7: the look at etcd (6d), a caller of the refusals (6i, 6j), the asker (step 7); the skipped tests named above; FreeBSD and the lab.
+- Slices 6d to 6j, steps 7 and 8. Finding 31 was shown with the gate's pin, not with a gate that runs.
