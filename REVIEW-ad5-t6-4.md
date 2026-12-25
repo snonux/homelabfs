@@ -1,0 +1,142 @@
+# Review of ad5, T6, fourth file: the steps at a serving node
+
+> **What:** independent safety review of the text of slice 6i of T6 (4fb885cc, part 16 of the takeover spec) before any code, with the verdict, conditions C67 to C73 and findings 66 to 71.
+> **When:** before slice 6i-2, 6i-3, 6i-5 or 6i-6 is built, or when a condition from C67 on is closed.
+> **Sections:** the two tables; Part 14 (4fb885cc): the attacks, the findings, the conditions of before, the cut, what may go first, the new conditions; What ran; Not checked.
+
+Independent safety review of 2026-12-25. It continues `REVIEW-ad5-t6-3.md`; parts, findings and conditions go on from there. Report only: no product code or text changed.
+Tests: branch `ad5-review-t6-6i-text-tests`, `review_t6_6i_test.go` in `internal/normalnode`. Each shows what the code does today where a rule of part 16 decides.
+
+| Part | What | Verdict |
+|---|---|---|
+| 14 | `ad5-t6-6i`, 4fb885cc against ba69f72f: part 16, its conditions and its cut; the texts of parts 7, 12 to 15 that came with it | **PASS with conditions**, C67 to C73 |
+
+| Condition | Due before |
+|---|---|
+| **C67**, no step begins after the end of its ask | 6i-2 |
+| **C68**, the disk that hangs for ever: the end of the daemon, and the other locks of the status | 6i-2 |
+| **C69**, an install really does not wait, and leaves no mark if it is refused anyway | 6i-3 |
+| **C70**, `C1` and `C2` are refused wherever this launch served, not only where it serves now | 6i-5 |
+| **C71**, 6i-5 in two; its row names what a false `D4` costs | 6i-5 |
+| **C72**, a person at a stopped node that serves is told what ends it | 6i-5; for a kept promise 6i-6 |
+| **C73**, small contradictions in the texts | 6i-5 |
+
+## Part 14: 4fb885cc, the text of slice 6i
+
+**PASS with conditions.** I found no order of steps in the rules in which an acknowledged write is lost or two nodes serve. The reason is one sentence of the part: only `C2` closes, and a `C2` answers only after stop, drain and
+the count of grants, all on **one** set of rights. Two gaps can cost an outage (findings 66 and 70), one lets the dangerous answer in one slice too early (finding 68). Each is cheap to close in the text now.
+
+### The attacks
+
+| Between the steps | Result by the rules |
+|---|---|
+| A crash after the stop, before the answer is stored | Nothing was answered. After `D3` or `D4` the next launch installs again, which is right; after a kept `C1` the floor holds it |
+| A crash between promise, close and answer of `C2` | The promise is synced first, the answer last. The repeat finds the promise again. The old launch needs its exclusion |
+| A message lost, doubled or late | The key and the bytes name the request; a repeat gets the stored bytes or `BUSY`. **A late one can still stop a node: finding 66** |
+| A session that ends or is replaced in a step | The waits end, the step ends, nobody gets a second reply |
+| A disk that hangs in the step | Place and door stay taken, so no second step and no install passes it. **The install itself hangs: finding 67. The end of the daemon too: finding 69** |
+| A clock that jumps | No rule proves anything by time. Time only ends waits and marks, so a jump costs a repeat. The part does not say *monotonic* (C73) |
+| An install that fails | The steps of before stay, with the rights of the released roles, so what they say is true. **But see finding 68** |
+| Steps and roles with two sets of rights | Excluded by rule 1 of the door. Today there are two: `stepsUnder` makes fresh ones and `takeRights` others. Nobody asks yet |
+| A right of the shared set that the making of the steps stops by mistake | `newNode` stops what the floor closes. I read each error of `Closed` but *incomplete*, which is left out: none passes in the life of a launch. So a shared right is never stopped for a cause that goes away |
+| Two attempts, or two askers | One place, `BUSY` for the others. Etcd and the promises decide who wins |
+| Asks without a pause beside an install, and the reverse | The mark lets one install in, then asks again. An install tries each second, and the mark lives 13.3 s, so it is not missed |
+| Somebody without the right | Learns only what etcd says. Its looks hold up its own node only |
+
+**What an answer proves, and for how long.** `D3`: the gates of that launch are stopped; stored, it holds later launches of the node too, until a successor. `D4`: what was in the RAM of **that** launch at that time. Writers without a right go on after it,
+and it is worth nothing from a later launch. `C1`: the promise is kept, for good. `C2`: the rights of that launch are closed, for good, and the frontier is final. Parts 8, 12 and 14 say all of this, and part 16 contradicts none of it.
+
+### Finding 66: a step can begin after its ask has ended
+
+Part 16 says what a step does that **runs** when the time ends. It does not say that none may **begin** then. Today one can: where the attempt is known no read of etcd is left that would notice the end, and the place is free. Steps: the controller asks and gives up, or its session ends; the
+node comes to that ask late, for a disk or a lock held it up; it stops the gates and stores the answer. In my test 12 of 20 asks whose time was over **before they came** were answered with a stored `D3`. At a serving node that is a healthy node stopped for good, for a controller that was told
+*not yet* and may have given the attempt up. No write is lost. Test: `TestReviewT66iShowsAStepThatBeginsAfterItsTime`.
+
+### Finding 67: an install does wait for a step that hangs
+
+Part 16: *the install does not wait itself*. Today `installOrHold` asks the stored answers **before** it comes to the door, and `Held` takes the lock that a step holds over the syncs of its answer. So `InstallAuthority` hangs as long as that disk does, with its own lock held, and with it the loop
+of the daemon that calls it each second. By reading, the same holds for a `C1`: the try completes the startup floor, and `Startup` waits for the lock that `Promise` holds over its sync. C64 frees only what the *status* shows. Test: `TestReviewT66iShowsAnInstallThatWaitsForTheDisk`.
+
+The other way round for `I3`: it comes to the door first and to the stored answers after that. So an `I3` that an unreadable answer refuses each time **does** leave a mark, against the rule, and keeps askers out for one turn at each try.
+
+### Finding 68: `C1` and `C2` get in one slice early
+
+6i-5 refuses `C1` and `C2` *at a serving node*. A node that served and lost its authority to an install that failed is a **held** one, and there they are answered. It keeps the steps of before by rule 3 of the door, or gets them by its next try. But its launch granted, chose and wrote. So a
+`C2` with a real frontier is possible before 6i-6 and its review, which is what the cut is there to prevent. Today it is so too: such a node keeps a promise when it is asked, and with a set of rights that its roles never had. No daemon asks, and in a daemon nothing runs an `I3`. Test: `TestReviewT66iShowsAPromiseAtANodeThatServed`.
+
+### Finding 69: a disk that never comes back
+
+- **The end of the daemon** waits for the step. If the disk never returns, neither does the daemon. That is no worse than today, but the texts of the status answer a bad disk with *restart this daemon*. To end the process without closing anything is a crash, and each step is built for that.
+  The part should say so, or give the wait an end.
+- **C64 is wider than the answer store.** `Held`, `AdminTakeover` and `RestartWait` take the lock of the installed authority or that of the roles. An install holds both while it releases the old roles, which waits for a publication that runs, so for a sync. So *no lock that is held over a sync* would still be false during an install.
+- A new client of etcd reads certificate files. Beside a disk that hangs, *a read puts a new one in place at once* needs that this happens outside of the shared lock.
+
+### Finding 70: a stopped node that serves tells nobody what ends it
+
+`not_installed` with its `needs` exists only at a node **without** an authority. By rule 5 a node stopped by a `D3` keeps its authority. There a person sees a line of the attempt with `unanswered`, whose `needs` speaks of refusals only, and `WAITING(sequencer-gate)` at A. Nothing says whether a
+restart helps (no answer is stored) or only a successor does. So C41 is met for held nodes only. And after `C1` or `C2` without an answer the sentence *holds the node only until its next start* in `Configuration.md` is false: the promise may be kept, and then a restart turns a node that waits into one that is `CLOSED`.
+
+### Finding 71: a false `D4` is not only an outage
+
+The row of 6i-5 says *no split history, as neither is a close*. The first table of the same part says better: after a false `D4` a successor *does not wait for a frame that it needs*. *Nothing was pending* is evidence (6), and if that node is lost afterwards nobody can correct it. At B it would be the only word on an acknowledged write. So `D4` belongs to what 6i-5 can lose, and to its tests.
+
+### The conditions of before
+
+| Condition | In the text | Right place? |
+|---|---|---|
+| C33, C34 | Parts 12 and 15, `Configuration.md` | **Met.** The way over a proved successor holds: the record names the attempt's predecessors, and an authority that is one of them closes the way |
+| C39 | *The place*, 6i-3 | Yes, with C69 |
+| C45 | *An ask and its time*, 6i-2 | Yes |
+| C47, C52 | Part 14, 6i-1 | Yes, in code, the stricter of the two ways that I had left open |
+| C51, C57, C59 | Part 14 | **Met** as texts |
+| C54 | *An ask and its time*, 6i-2 | Yes, with C67 |
+| C61, C66 | Parts 14 and 15 | The texts are **met**; the code stays due in T8, and before T7 or a caller of `WayOut` |
+| C64 | Part 15, 6i-2 | Yes, but narrower than its own sentence (C68) |
+| C63, C65 | ab6baa43 | **Met.** They are not in the table of part 16, and need not be |
+| C40 | Part 13, 6j | Yes |
+| C28, C29, C31, C38 | Built. Rule 2 of the door keeps C28 and C38 | Yes |
+
+### The cut and its order
+
+**The order is right, `C2` last.** Each slice is off on main: no daemon reads an ask before 6j, and the two that touch what runs with the key or without it say so in their rows (6i-1 the pointer, 6i-5 each install).
+
+| Slice | Alone on main | Small enough |
+|---|---|---|
+| 6i-1 | Yes. Its risk is the path without the key | Yes |
+| 6i-2 | Yes | It has six things. The client of etcd shares no code with the others; better as a change of its own |
+| 6i-3 | Yes, after 6i-2 | Yes |
+| 6i-4 | Yes: held nodes, fake carrier | Yes |
+| 6i-5 | Only with C70 | **No: two** (C71). The exchange runs at every install with the key and can keep a node from starting; `D3` and `D4` need somebody who asks. One set of rights is also what every later answer hangs on |
+| 6i-6 | Yes | Yes, once the exchange is behind it |
+
+### What may go first
+
+**Without the key nothing of 6i-1 to 6i-3 improves what runs today.** 6i-1 changes code that runs there, for a right that nobody can stop yet, so it is no hurry and may go at any time. With the key:
+
+- **The client of etcd (6i-2): yes, this one first.** The startup floor of a held node and, since 6h, the reader of the status share it now. A failed read makes the others wait. It needs nothing else.
+- C64 (6i-2): no gain yet, as no daemon stores an answer.
+- 6i-3: a name for two installs that meet helps the tests of today. A daemon has one installer, so there nothing changes. The mark needs 6i-2.
+
+### The new conditions
+
+- **C67, before 6i-2 is built:** a rule that nothing has its first effect after the end of the ask, also with the attempt known and the place free: the time is looked at once more right before the rights stop. My test turned round.
+- **C68, before 6i-2 is built:** the part says what the end of the daemon does beside a disk that never returns. The status waits for no install that waits for a disk, or part 15 names that case. No file is read under the lock of the client.
+- **C69, before 6i-3 is built:** an install comes to the door, or back, without the locks that a step holds over a sync, those of the answers and of the promises. `I3` looks at the stored answers before the door too, and again behind it. An install that is refused before the door takes back a mark that it left. My test turned round.
+- **C70, before 6i-5 is built:** until 6i-6, `C1` and `C2` are refused under an authority that a role of this launch was ever built on. My test turned round.
+- **C71, before 6i-5 is built:** first one set of rights and the exchange at the install, where a serving node still refuses all four steps; then `D3` and `D4`. The row of the second names a false *nothing was pending*, with a test at B and A that a frame which came after the answer would fail.
+- **C72, before 6i-5 is built:** the status of a stopped node **with** an authority says whether the answer is stored, and what ends it, as for a held one. *Before 6i-6:* the texts that say *a restart helps* leave out a kept promise.
+- **C73, with 6i-5 at the latest, texts:** the time of an ask and of a mark is monotonic. Rule 3 of the door says which steps win after a failed install, those *of before* or those of the authority on the disk, for the next try of today puts the latter in. A stored `D3` or `D4` about a predecessor that is gone is given or refused like a stored `C2`; today the first is given and the second is `PERSON(unknown-predecessor)`.
+
+## What ran
+
+On 4f829a56, which is 4fb885cc with my tests:
+
+- My three tests, five times with the race detector: pass, so the three findings are open.
+- Of my tests of 6h those of findings 61 and 62 still pass, as C66 and C64 say. `TestReviewT66bAskOrInstall` eight times: it did not fail here, so its rare refusal is the author's report.
+- golangci-lint 2.15.0 on my new lines: nothing. No suite, no quick set: nothing of the product changed.
+
+## Not checked
+
+- Any code of 6i: there is none. Findings 69, 70 and 71, and the part of finding 67 about promises, are by reading.
+- How T7 to T9 use `D4` and the frontier, beyond what the parts say.
+- The lab, FreeBSD, a real etcd.
