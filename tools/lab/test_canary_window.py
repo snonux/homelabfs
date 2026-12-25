@@ -48,7 +48,7 @@ CARRIES = {'f3': 'B9 B10 B13', 'f3-more': 'B13', 'f3-net': 'B12', 'f3-dataset': 
            'rocky-pins': 'B13', 'rocky-left': 'B13', 'rocky-iormesh': 'B9', 'rocky-keep': 'B13'}
 
 # The played ssh. It names each call by host, words and text (KEY), writes it to
-# $T/calls, plays a fault of $T/faults ("KEY hang" or "KEY rc N"), runs the
+# $T/calls, plays a fault of $T/faults ("KEY hang", "KEY slow SECONDS" or "KEY rc N"), runs the
 # dataset tool for real on the model, and else prints $T/answers/KEY.
 SSH = r'''#!/usr/bin/env python3
 import os, subprocess, sys, time
@@ -86,6 +86,9 @@ for f in faults:
     if f[0] == key:
         if f[1] == 'hang':
             time.sleep(600)
+        if f[1] == 'slow':
+            time.sleep(float(f[2]))
+            continue
         sys.exit(int(f[2]))
 if key == 'f3-dataset':
     root = T + '/f3root'
@@ -164,6 +167,9 @@ def setUpModule():
     plan['artifacts']['homelabfs'] = sha(FIX / 'homelabfs')
     (smoke / 'plan.json').write_text(json.dumps(plan, indent=1, sort_keys=True))
     (smoke / 'plan.sha256').write_text(sha(smoke / 'plan.json') + '\n')
+    # A gate of today ends its journal with "undone" (its cleanup); r9's own is from before that rule.
+    with open(smoke / 'journal', 'a') as f:
+        f.write('2026-12-25T09:00:00Z undone\n')
 
 
 class Rig(unittest.TestCase):
@@ -421,7 +427,7 @@ class Check(Rig):
         self.assertFalse((self.e / 'state.json').exists())
         reads = [d for d in sorted(self.e.iterdir()) if d.name.startswith('check-')]
         self.assertEqual(len(reads), 1)
-        self.assertEqual(sorted(f.name for f in reads[0].iterdir()), sorted([r + '.txt' for r in READS] + [r + '.rc' for r in READS]))
+        self.assertEqual(sorted(f.name for f in reads[0].iterdir()), sorted([r + '.txt' for r in READS] + [r + '.rc' for r in READS] + ['lock.before', 'reads.log']))
 
     def test_each_check_keeps_its_own_reads(self):
         self.passes()
@@ -601,6 +607,31 @@ class Check(Rig):
         self.refuted('B8', 'the canary canary-20261224-r7 owes')
         self.lock.write_text('')
         self.refuted('B8', 'is empty or damaged')
+
+    def test_b8_the_old_journals_are_settled_by_folder_and_hash_only(self):
+        """C2: r3, r5 and r9 are open by today's rule. Each passes as itself, and not under another name or with a line more."""
+        for name in ('20261218-nfs7-r3', '20261218-nfs7-r5'):
+            (self.results / name).symlink_to(RESULTS / name)
+        self.passes()
+        d = self.results / '20261226-nfs7-r3'
+        d.mkdir()
+        shutil.copy(RESULTS / '20261218-nfs7-r3/journal', d / 'journal')
+        self.refuted('B8', 'the run nfs7-20261226-r3 owes its end')
+        shutil.rmtree(d)
+        d = self.own('20261223-guest-gate-r9')
+        self.replaced(d, 'journal', (RESULTS / '20261223-guest-gate-r9/journal').read_text() + '2026-12-25T10:00:00Z intent jail\n')
+        p = self.check()
+        self.assertIn('B8', p.bad)
+        self.assertRegex(p.stdout, r'B8: the run nfs7-20261223-r9 owes its end .*guestgate.sh cleanup --run nfs7-20261223-r9')
+
+    def test_b8_reads_that_are_old(self):
+        """C2: more time from the first read to the verdict than the limit (600 s; it can only be lowered) is not known."""
+        self.faults('rocky-keep slow 3')
+        self.refuted('B8', 'the reads of the hosts began over 1 s ago', CANARY_READS_S='1')
+        self.passes()
+        for bad in ('0', '601', 'x'):
+            p = self.do('check', CANARY_READS_S=bad)
+            self.assertEqual(p.returncode, 2, bad)
 
     # --- B9 to B13 ------------------------------------------------------------------------
 

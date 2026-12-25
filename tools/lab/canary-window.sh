@@ -71,6 +71,7 @@ SELF=$CANARY_SELF OWN=$CANARY_OWN
 
 CALL_S=${CANARY_CALL_S:-180} # one call to a host; above the 60 s of each call in canary-dataset.sh
 RETRY_S=${CANARY_RETRY_S:-$RETRY_S}
+READS_S=${CANARY_READS_S:-600} # from the first read of the hosts to the verdict of check (reads_fresh)
 remotes "$CALL_S"
 LIST=${CANARY_VALUES:-$REPO/docs/lab/canary-values.json}
 TOOLS=(nfs7-net.sh nfs7-jail.sh nfs7-rocky.sh nfs7-serve.sh nfs7-client.sh nfs7-client.py nfs7-window.sh fence-owed.sh
@@ -238,7 +239,8 @@ val() { printf '%s\n' "${VAL[$1]-}"; }
 # stands. A call that the time limit ended (timeout's 124, or 137 after its
 # KILL) is not tried again: $D/NAME.cut says so, and got says "not known".
 look() {
-	local name=$1 i rc=0
+	local name=$1 i rc=0 t0
+	t0=$(now)
 	shift
 	: >"$D/$name.txt"
 	for i in 1 2 3; do
@@ -254,8 +256,10 @@ look() {
 		esac
 	done
 	echo "$rc" >"$D/$name.rc"
+	echo "$name $t0 $(now) $rc" >>"$D/reads.log"
 }
 
+# Each read notes its name, begin, end and status in $D/reads.log (reads_fresh).
 # got NAME: the read ended with 0. Else the reason on stdout, and 1.
 got() {
 	local rc=''
@@ -406,14 +410,36 @@ point_B7() {
 
 # --- B8: no other run holds the lab or owes an end --------------------------------------
 
-# canary_of DIR: the run name if DIR is a canary's folder, by its name or by its plan.
+# plan_run DIR: the run that its plan.json names, or nothing.
+plan_run() {
+	python3 -c 'import json,sys; r=json.load(open(sys.argv[1])).get("run"); print(r if isinstance(r, str) else "")' "$1/plan.json" 2>/dev/null || true
+}
+
+# canary_of DIR: the run if DIR is a canary's folder, by its plan, else by its
+# name. "?" for a folder that is a canary's and says no run: its name goes on
+# after -canary-rN (what a person does with a failed run) or it holds the
+# driver's copy, and its plan is missing or damaged (C2 of the review of tk5).
 canary_of() {
-	local name=${1##*/} run=''
-	run=$(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])).get("run"); print(r if isinstance(r, str) else "")' "$1/plan.json" 2>/dev/null) || run=''
+	local name=${1##*/} run
+	run=$(plan_run "$1")
 	if [[ $run =~ $NAME_RE ]]; then
 		echo "$run"
 	elif [[ $name =~ ^([0-9]{8})-canary-(r[0-9]{1,3})$ ]]; then
 		echo "canary-${BASH_REMATCH[1]}-${BASH_REMATCH[2]}"
+	elif [[ $name == *-canary-r* ]] || [ -e "$1/reviewed/tools/lab/canary-window.sh" ]; then
+		echo '?'
+	fi
+}
+
+# window_of DIR: the run if DIR is an NFS window's or a guest gate's folder, by
+# its plan, else by the beginning of its name (20261219-nfs7-r6-undo is one).
+window_of() {
+	local name=${1##*/} run
+	run=$(plan_run "$1")
+	if [[ $run =~ ^nfs7-[0-9]{8}-r[0-9]{1,3}$ ]]; then
+		echo "$run"
+	elif [[ $name =~ ^([0-9]{8})-(nfs7|guest-gate)-(r[0-9]{1,3}) ]]; then
+		echo "nfs7-${BASH_REMATCH[1]}-${BASH_REMATCH[3]}"
 	fi
 }
 
@@ -428,35 +454,111 @@ canary_parents() {
 	} | LC_ALL=C sort -u
 }
 
-# canaries_owe: one line for each other canary whose journal shows a step and
-# no "undone", read here, whatever the lock says. A folder that cannot be listed
-# is one line too. Each list is read anew, in the shell's sorted order.
-canaries_owe() {
-	local at d run debt
+# run_folders: every folder but this run's own in the folders that hold runs,
+# one a line. A folder that cannot be listed is a line "UNREAD DIR". Each list
+# is read anew, in the shell's sorted order.
+run_folders() {
+	local at d
 	while IFS= read -r at; do
 		[ -e "$at" ] || continue
-		ls "$at/" >/dev/null 2>&1 || { echo "the folder $at cannot be read, so its canaries are unknown"; continue; }
+		ls "$at/" >/dev/null 2>&1 || { echo "UNREAD $at"; continue; }
 		for d in "$at"/*/; do
 			d=${d%/}
 			[ -d "$d" ] && ! [ "$d" -ef "$E" ] || continue
-			run=$(canary_of "$d")
-			[ -n "$run" ] || continue
-			debt=$(debt_text "$d" "$run")
-			[ -z "$debt" ] || echo "the canary $run owes its cleanup (its journal $d/journal: $debt): $(undo_command cleanup "$run" "$d")"
+			printf '%s\n' "$d"
 		done
 	done < <(canary_parents)
 }
 
-point_B8() {
-	local rc=0 list
-	if [ -e "$LOCK" ] && ! flock -s -n "$LOCK" true; then
-		echo "a driver lives ($(head -n 1 "$LOCK" | tr '\0' '?')): start nothing"
-		rc=1
+# canaries_owe: one line for each other canary whose journal shows a step and
+# no "undone", read here, whatever the lock says, and for each folder of a
+# canary that says no run. A folder that cannot be listed is one line too.
+canaries_owe() {
+	local d run debt
+	while IFS= read -r d; do
+		case $d in UNREAD\ *) echo "the folder ${d#UNREAD } cannot be read, so its canaries are unknown"; continue ;; esac
+		run=$(canary_of "$d")
+		case $run in
+		'') ;;
+		\?) echo "the folder $d is a canary's, but its run is not known: its name is not YYYYMMDD-canary-rN and its plan.json names no canary. What it owes cannot be read; give it its name back, then check reads its journal" ;;
+		*)
+			debt=$(debt_text "$d" "$run")
+			[ -z "$debt" ] || echo "the canary $run owes its cleanup (its journal $d/journal: $debt): $(undo_command cleanup "$run" "$d")"
+			;;
+		esac
+	done < <(run_folders)
+}
+
+# The journals of two windows and of the gate r9 end without what settles a
+# journal today (their runs ended before that rule; the review of tk5 read every
+# journal, and only these are open). Each is taken as settled by its folder's
+# name and the SHA-256 of its journal, and by nothing else.
+SETTLED_OLD='20261218-nfs7-r3 f2a858a85a87b11f1f23a4a48f1238da8881ce68167b99ba423e8dc22a5a7cf4
+20261218-nfs7-r5 94ec5d641757bfa92b1d34536978762203091ee175a4efae92f5ef75fbd03db0
+20261223-guest-gate-r9 032f61e580490639a95149d3dccfbaf470f06a7073881c3763f7e0db125ed14e'
+
+# windows_owe: as canaries_owe, for the journal of every NFS window and guest
+# gate: an old checkout's undo drops their lines from the lock too (C2).
+windows_owe() {
+	local d run debt way CHECKOUT=${RESULTS%/docs/lab/results}
+	while IFS= read -r d; do
+		case $d in UNREAD\ *) continue ;; esac # canaries_owe said it
+		[ -z "$(canary_of "$d")" ] && run=$(window_of "$d") && [ -n "$run" ] || continue
+		debt=$(debt_text "$d" "$run")
+		[ -n "$debt" ] || continue
+		! grep -qxF "${d##*/} $(sha_of "$d/journal" 2>/dev/null)" <<<"$SETTLED_OLD" || continue
+		way=$(journal_debt "$d" "$run" | sed -n 's/^way //p')
+		# A gate's way out is its cleanup, which never starts a VM. Its committed
+		# folder has no copy of the driver (r9), so the name says it too.
+		if [ -e "$d/reviewed/tools/lab/guestgate.sh" ] || [[ ${d##*/} == *-guest-gate-r* ]]; then case $way in rollback | w9) way=cleanup ;; esac fi
+		echo "the run $run owes its end (its journal $d/journal: $debt): $(undo_command "${way:-look}" "$run" "$d")"
+	done < <(run_folders)
+}
+
+# lock_mark: what the lock and the copy beside it hold now, as one word.
+lock_mark() {
+	{
+		cat "$LOCK" 2>/dev/null || echo absent
+		echo --
+		cat "$LOCK.new" 2>/dev/null || echo absent
+	} | sha256sum | cut -d' ' -f1
+}
+
+# reads_fresh: the reads of the hosts are of now. The lock holds what it held
+# before them, and they began at most READS_S ago: a run that began and ended
+# meanwhile leaves its line, and check itself holds no lock, since a read must
+# not keep another driver out (C2). prepare holds the lock and needs neither.
+reads_fresh() {
+	local rc=0 t0
+	[ -z "${LOCK_FD-}" ] || return 0
+	[ "$(lock_mark)" = "$(cat "$D/lock.before" 2>/dev/null)" ] ||
+		{ echo "$LOCK changed while the hosts were read: a driver ran meanwhile, so what was read is not what is there. Run check again"; rc=1; }
+	t0=$(head -n 1 "$D/reads.log" 2>/dev/null | cut -d' ' -f2)
+	[[ $t0 =~ ^[0-9]+$ ]] && [ $(($(now) - t0)) -le "$READS_S" ] ||
+		{ echo "the reads of the hosts began over $READS_S s ago, or their times were not noted: not known what is there now. Run check again"; rc=1; }
+	return "$rc"
+}
+
+# lock_free: a record is there and no driver holds it. Without the file nothing
+# says which runs there were: fence-window.sh owed says NO RECORD and fails too.
+lock_free() {
+	if [ ! -e "$LOCK" ]; then
+		echo "no record of a driver of this user ($LOCK is missing): a run elsewhere would not be seen. A person looks for runs in other checkouts and on the hosts, then writes the line 'no run yet' into that file"
+		return 1
 	fi
+	[ -n "${LOCK_FD-}" ] || flock -s -n "$LOCK" true || { echo "a driver lives ($(head -n 1 "$LOCK" | tr '\0' '?')): start nothing"; return 1; }
+}
+
+point_B8() {
+	local rc=0 list f
+	lock_free || rc=1
 	list=$(REPO=${RESULTS%/docs/lab/results} && owing) || { echo "what other runs owe was not read"; rc=1; }
 	[ -z "$list" ] || { echo "$list"; rc=1; }
-	list=$(canaries_owe) || { echo "the canaries' journals were not read"; rc=1; }
-	[ -z "$list" ] || { echo "$list"; rc=1; }
+	for f in canaries_owe windows_owe; do
+		list=$("$f") || { echo "the journals were not read ($f)"; rc=1; }
+		[ -z "$list" ] || { echo "$list"; rc=1; }
+	done
+	reads_fresh || rc=1
 	return "$rc"
 }
 
@@ -589,6 +691,7 @@ point_B13() {
 check() {
 	local b why bad=0 l
 	reads_dir check
+	lock_mark >"$D/lock.before"
 	read_hosts
 	for b in "${POINTS[@]}"; do
 		if why=$("point_$b" 2>&1) && [ -z "$why" ]; then
@@ -636,8 +739,15 @@ status() {
 # reviews of rk5 and qk5; until then the action refuses and sends nothing.
 not_yet() { die "$1 is not written yet (after the reviews of rk5 and qk5): nothing was done"; }
 
+# limits_ok: the limits that the environment may set are numbers in their
+# range. READS_S can only be lowered.
+limits_ok() {
+	[[ $READS_S =~ ^[0-9]{1,3}$ ]] && [ "$READS_S" -ge 1 ] && [ "$READS_S" -le 600 ] || die "CANARY_READS_S is $READS_S: a number from 1 to 600"
+}
+
 canary_main() {
 	parse "$@"
+	limits_ok
 	case $ACTION in
 	plan)
 		plan
