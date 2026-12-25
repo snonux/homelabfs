@@ -340,6 +340,11 @@ It makes no VM and needs no root. The folder of `--vm` has `run.sh` (starts it),
 command as root in the guest) and `vm.pid` (qemu's); the guest has a pool `hfsdata0`. The head of
 the script says the rest.
 
+Its wait for a round's cut follows progress: a round syncs about 19,500 times before its trimmed
+cut, 0.3 ms each on ext4 and 4 to 5 ms on btrfs (7 s and 73 s on one machine, 2026-12-25), so
+only a round without a new acknowledgement for `HFS_POWERCUT_VM_WAIT` seconds (900) is stopped.
+The recorder's own times still bound the whole round.
+
 **It is no lab run and never counts as one.** Its `plan.sha256sums` names the script, by which
 `judge` knows it: every verdict says `NOT the lab`, and beside a lab run it is refused. `flush` is
 not measured there, so the whole is INCONCLUSIVE at best; read the verdict of each case.
