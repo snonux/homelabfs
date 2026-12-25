@@ -169,7 +169,10 @@ func TestLook3cP4TheWaitForThePartnerAtAStoppedA(t *testing.T) {
 	r, _ := lookOpenSlot(t, 244)
 	a := r.nodes[roleA].r
 	at := time.Unix(1700000000, 0).UTC()
-	if lookAt(t, r, at); lookAt(t, r, at.Add(slotHolderWait)) == nil {
+	if wait := lookAt(t, r, at); wait != nil {
+		t.Fatalf("at the first look: %v", wait)
+	}
+	if lookAt(t, r, at.Add(slotHolderWait)) == nil {
 		t.Fatal("A does not name the wait")
 	}
 	stopAll(t, a, fence.SequencerGate)
