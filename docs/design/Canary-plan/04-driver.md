@@ -303,6 +303,9 @@ says so: a name that the list does not have makes the evidence `INCONCLUSIVE`, s
 Taken in this step: `nfs-status.json` (in `watch`), `daemon.log` and `metrics.prom` (in `unwatch`, or in `cleanup`
 if there was none).
 
+**Not on f3 yet (2026-12-25):** the review of the seam between the driver and the real tools (`REVIEW-tk5-watcher.md`, branch `tk5-review-5`)
+asks for eight cures first (F0, F2 to F6, F9, F10), and a run that was planned before them is never watched.
+
 **`watch --apply`** begins the canary's serving. Refused unless `prepare` passed (`settled` in the journal), no
 daemon was ever started for the run, and no `cleanup` began. It takes the lab's lock for its own time.
 
