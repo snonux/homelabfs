@@ -157,12 +157,13 @@ Part 16 says that the log tells the number of the lines left out, once a minute.
 | 1. Nothing before the asker is entitled | Sixteen kinds of a wrong ask, at A, B and C, with `D3` and `D4`: another node or launch, no such attempt, etcd away at each of its two reads or denied, no reservation or that of another, a predecessor or volume that is not the attempt's, another trigger, closure or launch of ours, an emergency, a time that is over. Each is refused, every right stays open, nothing is stored, and the status names no stop |
 | 2. A client's write in flight | One writer at B and one at C at the same time, and the step at each message and disk step of that life: 234 points at A, 83 at B, 83 at C. Every call ends. `OK` only with a published slot, `Unavailable` only without a claim at A, else `IO` (in doubt). No call of a client at the stopped node that was still open when the answer was begun was told `OK`. The author's test ignores what the calls return once somebody has asked, so this was open |
 | 2. The others, after a step at B or C | See *A step at one node can hold up the volume* below |
+| 2. Work that hangs | A right that a role still holds, at A, B and C: `D4` is not answered and nothing is stored, also when the time of the ask ends. The repeat behind the end of that work is answered |
 | 3. Two at once, and a lost answer | The first asker goes away at each step of the disk, and another attempt asks just then: `BUSY`. Later four repeats of each at once, over a new door: both attempts are answered, each with the same bytes every time |
 | 4. A crash between the stored answer and the rest | The power goes at each step of the disk. Whoever had an answer finds the node held at its next start. `GATES_STOPPED_UNANSWERED` was said only where no answer is stored, `GATES_STOPPED` only where one is, and `STORE_FAILED` where nobody can know |
 | 5. A build of A that fails behind its reserve | **My note in part 20 was wrong.** The reserve is a count in RAM, not a frame. I made the build fail right behind it, with transactions: the launch is not *served*, the journal is empty, and `D4` says just that. Nothing to do |
 | 6. Stopped by one who never takes over | **Yes, for good, and that is the rule** of part 12: the answer is on the disk, and the attempt can come back. It holds at A, B and C over two restarts, and also without the key. The operator sees `GATES_STOPPED`, that only a successor helps and no restart, the attempt with its step, and after ten minutes `NOBODY_ASKS`. The command for a successor is not there yet, so 6j must not come to a volume that matters before it is |
 
-**A step at one node can hold up the volume.** If `D3` comes to B or C while a write is open there, that slot never ends, and A refuses the writes of every node until a new authority. After 58 of the 83 points at B and 59 at C the other node got `Unavailable`; after the others it went on writing. **That is no fault:** a slot that may have been chosen cannot be left out. A says it, as `WAITING(slot-holder)`, with the node and the slot, but not that a takeover stopped that node; this is in the status of the node itself.
+**A step at one node can hold up the volume.** If `D3` comes to B or C while a write is open there, that slot never ends, and A refuses the writes of every node until a new authority. After 58 of the 83 points at B and as many at C the other node got `Unavailable`; after the others it went on writing. **That is no fault:** a slot that may have been chosen cannot be left out. A says it, as `WAITING(slot-holder)`, with the node and the slot, but not that a takeover stopped that node; this is in the status of the node itself.
 
 ### With the default configuration
 
@@ -180,12 +181,17 @@ A step at A stops the rights, and its answer cannot be stored. The status says *
 
 ### What ran
 
-- The repeats, the variants and the quick set are still running; their results follow here.
+- With the race detector, on four cores: the clients' test 200 times in ten processes at once, each with a tenth of the points, so 10886 single points; the test of the lost answer 200 times beside it; the test of the work that hangs 200 times in eight processes, beside the variants. All pass. My other tests start no goroutine of their own; without the race detector they passed each time.
+- **My test of the clients was wrong three times before that, and the code never was.** It waited 100 ms, which a slow machine needs; it did not try again when A denied the later of two creates whose plans met, a rule older than this slice; and it could stop one node twice. The runs before the last form do not count.
+- Twelve changes that break the code on purpose, against my tests and those of the author for this slice and the door. Each is seen: one of them only by mine, where the end of the wait for running work is taken for the end of that work; then `D4` would store a false answer. `TestReviewT66i5bWorkThatHangsBehindD4` was added for it. Four are seen only by the author's tests. The two that leave a right open show as a test that hangs until its time limit.
+- golangci-lint 2.15.0 on `normalnode` with its tests, with both limits at 0: nothing.
+- The quick set, of my tests branch against e47d4a66, so with the slice in it: PASS in 171 s, no test skipped. Its note on `TestALaunchThatServedAnswersNothing` is right: that was the rule of 6i-5a, and `TestALaunchThatServedKeepsNoPromise` has what is left of it.
+- The documentation checks. `docs/Index.md` is as before, 43 bytes below its limit.
 
 ### Not checked in part 21
 
 - The lab, FreeBSD, a real etcd, a disk that really hangs, and the real daemon with the key on.
-- `C1` and `C2` at a serving node, which stay refused until 6i-6, beyond that they are.
+- `C1` and `C2` at a serving node, beyond the refusal that they get until 6i-6.
 - A step at A in the middle of a transaction: the author's tests of 6i-5a and before have it, and no daemon has transactions.
 - An attempt whose reservation goes away after the node saw it: the node keeps what it saw for its launch, as part 12 says, and I found nothing in the code that takes a reservation away without another attempt.
 - The author's long runs were not repeated, no full suite was run, and I did not look at `TestWriteFloor`.
