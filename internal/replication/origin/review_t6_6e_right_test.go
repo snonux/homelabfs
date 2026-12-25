@@ -220,7 +220,7 @@ func TestReviewT66eAHangingSendHoldsTheWaiter(t *testing.T) {
 	go func() { _, err := w.o.Wait(ctx, uid(0xad)); heard <- err }()
 	select {
 	case err := <-heard:
-		t.Fatal("told while the step runs:", err)
+		t.Fatalf("told while the step runs: %v", err)
 	case <-time.After(30 * time.Millisecond):
 	}
 	c, cancel := context.WithTimeout(ctx, 10*time.Millisecond)

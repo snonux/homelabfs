@@ -460,9 +460,9 @@ func TestAStopWhileTheCommitIsSynced(t *testing.T) {
 		go func() { drained <- right.Drain(ctx) }()
 		select {
 		case err := <-drained:
-			t.Fatal("drained while a COMMIT is synced:", err)
+			t.Fatalf("drained while a COMMIT is synced: %v", err)
 		case err := <-waited:
-			t.Fatal("told while a COMMIT is synced:", err)
+			t.Fatalf("told while a COMMIT is synced: %v", err)
 		case <-time.After(20 * time.Millisecond):
 		}
 		close(end)
