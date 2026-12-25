@@ -206,7 +206,8 @@ func TestAnInstallEndsTheServiceInItsBarrier(t *testing.T) {
 			later.Volumes = slices.Clone(later.Volumes)
 			later.Volumes[0].Epoch++
 			for name, x := range map[string]record.NormalAuthority{"the same": next, "one of a new epoch": later, "the first": r.authority} {
-				if err := a.Install(x); !errors.Is(err, errHeld) || !errors.Is(a.Ready(), ErrNotReady) {
+				err := a.Install(x)
+				if !errors.Is(err, errHeld) || !errors.Is(a.Ready(), ErrNotReady) {
 					t.Fatalf("%s, after the reader or the domain has gone: %v, ready %v", name, err, a.Ready())
 				}
 				r.saysRestart(err, "its COMMIT is decided,")
