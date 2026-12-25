@@ -105,6 +105,24 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
      session and is withdrawn with it, as the request of another origin is with its session. A message whose
      step fails ends that session, as a carried one would end its own; the origin then goes on with the next
      session as every origin does (it cancels a request without a grant and sends its own frames again).
+   - *A handed-over message belongs to the session in which it was made* (H1 of the review of part 2). Each
+     one, a control body, a grant or a certificate, carries the header of A to itself of the moment in which
+     it was put into the queue. It is taken only if that is still the header of now. One of a session that
+     ended is dropped: it is not taken under the next session, and it ends no session, for its own has ended
+     and the next one did nothing. The origin sends again on the next session what it needs, as after every
+     lost session. A step that fails for a message of the session of now ends that session, as before.
+   - *A's own origin lives as long as A's closure* (A1 of the review of part 2). The slot of an own write is
+     in A's Machine, and what can end it, the choice and the result, is in A's own origin. So the two are
+     kept and let go together: a second install of the same authority on A keeps the closure, the Machine and
+     the own origin with its operations, where it built a new origin before, which knew nothing of the open
+     slot. The sessions of A ended with the install, so the origin is away, and on the next READY session
+     with B it returns and sends again, as after every lost session. An install of another authority lets
+     both go; then the recovery decides (item 5). The origin of a node that is not A is built anew at each
+     install, as before.
+   - *`RestartWait` names an own slot that nobody in this process can end:* the Machine's open slot is of A's
+     own launch, and A has no origin that holds its grant, or that origin is gated for good (not: away). It
+     says which slot, and that only a new start and a new authority end it. With the rule above no path
+     known leads there; it is the name for one that is not known.
    - *B's acceptances feed the Machine.* B's `PREPARED_ACCEPT`, `COMMIT_ACCEPT` and `RESULT_ACCEPT` go to
      A's origin first, as before. Then A keeps the frame as evidence, with the origin's own fragment, choice
      and result, which it reads from the origin and not from the wire. `COMMIT_ACCEPT` gives the Machine the
