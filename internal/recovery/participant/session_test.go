@@ -780,6 +780,15 @@ func TestTheEndHidesNoBadMessage(t *testing.T) {
 // The session ends at each call to the disk, and the next message is read into the bytes of the ask, one of
 // another attempt (C77). The step does what it was asked for, and the repeat gets that.
 func TestASessionWhoseBytesAreUsedAgain(t *testing.T) {
+	plain, used := repeatsThatWrite(t, false), repeatsThatWrite(t, true)
+	if plain != used || plain == 0 {
+		t.Fatalf("%d repeats had to write, and %d after the bytes were used again", plain, used)
+	}
+}
+
+// repeatsThatWrite counts the ends of a session after which the repeat had something left to do.
+func repeatsThatWrite(t *testing.T, used bool) (n int) {
+	t.Helper()
 	for _, step := range []uint16{StepPromise, StepRights} {
 		at := 1
 		for all := false; !all; at++ {
@@ -811,6 +820,9 @@ func TestASessionWhoseBytesAreUsedAgain(t *testing.T) {
 			}
 			closes := m.Payload.(record.StepAsk).Closes
 			for i, x := range closes {
+				if !used {
+					break
+				}
 				copy(x.Promise, promiseBytes(t, x.Predecessor, 8, 3))
 				closes[i] = record.StepClose{}
 			}
@@ -823,6 +835,7 @@ func TestASessionWhoseBytesAreUsedAgain(t *testing.T) {
 				}
 			}
 			same := under(t, requestTo(t, step, launch(nodeA, life1)))
+			calls := root.n
 			got, ok := dialled(t, s, controller).asked(t, same).(record.StepAnswer)
 			if !ok {
 				t.Fatalf("step %d, call %d: the repeat gets no answer", step, at)
@@ -830,9 +843,13 @@ func TestASessionWhoseBytesAreUsedAgain(t *testing.T) {
 			if a, _, err := ReadResponse(same, Response{By: same.To, Answer: got.Answer}); err != nil || a.Results[0].Outcome != Done || a.Results[1].Outcome != Done {
 				t.Fatalf("step %d, call %d: %+v, %v", step, at, a, err)
 			}
+			if root.n != calls {
+				n++
+			}
 		}
 		if at < 5 {
 			t.Fatalf("step %d has %d calls", step, at)
 		}
 	}
+	return n
 }
