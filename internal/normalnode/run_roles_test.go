@@ -37,6 +37,7 @@ type runWorld struct {
 	a        *watchedCarrier // A's
 	net      *memNet
 	services int
+	gate     *RunGate // of the last service
 	session  fsapi.SessionID
 }
 
@@ -79,12 +80,14 @@ func newRunWorld(t *testing.T, seed uint64) *runWorld {
 			t.Fatal(err)
 		}
 		c.Journals = NewSharedJournals(disk, segment.OriginLimits{})
+		c.room = newDiskRoom(func(context.Context) (vfs.Space, error) { return vfs.Space{Free: 1 << 40}, nil }, c.Limits)
 		if role == roleA {
 			r.a = &watchedCarrier{SessionCarrier: c.Carrier.(*SessionCarrier)}
 			c.Carrier = r.a
 		}
 		c.runs = &runsConfig{now: time.Now, over: func(tc fsservice.TransactionConfig) (*fsservice.TransactionService, error) {
 			r.services++
+			r.gate = tc.Room.(*RunGate)
 			tc.Log, tc.FreshHistory, tc.Gate = emptyRunLog{}, true, emptyRunLog{}
 			return fsservice.NewTransactionService(tc)
 		}}
@@ -212,6 +215,9 @@ func TestTheRolesJoinTheOneOrder(t *testing.T) {
 	r.net.open(roleA, roleC)
 	if err := r.closure().machine.RunsBlocked(); err != nil {
 		t.Fatalf("behind READY: %v", err)
+	}
+	if room := r.nodes[roleA].r.roles.cfg.room; room == nil || r.gate.disk != room {
+		t.Fatal("the gate holds room that the other writers of A do not see")
 	}
 	r.create("one")
 	if out := r.register(); out.State != fsapi.SessionReady {
