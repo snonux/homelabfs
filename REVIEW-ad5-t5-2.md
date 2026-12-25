@@ -2,7 +2,7 @@
 
 > **What:** second review of T5: the cures of `REVIEW-ad5-t5.md`, and the four steps (`internal/recovery/participant/node.go`), tested with `main` (fdca8ec0, `ad5-promise-sync` in it) merged in.
 > **When:** before the merge, and before T6 sends a request or a daemon makes a `Node`.
-> **Sections:** Verdict; Conditions; The questions; Findings; The cures; What held; Not checked; What ran; The cures of this review, `ad5-t5-cures` c0eff55d; Before T6, `ad5-t6-before` 6626ca5e, with the cut of T6; T6 step 1, the messages, `ad5-t6-1` 3327ada5; T6 step 2, the codecs, `ad5-t6-2` cd9d1b40 (each with its own verdict and conditions).
+> **Sections:** Verdict; Conditions; The questions; Findings; The cures; What held; Not checked; What ran; The cures of this review, `ad5-t5-cures` c0eff55d; Before T6, `ad5-t6-before` 6626ca5e, with the cut of T6; T6 step 1, the messages, `ad5-t6-1` 3327ada5; T6 step 2, the codecs, `ad5-t6-2` cd9d1b40; T6 step 3, the held node, `ad5-t6-3` e3fae822 (each with its own verdict and conditions).
 
 ## Verdict
 
@@ -443,3 +443,47 @@ That would be the wrong name if such a file existed. None does: outside of tests
 - `internal/normalnode` in full: PASS on cd9d1b40, once, without `-race`, 1,037 s beside the quick set.
 
 Not checked: FreeBSD at run time, the fuzz targets beyond their seeds, a real older binary at the other end of a connection.
+
+## T6 step 3, the held node: `ad5-t6-3` e3fae822
+
+Tests: `ad5-review-t6-3-tests` (af16514f). **PASS with conditions.** A held node serves nothing, and without the key a start is as before. C21 to C25 are met.
+
+| | Condition | Due |
+|---|---|---|
+| C26 | 25: the floor of **every** volume is completed, and `COMPLETE` is said only then | before step 4 |
+| C27 | 28, 30: another install error reaches the status; the flaky test waits longer | before step 4 |
+| C28 | 26: no `D3` is answered between the last look and the install | step 6 |
+| C29 | 27, with the author's second point: a stored `D3` holds the node also without the key, and if it cannot be read | step 6, in the change that first stores one |
+| C30 | 29: status or document says what to do for each reason, and `error` is not cut before the second one | step 6, with C15 |
+
+### Findings
+
+**25. Medium: with two volumes the second one is never asked** (`...ShowsTheSecondVolumeIsNeverAsked`).
+1. The node starts; the grants of both volumes are above its floor.
+2. The first one gives `RECOVERY_ONLY`, and `completeFloor` returns.
+3. From then on `Closed` stops at volume 1 with `ErrClosed`. That is taken for "known in full": `COMPLETE`, and nothing is asked again.
+
+So this launch can never take a promise (`ErrIncomplete`), while its status says that all is well. The same if etcd goes away between two reads. An authority may have 64 volumes.
+
+**26. Medium, for step 6: an install over an answered `D3`** (`...ShowsAnInstallOverAnAnsweredGate`). `installOrHold` forgets the steps only **after** the install. A `D3` that comes after the looks is stored and answered, and then the node installs and has its rights. A promise in the same place is safe: the `Authorizer` asks the floor under its lock. *Cure:* forget the steps first, under a lock that `D3` takes too, and then look for a stored `D3`.
+
+**27. Medium, for step 6: a stored `D3` holds nobody without the key either** (`...ShowsAStoredGateHoldsNobody`). There the answer store is not even opened. After `C1` the floor protects such a start, after `D3` nothing does. By reading only: a damaged answer must hold too, as nobody knows whether it was a `D3`.
+
+**28. Low: a stale reason** (`...ShowsAStaleReason`). If the install fails for an error without a name, `installOrHold` returns before `hold`. The status goes on with the old reason, here a wait for etcd that is over. `OTHER` is hardly ever shown. The error was put in by the test; the log has the right one.
+
+**29. Low: why, but not what to do.** Neither status nor document says it: `STORE_FAILED` needs a restart, `CLOSED` only a successor, `NO_AUTHORITY` the file. "`error` has all of them" is not so: it is cut at 120 bytes, mostly inside the first.
+
+**30. Low: a flaky test.** `TestReviewT6ARefusedCertificateHasItsName` failed 1 of 25 times. A refusal is sometimes not seen at the first try, and the next one comes later than the test's 700 ms. With a daemon's 5 s the name was there in 100 of 100 reads, so the product is fine.
+
+### The questions
+
+- **Serves a held node anything?** No. I restarted A, and in another run the node of the guest, with acknowledged data and a promise on the disk. All guest operations on three objects, control and live connections from both peers and the admin operations: nothing served, no byte of the journals changed. Status, readiness and lag answer. NFS and CSI are not wired into this daemon.
+- **Leaves it the hold wrongly?** Not by an old read: each install has a fresh one, also after the file changed. Only by 26 and 27.
+- **`everywhere`:** right for two causes, a late refusal, one bad member beside a good or a slow one. A member that refuses only after the read ended is told as "1 of 2" and stays a wait. A renewed certificate is found, as each failed read brings a new client; none is opened after the end of the daemon.
+- **Key off:** the system calls of two starts, with install and close, in the old and the new tree: the same, but for noise that two runs of the old tree have too. One text differs: `ErrIncomplete` keeps the name of a refused read.
+- **The two open points: step 6 is right for both.** Steps 4 and 5 store and answer nothing, so the second need not come before the session. But it must be in the very change that first stores a `D3`, with 26 and 27.
+
+### What ran
+
+Quick set of c8a7a5e0: PASS, 197 s. `normalnode` in full on e3fae822, four parts at once, without `-race`: all but one of 878 pass, one is skipped. `TestPlacementStalledRefusalStillCounts` failed once ("duplicate control session"). It is older: under load it fails as often on cd9d1b40 (35 of 1,800; here 30).
+Not checked: FreeBSD, a real etcd of three members, power loss.
