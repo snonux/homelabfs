@@ -9,7 +9,7 @@
 > This summary is not normative; the text below decides.
 
 2026-12-24, plan only: nothing in it has run on the lab. Read from `main` at `fd984a34`. Written since, tested and
-reviewed off the lab only: the tools of CN2 and CN4 ([as built](#parts-as-built)).
+reviewed off the lab only: the tools of CN2 and CN4, and written and tested: CN6 ([as built](#parts-as-built)).
 
 ## The canary in short
 
@@ -171,7 +171,7 @@ volume, read-only, until a person has looked at it. A new run takes a new name a
 |---|---|
 | Done | W: `docs/lab/results/YYYYMMDD-canary-rN/` with `plan.json` and hashes, the reviewed copies, journal, driver log, state before and after, the outputs of the workloads, the log of acknowledged writes, the watcher's minutes, metrics, daemon logs, `SHA256SUMS`, `README.md` |
 | Exists | The form of the gate's evidence, `guestgate_eval.py` for gate attempts |
-| Missing | An evaluator for the canary (CN6) |
+| Missing | The writers of the files (CN5, CN7, CN8). The evaluator, the list of files and their forms are `tools/lab/canary_eval.py` ([CN6, built](Canary-plan/03-evidence.md)) |
 | Good | `PASS` computed from the files alone: every step has its result, the minutes have no gap over 3 min, every acknowledged write was read back at the end. The same answer on a second machine |
 | Stops it | A missing, cut or changed file, or a gap: `INCONCLUSIVE`, never `PASS`. A lost or changed entry is `FAIL`, whatever else is missing |
 | Way back | Nothing to undo. Binaries (`*.bin`) and anything that looks like a key are not committed |
@@ -255,6 +255,7 @@ Covered by open tasks, so no new one:
 |---|---|
 | [1](Canary-plan/01-dataset-tool.md) | CN2, `canary-dataset.sh`: the dataset with its quota; the run on real ZFS; **what a person does on f3 before the first apply** |
 | [2](Canary-plan/02-workload.md) | CN4, the smoke list and the paced workload: the round, its log, the verdicts, the cost, what CN5 and CN9 keep to |
+| [3](Canary-plan/03-evidence.md) | CN6, `canary_eval.py`: what a run's evidence holds, **the form of every file that CN5, CN7 and CN8 write**, and how the verdict is computed |
 
 ## Where older documents disagree
 
@@ -286,6 +287,11 @@ Open points, each with the safest default taken. A review may change them.
 | D16 | A failed check at the start of a lifetime (CN4) | nothing is written, also not `FAILED`: a wrong `--dir` must not spoil the log. A failed check in a lifetime is written and stays |
 | D17 | A log line that is damaged right before a `START`, or cut at the log's end (CN4) | taken as torn while written. In an open round: the round is cut, `unknown`. With no round open: the run is `unknown` for good, since the line may have been a `FAILED`. Anywhere else it is `fail` |
 | D19 | A log whose identity file is missing or of another run (CN4) | `unknown`, and nothing more is written: not a loss of the volume, and not shown to be this run |
+| D20 | A file of the evidence that is not the one `SHA256SUMS` names (CN6) | not read: `INCONCLUSIVE`, also if it would have said `FAIL`. Never `PASS` |
+| D21 | A damaged line of the log in the evidence (CN6) | `INCONCLUSIVE`, though the workload's check calls it `fail`: there the log is the witness, here a changed file |
+| D22 | Memory "rising from hour to hour" (CN6) | the mean of the last full hour more than 32 MiB over the second hour's: `INCONCLUSIVE`, for a person to look at |
+| D23 | Skipped rounds (CN6) | more than one skipped for ten that ran: `INCONCLUSIVE` |
+| D24 | A canary with a cut round (D12) (CN6) | `INCONCLUSIVE`: the last check is `unknown` |
 | D18 | A read error in a round that only reads (CN4) | that lifetime is `unknown`; a later check that reads everything decides anew |
 
 ## Not checked
