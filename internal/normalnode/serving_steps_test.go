@@ -38,16 +38,18 @@ type stopLife struct {
 	victim, at  int
 	row         []uint16 // the steps, one behind the answer to the other
 	power       bool     // the journal of the victim takes nothing more from the last answer on
-	floor       *liveFloor
+	floors      [roles]*liveFloor
 
 	journals [roles]*gcDisk
 	link     SnapshotLink
 	rights   []*fence.Participant
 	hash     record.Hash
-	answers  *gcDisk
+	controls [roles]*gcDisk // the promises and the answers of each node
+	answers  *gcDisk        // that of the victim
 	store    *participant.Store
 	door     *participant.Door
 	told     chan struct{}
+	done     map[string]bool // what a client was told is done
 
 	mu      sync.Mutex
 	seen    int
@@ -95,7 +97,7 @@ func (f *liveFloor) Closed(a record.NormalAuthority) error { return f.open(a).Cl
 
 func newStopLife(t *testing.T, seed uint64, snapshot bool, victim, at int, row []uint16, power bool) *stopLife {
 	t.Helper()
-	s := &stopLife{victim: victim, at: at, row: row, power: power, told: make(chan struct{}), mark: -1, raw: map[uint16][]byte{}, answers: newStoreDisk(t, vfs.Config{})}
+	s := &stopLife{victim: victim, at: at, row: row, power: power, told: make(chan struct{}), done: map[string]bool{}, mark: -1, raw: map[uint16][]byte{}}
 	role := 0
 	edit := func(c *RoleConfig) {
 		disk := &gcDisk{faultDisk: &faultDisk{Simulator: c.Journals.(SegmentJournals).Backend.(*vfs.Simulator)}}
@@ -106,15 +108,12 @@ func newStopLife(t *testing.T, seed uint64, snapshot bool, victim, at int, row [
 		if snapshot && role != roleC {
 			carrier.repl.attachSnapshotGate(carrier, nil)
 		}
-		floor := fence.PromiseStore(openFloor{})
-		if role == victim {
-			s.floor = &liveFloor{t: t, root: s.answers, changed: func() { carrier.repl.lease.interrupt(errAuthorityFloor) }}
-			if err := carrier.repl.auth.SetPromiseFloor(s.floor); err != nil {
-				t.Fatal(err)
-			}
-			floor = s.floor
+		s.controls[role] = newStoreDisk(t, vfs.Config{})
+		s.floors[role] = &liveFloor{t: t, root: s.controls[role], changed: func() { carrier.repl.lease.interrupt(errAuthorityFloor) }}
+		if err := carrier.repl.auth.SetPromiseFloor(s.floors[role]); err != nil {
+			t.Fatal(err)
 		}
-		s.givesRights(c, carrier.repl.local, floor)
+		s.givesRights(c, carrier.repl.local, s.floors[role])
 		role++
 	}
 	if snapshot {
@@ -131,7 +130,8 @@ func newStopLife(t *testing.T, seed uint64, snapshot bool, victim, at int, row [
 	})
 	r := s.nodes[victim].r
 	s.hash, s.rights = r.hash, r.roles.rights[r.hash]
-	s.store, s.door = s.doorOf(r.local, s.rights, s.floor)
+	s.answers = s.controls[victim]
+	s.store, s.door = s.doorOf(victim, r.local, s.rights, s.floors[victim])
 	s.hooks()
 	return s
 }
@@ -167,10 +167,10 @@ func (s *stopLife) givesRights(c *RoleConfig, self record.Launch, floor fence.Pr
 	}
 }
 
-// doorOf is the door of launch self at the victim, over the ledger that the node has for its steps.
-func (s *stopLife) doorOf(self record.Launch, rights []*fence.Participant, floor *liveFloor) (*participant.Store, *participant.Door) {
+// doorOf is the door of launch self at the node with role, over the ledger that the node has for its steps.
+func (s *stopLife) doorOf(role int, self record.Launch, rights []*fence.Participant, floor *liveFloor) (*participant.Store, *participant.Door) {
 	s.t.Helper()
-	store, err := participant.OpenStore(s.t.Context(), s.answers, s.authority.Cluster, self.Node)
+	store, err := participant.OpenStore(s.t.Context(), s.controls[role], s.authority.Cluster, self.Node)
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -180,15 +180,15 @@ func (s *stopLife) doorOf(self record.Launch, rights []*fence.Participant, floor
 		s.t.Fatal(err)
 	}
 	if err := door.Open(participant.Config{Self: self, Store: store, Promises: floor.open(s.authority), Revision: func() uint64 { return s.authority.RegistryRevision },
-		Closures: []participant.Closure{{Authority: s.authority, Rights: rights, Ledger: s.hosts[s.victim].ledgerFor(s.authority, self)}}},
+		Closures: []participant.Closure{{Authority: s.authority, Rights: rights, Ledger: s.hosts[role].ledgerFor(s.authority, self)}}},
 		func() error { return nil }); err != nil {
 		s.t.Fatal(err)
 	}
 	return store, door
 }
 
-func (s *stopLife) request(step uint16) participant.Request {
-	self := s.nodes[s.victim].launch
+func (s *stopLife) request(role int, step uint16) participant.Request {
+	self := s.nodes[role].launch
 	c := participant.Close{Predecessor: s.hash}
 	if step == participant.StepPromise || step == participant.StepRights {
 		var err error
@@ -203,7 +203,7 @@ func (s *stopLife) request(step uint16) participant.Request {
 // hooks see everything that happens at the victim.
 func (s *stopLife) hooks() {
 	self := s.nodes[s.victim].launch.Node
-	s.net.closed = s.closed
+	s.net.closed = func() bool { return s.closed(roleA, roleB, roleC) }
 	s.net.refuse.set(func(f transport.Frame) error {
 		if f.Source == self || f.Destination == self {
 			s.happens()
@@ -315,7 +315,7 @@ func (s *stopLife) stop() {
 }
 
 func (s *stopLife) ask(step uint16) {
-	got, err := askDoor(context.Background(), s.door, s.request(step))
+	got, err := askDoor(context.Background(), s.door, s.request(s.victim, step))
 	var a participant.Answer
 	if err == nil {
 		a, err = participant.DecodeAnswer(got.Answer)
@@ -340,16 +340,16 @@ func (s *stopLife) admitsNothing() {
 	}
 }
 
-// closed: the promise of the victim closes the authority there. No session with it begins any more.
-func (s *stopLife) closed() bool {
-	return errors.Is(s.floor.Closed(s.authority), promise.ErrClosed)
+// closed: a promise of one of these nodes closes the authority there. No session with it begins any more.
+func (s *stopLife) closed(of ...int) bool {
+	return slices.ContainsFunc(of, func(i int) bool { return errors.Is(s.floors[i].Closed(s.authority), promise.ErrClosed) })
 }
 
 // opens gives A the sessions again that a refusal ended.
 func (s *stopLife) opens() {
 	s.net.settle()
 	for _, i := range []int{roleB, roleC} {
-		if s.closed() && (s.victim == roleA || s.victim == i) {
+		if s.closed(roleA, i) {
 			continue
 		}
 		at := [2]int{roleA, i}
@@ -379,7 +379,11 @@ func (s *stopLife) does(i int, command fsapi.Command) fsapi.Errno {
 }
 
 func (s *stopLife) writes(i int, name string) fsapi.Errno {
-	return s.does(i, fsapi.Command{Operation: fsapi.Create, Name: name, Mode: 0o644, Flags: clientFlags})
+	code := s.does(i, fsapi.Command{Operation: fsapi.Create, Name: name, Mode: 0o644, Flags: clientFlags})
+	if code == fsapi.OK {
+		s.done[name] = true
+	}
+	return code
 }
 
 func (s *stopLife) reads(i int) fsapi.Errno {
@@ -579,12 +583,12 @@ func (s *stopLife) starts() {
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	store, door := s.doorOf(self, again, floor)
+	store, door := s.doorOf(s.victim, self, again, floor)
 	if err := store.Held(s.hash); !errors.Is(err, participant.ErrGatesStopped) || errors.Is(err, participant.ErrGatesUnanswered) {
 		s.t.Fatal("the next launch may install it: ", err)
 	}
 	for step, raw := range s.raw {
-		if got, err := askDoor(s.t.Context(), door, s.request(step)); err != nil || !bytes.Equal(got.Answer, raw) {
+		if got, err := askDoor(s.t.Context(), door, s.request(s.victim, step)); err != nil || !bytes.Equal(got.Answer, raw) {
 			s.t.Fatalf("%s at the next launch: %v", stepNames[step], err)
 		}
 	}
@@ -595,14 +599,18 @@ func (s *stopLife) starts() {
 	}
 }
 
+// missed: this life was over before its point.
+func (s *stopLife) missed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.seen < s.at
+}
+
 // runs is one life with its judgement.
 func (s *stopLife) runs() {
 	s.t.Helper()
 	s.life()
-	s.mu.Lock()
-	missed := s.seen < s.at
-	s.mu.Unlock()
-	if missed {
+	if s.missed() {
 		s.stop() // this life was shorter: it is asked at its end
 	}
 	select {
