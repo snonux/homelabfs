@@ -169,14 +169,14 @@ func TestReviewEl5TheDearestRemoves(t *testing.T) {
 					f.ok(fsapi.Command{Operation: fsapi.SymlinkOp, Parent: root, Name: long(i), Data: []byte(strings.Repeat("t", 4095))})
 				case "link":
 					if i == 0 {
-						f.write(long(0), 100)
+						_ = f.write(long(0), 100)
 						continue
 					}
 					f.ok(fsapi.Command{Operation: fsapi.LinkOp, Object: f.id(long(0)), Parent: root, Name: long(i), Destination: root, NewName: long(i)})
 				case "directory":
 					f.ok(fsapi.Command{Operation: fsapi.Mkdir, Parent: root, Name: long(i), Mode: 0o700})
 				default:
-					f.write(long(i), 100)
+					_ = f.write(long(i), 100)
 				}
 			}
 			low := freeIn(t, f.base)
