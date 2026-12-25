@@ -148,7 +148,7 @@ func TestAMarkThatNobodyRepeats(t *testing.T) {
 	if _, err := door.Shut(x); !errors.Is(err, ErrAsked) {
 		t.Fatal(err)
 	}
-	if m := door.place.marks[x]; m.first != first || time.Until(m.until) > 50*time.Millisecond {
+	if m := door.place.marks[x]; m.first != first || !m.until.After(first) || time.Until(m.until) > 50*time.Millisecond {
 		t.Fatalf("%+v", m)
 	}
 	leave()

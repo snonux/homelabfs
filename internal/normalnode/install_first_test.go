@@ -150,7 +150,7 @@ func TestATryThatFindsThePromisesTakenGoesFirst(t *testing.T) {
 	if _, err := askDoor(t.Context(), n.takeover.door, ask); !errors.Is(err, participant.ErrInstalling) {
 		t.Fatalf("asked before its next try: %v", err)
 	}
-	if _, err := n.installOrHold(t.Context(), successorOf(h)); !errors.Is(err, promise.ErrClosed) { // by that promise
+	if _, err := n.installOrHold(t.Context(), successorOf(h)); !errors.Is(err, promise.ErrClosed) || errors.Is(err, participant.ErrAsked) { // by that promise
 		t.Fatal(err)
 	}
 	if err := n.knowClosure(h.auth); err != nil {
@@ -169,11 +169,15 @@ func TestAnInstallMeetsAnother(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	n.takeover.installed() // so it wants to put its steps behind the door as well
 	if err := h.triedAtOnce(n); !errors.Is(err, participant.ErrOtherInstall) || errors.Is(err, participant.ErrAsked) {
 		t.Fatal(err)
 	}
 	h.held(n, HeldInstalling, FloorComplete)
 	done(false)
+	if err := n.knowClosure(h.auth); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := askDoor(t.Context(), h.steps(n), h.ask(n, participant.StepGate)); err != nil {
 		t.Fatal(err)
 	}
@@ -204,5 +208,34 @@ func TestAnI3WithoutAChanceLeavesNoMark(t *testing.T) {
 	}
 	if calls < 4 {
 		t.Fatal(calls)
+	}
+}
+
+// The install of an I3 leaves its mark beside a step, and that step stops the gates under the very authority.
+// Its next try is refused before the door, and takes the mark back.
+func TestAnI3TakesItsMarkBack(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	n := h.promisable()
+	door, ask := h.steps(n), h.ask(n, participant.StepGate)
+	calls := 0
+	n.emergencyBarred = func() error {
+		if calls++; calls == 2 { // the place is taken, and nothing has stopped yet
+			if err := n.repl.Install(h.auth); !errors.Is(err, participant.ErrAsked) {
+				t.Errorf("beside a step: %v", err)
+			}
+		}
+		return nil
+	}
+	if _, err := askDoor(t.Context(), door, ask); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := askDoor(t.Context(), door, ask); !errors.Is(err, participant.ErrInstalling) {
+		t.Fatalf("before the install that waits: %v", err)
+	}
+	if err := n.repl.Install(h.auth); !errors.Is(err, participant.ErrGatesStopped) {
+		t.Fatal(err)
+	}
+	if _, err := askDoor(t.Context(), door, ask); err != nil {
+		t.Fatal(err)
 	}
 }
