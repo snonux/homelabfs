@@ -73,6 +73,13 @@
 # and "result STEP rc=N" after each apply, so rollback can resume an apply
 # that was cut short. Exit status: 0 done, 1 failed (STOP), 2 refused or
 # usage, 3 pinned. Never: firewalld changes, a reboot, a service start.
+#
+# A canary (task rk5, docs/design/Canary-plan.md) is a run named
+# canary-YYYYMMDD-rN. It takes only what a canary does on Rocky: prep-net,
+# rollback without --packages, status, pin-check, lan-check and boot-check.
+# The packages, the LAN pin and the NetworkManager drop-in are the window's
+# (W1) and stay as it left them: for a canary those actions are refused before
+# anything is read. For a run named nfs7-* nothing differs.
 set -euo pipefail
 
 ROOT=
@@ -95,8 +102,13 @@ BOOT_WAIT=${HFS_NFS7_BOOT_WAIT:-120}
 
 APPLY=0 RUN='' PACKAGES=0 ACTION='' WITH_NIC=0 LAN_UUID=''
 
+# usage: a window's line as it always was; the canary's own only for a name
+# that begins like one.
 usage() {
-	echo "Usage: nfs7-rocky.sh {dry-run|prep-packages|prep-net|rollback|status|pin-check|lan-pin|lan-check|lan-unpin|nm-private|boot-check} --run nfs7-YYYYMMDD-rN [--apply] [--packages] [--with-nic]" >&2
+	case $RUN in
+	canary*) echo "Usage: nfs7-rocky.sh {prep-net|rollback|status|pin-check|lan-check|boot-check} --run canary-YYYYMMDD-rN [--apply] [--with-nic]" >&2 ;;
+	*) echo "Usage: nfs7-rocky.sh {dry-run|prep-packages|prep-net|rollback|status|pin-check|lan-pin|lan-check|lan-unpin|nm-private|boot-check} --run nfs7-YYYYMMDD-rN [--apply] [--packages] [--with-nic]" >&2 ;;
+	esac
 	exit 2
 }
 say() { printf '%s\n' "$*"; }
@@ -136,9 +148,19 @@ parse() {
 		esac
 		shift
 	done
-	[[ $RUN =~ ^nfs7-[0-9]{8}-r[0-9]{1,3}$ ]] || usage
+	[[ $RUN =~ ^(nfs7|canary)-[0-9]{8}-r[0-9]{1,3}$ ]] || usage
+	[[ $RUN != canary-* ]] || canary_may
 	KEEP=$KEEP_BASE/$RUN
 	JOURNAL=$KEEP/rocky.journal
+}
+
+# canary_may: what a canary may ask of Rocky. Everything else is W1's.
+canary_may() {
+	case $ACTION in
+	prep-net | rollback | status | pin-check | lan-check | boot-check) ;;
+	*) refuse "a canary does not $ACTION on Rocky: packages, the LAN pin and the drop-in are the window's and stay" ;;
+	esac
+	[ "$PACKAGES" = 0 ] || refuse "a canary installed no package: rollback takes no --packages"
 }
 
 # proc_state DIR: the State letter in DIR/status (of a process or a thread),

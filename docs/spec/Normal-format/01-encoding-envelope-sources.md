@@ -377,7 +377,8 @@ exclusion or preservation; those are verified by the RC17 machine.
 then features:u64 forms the exact 24-byte normal capability descriptor. Two
 `features` values exist: 1 (normal records only, the representation descriptor
 of the ez3 helpers) and 3 (normal records plus normal control, required by a
-runtime Endpoint; [control bodies](02-control-async-release-transition.md#control-bodies-r01-addendum)). Any missing
+runtime Endpoint; [control bodies](02-control-async-release-transition.md#control-bodies-r01-addendum)). The codec
+also knows 7, 15 and 18 ([Transport](../Transport.md)), which no key offers. Any missing
 or unknown version, and any other `features` value, fails. This is an
 indivisible upgrade binding; only a runtime normal Endpoint (`transport.Config.Normal`,
 off by default, task 135) advertises and negotiates it, with features 3

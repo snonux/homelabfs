@@ -150,8 +150,8 @@ Rules common to all rows:
   newer allocation, not elapsed time.
 
 The close messages are conceptual inputs. RC08 models them as typed Go inputs
-to the close/serving gate machine. A wire encoding, if one is needed, is
-transition-manifest work (RC02), not part of this addendum.
+to the close/serving gate machine. The wire encoding of `D3`, `D4`, `C1` and `C2` is in
+[part 12](12-participant-messages.md) (2026-12-25; before, it was left to RC02).
 
 ### Detected versus fence-completed records (P7)
 

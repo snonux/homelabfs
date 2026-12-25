@@ -187,7 +187,7 @@ func decide(l Lineage, f Floor, p record.TransitionPromise, body []byte) decisio
 		d.outcome = Accepted
 	case p.Epoch == ef && p.Term == tf && f.promiseAtTop():
 		d.outcome = Conflict
-	case p.Epoch == ef && p.Term == tf && low: // the counter floor may be the attempt's own reservation
+	case p.Epoch == ef && p.Term == tf && low: // the counter floor may be the attempt's own grant
 		d.outcome = LowRevision
 	case p.Epoch == ef && p.Term == tf:
 		d.outcome, d.grant = Accepted, true

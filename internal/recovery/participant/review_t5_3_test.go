@@ -33,14 +33,15 @@ func onePredecessor(t testing.TB, step uint16, to record.Launch, a record.Normal
 	return r
 }
 
-// Finding 5. REFUSED(registry-revision) is said to be for good. Etcd holds the attempt's own reservation, as it does from D2 on. The
-// next start of the node writes it as a counter floor, and the row for that floor looks at the revision too: the same promise stays refused.
+// Finding 5. REFUSED(registry-revision) is said to be for good. Etcd holds the attempt's own grant (from Allocate or Activate; the
+// reservation of D2 writes none). The next start of the node writes it as a counter floor, and the row for that floor looks at the revision
+// too: the same promise stays refused.
 func TestReviewT53NeverIsNotTakenBackAfterARestart(t *testing.T) {
 	first, later, a := launch(nodeC, life1), launch(nodeC, life2), authority(0x20)
 	disk, grants := newDisk(t, 1, vfs.Lose), &etcd{epoch: map[byte]uint64{}}
 	d, _ := startOver(t, disk, first, grants, a)
 	handle(t, d, onePredecessor(t, StepPromise, first, a, 8, 4, 2, 1))
-	grants.epoch[0x20] = 5 // attempt 9 reserves
+	grants.epoch[0x20] = 5 // a grant for attempt 9
 	_, err := d.node.Handle(t.Context(), onePredecessor(t, StepPromise, first, a, 9, 3, 5, 1))
 	var why *Refusal
 	if !errors.As(err, &why) || why.Reason != ReasonRevision {
@@ -259,7 +260,7 @@ func TestReviewT53NeitherTheRevisionNorTheFloorFalls(t *testing.T) {
 // What held: C1 of the largest size that is taken is followed by a C2 that fits, also when the floor rises or the node starts again between them,
 // whatever the outcome.
 func TestReviewT53SizeOfC2BehindC1(t *testing.T) {
-	const most = 5850
+	const most = 5850 - (1<<20-maxRecordBytes+record.NormalRefSize-1)/record.NormalRefSize // 5850 at the limit of 1 MiB, less what T6 took off
 	for _, between := range []string{"restart", "higher floor"} {
 		x, z := authority(0x20), authority(0x30)
 		disk, self := newDisk(t, 1, vfs.Lose), launch(nodeA, life1)
