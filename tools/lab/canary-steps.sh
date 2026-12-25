@@ -628,3 +628,73 @@ canary_kept() {
 	canary_end
 	say "RESULT KEPT CLOSED $RUN: nothing was removed; what stays is in $E/KEPT.md"
 }
+
+# --- the read-only runs before the first prepare (D5 of the second review) --------------
+# Each is one command, takes no --apply, sends only reads, and keeps its answers
+# in a new folder of the run (KIND-TIME-PID). The order: check, state (twice, a
+# day apart), texts, dry-dataset, dry-net, then prepare and cleanup without --apply.
+
+reads_begin() {
+	reads_dir "$1"
+	STEPS=$D
+}
+# one NAME LAST CMD...: a read whose reason is said; 1 if it does not count.
+one() {
+	rd "$@" && return 0
+	say "$RD_WHY"
+	return 1
+}
+
+# canary_state: the state texts of both hosts, compared with the newest earlier
+# answer of this action. After D4 two reads of a quiet lab must be the same.
+canary_state() {
+	local prev h diff
+	prev=$(find "$E" -maxdepth 1 -type d -name 'state-*' | LC_ALL=C sort | tail -n 1)
+	reads_begin state
+	state_read "${D##*/}" || { say "RESULT STOP state: a host was not read to its end ($D)"; return 1; }
+	[ -n "$prev" ] || { say "RESULT FIRST state: both hosts read into $D; run it again later to compare"; return 0; }
+	diff=$(for h in f3 rocky; do diff "$prev/$h.txt" "$D/$h.txt" | sed "s/^/$h: /"; done 2>&1)
+	[ -n "$diff" ] || { say "RESULT SAME state: both hosts as in $prev ($D)"; return 0; }
+	say "$diff"
+	say "RESULT DIFFERS state: not as in $prev (above: < then, > now; $D). cleanup would stop at such a difference"
+	return 1
+}
+
+# canary_texts: the reading texts of cleanup with this run's names. Before a
+# prepare nothing is there: "absent", no call, no file. It shows ps, sha256
+# and wc on the hosts, and each last line through the login shell.
+canary_texts() {
+	local h bad=0 r=hfs-nfs7-$RUN
+	reads_begin texts
+	for h in f3 rocky; do one "calls-$h" '^== end$' "${h}_text" "$(text_of calls "$T_CALLS")" || bad=1; done
+	one sums-f3 '^== end$' f3_text "$(text_of sums "$T_SUMS" "$r/bin/homelabfs $r/bin/nfs7-serve.sh $r/bin/homelabfs.part")" || bad=1
+	one sums-rocky '^== end$' rocky_text "$(text_of sums "$T_SUMS" "$r/bin/nfs7-client.py")" || bad=1
+	one volume '^== end$' f3_text "$(text_of volume "$T_VOLUME" "$CVOL")" || bad=1
+	one fetch-f3 '^== end$' f3_text "$(text_of fetch "$T_FETCH" "$(f3_names | paste -sd' ' -)")" || bad=1
+	one fetch-rocky '^== end$' rocky_text "$(text_of fetch "$T_FETCH" "$(rocky_names | paste -sd' ' -)")" || bad=1
+	[ "$bad" = 0 ] || { say "RESULT STOP texts: a text did not come to its last line (above; $D)"; return 1; }
+	say "RESULT READ texts: seven answers, each with its last line, in $D"
+}
+
+# The dry runs of the tools that prepare calls first. They pass with the
+# tool's own last line and no FAIL or REFUSED line.
+dry_one() {
+	local rc=0
+	one "$@" || rc=1
+	! grep -E '^(FAIL|REFUSED) ' "$RD" || rc=1
+	return "$rc"
+}
+canary_dry_dataset() {
+	reads_begin dry-dataset
+	dry_one dataset '^RESULT DRY RUN create: nothing was done$' f3_tool canary-dataset.sh create --run "$RUN" ||
+		{ say "RESULT STOP dry-dataset: the dry run of canary-dataset.sh create did not pass ($D)"; return 1; }
+	say "RESULT PASS dry-dataset: canary-dataset.sh create would run; nothing was changed ($D)"
+}
+canary_dry_net() {
+	local bad=0
+	reads_begin dry-net
+	dry_one jail '^RESULT DRY RUN dry-run: nothing was done$' f3_tool nfs7-jail.sh dry-run --run "$RUN" || bad=1
+	dry_one prep-net '^RESULT DRY RUN prep-net: nothing was done$' rocky_tool nfs7-rocky.sh prep-net --run "$RUN" || bad=1
+	[ "$bad" = 0 ] || { say "RESULT STOP dry-net: a dry run did not pass (above; $D)"; return 1; }
+	say "RESULT PASS dry-net: nfs7-jail.sh apply and nfs7-rocky.sh prep-net would run; nothing was changed ($D)"
+}

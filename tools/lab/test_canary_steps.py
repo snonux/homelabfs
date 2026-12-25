@@ -83,6 +83,8 @@ def staged():
     sys.exit(subprocess.run(['sh', '-c', line.replace('/var/tmp/', tmp + '/')], input=data).returncode)
 
 def jail():
+    if words[0] == 'dry-run':
+        return print('DRY RUN: nothing is changed (add --apply)\n+ jail -c name=hfsnfs7\nRESULT DRY RUN dry-run: nothing was done')
     if words[0] == 'apply':
         note(keep, 'jail.journal', 'intent jail-apply')
         os.makedirs(rundir + '/var/tmp', exist_ok=True)
@@ -106,6 +108,8 @@ def jail():
     print('PASS rollback')
 
 def net():
+    if '--apply' not in words:
+        return print('DRY RUN: nothing is changed (add --apply)\n+ nft -f\nRESULT DRY RUN %s: nothing was done' % words[0])
     os.makedirs(keep, exist_ok=True)
     if words[0] == 'prep-net':
         note(keep, 'rocky.journal', 'result prep-net-conn rc=0')
@@ -158,7 +162,7 @@ elif host == 'f3' and words and '# nfs7-jail.sh' in head:
 elif host == 'f3' and words and '# nfs7-serve.sh' in head:
     key, play = {'cleanup': 'vol-cleanup'}.get(words[0], words[0]), serve
 elif host == 'rocky' and words and words[0] in ('prep-net', 'rollback'):
-    key, play = {'rollback': 'net-rollback'}.get(words[0], words[0]), net
+    key, play = {'rollback': 'net-rollback'}.get(words[0], words[0]) + ('' if '--apply' in words else '-dry'), net
 elif 'umask 077;' in cmd and 'cat >' in cmd:
     key, play = 'stage-' + re.search(r'cat >\S*/([^/\' ]+)\.part ', cmd).group(1), staged
 else:
@@ -459,6 +463,54 @@ class Prepare(Steps):
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn('canary-dataset.sh verify:', p.stdout)
         self.assertNotIn('settled', ' '.join(self.journal()))
+
+
+class Reads(Steps):
+    """D5: one command for each read-only run before the first prepare; its answers stay in a folder of the run."""
+
+    def reads(self, action, rc, last):
+        now = self.hosts_now()
+        p = self.act(action)
+        self.assertEqual(p.returncode, rc, p.stdout + p.stderr)
+        self.assertRegex(p.last, last)
+        self.assertEqual((p.changing, self.hosts_now(), self.journal(), self.lock.read_text()), ([], now, [], 'no run yet\n'))
+        return p, sorted(self.e.glob(action + '-*'))
+
+    def test_the_read_only_runs_change_nothing(self):
+        p, d = self.reads('state', 0, r'^RESULT FIRST state: both hosts read into \S+; run it again later to compare$')
+        self.assertEqual(len(d), 1)
+        self.assertIn('== jails\n', (d[0] / 'f3.txt').read_text())
+        time.sleep(1.1)  # a folder's name has the second
+        p, d = self.reads('state', 0, r'^RESULT SAME state: both hosts as in \S+')
+        self.assertEqual(len(d), 2)
+        (self.t / 'hoststate/f3/jls').write_text('other\n')
+        time.sleep(1.1)
+        p, d = self.reads('state', 1, r'^RESULT DIFFERS state: not as in \S+')
+        self.assertIn('f3: > other', p.stdout)
+        p, d = self.reads('texts', 0, r'^RESULT READ texts: seven answers, each with its last line, in \S+$')
+        got = {f.name.split('-', 1)[1]: f.read_text() for f in d[0].glob('*.txt')}
+        self.assertEqual(sorted(got), ['calls-f3.txt', 'calls-rocky.txt', 'fetch-f3.txt', 'fetch-rocky.txt', 'sums-f3.txt', 'sums-rocky.txt', 'volume.txt'])
+        self.assertEqual(got['volume.txt'], 'VOLUME absent\n== end\n')
+        self.assertEqual(got['calls-f3.txt'], '== calls\n== end\n')
+        self.assertIn('hfs-nfs7-%s/bin/homelabfs absent\n' % RUN, got['sums-f3.txt'])
+        self.assertIn('== absent hfs-nfs7-keep/%s/dataset.journal\n' % RUN, got['fetch-f3.txt'])
+        p, d = self.reads('dry-dataset', 0, r'^RESULT PASS dry-dataset: canary-dataset.sh create would run; nothing was changed')
+        p, d = self.reads('dry-net', 0, r'^RESULT PASS dry-net: nfs7-jail.sh apply and nfs7-rocky.sh prep-net would run; nothing was changed')
+        self.assertEqual(sorted(s[0] for s in p.steps), ['jail-dry-run', 'prep-net-dry'])
+        for action in ('state', 'texts', 'dry-dataset', 'dry-net'):
+            p = self.act(action, '--apply')
+            self.assertEqual((p.returncode, p.steps), (2, []))
+            self.assertIn('only reads: it takes no --apply', p.stderr)
+
+    def test_a_read_only_run_that_does_not_pass(self):
+        (self.t / 'hoststate/f3/ps').write_text('FAILED ps\n')
+        self.reads('texts', 1, r'^RESULT STOP texts: a text did not come to its last line')
+        self.zfs(dict(json.loads((self.t / 'fake/zfs.json').read_text()), pools={'zroot': {'size': 100 * base.GIB, 'free': base.GIB, 'health': 'ONLINE'}}))
+        self.reads('dry-dataset', 1, r'^RESULT STOP dry-dataset')
+        (self.t / 'kill').write_text('')
+        p = self.act('dry-net', kill='prep-net-dry 1 fail')
+        self.assertEqual(p.returncode, 1)
+        self.assertRegex(p.last, r'^RESULT STOP dry-net')
 
 
 class Kills(Steps):

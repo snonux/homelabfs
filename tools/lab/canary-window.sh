@@ -9,6 +9,7 @@
 #   canary-window.sh prepare --run RUN [--apply]   dataset, jail, network, volume; no daemon
 #   canary-window.sh cleanup --run RUN [--apply]   takes back what the journal names
 #   canary-window.sh kept    --run RUN --apply     a person closes a canary that keeps something
+#   canary-window.sh state|texts|dry-dataset|dry-net --run RUN   read-only, before the first prepare
 #
 # RUN is canary-YYYYMMDD-rN. plan writes the evidence directory on this machine
 # and only with --apply; check and status only read. prepare, cleanup and kept
@@ -46,7 +47,7 @@ NAME_RE='^canary-([0-9]{8})-(r[0-9]{1,3})$'
 # made, before anything else of this checkout is read (as guestgate.sh's).
 canary_handoff() {
 	local args=("$@") run='' e='' copy
-	case ${1-} in check | status | prepare | cleanup | kept) ;; *) return 0 ;; esac
+	case ${1-} in check | status | prepare | cleanup | kept | state | texts | dry-dataset | dry-net) ;; *) return 0 ;; esac
 	while [ $# -gt 0 ]; do
 		case $1 in --run) run=${2-} ;; --evidence) e=${2-} ;; esac
 		shift
@@ -148,7 +149,7 @@ echo "== zfs calls"; p=$(ps -ax -ww -o pid= -o args=) || p="FAILED ps"; printf "
 # --- arguments, plan ---------------------------------------------------------------------
 
 usage() {
-	sed -n '6,11p' "$CANARY_SELF" >&2
+	sed -n '6,12p' "$CANARY_SELF" >&2
 	exit 2
 }
 
@@ -891,6 +892,11 @@ canary_main() {
 		[ "$APPLY" = 0 ] || die "$ACTION only reads: it takes no --apply"
 		canary_plan_ok
 		"$ACTION"
+		;;
+	state | texts | dry-dataset | dry-net)
+		[ "$APPLY" = 0 ] || die "$ACTION only reads: it takes no --apply"
+		canary_plan_ok
+		"canary_${ACTION//-/_}"
 		;;
 	prepare | cleanup | kept)
 		canary_plan_ok
