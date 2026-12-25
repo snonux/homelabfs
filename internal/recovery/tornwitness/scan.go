@@ -415,6 +415,15 @@ func streamOf(dir string) (s record.OriginStream, ok bool) {
 	return s, strings.HasSuffix(segment.OriginDirectory(s), "/"+strings.Join(parts, "/"))
 }
 
+// LossTree is where the notes of a loss and the marks lie, each in its journal's directory.
+const LossTree = lostTree
+
+// ShortMarkName is the name of a ShortMark in that directory; every other file is a note.
+const ShortMarkName = shortMarkName
+
+// StreamOfDirectory returns the journal whose directory in one of the trees dir is.
+func StreamOfDirectory(dir string) (record.OriginStream, bool) { return streamOf(path.Clean(dir)) }
+
 func isStreamFile(e vfs.Entry) bool {
 	_, _, ok := streamFile(e.Name)
 	return ok

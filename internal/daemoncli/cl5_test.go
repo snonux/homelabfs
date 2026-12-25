@@ -1,12 +1,19 @@
 package daemoncli
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
+
+	"git.buetow.org/homelabfs/internal/admin"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -242,4 +249,122 @@ func TestCl5WhatTheEmergencyToolsLeft(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+// A journal that ends in zeros of a frame's full length is not a cut end. The command refuses it,
+// says that it stays so, and moves nothing.
+func TestCl5ZerosStayRefused(t *testing.T) {
+	s := newCatchUpCluster(t)
+	earlier := s.writeEarlier(1, uuidN(201), 5)
+	s.run(retentionServeOptions)
+	s.converged(1, earlier, 5)
+	s.stop()
+	size := len(nextFrame(t, earlier, 6))
+	s.tear(1, earlier, 6, make([]byte, size), size)
+	for _, args := range [][]string{nil, {"--journal", earlier.Journal.String()}} {
+		out, err := s.command(1, "journal-repair-tail", args...)
+		if !errors.Is(err, ErrJournalRefused) || !strings.Contains(err.Error(), "ends in zeros after a power cut is among these and stays refused") {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	if raw, err := os.ReadFile(s.framePath(1, "origin-v3", earlier, 6)); err != nil || len(raw) != size {
+		t.Fatalf("the zeros were moved: %d bytes, %v", len(raw), err)
+	}
+}
+
+// Task cl5, status: replication-lag of a running daemon says which journals are marked, when
+// and why: the mark of the short journal first, then the notes. A node without a note says
+// nothing of it.
+func TestCl5TheStatusSaysWhatIsMarked(t *testing.T) {
+	s, old, ofA := cl5Short(t)
+	before := time.Now().Add(-2 * time.Second)
+	if out, err := s.cl5Mark(old, "4"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	s.restart(retentionServeOptions)
+	s.retention(1)
+	r, err := s.lagOf(1)
+	if err != nil || r.ReplicationLag == nil || r.ReplicationLag.MarkedUnread != "" {
+		t.Fatalf("%+v %v", r, err)
+	}
+	marked := r.ReplicationLag.Marked
+	if len(marked)+r.ReplicationLag.MarkedOmitted < 3 || len(marked) < 2 { // the mark, and a note for the old journal and for the copy of A's
+		t.Fatalf("%+v", r.ReplicationLag)
+	}
+	first := marked[0]
+	if first.Mark != "short" || first.StreamJournal != old.Journal.String() || first.StreamOrigin != s.configs[1].NodeID || first.EndsAt != 4 || !strings.Contains(first.Why, "journal-repair-tail --mark-lost") {
+		t.Fatalf("%+v", first)
+	}
+	journals := map[string]bool{}
+	for _, m := range marked[1:] {
+		when, err := time.Parse(time.RFC3339, m.When)
+		if m.Mark != "loss" || err != nil || when.Before(before) || !strings.Contains(m.Why, "ends at frame 4") {
+			t.Fatalf("%+v %v", m, err)
+		}
+		journals[m.StreamJournal] = true
+	}
+	if !journals[old.Journal.String()] || !journals[ofA.Journal.String()] {
+		t.Fatalf("%+v", marked)
+	}
+	s.retention(0)
+	if r, err := s.lagOf(0); err != nil || r.ReplicationLag == nil || r.ReplicationLag.Marked != nil || r.ReplicationLag.MarkedOmitted != 0 {
+		t.Fatalf("a node without a note: %+v %v", r, err)
+	}
+	s.stop()
+}
+
+// The list is bounded and fits the reply, a file that is no note of a journal is said, and
+// without the tree the reply is the hook's.
+func TestCl5MarkedLag(t *testing.T) {
+	control := t.TempDir()
+	plain := admin.ReplicationLag{Enabled: true, Disconnected: []string{}, Entries: []admin.LagEntry{}}
+	hook := func(context.Context) (admin.ReplicationLag, error) { return plain, nil }
+	got, err := markedLag(control, hook)(t.Context())
+	if want, _ := json.Marshal(plain); err != nil || !bytes.Equal(must(json.Marshal(got)), want) {
+		t.Fatalf("without a note: %+v %v", got, err)
+	}
+	if _, err := markedLag(control, func(context.Context) (admin.ReplicationLag, error) { return plain, errors.New("no") })(t.Context()); err == nil {
+		t.Fatal("the hook's error is gone")
+	}
+	stream := record.OriginStream{Cluster: uuidN(1), Volume: uuidN(2), Generation: uuidN(3), Configuration: uuidN(4), Epoch: 7, Origin: uuidN(5)}
+	root := filepath.Join(control, "normal-journal")
+	for n := range 40 {
+		stream.Journal = uuidN(byte(100 + n))
+		dir := filepath.Join(root, "replica-lost-v3"+strings.TrimPrefix(segment.OriginDirectory(stream), "origin-v3"))
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "lost"), []byte(strings.Repeat("ä\n", 300+n*100)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "replica-lost-v3", "stray"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "replica-lost-v3"+strings.TrimPrefix(segment.OriginDirectory(stream), "origin-v3"), "short"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err = markedLag(control, hook)(t.Context())
+	if err != nil || len(got.Marked) != maxMarksShown || got.MarkedOmitted != 40-maxMarksShown || !got.Fits() {
+		t.Fatalf("%d shown, %d omitted, fits %v, %v", len(got.Marked), got.MarkedOmitted, got.Fits(), err)
+	}
+	all, err := journalMarks(root)
+	if err == nil || !strings.HasPrefix(got.MarkedUnread, "2 files are no note or mark of a journal: ") || !strings.Contains(err.Error(), "stray is in no journal's directory") || !strings.Contains(err.Error(), "not a mark of format") {
+		t.Fatalf("%q\n%v", got.MarkedUnread, err)
+	}
+	if len(all) != 40 || !strings.Contains(all[39].Why+all[0].Why, "the note's text was not read") {
+		t.Fatalf("%d notes: a note that is too long to read is not listed", len(all))
+	}
+	for _, m := range got.Marked {
+		if len(m.Why) > maxWhyBytes+3 || !utf8.ValidString(m.Why) || strings.Contains(m.Why, "\n") {
+			t.Fatalf("%q", m.Why)
+		}
+	}
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
 }

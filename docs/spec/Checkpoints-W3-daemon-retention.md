@@ -10,7 +10,7 @@
 > `segment.OriginSource.Reopen` or `Replication.Install`, or before wiring the
 > loop into the daemon.
 > Sections: one pass, the authority lease, a promise and a pass, own-stream
-> evidence, files a trim writes, a torn earlier journal, what retains, decisions, failures, default path, what a delivery
+> evidence, files a trim writes, a torn earlier journal (with the mark of a short own journal, what the emergency tools leave, and the status), what retains, decisions, failures, default path, what a delivery
 > pass costs, tests, not done.
 
 2026-12-22. First slice of W3 (recovery split), changed after durability review
@@ -387,7 +387,7 @@ restart driver finds it.
 - With `all_origin_checkpoints` a baseline that no manifest names, left by a publication
   that was cut off, refuses if it has the journal's ID.
 - `journal-repair-tail` refuses bytes of full length that are wrong, zeros among them, on purpose
-  (decided 2026-12-25). On ZFS a power cut does not make a tail of zeros. The new length of a
+  (decided 2026-12-25; r15-4d4, Z1), and says in that refusal that the rule to take them is not built (`TestCl5ZerosStayRefused`). On ZFS a power cut does not make a tail of zeros. The new length of a
   file and its bytes change in the same transaction, a transaction group is on the disk whole
   or not at all, and an fsync that was cut off replays a beginning of the intent log. So what
   is left is no file, an empty one, the beginning of the frame, or all of it. This is by
@@ -426,7 +426,7 @@ has none, so one loss does not stop every later repair.
 directory, and of which nothing was confirmed, gets none: the node has no word of it. A replica with more
 than the torn origin has never counts as current, and gets the whole frames once in each session.
 *Still open:* if the store cannot be read and the notes cannot be written either, a copy that is made after that writes its own note
-alone (four faults at once, `TestRway1bFailedDoubtAndANewCopy`); and the status does not say that a doubt was noted, only the log does.
+alone (four faults at once, `TestRway1bFailedDoubtAndANewCopy`). **The status** (task cl5) says what is marked: `marked_journals` of `replication-lag` has each journal with a note or a [mark](#an-own-journal-that-is-short), the marks first, then the newest, with when (a mark's own time; of a note, when its file was last written) and why (its text, cut). It is read from the disk at each request, and the list is bounded (`TestCl5TheStatusSaysWhatIsMarked`, `TestCl5MarkedLag`).
 
 Tests: `daemoncli/lost_way1_test.go`, `daemoncli/rway1_test.go`, `daemoncli/rway1b_test.go`, `normalnode/rway1_test.go`, `receiver/lostnote_test.go` (a kill at each step, a second loss
 during the first), `segment/origin_source_cut_own_test.go`.

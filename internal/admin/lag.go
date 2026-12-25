@@ -51,6 +51,27 @@ type ReplicationLag struct {
 	Etcd          *EtcdWatch    `json:"etcd,omitempty"`
 	// NotInstalled is there with all_origin_takeover while no authority is installed.
 	NotInstalled *NotInstalled `json:"not_installed,omitempty"`
+	// Marked are the journals on this node's disk that have the note of a loss or a mark, the
+	// marks first and then the newest; MarkedOmitted counts those that did not fit, and
+	// MarkedUnread is why the notes could not be read.
+	Marked        []MarkedJournal `json:"marked_journals,omitempty"`
+	MarkedOmitted int             `json:"marked_journals_omitted,omitempty"`
+	MarkedUnread  string          `json:"marked_journals_unread,omitempty"`
+}
+
+// MarkedJournal is one journal, own or a copy, whose end journal-repair-tail leaves as it is
+// (docs/spec/Checkpoints-W3-daemon-retention.md, "What is whole is sent" and "An own journal
+// that is short"). Mark is "loss" for the note that a daemon or the command wrote because
+// this disk lost frames or may have, and "short" for an operator's mark of an own journal,
+// which ended at EndsAt then. When is the mark's own time, or for a note the time its file was
+// last written. Why is the text of the note, cut. It is read from the disk at each request.
+type MarkedJournal struct {
+	StreamOrigin  string `json:"stream_origin"`
+	StreamJournal string `json:"stream_journal"`
+	Mark          string `json:"mark"`
+	When          string `json:"when"`
+	Why           string `json:"why"`
+	EndsAt        uint64 `json:"ends_at,omitempty"`
 }
 
 // NotInstalled is why a node with all_origin_takeover runs without an authority

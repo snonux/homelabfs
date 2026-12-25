@@ -173,6 +173,10 @@ func (j *stoppedJournal) addSeen(r tornwitness.Result) error {
 // cutJournal finds the one journal of this node that ends in half a frame or seal: the
 // one with the UUID want, if that is given. Nil without an error: there is none. Another
 // damage is named and never repaired.
+// zerosStay is said with every journal that is damaged in another way than by a cut end
+// (docs/spec/Checkpoints-W3-daemon-retention.md, Limits; r15-4d4, Z1).
+const zerosStay = "A journal that ends in zeros after a power cut is among these and stays refused: the rule to take such an end is not built, as ZFS writes a file's new length and its bytes in one transaction, so a power cut leaves no zeros there. Zeros mean that the pool did not keep its word; keep the disk as it is"
+
 func (j *stoppedJournal) cutJournal(ctx context.Context, want string) (*segment.OwnCutEnd, error) {
 	streams, err := segment.OriginStreams(ctx, j.root, j.cluster, j.volume, j.node)
 	if err != nil {
@@ -198,7 +202,7 @@ func (j *stoppedJournal) cutJournal(ctx context.Context, want string) (*segment.
 	case want != "" && !known:
 		return nil, fmt.Errorf("this node has no journal %s", want)
 	case len(damaged) > 0:
-		return nil, fmt.Errorf("%w. This is more than a cut end, and no command repairs it: %w", ErrJournalRefused, errors.Join(damaged...))
+		return nil, fmt.Errorf("%w. This is more than a cut end, and no command repairs it. %s: %w", ErrJournalRefused, zerosStay, errors.Join(damaged...))
 	case len(cut) > 1:
 		return nil, fmt.Errorf("%w: %d journals end in half a frame or seal; repair them one after the other with --journal: %s", ErrJournalRefused, len(cut), strings.Join(names, " "))
 	case len(cut) == 0:
