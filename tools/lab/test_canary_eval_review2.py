@@ -81,7 +81,6 @@ class StillPass(Rig):
         self.put('driver.log', 'RESULT FAIL final-check: a wrong entry\n')
         self.not_pass()
 
-    @gap
     def test_the_smoke_of_an_older_run(self):
         """E9: nine outputs, nfs-status.json and both states name no run and no time."""
         other = self.top / 'b'

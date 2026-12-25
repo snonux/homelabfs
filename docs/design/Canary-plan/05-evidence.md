@@ -17,8 +17,9 @@ Tests: `python3 -B -m unittest discover -s tools/lab -p 'test_canary_eval.py'` (
 The evaluator reads the files of one directory and nothing else: no host, no program, no clock. Its output holds no
 path and no time of its own, and no list is taken in the order the directory gives it: the same files give the same
 bytes on any machine, in plain ASCII: a reason that holds another byte or a line break is written as Python's
-`ascii()` writes it. Exit status: 0 `PASS`, 1 `FAIL`, 3 `INCONCLUSIVE`, 2 usage, 4 the evaluator itself crashed (no
-verdict). Content that a part cannot judge (a file over 64 MiB, JSON nested too deep, a name that is no text) is a gap
+`ascii()` writes it. Exit status: 0 `PASS`, 1 `FAIL`, 3 `INCONCLUSIVE`, 2 usage, 4 the evaluator itself crashed, 5 it
+could not run or could not write its output (a module missing, a full disk, a reader that is gone): 4 and 5 are no
+verdict, and never 1. Content that a part cannot judge (a file over 64 MiB, JSON nested too deep, a name that is no text) is a gap
 of that part.
 
 Beside the verdicts the output has `NOTE` lines, also on `PASS`: how long the run was watched against the plan's
@@ -82,6 +83,7 @@ E1): one that was never there is `INCONCLUSIVE`, although `SHA256SUMS` does not 
 | `nfs-status.json` | CN5 | `serving` true, `binary_sha256` as the plan, `logical_bytes` 67108864 |
 | `journal` | CN5 | `TIME intent STEP`, then `TIME result STEP rc=N`, for `check prepare smoke-before restart smoke-after watch F1 F2 F3 stop-workload remount final-check cleanup`, in this order, each once, every `rc=0`. `watch` begins before the workload and the watcher are started and ends when both run; a step `Fn` holds the failure and the check after it; 900 s lie between the result of one and the intent of the next |
 | `clocks.json` | CN5 | See above |
+| `taken.list` | CN5 | See below (E9) |
 | `state-before.json`, `state-after.json` | CN5 | The lists `vms`, `datasets`, `listeners`, `pf_rules`: the same entries, in any order |
 | `smoke/NAME.out`, `smoke/use.json` | CN5 | The nine outputs of `canary_smoke.py`'s list; `before`, `after`: the history's operations around the smoke |
 | `workload/acks.log`, `acks.log.run` | CN4 | The log, begun with the plan's `run` as `--seed`; it ends with a `STOP`; the identity beside it |
@@ -152,6 +154,21 @@ and it saw the rounds the log had then: at least those begun before the check be
 | F1 | `daemon_status` 137, `daemons_ended` 1, `ready_seconds` at most 100, `writes_resumed_seconds` at most 120 |
 | F2 | `link_down_seconds` 55 to 90, `link_up` true, `daemon_restarted` false, `io_errors` 0, `writes_resumed_seconds` at most 120 |
 | F3 | `pin_clear`, `same_kernel`, `mounted`: true |
+
+**When F1 and F2 begin** (review uk5, E15; chosen: D45). A round is due every 300 s, and `ended` is the first round
+acknowledged after the failure, so a failure that begins right after a round would be "over" only 300 s later: past
+the limit of its excuse and past the 120 s of `writes_resumed_seconds`, though all went well. So **CN8 begins F1 and
+F2 in the last 60 s before a round is due** (300 s after the last `INTENT` of the log, which the driver reads on
+Rocky right before); it does not write by itself, so that the ledger stays the workload's alone. With that a good F1
+ends within about 100 s and a good F2 within about 95 s. The evaluator does not judge when a failure began against
+the rounds: a failure begun at another time shows as a broken limit. F3 has 1,800 s and needs no such rule.
+
+**`taken.list`** (review uk5, E9). The smoke outputs, `nfs-status.json`, both states, `daemon.log` and `metrics.prom`
+name neither their run nor their time. So when the driver takes one of them, it appends a line
+`TIME RUN SHA256  NAME` (the workstation's clock; two spaces before the name, as `sha256sum`): 14 lines, each name
+once. The file is the one that was taken (its hash), in the plan's run, between the intent of `check` and the result
+of `cleanup`; `state-before.json` inside `check`, `state-after.json` inside `cleanup`. Anything else is
+`INCONCLUSIVE`. The other files name their run themselves or are bound by the plan's hashes.
 
 **The excuse** (review uk5, E4). The time in which a round may wait, the watcher may see no daemon and the client may
 say "not responding" is `began` to `ended` of `Fn.json`, and at most **300 s for F1 and F2, 1,800 s for F3**. A record

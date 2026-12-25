@@ -11,6 +11,7 @@ import json
 import os
 import random
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -94,6 +95,12 @@ def kernel_log(more=None, zone='+0000', end='END\n'):
     return ''.join('%s rocky kernel: %s\n' % (iso(at).replace('Z', zone), text) for at, text in rows) + end
 
 
+def taken_line(ev, name, run=None):
+    """The driver's line for a file that it takes now: state-before in `check`, the others in `cleanup`."""
+    at = STEP_AT['check' if name == 'state-before.json' else 'cleanup'] + 10
+    return '%s %s %s  %s\n' % (iso(at), run or RUN, hashlib.sha256((ev / name).read_bytes()).hexdigest(), name)
+
+
 def build(top, played=True):
     """A whole good run below top: the volume, the log outside it, and evidence/.
     played=False: the workload runs by the real clock, at another time than the journal's."""
@@ -125,6 +132,7 @@ def build(top, played=True):
     files['workload/check-final.out'] = client(top, log, 'check', at=at['final'])[1]
     for name, text in files.items():
         (ev / name).write_text(text)
+    (ev / 'taken.list').write_text(''.join(taken_line(ev, name) for name in ce.taken_names()))
     (ev / 'reviewed' / 'canary-window.sh').write_bytes(artifact)
     shutil.copy(log, ev / 'workload' / 'acks.log')
     shutil.copy(str(log) + '.run', ev / 'workload' / 'acks.log.run')
@@ -176,7 +184,11 @@ class Whole(unittest.TestCase):
         ce.write_sums(self.ev)
 
     def put(self, name, text, seal=True):
+        """The run made this file so: the driver's line in taken.list is of these bytes."""
         (self.ev / name).write_text(text)
+        if name in ce.taken_names():
+            lines = [x for x in (self.ev / 'taken.list').read_text().splitlines(keepends=True) if not x.endswith('  %s\n' % name)]
+            (self.ev / 'taken.list').write_text(''.join(lines) + taken_line(self.ev, name))
         if seal:
             self.seal()
 
@@ -572,6 +584,59 @@ class Lost(Whole):
             self.put(name, '%s the end time 1 is over\n' % iso(3000))
         v = self.verdict()
         self.assertEqual(v['parts']['files']['inconclusive'], [])
+
+    def test_every_file_is_tied_to_its_run(self):
+        """Review uk5, E9: the smoke, the states, nfs-status.json, the daemon's log and the metrics name no
+        run and no time. The driver's taken.list does it for them."""
+        self.assertEqual(len(ce.taken_names()), 14)
+        whole = (self.ev / 'taken.list').read_text()
+        for name in ce.taken_names():
+            with self.subTest(name=name):
+                line = taken_line(self.ev, name)
+                self.put('taken.list', whole.replace(line, ''))
+                self.assertVerdict(ce.INCONCLUSIVE, 'journal', '%s is not in taken.list' % name)
+                self.put('taken.list', whole.replace(line, taken_line(self.ev, name, 'canary-20250101-r9')))
+                self.assertVerdict(ce.INCONCLUSIVE, 'journal', 'taken.list: %s was taken in run canary-20250101-r9' % name)
+                self.put('taken.list', whole.replace(line, line.replace(iso(STEP_AT['check' if name == 'state-before.json' else 'cleanup'] + 10), iso(-3600))))
+                self.assertVerdict(ce.INCONCLUSIVE, 'journal', 'taken.list: %s was not taken between' % name)
+                self.put('taken.list', whole)
+                text = (self.ev / name).read_text()
+                (self.ev / name).write_text(text + '\n' if name.endswith(('.log', '.prom')) else text.replace('}', ' }', 1))
+                self.seal()  # the same content to every part that reads it, but not the bytes that were taken
+                self.assertVerdict(ce.INCONCLUSIVE, 'journal', '%s is not the file that the driver took' % name)
+                (self.ev / name).write_text(text)
+                self.seal()
+        self.assertVerdict(ce.PASS)
+        self.put('taken.list', whole.replace(taken_line(self.ev, 'state-before.json'), taken_line(self.ev, 'state-before.json').replace(
+            iso(STEP_AT['check'] + 10), iso(STEP_AT['cleanup'] + 10))))  # the state "before" was read at the end
+        self.assertVerdict(ce.INCONCLUSIVE, 'journal', 'state-before.json was not taken between check and check')
+        for bad in (whole + whole.splitlines(keepends=True)[0], whole[:-1], whole.replace('  ', ' ', 1), ''):
+            self.put('taken.list', bad)
+            self.assertVerdict(ce.INCONCLUSIVE, 'journal')
+
+    def test_no_verdict_has_a_status_of_its_own(self):
+        """Review uk5, second look: Python's own status 1 reads as FAIL. Output that cannot be written and a
+        missing module are status 5."""
+        tool = str(Path(ce.__file__))
+        for target in ('/dev/full',):
+            with open(target, 'w') as full:
+                p = subprocess.run([sys.executable, '-B', tool, 'evaluate', str(self.ev)], stdout=full, stderr=subprocess.PIPE, text=True)
+            self.assertEqual((p.returncode, p.stderr), (5, 'NOT RUN the output could not be written: No space left on device; no verdict\n'))
+        p = subprocess.Popen([sys.executable, '-B', tool, 'evaluate', str(self.ev), '--json'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        p.stdout.close()  # the reader is gone before the first byte
+        self.assertEqual(p.wait(), 5, p.stderr.read())
+        p.stderr.close()
+        alone = self.top / 'alone'
+        alone.mkdir()
+        shutil.copy(tool, alone / 'canary_eval.py')
+        p = subprocess.run([sys.executable, '-B', str(alone / 'canary_eval.py'), 'evaluate', str(self.ev)], capture_output=True, text=True)
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (5, '', 'NOT RUN ModuleNotFoundError: canary_eval.py lacks a module; no verdict\n'))
+        p = subprocess.run([sys.executable, '-B', tool, 'evaluate', str(self.ev)], capture_output=True, text=True)
+        self.assertEqual((p.returncode, p.stdout.splitlines()[-1]), (0, 'RESULT PASS'))
+        with mock.patch.object(ce.os, 'open', side_effect=PermissionError(13, 'Permission denied')):
+            (self.ev / 'SHA256SUMS').unlink()
+            out = io.StringIO()
+            self.assertEqual((ce.main(['sums', str(self.ev)], out), out.getvalue()), (2, 'REFUSED SHA256SUMS cannot be written: Permission denied\n'))
 
     def test_only_result_pass_is_good_in_the_drivers_log(self):
         for last, want in (('RESULT PASS canary\n', ce.PASS), ('RESULT FAIL final-check\n', ce.INCONCLUSIVE), ('RESULT DONE\n', ce.INCONCLUSIVE),

@@ -315,6 +315,10 @@ Open points, each with the safest default taken. A review may change them.
 | D41 | A new daemon in the watcher's lines (CN6 and CN7, review uk5 E14) | every line has the daemon's PID and start time; a new one outside a planned failure is `FAIL`; memory is judged for each by itself |
 | D42 | A planned failure without a usable record (CN6, review uk5 E12) | it can excuse only its own step of the journal, at most its limit long; none if the step never began; replaces D28's "not known" for every time |
 | D43 | Names and outputs beside the run (CN6, review uk5 E8) | a name not in the list, an output without all its operations or not beside its own `START` and `STOP`, and a `driver.log` that does not end in `RESULT PASS` are `INCONCLUSIVE` |
+| D44 | Files that name no run (CN5 and CN6, review uk5 E9) | the driver writes `taken.list`, `TIME RUN SHA256  NAME`, when it takes one; a file not in it, of another run, other bytes or another time is `INCONCLUSIVE` |
+| D45 | When F1 and F2 begin (CN8, review uk5 E15) | in the last 60 s before a round is due; CN8 does not write by itself; the limits (300 s, 120 s) stay |
+| D46 | The evaluator cannot run or write (CN6) | exit status 5, as 4 no verdict; `sums` that cannot write is `REFUSED`, 2 |
+| D47 | Skipped rounds in a rehearsal of one hour (Paul, 2026-12-25) | none without its reason: the rule of one in fifty gives that for 12 rounds, unchanged |
 | D18 | A read error in a round that only reads (CN4) | that lifetime is `unknown`; a later check that reads everything decides anew |
 
 ## Not checked

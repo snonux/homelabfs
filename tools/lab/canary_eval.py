@@ -25,26 +25,36 @@ A file that was changed after the sums is still looked at, apart: if it tells
 a loss, the output says so loudly ("NOT TAKEN"), and the verdict stays what the
 whole files give. The output is plain ASCII, the same bytes under any locale.
 
-Exit status: 0 PASS, 1 FAIL, 3 INCONCLUSIVE, 2 usage, 4 the evaluator crashed.
+Exit status: 0 PASS, 1 FAIL, 3 INCONCLUSIVE, 2 usage, 4 the evaluator crashed,
+5 it could not run or could not write its output (a module is missing, the
+disk is full, the reader of its output is gone). 4 and 5 are no verdict.
 """
-import argparse
-import calendar
-import hashlib
-import importlib.util
-import json
-import os
-import re
 import sys
-import time
-from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-import canary_smoke as smoke  # noqa: E402
+NOT_RUN = 5  # never 1, which reads as FAIL (review uk5, second look)
+try:
+    import argparse
+    import calendar
+    import hashlib
+    import importlib.util
+    import json
+    import os
+    import re
+    import time
+    from pathlib import Path
 
-_spec = importlib.util.spec_from_file_location('canary_client', HERE / 'canary-client.py')
-cc = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(cc)
+    HERE = Path(__file__).resolve().parent
+    sys.path.insert(0, str(HERE))
+    import canary_smoke as smoke  # noqa: E402
+
+    _spec = importlib.util.spec_from_file_location('canary_client', HERE / 'canary-client.py')
+    cc = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(cc)
+except Exception as _e:  # a module of Python's or of this directory is missing or broken
+    if __name__ != '__main__':
+        raise
+    sys.stderr.write('NOT RUN %s: canary_eval.py lacks a module; no verdict\n' % type(_e).__name__)
+    sys.exit(NOT_RUN)
 
 PASS, FAIL, INCONCLUSIVE = 'PASS', 'FAIL', 'INCONCLUSIVE'
 EXIT = {PASS: 0, FAIL: 1, INCONCLUSIVE: 3}
@@ -97,6 +107,7 @@ FILES = (
     ('journal', 'CN5', 'intent and result rc=0 of every step, in order'),
     ('clocks.json', 'CN5', 'run, f3_seconds, rocky_seconds: each clock less the workstation\'s at `check`, at most 5 s'),
     ('driver.log', 'CN5', 'kept; its last line begins with RESULT PASS'),
+    ('taken.list', 'CN5', 'TIME RUN SHA256  NAME, written when the driver takes a file that does not name its run itself'),
     ('state-before.json', 'CN5', 'vms, datasets, listeners, pf_rules as `check` read them'),
     ('state-after.json', 'CN5', 'the same lists after `cleanup`: equal'),
     ('smoke/NAME.out', 'CN5', 'the nine outputs of canary_smoke.py\'s list'),
@@ -117,10 +128,16 @@ FILES = (
     ('metrics.prom', 'CN7', 'kept; whole lines, the history\'s series in it'),
     ('daemon.log', 'CN5', 'kept; whole lines'),
 )
-FIXED = ('plan.json', 'plan.sha256', 'nfs-status.json', 'journal', 'clocks.json', 'driver.log', 'state-before.json', 'state-after.json',
+FIXED = ('plan.json', 'plan.sha256', 'nfs-status.json', 'journal', 'clocks.json', 'driver.log', 'taken.list', 'state-before.json', 'state-after.json',
          'smoke/use.json', 'workload/acks.log', 'workload/acks.log.run', 'workload/paced-01.out', 'workload/check-final.out',
          'watcher/minutes.jsonl', 'client/kernel.log', 'metrics.prom', 'daemon.log')
 STAMP = re.compile(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:[.,]\d+)?(?:Z|\+00:?00) ')  # journalctl -k --utc -o short-iso or short-iso-precise
+
+
+def taken_names():
+    """The files that name neither their run nor their time (review uk5, E9): taken.list ties them to the run."""
+    return ('nfs-status.json', 'state-before.json', 'state-after.json', 'daemon.log', 'metrics.prom') + tuple(
+        'smoke/%s.out' % e['name'] for e in smoke.entries())
 
 
 def required():
@@ -460,6 +477,40 @@ def watched(ev, c):
         c.gap('the run was watched for %d s, the plan wants %d h' % (took, hours))
 
 
+def taken(ev, c):
+    """taken.list: `TIME RUN SHA256  NAME`, a line that the driver writes when it takes a file
+    which does not name its run itself. So the smoke, the states, nfs-status.json, the daemon's
+    log and the metrics of another run are seen (review uk5, E9)."""
+    rows = {}
+    for line in ev.lines('taken.list'):
+        m = re.fullmatch(r'(%s) (\S+) ([0-9a-f]{64})  ([A-Za-z0-9._/-]+)' % ISO, line)
+        if not m or m[4] in rows:
+            raise Gap('taken.list: a line that cannot be read, or a name twice: %r' % line[:100])
+        rows[m[4]] = (seconds(m[1], 'taken.list'), m[2], m[3])
+    try:
+        run = ev.json('plan.json').get('run')
+    except Gap:
+        run = None  # told by the part `plan`
+    within = {'state-before.json': ('check', 'check'), 'state-after.json': ('cleanup', 'cleanup')}
+    for name in taken_names():
+        if name not in rows:
+            c.gap('%s is not in taken.list: nothing says that it is of this run' % name)
+            continue
+        at, of, sha = rows[name]
+        first, last = within.get(name, ('check', 'cleanup'))
+        lo, hi = ev.span(Part(), lambda: ev.step(first)[0], lambda: ev.step(last)[1])  # a journal without them is told there
+        try:
+            same = hashlib.sha256(ev.data(name)).hexdigest() == sha
+        except Gap:
+            continue  # missing or changed: told by the part that reads it
+        if run is None or of != run:
+            c.gap('taken.list: %s was taken in run %s, the plan\'s is %s' % (name, of, json.dumps(run)))
+        elif not same:
+            c.gap('%s is not the file that the driver took (taken.list)' % name)
+        elif lo is None or not lo - CLOCK <= at <= hi + CLOCK:
+            c.gap('taken.list: %s was not taken between %s and %s of this run\'s journal' % (name, first, last))
+
+
 def part_journal(ev, c):
     times = ev.journal()
     if list(times) != list(STEPS[:len(times)]):
@@ -480,6 +531,10 @@ def part_journal(ev, c):
         if type(clocks.get(key)) is not int or abs(clocks[key]) > CLOCK:
             c.gap('clocks.json: %s is %s; a clock may differ by %d s from the workstation\'s' % (key, json.dumps(clocks.get(key)), CLOCK))
     named(c, 'clocks.json', clocks, ev)
+    try:
+        taken(ev, c)
+    except Gap as e:
+        c.gap(str(e))
     last = ev.lines('driver.log')[-1:]
     if not last or not last[0].startswith('RESULT '):
         c.gap('driver.log does not end with a RESULT line: cut')
@@ -1088,6 +1143,9 @@ def main(argv=None, out=sys.stdout):
         except Gap as e:
             out.write('REFUSED %s\n' % e)
             return 2
+        except OSError as e:
+            out.write('REFUSED SHA256SUMS cannot be written: %s\n' % e.strerror)
+            return 2
         return 0
     try:
         v = evaluate(a.evidence)
@@ -1099,5 +1157,20 @@ def main(argv=None, out=sys.stdout):
     return EXIT[v['verdict']]
 
 
+def run():
+    """main, and its output written for sure: a verdict that could not be written is none."""
+    try:
+        code = main()
+        sys.stdout.flush()
+    except OSError as e:  # a full disk, a reader that is gone
+        try:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), 1)  # so that the interpreter's own last flush cannot fail
+            sys.stderr.write('NOT RUN the output could not be written: %s; no verdict\n' % e.strerror)
+        except OSError:
+            pass
+        code = NOT_RUN
+    return code
+
+
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(run())
