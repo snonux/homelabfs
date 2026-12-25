@@ -13,14 +13,13 @@ import (
 type Holder struct {
 	Slot   record.OrderedSlot
 	Launch record.Launch
-	Run    bool // a phase slot of a run of A's own, which its service ends, and no origin
 }
 
 // Holder returns who holds the closure's one slot, or false while no grant is
 // outstanding.
 func (m *Machine) Holder() (Holder, bool) {
 	if m.runs.granted() {
-		return Holder{Slot: m.runs.held.slot, Launch: m.runs.held.request.Origin, Run: true}, true
+		return Holder{Slot: m.runs.held.slot, Launch: m.runs.held.request.Origin}, true
 	}
 	s := m.slot
 	if s == nil || s.phase < granted {
@@ -28,6 +27,10 @@ func (m *Machine) Holder() (Holder, bool) {
 	}
 	return Holder{Slot: s.stage.Slot, Launch: s.request.Launch}, true
 }
+
+// RunSlot reports that the slot that Holder names is a phase slot of a run: its service ends
+// it, and no origin. Also for a run that cannot end, which RunHolds denies.
+func (m *Machine) RunSlot() bool { return m.runs.granted() }
 
 // DenyQueued answers every queued request with code. None of them was granted,
 // so none had an effect. The outstanding slot is not touched: that a caller does

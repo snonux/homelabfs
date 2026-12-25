@@ -296,7 +296,7 @@ func (s *roleState) ownWait(authority record.Hash) *ownWait {
 		return nil
 	}
 	h := c.hold.open.Load()
-	if h == nil || h.Launch != s.local || h.Run { // a run's slot is its service's (restartWait)
+	if h == nil || h.Launch != s.local { // a run's slot is not noted: it is its service's
 		return nil
 	}
 	if o == nil || o.hash != authority {
