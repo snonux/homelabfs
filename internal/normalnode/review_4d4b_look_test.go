@@ -58,7 +58,7 @@ func TestLook4d4bASecondInstallInTheMiddleOfARun(t *testing.T) {
 				r.ready()
 				var mu sync.Mutex
 				passed, lost := 0, 0
-				r.net.lose = func(f transport.Frame) bool {
+				r.net.lose.set(func(f transport.Frame) bool {
 					if !r.lookBetweenAB(f) {
 						return false
 					}
@@ -70,7 +70,7 @@ func TestLook4d4bASecondInstallInTheMiddleOfARun(t *testing.T) {
 					}
 					lost++
 					return true
-				}
+				})
 				service := r.closure().runs.service
 				c := r.rename(1, "one", "two")
 				r.closure().drive(t.Context())
@@ -84,7 +84,7 @@ func TestLook4d4bASecondInstallInTheMiddleOfARun(t *testing.T) {
 				mu.Lock()
 				wasLost := lost
 				mu.Unlock()
-				r.net.lose = nil
+				r.net.lose.set(nil)
 				r.net.open(roleA, roleB)
 				r.net.open(roleA, roleC)
 				if out := answered(r, c); out.State != fsapi.Committed || r.names() != "two" {
@@ -175,7 +175,7 @@ func TestLook4d4bAPhaseMessageAtASessionInItsHandshake(t *testing.T) {
 			if failed != 0 || r.net.carriers[roleA].LastError() != nil {
 				t.Fatalf("the link was asked %d times; %v", failed, r.net.carriers[roleA].LastError())
 			}
-			r.net.refuse = nil
+			r.net.refuse.set(nil)
 			start()
 			if !a.SessionReady(id) {
 				t.Fatalf("the session in its handshake was ended, or never came to READY: %v", r.net.carriers[roleA].LastError())
@@ -282,7 +282,7 @@ func TestLook4d4bCallsAfterTheRoleWent(t *testing.T) {
 	r.create("three")
 	a, cl := r.nodes[roleA].r, r.closure()
 	end, stream := a.order.end.Load(), cl.serial.Stream()
-	r.net.lose = func(f transport.Frame) bool { return r.lookBetweenAB(f) && f.Source == r.nodes[roleB].launch.Node }
+	r.net.lose.set(func(f transport.Frame) bool { return r.lookBetweenAB(f) && f.Source == r.nodes[roleB].launch.Node })
 	waits := r.rename(1, "one", "two")
 	cl.drive(t.Context())
 	r.net.settle()

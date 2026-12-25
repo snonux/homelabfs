@@ -257,12 +257,12 @@ func (r *runWorld) ready() {
 // toB makes the carrier do what with each phase frame from A to B, until it is changed.
 func (r *runWorld) toB(what func() error) {
 	b := r.nodes[roleB].launch.Node
-	r.net.refuse = func(f transport.Frame) error {
+	r.net.refuse.set(func(f transport.Frame) error {
 		if f.Destination == b && f.Kind == transport.Data {
 			return what()
 		}
 		return nil
-	}
+	})
 }
 
 // B is lost in the middle of a run, also after a second install, whose carrier has to hear
@@ -278,9 +278,9 @@ func TestARunHearsThatBIsLost(t *testing.T) {
 				r.net.open(roleA, roleB)
 				r.net.open(roleA, roleC)
 			}
-			r.net.lose = func(f transport.Frame) bool {
+			r.net.lose.set(func(f transport.Frame) bool {
 				return f.Destination == r.nodes[roleB].launch.Node && f.Kind == transport.Data
-			}
+			})
 			c := r.rename(1, "one", "two")
 			r.closure().drive(t.Context())
 			r.net.settle()
@@ -318,7 +318,7 @@ func TestALostPhaseMessageGoesOnTheNextSession(t *testing.T) {
 	if r.nodes[roleA].r.SessionReady(id) {
 		t.Fatal("the session that lost a phase message lives")
 	}
-	r.net.refuse = nil
+	r.net.refuse.set(nil)
 	r.net.open(roleA, roleB)
 	if out := answered(r, c); out.State != fsapi.Committed || r.names() != "two" {
 		t.Fatalf("%+v, %s", out, r.names())
@@ -404,14 +404,14 @@ func TestCertificatesGoBeforeAnOwnGrantToB(t *testing.T) {
 			}
 			toB := r.net.links[id][0]
 			if quick {
-				r.net.refuse = func(f transport.Frame) error {
+				r.net.refuse.set(func(f transport.Frame) error {
 					for deadline := time.Now().Add(gcWait); durable(f) && knows(); time.Sleep(time.Millisecond) {
 						if time.Now().After(deadline) {
 							return errors.New("B took the fragment")
 						}
 					}
 					return nil
-				}
+				})
 			} else { // B reads it when A is through
 				toB.mu.Lock()
 				toB.live = false
@@ -428,16 +428,16 @@ func TestCertificatesGoBeforeAnOwnGrantToB(t *testing.T) {
 			if s, _ := o.Status(q.Operation); s.State != origin.Staged {
 				t.Fatalf("the slot is %v", s.State)
 			}
-			r.net.refuse = nil
+			r.net.refuse.set(nil)
 			if !quick {
 				_ = toB.start() // B may end the session before the last of it
 			}
 			r.net.settle()
 			a.CloseSession(id) // as the end of the connection does
 			before = r.sentToB(0)
-			r.net.lose = func(f transport.Frame) bool { // so that B does not end this one too
+			r.net.lose.set(func(f transport.Frame) bool { // so that B does not end this one too
 				return durable(f) || f.Kind == transport.Data && f.Destination == r.nodes[roleB].launch.Node
-			}
+			})
 			r.net.open(roleA, roleB)
 			got := r.sentToB(len(before))
 			if i := slices.Index(got, want[1]); i < 1 || i+2 != len(got) || !slices.Equal(got[i-1:], want) {

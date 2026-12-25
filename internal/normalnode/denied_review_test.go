@@ -88,16 +88,16 @@ func reviewFullAtRandom(t *testing.T, seed uint64, mute bool, tally *[4]atomic.I
 	dead, left := map[fsapi.UUID]bool{}, map[fsapi.UUID]int{c.ac: 20 + rng.IntN(60)}
 	hit := make(chan fsapi.UUID, 100)
 	if mute {
-		c.net.refuse = func(f transport.Frame) error {
+		c.net.refuse.set(func(f transport.Frame) error {
 			if m, err := record.DecodeControl(f.Body); err == nil {
 				if r, ok := m.Payload.(record.RequestReply); ok && r.State == replyBusy {
 					return errors.New("no BUSY")
 				}
 			}
 			return nil
-		}
+		})
 	}
-	c.net.lose = func(f transport.Frame) bool {
+	c.net.lose.set(func(f transport.Frame) bool {
 		mu.Lock()
 		defer mu.Unlock()
 		if n, limited := left[f.Session]; limited && !dead[f.Session] {
@@ -107,7 +107,7 @@ func reviewFullAtRandom(t *testing.T, seed uint64, mute bool, tally *[4]atomic.I
 			}
 		}
 		return dead[f.Session]
-	}
+	})
 	var told []r9Told
 	var writers sync.WaitGroup
 	for _, node := range []int{roleB, roleC} {
@@ -232,14 +232,14 @@ func TestReviewBusyCannotBeSent(t *testing.T) {
 	c := newClientWorld(t, 13201, time.Second)
 	free := c.fill()
 	used := c.closureOfA().budget.Usage()
-	c.net.refuse = func(f transport.Frame) error {
+	c.net.refuse.set(func(f transport.Frame) error {
 		if m, err := record.DecodeControl(f.Body); err == nil {
 			if _, ok := m.Payload.(record.RequestReply); ok {
 				return errors.New("the connection is gone")
 			}
 		}
 		return nil
-	}
+	})
 	r, err := c.create(roleC, "one")
 	if err != nil {
 		t.Fatal(err)
@@ -254,7 +254,7 @@ func TestReviewBusyCannotBeSent(t *testing.T) {
 	}
 	free()
 	c.net.settle()
-	c.net.refuse = nil
+	c.net.refuse.set(nil)
 	c.ac = c.net.open(roleA, roleC)
 	if code := c.creates(roleC, "one"); code != fsapi.OK {
 		t.Errorf("the client's second try: %v", code)

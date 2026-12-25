@@ -92,7 +92,7 @@ func r9Losses(t *testing.T, seed uint64, tally *[4]atomic.Int64) {
 	var mu sync.Mutex
 	dead, left := map[fsapi.UUID]bool{}, map[fsapi.UUID]int{c.ac: 5 + rng.IntN(40)}
 	hit := make(chan fsapi.UUID, 100)
-	c.net.lose = func(f transport.Frame) bool {
+	c.net.lose.set(func(f transport.Frame) bool {
 		mu.Lock()
 		defer mu.Unlock()
 		if n, limited := left[f.Session]; limited && !dead[f.Session] {
@@ -102,7 +102,7 @@ func r9Losses(t *testing.T, seed uint64, tally *[4]atomic.Int64) {
 			}
 		}
 		return dead[f.Session]
-	}
+	})
 	var told []r9Told
 	var writers sync.WaitGroup
 	for _, node := range []int{roleB, roleC} {
@@ -214,12 +214,12 @@ func TestR9d56c7StopsAtEveryMessage(t *testing.T) {
 		c.net.settle()
 		var count atomic.Int64
 		drained := make(chan struct{})
-		c.net.lose = func(f transport.Frame) bool { // loses nothing
+		c.net.lose.set(func(f transport.Frame) bool { // loses nothing
 			if f.Session == c.ac && count.Add(1) == k {
 				go func() { c.clients[roleC].drain(); close(drained) }()
 			}
 			return false
-		}
+		})
 		told, err := c.r9Create(roleC, "file")
 		if err != nil {
 			t.Fatal(err)

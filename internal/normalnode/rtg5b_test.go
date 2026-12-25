@@ -148,7 +148,7 @@ func rtg5bRandom(t *testing.T, seed uint64) []rtg5bCall {
 	first, broken := c.ac, make(chan struct{})
 	if loses {
 		k, n := int64(20+seed*7%120), atomic.Int64{}
-		c.net.lose = func(f transport.Frame) bool {
+		c.net.lose.set(func(f transport.Frame) bool {
 			if f.Session != first {
 				return false
 			}
@@ -157,7 +157,7 @@ func rtg5bRandom(t *testing.T, seed uint64) []rtg5bCall {
 				close(broken)
 			}
 			return at >= k
-		}
+		})
 	}
 	var calls [2][]rtg5bCall
 	var both sync.WaitGroup
@@ -297,18 +297,18 @@ func TestRtg5bOldRequestFitsAgain(t *testing.T) {
 			root := c.rootOf(roleC)
 			a, b := c.file(roleC, "a"), c.file(roleC, "b")
 			var once atomic.Bool
-			c.net.lose = func(f transport.Frame) bool {
+			c.net.lose.set(func(f transport.Frame) bool {
 				if c.request(f) != nil && once.CompareAndSwap(false, true) {
 					c.does(roleB, c.renameOf(root, "a", root, "kept"))
 					c.does(roleB, c.renameOf(root, "b", root, "a"))
 				}
 				return false
-			}
+			})
 			call := c.rtg5bRuns(roleC, unlinkOf(root, "a"))
 			if call.code != fsapi.OK || len(call.sent) != 2 {
 				t.Fatalf("%v, %d REQUESTs", call.code, len(call.sent))
 			}
-			c.net.lose = nil
+			c.net.lose.set(nil)
 			c.does(roleB, c.renameOf(root, "kept", root, "a"))
 			c.nameless(b)
 			c.net.settle()
@@ -415,7 +415,7 @@ func rtg5bCut(t *testing.T, who int, back bool, k int64, edit ...func(*RoleConfi
 	case <-ended:
 	}
 	<-ended
-	c.net.lose = nil
+	c.net.lose.set(nil)
 	c.net.settle()
 	reader := roleB + roleC - who // it never lost its session
 	if back {
