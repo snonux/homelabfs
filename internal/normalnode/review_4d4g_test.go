@@ -8,8 +8,10 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/replication/origin"
+	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/transport"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -350,5 +352,53 @@ func TestLook4d4gAPowerCutOnDisksThatKeepOrTear(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// An assertion that went with the old TestCertificatesGoBeforeAnOwnGrantToB: the session
+// with B ends before A's DURABLE for the fragment. B no longer ends it by refusing the
+// fragment, but a session still ends for other reasons. A's origin says that there is no
+// session, its slot stays as it is on the disk, and the next session gets all of it again;
+// now B takes it then.
+func TestLook4d4gTheSessionEndsBeforeAsDurable(t *testing.T) {
+	r := newRunWorldWith(t, 137, func(_ int, c *RoleConfig) {
+		c.planner = func(p *fsservice.LogicalPlanner) sequencer.Planner { return p } // an origin that resumes
+	})
+	ra := r.nodes[roleA].r
+	ra.selfChecked(ra.hash)
+	for _, role := range []int{roleB, roleC} {
+		if err := ra.peerChecked(r.net.open(roleA, role)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := r.net.b.sessions[[2]int{roleA, roleB}]
+	b := r.nodes[roleB].r
+	var once sync.Once
+	r.net.refuse = func(f transport.Frame) error {
+		c, err := record.DecodeControl(f.Body)
+		if _, ok := c.Payload.(record.Durable); err != nil || !ok || f.Destination != r.nodes[roleB].launch.Node {
+			return nil
+		}
+		once.Do(func() { b.CloseSession(id) })
+		return nil
+	}
+	w, ok := r.own("own")
+	r.net.refuse = nil
+	if !ok || !errors.Is(w.err, ErrNotReady) {
+		t.Fatalf("granted %v; the origin behind a session that ended before its DURABLE: %v", ok, w.err)
+	}
+	if w.state() != origin.Staged {
+		t.Fatalf("the slot is %v", w.state())
+	}
+	if h, _ := r.heldAtB(w); len(h.Accepted) > 1 {
+		t.Fatalf("B gave %d acceptances without A's DURABLE", len(h.Accepted))
+	}
+	r.nodes[roleA].r.CloseSession(id) // as the end of the connection does
+	r.net.settle()
+	r.net.open(roleA, roleB)
+	r.net.settle()
+	w.err = nil
+	if err := r.accepted(w); err != nil {
+		t.Fatalf("after the next session: %v", err)
 	}
 }
