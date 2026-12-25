@@ -357,7 +357,10 @@ launch_names() {
 	# The launch's time since boot, before anything is started (Y3): what
 	# the proof before a signal goes by if the start cannot be read later.
 	lm=$(mono)
-	[ -n "$lm" ] && (echo "$lm" >"$L/launched.since") 2>/dev/null || { say "FAIL the time since boot could not be read or written: nothing was started"; return 1; }
+	if [ -z "$lm" ] || ! (echo "$lm" >"$L/launched.since") 2>/dev/null; then
+		say "FAIL the time since boot could not be read or written: nothing was started"
+		return 1
+	fi
 	(printf '%s\n' "$1" >"$L/mode") 2>/dev/null || return 1
 	(printf '%s\n' "$2" >"$VOL/current.new.$$") 2>/dev/null && mv -f "$VOL/current.new.$$" "$VOL/current"
 }
