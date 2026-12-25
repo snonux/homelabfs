@@ -167,7 +167,7 @@ func TestRcl5K6_AWitnessOfAnOlderBinary(t *testing.T) {
 
 	clean, _ := s.witness(0, stream, 6)
 	var raw []byte
-	if old := os.Getenv("HFS_CL5_OLD"); old != "" {
+	if old, _, _ := strings.Cut(os.Getenv("HFS_CL5_OLD"), ":"); old != "" { // the first, where other tests take a list
 		out, err := exec.Command(old, append([]string{"journal-witness", "--config", configName(s.configs[2]), "--disposable-validation"}, s.ask(stream, 6)...)...).Output()
 		if err != nil {
 			t.Fatalf("%v %s", err, out)

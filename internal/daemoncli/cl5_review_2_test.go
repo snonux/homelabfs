@@ -536,17 +536,26 @@ func TestRcl5bOlderBinaries(t *testing.T) {
 			if i == 1 && on == "A and B" {
 				continue
 			}
-			args := []string{"--journal", young.Journal.String()}
+			args, unread := []string{"--journal", young.Journal.String()}, ""
 			for _, m := range []int{1, 2} {
 				by := ""
 				if strings.Contains(on, "B") {
 					by = binary
 				}
 				out, err := run(by, m, "journal-witness", s.ask(young, 6)...)
+				// Since the cure of M1 a marked disk has the list noted-own, which a build before it does not know: it gives no witness, by that name.
+				if err != nil && by != "" && strings.Contains(out, "replica-lost-v3/noted-own") {
+					unread = out
+					break
+				}
 				if err != nil {
 					t.Fatalf("%v %s", err, out)
 				}
 				args = append(args, "--witness", s.file(out))
+			}
+			if unread != "" {
+				t.Logf("binary %d on %s gives no witness: %.300s", i, on, strings.TrimSpace(unread))
+				continue
 			}
 			by := ""
 			if strings.Contains(on, "A") {
