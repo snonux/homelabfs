@@ -466,15 +466,20 @@ func TestRcl5cOlderBuilds(t *testing.T) {
 		return string(out), err
 	}
 	for i, binary := range strings.Split(os.Getenv("HFS_CL5_OLD"), ":") {
+		// Since the cure of M1 the notes end with the list noted-own, which a build before it does not know: it
+		// gives no witness of such a disk, by that name. One that it does give is refused for its format, as before.
 		old, err := run(binary, 1, "journal-witness", s.ask(ofA, 6)...)
-		if err != nil {
+		if err != nil && !strings.Contains(old, "replica-lost-v3/noted-own") {
 			t.Fatalf("%v %s", err, old)
 		}
-		out, err := s.command(0, "journal-repair-tail", "--journal", ofA.Journal.String(), "--witness", s.file(old), "--witness", clean)
 		if err == nil {
-			t.Errorf("binary %d on B:\n%s", i, out)
+			out, err := s.command(0, "journal-repair-tail", "--journal", ofA.Journal.String(), "--witness", s.file(old), "--witness", clean)
+			if err == nil {
+				t.Errorf("binary %d on B:\n%s", i, out)
+			}
+			old = fmt.Sprint(err)
 		}
-		t.Logf("binary %d on B: %.300v", i, err)
+		t.Logf("binary %d on B: %.300s", i, old)
 		said, err := run(binary, 0, "journal-repair-tail", "--journal", ofA.Journal.String(), "--witness", mine, "--witness", clean)
 		if err == nil {
 			t.Errorf("binary %d on A:\n%s", i, said)
