@@ -25,7 +25,7 @@ file of a new identity included:
 | release, reclaim, commit, stop | never by this rule |
 
 So nothing that a client can repeat without end uses the room of the next start (review of
-el5, F1). There are only as many removes as names, and each has its room. The limits of the
+el5, F1; cuts in [holes](#snapshots) use some, and their number ends with the files' size). There are only as many removes as names, and each has its room. The limits of the
 journal's history are separate and older: there a rename still counts as growing, so on a
 volume whose *history* is full the unlink of an open file is refused.
 
@@ -86,6 +86,15 @@ For 64 MiB of data on a dataset of 4 GiB the reserve is about 85 MB with 16 file
 stay free. On a small dataset it is most of it: of 96 MiB with empty files 1,559 fit on tmpfs,
 of 4 KiB 1,091, of 4 MiB 7.
 
+**A long history costs a small dataset its room, also when little is stored** (review of el5, G2).
+Without `trim` the reserve counts every frame of the journal twice, 2 KiB for the stop and 2 KiB
+for the start, and a small write is two frames. One file of 4 KiB on 48 MiB, written over in place
+one byte at a time, gets `NO_SPACE` at write 4,967 with 90 % of the disk free; on 96 MiB it was write
+10,320. So a small volume that worked before el5 can be refused at once: on 48 MiB its small writes from
+about 5,000 of them on, and its start from about 11,000 (by calculation). The bound is right for new
+names and far too high for overwrites. At 4 GiB it does not matter. Do not use a dataset under 1 GiB
+without `trim` until the bound follows what the index holds.
+
 `homelabfs nfs-status` has the number as `reserve_bytes`: what must be free for a growing
 command, besides what the command itself takes. It is as of the last command, is answered
 without the worker or a disk, and is absent while it is not known. What is left to grow is
@@ -116,8 +125,11 @@ payload files any more.
 there is no more space to get, and stop first what restarts the daemon: the flag is for one start,
 and no configuration key does it. What may happen:
 
-- It works. The volume serves reads and removes; growing commands get `NO_SPACE`. The stop may have
-  no room for its commit; it then fails, and loses nothing.
+- It works. The volume serves reads, so the data can be copied out. Growing commands get
+  `NO_SPACE`, and so, as a rule, do removes: a remove must leave the room for the commit and the
+  stop, 4 MiB and more, and in all four forced starts that the review tried the first one was
+  refused (G3). So the flag is a way to the data and not a way to make room; that takes space
+  from outside. The stop may have no room for its commit; it then fails, and loses nothing.
 - It runs out of space in the middle and ends. All acknowledged data is still in the journal. The
   part of a workspace that it leaves takes space, so the next try has less.
 
@@ -137,7 +149,10 @@ snapshots a remove gives nothing back at first, and itself takes up to 14 KiB. G
 commands get `NO_SPACE` until the snapshots that hold the blocks are gone; nothing here
 destroys one. The reserve has room for one remove of every name for that case. A truncate
 that would give back more than it takes goes on too, and under a snapshot it does not, so many
-cuts there can use the room of the next start. If others take the room, removes get `NO_SPACE` as well, the volume keeps serving reads, and it needs
+cuts there can use the room of the next start. Cuts in the holes of sparse files are the same
+without a snapshot: a cut is judged by the file's size, not by what it has on the disk (review of el5,
+G1). After 3,368 such cuts on 88 MiB, with all files removed, the next start was refused, 82.9 MB free and
+85.7 MB asked; it took 4.2 MB, so `--start-with-less-space` lets it through. If others take the room, removes get `NO_SPACE` as well, the volume keeps serving reads, and it needs
 space from outside. Without `trim` the journal and the old workspaces keep their space too, so
 a remove frees only the payload in the present workspace.
 
@@ -148,7 +163,7 @@ a remove frees only the payload in the present workspace.
 - There is one threshold for the dataset, not one for each of a journal and a store dataset.
   If somebody mounts two file systems, each must hold the whole reserve.
 - Removes may use the part for the next start. If others fill the pool, a remove is all that a
-  client can do. By clients alone it is not used, but for cuts under a snapshot (above).
+  client can do. By clients alone it is not used, but for cuts under a snapshot or in holes (above).
 - What neither grows nor frees passes as in 5.3, but only until its own small part is used up. 5.3
   lets it use the whole reserve. The unlink of an open file has a part of its own.
 
