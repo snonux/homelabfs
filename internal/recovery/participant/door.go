@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 var (
@@ -27,25 +29,47 @@ var (
 // wait for each other: whoever comes second is refused.
 type Door struct {
 	barred func() error
+	askers askers
 	use    sync.RWMutex // held for reading by a running ask, for writing by Shut
 	node   *Node        // guarded by use; nil: no steps
 }
 
 // NewDoor needs barred, which tells why this node answers nothing now, or nil. It is asked
-// twice for every ask, beside others, and must not wait.
-func NewDoor(barred func() error) (*Door, error) {
+// up to three times for every ask, beside others, and must not wait. etcd tells whose an attempt is.
+func NewDoor(barred func() error, etcd Attempts) (*Door, error) {
 	if barred == nil {
 		return nil, fmt.Errorf("%w: a door that knows of no emergency", ErrInvalid)
 	}
-	return &Door{barred: barred}, nil
+	if etcd == nil {
+		return nil, fmt.Errorf("%w: a door that asks nobody who may ask", ErrInvalid)
+	}
+	return &Door{barred: barred, askers: askers{etcd: etcd, known: map[record.UUID]*known{}}}, nil
 }
 
 // Ask answers one request with the exact bytes of its answer. A key that was answered gets
 // the stored bytes, whichever launch made them, and has no effect; By names this launch in
 // any case. A stored answer counts only while the promises that the attempt was given here
 // are on disk. An error is no answer; what was stopped stays stopped, and the same request
-// may be sent again. Ask waits for admitted work, so ctx must end.
-func (d *Door) Ask(ctx context.Context, r Request) (Response, error) {
+// may be sent again. Ask waits for etcd and for admitted work, so ctx must end.
+//
+// from is the launch that sent this request, by its header, and not who opened the session. If it
+// is not the controller of the attempt, nothing of this node is looked at, and Refused tells it no
+// more than that it is refused.
+func (d *Door) Ask(ctx context.Context, from record.Launch, r Request) (Response, error) {
+	if err := r.check(); err != nil {
+		return Response{}, err
+	}
+	if err := d.askers.right(ctx, from, r.Key.Attempt); err != nil {
+		return Response{}, err
+	}
+	resp, err := d.askShown(ctx, r)
+	if err != nil {
+		return Response{}, &shownError{err}
+	}
+	return resp, nil
+}
+
+func (d *Door) askShown(ctx context.Context, r Request) (Response, error) {
 	if err := d.emergency(); err != nil {
 		return Response{}, err
 	}
@@ -56,7 +80,12 @@ func (d *Door) Ask(ctx context.Context, r Request) (Response, error) {
 	if d.node == nil {
 		return Response{}, ErrNoSteps
 	}
-	resp, err := d.node.handle(ctx, r)
+	resp, err := d.node.handle(ctx, r, func(ctx context.Context, closures map[record.Hash]Closure) error {
+		if err := d.askers.may(ctx, r, closures); err != nil {
+			return err
+		}
+		return d.emergency() // etcd was read since
+	})
 	if barred := d.emergency(); barred != nil {
 		return Response{}, barred
 	}

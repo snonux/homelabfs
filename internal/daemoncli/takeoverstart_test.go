@@ -55,6 +55,16 @@ func (g *scriptedGrants) Close() error {
 	return nil
 }
 
+func (s *scriptedGrants) GetAttempt(ctx context.Context, id fsapi.UUID) (coord.AttemptRecord, error) {
+	_, err := s.GetGrant(ctx, id)
+	return coord.AttemptRecord{}, err
+}
+
+func (s *scriptedGrants) GetReservation(ctx context.Context, id fsapi.UUID) (coord.ReservationRecord, error) {
+	_, err := s.GetGrant(ctx, id)
+	return coord.ReservationRecord{}, err
+}
+
 // Only a read that etcd did not answer brings a new client, and one that cannot be opened
 // leaves the old one in use.
 func TestReopeningGrants(t *testing.T) {
@@ -90,7 +100,15 @@ func TestReopeningGrants(t *testing.T) {
 		all[1].err = err
 		_ = read(err, 2)
 	}
-	if err := errors.Join(g.Close(), (*reopeningGrants)(nil).Close()); err != nil || !all[1].closed.Load() {
+	// The reads of who may ask do the same.
+	all[1].err = coord.ErrUnavailable
+	if _, err := g.GetAttempt(t.Context(), uuidN(8)); !errors.Is(err, coord.ErrUnavailable) || len(all) != 3 {
+		t.Fatalf("%v with %d clients", err, len(all))
+	}
+	if _, err := g.GetReservation(t.Context(), uuidN(8)); !errors.Is(err, coord.ErrUnavailable) || len(all) != 4 {
+		t.Fatalf("%v with %d clients", err, len(all))
+	}
+	if err := errors.Join(g.Close(), (*reopeningGrants)(nil).Close()); err != nil || !all[3].closed.Load() {
 		t.Fatal(err)
 	}
 }

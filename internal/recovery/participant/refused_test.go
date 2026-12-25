@@ -49,16 +49,18 @@ func sent(t *testing.T, ask record.StepAsk, body record.StepRefusal, from record
 	return c.Payload.(record.StepRefusal)
 }
 
-// bareOf: the asker without the right is told one of two things, whatever err has in it.
-func bareOf(t *testing.T, ask record.StepAsk, err error, wait bool) {
+// bareOf: an asker without the right is told to ask again as long as etcd did not say that it has none,
+// whatever err has in it (C42).
+func bareOf(t *testing.T, ask record.StepAsk, err error) {
 	t.Helper()
-	want := record.StepRefusal{Ask: ask.Ask, Attempt: ask.Attempt, Step: ask.Step, Verdict: record.StepPerson, Reason: record.StepPersonRefused}
-	if wait {
-		want.Verdict, want.Reason = record.StepNotYet, record.StepNotShown
-	}
+	want := record.StepRefusal{Ask: ask.Ask, Attempt: ask.Attempt, Step: ask.Step, Verdict: record.StepNotYet, Reason: record.StepNotShown}
 	got, ok := Refused{Err: err, Waiting: time.Minute}.Reply(ask)
 	if !ok || !reflect.DeepEqual(sent(t, ask, got, ask.To), want) {
 		t.Fatalf("an asker without the right is told %+v for %v", got, err)
+	}
+	want.Verdict, want.Reason = record.StepPerson, record.StepPersonRefused
+	if got, ok := (Refused{Err: &noRightError{err}}).Reply(ask); !ok || !reflect.DeepEqual(got, want) {
+		t.Fatalf("an asker whom etcd refuses is told %+v for %v", got, err)
 	}
 }
 
@@ -68,8 +70,11 @@ func refusedAs(t *testing.T, r Request, err error, name string) record.StepRefus
 	if err == nil {
 		t.Fatalf("no refusal, want %s", name)
 	}
+	if shown, ok := errors.AsType[*shownError](err); ok {
+		err = shown.error // as if this asker had not been shown
+	}
 	ask := askOf(r)
-	body, ok := Refused{Err: err, Shown: true, Waiting: 1500 * time.Millisecond}.Reply(ask)
+	body, ok := Refused{Err: &shownError{err}, Waiting: 1500 * time.Millisecond}.Reply(ask)
 	if !ok || body.Name() != name {
 		t.Fatalf("%s (%v), want %s, for: %v", body.Name(), ok, name, err)
 	}
@@ -82,7 +87,7 @@ func refusedAs(t *testing.T, r Request, err error, name string) record.StepRefus
 	if waits != (got.Waiting == 1500) || (got.Detail != "") != (waits || got.Verdict == record.StepPerson) {
 		t.Fatalf("%s: %+v", name, got)
 	}
-	bareOf(t, ask, err, waits)
+	bareOf(t, ask, err)
 	return got
 }
 
@@ -97,21 +102,21 @@ func TestRefusedFromTheRealError(t *testing.T) {
 		var barred error
 		_, d, door := behindDoor(t, func() error { return barred })
 		r := requestTo(t, StepGate, launch(nodeA, life1))
-		again, err := NewDoor(noEmergency)
+		again, err := NewDoor(noEmergency, &reservedAll{attempt: id(9), counter: 2})
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = again.Ask(t.Context(), r)
+		_, err = askDoor(t, again, r)
 		refusedAs(t, r, err, "PERSON(other)") // no steps
 		barred = errors.New("latched")
-		_, err = door.Ask(t.Context(), r)
+		_, err = askDoor(t, door, r)
 		refusedAs(t, r, err, "PERSON(emergency)")
 		barred = nil
 		done, err := door.Shut()
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = door.Ask(t.Context(), r)
+		_, err = askDoor(t, door, r)
 		refusedAs(t, r, err, "BUSY")
 		done(false)
 		d.node.busy <- struct{}{} // another request is being answered
@@ -143,8 +148,8 @@ func TestRefusedFromTheRealError(t *testing.T) {
 		_, d := fresh(t)
 		r := requestTo(t, StepGate, launch(nodeB, life1))
 		_, err := d.node.Handle(t.Context(), r)
-		for _, shown := range []bool{false, true} {
-			if body, ok := (Refused{Err: err, Shown: shown}).Reply(askOf(r)); ok || !reflect.DeepEqual(body, record.StepRefusal{}) {
+		for _, err := range []error{err, &shownError{err}} {
+			if body, ok := (Refused{Err: err}).Reply(askOf(r)); ok || !reflect.DeepEqual(body, record.StepRefusal{}) {
 				t.Fatalf("a request that no controller sends got %+v", body)
 			}
 		}
@@ -375,7 +380,7 @@ func TestRevisionAhead(t *testing.T) {
 			r := onePredecessor(t, step, self, a, 9, ahead, 2, 1)
 			_, err := d.node.Handle(t.Context(), r)
 			got := refusedAs(t, r, err, "PERSON(revision-ahead)")
-			if got.Own != 5 || !strings.Contains(WayOut(got), "has registry revision 5 ") {
+			if got.Own != 5 || !strings.Contains(WayOut(got), "has registry revision 5.") {
 				t.Fatalf("%+v", got)
 			}
 			if f, err := d.promises.Floor(promise.Lineage{Cluster: cluster, Generation: id(3), Volume: id(0x20)}); err != nil || f.Promise != nil || disk.n != 0 || d.open() != open || d.ledger.calls != 0 || len(d.node.store.gates.stopped) != 0 {
@@ -434,7 +439,8 @@ func TestRefusedOfManyErrors(t *testing.T) {
 		{"PERSON(other)", []error{&RevisionAhead{Promise: 3}}}, // without its number
 		{"PERSON(other)", []error{never(ReasonRevision, 0)}},
 		{"PERSON(other)", []error{never(0, 0)}},
-		{"PERSON(other)", []error{never(ReasonSharedVolume+1, 0)}},
+		{"PERSON(other)", []error{never(ReasonSharedVolume+1, 0)}}, // not-the-controller
+		{"PERSON(other)", []error{never(ReasonNotReserved+1, 0)}},
 		{"PERSON(other)", []error{&Refusal{Reason: ReasonRetired, Predecessor: record.Hash{0xff}}}}, // not asked for
 		{"PERSON(revision-ahead)", []error{ErrNotYet, &RevisionAhead{Promise: 3, Own: 2}}},
 		{"NEVER(retired)", []error{ErrNotYet, never(ReasonRetired, 0)}},
@@ -450,10 +456,10 @@ func TestRefusedOfManyErrors(t *testing.T) {
 		refusedAs(t, r, long, c.want)
 	}
 	// The zero value says least, and time does not run backwards.
-	if got, ok := (Refused{}).Reply(askOf(r)); !ok || got.Name() != "PERSON(refused)" {
+	if got, ok := (Refused{}).Reply(askOf(r)); !ok || got.Name() != "NOT_YET(not-shown)" {
 		t.Fatalf("%+v", got)
 	}
-	if got, _ := (Refused{Err: ErrBusy, Shown: true, Waiting: -time.Hour}).Reply(askOf(r)); got.Waiting != 0 {
+	if got, _ := (Refused{Err: &shownError{ErrBusy}, Waiting: -time.Hour}).Reply(askOf(r)); got.Waiting != 0 {
 		t.Fatalf("%+v", got)
 	}
 	for _, other := range []record.StepRefusal{{Verdict: record.StepBusy}, {Verdict: record.StepNever, Reason: 2}, {Verdict: record.StepNotYet, Reason: 1}, {Verdict: record.StepNotYet, Reason: 10}, {Verdict: 9, Reason: 1}} {

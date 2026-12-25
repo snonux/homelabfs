@@ -510,7 +510,7 @@ and `C2` it counts, as the promise binds the node; it closes the rights of the e
 counts **only while exactly that promise is on disk**, for every volume of the predecessor. If it is not, the node gives neither that answer
 nor another one for the attempt.
 
-**The steps** (`Node`). A request is refused before any effect if it is for another launch without a stored answer, names an unknown
+**The steps** (`Node`). All of this is for the controller of the attempt only ([who may ask](12-participant-messages.md#who-may-ask)). A request is refused before any effect if it is for another launch without a stored answer, names an unknown
 predecessor, names two predecessors over one volume, or brings another promise than the attempt's other step had. So is one for an attempt that is blocked or lost a promise, and
 one whose answer could be larger than a record (1,040,384 bytes, so that [each can be sent](12-participant-messages.md#sizes)): otherwise the effect would be there and could never be told. `C1` counts what `C2`
 adds, `D4` the most frames that the ledger can ever have pending. Then the rights under **all** named predecessors stop, for good and also

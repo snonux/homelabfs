@@ -130,7 +130,7 @@ func startsAgain(t *testing.T, c Config, file string, r *retryingClient, root []
 	}
 	before := namesIn(t, c.VolumeDir)
 	_, err := openLocalWith(t.Context(), c, nfsDefault)
-	if !errors.Is(err, errStartRoom) || !strings.Contains(err.Error(), "a start needs up to") {
+	if !errors.Is(err, errStartRoom) || !strings.Contains(err.Error(), "a start needs up to") || !strings.Contains(err.Error(), "an older build filled this volume") {
 		t.Fatalf("a start on a full disk: %v", err)
 	}
 	t.Log(err)
@@ -176,7 +176,7 @@ func TestStartRoomOnlyWithTheReserve(t *testing.T) {
 // The largest volume with an NFS budget, all of it in files of one byte more than a record,
 // needs less than what counts as plenty.
 func TestPlentyIsEnough(t *testing.T) {
-	if most := fsservice.StartBound(nfsbudget.ReplayFrames, nfsbudget.StorageOperations, storage.MostPayloadDisk(nfsbudget.StorageOperations, nfsbudget.MaxLogicalBytes)); most > plentyFree {
+	if most := fsservice.StartBound(nfsbudget.ReplayFrames, nfsbudget.StorageOperations, storage.MostPayloadDisk(nfsbudget.StorageOperations, nfsbudget.MaxLogicalBytes), nfsbudget.StorageOperations, nfsbudget.Budget{LogicalBytes: nfsbudget.MaxLogicalBytes}.JournalBytes()); most > plentyFree {
 		t.Fatalf("a start can need %d bytes", most)
 	}
 }
@@ -190,6 +190,9 @@ func TestSmallFilesOnAFullDisk(t *testing.T) {
 		{smallCase{name: "empty"}, "16m"}, {smallCase{name: "4k", size: 4096}, "16m"}, {smallCase{name: "large", size: 3<<20 + 5000}, "40m"},
 		{smallCase{name: "long names", nameLen: 250}, "16m"}, {smallCase{name: "removed", size: 4096, snapshot: true}, "16m"},
 		{smallCase{name: "no room", size: 4096, copies: 2, uncovered: true}, "16m"},
+		{smallCase{name: "cut", size: 128 << 10, cut: true}, "32m"},
+		{smallCase{name: "in place", history: 1}, "12m"}, {smallCase{name: "in place, mixed", history: smallWrite}, "16m"},
+		{smallCase{name: "in place, killed", history: 1, kill: true}, "12m"}, {smallCase{name: "in place, mixed, killed", history: smallWrite, kill: true}, "16m"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -216,6 +219,31 @@ func TestSmallFilesOnAFullDisk(t *testing.T) {
 	}
 }
 
+// The case of TestZFSFullDatasets after a forced start, on a tmpfs.
+func TestTightRemovesToTheLastBlock(t *testing.T) {
+	dir := t.TempDir()
+	if err := syscall.Mount("tmpfs", dir, "tmpfs", 0, "mode=0700,size=48m"); err != nil {
+		t.Skipf("no tmpfs: %v", err)
+	}
+	t.Cleanup(func() { _ = syscall.Unmount(dir, syscall.MNT_DETACH) })
+	tightRemoves(t, dir, smallCase{}, 0)
+}
+
+// The cases of TestZFSFullDatasets whose stop and start have just their bounds, on a tmpfs.
+func TestHistoriesOnTheirBounds(t *testing.T) {
+	for name, do := range map[string]boundHistory{"holes": bytesInHoles, "symlinks": changedSymlinks} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			if err := syscall.Mount("tmpfs", dir, "tmpfs", 0, "mode=0700,size=160m"); err != nil {
+				t.Skipf("no tmpfs: %v", err)
+			}
+			t.Cleanup(func() { _ = syscall.Unmount(dir, syscall.MNT_DETACH) })
+			onItsBound(do)(t, dir, smallCase{name: name}, 0)
+		})
+	}
+}
+
 // The cases of TestZFSFullDatasets with the last block, on a tmpfs that refuses the rename of a
 // removal as ZFS does. A tmpfs has no snapshots.
 func TestReallyFullDisk(t *testing.T) {
@@ -226,7 +254,7 @@ func TestReallyFullDisk(t *testing.T) {
 		t.Skipf("no tmpfs: %v", err)
 	}
 	t.Cleanup(func() { _ = syscall.Unmount(dir, syscall.MNT_DETACH) })
-	reallyFull(t, dir, smallCase{size: 1<<20 + 5000, lastBlock: true}, 0)
+	reallyFull(t, dir, smallCase{size: 1<<20 + 5000}, 0)
 }
 
 // A person can let a start through that only the bound refuses (review of el5, F3), by a flag

@@ -17,10 +17,10 @@ import (
 
 // Refused is an ask that got no answer. The zero values tell the asker least.
 type Refused struct {
-	Err error // of the Door
-	// Shown: etcd named the asker as the controller of the attempt. Without it the asker is told
-	// that it is refused, and no more. Only the check of who asks (slice 6d) may set it.
-	Shown bool
+	// Err is what the Door gave. It knows whether etcd named the asker as the controller of the
+	// attempt; without that the asker is told that it is refused, and no more: to wait, unless
+	// etcd itself said that there is nothing to wait for. No other error shows in it (C42).
+	Err error
 	// Waiting is since when the node is at the other request, or waits for the same thing.
 	Waiting time.Duration
 }
@@ -29,12 +29,12 @@ type Refused struct {
 // false for a request that no controller sends: then the session ends, and there is no reply.
 func (r Refused) Reply(ask record.StepAsk) (body record.StepRefusal, ok bool) {
 	body, ok = r.Named(ask)
-	if !ok || r.Shown {
+	if _, shown := errors.AsType[*shownError](r.Err); !ok || shown {
 		return body, ok
 	}
-	bare := record.StepRefusal{Ask: ask.Ask, Attempt: ask.Attempt, Step: ask.Step, Verdict: record.StepPerson, Reason: record.StepPersonRefused}
-	if body.Verdict == record.StepBusy || body.Verdict == record.StepNotYet {
-		bare.Verdict, bare.Reason = record.StepNotYet, record.StepNotShown
+	bare := record.StepRefusal{Ask: ask.Ask, Attempt: ask.Attempt, Step: ask.Step, Verdict: record.StepNotYet, Reason: record.StepNotShown}
+	if _, looked := errors.AsType[*noRightError](r.Err); looked {
+		bare.Verdict, bare.Reason = record.StepPerson, record.StepPersonRefused
 	}
 	return bare, true
 }
@@ -74,7 +74,7 @@ func (r Refused) Named(ask record.StepAsk) (body record.StepRefusal, ok bool) {
 
 // complete: the asker can act on it, and takes it (record.CheckStepReply).
 func complete(why *Refusal, ask record.StepAsk) bool {
-	if why.Reason < ReasonRevision || why.Reason > ReasonSharedVolume || why.Reason == ReasonRevision && why.Kept == 0 {
+	if why.Reason.String() == "" || why.Reason == ReasonRevision && why.Kept == 0 {
 		return false
 	}
 	for _, c := range ask.Closes {
@@ -120,10 +120,12 @@ func named(err error) (verdict uint8, reason uint16) {
 		return person(record.StepPersonOtherRequest)
 	case is(ErrUnknownPredecessor):
 		return person(record.StepPersonPredecessor)
-	case is(promise.ErrGrantDenied):
+	case is(promise.ErrGrantDenied, errDenied):
 		return person(record.StepPersonDenied)
-	case is(promise.ErrGrantUnreadable):
+	case is(promise.ErrGrantUnreadable, errUnread):
 		return person(record.StepPersonUnreadable)
+	case is(errNoAttempt):
+		return person(record.StepPersonAttemptUnknown)
 	case ahead != nil && ahead.Own != 0:
 		return person(record.StepPersonRevisionAhead)
 	case why != nil:
@@ -144,20 +146,28 @@ func named(err error) (verdict uint8, reason uint16) {
 	return person(record.StepPersonOther)
 }
 
-// WayOut is what an operator has to be told with a refusal for a registry revision, or "": the
-// way out restarts every daemon, and so costs more than the reason says.
+// WayOut is what an operator has to be told with a refusal for a registry revision, or "". It is
+// a list in the order in which it is done: a registry that was raised cannot be taken back, and a
+// promise that a node keeps neither, so both come after the questions and after the guests (C44).
 func WayOut(r record.StepRefusal) string {
-	verdict, reason, _ := r.Read()
-	revision := ""
-	switch {
-	case verdict == record.StepNever && reason == record.StepNeverRevision:
-		revision = fmt.Sprintf("Raise the registry to revision %d or above", r.Kept)
-	case verdict == record.StepPerson && reason == record.StepPersonRevisionAhead:
-		revision = fmt.Sprintf("This node has registry revision %d and the promise a higher one. If the node is behind, raise the registry", r.Own)
-	default:
-		return ""
-	}
-	return revision + ", in etcd's policy and in the configuration of every node. That restarts every daemon, and each launch that had rights under the old authority then needs its own exclusion: " +
-		"stop the guests under the guard first, raise the registry, start them under the guard, and start a COLD attempt. " +
+	const last = "Raise the registry to that revision, in etcd's policy and in the configuration of every node. This cannot be taken back, and it restarts every daemon: " +
+		"each launch that had rights under the old authority then needs its own exclusion. " +
+		"If the revision is 18446744073709551615 this works only once, as the registry can never change again.\n"
+	const stop = "Stop all guests, in order and under the guard. The volume is away from here on.\n"
+	const end = "Start the guests under the guard, and then a COLD attempt.\n" +
 		"Never edit or remove the promise file. See docs/spec/Takeover/12-participant-messages.md, The registry revision."
+	switch verdict, reason, _ := r.Read(); {
+	case verdict == record.StepNever && reason == record.StepNeverRevision:
+		return fmt.Sprintf("This node keeps a promise with registry revision %d and refuses every lower one. In this order:\n", r.Kept) +
+			"1. Raise nothing yet. Read the kept revision at every node, and take the highest: with a lower one all guests stop once more.\n" +
+			"2. " + stop + "3. " + last + "4. " + end
+	case verdict == record.StepPerson && reason == record.StepPersonRevisionAhead:
+		return fmt.Sprintf("The controller's promise is above the registry of this node, which has registry revision %d. In this order:\n", r.Own) +
+			"1. Raise nothing yet. Look at the promise and at the registry of the controller's node. If that registry is the same as here, or the promise is above it too, " +
+			"the promise is wrong and this node is right: end the attempt, raise nothing, and look for the fault in the controller. " +
+			"With a raised registry this node would keep the wrong promise for good.\n" +
+			"2. Only if this node is behind the controller's: read the kept revision at every node, and take the highest of them and of the controller's registry.\n" +
+			"3. " + stop + "4. " + last + "5. " + end
+	}
+	return ""
 }

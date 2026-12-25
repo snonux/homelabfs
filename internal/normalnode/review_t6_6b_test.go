@@ -67,7 +67,7 @@ func TestReviewT66bNoStepsBesideAnAuthority(t *testing.T) {
 		if err := n.repl.Install(successor); err != nil {
 			t.Error(err)
 		}
-		if _, err := n.takeover.door.Ask(t.Context(), h.ask(n, participant.StepGate)); !errors.Is(err, participant.ErrNoSteps) {
+		if _, err := askDoor(t.Context(), n.takeover.door, h.ask(n, participant.StepGate)); !errors.Is(err, participant.ErrNoSteps) {
 			t.Errorf("right after the install: %v", err)
 		}
 	}
@@ -77,7 +77,7 @@ func TestReviewT66bNoStepsBesideAnAuthority(t *testing.T) {
 	if now, _, ok := n.repl.InstalledAuthority(); !ok || now != successor.Closure {
 		t.Fatal("the successor is gone")
 	}
-	r, err := n.takeover.door.Ask(t.Context(), h.ask(n, participant.StepGate))
+	r, err := askDoor(t.Context(), n.takeover.door, h.ask(n, participant.StepGate))
 	if !errors.Is(err, participant.ErrNoSteps) || len(r.Answer) != 0 || h.answers() != 0 || n.takeover.known != (record.Hash{}) {
 		t.Fatalf("a node with an authority answers: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestReviewT66bShowsRepeatsKeepASuccessorOut(t *testing.T) {
 	h.grants.say(errAway)
 	n := h.start()
 	ask := h.ask(n, participant.StepGate)
-	if _, err := h.steps(n).Ask(t.Context(), ask); err != nil {
+	if _, err := askDoor(t.Context(), h.steps(n), ask); err != nil {
 		t.Fatal(err)
 	}
 	h.grants.say(nil)
@@ -109,7 +109,7 @@ func TestReviewT66bShowsRepeatsKeepASuccessorOut(t *testing.T) {
 				case <-stop:
 					return
 				default:
-					_, _ = n.takeover.door.Ask(context.Background(), ask)
+					_, _ = askDoor(context.Background(), n.takeover.door, ask)
 				}
 			}
 		})
@@ -160,7 +160,7 @@ func TestReviewT66bAskOrInstall(t *testing.T) {
 				<-begin
 				time.Sleep(time.Duration(round) * 20 * time.Microsecond)
 				for range 20 {
-					r, err := door.Ask(t.Context(), asks[i])
+					r, err := askDoor(t.Context(), door, asks[i])
 					switch {
 					case err == nil && len(r.Answer) > 0:
 						mu.Lock()
@@ -255,7 +255,7 @@ func TestReviewT66bTransition(t *testing.T) {
 			other.To.Incarnation = id(99) // refused, so it stops nothing
 			go func() {
 				defer close(ended)
-				_, _ = n.takeover.door.Ask(context.Background(), other)
+				_, _ = askDoor(context.Background(), n.takeover.door, other)
 			}()
 			<-inside
 			// The error of I3 has the words of ErrAsked and not its identity (finding 38).

@@ -141,7 +141,7 @@ The rules for all rows, so that the table only has what differs:
   than the one that reserved: [the attempt goes no further](../spec/Takeover/12-participant-messages.md#gates-that-stay-stopped), and gates stay stopped until **an operator** starts another one. (Until 2026-12-25 this said
   that the open step is asked for by its key.) The new attempt has a higher epoch, and needs exclusion of B's old launch, so a stop of B's guest or `COLD`. It takes over
   all that is written, except the proof of the stop, which names the old attempt (point 7 below): it waits until the guard's own record of that stop can be used.
-- **Etcd is gone.** Steps 1 and 10 wait. The steps between them need no etcd and may go on under the existing reservation. Nothing opens, since `V1` comes after `I4`.
+- **Etcd is gone.** Steps 1 and 10 wait. The steps between them need no etcd and may go on under the existing reservation. Only a node that restarted reads once [who the controller is](../spec/Takeover/12-participant-messages.md#who-may-ask), before it answers again. Nothing opens, since `V1` comes after `I4`.
 - **Two operators, on B and on C.** `D2` is one transaction: one wins, the other has sent nothing and ends. C may supersede B's attempt only if the
   operator names that attempt and says that B is gone; an attempt is never replaced silently.
 - **Etcd was restored from an old copy** (F12). An attempt may then get counters that were used before. Every later step must refuse it: the promise answers `CONFLICT` for equal

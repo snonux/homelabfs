@@ -5,6 +5,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/emergency/gate"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
 )
 
 // A daemon with the takeover key and the boot gate starts only if the gate's mode reaches the door
@@ -28,5 +29,20 @@ func TestTakeoverWithTheBootGate(t *testing.T) {
 		if err := stop(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// The door reads etcd by the client of the grants, and without one it knows no controller.
+func TestTakeoverReadsAttemptsByTheGrantClient(t *testing.T) {
+	g := &reopeningGrants{}
+	c := Config{AllOriginTakeover: true}
+	if got := serveReplication(c, nil, g).Takeover.Attempts; got != participant.Attempts(g) {
+		t.Fatalf("%T", got)
+	}
+	if got := serveReplication(c, nil, nil).Takeover.Attempts; got != nil {
+		t.Fatalf("%T", got)
+	}
+	if got := serveReplication(Config{}, nil, g).Takeover; got != nil {
+		t.Fatal("without the key")
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 )
 
@@ -25,6 +26,7 @@ const startupPauseTicks = 5
 // grantClient is what reopeningGrants needs of a coord.Client.
 type grantClient interface {
 	promise.GrantReader
+	participant.Attempts
 	Close() error
 }
 
@@ -61,9 +63,22 @@ func openTakeoverGrants(ctx context.Context, c Config, cluster fsapi.UUID, opts 
 
 // GetGrant implements promise.GrantReader.
 func (g *reopeningGrants) GetGrant(ctx context.Context, volume fsapi.UUID) (coord.Allocation, error) {
+	return readReopening(ctx, g, func(c grantClient) (coord.Allocation, error) { return c.GetGrant(ctx, volume) })
+}
+
+// GetAttempt and GetReservation implement participant.Attempts.
+func (g *reopeningGrants) GetAttempt(ctx context.Context, attempt fsapi.UUID) (coord.AttemptRecord, error) {
+	return readReopening(ctx, g, func(c grantClient) (coord.AttemptRecord, error) { return c.GetAttempt(ctx, attempt) })
+}
+
+func (g *reopeningGrants) GetReservation(ctx context.Context, volume fsapi.UUID) (coord.ReservationRecord, error) {
+	return readReopening(ctx, g, func(c grantClient) (coord.ReservationRecord, error) { return c.GetReservation(ctx, volume) })
+}
+
+func readReopening[T any](ctx context.Context, g *reopeningGrants, read func(grantClient) (T, error)) (T, error) {
 	g.mu.RLock()
 	client := g.client
-	a, err := client.GetGrant(ctx, volume)
+	a, err := read(client)
 	g.mu.RUnlock()
 	if errors.Is(err, coord.ErrUnavailable) && ctx.Err() == nil {
 		if e := g.reopen(client); e != nil {
