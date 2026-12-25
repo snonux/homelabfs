@@ -43,7 +43,10 @@ VMS = Path(__file__).resolve().with_name("vms.sh")
 # Re-pinned once more on 2026-12-25 (task wk5, W2 of its review): start-rocky wants swap 0 and
 # 13 GiB available in the moment of the start, stop-rocky refuses beside another VM and with swap
 # in use; start-lab, stop-lab and start-guest0 are unchanged. The pin before was d2673f1b.
-GUARDED_VMS_SHA256 = "c5db96d315649f787b1994c9f57e27934db1cf35ec21585d8da9d6f51b188d3c"
+# Re-pinned on 2026-12-26 (second review of wk5: X1, X2, X4, X5, X7): every start asks for all other
+# VMs by find_beside (inventory with AUTO, kernel contexts, processes), before each lab guest anew;
+# stop-rocky-stay-down is new and no driver uses it. The pin before was c5db96d3.
+GUARDED_VMS_SHA256 = "6ccb56568abb7321abadcbdc5ac3f762681ba4ae291eb928e0398331360ed14a"
 
 
 class Blocked(Exception):

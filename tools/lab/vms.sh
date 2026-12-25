@@ -8,6 +8,10 @@
 # f3 also carries r2, a production k3s node of 12 GiB. Nothing here stops it.
 # start-rocky and stop-rocky judge f3 in the text that runs there, right before
 # vm(8) is called: a caller's own reading may be minutes old by then (wk5, W2).
+# A VM that is just starting, that starts by itself, or that only the kernel
+# knows counts as well: `vm list` says Stopped for the first two (X1, X2).
+# stop-rocky-stay-down is for the case that Rocky harms another VM on f3: one
+# clean stop without a question, and no start after it. No driver uses it.
 set -euo pipefail
 # This branch acknowledges approval already checked by the plan-bound driver.
 # A flag or environment value does not authorize a future run.
@@ -150,15 +154,21 @@ if [[ $# == 2 && $1 == --dry-run && $2 == start-guest0 ]]; then
     set -- --approved-action check-guest0
 fi
 if [[ $# != 2 || $1 != --approved-action ]]; then
-    echo "Usage: $0 --approved-action {start-lab|stop-lab|start-rocky|stop-rocky|start-guest0} | --dry-run start-guest0" >&2
+    echo "Usage: $0 --approved-action {start-lab|stop-lab|start-rocky|stop-rocky|stop-rocky-stay-down|start-guest0} | --dry-run start-guest0" >&2
     exit 2
 fi
-case $2 in start-lab|stop-lab|start-rocky|stop-rocky|start-guest0|check-guest0) ;; *) exit 2 ;; esac
+case $2 in start-lab|stop-lab|start-rocky|stop-rocky|stop-rocky-stay-down|start-guest0|check-guest0) ;; *) exit 2 ;; esac
 # shellcheck disable=SC2029 # action is checked against a fixed allowlist.
 ssh -o BatchMode=yes f3 "doas -n /bin/sh -s -- '$2'" <<'HOST'
 set -eu
 action=$1
-state() { vm list | awk -v n="$1" '$1==n {print $NF}'; }
+# The last word of NAME's row. With $seen set (a start sets it to the list that
+# it has just judged) from that list: one more `vm list` before the start would be
+# time in which another VM can come up unseen (Y3).
+seen=
+state() {
+    if test -n "$seen"; then printf '%s\n' "$seen"; else vm list; fi | awk -v n="$1" '$1==n {print $NF}'
+}
 stopped() { test "$(state "$1")" = Stopped; }
 # Launch guard of the lab guests (docs/spec/Fence-store.md, "Launch guard"): off,
 # or on. Every script that starts one has these lines, and paths_test.go in
@@ -224,19 +234,91 @@ available_bytes() {
     test "$above" -gt 0 || above=0
     echo $(( (free + inactive) * pagesize + above ))
 }
-# Rocky has 12 GiB of f3's 16, so it runs beside no other VM: not beside a lab
-# guest, and not beside r2 (production, 12 GiB). Every row of the inventory
-# counts whose last word is not Stopped, whatever its name; an inventory that
-# cannot be read, or that has no row of Rocky, refuses too.
-refuse_beside_rocky() {
+# vm_processes: "NAME PID" of every process on stdin (ps -o pid=,args=) that is a
+# VM or makes one: `vm start|_run|restart|install NAME`, also with vm-bhyve's own
+# options before the verb; a loader or bhyve of NAME; the launch guard that waits
+# for NAME (Go takes -name N, -name=N and both with two dashes).
+# `bhyve: system.pwd` and the like are bhyve's own helpers beside each guest, the
+# names of helperName in internal/vmproc: no VM (Y1).
+vm_processes() {
+    awk '
+        function say(name) {if (name!="") print name, $1}
+        {for (i=2; i<=NF; i++) {
+            word=$i; sub(/^.*\//, "", word)
+            if (word=="vm") {
+                v=i+1; while (v<=NF && $v ~ /^-/) v++
+                if ($v=="startall") {say("startall"); next}
+                if ($v ~ /^(start|_run|restart|install)$/) {
+                    for (k=v+1; k<=NF; k++) if ($k !~ /^-/) say($k)
+                    next
+                }
+            }
+            if (word=="hfs-fence" && $(i+1)=="launch") {
+                for (k=i+2; k<=NF; k++) {
+                    if ($k ~ /^--?name$/) say($(k+1))
+                    if ($k ~ /^--?name=/) {name=$k; sub(/^[^=]*=/, "", name); say(name)}
+                }
+                next
+            }
+            if (word=="bhyve:") {if ($(i+1) !~ /^(system\..*|zygote|casper)$/) say($(i+1)); next}
+            if (word ~ /^bhyve(load)?$/ && (i==2 || $i ~ /^\/usr\/sbin\//)) {say($NF); next}
+        }}'
+}
+# find_beside "NAME ...": every VM on f3 but these, in $beside; empty if none.
+# `vm list` alone is not enough: it says Stopped while `vm start` works and until
+# the loader runs, and it knows no bhyve that has no configuration. So three
+# readings, each whole before it is judged (a failure ends the script, set -e):
+# - the inventory: a last word other than Stopped, whatever the name; or, for a VM
+#   that is not the lab's, Yes under AUTO: r2 starts by itself, so Rocky would
+#   meet it later. A list whose first line is no header is not understood.
+# - the kernel's contexts. devfs has /dev/vmm only while there is one.
+# - the processes (vm_processes).
+find_beside() {
     inventory=$(vm list)
-    beside=$(printf '%s\n' "$inventory" | awk 'NR>1 && NF && $1!="rocky" && $NF!="Stopped" {printf "%s ", $1}')
+    contexts=
+    if test -e /dev/vmm; then contexts=$(ls /dev/vmm); fi
+    process_lines=$(ps -ax -ww -o pid= -o args=)
+    beside=$(printf '%s\n' "$inventory" | awk -v own=" $1 " '
+        NR==1 {if ($1!="NAME") printf "(vm list has no header) "; next}
+        !NF || index(own, " " $1 " ") {next}
+        $NF!="Stopped" {printf "%s ", $1; next}
+        $1 !~ /^(rocky|hfs-test[012])$/ {for (i=2; i<NF; i++) if ($i=="Yes") {printf "%s (starts by itself) ", $1; next}}')
+    beside=$beside$(printf '%s\n' "$contexts" | awk -v own=" $1 " '
+        NF && !index(own, " " $0 " ") {printf "%s (vmm context) ", $0}')
+    beside=$beside$(printf '%s\n' "$process_lines" | vm_processes | awk -v own=" $1 " '
+        !index(own, " " $1 " ") {printf "%s (process %s) ", $1, $2}')
+}
+# Rocky has 12 GiB of f3's 16, so it runs beside no other VM: not beside a lab
+# guest, and not beside r2 (production, 12 GiB). An inventory that has no row of
+# Rocky, or two, refuses too.
+refuse_beside_rocky() {
+    find_beside rocky
     known=$(printf '%s\n' "$inventory" | awk 'NR>1 && $1=="rocky" {print $1}')
     test -z "$beside" && test "$known" = rocky && return 0
     test "$known" = rocky || beside="${beside}(vm list has no row of rocky)"
     echo "Refusing $action: not stopped: $beside" >&2
     echo "Nothing was started or stopped. A VM that is not the lab's (r2 is production) is never stopped for Rocky." >&2
+    case "$inventory" in *Locked*)
+        echo 'A VM is Locked. If it is not just starting (look for its process), a crash of f3 left the lock: a person clears it.' >&2 ;;
+    esac
     rocky_later
+}
+# Rocky is not Stopped: running or on its way is what was asked for. Any other
+# word (Locked after a crash of f3) is said, for nothing was started (X5).
+rocky_is_up() {
+    row=$(printf '%s\n' "$inventory" | awk '$1=="rocky"')
+    case "$row" in *' Running'*|*' Bootloader'*) return 0 ;; esac
+    echo "Refusing $action: Rocky is neither Stopped nor running: $row" >&2
+    echo 'Nothing was started or stopped. Locked: look for a process of Rocky first, it may be starting. A lock that a crash of f3 left is cleared by a person.' >&2
+    exit 1
+}
+# The lab guests run beside each other and nothing else. Asked again before each
+# of them: another VM may come up while the first one starts.
+refuse_beside_lab() {
+    find_beside 'hfs-test0 hfs-test1 hfs-test2'
+    test -n "$beside" || return 0
+    echo "Another VM runs or starts (r2 is production): the lab guests are not started beside it: $beside" >&2
+    exit 1
 }
 # rocky_later: the end of a refusal. It is no lock: nothing was noted down, and
 # the same command judges anew each time. A run that owes Rocky's start says so.
@@ -248,11 +330,16 @@ rocky_later() {
     fi
     exit 1
 }
-# Swap in use: Rocky would not be started again (below), so it is not stopped
-# either. A swapinfo that fails or says nothing is no zero.
-refuse_swap() {
-    swap_lines=$(swapinfo -k)
+# read_swap: the KiB of swap in use, in $swap_kib; empty if swapinfo fails or
+# says nothing, which is no zero.
+read_swap() {
+    swap_lines=$(swapinfo -k) || swap_lines=
     swap_kib=$(printf '%s\n' "$swap_lines" | awk 'NR==1 && $1=="Device" {head=1} NR>1 {used+=$3} END {if (head) printf "%d", used}')
+}
+# Swap in use: Rocky would not be started again (below), so it is not stopped
+# either.
+refuse_swap() {
+    read_swap
     test "$swap_kib" != 0 || return 0
     echo "Refusing $action: f3 has ${swap_kib:-an unknown number of} KiB of swap in use, it must be 0." >&2
     echo 'f3 may keep pages there for good: with memory free, a person takes them back by swapoff and swapon of the swap device.' >&2
@@ -273,6 +360,18 @@ refuse_guest0() {
     echo 'Nothing was started.' >&2
     exit 1
 }
+refuse_beside_guest0() {
+    find_beside hfs-test0
+    test -z "$beside" || refuse_guest0 "another VM runs or starts: $beside"
+}
+# rocky_is_starting: `vm list` says Stopped, but a process or a context of Rocky
+# is there. Without an answer of ps or ls it is not known, and that is no reason
+# to withhold a stop.
+rocky_is_starting() {
+    stopped rocky || return 1
+    if test -e /dev/vmm/rocky; then return 0; fi
+    test -n "$(ps -ax -ww -o pid= -o args= | vm_processes | awk '$1=="rocky"')"
+}
 # Phase B admission: hfs-test0 alone, Rocky and every other VM stopped, no
 # other vmm context, swap 0, config memory 2G, available >= 6 GiB.
 admit_guest0() {
@@ -280,15 +379,9 @@ admit_guest0() {
     for other in rocky freebsd hfs-test1 hfs-test2; do
         stopped "$other" || refuse_guest0 "$other is not stopped (phase B runs hfs-test0 alone)"
     done
-    vm list | awk 'NR>1 && $1!="hfs-test0" && $NF!="Stopped" {exit 1}' ||
-        refuse_guest0 'another VM runs'
-    if test -e /dev/vmm; then
-        vmm_names=$(ls /dev/vmm)
-        others=$(printf '%s\n' "$vmm_names" | awk 'NF && $0!="hfs-test0" {printf "%s ", $0}')
-        test -z "$others" || refuse_guest0 "other vmm contexts: $others"
-    fi
-    test "$(swapinfo -k | awk 'NR>1 {used+=$3} END {print used+0}')" -eq 0 ||
-        refuse_guest0 'swap is in use'
+    refuse_beside_guest0
+    read_swap
+    test "$swap_kib" = 0 || refuse_guest0 "swap is in use (${swap_kib:-an unknown number of} KiB)"
     test "$(sysrc -f /zroot/bhyve/homelabfs-lab/hfs-test0/hfs-test0.conf -n memory)" = 2G ||
         refuse_guest0 'hfs-test0 config memory is not 2G'
     available=$(available_bytes)
@@ -303,6 +396,8 @@ case "$action" in
         ;;
     start-guest0)
         admit_guest0
+        refuse_beside_guest0
+        seen=$inventory
         if stopped hfs-test0; then start_guest hfs-test0; fi
         ;;
     stop-rocky)
@@ -311,16 +406,34 @@ case "$action" in
         stopped rocky || { refuse_beside_rocky; refuse_swap; }
         stop_vm rocky
         ;;
+    stop-rocky-stay-down)
+        # Asks for no other VM, no swap and no memory: beside r2, or with f3
+        # swapping, this clean stop is what helps. Never a kill.
+        # A Rocky that is just starting reads as Stopped and would come up after
+        # "nothing to stop" (Y5).
+        if rocky_is_starting; then
+            echo 'Rocky is starting: vm list still says Stopped, but a process or a vmm context of it is there. Nothing was stopped. Give the command again.' >&2
+            exit 1
+        fi
+        echo 'Rocky is being shut down cleanly, and nothing starts it after that. start-rocky judges f3 by its own rules later.'
+        echo "If a mount is pinned (nfs7-rocky.sh pin-check), the shutdown may not end in 120 s; nothing is forced then."
+        stop_vm rocky
+        ;;
     stop-lab) for i in 0 1 2; do stop_vm "hfs-test$i"; done ;;
     start-rocky)
         refuse_zq3_launch
         refuse_beside_rocky
-        for i in 0 1 2; do stopped "hfs-test$i"; done
+        for i in 0 1 2; do
+            stopped "hfs-test$i" || { echo "Refusing $action: hfs-test$i is not known as Stopped. Nothing was started." >&2; exit 1; }
+        done
         if stopped rocky; then
             admit_rocky_memory
             refuse_beside_rocky
+            seen=$inventory
             # One line, as the launch inventory knows it (docs/spec/Fence-store.md).
             if stopped rocky; then vm start rocky; fi
+        else
+            rocky_is_up
         fi
         ;;
     start-lab)
@@ -330,11 +443,11 @@ case "$action" in
         refuse_zq3_launch
         stopped rocky || { echo 'Stop Rocky in an approved window first.' >&2; exit 1; }
         stopped freebsd || { echo 'Other FreeBSD VM is running; reassess memory.' >&2; exit 1; }
-        vm list | awk 'NR>1 && $1 !~ /^hfs-test[012]$/ && $NF!="Stopped" {exit 1}' ||
-            { echo 'Another VM runs (r2 is production): the lab guests are not started beside it.' >&2; exit 1; }
+        refuse_beside_lab
         # Fixed profile: 6 GiB guests plus at least 4 GiB host/overhead.
         test "$(sysctl -n hw.physmem)" -ge 10737418240
-        test "$(swapinfo -k | awk 'NR>1 {used+=$3} END {print used+0}')" -eq 0
+        read_swap
+        test "$swap_kib" = 0 || { echo "f3 has ${swap_kib:-an unknown number of} KiB of swap in use, it must be 0." >&2; exit 1; }
         # Preflight may inspect Rocky while it still occupies RAM. Actual
         # guest-start admission must use available memory after its clean stop.
         memory_pagesize=$(sysctl -n hw.pagesize)
@@ -356,6 +469,8 @@ case "$action" in
             test "$(sysrc -f "$config" -n memory)" = 2G
         done
         for i in 0 1 2; do
+            refuse_beside_lab
+            seen=$inventory
             if stopped "hfs-test$i"; then start_guest "hfs-test$i"; fi
         done
         ;;
