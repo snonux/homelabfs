@@ -70,20 +70,28 @@ func (s *SessionCarrier) orderReady(ctx context.Context, l carrierLink) error {
 
 // phaseFrame takes a DATA about a phase grant; false: it is another one.
 //
-// A node with runs that has no End now, and gets a phase frame, is in one of two states.
-// An install ended the frame's session and took the End away, under the lock of the
-// Replication, after the Authorizer had let the frame in: then it is refused as every
-// other frame of an ended session, not READY, and the sender has it again on the next one.
-// Or the session is READY and this node has no role in the order: then the frame is
-// another one, which the Replication refuses as not routed.
+// The Authorizer let the frame in, but an install may have ended its session since, under
+// the lock of the Replication. So the session is asked again there, as Replication.Data
+// asks for every other frame: a frame of an ended session is refused, not READY, and the
+// sender has it again on the next one. Without that the frame meets one of two wrong ends.
+// During the install there is no End, and the frame looked like one that no node routes.
+// After it there is a new End with an empty book, which judged a frame that the
+// certificates of the old session went before, or answered it on a session that is gone.
+//
+// A node with runs that has no End on a READY session has no role in the order: then the
+// frame is another one, which the Replication refuses as not routed.
 func (s *SessionCarrier) phaseFrame(ctx context.Context, l carrierLink, frame []byte) (bool, error) {
 	if s.order == nil || !orderwire.Phase(frame) {
 		return false, nil
 	}
+	// The End first, then the session: if the session is READY afterwards, no install ended it
+	// before, so the End is the one of its install.
 	e := s.order()
+	if err := s.repl.Admit(reversed(l.header)); err != nil { // it waits for an install, which has the lock
+		return true, err
+	}
 	if e == nil {
-		err := s.repl.Admit(reversed(l.header)) // it waits for the install, which has the lock
-		return err != nil, err
+		return false, nil
 	}
 	return true, e.Frame(ctx, l.launch, frame, orderSender{s, l})
 }

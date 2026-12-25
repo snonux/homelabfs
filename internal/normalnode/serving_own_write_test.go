@@ -25,43 +25,6 @@ func newOwnWorld(t *testing.T, seed uint64) *runWorld {
 	return r
 }
 
-// durableFor is A's DURABLE for its own frame ref.
-func (r *runWorld) durableFor(ref record.NormalRef) record.NormalControl {
-	return record.NormalControl{Header: r.net.b.header(roleA, roleB), Payload: record.Durable{Stream: ref.Stream, Through: ref.Sequence, Last: ref}}
-}
-
-// certified makes A's certificate of w and its result, which part 2 of the own writes will make.
-func (r *runWorld) certified(w ownWrite) (certificate, result []byte, ref record.NormalRef) {
-	r.t.Helper()
-	h, held := r.heldAtB(w)
-	raw := r.a.grants[len(r.a.grants)-1]
-	rec, err := record.DecodeNormal(raw)
-	g, ok := rec.Payload.(record.NormalGrant)
-	if err != nil || !ok || !held || len(h.Accepted) != 2 {
-		r.t.Fatalf("no slot to certify: %v, %T, %+v", err, rec.Payload, h)
-	}
-	accepted, err := record.DecodeNormal(h.Accepted[1].Frame)
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	choice := accepted.Payload.(record.MemoryAcceptance).Target
-	add := func(sequence uint64, payload any) ([]byte, record.NormalRef) {
-		rec.Sequence, rec.Payload = sequence, payload
-		raw, err := record.EncodeNormal(rec)
-		if err != nil {
-			r.t.Fatal(err)
-		}
-		ref, err := record.NormalReference(raw)
-		if err != nil {
-			r.t.Fatal(err)
-		}
-		return raw, ref
-	}
-	certificate, selected := add(choice.Sequence+1, record.SlotSelection{Grant: w.grant, Slot: g.Slot, Predecessor: g.Predecessor, Outcome: 1, Choice: choice, Acceptance: h.Accepted[1].Ref, Volumes: []record.UUID{g.Origin.Volume}})
-	result, ref = add(choice.Sequence+2, record.NormalResult{Grant: w.grant, Selected: record.SelectedRef{Slot: g.Slot, Certificate: selected}, Value: g.Result})
-	return certificate, result, ref
-}
-
 // ownPlaces are the steps of B's ordinary role that end in an acceptance. Each brings a write of A
 // up to before its step, and returns the message that begins it.
 var ownPlaces = map[string]func(*testing.T, *runWorld) (step func(context.Context, *Replication) error){
@@ -111,15 +74,15 @@ var ownPlaces = map[string]func(*testing.T, *runWorld) (step func(context.Contex
 		return dataOf(r, choice)
 	},
 	"the DURABLE of the result": func(t *testing.T, r *runWorld) func(context.Context, *Replication) error {
-		_, result, ref := certifiedAtB(t, r)
+		result, durable := certifiedAtB(t, r)
 		if err := dataOf(r, result)(t.Context(), r.nodes[roleB].r); err != nil {
 			t.Fatal(err)
 		}
-		return func(ctx context.Context, b *Replication) error { return b.Control(ctx, r.durableFor(ref)) }
+		return func(ctx context.Context, b *Replication) error { return b.Control(ctx, durable) }
 	},
 	"the result behind its DURABLE": func(t *testing.T, r *runWorld) func(context.Context, *Replication) error {
-		_, result, ref := certifiedAtB(t, r)
-		if err := r.nodes[roleB].r.Control(t.Context(), r.durableFor(ref)); err != nil {
+		result, durable := certifiedAtB(t, r)
+		if err := r.nodes[roleB].r.Control(t.Context(), durable); err != nil {
 			t.Fatal(err)
 		}
 		return dataOf(r, result)
@@ -132,17 +95,43 @@ func dataOf(r *runWorld, frame []byte) func(context.Context, *Replication) error
 	}
 }
 
-func certifiedAtB(t *testing.T, r *runWorld) (certificate, result []byte, ref record.NormalRef) {
+// certifiedAtB brings an own write of A up to its result: B has the certificate, which A
+// sends directly before the result, and A's result and its DURABLE are held back and
+// returned. Before part 2 of the own writes the test made certificate and result by hand
+// (certified); now they are A's own. What the places assert of B is unchanged.
+func certifiedAtB(t *testing.T, r *runWorld) (result []byte, durable record.NormalControl) {
 	t.Helper()
+	var mu sync.Mutex
+	a, b := r.nodes[roleA].launch.Node, r.nodes[roleB].launch.Node
+	r.net.lose.set(func(f transport.Frame) bool {
+		if f.Source != a || f.Destination != b {
+			return false
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if f.Kind == transport.Data {
+			ref, err := record.NormalReference(f.Body)
+			if err != nil || ref.Kind != record.NormalResultKind {
+				return false
+			}
+			result = append([]byte(nil), f.Body...)
+			return true
+		}
+		c, err := record.DecodeControl(f.Body)
+		if d, ok := c.Payload.(record.Durable); err == nil && ok && d.Last.Kind == record.NormalResultKind {
+			durable = c
+			return true
+		}
+		return false
+	})
 	w, ok := r.own("own")
-	if err := r.accepted(w); !ok || err != nil {
-		t.Fatal(ok, err)
+	h, held := r.heldAtB(w)
+	mu.Lock()
+	defer mu.Unlock()
+	if !ok || !held || len(h.Accepted) != 2 || result == nil || durable.Payload == nil {
+		t.Fatalf("no slot at B that waits for its result: granted %v, held %v with %d acceptances, result %v", ok, held, len(h.Accepted), result != nil)
 	}
-	certificate, result, ref = r.certified(w)
-	if err := dataOf(r, certificate)(t.Context(), r.nodes[roleB].r); err != nil {
-		t.Fatal(err)
-	}
-	return certificate, result, ref
+	return result, durable
 }
 
 // answersOfB counts what B sends A as DATA from now on. Nothing is held back any more.

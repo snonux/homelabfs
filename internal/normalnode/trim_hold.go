@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -39,13 +40,15 @@ const (
 	releaseWaits
 )
 
-// heldRoom is the disk of a node whose releases hold h.
+// heldRoom is the disk of a node whose releases hold h. by, when set, names the streams that
+// hold, for the refusal that an operator reads.
 type heldRoom struct {
-	d *diskRoom
-	h trimHold
+	d  *diskRoom
+	h  trimHold
+	by string
 }
 
-func (d *diskRoom) with(h trimHold) heldRoom { return heldRoom{d, h} }
+func (d *diskRoom) with(h trimHold) heldRoom { return heldRoom{d: d, h: h} }
 
 // files is how many small files f needs above the slot and what is held.
 func (f trimFrame) files(helps bool) uint64 {
@@ -94,7 +97,7 @@ func (r heldRoom) release(ctx context.Context) error {
 		return nil
 	}
 	if (r.h.unknown || r.h.owed > 0) && !r.d.spares(ctx, segment.CheckpointRoomBytes) {
-		why := "another release of this node waits"
+		why := "another release of this node waits" + r.by
 		if r.h.unknown {
 			why = "no pass has looked at every stream of this node yet"
 		}
@@ -135,9 +138,40 @@ func (c *CatchUp) holdBut(s record.OriginStream) trimHold {
 	return h
 }
 
-// looked says that a pass has looked at each stream of this node, or that trims begin.
-func (c *CatchUp) looked(all bool) {
+// heldBy names the stream whose release holds room, the lowest one but s, and how many more do.
+func (c *CatchUp) heldBy(s record.OriginStream) string {
 	c.trimMu.Lock()
 	defer c.trimMu.Unlock()
-	c.trimsOn, c.lookedAtAll = true, c.lookedAtAll || all
+	var held []record.OriginStream
+	for of := range c.releases {
+		if of != s {
+			held = append(held, of)
+		}
+	}
+	if len(held) == 0 {
+		return ""
+	}
+	first := slices.MinFunc(held, compareStreams)
+	by := fmt.Sprintf(", for journal %s of node %s", first.Journal, first.Origin)
+	if len(held) > 1 {
+		by += fmt.Sprintf(" and %d more", len(held)-1)
+	}
+	return by
+}
+
+// looked says that trims begin, or with targets that a round of passes has looked at each of
+// them. A release of a stream that is no target any more is forgotten then: no pass will ever
+// end it, and its room would be held until a restart.
+func (c *CatchUp) looked(targets []gcTarget) {
+	c.trimMu.Lock()
+	defer c.trimMu.Unlock()
+	c.trimsOn, c.lookedAtAll = true, c.lookedAtAll || targets != nil
+	if targets == nil {
+		return
+	}
+	for of := range c.releases {
+		if !slices.ContainsFunc(targets, func(t gcTarget) bool { return t.stream == of }) {
+			delete(c.releases, of)
+		}
+	}
 }
