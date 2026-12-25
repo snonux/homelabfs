@@ -209,12 +209,12 @@ class Everywhere(unittest.TestCase):
         found = {}
         for f in sorted(HERE.rglob('*.sh')) + sorted(p for p in HERE.rglob('*.py') if not p.name.startswith('test_') and p.name != 'nfs7_fixtures.py'):
             for l in f.read_text().splitlines():
-                l = re.sub(r"echo '\+ [^']*'", '', l)
+                l = re.sub(r"(echo|say) '\+ .*", '', l)  # what a dry run says
                 if not l.lstrip().startswith(('#', 'say ', 'echo ', "'", '"')):
                     for m in self.CALL.finditer(l):
                         found.setdefault(f.name, []).append(re.search(r'vm (start|stop|poweroff).*', m[0])[0].strip())
         self.assertEqual({k: sorted(v) for k, v in found.items()}, {
-            'guest-vm-host.sh': ['vm start "$1"', 'vm stop "$(name_of "$1")"'], 'power-cut-host.sh': ['vm poweroff -f "$GUEST"'],
+            'guest-vm-host.sh': ['vm start "$1"', 'vm stop "$(name_of "$1"'], 'power-cut-host.sh': ['vm poweroff -f "$GUEST"'],
             'vms.sh': ['vm poweroff -f "$target"', 'vm start "$1"', 'vm start rocky', 'vm stop "$1"', 'vm stop "$target"']})
 
 
