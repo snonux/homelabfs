@@ -1,7 +1,7 @@
 package transport_test
 
 // Review of T6 slice 6i-4 (be944be7): participant.Sessions over a real session of this package, as slice 6j will
-// have it. "Shows" in a name: it passes while its finding is open. See REVIEW-ad5-t6-5.md, part 19.
+// have it. See REVIEW-ad5-t6-5.md, part 19.
 
 import (
 	"context"
@@ -108,11 +108,10 @@ func (v *served) end(t *testing.T) error {
 	return nil
 }
 
-// Finding 81. What the transport itself refuses never comes to Serve, which hears of a session that has ended and
-// calls it closed by the other end: no error, no ErrProtocol, and no event of either package. So a body that does
-// not decode is hidden over a real session, where the rule asks for takeover-ask-refused. The session does end
-// each time, whatever comes, and half a message ends it with the read timeout.
-func TestReviewT66i4ShowsBytesThatNobodyIsToldOf(t *testing.T) {
+// Finding 81, cured (C82). What the transport itself refuses never comes to Serve, which hears of a session that
+// has ended. So the transport tells of it, once. The session does end each time, whatever comes. Half a message
+// ends it with the read timeout and is no bad one: a connection that breaks looks the same.
+func TestReviewT66i4TheTransportTellsWhatItRefuses(t *testing.T) {
 	other := serve(t)
 	other.answered(t, 1)
 	encoded := func(t *testing.T, v *served) []byte {
@@ -140,8 +139,17 @@ func TestReviewT66i4ShowsBytesThatNobodyIsToldOf(t *testing.T) {
 			v := serve(t)
 			v.answered(t, 1)
 			_ = transport.ReviewWrite(v.mine, bytes(t, v)) // the other end may close in the middle of it
-			if err := v.end(t); err != nil || len(v.told()) != 0 {
-				t.Fatalf("CURED? %v, events %v: turn this test round", err, v.told())
+			if err := v.end(t); err != nil {
+				t.Fatal(err)
+			}
+			if name == "half a message" {
+				if len(v.told()) != 0 {
+					t.Fatal(v.told())
+				}
+				return
+			}
+			if told := v.told(); len(told) != 1 || told[0] != secevent.TransportStreamDenied {
+				t.Fatalf("events %v", told)
 			}
 		})
 	}

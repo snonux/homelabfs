@@ -53,10 +53,11 @@ One function serves one session (`participant.Sessions`), over a carrier with *r
 
 1. It goes on reading while a step runs, so that a second ask gets its `BUSY`, and it hears the end of the session, which is the end of each ask on it. The time of an ask counts from the moment it was read. **At most four asks of a session are without a reply at once.** A controller has one, so a fifth is something that no controller sends.
 2. A body that does not decode or that no controller sends, a kind other than 49, a header of another launch, session or authority than its request, or an ask that has no reply yet and comes again under its `Ask`: the session ends, with a security event (`takeover-ask-refused`). Nothing was looked at. One that comes again after its reply gets a second reply; the asker, who does not expect it, ends the session.
+   **A bad message that was read is told in any order** (C82), also if the asker hung up right behind it or a reply was lost beside it. What the transport refuses before this function can see it, it tells itself (`transport-stream-denied`), once: a message that does not decode, one too large, a header or a frame of another session, a reply that goes the way of an ask. Nobody is told of half a message, as a broken connection looks the same, nor of what was not read any more when the session ended.
 3. **The closure in the header is compared only after the right is shown.** Two places of part 12 contradict each other here: *The three messages* ends the session at a wrong closure **if the node knows the predecessor**; *What an asker without the right is told* says that nobody without the right learns what the node knows. The second one holds. So the door compares it, right before the step and only for the controller of the attempt; at a wrong one the session ends as in 2, and nothing was stopped.
 4. The sender in the header is the asker, for each message, and not whoever opened the session.
 5. **The reply is made from the result of the step and names the `Ask` that it belongs to.** An answer is sent only after it is stored. If it cannot be sent it stays stored, and the repeat gets it. A send has the time of one ask; if it fails, the session ends. `NOT_YET` says for how long the attempt has been told that same thing.
-6. A refusal is in the log by its full name. The same one, of the same asker, is told at most once a minute, over all sessions, and no more than 256 different ones in a minute, so that nobody fills the log. [The status](15-the-status-of-a-takeover.md) shows the last one that the controller of an attempt was told.
+6. A refusal is in the log by its full name. The same one, of the same asker, is told at most once a minute, over all sessions, and no more than 32 of one **node** in a minute, whatever launches it claims to be: so nobody fills the log, and nobody takes the lines of another node (C83). When lines were left out the log says so, with their number, once a minute for each node. [The status](15-the-status-of-a-takeover.md) shows the last one that the controller of an attempt was told. An ask with a wrong closure leaves no trace there, as it was neither answered nor refused (C84).
 
 ## The door of a serving node
 
@@ -105,6 +106,10 @@ Two texts have to stand before 6i is merged, and they do: [no older build](12-pa
 | C78 | The end of the daemon has a limit beside a hanging write of its own too | [there](#an-ask-and-its-time), point 6; [part 15](15-the-status-of-a-takeover.md#why-a-node-holds) | 6i-3, a commit of its own |
 | C80 | The node's own try takes back no mark of an `I3` | [The place](#the-place-and-who-goes-first) | 6i-4, a commit of its own |
 | C81 | **Text:** a controller waits before it repeats, after `BUSY` too | [part 12](12-participant-messages.md#one-request-at-a-time) | 6i-4, a commit of its own |
+| C82 | A bad message is told in any order, over the real transport too | [The session](#the-session-at-the-node), rule 2 | 6i-5a, a commit of its own |
+| C83 | One node cannot take the log of refusals away from the others | there, rule 6 | the same |
+| C84 | An ask with a wrong closure does not look answered | there, rule 6 | the same |
+| C85 | What bounds the sessions, and their end before what they use | [6j](13-building-the-messages.md#what-6j-does-with-the-sessions) | text, now; code in 6j |
 
 ## The cut
 

@@ -1,7 +1,6 @@
 package participant
 
-// Review of T6 slice 6i-4 with C80 (be944be7): the takeover session at the node. "Shows" in a name: it passes
-// while its finding is open. See REVIEW-ad5-t6-5.md, part 19.
+// Review of T6 slice 6i-4 with C80 (be944be7): the takeover session at the node. See REVIEW-ad5-t6-5.md, part 19.
 
 import (
 	"context"
@@ -51,10 +50,9 @@ func servers() int {
 	return n
 }
 
-// Finding 80. The controller sends a header with a wrong closure and hangs up. The door finds the closure wrong,
-// but the end of the session was heard first, and only the first cause counts: Serve returns nil, and there is
-// neither an event nor a line in the log. The same message without the hanging up ends as it should.
-func TestReviewT66i4ShowsAWrongClosureThatIsHiddenByTheEnd(t *testing.T) {
+// Finding 80, cured (C82). The controller sends a header with a wrong closure and hangs up. The door finds the
+// closure wrong after the end of the session was heard, and it is told all the same.
+func TestReviewT66i4AWrongClosureBehindTheEnd(t *testing.T) {
 	for _, hangsUp := range []bool{false, true} {
 		etcd := &slowEtcd{reservedAll: nine(), came: make(chan struct{}, 1), let: make(chan struct{}), obeys: hangsUp}
 		_, _, door := asked(t, etcd.reservedAll)
@@ -72,14 +70,8 @@ func TestReviewT66i4ShowsAWrongClosureThatIsHiddenByTheEnd(t *testing.T) {
 			close(etcd.let)
 		}
 		err := c.over(t)
-		if !hangsUp {
-			if !errors.Is(err, ErrProtocol) || w.count() != 1 {
-				t.Fatalf("%v, %d events", err, w.count())
-			}
-			continue
-		}
-		if err != nil || w.count() != 0 || w.lines()[0] != "" {
-			t.Fatalf("CURED? %v, %d events, log %q: turn this test round", err, w.count(), w.lines())
+		if !errors.Is(err, ErrProtocol) || w.count() != 1 {
+			t.Fatalf("hangs up %v: %v, %d events", hangsUp, err, w.count())
 		}
 	}
 }
@@ -97,25 +89,25 @@ func (c lateBad) Receive(ctx context.Context) (record.NormalControl, error) {
 	return record.NormalControl{}, err
 }
 
-// Finding 80 again: a reply that cannot be sent hides the bad message that is read beside it.
-func TestReviewT66i4ShowsABadMessageBehindALostReply(t *testing.T) {
+// Finding 80 again, cured: a reply that cannot be sent does not hide the bad message that is read beside it.
+func TestReviewT66i4ABadMessageBehindALostReply(t *testing.T) {
 	_, _, door := behindDoor(t, noEmergency)
 	s, w := sessionsOf(t, door)
 	c := &fakeCarrier{Ends: Ends{Cluster: cluster, Self: launch(nodeA, life1), Peer: controller, Session: id(4)}, in: make(chan record.NormalControl), done: make(chan struct{}), ended: make(chan error, 1), refuse: errors.New("lost")}
 	go func() { c.ended <- s.Serve(t.Context(), c.Ends, lateBad{c}) }()
 	c.in <- c.message(under(t, requestTo(t, StepGate, c.Self)))
-	if err := c.over(t); !errors.Is(err, c.refuse) || errors.Is(err, ErrProtocol) || w.count() != 0 {
-		t.Fatalf("CURED? %v, %d events: turn this test round", err, w.count())
+	if err := c.over(t); !errors.Is(err, c.refuse) || !errors.Is(err, ErrProtocol) || w.count() != 1 {
+		t.Fatalf("%v, %d events", err, w.count())
 	}
 }
 
-// Finding 82. A launch is what the peer's greeting claims, and the log counts by launch. A node without any right
-// that comes back under 256 names has all the lines of a minute, and what the true controller is told is in no log.
-func TestReviewT66i4ShowsOneNodeThatTakesTheWholeLog(t *testing.T) {
+// Finding 82, cured (C83). A launch is what the peer's greeting claims, so the log counts by node. A node without
+// any right that comes back under 256 names has its own lines only, and the log says that some were left out.
+func TestReviewT66i4OneNodeDoesNotTakeTheWholeLog(t *testing.T) {
 	_, _, door := behindDoor(t, noEmergency)
 	s, w := sessionsOf(t, door)
 	r := under(t, requestTo(t, StepGate, launch(nodeA, life1)))
-	for n := range maxSaid {
+	for n := range 256 {
 		c := dialled(t, s, record.Launch{Node: id(nodeC), Incarnation: record.UUID{1: byte(n >> 8), 2: byte(n), 6: 0x40, 8: 0x80}})
 		if body := c.refused(t, r); body.Name() != "PERSON(refused)" {
 			t.Fatal(body.Name())
@@ -130,14 +122,14 @@ func TestReviewT66i4ShowsOneNodeThatTakesTheWholeLog(t *testing.T) {
 	if body := dialled(t, s, controller).refused(t, r); body.Name() != "BUSY" {
 		t.Fatal(body.Name())
 	}
-	if l := w.lines(); len(l) != maxSaid || strings.Contains(l[len(l)-1], "BUSY") {
-		t.Fatalf("CURED? %d lines, the last %q: turn this test round", len(l), l[len(l)-1])
+	if l := w.lines(); len(l) != maxSaid+2 || !strings.Contains(l[maxSaid], "left out") || !strings.Contains(l[maxSaid+1], "BUSY") {
+		t.Fatalf("%d lines, the last %q", len(l), l[len(l)-1])
 	}
 }
 
-// Finding 83. The first ask of an attempt has a wrong closure. The node shows an attempt that was asked and has
-// no refusal, which is what it shows after an answer.
-func TestReviewT66i4ShowsAWrongClosureThatLooksAnswered(t *testing.T) {
+// Finding 83, cured (C84). The first ask of an attempt has a wrong closure. The node shows nothing of it: an
+// attempt that was asked and has no refusal is what it shows after an answer.
+func TestReviewT66i4AWrongClosureDoesNotLookAnswered(t *testing.T) {
 	_, d, door := behindDoor(t, noEmergency)
 	s, _ := sessionsOf(t, door)
 	r := under(t, requestTo(t, StepGate, launch(nodeA, life1)))
@@ -148,12 +140,12 @@ func TestReviewT66i4ShowsAWrongClosureThatLooksAnswered(t *testing.T) {
 	if err := c.over(t); !errors.Is(err, ErrProtocol) {
 		t.Fatal(err)
 	}
-	a, there := door.Asked()[r.Key.Attempt]
+	_, there := door.Asked()[r.Key.Attempt]
 	if kept(d, StepGate) != nil {
 		t.Fatal("it was answered")
 	}
-	if !there || a.Refused != nil || a.Last.IsZero() {
-		t.Fatalf("CURED? %v, %+v: turn this test round", there, a)
+	if there {
+		t.Fatal("the node shows it")
 	}
 }
 
