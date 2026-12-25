@@ -211,18 +211,28 @@ the answer of the read beside it was looked at.
 
 | The STOP says | Who looks, and at what | What may be typed, on which host |
 |---|---|---|
-| `canary-dataset.sh` refuses for a snapshot or bookmark of the run's dataset | the operator: `zfs list -t snapshot,bookmark -r zroot/hfs-canary/RUN` on f3; whose job made it (zrepl's line, [part 1](01-dataset-tool.md#the-exclusion-on-f3-before-the-first-apply-l1)) | `zfs destroy zroot/hfs-canary/RUN@NAME`, one full name each, no `-r`; never a name outside `zroot/hfs-canary/RUN` |
+| `canary-dataset.sh` refuses for a snapshot or bookmark of the run's dataset (the likeliest: the running zrepl did not read its line, a file without the restart) | the operator: `zfs list -t snapshot,bookmark -r zroot/hfs-canary/RUN` on f3; whose job made it (zrepl's line, [part 1](01-dataset-tool.md#the-exclusion-on-f3-before-the-first-apply-l1)) | first zrepl's restart, so that no new one comes; then `zfs destroy zroot/hfs-canary/RUN@NAME`, one full name each, no `-r`; never a name outside `zroot/hfs-canary/RUN` |
 | `nfs7-jail.sh`: `an epair may be left from a cut-short create: epairNa` | the operator: `ifconfig epairNa` on f3, and that no jail and no bridge holds it | `ifconfig epairNa destroy` for that one name |
 | `DIR holds NAME, which the list of this run does not name` | the operator: the file, on the host the output file names | copy it home if it matters, then `unlink` it by its full path; never the directory |
 | `FILE is not the file whose SHA-256 this run holds` | the operator: the file and its hash; a staged file that changed is a finding | written into the run's folder first; then `unlink` by its full path |
 | `create once more did not pass`, then `STOP zroot/hfs-canary... is on f3 and was not there before prepare` (E1) | the operator: the answers of `undo-create` and `undo-dataset` in `cleanup/` (no room, a job that covers the dataset, a failed `zfs create`), and `zfs get org.homelabfs:canary-run,org.homelabfs:canary-mark` of that name | what the refusal names (room in the pool; zrepl's line and restart); then `cleanup`. The keep directory stays until then: its journal is what allows the destroy |
-| `canary-dataset.sh`: `the journal's last line was cut` | the operator: the last lines of `/var/tmp/hfs-nfs7-keep/RUN/dataset.journal` on f3, and `zfs list -r zroot/hfs-canary` beside them | by the dataset tool's own text ([part 1](01-dataset-tool.md)): a person ends the cut line; no line is removed and none is made up |
+| `canary-dataset.sh`: `the journal's last line was cut` (only a power cut of f3 leads here) | the operator: the last lines of `/var/tmp/hfs-nfs7-keep/RUN/dataset.journal` on f3, and `zfs get guid,org.homelabfs:canary-run,org.homelabfs:canary-mark` of `zroot/hfs-canary` and `zroot/hfs-canary/RUN` beside them; the answers go into the run's folder first | the line is ended, nothing else: `printf '\n' >>/var/tmp/hfs-nfs7-keep/RUN/dataset.journal`. No line is removed, completed or made up. Then `cleanup`. A cut line that names less than was made is made good by `create` once more; if a tool then refuses for a guid or a mark, nothing more is typed: that is a finding, and the dataset stays |
+| `canary-dataset.sh` refuses because the run's dataset is not mounted (`zfs create` made it and could not mount it, or a destroy was cut) | the operator: `zfs get mounted,mountpoint zroot/hfs-canary/RUN`, and that `/var/tmp/hfs-nfs7-RUN` is an empty directory or absent | `zfs mount zroot/hfs-canary/RUN`, that one name; then `cleanup` |
 | `jail hfsnfs7 is up with another path`, `... after this run's rollback came to its end`, or a table or connection `was not made by this run` | the operator: which run it is (`owed`, the lock) | nothing: it is another run's, and that run's own cleanup takes it |
 | `the journal names steps that this cleanup cannot undo` | the author of that step (CN6, CN7) | that step's own undo, then `cleanup` |
 | `this run stopped Rocky` | the operator, by the run sheet ([Lab-operations](../../Lab-operations.md)) | the run sheet's start of Rocky, once f3 has swap 0 and 13 GiB |
 | `the journal is gone or empty, but its folders ... are there` | the operator: git, another copy | the journal back in its place; no command runs without it |
 | `the hosts are not as before prepare`, and the difference is not the run's | the operator | `kept`: it writes the difference into `KEPT.md` |
 | `RESULT PINNED cleanup` | the operator: Rocky's mounts ([NFS-guest-path](../../NFS-guest-path.md)) | the unmount by the client tool; Rocky is never stopped for it |
+
+**What `cleanup` cannot take away by itself** (fourth look at tk5) is all in this table: the dataset with a snapshot,
+the dataset that is not mounted, an epair with its first name, the parent alone after a `create` that is refused,
+everything on f3 while another run's jail is up, and a run marked `differs`. In each of them `cleanup` stops, says
+so and keeps the journal; a person does the one thing of the row, then `cleanup` ends well.
+
+**What stays by design, and no comparison says so:** the kernel module `if_epair`, if it was not loaded before,
+stays loaded until f3's next boot. It does nothing without an epair; `state` does not read the loaded modules, and
+no step unloads it.
 
 ## A canary that is kept
 
