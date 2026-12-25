@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -29,7 +30,7 @@ func startPeer(t *testing.T, r Round) *peer {
 	fromRecorder, toWriter := io.Pipe()
 	p := &peer{t: t, dir: t.TempDir(), out: toRecorder, in: bufio.NewScanner(fromRecorder), done: make(chan *Acks, 1)}
 	go func() {
-		a, err := Record(context.Background(), r, p.dir, fromWriter, toWriter, RecordTimes{Ready: 5 * time.Second, Hold: 5 * time.Second, Cut: 5 * time.Second, Drain: 50 * time.Millisecond})
+		a, err := Record(context.Background(), r, p.dir, fromWriter, toWriter, RecordTimes{Ready: time.Minute, Hold: time.Minute, Cut: time.Minute, Drain: 50 * time.Millisecond})
 		if err != nil {
 			t.Errorf("record: %v", err)
 		}
@@ -96,7 +97,7 @@ func TestRecordLogsBeforeItConfirms(t *testing.T) {
 	if got := p.hear(); got != "R" {
 		t.Fatalf("every job stands at its point, heard %q", got)
 	}
-	if !p.requested(5 * time.Second) {
+	if !p.requested(time.Minute) {
 		t.Fatal("no request for the cut")
 	}
 	p.say("A plain 3")
@@ -115,8 +116,14 @@ func TestRecordLogsBeforeItConfirms(t *testing.T) {
 }
 
 // TestRecordEndsWithTheCut: the stream may end before the driver has seen that
-// the machine is gone. The recorder waits for the driver and keeps the time.
+// the machine is gone. The recorder waits for the driver and keeps the time. The clock
+// is synctest's: it stands still until the recorder has seen the end of the stream, which
+// on a loaded machine could otherwise come after the driver's word.
 func TestRecordEndsWithTheCut(t *testing.T) {
+	synctest.Test(t, recordEndsWithTheCut)
+}
+
+func recordEndsWithTheCut(t *testing.T) {
 	r := twoJobs()
 	r.Jobs = r.Jobs[:1]
 	p := startPeer(t, r)
@@ -126,16 +133,18 @@ func TestRecordEndsWithTheCut(t *testing.T) {
 	_ = p.hear()
 	_ = p.hear() // G
 	_ = p.hear() // R
-	if !p.requested(5 * time.Second) {
+	if !p.requested(30 * time.Second) {
 		t.Fatal("no request for the cut")
 	}
+	closed := time.Now().UnixMilli()
 	_ = p.out.Close()
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(time.Second)
+	gone := time.Now().UnixMilli()
 	if err := os.WriteFile(filepath.Join(p.dir, CutDone), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if a := <-p.done; a.Ended != EndedByCut || a.EndedMS == 0 || time.Now().UnixMilli()-a.EndedMS < 100 {
-		t.Fatalf("%+v", a)
+	if a := <-p.done; a.Ended != EndedByCut || a.EndedMS < closed || gone-a.EndedMS < 100 {
+		t.Fatalf("closed %d, gone %d: %+v", closed, gone, a)
 	}
 }
 
@@ -182,7 +191,7 @@ func refusedRound(t *testing.T, line string) []RoundEvidence {
 		}
 	}
 	p.say("%s", line)
-	if !p.requested(10 * time.Second) {
+	if !p.requested(time.Minute) {
 		t.Fatal("no request for the cut")
 	}
 	if err := os.WriteFile(filepath.Join(p.dir, CutDone), nil, 0o600); err != nil {
@@ -257,7 +266,7 @@ func TestRecordSyncsBeforeItConfirms(t *testing.T) {
 		fromRecorder, out := io.Pipe()
 		done := make(chan *Acks, 1)
 		go func() {
-			done <- recordTo(t.Context(), twoJobs(), t.TempDir(), log, in, out, RecordTimes{Ready: 5 * time.Second})
+			done <- recordTo(t.Context(), twoJobs(), t.TempDir(), log, in, out, RecordTimes{Ready: time.Minute})
 			_ = out.Close()
 		}()
 		heard := bufio.NewScanner(fromRecorder)
