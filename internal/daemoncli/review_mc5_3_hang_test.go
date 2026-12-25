@@ -8,6 +8,7 @@ package daemoncli
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -105,51 +106,57 @@ func hangingRig(t *testing.T, at int32) (*csiRig, *supervisor, *hangingLooks, ch
 
 // TestReviewProgramDiskHangs: the first look before the start, the one in launch and the one after
 // the start hang in turn, for good. Refuse-all must answer all the same, neither SIGHUP nor
-// SIGUSR1 may start anything, and a stop must work. No two daemons ever run at once.
+// SIGUSR1 may start anything, and a stop must work. No two daemons ever run at once. With -race,
+// look 1 is red: the abandoned look in prepare reads s.deadline, which notAfterAll writes.
 func TestReviewProgramDiskHangs(t *testing.T) {
 	for at := int32(1); at <= 3; at++ {
-		r, s, h, sigs := hangingRig(t, at)
-		if at == 2 {
-			// launch asks for the program in the loop's own goroutine, asStarted before it does not.
-			child, calls := superviseChild, 0
-			superviseChild = func(c string) (*exec.Cmd, error) {
-				if calls++; calls == 2 {
-					superviseCheck = 50 * time.Millisecond
-				}
-				return child(c)
-			}
-		}
-		stopped := make(chan struct{})
-		go func() { defer close(stopped); s.run(t.Context()) }()
-		daemon := 0
-		if at == 3 {
-			for daemon == 0 {
-				daemon = h.want(t, "starting").PID
-			}
-		}
-		h.want(t, "refusing")
-		r.wantNFS("the program's disk hangs", nfs3StatusIO)
-		if daemon != 0 {
-			if err := syscall.Kill(daemon, 0); !errors.Is(err, syscall.ESRCH) {
-				t.Errorf("look %d: the daemon is still there beside refuse-all: %v", at, err)
-			}
-		}
-		if !s.volume.busy.Load() {
-			t.Errorf("fixture: look %d does not hang", at)
-		}
-		sendAll(t, sigs, syscall.SIGHUP, syscall.SIGUSR1, syscall.SIGHUP, syscall.SIGUSR1)
-		r.wantNFS("after SIGHUP", nfs3StatusIO)
-		select {
-		case st := <-h.states:
-			t.Errorf("look %d: something began: %+v", at, st)
-		default:
-		}
-		if k := r.killedJSON(); at != 3 && k.Verdict != verdictRefused {
-			t.Errorf("look %d: %+v", at, k)
-		}
-		sendAll(t, sigs, syscall.SIGTERM)
-		within1m(t, "the stop is not carried out", stopped)
+		t.Run(fmt.Sprint("look ", at), func(t *testing.T) { programDiskHangs(t, at) })
 	}
+}
+
+func programDiskHangs(t *testing.T, at int32) {
+	t.Helper()
+	r, s, h, sigs := hangingRig(t, at)
+	if at == 2 {
+		// launch asks for the program in the loop's own goroutine, asStarted before it does not.
+		child, calls := superviseChild, 0
+		superviseChild = func(c string) (*exec.Cmd, error) {
+			if calls++; calls == 2 {
+				superviseCheck = 50 * time.Millisecond
+			}
+			return child(c)
+		}
+	}
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); s.run(t.Context()) }()
+	daemon := 0
+	if at == 3 {
+		for daemon == 0 {
+			daemon = h.want(t, "starting").PID
+		}
+	}
+	h.want(t, "refusing")
+	r.wantNFS("the program's disk hangs", nfs3StatusIO)
+	if daemon != 0 {
+		if err := syscall.Kill(daemon, 0); !errors.Is(err, syscall.ESRCH) {
+			t.Errorf("look %d: the daemon is still there beside refuse-all: %v", at, err)
+		}
+	}
+	if !s.volume.busy.Load() {
+		t.Errorf("fixture: look %d does not hang", at)
+	}
+	sendAll(t, sigs, syscall.SIGHUP, syscall.SIGUSR1, syscall.SIGHUP, syscall.SIGUSR1)
+	r.wantNFS("after SIGHUP", nfs3StatusIO)
+	select {
+	case st := <-h.states:
+		t.Errorf("look %d: something began: %+v", at, st)
+	default:
+	}
+	if k := r.killedJSON(); at != 3 && k.Verdict != verdictRefused {
+		t.Errorf("look %d: %+v", at, k)
+	}
+	sendAll(t, sigs, syscall.SIGTERM)
+	within1m(t, "the stop is not carried out", stopped)
 }
 
 // TestReviewReplacedProgramWhileLookHangs shows what a program can do whose look hangs: it is the
