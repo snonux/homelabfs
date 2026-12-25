@@ -2,8 +2,8 @@
 
     python3 -B -m unittest discover -s tools/lab -p 'test_evidence_scrub_review1.py' -v
 
-A test marked expectedFailure states what should hold and does not yet; its
-number (E1 to E10) is the condition's in REVIEW-evidence-scrub.md.
+E1 to E10 are the numbers of the conditions in REVIEW-evidence-scrub.md. All of
+them were open when these tests were written, and each test failed then.
 """
 from pathlib import Path
 from unittest import mock
@@ -25,7 +25,6 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import evidence_scrub as scrub  # noqa: E402
 
-gap = unittest.expectedFailure
 TOOL = Path(scrub.__file__).resolve()
 MAC = '02:00:5e:10:0a:0b'
 UUID = '11112222-3333-4444-8555-666677778888'
@@ -64,7 +63,6 @@ class Text(unittest.TestCase):
             ('bhyve configuration', 'system.serial_number=%s\npci.0.3.0.ser=%s' % (SERIAL, SERIAL), SERIAL),
             ('smartctl', 'LU WWN Device Id: 5 002538 e40abcdef', 'e40abcdef')))
 
-    @gap
     def test_a_value_beside_a_letter(self):
         """E1: a letter or digit beside the value hides it. Go's JSON writes < as \\u003c, and a colour ends in m."""
         self.gone([(name, text, value) for value in (MAC, UUID) for name, text in (
@@ -77,7 +75,6 @@ class Text(unittest.TestCase):
                ('an option', 'bhyve -U%s vm' % UUID, UUID),
                ('a partition behind', '/dev/x/%sp1' % UUID, UUID)])
 
-    @gap
     def test_check_prints_a_value_beside_a_letter(self):
         """E1: what it does not see in a file's name, it prints."""
         d = Path(tempfile.mkdtemp(prefix='scrub-'))
@@ -87,7 +84,6 @@ class Text(unittest.TestCase):
             scrub.main([str(d), '--check'])
         self.assertNotIn(MAC, out.getvalue())
 
-    @gap
     def test_a_serial_number_behind_other_labels(self):
         """E2."""
         wwn = '5002538e40abcdef'
@@ -105,7 +101,6 @@ class Text(unittest.TestCase):
             ('by-id, wwn', '/dev/disk/by-id/wwn-0x%s' % wwn, wwn),
             ('nvme id-ctrl', 'sn        : %s' % SERIAL, SERIAL)))
 
-    @gap
     def test_the_machine_id_where_the_boot_loader_and_the_journal_print_it(self):
         """E3: the first two are in the evidence of runs in this repository."""
         self.gone((
@@ -114,18 +109,15 @@ class Text(unittest.TestCase):
             ('journal files', '/var/log/journal/%s/system.journal' % ID32, ID32),
             ('journalctl', '-- Boot %s --' % ID32, ID32)))
 
-    @gap
     def test_two_disks_never_get_one_word(self):
         """E4: P123 and S123 at the end count as a partition, for the pattern does not look at the case."""
         a, b = cleaned('diskid/DISK-MADEUPS123', 'diskid/DISK-MADEUPS456')
         self.assertNotEqual(re.search(r'SERIAL-\d+', a).group(), re.search(r'SERIAL-\d+', b).group())
 
-    @gap
     def test_no_rest_of_such_a_serial_number_stays(self):
         """E4."""
         self.assertEqual(cleaned('diskid/DISK-MADEUPS123'), 'diskid/DISK-SERIAL-1')
 
-    @gap
     def test_two_serial_numbers_that_differ_in_case(self):
         """E4: where they have no label both get the word of the last."""
         _, a, b = cleaned('Serial Number: AbCdEf12\nSerial Number: aBcDeF12\n', 'x AbCdEf12 y', 'x aBcDeF12 y')
@@ -137,7 +129,6 @@ class Text(unittest.TestCase):
             with self.subTest(a=a):
                 self.assertNotEqual(*cleaned(a, b))
 
-    @gap
     def test_one_value_in_two_spellings(self):
         """E5."""
         for name, a, b in (
@@ -149,7 +140,6 @@ class Text(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(*[re.search(r'[A-Z]+-\d+', t).group() for t in cleaned(a, b)])
 
-    @gap
     def test_what_stands_behind_a_labelled_value_stays(self):
         """E6: without quotes the value goes to the end of the line."""
         for text, rest in (
@@ -159,18 +149,15 @@ class Text(unittest.TestCase):
             with self.subTest(rest):
                 self.assertIn(rest, cleaned(text))
 
-    @gap
     def test_json_stays_json(self):
         """E6: a serial number that JSON writes as a number."""
         json.loads(cleaned('{"serial_number": 1234567890123, "errors": 0}'))
 
-    @gap
     def test_a_counter_that_equals_a_serial_number(self):
         """E7: a serial number of digits only, or one like a short commit, is replaced everywhere it stands."""
         got = cleaned('Serial Number: 20120501\n', 'bytes=20120501\n')[1]
         self.assertEqual(got, 'bytes=20120501\n')
 
-    @gap
     def test_a_date_with_dashes_is_no_address(self):
         """E7."""
         self.assertEqual(cleaned('run-26-12-25-10-11-12\n'), 'run-26-12-25-10-11-12\n')
@@ -180,7 +167,6 @@ class Text(unittest.TestCase):
                 '-s 0:0,hostbridge -s 31:0,lpc 9 of 02005e100a0b bytes\nguid: 12345678901234567890 txg 12345678\n' % (ID32 * 2, ID32))
         self.assertEqual(cleaned(text), text)
 
-    @gap
     def test_a_value_cut_by_a_line_end(self):
         """E8: neither replaced nor said, and the head does not name it."""
         self.gone((('address', 'ether 02:00:5e:10:\n0a:0b\n', '02:00:5e:10'), ('UUID', UUID[:19] + '\n' + UUID[19:], UUID[:19]),

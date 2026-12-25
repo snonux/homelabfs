@@ -3,24 +3,30 @@
 
     evidence_scrub.py DIRECTORY [--check] [--keep-from FILE]...
 
-It replaces, in every text file below DIRECTORY:
+It replaces, in every text file below DIRECTORY (evidence_forms.py has each form and label):
 
   MAC-n     hardware addresses, also inside an IPv6 address made from one
-  UUID-n    UUIDs. --keep-from FILE keeps those that FILE lists, one on each line
-            (empty lines and lines with # are allowed, anything else is refused):
+  UUID-n    UUIDs and the machine ID. --keep-from FILE keeps those that FILE lists, one on
+            each line (empty lines and lines with # are allowed, anything else is refused):
             the volumes that a run made itself
-  SERIAL-n  serial numbers, asset tags and disk identifiers, where smbios (kenv),
-            camcontrol, geom, diskinfo, usbconfig and dmidecode print them
+  SERIAL-n  serial numbers, asset tags and identifiers of disks, where it knows the label:
+            those of smbios, camcontrol, geom, diskinfo, usbconfig, dmidecode, smartctl,
+            nvme, lsblk, udevadm and bhyve; then also where the same one stands alone
   HOME-n    home paths: /home/NAME, /usr/home/NAME, /Users/NAME and the like
-  ADDR-n    private IPv4 addresses that are not the lab's own (LAB below)
+  ADDR-n    private IPv4 addresses that are not the lab's own (LAB in evidence_forms.py)
 
 The same value always gets the same number within one call, in all files, so what was
 equal stays equal. The numbers of two calls have nothing to do with each other.
 
 --check changes nothing. It prints file, line and kind, never a value.
 
-Not seen: names of hosts and users, keys, public and other IPv6 addresses, a serial number
-that stands alone and nowhere behind its label. Read the evidence all the same.
+"look at this" is a line where a value can only be guessed at. It is not replaced, or it is
+and the line may hold more of it than was seen, or something else than a value. A person
+decides; a file's name shows ? in its place.
+
+%s
+
+"clean" means nothing more than that: read the evidence all the same.
 
 What cannot be cleaned is named and left alone: BINARY (NUL bytes or compressed), NAME (the
 file's name holds a value), LINK (the target of a symbolic link does), SPECIAL (a pipe, a
@@ -33,60 +39,37 @@ are not, and a second run would give the same value another number. The new file
 leaves (.HEX.scrub-PID) show this, and a folder with such a file is refused: throw that
 copy away and start again from a new copy of the raw evidence.
 
-Exit 0: clean, or cleaned. 1: --check found something, or something cannot be cleaned.
-2: refused or failed.
+Exit 0: nothing found, or all of it replaced. 1: --check found something, or something is
+left that a person must look at. 2: refused or failed.
 """
 import argparse
 import contextlib
-import ipaddress
 import os
 import re
 import stat
 import sys
-from urllib.parse import unquote
 
-KINDS = ('MAC', 'UUID', 'SERIAL', 'HOME', 'ADDR')
-WORD = re.compile(r'\b(%s)-(\d{1,9})\b' % '|'.join(KINDS))
-DONE = re.compile(r'(%s)(-\d+)?' % '|'.join(KINDS))
+import evidence_forms as forms
+from evidence_forms import KINDS
+
+NOT_SEEN = """Not seen, and not named either: names of hosts and users; keys; public IPv4 and other IPv6
+addresses; an address of the lab's own; a private IPv4 address written with dashes; base64
+and other encodings than \\uXXXX, \\xXX, %2D, %2F and %3A; GUIDs of pools and vdevs; a
+hardware address without separators and a serial number that stand nowhere in full form or
+behind a known label; a serial number away from its label if it has no digit, less than
+four characters or a letter or digit stuck to it; the end of a serial number on another
+line, if it does not look like one."""
+__doc__ %= NOT_SEEN
+
 COMPRESSED = (b'\x1f\x8b', b'\x28\xb5\x2f\xfd', b'\xfd7zXZ', b'BZh', b'PK\x03\x04', b'\x04\x22\x4d\x18')
 
-PRIVATE = [ipaddress.ip_network(n) for n in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '100.64.0.0/10')]
-# The lab's own, as the repository documents them already.
-LAB = [ipaddress.ip_network(n) for n in (
-    '172.31.253.0/24',                                       # the switch of the guests hfs-test0 to 2 (Lab-replication.md)
-    '172.31.254.0/24',                                       # the link of the NFS7 jail (NFS7-window-plan.md)
-    '192.168.251.0/30',                                      # the veth pair of nfs5-daemon.sh and nfs6-profile.sh
-    '10.254.254.1/32', '10.254.254.2/32',                    # power-cut-guest.sh
-    '10.20.0.123/32', '10.20.0.133/32',                      # Rocky and f3 on vm-public (Guest-vm-window.md) ...
-    '10.20.0.0/32', '10.20.0.255/32')]                       # ... and that net itself, but none of its other hosts
+WORDS = re.compile(r'[0-9A-Za-z]+')
+BEHIND = re.compile(r'(?=[ps]\d|[^0-9A-Za-z]|\Z)')
+HEXES = forms.forms(r'<<H{12}(?:H{4}(?:H{16})?)?>>')
 
-HEX = '[0-9A-Fa-f]'
-START = r'(?:(?<![0-9A-Za-z])|(?<=\\[nrt]))'  # of a word, also behind the \n of a JSON string
-OCTETS = re.compile(START + r'%s{1,2}(?:(?::%s{1,2})+|(?:-%s{2})+)(?![0-9A-Za-z])' % (HEX, HEX, HEX))
-CISCO = re.compile(r'(?<![0-9A-Za-z.])%s{4}\.%s{4}\.%s{4}(?!\.?[0-9A-Za-z])' % (HEX, HEX, HEX))
-ENX = re.compile(r'(?<=enx)%s{12}(?![0-9A-Za-z])' % HEX)
-EUI64 = re.compile(r'(?:(?<=:)(%s{1,4}):|(?<=::))(%s{0,2})[Ff]{2}:[Ff][Ee](%s{2}):(%s{1,4})(?![0-9A-Za-z:])' % (HEX, HEX, HEX, HEX))
-UUIDS = re.compile(START + r'%s{8}-%s{4}-%s{4}-%s{4}-%s{12}(?![0-9A-Za-z])' % ((HEX,) * 5))
-MACHINE = re.compile(r'(?i)(?:machine|boot)[ _-]?id["\']?\s*[:=]?\s*["\']?([0-9a-f]{32})(?![0-9a-z])')
-HOMES = re.compile(r'(?:(?<![\w.-])|(?<=\\[nrt]))(?:/(?:usr/|var/|export/|zroot/)?home|/Users|zroot/home)'
-                   r'/[^\s/"\'\\:;,()<>|&*?\[\]{}$`]+')
-IPV4 = re.compile(r'(?<!\d)(?<!\d\.)\d{1,3}(?:\.\d{1,3}){3}(?!\d)')
 
-# Group 1 is the value. A label without a colon counts only in the shape of a table or of
-# a kernel message, for "the serial number of the disk" is no value. "ident: vm-..." is a
-# switch of vm-bhyve.
-VALUE = r'(?:\\?"([^"\n\\]*)\\?"|([^\s"<\\][^\n\r"\\]*))'
-SERIALS = [re.compile(p, re.M | re.I) for p in (
-    r'\bsmbios\.[a-z0-9.]*\.(?:serial|tag)[ \t]*[=:][ \t]*' + VALUE,
-    r'(?:\b|(?<=\\[nrt]))(?:serial[ _-]?(?:number|no\.?)|asset[ _-]?tag|wwn(?: device id)?)\\?"?[ \t]*[:=][ \t]*' + VALUE,
-    r'(?:\b|(?<=\\[nrt]))(?:serial number|wwn)(?:[ \t]{2,}|\t)([^\s:=][^\n\r"\\]*)',
-    r'\b[a-z]+\d+: serial number ([^\s"\\]+)',
-    r'\biSerialNumber[ \t]*=[ \t]*0x[0-9a-f]+[ \t]*<([^>\n]*)>',
-    r'^[ \t]*(?:ident|lunid|lunname):[ \t]*(?!vm-)(\S[^\n\r]*)',
-    r'^[ \t]*(\S[^\n\r]*?)[ \t]+# Disk ident\.',
-    r'(?<![\w-])(?-i:DISK-)([^\s/"\'\\,;:)]+?)(?=(?:[ps]\d+[a-h]?)?(?:[\s/"\'\\,;:)]|$))')]
-NO_SERIAL = re.compile(r'(?i)(?:\(null\)|<?no string>?|none|null|n/?a|unknown|empty|default string|not (?:specified|provided|available|present|applicable)'
-                       r'|no asset (?:tag|information)|to be filled by o\.?e\.?m\.?|system serial number|chassis serial number|base board serial number|(.)\1*)')
+def first_word(text):
+    return re.match(r'[0-9A-Za-z]*', text).group().lower()
 
 
 LEFT = re.compile(r'\.[0-9a-f]{16}\.scrub-\d+')  # what write_new calls a new file
@@ -97,129 +80,116 @@ class Refused(Exception):
     pass
 
 
-def octets(text):
-    """The digits of the hardware address in text, or ''."""
-    parts = [p.zfill(2).lower() for p in re.split('[:-]', text)]
-    n = len(parts)
-    # The DHCP client identifier 01:MAC, and the two kinds of DUID that end in a MAC.
-    if n == 7 and parts[0] == '01' or n in (10, 14) and parts[:2] in (['00', '01'], ['00', '03']):
-        parts = parts[-6:]
-    elif n not in (6, 7, 8):  # 7: something was put before or behind it. 16 is an MD5 fingerprint
-        return ''
-    return ''.join(parts)
-
-
-def mac_key(digits):
-    """The 12 digits of the address; the eight-octet form of it counts as the same."""
-    if len(digits) == 16 and digits[6:10] == 'fffe':
-        digits = digits[:6] + digits[10:]
-    return '' if set(digits) <= {'0'} or set(digits) == {'f'} else digits
-
-
-def macs(text):
-    for m in OCTETS.finditer(text):
-        yield m.span(), mac_key(octets(m.group()))
-    for m in CISCO.finditer(text):
-        yield m.span(), mac_key(m.group().replace('.', '').lower())
-    for m in ENX.finditer(text):
-        yield m.span(), mac_key(m.group().lower())
-    for m in EUI64.finditer(text):
-        a, b, c, d = (g.lower() for g in m.groups('0'))
-        digits = a.zfill(4) + b.zfill(2) + c + d.zfill(4)
-        yield m.span(), '%02x' % (int(digits[:2], 16) ^ 2) + digits[2:]  # RFC 4291 turns this bit round
-
-
-def uuid_key(text):
-    key = text.replace('-', '').lower()
-    return '' if set(key) in ({'0'}, {'f'}) else key
-
-
-def uuids(text):
-    for m in UUIDS.finditer(text):
-        yield m.span(), uuid_key(m.group())
-    for m in MACHINE.finditer(text):
-        yield m.span(1), uuid_key(m.group(1))
-
-
-def serials(text):
-    """(span, kind, key): a UUID or an address behind such a label is still that."""
-    for pattern in SERIALS:
-        for m in pattern.finditer(text):
-            g = next((i for i in range(1, pattern.groups + 1) if m.group(i) is not None), 0)
-            value = m.group(g).rstrip()
-            if not g or not value or NO_SERIAL.fullmatch(value) or DONE.fullmatch(value):
-                continue
-            span = (m.start(g), m.start(g) + len(value))
-            if UUIDS.fullmatch(value):
-                yield span, 'UUID', uuid_key(value)
-            elif OCTETS.fullmatch(value) and octets(value):
-                yield span, 'MAC', mac_key(octets(value))
-            else:
-                yield span, 'SERIAL', unquote(value)
-
-
-def homes(text):
-    for m in HOMES.finditer(text):
-        value = m.group().rstrip('.')
-        if not value.endswith('/'):
-            yield (m.start(), m.start() + len(value)), value
-
-
-def addresses(text):
-    for m in IPV4.finditer(text):
-        try:
-            a = ipaddress.ip_address(m.group())
-        except ValueError:
-            continue
-        if any(a in n for n in PRIVATE) and not any(a in n for n in LAB):
-            yield m.span(), str(a)
-
-
-def labelled(text):
-    """Every value that its own form or its label shows, the surest first."""
-    yield from serials(text)
-    for kind, find in (('UUID', uuids), ('MAC', macs), ('HOME', homes), ('ADDR', addresses)):
-        for span, key in find(text):
-            yield span, kind, key
-
-
 class Scrubber:
     def __init__(self, keep=()):
         self.keep = set(keep)
-        self.known = {}      # what a value looks like without its form or label -> (kind, key)
+        self.known = {}      # the hex digits of a MAC, a UUID or a WWN -> (kind, key)
+        self.serials = {}    # the first word of a serial number, in small letters -> the numbers that begin so
+        self.labelled = set()  # serial numbers that a label gave, not a disk's name
+        self.homes = {}      # NAME -> the first path that it had
         self.words = {}      # (kind, key) -> word
         self.next = dict.fromkeys(KINDS, 1)
-        self.bare = None
 
     def learn(self, text):
         """First pass, over all files: values that may stand elsewhere without a label."""
-        for m in WORD.finditer(text):
-            self.next[m.group(1)] = max(self.next[m.group(1)], int(m.group(2)) + 1)
-        for _, kind, key in labelled(text):
-            if kind in ('MAC', 'UUID') and key and key not in self.keep:
-                self.known[key] = (kind, key)
-            elif kind == 'SERIAL' and re.fullmatch(r'[\w.-]+', key) and re.search(r'\d', key) \
-                    and (len(key) >= 8 or len(key) >= 6 and re.search('[A-Za-z]', key)):
-                self.known[key.lower()] = (kind, key)
-        self.bare = None
+        for m in forms.WORD.finditer(text):
+            self.next[m[1]] = max(self.next[m[1]], int(m[2]) + 1)
+        v = forms.Plain(text).view
+        for find in (forms.uuids, forms.macs, forms.homes):
+            self.remember(find(v))
+        found = list(forms.serials(v))
+        self.labelled.update(key for _, _, kind, key, _, _ in found if key and kind == 'SERIAL')
+        self.remember(found)
 
-    def bare_values(self, text):
-        if self.bare is None:
-            longest = sorted(self.known, key=len, reverse=True)
-            self.bare = re.compile(r'(?<![0-9A-Za-z])(?:%s)(?=[ps]\d|[^0-9A-Za-z]|$)' % ('|'.join(map(re.escape, longest)) or '(?!)'), re.I)
-        for m in self.bare.finditer(text):
-            yield (m.span(), *self.known[m.group().lower()])
+    def learn_disks(self, text):
+        """Second pass: which part of a disk's name is the number depends on the first."""
+        self.remember(forms.disk_names(forms.Plain(text).view, self.is_known))
+
+    def remember(self, found):
+        for _, _, kind, key, _, _ in found:
+            if not key:
+                continue
+            if kind in ('MAC', 'UUID') or kind == 'SERIAL' and forms.wwn_key(key) == key:
+                self.known[key] = (kind, key)
+            elif kind == 'HOME':
+                self.homes.setdefault(key.rsplit('/', 1)[1], key)
+            elif kind == 'SERIAL' and re.fullmatch(r'[0-9A-Za-z][\w.-]{3,}', key, re.A) and re.search(r'\d', key):
+                same = self.serials.setdefault(first_word(key), [])
+                if key not in same:
+                    same.append(key)
+
+    def is_known(self, text):
+        return (forms.wwn_key(text) or text) in self.labelled
+
+    def alone(self, v):
+        """Known values where neither their form nor a label shows them."""
+        for m in HEXES.finditer(v):
+            if m.group().lower() in self.known:
+                yield *m.span(), *self.known[m.group().lower()], False, ''
+        for m in WORDS.finditer(v) if self.serials else ():
+            part = forms.PARTITION.fullmatch(m.group())
+            for word in (m.group(), part[1] if part else ''):
+                got = self.serial_at(v, m.start(), self.serials.get(word.lower(), ()))
+                if got:
+                    yield got
+                    break
+
+    def serial_at(self, v, a, numbers):
+        fits = [n for n in numbers if v[a:a + len(n)].lower() == n.lower() and BEHIND.match(v, a + len(n))]
+        if not fits:
+            return None
+        longest = max(map(len, fits))
+        fits, text = [n for n in fits if len(n) == longest], v[a:a + longest]
+        # In another case than each of two known numbers it is a value of its own.
+        key = text if text in fits or len(fits) > 1 else fits[0]
+        # A number of digits only, a short one, and what could be a commit prove nothing.
+        guess = key.isdigit() or len(key) < 6 or re.fullmatch('[0-9a-f]{7,12}', key)
+        return a, a + longest, 'SERIAL', None if guess else key, False, ''
+
+    def found(self, v):
+        """All that the finders say, the surest first."""
+        yield from forms.serials(v)
+        yield from forms.uuids(v)
+        yield from forms.macs(v, self.known)
+        yield from forms.homes(v, self.homes)
+        yield from forms.addresses(v)
+        yield from forms.disk_names(v, self.is_known)
+        yield from self.alone(v)
+        yield from forms.cut(v)
+        yield from forms.near_macs(v)
+        yield from forms.near_uuids(v)
+        yield from forms.near_serials(v)
+
+    def scan(self, text):
+        """(what to replace, what to look at) as (start, end, kind, key, quote), in the order of the text.
+        Where two overlap, the first finder wins. A guess counts only where nothing else was found."""
+        plain = forms.Plain(text)
+        v, taken = plain.view, bytearray(len(plain.view))
+        sure, looks, guesses = [], [], []
+        for a, b, kind, key, doubt, quote in self.found(v):
+            free = taken.count(0, a, b)
+            if key is None:
+                guesses.append((a, b, kind))
+                continue
+            place = plain.real(a, b)
+            if free < b - a:
+                if free and key:
+                    looks.append((*place, kind, key, ''))
+                continue
+            taken[a:b] = b'\1' * (b - a)
+            if not key or kind == 'UUID' and key in self.keep:
+                continue
+            if quote:  # as the label has it: it may be escaped
+                at = v.rindex(quote, 0, a)
+                quote = text[slice(*plain.real(at, at + 1))]
+            sure.append((*place, kind, key, quote))
+            if doubt:
+                looks.append((*place, kind, key, ''))
+        looks += [(*plain.real(a, b), kind, None, '') for a, b, kind in guesses if not any(taken[a:b])]
+        return sorted(sure), sorted(looks, key=lambda x: x[:3])
 
     def find(self, text):
-        """The values to replace, in the order of the text; where two overlap, the first found."""
-        spans, taken = [], bytearray(len(text))
-        for source in (labelled(text), self.bare_values(text)):
-            for (a, b), kind, key in source:
-                if key and not any(taken[a:b]):
-                    taken[a:b] = b'\1' * (b - a)
-                    if not (kind == 'UUID' and key in self.keep):
-                        spans.append((a, b, kind, key))
-        return sorted(spans)
+        return self.scan(text)[0]
 
     def word(self, kind, key):
         if (kind, key) not in self.words:
@@ -229,20 +199,32 @@ class Scrubber:
 
     def replace(self, text, spans):
         out, at = [], 0
-        for a, b, kind, key in spans:
-            out += [text[at:a], self.word(kind, key)]
+        for a, b, kind, key, quote in spans:
+            out += [text[at:a], quote, self.word(kind, key), quote]
             at = b
         return ''.join(out) + text[at:]
 
-    def masked(self, text):
-        return self.replace(text, self.find(text)).encode('unicode_escape', 'backslashreplace').decode()
+    def masked(self, path):
+        """A path that can be printed: words for values, ? for a guess and for a whole name that may hold more."""
+        sure, looks = self.scan(path)
+        spans = [(a, b, self.word(kind, key)) for a, b, kind, key, _ in sure]
+        for a, b, _, key, _ in looks:
+            if key:
+                a, b = path.rfind('/', 0, a) + 1, path.find('/', b) % (len(path) + 1)
+            spans.append((a, b, '?'))
+        out, at = [], 0
+        for a, b, word in sorted(spans, key=lambda x: (x[0], -x[1])):
+            if b > at:
+                out += [path[at:max(at, a)], word]
+                at = b
+        return (''.join(out) + path[at:]).encode('unicode_escape', 'backslashreplace').decode()
 
 
 class Entry:
     """One name below DIRECTORY. trouble says why it cannot be cleaned."""
     def __init__(self, path, trouble='', text='', info=None):
         self.path, self.trouble, self.text, self.info = path, trouble, text, info
-        self.spans = []
+        self.spans, self.looks = [], []
 
 
 def same(a, b):
@@ -292,9 +274,9 @@ def read_keep(paths):
             for i, line in enumerate(f, 1):
                 line = line.strip()
                 if line and not line.startswith('#'):
-                    if not UUIDS.fullmatch(line):
+                    if not forms.UUIDS.fullmatch(line):
                         raise Refused('--keep-from number %d, line %d is not one UUID and nothing else' % (n, i))
-                    found.add(uuid_key(line))
+                    found.add(forms.uuid_key(line))
         if not found:
             raise Refused('--keep-from number %d names no UUID' % n)
         keep |= found
@@ -365,26 +347,28 @@ def rewrite(top, changed, texts, show):
 
 
 def examine(entries, scrubber):
-    """Fills in the spans of each file. Returns (path, trouble) of what cannot be cleaned."""
+    """Fills in what each file holds. Returns (path, trouble) of what cannot be cleaned."""
     trouble = []
+    for learn in (scrubber.learn, scrubber.learn_disks):
+        for e in entries:
+            learn(e.path)
+            learn(e.text)
     for e in entries:
-        for text in (e.path, e.text):
-            scrubber.learn(text)
-    for e in entries:
-        spans = scrubber.find(e.text)
-        if e.trouble in ('BINARY', 'SPECIAL') or e.trouble == 'LINK' and spans:
+        spans, looks = scrubber.scan(e.text)
+        if e.trouble in ('BINARY', 'SPECIAL') or e.trouble == 'LINK' and spans + looks:
             trouble.append((e.path, e.trouble))
         elif not e.trouble:
-            e.spans = spans
-        if scrubber.find(os.path.basename(e.path)):
-            trouble.append((e.path, 'NAME'))
+            e.spans, e.looks = spans, looks
+        spans, looks = ([x for x in found if x[1] > e.path.rfind('/')] for found in scrubber.scan(e.path))
+        if spans or looks:
+            trouble.append((e.path, 'NAME' if spans else 'NAME, look at this'))
     return trouble
 
 
 def counts(entries, values):
     parts = []
     for kind in KINDS:
-        keys = [key for e in entries for _, _, k, key in e.spans if k == kind]
+        keys = [key for e in entries for _, _, k, key, _ in e.spans if k == kind]
         n = len(set(keys))
         parts.append('%s %d%s' % (kind, len(keys), ' (%d value%s)' % (n, 's' * (n != 1)) if values and n else ''))
     return ', '.join(parts)
@@ -399,6 +383,16 @@ def lines(text, spans):
     return sorted(found)
 
 
+def print_looks(entries, scrubber):
+    n = 0
+    for e in entries:
+        name = scrubber.masked(e.path) if e.looks else ''
+        for line, kind in lines(e.text, e.looks):
+            print('%s:%d: look at this: %s' % (name, line, kind))
+            n += 1
+    return n
+
+
 def check(entries, trouble, scrubber):
     seen = 0
     for e in entries:
@@ -406,11 +400,13 @@ def check(entries, trouble, scrubber):
         for line, kind in lines(e.text, e.spans):
             print('%s:%d: %s' % (name, line, kind))
             seen += 1
+    looks = print_looks(entries, scrubber)
+    print(NOT_SEEN)
     files = sum(not e.trouble for e in entries)
-    if not seen and not trouble:
-        print('clean: %d files' % files)
+    if not seen and not looks and not trouble:
+        print('clean, but for what this tool does not see: %d files' % files)
         return 0
-    print('found: %s; %d files' % (counts(entries, False), files))
+    print('found: %s; to look at: %d; %d files' % (counts(entries, False), looks, files))
     return 1
 
 
@@ -421,8 +417,10 @@ def clean(top, entries, trouble, scrubber):
         if scrubber.find(text):
             raise Refused('%s still holds a value after it was cleaned; nothing was changed' % scrubber.masked(e.path))
     rewrite(top, changed, texts, scrubber.masked)
-    print('replaced: %s; %d of %d files written' % (counts(entries, True), len(changed), sum(not e.trouble for e in entries)))
-    return 1 if trouble else 0
+    looks = print_looks(entries, scrubber)
+    print(NOT_SEEN)
+    print('replaced: %s; to look at: %d; %d of %d files written' % (counts(entries, True), looks, len(changed), sum(not e.trouble for e in entries)))
+    return 1 if trouble or looks else 0
 
 
 def run(args):

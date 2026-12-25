@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 import evidence_scrub as scrub
@@ -23,6 +24,7 @@ MAC2 = '02:00:5e:10:0a:0c'
 UUID = '11112222-3333-4444-8555-666677778888'
 UUID2 = 'aaaabbbb-cccc-4ddd-8eee-ffff00001111'
 SERIAL = 'MADEUP7X001'
+CLEAN = 'clean, but for what this tool does not see: 1 files\n'
 
 
 class Base(unittest.TestCase):
@@ -67,10 +69,14 @@ class Values(Base):
                 ('{"log":"up\\n%s\\n"}\n' % MAC, '{"log":"up\\nMAC-1\\n"}\n'),
                 ('client 01:%s\n' % MAC, 'client MAC-1\n'),
                 ('duid 00:01:00:01:2a:2b:2c:2d:%s\n' % MAC, 'duid MAC-1\n'),
-                ('%s:22\n' % MAC, 'MAC-1\n'),
                 ('guid 02:00:5e:ff:fe:10:0a:0b\n', 'guid MAC-1\n')):
             with self.subTest(text=text):
                 self.assertEqual(self.scrubbed(text), want)
+
+    def test_a_port_behind_an_address(self):
+        self.assertEqual(self.scrubbed('ether %s\n%s:22\n' % (MAC, MAC)), 'ether MAC-1\nMAC-1:22\n')
+        self.assertEqual(self.scrubbed('%s:22\n' % MAC, rc=1), 'MAC-1:22\n')
+        self.assertIn('a.txt:1: look at this: MAC\n', self.out)
 
     def test_an_ipv6_address_made_from_the_hardware_address(self):
         got = self.scrubbed('ether %s\ninet6 fe80::5eff:fe10:a0b%%vm0 prefixlen 64\ninet6 fe80::1%%lo0\n' % MAC)
@@ -93,8 +99,12 @@ class Values(Base):
 
     def test_a_uuid_without_its_dashes(self):
         got = self.scrubbed('%s\nx/%s/y\nMachine ID: 0123456789abcdef0123456789abcdef\nmd5 0123456789abcdef0123456789abcdee\n'
-                            % (UUID, UUID.replace('-', '')))
+                            % (UUID, UUID.replace('-', '')), rc=1)
+        self.assertIn('a.txt:4: look at this: UUID\n', self.out)
         self.assertEqual(got, 'UUID-1\nx/UUID-1/y\nMachine ID: UUID-2\nmd5 0123456789abcdef0123456789abcdee\n')
+
+    def test_the_boot_id_in_json(self):
+        self.assertEqual(self.scrubbed('{"boot": "0123456789abcdef0123456789abcdef"}\n'), '{"boot": "UUID-1"}\n')
 
     def test_the_nil_uuid_stays(self):
         text = '00000000-0000-0000-0000-000000000000\n'
@@ -132,14 +142,15 @@ class Values(Base):
         self.assertEqual((self.d / 'z.txt').read_text(), 'Serial Number: SERIAL-1\n')
 
     def test_a_short_or_plain_serial_number_is_replaced_only_in_its_place(self):
-        got = self.scrubbed('Asset Tag: 4096\nsize 4096\nSerial Number: Rack\nRack\n')
+        got = self.scrubbed('Asset Tag: 4096\nsize 4096\nSerial Number: Rack\nRack\n', rc=1)
+        self.assertIn('a.txt:2: look at this: SERIAL\n', self.out)
         self.assertEqual(got, 'Asset Tag: SERIAL-1\nsize 4096\nSerial Number: SERIAL-2\nRack\n')
 
     def test_no_serial_number_at_all(self):
         text = ('Serial Number: Not Specified\nAsset Tag: None\nSerial Number: 00000000\n'
                 '   ident: (null)\nsmbios.system.serial=""\niSerialNumber = 0x0000  <no string>\n'
                 'facts/rocky-disk-20270101T010203Z.txt --disk-root DISK-\n  ident: vm-public1\n'
-                'the serial number of the disk\nserial console on ttyu0\n')
+                'nvme-cli-2.9-1.el9.x86_64 ata-x_x86_64\nthe serial number of the disk\nserial console on ttyu0\n')
         self.assertEqual(self.scrubbed(text), text)
 
     def test_a_uuid_in_the_place_of_a_serial_number_is_the_same_uuid(self):
@@ -181,7 +192,7 @@ class Files(Base):
         self.put('%s %s\n10.1.1.1\n' % (MAC, MAC), 'a')
         self.put('nothing\n', 'b')
         out = self.run_tool()
-        self.assertEqual(out.splitlines()[-1], 'replaced: MAC 2 (1 value), UUID 0, SERIAL 0, HOME 0, ADDR 1 (1 value); 1 of 2 files written')
+        self.assertEqual(out.splitlines()[-1], 'replaced: MAC 2 (1 value), UUID 0, SERIAL 0, HOME 0, ADDR 1 (1 value); to look at: 0; 1 of 2 files written')
 
     def test_a_second_run_changes_nothing(self):
         self.put('%s\nSerial Number: %s\n/home/anna/x 10.1.1.1 %s\n' % (MAC, SERIAL, UUID))
@@ -189,7 +200,7 @@ class Files(Base):
         before = self.tree()
         self.assertIn('0 of 1 files written', self.run_tool())
         self.assertEqual(self.tree(), before)
-        self.assertEqual(self.run_tool('--check'), 'clean: 1 files\n')
+        self.assertEqual(self.run_tool('--check'), scrub.NOT_SEEN + '\n' + CLEAN)
 
     def test_new_values_never_get_a_number_that_is_taken(self):
         self.assertEqual(self.scrubbed('MAC-7 %s\n' % MAC), 'MAC-7 MAC-8\n')
@@ -200,7 +211,8 @@ class Files(Base):
         before = self.tree()
         out = self.run_tool('--check', rc=1)
         self.assertEqual(out.splitlines(), ['sub/f:2: MAC', 'sub/f:3: UUID', 'sub/f:4: SERIAL', 'sub/f:5: HOME', 'sub/f:6: ADDR',
-                                            'found: MAC 1, UUID 2, SERIAL 1, HOME 1, ADDR 1; 1 files'])
+                                            *scrub.NOT_SEEN.splitlines(),
+                                            'found: MAC 1, UUID 2, SERIAL 1, HOME 1, ADDR 1; to look at: 0; 1 files'])
         for v in values:
             self.assertNotIn(v, out)
         self.assertEqual(self.tree(), before)
@@ -246,6 +258,63 @@ class Files(Base):
         self.assertTrue((self.d / 'arp-02-00-5e-10-0a-0b.txt').exists())
 
 
+class LookAtThis(Base):
+    def test_a_guess_is_named_and_not_replaced(self):
+        for kind, value in (('MAC', '1:2:3:4:5:6'), ('MAC', 'a' + MAC), ('UUID', 'f' + UUID), ('UUID', '0123456789abcdef' * 2),
+                            ('UUID', 'PARTUUID="abcd1234-01"'), ('ADDR', 'version 10.1.2.3'), ('HOME', '/mnt/home/anna'),
+                            ('SERIAL', 'the serial of it is %s' % SERIAL), ('HOSTID', 'hostid: 0x1234abcd')):
+            with self.subTest(value=value):
+                p = self.put('x\n%s\n' % value)
+                out = self.run_tool('--check', rc=1)
+                self.assertEqual(out.splitlines()[0], 'a.txt:2: look at this: %s' % kind)
+                self.assertNotIn(value, out)
+                self.assertIn('to look at: 1;', out)
+                self.assertNotIn('clean', out.splitlines()[-1])
+                self.assertIn('a.txt:2: look at this: %s\n' % kind, self.run_tool(rc=1))
+                self.assertEqual(p.read_text(), 'x\n%s\n' % value)
+
+    def test_a_guess_in_a_name_is_not_printed(self):
+        for name in ('a%s.txt' % MAC, 'f%s' % UUID, 'home/anna/x', 'home/bert'):
+            with self.subTest(name=name):
+                p = self.put('10.1.1.1\n', name)
+                for args in (('--check',), ()):
+                    out = self.run_tool(*args, rc=1)
+                    self.assertRegex(out, r'(?m)^\S*\?\S*:-: NAME, look at this$')
+                    for value in (MAC, UUID, 'anna', 'bert'):
+                        self.assertNotIn(value, out)
+                p.unlink()
+
+    def test_one_that_may_hold_more_is_replaced_and_named(self):
+        got = self.scrubbed('Serial Number: %s, firmware 1.2\nby-id/ata-Make_Disk_%s2-part3\n' % (SERIAL, SERIAL), rc=1)
+        self.assertEqual(got, 'Serial Number: SERIAL-1, firmware 1.2\nby-id/ata-Make_Disk_SERIAL-2-part3\n')
+        self.assertIn('a.txt:1: look at this: SERIAL\na.txt:2: look at this: SERIAL\n', self.out)
+
+    def test_clean_is_never_said_without_what_is_not_seen(self):
+        self.put('nothing\n')
+        self.assertEqual(self.run_tool('--check'), scrub.NOT_SEEN + '\n' + CLEAN)
+        self.assertIn(scrub.NOT_SEEN, scrub.__doc__)
+        self.assertIn(scrub.NOT_SEEN, self.run_tool())
+
+    def test_many_values_take_no_longer_each(self):
+        def seconds(n):
+            text = ''.join('Serial Number: MADEUP%06dX\nx MADEUP%06dX %08x-0000-4000-8000-000000000001\n' % (i, i, i + 1) for i in range(n))
+            s, at = scrub.Scrubber(), time.process_time()
+            scrub.examine([scrub.Entry('f', '', text)], s)
+            return time.process_time() - at
+        self.assertLess(seconds(16000), 12 * seconds(2000))  # 8 times as long if linear, 64 if quadratic
+
+    def test_a_long_line_of_one_thing_takes_no_longer_each(self):
+        for part in ('\\', 'ab:', 'serial ', 'Serial Number:\n ', 'DISK-', '/home/a', 'ata-_', ' ', '0'):
+            with self.subTest(part=part):
+                at = time.process_time()
+                scrub.examine([scrub.Entry('f', '', part * (100000 // len(part)))], scrub.Scrubber())
+                self.assertLess(time.process_time() - at, 10)  # under 1 s; backslashes took minutes
+
+    def test_the_next_label_on_the_line_stays(self):
+        got = self.scrubbed('Serial Number: %s Device Model: Make\n' % SERIAL, rc=1)
+        self.assertEqual(got, 'Serial Number: SERIAL-1 Device Model: Make\n')
+
+
 class Outside(Base):
     def test_no_symbolic_link_is_followed(self):
         out = self.t / 'out'
@@ -256,7 +325,7 @@ class Outside(Base):
         os.symlink('../out/deep', self.d / 'dir')
         self.put('ok\n')
         before = self.tree()
-        self.assertIn('clean: 1 files', self.run_tool('--check'))
+        self.assertIn(CLEAN, self.run_tool('--check'))
         self.run_tool()
         self.assertEqual(self.tree(), before)
 
@@ -325,7 +394,7 @@ class Keep(Base):
         k = self.keep('# the volumes of this run\n\n%s\n' % UUID.upper())
         got = self.scrubbed('%s %s %s\n' % (UUID, UUID2, UUID.replace('-', '')), '--keep-from', k)
         self.assertEqual(got, '%s UUID-1 %s\n' % (UUID, UUID.replace('-', '')))
-        self.assertEqual(self.run_tool('--check', '--keep-from', k), 'clean: 1 files\n')
+        self.assertEqual(self.run_tool('--check', '--keep-from', k), scrub.NOT_SEEN + '\n' + CLEAN)
         self.assertIn('UUID', self.run_tool('--check', rc=1))
 
     def test_only_a_plain_list_is_taken(self):
