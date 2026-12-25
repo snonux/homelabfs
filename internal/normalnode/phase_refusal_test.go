@@ -32,15 +32,14 @@ func phaseDisks(t *testing.T, seed uint64) (w *powerWorld, same, next record.Nor
 	return w, same, next
 }
 
-// keyless is a node without runs over disk. The last argument was the switch of the whole
-// look, which is the default now; the review's test of 4d-5 still passes it.
-func keyless(t *testing.T, w *powerWorld, disk *vfs.Simulator, _ ...bool) *Node {
+// keyless is a node without runs over disk, whose look reads the whole disk.
+func keyless(t *testing.T, w *powerWorld, disk *vfs.Simulator, whole bool) *Node {
 	t.Helper()
 	r, err := NewReplication(w.nodes[roleC].launch, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Node{repl: r, journal: disk}
+	return &Node{repl: r, journal: disk, phaseLook: whole}
 }
 
 func isPhaseRefusal(err error) bool {
@@ -55,7 +54,7 @@ func TestANodeWithoutTheKeyRefusesItsOwnChainWithPhaseSlots(t *testing.T) {
 	w, same, _ := phaseDisks(t, 431)
 	for _, role := range []int{roleA, roleB, roleC} {
 		before := diskFiles(t, w.disks[role])
-		n := keyless(t, w, w.disks[role])
+		n := keyless(t, w, w.disks[role], true)
 		err := n.refuseEarlierData(t.Context(), same)
 		if role != roleA { // in this world only A's disk holds the transaction's slots
 			if err != nil || len(before) == 0 {
@@ -83,7 +82,11 @@ func TestANodeWithoutTheKeyRefusesItsOwnChainWithPhaseSlots(t *testing.T) {
 // looks again before it installs.
 func TestByDefaultTheNodesLookRefusesItsOwnChainWithPhaseSlots(t *testing.T) {
 	w, same, _ := phaseDisks(t, 432)
-	n := keyless(t, w, w.disks[roleA])
+	r, err := NewReplication(w.nodes[roleC].launch, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := &Node{repl: r, journal: w.disks[roleA]}
 	if err := n.refuseEarlierData(t.Context(), same); !isPhaseRefusal(err) {
 		t.Fatal(err)
 	}
@@ -93,11 +96,14 @@ func TestByDefaultTheNodesLookRefusesItsOwnChainWithPhaseSlots(t *testing.T) {
 }
 
 // Over another authority's chain every look reads the whole disk already, and now names
-// the phase slots, the node's look and the installer's.
+// the phase slots, with the key's option or without.
 func TestTheRefusalOfAnotherAuthoritysChainNamesItsPhaseSlots(t *testing.T) {
 	w, _, next := phaseDisks(t, 433)
-	if err := keyless(t, w, w.disks[roleA]).refuseEarlierData(t.Context(), next); !isPhaseRefusal(err) || !strings.Contains(err.Error(), "WAITING(") {
-		t.Fatal(err)
+	for _, whole := range []bool{false, true} {
+		err := keyless(t, w, w.disks[roleA], whole).refuseEarlierData(t.Context(), next)
+		if !isPhaseRefusal(err) || !strings.Contains(err.Error(), "WAITING(") {
+			t.Fatalf("whole %v: %v", whole, err)
+		}
 	}
 	if err := CheckEarlierData(t.Context(), w.disks[roleA], next); !isPhaseRefusal(err) {
 		t.Fatal(err)
@@ -108,7 +114,7 @@ func TestTheRefusalOfAnotherAuthoritysChainNamesItsPhaseSlots(t *testing.T) {
 // refused under another one without the name of phase slots.
 func TestTheWholeLookPassesAChainWithoutPhaseSlots(t *testing.T) {
 	c, _, ofC := written(t, 6107)
-	n := &Node{repl: c.nodes[roleC].r, journal: diskWith(t, ofC)}
+	n := &Node{repl: c.nodes[roleC].r, journal: diskWith(t, ofC), phaseLook: true}
 	if err := n.lookForEarlierData(t.Context(), c.authority); err != nil {
 		t.Fatal(err)
 	}
