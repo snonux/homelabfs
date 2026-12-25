@@ -137,8 +137,10 @@ class Scrubber:
     def alone(self, v):
         """Known values where neither their form nor a label shows them."""
         for m in HEXES.finditer(v):
-            if m.group().lower() in self.known:
-                yield *m.span(), *self.known[m.group().lower()], False, ''
+            digits = m.group().lower()
+            if digits in self.known:
+                kind, key = self.known[digits]
+                yield *m.span(), kind, None if digits.isdigit() and kind != 'UUID' else key, False, ''  # it can be a counter
         for m in WORDS.finditer(v) if self.serials else ():
             part = forms.PARTITION.fullmatch(m.group())
             for word in (m.group(), part[1] if part else ''):
@@ -196,10 +198,18 @@ class Scrubber:
                 at = v.rindex(quote, 0, a)
                 quote = text[slice(*plain.real(at, at + 1))]
             sure.append((*place, kind, key, quote))
-            if doubt:
+            if doubt or kind == 'SERIAL' and self.other_quote(plain, text, a, b):
                 looks.append((*place, kind, key, ''))
         looks += [(*plain.real(a, b), kind, None, '') for a, b, kind in guesses if not any(taken[a:b])]
         return sorted(sure), sorted(looks, key=lambda x: x[:3])
+
+    @staticmethod
+    def other_quote(plain, text, a, b):
+        """Whether the quote behind a value is written in another way than the one before it: \\" inside "..."."""
+        v = plain.view
+        if not a or v[a - 1] not in '"\'' or v[b:b + 1] != v[a - 1]:
+            return False
+        return text[slice(*plain.real(a - 1, a))] != text[slice(*plain.real(b, b + 1))]
 
     def find(self, text):
         return self.scan(text)[0]

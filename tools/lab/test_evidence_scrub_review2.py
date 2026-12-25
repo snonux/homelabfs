@@ -62,7 +62,6 @@ class Text(unittest.TestCase):
                 got, looks = scanned(text)[0]
                 self.assertTrue(got != text or looks, got)
 
-    @gap
     def test_no_part_of_a_disk_s_number_stays_unsaid(self):
         """F3."""
         for text, rest in (('diskid/DISK-AB%2FCD12', 'CD12'), ('diskid/DISK-MADEUP:77', '77'), ('smbios.system.serial="AB\\"CD12"', 'CD12'), ('Serial Number: AB12<CD34>', 'CD34')):
@@ -70,7 +69,6 @@ class Text(unittest.TestCase):
                 got, looks = scanned(text)[0]
                 self.assertTrue(rest not in got or looks, got)
 
-    @gap
     def test_what_is_lost_behind_a_label_is_said(self):
         """F4: columns behind the value go with it, and no "look at this" says so."""
         for text, rest in (('Serial Number: %s 5400 RPM' % SERIAL, '5400 RPM'), ('serial number  %s    512' % SERIAL, '512'),
@@ -102,7 +100,6 @@ class Text(unittest.TestCase):
         got, looks = scanned(MAC + ':ab')[0]
         self.assertEqual((got, looks), ('MAC-1', ['MAC']))
 
-    @gap
     def test_a_seventh_part_of_digits_can_be_the_address_s_own(self):
         """F3: vlan 5 before an address that ends in 11: the word takes the vlan, and the 11 stays. It is named, but can be left out as well."""
         self.assertNotIn('11', scanned('vlan_5:02:00:5e:10:0a:11')[0][0])

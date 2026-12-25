@@ -76,7 +76,7 @@ class Values(Base):
 
     def test_a_port_behind_an_address(self):
         self.assertEqual(self.scrubbed('ether %s\n%s:22\n' % (MAC, MAC)), 'ether MAC-1\nMAC-1:22\n')
-        self.assertEqual(self.scrubbed('%s:22\n' % MAC, rc=1), 'MAC-1:22\n')
+        self.assertEqual(self.scrubbed('%s:22\n' % MAC, rc=1), 'MAC-1\n')  # 22 can be the last octet, behind a number of something
         self.assertIn('a.txt:1: look at this: MAC\n', self.out)
 
     def test_an_ipv6_address_made_from_the_hardware_address(self):
@@ -127,13 +127,34 @@ class Values(Base):
                 ('\t%s\t# Disk ident.\n', '\tSERIAL-1\t# Disk ident.\n'),
                 ('/dev/diskid/DISK-%sp2\n', '/dev/diskid/DISK-SERIAL-1p2\n'),
                 ('\tSerial Number: %s\n', '\tSerial Number: SERIAL-1\n'),
-                ('\tSerial Number: /%s/A 1/\n', '\tSerial Number: SERIAL-1\n'),
                 ('\tAsset Tag: %s\n', '\tAsset Tag: SERIAL-1\n'),
                 ('"serial_number": "%s", "a": 1\n', '"serial_number": "SERIAL-1", "a": 1\n'),
                 ('{"m":"{\\"serial_number\\":\\"%s\\"}"}\n', '{"m":"{\\"serial_number\\":\\"SERIAL-1\\"}"}\n'),
                 ('iSerialNumber = 0x0003  <%s>\n', 'iSerialNumber = 0x0003  <SERIAL-1>\n')):
             with self.subTest(text=text):
                 self.assertEqual(self.scrubbed(text % SERIAL), want)
+
+    def test_a_serial_number_with_a_blank_may_be_two_columns(self):
+        for text in ('Serial Number: /%s/A 1/\n', 'Serial Number: %s  512\n', 'WWN  %s 512\n'):
+            with self.subTest(text=text):
+                self.assertRegex(self.scrubbed(text % SERIAL, rc=1), r'^[\w ]+:? +SERIAL-1\n$')
+                self.assertIn('a.txt:1: look at this: SERIAL\n', self.out)
+
+    def test_a_wwn_ends_with_its_digits(self):
+        wwn = '5002538e40abcdef'
+        got = self.scrubbed('WWN: %s 500107862016 512\nLU WWN Device Id: 5 002538 e40abcdef 7\nWWN   0x%s   9\nby-id/scsi-3%s\n' % (wwn, wwn, wwn))
+        self.assertEqual(got, 'WWN: SERIAL-1 500107862016 512\nLU WWN Device Id: SERIAL-1 7\nWWN   SERIAL-1   9\nby-id/scsi-3SERIAL-1\n')
+
+    def test_what_follows_a_serial_number_directly(self):
+        for text, look in (('{"serial":"%s","size":1}', 0), ('{"serial_number":"%s"}', 0), ('["DISK-%s","DISK-%s"]', 0), ('<ident>%s</ident>', 0),
+                           ('{"m":"{\\"serial_number\\":\\"%s\\",\\"n\\":1}"}', 0), ("path: '/dev/diskid/DISK-%sp3'", 0), ('ser=%s,size=1', 0),
+                           ('serial="%s\\",CD12"', 1), ('DISK-%s:77', 1), ('by-id/ata-Make_%s-part1,X7', 1), ('serial_number="%s\nCD12', 1)):
+            with self.subTest(text=text):
+                got = self.scrubbed(text.replace('%s', SERIAL) + '\nSerial Number: %s\n' % SERIAL, rc=look)
+                self.assertNotIn(SERIAL, got)
+
+    def test_a_long_counter_with_the_digits_of_a_wwn(self):
+        self.assertEqual(self.scrubbed('WWN: 5002538840000001\nn 5002538840000001\n', rc=1), 'WWN: SERIAL-1\nn 5002538840000001\n')
 
     def test_a_serial_number_known_from_one_place_is_replaced_in_all(self):
         self.put('by-id/nvme-Make_%s-part1 and %sX\n' % (SERIAL, SERIAL), 'a.txt')

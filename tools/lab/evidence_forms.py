@@ -113,8 +113,8 @@ def octets(v, m, known):
             return None
         if last in known and first not in known:
             return a, b, last, True
-        if raw[6].isdigit():
-            return a, b - len(raw[6]) - 1, first, first not in known  # ADDRESS:22
+        if raw[6].isdigit() and first in known:
+            return a, b - len(raw[6]) - 1, first, False  # ADDRESS:22
         return a, b, first, True
     if n not in (6, 8):  # 16 is an MD5 fingerprint
         return None
@@ -220,6 +220,18 @@ NEXT_INDENTED = re.compile(r'[ \t]*\r?\n[ \t]+([0-9A-Za-z][\w.-]{4,%d})[ \t]*(?=
 NEXT = re.compile(r'[ \t]*\r?\n([0-9A-Z]{5,%d})[ \t]*(?=[\r\n]|\Z)' % LONGEST)
 
 
+WWN = forms(r'["\'<]?((?:0x|eui\.|naa\.)?H{16}(?:H{16})?|H H{6} H{9})(?![0-9A-Za-z])', re.A | re.I)
+# More of a value may follow what ends it. A closing tag, the next NAME= and the next field in JSON do not count.
+GLUED = re.compile(r'(?!</|[,;][\w.%-]+=|["\'][,:}\])]|[,:]["\'])[^\s0-9A-Za-z]{0,3}[0-9A-Za-z]', re.A)
+
+
+def glued(v, a, b):
+    """Whether something other than a blank follows directly behind v[a:b]."""
+    if a and v[a - 1] in '"\'' and v[b:b + 1] == v[a - 1]:
+        return v[b + 1:b + 2].isalnum()
+    return bool(GLUED.match(v, b))
+
+
 def wwn_key(text):
     digits = re.sub(r'(?i)^(?:0x|eui\.|naa\.)|[ \t]', '', text).lower()
     return digits if re.fullmatch(r'(?:[0-9a-f]{16}){1,2}', digits) else ''
@@ -230,11 +242,15 @@ def trimmed(v, a, b):
     return a + len(text) - len(text.lstrip()), a + len(text.rstrip(' \t\r,;'))
 
 
-def value_at(v, at, whole=False):
+def value_at(v, at, whole=False, wwn=False):
     """The value that begins at at: (start, end, doubt)."""
     first = v[at:at + 1]
+    m = WWN.match(v, at) if wwn else None
+    if m:
+        return *m.span(1), False
     if first in QUOTED:
-        return *trimmed(v, at + 1, QUOTED[first].match(v, at + 1).end()), False
+        end = QUOTED[first].match(v, at + 1).end()
+        return *trimmed(v, at + 1, end), v[end:end + 1] != first
     if first == '<':
         return *trimmed(v, at + 1, TOKEN.match(v, at + 1).end()), False
     end = UNQUOTED.match(v, at).end()
@@ -244,14 +260,16 @@ def value_at(v, at, whole=False):
         if cuts:
             cut, doubt = min(cuts)
             end = at + cut
-    return *trimmed(v, at, end), doubt
+    a, b = trimmed(v, at, end)
+    # With a blank in it the value may be two columns.
+    return a, b, doubt or not whole and bool(re.search(r'\s', v[a:b]))
 
 
-def serial(v, a, b, doubt=False, quote=''):
-    """What the value of a label is: a UUID or an address behind it is still that."""
-    text = v[a:b]
+def serial(v, a, b, doubt=False, quote='', end=None):
+    """What the value of a label is: a UUID or an address behind it is still that. end is where the name ends that holds it."""
+    text, doubt = v[a:b], doubt or glued(v, a, end or b)
     if not text or NO_SERIAL.fullmatch(text) or DONE.fullmatch(text):
-        return a, b, 'SERIAL', '', False, ''
+        return a, b, 'SERIAL', None if doubt and DONE.fullmatch(text) else '', False, ''
     if re.match(r'(?:%s)-\d+(?!\w)' % '|'.join(KINDS), text):
         return a, b, 'SERIAL', None, False, ''
     if UUIDS.fullmatch(text):
@@ -297,7 +315,7 @@ def serials(v):
         if quote:
             a, b, doubt = at, TOKEN.match(v, at).end(), False
         else:
-            a, b, doubt = value_at(v, at)
+            a, b, doubt = value_at(v, at, wwn=bool(m['wwn']))
         if a < b:
             yield serial(v, a, b, doubt, quote)
             if not quote and m['name']:
@@ -307,7 +325,7 @@ def serials(v):
             if below and re.search(r'\d', below[1]):
                 yield serial(v, *below.span(1))
     for m in TABLE.finditer(v):
-        yield serial(v, *value_at(v, m.end()))
+        yield serial(v, *value_at(v, m.end(), wwn=bool(m['wwn'])))
     for m in KERNEL.finditer(v):
         yield serial(v, m.end(), TOKEN.match(v, m.end()).end())
     for m in GEOM.finditer(v):
@@ -326,21 +344,24 @@ def disk_names(v, is_known):
         part = PARTITION.fullmatch(name)
         if part and not is_known(name):
             # A number can itself end in p1. Only one that has no other small letter is surely cut right.
-            yield serial(v, m.start(1), m.start(1) + len(part[1]), bool(re.search('[a-z]', part[1])) and not is_known(part[1]))
+            yield serial(v, m.start(1), m.start(1) + len(part[1]), bool(re.search('[a-z]', part[1])) and not is_known(part[1]), end=m.end(1))
         else:
             yield serial(v, *m.span(1))
     for m in BY_ID.finditer(v):
         name = re.sub(r'(?:-\d+:\d+)?(?:-part\d+)?$', '', m[1]).rstrip('_')  # a script had no number to put behind the last _
         a, b = m.start(1), m.start(1) + len(name)
+        if re.fullmatch(r'scsi-3SERIAL-\d+', name):
+            continue  # cleaned already
         if re.match(r'(?:wwn|dm|md|lvm|google)-|(?:nvme|scsi)-(?:eui|naa|nvme|uuid|[0-9a-f])', name):
-            yield serial(v, a + name.index('-') + 1, b)
+            cut = name.index('-') + (2 if re.fullmatch(r'scsi-3[0-9a-f]{16}(?:[0-9a-f]{16})?', name) else 1)  # 3 says that a WWN follows
+            yield serial(v, a + cut, b, end=m.end(1))
         elif '_' in name:
             cut = re.search(r'_([^_]+(?:_\d{1,2})?)$', name)
             # Without by-id/ before it, it can be a package: nvme-cli-2.9-1.x86_64.
             if v[m.start():a].endswith(('/', '=', '"', ' ')) or len(cut[1]) > 4 and cut[1] != 'x86_64':
-                yield serial(v, a + cut.start(1), a + cut.end(1), not is_known(cut[1]))
+                yield serial(v, a + cut.start(1), a + cut.end(1), not is_known(cut[1]), end=m.end(1))
         elif re.search(r'\d', name):
-            yield serial(v, a, b, True)
+            yield serial(v, a, b, True, end=m.end(1))
 
 
 LINE = re.compile(r'(?<![A-Za-z])(?:serial|s/n)(?![A-Za-z])([^\n]{0,120})', re.I)
