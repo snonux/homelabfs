@@ -134,12 +134,21 @@ func numberIn(raw []byte, kind, volume, id string) (uint64, bool) {
 // Mark writes the marker of the new, still empty workspace id, durably, with a higher number
 // than all that are there.
 func Mark(ctx context.Context, f FS, volume, id string) error {
+	return mark(ctx, f, volume, id, Starting)
+}
+
+// MarkStopped is StoppedCleanly for an id that lost its marker because the disk refused to
+// change it, and not for a failure.
+func MarkStopped(ctx context.Context, f FS, volume, id string) error {
+	return mark(ctx, f, volume, id, Stopped)
+}
+
+func mark(ctx context.Context, f FS, volume, id, state string) error {
 	number, err := nextNumber(ctx, f, volume)
 	if err != nil {
 		return err
 	}
-	name := path.Join(id, Starting)
-	return vfs.PublishFile(ctx, f, name+".tmp", name, note{1, markerKind, volume, id, number}.bytes(), nil)
+	return vfs.PublishFile(ctx, f, path.Join(id, Starting+".tmp"), path.Join(id, state), note{1, markerKind, volume, id, number}.bytes(), nil)
 }
 
 func nextNumber(ctx context.Context, f FS, volume string) (uint64, error) {
@@ -186,7 +195,7 @@ func Proven(ctx context.Context, f FS, volume, id string) error {
 
 // Serves says durably that id serves from now on. It comes after Proven, also after one that
 // failed: then a later start sees a workspace that served and is newer than the pointer's, and
-// removes nothing. So a start may serve only when this one succeeded.
+// removes nothing. If it fails, Unmark must follow: Starting would say that id never served.
 func Serves(ctx context.Context, f FS, id string) error { return rename(ctx, f, id, Starting, Marker) }
 
 // StoppedCleanly frees id. Only a stop without any failure may call it.

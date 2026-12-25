@@ -12,13 +12,12 @@ package daemoncli
 //     free, and before a start that has no room also what did not stop cleanly. The one that
 //     LAST names stays then. Without the key the log says what would go.
 //
-// Only the mark that a workspace serves is needed to serve. What else fails is said in the log,
-// and the workspaces stay.
+// Nothing here is needed to serve. What fails is said in the log, and the workspaces stay: one
+// whose marker cannot be made or changed loses it, and without a marker nothing goes.
 
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"path/filepath"
 	"slices"
@@ -62,6 +61,7 @@ type oldWorkspaces struct {
 	mu     sync.Mutex
 	mine   string // the workspace that this start marked, "" for none or when it is evidence
 	served bool   // mine did
+	bare   bool   // the disk refused a change of its marker, so it must have none
 	closed bool
 
 	removed atomic.Uint64
@@ -83,17 +83,50 @@ func openOldWorkspaces(ctx context.Context, c Config, fc fsservice.Config, s kep
 	return o, nil
 }
 
-// mark marks the new workspace id.
+// mark marks the new workspace id. If the disk refuses that, the start goes on without a marker.
 func (o *oldWorkspaces) mark(ctx context.Context, id string) error {
 	if o == nil {
 		return nil
 	}
-	if err := oldspace.Mark(ctx, o.fs, o.c.VolumeID, id); err != nil {
-		return fmt.Errorf("mark the new workspace: %w", err)
-	}
+	err := oldspace.Mark(ctx, o.fs, o.c.VolumeID, id)
 	o.mu.Lock()
 	o.mine = id
 	o.mu.Unlock()
+	if err != nil {
+		return o.withoutMarker(ctx, id, err)
+	}
+	return nil
+}
+
+// withoutMarker takes the marker of id away after the disk refused a change of it: one that says
+// too little about a workspace that serves could cost it later. No start is refused for that
+// (second look at fl5, G1). The error is only that the start was told to stop.
+func (o *oldWorkspaces) withoutMarker(ctx context.Context, id string, cause error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	o.mu.Lock()
+	o.bare = true
+	o.mu.Unlock()
+	slog.Default().Warn("the workspace goes on without its marker, which the disk refused: it is never removed, unless a clean stop can mark it", "volume", o.c.VolumeID, "workspace", id, "error", cause)
+	err := oldspace.Unmark(ctx, o.fs, id)
+	if err == nil {
+		return nil
+	}
+	slog.Default().Error("the marker cannot be taken away either, and says that the workspace never served; trying again", "volume", o.c.VolumeID, "workspace", id, "error", err)
+	o.work.Go(func() {
+		for {
+			select {
+			case <-o.ctx.Done(): // close and failed try it once more
+				return
+			case <-time.After(time.Second):
+			}
+			if oldspace.Unmark(o.ctx, o.fs, id) == nil {
+				slog.Default().Info("the marker is taken away", "volume", o.c.VolumeID, "workspace", id)
+				return
+			}
+		}
+	})
 	return nil
 }
 
@@ -114,13 +147,16 @@ func (o *oldWorkspaces) watch(fc *fsservice.Config, id string) {
 		} else {
 			o.serves = id
 		}
-		// Without this one a later start could take the workspace for one that never served.
-		if err := oldspace.Serves(ctx, o.fs, id); err != nil {
-			return fmt.Errorf("mark that the workspace serves: %w", err)
-		}
 		o.mu.Lock()
 		o.served = true
+		bare := o.bare
 		o.mu.Unlock()
+		if bare {
+			return nil
+		}
+		if err := oldspace.Serves(ctx, o.fs, id); err != nil {
+			return o.withoutMarker(ctx, id, err)
+		}
 		return nil
 	}
 	fc.Blocking = func(reason string) {
@@ -171,19 +207,26 @@ func (o *oldWorkspaces) close(cause error, cleanly bool) error {
 	o.closed = true
 	id := o.mine
 	cleanly = cleanly && cause == nil && id != "" && o.served
+	bare := o.bare && id != ""
 	o.mu.Unlock()
 	o.work.Wait()
+	if bare {
+		if err := oldspace.Unmark(context.Background(), o.fs, id); err != nil {
+			slog.Default().Error("the marker of the workspace says that it never served, and cannot be taken away", "volume", o.c.VolumeID, "workspace", id, "error", err)
+			cleanly = false
+		}
+	}
 	if cleanly {
-		if err := o.stopped(context.Background(), id); err != nil {
-			slog.Default().Warn("the workspace counts as one of a daemon that was killed: its clean stop cannot be written down", "volume", o.c.VolumeID, "workspace", id, "error", err)
+		if err := o.stopped(context.Background(), id, bare); err != nil {
+			slog.Default().Warn("the clean stop of the workspace cannot be written down: it stays longer", "volume", o.c.VolumeID, "workspace", id, "error", err)
 		}
 	}
 	return o.root.Close()
 }
 
 // stopped writes down that the workspace id is free. Its index is durable first, because the
-// start that removes it asks the index what it knows.
-func (o *oldWorkspaces) stopped(ctx context.Context, id string) error {
+// start that removes it asks the index what it knows. bare says that it has no marker.
+func (o *oldWorkspaces) stopped(ctx context.Context, id string, bare bool) error {
 	data, err := o.dataOf(ctx, id)
 	if err != nil {
 		return err
@@ -191,7 +234,13 @@ func (o *oldWorkspaces) stopped(ctx context.Context, id string) error {
 	if err := errors.Join(storage.SyncIndex(ctx, data), data.Close()); err != nil {
 		return err
 	}
-	return oldspace.StoppedCleanly(ctx, o.fs, id)
+	if !bare {
+		return oldspace.StoppedCleanly(ctx, o.fs, id)
+	}
+	if err := oldspace.MarkStopped(ctx, o.fs, o.c.VolumeID, id); err != nil {
+		return err
+	}
+	return oldspace.Proven(ctx, o.fs, o.c.VolumeID, id) // LAST could not name it without a marker
 }
 
 func (o *oldWorkspaces) dataOf(ctx context.Context, id string) (*vfs.OS, error) {
