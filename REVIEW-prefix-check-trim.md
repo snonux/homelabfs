@@ -44,7 +44,7 @@ This is older than the branch, and the branch does not make it worse. But it bre
 `prefixPass` divides the period by the pieces at its **start**. The open segment is pinned only when the pass comes to it, and by then it may have grown. All its new pieces are read at the old, slow interval.
 
 **Steps:** the trim is on, and the first step of the history has sealed a small segment. A pass begins with that one and a new open one: 2 pieces, so one piece each 150 s. While the pass waits for the first piece, commits fill
-the open segment to 1 MiB, the size that the daemon uses. The pass now reads 17 pieces, which takes **42 minutes instead of 5**. Damage in the first segment that comes right after it was read stays unseen for that long,
+the open segment to 1 MiB, the size that the daemon uses. The pass now reads 17 pieces, which takes **42 minutes instead of 5**. (If the sealed segment has two pieces, as after a step of 256 small frames, it is 18 pieces at 100 s, so 30 minutes.) Damage in the first segment that comes right after it was read stays unseen for that long,
 and the spec promises 10 minutes. With the trim off it is much milder: the first sealed segment has 16 pieces, so a pass takes at most about twice its period.
 
 **Cure, either is enough:** divide the time that is left by the pieces that are left, before each segment; or read each segment only up to the size and digest that it had when the pass began, under the name that it has now.
@@ -68,5 +68,5 @@ In my test with the trim off no segment changed its place, no name in the cursor
 
 - My ten tests pass with `-race`, nine of them five times and R1's three times. They depend on no speed.
 - They catch a broken cure: without the read lock `TestPrefixCheckInsideATrim` fails, and with every miss forgiven the loop never ends.
-- `python3 tools/quickset.py` on `c59aa93a`, which holds `9bed4c3f`, with golangci-lint 2.15.0 and shellcheck 0.11.0: not finished when this was pushed.
+- `python3 tools/quickset.py` on `c59aa93a`, which holds `9bed4c3f`, with golangci-lint 2.15.0 and shellcheck 0.11.0: PASS, 217 s.
 - Not run: the author's 200 repeats and package runs, the full suite, anything on ZFS, FreeBSD or the lab.
