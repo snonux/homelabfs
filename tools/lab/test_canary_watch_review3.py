@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -155,7 +156,11 @@ class Serve(tw.Real):
     """The real nfs7-serve.sh, its dead-man at 6 s. The author's tests are not run again."""
 
     def setUp(self):
-        super().setUp()
+        real = shutil.which('mkdir', path='/usr/bin:/bin')
+        mkdir = """%s "$@" || exit 1
+case "$*" in */lock) ! /bin/rm "$FAKE/term-once" 2>/dev/null || { echo $PPID >"$FAKE/termed"; kill -TERM $PPID; } ;; esac""" % real
+        with mock.patch.object(tw.nt, 'SERVE_FAKES', dict(tw.nt.SERVE_FAKES, mkdir=mkdir)):
+            super().setUp()
         ps = self.r.bin / 'ps'
         ps.write_text(ps.read_text().replace('#!/bin/sh\n', '''#!/bin/sh
 case "$*" in *etimes=*)
@@ -188,16 +193,14 @@ case "$*" in "-o etimes= -p "*) ! /bin/rm "$FAKE/since-once" 2>/dev/null || exit
     def test_a_signal_while_the_lock_is_made(self):
         """Y7: SIGTERM (or a lost ssh session's SIGHUP) during `mkdir lock`: the trap runs when mkdir is done and before LOCKED=1.
         The lock stays without a PID, which nobody ever removes: every action and the dead-man are shut out."""
-        real = shutil.which('mkdir', path='/usr/bin:/bin')
-        fake = self.r.bin / 'mkdir'
-        fake.write_text('#!/bin/sh\n%s "$@" || exit 1\ncase "$*" in */%s/lock) ! /bin/rm "$FAKE/term-once" 2>/dev/null || kill -TERM $PPID ;; esac\n' % (real, NAME))
-        fake.chmod(0o755)
+        dead_man = int((self.vol / 'deadman.pid').read_text())
         (self.r.fake / 'term-once').touch()
-        until = time.time() + 5
-        while (self.r.fake / 'term-once').exists() and time.time() < until:
+        until = time.time() + 10
+        while tw.alive(dead_man) and time.time() < until:
             time.sleep(0.02)
-        time.sleep(1)
-        self.assertFalse((self.vol / 'lock').exists(), 'PID %s' % ((self.vol / 'lock/pid').read_text() if (self.vol / 'lock/pid').exists() else 'none'))
+        self.assertEqual((self.r.fake / 'termed').read_text(), '%d\n' % dead_man)
+        self.assertFalse(tw.alive(dead_man))
+        self.assertFalse((self.vol / 'lock').exists(), 'its PID file: %s' % (self.vol / 'lock/pid').exists())
 
     def test_the_way_without_a_fault(self):
         self.beat()
