@@ -774,6 +774,9 @@ class Check(Rig):
         self.zrepl(self.JOB % '      "zroot<": true\n')
         p = self.refuted('B11', 'a zrepl job on f3 covers')
         self.assertIn('  B11:     "zroot/hfs-canary<": false\n', p.stdout)
+        # The file may be rendered by a configuration tool: the refusal says where the line is put, and names no repository.
+        self.assertIn("Change it where the file is made: in the configuration tool's source if one renders the file, else in the file; then 'zrepl configcheck' and one 'service zrepl restart'", p.stdout)
+        self.assertNotRegex(p.stdout, r'A person adds|git|github|codeberg')
         self.assertIn("B11: canary-dataset.sh create (dry run): FAIL a zrepl job selects the dataset with 'zroot<'", p.stdout)
         # What is not read in full counts as covering, with the same line.
         self.zrepl(self.JOB % '      "zroot<": true\n\t"zroot/hfs-canary<": false\n')

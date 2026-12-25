@@ -26,7 +26,7 @@ STEPS='' RD='' RD_WHY='' NOT_KNOWN='' KEPT_WHY=''
 PARTS=()
 # The steps that this file writes and can undo. Any other name in the journal is
 # a later task's (smoke, watch, fail): cleanup then undoes nothing.
-KNOWN_STEPS='^(dataset|stage-f3|jail|net|stage-rocky|vol canary|undo-[a-z0-9-]+)$'
+KNOWN_STEPS='^(dataset|stage-f3|jail|net|stage-rocky|vol canary|daemon|watcher|daemon-stop|watcher-stop|watcher-finish|take|end-volume|undo-[a-z0-9-]+)$'
 
 # The texts that run on a host. Each begins with its name and ROOT=, which is
 # empty on a host (the tests set it, as for canary-dataset.sh), and ends with a
@@ -64,7 +64,7 @@ T_VAR_TMP='echo "== var tmp"; for d in hfs-nfs7-* hfs-nfs7-keep/*; do if [ -e "$
 echo "== end"'
 # shellcheck disable=SC2016
 T_CALLS='echo "== calls"; p=$(ps -ax -ww -o pid= -o args=) || p="FAILED ps"
-printf "%s\n" "$p" | grep -E "^FAILED|--run RUN( |\$)|hfs-nfs7-RUN([/ ]|\$)|zfs (create|destroy|mount|unmount|set|rename) .*hfs-canary" | grep -Ev "nfs7-serve\.sh deadman --run RUN | nfs-serve --config | nfs7-life " || true
+printf "%s\n" "$p" | grep -E "^FAILED|--run RUN( |\$)|hfs-nfs7-RUN([/ ]|\$)|zfs (create|destroy|mount|unmount|set|rename) .*hfs-canary" | grep -Ev "nfs7-serve\.sh deadman --run RUN | nfs-serve --config | nfs7-life |canary-watch\.sh run --run RUN " || true
 echo "== end"'
 T_DATASETS='zfs list -H -o name,guid -t filesystem,volume || echo "FAILED zfs list"
 echo "== end"'
@@ -148,6 +148,13 @@ with open(out + "/sums.new", "w") as f:
 os.replace(out + "/sums.new", out + "/sums")'
 
 # --- calls and the journal --------------------------------------------------------------
+
+# say: also into driver.log once an action with --apply has begun (dlog_on, in
+# canary-watchsteps.sh). The evidence check reads that file's last line.
+say() {
+	printf '%s\n' "$*"
+	[ -z "${DLOG-}" ] || printf '%s\n' "$*" >>"$DLOG" || true
+}
 
 # text_of NAME BODY [LIST]: a text for a host: its name, the common head, BODY.
 text_of() {
@@ -283,7 +290,10 @@ do_stage_f3() {
 	reviewed nfs7-serve.sh || return
 	"${F3[@]}" "doas -n /bin/sh -c '$(stage_text "$dir" homelabfs "${WANT[homelabfs]}" 0700)'" <"$E/homelabfs.bin" || return
 	"${F3[@]}" "doas -n /bin/sh -c '$(stage_text "$dir" nfs7-serve.sh "${WANT[nfs7-serve.sh]}" 0600)'" < <(printf '%s' "$TEXT") || return
-	sums_are f3 "hfs-nfs7-$RUN/bin" "homelabfs ${WANT[homelabfs]}" "nfs7-serve.sh ${WANT[nfs7-serve.sh]}"
+	# The watcher runs from its staged copy, beside the serve tool that it calls (part 6).
+	reviewed canary-watch.sh || return
+	"${F3[@]}" "doas -n /bin/sh -c '$(stage_text "$dir" canary-watch.sh "${WANT[canary-watch.sh]}" 0600)'" < <(printf '%s' "$TEXT") || return
+	sums_are f3 "hfs-nfs7-$RUN/bin" "homelabfs ${WANT[homelabfs]}" "nfs7-serve.sh ${WANT[nfs7-serve.sh]}" "canary-watch.sh ${WANT[canary-watch.sh]}"
 }
 # do_stage_rocky: the client tool into Rocky's run directory, on stdin. No
 # holder and no mount: they belong to the step that starts the daemon.
@@ -337,6 +347,7 @@ canary_prepare() {
 	[ ! -s "$E/journal" ] && [ ! -e "$E/state.json" ] || die "this run has a journal already: prepare runs once. Go on with: $(way_out)"
 	[ "$APPLY" = 1 ] || { prepare_dry; return; }
 	STEPS=$E/prepare
+	dlog_on
 	canary_lock
 	if ! check; then
 		canary_end
@@ -360,8 +371,9 @@ named() { grep -q "^[^ ]* intent $1\$" "$E/journal" 2>/dev/null; }
 # nothing_runs: no call of this run, and no changing zfs command on a canary's
 # dataset, still runs on a host: a call that was cut off may go on there. Not
 # counted: the daemon (nfs-serve --config), the shell that waits for it
-# (nfs7-life) and its dead-man (nfs7-serve.sh deadman). They end only when the
-# daemon was stopped, and that stop is this cleanup's own (D7, E2).
+# (nfs7-life), its dead-man (nfs7-serve.sh deadman) and its watcher
+# (canary-watch.sh run). They end only when the daemon or the watcher was
+# stopped, and those stops are this cleanup's own (D7, E2).
 nothing_runs() {
 	local h left
 	for h in f3 rocky; do
@@ -477,9 +489,10 @@ undo_f3_files() {
 	local r=hfs-nfs7-$RUN f lines=()
 	fetch f3 $(f3_names) || return 1
 	for f in "${F3_RUN_FILES[@]}"; do lines+=("unlink $r/$f $(home_sum f3 "$r/$f")"); done
-	part_lines f3 "$r/bin/homelabfs.part" "$r/bin/nfs7-serve.sh.part" || return 1
-	cstep undo-f3-files '^REMOVED ok$' remove f3 "only $r bin,$(IFS=,; echo "${F3_RUN_FILES[*]}")" "only $r/bin homelabfs,nfs7-serve.sh,homelabfs.part,nfs7-serve.sh.part" "${PARTS[@]}" \
-		"unlink $r/bin/homelabfs ${WANT[homelabfs]}" "unlink $r/bin/nfs7-serve.sh ${WANT[nfs7-serve.sh]}" "rmdir $r/bin" "${lines[@]}"
+	part_lines f3 "$r/bin/homelabfs.part" "$r/bin/nfs7-serve.sh.part" "$r/bin/canary-watch.sh.part" || return 1
+	cstep undo-f3-files '^REMOVED ok$' remove f3 "only $r bin,$(IFS=,; echo "${F3_RUN_FILES[*]}")" \
+		"only $r/bin homelabfs,nfs7-serve.sh,canary-watch.sh,homelabfs.part,nfs7-serve.sh.part,canary-watch.sh.part" "${PARTS[@]}" \
+		"unlink $r/bin/homelabfs ${WANT[homelabfs]}" "unlink $r/bin/nfs7-serve.sh ${WANT[nfs7-serve.sh]}" "unlink $r/bin/canary-watch.sh ${WANT[canary-watch.sh]}" "rmdir $r/bin" "${lines[@]}"
 }
 
 # destroy_ds NAME DATASET: the dataset tool's destroy. "used" falls some seconds
@@ -586,7 +599,7 @@ cleanup_end() {
 		return 1
 	fi
 	jline undone || { say "RESULT STOP cleanup: all is gone, but $E/journal does not take its end"; return 1; }
-	say "RESULT PASS cleanup: both hosts are as before prepare; the files of the run are in $E/home"
+	say "RESULT PASS cleanup $RUN (both hosts are as before prepare; the files of the run are in $E/home)"
 }
 
 # journal_lost: no line in the journal, but the folders of a prepare or a
@@ -625,6 +638,7 @@ canary_cleanup() {
 		die "this run is closed: its journal ends with 'undone'. cleanup does nothing more, and makes no call"
 	[ "$APPLY" = 1 ] || { cleanup_dry; return; }
 	STEPS=$E/cleanup
+	dlog_on
 	canary_lock
 	if [ ! -s "$E/journal" ]; then
 		if journal_lost; then
@@ -638,7 +652,10 @@ canary_cleanup() {
 	may_undo || return
 	# shellcheck disable=SC2046 # names without blanks, one word each
 	{ fetch f3 $(f3_names) && fetch rocky $(rocky_names); } || rc=1
+	if [ "$rc" = 0 ] && named watcher; then undo_watcher || rc=$?; fi
 	if [ "$rc" = 0 ] && named "vol $CVOL"; then undo_volume || rc=$?; fi
+	# What the watcher and the daemon wrote, before anything of theirs could go: as far as it comes.
+	if [ "$rc" = 0 ] && named daemon; then take_all || say "not everything of the watcher and the daemon was taken (above); what is on f3 stays there"; fi
 	[ "$rc" != 0 ] || undo_rocky || rc=$?
 	[ "$rc" != 0 ] || undo_f3 || rc=$?
 	cleanup_end "$rc" || rc=$?
@@ -661,6 +678,7 @@ canary_kept() {
 	grep -Eq '^[^ ]* (kept .*|differs)$' "$E/journal" 2>/dev/null || die "the journal has no line 'kept' or 'differs': cleanup did not end with RESULT KEPT, or with hosts that are not as before. Run cleanup first"
 	[ -n "$(journal_debt "$E" "$RUN")" ] || die "this run owes nothing: it is closed already"
 	STEPS=$E/kept
+	dlog_on
 	canary_lock
 	may_undo || return
 	for h in f3 rocky; do
