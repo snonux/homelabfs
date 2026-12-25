@@ -203,6 +203,30 @@ that came again, or a new lifetime, ends the dead-man's count of tries (Z5).
 | `cat VOL/current` in the watcher's end | no `deadman.fired` is found: it ends the volume | **open**: the safe side |
 | `swapinfo`, `zfs get`, `sysctl`, `status` in the watcher | `null` in the line, never a value | as before |
 
+## Reads without a bound
+
+f3 has little memory and Rocky runs beside the run. A tool that reads a file
+whole, when another process or a broken disk could have made it large or
+endless, can take that memory. Found by the operator's full suite on
+2026-12-25: `tail -n 1` of the minutes on a device gave zeros without an end
+(cured: the last minute is read only from a regular file). A look through the
+canary's lab tools for the same, only what can happen on f3:
+
+| Read | Who writes it | State |
+| --- | --- | --- |
+| `tail -n 1` of `minutes.jsonl` (watcher: run, start, finish) | the watcher; the name could be a device | cured: regular file only; `finish` asks `-f` first |
+| `server.out`, `server.log` for the ready line (`nfs7-serve.sh`) | the daemon; a first line without an end is held whole by grep | cured: first 64 KiB of a regular file |
+| the answer of `nfs-status` in `status` | the daemon, through jexec | cured: cut at 64 KiB; the watcher takes it from that `status` into a variable, so the same cut holds for it |
+| `watcher/metrics/*.prom` (watcher) | the daemon, each minute | cured: regular files, a megabyte of each |
+| `wc -l` and `tail -c 1` of the minutes in `finish` | the watcher | no memory: both stream; a line per minute, about 10 MB in a week |
+| the journals of `nfs7-serve.sh` and `canary-dataset.sh` (`sed ... \| tail -n 1`, `grep`) | the tools; they grow by a line per action and per dead-man word | **open**: streamed, but a dead-man that says "not known" every tick for days adds about 200 bytes a tick; `not_known_said` writes each word once a minute at most. No bound on the file's size |
+| `guestgate-f3.sh evidence`: `tail -c 1048576` of each lifetime file | the daemon | bounded already |
+| small state files read by `cat` into a variable (`current`, `heartbeat`, `*.pid`, `*.since`, `end`, `dataset`, `lock/owner`) | the tools, in the run's directory, mode 0700 | **open**: not bounded and not asked for `-f`. Only root can put something else there; a broken disk gives a read error, which is taken as no reading |
+
+Not looked at here: `canary-window.sh` and `canary-steps.sh` (the driver's
+author has them), and the Python tools, which read whole files of the
+evidence on the workstation, not on f3.
+
 ## One watcher
 
 `watcher/lock` is a directory; `lock/owner` holds the watcher's PID and when it began. A second `start` or `run` is
