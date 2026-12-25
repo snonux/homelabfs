@@ -195,7 +195,7 @@ func (t *txn) resolve(s *Sequencer) {
 				code = fsapi.PlacementConflict
 			}
 		}
-		if _, ok := s.affinity[t.id.Request.Session.Anchor]; !ok || len(s.affinity) != len(members) {
+		if !s.affine(t) {
 			code = fsapi.PlacementConflict
 		}
 	}
@@ -218,6 +218,12 @@ func (t *txn) resolve(s *Sequencer) {
 	if s.cfg.Bug == BugPrepare {
 		t.skip = &t.participants[len(t.participants)-1]
 	}
+}
+
+// affine reports that the closure's affinity is protected, for the session of t too.
+func (s *Sequencer) affine(t *txn) bool {
+	_, ok := s.affinity[t.id.Request.Session.Anchor]
+	return ok && len(s.affinity) == len(s.members())
 }
 
 // rejected protects the REJECTED result of a preflight failure; no bind

@@ -30,9 +30,10 @@ type roomLedger struct {
 	next       func() error
 }
 
-func (l *roomLedger) Reserve(bytes int) (func(), error) {
+func (l *roomLedger) KeepRun(r segment.RunRoom) (func(), error) {
+	bytes := int(r.Bytes)
 	if l.never {
-		return nil, sequencer.ErrNeverFits
+		return nil, segment.ErrNeverFits
 	}
 	if bytes > l.room-l.kept {
 		return nil, segment.ErrNoRoom
