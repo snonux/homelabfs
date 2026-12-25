@@ -396,3 +396,47 @@ func TestAPinIsFullForAFrameThatDoesNotFit(t *testing.T) {
 		t.Fatalf("the last frame was taken, and the pin is full: %v", p)
 	}
 }
+
+// P5 of the review of slice 3c: another launch of B's node that takes the old authority
+// again does not know what the launch before released, so it keeps the whole copy of A's
+// stream, as part 9, item 4 says. Before, it pinned nothing: the pin asked for B's launch
+// and not for B's node. Such a launch has no role under that authority (authz.Permitted),
+// so its catch-up begins no round and it runs no trim; the pin is there for the day that
+// changes.
+func TestAnotherLaunchOfBKeepsTheWholeCopyOfAsStream(t *testing.T) {
+	w := newReleasedWorld(t, 242)
+	first := w.authority
+	if s := w.asks("own").status(); !effect(s) {
+		t.Fatalf("the own write: %+v", s)
+	}
+	if held, receipts := w.release(); held != 0 || receipts != 1 {
+		t.Fatalf("B holds %d slots and has %d receipts", held, receipts)
+	}
+	a := w.nodes[roleA]
+	stream := originStream(first, a.launch.Node, a.r.roles.cfg.Journal)
+	w.cut(true)
+	b := w.nodes[roleB].r
+	if b.local == first.OwnerPartner || b.local.Node != first.OwnerPartner.Node {
+		t.Fatalf("B came back as %+v, not as another launch of its node", b.local)
+	}
+	if err := b.Install(first); err != nil {
+		t.Skipf("another launch of B does not take the old authority any more: %v", err)
+	}
+	pins, err := b.partnerPins(t.Context(), stream, 1<<20)
+	if err != nil || len(pins) != 1 || pins[0].From != 0 || !strings.Contains(pins[0].ID, "does not know what was released") {
+		t.Fatalf("another launch of B under the old authority pins %+v, %v; want the whole copy", pins, err)
+	}
+	if !b.pinsCopy(stream) {
+		t.Fatal("the bound of the pin does not count the copy of another launch of B")
+	}
+	if mine, err := b.releaseOwn(); mine || err != nil {
+		t.Fatalf("another launch of B releases: %v, %v", mine, err)
+	}
+	if roles := b.auth.Permitted(b.local); roles != 0 {
+		t.Fatalf("another launch of B has the roles %v under the old authority: its catch-up would begin a round, and trim", roles)
+	}
+	c := w.nodes[roleC].r
+	if pins, err := c.partnerPins(t.Context(), stream, 1<<20); err != nil || len(pins) != 0 {
+		t.Fatalf("C pins A's stream under the authority of the write: %+v, %v", pins, err)
+	}
+}
