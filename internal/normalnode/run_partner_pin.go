@@ -1,9 +1,11 @@
 package normalnode
 
 import (
+	"context"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/retention"
 )
 
@@ -35,12 +37,12 @@ const (
 //   - A copy of a stream of another authority than the installed one is kept whole by every
 //     node with runs: it cannot tell who was A and B then, nor what was released. That is
 //     more than the rule asks for, never less.
-func (r *Replication) partnerPins(stream record.OriginStream) []retention.Pin {
+func (r *Replication) partnerPins(_ context.Context, stream record.OriginStream, _ uint64) ([]retention.Pin, error) {
 	r.mu.Lock()
 	s, a, hash, local := r.roles, r.authority, r.hash, r.local
 	r.mu.Unlock()
 	if s == nil || s.cfg.runs == nil || a == nil || stream.Origin == local.Node {
-		return nil
+		return nil, nil
 	}
 	pin := retention.Pin{Category: retention.CategoryRecovery, Stream: stream}
 	switch {
@@ -49,7 +51,7 @@ func (r *Replication) partnerPins(stream record.OriginStream) []retention.Pin {
 	}):
 		pin.ID = pinEarlier
 	case local != a.OwnerPartner || stream.Origin != a.Sequencer.Node:
-		return nil
+		return nil, nil
 	default:
 		p := s.partners.of(hash)
 		if p == nil {
@@ -57,11 +59,11 @@ func (r *Replication) partnerPins(stream record.OriginStream) []retention.Pin {
 			break
 		}
 		if pin.From = p.oldestReleased(stream); pin.From == 0 {
-			return nil // nothing was released: the role and its seal have every slot whole
+			return nil, nil // nothing was released: the role and its seal have every slot whole
 		}
 		pin.ID = pinReleased
 	}
-	return []retention.Pin{pin}
+	return []retention.Pin{pin}, nil
 }
 
 // oldestReleased is the lowest frame of stream that belongs to a slot that the ordinary
@@ -77,3 +79,25 @@ func (p *KeptPartner) oldestReleased(stream record.OriginStream) (from uint64) {
 	}
 	return from
 }
+
+// PartnerPin is the status of B's pin (stub).
+type PartnerPin struct {
+	Authority    record.Hash
+	Stream       record.OriginStream
+	From         uint64
+	Why          string
+	Bytes, Limit int64
+	Full         bool
+}
+
+func (p *PartnerPin) String() string { return "" }
+
+const partnerPinDefault = 64 << 20
+
+func (r *Replication) PartnerPin() *PartnerPin { return nil }
+
+func (r *Replication) notePin(context.Context, record.OriginStream, *segment.OriginSource) error {
+	return nil
+}
+
+func (r *Replication) pinFull(record.OriginStream, *segment.OriginSource, int) bool { return false }
