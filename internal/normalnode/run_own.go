@@ -179,32 +179,17 @@ func (c *closure) ownAccepted(ctx context.Context, o *origin.Origin, accepted re
 	if len(own) == 0 {
 		return nil
 	}
-	target, err := c.keepOwn(own, a.Target)
-	if err != nil {
-		return err
-	}
-	if err := c.frames.Retain(accepted, frame); err != nil {
-		return err
-	}
-	if a.Phase != acceptedChoice && a.Phase != acceptedResult {
-		return nil // PREPARED_ACCEPT: the origin chose, and the Machine waits for the choice
-	}
-	if target == nil { // the origin refuses such an acceptance before, so this is not reached
-		return fmt.Errorf("normalnode: B accepted a frame that A's origin does not hold: %w", fsapi.Invalid)
-	}
-	sources := []record.SourceCoverage{{Stream: a.Target.Stream, Holder: a.Target.Creator, Through: a.Target.Sequence, Last: a.Target}}
+	// All of it in c.sequence, which has A's right as the sequencer (serving_gate.go): a
+	// stopped A keeps no evidence and steps nothing.
 	return c.sequence(ctx, func(ctx context.Context) error {
-		switch a.Phase {
-		case acceptedChoice:
-			err = c.machine.Choose(ctx, sequencer.Choice{Grant: a.Grant, Choice: a.Target, Acceptance: accepted, Sources: sources})
-		case acceptedResult:
-			err = c.machine.Protect(ctx, sequencer.Protected{Result: target, ResultAccept: accepted, Sources: sources})
-		}
+		target, err := c.keepOwn(own, a.Target)
 		if err != nil {
 			return err
 		}
-		_, err = c.pump(ctx, record.UUID{})
-		return err
+		if err := c.frames.Retain(accepted, frame); err != nil {
+			return err
+		}
+		return c.stepOwn(ctx, a, accepted, target)
 	})
 }
 
@@ -213,6 +198,29 @@ const (
 	acceptedChoice = 2
 	acceptedResult = 3
 )
+
+// stepOwn gives A's Machine the choice or the result that B accepted, and publishes. It
+// runs inside c.sequence.
+func (c *closure) stepOwn(ctx context.Context, a record.MemoryAcceptance, accepted record.NormalRef, target []byte) (err error) {
+	if a.Phase != acceptedChoice && a.Phase != acceptedResult {
+		return nil // PREPARED_ACCEPT: the origin chose, and the Machine waits for the choice
+	}
+	if target == nil { // the origin refuses such an acceptance before, so this is not reached
+		return fmt.Errorf("normalnode: B accepted a frame that A's origin does not hold: %w", fsapi.Invalid)
+	}
+	sources := []record.SourceCoverage{{Stream: a.Target.Stream, Holder: a.Target.Creator, Through: a.Target.Sequence, Last: a.Target}}
+	switch a.Phase {
+	case acceptedChoice:
+		err = c.machine.Choose(ctx, sequencer.Choice{Grant: a.Grant, Choice: a.Target, Acceptance: accepted, Sources: sources})
+	case acceptedResult:
+		err = c.machine.Protect(ctx, sequencer.Protected{Result: target, ResultAccept: accepted, Sources: sources})
+	}
+	if err != nil {
+		return err
+	}
+	_, err = c.pump(ctx, record.UUID{})
+	return err
+}
 
 // keepOwn retains the origin's own frames of one slot as evidence, and returns the one that
 // target names, or nil if it is not among them.
