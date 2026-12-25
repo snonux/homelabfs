@@ -7,6 +7,7 @@ A test marked expectedFailure states what should hold and does not yet; its
 number is the condition's in REVIEW-vk5.md.
 """
 from pathlib import Path
+import json
 import os
 import signal
 import shutil
@@ -166,6 +167,43 @@ class HostMemory(tw.Played):
         self.assertLess(0.93 / 36 * 24, 0.75)
 
 
+class HostEnded(tw.Played):
+    """What the watcher itself writes when the host's memory ends a run, given to the evaluator."""
+
+    @gap
+    def test_the_verdict_of_a_run_that_the_host_s_swap_ended(self):
+        """W13: 06-watcher.md and D37 say INCONCLUSIVE. The last line has every value, serving true and heartbeat
+        false, and that alone is a FAIL of HomelabFS."""
+        self.swap(int(2 * 1024 * 1024 * 0.80))
+        self.watch(300)
+        self.assertIn('host: swap', self.ended())
+        last = self.rows()[-1]
+        class Whole(Evaluator):
+            pass
+        Whole.setUpClass()
+        self.addCleanup(Whole.doClassCleanups)
+        ev = Whole('test_the_outputs_of_two_lifetimes_exchanged')
+        self.addCleanup(ev.doCleanups)
+        ev.setUp()
+        at = te.STEP_AT['F1'] - 600
+        lines = [json.loads(x) for x in (ev.ev / 'watcher/minutes.jsonl').read_text().splitlines()[:-1]]
+        keep = [r for r in lines if ce.seconds(r['at'], '') - te.T0 < at]
+        last.update(at=te.iso(at), daemon_pid=keep[-1]['daemon_pid'], daemon_started=keep[-1]['daemon_started'])
+        (ev.ev / 'watcher/ended').write_text('%s %s\n' % (te.iso(at), self.ended().split(' ', 1)[1].strip()))
+        ev.put('watcher/minutes.jsonl', ''.join(te.dump(r) for r in keep + [last]) + te.dump({'end': te.iso(at + 5), 'minutes': len(keep) + 1, 'run': te.RUN}))
+        self.assertEqual([x for x in ev.reasons(ev.verdict(), 'fail') if 'heartbeat' in x], [])
+
+
+class Finished(tw.Played):
+    @gap
+    def test_no_start_after_the_end_line(self):
+        """W14: `finish` wrote the end line; a later start gives heartbeats again and writes behind it."""
+        self.watch(100)
+        self.assertEqual(self.act('finish', '--apply').returncode, 0)
+        p = self.act('start', '--dataset', 'zroot/hfs-canary/' + tw.RUN)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+
+
 class DeadMan(tw.Real):
     """With the real nfs7-serve.sh. The tests of the author's class are not run again."""
 
@@ -197,6 +235,19 @@ class DeadMan(tw.Real):
         took = self.failed_within(tw.DEADMAN + 5)
         (self.r.fake / 'full').unlink()
         self.assertIsNotNone(took, 'the watcher is dead, the dataset is full, and the dead-man did nothing')
+
+    @gap
+    def test_a_lock_of_the_volume_that_nobody_holds(self):
+        """W8: a call of nfs7-serve.sh hangs with the volume's lock, or was killed before it wrote its PID there. `fail` gives up, the watcher ends with "the dead-man
+        acts", and the dead-man looks at nothing while the lock is there: a canary beyond its limit goes on."""
+        self.started()
+        time.sleep(1.5)
+        (self.vol / 'lock').mkdir()
+        self.addCleanup(lambda: (self.vol / 'lock').exists() and os.rmdir(self.vol / 'lock'))
+        (self.r.fake / 'used').write_text('%d\n' % (3 << 30))
+        took = self.failed_within(75)
+        self.assertTrue((self.w / 'ended').exists(), 'the watcher did not see the limit')
+        self.assertIsNotNone(took, 'over the limit, and nothing ended the volume')
 
     @gap
     def test_two_writers_of_the_heartbeat(self):
@@ -257,6 +308,25 @@ class Evaluator(second.Rig):
         self.assertFalse(any('not serving' in x for x in self.reasons(self.verdict(), 'fail')))
         self.rows(lambda t, r: r.update(serving=not f1 < t < f1 + 600))
         self.assertTrue(any('not serving' in x for x in self.reasons(self.verdict(), 'fail')))
+
+    def test_a_joined_line_of_a_full_disk(self):
+        """A line cut by a full disk, and the next one written right behind it."""
+        self.lines_of('watcher/minutes.jsonl', lambda x: x[:50] + [x[50][:80] + x[51]] + x[52:])
+        self.not_pass()
+
+    @gap
+    def test_the_lines_that_were_not_read_are_counted_together(self):
+        """W15: one in fifty is counted for each of 12 values alone: a fifth of all lines may be without a heartbeat."""
+        keys = [k for k in ce.MINUTE_KEYS if k not in ('at', 'heartbeat')]
+        n = [0]
+
+        def fn(t, r):
+            k = n[0] % 60
+            n[0] += 1
+            if k % 4 == 0 and k // 4 < len(keys):
+                r[keys[k // 4]], r['heartbeat'] = None, False
+        self.rows(fn)
+        self.not_pass()
 
     @gap
     def test_a_new_daemon_in_f2(self):
