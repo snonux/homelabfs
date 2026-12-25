@@ -55,6 +55,7 @@ type closureRuns struct {
 	held    func(context.Context, record.TxnID, logicalview.Domain, record.Hash) error // runsConfig.held
 	looked  func() error                                                               // Replication.everyNodeLooked, until it was nil once
 	unasked atomic.Pointer[error]
+	resume  atomic.Bool // the successor has not begun its first run yet
 }
 
 var _ record.TxnFrames = (*closureRuns)(nil)
@@ -214,6 +215,10 @@ func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequ
 	if s.order.repl.snapshot != nil {
 		return fmt.Errorf("normalnode: runs beside the snapshot barrier, which does not wait for a transaction: %w", fsapi.Unsupported)
 	}
+	begins, err := s.beginning(a)
+	if err != nil {
+		return err
+	}
 	src, err := ownSource(c.source)
 	if err != nil {
 		return err
@@ -223,7 +228,7 @@ func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequ
 	r.unpin = unpin
 	m.Network = runNetwork{c.published, r}
 	lock := &streamLock{s: c.serial}
-	c.machine, err = sequencer.NewWithRuns(context.Background(), m, sequencer.RunInputs{Stop: stop, Now: s.cfg.runs.now,
+	c.machine, err = sequencer.NewWithRuns(context.Background(), m, sequencer.RunInputs{Stop: stop, Now: s.cfg.runs.now, Base: begins.base,
 		Certificates: JournalCertificates{Journal: func(of record.OriginStream) *segment.OriginSource {
 			if of != stream {
 				return nil
@@ -239,11 +244,12 @@ func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequ
 			return err
 		}
 		held := machine.HeldBy(lock.context)
-		r.service, err = s.newChain(a, src, fsservice.TransactionConfig{View: c.view, Authority: a, Baseline: m.Baseline, Carrier: r,
+		r.service, err = s.chain(a, src, fsservice.TransactionConfig{View: c.view, Authority: a, Baseline: m.Baseline, Carrier: r,
 			Journals: func(node, _ record.UUID) record.OriginStream { return originStream(a, node, s.cfg.Journal) },
 			Caches:   s.cfg.runs.caches(), StorageLimits: r.limits,
 			Views: []fsservice.TransactionView{{ID: s.cfg.PermissionView, Volume: stream.Volume}},
-			Order: held, Room: gate, Place: held.PlaceFrame, Lock: lock, Stuck: machine.Stuck})
+			Order: held, Room: gate, Place: held.PlaceFrame, Lock: lock, Stuck: machine.Stuck}, begins)
+		r.resume.Store(begins.history != nil)
 		return err
 	})
 	if err != nil {
@@ -286,6 +292,9 @@ func (c *closure) drive(ctx context.Context) {
 		return
 	}
 	c.runs.look()
+	if c.runs.resume.CompareAndSwap(true, false) {
+		c.runs.service.Resume()
+	}
 	for range 64 {
 		c.runs.service.Advance()
 		moved := false

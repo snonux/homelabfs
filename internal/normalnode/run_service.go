@@ -23,6 +23,9 @@ import (
 type runsConfig struct {
 	now     func() time.Time
 	domains []runDomain
+	// evidence is what was sealed before a new authority (run_recovery.go). Nil: a disk
+	// with data of an earlier authority is refused. It is called with no lock held.
+	evidence func(ctx context.Context, successor record.NormalAuthority) (runEvidence, error)
 }
 
 // runDomain is one cache domain of A's view: its word before a transaction, its half of the
@@ -86,9 +89,20 @@ func (r *runsConfig) caches() (out []fsservice.TransactionCache) {
 	return out
 }
 
-// newChain builds the service of an authority that has no history: c has all but its log.
-// A history on this node's disk refuses it, for that needs Recover (4d-4d). What the other
-// nodes hold is asked before the first run (Replication.everyNodeLooked).
+// chain builds the service: c has all but its log. It is the successor over what was
+// recovered, or the one of an authority without a history (newChain).
+func (s *roleState) chain(a record.NormalAuthority, src *segment.OriginSource, c fsservice.TransactionConfig, h *runStart) (*fsservice.TransactionService, error) {
+	if h.history == nil {
+		return s.newChain(a, src, c)
+	}
+	c.Log, c.Gate = runLog{own: src}, noAdmissionGate{}
+	return fsservice.ResumeTransactionService(c, h.history)
+}
+
+// newChain builds the service of an authority that has no history. One on this node's disk
+// refuses it, of this epoch here and of any other where the install began
+// (roleState.begin). What the other nodes hold is asked before the first run
+// (Replication.everyNodeLooked).
 func (s *roleState) newChain(a record.NormalAuthority, src *segment.OriginSource, c fsservice.TransactionConfig) (*fsservice.TransactionService, error) {
 	journals, ok := s.cfg.Journals.(*SharedJournals)
 	if !ok {

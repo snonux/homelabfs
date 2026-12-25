@@ -205,7 +205,12 @@ func (r *Replication) installChanging(ctx context.Context, authority record.Norm
 	if err != nil {
 		return 0, err
 	}
-	if r.earlier != nil {
+	var begins *runStart
+	if r.roles != nil && r.roles.cfg.runs != nil {
+		if begins, err = r.beginRuns(ctx, authority, hash); err != nil {
+			return 0, err
+		}
+	} else if r.earlier != nil {
 		if err := r.earlier(ctx, authority); err != nil {
 			return 0, err
 		}
@@ -225,6 +230,9 @@ func (r *Replication) installChanging(ctx context.Context, authority record.Norm
 	dropped := r.dropAllLocked()
 	hooks := r.hooksLocked()
 	r.forgetStatusLocked(authority.Closure, hash) // R22: before the authority changes
+	if begins != nil {
+		r.roles.begins = begins
+	}
 	err = r.replaceLocked(authority, hash)
 	installed := r.onInstall
 	r.mu.Unlock()

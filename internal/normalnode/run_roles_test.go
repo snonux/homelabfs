@@ -65,6 +65,13 @@ func newRunWorld(t *testing.T, seed uint64) *runWorld {
 
 func newRunWorldWith(t *testing.T, seed uint64, edit func(role int, c *RoleConfig)) *runWorld {
 	t.Helper()
+	r := newRunWorldUninstalled(t, seed, edit)
+	r.install()
+	return r
+}
+
+func newRunWorldUninstalled(t *testing.T, seed uint64, edit func(role int, c *RoleConfig)) *runWorld {
+	t.Helper()
 	r := &runWorld{}
 	w, n := newCarrierWorldWith(t, seed, true, func(role int, c *RoleConfig) {
 		c.Limits = logicalview.Limits{MaxSnapshotBytes: 64 << 10, MaxClaimBytes: 64 << 10, Versions: 64, Claims: 64, Handles: 8, Readers: 8, Dependencies: 64, Identities: 128}
@@ -88,7 +95,6 @@ func newRunWorldWith(t *testing.T, seed uint64, edit func(role int, c *RoleConfi
 		n.carriers[i].order = node.r.order.end.Load
 	}
 	r.session = fsapi.SessionID{Principal: fsapi.Principal{Realm: sim.UUID(seed, "realm"), Subject: "u"}, Anchor: w.authority.Volumes[0].Volume, Nonce: sim.UUID(seed, "nonce")}
-	w.install()
 	return r
 }
 
