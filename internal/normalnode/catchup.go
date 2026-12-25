@@ -81,9 +81,14 @@ type CatchUp struct {
 	// trimming is held by the passes over all streams and by the end of a
 	// round, which so waits for them.
 	trimming sync.Mutex
-	trimMu   sync.Mutex // guards the two below
+	trimMu   sync.Mutex // guards the five below
 	trims    map[record.OriginStream]*RetentionObservation
 	stopped  error // the failure of an own stream that ended the trims
+	// What the releases of this node hold (trim_hold.go): those that wait by their stream,
+	// whether trims are on, and whether a pass has looked at every stream of this lifetime.
+	releases    map[record.OriginStream]releaseState
+	trimsOn     bool
+	lookedAtAll bool
 
 	room atomic.Pointer[admin.ArchiveRoom] // the last answer of o.Space, or nil
 
@@ -157,7 +162,7 @@ func newCatchUp(repl *Replication, carrier *SessionCarrier, o CatchUpOptions) (*
 	if o.Interval == 0 {
 		o.Interval = defaultDeliveryInterval
 	}
-	c := &CatchUp{o: o, late: clientPassLimit, self: repl.local, repl: repl, roles: repl.roles.cfg, journals: journals, done: make(chan struct{}), trims: map[record.OriginStream]*RetentionObservation{}}
+	c := &CatchUp{o: o, late: clientPassLimit, self: repl.local, repl: repl, roles: repl.roles.cfg, journals: journals, done: make(chan struct{}), trims: map[record.OriginStream]*RetentionObservation{}, releases: map[record.OriginStream]releaseState{}}
 	c.transport = newCatchUpTransport(carrier, o.Dial, c.ingest, o.Report)
 	repl.joinMesh()
 	if o.Retention != nil {
@@ -252,7 +257,7 @@ func (c *CatchUp) step(ctx context.Context) {
 	c.transport.roomAgain(func(s record.OriginStream) bool {
 		st := r.receiver.Status(s)
 		if st.TrimWaits != receiver.Ordinary {
-			return c.roles.room.sparesCopy(ctx, 0, st.TrimWaits)
+			return c.roles.room.with(c.hold()).sparesCopy(ctx, 0, st.TrimWaits)
 		}
 		return st.State != receiver.StateCapped && c.roles.room.sparesAgain(ctx)
 	})
@@ -334,9 +339,11 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 		// step asked whether this launch may append at all; a promise can close a since.
 		Permitted: func() bool { return c.repl.auth.Closed(a) == nil },
 		// A copy or a checkpoint can wait, a granted write cannot (write_floor.go).
-		OwnRoom: func(awaited bool) bool { return c.roles.room.sparesCheckpoint(context.Background(), awaited) },
+		OwnRoom: func(awaited bool) bool {
+			return c.roles.room.with(c.hold()).sparesCheckpoint(context.Background(), awaited)
+		},
 		Room: func(size int, frame receiver.CopyFrame) bool {
-			return c.roles.room.sparesCopy(context.Background(), size, frame)
+			return c.roles.room.with(c.hold()).sparesCopy(context.Background(), size, frame)
 		}})
 	if err != nil {
 		return err

@@ -45,9 +45,11 @@ func (r *hungRoot) SyncDir(ctx context.Context, name string) error {
 	return r.Root.SyncDir(ctx, name)
 }
 
-// answersOn gives n an answer store on a disk that a test commands.
+// answersOn gives n an answer store on a disk that a test commands. The node's own reader of attempts
+// ends first, as it would read the store while it is changed here.
 func (h *heldNode) answersOn(n *Node) *hungRoot {
 	h.t.Helper()
+	alone(h.t, n)
 	disk, err := vfs.NewOS(h.t.Context(), h.t.TempDir())
 	if err != nil {
 		h.t.Fatal(err)
@@ -177,7 +179,7 @@ func TestReviewT66hANewerAnswerIsNotDamaged(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(filepath.Dir(files[0]), "s00999"+base[6:]), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n = h.start()
+	n = alone(t, h.start()) // its own reader would read h.auth while the test changes it below
 	newer := false
 	for _, err := range n.BlockedAttempts() {
 		newer = newer || errors.Is(err, participant.ErrNewer)
