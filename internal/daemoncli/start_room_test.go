@@ -176,7 +176,7 @@ func TestStartRoomOnlyWithTheReserve(t *testing.T) {
 // The largest volume with an NFS budget, all of it in files of one byte more than a record,
 // needs less than what counts as plenty.
 func TestPlentyIsEnough(t *testing.T) {
-	if most := fsservice.StartBound(nfsbudget.ReplayFrames, nfsbudget.StorageOperations, storage.MostPayloadDisk(nfsbudget.StorageOperations, nfsbudget.MaxLogicalBytes)); most > plentyFree {
+	if most := fsservice.StartBound(nfsbudget.ReplayFrames, nfsbudget.StorageOperations, storage.MostPayloadDisk(nfsbudget.StorageOperations, nfsbudget.MaxLogicalBytes), nfsbudget.StorageOperations, nfsbudget.Budget{LogicalBytes: nfsbudget.MaxLogicalBytes}.JournalBytes()); most > plentyFree {
 		t.Fatalf("a start can need %d bytes", most)
 	}
 }

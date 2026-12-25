@@ -31,7 +31,7 @@ import (
 // Each command may use some of them and must leave the rest (diskLine). A remove may use all
 // but the first: if others filled the disk, it is the client's only way out, and there are no
 // more removes than names. After a start with less space than its bound it may use the first
-// as well (Config.TightSpace). What can be repeated without end and gives nothing back, such as
+// as well (Config.TightSpace), but not with Storage.Reuse. What can be repeated without end and gives nothing back, such as
 // cutting a file byte by byte or cutting holes, never gets into the part for the start (review of el5, F1).
 //
 // The bounds below are for a file system with blocks of 4 KiB, and for ZFS with records of
@@ -158,7 +158,9 @@ func (s *Service) diskFree(ctx context.Context) (uint64, error) {
 
 // diskNeed is what must stay free at line after a command of that cost.
 func (s *Service) diskNeed(ctx context.Context, line diskLine, cost diskCost) (int64, error) {
-	if line == removingLine && s.config.TightSpace {
+	if line == removingLine && s.config.TightSpace && !s.config.Storage.Reuse {
+		// Not with a kept workspace: the next start goes on from it and asks for no room, but only
+		// after a stop or in one that is whole. A stop without room would end that (review of gl5, J3).
 		// If this is too little the volume or its stop fails, and the journal has it all.
 		return cost.bytes + removeDisk, nil
 	}
@@ -351,7 +353,9 @@ func ReadJournal(ctx context.Context, c Config) (l JournalLook, err error) {
 const RemoveBound = removeDisk
 
 // StartBound is the most that StartDisk says for a volume of that many frames and objects, whose
-// payload files take payload at most (storage.PayloadDisk): as if every frame made something.
-func StartBound(frames, objects, payload int64) int64 {
-	return startSlack + startDisk(frames*indexPerFrame, objects, payload)
+// payload files take payload at most (storage.PayloadDisk): as if every frame made something. Of the
+// frames so many are mutations, with data together, and each writes in holes or changes a symlink.
+func StartBound(frames, objects, payload, mutations, data int64) int64 {
+	holes := (2*mutations + data/(storage.BlockSize*storage.GroupBlocks)) * indexGroup // each can cross a border
+	return startSlack + startDisk(frames*indexPerFrame+holes, objects, payload)
 }
