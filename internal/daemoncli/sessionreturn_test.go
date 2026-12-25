@@ -9,6 +9,7 @@ package daemoncli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -65,8 +66,26 @@ func (e *evidenceCluster) cut(m, peer int) {
 }
 
 // gated requires that daemon m's origin refuses every write for a while.
+//
+// A session's end shows (SessionWith) before its hook has gated the origin (roleState.sessionClosed;
+// originReturns closes that gap before a next session can carry anything). Between the two a
+// write is refused as not sent, since there is no session to send it on: nothing leaves the
+// node and the operation is taken back. So while daemon m has no session with A, and only until
+// the gate is first seen, "not sent" is a refusal too. The gate must come, and from then on
+// every write must be refused by it for the whole time; no write is ever taken.
 func (e *evidenceCluster) gated(m int) {
 	e.t.Helper()
+	var err error
+	e.await(fmt.Sprintf("the gate of daemon %d", m), func() bool {
+		err = e.link(0, m, "refused", "refused")
+		if errors.Is(err, origin.ErrBlocked) {
+			return true
+		}
+		if !errors.Is(err, origin.ErrNotSent) || e.sessionOf(m, 0).Valid() {
+			e.t.Fatalf("the origin of daemon %d is not gated: %v", m, err)
+		}
+		return false
+	})
 	for end := time.Now().Add(500 * time.Millisecond); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 		if err := e.link(0, m, "refused", "refused"); !errors.Is(err, origin.ErrBlocked) {
 			e.t.Fatalf("the origin of daemon %d is not gated: %v", m, err)
