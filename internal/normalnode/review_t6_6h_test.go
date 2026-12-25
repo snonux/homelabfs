@@ -26,6 +26,7 @@ type hungRoot struct {
 	hang  bool
 	hangs chan struct{}
 	let   chan struct{}
+	fail  string // a sync of a directory that ends with this name fails
 }
 
 func (r *hungRoot) SyncDir(ctx context.Context, name string) error {
@@ -37,7 +38,75 @@ func (r *hungRoot) SyncDir(ctx context.Context, name string) error {
 		close(r.hangs)
 		<-r.let
 	}
+	if r.fail != "" && strings.HasSuffix(name, r.fail) {
+		return errors.New("input/output error")
+	}
 	return r.Root.SyncDir(ctx, name)
+}
+
+// answersOn gives n an answer store on a disk that a test commands.
+func (h *heldNode) answersOn(n *Node) *hungRoot {
+	h.t.Helper()
+	disk, err := vfs.NewOS(h.t.Context(), h.t.TempDir())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	root := &hungRoot{Root: disk, hangs: make(chan struct{}), let: make(chan struct{})}
+	store, err := participant.OpenStore(h.t.Context(), root, id(1), n.Identity().Node)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.t.Cleanup(func() { _ = store.Close() })
+	if err := n.takeover.answers.Close(); err != nil {
+		h.t.Fatal(err)
+	}
+	n.takeover.answers = store
+	n.takeover.installed()
+	if err := n.knowClosure(h.auth); err != nil {
+		h.t.Fatal(err)
+	}
+	return root
+}
+
+// The write of an answer fails behind its rename: the file is there, and nobody knows whether it stays.
+// The status does not say that nothing was answered: it is STORE_FAILED, by its own name also in the line of
+// the attempt, and never a restart alone.
+func TestReviewT66hAnAnswerWithAnUncertainEnd(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	h.grants.say(errAway)
+	n := h.start()
+	root, r := h.answersOn(n), h.ask(n, participant.StepGate)
+	root.fail = r.Key.Attempt.String()
+	if _, err := askDoor(t.Context(), h.steps(n), r); !errors.Is(err, participant.ErrFailed) {
+		t.Fatal(err)
+	}
+	h.grants.say(nil)
+	if ok, err := n.InstallAuthority(); ok {
+		t.Fatal(ok, err)
+	}
+	s := n.AdminNotInstalled()
+	if s.Reason != HeldStoreFailed || !strings.Contains(s.Needs, "see to the disk") {
+		t.Fatalf("%+v", s)
+	}
+	l := n.AdminTakeover().Attempts[0]
+	if l.Refused != "PERSON(store-failed)" || !strings.Contains(l.Needs, "see to the disk") || len(l.Answered) != 0 {
+		t.Fatalf("%+v", l)
+	}
+}
+
+// A node that runs for long, and a controller that asks now: somebody asks. The mark comes from the
+// last request and not from the start.
+func TestReviewT66hSomebodyAsks(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	h.grants.say(errAway)
+	n := h.start()
+	n.takeover.started = time.Now().Add(-10 * nobodyAsks)
+	if _, err := askDoor(t.Context(), h.steps(n), h.ask(n, participant.StepGate)); err != nil {
+		t.Fatal(err)
+	}
+	if l := n.AdminTakeover().Attempts[0]; len(l.Marks) != 0 || l.SilentSeconds > 60 {
+		t.Fatalf("%+v", l)
+	}
 }
 
 // Finding 62. Part 15: the status "waits for no disk". While the disk hangs in the sync of an answer the
@@ -47,22 +116,7 @@ func TestReviewT66hShowsAStatusThatWaitsForTheDisk(t *testing.T) {
 	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
 	h.grants.say(errAway)
 	n := h.start()
-	disk, err := vfs.NewOS(t.Context(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := &hungRoot{Root: disk, hangs: make(chan struct{}), let: make(chan struct{})}
-	store, err := participant.OpenStore(t.Context(), root, id(1), n.Identity().Node)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = store.Close() }()
-	n.takeover.answers.Close() //nolint:errcheck // replaced below
-	n.takeover.answers = store
-	n.takeover.installed()
-	if err := n.knowClosure(h.auth); err != nil {
-		t.Fatal(err)
-	}
+	root := h.answersOn(n)
 	root.mu.Lock()
 	root.hang = true
 	root.mu.Unlock()
