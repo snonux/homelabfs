@@ -9,7 +9,7 @@
 > This summary is not normative; the text below decides.
 
 2026-12-24, plan only: nothing in it has run on the lab. Read from `main` at `fd984a34`. Written since, tested and
-reviewed off the lab only: the tools of CN2 and CN4, and written and tested: CN6 ([as built](#parts-as-built)).
+reviewed off the lab only: the tools of CN2 and CN4 and the run kind of CN3; written and tested: CN6 ([as built](#parts-as-built)).
 
 ## The canary in short
 
@@ -74,7 +74,7 @@ as today's tools do. "The way back" can be repeated and works from a half-done s
 |---|---|
 | Done | W: `plan` copies all tools into the evidence directory with their hashes; `check` reads B1 to B13. f3: the dataset; `nfs7-jail.sh apply` (jail, epair); the program is staged and its hash compared; `nfs7-serve.sh volume-init`, `start`. R: `nfs7-rocky.sh prep-net`; the client tools are staged; mount with `nfs7-client.sh` |
 | Exists | All of the jail, network, volume and mount tools, run on f3 and Rocky in r8 and r9 |
-| Missing | The dataset tool is written and not yet called by a driver (CN2, CN5). The tools accept only runs named `nfs7-YYYYMMDD-rN`, and the lock's rule knows no `canary` (CN3). The written configuration has no `metrics` key (CN3). The driver (CN5) |
+| Missing | The dataset tool is written and not yet called by a driver (CN2, CN5). The driver's `prepare` and `cleanup` (CN5; `plan` and `check` are built, [part 4](Canary-plan/04-driver.md)). Built, off the lab (CN3, [part 3](Canary-plan/03-run-kind.md)): the tools take `canary-YYYYMMDD-rN`, the lock's rule knows a canary, and its written configuration has `metrics` |
 | Good | One ready line of the daemon; `nfs-status` has `serving` true and the reviewed hash; `health --probe ready` is 0; Rocky's mount has exactly the options of the [profile](../NFS6-result.md); statfs shows 64 MiB |
 | Stops it | Any point of B1 to B13 not true; a name, address or port in use; a wrong hash. Nothing is started after a refusal |
 | Way back | The cleanup of step 5. A volume that failed is kept |
@@ -171,7 +171,7 @@ volume, read-only, until a person has looked at it. A new run takes a new name a
 |---|---|
 | Done | W: `docs/lab/results/YYYYMMDD-canary-rN/` with `plan.json` and hashes, the reviewed copies, journal, driver log, state before and after, the outputs of the workloads, the log of acknowledged writes, the watcher's minutes, metrics, daemon logs, `SHA256SUMS`, `README.md` |
 | Exists | The form of the gate's evidence, `guestgate_eval.py` for gate attempts |
-| Missing | The writers of the files (CN5, CN7, CN8). The evaluator, the list of files and their forms are `tools/lab/canary_eval.py` ([CN6, built](Canary-plan/03-evidence.md)) |
+| Missing | The writers of the files (CN5, CN7, CN8). The evaluator, the list of files and their forms are `tools/lab/canary_eval.py` ([CN6, built](Canary-plan/05-evidence.md)) |
 | Good | `PASS` computed from the files alone: every step has its result, the minutes have no gap over 3 min, every acknowledged write was read back at the end. The same answer on a second machine |
 | Stops it | A missing, cut or changed file, or a gap: `INCONCLUSIVE`, never `PASS`. A lost or changed entry is `FAIL`, whatever else is missing |
 | Way back | Nothing to undo. Binaries (`*.bin`) and anything that looks like a key are not committed |
@@ -226,9 +226,9 @@ can go side by side.
 |---|---|---|---|---|---|
 | **CN1** Truncate at the hard limit | Test 8.6b at 64 MiB and the measured wait; if over 1 s, the task that spreads a truncate, which then blocks CN11 | The test, on FreeBSD/ZFS in a VM, five runs, numbers in Storage-core | - | S | no |
 | **CN2** Dataset with quota | `canary-dataset.sh` `create`, `verify`, `destroy`, mounted where the jail tool wants its run directory; refuses a dataset it did not make or that a snapshot job covers | Tests with fake commands; a real run in a FreeBSD VM: a full quota gives ENOSPC to the client, and the volume opens again | - | S | no |
-| **CN3** Run kind `canary` | Jail, serve, Rocky and lock tools accept `canary-YYYYMMDD-rN`; `metrics` on in the written configuration; `owed` knows a canary | Their existing tests plus: two runs keep each other out both ways, an unfinished canary is owed, old names give the same bytes as before | - | M | no |
+| **CN3** Run kind `canary` (built, `rk5`) | Jail, serve, Rocky and lock tools accept `canary-YYYYMMDD-rN`; `metrics` on in the written configuration; `owed` knows a canary | Their existing tests plus: two runs keep each other out both ways, an unfinished canary is owed, old names give the same bytes as before | - | M | no |
 | **CN4** Smoke list and paced workload | The fixed smoke list; the 5-minute round with ledger, outside log and check | Tests that remove, change and swap an entry and are caught; operations per round measured against a real `nfs-serve` | - | M | no |
-| **CN5** Driver, installation and cleanup | `canary-window.sh` `plan`, `check`, `prepare`, `status`, `cleanup`, with dry runs, on the functions of `guestgate.sh` | Cut off after each step, `cleanup` ends in the state before; every point B1 to B13 refused once | CN2, CN3 | M | no |
+| **CN5** Driver, installation and cleanup (`plan`, `check`, `status` built, `tk5`) | `canary-window.sh` `plan`, `check`, `prepare`, `status`, `cleanup`, with dry runs, on the functions of `guestgate.sh` | Cut off after each step, `cleanup` ends in the state before; every point B1 to B13 refused once | CN2, CN3 | M | no |
 | **CN6** Evidence and verdict | The evaluator, the list of files, `SHA256SUMS` | Each file missing, cut or changed is INCONCLUSIVE; a lost entry is FAIL; the same result twice | CN4 | S | no |
 | **CN7** Watcher on f3 | The background watcher: checks, limits, minutes, heartbeat with an end time; `watch` in the driver | Watcher killed, stopped (SIGSTOP), daemon hung, end time over: the volume is failed in 130 s each time; the workstation is gone for an hour and nothing ends | CN5 | M | no |
 | **CN8** Planned failures | `fail F1`, `F2`, `F3`; F2 with its way back armed on f3 first | F2 in a FreeBSD VM: the driver is killed during the cut and the link comes back; F3 refuses with a pin, with too little memory, and a second `prep-net` after a boot works | CN5, CN7 | M | no |
@@ -255,7 +255,9 @@ Covered by open tasks, so no new one:
 |---|---|
 | [1](Canary-plan/01-dataset-tool.md) | CN2, `canary-dataset.sh`: the dataset with its quota; the run on real ZFS; **what a person does on f3 before the first apply** |
 | [2](Canary-plan/02-workload.md) | CN4, the smoke list and the paced workload: the round, its log, the verdicts, the cost, what CN5 and CN9 keep to |
-| [3](Canary-plan/03-evidence.md) | CN6, `canary_eval.py`: what a run's evidence holds, **the form of every file that CN5, CN7 and CN8 write**, and how the verdict is computed |
+| [3](Canary-plan/03-run-kind.md) | CN3, the run kind `canary` in the lab tools and the lock: where its directories lie, what a canary owes, what an old checkout does with its line, what is left for CN5 |
+| [4](Canary-plan/04-driver.md) | CN5, `canary-window.sh`: `plan`, `check` and `status`; how each point B1 to B13 is read; calls that were cut off; **who removes a canary's keep directories**; `prepare` and `cleanup` are not written |
+| [5](Canary-plan/05-evidence.md) | CN6, `canary_eval.py`: what a run's evidence holds, **the form of every file that CN5, CN7 and CN8 write**, and how the verdict is computed |
 
 ## Where older documents disagree
 

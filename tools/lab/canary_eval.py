@@ -2,7 +2,7 @@
 """canary_eval.py (task uk5, CN6): the evidence of a canary run and its verdict.
 
 docs/design/Canary-plan.md, step 6 "Evidence"; the form of every file is in
-docs/design/Canary-plan/03-evidence.md. It reads the files of one evidence directory and
+docs/design/Canary-plan/05-evidence.md. It reads the files of one evidence directory and
 nothing else: no host, no clock, no network. The same files give the same
 output, byte for byte, on any machine.
 

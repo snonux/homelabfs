@@ -1,0 +1,9 @@
+{
+ "about": "The first canary (task tk5, CN5 of docs/design/Canary-plan.md): the values that only the review of the build, the full suite and a guest gate run with that build can give. null means not set: canary-window.sh plans with it, and check says that B4, B5 or B6 is not true. The rules are point_B4 to point_B6 in tools/lab/canary-window.sh.",
+ "placeholders": [
+  {"name": "HOMELABFS_COMMIT", "value": null, "from": "the full hash of the reviewed commit of main; homelabfs is built from a clean checkout of it, and the full suite passed on exactly it (B4, B5)"},
+  {"name": "HOMELABFS_SHA256", "value": null, "from": "SHA-256 of homelabfs as the reviewer built it from HOMELABFS_COMMIT with the command of docs/lab/Guest-gate-run.md (B5)"},
+  {"name": "FULL_SUITE_COMMAND", "value": null, "from": "the exact command of the full race suite, as docs/Test-automation.md names it; the record given to plan --suite has the lines 'commit: HASH', 'command: THIS', 'result: PASS' (B4)"},
+  {"name": "SMOKE_GATE", "value": null, "from": "the folder below docs/lab/results of the guest gate run with exactly this program, in which G1, G3 and G8 passed, e.g. 20270104-guest-gate-r1 (B6)"}
+ ]
+}
