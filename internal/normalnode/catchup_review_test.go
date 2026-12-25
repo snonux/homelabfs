@@ -182,8 +182,8 @@ func TestRoundEndWaitsForTrims(t *testing.T) {
 	ended := make(chan error, 1)
 	go func() { ended <- svc.end() }()
 	select {
-	case <-ended:
-		t.Error("the round ended during a pass")
+	case err := <-ended:
+		t.Errorf("the round ended during a pass: %v", err)
 	case <-time.After(100 * time.Millisecond):
 	}
 	close(held.let)

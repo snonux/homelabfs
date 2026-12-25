@@ -780,8 +780,8 @@ func TestCheckpointCloseWaitsForTheGate(t *testing.T) {
 	closed := make(chan error, 1)
 	go func() { closed <- c.p.Close() }()
 	select {
-	case <-closed:
-		t.Error("closed over a running step")
+	case err := <-closed:
+		t.Errorf("closed over a running step: %v", err)
 	case <-time.After(20 * time.Millisecond):
 	}
 	cl.serial.mu.Unlock()
@@ -943,8 +943,8 @@ func TestCheckpointCloseEndsABarrierCapture(t *testing.T) {
 	closed := make(chan error, 1)
 	go func() { closed <- c.p.Close() }()
 	select {
-	case <-closed:
-		t.Error("closed over a capture of the barrier")
+	case err := <-closed:
+		t.Errorf("closed over a capture of the barrier: %v", err)
 	case <-time.After(20 * time.Millisecond):
 	}
 	close(hung)

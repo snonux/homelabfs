@@ -98,11 +98,15 @@ func (c *closure) submit(ctx context.Context, q sequencer.Request) (e sequencer.
 
 // Data is one creator frame on a READY session: A's grant, selection
 // certificate or M's acceptance go to this node's origin; an origin's
-// fragment, choice or result go to A's closure. Anything else is refused.
+// fragment, choice or result go to A's closure. With runs, what A sends B of a write of its
+// own goes to B's ordinary memory role first. Anything else is refused.
 func (r *Replication) Data(ctx context.Context, header record.ControlHeader, frame []byte) error {
 	ref, err := record.NormalReference(frame)
 	if err != nil {
 		return err
+	}
+	if mine, err := r.partnerData(ctx, header, ref, frame); mine {
+		return err // of A's own write, for B's ordinary memory role (run_partner_writes.go)
 	}
 	switch ref.Kind {
 	case record.NormalGrantKind, record.NormalAcceptanceKind, record.NormalSelectionKind:
@@ -150,6 +154,9 @@ func (r *Replication) Control(ctx context.Context, c record.NormalControl) error
 			return o.HandleCancelReply(c)
 		}
 	case record.Durable:
+		if mine, err := r.partnerDurable(ctx, c.Header, body); mine {
+			return err
+		}
 		cl, err := r.admitClosure(c.Header)
 		if err != nil {
 			return err
