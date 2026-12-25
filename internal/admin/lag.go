@@ -57,6 +57,8 @@ type ReplicationLag struct {
 	Marked        []MarkedJournal `json:"marked_journals,omitempty"`
 	MarkedOmitted int             `json:"marked_journals_omitted,omitempty"`
 	MarkedUnread  string          `json:"marked_journals_unread,omitempty"`
+	// Takeover is there with all_origin_takeover, also at a node that serves.
+	Takeover *Takeover `json:"takeover,omitempty"`
 }
 
 // MarkedJournal is one journal, own or a copy, whose end journal-repair-tail leaves as it is
@@ -80,16 +82,61 @@ type MarkedJournal struct {
 // is the startup floor (P3), which the node goes on completing. WaitingSince and
 // WaitingSeconds, of the monotonic clock of this launch, are there while no grant read was
 // answered, with the LastError of one. BlockedAttempts counts takeover attempts of which a
-// stored answer cannot be read.
+// stored answer cannot be read. Also is what holds the node beside Reason, AlsoOmitted what did
+// not fit, and Needs what a person does (docs/spec/Takeover/15-the-status-of-a-takeover.md).
 type NotInstalled struct {
-	Reason          string `json:"reason"`
-	Since           string `json:"since"`
-	Error           string `json:"error,omitempty"`
-	Floor           string `json:"floor"`
-	WaitingSince    string `json:"waiting_since,omitempty"`
-	WaitingSeconds  uint64 `json:"waiting_seconds,omitempty"`
-	LastError       string `json:"last_error,omitempty"`
-	BlockedAttempts int    `json:"blocked_attempts,omitempty"`
+	Reason          string     `json:"reason"`
+	Since           string     `json:"since"`
+	Error           string     `json:"error,omitempty"`
+	Needs           string     `json:"needs,omitempty"`
+	Also            []HeldAlso `json:"also,omitempty"`
+	AlsoOmitted     int        `json:"also_omitted,omitempty"`
+	Floor           string     `json:"floor"`
+	WaitingSince    string     `json:"waiting_since,omitempty"`
+	WaitingSeconds  uint64     `json:"waiting_seconds,omitempty"`
+	LastError       string     `json:"last_error,omitempty"`
+	BlockedAttempts int        `json:"blocked_attempts,omitempty"`
+}
+
+// HeldAlso is one more thing that holds a node without an authority.
+type HeldAlso struct {
+	Reason string `json:"reason"`
+	Error  string `json:"error"`
+	Needs  string `json:"needs"`
+}
+
+// Takeover is what a node knows of the takeover attempts that stopped its gates
+// (docs/spec/Takeover/15-the-status-of-a-takeover.md). It is for a person: it opens nothing, ends
+// no attempt and starts none. Restart is there while this process can never be A again.
+type Takeover struct {
+	Attempts        []TakeoverAttempt `json:"attempts"`
+	AttemptsOmitted int               `json:"attempts_omitted,omitempty"`
+	Restart         string            `json:"restart,omitempty"`
+}
+
+// TakeoverAttempt is one attempt. Answered to Predecessors and Unreadable are from the disk, and
+// Unanswered are predecessors whose gates this launch stopped for it without a stored answer.
+// LastAsked is the last request of its controller in this launch, and SilentSeconds count from
+// it or from the start. Controller and Reservation are what etcd said at EtcdRead, UNKNOWN
+// before, and EtcdError is why it says nothing now. Refused has been the same since RefusedSince.
+type TakeoverAttempt struct {
+	Attempt       string   `json:"attempt"`
+	Marks         []string `json:"marks,omitempty"`
+	Answered      []string `json:"answered,omitempty"`
+	AnsweredBy    []string `json:"answered_by,omitempty"`
+	Predecessors  []string `json:"predecessors,omitempty"`
+	Unanswered    []string `json:"unanswered,omitempty"`
+	Unreadable    string   `json:"unreadable,omitempty"`
+	LastAsked     string   `json:"last_asked,omitempty"`
+	SilentSeconds uint64   `json:"silent_seconds"`
+	Controller    string   `json:"controller"`
+	Reservation   string   `json:"reservation"`
+	EtcdRead      string   `json:"etcd_read,omitempty"`
+	EtcdError     string   `json:"etcd_error,omitempty"`
+	Refused       string   `json:"refused,omitempty"`
+	RefusedSince  string   `json:"refused_since,omitempty"`
+	Detail        string   `json:"detail,omitempty"`
+	Needs         string   `json:"needs,omitempty"`
 }
 
 // EtcdWatch is what a node with all_origin_etcd_watch last saw of etcd. It admits, stops and

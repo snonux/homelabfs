@@ -546,7 +546,7 @@ func TestHealingTwice(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := f.manifest(base, nil)
-	if _, err := f.s.Publish(t.Context(), m, func() error { return errInjected }); !errors.Is(err, errInjected) {
+	if _, err := f.s.Publish(t.Context(), m, func() (func(), error) { return nil, errInjected }); !errors.Is(err, errInjected) {
 		t.Fatal(err)
 	}
 	d, err := record.ClosureCheckpointDigest(m)

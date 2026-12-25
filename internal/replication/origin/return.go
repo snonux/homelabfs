@@ -24,7 +24,7 @@ const (
 func (o *Origin) Away(session record.UUID) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.cfg.Session == session && o.blocked == nil {
+	if o.cfg.Session == session && (o.blocked == nil || errors.Is(o.blocked, ErrStopped)) {
 		o.gate(fmt.Errorf("%w: %w", ErrBlocked, ErrAway))
 	}
 }
@@ -70,9 +70,13 @@ func (o *Origin) Return(session record.UUID, cut *record.SelectedRef) error {
 	return nil
 }
 
-// block sets what gates the origin; nil opens it.
+// block sets what gates the origin; nil opens it. A stop does not bar a DECLINE by itself, and
+// lifts nothing that does.
 func (o *Origin) block(err error) {
 	o.blocked = err
+	if !errors.Is(err, ErrStopped) {
+		o.bars = err
+	}
 	o.reported.Store(&err)
 }
 

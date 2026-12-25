@@ -13,6 +13,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 import left_running
@@ -78,6 +79,18 @@ def tearDownModule():
     pc.tearDownModule()
 
 
+def grown(directory):
+    """What tells that a run goes on: the files of its evidence and their sizes."""
+    found = []
+    for path, _, names in os.walk(directory):
+        for n in names:
+            try:
+                found.append((path, n, os.stat(os.path.join(path, n)).st_size))
+            except OSError:  # it went meanwhile
+                pass
+    return sorted(found)
+
+
 class VM(unittest.TestCase):
     def setUp(self):
         self.t = t = pathlib.Path(tempfile.mkdtemp(prefix='pcvm-'))
@@ -115,10 +128,26 @@ class VM(unittest.TestCase):
             pass
 
     def drive(self, *args, want=0, evidence='e'):
-        p = subprocess.run([str(SCRIPT), '--vm', str(self.t / 'vm'), '--bin', str(self.t / 'bin'), '--run', RUN, '--evidence', str(self.t / evidence), *args],
-                           env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=110)
-        self.assertEqual(p.returncode, want, p.stdout)
-        return p.stdout
+        """Runs the script. How long its rounds take is the disk's matter (the trimmed ones 7 s
+        on ext4, 73 s on btrfs), so no time bounds the whole: it may go on while its evidence
+        or its output grows, and is ended after 110 s in which neither did."""
+        e, out = self.t / evidence, self.t / 'driver.out'
+        with open(out, 'w') as f:
+            p = subprocess.Popen([str(SCRIPT), '--vm', str(self.t / 'vm'), '--bin', str(self.t / 'bin'), '--run', RUN, '--evidence', str(e), *args],
+                                 env=self.env, stdout=f, stderr=subprocess.STDOUT)
+        seen, end = None, time.monotonic() + 110
+        while p.poll() is None:
+            now = (out.stat().st_size, grown(e))
+            if now != seen:
+                seen, end = now, time.monotonic() + 110
+            if time.monotonic() >= end:
+                p.kill()
+                p.wait()
+                self.fail('the script stood still for 110 s:\n' + out.read_text())
+            time.sleep(0.1)
+        text = out.read_text()
+        self.assertEqual(p.returncode, want, text)
+        return text
 
     def judge(self, *dirs):
         return subprocess.run([str(pc.BUILT / 'tool'), 'judge', *map(str, dirs)], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout
@@ -203,6 +232,25 @@ class VM(unittest.TestCase):
         (self.t / 'bin/segment.test').unlink()
         self.assertIn('no segment.test', self.drive('zfsfull', want=2))
         self.assertFalse((self.t / 'e').exists())
+
+    def recorder(self, body):
+        """The real tool, but for `record -round FILE -out DIR`: BODY stands in for the recorder."""
+        (self.t / 'bin/hfs-powercut').unlink()
+        write(self.t / 'bin/hfs-powercut', '#!/bin/bash\ncase $1 in record) D=$5; %s ;; *) exec "$T/real-tool" "$@" ;; esac\n' % body)
+
+    def test_a_round_that_goes_on_is_not_stopped_by_the_time(self):
+        """The wait for the cut follows progress: acknowledgements for three times the wait,
+        and the script is still there when the recorder itself gives up."""
+        self.recorder('for i in $(seq 30); do echo "A plain $i" >>"$D/acks.log"; sleep 0.2; done; touch "$T/recorder-ended"; echo gave up')
+        self.env['HFS_POWERCUT_VM_WAIT'] = '2'
+        self.assertIn('round 01 never came to its cut: gave up', self.drive('--last', '1', 'cuts', want=1))
+        self.assertTrue((self.t / 'recorder-ended').exists(), 'stopped by the time while the round went on')
+
+    def test_a_round_that_stands_still_is_stopped(self):
+        self.recorder('echo "A plain 1" >>"$D/acks.log"; echo stands; sleep 600 & trap "kill $!; touch $T/recorder-killed" TERM; wait')
+        self.env['HFS_POWERCUT_VM_WAIT'] = '2'
+        self.assertIn('round 01 never came to its cut: stands', self.drive('--last', '1', 'cuts', want=1))
+        self.assertIn('window failed', (self.t / 'e/state').read_text())
 
     def test_only_qemu_is_ever_killed(self):
         other = subprocess.Popen(['sleep', '60'])

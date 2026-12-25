@@ -518,7 +518,7 @@ func TestPublishRefusals(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := f.s.Publish(t.Context(), good, func() error { return errInjected }); !errors.Is(err, errInjected) {
+	if _, err := f.s.Publish(t.Context(), good, func() (func(), error) { return nil, errInjected }); !errors.Is(err, errInjected) {
 		t.Fatal(err)
 	}
 	f.wantWhole("refused", 0)

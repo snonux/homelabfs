@@ -32,6 +32,10 @@ type Door struct {
 	askers askers
 	use    sync.RWMutex // held for reading by a running ask, for writing by Shut
 	node   *Node        // guarded by use; nil: no steps
+	asked  struct {     // for a person only (trace.go)
+		sync.Mutex
+		by map[record.UUID]askNote
+	}
 }
 
 // NewDoor needs barred, which tells why this node answers nothing now, or nil. It is asked
@@ -62,7 +66,9 @@ func (d *Door) Ask(ctx context.Context, from record.Launch, r Request) (Response
 	if err := d.askers.right(ctx, from, r.Key.Attempt); err != nil {
 		return Response{}, err
 	}
+	done := d.ask(r)
 	resp, err := d.askShown(ctx, r)
+	done(err)
 	if err != nil {
 		return Response{}, &shownError{err}
 	}

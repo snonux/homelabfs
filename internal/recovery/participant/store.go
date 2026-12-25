@@ -75,6 +75,7 @@ type Store struct {
 	damaged int                   // such files
 	failed  error
 	gates   Gates // what answers and blocked say
+	traces  map[record.UUID]*trace
 }
 
 // OpenStore reads every answer. While another Store of the directory is open it
@@ -105,7 +106,7 @@ func OpenStore(ctx context.Context, root Root, cluster, node record.UUID) (_ *St
 }
 
 func newStore(root Root, cluster, node record.UUID) *Store {
-	return &Store{root: root, cluster: cluster, node: node, answers: map[transition.Key][]byte{}, blocked: map[record.UUID]error{}}
+	return &Store{root: root, cluster: cluster, node: node, answers: map[transition.Key][]byte{}, blocked: map[record.UUID]error{}, traces: map[record.UUID]*trace{}}
 }
 
 // directoryStem and a number name the directory of every version of the store.
@@ -258,7 +259,7 @@ func (s *Store) loadAttempt(ctx context.Context, attempt record.UUID) error {
 			continue
 		}
 		s.answers[k] = raw
-		s.gates.add(decoded(raw))
+		s.added(decoded(raw))
 	}
 	return nil
 }
@@ -411,7 +412,7 @@ func (s *Store) put(ctx context.Context, a Answer) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %w", errNotStored, err)
 	}
 	s.answers[a.Key] = raw
-	s.gates.add(a)
+	s.added(a)
 	return bytes.Clone(raw), nil
 }
 

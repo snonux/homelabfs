@@ -19,7 +19,9 @@
 set -u
 LAB=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 VM='' BIN='' RUN='' E='' LAST=12 OPT=() EXTRA=() CASES=() RECORDER=''
-WAIT=${HFS_POWERCUT_VM_WAIT:-900} # the longest wait for a boot, a round or a full dataset
+# The longest wait for a boot or a full dataset, and for a round the longest time without a
+# new acknowledgement (until_cut).
+WAIT=${HFS_POWERCUT_VM_WAIT:-900}
 
 refuse() { echo "REFUSED $*" >&2; exit 2; }
 stop() { echo "STOP: $*" >&2; exit 1; }
@@ -55,6 +57,21 @@ put() { "$VM/vssh" "cat >$ROOT/$2 && sync" <"$1"; }
 ms() { date +%s%3N; }
 
 asked() { [ -f "$D/cut.request" ] || ! kill -0 "$RECORDER" 2>/dev/null; }
+# until_cut: the wait for the round's cut follows progress. Before its cut a round syncs
+# some thousand commands, and how long that takes is the disk's matter: the trimmed rounds
+# took 7 s on ext4 and 73 s on btrfs on the same machine, and a fixed time stopped a healthy
+# round there. So the time starts anew with every acknowledgement that the recorder logs,
+# and only a round that stands still for WAIT seconds is stopped. The whole is still
+# bounded: the recorder ends a round that is not ready in its own time (DefaultTimes).
+until_cut() {
+	local end=$(($(date +%s) + WAIT)) size='' now
+	until asked; do
+		now=$(wc -c 2>/dev/null <"$D/acks.log")
+		if [ "$now" != "$size" ]; then size=$now end=$(($(date +%s) + WAIT)); fi
+		[ "$(date +%s)" -lt "$end" ] || return 1
+		sleep 0.05
+	done
+}
 cut_round() { # NN
 	local n=$1 before=0 last boot at gone
 	D=$E/cut-$n
@@ -66,7 +83,7 @@ cut_round() { # NN
 	boot=$(boot_of)
 	"$TOOL" record -round "$D/round.json" -out "$D" -- "$VM/vssh" "$ROOT/bin/hfs-powercut write -round $ROOT/r$n.json" >"$D/record.txt" 2>"$D/writer.err" &
 	RECORDER=$!
-	until_ok asked && [ -f "$D/cut.request" ] || stop "round $n never came to its cut: $(tail -n 1 "$D/record.txt")"
+	until_cut && [ -f "$D/cut.request" ] || stop "round $n never came to its cut: $(tail -n 1 "$D/record.txt")"
 	at=$(ms)
 	cut_vm
 	gone=$(ms)
