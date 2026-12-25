@@ -87,7 +87,7 @@ MINUTE_KEYS = ('at', 'daemon_pid', 'daemon_started', 'dataset_used_bytes', 'free
 MINUTE_NUMBERS = tuple(k for k in MINUTE_KEYS if k not in ('at', 'heartbeat', 'serving', 'daemon_started'))
 DAEMON_KEYS = ('daemon_pid', 'daemon_started', 'dataset_used_bytes', 'history_operations', 'rss_bytes', 'serving')  # null while no daemon runs
 UNREAD_PART = 50               # a line with a value that the watcher could not read: at most one of so many, all values together,
-UNREAD_ROW = 2                 # and never so many lines in a row (Paul, 2026-12-25; review vk5, W15)
+UNREAD_ROW = 2                 # and never so many lines in a row (the operator, 2026-12-25; review vk5, W15)
 NEW_DAEMONS = {'F1': 1, 'F2': 0, 'F3': 1}  # the daemons that begin in each planned failure (review vk5, W10)
 SWAP_WARN, SWAP_END = 50, 75   # percent of f3's swap in use: said, and where the watcher ends the canary
 LOW_FREE = 1024 * MIB          # under so much free memory, pages that go out to swap count
@@ -889,7 +889,7 @@ def minute_of(i, row, ev, c, odd, ended=None):
 
 def not_read(ev, placed, c):
     """A value that the watcher could not read is null, and its line has no heartbeat. Such
-    lines are counted together, whatever value it was (Paul, 2026-12-25; review vk5, W15): at
+    lines are counted together, whatever value it was (the operator, 2026-12-25; review vk5, W15): at
     most one line of fifty, and never two in a row. While a planned failure holds the daemon,
     what only the daemon can say is not counted."""
     windows, count, row_of, said = ev.windows(), 0, 0, False
@@ -910,7 +910,7 @@ def odd_fields(odd, c):
 
 
 def host_memory(ev, rows, c):
-    """f3's own swap and memory (Paul, 2026-12-25): a full swap makes FreeBSD kill the largest
+    """f3's own swap and memory (the operator, 2026-12-25): a full swap makes FreeBSD kill the largest
     process, so the watcher ends the canary before. That is the host's business, not a loss:
     INCONCLUSIVE. ROWS: the whole lines that have the host's numbers. The growth is always said."""
     rows = [r for r in rows if all(whole_number(r.get(k)) for k in ('swap_bytes', 'swap_total_bytes', 'swap_out_pages', 'free_bytes'))]

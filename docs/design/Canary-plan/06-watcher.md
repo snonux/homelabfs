@@ -6,7 +6,7 @@
 > must make**; what ran; **what only a real FreeBSD can show**; defaults taken.
 > Not normative for the forms: [part 5](05-evidence.md) decides what `minutes.jsonl` must hold.
 
-Nothing of it has run on f3. `canary-watch-vm.sh` passed on a FreeBSD 15.1 VM as it was at `fa07473c` (Paul,
+Nothing of it has run on f3. `canary-watch-vm.sh` passed on a FreeBSD 15.1 VM as it was at `fa07473c` (the operator,
 23 of 23, as root and as another user); what was built since is in "What only a real FreeBSD can show". It is off
 until the driver calls it; no existing run kind calls it.
 
@@ -66,7 +66,7 @@ nothing ends. So the watcher reads `deadman.pid` and that process's command line
 without it gives no heartbeat, three in a row end the canary, and `start` refuses without it. A `ps` that fails is
 "not known", not "gone": the answer must show the watcher's own shell too.
 
-**f3's memory** (Paul, 2026-12-25). On the real host 2 GiB of swap filled to 93% in a day and a half with Rocky's VM
+**f3's memory** (the operator, 2026-12-25). On the real host 2 GiB of swap filled to 93% in a day and a half with Rocky's VM
 up; with swap full FreeBSD kills the largest process, which is Rocky's bhyve, and that is a forced kill of Rocky. So
 the canary ends itself cleanly before. The plan's earlier "swap 0" is gone: swap in use by itself ends nothing. The
 watcher changes no setting of f3 for it and never touches Rocky. A limit of HomelabFS is said before the host's when
@@ -126,7 +126,7 @@ itself, to that one PID, proved right before (below), and only to a run lifetime
 is not proved in all 12 looks (another process has it), no signal goes anywhere: `watcher/not-ended` says so, `status`
 shows `NOTENDED`, the exit status is 1, and the dead-man acts at its time.
 
-**The proof before a signal** (review vk5, X1; Paul, 2026-12-26). f3 runs a production VM, so no signal may reach a
+**The proof before a signal** (review vk5, X1; the operator's requirement of 2026-12-25). f3 runs a production VM, so no signal may reach a
 process that is not proved to be this run's daemon at that moment. One call, right before the signal,
 `ps -ww -o pid= -o ppid= -o etimes= -o jid= -o uid= -o command= -p PID,SELF`, must show all of this, and the tool's
 own shell beside it (so a `ps` that failed is not read as an answer):
@@ -212,7 +212,7 @@ lab's jail) and ends in one `RESULT` line. It changes nothing but a new director
 - Not in the script, for f3 only: the real `homelabfs metrics` line; the 130 s with the real daemon; `daemon(8)`
   under an `ssh` that is cut; `/bin/kill -USR1` to the real daemon.
 
-**Run on FreeBSD 15.1** at `d7a67067` (Paul, 2026-12-26): 25 of 25 as root and as nobody, 34 of 34 with
+**Run on FreeBSD 15.1** at `d7a67067` (the operator, 2026-12-26): 25 of 25 as root and as nobody, 34 of 34 with
 `--step-clock`: a step moves `lstart` and `kern.boottime`, not the start since boot. **Not yet run there:** the
 proof's `ps` call with `jid` and `uid`, `ps -ww`, the watcher without a jail, and `--jail`. Please run
 `sh tools/lab/canary-watch-vm.sh` as nobody and as root, and as root `sh tools/lab/canary-watch-vm.sh --jail

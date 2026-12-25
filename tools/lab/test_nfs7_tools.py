@@ -1304,7 +1304,7 @@ class Serve(unittest.TestCase):
         return None
 
     def test_no_signal_without_the_proof(self):
-        """Review vk5, X1 (Paul, 2026-12-26): f3 runs a production VM. Before SIGUSR1, SIGUSR2, SIGQUIT and SIGTERM
+        """Review vk5, X1 (the operator's requirement of 2026-12-25): f3 runs a production VM. Before SIGUSR1, SIGUSR2, SIGQUIT and SIGTERM
         one ps call must show the PID begun when it was written down, in the run's jail, of this user, with this
         run's command line. Whatever differs or cannot be read: REFUSED, and nothing is sent."""
         for how in ('on the host', 'another jail', 'begun at another time', 'no start written down', 'a start that is no number',

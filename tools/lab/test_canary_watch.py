@@ -96,7 +96,7 @@ exec "$@"'''
 # lstart together leaves it). A real PID began 4000 + PID % 1000 seconds after the played boot.
 # The proof before a signal asks pid, ppid, etimes, jid, uid and command in one call: the fake daemon is in
 # jail 1 (FAKE/jid-PID says another), of this user (FAKE/uid-PID), with the run's command line (FAKE/command-PID).
-# FreeBSD's ps refuses the whole call for a PID over kern.pid_max, 99999 ("process id too large"; seen on Paul's
+# FreeBSD's ps refuses the whole call for a PID over kern.pid_max, 99999 ("process id too large"; seen on the operator's
 # FreeBSD 15.1): so does this one.
 PS = '''case "$*" in
 "-o pid= -o state= -o etimes= -o lstart= -p "* | "-ww -o pid= -o state= -o command= -p "*) ;;
@@ -541,7 +541,7 @@ class Limits(Played):
         self.ends(rss=512 * 1024 - 1)
 
     def test_swap_in_use_alone_ends_nothing(self):
-        """Paul, 2026-12-25: the plan's "swap 0" is replaced; f3 swaps with Rocky's VM up."""
+        """The operator, 2026-12-25: the plan's "swap 0" is replaced; f3 swaps with Rocky's VM up."""
         self.ends(at=60, swap=(1024 * 1024 - 1,))
         self.assertFalse((self.w / 'swap-warning').exists())
 
@@ -803,7 +803,7 @@ class Identity(Played):
         self.assertEqual(no_proof(code.replace('proved "$PID" "${since%%|*}" ||', 'true ||'), r'"\$KILL" '), [own.splitlines()[-2]])
 
     def test_every_signal_of_nfs7_serve_follows_its_proof(self):
-        """The same rule for the tool that the watcher calls (Paul, 2026-12-26): `kill -0` asks only; every other
+        """The same rule for the tool that the watcher calls (the operator's requirement of 2026-12-25): `kill -0` asks only; every other
         kill is the one in `send`, right after `proved`; and nothing else can signal."""
         code = '\n'.join(l.split(' # ')[0] for l in (HERE / 'nfs7-serve.sh').read_text().splitlines() if not l.lstrip().startswith('#'))
         for word in ('pkill', 'killall', 'kill -9', 'kill -KILL', 'service ', 'jail -r', 'jexec "$JAIL" kill'):
@@ -1567,7 +1567,7 @@ shift
 JAILJID=5 exec "$@"''',
     'su': '[ "$1 $2 $3" = "-m nobody -c" ] || exit 64\nexec /bin/sh -c "$4"',
     # FreeBSD's ps: `-o jid=` (a process that the fake jexec started is in jail 5, any other on the host), and no
-    # answer at all when one PID is over kern.pid_max, 99999 (seen on Paul's FreeBSD 15.1).
+    # answer at all when one PID is over kern.pid_max, 99999 (seen on the operator's FreeBSD 15.1).
     'ps': 'exec python3 -S "$FAKE/ps.py" "$@"',
     # The clock is the machine's and FAKE/offset: a date that sets it writes that file and never the machine's clock.
     'date': '''off=$(cat "$FAKE/offset" 2>/dev/null || echo 0)
@@ -1623,7 +1623,7 @@ for line in subprocess.run(['/bin/ps'] + real, capture_output=True, text=True).s
 
 
 class VmScript(unittest.TestCase):
-    """canary-watch-vm.sh, the script for Paul's FreeBSD VM, here under dash with FreeBSD's commands
+    """canary-watch-vm.sh, the script for the operator's FreeBSD VM, here under dash with FreeBSD's commands
     as fakes over Linux's: that it ends in a RESULT line, PASS when all is as assumed and FAIL with
     the names when not. What the real FreeBSD answers, only the VM can show."""
 

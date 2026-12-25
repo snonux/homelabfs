@@ -171,7 +171,7 @@ cmd() {
 	"$@"
 }
 
-# --- the proof before a signal (review vk5, X1; Paul, 2026-12-26) --------------
+# --- the proof before a signal (review vk5, X1; the operator's requirement of 2026-12-25) --------------
 #
 # f3 runs a production VM. No signal of this tool may reach a process that is
 # not proved, at that moment, to be this run's own: one ps call right before

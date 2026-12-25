@@ -132,7 +132,7 @@ line is `{"end": TIME, "minutes": N, "run": RUN}` with the number of lines befor
   history at or over 80% of 16,384, dataset over 2.5 GiB. Outside a planned failure also `serving` false, and
   `heartbeat` false in a line where every value was read.
 - **Not read** is `null` (also `serving` when `nfs-status` gave no answer), and its line has no heartbeat. Such lines
-  are counted **together, whatever value it was** (D40; Paul, 2026-12-25; review vk5, W15): at most **one line of
+  are counted **together, whatever value it was** (D40; the operator, 2026-12-25; review vk5, W15): at most **one line of
   fifty**, and **never two in a row**; more is `INCONCLUSIVE`, never `FAIL`. What only the daemon can say is not
   counted while a planned failure holds it; the host's six are. `heartbeat` is never `null`.
 - A field that is missing or that the evaluator does not know (a watcher of another version), and a value of another
@@ -147,7 +147,7 @@ line is `{"end": TIME, "minutes": N, "run": RUN}` with the number of lines befor
   32 MiB over the mean of the second hour, **for each daemon by itself** (E5, E14); one with fewer than four hours is
   not judged, and the output says so. The plan's "watch" at 256 MiB and 60% is the watcher's own business.
 
-**f3's swap and memory** (Paul, 2026-12-25) are the host's, not HomelabFS's: `INCONCLUSIVE`, unless something else
+**f3's swap and memory** (the operator, 2026-12-25) are the host's, not HomelabFS's: `INCONCLUSIVE`, unless something else
 failed. That is: `swap_bytes` at 75% of `swap_total_bytes` or more in a line, or five lines a minute apart (240 s) that
 each have `swap_out_pages` over 0 and `free_bytes` under 1 GiB. At 50% a NOTE says so. A NOTE always gives the swap at
 the first and the last line, **the growth in bytes an hour**, and the most. `watcher/ended` is there only if the

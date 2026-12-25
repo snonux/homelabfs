@@ -915,7 +915,7 @@ class Watcher(Whole):
         self.assertVerdict(ce.FAIL, 'watcher', 'memory')
 
     def test_the_hosts_swap_is_inconclusive_not_fail(self):
-        """Paul, 2026-12-25: f3's swap fills with Rocky's VM up; the watcher ends the canary at 75%.
+        """The operator, 2026-12-25: f3's swap fills with Rocky's VM up; the watcher ends the canary at 75%.
         That is the host, not HomelabFS: INCONCLUSIVE, unless something else failed."""
         gib = 1 << 30
         self.with_row(3000, swap_bytes=gib - 1)  # under 50% of 2 GiB: nothing
@@ -955,7 +955,7 @@ class Watcher(Whole):
             self.assertVerdict(ce.PASS)
 
     def test_lines_with_a_value_that_was_not_read_have_a_limit(self):
-        """D40, as Paul set it on 2026-12-25 (review vk5, W15): null is "not read", and its line has no heartbeat.
+        """D40, as the operator set it on 2026-12-25 (review vk5, W15): null is "not read", and its line has no heartbeat.
         Such a line is excused at most once in fifty lines, all values together, and never twice in a row."""
         keys = ('swap_bytes', 'swap_total_bytes', 'swap_out_pages', 'free_bytes', 'inactive_bytes', 'laundry_bytes', 'rss_bytes', 'serving',
                 'history_operations', 'dataset_used_bytes', 'daemon_pid', 'daemon_started')

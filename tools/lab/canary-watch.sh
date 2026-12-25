@@ -56,7 +56,7 @@
 # moves `ps -o lstart` of every process on FreeBSD, and leaves that
 # (review vk5, W1). The same lstart to the second counts too.
 # The host's memory ends it the same way, with a reason that begins "host:"
-# (Paul, 2026-12-25: a full swap makes FreeBSD kill the largest process,
+# (the operator, 2026-12-25: a full swap makes FreeBSD kill the largest process,
 # Rocky's bhyve, which must never happen): swap at 75%, or pages going out in
 # each of five minutes with under 1 GiB free. At 50% of swap it writes
 # watcher/swap-warning. It changes nothing of the host for it. At 80% of the history it
@@ -466,7 +466,7 @@ end_try() {
 # (seconds since boot, which a step of the clock does not change), of this
 # tool's user, in the run's jail, with the daemon's command line of this run
 # (binary and config). f3 runs a production VM: any reading that fails, and
-# anything that differs, means no signal (review vk5, X1; Paul, 2026-12-26).
+# anything that differs, means no signal (review vk5, X1; the operator's requirement of 2026-12-25).
 # The same proof as nfs7-serve.sh's before each of its signals.
 proved() {
 	case $1 in '' | *[!0-9]* | 0 | 1 | ??????????*) return 1 ;; esac

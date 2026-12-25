@@ -83,7 +83,7 @@ ask_ps() {
 	printf '%s\n' "$l" | grep -Eq '^[A-Z][a-z]{2} +[A-Z][a-z]{2} +[0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{4}$'
 	check ps-lstart-form $? "'$l'"
 	# A PID that nothing has, up to kern.pid_max (99999): for one over it
-	# FreeBSD's ps refuses the whole call ("process id too large"; Paul's
+	# FreeBSD's ps refuses the whole call ("process id too large"; the operator's
 	# FreeBSD 15.1), and the watcher says "not known", never "gone".
 	free=99999
 	while [ -n "$(ps -o pid= -p "$free" 2>/dev/null)" ] && [ "$free" -gt 90000 ]; do free=$((free - 1)); done
