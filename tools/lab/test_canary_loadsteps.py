@@ -60,7 +60,7 @@ def load():
     elif words[0] == 'mark':
         k = 'hfs-canary-mark %s %s' % (run, words[words.index('--step') + 1])
         if not [l for l in m['kernel'] if l.endswith(k)]:
-            rocky_model(kernel=m['kernel'] + ['%s rocky kernel: %s' % (iso(now), k)])
+            rocky_model(kernel=m['kernel'] + ['%s rocky unknown: %s' % (iso(now), k)])
         print('PASS mark ' + words[words.index('--step') + 1])
     elif words[0] == 'kernlog':
         print('\n'.join(m['kernel'] + ['LEFT OUT 7 other lines', 'END']))
@@ -480,6 +480,15 @@ class Pieces(unittest.TestCase):
 
     def test_the_marks_are_the_evaluators(self):
         self.assertIn('\nMARK=%s ' % te.ce.MARK, (HERE / 'canary-load.sh').read_text())
+
+    def test_a_mark_is_the_kernels_or_a_programs_own(self):
+        """journald's two names for such a line, and no other: on Rocky 9.9 a line written to /dev/kmsg is `unknown`."""
+        for who, good in (('kernel', True), ('unknown', True), ('sshd[7]', False), ('unknown[7]', False), ('kernel: x', False), ('Unknown', False)):
+            line = '2026-12-25T22:50:03+0000 rocky %s: %s %s watch' % (who, te.ce.MARK, RUN)
+            self.assertEqual(bool(te.ce.MARKED.search(line)), good, line)
+            tool = re.search(r'(?m)^marked\(\) .*$', (HERE / 'canary-load.sh').read_text())[0]
+            p = subprocess.run(['bash', '-c', 'kernel() { echo "$L"; }\n' + tool + '\nmarked "$M"'], env=dict(os.environ, L=line, M='%s %s watch' % (te.ce.MARK, RUN)), timeout=60)
+            self.assertEqual(p.returncode == 0, good, line)
 
     def test_what_the_files_never_hold(self):
         for name in ('canary-loadsteps.sh', 'canary-verdictsteps.sh', 'canary-hosts.sh', 'canary-load.sh'):

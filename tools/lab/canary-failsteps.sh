@@ -443,13 +443,10 @@ foreign_vms() { snap_section "$1" 'vm list' | awk 'NR > 1 && NF && $1 !~ /^(rock
 # f3 could take Rocky back: swap 0, no other VM, 13 GiB with what its bhyve holds (B10).
 rocky_may_stop() {
 	local bad=0 why f vm
-	# Said at once: such a VM does not go away while the replication is waited for.
-	if rd f3-early '^== end$' f3_first_read && vm=$(foreign_vms "$RD" | paste -sd, -) && [ -n "$vm" ]; then
-		only_rocky_runs "$RD" || say "NOT TRUE only Rocky runs on f3"
-		say "NOT TRUE no VM that is not the lab's is on f3: $vm. Started while Rocky is down it would leave Rocky no way back (D80)"
-		return 1
-	fi
-	repl_idle || { say "NOT TRUE no replication runs"; bad=1; } # first: it may wait for minutes, and the rest must be new
+	# The replication first: it may wait for minutes, and the rest must be new. No wait
+	# beside a VM that is not the lab's: it does not go away meanwhile.
+	if rd f3-early '^== end$' f3_first_read && [ -n "$(foreign_vms "$RD")" ]; then :
+	elif ! repl_idle; then say "NOT TRUE no replication runs"; bad=1; fi
 	boot_read rocky-before || { say "NOT TRUE Rocky was read: $RD_WHY"; return 1; }
 	KERNEL0=$(boot_field KERNEL) BOOT0=$(boot_field BOOT)
 	[ -n "$KERNEL0" ] && [ -n "$BOOT0" ] || { say "NOT TRUE Rocky's kernel and boot were read ($RD)"; return 1; }
