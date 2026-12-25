@@ -303,8 +303,14 @@ func TestAStoppedAKeepsTheSessionWithB(t *testing.T) {
 					t.Fatalf("a stopped A answers B's acceptance with an error, which ends the session: %v", err)
 				}
 				r.net.settle()
-				if toB, _ := sent(); len(toB) != 0 || !r.sessionReady(session) {
-					t.Fatalf("a stopped A sent B %d frames; the session lives: %v", len(toB), r.sessionReady(session))
+				// With its right to choose A's origin still writes its choice behind B's
+				// PREPARED_ACCEPT and sends it; that is the origin's step and not the sequencer's.
+				want := 0
+				if phase == 1 && len(kinds) == 1 {
+					want = 1
+				}
+				if toB, _ := sent(); len(toB) != want || !r.sessionReady(session) {
+					t.Fatalf("a stopped A sent B %d frames, not %d; the session lives: %v", len(toB), want, r.sessionReady(session))
 				}
 				r.carriersWell()
 				if r.shows("own") || w.status().State == origin.Replied {

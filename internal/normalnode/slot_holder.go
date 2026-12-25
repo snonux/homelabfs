@@ -45,11 +45,7 @@ type slotHold struct {
 func (c *closure) checkHolder(clock func() time.Time, limit time.Duration) error {
 	err := c.sequence(context.Background(), func(ctx context.Context) error {
 		now := clock()
-		h, open := c.machine.Holder()
-		c.hold.open.Store(nil)
-		if open {
-			c.hold.open.Store(&h)
-		}
+		h, open := c.noteHolder()
 		switch {
 		case !open:
 			c.hold.serial = 0
@@ -70,6 +66,17 @@ func (c *closure) checkHolder(clock func() time.Time, limit time.Duration) error
 		return c.denyLeft()
 	}
 	return err
+}
+
+// noteHolder reads who holds the Machine's slot and notes it for ownWait, which must not
+// wait for a step of A. The caller has the stream lock, or A is stopped and quiet.
+func (c *closure) noteHolder() (sequencer.Holder, bool) {
+	h, open := c.machine.Holder()
+	c.hold.open.Store(nil)
+	if open {
+		c.hold.open.Store(&h)
+	}
+	return h, open
 }
 
 // refuseBehind denies a request that comes while the slot open now is one that
