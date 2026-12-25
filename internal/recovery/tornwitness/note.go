@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"path"
 	"strings"
 
@@ -133,6 +134,9 @@ func DecodeShortMark(raw []byte) (m ShortMark, err error) {
 	d.DisallowUnknownFields()
 	if err := d.Decode(&m); err != nil {
 		return m, err
+	}
+	if _, err := d.Token(); !errors.Is(err, io.EOF) {
+		return m, errors.New("something follows the mark")
 	}
 	if _, err := ParseStream(m.Journal); err != nil || m.Format != shortMarkFormat || !markText.MatchString(m.Starts) || m.Made == "" {
 		return m, errors.Join(errors.New("not a mark of format "+shortMarkFormat), err)

@@ -135,8 +135,8 @@ func TestCl5TheMarkOpensLaterJournals(t *testing.T) {
 }
 
 // The witness's side. B is short, and A's torn journal is refused because of it. With the mark
-// A's journal that B had then stays refused. One that A begins later is repaired if B has a
-// copy of it, and refused if B has none.
+// A's journal that B had then stays refused, and so does one that A begins later, with a copy
+// on B or without (REVIEW-cl5.md, K1): B's disk cannot prove that it began later. C's journals too.
 func TestCl5AShortWitness(t *testing.T) {
 	s, old, ofA := cl5Short(t)
 	s.tear(0, ofA, 6, nextFrame(t, ofA, 6), 150)
@@ -150,14 +150,16 @@ func TestCl5AShortWitness(t *testing.T) {
 	cl5Refused(t, planned, said, "once lost frames")
 
 	later, n := s.cl5Next(0, 1)
-	if planned, said := s.cl5Repair(0, later, n, false); !planned {
-		t.Fatalf("a journal that began after the mark is refused:\n%s", said)
-	}
+	planned, said = s.cl5Repair(0, later, n, false)
+	cl5Refused(t, planned, said, "has a copy of this journal without a note", "There is no way out")
 	if err := os.RemoveAll(filepath.Dir(s.framePath(1, "replica-v3", later, 1))); err != nil {
 		t.Fatal(err)
 	}
 	planned, said = s.cl5Repair(0, later, n, false)
-	cl5Refused(t, planned, said, "has no copy of this journal")
+	cl5Refused(t, planned, said, "has no copy of this journal", "There is no way out")
+	ofC, n := s.cl5Next(2, 1)
+	planned, said = s.cl5Repair(2, ofC, n, false)
+	cl5Refused(t, planned, said, "A marked disk is no witness for a journal of another node")
 }
 
 // What the mark refuses, and that a mark without its last file counts for nothing.
@@ -182,13 +184,20 @@ func TestCl5WhatTheMarkRefuses(t *testing.T) {
 	if _, err := os.Stat(notes); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("a refused mark wrote notes:", err)
 	}
-	s.tear(1, old, 5, nextFrame(t, old, 5), 150)
-	if out, err := s.cl5Mark(old, "4"); !errors.Is(err, ErrJournalRefused) || !strings.Contains(err.Error(), "half a frame") {
-		t.Fatalf("a torn journal: %v\n%s", err, out)
-	}
-	if err := os.Remove(s.framePath(1, "origin-v3", old, 5)); err != nil {
+	if err := os.Truncate(s.framePath(1, "origin-v3", old, 2), 100); err != nil { // damage within, not a cut end
 		t.Fatal(err)
 	}
+	if out, err := s.cl5Mark(old, "4"); !errors.Is(err, ErrJournalRefused) || !strings.Contains(err.Error(), "damaged in another way than by a cut end") {
+		t.Fatalf("a damaged journal: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(notes); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("a refused mark wrote notes:", err)
+	}
+	two, err := os.ReadFile(s.framePath(0, "replica-v3", old, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.tear(1, old, 2, two, len(two))
 
 	if out, err := s.cl5Mark(old, "4"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -349,7 +358,7 @@ func TestCl5MarkedLag(t *testing.T) {
 		t.Fatalf("%d shown, %d omitted, fits %v, %v", len(got.Marked), got.MarkedOmitted, got.Fits(), err)
 	}
 	all, err := journalMarks(root)
-	if err == nil || !strings.HasPrefix(got.MarkedUnread, "2 files are no note or mark of a journal: ") || !strings.Contains(err.Error(), "stray is in no journal's directory") || !strings.Contains(err.Error(), "not a mark of format") {
+	if err == nil || !strings.HasPrefix(got.MarkedUnread, "2 files or directories are no note or mark of a journal, or were not read: ") || !strings.Contains(err.Error(), "stray is in no journal's directory") || !strings.Contains(err.Error(), "not a mark of format") {
 		t.Fatalf("%q\n%v", got.MarkedUnread, err)
 	}
 	if len(all) != 40 || !strings.Contains(all[39].Why+all[0].Why, "the note's text was not read") {

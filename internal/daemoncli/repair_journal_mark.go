@@ -20,22 +20,12 @@ import (
 // leaves the marked journal out while it still ends there; the journals with a note stay as they
 // are. It sets no frame aside and makes no journal shorter.
 
-// markLost marks this node's own journal with the UUID journal, which must end at frame endsAt.
-func (j *stoppedJournal) markLost(ctx context.Context, journal string, endsAt uint64, output io.Writer) error {
-	streams, err := segment.OriginStreams(ctx, j.root, j.cluster, j.volume, j.node)
+// markLost marks this node's own journal with the UUID journal, whose last whole frame must be
+// endsAt. gone is the name of one that is gone whole, with endsAt 0.
+func (j *stoppedJournal) markLost(ctx context.Context, journal, gone string, endsAt uint64, output io.Writer) error {
+	stream, err := j.shortJournal(ctx, journal, gone)
 	if err != nil {
 		return err
-	}
-	at := slices.IndexFunc(streams, func(s record.OriginStream) bool { return s.Journal.String() == journal })
-	if at < 0 {
-		return fmt.Errorf("%w: this node has no journal %s. A mark is made on the node whose own journal is short", ErrJournalRefused, journal)
-	}
-	stream := streams[at]
-	switch end, err := segment.FindOwnCutEnd(ctx, j.root, stream, segment.OriginLimits{}); {
-	case err != nil:
-		return fmt.Errorf("%w: journal %s is damaged, and no mark is made of it: %w", ErrJournalRefused, journal, err)
-	case end != nil:
-		return fmt.Errorf("%w: journal %s ends in half a frame or seal. That is a cut end, which the repair itself looks at, and no mark is made of it", ErrJournalRefused, journal)
 	}
 	starts, err := j.starts()
 	if err != nil {
@@ -66,4 +56,35 @@ or gets one, stays as it is for good. Journals that begin from now on can be rep
 while the marked journal still ends at frame %d. No frame was moved.
 `, journal, endsAt, len(noted), endsAt)
 	return err
+}
+
+// shortJournal finds the journal to mark. One that ends in half a frame or seal is taken: the
+// half stays where it is, and the journal gets a note like every other (REVIEW-cl5.md, K2).
+// Another damage is not. gone names a journal of which the disk has no whole frame, or nothing (K3).
+func (j *stoppedJournal) shortJournal(ctx context.Context, journal, gone string) (record.OriginStream, error) {
+	streams, err := segment.OriginStreams(ctx, j.root, j.cluster, j.volume, j.node)
+	if err != nil {
+		return record.OriginStream{}, err
+	}
+	at := slices.IndexFunc(streams, func(s record.OriginStream) bool { return s.Journal.String() == journal })
+	if gone != "" {
+		stream, err := tornwitness.ParseStream(gone)
+		switch {
+		case err != nil:
+			return stream, fmt.Errorf("%w: --stream: %w", ErrJournalRefused, err)
+		case stream.Cluster != j.cluster || stream.Volume != j.volume || stream.Origin != j.node || stream.Journal.String() != journal:
+			return stream, fmt.Errorf("%w: --stream names no journal %s of this node and volume. A mark is made on the node whose own journal is short", ErrJournalRefused, journal)
+		case at >= 0 && streams[at] != stream:
+			return stream, fmt.Errorf("%w: --stream is not the name that journal %s has on this disk", ErrJournalRefused, journal)
+		case at < 0:
+			return stream, nil // gone whole; else it has no whole frame, and is looked at like any other
+		}
+	}
+	if at < 0 {
+		return record.OriginStream{}, fmt.Errorf("%w: this node has no journal %s. A mark is made on the node whose own journal is short; one that is gone whole takes --ends-at 0 --stream NAME", ErrJournalRefused, journal)
+	}
+	if _, err := segment.FindOwnCutEnd(ctx, j.root, streams[at], segment.OriginLimits{}); err != nil {
+		return streams[at], fmt.Errorf("%w: journal %s is damaged in another way than by a cut end, and no mark is made of it: %w", ErrJournalRefused, journal, err)
+	}
+	return streams[at], nil
 }

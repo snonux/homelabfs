@@ -2,6 +2,7 @@ package daemoncli
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -59,7 +60,7 @@ func TestRcl5K1_ACopyThatWentWithItsDirectory(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	planned, said = s.cl5Repair(0, young, 6, false)
-	cl5Refused(t, planned, said, "Replication has to run again first")
+	cl5Refused(t, planned, said, "There is no way out") // was "Replication has to run again first", which the cure of K1 no longer says
 	s.restart(retentionServeOptions)
 	s.await("A's journal on B", func() bool { return s.hasFrame(1, young, 5) })
 	s.stop()
@@ -165,9 +166,13 @@ func TestRcl5K6_AWitnessOfAnOlderBinary(t *testing.T) {
 		raw = out
 	} else {
 		_, w := s.witness(2, stream, 6)
-		w.Disk.Emergency = nil
-		var err error
-		if raw, err = w.Encode(); err != nil {
+		w.Format, w.Disk.Emergency, w.Check = "homelabfs.journal-witness/4", nil, "" // what ba69f72f writes for this disk (the cure of K6 is format 5)
+		plain, err := json.Marshal(w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Check = fmt.Sprintf("%x", sha256.Sum256(plain))
+		if raw, err = json.Marshal(w); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -346,8 +351,9 @@ func TestRcl5LinksOutOfTheDirectory(t *testing.T) {
 }
 
 // A and B both lost the end of an own journal and are each other's witness, and C is whole. Each
-// refusal names its node, both marks are needed, and then the journals that begin later are repaired in both
-// directions.
+// refusal names its node. With both marks neither is a witness for the other's journals (the cure of K1; before
+// it, journals that began later were repaired in both directions): no journal of theirs is repaired, and C's
+// neither.
 func TestRcl5TwoShortNodes(t *testing.T) {
 	s, old, ofA := cl5Short(t)
 	if err := os.Remove(s.framePath(0, "origin-v3", ofA, 5)); err != nil {
@@ -362,11 +368,10 @@ func TestRcl5TwoShortNodes(t *testing.T) {
 	}
 	planned, said = s.cl5Repair(1, later, n, false) // A's copy of it has a note now
 	cl5Refused(t, planned, said, "once lost frames")
-	for _, m := range []int{1, 0} {
-		stream, n := s.cl5Next(m, 1-m)
-		if planned, said := s.cl5Repair(m, stream, n, true); !planned {
-			t.Fatalf("daemon %d: %s", m, said)
-		}
+	for _, m := range []int{1, 0, 2} {
+		stream, n := s.cl5Next(m, (m+1)%3)
+		planned, said := s.cl5Repair(m, stream, n, false)
+		cl5Refused(t, planned, said, "A marked disk is no witness for a journal of another node", "There is no way out")
 	}
 }
 
