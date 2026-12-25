@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"syscall"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -20,9 +21,10 @@ import (
 // So a directory that somebody mounts or links in the middle ends the removal, and nothing
 // behind it goes.
 //
-// The marker becomes Removing first and goes last, each time when it is durable what came
-// before. So after a kill or a power cut the rest still has its marker, and the next removal
-// goes on. A cut after the marker went leaves an empty directory, which stays.
+// It begins with one step that is durable before the next name goes (begin), and the marker goes
+// last, when all else is durably gone. So after a kill or a power cut the rest still has its marker
+// and says that its removal began, and the next removal goes on. A cut after the marker went
+// leaves an empty directory, which stays.
 func Remove(ctx context.Context, f FS, volume, id string, pause Pause) (gone Gone, err error) {
 	last, names, err := look(ctx, f, volume)
 	if err != nil {
@@ -68,27 +70,70 @@ func (r *removal) workspace(ctx context.Context, root vfs.Place, volume, id stri
 		return err
 	}
 	defer func() { err = errors.Join(err, top.Close()) }()
-	w, err := inspectTop(ctx, top, volume, id)
-	if err != nil {
+	if _, err := inspectTop(ctx, top, volume, id); err != nil {
 		return err
 	}
 	if err := r.check(ctx, top, 0); err != nil {
 		return err
 	}
-	if w.State != Removing {
-		if err := top.Rename(ctx, w.State, Removing); err != nil {
-			return err
-		}
-	}
-	if err := top.Sync(ctx); err != nil {
+	if err := begin(ctx, top); err != nil {
 		return err
 	}
-	for _, part := range parts {
+	if err := r.tree(ctx, top, sign); err != nil {
+		return err
+	}
+	// The index in data says what the workspace knew last, so it stays longer than the objects.
+	if err := r.objects(ctx, top); err != nil {
+		return err
+	}
+	for _, part := range []string{"journal", "data"} {
 		if err := r.tree(ctx, top, part); err != nil {
 			return err
 		}
 	}
 	return end(ctx, top)
+}
+
+// begin says durably that the removal of top begins, in one step: the marker becomes Removing.
+// ZFS at its quota refuses a rename and allows what frees, so then the empty directory sign goes
+// instead. If something is in it no start made that, and Rmdir refuses.
+func begin(ctx context.Context, top vfs.Place) error {
+	page, err := entries(ctx, top)
+	if err != nil {
+		return err
+	}
+	name, signed := "", false
+	for _, e := range page {
+		switch {
+		case slices.Contains(states, e.Name):
+			name = e.Name
+		case e.Name == sign:
+			signed = true
+		}
+	}
+	if name != Removing {
+		err = top.Rename(ctx, name, Removing)
+		if err != nil && (errors.Is(err, syscall.EDQUOT) || errors.Is(err, syscall.ENOSPC)) {
+			if err = nil; signed {
+				err = top.Rmdir(ctx, sign)
+			}
+		}
+	}
+	if err != nil {
+		return err
+	}
+	return top.Sync(ctx)
+}
+
+func (r *removal) objects(ctx context.Context, top vfs.Place) error {
+	data, err := top.Enter(ctx, "data")
+	if missing(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return errors.Join(r.tree(ctx, data, "objects"), data.Close())
 }
 
 // one counts a name and pauses after each step.
@@ -191,7 +236,7 @@ func end(ctx context.Context, top vfs.Place) error {
 	if err := top.Sync(ctx); err != nil {
 		return err
 	}
-	for _, name := range []string{Starting + ".tmp", Removing} {
+	for _, name := range append([]string{Starting + ".tmp"}, states...) { // it has one of them
 		if err := top.Unlink(ctx, name); err != nil && !missing(err) {
 			return err
 		}

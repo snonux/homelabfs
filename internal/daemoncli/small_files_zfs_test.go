@@ -94,6 +94,8 @@ func TestZFSFullDatasets(t *testing.T) {
 		{name: "large-copies-2", size: large + 5000, copies: 2, uncovered: true},
 		{name: "4k-snapshot", size: 4096, snapshot: true},
 		{name: "large-snapshot", size: large + 5000, snapshot: true},
+		{name: "last-block", size: large + 5000, lastBlock: true},
+		{name: "last-block-snapshot", size: large + 5000, lastBlock: true, snapshot: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -109,6 +111,10 @@ func TestZFSFullDatasets(t *testing.T) {
 			dir := strings.TrimSpace(zfs(t, "get", "-H", "-o", "value", "mountpoint", dataset))
 			if !filepath.IsAbs(dir) {
 				t.Fatalf("%s has no mountpoint: %q", dataset, dir)
+			}
+			if tc.lastBlock {
+				reallyFull(t, dir, tc, zfsSettle)
+				return
 			}
 			fillSmallFiles(t, dir, tc, zfsSettle)
 		})
@@ -143,6 +149,8 @@ type smallCase struct {
 	// snapshot: when the volume is full a snapshot is taken and every file removed, which
 	// gives nothing back.
 	snapshot bool
+	// lastBlock: something else fills the dataset wholly (reallyFull).
+	lastBlock bool
 
 	takeSnapshot, moreRoom func() // may be nil, then nothing holds what is removed
 	beforeStart            func() // may be nil; for the test of this program
@@ -386,20 +394,26 @@ func (v *smallVolume) ask(l *localService, cmd fsapi.Command) fsapi.Result {
 func (v *smallVolume) fill(l *localService) {
 	v.t.Helper()
 	for i := 0; ; i++ {
-		made := v.ask(l, fsapi.Command{Operation: fsapi.Create, Parent: l.service.FrontendInfo().Root, Name: v.file(i), Mode: 0o600, Flags: fsapi.OpenFlags{Access: fsapi.ReadWrite, Create: true, Exclusive: true}})
-		code := made.Code
-		if code == fsapi.OK {
-			v.files, v.made = append(v.files, 0), v.made+1
-			code = v.write(l, i, made.Handle)
-			v.bound += storage.PayloadDisk(int64(v.files[i]))
-			send(v.t, l, fsapi.Command{Operation: fsapi.Release, Handle: made.Handle})
-			send(v.t, l, fsapi.Command{Operation: fsapi.Forget, Object: made.Attr.Object, Count: 1})
-		}
-		if code != fsapi.OK {
+		if code := v.create(l, i); code != fsapi.OK {
 			v.refused(l, i, code)
 			return
 		}
 	}
+}
+
+// create makes file i and writes it until a command is refused.
+func (v *smallVolume) create(l *localService, i int) fsapi.Errno {
+	v.t.Helper()
+	made := v.ask(l, fsapi.Command{Operation: fsapi.Create, Parent: l.service.FrontendInfo().Root, Name: v.file(i), Mode: 0o600, Flags: fsapi.OpenFlags{Access: fsapi.ReadWrite, Create: true, Exclusive: true}})
+	if made.Code != fsapi.OK {
+		return made.Code
+	}
+	v.files, v.made = append(v.files, 0), v.made+1
+	code := v.write(l, i, made.Handle)
+	v.bound += storage.PayloadDisk(int64(v.files[i]))
+	send(v.t, l, fsapi.Command{Operation: fsapi.Release, Handle: made.Handle})
+	send(v.t, l, fsapi.Command{Operation: fsapi.Forget, Object: made.Attr.Object, Count: 1})
+	return code
 }
 
 func (v *smallVolume) write(l *localService, i int, h fsapi.OpenHandle) fsapi.Errno {

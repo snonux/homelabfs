@@ -41,7 +41,8 @@ import (
 )
 
 // The marker of a workspace is one file, whose name says how far the workspace came. It
-// changes by a rename, so there is always exactly one, on a full disk too.
+// changes by a rename, so there is always exactly one. A full disk can refuse that; how a
+// removal begins then, see begin.
 const (
 	// Starting: its start has not served yet.
 	Starting = "STARTING"
@@ -49,7 +50,8 @@ const (
 	Marker = "WORKSPACE"
 	// Stopped: its daemon stopped, and nothing failed until the very end.
 	Stopped = "STOPPED"
-	// Removing: all questions were answered, and its removal began.
+	// Removing: all questions were answered, and its removal began. It is also the state of a
+	// workspace whose marker has another name and that has no directory "progress".
 	Removing = "REMOVING"
 )
 
@@ -60,6 +62,10 @@ const (
 	markerKind  = "homelabfs-workspace"
 	pointerKind = "homelabfs-last-workspace"
 
+	// sign is the part in which no start ever puts anything, so that it goes in one step, for
+	// which a full disk needs no space. Without it a marked workspace is one whose removal began.
+	sign = "progress"
+
 	step     = 64 // names that are removed or looked at between two pauses
 	maxDepth = 16 // a workspace has 4 levels
 	maxFile  = 4 << 10
@@ -67,7 +73,7 @@ const (
 
 var (
 	// parts are the directories that a start makes in its workspace.
-	parts  = []string{"data", "journal", "progress"}
+	parts  = []string{"data", "journal", sign}
 	states = []string{Starting, Marker, Stopped, Removing}
 )
 
@@ -85,7 +91,7 @@ type Pause func(context.Context, time.Duration) error
 // higher number.
 type Workspace struct {
 	ID     string
-	State  string // the name of its marker
+	State  string // the name of its marker, or Removing when its removal began without the rename
 	Number uint64
 }
 
@@ -389,6 +395,9 @@ func inspectTop(ctx context.Context, top vfs.Place, volume, id string) (w Worksp
 	n, ok := numberIn(raw, markerKind, volume, id)
 	if !ok {
 		return w, errors.New("its marker is of another workspace")
+	}
+	if !slices.ContainsFunc(page, func(e vfs.Entry) bool { return e.Name == sign }) {
+		w.State = Removing
 	}
 	w.ID, w.Number = id, n
 	return w, nil
