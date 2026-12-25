@@ -78,7 +78,8 @@ blocks have data, and two of these do not fit in a page of 4 KiB. So the first b
 first record of a file is in what its create counts. A symlink has its text of up to 4 KiB in its own record, so each setattr writes that anew. A
 remove or a rename over a name does so too and does not count it, as the part for the removes does not have it; there the 16 KiB for the object pay. Measured with
 the new count, on tmpfs: a byte in each 256 KiB of a file of 127 MiB takes 38 % of the index's bound, and 1,000 symlinks with the longest names
-and texts, each changed once, 82 %. A large file that is written from its start to its end now counts up to 3 % of its size more, twice.
+and texts, each changed once, 82 %. On ZFS, in the guest named below and with both sectors, the stop and the start each had just their bound, and all was there: with
+two bytes in each 256 KiB of holes the index took 45 % of its bound, and with 400 such symlinks 87 and 89 %. A large file that is written from its start to its end now counts up to 3 % of its size more, twice.
 
 **On ZFS a frame in place has 94 to 165 bytes left of its bound** of 539 to 575, that is 512 and its data: measured in the guest named below, with both sectors, in random histories
 of about 900 such frames, of which the parts of the index that are there in any case are a large share. After 28,000 of them on tmpfs a frame took 144.
@@ -103,7 +104,7 @@ after a `sync`:
 So with compression, and on other file systems, a cut file takes less than it counts. The reserve does not ask which of the two it is.
 The start and the running volume count this from the journal, and nothing on the disk changed for it.
 `TestZFSFullDatasets/cut-files` compares a whole volume. There 217 such files, cut without compression with sectors of 512 bytes, took 24,755,712
-of the 25,837,568 bytes that are counted (95 %). Before the change they counted by their new size, about a sixth of that.
+of the 25,837,568 bytes that are counted (95 %), and with sectors of 4 KiB 96 %. Before the change they counted by their new size, about a sixth of that.
 
 By calculation the bound of a payload holds for ZFS with records of 8 to 128 KiB and sectors of up to 4 KiB.
 

@@ -458,6 +458,8 @@ Nine are for task gl5, alone `-test.run '^TestZFSFullDatasets$/^(in-place|cut-fi
   each changed once. The stop gets just what the reserve keeps for it, and the start just what it asks for; then all is read back.
 - `cut-files`, `cut-files-compressed`: files of 93 to 128 KiB, each cut to a byte, a half, a block, or nothing and then a byte written, without
   compression and with `compression=on`, which is ZFS's own default. The line `payload` compares the blocks after a `sync` with the count.
+  A start with `remove_old_workspaces` waits 10 seconds for the space of what it removes, so on a very slow pool "start 1 more" can be refused;
+  the message then says that it waited.
 - `tight-removes`: `--start-with-less-space` after something else took the space, removes from 600 and from 320 KiB free, one with no
   free block, a stop there, and an ordinary start with the space back, which must have exactly what was not removed.
 
