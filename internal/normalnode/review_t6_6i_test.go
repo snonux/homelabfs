@@ -97,7 +97,8 @@ func (h *heldNode) answersStored(n *Node) int {
 }
 
 // Finding 68, cured with C70 and turned round: a node that served this very authority in this launch and then
-// lost it to an install that failed is a held one, but it granted and wrote. It answers no step about it.
+// lost it to an install that failed is a held one, but it granted and wrote. It keeps no promise about it; since
+// slice 6i-5b it stops, which it can say (TestANodeThatServedStops).
 func TestReviewT66iNoPromiseAtANodeThatServed(t *testing.T) {
 	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
 	n := h.start()
@@ -113,7 +114,7 @@ func TestReviewT66iNoPromiseAtANodeThatServed(t *testing.T) {
 	if err := n.knowClosure(h.auth); err != nil { // as the next try of the daemon does, if anything holds it
 		t.Fatal(err)
 	}
-	for _, step := range everyStep {
+	for _, step := range promiseSteps {
 		if _, err := askDoor(t.Context(), n.takeover.door, h.ask(n, step)); !errors.Is(err, participant.ErrServed) || h.answers() != 0 {
 			t.Fatalf("step %d: %v", step, err)
 		}

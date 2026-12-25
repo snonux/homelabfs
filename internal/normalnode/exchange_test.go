@@ -66,11 +66,15 @@ func (h *heldNode) hash() record.Hash {
 	return hash
 }
 
-// refusesAll: every step about the authority of h is refused with want, and leaves nothing.
+// refusesAll: every step about the authority of h is refused with want, and leaves nothing. For ErrServed these
+// are the two that keep a promise; the two others would stop what the test goes on with.
 func (h *heldNode) refusesAll(n *Node, when string, want error) {
 	h.t.Helper()
-	answers := h.answers()
-	for _, step := range everyStep {
+	answers, steps := h.answers(), everyStep
+	if want == participant.ErrServed {
+		steps = promiseSteps
+	}
+	for _, step := range steps {
 		if r, err := askDoor(h.t.Context(), n.takeover.door, h.ask(n, step)); !errors.Is(err, want) || r.Answer != nil {
 			h.t.Fatalf("%s, step %d: %v, want %v", when, step, err, want)
 		}
@@ -120,14 +124,6 @@ func TestTheRolesAndTheStepsHaveOneSetOfRights(t *testing.T) {
 				t.Fatalf("role %d, %s: the steps are not those of the installed authority", role, name)
 			}
 			h.refusesAll(n, name, participant.ErrServed)
-			// Once slice 6i-5b lets them, this is what they do.
-			door, err := participant.NewDoor(func() error { return nil }, &attemptsOver{h}, time.Minute)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := door.Open(now, func() error { return nil }); err != nil {
-				t.Fatal(err)
-			}
 			right, err := roles.of(kind)
 			if err != nil {
 				t.Fatal(err)
@@ -137,7 +133,7 @@ func TestTheRolesAndTheStepsHaveOneSetOfRights(t *testing.T) {
 				t.Fatalf("role %d, %s: stopped by its own install: %v", role, name, err)
 			}
 			leave()
-			if _, err := askDoor(t.Context(), door, h.ask(n, participant.StepGate)); err != nil {
+			if _, err := askDoor(t.Context(), n.takeover.door, h.ask(n, participant.StepGate)); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := right.Admit(); err == nil {
@@ -374,7 +370,7 @@ func TestWithoutAWordOfItsOwnANodeHasNoSteps(t *testing.T) {
 }
 
 // Every way to other steps at the same moment, beside asks: whatever comes of it, what is behind the door is of
-// the installed authority, and no launch both answers about an authority and serves under it.
+// the installed authority, and nobody begins to serve under one whose rights a step has stopped.
 func TestTheStepsFollowTheAuthority(t *testing.T) {
 	served, held := 0, 0
 	for round := range 6 {
@@ -393,9 +389,14 @@ func TestTheStepsFollowTheAuthority(t *testing.T) {
 		bad.Volumes[0].Volume = id(77) // without a floor, so it leaves no authority
 		was := map[record.Hash]bool{}  // written by whoever has the door shut
 		tell := n.repl.served
-		n.repl.served = func(hash record.Hash) { was[hash] = true; tell(hash) }
+		n.repl.served = func(hash record.Hash) {
+			if err := n.takeover.answers.Held(hash); err != nil {
+				t.Errorf("round %d: it begins to serve, and is stopped: %v", round, err)
+			}
+			was[hash] = true
+			tell(hash)
+		}
 		asks := []participant.Request{h.ask(n, participant.StepGate), h.ask(n, participant.StepPreserve)}
-		var answered [2]bool
 		begin := make(chan struct{})
 		var wg sync.WaitGroup
 		run := func(times int, f func()) {
@@ -415,18 +416,11 @@ func TestTheStepsFollowTheAuthority(t *testing.T) {
 		run(10, func() { _, _ = n.InstallAuthority() })
 		if round%3 != 0 {
 			for i := range asks {
-				run(3, func() {
-					if _, err := askDoor(t.Context(), n.takeover.door, asks[i]); err == nil {
-						answered[i] = true
-					}
-				})
+				run(3, func() { _, _ = askDoor(t.Context(), n.takeover.door, asks[i]) })
 			}
 		}
 		close(begin)
 		wg.Wait()
-		if (answered[0] || answered[1]) && was[own] {
-			t.Fatalf("round %d: answered %v, and served", round, answered)
-		}
 		installed, ok := n.repl.installedHash()
 		if !ok {
 			held++
@@ -436,7 +430,7 @@ func TestTheStepsFollowTheAuthority(t *testing.T) {
 		if n.takeover.known != installed || !was[installed] {
 			t.Fatalf("round %d: the steps are under %x, and %x is installed", round, n.takeover.known[:4], installed[:4])
 		}
-		want := participant.ErrServed
+		var want error // the installed one stops
 		if installed == next {
 			want = participant.ErrUnknownPredecessor
 		}
