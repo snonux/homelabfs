@@ -512,7 +512,7 @@ nor another one for the attempt.
 
 **The steps** (`Node`). A request is refused before any effect if it is for another launch without a stored answer, names an unknown
 predecessor, names two predecessors over one volume, or brings another promise than the attempt's other step had. So is one for an attempt that is blocked or lost a promise, and
-one whose answer could be larger than a record (1 MiB): otherwise the effect would be there and could never be told. `C1` counts what `C2`
+one whose answer could be larger than a record (1,040,384 bytes, so that [each can be sent](12-participant-messages.md#sizes)): otherwise the effect would be there and could never be told. `C1` counts what `C2`
 adds, `D4` the most frames that the ledger can ever have pending. Then the rights under **all** named predecessors stop, for good and also
 after a restart once an answer is stored. `D3` does no more. `D4` waits for admitted work, syncs the pending frames and names them, or says
 explicitly that nothing was pending; a repeat after an error names them again. A launch that is not the authority's A or B, on the node that
@@ -521,7 +521,7 @@ explicitly that there is none. That statement is no evidence of class 1, which t
 `C2` does not complete with it. A promise that is refused as superseded or as a conflict is an answer too, and is stored.
 
 **No answer has a name.** At `C1` and `C2` alike. The node says it; it is not silence, closes nothing and is not stored, and what was
-stopped stays stopped. [Part 12](12-participant-messages.md#refusals) has the message for it, not built yet.
+stopped stays stopped. [Part 12](12-participant-messages.md#refusals) has the message for it; nothing sends it yet.
 
 - *Not yet* (`ErrNotYet`): etcd cannot be reached, or the startup floor is not complete. The same request may be sent again.
 - *Never* (`ErrNever`, with a reason): no launch of this node ever accepts this request. Registry revision, retired volume, invalid promise,

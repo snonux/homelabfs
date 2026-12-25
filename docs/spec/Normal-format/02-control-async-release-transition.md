@@ -221,8 +221,8 @@ header, and only the installed A and B exchange them.
 ## The messages to a takeover participant (T6)
 
 Kinds 49 `StepAsk`, 50 `StepAnswer` and 51 `StepRefusal` are specified in
-[Takeover, part 12](../Takeover/12-participant-messages.md#the-three-messages), with their limits; **no codec
-exists yet**. 52 to 55 are reserved for the same task. They pass only on a session with `features` = 18.
+[Takeover, part 12](../Takeover/12-participant-messages.md#the-three-messages), with their limits (`normal_step_control.go`).
+Nothing sends or takes them yet. 52 to 55 are reserved for the same task. They pass only on a session with `features` = 18.
 
 ## Independent literal vector
 

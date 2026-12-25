@@ -15,9 +15,10 @@ import (
 //   - The control connection's HELLO and HELLO_OK use the 3.0 envelope with
 //     the 72-byte runtime greeting carrying the Negotiator's advertised
 //     HFSNCAP descriptor; both sides require the peer's descriptor to equal
-//     their own (features 3, or 7 with the transaction kinds; neither is
-//     lowered to the other). A normal Endpoint refuses a 1.0 control
-//     greeting, and a 1.0 Endpoint refuses the 3.0 one.
+//     their own (features 3, 7 or 15; none is lowered to another, and 18,
+//     that of a takeover session, is refused like an unknown value). A
+//     normal Endpoint refuses a 1.0 control greeting, and a 1.0 Endpoint
+//     refuses the 3.0 one.
 //   - Live and bulk connections keep the 1.0 handshake (the codec carries
 //     the runtime greeting on the control class only); they bind to a
 //     control session that negotiated the capability and carry only 3.0
@@ -33,14 +34,15 @@ import (
 //     Replication.Open); the Authorizer still gates all stream traffic.
 
 // normalCapability returns the runtime capability the installed Negotiator
-// advertises. One without the control feature offers nothing.
+// advertises. One without the control feature offers nothing, and neither does
+// that of a takeover session: this Endpoint has none.
 func (e *Endpoint) normalCapability() (*NormalCapability, error) {
 	descriptor, err := e.AdvertiseNormal()
 	if err != nil {
 		return nil, err
 	}
 	c, err := DecodeNormalCapability(descriptor)
-	if err != nil || !c.controls() {
+	if err != nil || !c.controls() || c.takeover() {
 		return nil, fmt.Errorf("advertised capability is not the runtime normal capability")
 	}
 	return &c, nil
