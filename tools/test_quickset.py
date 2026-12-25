@@ -100,5 +100,28 @@ class Told(unittest.TestCase):
         self.assertEqual(quickset.told("vet", "a\nb"), "a\nb")
 
 
+
+class Lint(unittest.TestCase):
+    """jl5: 2.14.0 said "clean" where 2.15.0 names dropped errors of channel receives."""
+
+    def test_a_linter_that_is_missing_or_too_old_is_refused_by_name(self):
+        for found, why in ((None, "is missing"), ("2.14.0\n", "golangci-lint 2.14.0 is too old: 2.15.0 or newer"),
+                           ("1.64.8", "too old"), ("v2.9.9", "too old"), ("", "does not say its version"),
+                           ("unknown", "does not say its version"), ("no answer after 60 s", "does not say")):
+            with self.subTest(found=found):
+                self.assertIn(why, quickset.lint_refusal(found))
+
+    def test_a_linter_that_is_new_enough(self):
+        for found in ("2.15.0\n", "2.16.0", "v2.15.1", "3.0.0", "2.100.0", "10.0.0"):
+            with self.subTest(found=found):
+                self.assertEqual(quickset.lint_refusal(found), "")
+
+    def test_every_finding_is_shown_and_the_lower_bound_is_not_lowered(self):
+        self.assertEqual(quickset.LINT_ALL, ["--max-same-issues", "0", "--max-issues-per-linter", "0"])
+        self.assertGreaterEqual(quickset.LINT_MIN, (2, 15, 0))
+        text = open(quickset.__file__).read()
+        self.assertIn('"run", *LINT_ALL, f"--new-from-rev={base}"', text)
+
+
 if __name__ == "__main__":
     unittest.main()

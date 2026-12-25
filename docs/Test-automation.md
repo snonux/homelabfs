@@ -131,6 +131,14 @@ change gets a quick set, and the full suite runs once per ten merges:
   lines (code without a test, a removed test) are for the reviewer.
   Of a failed step it prints the cause and the path of the whole output in `$TMPDIR`:
   keep that file and name it in the report, since a rare failure may not come again.
+- **Lint in the quick set** needs `golangci-lint` 2.15.0 or newer and says its version
+  (`PASS lint (golangci-lint 2.16.0)`). One that is missing or older is a `FAIL lint: ...` by
+  name, not a pass: on 2026-12-25 cloud sessions with 2.14.0 (errcheck 1.20) reported lint as
+  clean where the operator's newer one (errcheck 1.30, in 2.15.0 and later) named dropped
+  errors of channel receives, `<-ch` and `case <-ch:` of a `chan error`. The repository has no
+  lint configuration and lint was not skipped; only the version differed. It runs with
+  `--max-same-issues 0 --max-issues-per-linter 0`: by default the linter shows three findings
+  of a kind, and cures came in rounds. `mage lint` is unchanged: it skips a missing linter.
 - While writing, anchor the names, because `-run TestFoo` also runs `TestFooBar`:
   `go test -race -run '^TestFoo$' <package>`, for a subtest `-run '^TestParent$/^Sub$'`.
 - `HFS_ALL_KILLS=1` runs every case of `internal/smokeadapter`; without it, as in the quick set, its large

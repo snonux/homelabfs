@@ -3,7 +3,8 @@
 "Which tests run when"). It compares HEAD with its merge base with BASE
 (default origin/main) and runs, within about five minutes:
 
-1. both builds, vet for Linux and FreeBSD, lint of the new lines, docs checks;
+1. both builds, vet for Linux and FreeBSD, lint of the new lines (every finding; a
+   golangci-lint that is missing or older than LINT_MIN is a FAIL by name), docs checks;
 2. every test that the change adds or edits, in slow packages too;
 3. all tests of the changed packages with -short, except the packages in SLOW,
    which alone would take longer than the whole quick set;
@@ -37,6 +38,12 @@ FIXED = [
     # A rule about what every command links: a change anywhere can break it, as on 2026-12-24.
     ("internal/csidriver", ["TestNoCommandLinksTheDriver"]),
 ]
+# golangci-lint 2.15.0 brings errcheck 1.30, the first that names a dropped error of a channel
+# receive ("<-ch" and "case <-ch:" of a chan error). On 2026-12-25 sessions with 2.14.0 said
+# "clean" where a newer one found them.
+LINT_MIN = (2, 15, 0)
+# All findings, not three of a kind (max-same-issues) and fifty of a linter: else cures come in rounds.
+LINT_ALL = ["--max-same-issues", "0", "--max-issues-per-linter", "0"]
 LIMIT = 280  # seconds for one step; a step that needs more is a FAIL, not a wait
 
 
@@ -114,6 +121,38 @@ def plan(base):
     return {p: t for p, t in tests.items() if t}, packages, sorted(set(notes)), any(f.endswith(".md") for f in files)
 
 
+def lint_refusal(found):
+    """Why the linter's answer to "version --short" is not accepted; "" if it is. FOUND is None
+    if the program is missing."""
+    want = ".".join(map(str, LINT_MIN))
+    if found is None:
+        return f"golangci-lint is missing: install {want} or newer; without it nothing is linted"
+    m = re.match(r"v?(\d+)\.(\d+)\.(\d+)", found.strip())
+    if not m:
+        return f"golangci-lint does not say its version (it said {found.strip()[:80]!r}); {want} or newer is needed"
+    if tuple(map(int, m.groups())) < LINT_MIN:
+        return (f"golangci-lint {m[0]} is too old: {want} or newer is needed, "
+                "since older ones do not see a dropped error of a channel receive")
+    return ""
+
+
+def lint(base, tmp):
+    """The lint step: the linter's version first, by name, then every finding on the new lines."""
+    try:
+        found = subprocess.run(["golangci-lint", "version", "--short"], capture_output=True, text=True, timeout=60)
+        found = found.stdout + found.stderr
+    except FileNotFoundError:
+        found = None
+    except subprocess.TimeoutExpired:
+        found = "no answer after 60 s"
+    why = lint_refusal(found)
+    if why:
+        print(f"FAIL lint: {why}", flush=True)
+        return False
+    return run((f"lint (golangci-lint {found.strip()})",
+                ["golangci-lint", "run", *LINT_ALL, f"--new-from-rev={base}", "./..."], {}), tmp)
+
+
 def go_test(pkg, *args):
     return ["go", "test", "-count=1", f"-timeout={LIMIT}s", *args, "./" + pkg]
 
@@ -124,7 +163,7 @@ def steps(base):
     checks = [("build", ["go", "build", "./..."], {}), ("build freebsd", ["go", "build", "./..."], {"GOOS": "freebsd"}),
               ("vet", ["go", "vet", "./..."], {}),
               ("vet freebsd", ["go", "vet", "./internal/...", "./cmd/..."], {"GOOS": "freebsd"}),
-              ("lint", ["golangci-lint", "run", f"--new-from-rev={base}", "./..."], {})]
+              ("lint", base, {})]
     if docs:
         for tool in ("doc_index.py check", "check_doc_size.py", "check_links.py --live", "check_readme_size.py"):
             checks.append((tool, ["python3", *("tools/docs/" + tool).split()], {}))
@@ -205,7 +244,8 @@ def main(args):
     checks, runs, notes = steps(base)
     # A short TMPDIR: the tests make Unix sockets below it.
     with tempfile.TemporaryDirectory(prefix="hfs-q", dir="/tmp", ignore_cleanup_errors=True) as tmp:
-        ok = all([run(c, tmp) for c in checks])  # one after another: they share the build cache
+        # one after another: they share the build cache
+        ok = all([lint(c[1], tmp) if c[0] == "lint" else run(c, tmp) for c in checks])
         if ok:
             with concurrent.futures.ThreadPoolExecutor(max(2, (os.cpu_count() or 4) // 3)) as pool:
                 ok = all(list(pool.map(lambda r: run(r, tmp), runs)))
