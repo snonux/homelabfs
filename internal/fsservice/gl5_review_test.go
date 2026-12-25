@@ -242,7 +242,7 @@ func TestReviewGl5WhatACutPromises(t *testing.T) {
 				id, size := made.Attr.Object, int64(0)
 				h := made.Handle
 				cuts, promised, freed := 0, int64(0), int64(0)
-				exact := true // until the kill, whose copy can be on a file system that counts later
+				exact := true                   // until the kill, whose copy can be on a file system that counts later
 				content := make([]byte, 64<<20) // what the file has, zeros behind its end
 				for i := range 260 {
 					switch k := r.IntN(10); {
@@ -288,7 +288,7 @@ func TestReviewGl5WhatACutPromises(t *testing.T) {
 						}
 						size = to
 						cuts, promised, freed = cuts+1, promised+back, freed+before-after
-					case i > 130:
+					case trim && i%20 == 0, !trim && i > 130: // the fixture's bound of a redo is small
 						exact = false
 						k := f.killed(trim)
 						k.c.DiskReserve = true
