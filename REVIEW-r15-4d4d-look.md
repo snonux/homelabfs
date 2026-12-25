@@ -4,7 +4,8 @@
 > one order's recovery and visible cuts. Read it before merging 4d-4d or 4d-4e, or when a
 > condition named here comes due. Part 1: slice 4d-4d (Recover, B1, H1, E1), PASS with
 > conditions B2, E2, O1, M1, C1. Part 2: slice 4d-4e (the cut of a COMMITTED COMPLETE,
-> WAITING(restart), C1, O1), PASS with conditions O2, N1, V1.
+> WAITING(restart), C1, O1), PASS with conditions O2, N1, V1. Part 3: slice 4d-4f (B2, E2,
+> O2, the phase frame of an ended session), PASS with condition T1; N1 and V1 stay open.
 
 This file gets one part per part of the slice. "A new part in your review file of r15" is
 taken as this: a file of its own for 4d-4d, so that the second part can be added below.
@@ -238,3 +239,90 @@ say that a recovery from A's disk alone trusts each sync of A.
 `python3 tools/quickset.py origin/main`, once, on 0395ab14:
 `RESULT PASS quick set of 0395ab14 against 2d9b911f, 346 s`. My tests alone under `-race`:
 ok. `golangci-lint run --max-same-issues 0 --max-issues-per-linter 0`: 0 issues.
+
+## Part 3: slice 4d-4f, B2, E2, O2 and the phase frame of an ended session
+
+Subject: `r15-one-order-4d4f` 39e89f6e against 0395ab14. Tests: branch
+`r15-review-4d4f-look-tests`, file `internal/normalnode/review_4d4f_look_test.go`. No
+product code changed. The author's run of normalnode whole was not repeated. Host: `vm`.
+
+### Verdict
+
+**PASS with one condition.** B2, E2 and O2 are met. I found no order of look, install and
+commit in which an answered write vanishes without an error.
+
+| | What | Due |
+|---|---|---|
+| T1 | A transaction waits for a domain's word for up to the limit (1 s by default) with A's stream lock, so every write of A waits with it. A domain that is slow, not silent, costs that again for each transaction that comes after its late answer. | Before a daemon builds a cache domain for runs: choose the limit there, or ask before the stream lock is taken |
+
+N1 and V1 of part 2 stay open with their due time.
+
+### B2: a silent domain
+
+- An install does not wait: my test of part 1, whose domain ignores its context, now
+  reports "the install did not wait for Clean", and the one who asked hears REJECTED.
+- The word of an old question cleans no later gate. The first gate gives up and ends, as
+  in an install; the next gate asks the domain itself while the old call is still open; a
+  late clean word in between counts only if it is the answer to the new gate's own
+  question inside its limit (`TestLook4d4fTheWordOfAnOldQuestionCleansNoLaterGate`). The
+  gate that ended takes no transaction any more.
+- The old cut in the domain's cache: a transaction that was refused for Clean made no new
+  cut, so the old one is the right one. What ends a cut in a cache is the barrier after the
+  commit, and nothing is shown without its whole evidence (part 1, B1). The late word of
+  Clean is about a time before and is thrown away; the next run asks anew.
+- One goroutine stays for each question that a domain never answers: one per domain and
+  install at most.
+
+### E2: the look against what was installed since
+
+Held. The generation is counted under the lock by every install that gets there, and by
+nothing else; no other code installs an authority.
+- An install in between that fails behind the lock, with the roles touched and none
+  installed: the successor is refused (`errOldLook`), nothing is changed, and installed
+  again it has every answer (`TestLook4d4fAnInstallBetweenLookAndLockThatFailedHalfWay`).
+- An install in between that fails in its own look does not count, rightly: it released
+  roles that were gone already and wrote nothing.
+- An authority that is installed, answers a client and is taken away again before the lock:
+  at the lock no authority is installed, as at the look, and the successor is still
+  refused (`TestLook4d4fAnAuthorityThatCameAndWentBetweenLookAndLock`).
+- Two installs of two authorities at once, 60 times under `-race`: no hang; one won 27
+  times and two 33 times; what is installed always began from a look of its own.
+
+Nothing installs again by itself after `errOldLook`; the text tells the caller to.
+
+### b70e4fe9
+
+- The sender is as before. The receiver's refusal ends the session in both cases, and the
+  one order sends the frame again on the next one, as it did; only the name of the refusal
+  at the receiver changed. My test of 4d-4b that was red once is the test of that path.
+- A session that is really foreign does not get "not READY": a phase frame on a READY
+  session at a node without a part in the order is refused as not routed (UNSUPPORTED),
+  each time (`TestLook4d4fAPhaseFrameAtANodeWithoutAnEnd`).
+
+### Lock order
+
+Read, no cycle found. The install: Replication's lock, then the gate's end (no lock), then
+the service's lock, then the stream lock. A transaction: stream lock, service's lock, then
+the wait for a domain, which the gate's end stops. The carrier's worker takes the
+Replication's lock in `Admit` with no lock of the carrier. The look for the other nodes'
+disks is asked where no lock is held.
+
+### O2
+
+Met: "seal it, do not stop it", with the reason; behind an ended B the refusal asks for
+nothing that is gone and says that the volume stays refused. My test was changed to ask for
+both; the change is right.
+
+### Not checked
+
+- The whole of normalnode (the author's run), the full race suite.
+- The spec text of item 8 against the code, beyond what the tests touch.
+- `holdRun` under the stream lock, which this slice did not change.
+
+### Quick set
+
+`python3 tools/quickset.py origin/main`, once, on 6c26bee2:
+`RESULT PASS quick set of 6c26bee2 against 2d9b911f, 413 s`. It notes that
+`internal/origintxn` changed (the text of O2) and no test of that package did. My tests
+alone under `-race`: ok. `golangci-lint run --max-same-issues 0 --max-issues-per-linter 0`:
+0 issues.
