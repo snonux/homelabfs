@@ -180,7 +180,7 @@ Slice 6g. `C2` closes the right `SequencerGate` with A's **issued frontier:** th
 
 1. **A slot counts from before its grant is handed to the journal,** not from its send, its choice or its publication. A grant that was written and never sent counts. So does one whose slot was published long ago.
 2. **It is taken back only if the frame was refused unwritten** (no room, or it could not be kept): then nobody has the number, and the next grant gets it.
-3. **Any other end is uncertain, and then there is no frontier and no answer,** not even the number before it: the grant may be on the disk. That lasts as long as the launch, also after its role was released. The step ends with an error (`PERSON(other)` with `Detail`), and no answer of `C2` is stored. The promise that it kept stays, and what was stopped stays stopped.
+3. **Any other end is uncertain, and then there is no frontier and no answer,** not even the number before it: the grant may be on the disk. That lasts as long as the launch, also after its role was released. The step ends with `PERSON(write-uncertain)`, which [only a restart of this daemon ends](15-the-status-of-a-takeover.md#what-ends-an-uncertain-write) (C55), and no answer of `C2` is stored. The promise that it kept stays, and what was stopped stays stopped.
 4. **One count for each authority, for the life of the launch,** as for the rights: whoever builds a role of A, or asks for rights, gets the same. So a released role takes nothing with it.
 5. **It is read after `Stop` and `Drain`.** A step that has the right may still grant; after it no path can: only A's Machine writes a grant, and [each of its steps](#who-asks-as-stream) asks the right first. What else may still be written to that stream grants nothing.
 6. **A right of A without a count gives no answer,** and no role of A is built on it.
@@ -197,7 +197,7 @@ The rules are those of [What a node says of its frames](12-participant-messages.
 
 - **`D4` asks the ledger only after `Drain` of every right** of the launch under the predecessor. All that creates a frame of the origin, of A or of B's answers does so between `Admit` and its end, and each of these frames is synced in there. So once the drain has ended, each frame that this launch has told anybody of, or could still send again, is in its journal, and `D4` says *nothing was pending*.
 - **Writers without a right go on:** a DECLINE, a checkpoint of a receiver, a release. `D4` and `C2` wait for one that runs, but no longer than the request. The last frame may be one of theirs, and a later one may follow it.
-- **An append with an uncertain end** gives no answer at `D4` and at `C2`, whosever it was. If it was a grant, the frontier says so too.
+- **An append with an uncertain end** gives no answer at `D4` and at `C2`, whosever it was. If it was a grant, the frontier says so too. [What ends it](15-the-status-of-a-takeover.md#what-ends-an-uncertain-write).
 - **It speaks of the node's own frames only.** What A or B keep in RAM **of another node's** (fragments, choices, results that they accepted) is for that node to keep: no write counts as done before that node has synced it too. `D4` neither names nor syncs it. Today B's memory role is not built in a daemon but for runs, [whose acceptances are frames of B itself](#bs-memory-of-transactions). **Whoever builds it for A's own writes** (task `9d5`) must first say how that RAM reaches a successor when A's disk is gone; *nothing was pending* is no permission to stop B.
 
 ## The transaction service
@@ -228,7 +228,7 @@ If only one of the two rights is stopped the service ends all the same. A run th
 
 *Decided* is what [part 7 of the transactions](../Transactions/07-one-order-visible-cuts.md) says: the decision is on the disk with its choice. A stop inside of a step moves a run on to the end of that step and no further, so each row begins and ends between two steps.
 
-**`WAITING(restart)` begins with the stop,** and not only with the next install: if the transaction has the view, nobody in this process can finish it, and this node cannot be A again before it starts anew. `RestartWait` says so beside the `WAITING(sequencer-gate)` of the writes. The takeover does not wait for that start: another node can be A at once, and this one may be B or C in it.
+**`WAITING(restart)` begins with the stop,** and not only with the next install: if the transaction has the view, nobody in this process can finish it, and this node cannot be A again before it starts anew. The same holds if the service had failed before the stop (C60). `RestartWait` says so beside the `WAITING(sequencer-gate)` of the writes. The takeover does not wait for that start: another node can be A at once, and this one may be B or C in it.
 `Recover` asks nothing of the stopped service. It reads the disks, and what B kept.
 
 ### B's memory of transactions

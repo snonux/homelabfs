@@ -95,7 +95,7 @@ So the node says since when and with which last error, and **status shows both a
 1 to 7 are the reasons of the code (`participant.Reason`), with the same numbers.
 
 **`PERSON`:** 1 `damage`, 2 `newer-format`, 3 `store-full`, 4 `store-failed`, 5 `promise-gone`, 6 `other-request` (the key was answered for other bytes), 7 `unknown-predecessor` (P6's `UNKNOWN_PREDECESSOR`), 8 `coordination-denied`,
-9 `coordination-unreadable`, 10 `revision-ahead`, 11 `attempt-unknown` (not sent any more), 12 `other`: every error without a name of its own, 13 `emergency` ([the door](#the-one-door)), 14 `refused` ([above](#what-an-asker-without-the-right-is-told)). If an error has several names, the one that needs a person goes before the one that may pass. The controller holds with `NEEDS_OPERATOR(<node>:<reason>)`.
+9 `coordination-unreadable`, 10 `revision-ahead`, 11 `attempt-unknown` (not sent any more), 12 `other`: every error without a name of its own, 13 `emergency` ([the door](#the-one-door)), 14 `refused` ([above](#what-an-asker-without-the-right-is-told)), 15 `write-uncertain`: [only a restart of this daemon ends it](15-the-status-of-a-takeover.md#what-ends-an-uncertain-write), as at 4. If an error has several names, the one that needs a person goes before the one that may pass. The controller holds with `NEEDS_OPERATOR(<node>:<reason>)`.
 After the cause is gone the same request may be sent again; the node decides afresh.
 
 *A refused certificate* is 8 only if **every** endpoint refused (review, finding 9; built with step 3). If some did, it is `NOT_YET(coordination)` and `Detail` says how many and why: one member with a wrong certificate passes by itself
@@ -152,7 +152,7 @@ A promise with registry revision R that a node keeps refuses every later promise
 
 1. **No node keeps a promise above its own registry.** `R > own` is `PERSON(revision-ahead)` with `Own`, before any effect. It is not `NEVER`, because the node's registry may rise. A correct controller never causes it: a session exists only between nodes with
    exactly the same registry revision. The same comparison belongs before every other way into the promise store (`I8`, `I3`), when they are built.
-2. **The refusal names the kept revision.** `NEVER(registry-revision)` has in `Kept` the highest registry revision of a kept promise over all volumes of **all** predecessors of the request, not only the first that refused. If one of them cannot be read, the highest is not known, and the refusal is that `PERSON`.
+2. **The refusal names the kept revision.** `NEVER(registry-revision)` has in `Kept` the highest registry revision of a kept promise over all volumes of **all** predecessors of the request, not only the first that refused. A worse refusal at one of them [comes first](15-the-status-of-a-takeover.md#what-a-refusal-needs) (C43). If one of them cannot be read, the highest is not known, and the refusal is that `PERSON`.
 3. **Rediscovery ends.** The attempt ends `SUPERSEDED`, and the controller syncs node and `Kept` in its log. No attempt over that closure is reserved while the registry of the controller's node is below the highest `Kept` that it knows: `NEEDS_OPERATOR(registry-revision:<node>:<Kept>)`. So
    there is no second round with the same registry. A controller on another node, which does not know it, makes one round and then knows.
 
@@ -183,7 +183,7 @@ has not recorded, and a later proof that a guest was stopped hangs on that recor
 - **A tool that raises the policy.** `coord.Client.PutPolicy` compares and swaps, but no command calls it. Nothing compares the policy with the configuration of every node before a daemon starts.
 - **A place for etcd** that is settled: with its members in the guests, the policy can be written only while enough of them run, so after the guarded start.
 
-Until then the volume stays away in this case, and the attempt at `NEEDS_OPERATOR(registry-revision:<node>:<Kept>)`. `WayOut` says so, before the list. Whoever closes these gaps writes the steps here and in `WayOut`, and tries them on the lab, before 6h shows the list to anybody as something to do.
+Until then the volume stays away in this case, and the attempt at `NEEDS_OPERATOR(registry-revision:<node>:<Kept>)`. `WayOut` says so, before the list. Whoever closes these gaps writes the steps here and in `WayOut`, and tries them on the lab, before the list is shown to anybody as something to do.
 
 ### After a wrong promise
 
@@ -284,7 +284,7 @@ Slice 6b. Every ask goes to the steps through one door, `participant.Door`, whoe
 3. **A node with an authority has no steps** until 6i: `PERSON(other)`. After an install the steps are gone; after one that failed they are there again.
    The door gets steps only if no authority is installed, and that is looked at under the lock that every install holds (C38): an install that failed may end after a transition put another authority in place.
 
-**An ask that stopped rights holds its launch, also without a stored answer.** What was stopped stays stopped, so this launch does not install that authority again (`GATES_STOPPED`). The next launch asks the disk only: nothing was answered.
+**An ask that stopped rights holds its launch, also without a stored answer.** What was stopped stays stopped, so this launch does not install that authority again (`GATES_STOPPED_UNANSWERED`). The next launch asks the disk only: nothing was answered.
 
 **Nobody goes round it.** Outside of its package the steps cannot be made or asked but by a `Door`, and none is made without a function that tells of an emergency. A test lists who makes a door, who opens the answer store, who uses the door of a node and who puts an authority in place, also at the authorizer itself; a slice that adds one has to change that list, in its review.
 
@@ -296,7 +296,7 @@ Slice 6b. Every ask goes to the steps through one door, `participant.Door`, whoe
   [G-13](../Replication-protocol/01-roles-grants-commit.md#message-schema-addendum-r01-gaps-g-01-and-g-13), as built in `sequencer.StreamAllocator`. So once the admitted work has ended, `D4` answers *nothing was pending*, and the most frames that it can name is 0.
   One thing can be in RAM only: an acceptance for which A's stream had no room. It was sent to nobody and proves nothing, so `D4` does not name it. (B's memory of transactions is in RAM too, and [there `D4` says *lost*](14-the-rights-of-a-serving-node.md#bs-memory-of-transactions).)
   **Whoever moves a sync out of that call, as way (b) would, has to change this ledger in the same change:** `MaxPending` counts what can wait, and `Preserve` syncs and names it.
-- **A write with an uncertain end** (an error of the disk, or a cancelled append) is neither pending nor absent. The journal then takes no frame until the next start, and the ledger gives an **error, no answer**, at `D4` and at `C2`. Only a new start can tell what is on the disk, and that is a later launch.
+- **A write with an uncertain end** (an error of the disk, or a cancelled append) is neither pending nor absent. The journal then takes no frame until the next start, and the ledger gives an **error, no answer**, at `D4` and at `C2`. Only a new start can tell what is on the disk, and that is a later launch: [what a person does](15-the-status-of-a-takeover.md#what-ends-an-uncertain-write).
 - **A running append of another writer** of the stream (a checkpoint, a release) is waited for, but not longer than the request. It holds no right, so nothing drains it.
 - **A later launch** has written nothing and had no RAM under the predecessor. On the node of A or B the answer is *lost* whatever the ledger says ([T5](07-rc09-rc12-rc01-promise-store.md#stored-answers-and-record-codecs-t5)); on another node *nothing was pending*.
 - **The last frame.** Each launch writes a journal of its own, so a node has several streams under one authority, and no order between them is on the disk. `Last` is the last frame of the answering launch's own journal. If that launch wrote none, it is the last frame of **one** earlier journal of the node: of those that still have a frame, the last by the bytes of the stream, so that a repeat names the same.
@@ -305,7 +305,7 @@ Slice 6b. Every ask goes to the steps through one door, `participant.Door`, whoe
   **It proves no absence** and completes nothing by itself (C32): it is also said after a journal was set aside from its first frame on, or when the directory of the journals is gone, and the bytes of a fragment can be at A although its append failed here.
 - **Every earlier journal must open,** also when another one could give the frame: opening verifies it and syncs file and directories, so a power cut takes back nothing that was named. One that is damaged, torn at its end, or has a strange name is an error. A torn end is set aside by the operator's command, as for every other use; `S1` is to read it (T8).
   A slow open ends with the request, and the repeat goes on with the journals that are already open.
-- **The errors** are `PERSON(other)` with `Detail`, except the end of the request's time, which is `NOT_YET(work)`. Nothing of them is stored; what was stopped stays stopped.
+- **The errors** are `PERSON(write-uncertain)` for such a write and else `PERSON(other)`, with `Detail`, except the end of the request's time, which is `NOT_YET(work)`. Nothing of them is stored; what was stopped stays stopped.
 
 **A serving node has the same ledger** (slice 6g): [why it holds there](14-the-rights-of-a-serving-node.md#the-frames-of-a-serving-node), and [A's issued frontier](14-the-rights-of-a-serving-node.md#the-issued-frontier), which `C2` gives beside it. Nobody can ask one before 6i.
 
@@ -320,16 +320,7 @@ Slice 6b. Every ask goes to the steps through one door, `participant.Door`, whoe
 **So one restart of a daemon after `D3` turns a `SEQUENCER` takeover into a wait for a partner, or into `COLD`.** That is the price, and the safe rule stays: a new attempt, and exclusion of every old launch. To let the old attempt go on would not help, as its pair is lost with the launch.
 Before an operator starts a takeover, the command says so: *do not restart the daemons of B and C until it is finished.*
 
-**What shows it** (slice 6h, at every node, also at one that nobody asks any more). For each attempt that stopped gates here:
-
-| Shown | From |
-| --- | --- |
-| attempt, steps answered, predecessors, the launch that answered | the answer store, so also after a restart |
-| the controller's launch | the record that was checked; after a restart from etcd again, and *unknown* while it is away |
-| for how long nobody asked for this attempt | the monotonic clock since the last request; after a restart: *not since this start*, and since when that is |
-| whether its reservation still names it | etcd, read for the status only |
-
-A line without a request for longer than ten minutes is marked **gates stopped, nobody asks**. The mark is for a person. It opens nothing, ends no attempt and starts none. The controller's node shows its own attempt as `NEEDS_OPERATOR(controller-restarted)` from the start of its new daemon on.
+**What shows it:** [part 15](15-the-status-of-a-takeover.md#attempts), at every node, also at one that nobody asks any more. A line without a request for ten minutes is marked, for a person; the mark opens nothing. **All this is about a stop with a stored answer.** Where a step stopped the gates and stored none, [a restart helps](15-the-status-of-a-takeover.md#why-a-node-holds).
 How the next attempt is started, and that the command names these costs, is T9.
 
 ## What the asker does

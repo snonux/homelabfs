@@ -54,6 +54,7 @@ other, are marked in place; most are in
 | [12. The messages to a participant](Takeover/12-participant-messages.md) | Scope; The three messages; Refusals; Who may ask; A request at the node; The registry revision; Sizes; One request at a time; The takeover session; A restarted node; Gates that stay stopped; What the asker does | new |
 | [13. Building the messages](Takeover/13-building-the-messages.md) | The steps of T6; The slices of step 6; Open | new |
 | [14. The rights of a serving node](Takeover/14-the-rights-of-a-serving-node.md) | The rights are made at the install; The origin's choice; A stop in the middle; Every path of the origin; The transaction service | new |
+| [15. The status of a takeover at a node](Takeover/15-the-status-of-a-takeover.md) | Why a node holds; Attempts; What a refusal needs; What ends an uncertain write | new |
 
 ## Section map
 
