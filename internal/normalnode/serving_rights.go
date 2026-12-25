@@ -5,6 +5,8 @@ package normalnode
 // ReplicationConfig.Takeover; without it there are none and no role asks for one.
 
 import (
+	"context"
+	"errors"
 	"fmt"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -34,7 +36,7 @@ func (n *Node) rightsUnder(authority record.NormalAuthority, hash record.Hash) (
 	for _, key := range participant.Rights(authority, hash, record.Launch{Node: id.Node, Incarnation: id.Incarnation}) {
 		cfg := fence.ParticipantConfig{Domain: fence.Domain{Key: key}, Predecessor: authority, Store: n.promises, Grants: n.grants}
 		if key.Kind == fence.SequencerGate {
-			cfg.Flush = issued
+			cfg.Flush = issuedFrontier{issued}
 		}
 		right, err := fence.NewParticipant(cfg)
 		if err != nil {
@@ -43,6 +45,29 @@ func (n *Node) rightsUnder(authority record.NormalAuthority, hash record.Hash) (
 		out = append(out, right)
 	}
 	return out, nil
+}
+
+// issuedFrontier is the count of A's grants for its right. A grant with an uncertain end has the
+// name that a refusal knows (C55).
+type issuedFrontier struct{ *sequencer.Issued }
+
+func (f issuedFrontier) Flush(ctx context.Context) (uint64, error) {
+	through, err := f.Issued.Flush(ctx)
+	if errors.Is(err, sequencer.ErrIssuedUnknown) {
+		err = fmt.Errorf("%w: %w", participant.ErrUncertain, err)
+	}
+	return through, err
+}
+
+// grantsOf is the count behind a right of A, or nil.
+func grantsOf(right *fence.Participant) *sequencer.Issued {
+	switch f := right.Flusher().(type) {
+	case issuedFrontier:
+		return f.Issued
+	case *sequencer.Issued:
+		return f
+	}
+	return nil
 }
 
 // issuedUnder is the one count of A's grants under an authority, for the life of this launch:

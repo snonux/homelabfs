@@ -1,0 +1,16 @@
+READY
+FD 7
+ 88152 vcpu 1   CALL  ioctl(0x4,VM_RUN,0x26879dd03da8)
+ 88152 blk-4:1-1 CALL  fsync(0x7)
+ 88152 blk-4:1-1 CALL  fsync(0x7)
+ 88152 blk-4:1-1 CALL  fsync(0x7)
+ 88152 blk-4:1-1 CALL  fsync(0x7)
+COUNT kevent 21
+COUNT pwritev 96
+COUNT _umtx_op 266
+COUNT preadv 5
+COUNT read 43
+COUNT writev 20
+COUNT fsync 4
+COUNT ioctl 1790
+CALLS 2245

@@ -167,6 +167,7 @@ func TestNobodyGoesRoundTheDoor(t *testing.T) {
 		node + "takeover_start.go startTakeover: door",
 		node + "takeover_start.go startTakeover: participant.NewDoor",
 		node + "takeover_start.go startTakeover: participant.OpenStore",
+		node + "takeover_status.go shownAttempts: door.Asked", // for a person only
 		node + "transition_participant.go Install: installChanging",
 		"internal/recovery/transition/install_local.go InstallLocal: Install of Authz",
 		"internal/replication/simtest/fence.go ReplayAuthority: Install of auth",

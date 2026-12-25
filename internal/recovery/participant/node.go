@@ -21,6 +21,9 @@ var (
 	// ErrOtherLaunch: the request is for another launch of this node, which
 	// left no answer. That launch needs its own exclusion.
 	ErrOtherLaunch = errors.New("participant: request for another launch")
+	// ErrUncertain: a write of this launch ended without a result, so nobody in it can say what
+	// is on the disk. A Ledger and a fence.Flusher tell it, and only the next launch can know more.
+	ErrUncertain = errors.New("participant: a write of this launch has an uncertain end")
 	// ErrBusy: another request is being answered. Nothing was looked at.
 	ErrBusy = errors.New("participant: at another request")
 	// ErrUnknownPredecessor is UNKNOWN_PREDECESSOR: nothing was stopped.

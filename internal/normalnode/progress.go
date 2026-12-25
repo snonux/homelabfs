@@ -129,6 +129,26 @@ func (t *progressTable) replaced(from record.Launch, s record.OriginStream, c ol
 	t.older[from][s] = append(kept, c)
 }
 
+// found keeps c as the lowest older one of from for s. The caller read it from this node's copy
+// of from's own stream, after a restart took what was kept here (retention_streams.go). One
+// that is not below all that is known says nothing new.
+func (t *progressTable) found(from record.Launch, s record.OriginStream, c olderCheckpoint) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	newest, known := t.latest[from][s]
+	kept := t.older[from][s]
+	if t.older == nil || !known || c.durable == 0 || c.durable >= newest.durable || len(kept) > 0 && kept[0].durable <= c.durable {
+		return
+	}
+	if t.older[from] == nil {
+		t.older[from] = map[record.OriginStream][]olderCheckpoint{}
+	}
+	if len(kept) == olderKept {
+		kept = kept[:olderKept-1] // the lower ones are those that the own copy reaches first
+	}
+	t.older[from][s] = append([]olderCheckpoint{{c.durable, slices.Clone(c.frame)}}, kept...)
+}
+
 // reached is told how far the own copy of each stream goes, and forgets the older checkpoints
 // that a higher one within the copy makes useless.
 func (t *progressTable) reached(through func(record.OriginStream) uint64) {

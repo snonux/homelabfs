@@ -340,6 +340,11 @@ It makes no VM and needs no root. The folder of `--vm` has `run.sh` (starts it),
 command as root in the guest) and `vm.pid` (qemu's); the guest has a pool `hfsdata0`. The head of
 the script says the rest.
 
+Its wait for a round's cut follows progress: a round syncs about 19,500 times before its trimmed
+cut, 0.3 ms each on ext4 and 4 to 5 ms on btrfs (7 s and 73 s on one machine, 2026-12-25), so
+only a round without a new acknowledgement for `HFS_POWERCUT_VM_WAIT` seconds (900) is stopped.
+The recorder's own times still bound the whole round.
+
 **It is no lab run and never counts as one.** Its `plan.sha256sums` names the script, by which
 `judge` knows it: every verdict says `NOT the lab`, and beside a lab run it is refused. `flush` is
 not measured there, so the whole is INCONCLUSIVE at best; read the verdict of each case.
@@ -560,9 +565,9 @@ never opened. Over all four `judge` says INCONCLUSIVE, only for r3's empty `flus
 - a cut in a start after its redo had written file data: `redo write` stops after the first frame,
   which wrote none in all 3 rounds; and a cut during a rebuild;
 - a write that failed inside a frame: 0 of 5 in `full`, so gc5's undo is not shown on the lab;
-- with trim: a cut in the start of a trimmed volume, in a volume's first trim or between two
-  unlinks of one trim, a full dataset, a lost floor commit, and the daemon's `trim` key (rc5;
-  [a window for most of it is prepared](Power-cut-trim-window.md));
+- with trim: a full dataset and a lost floor commit. A cut in the start of a trimmed volume, in a
+  volume's first trim, between two unlinks of one trim, and the daemon's `trim` key were cut
+  in [r6](Power-cut-trim-window.md#9-result-r6-of-2026-12-25) on 2026-12-25;
 - a disk that leaves out a sync, and a power loss of f3 itself.
 
 Rocky was down for 39 and 22 min. After r5 its start waited for memory until
