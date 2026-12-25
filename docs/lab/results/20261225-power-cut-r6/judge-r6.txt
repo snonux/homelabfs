@@ -1,0 +1,58 @@
+PASS runs
+  power-cut-20261225-r6: rounds 1 to 12, FreeBSD binary aac23e60f978
+  nothing else was read: every run that began has to be given, also one that ended early
+PASS write
+  round 1 reuse: rebuilt, not reused: storage: kept store not reused: redo source sequence 1688: IO: payload block checksum mismatch: block 0: block 0 of f000103 stands at the checkpoint (after 438); command 439 was the first to rewrite it
+  round 7 reuse: rebuilt, not reused: storage: kept store not reused: redo source sequence 1994: IO: payload block checksum mismatch: block 0: block 0 of f000112 stands at the checkpoint (after 521); command 522 was the first to rewrite it
+  round 8 reuse: rebuilt, not reused: storage: kept store not reused: redo source sequence 1165: IO: payload block checksum mismatch: block 0: block 0 of f000078 stands at the checkpoint (after 308); command 309 was the first to rewrite it
+  round 9 reuse: rebuilt, not reused: storage: kept store not reused: redo source sequence 1985: IO: payload block checksum mismatch: block 0: block 0 of f000130 stands at the checkpoint (after 521); command 522 was the first to rewrite it
+  round 10 reuse: rebuilt, not reused: storage: kept store not reused: redo source sequence 1349: IO: payload block checksum mismatch: block 1: block 1 of f000083 stands at the checkpoint (after 352); command 353 was the first to rewrite it
+  24 samples, 16 needed
+  blocks behind the rebuilds: 5 at the checkpoint, 0 at a version since the checkpoint, 0 a mix
+PASS checkpoint
+  round 2 commit: rebuilt, not reused: storage: kept store not reused: redo source sequence 991: IO: payload block checksum mismatch: block 1: block 1 of f000066 holds what command 262 gave it (a version since the checkpoint; checkpoint after 258)
+  round 6 commit: rebuilt, not reused: storage: kept store not reused: redo source sequence 887: IO: payload block checksum mismatch: block 1: block 1 of f000063 holds what command 231 gave it (a version since the checkpoint; checkpoint after 228)
+  round 10 commit: rebuilt, not reused: storage: kept store not reused: redo source sequence 926: IO: payload block checksum mismatch: block 0: block 0 of f000071 holds what command 245 gave it (a version since the checkpoint; checkpoint after 243)
+  12 samples, 8 needed
+  blocks behind the rebuilds: 0 at the checkpoint, 3 at a version since the checkpoint, 0 a mix
+PASS rotation
+  12 samples, 6 needed
+PASS tear
+  144 samples, 96 needed
+PASS trimmed-start
+  round 2 start: 1 blocks accepted by the redo merge rule
+  round 3 start: 1 blocks accepted by the redo merge rule
+  round 6 start: 1 blocks accepted by the redo merge rule
+  round 9 start: never stood at storage.payload-written: reused: the redo wrote no file data
+  10 samples, 8 needed
+  0 of 11 starts rebuilt and were not cut in their start
+PASS first-trim
+  12 samples, 6 needed
+  0 of 12 starts rebuilt and were not cut in their start
+PASS daemon
+  12 samples, 8 needed
+  4 cuts fell into a start of the daemon, 2 needed
+  0 of 6 starts rebuilt and were not cut in their start
+COUNTED torn tails
+  tear4k: 0 of 48 streams end in half a frame
+  tear66k: 0 of 48 streams end in half a frame
+  tear1m: 9 of 48 streams end in half a frame
+  volumes: 0 of 84 starts were refused for half a frame
+  round 1 tear1m.0: 524288 of 1048576 bytes of a frame
+  round 2 tear1m.2: 786432 of 1048576 bytes of a frame
+  round 4 tear1m.3: 524288 of 1048576 bytes of a frame
+  round 5 tear1m.1: 655360 of 1048576 bytes of a frame
+  round 8 tear1m.3: 524288 of 1048576 bytes of a frame
+  round 9 tear1m.2: 655360 of 1048576 bytes of a frame
+  round 10 tear1m.0: 393216 of 1048576 bytes of a frame
+  round 11 tear1m.0: 524288 of 1048576 bytes of a frame
+  round 12 tear1m.3: 262144 of 1048576 bytes of a frame
+PASS flush
+  200 appends each: 204 syncs of the image with fsync, 4 without
+INCONCLUSIVE full
+  0 of 4 attempts
+COUNTED full inside a frame
+  0 of 0 attempts with a write that failed inside a frame, at 0 different sizes
+INCONCLUSIVE all
+  12 of 12 rounds count, 8 needed
+  full is INCONCLUSIVE

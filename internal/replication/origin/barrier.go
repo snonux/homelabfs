@@ -249,6 +249,8 @@ func (o *Origin) sendBarrier(ctx context.Context, b *barrierOp) error {
 func (o *Origin) gate(err error) {
 	if o.blocked == nil || errors.Is(o.blocked, ErrAway) {
 		o.block(err)
+	} else if o.bars == nil && !errors.Is(err, ErrStopped) {
+		o.bars = err // behind a stop, which stays the reason that is told
 	}
 	for _, b := range o.barriers {
 		if !b.finished {

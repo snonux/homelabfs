@@ -47,21 +47,25 @@ func (c *CatchUp) startTrims(ctx context.Context, a record.NormalAuthority, r *c
 		return fmt.Errorf("retention needs a stream with more or larger instances: %w", err)
 	}
 	c.transport.table.keepOlder()
+	c.looked(nil)
 	r.trims = &retentionGC{o: RetentionOptions{Stream: r.own.Stream(), Journal: c.roles.Journal, Backend: c.journals.backend, Intents: c.journals.backend, IntentDir: reclaimDirectory,
 		Leases: o.Leases, Exclusive: r.own.Exclusive, WindowFrames: o.WindowFrames, ReleaseTimeout: o.ReleaseTimeout, Records: o.Records},
-		self: c.self, repl: c.repl, sender: r.delivery.sender, src: r.own.OriginSource, generation: r.generation, checkpoints: c.transport.table.checkpoint, within: c.transport.table.within, releases: r.release, room: c.releaseRoom(r)}
+		self: c.self, repl: c.repl, sender: r.delivery.sender, src: r.own.OriginSource, generation: r.generation, checkpoints: c.transport.table.checkpoint, within: c.transport.table.within, found: c.transport.table.found, releases: r.release, room: c.releaseRoom(r)}
 	return nil
 }
 
-// releaseRoom asks once for the release of a trim, its intent and its anchor (write_floor.go).
-// Without room the release waits for a later pass, and nothing else
-// does. The caller holds the own stream's lock. The receiver writes nothing between the question
-// and the end of the write either, else both could take the same room, that of the open slot.
+// releaseRoom asks once for the release of a trim, its intent and its anchor (write_floor.go),
+// above what the releases of the other streams hold (trim_hold.go). Refused, the release waits
+// for a later pass, and nothing else does. The caller holds the own stream's lock. The receiver
+// writes nothing between the question and the end of the write either, else both could take the
+// same room, that of the open slot.
 func (c *CatchUp) releaseRoom(r *catchUpRound) func(gcTarget, func() error) error {
 	return func(target gcTarget, write func() error) error {
 		asked := func() error {
-			if !c.roles.room.sparesTrim(context.Background(), ownRelease) {
-				return fmt.Errorf("%w: the release of a trim waits for room", ErrWriteFloor)
+			room := c.roles.room.with(c.holdBut(target.stream))
+			room.by = c.heldBy(target.stream)
+			if err := room.release(context.Background()); err != nil {
+				return err
 			}
 			return write()
 		}
@@ -150,12 +154,14 @@ func (c *CatchUp) trimAll(ctx context.Context) {
 		c.recordTrim(r.own.Stream(), gcPass{err: fmt.Errorf("retention needs every earlier journal: %w", r.unknown)})
 		return
 	}
-	for _, target := range r.targets() {
+	targets := r.targets()
+	for _, target := range targets {
 		if ctx.Err() != nil || c.trimsStopped() {
 			return
 		}
 		c.recordTrim(target.stream, r.trims.passOn(ctx, target))
 	}
+	c.looked(targets)
 }
 
 func (c *CatchUp) runTrims(ctx context.Context) {
@@ -184,6 +190,7 @@ func (c *CatchUp) recordTrim(s record.OriginStream, p gcPass) {
 		c.trims[s] = o
 	}
 	o.record(p)
+	c.noteRelease(s, p)
 	if p.stop != nil {
 		c.stopped = p.stop
 	}
@@ -277,22 +284,19 @@ func (t *gcTrim) releasable(ev receiver.CopyEvidence) bool {
 }
 
 // copyInput adds the copy's frames and base and the checkpoints that the other
-// replicas reported for its stream. A replica without one blocks the trim. If a
-// replica has confirmed more than the copy holds, its newest checkpoint names a
-// frame that this node cannot compare. Then the newest one within the copy counts:
-// a node that is low on disk gets no more frames, and must trim all the same.
+// replicas reported for its stream (standIn). A replica without one blocks the trim.
 func (t *gcTrim) copyInput(ctx context.Context, in delivery.Input, src *segment.OriginSource) (delivery.Input, error) {
 	if as := src.Anchors(); len(as) > 0 {
 		top := as[len(as)-1]
 		in.Bases = append(in.Bases, delivery.Base{Holder: t.g.self, Stream: t.stream(), First: top.First, LastHash: top.LastHash})
 	}
 	for _, l := range in.Replicas {
-		frame := t.g.checkpoints(l, t.stream())
-		if frame == nil {
-			continue // nor does an older one count then
+		frame, err := t.standIn(ctx, l, lastOf(src))
+		if err != nil {
+			return in, err
 		}
-		if older := t.g.within(l, t.stream(), lastOf(src)); older != nil {
-			frame = older
+		if frame == nil {
+			continue
 		}
 		r, err := record.DecodeNormal(frame)
 		if err != nil {
@@ -323,4 +327,67 @@ func (t *gcTrim) copyInput(ctx context.Context, in delivery.Input, src *segment.
 		}
 		in.Frames = append(in.Frames, delivery.Frame{Ref: ref, Bytes: int64(len(b))})
 	}
+}
+
+// standIn is the checkpoint of the replica l that counts for the copy of this stream, which ends
+// at end; nil when l reported none. If l has confirmed more than the copy holds, its newest one
+// names a frame that this node cannot compare. Then the newest one within the copy counts: a
+// node that is low on disk gets no more frames, and must trim all the same. The table has it
+// (progress.go), or after a restart this node's copy of l's own stream, where it is a frame.
+func (t *gcTrim) standIn(ctx context.Context, l record.Launch, end uint64) ([]byte, error) {
+	newest := t.g.checkpoints(l, t.stream())
+	if newest == nil {
+		return nil, nil // nor does an older one count then
+	}
+	if older := t.g.within(l, t.stream(), end); older != nil {
+		return older, nil
+	}
+	r, err := record.DecodeNormal(newest)
+	if err != nil {
+		return nil, err
+	}
+	if older := t.olderInCopy(ctx, l, r.Stream, end); older != nil {
+		return older, nil
+	}
+	return newest, nil
+}
+
+// olderInCopy reads this node's copy of own, the stream of l that holds its checkpoints, for the
+// newest one that l wrote about this stream and that ends at or below end. What a lifetime has
+// confirmed only grows, so it stays true. It returns nil when the copy holds none or cannot be
+// read: then the trim waits, as it did before.
+func (t *gcTrim) olderInCopy(ctx context.Context, l record.Launch, own record.OriginStream, end uint64) []byte {
+	if t.g.found == nil || t.target.copies == nil {
+		return nil
+	}
+	src, err := t.target.copies.Copy(own)
+	if err != nil {
+		return nil
+	}
+	cur, err := src.Cursor(ctx, nil)
+	if err != nil {
+		return nil
+	}
+	var best olderCheckpoint
+	for {
+		b, ref, err := cur.Next(ctx)
+		if err != nil {
+			break // the end, or a copy that cannot be read: what was found before it is a frame of l all the same
+		}
+		if ref.Kind != record.NormalFrontierKind {
+			continue
+		}
+		r, err := record.DecodeNormal(b)
+		if err != nil || r.Creator != l {
+			continue
+		}
+		if f, err := receiver.ValidateCheckpoint(r); err == nil && f.Stream == t.stream() && f.Durable <= end && f.Durable >= best.durable {
+			best = olderCheckpoint{f.Durable, b}
+		}
+	}
+	if best.durable == 0 {
+		return nil
+	}
+	t.g.found(l, t.stream(), best)
+	return best.frame
 }

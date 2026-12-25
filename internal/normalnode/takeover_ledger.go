@@ -16,7 +16,7 @@ import (
 var (
 	errNoLedger = errors.New("normalnode: this node keeps no journals that a takeover can ask for")
 	// errUncertainWrite: only a new start can tell whether the frame is on the disk.
-	errUncertainWrite = errors.New("normalnode: a write of this launch ended without a result")
+	errUncertainWrite = fmt.Errorf("normalnode: a frame of this launch: %w", participant.ErrUncertain)
 	// errTrimmed: this node had frames, and none that it could name is left.
 	errTrimmed = errors.New("normalnode: every frame of this node under the authority was trimmed")
 )
@@ -36,7 +36,7 @@ type streamLedger struct {
 func (n *Node) ledgerFor(authority record.NormalAuthority, self record.Launch) participant.Ledger {
 	if n.repl.roles != nil {
 		if journals, ok := n.repl.roles.cfg.Journals.(*SharedJournals); ok {
-			return streamLedger{journals, authority, self.Node, n.repl.roles.cfg.Journal}
+			return partnerLedger{streamLedger{journals, authority, self.Node, n.repl.roles.cfg.Journal}, &n.repl.roles.partners}
 		}
 	}
 	return noLedger{}

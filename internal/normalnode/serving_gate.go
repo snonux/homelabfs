@@ -92,11 +92,18 @@ func (s *roleState) takeGate(c *closure) error {
 	if err != nil {
 		return err
 	}
-	issued, ok := right.Flusher().(*sequencer.Issued)
-	if !ok || issued == nil {
+	issued := grantsOf(right)
+	if issued == nil {
 		return fmt.Errorf("%w: the right of A has no count of its grants", ErrNotReady)
 	}
 	c.serial.gate, c.issued = right, issued
+	if c.runs != nil { // a transaction is A's own work, so its steps are the origin's too
+		choice, err := s.rights[c.hash].of(fence.OriginChoice)
+		if err != nil {
+			return err
+		}
+		c.runs.rights = []*fence.Participant{right, choice}
+	}
 	return nil
 }
 
@@ -149,17 +156,17 @@ func (c *closure) cancelStopped(ctx context.Context, header record.ControlHeader
 	})
 }
 
-// gateStopped is why A's right under the installed authority hash is gone, or nil; nil on
-// every other node.
-func (r *Replication) gateStopped(hash record.Hash) error {
+// gateRight takes A's right under the installed authority hash until leave, or says why it is
+// gone. Every other node has none, and there it does nothing.
+func (r *Replication) gateRight(hash record.Hash) (leave func(), err error) {
 	if r.roles == nil {
-		return nil
+		return func() {}, nil
 	}
 	cl, err := r.roles.closureFor(hash)
 	if err != nil {
-		return nil // not A
+		return func() {}, nil // not A
 	}
-	return cl.serial.stopped()
+	return cl.serial.enter()
 }
 
 // partnerRight takes the right of B's memory under the authority hash until done is called.

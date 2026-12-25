@@ -120,7 +120,8 @@ func (d *diskRoom) spares(ctx context.Context, size int) bool {
 //
 // The value is how many small files must fit above the slot: the frame, and all that comes after it
 // on the way to an unlink. So none takes the room of what it makes way for, and a trim of this
-// node, which gives room back without any other, needs the least.
+// node, which gives room back without any other, needs the least. What the releases of this node
+// that wait add to it, and take from it, is in trim_hold.go.
 type trimFrame uint64
 
 const (
@@ -129,36 +130,26 @@ const (
 	ownRelease trimFrame = 3 + iota
 	awaitedCheckpoint
 	copiedRelease
-	copiedCheckpoint
+	// chainCheckpoints are the checkpoints in front of another node's release that a node still
+	// has room for, after the copies of checkpoints brought it down as far as they go (L2).
+	chainCheckpoints = 4
+	// copiedCheckpoint stands in front of a release, since a copy takes frames in order.
+	copiedCheckpoint = copiedRelease + 1 + chainCheckpoints
 	// smallFile is one of them on the disk.
 	smallFile = segment.CheckpointRoomBytes + floorFrameDisk
 )
 
+// The three questions of a node of which no release waits.
 func (d *diskRoom) sparesTrim(ctx context.Context, f trimFrame) bool {
-	if d == nil {
-		return true
-	}
-	s, err := d.ask(ctx)
-	return err == nil && s.Free >= d.slot+d.run.Load()+uint64(f)*smallFile
+	return d.with(trimHold{}).sparesTrim(ctx, f)
 }
 
-// sparesCheckpoint is spares for a receiver checkpoint of this node. awaited: a trim waits for it.
 func (d *diskRoom) sparesCheckpoint(ctx context.Context, awaited bool) bool {
-	if awaited {
-		return d.sparesTrim(ctx, awaitedCheckpoint)
-	}
-	return d.spares(ctx, segment.CheckpointRoomBytes)
+	return d.with(trimHold{}).sparesCheckpoint(ctx, awaited)
 }
 
-// sparesCopy is spares for a frame of size bytes in the copy of another node's stream.
 func (d *diskRoom) sparesCopy(ctx context.Context, size int, frame receiver.CopyFrame) bool {
-	switch {
-	case frame == receiver.CopiedCheckpoint && size <= segment.CheckpointRoomBytes:
-		return d.sparesTrim(ctx, copiedCheckpoint)
-	case frame == receiver.CopiedRelease && size <= segment.CheckpointRoomBytes:
-		return d.sparesTrim(ctx, copiedRelease)
-	}
-	return d.spares(ctx, size)
+	return d.with(trimHold{}).sparesCopy(ctx, size, frame)
 }
 
 // sparesAgain is asked before the creators send again what found no room. It wants the room of a

@@ -103,7 +103,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 		case "alloc", "Ledger()":
 			return name == "Place" || name == "Install"
 		}
-		return slices.Contains([]string{"serial", "machine", "recipient", "sequence", "sequenceThen"}, name)
+		return slices.Contains([]string{"Exclusive", "serial", "machine", "recipient", "sequence", "sequenceThen"}, name)
 	}), map[string][]string{
 		"a number, not the stream": {
 			"answers.go answer.acceptance: a.serial",
@@ -118,6 +118,11 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"progress.go progressTable.take: old.sequence",
 			"retention_own.go ownEvidencePins: c.sequence",
 			"slot_holder.go closure.checkHolder: hold.serial",
+		},
+		"a CREATE, or a store with one writer": {
+			"client_intent.go commandOf: a.Exclusive",
+			"client_intent.go intentOf: Flags.Exclusive",
+			"roles.go StoreBaseline.Baseline: b.Exclusive",
 		},
 		"under the right": {
 			"answers.go closure.answerAgain: carrier.Data",
@@ -139,6 +144,9 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"inbound.go closure.accept: carrier.Data",
 			"inbound.go closure.accept: serial.Ledger",
 			"inbound.go closure.asserted: machine.Choose",
+			"run_own.go closure.ownAccepted: c.sequence", // an own write of A: B's acceptance, kept and stepped in c.sequence, which has the right
+			"run_own.go closure.stepOwn: machine.Choose", // inside that c.sequence
+			"run_own.go closure.stepOwn: machine.Protect",
 			"inbound.go closure.asserted: machine.Protect",
 			"inbound.go closure.asserted: recipient.Choose",
 			"inbound.go closure.asserted: recipient.Result",
@@ -192,7 +200,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"closure.go roleState.sequencer: machine.Unfinished",
 			"closure.go roleState.sequencer: serial.Ledger",
 			"closure.go roleState.stream: c.serial",
-			"serving_gate.go Replication.gateStopped: serial.stopped",
+			"serving_gate.go Replication.gateRight: serial.enter",
 			"serving_gate.go roleState.takeGate: serial.gate",
 			"slot_holder.go Replication.SlotWait: machine.Unfinished",
 			"slot_holder.go Replication.SlotWait: serial.stopped",
@@ -217,7 +225,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"serving_gate.go closure.denyStopped: machine.InUse",
 			"serving_gate.go closure.denyStopped: serial.quiet",
 		},
-		"with runs, which exclude the rights": {
+		"with runs, under the right": {
 			"run_roles.go closure.drive: serial.Sequence",
 			"run_roles.go closure.sequence: serial.Sequence",
 			"run_roles.go roleState.machineWithRuns: c.machine",
@@ -225,9 +233,19 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"run_roles.go roleState.machineWithRuns: machine.HeldBy",
 			"run_roles.go roleState.machineWithRuns: machine.Last",
 			"run_roles.go roleState.machineWithRuns: machine.Stuck",
-			"run_roles.go roleState.machineWithRuns: serial.Sequence",
 			"run_roles.go roleState.reserve: serial.Sequence",
 			"run_roles.go runNetwork.Grant: PublishedLog.Grant",
+			"serving_runs.go closure.lockedOrder: serial.Sequence",
+		},
+		"beside the roles, without a right: it grants, accepts, selects and publishes nothing": { // C50
+			"catchup.go catchUpRound.flush: own.Exclusive", // checkpoints of the receiver
+			"retention.go Node.startRetention: o.Exclusive",
+			"retention.go gcTrim.run: o.Exclusive",             // the trim and its release
+			"retention_cleanup.go gcTrim.compact: o.Exclusive", // its cleaning
+			"retention_streams.go CatchUp.releaseRoom: receiver.Exclusive",
+			"retention_streams.go CatchUp.reserve: own.Exclusive",
+			"retention_streams.go CatchUp.startTrims: own.Exclusive",
+			"retention_streams.go gcTrim.runCopy: o.Exclusive", // the trim of a copy, whose release is in the own stream
 		},
 		"A's own origin, under OriginChoice": {
 			"serving_gate.go ownerStream.Place: alloc.Place",
@@ -278,6 +296,9 @@ func TestWhoShowsACut(t *testing.T) {
 			"client_retire.go checkpointer.leaving: view.Retirable",
 			"client_retire.go closure.behind: published.complete",
 			"client_retire.go roleState.makesRoom: published.Newest",
+		},
+		"not A's view: B's ordinary role names the type of what it is asked, and reads no disk there": {
+			"run_partner_release.go KeptPartner.VerifyCoverage: memory.Coverage",
 		},
 		"not A's view": {
 			"client_calls.go Client.claim: c.view",

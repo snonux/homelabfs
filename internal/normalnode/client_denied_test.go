@@ -83,7 +83,7 @@ func TestClientAdmissionIsFull(t *testing.T) {
 func TestClientDenialIsLost(t *testing.T) {
 	c := newClientWorld(t, 9701, time.Second)
 	free := c.fill()
-	c.net.lose = func(f transport.Frame) bool {
+	c.net.lose.set(func(f transport.Frame) bool {
 		m, err := record.DecodeControl(f.Body)
 		if err != nil || f.Session != c.ac {
 			return false
@@ -95,7 +95,7 @@ func TestClientDenialIsLost(t *testing.T) {
 			}
 		}
 		return reply
-	}
+	})
 	if code := c.creates(roleC, "one"); code != fsapi.IO {
 		t.Errorf("%v, want in doubt", code)
 	}
@@ -114,10 +114,10 @@ func TestClientDenialIsLost(t *testing.T) {
 // can still be done, so A sends none and the error ends the session (SessionCarrier.fail).
 func TestRequestInUseIsNotDenied(t *testing.T) {
 	c := newClientWorld(t, 9702, time.Second)
-	c.net.lose = func(f transport.Frame) bool { // C never answers the grant
+	c.net.lose.set(func(f transport.Frame) bool { // C never answers the grant
 		ref, err := record.NormalReference(f.Body)
 		return err == nil && ref.Kind == record.NormalGrantKind
-	}
+	})
 	if _, err := c.create(roleC, "one"); err != nil {
 		t.Fatal(err)
 	}

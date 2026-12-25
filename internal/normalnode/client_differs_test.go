@@ -150,7 +150,7 @@ func TestPlanOfAnotherObjectSessionLost(t *testing.T) {
 		code := c.asks(roleC, c.unlinks(roleC, "a", b), b)
 		c.net.settle()
 		n := seen()
-		c.net.lose = nil
+		c.net.lose.set(nil)
 		if k > 0 && n >= k {
 			c.away(roleC, c.ac)
 			c.net.settle()

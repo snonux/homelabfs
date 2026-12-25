@@ -1,0 +1,8 @@
+2026/12/25 10:38:51 fsservice: start: reuse reused=false refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/25 10:38:51 fsservice: start: reuse reused=false refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/25 10:38:51 fsservice: start: reuse reused=false refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/25 10:38:51 fsservice: start: history used: Apply.MaxFrames 2, journal bytes 797, Storage.Limits.Operations 0, Segment.Recovery.Limits.Segments 1
+2026/12/25 10:39:06 fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/25 10:39:06 fsservice: start: history used: Apply.MaxFrames 56, journal bytes 39197, Storage.Limits.Operations 39, Segment.Recovery.Limits.Segments 1
+2026/12/25 10:39:12 fsservice: start: reuse reused=false refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/25 10:39:14 fsservice: start: history used: Apply.MaxFrames 2714, journal bytes 2200751, Storage.Limits.Operations 57, Segment.Recovery.Limits.Segments 21

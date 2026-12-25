@@ -189,7 +189,7 @@ func TestClientOperationSessionLost(t *testing.T) {
 				code := c.done(roleC, change(c.rootOf(roleC), file, c.authority.Volumes[0].Volume)).Code
 				c.net.settle()
 				n := seen()
-				c.net.lose = nil
+				c.net.lose.set(nil)
 				if k > 0 && n >= k {
 					c.away(roleC, c.ac)
 					c.net.settle()
@@ -448,7 +448,7 @@ func (h *history) run(loses bool, step func(*history, int, *rand.Rand), names []
 	t, seed := h.t, h.seed
 	if loses {
 		k, n := int64(rand.New(rand.NewPCG(seed, 1)).IntN(40)+5), atomic.Int64{}
-		h.net.lose = func(f transport.Frame) bool {
+		h.net.lose.set(func(f transport.Frame) bool {
 			if f.Session != h.ac {
 				return false
 			}
@@ -458,7 +458,7 @@ func (h *history) run(loses bool, step func(*history, int, *rand.Rand), names []
 				go h.nodes[roleC].r.CloseSession(h.ac)
 			}
 			return at >= k
-		}
+		})
 	}
 	before := len(h.trace.Calls)
 	var workers sync.WaitGroup
@@ -476,7 +476,7 @@ func (h *history) run(loses bool, step func(*history, int, *rand.Rand), names []
 	workers.Wait()
 	h.net.settle()
 	if loses {
-		h.net.lose = nil
+		h.net.lose.set(nil)
 		h.away(roleC, h.ac)
 		h.net.settle()
 		h.net.open(roleA, roleC)

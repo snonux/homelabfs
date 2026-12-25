@@ -57,6 +57,8 @@ A *cut* is a slot with the certificate that selected it. A reader learns one fro
    The refused install says the same. It never ends by itself, and the node may still be B or C.
    - *Decided* is what the process was told: an INSTALL of the COMMIT is protected, or the transaction was adopted
      as a COMMIT. Else the status says that it was not told, and that the disks say it. It never says "not decided".
+   - A takeover that stops A's rights ends the service too, and the status begins there, before any install
+     ([Takeover, part 14](../Takeover/14-the-rights-of-a-serving-node.md#the-transaction-service)).
    - The status is `Replication.RestartWait`. No loop of a daemon reports it yet; a daemon logs the refused install.
    - A closure that is held for published claims alone has no such status: a retirement can give it back.
 6. **Not here:** the checkpoint and the snapshot, which refuse a chain with phase slots (4d-6), and a log that a

@@ -223,7 +223,7 @@ func TestLook4d4cAnInstallThatEndsARunAtEachFrame(t *testing.T) {
 		a, cl := r.nodes[roleA].r, r.closure()
 		var mu sync.Mutex
 		passed, lost := 0, 0
-		r.net.lose = func(f transport.Frame) bool {
+		r.net.lose.set(func(f transport.Frame) bool {
 			if !r.lookBetweenAB(f) {
 				return false
 			}
@@ -235,7 +235,7 @@ func TestLook4d4cAnInstallThatEndsARunAtEachFrame(t *testing.T) {
 			}
 			lost++
 			return true
-		}
+		})
 		before := cl.serial.Next()
 		c := r.rename(1, "one", "two")
 		for seen, quiet := -1, 0; quiet < 2; { // until the run is over, or nothing goes any more

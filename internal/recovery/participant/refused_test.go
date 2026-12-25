@@ -435,6 +435,7 @@ func TestRefusedOfManyErrors(t *testing.T) {
 		{"PERSON(store-failed)", []error{errNotStored, syscall.ENOSPC, ErrFailed}},
 		{"PERSON(store-failed)", []error{context.Canceled, fence.ErrFailed}},
 		{"PERSON(coordination-denied)", []error{ErrNotYet, promise.ErrIncomplete, promise.ErrGrantDenied}},
+		{"PERSON(write-uncertain)", []error{context.Canceled, ErrUncertain, ErrFailed}},
 		{"PERSON(damage)", []error{never(ReasonRetired, 0), promise.ErrQuarantined}},
 		{"PERSON(other)", []error{&RevisionAhead{Promise: 3}}}, // without its number
 		{"PERSON(other)", []error{never(ReasonRevision, 0)}},

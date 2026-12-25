@@ -696,7 +696,7 @@ func TestClientCheckpointCutBetweenQueuedSlots(t *testing.T) {
 	defer openB() // a failed test must not leave the world waiting
 	defer openC()
 	arrived := map[fsapi.UUID]chan struct{}{c.ac: make(chan struct{}), c.sessionOf(roleB): make(chan struct{})}
-	c.net.lose = func(f transport.Frame) bool {
+	c.net.lose.set(func(f transport.Frame) bool {
 		if r, err := record.DecodeNormal(f.Body); err == nil {
 			if _, choice := r.Payload.(record.OriginChoice); choice {
 				close(arrived[f.Session])
@@ -704,7 +704,7 @@ func TestClientCheckpointCutBetweenQueuedSlots(t *testing.T) {
 			}
 		}
 		return false
-	}
+	})
 	of := func(node int, name string) *fsapi.Request {
 		r, err := c.create(node, name)
 		if err != nil {
@@ -787,7 +787,7 @@ func TestClientCheckpointBehindAnOpenSlot(t *testing.T) {
 	open := sync.OnceFunc(func() { close(gate) })
 	defer open()
 	there := sync.OnceFunc(func() { close(arrived) })
-	c.net.lose = func(f transport.Frame) bool {
+	c.net.lose.set(func(f transport.Frame) bool {
 		if r, err := record.DecodeNormal(f.Body); err == nil {
 			if _, choice := r.Payload.(record.OriginChoice); choice {
 				there()
@@ -795,7 +795,7 @@ func TestClientCheckpointBehindAnOpenSlot(t *testing.T) {
 			}
 		}
 		return false
-	}
+	})
 	r, err := c.create(roleC, "two")
 	if err != nil {
 		t.Fatal(err)

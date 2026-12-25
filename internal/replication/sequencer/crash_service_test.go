@@ -183,7 +183,7 @@ func (s *crashService) at() string {
 // service. Its successor, on the same node or another, resumes it: what was decided stays,
 // an answer never changes, and the file is at the one place that the answers say.
 func TestTheServiceDiesAndItsSuccessorGoesOn(t *testing.T) {
-	const parts, stride = 4, 9
+	parts, stride := 4, shortStride(9)
 	for part := range parts {
 		t.Run(fmt.Sprint(part), func(t *testing.T) {
 			t.Parallel()

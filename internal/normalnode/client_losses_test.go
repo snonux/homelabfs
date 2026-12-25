@@ -69,15 +69,15 @@ func TestClientLossDuringTheReturn(t *testing.T) {
 					c.net.settle()
 					var count atomic.Int64
 					first := c.ac
-					c.net.lose = func(f transport.Frame) bool {
+					c.net.lose.set(func(f transport.Frame) bool {
 						toC := f.Source == c.nodes[roleC].launch.Node || f.Destination == c.nodes[roleC].launch.Node
 						return toC && (f.Session == first || count.Add(1) >= j)
-					}
+					})
 					second := c.net.open(roleA, roleC)
 					c.net.settle()
 					c.away(roleC, second)
 					c.net.settle()
-					c.net.lose = nil
+					c.net.lose.set(nil)
 					c.net.open(roleA, roleC)
 					if c.ends(fmt.Sprintf("cut %d, then %d", k, j), code) {
 						applied.Add(1)
@@ -111,7 +111,7 @@ func TestClientAInstallsAgain(t *testing.T) {
 		c.nodes[roleB].r.CloseSession(ab)
 		code := c.code(r)
 		c.net.settle()
-		c.net.lose = nil
+		c.net.lose.set(nil)
 		c.net.open(roleA, roleB)
 		c.net.open(roleA, roleC)
 		c.ends(fmt.Sprintf("cut %d", k), code)
@@ -308,7 +308,7 @@ func (m *model) twoLosses(rng *rand.Rand, both bool, losses *atomic.Int64) {
 	dead := map[fsapi.UUID]bool{}
 	left := map[fsapi.UUID]int{} // messages until a session is lost
 	other := m.sessionOf(m.other)
-	m.net.lose = func(f transport.Frame) bool {
+	m.net.lose.set(func(f transport.Frame) bool {
 		if m.network(f) {
 			if both {
 				mu.Lock()
@@ -327,7 +327,7 @@ func (m *model) twoLosses(rng *rand.Rand, both bool, losses *atomic.Int64) {
 			}
 		}
 		return dead[f.Session]
-	}
+	})
 	var done sync.WaitGroup
 	for _, node := range []int{roleB, roleC} {
 		for _, read := range []bool{false, true} {

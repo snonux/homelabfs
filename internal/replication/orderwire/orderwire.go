@@ -20,6 +20,9 @@ var (
 	ErrRole = errors.New("orderwire: not for this node's role")
 	// ErrNotOpened is a grant to B whose certificates nobody noted (Opened).
 	ErrNotOpened = errors.New("orderwire: a grant to B without its certificates")
+	// ErrNoCertificate: A would send B the result of a write of its own, and does not hold
+	// its certificate of that slot, which goes before it.
+	ErrNoCertificate = errors.New("orderwire: a result of A's own without its certificate")
 )
 
 // Sender sends to one peer on one session. The peer gets what one Sender sent in this
@@ -48,6 +51,10 @@ type Config struct {
 	// one of B's roles. A and B need it. No method is called with it held, except those
 	// that say so.
 	Locked func(ctx context.Context, step func() error) error
+	// Right is B's right to be the memory, which a takeover stops: B takes it before each step, and
+	// calls leave when what it answers is sent. An error stops the Partner for good. Nil: nobody
+	// is asked. It may not wait.
+	Right func() (leave func(), err error)
 	// Deliver takes a message for a phase role of this node other than B's memory.
 	Deliver func(context.Context, origintxn.Message) error
 	// Said is called on A after each word of B, so also after each READY with B: a run may
@@ -55,6 +62,10 @@ type Config struct {
 	// gets its answer. The messages of a phase slot go again by themselves (Ready). err is a
 	// failure to read certificates back, which may pass. Nil: nobody asks.
 	Said func(ctx context.Context, err error)
+	// Frame gives A a frame that it retains. A needs it for a write of its own: its
+	// certificate of the slot goes to B directly before the origin's result. Nil: A sends no
+	// result of its own, and one is refused.
+	Frame func(record.NormalRef) ([]byte, bool)
 }
 
 // End is one node's end.
@@ -88,7 +99,7 @@ func New(c Config) (*End, error) {
 		return nil, err
 	}
 	a, b := c.Self == c.Authority.Sequencer, c.Self == c.Authority.OwnerPartner
-	if a != (c.Machine != nil) || b != (c.Partner != nil) || (a || b) != (c.Locked != nil) || c.Deliver == nil {
+	if a != (c.Machine != nil) || b != (c.Partner != nil) || (a || b) != (c.Locked != nil) || c.Deliver == nil || c.Right != nil && !b {
 		return nil, fmt.Errorf("%w: A needs its Machine, B its Partner, both a lock", ErrRole)
 	}
 	if b && (c.Partner.Known().Authority != hash || c.Partner.Known().Launch != c.Self) {
@@ -178,9 +189,27 @@ func (e *End) Control(ctx context.Context, from record.Launch, payload any, s Se
 	return fmt.Errorf("%w: %T", ErrRole, payload)
 }
 
+// enter takes B's right until leave is called. false: a takeover stopped it, and B is lost now.
+func (e *End) enter(ctx context.Context) (leave func(), ok bool) {
+	if e.c.Right == nil {
+		return func() {}, true
+	}
+	leave, err := e.c.Right()
+	if err != nil {
+		_ = e.c.Locked(ctx, func() error { e.c.Partner.Stop(); return nil })
+		return func() {}, false
+	}
+	return leave, true
+}
+
 // learn takes A's certificates and answers. What B knows already may come again, also
 // beside an open slot; a B that is lost says so.
 func (e *End) learn(ctx context.Context, p record.OrderCertificates, s Sender) error {
+	leave, ok := e.enter(ctx)
+	defer leave()
+	if !ok {
+		return e.Say(ctx, s)
+	}
 	err := e.c.Locked(ctx, func() error { return e.c.Partner.Learn(p.Certificates) })
 	if err != nil && !e.lost(ctx) {
 		return err
@@ -204,6 +233,8 @@ func (e *End) flush(ctx context.Context, s Sender, word bool) error {
 	}
 	e.order.Lock()
 	defer e.order.Unlock()
+	leave, _ := e.enter(ctx) // stopped: nothing is left to send but that B is lost
+	defer leave()
 	var out []origintxn.Message
 	var k origintxn.OrderKnown
 	if err := e.c.Locked(ctx, func() error {
@@ -336,8 +367,33 @@ func (e *End) Data(ctx context.Context, to record.Launch, frame []byte, s Sender
 				return err
 			}
 		}
+		if err := e.certificateOf(ctx, frame, s); err != nil {
+			return err
+		}
 	}
 	return s.Data(ctx, frame)
+}
+
+// certificateOf sends B, directly before the result of a write of A's own, A's certificate
+// of that slot, each time that the result is sent: B needs it for RESULT_ACCEPT, and forgets
+// what waited with a session. Any other frame gets nothing before it.
+func (e *End) certificateOf(ctx context.Context, frame []byte, s Sender) error {
+	r, err := record.DecodeNormal(frame)
+	if err != nil {
+		return err
+	}
+	result, ok := r.Payload.(record.NormalResult)
+	if !ok {
+		return nil
+	}
+	if e.c.Frame == nil {
+		return ErrNoCertificate
+	}
+	certificate, held := e.c.Frame(result.Selected.Certificate)
+	if !held {
+		return fmt.Errorf("%w: A does not hold it", ErrNoCertificate)
+	}
+	return s.Data(ctx, certificate)
 }
 
 // opening returns the grant that frame opens at its memory m.
@@ -389,6 +445,13 @@ func (e *End) Send(ctx context.Context, m origintxn.Message, s Sender) error {
 // Frame takes a frame about a phase grant (Phase) that from created, and hands on the
 // message that it completes.
 func (e *End) Frame(ctx context.Context, from record.Launch, frame []byte, s Sender) error {
+	if e.c.Partner != nil {
+		leave, ok := e.enter(ctx)
+		defer leave()
+		if !ok {
+			return e.Say(ctx, s)
+		}
+	}
 	m, err := e.book.in(e.c.Self, from, frame)
 	if errors.Is(err, origintxn.ErrUnknown) && e.c.Partner != nil && e.lost(ctx) {
 		return e.Say(ctx, s) // this B was made again and never saw the grant

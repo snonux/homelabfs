@@ -132,6 +132,10 @@ type Config struct {
 	// sends again. It needs an A that answers CANCEL and repeats its answers.
 	Resume bool
 
+	// Evidence keeps the durable frames of an operation until its reply also without Resume,
+	// for Own: a sequencer that is its own origin reads the evidence of its slot there.
+	Evidence bool
+
 	// Right is asked before every step that chooses or tells what was chosen. Nil, the
 	// default, asks nobody.
 	Right Right
@@ -188,6 +192,7 @@ type Origin struct {
 	grants   map[record.NormalRef]*operation
 	barriers map[record.UUID]*barrierOp
 	blocked  error                 // set by block
+	bars     error                 // why no DECLINE is written either; set by block and gate
 	reported atomic.Pointer[error] // blocked, for readers that must not wait for mu
 	again    []*operation          // in doubt at the last Return: Resume sends them again
 	// forgotten is the newest cut of the operations that ForgetAnswered dropped, or nil.

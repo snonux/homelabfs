@@ -114,7 +114,13 @@ func (r *Replication) Data(ctx context.Context, header record.ControlHeader, fra
 		if err != nil {
 			return err
 		}
-		return toOrigin(ctx, o, ref.Kind, frame)
+		if err := toOrigin(ctx, o, ref.Kind, frame); err != nil || ref.Kind != record.NormalAcceptanceKind {
+			return err
+		}
+		if cl := r.ownClosure(header); cl != nil { // B's acceptance of A's own write feeds the Machine
+			return cl.ownAccepted(ctx, o, ref, frame)
+		}
+		return nil
 	case record.NormalFragmentKind, record.NormalChoiceKind, record.NormalResultKind:
 		cl, err := r.admitClosure(header)
 		if err != nil {

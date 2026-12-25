@@ -18,6 +18,7 @@ type Memory struct {
 	out       []Message
 	lost      bool
 	sealed    bool
+	stopped   bool             // a takeover stopped the right of this holder (Partner.Stop)
 	order     *memory.OneOrder // nil until Share
 	ended     func()           // Lose or Seal; nil: nobody asks (Partner)
 }
@@ -103,7 +104,7 @@ func (m *Memory) Handle(msg Message) error {
 	if m.lost {
 		return ErrLost
 	}
-	if m.sealed {
+	if m.sealed || m.stopped {
 		return ErrSealed
 	}
 	if msg.To != m.streams.self || m.order == nil {
