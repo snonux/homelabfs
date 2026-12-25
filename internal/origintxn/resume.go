@@ -52,7 +52,7 @@ func NewSuccessor(cfg Config, r *Recovered) (*Sequencer, error) {
 	if s.hash != r.successor {
 		return nil, fmt.Errorf("%w: the history was recovered for another authority", ErrRole)
 	}
-	if cfg.Order != nil && cfg.Order.Base() < r.generation {
+	if cfg.Order.Base() < r.generation {
 		return nil, fmt.Errorf("%w: the order's generations do not go on from the recovered one", ErrUnsupported)
 	}
 	if !r.started.CompareAndSwap(false, true) {
@@ -122,7 +122,7 @@ func (s *Sequencer) protectAgain(r *Recovered) error {
 		}
 	}
 	for _, t := range s.resuming {
-		if err := s.enqueue(t); err != nil {
+		if err := s.submit(t); err != nil {
 			return err
 		}
 	}

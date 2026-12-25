@@ -96,23 +96,26 @@ func (s *TransactionService) startRetirement(w retirementWaiter, status origintx
 			return sessionPending(w.session, status), false
 		}
 	}
-	if floor > status.Floor {
+	if err := s.seq.Together(func() error { // two runs could change places
+		if floor > status.Floor {
+			operation, err := s.operation()
+			if err != nil {
+				return err
+			}
+			if err := s.seq.RetireSession(s.self, operation, w.session, floor); err != nil {
+				return err
+			}
+		}
+		if !w.end {
+			return nil
+		}
 		operation, err := s.operation()
 		if err != nil {
-			return refuse(fsapi.TransactionIO)
+			return err
 		}
-		if err := s.seq.RetireSession(s.self, operation, w.session, floor); err != nil {
-			return refuse(retirementCode(err))
-		}
-	}
-	if w.end {
-		operation, err := s.operation()
-		if err != nil {
-			return refuse(fsapi.TransactionIO)
-		}
-		if err := s.seq.CloseSession(s.self, operation, w.session); err != nil {
-			return refuse(retirementCode(err))
-		}
+		return s.seq.CloseSession(s.self, operation, w.session)
+	}); err != nil {
+		return refuse(retirementCode(err))
 	}
 	return fsapi.SessionOutcome{}, true
 }
@@ -131,6 +134,8 @@ func (s *TransactionService) settleRetirements() {
 	for _, w := range s.retirements {
 		if out, ok := s.retired(w); ok {
 			finish(out, []*fsapi.Completion[fsapi.SessionOutcome]{w.completion})
+		} else if status := s.seq.Session(w.session); status.Open && status.Settled { // the Order refused the run
+			finish(fsapi.SessionOutcome{Session: w.session, State: fsapi.SessionRejected, RetiredThrough: status.Floor, Code: fsapi.AuthorityUnavailable}, []*fsapi.Completion[fsapi.SessionOutcome]{w.completion})
 		} else {
 			waiting = append(waiting, w)
 		}

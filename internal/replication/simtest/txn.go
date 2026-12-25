@@ -3,6 +3,7 @@ package simtest
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -107,16 +108,26 @@ func NewTxnWorldOn(carrier *World, o Node, bug origintxn.Bug) *TxnWorld {
 		w.domains[d.ID] = n
 		config = append(config, d)
 	}
+	order, err := origintxn.NewAlone(w.Closure, 0)
+	if err != nil {
+		w.fatal("txn order: %v", err)
+	}
+	baseline := record.Hash(sha256.Sum256([]byte("simtest txn baseline")))
 	streams := map[Node]*origintxn.Streams{}
 	for n := range nodeCount {
 		w.launches[n] = w.Launch(n)
 		streams[n], w.logs[n] = origintxn.NewStreams(w.launches[n], w.journal), &txnLog{}
+		if n == NodeA {
+			streams[n] = origintxn.NewPlacedStreams(w.launches[n], w.journal, order.Place)
+		}
 		w.org[n] = origintxn.NewOrigin(streams[n], w.logs[n])
 	}
 	w.mem[NodeA], w.mem[NodeB] = origintxn.NewMemory(streams[NodeA], w.Closure), origintxn.NewMemory(streams[NodeB], w.Closure)
-	var err error
+	if err := errors.Join(order.Share(w.mem[NodeA], baseline), order.Share(w.mem[NodeB], baseline)); err != nil {
+		w.fatal("txn order: %v", err)
+	}
 	w.Seq, err = origintxn.NewSequencer(origintxn.Config{Authority: w.Closure, Streams: streams[NodeA], Journals: w.journal,
-		Baseline: sha256.Sum256([]byte("simtest txn baseline")), Planner: w.store, Domains: config, Bug: bug})
+		Baseline: baseline, Planner: w.store, Domains: config, Bug: bug, Order: order, Gate: order})
 	if err != nil {
 		w.fatal("txn sequencer: %v", err)
 	}
@@ -146,11 +157,10 @@ func (w *TxnWorld) setup(o Node) {
 	for _, op := range ops {
 		w.org[o].Own(op)
 	}
-	if err := w.Seq.OpenSession(w.launches[o], ops[0], w.session, record.Credentials{UID: Owner.UID, GID: Owner.GID}); err != nil {
-		w.fatal("txn session: %v", err)
-	}
-	if err := w.Seq.PublishAffinity(w.launches[o], ops[1:]); err != nil {
-		w.fatal("txn affinity: %v", err)
+	if err := w.Seq.Together(func() error {
+		return errors.Join(w.Seq.OpenSession(w.launches[o], ops[0], w.session, record.Credentials{UID: Owner.UID, GID: Owner.GID}), w.Seq.PublishAffinity(w.launches[o], ops[1:]))
+	}); err != nil {
+		w.fatal("txn session and affinity: %v", err)
 	}
 	w.flush()
 	w.Run()

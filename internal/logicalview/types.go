@@ -200,7 +200,6 @@ type Store struct {
 	selected, visible *version
 	pending           *pending
 	transaction       *TransactionReservation
-	chained           bool // a transaction chain owns the closure's order
 	claims            map[fsapi.UUID]Claim
 	ledger            ledger
 	declined          int                   // slots without an effect

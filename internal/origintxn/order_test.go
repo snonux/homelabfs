@@ -9,27 +9,22 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
-// line is an Order that serves runs in the order of their submission. The real one
-// is sequencer.Machine, whose package tests both together.
+// line is Alone with faults. The real order is sequencer.Machine, whose package tests both
+// together. An engine under it takes no ordinary operation, as under a Machine.
 type line struct {
-	hash    record.Hash
-	self    record.Launch
-	streams *Streams
-	base    uint64
-	head    *record.SelectedRef
-	turns   []*lineTurn
-	refuse  error
-	broken  error // of each certificate
-	failed  error
-	ended   int
-	waits   bool // no run gets its turn
-	taken   bool // every run is taken back
+	*Alone
+	turns  []*lineTurn
+	refuse error
+	broken error // of each certificate
+	ended  int
+	waits  bool // no run gets its turn
+	taken  bool // every run is taken back
 }
 
 type lineTurn struct {
+	*aloneTurn
 	line    *line
 	request RunRequest
-	last    *record.SelectedRef
 	kinds   []uint16
 }
 
@@ -37,52 +32,29 @@ func (l *line) SubmitRun(r RunRequest) (Turn, error) {
 	if l.refuse != nil {
 		return nil, l.refuse
 	}
-	t := &lineTurn{line: l, request: r}
+	turn, err := l.Alone.SubmitRun(r)
+	if err != nil {
+		return nil, err
+	}
+	t := &lineTurn{aloneTurn: turn.(*aloneTurn), line: l, request: r}
 	l.turns = append(l.turns, t)
 	return t, nil
 }
 
-func (l *line) Head() *record.SelectedRef { return l.head }
-func (l *line) Base() uint64              { return l.base }
-
-func (l *line) place(volume record.UUID, encode Encode) error {
-	stream := l.streams.journals(l.self.Node, volume)
-	if _, _, err := encode(l.streams.next[stream] + 1); err != nil {
-		return err
-	}
-	l.streams.next[stream]++
-	return nil
-}
-
 func (t *lineTurn) State() TurnState {
 	switch {
-	case t.line.failed != nil:
+	case t.line.err != nil:
 		return TurnFailed
 	case t.line.taken:
 		return TurnRefused
 	case t.line.waits:
 		return TurnQueued
-	case t.line.turns[t.line.ended] == t:
-		return TurnHeld
 	}
-	return TurnQueued
+	return t.aloneTurn.State()
 }
 
-func (t *lineTurn) Err() error { return t.line.failed }
-
-func (t *lineTurn) Next() (record.OrderedSlot, *record.SelectedRef) {
-	last, serial := t.last, uint64(1)
-	if last == nil {
-		last = t.line.head
-	}
-	if last != nil {
-		serial = last.Slot.Serial + 1
-	}
-	return record.OrderedSlot{Authority: t.line.hash, Sequencer: t.line.self, Serial: serial}, last
-}
-
-func (t *lineTurn) Grant(_ record.OrderedSlot, volume record.UUID, encode Encode) error {
-	return t.line.place(volume, func(n uint64) ([]byte, record.NormalRef, error) {
+func (t *lineTurn) Grant(slot record.OrderedSlot, volume record.UUID, encode Encode) error {
+	return t.aloneTurn.Grant(slot, volume, func(n uint64) ([]byte, record.NormalRef, error) {
 		raw, ref, err := encode(n)
 		t.kinds = append(t.kinds, ref.Kind)
 		return raw, ref, err
@@ -93,41 +65,23 @@ func (t *lineTurn) Select(slot record.OrderedSlot, volume record.UUID, encode En
 	if t.line.broken != nil {
 		return t.line.broken
 	}
-	return t.line.place(volume, func(n uint64) ([]byte, record.NormalRef, error) {
-		raw, ref, err := encode(n)
-		t.last = &record.SelectedRef{Slot: slot, Certificate: ref}
-		return raw, ref, err
-	})
+	return t.aloneTurn.Select(slot, volume, encode)
 }
 
-func (t *lineTurn) End(last *record.SelectedRef, _ []record.SourceCoverage) error {
-	if last != nil {
-		t.line.head = last
-	}
+func (t *lineTurn) End(last *record.SelectedRef, sources []record.SourceCoverage) error {
 	t.line.ended++
-	return nil
+	return t.aloneTurn.End(last, sources)
 }
 
-func (*lineTurn) ToPartner() {}
-
-func (t *lineTurn) Fail(err error) { t.line.failed = err }
-
-type openGate struct{ inside int }
-
-func (g *openGate) Enter(RunRequest) (bool, error) { g.inside++; return true, nil }
-func (g *openGate) Leave(RunRequest)               { g.inside-- }
-
-// orders makes the configuration one with an Order whose generations go on from base.
+// orders makes the configuration one with a line whose generations go on from base.
 func orders(t testing.TB, base uint64) (*line, func(*Config)) {
-	l := &line{base: base}
+	l := &line{}
 	return l, func(c *Config) {
-		hash, err := record.NormalAuthorityHash(c.Authority)
-		if err != nil {
+		var err error
+		if l.Alone, err = NewAlone(c.Authority, base); err != nil {
 			t.Fatal(err)
 		}
-		l.hash, l.self, l.streams = hash, c.Authority.Sequencer, c.Streams
-		c.Streams.place = l.place
-		c.Order, c.Gate = l, &openGate{}
+		c.Streams.place, c.Order, c.Gate = l.Place, l, l
 	}
 }
 
@@ -137,6 +91,9 @@ func orderedWorld(t testing.TB) (*world, *line) {
 	l, configure := orders(t, 0)
 	cfg := w.seq.cfg
 	configure(&cfg)
+	w.mem = map[record.Launch]*Memory{w.la: NewMemory(cfg.Streams, w.a), w.lb: NewMemory(w.org[w.lb].streams, w.a)}
+	w.order = l.Alone
+	w.share(cfg.Baseline)
 	var err error
 	if w.seq, err = NewSequencer(cfg); err != nil {
 		t.Fatal(err)
@@ -184,8 +141,8 @@ func TestASuccessorProtectsEverythingAgainInItsFirstRun(t *testing.T) {
 		if again > 0 {
 			requireSetupFirst(t, l.turns[0].kinds)
 		}
-		if l.failed != nil || l.ended != len(l.turns) {
-			t.Fatalf("crash after message %d: %d of %d runs ended, %v", n, l.ended, len(l.turns), l.failed)
+		if l.err != nil || l.ended != len(l.turns) {
+			t.Fatalf("crash after message %d: %d of %d runs ended, %v", n, l.ended, len(l.turns), l.err)
 		}
 	}
 	if open == 0 {
@@ -325,7 +282,7 @@ func requirePoison(t *testing.T, broken error, fail func(*world, *line)) {
 		w.queue = w.queue[1:]
 		w.deliver(m)
 	}
-	if !errors.Is(w.seq.Err(), broken) || !errors.Is(l.failed, broken) || l.ended != 1 {
-		t.Fatalf("engine %v, order %v, %d runs ended", w.seq.Err(), l.failed, l.ended)
+	if !errors.Is(w.seq.Err(), broken) || !errors.Is(l.err, broken) || l.ended != 1 {
+		t.Fatalf("engine %v, order %v, %d runs ended", w.seq.Err(), l.err, l.ended)
 	}
 }

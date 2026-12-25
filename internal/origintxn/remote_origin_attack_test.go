@@ -1,6 +1,7 @@
 package origintxn
 
 import (
+	"errors"
 	"slices"
 	"testing"
 
@@ -52,8 +53,9 @@ func TestAttackAsksAreEnoughForARemoteOrigin(t *testing.T) {
 	}
 	o, p := r.overWire(r.lw, record.TransactionSession{Ask: id(0x91), Op: record.TransactionRegister, Operations: own(1 + len(r.v)), Session: r.session, Credentials: creds})
 	register := p.(record.TransactionSession)
-	must(r.seq.OpenSession(o, register.Operations[0], register.Session, register.Credentials))
-	must(r.seq.PublishAffinity(o, register.Operations[1:]))
+	must(r.seq.Together(func() error {
+		return errors.Join(r.seq.OpenSession(o, register.Operations[0], register.Session, register.Credentials), r.seq.PublishAffinity(o, register.Operations[1:]))
+	}))
 	r.run()
 
 	req, rid := r.request(1, "b")
@@ -69,8 +71,9 @@ func TestAttackAsksAreEnoughForARemoteOrigin(t *testing.T) {
 
 	o, p = r.overWire(r.lw, record.TransactionSession{Ask: id(0x93), Op: record.TransactionRetire, Operations: own(2), Session: r.session, Through: 1, Close: true, Credentials: creds})
 	retire := p.(record.TransactionSession)
-	must(r.seq.RetireSession(o, retire.Operations[0], retire.Session, retire.Through))
-	must(r.seq.CloseSession(o, retire.Operations[1], retire.Session))
+	must(r.seq.Together(func() error {
+		return errors.Join(r.seq.RetireSession(o, retire.Operations[0], retire.Session, retire.Through), r.seq.CloseSession(o, retire.Operations[1], retire.Session))
+	}))
 	r.run()
 	r.clean()
 	if s := r.seq.Session(r.session); !s.Closed || s.Floor != 1 {
@@ -174,7 +177,7 @@ func TestAttackADecliningOriginStopsTheClosure(t *testing.T) {
 	}
 	other := r.execute(r.la, 2, "c")
 	r.run()
-	if r.reply(rid) != nil || r.reply(other) != nil || len(r.planner.published) != 0 {
+	if late := r.reply(other); r.reply(rid) != nil || late == nil || late.State != Unknown || late.Outcome != nil || len(r.planner.published) != 0 {
 		t.Fatal("something was answered or published")
 	}
 }
