@@ -42,6 +42,9 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
    - *B is lost* (its order was made again, or its phase role was sealed or lost its copies): the ordinary
      role refuses each new slot, B tells A at once, and A's own writes are off until a new authority (part 6,
      item 5). An ordinary slot of A's that is open at B ends as usual if the ordinary role is well.
+     A seal for a recovery ends both roles for new slots: it seals the phase role and loses the order
+     (`origintxn.Partner.Seal`; S1 of the review of part 1), so a fragment that A sent before it heard of the
+     seal is refused behind it.
    - *The room:* what the ordinary role holds counts against the same limit as before (`memoryLimits`). A
      write for which there is no room is refused by name and ends the session; A's slot stays open, as for
      every refusal of M. *Part 2* makes A ask for the room before the grant, as the gate does for a run.
@@ -69,6 +72,20 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
      A's coverage of its own stream is its own sync. A sends B its certificate before the result.
    - Before the grant A refuses an own write `UNAVAILABLE` by name while B lacks a slot or has no room
      (part 6, item 3).
+   - *Conditions of the review of part 1* (PASS with conditions, 2026-12-25; `REVIEW-r15-4d4g.md` on the
+     branch `r15-review-4d4g`; its tests are `review_4d4g_test.go`). S1 is done. The others are due with part 2,
+     before anything else of it:
+     - *M1, open.* What B's ordinary role holds is never released: the kept role has no coverage verifier,
+       and nothing calls `Release` for it. The room fills over the life of the process, and B then refuses
+       each own write for good. Part 2 makes results come, releases behind them, and tests the limit.
+     - *R1, open.* A `DURABLE` that waits for its frame is never forgotten. Eight that name frames which
+       never come make B refuse each `DURABLE` that overtakes its frame, for the life of the process. It
+       needs an A that is wrong (`TestLook4d4gEightDurablesThatWaitForEver`).
+     - *R2, open.* A fragment forgets the choice that B keeps, also a repeat that B answers as before. Behind
+       it the `DURABLE` waits, and B neither answers nor refuses until the session ends
+       (`TestLook4d4gAFragmentAgainBetweenTheChoiceAndItsDurable`).
+     - *T1, open.* `RESULT_ACCEPT`, the certificate at B and the limit of eight frames are shown by no test;
+       part 2 makes them reachable.
 7. **Tests** (in `internal/normalnode`, of part 1). A's end is carried by hand: the request goes into A's
    Machine, and its grant is handed to A's own origin; from there on all goes over the carrier.
    - Items 2 and 3: `TestBTakesAsOwnWrite` (fragment, choice, `DURABLE`; the answers reach A's origin, which
@@ -79,6 +96,8 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
      gives no grant; B's own refusal behind a grant is not shown).
    - Item 5: `TestNothingOfAnOwnWriteCountsAfterAPowerCut`, of A and of both, at each sync of A and at each
      message between A and B, and behind the whole of what part 1 does.
-   - Not shown by a test: `RESULT_ACCEPT` and the certificate at B, for the certificate is made by A's
-     Machine, which part 2 feeds; a `DURABLE` that overtakes its frame; the limit of eight; and a power cut
-     of B alone beside an A that lives.
+   - Of the review: `TestLook4d4gADurableThatComesBeforeItsFrame`, `TestLook4d4gASealedBBehindAGrant` (S1,
+     turned round), `TestLook4d4gAChoiceBehindTheSeal`, `TestLook4d4gAFrameOfASessionThatEnded`,
+     `TestLook4d4gTheSessionEndsBeforeAsDurable`, `TestLook4d4gAPowerCutOnDisksThatKeepOrTear`.
+   - Not shown by a test (T1): `RESULT_ACCEPT` and the certificate at B, for the certificate is made by A's
+     Machine, which part 2 feeds; the limit of eight frames; and a power cut of B alone beside an A that lives.
