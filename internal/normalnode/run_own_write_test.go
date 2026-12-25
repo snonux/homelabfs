@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
-	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/replication/memory"
@@ -68,6 +67,9 @@ func (r *runWorld) own(name string) (w ownWrite, submitted bool) {
 	if w.origin, err = r.nodes[roleA].r.Origin(); err != nil {
 		w.err = err
 		return w, true
+	}
+	if r.beforeGrant != nil {
+		r.beforeGrant(w)
 	}
 	w.err = w.origin.HandleGrant(r.t.Context(), grant)
 	r.net.settle()
@@ -414,7 +416,7 @@ func TestNothingOfAnOwnWriteCountsAfterAPowerCut(t *testing.T) {
 }
 
 // recoverOwn recovers on A for the successor with the reading of own writes switched on.
-func (w *powerWorld) recoverOwn() error {
+func (w *powerWorld) recoverOwn() (*runStart, error) {
 	w.t.Helper()
 	w.lineage = append(w.lineage, w.authority)
 	defer func() { w.lineage = w.lineage[:len(w.lineage)-1] }()
@@ -425,24 +427,21 @@ func (w *powerWorld) recoverOwn() error {
 	a := w.nodes[roleA].r.roles
 	a.cfg.runs.ownWrites = true
 	defer func() { a.cfg.runs.ownWrites = false }()
-	_, err = a.recoverRuns(w.t.Context(), a.cfg.Journals.(*SharedJournals).limits, w.authority, e)
-	return err
+	return a.recoverRuns(w.t.Context(), a.cfg.Journals.(*SharedJournals).limits, w.authority, e)
 }
 
 // readOwnWrites returns what recoverOwn read: the own writes of A in the order of their
-// slots. The successor itself is refused by name as long as it does not install them (slice
-// 3a of part 9 of the transactions); began is true if there was none and it would begin.
-func (w *powerWorld) readOwnWrites() (own []origintxn.OwnWrite, began bool) {
+// slots. none is true if there was none. (Until slice 3b of part 9 of the transactions the
+// successor over one was refused by a name of its own, fsservice.OwnWritesRead, and this
+// read the writes from that refusal; now the history has them.)
+func (w *powerWorld) readOwnWrites() (own []origintxn.OwnWrite, none bool) {
 	w.t.Helper()
-	err := w.recoverOwn()
-	var read *fsservice.OwnWritesRead
-	switch {
-	case err == nil:
-		return nil, true
-	case !errors.As(err, &read) || !errors.Is(err, fsapi.Unsupported) || len(read.Writes) == 0:
+	start, err := w.recoverOwn()
+	if err != nil {
 		w.t.Fatalf("the recovery with own writes: %v", err)
 	}
-	return read.Writes, false
+	own = start.history.OwnWrites()
+	return own, len(own) == 0
 }
 
 // X1: an own write was answered, then A and B lose their power, and A's disk cannot be
@@ -466,7 +465,7 @@ func TestAnAnsweredOwnWriteWithoutAsDiskAndBsRAMIsRefusedByName(t *testing.T) {
 	w.hide = func(e *runEvidence) {
 		e.Disks = slices.DeleteFunc(e.Disks, func(d sealedDisk) bool { return d.Reporter.Node == old })
 	}
-	err := w.recoverOwn()
+	_, err := w.recoverOwn()
 	if !errors.Is(err, origintxn.ErrOwnUndecided) || !errors.Is(err, fsapi.Unavailable) || !strings.Contains(err.Error(), "an own write of A may be decided above the copy that is left") {
 		t.Fatalf("without A's disk and B's RAM: %v", err)
 	}

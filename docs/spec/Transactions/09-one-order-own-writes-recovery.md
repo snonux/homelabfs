@@ -1,6 +1,12 @@
 # Cross-volume transactions, part 9: the recovery over a write of A's own (r15 slice 4d-4g, part 3)
 
-Status: text of 2026-12-25, decided under the owner's delegation. Built: slice 3a only (item 7), off. It is part 3 of
+> **What:** how a successor recovers over a write of A's own (O is A, M is B): what decides a slot, what a
+> seal of B is, who keeps B's copy, what stays refused. **When:** before changing `origintxn.Recover`, the
+> successor's images or B's release and trim. **Sections:** 1 what is given; 2 how an own slot is decided;
+> 3 a seal is one cut; 4 who keeps B's copy; 5 what stays refused; 6 tests; 7 the slices and what is built.
+
+Status: text of 2026-12-25, decided under the owner's delegation. Built: slices 3a and 3b (item 7), off.
+It is part 3 of
 [part 8](08-one-order-own-writes.md), whose words it uses, and it lifts part 8, item 5: today a successor over
 a chosen own write of A is refused `UNSUPPORTED` by name (`origintxn.Recover`, "ordinary operation"). The rules
 come first; each gets its test with its code, red first. Two conditions of the review of part 2 are rules here:
@@ -118,15 +124,33 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      which no daemon does, and names each in `Recovered.OwnWrites` in the order of their slots, with the
      choice and the result if there is one. Every other chosen ordinary grant stays refused (item 5).
      Without A's journal and without B's seal the recovery is refused by X1's name (item 2); B's disk copy
-     is not read yet, so that case is always refused. `fsservice.RecoverTransactions` builds no image
-     over a history with an own write and refuses it by name, `UNSUPPORTED`, "an own write of A is read
-     and not installed yet": the successor's view would lack it. So no successor begins over one yet.
+     is not read yet, so that case is always refused.
      Test: `TestTheRecoveryReadsAnOwnWriteAtEachPowerCut` holds what is read against what A's client was
      answered at each sync and message.
-   - *3b:* the successor's images and ledger take the own writes, and a retried operation gets the first
-     outcome. *3c:* B's disk copy as a journal copy of A (item 2) and the pin (item 4).
+   - *3b, built:* the successor's images take the own writes. `Recovered.Effects` gives the terminal
+     COMMITTED transactions and the COMMITs of own writes in the one order of the closure: by authority
+     and then by serial, a transaction where its result stands, for a run holds the closure until it
+     ends. `fsservice.RecoverTransactions` applies each over the first baseline in that order; an own
+     write by its grant's redo, at the next slot of its volume's image, under its operation, as A's
+     planner projected it. So a COMMIT without a result needs nothing more than its grant. A redo that
+     does not fit the history before it is refused, `STALE`, and nothing is built. A DECLINE has no effect
+     and leaves no entry in the ledger, as a request that A denied before a grant leaves none.
+     The image's receipt of the slot has the operation, and the successor's view enters every receipt
+     into its ledger as done. So a retried own write is refused as a repeat and never done a second time,
+     as for every write; "the first outcome" is that, and not the first reply's bytes, which no ledger
+     keeps. An own write behind the claim of a transaction that is still open at the end of the recovery
+     is refused, `UNSUPPORTED`: the successor publishes that transaction after its start, and the write
+     would come into the view before it. No test shows that refusal: a run holds the closure, so no
+     test world makes such a history.
+     The refusal of slice 3a, `fsservice.OwnWritesRead`, is gone with it: with the switch a successor
+     over own writes begins. Without the switch it is refused as before (part 8, item 5).
+     Tests: `TestASuccessorShowsTheOwnWritesThatWereAnswered` (three own writes, a power cut at each
+     sync and message, up to two answered behind a cut; the view against what was answered and against
+     what the recovery read), `TestARetriedOwnWriteIsNotDoneASecondTimeByTheSuccessor`,
+     `TestADeclinedOwnWriteHasNoEffectAtTheSuccessor`.
+   - *3c:* B's disk copy as a journal copy of A (item 2) and the pin (item 4).
 
-Open, with the default taken: whether the successor answers a retried own write from the recovered result or
-makes the client ask anew (default: from the result, by operation identity, as the ledger does for other
-writes); and whether B's disk may stand for the receipts so that their bound of 4096 goes (default: no, the
-bound stays, part 8, item 4).
+Open, with the default taken: whether the successor answers a retried own write with the bytes of the
+first reply (default, built in 3b: no; it refuses the repeat by operation identity, as the ledger does for
+every write, and does it no second time); and whether B's disk may stand for the receipts so that their
+bound of 4096 goes (default: no, the bound stays, part 8, item 4).

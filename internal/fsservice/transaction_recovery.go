@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 
+	"git.buetow.org/homelabfs/internal/apply"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn"
@@ -45,23 +47,13 @@ func (h *TransactionHistory) Baseline() record.Hash { return h.recovered.Baselin
 // Generation is the least Base of the successor's Order.
 func (h *TransactionHistory) Generation() uint64 { return h.recovered.Generation() }
 
+// OwnWrites lists the chosen own writes of A that the history has, see
+// origintxn.Recovered.OwnWrites: the images have each COMMIT of them.
+func (h *TransactionHistory) OwnWrites() []origintxn.OwnWrite { return h.recovered.OwnWrites() }
+
 // Unledgered lists the authorities of which nobody had the sequencer's ledger, see
 // origintxn.Recovered.Unledgered: the operator must hear of each.
 func (h *TransactionHistory) Unledgered() []record.Hash { return h.recovered.Unledgered() }
-
-// OwnWritesRead refuses a history that has an ordinary write of A's own: the recovery read
-// it (origintxn.RecoverInput.OwnWrites), and no image is built over it yet, so a successor
-// that began from one would lack the write (part 9 of the transactions, slice 3a). It is
-// fsapi.Unsupported, and Writes says what was read.
-type OwnWritesRead struct {
-	Writes []origintxn.OwnWrite
-}
-
-func (e *OwnWritesRead) Error() string {
-	return fmt.Sprintf("an own write of A is read and not installed yet (%d of them, the first is slot %d)", len(e.Writes), e.Writes[0].Serial)
-}
-
-func (e *OwnWritesRead) Unwrap() error { return fsapi.Unsupported }
 
 // RecoverTransactions reads the closure's whole transaction history and builds
 // the images its successor serves: the first baseline with every finished
@@ -76,9 +68,6 @@ func RecoverTransactions(ctx context.Context, in TransactionRecovery) (*Transact
 	if err != nil {
 		return nil, recoveryError(err)
 	}
-	if own := recovered.OwnWrites(); len(own) > 0 {
-		return nil, &OwnWritesRead{Writes: own}
-	}
 	h := &TransactionHistory{recovered: recovered, authorities: map[record.Hash]record.NormalAuthority{}}
 	for _, a := range append(slices.Clone(in.Evidence.Predecessors), in.Evidence.Successor) {
 		hash, err := record.NormalAuthorityHash(a)
@@ -90,9 +79,15 @@ func RecoverTransactions(ctx context.Context, in TransactionRecovery) (*Transact
 	if h.images, err = successorImages(ctx, in); err != nil {
 		return nil, err
 	}
-	for _, t := range recovered.Visible() {
-		if err := h.replay(ctx, in, t); err != nil {
-			return nil, fmt.Errorf("replay request %d: %w", t.ID.Request.Number, err)
+	for _, e := range recovered.Effects() {
+		if w := e.Own; w != nil {
+			if err := h.replayOwn(ctx, in, *w); err != nil {
+				return nil, fmt.Errorf("replay the own write of slot %d: %w", w.Serial, err)
+			}
+			continue
+		}
+		if err := h.replay(ctx, in, *e.Transaction); err != nil {
+			return nil, fmt.Errorf("replay request %d: %w", e.Transaction.ID.Request.Number, err)
 		}
 	}
 	if kept := recovered.Volatile(); len(kept) > 0 {
@@ -165,6 +160,37 @@ func (h *TransactionHistory) replay(ctx context.Context, in TransactionRecovery,
 		}
 		h.images[i] = next
 	}
+	return nil
+}
+
+// replayOwn applies the chosen COMMIT of an own write of A: its grant's redo, at the next
+// slot of its volume's image and under its operation, as A's planner projected it when it
+// granted (part 9 of the transactions, slice 3b). The image's receipt of that slot has the
+// operation, so a view over it knows the write as done. A redo that does not fit the
+// history before it is a contradiction, and nothing is built.
+func (h *TransactionHistory) replayOwn(ctx context.Context, in TransactionRecovery, w origintxn.OwnWrite) error {
+	i := slices.IndexFunc(h.images, func(s storage.Snapshot) bool { return s.Image.Volume == w.Volume })
+	if i < 0 {
+		return fmt.Errorf("%w: an own write of a volume that is no member", fsapi.Stale)
+	}
+	var images []storage.Image
+	for _, s := range h.images {
+		images = append(images, storage.CopyImage(s.Image)) // building an operation edits its catalog
+	}
+	position := h.images[i].Image.Position
+	if position.Sequence == math.MaxUint64 {
+		return fsapi.NoSpace
+	}
+	position.Sequence++
+	op, err := apply.MutationOperation(ctx, newClosureCatalog(images), w.Operation, position, w.Mutation)
+	if err != nil {
+		return fmt.Errorf("%w: a committed own write does not fit its history: %w", fsapi.Stale, err)
+	}
+	next, err := storage.Project(ctx, h.images[i], []storage.Operation{op}, in.Limits, in.MaxBytes)
+	if err != nil {
+		return err
+	}
+	h.images[i] = next
 	return nil
 }
 

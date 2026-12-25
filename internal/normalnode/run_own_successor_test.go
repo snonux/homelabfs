@@ -1,9 +1,13 @@
 package normalnode
 
 import (
+	"context"
 	"fmt"
+	"slices"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -65,8 +69,11 @@ func TestASuccessorShowsTheOwnWritesThatWereAnswered(t *testing.T) {
 				t.Parallel()
 				most := 0
 				for at := 1; ; at++ {
-					w, _, granted, told, cut := ownCuts(t, both, bySync, at, names)
-					w.nodes[roleA].r.roles.cfg.runs.ownWrites = true
+					w, writes, granted, told, cut := ownCuts(t, both, bySync, at, names)
+					read, _ := w.readOwnWrites()
+					for _, n := range w.nodes { // every node recovers the history before it takes its role
+						n.r.roles.cfg.runs.ownWrites = true
+					}
 					if !w.begin() {
 						t.Fatalf("cut %d: the successor does not begin", at)
 					}
@@ -77,6 +84,8 @@ func TestASuccessorShowsTheOwnWritesThatWereAnswered(t *testing.T) {
 							t.Fatalf("cut %d: %s was answered %+v, and the successor does not show it", at, name, told[i])
 						case shown && !granted[i]:
 							t.Fatalf("cut %d: the successor shows %s, which was never granted", at, name)
+						case shown != slices.ContainsFunc(read, func(x origintxn.OwnWrite) bool { return x.Commit && x.Operation == writes[i].operation }):
+							t.Fatalf("cut %d: the successor shows %s: %v, and the recovery read %+v", at, name, shown, read)
 						}
 						if effect(told[i]) {
 							answered++
@@ -94,5 +103,81 @@ func TestASuccessorShowsTheOwnWritesThatWereAnswered(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A retried own write is not done a second time by the successor (part 9 of the
+// transactions, slice 3b). The writes were answered, the power of A and B went, and the
+// successor began. Its view's ledger knows the operation of each as done, from the receipt
+// of its slot in the recovered image, so the same request under the same operation is
+// refused as a repeat, as the ledger does for every write: no second grant, and the entries
+// are there once. A new write behind it is granted.
+func TestARetriedOwnWriteIsNotDoneASecondTimeByTheSuccessor(t *testing.T) {
+	w, writes, _, told, _ := ownCuts(t, true, true, 1<<30, []string{"own0", "own1"})
+	for _, n := range w.nodes {
+		n.r.roles.cfg.runs.ownWrites = true
+	}
+	if !effect(told[0]) || !effect(told[1]) || !w.begin() {
+		t.Fatalf("the writes were answered %+v, or the successor does not begin", told)
+	}
+	cl, before := w.closure(), len(w.a.grants)
+	for i, x := range writes {
+		if err := cl.view.PlanIdentity(t.Context(), x.operation, fsapi.ObjectID{}); err == nil {
+			t.Fatalf("the ledger of the successor's view does not know the operation of own%d", i)
+		}
+	}
+	again := writes[0].request
+	again.Launch = w.nodes[roleA].launch
+	err := cl.sequence(t.Context(), func(ctx context.Context) error {
+		if err := cl.machine.Submit(again); err != nil {
+			return err
+		}
+		_, err := cl.pump(ctx, again.Wire.Operation)
+		return err
+	})
+	if err != nil || len(w.a.grants) != before {
+		t.Fatalf("the retried write: %v, and %d new grants", err, len(w.a.grants)-before)
+	}
+	if fresh, ok := w.own("own2"); !ok || !effect(fresh.told()) || len(w.a.grants) != before+1 {
+		t.Fatalf("a new write behind the retry: granted %v, %+v", ok, fresh.told())
+	}
+	for _, name := range []string{"own0", "own1", "own2"} {
+		if !w.shows(name) {
+			t.Fatalf("the successor does not show %s", name)
+		}
+	}
+}
+
+// An own write that A's origin declined has no effect at the successor (part 9 of the
+// transactions, item 2: DECLINE gives none). The first write is answered; the second is
+// cancelled at A's origin before its grant comes, so the origin declines it, durably. The recovery reads both,
+// the one as COMMIT and the other as DECLINE, and the successor shows the first only.
+func TestADeclinedOwnWriteHasNoEffectAtTheSuccessor(t *testing.T) {
+	w := newPowerWorld(t, 137, vfs.Lose)
+	if !w.begin() || !w.work(1) {
+		t.Fatal("dark")
+	}
+	kept, _ := w.own("kept")
+	if err := w.accepted(kept); err != nil {
+		t.Fatal(err)
+	}
+	w.beforeGrant = func(x ownWrite) {
+		if _, err := x.origin.Cancel(t.Context(), x.operation); err != nil {
+			t.Logf("the cancel: %v", err)
+		}
+	}
+	declined, granted := w.own("declined")
+	w.beforeGrant = nil
+	w.net.settle()
+	w.cut(true)
+	read, _ := w.readOwnWrites()
+	if !granted || len(read) != 2 || !read[0].Commit || read[0].Operation != kept.operation || read[1].Commit || read[1].Operation != declined.operation {
+		t.Fatalf("granted %v (%v, %+v); the recovery read %+v", granted, declined.err, declined.told(), read)
+	}
+	for _, n := range w.nodes {
+		n.r.roles.cfg.runs.ownWrites = true
+	}
+	if !w.begin() || !w.shows("kept") || w.shows("declined") {
+		t.Fatalf("the successor shows the answered write: %v, and the declined one: %v", w.shows("kept"), w.shows("declined"))
 	}
 }

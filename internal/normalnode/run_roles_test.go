@@ -26,9 +26,11 @@ import (
 // runWorld is the carrier world whose roles have runs, as RoleConfig.runs switches them on.
 type runWorld struct {
 	*simWorld
-	a       *watchedCarrier // A's
-	net     *memNet
-	session fsapi.SessionID
+	a *watchedCarrier // A's
+	// beforeGrant is called in own before A's origin takes the grant, if set.
+	beforeGrant func(ownWrite)
+	net         *memNet
+	session     fsapi.SessionID
 }
 
 // watchedCarrier is A's carrier. It counts how often B is offered certificates, and keeps
