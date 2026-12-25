@@ -2,7 +2,8 @@
 
 > **What:** independent review, report only, of `fa07473c` (`vk5-canary-watcher`) against `cadde787`: `canary-watch.sh`,
 > `06-watcher.md`, the heartbeat in `nfs7-serve.sh`, and the cures of E8 to E15 in `canary_eval.py`. **Read it** before the driver
-> starts the watcher and before the rehearsal (CN9). **Sections:** verdict, conditions, details, the author's list, E8 to E15, what ran.
+> starts the watcher and before the rehearsal (CN9). **Sections:** verdict, conditions, details, the author's list, E8 to E15, what ran;
+> then the **second look** at `d7a67067`, which has the conditions that are open: X1 to X10.
 
 ## Verdict: PASS with conditions
 
@@ -133,3 +134,103 @@ A file swapped between being taken and the sums: `INCONCLUSIVE` by its hash, rig
 - On btrfs and as a user that is not root: that file, and my eight earlier files of the canary: green.
 - Quick set with the new file: `PASS`, 61 s. It compared with `514ce53a`, where the branch begins; there is no conflict with `origin/main`.
 - Not run: the full suite, a real FreeBSD, `canary-watch-vm.sh`, any lab host. The marks "by reading" have no test.
+
+# Second look: the cures, `d7a67067`
+
+## Verdict: PASS with conditions
+
+It can merge. W1 to W7 and W9 to W15 are cured in the cases I reported, and my 28 tests pass without marks. W8 is cured but for the edge of the
+quota (X9). **Before the first run on the real f3: X1, X2, X7, X8 and X10.** Each is a line or two.
+
+| # | What | Due |
+|---|---|---|
+| X1 | `own_signal` does not look at the command line | before the first run on f3 |
+| X2 | A heartbeat of a time to come counts as fresh | before the first run on f3 |
+| X3 | A dead-man that hangs with its own lock is not seen | before the 24 hours |
+| X4 | `status` of the watcher does not say that nobody guards the volume | before the rehearsal (CN9) |
+| X5 | One failed reading without a `null` in the line is a `FAIL` | before the rehearsal |
+| X6 | `watcher/ended` excuses every later line | before the 24 hours |
+| X7 | The dead-man without the lock ignores `deadman.stop` | before `nfs7-serve.sh` is used on f3 again |
+| X8 | On a full disk `current` names no lifetime, and the dead-man can die | before `nfs7-serve.sh` is used on f3 again |
+| X9 | The dead-man blinds itself at the edge of the quota | before the 24 hours |
+| X10 | `ps` cuts the command line at a terminal's width | before the first run on f3 |
+
+X1 to X9 have tests marked `expectedFailure`.
+
+## What you asked to attack first
+
+**`own_signal` (X1).** Tried and safe: the daemon replaced while `fail` waits, its PID gone, its PID used again by a later process, a
+refuse-all server in its place. Only the run's own new daemon gets the signal. By reading: the PID is the host's, the same in and
+outside the jail. **One way is open:** the PID is used again and the clock went back by just the difference. Then `lstart` is equal to the
+second and that alone is enough. With a fake `bhyve` in that place the signal went out. It is very unlikely, but this is the only signal that does not read the command line first,
+and what must never be hit is Rocky. Cure: `ps -ww -o command=` must hold `nfs-serve --config` and this run's config, as `alive` does.
+The moment between proof and signal stays, some milliseconds; `nfs7-serve.sh` has the same.
+
+**`same_start`.** Two seconds since boot are right; a PID used again within two seconds of the first start is not real. The equal `lstart` is
+the weak half (X1). If your VM shows that `lstart` moves and the seconds since boot do not, drop that half.
+
+**W13's excuse (X6).** It never makes a `PASS`: `watcher/ended` alone prevents that. But it has no end: with a time an hour early, 60 lines without a
+heartbeat are no `FAIL` any more, only `INCONCLUSIVE`. Cure: excuse only the last line, as D54 says; a line after it is a gap.
+
+**W5 (X2).** A stale heartbeat of the driver works: the end came 120 s after it. One **900 s in the future** does not: the watcher died, the clock went back, a new
+watcher starts, the daemon does not answer. The dead-man waits 1020 s, and the watcher now takes the file for fresh too. Before the cure of W5 it ended
+the run after 120 s. Cure: a time more than 5 s ahead counts as not readable. By reading: a driver that gives heartbeats in a loop
+would hide a daemon without an answer from both; it must give them only in `start`.
+
+**W10.** A second daemon does not slip through. For F1, F2 and F3, with the record missing or empty: never `PASS`. None in F1 and two in F3: no `PASS`.
+
+## The two changes to `nfs7-serve.sh`
+
+**The temporary file:** right. A killed writer leaves a small file, which `cleanup` removes.
+
+**The dead-man without the lock.** With a fresh heartbeat it never ends a healthy daemon, and it does nothing while somebody holds the lock: both tried.
+But it can now end a healthy one that it had to leave alone:
+- **X7:** `release` or `stop` wrote `deadman.stop`, and the disk is full before the next tick. The tick without the lock does not look for that
+  file: 120 s later it signals the released daemon. Before the change it did nothing. The same way it may start refuse-all in F3. Cure: look for
+  `deadman.stop` first there too.
+- **X8:** with no daemon left it calls `launch`, which goes on after its `mkdir` failed, because `set -e` does not hold behind `||`. `current` then says 2,
+  and there is only `life-1`: `status`, `stop` and `fail` do not find the lifetime any more. Cure: `mkdir ... || return 1` before `current` is written.
+- **X8, second case:** `: >"$VOL/jail-gone"` that fails ends the shell, `|| true` or not. You changed `deadman.fired` to `touch` for that reason;
+  `jail-gone` is still the old way. The dead-man died in the test.
+
+By design, and new for the NFS windows too: a full disk stops the heartbeat, so a healthy volume is failed after 120 s. That is the safe side. Say it in the
+window's plan.
+
+**X9.** W8's full dataset has two more forms, and in both the dead-man skips every tick:
+- `mkdir` passes, but no byte can be written: its own lock has no PID, so `unlock` does not know it and leaves it. A living watcher ends the
+  run after 300 s; a dead one does not.
+- The lock of a killed action is there, and `lock.break` cannot be made.
+
+Cure: in `lock_try`, remove the lock again if the PID cannot be written; `unlock` goes by `LOCKED`, not by the file.
+
+## What is left open: the lock held for good, and the watcher dead
+
+- **Does the driver's end find it?** Yes. `stop` waits, then says "not removed: inspect it", exit 1, and does not touch the daemon. So nothing is
+  lost, but the canary may have run up to the end of the day without a guard.
+- **How does a person see it?** Today only by one line in `watchdog.log` on f3, and a growing age in `nfs7-serve.sh status`. The watcher's `status` says "died" and
+  nothing of the lock (X4). Cure: a line for the lock (holder, since when) and one for the dead-man; and the driver, or whoever looks
+  at the run, asks `status` every few minutes and says loudly when the watcher does not live or the heartbeat is older than 120 s.
+- With that, I accept it as open for the rehearsal. For the 24 hours the lock needs its own change, X9 with it.
+- **X3**, close to it: the dead-man hangs in a tick, holding the lock. The watcher leaves its lock out and `ps` shows it alive, so nobody
+  says anything. No good tick takes 300 s: count its lock too.
+
+## Two more
+
+**X5.** The time since boot, or `ps` for the dead-man, fails once: no heartbeat at that look, right, and no end, right. But the line has `heartbeat` false
+and no `null`, and the evaluator says `FAIL`, "not serving, or no heartbeat". So one failed reading in 24 hours makes a healthy run a `FAIL`. Cure: a field for the
+reason, or `null` in it.
+
+**X10, by reading the source (14.2):** if any of stdin, stdout and stderr is a terminal, `ps` cuts the last column at its width. The
+dead-man's command line is longer than 80 characters. So `start` by hand in a terminal may say "no dead-man is seen", and `nfs7-serve.sh
+status` "ALIVE no". Under `daemon(8)` and by `ssh` without a terminal it is whole. Cure: `ps -ww` in both tools. If your VM run fails at "watcher-starts",
+look here first: try it with `</dev/null`.
+
+Still so: a step of the clock forward by 120 s or more lets the dead-man fail a healthy volume. I accept it, with the clocks compared at `check`.
+
+## What ran
+
+- `vk5-review-2-tests` on top of `d7a67067`: `tools/lab/test_canary_watch_review2.py`, 22 tests, 12 marked `expectedFailure`; with the marks off each fails
+  for the reason given here. No product file changed.
+- On btrfs, as root and as nobody: that file, the 28 tests of the first look, and my two files of the evaluator: green.
+- Quick set against `origin/main`: `PASS`. No conflict with `origin/main`.
+- Not run: the full suite, a FreeBSD, `canary-watch-vm.sh`, any lab host. "By reading" has no test.
