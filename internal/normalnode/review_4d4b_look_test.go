@@ -14,7 +14,6 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/logicalview"
-	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/sim"
 	"git.buetow.org/homelabfs/internal/transport"
@@ -196,15 +195,15 @@ func lookTokenRefused(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "outside its Sequence call")
 }
 
-// runLedger takes a frame without a token while somebody holds the stream, whoever that
-// is. This holds what it takes and what it refuses: nobody holds, a writer that is no
-// Sequence holds (Place), a call names another call, and the role is released.
+// The Ledger of a Machine with runs takes a frame only from the holder that its context
+// names (L1; 4d-4b took one without a token while anybody held the stream). Refused: nobody
+// holds, a writer that is no Sequence holds (Place), a call names another call or none, and
+// the role is released.
 func TestLook4d4bWhatTheLedgerOfRunsTakes(t *testing.T) {
 	r := newRunWorld(t, 62)
 	r.ready()
 	cl := r.closure()
-	ledger := runLedger{serialLedger{cl.serial}}
-	bare := serialLedger{cl.serial}
+	ledger := cl.serial.Ledger()
 	try := func(ctx context.Context) error { return ledger.Install(ctx, record.NormalRef{}, []byte("no frame")) }
 
 	if err := try(t.Context()); !lookTokenRefused(err) {
@@ -232,25 +231,24 @@ func TestLook4d4bWhatTheLedgerOfRunsTakes(t *testing.T) {
 	// This goroutine does not hold the stream. Another one does.
 	foreign := try(t.Context())
 	old := try(stale)
-	plain := bare.Install(t.Context(), record.NormalRef{}, []byte("no frame"))
 	close(leave)
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if !lookTokenRefused(old) || !lookTokenRefused(plain) {
-		t.Fatalf("a call that names another call: %v; the ledger without runs: %v", old, plain)
+	if !lookTokenRefused(old) || !lookTokenRefused(foreign) {
+		t.Fatalf("a call that names another call: %v; one that names none: %v", old, foreign)
 	}
-	if foreign == nil || lookTokenRefused(foreign) {
-		t.Fatalf("a frame without a token beside a foreign holder: %v", foreign)
-	}
-	t.Logf("beside a foreign holder the token is not asked; the frame itself was refused: %v", foreign)
 
-	lock := streamLock{cl.serial}
+	lock := &streamLock{s: cl.serial}
 	lock.Lock()
-	err = try(t.Context())
+	err, foreign = try(lock.context()), try(t.Context())
+	held := lock.context()
 	lock.Unlock()
-	if err == nil || lookTokenRefused(err) {
-		t.Fatalf("under the service's lock: %v", err)
+	if err == nil || lookTokenRefused(err) || !lookTokenRefused(foreign) {
+		t.Fatalf("under the service's lock: %v; one that names no holder: %v", err, foreign)
+	}
+	if err := errors.Join(try(held), try(lock.context())); !lookTokenRefused(err) || strings.Count(err.Error(), "outside its Sequence call") != 2 {
+		t.Fatalf("after the service's lock: %v", err)
 	}
 
 	// The role goes. Its ledger takes nothing more, with a holder or without.
@@ -315,7 +313,7 @@ func TestLook4d4bCallsAfterTheRoleWent(t *testing.T) {
 		note("frame", end.Frame(ctx, b, []byte("no frame"), s))
 		note("holder", cl.checkHolder(time.Now, time.Nanosecond))
 		cl.drive(ctx)
-		cl.runs.release()
+		cl.runs.close()
 		note("released twice", nil)
 		_ = cl.release()
 		cl.drive(ctx)
@@ -348,12 +346,9 @@ func TestLook4d4bCallsAfterTheRoleWent(t *testing.T) {
 	}
 }
 
-// The release of a Machine's pins is two steps: it drops what the Machine left, and then
-// it marks the Machine as gone. closureRuns.release calls it without the stream lock, after
-// the service was closed and before the closure is fenced, so a step of the Machine (a
-// carrier's worker with a write of C, or B's word) may set its pin between the two. This
-// test counts how often such a pin stays behind a role that went: nothing takes it away
-// then, and the trim of that stream stops there (T1 again, through a narrow window).
+// The release of a Machine's pins drops what the Machine left and marks it as gone in one
+// step (P1; in 4d-4b it was two, and a pin set between them stayed for good). So whatever a
+// step of the Machine sets beside the release, no pin stays.
 func TestLook4d4bAPinThatIsSetWhileTheRoleGoes(t *testing.T) {
 	volume := sim.UUID(64, "volume")
 	stream := record.OriginStream{Volume: volume, Origin: sim.UUID(64, "origin"), Journal: sim.UUID(64, "journal")}
@@ -380,8 +375,9 @@ func TestLook4d4bAPinThatIsSetWhileTheRoleGoes(t *testing.T) {
 			t.Fatalf("a released Machine pins: %+v", pins)
 		}
 	}
-	// Not an assertion: the window is a few instructions wide, and a run may not hit it.
-	t.Logf("in %d of %d rounds a pin stayed behind the release", stayed, rounds)
+	if stayed != 0 {
+		t.Fatalf("in %d of %d rounds a pin stayed behind the release", stayed, rounds)
+	}
 }
 
 // The lock order between an install and A's stream lock. An install has the lock of the
@@ -469,11 +465,10 @@ func TestLook4d4bAnInstallBesideARunThatIsDriven(t *testing.T) {
 }
 
 // The roles give the gate the disk room that the other writers of A ask, which only the
-// client path builds (RoleConfig.room). Without it the install with runs succeeds, and the
-// gate asks no disk at all: a full A is then held by the journal's reserve alone. This
-// holds the fact for 4d-4c, which must refuse runs without that room, or give the gate one.
+// client path builds (RoleConfig.room). Without it the gate would ask no disk at all, so an
+// install with runs is refused (D1; in 4d-4b it succeeded).
 func TestLook4d4bTheGateWithoutTheRoomOfTheClientPath(t *testing.T) {
-	var gate *RunGate
+	asked := false
 	w, _ := newCarrierWorldWith(t, 65, true, func(_ int, c *RoleConfig) {
 		c.Limits = logicalview.Limits{MaxSnapshotBytes: 64 << 10, MaxClaimBytes: 64 << 10, Versions: 64, Claims: 64, Handles: 8, Readers: 8, Dependencies: 64, Identities: 128}
 		disk, err := vfs.NewSimulator(vfs.Config{})
@@ -482,7 +477,7 @@ func TestLook4d4bTheGateWithoutTheRoomOfTheClientPath(t *testing.T) {
 		}
 		c.Journals = NewSharedJournals(disk, segment.OriginLimits{})
 		c.runs = &runsConfig{now: time.Now, over: func(tc fsservice.TransactionConfig) (*fsservice.TransactionService, error) {
-			gate = tc.Room.(*RunGate)
+			asked = true
 			tc.Log, tc.FreshHistory, tc.Gate = emptyRunLog{}, true, emptyRunLog{}
 			return fsservice.NewTransactionService(tc)
 		}}
@@ -490,12 +485,11 @@ func TestLook4d4bTheGateWithoutTheRoomOfTheClientPath(t *testing.T) {
 	if w.nodes[roleA].r.roles.cfg.room != nil {
 		t.Fatal("this world has the room of the client path")
 	}
-	w.install()
-	if gate == nil || gate.disk != nil {
-		t.Fatalf("the gate of roles without a disk room: %+v", gate)
+	a := w.nodes[roleA].r
+	if err := a.Install(w.authority); !errors.Is(err, fsapi.Unsupported) || !strings.Contains(err.Error(), "room of A's disk") {
+		t.Fatalf("an install with runs and no room for the gate: %v", err)
 	}
-	if ok, err := gate.Enter(origintxn.RunRequest{Slots: 1 << 20, Bytes: 1 << 20}); !ok || err != nil {
-		t.Fatalf("a run of any size on a disk that nobody asked: %v, %v", ok, err)
+	if asked || a.order.end.Load() != nil || a.Ready() == nil {
+		t.Fatal("something of the refused install is there")
 	}
-	gate.Leave(origintxn.RunRequest{})
 }

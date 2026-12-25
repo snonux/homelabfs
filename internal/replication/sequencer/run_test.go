@@ -507,7 +507,7 @@ func TestRunsAreDisabled(t *testing.T) {
 // caller must give it. Alone, the order without a Machine, is the simulator's and the tests'.
 func TestNoProductionPathAllowsRuns(t *testing.T) {
 	root := filepath.Join("..", "..", "..")
-	uses := regexp.MustCompile(`\.allowRuns\(|\bOrder:\s|(cfg|[cC]onfig)\.Order\s*=[^=]|NewPlacedStreams\(|\.SubmitRun\(|\bOneOrder:\s|NewOneOrder\(|\.PartnerSays\(|\bPartners\b|\.phases\.Share\(|\bOrderKnown\{|NewAlone\(|\bNewWithRuns\(|\brunsConfig\{|\.OneOrder\s*=[^=]|\bNewRunGate\(|\bKeptPartners\b|\bJournalCertificates\b|ertificates\.Stop\(`)
+	uses := regexp.MustCompile(`\.allowRuns\(|\bOrder:\s|(cfg|[cC]onfig)\.Order\s*=[^=]|NewPlacedStreams\(|\.SubmitRun\(|\bOneOrder:\s|NewOneOrder\(|\.PartnerSays\(|\bPartners\b|\.phases\.Share\(|\bOrderKnown\{|NewAlone\(|\bNewWithRuns\(|\.HeldBy\(|\brunsConfig\{|\.OneOrder\s*=[^=]|\bNewRunGate\(|\bKeptPartners\b|\bJournalCertificates\b|ertificates\.Stop\(`)
 	files := 0
 	var found []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -553,7 +553,8 @@ func TestNoProductionPathAllowsRuns(t *testing.T) {
 		"internal/normalnode/run_roles.go: Certificates: JournalCertificates{Journal: func(of record.OriginStream) *segment.OriginSource {",
 		"internal/normalnode/run_roles.go: gate, err := NewRunGate(RunGateConfig{View: c.view, Machine: machine, Limits: s.cfg.Limits})",
 		"internal/normalnode/run_roles.go: if r.order, err = memory.NewOneOrder(s.local, a, m.Baseline, machine.Last); err != nil {",
-		"internal/normalnode/run_roles.go: Order:    machine, Room: gate, Place: machine.PlaceFrame, Lock: streamLock{c.serial}, Stuck: machine.Stuck})",
+		"internal/normalnode/run_roles.go: held := machine.HeldBy(lock.context)",
+		"internal/normalnode/run_roles.go: Order:    held, Room: gate, Place: held.PlaceFrame, Lock: lock, Stuck: machine.Stuck})",
 		"internal/origintxn/alone.go: order, err := memory.NewOneOrder(self, o.authority, baseline, head)", // of Alone.Share
 		"internal/origintxn/order.go: turn, err := s.cfg.Order.SubmitRun(r.request)",
 		"internal/origintxn/partner.go: type Partners struct {", // only KeptPartners has one, so nobody calls its New, where the rest is

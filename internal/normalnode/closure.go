@@ -379,7 +379,7 @@ func (c *closure) release() bool {
 	if c == nil {
 		return true
 	}
-	c.runs.release() // before the lock, which it takes
+	c.runs.close() // before the lock, which it takes
 	if c.serial != nil {
 		c.serial.mu.Lock() // no Machine call or origin placement is running
 		defer c.serial.mu.Unlock()
@@ -387,6 +387,7 @@ func (c *closure) release() bool {
 	if c.source != nil {
 		c.source.fenced.Store(true)
 	}
+	c.runs.letTrim()
 	// Under the lock and behind the fence: this Machine gives out nothing more.
 	c.spent = c.spent || c.machine != nil && c.machine.Spent()
 	if c.view != nil && c.view.Close() != nil {

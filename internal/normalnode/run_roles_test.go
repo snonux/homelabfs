@@ -80,7 +80,7 @@ func newRunWorld(t *testing.T, seed uint64) *runWorld {
 			t.Fatal(err)
 		}
 		c.Journals = NewSharedJournals(disk, segment.OriginLimits{})
-		c.room = newDiskRoom(func(context.Context) (vfs.Space, error) { return vfs.Space{Free: 1 << 40}, nil }, c.Limits)
+		c.room = roomFor(c)
 		if role == roleA {
 			r.a = &watchedCarrier{SessionCarrier: c.Carrier.(*SessionCarrier)}
 			c.Carrier = r.a
@@ -101,6 +101,11 @@ func newRunWorld(t *testing.T, seed uint64) *runWorld {
 	r.session = fsapi.SessionID{Principal: fsapi.Principal{Realm: sim.UUID(seed, "realm"), Subject: "u"}, Anchor: w.authority.Volumes[0].Volume, Nonce: sim.UUID(seed, "nonce")}
 	w.install()
 	return r
+}
+
+// roomFor is the disk room that the client path would give the roles.
+func roomFor(c *RoleConfig) *diskRoom {
+	return newDiskRoom(func(context.Context) (vfs.Space, error) { return vfs.Space{Free: 1 << 40}, nil }, c.Limits)
 }
 
 func (r *runWorld) closure() *closure {
@@ -407,6 +412,39 @@ func TestCertificatesGoBeforeAnOwnGrantToB(t *testing.T) {
 	}
 }
 
+// A phase frame that comes to the Machine beside the service is refused, also while the
+// service has the stream, and nothing of it is written (L1). The Machine is poisoned then,
+// as for any append outside its call.
+func TestAPhaseFrameBesideTheServiceIsRefused(t *testing.T) {
+	r := newRunWorld(t, 56)
+	r.ready()
+	cl := r.closure()
+	before := cl.serial.Next()
+	raw, ok := cl.frames.Frame(cl.machine.Last().Certificate)
+	if !ok {
+		raw, ok = cl.runs.Frame(cl.machine.Last().Certificate)
+	}
+	again, err := record.DecodeNormal(raw)
+	if !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	lock := &streamLock{s: cl.serial}
+	lock.Lock()
+	err = cl.machine.PlaceFrame(cl.serial.Stream().Volume, func(at uint64) ([]byte, record.NormalRef, error) {
+		again.Sequence = at
+		frame, err := record.EncodeNormal(again)
+		if err != nil {
+			return nil, record.NormalRef{}, err
+		}
+		ref, err := record.NormalReference(frame)
+		return frame, ref, err
+	})
+	lock.Unlock()
+	if !errors.Is(err, sequencer.ErrPoisoned) || !strings.Contains(err.Error(), "outside its Sequence call") || cl.serial.Next() != before {
+		t.Fatalf("%v; the stream is at %d, was at %d", err, cl.serial.Next(), before)
+	}
+}
+
 // Without RoleConfig.runs nothing of it is there. With it, what cannot work is refused at
 // once, and a journal that keeps no reserve at the install.
 func TestRunsAreOffInTheRoles(t *testing.T) {
@@ -435,7 +473,7 @@ func TestRunsAreOffInTheRoles(t *testing.T) {
 	if err := on.check(noCarrier{}); !errors.Is(err, fsapi.Invalid) {
 		t.Errorf("a carrier without the order: %v", err)
 	}
-	bare, _ := newCarrierWorldWith(t, 57, true, func(_ int, c *RoleConfig) { c.runs = on })
+	bare, _ := newCarrierWorldWith(t, 57, true, func(_ int, c *RoleConfig) { c.runs, c.room = on, roomFor(c) })
 	a := bare.nodes[roleA].r
 	if err := a.Install(bare.authority); !errors.Is(err, segment.ErrLimit) || a.Ready() == nil {
 		t.Errorf("a journal that does not roll: %v", err)
@@ -445,7 +483,7 @@ func TestRunsAreOffInTheRoles(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c.runs, c.Journals = on, NewSharedJournals(disk, segment.OriginLimits{})
+		c.runs, c.room, c.Journals = on, roomFor(c), NewSharedJournals(disk, segment.OriginLimits{})
 	})
 	if err := refused.nodes[roleA].r.Install(refused.authority); !errors.Is(err, fsapi.Unsupported) || refused.nodes[roleA].r.order.end.Load() != nil {
 		t.Errorf("no service over the Machine: %v", err)

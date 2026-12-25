@@ -106,46 +106,45 @@ func (r *closureRuns) stepped() {
 	}
 }
 
-// release ends the service, whose waiters hear INDETERMINATE, and lets the trim go on: a
-// Machine that is gone asks for no certificate. It takes the stream lock.
-func (r *closureRuns) release() {
-	if r == nil {
-		return
-	}
-	if r.service != nil {
+// close ends the service, whose waiters hear INDETERMINATE. It takes the stream lock.
+func (r *closureRuns) close() {
+	if r != nil && r.service != nil {
 		r.service.Close()
 	}
-	if r.unpin != nil {
+}
+
+// letTrim lets the trim go on: a Machine that is gone asks for no certificate. The caller
+// holds the stream lock, behind the fence.
+func (r *closureRuns) letTrim() {
+	if r != nil && r.unpin != nil {
 		r.unpin()
 	}
 }
 
 // streamLock is A's stream lock for the engine and what stands over it. Who has it is the
-// holder of the stream, as inside Sequence.
-type streamLock struct{ s *SerialStream }
-
-func (l streamLock) Lock() {
-	l.s.mu.Lock()
-	l.s.setHolder(new(holderToken))
+// holder of the stream, as inside Sequence, and only context names it, which nobody but the
+// service's part of the Machine gets (sequencer.Held). So the Ledger refuses a phase frame
+// that comes from anywhere else, also while another call or the service has the stream.
+type streamLock struct {
+	s     *SerialStream
+	token atomic.Pointer[holderToken]
 }
 
-func (l streamLock) Unlock() {
+func (l *streamLock) Lock() {
+	l.s.mu.Lock()
+	token := new(holderToken)
+	l.s.setHolder(token)
+	l.token.Store(token)
+}
+
+func (l *streamLock) Unlock() {
+	l.token.Store(nil)
 	l.s.setHolder(nil)
 	l.s.mu.Unlock()
 }
 
-// runLedger is the Ledger of a Machine with runs. The Machine writes a phase frame without
-// the context of the call that has the stream, so that nothing cuts the append short. Such
-// a frame needs a holder; one that names its call still needs exactly that one.
-type runLedger struct{ serialLedger }
-
-func (l runLedger) Install(ctx context.Context, ref record.NormalRef, frame []byte) error {
-	if ctx.Value(holderKey{}) == nil {
-		l.s.installMu.Lock()
-		ctx = context.WithValue(ctx, holderKey{}, l.s.holder)
-		l.s.installMu.Unlock()
-	}
-	return l.serialLedger.Install(ctx, ref, frame)
+func (l *streamLock) context() context.Context {
+	return context.WithValue(context.Background(), holderKey{}, l.token.Load())
 }
 
 // runNetwork notes what B lacks where an ordinary grant is given out whose M is B, before
@@ -197,6 +196,9 @@ func (s *roleState) reserve(ctx context.Context, a record.NormalAuthority, c *cl
 
 // machineWithRuns builds A's Machine, its gate and the service over both.
 func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequencer.Config) error {
+	if s.cfg.room == nil {
+		return fmt.Errorf("normalnode: runs without the room of A's disk, which the client path with its free space has: %w", fsapi.Unsupported)
+	}
 	src, err := ownSource(c.source)
 	if err != nil {
 		return err
@@ -204,7 +206,8 @@ func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequ
 	stream, r := c.serial.Stream(), c.runs
 	stop, unpin := s.order.certificates.Stop(func(record.UUID) record.OriginStream { return stream }) // one volume (build)
 	r.unpin = unpin
-	m.Ledger, m.Network = runLedger{serialLedger{c.serial}}, runNetwork{c.published, r}
+	m.Network = runNetwork{c.published, r}
+	lock := &streamLock{s: c.serial}
 	c.machine, err = sequencer.NewWithRuns(context.Background(), m, sequencer.RunInputs{Stop: stop, Now: s.cfg.runs.now,
 		Certificates: JournalCertificates{Journal: func(of record.OriginStream) *segment.OriginSource {
 			if of != stream {
@@ -220,10 +223,11 @@ func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequ
 		if r.order, err = memory.NewOneOrder(s.local, a, m.Baseline, machine.Last); err != nil {
 			return err
 		}
+		held := machine.HeldBy(lock.context)
 		r.service, err = s.cfg.runs.over(fsservice.TransactionConfig{View: c.view, Authority: a, Baseline: m.Baseline, Carrier: r,
 			Journals: func(node, _ record.UUID) record.OriginStream { return originStream(a, node, s.cfg.Journal) },
 			Views:    []fsservice.TransactionView{{ID: s.cfg.PermissionView, Volume: stream.Volume}},
-			Order:    machine, Room: gate, Place: machine.PlaceFrame, Lock: streamLock{c.serial}, Stuck: machine.Stuck})
+			Order:    held, Room: gate, Place: held.PlaceFrame, Lock: lock, Stuck: machine.Stuck})
 		return err
 	})
 	if err != nil {
