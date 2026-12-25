@@ -621,6 +621,11 @@ func TestWhoRunsTheService(t *testing.T) {
 			"run_partner_writes.go Replication.partnerDurable: r.partnerOf",
 			"run_partner_writes.go Replication.partnerOf: partners.of",
 		},
+		"B's ordinary role lets a slot go: forget has PartnerMemory and B's lock; release reads the role and B's disk, and changes nothing": {
+			"run_partner_release.go KeptPartner.forget: p.Writes",
+			"run_partner_release.go KeptPartner.release: p.Writes",
+			"run_partner_release.go Replication.releaseOwn: partners.of",
+		},
 		"B's roles, ended or asked what they hold": {
 			"run_partners.go KeptPartners.Seal: p.Seal", // S1: both roles
 			"takeover_ledger.go Node.ledgerFor: roles.partners",
