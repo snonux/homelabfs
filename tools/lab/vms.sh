@@ -4,6 +4,8 @@
 # start-guest0 (NFS7 phase B) starts hfs-test0 alone after its memory check.
 # start-rocky and start-lab refuse while an hfs-zq3-* direct-launch VM exists
 # (vmm context or process title); test_vms_sh.py exercises the HOST script.
+# No action starts anything beside a VM that is not the lab's: since 2026-12-25
+# f3 also carries r2, a production k3s node of 12 GiB. Nothing here stops it.
 set -euo pipefail
 # This branch acknowledges approval already checked by the plan-bound driver.
 # A flag or environment value does not authorize a future run.
@@ -220,6 +222,20 @@ available_bytes() {
     test "$above" -gt 0 || above=0
     echo $(( (free + inactive) * pagesize + above ))
 }
+# Rocky has 12 GiB of f3's 16, so it runs beside no other VM: not beside a lab
+# guest, and not beside r2 (production, 12 GiB). Every row of the inventory
+# counts whose last word is not Stopped, whatever its name; an inventory that
+# cannot be read, or that has no row of Rocky, refuses too.
+refuse_beside_rocky() {
+    inventory=$(vm list)
+    beside=$(printf '%s\n' "$inventory" | awk 'NR>1 && NF && $1!="rocky" && $NF!="Stopped" {printf "%s ", $1}')
+    known=$(printf '%s\n' "$inventory" | awk 'NR>1 && $1=="rocky" {print $1}')
+    test -z "$beside" && test "$known" = rocky && return 0
+    test "$known" = rocky || beside="${beside}(vm list has no row of rocky)"
+    echo "Refusing $action: not stopped: $beside" >&2
+    echo "Nothing was started or stopped. A VM that is not the lab's (r2 is production) is never stopped for Rocky." >&2
+    exit 1
+}
 refuse_guest0() {
     echo "Refusing $action: $*" >&2
     echo 'Nothing was started.' >&2
@@ -261,6 +277,7 @@ case "$action" in
     stop-lab) for i in 0 1 2; do stop_vm "hfs-test$i"; done ;;
     start-rocky)
         refuse_zq3_launch
+        refuse_beside_rocky
         for i in 0 1 2; do stopped "hfs-test$i"; done
         if stopped rocky; then vm start rocky; fi
         ;;
@@ -271,7 +288,8 @@ case "$action" in
         refuse_zq3_launch
         stopped rocky || { echo 'Stop Rocky in an approved window first.' >&2; exit 1; }
         stopped freebsd || { echo 'Other FreeBSD VM is running; reassess memory.' >&2; exit 1; }
-        vm list | awk 'NR>1 && $1 !~ /^hfs-test[012]$/ && $NF!="Stopped" {exit 1}'
+        vm list | awk 'NR>1 && $1 !~ /^hfs-test[012]$/ && $NF!="Stopped" {exit 1}' ||
+            { echo 'Another VM runs (r2 is production): the lab guests are not started beside it.' >&2; exit 1; }
         # Fixed profile: 6 GiB guests plus at least 4 GiB host/overhead.
         test "$(sysctl -n hw.physmem)" -ge 10737418240
         test "$(swapinfo -k | awk 'NR>1 {used+=$3} END {print used+0}')" -eq 0
