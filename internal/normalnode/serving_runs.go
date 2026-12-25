@@ -141,7 +141,7 @@ func (k *KeptPartners) Holds(hash record.Hash) bool {
 	}
 	p.lock.Lock()
 	defer p.lock.Unlock()
-	return p.Partner.Holds()
+	return p.Holds()
 }
 
 // partnerLedger is the ledger of a node with B's roles for runs. Their acceptances are frames of

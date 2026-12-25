@@ -606,7 +606,6 @@ func TestWhoRunsTheService(t *testing.T) {
 		"B's roles, ended or asked what they hold": {
 			"run_partners.go KeptPartners.Seal: Phases().Seal",
 			"run_partners.go KeptPartners.Seal: p.Phases",
-			"serving_runs.go KeptPartners.Holds: Partner.Holds",
 			"takeover_ledger.go Node.ledgerFor: roles.partners",
 		},
 	})

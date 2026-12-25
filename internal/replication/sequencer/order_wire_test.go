@@ -532,6 +532,16 @@ func TestALostWordGoesOutAtOnce(t *testing.T) {
 	}
 }
 
+// wordOnly keeps the last word that is sent.
+type wordOnly struct{ record.OrderKnown }
+
+func (*wordOnly) Data(context.Context, []byte) error { return errors.New("a frame") }
+
+func (w *wordOnly) Control(_ context.Context, p any) error {
+	w.OrderKnown = p.(record.OrderKnown)
+	return nil
+}
+
 // A takeover stops the right of B, at each time that B takes it in turn. B answers that with its
 // lost word, ends no session, gives back what it took, and accepts nothing more.
 func TestAStoppedRightLosesTheWord(t *testing.T) {
@@ -557,6 +567,12 @@ func TestAStoppedRightLosesTheWord(t *testing.T) {
 				if _, err := w.advance(); err != nil {
 					t.Fatal(err)
 				}
+			}
+		}
+		if at == 1 { // a word alone says it too, with no message of A before it
+			var said wordOnly
+			if err := w.ends[launchB].Say(t.Context(), &said); err != nil || !said.Lost {
+				t.Fatalf("B says %+v without its right: %v", said.OrderKnown, err)
 			}
 		}
 		w.connectAll()
