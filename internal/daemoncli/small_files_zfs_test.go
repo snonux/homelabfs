@@ -2,6 +2,7 @@ package daemoncli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -20,7 +21,6 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/nfsbudget"
-	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -59,7 +59,7 @@ const zfsSettle = 12 * time.Second
 
 // TestZFSFullDatasets runs all cases in one call, each on a dataset of its own that it makes
 // itself below the one that HFS_ZFS_FULL names. It needs the right to create, mount and
-// snapshot datasets there, so usually root, and 2 GiB free in the pool:
+// snapshot datasets there, so usually root, and 4 GiB free in the pool:
 //
 //	zfs create POOL/el5
 //	HFS_ZFS_FULL=POOL/el5 ./daemoncli.test -test.run '^TestZFSFullDatasets$' -test.v
@@ -79,6 +79,8 @@ func TestZFSFullDatasets(t *testing.T) {
 	run := parent + "/run-" + time.Now().UTC().Format("20060102-150405")
 	zfs(t, "create", "-o", "recordsize=128K", "-o", "compression=off", run)
 	t.Logf("all is below %s; when you have read this: zfs destroy -r %s", run, run)
+	margins := &marginTable{}
+	t.Cleanup(func() { margins.print(t) }) // after all cases
 	const large = 4 << 20
 	for _, tc := range []smallCase{
 		{name: "empty"},
@@ -94,26 +96,40 @@ func TestZFSFullDatasets(t *testing.T) {
 		{name: "large-copies-2", size: large + 5000, copies: 2, uncovered: true},
 		{name: "4k-snapshot", size: 4096, snapshot: true},
 		{name: "large-snapshot", size: large + 5000, snapshot: true},
-		{name: "last-block", size: large + 5000, lastBlock: true},
-		{name: "last-block-snapshot", size: large + 5000, lastBlock: true, snapshot: true},
+		{name: "last-block", size: large + 5000, run: reallyFull},
+		{name: "last-block-snapshot", size: large + 5000, run: reallyFull, snapshot: true},
+		{name: "in-place-bytes", history: 1, quota: 48},
+		{name: "in-place-bytes-kill", history: 1, quota: 48, kill: true},
+		{name: "in-place-mixed", history: smallWrite},
+		{name: "in-place-mixed-kill", history: smallWrite, kill: true},
+		{name: "cut-files", cut: true, size: 128 << 10},
+		{name: "cut-files-compressed", cut: true, size: 128 << 10, compression: "on"},
+		{name: "tight-removes", run: tightRemoves, quota: 64},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			dataset := run + "/" + tc.name
-			quota := max(tc.quota, 96) * max(tc.copies, 1)
+			quota := cmp.Or(tc.quota, 96) * max(tc.copies, 1)
 			args := []string{"create", "-o", fmt.Sprintf("quota=%dM", quota), "-o", fmt.Sprintf("copies=%d", max(tc.copies, 1))}
 			if tc.record != "" {
 				args = append(args, "-o", "recordsize="+tc.record)
 			}
+			if tc.compression != "" {
+				args = append(args, "-o", "compression="+tc.compression)
+			}
 			zfs(t, append(args, dataset)...)
+			tc.margins = margins
+			tc.says = func() string {
+				return strings.Join(strings.Fields(zfs(t, "get", "-H", "-p", "-o", "property,value", "used,referenced,compression,compressratio", dataset)), " ")
+			}
 			tc.takeSnapshot = func() { zfs(t, "snapshot", dataset+"@full") }
 			tc.moreRoom = func() { zfs(t, "set", fmt.Sprintf("quota=%dM", 3*quota), dataset) }
 			dir := strings.TrimSpace(zfs(t, "get", "-H", "-o", "value", "mountpoint", dataset))
 			if !filepath.IsAbs(dir) {
 				t.Fatalf("%s has no mountpoint: %q", dataset, dir)
 			}
-			if tc.lastBlock {
-				reallyFull(t, dir, tc, zfsSettle)
+			if tc.run != nil {
+				tc.run(t, dir, tc, zfsSettle)
 				return
 			}
 			fillSmallFiles(t, dir, tc, zfsSettle)
@@ -149,11 +165,20 @@ type smallCase struct {
 	// snapshot: when the volume is full a snapshot is taken and every file removed, which
 	// gives nothing back.
 	snapshot bool
-	// lastBlock: something else fills the dataset wholly (reallyFull).
-	lastBlock bool
+	// history: a random history in place with writes of up to so many bytes, and no more files
+	// than a few (in_place_zfs_test.go); with kill it runs in a daemon that gets SIGKILL.
+	history int
+	kill    bool
+	// cut: each file is cut after it was written.
+	cut         bool
+	compression string // of the dataset, "": off
+	// run is another program than fillSmallFiles.
+	run func(*testing.T, string, smallCase, time.Duration)
 
-	takeSnapshot, moreRoom func() // may be nil, then nothing holds what is removed
-	beforeStart            func() // may be nil; for the test of this program
+	margins                *marginTable  // may be nil
+	says                   func() string // what ZFS says of the dataset; may be nil
+	takeSnapshot, moreRoom func()        // may be nil, then nothing holds what is removed
+	beforeStart            func()        // may be nil; for the test of this program
 }
 
 // smallVolume is a volume that fillSmallFiles measures.
@@ -164,15 +189,15 @@ type smallVolume struct {
 	settle time.Duration // until the free space no longer changes
 	files  []int         // the acknowledged bytes of each acknowledged file
 	made   int           // how many files there ever were
-	bound  int64         // of the payload, by the size that each file has
+	past   *history      // instead of files
 }
 
 // usage is what a volume takes at a moment when nothing is written.
 type usage struct {
-	free            uint64
-	source          int64 // blocks of the journal
-	index, payload  int64 // blocks in the newest workspace
-	frames, objects int64
+	free           uint64
+	source         int64 // blocks of the journal
+	index, payload int64 // blocks in the newest workspace
+	look           fsservice.JournalLook
 }
 
 func fillSmallFiles(t *testing.T, dir string, tc smallCase, settle time.Duration) {
@@ -182,22 +207,14 @@ func fillSmallFiles(t *testing.T, dir string, tc smallCase, settle time.Duration
 		t.Fatalf("%s holds a volume already, or cannot be read (%v): take a new dataset", dir, err)
 	}
 	c := zfsTailVolume(t, dir, config)
-	c.Metrics = true // so that the service counts its frames
 	tc.copies = max(tc.copies, 1)
 	v := &smallVolume{smallCase: tc, t: t, c: c, settle: settle}
 	empty := v.settled()
-	l := v.open()
-	v.fill(l)
-	if v.snapshot {
-		v.removeAll(l)
-	}
-	frames := v.frames(l)
-	if err := l.close(); err != nil {
-		v.failed("the stop on the full dataset", err)
+	if !v.fillAndStop() {
 		return
 	}
-	full := v.usage(frames)
-	t.Logf("filled with %d files of %d bytes, %d frames: %d of %d bytes are free, %d were used for each file", v.made, v.size, frames, full.free, empty, (empty-min(empty, full.free))/uint64(v.made))
+	full := v.usage()
+	t.Logf("filled with %d files, %d frames: %d of %d bytes are free, %d were used for each file", v.made, full.look.Frames, full.free, empty, (empty-min(empty, full.free))/uint64(v.made))
 	v.sector()
 
 	if v.beforeStart != nil {
@@ -212,13 +229,30 @@ func fillSmallFiles(t *testing.T, dir string, tc smallCase, settle time.Duration
 	}
 	started := v.settled()
 	v.readAll(l)
-	frames = v.frames(l)
 	if err := l.close(); err != nil {
 		v.failed("the stop after the start on the full dataset", err)
 		return
 	}
-	v.report(full, v.usage(frames), started, *low)
+	v.report(full, v.usage(), started, *low)
 	v.opensOnAndOn()
+}
+
+// fillAndStop leaves a full volume without a daemon. False: the stop failed, and that is told.
+func (v *smallVolume) fillAndStop() bool {
+	v.t.Helper()
+	if v.history != 0 {
+		return v.live()
+	}
+	l := v.open()
+	v.fill(l)
+	if v.snapshot {
+		v.removeAll(l)
+	}
+	if err := l.close(); err != nil {
+		v.failed("the stop on the full dataset", err)
+		return false
+	}
+	return true
 }
 
 // workspacesOf is the names of the volume's workspaces.
@@ -410,7 +444,9 @@ func (v *smallVolume) create(l *localService, i int) fsapi.Errno {
 	}
 	v.files, v.made = append(v.files, 0), v.made+1
 	code := v.write(l, i, made.Handle)
-	v.bound += storage.PayloadDisk(int64(v.files[i]))
+	if v.cut && code == fsapi.OK {
+		code = v.cutFile(l, i, made)
+	}
 	send(v.t, l, fsapi.Command{Operation: fsapi.Release, Handle: made.Handle})
 	send(v.t, l, fsapi.Command{Operation: fsapi.Forget, Object: made.Attr.Object, Count: 1})
 	return code
@@ -418,9 +454,12 @@ func (v *smallVolume) create(l *localService, i int) fsapi.Errno {
 
 func (v *smallVolume) write(l *localService, i int, h fsapi.OpenHandle) fsapi.Errno {
 	v.t.Helper()
-	data := v.data(i)
-	for v.files[i] < v.size {
-		b := make([]byte, min(v.size-v.files[i], smallWrite))
+	data, size := v.data(i), v.size
+	if v.cut {
+		size -= i % 8 * 5000
+	}
+	for v.files[i] < size {
+		b := make([]byte, min(size-v.files[i], smallWrite))
 		_, _ = data.Read(b)
 		if code := v.ask(l, fsapi.Command{Operation: fsapi.Write, Handle: h, Offset: int64(v.files[i]), Data: b}).Code; code != fsapi.OK {
 			return code
@@ -428,6 +467,26 @@ func (v *smallVolume) write(l *localService, i int, h fsapi.OpenHandle) fsapi.Er
 		v.files[i] += len(b)
 	}
 	return fsapi.OK
+}
+
+// cutFile cuts file i in one of four ways: to a byte, to a half, to a block, and to nothing with a
+// byte written after that. What remains is the beginning of its data.
+func (v *smallVolume) cutFile(l *localService, i int, made fsapi.Result) fsapi.Errno {
+	v.t.Helper()
+	to := []int{1, v.files[i] / 2, 4096, 0}[i%4]
+	if code := v.ask(l, fsapi.Command{Operation: fsapi.Truncate, Object: made.Attr.Object, Size: int64(to)}).Code; code != fsapi.OK {
+		return code
+	}
+	if v.files[i] = to; to != 0 {
+		return fsapi.OK
+	}
+	b := make([]byte, 1)
+	_, _ = v.data(i).Read(b)
+	code := v.ask(l, fsapi.Command{Operation: fsapi.Write, Handle: made.Handle, Data: b}).Code
+	if code == fsapi.OK {
+		v.files[i] = 1
+	}
+	return code
 }
 
 func (v *smallVolume) refused(l *localService, i int, code fsapi.Errno) {
@@ -446,6 +505,10 @@ func (v *smallVolume) refused(l *localService, i int, code fsapi.Errno) {
 
 func (v *smallVolume) readAll(l *localService) {
 	v.t.Helper()
+	if v.past != nil {
+		v.past.check(v, l)
+		return
+	}
 	for i, size := range v.files {
 		at := send(v.t, l, fsapi.Command{Operation: fsapi.Lookup, Parent: l.service.FrontendInfo().Root, Name: v.file(i), Unreferenced: true})
 		if at.Attr.Size != int64(size) {
@@ -465,16 +528,22 @@ func (v *smallVolume) readAll(l *localService) {
 	v.t.Logf("the volume opened on the full dataset, and all %d files are as they were acknowledged", len(v.files))
 }
 
-// frames is what the bound counts: the frames of the journal, and those owed.
-func (v *smallVolume) frames(l *localService) int64 {
+// look reads the journal of the stopped volume, as a start does for its bound.
+func (v *smallVolume) look() fsservice.JournalLook {
 	v.t.Helper()
-	for _, h := range l.service.Status().History.Limits {
-		if h.Name == "frames" {
-			return h.Use
-		}
+	id, err := inspectVolume(v.c)
+	if err != nil {
+		v.t.Fatal(err)
 	}
-	v.t.Fatal("no count of the frames")
-	return 0
+	fc, err := nfsDefault(id)
+	if err != nil {
+		v.t.Fatal(err)
+	}
+	look, err := readSource(v.t.Context(), v.c, fc)
+	if err != nil {
+		v.t.Fatal(err)
+	}
+	return look
 }
 
 func (v *smallVolume) free() uint64 {
@@ -532,10 +601,21 @@ func (v *smallVolume) watch() (low *uint64, stop func()) {
 }
 
 // usage looks at a stopped volume.
-func (v *smallVolume) usage(frames int64) usage {
+func (v *smallVolume) usage() usage {
 	v.t.Helper()
-	u := usage{free: v.settled(), frames: frames, objects: int64(v.made) + 1} // and the root
+	if out, err := exec.Command("sync").CombinedOutput(); err != nil {
+		v.t.Fatalf("sync: %v: %s", err, out)
+	}
+	u := usage{free: v.settled(), look: v.look()}
 	u.source = v.blocks(filepath.Join(v.c.VolumeDir, "source"), "")
+	newest := v.newest()
+	u.index, u.payload = v.blocks(newest, "index.db"), v.blocks(newest, "payload")
+	return u
+}
+
+// newest is the directory of the newest workspace.
+func (v *smallVolume) newest() string {
+	v.t.Helper()
 	entries, err := os.ReadDir(workspacesDir(v.c))
 	if err != nil {
 		v.t.Fatal(err)
@@ -550,8 +630,7 @@ func (v *smallVolume) usage(frames int64) usage {
 			newest, at = filepath.Join(workspacesDir(v.c), e.Name()), info.ModTime()
 		}
 	}
-	u.index, u.payload = v.blocks(newest, "index.db"), v.blocks(newest, "payload")
-	return u
+	return newest
 }
 
 // blocks is what the files of that name below dir take, or all files and directories.
@@ -570,48 +649,4 @@ func (v *smallVolume) blocks(dir, name string) (sum int64) {
 		v.t.Fatal(err)
 	}
 	return sum
-}
-
-// report prints and checks. Everything that is neither journal, payload nor index counts for
-// the objects: their directories and identities, what the file system keeps for each, and
-// the little that a workspace has besides. With copies all bounds are as many times as large.
-func (v *smallVolume) report(full, end usage, started, low uint64) {
-	v.t.Helper()
-	perFrame := fsservice.StartBound(1, 0, 0) - fsservice.StartBound(0, 0, 0)
-	perObject := fsservice.StartBound(0, 1, 0) - fsservice.StartBound(0, 0, 0)
-	journal := end.source - full.source
-	all := int64(full.free) - int64(end.free)
-	objects := all - end.index - end.payload - journal
-	var b strings.Builder
-	over := 0
-	line := func(what string, used, bound int64) {
-		note := ""
-		bound *= int64(v.copies)
-		if used > bound {
-			note, over = "  MORE THAN THE BOUND", over+1
-		}
-		_, _ = fmt.Fprintf(&b, "\n%-34s %12d %12d %4d %%%s", what, used, bound, used*100/bound, note)
-	}
-	_, _ = fmt.Fprintf(&b, "\n%-34s %12s %12s", "bytes", "used", "bound")
-	line("for each object", objects/end.objects, perObject)
-	line("for each frame (index.db)", end.index/end.frames, perFrame)
-	line("payload", end.payload, v.bound)
-	lines := over
-	bound := fsservice.StartBound(full.frames, full.objects, v.bound)
-	line("sum: the start, when it was ready", int64(full.free)-int64(started), bound)
-	line("sum: the start, at its most", int64(full.free)-int64(low), bound)
-	line("sum: start and stop, no journal", all-journal, fsservice.StartBound(end.frames, end.objects, v.bound))
-	_, _ = fmt.Fprintf(&b, "\n%d objects, %d frames; the start and stop took %d: index.db %d, payload %d, journal %d, all else %d", end.objects, end.frames, all, end.index, end.payload, journal, objects)
-	if v.copies > 1 {
-		_, _ = fmt.Fprintf(&b, "\nthe bounds here are %d times those of the reserve, which does not know of copies", v.copies)
-	}
-	v.t.Log(b.String())
-	switch sums := over - lines; {
-	case over > 0 && v.uncovered:
-		v.t.Logf("%d lines are over their bound, which is known for such a dataset", over)
-	case sums > 0:
-		v.t.Errorf("%d sums are over their bound: the reserve does not hold here", sums)
-	case lines > 0:
-		v.t.Errorf("the sums hold here, but %d single bounds do not", lines)
-	}
 }

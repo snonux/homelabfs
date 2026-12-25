@@ -190,6 +190,9 @@ func TestSmallFilesOnAFullDisk(t *testing.T) {
 		{smallCase{name: "empty"}, "16m"}, {smallCase{name: "4k", size: 4096}, "16m"}, {smallCase{name: "large", size: 3<<20 + 5000}, "40m"},
 		{smallCase{name: "long names", nameLen: 250}, "16m"}, {smallCase{name: "removed", size: 4096, snapshot: true}, "16m"},
 		{smallCase{name: "no room", size: 4096, copies: 2, uncovered: true}, "16m"},
+		{smallCase{name: "cut", size: 128 << 10, cut: true}, "32m"},
+		{smallCase{name: "in place", history: 1}, "12m"}, {smallCase{name: "in place, mixed", history: smallWrite}, "16m"},
+		{smallCase{name: "in place, killed", history: 1, kill: true}, "12m"}, {smallCase{name: "in place, mixed, killed", history: smallWrite, kill: true}, "16m"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -216,6 +219,16 @@ func TestSmallFilesOnAFullDisk(t *testing.T) {
 	}
 }
 
+// The case of TestZFSFullDatasets after a forced start, on a tmpfs.
+func TestTightRemovesToTheLastBlock(t *testing.T) {
+	dir := t.TempDir()
+	if err := syscall.Mount("tmpfs", dir, "tmpfs", 0, "mode=0700,size=48m"); err != nil {
+		t.Skipf("no tmpfs: %v", err)
+	}
+	t.Cleanup(func() { _ = syscall.Unmount(dir, syscall.MNT_DETACH) })
+	tightRemoves(t, dir, smallCase{}, 0)
+}
+
 // The cases of TestZFSFullDatasets with the last block, on a tmpfs that refuses the rename of a
 // removal as ZFS does. A tmpfs has no snapshots.
 func TestReallyFullDisk(t *testing.T) {
@@ -226,7 +239,7 @@ func TestReallyFullDisk(t *testing.T) {
 		t.Skipf("no tmpfs: %v", err)
 	}
 	t.Cleanup(func() { _ = syscall.Unmount(dir, syscall.MNT_DETACH) })
-	reallyFull(t, dir, smallCase{size: 1<<20 + 5000, lastBlock: true}, 0)
+	reallyFull(t, dir, smallCase{size: 1<<20 + 5000}, 0)
 }
 
 // A person can let a start through that only the bound refuses (review of el5, F3), by a flag
