@@ -112,17 +112,35 @@ const directoryStem = "participant-v"
 // newerElsewhere refuses a control root in which another version has answered
 // in a directory of its own: the keys that it answered are not known here.
 func (s *Store) newerElsewhere(ctx context.Context) error {
-	entries, err := s.list(ctx, ".")
+	names, err := s.names(ctx)
 	if err != nil {
 		return err
 	}
-	for _, e := range entries {
-		version, ok := strings.CutPrefix(e.Name, directoryStem)
-		if _, err := strconv.ParseUint(version, 10, 64); ok && err == nil && e.Name != Directory {
-			return fmt.Errorf("%w: directory %s", ErrNewer, e.Name)
+	for _, name := range names {
+		version, ok := strings.CutPrefix(name, directoryStem)
+		if _, err := strconv.ParseUint(version, 10, 64); ok && err == nil && name != Directory {
+			return fmt.Errorf("%w: directory %s", ErrNewer, name)
 		}
 	}
 	return nil
+}
+
+// namer lists names only. The control root of a daemon that runs has its admin socket in it,
+// and a listing with what each name is refuses a socket (vfs.Discovery).
+type namer interface {
+	Names(ctx context.Context, dir string) ([]string, error)
+}
+
+func (s *Store) names(ctx context.Context) ([]string, error) {
+	if r, ok := s.root.(namer); ok {
+		return r.Names(ctx, ".")
+	}
+	entries, err := s.list(ctx, ".")
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name)
+	}
+	return names, err
 }
 
 func (s *Store) load(ctx context.Context) error {
