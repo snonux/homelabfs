@@ -12,8 +12,8 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/replication/origin"
-	"git.buetow.org/homelabfs/internal/transport"
 	"git.buetow.org/homelabfs/internal/sim"
+	"git.buetow.org/homelabfs/internal/transport"
 )
 
 // Review of r15 slice 4d-4b (771c61ef), my own attacks. Report: REVIEW-r15-4d4b-look.md.
@@ -340,5 +340,125 @@ func TestLook4d4bCallsAfterTheRoleWent(t *testing.T) {
 	}
 	if pins := a.order.certificates.pins(stream); len(pins) != 0 {
 		t.Fatalf("a released role pins again: %+v", pins)
+	}
+}
+
+// The release of a Machine's pins is two steps: it drops what the Machine left, and then
+// it marks the Machine as gone. closureRuns.release calls it without the stream lock, after
+// the service was closed and before the closure is fenced, so a step of the Machine (a
+// carrier's worker with a write of C, or B's word) may set its pin between the two. This
+// test counts how often such a pin stays behind a role that went: nothing takes it away
+// then, and the trim of that stream stops there (T1 again, through a narrow window).
+func TestLook4d4bAPinThatIsSetWhileTheRoleGoes(t *testing.T) {
+	volume := sim.UUID(64, "volume")
+	stream := record.OriginStream{Volume: volume, Origin: sim.UUID(64, "origin"), Journal: sim.UUID(64, "journal")}
+	const rounds = 20000
+	stayed := 0
+	for range rounds {
+		var stop CertificateStop
+		set, release := stop.Stop(func(record.UUID) record.OriginStream { return stream })
+		set(map[record.UUID]uint64{volume: 3})
+		begin, done := make(chan struct{}), make(chan struct{})
+		go func() {
+			<-begin
+			set(map[record.UUID]uint64{volume: 7}) // a step of the Machine
+			close(done)
+		}()
+		close(begin)
+		release()
+		<-done
+		if len(stop.pins(stream)) != 0 {
+			stayed++
+		}
+		set(map[record.UUID]uint64{volume: 9})
+		if pins := stop.pins(stream); stayed == 0 && len(pins) != 0 {
+			t.Fatalf("a released Machine pins: %+v", pins)
+		}
+	}
+	// Not an assertion: the window is a few instructions wide, and a run may not hit it.
+	t.Logf("in %d of %d rounds a pin stayed behind the release", stayed, rounds)
+}
+
+// The lock order between an install and A's stream lock. An install has the lock of the
+// Replication and of the roles while closure.release closes the service, which takes the
+// stream lock. Meanwhile a run is under way: one goroutine asks and drives, one drives and
+// looks at the holder, one offers B certificates, B's carrier answers, and B is told to say
+// its word. The install is one of another authority, which releases the role. Nobody may
+// wait for ever, and everybody who asked gets an answer.
+func TestLook4d4bAnInstallBesideARunThatIsDriven(t *testing.T) {
+	for round := range 8 {
+		r := newRunWorld(t, 70+uint64(round))
+		r.ready()
+		a, cl := r.nodes[roleA].r, r.closure()
+		ctx, stop := context.WithCancel(context.Background())
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		var asked []*fsapi.Completion[fsapi.TransactionOutcome]
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			names := []string{"one", "two"}
+			for n := uint64(1); ctx.Err() == nil; n++ {
+				c := lookRenameOn(r, cl, n, names[(n+1)%2], names[n%2])
+				mu.Lock()
+				asked = append(asked, c)
+				mu.Unlock()
+				for range 4 {
+					cl.drive(ctx)
+				}
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for ctx.Err() == nil {
+				cl.drive(ctx)
+				_ = cl.checkHolder(time.Now, time.Hour)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for ctx.Err() == nil {
+				_ = r.a.CertificatesAhead(ctx, r.nodes[roleB].launch)
+				r.net.carriers[roleB].TellOrder()
+				time.Sleep(2 * time.Millisecond) // a B that says its word without a pause starves the run
+			}
+		}()
+		time.Sleep(time.Duration(round) * 25 * time.Millisecond)
+		next := r.authority
+		next.RegistryRevision++
+		installed := make(chan error, 1)
+		go func() { installed <- a.Install(next) }()
+		select {
+		case err := <-installed:
+			if round == 0 {
+				t.Logf("the install of another authority: %v", err)
+			}
+		case <-time.After(time.Minute):
+			t.Fatalf("round %d: the install waits for ever beside a run that is driven", round)
+		}
+		stop()
+		quiet := make(chan struct{})
+		go func() { wg.Wait(); close(quiet) }()
+		select {
+		case <-quiet:
+		case <-time.After(time.Minute):
+			t.Fatalf("round %d: who drove the run waits for ever behind the install", round)
+		}
+		late := lookRenameOn(r, cl, 1<<20, "one", "two")
+		states := map[string]int{}
+		for i, c := range append(asked, late) {
+			select {
+			case <-c.Done():
+			case <-time.After(time.Minute):
+				t.Fatalf("round %d: request %d of %d has no answer behind the release", round, i, len(asked)+1)
+			}
+			if out, err := c.Wait(t.Context()); err == nil {
+				states[fmt.Sprint(out.State)]++
+			}
+		}
+		if pins := a.order.certificates.pins(cl.serial.Stream()); len(pins) != 0 || a.order.end.Load() != nil {
+			t.Errorf("round %d: behind the release: pins %+v, End %v", round, pins, a.order.end.Load() != nil)
+		}
+		t.Logf("round %d: %d requests, answers %v", round, len(asked)+1, states)
 	}
 }
