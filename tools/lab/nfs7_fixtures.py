@@ -1187,6 +1187,12 @@ ASSUMED = {
     'nft drops (after the probe)': '1\n',
     # systemctl's answer to anything but show (is-enabled of the rpcbind units after W1).
     'systemctl (other)': 'disabled\n',
+    # f3's boot time in sysctl -n's form (not recorded): nfs7-serve.sh counts a process's start from it,
+    # for the proof before a signal (review vk5, X1).
+    'sysctl -n kern.boottime': '{ sec = 1700000000, usec = 0 } Tue Nov 14 22:13:20 2023\n',
+    # ps -o jid of a process that is not in the run's jail: on the host, and in another jail.
+    'ps jid (the host)': '0\n',
+    'ps jid (another jail)': '7\n',
 }
 
 

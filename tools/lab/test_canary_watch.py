@@ -1279,6 +1279,64 @@ class Driver(Played):
         self.assertEqual((p.returncode, 'cut line' in p.stderr), (2, True))
         self.assertEqual((self.w / 'minutes.jsonl').read_text()[-7:], ',"heart')
 
+    def test_status_says_who_guards(self):
+        """Review vk5, X4: a person sees from `status` whether anybody would end the volume: the dead-man, the
+        volume's lock, the heartbeat's age, and one line GUARD. It reads only."""
+        (self.vol / 'heartbeat').write_text('%d\n' % (START - 300))
+        dead_watcher = lambda: ((self.w / 'lock').mkdir(), (self.w / 'lock/owner').write_text('%d|5|Thu Dec 24 00:00:00 2026\n' % (PID + 9)))
+        for what, make, lines in (
+                ('nothing runs but the dead-man', lambda: None,
+                 ['DEADMAN runs PID %d' % DEADMAN_PID, 'LOCK free', "HEARTBEAT 300 s old; the dead-man's time is 120 s", 'GUARD the dead-man only: the watcher does not run']),
+                ('the dead-man holds the lock for its look', lambda: ((self.vol / 'lock').mkdir(), (self.vol / 'lock/pid').write_text('%d\n' % DEADMAN_PID)),
+                 ["LOCK the volume's lock is held by PID %d" % DEADMAN_PID, 'GUARD the dead-man only: the watcher does not run']),
+                ('a dead watcher and a lock that is held', lambda: (dead_watcher(), (self.vol / 'lock').mkdir(), (self.vol / 'lock/pid').write_text('1\n')),
+                 ['WATCHER died (its lock is left)', "LOCK the volume's lock is held by PID 1",
+                  "GUARD nobody if this stays: the watcher does not run, and while the volume's lock is held by PID 1 the dead-man cannot look"]),
+                ('a lock without a PID', lambda: (self.vol / 'lock').mkdir(), ["LOCK the volume's lock is held by PID none", 'GUARD nobody if this stays']),
+                ('no dead-man', lambda: (self.vol / 'deadman.pid').unlink(),
+                 ['DEADMAN not seen (deadman.pid: none)', 'GUARD nobody: the watcher does not run and no dead-man is seen: end the canary by hand']),
+                ('ps fails', lambda: (self.fake / 'ps-fails').touch(), ['DEADMAN not seen (deadman.pid: %d)' % DEADMAN_PID, 'GUARD nobody: ']),
+                ('no heartbeat file', lambda: (self.vol / 'heartbeat').unlink(), ['HEARTBEAT not readable']),
+                ('the volume was ended', lambda: (self.w / 'ended').write_text('x y\n'), ['GUARD none needed: the watcher ended the volume'])):
+            with self.subTest(what):
+                self.setUp()
+                (self.vol / 'heartbeat').write_text('%d\n' % (START - 300))
+                make()
+                before = self.tree()
+                p = self.act('status')
+                for line in lines:
+                    self.assertRegex(p.stdout, '(?m)^%s' % re.escape(line))
+                self.assertEqual((p.returncode, self.tree()), (0, before))
+                self.assertHarmless()
+        self.setUp()
+        (self.w / 'end').write_text('%d\n' % (START + 86400))
+        (self.w / 'dataset').write_text('zroot/x\n')
+        self.at(20, 'dash "%s" status --run %s --name %s >"$FAKE/status.out"; /bin/rm "%s"' % (self.script, RUN, NAME, self.vol / 'deadman.pid'))
+        self.at(30, 'dash "%s" status --run %s --name %s >"$FAKE/status2.out"' % (self.script, RUN, NAME))
+        self.watch(40)
+        self.assertIn('\nGUARD the watcher\n', (self.fake / 'status.out').read_text())
+        self.assertIn('\nGUARD the watcher; NO dead-man behind it\n', (self.fake / 'status2.out').read_text())
+
+    def test_a_reading_of_its_own_that_failed_is_null_in_the_line(self):
+        """Review vk5, X5: the time since boot, the process behind the PID and the dead-man have no value in the
+        line. `guard` is true when all three were read and null when one was not: so the evaluator counts the
+        line as "not read", and a healthy run with one failed reading is no FAIL."""
+        for what, sh in (('the time since boot', ': >"$FAKE/boot-fails"'), ('ps', ': >"$FAKE/ps-fails"'), ('the dead-man', '/bin/mv "$V/deadman.pid" "$FAKE/dm"')):
+            with self.subTest(what):
+                self.setUp()
+                (self.w / 'end').write_text('%d\n' % (START + 86400))
+                (self.w / 'dataset').write_text('zroot/x\n')
+                self.at(60, 'V="%s"; %s' % (self.vol, sh))
+                self.at(70, '/bin/rm -f "$FAKE/boot-fails" "$FAKE/ps-fails"; [ ! -e "$FAKE/dm" ] || /bin/mv "$FAKE/dm" "%s"' % (self.vol / 'deadman.pid'))
+                self.watch(130)
+                rows = self.rows()
+                bad = [r for r in rows if not r['heartbeat']]
+                self.assertEqual([(r['guard'], sorted(k for k, v in r.items() if v is None and k != 'guard')) for r in bad][:1],
+                                 [(None, [] if what == 'the dead-man' else ['daemon_started'])], rows)
+                self.assertEqual([r['guard'] for r in rows if r['heartbeat']], [True] * (len(rows) - len(bad)))
+                self.assertEqual(sorted(rows[0]), sorted(te.ce.MINUTE_KEYS))
+                self.assertEqual((self.fails(), self.ended()), ([], ''))
+
     def test_status_reads_only(self):
         (self.w / 'end').write_text('%d\n' % (START + 86400))
         (self.w / 'dataset').write_text('zroot/x\n')

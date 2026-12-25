@@ -95,7 +95,6 @@ class Guard(tw.Played):
         self.watch(1500)
         self.assertNotEqual(self.ended(), '')
 
-    @gap
     def test_status_tells_a_person_that_nobody_guards(self):
         """X4: the watcher is dead, the volume's lock is held for good. `status` says only that the watcher died."""
         (self.vol / 'lock').mkdir()
@@ -147,12 +146,10 @@ class HealthyLines(tw.Played):
         ev.put('watcher/minutes.jsonl', ''.join(te.dump(r) for r in lines))
         return [x for x in ev.reasons(ev.verdict(), 'fail') if 'heartbeat' in x]
 
-    @gap
     def test_the_time_since_boot(self):
         """X5: the look's own sysctl failed once: heartbeat false, every value there: FAIL of a healthy run."""
         self.assertEqual(self.fails_of('sysctl', 'boottime', 60), [])
 
-    @gap
     def test_the_dead_man_not_seen_once(self):
         """X5: ps failed once for the dead-man: the same."""
         self.assertEqual(self.fails_of('ps', 'command=', 60), [])

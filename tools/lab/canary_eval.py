@@ -82,9 +82,9 @@ STEPS = ('check', 'prepare', 'smoke-before', 'restart', 'smoke-after', 'watch', 
          'stop-workload', 'remount', 'final-check', 'cleanup')
 PLANNED = ('F1', 'F2', 'F3')
 STATE_KEYS = ('datasets', 'listeners', 'pf_rules', 'vms')
-MINUTE_KEYS = ('at', 'daemon_pid', 'daemon_started', 'dataset_used_bytes', 'free_bytes', 'heartbeat', 'history_operations', 'inactive_bytes',
+MINUTE_KEYS = ('at', 'daemon_pid', 'daemon_started', 'dataset_used_bytes', 'free_bytes', 'guard', 'heartbeat', 'history_operations', 'inactive_bytes',
                'laundry_bytes', 'rss_bytes', 'serving', 'swap_bytes', 'swap_out_pages', 'swap_total_bytes')
-MINUTE_NUMBERS = tuple(k for k in MINUTE_KEYS if k not in ('at', 'heartbeat', 'serving', 'daemon_started'))
+MINUTE_NUMBERS = tuple(k for k in MINUTE_KEYS if k not in ('at', 'guard', 'heartbeat', 'serving', 'daemon_started'))
 DAEMON_KEYS = ('daemon_pid', 'daemon_started', 'dataset_used_bytes', 'history_operations', 'rss_bytes', 'serving')  # null while no daemon runs
 UNREAD_PART = 50               # a line with a value that the watcher could not read: at most one of so many, all values together,
 UNREAD_ROW = 2                 # and never so many lines in a row (the operator, 2026-12-25; review vk5, W15)
@@ -851,6 +851,8 @@ def part_workload(ev, c):
 def right_kind(key, value):
     if key in ('serving', 'heartbeat'):
         return type(value) is bool
+    if key == 'guard':  # the watcher's own readings were there; null if one was not (review vk5, X5)
+        return value is True
     return isinstance(value, str) and 0 < len(value) < 64 if key == 'daemon_started' else whole_number(value)
 
 

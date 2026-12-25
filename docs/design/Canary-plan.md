@@ -332,6 +332,8 @@ Open points, each with the safest default taken. A review may change them.
 | D58 | `driver.log`, `reviewed/`, `taken.list` (CN6, W11) | the log's last line names the run and no line another; an unnamed file under `reviewed/` and a taken file that is missing are `INCONCLUSIVE` |
 | D59 | A signal on f3 (CN7 and `nfs7-serve.sh`, review vk5 X1; the operator's requirement of 2026-12-25) | only after one `ps` call shows the PID's start since boot, jail, user and command line of this run; any reading that fails: no signal; in both tools |
 | D60 | A heartbeat of a time to come (CN7, X2) | more than 5 s ahead is not fresh |
+| D61 | A reading of the watcher's own that failed (CN6 and CN7, X5) | the line's `guard` is `null`: "not read", under D40's rule, no `FAIL` |
+| D62 | Who guards the volume (CN7, X4) | `status` says it in one line, `GUARD`; the driver says `GUARD nobody` loudly and ends the canary |
 | D18 | A read error in a round that only reads (CN4) | that lifetime is `unknown`; a later check that reads everything decides anew |
 
 ## Not checked

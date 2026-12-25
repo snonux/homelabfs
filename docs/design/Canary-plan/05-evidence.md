@@ -122,7 +122,9 @@ rounds at that pace.
 **The watcher's minutes ([CN7](06-watcher.md)).** One JSON line a minute with exactly `at`; of the daemon `daemon_pid`,
 `daemon_started` (its start time as `ps` prints it, a text), `rss_bytes`, `history_operations`, `dataset_used_bytes`,
 `serving`; of f3 itself `swap_bytes`, `swap_total_bytes`, `swap_out_pages` (since the last reading), `free_bytes`,
-`inactive_bytes`, `laundry_bytes`; and `heartbeat`. Whole numbers, but `serving` and `heartbeat` true or false. More
+`inactive_bytes`, `laundry_bytes`; `heartbeat`; and `guard`: true when the watcher's own readings were there (the
+time since boot, the process behind the PID, the dead-man), `null` when one was not, so that a healthy run with one
+failed reading is "not read" and no `FAIL` (review vk5, X5). Whole numbers, but `serving` and `heartbeat` true or false. More
 lines than one a minute are allowed (the watcher writes one whenever its heartbeat changes); the times go on. The last
 line is `{"end": TIME, "minutes": N, "run": RUN}` with the number of lines before it; without it the file is cut.
 

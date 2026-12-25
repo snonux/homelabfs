@@ -39,8 +39,7 @@ LOG = 'echo "$(basename "$0") $*" >> "$FAKE/calls"\n'
 COMMON = {
     'sha256': LOG + 'sha256sum "$2" | cut -d" " -f1',
     # kern.boottime is nfs7-serve.sh's, for when a process began (the proof before a signal); not logged.
-    'sysctl': 'if [ "$*" = "-n kern.boottime" ]; then echo "{ sec = $(cat "$FAKE/boot" 2>/dev/null || echo 1700000000), usec = 0 } x"; exit 0; fi\n'
-              + LOG + 'cat "$FAKE/forwarding"',
+    'sysctl': 'if [ "$*" = "-n kern.boottime" ]; then exec cat "$FAKE/boottime"; fi\n' + LOG + 'cat "$FAKE/forwarding"',
     'pfctl': LOG + 'case "$2" in info) cat "$FAKE/pf";; *) :;; esac',
     'sleep': 'exec /bin/sleep "$(awk -v s="$1" "BEGIN {print (s > 0.2) ? 0.2 : s}")"',
 }
@@ -106,7 +105,8 @@ def sha(path):
 # of printing a default (task h65).
 START = {'forwarding': 'sysctl -n net.inet.ip.forwarding', 'swap-used': 'swapinfo used',
          'dnf-id': 'dnf history id', 'dnf-id-installed': 'dnf history id (after install)',
-         'drops': 'nft drops', 'drops-probed': 'nft drops (after the probe)', 'systemctl': 'systemctl (other)'}
+         'drops': 'nft drops', 'drops-probed': 'nft drops (after the probe)', 'systemctl': 'systemctl (other)',
+         'boottime': 'sysctl -n kern.boottime'}
 
 
 def start(fake):
@@ -1281,9 +1281,9 @@ class Serve(unittest.TestCase):
         """A started lifetime whose daemon, or what is written down of it, is no longer what the proof wants."""
         life = self.vol / 'life-1'
         if how == 'on the host':
-            (self.r.fake / 'ps-jid').write_text('0\n')
+            (self.r.fake / 'ps-jid').write_text(fx.ASSUMED['ps jid (the host)'])
         elif how == 'another jail':
-            (self.r.fake / 'ps-jid').write_text('7\n')
+            (self.r.fake / 'ps-jid').write_text(fx.ASSUMED['ps jid (another jail)'])
         elif how == 'begun at another time':
             (life / 'server.since').write_text('%d\n' % (int((life / 'server.since').read_text()) + 5))
         elif how == 'no start written down':
@@ -1291,7 +1291,7 @@ class Serve(unittest.TestCase):
         elif how == 'a start that is no number':
             (life / 'server.since').write_text('soon\n')
         elif how == 'the boot time cannot be read':
-            (self.r.fake / 'boot').write_text('x\n')
+            (self.r.fake / 'boottime').unlink()
         elif how == 'a process of the host with the same words':
             # `alive` takes it for the daemon: its command line has "nfs-serve --config" and the config. It is in
             # no jail, did not begin when the daemon did, and no homelabfs of this run is its program.
@@ -1312,8 +1312,9 @@ class Serve(unittest.TestCase):
             with self.subTest(how=how):
                 self.reap()
                 shutil.rmtree(self.vol, True)
-                for f in ('ps-jid', 'boot', 'homelabfs.log'):
+                for f in ('ps-jid', 'homelabfs.log'):
                     (self.r.fake / f).unlink(missing_ok=True)
+                start(self.r.fake)
                 self.init()
                 self.start()
                 (self.vol / 'deadman.stop').write_text('the test signals alone\n')
@@ -1340,7 +1341,7 @@ class Serve(unittest.TestCase):
         p = self.sv('stop', '--apply', '--pin', 'held', '--then-refuse-all')
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertRegex((self.vol / 'life-2/supervisor.since').read_text(), r'^\d+\n$')
-        (self.r.fake / 'ps-jid').write_text('0\n')
+        (self.r.fake / 'ps-jid').write_text(fx.ASSUMED['ps jid (the host)'])
         p = self.sv('stop', '--apply', '--pin', 'clear')
         self.assertEqual((p.returncode, 'is not proved' in p.stderr), (2, True), p.stdout + p.stderr)
         (self.r.fake / 'ps-jid').unlink()

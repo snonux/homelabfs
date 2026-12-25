@@ -511,8 +511,8 @@ minute() {
 	pid=null began=null
 	if number "$PID"; then pid=$PID; fi
 	case $BEGAN in '' | *[!A-Za-z0-9\ :]*) ;; *) began="\"$BEGAN\"" ;; esac
-	printf '{"at":"%s","daemon_pid":%s,"daemon_started":%s,"dataset_used_bytes":%s,"free_bytes":%s,"heartbeat":%s,"history_operations":%s,"inactive_bytes":%s,"laundry_bytes":%s,"rss_bytes":%s,"serving":%s,"swap_bytes":%s,"swap_out_pages":%s,"swap_total_bytes":%s}\n' \
-		"$(stamp)" "$pid" "$began" "$USED" "$FREE" "$1" "$HISTORY" "$INACTIVE" "$LAUNDRY" "$RSS" "$SERVING" "$SWAP" "$SWAP_OUT" "$SWAP_TOTAL" >>"$MINUTES" 2>/dev/null
+	printf '{"at":"%s","daemon_pid":%s,"daemon_started":%s,"dataset_used_bytes":%s,"free_bytes":%s,"guard":%s,"heartbeat":%s,"history_operations":%s,"inactive_bytes":%s,"laundry_bytes":%s,"rss_bytes":%s,"serving":%s,"swap_bytes":%s,"swap_out_pages":%s,"swap_total_bytes":%s}\n' \
+		"$(stamp)" "$pid" "$began" "$USED" "$FREE" "$GUARD" "$1" "$HISTORY" "$INACTIVE" "$LAUNDRY" "$RSS" "$SERVING" "$SWAP" "$SWAP_OUT" "$SWAP_TOTAL" >>"$MINUTES" 2>/dev/null
 }
 
 # over T M JUMP: why the time is over, or nothing. The wall clock and the time
@@ -545,6 +545,12 @@ judge() {
 	if [ -n "$why" ] || [ -z "$2" ]; then good=false; fi
 	gap=$(unknown)
 	[ -z "$gap" ] || good=false
+	# The watcher's own readings, which have no value in the line: the time
+	# since boot, the process behind the PID, the dead-man. One that gave no
+	# answer is "not read" there too (null), not a missing heartbeat of a
+	# healthy run (review vk5, X5).
+	GUARD=true
+	if [ -z "$2" ] || [ "$SAME" = unknown ] || [ "$DEADMAN" = null ]; then GUARD=null; fi
 	[ -z "$gap" ] || [ "$gap" = "$GAP_SAID" ] || note "no heartbeat: $gap"
 	GAP_SAID=$gap
 	if swap_at "$SWAP_WARN" && [ ! -f "$W/swap-warning" ]; then
@@ -638,7 +644,7 @@ run() {
 	m=$(mono) t=$(now)
 	[ -n "$m" ] || note "the time since boot cannot be read: no heartbeat"
 	OUT_LAST='' STEADY=0 SWAP=null SWAP_TOTAL=null FREE=null DM_MISSED=0 LOCK_HOLDER='' LOCK_SINCE='' CODE=0
-	T_M=$t M_LAST=$m M_BEAT='' GAP_SAID='' GOOD_LAST='' M_MINUTE='' M_END=''
+	T_M=$t M_LAST=$m M_BEAT='' GUARD=true GAP_SAID='' GOOD_LAST='' M_MINUTE='' M_END=''
 	since_boot "$m"
 	note "watcher $$ started: end $END, dataset $DATASET"
 	while tick; do sleep "$TICK_S"; done
@@ -711,6 +717,31 @@ finish() {
 	printf '{"end":"%s","minutes":%s,"run":"%s"}\n' "$(stamp)" "$lines" "$RUN" >>"$MINUTES"
 }
 
+# guard: who would end the volume now, for a person (review vk5, X4): the
+# dead-man, the volume's lock, the heartbeat's age, and in one line whether
+# anybody guards. It reads only. A watcher that died and a lock that is held
+# is the case that nothing ends: GUARD nobody.
+guard() {
+	DM_MISSED=0
+	look_deadman
+	holder=''
+	if [ -d "$VOL/lock" ]; then holder=$(cat "$VOL/lock/pid" 2>/dev/null) || holder=''; holder=${holder:-none}; fi
+	hb=$(cat "$VOL/heartbeat" 2>/dev/null) || hb=''
+	say "DEADMAN $(if [ "$DEADMAN" = yes ]; then echo "runs PID $DM"; else echo "not seen (deadman.pid: ${DM:-none})"; fi)"
+	say "LOCK $(if [ -z "$holder" ]; then echo free; else echo "the volume's lock is held by PID $holder"; fi)"
+	say "HEARTBEAT $(if number "$hb"; then echo "$(($(now) - hb)) s old; the dead-man's time is $LATE_S s"; else echo "not readable"; fi)"
+	if [ -f "$W/ended" ]; then
+		say "GUARD none needed: the watcher ended the volume"
+	elif [ "$O" = lives ]; then
+		say "GUARD the watcher$([ "$DEADMAN" = yes ] || echo "; NO dead-man behind it")"
+	elif [ "$DEADMAN" != yes ]; then
+		say "GUARD nobody: the watcher does not run and no dead-man is seen: end the canary by hand"
+	elif [ -n "$holder" ] && [ "$holder" != "$DM" ]; then
+		say "GUARD nobody if this stays: the watcher does not run, and while the volume's lock is held by PID $holder the dead-man cannot look"
+	else
+		say "GUARD the dead-man only: the watcher does not run"
+	fi
+}
 status() {
 	owner_state
 	say "WATCHER $(if [ "$O" = lives ]; then echo "runs PID $OPID"; elif [ "$O" = unknown ]; then echo "not known (its lock is there)"; elif [ -d "$W/lock" ]; then echo "died (its lock is left)"; else echo no; fi)"
@@ -720,6 +751,7 @@ status() {
 	say "NOTENDED $(cat "$W/not-ended" 2>/dev/null || echo no)"
 	say "READONLY $(cat "$W/read-only" 2>/dev/null || echo no)"
 	say "SWAPWARNING $(cat "$W/swap-warning" 2>/dev/null || echo no)"
+	guard
 	say "LAST $(tail -n 1 "$MINUTES" 2>/dev/null || echo -)"
 }
 

@@ -64,7 +64,7 @@ def daemon_at(at):
 def minutes(rss=lambda at: 100 << 20, serving=lambda at: True, daemon=daemon_at):
     begin, end, f3 = STEP_AT['watch'], STEP_AT['stop-workload'], STEP_AT['F3']
     rows = [{**daemon(at), 'at': iso(at), 'rss_bytes': rss(at), 'swap_bytes': 0, 'history_operations': 2000 + min(at, 12600) // 20,
-             'dataset_used_bytes': 1 << 30, 'serving': serving(at), 'heartbeat': True,
+             'dataset_used_bytes': 1 << 30, 'serving': serving(at), 'heartbeat': True, 'guard': True,
              'swap_total_bytes': 2 << 30, 'swap_out_pages': 0, 'free_bytes': 3 << 30, 'inactive_bytes': 1 << 30, 'laundry_bytes': 0}
             for at in range(begin + 60, end + 1, 60) if not f3 < at < f3 + FAILURE_TAKES['F3']]  # the watcher pauses in F3
     return ''.join(dump(r) for r in rows) + dump({'end': iso(end), 'minutes': len(rows), 'run': RUN})
