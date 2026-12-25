@@ -195,7 +195,7 @@ func (g *gateLife) life() {
 	r, err := g.create(roleC, "held")
 	if err == nil {
 		ended := make(chan struct{})
-		go func() { g.code(r); close(ended) }()
+		go func() { _ = g.code(r); close(ended) }()
 		select {
 		case <-gone:
 		case <-ended: // a stop came first (gate_stop_test.go)
