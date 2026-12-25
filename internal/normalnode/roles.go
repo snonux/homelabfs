@@ -83,6 +83,9 @@ type RoleConfig struct {
 	// holds lets A's memory role release published slots (client_release.go); only
 	// ClientOptions.Retirement sets it. Nil, the role holds everything.
 	holds holdsFunc
+	// rights makes the rights of this launch under an authority. Nil, the default: no takeover
+	// can stop the roles (ReplicationConfig.Takeover), and no role asks for one.
+	rights func(record.NormalAuthority, record.Hash) ([]*fence.Participant, error)
 	// runs joins phase slots and ordinary writes in one order (run_roles.go). Nil, always
 	// but in tests: none of that is built, and every byte and its order are as without it.
 	runs *runsConfig
@@ -176,10 +179,7 @@ type roleState struct {
 	spent   map[record.Hash]bool // authorities whose released Machine gave out a slot (errSpent)
 	origin  *boundOrigin
 
-	// newRights makes the rights of an authority, nil without ReplicationConfig.Takeover. Set
-	// before the first install. rights are those of the authority installed last (takeRights).
-	newRights func(record.NormalAuthority, record.Hash) ([]*fence.Participant, error)
-	rights    *servingRights
+	rights map[record.Hash]servingRights // per authority, for the life of this launch (takeRights)
 
 	order    *orderParts // of the Replication
 	partners KeptPartners

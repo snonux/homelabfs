@@ -212,7 +212,7 @@ func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequ
 	if s.order.repl.snapshot != nil {
 		return fmt.Errorf("normalnode: runs beside the snapshot barrier, which does not wait for a transaction: %w", fsapi.Unsupported)
 	}
-	if s.newRights != nil {
+	if s.cfg.rights != nil {
 		return errRunsWithoutRights
 	}
 	src, err := ownSource(c.source)

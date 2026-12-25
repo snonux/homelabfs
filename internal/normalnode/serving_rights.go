@@ -13,21 +13,18 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 )
 
-// servingRights are what the installed authority gives this launch. Nobody stops them before
-// slice 6i gives them to the takeover steps.
-type servingRights struct {
-	hash record.Hash
-	all  []*fence.Participant
-}
+// servingRights are what one authority gives this launch. Nobody stops them before slice 6i
+// gives them to the takeover steps.
+type servingRights []*fence.Participant
 
 // of returns the right of one kind.
-func (s *servingRights) of(kind fence.Kind) (*fence.Participant, error) {
-	for _, r := range s.all {
+func (s servingRights) of(kind fence.Kind) (*fence.Participant, error) {
+	for _, r := range s {
 		if r.Domain().Kind == kind {
 			return r, nil
 		}
 	}
-	return nil, fmt.Errorf("%w: the installed authority gives this launch no right %s", ErrNotReady, kind)
+	return nil, fmt.Errorf("%w: the authority gives this launch no right %s", ErrNotReady, kind)
 }
 
 // rightsUnder makes the rights of this launch under authority, none of them stopped.
@@ -44,23 +41,26 @@ func (n *Node) rightsUnder(authority record.NormalAuthority, hash record.Hash) (
 	return out, nil
 }
 
-// takeRights gives the roles the rights under authority before any of them is built. The same
-// authority keeps those that it had, also a stopped one.
+// takeRights gives the roles the rights under authority before any of them is built. An
+// authority keeps those that it had, also stopped ones, whatever was installed in between.
 func (s *roleState) takeRights(authority record.NormalAuthority, hash record.Hash) error {
-	if s.newRights == nil {
+	if s.cfg.rights == nil {
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.rights != nil && s.rights.hash == hash {
+	if s.rights[hash] != nil {
 		return nil
 	}
-	s.rights = nil
-	all, err := s.newRights(authority, hash)
-	if err == nil {
-		s.rights = &servingRights{hash: hash, all: all}
+	all, err := s.cfg.rights(authority, hash)
+	if err != nil {
+		return err
 	}
-	return err
+	if s.rights == nil {
+		s.rights = map[record.Hash]servingRights{}
+	}
+	s.rights[hash] = append(servingRights{}, all...)
+	return nil
 }
 
 // errRunsWithoutRights: the transaction service does not hold the rights yet (C36).

@@ -245,11 +245,13 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 		return err
 	}
 	n.startClient()
+	if n.takeover != nil && c.Roles != nil {
+		roles := *c.Roles
+		roles.rights = n.rightsUnder
+		c.Roles = &roles
+	}
 	if err := attachConfigured(r, c); err != nil {
 		return err
-	}
-	if n.takeover != nil && r.roles != nil {
-		r.roles.newRights = n.rightsUnder
 	}
 	if c.SnapshotGate {
 		if c.Roles == nil {

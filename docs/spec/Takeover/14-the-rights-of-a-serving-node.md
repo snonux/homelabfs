@@ -7,7 +7,7 @@
 
 - **Only with `all_origin_takeover`.** Without the key there are no rights, and an origin asks nobody. Nothing can stop them there: only a step does, and without the key there is no door.
 - With the key every way to an authority makes the rights of this launch under it (`participant.Rights`), before a role under it is built. A role whose right is missing is not built.
-- **The same authority installed again keeps its rights,** also a stopped one. Only another authority makes new ones, and only a successor passes [the look before an install](12-participant-messages.md#a-stored-answer-holds-the-node) after a step.
+- **An authority keeps its rights as long as the launch lives,** also stopped ones: installed again it gets the same, whatever was installed or refused in between. Only a successor passes [the look before an install](12-participant-messages.md#a-stored-answer-holds-the-node) after a step.
 - Nobody can stop these rights yet: a node with an authority [has no steps](12-participant-messages.md#the-one-door) until 6i, which hands them to its steps.
 
 **While nothing is stopped the key changes nothing** in the bytes of a frame, in their order, in the locks and in the calls to journal and peer. What is added is one question to the right for each message, which reads the promise floor in RAM and waits for nothing. It is asked under the origin's own lock, and no other lock is taken in it.
@@ -57,9 +57,10 @@ A refused message ends its session, as at every gated origin. The next session i
 | `Away`, `Return`, `Revoke`, `Forget`, `ForgetAnswered` | no: they write and tell nothing. `Return` lifts no stop |
 | the origin of the transaction service (`origintxn.Origin`) | **not joined**, [below](#the-transaction-service) |
 | the successor's DECLINE for an old grant (`recovery.Machine`) | none: it acts under the successor. No daemon runs it |
+| the client path (`Client.settle`), the only one that turns an outcome into an answer to a client | none of its own: it asks `Outcome` and `Status` |
 | a barrier's body at A (`sequencer`), a barrier's trial frame for its room | none: they are no frames of an origin |
 
-**How that is known.** Two tests hold the list: one finds each place in the product code that makes one of these payloads or an origin, or asks one for an outcome; the other has every exported method of the origin with its class. A new one fails until it is on the list. Besides, the one function that writes the origin's frames, and the one that notes *done*, refuse whoever did not take the right first, with or without the key; so a new path that forgets it writes nothing in any test.
+**How that is known.** Two tests hold the list (`TestWhoChoosesAndWhoTells`, `TestEveryMethodOfTheOrigin`): one finds each place in the product code that makes one of these payloads or an origin, or asks one for an outcome; the other has every exported method of the origin with its class. A new one fails until it is on the list. Besides, the one function that writes the origin's frames, and the one that notes *done*, refuse whoever did not take the right first, with or without the key; so a new path that forgets it writes nothing in any test.
 
 **Other writers of the same stream** (acceptances of M, checkpoints, releases) make no choice. Those of A and B are for 6f; the rest holds [no right](12-participant-messages.md#what-a-node-says-of-its-frames).
 

@@ -282,11 +282,8 @@ func (s *roleState) buildOrigin(a record.NormalAuthority, hash record.Hash, sess
 	s.origin.release()
 	var source *fencedSource
 	cfg := origin.Config{Authority: a, Stream: originStream(a, s.local.Node, s.cfg.Journal), Launch: s.local, Session: session, Peer: s.carrier(), Resume: s.cfg.planner != nil}
-	if s.newRights != nil { // else Right stays nil, and nobody is asked
-		if s.rights == nil || s.rights.hash != hash {
-			return fmt.Errorf("%w: an origin without this node's rights", ErrNotReady)
-		}
-		right, err := s.rights.of(fence.OriginChoice)
+	if s.cfg.rights != nil { // else Right stays nil, and nobody is asked
+		right, err := s.rights[hash].of(fence.OriginChoice)
 		if err != nil {
 			return err
 		}
