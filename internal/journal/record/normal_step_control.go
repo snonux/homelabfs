@@ -117,6 +117,7 @@ const (
 	StepPersonRevisionAhead
 	StepPersonAttemptUnknown
 	StepPersonOther
+	StepPersonEmergency
 )
 
 // Read is the verdict and its reason as this version reads them. known is false if either
@@ -293,7 +294,7 @@ func stepFields(verdict uint8, reason uint16) (named uint8, known bool) {
 		if reason == StepPersonRevisionAhead {
 			named |= stepOwn
 		}
-		return named, reason <= StepPersonOther
+		return named, reason <= StepPersonEmergency
 	case StepOtherLaunch:
 		return 0, true
 	}

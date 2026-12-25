@@ -119,9 +119,12 @@ func (fw *FenceWorld) askNode(n Node, preds []record.NormalAuthority, r takeover
 		}
 		cfg.Closures = append(cfg.Closures, c)
 	}
-	node, err := takeover.NewNode(cfg)
+	door, err := takeover.NewDoor(func() error { return nil }) // this world has no emergency
+	if err == nil {
+		err = door.Open(cfg)
+	}
 	if err != nil {
 		fw.fatal("steps of %s: %v", n, err)
 	}
-	return node.Handle(fw.Ctx, r)
+	return door.Ask(fw.Ctx, r)
 }

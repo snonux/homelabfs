@@ -8,7 +8,7 @@
 3. all tests of the changed packages with -short, except the packages in SLOW,
    which alone would take longer than the whole quick set;
 4. FIXED: a write, restart, read back and a few crash points over the real daemon,
-   and the rule that no other command links the CSI driver.
+   a formation of three daemons that run, and the rule that no other command links the CSI driver.
 
 It is not the full suite: that runs once per ten merges. A NOTE is no failure
 but something the reviewer has to look at. Exit status: 0 PASS, 1 FAIL, 2 usage.
@@ -28,7 +28,10 @@ SLOW = {f"internal/{p}" for p in (
     "replication/simtest", "csihost")}
 FIXED = [
     ("internal/daemoncli", ["TestAbruptProcessLossReplaysAcknowledgedBytes",
-                            "TestTornSourceRefusedAndPreserved", "TestNFSServeEndToEnd"]),
+                            "TestTornSourceRefusedAndPreserved", "TestNFSServeEndToEnd",
+                            # Three daemons get their authority while they run: 0.1 s and 4 s. On
+                            # 2026-12-25 a change in normalnode kept every daemon without one.
+                            "TestFormationBesideTheAdminSocket", "TestPlacementExchangeBetweenDaemons"]),
     ("internal/storage/storagecrash", ["TestCrashCoverage", "TestCrashSeeds"]),
     ("internal/powercut", ["TestKillKeepsEveryAcknowledgement"]),
     # A rule about what every command links: a change anywhere can break it, as on 2026-12-24.

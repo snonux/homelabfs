@@ -211,7 +211,7 @@ func TestHeldAfterPromise(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	ask := h.ask(n, participant.StepPromise)
-	if _, err := h.steps(n).Handle(t.Context(), ask); !errors.Is(err, promise.ErrIncomplete) {
+	if _, err := h.steps(n).Ask(t.Context(), ask); !errors.Is(err, promise.ErrIncomplete) {
 		t.Fatalf("a promise without the startup floor: %v", err)
 	}
 	h.grants.say(nil)
@@ -225,7 +225,7 @@ func TestHeldAfterPromise(t *testing.T) {
 	if ok, err := n.InstallAuthority(); ok || !errors.Is(err, promise.ErrClosed) || h.grants.count() != reads {
 		t.Fatalf("no grant opens it, and yet: %v, %v, %d reads", ok, err, h.grants.count()-reads)
 	}
-	answer, err := h.steps(n).Handle(t.Context(), ask)
+	answer, err := h.steps(n).Ask(t.Context(), ask)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,24 +236,24 @@ func TestHeldAfterPromise(t *testing.T) {
 	h.grants.say(errAway)
 	n = h.start()
 	h.held(n, HeldClosed, FloorWaiting)
-	handed, err := h.steps(n).Handle(t.Context(), ask)
+	handed, err := h.steps(n).Ask(t.Context(), ask)
 	if err != nil || !bytes.Equal(handed.Answer, answer.Answer) || handed.By == answer.By || len(n.BlockedAttempts()) != 0 {
 		t.Fatalf("the next launch: %+v, %v", handed, err)
 	}
 	// Without role state there is no journal that could be asked, and no guess about it.
-	if _, err := h.steps(n).Handle(t.Context(), h.ask(n, participant.StepPreserve)); !errors.Is(err, errNoLedger) {
+	if _, err := h.steps(n).Ask(t.Context(), h.ask(n, participant.StepPreserve)); !errors.Is(err, errNoLedger) {
 		t.Fatalf("D4: %v", err)
 	}
 }
 
-func (h *heldNode) steps(n *Node) *participant.Node {
+func (h *heldNode) steps(n *Node) *participant.Door {
 	h.t.Helper()
 	n.takeover.mu.Lock()
 	defer n.takeover.mu.Unlock()
-	if n.takeover.steps == nil {
+	if n.takeover.known == (record.Hash{}) {
 		h.t.Fatal("the node does not know its closure")
 	}
-	return n.takeover.steps
+	return n.takeover.door
 }
 
 func (h *heldNode) ask(n *Node, step uint16) participant.Request {

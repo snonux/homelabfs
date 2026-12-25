@@ -75,7 +75,7 @@ type Config struct {
 	Closures []Closure
 }
 
-// Node answers the steps D3, D4, C1 and C2 for one launch.
+// Node answers the steps D3, D4, C1 and C2 for one launch. Only its Door asks it.
 type Node struct {
 	self     record.Launch
 	store    *Store
@@ -84,7 +84,7 @@ type Node struct {
 	busy     chan struct{} // one request at a time
 }
 
-// NewNode checks that each closure has exactly the rights that its authority
+// newNode checks that each closure has exactly the rights that its authority
 // gives this launch, and stops those of every predecessor that a stored answer
 // names or that the promise floor closes: a gate that was closed stays closed
 // after a restart. So it must be called before the first right admits
@@ -94,7 +94,7 @@ type Node struct {
 // promise its gates are open again. What protects then is not in this package: a
 // restarted node serves nothing until a transition, and the controller closes
 // the rights of the later launch too before C4 is complete.
-func NewNode(cfg Config) (*Node, error) {
+func newNode(cfg Config) (*Node, error) {
 	if !validLaunch(cfg.Self) || cfg.Store == nil || cfg.Promises == nil || cfg.Store.node != cfg.Self.Node || len(cfg.Closures) == 0 {
 		return nil, fmt.Errorf("%w: node configuration", ErrInvalid)
 	}
@@ -146,12 +146,8 @@ func (c Closure) stop() {
 	}
 }
 
-// Handle answers one request with the exact bytes of its answer. A key that
-// was answered gets the stored bytes, whichever launch made them, and has no
-// effect; By names this launch in any case. A stored answer counts only while
-// the promises that the attempt was given here are on disk. An error is no answer; what was stopped stays stopped, and the same
-// request may be sent again. Handle waits for admitted work, so ctx must end.
-func (n *Node) Handle(ctx context.Context, r Request) (Response, error) {
+// handle is Door.Ask behind the door.
+func (n *Node) handle(ctx context.Context, r Request) (Response, error) {
 	raw, err := n.answer(ctx, r)
 	if err != nil {
 		return Response{}, err
@@ -188,6 +184,7 @@ func (n *Node) answer(ctx context.Context, r Request) ([]byte, error) {
 	if err := n.admissible(r); err != nil {
 		return nil, err
 	}
+	n.store.stopping(r)
 	for _, c := range r.Closes {
 		n.closures[c.Predecessor].stop() // all of them before the first effect
 	}

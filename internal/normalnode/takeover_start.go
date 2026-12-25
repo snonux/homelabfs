@@ -7,7 +7,7 @@ package normalnode
 // such a node has to run: it starts, installs nothing and serves nothing, says why
 // by a name, and goes on completing its startup floor (P3) so that it can take
 // promises. It has its answer store open and knows its closure from its own disk.
-// Nobody is offered any of that yet: there is no session for it.
+// Nobody asks through its door yet.
 
 import (
 	"context"
@@ -34,12 +34,15 @@ const startupPause = 5 * time.Second
 
 // Why no authority is installed (Held.Reason).
 const (
-	HeldNoAuthority  = "NO_AUTHORITY"   // there is no authority file
-	HeldFile         = "AUTHORITY_FILE" // it cannot be read, or is of another cluster
-	HeldClosed       = "CLOSED"         // the promise floor closed the authority
-	HeldRetired      = "RETIRED"        // a loss record superseded it
-	HeldQuarantined  = "QUARANTINED"    // the promise floor is damaged or contradicted
-	HeldStoreFailed  = "STORE_FAILED"   // a write of the promise store failed, until the next start
+	HeldNoAuthority  = "NO_AUTHORITY"      // there is no authority file
+	HeldFile         = "AUTHORITY_FILE"    // it cannot be read, or is of another cluster
+	HeldClosed       = "CLOSED"            // the promise floor closed the authority
+	HeldGates        = "GATES_STOPPED"     // this node answered a takeover step about it
+	HeldAnswer       = "ANSWER_UNREADABLE" // a stored answer cannot be read, so it may be about any
+	HeldAsked        = "BEING_ASKED"       // a takeover step runs, which keeps an install out; tried again
+	HeldRetired      = "RETIRED"           // a loss record superseded it
+	HeldQuarantined  = "QUARANTINED"       // the promise floor is damaged or contradicted
+	HeldStoreFailed  = "STORE_FAILED"      // a write of the promise store failed, until the next start
 	HeldGeneration   = "FOREIGN_GENERATION"
 	HeldEarlierData  = "EARLIER_DATA"  // the disk holds data that it is not of
 	HeldStartupFloor = "STARTUP_FLOOR" // Held.Floor says why it is not complete
@@ -76,9 +79,10 @@ type takeoverStart struct {
 	pause   time.Duration
 	answers *participant.Store
 
-	mu    sync.Mutex // guards held, steps and known; never held over a read
+	door *participant.Door // to what this launch can answer under the authority known
+
+	mu    sync.Mutex // guards held and known; never held over a read
 	held  Held
-	steps *participant.Node // what this launch could answer under the authority known
 	known record.Hash
 
 	// Of the start, and then of InstallAuthority under installMu.
@@ -108,6 +112,9 @@ func (n *Node) startTakeover(ctx context.Context, controlDir string, cluster rec
 		return fmt.Errorf("answers of takeover steps: %w", err)
 	}
 	n.services = append(n.services, t.answers)
+	if t.door, err = participant.NewDoor(n.barred); err != nil {
+		return err
+	}
 	n.takeover = t
 	return nil
 }
@@ -117,13 +124,13 @@ func (n *Node) startTakeover(ctx context.Context, controlDir string, cluster rec
 // that the first two hold completes its startup floor too: only then can it take a promise.
 func (n *Node) installOrHold(ctx context.Context, authority record.NormalAuthority) (held bool, err error) {
 	t := n.takeover
-	data, shut := n.refuseEarlierData(ctx, authority), n.promises.Shut(authority)
-	installs := data == nil && shut == nil && t.floor == nil // then the grant has to be a fresh one
+	data, shut, gates := n.refuseEarlierData(ctx, authority), n.promises.Shut(authority), n.refuseStoppedGates(ctx, authority)
+	installs := data == nil && gates == nil && shut == nil && t.floor == nil // then the grant has to be a fresh one
 	if installs || !time.Now().Before(t.next) {
 		t.floor = n.completeFloor(ctx, authority)
 		shut = n.promises.Shut(authority)
 	}
-	for _, e := range []error{shut, data, t.floor} { // all of them, for the log; heldReason picks one
+	for _, e := range []error{shut, gates, data, t.floor} { // all of them, for the log; heldReason picks one
 		if err != nil && e != nil {
 			err = fmt.Errorf("%w. And: %w", err, e)
 		} else if e != nil {
@@ -132,7 +139,6 @@ func (n *Node) installOrHold(ctx context.Context, authority record.NormalAuthori
 	}
 	if err == nil {
 		if err = n.repl.Install(authority); err == nil {
-			t.installed()
 			return false, nil
 		}
 		// A promise or a read error between the looks above and this one holds the node too.
@@ -142,7 +148,7 @@ func (n *Node) installOrHold(ctx context.Context, authority record.NormalAuthori
 			return false, err
 		}
 	}
-	if e := n.knowClosure(authority); e != nil {
+	if e := n.knowClosure(authority); e != nil && !errors.Is(e, participant.ErrAsked) {
 		err = errors.Join(err, e)
 		t.hold(HeldOther, err)
 		return false, err
@@ -157,8 +163,8 @@ func heldReason(err error) string {
 		name string
 	}{
 		{promise.ErrFailed, HeldStoreFailed}, {promise.ErrForeignGeneration, HeldGeneration}, {promise.ErrQuarantined, HeldQuarantined},
-		{promise.ErrRetired, HeldRetired}, {promise.ErrClosed, HeldClosed}, {ErrEarlierData, HeldEarlierData},
-		{ErrPromiseStartup, HeldStartupFloor}, {promise.ErrIncomplete, HeldStartupFloor},
+		{promise.ErrRetired, HeldRetired}, {promise.ErrClosed, HeldClosed}, {participant.ErrGatesStopped, HeldGates}, {ErrStoppedGates, HeldAnswer}, {ErrEarlierData, HeldEarlierData},
+		{participant.ErrAsked, HeldAsked}, {ErrPromiseStartup, HeldStartupFloor}, {promise.ErrIncomplete, HeldStartupFloor},
 	} {
 		if errors.Is(err, r.is) {
 			return r.name
@@ -307,17 +313,17 @@ func (t *takeoverStart) hold(reason string, err error) {
 	t.held.Err = err
 }
 
-// installed forgets what only a held node has.
+// installed forgets for whom the steps were: the door has none any more.
 func (t *takeoverStart) installed() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.steps, t.known = nil, record.Hash{}
+	t.known = record.Hash{}
 }
 
 // knowClosure makes the steps of this launch under the authority of its own disk. Its rights
 // admit nothing while the floor is closed or incomplete, and are not joined to any path that
 // serves: a node that is held has none. Where an authority is installed, D3 has to stop those
-// paths first, so there steps stays nil.
+// paths first, so there the door has no steps.
 func (n *Node) knowClosure(authority record.NormalAuthority) error {
 	t := n.takeover
 	hash, err := record.NormalAuthorityHash(authority)
@@ -340,16 +346,16 @@ func (n *Node) knowClosure(authority record.NormalAuthority) error {
 		}
 		c.Rights = append(c.Rights, right)
 	}
-	var steps *participant.Node
+	cfg := participant.Config{Self: self, Store: t.answers, Promises: n.promises}
 	if len(c.Rights) > 0 { // else the authority gives this node nothing to close
-		steps, err = participant.NewNode(participant.Config{Self: self, Store: t.answers, Promises: n.promises, Closures: []participant.Closure{c}})
-		if err != nil {
-			return fmt.Errorf("closure of this node's own disk: %w", err)
-		}
+		cfg.Closures = []participant.Closure{c}
+	}
+	if err := t.door.Open(cfg); err != nil {
+		return fmt.Errorf("closure of this node's own disk: %w", err)
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.steps, t.known = steps, hash
+	t.known = hash
 	return nil
 }
 
