@@ -58,7 +58,7 @@ func TestEveryMethodOfTheOrigin(t *testing.T) {
 }
 
 // Everybody in the product code who makes a fragment, a choice, a result or a barrier frame, who
-// makes an origin, or who asks one what became of a write. The codec (journal/record) is not on
+// makes an origin, or who gets from one what became of a write, in its Outcome or its Status. The codec (journal/record) is not on
 // it: it makes each payload from bytes.
 func TestWhoChoosesAndWhoTells(t *testing.T) {
 	const (
@@ -68,22 +68,40 @@ func TestWhoChoosesAndWhoTells(t *testing.T) {
 		verify = "internal/replication/verify/"
 	)
 	want := []string{
+		"internal/checkpoint/closure/capture.go newIndex: OriginChoice",                // a map of those that it reads
 		"internal/fsservice/transaction_service.go buildTransactionService: NewOrigin", // not joined, and refused beside the rights (C36)
+		"internal/normalnode/client_calls.go send: Submit",                             // the answer is made in settle
 		"internal/normalnode/client_calls.go settle: Outcome",
-		"internal/normalnode/closure.go buildOrigin: New", // the one origin of a daemon, with its right
+		"internal/normalnode/client_calls.go settle: Status",            // whether it was admitted, and is in doubt
+		"internal/normalnode/closure.go buildOrigin: New",               // the one origin of a daemon, with its right
+		"internal/normalnode/readiness.go Submit: Submit",               // LocalGate: hands the Status on; nobody calls it for a write
+		"internal/normalnode/readiness_admin.go AdminReadiness: Status", // of the readiness gate, no origin
+		"internal/normalnode/slot_holder.go resumeOrigin: Resume",       // gives an error only
 		txn + "choose: OriginChoice",
 		txn + "choose: OriginFragment",
 		txn + "selected: NormalResult",
 		"internal/recovery/machine_install.go declineFrame: OriginChoice", // under the successor
+		"internal/replication/allorigin/adapter.go Submit: Submit",        // hands the Status on; the daemon uses the adapter for reads
 		own + "barrier.go barrierRoom: NormalBarrier",                     // for its size; HandleBarrier writes the one that A made
 		own + "handlers.go HandleSelection: NormalResult",
 		own + "operation.go choose: OriginChoice",
 		own + "operation.go stage: OriginFragment",
 		"internal/replication/sequencer/barrier.go issueBarrier: NormalBarrier", // A's, 6f
+		sim + "fullrestart.go NewRestart: Status",
+		sim + "history.go poll: Status",
+		sim + "origin.go Conflicting: Submit",
+		sim + "origin.go Retry: Submit",
+		sim + "origin.go Status: Status",
+		sim + "origin.go grant: Status",
+		sim + "origin.go grant: Submit",
 		sim + "origin.go open: New",
 		sim + "owner.go OwnerStage: OriginFragment",
 		sim + "owner.go ownerCommit: OriginChoice",
 		sim + "owner.go ownerSelected: NormalResult",
+		sim + "transition.go Drive: Status",
+		sim + "transition.go HistoryCheck: Status",
+		sim + "transition.go requireSeeded: Status",
+		sim + "transition.go slot: Submit",
 		sim + "txn.go NewTxnWorldOn: NewOrigin",
 		verify + "selection.go publication: NormalResult", // these three read one into a variable
 		verify + "slot.go checkFragment: OriginFragment",
@@ -141,6 +159,23 @@ var watched = map[string][]string{
 	module + "origintxn":          {"NewOrigin"},
 }
 
+// telling are the calls of an origin that give the result of a write once it is done (C48). Outcome
+// gives it to be told; the others have it in their Status.
+var telling = []string{"Outcome", "Status", "Submit", "Resume"}
+
+// another tells that x is no origin, by the name that the thing has everywhere in normalnode: the
+// copies' receiver, the source of a transition, and A's Machine. Any other name is listed.
+func another(x ast.Expr) bool {
+	name := ""
+	switch x := x.(type) {
+	case *ast.Ident:
+		name = x.Name
+	case *ast.SelectorExpr:
+		name = x.Sel.Name
+	}
+	return slices.Contains([]string{"receiver", "rcv", "source", "machine"}, name)
+}
+
 // paths finds, by name, what TestWhoChoosesAndWhoTells lists.
 func (f sourceFile) paths() (out []string) {
 	if strings.HasPrefix(f.name, "internal/journal/record/") {
@@ -178,6 +213,12 @@ func (f sourceFile) paths() (out []string) {
 			switch n := n.(type) {
 			case *ast.CompositeLit: // record.OriginChoice{...}
 				note(n.Type)
+				switch of := n.Type.(type) { // []record.OriginChoice{{...}}
+				case *ast.ArrayType:
+					note(of.Elt)
+				case *ast.MapType:
+					note(of.Value)
+				}
 			case *ast.ValueSpec: // var c record.OriginChoice, and n := origin.New as a value
 				note(n.Type)
 				for _, v := range n.Values {
@@ -192,8 +233,8 @@ func (f sourceFile) paths() (out []string) {
 				for _, a := range n.Args {
 					note(a)
 				}
-				if s, ok := n.Fun.(*ast.SelectorExpr); ok && s.Sel.Name == "Outcome" && f.usesOrigin() {
-					out = append(out, f.name+" "+in+": Outcome")
+				if s, ok := n.Fun.(*ast.SelectorExpr); ok && slices.Contains(telling, s.Sel.Name) && f.usesOrigin() && !another(s.X) {
+					out = append(out, f.name+" "+in+": "+s.Sel.Name)
 				}
 			}
 			return true

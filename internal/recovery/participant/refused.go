@@ -151,7 +151,8 @@ func named(err error) (verdict uint8, reason uint16) {
 // promise that a node keeps neither, so both come after the questions and after the guests (C44).
 // It says first that the list cannot be done to its end today, and what is missing (C46).
 func WayOut(r record.StepRefusal) string {
-	const gap = "Today there is no safe way to raise the registry, so stop no guest for it: only the questions below can be asked. " +
+	const gap = "Today there is no safe way to raise the registry, so stop no guest for it. The questions below cannot all be asked either: no command and no status shows the revision that a node keeps, " +
+		"only a refusal names it, for the node that refuses, and no command ends an attempt. " +
 		"The daemon and its configuration are in a guest, and with all guests off nobody reaches them; a guest that is started by hand to get at them is a boot that the guard has not recorded, " +
 		"and a later proof that a guest was stopped hangs on that record. Missing are the launch guard in use, a guarded start with the daemon held back, a command that raises etcd's policy, " +
 		"and a settled place for etcd. The order, once they are there:\n"

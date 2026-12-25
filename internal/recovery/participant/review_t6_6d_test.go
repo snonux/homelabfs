@@ -395,7 +395,7 @@ func TestReviewT66dTheWayOutSaysWhereItEnds(t *testing.T) {
 		if !ok || !strings.Contains(list, "Stop all guests") {
 			t.Fatal(way)
 		}
-		for _, says := range []string{"Today there is no safe way", "stop no guest", "in a guest", "started by hand", "the guard has not recorded", "Missing are", "daemon held back", "etcd's policy"} {
+		for _, says := range []string{"Today there is no safe way", "stop no guest", "cannot all be asked", "no command and no status shows", "no command ends an attempt", "in a guest", "started by hand", "the guard has not recorded", "Missing are", "daemon held back", "etcd's policy"} {
 			if !strings.Contains(first, says) {
 				t.Fatalf("%q is not said before the list:\n%s", says, way)
 			}

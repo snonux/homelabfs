@@ -1,7 +1,6 @@
 package normalnode
 
 import (
-	"context"
 	"sync"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -62,6 +61,6 @@ func (c *closure) withdraw(id fsapi.UUID) {
 	if !c.clients {
 		return
 	}
-	c.ended.note(id) // a step may have taken the first note before the request came
-	_ = c.serial.Sequence(context.Background(), func(context.Context) error { c.withdrawEnded(); return nil })
+	c.ended.note(id)                                                   // a step may have taken the first note before the request came
+	_ = c.serial.quiet(func() error { c.withdrawEnded(); return nil }) // also on a stopped A
 }

@@ -330,9 +330,10 @@ func (c *closure) answerAgain(ctx context.Context, to record.Launch, a *answer) 
 	if err != nil {
 		return err
 	}
-	err = c.serial.Sequence(ctx, func(ctx context.Context) error {
+	leave, err := c.serial.hold(ctx, func(ctx context.Context) error {
 		return c.published.next.Published(ctx, to, a.published(c.published.generations()))
 	})
+	defer leave()
 	if err != nil {
 		return err
 	}
