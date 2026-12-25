@@ -147,18 +147,24 @@ func (o *oldWorkspaces) sayAhead(id string, err error) {
 // directory, committed or not. It does not see a write to an older file that came after the
 // last commit of a daemon that was killed: up to a minute of writes, of any size. The journal is the one that the start read, and
 // every old workspace is older.
+//
+// A removal that goes on asks again, of what is left: the journal can have lost its end since.
 func (o *oldWorkspaces) compare(ctx context.Context, w oldspace.Workspace) (err error) {
-	if w.State == oldspace.Removing { // compared before its removal began
-		return nil
-	}
+	// A start that was killed early has not made all, and of one whose removal began a part is gone.
+	begun := w.State == oldspace.Removing
+	partial := begun || w.State == oldspace.Starting
 	data, err := o.dataOf(ctx, w.ID)
-	if errors.Is(err, fs.ErrNotExist) && w.State == oldspace.Starting {
+	if errors.Is(err, fs.ErrNotExist) && partial {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, data.Close()) }()
+	defer func() {
+		if err = errors.Join(err, data.Close()); err != nil && begun {
+			err = fmt.Errorf("its removal had begun, so a part of it is gone already: %w", err)
+		}
+	}()
 	if err := storage.Allocations(ctx, data, func(id fsapi.UUID) error {
 		if !o.journal.HasObject(id) {
 			return fmt.Errorf("%w: object %s", errAhead, id)
@@ -169,8 +175,8 @@ func (o *oldWorkspaces) compare(ctx context.Context, w oldspace.Workspace) (err 
 	}
 	id, some, err := storage.LastOperation(ctx, data)
 	switch {
-	case errors.Is(err, storage.ErrNoIndex) && w.State == oldspace.Starting:
-		return nil // it was killed while it built the index from the journal, and served nobody
+	case errors.Is(err, storage.ErrNoIndex) && partial:
+		return nil // it was killed while it built the index from the journal, or the index went already
 	case err != nil:
 		return fmt.Errorf("its index: %w", err)
 	case some && !o.journal.HasOperation(id):

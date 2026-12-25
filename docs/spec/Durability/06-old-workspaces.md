@@ -5,8 +5,8 @@
 > [`remove_old_workspaces`](../Configuration.md#remove-old-workspaces) removes anything, because that
 > deletes and cannot be undone. **When:** before turning the key on, before changing the markers or
 > `LAST`, and when old workspaces fill a dataset. **Sections:** What a volume opens from; The marker;
-> The rule, with the gap of question 6; After a kill, a panic or a hang; When, and how; Tests; Not
-> done. This summary is not normative; the text below decides.
+> The rule, with the gap of question 6; How a removal begins, also on a full dataset; After a kill,
+> a panic or a hang; When, and how; Tests; Not done. This summary is not normative; the text below decides.
 
 Nothing else removes a workspace: not `serve`, `mount`, the controlled runtime, or a start with `trim`.
 
@@ -38,7 +38,7 @@ how far the workspace came. It changes by a rename, so there is always exactly o
 | `STARTING` | Its start has not served yet. If no daemon runs, it was killed, or told to stop. |
 | `WORKSPACE` | It serves. If no daemon runs, it ended without a clean stop: a kill, a panic, a hang, a power cut. |
 | `STOPPED` | It stopped cleanly. Written only when nothing ever blocked the service, the journal ends where the service knows it ends, the last commit succeeded, and the index is synced. |
-| `REMOVING` | All questions below were answered, and its removal began. |
+| `REMOVING` | All questions below were answered, and [its removal began](#how-a-removal-begins-also-on-a-full-dataset). |
 | none | A start that failed, or a volume that stopped for a failure of its own (a failed write or sync, a damaged journal or store), took it away. So have workspaces of older programs, of `serve` and `mount`, and of starts with `trim`. |
 
 `workspaces/LAST` names the last workspace that could serve: its directories are synced, then the
@@ -85,6 +85,42 @@ there before, of any size**: 400 writes of 32 KiB to one file, 12 MiB, were unkn
 (`TestReviewFl5bHowLongAWriteIsNotSeen`). New files are seen. A loss needs three things together: a kill, a journal that lost just
 that minute, and then a clean stop, a second kill or a start without room before anybody looks.
 
+A second gap is damage that looks whole. After a power cut on a file system that **reorders writes** an index can
+have its newest meta page and have lost others, and where they belong an older page lies, whose number and CRC are good. With a
+quarter of the last commit's pages lost, about 1 of 100 such indexes (10 and 23 of 2,810) read as whole ones that know less
+(`TestKnownGapFL5_ALostPageIsReadAsAnOlderIndex`). For a loss the journal must have lost its end as well. It cannot happen on ZFS, which keeps
+the order, nor by a kill alone. It is not cured: to refuse pages that the index's own list calls free left 4 of 2,810, and to
+find all of them a start would have to read the whole index.
+
+## How a removal begins, also on a full dataset
+
+ZFS at its quota refuses each rename and each new file, and allows an unlink. So the name `REMOVING` cannot
+always be had, and a removal that needs it could not begin where it is needed most. What can be had is a name less. Each start makes
+an empty directory `progress` in its workspace and never puts anything in there. So:
+
+1. All questions are answered, and the whole workspace is looked through, before anything changes.
+2. **The removal begins with one step, which happens or does not**: the marker is renamed to `REMOVING`. Only if
+   the disk refuses that for want of space (`EDQUOT`, `ENOSPC`), the empty `progress` is removed instead. If something is in it,
+   no start made that, and all stays. Any other error ends it, and all stays.
+3. That step is durable (the directory is synced) before the next name goes.
+4. Then go `progress`, `data/objects`, `journal`, the rest of `data` with the index, and last, when all that is durably gone, the marker,
+   whatever its name is.
+
+So **a workspace whose removal has begun is one with the marker `REMOVING`, or one with any marker and without
+`progress`**. Both mean the same to every start: it is never taken for a whole one, it is not the evidence of a kill any more,
+and it says nothing about which daemon served last. Before step 2 is durable, nothing of the workspace is gone but, at
+most, that empty directory. After it a death at any point leaves one that the next removal goes on with; that one tries
+the rename again first, so that the name says it once there is space.
+
+Question 6 is **asked again** each time a removal goes on, of what is left. The objects go before the index, so the
+last operation that the workspace knew can be compared until nearly the end. If the journal lost its end in between, the rest stays, and
+the error in the log says that a part of it was removed already. Without an index there is nothing left to ask.
+
+A start that was killed before it had made `progress` looks the same. It never served, so it was free anyway. If a person removes `progress`
+from a workspace that has a marker, that frees it: question 6 is still asked. The mount is asked before each single name, as above, `progress` included.
+
+If the disk refuses the unlinks too, as a snapshot can make it do, the removal ends there and the start is refused.
+
 ## After a kill, a panic or a hang
 
 Such a workspace (`WORKSPACE`, and not in use) stays as evidence until the first of these:
@@ -116,9 +152,8 @@ A copy that is put back under its own name with its marker is a workspace like a
   Removal and wait together take **10 s at most**, for `READY_S=15` in `tools/lab/nfs7-serve.sh`; the start itself
   must fit into the rest, and `nfs_ready_timeout_ms` must not be shorter than both. If the space
   did not come, the refusal says how many were removed, and that a start a minute later can succeed.
-- `REMOVING` is durable before the first name goes, and that marker goes last, after all else is durably
-  gone. A cut before that leaves a workspace that the next start goes on with, if the key is
-  still on. A cut after it leaves an empty directory, which stays.
+- The marker goes last, after all else is durably gone. A cut before that leaves a workspace that the next start
+  goes on with, if the key is still on. A cut after it leaves an empty directory, which stays.
 
 The log has a line for each workspace that was removed, with files and bytes, and one for each
 that stays, with the reason. `nfs-status` has `old_workspaces_removed` (by this daemon) and
@@ -130,14 +165,16 @@ that stays, with the reason. `nfs-status` has `old_workspaces_removed` (by this 
 
 - `TestPowerCutAtEachStep`: the power goes at each change of the pointer, the markers and the
   removal, and what was not synced is lost, kept, or mixed at random (14 ways).
+  All of it also on a disk that refuses the rename, as `TestRemovalWithoutTheRename` does.
 - `TestHowTheyEnded`: what may go for each order of stops and kills. `TestWhatStays`.
 - `TestReviewFl5F1_*`, `TestReviewFl5ASymlinkAfterTheLook`, `TestMountInAWorkspaceStays`: mounts and
   links, before and after the look. Linux only.
 
 `internal/daemoncli`, with the key on:
 
-- `TestDeathAtEachChangeOfTheRemoval`: the daemon ends at each of 108 changes, also of a removal before
+- `TestDeathAtEachChangeOfTheRemoval`: the daemon ends at each of 234 changes, also of a removal before
   the start; the next start has every acknowledged byte.
+- `TestReallyFullDisk`, `TestReviewFl5cH1_*`: a disk without a free block that refuses the rename.
 - `TestFullVolumeKilledAtAnyMoment`: 30 times SIGKILL in a start or just after it, on a full disk.
 - `TestReviewEl5F2_*`: a full volume opens again and again, and takes writes when emptied.
 - `TestAStartWithoutItsMarker`, `TestADamagedIndexStays`, `TestReviewFl5b*`; in `internal/index` `TestFile*`.
@@ -153,7 +190,9 @@ With it off: `TestNothingGoesWithoutTheKey` and `TestKnownGapFL5_*`.
   ([how](../../Test-automation.md#small-files-on-a-full-zfs-dataset-task-el5)). The first version ran on
   FreeBSD 15.1 with 512-byte sectors; 12 of 13 cases passed, and one start did not wait
   for the space that the daemon before had freed. It waits now; that has not run on ZFS.
-- The mount check on FreeBSD is built and its result is not known here: `TestReviewFl5bMounts` tries `nullfs`, `tmpfs` and a child dataset.
+- **A removal without the rename has not run on ZFS.** That ZFS at its quota refuses a rename and allows an unlink was measured
+  on FreeBSD 15.1; that it allows the `rmdir` of `progress` and the sync after it is what `TestZFSFullDatasets/last-block` is to show.
+- An older program does not know the sign: it takes a workspace without `progress` for a whole one, and asks question 6 of it.
 - [The gap of question 6](#the-gap-of-question-6). The evidence of a kill stays through the next daemon's life for that too.
 - On a file system that reorders writes a power cut can leave an index that does not read. Such a
   workspace stays until a person removes it. ZFS keeps the order.

@@ -56,6 +56,9 @@ func (w *crashWorld) decisions() map[uint64]bool {
 		if n.down {
 			n.sources = map[record.OriginStream]*segment.OriginSource{} // it reads what the crash left
 		}
+		if n.refused != nil {
+			continue
+		}
 		frames, err := n.frames()
 		if err != nil {
 			w.t.Fatal(err)

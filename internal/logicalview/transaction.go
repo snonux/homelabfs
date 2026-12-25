@@ -75,9 +75,7 @@ func (s *Store) ReserveTransaction(ctx context.Context, claim fsapi.UUID) (*Tran
 		return nil, fsapi.Busy
 	case s.ledger.state(claim) != 0:
 		return nil, fsapi.Stale
-	case len(s.versions) >= s.config.Limits.Versions || len(s.ledger.ids) >= s.config.Limits.ledger():
-		return nil, fsapi.NoSpace
-	case s.config.Limits.Ledger > 0 && s.ledger.full(s.config.Limits.Ledger):
+	case s.fullForTransaction():
 		return nil, fsapi.NoSpace
 	}
 	if err := s.verify(ctx, ReadObservation, Stage{}, Evidence{}); err != nil {
@@ -85,6 +83,26 @@ func (s *Store) ReserveTransaction(ctx context.Context, claim fsapi.UUID) (*Tran
 	}
 	s.transaction = &TransactionReservation{store: s, claim: claim, drained: make(chan struct{})}
 	return s.transaction, nil
+}
+
+func (s *Store) fullForTransaction() bool {
+	l := s.config.Limits
+	return len(s.versions) >= l.Versions || len(s.ledger.ids) >= l.ledger() || l.Ledger > 0 && s.ledger.full(l.Ledger)
+}
+
+// RoomForTransaction says by name why ReserveTransaction would refuse for want of room,
+// or nil. It does not ask about what has the view now: whoever has the Machine's turn
+// finds nothing there, or its own reservation, and nobody uses up the room meanwhile.
+func (s *Store) RoomForTransaction() error {
+	if err := s.AdmitsTransactions(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.transaction == nil && s.fullForTransaction() {
+		return fsapi.NoSpace
+	}
+	return nil
 }
 
 // Images returns owned copies of the visible images the transaction plans

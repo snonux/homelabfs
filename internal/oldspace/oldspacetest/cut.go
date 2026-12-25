@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"sync/atomic"
+	"syscall"
 
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -162,4 +163,30 @@ func (p place) Sync(ctx context.Context) error {
 		return err
 	}
 	return p.Place.Sync(ctx)
+}
+
+// Full is a directory of workspaces on a ZFS dataset at its quota, as a removal meets it: it
+// refuses each rename through an open directory, and allows each unlink and rmdir.
+type Full struct{ FS }
+
+func (f Full) Place(ctx context.Context) (vfs.Place, error) {
+	p, err := f.FS.Place(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return fullPlace{p}, nil
+}
+
+type fullPlace struct{ vfs.Place }
+
+func (p fullPlace) Enter(ctx context.Context, name string) (vfs.Place, error) {
+	in, err := p.Place.Enter(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	return fullPlace{in}, nil
+}
+
+func (p fullPlace) Rename(_ context.Context, from, _ string) error {
+	return &fs.PathError{Op: "renameat", Path: from, Err: syscall.EDQUOT}
 }
