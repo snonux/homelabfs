@@ -642,10 +642,47 @@ class Lost(Whole):
             self.assertEqual((ce.main(['sums', str(self.ev)], out), out.getvalue()), (2, 'REFUSED SHA256SUMS cannot be written: Permission denied\n'))
 
     def test_only_result_pass_is_good_in_the_drivers_log(self):
-        for last, want in (('RESULT PASS canary\n', ce.PASS), ('RESULT FAIL final-check\n', ce.INCONCLUSIVE), ('RESULT DONE\n', ce.INCONCLUSIVE),
-                           ('RESULT PASSED\n', ce.PASS), ('done\n', ce.INCONCLUSIVE)):
+        for last, want in (('RESULT PASS canary %s\n' % RUN, ce.PASS), ('RESULT FAIL final-check %s\n' % RUN, ce.INCONCLUSIVE), ('RESULT DONE\n', ce.INCONCLUSIVE),
+                           ('RESULT PASS %s 13 steps\n' % RUN, ce.PASS), ('done\n', ce.INCONCLUSIVE)):
             self.put('driver.log', 'line\n' + last)
             self.assertVerdict(want)
+
+    def test_the_drivers_log_is_of_this_run_alone(self):
+        """Review vk5, W11: driver.log is in no list with its run. Its last line names the plan's run, and no
+        line names another."""
+        for text, why in (('RESULT PASS canary\n', 'its last line does not name it'), ('RESULT PASS canary-20250101-r9\n', 'canary-20250101-r9'),
+                          ('%s: start\ncanary-20250101-r9: start\nRESULT PASS canary %s\n' % (RUN, RUN), 'canary-20250101-r9'),
+                          ('RESULT PASS canary %s0\n' % RUN, RUN + '0')):
+            with self.subTest(text=text):
+                self.put('driver.log', text)
+                self.assertVerdict(ce.INCONCLUSIVE, 'journal', 'driver.log is not of run %s alone: %s' % (RUN, why))
+
+    def test_files_beside_the_reviewed_copies_and_files_taken_and_left_out(self):
+        """Review vk5, W11."""
+        (self.ev / 'reviewed' / 'notes.txt').write_text('x\n')
+        self.seal()
+        self.assertVerdict(ce.INCONCLUSIVE, 'plan', 'reviewed/notes.txt is no artifact of the plan')
+        (self.ev / 'reviewed' / 'notes.txt').unlink()
+        text = (self.ev / 'taken.list').read_text()
+        self.put('taken.list', text + text.splitlines()[0].split('  ')[0] + '  smoke/basic-1.out\n')
+        self.assertVerdict(ce.INCONCLUSIVE, 'journal', 'taken.list: smoke/basic-1.out was taken and is not in the evidence')
+
+    def test_a_part_shows_twenty_reasons_of_a_kind(self):
+        """Review vk5, W12: the same reason once with its number, twenty of a kind, and how many more."""
+        self.put('watcher/minutes.jsonl', 'x\n' * 5000)
+        v = self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'watcher/minutes.jsonl is no JSON: cut or changed (5000 times)')
+        self.assertEqual(len(v['parts']['watcher']['inconclusive']), 2)
+        self.put('watcher/minutes.jsonl', ''.join(dump({'at': iso(3000 + i), 'rss_bytes': 'x'}) for i in range(5000)))  # each line its own reason
+        v = self.assertVerdict(ce.INCONCLUSIVE, 'watcher', ' more of this kind in this part are not shown')
+        self.assertEqual(len(v['parts']['watcher']['inconclusive']), 21)
+        self.assertRegex(v['parts']['watcher']['inconclusive'][-1], r'^\d{4} more of this kind')
+        self.assertLess(len(self.run_eval()[1]), 8000)
+        self.assertEqual(ce.shown(['a', 'b', 'a', 'a']), ['a (3 times)', 'b'])
+        c = ce.Part()
+        for i in range(30):
+            c.fail('lost %d' % i)
+            c.gap('gap')
+        self.assertEqual((len(ce.shown(c.fails)), ce.shown(c.fails)[-1], ce.shown(c.gaps)), (21, '10 more of this kind in this part are not shown', ['gap (30 times)']))
 
     def test_a_crash_is_no_verdict(self):
         """Review uk5, E7: status 1 means FAIL. In a part it is a gap; outside every part status 4."""

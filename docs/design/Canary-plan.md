@@ -326,6 +326,10 @@ Open points, each with the safest default taken. A review may change them.
 | D52 | An end that the tool cannot make (CN7, W8) | after 60 s the watcher's own SIGUSR1 to the proven PID of a lifetime with `fail_for_good`; unproven in 12 looks: `watcher/not-ended`, exit 1 |
 | D53 | The run's end after a clock set back between two watchers (CN7, W2) | the end in time since boot is written once, by the run's first watcher (`watcher/end.since-boot`) |
 | D54 | The last line of a run that the watcher ended (CN6, W13) | its missing heartbeat is the end's own; the reason in `watcher/ended` decides |
+| D55 | A run that ends by the host's memory (CN7, W6; Paul, 2026-12-25) | cleanup follows at once: ending the volume frees no memory; swap is read at every look; `start` refuses at 75% |
+| D56 | The heartbeat and the daemon's answer (CN7, W4, W5) | the daemon is asked last; no heartbeat on an answer older than 30 s; "late" only if the volume's heartbeat file is 120 s old too |
+| D57 | The evaluator's output (CN6, W12) | a reason once with its number; 20 of a kind in a part, and the number of the others |
+| D58 | `driver.log`, `reviewed/`, `taken.list` (CN6, W11) | the log's last line names the run and no line another; an unnamed file under `reviewed/` and a taken file that is missing are `INCONCLUSIVE` |
 | D18 | A read error in a round that only reads (CN4) | that lifetime is `unknown`; a later check that reads everything decides anew |
 
 ## Not checked

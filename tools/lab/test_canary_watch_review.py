@@ -3,8 +3,8 @@ nfs7-serve.sh, and the cures of E8 to E15 in canary_eval.py, at fa07473c. No hos
 
     python3 -B -m unittest discover -s tools/lab -p 'test_canary_watch_review.py' -v
 
-A test marked expectedFailure states what should hold and does not yet; its
-number is the condition's in REVIEW-vk5.md.
+The marks of expected failures (W1 to W15) are off since their cures on
+vk5-canary-watcher; one test's mkdir waits for the dead-man's own lock.
 """
 from pathlib import Path
 import json
@@ -24,7 +24,6 @@ import test_canary_eval_review2 as second  # noqa: E402
 import test_canary_watch as tw  # noqa: E402
 
 ce = te.ce
-gap = unittest.expectedFailure
 MIB = 1 << 20
 STEP = 'for f in clock boot; do echo $(($(/bin/cat "$FAKE/$f") + (%d))) >"$FAKE/$f"; done'
 
@@ -117,7 +116,6 @@ class ReadOnce(tw.Played):
 
 
 class OldValues(tw.Played):
-    @gap
     def test_the_heartbeat_is_not_much_younger_than_the_answer(self):
         """W4: status first, then metrics, zfs and swapinfo of 28 s each: the heartbeat is given on an answer of
         84 s before. A daemon that hung right after it is failed 204 s later, not within 130 s."""
@@ -134,7 +132,6 @@ class OldValues(tw.Played):
 
 
 class TheDriverToo(tw.Played):
-    @gap
     def test_a_slow_f1_with_fresh_heartbeats_of_the_driver(self):
         """W5: ready in 100 s is good by the plan. With the call on top the daemon is away for 125 s; the driver's `start`
         gave a heartbeat at 20 s, so the dead-man is content. The watcher counts only its own."""
@@ -147,7 +144,6 @@ class TheDriverToo(tw.Played):
 
 
 class HostMemory(tw.Played):
-    @gap
     def test_swap_that_fills_within_a_minute(self):
         """W6: 70%, and 10 s after the reading 99%. swapinfo costs nothing, and is asked once a minute."""
         self.swap(int(2 * 1024 * 1024 * 0.70))
@@ -189,7 +185,6 @@ class HostEnded(tw.Played):
 
 
 class Finished(tw.Played):
-    @gap
     def test_no_start_after_the_end_line(self):
         """W14: `finish` wrote the end line; a later start gives heartbeats again and writes behind it."""
         self.watch(100)
@@ -338,20 +333,17 @@ class Evaluator(second.Rig):
         self.daemons(lambda t: 0 if t <= te.STEP_AT['F3'] else 1)
         self.not_pass()
 
-    @gap
     def test_a_loss_beside_the_reviewed_copies(self):
         """W11: any name in reviewed/ is known, also one that the plan does not have."""
         shutil.copy(self.ev / 'workload' / 'check-final.out', self.ev / 'reviewed' / 'check-final-1.out')
         self.tell('reviewed/check-final-1.out')
         self.not_pass()
 
-    @gap
     def test_the_driver_s_log_of_another_run(self):
         """W11: driver.log names no run and is not in taken.list."""
         self.put('driver.log', 'canary-20250101-r9: start\nRESULT PASS canary-20250101-r9\n')
         self.not_pass()
 
-    @gap
     def test_a_file_that_was_taken_and_is_not_there(self):
         """W11: taken.list has a line for a check that failed; the file was left out before the sums."""
         text = (self.ev / 'taken.list').read_text()
@@ -359,7 +351,6 @@ class Evaluator(second.Rig):
         self.put('taken.list', text + first + '  workload/check-final-1.out\n')
         self.not_pass()
 
-    @gap
     def test_the_output_has_a_bound(self):
         """W12: 2 MiB of rubbish are a million reasons."""
         self.put('watcher/minutes.jsonl', 'x\n' * (1 << 20))

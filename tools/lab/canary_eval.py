@@ -73,6 +73,7 @@ SKIPPED_ROW = 3                # so many skipped in a row: the same
 CLOCK = 5                      # seconds that two machines' clocks may differ; every comparison across two allows them
 EXCUSE = {'F1': 300, 'F2': 300, 'F3': 1800}  # seconds that a planned failure excuses, from its own record on f3
 MAX_FILE = 64 * MIB            # a larger file of the evidence is not read: a gap
+SHOWN = 20                     # reasons of one kind that a part shows; the others are counted
 CRASHED = 4                    # exit status when the evaluator itself failed outside every part
 MARK = 'hfs-canary-mark'       # the driver's word in the guest's kernel log at `watch` and `stop-workload`
 RUN = re.compile(r'canary-\d{8}-r\d+')
@@ -107,7 +108,7 @@ FILES = (
     ('nfs-status.json', 'CN5', 'serving, the plan\'s binary, 64 MiB'),
     ('journal', 'CN5', 'intent and result rc=0 of every step, in order'),
     ('clocks.json', 'CN5', 'run, f3_seconds, rocky_seconds: each clock less the workstation\'s at `check`, at most 5 s'),
-    ('driver.log', 'CN5', 'kept; its last line begins with RESULT PASS'),
+    ('driver.log', 'CN5', 'kept; its last line begins with RESULT PASS and names the run; no other run in it'),
     ('taken.list', 'CN5', 'TIME RUN SHA256  NAME, written when the driver takes a file that does not name its run itself'),
     ('state-before.json', 'CN5', 'vms, datasets, listeners, pf_rules as `check` read them'),
     ('state-after.json', 'CN5', 'the same lists after `cleanup`: equal'),
@@ -423,6 +424,8 @@ def part_plan(ev, c):
                 c.gap('reviewed/%s is not the artifact of the plan' % name)
         except Gap as e:
             c.gap(str(e))
+    for name in sorted(n for n in ev.names() if n.startswith('reviewed/') and n[len('reviewed/'):] not in artifacts):
+        c.gap('%s is no artifact of the plan' % name)  # a file beside the reviewed copies is not looked at by anyone (review vk5, W11)
     status = ev.json('nfs-status.json')
     if not all(isinstance(x.get('binary_sha256'), str) and re.fullmatch('[0-9a-f]{64}', x['binary_sha256']) for x in (status, plan)):
         c.gap('the SHA-256 of the binary was not recorded in plan.json and nfs-status.json')
@@ -506,6 +509,8 @@ def taken(ev, c):
         run = ev.json('plan.json').get('run')
     except Gap:
         run = None  # told by the part `plan`
+    for name in sorted(n for n in rows if n not in ev.names()):
+        c.gap('taken.list: %s was taken and is not in the evidence' % name)  # a check made again, the first one left out (review vk5, W11)
     within = {'state-before.json': ('check', 'check'), 'state-after.json': ('cleanup', 'cleanup')}
     for name in taken_names():
         if name not in rows:
@@ -555,6 +560,14 @@ def part_journal(ev, c):
         c.gap('driver.log does not end with a RESULT line: cut')
     elif not last[0].startswith('RESULT PASS'):  # only the good word is good (review uk5, E8)
         c.gap('driver.log ends with %r: the driver did not pass' % last[0][:80])
+    try:
+        run = ev.json('plan.json').get('run')
+    except Gap:
+        run = None  # told by the part `plan`
+    if isinstance(run, str):  # the log of another run (review vk5, W11)
+        others = sorted({m for line in ev.lines('driver.log') for m in RUN.findall(line)} - {run})
+        if others or (last and run not in last[0].split()):
+            c.gap('driver.log is not of run %s alone: %s' % (run, ' '.join(others[:3]) or 'its last line does not name it'))
     if not ev.lines('daemon.log'):
         c.gap('daemon.log is empty')
     if not any(line.startswith('homelabfs_history_use') for line in ev.lines('metrics.prom')):
@@ -1112,8 +1125,18 @@ def judged(ev):
             c.gap(str(e))
         except Exception as e:  # hostile or broken content must not look like a FAIL (review uk5, E7)
             c.gap('the files of this part could not be judged: %s' % type(e).__name__)
-        parts[name] = {'verdict': c.verdict(), 'fail': [plain(x) for x in c.fails], 'inconclusive': [plain(x) for x in c.gaps]}
+        parts[name] = {'verdict': c.verdict(), 'fail': shown(c.fails), 'inconclusive': shown(c.gaps)}
     return parts
+
+
+def shown(reasons):
+    """A reason once, with how often it came; then the first SHOWN of a kind and the number of the
+    others (review vk5, W12): a file of rubbish must not make an output of its size."""
+    times = {}
+    for x in reasons:
+        times[x] = times.get(x, 0) + 1
+    once = [plain(x) + (' (%d times)' % n if n > 1 else '') for x, n in times.items()]
+    return once[:SHOWN] + (['%d more of this kind in this part are not shown' % (len(once) - SHOWN)] if len(once) > SHOWN else [])
 
 
 def not_taken(root, ev, parts):

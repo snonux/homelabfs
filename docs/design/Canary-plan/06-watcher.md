@@ -70,7 +70,14 @@ without it gives no heartbeat, three in a row end the canary, and `start` refuse
 up; with swap full FreeBSD kills the largest process, which is Rocky's bhyve, and that is a forced kill of Rocky. So
 the canary ends itself cleanly before. The plan's earlier "swap 0" is gone: swap in use by itself ends nothing. The
 watcher changes no setting of f3 for it and never touches Rocky. A limit of HomelabFS is said before the host's when
-both are broken in one look.
+both are broken in one look. The swap is read at **every look** (W6): it can fill within a minute. `start` refuses
+on a host whose swap is at 75% already. **Ending the volume frees no memory**: the daemon lives on and refuses. So
+the driver must go to `cleanup` at once when a run ends by the host's memory (the table below); until then the
+daemon's memory stays in use, and that is the time in which the host can still run out.
+
+**The heartbeat rests on a fresh answer** (W4, W5). The daemon is asked last in a look, and no heartbeat is given on
+an answer older than 30 s. "No heartbeat for 120 s" ends the run only if nobody else gave one either: the watcher
+reads the age of the volume's `heartbeat` file, so the driver's heartbeat at the start of F1's new lifetime counts.
 
 ## Not known
 
@@ -135,10 +142,10 @@ staged tools: `doas -n /bin/sh /var/tmp/hfs-nfs7-RUN/bin/canary-watch.sh ACTION 
 |---|---|---|
 | `prepare`, with the other tools | stage `canary-watch.sh` as `RUNDIR/bin/canary-watch.sh`; its hash into `reviewed/` | it refuses without the staged `nfs7-serve.sh` |
 | step `watch`, after `nfs7-serve.sh start` passed | `nfs7-serve.sh heartbeat --apply`, then `start --dataset DS --end EPOCH --apply` | `PASS watcher PID of RUN runs`; the end time is the plan's `watch_hours` after now; refused without the volume's dead-man |
-| every minute or less, while the workstation is there | `status` (reads only) | `ENDED` not `no`: go to cleanup; `NOTENDED` not `no`: the volume still serves, end it (`nfs7-serve.sh fail`) and look; `READONLY` not `no`: tell the workload to read only; `SWAPWARNING` |
+| every minute or less, while the workstation is there | `status` (reads only) | `ENDED` not `no`: go to cleanup, **at once and before anything else when the reason begins with `host:`** (stop the workload, take the evidence, `nfs7-serve.sh cleanup`: only that frees the daemon's memory; W6); `NOTENDED` not `no`: the volume still serves, end it (`nfs7-serve.sh fail`) and look; `READONLY` not `no`: tell the workload to read only; `SWAPWARNING` |
 | before F3, and before the clean stop of the daemon | `stop --apply` | no heartbeat from then on: stop or release the daemon within 120 s, or give heartbeats yourself |
 | after F3 | `nfs7-serve.sh heartbeat --apply`, then `start --dataset DS --apply` (no `--end`) | clears the dead watcher's lock; the same end time |
-| step `stop-workload`, after `stop` | `finish --apply` | the end line; refused if a watcher died (the file then stays cut, `INCONCLUSIVE`) |
+| step `stop-workload`, after `stop` | `finish --apply` | the end line; refused if a watcher died (the file then stays cut, `INCONCLUSIVE`); no `start` after it (W14) |
 | before `nfs7-serve.sh cleanup` | copy `watcher/minutes.jsonl`, and `watcher/ended` if it is there, into the evidence under the same names | `watcher.log`, `state`, `swap-warning`, `read-only` under `watcher/` too: not judged, but read by people |
 
 F1 and F2 need no call: in F1 the watcher sees no daemon, gives no heartbeat and takes the new lifetime as new; the

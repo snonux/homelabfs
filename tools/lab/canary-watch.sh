@@ -22,11 +22,11 @@
 #   status           read-only: the state, the end time, the last minute
 #   run              internal, under daemon(8): the looks
 #
-# A look, every 10 s: `nfs7-serve.sh status` (alive, memory, nfs-status)
-# within 30 s, the history's operations from `homelabfs metrics`, the
-# dataset's used bytes from `zfs get`. Once a minute also f3's own memory:
-# swap in use and in all (swapinfo), pages swapped out since the last minute
-# (vm.stats.vm.v_swappgsout), and free, inactive and laundry pages. Every
+# A look, every 10 s: the history's operations from `homelabfs metrics`, the
+# dataset's used bytes from `zfs get`, f3's swap in use and in all
+# (swapinfo), and last `nfs7-serve.sh status` (alive, memory, nfs-status),
+# each within 30 s. Once a minute also the pages swapped out since the last
+# minute (vm.stats.vm.v_swappgsout), and free, inactive and laundry pages. Every
 # minute one line goes to
 # watcher/minutes.jsonl (docs/design/Canary-plan/05-evidence.md); a value that
 # could not be read is written as null, "not known". A look whose heartbeat
@@ -274,12 +274,13 @@ look_history() {
 	return 0
 }
 
-# look_host DUE: f3's own memory, once a minute (DUE 1); what could not be
-# read is asked again at the next look. SWAP and SWAP_TOTAL (bytes, all
-# devices), SWAP_OUT (pages swapped out since the last reading; 0 at the
+# look_host DUE: f3's own memory. The swap at every look (review vk5, W6: it
+# can fill within a minute, and swapinfo costs nothing); the pages once a
+# minute (DUE 1), and what could not be read again at the next look. SWAP
+# and SWAP_TOTAL (bytes, all devices), SWAP_OUT (pages swapped out since the last reading; 0 at the
 # first), FREE, INACTIVE and LAUNDRY (bytes); null what could not be read.
 look_host() {
-	if [ "$1" = 1 ] || [ "$SWAP" = null ] || [ "$SWAP_TOTAL" = null ]; then look_swap; fi
+	look_swap
 	if [ "$1" = 1 ] || [ "$FREE" = null ]; then look_vm; fi
 }
 # swapinfo's answer must begin with its header line and hold numbers only: a
@@ -487,7 +488,13 @@ over() {
 	if [ -z "$2" ]; then return 0; fi
 	if [ -n "$M_END" ] && [ "$2" -ge "$M_END" ]; then echo "the run's time is over by the time since boot"; return 0; fi
 	if [ "$3" -le "-$JUMP_S" ]; then echo "the clock was set back by ${3#-} s: the dead-man would wait that much longer"; return 0; fi
-	if [ -n "$M_BEAT" ] && [ $(($2 - M_BEAT)) -ge "$LATE_S" ]; then echo "no heartbeat for $(($2 - M_BEAT)) s: the dead-man's $LATE_S s have passed"; fi
+	# Late: this watcher gave none for the dead-man's time, and nobody else did
+	# either (the driver's start gives one in F1; review vk5, W5): the file that
+	# the dead-man reads is that old too, or cannot be read.
+	if [ -n "$M_BEAT" ] && [ $(($2 - M_BEAT)) -ge "$LATE_S" ]; then
+		hb=$(cat "$VOL/heartbeat" 2>/dev/null) || hb=''
+		if ! number "$hb" || [ $(($1 - hb)) -ge "$LATE_S" ]; then echo "no heartbeat for $(($2 - M_BEAT)) s: the dead-man's $LATE_S s have passed"; fi
+	fi
 }
 
 # judge T M JUMP: WHY (what ends the run, or empty), GAP (what could not be
@@ -517,11 +524,13 @@ judge() {
 beat() {
 	m=$(mono)
 	[ -n "$m" ] || { note "no heartbeat: the time since boot cannot be read"; return 0; }
-	why=$(over "$(now)" "$m" 0)
+	t=$(now)
+	why=$(over "$t" "$m" 0)
 	if [ -n "$why" ]; then
 		end_volume "$why" || CODE=1
 		return 1
 	fi
+	[ $((t - T_ANSWER)) -le "$ASK_S" ] || { note "no heartbeat: the daemon's answer is $((t - T_ANSWER)) s old"; return 0; }
 	if serve heartbeat --apply >/dev/null 2>&1; then M_BEAT=$m; fi
 }
 
@@ -552,13 +561,16 @@ tick() {
 	[ -z "$m" ] || M_LAST=$m T_M=$t
 	since_boot "$m"
 	if [ -z "$m" ] || [ "$m" -ge "$M_MINUTE" ] || [ -z "$GOOD_LAST" ]; then due=1; fi
-	look_daemon
-	identity
 	look_history
 	look_dataset
 	look_host "$due"
 	look_deadman
 	look_lock "$m"
+	# The daemon last (review vk5, W4): the heartbeat rests on its answer, so
+	# no other question's 30 s lie between the two.
+	look_daemon
+	T_ANSWER=$(now)
+	identity
 	judge "$t" "$m" "$jump"
 	# A line every minute, and at every look whose heartbeat is not the last look's.
 	if [ "$due" = 1 ] || [ "$good" != "$GOOD_LAST" ]; then
@@ -581,6 +593,7 @@ run() {
 	END=$(cat "$W/end" 2>/dev/null) && number "$END" || refuse "$W/end is missing: start sets it"
 	DATASET=$(cat "$W/dataset" 2>/dev/null) && [ -n "$DATASET" ] || refuse "$W/dataset is missing: start sets it"
 	[ ! -f "$W/ended" ] || refuse "the volume of $RUN was ended ($(cat "$W/ended")): no second try"
+	! tail -n 1 "$MINUTES" 2>/dev/null | grep -q '^{"end":' || refuse "$MINUTES has its end line (finish): no watcher after it"
 	take_lock
 	trap 'rm -f "$W/lock/owner"; rmdir "$W/lock" 2>/dev/null; exit 0' TERM INT
 	m=$(mono) t=$(now)
@@ -606,11 +619,14 @@ start() {
 		[ -z "$END" ] || [ "$END" = "$(cat "$W/end")" ] || refuse "the end time of $RUN is $(cat "$W/end"), fixed by its first start"
 		END=$(cat "$W/end")
 	fi
+	! tail -n 1 "$MINUTES" 2>/dev/null | grep -q '^{"end":' || refuse "$MINUTES has its end line (finish): no watcher after it"
 	number "$END" || usage
 	[ "$END" -gt "$(now)" ] || refuse "the end time $END is over"
 	[ -f "$W/end" ] || [ $((END - $(now))) -le "$LONGEST_S" ] || refuse "the end time is more than $LONGEST_S s away"
 	say "+ watcher of $RUN until $END ($(date -u -r "$END" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "epoch $END")), dataset $DATASET: daemon(8) /bin/sh $SELF run"
 	[ "$APPLY" = 1 ] || return 0
+	look_swap
+	! swap_at "$SWAP_END" || refuse "host: swap $SWAP of $SWAP_TOTAL bytes in use, $SWAP_END% or more: no canary begins on this host now"
 	DM_MISSED=0
 	look_deadman
 	[ "$DEADMAN" = yes ] || refuse "no dead-man of $VOL is seen (nfs7-serve.sh start starts it): nobody would read the watcher's heartbeat"

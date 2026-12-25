@@ -22,7 +22,8 @@ could not run or could not write its output (a module missing, a full disk, a re
 verdict, and never 1. Content that a part cannot judge (a file over 64 MiB, JSON nested too deep, a name that is no text) is a gap
 of that part.
 
-Beside the verdicts the output has `NOTE` lines, also on `PASS`: how long the run was watched against the plan's
+A part shows the same reason once with its number, and at most 20 of a kind with the number of the others (review
+vk5, W12): a file of rubbish makes no output of its size. Beside the verdicts the output has `NOTE` lines, also on `PASS`: how long the run was watched against the plan's
 `watch_hours`, and for memory the two hours compared and the bytes an hour, or that it was not judged.
 
 ## The verdict
@@ -79,7 +80,7 @@ E1): one that was never there is `INCONCLUSIVE`, although `SHA256SUMS` does not 
 |---|---|---|
 | `SHA256SUMS` | CN6, `sums`, when the run has ended | `HASH  NAME` for every other file but `README.md`, names relative with `/` |
 | `plan.json`, `plan.sha256` | CN5 | `run` (`canary-YYYYMMDD-rN`), `binary_sha256`, `min_rounds` (1 to 300), `pace_seconds` (1 to 3,600), `watch_hours` (1 to 48; 24 for the canary, less for a rehearsal: from the intent of `watch` to the result of `stop-workload`), `artifacts` (name to hash); `HASH  plan.json` |
-| `reviewed/NAME` | CN5 | The reviewed copy of every artifact, with the plan's hash |
+| `reviewed/NAME` | CN5 | The reviewed copy of every artifact, with the plan's hash; a file there that the plan does not name is `INCONCLUSIVE` (W11) |
 | `nfs-status.json` | CN5 | `serving` true, `binary_sha256` as the plan, `logical_bytes` 67108864 |
 | `journal` | CN5 | `TIME intent STEP`, then `TIME result STEP rc=N`, for `check prepare smoke-before restart smoke-after watch F1 F2 F3 stop-workload remount final-check cleanup`, in this order, each once, every `rc=0`. `watch` begins before the workload and the watcher are started and ends when both run; a step `Fn` holds the failure and the check after it; 900 s lie between the result of one and the intent of the next |
 | `clocks.json` | CN5 | See above |
@@ -92,7 +93,7 @@ E1): one that was never there is `INCONCLUSIVE`, although `SHA256SUMS` does not 
 | `watcher/minutes.jsonl` | CN7 | See below |
 | `failures/Fn.json`, `failures/Fn-check.out` | CN8 | See below; the output of `check` after each failure: `pass`, `direct` |
 | `client/kernel.log` | CN5 | See below |
-| `driver.log`, `daemon.log`, `metrics.prom` | CN5, CN7 | Kept and summed. The last line of `driver.log` begins with `RESULT PASS`; any other word is `INCONCLUSIVE` (review uk5, E8); `daemon.log` has a line; `metrics.prom` holds `homelabfs_history_use` |
+| `driver.log`, `daemon.log`, `metrics.prom` | CN5, CN7 | Kept and summed. The last line of `driver.log` begins with `RESULT PASS` and names the run, and no line names another run; anything else is `INCONCLUSIVE` (review uk5, E8; vk5, W11); `daemon.log` has a line; `metrics.prom` holds `homelabfs_history_use` |
 
 **The guest's kernel log (CN5).** `journalctl -k --utc -o short-iso` (or `short-iso-precise`) from before the step
 `watch` to after `stop-workload`, then a line `END`. A line's time is read as `YYYY-MM-DDTHH:MM:SS`, an optional
@@ -176,7 +177,7 @@ Rocky right before); it does not write by itself, so that the ledger stays the w
 ends within about 100 s and a good F2 within about 95 s. The evaluator does not judge when a failure began against
 the rounds: a failure begun at another time shows as a broken limit. F3 has 1,800 s and needs no such rule.
 
-**`taken.list`** (review uk5, E9). The smoke outputs, `nfs-status.json`, both states, `daemon.log` and `metrics.prom`
+**`taken.list`** (review uk5, E9; a line whose file is not in the evidence is `INCONCLUSIVE`, W11). The smoke outputs, `nfs-status.json`, both states, `daemon.log` and `metrics.prom`
 name neither their run nor their time. So when the driver takes one of them, it appends a line
 `TIME RUN SHA256  NAME` (the workstation's clock; two spaces before the name, as `sha256sum`): 14 lines, each name
 once. The file is the one that was taken (its hash), in the plan's run, between the intent of `check` and the result

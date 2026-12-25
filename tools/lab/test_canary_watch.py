@@ -97,6 +97,7 @@ PS = '''case "$*" in
 *) echo "ps $*" >>"$FAKE/forbidden"; exit 64 ;;
 esac
 [ ! -e "$FAKE/ps-fails" ] || exit 1
+case "$*" in *command=*) ;; *) [ ! -e "$FAKE/ps-slow" ] || echo "$(($(/bin/cat "$FAKE/clock") + $(/bin/cat "$FAKE/ps-slow")))" >"$FAKE/clock" ;; esac
 c=$(/bin/cat "$FAKE/clock") b=$(/bin/cat "$FAKE/boot")
 for last; do :; done
 for p in $(echo "$last" | /usr/bin/tr , " "); do
@@ -393,7 +394,8 @@ class NotKnown(Played):
                 self.assertHarmless()
 
     def test_the_hosts_memory_that_cannot_be_read(self):
-        """Read once a minute, at 60 s unreadable; asked again at every look, at 110 s readable again."""
+        """The swap is read at every look, the pages once a minute and, when unreadable, again at every look.
+        Unreadable from 50 s (the pages: seen at 60 s), readable again at 110 s."""
         host = ('free_bytes', 'inactive_bytes', 'laundry_bytes', 'swap_out_pages')
         for what, breaks, cures, nulls in (
                 ('swapinfo fails', 'touch "$FAKE/swapinfo-fails"', '/bin/rm "$FAKE/swapinfo-fails"', ('swap_bytes', 'swap_total_bytes')),
@@ -409,8 +411,9 @@ class NotKnown(Played):
                 self.at(110, cures)
                 self.watch(150)
                 beats = self.beats()
-                # A hanging swapinfo takes its 30 s at the looks of 60 and 100 s: the next good look is at 140 s.
-                self.assertEqual(beats, [0, 10, 20, 30, 40, 50] + ([140, 150] if 'hangs' in what else [110, 120, 130, 140, 150]))
+                # A hanging swapinfo takes its 30 s at the looks of 50 and 90 s: the next good look is at 130 s.
+                first = [0, 10, 20, 30, 40] + ([] if 'swapinfo' in what else [50])
+                self.assertEqual(beats, first + ([130, 140, 150] if 'hangs' in what else [110, 120, 130, 140, 150]))
                 bad = [r for r in self.rows() if not r['heartbeat']]
                 self.assertEqual(sorted(k for k, v in bad[0].items() if v is None), sorted(nulls))
                 self.assertEqual((self.fails(), self.ended()), ([], ''))
@@ -613,6 +616,32 @@ class Limits(Played):
         p = self.watch()
         self.assertEqual((p.returncode, len(self.fails()), len(self.kills())), (1, 12, 12), self.log())
         self.assertIn('the volume could not be ended', (self.w / 'not-ended').read_text())
+
+    def test_no_heartbeat_on_an_answer_that_is_old(self):
+        """Review vk5, W4: the daemon is asked last, and a heartbeat needs its answer of the last 30 s."""
+        self.at(20, 'echo 35 >"$FAKE/ps-slow"')  # the look at the process after the daemon's answer takes 35 s
+        self.at(100, '/bin/rm "$FAKE/ps-slow"')
+        self.watch(200)
+        self.assertEqual((self.fails(), self.ended()), ([], ''), self.log())
+        self.assertRegex(self.log(), r"no heartbeat: the daemon's answer is (3[1-9]|[4-9]\d) s old")
+        self.assertEqual([b for b in self.beats() if 20 <= b < 100], [])
+        self.assertGreaterEqual(len([b for b in self.beats() if b >= 100]), 5)
+        text = TOOL.read_text()
+        tick = text[text.index('\ntick() {'):]
+        self.assertLess(max(tick.index(x) for x in ('look_history\n', 'look_dataset\n', 'look_host ', 'look_deadman\n', 'look_lock ')), tick.index('look_daemon\n'))
+
+    def test_the_drivers_heartbeat_counts_and_a_missing_file_does_not(self):
+        """Review vk5, W5: late is a watcher that gave no heartbeat for 120 s while nobody else did either."""
+        for beat, fails in ((True, []), (False, [130])):
+            with self.subTest(beat=beat):
+                self.setUp()
+                self.status_at(5, alive=False)
+                if beat:
+                    self.at(60, '/bin/cat "$FAKE/clock" >"%s"' % (self.vol / 'heartbeat'))
+                self.status_at(125, life='life-2', pid=PID)
+                self.watch(200)
+                self.assertEqual(self.fails(), [], self.log())  # no daemon was alive at the end: nothing to signal
+                self.assertEqual('no heartbeat for' in self.ended(), not beat, self.log())
 
     def test_a_dead_man_that_is_gone_ends_the_canary(self):
         """Review vk5, W7: not seen in three looks in a row. One look without it ends nothing."""
@@ -1091,6 +1120,21 @@ class Driver(Played):
         self.assertEqual(self.start('--end', str(START + 7200), '--apply').returncode, 2, 'a later end time for the same run')
         self.assertEqual(self.start('--apply').returncode, 1, 'no end time: the fixed one')
         self.assertEqual((self.w / 'end').read_text(), '%d\n' % (START + 3600))
+
+    def test_start_refuses_on_a_host_whose_swap_is_full_already_and_after_the_end_line(self):
+        """Review vk5, W6 and W14."""
+        self.swap(int(2 * 1024 * 1024 * 0.76))
+        p = self.start('--end', str(START + 3600), '--apply')
+        self.assertEqual((p.returncode, 'no canary begins on this host now' in p.stderr), (2, True), p.stderr)
+        self.assertFalse((self.w / 'end').exists())
+        self.swap(0)
+        (self.w / 'minutes.jsonl').write_text('{"end":"%s","minutes":0,"run":"%s"}\n' % (te.iso(1810), RUN))
+        for p in (self.start('--end', str(START + 3600), '--apply'), self.start('--end', str(START + 3600))):
+            self.assertEqual((p.returncode, 'has its end line' in p.stderr), (2, True), p.stderr)
+        (self.w / 'end').write_text('%d\n' % (START + 3600))
+        (self.w / 'dataset').write_text('zroot/x\n')
+        p = self.watch(20)
+        self.assertEqual((p.returncode, 'has its end line' in p.stderr, self.beats()), (2, True, []))
 
     def test_start_refuses(self):
         for args, why in ((('--end', str(START - 1)), 'is over'), (('--end', str(START + 93601)), 'away'),
