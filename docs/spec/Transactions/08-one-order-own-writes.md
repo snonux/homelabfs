@@ -23,8 +23,12 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
      the one order, keeps a copy in RAM and answers `PREPARED_ACCEPT`.
    - *A's choice and A's result* (DATA), each with A's `DURABLE` for it. B keeps the frame until the `DURABLE`
      has come, and then answers `COMMIT_ACCEPT` or `RESULT_ACCEPT`. The `DURABLE` goes on the control socket and
-     may overtake its frame: then B keeps the `DURABLE` until the frame has come. B keeps at most eight frames
-     and eight such `DURABLE`s of A, for A has one slot open at a time; more are refused.
+     may overtake its frame: then B keeps the `DURABLE` until the frame has come.
+   - *What waits belongs to its session* (R1, R2). A frame that waits for its `DURABLE`, a certificate that
+     waits for its result and a `DURABLE` that waits for its frame are forgotten when they were answered, and
+     all of them with the session that brought them: on the next one A sends again what B did not answer. No
+     frame forgets another. B keeps at most eight frames and eight such `DURABLE`s; more are refused, which
+     ends the session, and the next one begins empty.
    - *A's selection certificate of that slot* (DATA). B needs it for the result. It is kept, not answered.
    - A frame whose creator or stream is not A's, or a `DURABLE` that names such a frame, ends the session
      (`PERMISSION`, `INVALID`).
@@ -78,12 +82,10 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
      - *M1, open.* What B's ordinary role holds is never released: the kept role has no coverage verifier,
        and nothing calls `Release` for it. The room fills over the life of the process, and B then refuses
        each own write for good. Part 2 makes results come, releases behind them, and tests the limit.
-     - *R1, open.* A `DURABLE` that waits for its frame is never forgotten. Eight that name frames which
-       never come make B refuse each `DURABLE` that overtakes its frame, for the life of the process. It
-       needs an A that is wrong (`TestLook4d4gEightDurablesThatWaitForEver`).
-     - *R2, open.* A fragment forgets the choice that B keeps, also a repeat that B answers as before. Behind
-       it the `DURABLE` waits, and B neither answers nor refuses until the session ends
-       (`TestLook4d4gAFragmentAgainBetweenTheChoiceAndItsDurable`).
+     - *R1, done* (item 2): what waits is forgotten with its session
+       (`TestLook4d4gEightDurablesThatWaitForEver`, turned round).
+     - *R2, done* (item 2): a fragment forgets nothing
+       (`TestLook4d4gAFragmentAgainBetweenTheChoiceAndItsDurable`, turned round).
      - *T1, open.* `RESULT_ACCEPT`, the certificate at B and the limit of eight frames are shown by no test;
        part 2 makes them reachable.
 7. **Tests** (in `internal/normalnode`, of part 1). A's end is carried by hand: the request goes into A's

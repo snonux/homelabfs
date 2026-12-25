@@ -14,31 +14,49 @@ import (
 // reaches it. A's end, which would make such a write, is part 2: no daemon has it.
 
 // ownWaiting bounds what B keeps of A's frames that wait: a choice or a result for its
-// DURABLE, a certificate for its result, and a DURABLE that overtook its frame. A has one
-// slot open at a time, so a well A never has more than these few; one that sends more is
-// refused, and its session ends.
+// DURABLE, a certificate for its result, and a DURABLE that overtook its frame. A well A
+// has few of them at a time; one that sends more is refused, and its session ends.
 const ownWaiting = 8
 
-// partnerWrites is what B keeps of A's own writes beside the ordinary role itself, which
-// holds what it accepted. All of it is RAM, under the one lock of B's roles.
+// partnerWrites is what waits at B of A's own writes, beside the ordinary role itself,
+// which holds what it accepted. All of it is RAM, under the one lock of B's roles.
+//
+// It belongs to one session and is forgotten with it (R1 and R2 of the review of 4d-4g part
+// 1). A frame and its DURABLE can only overtake each other on one session, and on the next
+// one A sends again whatever B did not answer. So nothing that A sent wrongly waits for
+// ever, and no frame forgets another: each goes when it was answered.
 type partnerWrites struct {
-	frames map[record.NormalRef][]byte         // A's choice, certificate and result
-	early  map[record.NormalRef]record.Durable // a DURABLE whose frame is still to come
+	session record.UUID
+	frames  map[record.NormalRef][]byte         // A's choice, certificate and result
+	early   map[record.NormalRef]record.Durable // a DURABLE whose frame is still to come
 }
 
-// keep notes a frame of A, and forgets all that is older than the slot of a new fragment.
-func (w *partnerWrites) keep(ref record.NormalRef, frame []byte) error {
-	if w.frames == nil {
+// on makes w that of session: what waited on an earlier one is forgotten.
+func (w *partnerWrites) on(session record.UUID) {
+	if w.frames == nil || w.session != session {
+		w.session = session
 		w.frames, w.early = map[record.NormalRef][]byte{}, map[record.NormalRef]record.Durable{}
 	}
+}
+
+// keep notes a frame of A that waits. A fragment does not wait: it is prepared at once.
+func (w *partnerWrites) keep(ref record.NormalRef, frame []byte) error {
 	if ref.Kind == record.NormalFragmentKind {
-		clear(w.frames) // the slot before it is over, or A would not have granted this one
 		return nil
 	}
 	if _, held := w.frames[ref]; !held && len(w.frames) >= ownWaiting {
 		return fmt.Errorf("normalnode: A sent more than %d frames of its own that wait at B: %w", ownWaiting, memory.ErrCapacity)
 	}
 	w.frames[ref] = frame
+	return nil
+}
+
+// wait notes a DURABLE that came before its frame.
+func (w *partnerWrites) wait(d record.Durable) error {
+	if _, waits := w.early[d.Last]; !waits && len(w.early) >= ownWaiting {
+		return fmt.Errorf("normalnode: more than %d DURABLEs of A wait at B for their frames: %w", ownWaiting, fsapi.Invalid)
+	}
+	w.early[d.Last] = d
 	return nil
 }
 
@@ -88,6 +106,7 @@ func (r *Replication) partnerData(ctx context.Context, header record.ControlHead
 	}
 	var answer *memory.Acceptance
 	err = p.Locked(ctx, func() error {
+		p.writes.on(header.Session)
 		if err := p.writes.keep(ref, frame); err != nil {
 			return err
 		}
@@ -136,12 +155,9 @@ func (r *Replication) partnerDurable(ctx context.Context, header record.ControlH
 	}
 	var answer *memory.Acceptance
 	err = p.Locked(ctx, func() error {
+		p.writes.on(header.Session)
 		if _, held := p.writes.frames[d.Last]; !held {
-			if p.writes.early == nil || len(p.writes.early) >= ownWaiting {
-				return fmt.Errorf("normalnode: DURABLE for a frame of A's own that B does not hold: %w", fsapi.Invalid)
-			}
-			p.writes.early[d.Last] = d
-			return nil
+			return p.writes.wait(d)
 		}
 		var err error
 		answer, err = p.asserted(d)
@@ -150,7 +166,8 @@ func (r *Replication) partnerDurable(ctx context.Context, header record.ControlH
 	return true, r.answerOwn(ctx, header, answer, err)
 }
 
-// asserted answers A's DURABLE for a choice or a result that B holds, under B's lock.
+// asserted answers A's DURABLE for a choice or a result that B holds, under B's lock. What
+// was answered waits no longer: a repeat brings its frame again.
 func (p *KeptPartner) asserted(d record.Durable) (*memory.Acceptance, error) {
 	raw := p.writes.frames[d.Last]
 	rec, err := record.DecodeNormal(raw)
@@ -166,11 +183,17 @@ func (p *KeptPartner) asserted(d record.Durable) (*memory.Acceptance, error) {
 		if !held {
 			return nil, fmt.Errorf("normalnode: A's result names a certificate that B does not hold: %w", fsapi.Invalid)
 		}
-		a, err = p.Writes().Result(memory.Result{Grant: body.Grant, Result: raw, Selection: selection, Durable: d})
+		if a, err = p.Writes().Result(memory.Result{Grant: body.Grant, Result: raw, Selection: selection, Durable: d}); err == nil {
+			delete(p.writes.frames, body.Selected.Certificate)
+		}
 	default:
 		return nil, fmt.Errorf("normalnode: DURABLE for %T is not routed: %w", rec.Payload, fsapi.Unsupported)
 	}
-	return &a, err
+	if err != nil {
+		return nil, err
+	}
+	delete(p.writes.frames, d.Last)
+	return &a, nil
 }
 
 // answerOwn sends B's acceptance to A, outside B's lock. An error of the step ends the
