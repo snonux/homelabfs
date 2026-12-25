@@ -630,20 +630,28 @@ class Cleanup(Steps):
         jls.write_text('')
         self.cleaned()
 
-    def test_the_reader_s_own_session_is_no_difference_but_another_transient_unit_is(self):
-        """Seen on the real Rocky: the ssh session of each read is in list-unit-files. Only session-NUMBER.scope is left out."""
+    def test_what_comes_and_goes_is_no_difference_but_a_unit_of_ours_is(self):
+        """D4. Seen on the real Rocky: the ssh session of each read is in list-unit-files. Every transient unit is left out, but one with a name of ours."""
         self.prepared()
-        before, units = (self.e / 'before/rocky.txt').read_text(), self.t / 'hoststate/rocky/systemctl'
+        before, units, socks = (self.e / 'before/rocky.txt').read_text(), self.t / 'hoststate/rocky/systemctl', self.t / 'hoststate/f3/sockstat'
         self.assertNotIn('session-', before)
         self.assertIn('sshd.service enabled enabled\n', before)
-        for line in ('run-r4f1c.scope transient -', 'hfs-nfs7-holder.service transient -', 'session-104.scope.d transient -', 'session-x.scope transient -', 'xsession-104.scope transient -'):
+        self.assertEqual(re.findall(r'(?m)^sshd .*', (self.e / 'before/f3.txt').read_text()), ['sshd tcp4 *:22'])
+        for line in ('hfs-nfs7-holder.service transient -', 'run-canary-7.scope transient -', 'homelabfs-probe.timer transient -', 'other.service enabled enabled', 'run-r4f1c.scope generated -'):
             with self.subTest(line):
                 units.write_text(STATE['rocky']['systemctl'] + line + '\n')
                 p, _ = self.stops('RESULT STOP cleanup: the hosts are not as before prepare')
                 self.assertIn('rocky: > ' + line, p.stdout)
+        socks.write_text(STATE['f3']['sockstat'] + 'root homelabfs 9 3 tcp4 172.31.254.1:32049 *:*\n')  # a listener that stays is seen
         units.write_text(STATE['rocky']['systemctl'])
-        self.cleaned()
-        self.assertNotIn('session-', (self.e / 'after/rocky.txt').read_text())
+        p, _ = self.stops('RESULT STOP cleanup: the hosts are not as before prepare')
+        self.assertIn('f3: > homelabfs tcp4 172.31.254.1:32049', p.stdout)
+        # What comes and goes by itself: other transient units, and a UDP socket with a new port.
+        units.write_text(STATE['rocky']['systemctl'] + 'run-r4f1c.scope transient -\ncri-containerd-0a1b.scope transient -\nsession-x.scope transient -\nrun-u12.timer transient -\n')
+        socks.write_text(STATE['f3']['sockstat'] + 'root syslogd 5 7 udp4 *:51234 *:*\n')
+        p = self.act('cleanup', '--apply')
+        self.assertEqual((p.returncode, p.last[:19]), (0, 'RESULT PASS cleanup'), p.stdout + p.stderr)
+        self.assertNotIn('transient', (self.e / 'after/rocky.txt').read_text())
 
     def test_a_dataset_whose_used_falls_late(self):
         self.prepared()

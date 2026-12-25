@@ -39,19 +39,25 @@ cd "$ROOT/var/tmp" || { echo "FAILED cd /var/tmp"; exit 1; }
 # shellcheck disable=SC2016
 T_STATE_F3='echo "== vms"; v=$(vm list) || v="FAILED vm list"; printf "%s\n" "$v" | sed "s/ ([0-9]*)$//"
 echo "== datasets"; zfs list -H -o name,guid -t filesystem,volume || echo "FAILED zfs list"
-echo "== listeners"; s=$(sockstat -46l) || s="FAILED sockstat"; printf "%s\n" "$s" | awk "{print \$2, \$5, \$6}" | sort -u
+echo "== listeners"; s=$(sockstat -46l) || s="FAILED sockstat"; printf "%s\n" "$s" | awk "/^FAILED/ || \$5 ~ /^tcp/ {print \$2, \$5, \$6}" | sort -u
 echo "== interfaces"; i=$(ifconfig -l) || i="FAILED ifconfig"; printf "%s\n" $i | sort
 echo "== pf rules"; pfctl -sr || echo "FAILED pfctl"
 echo "== jails"; jls name || echo "FAILED jls"
 '
-# Left out of Rocky's unit files: session-NUMBER.scope, and nothing else. Each
-# read is an ssh login of its own, and its session is in the list (seen on the
-# real Rocky: session-102.scope, then session-104.scope). Every other transient
-# unit stays in: it may be one of ours, left behind.
+# Left out of the comparison, because it comes and goes by itself (D4 of the
+# second review of tk5; decided by Paul, 2026-12-25):
+# - Rocky: every transient unit, but one with a name of ours (hfs, homelabfs,
+#   canary), so that a unit that we left behind is still seen. Each read is an
+#   ssh login whose own session is in the list (seen on the real Rocky:
+#   session-102.scope, then session-104.scope), and Rocky runs a cluster whose
+#   pods' scopes and run-*.scope come and go. Whatever of ours ever starts a
+#   transient unit must give it such a name.
+# - f3: sockets that are not TCP: an unconnected UDP socket gets a new port at
+#   each restart of its service. The run's own listener is TCP.
 # shellcheck disable=SC2016
 T_STATE_ROCKY='echo "== connections"; nmcli -t -f NAME,UUID connection show || echo "FAILED nmcli"
 echo "== tables"; nft list tables || echo "FAILED nft"
-echo "== unit files"; u=$(systemctl list-unit-files --no-legend --no-pager) || u="FAILED systemctl"; printf "%s\n" "$u" | grep -Ev "^session-[0-9]+\.scope[[:space:]]" | sort
+echo "== unit files"; u=$(systemctl list-unit-files --no-legend --no-pager) || u="FAILED systemctl"; printf "%s\n" "$u" | awk "\$2 != \"transient\" || \$1 ~ /hfs|homelabfs|canary/" | sort
 '
 # shellcheck disable=SC2016
 T_VAR_TMP='echo "== var tmp"; for d in hfs-nfs7-* hfs-nfs7-keep/*; do if [ -e "$d" ] || [ -L "$d" ]; then echo "$d"; fi; done
