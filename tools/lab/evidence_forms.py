@@ -35,24 +35,31 @@ def forms(pattern, flags=re.A):
 
 # --- escapes -------------------------------------------------------------------------------
 
-ESCAPES = re.compile(r'(?:\x1b|(?<!\\)\\+(?:u001[bB]|x1[bB]|033|e))\[[0-9;?]*[A-Za-z]'  # a colour
-                     r'|(?<!\\)\\+(?:u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2})|([nrt"/:._-]))|%(2[DdFf]|3[Aa])', re.A)
+ESCAPES = re.compile(r'(?<!\\)\\+(?:u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2})|([nrt"/:._-]))|%(2[DdFf]|3[Aa])', re.A)
+# ESC as a byte, as \u001b, \x1b, \033, \e[, %1B or cat -v write it, and the one-byte CSI as \u009b or \x9b.
+TERMINAL = re.compile(r'\x1b|\\(?:u00[19][bB]|x1[bB]|033|e\[)|%1[bB]|\^\[\[[0-9;]*[mK]|(?<!\\x[89A-Fa-f][0-9A-Fa-f])(?<!\\x[89A-Fa-f][0-9A-Fa-f]\\)\\x9[bB]')
+LETTERS = re.compile(r'[\xc2-\xdf][\x80-\xbf]|[\xe0-\xef][\x80-\xbf]{2}|[\xf0-\xf4][\x80-\xbf]{3}|\x9b')  # UTF-8, read as latin-1
+
+
+def terminal(text):
+    """Whether it holds a terminal escape sequence. The byte 0x9b is one where it is no part of a letter in UTF-8."""
+    if TERMINAL.search(text):
+        return True
+    for m in LETTERS.finditer(text) if '\x9b' in text else ():
+        if '\x9b' in m.group() and m.group().encode('latin-1').decode('utf-8', 'replace')[0] in '\x9b\ufffd':
+            return True
+    return False
 
 
 class Plain:
-    """text as a person reads it: \\n, \\", \\:, \\u003c, \\x2d, %3A are what they stand for. A colour is what colour says."""
-    def __init__(self, text, colour=' '):
+    """text as a person reads it: \\n, \\", \\:, \\u003c, \\x2d, %3A are what they stand for."""
+    def __init__(self, text):
         self.view, self.starts, self.parts = text, [], []
-        self.colours = []  # where they stand in the text
         out, at, n = [], 0, 0
         for m in ESCAPES.finditer(text):
             code = m[1] or m[2] or m[4]
             char = chr(int(code, 16)) if code else {'n': '\n', 'r': '\r', 't': '\t'}.get(m[3], m[3])
-            if char is None:
-                char = colour
-                self.colours.append(m.start())
-            elif not (' ' <= char <= '~' or char in '\n\r\t'):
-                char = ' '
+            char = char if ' ' <= char <= '~' or char in '\n\r\t' else ' '
             for a, b, piece in ((at, m.start(), text[at:m.start()]), (m.start(), m.end(), char)):
                 if piece:
                     self.starts.append(n)
@@ -60,16 +67,10 @@ class Plain:
                     out.append(piece)
                     n += len(piece)
             at = m.end()
-        if at:
+        if out:
             self.starts.append(n)
             self.parts.append((at, len(text), True))
             self.view = ''.join(out) + text[at:]
-
-    @classmethod
-    def views(cls, text):
-        """A colour can stand inside a value (grep --color) or between two: both are tried, the first one first."""
-        blank = cls(text)
-        return [cls(text, ''), blank] if blank.colours else [blank]
 
     def real(self, a, b):
         """Where view[a:b] stands in the text."""
@@ -147,7 +148,7 @@ def loose_key(v, m, known):
     if mac_key(digits) in known or blanks and re.search(r'(?i)(?:ether|mac|addr|address)["\']?[:= ]+$', v[max(0, m.start() - 12):m.start()]):
         return mac_key(digits)
     if digits.isdigit():
-        return '' if blanks or is_date(parts) else None  # with blanks: columns of numbers
+        return '' if blanks else None  # with blanks: columns of numbers; with _ it can be a date
     return None if blanks else mac_key(digits)
 
 
@@ -249,7 +250,9 @@ NO_SERIAL = re.compile(r'(?i)(?:\(null\)|<?no string>?|none|null|n/?a|unknown|em
 
 UNQUOTED = re.compile(r'[^\n\r"<]{0,%d}' % LONGEST)
 TOKEN = re.compile(r'[^\s,;"\'<>|{}\[\]()]{0,%d}' % LONGEST)
-QUOTED = {q: re.compile(r'[^%s\n]{0,%d}' % (q, LONGEST)) for q in '"\''}
+ANGLED = re.compile(r'<([^<>\n]{1,%d})>' % LONGEST)
+# A quote with a letter, a digit, + or - right behind it is a part of the value.
+QUOTED = {q: re.compile(r'(?:[^%s\n]|%s(?=[\w+-])){0,%d}' % (q, q, LONGEST), re.A) for q in '"\''}
 # Where a value without quotes ends for sure, and where it only seems to.
 ENDS = re.compile(r'[ \t,;]+(?=[\w.%-]+=)|[ \t]+(?=[A-Za-z][\w.-]*:(?:[ \t]|$))|[ \t]{2,}(?=[A-Za-z][\w .-]{0,40}[:=])|[ \t]*[|}\]]', re.A)
 SEEMS = re.compile(r'[,;]|[ \t]+\(|[ \t]+(?=[a-z]{3,}\b|[A-Z][a-z]+(?: [A-Za-z]+){0,2}:)', re.A)
@@ -265,7 +268,7 @@ GLUED = re.compile(r'(?!</|[,;][\w.%-]+=|["\'][,:}\])]|[,:]["\'])[^\s0-9A-Za-z]{
 def glued(v, a, b):
     """Whether something other than a blank follows directly behind v[a:b]."""
     if a and v[a - 1] in '"\'' and v[b:b + 1] == v[a - 1]:
-        return v[b + 1:b + 2].isalnum()
+        return False  # value_at has looked behind it
     return bool(GLUED.match(v, b))
 
 
@@ -280,16 +283,19 @@ def trimmed(v, a, b):
 
 
 def value_at(v, at, whole=False, wwn=False):
-    """The value that begins at at: (start, end, doubt)."""
+    """The value that begins at at: (start, end, doubt). whole says that it goes to the end of the line."""
     first = v[at:at + 1]
     m = WWN.match(v, at) if wwn else None
     if m:
         return *m.span(1), False
     if first in QUOTED:
         end = QUOTED[first].match(v, at + 1).end()
-        return *trimmed(v, at + 1, end), v[end:end + 1] != first
+        return *trimmed(v, at + 1, end), v[end:end + 1] != first or first in v[at + 1:end]
     if first == '<':
-        return *trimmed(v, at + 1, TOKEN.match(v, at + 1).end()), False
+        m = ANGLED.match(v, at)
+        if m or v[at + 1:at + 2] in ('<', '"', "'"):
+            return *trimmed(v, at + 1, m.end(1) if m else TOKEN.match(v, at + 1).end()), False
+        return value_at(v, at + 1)
     end = UNQUOTED.match(v, at).end()
     text, doubt = v[at:end], end - at == LONGEST
     if not whole:
@@ -299,7 +305,7 @@ def value_at(v, at, whole=False, wwn=False):
             end = at + cut
     a, b = trimmed(v, at, end)
     # With a blank in it the value may be two columns.
-    return a, b, doubt or not whole and bool(re.search(r'\s', v[a:b]))
+    return a, b, doubt or bool(re.search(r'\s', v[a:b]))
 
 
 def serial(v, a, b, doubt=False, quote='', end=None):
@@ -318,17 +324,29 @@ def serial(v, a, b, doubt=False, quote='', end=None):
     return a, b, 'SERIAL', wwn_key(text) or unquote(text), doubt, quote
 
 
+# Behind a short label only words of digits and capital letters are taken for a number of several words.
+CAPITALS = re.compile(r'[0-9A-Z][0-9A-Z-]{0,40}(?:[ \t]+[0-9A-Z][0-9A-Z-]{0,40}){1,5}(?![\w.:=+-])')
+ONE_MORE = re.compile(r'[ \t]+[0-9A-Z-]{1,40}(?![\w.:=+-])')
+CHARACTERS = re.compile(r'(?:[ \t]+[0-9A-Z](?![^\s,;])){1,5}')  # too short for a column
+
+
 def short_serial(v, at, quote):
     """Behind "serial", "ser" and "sn", which also stand for other things."""
-    first = v[at:at + 1]
-    at += first in ('"', "'", '<') and bool(first)
-    b = TOKEN.match(v, at).end()
-    text = v[at:b]
-    if not re.search(r'\d', text) or text[0] == '/' or NO_SERIAL.fullmatch(text):
+    closed = v[at:at + 1] in ('"', "'", '<')
+    a, b = value_at(v, at)[:2] if closed else (at, TOKEN.match(v, at).end())
+    m = None if closed else CAPITALS.match(v, at)
+    if m and re.search(r'\d', m.group()) and (b - a < 5 or not re.search(r'\d', v[a:b])):
+        b = m.end()  # the first word alone is no number
+    text = v[a:b]
+    if not text or text[0] == '/' or NO_SERIAL.fullmatch(text):
         return None
-    if len(text) < 5 or not re.fullmatch(r'[\w.+:-]+', text, re.A):
-        return at, b, 'SERIAL', None, False, ''
-    return serial(v, at, b, False, quote)
+    if not re.search(r'\d', text):
+        return (a, b, 'SERIAL', None, False, '') if re.fullmatch('[A-Z-]{5,}', text) else None
+    one = re.fullmatch(r'[\w.+:-]+', text, re.A)
+    if len(text) < 5 or not (one or closed or m):
+        return a, b, 'SERIAL', None, False, ''
+    more = None if closed else CHARACTERS.match(v, b)
+    return serial(v, a, more.end() if more else b, not one or not closed and bool(ONE_MORE.match(v, b)), quote)
 
 
 def continued(v, b):
@@ -364,7 +382,7 @@ def serials(v):
     for m in TABLE.finditer(v):
         yield serial(v, *value_at(v, m.end(), wwn=bool(m['wwn'])))
     for m in KERNEL.finditer(v):
-        yield serial(v, m.end(), TOKEN.match(v, m.end()).end())
+        yield serial(v, *value_at(v, m.end()))
     for m in GEOM.finditer(v):
         yield serial(v, *value_at(v, m.end(), whole=bool(m['whole'])))
     for pattern in AROUND:
@@ -437,21 +455,22 @@ def homes(v, known=None):
 
 
 def private(text):
+    """The address, '' for a public one and for the lab's own, None if it is no address."""
     try:
         a = ipaddress.ip_address(text)
     except ValueError:
-        return ''
+        return None
     return str(a) if any(a in n for n in PRIVATE) and not any(a in n for n in LAB) else ''
 
 
 def addresses(v):
     for m in REVERSE.finditer(v):
-        yield *m.span(), 'ADDR', private('.'.join(reversed(m.groups()))), False, ''
+        yield *m.span(), 'ADDR', private('.'.join(reversed(m.groups()))) or '', False, ''
     for m in IPV4.finditer(v):
         key = private(m.group())
-        if key:
+        if key is not None:
             before = v[max(0, m.start() - 12):m.start()]
-            version = re.search(r'(?i)(?:(?<![a-z])v|version["\' :=]*|\d\.)$', before)
+            version = key and re.search(r'(?i)(?:(?<![a-z])v|version["\' :=]*|\d\.)$', before)
             yield *m.span(), 'ADDR', None if version else key, False, ''
 
 

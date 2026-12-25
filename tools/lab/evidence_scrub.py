@@ -24,6 +24,9 @@ equal stays equal. The numbers of two calls have nothing to do with each other.
 and the line may hold more of it than was seen, or something else than a value. A person
 decides; a file's name shows ? in its place.
 
+A file with a terminal escape sequence (a colour) is refused, and with it all of DIRECTORY:
+take the evidence again without colours.
+
 %s
 
 "clean" means nothing more than that: read the evidence all the same.
@@ -49,7 +52,6 @@ left that a person must look at. 2: refused or failed, whatever the error was, a
 that nobody expected: the last line says whether files were changed.
 """
 import argparse
-import bisect
 import contextlib
 import hashlib
 import os
@@ -78,10 +80,14 @@ NOT_SEEN = """Not seen, and not named either:
 - a part of a value: less than five octets, less than three groups of a UUID (four, if they
   have no letter), a home path without home/, a value on three lines or in two rows of a
   table; the rest of a serial number on another line, if it does not look like one;
-- a hardware address without separators, or a serial number, that stands nowhere in full
-  form or behind a known label; a serial number away from its label if it has no digit, less
-  than four characters, or a letter or digit stuck to it."""
-__doc__ %= NOT_SEEN
+- a serial number that appears only in a table (lsblk, nvme list) or alone, without a line in
+  the same DIRECTORY that has it behind a known label (smartctl, geom, the kernel); a hardware
+  address without separators that stands nowhere in full form or behind a known label;
+- a serial number away from its label if it has no digit, less than four characters, a blank
+  in it, or a letter or digit stuck to it; behind "serial", "ser" or "sn" one of several
+  words that has small letters and no quotes, or one with a quote in it and a blank or a
+  comma behind that."""
+__doc__ = (__doc__ or '%s') % NOT_SEEN  # python3 -OO leaves the head out
 
 COMPRESSED = (b'\x1f\x8b', b'\x28\xb5\x2f\xfd', b'\xfd7zXZ', b'BZh', b'PK\x03\x04', b'\x04\x22\x4d\x18')
 
@@ -117,17 +123,16 @@ class Scrubber:
         """First pass, over all files: values that may stand elsewhere without a label."""
         for m in forms.WORD.finditer(text):
             self.next[m[1]] = max(self.next[m[1]], int(m[2]) + 1)
-        for v in (plain.view for plain in forms.Plain.views(text)):
-            for find in (forms.uuids, forms.macs, forms.homes):
-                self.remember(find(v))
-            found = list(forms.serials(v))
-            self.labelled.update(key for _, _, kind, key, _, _ in found if key and kind == 'SERIAL')
-            self.remember(found)
+        v = forms.Plain(text).view
+        for find in (forms.uuids, forms.macs, forms.homes):
+            self.remember(find(v))
+        found = list(forms.serials(v))
+        self.labelled.update(key for _, _, kind, key, _, _ in found if key and kind == 'SERIAL')
+        self.remember(found)
 
     def learn_disks(self, text):
         """Second pass: which part of a disk's name is the number depends on the first."""
-        for plain in forms.Plain.views(text):
-            self.remember(forms.disk_names(plain.view, self.is_known))
+        self.remember(forms.disk_names(forms.Plain(text).view, self.is_known))
 
     def remember(self, found):
         for _, _, kind, key, _, _ in found:
@@ -189,28 +194,28 @@ class Scrubber:
     def scan(self, text):
         """(what to replace, what to look at) as (start, end, kind, key, quote), in the order of the text.
         Where two overlap, the first finder wins. A guess counts only where nothing else was found."""
-        taken, sure, looks, guesses = bytearray(len(text)), [], [], []
-        for plain in forms.Plain.views(text):
-            for a, b, kind, key, doubt, quote in self.found(plain.view):
-                x, y = plain.real(a, b)
-                free = taken.count(0, x, y)
-                if key is None:
-                    if not (kind == 'UUID' and self.keep and self.kept(plain.view[a:b])):
-                        guesses.append((x, y, kind, None, ''))
-                    continue
-                if free < y - x:
-                    if free and key:
-                        looks.append((x, y, kind, key, ''))
-                    continue
-                taken[x:y] = b'\1' * (y - x)
-                if not key or kind == 'UUID' and key in self.keep:
-                    continue
-                if quote:  # as the label has it: it may be escaped
-                    at = plain.view.rindex(quote, 0, a)
-                    quote = text[slice(*plain.real(at, at + 1))]
-                sure.append((x, y, kind, key, quote))
-                if doubt or kind == 'SERIAL' and (self.other_quote(plain, text, a, b) or self.coloured(plain, x, y)):
+        plain, taken = forms.Plain(text), bytearray(len(text))
+        sure, looks, guesses = [], [], []
+        for a, b, kind, key, doubt, quote in self.found(plain.view):
+            x, y = plain.real(a, b)
+            free = taken.count(0, x, y)
+            if key is None:
+                if not (kind == 'UUID' and self.keep and self.kept(plain.view[a:b])):
+                    guesses.append((x, y, kind, None, ''))
+                continue
+            if free < y - x:
+                if free and key:
                     looks.append((x, y, kind, key, ''))
+                continue
+            taken[x:y] = b'\1' * (y - x)
+            if not key or kind == 'UUID' and key in self.keep:
+                continue
+            if quote:  # as the label has it: it may be escaped
+                at = plain.view.rindex(quote, 0, a)
+                quote = text[slice(*plain.real(at, at + 1))]
+            sure.append((x, y, kind, key, quote))
+            if doubt or kind == 'SERIAL' and self.other_quote(plain, text, a, b):
+                looks.append((x, y, kind, key, ''))
         looks += [x for x in guesses if not any(taken[x[0]:x[1]])]
         return sorted(sure), sorted(looks, key=lambda x: x[:3])
 
@@ -218,12 +223,6 @@ class Scrubber:
         """Whether it is a part of a UUID that --keep-from keeps."""
         part = forms.uuid_key(text)
         return any(key.startswith(part) or key.endswith(part) for key in self.keep)
-
-    @staticmethod
-    def coloured(plain, x, y):
-        """Whether a colour stands in it: then it can be two words, one behind the other."""
-        i = bisect.bisect_left(plain.colours, x)
-        return i < len(plain.colours) and plain.colours[i] < y
 
     @staticmethod
     def other_quote(plain, text, a, b):
@@ -251,6 +250,7 @@ class Scrubber:
 
     def masked(self, path):
         """A path that can be printed: words for values, ? for a guess and for a whole name that may hold more."""
+        path = '/'.join('?' if forms.terminal(raw(name)) else name for name in path.split('/'))
         sure, looks = self.scan(path)
         spans = [(a, b, self.word(kind, key)) for a, b, kind, key, _ in sure]
         for a, b, _, key, _ in looks:
@@ -263,6 +263,11 @@ class Scrubber:
                 out += [path[at:max(at, a)], word]
                 at = b
         return (''.join(out) + path[at:]).encode('unicode_escape', 'backslashreplace').decode()
+
+
+def raw(name):
+    """The bytes of a file's name as latin-1, as the texts are."""
+    return os.fsencode(name).decode('latin-1')
 
 
 class Entry:
@@ -394,6 +399,10 @@ def examine(entries, scrubber):
         for e in entries:
             learn(e.path)
             learn(e.text)
+    coloured = [scrubber.masked(e.path) for e in entries
+                if forms.terminal(raw(e.path.rsplit('/', 1)[-1])) or forms.terminal(raw(e.text) if e.trouble == 'LINK' else e.text)]
+    if coloured:
+        raise Refused('terminal escape sequences (colours) in %s: take the evidence again without colours' % ', '.join(coloured))
     for e in entries:
         spans, looks = scrubber.scan(e.text)
         if e.trouble in ('BINARY', 'SPECIAL') or e.trouble == 'LINK' and spans + looks:
