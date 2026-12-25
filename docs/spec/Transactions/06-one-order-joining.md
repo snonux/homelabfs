@@ -153,8 +153,8 @@ owner's delegation, and the owner may override.
      where the roles would build the order (`RoleConfig.runs`), so every launch of a daemon says no.
      The transition's choice of the pair (M1) reads it as `NodeStatus.OneOrder`, only with
      `MaterializeConfig.OneOrder`, which no daemon sets: B is then an eligible launch that has it. A
-     stays the first eligible launch if another one has it; if only the first has it, it is B and the
-     second is A. Without the option the choice ends at the second eligible launch and asks no
+     pair of two that have it is taken first (C1 below); if only one has it, it is B, and A is the first
+     of the others. Without the option the choice ends at the second eligible launch and asks no
      candidate behind it, as before (D2 of the review). If none has it, nobody is chosen (`order-partner-unavailable`), and a recorded pair
      is verified again against the launch that answers now. Default taken: only B needs the property,
      as item 1 says; A builds its own order as M in any case. Nothing carries the property from a
@@ -201,12 +201,12 @@ owner's delegation, and the owner may override.
      does; and it compares with the constant `slotHolderWait`, not with `ClientOptions.HolderWait`.
      Nothing in a daemon shows it. Due when the status goes to the admin socket.
      From the review of 4d-5, before the key sets `MaterializeConfig.OneOrder`:
-     *C1:* the choice can make a pair that cannot order. A is the first eligible launch whatever
-     it says of the one order; with a first launch without the property and two with it, the pair
-     is A without and B with, where the two others could order. Under such an A runs stay off, and
-     over a chain with phase slots an A without the key must refuse that chain.
-     *V1:* with the option a recorded pair verifies although B is no longer ready, and although
-     another launch answers for A's node; only B's launch and property are read again.
+     *C1, cured (4d-6, first step):* if two eligible launches build the one order, they are the
+     pair, the first of them A. If only one does, it is B and A is the first of the others; under
+     such an A runs stay off, and over a chain with phase slots it must refuse that chain.
+     *V1, cured (4d-6, first step):* with the option a recorded pair is read again whole: each of
+     A and B must be the launch that answers now and still eligible, and B must build the one
+     order.
      *D1:* by default a disk with phase slots is taken in silence whenever it holds a frame of the
      authority that is asked for: A's disk under the old authority and under the successor, and
      B's disk with a copy of A's journal under the old one. `phaseLook` cures that only in a build
