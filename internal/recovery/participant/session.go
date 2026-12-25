@@ -218,7 +218,8 @@ func (s *Sessions) refusal(h record.ControlHeader, ask record.StepAsk, err error
 
 // say logs a refusal by its full name, which only the controller is told. The same one of the same asker comes
 // once a minute at most, and of one node no more than maxSaid in a minute. That some were left out is said, once
-// a minute too.
+// a minute too, and at the first one: so the number is what was left out so far, and the line says so. What
+// comes behind it is told only with a later refusal of that node (C86): nobody waits here to tell the rest.
 func (s *Sessions) say(asker record.Launch, ask record.StepAsk, told record.StepRefusal, err error) {
 	full, _ := Refused{Err: err}.Named(ask)
 	says, leftOut := s.saysNow(asker, full.Name(), time.Now())
@@ -227,7 +228,8 @@ func (s *Sessions) say(asker record.Launch, ask record.StepAsk, told record.Step
 			"refusal", full.Name(), "told", told.Name(), "cause", record.StepDetail(err))
 	}
 	if leftOut > 0 {
-		s.log.Warn("takeover: refusals are left out of the log, as this node had too many in a minute", "asker", asker.Node, "left out", leftOut)
+		s.log.Warn("takeover: refusals are left out of the log, as this node had too many in a minute; there may be more than this number, and they are told only if it is refused again after a minute",
+			"asker", asker.Node, "left out so far", leftOut)
 	}
 }
 

@@ -55,6 +55,13 @@ func (h *heldNode) answersOn(n *Node) *hungRoot {
 		h.t.Fatal(err)
 	}
 	root := &hungRoot{Root: disk, hangs: make(chan struct{}), let: make(chan struct{})}
+	h.answersAt(n, root)
+	return root
+}
+
+// answersAt gives n, whose own reader of attempts has ended, an answer store on root.
+func (h *heldNode) answersAt(n *Node, root participant.Root) {
+	h.t.Helper()
 	store, err := participant.OpenStore(h.t.Context(), root, id(1), n.Identity().Node)
 	if err != nil {
 		h.t.Fatal(err)
@@ -68,7 +75,6 @@ func (h *heldNode) answersOn(n *Node) *hungRoot {
 	if err := n.knowClosure(h.auth); err != nil {
 		h.t.Fatal(err)
 	}
-	return root
 }
 
 // The write of an answer fails behind its rename: the file is there, and nobody knows whether it stays.
