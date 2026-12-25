@@ -2,7 +2,7 @@
 
 > **What:** two reviews of wk5, each with its verdict and conditions. Part 1: `wk5-failures` at 85ea4fe8. Part 2:
 > `wk5-cures` at 29818bdd, with `f3-carries-r2`.
-> **Read it** before the merge, the rehearsal or the canary of F1 to F3. Part 2 is the newer word where both speak.
+> **When:** before the merge, the rehearsal or the canary of F1 to F3. Part 2 is the newer word where both speak.
 > **Sections:** part 1: verdict, findings, a VM that is not ours, the six places, what was run; part 2: verdict, W2 and r2,
 > a stop with no start after it, the other findings, what was run.
 
@@ -141,7 +141,7 @@ rule must not be relaxed with it.
 # Part 2: the cures, and f3 with a production VM (wk5-cures at 29818bdd)
 
 > **What:** the second look, at W1 to W8 and D1 and at the first half of W2 (`f3-carries-r2`, e663d5a1).
-> **Read it** before the merge of `wk5-cures`, and before any lab step on f3.
+> **When:** before the merge of `wk5-cures`, and before any lab step on f3.
 > **Sections:** verdict; W2 and r2; the stop with no start after it; the other findings; what was run.
 
 Tests: `tools/lab/test_wk5_review_2.py` on `wk5-review-2-tests`. No host was contacted, no product code was changed.
