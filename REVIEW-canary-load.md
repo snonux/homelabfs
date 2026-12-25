@@ -25,6 +25,14 @@ are planted in the copy, so on a day when only Rocky runs on f3 nothing but B9 t
 bash and through `timeout`; else refuse. And `unset BASH_ENV ENV`.
 Tests: `canary-review-load-tests`, `tools/lab/test_canary_load_review.py`, `NeverTheRealSsh` (three expected failures).
 
+**B2, due before the 24 hours: no step at all is `RESULT ALL STEPS PASS`, status 0.** `all_steps` reads its list from
+`< <(sheet steps)`, whose status nobody reads. A head line in Canary-run.md that `canary_sheet.py` refuses, or an empty
+sheet, gives an empty list; the loop ends at once and `finish` says PASS. Planted, seen. An honest rehearsal always ends with
+`PASS WITH SKIPS`, status 4: **tonight believe only that line, and `verdict PASS` in `steps.tsv`.** The cure: read the list first, stop
+if that fails or is empty, and let no run without `verdict` among its steps end as a pass. Also: the list and the helpers
+come from the live checkout, not from the run's copy, so do not change branches there during a run.
+Tests: `NothingDoneIsNoPass`, two expected failures.
+
 ## What spoils tonight's rehearsal
 
 **A1, due before the rehearsal: at `63489c9d` every smoke that passes kills the driver.** `tools/lab/canary-loadsteps.sh:220`:
@@ -40,4 +48,11 @@ It came with `f1416a2b`, which `yk5-run-sheet` at `63489c9d` holds. The author's
 `test_canary_loadsteps.Smoke.test_the_list_then_watch` is red with it.
 **Already cured on `canary-load-steps` at `4171d580`** (`local rc=0 down=0`), but not on `yk5-run-sheet`.
 *Correction: the first version of this note said that `4171d580` still had it. That was wrong.*
-Due before the rehearsal: merge `canary-load-steps` at `4171d580` or later into `yk5-run-sheet`, and run it from there.
+
+**A2, due before the rehearsal: install `socat` on the Rocky VM.** `prep-net` proves its own filter with `socat`
+(`nfs7-rocky.sh`, `prep_net_verify`): a probe that cannot run counts as "the drop counter did not rise", and `prepare`
+fails. Rocky's cloud image has no `socat`, and Canary-rehearsal.md does not name it: neither under "Installed" nor in its `dnf`
+line. No look before the start reads it. Tonight: `dnf install nfs-utils nftables socat`, before the snapshot. *By reading the tool
+and by a look at the real image; a real run is on its way to that point.*
+
+Due before the rehearsal, for A1: merge `canary-load-steps` at `4171d580` or later into `yk5-run-sheet`, and run it from there.
