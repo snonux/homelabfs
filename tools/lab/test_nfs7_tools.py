@@ -96,6 +96,15 @@ def alive(pid):
     return True
 
 
+def ended(pid):
+    """PID is gone or a zombie. It may go between two looks at it: until 2026-12-25 the
+    tests asked alive() and then read its stat, and were red when it ended in between."""
+    try:
+        return Path('/proc/%d/stat' % pid).read_text().rsplit(')', 1)[1].split()[0] == 'Z'
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+
+
 def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -1488,7 +1497,7 @@ class Serve(unittest.TestCase):
         self.assertEqual(p.wait(timeout=60), 0, out.read_text())
         self.assertFalse(self.vol.exists())
         deadline = time.time() + 5  # it drops its PID file, then exits
-        while alive(pid) and Path('/proc/%d/stat' % pid).read_text().rsplit(')', 1)[1].split()[0] != 'Z':
+        while not ended(pid):
             self.assertLess(time.time(), deadline, 'the dead-man lives on without its volume')
             time.sleep(0.05)
 
@@ -1954,8 +1963,7 @@ lock_skipped
         self.assertEqual(self.sv('stop', '--apply', '--pin', 'clear').returncode, 0)
         self.vol.rename(self.r.tmp / 'gone')
         os.kill(pid, signal.SIGCONT)
-        self.wait_for(lambda: not alive(pid) or Path('/proc/%d/stat' % pid).read_text().rsplit(')', 1)[1].split()[0] == 'Z',
-                      5, 'the dead-man lives on without its volume')
+        self.wait_for(lambda: ended(pid), 5, 'the dead-man lives on without its volume')
         self.assertIn('dead-man: no volume', self.wd_log())
 
     def test_start_right_after_a_clean_stop_keeps_a_dead_man(self):
