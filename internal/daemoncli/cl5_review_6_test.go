@@ -157,6 +157,12 @@ func TestRcl6Q4_AFileInThePlaceOfTheTrace(t *testing.T) {
 	s.restart(retentionServeOptions)
 	s.await("A's journal on B", func() bool { return s.hasFrame(1, ofA, 5) })
 	s.stop()
+	if _, err := s.command(1, "journal-witness", s.ask(ofA, 6)...); err != nil {
+		if !strings.Contains(err.Error(), "replica-lost-v3") {
+			t.Fatal(err)
+		}
+		return // as the table says: B gives no witness
+	}
 	if cut, said := s.rcl6Cut(ofA); cut {
 		t.Errorf("B could not note its doubt, and the file is still in the way; frame 6 is set aside:\n%.300s", said)
 	}
