@@ -336,8 +336,10 @@ of these, the first that holds. With `--apply` it also makes the call of the thi
 
 **`look` never ends a canary on one unclear reading, and never says that something ended without proof; but what
 nobody guards is not left for ever** (review 5, part 2: S1 to S7). It reads up to three times, 5 s apart. A *firm*
-row decides at once. A row marked *twice* decides when a second reading says the same; an *unread* one is read
-again. Three readings that do not settle are NOT KNOWN, with the sentence that the dead-man acts by itself only if
+row decides at once. A row marked *twice* decides when a second reading misses the same thing (`GUARD nobody`
+counts for the watcher and for the dead-man; two different things, each missing once, do not add up); an *unread*
+one is read again. `ALIVE no` beside `WATCHER not known` or `DEADMAN not read` is unread, in a reading and after a
+`fail`; an `ended` file with no watcher, no dead-man and no `NFSSTATUS` is END IT, twice (review 7, U1 to U3). Three readings that do not settle are NOT KNOWN, with the sentence that the dead-man acts by itself only if
 `DEADMAN runs` was read. A daemon that hangs with `GUARD nobody` is so END IT, not NOT KNOWN; one `ps` without an
 answer in `nfs7-serve.sh status` (`ALIVE no`) is not DEAD. A heartbeat up to 5 s in the future is a clock set back,
 as the watcher takes it. **`look --apply` takes the lab's lock before its first reading** and holds it to its end:

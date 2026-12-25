@@ -16,6 +16,7 @@ LATE_S=120 # a heartbeat this old is the dead-man's time (canary-watch.sh)
 # (review 7 of tk5, V1: the pause of 5 s had become that limit).
 READ_PAUSE_S=${CANARY_LOOK_S:-5}
 JUMP_S=5 # a heartbeat this far in the future is a clock set back (canary-watch.sh)
+PS_UNREAD='^(WATCHER not known|DEADMAN not read|GUARD not known)' # the watcher's status: a ps gave no answer
 CALLS_S=$READ_PAUSE_S # between two looks for a call that still runs (nothing_runs)
 STATUS_S=${CANARY_STATUS_S:-30} # for the daemon's first status with its program's hash
 
@@ -230,7 +231,7 @@ elif isinstance(a, bool) and isinstance(b, bool):
 # the dead-man was read as running. BY_WATCHER: the watcher wrote the end.
 look_judge() {
 	local w d hb
-	VERDICT=unknown WHY='' KIND=firm DM_RUNS='' BY_WATCHER=''
+	VERDICT=unknown WHY='' KIND=firm DM_RUNS='' BY_WATCHER='' MISS=''
 	rd watcher-status '^LAST ' watcher status || { WHY=$RD_WHY; return 0; }
 	w=$RD
 	rd daemon-status '^HEARTBEAT ' serve status --name "$CVOL" || { WHY=$RD_WHY; return 0; }
@@ -244,8 +245,17 @@ look_judge() {
 	! grep -q '^DEADMAN runs PID [0-9]' "$w" || DM_RUNS=1
 	grep -qx 'READONLY no' "$w" || say "READ ONLY: the history is at 80%: the workload must only read from now on ($(grep '^READONLY ' "$w"))"
 	grep -qx 'SWAPWARNING no' "$w" || say "SWAP WARNING on f3 ($(grep '^SWAPWARNING ' "$w"))"
-	# ALIVE no is also what the tool says when its own ps gave no answer (S3).
-	if grep -qx 'ALIVE no' "$d"; then VERDICT=dead KIND=soft WHY="no daemon of the volume lives (ALIVE no)"; return 0; fi
+	# ALIVE no is also what the tool says when its own ps gave no answer (S3):
+	# it needs a second reading, and beside a watcher's status that says in
+	# writing that ps gave no answer it is not believed at all (U1).
+	if grep -qx 'ALIVE no' "$d"; then
+		if grep -Eq "$PS_UNREAD" "$w"; then
+			KIND=unread WHY="a ps on f3 gave no answer ($(grep -E "$PS_UNREAD" "$w" | paste -sd';' -)): its ALIVE no is not believed"
+		else
+			VERDICT=dead KIND=soft MISS=dead WHY="no daemon of the volume lives (ALIVE no)"
+		fi
+		return 0
+	fi
 	grep -Eq '^ALIVE yes PID [0-9]+$' "$d" && [ "$(grep -Ec '^LIFETIME [^ ]+ MODE [a-z-]+$' "$d")" = 1 ] ||
 		{ WHY="the daemon's status does not say a live daemon and its mode ($d)"; return 0; }
 	if grep -q '^LIFETIME [^ ]* MODE refuse-all$' "$d"; then # the dead-man's, after the canary's daemon died (S1)
@@ -265,13 +275,16 @@ look_rules() {
 		VERDICT=ended WHY=$(sed -n 's/^ENDED //p' "$w") BY_WATCHER=1
 		[ "$WHY" != no ] || BY_WATCHER='' WHY="the daemon lives and does not serve (its NFSSTATUS), and the watcher wrote no end"
 	elif [ "$says" = serves ] && ! grep -qx 'ENDED no' "$w"; then WHY="the watcher wrote its end, but the daemon serves ($(grep '^ENDED ' "$w"))"
-	elif grep -Eq '^(WATCHER not known|DEADMAN not read|GUARD not known)' "$w"; then
+	elif grep -Eq "$PS_UNREAD" "$w"; then
 		VERDICT=unknown KIND=unread WHY="a ps on f3 gave no answer ($(grep -E '^(WATCHER not known|DEADMAN not read)' "$w" | paste -sd';' -))"
-	elif grep -q '^GUARD nobody' "$w"; then KIND=soft WHY="nobody guards ($(grep '^GUARD ' "$w"))" # also a daemon that hangs (S2)
+	elif grep -q '^GUARD nobody' "$w"; then KIND=soft MISS='nobody watcher deadman' WHY="nobody guards ($(grep '^GUARD ' "$w"))" # also a daemon that hangs (S2)
+	elif [ -z "$says" ] && ! grep -qx 'ENDED no' "$w" && ! grep -q '^WATCHER runs PID [0-9]' "$w" && grep -q '^DEADMAN not seen' "$w"; then
+		# The watcher wrote its end before its first try and is gone, with the dead-man; the daemon hangs (U3).
+		KIND=soft MISS=unguarded WHY="the watcher wrote its end, but the daemon gives no answer and nobody is left ($(grep -E '^(WATCHER|DEADMAN) ' "$w" | paste -sd';' -))"
 	elif [ -z "$says" ]; then VERDICT=unknown KIND=unread WHY="the daemon gave no NFSSTATUS line that says serving and domain_closed ($3)"
-	elif ! grep -q '^WATCHER runs PID [0-9]' "$w" && ! named watcher-stop; then KIND=soft WHY="the watcher does not run ($(grep '^WATCHER ' "$w"))"
+	elif ! grep -q '^WATCHER runs PID [0-9]' "$w" && ! named watcher-stop; then KIND=soft MISS=watcher WHY="the watcher does not run ($(grep '^WATCHER ' "$w"))"
 	elif ! heartbeat_ok "$w"; then :
-	elif grep -q '^GUARD .*NO dead-man' "$w"; then KIND=soft WHY="no dead-man ($(grep '^GUARD ' "$w"))"
+	elif grep -q '^GUARD .*NO dead-man' "$w"; then KIND=soft MISS=deadman WHY="no dead-man ($(grep '^GUARD ' "$w"))"
 	else VERDICT=good; fi
 }
 
@@ -281,24 +294,29 @@ look_rules() {
 heartbeat_ok() {
 	local hb
 	hb=$(sed -n 's/^HEARTBEAT \(-\{0,1\}[0-9][0-9]*\) s old.*/\1/p' "$1")
-	if [ -z "$hb" ] || [ "$hb" -lt "-$JUMP_S" ]; then KIND=soft; elif [ "$hb" -lt "$LATE_S" ]; then return 0; fi
+	if [ -z "$hb" ] || [ "$hb" -lt "-$JUMP_S" ]; then KIND=soft MISS=heartbeat; elif [ "$hb" -lt "$LATE_S" ]; then return 0; fi
 	WHY="no heartbeat ($(grep '^HEARTBEAT ' "$1"))"
 	return 1
 }
 
 # look_settled: look never acts on one unclear reading. A firm reading
-# decides; a soft one when a second reading says the same; an unread one is
+# decides; a soft one when a second reading misses the same thing (MISS; U2:
+# two different things, each missing once, do not add up); an unread one is
 # read again. Three readings that do not settle are not known (S3, S6).
 look_settled() {
-	local n=0
+	local n=0 k twice
 	local -A seen=()
 	while :; do
 		n=$((n + 1))
 		look_judge
 		[ "$KIND" != firm ] || return 0
 		if [ "$KIND" = soft ]; then
-			seen[$VERDICT]=$((${seen[$VERDICT]:-0} + 1))
-			[ "${seen[$VERDICT]}" -lt 2 ] || return 0
+			twice=''
+			for k in $MISS; do
+				seen[$k]=$((${seen[$k]:-0} + 1))
+				[ "${seen[$k]}" -lt 2 ] || twice=1
+			done
+			[ -z "$twice" ] || return 0
 		fi
 		[ "$n" -lt 3 ] || break
 		say "reading again in $READ_PAUSE_S s: $WHY"
@@ -341,6 +359,9 @@ end_volume() {
 	rd status-after-fail '^HEARTBEAT ' serve status --name "$CVOL" || { echo "$RD_WHY"; return 3; }
 	grep '^ALIVE ' "$RD"
 	[ "$(grep -c '^ALIVE ' "$RD")" = 1 ] && grep -qx 'ALIVE no' "$RD" || return 3
+	# One silence of ps covers fail and this status: the watcher's status says whether ps answers (U1).
+	rd watcher-after-fail '^LAST ' watcher status || { echo "$RD_WHY"; return 3; }
+	! grep -E "$PS_UNREAD" "$RD" || return 3
 	echo "VOLUME dead"
 }
 

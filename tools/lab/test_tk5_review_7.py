@@ -32,7 +32,6 @@ class Blind(Real):
             '#!/bin/sh\n', '#!/bin/sh\nif [ -e "%s/blind" ]; then case "$(tr "\\0" " " </proc/$PPID/cmdline)" in *"-s -- %s "*) exit 1 ;; esac; fi\n' % (self.t, action), 1))
         (self.t / 'blind').touch()
 
-    @open_finding
     def test_U1_a_ps_that_stays_without_an_answer_is_no_dead_daemon(self):
         """The same readings say `WATCHER not known` and `DEADMAN not read`: the driver knows that ps gave no answer, and says DEAD."""
         self.begun()
@@ -113,13 +112,11 @@ class Order(Readings6):
                     (self.t / 'dies').unlink()
                     self.assertRegex(self.act('look', '--apply').last, '^RESULT END IT look')
 
-    @open_finding
     def test_U2_two_different_things_each_missing_once(self):
         """The table: "a second reading says the same". A heartbeat not read once and a dead-man not seen once are not the same."""
         ended, n, last = self.ends({'HEARTBEAT': 'not readable'}, self.DEADMAN_GONE, {})
         self.assertEqual((ended, n), (False, 3), last)
 
-    @open_finding
     def test_U3_the_end_was_written_the_daemon_hangs_and_nobody_is_left(self):
         """`ended` is written before the first try. The watcher killed there, no dead-man, a daemon that hangs: NOT KNOWN each time."""
         self.watched()
