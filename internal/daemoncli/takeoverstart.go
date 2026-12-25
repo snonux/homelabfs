@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/coord"
@@ -23,6 +24,10 @@ import (
 // loop: 5 s by default.
 const startupPauseTicks = 5
 
+// openingWait is how long a read waits for the client that it opens, which is three small files.
+// It only serves to tell the error; the opening goes on, and the next read has the client.
+const openingWait = 2 * time.Second
+
 // grantClient is what reopeningGrants needs of a coord.Client.
 type grantClient interface {
 	promise.GrantReader
@@ -35,11 +40,17 @@ type grantClient interface {
 // can hang for longer: with either, an etcd that is back would be missed. A new client reads
 // the certificate files again and knows only the refusals of its own time, so that an old one
 // does not count beside a new one.
+//
+// The startup floor, the status and the askers share it, and nobody waits for the read of
+// another (docs/spec/Takeover/16-the-steps-at-a-serving-node.md, "An ask and its time").
 type reopeningGrants struct {
 	open func() (grantClient, error)
 
-	mu     sync.RWMutex // held for reading over a read, so that nobody closes its client
-	client grantClient
+	mu      sync.Mutex // never held over a read, an opening or a Close
+	client  grantClient
+	reads   map[grantClient]int // the reads that run on each client
+	opening bool                // one opening at a time
+	ended   bool
 }
 
 // openTakeoverGrants is openGrants with the key. The client is quiet: the reads are repeated
@@ -76,40 +87,104 @@ func (g *reopeningGrants) GetReservation(ctx context.Context, volume fsapi.UUID)
 }
 
 func readReopening[T any](ctx context.Context, g *reopeningGrants, read func(grantClient) (T, error)) (T, error) {
-	g.mu.RLock()
-	client := g.client
+	client, err := g.enter()
+	if err != nil {
+		var none T
+		return none, err
+	}
+	defer g.leave(client)
 	a, err := read(client)
-	g.mu.RUnlock()
 	if errors.Is(err, coord.ErrUnavailable) && ctx.Err() == nil {
-		if e := g.reopen(client); e != nil {
+		if e := g.reopen(ctx, client); e != nil {
 			err = fmt.Errorf("%w; no new client: %w", err, e)
 		}
 	}
 	return a, err
 }
 
-// reopen replaces old, unless another read did it. If that fails, old stays in use.
-func (g *reopeningGrants) reopen(old grantClient) error {
+// enter gives the client that is there, which stays open until leave.
+func (g *reopeningGrants) enter() (grantClient, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.client != old {
-		return nil
+	if g.ended {
+		return nil, fmt.Errorf("%w: this daemon ends", coord.ErrUnavailable)
 	}
-	client, err := g.open()
-	if err != nil {
-		return err
+	if g.reads == nil {
+		g.reads = map[grantClient]int{}
 	}
-	_ = old.Close() // its reads have ended, and the last error is told
-	g.client = client
-	return nil
+	g.reads[g.client]++
+	return g.client, nil
 }
 
+// leave ends a read. The last one on a client that nobody will be given again closes it.
+func (g *reopeningGrants) leave(client grantClient) {
+	g.mu.Lock()
+	g.reads[client]--
+	last := g.reads[client] == 0
+	if last {
+		delete(g.reads, client)
+	}
+	gone := g.ended || client != g.client
+	g.mu.Unlock()
+	if last && gone {
+		_ = client.Close() // the reads on it have told their errors
+	}
+}
+
+// reopen replaces old, which its caller still reads on, unless another read did it or does it
+// now. If that fails, old stays in use. An opening reads files, so a disk that hangs can hold it:
+// it runs by itself, and the caller waits for it no longer than its own time and openingWait.
+func (g *reopeningGrants) reopen(ctx context.Context, old grantClient) error {
+	g.mu.Lock()
+	if g.client != old || g.opening || g.ended {
+		g.mu.Unlock()
+		return nil
+	}
+	g.opening = true
+	g.mu.Unlock()
+	opened := make(chan error, 1)
+	go func() { opened <- g.replace(old) }()
+	ctx, cancel := context.WithTimeout(ctx, openingWait)
+	defer cancel()
+	select {
+	case err := <-opened:
+		return err
+	case <-ctx.Done():
+		return errors.New("opening one takes longer than this read")
+	}
+}
+
+func (g *reopeningGrants) replace(old grantClient) error {
+	client, err := g.open()
+	g.mu.Lock()
+	g.opening = false
+	unused := client
+	if err == nil && !g.ended {
+		unused, g.client = nil, client
+		if g.reads[old] == 0 {
+			unused = old // whoever wanted the new one has gone already
+		}
+	}
+	g.mu.Unlock()
+	if err == nil && unused != nil {
+		_ = unused.Close()
+	}
+	return err
+}
+
+// Close waits for no read and no opening. A client that one still uses is closed by the last of
+// them, and one that is opened too late by whoever opened it.
 func (g *reopeningGrants) Close() error {
 	if g == nil {
 		return nil
 	}
 	g.mu.Lock()
-	defer g.mu.Unlock()
+	idle := !g.ended && g.reads[g.client] == 0
+	g.ended = true
+	g.mu.Unlock()
+	if !idle {
+		return nil
+	}
 	return g.client.Close()
 }
 
