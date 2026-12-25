@@ -44,6 +44,10 @@ type NFS struct {
 	CSI *NFSCSI `json:"csi,omitempty"`
 	// Usage is what the volume uses.
 	Usage
+	// ReserveBytes is how much of the volume's disk must be free for a command that grows the
+	// volume, besides what the command itself takes; below it such a command gets NO_SPACE
+	// (fsservice.Service.DiskReserve). As of the last command; absent while it is not known.
+	ReserveBytes *uint64 `json:"reserve_bytes,omitempty"`
 	// Host is what the daemon knows of its host and of itself.
 	Host *Host `json:"host,omitempty"`
 }

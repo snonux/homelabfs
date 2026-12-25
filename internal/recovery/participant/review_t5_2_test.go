@@ -128,7 +128,7 @@ type etcd struct {
 
 func (e *etcd) GetGrant(_ context.Context, v fsapi.UUID) (coord.Allocation, error) {
 	if e.down {
-		return coord.Allocation{}, errors.New("unreachable")
+		return coord.Allocation{}, coord.ErrUnavailable
 	}
 	n := e.epoch[v[15]]
 	if n == 0 {

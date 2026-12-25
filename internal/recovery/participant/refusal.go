@@ -13,8 +13,10 @@ import (
 // must keep them apart. Neither is silence, neither closes anything, and
 // neither is stored.
 var (
-	// ErrNotYet: what is missing may come by itself (etcd, the startup floor).
-	// The identical request may be sent again.
+	// ErrNotYet: what is missing may come by itself (etcd is reached again, the
+	// startup floor is complete). The identical request may be sent again. A
+	// grant that etcd denies or that is damaged is neither this nor ErrNever:
+	// it keeps the name of the promise store, and a person looks.
 	ErrNotYet = errors.New("participant: not yet")
 	// ErrNever: this request never gets another reply from this node, whichever launch
 	// is asked. A *Refusal tells why.
@@ -41,11 +43,14 @@ const (
 	// ReasonConflict: as ReasonSize, and another promise at the same counters is
 	// kept: the attempt goes to QUARANTINED, as after an answer that says so.
 	ReasonConflict
+	// ReasonSharedVolume: two predecessors of the request are over one volume.
+	// The promise for the first would make the second a conflict.
+	ReasonSharedVolume
 )
 
 func (r Reason) String() string {
 	return map[Reason]string{ReasonRevision: "registry-revision", ReasonExhausted: "counters-exhausted", ReasonRetired: "retired",
-		ReasonInvalid: "invalid-promise", ReasonSize: "answer-too-large", ReasonConflict: "conflict-too-large"}[r]
+		ReasonInvalid: "invalid-promise", ReasonSize: "answer-too-large", ReasonConflict: "conflict-too-large", ReasonSharedVolume: "two-predecessors-of-one-volume"}[r]
 }
 
 // Refusal is an ErrNever with its reason. Epoch and Term are the floor at ReasonRevision and ReasonExhausted.
@@ -67,6 +72,8 @@ func (r *Refusal) Is(target error) bool { return target == ErrNever }
 func refusedBy(pred record.Hash, err error) error {
 	never := func(r Reason) error { return errors.Join(&Refusal{Reason: r, Predecessor: pred}, err) }
 	switch {
+	case errors.Is(err, promise.ErrGrantDenied), errors.Is(err, promise.ErrGrantUnreadable):
+		return err // also as the cause of an incomplete floor
 	case errors.Is(err, promise.ErrIncomplete):
 		return fmt.Errorf("%w: %w", ErrNotYet, err)
 	case errors.Is(err, promise.ErrRetired):

@@ -58,6 +58,10 @@ func (s *Service) mutate(ctx context.Context, cred fsapi.Cred, c fsapi.Command, 
 		if !creation {
 			return op, fsapi.ObjectID{}, nil
 		}
+		// Before the reservation file.
+		if err = s.admitDisk(ctx, growingLine, diskCost{bytes: int64(len(c.Data)) + commandDisk + createDisk, objects: 1, grows: storage.PayloadDisk(int64(len(c.Data)))}); err != nil {
+			return op, fsapi.ObjectID{}, err
+		}
 		id, err := s.reserve(ctx, op)
 		return op, id, err
 	}}
@@ -75,6 +79,11 @@ func (s *Service) mutate(ctx context.Context, cred fsapi.Cred, c fsapi.Command, 
 	if err != nil {
 		// Only a command that takes a last name is known to get here, so no
 		// test holds that a creation gives its file back too.
+		refused()
+		return result, err
+	}
+	cost := planCost(p, len(c.Data))
+	if err = s.admitDisk(ctx, lineOf(c, p, cost), cost); err != nil {
 		refused()
 		return result, err
 	}

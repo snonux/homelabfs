@@ -231,9 +231,17 @@ func (n *Node) admissible(r Request) error {
 	if r.To != n.self {
 		return ErrOtherLaunch
 	}
+	volumes := map[record.UUID]bool{}
 	for _, c := range r.Closes {
-		if n.closures[c.Predecessor].Ledger == nil {
+		known := n.closures[c.Predecessor]
+		if known.Ledger == nil {
 			return fmt.Errorf("%w: %x", ErrUnknownPredecessor, c.Predecessor[:8])
+		}
+		for _, v := range known.Authority.Volumes {
+			if volumes[v.Volume] {
+				return &Refusal{Reason: ReasonSharedVolume, Predecessor: c.Predecessor}
+			}
+			volumes[v.Volume] = true
 		}
 	}
 	if hasPromise(r.Key.Code) { // C1 and C2 of one attempt carry the same bytes
@@ -338,7 +346,7 @@ func closeRights(ctx context.Context, c Closure, p record.TransitionPromise, res
 			if err := keepPromise(ctx, c, p, res); err != nil || res.Outcome != Done {
 				return err
 			}
-			return fmt.Errorf("%w: %s answered %d", ErrNotYet, r.Domain().Key, reply.Answer)
+			return fmt.Errorf("participant: %s answered %d under a kept promise", r.Domain().Key, reply.Answer)
 		}
 		res.Rights = append(res.Rights, Right{r.Domain().Kind, reply.Frontier})
 	}

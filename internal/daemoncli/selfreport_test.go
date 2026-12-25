@@ -53,7 +53,7 @@ func TestSelfReportOfNFSServe(t *testing.T) {
 	})
 	order := []string{"enabled", "listen", "client", "max_connections", "logical_bytes", "epoch", "serving", "domain_closed", "open_connections", "accepted_connections",
 		"refused_connections", "limited_connections", "calls", "jukebox_replies", "dropped_replies", "leaked_references", "root_file_id", "binary_sha256",
-		"used_bytes", "disk_bytes", "history_disk_bytes", "disk_age_seconds", "host"}
+		"used_bytes", "disk_bytes", "history_disk_bytes", "disk_age_seconds", "reserve_bytes", "host"}
 	d, at := json.NewDecoder(strings.NewReader(raw)), 0
 	_, _ = d.Token()
 	for d.More() {

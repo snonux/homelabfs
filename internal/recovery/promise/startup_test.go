@@ -3,8 +3,10 @@ package promise
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -66,7 +68,7 @@ func TestRestoredOlderDisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st, _ := s3.Startup(context.Background(), l1, nil, &grants{err: errors.New("down")}); st != StartupWaiting {
+	if st, _ := s3.Startup(context.Background(), l1, nil, &grants{err: coord.ErrUnavailable}); st != StartupWaiting {
 		t.Fatalf("startup without etcd: %v", st)
 	}
 	if e, term := effective(t, s3, vol1); e != 6 || term != 6 {
@@ -238,5 +240,84 @@ func TestStrayTemporaryQuarantines(t *testing.T) {
 	s2, _ := Open(ctx, sim, cfg)
 	if _, err := s2.Floor(l1); err != nil {
 		t.Fatalf("leftover temporary quarantined: %v", err)
+	}
+}
+
+// Only what can pass by itself is a wait. What etcd refuses, and a grant that
+// is damaged, has a name, at the start and at the counter-floor row, and keeps
+// it while the floor is incomplete for that reason.
+func TestGrantReadsHaveNames(t *testing.T) {
+	pred := authority(1, vol1)
+	for name, c := range map[string]struct{ err, want error }{
+		"unreachable": {fmt.Errorf("%w: no leader", coord.ErrUnavailable), nil},
+		"gave up":     {context.Canceled, nil},
+		"too late":    {context.DeadlineExceeded, nil},
+		"denied":      {fmt.Errorf("%w: role", coord.ErrDenied), ErrGrantDenied},
+		"certificate": {fmt.Errorf("%w: %w", coord.ErrUnavailable, coord.RefusedTLS("expired")), ErrGrantDenied},
+		"damaged":     {errors.New("invalid stored grant"), ErrGrantUnreadable},
+	} {
+		named := func(where string, err error) {
+			t.Helper()
+			for _, e := range []error{ErrGrantDenied, ErrGrantUnreadable} {
+				if errors.Is(err, e) != (e == c.want) {
+					t.Errorf("%s, %s: %v", name, where, err)
+				}
+			}
+			if c.want != nil && !errors.Is(err, c.err) {
+				t.Errorf("%s, %s: the cause is gone: %v", name, where, err)
+			}
+		}
+		g := noGrants()
+		s, err := Open(t.Context(), newSim(t, 0, 1), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := func() error {
+			t.Helper()
+			st, err := s.Startup(t.Context(), l1, nil, g)
+			if want := map[bool]StartupState{true: StartupReady, false: StartupWaiting}[g.err == nil]; st != want {
+				t.Fatalf("%s: state %d", name, st)
+			}
+			return err
+		}
+		p := promiseFor(t, pred, 9, 5, 5, 1)
+		incomplete := func(why string) {
+			t.Helper()
+			_, err := s.Promise(t.Context(), pred, p, g)
+			for _, err := range []error{err, s.Closed(pred)} {
+				if !errors.Is(err, ErrIncomplete) {
+					t.Fatalf("%s, %s: %v", name, why, err)
+				}
+				if why == "named" {
+					named("incomplete", err)
+				} else if errors.Is(err, ErrGrantDenied) || errors.Is(err, ErrGrantUnreadable) {
+					t.Fatalf("%s: an old cause: %v", name, err)
+				}
+			}
+		}
+		g.err = c.err
+		named("Startup", start())
+		incomplete("named")
+		g.err = coord.ErrUnavailable // now it is only away
+		if err := start(); err != nil {
+			t.Fatal(err)
+		}
+		incomplete("away")
+		g.err = nil
+		if err := errors.Join(start(), s.Closed(pred)); err != nil {
+			t.Fatalf("%s: repaired: %v", name, err)
+		}
+
+		g = noGrants()
+		g.set(vol1, id(0x50), 5, 5)
+		s = openReady(t, newSim(t, 0, 1), g, vol1)
+		g.err = c.err
+		r, err := s.Promise(t.Context(), pred, p, g)
+		if (c.want == nil) != (err == nil && r.Outcome == WaitingCoordination) {
+			t.Errorf("%s: %+v, %v", name, r, err)
+		}
+		named("counter floor", err)
+		g.err = nil
+		mustPromise(t, s, pred, p, g, Accepted)
 	}
 }
