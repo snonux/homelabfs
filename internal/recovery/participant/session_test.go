@@ -822,8 +822,13 @@ func TestASessionWhoseBytesAreUsedAgain(t *testing.T) {
 					t.Fatalf("step %d, call %d: a promise of another attempt is kept: %+v, %v", step, at, f.Promise, err)
 				}
 			}
-			if _, ok := dialled(t, s, controller).asked(t, under(t, requestTo(t, step, launch(nodeA, life1)))).(record.StepAnswer); !ok {
+			same := under(t, requestTo(t, step, launch(nodeA, life1)))
+			got, ok := dialled(t, s, controller).asked(t, same).(record.StepAnswer)
+			if !ok {
 				t.Fatalf("step %d, call %d: the repeat gets no answer", step, at)
+			}
+			if a, _, err := ReadResponse(same, Response{By: same.To, Answer: got.Answer}); err != nil || a.Results[0].Outcome != Done || a.Results[1].Outcome != Done {
+				t.Fatalf("step %d, call %d: %+v, %v", step, at, a, err)
 			}
 		}
 		if at < 5 {
