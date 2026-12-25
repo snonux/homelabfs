@@ -63,10 +63,10 @@
 - [docs/spec/Replication-protocol-formation-recovery.md](spec/Replication-protocol-formation-recovery.md) (M): Part: operator recovery of a half-formed W1 formation group (055).
 - [docs/spec/Replication-protocol-W1-config.md](spec/Replication-protocol-W1-config.md) (M): Part of the replication protocol: replication-serve's W1 configuration keys (task 155) and the transition participant (255).
 - [docs/spec/Takeover.md](spec/Takeover.md) (S): Ownership, fencing, takeover and closure recovery (safety spec).
-  - [docs/spec/Takeover/](spec/Takeover/) (12 parts, S to L): pick one part from the doc's Parts table; never load the folder whole.
+  - [docs/spec/Takeover/](spec/Takeover/) (13 parts, S to L): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Fence-store.md](spec/Fence-store.md) (M): Fence broker store (8b5, lb5): file store, record checks, external tombstone copy, readers, installation check.
 - [docs/spec/Durability.md](spec/Durability.md) (S): Durability and read-freshness contract (safety spec).
-  - [docs/spec/Durability/](spec/Durability/) (5 parts, M): pick one part from the doc's Parts table; never load the folder whole.
+  - [docs/spec/Durability/](spec/Durability/) (6 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Emergency.md](spec/Emergency.md) (S): Emergency activation, admission and exit protocol.
   - [docs/spec/Emergency/](spec/Emergency/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Emergency-format.md](spec/Emergency-format.md) (S): Emergency-capable on-disk format 2.0 (safety spec).
@@ -108,7 +108,7 @@
 - [docs/spec/Handles-and-locks.md](spec/Handles-and-locks.md) (M): Handles and local advisory locks.
 - [docs/spec/Admission.md](spec/Admission.md) (M): Bounded admission and owned resources.
 - [docs/spec/FUSE-adapter.md](spec/FUSE-adapter.md) (M): Restricted local FUSE adapter.
-- [docs/spec/Configuration.md](spec/Configuration.md) (L): Local daemon configuration and lifecycle CLI.
+- [docs/spec/Configuration.md](spec/Configuration.md) (M): Local daemon configuration and lifecycle CLI.
 - [docs/spec/Administration.md](spec/Administration.md) (L): Local administrative socket and status.
 - [docs/spec/Emergency-daemon-wiring.md](spec/Emergency-daemon-wiring.md) (M): EW1b (e65) keys, binding file, status fields, boot gate and witness in replication-serve; defaults taken.
 - [docs/spec/Observability.md](spec/Observability.md) (M): Metrics, readiness and alerts.

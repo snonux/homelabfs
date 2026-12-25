@@ -104,7 +104,8 @@ type CarrierConfig struct {
 	Replication *Replication
 	Planner     Planner
 	Observe     func(record.NormalControl)
-	// Order returns this node's end under the installed authority, or nil. No daemon sets it.
+	// Order returns this node's end under the installed authority, or nil. Node sets it with
+	// RoleConfig.runs, which no daemon has.
 	Order func() *orderwire.End
 }
 
@@ -218,8 +219,8 @@ func (s *SessionCarrier) LastError() error {
 	return s.lastErr
 }
 
-// settled reports that the inbox is empty and the worker is not dispatching.
-func (s *SessionCarrier) settled() bool {
+// Settled reports that the inbox is empty and the worker is not dispatching.
+func (s *SessionCarrier) Settled() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.inbox) == 0 && len(s.closing) == 0 && !s.busy && !s.orderDue

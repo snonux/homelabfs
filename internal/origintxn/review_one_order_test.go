@@ -24,7 +24,9 @@ func TestReviewPhaseMemoryRefusesASecondGrantOfOneSerial(t *testing.T) {
 	r.run()
 	r.clean()
 	first := r.seq
-	second, err := NewSequencer(first.cfg) // the same A, which forgot its order
+	cfg := first.cfg // the same A, which forgot its order
+	r.alone(&cfg, 0)
+	second, err := NewSequencer(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

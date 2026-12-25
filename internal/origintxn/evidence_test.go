@@ -340,7 +340,7 @@ func TestAHistoryStartsOneSuccessor(t *testing.T) {
 	if err := w.install(next, r); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{Authority: next, Streams: w.org[w.la].streams, Journals: w.journals, Planner: w.planner, Domains: w.domains}
+	cfg := Config{Authority: next, Streams: w.org[w.la].streams, Journals: w.journals, Planner: w.planner, Domains: w.domains, Order: w.order, Gate: w.order}
 	if s, err := NewSuccessor(cfg, r); !errors.Is(err, ErrStarted) || s != nil {
 		t.Fatalf("a second successor: %v", err)
 	}

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
 )
@@ -163,5 +164,31 @@ func TestOSDiscoveryNativeLinkCount(t *testing.T) {
 	}
 	if len(entries) != 1 || entries[0].Info.Links != 2 {
 		t.Fatal("enumeration link count")
+	}
+}
+
+// Names lists what ReadDir refuses, and no more than names.
+func TestOSNamesBesideSpecialFiles(t *testing.T) {
+	root := t.TempDir()
+	must(t, os.Mkdir(root+"/dir", 0o700))
+	must(t, os.WriteFile(root+"/file", nil, 0o600))
+	must(t, os.Symlink("dir", root+"/link"))
+	must(t, syscall.Mkfifo(root+"/fifo", 0o600))
+	s, err := NewOS(t.Context(), root)
+	must(t, err)
+	defer func() { _ = s.Close() }()
+	names, err := s.Names(t.Context(), ".")
+	must(t, err)
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"dir", "fifo", "file", "link"}) {
+		t.Fatalf("%q", names)
+	}
+	if _, err := s.Names(t.Context(), "link"); err == nil {
+		t.Fatal("listed through a symlink")
+	}
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	if _, err := s.Names(stopped, "."); !errors.Is(err, context.Canceled) {
+		t.Fatalf("after its end: %v", err)
 	}
 }

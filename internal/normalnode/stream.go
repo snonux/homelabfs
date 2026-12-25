@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 )
 
@@ -120,6 +121,9 @@ func (r remoteStream) ExpectGrants(n int) error { return r.source.ExpectGrants(n
 type serialLedger struct{ s *SerialStream }
 
 func (l serialLedger) Admits(frame []byte) error { return l.s.alloc.Admits(frame) }
+
+// KeepRun forwards sequencer.Reserver. The Machine asks inside Sequence.
+func (l serialLedger) KeepRun(room segment.RunRoom) (func(), error) { return l.s.alloc.KeepRun(room) }
 
 func (l serialLedger) Next() uint64 { return l.s.alloc.Next() }
 

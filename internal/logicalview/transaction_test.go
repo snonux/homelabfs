@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -30,9 +31,6 @@ func txnPublication(f *viewFixture, serial uint64) logicalview.TransactionPublic
 func prepared(t *testing.T, f *viewFixture, id byte) *logicalview.TransactionReservation {
 	t.Helper()
 	ops := txnOperations(t, f, id)
-	if err := f.view.ClaimTransactionOrder(); err != nil && !errors.Is(err, fsapi.Unsupported) { // claimed before
-		t.Fatal(err)
-	}
 	r, err := f.view.ReserveTransaction(t.Context(), uid(id))
 	if err != nil {
 		t.Fatal(err)
@@ -117,29 +115,30 @@ func TestTransactionPublishesOnceBehindTheReaderGate(t *testing.T) {
 	}
 }
 
-// One chain owns the order, for good: the ordinary path is refused in every
-// state, and a view with ordinary history is not taken over.
-func TestTransactionOrderExcludesTheOrdinaryPath(t *testing.T) {
+// The view has one pending thing. A transaction and an ordinary candidate each find the
+// other BUSY, and go on in turn once it is over, also in a restored view.
+func TestTheViewHasOnePendingThing(t *testing.T) {
 	f := newViewFixture(t)
 	g := f.stage(t, 60, []byte("ordinary"))
-	_, err := f.view.ReserveTransaction(t.Context(), uid(70))
-	requireError(t, err, fsapi.Invalid)
-	if err := f.view.ClaimTransactionOrder(); err != nil {
-		t.Fatal(err)
-	}
-	requireError(t, f.view.ClaimTransactionOrder(), fsapi.Unsupported)
-	refused := func(when string) {
+	busy := func(when string) {
 		t.Helper()
-		if _, err := f.view.Stage(t.Context(), g); !errors.Is(err, fsapi.Unsupported) {
+		if _, err := f.view.Stage(t.Context(), g); !errors.Is(err, fsapi.Busy) {
 			t.Fatalf("%s: %v", when, err)
 		}
 	}
-	refused("before the first transaction")
+	reserve := func(when string, want error) {
+		t.Helper()
+		if _, err := f.view.ReserveTransaction(t.Context(), uid(71)); !errors.Is(err, want) {
+			t.Fatalf("%s: %v", when, err)
+		}
+	}
 	r := prepared(t, f, 70)
-	refused("prepared")
+	busy("prepared")
 	r.Gate()
+	busy("gated")
 	r.Discard()
-	refused("discarded")
+	busy("discarded")
+	reserve("beside another", fsapi.Busy)
 	requireError(t, f.view.WriteRecovery(t.Context(), &bytes.Buffer{}), fsapi.Busy)
 	if got := readFile(t, f.view, f.file); got != "base" {
 		t.Fatalf("a discarded transaction reads %q", got)
@@ -147,44 +146,49 @@ func TestTransactionOrderExcludesTheOrdinaryPath(t *testing.T) {
 	if err := r.Release(); err != nil {
 		t.Fatal(err)
 	}
-	refused("released")
-	// Also in the restored view.
+	if _, err := f.view.Stage(t.Context(), g); err != nil {
+		t.Fatalf("after the transaction: %v", err)
+	}
+	reserve("beside a candidate", fsapi.Busy)
 	config, _, _ := viewConfig(t)
 	restored, err := logicalview.Restore(t.Context(), config, bytes.NewReader(recoveryBytes(t, f.view)), []byte("proof"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := restored.Stage(t.Context(), g); !errors.Is(err, fsapi.Unsupported) {
-		t.Fatalf("restored: %v", err)
+	if _, err := restored.ReserveTransaction(t.Context(), uid(71)); !errors.Is(err, fsapi.Busy) {
+		t.Fatalf("beside a restored candidate: %v", err)
 	}
+
+	f = newViewFixture(t)
 	if err := f.view.Close(); err != nil {
 		t.Fatal(err)
 	}
-	requireError(t, f.view.ClaimTransactionOrder(), fsapi.Unavailable)
+	reserve("closed", fsapi.Unavailable)
+	requireError(t, f.view.AdmitsTransactions(), fsapi.Unavailable)
 
-	for _, state := range []string{"candidate", "selected", "published"} {
-		f := newViewFixture(t)
-		g := f.stage(t, 60, []byte("ordinary"))
-		if state == "candidate" {
-			if _, err := f.view.Stage(t.Context(), g); err != nil {
-				t.Fatal(err)
-			}
-			// No view ever writes a chain with a candidate.
-			raw := bytes.TrimSuffix(recoveryBytes(t, f.view), []byte("}\n"))
-			config, _, _ := viewConfig(t)
-			_, err := logicalview.Restore(t.Context(), config, bytes.NewReader(append(raw, `,"TransactionOrder":true}`+"\n"...)), []byte("proof"))
-			requireError(t, err, fsapi.Stale)
-		} else {
-			e := f.selectStage(t, g)
-			if state == "published" {
-				if err := f.view.Publish(t.Context(), e); err != nil {
-					t.Fatal(err)
-				}
-			}
-		}
-		if err := f.view.ClaimTransactionOrder(); !errors.Is(err, fsapi.Unsupported) {
-			t.Fatalf("%s: %v", state, err)
-		}
+	f = newViewFixture(t)
+	e := f.selectStage(t, f.stage(t, 60, []byte("ordinary")))
+	reserve("beside a selected one", fsapi.Busy)
+	if err := f.view.Publish(t.Context(), e); err != nil {
+		t.Fatal(err)
+	}
+	next, err := f.view.ReserveTransaction(t.Context(), uid(71))
+	if err != nil {
+		t.Fatalf("after an ordinary write: %v", err)
+	}
+	if err := next.Prepare(t.Context(), txnOperations(t, f, 71)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The state of a view whose transactions had an order of their own is refused by name.
+func TestAnOrderOfItsOwnIsNotRestored(t *testing.T) {
+	f := newViewFixture(t)
+	raw := bytes.TrimSuffix(recoveryBytes(t, f.view), []byte("}\n"))
+	config, _, _ := viewConfig(t)
+	_, err := logicalview.Restore(t.Context(), config, bytes.NewReader(append(raw, `,"TransactionOrder":true}`+"\n"...)), []byte("proof"))
+	if !errors.Is(err, fsapi.Unsupported) || !strings.Contains(err.Error(), "an order of their own") {
+		t.Fatal(err)
 	}
 }
 
@@ -280,9 +284,6 @@ func TestTransactionCapacityIsRefusedBeforeAdmission(t *testing.T) {
 	}
 	f := &viewFixture{config: config, view: view, root: root, file: file}
 	ops := txnOperations(t, f, 70)
-	if err := view.ClaimTransactionOrder(); err != nil {
-		t.Fatal(err)
-	}
 	r, err := view.ReserveTransaction(t.Context(), uid(70))
 	if err != nil {
 		t.Fatal(err)
@@ -325,9 +326,6 @@ func TestTransactionInAFullLedger(t *testing.T) {
 	}{{32, 2, fsapi.NoSpace}, {32, 3, nil}, {2, 0, nil}} {
 		config.Limits.Identities, config.Limits.Ledger = c.identities, c.ledger
 		view, err := logicalview.New(t.Context(), config)
-		if err == nil {
-			err = view.ClaimTransactionOrder()
-		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -359,9 +357,6 @@ func TestTransactionIdentityHomeAndEvidenceBounds(t *testing.T) {
 
 	f = newViewFixture(t)
 	ops := txnOperations(t, f, 70)
-	if err := f.view.ClaimTransactionOrder(); err != nil {
-		t.Fatal(err)
-	}
 	r, err := f.view.ReserveTransaction(t.Context(), uid(70))
 	if err != nil {
 		t.Fatal(err)
@@ -378,9 +373,6 @@ func TestTransactionIdentityHomeAndEvidenceBounds(t *testing.T) {
 	}
 	f = &viewFixture{config: config, view: view, root: root, file: file}
 	ops = txnOperations(t, f, 70)
-	if err := view.ClaimTransactionOrder(); err != nil {
-		t.Fatal(err)
-	}
 	if r, err = view.ReserveTransaction(t.Context(), uid(70)); err != nil {
 		t.Fatal(err)
 	}

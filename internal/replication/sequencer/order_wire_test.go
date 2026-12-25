@@ -400,6 +400,37 @@ func TestBothAreSentAgainOverTwoSessions(t *testing.T) {
 	}
 }
 
+// A run of A's own ended, and a write of A's own is open when the session with B breaks.
+// Nothing of the ended run goes again, and the row of the write stays the noted one.
+func TestAnEndedRunIsNotSentAgain(t *testing.T) {
+	w := newWired(t)
+	w.connectAll()
+	w.setup(launchA)
+	w.settleStrict()
+	w.writes(3)
+	w.write(launchA)
+	if e, err := w.advance(); err != nil || e.Kind != sequencer.Granted {
+		t.Fatalf("%+v, %v", e, err)
+	}
+	o := w.origin(launchA)
+	o.stage()
+	w.ends[launchA].Opened(o.grant)
+	w.log = nil
+	w.connect(launchA, launchB, -1)
+	w.ok()
+	if len(w.log) != 1 || w.log[0] != "word" {
+		t.Fatalf("over the new session: %q", w.log)
+	}
+	if err := w.ends[launchA].Data(t.Context(), launchB, o.whole, sender{w, launchA, launchB}); err != nil {
+		t.Fatal(err)
+	}
+	w.run()
+	w.ok()
+	if _, held := w.b.Writes().Holding(o.grant); !held {
+		t.Fatalf("B does not hold the slot: %q", w.log)
+	}
+}
+
 // L2: B is lost right after its n-th acceptance, which still lies in its outbox. The
 // acceptance goes first and the word behind it, on the same connection, so A uses the
 // proof, and after the word it writes nothing more. A transaction is never answered twice.
@@ -567,7 +598,7 @@ func TestCertificatesGoAhead(t *testing.T) {
 	w.connect(launchA, launchB, -1)
 	ahead()
 	w.run()
-	if len(w.log) != n+1 || w.log[n] != "word" {
+	if got := fmt.Sprint(w.log[n:]); got != fmt.Sprintf("[word phase %d phase %d]", record.TxnSessionKind, record.NormalAcceptanceKind) { // the grant comes again
 		t.Fatalf("beside an open slot: %q", w.log[n:])
 	}
 }

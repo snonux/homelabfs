@@ -35,6 +35,7 @@ import (
 	"git.buetow.org/homelabfs/internal/emergency/hostreg"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"golang.org/x/sys/unix"
 )
@@ -164,6 +165,10 @@ func serveReplication(c Config, roles *normalnode.RoleConfig, grants promise.Gra
 		generation, _ := fsapi.ParseUUID(c.AllOriginPromiseGeneration) // checked by loadConfig
 		r.Promises = &normalnode.PromiseOptions{Generation: generation, Grants: grants}
 	}
+	if c.AllOriginTakeover {
+		attempts, _ := grants.(participant.Attempts)                 // the client of the grants; nobody asks it yet
+		r.Takeover = &normalnode.TakeoverOptions{Attempts: attempts} // T6
+	}
 	if c.AllOriginPlacement {
 		r.Placement = &normalnode.PlacementOptions{} // W6 (task q15)
 	}
@@ -260,6 +265,10 @@ func addServeHooks(config *admin.Config, c Config, node *normalnode.Node, snapsh
 		config.BackupRelease = &admin.BackupReleaseHook{Service: snapshot} // its policy admits nobody until applyAdminPolicy
 	}
 	if catchUp != nil {
-		config.ReplicationLag = watch.lag(catchUp.AdminReplicationLag)
+		lag := catchUp.AdminReplicationLag
+		if c.AllOriginTakeover {
+			lag = notInstalledLag(node, lag)
+		}
+		config.ReplicationLag = watch.lag(lag)
 	}
 }

@@ -510,14 +510,15 @@ and `C2` it counts, as the promise binds the node; it closes the rights of the e
 counts **only while exactly that promise is on disk**, for every volume of the predecessor. If it is not, the node gives neither that answer
 nor another one for the attempt.
 
-**The steps** (`Node`). A request is refused before any effect if it is for another launch without a stored answer, names an unknown
+**The steps** (`Node`). All of this is for the controller of the attempt only ([who may ask](12-participant-messages.md#who-may-ask)). A request is refused before any effect if it is for another launch without a stored answer, names an unknown
 predecessor, names two predecessors over one volume, or brings another promise than the attempt's other step had. So is one for an attempt that is blocked or lost a promise, and
 one whose answer could be larger than a record (1,040,384 bytes, so that [each can be sent](12-participant-messages.md#sizes)): otherwise the effect would be there and could never be told. `C1` counts what `C2`
 adds, `D4` the most frames that the ledger can ever have pending. Then the rights under **all** named predecessors stop, for good and also
 after a restart once an answer is stored. `D3` does no more. `D4` waits for admitted work, syncs the pending frames and names them, or says
 explicitly that nothing was pending; a repeat after an error names them again. A launch that is not the authority's A or B, on the node that
-was, says that the RAM is lost. `C1` syncs the promise. `C2` closes each right of the launch and names the node's last frame, or says
-explicitly that there is none. That statement is no evidence of class 1, which the row of `C2` wants beside the acknowledgement, so today
+was, says that the RAM is lost. `C1` syncs the promise. `C2` closes each right of the launch and names one frame of the node, the last
+of [one journal](12-participant-messages.md#what-a-node-says-of-its-frames), or says explicitly that there is none. The frame is no frontier and no upper bound, *there is none* proves no absence,
+and what the node has comes from `S1`, for every journal. *There is none* is no evidence of class 1, which the row of `C2` wants beside the acknowledgement, so today
 `C2` does not complete with it. A promise that is refused as superseded or as a conflict is an answer too, and is stored.
 
 **No answer has a name.** At `C1` and `C2` alike. The node says it; it is not silence, closes nothing and is not stored, and what was
@@ -581,7 +582,7 @@ bytes that the encoder writes are accepted.
 | Magic | Body |
 | --- | --- |
 | `HFSNTPA\0` answer | `Cluster`, `Attempt`, step `u16`, node, `Launch`, request SHA-256, list of results (1 to 32, rising by predecessor) |
-| its result | predecessor hash, promise `bytes`, outcome `u8` (1 done, 2 superseded, 3 conflict), epoch, term, existing promise `bytes`, RAM `u8` (1 flushed, 2 nothing was pending, 3 lost), list of refs, list of (right `u8`, frontier `u64`), last-frame state `u8` (1 there is one, 2 none), list of at most one ref: the last frame |
+| its result | predecessor hash, promise `bytes`, outcome `u8` (1 done, 2 superseded, 3 conflict), epoch, term, existing promise `bytes`, RAM `u8` (1 flushed, 2 nothing was pending, 3 lost), list of refs, list of (right `u8`, frontier `u64`), last-frame state `u8` (1 there is one, 2 none), list of at most one ref: the last frame of one journal, no frontier |
 | `HFSNFRQ\0` P7 record | kind `u8` (1 detected, 2 requested, 3 withdrawn), ordinal, closure, authority hash, `Launch`, cause `bytes` (UTF-8, at most 1,024), ordinal referred to, time `i64` |
 | `HFSNFCL\0` `FENCE_COMPLETED` | domain (kind `u8`, `Launch`, view, predecessor hash), promise `bytes`, method `u8` (1 cooperative, 2 fenced), attestation hash, frontier, ordinal |
 

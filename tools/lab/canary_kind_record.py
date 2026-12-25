@@ -91,6 +91,10 @@ def files(root, *roots):
     return out
 
 
+# nfs7-serve.sh, alive: asked every 0.1 s by wait_exit while the daemon dies.
+POLLS = ('ps -p <N> -o command=',)
+
+
 class Tool:
     """One tool on its fake host: every call and, at the end, every file."""
 
@@ -104,8 +108,10 @@ class Tool:
     def call(self, *args):
         p = self.r.run(*args)
         tmp = self.r.tmp
-        self.steps.append({'args': list(args), 'rc': p.returncode, 'stdout': fixed(p.stdout, tmp), 'stderr': fixed(p.stderr, tmp),
-                           'calls': [fixed(c, tmp) for c in p.calls if c not in self.beside]})
+        calls = [fixed(c, tmp) for c in p.calls if c not in self.beside]
+        # A look that a tool repeats until a process has ended comes once or more, by the machine's load: it counts once.
+        calls = [c for i, c in enumerate(calls) if not (c in POLLS and i and calls[i - 1] == c)]
+        self.steps.append({'args': list(args), 'rc': p.returncode, 'stdout': fixed(p.stdout, tmp), 'stderr': fixed(p.stderr, tmp), 'calls': calls})
         return p
 
     def seen(self):

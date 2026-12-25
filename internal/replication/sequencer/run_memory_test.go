@@ -7,7 +7,6 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn"
@@ -74,25 +73,8 @@ func (o *origin) tryAccept(phase uint8, target record.NormalRef) (record.NormalR
 // by one memory.OneOrder.
 func newStrict(t *testing.T) (*mixed, map[record.Launch]*memory.OneOrder) {
 	t.Helper()
-	x, orders := newMixed(t), map[record.Launch]*memory.OneOrder{}
-	x.real = map[record.Launch]*memory.Recipient{}
-	base := record.Hash(sha256.Sum256([]byte("baseline")))
-	for l, head := range map[record.Launch]func() *record.SelectedRef{launchA: x.machine.Last, launchB: nil} {
-		order, err := memory.NewOneOrder(l, x.authority, base, head)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := x.mem[l].Share(order, base); err != nil {
-			t.Fatal(err)
-		}
-		r := admission.Resources{Bytes: 64 << 20, Operations: 4096, OwnerRAM: 64 << 20, Dependencies: 64 << 20}
-		if x.real[l], err = memory.New(memory.Config{Self: l, Authority: x.authority, Baseline: base, Limits: admission.Limits{Global: r, PerPeer: r, PerVolume: r}, Stream: mStream{x.fixture, l}, OneOrder: order}); err != nil {
-			t.Fatal(err)
-		}
-		orders[l] = order
-	}
-	x.learn = orders[launchB].Learn
-	return x, orders
+	x := newMixed(t)
+	return x, x.orders
 }
 
 // Random histories of writes and runs from A and from others: both nodes are M in turn,

@@ -5,11 +5,15 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
+	"math/rand/v2"
 	"reflect"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 )
 
 // stepHash is a hash of one repeated byte.
@@ -48,6 +52,18 @@ func stepAsk(step uint16, closes ...StepClose) StepAsk {
 
 func stepRefusal(verdict uint8, reason uint16) StepRefusal {
 	return StepRefusal{Ask: fixtureUUID(0xe7), Attempt: fixtureUUID(0xe0), Step: 33, Verdict: verdict, Reason: reason}
+}
+
+// fullRefusal is stepRefusal with the number that its reason must have (C23).
+func fullRefusal(verdict uint8, reason uint16) StepRefusal {
+	r := stepRefusal(verdict, reason)
+	switch {
+	case verdict == StepNever && reason == StepNeverRevision:
+		r.Kept = 9
+	case verdict == StepPerson && reason == StepPersonRevisionAhead:
+		r.Own = 9
+	}
+	return r
 }
 
 func stepAnswerBytes(n int) []byte { return append([]byte("HFSNTPA\x00"), make([]byte, n-8)...) }
@@ -194,7 +210,7 @@ func TestStepControlRefusalsNameTheField(t *testing.T) {
 		return NormalControl{there, stepAsk(33, StepClose{stepHash(0xa1), b})}
 	}
 	refuse := func(verdict uint8, reason uint16, edit func(*StepRefusal)) NormalControl {
-		r := stepRefusal(verdict, reason)
+		r := fullRefusal(verdict, reason)
 		edit(&r)
 		return NormalControl{back, r}
 	}
@@ -238,6 +254,8 @@ func TestStepControlRefusalsNameTheField(t *testing.T) {
 		{"not yet without a reason", refuse(2, 0, none), "StepRefusal.Reason"},
 		{"never without a reason", refuse(3, 0, none), "StepRefusal.Reason"},
 		{"person without a reason", refuse(4, 0, none), "StepRefusal.Reason"},
+		{"no kept revision", refuse(3, 1, func(r *StepRefusal) { r.Kept = 0 }), "StepRefusal.Kept"},
+		{"no own revision", refuse(4, 10, func(r *StepRefusal) { r.Own = 0 }), "StepRefusal.Own"},
 		{"busy with a reason", refuse(1, 1, none), "StepRefusal.Reason"},
 		{"other launch with a reason", refuse(5, 1, none), "StepRefusal.Reason"},
 		{"detail too long", refuse(1, 0, func(r *StepRefusal) { r.Detail = strings.Repeat("d", 1025) }), "StepRefusal.Detail"},
@@ -259,7 +277,7 @@ func TestStepControlRefusalsNameTheField(t *testing.T) {
 		switch {
 		case verdict == 1:
 			return []string{"Waiting", "Detail"}
-		case verdict == 2:
+		case verdict == 2 && reason != 5:
 			return []string{"Waiting", "Detail"}
 		case verdict == 3 && reason == 1:
 			return []string{"Predecessor", "Epoch", "Term", "Kept"}
@@ -269,12 +287,12 @@ func TestStepControlRefusalsNameTheField(t *testing.T) {
 			return []string{"Predecessor"}
 		case verdict == 4 && reason == 10:
 			return []string{"Detail", "Own"}
-		case verdict == 4:
+		case verdict == 4 && reason != 14:
 			return []string{"Detail"}
 		}
 		return nil
 	}
-	last := map[uint8]uint16{1: 0, 2: 4, 3: 10, 4: 12, 5: 0}
+	last := map[uint8]uint16{1: 0, 2: 5, 3: 10, 4: 14, 5: 0}
 	for verdict, reasons := range last {
 		for reason := min(reasons, 1); reason <= reasons; reason++ {
 			for _, field := range []string{"Predecessor", "Epoch", "Term", "Kept", "Own", "Waiting", "Detail"} {
@@ -467,14 +485,65 @@ func TestCheckStepReply(t *testing.T) {
 	}
 }
 
-func TestStepVerdictOfALaterVersion(t *testing.T) {
+// A verdict or a reason of a later version is a refusal that needs a person, whatever its number,
+// never an answer and never a wait. Only NEVER stays NEVER, with the number of its reason.
+func TestStepRefusalOfALaterVersion(t *testing.T) {
+	reasons := map[uint8]uint16{StepBusy: 0, StepNotYet: 5, StepNever: 10, StepPerson: 14, StepOtherLaunch: 0}
 	for verdict := range 256 {
-		want := uint8(verdict)
-		if verdict > 5 {
-			want = 4
+		for reason := range uint16(20) {
+			r := StepRefusal{Verdict: uint8(verdict), Reason: reason}
+			most, own := reasons[r.Verdict]
+			wantVerdict, wantReason, wantKnown := r.Verdict, reason, own && reason <= most && (reason > 0) == (most > 0)
+			if !wantKnown && r.Verdict != StepNever {
+				wantVerdict, wantReason = StepPerson, 0
+			}
+			if v, n, known := r.Read(); v != wantVerdict || n != wantReason || known != wantKnown {
+				t.Fatalf("(%d,%d) is read as %d, %d, %v", verdict, reason, v, n, known)
+			}
+			if name := r.Name(); strings.Contains(name, "unknown ") == wantKnown || !strings.HasPrefix(name, stepVerdicts[wantVerdict]) {
+				t.Fatalf("(%d,%d) is shown as %s", verdict, reason, name)
+			}
 		}
-		if got := (StepRefusal{Verdict: uint8(verdict)}).ReadVerdict(); got != want {
-			t.Fatalf("verdict %d is read as %d", verdict, got)
+	}
+}
+
+// Whatever an error says, its detail encodes and tells its beginning.
+func TestStepDetailAlwaysEncodes(t *testing.T) {
+	_, back := stepHeader()
+	long := strings.Repeat("ä", MaxStepDetail)
+	for name, c := range map[string]struct {
+		err  error
+		want string
+	}{
+		"none":           {nil, ""},
+		"plain":          {errors.New("disk: no such file"), "disk: no such file"},
+		"joined":         {errors.Join(errors.New("a"), errors.New("b")), "a; b"},
+		"line ends":      {errors.New("\r\na\r\n\n\nb\n"), "a; b"},
+		"control":        {errors.New("a\tb\x00c\x7fd\u0085e"), "a b c d e"},
+		"no UTF-8":       {errors.New("a\xffb"), "a\ufffdb"},
+		"full":           {errors.New(long[:MaxStepDetail]), long[:MaxStepDetail]},
+		"one too long":   {errors.New("x" + long[:MaxStepDetail]), "x" + long[:1020] + "..."},
+		"far too long":   {errors.New(long), long[:1020] + "..."},
+		"end at the cut": {errors.New(strings.Repeat("x", MaxStepDetail-1) + "\ny"), strings.Repeat("x", MaxStepDetail-3) + "..."},
+	} {
+		got := StepDetail(c.err)
+		if got != c.want {
+			t.Errorf("%s: %d bytes %.60q, want %d bytes %.60q", name, len(got), got, len(c.want), c.want)
+		}
+		r := stepRefusal(StepPerson, StepPersonOther)
+		r.Detail = got
+		if _, err := EncodeControl(NormalControl{back, r}); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	random := rand.New(rand.NewPCG(6, 3))
+	for range 20000 {
+		b := make([]byte, random.IntN(2*MaxStepDetail))
+		for i := range b {
+			b[i] = "\n\r\x00a \xc3\xa4\xf0\xe2\x80\xa8\xff"[random.IntN(12)]
+		}
+		if got := StepDetail(errors.New(string(b))); len(got) > MaxStepDetail || !utf8.ValidString(got) || strings.ContainsFunc(got, unicode.IsControl) {
+			t.Fatalf("%q of %q", got, b)
 		}
 	}
 }
@@ -517,3 +586,32 @@ func fuzzStep(f *testing.F, kind uint16) {
 func FuzzStepAsk(f *testing.F)     { fuzzStep(f, ControlStepAskKind) }
 func FuzzStepAnswer(f *testing.F)  { fuzzStep(f, ControlStepAnswerKind) }
 func FuzzStepRefusal(f *testing.F) { fuzzStep(f, ControlStepRefusalKind) }
+
+// The names are those of part 12, by number.
+func TestStepRefusalNames(t *testing.T) {
+	for verdict, want := range map[uint8]string{
+		1: "BUSY", 5: "OTHER_LAUNCH", 2: "NOT_YET coordination startup-floor work no-room not-shown",
+		3: "NEVER registry-revision counters-exhausted retired invalid-promise answer-too-large conflict-too-large two-predecessors-of-one-volume " +
+			"not-the-controller attempt-differs not-reserved",
+		4: "PERSON damage newer-format store-full store-failed promise-gone other-request unknown-predecessor coordination-denied " +
+			"coordination-unreadable revision-ahead attempt-unknown other emergency refused",
+	} {
+		names := strings.Fields(want)
+		if len(names) == 1 {
+			if got := (StepRefusal{Verdict: verdict}).Name(); got != want {
+				t.Errorf("%s, want %s", got, want)
+			}
+		}
+		for reason, name := range names[1:] {
+			r := StepRefusal{Verdict: verdict, Reason: uint16(reason + 1)}
+			if got := r.Name(); got != names[0]+"("+name+")" {
+				t.Errorf("%d.%d is %s, want %s", verdict, reason+1, got, name)
+			}
+		}
+	}
+	for want, r := range map[string]StepRefusal{"PERSON(unknown 2.6)": {Verdict: 2, Reason: 6}, "NEVER(unknown 3.11)": {Verdict: 3, Reason: 11}, "PERSON(unknown 9.1)": {Verdict: 9, Reason: 1}} {
+		if got := r.Name(); got != want {
+			t.Errorf("%s, want %s", got, want)
+		}
+	}
+}

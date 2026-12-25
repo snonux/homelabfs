@@ -12,9 +12,8 @@ import (
 )
 
 // This file is the engine as one holder of an order that it does not own
-// (docs/spec/Transactions/05-one-order.md, r15 slice 4a). Without Config.Order
-// nothing here runs. With it the serials, the predecessors, the turns and A's
-// stream positions come from the Order. All calls go from the engine to the
+// (docs/spec/Transactions/05-one-order.md). The serials, the predecessors, the turns
+// and A's stream positions come from the Order. All calls go from the engine to the
 // Order; the Order never calls back, so the caller calls Advance after each of
 // its steps.
 
@@ -30,23 +29,27 @@ type Order interface {
 
 // RunRequest describes a run: works that hold the closure as one, in their
 // order. Slots bounds its grants, reissues included, and Bytes what all their frames
-// take in one stream of any role (room.go). Session is the connection that all of it
+// take in one stream of any role (room.go), none of them more than Largest. Session is the connection that all of it
 // came on, or zero: such a run belongs to the closure. First is a successor's
 // run: the first turn of a fresh Order, which waits for room and is refused only for
 // want of B's word. Decided is one with a COMMIT decision that has no protected result:
 // it is never refused. Transaction is false for setup records only, which change no image.
-// Partner is a run with work of A's own at any place, whose M is B.
+// Partner is a run with work of A's own at any place, whose M is B. Remote is one with work
+// of another node, whose stream and whose room A does not see.
 type RunRequest struct {
 	Origin      record.Launch
 	Volume      record.UUID
 	Operations  []record.UUID
 	Slots       int
 	Bytes       int
+	Largest     int
 	Session     record.UUID
 	First       bool
 	Decided     bool
+	Committed   []record.TxnID // the decided ones
 	Transaction bool
 	Partner     bool
+	Remote      bool
 }
 
 // TurnState is what became of a submitted run.
@@ -71,6 +74,9 @@ type Turn interface {
 	State() TurnState
 	// Err says why the State is TurnFailed.
 	Err() error
+	// Waits says why the Gate does not let a First run begin, which has the turn and keeps
+	// asking, and nil once it is in.
+	Waits(error)
 	// Next is the slot of the next grant, and its predecessor.
 	Next() (record.OrderedSlot, *record.SelectedRef)
 	Grant(slot record.OrderedSlot, volume record.UUID, encode Encode) error
@@ -112,17 +118,14 @@ type run struct {
 type refusable interface{ refused(s *Sequencer) }
 
 func checkOrder(cfg Config) error {
-	if cfg.Order == nil {
-		return nil
-	}
-	if cfg.Gate == nil || cfg.Streams.place == nil {
-		return fmt.Errorf("origintxn: an order needs a gate, and streams that write through it")
+	if cfg.Order == nil || cfg.Gate == nil || cfg.Streams.place == nil {
+		return fmt.Errorf("origintxn: the engine needs the closure's order, a gate, and streams that write through that order")
 	}
 	return nil
 }
 
 // Advance goes on after the Order moved: a turn came, was refused, or the Order
-// is poisoned. Without an Order it does nothing that Handle does not do.
+// is poisoned.
 func (s *Sequencer) Advance() {
 	if s.err == nil && s.active != nil && s.active.turn.State() == TurnFailed {
 		s.fail(fmt.Errorf("%w: %w", errFailed, s.active.turn.Err()))
@@ -144,11 +147,11 @@ func (s *Sequencer) fail(err error) {
 
 // Together makes one run of everything that queue submits: works that need
 // their order, as a session and the affinity copies that it brings. An error
-// means that none of it was submitted. Without an Order the FIFO does the same.
+// means that none of it was submitted.
 func (s *Sequencer) Together(queue func() error) error { return s.together(false, queue) }
 
 func (s *Sequencer) together(first bool, queue func() error) error {
-	if s.cfg.Order == nil || s.group != nil {
+	if s.group != nil {
 		return queue()
 	}
 	r := &run{request: RunRequest{First: first}}
@@ -203,15 +206,19 @@ func (s *Sequencer) describe(r *RunRequest, w work) {
 		origin, volume, operation = w.req.Origin, w.id.Request.Session.Anchor, w.req.Operation
 		session = w.req.Session
 		r.Slots += s.phaseLimit()
-		r.Bytes += s.phaseLimit() * s.slotBytes(w.content())
+		slot := s.slotBytes(w.content())
+		r.Bytes, r.Largest = r.Bytes+s.phaseLimit()*slot, max(r.Largest, slot)
 		r.Transaction = true
-		r.Partner = r.Partner || w.req.Origin == s.cfg.Authority.Sequencer
-		r.Decided = r.Decided || w.adopted != nil && w.adopted.commit
+		r.from(w.req.Origin, s.cfg.Authority.Sequencer)
+		if w.adopted != nil && w.adopted.commit {
+			r.Decided, r.Committed = true, append(r.Committed, w.id)
+		}
 	case *single:
 		origin, volume, operation = w.ordinary.Origin, w.ordinary.Volume, w.ordinary.Operation
-		r.Partner = r.Partner || w.ordinary.Origin == s.cfg.Authority.Sequencer
+		r.from(w.ordinary.Origin, s.cfg.Authority.Sequencer)
 		r.Slots += maxReissue
-		r.Bytes += maxReissue * s.slotBytes(setupContent+w.content)
+		slot := s.slotBytes(setupContent + w.content)
+		r.Bytes, r.Largest = r.Bytes+maxReissue*slot, max(r.Largest, slot)
 	case *barrier:
 		operation = w.b.Operation
 	}
@@ -222,6 +229,10 @@ func (s *Sequencer) describe(r *RunRequest, w work) {
 		r.Session = record.UUID{}
 	}
 	r.Operations = append(r.Operations, operation)
+}
+
+func (r *RunRequest) from(origin, sequencer record.Launch) {
+	r.Partner, r.Remote = r.Partner || origin == sequencer, r.Remote || origin != sequencer
 }
 
 // phaseLimit bounds the slots of one transaction, reissues included.
@@ -255,21 +266,18 @@ func (w *single) refused(*Sequencer) {
 	}
 }
 
-// take makes the next work the holder: from the FIFO, or from the run that has
-// the Order's turn.
+// take makes the next work of the run that has the Order's turn the holder.
 func (s *Sequencer) take() bool {
-	if s.cfg.Order == nil {
-		if len(s.queue) == 0 {
-			return false
-		}
-		s.holder, s.queue = s.queue[0], s.queue[1:]
-		return true
-	}
 	for s.err == nil {
 		if s.active == nil && !s.activate() {
 			return false
 		}
 		r := s.active
+		if !r.entered && r.tooEarly(s) {
+			r.refuse(s)
+			s.leave()
+			continue
+		}
 		if !r.entered {
 			ok, err := s.cfg.Gate.Enter(r.request)
 			r.asked = err == nil
@@ -277,6 +285,9 @@ func (s *Sequencer) take() bool {
 				r.refuse(s)
 				s.leave()
 				continue
+			}
+			if r.request.First {
+				r.turn.Waits(err)
 			}
 			if err != nil || !ok {
 				return false
@@ -290,6 +301,17 @@ func (s *Sequencer) take() bool {
 		s.leave()
 	}
 	return false
+}
+
+// tooEarly reports a new transaction whose session lacks the affinity. It was queued behind
+// the run that should have published it, and the Order refused that one. Nothing of the
+// transaction was claimed, so it may come again; a claim could only be rejected for good.
+func (r *run) tooEarly(s *Sequencer) bool {
+	if len(r.works) == 0 {
+		return false
+	}
+	t, ok := r.works[0].(*txn)
+	return ok && t.adopted == nil && !s.affine(t)
 }
 
 // dropRefused answers for every run that the Order took back, also behind a run that
@@ -350,36 +372,22 @@ func (s *Sequencer) leave() {
 	}
 }
 
-// slot is the place of the next grant in the closure's order.
-func (s *Sequencer) slot() (record.OrderedSlot, *record.SelectedRef) {
-	if s.active != nil {
-		return s.active.turn.Next()
-	}
-	return record.OrderedSlot{Authority: s.hash, Sequencer: s.cfg.Authority.Sequencer, Serial: s.serial + 1}, s.prev
-}
+// slot is the place of the active run's next grant in the closure's order.
+func (s *Sequencer) slot() (record.OrderedSlot, *record.SelectedRef) { return s.active.turn.Next() }
 
 // placeGrant and placeSelection are how the engine's own frames are written: by the
-// turn, which checks their slot, or like every other frame of A.
+// turn, which checks their slot.
 func (s *Sequencer) placeGrant(slot record.OrderedSlot) Placer {
-	if s.active == nil {
-		return s.cfg.Streams.place
-	}
 	return func(volume record.UUID, encode Encode) error { return s.active.turn.Grant(slot, volume, encode) }
 }
 
 func (s *Sequencer) placeSelection(slot record.OrderedSlot) Placer {
-	if s.active == nil {
-		return s.cfg.Streams.place
-	}
 	return func(volume record.UUID, encode Encode) error { return s.active.turn.Select(slot, volume, encode) }
 }
 
 // resolved records a protected slot for the end of the run.
 func (s *Sequencer) resolved(o record.Launch, selected record.SelectedRef, result record.NormalRef) {
 	r := s.active
-	if r == nil {
-		return
-	}
 	r.last = &selected
 	if r.sources == nil {
 		r.sources = map[record.OriginStream]record.SourceCoverage{}
@@ -391,22 +399,19 @@ func (s *Sequencer) resolved(o record.Launch, selected record.SelectedRef, resul
 
 // visibility is the generation of a transaction whose view barrier has slot.
 func (s *Sequencer) visibility(slot record.OrderedSlot) uint64 {
-	if s.cfg.Order == nil {
-		return s.generation + 1
-	}
 	return s.cfg.Order.Base() + slot.Serial
 }
 
-// waits reports a frame that found no room under an Order: nothing was written,
+// waits reports a frame that found no room: nothing was written,
 // so the same step is tried again after the next Advance.
 func (s *Sequencer) waits(err error) bool {
-	return s.active != nil && errors.Is(err, segment.ErrNoRoom)
+	return errors.Is(err, segment.ErrNoRoom)
 }
 
 // orderedClose refuses a close behind a floor that is still under way: as two runs
 // they could change places.
 func (s *Sequencer) orderedClose(id fsapi.SessionID) error {
-	if r := s.retired[id]; s.cfg.Order != nil && s.group == nil && r != nil && r.pending > 0 {
+	if r := s.retired[id]; s.group == nil && r != nil && r.pending > 0 {
 		return ErrSessionState
 	}
 	return nil
@@ -414,7 +419,7 @@ func (s *Sequencer) orderedClose(id fsapi.SessionID) error {
 
 // orderedAffinity refuses copies that would have no slot before them.
 func (s *Sequencer) orderedAffinity() error {
-	if s.cfg.Order != nil && s.cfg.Order.Head() == nil && (s.group == nil || len(s.group.works) == 0) {
+	if s.cfg.Order.Head() == nil && (s.group == nil || len(s.group.works) == 0) {
 		return fmt.Errorf("origintxn: affinity before the first slot; submit it together with its session")
 	}
 	return nil

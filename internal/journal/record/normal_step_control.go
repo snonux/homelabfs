@@ -2,7 +2,9 @@ package record
 
 import (
 	"bytes"
+	"fmt"
 	"reflect"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 )
@@ -71,7 +73,7 @@ type StepRefusal struct {
 	Detail      string `wire:"max=1024"` // for a person
 }
 
-// Verdicts of a StepRefusal. A larger one is of a later version; see ReadVerdict.
+// Verdicts of a StepRefusal. A larger one is of a later version; see Read.
 const (
 	StepBusy uint8 = iota + 1
 	StepNotYet
@@ -86,6 +88,7 @@ const (
 	StepWaitsFloor
 	StepWaitsWork
 	StepWaitsRoom
+	StepNotShown // the asker has no name for it: its right could not be looked up yet
 )
 
 // Reasons of StepNever. The first seven are those of participant.Reason.
@@ -116,15 +119,81 @@ const (
 	StepPersonRevisionAhead
 	StepPersonAttemptUnknown
 	StepPersonOther
+	StepPersonEmergency
+	StepPersonRefused // all that an asker without the right is told
 )
 
-// ReadVerdict is the verdict as this version reads it: one that it does not know is
-// StepPerson, never anything milder.
-func (r StepRefusal) ReadVerdict() uint8 {
-	if r.Verdict > StepOtherLaunch {
-		return StepPerson
+// Read is the verdict and its reason as this version reads them. known is false if either is of
+// a later version. What it does not know is a refusal that needs a person, never an answer and
+// never a wait: StepPerson with reason 0, as reasons are counted per verdict and the number means
+// nothing here. Only StepNever stays what it is, with the number of its reason, which names
+// nothing. Whoever decides by a refusal asks this and not the fields, which are for showing.
+func (r StepRefusal) Read() (verdict uint8, reason uint16, known bool) {
+	named, known := stepFields(r.Verdict, r.Reason)
+	switch {
+	case known && (named&stepReason != 0) == (r.Reason != 0):
+		return r.Verdict, r.Reason, true
+	case r.Verdict == StepNever:
+		return StepNever, r.Reason, false
 	}
-	return r.Verdict
+	return StepPerson, 0, false
+}
+
+var stepVerdicts = [...]string{StepBusy: "BUSY", StepNotYet: "NOT_YET", StepNever: "NEVER", StepPerson: "PERSON", StepOtherLaunch: "OTHER_LAUNCH"}
+
+var stepReasons = map[uint8][]string{
+	StepNotYet: {"coordination", "startup-floor", "work", "no-room", "not-shown"},
+	StepNever: {"registry-revision", "counters-exhausted", "retired", "invalid-promise", "answer-too-large", "conflict-too-large",
+		"two-predecessors-of-one-volume", "not-the-controller", "attempt-differs", "not-reserved"},
+	StepPerson: {"damage", "newer-format", "store-full", "store-failed", "promise-gone", "other-request", "unknown-predecessor",
+		"coordination-denied", "coordination-unreadable", "revision-ahead", "attempt-unknown", "other", "emergency", "refused"},
+}
+
+// Name is what a person is shown, such as NEVER(registry-revision). One of a later version has
+// the verdict that Read gives it, and its numbers.
+func (r StepRefusal) Name() string {
+	verdict, reason, known := r.Read()
+	switch {
+	case !known:
+		return fmt.Sprintf("%s(unknown %d.%d)", stepVerdicts[verdict], r.Verdict, r.Reason)
+	case reason == 0:
+		return stepVerdicts[verdict]
+	}
+	return stepVerdicts[verdict] + "(" + stepReasons[verdict][reason-1] + ")"
+}
+
+// StepDetail makes an error fit for StepRefusal.Detail, whatever is in it: a body that does
+// not encode would be silence. Joined errors have line ends, which become "; ".
+func StepDetail(err error) string {
+	if err == nil {
+		return ""
+	}
+	const cut = "..."
+	var out strings.Builder
+	gap := false
+	for _, r := range err.Error() { // a byte that is no UTF-8 comes as U+FFFD
+		if r == '\n' || r == '\r' {
+			gap = out.Len() > 0
+			continue
+		}
+		if unicode.IsControl(r) {
+			r = ' '
+		}
+		text := string(r)
+		if gap {
+			text, gap = "; "+text, false
+		}
+		if out.Len()+len(text) > MaxStepDetail {
+			whole := out.String()
+			for len(whole) > MaxStepDetail-len(cut) {
+				_, n := utf8.DecodeLastRuneInString(whole)
+				whole = whole[:len(whole)-n]
+			}
+			return whole + cut
+		}
+		out.WriteString(text)
+	}
+	return out.String()
 }
 
 // StepControl reports whether payload is one of kinds 49 to 51.
@@ -239,6 +308,9 @@ func stepFields(verdict uint8, reason uint16) (named uint8, known bool) {
 	case StepBusy:
 		return stepWaiting | stepDetail, true
 	case StepNotYet:
+		if reason == StepNotShown {
+			return stepReason, true
+		}
 		return stepReason | stepWaiting | stepDetail, reason <= StepWaitsRoom
 	case StepNever:
 		named = stepReason | stepPredecessor
@@ -251,10 +323,13 @@ func stepFields(verdict uint8, reason uint16) (named uint8, known bool) {
 		return named, reason <= StepNeverReserved
 	case StepPerson:
 		named = stepReason | stepDetail
-		if reason == StepPersonRevisionAhead {
+		switch reason {
+		case StepPersonRevisionAhead:
 			named |= stepOwn
+		case StepPersonRefused:
+			named = stepReason
 		}
-		return named, reason <= StepPersonOther
+		return named, reason <= StepPersonRefused
 	case StepOtherLaunch:
 		return 0, true
 	}
@@ -297,6 +372,10 @@ func validateStepRefusal(v StepRefusal) error {
 		if f.set && named&f.field == 0 {
 			return failure("StepRefusal." + f.name + ": not of this verdict and reason")
 		}
+		// Zero is no registry revision, and without the number nobody can act on the reason.
+		if !f.set && named&f.field&(stepKept|stepOwn) != 0 {
+			return failure("StepRefusal." + f.name + ": missing")
+		}
 	}
 	return nil
 }
@@ -321,7 +400,8 @@ func stepContext(h ControlHeader, payload any) error {
 // CheckStepReply checks a StepAnswer or StepRefusal against the exact StepAsk that it
 // replies to: the same Ask on the same session in the other direction, with the same
 // authority and closure; a refusal also names its attempt and step, and no predecessor
-// that was not asked for. What a stored answer says is participant.ReadResponse's to check.
+// that was not asked for, and is not OTHER_LAUNCH from the launch that was asked: the asker
+// would leave a living launch to its exclusion. What a stored answer says is participant.ReadResponse's to check.
 func CheckStepReply(ask, reply NormalControl) error {
 	q, ok := ask.Payload.(StepAsk)
 	if !ok {
@@ -354,6 +434,8 @@ func CheckStepReply(ask, reply NormalControl) error {
 			return failure("step reply: StepRefusal.Attempt differs")
 		case a.Step != q.Step:
 			return failure("step reply: StepRefusal.Step differs")
+		case a.Verdict == StepOtherLaunch && r.Sender == q.To:
+			return failure("step reply: StepRefusal.Verdict: OTHER_LAUNCH from the launch that was asked")
 		case a.Predecessor == Hash{}:
 			return nil
 		}

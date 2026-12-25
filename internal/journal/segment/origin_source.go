@@ -44,6 +44,7 @@ type OriginSource struct {
 	reserve    bool // see ReserveRelease
 	slots      map[record.NormalRef]openSlot
 	sets       map[record.UUID]openSet
+	run        *runRoom                              // see KeepRun
 	expected   int                                   // see ExpectGrants
 	foreign    map[record.OriginStream]foreignStream // see checkpointRoom
 	copies     map[record.OriginStream]bool          // see ExpectCopies
@@ -300,6 +301,24 @@ func (s *OriginSource) Next() uint64 {
 	return next
 }
 
+// LastFrame returns the last frame of the verified suffix, read back from the disk, or nil
+// if the suffix has none: nothing was ever written, or all of it was trimmed (Next tells).
+func (s *OriginSource) LastFrame(ctx context.Context) (*record.NormalRef, error) {
+	first, next := s.bounds()
+	if first == next {
+		return nil, nil
+	}
+	data, err := s.readFrame(ctx, next-1)
+	if err != nil {
+		return nil, err
+	}
+	ref, err := record.NormalReference(data)
+	if err != nil {
+		return nil, err
+	}
+	return &ref, nil
+}
+
 // Err returns the failure after which this source refuses every append, or
 // nil. Only a new open of the directory gets past it.
 func (s *OriginSource) Err() error {
@@ -323,7 +342,7 @@ func (s *OriginSource) readRef(ctx context.Context, ref record.NormalRef) ([]byt
 		return nil, err
 	}
 	if actual != ref {
-		return nil, fmt.Errorf("origin source exact reference mismatch: %w", ErrCorrupt)
+		return nil, fmt.Errorf("origin source exact reference mismatch: %w", errOtherFrame)
 	}
 	return data, nil
 }

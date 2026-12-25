@@ -225,7 +225,7 @@ are further keys allowed only with `all_origin:true` and read only by
   A restarted A, which refuses its authority for the data on its disk, says both too. While A runs it writes damaged files of its newest checkpoint again (`a damaged file is written again` in the log); after a restart it cannot, see below.
 - `all_origin_nameless_end` (bool, needs `all_origin_retirement`; [tg5](../design/Core-client-receipts.md#the-space-of-an-object-without-a-name-tg5)): in A's view a file ends with its last name, and a removed name leaves no trace, so ordinary use no longer fills a volume; the ledger still does, after about 10,900 saves by rename.
   **A program in another guest that has the file open gets `STALE`, also for bytes that it saved with `fsync`.** Set it on every node or on none, before the volume's first write: it is fixed for that volume, and a checkpoint of the other setting is refused: the log of A, also of a restarted one, names the key, and `ledger` says `MISSING(all_origin_nameless_end)`, or `REFUSED(...)` if the key is set and was not. Before the first checkpoint nothing notices a change. Older software refuses the checkpoints (version 4).
-- `all_origin_takeover` (bool, needs `all_origin_retirement`, `all_origin_readiness` and the etcd keys): will let this node ask and answer the messages of a [takeover](Takeover/12-participant-messages.md). **It has no effect yet:** it is read and checked, and nothing is offered or sent.
+- `all_origin_takeover` (bool, needs `all_origin_retirement`, `all_origin_readiness` and the etcd keys): will let this node ask and answer the messages of a [takeover](Takeover/12-participant-messages.md). So far it takes the greeting of a takeover session, but reads and sends nothing on one. And a node whose authority is closed runs on without it, serves nothing, and says [why](Replication-protocol-W1-config.md#not-installed-ad5-t6). Taking the key away opens no gate that an answer [stopped](Takeover/12-participant-messages.md#a-stored-answer-holds-the-node).
 
 ### What a full disk does
 
@@ -265,8 +265,7 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
   checked (operator's duty). Port 1024-65535, not 2049.
 - `nfs_client` (one address, required): the only admitted client, same
   family, not the listen address. Its source ports must be below 1024.
-- `nfs_logical_bytes` (required): the volume budget, checked by
-  `nfsbudget.New` (4-128 MiB in whole MiB).
+- `nfs_logical_bytes` (required): the volume budget, 4-128 MiB in whole MiB (`nfsbudget.New`).
 - `nfs_max_connections` (optional, 1-16, default 4).
 - `nfs_unpinned_reads` (optional, default false; task `3d5`): LOOKUP and READ
   journal no pin, so reading uses up no history
@@ -278,8 +277,8 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
   [starts it again, once](CSI-supervisor.md#one-restart-after-a-kill). Not run on any host yet.
   `mkdir`, `ln`, `rm`, `rmdir` and `mv` in the guest can then report an error although they worked, and
   a repeated `rm` or `mv` can hit a name made anew: [calls that are sent again](../design/Restart-after-kill.md#a-call-that-is-sent-again).
-- `nfs_csi` (absolute path, optional; needs the keys above): CSI publication,
-  below.
+- <a id="remove-old-workspaces"></a>`remove_old_workspaces` (optional, default `false`; refused with `trim`): `nfs-serve` [removes the workspaces](Durability/06-old-workspaces.md) that earlier starts left. **It deletes, and nothing undoes that.** Off, the log says what would go.
+- `nfs_csi` (absolute path, optional; needs the keys above): CSI publication, below.
 
 <a id="nfs-csi"></a>**CSI publication (`sa5`), off by default.** `nfs_csi` names a
 second private JSON file (mode 0600). With it, `nfs-serve` serves the volume only
@@ -527,7 +526,7 @@ daemons from opening the same source writer. It remains held through service
 close. Each recovery creates a new UUID-named private workspace and replays the
 verified genesis history. The logical root/allocation identities survive; old
 serving handles and generations do not. All prior workspaces remain, including
-failed attempts. Allocation reservations live outside these fresh workspaces;
+failed attempts, but for the key [`remove_old_workspaces`](#remove-old-workspaces). Allocation reservations live outside these fresh workspaces;
 one lasts only as long as its create, and a start removes leftovers (task vb5,
 [Durability](Durability.md#removal-of-reservation-files-task-vb5-2026-12-22)).
 No other cleanup/GC is implicit.

@@ -49,6 +49,26 @@ type ReplicationLag struct {
 	Copies        []RefusedCopy `json:"refused_copies,omitempty"`
 	CopiesOmitted int           `json:"refused_copies_omitted,omitempty"`
 	Etcd          *EtcdWatch    `json:"etcd,omitempty"`
+	// NotInstalled is there with all_origin_takeover while no authority is installed.
+	NotInstalled *NotInstalled `json:"not_installed,omitempty"`
+}
+
+// NotInstalled is why a node with all_origin_takeover runs without an authority
+// (docs/spec/Replication-protocol-W1-config.md, "Not installed"). It serves nothing, and
+// nothing here opens anything. Reason has been the same from Since on, Error is its text. Floor
+// is the startup floor (P3), which the node goes on completing. WaitingSince and
+// WaitingSeconds, of the monotonic clock of this launch, are there while no grant read was
+// answered, with the LastError of one. BlockedAttempts counts takeover attempts of which a
+// stored answer cannot be read.
+type NotInstalled struct {
+	Reason          string `json:"reason"`
+	Since           string `json:"since"`
+	Error           string `json:"error,omitempty"`
+	Floor           string `json:"floor"`
+	WaitingSince    string `json:"waiting_since,omitempty"`
+	WaitingSeconds  uint64 `json:"waiting_seconds,omitempty"`
+	LastError       string `json:"last_error,omitempty"`
+	BlockedAttempts int    `json:"blocked_attempts,omitempty"`
 }
 
 // EtcdWatch is what a node with all_origin_etcd_watch last saw of etcd. It admits, stops and

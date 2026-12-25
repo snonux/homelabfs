@@ -66,6 +66,9 @@ type EmergencyBoot struct {
 	Authorizer func(normal transport.Authorizer) (transport.Authorizer, error)
 	// Install runs after the endpoint exists and before it listens.
 	Install func(sessions EmergencySessions) error
+	// Barred tells why the gate is not in normal mode now, or nil. It never waits. Needed
+	// with ReplicationConfig.Takeover, whose session asks no Authorizer.
+	Barred func() error
 }
 
 // ErrEmergencyActive refuses a normal authority while the emergency boot
@@ -91,6 +94,7 @@ type Node struct {
 	exchange    *placementExchange     // with Placement and Carrier (W6), or nil
 	client      *Client                // ReplicationConfig.Client (9d5), or nil
 	grants      promise.GrantReader    // the promise startup grant read, or nil
+	takeover    *takeoverStart         // ReplicationConfig.Takeover (T6), or nil
 	transitions []attachedTransition   // AttachTransition (W1), guarded by mu
 	participant *TransitionParticipant // Node.TransitionParticipant (task 255), or nil
 	services    []io.Closer
@@ -99,6 +103,7 @@ type Node struct {
 	formationMu sync.Mutex // serializes the formation steps (W1)
 
 	emergencyActive bool                 // EmergencyBoot.Active: no normal authority
+	emergencyBarred func() error         // EmergencyBoot.Barred, or nil without the gate
 	authorizer      transport.Authorizer // what the endpoint was built with
 
 	installMu     sync.Mutex // serializes InstallAuthority
@@ -106,7 +111,8 @@ type Node struct {
 	journal       segment.Backend // ClientOptions.Journal, or nil: no check for earlier data
 	earlierMu     sync.Mutex      // guards earlier; a transition looks without installMu
 	earlier       earlierFinding
-	closed        bool // guarded by mu
+	answered      answeredGates // without Takeover: the answers of an earlier launch with it
+	closed        bool          // guarded by mu
 	closeOnce     sync.Once
 	closeErr      error // written inside closeOnce
 }
@@ -139,13 +145,13 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 	n := &Node{lifetime: lifetime}
 	var boot *EmergencyBoot
 	if cfg.Emergency != nil {
-		if boot, err = cfg.Emergency(ctx, lifetime.Identity()); err == nil && (boot == nil || boot.Authorizer == nil || boot.Install == nil || !cfg.Transport.Normal) {
+		if boot, err = cfg.Emergency(ctx, lifetime.Identity()); err == nil && (boot == nil || boot.Authorizer == nil || boot.Install == nil || !cfg.Transport.Normal || boot.Barred == nil && cfg.Replication.Takeover != nil) {
 			err = fmt.Errorf("the emergency boot gate needs a normal endpoint and a complete decision")
 		}
 		if err != nil {
 			return nil, errors.Join(err, n.Close())
 		}
-		n.emergencyActive = boot.Active
+		n.emergencyActive, n.emergencyBarred = boot.Active, boot.Barred
 	}
 	if err = n.startReplication(ctx, cfg.Replication, registry.Cluster(), cfg.ControlDir); err != nil {
 		return nil, errors.Join(err, n.Close())
@@ -200,8 +206,8 @@ func (n *Node) normalAuthorizer(t *transport.Config) error {
 // stays unready and InstallAuthority retries (fail closed).
 func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, clusterID fsapi.UUID, controlDir string) error {
 	if !c.Enabled {
-		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil || c.Retention != nil || c.Readiness != nil || c.Promises != nil || c.Placement != nil || c.SnapshotGate || c.Checkpoints != nil || c.Client != nil {
-			return fmt.Errorf("replication role state, carrier, delivery, retention, readiness, promises, placement, snapshot gate, checkpoints or client path without the all-origin wiring enabled")
+		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil || c.Retention != nil || c.Readiness != nil || c.Promises != nil || c.Placement != nil || c.SnapshotGate || c.Checkpoints != nil || c.Client != nil || c.Takeover != nil {
+			return fmt.Errorf("replication role state, carrier, delivery, retention, readiness, promises, placement, snapshot gate, checkpoints, client path or takeover start without the all-origin wiring enabled")
 		}
 		return nil
 	}
@@ -221,10 +227,14 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 	if err := n.startPromises(ctx, controlDir, clusterID, c.Promises); err != nil {
 		return err
 	}
+	if err := n.startTakeover(ctx, controlDir, clusterID, c.Takeover); err != nil {
+		return err
+	}
 	if c.AuthorityFile == "" {
 		return fmt.Errorf("replication enabled without an authority file")
 	}
 	n.authorityFile = c.AuthorityFile
+	n.answered.controlDir, r.before = controlDir, n.beforeInstall
 	if err := n.takeJournal(c.Client); err != nil {
 		return err
 	}
@@ -272,14 +282,19 @@ func (n *Node) installAtStart(ctx context.Context, clusterID fsapi.UUID) error {
 		return nil // not installed: unready, serves nothing
 	case authority.Cluster != clusterID:
 		return fmt.Errorf("installed authority names another cluster")
-	case n.refuseEarlierData(ctx, authority) != nil:
+	case n.takeover != nil:
+		if held, err := n.installOrHold(ctx, authority); !held {
+			return err
+		}
+		return nil // the node runs on without it (Held)
+	case n.refuseStoppedGates(ctx, authority) != nil, n.refuseEarlierData(ctx, authority) != nil:
 		return nil // unready, serves nothing; InstallAuthority reports why
 	case n.promiseStartup(ctx, authority) != nil:
 		return nil // promise floor not ready: unready, serves nothing
 	}
 	// The install looks at the disk once more. What only that look meets, a read error,
 	// holds the node back as the first look does.
-	if err := n.repl.Install(authority); !errors.Is(err, ErrEarlierData) {
+	if err := n.repl.Install(authority); !errors.Is(err, ErrEarlierData) && !errors.Is(err, ErrStoppedGates) {
 		return err
 	}
 	return nil
@@ -295,7 +310,11 @@ func (n *Node) startCarrier(c ReplicationConfig) (ReplicationConfig, error) {
 	if c.Roles == nil || c.Roles.Carrier != nil {
 		return c, fmt.Errorf("a session carrier needs role state without a carrier")
 	}
-	carrier, err := NewSessionCarrier(CarrierConfig{Replication: n.repl, Planner: c.Carrier.Planner, Observe: c.Carrier.Observe})
+	cfg := CarrierConfig{Replication: n.repl, Planner: c.Carrier.Planner, Observe: c.Carrier.Observe}
+	if c.Roles.runs != nil {
+		cfg.Order = n.repl.order.end.Load
+	}
+	carrier, err := NewSessionCarrier(cfg)
 	if err != nil {
 		return c, err
 	}

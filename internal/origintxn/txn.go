@@ -82,7 +82,7 @@ func (s *Sequencer) Execute(r Request) {
 	}
 	t := newTxn(r, id)
 	s.txns[id.Request] = t
-	_ = s.enqueue(t) // refused answers it
+	_ = s.submit(t) // refused answers it
 }
 
 func newTxn(r Request, id record.TxnID) *txn {
@@ -195,7 +195,7 @@ func (t *txn) resolve(s *Sequencer) {
 				code = fsapi.PlacementConflict
 			}
 		}
-		if _, ok := s.affinity[t.id.Request.Session.Anchor]; !ok || len(s.affinity) != len(members) {
+		if !s.affine(t) {
 			code = fsapi.PlacementConflict
 		}
 	}
@@ -211,13 +211,19 @@ func (t *txn) resolve(s *Sequencer) {
 		}
 	}
 	slices.SortFunc(t.participants, func(a, b record.UUID) int { return bytes.Compare(a[:], b[:]) })
-	if s.cfg.Order != nil && !t.fits(s) {
+	if !t.fits(s) {
 		t.reject = uint16(fsapi.ResourceLimit)
 		return
 	}
 	if s.cfg.Bug == BugPrepare {
 		t.skip = &t.participants[len(t.participants)-1]
 	}
+}
+
+// affine reports that the closure's affinity is protected, for the session of t too.
+func (s *Sequencer) affine(t *txn) bool {
+	_, ok := s.affinity[t.id.Request.Session.Anchor]
+	return ok && len(s.affinity) == len(s.members())
 }
 
 // rejected protects the REJECTED result of a preflight failure; no bind

@@ -49,11 +49,11 @@ func TestSelfReportOfNFSServe(t *testing.T) {
 	var raw string
 	awaitCLI(t, "the answers of the disk", func() bool {
 		n, raw = nfsStatus(t, file)
-		return n.DiskBytes != nil && n.Host != nil && n.Host.FSFreeBytes != nil && n.BinarySHA256 != ""
+		return n.DiskBytes != nil && n.OldWorkspacesKept != nil && n.Host != nil && n.Host.FSFreeBytes != nil && n.BinarySHA256 != ""
 	})
 	order := []string{"enabled", "listen", "client", "max_connections", "logical_bytes", "epoch", "serving", "domain_closed", "open_connections", "accepted_connections",
 		"refused_connections", "limited_connections", "calls", "jukebox_replies", "dropped_replies", "leaked_references", "root_file_id", "binary_sha256",
-		"used_bytes", "disk_bytes", "history_disk_bytes", "disk_age_seconds", "reserve_bytes", "host"}
+		"used_bytes", "disk_bytes", "history_disk_bytes", "disk_age_seconds", "reserve_bytes", "old_workspaces_removed", "old_workspaces_kept", "host"}
 	d, at := json.NewDecoder(strings.NewReader(raw)), 0
 	_, _ = d.Token()
 	for d.More() {

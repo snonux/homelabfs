@@ -26,15 +26,16 @@ import (
 // The Machine never calls the engine. A Step that gives a run its turn says so,
 // and the caller then calls origintxn.Sequencer.Advance.
 
-// framesPerSlot is what A writes for one phase slot at most: grant and
+// FramesPerSlot is what A writes for one phase slot at most: grant and
 // certificate, and three frames more as M or as O.
-const framesPerSlot = 5
+const FramesPerSlot = 5
 
-// Reserver is a Ledger that can keep room for bytes of frames to come. The run's
-// frames use it up; nobody else's may. segment.ErrNoRoom refuses, and then nothing is
-// kept; ErrNeverFits says that no trim will help.
+// Reserver is a Ledger that can keep room for the frames of a run. The run's frames use
+// it up; nobody else's may. segment.ErrNoRoom refuses, and then nothing is kept;
+// segment.ErrNeverFits says that no trim will help. *segment.OriginSource has it, and all
+// that writes to one passes it on.
 type Reserver interface {
-	Reserve(bytes int) (release func(), err error)
+	KeepRun(segment.RunRoom) (release func(), err error)
 }
 
 // ErrNeverFits is a run that is larger than a whole stream of A. A successor whose first
@@ -49,6 +50,7 @@ type runs struct {
 	held    *turn
 	head    *record.SelectedRef // the last protected slot, ordinary or phase
 	given   bool                // a phase grant went out
+	wrote   int64               // bytes of all phase frames, in all streams
 	row     row                 // what B lacks of it
 	order   record.UUID         // of B's word (PartnerSays); zero: none yet
 	off     error               // no run and no write of A's begins under this authority any more
@@ -70,6 +72,7 @@ type certificate struct {
 // turn is one run at the Machine. It implements origintxn.Turn.
 type turn struct {
 	m        *Machine
+	holder   func() context.Context // of the stream lock (HeldBy)
 	lease    *admission.Lease
 	request  origintxn.RunRequest
 	refused  bool
@@ -162,6 +165,16 @@ func (m *Machine) Spent() bool { return m.gave || m.poisoned }
 // cannot carry phase slots yet, must refuse.
 func (m *Machine) GaveRun() bool { return m.runs.gave() }
 
+// RunBytes is what all phase frames have that A wrote under this authority. For work of A's
+// own B retains at most these: the fragment with its grant, the choice, the certificate and
+// the result.
+func (m *Machine) RunBytes() int64 {
+	if m.runs == nil {
+		return 0
+	}
+	return m.runs.wrote
+}
+
 // Head implements origintxn.Order.
 func (m *Machine) Head() *record.SelectedRef {
 	if m.runs == nil {
@@ -225,10 +238,21 @@ func (m *Machine) Last() *record.SelectedRef {
 	return m.runs.head
 }
 
+// RunHolds reports that slot is the last one granted to the run that holds the closure now.
+// Before that run ends, no other holder's grant goes out. False for a run that cannot end,
+// as its B is lost.
+func (m *Machine) RunHolds(slot record.OrderedSlot) bool {
+	return m.runs != nil && m.runs.held != nil && m.runs.held.granted > 0 && m.runs.held.slot == slot && !m.stuck()
+}
+
 // SubmitRun implements origintxn.Order: it queues a run in the same fair queue as
 // requests and barriers. A First run gets the closure at once, and is refused
 // unless nothing came before it.
 func (m *Machine) SubmitRun(r origintxn.RunRequest) (origintxn.Turn, error) {
+	return m.submitRun(r, context.Background)
+}
+
+func (m *Machine) submitRun(r origintxn.RunRequest, holder func() context.Context) (origintxn.Turn, error) {
 	switch {
 	case m.runs == nil:
 		return nil, reject(fsapi.Unsupported, "runs are disabled")
@@ -240,7 +264,7 @@ func (m *Machine) SubmitRun(r origintxn.RunRequest) (origintxn.Turn, error) {
 		return nil, errTaken
 	case m.runs.blocked():
 		return nil, errPartner
-	case len(r.Operations) == 0 || r.Slots < 0 || r.Bytes < 0 || !r.Origin.Incarnation.Valid() || m.runs.ledgers[r.Volume] == nil:
+	case len(r.Operations) == 0 || r.Slots < 0 || r.Bytes < 0 || r.Largest < 0 || r.Largest > r.Bytes || !r.Origin.Incarnation.Valid() || m.runs.ledgers[r.Volume] == nil:
 		return nil, reject(fsapi.Invalid, "malformed run")
 	case !slices.Contains(m.config.Authority.Admitted, r.Origin.Node):
 		return nil, reject(fsapi.Permission, "origin not admitted")
@@ -262,9 +286,12 @@ func (m *Machine) SubmitRun(r origintxn.RunRequest) (origintxn.Turn, error) {
 	}
 	r.Operations = slices.Clone(r.Operations)
 	if r.Bytes == 0 { // it does not say: count each frame as the largest
-		r.Bytes = r.Slots * framesPerSlot * record.MaxFrame
+		r.Bytes, r.Largest = r.Slots*FramesPerSlot*record.MaxFrame, record.MaxFrame
 	}
-	t := &turn{m: m, lease: lease, request: r, written: map[record.UUID]int{}}
+	if r.Largest == 0 {
+		r.Largest = r.Bytes
+	}
+	t := &turn{m: m, holder: holder, lease: lease, request: r, written: map[record.UUID]int{}}
 	if !r.First {
 		m.runs.queued[lease] = t
 		return t, nil
@@ -273,6 +300,9 @@ func (m *Machine) SubmitRun(r origintxn.RunRequest) (origintxn.Turn, error) {
 		return nil, errors.Join(reject(fsapi.Busy, "the closure is not free for its first run"), lease.Release())
 	}
 	m.runs.held = t
+	if r.Decided {
+		m.unfinished.Store(&Unfinished{Partner: m.config.Authority.OwnerPartner, Since: m.runs.inputs.Now(), Transactions: r.Committed, Why: m.runs.mayRun()})
+	}
 	return t, nil
 }
 
@@ -302,9 +332,11 @@ func (m *Machine) stepRun(ctx context.Context, lease *admission.Lease) (Event, b
 	if err := t.reserve(); err != nil {
 		r.noRoom = r.noRoom || errors.Is(err, segment.ErrNoRoom)
 		if t.request.First && errors.Is(err, ErrNeverFits) {
+			m.waitsFor(err)
 			return event, true, err
 		}
 		if t.request.First { // nobody may go before it
+			m.waitsFor(err)
 			m.waits(event.Operation)
 			if r.blocked() {
 				if e, denied, err := m.denyBehind(ctx); denied {
@@ -322,6 +354,7 @@ func (m *Machine) stepRun(ctx context.Context, lease *admission.Lease) (Event, b
 		return event, true, t.refuse()
 	}
 	t.ready, t.last, r.refusing = true, r.head, false
+	m.waitsFor(nil)
 	event.Kind = RunStarted
 	return event, true, nil
 }
@@ -334,10 +367,14 @@ func (t *turn) reserve() error {
 	if err := t.m.runs.mayRun(); err != nil {
 		return err
 	}
+	room := segment.RunRoom{Frames: t.request.Slots * FramesPerSlot, Bytes: int64(t.request.Bytes), Largest: int64(t.request.Largest)}
 	for _, v := range t.m.config.Authority.Volumes {
-		release, err := t.m.runs.ledgers[v.Volume].(Reserver).Reserve(t.request.Bytes)
+		release, err := t.m.runs.ledgers[v.Volume].(Reserver).KeepRun(room)
 		if err != nil {
 			t.release()
+			if errors.Is(err, segment.ErrNeverFits) {
+				return fmt.Errorf("%w: volume %v: %w", ErrNeverFits, v.Volume, err)
+			}
 			return err
 		}
 		t.releases = append(t.releases, release)
@@ -391,6 +428,20 @@ func (t *turn) Err() error {
 	return ErrPoisoned
 }
 
+// Waits implements origintxn.Turn. A lost B comes first: with it the run does not begin,
+// whatever the gate says.
+func (t *turn) Waits(why error) {
+	if t.stuck() {
+		return
+	}
+	t.m.waitsFor(why)
+	if u := t.m.unfinished.Load(); u != nil {
+		next := *u
+		next.AtGate = why != nil
+		t.m.unfinished.Store(&next)
+	}
+}
+
 // Next implements origintxn.Turn.
 func (t *turn) Next() (record.OrderedSlot, *record.SelectedRef) {
 	serial := uint64(1)
@@ -425,7 +476,7 @@ func (t *turn) Grant(slot record.OrderedSlot, volume record.UUID, encode origint
 	if t.granted >= t.request.Slots {
 		return reject(fsapi.Invalid, "phase grant beyond the run's room")
 	}
-	if _, err := t.m.place(volume, encode); err != nil {
+	if _, err := t.m.place(t.holder(), volume, encode); err != nil {
 		return err
 	}
 	t.m.gave, t.m.runs.given = true, true
@@ -443,7 +494,7 @@ func (t *turn) Select(slot record.OrderedSlot, volume record.UUID, encode origin
 		return reject(fsapi.Invalid, "certificate without its grant")
 	}
 	var raw []byte
-	ref, err := t.m.place(volume, func(n uint64) ([]byte, record.NormalRef, error) {
+	ref, err := t.m.place(t.holder(), volume, func(n uint64) ([]byte, record.NormalRef, error) {
 		frame, ref, err := encode(n)
 		raw = frame
 		return frame, ref, err
@@ -474,6 +525,9 @@ func (t *turn) End(last *record.SelectedRef, sources []record.SourceCoverage) er
 	t.release()
 	r := t.m.runs
 	r.held, r.head = nil, t.last
+	if t.decided() {
+		t.m.unfinished.Store(nil)
+	}
 	r.row.spill()
 	t.m.cover(sources)
 	return nil
@@ -491,11 +545,13 @@ func (t *turn) Fail(error) {
 // PlaceFrame is the origintxn.Placer of A's streams: A writes what it creates as M
 // or as O of a phase slot through the same ledgers as its grants.
 func (m *Machine) PlaceFrame(volume record.UUID, encode origintxn.Encode) error {
-	_, err := m.place(volume, encode)
+	_, err := m.place(context.Background(), volume, encode)
 	return err
 }
 
-func (m *Machine) place(volume record.UUID, encode origintxn.Encode) (record.NormalRef, error) {
+// place writes under the holder of the stream lock that ctx names. A holder's context is
+// never cut short by a caller that goes away: a half-done append would poison.
+func (m *Machine) place(ctx context.Context, volume record.UUID, encode origintxn.Encode) (record.NormalRef, error) {
 	if m.poisoned {
 		return record.NormalRef{}, ErrPoisoned
 	}
@@ -508,7 +564,7 @@ func (m *Machine) place(volume record.UUID, encode origintxn.Encode) (record.Nor
 		return ref, err
 	}
 	if t := m.runs.held; t != nil {
-		if t.written[volume]+len(raw) > t.request.Bytes {
+		if len(raw) > t.request.Largest || t.written[volume]+len(raw) > t.request.Bytes {
 			return ref, reject(fsapi.Invalid, "phase frame beyond the run's room")
 		}
 		t.written[volume] += len(raw)
@@ -518,8 +574,9 @@ func (m *Machine) place(volume record.UUID, encode origintxn.Encode) (record.Nor
 			}
 		}()
 	}
-	// Not cut short by a caller that goes away: a half-done append would poison.
-	err = m.installIn(context.Background(), ledger, ref, raw)
+	if err = m.installIn(ctx, ledger, ref, raw); err == nil {
+		m.runs.wrote += int64(len(raw))
+	}
 	return ref, err
 }
 
@@ -563,13 +620,13 @@ func (m *Machine) denyRuns() error {
 	return errors.Join(errs...)
 }
 
-// Reserve implements Reserver when the source does.
-func (s *StreamAllocator) Reserve(bytes int) (func(), error) {
+// KeepRun implements Reserver when the source does.
+func (s *StreamAllocator) KeepRun(room segment.RunRoom) (func(), error) {
 	if gated := s.gated.Load(); gated != nil {
 		return nil, *gated
 	}
 	if r, ok := s.source.(Reserver); ok {
-		return r.Reserve(bytes)
+		return r.KeepRun(room)
 	}
-	return nil, fmt.Errorf("%s: a source that keeps no room for runs: %w", errPrefix, segment.ErrNoRoom)
+	return nil, fmt.Errorf("%s: a source that keeps no room for runs: %w", errPrefix, segment.ErrNeverFits)
 }

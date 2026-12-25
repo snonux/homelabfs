@@ -2,23 +2,14 @@
 
 package daemoncli
 
-import (
-	"os"
-	"testing"
-)
+import "testing"
 
 // Without trim every start of the daemon leaves its workspace behind, so the room that is kept
-// for "one start" is gone after one (review of el5, F2). A known gap: when it turns
-// red, the text and the reserve can change (task fl5).
+// for "one start" is gone after one (review of el5, F2). A known gap of the default: only
+// with remove_old_workspaces they go (task fl5, oldworkspaces_test.go).
 func TestKnownGapFL5_EachStartLeavesAWorkspace(t *testing.T) {
 	c := trimVolume(t)
-	count := func() int {
-		names, err := os.ReadDir(workspacesDir(c))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return len(names)
-	}
+	count := func() int { return len(workspacesOf(t, c)) }
 	before := count()
 	for range 3 {
 		closeTrimVolume(t, openVolumeWith(t, c, nfsDefault))

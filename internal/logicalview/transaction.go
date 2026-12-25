@@ -11,8 +11,8 @@ import (
 // TransactionReservation is the single all-origin transaction of a view. A
 // transaction occupies many slots of the closure's order and becomes visible
 // at one of them (its protected COMPLETE), so it does not fit the one-slot
-// Stage/Select/Publish path. While a reservation exists, no second
-// transaction or recovery export is admitted.
+// Stage/Select/Publish path. The view has one pending thing: while a reservation
+// exists, no ordinary candidate, second transaction or recovery export is admitted.
 //
 // The order is ReserveTransaction, Prepare, Gate, then Publish or Discard, and
 // Release once the result of the request is protected.
@@ -40,12 +40,8 @@ type TransactionPublication struct {
 	Acks                []Domain
 }
 
-// ClaimTransactionOrder gives the closure's order to one transaction chain, for
-// good. The chain uses slots that this view never sees (sessions, claims,
-// results), so the slot behind the visible cut is no longer free and Stage
-// refuses every ordinary candidate from now on. A view that has another chain
-// or ordinary slots already is refused: the new chain would not contain them.
-func (s *Store) ClaimTransactionOrder() error {
+// AdmitsTransactions says by name why this view can never reserve one, or nil.
+func (s *Store) AdmitsTransactions() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch {
@@ -53,15 +49,13 @@ func (s *Store) ClaimTransactionOrder() error {
 		return fsapi.Unavailable
 	case s.config.NamelessEnd:
 		return errNamelessTransactions
-	case s.chained || s.pending != nil || s.selected.cut != nil:
-		return fsapi.Unsupported
 	}
-	s.chained = true
 	return nil
 }
 
-// ReserveTransaction excludes every other transaction of the view for claim. It
-// needs the order (ClaimTransactionOrder). Reads continue until Gate. It refuses
+// ReserveTransaction excludes every ordinary candidate and every other transaction of the
+// view for claim; beside one of them it is Busy. Each needs the Machine's turn first, so
+// they never meet: this is a second lock. Reads continue until Gate. It refuses
 // a claim identity the view already knows. A full permanent ledger ends all writing,
 // so then a full object part refuses it too, although it creates no object.
 func (s *Store) ReserveTransaction(ctx context.Context, claim fsapi.UUID) (*TransactionReservation, error) {
@@ -73,15 +67,15 @@ func (s *Store) ReserveTransaction(ctx context.Context, claim fsapi.UUID) (*Tran
 	switch {
 	case s.closed:
 		return nil, fsapi.Unavailable
-	case !claim.Valid() || !s.chained: // the order excludes ordinary candidates
+	case s.config.NamelessEnd:
+		return nil, errNamelessTransactions
+	case !claim.Valid():
 		return nil, fsapi.Invalid
-	case s.transaction != nil:
+	case s.transaction != nil || s.pending != nil || s.selected != s.visible:
 		return nil, fsapi.Busy
 	case s.ledger.state(claim) != 0:
 		return nil, fsapi.Stale
-	case len(s.versions) >= s.config.Limits.Versions || len(s.ledger.ids) >= s.config.Limits.ledger():
-		return nil, fsapi.NoSpace
-	case s.config.Limits.Ledger > 0 && s.ledger.full(s.config.Limits.Ledger):
+	case s.fullForTransaction():
 		return nil, fsapi.NoSpace
 	}
 	if err := s.verify(ctx, ReadObservation, Stage{}, Evidence{}); err != nil {
@@ -89,6 +83,26 @@ func (s *Store) ReserveTransaction(ctx context.Context, claim fsapi.UUID) (*Tran
 	}
 	s.transaction = &TransactionReservation{store: s, claim: claim, drained: make(chan struct{})}
 	return s.transaction, nil
+}
+
+func (s *Store) fullForTransaction() bool {
+	l := s.config.Limits
+	return len(s.versions) >= l.Versions || len(s.ledger.ids) >= l.ledger() || l.Ledger > 0 && s.ledger.full(l.Ledger)
+}
+
+// RoomForTransaction says by name why ReserveTransaction would refuse for want of room,
+// or nil. It does not ask about what has the view now: whoever has the Machine's turn
+// finds nothing there, or its own reservation, and nobody uses up the room meanwhile.
+func (s *Store) RoomForTransaction() error {
+	if err := s.AdmitsTransactions(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.transaction == nil && s.fullForTransaction() {
+		return fsapi.NoSpace
+	}
+	return nil
 }
 
 // Images returns owned copies of the visible images the transaction plans

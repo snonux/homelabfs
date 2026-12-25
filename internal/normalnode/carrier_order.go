@@ -2,6 +2,7 @@ package normalnode
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -14,7 +15,8 @@ import (
 // The carrier's part of the one order (r15 slice 4d-2). Without CarrierConfig.Order
 // nothing here runs, and OrderKnown or OrderCertificates ends its session.
 
-// orderSender sends to one peer on one session, all of it on the live connection.
+// orderSender sends to one peer on one session, all of it on the live connection. A message
+// that is lost ends the session, for A sends it again only at the next READY.
 type orderSender struct {
 	s *SessionCarrier
 	l carrierLink
@@ -25,11 +27,21 @@ func (o orderSender) Control(ctx context.Context, payload any) error {
 	if err != nil {
 		return err
 	}
-	return o.s.send(ctx, o.l, transport.NormalControl, controlClass(payload), raw)
+	return o.send(ctx, transport.NormalControl, controlClass(payload), raw)
 }
 
 func (o orderSender) Data(ctx context.Context, frame []byte) error {
-	return o.s.send(ctx, o.l, transport.Data, transport.Live, frame)
+	return o.send(ctx, transport.Data, transport.Live, frame)
+}
+
+// send leaves a session that was not READY yet alone: its own READY is still to come, and
+// ending it would end the one that brings the message. It asks the Authorizer, whose lock
+// is a leaf: an install has that of the Replication while it waits for A's stream lock.
+func (o orderSender) send(ctx context.Context, kind transport.Kind, class transport.Class, body []byte) error {
+	if !o.s.repl.auth.Ready(o.l.header.Session) {
+		return o.s.send(ctx, o.l, kind, class, body)
+	}
+	return o.s.sendOrEnd(ctx, o.l, kind, class, body)
 }
 
 func (s *SessionCarrier) orderEnd() *orderwire.End {
@@ -65,15 +77,16 @@ func (s *SessionCarrier) phaseFrame(ctx context.Context, l carrierLink, frame []
 	return true, e.Frame(ctx, l.launch, frame, orderSender{s, l})
 }
 
-// SendPhase sends a message of this node's phase engine to m.To (orderwire.End.Send).
+// SendPhase sends a message of this node's phase engine to m.To (orderwire.End.Send). If
+// there is no session, that is an error, but what A sends goes over the next one.
 func (s *SessionCarrier) SendPhase(ctx context.Context, m origintxn.Message) error {
-	l, err := s.link(m.To)
-	if err != nil {
-		return err
-	}
 	e := s.orderEnd()
 	if e == nil {
 		return fmt.Errorf("%w: no one order here", ErrNotReady)
+	}
+	l, err := s.link(m.To)
+	if err != nil {
+		return errors.Join(err, e.Send(ctx, m, nil))
 	}
 	return e.Send(ctx, m, orderSender{s, l})
 }

@@ -328,10 +328,7 @@ func (w *etcdWatch) lag(hook func(context.Context) (admin.ReplicationLag, error)
 		return hook
 	}
 	return func(ctx context.Context) (admin.ReplicationLag, error) {
-		lag, err := hook(ctx)
-		if errors.Is(err, normalnode.ErrNotReady) {
-			lag, err = admin.ReplicationLag{Stopped: "no authority is installed", Disconnected: []string{}, Entries: []admin.LagEntry{}}, nil
-		}
+		lag, err := orNoAuthority(hook(ctx))
 		if err == nil {
 			etcd := w.observed()
 			lag.Etcd = &etcd

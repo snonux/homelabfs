@@ -97,6 +97,7 @@ type rig struct {
 	a        record.NormalAuthority
 	v        []record.UUID
 	seq      *Sequencer
+	order    *Alone
 	mem      map[record.Launch]*Memory
 	org      map[record.Launch]*Origin
 	logs     map[record.Launch]*memLog
@@ -136,12 +137,35 @@ func newRig(t testing.TB, bug Bug) *rig {
 		r.org[l] = NewOrigin(streams[l], r.logs[l])
 	}
 	r.mem[r.la], r.mem[r.lb] = NewMemory(streams[r.la], r.a), NewMemory(streams[r.lb], r.a)
+	cfg := Config{Authority: r.a, Streams: streams[r.la], Journals: r.journals, Baseline: sha256.Sum256([]byte("baseline")), Planner: r.planner, Domains: r.domains, Bug: bug}
+	r.alone(&cfg, 0)
+	r.share(cfg.Baseline)
 	var err error
-	r.seq, err = NewSequencer(Config{Authority: r.a, Streams: streams[r.la], Journals: r.journals, Baseline: sha256.Sum256([]byte("baseline")), Planner: r.planner, Domains: r.domains, Bug: bug})
+	r.seq, err = NewSequencer(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return r
+}
+
+// alone gives cfg the order of an engine without a Machine.
+func (r *rig) alone(cfg *Config, base uint64) {
+	r.t.Helper()
+	var err error
+	if r.order, err = NewAlone(cfg.Authority, base); err != nil {
+		r.t.Fatal(err)
+	}
+	cfg.Order, cfg.Gate, cfg.Streams.place = r.order, r.order, r.order.Place
+}
+
+// share gives both memory roles their part of it.
+func (r *rig) share(baseline record.Hash) {
+	r.t.Helper()
+	for _, m := range r.mem {
+		if err := r.order.Share(m, baseline); err != nil {
+			r.t.Fatal(err)
+		}
+	}
 }
 
 func (r *rig) journals(node, volume record.UUID) record.OriginStream {
@@ -163,14 +187,16 @@ func (r *rig) setup(o record.Launch) {
 	r.t.Helper()
 	op := r.op()
 	r.org[o].Own(op)
-	if err := r.seq.OpenSession(o, op, r.session, record.Credentials{UID: 1000, GID: 1000}); err != nil {
-		r.t.Fatal(err)
-	}
 	ops := []record.UUID{r.op(), r.op()}
 	for _, op := range ops {
 		r.org[o].Own(op)
 	}
-	if err := r.seq.PublishAffinity(o, ops); err != nil {
+	if err := r.seq.Together(func() error {
+		if err := r.seq.OpenSession(o, op, r.session, record.Credentials{UID: 1000, GID: 1000}); err != nil {
+			return err
+		}
+		return r.seq.PublishAffinity(o, ops)
+	}); err != nil {
 		r.t.Fatal(err)
 	}
 	r.run()

@@ -258,7 +258,7 @@ func (g *snapshotGate) drainStep(ctx context.Context, cl *closure, owner string)
 	go func() {
 		defer func() { <-g.draining }()
 		var r result
-		r.err = cl.serial.Sequence(context.WithoutCancel(ctx), func(ctx context.Context) error {
+		r.err = cl.sequence(context.WithoutCancel(ctx), func(ctx context.Context) error {
 			for more := true; more; {
 				if r.drained = cl.machine.Quiescent(); r.drained {
 					return nil
