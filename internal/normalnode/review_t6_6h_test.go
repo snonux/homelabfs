@@ -58,6 +58,11 @@ func (h *heldNode) answersOn(n *Node) *hungRoot {
 		h.t.Fatal(err)
 	}
 	h.t.Cleanup(func() { _ = store.Close() })
+	for _, s := range n.services { // whoever reads the store in the background ends first
+		if w, ok := s.(*attemptWatch); ok {
+			_ = w.Close()
+		}
+	}
 	if err := n.takeover.answers.Close(); err != nil {
 		h.t.Fatal(err)
 	}
