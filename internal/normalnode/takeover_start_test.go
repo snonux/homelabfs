@@ -71,7 +71,8 @@ func newHeldNode(t *testing.T, takeover *TakeoverOptions) *heldNode {
 	t.Helper()
 	h := &heldNode{t: t, grants: &moodyGrants{}}
 	h.cfg, _ = setup(t)
-	h.cfg.Transport.Network = transport.TCP{} // setup's checks a first launch only
+	h.cfg.Transport.Network = transport.TCP{}  // setup's checks a first launch only
+	h.cfg.Transport.Timeout = 30 * time.Second // as in the daemon: an ask has two thirds of it
 	h.cfg.Replication = ReplicationConfig{Enabled: true, AuthorityFile: writeAuthority(t, h.cfg, id(1), 0o600), Promises: &PromiseOptions{Generation: id(11), Grants: h.grants}, Takeover: takeover}
 	var ok bool
 	var err error

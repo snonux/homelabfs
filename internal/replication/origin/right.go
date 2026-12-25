@@ -30,15 +30,24 @@ func (o *Origin) enter() (leave func(), err error) {
 	if o.blocked != nil {
 		return nil, o.blocked
 	}
-	done := func() {}
-	if o.cfg.Right != nil {
-		if done, err = o.cfg.Right.Admit(); err != nil {
-			o.stop(err)
-			return nil, o.blocked
-		}
+	done, err := o.admit()
+	if err != nil {
+		return nil, err
 	}
 	o.entered = true
 	return func() { o.entered = false; done() }, nil
+}
+
+// admit takes the right until done is called. If it is gone, that gates the origin for good.
+func (o *Origin) admit() (done func(), err error) {
+	if o.cfg.Right == nil {
+		return func() {}, nil
+	}
+	if done, err = o.cfg.Right.Admit(); err != nil {
+		o.stop(err)
+		return nil, o.blocked
+	}
+	return done, nil
 }
 
 // stop gates the origin for good because its right is gone, and wakes everybody who waits.

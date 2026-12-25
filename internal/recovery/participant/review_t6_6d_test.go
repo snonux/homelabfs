@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	registry "git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/coord"
@@ -83,7 +84,7 @@ func contested(t testing.TB) (*contest, *faultFS, daemon, *Door) {
 	t.Helper()
 	etcd, root := &contest{}, newDisk(t, 1, vfs.Lose)
 	d := start(t, root, launch(nodeA, life1))
-	door, err := NewDoor(noEmergency, etcd)
+	door, err := NewDoor(noEmergency, etcd, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +129,7 @@ func TestReviewT66dManyAttempts(t *testing.T) {
 				}
 				self = next
 				d = start(t, root, self)
-				again, err := NewDoor(noEmergency, etcd)
+				again, err := NewDoor(noEmergency, etcd, time.Minute)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -354,7 +355,7 @@ func TestReviewT66dNoStandstill(t *testing.T) {
 	for life := byte(0x70); life < 0x73; life++ {
 		etcd.away = true
 		d = start(t, root, launch(nodeA, life))
-		if door, err = NewDoor(noEmergency, etcd); err != nil {
+		if door, err = NewDoor(noEmergency, etcd, time.Minute); err != nil {
 			t.Fatal(err)
 		}
 		door.node = d.node
@@ -367,7 +368,7 @@ func TestReviewT66dNoStandstill(t *testing.T) {
 		}
 	}
 	etcd.attempts = nil // an old copy of etcd
-	if door, err = NewDoor(noEmergency, etcd); err != nil {
+	if door, err = NewDoor(noEmergency, etcd, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	door.node = d.node

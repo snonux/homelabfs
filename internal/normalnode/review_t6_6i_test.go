@@ -49,26 +49,32 @@ func TestReviewT66iShowsAnInstallThatWaitsForTheDisk(t *testing.T) {
 	}
 }
 
-// Part 16 gives an ask an end and says what a step does that runs then. It does not say that none may begin
-// after it. Today one does: the controller has given up, and the gates stop, with a stored answer.
-func TestReviewT66iShowsAStepThatBeginsAfterItsTime(t *testing.T) {
+// Finding 66, cured with C67 and turned round: no step begins after the end of its ask. The controller has
+// given up, so nothing stops, nothing is stored, and a stored answer is not given either.
+func TestReviewT66iNoStepBeginsAfterItsTime(t *testing.T) {
 	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
 	h.grants.say(errAway)
 	n := h.start()
-	door, stopped := h.steps(n), 0
-	for i := range byte(20) {
+	door := h.steps(n)
+	over, end := context.WithCancel(t.Context())
+	end()
+	for round := range 2 {
+		for i := range byte(20) {
+			r := h.ask(n, participant.StepGate)
+			r.Key.Attempt = id(100 + i)
+			if resp, err := askDoor(over, door, r); err == nil || resp.Answer != nil {
+				t.Fatalf("an answer after the end: %v", resp)
+			}
+		}
+		if stored := h.answersStored(n); stored != round || len(n.takeover.answers.Traces()) != round {
+			t.Fatalf("round %d: %d answers, %+v", round, stored, n.takeover.answers.Traces())
+		}
 		r := h.ask(n, participant.StepGate)
-		r.Key.Attempt = id(100 + i)
-		over, end := context.WithCancel(t.Context())
-		end()
-		if _, err := askDoor(over, door, r); err == nil {
-			stopped++
+		r.Key.Attempt = id(100)
+		if _, err := askDoor(t.Context(), door, r); err != nil { // in its time, so the next round finds it stored and known
+			t.Fatal(err)
 		}
 	}
-	if stopped == 0 {
-		t.Fatal("CURED? no step began after the end of its ask; turn this test round")
-	}
-	t.Logf("%d of 20 asks were over before they came, and were answered; %d answers stored", stopped, h.answersStored(n))
 }
 
 func (h *heldNode) answersStored(n *Node) int {

@@ -2,7 +2,7 @@
 
 What a node with `all_origin_takeover` shows a person of a takeover, and what that person does (task `ad5`, T6 slice 6h; C15, C30, C41, C43, C46, C49, C55, C60). Read it before changing `replication-lag.not_installed` or `replication-lag.takeover`, and in an outage. *Decided 2026-12-25 under the owner's delegation; the owner may override.*
 
-**The status opens nothing, ends no attempt and starts none, and no program decides by it.** It waits for no etcd: what it says of that is what a reader in the background saw last. **Nor does it wait for an answer that is being stored** (C64). *With slice 6i-2b;* today it takes the lock of the answer store, so while an answer is synced on a disk that hangs, `replication-lag` gives no reply, and 16 such looks take all places of the admin socket (finding 62). **It can still wait for an install** (C68): that holds the lock of the installed authority while it releases the old roles, and that waits for a publication that runs, so for its sync. Beside a disk that hangs there, the log is what is left.
+**The status opens nothing, ends no attempt and starts none, and no program decides by it.** It waits for no etcd: what it says of that is what a reader in the background saw last. **Nor does it wait for an answer that is being stored** (C64): what it shows of the answer store has a lock of its own, which is held over no call to the disk. While a disk hangs in an answer, the attempt is there with what was stopped and is not answered. **It can still wait for an install** (C68): that holds the lock of the installed authority while it releases the old roles, and that waits for a publication that runs, so for its sync. Beside a disk that hangs there, the log is what is left.
 
 ## Why a node holds
 
@@ -19,7 +19,7 @@ What a node with `all_origin_takeover` shows a person of a takeover, and what th
 | `ANSWER_UNREADABLE` | If the error says *newer format*: **the newer build again.** Nothing is broken, and no copy is put back. Else that one file from a copy that has it, never the directory, then a restart. Never remove it: that opens gates that an answer may have stopped. [What else there is](#an-answer-that-cannot-be-read) |
 | `BEING_ASKED` | Nothing. It passes |
 | `QUARANTINED` | A person looks. Keep every file of the promise store. **Only if the error calls a file damaged:** that one from a copy, then a restart. If the grant in etcd or the node's own stream contradicts the floor, every file is whole, and an older one that is put back loses a promise |
-| `STORE_FAILED` | A write of the promise store or of the answers has an uncertain end. See to the disk **and keep it**, then **restart this daemon**: only a new start finds out what is there |
+| `STORE_FAILED` | A write of the promise store or of the answers has an uncertain end. See to the disk **and keep it**, then **restart this daemon**: only a new start finds out what is there. Beside a step that hangs at that disk it ends without closing anything, after 20 s at the latest, and its log says so (C68) |
 | `FOREIGN_GENERATION` | `all_origin_promise_generation` and the authority file name the same recovery generation. Correct the one that is wrong; never the store |
 | `EARLIER_DATA` | The journal directory has data of another authority. Keep it. Only the authority that it belongs to, or one that follows it, takes it |
 | `STARTUP_FLOOR` | By `floor`: `WAITING(coordination)` passes when etcd answers; `coordination-denied` needs this node's certificate or role put right; `coordination-unreadable` needs a person at the grant in etcd |

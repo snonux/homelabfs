@@ -166,6 +166,9 @@ func TestReviewT66bAskOrInstall(t *testing.T) {
 				time.Sleep(time.Duration(round) * 20 * time.Microsecond)
 				for range 20 {
 					r, err := askDoor(t.Context(), door, asks[i])
+					for errors.Is(err, participant.ErrNotYet) { // one look at a time for each node (C45)
+						r, err = askDoor(t.Context(), door, asks[i])
+					}
 					switch {
 					case err == nil && len(r.Answer) > 0:
 						mu.Lock()

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -23,7 +24,7 @@ func behindDoor(t *testing.T, barred func() error) (*faultFS, daemon, *Door) {
 	t.Helper()
 	root := newDisk(t, 1, vfs.Lose)
 	d := start(t, root, launch(nodeA, life1))
-	door, err := NewDoor(barred, &reservedAll{attempt: id(9), counter: 2})
+	door, err := NewDoor(barred, &reservedAll{attempt: id(9), counter: 2}, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,10 +36,10 @@ func behindDoor(t *testing.T, barred func() error) (*faultFS, daemon, *Door) {
 }
 
 func TestDoorNeedsAnEmergencyCheck(t *testing.T) {
-	if d, err := NewDoor(nil, &reservedAll{}); d != nil || !errors.Is(err, ErrInvalid) {
+	if d, err := NewDoor(nil, &reservedAll{}, time.Minute); d != nil || !errors.Is(err, ErrInvalid) {
 		t.Fatalf("%v, %v", d, err)
 	}
-	d, err := NewDoor(noEmergency, &reservedAll{attempt: id(9), counter: 2})
+	d, err := NewDoor(noEmergency, &reservedAll{attempt: id(9), counter: 2}, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,6 +163,7 @@ func TestNobodyGoesRoundTheDoor(t *testing.T) {
 		node + "serve.go InstallAuthority: Install of repl",
 		node + "stopped_gates.go beforeInstall: door.Shut",
 		node + "stopped_gates.go held: participant.Look",
+		node + "takeover_start.go EndSteps: door.End",
 		node + "takeover_start.go installOrHold: Install of repl",
 		node + "takeover_start.go knowClosure: door.Open",
 		node + "takeover_start.go startTakeover: door",

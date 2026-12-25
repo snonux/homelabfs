@@ -213,7 +213,7 @@ The daemon's connection takes messages of 1 MiB (1,048,576 bytes), with the enve
 A node works on one request at a time, over all attempts and sessions. The place must not be held by an asker that is gone.
 
 - **Limit.** The node replies within two thirds of the transport's read timeout, 20 s by default, counted from the receipt. A session has no PING, so a later reply could meet a closed connection. Reads of etcd count.
-- **At the limit,** or when the session ends, the node stops waiting for etcd and for admitted work. If the session is there it says `NOT_YET(work)` or `NOT_YET(coordination)`. A **sync** that has begun is never abandoned: it ends, and if the
+- **At the limit,** or when the session ends, the node stops waiting for etcd and for admitted work ([part 16](16-the-steps-at-a-serving-node.md#an-ask-and-its-time); built with 6i-2b). If the session is there it says `NOT_YET(work)` or `NOT_YET(coordination)`. A **sync** that has begun is never abandoned: it ends, and if the
   answer is then complete it is stored for the repeat. Until that sync has ended the place is not free, and others get `BUSY`. Admitted work does not hold the place: one write that is stuck must not keep the node from every other attempt. The real `Ledger` keeps the same rule for its syncs. What was stopped stays stopped.
 - **`BUSY`** is said at once; nothing queues. The connection is read while a request runs, so a second ask gets its `BUSY`. One asker has one ask open per node.
 - **Repeats** wait from 1 s, doubling to 30 s, each with some chance in it, so that two askers do not keep step. The asker takes no reply within the full read timeout as uncertainty, closes the session and repeats on a new one.
@@ -311,7 +311,7 @@ Slice 6b. Every ask goes to the steps through one door, `participant.Door`, whoe
 - *There is none* means that no journal of this node under the predecessor that is **in its place** has or had a frame. If all frames of all of them were trimmed, that would be false and no frame can be named: an error.
   **It proves no absence** and completes nothing by itself (C32): it is also said after a journal was set aside from its first frame on, or when the directory of the journals is gone, and the bytes of a fragment can be at A although its append failed here.
 - **Every earlier journal must open,** also when another one could give the frame: opening verifies it and syncs file and directories, so a power cut takes back nothing that was named. One that is damaged, torn at its end, or has a strange name is an error. A torn end is set aside by the operator's command, as for every other use; `S1` is to read it (T8).
-  A slow open ends with the request, and the repeat goes on with the journals that are already open.
+  A slow open ends with the request, and so does the wait for a lock that somebody else holds at the disk; the repeat goes on with the journals that are already open.
 - **The errors** are `PERSON(write-uncertain)` for such a write and else `PERSON(other)`, with `Detail`, except the end of the request's time, which is `NOT_YET(work)`. Nothing of them is stored; what was stopped stays stopped.
 
 **A serving node has the same ledger** (slice 6g): [why it holds there](14-the-rights-of-a-serving-node.md#the-frames-of-a-serving-node), and [A's issued frontier](14-the-rights-of-a-serving-node.md#the-issued-frontier), which `C2` gives beside it. Nobody can ask one before 6i.

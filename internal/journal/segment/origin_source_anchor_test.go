@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -925,5 +926,52 @@ func TestInspectOriginSourceSyncsNothing(t *testing.T) {
 	}
 	if len(rec.synced) != 0 {
 		t.Fatalf("inspection synced %v", rec.synced)
+	}
+}
+
+// While somebody writes, whoever has an end gets its error and does not wait for the disk.
+func TestOriginSourceIsLookedAtNoLongerThanAsked(t *testing.T) {
+	f := newAnchorFixture(t)
+	s := f.mustOpen(t)
+	f.append(t, s, 1, 1)
+	first := f.ref(t, 1)
+	looks := map[string]func(context.Context) error{
+		"LastFrame": func(ctx context.Context) error {
+			got, err := s.LastFrame(ctx)
+			if err == nil && *got != first {
+				t.Errorf("%+v", got)
+			}
+			return err
+		},
+		"NextWithin": func(ctx context.Context) error {
+			next, err := s.NextWithin(ctx)
+			if err == nil && next != 2 {
+				t.Errorf("next %d", next)
+			}
+			return err
+		},
+		"ErrWithin": func(ctx context.Context) error {
+			broken, err := s.ErrWithin(ctx)
+			if broken != nil {
+				t.Error(broken)
+			}
+			return err
+		},
+	}
+	for name, look := range looks {
+		s.mu.Lock() // as an append does over its syncs
+		ctx, end := context.WithTimeout(t.Context(), 10*time.Millisecond)
+		if err := look(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%s beside an append: %v", name, err)
+		}
+		end()
+		s.mu.Unlock()
+		if err := look(t.Context()); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	s.err = errors.New("uncertain")
+	if broken, err := s.ErrWithin(t.Context()); err != nil || broken == nil {
+		t.Errorf("%v, %v", broken, err)
 	}
 }

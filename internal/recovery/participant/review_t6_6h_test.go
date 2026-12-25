@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -116,8 +117,8 @@ func TestReviewT66hShowsARetiredPredecessorBehindTheRegistry(t *testing.T) {
 	refusedAs(t, r, err, "NEVER(retired)")
 }
 
-// Finding 62. What the status asks of the store waits for the sync of an answer.
-func TestReviewT66hShowsTracesThatWaitForTheDisk(t *testing.T) {
+// Finding 62, cured with C64 and turned round: what the status asks of the store waits for no sync.
+func TestReviewT66hTracesWaitForNoDisk(t *testing.T) {
 	root, self, a := newDisk(t, 1, vfs.Lose), launch(nodeA, life1), authority(0x20)
 	d, _ := startOver(t, root, self, &etcd{}, a)
 	hangs, let := make(chan struct{}), make(chan struct{})
@@ -133,16 +134,18 @@ func TestReviewT66hShowsTracesThatWaitForTheDisk(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { _, err := d.node.Handle(t.Context(), bare(t, StepGate, self, a, 9)); done <- err }()
 	<-hangs
-	told := make(chan struct{})
-	go func() { d.node.store.Traces(); close(told) }()
+	told := make(chan []Trace, 1)
+	go func() { told <- d.node.store.Traces() }()
 	select {
-	case <-told:
-		t.Error("CURED? the traces do not wait for the disk; turn this test round")
-	case <-time.After(200 * time.Millisecond):
+	case got := <-told:
+		if len(got) != 1 || len(got[0].Steps) != 0 || !slices.Equal(got[0].Unanswered, []record.Hash{hashOf(t, a)}) {
+			t.Errorf("%+v", got)
+		}
+	case <-time.After(20 * time.Second):
+		t.Error("the traces wait for the disk")
 	}
 	close(let)
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	<-told
 }

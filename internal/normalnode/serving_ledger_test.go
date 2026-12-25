@@ -98,7 +98,7 @@ func (s *servingWorld) steps(role int) *participant.Door {
 		s.t.Fatal(err)
 	}
 	s.t.Cleanup(func() { _ = answers.Close() })
-	door, err := participant.NewDoor(func() error { return nil }, attemptsOf{s.authority})
+	door, err := participant.NewDoor(func() error { return nil }, attemptsOf{s.authority}, time.Minute)
 	if err != nil {
 		s.t.Fatal(err)
 	}

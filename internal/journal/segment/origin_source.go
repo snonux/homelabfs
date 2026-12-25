@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sync"
 
+	"git.buetow.org/homelabfs/internal/ctxlock"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -301,10 +302,24 @@ func (s *OriginSource) Next() uint64 {
 	return next
 }
 
+// NextWithin is Next for a caller that waits for a running append no longer than ctx.
+func (s *OriginSource) NextWithin(ctx context.Context) (uint64, error) {
+	if err := ctxlock.Lock(ctx, &s.mu); err != nil {
+		return 0, err
+	}
+	defer s.mu.Unlock()
+	return s.next, nil
+}
+
 // LastFrame returns the last frame of the verified suffix, read back from the disk, or nil
 // if the suffix has none: nothing was ever written, or all of it was trimmed (Next tells).
+// It waits for a running append no longer than ctx.
 func (s *OriginSource) LastFrame(ctx context.Context) (*record.NormalRef, error) {
-	first, next := s.bounds()
+	if err := ctxlock.Lock(ctx, &s.mu); err != nil {
+		return nil, err
+	}
+	first, next := s.first, s.next
+	s.mu.Unlock()
 	if first == next {
 		return nil, nil
 	}
@@ -325,6 +340,16 @@ func (s *OriginSource) Err() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.err
+}
+
+// ErrWithin is Err for a caller that waits for a running append no longer than ctx: broken is
+// the failure of the source, and err that nobody could look.
+func (s *OriginSource) ErrWithin(ctx context.Context) (broken, err error) {
+	if err := ctxlock.Lock(ctx, &s.mu); err != nil {
+		return nil, err
+	}
+	defer s.mu.Unlock()
+	return s.err, nil
 }
 
 // readRef must not be called with s.mu held.

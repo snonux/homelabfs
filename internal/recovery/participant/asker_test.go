@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	registry "git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/coord"
@@ -84,7 +85,7 @@ func asked(t *testing.T, etcd *reservedAll) (*faultFS, daemon, *Door) {
 	t.Helper()
 	root := newDisk(t, 1, vfs.Lose)
 	d := start(t, root, launch(nodeA, life1))
-	door, err := NewDoor(noEmergency, etcd)
+	door, err := NewDoor(noEmergency, etcd, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +314,7 @@ func TestTheStepsGoOnWithoutEtcd(t *testing.T) {
 		t.Fatalf("the next launch of the controller: %v", err)
 	}
 
-	again, err := NewDoor(noEmergency, etcd)
+	again, err := NewDoor(noEmergency, etcd, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +390,7 @@ func TestInvalidBeforeEtcd(t *testing.T) {
 	if err := door.askers.may(t.Context(), requestTo(t, StepGate, launch(nodeA, life1)), nil); !errors.Is(err, errNotController) {
 		t.Fatalf("an attempt that nobody has shown: %v", err)
 	}
-	if _, err := NewDoor(noEmergency, nil); !errors.Is(err, ErrInvalid) {
+	if _, err := NewDoor(noEmergency, nil, time.Minute); !errors.Is(err, ErrInvalid) {
 		t.Fatal(err)
 	}
 	r = requestTo(t, StepGate, launch(nodeA, life1))
