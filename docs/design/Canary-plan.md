@@ -102,8 +102,8 @@ f3 there. These are gaps of `cw3` (A4 to A6), and of its use on f3; this plan do
 |---|---|
 | Done | R: a paced workload in a systemd unit with a time limit. Every 5 min it appends to a ledger file, writes a file of 4 KiB to a new name, fsyncs, renames it, removes the oldest, and reads one older file back with O_DIRECT. It notes each acknowledged write in a log **outside** the volume. f3: a watcher in the background looks every 10 s and records every minute |
 | Exists | `nfs7-serve.sh heartbeat` and `deadman`: with no heartbeat for 120 s f3 itself fails the volume. `homelabfs health`, `metrics --textfile`, `nfs-status`, `status` (memory, swap) |
-| Missing | The unit and its start (CN5). The paced workload is `tools/lab/canary-client.py` (CN4, built). The watcher (CN7): today the heartbeat comes from the driver, so a sleeping workstation would end the canary after 2 min |
-| Good | No ledger entry missing or changed; memory under 512 MiB and not rising from hour to hour after the first; swap 0; history under 80%; the longest wait of one operation under 60 s outside planned failures; no line in the guest's log that the server does not respond |
+| Missing | The unit and its start (CN5). The paced workload is `tools/lab/canary-client.py` (CN4, built). The watcher is `tools/lab/canary-watch.sh` ([CN7, built](Canary-plan/06-watcher.md)); the driver does not call it yet, so today the heartbeat comes from the driver and a sleeping workstation would end the canary after 2 min |
+| Good | No ledger entry missing or changed; memory under 512 MiB and not rising from hour to hour after the first; f3's swap under 75%; history under 80%; the longest wait of one operation under 60 s outside planned failures; no line in the guest's log that the server does not respond |
 | Stops it | A limit below. The watcher then stops giving the heartbeat, or ends the volume at once |
 | Way back | As in step 2. The driver on the workstation can come back at any time and read `status` |
 
@@ -112,7 +112,8 @@ fixed at the start, is not over. If it dies or hangs, the dead-man fails the vol
 
 | Limit | Value | Then |
 |---|---|---|
-| Daemon memory / swap on f3 | 512 MiB / 0 | end the volume |
+| Daemon memory | 512 MiB | end the volume |
+| f3's swap in use (the operator, 2026-12-25) | 50% / 75%, or pages going out for 5 min with under 1 GiB free | a warning / end the volume cleanly, before FreeBSD kills the largest process (Rocky's bhyve); `INCONCLUSIVE`, not `FAIL` |
 | History operations of 16,384 | 80% (`homelabfs_history_use`, limit `operations`) | the workload stops writing and only reads; at 90% end |
 | Dataset used | 2.5 GiB of 4 GiB | end the volume |
 | `nfs-status` without an answer | 30 s | no heartbeat; the dead-man acts at 120 s |
@@ -258,6 +259,7 @@ Covered by open tasks, so no new one:
 | [3](Canary-plan/03-run-kind.md) | CN3, the run kind `canary` in the lab tools and the lock: where its directories lie, what a canary owes, what an old checkout does with its line, what is left for CN5 |
 | [4](Canary-plan/04-driver.md) | CN5, `canary-window.sh`: `plan`, `check` and `status`; how each point B1 to B13 is read; calls that were cut off; `prepare`, `cleanup` and a cut call; the canary that is kept and its end by a person (`kept`); **who removes a canary's keep directories** |
 | [5](Canary-plan/05-evidence.md) | CN6, `canary_eval.py`: what a run's evidence holds, **the form of every file that CN5, CN7 and CN8 write**, and how the verdict is computed |
+| [6](Canary-plan/06-watcher.md) | CN7, `canary-watch.sh`: the looks, the limits, f3's swap and memory, not known, time, who gets the signal, **the calls the driver must make**, what only a real FreeBSD can show |
 
 ## Where older documents disagree
 
@@ -297,7 +299,7 @@ Open points, each with the safest default taken. A review may change them.
 | D25 | The log cannot take the `CHECK` line before a check or a read-back (CN4) | nothing is checked or read; the lifetime ends as `unknown`. The review's test wanted `fail` for wrong bytes there; they are never seen |
 | D26 | "Gone" is proven (CN4) | by `check`, which opens the directory anew: its list lacks the name and the open says ESTALE. Other errors of the open stay `unknown` |
 | D27 | What a planned failure excuses (CN6, review uk5 E4) | `began` to `ended` of f3's own record inside the journal's step, at most 300 s for F1 and F2 and 1,800 s for F3; the journal's step excuses nothing |
-| D28 | A record that would excuse cannot be used (CN6) | what only it could excuse is `INCONCLUSIVE`, not `FAIL`; a limit of memory, swap, history or dataset stays `FAIL` |
+| D28 | A record that would excuse cannot be used (CN6) | what only it could excuse is `INCONCLUSIVE`, not `FAIL`; a limit of memory, history or dataset stays `FAIL` (swap: D37) |
 | D29 | The three clocks (CN6, review uk5 E2) | compared once at `check` (`clocks.json`); more than 5 s apart is `INCONCLUSIVE`; every comparison across two allows 5 s, the differences are not applied |
 | D30 | An output of the workload whose run cannot be shown because `plan.json` is unreadable (CN6) | what it tells still counts: a loss in it is `FAIL` |
 | D31 | Memory "rising" with a restart in the run (CN6, review uk5 E5) | judged for each daemon by itself: before F1 and after it; a series under four hours is not judged, and the output says so |
@@ -305,6 +307,39 @@ Open points, each with the safest default taken. A review may change them.
 | D33 | The hours of a run (CN6) | `watch_hours` in `plan.json`; a shorter watching is `INCONCLUSIVE`; the output always says how long |
 | D34 | The evaluator fails on a file (CN6, review uk5 E7) | a gap of that part; outside every part exit status 4 and no verdict |
 | D35 | A line of the log that lacked only its line break (CN4, review sk5 D11) | the next lifetime ends it with ` ~` and a line break: torn, never a whole line |
+| D36 | Values the watcher cannot read (CN7) | no heartbeat at that look; 120 s of such looks end the run by the dead-man, for every value |
+| D37 | f3's swap and memory (CN7; the operator, 2026-12-25) | read once a minute; 50% of swap warns, 75% or five paging minutes with under 1 GiB free end the canary; `INCONCLUSIVE` unless something else failed; "swap 0" as a limit of the run is gone, B10 is unchanged |
+| D38 | `watcher/ended` (CN7) | never `PASS`; `FAIL` if its reason is memory, dataset or history, else `INCONCLUSIVE` |
+| D39 | The clock on f3 during a run (CN7) | set back by 5 s or more ends the volume; the end time counts by the clock and by the time since boot, whichever is first |
+| D40 | A value the watcher did not read, in the evidence (CN6, review uk5 E11) | each value of a line is judged by itself; lines with a value not read, all values together: at most one of fifty and never two in a row (the operator, 2026-12-25), else `INCONCLUSIVE`; an unknown or missing field is `INCONCLUSIVE`, once |
+| D41 | A new daemon in the watcher's lines (CN6 and CN7, review uk5 E14) | every line has the daemon's PID and start time; a new one outside a planned failure is `FAIL`; inside: one in F1, none in F2, one in F3, more is `FAIL`, fewer `INCONCLUSIVE` (review vk5, W10); memory is judged for each by itself |
+| D42 | A planned failure without a usable record (CN6, review uk5 E12) | it can excuse only its own step of the journal, at most its limit long; none if the step never began; replaces D28's "not known" for every time |
+| D43 | Names and outputs beside the run (CN6, review uk5 E8) | a name not in the list, an output without all its operations or not beside its own `START` and `STOP`, and a `driver.log` that does not end in `RESULT PASS` are `INCONCLUSIVE` |
+| D44 | Files that name no run (CN5 and CN6, review uk5 E9) | the driver writes `taken.list`, `TIME RUN SHA256  NAME`, when it takes one; a file not in it, of another run, other bytes or another time is `INCONCLUSIVE` |
+| D45 | When F1 and F2 begin (CN8, review uk5 E15) | in the last 60 s before a round is due; CN8 does not write by itself; the limits (300 s, 120 s) stay |
+| D46 | The evaluator cannot run or write (CN6) | exit status 5, as 4 no verdict; `sums` that cannot write is `REFUSED`, 2 |
+| D47 | Skipped rounds in a rehearsal of one hour (the operator, 2026-12-25) | none without its reason: the rule of one in fifty gives that for 12 rounds, unchanged |
+| D48 | Time without a round, and skips behind a failure (CN6, review uk5 E10) | `pace_seconds` in the plan; three rounds' time without one outside the failures is `INCONCLUSIVE`; a failure explains its own seconds' rounds and one more |
+| D49 | One operation's wait (CN6, review uk5 E13) | 60 s and the longest single planned failure in its lifetime, not their sum |
+| D50 | When a process began (CN7, review vk5 W1) | seconds since boot (time since boot less `ps -o etimes`), 2 s of tolerance, or the same `lstart`; a lock whose owner cannot be judged stays |
+| D51 | The dead-man gone or blind (CN7, W7, W8) | not seen in 3 looks, or the volume's lock with one holder for 300 s: the canary ends, `INCONCLUSIVE`; `start` refuses without a dead-man |
+| D52 | An end that the tool cannot make (CN7, W8) | after 60 s the watcher's own SIGUSR1 to the proven PID of a lifetime with `fail_for_good`; unproven in 12 looks: `watcher/not-ended`, exit 1 |
+| D53 | The run's end after a clock set back between two watchers (CN7, W2) | the end in time since boot is written once, by the run's first watcher (`watcher/end.since-boot`) |
+| D54 | The last line of a run that the watcher ended (CN6, W13) | its missing heartbeat is the end's own, in the last line only (X6); the reason in `watcher/ended` decides |
+| D55 | A run that ends by the host's memory (CN7, W6; the operator, 2026-12-25) | cleanup follows at once: ending the volume frees no memory; swap is read at every look; `start` refuses at 75% |
+| D56 | The heartbeat and the daemon's answer (CN7, W4, W5) | the daemon is asked last; no heartbeat on an answer older than 30 s; "late" only if the volume's heartbeat file is 120 s old too |
+| D57 | The evaluator's output (CN6, W12) | a reason once with its number; 20 of a kind in a part, and the number of the others |
+| D58 | `driver.log`, `reviewed/`, `taken.list` (CN6, W11) | the log's last line names the run and no line another; an unnamed file under `reviewed/` and a taken file that is missing are `INCONCLUSIVE` |
+| D59 | A signal on f3 (CN7 and `nfs7-serve.sh`, review vk5 X1; the operator's requirement of 2026-12-25) | only after one `ps` call shows the PID's start since boot, jail, user and command line of this run; any reading that fails: no signal; in both tools |
+| D60 | A heartbeat of a time to come (CN7, X2) | more than 5 s ahead is not fresh |
+| D61 | A reading of the watcher's own that failed (CN6 and CN7, X5) | the line's `guard` is `null`: "not read", under D40's rule, no `FAIL` |
+| D62 | Who guards the volume (CN7, X4) | `status` says it in one line, `GUARD`; the driver says `GUARD nobody` loudly and ends the canary |
+| D63 | The dead-man's own lock (CN7, X3) | one holder and one time of taking it for 300 s ends the canary, whoever the holder is |
+| D64 | The volume's lock at the edge of the quota (`nfs7-serve.sh`, X9) | a lock that cannot be signed is removed; the dead-man looks without the lock when it cannot sign it or cannot take it from a dead holder |
+| D65 | A proof that fails for a moment (`nfs7-serve.sh`, Y2) | not "hangs": no mark, no SIGQUIT; the dead-man asks again at every look and says so in `watchdog.log` |
+| D66 | A start that cannot be read (Y3) | five readings; then the proof goes by the launch's time (`launched.since`, 15 s wide); never refuse-all over a living daemon |
+| D67 | A slow `ps` (Y5) | the start must fit between the readings of before and after `ps`, with 2 s; over 30 s is no reading |
+| D68 | `guestgate-f3.sh kill9` (Y1) | SIGKILL only through `send` and its proof |
 | D18 | A read error in a round that only reads (CN4) | that lifetime is `unknown`; a later check that reads everything decides anew |
 
 ## Not checked
