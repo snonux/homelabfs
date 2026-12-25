@@ -129,7 +129,7 @@ line. Only `owed` and `plan` have none. Each step writes `docs/lab/results/YYYYM
 cd "$(git rev-parse --show-toplevel)"
 git status --short
 git log -1 --format=%H
-mkdir -p /tmp/qc5
+mkdir -p /tmp/qc5; export GOTOOLCHAIN=go1.27.5
 CGO_ENABLED=0 go test -c -trimpath -o /tmp/qc5/hfs-lab.linux ./internal/daemoncli
 env GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go test -c -trimpath -o /tmp/qc5/hfs-lab.freebsd ./internal/daemoncli
 env GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go test -c -trimpath -o /tmp/qc5/hfs-vmproc.freebsd ./internal/vmproc
@@ -567,10 +567,10 @@ print MAC addresses, UUIDs or names: paste no output into the form. `ROCKY` is s
 |---|---|
 | Run | `guest-vm-YYYYMMDD-r1`, the day of the window |
 | Commit | The tag of step 2 |
-| `hfs-lab.linux` | `8869e34f82f7cbcae1566c3e4d4cae8c69ccb76a73684c3e0f1dc8f1cec2d2fc` **OUT OF DATE: never take it, step 1 puts the new one here** |
-| `hfs-lab.freebsd` | `190fc55ad11a3302626eafeb9cd736b6a13f2820f3062c70c3f5020137d2b83f` **OUT OF DATE: never take it, step 1 puts the new one here** |
+| `hfs-lab.linux` | `cda39b8e45c0d53d3b38d89ed6477c04d6758e1079186ca44228df440bb6353d` |
+| `hfs-lab.freebsd` | `faf189f6c2e7fa374c33f2dc43bb58d4963cf8b293d7f17d53e7b4cb04353dfc` |
 | `hfs-vmproc.freebsd` | `61c56c5ac2ff4aed416c552310845e93360942d7ba1cd7be58b1d4726bd41885` |
-| Go for these three | `go1.27.5`, with the commands of 3.2, at `af8560b3`. `main` had other Go code already at `2555ac08`, so both `hfs-lab` are wrong there, and `sha256sum -c` says `FAILED`. A commit that changes only text leaves the binaries as they are |
+| Go for these three | `go1.27.5`, with the commands of 3.2, at `c811230e`. The first block asks for exactly that Go (`GOTOOLCHAIN`): the workstation's own was 1.27.4, and all three hashes came out different. A commit that changes only text leaves the binaries as they are |
 | Addresses, ports, uid | f3 10.20.0.133, Rocky 10.20.0.123, guests 172.31.253.11 and .12; 32050, 32051, 32379, 32380, free as `facts` checks; 8750 |
 
 **To be read on the day**
