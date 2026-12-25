@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -116,6 +117,17 @@ func away(t *testing.T) string {
 	return "https://" + l.Addr().String()
 }
 
+// silent takes connections and says nothing.
+func silent(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	return "https://" + l.Addr().String()
+}
+
 func reader(t *testing.T, own authorityOf, quiet bool, endpoints ...string) *coord.Client {
 	t.Helper()
 	dir := t.TempDir()
@@ -143,24 +155,35 @@ func startupError(t *testing.T, g GrantReader) (StartupState, error) {
 	return s.Startup(t.Context(), l1, nil, g)
 }
 
-// Finding 9. A refused certificate has a name in grantError, but GetGrant never gives it: only the read of the etcd watch adds
-// the cause. So a node whose certificate every member refuses waits for ever, as before.
-func TestReviewT6ShowsARefusedCertificateIsStillAWait(t *testing.T) {
+// Finding 9, cured in T6 step 3. A certificate that every member refuses has its name, with the client that
+// a node with the key has (Quiet). If one refuses while the others are away, that is a wait: it is told, and no more.
+func TestReviewT6ARefusedCertificateHasItsName(t *testing.T) {
 	own, other := newAuthority(t), newAuthority(t)
-	refusing := serve(t, own, other, &member{})
-	for name, endpoints := range map[string][]string{"every member refuses": {refusing}, "one refuses, two are away": {refusing, away(t), away(t)}} {
-		for _, quiet := range []bool{true, false} {
-			c := reader(t, own, quiet, endpoints...)
-			_, seen := c.Observe(t.Context(), l1.Volume)
-			st, err := startupError(t, c)
-			t.Logf("%s, quiet %v: Startup %d, %v; the watch's read: %v", name, quiet, st, err, seen)
-			if st != StartupWaiting || err != nil {
-				t.Errorf("%s: cured? turn this test round", name)
+	refusing, second := serve(t, own, other, &member{}), serve(t, own, other, &member{})
+	for name, c := range map[string]struct {
+		endpoints []string
+		named     bool
+	}{
+		"every member refuses":        {[]string{refusing, second}, true},
+		"one, given twice":            {[]string{refusing, refusing}, true},
+		"one refuses, two are away":   {[]string{refusing, away(t), away(t)}, false},
+		"two refuse, one is away":     {[]string{refusing, second, away(t)}, false},
+		"one refuses, one is no etcd": {[]string{refusing, silent(t)}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for _, quiet := range []bool{true, false} {
+				client := reader(t, own, quiet, c.endpoints...)
+				st, err := startupError(t, client)
+				if named := errors.Is(err, ErrGrantDenied); st != StartupWaiting || named != (c.named && quiet) || err != nil != named {
+					t.Errorf("quiet %v: Startup %d, %v", quiet, st, err)
+				}
+				_, err = client.GetGrant(t.Context(), l1.Volume)
+				if told := strings.Contains(err.Error(), "refuse"); told != quiet || !errors.Is(err, coord.ErrUnavailable) {
+					t.Errorf("quiet %v: the read says %v", quiet, err)
+				}
 			}
-			if quiet && !errors.As(seen, new(coord.RefusedTLS)) {
-				t.Errorf("%s: the member did not refuse: %v", name, seen)
-			}
-		}
+		})
 	}
 	// One member refuses and another answers: the read works, whatever is remembered of the first.
 	c := reader(t, own, true, refusing, serve(t, own, own, &member{}))
@@ -169,7 +192,8 @@ func TestReviewT6ShowsARefusedCertificateIsStillAWait(t *testing.T) {
 	}
 }
 
-// Finding 10. What a member replies, as the store names it.
+// Finding 10. What a member replies, as the store names it. It names no more than before: a node with the key says
+// since when it waits and with which last error (part 12), and the read has that error.
 func TestReviewT6ShowsRepliesThatAreTakenForAWait(t *testing.T) {
 	own := newAuthority(t)
 	for name, c := range map[string]struct {
@@ -192,8 +216,8 @@ func TestReviewT6ShowsRepliesThatAreTakenForAWait(t *testing.T) {
 		if st != StartupWaiting || !errors.Is(err, c.named) {
 			t.Errorf("%s: %d, %v; cured? turn this test round", name, st, err)
 		}
-		if err == nil && !c.pass {
-			t.Logf("%s: a wait, although a person must look", name)
+		if _, err := reader(t, own, true, serve(t, own, own, &member{reply: c.reply})).GetGrant(t.Context(), l1.Volume); err == nil || !c.pass && !strings.Contains(err.Error(), status.Convert(c.reply).Message()) {
+			t.Errorf("%s: the read does not say why: %v", name, err)
 		}
 	}
 }

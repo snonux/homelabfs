@@ -32,8 +32,9 @@ type Config struct {
 var (
 	// ErrQuarantined: the volume's floor is damaged or behind its own stream.
 	ErrQuarantined = errors.New("promise floor quarantined")
-	// ErrIncomplete: the volume's startup floor (P3) is not complete. If the
-	// last grant read of Startup failed for one of the next two, that comes with it.
+	// ErrIncomplete: the volume's startup floor (P3) is not complete. If a grant
+	// read of Startup failed for one of the next two and none was answered since,
+	// that comes with it.
 	ErrIncomplete = errors.New("promise floor incomplete")
 	// ErrGrantDenied: etcd refuses this node the read of a grant, or the
 	// connection for its certificate. That does not pass by itself: a person looks.
@@ -76,6 +77,14 @@ func (f Floor) Effective() (uint64, uint64) {
 	return e, t
 }
 
+// below refuses a volume whose epoch the floor closed.
+func (f Floor) below(nv record.NormalVolume) error {
+	if e, _ := f.Effective(); nv.Epoch < e {
+		return fmt.Errorf("%w: volume %v epoch %d below floor %d", ErrClosed, nv.Volume, nv.Epoch, e)
+	}
+	return nil
+}
+
 // promiseAtTop reports whether the highest entry is a promise file.
 func (f Floor) promiseAtTop() bool {
 	e, t := f.Effective()
@@ -87,7 +96,7 @@ type volumeState struct {
 	retired     *Retirement // never mutated once set
 	quarantined error
 	complete    bool  // startup floor (P3) done
-	unread      error // why the last grant read failed, if that does not pass by itself
+	unread      error // the last named failure of a grant read since one was answered
 }
 
 // incomplete is ErrIncomplete with its cause, if that needs a person.
@@ -227,8 +236,46 @@ func (s *Store) Closed(auth record.NormalAuthority) error {
 		case !ok || !st.complete:
 			return st.incomplete(l)
 		}
-		if e, _ := st.floor.Effective(); nv.Epoch < e {
-			return fmt.Errorf("%w: volume %v epoch %d below floor %d", ErrClosed, nv.Volume, nv.Epoch, e)
+		if err := st.floor.below(nv); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Unread is why a grant read of Startup needs a person (ErrGrantDenied or
+// ErrGrantUnreadable), from then until a read is answered, else nil. It never
+// blocks.
+func (s *Store) Unread(l Lineage) error {
+	v, err := s.view()
+	if err != nil {
+		return nil // Closed and Startup say that the store failed
+	}
+	return v.volumes[l].unread
+}
+
+// Shut tells whether the control root alone closes auth: a loss record, damage, or a floor
+// above a volume's epoch. It does not need the startup floor, so it answers while etcd is
+// away. Nil is no leave to act; only Closed gives that.
+func (s *Store) Shut(auth record.NormalAuthority) error {
+	err := s.Closed(auth)
+	if !errors.Is(err, ErrIncomplete) {
+		return err
+	}
+	v, err := s.view()
+	if err != nil {
+		return err
+	}
+	for _, nv := range auth.Volumes {
+		st := v.volumes[Lineage{auth.Cluster, auth.RecoveryGeneration, nv.Volume}]
+		switch {
+		case st.quarantined != nil:
+			return st.quarantined
+		case st.retired != nil:
+			return st.retired.refusal()
+		}
+		if err := st.floor.below(nv); err != nil {
+			return err
 		}
 	}
 	return nil

@@ -86,6 +86,12 @@ func dialEtcd(ctx context.Context, config EtcdConfig, refused *refusals) (*clien
 	}
 	settings := clientv3.Config{Context: ctx, Endpoints: config.Endpoints, TLS: transport, DialTimeout: config.DialTimeout, MaxCallRecvMsgSize: 2 * maxValueBytes, MaxCallSendMsgSize: maxValueBytes + 65536}
 	if config.Quiet {
+		hosts := map[string]bool{}
+		for _, endpoint := range config.Endpoints {
+			u, _ := url.Parse(endpoint) // parsed above
+			hosts[u.Host] = true
+		}
+		refused.endpoints = len(hosts)
 		settings.Logger = zap.NewNop()
 		settings.DialOptions = []grpc.DialOption{grpc.WithTransportCredentials(notingCredentials{credentials.NewTLS(transport), refused})}
 	}
@@ -122,8 +128,9 @@ func (b *etcdBackend) get(ctx context.Context, key string) (value, error) {
 	defer cancel()
 	response, err := b.client.Get(ctx, key)
 	if err != nil {
-		return value{}, etcdError(err)
+		return value{}, b.refusals.everywhere(etcdError(err))
 	}
+	b.refusals.last.Store(nil)
 	if len(response.Kvs) != 1 {
 		return value{}, ErrNotFound
 	}

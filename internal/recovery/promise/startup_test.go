@@ -244,8 +244,8 @@ func TestStrayTemporaryQuarantines(t *testing.T) {
 }
 
 // Only what can pass by itself is a wait. What etcd refuses, and a grant that
-// is damaged, has a name, at the start and at the counter-floor row, and keeps
-// it while the floor is incomplete for that reason.
+// is damaged, has a name, at the start and at the counter-floor row. The name stays
+// until a read is answered: etcd that is away afterwards answers nothing.
 func TestGrantReadsHaveNames(t *testing.T) {
 	pred := authority(1, vol1)
 	for name, c := range map[string]struct{ err, want error }{
@@ -288,12 +288,9 @@ func TestGrantReadsHaveNames(t *testing.T) {
 				if !errors.Is(err, ErrIncomplete) {
 					t.Fatalf("%s, %s: %v", name, why, err)
 				}
-				if why == "named" {
-					named("incomplete", err)
-				} else if errors.Is(err, ErrGrantDenied) || errors.Is(err, ErrGrantUnreadable) {
-					t.Fatalf("%s: an old cause: %v", name, err)
-				}
+				named("incomplete, "+why, err)
 			}
+			named("Unread, "+why, s.Unread(l1))
 		}
 		g.err = c.err
 		named("Startup", start())
@@ -307,6 +304,9 @@ func TestGrantReadsHaveNames(t *testing.T) {
 		if err := errors.Join(start(), s.Closed(pred)); err != nil {
 			t.Fatalf("%s: repaired: %v", name, err)
 		}
+		if err := s.Unread(l1); err != nil {
+			t.Fatalf("%s: an old cause: %v", name, err)
+		}
 
 		g = noGrants()
 		g.set(vol1, id(0x50), 5, 5)
@@ -319,5 +319,45 @@ func TestGrantReadsHaveNames(t *testing.T) {
 		named("counter floor", err)
 		g.err = nil
 		mustPromise(t, s, pred, p, g, Accepted)
+	}
+}
+
+// What the control root alone closes is known while etcd is away, and what it does not close
+// is still not open.
+func TestShutNeedsNoEtcd(t *testing.T) {
+	sim := newSim(t, 0, 1)
+	s, err := Open(t.Context(), sim, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, next := authority(1, vol1), authority(9, vol1)
+	if err := s.Shut(old); err != nil {
+		t.Fatalf("an empty floor: %v", err)
+	}
+	if st, err := s.Startup(t.Context(), l1, nil, noGrants()); st != StartupReady || err != nil {
+		t.Fatal(st, err)
+	}
+	if r, err := s.Promise(t.Context(), old, promiseFor(t, old, 9, 5, 5, 1), noGrants()); err != nil || r.Outcome != Accepted {
+		t.Fatal(r, err)
+	}
+	again, err := Open(t.Context(), sim, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, s := range map[string]*Store{"complete": s, "after a restart": again} {
+		if err := s.Shut(old); !errors.Is(err, ErrClosed) {
+			t.Errorf("%s: the old authority: %v", name, err)
+		}
+		if err := s.Shut(next); err != nil {
+			t.Errorf("%s: the next one: %v", name, err)
+		}
+	}
+	if err := again.Closed(next); !errors.Is(err, ErrIncomplete) {
+		t.Errorf("not shut is not open: %v", err)
+	}
+	foreign := old
+	foreign.RecoveryGeneration = l1.Volume
+	if err := again.Shut(foreign); !errors.Is(err, ErrForeignGeneration) {
+		t.Errorf("another generation: %v", err)
 	}
 }
