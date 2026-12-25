@@ -202,12 +202,23 @@ func (r *Replication) Install(authority record.NormalAuthority) error {
 // would show an empty view beside the data. The look is before the lock, since it reads,
 // and so before anything is touched: a refusal leaves the installed authority and its
 // sessions as they are, like a request that never came.
+//
+// With runs that is not so (C1 of the review of 4d-4d). The roles of the installed
+// authority go before the look and are fenced, for what they wrote behind it would be
+// missing in what the new authority begins from (beginRuns). A refusal then leaves the node
+// without any authority and without sessions, and says so. Only an install of the very
+// authority that runs touches nothing.
 func (r *Replication) installChanging(ctx context.Context, authority record.NormalAuthority) (uint64, error) {
 	hash, err := record.NormalAuthorityHash(authority)
 	if err != nil {
 		return 0, err
 	}
-	if r.earlier != nil {
+	var begins *runStart
+	if r.roles != nil && r.roles.cfg.runs != nil {
+		if begins, err = r.beginRuns(ctx, authority, hash); err != nil {
+			return 0, err
+		}
+	} else if r.earlier != nil {
 		if err := r.earlier(ctx, authority); err != nil {
 			return 0, err
 		}
@@ -235,6 +246,9 @@ func (r *Replication) installChanging(ctx context.Context, authority record.Norm
 	dropped := r.dropAllLocked()
 	hooks := r.hooksLocked()
 	r.forgetStatusLocked(authority.Closure, hash) // R22: before the authority changes
+	if begins != nil {
+		r.roles.begins = begins
+	}
 	err = r.replaceLocked(authority, hash)
 	installed = err == nil
 	after := r.onInstall
@@ -253,8 +267,15 @@ func (r *Replication) replaceLocked(authority record.NormalAuthority, hash recor
 	if r.hash != hash {
 		r.confirmed = nil // what a node showed holds for one authority only
 	}
-	r.resetRolesLocked(hash)                  // the previous install's roles are released first
-	reads, err := r.newReadsLocked(authority) // before the Authorizer sees it
+	r.resetRolesLocked(hash) // the previous install's roles are released first
+	var reads *sequencer.ReadServer
+	var err error
+	if r.roles != nil {
+		err = r.roles.takeRights(authority, hash)
+	}
+	if err == nil {
+		reads, err = r.newReadsLocked(authority) // before the Authorizer sees it
+	}
 	if err == nil {
 		err = r.auth.Install(authority)
 	}

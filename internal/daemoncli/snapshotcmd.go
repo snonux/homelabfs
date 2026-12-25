@@ -40,7 +40,7 @@ func runSnapshotCommand(ctx context.Context, args []string, output, stderr io.Wr
 	if err != nil {
 		return err
 	}
-	c, err := loadStatusConfig(ctx, v.config)
+	c, err := withSockets(loadStatusConfig(ctx, v.config))
 	if err != nil {
 		return err
 	}

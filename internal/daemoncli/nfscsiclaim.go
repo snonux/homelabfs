@@ -46,7 +46,7 @@ func runNFSCSIClaim(ctx context.Context, args []string, output, stderr io.Writer
 	if *name == "" || f.NArg() != 0 {
 		return errors.New("nfs-csi-claim requires --config FILE and no positional arguments")
 	}
-	c, err := loadStatusConfig(ctx, *name)
+	c, err := withSockets(loadStatusConfig(ctx, *name))
 	if err != nil {
 		return err
 	}

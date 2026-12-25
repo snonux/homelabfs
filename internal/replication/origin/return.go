@@ -111,10 +111,15 @@ func (o *Origin) Forget(id record.UUID) {
 // Blocked returns what gates the origin, or nil. It does not wait for a handler
 // whose sync hangs: the caller may be the one that reports it.
 func (o *Origin) Blocked() error {
-	if err := o.reported.Load(); err != nil {
+	if err := o.reported.Load(); err != nil && *err != nil {
 		return *err
 	}
-	return nil
+	select {
+	case <-o.stopping():
+		return fmt.Errorf("%w: %w", ErrBlocked, ErrStopped) // before the first step that hears of it
+	default:
+		return nil
+	}
 }
 
 // inDoubt counts what keeps an origin gated that is Away.

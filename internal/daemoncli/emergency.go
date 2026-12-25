@@ -377,7 +377,7 @@ func runEmergency(ctx context.Context, args []string, output, stderr io.Writer) 
 	if *config == "" || f.NArg() != 0 || *status == (*request != "") {
 		return fmt.Errorf("emergency requires --config FILE and exactly one of --status or --request FILE")
 	}
-	c, err := loadStatusConfig(ctx, *config)
+	c, err := withSockets(loadStatusConfig(ctx, *config))
 	if err != nil {
 		return err
 	}
