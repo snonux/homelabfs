@@ -33,6 +33,7 @@ type Sender interface {
 type Machine interface {
 	PartnerSays(origintxn.OrderKnown) error
 	Unseen() [][]byte
+	RunHolds(slot record.OrderedSlot) bool
 	Due() bool
 	NextPart() ([][]byte, error)
 }
@@ -51,7 +52,8 @@ type Config struct {
 	Deliver func(context.Context, origintxn.Message) error
 	// Said is called on A after each word of B, so also after each READY with B: a run may
 	// begin now, A must send again the fragment that B did not answer, and what is Stuck
-	// gets its answer. The messages of a phase slot go again by themselves (Ready). err is a failure to read certificates back, which may pass. Nil: nobody asks.
+	// gets its answer. The messages of a phase slot go again by themselves (Ready). err is a
+	// failure to read certificates back, which may pass. Nil: nobody asks.
 	Said func(ctx context.Context, err error)
 }
 
@@ -61,8 +63,7 @@ type End struct {
 	hash  record.Hash
 	book  book
 	order sync.Mutex // on B: held from taking what goes out until it is sent
-	sends sync.Mutex // on A: orders sent and what goes over a new session
-	sent  []sent     // on A: all that went to other nodes for the newest phase grant
+	sent  []sent     // on A, under its lock: all that went to other nodes for the newest phase grant
 
 	mu    sync.Mutex
 	grant record.NormalRef // on A: the last grant whose M is B
@@ -75,6 +76,7 @@ type End struct {
 type sent struct {
 	kind   origintxn.Kind
 	grant  record.NormalRef
+	slot   record.OrderedSlot // of a grant
 	to     record.Launch
 	frames [][]byte
 }
@@ -99,7 +101,7 @@ func New(c Config) (*End, error) {
 func (e *End) IsSequencer(l record.Launch) bool { return l == e.c.Authority.Sequencer }
 
 // Ready begins a session with peer: B gives its word, and A forgets what it asked before.
-// A sends the peer all its messages of the newest phase slot again, in their order. The
+// A sends the peer all its messages of the open phase slot again, in their order. The
 // newest one alone would not do: a peer that never got the grant cannot take what follows
 // it. Each role answers a repeat with its first answer, so that brings back what the other
 // side sent and lost as well. To B they go behind its first word, which says what B has.
@@ -110,7 +112,7 @@ func (e *End) Ready(ctx context.Context, peer record.Launch, s Sender) error {
 	}
 	e.mu.Unlock()
 	if e.c.Machine != nil && peer != e.c.Authority.OwnerPartner {
-		return e.repeat(ctx, peer, s)
+		return e.c.Locked(ctx, func() error { return e.repeat(ctx, peer, s) })
 	}
 	if e.c.Partner == nil || peer != e.c.Authority.Sequencer {
 		return nil
@@ -118,9 +120,15 @@ func (e *End) Ready(ctx context.Context, peer record.Launch, s Sender) error {
 	return e.Say(ctx, s)
 }
 
+// repeat runs under A's lock, as Send does. A slot whose run ended needs nothing any more,
+// and beside a later ordinary slot nothing of it may go.
 func (e *End) repeat(ctx context.Context, peer record.Launch, s Sender) error {
-	e.sends.Lock()
-	defer e.sends.Unlock()
+	if len(e.sent) == 0 || !e.c.Machine.RunHolds(e.sent[0].slot) {
+		return nil
+	}
+	if first := e.sent[0]; peer == e.c.Authority.OwnerPartner && first.to == peer {
+		e.Opened(first.grant) // the word may have made the row shorter
+	}
 	for _, m := range e.sent {
 		if m.to != peer {
 			continue
@@ -231,19 +239,9 @@ func (e *End) heard(ctx context.Context, from record.Launch, p record.OrderKnown
 		if err := e.c.Machine.PartnerSays(origintxn.OrderKnown{Authority: e.hash, Launch: from, Order: p.Order, Last: p.Last, Lost: p.Lost}); err != nil || !fresh {
 			return err
 		}
-		e.sends.Lock()
-		defer e.sends.Unlock()
-		if len(e.sent) > 0 && e.sent[0].to == from {
-			e.Opened(e.sent[0].grant) // the word may have made the row shorter
-		}
-		return nil
+		return e.repeat(ctx, from, s)
 	}); err != nil {
 		return err
-	}
-	if fresh {
-		if err := e.repeat(ctx, from, s); err != nil {
-			return err
-		}
 	}
 	e.mu.Lock()
 	next := e.asked == nil || p.Last != nil && *p.Last == *e.asked // else B did not take it: no answer to an answer
@@ -370,10 +368,16 @@ func (e *End) Send(ctx context.Context, m origintxn.Message, s Sender) error {
 	if m.Kind == origintxn.MsgGrant && m.Memory && e.c.Machine != nil && m.To == e.c.Authority.OwnerPartner {
 		e.Opened(m.Grant)
 	}
-	out := sent{m.Kind, m.Grant, m.To, frames}
+	out := sent{kind: m.Kind, grant: m.Grant, to: m.To, frames: frames}
 	if e.c.Machine != nil {
-		e.sends.Lock()
-		defer e.sends.Unlock()
+		if m.Kind == origintxn.MsgGrant {
+			r, err := record.DecodeNormal(frames[0])
+			if err != nil {
+				return err
+			}
+			h, _ := record.PhaseGrant(r.Payload)
+			out.slot = h.Slot
+		}
 		e.keep(out)
 	}
 	if s == nil {

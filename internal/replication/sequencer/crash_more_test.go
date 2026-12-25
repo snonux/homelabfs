@@ -101,6 +101,42 @@ func TestAFailedSyncInARun(t *testing.T) {
 	}
 }
 
+// The same on a real file system, where a crash ends the process only: A dies in the middle
+// of a run, once by a failed sync of its own journal, and the next authority goes on from
+// the files. The sweeps above run on a simulated disk, which loses what was not synced.
+func TestACrashInARunOnRealFiles(t *testing.T) {
+	for _, c := range []struct{ origin, victim, moves, fail int }{{inO1, inA, 45, 0}, {inA, inB, 45, 0}, {inO1, inO1, 1000, 9}, {inO1, inA, 1000, 14}, {inA, inA, 1000, 23}} {
+		t.Run(fmt.Sprint(c), func(t *testing.T) {
+			w := beginCrash(t, func(int) *crashDisk {
+				d, err := vfs.NewOS(t.Context(), t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				return &crashDisk{Backend: d}
+			}, c.origin)
+			n := w.nodes[c.victim]
+			n.disk.fail = c.fail
+			for range c.moves {
+				if !w.move() {
+					break
+				}
+			}
+			if c.fail > 0 && !n.disk.hit {
+				t.Fatal("no sync failed")
+			}
+			if w.told[2].Outcome != nil {
+				t.Fatal("the run ended before the crash")
+			}
+			w.crash(n)
+			decided := w.decisions()
+			if err := w.takeover(inA, inB); err != nil {
+				t.Fatal(err)
+			}
+			w.finish(decided)
+		})
+	}
+}
+
 // Until slice 5 no history with an ordinary slot is resumed: whichever node crashed and
 // however far the write or a run behind it was. Nobody is told anything new.
 func TestAMixedChainIsNotResumed(t *testing.T) {

@@ -38,7 +38,9 @@ func (o *orderWorld) PartnerSays(k origintxn.OrderKnown) error {
 	return nil
 }
 func (o *orderWorld) Unseen() [][]byte { return o.due }
-func (o *orderWorld) Due() bool        { return len(o.due) > 0 }
+
+func (o *orderWorld) RunHolds(record.OrderedSlot) bool { return true }
+func (o *orderWorld) Due() bool                        { return len(o.due) > 0 }
 func (o *orderWorld) NextPart() ([][]byte, error) {
 	part := o.due
 	o.due = nil
