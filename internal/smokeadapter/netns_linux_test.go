@@ -116,19 +116,28 @@ func realDaemon(t *testing.T) *machines {
 	return m
 }
 
+// withDaemonFacts is a run that asks the built daemon for its use and its host. The file system
+// is the machine's own, and other tests fill it meanwhile (1.3 GB in one full suite): so the
+// budget is far beyond what they can take. What is over a budget is tested with played facts.
+func withDaemonFacts(t *testing.T) *machines {
+	t.Helper()
+	m := realDaemon(t)
+	m.req.Plan.Budget.DiskBytes = 1 << 40
+	m.req.Plan.Live.DaemonFacts, m.req.Plan.Live.MinFreeBytes, m.adapter.health, m.adapter.pause = true, 1, nil, 2*time.Second
+	return m
+}
+
 // Both ends of a run with what the built daemon really says of its use and its host.
 func TestDaemonFactsWithTheRealDaemon(t *testing.T) {
 	t.Parallel()
 	t.Run("clean", func(t *testing.T) {
 		t.Parallel()
-		m := realDaemon(t)
-		m.req.Plan.Live.DaemonFacts, m.req.Plan.Live.MinFreeBytes, m.adapter.health, m.adapter.pause = true, 1, nil, 2*time.Second
+		m := withDaemonFacts(t)
 		createAndCleanup(t, m)
 	})
 	t.Run("failed", func(t *testing.T) {
 		t.Parallel()
-		m := realDaemon(t)
-		m.req.Plan.Live.DaemonFacts, m.req.Plan.Live.MinFreeBytes, m.adapter.health, m.adapter.pause = true, 1, nil, 2*time.Second
+		m := withDaemonFacts(t)
 		m.mustCreate(t)
 		m.preserves(t)
 		m.keptWith(t, 0)
