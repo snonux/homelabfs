@@ -11,15 +11,25 @@
 4. FIXED: a write, restart, read back and a few crash points over the real daemon,
    a formation of three daemons that run, and the rule that no other command links the CSI driver.
 
+Tests that skip themselves are counted, and the quick set always ends with how
+many were skipped and why, the most frequent reason first (hl5: 358 tests that
+need a mount were skipped for weeks on a machine without root, and nothing said
+so). The skipped tests of a changed package run a second time in a user and
+mount namespace of their own ("unshare -rm": root there, with the right to
+mount, and every mount gone with the namespace) if their reason names a mount
+(MOUNT); what still skips there is what is counted, and a failure there is a FAIL. A machine that allows no user namespace gets a NOTE and goes on.
+
 It is not the full suite: that runs once per ten merges. A NOTE is no failure
 but something the reviewer has to look at. Exit status: 0 PASS, 1 FAIL, 2 usage.
 """
 import concurrent.futures
+import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 # Measured on 2026-12-23: each takes more than two minutes by itself, also
@@ -45,6 +55,14 @@ LINT_MIN = (2, 15, 0)
 # All findings, not three of a kind (max-same-issues) and fifty of a linter: else cures come in rounds.
 LINT_ALL = ["--max-same-issues", "0", "--max-issues-per-linter", "0"]
 LIMIT = 280  # seconds for one step; a step that needs more is a FAIL, not a wait
+# root in a user namespace and a mount namespace of its own; the tests die with it
+NAMESPACE = ["unshare", "-rm", "--fork", "--kill-child"]
+# A skip for this reason is a test that needs a mount. Only those go into the namespace: root
+# there cannot give a file to another user, take a port below 1024 or load packet rules, and
+# tests that say "needs root" for such a thing failed there (measured 2026-12-25: 5 tests in
+# internal/admin, csicommand and csihostapi). They stay skipped and are counted.
+MOUNT = re.compile(r"\b(tmpfs|u?mounts?|bind|loop)\b", re.I)
+SKIPS, LOCK = {}, threading.Lock()  # (package, test) -> why it skipped; one entry per test
 
 
 def git(*args):
@@ -154,7 +172,64 @@ def lint(base, tmp):
 
 
 def go_test(pkg, *args):
-    return ["go", "test", "-count=1", f"-timeout={LIMIT}s", *args, "./" + pkg]
+    return ["go", "test", "-json", "-count=1", f"-timeout={LIMIT}s", *args, "./" + pkg]
+
+
+def read_json(out):
+    """The text of "go test -json" as go test would have printed it with -v, and
+    {test: reason} for every test and subtest that was skipped."""
+    text, logged, skipped = [], {}, {}
+    for line in out.splitlines(keepends=True):
+        try:
+            e = json.loads(line)
+            if not isinstance(e, dict) or "Action" not in e:
+                raise ValueError
+        except ValueError:
+            text.append(line)  # not an event: a message of the go command itself
+            continue
+        if "Output" in e:
+            text.append(e["Output"])
+            if m := re.match(r"\s+\S+\.go:\d+: (.*)", e["Output"]):
+                logged[e.get("Test")] = m[1].strip()
+        if e["Action"] == "skip" and e.get("Test"):
+            skipped[e["Test"]] = logged.get(e["Test"], "(the test logged no reason)")
+    return "".join(text), skipped
+
+
+def reason(text, tmp):
+    """A skip's reason without what differs from run to run: temporary paths and long numbers."""
+    return re.sub(r"\d{3,}", "N", re.sub(re.escape(tmp) + r"[^\s:,;'\")]*", "TMPDIR", text))[:160]
+
+
+def namespace_refusal():
+    """Why this machine gives no user and mount namespace; "" if it does."""
+    try:
+        r = subprocess.run([*NAMESPACE, "true"], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return str(e)
+    return "" if r.returncode == 0 else (r.stderr.strip() or f"unshare ended with {r.returncode}")[:200]
+
+
+def in_namespace(name):
+    """Whether the skipped tests of the step NAME run again in a namespace: those of a changed
+    package once, with its "package" step, or with "changed tests" where a slow package has no such step."""
+    kind, _, pkg = name.rpartition(" ")
+    return kind == "package" or (kind == "changed tests" and pkg in SLOW)
+
+
+def again(step, skipped):
+    """The step that runs the skipped tests of STEP once more, in a namespace: the same
+    go test with -run for exactly those tests (a subtest brings its parent)."""
+    name, command, env = step
+    tops = sorted({t.split("/")[0] for t in skipped})
+    keep, i = [], command.index("-count=1")
+    for a in command[i:-1]:
+        if keep and keep[-1] == "-run":
+            keep.pop()  # its pattern is replaced
+        else:
+            keep.append(a)
+    return (f"{name}, {len(tops)} skipped tests again in a namespace",
+            [*NAMESPACE, *command[:i], *keep, "-run", f"^({'|'.join(tops)})$", command[-1]], env)
 
 
 def steps(base):
@@ -181,14 +256,18 @@ def steps(base):
     return checks, runs, notes
 
 
-def run(step, tmp):
+def run(step, tmp, namespace=False):
+    """One step. A go test step notes its skipped tests in SKIPS; with NAMESPACE those of a
+    step that passed run again there, and what the second run says about them replaces the first."""
     name, command, env = step
-    begin = time.monotonic()
+    begin, skipped = time.monotonic(), {}
     try:
         # a failing test may print bytes that are no UTF-8; its result must still be told
         r = subprocess.run(command, env={**os.environ, "TMPDIR": tmp, **env}, text=True, errors="replace",
                            timeout=LIMIT + 20, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         ok, out = r.returncode == 0, r.stdout
+        if "-json" in command:
+            out, skipped = read_json(out)
         if ok and name.startswith("fixed ") and ("--- SKIP" in out or "no tests to run" in out):
             ok, out = False, "a test of the fixed set was skipped or is gone:\n" + out
     except subprocess.TimeoutExpired as e:
@@ -198,7 +277,33 @@ def run(step, tmp):
     print(f"{'PASS' if ok else 'FAIL'} {name} ({time.monotonic() - begin:.0f} s)", flush=True)
     if not ok:
         print(told(name, out), flush=True)
+    pkg = command[-1].removeprefix("./")
+    with LOCK:
+        if command[0] == "unshare":  # the answer for these tests is the one from the namespace
+            tops = set(command[-2][2:-2].split("|"))  # "^(A|B)$"
+            for key in [k for k in SKIPS if k[0] == pkg and k[1].split("/")[0] in tops]:
+                del SKIPS[key]
+        SKIPS.update({(pkg, t): reason(why, tmp) for t, why in skipped.items()})
+    need = {t: why for t, why in skipped.items() if MOUNT.search(why)}
+    if ok and need and namespace:
+        ok = run(again(step, need), tmp)
     return ok
+
+
+def skipped_lines():
+    """How many tests were skipped and why, the most frequent reason first."""
+    with LOCK:
+        skips = dict(SKIPS)
+    if not skips:
+        return ["SKIPPED 0 tests"]
+    by = {}
+    for (pkg, _test), why in skips.items():
+        by.setdefault(why, []).append(pkg)
+    lines = [f"SKIPPED {len(skips)} tests (subtests count) for {len(by)} reasons; a skip is not a pass:"]
+    for why, pkgs in sorted(by.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        where = ", ".join(f"{p} {pkgs.count(p)}" for p in sorted(set(pkgs))[:4])
+        lines.append(f"  {len(pkgs):4d}  {why}  [{where}{', ...' if len(set(pkgs)) > 4 else ''}]")
+    return lines
 
 
 def cause(lines):
@@ -242,13 +347,17 @@ def main(args):
     base = git("merge-base", args[0] if args else "origin/main", "HEAD").strip()
     begin = time.monotonic()
     checks, runs, notes = steps(base)
+    no_namespace = namespace_refusal()
+    if no_namespace:
+        notes.append(f"this machine allows no user namespace ({no_namespace}): tests that need a mount stay skipped")
     # A short TMPDIR: the tests make Unix sockets below it.
     with tempfile.TemporaryDirectory(prefix="hfs-q", dir="/tmp", ignore_cleanup_errors=True) as tmp:
         # one after another: they share the build cache
         ok = all([lint(c[1], tmp) if c[0] == "lint" else run(c, tmp) for c in checks])
         if ok:
             with concurrent.futures.ThreadPoolExecutor(max(2, (os.cpu_count() or 4) // 3)) as pool:
-                ok = all(list(pool.map(lambda r: run(r, tmp), runs)))
+                ok = all(list(pool.map(lambda r: run(r, tmp, not no_namespace and in_namespace(r[0])), runs)))
+    print("\n".join(skipped_lines()))
     for n in notes:
         print("NOTE", n)
     print(f"RESULT {'PASS' if ok else 'FAIL'} quick set of {git('rev-parse', '--short', 'HEAD').strip()} "
