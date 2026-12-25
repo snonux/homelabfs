@@ -1,5 +1,7 @@
 # Sixth review of cl5: cl5-l1 at 9957281b
 
+*Part 1 is the review; [part 2](#part-2-step-1-of-the-cures-cl5-l1-at-3d3295d9), at the end, is the check of the first cures.*
+
 **What:** the rule turned round (`docs/spec/Checkpoints-W3-noted-disks.md`), commits f4ee1b7c, 4a8903f7 and 9957281b, against abc0c263. 2026-12-25.
 **Verdict: PASS with conditions.** The new rule is simpler and closes P1 to P3. The command stays forbidden on data that is not disposable.
 **Is there any other history in which it cuts a frame that a node had secured? Yes, four:** Q1, Q3, Q4, and a disk on which an older build ran. In Q1 and Q4 B's daemon *said* that something was wrong and left no trace. **So the list of three ways is not complete.**
@@ -77,3 +79,58 @@ After Q1 to Q4 are cured:
 - The cures of Q1, Q2 and Q4 were tried as overlays and are on no branch. Q3, Q5, Q6 and Q7 have no tried cure.
 - Q1, Q3, Q4 and Q7 run the real daemons and commands in one process on real files. The losses and the unmounted dataset are made by removing and renaming files; the older build ran in its own worktree.
 - Not run: btrfs, ZFS, a real unmount or full disk, the long histories, the guards with `HFS_CL5_OLD`, the full suite, today's `origin/main`. No lab host was contacted.
+
+# Part 2: step 1 of the cures, cl5-l1 at 3d3295d9
+
+**What:** a small check of commit 3d3295d9 (Q4, Q5 and the list), not a full review. 2026-12-25.
+**Verdict: PASS with conditions.** Q4 and the list are met. Q5 is met in all that the program prints; four sentences in the specs are left. No cure lets a disk count that did not count before.
+**Tests:** branch `cl5-review-6b-tests`, `internal/daemoncli/cl5_review_6b_test.go`: two guards, and `TestRcl6bR1_*`, which is a finding and red. No product code changed.
+
+| Due with the merge | |
+|---|---|
+| Q4, a file is no healthy disk | **met** |
+| Q4, nobody is told to move it away | **met in the program**; one spec line is left (T1) |
+| Q4, each row on a real directory | **met** |
+| Q5, texts that still promise a repair | **met in the program**; T2 is left in the spec |
+| The list, complete and in the owner's words | **met**; the rule above it contradicts it (T3) |
+
+## Conditions
+
+| | What | Due |
+|---|---|---|
+| T1 | `Checkpoints-W3-daemon-retention.md`, "A noting that cannot be written": still "move what lies in the way out of the journal root, keep it, and start again", without the exception for `replica-lost-v3` itself. It is the advice that makes the false witness | with the merge |
+| T2 | Same file, "An own journal that is short": a journal shorter than its mark "refuses, until it is marked again"; and "Two marked nodes are no witnesses for each other, so then no journal of theirs is repaired", as if one marked node were better off | with the merge |
+| T3 | `Checkpoints-W3-noted-disks.md`: "The trace", and rows 1 and 6, say that the trace comes before any frame after a loss or in a doubt, and that no copy takes a frame if a noting fails. Case 2 of the list says the opposite, and it is right. A pointer to case 2 is enough until Q1, Q2 and Q6 are cured | with the merge |
+| T4 | One sentence that Q7 is open | with the merge |
+| R1 | The refusal names the entry that is in the way | with step 2 |
+
+## What I looked at
+
+**Q4.** In the place of the trace I put a fifo, a socket, a file without rights, a whole frame of a journal, a link to a real trace and a link to `origin-v3`. None counts, each refusal asks for the empty directory, and `--mark-lost` refuses with the same words and writes nothing. Then I did to the letter what the refusals of rows 5, 6 and 7 say: the disk counted at no step, for one row 7 also not after a start of the daemons. With the scan of before the cure, the author's row test, his receiver test and mine fail, so they hold it. The row test makes all seven rows, on a witness and on the origin.
+
+**R1 (low), new with the cure.** The scan knows a link in the place of the trace by looking for the name in the text of the error. A link `replica-lost-v3-old` beside a real trace matches too: the refusal then says that `replica-lost-v3` "is no directory" and has the person move the real trace away and put an empty one there. The notes and a mark leave the disk's root, and the link is still in the way. The disk stays out of every repair, so nothing is lost by it. *Cure, not tried:* name the entry whose `fstatat` failed.
+
+**The other new refusal,** a file with the name of another tree of the root, only refuses more. The mark in `TestCl5AllRows` was not valid before; that is put right.
+
+**Q5.** The text after the mark, the question before it, the plan's line, `journalStake` and the comments that I named are right now, and so are "Refused" and "Limits" in the spec.
+
+**The list.** Each open item of part 1:
+
+| | Where |
+|---|---|
+| Q1, Q2, Q6, a doubt that passes | case 2 |
+| Q3, a disk replaced, emptied or set back | case 4 |
+| An older build | case 3. By reading, the builds since 534fc9c0 make the directory before they take a frame, so the border is right |
+| What only a memory held | case 5 |
+| The trace lost later | case 1 |
+| Q7 | not in the list, which is right: nothing is cut there. But no other text says that it is open (T4) |
+
+An owner can accept or refuse each case as it is worded, and the plan prints the same five. Two things that part 1 found by reading are not named in case 2 and belong to step 2: an own journal that is shorter than the closure checkpoint, and the copy of a node that left. Both leave no trace, and the scan refuses while their evidence is there.
+
+**The tests of Q1, Q2, Q3, Q6 and Q7** pass now while the finding is open and fail once it is cured. That is honest, since each says OPEN and what to do then; step 2 must turn them round and not delete them.
+
+## Runs
+
+- golangci-lint 2.15.0 and shellcheck 0.11.0 were there. Quick set of 7ce70c5e (3d3295d9 with my two guards) against `origin/main` 2f85b5d5: PASS, 391 s; 3 tests skipped, since `HFS_CL5_OLD` names no binary. R1 was added after that, with lint and its own run.
+- `-race` over `TestRcl6*` and `TestCl5EachRowOnARealDirectory`, before R1: pass, no data race.
+- Not run: older builds, ZFS or btrfs, a real full disk or unmount, the full suite. No lab host was contacted.
