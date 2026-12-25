@@ -166,7 +166,9 @@ Then, in reverse, **only what the journal names**:
 4. `jail`: `nfs7-jail.sh rollback --pin-clear`.
 5. The files in f3's run directory, then `dataset`: `canary-dataset.sh destroy --dataset zroot/hfs-canary/RUN`, and
    the parent only if the dataset tool's journal, as it came home, says `made parent`. Then f3's keep directory.
-6. A new read of both hosts, compared with the state before `prepare`. Only then `undone`.
+6. A new read of both hosts, compared with the state before `prepare`. Only then `undone`. Left out of Rocky's unit files is
+   `session-NUMBER.scope` and nothing else: each read is an ssh login, and its own session is in the list (seen on
+   the real Rocky). Every other transient unit stays in: it may be one of ours, left behind.
 
 **Each thing is proven to be the run's right before it goes, never by a pattern.** Dataset, jail and network go by
 their tools' own undo, which reads the tool's journal on the host (name, guid, mark). Files go by one text with a
@@ -242,9 +244,10 @@ Defaults taken for open points (safest first; a review may change them).
 - `check` ran once on f3 and Rocky; its plays in the tests are those answers, with swap set to 0 and the sections
   added that the driver reads since (`== age`). `ps -o etimes=` on f3 was never read for real.
 - **`prepare`, `cleanup` and `kept` ran on no host.** `nfs7-jail.sh`, `nfs7-rocky.sh` and `nfs7-serve.sh` are played
-  as changes of files with the tools' last lines; the dataset tool runs on its model. Not shown: that the state texts
-  give the same lines twice on a quiet host (a listener or a unit that comes and goes would stop `cleanup` with a
-  difference), that `jail rollback` and `rollback` answer a second call as the play does, how long `used` takes to fall.
+  as changes of files with the tools' last lines; the dataset tool runs on its model. The two state texts were read
+  twice, 60 s apart, on the real hosts (2026-12-25): f3 the same, Rocky differed only in the reader's own session.
+  Not shown: the same over days (a login of another user, a listener or a unit that comes and goes would stop
+  `cleanup` with a difference, which a person closes with `kept`), that `jail rollback` and `rollback` answer a second call as the play does, how long `used` takes to fall.
 - A kill is played at each changing call, before and after its effect, not inside a tool's own run on the host.
 - `check` does not run the judge; the joint verdict of B3 was made once, off the lab, from the committed evidence.
 - What `ps -o rss=` shows for Rocky's bhyve on f3, and the real answers of `left` and of both lists of `/var/tmp`:

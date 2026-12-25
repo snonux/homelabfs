@@ -43,10 +43,14 @@ echo "== interfaces"; i=$(ifconfig -l) || i="FAILED ifconfig"; printf "%s\n" $i 
 echo "== pf rules"; pfctl -sr || echo "FAILED pfctl"
 echo "== jails"; jls name || echo "FAILED jls"
 '
+# Left out of Rocky's unit files: session-NUMBER.scope, and nothing else. Each
+# read is an ssh login of its own, and its session is in the list (seen on the
+# real Rocky: session-102.scope, then session-104.scope). Every other transient
+# unit stays in: it may be one of ours, left behind.
 # shellcheck disable=SC2016
 T_STATE_ROCKY='echo "== connections"; nmcli -t -f NAME,UUID connection show || echo "FAILED nmcli"
 echo "== tables"; nft list tables || echo "FAILED nft"
-echo "== unit files"; u=$(systemctl list-unit-files --no-legend --no-pager) || u="FAILED systemctl"; printf "%s\n" "$u" | sort
+echo "== unit files"; u=$(systemctl list-unit-files --no-legend --no-pager) || u="FAILED systemctl"; printf "%s\n" "$u" | grep -Ev "^session-[0-9]+\.scope[[:space:]]" | sort
 '
 # shellcheck disable=SC2016
 T_VAR_TMP='echo "== var tmp"; for d in hfs-nfs7-* hfs-nfs7-keep/*; do if [ -e "$d" ] || [ -L "$d" ]; then echo "$d"; fi; done

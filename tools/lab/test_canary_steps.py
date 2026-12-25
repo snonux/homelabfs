@@ -219,11 +219,14 @@ if name == 'zfs':
     for ds, d in sorted(json.load(open(T + '/fake/zfs.json'))['ds'].items()):
         print('%s\t%s' % (ds, d['guid']))
 else:
-    sys.stdout.write(open('%s/hoststate/%s/%s' % (T, host, name)).read())
+    text = open('%s/hoststate/%s/%s' % (T, host, name)).read()
+    if name == 'systemctl':  # each read is a login of its own: its session has a new number
+        text = text.replace('session-102.scope', 'session-%d.scope' % (os.getpid() % 100000 + 103))
+    sys.stdout.write(text)
 '''
 STATE = {'f3': {'vm': 'NAME STATE\nrocky Running (38514)\n', 'sockstat': 'USER COMMAND PID FD PROTO LOCAL FOREIGN\nroot sshd 1 3 tcp4 *:22 *:*\n',
                 'ifconfig': 're0 lo0 vm-public\n', 'pfctl': 'block drop all\n', 'jls': '', 'ps': ''},
-         'rocky': {'nmcli': 'lan:9-9-9\n', 'nft': 'table inet firewalld\n', 'systemctl': 'sshd.service enabled enabled\n', 'ps': ''}}
+         'rocky': {'nmcli': 'lan:9-9-9\n', 'nft': 'table inet firewalld\n', 'systemctl': 'sshd.service enabled enabled\nsession-102.scope transient -\n', 'ps': ''}}  # the session: as the real Rocky listed the reader
 PREPARE = ('ds-create', 'stage-homelabfs', 'stage-nfs7-serve.sh', 'jail-apply', 'prep-net', 'stage-nfs7-client.py', 'volume-init')
 # The changing calls of a cleanup after a whole prepare, in their order: (KEY, NTH).
 CLEANUP = (('mark', 1), ('vol-cleanup', 1), ('net-rollback', 1), ('remove-rocky', 1), ('jail-rollback', 1), ('remove-f3', 1),
@@ -593,6 +596,21 @@ class Cleanup(Steps):
         self.assertEqual(self.journal()[-1], 'differs')
         jls.write_text('')
         self.cleaned()
+
+    def test_the_reader_s_own_session_is_no_difference_but_another_transient_unit_is(self):
+        """Seen on the real Rocky: the ssh session of each read is in list-unit-files. Only session-NUMBER.scope is left out."""
+        self.prepared()
+        before, units = (self.e / 'before/rocky.txt').read_text(), self.t / 'hoststate/rocky/systemctl'
+        self.assertNotIn('session-', before)
+        self.assertIn('sshd.service enabled enabled\n', before)
+        for line in ('run-r4f1c.scope transient -', 'hfs-nfs7-holder.service transient -', 'session-104.scope.d transient -', 'session-x.scope transient -', 'xsession-104.scope transient -'):
+            with self.subTest(line):
+                units.write_text(STATE['rocky']['systemctl'] + line + '\n')
+                p, _ = self.stops('RESULT STOP cleanup: the hosts are not as before prepare')
+                self.assertIn('rocky: > ' + line, p.stdout)
+        units.write_text(STATE['rocky']['systemctl'])
+        self.cleaned()
+        self.assertNotIn('session-', (self.e / 'after/rocky.txt').read_text())
 
     def test_a_dataset_whose_used_falls_late(self):
         self.prepared()
