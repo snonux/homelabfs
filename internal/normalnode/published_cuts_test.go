@@ -68,9 +68,9 @@ type chainCut struct {
 	what   string
 }
 
-// chainCuts reads A's journal of the installed authority, which no product code of the
-// published log does: every certificate in it, and what its grant is.
-func (r *runWorld) chainCuts() (out []chainCut) {
+// journal reads A's journal of the installed authority: the payload of each frame, and the
+// frames in their order.
+func (r *runWorld) journal() (payloads map[record.NormalRef]any, order []record.NormalRef) {
 	r.t.Helper()
 	src, err := ownSource(r.closure().source)
 	if err != nil {
@@ -80,11 +80,11 @@ func (r *runWorld) chainCuts() (out []chainCut) {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	payloads, order := map[record.NormalRef]any{}, []record.NormalRef{}
+	payloads = map[record.NormalRef]any{}
 	for {
 		raw, _, err := cursor.Next(r.t.Context())
 		if errors.Is(err, io.EOF) {
-			break
+			return payloads, order
 		}
 		if err != nil {
 			r.t.Fatal(err)
@@ -99,6 +99,13 @@ func (r *runWorld) chainCuts() (out []chainCut) {
 		}
 		payloads[ref], order = rec.Payload, append(order, ref)
 	}
+}
+
+// chainCuts is every certificate in A's journal, and what its grant is. No product code of
+// the published log reads the journal.
+func (r *runWorld) chainCuts() (out []chainCut) {
+	r.t.Helper()
+	payloads, order := r.journal()
 	for _, ref := range order {
 		s, ok := payloads[ref].(record.SlotSelection)
 		if !ok {
@@ -279,19 +286,8 @@ func TestACutIsNotedBeforeItIsShown(t *testing.T) {
 	for _, refused := range []bool{false, true} {
 		t.Run(fmt.Sprintf("the view refuses %v", refused), func(t *testing.T) {
 			d := &markedDomain{}
-			r := newRunWorldWith(t, 62, func(_ int, c *RoleConfig) {
-				c.Committed = withFile{c.Committed}
-				markedRuns(62, d)(c)
-			})
-			r.net.open(roleA, roleB)
-			r.net.open(roleA, roleC)
-			if out := r.register(); out.State != fsapi.SessionReady {
-				t.Fatalf("%+v", out)
-			}
+			r := newMarkedWorld(t, 62, d)
 			cl := r.closure()
-			if _, ok := cl.published.Newest(); ok {
-				t.Fatal("the session has a cut")
-			}
 			d.notes(func() *PublishedLog { return cl.published }, func() error {
 				if refused {
 					return errors.New("the domain does not stand by its word")
@@ -317,19 +313,46 @@ func TestACutIsNotedBeforeItIsShown(t *testing.T) {
 				}
 				return
 			}
-			if out.State != fsapi.Indeterminate || cl.runs.service.Err() == nil {
-				t.Fatalf("%+v, service %v", out, cl.runs.service.Err())
+			if out.State != fsapi.Indeterminate || err == nil || errors.Is(err, sequencer.ErrNoPublishedCut) {
+				t.Fatalf("%+v; the gate of the view is open: %v", out, err)
 			}
-			if cut, ok := cl.published.Newest(); ok {
-				t.Fatalf("the cut %+v was not taken back", cut)
-			}
-			if _, err := r.read(noted); !errors.Is(err, fsapi.Invalid) {
-				t.Fatalf("a reader that names the cut that was taken back: %v", err)
-			}
-			if err == nil || errors.Is(err, sequencer.ErrNoPublishedCut) {
-				t.Fatalf("the gate of the view is open: %v", err)
-			}
+			r.tookBack(*noted)
 		})
+	}
+}
+
+// newMarkedWorld is a run world with the file "one" and a session, whose view has the cache
+// domain d. Nothing has a cut yet.
+func newMarkedWorld(t *testing.T, seed uint64, d *markedDomain) *runWorld {
+	t.Helper()
+	r := newRunWorldWith(t, seed, func(_ int, c *RoleConfig) {
+		c.Committed = withFile{c.Committed}
+		markedRuns(seed, d)(c)
+	})
+	r.net.open(roleA, roleB)
+	r.net.open(roleA, roleC)
+	if out := r.register(); out.State != fsapi.SessionReady {
+		t.Fatalf("%+v", out)
+	}
+	if _, ok := r.closure().published.Newest(); ok {
+		t.Fatal("the session has a cut")
+	}
+	return r
+}
+
+// tookBack wants the first cut of the log, noted, to be forgotten after the view refused it,
+// and the service to have failed for good.
+func (r *runWorld) tookBack(noted record.SelectedRef) {
+	r.t.Helper()
+	cl := r.closure()
+	if cl.runs.service.Err() == nil {
+		r.t.Fatal("the service lives")
+	}
+	if cut, ok := cl.published.Newest(); ok {
+		r.t.Fatalf("the cut %+v was not taken back", cut)
+	}
+	if _, err := r.read(&noted); !errors.Is(err, fsapi.Invalid) {
+		r.t.Fatalf("a reader that names the cut that was taken back: %v", err)
 	}
 }
 
@@ -359,6 +382,36 @@ func (w *powerWorld) lastRead() seen {
 	return seen{reply, true, listed(reply)}
 }
 
+// readsOn is the reader of the dead A under the successor, before it renamed anything more.
+// The cut that it has does not count and gates nothing. A read that is answered names a cut
+// of the successor, which the reader may name at once, and shows what the reader saw
+// before. False: the read was refused.
+func (w *powerWorld) readsOn(s seen, when string) (record.ReadReply, bool) {
+	w.t.Helper()
+	if s.any {
+		if _, err := w.read(&s.reply.Cut); !errors.Is(err, fsapi.Invalid) {
+			w.t.Fatalf("%s: a reader that names the cut of the old authority: %v", when, err)
+		}
+	}
+	reply, err := w.read(nil)
+	if errors.Is(err, sequencer.ErrReadBehind) {
+		w.t.Fatalf("%s: the old cut gated its reader", when)
+	}
+	if err != nil {
+		return reply, false
+	}
+	if reply.Cut.Slot.Authority != w.nodes[roleA].r.hash {
+		w.t.Fatalf("%s: the successor names a cut of another authority", when)
+	}
+	if s.names == "two" && listed(reply) != "two" {
+		w.t.Fatalf("%s: a reader saw the rename, and now reads %q", when, listed(reply))
+	}
+	if _, err := w.read(&reply.Cut); err != nil {
+		w.t.Fatalf("%s: a reader that names the cut that the successor gave it: %v", when, err)
+	}
+	return reply, true
+}
+
 // counts is the life after a power cut of A, and of B too if both: what part 7, item 4 says
 // of it. s is what a reader of the dead A may have seen, and decided says that the COMMIT
 // was durable for sure. It reports whether the successor showed a cut of its own for the
@@ -370,31 +423,9 @@ func (w *powerWorld) counts(both bool, s seen, decided bool) (own bool) {
 	if !w.begin() {
 		w.t.Fatal("the successor is dark")
 	}
-	next := w.nodes[roleA].r.hash
 	look := func(when string) (record.ReadReply, bool) {
 		w.t.Helper()
-		if s.any { // an old cut does not count, and gates nothing
-			if _, err := w.read(&s.reply.Cut); !errors.Is(err, fsapi.Invalid) {
-				w.t.Fatalf("%s: a reader that names the cut of the old authority: %v", when, err)
-			}
-		}
-		reply, err := w.read(nil)
-		if errors.Is(err, sequencer.ErrReadBehind) {
-			w.t.Fatalf("%s: the old cut gated its reader", when)
-		}
-		if err != nil {
-			return reply, false
-		}
-		if reply.Cut.Slot.Authority != next {
-			w.t.Fatalf("%s: the successor names a cut of another authority", when)
-		}
-		if s.names == "two" && listed(reply) != "two" {
-			w.t.Fatalf("%s: a reader saw the rename, and now reads %q", when, listed(reply))
-		}
-		if _, err := w.read(&reply.Cut); err != nil {
-			w.t.Fatalf("%s: a reader that names the cut that the successor gave it: %v", when, err)
-		}
-		return reply, true
+		return w.readsOn(s, when)
 	}
 	for resumed, deadline := false, time.Now().Add(gcWait); !resumed; { // nobody asks for anything
 		if time.Now().After(deadline) {
@@ -484,6 +515,23 @@ func TestCutsCountAfterAPowerCutAtEachMessage(t *testing.T) {
 	}
 }
 
+// cutAtMark is called where the cut is noted and not shown yet, and ends A's power for mark.
+func (w *powerWorld) cutAtMark(mark string) error {
+	p := w.power[roleA]
+	switch mark {
+	case "noted":
+		p.cut()
+	case "shown": // at the next sync, that of the result's grant
+		p.mu.Lock()
+		p.at = p.syncs + 1
+		p.mu.Unlock()
+	default: // the power goes with the refusal: a service that failed has no later step
+		p.cut()
+		return errors.New("the domain does not stand by its word")
+	}
+	return nil
+}
+
 // A power cut at each change of a mark (part 7, items 3 and 4). COMPLETE is protected at all
 // of them, so the successor finishes the transaction and never aborts it.
 //
@@ -498,21 +546,7 @@ func TestCutsCountAfterAPowerCutAtEachMark(t *testing.T) {
 				t.Parallel()
 				d := &markedDomain{}
 				w := newMarkedPowerWorld(t, 100, d)
-				d.notes(func() *PublishedLog { return w.closure().published }, func() error {
-					p := w.power[roleA]
-					switch mark {
-					case "noted":
-						p.cut()
-					case "shown":
-						p.mu.Lock()
-						p.at = p.syncs + 1
-						p.mu.Unlock()
-					default: // the power goes with the refusal: a service that failed has no later step
-						p.cut()
-						return errors.New("the domain does not stand by its word")
-					}
-					return nil
-				})
+				d.notes(func() *PublishedLog { return w.closure().published }, func() error { return w.cutAtMark(mark) })
 				if w.begin() && w.work(1) {
 					t.Fatal("the power did not go")
 				}

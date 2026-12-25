@@ -10,13 +10,13 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
-	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// The two tests here are for two limits of the recovery (r15 slice 4d-4d) that no other test
-// held: a mutant of each passed everything. A trimmed journal is not read as a whole one,
-// and what another node's disk holds of a journal is read.
+// The test here is for a limit of the recovery (r15 slice 4d-4d) that no other test held: a
+// mutant that does not read what another node's disk holds of a journal passed everything.
+// That a trimmed journal is not read as a whole one, and that B's sealed copy is read, the
+// review's tests hold (review_4d4d_look_test.go).
 
 // copyTo puts A's own journal under its last authority on the disk of role, as the copy
 // that a replica keeps of it (replica-v3). It returns A's directory and its frame files.
@@ -94,26 +94,5 @@ func TestRecoverReadsTheCopyOnAnotherDisk(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-// A journal whose beginning was trimmed is not read for a recovery: the frames that are left
-// are not handed on as if they were the whole history, and the disk counts as not read
-// whole (sealedDisk.read), so the recovery waits.
-func TestRecoverDoesNotReadATrimmedJournal(t *testing.T) {
-	f := newGCFixture(t, 8, 7)
-	stream := deliveryStream(id(2))
-	look := func() ([][]byte, string, error) {
-		l := &diskLook{root: f.disk, node: stream.Origin, authorities: []record.NormalAuthority{deliveryAuthority()}}
-		return l.frames(t.Context(), stream, gcLimits)
-	}
-	if frames, cut, err := look(); err != nil || cut != "" || len(frames) != 8 {
-		t.Fatalf("before the trim: %d frames, %q, %v", len(frames), cut, err)
-	}
-	n := f.start(t)
-	waitGC(t, n, func(o RetentionObservation) bool { return o.Trims == 1 })
-	frames, cut, err := look()
-	if !errors.Is(err, fsapi.Unsupported) || !strings.Contains(err.Error(), "was trimmed") || cut != "" || len(frames) != 0 {
-		t.Fatalf("after the trim: %d frames, %q, %v", len(frames), cut, err)
 	}
 }

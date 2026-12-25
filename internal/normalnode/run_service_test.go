@@ -208,20 +208,54 @@ func TestAnInstallEndsTheServiceInItsBarrier(t *testing.T) {
 			for name, x := range map[string]record.NormalAuthority{"the same": next, "one of a new epoch": later, "the first": r.authority} {
 				if err := a.Install(x); !errors.Is(err, errHeld) || !errors.Is(a.Ready(), ErrNotReady) {
 					t.Fatalf("%s, after the reader or the domain has gone: %v, ready %v", name, err, a.Ready())
-				} else if status := a.RestartWait(); status == nil || !strings.Contains(err.Error(), status.Error()) {
-					t.Fatalf("%s: the install says %v, and the status %v", name, err, status)
 				}
-			}
-			status := a.RestartWait()
-			for _, word := range []string{"WAITING(restart)", "transaction 1 of session " + r.session.Nonce.String(), "its COMMIT is decided", "no later install", "Start the node again", "recovers the transaction from the disks"} {
-				if status == nil || !strings.Contains(status.Error(), word) {
-					t.Fatalf("the status lacks %q: %v", word, status)
-				}
+				r.saysRestart(err, "its COMMIT is decided,")
 			}
 			if err := cl.view.Close(); !errors.Is(err, fsapi.Busy) {
 				t.Fatalf("the view gave the decided transaction up: %v", err)
 			}
 		})
+	}
+}
+
+// saysRestart wants the status WAITING(restart) for the first request of the session, with
+// what it says of the decision, and the refused install err to say all of it too.
+func (r *runWorld) saysRestart(err error, decision string) {
+	r.t.Helper()
+	status := r.nodes[roleA].r.RestartWait()
+	if status == nil || err == nil || !strings.Contains(err.Error(), status.Error()) {
+		r.t.Fatalf("the install says %v, and the status %v", err, status)
+	}
+	for _, word := range []string{"WAITING(restart)", "transaction 1 of session " + r.session.Nonce.String(), decision, "no later install", "Start the node again", "recovers the transaction from the disks"} {
+		if !strings.Contains(status.Error(), word) {
+			r.t.Fatalf("the status lacks %q: %v", word, status)
+		}
+	}
+}
+
+// undecided is a run world whose first rename has the view and is not decided: B heard the
+// first phases of it, and none after them.
+func undecided(t *testing.T, seed uint64) (*runWorld, *fsapi.Completion[fsapi.TransactionOutcome]) {
+	t.Helper()
+	for through := 1; ; through++ {
+		r := newDomainWorld(t, seed, &testDomain{})
+		if status := r.nodes[roleA].r.RestartWait(); status != nil {
+			t.Fatal(status)
+		}
+		var heard atomic.Int64
+		r.net.lose = func(f transport.Frame) bool {
+			return f.Destination == r.nodes[roleB].launch.Node && f.Kind == transport.Data && heard.Add(1) > int64(through)
+		}
+		c := r.rename(1, "one", "two")
+		r.closure().drive(t.Context())
+		r.net.settle()
+		_, commit, ok := r.closure().runs.service.Reserved()
+		if commit || through > 64 {
+			t.Fatalf("no step at which the transaction has the view and is not decided (%d)", through)
+		}
+		if ok {
+			return r, c
+		}
 	}
 }
 
@@ -231,38 +265,16 @@ func TestAnInstallEndsTheServiceInItsBarrier(t *testing.T) {
 // said before: a retirement can give that one back.
 func TestTheStatusNamesAViewThatStaysReserved(t *testing.T) {
 	t.Run("a transaction before its decision", func(t *testing.T) {
-		var r *runWorld
-		var c *fsapi.Completion[fsapi.TransactionOutcome]
-		for through := 1; ; through++ { // B hears the first phases, and none that decides
-			r = newDomainWorld(t, 85, &testDomain{})
-			if r.nodes[roleA].r.RestartWait() != nil {
-				t.Fatal(r.nodes[roleA].r.RestartWait())
-			}
-			var heard atomic.Int64
-			r.net.lose = func(f transport.Frame) bool {
-				return f.Destination == r.nodes[roleB].launch.Node && f.Kind == transport.Data && heard.Add(1) > int64(through)
-			}
-			c = r.rename(1, "one", "two")
-			r.closure().drive(t.Context())
-			r.net.settle()
-			_, commit, ok := r.closure().runs.service.Reserved()
-			if commit || through > 64 {
-				t.Fatalf("no step at which the transaction has the view and is not decided (%d)", through)
-			}
-			if ok {
-				break
-			}
-		}
+		r, c := undecided(t, 85)
 		a := r.nodes[roleA].r
 		next := r.authority
 		next.RegistryRevision++
 		err := a.Install(next)
-		status := a.RestartWait()
-		if !errors.Is(err, errHeld) || status == nil || !strings.Contains(err.Error(), status.Error()) {
-			t.Fatalf("the install says %v, and the status %v", err, status)
+		if !errors.Is(err, errHeld) {
+			t.Fatal(err)
 		}
-		if !strings.Contains(status.Error(), "WAITING(restart)") || !strings.Contains(status.Error(), "was not told whether its COMMIT is decided") || strings.Contains(status.Error(), "COMMIT is decided,") {
-			t.Fatal(status)
+		if r.saysRestart(err, "was not told whether its COMMIT is decided"); strings.Contains(err.Error(), "COMMIT is decided,") {
+			t.Fatal(err)
 		}
 		if out, err := c.Wait(t.Context()); err != nil || out.State != fsapi.Indeterminate {
 			t.Fatalf("%+v, %v", out, err)
