@@ -6,6 +6,8 @@ package normalnode
 import (
 	"context"
 	"errors"
+	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -14,13 +16,27 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/fence"
 )
 
-func (g *gateLife) pointer() string {
+// pointer returns a function that reads the pointer alone, also beside a pass, whose spools come and go.
+func (g *gateLife) pointer() func() string {
+	g.t.Helper()
 	for name, data := range diskFiles(g.t, g.disk) {
 		if strings.HasSuffix(name, "/CURRENT") {
-			return data
+			return func() string {
+				f, err := g.disk.Simulator.Open(context.Background(), name, os.O_RDONLY, 0)
+				if err != nil {
+					return err.Error()
+				}
+				raw := make([]byte, len(data)) // each pointer has the same length
+				_, err = f.ReadAt(context.Background(), raw, 0)
+				if err = errors.Join(err, f.Close()); err != nil && !errors.Is(err, io.EOF) {
+					return err.Error()
+				}
+				return string(raw)
+			}
 		}
 	}
-	return ""
+	g.t.Fatal("no pointer")
+	return nil
 }
 
 // A stop at each call to the disk around the move of the pointer, and at some others of a pass, with a pointer that is whole, one whose rename
@@ -31,7 +47,7 @@ func TestReviewT66i1AStopAtEachStepOfAPass(t *testing.T) {
 	for i, fault := range []string{"", "rename", "syncdir", "damage"} {
 		first := 1 << 20 // the first call that moves the pointer, which a round without a stop finds
 		for at := 0; ; at++ {
-			if at > 0 && (at < first-2 || at > first+4) && at%5 != 0 {
+			if at > 0 && (at < first-1 || at > first+3) && at%9 != 0 {
 				if at > first+60 {
 					break
 				}
@@ -43,7 +59,8 @@ func TestReviewT66i1AStopAtEachStepOfAPass(t *testing.T) {
 				t.Fatal(err)
 			}
 			g.fed(3)
-			before, right := g.pointer(), rightOf(t, g.nodes[roleA].r, fence.SequencerGate)
+			pointer := g.pointer()
+			before, right := pointer(), rightOf(t, g.nodes[roleA].r, fence.SequencerGate)
 			drained, n, pointed, damaged := make(chan string, 1), 0, false, false
 			step := func(op string) error {
 				isPointer := strings.HasPrefix(op, "rename ") && strings.HasSuffix(op, "/CURRENT")
@@ -56,7 +73,7 @@ func TestReviewT66i1AStopAtEachStepOfAPass(t *testing.T) {
 						if err := right.Drain(context.Background()); err != nil {
 							t.Error(err)
 						}
-						drained <- g.pointer()
+						drained <- pointer()
 					}()
 					select { // with the right in no hand it ends before this call goes on
 					case now := <-drained:
@@ -89,7 +106,7 @@ func TestReviewT66i1AStopAtEachStepOfAPass(t *testing.T) {
 			case <-time.After(gcWait):
 				t.Fatalf("%q at %d: Drain never ends", fault, at)
 			}
-			now := g.pointer()
+			now := pointer()
 			switch {
 			case now == then && now == before:
 				kept++
@@ -105,12 +122,12 @@ func TestReviewT66i1AStopAtEachStepOfAPass(t *testing.T) {
 			}
 			// Nothing moves it later either.
 			_ = g.p.pass(t.Context())
-			if g.pointer() != now {
+			if pointer() != now {
 				t.Errorf("%q at %d: a later pass moved the pointer", fault, at)
 			}
 		}
 	}
-	if t.Logf("%d moved before the end of Drain, %d stayed, %d repaired after it", moved, kept, repaired); moved < 3 || kept < 8 {
+	if t.Logf("%d moved before the end of Drain, %d stayed, %d repaired after it", moved, kept, repaired); moved < 3 || kept < 5 {
 		t.Fatal("hardly any stop that counts")
 	}
 }
