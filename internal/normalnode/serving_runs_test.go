@@ -334,6 +334,26 @@ func TestAStoppedMemoryLeavesTheWritesOfOthers(t *testing.T) {
 	}
 }
 
+// A stop at B outlives a second install of the authority: the role that is kept stays stopped, and
+// the new End says so.
+func TestAStoppedMemoryStaysStoppedOverAnInstall(t *testing.T) {
+	r := newRunWorldWith(t, 9725, func(_ int, c *RoleConfig) { withRunRights(c) })
+	r.ready()
+	b := r.nodes[roleB].r
+	stopAll(t, b, fence.PartnerMemory)
+	if err := b.Install(r.authority); err != nil {
+		t.Fatal(err)
+	}
+	r.net.open(roleA, roleB)
+	r.net.settle()
+	if !b.roles.partners.kept[b.hash].Known().Lost {
+		t.Fatal("the install gave B its word again")
+	}
+	if out := answered(r, r.rename(1, "one", "two")); out.State == fsapi.Committed || r.names() != "one" {
+		t.Fatalf("%+v, %s", out, r.names())
+	}
+}
+
 // A decided transaction waits in its barrier for a cache domain that does not answer, or for a
 // reader. The stop does not wait for them, wakes the client, and says WAITING(restart) before any
 // install; the install that comes says the same.

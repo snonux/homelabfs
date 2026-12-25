@@ -90,19 +90,26 @@ func (s *roleState) memoryRight(hash record.Hash) func() (func(), error) {
 	return func() (func(), error) { return s.order.repl.partnerRight(hash) }
 }
 
-// watchMemory ends B's roles as soon as a takeover stops their right, until the next install or
-// reset. A hears it at once and grants no run any more; else it would hear it with the next grant,
-// whose slot then stays open and holds up the writes of all.
-func (s *roleState) watchMemory(hash record.Hash, p *KeptPartner) error {
+// stopOfMemory is B's right as the memory, nil at a node without rights, or an error if a node
+// with rights has none.
+func (s *roleState) stopOfMemory(hash record.Hash) (*fence.Participant, error) {
 	if s.cfg.rights == nil {
-		return nil
+		return nil, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	right, err := s.rights[hash].of(fence.PartnerMemory)
-	if err != nil {
-		return err
+	return s.rights[hash].of(fence.PartnerMemory)
+}
+
+// watchMemory ends B's roles as soon as a takeover stops their right, until the next install or
+// reset. A hears it at once and grants no run any more; else it would hear it with the next grant,
+// whose slot then stays open and holds up the writes of all.
+func (s *roleState) watchMemory(right *fence.Participant, p *KeptPartner) {
+	if right == nil {
+		return
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.unwatch()
 	ctx, cancel := context.WithCancel(context.Background())
 	s.order.unwatch = cancel
@@ -113,7 +120,6 @@ func (s *roleState) watchMemory(hash record.Hash, p *KeptPartner) error {
 		case <-ctx.Done():
 		}
 	}()
-	return nil
 }
 
 // unwatch ends watchMemory. The caller has s.mu.

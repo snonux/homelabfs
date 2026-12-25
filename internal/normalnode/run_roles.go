@@ -414,6 +414,10 @@ func (s *roleState) joinOrder(ctx context.Context, a record.NormalAuthority, has
 		}
 		s.order.end.Store(c.runs.end)
 	case a.OwnerPartner:
+		right, err := s.stopOfMemory(hash) // first: without its right no role is made, and none is kept
+		if err != nil {
+			return err
+		}
 		_, _, baseline, err := s.baseline(ctx, a)
 		if err != nil {
 			return err
@@ -429,7 +433,7 @@ func (s *roleState) joinOrder(ctx context.Context, a record.NormalAuthority, has
 			return err
 		}
 		s.order.end.Store(end)
-		return s.watchMemory(hash, p)
+		s.watchMemory(right, p)
 	}
 	return nil
 }

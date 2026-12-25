@@ -218,6 +218,9 @@ func TestNoTransactionsBesideTheRights(t *testing.T) {
 			if err := n.Install(r.authority); !errors.Is(err, ErrNotReady) || n.Installed() || n.order.end.Load() != nil {
 				t.Fatalf("role %d without %s: %v, installed %v", role, lacks, err, n.Installed())
 			}
+			if n.roles.partners.kept != nil {
+				t.Fatal("B keeps a role that it has no right for")
+			}
 		}
 	}
 }
