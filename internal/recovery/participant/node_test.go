@@ -81,7 +81,7 @@ func tryStart(t testing.TB, root *faultFS, self record.Launch) (d daemon, err er
 			return d, fmt.Errorf("startup %v: %w", st, err)
 		}
 		c := Closure{Authority: a, Ledger: d.ledger}
-		for _, k := range rightsOf(a, hashOf(t, a), self) {
+		for _, k := range Rights(a, hashOf(t, a), self) {
 			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: k}, Predecessor: a, Store: d.promises, Grants: noGrants{}})
 			if err != nil {
 				t.Fatal(err)
@@ -395,7 +395,7 @@ func TestRefusalAfterAClosedRight(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := Closure{Authority: a, Ledger: &ledger{node: nodeA}}
-	for _, k := range rightsOf(a, hashOf(t, a), self) {
+	for _, k := range Rights(a, hashOf(t, a), self) {
 		p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: k}, Predecessor: a, Store: promises})
 		if err != nil {
 			t.Fatal(err)
@@ -716,7 +716,7 @@ func TestNewNodeAsksThePromiseStore(t *testing.T) {
 			t.Fatal(err)
 		}
 		c := Closure{Authority: a, Ledger: &ledger{node: nodeA}}
-		for _, k := range rightsOf(a, hashOf(t, a), self) {
+		for _, k := range Rights(a, hashOf(t, a), self) {
 			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: k}, Predecessor: a, Store: &overtaken{}})
 			if err != nil {
 				t.Fatal(err)
@@ -847,7 +847,7 @@ func TestRefusalsHaveNames(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			k := rightsOf(a, hashOf(t, a), self)[0]
+			k := Rights(a, hashOf(t, a), self)[0]
 			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: k}, Predecessor: a, Store: says})
 			if err != nil {
 				t.Fatal(err)

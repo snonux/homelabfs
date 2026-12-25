@@ -104,7 +104,7 @@ func NewNode(cfg Config) (*Node, error) {
 		c.Rights = slices.Clone(c.Rights)
 		slices.SortFunc(c.Rights, func(a, b *fence.Participant) int { return cmp.Compare(a.Domain().Kind, b.Domain().Kind) })
 		same := func(k fence.Key, r *fence.Participant) bool { return r.Domain() == fence.Domain{Key: k} }
-		if want := rightsOf(c.Authority, h, cfg.Self); len(want) == 0 || !slices.EqualFunc(want, c.Rights, same) {
+		if want := Rights(c.Authority, h, cfg.Self); len(want) == 0 || !slices.EqualFunc(want, c.Rights, same) {
 			return nil, fmt.Errorf("%w: rights are not those of the authority: %v", ErrInvalid, want)
 		}
 		n.closures[h] = c
@@ -120,9 +120,9 @@ func NewNode(cfg Config) (*Node, error) {
 	return n, nil
 }
 
-// rightsOf lists what an authority gives a launch, by kind. A later launch of
+// Rights lists what an authority gives a launch, by kind. A later launch of
 // the sequencer or the owner partner has the choice right of its node only.
-func rightsOf(a record.NormalAuthority, h record.Hash, l record.Launch) []fence.Key {
+func Rights(a record.NormalAuthority, h record.Hash, l record.Launch) []fence.Key {
 	var out []fence.Key
 	add := func(k fence.Kind) { out = append(out, fence.Key{Kind: k, Launch: l, Predecessor: h}) }
 	if a.Sequencer == l {

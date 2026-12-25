@@ -190,6 +190,7 @@ func (e *Endpoint) checkHello(c *Conn, local, remote Frame) error {
 		return err
 	}
 	if local.Class == Control {
+		e.endStoppedLocked(remote.Source)
 		if local.Session.Valid() || e.sessions[remote.Source] != nil {
 			return fmt.Errorf("duplicate control session")
 		}
@@ -213,6 +214,7 @@ func (e *Endpoint) install(c *Conn, remote Frame, id fsapi.UUID, limits Limits) 
 	e.incarnations[remote.Source] = remote.SourceIncarnation
 	// A registry replacement closes every handshake socket before it can install.
 	if c.class == Control {
+		e.endStoppedLocked(c.peer)
 		if e.sessions[c.peer] != nil {
 			return fmt.Errorf("duplicate control session")
 		}

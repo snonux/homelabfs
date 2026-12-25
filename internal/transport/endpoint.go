@@ -73,6 +73,7 @@ type Config struct {
 // Close drains all transport goroutines before returning.
 type dialAttempt struct {
 	peer   fsapi.UUID
+	class  Class
 	cancel context.CancelFunc
 }
 
@@ -190,7 +191,7 @@ func (e *Endpoint) Dial(ctx context.Context, peer fsapi.UUID, remote netip.AddrP
 		return nil, fmt.Errorf("connection capacity")
 	}
 	dialCtx, cancel := e.cfg.Clock.WithTimeout(ctx, e.cfg.Timeout)
-	attempt := &dialAttempt{peer, cancel}
+	attempt := &dialAttempt{peer, class, cancel}
 	e.dials[attempt] = true
 	e.pendingDials++
 	e.workers.Add(1)
@@ -415,9 +416,37 @@ func (e *Endpoint) detach(c *Conn) {
 	defer e.mu.Unlock()
 	delete(e.conns, c)
 	if s := e.sessions[c.peer]; s != nil && s.control == c {
-		e.closePeerLocked(c.peer)
+		e.endSessionLocked(c.peer, s)
 	}
 }
+
+// endStoppedLocked ends peer's session if its control connection has stopped and is only not
+// detached yet: its writer goroutine does that when it runs next. Such a session is no
+// duplicate, and must not refuse the one that follows it.
+func (e *Endpoint) endStoppedLocked(peer fsapi.UUID) {
+	if s := e.sessions[peer]; s != nil && s.control.stopped() {
+		e.endSessionLocked(peer, s)
+	}
+}
+
+// endSessionLocked ends the session s of peer with its connections and the dials of live and
+// bulk ones. A control connection that is being opened is of the session after it, and goes
+// on; a live or bulk one in its handshake finds its session gone at its install.
+func (e *Endpoint) endSessionLocked(peer fsapi.UUID, s *session) {
+	delete(e.sessions, peer)
+	for attempt := range e.dials {
+		if attempt.peer == peer && attempt.class != Control {
+			attempt.cancel()
+		}
+	}
+	for c := range e.conns {
+		if c.peer == peer && c.session == s.id {
+			c.stop()
+		}
+	}
+}
+
+// closePeerLocked ends everything of peer, also what is being opened.
 func (e *Endpoint) closePeerLocked(peer fsapi.UUID) {
 	delete(e.sessions, peer)
 	for attempt := range e.dials {

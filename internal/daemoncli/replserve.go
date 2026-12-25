@@ -87,20 +87,21 @@ var serveStoreLimits = storage.Limits{Objects: 4096, Entries: 16384, Operations:
 var serveViewLimits = logicalview.Limits{MaxSnapshotBytes: 64 << 10, MaxClaimBytes: 64 << 10, Versions: 64, Claims: 64, Handles: 256, Readers: 8, Dependencies: 64, Identities: 128}
 
 type replicationServe struct {
-	node     *normalnode.Node
-	registry *cluster.Registry
-	port     uint16
-	journal  *vfs.OS
-	store    *vfs.OS  // all_origin_checkpoints: the journal root again, or nil
-	inUse    *os.File // holds the journal's directory against a start with trim
-	log      *slog.Logger
-	opts     serveOptions
-	roles    *normalnode.RoleConfig // the role state handed to Start
-	grants   *coord.Client          // all_origin_etcd grant client, or nil
-	admin    *adminService          // all_origin_admin socket, or nil
-	snapshot *snapshotServe         // all_origin_snapshot_holder, or nil; the node closes it
-	catchUp  *normalnode.CatchUp    // all_origin_retention, or nil; the node closes it
-	watch    *etcdWatch             // all_origin_etcd_watch, or nil
+	node      *normalnode.Node
+	registry  *cluster.Registry
+	port      uint16
+	journal   *vfs.OS
+	store     *vfs.OS  // all_origin_checkpoints: the journal root again, or nil
+	inUse     *os.File // holds the journal's directory against a start with trim
+	log       *slog.Logger
+	opts      serveOptions
+	roles     *normalnode.RoleConfig // the role state handed to Start
+	grants    *coord.Client          // all_origin_etcd grant client, or nil
+	reopening *reopeningGrants       // in its place with all_origin_takeover, or nil
+	admin     *adminService          // all_origin_admin socket, or nil
+	snapshot  *snapshotServe         // all_origin_snapshot_holder, or nil; the node closes it
+	catchUp   *normalnode.CatchUp    // all_origin_retention, or nil; the node closes it
+	watch     *etcdWatch             // all_origin_etcd_watch, or nil
 	// emergency is the read-only registry of all_origin_emergency_control
 	// and boot the decision of all_origin_emergency_boot_gate (nil without
 	// their keys). The registry is opened before the node starts.
@@ -151,7 +152,9 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	s.faults = newFaultLog(time.Now, s.logFault)
 	loader := cluster.JSONFile{Path: c.AllOriginCluster}
 	local, err := s.localAddress(ctx, loader, c.NodeID)
-	if err == nil {
+	if err == nil && c.AllOriginTakeover {
+		s.reopening, err = openTakeoverGrants(ctx, c, s.registry.Cluster(), opts)
+	} else if err == nil {
 		s.grants, err = openGrants(ctx, c, s.registry.Cluster(), opts.etcdTimeout)
 	}
 	if err == nil {
@@ -194,6 +197,7 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	if err := s.startServices(ctx, c); err != nil {
 		return nil, s.closeJournal(errors.Join(err, s.node.Close()))
 	}
+	s.logBlockedAttempts()
 	s.serveRestart(ctx) // --restart only (task 355)
 	return s, nil
 }
@@ -205,6 +209,9 @@ func (s *replicationServe) replication(c Config) normalnode.ReplicationConfig {
 	if r.Client != nil {
 		r.Client.Journal, r.Client.Space = s.journal, s.journal.Space
 		s.clientCheckpoints(r.Client.Checkpoints)
+	}
+	if r.Takeover != nil {
+		r.Takeover.Pause = startupPauseTicks * s.opts.tick
 	}
 	if s.opts.assemble != nil {
 		s.opts.assemble(c, s.journal, &r)
@@ -262,7 +269,7 @@ func openJournalRoot(ctx context.Context, dir string) (*vfs.OS, error) {
 // closeJournal closes the journal root, the etcd watch and the grant client, the
 // resources a start opens around the node.
 func (s *replicationServe) closeJournal(err error) error {
-	err = errors.Join(err, s.watch.close())
+	err = errors.Join(err, s.watch.close(), s.reopening.Close())
 	if s.grants != nil {
 		err = errors.Join(err, s.grants.Close())
 	}

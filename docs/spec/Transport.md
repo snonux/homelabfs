@@ -129,6 +129,9 @@ HELLO_OK with reversed endpoint identities. The acceptor installs the session
 before echoing a final HELLO_OK; the dialer installs it after validating that
 confirmation. The full handshake has one bounded deadline. No control session
 is exposed before confirmation; duplicate control sessions are rejected.
+A session whose control connection has stopped is no duplicate, also before that
+connection is cleared away; clearing it takes nothing from the session after it.
+One whose peer is gone unnoticed stays one until its read timeout.
 Simultaneous control dials may both fail closed and require the caller to retry.
 
 Additional live/bulk connections repeat the full handshake, naming the exact
