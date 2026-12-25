@@ -114,7 +114,8 @@ func TestLook4d4g2bD4AroundARelease(t *testing.T) {
 // Then the slot is neither in the role nor in the receipts: a seal does not give its choice,
 // and a repeat is not answered as before. Only the catch-up calls the release, one step at
 // a time, so it needs a second caller; but the rule "in the role or in the receipts" then
-// fails to the unsafe side. The test shows what B does today.
+// fails to the unsafe side. The test showed what B did; turned round with the cure of F1, it
+// fails if the slot is in neither (part 9 of the transactions, item 3).
 func TestLook4d4g2bTwoReleasesAtOnce(t *testing.T) {
 	var inside func()
 	r := lookReleaseWorld(t, 181, &inside)
@@ -148,7 +149,7 @@ func TestLook4d4g2bTwoReleasesAtOnce(t *testing.T) {
 				choices++
 			}
 		}
-		t.Logf("F1: the slot is neither in the role nor in the receipts (%d answers kept); the seal gives %d choices of A", len(p.receipts.answers), choices)
+		t.Fatalf("F1: the slot is neither in the role nor in the receipts (%d answers kept); the seal gives %d choices of A", len(p.receipts.answers), choices)
 	}
 }
 
