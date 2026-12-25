@@ -215,10 +215,10 @@ func (c *CatchUp) askRoom(ctx context.Context) {
 	}
 }
 
-// releases lets the memory roles of this node go through what its copies have by now: A's
+// releaseRoles lets the memory roles of this node go through what its copies have by now: A's
 // (client_release.go), and B's ordinary role on a node that is B with runs
 // (run_partner_release.go).
-func (c *CatchUp) releases() {
+func (c *CatchUp) releaseRoles() {
 	if cl := c.repl.releasing(); cl != nil {
 		c.release(cl)
 	}
@@ -249,7 +249,7 @@ func (c *CatchUp) step(ctx context.Context) {
 			return
 		}
 	}
-	c.releases()
+	c.releaseRoles()
 	r := c.current()
 	if now := c.replicas(r.volume); !slices.Equal(now, r.replicas) {
 		r.replicas = now
