@@ -35,7 +35,7 @@ var cl5LossWords = []string{
 	"NoteLost", "NoteDoubt", "MarkLost", // receiver: the three ways to a trace
 	"noteLoss", "noteAll", "noteOpened", // receiver, within
 	"LostCopy", "RefusedCopy", // what normalnode and the receiver tell each other
-	"giveBirth", "noteLaunch", "birthOf", "checkBirth", // the birth record (daemoncli, tornwitness)
+	"giveBirth", "noteLaunch", "checkBirth", "FitBirth", "EncodeBirth", "DecodeBirth", // the birth record (daemoncli, tornwitness)
 }
 
 // cl5LossPackages are the packages below internal/ whose program text is read.
@@ -103,7 +103,7 @@ var cl5PlaceRow = regexp.MustCompile("(?m)^\\| `([A-Za-z0-9_.]+)`((?:, `[A-Za-z0
 // cl5PlacesInTable gives the functions that the table's rows name.
 func cl5PlacesInTable(t *testing.T) []string {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "spec", "Checkpoints-W3-loss-places.md"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "spec", "Checkpoints-W3-noted-disks.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestCl5EveryPlaceThatLearnsOfALossIsInTheTable(t *testing.T) {
 	slices.Sort(lacking)
 	slices.Sort(stale)
 	if len(lacking) > 0 {
-		t.Errorf("%d places learn of a loss or of damage and are no row of the table in docs/spec/Checkpoints-W3-loss-places.md:\n%s", len(lacking), strings.Join(lacking, "\n"))
+		t.Errorf("%d places learn of a loss or of damage and are no row of the table in docs/spec/Checkpoints-W3-noted-disks.md:\n%s", len(lacking), strings.Join(lacking, "\n"))
 	}
 	if len(stale) > 0 {
 		t.Errorf("%d rows of the table name a function that uses no loss word any more:\n%s", len(stale), strings.Join(stale, "\n"))

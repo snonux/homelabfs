@@ -117,13 +117,14 @@ func TestRcl6Q3_AnEmptyJournalDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, w := s.witness(1, ofA, 6)
-	// OPEN until step 2 (branch cl5-traces): this shows the finding and fails once it is cured; turn it round
-	// then, to the reviewer's form (an error if the frame is cut). The spec names it to the owner (case 4).
+	// Cured on cl5-traces by the birth record: the empty directory has none. The reviewer's form again.
 	cut, said := s.rcl6Cut(ofA)
-	if !cut {
-		t.Fatalf("cured: refused. Turn this test round:\n%.300s", said)
+	if cut {
+		t.Errorf("B has starts %q and %d files, no journal of its own; frame 6 is on its disk, which is not mounted, and is set aside:\n%.300s", w.Starts, w.Disk.Files, said)
 	}
-	t.Logf("OPEN: B has starts %q and %d files, no journal of its own; frame 6 is on its disk, which is not mounted, and is set aside", w.Starts, w.Disk.Files)
+	if !strings.Contains(said, "has no birth record") || !strings.Contains(said, "its dataset not mounted") || !strings.Contains(said, "What to do") {
+		t.Errorf("the refusal does not say why, or what to do:\n%s", said)
+	}
 }
 
 // Place 6. What the mark says when it was made must be what the rule does: it opens nothing.

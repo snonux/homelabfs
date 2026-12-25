@@ -525,7 +525,7 @@ func TestCl5Format8AndOlderBuilds(t *testing.T) {
 	}
 	of0, w := s.witness(0, stream, 6)
 	of2, _ := s.witness(2, stream, 6)
-	if w.Format != "homelabfs.journal-witness/8" {
+	if w.Format != "homelabfs.journal-witness/9" {
 		t.Fatalf("this build's witness is of %s", w.Format)
 	}
 	for _, old := range strings.Split(os.Getenv("HFS_CL5_OLD"), ":") {

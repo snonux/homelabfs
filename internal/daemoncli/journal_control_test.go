@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/tornwitness"
 )
