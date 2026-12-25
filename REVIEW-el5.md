@@ -1,4 +1,4 @@
-PASS with conditions
+PASS with conditions (790eac20); second look at 164e2ad9 below: PASS with conditions
 
 # Independent review of el5-full-dataset 790eac20
 
@@ -161,3 +161,92 @@ agree in kind, and `trim` is the setting in which a full dataset really is harml
 The quick set on afd1934e against 3325fdff took 296 s: every step passes but the changed
 tests of `internal/fsservice`, where exactly the red tests of F1 to F4 fail. The author's
 tests there pass. No full suite was run.
+
+# Second look: 164e2ad9
+
+**PASS with conditions.** Tests: branch `el5-review-2-tests`, 90eaa298, `el5_review2_test.go` in
+`internal/fsservice` and `internal/daemoncli`. `TestReviewEl5G<N>_*` are the findings and
+red, the others are guards and green. tmpfs only; the ZFS numbers are the maintainer's.
+
+F1, F4 and the payload's bound are cured, F3 has its way out, and F2 is written down as a known gap.
+In no attack was an acknowledged byte lost.
+
+| | Condition | Due |
+|---|---|---|
+| D1 (G3) | The text and the flag's description say that after a forced start removes are usually refused, or removes get room there | before the merge |
+| D2 (G2) | The text says what a long history costs a small dataset without `trim`: 8 KiB of the reserve for each small write. Or the bound for a frame follows what the index really holds | the text before the merge; the bound before a dataset under 1 GiB is used without `trim` |
+| D3 (G1) | A cut counts as giving back only what the disk gave back, or the text names holes beside snapshots | before a lab window that fills a dataset |
+
+## Findings
+
+**G1. Cuts in holes still get below the start's line.** A cut is judged by the size of the file, not
+by what it has on the disk. In 88 MiB a client made 421 sparse files of 128 KiB, cut each by
+16 KiB at a time (3,368 cuts) and removed them all. Then 82.9 MB were free and a start asks for
+85.7 MB: refused. It is far milder than F1. The number of cuts is bounded by the logical size,
+and the start really took 4.2 MB, because the bound counts holes as data; the flag lets it
+through. But "by clients alone it is not used, but for cuts under a snapshot" is not true.
+
+**G2. A long history ends a small volume while its disk is nearly empty.** One file of 4 KiB in
+48 MiB, written over in place one byte at a time: write 4,967 gets `NO_SPACE` with 45.6 MB, 90 % of
+the disk, free. In 96 MiB it was write 10,320. Each write is two frames, and each frame takes 2 KiB twice,
+for the stop and for the start. The start after it took 1.3 MB where 20.7 MB are asked for. So yes: a small
+volume that works today without the reserve can be refused at once. By calculation, on 48 MiB its
+writes are refused from about 5,000 small ones on, and its start from about 11,000. With 1 KiB for
+a frame it would be about twice as many. The doubling is right for new names (1,185 bytes on
+ZFS) and wrong for overwrites, which leave about 130 bytes for a frame. At 4 GiB it does not matter:
+the most frames that a journal may have take about 0.5 GiB. With `trim` the catalog counts, not the
+frames (by reading).
+
+**G3. After a forced start nothing can be removed.** The text says that such a volume "serves reads and
+removes". With 100 files of 32 KiB, four starts between 4.5 and 6 MiB of free space needed the flag
+and worked. In all four the first remove got `NO_SPACE`, because a remove must leave 4 MiB and
+more. So whoever "has no more space to get" can copy the data out, and cannot make room. The stop
+worked each time.
+
+Small, no condition:
+
+- A remove of a symlink with 4 KiB of text and a name of 255 bytes takes 14,520 of its 14,336 bytes (disk, and
+  the next start's part for its frames). The fixed 4 MiB cover that for over 20,000 of them.
+- `TestReviewEl5TheLogAtTheEdge`, mine, no longer tests anything: its small write is now in place,
+  does not grow, and so gives 0 lines. It needs a write that grows.
+
+## The questions
+
+**The line for what frees nothing.** Six volumes on 40 MiB, filled with files of 0 bytes to 1 MiB, then 6,000
+random commands each: renames, also over names, to `.nfs` and back, cuts and growth of up to 20 KiB, links,
+truncating creates, writes in place, opens, releases, a few unlinks. At each look, every 500 commands, the start had
+room, at the end 8 MB or more over its bound. A name gets into the `.nfs` part once: the way back stops at
+the higher line. Only holes get through (G1).
+
+**`--start-with-less-space`, and the space ends in the middle.** Ten volumes, with and without `trim`, 300 KiB
+to 4 MiB free, four tries in a row on the same disk, so that each has the rest of the one before it: 25 tries
+failed and 15 worked. With room all files were there. The next start does know: it counts what is free now, and
+an ordinary start in between was refused and added no file. With `trim` a workspace that was cut off is never
+taken for the kept one, because it is named only once it is ready.
+
+**An older build after this one.** By hand, with a binary of 3325fdff on 48 MiB: this build filled the volume
+(245 files), the older one opened it, wrote on into the start's room until `IO` with nothing free, and the
+volume stopped, as before el5. A second start of the older build failed. This build then refuses and says how much
+is missing. With room it opened, and all 519 and 520 acknowledged files were whole. The new code writes no new
+format or key. So going back loses nothing, but it uses up the reserve.
+
+**93 % for large files is no thin margin: the reasoning holds**, for new files written once. The data is
+counted in whole records, exactly, and the estimated rest had 9 to 16 times what it took. The bound has
+grown since (1/32). For 8 KiB records 1/32 is just what two copies of the pointers need, without air but for the
+fixed 16 KiB; ZFS compresses them, so in fact less. *Not measured:* a history that writes the same large
+file over many times. A start writes all of it again, and ZFS gives old records back only some
+seconds later. As I know ZFS, it then waits and does not fail, but nobody has seen it here. One case more in
+`TestZFSFullDatasets` would show it, best before the reserve counts as proven for the lab.
+
+**My changed tests: right.** The drift test now takes the product's own function for the size of a payload. That is
+sound: the sizes still come from the files, and the blocks on the disk are still compared with the sum. The F3 test
+only logs now. That is fair, since the bound stays by choice, and `TestStartWithLessSpace` has the
+way out. The two F2 tests assert the gap and turn red when it is closed.
+
+## Runs
+
+Quick set on 90eaa298 against 164e2ad9, 144 s: build, vet, lint and the fixed tests pass; among the changed tests
+exactly G1, G2 and G3 fail. The run by hand is `TestEl5ByHandWithAnOlderBuild`. No full suite.
+
+**What a reviewer should attack first:** the cure of G1, if it asks the disk for the blocks of a file: ZFS says that
+late. Then, once fl5 removes old workspaces: that it never removes the kept one or the only whole one.
