@@ -108,6 +108,8 @@ func TestZFSFullDatasets(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			begin := time.Now()
+			defer func() { t.Logf("the case took %v", time.Since(begin).Round(time.Second)) }()
 			dataset := run + "/" + tc.name
 			quota := cmp.Or(tc.quota, 96) * max(tc.copies, 1)
 			args := []string{"create", "-o", fmt.Sprintf("quota=%dM", quota), "-o", fmt.Sprintf("copies=%d", max(tc.copies, 1))}

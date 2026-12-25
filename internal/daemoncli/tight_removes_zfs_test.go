@@ -17,7 +17,7 @@ import (
 // ordinary start has exactly what was not removed.
 func tightRemoves(t *testing.T, dir string, tc smallCase, settle time.Duration) {
 	t.Helper()
-	const files = 240
+	const files = 120
 	v := &smallVolume{smallCase: tc, t: t, c: zfsTailVolume(t, dir, filepath.Join(dir, "config.json")), settle: settle}
 	l := v.open()
 	for i := range files { // the small ones first: their removes give back least

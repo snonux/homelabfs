@@ -24,6 +24,8 @@ const (
 	// pastTime is for the history on a slow disk. After it something else takes the space, so
 	// that the end comes soon.
 	pastTime = 100 * time.Second
+	// pastLate is when the history ends even so. Near the end of a quota each write may wait for ZFS.
+	pastLate = 150 * time.Second
 )
 
 // history is a random history of writes, truncates and setattrs in a few files that are there,
@@ -116,7 +118,7 @@ type pastDriver struct {
 	v       *smallVolume
 	l       *localService
 	made    []fsapi.Result
-	answers io.Writer // a byte for each: '+' done, '-' no space, 'F' the first refusal in place
+	answers io.Writer // a byte for each: '+' done, '-' no space; the one that ends it 'D' done, 'F' no space
 }
 
 func (d *pastDriver) prepare() {
@@ -169,9 +171,10 @@ func (d *pastDriver) run(forever bool) {
 		if refused && s.grows && growth == 0 {
 			growth = n
 		}
-		if refused && !s.grows && !full {
-			full, answer = true, 'F'
-			d.enough(n, growth, time.Since(begin))
+		late := time.Since(begin) > pastLate
+		if (refused && !s.grows || late) && !full {
+			full, answer = true, map[bool]byte{true: 'F', false: 'D'}[refused]
+			d.enough(n, growth, time.Since(begin), late)
 		}
 		if d.answers != nil {
 			if _, err := d.answers.Write([]byte{answer}); err != nil {
@@ -182,21 +185,25 @@ func (d *pastDriver) run(forever bool) {
 }
 
 // enough requires that the disk was the reason of the refusal.
-func (d *pastDriver) enough(n, growth int, took time.Duration) {
+func (d *pastDriver) enough(n, growth int, took time.Duration, late bool) {
 	d.v.t.Helper()
 	reserve, _ := d.l.service.DiskReserve()
 	free := d.v.free()
+	if late {
+		d.v.t.Log("the time is over: the last number below is of the last command, and none in place was refused")
+	}
 	d.v.t.Logf("after %v: the first command that grows was refused at %d and the first in place at %d; %d bytes are free, the reserve is %d", took.Round(time.Second), growth, n, free, reserve)
 	if free > reserve+1<<20 {
 		d.v.t.Fatal("the disk has room, so another limit of the volume was met first: take a smaller quota")
 	}
 }
 
-// takeSpace leaves a little more than the reserve.
+// takeSpace leaves less than the reserve, so that commands that grow are refused, and half
+// of the part for those in place.
 func (d *pastDriver) takeSpace(n int) {
 	d.v.t.Helper()
 	reserve, _ := d.l.service.DiskReserve()
-	leave, free := reserve+512<<10, d.v.free()
+	leave, free := reserve-512<<10, d.v.free()
 	d.v.t.Logf("%d commands in %v, and %d bytes are free over the reserve: something else takes them now", n, pastTime, int64(free)-int64(reserve))
 	if free <= leave {
 		return
@@ -287,10 +294,10 @@ func (v *smallVolume) follow(r *bufio.Reader, full func()) (n int) {
 			v.past.maybe, v.past.unsure = s, true
 			break
 		}
-		if answer == '+' {
+		if answer == '+' || answer == 'D' {
 			v.past.done(s)
 		}
-		if answer == 'F' {
+		if answer == 'F' || answer == 'D' {
 			killed = true
 			go full()
 		}

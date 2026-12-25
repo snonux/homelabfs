@@ -88,6 +88,8 @@ after a `sync`:
 
 So with compression, and on other file systems, a cut file takes less than it counts. The reserve does not ask which of the two it is.
 The start and the running volume count this from the journal, and nothing on the disk changed for it.
+`TestZFSFullDatasets/cut-files` compares a whole volume. There 217 such files, cut without compression with sectors of 512 bytes, took 24,755,712
+of the 25,837,568 bytes that are counted (95 %). Before the change they counted by their new size, about a sixth of that.
 
 By calculation the bound of a payload holds for ZFS with records of 8 to 128 KiB and sectors of up to 4 KiB.
 
