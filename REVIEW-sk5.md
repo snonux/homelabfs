@@ -2,7 +2,7 @@
 
 > **What:** independent review, report only, of `39046a9d` (`sk5-canary-workload`). It merges cleanly with
 > `origin/main` `3325fdff`. **Read it** before the merge, and before CN5, CN6 and CN8 use the tools. **Sections:** verdict,
-> conditions, notes, the questions, what to measure on Rocky, what ran, second look (`82a4f2ae`), **third look: what is shown late (`3a3c12a4`)**.
+> conditions, notes, the questions, what to measure on Rocky, what ran, second look (`82a4f2ae`), third look: what is shown late (`3a3c12a4`), **last look (`72324e3e`)**.
 
 ## Verdict of the first look, `39046a9d`: PASS with conditions
 
@@ -291,3 +291,75 @@ list. That settles both cases for the real client. What is said here about it is
 - All `test_canary*.py`, with those of the second look, on btrfs and xfs (loop devices in a mount namespace of their own); without those of the
   second look on ext4: green, with the 14 (ext4: 4) expected failures.
 - `python3 tools/quickset.py origin/main`: PASS, 289 s. Not run: the full suite, NFS, a lab host. No product code changed.
+
+# Last look: `72324e3e`
+
+## Verdict: PASS with conditions
+
+D2 to D7 are met. D1 is met but for one point, D8. Nothing blocks the merge.
+
+| # | What is left | Due |
+|---|---|---|
+| D8 | A failure whose line got **no byte** into the log is forgotten: a wrong `pass` | before CN5 uses it on the lab |
+| D9 | Two damaged lines in a row are a wrong `fail` | before the 24 hours (CN10) |
+| D10 | Three real failures stay `unknown` for ever | with CN6 |
+
+### D8. The failure that the log did not take at all
+
+A half-written `FAILED` is seen now. A line of which nothing was written leaves no trace. I let the log's disk get full after each
+single number of bytes while a check failed. At exactly one of them, right before `FAILED`, the next `check` says `pass`, with or without
+a new start in between. With a disk that has gone read-only (EROFS) it is not one point but every time.
+
+- **A failed check:** the lifetime's own RESULT says `fail`, so CN6 can still see it if it keeps every RESULT.
+- **Other bytes read back while a round only reads:** worse. `BAD` cannot be written, the error is caught as one of the volume, and the RESULT
+  says only `unknown`. The next `check` says `pass`. Nothing tells of the wrong bytes.
+
+*Cure:* write a line `CHECK` **before** each check and each read-back, and its result after it. A `CHECK` without a result makes the run `unknown` for
+good. If `CHECK` cannot be written, the lifetime ends. This also covers a kill in between. And note a wrong read-back in the RESULT before
+`log.add('BAD')`.
+
+### D9. Two damaged lines in a row
+
+Only the line right before a `START` counts as torn. If the log's disk stays full, the first lifetime leaves a torn line. The next start
+ends it with a line break and tears its own `START`. After the third start the first line is "damaged": `fail`, for good, though the volume is
+whole. The same if `START` gets no byte, or the process is killed between the line break and `START`. *Cure:* write the line break
+and `START` in one call, and take all damaged lines in a row before a `START` or at the end as torn, so `unknown`.
+
+### D10. Really gone, or foreign, and only `unknown`
+
+None of them is ever a `pass`, and the message names the file. But it never becomes `fail` either:
+
+| Case | Today | Better |
+|---|---|---|
+| The list lacks the file, and the open says ESTALE at each of three looks | `unknown`, with the message that the open "finds it", which is not so | `fail` in a `check` that opened the directory anew and can list it |
+| Only the open finds the file, and its bytes are **wrong** | `unknown`: what was read is thrown away | `fail` |
+| A foreign file named `.nfs` and eight or more hex digits | `unknown` | A real one has 24 digits and the bytes of a file that the run removed; anything else is `fail` |
+
+Until then CN6 must not take `unknown` for "only a cut round". It has to read the reasons.
+
+## The questions
+
+| Question | Answer |
+|---|---|
+| Forgotten by a kill | A half line is `unknown` for good; a whole line without its line break counts. Left: D8 |
+| Full disk, restart | D8 and D9 |
+| Two processes | Refused, also with another name and after `LOG.lock` was removed |
+| A second log | `--first` on the same directory: refused. A hard link: `unknown`, no identity. A copy with its `LOG.run` can go on by itself; then the first log says `fail` |
+| Really gone: neither list nor open | `fail`, for a file and for `ledger` |
+| Only the list has it | `fail` at once, right |
+| Only the open finds it, bytes right | `unknown`, right: nothing is lost |
+| A loss behind a `.nfs` name | `fail`: an acknowledged file that has such a name now is missing under its own |
+| My expected failures | Turned round honestly. Only the marks and the text at the top of the files went; no test body changed |
+| btrfs | Green: my tests of all four looks, on a real btrfs |
+
+**For CN8:** `.nfsXXXX` stays for good if the host dies with the file open. Then every later check is `unknown`, and each lifetime ends at its first
+periodic check. A person has to look at the file and remove it.
+
+`mount_of` in `nfs7-client.py` still takes the hidden mount in the two cases of D2. The canary asks the kernel now;
+the other lab tools do not. Their private mount namespace makes it unlikely.
+
+## What ran
+
+- `sk5-review-4-tests`, on top of `72324e3e`: `tools/lab/test_canary_review4.py`, 13 tests, 7 of them marked `expectedFailure` (D8 to D10).
+- The four `test_canary_review*.py` on btrfs; the new one on ext4 too. `python3 tools/quickset.py origin/main`: PASS, 145 s.
+- Not run: the author's `test_canary_client.py` (so its state on btrfs is not checked here), the full suite, NFS, a lab host. No product code changed.
