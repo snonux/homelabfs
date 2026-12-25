@@ -222,16 +222,20 @@ func TestTheEndNamesItsOwnWriteThatHangs(t *testing.T) {
 		if took := time.Since(since); !errors.Is(err, ErrOwnWork) || !strings.Contains(err.Error(), at) || took < n.askTime || took > n.askTime+gcWait {
 			t.Fatalf("%s, after %v: %v", at, took, err)
 		}
-		began := time.Now()
-		if err := n.EndInstalls(over, since); !errors.Is(err, ErrOwnWork) || time.Since(began) > gcWait/2 {
+		ask, began := n.askTime, time.Now()
+		n.askTime = gcWait
+		if err := n.EndInstalls(over, began.Add(-gcWait)); !errors.Is(err, ErrOwnWork) || time.Since(began) >= gcWait {
 			t.Fatalf("from the same moment: %v", err)
 		}
+		n.askTime = ask
 		time.AfterFunc(20*time.Millisecond, func() { close(let) })
 		if err := n.EndInstalls(over, time.Now().Add(gcWait)); err != nil {
 			t.Fatal(err)
 		}
-		if err := n.EndInstalls(over, since); err != nil {
-			t.Fatalf("it has ended: %v", err)
+		for range 1000 { // both are over
+			if err := n.EndInstalls(over, since); err != nil {
+				t.Fatalf("it has ended: %v", err)
+			}
 		}
 		if n.takeover.at != "" {
 			t.Fatal(n.takeover.at)
