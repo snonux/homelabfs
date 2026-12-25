@@ -5,6 +5,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/emergency/gate"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
 )
 
 // A daemon with the takeover key and the boot gate starts only if the gate's mode reaches the door
