@@ -74,15 +74,24 @@ func TestANodeWithoutTheKeyRefusesItsOwnChainWithPhaseSlots(t *testing.T) {
 	}
 }
 
-// Without the whole look, the default, the look ends at the first frame of the same
-// authority as before, and passes.
-func TestByDefaultTheLookEndsAtTheFirstFrameOfTheSameAuthority(t *testing.T) {
+// The node's look reads the whole disk by default (D1 of the review of 4d-5, first half):
+// a node without runs refuses its own chain with phase slots without any switch. This
+// test was TestByDefaultTheLookEndsAtTheFirstFrameOfTheSameAuthority, and its rule is
+// changed on purpose: the node's look no longer ends at the first frame of the same
+// authority. Only the offline installer's look (CheckEarlierData) still does; the daemon
+// looks again before it installs.
+func TestByDefaultTheNodesLookRefusesItsOwnChainWithPhaseSlots(t *testing.T) {
 	w, same, _ := phaseDisks(t, 432)
-	if err := keyless(t, w, w.disks[roleA], false).refuseEarlierData(t.Context(), same); err != nil {
+	r, err := NewReplication(w.nodes[roleC].launch, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := &Node{repl: r, journal: w.disks[roleA]}
+	if err := n.refuseEarlierData(t.Context(), same); !isPhaseRefusal(err) {
 		t.Fatal(err)
 	}
 	if err := CheckEarlierData(t.Context(), w.disks[roleA], same); err != nil {
-		t.Fatal(err)
+		t.Fatalf("the installer's look: %v", err)
 	}
 }
 
