@@ -102,3 +102,69 @@ func TestLook4d4RunsInARow(t *testing.T) {
 		}
 	}
 }
+
+// Attack on RunGate with a successor: the gate answers for runs of A's own only, and a
+// first run is asked again and again, never refused. A successor's first run carries what
+// an earlier authority left, whose origin is an earlier launch. Here A, with the daemon's
+// gate, dies at the steps of a rename of its own, and the next A (the same node, or B) has
+// the daemon's gate too. The run that resumes must get through the gate: else a decided
+// COMMIT stays unfinished and A refuses every read, for good.
+func TestLook4d4TheGateAndASuccessorsFirstRun(t *testing.T) {
+	for _, next := range [][2]int{{inA, inB}, {inB, inA}} {
+		t.Run(fmt.Sprintf("next A is node %d", next[0]), func(t *testing.T) {
+			t.Parallel()
+			resumed, unfinished := 0, 0
+			for k := 1; ; k += 3 {
+				w := aFullA(t, func() error { return nil })
+				w.rename(w.nodes[inA], 1)
+				ended := false
+				for range k {
+					ended = ended || !w.move()
+				}
+				w.crash(w.nodes[inA])
+				decided := w.decisions()
+				if err := w.takeover(next[0], next[1]); err != nil {
+					t.Fatalf("after message %d: %v", k, err)
+				}
+				for range 3000 {
+					if !w.move() {
+						break
+					}
+				}
+				if err := w.machine.Unfinished(); err != nil {
+					unfinished++
+					t.Errorf("after message %d (decided %v) the successor does not finish: %v; the gate: %v", k, decided, err, w.gate.(interface{ Refused() error }).Refused())
+					continue
+				}
+				// as crashWorld.finish, but all through the new A: the gate takes no work of others
+				now := w.node(w.authority.Sequencer)
+				if w.seq.Err() != nil || w.errs() != "" || w.seq.Resuming() || w.plans.shut {
+					t.Fatalf("after message %d: engine %v, %s, resuming %v", k, w.seq.Err(), w.errs(), w.seq.Resuming())
+				}
+				if !w.seq.SessionOpen(w.session) || !w.seq.AffinityOpen() {
+					w.setup(now)
+					w.settle()
+				}
+				w.rename(now, 1)
+				w.settle()
+				visible := 0
+				for _, n := range w.plans.visible {
+					if n == 1 {
+						visible++
+					}
+				}
+				told, ok := w.told[1]
+				commit, fixed := decided[1]
+				if !ok || (told.State == origintxn.Committed) != (visible == 1) || visible > 1 || fixed && commit != (told.State == origintxn.Committed) {
+					t.Fatalf("after message %d: answer %+v (%v), visible %d times, decided %v (%v); engine %v, %s; gate %v", k, told.State, ok, visible, commit, fixed, w.seq.Err(), w.errs(), w.gate.(interface{ Refused() error }).Refused())
+				}
+				w.slots()
+				resumed++
+				if ended || unfinished > 2 {
+					break
+				}
+			}
+			t.Logf("%d resumed, %d left unfinished", resumed, unfinished)
+		})
+	}
+}
