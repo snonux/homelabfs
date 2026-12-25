@@ -11,6 +11,8 @@ import (
 	"os"
 	"time"
 	"unicode/utf8"
+
+	"git.buetow.org/homelabfs/internal/sockpath"
 )
 
 // Serving the accept-loss operations (W2; docs/spec/Takeover.md,
@@ -118,6 +120,9 @@ func CallLoss(ctx context.Context, path string, request LossRequest) (LossReply,
 // dialPrivate connects to a private admin socket and checks the server's
 // kernel UID, and its PID when expectedPID is set.
 func dialPrivate(ctx context.Context, path string, expectedPID int) (*net.UnixConn, error) {
+	if err := sockpath.Check("admin socket", path); err != nil {
+		return nil, err
+	}
 	if err := privateSocket(path); err != nil {
 		return nil, err
 	}

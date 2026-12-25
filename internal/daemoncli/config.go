@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/sockpath"
 	"git.buetow.org/homelabfs/internal/vfs"
 	"golang.org/x/sys/unix"
 )
@@ -229,26 +230,16 @@ func loadConfigMode(ctx context.Context, name string, onDisk int) (Config, error
 			return c, err
 		}
 	}
-	paths := []string{c.ControlDir, c.VolumeDir, c.Mountpoint}
-	for i, p := range paths {
-		if !filepath.IsAbs(p) || filepath.Clean(p) != p || p == "/" {
-			return c, fmt.Errorf("path must be clean, absolute and below root: %q", p)
-		}
-		if i < onDisk {
-			if err := checkPath(p, true); err != nil {
-				return c, err
-			}
-		}
-		for _, other := range paths[:i] {
-			if containsPath(p, other) || containsPath(other, p) {
-				return c, fmt.Errorf("administrative paths overlap: %s and %s", p, other)
-			}
-		}
+	if err := checkAdminPaths(c, onDisk); err != nil {
+		return c, err
+	}
+	if err := checkSocketPaths(c); err != nil {
+		return c, err
 	}
 	if c.PassPeriodMS != 0 && (c.PassPeriodMS < 10 || c.PassPeriodMS > 365*24*3600*1000) {
 		return c, fmt.Errorf("pass_period_ms out of range: %d", c.PassPeriodMS)
 	}
-	if err := checkAllOrigin(c, onDisk < len(paths)); err != nil {
+	if err := checkAllOrigin(c, onDisk < 3); err != nil {
 		return c, err
 	}
 	if err := checkMetricsKey(c); err != nil {
@@ -259,6 +250,55 @@ func loadConfigMode(ctx context.Context, name string, onDisk int) (Config, error
 	}
 	_, err := nfsSettingsOf(c)
 	return c, err
+}
+
+// checkAdminPaths checks control_dir, volume_dir and mountpoint, and looks up the
+// first onDisk of them.
+func checkAdminPaths(c Config, onDisk int) error {
+	paths := []string{c.ControlDir, c.VolumeDir, c.Mountpoint}
+	for i, p := range paths {
+		if !filepath.IsAbs(p) || filepath.Clean(p) != p || p == "/" {
+			return fmt.Errorf("path must be clean, absolute and below root: %q", p)
+		}
+		if i < onDisk {
+			if err := checkPath(p, true); err != nil {
+				return err
+			}
+		}
+		for _, other := range paths[:i] {
+			if containsPath(p, other) || containsPath(other, p) {
+				return fmt.Errorf("administrative paths overlap: %s and %s", p, other)
+			}
+		}
+	}
+	return nil
+}
+
+// configSockets are the unix sockets that the daemon of c binds in control_dir
+// and that its client commands dial. An all-origin configuration is served by
+// replication-serve alone, which binds one only with all_origin_admin; every
+// other configuration has the admin socket of its volume. A new socket of the
+// daemon belongs here (internal/sockpath, sites_test.go).
+func configSockets(c Config) []string {
+	switch {
+	case !c.AllOrigin:
+		return []string{socketPath(c)}
+	case c.AllOriginAdmin:
+		return []string{filepath.Join(c.ControlDir, serveAdminSocket)}
+	}
+	return nil
+}
+
+// checkSocketPaths refuses a control_dir whose longest socket bind would refuse
+// (task il5). It looks at no disk: bind counts the bytes of the path as it is
+// written here, and control_dir is absolute and clean.
+func checkSocketPaths(c Config) error {
+	for _, name := range configSockets(c) {
+		if err := sockpath.Check("control_dir", name); err != nil {
+			return fmt.Errorf("%w (at most %d bytes for this configuration)", err, sockpath.Max-len(name)+len(c.ControlDir))
+		}
+	}
+	return nil
 }
 
 func checkPath(name string, missingFinal bool) error {

@@ -52,7 +52,7 @@ the optional `enable_test_hooks` boolean (default `false`):
 The UUIDs above are examples. `node_id` must be the UUID returned by `node-init`;
 choose a fresh, nonzero canonical lowercase UUID for each new `volume_id`.
 All paths must be absolute and clean, have existing real directory parents, and
-contain no symlink components. The three configured paths must be disjoint,
+contain no symlink components. <a id="socket-path-limit"></a>The daemon's unix sockets in `control_dir` (`admin-<volume_id>.sock`; with `all_origin_admin` only `replication-admin.sock`) must fit the system's socket address, 107 bytes on Linux and 103 on FreeBSD: a longer `control_dir` is refused when the configuration is read, with length and limit (`internal/sockpath`, il5). The three configured paths must be disjoint,
 including ancestor/descendant relationships. Configuration and identity files
 must be regular, mode 0600, singly linked and owned by the daemon's effective UID.
 Field names are exact and case-sensitive, including in node/volume identity files.
