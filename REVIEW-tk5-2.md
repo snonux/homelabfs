@@ -380,6 +380,8 @@ loaded before. It does nothing without an epair. `state` does not read the loade
 | `test_tk5_review_4` as root | 44 green, 1 red, as intended |
 | The same as `nobody`, on btrfs, temporary folders too | The same |
 | `test_tk5_review_3` | 27 green: `Asked` of the third look is green now |
-| The other tests of these tools, and the quick set | Running; the results come with the next commit |
+| `test_canary_kind`, `test_nfs7_chain`, `test_nfs7_jail`, `test_nfs7_keep`, `test_rk5_review`, `test_canary_steps`, `test_canary_window`, `test_tk5_review`, `test_tk5_review_2` (235 tests, each in its own process, as root) | All green, but for the next row. Two are skipped as root; as `nobody` on btrfs both are green |
+| `test_canary_kind.OldNames.test_every_piece_is_as_on_main` and `Same.test_serve_but_for_metrics` | Red once beside other tests, for the calls of one `nfs7-serve.sh stop`; both green alone. They depend on time, as the second did at `29760521`; the serve tool is not changed here |
+| `tools/quickset.py` on the tests branch | **PASS**, 203 s; it runs no Python tests |
 
 Not checked: anything on f3 or Rocky; a power cut of f3 between two steps; FreeBSD's own `ps` with the daemon's shell in it (CN7).
