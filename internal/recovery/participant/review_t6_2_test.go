@@ -22,8 +22,9 @@ func refusalFits(detail string) error {
 
 // Finding 22. "Detail is the last error." The errors of this very package have line ends (errors.Join),
 // and the codec refuses those. A node that puts its error in as it is cannot send the refusal, and is
-// silent instead. Here: an attempt with two unreadable answers.
-func TestReviewT62ShowsARealErrorIsNoDetail(t *testing.T) {
+// silent instead. Here: an attempt with two unreadable answers. Cured by record.StepDetail, which part 12 names
+// as the only way from an error to the field; the codec stays strict.
+func TestReviewT62ARealErrorBecomesADetail(t *testing.T) {
 	disk, self := newDisk(t, 1, vfs.Lose), launch(nodeC, life1)
 	d := start(t, disk, self)
 	for _, step := range []uint16{StepGate, StepPromise} {
@@ -39,10 +40,11 @@ func TestReviewT62ShowsARealErrorIsNoDetail(t *testing.T) {
 		t.Fatalf("no error with a line end: %v", err)
 	}
 	if refusalFits(err.Error()) == nil {
-		t.Fatal("cured")
+		t.Fatal("the codec takes a line end")
 	}
-	if err := refusalFits(strings.ReplaceAll(err.Error(), "\n", "; ")); err != nil {
-		t.Fatalf("without the line end: %v", err)
+	detail := record.StepDetail(err)
+	if err := refusalFits(detail); err != nil || strings.Count(detail, "s000") != 2 {
+		t.Fatalf("%q: %v", detail, err)
 	}
 }
 

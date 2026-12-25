@@ -1,12 +1,14 @@
 package record
 
 import (
+	"bytes"
 	"slices"
+	"strings"
 	"testing"
 )
 
 // The refusal tables of part 12, typed off from the text and not from the code: for each
-// verdict and reason the fields that may be set. Everything else must be zero.
+// verdict and reason the fields that may be set (fullRefusal has the two that must be). Everything else must be zero.
 func TestReviewT62TablesOfPart12(t *testing.T) {
 	type row struct {
 		verdict uint8
@@ -30,14 +32,14 @@ func TestReviewT62TablesOfPart12(t *testing.T) {
 		for reason := uint16(0); reason < 14; reason++ {
 			fields, known := table[row{verdict, reason}]
 			later := verdict >= 2 && verdict <= 4 && reason > 0 && !known
-			if got := takes(stepRefusal(verdict, reason)); got != (known || later) {
+			if got := takes(fullRefusal(verdict, reason)); got != (known || later) {
 				t.Errorf("verdict %d, reason %d: taken %v", verdict, reason, got)
 			}
 			if !known {
 				continue
 			}
 			for _, field := range "petkowd" {
-				r := stepRefusal(verdict, reason)
+				r := fullRefusal(verdict, reason)
 				switch field {
 				case 'p':
 					r.Predecessor = stepHash(0xa1)
@@ -62,12 +64,11 @@ func TestReviewT62TablesOfPart12(t *testing.T) {
 	}
 }
 
-// Finding 19. A verdict of a later version is read as PERSON, but its reason keeps its number.
-// The numbers are per verdict, so an old build takes it for a reason of its own.
-func TestReviewT62ShowsAForeignReasonReadAsOnesOwn(t *testing.T) {
+// Finding 19, cured. A verdict of a later version is read as PERSON, and its reason as unknown: the
+// numbers are per verdict. The fields still have what came, for showing.
+func TestReviewT62AForeignReasonIsNotOnesOwn(t *testing.T) {
 	_, back := stepHeader()
-	later := stepRefusal(6, 10) // whatever 10 means under verdict 6
-	b, err := EncodeControl(NormalControl{back, later})
+	b, err := EncodeControl(NormalControl{back, stepRefusal(6, 10)}) // whatever 10 means under verdict 6
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,31 +77,46 @@ func TestReviewT62ShowsAForeignReasonReadAsOnesOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := c.Payload.(StepRefusal)
-	if r.ReadVerdict() != StepPerson || r.Reason != StepPersonRevisionAhead {
-		t.Fatal("cured: the pair no longer reads as PERSON(revision-ahead)")
+	if verdict, reason, known := r.Read(); verdict != StepPerson || reason != 0 || known || r.Reason != 10 {
+		t.Fatal(verdict, reason, known, r)
 	}
 }
 
-// Finding 20. The launch that was asked says that it is another launch. CheckStepReply takes it,
-// and the asker then leaves a living launch to C3, which stops its guest.
-func TestReviewT62ShowsTheAskedLaunchDenyingItself(t *testing.T) {
+// Finding 20, cured. The launch that was asked cannot say that it is another launch; another one can.
+func TestReviewT62TheAskedLaunchCannotDenyItself(t *testing.T) {
 	there, back := stepHeader()
 	q := stepAsk(19, StepClose{Predecessor: there.Authority})
 	q.To = there.Receiver
 	r := stepRefusal(StepOtherLaunch, 0)
 	r.Step = 19
+	if err := CheckStepReply(NormalControl{there, q}, NormalControl{back, r}); err == nil {
+		t.Fatal("a launch denied itself")
+	}
+	q.To.Incarnation = fixtureUUID(0xee)
 	if err := CheckStepReply(NormalControl{there, q}, NormalControl{back, r}); err != nil {
-		t.Fatal("cured:", err)
+		t.Fatal("the later launch:", err)
 	}
 }
 
-// Finding 21. A field that the table names may be missing: NEVER(registry-revision) without the
-// kept revision, and revision-ahead without the node's own. Zero is no value of either.
-func TestReviewT62ShowsARefusalWithoutItsNumber(t *testing.T) {
+// Finding 21, cured. NEVER(registry-revision) without the kept revision, and revision-ahead without the
+// node's own, are refused at both ends. Zero is no value of either.
+func TestReviewT62ARefusalNeedsItsNumber(t *testing.T) {
 	_, back := stepHeader()
-	for _, r := range []StepRefusal{stepRefusal(StepNever, StepNeverRevision), stepRefusal(StepPerson, StepPersonRevisionAhead)} {
-		if _, err := EncodeControl(NormalControl{back, r}); err != nil {
-			t.Fatal("cured:", err)
+	kept, own := stepRefusal(StepNever, StepNeverRevision), stepRefusal(StepPerson, StepPersonRevisionAhead)
+	kept.Kept, own.Own = 9, 9
+	for _, r := range []StepRefusal{kept, own} {
+		b, err := EncodeControl(NormalControl{back, r})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b[bytes.LastIndexByte(b[:len(b)-4], 9)] = 0 // the only 9 of the body
+		fixCRC(b)
+		if _, err := DecodeControl(b); err == nil || !strings.Contains(err.Error(), ": missing") {
+			t.Fatalf("decoded without its number: %v", err)
+		}
+		r.Kept, r.Own = 0, 0
+		if _, err := EncodeControl(NormalControl{back, r}); err == nil || !strings.Contains(err.Error(), ": missing") {
+			t.Fatalf("encoded without its number: %v", err)
 		}
 	}
 }

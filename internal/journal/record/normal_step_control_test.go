@@ -5,11 +5,15 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
+	"math/rand/v2"
 	"reflect"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 )
 
 // stepHash is a hash of one repeated byte.
@@ -48,6 +52,18 @@ func stepAsk(step uint16, closes ...StepClose) StepAsk {
 
 func stepRefusal(verdict uint8, reason uint16) StepRefusal {
 	return StepRefusal{Ask: fixtureUUID(0xe7), Attempt: fixtureUUID(0xe0), Step: 33, Verdict: verdict, Reason: reason}
+}
+
+// fullRefusal is stepRefusal with the number that its reason must have (C23).
+func fullRefusal(verdict uint8, reason uint16) StepRefusal {
+	r := stepRefusal(verdict, reason)
+	switch {
+	case verdict == StepNever && reason == StepNeverRevision:
+		r.Kept = 9
+	case verdict == StepPerson && reason == StepPersonRevisionAhead:
+		r.Own = 9
+	}
+	return r
 }
 
 func stepAnswerBytes(n int) []byte { return append([]byte("HFSNTPA\x00"), make([]byte, n-8)...) }
@@ -194,7 +210,7 @@ func TestStepControlRefusalsNameTheField(t *testing.T) {
 		return NormalControl{there, stepAsk(33, StepClose{stepHash(0xa1), b})}
 	}
 	refuse := func(verdict uint8, reason uint16, edit func(*StepRefusal)) NormalControl {
-		r := stepRefusal(verdict, reason)
+		r := fullRefusal(verdict, reason)
 		edit(&r)
 		return NormalControl{back, r}
 	}
@@ -238,6 +254,8 @@ func TestStepControlRefusalsNameTheField(t *testing.T) {
 		{"not yet without a reason", refuse(2, 0, none), "StepRefusal.Reason"},
 		{"never without a reason", refuse(3, 0, none), "StepRefusal.Reason"},
 		{"person without a reason", refuse(4, 0, none), "StepRefusal.Reason"},
+		{"no kept revision", refuse(3, 1, func(r *StepRefusal) { r.Kept = 0 }), "StepRefusal.Kept"},
+		{"no own revision", refuse(4, 10, func(r *StepRefusal) { r.Own = 0 }), "StepRefusal.Own"},
 		{"busy with a reason", refuse(1, 1, none), "StepRefusal.Reason"},
 		{"other launch with a reason", refuse(5, 1, none), "StepRefusal.Reason"},
 		{"detail too long", refuse(1, 0, func(r *StepRefusal) { r.Detail = strings.Repeat("d", 1025) }), "StepRefusal.Detail"},
@@ -467,14 +485,62 @@ func TestCheckStepReply(t *testing.T) {
 	}
 }
 
-func TestStepVerdictOfALaterVersion(t *testing.T) {
+// A verdict of a later version is PERSON with an unknown reason, whatever its number, and a
+// later reason of a known verdict keeps its number and is not known.
+func TestStepRefusalOfALaterVersion(t *testing.T) {
+	reasons := map[uint8]uint16{StepBusy: 0, StepNotYet: 4, StepNever: 10, StepPerson: 12, StepOtherLaunch: 0}
 	for verdict := range 256 {
-		want := uint8(verdict)
-		if verdict > 5 {
-			want = 4
+		for reason := range uint16(20) {
+			r := StepRefusal{Verdict: uint8(verdict), Reason: reason}
+			most, own := reasons[r.Verdict]
+			wantVerdict, wantReason, wantKnown := r.Verdict, reason, own && reason <= most && (reason > 0) == (most > 0)
+			if !own {
+				wantVerdict, wantReason = StepPerson, 0
+			}
+			if v, n, known := r.Read(); v != wantVerdict || n != wantReason || known != wantKnown {
+				t.Fatalf("(%d,%d) is read as %d, %d, %v", verdict, reason, v, n, known)
+			}
 		}
-		if got := (StepRefusal{Verdict: uint8(verdict)}).ReadVerdict(); got != want {
-			t.Fatalf("verdict %d is read as %d", verdict, got)
+	}
+}
+
+// Whatever an error says, its detail encodes and tells its beginning.
+func TestStepDetailAlwaysEncodes(t *testing.T) {
+	_, back := stepHeader()
+	long := strings.Repeat("ä", MaxStepDetail)
+	for name, c := range map[string]struct {
+		err  error
+		want string
+	}{
+		"none":           {nil, ""},
+		"plain":          {errors.New("disk: no such file"), "disk: no such file"},
+		"joined":         {errors.Join(errors.New("a"), errors.New("b")), "a; b"},
+		"line ends":      {errors.New("\r\na\r\n\n\nb\n"), "a; b"},
+		"control":        {errors.New("a\tb\x00c\x7fd\u0085e"), "a b c d e"},
+		"no UTF-8":       {errors.New("a\xffb"), "a\ufffdb"},
+		"full":           {errors.New(long[:MaxStepDetail]), long[:MaxStepDetail]},
+		"one too long":   {errors.New("x" + long[:MaxStepDetail]), "x" + long[:1020] + "..."},
+		"far too long":   {errors.New(long), long[:1020] + "..."},
+		"end at the cut": {errors.New(strings.Repeat("x", MaxStepDetail-1) + "\ny"), strings.Repeat("x", MaxStepDetail-3) + "..."},
+	} {
+		got := StepDetail(c.err)
+		if got != c.want {
+			t.Errorf("%s: %d bytes %.60q, want %d bytes %.60q", name, len(got), got, len(c.want), c.want)
+		}
+		r := stepRefusal(StepPerson, StepPersonOther)
+		r.Detail = got
+		if _, err := EncodeControl(NormalControl{back, r}); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	random := rand.New(rand.NewPCG(6, 3))
+	for range 20000 {
+		b := make([]byte, random.IntN(2*MaxStepDetail))
+		for i := range b {
+			b[i] = "\n\r\x00a \xc3\xa4\xf0\xe2\x80\xa8\xff"[random.IntN(12)]
+		}
+		if got := StepDetail(errors.New(string(b))); len(got) > MaxStepDetail || !utf8.ValidString(got) || strings.ContainsFunc(got, unicode.IsControl) {
+			t.Fatalf("%q of %q", got, b)
 		}
 	}
 }
