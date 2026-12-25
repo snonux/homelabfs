@@ -85,7 +85,7 @@ as well the result is the same: no disk below its slot in 36 runs.
    Between two low nodes: R1.
 8. **Ten wrong variants of the code**, each put back: nothing held; nobody helped; a release forgotten by any pass; several releases below
    what is kept; the three filters of `olderInCopy` taken out one by one; trims on without a lease holder; one file less while helping; no
-   "unknown". Each is noticed, two of them (beyond the copy, another lifetime) only by my test.
+   "unknown". Each is noticed, three of them (beyond the copy, another lifetime, trims on without a lease holder) only by my tests.
 
 ## Text against code
 
