@@ -32,10 +32,15 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      by the rule that holds for phase slots today. A choice in O's journal counts. A grant without
      a choice has no effect only if O's journal is whole and its end is vouched for; else it waits,
      by name.
-   - *O is gone too.* Nothing that is left has O's choice but what A's journal shows of it: a
-     certificate there proves that the slot was selected, so a choice existed and M had accepted
-     it. Whether the certificate also carries the outcome is to be read from the code with step 5a;
-     if it does not, the recovery waits for O's disk. No clock, no reply and no count of nodes decides.
+   - *O is gone too.* What is left of O's choice is A's certificate (`SlotSelection`) in A's
+     journal: A wrote it only after M, which is A, accepted O's choice, and it carries the outcome
+     (COMMIT or NO_EFFECT) and names the choice and the acceptance. A selected slot was shown to
+     readers and copied by the replicas, so the successor must have it: the certificate decides
+     the slot, and for a COMMIT the grant in A's journal has the redo. A grant without a
+     certificate and without O's journal waits for O's disk, by name. No clock, no reply and no
+     count of nodes decides.
+   - *A certificate against O's journal:* if O's journal can be read and has another choice than
+     the certificate names, or none, the recovery is refused as a contradiction, `STALE`.
    - *Two choices for one grant* are refused as a contradiction, `STALE`, as for an own write.
    - *A COMMIT without a result:* the successor computes the effect again under the same
      operation identity, from what part 9, item 2 names for an own write, and with its refusal: a
@@ -82,7 +87,6 @@ stays behind `RoleConfig.runs`, which no daemon sets.
    - *5d, the handoff:* item 5 for `ExportTransfer`.
    The key (part 6, item 8, 4d-6) needs 5a to 5c.
 
-Open, with the default taken: whether a certificate in A's journal alone may decide a slot whose
-origin's disk is gone (default: only its being selected, and the outcome only if the certificate
-carries it; else the recovery waits); and whether the checkpoint may be cut inside a run (default:
-no).
+Open, with the default taken: whether A's certificate alone may decide a slot whose origin's disk
+is gone (default: yes, with its outcome, since the slot was selected and shown; a grant without a
+certificate waits); and whether the checkpoint may be cut inside a run (default: no).
