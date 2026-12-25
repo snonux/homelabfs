@@ -69,8 +69,8 @@ type Result struct {
 	// loss, whether a daemon has seen it or not.
 	Short []ShortCopy `json:"short,omitempty"`
 	// Marked are the own journals of this disk's node of which an operator marked the loss, each
-	// with the frame at which it ended then (ShortMark). The plan leaves such a journal out while
-	// it still ends there.
+	// with the frame at which it ended then (ShortMark). A mark is a trace: the plan refuses a
+	// disk that has one, for every journal (Unproved).
 	Marked map[string]ShortMark `json:"marked,omitempty"`
 	// Emergency is what the emergency tools left on this disk, for any journal: a copy that
 	// begins at a resync anchor, and whole frames that were set aside
@@ -131,6 +131,12 @@ type CutRecord struct {
 	Sequence uint64 `json:"sequence"`
 	Kind     string `json:"kind"`
 }
+
+// NoTraceDirectory is what the scan says of a journal root in which the name of the trace is
+// taken by something that is no directory. A daemon cannot note a loss there. Whoever only
+// moves that thing away makes a disk that looks as if it never noted anything, so the text
+// asks for an empty directory in its place: that is a trace, and the disk is in no repair.
+const NoTraceDirectory = "this is no directory, so no loss could be noted on this disk and nobody can say what it lost. What to do: stop this node, move it out of the journal root, keep it, and make an empty directory " + lostTree + " in its place before anything is started; never leave the name free. The disk is in no repair after that"
 
 // Unproved says why this disk is in no repair, as the origin's or as a witness; empty if it
 // counts. It is the rule of docs/spec/Checkpoints-W3-noted-disks.md: the repair does not ask
@@ -265,6 +271,9 @@ var trees = []string{"origin-v3", "replica-v3", "replica-quarantine-v3", "replic
 
 func (s *scan) directory(ctx context.Context, dir string) error {
 	entries, err := readEntries(ctx, s.root, dir)
+	if err != nil && dir == "." && strings.Contains(err.Error(), lostTree) { // a link in the place of the trace
+		return unread(lostTree, errors.Join(errors.New(NoTraceDirectory), err))
+	}
 	if err != nil {
 		return unread(dir, err)
 	}
@@ -282,6 +291,10 @@ func (s *scan) directory(ctx context.Context, dir string) error {
 		switch {
 		case dir == "." && e.Info.Mode.IsDir() && !slices.Contains(trees, e.Name):
 			return unread(name, errors.New("a directory that this version does not know"))
+		case dir == "." && e.Name == lostTree && !e.Info.Mode.IsDir():
+			return unread(name, errors.New(NoTraceDirectory)) // row 7 of the table (REVIEW-cl5-6.md, Q4)
+		case dir == "." && slices.Contains(trees, e.Name) && !e.Info.Mode.IsDir():
+			return unread(name, errors.New("this is no directory, and a tree of the journal root has this name"))
 		case e.Info.Mode.IsDir():
 			err = s.directory(ctx, name)
 		default:

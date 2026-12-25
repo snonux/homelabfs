@@ -300,11 +300,11 @@ plan prints both.
 kind; a node that has to be asked without a witness; a witness to another question, out
 of date, of another node, cut or changed; a witness that has less of the journal than some
 disk shows its node to have confirmed, unless the copy was trimmed; a witness that has less of a journal of
-its own node than another disk (a copy is made of synced frames only, so that node lost data), and the same for the origin itself, unless that journal is [marked](#an-own-journal-that-is-short); a
+its own node than another disk (a copy is made of synced frames only, so that node lost data), and the same for the origin itself, also if that journal is [marked](#an-own-journal-that-is-short), since a mark is a trace; a
 running replication, here or where the witness is made; a file on any of the disks that
 cannot be read, decoded or placed, a last frame that is itself cut excepted; a disk, the origin's too, that has
 less of *any* journal than its own node confirmed or than its closure checkpoints cover, whether a daemon has seen that or not; a
-disk that once lost confirmed frames of any journal while it had this one ([the note](#what-is-whole-is-sent)); a name in
+disk, the origin's too, with [the trace of a loss, a doubt or a mark](Checkpoints-W3-noted-disks.md), whichever journal it was for and whenever this one began ([the note](#what-is-whole-is-sent)); a name in
 `control_dir` that is on no list of the command; a checkpoint store without the manifest
 that `CURRENT` names, or without `CURRENT`; a trimmed
 journal whose frames are in no archive on the same disk; a node without the journal
@@ -340,7 +340,7 @@ as a witness (`TestRway1cShortForGood`). The mark records that (until 2026-12-25
 - **A disk with the trace** is refused, as the origin and as a witness, with a copy or without, marked or not, and for every journal: the proof by a younger copy, the list `noted-own` and the start that finished a noting are not built any more. The refusal says what a person does: nothing to the journal, the cut end stays; a way to make such a node count again (a new data directory) is not built. So the mark of [an own journal that is short](#an-own-journal-that-is-short) opens no repair any more, also not of that node's later journals; it is a record.
 - **A noting that cannot be written** (P2) says what a person does: make room, or stop the node, move what lies in the way out of the journal root, keep it, and start again.
 - **The price.** Also a doubt with nothing lost ends that node's part in every repair (`TestRway1bCostOfOneFailedRead`).
-- **Not covered:** a loss that left no trace, in the three ways that the part names.
+- **Not covered:** a loss that left no trace, in the five cases that the part names for the owner.
 
 ### What the emergency tools leave
 
@@ -378,8 +378,8 @@ restart driver finds it.
   prints when and after how many starts each was asked.
 - **A cut frame says less once it was set aside**, by a repair or by the next open of a copy: it is
   no longer listed, and a coverage whose holder is the origin no longer refuses. It was never durable.
-- **If a node ever lost a confirmed frame of any journal while it had this one, this one stays torn for good**, also once
-  the frame is back. The same if a node could not read its closure store when its copies were opened. That stops the trims of its own node, not the writes. The other ways out are
+- **If a node ever noted a loss of any journal, every torn journal of the cluster stays torn for good** ([the rule](Checkpoints-W3-noted-disks.md)), also once
+  the frame is back and also for journals that began later. The same if a node could not read its closure store when its copies were opened. That stops the trims of its own node, not the writes. The other ways out are
   [designed](../design/Core-client-release.md#how-a-loss-ends-way-1-is-built-2-to-4-are-a-proposal), not built.
 - The directories of an emergency binding (`all_origin_emergency_control`) are not read. The daemon writes nothing there.
 - A node that is gone for good cannot answer, so the torn journals of the others stay

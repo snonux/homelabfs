@@ -51,7 +51,7 @@ func (c *copyState) unnoted(err error) error {
 }
 
 // whatToDo is for a noting that cannot be written (REVIEW-cl5.md, P2).
-const whatToDo = "What to do: if the disk is full, make room; the next new copy or the next doubt repeats the noting. If a file, or a directory that cannot be written, lies in the way below " + lostRoot + ", stop this node, move it out of the journal root, keep it, and start again. Until then this node takes no frame for a copy that needs the note"
+const whatToDo = "What to do: if the disk is full, make room; the next new copy or the next doubt repeats the noting. If a file, or a directory that cannot be written, lies in the way below " + lostRoot + ", stop this node, move it out of the journal root, keep it, and start again. If " + lostRoot + " itself is no directory, never only move it away, since the disk would then look as if it never lost anything: move it away, keep it, and make an empty directory of that name in its place (REVIEW-cl5-6.md, Q4). Until then this node takes no frame for a copy that needs the note"
 
 // noteAll makes the trace of a loss durable, the directory lostRoot itself, also on a disk
 // without a journal, and then notes the journals that lie on this disk, and more. The trace

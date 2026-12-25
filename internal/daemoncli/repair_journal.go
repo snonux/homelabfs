@@ -43,11 +43,20 @@ Check first:
   - if all nodes failed at the same moment, a write that was acknowledged from
     memory alone can be this frame. Compare its operation with your clients.
 
-OPEN, and why this command is for disposable data only (REVIEW-cl5.md, L1): if a
-node's disk lost a whole copy of this journal with its directory, and its daemon
-has run since, that copy was made again and looks as if it never had this frame.
-Then this plan sets aside a frame that the node had synced. No check here sees
-it. Look at the status of every node: a node with marked_journals lost data once.
+OPEN, and why this command is for disposable data only (REVIEW-cl5-6.md). The plan
+is made because no disk has a record of a loss. It throws a write that was
+confirmed as safe out of this journal for good, and no check here sees it, if:
+  1. a node's disk lost data and nothing was written down: its program did not
+     notice, or the power went or the disk was full before the record was safe,
+     or the disk later lost that record too;
+  2. a node's program noticed damage and only said it in its log (a journal of
+     its own or a copy damaged within; a record that could not be written);
+  3. an older version of the program ever ran on a node's disk after a loss;
+  4. a disk that was asked was not that node's disk as it was: replaced, emptied,
+     its journal dataset not mounted, or set back to a snapshot or to a copy;
+  5. all nodes failed at the same moment and the write was acknowledged from
+     memory alone.
+Look at every node by hand before you confirm: its log, its mounts, its status.
 `
 
 // ErrJournalRefused marks a cut end that stays where it is.
@@ -439,8 +448,9 @@ func (p journalPlan) emergency() error {
 // shorter names each journal of node of which another disk has more than its own disk. A copy
 // is made of frames alone that their origin had synced (delivery reads them from its journal),
 // so that disk lost data. Nobody gives an origin such a frame back, so the journal stays short;
-// an operator can mark it (repair_journal_mark.go), and it is left out while it still ends where
-// its mark says. marked: at least one was left out.
+// an operator can mark it (repair_journal_mark.go), and it is not named again here while it still
+// ends where its mark says: the mark is a trace, and traced refuses that disk for every journal
+// (REVIEW-cl5-6.md, Q5). marked: at least one was not named for that reason.
 func (p journalPlan) shorter(node string, disk tornwitness.Result) (all []error, marked bool) {
 	most := map[string]uint64{}
 	for _, r := range append([]tornwitness.Result{p.Own}, results(p.Witnesses)...) {
@@ -582,7 +592,7 @@ func (p journalPlan) print(output io.Writer, j *stoppedJournal, v repairJournalF
 			fmt.Fprintf(&b, "           on it, journal %s ends in a cut frame %d: %s\n", c.Journal, c.Sequence, c.Kind)
 		}
 		for _, journal := range slices.Sorted(maps.Keys(r.Marked)) {
-			fmt.Fprintf(&b, "           its own journal %s lost frames and was marked %s at frame %d; it is left out while it ends there\n", journal, r.Marked[journal].Made, r.Marked[journal].EndsAt)
+			fmt.Fprintf(&b, "           its own journal %s lost frames and was marked %s at frame %d; a marked disk is in no repair\n", journal, r.Marked[journal].Made, r.Marked[journal].EndsAt)
 		}
 	}
 	line(p.Node, p.Own)

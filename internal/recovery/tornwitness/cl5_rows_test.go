@@ -124,7 +124,7 @@ func (r cl5Row) putNotes(d disk) {
 		}
 	}
 	if r.mark != cl5Missing {
-		raw, err := ShortMark{Journal: StreamText(cl5Old), EndsAt: 2, Made: "2026-12-25T00:00:00Z", Starts: "1", Why: "a test"}.Encode()
+		raw, err := ShortMark{Journal: StreamText(cl5Old), EndsAt: 2, Made: "2026-12-25T00:00:00Z", Starts: "1-" + strings.Repeat("0", 64), Why: "a test"}.Encode()
 		if err != nil {
 			t.Fatal(err)
 		}

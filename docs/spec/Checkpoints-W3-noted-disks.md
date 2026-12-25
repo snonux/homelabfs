@@ -54,7 +54,7 @@ origin or as a witness.
 | 4 | notes and a whole mark | trace, `marked` | nothing | says that it is marked | refuses for good |
 | 5 | a mark that cannot be read | the disk cannot be read | nothing | refuses | refuses, by the file's name: move it away, keep it, mark again; row 3 after that |
 | 6 | a file where a note's directory belongs, or any other file that is no note | the disk cannot be read | a noting fails, no copy takes a frame, and the error says what to do (P2) | refuses with the same words | refuses, by the file's name |
-| 7 | `replica-lost-v3` is a file, not a directory | the disk cannot be read | as 6 | as 6 | as 6 |
+| 7 | `replica-lost-v3` is a file or anything else that is no directory | the disk cannot be read (Q4) | as 6, and the error says not to move it away alone | as 6 | refuses, by its name: move it away, keep it, and put an empty directory in its place, which is row 2 |
 
 What else lies on the disk (own journals, copies, whole, older, half or missing; one loss
 or two) changes no row: the rule does not look at it for this question. The other
@@ -64,14 +64,37 @@ read) stay as they are and only refuse more.
 ## The loss without a trace
 
 One state holds a loss and counts all the same, because no byte on the disk tells it from
-an honest one: **row 1 after a loss**. The owner of the data has to accept it before the
-repair is used on data that is not disposable. It comes about in three ways:
+an honest one: **row 1 after a loss**. In each case below the repair can throw a write
+that was confirmed as safe out of the journal for good; only the half of it that is left
+is kept aside. The owner of the data has to accept each of them in writing before the
+repair is used on data that is not disposable (`REVIEW-cl5-6.md`; the plan prints the
+same list):
 
-- no daemon saw the loss, and nothing that is left names what is gone;
-- a daemon saw it, and the power went, or the disk was full, before `replica-lost-v3`
-  was durable: then no copy took a frame in that launch, and the next start must see
-  the loss or the doubt again to note it;
-- a later loss took `replica-lost-v3` itself, with everything below it.
+1. **A disk loses data and nothing is written down.** The node's program does not notice
+   the loss; or it notices, and the power goes or the disk is full before the record is
+   safe; or the disk later loses that record too (`replica-lost-v3` with all in it).
+2. **The program notices and only says it** (open, task `cl5-traces`). It reports the
+   damage in its log and writes no record: an earlier journal of its own that is damaged
+   within (Q1), a copy that is damaged within (Q6), or a record of a loss that cannot be
+   written while the other copies go on (Q2). A doubt that passes is the same: if the
+   node could not read what it had confirmed, could not write that down, and can read it
+   at the next start, nothing is ever recorded.
+3. **An older version of the program ran on that disk after a loss.** Versions before
+   the records (before 534fc9c0) take the lost frames back and write nothing.
+4. **The disk that was asked was not the node's disk as it was:** replaced, emptied, its
+   journal dataset not mounted (Q3, open), or set back to a snapshot or to the copy on
+   another host. No program can tell today; the operator checks it by hand on every node
+   before confirming.
+5. **All nodes fail at the same moment.** A write that was acknowledged from memory
+   alone can be the one that is thrown out.
+
+And the price of the rule, which is no loss: a node that once recorded a loss, a doubt or
+a mark takes part in no repair any more. Until it gets a new data directory, which is not
+built, the torn journals of all nodes stay and their disks are not trimmed.
+
+*Planned* (`cl5-traces`): a sign that is there instead of one that is absent, a birth
+file that a new data directory gets before its first frame. It would close 3 and most of
+4, and it would make every disk of today refuse.
 
 ## The checks
 
@@ -87,7 +110,11 @@ repair is used on data that is not disposable. It comes about in three ways:
   `replica-lost-v3` alone, two losses, and a power cut at a random step of each. After
   every step it asks the scan: once the trace was durable it is there for good, and a
   copy took a frame in a doubt or after a loss only with the trace durable.
-- The real commands: `TestCl5*`, `TestRcl5*` in `internal/daemoncli`; the tests that asked
+- `TestCl5EachRowOnARealDirectory` (`internal/daemoncli`) makes each row of the table in a
+  real journal root, with links and files in the place of the tree, and asks the real
+  commands: the witness of that node, the plan that asks it, and the plan of a node that
+  holds the row itself. It fails if a row of the table is not made (Q4).
+- The real commands: `TestCl5*`, `TestRcl5*`, `TestRcl6*` in `internal/daemoncli`; the tests that asked
   for a repair on a noted or marked node are turned round and say so. Format 8 against the
   builds before it, both ways: `TestCl5Format8AndOlderBuilds` and the three older guards
   (`HFS_CL5_OLD`).

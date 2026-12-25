@@ -226,3 +226,26 @@ func TestOpenFinishesTheNotingOrRefuses(t *testing.T) {
 		t.Fatalf("the scan reads a disk with a stray list: %v", err)
 	}
 }
+
+// REVIEW-cl5-6.md, Q4: the name of the trace is taken by a file. No loss can be noted, and
+// the error must not tell anybody to move that file away alone, which would make a disk that
+// looks as if it never lost anything: it asks for an empty directory in its place. The scan
+// of the repair cannot read such a disk, and says the same.
+func TestCl5AFileInThePlaceOfTheTrace(t *testing.T) {
+	c, l := rcl5eDisk(t), &notedLab{f: newForeign(t, origins[0])}
+	l.launch(t, c, 62)
+	l.f.next()
+	l.send(t)
+	rcl5ePut(t, c, lostRoot, []byte("in the way\n"))
+	err := l.r.NoteDoubt(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "never only move it away") || !strings.Contains(err.Error(), "make an empty directory") {
+		t.Fatalf("the doubt: %v", err)
+	}
+	if _, err := l.r.Ingest(t.Context(), id(30), l.f.next()); err == nil {
+		t.Fatal("the copy takes a frame after a doubt that could not be noted")
+	}
+	q := tornwitness.Question{Stream: l.f.stream, Sequence: 3}
+	if _, err := tornwitness.Scan(t.Context(), c, q, nil); !errors.Is(err, tornwitness.ErrUnread) || !strings.Contains(err.Error(), "make an empty directory "+lostRoot+" in its place") {
+		t.Fatalf("the scan: %v", err)
+	}
+}

@@ -16,11 +16,11 @@ import (
 // journal-repair-tail --mark-lost (docs/spec/Checkpoints-W3-daemon-retention.md, "An own journal
 // that is short"). A node that lost a frame of an old journal of its own never gets it back, and
 // the repair refuses that node for good, as an origin and as a witness. The mark says where the
-// journal ended, after every journal on the disk got the note of a loss. From then on the rule
-// leaves the marked journal out while it has not lost more, so that this node's own journals
-// that begin later can be repaired. The journals with a note stay as they are, and the marked
-// disk is no witness for a journal of another node (REVIEW-cl5.md, K1). The mark sets no frame
-// aside and makes no journal shorter. Nothing takes it back.
+// journal ended, after every journal on the disk got the note of a loss. It opens no repair
+// (docs/spec/Checkpoints-W3-noted-disks.md, 2026-12-25; REVIEW-cl5-6.md, Q5): a disk with a
+// mark, as one with any note, is in no repair, of its own journals, old or new, or as a
+// witness. The mark is a record that the status shows. It sets no frame aside and makes no
+// journal shorter. Nothing takes it back.
 
 // markLost marks this node's own journal with the UUID v.markLost, whose last whole frame must
 // be v.endsAt. v.gone is the name of one that is gone whole, with v.endsAt 0. Without
@@ -60,10 +60,9 @@ func (j *stoppedJournal) markLost(ctx context.Context, v repairJournalFlags, out
 	}
 	_, err = fmt.Fprintf(output, `marked: journal %s of this node ends at frame %d, and that is durable.
 %d journals have the note of a loss now: each that is on this disk, and the marked one. The
-cut end of each, if it has or gets one, stays as it is for good. Journals that this node
-begins from now on can be repaired, while the marked journal has not lost more. This node
-is no witness for a journal of another node any more, so the cut ends of the other nodes'
-journals stay as they are too. No frame was moved.
+cut end of each, if it has or gets one, stays as it is for good. The mark opens no repair:
+this node is in none any more, of its own journals, old or new, or as a witness, so the cut
+ends of the other nodes' journals stay as they are too. No frame was moved.
 `, journal, endsAt, len(noted))
 	return err
 }
