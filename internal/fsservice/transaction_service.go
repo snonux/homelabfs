@@ -60,8 +60,9 @@ type TransactionCarrier interface {
 // TransactionLog is A's origin journal, which can prove what it does not hold.
 type TransactionLog interface {
 	origintxn.Log
-	// Empty reports whether the log holds no frame at all, a frame of another
-	// authority or an unsynced one included. An error means unknown.
+	// Empty reports whether the log holds no frame of a phase slot, one of another
+	// authority or an unsynced one included. A log that is a stream with other frames
+	// too leaves those out. An error means unknown.
 	Empty() (bool, error)
 	// Holds reports whether any frame, an unsynced one included, belongs to a
 	// slot of authority (origintxn.HoldsAuthority). An error means unknown.
@@ -115,7 +116,8 @@ type TransactionConfig struct {
 }
 
 // TransactionService implements fsapi.TransactionService over the all-origin
-// phase engine and the owner RAM view. No daemon path constructs it.
+// phase engine and the owner RAM view. The daemon's roles construct it, behind a switch
+// that only tests set (normalnode, RoleConfig.runs).
 //
 // It fails closed for good on the first journal, engine or publication
 // failure: no further message leaves, every waiter gets INDETERMINATE, and a

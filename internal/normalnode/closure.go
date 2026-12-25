@@ -96,7 +96,8 @@ func (s *roleState) build(ctx context.Context, a record.NormalAuthority) (*closu
 	c := &closure{hash: hash, frames: sequencer.NewFrameStore(), carrier: s.carrier(), clients: s.cfg.planner != nil}
 	c.budget = s.cfg.Budget // one budget for the view and the Machine
 	if s.cfg.runs != nil {
-		c.runs = &closureRuns{partner: a.OwnerPartner, carrier: s.cfg.Carrier.(orderCarrier)}
+		c.runs = &closureRuns{partner: a.OwnerPartner, carrier: s.cfg.Carrier.(orderCarrier), held: s.cfg.runs.held, looked: func() error { return s.order.repl.everyNodeLooked(hash) }}
+		c.runs.unasked.Store(&errNotLooked)
 	}
 	baseline, err := s.view(ctx, a, c)
 	if err == nil {
@@ -128,9 +129,12 @@ func (s *roleState) baseline(ctx context.Context, a record.NormalAuthority) (sna
 
 // view builds the committed view over A's captured baseline and its planner.
 func (s *roleState) view(ctx context.Context, a record.NormalAuthority, c *closure) (record.Hash, error) {
-	snapshot, _, baseline, err := s.baseline(ctx, a)
+	snapshot, limits, baseline, err := s.baseline(ctx, a)
 	if err != nil {
 		return record.Hash{}, err
+	}
+	if c.runs != nil {
+		c.runs.limits = limits
 	}
 	trust := s.cfg.Trust
 	if s.cfg.holds != nil {
@@ -145,7 +149,7 @@ func (s *roleState) view(ctx context.Context, a record.NormalAuthority, c *closu
 		return record.Hash{}, err
 	}
 	limit := s.cfg.Limits
-	if c.view, err = logicalview.New(ctx, logicalview.Config{Authority: a, Generation: generation, Baseline: []storage.Snapshot{snapshot}, Budget: c.budget, Verifier: c.verifier, Limits: limit, NamelessEnd: s.cfg.NamelessEnd}); err != nil {
+	if c.view, err = logicalview.New(ctx, logicalview.Config{Authority: a, Generation: generation, Baseline: []storage.Snapshot{snapshot}, Budget: c.budget, Verifier: c.verifier, Domains: s.cfg.runs.inventory(), Limits: limit, NamelessEnd: s.cfg.NamelessEnd}); err != nil {
 		return record.Hash{}, fmt.Errorf("normalnode: committed view: %w", err)
 	}
 	c.permissionView = s.cfg.PermissionView
@@ -379,7 +383,7 @@ func (c *closure) release() bool {
 	if c == nil {
 		return true
 	}
-	c.runs.release() // before the lock, which it takes
+	c.runs.close() // before the lock, which it takes
 	if c.serial != nil {
 		c.serial.mu.Lock() // no Machine call or origin placement is running
 		defer c.serial.mu.Unlock()
@@ -387,6 +391,7 @@ func (c *closure) release() bool {
 	if c.source != nil {
 		c.source.fenced.Store(true)
 	}
+	c.runs.letTrim()
 	// Under the lock and behind the fence: this Machine gives out nothing more.
 	c.spent = c.spent || c.machine != nil && c.machine.Spent()
 	if c.view != nil && c.view.Close() != nil {

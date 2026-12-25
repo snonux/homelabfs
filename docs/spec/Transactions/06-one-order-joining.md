@@ -134,15 +134,15 @@ owner's delegation, and the owner may override.
      of A's streams, the trim's stop, and the clock. `Machine.AnswerOverdue` does what is due after 5 s.
    - *4d-2, the wire:* bit 3, kinds 47 and 48, the Authorizer, and items 2 and 5 over a
      connection (`orderwire`); the service answers `Stuck` with `INDETERMINATE`.
-   - *4d-3, the joining:* item 7 but its last point, and crashes, restarts and failed syncs of
-     A, B and O in a run over the real carrier.
+   - *4d-3, the joining:* item 7 but its last point, and crashes, restarts and failed syncs of A, B and O in a run over the real carrier.
    - *4d-4, the daemon's parts:* `Gate`, `KeepRun`, both roles on B, kept by authority hash (item 5); the
      reader of A's streams, the trim that stops (item 4); `checkHolder` calls `AnswerOverdue`; no reads in the
      exception until its run has ended, and the status. *4d-4b:* the daemon's roles build all this and the `End`, and call `Opened`,
-     `CertificatesAhead` and `Recheck` (`RoleConfig.runs`, which only tests set). *4d-4c, open:* the service with its log and `Recover`, who asks
-     it, B's ordinary role for A's own writes, and phase cuts in `PublishedLog`: a read with such an `AtLeast` is refused `INVALID`, and the manifest names an older cut.
+     `CertificatesAhead` and `Recheck` (`RoleConfig.runs`, which only tests set). *4d-4c:* the service over the roles, for a chain without history: its log
+     is A's journal, runs wait for every node's word on earlier data as writes do, and the cache domains bring word, barrier and proof.
+     *4d-4d, open:* `Recover`, who asks the service, B's ordinary role for A's own writes, and phase cuts in `PublishedLog`: a read with such an `AtLeast` is refused `INVALID`, and the manifest names an older cut.
    - *4d-5, the choice of B:* the property of item 1 at each launch, the transition that reads
-     it, the operator's command of item 3, and the refusal of a chain with phase slots by a node without the key. Needs 4d-4c.
+     it, the operator's command of item 3, and the refusal of a chain with phase slots by a node without the key. Needs 4d-4d.
    - *4d-6, the key:* off by default. It offers bits 2 and 3 and calls `allowRuns`. Not before
      slice 5 reads a mixed chain and a checkpoint carries phase slots, as part 5 demands.
 9. **Not solved here:** the six points before a key offers bit 2 (who checks the asker of

@@ -1,6 +1,42 @@
 package sequencer
 
-import "context"
+import (
+	"context"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/origintxn"
+)
+
+// Held is the Machine for the one who takes the stream lock by itself around each call: the
+// transaction service. Its phase frames go to the Ledger with the context that holder gives,
+// which names the holder of the lock; the Machine's own SubmitRun and PlaceFrame name nobody,
+// so a Ledger that checks the holder refuses them.
+type Held struct {
+	m      *Machine
+	holder func() context.Context
+}
+
+var _ origintxn.Order = Held{}
+
+// HeldBy gives the Machine to one holder. Its contexts must have no end.
+func (m *Machine) HeldBy(holder func() context.Context) Held { return Held{m, holder} }
+
+// SubmitRun implements origintxn.Order.
+func (h Held) SubmitRun(r origintxn.RunRequest) (origintxn.Turn, error) {
+	return h.m.submitRun(r, h.holder)
+}
+
+// Head implements origintxn.Order.
+func (h Held) Head() *record.SelectedRef { return h.m.Head() }
+
+// Base implements origintxn.Order.
+func (h Held) Base() uint64 { return h.m.Base() }
+
+// PlaceFrame is Machine.PlaceFrame for this holder.
+func (h Held) PlaceFrame(volume record.UUID, encode origintxn.Encode) error {
+	_, err := h.m.place(h.holder(), volume, encode)
+	return err
+}
 
 // NewWithRuns builds the Machine of one authority with runs, and with it what goes over it: the
 // phase engine, or the transaction service around it. over gets the Machine to build that;
