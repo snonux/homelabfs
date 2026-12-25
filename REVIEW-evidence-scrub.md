@@ -3,7 +3,7 @@
 > **What:** independent review, report only, of `49bd05ad` (`evidence-scrub`): `tools/lab/evidence_scrub.py` and its line in
 > `docs/Test-automation.md`. **Read it** before evidence that the tool cleaned is committed. **Sections:** verdict, conditions, what it lets
 > through, words, damage, files, the lab's addresses, what the tool says of itself, what ran; then **part 2**, the look at the cures,
-> `864d5d70`, F1 to F6; then **part 3**, the last look at `3707f522`, which has the conditions that are open: G1 to G4.
+> `864d5d70`, F1 to F6; then **part 3**, the last look at `3707f522`, G1 to G4; then **part 4**, the look at `29b7ea80`, which has the conditions that are open: H1 to H4.
 
 ## Verdict: PASS with conditions, none before the merge
 
@@ -223,3 +223,45 @@ By counts and shapes: only values changed, all 1496 JSON files still parse, "loo
 ## What ran
 
 `evidence-scrub-review-1-tests` at `653467db`: `tools/lab/test_evidence_scrub_review3.py`, 13 tests, 6 marked. These and the tests of the first two looks are green on btrfs, as root and as nobody, with PIDs over 150 000. Not run: the author's own tests, the quick set, the full suite.
+
+# Part 4: the cures of G1 to G4, `29b7ea80`
+
+## Verdict: PASS with conditions. Evidence with serial numbers of disks: yes. Evidence with colour codes: not before H1, H2 and H4
+
+Range `3707f522..29b7ea80`. The measure is that of part 3.
+
+| Cure | Judged |
+|---|---|
+| G1, a serial number of several words | cured for all the forms of part 3; two small ones are left (H3) |
+| G2, columns behind `ident:` | cured: named |
+| G3, a colour behind an address or a path | cured for what part 3 had, two addresses get two words; **the cure opened H1, H2 and H4** |
+| G4, digits with `_`; `python3 -OO` | both cured |
+
+| # | What | Due |
+|---|---|---|
+| H1 | **New, from the comparison of the two readings.** `/home/anna.`, colour, `smith`: only `/home/anna` is replaced, `smith` stays, without a word. The same if the name goes on behind the colour with a letter that is not ASCII. Before the cure the whole name was replaced. The path of the shorter reading ends before the dot, so `MORE_NAME` does not find the colour directly behind it, and the longer reading is dropped | before evidence with colours is cleaned |
+| H2 | **New.** A value with a colour inside is no longer learned, also if it has one reading only. After `grep --color` has marked a part of a hardware address, the same address without separators in another file stays, without a word; the head promises it for an address that stands somewhere in full form. A UUID without dashes is still named | the same |
+| H3 | Small, and older than this range: behind a short label, without quotes, a last word of one capital letter or digit stays (`serial: MADE7 X`), and `"serial": "AB\"CD12"` stays whole. The head names neither | when the file is next changed |
+| H4 | **New.** `by-id/ata-Make_Disk_NUMBER-`, colour, `part`, colour, `1`, as `grep --color part` prints it: after the cleaning the rest looks like a value once more, and the tool refuses the whole folder. Nothing is lost and exit 2 is right, but that folder cannot be cleaned. `3707f522` could | with H1 |
+
+Each has a test marked `expectedFailure`. Cures: H1, drop the longer reading only if what stands between the end of the shorter one and the colour, and behind it, cannot be part of a name; if in doubt, take the longer one and name it. H2, learn a value with a colour inside if `two_ends` finds no
+other reading. H4, let a word that the tool wrote itself count as cleaned, with what is left of `-partN` behind it.
+
+## The author's decisions
+
+- **`lunname:` is treated like `ident:`: right.** For an ATA disk it holds maker, model and number in columns. All of it is replaced, and it is named. The model is lost there, but it stands elsewhere.
+- **Several words with small letters behind a short label are not found, but the head says so: right.** `serial` also stands in sentences; `serial console 5 on` stays as it is. In quotes and behind the long labels they are found.
+
+## Before evidence with disks
+
+The tool needs the number once behind a label. **Tables do not count**: `lsblk -o NAME,SERIAL`, `nvme list` and a bare `/sys/…/serial` show a number that is not seen if no `smartctl`, `geom` or kernel line in the same folder has it with a label. The head says this; whoever cleans must know it.
+
+## The scratch copy of the evidence
+
+Byte for byte the same result as with `3707f522`: 1733 of 5206 files, nothing to look at, all JSON files still parse, a second run finds nothing. **No file in it has a colour code or a labelled serial number**, so it proves nothing about G1 to G3; those rest on made-up text. The run time is unchanged.
+
+## What ran
+
+- About 165 000 made-up lines with one to three colours at random places. The only value left without a word was H1, and the only refusals were H4. The first 130 000 of them at `3707f522` gave neither.
+- `evidence-scrub-review-1-tests` at `1d411cdf`: `tools/lab/test_evidence_scrub_review4.py`, 11 tests, 6 marked. It and the tests of the first three looks are green on btrfs, as root and as nobody, with PIDs over 150 000.
+- Not run: the author's own tests, the quick set, the full suite.
