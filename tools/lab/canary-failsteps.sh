@@ -445,6 +445,7 @@ rocky_may_stop() {
 	local bad=0 why f vm
 	# Said at once: such a VM does not go away while the replication is waited for.
 	if rd f3-early '^== end$' f3_first_read && vm=$(foreign_vms "$RD" | paste -sd, -) && [ -n "$vm" ]; then
+		only_rocky_runs "$RD" || say "NOT TRUE only Rocky runs on f3"
 		say "NOT TRUE no VM that is not the lab's is on f3: $vm. Started while Rocky is down it would leave Rocky no way back (D80)"
 		return 1
 	fi

@@ -56,6 +56,8 @@ def load():
     elif words[0] == 'stop':
         rocky_model(unit='inactive')
         print('PASS stop: it ended')
+    elif words[0] == 'kernlog':
+        print('LEFT OUT 0 other lines\nEND')
     elif words[0] == 'start':
         if m['unit'] != 'inactive' or not m['mounted'] or '--resume' not in words:
             sys.exit(print('REFUSED start') or 2)
