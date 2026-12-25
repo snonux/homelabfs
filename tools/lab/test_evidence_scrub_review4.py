@@ -2,11 +2,10 @@
 
     python3 -B -m unittest discover -s tools/lab -p 'test_evidence_scrub_review4.py' -v
 
-A test marked expectedFailure is a gap: neither found nor named, by the tool or by its head (H4: a refusal). Its
+A test marked expectedFailure is a gap: neither found nor named, by the tool or by its head. Its
 number (H1 to H4) is the condition's in REVIEW-evidence-scrub.md, part 4.
 """
 from pathlib import Path
-import re
 import sys
 import unittest
 
@@ -23,55 +22,40 @@ def coloured(text, a, b):
 
 
 class Colours(unittest.TestCase):
-    @gap
-    def test_a_name_that_goes_on_behind_a_dot_and_a_colour(self):
-        """H1: the path ends before the dot, so the colour is not seen directly behind it, and the shorter reading wins."""
-        got, looks = scanned('/home/anna.%ssmith%s/x' % (RED, OFF))[0]
-        self.assertTrue('smith' not in got or looks, got)
-
-    @gap
-    def test_a_name_that_goes_on_with_a_letter_that_is_not_ascii(self):
-        """H1."""
-        got, looks = scanned('/home/an%s\xf1a%s/x' % (RED, OFF))[0]
-        self.assertTrue('\xf1a' not in got or looks, got)
-
-    @gap
-    def test_an_address_with_a_colour_inside_is_known_elsewhere(self):
-        """H2: grep --color marks a part of it. It has one reading only, but is not learned any more."""
-        for text in (MAC.replace(':', ''), 'x ' + MAC.replace(':', '') + ' y'):
-            got, looks = scanned(coloured(MAC, 6, 11), text)[1]
-            self.assertTrue('MAC-1' in got or looks, got)
-
-    @gap
-    def test_grep_for_part_in_names_of_disks(self):
-        """H4: what is left after the cleaning looks like a value once more, so the tool refuses the whole folder."""
-        text = 'by-id/ata-Make_Disk_%s-%spart%s1' % (SERIAL, RED, OFF)
+    """H1, H2 and H4 came from reading a text with colours. By a later decision such a file is refused, so they cannot happen."""
+    def refused(self, *texts):
         s = scrub.Scrubber()
-        e = scrub.Entry('f', '', text)
-        scrub.examine([e], s)
-        self.assertEqual(s.find(s.replace(text, e.spans)), [])
+        entries = [scrub.Entry('f%d' % i, '', t) for i, t in enumerate(texts)]
+        with self.subTest(texts), self.assertRaises(scrub.Refused) as said:
+            scrub.examine(entries, s)
+        self.assertIn(' in f0: ', str(said.exception))
+        self.assertNotRegex(str(said.exception), 'anna|smith|' + MAC)
 
-    def test_what_has_two_readings_is_named(self):
+    def test_a_name_that_goes_on_behind_a_colour(self):
+        """H1."""
+        self.refused('/home/anna.%ssmith%s/x' % (RED, OFF))
+        self.refused('/home/an%s\xf1a%s/x' % (RED, OFF))
+
+    def test_an_address_with_a_colour_inside_is_known_elsewhere(self):
+        """H2: grep --color marks a part of it."""
+        self.refused(coloured(MAC, 6, 11), MAC.replace(':', ''))
+
+    def test_grep_for_part_in_names_of_disks(self):
+        """H4."""
+        self.refused('by-id/ata-Make_Disk_%s-%spart%s1' % (SERIAL, RED, OFF))
+
+    def test_what_has_two_readings(self):
         for text in ('10.1.1.1%s5' % OFF, '1%s10.1.1.1' % OFF, '/home/anna%ssmith' % OFF, '/home/anna-%ssmith' % RED, '/home/anna%s.smith' % RED):
-            with self.subTest(text):
-                (got, looks), = scanned(text)
-                self.assertTrue(looks, got)
-                self.assertIsNone(re.search('anna|smith|1[.]1', got))
+            self.refused(text)
 
     def test_a_colour_at_every_place(self):
-        """Nothing of a value may stay without a word, wherever one colour begins and ends."""
-        for text, piece in ((MAC, '5e|0a|0b'), (UUID, '3333|4444|8555|1111|7777'), ('10.77.66.55', '77|66|55'), ('Serial Number: ' + SERIAL, 'MAD|DEU|UP7|X00')):
+        for text in (MAC, UUID, '10.77.66.55', 'Serial Number: ' + SERIAL):
             for a in range(len(text)):
-                for b in range(a + 1, len(text) + 1):
-                    if '\n' in text or text.startswith('Serial') and a < 15:
-                        continue
-                    (got, looks), = scanned(coloured(text, a, b))
-                    if not looks:
-                        self.assertIsNone(re.search(piece, re.sub(r'\x1b\[\d+m', '', got)), (text, a, b))
+                self.refused(coloured(text, a, len(text)))
 
     def test_two_values_side_by_side(self):
-        for a, b, want in ((MAC, MAC, 'MAC-1%sMAC-1'), (UUID, UUID, 'UUID-1%sUUID-1'), ('10.77.66.5', '10.77.66.6', 'ADDR-1%sADDR-2')):
-            self.assertEqual(scanned(a + OFF + b)[0][0], want % OFF)
+        for value in (MAC, UUID, '10.77.66.5'):
+            self.refused(value + OFF + value)
 
 
 class Serials(unittest.TestCase):

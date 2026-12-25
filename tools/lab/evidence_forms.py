@@ -35,25 +35,31 @@ def forms(pattern, flags=re.A):
 
 # --- escapes -------------------------------------------------------------------------------
 
-COLOUR = r'(?:\x1b|(?<!\\)\\+(?:u001[bB]|x1[bB]|033|e))\[[0-9;?]*[A-Za-z]'
-MORE_NAME = re.compile(r'(?:%s)+[\w.\\-]' % COLOUR, re.A)  # behind a colour, what can be more of a name in a path
-ESCAPES = re.compile(COLOUR + r'|(?<!\\)\\+(?:u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2})|([nrt"/:._-]))|%(2[DdFf]|3[Aa])', re.A)
+ESCAPES = re.compile(r'(?<!\\)\\+(?:u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2})|([nrt"/:._-]))|%(2[DdFf]|3[Aa])', re.A)
+# ESC as a byte, as \u001b, \x1b, \033, \e[, %1B or cat -v write it, and the one-byte CSI as \u009b or \x9b.
+TERMINAL = re.compile(r'\x1b|\\(?:u00[19][bB]|x1[bB]|033|e\[)|%1[bB]|\^\[\[[0-9;]*[mK]|(?<!\\x[89A-Fa-f][0-9A-Fa-f])(?<!\\x[89A-Fa-f][0-9A-Fa-f]\\)\\x9[bB]')
+LETTERS = re.compile(r'[\xc2-\xdf][\x80-\xbf]|[\xe0-\xef][\x80-\xbf]{2}|[\xf0-\xf4][\x80-\xbf]{3}|\x9b')  # UTF-8, read as latin-1
+
+
+def terminal(text):
+    """Whether it holds a terminal escape sequence. The byte 0x9b is one where it is no part of a letter in UTF-8."""
+    if TERMINAL.search(text):
+        return True
+    for m in LETTERS.finditer(text) if '\x9b' in text else ():
+        if '\x9b' in m.group() and m.group().encode('latin-1').decode('utf-8', 'replace')[0] in '\x9b\ufffd':
+            return True
+    return False
 
 
 class Plain:
-    """text as a person reads it: \\n, \\", \\:, \\u003c, \\x2d, %3A are what they stand for. A colour is what colour says."""
-    def __init__(self, text, colour=' '):
+    """text as a person reads it: \\n, \\", \\:, \\u003c, \\x2d, %3A are what they stand for."""
+    def __init__(self, text):
         self.view, self.starts, self.parts = text, [], []
-        self.colours = []  # where they stand in the text
         out, at, n = [], 0, 0
         for m in ESCAPES.finditer(text):
             code = m[1] or m[2] or m[4]
             char = chr(int(code, 16)) if code else {'n': '\n', 'r': '\r', 't': '\t'}.get(m[3], m[3])
-            if char is None:
-                char = colour
-                self.colours.append(m.start())
-            elif not (' ' <= char <= '~' or char in '\n\r\t'):
-                char = ' '
+            char = char if ' ' <= char <= '~' or char in '\n\r\t' else ' '
             for a, b, piece in ((at, m.start(), text[at:m.start()]), (m.start(), m.end(), char)):
                 if piece:
                     self.starts.append(n)
@@ -61,21 +67,10 @@ class Plain:
                     out.append(piece)
                     n += len(piece)
             at = m.end()
-        if at:
+        if out:
             self.starts.append(n)
             self.parts.append((at, len(text), True))
             self.view = ''.join(out) + text[at:]
-
-    @classmethod
-    def views(cls, text):
-        """A colour can stand inside a value (grep --color) or between two: both are tried, the first one first."""
-        blank = cls(text)
-        return [cls(text, ''), blank] if blank.colours else [blank]
-
-    def coloured(self, x, y):
-        """Whether a colour stands inside of text[x:y]."""
-        i = bisect.bisect_left(self.colours, x)
-        return i < len(self.colours) and self.colours[i] < y
 
     def real(self, a, b):
         """Where view[a:b] stands in the text."""

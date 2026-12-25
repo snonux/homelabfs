@@ -73,7 +73,6 @@ class Values(Base):
                 ('GENERAL.HWADDR:02\\:00\\:5e\\:10\\:0a\\:0b\n', 'GENERAL.HWADDR:MAC-1\n'),
                 ('arp_02_00_5e_10_0a_0b.txt\n', 'arp_MAC-1.txt\n'),
                 ('ether 02 00 5e 10 0a 0b\n', 'ether MAC-1\n'),
-                ('5\x1b[32m%s\x1b[0m5\n' % MAC, '5\x1b[32mMAC-1\x1b[0m5\n'),
                 ('guid 02:00:5e:ff:fe:10:0a:0b\n', 'guid MAC-1\n')):
             with self.subTest(text=text):
                 self.assertEqual(self.scrubbed(text), want)
@@ -108,42 +107,8 @@ class Values(Base):
         self.assertIn('a.txt:4: look at this: UUID\n', self.out)
         self.assertEqual(got, 'UUID-1\nx/UUID-1/y\nMachine ID: UUID-2\nmd5 0123456789abcdef0123456789abcdee\n')
 
-    def test_uuids_with_underscores_and_colours(self):
-        got = self.scrubbed('%s vol_%s_x\n%s\x1b[31m%s\x1b[0m%s\n' % (UUID, UUID.replace('-', '_'), UUID[:10], UUID[10:15], UUID[15:]), rc=1)
-        self.assertEqual(got, 'UUID-1 vol_UUID-1_x\nUUID-1\n')
-
-    ON, OFF = '\x1b[01;31m\x1b[K', '\x1b[m\x1b[K'  # as grep --color writes them
-
-    def test_a_colour_inside_a_value_is_named(self):
-        for value, a, b, word in ((MAC, 6, 8, 'MAC'), (UUID, 10, 15, 'UUID'), ('10.1.1.15', 3, 4, 'ADDR'), ('/home/anna', 2, 5, 'HOME')):
-            with self.subTest(value=value):
-                got = self.scrubbed('x %s%s%s%s%s\nx %s\n' % (value[:a], self.ON, value[a:b], self.OFF, value[b:], value), rc=1)
-                self.assertEqual(got, 'x %s-1\nx %s-1\n' % (word, word))
-                self.assertTrue(self.out.startswith('a.txt:1: look at this: %s\nNot seen' % word), self.out)
-
-    def test_a_value_that_ends_in_two_places_gets_a_word_of_its_own(self):
-        """The colour ends inside the value, or the value ends there: nobody can tell. No part of it stays, and no other value has its word."""
-        for short, rest, word in (('10.1.1.1', '5', 'ADDR'), ('/home/anna', '2', 'HOME'), ('/home/anna', '-x', 'HOME'), ('2:0:5e:10:a:b', 'c', 'MAC')):
-            for colour in (self.OFF, '\x1b[0m', '\\u001b[0m'):
-                with self.subTest(short=short, colour=colour):
-                    got = self.scrubbed('%s\n%s%s\n%s%s%s ok\n' % (short, short, rest, self.ON, short, colour + rest), rc=1)
-                    self.assertEqual(got, '%s-1\n%s-2\n%s%s-3 ok\n' % (word, word, self.ON, word))
-                    self.assertIn('a.txt:3: look at this: %s\n' % word, self.out)
-
-    def test_text_behind_a_coloured_value_stays(self):
-        for value, rest, word in (('/home/anna', '# ls', 'HOME'), ('/home/anna', '~$ ls', 'HOME'), ('10.1.1.1', ':22', 'ADDR'), ('10.1.1.1', '/24', 'ADDR'), (UUID, '5 x', 'UUID'), (MAC, 'x', 'MAC')):
-            for before in ('', '3', 'foo', '#'):
-                with self.subTest(value=value, rest=rest, before=before):
-                    got = self.scrubbed('%s\x1b[34m%s\x1b[0m%s\n%s\n' % (before, value, rest, value))
-                    self.assertEqual(got, '%s\x1b[34m%s-1\x1b[0m%s\n%s-1\n' % (before, word, rest, word))
-
-    def test_a_coloured_label(self):
-        got = self.scrubbed('\x1b[1mSerial Number:\x1b[0m %s\n\x1b[1mDISK-\x1b[0m%s ether\x1b[0m %s\n' % (SERIAL, SERIAL, MAC))
-        self.assertEqual(got, '\x1b[1mSerial Number:\x1b[0m SERIAL-1\n\x1b[1mDISK-\x1b[0mSERIAL-1 ether\x1b[0m MAC-1\n')
-
-    def test_a_coloured_serial_number(self):
-        got = self.scrubbed('Serial Number: MADE\x1b[31mUP7X\x1b[0m001\n\x1b[1m%s\x1b[0m\n' % SERIAL, rc=1)
-        self.assertEqual(got, 'Serial Number: SERIAL-1\n\x1b[1mSERIAL-1\x1b[0m\n')
+    def test_uuids_with_underscores(self):
+        self.assertEqual(self.scrubbed('%s vol_%s_x\n' % (UUID, UUID.replace('-', '_'))), 'UUID-1 vol_UUID-1_x\n')
 
     def test_what_only_looks_like_an_address_in_other_dress(self):
         text = ('2026_12_25_10_11_12\n10 20 30 40 50 60\n0000: 02 00 5e 10 0a 0b 08 00 45 00\n   4004e0:\t0f 84 0a 0b 00 00    \tje\n'
@@ -412,7 +377,7 @@ class LookAtThis(Base):
         self.assertLess(seconds(16000), 12 * seconds(2000))  # 8 times as long if linear, 64 if quadratic
 
     def test_a_long_line_of_one_thing_takes_no_longer_each(self):
-        for part in ('\\', 'ab:', 'serial ', 'Serial Number:\n ', 'DISK-', '-', '12-', '\x1b[m', '/home/a', 'ata-_', ' ', '0'):
+        for part in ('\\', 'ab:', 'serial ', 'Serial Number:\n ', 'DISK-', '-', '12-', '\xc3\x9b', '/home/a', 'ata-_', ' ', '0'):
             with self.subTest(part=part):
                 at = time.process_time()
                 scrub.examine([scrub.Entry('f', '', part * (100000 // len(part)))], scrub.Scrubber())
@@ -557,6 +522,44 @@ class Status(Base):
         shutil.copy(TOOL, self.t / 'tool.py')
         r = subprocess.run([sys.executable, '-B', str(self.t / 'tool.py'), str(self.d)], env={}, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.assertEqual((r.returncode, r.stdout), (2, 'REFUSED ModuleNotFoundError in evidence_forms.py; nothing was changed\n'))
+
+
+class Colours(Base):
+    """One file with a terminal escape sequence, and nothing is written in the whole folder."""
+    def test_it_is_refused_with_its_name_and_the_advice(self):
+        self.put(MAC, 'a')
+        for text in (b'\x1b[31m%s\x1b[0m', b'x\x1b]0;%s\x07', b'\x1b(B %s', b'%s\x1b', b'\x9b31m%s', b'\xe9\x9b1m%s', b'\xc2\x9b31m%s', b'\xe0\x80\x9b %s',
+                     b'{"m":"\\u001b[31m%s"}', b'{"m":"{\\"m\\":\\"\\\\u001B[1m%s\\"}"}', b'"\\u009b1m%s"', b'\\x1b[1m%s', b'\\033[1m%s', b'\\e[1m%s', b'%%1B[1m%s', b'^[[01;31m%s^[[0m'):
+            for args in ((), ('--check',)):
+                with self.subTest(text=text, args=args):
+                    self.put(text % MAC.encode(), 'logs/tap%s.txt' % MAC)
+                    before = self.tree()
+                    out = self.run_tool(*args, rc=2)
+                    self.assertEqual(out, 'REFUSED terminal escape sequences (colours) in logs/tapMAC-1.txt: take the evidence again without colours; nothing was changed\n')
+                    self.assertEqual(self.tree(), before)
+
+    def test_all_such_files_are_named(self):
+        for name in 'abc':
+            self.put('\x1b[0m' if name != 'b' else 'b', name)
+        self.assertIn(' in a, c: ', self.run_tool(rc=2))
+
+    def test_in_the_name_of_a_file_or_the_target_of_a_link(self):
+        p = self.put('x', 'd/10.1\x1b[m.1.1')
+        self.assertIn(' in d/?: ', self.run_tool(rc=2))
+        p.unlink()
+        os.symlink('/home/an\x1b[mna', self.d / 'l')
+        self.assertIn(' in l: ', self.run_tool(rc=2))
+        os.unlink(self.d / 'l')
+        Path(os.fsdecode(os.fsencode(self.d) + b'/10.1\x9bm.1.1')).write_text('x')
+        self.assertIn(' in ?: ', self.run_tool(rc=2))
+
+    def test_letters_that_only_hold_the_byte(self):
+        text = '\u00db \u2adb \u6728\u66db \U0001f6db \\xe2\\x9b\\x94 ^[[0-9]*m \\e x1b[0m'
+        self.assertEqual(self.scrubbed(text + '\n'), text + '\n')
+
+    def test_a_binary_file_is_no_text_with_colours(self):
+        self.put(b'\x89PNG\0\x1b\x9b', 'x.png')
+        self.assertIn('x.png:-: BINARY', self.run_tool(rc=1))
 
 
 class Keep(Base):

@@ -45,11 +45,16 @@ class Text(unittest.TestCase):
     def test_an_address_in_other_dress(self):
         """F2: neither replaced nor named, and the head says nothing of it."""
         for name, text in (('nmcli -t', 'GENERAL.HWADDR:' + MAC.replace(':', '\\:')), ('underscores', 'arp_' + MAC.replace(':', '_') + '.txt'),
-                           ('blanks', 'ether ' + MAC.replace(':', ' ')), ('grep --color', '02:00:\x1b[01;31m\x1b[K5e\x1b[m\x1b[K:10:0a:0b'),
+                           ('blanks', 'ether ' + MAC.replace(':', ' ')),
                            ('UUID with underscores', 'vol_' + UUID.replace('-', '_'))):
             with self.subTest(name):
                 got, looks = scanned(text)[0]
                 self.assertTrue(got != text or looks, got)
+
+    def test_an_address_with_a_colour_inside(self):
+        """F2, as grep --color writes it. By a later decision such a file is refused."""
+        with self.assertRaises(scrub.Refused):
+            scanned('02:00:\x1b[01;31m\x1b[K5e\x1b[m\x1b[K:10:0a:0b')
 
     def test_a_value_that_is_only_begun_or_cut_twice(self):
         """F2: ps and tables cut without a next line. The head names only the serial number."""

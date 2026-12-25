@@ -24,8 +24,8 @@ equal stays equal. The numbers of two calls have nothing to do with each other.
 and the line may hold more of it than was seen, or something else than a value. A person
 decides; a file's name shows ? in its place.
 
-A value with a colour inside is replaced and is such a line. If an address or a path could
-end at the colour as well as behind it, all of it gets a word that no other value has.
+A file with a terminal escape sequence (a colour) is refused, and with it all of DIRECTORY:
+take the evidence again without colours.
 
 %s
 
@@ -52,7 +52,6 @@ left that a person must look at. 2: refused or failed, whatever the error was, a
 that nobody expected: the last line says whether files were changed.
 """
 import argparse
-import bisect
 import contextlib
 import hashlib
 import os
@@ -107,26 +106,6 @@ class Refused(Exception):
     pass
 
 
-def two_ends(text, across, blank):
-    """Values with a colour inside. If one of blank, which ends at the colour, stands there too and is another
-    value, nobody can tell which is meant: all of it gets a word of its own. A serial number is only named."""
-    ends = sorted((x[0], x[1], x[2][2], x[2][3]) for x in blank if x[2][3] and x[2][2] != 'SERIAL')
-    for x, y, f, plain in across:
-        a, b, kind, key, _, _ = f
-        i = max(0, bisect.bisect_left(ends, (x,)) - 1)
-        others = []
-        while key is not None and i < len(ends) and ends[i][0] < y:
-            if ends[i][1] > x and ends[i][2] == kind and ends[i][3] != key:
-                others.append(ends[i])
-            i += 1
-        if not others:
-            yield x, y, f, plain
-        elif kind != 'HOME' or others[0][0] > x or forms.MORE_NAME.match(text, others[0][1]):
-            own = '\x1b'.join([key] + [o[3] for o in others])
-            yield min(x, others[0][0]), max(y, others[-1][1]), (a, b, kind, own, True, ''), plain
-        # else a path and then "# ls" or the like, which is no part of it
-
-
 class Scrubber:
     def __init__(self, keep=()):
         self.keep = set(keep)
@@ -141,18 +120,16 @@ class Scrubber:
         """First pass, over all files: values that may stand elsewhere without a label."""
         for m in forms.WORD.finditer(text):
             self.next[m[1]] = max(self.next[m[1]], int(m[2]) + 1)
-        for plain in forms.Plain.views(text):
-            v = plain.view
-            for find in (forms.uuids, forms.macs, forms.homes):  # with a colour inside it can be two things
-                self.remember(f for f in find(v) if not plain.coloured(*plain.real(f[0], f[1])))
-            found = list(forms.serials(v))
-            self.labelled.update(key for _, _, kind, key, _, _ in found if key and kind == 'SERIAL')
-            self.remember(found)
+        v = forms.Plain(text).view
+        for find in (forms.uuids, forms.macs, forms.homes):
+            self.remember(find(v))
+        found = list(forms.serials(v))
+        self.labelled.update(key for _, _, kind, key, _, _ in found if key and kind == 'SERIAL')
+        self.remember(found)
 
     def learn_disks(self, text):
         """Second pass: which part of a disk's name is the number depends on the first."""
-        for plain in forms.Plain.views(text):
-            self.remember(forms.disk_names(plain.view, self.is_known))
+        self.remember(forms.disk_names(forms.Plain(text).view, self.is_known))
 
     def remember(self, found):
         for _, _, kind, key, _, _ in found:
@@ -211,21 +188,13 @@ class Scrubber:
         yield from forms.near_uuids(v)
         yield from forms.near_serials(v)
 
-    def readings(self, text):
-        """What found says, with the place in the text and the Plain. With colours in the text it is read
-        without them and with blanks for them: a colour can stand inside a value or at its end."""
-        read = [[(*plain.real(f[0], f[1]), f, plain) for f in self.found(plain.view)] for plain in forms.Plain.views(text)]
-        if len(read) == 1:
-            return read[0]
-        across = [x for x in read[0] if x[3].coloured(x[0], x[1])]
-        rest = [x for x in read[0] if not x[3].coloured(x[0], x[1])]
-        return list(two_ends(text, across, read[1])) + read[1] + rest
-
     def scan(self, text):
         """(what to replace, what to look at) as (start, end, kind, key, quote), in the order of the text.
         Where two overlap, the first finder wins. A guess counts only where nothing else was found."""
-        taken, sure, looks, guesses = bytearray(len(text)), [], [], []
-        for x, y, (a, b, kind, key, doubt, quote), plain in self.readings(text):
+        plain, taken = forms.Plain(text), bytearray(len(text))
+        sure, looks, guesses = [], [], []
+        for a, b, kind, key, doubt, quote in self.found(plain.view):
+            x, y = plain.real(a, b)
             free = taken.count(0, x, y)
             if key is None:
                 if not (kind == 'UUID' and self.keep and self.kept(plain.view[a:b])):
@@ -242,7 +211,7 @@ class Scrubber:
                 at = plain.view.rindex(quote, 0, a)
                 quote = text[slice(*plain.real(at, at + 1))]
             sure.append((x, y, kind, key, quote))
-            if doubt or plain.coloured(x, y) or kind == 'SERIAL' and self.other_quote(plain, text, a, b):
+            if doubt or kind == 'SERIAL' and self.other_quote(plain, text, a, b):
                 looks.append((x, y, kind, key, ''))
         looks += [x for x in guesses if not any(taken[x[0]:x[1]])]
         return sorted(sure), sorted(looks, key=lambda x: x[:3])
@@ -278,6 +247,7 @@ class Scrubber:
 
     def masked(self, path):
         """A path that can be printed: words for values, ? for a guess and for a whole name that may hold more."""
+        path = '/'.join('?' if forms.terminal(raw(name)) else name for name in path.split('/'))
         sure, looks = self.scan(path)
         spans = [(a, b, self.word(kind, key)) for a, b, kind, key, _ in sure]
         for a, b, _, key, _ in looks:
@@ -290,6 +260,11 @@ class Scrubber:
                 out += [path[at:max(at, a)], word]
                 at = b
         return (''.join(out) + path[at:]).encode('unicode_escape', 'backslashreplace').decode()
+
+
+def raw(name):
+    """The bytes of a file's name as latin-1, as the texts are."""
+    return os.fsencode(name).decode('latin-1')
 
 
 class Entry:
@@ -421,6 +396,10 @@ def examine(entries, scrubber):
         for e in entries:
             learn(e.path)
             learn(e.text)
+    coloured = [scrubber.masked(e.path) for e in entries
+                if forms.terminal(raw(e.path.rsplit('/', 1)[-1])) or forms.terminal(raw(e.text) if e.trouble == 'LINK' else e.text)]
+    if coloured:
+        raise Refused('terminal escape sequences (colours) in %s: take the evidence again without colours' % ', '.join(coloured))
     for e in entries:
         spans, looks = scrubber.scan(e.text)
         if e.trouble in ('BINARY', 'SPECIAL') or e.trouble == 'LINK' and spans + looks:

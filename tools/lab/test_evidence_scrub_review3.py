@@ -40,17 +40,11 @@ class Text(unittest.TestCase):
             got, looks = scanned('  ident: %s %s' % (SERIAL, rest))[0]
             self.assertTrue(rest in got or looks, got)
 
-    def test_a_colour_behind_an_address_or_a_path(self):
-        """G3: what follows the colour is read as a part of the value, is lost, and only a serial number is named for it."""
-        for text, rest in (('10.1.1.1' + OFF + '5 ok', '5 ok'), ('\x1b[34m/home/anna' + OFF + '# ls', '# ls')):
-            with self.subTest(text):
-                got, looks = scanned(text)[0]
-                self.assertTrue(rest in got or looks, got)
-
-    def test_two_addresses_get_two_words(self):
-        """G3."""
-        a, b = scanned('10.1.1.1' + OFF + '5', '10.1.1.15')
-        self.assertNotEqual(a[0].replace(OFF, '')[:6], b[0][:6])
+    def test_a_colour_around_or_behind_a_value(self):
+        """G3: what follows the colour was read as a part of the value. By a later decision such a file is refused."""
+        for text in ('10.1.1.1' + OFF + '5 ok', '\x1b[34m/home/anna' + OFF + '# ls', '\x1b[32m%s%s5' % (MAC, OFF), 'a%s%s%sb' % (OFF, UUID, OFF), '3\x1b[32m10.1.1.1' + OFF):
+            with self.subTest(text), self.assertRaises(scrub.Refused):
+                scanned(text, '10.1.1.15')
 
     def test_an_address_with_underscores_that_could_be_a_date(self):
         """G4: with dashes it is named, with underscores not."""
@@ -64,12 +58,6 @@ class Text(unittest.TestCase):
                 ('%s\n  40:\t02 00 5e 10 0a 0b\n' % MAC, 'MAC-1\n  40:\t02 00 5e 10 0a 0b\n', [])):
             with self.subTest(text):
                 self.assertEqual(scanned(text)[0], (want, looks))
-
-    def test_colours_around_values(self):
-        for text, want in (('\x1b[32m%s%s5' % (MAC, OFF), '\x1b[32mMAC-1%s5' % OFF), ('a%s%s%sb' % (OFF, UUID, OFF), 'a%sUUID-1%sb' % (OFF, OFF)),
-                           ('3\x1b[32m10.1.1.1' + OFF, '3\x1b[32mADDR-1' + OFF)):
-            with self.subTest(text):
-                self.assertEqual(scanned(text)[0], (want, []))
 
 
 class Status(unittest.TestCase):
