@@ -140,7 +140,7 @@ owner's delegation, and the owner may override.
      exception until its run has ended, and the status. *4d-4b:* the daemon's roles build all this and the `End`, and call `Opened`,
      `CertificatesAhead` and `Recheck` (`RoleConfig.runs`, which only tests set). *4d-4c:* the service over the roles, for a chain without history: its log
      is A's journal, runs wait for every node's word on earlier data as writes do, and the cache domains bring word, barrier and proof.
-     *4d-4d:* each install looks at the whole disk, and A and B begin from what `Recover` proves of the evidence that the caller hands in; all else stays refused. *4d-4e:* the cuts of transactions in `PublishedLog` ([part 7](07-one-order-visible-cuts.md)). *4d-4f, open:* B's ordinary role for A's own writes, who asks the service, and who hands in the evidence.
+     *4d-4d:* each install looks at the whole disk, and A and B begin from what `Recover` proves of the evidence that the caller hands in; all else stays refused. *4d-4e:* the cuts of transactions in `PublishedLog` ([part 7](07-one-order-visible-cuts.md)). *4d-4f:* the conditions of the reviews ([part 7](07-one-order-visible-cuts.md), items 8 to 10). *4d-4g:* B's ordinary role for A's own writes ([part 8](08-one-order-own-writes.md)). *Open:* who asks the service, and who hands in the evidence.
    - *4d-5, the choice of B:* the property of item 1 at each launch, the transition that reads
      it, the operator's command of item 3, and the refusal of a chain with phase slots by a node without the key. Needs 4d-4f.
    - *4d-6, the key:* off by default. It offers bits 2 and 3 and calls `allowRuns`. Not before

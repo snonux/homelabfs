@@ -116,10 +116,28 @@ func (s *roleState) watchMemory(right *fence.Participant, p *KeptPartner) {
 	go func() {
 		select {
 		case <-right.Stopped():
-			_ = p.Locked(ctx, func() error { p.Stop(); return nil })
+			p.stop(ctx)
 		case <-ctx.Done():
 		}
 	}()
+}
+
+// stop ends B's roles for a takeover, and says so to A, each time.
+func (p *KeptPartner) stop(ctx context.Context) {
+	_ = p.Locked(ctx, func() error {
+		p.Stop()
+		p.lost(p.Known())
+		return nil
+	})
+}
+
+// memoryStopped reports whether B's right under hash is refused now.
+func (r *Replication) memoryStopped(hash record.Hash) bool {
+	leave, err := r.partnerRight(hash)
+	if err == nil {
+		leave()
+	}
+	return err != nil
 }
 
 // unwatch ends watchMemory. The caller has s.mu.

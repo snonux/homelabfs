@@ -28,8 +28,10 @@ type KeptPartners struct {
 // that of the newest install.
 type KeptPartner struct {
 	*origintxn.Partner
-	baseline record.Hash
-	lock     sync.Mutex // the one lock of B's roles
+	authority record.Hash
+	baseline  record.Hash
+	lock      sync.Mutex    // the one lock of B's roles
+	writes    partnerWrites // under lock
 
 	mu   sync.Mutex // a leaf lock
 	tell func()
@@ -79,7 +81,7 @@ func (k *KeptPartners) For(cfg memory.Config, random io.Reader, tell func()) (*K
 		p.tells(tell)
 		return p, nil
 	}
-	p := &KeptPartner{baseline: cfg.Baseline, tell: tell}
+	p := &KeptPartner{authority: hash, baseline: cfg.Baseline, tell: tell}
 	cfg.Stream = &acceptances{self: cfg.Self, journal: authorityID(hash, "write acceptances of B"), last: map[record.OriginStream]uint64{}}
 	phases := authorityID(hash, "phase acceptances of B")
 	streams := origintxn.NewStreams(cfg.Self, func(node, volume record.UUID) record.OriginStream {
@@ -100,8 +102,16 @@ func (k *KeptPartners) For(cfg memory.Config, random io.Reader, tell func()) (*K
 	return p, nil
 }
 
-// Seal ends B's phase role under the authority with hash, for a recovery, and returns what
-// it kept of A's own work (origintxn.Memory.Seal). ErrLost: this process has no such role, or
+// of is the partner of the authority with hash, or nil if this process has none.
+func (k *KeptPartners) of(hash record.Hash) *KeptPartner {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.kept[hash]
+}
+
+// Seal ends B's roles under the authority with hash, for a recovery, and returns what the
+// phase role kept of A's own work (origintxn.Partner.Seal). The ordinary role takes no new
+// slot behind it (S1 of the review of 4d-4g part 1). ErrLost: this process has no such role, or
 // lost what it held, and its launch counts as ended (RecoverInput.Gone).
 func (k *KeptPartners) Seal(hash record.Hash) ([][]byte, error) {
 	k.mu.Lock()
@@ -112,7 +122,7 @@ func (k *KeptPartners) Seal(hash record.Hash) ([][]byte, error) {
 	}
 	p.lock.Lock()
 	defer p.lock.Unlock()
-	return p.Phases().Seal()
+	return p.Seal()
 }
 
 // acceptances places those of B's ordinary memory role. They are in RAM, as all that B has

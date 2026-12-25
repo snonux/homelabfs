@@ -577,6 +577,12 @@ func TestWhoRunsTheService(t *testing.T) {
 		case "service", "partners", "Partner", "Phases()":
 			return true
 		}
+		switch name {
+		case "partnerOf", "ownStep", "answerOwn":
+			return true
+		case "asserted", "Seal":
+			return x == "p" // a KeptPartner; the closure and others have methods of these names
+		}
 		return name == "service" || name == "Partner" || name == "partners" || name == "Writes" || name == "Phases"
 	}), map[string][]string{
 		"under the rights, by the lock": {
@@ -603,9 +609,20 @@ func TestWhoRunsTheService(t *testing.T) {
 			"run_roles.go roleState.joinOrder: p.Partner",
 			"run_roles.go roleState.joinOrder: partners.For",
 		},
+		"B's ordinary role, in a step of ownStep, which has PartnerMemory until the answer is sent": {
+			"run_partner_writes.go KeptPartner.asserted: p.Writes",
+			"run_partner_writes.go Replication.ownStep: r.answerOwn",
+			"run_partner_writes.go Replication.partnerData: p.Writes",
+			"run_partner_writes.go Replication.partnerData: p.asserted",
+			"run_partner_writes.go Replication.partnerData: r.ownStep",
+			"run_partner_writes.go Replication.partnerData: r.partnerOf",
+			"run_partner_writes.go Replication.partnerDurable: p.asserted",
+			"run_partner_writes.go Replication.partnerDurable: r.ownStep",
+			"run_partner_writes.go Replication.partnerDurable: r.partnerOf",
+			"run_partner_writes.go Replication.partnerOf: partners.of",
+		},
 		"B's roles, ended or asked what they hold": {
-			"run_partners.go KeptPartners.Seal: Phases().Seal",
-			"run_partners.go KeptPartners.Seal: p.Phases",
+			"run_partners.go KeptPartners.Seal: p.Seal", // S1: both roles
 			"takeover_ledger.go Node.ledgerFor: roles.partners",
 		},
 	})
