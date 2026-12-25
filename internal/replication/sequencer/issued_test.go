@@ -47,6 +47,15 @@ func TestTheIssuedFrontierFollowsTheGrants(t *testing.T) {
 	}
 	f.origin(launchO1).complete(true)
 	f.wantIssued("published", 1)
+	low := newFixture(t)
+	low.issued = f.issued
+	low.rebuildMachine(low.ledger)
+	f.submit(launchO2, 4, resize(4))
+	f.step(sequencer.Granted)
+	f.origin(launchO2).complete(true)
+	low.submit(launchO1, 1, resize(3))
+	low.step(sequencer.Granted)
+	low.wantIssued("a lower slot of another Machine", 2)
 
 	f.submit(launchO2, 2, resize(1))
 	f.ledger.fail = true

@@ -326,6 +326,26 @@ func TestTheStepsWaitForARunningGrant(t *testing.T) {
 	if got, err := s.ask(t.Context(), door, roleA, participant.StepRights); err != nil || got.Rights[0] != (participant.Right{Kind: fence.SequencerGate, Frontier: 2}) || *got.Last != refs[len(refs)-1] {
 		t.Fatalf("C2: %+v, %v", got, err)
 	}
+	// A step that has the right and has not reached the journal, or left it, is waited for too.
+	s = newServingWorld(t)
+	s.begin("first", 1000)
+	done, err := rightOf(t, s.nodes[roleA].r, fence.SequencerGate).Admit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	door = s.steps(roleA)
+	if _, err := s.ask(t.Context(), door, roleA, participant.StepGate); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if got, err := s.ask(ctx, door, roleA, participant.StepPreserve); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("D4 beside a step: %+v, %v", got, err)
+	}
+	done()
+	if _, err := s.ask(t.Context(), door, roleA, participant.StepPreserve); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // The count stays when A's role is released, every right of A in this launch answers from it, and

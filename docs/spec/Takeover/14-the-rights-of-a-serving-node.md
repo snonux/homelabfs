@@ -175,7 +175,7 @@ Slice 6g. `C2` closes the right `SequencerGate` with A's **issued frontier:** th
 
 1. **A slot counts from before its grant is handed to the journal,** not from its send, its choice or its publication. A grant that was written and never sent counts. So does one whose slot was published long ago.
 2. **It is taken back only if the frame was refused unwritten** (no room, or it could not be kept): then nobody has the number, and the next grant gets it.
-3. **Any other end is uncertain, and then there is no frontier and no answer,** not even the number before it: the grant may be on the disk. That lasts as long as the launch, also after its role was released. The step ends with an error (`PERSON(other)` with `Detail`), and nothing of `C2` is stored. What was stopped stays stopped.
+3. **Any other end is uncertain, and then there is no frontier and no answer,** not even the number before it: the grant may be on the disk. That lasts as long as the launch, also after its role was released. The step ends with an error (`PERSON(other)` with `Detail`), and no answer of `C2` is stored. The promise that it kept stays, and what was stopped stays stopped.
 4. **One count for each authority, for the life of the launch,** as for the rights: whoever builds a role of A, or asks for rights, gets the same. So a released role takes nothing with it.
 5. **It is read after `Stop` and `Drain`.** A step that has the right may still grant; after it no path can, as [every step on A's stream](#who-asks-as-stream) asks the right first.
 6. **A right of A without a count gives no answer,** and no role of A is built on it.
