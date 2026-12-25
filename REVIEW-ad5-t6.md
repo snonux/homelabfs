@@ -1,21 +1,24 @@
 # Review of ad5, T6: the stopped session, the takeover session, what a node says of its frames
 
-> **What:** independent safety review of steps 3 (rest), 4 and 5 of T6, with verdicts, conditions and findings 31 to 34.
-> **When:** before step 6 or T9 is built, or when a condition from C26 on is closed.
-> **Sections:** the two tables; Part 1 (94e5e859); Part 2 (1745852b); Part 3 (b0813386); Do the attacks notice anything?; What ran; Not checked.
+> **What:** independent safety review of steps 3 (rest), 4 and 5 and slice 6a of T6 and of the cut of step 6, with verdicts, conditions and findings 31 to 36.
+> **When:** before a slice of step 6 or T9 is built, or when a condition from C26 on is closed.
+> **Sections:** the two tables; Part 1 (94e5e859); Part 2 (1745852b); Part 3 (b0813386); Part 4 (e98db69f and the cut); Do the attacks notice anything?; What ran; Not checked.
 
 Independent safety review of 2026-12-25. It continues `REVIEW-ad5-t5-2.md`, which is full;
 findings go on from 31 and conditions from C31. Report only: no product code or text changed.
 Tests: branch `ad5-review-t6-tests`, `review_t6_4_test.go` and `review_t6_4_off_test.go` in
 `internal/transport`, `review_t6_4_test.go` in `internal/normalnode`. A test with "Shows" in its
 name passes while its finding is open. Part 3: branch `ad5-review-t6-5-tests`, `review_t6_5_test.go`
-and `review_t6_5_off_test.go` in `internal/normalnode`.
+and `review_t6_5_off_test.go` in `internal/normalnode`. Part 4: branch `ad5-review-t6-6a-tests`,
+`review_t6_6a_test.go` in `internal/daemoncli`, `internal/normalnode` and `internal/recovery/participant`.
 
 | Part | What | Verdict |
 |---|---|---|
 | 1 | `ad5-t6-3`, 94e5e859 against e3fae822 | **PASS** |
 | 2 | `ad5-t6-4`, 1745852b, step 4 | **PASS with one condition**, C31, due with step 6 |
 | 3 | `ad5-t6-5`, b0813386 against 137d4859, step 5 | **PASS with one condition**, C32, due with T9 |
+| 4 | `ad5-t6-6a`, e98db69f against cadde787, slice 6a | **BLOCK**: finding 35 |
+| 4 | the cut of step 6 into 6a to 6j | **PASS with conditions**, C33 to C37 |
 
 | Condition | Due | State |
 |---|---|---|
@@ -23,7 +26,12 @@ and `review_t6_5_off_test.go` in `internal/normalnode`.
 | C27, another install error reaches the status; the flaky test | before step 4 | **met** |
 | C28, C29, C30 | step 6 (C29 with the change that first stores a `D3`) | open; they stand in part 12 |
 | **C31**, an emergency shuts out the takeover session too | **step 6, before a daemon answers any ask** | open; it stands in part 12 |
-| **C32**, the last frame and *there is none* of a `C2` are no frontier and no proof of absence | **T9, before anything uses them** | new |
+| **C32**, the last frame and *there is none* of a `C2` are no frontier and no proof of absence | **T9, before anything uses them** | open; it stands in part 12 |
+| **C33**, no build before 6a after a `D3` | before 6i | new |
+| **C34**, the way out of an unreadable answer | before 6i | new |
+| **C35**, one list of what 6i needs | before 6b | new |
+| **C36**, B's paths and the transaction service in the list of rights | 6f | new |
+| **C37**, no reads after `D3`, with its limits | 6f | new |
 
 ## Part 1: 94e5e859, runs in every daemon
 
@@ -195,6 +203,127 @@ The ledger said nothing false that costs a frame today: nobody reads an ask, and
   these are two threads, and the third run is equal to the old ones.
   From reading: the ledger is only made behind the key.
 
+## Part 4: e98db69f, slice 6a, and the cut of step 6
+
+Compared with 4d6caa3e, where the branch leaves `main`. The merge with cadde787 is clean and builds; the
+findings are the same there.
+
+**Verdict on the slice: BLOCK**, for finding 35. The rule itself is right, and nothing that should be held got through.
+**Verdict on the cut: PASS with conditions** C33 to C37.
+
+### Finding 35 (blocks): the daemon's own admin socket holds every healthy node
+
+- **What.** The look lists the whole control directory to find `participant-v<number>`. The listing of
+  `internal/vfs` gives an error for every entry that is no plain file and no directory. The daemon puts
+  `replication-admin.sock` into that directory. So the look ends with an error, and an error holds every authority.
+- **Who.** Every all-origin daemon with `all_origin_admin` and without `all_origin_takeover` whose authority
+  comes while it runs. That is each first formation, because an authority names launches that already run.
+- **Steps.** Three new daemons, `all_origin_admin` on, no answer store anywhere. Install the authority as
+  always. No daemon ever installs it; each try says
+  `this authority is not installed after an answer to a takeover: fstatat replication-admin.sock: invalid argument`.
+  `TestReviewT66aShowsTheAdminSocketHoldsEveryNode`.
+- **It breaks tests that exist.** `TestPlacementExchangeBetweenDaemons` fails and `TestRetentionServeMixedKeys`
+  hangs, on e98db69f and on the merge with cadde787. On 4d6caa3e both pass. In a scratch copy in which only the
+  listing steps over such entries, they pass again, so this is the only cause.
+- **Why nobody saw it.** The quick set takes from `daemoncli` only changed and a few fixed tests. It says PASS.
+- **Also held:** a pipe or a symbolic link of any name, and the socket that a killed daemon leaves, if the next start
+  has the admin key off. `TestReviewT66aShowsASpecialFileHolds`. With `all_origin_takeover` the store is opened
+  before the socket is made, so that way is free; `openTakeoverGrants` already names the same trap.
+
+### Finding 36: a file that goes away during the look holds a healthy node for one try
+
+The listing reads the names first and then asks for each file. If one is gone by then, the whole look fails. The
+installer's temporary files in the same directory come and go like that. Under constant churn 399 of 3,000 looks
+held the node, and 2,347 with the race detector. The next try is good, so alone it would not block.
+`TestReviewT66aShowsAFileThatGoesAwayHolds`.
+
+**What lifts the block.** The look judges the entries of the control root by their **names** alone; what is no
+`participant-v<number>` cannot hold a node, whatever it is. An entry **with** such a name holds the node also if it is a
+link, a pipe or a socket: whoever only skips the listing's errors would let that through. With it a test of real
+daemons with the admin key, whose authority comes while they run, and a run of the two tests above.
+
+### A healthy node that is held
+
+| Attack | Result |
+|---|---|
+| empty store, cluster or attempt directory; empty and full `.tmp`; 3,000 files; odd names; a closed directory beside the store | installs, and the store is as before |
+| `participant-v`, `-vx`, `-v1.bak`, `-v2.old`, `-v-2`, capitals | installs |
+| admin socket, pipe, link; a file that goes away | **held**: findings 35, 36 |
+| `participant-v02`, `-v3` as a file, a link or a file in place of the store, another cluster, a strange file in it | held, as the rule says; nobody can judge them |
+| answer of another node; store, directory or file without the right to read (run without root) | held; readable again, the next try knows better |
+| a full disk | without the key the look adds no write, sync, lock or new name, so a full disk changes nothing. With it the start needs a directory, as before the slice. From the traces and from reading |
+
+### A node that should be held and is not: none found
+
+- **Damage.** One answer of 217 bytes with each single bit changed, cut at each length, with a byte more, and under
+  nine other step numbers, one before `D3` among them: 1,963 cases. Each holds the named authority **and** any
+  other, and none is taken for a good answer.
+- **Two answers,** one whole and one damaged: the first names its authority, the second holds all others.
+- **A transition** installs through the same function (`Replication.Install`), and is refused. All five callers were read.
+- **Many installs at once,** by both ways, 20 starts: none got through.
+- **An answer stored in the middle of an install** still gets through with the key. That is C28, due in 6b, and today
+  no daemon stores one. Without the key nobody writes, so a look that read everything stays true for the process.
+- **A crash between the write and its sync.** The name may be lost, but that answer was never given. If the name
+  stays, it holds. From reading; the author's power cuts cover each operation and I did not repeat them.
+
+### An older build
+
+It installs. A build of 4d6caa3e, started on the control root of a node that answered a `D3`, has its authority and
+all rights again, with the key and without. No code can cure that, and no text says it. That is **C33**.
+
+### A person and a node with an unreadable answer
+
+The default is right: it stays held. Today the person can only put the file back from a copy. To remove it opens the
+gates, and nothing says so where the person looks. The text under *Open* leaves the way out to T12 or T9, and that is
+**after** 6i. That is **C34**.
+
+### A daemon that is not all-origin
+
+It is as before. It never starts the node of `normalnode`; the slice changes no other product file. A node with
+replication off makes the same calls on 4d6caa3e and e98db69f, but for the order of two threads. An all-origin start without the key
+adds, once per look: two opens of the control directory, its listing, one `fstatat` per entry, and one for
+`participant-v1`. No write, sync or lock.
+
+### The cut
+
+**Is there an order in which a `D3` can be stored while a serving path hangs on nothing? By the text, yes, in two ways.**
+
+1. **Two lists for 6i.** The row says *not before 6a, 6b, 6e and 6f*; the line below the table says *6a to 6g*. By the
+   first one 6i may come before 6g, and then `D4` and `C2` of a serving node answer with a frontier of 0. It may also
+   come before 6d, and then the door does not ask who may ask. That is **C35**.
+2. **Paths that no row names.** 6e has every origin, 6f has A. Missing are:
+   - B's answer to A's snapshot record asks (`openAuthority`): it looks at the installed rights and the promise floor,
+     so between `D3` and `C1` B goes on storing for the old A. I found no lost write by it, because the
+     survey comes after `C1`; but it is work under the old authority that nothing stops or lists;
+   - what `main` has since cadde787: B's kept memory roles, and at A the transaction service with its phase slots. 6f says that
+     B's memory role *is not built*. It is, though only tests switch it on. The step has a right for it (`PartnerMemory`), and nothing
+     hangs on that right. If the daemon switches it on after 6f, nobody is told to come back.
+
+   That is **C36**.
+
+Otherwise the order holds: until 6j no daemon hands an ask to anything, 6b gives a serving node no steps, and only 6i does.
+
+**No reads at the old A after `D3`: it fits.** Part 6 wants all destinations *non-serving* at `SEQUENCER` and `COLD`,
+and part 12 speaks of *healthy nodes that serve nothing*. It also makes a running node equal to a restarted one, which 6a
+holds without reads. Its price is no reads after an attempt that goes no further. Row 6f still leaves the question open.
+Three things belong to the decision, or it will be read too widely. That is **C37**:
+
+- it does not hold for `PARTNER`, where A's view is carried on and reads continue (part 6);
+- it closes no view domain. Cached reads of clients and mounts go on, a reply may be on its way, and `C3` stays the only proof;
+- it says what a waiting read gets, and that B's and C's reads, which go to A, end in the same way.
+
+### Conditions
+
+| | What | Due |
+|---|---|---|
+| **C33** | Part 12 and `Configuration.md` say that no build before 6a may start on a control root after a `D3`, and the upgrade order asks for 6a on every node before the first ask | before 6i is merged |
+| **C34** | The way out of an unreadable answer: what a person may do, what must be proved first (a successor, or this launch closed by exclusion), and that removing the file opens the gates. Row 6i names it as needed | before 6i is merged |
+| **C35** | One list of what 6i needs: 6a to 6g | with the next change of part 12, before 6b is merged |
+| **C36** | The list of 6f covers B: snapshot record asks, kept memory roles; and at A the transaction service. For each: which right it holds, or why none. The stale sentence goes. Whoever switches runs on in the daemon joins them to the rights first, if 6i is there | in 6f; the last sentence with whichever of the two comes second |
+| **C37** | The decision about reads, with its three limits, in row 6f and in the text of `D3` | in 6f |
+
+C29 stays open until finding 35 is cured.
+
 ## Do the attacks notice anything?
 
 I broke a copy of 1745852b in seven ways. Six are noticed: live connections of an old session go on; a
@@ -208,6 +337,12 @@ counted as trimmed; the uncertain write ignored; a damaged earlier journal ignor
 another frame than the last; own journals before the earlier ones; only the first volume; an
 acceptance sent before its install.
 
+Part 4: seven changes in a copy of e98db69f. My tests notice four: damage holds nothing; damage holds only named
+authorities; no look for other versions; an error of the look installs. Two are noticed only by the author's tests: only `D3` holds; an
+unread answer is remembered for good. One is noticed by nobody: an error at the entry `participant-v1` itself counts as
+no store. Today the listing fails before it. **After the cure of finding 35 it is the only guard there,** and
+`TestReviewT66aStrangeStores` (a link in place of the store) then tests it.
+
 ## What ran
 
 - My tests, also with the race detector in `transport`: pass.
@@ -216,10 +351,14 @@ acceptance sent before its install.
   about a change that came with that merge (3c2521f4).
 - Part 3: my tests, also three times with the race detector: pass. Quick set of its tests branch against
   137d4859: **PASS**, 172 s.
+- Part 4: my tests, also with the race detector, and one without root: pass. Quick set of the tests branch against
+  4d6caa3e: **PASS**, 210 s; it does not see finding 35. Chosen daemon tests: pass on 4d6caa3e and in the copy with the
+  tolerant listing, fail on e98db69f and on its merge with cadde787.
 
 ## Not checked
 
 - The merge of `main` inside `ad5-t6-3`: only its own two commits were reviewed.
 - FreeBSD, the lab, the full suite, and a real daemon in an emergency with the key.
 - Part 3: a node that serves (step 6), the report of `S1` (T8), the reader (T9), FreeBSD and the lab.
-- Steps 6 to 8. Finding 31 was shown with the gate's pin, not with a gate that runs.
+- Part 4: a really full disk, FreeBSD and the lab; the other `daemoncli` tests on e98db69f.
+- Slices 6b to 6j, steps 7 and 8. Finding 31 was shown with the gate's pin, not with a gate that runs.
