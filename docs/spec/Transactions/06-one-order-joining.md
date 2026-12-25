@@ -149,6 +149,16 @@ owner's delegation, and the owner may override.
      *4d-4d:* each install looks at the whole disk, and A and B begin from what `Recover` proves of the evidence that the caller hands in; all else stays refused. *4d-4e:* the cuts of transactions in `PublishedLog` ([part 7](07-one-order-visible-cuts.md)). *4d-4f:* the conditions of the reviews ([part 7](07-one-order-visible-cuts.md), items 8 to 10). *4d-4g:* B's ordinary role for A's own writes ([part 8](08-one-order-own-writes.md)). *Open:* who asks the service, and who hands in the evidence.
    - *4d-5, the choice of B:* the property of item 1 at each launch, the transition that reads
      it, the operator's command of item 3, and the refusal of a chain with phase slots by a node without the key. Needs 4d-4f.
+     *First step, built, in the library:* the property is `Replication.BuildsOneOrder`, true exactly
+     where the roles would build the order (`RoleConfig.runs`), so every launch of a daemon says no.
+     The transition's choice of the pair (M1) reads it as `NodeStatus.OneOrder`, only with
+     `MaterializeConfig.OneOrder`, which no daemon sets: B is then an eligible launch that has it. A
+     stays the first eligible launch if another one has it; if only the first has it, it is B and the
+     second is A. If none has it, nobody is chosen (`order-partner-unavailable`), and a recorded pair
+     is verified again against the launch that answers now. Default taken: only B needs the property,
+     as item 1 says; A builds its own order as M in any case. Nothing carries the property from a
+     launch to the transition yet: no daemon runs a transition. *Open:* the operator's command, and
+     the refusal of a chain with phase slots by a node without the key.
    - *4d-6, the key:* off by default. It offers bits 2 and 3 and calls `allowRuns`. Not before
      slice 5 reads a mixed chain and a checkpoint carries phase slots, as part 5 demands. And not
      before the resync of a replica (Checkpoints E5) brings A's checkpoint to B's disk: without it

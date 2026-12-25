@@ -47,8 +47,8 @@ func TestM1ByDefaultDoesNotReadTheOneOrder(t *testing.T) {
 	}
 }
 
-// With the option B is the first eligible launch that has the property, and A the first
-// eligible one on another node, wherever each stands in the list.
+// With the option B is an eligible launch that has the property. A stays the first eligible
+// one if another has the property; if only the first has it, it is B and the second is A.
 func TestM1ChoosesAsBALaunchThatBuildsTheOneOrder(t *testing.T) {
 	nodeC := fill[record.UUID](0xc1)
 	for name, c := range map[string]struct {
