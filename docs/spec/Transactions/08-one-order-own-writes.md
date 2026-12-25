@@ -130,8 +130,12 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
      install, as before.
    - *`RestartWait` names an own slot that nobody in this process can end:* the Machine's open slot is of A's
      own launch, and A has no origin that holds its grant, or that origin is gated for good (not: away). It
-     says which slot, and that only a new start and a new authority end it. With the rule above no path
-     known leads there; it is the name for one that is not known.
+     says which slot, and that only a new start and a new authority end it. One path leads there (W1 of the
+     review of part 2c): a stop of A's right to choose (`OriginChoice`, Takeover part 14) in the middle of an
+     own write. The origin is gated for good by it, the slot has its grant and nobody may choose for it, and
+     A names the slot from its next look at the holder on
+     (`TestLook4d4g2cAStopOfTheOriginInTheMiddleOfAnOwnWrite`). Behind a stop without an open slot it names
+     nothing. The wait is one look old: between two looks it may still say "no wait".
    - *B's acceptances feed the Machine.* B's `PREPARED_ACCEPT`, `COMMIT_ACCEPT` and `RESULT_ACCEPT` go to
      A's origin first, as before. Then A keeps the frame as evidence, with the origin's own fragment, choice
      and result, which it reads from the origin and not from the wire. `COMMIT_ACCEPT` gives the Machine the

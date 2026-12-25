@@ -19,7 +19,22 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
    released (item 4).
 2. **How an own slot is decided.** By the choice, and by nothing else: no clock, no reply and no count of
    nodes. The rule is the one of every slot (the slot rule: A selects nothing that M has not accepted).
-   - *No choice anywhere*, not in A's journal and not in B's seal: the grant has no effect, as today.
+   - *No choice anywhere*, not in A's journal and not in B's seal: the grant has no effect, as today, but
+     only if that is a proof: A's journal was read whole (no hole, and its end is vouched for as for every
+     journal), or B's seal is whole (the launch of B that was installed with the authority gave it, and did
+     not say that it lost what it held). Then a choice that anybody accepted would be in one of the two.
+   - *Neither is whole* (X1 of the review of part 2c): A's disk cannot be read, or its journal has a hole or
+     an end that nobody vouches for, and B is a new launch or says `ErrLost`. An own write that a client was
+     answered for had its choice in A's journal and in B's RAM, and both are gone. "No choice anywhere" is
+     then no proof of anything, and the grant is never taken as without effect. What B's copy of A's stream
+     on B's disk has counts as a journal copy of A up to its synced prefix: a choice or a result in it
+     decides its slot as in A's journal, and a certificate in it proves that the slot was selected. Above
+     the end of that copy nothing is known, so the recovery is refused by name, `UNAVAILABLE`, "an own write
+     of A may be decided above the copy that is left", with the slot from which on it does not know, unless
+     that copy ends at a frame behind which A granted nothing more under this authority: a grant in the
+     copy whose slot has no choice in it is itself such an unknown. It waits for A's disk; no operator's
+     word makes the slot empty. A B that released nothing and holds no slot helps as little: it is not B's
+     word that is missing but the one that was in its RAM.
    - *A choice in A's journal that B's seal does not have,* with A's journal read whole: B did not accept
      it, so A selected nothing and nobody was answered. The choice still counts as written, for only O
      chooses and its durable choice is its word: COMMIT gives the write its effect, DECLINE gives none. The
@@ -43,6 +58,10 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
    - The disk is asked outside B's lock and without B's right. The role forgets under B's right and B's
      lock, and only if B is not sealed; the receipt is noted in the same step, not before. So a slot is in
      the role or in the receipts at each moment under the lock, never in both and never in neither.
+   - That holds for any number of releases at once (X3 and F1 of the review of part 2b). A release that
+     finds that the role let the slot go meanwhile did not release it, and so touches no receipt: the
+     receipt is the one of the release that did. A step notes a receipt only for a slot that the role
+     holds in that same step under B's lock, and takes back only a receipt that it noted itself.
    - A seal takes each slot from exactly one of the two, each frame once, and behind it B releases nothing,
      accepts nothing and answers no repeat. A second seal gives the same frames.
    - A repeat that comes between the disk's answer and the forgetting is answered by the role, which still
@@ -60,6 +79,19 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
    - B's launch that ends takes the receipts with it; its copy on disk stays. A new launch of B is a B
      that is lost for its roles (part 8, item 4), and its disk is then a journal copy of A like that of any
      other replica: it proves what it has, and its missing end is not a proof of anything.
+   - *How a new launch of B knows the pin* (X2 of the review of part 2c). It does not know which slots the
+     launch before released: that was in RAM, and B writes no journal of its own for it. So it does not
+     ask: a launch of B that was not installed with the authority as its partner, or that lost its roles,
+     trims nothing of its copy of A's stream of that authority at all, from the first frame that the copy
+     has, until one of the two ends above frees it (a checkpoint of A's closure that covers the copy's end
+     and is durable on B's disk, or a successor that serves). That is more than the pin of the launch
+     before, never less. It is bounded by the room of B's copies, as the pin is; when that room is full B
+     takes no more of A's stream and says so by name, as a copy without room does today, and drops nothing.
+     The status of the node names the pin and why it holds (which authority, from which frame, and which of
+     the two ends it waits for), so that a pin that never ends is seen.
+   - The pin of a launch that does know (it released the slots itself) is in RAM with the receipts, and
+     counts only while that launch lives; nothing durable is written for it. That costs room after a
+     restart of B and no safety.
    - The pin is counted against the room of B's copies and has a refusal by name when that room is full:
      B then releases nothing more (part 8, item 4), and its ordinary role fills. No write is dropped for room.
    - Until this is built, a release at B is behind `RoleConfig.runs` and `holds` together, which no daemon
