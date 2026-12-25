@@ -56,18 +56,24 @@ func TestCommandsInPlace(t *testing.T) {
 			}
 			t.Logf("%d commands take %d bytes each of the index's bound", tc.n, (index()-before)/int64(tc.n))
 			f.sameBound("after the commands")
-			// The bound is also enough for what a start takes on the way, not only at its end.
-			if err := f.service.Close(); err != nil {
-				t.Fatal(err)
-			}
-			f.service = nil
-			need := f.startFits("after the stop")
-			leaveIn(t, f.base, uint64(need))
-			f.again()
-			t.Logf("a start on %d bytes took %d", need, uint64(need)-freeIn(t, f.base))
-			f.sameBound("after the start")
+			f.startsOnItsBound()
 		})
 	}
+}
+
+// startsOnItsBound: the bound is also enough for what a start takes on the way, not only at its end.
+func (f *filled) startsOnItsBound() {
+	t := f.t
+	t.Helper()
+	if err := f.service.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.service = nil
+	need := f.startFits("after the stop")
+	leaveIn(t, f.base, uint64(need))
+	f.again()
+	t.Logf("a start on %d bytes took %d", need, uint64(need)-freeIn(t, f.base))
+	f.sameBound("after the start")
 }
 
 // sameBound compares the part for the start in the running volume with what a start says.

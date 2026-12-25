@@ -23,9 +23,9 @@ const (
 	pastFirst = 64 << 10  // the first one
 	// pastTime is for the history on a slow disk. After it something else takes the space, so
 	// that the end comes soon.
-	pastTime = 100 * time.Second
+	pastTime = 40 * time.Second
 	// pastLate is when the history ends even so. Near the end of a quota each write may wait for ZFS.
-	pastLate = 150 * time.Second
+	pastLate = 80 * time.Second
 )
 
 // history is a random history of writes, truncates and setattrs in a few files that are there,

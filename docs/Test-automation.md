@@ -450,7 +450,9 @@ Seven are for task gl5, alone `-test.run '^TestZFSFullDatasets$/^(in-place|cut-f
 
 - `in-place-bytes`, `in-place-mixed`: a random history of writes, truncates and setattrs in 16 files that are there, with writes of one
   byte or of up to 64 KiB, until a command in place gets `NO_SPACE`; a clean stop, and the start on the full dataset with every
-  acknowledged byte. After 100 seconds something else takes the space, so that a slow disk gets to the end as well.
+  acknowledged byte. After 40 seconds something else takes the space, and after 80 the history
+  ends even if no command in place was refused, which the log then says: close to its quota ZFS makes nearly every write wait.
+  These four start once on the full dataset, not three times.
 - The same with `-kill`: the history runs in a daemon of its own, which gets SIGKILL while it goes on at the full dataset.
 - `cut-files`, `cut-files-compressed`: files of 93 to 128 KiB, each cut to a byte, a half, a block, or nothing and then a byte written, without
   compression and with `compression=on`, which is ZFS's own default. The line `payload` compares the blocks after a `sync` with the count.

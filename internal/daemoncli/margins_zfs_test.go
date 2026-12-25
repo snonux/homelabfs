@@ -87,6 +87,12 @@ func (v *smallVolume) report(full, end usage, started, low uint64) {
 	}
 	v.t.Log(b.String())
 	v.margin(full.look, frame, bound, most)
+	v.over(sums, singles)
+}
+
+// over fails the case for lines over their bound.
+func (v *smallVolume) over(sums, singles int) {
+	v.t.Helper()
 	switch {
 	case sums+singles > 0 && v.uncovered:
 		v.t.Logf("%d lines are over their bound, which is known for such a dataset", sums+singles)

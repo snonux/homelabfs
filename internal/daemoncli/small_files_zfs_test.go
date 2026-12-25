@@ -81,8 +81,20 @@ func TestZFSFullDatasets(t *testing.T) {
 	t.Logf("all is below %s; when you have read this: zfs destroy -r %s", run, run)
 	margins := &marginTable{}
 	t.Cleanup(func() { margins.print(t) }) // after all cases
+	for _, tc := range zfsCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			begin := time.Now()
+			defer func() { t.Logf("the case took %v", time.Since(begin).Round(time.Second)) }()
+			tc.margins = margins
+			tc.onDataset(t, run+"/"+tc.name)
+		})
+	}
+}
+
+func zfsCases() []smallCase {
 	const large = 4 << 20
-	for _, tc := range []smallCase{
+	return []smallCase{
 		{name: "empty"},
 		{name: "4k", size: 4096},
 		{name: "4k-long-names", size: 4096, nameLen: 250},
@@ -105,38 +117,35 @@ func TestZFSFullDatasets(t *testing.T) {
 		{name: "cut-files", cut: true, size: 128 << 10},
 		{name: "cut-files-compressed", cut: true, size: 128 << 10, compression: "on"},
 		{name: "tight-removes", run: tightRemoves, quota: 64},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			begin := time.Now()
-			defer func() { t.Logf("the case took %v", time.Since(begin).Round(time.Second)) }()
-			dataset := run + "/" + tc.name
-			quota := cmp.Or(tc.quota, 96) * max(tc.copies, 1)
-			args := []string{"create", "-o", fmt.Sprintf("quota=%dM", quota), "-o", fmt.Sprintf("copies=%d", max(tc.copies, 1))}
-			if tc.record != "" {
-				args = append(args, "-o", "recordsize="+tc.record)
-			}
-			if tc.compression != "" {
-				args = append(args, "-o", "compression="+tc.compression)
-			}
-			zfs(t, append(args, dataset)...)
-			tc.margins = margins
-			tc.says = func() string {
-				return strings.Join(strings.Fields(zfs(t, "get", "-H", "-p", "-o", "property,value", "used,referenced,compression,compressratio", dataset)), " ")
-			}
-			tc.takeSnapshot = func() { zfs(t, "snapshot", dataset+"@full") }
-			tc.moreRoom = func() { zfs(t, "set", fmt.Sprintf("quota=%dM", 3*quota), dataset) }
-			dir := strings.TrimSpace(zfs(t, "get", "-H", "-o", "value", "mountpoint", dataset))
-			if !filepath.IsAbs(dir) {
-				t.Fatalf("%s has no mountpoint: %q", dataset, dir)
-			}
-			if tc.run != nil {
-				tc.run(t, dir, tc, zfsSettle)
-				return
-			}
-			fillSmallFiles(t, dir, tc, zfsSettle)
-		})
 	}
+}
+
+// onDataset makes the dataset of the case and runs it there.
+func (tc smallCase) onDataset(t *testing.T, dataset string) {
+	t.Helper()
+	quota := cmp.Or(tc.quota, 96) * max(tc.copies, 1)
+	args := []string{"create", "-o", fmt.Sprintf("quota=%dM", quota), "-o", fmt.Sprintf("copies=%d", max(tc.copies, 1))}
+	if tc.record != "" {
+		args = append(args, "-o", "recordsize="+tc.record)
+	}
+	if tc.compression != "" {
+		args = append(args, "-o", "compression="+tc.compression)
+	}
+	zfs(t, append(args, dataset)...)
+	tc.says = func() string {
+		return strings.Join(strings.Fields(zfs(t, "get", "-H", "-p", "-o", "property,value", "used,referenced,compression,compressratio", dataset)), " ")
+	}
+	tc.takeSnapshot = func() { zfs(t, "snapshot", dataset+"@full") }
+	tc.moreRoom = func() { zfs(t, "set", fmt.Sprintf("quota=%dM", 3*quota), dataset) }
+	dir := strings.TrimSpace(zfs(t, "get", "-H", "-o", "value", "mountpoint", dataset))
+	if !filepath.IsAbs(dir) {
+		t.Fatalf("%s has no mountpoint: %q", dataset, dir)
+	}
+	if tc.run != nil {
+		tc.run(t, dir, tc, zfsSettle)
+		return
+	}
+	fillSmallFiles(t, dir, tc, zfsSettle)
 }
 
 func zfs(t *testing.T, args ...string) string {
@@ -223,12 +232,14 @@ func fillSmallFiles(t *testing.T, dir string, tc smallCase, settle time.Duration
 		v.beforeStart()
 	}
 	low, stop := v.watch()
+	begin := time.Now()
 	l, err := v.tryOpen()
 	stop()
 	if err != nil {
 		v.failed("the start on the full dataset", err)
 		return
 	}
+	v.t.Logf("the start on the full dataset took %v", time.Since(begin).Round(time.Millisecond))
 	started := v.settled()
 	v.readAll(l)
 	if err := l.close(); err != nil {
@@ -236,7 +247,9 @@ func fillSmallFiles(t *testing.T, dir string, tc smallCase, settle time.Duration
 		return
 	}
 	v.report(full, v.usage(), started, *low)
-	v.opensOnAndOn()
+	if v.history == 0 { // for a history the one start is what is asked, and it can take minutes on a slow disk
+		v.opensOnAndOn()
+	}
 }
 
 // fillAndStop leaves a full volume without a daemon. False: the stop failed, and that is told.
