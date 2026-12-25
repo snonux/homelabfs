@@ -172,10 +172,11 @@ func TestACrashAtEveryMessageOfARun(t *testing.T) {
 				continue
 			}
 			first += 2
+			from := first % every // of this sub-test: it runs after the loop, when first is the last one's
 			t.Run(fmt.Sprintf("origin %d, %s", origin, name), func(t *testing.T) {
 				t.Parallel()
 				stuck := 0
-				for k := first % every; ; k += every {
+				for k := from; ; k += every {
 					w := beginCrash(t, simulated(t, uint64(k), vfs.Random), origin)
 					ended := false
 					for range k {
