@@ -20,11 +20,12 @@ import (
 // silent in Clean.
 
 // silentDomain is a cache domain whose Clean does not answer while silent is set, whatever
-// becomes of its context: it answers word once the test lets it go.
+// becomes of its context. Once the test lets such a call go it says that the domain is
+// clean, as it was when it was asked. A call that did not wait says word.
 type silentDomain struct {
 	testDomain
 	silent atomic.Bool
-	word   atomic.Pointer[error] // what Clean says once it is let go, and when it is not silent
+	word   atomic.Pointer[error] // what Clean says when it is not silent
 
 	mu    sync.Mutex
 	calls int
@@ -45,6 +46,7 @@ func (d *silentDomain) clean(ctx context.Context) error {
 	if d.silent.Load() {
 		d.in <- struct{}{}
 		<-d.let
+		return nil
 	}
 	if err := d.word.Load(); err != nil {
 		return *err
