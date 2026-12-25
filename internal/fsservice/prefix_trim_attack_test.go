@@ -24,7 +24,7 @@ type harmedSource struct {
 	storage.Filesystem
 	unlink  func(name string, do func() error) error
 	syncDir func() error
-	gone    bool // every name is missing, as after an unmount
+	gone    bool // for the check of the test every name is missing, as after an unmount
 }
 
 func (s *harmedSource) Unlink(ctx context.Context, name string) error {
@@ -45,18 +45,17 @@ func (s *harmedSource) SyncDir(ctx context.Context, name string) error {
 }
 
 func (s *harmedSource) Open(ctx context.Context, name string, flag int, perm fs.FileMode) (vfs.File, error) {
-	if s.gone {
+	if ctx.Value(checkerKey{}) != nil && s.gone { // the volume's own check may be at its first open
 		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
 	}
 	return s.Filesystem.Open(ctx, name, flag, perm)
 }
 
-// harmed puts a harmedSource below the volume, while no commit and no trim runs.
+// harmed returns the harmedSource below the volume, while no commit and no trim runs. It is there from the
+// start: the volume's own check opens its first file at any time after it.
 func (x *trimTail) harmed() *harmedSource {
 	x.service.applied.Store.WaitTrimmed()
-	h := &harmedSource{Filesystem: x.src.Filesystem}
-	x.src.Filesystem = h
-	return h
+	return x.src.Filesystem.(*harmedSource)
 }
 
 func (x *trimTail) removed() int { return x.service.Trim().Removed }
@@ -410,12 +409,9 @@ func TestAGrowingSegmentDoesNotStretchThePass(t *testing.T) {
 		f.ok(fsapi.Command{Operation: fsapi.Write, Handle: h, Data: make([]byte, 4<<10)})
 		f.ok(fsapi.Command{Operation: fsapi.Sync, Handle: h, Durability: fsapi.FileDurability})
 	}
-	x.service.sourceCut.Lock()
-	err := x.service.writer.Seal(t.Context()) // as the first step of the history does (takeStep)
-	x.service.sourceCut.Unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The next commit takes a step of the history, which seals (takeStep). Only a commit may: it holds
+	// sourceCut until the cursor has the new name, else the volume's own check finds a file missing.
+	x.service.pace.grown = x.service.pace.limits
 	f.ok(fsapi.Command{Operation: fsapi.Mkdir, Parent: f.c.Storage.Root, Name: "d", Mode: 0o755})
 	segments, planned := x.service.passSize()
 	if len(segments) != 2 {
