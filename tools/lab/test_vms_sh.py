@@ -233,7 +233,7 @@ class HostScript(HostRig):
             f.write('r2 default uefi 4 12G - Yes [1] Running (77)\n')
         for shell, proc, log in self.run_action('stop-rocky-stay-down'):
             self.assertEqual([c for c in log if c.startswith('vm ')], ['vm stop rocky'])
-            self.assertIn('stays down', proc.stdout)
+            self.assertIn('nothing starts it after that', proc.stdout)
             self.assertEqual(proc.returncode, 1)  # this list never says Stopped
             self.assertIn('Timed out stopping rocky', proc.stderr)
         self.inventory()
