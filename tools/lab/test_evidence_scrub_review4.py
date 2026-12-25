@@ -2,8 +2,8 @@
 
     python3 -B -m unittest discover -s tools/lab -p 'test_evidence_scrub_review4.py' -v
 
-A test marked expectedFailure is a gap: neither found nor named, by the tool or by its head. Its
-number (H1 to H3) is the condition's in REVIEW-evidence-scrub.md, part 4.
+A test marked expectedFailure is a gap: neither found nor named, by the tool or by its head (H4: a refusal). Its
+number (H1 to H4) is the condition's in REVIEW-evidence-scrub.md, part 4.
 """
 from pathlib import Path
 import re
@@ -11,6 +11,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import evidence_scrub as scrub  # noqa: E402
 from test_evidence_scrub_review2 import MAC, SERIAL, UUID, scanned  # noqa: E402
 
 gap = unittest.expectedFailure
@@ -40,6 +41,15 @@ class Colours(unittest.TestCase):
         for text in (MAC.replace(':', ''), 'x ' + MAC.replace(':', '') + ' y'):
             got, looks = scanned(coloured(MAC, 6, 11), text)[1]
             self.assertTrue('MAC-1' in got or looks, got)
+
+    @gap
+    def test_grep_for_part_in_names_of_disks(self):
+        """H4: what is left after the cleaning looks like a value once more, so the tool refuses the whole folder."""
+        text = 'by-id/ata-Make_Disk_%s-%spart%s1' % (SERIAL, RED, OFF)
+        s = scrub.Scrubber()
+        e = scrub.Entry('f', '', text)
+        scrub.examine([e], s)
+        self.assertEqual(s.find(s.replace(text, e.spans)), [])
 
     def test_what_has_two_readings_is_named(self):
         for text in ('10.1.1.1%s5' % OFF, '1%s10.1.1.1' % OFF, '/home/anna%ssmith' % OFF, '/home/anna-%ssmith' % RED, '/home/anna%s.smith' % RED):
