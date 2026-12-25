@@ -248,6 +248,9 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 	if err := attachConfigured(r, c); err != nil {
 		return err
 	}
+	if n.takeover != nil && r.roles != nil {
+		r.roles.newRights = n.rightsUnder
+	}
 	if c.SnapshotGate {
 		if c.Roles == nil {
 			return fmt.Errorf("the snapshot gate needs role state")

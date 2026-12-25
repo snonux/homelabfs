@@ -26,6 +26,7 @@ type operation struct {
 	room      bool                 // it counts in Origin.expected
 	state     State
 	finished  bool
+	halted    bool // the stop of the right ended its Wait
 	done      chan struct{}
 
 	grantFrame []byte
@@ -95,6 +96,9 @@ func (o *Origin) encodeAt(position uint64, id record.UUID, payload any) ([]byte,
 // segment.ErrNoRoom) write nothing; any other error is uncertain. Room is
 // asked for before encoded runs: M must never hold a frame this stream has not.
 func (o *Origin) place(ctx context.Context, id record.UUID, payload any, encoded func([]byte)) (frame []byte, ref record.NormalRef, encErr, err error) {
+	if err := o.mayWrite(payload); err != nil {
+		return nil, record.NormalRef{}, err, nil
+	}
 	encode := func(position uint64) ([]byte, error) {
 		frame, encErr = o.encodeAt(position, id, payload)
 		if encErr == nil {
@@ -249,7 +253,7 @@ func (o *Origin) choose(ctx context.Context, op *operation, choice uint8, prepar
 // maybeReply completes the op once PUBLISHED, the durable result and the
 // RESULT_ACCEPT evidence all match and the origin is still eligible.
 func (o *Origin) maybeReply(op *operation) {
-	if o.blocked != nil || op.state != Resulted || op.resultAccept == nil || op.published == nil {
+	if !o.entered || o.blocked != nil || op.state != Resulted || op.resultAccept == nil || op.published == nil {
 		return
 	}
 	p := op.published

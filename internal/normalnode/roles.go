@@ -13,6 +13,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/storage"
@@ -174,6 +175,11 @@ type roleState struct {
 	gone    bool                 // a released view had published: build refuses for good (errGone)
 	spent   map[record.Hash]bool // authorities whose released Machine gave out a slot (errSpent)
 	origin  *boundOrigin
+
+	// newRights makes the rights of an authority, nil without ReplicationConfig.Takeover. Set
+	// before the first install. rights are those of the authority installed last (takeRights).
+	newRights func(record.NormalAuthority, record.Hash) ([]*fence.Participant, error)
+	rights    *servingRights
 
 	order    *orderParts // of the Replication
 	partners KeptPartners
