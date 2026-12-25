@@ -52,7 +52,8 @@ column.
 | [4. Decisions on the request wire](Transactions/04-request-wire-decisions.md) | Origin and operations; unknown refusals; expected parents; missing messages; the switch to features 7 (r15) | new |
 | [5. One order for ordinary and phase grants](Transactions/05-one-order.md) | The place, head and visible cut, waiting, deadlock, half-given order, M, the cut into 4a to 4d (r15 slice 4) | new |
 | [6. The joining of the one order](Transactions/06-one-order-joining.md) | B's word, certificates on the wire, no word or no answer, the parts of 4d (r15 slice 4d) | new |
-| [7. Which cuts count](Transactions/07-one-order-visible-cuts.md) | A's published log, the marks of a cut, power cuts, a view that stays reserved, its tests, the open conditions B2 and E2 of the review of 4d-4d (r15 slice 4d-4e) | new |
+| [7. Which cuts count](Transactions/07-one-order-visible-cuts.md) | A's published log, the marks of a cut, power cuts, a view that stays reserved, its tests, the conditions of the reviews of 4d-4d, 4d-4e and 4d-4f, of which N1, V1 and T1 are open (r15 slices 4d-4e and 4d-4f) | new |
+| [8. B's ordinary role for A's own writes](Transactions/08-one-order-own-writes.md) | what B takes of an own write of A and answers, one order with the phase role, what the role outlives, power cuts, the cut into three parts (r15 slice 4d-4g) | new |
 
 ## Section map
 

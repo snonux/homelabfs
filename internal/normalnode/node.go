@@ -26,6 +26,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
@@ -105,6 +106,9 @@ type Node struct {
 	emergencyActive bool                 // EmergencyBoot.Active: no normal authority
 	emergencyBarred func() error         // EmergencyBoot.Barred, or nil without the gate
 	authorizer      transport.Authorizer // what the endpoint was built with
+
+	issuedMu sync.Mutex                        // guards issued
+	issued   map[record.Hash]*sequencer.Issued // A's grants per authority (issuedUnder)
 
 	installMu     sync.Mutex // serializes InstallAuthority
 	authorityFile string

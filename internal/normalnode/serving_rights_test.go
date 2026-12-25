@@ -14,6 +14,7 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/replication/origin"
+	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
@@ -31,7 +32,7 @@ func withRights(c *RoleConfig) {
 	self := c.Carrier.(*SessionCarrier).repl.local
 	c.rights = func(a record.NormalAuthority, hash record.Hash) (out []*fence.Participant, err error) {
 		for _, key := range participant.Rights(a, hash, self) {
-			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: key}, Predecessor: a, Store: openFloor{}})
+			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: key}, Predecessor: a, Store: openFloor{}, Flush: new(sequencer.Issued)})
 			if err != nil {
 				return nil, err
 			}

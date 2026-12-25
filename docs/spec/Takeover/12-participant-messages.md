@@ -161,7 +161,7 @@ A promise with registry revision R that a node keeps refuses every later promise
 **This restarts every daemon,** because a daemon reads its registry only when it starts (`InstallRegistry` has no caller in it). Then each launch that had rights under the old authority is over, has closed nothing for a new attempt, and needs its own
 [exclusion](08-rc01-close-and-notes.md#t2-close-per-launch). So whoever only restarts the healthy daemons learns afterwards that their guests must be stopped too. In practice the order is:
 
-1. Read `Kept` at every node, and take the highest. With a lower one all guests stop once more. **Today it ends here** ([below](#what-is-missing-for-a-raised-registry)); stop no guest for it.
+1. Read `Kept` at every node, and take the highest. With a lower one all guests stop once more. **Today it ends here, and not even this can be done** ([below](#what-is-missing-for-a-raised-registry)); stop no guest for it.
 2. Stop the guests in order, under the guard, so that each stop is recorded. The volume is away from here on.
 3. Raise the registry in etcd's policy and in the configuration of every node. Start the guests, **under the guard too**: it records each boot, and a later proof that a guest was stopped or followed by another boot hangs on that record.
 4. Start a `COLD` attempt.
@@ -176,6 +176,8 @@ At 2^64 − 1 this works once: the registry can never change again. Otherwise on
 C46. **There is no safe way to do step 3 today, so nobody begins with step 2.** The daemon and its configuration are inside the guest, and a member of etcd may be too. With all guests off nobody reaches them. Whoever starts a guest by hand to get at them makes a boot that the guard
 has not recorded, and a later proof that a guest was stopped hangs on that record. It opens nothing, but costs the proof. What is missing, each with its own review:
 
+- **A way to read `Kept` at a node** (C49). No command and no status shows it: it is in the binary promise file, and only a refusal names it, for the node that refuses.
+- **A command that ends an attempt** (C49), for a wrong promise.
 - **The launch guard in use.** It is built and off (`launch_guard=off`), so no start of a guest is recorded, nor its stop.
 - **A guarded start with the daemon held back:** the guest runs, its configuration can be written, and it is certain that no daemon starts before every node has the new one. Nothing defines or checks that.
 - **A tool that raises the policy.** `coord.Client.PutPolicy` compares and swaps, but no command calls it. Nothing compares the policy with the configuration of every node before a daemon starts.
@@ -305,7 +307,7 @@ Slice 6b. Every ask goes to the steps through one door, `participant.Door`, whoe
   A slow open ends with the request, and the repeat goes on with the journals that are already open.
 - **The errors** are `PERSON(other)` with `Detail`, except the end of the request's time, which is `NOT_YET(work)`. Nothing of them is stored; what was stopped stays stopped.
 
-**Only a node without an authority has this ledger so far,** like its [rights](13-building-the-messages.md#open). What a serving node needs besides is in slices 6e to 6g.
+**A serving node has the same ledger** (slice 6g): [why it holds there](14-the-rights-of-a-serving-node.md#the-frames-of-a-serving-node), and [A's issued frontier](14-the-rights-of-a-serving-node.md#the-issued-frontier), which `C2` gives beside it. Nobody can ask one before 6i.
 
 ## Gates that stay stopped
 

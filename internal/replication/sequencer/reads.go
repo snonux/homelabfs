@@ -74,6 +74,9 @@ type ReadConfig struct {
 	Base           uint64 // Machine.Base: a generation is it plus the serial
 	// Unfinished is Machine.Unfinished, or nil: while it is an error nobody may read.
 	Unfinished func() error
+	// Admit takes the right of A for one read, until done is called, or says that a takeover
+	// stopped it: then there is no answer. Nil: nobody is asked.
+	Admit func() (done func(), err error)
 }
 
 // PublishedHistory is A's own record of the certificates it published under
@@ -152,12 +155,19 @@ func (s *ReadServer) DropSession(session record.UUID) {
 
 // Serve answers one READ_REQUEST with the READ_REPLY to send back on the same
 // session. A filesystem refusal is a reply with Code; an unbound request, an
-// unverified AtLeast, a baseline view, a cut behind AtLeast, a gated session
-// or a transient failure is an error and no reply.
+// unverified AtLeast, a baseline view, a cut behind AtLeast, a gated session,
+// a stopped right (Admit) or a transient failure is an error and no reply.
 func (s *ReadServer) Serve(ctx context.Context, request record.NormalControl) (record.NormalControl, error) {
 	q, err := s.bind(request)
 	if err != nil {
 		return record.NormalControl{}, err
+	}
+	if s.config.Admit != nil {
+		done, err := s.config.Admit()
+		if err != nil {
+			return record.NormalControl{}, fmt.Errorf("%s: read: %w", errPrefix, err)
+		}
+		defer done()
 	}
 	if err := s.verify(q.AtLeast); err != nil {
 		return record.NormalControl{}, err

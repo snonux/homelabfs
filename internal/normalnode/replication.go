@@ -207,15 +207,17 @@ func (r *Replication) Install(authority record.NormalAuthority) error {
 // authority go before the look and are fenced, for what they wrote behind it would be
 // missing in what the new authority begins from (beginRuns). A refusal then leaves the node
 // without any authority and without sessions, and says so. Only an install of the very
-// authority that runs touches nothing.
+// authority that runs touches nothing, and so does one whose look is older than what was
+// installed since, which is refused under the lock (E2; runLook.stillHoldsLocked).
 func (r *Replication) installChanging(ctx context.Context, authority record.NormalAuthority) (uint64, error) {
 	hash, err := record.NormalAuthorityHash(authority)
 	if err != nil {
 		return 0, err
 	}
-	var begins *runStart
-	if r.roles != nil && r.roles.cfg.runs != nil {
-		if begins, err = r.beginRuns(ctx, authority, hash); err != nil {
+	var look runLook
+	runs := r.roles != nil && r.roles.cfg.runs != nil
+	if runs {
+		if look, err = r.beginRuns(ctx, authority, hash); err != nil {
 			return 0, err
 		}
 	} else if r.earlier != nil {
@@ -232,11 +234,8 @@ func (r *Replication) installChanging(ctx context.Context, authority record.Norm
 		defer func() { done(installed) }()
 	}
 	r.mu.Lock()
-	if r.closed {
-		r.mu.Unlock()
-		return 0, fmt.Errorf("normalnode: replication closed")
-	}
-	if err := ctx.Err(); err != nil { // the lock was the last wait
+	err = r.mayInstallLocked(ctx, runs, look, hash)
+	if err != nil {
 		r.mu.Unlock()
 		return 0, err
 	}
@@ -246,9 +245,6 @@ func (r *Replication) installChanging(ctx context.Context, authority record.Norm
 	dropped := r.dropAllLocked()
 	hooks := r.hooksLocked()
 	r.forgetStatusLocked(authority.Closure, hash) // R22: before the authority changes
-	if begins != nil {
-		r.roles.begins = begins
-	}
 	err = r.replaceLocked(authority, hash)
 	installed = err == nil
 	after := r.onInstall
@@ -258,6 +254,26 @@ func (r *Replication) installChanging(ctx context.Context, authority record.Norm
 		hook()
 	}
 	return generation, err
+}
+
+// mayInstallLocked is the last look of an install before it changes anything, under the
+// lock. With runs the look at the disk must still hold (runLook.stillHoldsLocked); what the
+// authority begins from is then handed to the roles.
+func (r *Replication) mayInstallLocked(ctx context.Context, runs bool, look runLook, hash record.Hash) error {
+	if r.closed {
+		return fmt.Errorf("normalnode: replication closed")
+	}
+	if err := ctx.Err(); err != nil { // the lock was the last wait
+		return err
+	}
+	if !runs {
+		return nil
+	}
+	begins, err := look.stillHoldsLocked(r, hash)
+	if err == nil && begins != nil {
+		r.roles.begins = begins
+	}
+	return err
 }
 
 // replaceLocked puts authority in the place of the installed one. If it fails, none is

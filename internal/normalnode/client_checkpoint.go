@@ -326,6 +326,9 @@ func (p *checkpointer) awaitCut(ctx context.Context, a record.NormalAuthority, c
 		if err == nil {
 			return <-w.taken, nil // of this look, or of pump before it
 		}
+		if errors.Is(err, ErrGateStopped) {
+			return clientCut{}, err // no moment comes any more
+		}
 		if !time.Now().Before(end) {
 			return clientCut{}, fmt.Errorf("normalnode: no moment between two slots within %v: %w", p.o.Drain, err)
 		}

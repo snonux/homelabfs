@@ -423,3 +423,56 @@ func TestReadServerRefusesIncompleteConfig(t *testing.T) {
 		}
 	}
 }
+
+// watched tells whether the right was held when the view was looked at.
+type watched struct {
+	sequencer.Observer
+	look func()
+}
+
+func (w watched) Observe(ctx context.Context, o *logicalview.Observation, cred fsapi.Cred, c fsapi.Command) (fsapi.Result, error) {
+	w.look()
+	return w.Observer.Observe(ctx, o, cred, c)
+}
+
+// A read takes the right of A before it looks at anything and gives it back with its answer. One
+// that begins after the stop gets no reply, and its session is not gated for that.
+func TestReadServerTakesTheRight(t *testing.T) {
+	f := newFixture(t)
+	cut := f.published()
+	unix, err := fsservice.NewUnixPermissions(uid(41))
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, looks, stopped := 0, 0, false
+	gone := errors.New("the right is stopped")
+	look := func() {
+		if looks++; held != 1 {
+			t.Error("a look without the right")
+		}
+		stopped = true // it goes on to its end
+	}
+	s, err := sequencer.NewReadServer(sequencer.ReadConfig{Authority: f.authority, View: f.view, Observer: watched{f.planner, look}, PermissionView: uid(41), Permissions: unix, History: f.net,
+		Unfinished: func() error { look(); return nil },
+		Admit: func() (func(), error) {
+			if stopped {
+				return nil, gone
+			}
+			held++
+			return func() { held-- }, nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := f.readRequest(record.ReadRequest{Kind: readGetattr, Object: file, AtLeast: &cut})
+	if r := serve(t, s, ask); r.Code != 0 || r.Attr.Size != 2 || held != 0 || looks != 2 {
+		t.Fatalf("%+v, held %d, %d looks", r, held, looks)
+	}
+	if reply, err := s.Serve(t.Context(), ask); !errors.Is(err, gone) || reply.Payload != nil || looks != 2 {
+		t.Fatalf("a read after the stop: %+v, %v", reply, err)
+	}
+	stopped = false
+	if r := serve(t, s, ask); r.Cut != cut || held != 0 {
+		t.Fatalf("the session is gated: %+v, held %d", r, held)
+	}
+}

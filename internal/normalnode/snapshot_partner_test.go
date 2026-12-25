@@ -28,7 +28,7 @@ type partnerWorld struct {
 
 // newPartnerWorld connects A-B and A-C. B's store answers OK, and a decision
 // only under an open authority.
-func newPartnerWorld(t *testing.T) *partnerWorld {
+func newPartnerWorld(t *testing.T, before ...func(*simWorld)) *partnerWorld {
 	t.Helper()
 	w, n := newCarrierWorld(t, 31, true)
 	p := &partnerWorld{simWorld: w, net: n}
@@ -49,6 +49,9 @@ func newPartnerWorld(t *testing.T) *partnerWorld {
 			store = nil
 		}
 		node.r.attachSnapshotGate(n.carriers[i], store)
+	}
+	for _, edit := range before {
+		edit(w)
 	}
 	w.install()
 	n.open(roleA, roleB)

@@ -69,6 +69,9 @@ func (r *Replication) enqueue(ctx context.Context, cl *closure, q sequencer.Requ
 		e, err = cl.pump(ctx, q.Wire.Operation)
 		return err
 	})
+	if errors.Is(err, ErrGateStopped) {
+		e, err = cl.denyStopped(ctx, q, err)
+	}
 	if _, gone := r.sessionHeader(q.Session); gone != nil {
 		cl.withdraw(q.Session)
 	}
@@ -95,11 +98,15 @@ func (c *closure) submit(ctx context.Context, q sequencer.Request) (e sequencer.
 
 // Data is one creator frame on a READY session: A's grant, selection
 // certificate or M's acceptance go to this node's origin; an origin's
-// fragment, choice or result go to A's closure. Anything else is refused.
+// fragment, choice or result go to A's closure. With runs, what A sends B of a write of its
+// own goes to B's ordinary memory role first. Anything else is refused.
 func (r *Replication) Data(ctx context.Context, header record.ControlHeader, frame []byte) error {
 	ref, err := record.NormalReference(frame)
 	if err != nil {
 		return err
+	}
+	if mine, err := r.partnerData(ctx, header, ref, frame); mine {
+		return err // of A's own write, for B's ordinary memory role (run_partner_writes.go)
 	}
 	switch ref.Kind {
 	case record.NormalGrantKind, record.NormalAcceptanceKind, record.NormalSelectionKind:
@@ -147,6 +154,9 @@ func (r *Replication) Control(ctx context.Context, c record.NormalControl) error
 			return o.HandleCancelReply(c)
 		}
 	case record.Durable:
+		if mine, err := r.partnerDurable(ctx, c.Header, body); mine {
+			return err
+		}
 		cl, err := r.admitClosure(c.Header)
 		if err != nil {
 			return err
@@ -293,11 +303,11 @@ func (c *closure) isEvidence(ref record.NormalRef) bool {
 
 // accept runs one memory-recipient step and the Machine step that follows it
 // inside one Sequence call: the acceptance is installed on A's stream and
-// retained, the Machine is fed and pumped. The acceptance is sent after. A frame
+// retained, the Machine is fed and pumped. The acceptance is sent after, under the same right. A frame
 // that O sends again gets the acceptance it has (repeat).
 func (c *closure) accept(ctx context.Context, to record.Launch, step func() (memory.Acceptance, error), next func(context.Context, record.NormalRef) error) error {
 	var a memory.Acceptance
-	err := c.sequence(ctx, func(ctx context.Context) error {
+	return c.sequenceThen(ctx, func(ctx context.Context) error {
 		var err error
 		if a, err = step(); err != nil {
 			return err
@@ -316,11 +326,7 @@ func (c *closure) accept(ctx context.Context, to record.Launch, step func() (mem
 		}
 		_, err = c.pump(ctx, record.UUID{})
 		return err
-	})
-	if err != nil {
-		return err
-	}
-	return c.carrier.Data(ctx, to, slices.Clone(a.Frame))
+	}, func(ctx context.Context) error { return c.carrier.Data(ctx, to, slices.Clone(a.Frame)) })
 }
 
 // durable is O's DURABLE assertion at A: a choice yields COMMIT_ACCEPT and
