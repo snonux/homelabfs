@@ -443,7 +443,12 @@ func rcl5Histories(t *testing.T, part, seeds uint64) {
 		afterMark, cutMarks, cutRepairs = afterMark+w.afterMark, cutMarks+w.cutMarks, cutRepairs+w.cutRepairs
 	}
 	t.Logf("%d steps; plans by node %v, %d of them on a marked node; %d marks and %d repairs were cut off", steps, planned, afterMark, cutMarks, cutRepairs)
-	if afterMark == 0 || cutMarks == 0 || planned[0]+planned[1]+planned[2] == afterMark {
+	// Turned round on 2026-12-25 (docs/spec/Checkpoints-W3-noted-disks.md): plans on a marked node had to be among
+	// them; now a marked disk is in no repair.
+	if afterMark != 0 {
+		t.Errorf("%d plans were made on a marked node", afterMark)
+	}
+	if cutMarks == 0 || planned[0]+planned[1]+planned[2] == 0 {
 		t.Error("this shows little")
 	}
 }
@@ -513,7 +518,7 @@ func TestRcl5bDamagedMarks(t *testing.T) {
 		put(whole)
 	}
 	planned, said := s.cl5Repair(0, young, 6, false)
-	cl5Refused(t, planned, said, "A marked disk is no witness")
+	cl5Refused(t, planned, said, "once noted a loss, a doubt or a mark" /* turned round on 2026-12-25: it said "A marked disk is no witness" */)
 }
 
 // Older binaries on the disks of K1, on A, on B and on both. HFS_CL5_OLD names homelabfs binaries, with a
@@ -640,9 +645,9 @@ func TestRcl5bTheWaysOutLeadOut(t *testing.T) {
 			planned, said = s.cl5Repair(1, later, n, false)
 			cl5Refused(t, planned, said, "once lost frames")
 			next, n := s.cl5Next(1, 0)
-			if planned, said := s.cl5Repair(1, next, n, true); !planned {
-				t.Errorf("the journal that began after the mark:\n%s", said)
-			}
+			// Turned round on 2026-12-25: this journal was repaired. The mark opens no repair any more.
+			planned, said = s.cl5Repair(1, next, n, true)
+			cl5Refused(t, planned, said, "once noted a loss, a doubt or a mark", "There is no way out")
 		})
 	}
 }

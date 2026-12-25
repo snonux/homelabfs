@@ -6,6 +6,8 @@ package receiver
 
 import (
 	"errors"
+	"fmt"
+	"git.buetow.org/homelabfs/internal/recovery/tornwitness"
 	"math/rand/v2"
 	"os"
 	"path"
@@ -67,7 +69,7 @@ func TestRcl5dN1_TheSignOfALossIsWrittenOver(t *testing.T) {
 			vfstest.Sweep(t, func(t *testing.T, c *vfstest.Cut) {
 				l.prepare(t, c, true)
 				rcl5dLose(t, c, rcl5dOwn(62))
-				if res := l.scan(t, c); res.Younger != nil || res.Incomplete == "" {
+				if res := l.scan(t, c); res.counts() || res.Noted == 0 {
 					t.Fatalf("the scan does not see that the note is gone: %+v", res)
 				}
 			}, write, func(t *testing.T, c *vfstest.Cut) {
@@ -75,14 +77,14 @@ func TestRcl5dN1_TheSignOfALossIsWrittenOver(t *testing.T) {
 					return // the mark is there, half: another refusal
 				}
 				places++
-				if l.scan(t, c).Younger == nil {
+				if !l.scan(t, c).counts() {
 					return
 				}
 				if wrong++; disk == "" {
 					disk = notesBelow(t, c)
 				}
 				l.launch(t, c, 65)
-				if l.scan(t, c).Younger != nil {
+				if l.scan(t, c).counts() {
 					stay++
 				}
 			})
@@ -126,24 +128,24 @@ func TestRcl5dN2_ADoubtThatOnlyANewCopyNoted(t *testing.T) {
 	if notes(t, c, other.stream) != 1 {
 		t.Fatal("the new copy has no note")
 	}
-	if res := l.scan(t, c); res.Younger != nil {
-		t.Errorf("%d noted, and journal %s, older than the doubt, proves", res.Noted, res.Younger.Journal)
+	if res := l.scan(t, c); res.counts() {
+		t.Errorf("%d noted, and the disk counts after the doubt", res.Noted)
 	}
 	l.launch(t, c, 65)
-	if res := l.scan(t, c); res.Younger != nil {
-		t.Errorf("after the next start too: %d noted, proof %+v", res.Noted, res.Younger)
+	if res := l.scan(t, c); res.counts() {
+		t.Errorf("after the next start too: %d noted, and the disk counts", res.Noted)
 	}
 }
 
-// The gap that the author leaves, in its longer form: no cut, but a noting that failed at its first change. Nothing of
-// the doubt is on the disk, and the next start, which can read the store, says nothing. Not red: it says what is so.
+// The gap of the rule before 2026-12-25, in its longer form: no cut, but a noting that failed at its first change, on
+// a disk with an earlier, whole noting. Nothing of the new doubt is on the disk, and the journal that is older than it
+// proved. Turned round: the earlier noting is the trace, and the disk counts for nothing. On a disk without any trace
+// the gap stays, as the spec says (TestCl5TraceHistories counts it).
 func TestRcl5dTheGapThatStays(t *testing.T) {
 	l, c := rcl5dDoubtFails(t)
 	l.launch(t, c, 65)
-	res := l.scan(t, c)
-	t.Logf("after a doubt that left nothing: %d noted, incomplete %q, proof %+v", res.Noted, res.Incomplete, res.Younger)
-	if res.Younger == nil {
-		t.Error("the gap is closed; the spec says that it stays")
+	if res := l.scan(t, c); res.counts() || res.Noted == 0 {
+		t.Errorf("after a doubt that left nothing new, on a disk that noted before: the disk counts: %+v", res)
 	}
 }
 
@@ -176,8 +178,8 @@ func TestRcl5dN3_TheOwnTreeOfAnotherNode(t *testing.T) {
 	for n := byte(63); n < 66; n++ {
 		l.launch(t, c, n)
 	}
-	if res := l.scan(t, c); res.Incomplete != "" {
-		t.Errorf("a whole noting and three starts later: %s", res.Incomplete)
+	if res := l.scan(t, c); res.counts() { // turned round: it was "the noting is whole"; now a noted disk counts for nothing
+		t.Errorf("a noting and three starts later the disk counts: %+v", res)
 	}
 }
 
@@ -208,7 +210,7 @@ func TestRcl5dEmptyDirectories(t *testing.T) {
 		t.Fatal(err)
 	}
 	for n := byte(65); n < 67; n++ {
-		if res := l.scan(t, c); res.Younger != nil || res.Incomplete != "" {
+		if res := l.scan(t, c); res.counts() || false {
 			t.Fatalf("before start %d: %+v", n, res)
 		}
 		l.launch(t, c, n)
@@ -221,33 +223,41 @@ func TestRcl5dEmptyDirectories(t *testing.T) {
 	l.naming(t) // the present journal, 66: younger than every loss that was noted
 	res := l.scan(t, c)
 	r := &Receiver{cfg: Config{Backend: c, Self: launchOf(selfNode)}, noted: map[record.OriginStream]bool{}}
-	noted, err := r.ownNoted(t.Context())
-	t.Logf("the note's file is gone, its directory is there: incomplete %q, proof %+v; the receiver lists %d own journals with a note", res.Incomplete, res.Younger, len(noted))
+	noted, err := r.streamsBelow(t.Context(), lostRoot, nil)
+	if res.counts() {
+		t.Errorf("the note's file is gone, its directory is there, and the disk counts; the receiver lists %d journals with a note", len(noted))
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
 }
 
-// Random histories of one disk: starts, doubts and frames that name the present journal, cut off at any step, and the
-// loss of a note or of the list on a disk whose noting is whole. The rule: once the disk said that its noting is not
-// whole, or a doubt changed something or was noted, no journal begun up to then proves, ever. HFS_CL5_LONG=1 walks 1000 histories, not 80.
-func TestRcl5dHistories(t *testing.T) {
+// Random histories of one disk, the generated search of docs/spec/Checkpoints-W3-noted-disks.md (turned round on
+// 2026-12-25; it asked that no journal older than a loss proves). Starts, doubts, a doubt that fails and the node goes
+// on, a new copy, the mark, frames that name the present journal, the loss of one note or of two, each cut off at any
+// step. The rule: once the trace of a loss was durable the disk never counts again, unless a loss took all of
+// replica-lost-v3; and a copy takes a frame in a doubt only with the trace durable. HFS_CL5_LONG=1 walks 1000
+// histories, not 80. TestCl5TraceHistories is its name in the spec.
+func TestRcl5dHistories(t *testing.T) { cl5TraceHistories(t) }
+
+func TestCl5TraceHistories(t *testing.T) { cl5TraceHistories(t) }
+
+func cl5TraceHistories(t *testing.T) {
 	t.Parallel()
-	proofs, incomplete, cuts, wrong := 0, 0, 0, 0
+	var n cl5Counts
 	seeds := uint64(80)
 	if os.Getenv("HFS_CL5_LONG") != "" {
 		seeds = 1000
 	}
 	for seed := range seeds {
-		if rcl5dHistory(t, seed, &proofs, &incomplete, &cuts) {
-			continue
-		}
-		if wrong++; wrong == 3 {
+		h := &cl5History{t: t, seed: seed, n: &n}
+		if h.run(); t.Failed() {
+			t.Logf("seed %d: %s", seed, strings.Join(h.did, ", "))
 			break
 		}
 	}
-	t.Logf("%d looks with a proof, %d with a noting that is not whole, %d cuts", proofs, incomplete, cuts)
-	if proofs < 50 || incomplete < 50 || cuts < 50 {
+	t.Logf("%d looks at a disk that counts, %d at one with the trace, %d cuts, %d doubts that left no trace (the gap), %d times all of the trace was lost, %d frames of a new copy in a doubt", n.counts, n.refused, n.cuts, n.gap, n.allLost, n.newCopy)
+	if n.counts < 50 || n.refused < 50 || n.cuts < 50 || n.gap == 0 || n.allLost == 0 || n.newCopy == 0 {
 		t.Error("the histories show too little")
 	}
 }
@@ -285,143 +295,243 @@ func rcl5dStart(t *testing.T, c *vfstest.Cut, n byte, before []byte, cut func())
 	return Open(t.Context(), Config{Backend: c, Self: self, Authority: authority(), Volume: id(2), Own: own, OwnStream: rcl5dOwn(n), Earlier: earlier, Interval: 1})
 }
 
-func rcl5dHistory(t *testing.T, seed uint64, proofs, incomplete, cuts *int) bool {
-	r := rand.New(rand.NewPCG(seed, 4))
-	modes := []vfs.LossMode{vfs.Lose, vfs.Keep}
-	names := modes[r.IntN(2)]
-	sim, err := vfs.NewSimulator(vfs.Config{DataLoss: modes[r.IntN(2)], NamespaceLoss: names})
-	if err != nil {
-		t.Fatal(err)
+type cl5Counts struct{ counts, refused, cuts, gap, allLost, newCopy int }
+
+// cl5History is one history. traced: a look saw the trace, and no loss took all of it since. doubt: this launch is in a
+// doubt, noted or not.
+type cl5History struct {
+	t      *testing.T
+	seed   uint64
+	n      *cl5Counts
+	r      *rand.Rand
+	c      *vfstest.Cut
+	l      *notedLab
+	ids    []int
+	before []byte
+	launch int
+	traced bool
+	marked bool // the mark was begun
+	stuck  bool // a doubt could not be noted: the open copy takes no frame in this launch
+	doubt  bool
+	copies byte
+	did    []string
+}
+
+// look asks the scan. durable: every change so far was synced or a power cut is behind it; only then a trace that is
+// seen is one that stays.
+func (h *cl5History) look(durable bool) {
+	q := tornwitness.Question{Stream: h.l.f.stream, Sequence: uint64(len(h.l.f.frames) + 1)}
+	res, err := tornwitness.Scan(h.t.Context(), h.c, q, nil)
+	if err != nil && !h.marked { // this lab's journal names are no names for the mark's reader: with it the disk is unread
+		h.t.Fatalf("seed %d: the disk cannot be read: %v", h.seed, err)
 	}
-	c := &vfstest.Cut{Simulator: sim, Left: -1}
-	l := &notedLab{f: newForeign(t, origins[0])}
-	ids := r.Perm(20) // a journal's name says nothing of its age
-	born := map[string]int{}
-	var before []byte
-	launch := -1
-	older := map[string]bool{} // the own journals that had a file when the disk showed a loss, or a doubt was noted
-	var did []string
-	mark := func() {
-		here, err := l.r.streamsBelow(t.Context(), originRoot, nil)
+	if err == nil && res.Unproved() == "" {
+		if h.n.counts++; h.traced {
+			h.t.Errorf("seed %d: the disk had the trace of a loss and counts again:\n%s", h.seed, namesBelow(h.t, h.c, lostRoot))
+		}
+		return
+	}
+	if h.n.refused++; durable {
+		h.traced = true
+	}
+}
+
+// start is one start; false: the power went.
+func (h *cl5History) start(cut bool) bool {
+	h.launch++
+	n := byte(100 + h.ids[h.launch])
+	rcv, err := rcl5dStart(h.t, h.c, n, h.before, func() {
+		if cut {
+			h.c.Left, h.c.Part = h.r.IntN(4+h.r.IntN(36)), h.r.IntN(3)
+		}
+	})
+	h.before = append(h.before, n)
+	h.c.Left = -1
+	if h.c.Hit {
+		return false
+	}
+	if err != nil {
+		h.t.Fatalf("seed %d, %s: %v", h.seed, strings.Join(h.did, ", "), err)
+	}
+	h.l.r, h.l.last, h.doubt, h.stuck = rcv, n, false, false
+	return true
+}
+
+// up starts until a start comes through.
+func (h *cl5History) up(cut bool) {
+	for !h.start(cut) {
+		h.crash("start, cut")
+		cut = false
+	}
+	h.did = append(h.did, "start")
+	h.l.sent = int(h.l.r.Status(h.l.f.stream).Through)
+}
+
+func (h *cl5History) crash(what string) {
+	h.n.cuts++
+	h.did = append(h.did, what)
+	h.c.Crash()
+	h.c.Hit = false
+	h.look(true)
+}
+
+// noteDoubt: a doubt that is noted, that the power cuts, or that fails at a write and the node goes on.
+func (h *cl5History) noteDoubt() {
+	kind := h.r.IntN(4)
+	if kind > 0 {
+		h.c.Left, h.c.Part = h.r.IntN(30), h.r.IntN(3)
+	}
+	err := h.l.r.NoteDoubt(h.t.Context())
+	h.c.Left, h.doubt = -1, true
+	switch {
+	case !h.c.Hit && err != nil:
+		h.t.Fatal(err)
+	case !h.c.Hit:
+		h.did = append(h.did, "doubt")
+		if h.look(true); !h.traced {
+			h.t.Errorf("seed %d: a doubt was noted and the disk counts", h.seed)
+		}
+	case kind == 1: // no power cut: the write failed, as on a full disk
+		h.c.Hit, h.stuck, h.did = false, true, append(h.did, "doubt, fails")
+		if !strings.Contains(err.Error(), "What to do") {
+			h.t.Errorf("seed %d: the failed noting does not say what to do: %v", h.seed, err)
+		}
+	default:
+		was := h.traced
+		h.crash("doubt, cut")
+		if !was && !h.traced {
+			h.n.gap++
+		}
+		h.up(h.r.IntN(2) == 0)
+	}
+}
+
+// newCopy: a journal of another node comes for the first time. In a doubt it takes a frame only behind the trace.
+func (h *cl5History) newCopy() {
+	h.copies++
+	x := newForeign(h.t, origins[1])
+	x.stream.Journal = id(200 + h.copies)
+	_, err := h.l.r.Ingest(h.t.Context(), id(30), x.next())
+	if err == nil {
+		err = h.l.r.Flush(h.t.Context())
+	}
+	h.did = append(h.did, fmt.Sprintf("a new copy (%v)", err == nil))
+	if err != nil || !h.doubt {
+		return
+	}
+	h.n.newCopy++
+	h.c.Crash() // what is durable now
+	if h.look(true); !h.traced {
+		h.t.Errorf("seed %d: a new copy took a frame in a doubt, and the disk has no trace", h.seed)
+	}
+	h.up(false)
+}
+
+// mark: the operator's mark of the present own journal, on the stopped node, cut or not.
+func (h *cl5History) mark() {
+	s := rcl5dOwn(h.l.last)
+	raw, err := tornwitness.ShortMark{Journal: tornwitness.StreamText(s), EndsAt: 0, Made: "2026-12-25T00:00:00Z", Starts: "1", Why: "a test"}.Encode()
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	cut := h.r.IntN(2) == 0
+	if cut {
+		h.c.Left, h.c.Part = h.r.IntN(30), h.r.IntN(3)
+	}
+	h.marked = true
+	_, err = MarkLost(h.t.Context(), h.c, s, "why\n", raw)
+	h.c.Left = -1
+	if h.c.Hit {
+		h.crash("mark, cut")
+	} else if err != nil {
+		h.t.Fatal(err)
+	} else if h.did = append(h.did, "mark"); true {
+		if h.look(true); !h.traced {
+			h.t.Errorf("seed %d: a marked disk counts", h.seed)
+		}
+	}
+	h.up(h.r.IntN(2) == 0)
+}
+
+// lose takes one note from the disk, or two, or, rarely, all of replica-lost-v3: the loss without a trace.
+func (h *cl5History) lose() {
+	noted, err := h.l.r.streamsBelow(h.t.Context(), lostRoot, nil)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if len(noted) == 0 {
+		return
+	}
+	h.r.Shuffle(len(noted), func(i, j int) { noted[i], noted[j] = noted[j], noted[i] })
+	n := min(1+h.r.IntN(2), len(noted))
+	all := h.r.IntN(8) == 0
+	if all {
+		n = len(noted)
+	}
+	for _, s := range noted[:n] {
+		rcl5dLose(h.t, h.c, s)
+	}
+	h.did = append(h.did, fmt.Sprintf("%d notes of %d are lost", n, len(noted)))
+	if all && cl5LoseTree(h.t, h.c) {
+		h.traced, h.marked, h.did = false, false, append(h.did, "all of the trace is lost")
+		h.n.allLost++
+	}
+	h.look(false)
+	h.up(h.r.IntN(3) > 0) // a disk loses something and the node starts again
+}
+
+// cl5LoseTree removes what is left below lostRoot, and lostRoot; false if a file is in the way.
+func cl5LoseTree(t *testing.T, c *vfstest.Cut) bool {
+	var walk func(dir string) bool
+	walk = func(dir string) bool {
+		names, err := listNames(t.Context(), c, dir)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, s := range here {
-			if names, err := listNames(t.Context(), c, segment.OriginDirectory(s)); err != nil || len(names) > 0 {
-				older[streamSuffix(s)] = true
+		for _, name := range names {
+			if !walk(dir + "/" + name) {
+				return false
 			}
 		}
+		return errors.Join(c.SyncDir(t.Context(), dir), c.Rmdir(t.Context(), dir), c.SyncDir(t.Context(), path.Dir(dir))) == nil
 	}
+	return walk(lostRoot)
+}
 
-	look := func() bool {
-		res := l.scan(t, c)
-		if res.Younger != nil {
-			*proofs++
-			if older[res.Younger.Journal] {
-				t.Errorf("seed %d: the journal of launch %d proves, and it is older than a loss that the disk showed: %s\n%s", seed, born[res.Younger.Journal], strings.Join(did, ", "), notesBelow(t, c))
-				return false
-			}
-		}
-		if res.Incomplete != "" {
-			*incomplete++
-			mark()
-		}
-		return true
+func (h *cl5History) run() {
+	h.r = rand.New(rand.NewPCG(h.seed, 4))
+	modes := []vfs.LossMode{vfs.Lose, vfs.Keep}
+	names := modes[h.r.IntN(2)]
+	sim, err := vfs.NewSimulator(vfs.Config{DataLoss: modes[h.r.IntN(2)], NamespaceLoss: names})
+	if err != nil {
+		h.t.Fatal(err)
 	}
-	start := func(cut bool) bool { // false: the power went
-		launch++
-		n := byte(100 + ids[launch])
-		born[streamSuffix(rcl5dOwn(n))] = launch
-		rcv, err := rcl5dStart(t, c, n, before, func() {
-			if cut {
-				c.Left, c.Part = r.IntN(4+r.IntN(36)), r.IntN(3) // mostly early, where a noting begins
-			}
-		})
-		before = append(before, n)
-		c.Left = -1
-		if c.Hit {
-			return false
-		}
-		if err != nil {
-			t.Fatalf("seed %d, %s: %v", seed, strings.Join(did, ", "), err)
-		}
-		l.r, l.last = rcv, n
-		return true
-	}
-	up := func(cut bool) {
-		for !start(cut) {
-			*cuts++
-			did = append(did, "start, cut")
-			c.Crash()
-			c.Hit, cut = false, false
-			if !look() {
-				return
-			}
-		}
-		did = append(did, "start")
-		l.sent = int(l.r.Status(l.f.stream).Through)
-	}
-	up(false)
-	l.f.next()
-	l.send(t)
-	for launch < 16 && len(did) < 24 {
-		switch step := r.IntN(10); {
+	h.c, h.l = &vfstest.Cut{Simulator: sim, Left: -1}, &notedLab{f: newForeign(h.t, origins[0])}
+	h.ids, h.launch = h.r.Perm(20), -1 // a journal's name says nothing of its age
+	h.up(false)
+	h.l.f.next()
+	h.l.send(h.t)
+	for h.launch < 16 && len(h.did) < 24 && !h.t.Failed() {
+		switch step := h.r.IntN(12); {
 		case step < 3:
-			up(r.IntN(2) == 0)
-		case step < 6:
-			did = append(did, "name")
-			l.naming(t)
+			h.up(h.r.IntN(2) == 0)
+		case step < 5 && h.stuck:
+			if _, err := h.l.r.Ingest(h.t.Context(), id(30), h.l.f.next()); err == nil {
+				h.t.Errorf("seed %d: the open copy takes a frame after a doubt that could not be noted", h.seed)
+			}
+			h.l.f.frames = h.l.f.frames[:len(h.l.f.frames)-1]
+		case step < 5:
+			h.did = append(h.did, "name")
+			h.l.naming(h.t)
 		case step < 8:
-			old, cut := notesBelow(t, c), r.IntN(3) > 0
-			if cut {
-				c.Left, c.Part = r.IntN(30), r.IntN(3)
-			}
-			err := l.r.NoteDoubt(t.Context())
-			c.Left = -1
-			if !c.Hit {
-				if err != nil {
-					t.Fatal(err)
-				}
-				did = append(did, "doubt")
-				mark()
-				break
-			}
-			*cuts++
-			c.Crash()
-			c.Hit, did = false, append(did, "doubt, cut")
-			if notesBelow(t, c) != old {
-				mark()
-			}
-			if !look() {
-				return false
-			}
-			up(r.IntN(2) == 0)
+			h.noteDoubt()
+		case step < 9:
+			h.newCopy()
+		case step < 10:
+			h.mark()
 		default:
-			res := l.scan(t, c)
-			if res.Noted == 0 || res.Incomplete != "" {
-				continue
-			}
-			listed, err := l.r.readNotedOwn(t.Context())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(listed) == 0 || r.IntN(4) == 0 {
-				did = append(did, "the list is lost")
-				if err := errors.Join(c.Unlink(t.Context(), notedOwnFile), c.SyncDir(t.Context(), lostRoot)); err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				did = append(did, "a note is lost")
-				rcl5dLose(t, c, listed[r.IntN(len(listed))])
-			}
-			if !look() {
-				return false
-			}
-			up(r.IntN(3) > 0) // a disk loses something and the node starts again
+			h.lose()
 		}
-		if t.Failed() || !look() {
-			return false
-		}
+		h.look(false)
 	}
-	return true
 }

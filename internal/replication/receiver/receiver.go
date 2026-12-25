@@ -190,7 +190,6 @@ type Receiver struct {
 	kept      []KeptAside
 	noted     map[record.OriginStream]bool // the note of a loss is durable (lostnote.go)
 	doubt     bool                         // see NoteDoubt
-	ownToo    map[record.UUID]bool         // the nodes with a journal in the own tree; MarkLost: and of the marked journal
 }
 
 // Open re-derives every copy and checkpoint from durable state alone: it
@@ -201,9 +200,6 @@ func Open(ctx context.Context, cfg Config) (*Receiver, error) {
 		return nil, err
 	}
 	r := &Receiver{cfg: cfg, copies: replicaBackend{cfg.Backend}, vol: vol, streams: map[record.OriginStream]*copyState{}, departed: map[record.OriginStream]*copyState{}, noted: map[record.OriginStream]bool{}, ownNext: 1, budget: checkpointBudget(cfg.OwnLimits)}
-	if err := r.finishNoting(ctx); err != nil { // before anything else (lostnote.go)
-		return nil, err
-	}
 	if r.ownCursor, err = cfg.Own.Cursor(ctx, nil); err != nil {
 		return nil, err
 	}

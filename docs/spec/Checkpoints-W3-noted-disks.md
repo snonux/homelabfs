@@ -1,82 +1,93 @@
-# What a disk holds after a loss, and what each tool says (task cl5)
+# The proof that a cut frame was never secured, and its check (task cl5)
 
-Part of [W3 daemon retention](Checkpoints-W3-daemon-retention.md#a-disk-that-noted-a-loss-proves-or-is-no-witness),
-which has the reasons. Read this before changing `tornwitness.Scan`, `Result.Unproved`,
-receiver's `noteAll` or `finishNoting`, `receiver.MarkLost` or the plan of
-`journal-repair-tail`. 2026-12-25, task cl5-l1 (`REVIEW-cl5.md`, parts 2 to 5); **OPEN until
+Part of [W3 daemon retention](Checkpoints-W3-daemon-retention.md#a-disk-with-the-trace-of-a-loss-is-no-witness).
+Read this before changing `tornwitness.Scan`, `Result.Unproved`, the receiver's notes of
+a loss or the plan of `journal-repair-tail`. 2026-12-25, task cl5-l1 (`REVIEW-cl5.md`,
+parts 2 to 5, and the owner's order of that day to turn the question round); **OPEN until
 reviewed**, and the repair stays for disposable data only.
 
 ## The rule
 
-**Anything below `replica-lost-v3` says that the disk lost data. Such a disk is a witness for
-a journal of another node only if its list names exactly the journals that have a note, and a
-whole frame of its copy, before the cut one, is a frontier with a durable frame of an own
-journal that is on the disk and has no note. A marked disk is never one.** Everything else
-is refused; no flag changes that.
+**Frame n at the cut end of a node's own journal was never secured by any node if all of
+this is shown, and `journal-repair-tail` cuts only then: every node of the cluster gave a
+witness of this build's format, read from its whole disk with replication stopped; the
+origin's disk has frame n only as the half frame that ends the journal; no disk names
+frame n or a later one of that journal, as a file, a confirmation or in a checkpoint; and
+no disk, the origin's own included, has the directory `replica-lost-v3`.**
 
-- **A note** of a journal is its directory `replica-lost-v3/<journal>`, with any file or
-  none. A power cut can leave any of these, and each was begun because of a loss.
-- **The list** is `replica-lost-v3/noted-own`, format `homelabfs.journal-noted-own/2`: every
-  journal with a note, own or copy (format 1, of builds that were never merged, named the
-  own ones only and reads as a list that is not whole). A noting writes it last.
-- **Whole** means: the list can be read, each name in it has a note, each note is named.
-- **The order of a noting** (start, doubt, loss, mark): notes of the own journals that the
-  list lacks; of the own ones that it names; of the copies; the list; and only then a
-  frame for a copy, or the mark.
+Everything else is refused, also where a repair would be possible, and no flag changes
+that. The rule does not ask what a disk lost. It asks for the one state that a node leaves
+which never saw a loss, a doubt or a mark, since only that node's "I have no such frame"
+means "I never had it".
 
-## The table
+- **The trace.** Before a daemon takes a frame for a copy after a loss or in a doubt, and
+  before `--mark-lost` writes anything else, `replica-lost-v3` is made and synced into the
+  journal root. Nothing ever removes it. So it is there from the first durable change of
+  any noting, whatever a power cut or a later loss leaves of the notes below it.
+- **What goes out with this rule** (it was on `cl5-l1` only, never on `main`): the proof
+  that a copy is younger than a noting, the list `noted-own`, the start that finished a
+  noting, and the order of notes that the list needed. Each look of the review found one
+  more state in which that proof was wrong.
+- **What the rule leaves to repair.** A cut end on a cluster whose disks never noted
+  anything: the common case of one power cut. On a node that once noted a loss or a doubt,
+  or was marked, nothing: not its own journals, and no journal of another node that asks
+  it as a witness, for as long as that data directory lives. The mark
+  (`--mark-lost`) therefore opens no repair any more; it stays as the operator's record
+  that a journal is short, which the status shows.
+- **What a person does after a refusal.** Nothing to the journal: the cut end stays as
+  it is, and what was refused is not made possible by a flag. A way to make such a node
+  count again is not built; it would be a new, empty data directory for that node, with
+  the old one kept, and is a task of its own. Moving `replica-lost-v3` away by hand
+  makes a false witness and is the one thing never to do.
 
-"Start" is `receiver.Open`, "mark" is `journal-repair-tail --mark-lost`, "repair" is the
-plan's answer to this disk as a witness for a journal of another node. Rows 2 to 9 and 13
-can be what one loss and a cut noting leave, or what a second loss leaves of a whole
-noting; the tools do not tell these apart and do not have to.
+## The table: what a disk can hold, and what each says
 
-| # | Below `replica-lost-v3` | Scan | Start | Mark | Repair |
+The check of the rule. "Start" is `receiver.Open` and what the daemon does then, "mark" is
+`journal-repair-tail --mark-lost`, "repair" is the plan's answer to this disk, as the
+origin or as a witness.
+
+| # | In the journal root | Scan | Start | Mark | Repair |
 |---|---|---|---|---|---|
-| 1 | no such directory | no trace | nothing | whole noting, then the mark | **witness** |
-| 2 | the directory, empty or with directories that lead to no note | trace, not whole | notes every journal, writes the list | as start, then the mark | refuses: start this build's daemon there once |
-| 3 | notes, no list (a build before the list; a cut first noting; the list lost) | trace, not whole | as 2 | as 2 | as 2 |
-| 4 | a temporary file of the list, no list | trace, not whole | as 2 | as 2 | as 2 |
-| 5 | a list that cannot be read (half, empty, another format, format 1) | trace, not whole: cannot be read | fails, `ErrNotingUnfinished`: move the file away, keep it, start again | refuses with the same words | refuses: move the file away, then start the daemon once |
-| 6 | a whole list that names a journal without a note (one note lost, or all: P1) | trace, not whole | as 2, the journals that the list lacks first (N1) | as 2 | as 2 |
-| 7 | a note, a note's empty directory or a temporary file in it, of a journal that the list lacks | trace, not whole | as 2 | as 2 | as 2 |
-| 8 | list and notes agree; no frame of the copy proves (no copy; no frontier; a frontier with durable 0, P3; one in another tree; it names a journal with a note, of another node, or not on the disk) | trace, whole, no proof | nothing | the mark | refuses: no way out for this cut end; later journals can prove |
-| 9 | list and notes agree; a frame proves | trace, whole, `younger` | nothing | the mark | **witness**, and the plan prints the proof |
-| 10 | a whole mark, with anything else | `marked` | nothing more | says that it is marked | refuses for good: a marked disk is no witness |
-| 11 | a mark that cannot be read | the disk cannot be read | starts (it reads no mark) | refuses | refuses: move the file away, keep it, make the mark again with `--stream NAME` |
-| 12 | a note of the journal in question itself | `lost` | nothing | the mark | refuses for good for this journal |
-| 13 | a file where a directory belongs, or a file outside a journal's directory other than the list | the disk cannot be read | fails if it has to note, and says: move it away or make room, start again (P2) | refuses with the same words | refuses, by the file's name |
+| 1 | no `replica-lost-v3` | no trace | nothing; a loss or doubt makes row 2 before a frame is taken | makes row 2, notes, then the mark | **counts** |
+| 2 | the directory, empty (a noting cut after its first step; every note lost later) | trace | nothing | notes, then the mark | refuses for good |
+| 3 | notes of some journals, whole, as a temporary file only, or as an empty directory | trace (and `lost` for the journal in question) | nothing; the next loss or doubt notes the rest | notes the rest, then the mark | refuses for good |
+| 4 | notes and a whole mark | trace, `marked` | nothing | says that it is marked | refuses for good |
+| 5 | a mark that cannot be read | the disk cannot be read | nothing | refuses | refuses, by the file's name: move it away, keep it, mark again; row 3 after that |
+| 6 | a file where a note's directory belongs, or any other file that is no note | the disk cannot be read | a noting fails, no copy takes a frame, and the error says what to do (P2) | refuses with the same words | refuses, by the file's name |
+| 7 | `replica-lost-v3` is a file, not a directory | the disk cannot be read | as 6 | as 6 | as 6 |
 
-The own journal of row 9 may end in a cut frame; an empty directory of it, or none, is row
-8. A temporary file beside a whole list changes nothing. A journal's copy that is missing
-on a disk of row 1 is the word of a node that never had it, as before.
+What else lies on the disk (own journals, copies, whole, older, half or missing; one loss
+or two) changes no row: the rule does not look at it for this question. The other
+refusals of the repair (a disk that names the frame, a short copy, a file that cannot be
+read) stay as they are and only refuse more.
 
-## Losses without a trace
+## The loss without a trace
 
-Two rows hold data that was lost and are witnesses all the same, because no byte on the
-disk tells them from an honest one. The owner of the data has to accept both before the
-repair is used on data that is not disposable:
+One state holds a loss and counts all the same, because no byte on the disk tells it from
+an honest one: **row 1 after a loss**. The owner of the data has to accept it before the
+repair is used on data that is not disposable. It comes about in three ways:
 
-- **Row 1 after a loss.** The loss took a whole copy with its directory, nothing was
-  confirmed of it in a checkpoint that is left, and no daemon noted anything; or the loss
-  took all of `replica-lost-v3` with it.
-- **Row 9 after a later loss that changed nothing below `replica-lost-v3`.** The noting
-  for it never made a durable change: no daemon saw the loss; the power went before the
-  first change of the noting; or the noting failed at its first write, as on a full disk,
-  and the next start could read its closure store and had forgotten the doubt. Then an own
-  journal that is older than this loss has no note and proves.
+- no daemon saw the loss, and nothing that is left names what is gone;
+- a daemon saw it, and the power went, or the disk was full, before `replica-lost-v3`
+  was durable: then no copy took a frame in that launch, and the next start must see
+  the loss or the doubt again to note it;
+- a later loss took `replica-lost-v3` itself, with everything below it.
 
-## The test of all rows
+## The checks
 
-`TestCl5AllRows` (`internal/recovery/tornwitness`) builds every disk that these parts
-give: the note of an own older journal (missing, whole, a temporary file only, an empty
-directory), of the journal that could prove, of another copy and of the journal in
-question (each there or not); the list (missing, exact, without one name, with one name
-too many, of format 1, half, a temporary file only); the mark (missing, whole, half); the
-own journal that the frame names (whole, cut end, empty directory, missing); the copy
-(with a durable frontier, with frontier 0, without one, missing); and the empty tree. For
-each it asks the predicate that the plan uses (`Result.Unproved`): a disk is a witness only
-if it is exactly what an honest node leaves, row 1 or row 9. So a row that was not thought
-of is refused, and the two losses without a trace are the only way to a wrong cut.
-`TestNotedOwnPowerCuts`, `TestRcl5d*` and `TestRcl5e*` cut the power in the notings that
-lead to these rows.
+- `TestCl5AllRows` (`internal/recovery/tornwitness`) builds every disk that these parts
+  give: each note (missing, whole, a temporary file only, an empty directory) of an own
+  older journal, an own later one, a copy and the journal in question; a stray list file
+  (missing, whole, half, as a temporary file); the mark (missing, whole, half); the own
+  later journal (whole, cut end, empty directory, missing); the copy (with a frontier that
+  names the own journal, with frontier 0, without, missing); the empty directory. A disk
+  counts only if nothing of these is there.
+- `TestCl5TraceHistories` (`internal/replication/receiver`) is the generated search: random
+  orders of start, doubt, noted loss, mark, a new copy, the loss of each file below
+  `replica-lost-v3` alone, two losses, and a power cut at a random step of each. After
+  every step it asks the scan: once the trace was durable it is there for good, and a
+  copy took a frame in a doubt or after a loss only with the trace durable.
+- The real commands: `TestCl5*`, `TestRcl5*` in `internal/daemoncli`; the tests that asked
+  for a repair on a noted or marked node are turned round and say so. Format 8 against the
+  builds before it, both ways: `TestCl5Format8AndOlderBuilds` and the three older guards
+  (`HFS_CL5_OLD`).

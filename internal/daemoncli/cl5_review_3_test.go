@@ -249,8 +249,9 @@ func TestRcl5cNotedHistories(t *testing.T) {
 			})
 		}
 	})
-	if !t.Failed() && proved.Load() == 0 {
-		t.Errorf("this shows little: %d plans with the word of a disk that noted a loss", proved.Load())
+	// Turned round on 2026-12-25: such plans had to be among them, each with a proof. Now there is none.
+	if proved.Load() != 0 {
+		t.Errorf("%d plans were made with the word of a disk that noted a loss", proved.Load())
 	}
 }
 
@@ -373,7 +374,7 @@ func TestRcl5cM1_TheNotesWereCutOff(t *testing.T) {
 		s.rcl5Copy(0, 1, ofA, 5) // the next start: A's journal comes again
 		planned, said := s.cl5Repair(0, ofA, 6, false)
 		_, err := os.Stat(filepath.Join(filepath.Dir(s.framePath(1, "replica-lost-v3", ofB, 1)), "lost"))
-		if _, w := s.witness(1, ofA, 6); planned && w.Disk.Noted > 0 {
+		if _, w := s.witness(1, ofA, 6); planned && w.Disk.Trace != "" {
 			if wrong = append(wrong, left); len(wrong) == 1 {
 				t.Errorf("cut at change %d, and B's old journal has no note (%v): frame 6, which B had synced, is set aside:\n%s", left, err, said)
 			}
@@ -407,8 +408,8 @@ func TestRcl5cM2_AHealthyDiskIsSaidToHaveNotedALoss(t *testing.T) {
 	s, _, ofA := rcl5OldName(t)
 	s.rcl5Copy(0, 1, ofA, 5)
 	planned, said := s.cl5Repair(0, ofA, 6, false)
-	if _, w := s.witness(1, ofA, 6); !planned || w.Disk.Noted != 0 {
-		t.Fatalf("noted %d: %s", w.Disk.Noted, said)
+	if _, w := s.witness(1, ofA, 6); !planned || w.Disk.Trace != "" {
+		t.Fatalf("trace %q: %s", w.Disk.Trace, said)
 	}
 	if at := strings.Index(said, "it noted a loss"); at >= 0 {
 		t.Errorf("%.200s", said[at:])
@@ -572,17 +573,20 @@ func TestRcl5cRightRepairs(t *testing.T) {
 				last := s.lastFrame(m, streams[m])
 				s.tear(m, streams[m], last+1, nextFrame(t, streams[m], last+1), 150)
 				planned, said := s.cl5Repair(m, streams[m], last+1, false)
-				if m == 1 && !planned && round > 0 {
-					t.Errorf("round %d: B's own journal after its loss: %s", round, said)
-				}
+				// Turned round on 2026-12-25 (docs/spec/Checkpoints-W3-noted-disks.md): B's own journal after its loss was
+				// repaired, and A's journal with a proof on B. Now B has the trace from its loss on, and no journal of
+				// the cluster is repaired while B is asked.
 				_, w := s.witness(1, streams[0], last+1)
-				if m == 0 && round > 0 && proof && (!planned || w.Disk.Younger == nil) {
-					t.Errorf("round %d: A's journal that began after B's loss: %s", round, said)
+				if round > 0 && w.Disk.Trace == "" {
+					t.Errorf("round %d: B's disk has no trace of its loss", round)
 				}
-				if m == 0 && w.Disk.Younger == nil && (planned || !strings.Contains(said, "noted a loss")) {
-					t.Errorf("round %d: A's journal without a proof: planned %v, %s", round, planned, said)
+				if w.Disk.Trace != "" && (planned || !strings.Contains(said, "noted a loss")) {
+					t.Errorf("round %d, %c's journal: B has the trace of a loss: planned %v, %s", round, 'A'+m, planned, said)
 				}
-				t.Logf("round %d, %c's journal, %d frames: planned %v; A's journal at B: noted %d, younger %+v", round, 'A'+m, last, planned, w.Disk.Noted, w.Disk.Younger)
+				if w.Disk.Trace == "" && !planned {
+					t.Errorf("round %d, %c's journal on a cluster without a trace: %s", round, 'A'+m, said)
+				}
+				t.Logf("round %d, %c's journal, %d frames: planned %v; B's trace: %q; A's word about B's journal is on B: %v", round, 'A'+m, last, planned, w.Disk.Trace, proof)
 				if err := os.Remove(s.framePath(m, "origin-v3", streams[m], last+1)); err != nil {
 					t.Fatal(err)
 				}

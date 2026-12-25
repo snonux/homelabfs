@@ -88,8 +88,8 @@ func journalMarks(root string) (out []admin.MarkedJournal, err error) {
 		case walkErr != nil:
 			fail(walkErr)
 			return nil // WalkDir goes on beside a directory that it could not read
-		case d.IsDir() || filepath.Dir(name) == tree && (d.Name() == tornwitness.NotedOwnName || strings.HasPrefix(d.Name(), "tmp-")):
-			return nil // also the list of the noted own journals, which is no note of a journal
+		case d.IsDir():
+			return nil
 		}
 		if files++; files > maxMarksRead {
 			return fmt.Errorf("more than %d notes; the rest was not read", maxMarksRead)

@@ -14,11 +14,11 @@ import (
 )
 
 // The test of all rows of docs/spec/Checkpoints-W3-noted-disks.md: every disk that the parts
-// below give, and for each the one question of the repair, whether this disk is a witness for
-// a journal of another node. It is one only if it is exactly what an honest node leaves: nothing
-// below replica-lost-v3 (row 1), or a whole noting and a frame that proves (row 9). cl5Row.honest
-// says that from the parts alone, without the scan. Whatever else a loss, a cut noting or a
-// second loss leaves is refused, also a row that nobody thought of.
+// below give, and for each the one question of the repair, whether this disk counts. It counts
+// only if nothing at all lies below replica-lost-v3 and the directory is not there (row 1):
+// cl5Row.honest says that from the parts alone, without the scan. Whatever else a loss, a
+// noting that was cut, a second loss or an earlier build leaves is refused, also a row that
+// nobody thought of.
 
 // cl5Row is one disk. The journals: old and young are of this disk's node, other is a copy of
 // a third node's journal, and torn, of another node, is the journal in question.
@@ -27,7 +27,7 @@ type cl5Row struct {
 	noteYoung bool
 	noteOther bool
 	noteTorn  bool
-	list      int // cl5Missing, cl5Exact, cl5Lacks, cl5TooMany, cl5Format1, cl5Half, cl5TmpOnly
+	list      int // a stray list file of an earlier build: cl5Missing, cl5Exact, cl5Lacks, cl5TooMany, cl5Format1, cl5Half, cl5TmpOnly
 	mark      int // cl5Missing, cl5Whole, cl5Half
 	young     int // the own journal that the copy's frame names: cl5Whole, cl5CutEnd, cl5EmptyDir, cl5Missing
 	copy      int // of torn: cl5Durable, cl5Frontier0, cl5NoFrontier, cl5Missing
@@ -52,12 +52,9 @@ const (
 
 var cl5Old, cl5Young, cl5Other, cl5Gone = streamBy(11, 22), streamBy(11, 21), streamBy(12, 24), streamBy(11, 23)
 
-// honest: the disk is what a node leaves that never noted anything, or whose last noting is
-// whole and older than the journal that the copy's durable frontier names.
+// honest: the disk is what a node leaves that never noted a loss, a doubt or a mark.
 func (r cl5Row) honest() bool {
-	nothing := r.noteOld == cl5Missing && !r.noteYoung && !r.noteOther && !r.noteTorn && r.list == cl5Missing && r.mark == cl5Missing && !r.emptyTree
-	noting := r.noteOld == cl5Whole && r.noteOther && !r.noteYoung && !r.noteTorn && r.list == cl5Exact && r.mark == cl5Missing
-	return nothing || noting && (r.young == cl5Whole || r.young == cl5CutEnd) && r.copy == cl5Durable
+	return r.noteOld == cl5Missing && !r.noteYoung && !r.noteOther && !r.noteTorn && r.list == cl5Missing && r.mark == cl5Missing && !r.emptyTree
 }
 
 // noted lists the journals with a note, in whichever state.
@@ -73,7 +70,8 @@ func (r cl5Row) noted() (out []record.OriginStream) {
 	return out
 }
 
-// cl5ListFile is the list in the format of the spec, written by hand.
+// cl5ListFile is the list of noted journals that builds of cl5-l1 wrote before the rule was
+// turned round (never merged). It is a stray file now: such a disk cannot be read.
 func cl5ListFile(format, field string, names []record.OriginStream) []byte {
 	texts := []string{}
 	for _, s := range names {
@@ -224,5 +222,5 @@ func TestCl5AllRows(t *testing.T) {
 
 // cl5Told is what a failure prints of a scan.
 func cl5Told(r Result) string {
-	return fmt.Sprintf("noted %d, incomplete %q, younger %v, marked %d, lost %q", r.Noted, r.Incomplete, r.Younger, len(r.Marked), path.Base(r.Lost))
+	return fmt.Sprintf("trace %q, marked %d, lost %q", r.Trace, len(r.Marked), path.Base(r.Lost))
 }

@@ -76,12 +76,13 @@ func askFirst(disk tornwitness.Result, journal, gone string, endsAt uint64) erro
 	return fmt.Errorf(`%w: nothing was written. Journal %s of this node ends at frame %d, and the mark can be made.
 It is for a journal of which another disk has more frames; this command cannot see whether that is so.
 The mark, for good, since nothing takes it back:
-  - puts the note of a loss to every journal on this disk (%d have one now): their cut ends stay as they are;
-  - makes this node no witness for a journal of another node: no cut end of the other nodes' journals is repaired again.
-What it opens: the journals that this node begins from now on can be repaired.
+  - puts the note of a loss to every journal on this disk;
+  - takes this node out of every repair: no cut end of its own journals, old or new, and none of
+    another node's journal that asks this node as a witness, is repaired again.
+What it opens: nothing. It is a record that this journal is short, which the status shows.
 If that is meant:
   homelabfs journal-repair-tail --config FILE --disposable-validation --mark-lost %s --ends-at %d%s --no-longer-a-witness`,
-		ErrJournalRefused, journal, endsAt, disk.Noted, journal, endsAt, gone)
+		ErrJournalRefused, journal, endsAt, journal, endsAt, gone)
 }
 
 // shortJournal finds the journal to mark. One that ends in half a frame or seal is taken: the

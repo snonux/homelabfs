@@ -145,7 +145,7 @@ func TestRcl5K5_TheFrameIsPutBackBehindTheMark(t *testing.T) {
 	young := s.writeEarlier(0, uuidN(207), 5)
 	s.tear(0, young, 6, nextFrame(t, young, 6), 150)
 	planned, said := s.cl5Repair(0, young, 6, false)
-	cl5Refused(t, planned, said, "has no copy of this journal")
+	cl5Refused(t, planned, said, "once noted a loss, a doubt or a mark" /* turned round on 2026-12-25: it said "has no copy of this journal" */)
 	five, err := os.ReadFile(s.framePath(0, "replica-v3", old, 5))
 	if err != nil {
 		t.Fatal(err)
@@ -380,7 +380,7 @@ func TestRcl5TwoShortNodes(t *testing.T) {
 	for _, m := range []int{1, 0, 2} {
 		stream, n := s.cl5Next(m, (m+1)%3)
 		planned, said := s.cl5Repair(m, stream, n, false)
-		cl5Refused(t, planned, said, "A marked disk is no witness for a journal of another node", "There is no way out")
+		cl5Refused(t, planned, said, "once noted a loss, a doubt or a mark", "There is no way out" /* turned round on 2026-12-25: it said "A marked disk is no witness for a journal of another node" */)
 	}
 }
 

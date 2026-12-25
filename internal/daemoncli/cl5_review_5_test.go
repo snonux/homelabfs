@@ -28,7 +28,7 @@ func TestRcl5eP1_ASecuredFrameIsSetAside(t *testing.T) {
 			}
 		}
 	}
-	if _, err := os.Stat(filepath.Join(lost, "noted-own")); err != nil {
+	if _, err := os.Stat(lost); err != nil { // the list went out on 2026-12-25; what stays is the directory, the trace
 		t.Fatal(err)
 	}
 	if planned, said = s.cl5Repair(0, ofA, 6, true); !planned {

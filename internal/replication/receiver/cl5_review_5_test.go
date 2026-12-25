@@ -6,6 +6,7 @@ package receiver
 import (
 	"errors"
 	"fmt"
+	"git.buetow.org/homelabfs/internal/recovery/tornwitness"
 	"os"
 	"path"
 	"strings"
@@ -40,6 +41,8 @@ func rcl5ePut(t *testing.T, c *vfstest.Cut, name string, raw []byte) {
 	}
 }
 
+// Cured by the rule of 2026-12-25 (docs/spec/Checkpoints-W3-noted-disks.md): there is no list any more, and what
+// stays when every note is gone is the directory replica-lost-v3 itself, the trace. As the reviewer wrote it:
 // P1. The second loss takes every note and leaves the list. The list names journal 62 and its note is gone, which
 // is the very sign that N1 keeps. But the scan asks for the list only if there is a note, so the disk looks as if it
 // had never lost anything. The start sees it.
@@ -47,18 +50,21 @@ func TestRcl5eP1_TheListAloneIsNoSignForTheScan(t *testing.T) {
 	c, l := rcl5eDisk(t), &notedLab{}
 	l.prepare(t, c, true)
 	rcl5dLose(t, c, rcl5dOwn(62))
-	if res := l.scan(t, c); res.Incomplete == "" {
+	if res := l.scan(t, c); res.Noted == 0 {
 		t.Fatalf("one note is gone: %+v", res)
 	}
 	rcl5dLose(t, c, l.f.stream)
-	if res := l.scan(t, c); res.Incomplete == "" {
-		t.Errorf("all notes are gone and the list is there: %d noted, incomplete %q; such a disk needs no proof", res.Noted, res.Incomplete)
+	if res := l.scan(t, c); res.Noted == 0 {
+		t.Errorf("all notes are gone and the directory is there: %d noted; such a disk counts", res.Noted)
 	}
 	l.launch(t, c, 64)
-	if res := l.scan(t, c); res.Noted == 0 || res.Incomplete != "" || res.Younger != nil {
+	if res := l.scan(t, c); res.Noted == 0 || false || res.counts() {
 		t.Errorf("the start did not see it: %+v", res)
 	}
 }
+
+// notedOwnFile is where the builds of cl5-l1 before 2026-12-25 kept their list of noted journals.
+const notedOwnFile = lostRoot + "/noted-own"
 
 // Place 1. The list is missing, or half, and the note of 62 is gone or there; 63 has none. The noting that a start
 // makes is cut off everywhere. Half a list refuses the start and changes nothing.
@@ -76,17 +82,16 @@ func TestRcl5eTheListIsMissingOrHalf(t *testing.T) {
 				if gone {
 					rcl5dLose(t, c, rcl5dOwn(62))
 				}
-				whole, err := readBounded(t.Context(), c, notedOwnFile, 1<<20)
-				if err != nil {
-					t.Fatal(err)
-				}
-				rcl5ePut(t, c, notedOwnFile, whole[:len(whole)/2])
+				// Turned round on 2026-12-25: half a list refused the start. The list of those builds is a stray
+				// file now: the start does not look at it and changes nothing, and the scan cannot read the disk.
+				rcl5ePut(t, c, notedOwnFile, []byte(`{"format": "homelabfs.journal-noted-own/1", "own": [`))
 				before := namesBelow(t, c, lostRoot)
-				if _, err := starts(t, c, 64, 63, 62); !errors.Is(err, ErrNotingUnfinished) || namesBelow(t, c, lostRoot) != before {
+				if _, err := starts(t, c, 64, 63, 62); err != nil || namesBelow(t, c, lostRoot) != before {
 					t.Fatalf("a start with half a list: %v", err)
 				}
-				if res := l.scan(t, c); res.Incomplete == "" || res.Younger != nil {
-					t.Fatalf("half a list: %+v", res)
+				q := tornwitness.Question{Stream: l.f.stream, Sequence: uint64(len(l.f.frames) + 1)}
+				if _, err := tornwitness.Scan(t.Context(), c, q, nil); !errors.Is(err, tornwitness.ErrUnread) {
+					t.Fatalf("half a list: %v", err)
 				}
 				if err := errors.Join(c.Rename(t.Context(), notedOwnFile, "kept"), c.SyncDir(t.Context(), lostRoot), c.SyncDir(t.Context(), "."), c.Unlink(t.Context(), "kept"), c.SyncDir(t.Context(), ".")); err != nil {
 					t.Fatal(err)
@@ -99,11 +104,11 @@ func TestRcl5eTheListIsMissingOrHalf(t *testing.T) {
 				return err
 			}, func(t *testing.T, c *vfstest.Cut) {
 				places++
-				if l.scan(t, c).Younger != nil {
+				if l.scan(t, c).counts() {
 					wrong++
 				}
 				l.launch(t, c, 66)
-				if res := l.scan(t, c); res.Younger != nil || res.Incomplete != "" || res.Noted == 0 {
+				if res := l.scan(t, c); res.counts() || false || res.Noted == 0 {
 					t.Fatalf("after the next start: %+v", res)
 				}
 			})
@@ -148,8 +153,8 @@ func TestRcl5eTheRepeatedNotingIsCut(t *testing.T) {
 				t.Fatal("the new copy has a frame and 63 has no note")
 			}
 		}
-		if res := l.scan(t, c); res.Younger != nil && changed {
-			t.Fatalf("%+v\n%s", res.Younger, notesBelow(t, c))
+		if res := l.scan(t, c); res.counts() && changed {
+			t.Fatalf("the disk counts:\n%s", notesBelow(t, c))
 		}
 	})
 	t.Logf("%d places, %d with a frame of the new copy", places, frames)
@@ -169,7 +174,14 @@ func TestRcl5eP2_ANoteThatCannotBeWritten(t *testing.T) {
 	said := map[string]error{"the doubt": l.r.NoteDoubt(t.Context())}
 	_, said["a new copy"] = l.r.Ingest(t.Context(), id(30), newForeign(t, origins[1]).next())
 	_, said["the open copy"] = l.r.Ingest(t.Context(), id(30), l.f.next())
-	_, said["the next start"] = starts(t, c, 63, 62)
+	// Turned round on 2026-12-25: the next start failed too. A start notes nothing any more; the scan of the repair
+	// refuses that disk by the file's name.
+	if _, err := starts(t, c, 63, 62); err != nil {
+		t.Errorf("the next start: %v", err)
+	}
+	if _, err := tornwitness.Scan(t.Context(), c, tornwitness.Question{Stream: l.f.stream, Sequence: 3}, nil); !errors.Is(err, tornwitness.ErrUnread) || !strings.Contains(err.Error(), in) {
+		t.Errorf("the scan: %v", err)
+	}
 	for name, err := range said {
 		t.Logf("%s: %v", name, err)
 		if err == nil {
@@ -210,8 +222,8 @@ func TestRcl5eP3_AJournalNamedBeforeItsFirstFrame(t *testing.T) {
 	l.last = 63
 	l.send(t)
 	res := l.scan(t, c)
-	if res.Younger != nil {
-		t.Errorf("a frame with the frontier 0 of 63 proves: %+v", res.Younger)
+	if res.counts() {
+		t.Errorf("after a noted doubt the disk counts, with a frame that has the frontier 0 of 63: %+v", res)
 	}
 }
 
@@ -255,14 +267,9 @@ func TestRcl5eOneRuleForOwn(t *testing.T) {
 						rcl5ePut(t, c, lostRoot+"/"+streamSuffix(s)+"/"+lossNote, []byte("why\n"))
 					}
 				}
-				names := [][]string{nil, {}, {streamSuffix(own)}, {streamSuffix(own), streamSuffix(other)}}[list]
-				if names != nil {
-					raw, err := segment.EncodeNotedOwn(names)
-					if err != nil {
-						t.Fatal(err)
-					}
+				if list > 0 { // the list of the builds before 2026-12-25, whatever it names: a stray file now
 					mkdirs(t, c, lostRoot)
-					rcl5ePut(t, c, notedOwnFile, raw)
+					rcl5ePut(t, c, notedOwnFile, []byte(strings.Repeat("x", list)))
 				}
 				return c, l
 			}
@@ -270,25 +277,29 @@ func TestRcl5eOneRuleForOwn(t *testing.T) {
 			for _, by := range []string{"start", "mark"} {
 				states++
 				c, l := build()
-				before, was := notesBelow(t, c), l.scan(t, c)
+				// Turned round on 2026-12-25: scan and receiver agreed on what is own and on a whole noting. Now there
+				// is one rule without "own": the disk counts only if nothing lies below replica-lost-v3, a start
+				// changes nothing there, and after a mark it never counts.
+				before := notesBelow(t, c)
+				clean := ownNote == 0 && copyNote == 0 && list == 0
+				q := tornwitness.Question{Stream: l.f.stream, Sequence: uint64(len(l.f.frames) + 1)}
+				if res, err := tornwitness.Scan(t.Context(), c, q, nil); clean != (err == nil && res.Unproved() == "") {
+					t.Errorf("%s: nothing below the tree: %v; the scan says %q, %v", what, clean, res.Unproved(), err)
+				}
 				if by == "start" {
 					l.launch(t, c, 63)
+					if notesBelow(t, c) == before {
+						left++
+					} else {
+						t.Errorf("%s: the start changed the notes", what)
+					}
 				} else if _, err := MarkLost(t.Context(), c, rcl5dOwn(62), "why\n", []byte("x")); err != nil {
 					t.Fatal(what, err)
 				} else if err := c.Unlink(t.Context(), lostRoot+"/"+streamSuffix(rcl5dOwn(62))+"/"+shortMark); err != nil {
 					t.Fatal(err)
 				}
-				res := l.scan(t, c)
-				if res.Incomplete != "" {
-					t.Errorf("%s, after the %s: %s", what, by, res.Incomplete)
-				}
-				if notesBelow(t, c) == before {
-					left++
-					if was.Incomplete != "" {
-						t.Errorf("%s: the %s sees nothing to do, the scan says %s", what, by, was.Incomplete)
-					}
-				} else if tree == 2 && notes(t, c, func() record.OriginStream { s := streamOf(stranger); s.Journal = id(91); return s }()) == 0 && ownNote != 1 {
-					t.Errorf("%s, after the %s: the stranger's own journal has no note", what, by)
+				if res, err := tornwitness.Scan(t.Context(), c, q, nil); (clean && by == "start") != (err == nil && res.Unproved() == "") {
+					t.Errorf("%s, after the %s: the scan says %q, %v", what, by, res.Unproved(), err)
 				}
 			}
 		}

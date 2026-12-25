@@ -57,9 +57,8 @@ func TestRcl5eTheStateOfN2InADaemon(t *testing.T) {
 	}
 	away(current, current+"-away")
 	w.nodes[roleA].r.retired = retiredState{}
-	w.copies.lifetime(153) // a whole noting, with the list
-	list := "replica-lost-v3/" + segment.NotedOwnName
-	if _, err := w.disk.Stat(t.Context(), list); err != nil {
+	w.copies.lifetime(153) // a whole noting; it ended with a list until 2026-12-25, now the directory is the trace
+	if _, err := w.disk.Stat(t.Context(), "replica-lost-v3"); err != nil {
 		t.Fatal(err)
 	}
 	away(current+"-away", current)

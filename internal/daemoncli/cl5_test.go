@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -98,8 +99,10 @@ func cl5Refused(t *testing.T, planned bool, said string, wants ...string) {
 }
 
 // The origin's side. Without a mark the journal that B begins after the loss is refused, and
-// the refusal prints the way out. With the mark that journal stays refused, since it was on the
-// disk then; the next one is repaired. If the old journal loses another frame, all is refused again.
+// the refusal prints the mark. With the mark that journal stays refused, since it was on the
+// disk then. Turned round on 2026-12-25 (docs/spec/Checkpoints-W3-noted-disks.md): the next one
+// was repaired; now a marked disk is in no repair, and its cut end stays. If the old journal
+// loses another frame, that is said too.
 func TestCl5TheMarkOpensLaterJournals(t *testing.T) {
 	s, old, _ := cl5Short(t)
 	first, n := s.cl5Next(1, 0)
@@ -117,11 +120,10 @@ func TestCl5TheMarkOpensLaterJournals(t *testing.T) {
 	}
 
 	later, n := s.cl5Next(1, 0)
-	if planned, said := s.cl5Repair(1, later, n, true); !planned {
-		t.Fatalf("a journal that began after the mark is refused:\n%s", said)
-	}
-	if _, err := os.Stat(s.framePath(1, "origin-v3", later, n)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("the cut frame is still there: %v", err)
+	planned, said = s.cl5Repair(1, later, n, true)
+	cl5Refused(t, planned, said, "once noted a loss, a doubt or a mark", "There is no way out", "What to do")
+	if _, err := os.Stat(s.framePath(1, "origin-v3", later, n)); err != nil {
+		t.Fatalf("the cut frame of the journal that began after the mark is gone: %v", err)
 	}
 	if _, err := os.Stat(s.framePath(1, "origin-v3", first, s.lastFrame(1, first))); err != nil {
 		t.Fatal("the journal with a note lost its end:", err)
@@ -152,15 +154,15 @@ func TestCl5AShortWitness(t *testing.T) {
 
 	later, n := s.cl5Next(0, 1)
 	planned, said = s.cl5Repair(0, later, n, false)
-	cl5Refused(t, planned, said, "has a copy of this journal without a note", "There is no way out")
+	cl5Refused(t, planned, said, "once noted a loss, a doubt or a mark", "There is no way out")
 	if err := os.RemoveAll(filepath.Dir(s.framePath(1, "replica-v3", later, 1))); err != nil {
 		t.Fatal(err)
 	}
 	planned, said = s.cl5Repair(0, later, n, false)
-	cl5Refused(t, planned, said, "has no copy of this journal", "There is no way out")
+	cl5Refused(t, planned, said, "once noted a loss, a doubt or a mark", "There is no way out")
 	ofC, n := s.cl5Next(2, 1)
 	planned, said = s.cl5Repair(2, ofC, n, false)
-	cl5Refused(t, planned, said, "A marked disk is no witness for a journal of another node")
+	cl5Refused(t, planned, said, "once noted a loss, a doubt or a mark", "There is no way out")
 }
 
 // What the mark refuses, and that a mark without its last file counts for nothing.
@@ -388,7 +390,7 @@ func TestCl5L2TheMarkAsksFirst(t *testing.T) {
 	if !errors.Is(err, ErrJournalRefused) {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	for _, want := range []string{"nothing was written", "ends at frame 4", "no witness for a journal of another node", "for good", "--mark-lost " + old.Journal.String() + " --ends-at 4 --no-longer-a-witness"} {
+	for _, want := range []string{"nothing was written", "ends at frame 4", "takes this node out of every repair", "What it opens: nothing", "for good", "--mark-lost " + old.Journal.String() + " --ends-at 4 --no-longer-a-witness"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the question does not say %q:\n%v", want, err)
 		}
@@ -466,27 +468,22 @@ func TestCl5M1NotesOfABuildOfToday(t *testing.T) {
 	}
 	s.rcl5Copy(0, 1, ofA, 5)
 	planned, said := s.cl5Repair(0, ofA, 6, false)
-	cl5Refused(t, planned, said, "its notes are not whole", "replica-lost-v3/noted-own", "there is no such file", "start the daemon of this build on that node once", "No flag")
-	if _, w := s.witness(1, ofA, 6); w.Disk.Incomplete == "" || w.Disk.Younger != nil {
+	// Turned round on 2026-12-25: the refusal said to start the daemon once, which finished the noting and wrote
+	// the list. Now the notes are the trace, the refusal is for good, and a start writes nothing.
+	cl5Refused(t, planned, said, "noted a loss", "There is no way out", "What to do")
+	if _, w := s.witness(1, ofA, 6); w.Disk.Trace == "" || w.Disk.Unproved() == "" {
 		t.Fatalf("B's witness: %+v", w.Disk)
 	}
-
-	list := filepath.Join(root, "replica-lost-v3", "noted-own")
 	s.restart(retentionServeOptions)
-	s.await("the list of B's noted journals", func() bool { _, err := os.Stat(list); return err == nil })
 	s.stop()
-	raw, err := os.ReadFile(list)
-	if err != nil || !strings.Contains(string(raw), ofB.Journal.String()) {
-		t.Fatalf("the start did not note B's old journal: %v\n%s", err, raw)
+	if _, err := os.Stat(filepath.Join(root, "replica-lost-v3", "noted-own")); err == nil {
+		t.Fatal("the start wrote a list")
 	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(s.framePath(1, "replica-lost-v3", ofB, 1)), "lost")); err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(filepath.Join(filepath.Dir(s.framePath(1, "replica-lost-v3", ofB, 1)), "lost")); err == nil {
+		t.Fatal("the start noted B's old journal")
 	}
 	planned, said = s.cl5Repair(0, ofA, 6, true)
-	cl5Refused(t, planned, said, "noted a loss", "none does", "There is no way out")
-	if _, w := s.witness(1, ofA, 6); w.Disk.Incomplete != "" || w.Disk.Younger != nil {
-		t.Fatalf("B's witness after the start: %+v", w.Disk)
-	}
+	cl5Refused(t, planned, said, "noted a loss", "There is no way out")
 }
 
 // REVIEW-cl5.md, M3: the mark takes --stream NAME with any end, so that the one command which
@@ -511,5 +508,42 @@ func TestCl5M3TheMarkTakesTheNameWithAnyEnd(t *testing.T) {
 	}
 	if out, err := s.command(1, "journal-repair-tail", append(mark, name, "--no-longer-a-witness")...); err != nil || !strings.Contains(out, "marked: journal") {
 		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// The witness of format 8 (docs/spec/Checkpoints-W3-noted-disks.md) and the builds before it,
+// on a cluster that never noted anything, where this build makes a plan: an older build
+// refuses this build's witnesses, and its own witness is refused here. HFS_CL5_OLD names the
+// older homelabfs binaries, with a colon between.
+func TestCl5Format8AndOlderBuilds(t *testing.T) {
+	if os.Getenv("HFS_CL5_OLD") == "" {
+		t.Skip("HFS_CL5_OLD names no binary")
+	}
+	s, stream := rcl5Torn(t)
+	if planned, said := s.cl5Repair(1, stream, 6, false); !planned {
+		t.Fatalf("this build makes no plan:\n%s", said)
+	}
+	of0, w := s.witness(0, stream, 6)
+	of2, _ := s.witness(2, stream, 6)
+	if w.Format != "homelabfs.journal-witness/8" {
+		t.Fatalf("this build's witness is of %s", w.Format)
+	}
+	for _, old := range strings.Split(os.Getenv("HFS_CL5_OLD"), ":") {
+		base := []string{"--config", configName(s.configs[1]), "--disposable-validation"}
+		out, err := exec.Command(old, append(append([]string{"journal-repair-tail"}, base...), "--journal", stream.Journal.String(), "--witness", of0, "--witness", of2)...).CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "format") {
+			t.Errorf("%s takes witnesses of format 8: %v\n%s", filepath.Base(old), err, out)
+		}
+		base[1] = configName(s.configs[2])
+		raw, err := exec.Command(old, append(append([]string{"journal-witness"}, base...), s.ask(stream, 6)...)...).Output()
+		if err != nil {
+			t.Fatalf("%s: %v %s", filepath.Base(old), err, raw)
+		}
+		if out, err := s.command(1, "journal-repair-tail", "--journal", stream.Journal.String(), "--witness", of0, "--witness", s.file(string(raw))); err == nil {
+			t.Errorf("the witness of %s counts:\n%s", filepath.Base(old), out)
+		}
+	}
+	if _, err := os.Stat(s.framePath(1, "origin-v3", stream, 6)); err != nil {
+		t.Fatal("the cut frame is gone:", err)
 	}
 }

@@ -61,7 +61,7 @@ func TestRway1bAPowerCutIsNoLoss(t *testing.T) {
 // after that, because its directory was what the disk lost, wrote its own note alone and took
 // its frames, and the next start, which can read the store, found nothing missing (note 7 of the
 // second look of way 1). Turned round by the cure of REVIEW-cl5.md, N2: the new copy repeats
-// the whole noting, so the other journals have their note and the list too.
+// the whole noting, so the other journals have their note too.
 func TestRway1bFailedDoubtAndANewCopy(t *testing.T) {
 	l, f := lostLab(t, 5, 5, 0)
 	c := &vfstest.Cut{Simulator: l.sim, Left: 0}
@@ -78,7 +78,8 @@ func TestRway1bFailedDoubtAndANewCopy(t *testing.T) {
 	if notes(t, l.sim, f.stream) != 1 {
 		t.Fatal("the copy that was open at the doubt has no note")
 	}
-	if _, err := l.sim.Stat(t.Context(), notedOwnFile); err != nil {
-		t.Fatal("the noting of the new copy did not end with the list:", err)
+	l.sim.Crash() // the list of noted journals went out on 2026-12-25; what counts is that the trace is durable
+	if notes(t, l.sim, later.stream) != 1 || notes(t, l.sim, f.stream) != 1 {
+		t.Fatal("the notes are not durable")
 	}
 }

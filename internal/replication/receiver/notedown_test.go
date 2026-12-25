@@ -4,7 +4,6 @@ import (
 	"errors"
 	"git.buetow.org/homelabfs/internal/vfs"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 
@@ -49,14 +48,31 @@ type notedLab struct {
 	sent   int
 }
 
-func (l *notedLab) scan(t *testing.T, c *vfstest.Cut) tornwitness.Result {
+// notedLook is what the scan of the repair says of the disk. Noted: it has the trace of a loss,
+// and so it is in no repair (docs/spec/Checkpoints-W3-noted-disks.md).
+type notedLook struct {
+	tornwitness.Result
+	Noted int
+}
+
+func (l *notedLab) scan(t *testing.T, c *vfstest.Cut) notedLook {
 	t.Helper()
 	res, err := tornwitness.Scan(t.Context(), c, tornwitness.Question{Stream: l.f.stream, Sequence: uint64(len(l.f.frames) + 1)}, nil)
 	if err != nil {
 		t.Fatalf("the disk cannot be read after the cut: %v\n%s", err, namesBelow(t, c, lostRoot))
 	}
-	return res
+	look := notedLook{Result: res}
+	if (res.Trace != "") != (res.Unproved() != "") {
+		t.Fatalf("trace %q, and the rule says %q", res.Trace, res.Unproved())
+	}
+	if res.Trace != "" {
+		look.Noted = 1
+	}
+	return look
 }
+
+// counts: the repair would take this disk's word.
+func (k notedLook) counts() bool { return k.Unproved() == "" }
 
 func (l *notedLab) launch(t *testing.T, c *vfstest.Cut, n byte) {
 	t.Helper()
@@ -108,33 +124,32 @@ func (l *notedLab) prepare(t *testing.T, c *vfstest.Cut, second bool) {
 	}
 	l.naming(t)
 	l.before = notesBelow(t, c)
-	if res := l.scan(t, c); second != (res.Younger != nil) || second != (res.Noted > 0) {
-		t.Fatalf("before the loss: %d noted, proof %+v", res.Noted, res.Younger)
+	if res := l.scan(t, c); second != (res.Noted > 0) || second == res.counts() {
+		t.Fatalf("before the loss: %d noted, counts %v", res.Noted, res.counts())
 	}
 }
 
-// after looks at the disk that the cut left, and at what the next start makes of it. same: the noting changed nothing yet.
+// after looks at the disk that the cut left, and at what the next start makes of it. same: the
+// noting changed nothing yet. Once it changed anything the disk has the trace, counts for
+// nothing, and a start changes nothing of that. A start notes nothing by itself any more.
 func (l *notedLab) after(t *testing.T, c *vfstest.Cut) (same bool) {
 	same = notesBelow(t, c) == l.before
-	if res := l.scan(t, c); res.Younger != nil && !same {
-		t.Fatalf("the noting was cut off, and journal %s, which is older than the loss, is taken for a younger one:\n%s", res.Younger.Journal, namesBelow(t, c, lostRoot))
+	was := l.scan(t, c)
+	if was.counts() && (!same || l.before != "") {
+		t.Fatalf("the noting was cut off after its first change, and the disk counts:\n%s", namesBelow(t, c, lostRoot))
 	}
-	l.launch(t, c, l.last+1) // the next start finishes the noting, if one was begun
-	if res := l.scan(t, c); res.Younger != nil && !same || !same && res.Noted == 0 {
-		t.Fatalf("after the next start: %d noted, proof %+v:\n%s", res.Noted, res.Younger, namesBelow(t, c, lostRoot))
-	}
-	if _, err := c.Stat(t.Context(), notedOwnFile); !same && err != nil {
-		t.Fatalf("the next start did not finish the noting: %v", err)
+	l.launch(t, c, l.last+1)
+	if res := l.scan(t, c); res.counts() != was.counts() {
+		t.Fatalf("after the next start the disk counts: %v, before it: %v:\n%s", res.counts(), was.counts(), namesBelow(t, c, lostRoot))
 	}
 	return same
 }
 
-// REVIEW-cl5.md, M1 (docs/spec/Checkpoints-W3-daemon-retention.md, "A disk that noted a loss
-// proves, or is no witness"): the power goes at every step of a daemon's noting, the first one
-// of a disk and one after an earlier, whole noting. A frame of another node's journal names an
-// own journal that was on the disk before the loss. The scan of the repair must never take
-// that journal for one begun after the loss, unless the noting changed nothing at all yet,
-// which is a loss that nobody noted. The next start finishes what was cut off.
+// The power goes at every step of a daemon's noting, the first one of a disk and one after an
+// earlier noting (REVIEW-cl5.md, M1; docs/spec/Checkpoints-W3-noted-disks.md). A frame of
+// another node's journal names an own journal that was on the disk before the loss: by the
+// rule of cl5-l1 before 2026-12-25 that could prove falsely. Now the disk counts only while
+// the noting changed nothing at all, which is the loss without a trace that the spec names.
 func TestNotedOwnPowerCuts(t *testing.T) {
 	for name, second := range map[string]bool{"the first noting": false, "a noting after a whole one": true} {
 		t.Run(name, func(t *testing.T) {
@@ -175,54 +190,39 @@ func notedByAnEarlierBuild(t *testing.T) (sim *vfs.Simulator, f *foreign, own re
 	if err := errors.Join(r.Flush(t.Context()), r.writeLossNote(t.Context(), f.stream, "of an earlier build\n")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sim.Stat(t.Context(), notedOwnFile); err == nil {
-		t.Fatal("one note wrote the list")
-	}
 	own = ownStream()
 	own.Journal = id(62)
 	return sim, f, own
 }
 
-// A start finds notes that a build before the list wrote, of the copy alone: it notes the own
-// journal too and writes the list. A list that cannot be read refuses the start by name, with
-// what to do, and doing it leads out.
+// Turned round on 2026-12-25: a start finished the noting of an earlier build and wrote the
+// list. Now a start writes nothing below replica-lost-v3: the one note is the trace, the disk
+// is in no repair, and the own journal gets no note. The list of the builds of cl5-l1 is a
+// stray file: the scan cannot read such a disk, the start does not look at it.
 func TestOpenFinishesTheNotingOrRefuses(t *testing.T) {
 	sim, f, own := notedByAnEarlierBuild(t)
-	r, err := starts(t, sim, 63, 62)
+	before := namesBelow(t, sim, lostRoot)
+	if _, err := starts(t, sim, 63, 62); err != nil {
+		t.Fatal(err)
+	}
+	if namesBelow(t, sim, lostRoot) != before || notes(t, sim, own) != 0 || notes(t, sim, f.stream) != 1 {
+		t.Fatalf("the start changed the notes:\n%s", namesBelow(t, sim, lostRoot))
+	}
+	q := tornwitness.Question{Stream: f.stream, Sequence: 2}
+	if res, err := tornwitness.Scan(t.Context(), sim, q, nil); err != nil || res.Unproved() == "" {
+		t.Fatalf("a disk with one note counts: %+v, %v", res, err)
+	}
+	file, err := sim.Open(t.Context(), lostRoot+"/noted-own", os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
-	listed, err := r.readNotedOwn(t.Context())
-	if err != nil || len(listed) != 1 || listed[0] != own || notes(t, sim, own) != 1 || notes(t, sim, f.stream) != 1 {
-		t.Fatalf("after the start the list names %v: %v", listed, err)
-	}
-	whole, err := readBounded(t.Context(), sim, notedOwnFile, 1<<20)
-	if err != nil {
+	if err := errors.Join(file.Close(), sim.SyncDir(t.Context(), lostRoot)); err != nil {
 		t.Fatal(err)
 	}
-	file, err := sim.Open(t.Context(), notedOwnFile, os.O_RDWR|os.O_TRUNC, 0o600)
-	if err != nil {
-		t.Fatal(err)
+	if _, err := starts(t, sim, 64, 63, 62); err != nil {
+		t.Fatalf("a start with a stray list: %v", err)
 	}
-	if _, err := file.WriteAt(t.Context(), whole[:len(whole)/2], 0); err != nil {
-		t.Fatal(err)
-	}
-	if err := file.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.NoteDoubt(t.Context()); !errors.Is(err, ErrNotingUnfinished) {
-		t.Fatalf("a noting over half a list: %v", err)
-	}
-	if _, err = starts(t, sim, 64, 63, 62); !errors.Is(err, ErrNotingUnfinished) || !strings.Contains(err.Error(), "move that file out of the journal root") {
-		t.Fatalf("a start with half a list: %v", err)
-	}
-	if err := sim.Rename(t.Context(), notedOwnFile, "kept-noted-own"); err != nil {
-		t.Fatal(err)
-	}
-	if r, err = starts(t, sim, 64, 63, 62); err != nil {
-		t.Fatal(err)
-	}
-	if listed, err := r.readNotedOwn(t.Context()); err != nil || !slices.Contains(listed, own) {
-		t.Fatalf("after the file was moved away: %v, %v", listed, err)
+	if _, err := tornwitness.Scan(t.Context(), sim, q, nil); !errors.Is(err, tornwitness.ErrUnread) || !strings.Contains(err.Error(), "noted-own") {
+		t.Fatalf("the scan reads a disk with a stray list: %v", err)
 	}
 }

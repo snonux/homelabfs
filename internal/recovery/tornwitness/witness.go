@@ -21,10 +21,9 @@ import (
 // that no daemon has seen (Result.Short), format 5 for what the emergency tools leave
 // (Result.Emergency) and the marks (Result.Marked): a witness of an older binary looked for
 // neither, and its silence would read as "found nothing" (REVIEW-cl5.md, K6).
-// Format 7 says whether the disk has notes of a loss, whether its noting is whole and whether
-// its copy proves to be younger (Result.Noted, Result.Incomplete, Result.Younger): an older
-// witness did not look, and its silence would read as a disk without a note, or a whole noting.
-const witnessFormat = "homelabfs.journal-witness/7"
+// Format 8 says whether the disk has the trace of a loss (Result.Trace). A witness of an
+// earlier format did not look: its silence would read as a disk that never noted anything.
+const witnessFormat = "homelabfs.journal-witness/8"
 
 // MaxWitness bounds a witness file. It has some 300 bytes for each journal on the disk, and
 // every start of every node makes a journal.

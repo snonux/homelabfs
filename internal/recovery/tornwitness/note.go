@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"git.buetow.org/homelabfs/internal/journal/record"
 	"io"
 	"path"
 	"strings"
@@ -143,36 +142,4 @@ func DecodeShortMark(raw []byte) (m ShortMark, err error) {
 		return m, errors.Join(errors.New("not a mark of format "+shortMarkFormat), err)
 	}
 	return m, nil
-}
-
-// NotedOwnName is segment.NotedOwnName, the list of the own journals that have a note.
-const NotedOwnName = segment.NotedOwnName
-
-// MaxNotedOwn bounds that file.
-const MaxNotedOwn = segment.MaxNotedOwn
-
-// EncodeNotedOwn returns the list for these journals.
-func EncodeNotedOwn(own []record.OriginStream) ([]byte, error) {
-	names := make([]string, 0, len(own))
-	for _, s := range own {
-		names = append(names, StreamText(s))
-	}
-	return segment.EncodeNotedOwn(names)
-}
-
-// DecodeNotedOwn reads a whole list whose names are journals, and nothing else.
-func DecodeNotedOwn(raw []byte) ([]record.OriginStream, error) {
-	names, err := segment.DecodeNotedOwn(raw)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]record.OriginStream, 0, len(names))
-	for _, name := range names {
-		s, err := ParseStream(name)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, s)
-	}
-	return out, nil
 }
