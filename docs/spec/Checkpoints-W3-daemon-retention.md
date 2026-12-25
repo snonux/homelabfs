@@ -300,7 +300,7 @@ plan prints both.
 kind; a node that has to be asked without a witness; a witness to another question, out
 of date, of another node, cut or changed; a witness that has less of the journal than some
 disk shows its node to have confirmed, unless the copy was trimmed; a witness that has less of a journal of
-its own node than another disk (a copy is made of synced frames only, so that node lost data), and the same for the origin itself; a
+its own node than another disk (a copy is made of synced frames only, so that node lost data), and the same for the origin itself, unless that journal is [marked](#an-own-journal-that-is-short); a
 running replication, here or where the witness is made; a file on any of the disks that
 cannot be read, decoded or placed, a last frame that is itself cut excepted; a disk, the origin's too, that has
 less of *any* journal than its own node confirmed or than its closure checkpoints cover, whether a daemon has seen that or not; a
@@ -312,6 +312,27 @@ directory; several torn journals at once without `--journal`; every damage that 
 than a cut end, as for a copy
 ([rules](../design/Core-client-release.md#a-copy-whose-last-frame-was-cut-off)). There
 is no option that skips one of these.
+
+### An own journal that is short
+
+(Task cl5, C7.) No node sends an origin its own frames. So a node that lost a frame of an *old* journal of its own stays short of the copies,
+and until they let that journal go, perhaps for good, the rule refuses every repair of that node's journals and every repair that asks it
+as a witness (`TestRway1cShortForGood`, `TestCl5AShortWitness`). The way out is a mark, which the refusal prints. On that node, with
+replication stopped: `homelabfs journal-repair-tail --config FILE --disposable-validation --mark-lost JOURNAL --ends-at N`.
+
+- **What it does.** It refuses unless the journal is this node's own, whole, and ends at frame N. It writes [the note of a loss](#what-is-whole-is-sent)
+  for *every* journal on the disk, as a daemon does when a copy lost frames, and then, last, `replica-lost-v3/<stream>/short`: N, the time and
+  the node's starts. Without that file nothing counts as marked, so a mark that was cut off is made again.
+- **What it changes.** A disk is no longer refused for an own journal that still ends where its mark says. All else of the rule stays: no repair
+  moves an end while any disk names its frame, and every journal that was on the marked disk then has a note and stays as it is for good,
+  since the fault that took the frame can have taken the end of each. A journal that begins later has no note and can be repaired.
+- **A marked witness** counts only if it has a copy of the journal in question (without a note, by the above). One without a copy cannot say
+  whether it lost one, so within one stop a mark opens no repair: replication has to run again first.
+- **A journal that is shorter than its mark** lost more and refuses, until it is marked again.
+
+**Defaults taken** (2026-12-25, not reviewed): the mark is made by hand. A daemon that marks at its open would also save the journal that is
+torn *first* after the loss; it needs the words of the other nodes at the open and is not built. The limits of the notes hold here too:
+a copy that is gone with its directory, and of which nothing was confirmed, has no note.
 
 **A cut last frame of another journal** is no finding, since it was never durable, but for
 what its bytes name. Two torn nodes would else refuse each other for good. The witness and the plan list each

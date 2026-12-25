@@ -50,6 +50,8 @@ var ErrJournalRefused = errors.New("the journal is not repaired, and nothing was
 type repairJournalFlags struct {
 	config, journal, confirm string
 	witnesses                []string
+	markLost                 string // an own journal that is short (repair_journal_mark.go)
+	endsAt                   uint64
 }
 
 func parseRepairJournal(args []string, stderr io.Writer) (v repairJournalFlags, err error) {
@@ -63,11 +65,16 @@ func parseRepairJournal(args []string, stderr io.Writer) (v repairJournalFlags, 
 		v.witnesses = append(v.witnesses, name)
 		return nil
 	})
+	f.StringVar(&v.markLost, "mark-lost", "", "the UUID of an own journal of this node that lost its last frames; with --ends-at, and nothing else")
+	f.Uint64Var(&v.endsAt, "ends-at", 0, "the last frame that the journal of --mark-lost still has")
 	if err := f.Parse(args); err != nil {
 		return v, err
 	}
 	if v.config == "" || !*validation || f.NArg() != 0 {
-		return v, errors.New("journal-repair-tail requires --config FILE --disposable-validation, and takes --journal UUID, --witness FILE and --confirm DIGEST")
+		return v, errors.New("journal-repair-tail requires --config FILE --disposable-validation, and takes --journal UUID, --witness FILE and --confirm DIGEST, or --mark-lost UUID --ends-at N")
+	}
+	if (v.markLost != "") != (v.endsAt != 0) || v.markLost != "" && (v.journal != "" || v.confirm != "" || len(v.witnesses) > 0) {
+		return v, errors.New("--mark-lost UUID and --ends-at N go together, and with no other flag of the repair")
 	}
 	return v, nil
 }
@@ -82,6 +89,9 @@ func runRepairJournal(ctx context.Context, args []string, output, stderr io.Writ
 		return err
 	}
 	defer func() { retErr = errors.Join(retErr, j.close()) }()
+	if v.markLost != "" {
+		return j.markLost(ctx, v.markLost, v.endsAt, output)
+	}
 	end, err := j.cutJournal(ctx, v.journal)
 	if err != nil {
 		return err
@@ -332,7 +342,8 @@ func (p journalPlan) named() error {
 // too: what it lost can be the rest of the cut frame. A loss
 // in any other journal of a disk counts as well (faulty).
 func (p journalPlan) lost() error {
-	all := append(faulty(p.Node, p.Own), p.shorter(p.Node, p.Own)...)
+	short, _ := p.shorter(p.Node, p.Own)
+	all := append(faulty(p.Node, p.Own), short...)
 	for _, w := range p.Witnesses {
 		all = append(all, faulty(w.Node, w.Disk)...)
 		var confirmed uint64
@@ -342,7 +353,10 @@ func (p journalPlan) lost() error {
 		if confirmed > w.Disk.Held {
 			all = append(all, fmt.Errorf("node %s has the journal up to frame %d, and confirmed it up to frame %d", w.Node, w.Disk.Held, confirmed))
 		}
-		all = append(all, p.shorter(w.Node, w.Disk)...)
+		short, marked := p.shorter(w.Node, w.Disk)
+		if all = append(all, short...); marked && w.Disk.Held == 0 {
+			all = append(all, fmt.Errorf("node %s lost frames of an own journal, which was marked, and has no copy of this journal: it cannot say whether it lost one. Replication has to run again first", w.Node))
+		}
 	}
 	if len(all) == 0 {
 		return nil
@@ -359,6 +373,9 @@ func faulty(node string, r tornwitness.Result) (all []error) {
 		all = append(all, fmt.Errorf("node %s once lost frames that it had confirmed, also if it has them again (%s)", node, r.Lost))
 	}
 	for _, c := range r.Short {
+		if stream, err := tornwitness.ParseStream(c.Journal); err == nil && stream.Origin.String() == node && isMarked(r, c.Journal, c.Held) {
+			continue // shorter decides on it
+		}
 		all = append(all, fmt.Errorf("node %s has journal %s up to frame %d, and confirmed it up to frame %d", node, c.Journal, c.Held, c.Confirmed))
 	}
 	return all
@@ -366,19 +383,44 @@ func faulty(node string, r tornwitness.Result) (all []error) {
 
 // shorter names each journal of node of which another disk has more than its own disk. A copy
 // is made of frames alone that their origin had synced (delivery reads them from its journal),
-// so that disk lost data.
-func (p journalPlan) shorter(node string, disk tornwitness.Result) (all []error) {
+// so that disk lost data. Nobody gives an origin such a frame back, so the journal stays short;
+// an operator can mark it (repair_journal_mark.go), and it is left out while it still ends where
+// its mark says. marked: at least one was left out.
+func (p journalPlan) shorter(node string, disk tornwitness.Result) (all []error, marked bool) {
+	most := map[string]uint64{}
 	for _, r := range append([]tornwitness.Result{p.Own}, results(p.Witnesses)...) {
-		for _, journal := range slices.Sorted(maps.Keys(r.Journals)) {
-			stream, err := tornwitness.ParseStream(journal)
-			if err != nil {
-				all = append(all, err)
-			} else if has := disk.Journals[journal]; stream.Origin.String() == node && r.Journals[journal] > has {
-				all = append(all, fmt.Errorf("node %s has its own journal %s up to frame %d, and another disk has it up to frame %d", node, stream.Journal, has, r.Journals[journal]))
-			}
+		for journal, n := range r.Journals {
+			most[journal] = max(most[journal], n)
 		}
 	}
-	return all
+	for _, journal := range slices.Sorted(maps.Keys(most)) {
+		stream, err := tornwitness.ParseStream(journal)
+		has := disk.Journals[journal]
+		mark, isMarked := disk.Marked[journal]
+		switch {
+		case err != nil:
+			all = append(all, err)
+		case stream.Origin.String() != node:
+		case isMarked && has < mark.EndsAt:
+			all = append(all, fmt.Errorf("node %s has its own journal %s up to frame %d, and it ended at frame %d when it was marked (%s): it lost more since.%s", node, stream.Journal, has, mark.EndsAt, mark.Made, wayOut(stream, has)))
+		case isMarked && has == mark.EndsAt:
+			marked = true
+		case most[journal] > has:
+			all = append(all, fmt.Errorf("node %s has its own journal %s up to frame %d, and another disk has it up to frame %d.%s", node, stream.Journal, has, most[journal], wayOut(stream, has)))
+		}
+	}
+	return all, marked
+}
+
+// isMarked reports whether r has a mark for journal that says it ended at held.
+func isMarked(r tornwitness.Result, journal string, held uint64) bool {
+	mark, ok := r.Marked[journal]
+	return ok && mark.EndsAt == held
+}
+
+// wayOut is what an operator can do about an own journal that is short.
+func wayOut(stream record.OriginStream, has uint64) string {
+	return fmt.Sprintf(" No node sends it back. For the journals that this node begins later there is a way out, on that node:\n  homelabfs journal-repair-tail --config FILE --disposable-validation --mark-lost %s --ends-at %d\n  The journals that are on its disk then stay as they are for good", stream.Journal, has)
 }
 
 func results(witnesses []tornwitness.Witness) (out []tornwitness.Result) {
@@ -479,6 +521,9 @@ func (p journalPlan) print(output io.Writer, j *stoppedJournal, v repairJournalF
 		fmt.Fprintf(&b, "read:      node %s: %d frames in %d files; it has the journal up to frame %d\n", node, r.Frames, r.Files, r.Held)
 		for _, c := range r.Cut {
 			fmt.Fprintf(&b, "           on it, journal %s ends in a cut frame %d: %s\n", c.Journal, c.Sequence, c.Kind)
+		}
+		for _, journal := range slices.Sorted(maps.Keys(r.Marked)) {
+			fmt.Fprintf(&b, "           its own journal %s lost frames and was marked %s at frame %d; it is left out while it ends there\n", journal, r.Marked[journal].Made, r.Marked[journal].EndsAt)
 		}
 	}
 	line(p.Node, p.Own)

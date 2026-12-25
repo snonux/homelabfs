@@ -18,7 +18,8 @@ import (
 
 // witnessFormat changes with what a scan looks for: a file of an older format did not look for
 // all of it, and an empty field in it would read as "found nothing". Format 4 looks for losses
-// that no daemon has seen (Result.Short).
+// that no daemon has seen (Result.Short). The marks of own journals (Result.Marked, task cl5) came
+// without a new format: a reader that does not know them refuses the marked disk as before.
 const witnessFormat = "homelabfs.journal-witness/4"
 
 // MaxWitness bounds a witness file. It has some 300 bytes for each journal on the disk, and

@@ -64,6 +64,10 @@ type Result struct {
 	// Short are the journals of which this disk has less than its own node confirmed: such a
 	// loss, whether a daemon has seen it or not.
 	Short []ShortCopy `json:"short,omitempty"`
+	// Marked are the own journals of this disk's node of which an operator marked the loss, each
+	// with the frame at which it ended then (ShortMark). The plan leaves such a journal out while
+	// it still ends there.
+	Marked map[string]ShortMark `json:"marked,omitempty"`
 }
 
 // ShortCopy is a journal that ends at Held on this disk, and which its node had up to Confirmed.
@@ -252,7 +256,7 @@ func (s *scan) file(ctx context.Context, name string, info vfs.Info) error {
 	}
 	s.count(raw)
 	if strings.HasPrefix(name, lostTree+"/") {
-		return s.lostNote(name)
+		return s.lostNote(name, raw)
 	}
 	if s.note(name, raw) {
 		return nil
@@ -273,7 +277,7 @@ func (s *scan) file(ctx context.Context, name string, info vfs.Info) error {
 
 // lostNote takes a file below lostTree. That it is there is enough: one that a power cut left
 // unfinished was begun because of a loss too.
-func (s *scan) lostNote(name string) error {
+func (s *scan) lostNote(name string, raw []byte) error {
 	stream, ok := streamOf(path.Dir(name))
 	if !ok {
 		return unread(name, errors.New("a note of a loss outside of a stream's directory"))
@@ -282,6 +286,17 @@ func (s *scan) lostNote(name string) error {
 	if stream == s.q.Stream {
 		s.out.Lost = name
 	}
+	if path.Base(name) != shortMarkName {
+		return nil
+	}
+	mark, err := DecodeShortMark(raw)
+	if err != nil || len(raw) > maxShortMark || mark.Journal != StreamText(stream) {
+		return unread(name, errors.Join(errors.New("no whole mark of this journal"), err))
+	}
+	if s.out.Marked == nil {
+		s.out.Marked = map[string]ShortMark{}
+	}
+	s.out.Marked[mark.Journal] = mark
 	return nil
 }
 

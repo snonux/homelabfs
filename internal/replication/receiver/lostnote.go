@@ -203,3 +203,23 @@ func (r *Receiver) noteOpened(ctx context.Context, c *copyState) error {
 	}
 	return nil
 }
+
+// shortMark is the file beside lossNote that says where an own journal of this node ended when
+// an operator marked its loss (docs/spec/Checkpoints-W3-daemon-retention.md, "An own journal
+// that is short"). journal-repair-tail writes it, with no daemon running, and tornwitness reads it.
+const shortMark = "short"
+
+// MarkLost is for a stopped node whose own journal s lost a frame, which nobody gives back: it
+// writes the note of a loss for every journal on the disk, as noteLoss does for a copy, and
+// then, last, mark beside the note of s. So whoever finds the mark knows that all the notes
+// are durable. It returns the journals that have a note now.
+func MarkLost(ctx context.Context, backend segment.Backend, s record.OriginStream, text string, mark []byte) ([]record.OriginStream, error) {
+	r := &Receiver{cfg: Config{Backend: backend}, noted: map[record.OriginStream]bool{}}
+	if err := r.noteAll(ctx, text, s); err != nil {
+		return nil, err
+	}
+	if err := publish(ctx, backend, lostRoot+"/"+streamSuffix(s), shortMark, mark, nil); err != nil {
+		return nil, err
+	}
+	return slices.SortedFunc(maps.Keys(r.noted), func(x, y record.OriginStream) int { return strings.Compare(streamSuffix(x), streamSuffix(y)) }), nil
+}
