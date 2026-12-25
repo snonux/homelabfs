@@ -154,6 +154,16 @@ owner's delegation, and the owner may override.
      before the resync of a replica (Checkpoints E5) brings A's checkpoint to B's disk: without it
      nothing ends B's pin of its copy of A's stream but a takeover, and every B with runs reaches
      `PIN_FULL` (part 9, item 4, P4). That transfer is a task of its own.
+     Two more from the review of that pin, before the key:
+     *N1:* a launch of B's node that finds its copy of A's stream empty at its first look (a lost
+     disk) notes the end 0 and pins nothing of what it copies afterwards, under the old authority
+     and under the successor; the rule's reason does not hold for a disk that is filled again. Due
+     with the task that lets such a launch take a round.
+     *W1:* `PartnerWait` speaks only from looks at the holder, so it is silent on an A without the
+     client path however long a writer hangs; at a stopped A no look goes through, so it goes on
+     saying that a B with room ends the wait, beside `RestartWait`, which says that only a restart
+     does; and it compares with the constant `slotHolderWait`, not with `ClientOptions.HolderWait`.
+     Nothing in a daemon shows it. Due when the status goes to the admin socket.
 9. **Not solved here:** the six points before a key offers bit 2 (who checks the asker of
    Cancel and Status first), and a closure of more than one volume in the daemon, without
    which no rename crosses volumes there.

@@ -96,7 +96,8 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      last frame of A's stream that A let go under it, and A's receiver checkpoint (`NormalFrontier`)
      has a field for A's durable cut, which no catch-up fills. Neither carries the checkpoint's bytes.
      B believes neither for its pin: each is A's word about A's disk, and behind A's release A's
-     journal no longer has the frames, so B's copy is then the only journal that does. From such a
+     journal no longer has the frames, so B's copy may then be the only journal that does (C copies
+     A's stream too, and has them until its own trim, which no pin holds). From such a
      frame B may take one thing, which digest to fetch; the bytes of that digest on B's own disk are
      what B can prove. The transfer that would bring them is the resync of a replica (Checkpoints E5,
      `receiver.AdvanceResync`), which no node drives.
@@ -114,7 +115,9 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      open, since when A's looks at the holder see it open, and which node B is. It speaks once the
      slot has stayed open between two looks for as long as the others wait behind a slot, it is one
      look old, and it is no `RestartWait`: a B with room ends it
-     (`TestAtAFullPinTheRoleFillsAndEveryWriterBehindWaits`). The operator raises the bound of that
+     (`TestAtAFullPinTheRoleFillsAndEveryWriterBehindWaits`). The look itself (`checkHolder`) notes
+     the open slot's age by default, with runs or without: one small value in RAM per look, which
+     only `PartnerWait` reads, and that answers only with runs. Its limits are W1 of part 6, item 8. The operator raises the bound of that
      B and starts it again, or makes a takeover. Still open: that A asks for B's room before the
      grant (part 8, item 4), so that the slot does not open at all.
    - B's launch that ends takes the receipts with it; its copy on disk stays. A new launch of B is a B

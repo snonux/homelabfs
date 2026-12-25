@@ -41,6 +41,8 @@ type slotSeen struct {
 }
 
 // noteSeen keeps for the status since when the open slot h is seen; none is open: nothing.
+// Every look calls it, with runs or without: it is one value in RAM, and only PartnerWait
+// reads it, which answers only with runs.
 func (s *slotHold) noteSeen(h sequencer.Holder, open bool, now time.Time) {
 	switch at := s.seen.Load(); {
 	case !open:
