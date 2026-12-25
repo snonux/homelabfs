@@ -1,10 +1,12 @@
 package nfsfront
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net"
 	"os"
+	"runtime"
 	"strconv"
 	"sync"
 	"testing"
@@ -207,10 +209,17 @@ func endPaths() []endPath {
 		{"read error", small, func(_ *testing.T, e *endEnv) func() {
 			return func() { _, _ = e.conn.Write([]byte{0x80 | byte((maxRecord+1)>>24), 0xff, 0xff, 0xff}) }
 		}},
-		{"idle deadline", func(t *testing.T) *endEnv {
-			return stalledEnvWith(t, 12<<10, func(r *rig) { r.idleTimeout = 300 * time.Millisecond })
-		}, nothing},
-		{"write deadline", func(t *testing.T) *endEnv { return stalledEnv(t, 64<<10, 300*time.Millisecond) }, nothing},
+		// The deadlines of the two paths below run out at the moment of the
+		// Revoke, on the stalled connection only. A short limit in the
+		// configuration also cut the client that sets the volume up.
+		{"idle deadline", small, func(t *testing.T, e *endEnv) func() {
+			c := e.stalled(t)
+			return func() { _ = c.conn.SetReadDeadline(time.Now()) }
+		}},
+		{"write deadline", large, func(t *testing.T, e *endEnv) func() {
+			c := e.stalled(t)
+			return func() { _ = c.conn.SetWriteDeadline(time.Now()) }
+		}},
 		{"pipelined drop", small, pipelinedEnd},
 		{"server close", small, func(_ *testing.T, e *endEnv) func() { return e.r.stop }},
 		{"server close blocked write", large, func(_ *testing.T, e *endEnv) func() { return e.r.stop }},
@@ -298,7 +307,7 @@ func TestCachedReplyAfterRevokeIsNotSent(t *testing.T) {
 	waitDuplicate(t, r.srv)
 	revoked := make(chan error, 1)
 	go func() { revoked <- auth.Revoke(context.Background()) }()
-	time.Sleep(50 * time.Millisecond)
+	waitAdmissionStopped(auth) // until then the reply may rightly leave
 	release()
 	if err := <-revoked; err != nil {
 		t.Fatal(err)
@@ -334,13 +343,31 @@ func createArgs(dir []byte, name string) []byte {
 	return e.b
 }
 
-// waitDuplicate waits until the server's duplicate cache has seen the
-// retransmission wait on the running entry.
+// waitDuplicate waits until the retransmission waits on the running entry of
+// the server's duplicate cache. The cache does not count its waiters, so this
+// looks for the goroutine that waits there: a retransmission that the server
+// reads only after the Revoke is answered JUKEBOX, which is right.
 func waitDuplicate(t *testing.T, s *Server) {
 	t.Helper()
-	time.Sleep(100 * time.Millisecond)
+	stacks := make([]byte, 4<<20)
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if bytes.Contains(stacks[:runtime.Stack(stacks, true)], []byte("nfsfront.(*drcEntry).wait(")) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the retransmission does not wait in the duplicate cache")
+		}
+	}
 	if s.drc.len() == 0 {
 		t.Fatal("the CREATE is not in the duplicate cache")
+	}
+}
+
+// waitAdmissionStopped waits until a Revoke running beside the test has
+// stopped admission. Revoke then waits for the calls admitted before.
+func waitAdmissionStopped(auth *Authority) {
+	for _, serving := auth.Serving(); serving; _, serving = auth.Serving() {
+		time.Sleep(time.Millisecond)
 	}
 }
 
