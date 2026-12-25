@@ -110,7 +110,12 @@ When everything was read, a person removes it by hand, in this order: Rocky `umo
 
 ## What only the run can show
 
-The scripts were tried with played hosts, and the daemon's part with the real supervisor on Linux and tmpfs. Assumed of FreeBSD, and seen first in `begin`:
+Tried on 2026-12-25 without a VM: all of it with played hosts (`tools/lab/test_old_workspaces_pair.py`), and once with the real `homelabfs`,
+claim store and guest on Linux, with tmpfs in place of ZFS, stand-ins for the jail and FreeBSD's commands, and an NFS client in user space. That run
+passed the judge: 294 files, 74 MB. **Each start with data took up to 9 or 10 s of the 15 s**, almost all of it before the daemon serves and none of it for a disk.
+A laptop's disk and ZFS come on top, so a FAIL of rule 1 is possible, and is then a finding and not a fault of the scripts.
+
+Assumed of FreeBSD, and seen first in `begin` or `clean-1`:
 
 - a jail that shares the stack binds and reaches `127.0.0.1` when that is in its `ip4.addr`;
 - `daemon -p` and `jexec` keep the PID, and in the jail the supervisor finds its own program to start the daemon;
