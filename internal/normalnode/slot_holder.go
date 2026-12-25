@@ -29,6 +29,7 @@ type slotHold struct {
 	serial uint64 // of the slot seen last, 0: none was open
 	since  time.Time
 	late   atomic.Pointer[sequencer.Holder] // set once it was open for too long
+	open   atomic.Pointer[sequencer.Holder] // the slot of a write that was open at the last look, for ownWait
 }
 
 // checkHolder denies what waits behind a slot that has been open for limit. The
@@ -44,7 +45,7 @@ type slotHold struct {
 func (c *closure) checkHolder(clock func() time.Time, limit time.Duration) error {
 	err := c.sequence(context.Background(), func(ctx context.Context) error {
 		now := clock()
-		h, open := c.machine.Holder()
+		h, open := c.noteHolder()
 		switch {
 		case !open:
 			c.hold.serial = 0
@@ -65,6 +66,17 @@ func (c *closure) checkHolder(clock func() time.Time, limit time.Duration) error
 		return c.denyLeft()
 	}
 	return err
+}
+
+// noteHolder reads who holds the Machine's slot and notes it for ownWait, which must not
+// wait for a step of A. The caller has the stream lock, or A is stopped and quiet.
+func (c *closure) noteHolder() (sequencer.Holder, bool) {
+	h, open := c.machine.Holder()
+	c.hold.open.Store(nil)
+	if open && !c.machine.RunSlot() { // a run's slot is its service's, and no origin's (restartWait)
+		c.hold.open.Store(&h)
+	}
+	return h, open
 }
 
 // refuseBehind denies a request that comes while the slot open now is one that

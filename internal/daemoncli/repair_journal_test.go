@@ -223,7 +223,7 @@ func TestJournalRepairNamesAcknowledgedFrames(t *testing.T) {
 			for n := range 12 {
 				s.must(1+n%2, createCommand(s.root(1+n%2), fmt.Sprint("file ", n)))
 			}
-			s.await("a checkpoint", func() bool { o := s.checkpoints(0); return o.Published > 1 && o.Err == nil })
+			s.writesUntil(2, 12)
 			for m := range s.serves {
 				own := s.own(m)
 				s.converged(m, own, 1)

@@ -45,11 +45,16 @@ FIXED = [(re.compile(p), w) for p, w in (
     (r'kill -([A-Z0-9]+) \d+', r'kill -\1 <N>'),
     (r'\bps -p \d+', 'ps -p <N>'),
     (r'\bps -o rss= -p \d+', 'ps -o rss= -p <N>'),
+    # The forms of the proof before a signal (review vk5, X1, X10): none of them is in a record of before it.
+    (r'\bps -ww -p \d+', 'ps -ww -p <N>'),
+    (r'\bps -o etimes= -p \d+', 'ps -o etimes= -p <N>'),
+    (r'(-o uid= -o command= -p) \d+(,\d+)*', r'\1 <N>'),
     (r'(?m)^RSS \d+$', 'RSS <N>'),
     # The dead-man's tick may hold the volume lock for a moment: not the tool's answer.
     (r'(?m)^waiting for the lock .*\n', ''),
 )]
-NUMBERS = {'heartbeat'}  # files that hold a time in seconds
+# Files that hold a time in seconds; the *.since ones are the proof's (review vk5, X1, Y3): seconds since boot.
+NUMBERS = {'heartbeat', 'launched.since', 'server.since', 'supervisor.since', 'since'}
 
 
 class Cleanups:
@@ -92,7 +97,7 @@ def files(root, *roots):
 
 
 # nfs7-serve.sh, alive: asked every 0.1 s by wait_exit while the daemon dies.
-POLLS = ('ps -p <N> -o command=',)
+POLLS = ('ps -p <N> -o command=', 'ps -ww -p <N> -o command=')
 
 
 class Tool:

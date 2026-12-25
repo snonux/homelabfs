@@ -35,7 +35,11 @@ func (s *SessionCarrier) Reply(ctx context.Context, to record.Launch, r record.R
 // Grant sends A's grant frame to its origin.
 func (s *SessionCarrier) Grant(ctx context.Context, to record.Launch, frame []byte) error {
 	if s.toSelf(to) {
-		return s.handOver(ownMessage{data: slices.Clone(frame)})
+		header, err := s.repl.ownHeader() // the session in which the frame is made
+		if err != nil {
+			return err
+		}
+		return s.handOver(ownMessage{data: slices.Clone(frame), header: header})
 	}
 	l, err := s.link(to)
 	if err != nil {
@@ -129,7 +133,11 @@ func (s *SessionCarrier) controlTo(ctx context.Context, to record.Launch, payloa
 
 func (s *SessionCarrier) dataTo(ctx context.Context, to record.Launch, frame []byte) error {
 	if s.toSelf(to) {
-		return s.handOver(ownMessage{data: slices.Clone(frame)})
+		header, err := s.repl.ownHeader() // the session in which the frame is made
+		if err != nil {
+			return err
+		}
+		return s.handOver(ownMessage{data: slices.Clone(frame), header: header})
 	}
 	l, err := s.link(to)
 	if err != nil {

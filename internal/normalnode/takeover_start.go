@@ -56,6 +56,7 @@ const (
 	HeldUnanswered   = "GATES_STOPPED_UNANSWERED" // a step of this launch stopped them and stored no answer: a restart helps
 	HeldAnswer       = "ANSWER_UNREADABLE"        // a stored answer cannot be read, so it may be about any
 	HeldAsked        = "BEING_ASKED"              // a takeover step runs, which keeps an install out; tried again
+	HeldInstalling   = "BEING_INSTALLED"          // another install is at the door; tried again
 	HeldRetired      = "RETIRED"                  // a loss record superseded it
 	HeldQuarantined  = "QUARANTINED"              // the promise floor is damaged or contradicted
 	HeldStoreFailed  = "STORE_FAILED"             // a write of the promise or the answer store failed, until the next start
@@ -108,6 +109,7 @@ type takeoverStart struct {
 	held  Held
 	known record.Hash
 	about record.NormalAuthority   // the last one that this node tried to install
+	at    string                   // what installOrHold does now, for the end of the daemon
 	etcd  map[record.UUID]etcdSays // of the attempts that are shown (readAttempts)
 
 	started time.Time
@@ -144,13 +146,69 @@ func (n *Node) startTakeover(ctx context.Context, controlDir string, cluster rec
 	if attempts == nil {
 		attempts = noAttempts{}
 	}
-	if t.door, err = participant.NewDoor(n.barred, attempts); err != nil {
+	if t.door, err = participant.NewDoor(n.barred, attempts, n.askTime); err != nil {
 		return err
 	}
+	t.door.KeepMarks(2 * t.pause) // a held node may come to the door once in each pause only
 	n.takeover = t
 	t.reader = n.watchAttempts(attempts)
 	n.services = append(n.services, t.reader)
 	return nil
+}
+
+// EndSteps is the first thing at the end of a node. It lets no takeover step begin any more, tells
+// one that runs that its time is over, and waits for it, but no longer than the time of one ask. An
+// error, participant.ErrHangs, is a step at a disk that does not return: Close then closes nothing
+// that the step may use, and the caller ends the process as it is, which is a crash (C68).
+func (n *Node) EndSteps() error {
+	if n.takeover == nil {
+		return nil
+	}
+	if err := n.takeover.door.End(); err != nil {
+		return fmt.Errorf("normalnode: nothing is closed: %w", err)
+	}
+	return nil
+}
+
+// ErrOwnWork: this node was still at its startup floor or an install, a whole ask after its end began. As
+// beside a step that hangs, nothing may be closed.
+var ErrOwnWork = errors.New("normalnode: the node does not end what it does itself")
+
+// EndInstalls comes after EndSteps, and before anything is closed. It waits until over is closed, which says
+// that nobody calls InstallAuthority any more. With takeover it does so no longer than one ask after since,
+// the begin of the end: then it is an ErrOwnWork, and the caller ends the process as it is (C78).
+func (n *Node) EndInstalls(over <-chan struct{}, since time.Time) error {
+	if n.takeover == nil {
+		<-over
+		return nil
+	}
+	t := time.NewTimer(time.Until(since.Add(n.askTime)))
+	defer t.Stop()
+	select {
+	case <-over:
+		return nil
+	case <-t.C:
+	}
+	select {
+	case <-over:
+		return nil
+	default:
+	}
+	n.takeover.mu.Lock()
+	defer n.takeover.mu.Unlock()
+	at := n.takeover.at
+	if at == "" {
+		at = "its loop, at no install"
+	}
+	return fmt.Errorf("%w: %s. Nothing is closed", ErrOwnWork, at)
+}
+
+func (t *takeoverStart) isAt(what string, authority record.Hash) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.at = what; what != "" {
+		t.at = fmt.Sprintf("%s of authority %x", what, authority[:8])
+	}
 }
 
 // installOrHold installs authority or tells why not. held means that the node runs on
@@ -158,10 +216,17 @@ func (n *Node) startTakeover(ctx context.Context, controlDir string, cluster rec
 // that the first two hold completes its startup floor too: only then can it take a promise.
 func (n *Node) installOrHold(ctx context.Context, authority record.NormalAuthority) (held bool, err error) {
 	t := n.takeover
+	by, err := record.NormalAuthorityHash(authority)
+	if err != nil {
+		return false, err
+	}
 	t.trying(authority)
+	defer t.isAt("", by)
+	t.isAt("the look at the journals before an install", by)
 	data, shut, gates := n.refuseEarlierData(ctx, authority), n.promises.Shut(authority), n.refuseStoppedGates(ctx, authority)
 	installs := data == nil && gates == nil && shut == nil && t.floor == nil // then the grant has to be a fresh one
 	if installs || !time.Now().Before(t.next) {
+		t.isAt("the startup floor", by)
 		t.floor = n.completeFloor(ctx, authority)
 		shut = n.promises.Shut(authority)
 	}
@@ -173,7 +238,17 @@ func (n *Node) installOrHold(ctx context.Context, authority record.NormalAuthori
 			err = e
 		}
 	}
+	switch only := data == nil && gates == nil && shut == nil; {
+	case err == nil:
+	case only && errors.Is(t.floor, participant.ErrAsked): // as at the door: this install goes first from now on
+		if done, e := t.door.Shut(by); e == nil {
+			done(false) // that step ended meanwhile
+		}
+	default:
+		t.door.GiveUp(by) // refused before it came to the door (C69)
+	}
 	if err == nil {
+		t.isAt("the install", by)
 		if err = n.repl.Install(authority); err == nil {
 			return false, nil
 		}
@@ -185,7 +260,7 @@ func (n *Node) installOrHold(ctx context.Context, authority record.NormalAuthori
 			return false, err
 		}
 	}
-	if e := n.knowClosure(authority); e != nil && !errors.Is(e, participant.ErrAsked) {
+	if e := n.knowClosure(authority); e != nil && !errors.Is(e, participant.ErrAsked) && !errors.Is(e, participant.ErrOtherInstall) {
 		err = errors.Join(err, e)
 		t.hold(HeldOther, err, append(causes, e)...)
 		return false, err
@@ -202,7 +277,7 @@ func heldReason(err error) string {
 		{promise.ErrFailed, HeldStoreFailed}, {promise.ErrForeignGeneration, HeldGeneration}, {promise.ErrQuarantined, HeldQuarantined},
 		{promise.ErrRetired, HeldRetired}, {promise.ErrClosed, HeldClosed}, {participant.ErrFailed, HeldStoreFailed}, {participant.ErrBlocked, HeldAnswer},
 		{participant.ErrGatesUnanswered, HeldUnanswered}, {participant.ErrGatesStopped, HeldGates}, {ErrStoppedGates, HeldAnswer}, {ErrEarlierData, HeldEarlierData},
-		{participant.ErrAsked, HeldAsked}, {ErrPromiseStartup, HeldStartupFloor}, {promise.ErrIncomplete, HeldStartupFloor},
+		{participant.ErrAsked, HeldAsked}, {participant.ErrOtherInstall, HeldInstalling}, {ErrPromiseStartup, HeldStartupFloor}, {promise.ErrIncomplete, HeldStartupFloor},
 	} {
 		if errors.Is(err, r.is) {
 			return r.name
@@ -248,7 +323,11 @@ func (n *Node) completeFloor(ctx context.Context, authority record.NormalAuthori
 		if n.grants == nil {
 			read.err, grants = errNoGrants, nil
 		}
-		st, _ := n.promises.Startup(ctx, l, nil, grants) // its error is the read's, or stays in the store
+		st, err := n.promises.TryStartup(ctx, l, nil, grants) // its error is the read's, or stays in the store
+		if errors.Is(err, promise.ErrWriting) {               // a step keeps its promise: the try ends as at the door
+			t.next = time.Time{}
+			return fmt.Errorf("%w: %w", participant.ErrAsked, err)
+		}
 		raised[v.Volume] = st == promise.StartupRecoveryOnly
 		if read.err == nil {
 			continue

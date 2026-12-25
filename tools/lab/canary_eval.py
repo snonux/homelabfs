@@ -25,26 +25,36 @@ A file that was changed after the sums is still looked at, apart: if it tells
 a loss, the output says so loudly ("NOT TAKEN"), and the verdict stays what the
 whole files give. The output is plain ASCII, the same bytes under any locale.
 
-Exit status: 0 PASS, 1 FAIL, 3 INCONCLUSIVE, 2 usage, 4 the evaluator crashed.
+Exit status: 0 PASS, 1 FAIL, 3 INCONCLUSIVE, 2 usage, 4 the evaluator crashed,
+5 it could not run or could not write its output (a module is missing, the
+disk is full, the reader of its output is gone). 4 and 5 are no verdict.
 """
-import argparse
-import calendar
-import hashlib
-import importlib.util
-import json
-import os
-import re
 import sys
-import time
-from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-import canary_smoke as smoke  # noqa: E402
+NOT_RUN = 5  # never 1, which reads as FAIL (review uk5, second look)
+try:
+    import argparse
+    import calendar
+    import hashlib
+    import importlib.util
+    import json
+    import os
+    import re
+    import time
+    from pathlib import Path
 
-_spec = importlib.util.spec_from_file_location('canary_client', HERE / 'canary-client.py')
-cc = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(cc)
+    HERE = Path(__file__).resolve().parent
+    sys.path.insert(0, str(HERE))
+    import canary_smoke as smoke  # noqa: E402
+
+    _spec = importlib.util.spec_from_file_location('canary_client', HERE / 'canary-client.py')
+    cc = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(cc)
+except Exception as _e:  # a module of Python's or of this directory is missing or broken
+    if __name__ != '__main__':
+        raise
+    sys.stderr.write('NOT RUN %s: canary_eval.py lacks a module; no verdict\n' % type(_e).__name__)
+    sys.exit(NOT_RUN)
 
 PASS, FAIL, INCONCLUSIVE = 'PASS', 'FAIL', 'INCONCLUSIVE'
 EXIT = {PASS: 0, FAIL: 1, INCONCLUSIVE: 3}
@@ -63,6 +73,7 @@ SKIPPED_ROW = 3                # so many skipped in a row: the same
 CLOCK = 5                      # seconds that two machines' clocks may differ; every comparison across two allows them
 EXCUSE = {'F1': 300, 'F2': 300, 'F3': 1800}  # seconds that a planned failure excuses, from its own record on f3
 MAX_FILE = 64 * MIB            # a larger file of the evidence is not read: a gap
+SHOWN = 20                     # reasons of one kind that a part shows; the others are counted
 CRASHED = 4                    # exit status when the evaluator itself failed outside every part
 MARK = 'hfs-canary-mark'       # the driver's word in the guest's kernel log at `watch` and `stop-workload`
 RUN = re.compile(r'canary-\d{8}-r\d+')
@@ -71,7 +82,16 @@ STEPS = ('check', 'prepare', 'smoke-before', 'restart', 'smoke-after', 'watch', 
          'stop-workload', 'remount', 'final-check', 'cleanup')
 PLANNED = ('F1', 'F2', 'F3')
 STATE_KEYS = ('datasets', 'listeners', 'pf_rules', 'vms')
-MINUTE_KEYS = ('at', 'dataset_used_bytes', 'heartbeat', 'history_operations', 'rss_bytes', 'serving', 'swap_bytes')
+MINUTE_KEYS = ('at', 'daemon_pid', 'daemon_started', 'dataset_used_bytes', 'free_bytes', 'guard', 'heartbeat', 'history_operations', 'inactive_bytes',
+               'laundry_bytes', 'rss_bytes', 'serving', 'swap_bytes', 'swap_out_pages', 'swap_total_bytes')
+MINUTE_NUMBERS = tuple(k for k in MINUTE_KEYS if k not in ('at', 'guard', 'heartbeat', 'serving', 'daemon_started'))
+DAEMON_KEYS = ('daemon_pid', 'daemon_started', 'dataset_used_bytes', 'history_operations', 'rss_bytes', 'serving')  # null while no daemon runs
+UNREAD_PART = 50               # a line with a value that the watcher could not read: at most one of so many, all values together,
+UNREAD_ROW = 2                 # and never so many lines in a row (the operator, 2026-12-25; review vk5, W15)
+NEW_DAEMONS = {'F1': 1, 'F2': 0, 'F3': 1}  # the daemons that begin in each planned failure (review vk5, W10)
+SWAP_WARN, SWAP_END = 50, 75   # percent of f3's swap in use: said, and where the watcher ends the canary
+LOW_FREE = 1024 * MIB          # under so much free memory, pages that go out to swap count
+STEADY = 240                   # seconds: five lines a minute apart, each with pages going out and little free
 FACTS = {  # what CN8 records of each planned failure: key -> (its type, the rule a value must keep)
     'F1': {'daemon_status': (int, lambda v: v == 137), 'daemons_ended': (int, lambda v: v == 1),
            'ready_seconds': (int, lambda v: v <= 100), 'writes_resumed_seconds': (int, lambda v: v <= RESUMED)},
@@ -82,13 +102,14 @@ FACTS = {  # what CN8 records of each planned failure: key -> (its type, the rul
 # name, written by, how it is judged. NN counts the workload's lifetimes from 01.
 FILES = (
     ('SHA256SUMS', 'CN6', 'names every other file but README.md, with its SHA-256'),
-    ('plan.json', 'CN5', 'run, binary_sha256, min_rounds, artifacts'),
+    ('plan.json', 'CN5', 'run, binary_sha256, min_rounds, watch_hours, pace_seconds, artifacts'),
     ('plan.sha256', 'CN5', 'the SHA-256 of plan.json'),
     ('reviewed/NAME', 'CN5', 'the reviewed copy of every artifact of the plan, with the plan\'s hash'),
     ('nfs-status.json', 'CN5', 'serving, the plan\'s binary, 64 MiB'),
     ('journal', 'CN5', 'intent and result rc=0 of every step, in order'),
     ('clocks.json', 'CN5', 'run, f3_seconds, rocky_seconds: each clock less the workstation\'s at `check`, at most 5 s'),
-    ('driver.log', 'CN5', 'kept; its last line is a RESULT'),
+    ('driver.log', 'CN5', 'kept; its last line begins with RESULT PASS and names the run; no other run in it'),
+    ('taken.list', 'CN5', 'TIME RUN SHA256  NAME, written when the driver takes a file that does not name its run itself'),
     ('state-before.json', 'CN5', 'vms, datasets, listeners, pf_rules as `check` read them'),
     ('state-after.json', 'CN5', 'the same lists after `cleanup`: equal'),
     ('smoke/NAME.out', 'CN5', 'the nine outputs of canary_smoke.py\'s list'),
@@ -97,23 +118,35 @@ FILES = (
     ('workload/acks.log.run', 'CN4', 'the run\'s identity, as in the log\'s first line'),
     ('workload/paced-NN.out', 'CN5', 'the output of every lifetime of the workload, of this run, from `watch` to `stop-workload`'),
     ('workload/check-final.out', 'CN5', 'the last check, on a fresh mount, in `final-check`: pass, direct, all rounds'),
-    ('watcher/minutes.jsonl', 'CN7', 'a line a minute, no gap over 3 min, the limits, an end line with the run'),
+    ('watcher/minutes.jsonl', 'CN7', 'a line a minute, no gap over 3 min, the limits, f3\'s swap and memory, an end line with the run'),
+    ('watcher/ended', 'CN7', 'only if the watcher ended the volume: the time and the reason; "host:" is f3\'s memory'),
+    ('watcher/watcher.log', 'CN7', 'kept if there: what the watcher noted'),
+    ('watcher/state', 'CN7', 'kept if there: its last look'),
+    ('watcher/swap-warning', 'CN7', 'kept if there: when f3\'s swap passed 50%'),
+    ('watcher/read-only', 'CN7', 'kept if there: when the history passed 80%'),
     ('failures/Fn.json', 'CN8', 'F1, F2, F3: run, ok, began, ended (inside the journal\'s step), facts'),
     ('failures/Fn-check.out', 'CN8', 'a check of the workload\'s log after each, in its step: pass'),
     ('client/kernel.log', 'CN5', 'the guest\'s kernel log with times and the two marks; "not responding" only in a planned failure; ends with END'),
     ('metrics.prom', 'CN7', 'kept; whole lines, the history\'s series in it'),
     ('daemon.log', 'CN5', 'kept; whole lines'),
 )
-FIXED = ('plan.json', 'plan.sha256', 'nfs-status.json', 'journal', 'clocks.json', 'driver.log', 'state-before.json', 'state-after.json',
+FIXED = ('plan.json', 'plan.sha256', 'nfs-status.json', 'journal', 'clocks.json', 'driver.log', 'taken.list', 'state-before.json', 'state-after.json',
          'smoke/use.json', 'workload/acks.log', 'workload/acks.log.run', 'workload/paced-01.out', 'workload/check-final.out',
          'watcher/minutes.jsonl', 'client/kernel.log', 'metrics.prom', 'daemon.log')
 STAMP = re.compile(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:[.,]\d+)?(?:Z|\+00:?00) ')  # journalctl -k --utc -o short-iso or short-iso-precise
+
+
+def taken_names():
+    """The files that name neither their run nor their time (review uk5, E9): taken.list ties them to the run."""
+    return ('nfs-status.json', 'state-before.json', 'state-after.json', 'daemon.log', 'metrics.prom') + tuple(
+        'smoke/%s.out' % e['name'] for e in smoke.entries())
 
 
 def required():
     """Every name a run holds, whatever happened in it (the plan's artifacts are named by the plan)."""
     return sorted(FIXED + tuple('smoke/%s.out' % e['name'] for e in smoke.entries())
                   + tuple('failures/%s%s' % (f, end) for f in PLANNED for end in ('.json', '-check.out')))
+OPTIONAL = ('watcher/ended', 'watcher/watcher.log', 'watcher/state', 'watcher/swap-warning', 'watcher/read-only')
 UNLISTED = ('SHA256SUMS', 'README.md')  # the report is written from the verdict
 
 
@@ -135,6 +168,10 @@ class Part:
 
     def verdict(self):
         return FAIL if self.fails else INCONCLUSIVE if self.gaps else PASS
+
+
+def iso_of(at):
+    return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(at))
 
 
 def seconds(text, what):
@@ -269,29 +306,38 @@ class Evidence:
             return None, None
 
     def excuse(self):
-        """(windows, known): the times in which the server may be away. A window is a failure's
-        own record, at most its limit long, and the clocks' difference wider on both sides. Not
-        known: a record cannot be used, so what happened outside the others is not judged a FAIL."""
+        """(windows, maybe): the times in which the server may be away. A window is a failure's
+        own record, at most its limit long, and the clocks' difference wider on both sides.
+        Maybe: where a record that cannot be used could have excused (review uk5, E12): its own
+        step of the journal, at most its limit long; nothing if the step never began in a
+        journal that can be read; every time if the journal cannot be read."""
         if self._excuse is None:
-            windows, known = [], True
+            windows, maybe = [], []
             for f in PLANNED:
                 try:
                     began, ended, _ = self.failure(f)
                     windows.append((began - CLOCK, min(ended, began + EXCUSE[f]) + CLOCK))
                 except Gap:
-                    known = False
-            self._excuse = (windows, known)
+                    try:
+                        step = self.journal().get(f)
+                    except Gap:
+                        step = (0, None)
+                        maybe.append((float('-inf'), float('inf')))
+                    if step and step[0]:
+                        maybe.append((step[0] - CLOCK, min(step[1] or step[0] + EXCUSE[f], step[0] + EXCUSE[f]) + CLOCK))
+            self._excuse = (windows, maybe)
         return self._excuse
 
     def windows(self):
         return self.excuse()[0]
 
-    def unexcused(self, c, what):
-        """Something that only a planned failure excuses, outside every known one."""
-        if self.excuse()[1]:
-            c.fail(what)
-        else:
+    def unexcused(self, c, what, begin, end=None):
+        """Something that only a planned failure excuses, outside every known one: a FAIL, but for
+        the time that a failure whose record cannot be used may have covered."""
+        if inside(self.excuse()[1], begin, end):
             c.gap('%s; the time of a planned failure is not known' % what)
+        else:
+            c.fail(what)
 
 
 def inside(windows, begin, end=None):
@@ -319,9 +365,23 @@ def read_sums(ev):
     return listed
 
 
+def known(name):
+    """A name that a run's evidence may hold (FILES). Any other file is a gap (review uk5, E8):
+    a check that failed and was made again must not lie beside the good one unseen."""
+    for form, _, _ in FILES:
+        pattern = re.escape(form).replace('NAME', r'[A-Za-z0-9._-]+').replace('NN', r'\d\d').replace('Fn', 'F[123]')
+        if re.fullmatch(pattern, name) and (not name.startswith('smoke/') or name == 'smoke/use.json'
+                                            or name in ['smoke/%s.out' % e['name'] for e in smoke.entries()]):
+            return True
+    return False
+
+
 def part_sums(ev, c):
     listed = read_sums(ev)
     there = [n for n in ev.names() if n not in UNLISTED]
+    for name in there:
+        if not name.endswith('@') and not known(name):
+            c.gap('%s is no file of a run\'s evidence (canary_eval.py files): nobody judged it' % name)
     for name in sorted(set(there) ^ set(listed)):
         if name.endswith('@'):
             c.gap('%s is no plain file' % name[:-1])
@@ -353,6 +413,8 @@ def part_plan(ev, c):
         c.gap('plan.json: min_rounds is no number from 1 to %d' % cc.MAX_ROUNDS)
     if not whole_number(plan.get('watch_hours')) or not 1 <= plan['watch_hours'] <= 48:
         c.gap('plan.json: watch_hours is no number from 1 to 48')
+    if pace_of(plan) is None:
+        c.gap('plan.json: pace_seconds, the time from one round to the next, is no number from 1 to 3600')
     artifacts = plan.get('artifacts')
     if not isinstance(artifacts, dict) or not artifacts:
         raise Gap('plan.json names no artifacts')
@@ -362,6 +424,8 @@ def part_plan(ev, c):
                 c.gap('reviewed/%s is not the artifact of the plan' % name)
         except Gap as e:
             c.gap(str(e))
+    for name in sorted(n for n in ev.names() if n.startswith('reviewed/') and n[len('reviewed/'):] not in artifacts):
+        c.gap('%s is no artifact of the plan' % name)  # a file beside the reviewed copies is not looked at by anyone (review vk5, W11)
     status = ev.json('nfs-status.json')
     if not all(isinstance(x.get('binary_sha256'), str) and re.fullmatch('[0-9a-f]{64}', x['binary_sha256']) for x in (status, plan)):
         c.gap('the SHA-256 of the binary was not recorded in plan.json and nfs-status.json')
@@ -369,6 +433,18 @@ def part_plan(ev, c):
         c.fail('nfs-status.json: the daemon ran binary %s, the plan has %s' % (status.get('binary_sha256'), plan.get('binary_sha256')))
     if status.get('serving') is not True or status.get('logical_bytes') != LOGICAL:
         c.gap('nfs-status.json: not serving %d bytes' % LOGICAL)
+
+
+def seed_of(plan):
+    """The seed of the workload's log is the plan's run; a run that is no name seals nothing."""
+    run = plan.get('run')
+    return run if isinstance(run, str) and RUN.fullmatch(run) else 'no run'
+
+
+def pace_of(plan):
+    """The seconds from one round of the workload to the next, as the plan names them; None if it does not."""
+    pace = plan.get('pace_seconds') if isinstance(plan, dict) else None
+    return pace if whole_number(pace) and 1 <= pace <= 3600 else None
 
 
 def read_journal(ev):
@@ -419,6 +495,42 @@ def watched(ev, c):
         c.gap('the run was watched for %d s, the plan wants %d h' % (took, hours))
 
 
+def taken(ev, c):
+    """taken.list: `TIME RUN SHA256  NAME`, a line that the driver writes when it takes a file
+    which does not name its run itself. So the smoke, the states, nfs-status.json, the daemon's
+    log and the metrics of another run are seen (review uk5, E9)."""
+    rows = {}
+    for line in ev.lines('taken.list'):
+        m = re.fullmatch(r'(%s) (\S+) ([0-9a-f]{64})  ([A-Za-z0-9._/-]+)' % ISO, line)
+        if not m or m[4] in rows:
+            raise Gap('taken.list: a line that cannot be read, or a name twice: %r' % line[:100])
+        rows[m[4]] = (seconds(m[1], 'taken.list'), m[2], m[3])
+    try:
+        run = ev.json('plan.json').get('run')
+    except Gap:
+        run = None  # told by the part `plan`
+    for name in sorted(n for n in rows if n not in ev.names()):
+        c.gap('taken.list: %s was taken and is not in the evidence' % name)  # a check made again, the first one left out (review vk5, W11)
+    within = {'state-before.json': ('check', 'check'), 'state-after.json': ('cleanup', 'cleanup')}
+    for name in taken_names():
+        if name not in rows:
+            c.gap('%s is not in taken.list: nothing says that it is of this run' % name)
+            continue
+        at, of, sha = rows[name]
+        first, last = within.get(name, ('check', 'cleanup'))
+        lo, hi = ev.span(Part(), lambda: ev.step(first)[0], lambda: ev.step(last)[1])  # a journal without them is told there
+        try:
+            same = hashlib.sha256(ev.data(name)).hexdigest() == sha
+        except Gap:
+            continue  # missing or changed: told by the part that reads it
+        if run is None or of != run:
+            c.gap('taken.list: %s was taken in run %s, the plan\'s is %s' % (name, of, json.dumps(run)))
+        elif not same:
+            c.gap('%s is not the file that the driver took (taken.list)' % name)
+        elif lo is None or not lo - CLOCK <= at <= hi + CLOCK:
+            c.gap('taken.list: %s was not taken between %s and %s of this run\'s journal' % (name, first, last))
+
+
 def part_journal(ev, c):
     times = ev.journal()
     if list(times) != list(STEPS[:len(times)]):
@@ -439,9 +551,23 @@ def part_journal(ev, c):
         if type(clocks.get(key)) is not int or abs(clocks[key]) > CLOCK:
             c.gap('clocks.json: %s is %s; a clock may differ by %d s from the workstation\'s' % (key, json.dumps(clocks.get(key)), CLOCK))
     named(c, 'clocks.json', clocks, ev)
+    try:
+        taken(ev, c)
+    except Gap as e:
+        c.gap(str(e))
     last = ev.lines('driver.log')[-1:]
     if not last or not last[0].startswith('RESULT '):
         c.gap('driver.log does not end with a RESULT line: cut')
+    elif not last[0].startswith('RESULT PASS'):  # only the good word is good (review uk5, E8)
+        c.gap('driver.log ends with %r: the driver did not pass' % last[0][:80])
+    try:
+        run = ev.json('plan.json').get('run')
+    except Gap:
+        run = None  # told by the part `plan`
+    if isinstance(run, str):  # the log of another run (review vk5, W11)
+        others = sorted({m for line in ev.lines('driver.log') for m in RUN.findall(line)} - {run})
+        if others or (last and run not in last[0].split()):
+            c.gap('driver.log is not of run %s alone: %s' % (run, ' '.join(others[:3]) or 'its last line does not name it'))
     if not ev.lines('daemon.log'):
         c.gap('daemon.log is empty')
     if not any(line.startswith('homelabfs_history_use') for line in ev.lines('metrics.prom')):
@@ -522,11 +648,16 @@ def log_facts(ev, c, seed):
     fields = [(cc.unseal(line) or '').split() for line in lines]
     if not fields or fields[-1][:1] != ['STOP']:
         c.gap('workload/acks.log does not end with the STOP of a lifetime: cut, or the workload did not end')
-    spans, skips, last = {}, [], None
+    if cc.ident_of(text) is None:  # as if the file were missing: no output is compared with it (review uk5, E12)
+        c.gap('workload/acks.log: its first line does not give the identity of the log')
+    spans, skips, last, lives = {}, [], None, []
     for f in fields:
         try:
-            if f[:1] == ['INTENT']:
+            if f[:1] in (['START'], ['STOP']):
+                lives.append([float(f[1]), None, 0]) if f[0] == 'START' else lives[-1].__setitem__(1, float(f[1]))
+            elif f[:1] == ['INTENT']:
                 last = int(f[1])
+                lives[-1][2] += 1
                 spans[last] = [float(f[4]), None]
             elif f[:1] == ['END'] and int(f[1]) in spans:
                 spans[int(f[1])][1] = float(f[2])
@@ -534,13 +665,14 @@ def log_facts(ev, c, seed):
                 skips.append((int(f[1]), spans.get(last)))
         except (IndexError, ValueError):
             c.gap('workload/acks.log: a round without its times')
-    return {'rounds': rounds, 'lifetimes': sum(f[:1] == ['START'] for f in fields), 'spans': spans, 'skips': skips, 'ident': cc.ident_of(text)}
+    return {'rounds': rounds, 'lifetimes': sum(f[:1] == ['START'] for f in fields), 'spans': spans, 'skips': skips, 'ident': cc.ident_of(text),
+            'lives': lives}
 
 
 def quiet_log(ev):
     """The log's facts for a part that does not judge the log; None if it cannot be used."""
     try:
-        return log_facts(ev, Part(), str(ev.json('plan.json').get('run')))
+        return log_facts(ev, Part(), seed_of(ev.json('plan.json')))
     except Gap:
         return None
 
@@ -555,8 +687,14 @@ def own(ev, c, name, workload, log, lo, hi):
         run = None
     if run is None:  # what it tells still counts: a loss is a loss, whatever else is missing
         c.gap('%s cannot be shown to be of this run: plan.json cannot be read' % name)
-    elif r.get('seed') != run or (log is not None and r.get('ident') != log['ident']):
-        raise Gap('%s is not an output of this run: seed %s, identity %s' % (name, json.dumps(r.get('seed')), json.dumps(r.get('ident'))))
+    elif r.get('seed') != run or (log is not None and log['ident'] is not None and r.get('ident') != log['ident']):
+        tells = [str(f) for f in r.get('failures') or []] if isinstance(r.get('failures'), list) else []
+        raise Gap('%s is not an output of this run: seed %s, identity %s%s' % (
+            name, json.dumps(r.get('seed')), json.dumps(r.get('ident')),
+            '; not taken, it tells: %s' % '; '.join(tells[:3]) if tells or r.get('verdict') == 'fail' else ''))
+    count = sum(line.split()[:1] in (['PROGRESS'], ['ERROR']) for line in ev.text(name).splitlines())
+    if r.get('operations') != count:  # an output that lost its beginning (review uk5, E8)
+        c.gap('%s has the lines of %d operations, its RESULT tells of %s: not whole' % (name, count, json.dumps(r.get('operations'))))
     if not whole_number(r.get('began')) or not whole_number(r.get('ended')) or r['ended'] < r['began']:
         c.gap('%s does not say when it began and ended' % name)
         r = dict(r, began=0, ended=0)
@@ -576,24 +714,41 @@ def seen(c, name, r, log):
         c.gap('%s saw %s rounds; the log had %d to %d at its time' % (name, json.dumps(r.get('rounds')), lo, hi))
 
 
-def skipped(ev, c, log, told_skipped):
-    """Rounds that were not run because the one before took too long. A planned failure
-    explains those after a round that it held; of the others one for 50, and never 3 in a row."""
-    windows = ev.windows()
-    free = [n for n, span in log['skips'] if not (span and inside(windows, span[0], span[0] if span[1] is None else span[1]))]
+def skipped(ev, c, log, told_skipped, pace):
+    """Rounds that were not run because the one before took too long. A planned failure that
+    held that round explains as many as its own seconds make at the plan's pace, and one more
+    (review uk5, E10); of the others one for 50 that ran, and never 3 in a row."""
+    free = []
+    for n, span in log['skips']:
+        held = [w for w in ev.windows() if span and inside([w], span[0], span[0] if span[1] is None else span[1])]
+        explained = max((w[1] - w[0]) // pace + 1 for w in held) if held and pace else 0
+        free.append(max(0, n - explained))
     if told_skipped is not None and told_skipped != sum(n for n, _ in log['skips']):
         c.gap('the outputs tell of %d skipped rounds, the log of %d' % (told_skipped, sum(n for n, _ in log['skips'])))
     if sum(free) * SKIPPED_PART > len(log['rounds']):
-        c.gap('%d rounds were skipped outside a planned failure and %d run: more than one in %d' % (sum(free), len(log['rounds']), SKIPPED_PART))
+        c.gap('%d rounds were skipped that no planned failure explains, and %d run: more than one in %d' % (sum(free), len(log['rounds']), SKIPPED_PART))
     if free and max(free) >= SKIPPED_ROW:
-        c.gap('%d rounds in a row were skipped outside a planned failure' % max(free))
+        c.gap('%d rounds in a row were skipped that no planned failure explains' % max(free))
+
+
+def paced(ev, c, log, lo, hi, pace):
+    """The time without a round, also between two lifetimes, where nothing counts as skipped
+    (review uk5, E10): from the journal's watch to stop-workload no stretch outside the planned
+    failures is as long as three rounds at the plan's pace."""
+    if pace is None or lo is None:
+        return
+    starts = sorted(span[0] for span in log['spans'].values())
+    for a, b in zip([lo] + starts, starts + [hi]):
+        if outside(ev.windows(), a, b) >= SKIPPED_ROW * pace + CLOCK:
+            c.gap('no round began for %d s from %s, outside the planned failures; the pace is %d s' % (outside(ev.windows(), a, b), iso_of(int(a)), pace))
 
 
 def waits(ev, c, name, r):
     """The longest wait of one operation (review uk5, E6): every PROGRESS and ERROR line of a
     lifetime's output ends with its milliseconds. Such a line has no time of its own, so an
-    operation may take the 60 s and what the planned failures cover of its lifetime, began to ended."""
-    excused = sum(max(0, min(r['ended'], w[1]) - max(r['began'], w[0])) for w in ev.windows())
+    operation may take the 60 s and what one planned failure, the longest, covers of its
+    lifetime, began to ended: 900 s lie between two failures, so no operation spans two (E13)."""
+    excused = max([max(0, min(r['ended'], w[1]) - max(r['began'], w[0])) for w in ev.windows()], default=0)
     for line in ev.text(name).splitlines():
         f = line.split()
         if f[:1] in (['PROGRESS'], ['ERROR']) and len(f) == 6:
@@ -604,17 +759,31 @@ def waits(ev, c, name, r):
             if took is None or took != took:
                 c.gap('%s: an operation without its time: %s' % (name, line[:80]))
             elif took > ROUND_WAIT + excused:
-                ev.unexcused(c, '%s: operation %s (%s) took %.0f s; the limit is %d s and %d s of planned failures' %
-                             (name, f[2], f[3], took, ROUND_WAIT, excused))
+                ev.unexcused(c, '%s: operation %s (%s) took %.0f s; the limit is %d s and %d s of a planned failure' %
+                             (name, f[2], f[3], took, ROUND_WAIT, excused), r['began'], r['ended'])
 
 
-def lifetimes_told(ev, c, outs, log, lo, hi):
+def beside(c, name, r, life):
+    """An output is the one of its own lifetime (review uk5, E8): the log's START and STOP of
+    that lifetime lie between its begin and its end (one clock, whole seconds), and it ran the
+    rounds that the log has there. So one file under two names is seen."""
+    if life is None:
+        return
+    start, stop, rounds = life
+    if not all(r['began'] - 1 <= t <= r['ended'] + 1 for t in (start, stop) if t is not None):
+        c.gap('%s did not begin and end beside the START and STOP of its lifetime in the log: of another lifetime' % name)
+    elif r.get('lifetime_rounds') != rounds:
+        c.gap('%s tells of %s rounds in its lifetime, the log has %d there' % (name, json.dumps(r.get('lifetime_rounds')), rounds))
+
+
+def lifetimes_told(ev, c, outs, log, lo, hi, pace):
     """Every lifetime's RESULT counts, not only the last check: one fail decides. A lifetime
     that skipped its rounds can pass by itself; here the skipped ones are counted."""
     count, last, all_told = 0, None, True
-    for name in outs:
+    for i, name in enumerate(outs):
         try:
             last = own(ev, c, name, 'paced', log, lo, hi)
+            beside(c, name, last, log['lives'][i] if log is not None and i < len(log['lives']) else None)
             waits(ev, c, name, last)
             if told(c, name, last):
                 if not whole_number(last.get('skipped_rounds')):
@@ -627,7 +796,7 @@ def lifetimes_told(ev, c, outs, log, lo, hi):
         return
     if last is not None and last.get('rounds') != len(log['rounds']):
         c.gap('%s saw %s rounds at its end, the log has %d' % (outs[-1], last.get('rounds'), len(log['rounds'])))
-    skipped(ev, c, log, count if all_told else None)
+    skipped(ev, c, log, count if all_told else None, pace)
 
 
 def final_told(ev, c, plan, log):
@@ -650,7 +819,7 @@ def round_times(ev, c, log, lo, hi):
         if lo is not None and (begin < lo - CLOCK or (begin if end is None else end) > hi + CLOCK):
             c.gap('round %d ran at another time than the journal\'s watch to stop-workload' % n)
         if end is not None and outside(windows, begin, end) > ROUND_WAIT:
-            ev.unexcused(c, 'round %d took %.0f s outside a planned failure; the limit is %d s' % (n, outside(windows, begin, end), ROUND_WAIT))
+            ev.unexcused(c, 'round %d took %.0f s outside a planned failure; the limit is %d s' % (n, outside(windows, begin, end), ROUND_WAIT), begin, end)
 
 
 def part_workload(ev, c):
@@ -661,7 +830,7 @@ def part_workload(ev, c):
         plan = {}
         c.gap(str(e))
     try:
-        log = log_facts(ev, c, str(plan.get('run')))
+        log = log_facts(ev, c, seed_of(plan))
     except Gap as e:
         log = None
         c.gap(str(e))
@@ -669,52 +838,166 @@ def part_workload(ev, c):
     outs = [n for n in ev.names() if re.fullmatch(r'workload/paced-\d\d\.out', n)]
     if log is not None and (outs != ['workload/paced-%02d.out' % i for i in range(1, log['lifetimes'] + 1)] or not outs):
         c.gap('the log has %d lifetimes, the outputs are: %s' % (log['lifetimes'], ' '.join(outs) or 'none'))
-    lifetimes_told(ev, c, outs, log, lo, hi)
+    lifetimes_told(ev, c, outs, log, lo, hi, pace_of(plan))
     try:
         final_told(ev, c, plan, log)
     except Gap as e:
         c.gap(str(e))
     if log is not None:
         round_times(ev, c, log, lo, hi)
+        paced(ev, c, log, lo, hi, pace_of(plan))
 
 
-def minute_of(i, row, ev, c):
-    """The time of one line of the watcher, after its limits were looked at. A value that the
-    watcher could not read is null: outside a planned failure that is a gap, never a FAIL."""
-    if sorted(row) != list(MINUTE_KEYS):
-        raise Gap('watcher/minutes.jsonl line %d has not exactly the fields %s' % (i, ', '.join(MINUTE_KEYS)))
-    at = seconds(row['at'], 'watcher/minutes.jsonl line %d' % i)
-    away = inside(ev.windows(), at)
-    numbers = ('rss_bytes', 'swap_bytes', 'history_operations', 'dataset_used_bytes')
-    if any(row[k] is None for k in numbers + ('serving',)) and away:
-        return at  # no daemon to ask in a planned failure
-    if not all(whole_number(row[k]) for k in numbers) or type(row['serving']) is not bool or type(row['heartbeat']) is not bool:
-        raise Gap('watcher/minutes.jsonl line %d has a value that is no number or no flag' % i)
-    for bad, what in ((row['rss_bytes'] >= RSS_LIMIT, 'memory %d bytes, the limit is %d' % (row['rss_bytes'], RSS_LIMIT)),
-                      (row['swap_bytes'] > 0, 'swap %d bytes' % row['swap_bytes']),
-                      (row['history_operations'] * 10 >= OPERATIONS * 8, 'history %d operations, 80%% of %d' % (row['history_operations'], OPERATIONS)),
-                      (row['dataset_used_bytes'] > DATASET_LIMIT, 'dataset %d bytes, the limit is %d' % (row['dataset_used_bytes'], DATASET_LIMIT))):
-        if bad:
-            c.fail('watcher at %s: %s' % (row['at'], what))
-    if not away and not (row['serving'] and row['heartbeat']):
-        ev.unexcused(c, 'watcher at %s: not serving, or no heartbeat, outside a planned failure' % row['at'])
+def right_kind(key, value):
+    if key in ('serving', 'heartbeat'):
+        return type(value) is bool
+    if key == 'guard':  # the watcher's own readings were there; null if one was not (review vk5, X5)
+        return value is True
+    return isinstance(value, str) and 0 < len(value) < 64 if key == 'daemon_started' else whole_number(value)
+
+
+def ended_at(ev):
+    """When the watcher ended the volume itself (watcher/ended), or None."""
+    try:
+        return seconds(ev.text('watcher/ended').split(' ', 1)[0], 'watcher/ended') if 'watcher/ended' in ev.names() else None
+    except Gap:
+        return None
+
+
+def minute_of(i, row, ev, c, odd, ended=None):
+    """The time of one line of the watcher. Each value is judged by itself (review uk5, E11): a
+    limit that a number breaks is FAIL whatever else the line lacks, could not read (null) or
+    has too much. ODD collects the fields that are missing or not known, with their first line.
+    ENDED: from then on the watcher gives no heartbeat because it ended the volume, and the
+    reason in watcher/ended decides (review vk5, W13); "not serving" stays a FAIL."""
+    if not isinstance(row, dict):
+        raise Gap('watcher/minutes.jsonl line %d is no object' % i)
+    at = seconds(row.get('at'), 'watcher/minutes.jsonl line %d' % i)
+    for key in sorted(set(row) ^ set(MINUTE_KEYS)):
+        odd.setdefault(('lacks' if key in MINUTE_KEYS else 'has', key), i)
+    for key, bad, what in (('rss_bytes', lambda v: v >= RSS_LIMIT, 'memory %%d bytes, the limit is %d' % RSS_LIMIT),
+                           ('history_operations', lambda v: v * 10 >= OPERATIONS * 8, 'history %%d operations, 80%%%% of %d' % OPERATIONS),
+                           ('dataset_used_bytes', lambda v: v > DATASET_LIMIT, 'dataset %%d bytes, the limit is %d' % DATASET_LIMIT)):
+        if whole_number(row.get(key)) and bad(row[key]):
+            c.fail('watcher at %s: %s' % (row['at'], what % row[key]))
+    wrong = sorted(k for k in MINUTE_KEYS[1:] if row.get(k) is not None and not right_kind(k, row[k]))
+    if wrong or (row.get('heartbeat', False) is None):
+        c.gap('watcher/minutes.jsonl line %d has a value that is no number or no flag: %s' % (i, ', '.join(wrong) or 'heartbeat'))
+    unread = any(row.get(k) is None for k in MINUTE_KEYS if k in row) or (ended is not None and at >= ended - CLOCK)
+    if not inside(ev.windows(), at) and (row.get('serving') is False or (row.get('heartbeat') is False and not unread)):
+        ev.unexcused(c, 'watcher at %s: not serving, or no heartbeat, outside a planned failure' % row['at'], at)
     return at
 
 
-def rising(ev, rows, c):
-    """Memory from hour to hour after the first, for each daemon by itself: F1 kills the daemon,
-    so the hours before it and those after it are two series (review uk5, E5). In each, the
-    mean of the last full hour against that of the second. What was found is always said."""
-    try:
-        began, ended, _ = ev.failure('F1')
-        series = [('before F1', [r for r in rows if r[0] < began]), ('after F1', [r for r in rows if r[0] > ended])]
-    except Gap:
-        series = [('in the whole watching (the time of F1 is not known)', rows)]
-    for what, part in series:
-        hours = {}
+def not_read(ev, placed, c):
+    """A value that the watcher could not read is null, and its line has no heartbeat. Such
+    lines are counted together, whatever value it was (the operator, 2026-12-25; review vk5, W15): at
+    most one line of fifty, and never two in a row. While a planned failure holds the daemon,
+    what only the daemon can say is not counted."""
+    windows, count, row_of, said = ev.windows(), 0, 0, False
+    for at, row in placed:
+        keys = sorted(k for k in MINUTE_KEYS[1:] if k in row and row[k] is None and not (k in DAEMON_KEYS and inside(windows, at)))
+        count, row_of = count + bool(keys), row_of + 1 if keys else 0
+        if row_of >= UNREAD_ROW and not said:
+            said = True
+            c.gap('watcher: %d lines in a row with a value that was not read, at %s (%s); never %d' % (row_of, row['at'], ', '.join(keys), UNREAD_ROW))
+    if count * UNREAD_PART > len(placed):
+        c.gap('watcher: a value was not read in %d of %d lines; at most one in %d, all values together' % (count, len(placed), UNREAD_PART))
+
+
+def odd_fields(odd, c):
+    """A watcher and an evaluator of different versions: said once for each field, never a PASS."""
+    for (what, key), i in sorted(odd.items()):
+        c.gap('watcher/minutes.jsonl %s the field %s (first in line %d); the fields are %s' % (what, key, i, ', '.join(MINUTE_KEYS)))
+
+
+def host_memory(ev, rows, c):
+    """f3's own swap and memory (the operator, 2026-12-25): a full swap makes FreeBSD kill the largest
+    process, so the watcher ends the canary before. That is the host's business, not a loss:
+    INCONCLUSIVE. ROWS: the whole lines that have the host's numbers. The growth is always said."""
+    rows = [r for r in rows if all(whole_number(r.get(k)) for k in ('swap_bytes', 'swap_total_bytes', 'swap_out_pages', 'free_bytes'))]
+    if not rows:
+        return
+    at = [seconds(r['at'], 'watcher/minutes.jsonl') for r in rows]
+    top = max(rows, key=lambda r: r['swap_bytes'])
+    hours = max(1, at[-1] - at[0]) / 3600
+    ev.notes.append('host swap: %d bytes at %s, %d at %s, %d bytes an hour; the most %d of %d' % (
+        rows[0]['swap_bytes'], rows[0]['at'], rows[-1]['swap_bytes'], rows[-1]['at'], (rows[-1]['swap_bytes'] - rows[0]['swap_bytes']) / hours,
+        top['swap_bytes'], top['swap_total_bytes']))
+    for percent, tell in ((SWAP_END, c.gap), (SWAP_WARN, ev.notes.append)):
+        over = [r for r in rows if r['swap_total_bytes'] and r['swap_bytes'] * 100 >= r['swap_total_bytes'] * percent]
+        if over:
+            tell('host: swap at %d%% or more from %s: %d of %d bytes' % (percent, over[0]['at'], over[0]['swap_bytes'], over[0]['swap_total_bytes']))
+            break
+    since = None
+    for t, r in zip(at, rows):
+        since = (since if since is not None else t) if r['swap_out_pages'] > 0 and r['free_bytes'] < LOW_FREE else None
+        if since is not None and t - since >= STEADY:
+            c.gap('host: pages went out to swap from %d s before %s on, with under %d bytes free' % (t - since, r['at'], LOW_FREE))
+            break
+
+
+def ended_by_watcher(ev, c):
+    """watcher/ended is there only if the watcher ended the volume itself: never a PASS. A limit of
+    HomelabFS (memory, dataset, history) is FAIL also if the minute's line was not written; the
+    host's memory, the end time and the clock are not HomelabFS's failure."""
+    if 'watcher/ended' not in ev.names():
+        return
+    text = ' '.join(ev.text('watcher/ended').split())[:300]
+    reason = text.split(' ', 1)[1] if ' ' in text else ''
+    tell = c.fail if reason.startswith(('memory ', 'dataset ', 'history ')) else c.gap
+    tell('the watcher ended the volume: %s' % text)
+
+
+def failure_windows(ev):
+    """The window of each planned failure whose record can be used, by its name."""
+    out = {}
+    for f in PLANNED:
+        try:
+            began, ended, _ = ev.failure(f)
+            out[f] = (began - CLOCK, min(ended, began + EXCUSE[f]) + CLOCK)
+        except Gap:
+            pass
+    return out
+
+
+def daemons(ev, placed, c):
+    """The lines of each daemon by itself: a new PID or start time is a new daemon (review uk5,
+    E14). One that began outside every planned failure is a FAIL: the daemon died by itself.
+    Inside one, the plan says how many begin (review vk5, W10): one in F1 and in F3, none in F2.
+    More is a FAIL too; fewer shows that the failure was not made."""
+    series, last, new, named = [], None, dict.fromkeys(PLANNED, 0), failure_windows(ev)
+    for at, row in placed:
+        ident = (row.get('daemon_pid'), row.get('daemon_started'))
+        if not (whole_number(ident[0]) and isinstance(ident[1], str)):
+            continue
+        if series and series[-1][0] != ident:
+            for f in [f for f, w in named.items() if inside([w], last, at)][:1] or [None]:
+                if f is None:
+                    ev.unexcused(c, 'watcher at %s: a new daemon (PID %d, started %s) outside a planned failure' % (row['at'], ident[0], ident[1][:40]), last, at)
+                else:
+                    new[f] += 1
+        if not series or series[-1][0] != ident:
+            series.append((ident, []))
+        last = at
+        if whole_number(row.get('rss_bytes')):
+            series[-1][1].append((at, row['rss_bytes']))
+    for f in [f for f in named if series]:
+        if new[f] > NEW_DAEMONS[f]:
+            c.fail('watcher: %d new daemons in %s; the plan has %d' % (new[f], f, NEW_DAEMONS[f]))
+        elif new[f] < NEW_DAEMONS[f]:
+            c.gap('watcher: no new daemon in %s; the plan has %d: the failure was not made, or the lines do not show it' % (f, NEW_DAEMONS[f]))
+    return series
+
+
+def rising(ev, placed, c):
+    """Memory from hour to hour after the first, for each daemon by itself (review uk5, E5 and
+    E14). In each, the mean of the last full hour against that of the second. What was found
+    is always said."""
+    for n, (ident, part) in enumerate(daemons(ev, placed, c), 1):
+        what, hours = 'of daemon %d (PID %d)' % (n, ident[0]), {}
         for at, rss in part:
-            if rss is not None:
-                hours.setdefault((at - part[0][0]) // 3600, []).append(rss)
+            hours.setdefault((at - part[0][0]) // 3600, []).append(rss)
         full = sorted(hours)[1:-1]  # not the first hour, and not the last, which may be short
         if len(full) < 2:
             ev.notes.append('memory %s: not judged, it needs four hours' % what)
@@ -736,13 +1019,18 @@ def part_watcher(ev, c):
     except Gap:
         end = {}
     body = lines[:-1] if sorted(end) == ['end', 'minutes', 'run'] else lines
-    rows = []
+    rows, odd, ended = [], {}, ended_at(ev)
     for i, line in enumerate(body, 1):
         try:
             row = ev.json(name, line)
-            rows.append((minute_of(i, row, ev, c), row['rss_bytes']))
+            # Only the last line can be the end's own (D54; review vk5, X6): a watcher that ended writes none after it.
+            rows.append((minute_of(i, row, ev, c, odd, ended if i == len(body) else None), row))
         except Gap as e:  # the lines after it are still looked at
             c.gap(str(e))
+    odd_fields(odd, c)
+    not_read(ev, rows, c)
+    host_memory(ev, [r for _, r in rows], c)
+    ended_by_watcher(ev, c)
     if cut or body is lines or end['minutes'] != len(body) or not body:
         raise Gap('%s does not end with its end line and the number of its lines: cut' % name)
     named(c, name, end, ev)
@@ -803,18 +1091,19 @@ def part_failures(ev, c):
 
 
 def part_client(ev, c):
-    """The guest's kernel log: the driver's two marks prove that it covers the watching."""
-    lines, windows, marks = ev.lines('client/kernel.log'), ev.windows(), {}
-    if lines[-1:] != ['END']:
-        raise Gap('client/kernel.log does not end with END: cut')
-    for line in lines[:-1]:
+    """The guest's kernel log: the driver's two marks prove that it covers the watching. Every
+    whole line counts first, also in a log that was cut (review uk5, E12)."""
+    (lines, cut), windows, marks = ev.whole_lines('client/kernel.log'), ev.windows(), {}
+    if cut or lines[-1:] != ['END']:
+        c.gap('client/kernel.log does not end with END: cut')
+    for line in lines:
         m = STAMP.match(line)
         at = seconds(m[1] + 'Z', 'client/kernel.log') if m else None
         if 'not responding' in line.lower():
             if at is None:
                 c.gap('client/kernel.log: a line "not responding" without its time in UTC')
             elif not inside(windows, at):
-                ev.unexcused(c, 'client/kernel.log: the server did not respond at %sZ, outside a planned failure' % m[1])
+                ev.unexcused(c, 'client/kernel.log: the server did not respond at %sZ, outside a planned failure' % m[1], at)
         if MARK in line:
             marks.setdefault(' '.join(line.split(MARK, 1)[1].split()), []).append(at)
     run = ev.json('plan.json').get('run')
@@ -839,8 +1128,18 @@ def judged(ev):
             c.gap(str(e))
         except Exception as e:  # hostile or broken content must not look like a FAIL (review uk5, E7)
             c.gap('the files of this part could not be judged: %s' % type(e).__name__)
-        parts[name] = {'verdict': c.verdict(), 'fail': [plain(x) for x in c.fails], 'inconclusive': [plain(x) for x in c.gaps]}
+        parts[name] = {'verdict': c.verdict(), 'fail': shown(c.fails), 'inconclusive': shown(c.gaps)}
     return parts
+
+
+def shown(reasons):
+    """A reason once, with how often it came; then the first SHOWN of a kind and the number of the
+    others (review vk5, W12): a file of rubbish must not make an output of its size."""
+    times = {}
+    for x in reasons:
+        times[x] = times.get(x, 0) + 1
+    once = [plain(x) + (' (%d times)' % n if n > 1 else '') for x, n in times.items()]
+    return once[:SHOWN] + (['%d more of this kind in this part are not shown' % (len(once) - SHOWN)] if len(once) > SHOWN else [])
 
 
 def not_taken(root, ev, parts):
@@ -932,6 +1231,9 @@ def main(argv=None, out=sys.stdout):
         except Gap as e:
             out.write('REFUSED %s\n' % e)
             return 2
+        except OSError as e:
+            out.write('REFUSED SHA256SUMS cannot be written: %s\n' % e.strerror)
+            return 2
         return 0
     try:
         v = evaluate(a.evidence)
@@ -943,5 +1245,20 @@ def main(argv=None, out=sys.stdout):
     return EXIT[v['verdict']]
 
 
+def run():
+    """main, and its output written for sure: a verdict that could not be written is none."""
+    try:
+        code = main()
+        sys.stdout.flush()
+    except OSError as e:  # a full disk, a reader that is gone
+        try:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), 1)  # so that the interpreter's own last flush cannot fail
+            sys.stderr.write('NOT RUN the output could not be written: %s; no verdict\n' % e.strerror)
+        except OSError:
+            pass
+        code = NOT_RUN
+    return code
+
+
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(run())

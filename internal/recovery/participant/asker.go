@@ -11,6 +11,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -47,8 +48,11 @@ func (e *noRightError) Unwrap() error { return e.error }
 type askers struct {
 	etcd Attempts
 
-	mu    sync.Mutex // never held over a read
-	known map[record.UUID]*known
+	last time.Duration // Door.last
+
+	mu      sync.Mutex // never held over a read
+	known   map[record.UUID]*known
+	looking map[record.UUID]bool // nodes that a look runs for
 }
 
 // known is what etcd said of one attempt, which never changes: its record, and the volumes whose
@@ -72,11 +76,34 @@ func (s *askers) right(ctx context.Context, from record.Launch, attempt record.U
 func (s *askers) look(ctx context.Context, from record.Launch, attempt record.UUID) error {
 	owner := coord.Launch{Node: from.Node, Incarnation: from.Incarnation}
 	s.mu.Lock()
-	k := s.known[attempt]
-	s.mu.Unlock()
-	if k != nil && k.attempt.Controller == owner {
+	if k := s.known[attempt]; k != nil && k.attempt.Controller == owner {
+		s.mu.Unlock()
 		return nil
 	}
+	// One look at a time for each asking node, so that a wrong asker holds up nobody else (C45).
+	if s.looking[from.Node] {
+		s.mu.Unlock()
+		return fmt.Errorf("%w: another look for node %v runs", ErrNotYet, from.Node)
+	}
+	s.looking[from.Node] = true
+	s.mu.Unlock()
+	came := make(chan error, 1)
+	go func() {
+		err := s.read(ctx, from, owner, attempt)
+		s.mu.Lock()
+		delete(s.looking, from.Node)
+		s.mu.Unlock()
+		came <- err
+	}()
+	err, ok := await(ctx, s.last, came)
+	if !ok {
+		return fmt.Errorf("%w: the look at attempt %v still runs: %w", ErrNotYet, attempt, ctx.Err())
+	}
+	return err
+}
+
+// read asks etcd whether owner, by the launch from, is the controller of the attempt.
+func (s *askers) read(ctx context.Context, from record.Launch, owner coord.Launch, attempt record.UUID) error {
 	rec, err := s.etcd.GetAttempt(ctx, attempt)
 	switch {
 	case errors.Is(err, coord.ErrNotFound):

@@ -39,7 +39,7 @@ type trace struct {
 	stopped  map[record.Hash]bool // by this launch
 }
 
-// trace is what the store notes of an attempt. The caller holds s.mu, or is the only one.
+// trace is what the store notes of an attempt. The caller holds s.mu and s.shown, or is the only one.
 func (s *Store) trace(attempt record.UUID) *trace {
 	t := s.traces[attempt]
 	if t == nil {
@@ -49,8 +49,10 @@ func (s *Store) trace(attempt record.UUID) *trace {
 	return t
 }
 
-// added notes an answer that is stored.
+// added notes an answer that is stored. The caller holds s.mu, or is the only one.
 func (s *Store) added(a Answer) {
+	s.shown.Lock()
+	defer s.shown.Unlock()
 	s.gates.add(a)
 	t := s.trace(a.Key.Attempt)
 	t.steps[a.Key.Code], t.launches[a.Launch] = true, true
@@ -59,10 +61,11 @@ func (s *Store) added(a Answer) {
 	}
 }
 
-// Traces lists every attempt that the store knows, by its ID. It reads no file.
+// Traces lists every attempt that the store knows, by its ID. It reads no file and waits for no
+// answer that is being stored.
 func (s *Store) Traces() []Trace {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.shown.Lock()
+	defer s.shown.Unlock()
 	ids := map[record.UUID]bool{}
 	for id := range s.traces {
 		ids[id] = true

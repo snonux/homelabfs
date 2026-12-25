@@ -245,7 +245,7 @@ func TestRway1NothingIsShortBesideCheckpoints(t *testing.T) {
 	for n := range 10 {
 		s.must(1+n%2, createCommand(s.root(1+n%2), fmt.Sprint("file ", n)))
 	}
-	s.await("two checkpoints", func() bool { return s.checkpoints(0).Published >= 2 })
+	s.writesUntil(2, 10)
 	b := s.own(1)
 	s.stop()
 	last := s.lastFrame(1, b)

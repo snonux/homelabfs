@@ -274,18 +274,22 @@ func TestReviewT66i2aNoOlderAnswerToALaterRead(t *testing.T) {
 	}
 }
 
-// Finding 74: while one opening hangs at a certificate file, only the read that began it says so.
-// Every later one says that etcd is away, and nothing about the client that nobody can open.
-func TestReviewT66i2aShowsAnOpeningThatHangsIsToldOnce(t *testing.T) {
+// Finding 74, cured with C76 and turned round: while one opening hangs at a certificate file, each read
+// that fails says so, once it took longer than a read waits for one.
+func TestReviewT66i2aAnOpeningThatHangsIsToldByEach(t *testing.T) {
 	let := make(chan struct{})
 	next := &scriptedGrants{t: t}
 	g := &reopeningGrants{client: &scriptedGrants{t: t, err: coord.ErrUnavailable}, open: func() (grantClient, error) { <-let; return next, nil }}
-	for i := range 4 {
+	began := time.Now()
+	for i := range 5 {
+		if i == 2 {
+			time.Sleep(openingWait)
+		}
 		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 		_, err := g.GetGrant(ctx, uuidN(7))
 		cancel()
-		if told := strings.Contains(err.Error(), "no new client"); told != (i == 0) {
-			t.Fatalf("read %d: %v; if later reads tell it, finding 74 is closed: turn this test round", i, err)
+		if told := strings.Contains(err.Error(), "no new client"); i == 1 && told && time.Since(began) < openingWait || i != 1 && !told {
+			t.Fatalf("read %d: %v", i, err)
 		}
 	}
 	close(let)

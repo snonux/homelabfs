@@ -1,0 +1,8 @@
+{
+ "serve/steps/20 start --run nfs7-20261218-r1 --name w6 --apply/calls": "e6f2c06c40219044c312337a8867228e359b9fa31abb8874361098048fbb30c1",
+ "serve/steps/21 status --run nfs7-20261218-r1 --name w6/calls": "bf973ddadad6d7144afe5478c6e24d2611d6b82cc1e5e786c9905092c287e54a",
+ "serve/steps/22 fail --run nfs7-20261218-r1 --name w6 --apply/calls": "eee1c22a8f74238fa1f8d72ba11ca8296fbdff7449d039dfb389718d70dc34e6",
+ "serve/steps/23 stop --run nfs7-20261218-r1 --name w6 --pin clear --apply/calls": "4cea2ee74d507f87cd5b776d1650005f346e714d4f68edb4143ea93d7b4b9545",
+ "serve/steps/23 stop --run nfs7-20261218-r1 --name w6 --pin clear --apply/files/var/tmp/hfs-nfs7-nfs7-20261218-r1/w6/life-1/launched.since": "c92e6feca98eee26da491274226e3bbf82c13a83cd83e269bcb4e12e733a2217",
+ "serve/steps/23 stop --run nfs7-20261218-r1 --name w6 --pin clear --apply/files/var/tmp/hfs-nfs7-nfs7-20261218-r1/w6/life-1/server.since": "c92e6feca98eee26da491274226e3bbf82c13a83cd83e269bcb4e12e733a2217"
+}

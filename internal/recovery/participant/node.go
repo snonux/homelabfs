@@ -89,7 +89,6 @@ type Node struct {
 	promises Promises
 	revision func() uint64
 	closures map[record.Hash]Closure
-	busy     chan struct{} // one request at a time
 }
 
 // newNode checks that each closure has exactly the rights that its authority
@@ -106,7 +105,7 @@ func newNode(cfg Config) (*Node, error) {
 	if !validLaunch(cfg.Self) || cfg.Store == nil || cfg.Promises == nil || cfg.Revision == nil || cfg.Store.node != cfg.Self.Node || len(cfg.Closures) == 0 {
 		return nil, fmt.Errorf("%w: node configuration", ErrInvalid)
 	}
-	n := &Node{self: cfg.Self, store: cfg.Store, promises: cfg.Promises, revision: cfg.Revision, closures: map[record.Hash]Closure{}, busy: make(chan struct{}, 1)}
+	n := &Node{self: cfg.Self, store: cfg.Store, promises: cfg.Promises, revision: cfg.Revision, closures: map[record.Hash]Closure{}}
 	for _, c := range cfg.Closures {
 		h, err := record.NormalAuthorityHash(c.Authority)
 		if err != nil || c.Authority.Cluster != cfg.Store.cluster || c.Ledger == nil || n.closures[h].Ledger != nil {
@@ -155,7 +154,7 @@ func (c Closure) stop() {
 }
 
 // handle is Door.Ask behind the door. may has the last word before the first effect: it is asked
-// with the closures of this node, which have every predecessor of the request.
+// with the closures of this node, which have every predecessor of the request. The door lets one in at a time.
 func (n *Node) handle(ctx context.Context, r Request, may func(context.Context, map[record.Hash]Closure) error) (Response, error) {
 	raw, err := n.answer(ctx, r, may)
 	if err != nil {
@@ -170,12 +169,6 @@ func (n *Node) answer(ctx context.Context, r Request, may func(context.Context, 
 	}
 	if r.Cluster != n.store.cluster || r.Key.Instance != n.self.Node {
 		return nil, fmt.Errorf("%w: request for another node", ErrInvalid)
-	}
-	select {
-	case n.busy <- struct{}{}:
-		defer func() { <-n.busy }()
-	case <-ctx.Done():
-		return nil, fmt.Errorf("%w: %w", ErrBusy, ctx.Err())
 	}
 	if err := n.store.open(r.Key.Attempt); err != nil {
 		return nil, err
@@ -195,6 +188,9 @@ func (n *Node) answer(ctx context.Context, r Request, may func(context.Context, 
 	}
 	if err := may(ctx, n.closures); err != nil {
 		return nil, err
+	}
+	if err := ctx.Err(); err != nil { // nothing begins after the end of its ask (C67)
+		return nil, fmt.Errorf("%w: %w", errOver, err)
 	}
 	n.store.stopping(r)
 	for _, c := range r.Closes {

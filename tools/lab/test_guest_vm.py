@@ -6,6 +6,18 @@ records in a file; what the real ones do is tested in Go
 (TestGuestVMLabRehearsal, TestWatch*). Run with:
 
     python3 -B -m unittest discover -s tools/lab -p 'test_guest_vm.py' -v
+
+What the fakes assume of f3, and the step of the window that sees it first:
+
+  chroot -G -g -u with numbers gives that uid and only that group   facts
+  pf's table has Rocky, and the rule for vm-public exists           facts
+  daemon -f -o and timeout -k detach a process and end it           install
+  ps -o uid= -o args= shows the binary's path as the first word     install (fails without a pid)
+  a user outside wheel sees VMs, bridge and taps                    install (the proof for Rocky)
+  Rocky reaches f3's vm-public address on the two ports             install (the first answer)
+  kill as uid 8750 reaches the canary                               before Rocky's stop, else CANCELLED
+  ifconfig IF inet ADDRESS/32 alias answers ARP at once             duplicate only
+  Locked (HOST) after a crash of f3 names hostname                  only after a crash; else it is not down
 """
 from pathlib import Path
 import os
