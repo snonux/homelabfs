@@ -1,0 +1,4 @@
+=== RUN   TestZFSFull
+    undo_zfs_test.go:56: 48 records acknowledged; then journal writer requires recovery: write /pc-power-cut-20261226-r99/zfsfull-failed-1/segments/01000000-0000-0000-0000-000000000001/02000000-0000-0000-0000-000000000002/03000000-0000-0000-0000-000000000003/e00000000000000000001/owner/00000000000000000001-open.hfj: disc quota exceeded, with 262144 bytes of the frame in the file; repeated: true
+POWER OFF NOW (failed); then HFS_ZFS_FULL_ACKED=48
+Connection to 127.0.0.1 closed by remote host.

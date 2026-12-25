@@ -1,0 +1,17 @@
+Six power-offs on a full dataset (task rc5), in a FreeBSD 15.1 VM on a workstation, 2026-12-26.
+NOT the lab: it says nothing about f3 or its disks. What it answers is the journal's undo of half a
+frame on ZFS, and for that docs/lab/Power-cut.md, 5.2, asks for FreeBSD with ZFS and not for f3.
+
+Script, tools and segment.test: 8853cefe, the commit of the lab's run r6, built with go1.27.5 and
+CGO_ENABLED=0 for the guest; sums in plan.sha256sums.
+Command: power-cut-vm.sh --run power-cut-20261226-r99 --last 3 zfsfull; exit 0 after 129 seconds.
+A power-off is a SIGKILL of qemu.
+
+zfsfull/rounds.txt  each power-off with both boots (they differ, six of six) and the acknowledged count
+  undone, 3 of 3    the journal opens with all 48 acknowledged records
+  failed, 3 of 3    half a frame is left (known gap, task 9c5) and the volume is refused; in a copy cut
+                    in front of it all 48 acknowledged records are there: no loss
+verdict.txt         INCONCLUSIVE for all else: no cut rounds were asked for. It was written before the
+                    driver recorded its end; the state file has it (window passed).
+
+A call some minutes earlier as r97 was refused before it did anything: the wrong VM, without the pool.

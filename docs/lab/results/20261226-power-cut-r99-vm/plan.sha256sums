@@ -1,0 +1,5 @@
+7264ce14e59d29df0ff78a32d57dc175bc66c58a58d2bb292a8d02c0b41f1bc6  tools/lab/power-cut-vm.sh
+e91a9edc87ec92940ca1e636d60fc97b9c9cf48b85b4309155c3fbac46578e2e  tools/lab/power-cut-guest.sh
+b4574844e0af152305a05990b1ca3ef711abf41d0f204fc75c7df54ec8e68c67  hfs-powercut
+f204ba7088bcb4d8713ce6ceff36fbbb417184188f1d488c7dcf41d821d2b2a0  hfs-powercut.freebsd
+c8d7d17b462a667ae07562f08688273d91e184c8064ecf594ec1234471800f0b  segment.test
