@@ -340,6 +340,8 @@ Open points, each with the safest default taken. A review may change them.
 | D66 | A start that cannot be read (Y3) | five readings; then the proof goes by the launch's time (`launched.since`, 15 s wide); never refuse-all over a living daemon |
 | D67 | A slow `ps` (Y5) | the start must fit between the readings of before and after `ps`, with 2 s; over 30 s is no reading |
 | D68 | `guestgate-f3.sh kill9` (Y1) | SIGKILL only through `send` and its proof |
+| D69 | `alive` (`nfs7-serve.sh`, Z1) | three answers; "no reading" refuses an action and is asked again by the dead-man; without a PID, gone needs an exit status or a free port in a jail that is up |
+| D70 | The start that is written down (Z3) | only from readings of the time since boot at most 1 s apart around `ps`; else nothing is written and the launch's window decides |
 | D18 | A read error in a round that only reads (CN4) | that lifetime is `unknown`; a later check that reads everything decides anew |
 
 ## Not checked

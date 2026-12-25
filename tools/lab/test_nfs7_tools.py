@@ -1378,6 +1378,59 @@ class Serve(unittest.TestCase):
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)  # the first SIGTERM has no proof: nothing is stopped or started
         self.assertEqual((self.vol / 'current').read_text(), '4\n')
 
+    def test_what_the_daemon_wrote_is_read_with_a_bound(self):
+        """f3 has little memory and Rocky beside it: a first line without an end in the daemon's output is not held
+        whole. The ready line is looked for in the first 64 KiB of a regular file only."""
+        self.init()
+        self.start()
+        life = self.vol / 'life-1'
+        ready = (life / 'server.out').read_text()
+        self.assertIn('\nREADY {"profile"', self.sv('status').stdout)
+        (life / 'server.out').write_text('x' * 70000 + '\n' + ready)
+        self.assertIn('\nREADY \n', self.sv('status').stdout)
+        (life / 'server.out').write_text('x' * 60000 + '\n' + ready)
+        self.assertIn('\nREADY {"profile"', self.sv('status').stdout)
+        (life / 'server.out').unlink()
+        os.symlink('/dev/zero', life / 'server.out')
+        t0 = time.time()
+        self.assertIn('\nREADY \n', self.sv('status').stdout)
+        self.assertLess(time.time() - t0, 20)
+        (life / 'server.out').unlink()
+        (life / 'server.out').write_text(ready)
+        self.assertEqual(self.sv('stop', '--apply', '--pin', 'clear').returncode, 0)
+
+    def test_no_reading_is_not_no_daemon(self):
+        """Review vk5, Z1: `alive` has three answers. While ps gives no answer, status says so, every action refuses,
+        and nothing is signalled, started or called done. The same for a mode that cannot be read."""
+        self.init()
+        self.start()
+        (self.vol / 'deadman.stop').write_text('the test acts alone\n')
+        life = self.vol / 'life-1'
+        daemon = int((life / 'server.pid').read_text())
+        self.addCleanup(lambda: alive(daemon) and os.kill(daemon, 15))
+        ps = self.r.bin / 'ps'
+        ps.write_text(ps.read_text().replace('#!/bin/sh\n', '#!/bin/sh\n[ ! -e "$FAKE/ps-down" ] || exit 1\n', 1))
+        (self.r.fake / 'ps-down').touch()
+        self.assertIn('\nALIVE unknown (no reading)\n', self.sv('status').stdout)
+        for args in (('fail',), ('hold',), ('hung',), ('stop', '--pin', 'clear'), ('stop', '--pin', 'held', '--restart'), ('start',)):
+            with self.subTest(args=args):
+                p = self.sv(*args, '--apply')
+                self.assertEqual((p.returncode, 'is not known at this moment' in p.stderr), (2, True), p.stdout + p.stderr)
+        (self.r.fake / 'ps-down').unlink()
+        self.assertIn('\nALIVE yes PID %d\n' % daemon, self.sv('status').stdout)
+        (life / 'mode').rename(life / 'mode.kept')
+        (life / 'mode').mkdir()
+        for args in (('fail',), ('hung',), ('stop', '--pin', 'clear')):
+            p = self.sv(*args, '--apply')
+            self.assertEqual((p.returncode, 'the mode of life-1 cannot be read' in p.stderr), (2, True), p.stdout + p.stderr)
+        (life / 'mode').rmdir()
+        (life / 'mode.kept').rename(life / 'mode')
+        time.sleep(0.3)
+        self.assertEqual(self.log().count('USR') + self.log().count('TERM') + self.log().count('QUIT'), 0, self.log())
+        self.assertEqual(((self.vol / 'current').read_text(), alive(daemon)), ('1\n', True))
+        self.assertEqual(self.sv('stop', '--apply', '--pin', 'clear').returncode, 0)
+        self.assertIn('\nALIVE no\n', self.sv('status').stdout)
+
     def test_a_start_that_could_not_be_read_goes_by_the_launch(self):
         """Review vk5, Y3: the launch's time since boot is written before anything is started. A daemon whose own start
         could not be read is proved by having begun between that and the end of its time to get ready; jail, user and
@@ -2241,6 +2294,8 @@ READ_ONLY_CALLS = [
     r'ss -Hlntu .*', r'jls( -j \S+)? (path|jid|name)', r'netstat -j \S+ -an -p tcp', r'jexec \S+ \S+/bin/homelabfs nfs-status --config \S+',
     r'ip (-o link show|-o -4 addr show dev \S+|-br .*|route get \S+|route show default)', r'nmcli -t( -f [A-Z,]+)? connection show',
     r'nft (list table inet hfsnfs7|-a list chains|list chain inet hfsnfs7 out|-c -f -)',
+    # alive's two questions (review vk5, Z1): it asks ps without asking `kill -0` first.
+    r'ps -ww -p \d+ -o command=', r'ps -ww -o pid= -o command= -p \d+,\d+',
 ]
 
 

@@ -2,7 +2,7 @@
 
 > **What:** `tools/lab/canary-watch.sh`, the process on f3 that carries a canary while the workstation is away.
 > **When:** before writing `prepare` and `cleanup` of the driver, before the first canary, before changing a limit.
-> **Sections:** what it does; the limits; not known; time; who gets the signal; one watcher; **the calls the driver
+> **Sections:** what it does; the limits; not known; time; who gets the signal; no reading is not a no; reads without a bound; one watcher; **the calls the driver
 > must make**; what ran; **what only a real FreeBSD can show**; defaults taken.
 > Not normative for the forms: [part 5](05-evidence.md) decides what `minutes.jsonl` must hold.
 
@@ -166,6 +166,66 @@ would have to end and be given to another process; a shell has no way to close t
   that and the end of its 15 s to get ready, so `fail` and `stop` can end it. `stop --restart` never launches
   refuse-all over a daemon that lives.
 - **`guestgate-f3.sh kill9`** (Y1): its SIGKILL goes through the same `send`; refused otherwise.
+
+## No reading is not a no
+
+Review vk5, one more look (Z1 to Z5; slice `vk5-alive`). **`alive` in `nfs7-serve.sh` has three answers:** `lives`;
+`gone` (a second `ps` shows the asking shell and not the PID, or the PID with another command line); and
+`unknown`. Without a PID (`server.pid` could not be written, as on a full disk) a lifetime is gone only if its exit
+status is written, or the jail is up and nothing listens on the port. On `unknown` an action refuses (exit 2,
+`not known at this moment`), `status` prints `ALIVE unknown (no reading)`, and the dead-man does nothing, asks again
+at every look, and says so in `watchdog.log` at the first try and once a minute. So no reading never leads to
+refuse-all, to SIGQUIT, to a start, to a cleanup or to a stop that calls itself done; `stop` writes `deadman.stop`
+only when the daemon is gone for sure, and a restart that failed launches refuse-all only then and with a free port.
+
+Also: after the signal nothing changes `signal_daemon`'s exit status (Z2); the start is written down only from a
+reading with the time since boot before and after `ps` at most 1 s apart, in `server.since` and in the watcher's
+`daemon.seen`, which stays unwritten for that look (Z3); the launch's time is read up to five times (Z4); a heartbeat
+that came again, or a new lifetime, ends the dead-man's count of tries (Z5).
+
+**Every other reading whose failure was taken for a no**, in the three tools that run on f3:
+
+| Reading | A failure was taken for | Now |
+|---|---|---|
+| `cat LIFE/mode` | "refuse-all; nothing to signal": the dead-man marked the lifetime as fired and sent nothing, for good | no reading: refused, asked again |
+| `cat heartbeat`, the file is there | a heartbeat of 1970: SIGUSR1 at once | asked again for 120 s; then it is old |
+| `cat g8-deadline.start` | an arithmetic error, which ends the shell: the dead-man | asked again |
+| `nfs-status` after SIGUSR1 | "hung": SIGQUIT to a daemon that answers | asked three times |
+| `ps -ax` in `kill9` (`others`) | "no other daemon": the admin socket was removed | FAIL, the socket stays |
+| `jls` in `port_free` | "no jail, so the port is free" | as before for `start` and `stop`, which ask `jail_up` or the PID too; not enough for "gone" without a PID |
+| `cat current`, the file is there | "no lifetime" | no reading |
+| `jls` in `jail_up`, for the dead-man | "the jail is gone": one wrong line in `watchdog.log`, the tick is skipped | **open**: harmless, it asks again at the next tick |
+| the ready line (`declares`) | "did not declare fail_for_good": the dead-man goes on to SIGQUIT and refuse-all | **open**: it ends the volume, which is the safe side; a daemon that lives passed this check at its start |
+| `kill -0` of `deadman.pid` (`deadman_runs`) | "no dead-man": `start` starts a second one | **open**: both look under the lock, the mark lets one fire, both go home at a stop |
+| `kill -0` of the lock's holder | "the holder is dead" (also EPERM, for another user's process) | **open**: all of a run's tools are one user's |
+| `grep` of the journal (`meant`), `cat gate-since` | "nobody meant it": `ENDED BY ITSELF` for a stopped lifetime | **open**: a wrong line fails the gate, never passes it |
+| `cat watcher/lock/owner` | "the owner is gone" | **open**: a lock without an owner is never removed by `start` |
+| `cat VOL/current` in the watcher's end | no `deadman.fired` is found: it ends the volume | **open**: the safe side |
+| `swapinfo`, `zfs get`, `sysctl`, `status` in the watcher | `null` in the line, never a value | as before |
+
+## Reads without a bound
+
+f3 has little memory and Rocky runs beside the run. A tool that reads a file
+whole, when another process or a broken disk could have made it large or
+endless, can take that memory. Found by the operator's full suite on
+2026-12-25: `tail -n 1` of the minutes on a device gave zeros without an end
+(cured: the last minute is read only from a regular file). A look through the
+canary's lab tools for the same, only what can happen on f3:
+
+| Read | Who writes it | State |
+| --- | --- | --- |
+| `tail -n 1` of `minutes.jsonl` (watcher: run, start, finish) | the watcher; the name could be a device | cured: regular file only; `finish` asks `-f` first |
+| `server.out`, `server.log` for the ready line (`nfs7-serve.sh`) | the daemon; a first line without an end is held whole by grep | cured: first 64 KiB of a regular file |
+| the answer of `nfs-status` in `status` | the daemon, through jexec | cured: cut at 64 KiB; the watcher takes it from that `status` into a variable, so the same cut holds for it |
+| `watcher/metrics/*.prom` (watcher) | the daemon, each minute | cured: regular files, a megabyte of each |
+| `wc -l` and `tail -c 1` of the minutes in `finish` | the watcher | no memory: both stream; a line per minute, about 10 MB in a week |
+| the journals of `nfs7-serve.sh` and `canary-dataset.sh` (`sed ... \| tail -n 1`, `grep`) | the tools; they grow by a line per action and per dead-man word | **open**: streamed, but a dead-man that says "not known" every tick for days adds about 200 bytes a tick; `not_known_said` writes each word once a minute at most. No bound on the file's size |
+| `guestgate-f3.sh evidence`: `tail -c 1048576` of each lifetime file | the daemon | bounded already |
+| small state files read by `cat` into a variable (`current`, `heartbeat`, `*.pid`, `*.since`, `end`, `dataset`, `lock/owner`) | the tools, in the run's directory, mode 0700 | **open**: not bounded and not asked for `-f`. Only root can put something else there; a broken disk gives a read error, which is taken as no reading |
+
+Not looked at here: `canary-window.sh` and `canary-steps.sh` (the driver's
+author has them), and the Python tools, which read whole files of the
+evidence on the workstation, not on f3.
 
 ## One watcher
 
