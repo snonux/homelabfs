@@ -49,6 +49,7 @@ left that a person must look at. 2: refused or failed, whatever the error was, a
 that nobody expected: the last line says whether files were changed.
 """
 import argparse
+import bisect
 import contextlib
 import hashlib
 import os
@@ -64,13 +65,22 @@ except Exception as broken:  # Python itself would end with 1, which means "look
     print('REFUSED %s in evidence_forms.py; nothing was changed' % type(broken).__name__)
     sys.exit(2)
 
-NOT_SEEN = """Not seen, and not named either: names of hosts and users; keys; public IPv4 and other IPv6
-addresses; an address of the lab's own; a private IPv4 address written with dashes; base64
-and other encodings than \\uXXXX, \\xXX, %2D, %2F and %3A; GUIDs of pools and vdevs; a
-hardware address without separators and a serial number that stand nowhere in full form or
-behind a known label; a serial number away from its label if it has no digit, less than
-four characters or a letter or digit stuck to it; the end of a serial number on another
-line, if it does not look like one."""
+NOT_SEEN = """Not seen, and not named either:
+- names of hosts and users; keys and passwords; public IPv4 and other IPv6 addresses; the
+  lab's own addresses; identifiers of other kinds, such as GUIDs of pools and vdevs, disk
+  signatures and names of volumes or accounts;
+- a value in another dress. Known are octets with : - or _ between them, or blanks, or four
+  digits and a dot; UUIDs with - or _; IPv4 in four plain numbers; and in all of them
+  \\uXXXX, \\xXX, %2D, %2F, %3A and a backslash before " / : . _ or -. Not known are, for
+  example, base64, a hex dump, an address with blanks that has no letter or stands behind a
+  tab, the hexadecimal form of /proc/net, IPv4 with leading zeros or dashes, and
+  C:\\Users\\NAME;
+- a part of a value: less than five octets, less than three groups of a UUID (four, if they
+  have no letter), a home path without home/, a value on three lines or in two rows of a
+  table; the rest of a serial number on another line, if it does not look like one;
+- a hardware address without separators, or a serial number, that stands nowhere in full
+  form or behind a known label; a serial number away from its label if it has no digit, less
+  than four characters, or a letter or digit stuck to it."""
 __doc__ %= NOT_SEEN
 
 COMPRESSED = (b'\x1f\x8b', b'\x28\xb5\x2f\xfd', b'\xfd7zXZ', b'BZh', b'PK\x03\x04', b'\x04\x22\x4d\x18')
@@ -107,16 +117,17 @@ class Scrubber:
         """First pass, over all files: values that may stand elsewhere without a label."""
         for m in forms.WORD.finditer(text):
             self.next[m[1]] = max(self.next[m[1]], int(m[2]) + 1)
-        v = forms.Plain(text).view
-        for find in (forms.uuids, forms.macs, forms.homes):
-            self.remember(find(v))
-        found = list(forms.serials(v))
-        self.labelled.update(key for _, _, kind, key, _, _ in found if key and kind == 'SERIAL')
-        self.remember(found)
+        for v in (plain.view for plain in forms.Plain.views(text)):
+            for find in (forms.uuids, forms.macs, forms.homes):
+                self.remember(find(v))
+            found = list(forms.serials(v))
+            self.labelled.update(key for _, _, kind, key, _, _ in found if key and kind == 'SERIAL')
+            self.remember(found)
 
     def learn_disks(self, text):
         """Second pass: which part of a disk's name is the number depends on the first."""
-        self.remember(forms.disk_names(forms.Plain(text).view, self.is_known))
+        for plain in forms.Plain.views(text):
+            self.remember(forms.disk_names(plain.view, self.is_known))
 
     def remember(self, found):
         for _, _, kind, key, _, _ in found:
@@ -178,30 +189,41 @@ class Scrubber:
     def scan(self, text):
         """(what to replace, what to look at) as (start, end, kind, key, quote), in the order of the text.
         Where two overlap, the first finder wins. A guess counts only where nothing else was found."""
-        plain = forms.Plain(text)
-        v, taken = plain.view, bytearray(len(plain.view))
-        sure, looks, guesses = [], [], []
-        for a, b, kind, key, doubt, quote in self.found(v):
-            free = taken.count(0, a, b)
-            if key is None:
-                guesses.append((a, b, kind))
-                continue
-            place = plain.real(a, b)
-            if free < b - a:
-                if free and key:
-                    looks.append((*place, kind, key, ''))
-                continue
-            taken[a:b] = b'\1' * (b - a)
-            if not key or kind == 'UUID' and key in self.keep:
-                continue
-            if quote:  # as the label has it: it may be escaped
-                at = v.rindex(quote, 0, a)
-                quote = text[slice(*plain.real(at, at + 1))]
-            sure.append((*place, kind, key, quote))
-            if doubt or kind == 'SERIAL' and self.other_quote(plain, text, a, b):
-                looks.append((*place, kind, key, ''))
-        looks += [(*plain.real(a, b), kind, None, '') for a, b, kind in guesses if not any(taken[a:b])]
+        taken, sure, looks, guesses = bytearray(len(text)), [], [], []
+        for plain in forms.Plain.views(text):
+            for a, b, kind, key, doubt, quote in self.found(plain.view):
+                x, y = plain.real(a, b)
+                free = taken.count(0, x, y)
+                if key is None:
+                    if not (kind == 'UUID' and self.keep and self.kept(plain.view[a:b])):
+                        guesses.append((x, y, kind, None, ''))
+                    continue
+                if free < y - x:
+                    if free and key:
+                        looks.append((x, y, kind, key, ''))
+                    continue
+                taken[x:y] = b'\1' * (y - x)
+                if not key or kind == 'UUID' and key in self.keep:
+                    continue
+                if quote:  # as the label has it: it may be escaped
+                    at = plain.view.rindex(quote, 0, a)
+                    quote = text[slice(*plain.real(at, at + 1))]
+                sure.append((x, y, kind, key, quote))
+                if doubt or kind == 'SERIAL' and (self.other_quote(plain, text, a, b) or self.coloured(plain, x, y)):
+                    looks.append((x, y, kind, key, ''))
+        looks += [x for x in guesses if not any(taken[x[0]:x[1]])]
         return sorted(sure), sorted(looks, key=lambda x: x[:3])
+
+    def kept(self, text):
+        """Whether it is a part of a UUID that --keep-from keeps."""
+        part = forms.uuid_key(text)
+        return any(key.startswith(part) or key.endswith(part) for key in self.keep)
+
+    @staticmethod
+    def coloured(plain, x, y):
+        """Whether a colour stands in it: then it can be two words, one behind the other."""
+        i = bisect.bisect_left(plain.colours, x)
+        return i < len(plain.colours) and plain.colours[i] < y
 
     @staticmethod
     def other_quote(plain, text, a, b):

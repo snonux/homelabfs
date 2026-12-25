@@ -2,8 +2,8 @@
 
     python3 -B -m unittest discover -s tools/lab -p 'test_evidence_scrub_review2.py' -v
 
-A test marked expectedFailure states what should hold and does not yet; its
-number (F1 to F6) is the condition's in REVIEW-evidence-scrub.md, part 2.
+F1 to F6 are the numbers of the conditions in REVIEW-evidence-scrub.md, part 2. All of
+them were open when these tests were written, and each test failed then.
 """
 from pathlib import Path
 import contextlib
@@ -21,7 +21,6 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import evidence_scrub as scrub  # noqa: E402
 
-gap = unittest.expectedFailure
 TOOL = Path(scrub.__file__).resolve()
 MAC = '02:00:5e:10:0a:0b'
 UUID = '11112222-3333-4444-8555-666677778888'
@@ -43,7 +42,6 @@ class Text(unittest.TestCase):
             with self.subTest(text):
                 scanned(text)
 
-    @gap
     def test_an_address_in_other_dress(self):
         """F2: neither replaced nor named, and the head says nothing of it."""
         for name, text in (('nmcli -t', 'GENERAL.HWADDR:' + MAC.replace(':', '\\:')), ('underscores', 'arp_' + MAC.replace(':', '_') + '.txt'),
@@ -53,7 +51,6 @@ class Text(unittest.TestCase):
                 got, looks = scanned(text)[0]
                 self.assertTrue(got != text or looks, got)
 
-    @gap
     def test_a_value_that_is_only_begun_or_cut_twice(self):
         """F2: ps and tables cut without a next line. The head names only the serial number."""
         for name, text in (('UUID without its end', 'uuid ' + UUID[:-4]), ('five octets', 'ether ' + MAC[:14]), ('in a table', '| %s |\n| %s |' % (UUID[:19], UUID[19:])),
@@ -135,7 +132,6 @@ class Printed(unittest.TestCase):
         self.names(('tap%s.txt' % MAC, 'x%sy/f' % UUID, 'ata-Make_Disk_%s-part1.txt' % SERIAL, 'DISK-madeup12p1', 'home/anna/notes', '%s:ab' % MAC, 'a\n%s' % MAC),
                    (MAC, UUID, SERIAL, 'madeup12', 'anna'))
 
-    @gap
     def test_a_name_with_underscores(self):
         """F2: what is not seen is printed."""
         self.names(('arp_%s.txt' % MAC.replace(':', '_'),), (MAC.replace(':', '_'),))

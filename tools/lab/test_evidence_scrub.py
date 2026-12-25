@@ -70,6 +70,11 @@ class Values(Base):
                 ('{"log":"up\\n%s\\n"}\n' % MAC, '{"log":"up\\nMAC-1\\n"}\n'),
                 ('client 01:%s\n' % MAC, 'client MAC-1\n'),
                 ('duid 00:01:00:01:2a:2b:2c:2d:%s\n' % MAC, 'duid MAC-1\n'),
+                ('GENERAL.HWADDR:02\\:00\\:5e\\:10\\:0a\\:0b\n', 'GENERAL.HWADDR:MAC-1\n'),
+                ('arp_02_00_5e_10_0a_0b.txt\n', 'arp_MAC-1.txt\n'),
+                ('ether 02 00 5e 10 0a 0b\n', 'ether MAC-1\n'),
+                ('x 02:00:\x1b[01;31m\x1b[K5e\x1b[m\x1b[K:10:0a:0b\x1b[0m\n', 'x MAC-1\x1b[0m\n'),
+                ('5\x1b[32m%s\x1b[0m5\n' % MAC, '5\x1b[32mMAC-1\x1b[0m5\n'),
                 ('guid 02:00:5e:ff:fe:10:0a:0b\n', 'guid MAC-1\n')):
             with self.subTest(text=text):
                 self.assertEqual(self.scrubbed(text), want)
@@ -103,6 +108,19 @@ class Values(Base):
                             % (UUID, UUID.replace('-', '')), rc=1)
         self.assertIn('a.txt:4: look at this: UUID\n', self.out)
         self.assertEqual(got, 'UUID-1\nx/UUID-1/y\nMachine ID: UUID-2\nmd5 0123456789abcdef0123456789abcdee\n')
+
+    def test_uuids_with_underscores_and_colours(self):
+        got = self.scrubbed('%s vol_%s_x\n%s\x1b[31m%s\x1b[0m%s\n' % (UUID, UUID.replace('-', '_'), UUID[:10], UUID[10:15], UUID[15:]))
+        self.assertEqual(got, 'UUID-1 vol_UUID-1_x\nUUID-1\n')
+
+    def test_a_coloured_serial_number(self):
+        got = self.scrubbed('Serial Number: MADE\x1b[31mUP7X\x1b[0m001\n\x1b[1m%s\x1b[0m\n' % SERIAL, rc=1)
+        self.assertEqual(got, 'Serial Number: SERIAL-1\n\x1b[1mSERIAL-1\x1b[0m\n')
+
+    def test_what_only_looks_like_an_address_in_other_dress(self):
+        text = ('run_26_12_25_10_11_12.log 2026_12_25_10_11_12\n10 20 30 40 50 60\n0000: 02 00 5e 10 0a 0b 08 00 45 00\n   4004e0:\t0f 84 0a 0b 00 00    \tje\n'
+                '20261225-1011-1213 2026-12-25-10-11 26-12-25-10-11 1:02:03\n')
+        self.assertEqual(self.scrubbed(text), text)
 
     def test_the_boot_id_in_json(self):
         self.assertEqual(self.scrubbed('{"boot": "0123456789abcdef0123456789abcdef"}\n'), '{"boot": "UUID-1"}\n')
@@ -299,7 +317,8 @@ class Files(Base):
 class LookAtThis(Base):
     def test_a_guess_is_named_and_not_replaced(self):
         for kind, value in (('MAC', '1:2:3:4:5:6'), ('MAC', 'a' + MAC), ('UUID', 'f' + UUID), ('UUID', '0123456789abcdef' * 2),
-                            ('UUID', 'PARTUUID="abcd1234-01"'), ('ADDR', 'version 10.1.2.3'), ('HOME', '/mnt/home/anna'),
+                            ('UUID', 'PARTUUID="abcd1234-01"'), ('MAC', MAC[:14]), ('MAC', '12_34_56_70_81_92'), ('MAC', 'x ab cd ef 12 34 56'), ('UUID', UUID[:-4]),
+                            ('UUID', UUID2[:18]), ('UUID', UUID[19:]), ('UUID', '| %s |' % UUID[:19]), ('ADDR', 'version 10.1.2.3'), ('HOME', '/mnt/home/anna'),
                             ('SERIAL', 'the serial of it is %s' % SERIAL), ('HOSTID', 'hostid: 0x1234abcd')):
             with self.subTest(value=value):
                 p = self.put('x\n%s\n' % value)
@@ -342,7 +361,7 @@ class LookAtThis(Base):
         self.assertLess(seconds(16000), 12 * seconds(2000))  # 8 times as long if linear, 64 if quadratic
 
     def test_a_long_line_of_one_thing_takes_no_longer_each(self):
-        for part in ('\\', 'ab:', 'serial ', 'Serial Number:\n ', 'DISK-', '/home/a', 'ata-_', ' ', '0'):
+        for part in ('\\', 'ab:', 'serial ', 'Serial Number:\n ', 'DISK-', '-', '12-', '\x1b[m', '/home/a', 'ata-_', ' ', '0'):
             with self.subTest(part=part):
                 at = time.process_time()
                 scrub.examine([scrub.Entry('f', '', part * (100000 // len(part)))], scrub.Scrubber())
@@ -490,6 +509,9 @@ class Keep(Base):
         k = self.keep('# the volumes of this run\n\n%s\n' % UUID.upper())
         got = self.scrubbed('%s %s %s\n' % (UUID, UUID2, UUID.replace('-', '')), '--keep-from', k)
         self.assertEqual(got, '%s UUID-1 %s\n' % (UUID, UUID.replace('-', '')))
+        self.put('%s %s %s %s\n' % (UUID, UUID.replace('-', '_'), UUID[:-4], UUID[19:]), 'b.txt')
+        self.assertEqual(self.run_tool('--check', '--keep-from', k)[-8:], '2 files\n')
+        (self.d / 'b.txt').unlink()
         self.assertEqual(self.run_tool('--check', '--keep-from', k), scrub.NOT_SEEN + '\n' + CLEAN)
         self.assertIn('UUID', self.run_tool('--check', rc=1))
 

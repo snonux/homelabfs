@@ -36,18 +36,23 @@ def forms(pattern, flags=re.A):
 # --- escapes -------------------------------------------------------------------------------
 
 ESCAPES = re.compile(r'(?:\x1b|(?<!\\)\\+(?:u001[bB]|x1[bB]|033|e))\[[0-9;?]*[A-Za-z]'  # a colour
-                     r'|(?<!\\)\\+(?:u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2})|([nrt"/]))|%(2[DdFf]|3[Aa])', re.A)
+                     r'|(?<!\\)\\+(?:u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2})|([nrt"/:._-]))|%(2[DdFf]|3[Aa])', re.A)
 
 
 class Plain:
-    """text as a person reads it: \\n, \\", \\u003c, \\x2d, %3A are what they stand for, a colour is a blank."""
-    def __init__(self, text):
+    """text as a person reads it: \\n, \\", \\:, \\u003c, \\x2d, %3A are what they stand for. A colour is what colour says."""
+    def __init__(self, text, colour=' '):
         self.view, self.starts, self.parts = text, [], []
+        self.colours = []  # where they stand in the text
         out, at, n = [], 0, 0
         for m in ESCAPES.finditer(text):
             code = m[1] or m[2] or m[4]
-            char = chr(int(code, 16)) if code else {'n': '\n', 'r': '\r', 't': '\t', None: ' '}.get(m[3], m[3])
-            char = char if ' ' <= char <= '~' or char in '\n\r\t' else ' '
+            char = chr(int(code, 16)) if code else {'n': '\n', 'r': '\r', 't': '\t'}.get(m[3], m[3])
+            if char is None:
+                char = colour
+                self.colours.append(m.start())
+            elif not (' ' <= char <= '~' or char in '\n\r\t'):
+                char = ' '
             for a, b, piece in ((at, m.start(), text[at:m.start()]), (m.start(), m.end(), char)):
                 if piece:
                     self.starts.append(n)
@@ -55,10 +60,16 @@ class Plain:
                     out.append(piece)
                     n += len(piece)
             at = m.end()
-        if out:
+        if at:
             self.starts.append(n)
             self.parts.append((at, len(text), True))
             self.view = ''.join(out) + text[at:]
+
+    @classmethod
+    def views(cls, text):
+        """A colour can stand inside a value (grep --color) or between two: both are tried, the first one first."""
+        blank = cls(text)
+        return [cls(text, ''), blank] if blank.colours else [blank]
 
     def real(self, a, b):
         """Where view[a:b] stands in the text."""
@@ -78,6 +89,9 @@ BARE12 = [forms(p, re.A | re.I) for p in (
     r'(?:enx|wlx|wwx)(H{12})>>',
     r'(?<![\w.])(?:8000|(?=[0-9.]*[a-f])H{4})\.(H{12})>>',  # the identifier of a Linux bridge
     r'(?<![a-z])(?:mac|hwaddr|lladdr|ether)(?:[ _-]?addr(?:ess)?)?["\']?[ \t]*[:= ][ \t]*["\']?(H{12})>>')]
+UNDERSCORES = forms(r'<<HH(?:_HH){5,7}>>')
+BLANKS = forms(r'<<(?<!HH )(?<!:\t)HH(?: HH){5}>>(?! HH>>)')  # not behind a colon and a tab: machine code of objdump
+FIVE = forms(r'(?<![0-9A-Fa-f:])HH(?::HH){4}(?!:?H|::)|(?<![0-9A-Fa-f-])(?=[0-9-]{0,13}[A-Fa-f])HH(?:-HH){4}(?!-?H)')
 COLONS = forms(r'(?<![0-9A-Fa-f:])[0-9A-Fa-f:]{17,60}(?![0-9A-Fa-f:])')
 
 
@@ -124,6 +138,19 @@ def octets(v, m, known):
     return a, b, key, False
 
 
+def loose_key(v, m, known):
+    """The address in octets with _ or blanks between them, None for a guess, '' for what is none."""
+    parts = re.split('[_ ]', m.group())
+    digits, blanks = ''.join(parts), ' ' in m.group()
+    if len(parts) > 6:
+        return None
+    if mac_key(digits) in known or blanks and re.search(r'(?i)(?:ether|mac|addr|address)["\']?[:= ]+$', v[max(0, m.start() - 12):m.start()]):
+        return mac_key(digits)
+    if digits.isdigit():
+        return '' if blanks or is_date(parts) else None  # with blanks: columns of numbers
+    return None if blanks else mac_key(digits)
+
+
 def macs(v, known=None):
     for m in OCTETS.finditer(v):
         got = octets(v, m, known)
@@ -132,6 +159,9 @@ def macs(v, known=None):
     for m in DOTTED.finditer(v):
         digits = m.group().replace('.', '')
         yield *m.span(), 'MAC', None if digits.isdigit() and digits not in (known or ()) else mac_key(digits), False, ''
+    for pattern in (UNDERSCORES, BLANKS):
+        for m in pattern.finditer(v):
+            yield *m.span(), 'MAC', loose_key(v, m, known or ()), False, ''
     for pattern in BARE12:
         for m in pattern.finditer(v):
             yield *m.span(1), 'MAC', mac_key(m[1]), False, ''
@@ -142,19 +172,25 @@ def macs(v, known=None):
 
 
 def near_macs(v):
-    """Six to eight octets of which the first or the last has something stuck to it."""
+    """Six to eight octets of which the first or the last has something stuck to it, and five."""
     for m in COLONS.finditer(v):
         raw = m.group().strip(':').split(':')
         if 6 <= len(raw) <= 8 and all(len(p) == 2 for p in raw[1:-1]) and min(len(raw[0]), len(raw[-1])) >= 2 \
                 and not ''.join(raw).isdigit():
             yield *m.span(), 'MAC', None, False, ''
+    for m in FIVE.finditer(v):
+        yield *m.span(), 'MAC', None, False, ''
 
 
 # --- UUIDs -------------------------------------------------------------------------------------
 
 UUID = r'H{8}-H{4}-H{4}-H{4}-H{12}'
 UUIDS = forms('<<%s>>' % UUID)
+UNDERSCORED = forms('<<%s>>' % UUID.replace('-', '_'))
 NEAR_UUID = forms(UUID)
+# Without its end, or its end alone. Three groups of digits only are a date with times.
+BEGUN = forms(r'<<(?:H{8}-H{4}-H{4}-(?:H{0,4}|H{4}-H{0,11})|(?=[0-9-]{0,17}[A-Fa-f])H{8}-H{4}-H{4})(?![0-9A-Za-z-])')
+END = forms(r'(?<![0-9A-Za-z-])-?(?:H{4}-){1,3}H{12}(?![0-9A-Za-z-])')
 PLACES = [forms(p, re.A | re.I) for p in (  # of a UUID without dashes, the machine ID above all
     r'(?:machine|boot)[ _-]?id["\']?\s*[:=]?\s*["\']?(H{32})>>',
     r'uuid["\']?[ \t]*[:= ][ \t]*["\']?(H{32})>>',
@@ -170,20 +206,21 @@ HOSTID = forms(r'hostid["\']?[ \t]*[:= ][ \t]*["\']?(0x[0-9a-f]{5,8}|[0-9]{5,10}
 
 
 def uuid_key(text):
-    key = text.replace('-', '').lower()
+    key = re.sub('[-_]', '', text).lower()
     return '' if set(key) in ({'0'}, {'f'}) else key
 
 
 def uuids(v):
-    for m in UUIDS.finditer(v):
-        yield *m.span(), 'UUID', uuid_key(m.group()), False, ''
+    for pattern in (UUIDS, UNDERSCORED):
+        for m in pattern.finditer(v):
+            yield *m.span(), 'UUID', uuid_key(m.group()), False, ''
     for pattern in PLACES:
         for m in pattern.finditer(v):
             yield *m.span(1), 'UUID', uuid_key(m[1]), False, ''
 
 
 def near_uuids(v):
-    for pattern, group, kind in ((NEAR_UUID, 0, 'UUID'), (H32, 0, 'UUID'), (SHORT_UUID, 1, 'UUID'), (HOSTID, 1, 'HOSTID')):
+    for pattern, group, kind in ((NEAR_UUID, 0, 'UUID'), (BEGUN, 0, 'UUID'), (END, 0, 'UUID'), (H32, 0, 'UUID'), (SHORT_UUID, 1, 'UUID'), (HOSTID, 1, 'HOSTID')):
         for m in pattern.finditer(v):
             if set(m[group].lower()) - set('0fx-'):
                 yield *m.span(group), kind, None, False, ''
