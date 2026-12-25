@@ -4,6 +4,8 @@
 > **When:** before a further slice of 6i is built or merged, or when a condition from C67 on is closed.
 > **Sections:** the two tables; Part 14 (4fb885cc): the attacks, the findings, the conditions of before, the cut, what may go first, the new conditions; What ran and Not checked for it; Part 15 (6i-1); Part 16 (6i-2a); The text after its review (08c0608a); What ran for parts 15 and 16; Not checked in them; Part 17 (6i-2b and C74) and Part 18 (6i-3), each with what ran and what was not checked.
 
+**Part 19 (slice 6i-4) and what comes after it are in `REVIEW-ad5-t6-5.md`,** which also closes C80 and C81.
+
 Independent safety review of 2026-12-25. It continues `REVIEW-ad5-t6-3.md`; parts, findings and conditions go on from there. Report only: no product code or text changed.
 Tests: branch `ad5-review-t6-6i-text-tests`, `review_t6_6i_test.go` in `internal/normalnode`. Each shows what the code does today where a rule of part 16 decides. For part 15 `ad5-review-t6-6i-1-tests` (`review_t6_6i1_test.go` in three packages), for part 16 `ad5-review-t6-6i-2a-tests` (`review_t6_6i2a_test.go` in `internal/daemoncli`), for part 17 `ad5-review-t6-6i-2b-tests` (`review_t6_6i2b*_test.go` in four packages), for part 18 `ad5-review-t6-6i-3-tests` (`review_t6_6i3_test.go` in three packages).
 
