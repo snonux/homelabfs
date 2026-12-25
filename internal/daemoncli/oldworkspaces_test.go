@@ -165,11 +165,12 @@ func TestReviewEl5F2_EachStartRemovesTheOlderWorkspace(t *testing.T) {
 }
 
 // The daemon dies at each single change that the marker, LAST and the removal make, also of a
-// removal before the start. The next start always serves all that was acknowledged, and what
-// is left besides its workspace is empty at the most.
+// removal before the start. The next start always serves all that was acknowledged. A workspace
+// that served when its daemon died stays through that start, and goes once that one stopped
+// cleanly; what is left then besides the present one is empty at the most.
 func TestDeathAtEachChangeOfTheRemoval(t *testing.T) {
 	const files = 3
-	died := 0
+	died, evidence := 0, 0
 	for _, before := range []bool{false, true} {
 		for n := 0; ; n++ {
 			c := removingVolume(t)
@@ -183,24 +184,37 @@ func TestDeathAtEachChangeOfTheRemoval(t *testing.T) {
 				break
 			}
 			died++
-			l = swept(t, c)
-			checkTailFiles(t, l, files)
-			for _, id := range workspacesOf(t, c) {
-				left, err := os.ReadDir(filepath.Join(workspacesDir(c), id))
-				if err != nil {
-					t.Fatal(err)
+			for later := range 2 {
+				l = swept(t, c)
+				checkTailFiles(t, l, files)
+				left := remains(t, c, currentOf(l))
+				if len(left) > 1 || len(left) == 1 && (later > 0 || !present(filepath.Join(workspacesDir(c), left[0], oldspace.Marker))) {
+					t.Fatalf("change %d, before %v: %q stay after start %d", n, before, left, later+1)
 				}
-				if id != currentOf(l) && len(left) > 0 && left[0].Name() != oldspace.Marker+".tmp" {
-					t.Fatalf("change %d, before %v: %s stays with %v", n, before, id, left)
-				}
+				evidence += len(left)
+				closeTrimVolume(t, l)
 			}
-			closeTrimVolume(t, l)
 		}
 	}
-	t.Logf("%d deaths", died)
-	if died < 60 {
+	t.Logf("%d deaths, %d of them left evidence", died, evidence)
+	if died < 60 || evidence == 0 {
 		t.Fatal("too few")
 	}
+}
+
+// remains is the workspaces besides current that hold more than a marker that was cut.
+func remains(t *testing.T, c Config, current string) (left []string) {
+	t.Helper()
+	for _, id := range workspacesOf(t, c) {
+		in, err := os.ReadDir(filepath.Join(workspacesDir(c), id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id != current && len(in) > 0 && in[0].Name() != oldspace.Starting+".tmp" {
+			left = append(left, id)
+		}
+	}
+	return left
 }
 
 // dieAt starts the volume and lets only n changes of workspaces through. It reports whether
@@ -216,9 +230,12 @@ func dieAt(t *testing.T, c Config, n int, room bool) bool {
 			if oldErr != nil {
 				t.Fatal(oldErr)
 			}
+			if err := o.readJournal(t.Context()); err != nil {
+				t.Fatal(err)
+			}
 			first := cut
 			_ = o.sweep(t.Context(), func(context.Context, time.Duration) error { return nil })
-			_ = o.close(nil)
+			_ = o.close(nil, false)
 			oldSpaceFS = func(f oldspace.FS) oldspace.FS { cut = first.Go(f); return cut }
 		}
 		return fc, err
@@ -247,7 +264,7 @@ func killedStart(t *testing.T, c Config) string {
 	if err := createWorkspace(c, id.String(), func() error { return o.mark(t.Context(), id.String()) }); err != nil {
 		t.Fatal(err)
 	}
-	if err := errors.Join(os.WriteFile(filepath.Join(workspacesDir(c), id.String(), "data", "part"), []byte("part"), 0o600), o.close(nil)); err != nil {
+	if err := errors.Join(os.WriteFile(filepath.Join(workspacesDir(c), id.String(), "data", "part"), []byte("part"), 0o600), o.close(nil, false)); err != nil {
 		t.Fatal(err)
 	}
 	return id.String()
@@ -352,6 +369,7 @@ func TestFullVolumeKilledChild(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &c); err != nil {
 		t.Fatal(err)
 	}
+	freedPeriod, freedWait = 10*time.Millisecond, time.Second // a tmpfs gives space back at once
 	if _, err := openLocalWith(t.Context(), c, nfsDefault); err != nil {
 		fmt.Printf("refused %v\n", err)
 		os.Exit(3)

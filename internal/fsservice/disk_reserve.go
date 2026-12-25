@@ -270,29 +270,53 @@ func (s *Service) logDisk(ctx context.Context) {
 // reads the journal and writes nothing. A small volume needs little: room to grow or to stop is
 // not in it, because no volume is refused at its start for being small (5.3).
 func StartDisk(ctx context.Context, c Config) (need int64, err error) {
+	l, err := ReadJournal(ctx, c)
+	return l.StartDisk, err
+}
+
+// JournalLook is what one reading of a whole journal tells, from its first frame to its end.
+type JournalLook struct {
+	StartDisk int64 // see the function
+	// operations has the ID of every frame, objects the allocation of every object.
+	operations, objects map[fsapi.UUID]bool
+}
+
+// HasOperation reports whether a frame of the journal has this ID.
+func (l *JournalLook) HasOperation(id fsapi.UUID) bool { return l.operations[id] }
+
+// HasObject reports whether the journal ever made an object with this allocation.
+func (l *JournalLook) HasObject(allocation fsapi.UUID) bool { return l.objects[allocation] }
+
+// ReadJournal reads the whole journal of c and writes nothing. One that does not begin at its
+// first frame, or does not read cleanly to its end, is an error.
+func ReadJournal(ctx context.Context, c Config) (l JournalLook, err error) {
 	first := fsapi.Position{Volume: c.Stream.Volume, Generation: c.Stream.Generation, Configuration: c.Stream.Configuration, Epoch: c.Stream.Epoch, Sequence: 1}
 	r, err := segment.OpenReader(ctx, c.Source, c.Stream, c.Segment.Recovery, first)
 	if err != nil {
-		return 0, err
+		return l, err
 	}
 	defer func() { err = errors.Join(err, r.Close()) }()
+	l.operations, l.objects = map[fsapi.UUID]bool{}, map[fsapi.UUID]bool{}
 	sizes := map[fsapi.ObjectID]int64{} // what each payload takes
 	var frames, now, peak int64
 	resize := func(id fsapi.ObjectID, disk int64) {
 		now += disk - sizes[id]
 		sizes[id] = disk
+		l.objects[id.Allocation] = true
 		peak = max(peak, now)
 	}
 	resize(c.Storage.Root, 0)
 	for {
 		e, err := r.Next(ctx)
 		if errors.Is(err, io.EOF) {
-			return StartBound(frames, int64(len(sizes)), peak), nil
+			l.StartDisk = StartBound(frames, int64(len(sizes)), peak)
+			return l, nil
 		}
 		if err != nil {
-			return 0, err
+			return l, err
 		}
 		frames++
+		l.operations[e.Record.Header.Operation] = true
 		switch p := e.Record.Payload.(type) {
 		case record.Mutation:
 			for _, o := range p.Redo.Objects {

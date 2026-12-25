@@ -177,12 +177,14 @@ func (l *localService) close() error { return l.closeAfter(nil) }
 // stays while an undo of the journal still runs (segment.CloseLock).
 func (l *localService) closeAfter(cause error) error {
 	var err error
+	cleanly := false
 	if l.service != nil {
 		err = l.service.Close()
+		cleanly = err == nil && l.service.StoppedCleanly()
 		l.service = nil
 	}
 	if l.old != nil { // after the service, which can still fail, and before the lock goes
-		err = errors.Join(err, l.old.close(cause))
+		err = errors.Join(err, l.old.close(cause, cleanly))
 		l.old = nil
 	}
 	for i := len(l.roots) - 1; i >= 0; i-- {

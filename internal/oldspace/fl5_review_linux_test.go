@@ -7,6 +7,7 @@ import (
 	"syscall"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/oldspace/oldspacetest"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -19,13 +20,18 @@ type atFirst struct {
 	do func()
 }
 
-func (a *atFirst) Unlink(ctx context.Context, name string) error {
-	if a.do != nil {
-		do := a.do
-		a.do = nil
-		do()
-	}
-	return a.FS.Unlink(ctx, name)
+// The removal goes through open directories now. Its first change is the name of the marker,
+// which is no name that goes: do runs after it and its sync, before the third change.
+func (a *atFirst) Place(ctx context.Context) (vfs.Place, error) {
+	n := 0
+	return oldspacetest.Before(ctx, a.FS, func() error {
+		if n++; n == 3 && a.do != nil {
+			do := a.do
+			a.do = nil
+			do()
+		}
+		return nil
+	})
 }
 
 // two is a directory with an old workspace and the one that LAST names, and a foreign one

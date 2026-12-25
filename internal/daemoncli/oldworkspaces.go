@@ -1,24 +1,26 @@
 package daemoncli
 
-// The removal of the workspaces that earlier starts left behind, for nfs-serve without trim
-// (task fl5; docs/spec/Durability/06-old-workspaces.md). internal/oldspace says which may go
-// and removes them; this file says when:
+// The marks of the workspaces of nfs-serve without trim, and the removal of those that earlier
+// starts left behind (task fl5; docs/spec/Durability/06-old-workspaces.md). internal/oldspace
+// says which may go and removes them; this file and oldremoval.go say when:
 //
-//   - A start marks its new workspace before anything is in it, and makes LAST name it once
-//     it can serve from it.
-//   - Then, beside the commands, the older ones go.
-//   - Before a start that has no room for its workspace, what a removal that was cut left, and
-//     the unfinished workspaces of starts that were killed. The one that LAST names stays.
+//   - A start marks its new workspace before anything is in it, makes LAST name it once it can
+//     serve from it, and marks that it serves. A clean stop marks that too.
 //   - A start that fails, and a volume that stops serving for a failure of its own, take the
 //     marker of their workspace back: it stays as evidence.
+//   - With the key remove_old_workspaces the older ones go: beside the commands those that are
+//     free, and before a start that has no room also what did not stop cleanly. The one that
+//     LAST names stays then. Without the key the log says what would go.
 //
-// Nothing here is needed to serve. What fails is said in the log, and the workspaces stay.
+// Only the mark that a workspace serves is needed to serve. What else fails is said in the log,
+// and the workspaces stay.
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -26,17 +28,19 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/oldspace"
+	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // oldSpaceFS is a test's way between the removal and the disk.
 var oldSpaceFS = func(f oldspace.FS) oldspace.FS { return f }
 
-// freedPeriod and freedWait are how a start waits for the space of what it removed: ZFS gives
-// it back some seconds later, and under a snapshot never.
+// freedPeriod and freedWait are how a start without room waits for the space of what was
+// removed: ZFS gives it back some seconds later, and under a snapshot never. The removal is in
+// freedWait, which leaves 5 s of the 15 that tools/lab/nfs7-serve.sh gives a start.
 var (
 	freedPeriod = 200 * time.Millisecond
-	freedWait   = 20 * time.Second
+	freedWait   = 10 * time.Second
 )
 
 type oldWorkspaces struct {
@@ -51,8 +55,13 @@ type oldWorkspaces struct {
 	cancel context.CancelFunc
 	work   sync.WaitGroup // the removal beside the commands, and unmark
 
+	// journal is what the start read in the whole journal before it made anything; nil without
+	// the key, and when the journal does not read. Without it nothing goes.
+	journal *fsservice.JournalLook
+
 	mu     sync.Mutex
 	mine   string // the workspace that this start marked, "" for none or when it is evidence
+	served bool   // mine did
 	closed bool
 
 	removed atomic.Uint64
@@ -102,9 +111,16 @@ func (o *oldWorkspaces) watch(fc *fsservice.Config, id string) {
 		}
 		if err := oldspace.Proven(ctx, o.fs, o.c.VolumeID, id); err != nil {
 			slog.Default().Warn("the workspaces of earlier starts stay: LAST cannot name the present one", "volume", o.c.VolumeID, "error", err)
-			return nil
+		} else {
+			o.serves = id
 		}
-		o.serves = id
+		// Without this one a later start could take the workspace for one that never served.
+		if err := oldspace.Serves(ctx, o.fs, id); err != nil {
+			return fmt.Errorf("mark that the workspace serves: %w", err)
+		}
+		o.mu.Lock()
+		o.served = true
+		o.mu.Unlock()
 		return nil
 	}
 	fc.Blocking = func(reason string) {
@@ -141,7 +157,9 @@ func (o *oldWorkspaces) failed() {
 
 // close ends the removal and waits for it. cause is why a start failed. One that was only
 // told to stop is no failure: its workspace may go like that of a start that was killed.
-func (o *oldWorkspaces) close(cause error) error {
+// cleanly says that the service stopped without any failure, which alone frees a workspace
+// that served.
+func (o *oldWorkspaces) close(cause error, cleanly bool) error {
 	if o == nil {
 		return nil
 	}
@@ -151,9 +169,33 @@ func (o *oldWorkspaces) close(cause error) error {
 	o.cancel()
 	o.mu.Lock()
 	o.closed = true
+	id := o.mine
+	cleanly = cleanly && cause == nil && id != "" && o.served
 	o.mu.Unlock()
 	o.work.Wait()
+	if cleanly {
+		if err := o.stopped(context.Background(), id); err != nil {
+			slog.Default().Warn("the workspace counts as one of a daemon that was killed: its clean stop cannot be written down", "volume", o.c.VolumeID, "workspace", id, "error", err)
+		}
+	}
 	return o.root.Close()
+}
+
+// stopped writes down that the workspace id is free. Its index is durable first, because the
+// start that removes it asks the index what it knows.
+func (o *oldWorkspaces) stopped(ctx context.Context, id string) error {
+	data, err := o.dataOf(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(storage.SyncIndex(ctx, data), data.Close()); err != nil {
+		return err
+	}
+	return oldspace.StoppedCleanly(ctx, o.fs, id)
+}
+
+func (o *oldWorkspaces) dataOf(ctx context.Context, id string) (*vfs.OS, error) {
+	return vfs.NewOS(ctx, filepath.Join(workspacesDir(o.c), id, "data"))
 }
 
 // start removes, beside the commands, what is older than the workspace in use.
@@ -166,56 +208,6 @@ func (o *oldWorkspaces) start() {
 			slog.Default().Warn("workspaces of earlier starts stay", "volume", o.c.VolumeID, "error", err)
 		}
 	})
-}
-
-// rest leaves the disk to the commands for at least as long as the removal had it.
-func rest(ctx context.Context, took time.Duration) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(max(took, 5*time.Millisecond)):
-		return nil
-	}
-}
-
-// sweep removes all that may go. The journal must be whole: with its beginning dropped no
-// workspace can be rebuilt.
-func (o *oldWorkspaces) sweep(ctx context.Context, pause oldspace.Pause) error {
-	first, err := firstRetained(ctx, sourcePath(o.c), o.fc.Stream, o.fc.Segment.Recovery.Limits)
-	if err != nil {
-		return err
-	}
-	if first != 1 {
-		return fmt.Errorf("the journal begins at frame %d", first)
-	}
-	old, kept, err := oldspace.List(ctx, o.fs, o.c.VolumeID, o.serves)
-	if err != nil {
-		return err
-	}
-	for _, k := range kept {
-		slog.Default().Info("a workspace of an earlier start stays", "volume", o.c.VolumeID, "workspace", k.Name, "reason", k.Why)
-	}
-	stay := uint64(len(kept))
-	for _, id := range old {
-		if !o.c.RemoveOldWorkspaces {
-			stay++
-			slog.Default().Info("a workspace of an earlier start would go with remove_old_workspaces", "volume", o.c.VolumeID, "workspace", id)
-			continue
-		}
-		gone, err := oldspace.Remove(ctx, o.fs, o.c.VolumeID, id, pause)
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if err != nil {
-			stay++
-			slog.Default().Warn("a workspace of an earlier start stays, or a part of it", "volume", o.c.VolumeID, "workspace", id, "error", err)
-			continue
-		}
-		o.removed.Add(1)
-		slog.Default().Info("removed a workspace of an earlier start", "volume", o.c.VolumeID, "workspace", id, "files", gone.Files, "bytes", gone.Bytes)
-	}
-	o.kept.Store(&stay)
-	return nil
 }
 
 // counts is for nfs-status: how many workspaces this daemon removed and how many stay beside
@@ -237,43 +229,4 @@ func (o *oldWorkspaces) removals() uint64 {
 		return 0
 	}
 	return o.removed.Load()
-}
-
-// startRoom is checkStartRoom, and for want of space removes what may go first. The person's
-// flag comes last: it is for a start that has nothing left to remove.
-func startRoom(ctx context.Context, c Config, fc fsservice.Config, o *oldWorkspaces) error {
-	ask := c
-	ask.tightStart = false
-	err := checkStartRoom(ctx, ask, fc)
-	if o != nil && errors.Is(err, errStartRoom) {
-		err = o.makeRoom(ctx, err, func() error { return checkStartRoom(ctx, ask, fc) })
-	}
-	if c.tightStart && errors.Is(err, errStartRoom) {
-		return checkStartRoom(ctx, c, fc)
-	}
-	return err
-}
-
-// makeRoom removes what may go before a start that was refused, and asks again until the
-// space is there.
-func (o *oldWorkspaces) makeRoom(ctx context.Context, refused error, again func() error) error {
-	none := func(context.Context, time.Duration) error { return nil }
-	if err := o.sweep(ctx, none); err != nil {
-		slog.Default().Warn("workspaces of earlier starts stay, though the start has no room", "volume", o.c.VolumeID, "error", err)
-	}
-	if o.removed.Load() == 0 {
-		return errors.Join(refused, ctx.Err())
-	}
-	for end := time.Now().Add(freedWait); ; {
-		err := again()
-		if !errors.Is(err, errStartRoom) {
-			return err
-		}
-		if time.Now().After(end) {
-			return fmt.Errorf("%w. Before that, %d workspaces of earlier starts were removed, and nothing else; their space can come back later, and not while a snapshot holds them", err, o.removed.Load())
-		}
-		if err := rest(ctx, freedPeriod); err != nil {
-			return err
-		}
-	}
 }

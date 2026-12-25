@@ -181,8 +181,11 @@ func TestReviewFl5ADamagedLAST(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if err := o.readJournal(t.Context()); err != nil || o.journal == nil {
+				t.Fatal("the journal does not read", err)
+			}
 			t.Log(o.sweep(t.Context(), rest))
-			_ = o.close(nil)
+			_ = o.close(nil, false)
 			if after := workspacesOf(t, c); !slices.Equal(before, after) {
 				t.Fatalf("%q, and before %q", after, before)
 			}

@@ -272,11 +272,20 @@ func (s *Service) Close() error {
 	// (the suffix is empty), the S6b guard goes (U4).
 	if s.applied.Store != nil {
 		err = errors.Join(err, s.applied.Store.CloseClean(end))
+		s.stoppedCleanly = end != 0 && err == nil
 		// A late reader of the closed store tells nothing more, so this wait is the last.
 		s.applied.Store.OnStop(func(error) {})
 		s.telling.Wait()
 	}
 	return err
+}
+
+// StoppedCleanly reports, after Close has returned, that nothing ever blocked the service, that
+// the journal ends where the service knows it ends, and that the store committed all of it.
+func (s *Service) StoppedCleanly() bool {
+	s.sourceCut.Lock()
+	defer s.sourceCut.Unlock()
+	return s.stoppedCleanly
 }
 
 // cleanEnd is the journal end a clean stop may name to drop the S6b guard,

@@ -175,8 +175,7 @@ func fillSmallFiles(t *testing.T, dir string, tc smallCase, settle time.Duration
 		t.Fatalf("%s holds a volume already, or cannot be read (%v): take a new dataset", dir, err)
 	}
 	c := zfsTailVolume(t, dir, config)
-	c.Metrics = true             // so that the service counts its frames
-	c.RemoveOldWorkspaces = true // for opensOnAndOn
+	c.Metrics = true // so that the service counts its frames
 	tc.copies = max(tc.copies, 1)
 	v := &smallVolume{smallCase: tc, t: t, c: c, settle: settle}
 	empty := v.settled()
@@ -197,7 +196,6 @@ func fillSmallFiles(t *testing.T, dir string, tc smallCase, settle time.Duration
 	if v.beforeStart != nil {
 		v.beforeStart()
 	}
-	remark := v.keepOld()
 	low, stop := v.watch()
 	l, err := v.tryOpen()
 	stop()
@@ -213,7 +211,6 @@ func fillSmallFiles(t *testing.T, dir string, tc smallCase, settle time.Duration
 		return
 	}
 	v.report(full, v.usage(frames), started, *low)
-	remark()
 	v.opensOnAndOn()
 }
 
@@ -232,36 +229,15 @@ func workspacesOf(t *testing.T, c Config) (ids []string) {
 	return ids
 }
 
-// keepOld takes the marker of every workspace away, so that the start that is measured removes
-// none and gives no space back. The function that it returns puts them back.
-func (v *smallVolume) keepOld() (remark func()) {
-	v.t.Helper()
-	root, err := vfs.NewOS(v.t.Context(), workspacesDir(v.c))
-	if err != nil {
-		v.t.Fatal(err)
-	}
-	v.t.Cleanup(func() { _ = root.Close() })
-	ids := workspacesOf(v.t, v.c)
-	for _, id := range ids {
-		if err := oldspace.Unmark(v.t.Context(), root, id); err != nil {
-			v.t.Fatal(err)
-		}
-	}
-	return func() {
-		v.t.Helper()
-		for _, id := range ids {
-			if err := oldspace.Mark(v.t.Context(), root, v.c.VolumeID, id); err != nil {
-				v.t.Fatal(err)
-			}
-		}
-	}
-}
-
-// opensOnAndOn starts the full volume twice more (task fl5). The first of these finds two
-// workspaces and room for none, so it must remove the older one and wait for its space, which
-// a snapshot does not give back.
+// opensOnAndOn starts the full volume twice more, now with remove_old_workspaces (task fl5): the
+// start that was measured had it off, so that it gave no space back. The first of these finds
+// two workspaces and room for none, so it must remove the older one and wait for its space,
+// which a snapshot does not give back. The second needs the space of what the first removed
+// beside the commands, which may still be on its way.
 func (v *smallVolume) opensOnAndOn() {
 	v.t.Helper()
+	v.c.RemoveOldWorkspaces = true
+	defer func() { v.t.Logf("%d bytes are free in the end", v.free()) }()
 	for i := range 2 {
 		begin, before := time.Now(), v.free()
 		l, err := v.tryOpen()
@@ -279,6 +255,7 @@ func (v *smallVolume) opensOnAndOn() {
 			v.readAll(l)
 		}
 		v.close(l)
+		v.t.Logf("start %d more: %d bytes are free after its stop", i+1, v.free())
 		if removed == nil || *removed == 0 || *kept != 0 || len(workspacesOf(v.t, v.c)) != 1 {
 			v.t.Fatalf("start %d more: %v removed, %q are there", i+1, removed, workspacesOf(v.t, v.c))
 		}
