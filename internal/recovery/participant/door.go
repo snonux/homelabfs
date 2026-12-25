@@ -87,6 +87,7 @@ func (d *Door) last() time.Duration { return d.limit / 100 }
 // Ask returns within the time of one ask, or a hundredth of it after the end of ctx, whatever etcd
 // and the disk do. Then its step has begun nothing, or gives up each wait that can be given up. A
 // call to the disk that began goes on, and the step keeps its place and the door until it has ended.
+// The bytes of r are the caller's again as soon as Ask returns (C77).
 //
 // from is the launch that sent this request, by its header, and not who opened the session. If it
 // is not the controller of the attempt, nothing of this node is looked at, and Refused tells it no
@@ -115,6 +116,10 @@ func (d *Door) Ask(ctx context.Context, from record.Launch, r Request) (Response
 
 // askWithin has the step run by itself and waits for it no longer than its time.
 func (d *Door) askWithin(ctx context.Context, r Request) (Response, error) {
+	r, err := r.own() // the caller may be gone, and use its bytes again, before the step ends
+	if err != nil {
+		return Response{}, err
+	}
 	ended, err := d.begin(r)
 	if err != nil {
 		return Response{}, err

@@ -24,6 +24,7 @@ A controller sends `D3`, `D4`, `C1` or `C2` ([kind 49](12-participant-messages.m
 2. **Nobody waits beyond it** (C45, C54). Whoever asked gets a reply by then, whatever the disk or etcd do.
    **Nothing has its first effect after it** (C67). The time is looked at once more right before the rights stop, also if the attempt is known and the place is free. Else a node that came late to an ask would stop for good, for a controller that was told *not yet* and may have given up (finding 66). A stored answer has no effect, but is not given then either, nor one that is complete only then: the repeat gets it.
 3. **The step runs by itself, and whoever asked only waits for it.** At the end of the time every wait of the step that can be given up is given up: for etcd, for admitted work, for a lock that somebody else holds during a sync, so also the look at the open journal and the read of the last frame. What cannot be given up is a call to the disk that has begun. The step goes on until that returns. A `C1` or `C2` over two predecessors may then have kept the promise for the first one only: that is no answer, and the repeat does the rest.
+   **It has a copy of the request** (C77), no larger than a message may be; a larger one is refused as `answer-too-large`, without a copy. Whoever asked may use its bytes again at once; the step read them on before (finding 75).
 4. **Until the step has ended it keeps the place and the door.** Others get `BUSY` and no install gets in, also when the asker was told `NOT_YET(work)` long ago. Two steps never run at once, and no install passes one that runs. If the answer is complete when the disk returns, it is stored, and the repeat gets it.
 5. **What was stopped stays stopped,** whatever the asker was told.
 6. **The end of the daemon** shuts the door first and for good. A step that runs is told that its time is over, and the daemon waits for it before it closes the roles, the journals and the stores that the step uses. **It waits no longer than the time of one ask** (C68). A step that still runs then is at a disk that hangs: the daemon says so in its log, with the attempt and the step, and ends the process without closing anything. It does not wait for its other loops first, as the one that installs may be behind that step. That is a crash, and each step is built for one. Else *restart this daemon*, which is what the status says of a bad disk, could not be done.
@@ -98,6 +99,7 @@ Two texts have to stand before 6i is merged, and they do: [no older build](12-pa
 | C74 | **Code:** a session that returns lifts no bar under a stopped right | [part 14](14-the-rights-of-a-serving-node.md#the-origins-choice) | 6i-2b, a commit of its own |
 | C75 | **Text:** part 14 also names the open after an uncertain rename of the pointer | [point 7](14-the-rights-of-a-serving-node.md#the-sequencers-gate) | text, now |
 | C76 | An opening of the client that hangs is told by each read that fails, as long as it lasts | [An ask and its time](#an-ask-and-its-time) | 6i-2b |
+| C77 | A step has its own copy of the request | [there](#an-ask-and-its-time), point 3 | 6i-3, a commit of its own |
 
 ## The cut
 

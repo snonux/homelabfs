@@ -221,10 +221,9 @@ func TestReviewT66i2bACallThatFailsAfterTheAsk(t *testing.T) {
 	}
 }
 
-// Finding 75. Ask returns while its step still runs, and the step goes on reading the request of its
-// caller. If the caller reads the next message into the same bytes, the step spoils its own answer, at the
-// calls that it was at last. No promise of the other message is kept, no wrong answer is stored, and the
-// repeat does the rest: nothing with a promise begins after the end of the ask.
+// Finding 75, cured (C77). Ask returns while its step still runs, and the step reads a request of its own.
+// If the caller reads the next message into the same bytes, the step ends as if they had stayed: no promise
+// of the other message is kept, and the repeat has to write no more often.
 func TestReviewT66i2bABufferThatIsUsedAgain(t *testing.T) {
 	var again [2]int // the repeats that had to write, by whether the bytes were used again
 	for used := range again {
@@ -258,9 +257,12 @@ func TestReviewT66i2bABufferThatIsUsedAgain(t *testing.T) {
 				if name := nameOf(ask, <-told); name != "NOT_YET(work)" {
 					t.Fatal(name)
 				}
-				for _, c := range ask.Closes { // the next message in the same buffer is of another attempt
+				for i, c := range ask.Closes { // the next message in the same buffer is of another attempt
 					if used == 1 && copy(c.Promise, promiseBytes(t, c.Predecessor, 8, 3)) != len(c.Promise) {
 						t.Fatal("another length")
+					}
+					if used == 1 {
+						ask.Closes[i] = Close{}
 					}
 				}
 				close(let)
@@ -285,8 +287,8 @@ func TestReviewT66i2bABufferThatIsUsedAgain(t *testing.T) {
 			}
 		}
 	}
-	if t.Logf("the repeat had to write %d times, and %d with the bytes used again", again[0], again[1]); again[0] == again[1] {
-		t.Fatal("CURED? the step has a request of its own; take finding 75 out of the text")
+	if t.Logf("the repeat had to write %d times, and %d with the bytes used again", again[0], again[1]); again[0] != again[1] {
+		t.Fatal("the step reads what its caller has reused")
 	}
 }
 
@@ -345,7 +347,7 @@ func TestReviewT66i2bOneEndForTheLookAndTheStep(t *testing.T) {
 		if end(); nameOf(ask, err) != "BUSY" {
 			t.Fatal(err)
 		}
-		if _, err := door.Shut(); !errors.Is(err, ErrAsked) {
+		if _, err := door.Shut(record.Hash{}); !errors.Is(err, ErrAsked) {
 			t.Fatal(err)
 		}
 		close(etcd.let)

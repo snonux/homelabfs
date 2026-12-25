@@ -160,3 +160,27 @@ func TestAMarkThatNobodyRepeats(t *testing.T) {
 		t.Fatal("it is still there")
 	}
 }
+
+// C77: a request that no message can carry is not copied, and its answer is the one of a node that would
+// have looked at it. The largest that fits is copied whole.
+func TestARequestLargerThanAMessage(t *testing.T) {
+	root, _, door := behindDoor(t, noEmergency)
+	r := sized(t, requestTo(t, StepRights, launch(nodeA, life1)), 4096, 4096)
+	calls := root.n
+	if _, err := askDoor(t, door, r); root.n != calls {
+		t.Fatal("it was looked at")
+	} else {
+		refusedAs(t, r, err, "NEVER(answer-too-large)")
+	}
+	fits := record.MaxStepCloses - 4 - 2*(len(record.Hash{})+4)
+	for extra := range 2 {
+		r.Closes[0].Promise, r.Closes[1].Promise = make([]byte, 7), make([]byte, fits-7+extra)
+		own, err := r.own()
+		if (err != nil) != (extra == 1) {
+			t.Fatalf("%d bytes more than fit: %v", extra, err)
+		}
+		if err == nil && (own.digest() != r.digest() || &own.Closes[0] == &r.Closes[0] || &own.Closes[1].Promise[0] == &r.Closes[1].Promise[0]) {
+			t.Fatal("not a copy")
+		}
+	}
+}
