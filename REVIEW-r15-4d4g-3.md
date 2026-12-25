@@ -1,7 +1,12 @@
-# Review of r15 slice 4d-4g, part 2h
+# Review of r15 slice 4d-4g, parts 2h and 2i
 
-Continued from [REVIEW-r15-4d4g-2.md](REVIEW-r15-4d4g-2.md), whose summary block lists what is
-open.
+> **Summary (not normative; the text below decides).** Continued from
+> [REVIEW-r15-4d4g-2.md](REVIEW-r15-4d4g-2.md). Read it for the verdict on slices 3b and 3c.
+> Sections: 2h (bb51bb23, slice 3b and K2: PASS with Z1, K3), 2i (2e942160, slice 3c, the
+> pin: PASS with P4, P5).
+> **Open at the end of 2i:** P4 (nothing ends a pin on a B that is not A) and P5 (another
+> launch of B under the old authority pins nothing), both before a daemon sets runs.
+> Z1, K3 and P3 are met (2i).
 
 # Part 2h: slice 3b, what a successor shows over own writes; K2 (bb51bb23)
 
@@ -124,3 +129,105 @@ Hence Z1. The rule is the safe side, and I found no way past it.
 
 My seven tests once without `-race`: pass (the five first in 95 s). golangci-lint 2.16.0,
 strict, on `internal/normalnode`: 0 issues. `gofmt`, `go vet`: clean.
+
+# Part 2i: slice 3c, B's pin with its two ends and its bound (2e942160)
+
+Subject: `r15-one-order-4d4g3c` at 2e942160, the commits since bb51bb23 without the merges
+of main: 9af168bd (a released own write is read from B's disk), fdf0c2bc (the pin in the
+trim), 97d7487e (K3), 25cdf098 (Z1), 52315ca0 (part 8, item 6), 4ccd07bc
+(`receiver.Config.Pinned`), 2e942160 (the ends and the bound). Tests: branch
+`r15-review-4d4g3c-tests` (652d491e, from 2e942160), file
+`internal/normalnode/review_4d4g3c_test.go`. No product code changed. Host: `vm`.
+
+## Verdict
+
+**PASS with conditions.** The pin never lets go too early in what I made, and it changes
+no order. But on a B that is not A it has no end at all, so with runs its bound is a
+wall that every such B reaches. **Z1, K3 and P3 are met.**
+
+**With the default configuration nothing changes.** Every new path asks `runs` first,
+which no daemon sets: `partnerPins` and `pinsCopy` return before they read a disk,
+`r.pinned` is only written by `notePin` behind `pinsCopy`, so `pinFull` and
+`releaseOwn` see nil, and `sweepWait` needs `c.runs`. The cost without runs is one
+mutex per copy and step in `lookPin`, and a nil check in the receiver.
+
+| | What | Due |
+|---|---|---|
+| P4 | Nothing ends a pin on a B that is not A. Both ends are read from the checkpoint of the closure on B's own disk, and only the sequencer writes one, on its own disk (`checkpointer.beside` is idle unless `a.Sequencer == local`; `TestClientCheckpointPublishes`: "B and C never touch theirs"). So the first end never comes, and the second only on a node that is A under the successor. With runs, B's pin grows from its first release to `PartnerPin`, then B takes no frame of A's stream and releases nothing, for good, until a takeover makes B the sequencer. The tests of the ends inject the cut (`runsConfig.cuts`); none has a checkpoint that a node wrote. Either something brings A's checkpoint to B's disk, or the text says that the pin under an authority ends with that authority only and what the operator does at PIN_FULL. | Before a daemon sets runs |
+| P5 | Another launch of B's node that takes the old authority again pins nothing of A's stream: `partnerPins` compares the launch with `a.OwnerPartner`, and the install of the old authority there succeeds. Part 9, item 4 says that a launch that does not know what was released keeps the whole copy. Today that copy decides nothing without B's RAM, so I found no loss; text and code differ. I did not check whether that launch runs a trim. | Before a daemon sets runs |
+
+## Were the conditions of 2h met
+
+- **Z1: met.** `own_order_test.go` in `internal/origintxn` builds by hand what the
+  recovery holds and asks `Effects` and `close`: the order over two authorities with
+  own slots before, between and behind results, and the refusal by its exact words,
+  also for a DECLINE and for an own slot under a later authority. It does not test that
+  the reading sets the places; my node tests of 2h do that.
+- **K3: met.** The sweep's error is kept and `RestartWait` tells it behind the named
+  waits. Note: only a good sweep clears it, and a sweep runs only at a stop of a right;
+  a good look by the clock does not. And it says "the stopped A" also when the sweep ran
+  for another right and failed as an ordinary look. Both are a wrong name at most.
+- **P3: met** by the built rule, with P4 and P5.
+- **Item 6 of part 8:** the text now says what the code does since K2: behind a stop of
+  the sequencer alone the origin's choice goes out only if B's acceptance is quicker
+  than the sweep. My tests of the stops in each order and at once (2f, 2h) pass on
+  2e942160; in both cases no client waits and none is told what the view does not keep.
+
+## Can a pin go too early
+
+- **A partner that is lost and comes back** (`TestLook3cTheLaunchesOfBAndThePin`, real
+  disks): B under the write's authority pins from the grant. A B that lives on keeps
+  that pin until the successor is installed, and then keeps the whole copy of the old
+  stream, as C does. A B that came back as another launch has no authority and pins
+  nothing; under the successor it keeps the whole copy. Between the two it can take
+  the old authority, and then pins nothing: P5.
+- **A new authority in between:** every node with runs keeps the whole copy of an
+  earlier stream until its own disk has a checkpoint with frames under the installed
+  authority. Only the new A ever has one. A stale checkpoint of an earlier authority
+  on that disk has no stream under the installed one, so it frees nothing.
+- **A crash between the two ends:** the ends are read, never written, and the receipts
+  with their spans are RAM. A crash of B is the other launch above.
+- **The latch:** a copy that was empty when a launch without roles first looked is free
+  at once; nothing of it was released. Roles that come later in the same launch
+  released nothing before. A released slot's span is dropped only with its receipt.
+- **Late answers:** `pinFull` and `notePin` share two atomics; a frame refused between
+  two looks makes the next look full, never the reverse.
+
+## Can a pin stay for ever
+
+Yes: P4. `TestLook3cAFullPinEndsWithNothingThatBDoes`, real disks and a real catch-up: B's
+disk has no cut, the pin says "it covers frame 0", and after 5 new frames of A and 50
+steps B's copy of A still stands at frame 134 at PIN_FULL while C's is at 142.
+
+## What PIN_FULL does to a writer, and to the others
+
+- The others are not held up: at B's full pin C takes A's frames and B takes C's (same
+  test). The pin is asked for A's stream alone.
+- A's delivery does not converge while B's copy stands, so A's journal keeps what B owes.
+- A writer of A's own (`TestLook3cAWriterAtAFullPin`): 40 writes one behind the other are
+  all answered and shown; B's release says PIN_FULL each time and its ordinary role
+  holds all 40 in RAM. With room the release goes on and the next write is answered.
+  Read, not shown: when the role's room is used up B refuses the next acceptance, A's
+  own slot stays open and holds the Machine, so then every writer behind it waits.
+  With P4 that is where each B with runs ends.
+
+## Is the order of one takeover still one order
+
+Yes. The pin acts in the trim and before a new frame of the copy: the frame is
+`Blocked` and stays owed, behind the checks for a repeat, a hole and a conflict, and
+the copy is not capped. Nothing is dropped or reordered. A copy of B that is shorter
+than A's journal is an old case, and 9af168bd takes from B's disk only the fragment
+that a choice in B's seal names by its hash and that grant's results.
+
+## Not checked
+
+- The author's runs (200 repeats, the packages that use the changed ones, normalnode
+  whole). The commits that came with main. The bound with real bytes up to 64 MiB and
+  the role's room. Whether another launch of B trims under the old authority (P5).
+  `run_recovery_partner_disk.go` beyond reading. shellcheck: no script changed by me.
+
+## Runs
+
+My three tests once without `-race`, with my tests of the stops of 2f and 2h: pass.
+golangci-lint 2.15.0, strict, on `internal/normalnode`: 0 issues. `gofmt`, `go vet`: clean.
+None starts a goroutine of its own; the trim world waits with its own `until`.
