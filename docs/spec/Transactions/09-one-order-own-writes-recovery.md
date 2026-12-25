@@ -48,7 +48,8 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      successor's baseline has it, and it is one of the frames that must be durable before the successor
      serves (`Recovered.Volatile`).
    - *A choice in B's seal:* it counts, whether A's journal can be read or not. If A's journal has another
-     choice for the same grant the recovery is refused, `INVALID`, and nothing is taken as clean.
+     choice for the same grant the recovery is refused as a contradiction, `STALE`, and nothing is taken
+     as clean (`TestTwoChoicesForOneOwnGrantAreRefused`).
    - *A result:* it is O's word of what the write did. A result in A's journal whose choice B's seal lacks,
      while B's seal is given as whole, stays what it is today: the copy is not all that M held, the recovery
      waits and says so. With item 3 that cannot come from a release or a seal that crossed.

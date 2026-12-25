@@ -1,13 +1,13 @@
 package normalnode
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
-	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/replication/origin"
@@ -21,18 +21,14 @@ import (
 // began (it read none and a successor would begin), or its refusal.
 func (w *powerWorld) lookOwn() (own []origintxn.OwnWrite, began bool, refused error) {
 	w.t.Helper()
-	err := w.recoverOwn()
-	var read *fsservice.OwnWritesRead
-	switch {
-	case err == nil:
-		return nil, true, nil
-	case errors.As(err, &read):
-		if !errors.Is(err, fsapi.Unsupported) || len(read.Writes) == 0 {
-			w.t.Fatalf("the refusal over an own write that was read: %v", err)
-		}
-		return read.Writes, false, nil
+	// Slice 3b changed the rule that this helper read from: fsservice.OwnWritesRead is gone,
+	// a successor over own writes begins, and the history names them.
+	start, err := w.recoverOwn()
+	if err != nil {
+		return nil, false, err
 	}
-	return nil, false, err
+	own = start.history.OwnWrites()
+	return own, len(own) == 0, nil
 }
 
 // lookName is the name of a refusal, as far as the test tells them apart.
@@ -57,7 +53,13 @@ func lookSay(own []origintxn.OwnWrite, began bool, refused error) string {
 			result = fmt.Sprint(*w.Result)
 		}
 		w.Result = nil
-		out += fmt.Sprint(w, result)
+		// Since slice 3b a write carries its grant's redo, which has pointers: it is said by its value too.
+		redo, err := json.Marshal(w.Mutation)
+		if err != nil {
+			panic(err)
+		}
+		w.Mutation = record.Mutation{}
+		out += fmt.Sprint(w, result, string(redo))
 	}
 	return out
 }
