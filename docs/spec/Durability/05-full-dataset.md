@@ -112,8 +112,11 @@ stay free. On a small dataset it is most of it: of 96 MiB with empty files 1,559
 of 4 KiB 1,091, of 4 MiB 7.
 
 **A long history still costs a small dataset its room, but far less than before** (review of el5, G2). Without `trim` the reserve
-counts the index twice, for the stop and for the start, so a small write in place takes 2 KiB of it, and 8 KiB before. The numbers are measured with the change.
+counts the index twice, for the stop and for the start, so a small write in place takes 2 KiB of it, and 8 KiB before. One file of 4 KiB on 48 MiB,
+written over in place one byte at a time, gets `NO_SPACE` at write 14,136 with 67 % of the disk free; before it was write 4,967 with
+90 %. An ordinary start is refused from about 22,000 on (by calculation; before from 11,000). The start took 4.0 MB of the 14.8 MB of its bound.
 A history of creates, removes and opens counts as before, 2 KiB for each frame twice: it is right for new names. `trim` ends the matter.
+Measured on tmpfs only.
 
 `homelabfs nfs-status` has the number as `reserve_bytes`: what must be free for a growing
 command, besides what the command itself takes. It is as of the last command, is answered
@@ -192,6 +195,9 @@ a remove frees only the payload in the present workspace.
   lets it use the whole reserve. The unlink of an open file has a part of its own.
 
 ## Tests
+
+`disk_index_test.go` in `internal/fsservice`: a start on just the bound after thousands of commands in place, and the same number
+from the journal and the running volume.
 
 `disk_reserve_test.go` in `internal/fsservice`: a tmpfs filled with large, empty and long-named
 files, stopped or killed, started on the same disk and emptied; the same with a disk that
