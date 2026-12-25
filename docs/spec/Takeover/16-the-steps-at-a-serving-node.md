@@ -96,7 +96,7 @@ Two texts have to stand before 6i is merged, and they do: [no older build](12-pa
 | C72 | A person at a stopped node that serves is told what ends it; *a restart helps* leaves out a kept promise | [part 15](15-the-status-of-a-takeover.md#a-stopped-node-that-serves) | 6i-5b; the kept promise is in the text now, and in the status before 6i-6 |
 | C73 | The monotonic clock; which steps stay after a failed install; stored answers about a predecessor that is gone | [An ask and its time](#an-ask-and-its-time), [rule 3 of the door](#the-door-of-a-serving-node) | text, now; code with the slices named there, the last one in 6i-5a |
 | C74 | **Code:** a session that returns lifts no bar under a stopped right | [part 14](14-the-rights-of-a-serving-node.md#the-origins-choice) | 6i-2b, a commit of its own |
-| C75 | **Text:** part 14 also names the open after an uncertain rename of the pointer | [point 7](14-the-rights-of-a-serving-node.md#the-sequencers-gate) | before 6i-5b |
+| C75 | **Text:** part 14 also names the open after an uncertain rename of the pointer | [point 7](14-the-rights-of-a-serving-node.md#the-sequencers-gate) | text, now |
 | C76 | An opening of the client that hangs is told by each read that fails, as long as it lasts | [An ask and its time](#an-ask-and-its-time) | 6i-2b |
 
 ## The cut
