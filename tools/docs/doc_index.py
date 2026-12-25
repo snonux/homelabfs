@@ -96,6 +96,7 @@ LIVE = [
         ("docs/spec/Replication-protocol-formation-recovery.md", "Part: operator recovery of a half-formed W1 formation group (055)."),
         ("docs/spec/Replication-protocol-W1-config.md", "Part of the replication protocol: replication-serve's W1 configuration keys (task 155) and the transition participant (255)."),
         ("docs/spec/Takeover.md", "Ownership, fencing, takeover and closure recovery (safety spec)."),
+        ("REVIEW-ad5-t6-5.md", "Reviews of T6 (ad5) from slice 6i-4 on: the session and door of a serving node."),
         ("docs/spec/Fence-store.md", "Fence broker store (8b5, lb5): file store, record checks, external tombstone copy, readers, installation check."),
         ("docs/spec/Durability.md", "Durability and read-freshness contract (safety spec)."),
         ("docs/spec/Emergency.md", "Emergency activation, admission and exit protocol."),
