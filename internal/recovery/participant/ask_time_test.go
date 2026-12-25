@@ -124,14 +124,6 @@ func TestNothingBeginsAfterTheTimeOfAnAsk(t *testing.T) {
 		root, d, door := asked(t, etcd)
 		root.set(func(int, string, string) error { return nil }) // it counts
 		ask, open := requestTo(t, step, launch(nodeA, life1)), d.open()
-		late := func(name string) {
-			t.Helper()
-			resp, err := door.Ask(t.Context(), controller, ask)
-			if resp.Answer != nil {
-				t.Fatalf("%s: an answer after the time", name)
-			}
-			refusedAs(t, ask, err, "NOT_YET(work)")
-		}
 		ctx, end := context.WithCancel(t.Context())
 		etcd.reading = end
 		_, err := door.Ask(ctx, controller, ask)
@@ -144,14 +136,18 @@ func TestNothingBeginsAfterTheTimeOfAnAsk(t *testing.T) {
 			t.Fatal(err)
 		}
 		calls := 0
-		door.barred = func() error { // the last look before the answer goes out
-			if calls++; calls == 2 {
-				time.Sleep(2 * shortAsk)
+		ctx, end = context.WithCancel(t.Context())
+		door.barred = func() error {
+			if calls++; calls == 2 { // the last look before the stored answer goes out
+				end()
 			}
 			return nil
 		}
-		door.limit = shortAsk
-		late("a stored one")
+		resp, err := door.Ask(ctx, controller, ask)
+		if resp.Answer != nil || calls != 2 {
+			t.Fatalf("step %d: a stored answer after the time, %d looks", step, calls)
+		}
+		refusedAs(t, ask, err, "NOT_YET(work)")
 	}
 }
 
@@ -308,7 +304,9 @@ func TestTheEndOfTheDaemonBesideADiskThatNeverReturns(t *testing.T) {
 		t.Fatalf("after %v: %v", time.Since(began), err)
 	}
 	close(let)
-	<-told
+	if err := <-told; err == nil {
+		t.Fatal("an answer over a disk that never returned")
+	}
 	door.ended(t)
 	if err := door.End(); err != nil {
 		t.Fatal(err)

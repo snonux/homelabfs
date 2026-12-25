@@ -280,14 +280,15 @@ func TestReviewT66i2aAnOpeningThatHangsIsToldByEach(t *testing.T) {
 	let := make(chan struct{})
 	next := &scriptedGrants{t: t}
 	g := &reopeningGrants{client: &scriptedGrants{t: t, err: coord.ErrUnavailable}, open: func() (grantClient, error) { <-let; return next, nil }}
-	for i := range 4 {
-		if i == 1 {
+	began := time.Now()
+	for i := range 5 {
+		if i == 2 {
 			time.Sleep(openingWait)
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 		_, err := g.GetGrant(ctx, uuidN(7))
 		cancel()
-		if told := strings.Contains(err.Error(), "no new client"); !told {
+		if told := strings.Contains(err.Error(), "no new client"); i == 1 && told && time.Since(began) < openingWait || i != 1 && !told {
 			t.Fatalf("read %d: %v", i, err)
 		}
 	}
