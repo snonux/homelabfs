@@ -56,7 +56,7 @@ A new reason never gets a verdict that is milder than the old reader's.
 
 **`NOT_YET`:** 1 `coordination` (etcd did not answer), 2 `startup-floor` (not complete, and etcd is what is missing), 3 `work` (rights are stopped, but admitted work or a sync has not ended [in time](#one-request-at-a-time)), 4 `no-room` (no space for an answer on the disk).
 An endless wait looks the same at first, and no list of etcd's replies is complete: an empty user name, a damaged member and a server that is no etcd are all taken for a wait today.
-So the node says since when and with which last error, and **status shows both at the node and at the controller.** No time turns `NOT_YET` into another verdict or into a close.
+So the node says since when and with which last error, and **status shows both at the node** ([built](../Replication-protocol-W1-config.md#not-installed-ad5-t6) for the startup floor) **and at the controller.** No time turns `NOT_YET` into another verdict or into a close.
 `Waiting` starts again with a new launch; the controller therefore also keeps the time of the first `NOT_YET` of that key in its own log.
 
 **`NEVER`:** the guest of a healthy node is not to be stopped for it.
@@ -77,8 +77,8 @@ So the node says since when and with which last error, and **status shows both a
 9 `coordination-unreadable`, 10 `revision-ahead`, 11 `attempt-unknown` (etcd answered and has no such attempt), 12 `other`: every error without a name of its own. The controller holds with `NEEDS_OPERATOR(<node>:<reason>)`.
 After the cause is gone the same request may be sent again; the node decides afresh.
 
-*A refused certificate* is `NOT_YET(coordination)` today, not 8: `GetGrant` never tells that reason, only the read of the etcd watch does (review, finding 9). It becomes 8 only if **every** endpoint refused; if one did, it goes into `Detail`,
-as one member with a wrong certificate passes by itself when the others are back.
+*A refused certificate* is 8 only if **every** endpoint refused (review, finding 9; built with step 3). If some did, it is `NOT_YET(coordination)` and `Detail` says how many and why: one member with a wrong certificate passes by itself
+when the others are back. An endpoint counts as refusing from its refusal until it takes a connection; each read that etcd did not answer brings a new client, which begins without any.
 
 ## Who may ask
 
@@ -249,7 +249,7 @@ Each is a change of its own, with its review, and shows that without the key not
 | ---: | --- | --- |
 | 1 | This text. **Written** 2026-12-25 | review |
 | 2 | Codecs of 49 to 51 and of `features` 18, the new sizes, the check of a reply against its ask; **the key** `all_origin_takeover`, which is read and refused without what it needs, and offers nothing yet. **Built** 2026-12-25: `record` (`normal_step_control.go`), `transport` (no `Endpoint` offers or takes 18), and the key, which needs retirement (and so checkpoints, client I/O, retention, promises, admin), readiness and the etcd keys | a frame written by hand; limits on both sides; an old node refuses 18 and keeps its normal session; without the key equal bytes |
-| 3 | **Starts, installs nothing, offers nothing.** A node whose floor is closed or not complete, or that may not install over its data, goes on running, with answer store and closures from its own disk. `Startup` is repeated, also after a **named** error, whose name stays until a read is answered; since when and the last error in the status; the refused certificate (finding 9) | etcd away, denied, back; kill and restart after `C1`: no right is given, nothing is offered |
+| 3 | **Starts, installs nothing, offers nothing.** A node whose floor is closed or not complete, or that may not install over its data, goes on running, with answer store and closures from its own disk. `Startup` is repeated, also after a **named** error, whose name stays until a read is answered; since when and the last error in the status; the refused certificate (finding 9). **Built** 2026-12-25: `normalnode/takeover_start.go`, `daemoncli/takeoverstart.go`; the ledger is a stub until step 5, and only a node without an authority knows its closure, see [Open](#open) | etcd away, denied, back; kill and restart after `C1`: no right is given, nothing is offered |
 | 4 | The takeover session, at both ends. **C17:** kept by peer and by who dialled, and replaced only within the same direction. **C18:** an ask goes only onto a session that lives as long as its reply may take, else onto a new one | a restarted peer gets in, the pin and the normal session stay; replaced, lost, no authority; the connection limit from both sides; two nodes that ask each other at once, neither cut off; an ask after a pause |
 | 5 | **The real `Ledger`:** the node's own stream and RAM behind `MaxPending`, `Preserve` and `Last`. Until then a daemon answers `D3` and `C1` only, and refuses `D4` and `C2` before any effect, `PERSON(other)` | power cut before and after each sync; frames pending in each role; a later launch |
 | 6 | The node's side: who may ask (**C19:** a point of its own, for all four steps), own registry revision, `BUSY`, the limit, the end with the session, each refusal by its name; **the status of [gates that stay stopped](#gates-that-stay-stopped)** (C15) | each row of the tables above; an asker that is not the controller, refused **at `D3` too**; the status after a restart of the controller and of the node; etcd away before the first and after it |
@@ -261,6 +261,10 @@ control root that was put back is not noticed.
 
 ## Open
 
+- **Nothing joins the rights that `D3` stops to the paths that serve.** No append, choice or acceptance of the daemon runs between `Admit` and its end today; only tests do that. A node without an authority has no such path, so step 3 needs none of it. At a node that serves, a `D3` that is
+  answered without it would be a false answer. **Due before step 6 answers at a node with an installed authority;** until then that is `PERSON(other)`.
+- **A stored `D3` whose node restarted before `C1`** closes nothing in the promise floor, so that node installs its old authority again and has its own origin role under it; only the other nodes, which know its old incarnation, keep it from working. No daemon stores an answer yet. **Due with step 6:** such a
+  node is held like one with a closed floor, as [nothing but a successor opens such a gate](#gates-that-stay-stopped).
 - What completes a `C2` that has no last frame (T9), and the format in which the controller keeps answers, `Kept` and the first `NOT_YET` (T9).
 - The query of `D1`, reports, frames and `I3` on such a session: bit 0 and other `features` values, decided with T8 to T12. Kinds 52 to 55 are free for them.
 - A controller that restarts and goes on with its attempt: not in the first version, see [gates that stay stopped](#gates-that-stay-stopped).

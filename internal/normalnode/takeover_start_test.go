@@ -350,3 +350,54 @@ func TestNoTakeoverStartByDefault(t *testing.T) {
 		t.Fatal("started without the promise floor")
 	}
 }
+
+// A promise that comes after the looks and before the install holds the node as well: the
+// start does not fail for it.
+func TestHeldByAPromiseInBetween(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	h.grants.say(errAway)
+	n := h.start()
+	p, err := record.DecodeTransitionPromise(h.promise(5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.grants.say(nil)
+	n.repl.earlier = func(ctx context.Context, a record.NormalAuthority) error { // the last look of Install
+		_, err := n.Promises().Promise(ctx, a, p, h.grants)
+		return err
+	}
+	held, err := n.installOrHold(t.Context(), h.auth)
+	if !held || !errors.Is(err, promise.ErrClosed) {
+		t.Fatalf("held %v: %v", held, err)
+	}
+	h.held(n, HeldClosed, FloorComplete)
+}
+
+// What held the node beside its floor goes away within the pause: it installs at once, but
+// not without a grant read of now.
+func TestHeldNodeInstallsAfterAFreshRead(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Hour})
+	file := h.cfg.Replication.AuthorityFile
+	h.cfg.Replication.AuthorityFile = filepath.Join(t.TempDir(), "none")
+	n := h.start()
+	journal, err := vfs.NewOS(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = journal.Close() })
+	hash, err := record.NormalAuthorityHash(h.auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.authorityFile, n.journal = file, journal
+	n.earlier = earlierFinding{hash: hash, err: ErrEarlierData}
+	for range 2 {
+		if ok, err := n.InstallAuthority(); ok || !errors.Is(err, ErrEarlierData) || h.grants.count() != 1 {
+			t.Fatalf("%v, %v, %d reads", ok, err, h.grants.count())
+		}
+	}
+	n.earlier = earlierFinding{}
+	if ok, err := n.InstallAuthority(); !ok || err != nil || h.grants.count() != 2 {
+		t.Fatalf("%v, %v, %d reads", ok, err, h.grants.count())
+	}
+}
