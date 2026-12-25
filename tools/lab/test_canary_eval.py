@@ -54,9 +54,15 @@ def smoke_line(workload, **more):
     return 'PROGRESS %s 1 x ok 0.1\nRESULT %s\n' % (workload, json.dumps(dict(more, workload=workload, ok=True), sort_keys=True))
 
 
-def minutes(rss=lambda at: 100 << 20, serving=lambda at: True):
+def daemon_at(at):
+    """F1 and F3 each end the daemon and start a new one: its PID and its start time, as ps prints it."""
+    n = sum(at > STEP_AT[f] for f in ('F1', 'F3'))
+    return {'daemon_pid': 4100 + n, 'daemon_started': 'Thu Dec 24 0%d:20:00 2026' % n}
+
+
+def minutes(rss=lambda at: 100 << 20, serving=lambda at: True, daemon=daemon_at):
     begin, end, f3 = STEP_AT['watch'], STEP_AT['stop-workload'], STEP_AT['F3']
-    rows = [{'at': iso(at), 'rss_bytes': rss(at), 'swap_bytes': 0, 'history_operations': 2000 + min(at, 12600) // 20,
+    rows = [{**daemon(at), 'at': iso(at), 'rss_bytes': rss(at), 'swap_bytes': 0, 'history_operations': 2000 + min(at, 12600) // 20,
              'dataset_used_bytes': 1 << 30, 'serving': serving(at), 'heartbeat': True,
              'swap_total_bytes': 2 << 30, 'swap_out_pages': 0, 'free_bytes': 3 << 30, 'inactive_bytes': 1 << 30, 'laundry_bytes': 0}
             for at in range(begin + 60, end + 1, 60) if not f3 < at < f3 + FAILURE_TAKES['F3']]  # the watcher pauses in F3
@@ -709,7 +715,7 @@ class Watcher(Whole):
         self.with_row(STEP_AT['F1'] + 60, **away)
         self.assertVerdict(ce.PASS)
         self.with_row(3000, **away)
-        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'no number')
+        self.assertVerdict(ce.FAIL, 'watcher', 'not serving')  # no daemon, and no planned failure (was hidden by the nulls: E11)
         self.put('watcher/minutes.jsonl', minutes())
         self.with_row(STEP_AT['F1'] + 60, serving=False, heartbeat=False, rss_bytes=600 << 20)  # a limit holds there too
         self.assertVerdict(ce.FAIL, 'watcher', 'memory')
@@ -742,7 +748,8 @@ class Watcher(Whole):
                                  ('a field more', [dict(rows[0], more=1)] + rows[1:], True),
                                  ('a number as text', [dict(rows[0], rss_bytes='1')] + rows[1:], True),
                                  ('a flag as number', [dict(rows[0], serving=1)] + rows[1:], True),
-                                 ('NaN', [dict(rows[0], rss_bytes=float('nan'))] + rows[1:], True),
+                                 ('a start time as a number', [dict(rows[0], daemon_started=5)] + rows[1:], True),
+                                 ('the heartbeat not read', [dict(rows[0], heartbeat=None)] + rows[1:], True),
                                  ('no time', [dict(rows[0], at='soon')] + rows[1:], True)):
             with self.subTest(what=what):
                 self.put_rows([dict(r) for r in bad], count)
@@ -795,11 +802,28 @@ class Watcher(Whole):
                 self.with_row(3000 + 60 * i, **(values if i == 4 else low))
             self.assertVerdict(ce.PASS)
 
-    def test_a_hosts_number_that_was_not_read(self):
-        for key in ('swap_bytes', 'swap_total_bytes', 'swap_out_pages', 'free_bytes', 'inactive_bytes', 'laundry_bytes'):
-            self.with_row(3000, **{key: None})
-            self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'no number')
-            self.put('watcher/minutes.jsonl', minutes())
+    def test_a_value_that_was_not_read_has_a_limit_of_its_own(self):
+        """D40: null is "not read". In at most one line of fifty, and never for 120 s in a row."""
+        for key in ('swap_bytes', 'swap_total_bytes', 'swap_out_pages', 'free_bytes', 'inactive_bytes', 'laundry_bytes', 'rss_bytes', 'serving',
+                    'history_operations', 'dataset_used_bytes', 'daemon_pid', 'daemon_started'):
+            with self.subTest(key=key):
+                self.put('watcher/minutes.jsonl', minutes(), seal=False)
+                for at in (3000, 3060, 6000):  # 3 of 171 lines, 60 s in a row
+                    self.with_row(at, heartbeat=False, **{key: None})
+                self.assertVerdict(ce.PASS)
+                self.with_row(6120, heartbeat=False, **{key: None})
+                self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'watcher: %s was not read in 4 of 171 lines; at most one in 50' % key)
+                self.put('watcher/minutes.jsonl', minutes(), seal=False)
+                for at in (3000, 3060, 3120):
+                    self.with_row(at, heartbeat=False, **{key: None})
+                self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'watcher: %s was not read from %s for 120 s; under 120' % (key, iso(3000)))
+        self.put('watcher/minutes.jsonl', minutes(), seal=False)
+        for at in range(STEP_AT['F1'] + 60, STEP_AT['F1'] + 240, 60):  # what the daemon says, while F1 holds it: not counted
+            self.with_row(at, heartbeat=False, serving=False, rss_bytes=None, history_operations=None, daemon_pid=None, daemon_started=None)
+        self.assertVerdict(ce.PASS)
+        for at in range(STEP_AT['F1'] + 60, STEP_AT['F1'] + 240, 60):  # the host's own are counted there too
+            self.with_row(at, swap_bytes=None)
+        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'swap_bytes was not read')
 
     def test_the_watcher_ended_the_volume(self):
         (self.ev / 'watcher' / 'ended').write_text('%s host: swap 1700000000 of 2147483648 bytes in use, 75%% or more\n' % iso(3000))
@@ -818,7 +842,8 @@ class Watcher(Whole):
 
         def told(rss, hours=24):
             c = ce.Part()
-            ce.rising(ce.Evidence(empty), [(T0 + at, rss(at)) for at in range(0, hours * 3600 + 1800, 60)], c)
+            ce.rising(ce.Evidence(empty), [(T0 + at, {'rss_bytes': rss(at), 'daemon_pid': 7, 'daemon_started': 'x'})
+                                           for at in range(0, hours * 3600 + 1800, 60)], c)
             return c.gaps
         self.assertEqual(told(lambda at: 100 << 20), [])
         self.assertEqual(told(lambda at: (100 << 20) + at * 400), [])  # 1.4 MiB an hour: 30 MiB from hour 2 to hour 24
@@ -834,16 +859,56 @@ class Watcher(Whole):
         v = self.verdict()
         self.assertEqual(v['notes'], ['watched for 3 h 00 min; the plan wants 3 h',
                                       'host swap: 0 bytes at %s, 0 at %s, 0 bytes an hour; the most 0 of 2147483648' % (iso(1860), iso(12600)),
-                                      'memory before F1: not judged, it needs four hours', 'memory after F1: not judged, it needs four hours'])
+                                      'memory of daemon 1 (PID 4100): not judged, it needs four hours',
+                                      'memory of daemon 2 (PID 4101): not judged, it needs four hours',
+                                      'memory of daemon 3 (PID 4102): not judged, it needs four hours'])
         self.assertIn('NOTE watched for 3 h 00 min; the plan wants 3 h\n', self.run_eval()[1])
         ev = ce.Evidence(self.ev)
-        rows = [(T0 + at, (400 << 20) + (at if at < 7200 else at - 7200) * 4000) for at in range(-20 * 3600, 6 * 3600, 60)]
+        rows = [(T0 + at, {'rss_bytes': (400 << 20) + (at if at < 7200 else at - 7200) * 4000, 'daemon_pid': 4100 + (at >= 7200), 'daemon_started': 'x'})
+                for at in range(-20 * 3600, 6 * 3600, 60)]
         c = ce.Part()
         ce.rising(ev, rows, c)
-        self.assertEqual(len(c.gaps), 1, c.gaps)
-        self.assertIn('memory rises before F1', c.gaps[0])
-        self.assertRegex(ev.notes[0], r'^memory before F1: \d+ bytes in hour 2, \d+ in hour 2\d, 14400000 bytes an hour$')
-        self.assertRegex(ev.notes[1], r'^memory after F1: \d+ bytes in hour 2, \d+ in hour \d, 14400000 bytes an hour$')
+        self.assertEqual((len(c.gaps), c.fails), (1, []), c.gaps)
+        self.assertIn('memory rises of daemon 1 (PID 4100)', c.gaps[0])
+        self.assertRegex(ev.notes[0], r'^memory of daemon 1 \(PID 4100\): \d+ bytes in hour 2, \d+ in hour 2\d, 14400000 bytes an hour$')
+        self.assertRegex(ev.notes[1], r'^memory of daemon 2 \(PID 4101\): \d+ bytes in hour 2, \d+ in hour \d, 14400000 bytes an hour$')
+
+    def test_a_new_daemon_outside_a_planned_failure(self):
+        """Review uk5, E14: the watcher writes the daemon's PID and start time into each line. One that
+        died by itself and came back is seen, and is a FAIL; over F1 and F3 it is expected."""
+        self.assertVerdict(ce.PASS)
+        for change in ({'daemon_pid': 4999}, {'daemon_started': 'Thu Dec 24 00:55:00 2026'}):
+            rows = self.rows()
+            for r in rows[:-1]:
+                if 3000 <= ce.seconds(r['at'], '') - T0 < STEP_AT['F1']:
+                    r.update(change)
+            self.put_rows(rows)
+            self.assertVerdict(ce.FAIL, 'watcher', 'watcher at %s: a new daemon (PID' % iso(3000))
+        rows = self.rows()
+        for r in rows[:-1]:
+            r.update(daemon_pid=4100, daemon_started='Thu Dec 24 00:20:00 2026')  # the same over F1 and F3: not this part's to judge
+        self.put_rows(rows)
+        self.assertVerdict(ce.PASS)
+
+    def test_each_value_of_a_line_is_judged_by_itself(self):
+        """Review uk5, E11: a value that was not read, or a field of another version, hides no other."""
+        for more in ({'history_operations': None, 'serving': None}, {'host_swap_bytes': 0}, {'heartbeat': None}, {'serving': 'yes'}):
+            self.put('watcher/minutes.jsonl', minutes(), seal=False)
+            self.with_row(3000, rss_bytes=600 << 20, **more)
+            self.assertVerdict(ce.FAIL, 'watcher', 'watcher at %s: memory 629145600 bytes' % iso(3000))
+        self.put('watcher/minutes.jsonl', minutes(), seal=False)
+        self.with_row(STEP_AT['F2'] + 60, dataset_used_bytes=3 << 30, history_operations=None)  # also in a planned failure
+        self.assertVerdict(ce.FAIL, 'watcher', 'dataset')
+        self.put('watcher/minutes.jsonl', minutes(), seal=False)
+        self.with_row(3000, more=1)
+        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'watcher/minutes.jsonl has the field more (first in line 20)')
+        self.put('watcher/minutes.jsonl', minutes(), seal=False)
+        rows = self.rows()
+        for r in rows[30:-1]:
+            del r['laundry_bytes']
+        self.put_rows(rows)
+        v = self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'watcher/minutes.jsonl lacks the field laundry_bytes (first in line 31)')
+        self.assertEqual(len(v['parts']['watcher']['inconclusive']), 1)
 
     def test_the_hours_of_the_plan(self):
         self.change('plan.json', lambda r: r.update(watch_hours=4))

@@ -108,22 +108,31 @@ of planned failures that lie in its lifetime (`began` to `ended` of the RESULT).
 after a round that a planned failure held are explained. Of the others at most one for fifty rounds that ran, and never
 three in a row; more is `INCONCLUSIVE`. The outputs' `skipped_rounds` must add up to the log's.
 
-**The watcher's minutes ([CN7](06-watcher.md)).** One JSON line a minute with exactly `at`, `rss_bytes`,
-`history_operations`, `dataset_used_bytes`, and of f3 itself `swap_bytes`, `swap_total_bytes`, `swap_out_pages` (since
-the last reading), `free_bytes`, `inactive_bytes`, `laundry_bytes` (whole numbers), `serving`, `heartbeat` (true or
-false). A value that the
-watcher could not read, also `serving` when `nfs-status` gave no answer, is `null`: outside a planned failure that is
-`INCONCLUSIVE`, never `FAIL`; `serving` false with numbers is the `FAIL`. More lines than one a minute are allowed (the
-watcher writes one whenever its heartbeat changes); the times go on. The last line is
-`{"end": TIME, "minutes": N, "run": RUN}` with the number of lines before it; without it the file is cut. `FAIL`: memory at or over
-512 MiB, history at or over 80% of 16,384, dataset over 2.5 GiB, or not serving or no heartbeat outside a
-planned failure. `INCONCLUSIVE`: more than 180 s without a line, counted without the seconds a planned failure covers
-(in F3 the watcher pauses), from the journal's `watch` to the result of `stop-workload`; or memory that rises: the mean
-of the last full hour more than 32 MiB over the mean of the second hour, **for each daemon by itself** (review uk5,
-E5): F1 kills the daemon, so the hours before F1 and those after it are two series; one with fewer than four hours is
-not judged, and the output says so. Inside a planned failure the numbers may be
-`null`; the host's six only as `null` or a number. The plan's "watch" at 256 MiB and 60% is the watcher's own business
-and not judged here.
+**The watcher's minutes ([CN7](06-watcher.md)).** One JSON line a minute with exactly `at`; of the daemon `daemon_pid`,
+`daemon_started` (its start time as `ps` prints it, a text), `rss_bytes`, `history_operations`, `dataset_used_bytes`,
+`serving`; of f3 itself `swap_bytes`, `swap_total_bytes`, `swap_out_pages` (since the last reading), `free_bytes`,
+`inactive_bytes`, `laundry_bytes`; and `heartbeat`. Whole numbers, but `serving` and `heartbeat` true or false. More
+lines than one a minute are allowed (the watcher writes one whenever its heartbeat changes); the times go on. The last
+line is `{"end": TIME, "minutes": N, "run": RUN}` with the number of lines before it; without it the file is cut.
+
+**Each value is judged by itself** (review uk5, E11); nothing in a line hides another value of it.
+
+- `FAIL`, at any time, also inside a planned failure and beside values that were not read: memory at or over 512 MiB,
+  history at or over 80% of 16,384, dataset over 2.5 GiB. Outside a planned failure also `serving` false, and
+  `heartbeat` false in a line where every value was read.
+- **Not read** is `null` (also `serving` when `nfs-status` gave no answer). It is counted for each field, with a limit
+  of its own (D40): in at most **one line of fifty**, and never for **120 s in a row** (the dead-man's time); more is
+  `INCONCLUSIVE`, never `FAIL`. What only the daemon can say is not counted while a planned failure holds it; the
+  host's six are. `heartbeat` is never `null`.
+- A field that is missing or that the evaluator does not know (a watcher of another version), and a value of another
+  kind: `INCONCLUSIVE`, said once for each field; the other values of those lines are judged.
+- **A new daemon** (review uk5, E14) is a line whose `daemon_pid` or `daemon_started` differs from the line before
+  that had them. Between two lines that a planned failure touches it is expected; anywhere else it is `FAIL`: the
+  daemon died and came back by itself.
+- `INCONCLUSIVE`: more than 180 s without a line, counted without the seconds a planned failure covers, from the
+  journal's `watch` to the result of `stop-workload`; or memory that rises: the mean of the last full hour more than
+  32 MiB over the mean of the second hour, **for each daemon by itself** (E5, E14); one with fewer than four hours is
+  not judged, and the output says so. The plan's "watch" at 256 MiB and 60% is the watcher's own business.
 
 **f3's swap and memory** (Paul, 2026-12-25) are the host's, not HomelabFS's: `INCONCLUSIVE`, unless something else
 failed. That is: `swap_bytes` at 75% of `swap_total_bytes` or more in a line, or five lines a minute apart (240 s) that

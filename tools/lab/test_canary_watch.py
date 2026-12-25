@@ -265,7 +265,7 @@ class Good(Played):
             self.assertEqual(sorted(r), list(ce.MINUTE_KEYS))
             self.assertEqual(r, dict(r, rss_bytes=100 * MIB, swap_bytes=0, history_operations=2500, dataset_used_bytes=1 << 30,
                                      serving=True, heartbeat=True, swap_total_bytes=2 * GIB, swap_out_pages=0, free_bytes=3 * GIB,
-                                     inactive_bytes=GIB, laundry_bytes=0))
+                                     inactive_bytes=GIB, laundry_bytes=0, daemon_pid=PID, daemon_started=BEGAN))
         self.assertEqual(self.times('vm-reads'), list(range(0, 601, 60)), 'the host is read once a minute')
 
     def test_the_heartbeat_is_the_serve_tools_file(self):
@@ -287,6 +287,14 @@ class Good(Played):
         self.assertEqual(self.beats(), [0, 10, 20, 50, 60, 70, 80, 90, 100])
         self.assertEqual((self.w / 'daemon.seen').read_text(), 'life-2|4300|Thu Dec 24 01:00:00 2026\n')
         self.assertEqual(self.fails(), [])
+        # Review uk5, E14: every line says which daemon it saw.
+        self.assertEqual([(r['daemon_pid'], r['daemon_started']) for r in self.rows()],
+                         [(PID, BEGAN), (None, None), (4300, 'Thu Dec 24 01:00:00 2026'), (4300, 'Thu Dec 24 01:00:00 2026')])
+
+    def test_a_start_time_that_is_no_plain_text_is_not_written(self):
+        (self.fake / ('lstart-%d' % PID)).write_text('Thu "Dec" 24 \\ 2026\n')
+        self.watch(60)
+        self.assertEqual([(r['daemon_pid'], r['daemon_started']) for r in self.rows()], [(PID, None), (PID, None)])
 
     def test_the_whole_evidence_passes_with_the_watchers_file(self):
         """The watcher's own lines in a whole good run: PASS."""
@@ -320,8 +328,8 @@ class NotKnown(Played):
     """A value that cannot be read: no heartbeat, null in the line, no end by the watcher."""
 
     CASES = {
-        'status hangs': ('touch "$FAKE/hang-status"', '/bin/rm "$FAKE/hang-status"', ('rss_bytes', 'serving')),
-        'status fails': ('touch "$FAKE/status-fails"', '/bin/rm "$FAKE/status-fails"', ('rss_bytes', 'serving')),
+        'status hangs': ('touch "$FAKE/hang-status"', '/bin/rm "$FAKE/hang-status"', ('daemon_pid', 'daemon_started', 'rss_bytes', 'serving')),
+        'status fails': ('touch "$FAKE/status-fails"', '/bin/rm "$FAKE/status-fails"', ('daemon_pid', 'daemon_started', 'rss_bytes', 'serving')),
         'metrics hang': ('touch "$FAKE/hang-metrics"', '/bin/rm "$FAKE/hang-metrics"', ('history_operations',)),
         'metrics fail': ('touch "$FAKE/metrics-fails"', '/bin/rm "$FAKE/metrics-fails"', ('history_operations',)),
         'no such series': ('/bin/cp "$FAKE/prom" "$FAKE/prom.was"; echo "homelabfs_up 1" >"$FAKE/prom"', '/bin/cp "$FAKE/prom.was" "$FAKE/prom"',

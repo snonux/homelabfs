@@ -137,19 +137,18 @@ class HiddenFail(Rig):
         self.broken(5400, rss_bytes=900 * MIB)
         self.assertVerdict(ce.FAIL, 'watcher')
 
-    @gap
     def test_memory_over_the_limit_and_no_answer(self):
         """E11: ps gives 900 MiB, and the daemon answers nothing any more: just then that is likely."""
         self.broken(5400, rss_bytes=900 * MIB, history_operations=None, serving=None)
         self.assertVerdict(ce.FAIL, 'watcher')
 
-    @gap
-    def test_swap_in_a_planned_failure_and_no_answer(self):
-        """E11: worse, this is PASS, though the text says that a limit is FAIL at any time."""
-        self.broken(te.STEP_AT['F2'] + 60, swap_bytes=100 * MIB, history_operations=None)
+    def test_a_limit_in_a_planned_failure_and_no_answer(self):
+        """E11: worse, this was PASS, though the text says that a limit is FAIL at any time.
+        (The author, with the cure: the limit was the swap, 100 MiB. Since Paul's note of 2026-12-25
+        f3's swap is the host's and ends in INCONCLUSIVE at 75% (D37), so the limit here is the memory.)"""
+        self.broken(te.STEP_AT['F2'] + 60, rss_bytes=900 * MIB, history_operations=None)
         self.assertVerdict(ce.FAIL, 'watcher')
 
-    @gap
     def test_a_field_more(self):
         """E11: the watcher gets the host's swap (vk5). A field that is not known yet hides all that are."""
         self.rows(lambda t, r: r.update(rss_bytes=900 * MIB, host_swap_bytes=0))
@@ -212,7 +211,6 @@ class Memory(Rig):
         self.build_at({'F1': 2 * HOUR, 'F2': 4 * HOUR, 'F3': end - HOUR}, lambda t: (50 + (t - 2 * HOUR) // HOUR * 10) * MIB if t > 2 * HOUR else 50 * MIB)
         self.not_pass()
 
-    @gap
     def test_a_leak_that_f3_hides(self):
         """E14: F3 stops the daemon and starts a new one (the plan's table), and the series runs on over it."""
         end = 1800 + 24 * HOUR
@@ -221,12 +219,13 @@ class Memory(Rig):
                       lambda t: 50 * MIB + (t if t < f1 else t - f1 if t < f3 else t - f3) * 20 // HOUR * MIB)
         self.not_pass()
 
-    @gap
     def test_a_daemon_that_starts_again_by_itself(self):
-        """E14: it dies every 5 hours at 350 MiB and is back within the minute. No file has its number or its start."""
+        """E14: it dies every 5 hours at 350 MiB and is back within the minute. No file has its number or its start.
+        (The author, with the cure: now each line has them, so the lines here get the PID of each new daemon.)"""
         end = 1800 + 24 * HOUR
         self.build_at({'F1': end - 3 * HOUR, 'F2': end - 2 * HOUR, 'F3': end - HOUR}, lambda t: 50 * MIB + t % (5 * HOUR) * 60 // HOUR * MIB)
-        self.not_pass()
+        self.rows(lambda t, r: r.update(daemon_pid=r['daemon_pid'] + 10 * (t // (5 * HOUR))))
+        self.assertVerdict(ce.FAIL, 'watcher', 'a new daemon (PID 4110')
 
 
 class NoCrash(Rig):

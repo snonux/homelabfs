@@ -311,6 +311,8 @@ Open points, each with the safest default taken. A review may change them.
 | D37 | f3's swap and memory (CN7; Paul, 2026-12-25) | read once a minute; 50% of swap warns, 75% or five paging minutes with under 1 GiB free end the canary; `INCONCLUSIVE` unless something else failed; "swap 0" as a limit of the run is gone, B10 is unchanged |
 | D38 | `watcher/ended` (CN7) | never `PASS`; `FAIL` if its reason is memory, dataset or history, else `INCONCLUSIVE` |
 | D39 | The clock on f3 during a run (CN7) | set back by 5 s or more ends the volume; the end time counts by the clock and by the time since boot, whichever is first |
+| D40 | A value the watcher did not read, in the evidence (CN6, review uk5 E11) | each value of a line is judged by itself; not read in at most one line of fifty and never 120 s in a row, else `INCONCLUSIVE`; an unknown or missing field is `INCONCLUSIVE`, once |
+| D41 | A new daemon in the watcher's lines (CN6 and CN7, review uk5 E14) | every line has the daemon's PID and start time; a new one outside a planned failure is `FAIL`; memory is judged for each by itself |
 | D18 | A read error in a round that only reads (CN4) | that lifetime is `unknown`; a later check that reads everything decides anew |
 
 ## Not checked

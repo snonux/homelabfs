@@ -15,7 +15,9 @@ It runs as root under FreeBSD's `/bin/sh` with the base system's tools only (`da
 calls that reviewed tool for everything it already does: `status`, `heartbeat`, `fail`. It holds no `kill`.
 
 Every 10 s it looks; every minute, and at every look whose heartbeat differs from the look before, it appends one line
-to `watcher/minutes.jsonl`. A value it could not read is `null` there.
+to `watcher/minutes.jsonl`. A value it could not read is `null` there. Every line has the daemon's PID and its start
+time as `ps` prints it (`daemon_pid`, `daemon_started`; review uk5, E14), so that the reader sees each new daemon,
+planned or not.
 
 | Read | With | Limit of 30 s |
 |---|---|---|
@@ -150,4 +152,5 @@ three writers: the heartbeat is written beside and renamed into place (`beat`). 
   also when the minute's line is missing (D37, D38).
 - B10 of the plan ("swap 0 on f3" before a canary) is the driver's check and was left as it is, the stricter side;
   with the real host at 93% it will refuse until someone decides. Not this task's to change.
+- How much "not read" a run may have is the evaluator's: one line of fifty for each value, never 120 s in a row (D40).
 - The watcher does not pause in F3: the driver stops it and starts it again (the table above).

@@ -180,12 +180,16 @@ field() { printf '%s\n' "$STATUS" | sed -n "s/^$1 //p" | head -n 1; }
 kib() { number "$1" && echo $(($1 * 1024)) || echo null; }
 
 # look_daemon: ALIVE (yes, no or null), PID, LIFE, RSS and SERVING (true,
-# false or null) from one answer of nfs7-serve.sh status.
+# false or null) from one answer of nfs7-serve.sh status; BEGAN, when that
+# process started, from ps.
 look_daemon() {
-	ALIVE=null PID='' LIFE='' RSS=null SERVING=null
+	ALIVE=null PID='' LIFE='' RSS=null SERVING=null BEGAN=''
 	STATUS=$(timeout "$ASK_S" /bin/sh "$SERVE" status --run "$RUN" --name "$NAME" 2>/dev/null) || return 0
 	case $(field ALIVE) in
-	"yes PID "*) ALIVE=yes PID=$(field ALIVE | cut -d' ' -f3) ;;
+	"yes PID "*)
+		ALIVE=yes PID=$(field ALIVE | cut -d' ' -f3)
+		! number "$PID" || BEGAN=$(started "$PID")
+		;;
 	no) ALIVE=no SERVING=false ;;
 	*) return 0 ;;
 	esac
@@ -314,10 +318,15 @@ end_volume() {
 	fi
 }
 
-# minute GOOD: one line of minutes.jsonl; 1 if the disk did not take it.
+# minute GOOD: one line of minutes.jsonl; 1 if the disk did not take it. The
+# daemon's PID and start time (as ps prints it) are in every line: the reader
+# sees each new daemon, planned or not (review uk5, E14).
 minute() {
-	printf '{"at":"%s","dataset_used_bytes":%s,"free_bytes":%s,"heartbeat":%s,"history_operations":%s,"inactive_bytes":%s,"laundry_bytes":%s,"rss_bytes":%s,"serving":%s,"swap_bytes":%s,"swap_out_pages":%s,"swap_total_bytes":%s}\n' \
-		"$(stamp)" "$USED" "$FREE" "$1" "$HISTORY" "$INACTIVE" "$LAUNDRY" "$RSS" "$SERVING" "$SWAP" "$SWAP_OUT" "$SWAP_TOTAL" >>"$MINUTES" 2>/dev/null
+	pid=null began=null
+	if number "$PID"; then pid=$PID; fi
+	case $BEGAN in '' | *[!A-Za-z0-9\ :]*) ;; *) began="\"$BEGAN\"" ;; esac
+	printf '{"at":"%s","daemon_pid":%s,"daemon_started":%s,"dataset_used_bytes":%s,"free_bytes":%s,"heartbeat":%s,"history_operations":%s,"inactive_bytes":%s,"laundry_bytes":%s,"rss_bytes":%s,"serving":%s,"swap_bytes":%s,"swap_out_pages":%s,"swap_total_bytes":%s}\n' \
+		"$(stamp)" "$pid" "$began" "$USED" "$FREE" "$1" "$HISTORY" "$INACTIVE" "$LAUNDRY" "$RSS" "$SERVING" "$SWAP" "$SWAP_OUT" "$SWAP_TOTAL" >>"$MINUTES" 2>/dev/null
 }
 
 # over T M JUMP: why the time is over, or nothing. The wall clock and the time

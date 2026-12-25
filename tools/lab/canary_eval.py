@@ -71,9 +71,12 @@ STEPS = ('check', 'prepare', 'smoke-before', 'restart', 'smoke-after', 'watch', 
          'stop-workload', 'remount', 'final-check', 'cleanup')
 PLANNED = ('F1', 'F2', 'F3')
 STATE_KEYS = ('datasets', 'listeners', 'pf_rules', 'vms')
-MINUTE_KEYS = ('at', 'dataset_used_bytes', 'free_bytes', 'heartbeat', 'history_operations', 'inactive_bytes', 'laundry_bytes', 'rss_bytes',
-               'serving', 'swap_bytes', 'swap_out_pages', 'swap_total_bytes')
-MINUTE_NUMBERS = tuple(k for k in MINUTE_KEYS if k not in ('at', 'heartbeat', 'serving'))
+MINUTE_KEYS = ('at', 'daemon_pid', 'daemon_started', 'dataset_used_bytes', 'free_bytes', 'heartbeat', 'history_operations', 'inactive_bytes',
+               'laundry_bytes', 'rss_bytes', 'serving', 'swap_bytes', 'swap_out_pages', 'swap_total_bytes')
+MINUTE_NUMBERS = tuple(k for k in MINUTE_KEYS if k not in ('at', 'heartbeat', 'serving', 'daemon_started'))
+DAEMON_KEYS = ('daemon_pid', 'daemon_started', 'dataset_used_bytes', 'history_operations', 'rss_bytes', 'serving')  # null while no daemon runs
+UNREAD_PART = 50               # a value that the watcher could not read: in at most one line of so many,
+UNREAD_ROW = 120               # and never for so many seconds in a row (the dead-man's time)
 SWAP_WARN, SWAP_END = 50, 75   # percent of f3's swap in use: said, and where the watcher ends the canary
 LOW_FREE = 1024 * MIB          # under so much free memory, pages that go out to swap count
 STEADY = 240                   # seconds: five lines a minute apart, each with pages going out and little free
@@ -141,6 +144,10 @@ class Part:
 
     def verdict(self):
         return FAIL if self.fails else INCONCLUSIVE if self.gaps else PASS
+
+
+def iso_of(at):
+    return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(at))
 
 
 def seconds(text, what):
@@ -684,26 +691,59 @@ def part_workload(ev, c):
         round_times(ev, c, log, lo, hi)
 
 
-def minute_of(i, row, ev, c):
-    """The time of one line of the watcher, after its limits were looked at. A value that the
-    watcher could not read is null: outside a planned failure that is a gap, never a FAIL."""
-    if sorted(row) != list(MINUTE_KEYS):
-        raise Gap('watcher/minutes.jsonl line %d has not exactly the fields %s' % (i, ', '.join(MINUTE_KEYS)))
-    at = seconds(row['at'], 'watcher/minutes.jsonl line %d' % i)
-    away = inside(ev.windows(), at)
-    daemon = ('rss_bytes', 'history_operations', 'dataset_used_bytes', 'serving')
-    if any(row[k] is None for k in daemon) and away and all(row[k] is None or whole_number(row[k]) for k in MINUTE_NUMBERS):
-        return at  # no daemon to ask in a planned failure
-    if not all(whole_number(row[k]) for k in MINUTE_NUMBERS) or type(row['serving']) is not bool or type(row['heartbeat']) is not bool:
-        raise Gap('watcher/minutes.jsonl line %d has a value that is no number or no flag' % i)
-    for bad, what in ((row['rss_bytes'] >= RSS_LIMIT, 'memory %d bytes, the limit is %d' % (row['rss_bytes'], RSS_LIMIT)),
-                      (row['history_operations'] * 10 >= OPERATIONS * 8, 'history %d operations, 80%% of %d' % (row['history_operations'], OPERATIONS)),
-                      (row['dataset_used_bytes'] > DATASET_LIMIT, 'dataset %d bytes, the limit is %d' % (row['dataset_used_bytes'], DATASET_LIMIT))):
-        if bad:
-            c.fail('watcher at %s: %s' % (row['at'], what))
-    if not away and not (row['serving'] and row['heartbeat']):
+def right_kind(key, value):
+    if key in ('serving', 'heartbeat'):
+        return type(value) is bool
+    return isinstance(value, str) and 0 < len(value) < 64 if key == 'daemon_started' else whole_number(value)
+
+
+def minute_of(i, row, ev, c, odd):
+    """The time of one line of the watcher. Each value is judged by itself (review uk5, E11): a
+    limit that a number breaks is FAIL whatever else the line lacks, could not read (null) or
+    has too much. ODD collects the fields that are missing or not known, with their first line."""
+    if not isinstance(row, dict):
+        raise Gap('watcher/minutes.jsonl line %d is no object' % i)
+    at = seconds(row.get('at'), 'watcher/minutes.jsonl line %d' % i)
+    for key in sorted(set(row) ^ set(MINUTE_KEYS)):
+        odd.setdefault(('lacks' if key in MINUTE_KEYS else 'has', key), i)
+    for key, bad, what in (('rss_bytes', lambda v: v >= RSS_LIMIT, 'memory %%d bytes, the limit is %d' % RSS_LIMIT),
+                           ('history_operations', lambda v: v * 10 >= OPERATIONS * 8, 'history %%d operations, 80%%%% of %d' % OPERATIONS),
+                           ('dataset_used_bytes', lambda v: v > DATASET_LIMIT, 'dataset %%d bytes, the limit is %d' % DATASET_LIMIT)):
+        if whole_number(row.get(key)) and bad(row[key]):
+            c.fail('watcher at %s: %s' % (row['at'], what % row[key]))
+    wrong = sorted(k for k in MINUTE_KEYS[1:] if row.get(k) is not None and not right_kind(k, row[k]))
+    if wrong or (row.get('heartbeat', False) is None):
+        c.gap('watcher/minutes.jsonl line %d has a value that is no number or no flag: %s' % (i, ', '.join(wrong) or 'heartbeat'))
+    unread = any(row.get(k) is None for k in MINUTE_KEYS if k in row)
+    if not inside(ev.windows(), at) and (row.get('serving') is False or (row.get('heartbeat') is False and not unread)):
         ev.unexcused(c, 'watcher at %s: not serving, or no heartbeat, outside a planned failure' % row['at'])
     return at
+
+
+def not_read(ev, placed, c):
+    """A value that the watcher could not read is null. It counts as not read, with a limit of its
+    own (D40): in at most one line of fifty, and never for 120 s in a row, which is the time
+    after which the dead-man ends the run. While a planned failure holds the daemon, what only
+    the daemon can say is not counted."""
+    windows = ev.windows()
+    for key in MINUTE_KEYS[1:]:
+        count, since = 0, None
+        for at, row in placed:
+            if key in row and row[key] is None and not (key in DAEMON_KEYS and inside(windows, at)):
+                count, since = count + 1, at if since is None else since
+                if at - since >= UNREAD_ROW:
+                    c.gap('watcher: %s was not read from %s for %d s; under %d' % (key, iso_of(since), at - since, UNREAD_ROW))
+                    break
+            else:
+                since = None
+        if count * UNREAD_PART > len(placed):
+            c.gap('watcher: %s was not read in %d of %d lines; at most one in %d' % (key, count, len(placed), UNREAD_PART))
+
+
+def odd_fields(odd, c):
+    """A watcher and an evaluator of different versions: said once for each field, never a PASS."""
+    for (what, key), i in sorted(odd.items()):
+        c.gap('watcher/minutes.jsonl %s the field %s (first in line %d); the fields are %s' % (what, key, i, ', '.join(MINUTE_KEYS)))
 
 
 def host_memory(ev, rows, c):
@@ -744,20 +784,32 @@ def ended_by_watcher(ev, c):
     tell('the watcher ended the volume: %s' % text)
 
 
-def rising(ev, rows, c):
-    """Memory from hour to hour after the first, for each daemon by itself: F1 kills the daemon,
-    so the hours before it and those after it are two series (review uk5, E5). In each, the
-    mean of the last full hour against that of the second. What was found is always said."""
-    try:
-        began, ended, _ = ev.failure('F1')
-        series = [('before F1', [r for r in rows if r[0] < began]), ('after F1', [r for r in rows if r[0] > ended])]
-    except Gap:
-        series = [('in the whole watching (the time of F1 is not known)', rows)]
-    for what, part in series:
-        hours = {}
+def daemons(ev, placed, c):
+    """The lines of each daemon by itself: a new PID or start time is a new daemon (review uk5,
+    E14). One that began outside every planned failure is a FAIL: the daemon died by itself."""
+    series, last = [], None
+    for at, row in placed:
+        ident = (row.get('daemon_pid'), row.get('daemon_started'))
+        if not (whole_number(ident[0]) and isinstance(ident[1], str)):
+            continue
+        if not series or series[-1][0] != ident:
+            if series and not inside(ev.windows(), last, at):
+                ev.unexcused(c, 'watcher at %s: a new daemon (PID %d, started %s) outside a planned failure' % (row['at'], ident[0], ident[1][:40]))
+            series.append((ident, []))
+        last = at
+        if whole_number(row.get('rss_bytes')):
+            series[-1][1].append((at, row['rss_bytes']))
+    return series
+
+
+def rising(ev, placed, c):
+    """Memory from hour to hour after the first, for each daemon by itself (review uk5, E5 and
+    E14). In each, the mean of the last full hour against that of the second. What was found
+    is always said."""
+    for n, (ident, part) in enumerate(daemons(ev, placed, c), 1):
+        what, hours = 'of daemon %d (PID %d)' % (n, ident[0]), {}
         for at, rss in part:
-            if rss is not None:
-                hours.setdefault((at - part[0][0]) // 3600, []).append(rss)
+            hours.setdefault((at - part[0][0]) // 3600, []).append(rss)
         full = sorted(hours)[1:-1]  # not the first hour, and not the last, which may be short
         if len(full) < 2:
             ev.notes.append('memory %s: not judged, it needs four hours' % what)
@@ -779,15 +831,16 @@ def part_watcher(ev, c):
     except Gap:
         end = {}
     body = lines[:-1] if sorted(end) == ['end', 'minutes', 'run'] else lines
-    rows, whole = [], []
+    rows, odd = [], {}
     for i, line in enumerate(body, 1):
         try:
             row = ev.json(name, line)
-            rows.append((minute_of(i, row, ev, c), row['rss_bytes']))
-            whole.append(row)
+            rows.append((minute_of(i, row, ev, c, odd), row))
         except Gap as e:  # the lines after it are still looked at
             c.gap(str(e))
-    host_memory(ev, whole, c)
+    odd_fields(odd, c)
+    not_read(ev, rows, c)
+    host_memory(ev, [r for _, r in rows], c)
     ended_by_watcher(ev, c)
     if cut or body is lines or end['minutes'] != len(body) or not body:
         raise Gap('%s does not end with its end line and the number of its lines: cut' % name)
