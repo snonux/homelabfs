@@ -72,3 +72,19 @@ A *cut* is a slot with the certificate that selected it. A reader learns one fro
    - Item 5: `TestAnInstallEndsTheServiceInItsBarrier`, `TestTheStatusNamesAViewThatStaysReserved`.
    - Not shown by a test: a manifest that names a noted cut, for none is made with runs, and the row "before the
      COMMIT decision is durable" beyond this: no reader saw the effect, and each answer that was given stays.
+8. **Conditions of the review of 4d-4d** (PASS with conditions, 2026-12-25; `REVIEW-r15-4d4d-look.md` on the branch
+   `r15-review-4d4d-look`). Two are open, each with the time by which it is due. Until then what they are about
+   stays out of reach of a daemon.
+   - *B2, open. Due before a daemon builds a cache domain for runs.* An install still waits, with the lock of the
+     Replication, for a cache domain that is silent in `Clean`: `Clean` has no context and is asked under A's stream
+     lock, which the release of the roles takes. Only the barrier is cured (B1).
+     `TestLook4d4dAnInstallBesideADomainThatIsSilentInClean` shows it.
+   - *E2, open. Due before anything but a test hands evidence in (slice 4d-4f).* The look of an install
+     (`beginRuns`) is taken before the lock, and nothing compares it with what was installed since. With true
+     evidence the look is refused. With a control plane that calls a launch ended too early, an answered write is
+     missing without an error. The node can see it itself: the evidence names its own launch as ended, and the
+     generation changed. `TestLook4d4dAnAuthorityThatWritesBetweenTheLookAndTheInstall` shows it.
+   - *O1 and C1, done with 4d-4e.* A refusal of the recovery says what to do, that no directory may be emptied, and
+     that the node has no authority now; it no longer stands behind the advice of new, empty directories, and the
+     look at the disk knows a phase fragment (`TestARefusalOfTheRecoverySaysWhatToDo`).
+   - *M1, done.* The review's tests are on the branch of 4d-4e, and catch both mutants.
