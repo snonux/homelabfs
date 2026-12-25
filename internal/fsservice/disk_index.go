@@ -86,9 +86,14 @@ func (u *indexUse) newGroups(w record.Write) (n int64) {
 	return n
 }
 
+// oneText is the longest text of a symlink. What is held for one remove has room for it once.
+const oneText = 4 << 10
+
 // textAnew is for the texts of symlinks that a mutation writes anew, as they are in the record of
-// the object: twice, since the pages of before stay in the file. Not for one that takes a name away:
-// what the reserve holds for the removes does not have it, and the 16 KiB for the object pay.
+// the object: twice, since the pages of before stay in the file. When a name goes, the part for that
+// remove has one text, so an unlink counts none. A rename of a symlink over another writes both, and
+// counts them if they are longer together than one can be (review of gl5, K2); lineOf then does
+// not take it for a remove, because nothing is held for it.
 func textAnew(r record.Redo) (n int64) {
 	names := 0
 	for _, e := range r.Entries {
@@ -99,15 +104,15 @@ func textAnew(r record.Redo) (n int64) {
 			names++
 		}
 	}
-	if names < 0 {
-		return 0
-	}
 	for _, o := range r.Objects {
 		if o.ExpectedRevision != 0 {
-			n += 2 * int64(len(o.After.SymlinkText))
+			n += int64(len(o.After.SymlinkText))
 		}
 	}
-	return n
+	if names < 0 && n <= oneText {
+		return 0
+	}
+	return 2 * n
 }
 
 // changesInPlace: one object that is there gets new attributes or data, and no name, reference

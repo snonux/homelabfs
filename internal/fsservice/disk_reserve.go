@@ -86,7 +86,7 @@ const (
 	growingLine  diskLine = iota // leaves all: more bytes, objects or names
 	standingLine                 // leaves all but free: setattr, pins, renames, writes in place, small cuts
 	asideLine                    // leaves stop, start and removes
-	removingLine                 // leaves stop: a name goes, or a cut gives back more than it takes
+	removingLine                 // leaves stop: a name goes (but see textAnew), or a cut gives back more than it takes
 )
 
 // lineOf judges the plan, as 5.3 does: only what raises the bytes or the names grows.
@@ -109,6 +109,8 @@ func lineOf(c fsapi.Command, p *plan, cost diskCost) diskLine {
 		}
 	}
 	switch {
+	case names < 0 && cost.texts > 0: // more than one remove may take; the unlink still works
+		return standingLine
 	case names < 0 || -cost.grows >= removeDisk:
 		return removingLine
 	case c.Operation == fsapi.RenameOp && setAside(c.NewName) && !setAside(c.Name):
@@ -127,6 +129,7 @@ type diskCost struct {
 	bytes   int64 // written in any case, now
 	objects int64 // made
 	grows   int64 // by which the payload grows
+	texts   int64 // of symlinks, that the index counts besides (textAnew)
 }
 
 // checkDiskReserve refuses a configuration whose roots cannot tell their space.
