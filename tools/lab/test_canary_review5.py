@@ -2,8 +2,8 @@
 
     python3 -B -m unittest discover -s tools/lab -p 'test_canary_review5.py' -v
 
-A test marked expectedFailure states what should hold and does not yet; its
-number is the condition's in REVIEW-sk5.md.
+The mark of D11 is gone (branch uk5-cures): a torn line is ended with a mark
+and a line break, so it never becomes a whole line.
 """
 from pathlib import Path
 from unittest import mock
@@ -15,7 +15,6 @@ _spec = importlib.util.spec_from_file_location('canary_review4', HERE / 'test_ca
 fourth = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(fourth)
 cc = fourth.cc
-gap = unittest.expectedFailure
 
 
 class Cut(BaseException):
@@ -23,7 +22,6 @@ class Cut(BaseException):
 
 
 class CheckLine(fourth.Rig):
-    @gap
     def test_a_whole_volume_never_fails_at_any_byte(self):
         """D11: the log's disk is full after each number of bytes of a good round, then there is room."""
         self.good(8)

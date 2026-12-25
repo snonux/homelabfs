@@ -76,6 +76,7 @@ MARKS = ('START', 'STOP', 'READONLY', 'SKIP', 'RERR', 'TORN')  # lines between r
 EXIT = {'pass': 0, 'fail': 1, 'unknown': 3}
 NOFOLLOW = os.O_NOFOLLOW | os.O_CLOEXEC
 OWN_NAME = re.compile(r'\.nfs[0-9a-f]{24}')  # Linux' NFS client: a removal of an open file is a rename to this
+TORN_END = b' ~\n'  # ends a line that a lifetime died in: with it the line's seal never fits
 RESULTS = ('CHECKED', 'FAILED', 'BAD', 'READ', 'READONLY', 'ERR', 'RERR')  # what ends a CHECK
 
 
@@ -687,10 +688,13 @@ class Log:
         os.fsync(self.fd)
 
     def start(self, text):
-        """A lifetime's first line. If the last lifetime died in a line, the line break that ends
-        it goes out in the same call: nothing lies between the torn line and this START."""
+        """A lifetime's first line. If the last lifetime died in a line, the end of that line
+        goes out in the same call: nothing lies between the torn line and this START. The end is
+        a mark and a line break, not the break alone (review sk5, D11): a line that lacked only
+        its line break would become a whole, sealed line that no lifetime ever saw as written,
+        and a round's INTENT so completed stood before the same round's second INTENT."""
         size = os.fstat(self.fd).st_size
-        self.put(b'\n' if size and os.pread(self.fd, 1, size - 1) != b'\n' else b'', text)
+        self.put(TORN_END if size and os.pread(self.fd, 1, size - 1) != b'\n' else b'', text)
 
     def close(self):
         if self.fd is not None:

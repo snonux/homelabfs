@@ -95,7 +95,7 @@ def build(top, played=True):
     for d in (top / 'volume', log.parent, ev / 'reviewed', ev / 'smoke', ev / 'workload', ev / 'watcher', ev / 'failures', ev / 'client'):
         d.mkdir(parents=True)
     artifact = b'#!/bin/sh\n# the reviewed tool\n'
-    plan = dump({'run': RUN, 'binary_sha256': 'ab' * 32, 'min_rounds': sum(ROUNDS), 'artifacts': {'canary-window.sh': hashlib.sha256(artifact).hexdigest()}})
+    plan = dump({'run': RUN, 'binary_sha256': 'ab' * 32, 'min_rounds': sum(ROUNDS), 'watch_hours': 3, 'artifacts': {'canary-window.sh': hashlib.sha256(artifact).hexdigest()}})
     state = dump({'vms': ['rocky'], 'datasets': ['zroot/a'], 'listeners': ['tcp 22'], 'pf_rules': ['block all']})
     basic = '5f' * 32
     files = {'plan.json': plan, 'plan.sha256': '%s  plan.json\n' % hashlib.sha256(plan.encode()).hexdigest(),
@@ -530,6 +530,36 @@ class Lost(Whole):
         self.put('workload/acks.log', ''.join(lines[:at + 1] + [cc.seal('SKIP %d' % count)] + lines[at + 1:]), seal=False)
         self.change('workload/paced-01.out', lambda r: r.update(skipped_rounds=r['skipped_rounds'] + count))
 
+    def slow(self, name, seconds):
+        lines = (self.ev / 'workload' / name).read_text().splitlines(keepends=True)
+        self.put('workload/' + name, ''.join(lines[:-1]) + 'PROGRESS paced 999 read-direct ok %.1f\n' % (seconds * 1000) + lines[-1])
+
+    def test_the_wait_of_each_operation(self):
+        """Review uk5, E6. The first lifetime ran before every failure: 60 s. The second ran from
+        F1's check to F2: nothing of a failure lies in it either."""
+        self.slow('paced-01.out', 60)
+        self.assertVerdict(ce.PASS)
+        self.slow('paced-01.out', 61)
+        self.assertVerdict(ce.FAIL, 'workload', 'operation 999 (read-direct) took 61 s; the limit is 60 s and 0 s of planned failures')
+        self.setUp()
+        self.change('workload/paced-02.out', lambda r: r.update(began=T0 + STEP_AT['F1'] + 100))  # 85 s of F1 lie in it
+        self.slow('paced-02.out', 145)
+        self.assertVerdict(ce.PASS)
+        self.slow('paced-02.out', 146)
+        self.assertVerdict(ce.FAIL, 'workload', 'took 146 s; the limit is 60 s and 85 s of planned failures')
+        self.setUp()
+        text = (self.ev / 'workload' / 'paced-01.out').read_text()
+        self.put('workload/paced-01.out', text.replace(' ok ', ' ok x', 1))
+        self.assertVerdict(ce.INCONCLUSIVE, 'workload', 'an operation without its time')
+
+    def test_a_crash_is_no_verdict(self):
+        """Review uk5, E7: status 1 means FAIL. In a part it is a gap; outside every part status 4."""
+        with mock.patch.object(ce, 'PARTS', (('state', mock.Mock(side_effect=RuntimeError('x'))),)):
+            v = ce.evaluate(self.ev)
+        self.assertEqual((v['verdict'], v['parts']['state']['inconclusive']), (ce.INCONCLUSIVE, ['the files of this part could not be judged: RuntimeError']))
+        with mock.patch.object(ce, 'evaluate', side_effect=MemoryError()):
+            self.assertEqual(self.run_eval(), (4, 'CRASHED MemoryError: no verdict\n'))
+
     def test_one_skipped_round_in_fifty_and_never_three_in_a_row(self):
         """Paul, 2026-12-25. The run of the tests has 7 rounds: one skipped is more than one in fifty."""
         self.skip(2, 1)
@@ -724,9 +754,12 @@ class Watcher(Whole):
         self.assertVerdict(ce.FAIL, 'watcher', 'swap')
 
     def test_memory_that_rises_from_hour_to_hour(self):
+        empty = self.top / 'empty'  # no record of F1: one series
+        empty.mkdir()
+
         def told(rss, hours=24):
             c = ce.Part()
-            ce.rising([(T0 + at, rss(at)) for at in range(0, hours * 3600 + 1800, 60)], c)
+            ce.rising(ce.Evidence(empty), [(T0 + at, rss(at)) for at in range(0, hours * 3600 + 1800, 60)], c)
             return c.gaps
         self.assertEqual(told(lambda at: 100 << 20), [])
         self.assertEqual(told(lambda at: (100 << 20) + at * 400), [])  # 1.4 MiB an hour: 30 MiB from hour 2 to hour 24
@@ -736,6 +769,32 @@ class Watcher(Whole):
         self.assertEqual(told(lambda at: (100 << 20) if at < 24 * 3600 else 400 << 20), [])  # nor a last, short one
         self.assertEqual(told(lambda at: at * 100000, hours=2), [])  # too short to say
         self.assertEqual(told(lambda at: None if at > 7200 else 100 << 20), [])
+
+    def test_memory_is_judged_for_each_daemon_and_always_said(self):
+        """Review uk5, E5: F1 kills the daemon. The hours before it and after it are two series, and the output names both."""
+        v = self.verdict()
+        self.assertEqual(v['notes'], ['watched for 3 h 00 min; the plan wants 3 h', 'memory before F1: not judged, it needs four hours',
+                                      'memory after F1: not judged, it needs four hours'])
+        self.assertIn('NOTE watched for 3 h 00 min; the plan wants 3 h\n', self.run_eval()[1])
+        ev = ce.Evidence(self.ev)
+        rows = [(T0 + at, (400 << 20) + (at if at < 7200 else at - 7200) * 4000) for at in range(-20 * 3600, 6 * 3600, 60)]
+        c = ce.Part()
+        ce.rising(ev, rows, c)
+        self.assertEqual(len(c.gaps), 1, c.gaps)
+        self.assertIn('memory rises before F1', c.gaps[0])
+        self.assertRegex(ev.notes[0], r'^memory before F1: \d+ bytes in hour 2, \d+ in hour 2\d, 14400000 bytes an hour$')
+        self.assertRegex(ev.notes[1], r'^memory after F1: \d+ bytes in hour 2, \d+ in hour \d, 14400000 bytes an hour$')
+
+    def test_the_hours_of_the_plan(self):
+        self.change('plan.json', lambda r: r.update(watch_hours=4))
+        (self.ev / 'plan.sha256').write_text('%s  plan.json\n' % hashlib.sha256((self.ev / 'plan.json').read_bytes()).hexdigest())
+        self.seal()
+        self.assertVerdict(ce.INCONCLUSIVE, 'journal', 'the run was watched for 10830 s, the plan wants 4 h')
+        for bad in (0, 49, None, '3', 3.0, True):
+            self.change('plan.json', lambda r: r.update(watch_hours=bad))
+            (self.ev / 'plan.sha256').write_text('%s  plan.json\n' % hashlib.sha256((self.ev / 'plan.json').read_bytes()).hexdigest())
+            self.seal()
+            self.assertVerdict(ce.INCONCLUSIVE, 'plan', 'watch_hours is no number from 1 to 48')
 
     def test_without_the_journal_s_times(self):
         for step in ('watch', 'stop-workload'):

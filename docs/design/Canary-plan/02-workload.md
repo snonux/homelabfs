@@ -75,8 +75,9 @@ After `fail`, after a volume that cannot be read and after a cut ledger line `pa
 round the next lifetime goes on, and the cut stays `unknown` in every later check. A round removes the old file only
 after `ACK file`, so a round cut before it leaves the old file certain: its loss is `fail`, not hidden by the cut.
 None of these is a failure of the volume, and none is told as one: log lines torn in an open round, one or several
-in a row, before the next `START` or at the log's end (the round is cut; the line break that ends a torn line is
-written in one call with the `START`), an error while a round only reads (`RERR`), an error of the log's own disk after
+in a row, before the next `START` or at the log's end (the round is cut; the mark and line break, ` ~`, that end a
+torn line are written in one call with the `START`; with the break alone a line that lacked only its last byte became
+a whole line that no lifetime had seen written: review sk5, D11), an error while a round only reads (`RERR`), an error of the log's own disk after
 a round's `END` was written, a check beside the running workload (it reads the log before and after the volume, and
 again if it changed), a second workload. A line torn while **no** round was open is another matter: what it said, a
 `FAILED` perhaps, is lost, so the run is `unknown` from then on, for good. A failed check and a wrong read-back stay

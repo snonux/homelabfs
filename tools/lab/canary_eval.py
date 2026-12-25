@@ -21,7 +21,11 @@ Verdicts, for a part and for the run:
                 nothing into PASS.
   PASS          every file is there and whole, and every value is good.
 
-Exit status: 0 PASS, 1 FAIL, 3 INCONCLUSIVE, 2 usage.
+A file that was changed after the sums is still looked at, apart: if it tells
+a loss, the output says so loudly ("NOT TAKEN"), and the verdict stays what the
+whole files give. The output is plain ASCII, the same bytes under any locale.
+
+Exit status: 0 PASS, 1 FAIL, 3 INCONCLUSIVE, 2 usage, 4 the evaluator crashed.
 """
 import argparse
 import calendar
@@ -58,6 +62,8 @@ SKIPPED_PART = 50              # more skipped rounds than one for 50 that ran: t
 SKIPPED_ROW = 3                # so many skipped in a row: the same
 CLOCK = 5                      # seconds that two machines' clocks may differ; every comparison across two allows them
 EXCUSE = {'F1': 300, 'F2': 300, 'F3': 1800}  # seconds that a planned failure excuses, from its own record on f3
+MAX_FILE = 64 * MIB            # a larger file of the evidence is not read: a gap
+CRASHED = 4                    # exit status when the evaluator itself failed outside every part
 MARK = 'hfs-canary-mark'       # the driver's word in the guest's kernel log at `watch` and `stop-workload`
 RUN = re.compile(r'canary-\d{8}-r\d+')
 ISO = r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ'
@@ -141,6 +147,12 @@ def seconds(text, what):
         raise Gap('%s: %r is no time' % (what, text))
 
 
+def plain(text):
+    """A reason as it is printed: printable ASCII in one line, anything else as ascii() writes it."""
+    text = str(text)
+    return text if text.isascii() and text.isprintable() else ascii(text)[1:-1]
+
+
 def whole_number(v):
     return type(v) is int and v >= 0
 
@@ -148,12 +160,13 @@ def whole_number(v):
 class Evidence:
     """The files of one run. Every list is read anew from the directory's name."""
 
-    def __init__(self, root):
+    def __init__(self, root, sealed=True):
         self.root = Path(root)
         self._journal = self._excuse = None
+        self.notes = []   # what the output says beside the verdicts: how long, how much, what was not judged
         self.sealed = {}  # name -> hash, once SHA256SUMS was read whole
         try:
-            self.sealed = read_sums(self)
+            self.sealed = read_sums(self) if sealed else {}
         except Gap:
             pass  # told by the part `files`
 
@@ -163,7 +176,7 @@ class Evidence:
         for top, dirs, files in os.walk(self.root):
             for name in files + [d for d in dirs if (Path(top) / d).is_symlink()]:
                 p = Path(top) / name
-                out.append(p.relative_to(self.root).as_posix() + ('@' if p.is_symlink() or not p.is_file() else ''))
+                out.append(plain(p.relative_to(self.root).as_posix()) + ('@' if p.is_symlink() or not p.is_file() else ''))
         return sorted(out)
 
     def raw(self, name):
@@ -171,9 +184,16 @@ class Evidence:
         try:
             if p.is_symlink() or not p.is_file():
                 raise Gap('%s is missing' % name)
+            if p.stat().st_size > MAX_FILE:
+                raise Gap('%s has %d bytes; a file of the evidence has at most %d' % (name, p.stat().st_size, MAX_FILE))
             return p.read_bytes()
         except OSError as e:
             raise Gap('%s cannot be read: %s' % (name, e.strerror))
+
+    def whole_lines(self, name):
+        """(the whole lines, cut): a last line without its end is left out and said."""
+        text = self.text(name)
+        return (text.splitlines(), False) if text.endswith('\n') or not text else (text.splitlines()[:-1], True)
 
     def data(self, name):
         """The bytes of a file, if it is the one SHA256SUMS names."""
@@ -202,7 +222,7 @@ class Evidence:
                 raise Gap('%s is cut: its last line has no end' % name)
         try:
             value = json.loads(text, parse_constant=lambda c: None)
-        except ValueError:
+        except (ValueError, RecursionError):
             raise Gap('%s is no JSON: cut or changed' % name)
         if not isinstance(value, dict):
             raise Gap('%s is no JSON object' % name)
@@ -311,7 +331,11 @@ def part_sums(ev, c):
         if name not in there and name not in listed:
             c.gap('%s is missing: every run holds it' % name)
     for name in sorted(set(there) & set(listed)):
-        data = ev.raw(name)
+        try:
+            data = ev.raw(name)
+        except Gap as e:
+            c.gap(str(e))
+            continue
         if hashlib.sha256(data).hexdigest() != listed[name]:
             c.gap('%s was cut or changed after the run ended' % name)
         if name.endswith('.bin') or b'PRIVATE KEY' in data:
@@ -327,6 +351,8 @@ def part_plan(ev, c):
         c.gap('plan.json: run is no canary-YYYYMMDD-rN')
     if not whole_number(plan.get('min_rounds')) or not 1 <= plan['min_rounds'] <= cc.MAX_ROUNDS:
         c.gap('plan.json: min_rounds is no number from 1 to %d' % cc.MAX_ROUNDS)
+    if not whole_number(plan.get('watch_hours')) or not 1 <= plan['watch_hours'] <= 48:
+        c.gap('plan.json: watch_hours is no number from 1 to 48')
     artifacts = plan.get('artifacts')
     if not isinstance(artifacts, dict) or not artifacts:
         raise Gap('plan.json names no artifacts')
@@ -337,7 +363,9 @@ def part_plan(ev, c):
         except Gap as e:
             c.gap(str(e))
     status = ev.json('nfs-status.json')
-    if status.get('binary_sha256') != plan.get('binary_sha256') or not re.fullmatch('[0-9a-f]{64}', str(plan.get('binary_sha256'))):
+    if not all(isinstance(x.get('binary_sha256'), str) and re.fullmatch('[0-9a-f]{64}', x['binary_sha256']) for x in (status, plan)):
+        c.gap('the SHA-256 of the binary was not recorded in plan.json and nfs-status.json')
+    elif status['binary_sha256'] != plan['binary_sha256']:
         c.fail('nfs-status.json: the daemon ran binary %s, the plan has %s' % (status.get('binary_sha256'), plan.get('binary_sha256')))
     if status.get('serving') is not True or status.get('logical_bytes') != LOGICAL:
         c.gap('nfs-status.json: not serving %d bytes' % LOGICAL)
@@ -375,6 +403,22 @@ def named(c, name, record, ev):
         c.gap('%s is of run %s, the plan\'s is %s' % (name, json.dumps(record.get('run')), json.dumps(run)))
 
 
+def watched(ev, c):
+    """How long the run was watched, against the hours the plan names; always in the output."""
+    try:
+        hours = ev.json('plan.json').get('watch_hours')
+    except Gap:
+        hours = None
+    try:
+        took = ev.step('stop-workload')[1] - ev.step('watch')[0]
+    except Gap:
+        ev.notes.append('how long the run was watched is not known')
+        return
+    ev.notes.append('watched for %d h %02d min; the plan wants %s h' % (took // 3600, took % 3600 // 60, json.dumps(hours)))
+    if whole_number(hours) and took < hours * 3600:
+        c.gap('the run was watched for %d s, the plan wants %d h' % (took, hours))
+
+
 def part_journal(ev, c):
     times = ev.journal()
     if list(times) != list(STEPS[:len(times)]):
@@ -389,6 +433,7 @@ def part_journal(ev, c):
     for a, b in zip(PLANNED, PLANNED[1:]):
         if a in times and b in times and times[a][1] is not None and times[b][0] - times[a][1] < BETWEEN_FAILURES:
             c.gap('journal: %s began %d s after %s ended; %d s of good watching are needed' % (b, times[b][0] - times[a][1], a, BETWEEN_FAILURES))
+    watched(ev, c)
     clocks = ev.json('clocks.json')
     for key in ('f3_seconds', 'rocky_seconds'):
         if type(clocks.get(key)) is not int or abs(clocks[key]) > CLOCK:
@@ -463,8 +508,10 @@ def told(c, name, r):
 def log_facts(ev, c, seed):
     """What the log of acknowledged writes holds: rounds, lifetimes, the rounds' times
     (spans), the skipped rounds with the span of the round before them, and its identity."""
-    lines = ev.lines('workload/acks.log')
-    text = '\n'.join(lines) + '\n'
+    text = ev.text('workload/acks.log')
+    lines, cut = ev.whole_lines('workload/acks.log')
+    if cut:  # what its whole lines tell still counts: a FAILED before the cut is a loss
+        c.gap('workload/acks.log is cut: its last line has no end')
     rounds, bad, lost = cc.read_rounds(text, seed)
     for b in bad:
         (c.gap if of_the_log(b) else c.fail)('workload/acks.log: %s' % b[len('outside log: '):])
@@ -542,6 +589,25 @@ def skipped(ev, c, log, told_skipped):
         c.gap('%d rounds in a row were skipped outside a planned failure' % max(free))
 
 
+def waits(ev, c, name, r):
+    """The longest wait of one operation (review uk5, E6): every PROGRESS and ERROR line of a
+    lifetime's output ends with its milliseconds. Such a line has no time of its own, so an
+    operation may take the 60 s and what the planned failures cover of its lifetime, began to ended."""
+    excused = sum(max(0, min(r['ended'], w[1]) - max(r['began'], w[0])) for w in ev.windows())
+    for line in ev.text(name).splitlines():
+        f = line.split()
+        if f[:1] in (['PROGRESS'], ['ERROR']) and len(f) == 6:
+            try:
+                took = float(f[5]) / 1000
+            except ValueError:
+                took = None
+            if took is None or took != took:
+                c.gap('%s: an operation without its time: %s' % (name, line[:80]))
+            elif took > ROUND_WAIT + excused:
+                ev.unexcused(c, '%s: operation %s (%s) took %.0f s; the limit is %d s and %d s of planned failures' %
+                             (name, f[2], f[3], took, ROUND_WAIT, excused))
+
+
 def lifetimes_told(ev, c, outs, log, lo, hi):
     """Every lifetime's RESULT counts, not only the last check: one fail decides. A lifetime
     that skipped its rounds can pass by itself; here the skipped ones are counted."""
@@ -549,6 +615,7 @@ def lifetimes_told(ev, c, outs, log, lo, hi):
     for name in outs:
         try:
             last = own(ev, c, name, 'paced', log, lo, hi)
+            waits(ev, c, name, last)
             if told(c, name, last):
                 if not whole_number(last.get('skipped_rounds')):
                     raise Gap('%s does not say how many rounds it skipped' % name)
@@ -634,37 +701,55 @@ def minute_of(i, row, ev, c):
     return at
 
 
-def rising(rows, c):
-    """Memory from hour to hour after the first: the last full hour against the second."""
-    start, hours = rows[0][0], {}
-    for at, rss in rows:
-        if rss is not None:
-            hours.setdefault((at - start) // 3600, []).append(rss)
-    full = sorted(hours)[1:-1]  # not the first hour, and not the last, which may be short
-    if len(full) >= 2:
+def rising(ev, rows, c):
+    """Memory from hour to hour after the first, for each daemon by itself: F1 kills the daemon,
+    so the hours before it and those after it are two series (review uk5, E5). In each, the
+    mean of the last full hour against that of the second. What was found is always said."""
+    try:
+        began, ended, _ = ev.failure('F1')
+        series = [('before F1', [r for r in rows if r[0] < began]), ('after F1', [r for r in rows if r[0] > ended])]
+    except Gap:
+        series = [('in the whole watching (the time of F1 is not known)', rows)]
+    for what, part in series:
+        hours = {}
+        for at, rss in part:
+            if rss is not None:
+                hours.setdefault((at - part[0][0]) // 3600, []).append(rss)
+        full = sorted(hours)[1:-1]  # not the first hour, and not the last, which may be short
+        if len(full) < 2:
+            ev.notes.append('memory %s: not judged, it needs four hours' % what)
+            continue
         first, last = (sum(hours[h]) // len(hours[h]) for h in (full[0], full[-1]))
+        ev.notes.append('memory %s: %d bytes in hour %d, %d in hour %d, %d bytes an hour' %
+                        (what, first, full[0] + 1, last, full[-1] + 1, (last - first) // (full[-1] - full[0])))
         if last > first + RSS_RISE:
-            c.gap('memory rises: %d bytes in hour %d, %d in hour %d' % (first, full[0] + 1, last, full[-1] + 1))
+            c.gap('memory rises %s: %d bytes in hour %d, %d in hour %d' % (what, first, full[0] + 1, last, full[-1] + 1))
 
 
 def part_watcher(ev, c):
+    """Every whole line is judged first: a broken limit is told also if the file was cut after
+    it, has no end line, or the journal is gone (review uk5, E3)."""
     name = 'watcher/minutes.jsonl'
-    lines, windows = ev.lines(name), ev.windows()
-    began, stopped = ev.step('watch')[0], ev.step('stop-workload')[1]
-    end = ev.json(name, lines[-1]) if lines else {}
-    if sorted(end) != ['end', 'minutes', 'run'] or end['minutes'] != len(lines) - 1 or not lines[:-1]:
-        raise Gap('%s does not end with its end line and the number of its lines: cut' % name)
-    named(c, name, end, ev)
+    lines, cut = ev.whole_lines(name)
+    try:
+        end = ev.json(name, lines[-1]) if lines else {}
+    except Gap:
+        end = {}
+    body = lines[:-1] if sorted(end) == ['end', 'minutes', 'run'] else lines
     rows = []
-    for i, line in enumerate(lines[:-1], 1):
+    for i, line in enumerate(body, 1):
         try:
             row = ev.json(name, line)
             rows.append((minute_of(i, row, ev, c), row['rss_bytes']))
         except Gap as e:  # the lines after it are still looked at
             c.gap(str(e))
+    if cut or body is lines or end['minutes'] != len(body) or not body:
+        raise Gap('%s does not end with its end line and the number of its lines: cut' % name)
+    named(c, name, end, ev)
+    began, stopped = ev.step('watch')[0], ev.step('stop-workload')[1]
     if not rows:
         return
-    at = [began] + [r[0] for r in rows]
+    windows, at = ev.windows(), [began] + [r[0] for r in rows]
     for a, b in zip(at, at[1:]):
         if b <= a and a != began:
             raise Gap('%s: the time does not go on at %d' % (name, b))
@@ -674,7 +759,7 @@ def part_watcher(ev, c):
         c.gap('%s begins before the journal\'s watch' % name)
     if stopped - at[-1] > MINUTE_GAP + CLOCK or seconds(end['end'], name) < at[-1]:
         c.gap('%s ends %d s before the workload was stopped' % (name, stopped - at[-1]))
-    rising(rows, c)
+    rising(ev, rows, c)
 
 
 def failure_facts(ev, c, f, last_end):
@@ -743,19 +828,59 @@ PARTS = (('files', part_sums), ('plan', part_plan), ('journal', part_journal), (
          ('workload', part_workload), ('watcher', part_watcher), ('failures', part_failures), ('client', part_client))
 
 
-def evaluate(root):
-    """The verdict of the run and of every part, with the reasons, in a fixed order."""
-    ev, parts = Evidence(root), {}
+def judged(ev):
+    """Every part's findings, in the fixed order. Whatever a part cannot do is a gap of that part."""
+    parts = {}
     for name, fn in PARTS:
         c = Part()
         try:
             fn(ev, c)
         except Gap as e:
             c.gap(str(e))
-        parts[name] = {'verdict': c.verdict(), 'fail': c.fails, 'inconclusive': c.gaps}
+        except Exception as e:  # hostile or broken content must not look like a FAIL (review uk5, E7)
+            c.gap('the files of this part could not be judged: %s' % type(e).__name__)
+        parts[name] = {'verdict': c.verdict(), 'fail': [plain(x) for x in c.fails], 'inconclusive': [plain(x) for x in c.gaps]}
+    return parts
+
+
+def not_taken(root, ev, parts):
+    """The files that are not the ones SHA256SUMS names, and each loss that they would tell if
+    they were taken as they are (review uk5, E3). It changes no verdict."""
+    changed = []
+    for name in sorted(ev.sealed):
+        try:
+            ev.data(name)
+        except Gap as e:
+            if 'after the run ended' in str(e):
+                changed.append(name)
+    if not changed:
+        return {'files': [], 'tells': []}
+    known = {line for p in parts.values() for line in p['fail']}
+    shadow = judged(Evidence(root, sealed=False))
+    tells = [line for name, _ in PARTS for line in shadow[name]['fail'] if line not in known]
+    for name in changed:  # and each RESULT line in it, wherever it stands
+        try:
+            lines = ev.raw(name).decode('utf-8', 'replace').splitlines()
+        except Gap:
+            continue
+        for line in lines:
+            try:
+                r = json.loads(line[len('RESULT '):]) if line.startswith('RESULT ') else None
+            except (ValueError, RecursionError):
+                r = None
+            if isinstance(r, dict) and (r.get('verdict') == 'fail' or r.get('failures')):
+                failures = r['failures'] if isinstance(r.get('failures'), list) and r['failures'] else ['the verdict is fail']
+                tells += [plain('%s: %s' % (name, f)) for f in failures]
+    return {'files': changed, 'tells': [t for i, t in enumerate(tells) if t not in tells[:i]]}
+
+
+def evaluate(root):
+    """The verdict of the run and of every part, with the reasons, in a fixed order."""
+    ev = Evidence(root)
+    parts = judged(ev)
     verdicts = {p['verdict'] for p in parts.values()}
     verdict = FAIL if FAIL in verdicts else INCONCLUSIVE if INCONCLUSIVE in verdicts else PASS
-    return {'verdict': verdict, 'parts': parts}
+    return {'verdict': verdict, 'parts': parts, 'notes': [plain(n) for n in ev.notes], 'not_taken': not_taken(root, ev, parts)}
 
 
 def report(v):
@@ -764,6 +889,10 @@ def report(v):
         p = v['parts'][name]
         out.append('%-12s %s' % (p['verdict'], name))
         out += ['  FAIL          %s' % line for line in p['fail']] + ['  INCONCLUSIVE  %s' % line for line in p['inconclusive']]
+    out += ['NOTE %s' % line for line in v['notes']]
+    out += ['NOT TAKEN: a file that was changed after the sums tells a loss: %s' % line for line in v['not_taken']['tells']]
+    if v['not_taken']['files']:
+        out.append('NOT TAKEN, changed after the sums: %s' % ' '.join(v['not_taken']['files']))
     return '\n'.join(out + ['RESULT %s' % v['verdict'], ''])
 
 
@@ -773,6 +902,8 @@ def write_sums(root):
     names = [n for n in ev.names() if n not in UNLISTED]
     if any(n.endswith('@') for n in names):
         raise Gap('%s is no plain file' % next(n for n in names if n.endswith('@'))[:-1])
+    if any(not re.fullmatch(r'[A-Za-z0-9._/-]+', n) for n in names):
+        raise Gap('%s is no name for a file of the evidence' % next(n for n in names if not re.fullmatch(r'[A-Za-z0-9._/-]+', n)))
     text = ''.join('%s  %s\n' % (hashlib.sha256(ev.data(n)).hexdigest(), n) for n in names)
     try:
         fd = os.open(ev.root / 'SHA256SUMS', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
@@ -802,8 +933,13 @@ def main(argv=None, out=sys.stdout):
             out.write('REFUSED %s\n' % e)
             return 2
         return 0
-    v = evaluate(a.evidence)
-    out.write(json.dumps(v, sort_keys=True, indent=1) + '\n' if a.json else report(v))
+    try:
+        v = evaluate(a.evidence)
+        text = json.dumps(v, sort_keys=True, indent=1) + '\n' if a.json else report(v)
+    except Exception as e:  # not a verdict: status 1 would read as FAIL
+        out.write('CRASHED %s: no verdict\n' % type(e).__name__)
+        return CRASHED
+    out.write(text)
     return EXIT[v['verdict']]
 
 

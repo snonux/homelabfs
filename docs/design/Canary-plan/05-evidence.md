@@ -12,7 +12,13 @@ Tests: `python3 -B -m unittest discover -s tools/lab -p 'test_canary_eval.py'` (
 
 The evaluator reads the files of one directory and nothing else: no host, no program, no clock. Its output holds no
 path and no time of its own, and no list is taken in the order the directory gives it: the same files give the same
-bytes on any machine. Exit status: 0 `PASS`, 1 `FAIL`, 3 `INCONCLUSIVE`, 2 usage.
+bytes on any machine, in plain ASCII: a reason that holds another byte or a line break is written as Python's
+`ascii()` writes it. Exit status: 0 `PASS`, 1 `FAIL`, 3 `INCONCLUSIVE`, 2 usage, 4 the evaluator itself crashed (no
+verdict). Content that a part cannot judge (a file over 64 MiB, JSON nested too deep, a name that is no text) is a gap
+of that part.
+
+Beside the verdicts the output has `NOTE` lines, also on `PASS`: how long the run was watched against the plan's
+`watch_hours`, and for memory the two hours compared and the bytes an hour, or that it was not judged.
 
 ## The verdict
 
@@ -22,9 +28,15 @@ bytes on any machine. Exit status: 0 `PASS`, 1 `FAIL`, 3 `INCONCLUSIVE`, 2 usage
 | `INCONCLUSIVE` | Nothing of that kind, but a file is missing, cut, changed or not named in `SHA256SUMS`; a record or output is of another run or another time; a step has no result or another than `rc=0`; anything is `unknown`; a value was not recorded; the state after is not the state before |
 | `PASS` | Every file is there and whole, and every value is good |
 
-- **A file that is not the one `SHA256SUMS` names is not read.** What it says is not known, so it is `INCONCLUSIVE`. Damage
+- **A file that is not the one `SHA256SUMS` names is not taken.** What it says is not known, so it is `INCONCLUSIVE`. Damage
   can therefore turn a `FAIL` into `INCONCLUSIVE`, never anything into `PASS`. Without a whole `SHA256SUMS` the files are
   read, a `FAIL` in them counts, and the run is `INCONCLUSIVE` at best.
+- **Such a file is still looked at, apart** (review uk5, E3). If it tells a loss as it is, the output says
+  `NOT TAKEN: a file that was changed after the sums tells a loss: ...`, and one line before `RESULT` names every
+  file that was not taken. The verdict does not change.
+- **Every whole line counts first.** A limit broken in a line of the watcher is `FAIL` also if the file has no end
+  line or the journal is gone; a `FAILED` in a log whose last line is torn is `FAIL`. A value that was only not
+  recorded (the binary's hash) is `INCONCLUSIVE`, not `FAIL`.
 - **Damage of the log is not a loss.** The workload's check calls a damaged log line `fail`, because on the client the
   log is its only witness. In the evidence that is a changed file: `INCONCLUSIVE`. `FAILED` and `BAD` lines stay `FAIL`.
 - **Unknown for good.** A line of the log torn between two rounds, and a `CHECK` that no result follows
@@ -61,7 +73,7 @@ E1): one that was never there is `INCONCLUSIVE`, although `SHA256SUMS` does not 
 | File | Written by | Form, and what is good |
 |---|---|---|
 | `SHA256SUMS` | CN6, `sums`, when the run has ended | `HASH  NAME` for every other file but `README.md`, names relative with `/` |
-| `plan.json`, `plan.sha256` | CN5 | `run` (`canary-YYYYMMDD-rN`), `binary_sha256`, `min_rounds` (1 to 300), `artifacts` (name to hash); `HASH  plan.json` |
+| `plan.json`, `plan.sha256` | CN5 | `run` (`canary-YYYYMMDD-rN`), `binary_sha256`, `min_rounds` (1 to 300), `watch_hours` (1 to 48; 24 for the canary, less for a rehearsal: from the intent of `watch` to the result of `stop-workload`), `artifacts` (name to hash); `HASH  plan.json` |
 | `reviewed/NAME` | CN5 | The reviewed copy of every artifact, with the plan's hash |
 | `nfs-status.json` | CN5 | `serving` true, `binary_sha256` as the plan, `logical_bytes` 67108864 |
 | `journal` | CN5 | `TIME intent STEP`, then `TIME result STEP rc=N`, for `check prepare smoke-before restart smoke-after watch F1 F2 F3 stop-workload remount final-check cleanup`, in this order, each once, every `rc=0`. `watch` begins before the workload and the watcher are started and ends when both run; a step `Fn` holds the failure and the check after it; 900 s lie between the result of one and the intent of the next |
@@ -83,6 +95,11 @@ guest's kernel log (`/dev/kmsg`): `hfs-canary-mark RUN watch` inside the step `w
 stop-workload` inside that step. Each must be there once, at its step's time: a log without them says nothing of what
 the client saw (`INCONCLUSIVE`). "not responding" outside a planned failure's time is `FAIL`.
 
+**The longest wait** (review uk5, E6). A round from `INTENT` to `END` takes at most 60 s outside a planned failure.
+A check lies between two rounds, so every `PROGRESS` and `ERROR` line of a lifetime's output is judged too: its last
+field is the operation's milliseconds. Such a line has no time of its own; an operation may take 60 s and the seconds
+of planned failures that lie in its lifetime (`began` to `ended` of the RESULT).
+
 **Skipped rounds** (Paul, 2026-12-25). A round whose time has passed is not run late; the log notes `SKIP N`. Those
 after a round that a planned failure held are explained. Of the others at most one for fifty rounds that ran, and never
 three in a row; more is `INCONCLUSIVE`. The outputs' `skipped_rounds` must add up to the log's.
@@ -96,7 +113,9 @@ watcher writes one whenever its heartbeat changes); the times go on. The last li
 512 MiB, any swap, history at or over 80% of 16,384, dataset over 2.5 GiB, or not serving or no heartbeat outside a
 planned failure. `INCONCLUSIVE`: more than 180 s without a line, counted without the seconds a planned failure covers
 (in F3 the watcher pauses), from the journal's `watch` to the result of `stop-workload`; or memory that rises: the mean
-of the last full hour more than 32 MiB over the mean of the second hour. Inside a planned failure the numbers may be
+of the last full hour more than 32 MiB over the mean of the second hour, **for each daemon by itself** (review uk5,
+E5): F1 kills the daemon, so the hours before F1 and those after it are two series; one with fewer than four hours is
+not judged, and the output says so. Inside a planned failure the numbers may be
 `null`. The plan's "watch" at 256 MiB and 60% is the watcher's own business and not judged here.
 
 **A planned failure (CN8).** `{"run": RUN, "failure": "F1", "ok": true, "began": TIME, "ended": TIME, "facts": {...}}`,

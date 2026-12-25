@@ -4,8 +4,8 @@ No NFS, no host.
     python3 -B -m unittest discover -s tools/lab -p 'test_canary_eval_review.py' -v
 
 A test marked expectedFailure states what should hold and does not yet; its
-number is the condition's in REVIEW-uk5.md. The marks of E1, E2 and E4 are gone
-(task uk5, branch uk5-cures): those tests hold now. Two bodies changed with
+number is the condition's in REVIEW-uk5.md. All marks are gone (task uk5, branch
+uk5-cures): the tests of E1 to E7 hold now. Two bodies changed with
 the cure: long_run builds the whole run at its times, and the rounds "at
 another time" are made by the real clock, since the author's good run now
 plays the client's clock.
@@ -25,7 +25,6 @@ sys.path.insert(0, str(HERE))
 import test_canary_eval as te  # noqa: E402
 
 ce = te.ce
-gap = unittest.expectedFailure
 HOUR = 3600
 
 
@@ -131,27 +130,23 @@ class Hidden(Rig):
         self.over()
         self.assertVerdict(ce.FAIL, 'watcher')
 
-    @gap
     def test_the_watcher_dies_with_the_limit(self):
         """Memory runs out, and the watcher with it: no end line, and the broken limit is not told."""
         self.over(end=False)
         self.assertVerdict(ce.FAIL, 'watcher')
 
-    @gap
     def test_the_limit_is_broken_and_the_journal_is_gone(self):
         self.over()
         (self.ev / 'journal').unlink()
         self.seal()
         self.assertVerdict(ce.FAIL, 'watcher')
 
-    @gap
     def test_a_failed_line_in_a_log_that_was_torn(self):
         """The host died in a line: that is the log as it is, sealed so. FAILED stands before it."""
         text = (self.ev / 'workload' / 'acks.log').read_text()
         self.put('workload/acks.log', text + ce.cc.seal('START 1.000') + ce.cc.seal('FAILED f-000002 was acknowledged and is missing') + 'STO')
         self.assertVerdict(ce.FAIL, 'workload')
 
-    @gap
     def test_a_changed_file_that_tells_a_loss(self):
         """Not a FAIL, but the output has to say that a FAIL stands in a file it did not take."""
         self.change('workload/check-final.out', lambda r: r.update(verdict='fail', ok=False, failures=['f-000002 was acknowledged and is missing']))
@@ -160,7 +155,6 @@ class Hidden(Rig):
         self.assertEqual(self.verdict()['verdict'], ce.INCONCLUSIVE)
         self.assertIn('f-000002', self.run_eval()[1])
 
-    @gap
     def test_a_value_that_was_not_recorded_is_no_fail(self):
         """The other way round: nfs-status.json without the hash is a gap, not another binary."""
         self.change('nfs-status.json', lambda r: r.pop('binary_sha256'))
@@ -186,13 +180,11 @@ class Thresholds(Rig):
         self.long_run(lambda t, at: (100 << 20) + t * (15 << 20) // HOUR)
         self.not_pass()
 
-    @gap
     def test_a_leak_that_the_restart_hides(self):
         """E5: 15 MiB an hour for 21 hours. F1 kills the daemon, and the last hour is a new one's."""
         self.long_run(lambda t, at: (100 << 20) + (t if t < at['F1'] else t - at['F1']) * (15 << 20) // HOUR)
         self.not_pass()
 
-    @gap
     def test_an_operation_that_took_an_hour_in_a_check(self):
         """E6: 60 s are held for a round from INTENT to END. A check lies between two rounds."""
         name = self.ev / 'workload' / 'paced-01.out'
@@ -208,24 +200,20 @@ class Hostile(Rig):
         code, out, err = self.tool(**kw)
         self.assertEqual((code, out.splitlines()[-1:], err), (3, [b'RESULT INCONCLUSIVE'], b''))
 
-    @gap
     def test_a_huge_file(self):
         with open(self.ev / 'daemon.log', 'w') as f:
             f.truncate(4 << 30)  # sparse
         self.ends_well(memory=1 << 30)
 
-    @gap
     def test_deep_json(self):
         self.put('state-before.json', '{"vms": ' + '[' * 200000 + '\n')
         self.ends_well()
 
-    @gap
     def test_a_name_that_is_no_text(self):
         with open(os.fsencode(self.ev) + b'/\xff', 'w'):
             pass
         self.ends_well(env={'PYTHONIOENCODING': 'utf-8:strict'})  # as under a locale such as en_US.UTF-8
 
-    @gap
     def test_another_encoding(self):
         """The same bytes in every locale: a word from a RESULT goes to the output as it is."""
         self.change('workload/check-final.out', lambda r: r.update(verdict='fail', ok=False, failures=['f\u00e9 is missing']))
@@ -233,7 +221,6 @@ class Hostile(Rig):
                 (('utf-8', 'UTC'), ('latin-1', 'Asia/Tokyo'), ('ascii', 'America/New_York'))}
         self.assertEqual(len(seen), 1)
 
-    @gap
     def test_a_line_break_in_a_reason(self):
         self.change('workload/check-final.out', lambda r: r.update(verdict='fail', ok=False, failures=['x\nRESULT PASS']))
         self.assertNotIn(b'RESULT PASS', self.tool()[1].splitlines())
