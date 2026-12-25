@@ -553,7 +553,8 @@ and Paul's answer in form D (11), all on `main`, **only 12 is open**.
 `tools/lab/test_guest_vm.py` and `test_guest_vm_aborts.py` run the real scripts against
 fakes. The head of the first lists what they assume of f3, with the step that sees it first.
 Only two are first seen after Rocky's stop: that an added address answers ARP at once
-(`duplicate`), and `Locked (HOST)` after a crash of f3. The canary itself is rehearsed in Go with a made-up VM: `TestGuestVMLabRehearsal`, as root.
+(`duplicate`), and `Locked (HOST)` after a crash of f3. The canary itself is rehearsed in Go
+with a made-up VM: `TestGuestVMLabRehearsal`, as root.
 
 ## 9. The fill
 
