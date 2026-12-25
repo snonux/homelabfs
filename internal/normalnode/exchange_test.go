@@ -6,6 +6,7 @@ package normalnode
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -70,7 +71,7 @@ func (h *heldNode) hash() record.Hash {
 // are the two that keep a promise; the two others would stop what the test goes on with.
 func (h *heldNode) refusesAll(n *Node, when string, want error) {
 	h.t.Helper()
-	answers, steps := h.answers(), everyStep
+	answers, steps, held := h.answers(), everyStep, fmt.Sprint(n.takeover.answers.Held(h.hash()))
 	if want == participant.ErrServed {
 		steps = promiseSteps
 	}
@@ -79,8 +80,8 @@ func (h *heldNode) refusesAll(n *Node, when string, want error) {
 			h.t.Fatalf("%s, step %d: %v, want %v", when, step, err, want)
 		}
 	}
-	if h.answers() != answers || n.takeover.answers.Held(h.hash()) != nil && want == participant.ErrServed {
-		h.t.Fatalf("%s: a refused step did something", when)
+	if now := fmt.Sprint(n.takeover.answers.Held(h.hash())); h.answers() != answers || now != held {
+		h.t.Fatalf("%s: a refused step did something: %s, and before %s", when, now, held)
 	}
 }
 
