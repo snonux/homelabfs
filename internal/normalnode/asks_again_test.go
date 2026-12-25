@@ -32,7 +32,7 @@ func TestANewStreamThatFoundNoRoomIsAskedForAgain(t *testing.T) {
 	if at(roleC) != 0 || c.svc[roleC].current().trims != nil {
 		t.Fatalf("C has B's to %d", at(roleC))
 	}
-	wrote, sent := c.own(roleC).Next(), c.own(roleB).Next()
+	wrote := c.own(roleC).Next()
 	free.Store(1 << 40)
 	for n := 0; n < 300 && at(roleC) < 2; n++ {
 		c.tick()
@@ -40,12 +40,18 @@ func TestANewStreamThatFoundNoRoomIsAskedForAgain(t *testing.T) {
 	if at(roleC) < 2 {
 		t.Fatalf("with room C has B's to %d of 2", at(roleC))
 	}
-	for range 200 {
+	for range 100 {
 		c.tick()
 	}
-	// One checkpoint that says "nothing yet", to ask with, and those for the two frames.
-	if n := c.own(roleC).Next() - wrote; n > 3 || c.own(roleB).Next() != sent {
-		t.Errorf("C wrote %d frames to ask and to confirm, B %d", n, c.own(roleB).Next()-sent)
+	// For each stream that was refused, one checkpoint that says "nothing yet", to ask with, and
+	// one for its frames; then nobody asks or writes any more.
+	asked, quietC, quietB := c.own(roleC).Next()-wrote, c.own(roleC).Next(), c.own(roleB).Next()
+	for range 300 {
+		c.tick()
+	}
+	t.Logf("C wrote %d frames to ask and to confirm", asked)
+	if asked > 6 || c.own(roleC).Next() != quietC || c.own(roleB).Next() != quietB {
+		t.Errorf("C wrote %d frames, and then %d more; B %d more", asked, c.own(roleC).Next()-quietC, c.own(roleB).Next()-quietB)
 	}
 	if st := c.svc[roleC].current().receiver.Status(s); st.CheckpointThrough != 2 || st.Pending {
 		t.Errorf("C's copy: %+v", st)

@@ -144,8 +144,8 @@ func (d *fullDisk) above() int64 { return (d.free.Load() - int64(d.room.slot)) /
 // Two and three low nodes, each with a stream of its own to trim, where the copies of checkpoints
 // brought them, with the passes in every order, and with an install or a restart of
 // B after the first round. Every file is counted. Whatever the order: no disk goes below its slot,
-// no stream closes, and no pass hangs. Without a restart all of them end, in every order, also
-// after an install with its new sessions. With a restart B does not: the test below says why.
+// no stream closes, and no pass hangs. All of them end, in every order, also after an install
+// with its new sessions, and since task ll5 after a restart of B between two low nodes as well.
 func TestReviewLowNodesInEveryOrder(t *testing.T) {
 	orders := [][]int{{roleA, roleB, roleC}, {roleA, roleC, roleB}, {roleB, roleA, roleC}, {roleB, roleC, roleA}, {roleC, roleA, roleB}, {roleC, roleB, roleA}}
 	for _, low := range [][]int{{roleB, roleC}, {roleA, roleB, roleC}} {
@@ -236,10 +236,14 @@ func TestReviewLowNodesInEveryOrder(t *testing.T) {
 				}
 			}
 			t.Logf("%d low nodes, %q in the middle: ended by order: %v", len(low), middle, ended)
-			if middle == "restart" { // TestReviewShowsARestartBetweenTwoLowNodes says why
-				for who := range ended {
-					if strings.Contains(who, "B") {
-						t.Errorf("closed: B ends after its restart (%v); demand it as below", ended)
+			// Also after a restart of B between two low nodes, since task ll5
+			// (TestReviewARestartBetweenTwoLowNodes). With three low nodes and a restart the journal
+			// that B begins has ordinary frames that the other two have no room for: the text names
+			// that as open. C ends in every order, as before; the others in some.
+			if middle == "restart" && len(low) == 3 {
+				for who, runs := range ended {
+					if !strings.Contains(who, "C") {
+						t.Errorf("3 low nodes, a restart: C does not end in %v", runs)
 					}
 				}
 			} else if len(ended) != 1 || len(ended["ABC"]) != len(orders) {
@@ -356,12 +360,13 @@ func TestReviewShowsAHeldReleaseThatNoPassEnds(t *testing.T) {
 // With trims off, as today. C is at what it keeps when B begins a new stream, as every start of a
 // daemon does. C refuses the first frame, rightly. Then C has room.
 //
-// Shows that C is not sent the stream again: it asks a creator to start again by sending the
-// checkpoint of that stream twice, and of a stream that it never took a frame of it has none. The
-// copy comes with the next frame that B owes, or with a new session. In a cluster that writes
-// nothing, as one below its floor, C lacks the stream without an end, with room. That is of the
-// write floor (hb5-floor, on main), not of 8l5.
-func TestReviewShowsANewStreamThatFoundNoRoomIsNotAskedForAgain(t *testing.T) {
+// Showed that C was not sent the stream again: it asks a creator to start again by sending the
+// checkpoint of that stream twice, and of a stream that it never took a frame of it had none.
+// That was of the write floor (hb5-floor, on main), not of 8l5.
+//
+// Closed by task ll5 (R1b), and so turned round: with room C opens the copy, writes the
+// checkpoint that says "nothing yet" and asks with it, without a further frame of B.
+func TestReviewANewStreamThatFoundNoRoomIsAskedForAgain(t *testing.T) {
 	c := newCatchUpWorld(t, 8450)
 	free, room := c.lowNode(roleC)
 	free.Store(room.kept())
@@ -384,8 +389,8 @@ func TestReviewShowsANewStreamThatFoundNoRoomIsNotAskedForAgain(t *testing.T) {
 	said := fmt.Sprintf("%q", c.reports[roleC])
 	c.mu.Unlock()
 	t.Logf("with room, 500 rounds later: C has B's to %d of 2; C said %s", at(roleC), said)
-	if at(roleC) != 0 {
-		t.Error("closed: turn this test round")
+	if at(roleC) != 2 {
+		t.Errorf("C has B's to %d of 2", at(roleC))
 	}
 	c.write(roleB, 1)
 	c.until("all of B's stream at C with its next frame", func() bool { return at(roleC) >= 3 })
@@ -394,12 +399,13 @@ func TestReviewShowsANewStreamThatFoundNoRoomIsNotAskedForAgain(t *testing.T) {
 // B and C are low, each with a release that waits. B is restarted, so its journal is a new one,
 // and the release for its stream of before is written anew, into that journal.
 //
-// Shows that B's trim then waits for C without an end, though C frees itself meanwhile and has
-// room: C refused the first frames of B's new stream while it was low, and is not sent them again
-// (above). B, below its floor and with a release that waits, writes nothing that would bring
-// them. What the operator sees is that C has not discharged the release, not why. One further
-// frame of B ends it.
-func TestReviewShowsARestartBetweenTwoLowNodes(t *testing.T) {
+// Showed that B's trim then waited for C without an end, though C freed itself meanwhile and had
+// room: C refused the first frames of B's new stream while it was low, and was not sent them
+// again (above).
+//
+// Closed by task ll5 (R1b), and so turned round: C asks for B's new journal once it has room,
+// and B's trim ends without a further frame of B, which a node below its floor is not granted.
+func TestReviewARestartBetweenTwoLowNodes(t *testing.T) {
 	w := newTrimWorld(t, 8440)
 	disks := map[int]*fullDisk{}
 	for _, m := range []int{roleB, roleC} {
@@ -441,16 +447,8 @@ func TestReviewShowsARestartBetweenTwoLowNodes(t *testing.T) {
 	if !w.trimmedAt(roleC) {
 		t.Fatal("C did not free itself")
 	}
-	if w.trimmed(before) || atC.Through != 0 {
-		t.Error("closed: turn this test round")
-	}
-	w.write(roleB, 1) // which a node below its floor is not granted
-	for n := 0; n < 300 && !w.trimmed(before); n++ {
-		w.pass(before)
-		w.tick()
-	}
-	if !w.trimmed(before) {
-		t.Error("B's trim does not end with a further frame of B either")
+	if !w.trimmed(before) || atC.Through == 0 {
+		t.Error("B's trim does not end without a further frame of B")
 	}
 	for m, d := range disks {
 		if d.lowest.Load() < int64(d.room.slot) {
