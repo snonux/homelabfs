@@ -53,7 +53,7 @@ func checkStartRoom(ctx context.Context, c Config, fc fsservice.Config) (err err
 		slog.Default().Warn("starting with less free space than the start may need, as --"+tightStartFlag+" says", "volume", c.VolumeID, "free_bytes", free, "need_bytes", need)
 		return nil
 	}
-	return fmt.Errorf("%w: %s has %d bytes free and a start needs up to %d for a new workspace, so %d more: raise the quota or free space in the pool, and start again; nothing was changed, and all acknowledged data is in the journal. If there is no more space to get: the number is a bound, and a start often takes less. nfs-serve with --%s tries it once, to copy the data out or to remove files. It may run out of space in the middle; then the acknowledged data is still in the journal, but the part of a workspace that it leaves in %s takes space too",
+	return fmt.Errorf("%w: %s has %d bytes free and a start needs up to %d for a new workspace, so %d more: raise the quota or free space in the pool, and start again; nothing was changed, and all acknowledged data is in the journal. If there is no more space to get: the number is a bound, and a start often takes less. nfs-serve with --%s tries it once, to copy the data out or to remove files. It may run out of space in the middle; then the acknowledged data is still in the journal, but the part of a workspace that it leaves in %s takes space too. If an older build filled this volume and still opens it: files that were cut count here by the largest size they had, as ZFS keeps them without compression, so this build can ask for more. Then more space helps, or the flag, or going on with the older build",
 		errStartRoom, c.VolumeDir, free, need, uint64(need)-free, tightStartFlag, workspacesDir(c))
 }
 

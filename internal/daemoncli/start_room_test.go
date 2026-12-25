@@ -130,7 +130,7 @@ func startsAgain(t *testing.T, c Config, file string, r *retryingClient, root []
 	}
 	before := namesIn(t, c.VolumeDir)
 	_, err := openLocalWith(t.Context(), c, nfsDefault)
-	if !errors.Is(err, errStartRoom) || !strings.Contains(err.Error(), "a start needs up to") {
+	if !errors.Is(err, errStartRoom) || !strings.Contains(err.Error(), "a start needs up to") || !strings.Contains(err.Error(), "an older build filled this volume") {
 		t.Fatalf("a start on a full disk: %v", err)
 	}
 	t.Log(err)

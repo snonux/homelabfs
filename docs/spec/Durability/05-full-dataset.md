@@ -21,7 +21,7 @@ file of a new identity included:
 | Growing: create, mkdir, symlink, link, write and truncate to larger | below the whole reserve |
 | What neither grows nor frees: setattr, rename, a write in place, a truncate that [gives back](#what-a-cut-gives-back) less than it takes (14 KiB); the pin of a file that is opened or looked up | about 1 MiB later, before the part for renames of open files. NFS reads then go on without a pin ([part 4](04-reads-of-a-full-history.md)) |
 | An NFS client's rename of a file that it unlinks while it has it open (to a name that begins with `.nfs`) | later still: only the parts for the removes, the start and the stop are left |
-| What frees: unlink, rmdir, rename over an existing name, a truncate that gives back more | only when the commit and the stop have no room; after a [forced start](#the-start) without `trim` only when it has none itself |
+| What frees: unlink, rmdir, rename over an existing name (not of [symlinks with long texts](#the-reserve)), a truncate that gives back more | only when the commit and the stop have no room; after a [forced start](#the-start) without `trim` only when it has none itself |
 | release, reclaim, commit, stop | never by this rule |
 
 So nothing that a client can repeat without end uses the room of the next start (review of
@@ -66,7 +66,7 @@ volume has a small one. The parts, with the bounds they use:
 |---|---:|
 | A mutation that changes one object that is there and no name: a write, a truncate, a setattr; and its commit | 512 each, and 1/32 of the data of a write, but not over 2,048 |
 | Besides, the first write in each 256 KiB of a file, but for its first 256 KiB | 8,192, instead of the part for the data |
-| Besides, a mutation of a symlink that is there, if no name goes | its text, twice |
+| Besides, a mutation of symlinks that are there; when a name goes, only if their texts are over 4,096 bytes together | the texts, twice |
 | Every other | 2,048 |
 
 A frame of the first kind puts new records in the place of old ones and leaves its receipt. That is two records of 120 bytes
@@ -75,8 +75,12 @@ yet 240. About 130 were measured. The 1/32 is for the sums of new blocks, 32 byt
 
 **Two such frames leave more than that** (review of gl5, J1 and J2). The sums are kept for 256 KiB together, in a record of 2 KiB however few of the
 blocks have data, and two of these do not fit in a page of 4 KiB. So the first byte in a hole takes a page, and once more when it is written anew. The
-first record of a file is in what its create counts. A symlink has its text of up to 4 KiB in its own record, so each setattr writes that anew. A
-remove or a rename over a name does so too and does not count it, as the part for the removes does not have it; there the 16 KiB for the object pay. Measured with
+first record of a file is in what its create counts. A symlink has its text of up to 4 KiB in its own record, so each setattr writes that anew. An
+unlink does so too and counts nothing: the part for one remove has room for one text (measured by the review: 14,517 bytes with the longest names and texts, of 14,336, and the fixed 4 MiB pay the rest).
+
+**A rename of a symlink over another writes both texts**, 32 to 33 KB with the longest ones (second look, K2). If they are longer together than one can be, 4,096 bytes, they count, and the rename is then
+no remove for the rule above: it leaves the room of the next start, so it gets `NO_SPACE` where a setattr does. An unlink still works there, and so does `ln -sfn` with
+usual texts. Measured with
 the new count, on tmpfs: a byte in each 256 KiB of a file of 127 MiB takes 38 % of the index's bound, and 1,000 symlinks with the longest names
 and texts, each changed once, 82 %. On ZFS, in the guest named below and with both sectors, the stop and the start each had just their bound, and all was there: with
 two bytes in each 256 KiB of holes the index took 45 % of its bound, and with 400 such symlinks 87 and 89 %. A large file that is written from its start to its end now counts up to 3 % of its size more, twice.
@@ -220,6 +224,18 @@ history. All that was acknowledged is in the journal. Do not delete anything in 
 4. If nothing in it is wanted any more, make a new volume. This one's history does not get shorter without `trim`.
 
 A forced start again on the same disk is no way out: when it fails it leaves a part of a workspace, and there is less room.
+
+### A volume that an older build filled
+
+**This build can refuse a volume that an older one filled and still opens** (second look at gl5, K1), because it counts a file that was cut by the largest size that it had. On 96 MiB
+with 464 files of 100 KiB, each cut to 2 KiB, 45.7 MB were free and it wanted 70.9 MB. It changes nothing, and the older build opens the volume afterwards as before. Then:
+
+- raise the quota, or free space in the pool, by what the refusal names; or
+- start once with `--start-with-less-space`, which opened this volume; or
+- go on with the older build until there is more space.
+
+On ZFS without compression the new number is the right one, and the older build's start was the danger: there make room first. With
+compression, and on other file systems, the start often fits and the flag is enough. So before a volume with cut files gets this build, look at its free space.
 
 ### Back to an older build
 

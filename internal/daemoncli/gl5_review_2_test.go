@@ -4,6 +4,7 @@ package daemoncli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -19,10 +20,12 @@ import (
 // test binary of that build with a test TestGivenFill, which opens the volume of the config in GIVEN,
 // fills it so if FILL is set, and prints a line that begins with GIVEN.
 //
-// Finding K1: this build then refuses the start that the older one makes.
+// Finding K1: this build then refuses the start that the older one makes. That is so by decision
+// (docs/spec/Durability/05-full-dataset.md, "A volume that an older build filled"). Settled is that the
+// refusal says what helps, that the flag opens the volume, and that the older build still does.
 func TestReviewGl5bK1_AVolumeThatTheBuildBeforeFilled(t *testing.T) {
 	if os.Getenv("HFS_GL5_FILL") == "" {
-		t.Skip("HFS_GL5_FILL names no test binary")
+		t.Skip("HFS_GL5_FILL names no test binary of a build before gl5, which this needs")
 	}
 	c := trimVolume(t)
 	onSmallDisk(t, c, "96m")
@@ -48,16 +51,17 @@ func TestReviewGl5bK1_AVolumeThatTheBuildBeforeFilled(t *testing.T) {
 	t.Logf("this build: %.330v", err)
 	if err == nil {
 		closeTrimVolume(t, l)
-	} else {
-		t.Error("the start is refused")
+	} else if !errors.Is(err, errStartRoom) || !strings.Contains(err.Error(), "an older build filled this volume") {
+		t.Error("the refusal does not say what it is, and what helps")
 	}
 	tight := c
 	tight.tightStart = true
 	l, err = openLocalWith(t.Context(), tight, nfsDefault)
 	t.Logf("this build, forced: %.200v; free KiB: %d", err, freeOf(t, c.VolumeDir)>>10)
-	if err == nil {
-		closeTrimVolume(t, l)
+	if err != nil {
+		t.Fatal("the flag does not open it")
 	}
+	closeTrimVolume(t, l)
 	t.Log("the older build: ", older(""))
 }
 
