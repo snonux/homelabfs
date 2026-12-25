@@ -1,68 +1,120 @@
 # Review: the canary's workload, verdict, run sheet and rehearsal (3m5, yk5)
 
-Branch `yk5-run-sheet` at `63489c9d`. **Early note, pushed first; the full report replaces it.**
+> **What:** the independent review of tasks `3m5` and `yk5`: `yk5-run-sheet` at `63489c9d`, looked at again at `4a38de64`
+> (it holds `canary-load-steps` at `4171d580`), against `next-stack-4`. **When:** before the rehearsal is started, and
+> before the 24 hours. **Sections:** the verdict; the conditions; what spoils tonight's rehearsal; before the 24 hours;
+> smaller findings; what was attacked and held; the real run; what is not shown; for the next reviewer.
 
-## Before anybody starts the rehearsal
+## Verdict
 
-**B1, due before the rehearsal: with some work directories the rehearsal talks to the REAL f3 and rocky.lan.**
-Everything rests on `$W/bin/ssh` being first on PATH (`canary-rehearse.sh`, `environment`). A PATH entry that cannot be
-used is passed over in silence, and the user's own `ssh` is next. Planted and seen, with the script's own `make_work`
-and `environment` and a harmless `ssh` behind them:
+**PASS WITH CONDITIONS.** I found no wrong `PASS` of the evaluator for a lost, reordered or changed write, and none for a run
+without evidence. The one wrong pass is in the script around it (B2: nothing done, "ALL STEPS PASS").
 
-| Case | What the step's `ssh f3` ran |
-|---|---|
-| `--work` (or TMPDIR) with a colon, such as `run-23:10`: PATH is cut there | the real ssh |
-| the work directory on a file system mounted `noexec` (`/var/tmp` on a hardened machine) | the real ssh |
-| `BASH_ENV` in the user's environment that sets PATH | the real ssh |
-| a plain directory | the stand-in: right |
+| | Condition | Due |
+|---|---|---|
+| A1 | The smoke that kills its own driver: use `4a38de64` or later | rehearsal; **cured** |
+| A2 | `socat` on the Rocky VM, and on the page | rehearsal |
+| A3 | The good `cleanup` on fresh VMs can pass | rehearsal |
+| B1 | The steps can never reach the real `ssh` | rehearsal; by hand tonight, the cure before the 24 hours |
+| B2 | No step is no pass | 24 hours |
+| P1 | A pair whose VMs' clocks nobody read is not `CLEAN` | 24 hours |
+| P2 | A look at a VM that waited says nothing of its clock | 24 hours |
+| H1, H2 | The hosts file: no words behind the host; the power commands | 24 hours |
+| V1 | A step of f3's clock is `INCONCLUSIVE` | lab step on f3 |
+| S1 | The sheet's rows for two last lines | lab step on f3 |
 
-Nothing notices: the look at the VMs goes another way and passes. The first call is `check`, which reads f3. B4 to B6
-are planted in the copy, so on a day when only Rocky runs on f3 nothing but B9 to B13 stands before
-`prepare --apply` there, and F3 stops the real Rocky.
-**Tonight, without a cure:** no `--work`, `unset TMPDIR BASH_ENV`, and
-`findmnt -no OPTIONS -T /var/tmp` must not say `noexec`. The surest: the lab's key is not loaded in the agent.
-**The cure:** inside `environment`, on each step, `ssh` with a word of its own must be answered by the stand-in, both from
-bash and through `timeout`; else refuse. And `unset BASH_ENV ENV`.
-Tests: `canary-review-load-tests`, `tools/lab/test_canary_load_review.py`, `NeverTheRealSsh` (three expected failures).
-
-**B2, due before the 24 hours: no step at all is `RESULT ALL STEPS PASS`, status 0.** `all_steps` reads its list from
-`< <(sheet steps)`, whose status nobody reads. A head line in Canary-run.md that `canary_sheet.py` refuses, or an empty
-sheet, gives an empty list; the loop ends at once and `finish` says PASS. Planted, seen. An honest rehearsal always ends with
-`PASS WITH SKIPS`, status 4: **tonight believe only that line, and `verdict PASS` in `steps.tsv`.** The cure: read the list first, stop
-if that fails or is empty, and let no run without `verdict` among its steps end as a pass. Also: the list and the helpers
-come from the live checkout, not from the run's copy, so do not change branches there during a run.
-Tests: `NothingDoneIsNoPass`, two expected failures.
+Nothing is due before the merge: every tool is off until somebody types it. Tests: branch `canary-review-load-tests`,
+`tools/lab/test_canary_load_review.py`; each open finding there is an expected failure.
 
 ## What spoils tonight's rehearsal
 
-**A1, due before the rehearsal: at `63489c9d` every smoke that passes kills the driver.** `tools/lab/canary-loadsteps.sh:220`:
+**A1, cured.** At `63489c9d` every smoke that passed killed the driver (`canary-loadsteps.sh:220`, `down` without a first value under
+`set -u`). `4a38de64` has `local rc=0 down=0`. An older head must not be used.
 
-    smoke_down || down=$?
-    if [ "$down" != 0 ]; then
+**A2: install `socat` on the Rocky VM.** `prep-net` proves its filter with it (`nfs7-rocky.sh`, `prep_net_verify`). The cloud image has none,
+and Canary-rehearsal.md names it nowhere. Seen in a real run on two VMs set up as the page says: `prepare` stops at `net` with
+`failed to run command 'socat'`, `FAIL the out drop counter did not rise (0 -> 0)`. Tonight, before the snapshot:
+`dnf install nfs-utils nftables socat`. The cure: the page, and the script's look at the VM.
 
-`down` is not declared and has no first value, and `canary-window.sh` runs under `set -u`. When `smoke_down` ends well,
-nothing sets it: `line 221: down: unbound variable`, status 1, no last line, no `smoke-passed` in the journal. `watch`
-then refuses for ever ("this run's smoke did not pass"), and `smoke` is made once. The rehearsal ends with
-`RESULT FAIL AT smoke` after about half an hour, and the VMs must go back to their snapshots.
-It came with `f1416a2b`, which `yk5-run-sheet` at `63489c9d` holds. The author's own
-`test_canary_loadsteps.Smoke.test_the_list_then_watch` is red with it.
-**Cured on `yk5-run-sheet` since `4a38de64`** (`local rc=0 down=0`); an older head must not be used.
-*Correction: the first version of this note said that `4171d580` still had it. That was wrong.*
+**A3: on fresh VMs the good `cleanup` is never a PASS.** The tools make `/var/tmp/hfs-nfs7-keep` on both hosts, the parent of every run's
+folder, and nobody removes it. `cleanup` compares with `before`: `f3: > hfs-nfs7-keep`, `rocky: > hfs-nfs7-keep`, `RESULT STOP cleanup:
+the hosts are not as before prepare`, and so each time. Seen in the real VMs. A rehearsal that went well for two hours ends as
+`RESULT FAIL AT cleanup`; the 24 hours too. And a VM that has the folder is refused by `canary-rehearse.sh`'s own look ("something of an
+earlier rehearsal is left"), so it cannot be made before. The author's played hosts have the folder already.
+Tonight: as soon as the script says `run canary-... in ...`, before its step `state`, in a second terminal and with the logins of
+the hosts file: `doas mkdir -m 700 /var/tmp/hfs-nfs7-keep` on the FreeBSD VM, `mkdir -m 700 /var/tmp/hfs-nfs7-keep` on Rocky.
+The cure: the state leaves this one parent out when it is empty, and so does the look. On f3: does the folder exist there
+and on the lab's Rocky? If not, the canary would end the same way.
+*An earlier version of this note said to make it before the snapshots. That was wrong.*
 
-**A2, due before the rehearsal: install `socat` on the Rocky VM.** `prep-net` proves its own filter with `socat`
-(`nfs7-rocky.sh`, `prep_net_verify`): a probe that cannot run counts as "the drop counter did not rise", and `prepare`
-fails. Rocky's cloud image has no `socat`, and Canary-rehearsal.md does not name it: neither under "Installed" nor in its `dnf`
-line. No look before the start reads it. Tonight: `dnf install nfs-utils nftables socat`, before the snapshot. **Seen in a real run** on a FreeBSD 15.1 and a Rocky 9.9 VM set up as the page says: `prepare` stops at `net` after 9 minutes with
-`timeout: failed to run command 'socat'` and `FAIL the out drop counter did not rise (0 -> 0)`. All before it passes there.
+**B1: with some work directories the rehearsal talks to the REAL f3 and rocky.lan.** Everything rests on `$W/bin/ssh` being first on
+PATH (`environment`). An entry that cannot be used is passed over in silence, and the user's own `ssh` is next. Planted, with a
+harmless `ssh` behind it: a colon in `--work` or TMPDIR, a work directory on a `noexec` file system, a `BASH_ENV` that sets PATH. All
+three reach it. The look at the VMs goes another way and passes. B4 to B6 are planted in the copy, so only B9 to B13 stand
+between that and `prepare --apply` on f3, which is production now.
+Tonight: no `--work`, `unset TMPDIR BASH_ENV`, `findmnt -no OPTIONS -T /var/tmp` without `noexec`; surest, the lab's key is not loaded.
+The cure: in `environment`, on each step, `ssh` with a word of its own must be answered by the stand-in, from bash and
+through `timeout`, else refuse; and `unset BASH_ENV ENV`.
 
-**A3, due before the rehearsal: on fresh VMs the good `cleanup` is never a PASS.** The tools make `/var/tmp/hfs-nfs7-keep` on both
-hosts and never remove it (it is the parent of every run's folder). `cleanup` compares both hosts with `before`, where it was
-not there: `f3: > hfs-nfs7-keep`, `rocky: > hfs-nfs7-keep`, then `RESULT STOP cleanup: the hosts are not as before prepare`, status 1, and
-again so each time. **Seen in the real VMs.** So a rehearsal that goes well for two hours ends with `RESULT FAIL AT cleanup`, and
-so would the 24 hours. The played hosts of the tests have the folder already.
-*Correction: the first version of this point said to make the folder before the snapshots. That is wrong: `canary-rehearse.sh`
-itself refuses such VMs ("something of an earlier rehearsal is left").* So its look forbids what its good end needs, and a cure
-is due. Tonight without one: start the script, and as soon as it says `run canary-... in ...`, before its step `state`, in a
-second terminal, with the logins of the hosts file: `doas mkdir -m 700 /var/tmp/hfs-nfs7-keep` on the FreeBSD VM and `mkdir -m 700 /var/tmp/hfs-nfs7-keep` on Rocky.
-A run that does so is on its way here. The cure: the state leaves this one empty parent out, or `prepare` makes it before it reads `before`;
-and the look passes over it when it is empty.
+## Before the 24 hours
+
+**B2: no step at all is `RESULT ALL STEPS PASS`, status 0.** `all_steps` reads its list from `< <(sheet steps)`, whose status nobody
+reads. A head line that `canary_sheet.py` refuses, or an empty sheet, gives no step, and `finish` says PASS. The honest end is
+`RESULT PASS WITH SKIPS`, status 4: believe only that, with `verdict PASS` in `steps.tsv`. The cure: read the list first, stop if that
+fails, and let no run without a `verdict` step end well. Beside it: list and helpers come from the live checkout,
+not the run's copy. A branch changed there during the 24 hours changes the run: use a worktree that nobody touches.
+
+**P1: the pair is `CLEAN` when nobody read the VMs.** `canary_pair.py` reads them in a thread of its own. If it dies (a full disk for a
+moment), the main thread still writes its end line; `judge` never looks at `guests.jsonl`. The same if no VM ever answers.
+The cure: an end line of each, and at most so many minutes without an answer.
+
+**P2: a pause of a VM can go by unseen.** A look that begins in the pause waits, and then says "between 0 and 12 s". It
+becomes the last one, and the next fits into it. Seen with the real Rocky VM: 12 s paused, `CLEAN`, only the note that its clock
+is more than 5 s off. At a look a minute, a pause of up to 30 s has that chance each time. The evaluator then says `INCONCLUSIVE` (from 10 s
+on), so no wrong PASS, but not the word INTERRUPTED that was promised. The cure: a look that took over 2 s changes nothing.
+
+**H1: words behind the host** (`F3_SSH=ssh -p 2201 lab@127.0.0.1 ssh other`) are taken, and stand before every command; so is `LocalCommand`.
+**H2: the power commands** are judged by names only: `virsh -c qemu+tcp://ADDRESS/system shutdown rocky`, a script of any name and `systemctl
+poweroff` (this very laptop) are taken. Nothing compares the VM of `ROCKY_STATE` and `ROCKY_STOP` with the one behind `ROCKY_SSH`: a wrong
+name stops another VM of the laptop in F3. The cure: nothing behind the host; and before the first step the
+boot of `ROCKY_SSH` is tied to the power commands, or the page says in bold what a wrong name does.
+
+## Before a lab step on f3
+
+**V1: a step of f3's clock.** `clocks.json` holds one look, at `check`. A step of +10 to +60 min makes a planned new daemon "outside a planned
+failure": `FAIL`, which blames HomelabFS for a clock. A step back of a minute while the watcher pauses in F3 is a `PASS`: harmless
+for the ledger, yet a clock step in a PASS. The step back is seen everywhere else.
+
+**S1: the sheet.** Read word by word, through each failure. Every last line of the driver has its row, but two: `RESULT NOTHING TO UNDO cleanup`
+(what one gets who types `cleanup` after a `prepare` that began nothing), and `RESULT STOP cleanup: the hosts are not as before
+prepare`: the driver offers `kept`, the sheet says "`kept` only after `RESULT KEPT cleanup`". While `r2` is configured on f3, even stopped, F3
+is refused and the best verdict is `INCONCLUSIVE`; the sheet says so, only in section 8: it belongs into section 1.
+
+## Smaller findings, no condition
+
+- `daemon.log` with a panic in it, or `metrics.prom` of one bare word, passes: kept, never judged.
+- `evidence/` and `verdict.txt` of a laptop run do not say so themselves; only `README.md` one level up and the number `r9NN` do.
+- An INTERRUPTED run may keep a `RESULT VERDICT PASS` in its folder. The script's last line and `summary.json` are right.
+- Data files that were removed by rotation: most were read back once before, a few never. The last check reads the whole ledger and
+  the eight kept files.
+- After F3 no restart of the daemon comes before the last check: what is written after F3 is checked only through the living daemon.
+
+## What was attacked and held
+
+1. **The verdict**, planted in a whole evidence folder with new sums: FAIL for a ledger in another order, without its first or last
+   entry, with one byte changed, a data byte changed, two files swapped. INCONCLUSIVE for the last round gone from volume and log
+   together, the log or the whole `workload/` of another run of the same name, a watcher killed without an end, away for five
+   minutes, an empty `ended`, a changed plan, every step of Rocky's clock from 10 s on. PASS only inside the stated tolerances.
+2. **The ledger.** In 20 and 60 rounds each ACK had exactly its own write, `fsync` and rename right before it. Each of the first eight
+   `fsync`s failed once: no ACK, and the check says "not known". Each of 60 entries removed or changed, each kept file changed: always `fail`.
+3. **Smoke, load, unload:** SIGKILL to the driver behind every single line of its journal (not only at calls), then the same step again,
+   and `cleanup`: about 75 cuts. No mount, unit or export was left; `load` never began twice; no `watch` after a smoke that did not pass.
+4. **The pair:** the real watcher against two real VMs: quiet is CLEAN; its own standstill of 66 s and a step of the FreeBSD clock
+   are INTERRUPTED; a run without its end line, and one of another boot, are INTERRUPTED. P1 and P2 are the exceptions.
+5. **Real hosts:** another address, `HostName`, a jump and the lab's names are refused at every call. B1, H1, H2 are the exceptions.
+
+## The real run
+
+Two QEMU VMs in a container without KVM (slow, loopback only), FreeBSD 15.1 and Rocky 9.9, set up by the page; a stand-in for
+`systemd-inhibit`. `--dry-run` passes. Run 1 (`8431be6a`) ended at `prepare` by A2, and its `cleanup` by A3. Run 2 (`4a38de64`, with `socat`
+and the folder made by hand) is still going; its result follows here.
