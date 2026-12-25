@@ -3,7 +3,7 @@
 > **What:** part 12 of [Ownership, fencing and takeover](../Takeover.md), written on 2026-12-25 (task `ad5`, T6 step 1): how a controller asks
 > a node for `D3`, `D4`, `C1` and `C2`, who may ask, how a node refuses, the session for it, and the steps in which it is built. **All of it is behind the key `all_origin_takeover`, which is off.** The table of the steps says what is built.
 > **When:** before building or reviewing any step of T6, or a controller that asks nodes (T9). **Sections:** Scope; The three messages; Refusals;
-> Who may ask; A request at the node; The registry revision; Sizes; One request at a time; The takeover session; A restarted node; A stored answer holds the node; What a node says of its frames; Gates that stay stopped; What the asker does; The steps of T6; The slices of step 6; Open. This summary is not normative; the text below decides.
+> Who may ask; A request at the node; The registry revision; Sizes; One request at a time; The takeover session; A restarted node; A stored answer holds the node; The one door; What a node says of its frames; Gates that stay stopped; What the asker does; The steps of T6; The slices of step 6; Open. This summary is not normative; the text below decides.
 
 *Decided 2026-12-25 under the owner's delegation; the owner may override.* Where this part says that something is so today, the code was read for it.
 
@@ -76,7 +76,7 @@ So the node says since when and with which last error, and **status shows both a
 1 to 7 are the reasons of the code (`participant.Reason`), with the same numbers.
 
 **`PERSON`:** 1 `damage`, 2 `newer-format`, 3 `store-full`, 4 `store-failed`, 5 `promise-gone`, 6 `other-request` (the key was answered for other bytes), 7 `unknown-predecessor` (P6's `UNKNOWN_PREDECESSOR`), 8 `coordination-denied`,
-9 `coordination-unreadable`, 10 `revision-ahead`, 11 `attempt-unknown` (etcd answered and has no such attempt), 12 `other`: every error without a name of its own. The controller holds with `NEEDS_OPERATOR(<node>:<reason>)`.
+9 `coordination-unreadable`, 10 `revision-ahead`, 11 `attempt-unknown` (etcd answered and has no such attempt), 12 `other`: every error without a name of its own, 13 `emergency` ([the door](#the-one-door)). The controller holds with `NEEDS_OPERATOR(<node>:<reason>)`.
 After the cause is gone the same request may be sent again; the node decides afresh.
 
 *A refused certificate* is 8 only if **every** endpoint refused (review, finding 9; built with step 3). If some did, it is `NOT_YET(coordination)` and `Detail` says how many and why: one member with a wrong certificate passes by itself
@@ -196,7 +196,7 @@ nothing of that kind, and nobody may read it as a revocation. When R17's handsha
   With the two thirds that the [node may take](#one-request-at-a-time) a twelfth is left for the way there and back, 2.5 s by default. The session itself refuses the ask, by a name that says "open a new one", so no asker can forget it. All nodes have the same read timeout; it is no key.
 - **Rights.** None come from it. It carries kinds 49 to 51 and nothing else, and no other session carries these. **An ask goes only the way of the dial, an answer or a refusal only back.** The transport itself holds these two rules.
   **The Authorizer is not asked and is told nothing of the session:** it decides under an installed authority, which this session must not need. So it binds no launch, declares no role and learns no revocation. Who may ask is [the node's](#who-may-ask) to check, for each request.
-  *For step 6:* the emergency gate shuts a peer out by the Authorizer **and by a pin that no launch has**. This session sees neither: a barred peer gets in, and its session of before goes on. A node in an emergency has to [refuse by itself](#open) (C31, slice 6b).
+  *For step 6:* the emergency gate shuts a peer out by the Authorizer **and by a pin that no launch has**. This session sees neither: a barred peer gets in, and its session of before goes on. A node in an emergency [refuses by itself](#the-one-door) (C31).
 - **Its own type.** The session is handed out by an accept of its own and is no `Conn` to its user. So no code that opens normal sessions can get it by mistake.
 
 ## A restarted node
@@ -224,6 +224,20 @@ Slice 6a. Every answered step has stopped the rights under the predecessors that
 - **Without `all_origin_takeover` too,** whatever other keys are set: whoever takes the key away must not open the gates. There the node only looks: it makes no directory, takes no lock, syncs and changes nothing, and without a store it does what it did before. With the key it asks the store that it has open; a store that does not open refuses the start, as before.
 - **The node runs on** as one without an authority. With the key the reason is `GATES_STOPPED` or `ANSWER_UNREADABLE`, and it completes its floor, so that it can take a promise. Without the key each try to install says why in the log, and the start touches no promise floor.
 - What it could not read without the key it reads again at the next try; with the key it stays unread until the next start, as for the attempt that it blocks.
+
+## The one door
+
+Slice 6b. Every ask goes to the steps through one door, `participant.Door`, whoever sends it: a session, or the controller at its own node. In this order:
+
+1. **An emergency refuses** (C31), before anything is looked at: all four steps, and stored answers too, on any session, also one from before. That is so while the boot gate found an active emergency, and while the gate's mode is not normal, so also while it denies all or has no policy yet. `PERSON(emergency)`.
+   The mode is asked again before an answer goes out. A step that an emergency overtakes ends, and its answer is kept and not given. A node without the boot gate knows of no emergency; it serves in one, and answers too.
+2. **An install shuts the door** (C28). Every way to an authority shuts it first, a transition too, then looks for a [stored answer](#a-stored-answer-holds-the-node), and only then installs. An ask in that time is refused before any look: `BUSY`, with the install in `Detail`.
+   The other way round, an ask that runs keeps the install out. Neither waits for the other: the install is tried again, and the node says `BEING_ASKED`.
+3. **A node with an authority has no steps** until 6i: `PERSON(other)`. After an install the steps are gone; after one that failed they are there again.
+
+**An ask that stopped rights holds its launch, also without a stored answer.** What was stopped stays stopped, so this launch does not install that authority again (`GATES_STOPPED`). The next launch asks the disk only: nothing was answered.
+
+**Nobody goes round it.** Outside of its package the steps cannot be made or asked but by a `Door`, and none is made without a function that tells of an emergency. A test lists who makes a door, who opens the answer store, who uses the door of a node and who puts an authority in place; a slice that adds one has to change that list, in its review.
 
 ## What a node says of its frames
 
@@ -307,14 +321,14 @@ Cut on 2026-12-25. Each is a change and a review of its own, behind the key, and
 | # | Slice | Due in it | Shown by |
 | --- | --- | --- | --- |
 | 6a | **A stored answer holds a restarted node**, with and without the key, also a damaged one: [rules](#a-stored-answer-holds-the-node). **Built** 2026-12-25: `participant/gates.go`, `normalnode/stopped_gates.go`, asked by every install | **C29** | each step stored; damage of each kind; each key off; a power cut; no store: nothing written |
-| 6b | **One door to the steps**, which nobody uses yet. It refuses at a node in an emergency, active or with the gate denying all, for all four steps and for stored answers too, by a name of its own (`PERSON`, a new reason). It shuts out an install: the steps are forgotten first, under a lock that every step takes, and then a stored answer is looked for. A node with an authority gets no steps: `PERSON(other)` | **C31, C28** | the real gate, active and denying all, with a session of before; a `D3` at every point of an install |
+| 6b | **One door to the steps**, which nobody uses yet: [rules](#the-one-door). It refuses in an emergency and shuts out an install | **C31, C28** | the real gate, active and denying all, with a session of before; a `D3` at every point of an install |
 | 6c | **The refusals by name:** one function from an error of the door to the body of kind 51, always one that the codec takes; `Kept` over all predecessors; `R > own` as `revision-ahead`, before any effect. Whoever reads `registry-revision` or `revision-ahead` is told what the way out costs | **C23, C24, C16** (its text is in [the registry revision](#the-registry-revision)) | every row of the tables of [Refusals](#refusals) from its real error; joined and long errors; `Kept` and `Own` never 0 |
 | 6d | **Who may ask:** the reads of etcd and the comparison, as a point of its own, at all four steps, before the first effect | **C19** | each row of [Who may ask](#who-may-ask); refused **at `D3` too**; the sender's launch, not only its node; etcd away before the first check and after it |
 | 6e | **The rights of a serving node are made at its install, and the origin's choice hangs on them.** On every node: grant taken, fragment, choice and result of its own origin run between `Admit` and its end. Not a DECLINE, which [part 8](08-rc01-close-and-notes.md) allows after the close | rights joined to the paths, first half | `Stop` at every point of a write; nothing passes after it, and `Drain` waits for what had begun |
-| 6f | **The sequencer's gate hangs on its right.** On A: reservation, grant, selection, publication and the acceptances of its memory role, also those that are sent again or that a sweep, a snapshot, a checkpoint or a retirement begins. Its text lists every caller of the stream first, and says for each whether it holds the right; also whether A may answer reads after `D3`, as the view domain is no right of these steps. B's own memory role is not built; it joins when it is | rights joined, second half | as 6e, for each caller of that list; a writer that is not on it fails a test |
+| 6f | **The sequencer's gate hangs on its right.** On A: reservation, grant, selection, publication and the acceptances of its memory role, also those that are sent again or that a sweep, a snapshot, a checkpoint or a retirement begins. Its text lists every caller of the stream first, and says for each whether it holds the right. **After a `D3` the old A answers no reads either** (decided 2026-12-25): a successor may have newer writes. So its reads hang on this right too, those of its own clients and those that others send it. B's own memory role is not built; it joins when it is | rights joined, second half | as 6e, for each caller of that list; a writer that is not on it fails a test |
 | 6g | **The ledger of a serving node and the issued frontier:** `Preserve` and `Last` after the drain of 6e and 6f; the grant gate's `Flush` gives A's issued frontier, which is 0 today | the ledger of a serving node; the frontier | the frontier against every grant that was sent; frames pending; an uncertain grant gives no answer |
 | 6h | **The status:** [gates that stay stopped](#gates-that-stay-stopped), and for each reason of a held node what a person does; `error` holds more than the first of several | **C15, C30** | after a restart of the controller and of the node; etcd away |
-| 6i | **The door opens at a serving node:** its steps with the rights of 6e and 6f and the ledger of 6g, the place, `BUSY`, the limit and the end with the session, over a fake carrier. A node that runs can store a `D3` from here on, if something asks it; in the daemon nothing does. **Not before 6a, 6b, 6e and 6f are merged** | nothing new; it is where C28, C29, C31 and the joined rights begin to matter | a `D3` in the middle of writes, then a restart; two askers; a stuck write; the asker's end at each point |
+| 6i | **The door opens at a serving node:** its steps with the rights of 6e and 6f and the ledger of 6g, the place, `BUSY`, the limit and the end with the session, over a fake carrier. The [way out of an unreadable answer](#open) is written before. A node that runs can store a `D3` from here on, if something asks it; in the daemon nothing does. **Not before 6a, 6b, 6e and 6f are merged** | nothing new; it is where C28, C29, C31 and the joined rights begin to matter | a `D3` in the middle of writes, then a restart; two askers; a stuck write; the asker's end at each point |
 | 6j | **The daemon reads asks from the takeover session** and sends the reply. **The last one, after all others** | nothing new | [A request at the node](#a-request-at-the-node), point by point, over a real connection; the daemon with and without the key |
 
 **What each needs:** 6c needs 6b's name; 6d stands alone; 6f needs 6e; 6g needs both; 6h needs 6a and 6d; 6i needs 6a to 6g; 6j needs all. A slice that finds that it needs more than this says so instead of building it.
@@ -323,10 +337,8 @@ Cut on 2026-12-25. Each is a change and a review of its own, behind the key, and
 
 - **Nothing joins the rights that `D3` stops to the paths that serve.** No append, choice or acceptance of the daemon runs between `Admit` and its end today; only tests do that. A node without an authority has no such path. At a node that serves, a `D3` that is
   answered without it would be a false answer, so there the steps do not exist until 6i. **Due in 6e and 6f.**
-- **An install over an answered `D3` (C28).** `installOrHold` forgets the steps of the held node only after the install, so a `D3` between its last look and the install would be stored and answered, and then the node would have its rights. **Due in 6b.** A promise in the same place is safe: the `Authorizer` asks the floor under its lock.
 - **What to do for each reason of a held node (C30)** stands neither in the status nor here: `STORE_FAILED` needs a restart, `CLOSED` and `GATES_STOPPED` only a successor, `NO_AUTHORITY` the file. And `error` is cut at 120 bytes, mostly inside the first of several. **Due in 6h.**
-- **A node in an emergency (C31)** answers none of the four steps, on any takeover session, also one from before, and hands on no stored answer. It says so by a name of its own. **Due in 6b;** the test uses the real gate, active and denying all, not a pin set by hand.
-- **An answer that cannot be read holds every authority, a successor too,** and nothing here ends that but a person. Its rule comes with the installation of a successor (T12) or the operator's part of T9; until then the node stays out.
+- **An answer that cannot be read holds every authority, a successor too.** That stays so (decided 2026-12-25), and nothing here ends it but a person. **What a person does is written before 6i;** until then the node stays out.
 - **Whoever first uses the last frame or the *none* of a `C2` (T9)** takes neither for a frontier or for absence (C32). The text says so everywhere since 2026-12-25; the code that reads it is still to come.
 - What completes a `C2` that has no last frame (T9), and the format in which the controller keeps answers, `Kept` and the first `NOT_YET` (T9).
 - The query of `D1`, reports, frames and `I3` on such a session: bit 0 and other `features` values, decided with T8 to T12. Kinds 52 to 55 are free for them.
