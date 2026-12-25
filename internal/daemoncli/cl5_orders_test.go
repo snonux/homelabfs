@@ -454,28 +454,29 @@ func cl5Base(t *testing.T) *cl5Orders {
 	return o
 }
 
-// all walks every order of steps twice, with A's third frame on B and without.
-func (o *cl5Orders) all(steps []string, orders int) {
-	t := o.s.t
-	back := o.keep()
+// cl5AllOrders walks every order of steps twice, with A's third frame on B and without. The two
+// walks have a cluster each and run beside each other and beside the other tests that say so
+// (REVIEW-cl5.md, part 3: the same orders in less time).
+func cl5AllOrders(t *testing.T, l1 bool, steps []string, orders int) {
+	t.Parallel()
 	for _, reached := range []bool{true, false} {
-		back()
-		walked := 0
-		o.reached, o.planned, o.refused, o.seen, o.walked = reached, map[string]int{}, 0, map[[sha256.Size]byte]bool{}, 0
-		o.walk(nil, steps, &walked)
-		t.Logf("A's frame reached B: %v. %d orders over %d different states; repairs planned by node %v, refused %d", reached, walked, o.walked, o.planned, o.refused)
-		if t.Failed() {
-			return
-		}
-		// Without the frame at B there are honest repairs, of each node; with it there is none of A's journal.
-		if honest := o.planned["A"] > 0 && o.planned["B"] > 0 && o.planned["C"] > 0; walked != orders || o.refused == 0 || honest == reached || reached && o.planned["A"] > 0 {
-			t.Errorf("the test shows too little or too much: %d orders, planned %v, refused %d", walked, o.planned, o.refused)
-		}
+		t.Run(fmt.Sprintf("A's frame reached B: %v", reached), func(t *testing.T) {
+			t.Parallel()
+			o := cl5Base(t)
+			o.l1, o.reached, o.planned, o.seen = l1, reached, map[string]int{}, map[[sha256.Size]byte]bool{}
+			walked := 0
+			o.walk(nil, steps, &walked)
+			t.Logf("%d orders over %d different states; repairs planned by node %v, refused %d", walked, o.walked, o.planned, o.refused)
+			// Without the frame at B there are honest repairs, of each node; with it there is none of A's journal.
+			if honest := o.planned["A"] > 0 && o.planned["B"] > 0 && o.planned["C"] > 0; !t.Failed() && (walked != orders || o.refused == 0 || honest == reached || reached && o.planned["A"] > 0) {
+				t.Errorf("the test shows too little or too much: %d orders, planned %v, refused %d", walked, o.planned, o.refused)
+			}
+		})
 	}
 }
 
 func TestCl5K1AllOrders(t *testing.T) {
-	cl5Base(t).all([]string{"loss", "mark", "start", "catch up", "mark", "repair"}, 360)
+	cl5AllOrders(t, false, []string{"loss", "mark", "start", "catch up", "mark", "repair"}, 360)
 }
 
 // REVIEW-cl5.md, L1 (docs/spec/Checkpoints-W3-daemon-retention.md, "A disk that noted a loss proves, or
@@ -486,7 +487,5 @@ func TestCl5K1AllOrders(t *testing.T) {
 // new journal, which is the proof that a noted disk needs. After every step of every order: no
 // repair plans to set aside a frame that another node had synced or that a client was told.
 func TestCl5L1AllOrders(t *testing.T) {
-	o := cl5Base(t)
-	o.l1 = true
-	o.all([]string{"loss", "note", "catch up", "start", "loss", "repair"}, 360)
+	cl5AllOrders(t, true, []string{"loss", "note", "catch up", "start", "loss", "repair"}, 360)
 }
