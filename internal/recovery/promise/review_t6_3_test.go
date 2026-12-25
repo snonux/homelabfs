@@ -57,7 +57,7 @@ func TestReviewT63EveryEndpointRefuses(t *testing.T) {
 	}{
 		"two causes":                       {[]string{refusing, stranger}, true, "every endpoint refused"},
 		"one refuses in time, one late":    {[]string{refusing, slow(t, refusing, 300*time.Millisecond)}, true, "every endpoint refused"},
-		"one refuses after the read ended": {[]string{refusing, slow(t, refusing, 2*time.Second)}, false, "1 of 2 endpoints refused"},
+		"one refuses after the read ended": {[]string{refusing, slow(t, refusing, 2*daemonRead)}, false, "1 of 2 endpoints refused"},
 		"one bad member, one that is late": {[]string{refusing, stranger, slow(t, good, 300*time.Millisecond)}, false, ""},
 		"a bad member and a good one":      {[]string{stranger, good}, false, ""},
 	} {
@@ -89,7 +89,9 @@ func TestReviewT63EveryEndpointRefuses(t *testing.T) {
 				t.Fatalf("named %d times", named)
 			}
 			t.Logf("named %d of 5 times", named)
-			_, err := readerWithin(t, own, true, long, c.endpoints...).GetGrant(t.Context(), l1.Volume)
+			// One read alone has to name an endpoint, so it has a daemon's time: when no handshake ends
+			// within the read, it rightly names none.
+			_, err := readerWithin(t, own, true, daemonRead, c.endpoints...).GetGrant(t.Context(), l1.Volume)
 			if c.says == "" && !errors.Is(err, coord.ErrNotFound) || c.says != "" && !strings.Contains(err.Error(), "endpoint") {
 				t.Fatalf("the read says %v", err)
 			}
