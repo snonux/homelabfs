@@ -126,3 +126,51 @@ func TestM1VerifyRefusesAPairWhoseBDoesNotBuildTheOneOrder(t *testing.T) {
 		}
 	}
 }
+
+// C1 of the review of 4d-5. If two eligible launches build the one order, they are the
+// pair, the first of them A: an A that does not build it would leave runs off although
+// two others could order. If only one does, it is B, as before.
+func TestM1PrefersAPairThatCanOrder(t *testing.T) {
+	nodeC := fill[record.UUID](0xc1)
+	for name, c := range map[string]struct {
+		has        map[record.UUID]bool
+		candidates []record.UUID
+		a, b       record.UUID
+	}{
+		"the first does not, the two others do":  {map[record.UUID]bool{nodeB: true, nodeC: true}, []record.UUID{nodeA, nodeB, nodeC}, nodeB, nodeC},
+		"the second does not, the two others do": {map[record.UUID]bool{nodeA: true, nodeC: true}, []record.UUID{nodeA, nodeB, nodeC}, nodeA, nodeC},
+		"all three do":                           {map[record.UUID]bool{nodeA: true, nodeB: true, nodeC: true}, []record.UUID{nodeA, nodeB, nodeC}, nodeA, nodeB},
+		"only the third does":                    {map[record.UUID]bool{nodeC: true}, []record.UUID{nodeA, nodeB, nodeC}, nodeA, nodeC},
+	} {
+		m := orderMat(t, newNodes(t), c.has, c.candidates...)
+		p, ok := decodePair(SortEvidence(choose(t, m).Evidence))
+		if !ok || p.A.Node != c.a || p.B.Node != c.b {
+			t.Fatalf("%s: pair %+v %v", name, p, ok)
+		}
+	}
+}
+
+// V1 of the review of 4d-5. With the option a recorded pair is read again whole: each of
+// A and B must be the launch that answers now and still eligible, and B must build the
+// one order.
+func TestM1VerifyReadsBothOfThePairAgain(t *testing.T) {
+	for name, c := range map[string]struct {
+		node   record.UUID
+		mutate func(*NodeStatus)
+	}{
+		"B is not ready":               {nodeB, func(st *NodeStatus) { st.Ready = false }},
+		"A is not ready":               {nodeA, func(st *NodeStatus) { st.Ready = false }},
+		"another launch answers for A": {nodeA, func(st *NodeStatus) { st.Launch.Incarnation = fill[record.UUID](0x78) }},
+		"B has no disk identity":       {nodeB, func(st *NodeStatus) { st.Disk = record.UUID{} }},
+	} {
+		n := newNodes(t)
+		m := orderMat(t, n, map[record.UUID]bool{nodeB: true}, nodeA, nodeB)
+		ev := SortEvidence(choose(t, m).Evidence)
+		st := n.status[c.node]
+		c.mutate(&st)
+		n.status[c.node] = st
+		if ok, err := m.Verify(context.Background(), Request{Step: stepOf(t, codeM1)}, ev); ok || err != nil {
+			t.Fatalf("%s: verified %v, %v", name, ok, err)
+		}
+	}
+}
