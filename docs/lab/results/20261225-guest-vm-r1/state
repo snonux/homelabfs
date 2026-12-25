@@ -1,0 +1,15 @@
+1798220494 plan passed
+1798220517 facts passed
+1798220568 install started
+1798220617 install passed
+1798221000 window started
+1798221029 guest-end passed
+1798221056 two-guests passed
+1798221062 duplicate passed
+1798221090 end-reboot passed
+1798221103 end-shutdown passed
+1798221130 end-stop passed
+1798221130 window passed
+1798221162 finish passed
+1798221169 after passed
+1798221196 uninstall passed

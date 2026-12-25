@@ -1,0 +1,6 @@
+=== RUN   TestRealClient
+    client_freebsd_amd64_test.go:34: launch: bhyve/1 hfs-test1 HOST BOOT 1278667000 84081 259503719874000
+    client_freebsd_amd64_test.go:37: the chain took 41.012419ms and says: <nil>
+--- PASS: TestRealClient (0.04s)
+PASS
+SAYS proved

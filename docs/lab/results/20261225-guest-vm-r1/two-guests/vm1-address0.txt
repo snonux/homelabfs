@@ -1,0 +1,6 @@
+=== RUN   TestRealClient
+    client_freebsd_amd64_test.go:34: launch: bhyve/1 hfs-test1 HOST BOOT 1278667000 84081 259503719874000
+    client_freebsd_amd64_test.go:37: the chain took 16.789673ms and says: vmproc: the VM is not proved to be the NFS client: 172.31.253.11 is behind tap0, which PID 82507 opened; hfs-test1 is PID 84081
+--- PASS: TestRealClient (0.02s)
+PASS
+OK VM 1 with the address of VM 0: wrong
