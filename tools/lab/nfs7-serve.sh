@@ -140,8 +140,15 @@ fail() {
 now() { date +%s; }
 # beat: the heartbeat, whole or not at all (task vk5). Written in place it is
 # empty between the shell's truncation and date's write; a dead-man's tick
-# that read it then took it for 0 and failed a healthy volume.
-beat() { now >"$VOL/heartbeat.new" && mv "$VOL/heartbeat.new" "$VOL/heartbeat"; }
+# that read it then took it for 0 and failed a healthy volume. Each writer
+# has a temporary file of its own (review vk5, W9): the driver and the
+# canary's watcher both write, and with one name the second emptied the file
+# that the first then put in place.
+beat() {
+	if now >"$VOL/heartbeat.new.$$" && mv "$VOL/heartbeat.new.$$" "$VOL/heartbeat"; then return 0; fi
+	rm -f "$VOL/heartbeat.new.$$"
+	return 1
+}
 stamp() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 journal() {
 	[ "$APPLY" = 1 ] || return 0

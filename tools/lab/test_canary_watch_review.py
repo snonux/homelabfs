@@ -249,7 +249,6 @@ class DeadMan(tw.Real):
         self.assertTrue((self.w / 'ended').exists(), 'the watcher did not see the limit')
         self.assertIsNotNone(took, 'over the limit, and nothing ended the volume')
 
-    @gap
     def test_two_writers_of_the_heartbeat(self):
         """W9: both write heartbeat.new. While the first is between its write and its rename, the second
         empties the same file: the rename puts an empty heartbeat in place, and the dead-man reads 0."""

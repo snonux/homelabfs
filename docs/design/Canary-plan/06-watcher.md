@@ -142,7 +142,8 @@ lab's jail) and ends in one `RESULT` line. It changes nothing but a new director
 the file is empty, a tick of the dead-man that read it then took it for 0 and failed the volume. The watcher's
 real-time tests showed it on btrfs (one run in three, at a heartbeat a second). With a heartbeat every 10 s and a tick
 every 5 s for 24 hours it would have ended a real canary more often than not. Cured in `nfs7-serve.sh` itself, for its
-three writers: the heartbeat is written beside and renamed into place (`beat`). No output of it changed. Its own tests
+three writers: the heartbeat is written beside and renamed into place (`beat`), each writer with a temporary file of
+its own (`heartbeat.new.PID`; review vk5, W9: the driver and the watcher both write). No output of it changed. Its own tests
 (`test_nfs7_tools.py`, 112) pass; that tool has an independent review, which this change needs too.
 
 ## Defaults taken

@@ -1194,7 +1194,8 @@ class Real(unittest.TestCase):
     def test_every_writer_of_the_heartbeat_renames_it(self):
         text = (HERE / 'nfs7-serve.sh').read_text()
         self.assertEqual(re.findall(r'>\s*"\$VOL/heartbeat"', text), [])
-        self.assertEqual(text.count('now >"$VOL/heartbeat.new" && mv "$VOL/heartbeat.new" "$VOL/heartbeat"'), 1)
+        self.assertEqual(text.count('now >"$VOL/heartbeat.new.$$" && mv "$VOL/heartbeat.new.$$" "$VOL/heartbeat"'), 1)
+        self.assertEqual(re.findall(r'heartbeat\.new(?!\.\$\$)', text), [], 'a temporary file that two writers share (review vk5, W9)')
 
     def test_a_killed_watcher_can_be_started_again_in_time(self):
         pid = self.started()
