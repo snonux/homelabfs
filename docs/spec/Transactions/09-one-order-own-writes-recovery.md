@@ -168,7 +168,19 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      `TestAReleasedOwnWriteWhoseFragmentBsDiskLacksIsRefused`,
      `TestAReleasedOwnWriteAtEachPowerCutOfTheNext` (a release, then a power cut of A at each sync of
      the next write), `TestWithoutAsDiskAndBsRAMTheRefusalNamesWhereBsCopyEnds`.
-   - *3c, second step:* the pin (item 4).
+   - *3c, second step, built in part:* the pin in the trim (item 4; `run_partner_pin.go`). With runs,
+     the trim of a copy takes `Replication.partnerPins`: B keeps its copy of A's stream from the first
+     frame of the oldest own slot that it released; a B without roles under the installed authority
+     keeps the whole copy; a stopped or sealed B keeps its pin. A copy of a stream of another
+     authority than the installed one is kept whole by every node with runs, which is more than the
+     rule asks for: such a node cannot tell who was A and B then.
+     Tests: `TestBPinsItsCopyOfAsStreamFromTheOldestReleasedSlot`,
+     `TestTheTrimOfBsCopyOfAsStreamTakesThePin`.
+     *Not built:* the two ends of the pin (a checkpoint of A's closure on B's disk; a successor that
+     serves) and its bound (`Limits.PartnerPin`, `PIN_FULL`, the status). Until they are, a pin only
+     grows: the copy fills to its cap, its frames are `Blocked` there as at every full copy, and
+     nothing is dropped. That costs room and no safety, and is one more reason why no daemon sets
+     runs.
 
 Open, with the default taken: whether the successor answers a retried own write with the bytes of the
 first reply (default, built in 3b: no; it refuses the repeat by operation identity, as the ledger does for
