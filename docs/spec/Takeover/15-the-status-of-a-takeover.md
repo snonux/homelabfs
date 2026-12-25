@@ -16,7 +16,7 @@ What a node with `all_origin_takeover` shows a person of a takeover, and what th
 | `RETIRED` | Only the authority that the loss record made way for |
 | `GATES_STOPPED` | The node **answered** a step, and the answer is on its disk: [only a successor](12-participant-messages.md#a-stored-answer-holds-the-node). A restart opens nothing |
 | `GATES_STOPPED_UNANSWERED` | This launch stopped the gates and **stored no answer** (C41). If the attempt goes on, its controller asks again: wait. If it is given up, **a restart of this daemon** ends it. The controller's own daemon is not restarted while its attempt runs |
-| `ANSWER_UNREADABLE` | The file from a copy, then a restart. Never remove it: that opens gates that an answer may have stopped |
+| `ANSWER_UNREADABLE` | The file from a copy, then a restart. Never remove it: that opens gates that an answer may have stopped. [What else there is](#an-answer-that-cannot-be-read) |
 | `BEING_ASKED` | Nothing. It passes |
 | `QUARANTINED` | The promise floor is damaged. Keep its files; a person looks. The file from a copy, then a restart |
 | `STORE_FAILED` | A write of the promise store or of the answers has an uncertain end. See to the disk, then **restart this daemon**: only a new start finds out what is there |
@@ -27,6 +27,22 @@ What a node with `all_origin_takeover` shows a person of a takeover, and what th
 | `OTHER` | `error` and the log say what failed |
 
 **A restart is said only where it helps.** One exception to each of them: the node of B, while A's disk cannot be read. [What B retained](14-the-rights-of-a-serving-node.md#bs-memory-of-transactions) is in its RAM only and goes with the launch.
+
+## An answer that cannot be read
+
+C34. The node holds every authority, a successor too, for nobody knows what was answered, and about whom. **To remove the file is to say that nothing was answered: it opens the gates.** So a person has two ways, and else the node stays out. The other two nodes go on without it.
+
+1. **The file from a copy** of this control directory, a snapshot or a replica, **that has this very file.** One from before it was written has no such file and is no copy: it opens the gates like removing it. Only the file is put back, never the whole directory, as the promises in it are then older than what the node answered. Then restart the daemon.
+2. **A successor that is proved.** The file's directory has the ID of its attempt. All of this must hold:
+   - etcd still has the record `transitions/<attempt>`, and it lists the predecessors;
+   - the volume is served by a later authority, whose install the other two nodes show in their status;
+   - `all_origin_authority` of this node names that authority, and it is **none** of the listed predecessors, for a second takeover may have asked about the first one's successor.
+
+   Then the gates that open are those of an authority which this node never installs again. Stop the daemon, take a snapshot of the control directory, **move the file out of it to a place where it is kept,** and start the daemon. If one of the three cannot be shown, this way is closed.
+
+**That the launch which answered is over is not enough by itself.** Once the [exclusion](08-rc01-close-and-notes.md#t2-close-per-launch) of every launch of this node that may have answered is recorded in the attempt, the attempt counts on that and no longer on the answer, and a later launch is asked for itself. But nothing records an exclusion or shows one yet (T9, T12), so nobody can prove it today, and nobody goes this way.
+
+A directory or a file of a **newer version** is not damaged: it needs the newer build. A promise file is [never edited or removed](12-participant-messages.md#the-registry-revision), whatever this section says.
 
 ## Attempts
 
