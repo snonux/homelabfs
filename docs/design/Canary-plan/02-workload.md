@@ -12,7 +12,7 @@ Off the lab, 2026-12-24. Nothing here starts by itself, and both tools refuse a 
 | `tools/lab/canary_smoke.py` | The fixed smoke list (step 2): six workloads, the clean restart, three checks after it; 15 min and 2,000 operations. `list`, `commands`, `evaluate` |
 | `tools/lab/canary-client.py` | `paced`: the round every 5 min (step 3). `check`: the volume against the log outside it |
 | `tools/lab/test_canary_smoke.py`, `test_canary_client.py` | Their tests, with the real workloads on a local directory |
-| `tools/lab/test_canary_review.py`, `test_canary_review2.py`, `test_canary_review3.py` | The review's attacks of its three looks (`REVIEW-sk5.md` on the branch `sk5-review-1`), ordinary tests since its conditions C1 to C5 and D1 to D7 were met. Six of the second look make real mounts and need root and a mount namespace |
+| `tools/lab/test_canary_review.py`, `test_canary_review2.py` to `4.py` | The review's attacks of its four looks (`REVIEW-sk5.md` on the branch `sk5-review-1`), ordinary tests since its conditions C1 to C5 and D1 to D10 were met. Six of the second look make real mounts and need root and a mount namespace |
 | `internal/daemoncli/canary_round_test.go`, `review_canary_round_test.go` | The cost of a round, and of a round with a check, in history operations, against `nfs-serve` |
 
 Tests: `python3 -B -m unittest discover -s tools/lab -p 'test_canary_*.py'` (6 min, most of it the random attacks of the second look); the quick set does not run them. The
@@ -36,12 +36,19 @@ ends the lifetime as `unknown`.
 **A list alone never says "missing".** The names are listed through an open of their own each time. A name that the
 log wants, `ledger` included, and the list lacks is also opened by its name. Missing is what both say. If they
 differ, both are looked at again, three times in all, and then that name is `unknown`; without the ledger nothing
-more is written. A name that only the list has is read and found gone. Linux' own `.nfsXXXX` name, which a removed
-file keeps while a process on the client has it open, is `unknown` while it is there and never written as `FAILED`.
+more is written. A name that only the list has is read and found gone. If only the open finds a file, its bytes are
+still judged: wrong ones are `fail`. If the list lacks it and the open says ESTALE, a lifetime, which holds an old
+directory, says `unknown`; `check`, which opens the directory anew, says `fail`: that is the proof, and the last check
+on a fresh mount gives it. Linux' own name for a removed file that a process on the client still has open, `.nfs` and
+24 hex digits, is `unknown` while it is there and never written as `FAILED`, if it holds the 4 KiB of one of the run's
+rounds; any other file of such a name is foreign, `fail`.
 
 **The log outside the volume** begins with the run's identity. It gets `INTENT` before a round, `ACK` after each step
-that the volume acknowledged (ledger, file, remove), `END` after the round, and `FAILED` when a check in a lifetime
-fails; every line has its own checksum, every lifetime begins with `START`. A name from the volume is written in
+that the volume acknowledged (ledger, file, remove), `END` after the round. **Before each check and each read-back
+it gets `CHECK`**, synced, and after it the result: `CHECKED pass` or `CHECKED unknown`, `READ`, `READONLY`, or `FAILED`
+and `BAD`, which stay for good. A `CHECK` that no result follows, because the process was killed or the log's disk took
+no more, makes the run `unknown` for good: what was seen is not known. If `CHECK` itself cannot be written, nothing is
+checked or read, and the lifetime ends as `unknown`. Every line has its own checksum, every lifetime begins with `START`. A name from the volume is written in
 ASCII, on one line, whatever it holds. Beside the log, `LOG.run` keeps the identity; a check and every start compare it
 with the log's first line, and a log that is not shown to be this run's is `unknown` and gets no further line. The
 log is known by where it really is, whatever name or link it is given by. The workload holds a lock on the log
@@ -67,12 +74,13 @@ counted (`skipped_rounds`, `SKIP` in the log) and taken off the lifetime's round
 After `fail`, after a volume that cannot be read and after a cut ledger line `paced` writes nothing more. After a cut
 round the next lifetime goes on, and the cut stays `unknown` in every later check. A round removes the old file only
 after `ACK file`, so a round cut before it leaves the old file certain: its loss is `fail`, not hidden by the cut.
-None of these is a failure of the volume, and none is told as one: a log line torn in an open round and ended by
-the next `START` (the round is cut), an error while a round only reads (`RERR`), an error of the log's own disk after
+None of these is a failure of the volume, and none is told as one: log lines torn in an open round, one or several
+in a row, before the next `START` or at the log's end (the round is cut; the line break that ends a torn line is
+written in one call with the `START`), an error while a round only reads (`RERR`), an error of the log's own disk after
 a round's `END` was written, a check beside the running workload (it reads the log before and after the volume, and
 again if it changed), a second workload. A line torn while **no** round was open is another matter: what it said, a
-`FAILED` perhaps, is lost, so the run is `unknown` from then on, for good. A failed check stays `fail` in the
-lifetime's RESULT also if the log could not take its line or the last look no longer shows it. Smoke: a workload whose operations took
+`FAILED` perhaps, is lost, so the run is `unknown` from then on, for good. A failed check and a wrong read-back stay
+`fail` in the lifetime's RESULT also if the log could not take their line or the last look no longer shows it. Smoke: a workload whose operations took
 longer than its limit is `fail`; `pass` needs exactly one
 `RESULT` line per workload, the last, with `"ok": true`, the hashes read after the restart equal to the written ones, and
 the measured use of the history within 2,000; a missing or cut output and a use that was not given are `unknown`.
@@ -101,8 +109,10 @@ for a check right after the rounds, and **28 for a round with the check after 33
 **For CN5 and CN9.** Names and lists may come from the client's memory while the directory's times do not change, so
 the **last check of a run uses a fresh mount** (unmount, mount, `check`), and one check follows a restart of the
 daemon. CN6 asks for `"direct": true` in the result. The unit's stop time must be longer than one call may wait on a
-hard mount, or SIGKILL cuts the round; a SIGKILL while a line is written between two rounds makes the run
-`unknown` for good. CN6 keeps the RESULT of every lifetime and looks at `skipped_rounds`. CN8 kills the daemon between two rounds: a REMOVE or RENAME whose answer is
+hard mount, or SIGKILL cuts the round; a SIGKILL while a line is written between two rounds, or between a `CHECK`
+and its result, makes the run `unknown` for good. A `check` beside a workload that is checking sees that `CHECK`
+without its result and says `unknown`: run it again. If the client host dies with a file open, its `.nfs` name stays:
+every later check is `unknown` until a person has looked at the file and removed it. CN6 keeps the RESULT of every lifetime and looks at `skipped_rounds`. CN8 kills the daemon between two rounds: a REMOVE or RENAME whose answer is
 lost is sent again and gets ENOENT, which ends the workload with a cut round.
 
 CN9 measures on Rocky's kernel client, for one round after 300 s of quiet, one round with a check, and the smoke:

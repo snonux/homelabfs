@@ -467,7 +467,24 @@ class Lost(Whole):
         lines = (self.ev / 'workload' / 'acks.log').read_text().splitlines(keepends=True)
         start = max(i for i, line in enumerate(lines) if (cc.unseal(line.rstrip('\n')) or '').startswith('START '))
         self.put('workload/acks.log', ''.join(lines[:start] + ['FAILED f-0000\n'] + lines[start:]))
-        self.assertVerdict(ce.INCONCLUSIVE, 'workload', '1 torn line(s) between two rounds')
+        self.assertVerdict(ce.INCONCLUSIVE, 'workload', 'workload/acks.log: line %d was torn between two rounds' % (start + 1))
+
+    def test_a_check_without_its_result(self):
+        """The line that goes before each check and read-back, and nothing after it: what was seen?"""
+        good = (self.ev / 'workload' / 'acks.log').read_text()
+        lines = good.splitlines(keepends=True)
+        texts = [cc.unseal(line.rstrip('\n')) or '' for line in lines]
+        self.assertEqual([t.split()[0] for t in texts[-3:]], ['CHECK', 'CHECKED', 'STOP'])
+        for i, t in enumerate(texts):
+            if t.startswith(('CHECKED', 'READ ')):
+                self.assertTrue(texts[i - 1].startswith('CHECK '), i)
+                self.put('workload/acks.log', ''.join(lines[:i] + lines[i + 1:]))
+                self.assertVerdict(ce.INCONCLUSIVE, 'workload', 'workload/acks.log: line %d: a check (%s) began and its result is not in the log'
+                                   % (i, texts[i - 1][6:]))
+        self.put('workload/acks.log', ''.join(lines[:-1]) + cc.seal('CHECK full') + lines[-1])
+        self.assertVerdict(ce.INCONCLUSIVE, 'workload', 'began and its result is not in the log')
+        self.put('workload/acks.log', ''.join(lines[:-1]) + cc.seal('CHECK full') + cc.seal('CHECKED unknown') + lines[-1])
+        self.assertVerdict(ce.PASS)  # what that check did not know, the lifetime's RESULT and the last check say
 
     def test_skipped_rounds_are_counted(self):
         self.change('workload/paced-01.out', lambda r: r.update(skipped_rounds=1))

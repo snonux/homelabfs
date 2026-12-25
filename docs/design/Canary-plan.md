@@ -292,6 +292,8 @@ Open points, each with the safest default taken. A review may change them.
 | D22 | Memory "rising from hour to hour" (CN6) | the mean of the last full hour more than 32 MiB over the second hour's: `INCONCLUSIVE`, for a person to look at |
 | D23 | Skipped rounds (CN6) | more than one skipped for ten that ran: `INCONCLUSIVE` |
 | D24 | A canary with a cut round (D12) (CN6) | `INCONCLUSIVE`: the last check is `unknown` |
+| D25 | The log cannot take the `CHECK` line before a check or a read-back (CN4) | nothing is checked or read; the lifetime ends as `unknown`. The review's test wanted `fail` for wrong bytes there; they are never seen |
+| D26 | "Gone" is proven (CN4) | by `check`, which opens the directory anew: its list lacks the name and the open says ESTALE. Other errors of the open stay `unknown` |
 | D18 | A read error in a round that only reads (CN4) | that lifetime is `unknown`; a later check that reads everything decides anew |
 
 ## Not checked

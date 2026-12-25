@@ -375,11 +375,11 @@ def log_facts(ev, c, seed):
     """(rounds, lifetimes, round times) of the log of acknowledged writes."""
     lines = ev.lines('workload/acks.log')
     text = '\n'.join(lines) + '\n'
-    rounds, bad, torn = cc.read_rounds(text, seed)
+    rounds, bad, lost = cc.read_rounds(text, seed)
     for b in bad:
         (c.gap if of_the_log(b) else c.fail)('workload/acks.log: %s' % b[len('outside log: '):])
-    if torn:
-        c.gap('workload/acks.log has %d torn line(s) between two rounds: what was said there is not known' % torn)
+    for why in lost:  # a line torn between two rounds, a CHECK without its result: unknown for good
+        c.gap('workload/acks.log: %s' % why)
     if ev.text('workload/acks.log.run') != '%s\n' % cc.ident_of(text):
         c.gap('workload/acks.log.run is not the identity of the log')
     fields = [(cc.unseal(line) or '').split() for line in lines]

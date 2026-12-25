@@ -27,6 +27,9 @@ bytes on any machine. Exit status: 0 `PASS`, 1 `FAIL`, 3 `INCONCLUSIVE`, 2 usage
   read, a `FAIL` in them counts, and the run is `INCONCLUSIVE` at best.
 - **Damage of the log is not a loss.** The workload's check calls a damaged log line `fail`, because on the client the
   log is its only witness. In the evidence that is a changed file: `INCONCLUSIVE`. `FAILED` and `BAD` lines stay `FAIL`.
+- **Unknown for good.** A line of the log torn between two rounds, and a `CHECK` that no result follows
+  ([part 2](02-workload.md)), are `INCONCLUSIVE` whatever the last check says: a failure may have been seen and lost.
+  Every reason is printed; none is taken for "only a cut round".
 - `sums` refuses a second call and a link; `README.md`, the report, is written after the verdict and is not in the sums.
 - A file ending in `.bin`, or holding a private key's first line, makes the run `INCONCLUSIVE`: it does not belong there.
 
@@ -77,5 +80,4 @@ its intent to its result; a failure without a result excuses nothing after its s
 
 No file of a real run exists: every form above is a definition that CN5, CN7 and CN8 build to, and CN9's rehearsal is
 the first to produce them. Whether the watcher can keep to one line a minute in F3, and what Rocky's kernel log looks
-like with times, is not known. The tests ran on ext4 only; they take no order from a directory and list nothing through
-a held directory, but btrfs was not there to run them on.
+like with times, is not known. The tests ran on ext4 and on a real btrfs (a loop device in a mount namespace of its own).
