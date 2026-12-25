@@ -744,13 +744,22 @@ func prefixChecksRest() bool {
 // A leaked file stays open and so is still counted.
 func stableFDs(t *testing.T) []string {
 	t.Helper()
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A daemon reads its own program once for its hash (ownbinary.go), which takes longer
+	// than the quiet time with -race beside load. That file is never one that stays.
+	hashes := func(fds []string) bool {
+		return slices.ContainsFunc(fds, func(s string) bool { return strings.HasSuffix(s, "="+program) })
+	}
 	f, since := openFDs(t), time.Now()
 	for deadline := time.Now().Add(time.Minute); time.Since(since) < 300*time.Millisecond; {
 		if time.Now().After(deadline) {
-			t.Fatalf("open files kept changing for a minute, prefix checks at rest %v: %v", prefixChecksRest(), f)
+			t.Fatalf("open files kept changing for a minute, prefix checks at rest %v, own program open %v: %v", prefixChecksRest(), hashes(f), f)
 		}
 		time.Sleep(10 * time.Millisecond)
-		if rest, g := prefixChecksRest(), openFDs(t); !rest || !slices.Equal(g, f) {
+		if rest, g := prefixChecksRest(), openFDs(t); !rest || hashes(g) || !slices.Equal(g, f) {
 			f, since = g, time.Now()
 		}
 	}
