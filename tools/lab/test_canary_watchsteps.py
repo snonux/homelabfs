@@ -24,6 +24,7 @@ W = RUNDIR + '/watcher'
 #   canary/alive      a daemon of this lifetime lives        canary/deadman   its dead-man runs
 #   canary/failed     nfs7-serve.sh fail reached it          watcher/lock     a watcher runs
 # $T/hoststate/f3/watch-status, if it is there, is what `canary-watch.sh status` prints.
+# The played PIDs have seven digits: a Linux machine with pid_max 4194304 gives such, and FreeBSD's ps knows none over 99999.
 PLAYS = r'''
 def serve():
     name = words[words.index('--name') + 1]
@@ -34,7 +35,7 @@ def serve():
     if words[0] == 'status':
         lives = len([d for d in os.listdir(vol) if d.startswith('life-')]) if os.path.isdir(vol) else 0
         print('VOLUME %s\nJAIL up\nLIFETIME life-%d MODE run' % (vol, lives))
-        print('ALIVE yes PID 910\nRSS 20000' if alive else 'ALIVE no\nRSS -')
+        print('ALIVE yes PID 419910\nRSS 20000' if alive else 'ALIVE no\nRSS -')
         print('SWAP 0\nREADY {"fail_for_good":true}')
         if alive:
             print('NFSSTATUS {"serving":%s,"binary_sha256":"%s","logical_bytes":67108864}' % (
@@ -62,8 +63,8 @@ def serve():
         os.mkdir('%s/life-%d' % (vol, len([d for d in os.listdir(vol) if d.startswith('life-')]) + 1))
         for f in ('alive', 'deadman', 'heartbeat'):
             open(vol + '/' + f, 'w').close()
-        state('ps', add='  900 /bin/sh %s/bin/nfs7-serve.sh deadman --run %s --name %s --apply' % (rundir.replace(root, ''), run, name))
-        state('ps', add='  910 %s/bin/homelabfs nfs-serve --config %s/config.json --disposable-validation' % (rundir.replace(root, ''), vol.replace(root, '')))
+        state('ps', add='  419900 /bin/sh %s/bin/nfs7-serve.sh deadman --run %s --name %s --apply' % (rundir.replace(root, ''), run, name))
+        state('ps', add='  419910 %s/bin/homelabfs nfs-serve --config %s/config.json --disposable-validation' % (rundir.replace(root, ''), vol.replace(root, '')))
         print('+ lifetime: in jail hfsnfs7')
     elif words[0] == 'heartbeat':
         open(vol + '/heartbeat', 'w').close()
@@ -88,7 +89,7 @@ def serve():
 def watch():
     w, vol = rundir + '/watcher', rundir + '/' + words[words.index('--name') + 1]
     minutes, runs = w + '/minutes.jsonl', os.path.isdir(w + '/lock')
-    line = '  950 /bin/sh %s/bin/canary-watch.sh run --run %s --name canary --apply' % (rundir.replace(root, ''), run)
+    line = '  419950 /bin/sh %s/bin/canary-watch.sh run --run %s --name canary --apply' % (rundir.replace(root, ''), run)
     if words[0] == 'status':
         over = '%s/hoststate/f3/watch-status' % T
         if os.path.exists(over):
@@ -97,9 +98,9 @@ def watch():
         dm = os.path.exists(vol + '/deadman')
         def of(name):
             return open(w + '/' + name).read().strip() if os.path.exists(w + '/' + name) else 'no'
-        print('WATCHER %s\nEND - NOW 1\nSTATE -' % ('runs PID 950' if runs else 'no'))
+        print('WATCHER %s\nEND - NOW 1\nSTATE -' % ('runs PID 419950' if runs else 'no'))
         print('ENDED %s\nNOTENDED %s\nREADONLY %s\nSWAPWARNING %s' % (of('ended'), of('not-ended'), of('read-only'), of('swap-warning')))
-        print('DEADMAN %s\nLOCK free\nHEARTBEAT 4 s old; the dead-man\'s time is 120 s' % ('runs PID 900' if dm else 'not seen (deadman.pid: none)'))
+        print('DEADMAN %s\nLOCK free\nHEARTBEAT 4 s old; the dead-man\'s time is 120 s' % ('runs PID 419900' if dm else 'not seen (deadman.pid: none)'))
         print('GUARD ' + ('the watcher' + ('' if dm else '; NO dead-man behind it') if runs else
                           'the dead-man only: the watcher does not run' if dm else 'nobody: the watcher does not run and no dead-man is seen: end the canary by hand'))
         return print('LAST -')
@@ -120,7 +121,7 @@ def watch():
         open(w + '/metrics', 'w').write('homelabfs_history_use{limit="operations"} 12\n')
         open(w + '/watcher.log', 'a').write('began\n')
         state('ps', add=line)
-        print('PASS watcher 950 of %s runs' % run)
+        print('PASS watcher 419950 of %s runs' % run)
     elif words[0] == 'stop':
         if not os.path.isdir(w):
             sys.exit(print('REFUSED no watcher directory ' + w) or 2)
@@ -147,7 +148,7 @@ assert 'watch-' in HOSTS
 WATCH = ('start', 'heartbeat', 'watch-start')
 UNWATCH = ('watch-stop', 'stop', 'watch-finish')
 CHANGING = cs.CHANGING | set(WATCH) | set(UNWATCH) | {'fail', 'stage-canary-watch.sh'}
-STATUS = ('WATCHER runs PID 950\nEND - NOW 1\nSTATE -\nENDED no\nNOTENDED no\nREADONLY no\nSWAPWARNING no\nDEADMAN runs PID 900\nLOCK free\n'
+STATUS = ('WATCHER runs PID 419950\nEND - NOW 1\nSTATE -\nENDED no\nNOTENDED no\nREADONLY no\nSWAPWARNING no\nDEADMAN runs PID 419900\nLOCK free\n'
           "HEARTBEAT 4 s old; the dead-man's time is 120 s\nGUARD the watcher\nLAST -\n")
 
 
@@ -493,7 +494,7 @@ class Look(Rig):
         self.watched()
         for f in ('alive', 'deadman'):
             self.f3(VOL + '/' + f).unlink()
-        (self.t / 'hoststate/f3/ps').write_text('  950 /bin/sh /%s/bin/canary-watch.sh run --run %s --name canary --apply\n' % (RUNDIR, RUN))
+        (self.t / 'hoststate/f3/ps').write_text('  419950 /bin/sh /%s/bin/canary-watch.sh run --run %s --name canary --apply\n' % (RUNDIR, RUN))
         p = self.act('look', '--apply')
         self.assertEqual((p.returncode, p.changing), (1, ['fail']), p.stdout)
         self.assertRegex(p.last, '^RESULT END IT look: no dead-man .*The volume was ended')
@@ -505,7 +506,7 @@ class Look(Rig):
         self.assertEqual(self.act('watch', '--apply').returncode, 0)
         now, j = self.hosts_now(), self.journal()
         p = self.act('status')
-        for line in ('WATCHER runs PID 950', 'GUARD the watcher', 'DEADMAN runs PID 900', 'ALIVE yes PID 910', 'RESULT GOOD look'):
+        for line in ('WATCHER runs PID 419950', 'GUARD the watcher', 'DEADMAN runs PID 419900', 'ALIVE yes PID 419910', 'RESULT GOOD look'):
             self.assertIn(line + '\n' if line != 'RESULT GOOD look' else line, p.stdout)
         self.status(GUARD='nobody: the watcher does not run and no dead-man is seen: end the canary by hand', WATCHER='no')
         p = self.act('status')

@@ -32,7 +32,7 @@
 # - check reads the journal of every canary it finds itself (the review of rk5:
 #   an old checkout's undo can drop a canary's line from the lock).
 # - A canary's dataset is refused while a zrepl job covers it; check says the
-#   line that a person adds.
+#   line and where it is put (the file may be rendered by a configuration tool).
 #
 # Exit status: 0 done or PASS, 1 a point is not true or a STOP, 2 refused, 3 a
 # dry run (it ends with "RESULT DRY RUN ...") or cleanup with a mount left on
@@ -732,7 +732,7 @@ point_B11() {
 		return 1
 	fi
 	if grep -Eq 'a zrepl job selects the dataset|cannot be read with certainty' "$f"; then
-		echo "a zrepl job on f3 covers the canary's dataset. A person adds this line under 'filesystems:' of every job that covers zroot, in /usr/local/etc/zrepl/zrepl.yml on f3, then 'zrepl configcheck' and 'service zrepl restart' (docs/design/Canary-plan/01-dataset-tool.md, the exclusion on f3):"
+		echo "a zrepl job on f3 covers the canary's dataset. This line belongs under 'filesystems:' of every job that covers zroot in f3's /usr/local/etc/zrepl/zrepl.yml. Change it where the file is made: in the configuration tool's source if one renders the file, else in the file; then 'zrepl configcheck' and one 'service zrepl restart' (docs/design/Canary-plan/01-dataset-tool.md, the exclusion on f3):"
 		echo "    $ZREPL_LINE"
 	fi
 	[ "$(cat "$D/f3-dataset.rc" 2>/dev/null)" = 0 ] && [ "$(tail -n 1 "$f")" = 'RESULT DRY RUN create: nothing was done' ] && ! grep -Eq '^(FAIL|REFUSED) ' "$f" && return 0
