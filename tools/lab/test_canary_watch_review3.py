@@ -47,6 +47,7 @@ jail_up() { :; }
 ''' % (RUN, RUN, NAME)
 
     def setUp(self):
+        tw.need_sh(self)
         self.tmp = Path(subprocess.run(['mktemp', '-d', '/var/tmp/canary-proof-XXXXXX'], capture_output=True, text=True).stdout.strip())
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
@@ -59,7 +60,7 @@ jail_up() { :; }
         names = ('mono', 'whole', 'proved', 'send') if tool == 'nfs7-serve.sh' else ('number', 'mono', 'proved')
         last = 'send USR1 "$P" "$T/since" "$K"\n' if tool == 'nfs7-serve.sh' else 'proved "$P" "$(cat "$T/since")" && kill -USR1 "$P"\n'
         script = self.HEAD + ''.join(function(text, n) for n in names) + last
-        p = subprocess.run(['dash', '-c', script], env={'PATH': '/usr/bin:/bin', 'T': str(self.tmp), 'P': pid, 'K': child}, capture_output=True, text=True, timeout=20)
+        p = subprocess.run([*tw.SH, '-c', script], env={'PATH': '/usr/bin:/bin', 'T': str(self.tmp), 'P': pid, 'K': child}, capture_output=True, text=True, timeout=20)
         self.assertNotIn('not found', p.stderr)
         self.assertNotIn('yntax', p.stderr)
         return (self.tmp / 'kills').read_text()
@@ -184,7 +185,7 @@ case "$*" in "-o etimes= -p "*) ! /bin/rm "$FAKE/since-once" 2>/dev/null || exit
         self.assertEqual(main, 'main "$@"')
         (self.r.fake / 'ps-jid').write_text('0\n')
         pid = int((self.vol / 'life-1/server.pid').read_text())
-        p = subprocess.run(['dash', '-s', '--', 'kill9', '--run', RUN, '--name', NAME, '--apply'], input=head + '\n' + (HERE / 'guestgate-f3.sh').read_text(),
+        p = subprocess.run([*tw.SH, '-s', '--', 'kill9', '--run', RUN, '--name', NAME, '--apply'], input=head + '\n' + (HERE / 'guestgate-f3.sh').read_text(),
                            env=self.env, capture_output=True, text=True, timeout=60)
         self.assertTrue(tw.alive(pid), p.stdout + p.stderr)
 
@@ -261,7 +262,7 @@ case "$*" in "-o etimes= -p "*) ! /bin/rm "$FAKE/since-once" 2>/dev/null || exit
         def no_bytes():
             signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
             resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
-        p = subprocess.Popen(['dash', str(self.rundir / 'bin/nfs7-serve.sh'), 'deadman', '--run', RUN, '--name', NAME, '--apply'],
+        p = subprocess.Popen([*tw.SH, str(self.rundir / 'bin/nfs7-serve.sh'), 'deadman', '--run', RUN, '--name', NAME, '--apply'],
                              env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=no_bytes)
         time.sleep(3)
         p.terminate()

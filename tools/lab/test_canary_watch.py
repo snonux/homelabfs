@@ -41,8 +41,40 @@ NAME = 'w6'
 TOOL = HERE / 'canary-watch.sh'
 START = te.T0 + 1810
 BOOT = START - 5000
-PID = 54242  # above this machine's pid_max (32768), so no real process has it; FreeBSD's is 99999 (PS)
+# The played daemon's and dead-man's PIDs. The fake ps answers for them from its own files and never asks the
+# machine, so a real process that has one of these numbers (a Linux with a large kernel.pid_max) changes nothing.
+PID = 54242
 DEADMAN_PID = 54300
+
+
+def small_sh():
+    """The shell the tools run under here: dash; where it is missing another small POSIX sh; else none, and the
+    tests that need one skip (f3's own is FreeBSD's sh; bash is not asked, it takes forms that sh does not)."""
+    for argv in (['dash'], ['busybox', 'sh'], ['ash'], ['mksh'], ['yash']):
+        if shutil.which(argv[0]):
+            return argv
+    return None
+
+
+SH = small_sh()
+NO_SH = 'no dash and no other small sh (busybox, ash, mksh, yash) on this machine'
+
+
+def need_sh(test):
+    if SH is None:
+        test.skipTest(NO_SH)
+
+
+def pid_limit():
+    """The largest PID the fake FreeBSD ps takes. FreeBSD's is 99999; the tests' own processes are real ones of
+    this machine, whose PIDs go to kernel.pid_max (4194304 on a Fedora), so the fake takes those too."""
+    try:
+        return max(99999, int(Path('/proc/sys/kernel/pid_max').read_text()))
+    except (OSError, ValueError):
+        return 4194304
+
+
+TOO_LARGE = 99999999  # over FreeBSD's limit and over any Linux's (at most 4194304)
 SINCE = 5000 - 610  # when the fake daemon began, in seconds since the played boot
 BEGAN = 'Thu Dec 24 00:20:00 2026'
 # The daemon's command line as f3's ps shows it: jexec keeps the PID, the paths are the jail's.
@@ -97,7 +129,7 @@ exec "$@"'''
 # The proof before a signal asks pid, ppid, etimes, jid, uid and command in one call: the fake daemon is in
 # jail 1 (FAKE/jid-PID says another), of this user (FAKE/uid-PID), with the run's command line (FAKE/command-PID).
 # FreeBSD's ps refuses the whole call for a PID over kern.pid_max, 99999 ("process id too large"; seen on the operator's
-# FreeBSD 15.1): so does this one.
+# FreeBSD 15.1): so does this one, above pid_limit(): the tests' own shells are real processes of this machine.
 PS = '''case "$*" in
 "-o pid= -o state= -o etimes= -o lstart= -p "* | "-ww -o pid= -o state= -o command= -p "*) ;;
 "-ww -o pid= -o ppid= -o etimes= -o jid= -o uid= -o command= -p "*) ;;
@@ -106,7 +138,7 @@ esac
 [ ! -e "$FAKE/ps-fails" ] || exit 1
 for last; do :; done
 for p in $(echo "$last" | /usr/bin/tr , " "); do
-	[ "$p" -le 99999 ] || { echo "ps: $p: process id too large" >&2; exit 1; }
+	[ "$p" -le PID_LIMIT ] || { echo "ps: $p: process id too large" >&2; exit 1; }
 done
 if [ "$5" = ppid= ]; then
 	echo "$*" >>"$FAKE/proofs"
@@ -189,6 +221,7 @@ class Played(unittest.TestCase):
     tick = None  # TICK_S, if a test wants longer steps
 
     def setUp(self):
+        need_sh(self)
         self.tmp = Path(tempfile.mkdtemp(prefix='canary-watch-', dir=BASE))
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.root, self.fake, self.bin = self.tmp / 'root', self.tmp / 'fake', self.tmp / 'bin'
@@ -196,7 +229,7 @@ class Played(unittest.TestCase):
         self.vol, self.w = self.rundir / NAME, self.rundir / 'watcher'
         for d in (self.fake, self.bin, self.rundir / 'bin', self.vol, self.w / 'metrics'):
             d.mkdir(parents=True)
-        fakes = {'date': DATE, 'sleep': SLEEP, 'sysctl': SYSCTL, 'timeout': TIMEOUT, 'ps': PS, 'jexec': JEXEC, 'zfs': ZFS, 'daemon': DAEMON,
+        fakes = {'date': DATE, 'sleep': SLEEP, 'sysctl': SYSCTL, 'timeout': TIMEOUT, 'ps': PS.replace('PID_LIMIT', str(pid_limit())), 'jexec': JEXEC, 'zfs': ZFS, 'daemon': DAEMON,
                  'swapinfo': SWAPINFO, 'awk': 'exec /usr/bin/awk "$@"', 'kill': KILL, 'jls': JLS}
         fakes.update({n: 'exec %s "$@"' % shutil.which(n, path='/usr/bin:/bin') for n in WRAPPED})
         for name, body in fakes.items():
@@ -282,13 +315,13 @@ class Played(unittest.TestCase):
         """The watcher's run; SECONDS: watcher/stop is made then."""
         if not armed:
             self.arm(seconds)
-        cmd = ['dash', str(self.script), 'run', '--run', RUN, '--name', NAME, '--apply', *args]
+        cmd = [*SH, str(self.script), 'run', '--run', RUN, '--name', NAME, '--apply', *args]
         if pid:
-            cmd = ['dash', '-c', 'echo $$ >"$FAKE/pid"; exec "$@"', 'x'] + cmd
+            cmd = [*SH, '-c', 'echo $$ >"$FAKE/pid"; exec "$@"', 'x'] + cmd
         return subprocess.run(cmd, env=self.env, capture_output=True, text=True, timeout=120)
 
     def act(self, action, *args):
-        return subprocess.run(['dash', str(self.script), action, '--run', RUN, '--name', NAME, *args],
+        return subprocess.run([*SH, str(self.script), action, '--run', RUN, '--name', NAME, *args],
                               env=self.env, capture_output=True, text=True, timeout=60)
 
     def times(self, name):
@@ -819,7 +852,7 @@ class Identity(Played):
         self.assertEqual(no_proof(code, r'cmd kill '), [])
         self.assertEqual(no_proof(code.replace('if ! proved "$2" "$3" "${4-}"; then', 'if false; then'), r'cmd kill '), ['\tcmd kill "-$1" "$2"'])
         self.assertEqual(sorted(set(re.findall(r'\bsend ([A-Z"$1]+) ', code))), ['"$1"', 'QUIT', 'TERM'])
-        for text, form in ((code, r'pid= -o ppid= -o etimes= -o jid= -o uid= -o command= -p "\$1\$\{3:\+,\$3\},\$\$"'),
+        for text, form in ((code, r'pid= -o ppid= -o etimes= -o jid= -o uid= -o command= -p "\$1\$\{pv_k:\+,\$pv_k\},\$\$"'),
                            (TOOL.read_text(), r'pid= -o ppid= -o etimes= -o jid= -o uid= -o command= -p "\$1,\$\$"')):
             self.assertEqual(len(re.findall(r'ps -ww -o ' + form, text)), 1)
         send = code[code.index('\nsend() {'):]
@@ -904,7 +937,7 @@ class Identity(Played):
     def test_ps_refuses_a_pid_over_freebsds_limit(self):
         """Seen on FreeBSD 15.1: one PID over kern.pid_max (99999) and ps answers nothing for the whole call. The
         watcher reads that as "not known", never as "gone"."""
-        (self.vol / 'deadman.pid').write_text('99999999\n')
+        (self.vol / 'deadman.pid').write_text('%d\n' % TOO_LARGE)
         self.watch(60)
         self.assertIn('the dead-man of the volume was not seen', self.log())
         self.assertEqual((self.beats(), self.fails(), self.ended()), ([], [], ''))
@@ -1298,7 +1331,7 @@ class Driver(Played):
     def test_names_are_checked(self):
         for run, name, dataset in (('nfs7-20261224-r1', NAME, 'zroot/x'), (RUN + '\nx', NAME, 'zroot/x'), (RUN, '../w6', 'zroot/x'),
                                    (RUN, NAME, 'zroot/x;id'), (RUN, NAME, '-o')):
-            p = subprocess.run(['dash', str(self.script), 'start', '--run', run, '--name', name, '--dataset', dataset, '--end', str(START + 60), '--apply'],
+            p = subprocess.run([*SH, str(self.script), 'start', '--run', run, '--name', name, '--dataset', dataset, '--end', str(START + 60), '--apply'],
                                env=self.env, capture_output=True, text=True)
             self.assertEqual((p.returncode, p.stderr[:6]), (2, 'Usage:'), (run, name, dataset))
 
@@ -1323,11 +1356,17 @@ class Driver(Played):
     def test_status_says_who_guards(self):
         """Review vk5, X4: a person sees from `status` whether anybody would end the volume: the dead-man, the
         volume's lock, the heartbeat's age, and one line GUARD. It reads only."""
-        (self.vol / 'heartbeat').write_text('%d\n' % (START - 300))
+        (self.vol / 'heartbeat').write_text('%d\n' % (START - 200))
         dead_watcher = lambda: ((self.w / 'lock').mkdir(), (self.w / 'lock/owner').write_text('%d|5|Thu Dec 24 00:00:00 2026\n' % (PID + 9)))
         for what, make, lines in (
                 ('nothing runs but the dead-man', lambda: None,
-                 ['DEADMAN runs PID %d' % DEADMAN_PID, 'LOCK free', "HEARTBEAT 300 s old; the dead-man's time is 120 s", 'GUARD the dead-man only: the watcher does not run']),
+                 ['DEADMAN runs PID %d' % DEADMAN_PID, 'LOCK free', "HEARTBEAT 200 s old; the dead-man's time is 120 s", 'GUARD the dead-man only: the watcher does not run']),
+                # Review vk5, Y6: twice its time without a mark that it fired is a dead-man that does not guard.
+                ('a dead-man that lets the heartbeat pass', lambda: (self.vol / 'heartbeat').write_text('%d\n' % (START - 300)),
+                 ["HEARTBEAT 300 s old; the dead-man's time is 120 s",
+                  'GUARD nobody: the watcher does not run, and the dead-man has let a heartbeat of 300 s pass without firing: end the canary by hand']),
+                ('a dead-man that fired', lambda: ((self.vol / 'heartbeat').write_text('%d\n' % (START - 300)), (self.vol / 'life-1').mkdir(exist_ok=True), (self.vol / 'life-1/deadman.fired').touch()),
+                 ['GUARD the dead-man only: the watcher does not run']),
                 ('the dead-man holds the lock for its look', lambda: ((self.vol / 'lock').mkdir(), (self.vol / 'lock/pid').write_text('%d\n' % DEADMAN_PID)),
                  ["LOCK the volume's lock is held by PID %d" % DEADMAN_PID, 'GUARD the dead-man only: the watcher does not run']),
                 ('a dead watcher and a lock that is held', lambda: (dead_watcher(), (self.vol / 'lock').mkdir(), (self.vol / 'lock/pid').write_text('1\n')),
@@ -1341,7 +1380,7 @@ class Driver(Played):
                 ('the volume was ended', lambda: (self.w / 'ended').write_text('x y\n'), ['GUARD none needed: the watcher ended the volume'])):
             with self.subTest(what):
                 self.setUp()
-                (self.vol / 'heartbeat').write_text('%d\n' % (START - 300))
+                (self.vol / 'heartbeat').write_text('%d\n' % (START - 200))
                 make()
                 before = self.tree()
                 p = self.act('status')
@@ -1352,8 +1391,8 @@ class Driver(Played):
         self.setUp()
         (self.w / 'end').write_text('%d\n' % (START + 86400))
         (self.w / 'dataset').write_text('zroot/x\n')
-        self.at(20, 'dash "%s" status --run %s --name %s >"$FAKE/status.out"; /bin/rm "%s"' % (self.script, RUN, NAME, self.vol / 'deadman.pid'))
-        self.at(30, 'dash "%s" status --run %s --name %s >"$FAKE/status2.out"' % (self.script, RUN, NAME))
+        self.at(20, '%s "%%s" status --run %%s --name %%s >"$FAKE/status.out"; /bin/rm "%%s"' % ' '.join(SH) % (self.script, RUN, NAME, self.vol / 'deadman.pid'))
+        self.at(30, '%s "%%s" status --run %%s --name %%s >"$FAKE/status2.out"' % ' '.join(SH) % (self.script, RUN, NAME))
         self.watch(40)
         self.assertIn('\nGUARD the watcher\n', (self.fake / 'status.out').read_text())
         self.assertIn('\nGUARD the watcher; NO dead-man behind it\n', (self.fake / 'status2.out').read_text())
@@ -1394,9 +1433,10 @@ class Driver(Played):
 class Static(unittest.TestCase):
     def test_freebsd_sh_only(self):
         """No bash, no python: dash reads it, and nothing in it is a bash form."""
+        need_sh(self)
         text = TOOL.read_text()
         self.assertTrue(text.startswith('#!/bin/sh\n'))
-        self.assertEqual(subprocess.run(['dash', '-n', str(TOOL)], capture_output=True, text=True).stderr, '')
+        self.assertEqual(subprocess.run([*SH, '-n', str(TOOL)], capture_output=True, text=True).stderr, '')
         code = '\n'.join(l.split(' # ')[0] for l in text.splitlines() if not l.lstrip().startswith('#'))
         for form in (r'\[\[', r'\blocal\b', r'\bfunction\b', r"(^|[\s(=;])\$'", r'\bdeclare\b', r'<<<', r'\bpython', r'\bbash\b', r'&>', r'\$\{[A-Za-z_]+(:[0-9]|/|\^|,)',
                      r'\bseq\b', r'\bflock\b', r'\bsetsid\b', r'\bnohup\b', r'\[ [^\]\n]*==', r'\bsource\b', r'\$RANDOM', r'\bjq\b'):
@@ -1457,6 +1497,7 @@ class Real(unittest.TestCase):
     """The watcher beside the real dead-man: what ends the volume, and how soon."""
 
     def setUp(self):
+        need_sh(self)
         self.r = nt.Rig(self, 'nfs7-serve.sh', dict(nt.SERVE_FAKES, zfs=ZFS_REAL, sysctl=SYSCTL_REAL, swapinfo=SWAPINFO_REAL), base=BASE)
         nt.serve_host(self.r)
         self.r.text = self.r.text.replace('\nGRACE_S=10\n', '\nGRACE_S=1\n').replace('\nPOLL_S=5\n', '\nPOLL_S=0.2\n') \
@@ -1503,7 +1544,7 @@ class Real(unittest.TestCase):
     def watcher(self, *args, action='start', end=3600):
         """END: seconds from now, for the first start; None for a later one, which keeps the run's."""
         more = ('--dataset', 'zroot/hfs-canary/' + RUN) + (('--end', str(int(time.time()) + end)) if end else ()) if action == 'start' else ()
-        return subprocess.run(['dash', str(self.script), action, '--run', RUN, '--name', NAME, '--apply', *more, *args],
+        return subprocess.run([*SH, str(self.script), action, '--run', RUN, '--name', NAME, '--apply', *more, *args],
                               env=self.env, capture_output=True, text=True, timeout=60)
 
     def pid(self):
@@ -1702,7 +1743,7 @@ VM_PS = '''import os, subprocess, sys
 a = sys.argv[1:]
 pids = a[a.index('-p') + 1].split(',') if '-p' in a else []
 for p in pids:
-    if p.isdigit() and int(p) > 99999:
+    if p.isdigit() and int(p) > PID_LIMIT:
         sys.exit('ps: %s: process id too large' % p)
 if 'jid=' not in a:
     os.execv('/bin/ps', ['ps'] + a)
@@ -1727,12 +1768,13 @@ class VmScript(unittest.TestCase):
     the names when not. What the real FreeBSD answers, only the VM can show."""
 
     def rig(self, **files):
+        need_sh(self)
         tmp = Path(tempfile.mkdtemp(prefix='canary-watch-vm-', dir=BASE))
         self.addCleanup(shutil.rmtree, tmp, True)
         (tmp / 'bin').mkdir()
         for name, body in VM_FAKES.items():
             Played.program(tmp / 'bin' / name, '#!/bin/sh\n' + body + '\n')
-        values = {'uname': 'FreeBSD\n', 'jls': '1\n', 'uid': '1001\n', 'ps.py': VM_PS, 'vm': '1000\n786432\n262144\n0\n4096\n',
+        values = {'uname': 'FreeBSD\n', 'jls': '1\n', 'uid': '1001\n', 'ps.py': VM_PS.replace('PID_LIMIT', str(pid_limit())), 'vm': '1000\n786432\n262144\n0\n4096\n',
                   'swapinfo': 'Device          1K-blocks     Used    Avail Capacity\n/dev/ada0p3 2097152 0 2097152 0%\n'}
         values.update(files)
         for name, text in values.items():
@@ -1740,7 +1782,7 @@ class VmScript(unittest.TestCase):
         return {'PATH': '%s:/usr/bin:/bin:/usr/sbin:/sbin' % (tmp / 'bin'), 'FAKE': str(tmp), 'LC_ALL': 'C'}
 
     def call(self, env, *args):
-        p = subprocess.run(['dash', str(HERE / 'canary-watch-vm.sh'), *args], env=env, capture_output=True, text=True, timeout=180)
+        p = subprocess.run([*SH, str(HERE / 'canary-watch-vm.sh'), *args], env=env, capture_output=True, text=True, timeout=180)
         for d in re.findall(r'files in (\S+)', p.stdout):
             self.addCleanup(shutil.rmtree, d, True)
         self.assertFalse(Path(env['FAKE'], 'forbidden').exists(), 'a call of date that the fake does not know')
@@ -1783,7 +1825,7 @@ class VmScript(unittest.TestCase):
         self.assertEqual((p.returncode, p.stdout), (2, 'RESULT REFUSED --jail makes a jail: as root only\n'))
         env = self.rig(uid='0\n')
         with open(Path(env['FAKE'], 'out'), 'w') as f:
-            q = subprocess.Popen(['dash', str(HERE / 'canary-watch-vm.sh'), '--jail'], env=env, stdout=f, stderr=subprocess.DEVNULL)
+            q = subprocess.Popen([*SH, str(HERE / 'canary-watch-vm.sh'), '--jail'], env=env, stdout=f, stderr=subprocess.DEVNULL)
         deadline = time.time() + 120
         while not list(Path(env['FAKE']).glob('jail-*')) and time.time() < deadline:
             time.sleep(0.1)
@@ -1798,7 +1840,7 @@ class VmScript(unittest.TestCase):
         """A script that is ended after the step forward steps back before it leaves, and leaves nothing running."""
         env = self.rig(uid='0\n')
         with open(Path(env['FAKE'], 'out'), 'w') as f:
-            q = subprocess.Popen(['dash', str(HERE / 'canary-watch-vm.sh'), '--step-clock'], env=env, stdout=f, stderr=subprocess.DEVNULL)
+            q = subprocess.Popen([*SH, str(HERE / 'canary-watch-vm.sh'), '--step-clock'], env=env, stdout=f, stderr=subprocess.DEVNULL)
         deadline = time.time() + 120
         while not Path(env['FAKE'], 'date-set').exists() and time.time() < deadline:
             time.sleep(0.2)
@@ -1840,8 +1882,9 @@ class VmScript(unittest.TestCase):
     def test_it_holds_what_the_watcher_holds(self):
         """The lines it copied from the watcher are the watcher's; the reading of ps and of the time since boot
         are the watcher's own functions, taken from its text when it runs."""
+        need_sh(self)
         tool, vm = TOOL.read_text(), (HERE / 'canary-watch-vm.sh').read_text()
-        p = subprocess.run(['dash', '-c', '%s\nTOOL=%s\nown_functions' % (vm[vm.index('own_functions() {'):vm.index('\nask_ps() {')], TOOL)], capture_output=True, text=True)
+        p = subprocess.run([*SH, '-c', '%s\nTOOL=%s\nown_functions' % (vm[vm.index('own_functions() {'):vm.index('\nask_ps() {')], TOOL)], capture_output=True, text=True)
         self.assertEqual(re.findall(r'^([a-z_]+)\(\) \{', p.stdout, re.M), ['now', 'number', 'mono', 'near', 'shows', 'proc', 'proved'], p.stderr)
         self.assertEqual(p.stdout.count('\n'), sum(tool[tool.index('\n%s() {' % f) + 1:].index('}\n') > 0 and
                                                     tool[tool.index('\n%s() {' % f) + 1:].split('\n}\n')[0].count('\n') + 2 if not
@@ -1852,7 +1895,7 @@ class VmScript(unittest.TestCase):
                       "sed -n 's/^{ sec = \\([0-9]*\\),.*/\\1/p'"):
             self.assertIn(piece, tool)
             self.assertIn(piece, vm)
-        self.assertEqual(subprocess.run(['dash', '-n', str(HERE / 'canary-watch-vm.sh')]).returncode, 0)
+        self.assertEqual(subprocess.run([*SH, '-n', str(HERE / 'canary-watch-vm.sh')]).returncode, 0)
 
 
 if __name__ == '__main__':

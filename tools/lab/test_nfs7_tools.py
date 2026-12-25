@@ -1350,6 +1350,9 @@ class Serve(unittest.TestCase):
         p = self.sv('stop', '--apply', '--pin', 'clear')
         self.assertEqual((p.returncode, 'is not proved' in p.stderr), (2, True), p.stdout + p.stderr)
         (self.r.fake / 'ps-jid').unlink()
+        # In this rig the supervisor and its daemon are one PID. A ps that prints a row for each time a PID is
+        # named would show it twice, which is no proof: the tool names no PID twice.
+        (self.r.fake / 'ps-names-twice').touch()
         p = self.sv('stop', '--apply', '--pin', 'clear')
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertRegex(self.log(), r'USR2 \d+\n(.*\n)*USR1 \d+\n(.*\n)*TERM \d+\n(.*\n)*TERM \d+')
