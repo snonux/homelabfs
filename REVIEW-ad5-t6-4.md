@@ -1,15 +1,19 @@
 # Review of ad5, T6, fourth file: the steps at a serving node
 
-> **What:** independent safety review of the text of slice 6i of T6 (4fb885cc, part 16 of the takeover spec) before any code, with the verdict, conditions C67 to C73 and findings 66 to 71.
-> **When:** before slice 6i-2, 6i-3, 6i-5 or 6i-6 is built, or when a condition from C67 on is closed.
-> **Sections:** the two tables; Part 14 (4fb885cc): the attacks, the findings, the conditions of before, the cut, what may go first, the new conditions; What ran; Not checked.
+> **What:** independent safety review of slice 6i of T6: its text before any code (4fb885cc), and its first two slices of code, 6i-1 (18fb7058) and 6i-2a (f7c2db6b), each with a verdict of its own. Conditions C67 to C76, findings 66 to 74.
+> **When:** before a further slice of 6i is built or merged, or when a condition from C67 on is closed.
+> **Sections:** the two tables; Part 14 (4fb885cc): the attacks, the findings, the conditions of before, the cut, what may go first, the new conditions; What ran and Not checked for it; Part 15 (6i-1); Part 16 (6i-2a); The text after its review (08c0608a); What ran for parts 15 and 16; Not checked in them.
 
 Independent safety review of 2026-12-25. It continues `REVIEW-ad5-t6-3.md`; parts, findings and conditions go on from there. Report only: no product code or text changed.
-Tests: branch `ad5-review-t6-6i-text-tests`, `review_t6_6i_test.go` in `internal/normalnode`. Each shows what the code does today where a rule of part 16 decides.
+Tests: branch `ad5-review-t6-6i-text-tests`, `review_t6_6i_test.go` in `internal/normalnode`. Each shows what the code does today where a rule of part 16 decides. For part 15 `ad5-review-t6-6i-1-tests` (`review_t6_6i1_test.go` in three packages), for part 16 `ad5-review-t6-6i-2a-tests` (`review_t6_6i2a_test.go` in `internal/daemoncli`).
 
 | Part | What | Verdict |
 |---|---|---|
 | 14 | `ad5-t6-6i`, 4fb885cc against ba69f72f: part 16, its conditions and its cut; the texts of parts 7, 12 to 15 that came with it | **PASS with conditions**, C67 to C73 |
+| 15 | 6i-1, `ad5-t6-6i-1`, 18fb7058 against 08c0608a: C47 and C52 | **PASS with conditions**, C74 and C75 |
+| 16 | 6i-2a, `ad5-t6-6i-2a`, f7c2db6b against 08c0608a: the client of etcd | **PASS with a condition**, C76 |
+
+The text 08c0608a meets C67 to C73 [as texts](#the-text-after-its-review-08c0608a). What is due as code stays due with the slices of its table, where 6i-2 is now 6i-2b, and 6i-5 is 6i-5a and 6i-5b.
 
 | Condition | Due before |
 |---|---|
@@ -20,6 +24,9 @@ Tests: branch `ad5-review-t6-6i-text-tests`, `review_t6_6i_test.go` in `internal
 | **C71**, 6i-5 in two; its row names what a false `D4` costs | 6i-5 |
 | **C72**, a person at a stopped node that serves is told what ends it | 6i-5; for a kept promise 6i-6 |
 | **C73**, small contradictions in the texts | 6i-5 |
+| **C74**, no return of a session lifts a bar under a stopped right | 6i-5b |
+| **C75**, part 14 names the open that makes a moved pointer durable | 6i-5b, text |
+| **C76**, a client that nobody can open is told as long as that lasts | with 6i-2b |
 
 ## Part 14: 4fb885cc, the text of slice 6i
 
@@ -140,3 +147,88 @@ On 4f829a56, which is 4fb885cc with my tests:
 - Any code of 6i: there is none. Findings 69, 70 and 71, and the part of finding 67 about promises, are by reading.
 - How T7 to T9 use `D4` and the frontier, beyond what the parts say.
 - The lab, FreeBSD, a real etcd.
+
+## Part 15: 18fb7058, slice 6i-1
+
+**PASS with conditions**, C74 and C75. I found no acknowledged write at risk and nothing that changes without the key. It may be merged now.
+
+### What runs today: the pointer without the key
+
+| Attack | Result |
+|---|---|
+| A new wait or lock | None. The permit asks what it asked before, in the same order: the install, the floor, the closure of A. Without rights it gives back a function that does nothing |
+| Other calls to the disk | None: the diff touches only what stands around the rename. The right covers the rename and one sync of the directory, and the removal of the spool if the rename fails |
+| The rename or its sync hangs | A write and a read of another node, and the status, go on beside it, with the key and without |
+| The right is not given back | It is, once, for a failure of every step of a publication, before and after its effect. It goes back before the lock of the store does |
+| A node that is not A, or a closure that is gone | As before: nothing to hold |
+
+### With the right
+
+| Attack | Result |
+|---|---|
+| A stop around each step of the pointer, whole, with a rename that fails, a sync that fails, a file that goes bad | `Drain` ended each time. No pointer moved after it; a damaged one got back the bytes that this launch had made current |
+| `Drain` beside a disk that hangs | It waits as long as its own time and says so, and ends once the disk goes on. The ask then gets no answer, which is right |
+| A repair without a right undoes what a successor did | No. The store has one user from open to close, by the lock of its directory. A whole pointer to a checkpoint that this launch does not know is refused and left. Only a damaged pointer, or one to the checkpoint before, is written again. A later authority in the same process uses the same memory of what is current |
+| A stopped origin beside one that is not, 500 random lives | It writes a DECLINE only where the other does, and always if only the stop is in the way. After another reason that it noted, none |
+
+### Finding 72: an open can make a pointer durable after `Drain`
+
+The rename of a pointer takes effect and its sync fails. The right is given back, as it must be. The next pass opens the store again, which syncs the directory and takes that checkpoint as current, under no right. It looks at the right before the open, so this needs a stop between the two. The pointer does not
+move on the disk, and the checkpoint is true and whole, so nothing is lost. But part 14 names as the only exception what *this launch had made current before the stop*, and this one was not current yet. Test: `TestReviewT66i1ShowsAPointerThatAnOpenMakesDurable`, in the store alone.
+
+### Finding 73: a session that returns lifts the bar if the stop was not heard yet
+
+Part 14: *nothing lifts it again under this authority*. The steps: the right is stopped and drained, and the origin has not asked it since; the session ends, which bars the DECLINE; the session comes back. `Return` looks only at what the origin noted, finds *away* and opens the origin. Then a cancelled operation
+gets its DECLINE. That needs `Config.Resume`, which every origin with clients has; the author's test has it off, so there `Return` refuses for the operation in doubt. **No harm:** the session is back, an origin without a stop writes the same frame, and it only rules a COMMIT out. A COMMIT or a new request
+is still refused. If the stop was heard first, the bar stays. Test: `TestReviewT66i1ShowsAReturnUnderAStoppedRight`.
+
+### Conditions
+
+- **C74, before 6i-5b:** `Return` asks for the right first and notes the stop, so an origin whose right is stopped never comes back. Or part 14 says that a session that returns before the origin hears of the stop does lift it, and why that is harmless. My test turned round, or kept with that text.
+- **C75, text, before 6i-5b:** part 14, point 7 of the sequencer's gate, also names the open after an uncertain rename.
+
+C47 is met but for finding 73, and C52 is met.
+
+## Part 16: f7c2db6b, slice 6i-2a
+
+**PASS with a condition**, C76. It may be merged now, and it helps a held node of today.
+
+| Attack | Result |
+|---|---|
+| An older answer after a newer one | Not for one who asks again: each read is a linearizable one of etcd, whichever client carries it, and the floor and the status each ask in one goroutine, one read after the other. A read that began earlier can end later with an older answer. That was so with one client too, for reads beside each other |
+| A client closed under a reader, or twice | No. The count and the choice of the client are under one lock. Six readers, openings that fail or are slow, and the end at a random moment, 30 lives: none closed under a read, none used after its end, none closed twice, none left open |
+| Clients without a bound while etcd is away | Never more than one for each running read, the one in place and the one that is opened. A read ends after 5 s by default. With real clients many failed reads left no goroutine behind |
+| A certificate changed half way | Half a file, or a new certificate with the old key, opens nothing: the old client stays and the error says why. Once both files are there the next failed read takes them. New trust roots with an old pair do open, fail at the handshake, and are replaced after that read |
+| A caller that relied on `Close` waiting | None. The daemon closes the clients after the node, and the node waits for its own readers first. What an opening leaves behind the end closes itself |
+| An opening that never ends | The others go on with the old client. No second one is opened, so there is no new client until that disk answers. Before, everybody hung there |
+| etcd refuses the user of the certificate | No new client, so new files are not read until a restart. That is unchanged, as it is no *unavailable* |
+
+### Finding 74: an opening that hangs is told once
+
+Only the read that began the opening says *opening one takes longer than this read*. Every later one says that etcd is away and nothing else, for as long as the disk with the certificates hangs. So the status of a held node sends a person to etcd, and the bad disk is at this node. Test: `TestReviewT66i2aShowsAnOpeningThatHangsIsToldOnce`.
+
+- **C76, with 6i-2b:** while an opening runs longer than `openingWait`, each read that fails says so. My test turned round.
+
+C45 is met for the client, and so is the sentence of C68 about it.
+
+## The text after its review: 08c0608a
+
+**Yes, it meets C67 to C73 as texts.** C67 is a rule of its own, with the look right before the rights stop. C68 gives the end of the daemon the time of one ask and calls what follows a crash, takes the files out of the lock, and part 15 names the install as what the status still waits for. C69 names both locks, and `I3` looks before
+the door and behind it. C70 refuses by what this launch ever built, not by what is installed now. C71 cut 6i-5 in two, and the row of 6i-5b names the write that a false `D4` can cost, with its test at A and B. C72 has a table for the stopped node that serves, and the kept promise is out of *a restart helps* in part 15 and in `Configuration.md`. C73
+says monotonic, *until the next try of the node*, and one answer for a stored step about a predecessor that is gone. I found no new contradiction; the sentence *or by the end of the daemon* about the old client is put right by 6i-2a. The code of C67 to C73 stays due as the table of part 16 says.
+
+**For the merge:** both slices change neighbouring rows of the cut in part 16, so git reports a conflict there. Both sides are to be kept. The code does not touch.
+
+## What ran for parts 15 and 16
+
+- **Part 16, with the race detector under load, 200 times:** my five tests and the author's six of the client (`TestAnOpeningThatHangs`, `TestTheEndBesideReads`, both `TestReopeningGrants`, `TestReviewT66dAnAskWaitsForNoOtherRead`, `TestReviewT63NoClientAfterClose`): all pass.
+- **Part 15, the same, 200 times:** my two tests with goroutines and the author's `TestReviewT66fNoPointerMovesAfterTheDrain`: *still running, the result follows.* A first run found a race of my own test, which listed the directory beside a pass that removes its spools; that is cured, and it was no fault of the product.
+- My tests of the origin and of the store have no goroutines. The store's ran 20 times with the race detector.
+- Eleven changes that break the code on purpose, five in 6i-1 and six in 6i-2a: the author's tests see each one. Mine see nine: not a stop that clears the bar of an earlier reason, nor an old client whose last reader had gone.
+- golangci-lint 2.15.0 on my new lines: nothing.
+
+## Not checked in them
+
+- The lab, FreeBSD, a real etcd that answers: its reads were judged by the code of `internal/coord`.
+- No suite and no quick set. Finding 72 was shown in the store alone, not in a node with a stop between the look and the open.
+- That nobody but the producer opens the store to write is by a search of the code.
