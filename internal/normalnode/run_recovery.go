@@ -258,7 +258,7 @@ func (s *roleState) recoverRuns(ctx context.Context, limits segment.OriginLimits
 	if err != nil {
 		return nil, err
 	}
-	in := origintxn.RecoverInput{Predecessors: e.Predecessors, Successor: a, Baseline: baseline, Equivalents: e.Copies, Gone: e.Ended}
+	in := origintxn.RecoverInput{Predecessors: e.Predecessors, Successor: a, Baseline: baseline, Equivalents: e.Copies, Gone: e.Ended, OwnWrites: s.cfg.runs.ownWrites}
 	highest := map[record.Hash]uint64{}
 	for _, d := range e.Disks {
 		journal, witnesses, err := d.read(ctx, limits, a, e, highest)

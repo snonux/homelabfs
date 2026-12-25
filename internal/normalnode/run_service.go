@@ -28,6 +28,9 @@ type runsConfig struct {
 	// evidence is what was sealed before a new authority (run_recovery.go). Nil: a disk
 	// with data of an earlier authority is refused. It is called with no lock held.
 	evidence func(ctx context.Context, successor record.NormalAuthority) (runEvidence, error)
+	// ownWrites lets the recovery read a chosen write of A's own (origintxn.RecoverInput.OwnWrites).
+	// Only tests set it; the successor over one is still refused, by another name (slice 3a).
+	ownWrites bool
 }
 
 // runDomain is one cache domain of A's view: its word before a transaction, its half of the
