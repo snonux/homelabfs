@@ -27,8 +27,9 @@ import (
 // exception is the release of a finished slot, which writes nothing.
 type closure struct {
 	hash           record.Hash
-	spent          bool        // its Machine gave out a slot, as far as release knows (errSpent)
-	gaveRun        func() bool // Machine.GaveRun, or it has to finish one (Machine.Unfinished)
+	spent          bool         // its Machine gave out a slot, as far as release knows (errSpent)
+	gaveRun        func() bool  // Machine.GaveRun, or it has to finish one (Machine.Unfinished)
+	restart        *restartWait // why the released closure is held for good, or nil (roleState.reset)
 	view           *logicalview.Store
 	planner        *fsservice.LogicalPlanner
 	permissions    fsservice.UnixPermissions
@@ -452,7 +453,9 @@ func (b *boundOrigin) release() {
 // claims, which only retirement against a verified durable replacement may
 // release, RC/W) is held: fenced, unreachable, its reservation still
 // counted, and retried on every later reset. It is never dropped silently. One that
-// published anything leaves gone behind, whether it closed or not.
+// published an ordinary write leaves gone behind, whether it closed or not. The cut of a
+// transaction does not: with runs the next authority begins from what the recovery proves
+// of the disks, not from an empty view (answers.wrote).
 func (s *roleState) reset(keep record.Hash) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -471,10 +474,11 @@ func (s *roleState) reset(keep record.Hash) {
 		if c.spent {
 			s.spend(c.hash)
 		}
-		if _, ok := c.published.Newest(); ok {
+		if c.published.wrote() {
 			s.gone = true
 		}
 		if !closed {
+			c.restart = c.runs.reserved(c.hash) // after release, which has the stream lock
 			kept = append(kept, c)
 		}
 	}
@@ -485,10 +489,16 @@ func (s *roleState) reset(keep record.Hash) {
 // errHeld refuses a new closure while a released one is still held.
 var errHeld = fmt.Errorf("normalnode: A's released closure still retains published claims; retirement is RC/W: %w", fsapi.Busy)
 
-// heldErr reports whether a released closure is still held.
+// heldErr reports whether a released closure is still held. One whose view a transaction
+// keeps says so (restartWait): a retirement gives the others back, and nothing gives that one.
 func (s *roleState) heldErr() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for _, c := range s.held {
+		if c.restart != nil {
+			return c.restart
+		}
+	}
 	if len(s.held) > 0 {
 		return errHeld
 	}

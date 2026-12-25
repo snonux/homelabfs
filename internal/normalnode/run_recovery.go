@@ -102,27 +102,51 @@ func (s *roleState) begin(ctx context.Context, a record.NormalAuthority) (*runSt
 	var e runEvidence
 	if s.cfg.runs.evidence != nil {
 		if e, err = s.cfg.runs.evidence(ctx, a); err != nil {
-			return nil, errors.Join(refusal, fmt.Errorf("normalnode: the evidence of the earlier authorities: %w", err))
+			return nil, recoveryRefused(refusal, fmt.Errorf("the evidence of the earlier authorities: %w", err))
 		}
 	}
 	if len(e.Predecessors) == 0 {
 		if refusal == nil && found.files == 0 {
 			return first, nil
 		}
-		return nil, errors.Join(refusal, fmt.Errorf("normalnode: %w: %w", ErrEarlierData, errUnproved))
+		return nil, recoveryRefused(errors.Join(refusal, ErrEarlierData), errUnproved)
 	}
 	h, err := s.recoverRuns(ctx, journals.limits, a, e)
 	if err != nil {
-		return nil, errors.Join(refusal, fmt.Errorf("normalnode: the transactions of the earlier authorities: %w", err))
+		return nil, recoveryRefused(refusal, fmt.Errorf("the transactions of the earlier authorities: %w", err))
 	}
 	h.hash = hash
 	return h, nil
 }
 
+// recoveryRefused is a refusal of begin over data of an earlier authority (O1 of the review
+// of 4d-4d). earlier is what the look at the disk said, or nil if it found nothing of
+// another authority. The refusal is an ErrEarlierData then, as the look's is, but it does
+// not stand behind the look's text: that advises new, empty directories, which is for
+// disposable data that nobody recovers, and here the directories hold what clients were
+// answered. It says what to do instead, by the kind of why.
+func recoveryRefused(earlier, why error) error {
+	do := "Hand in what is missing or in doubt and install again: the sealed disk of every admitted node, what B sealed of its RAM, and each launch that ended"
+	switch {
+	case errors.Is(why, errUnproved):
+		do = "Hand in the evidence and install again: every earlier authority from the control root, the sealed disk of every admitted node, and what B sealed of its RAM. Only a test can hand it in yet, so until then the volume stays refused"
+	case errors.Is(why, fsapi.Unsupported):
+		do = "The recovery does not read that yet, and no step of an operator changes it: the volume stays refused until it does"
+	case errors.Is(why, fsapi.Stale):
+		do = "The evidence contradicts the control root or itself. Hand in every authority that was ever installed, oldest first, and the disks as they are; this node does not choose between two disks"
+	}
+	keep := "Nothing was written. Do not empty or replace the directories: they hold what clients were answered"
+	if earlier == nil {
+		return fmt.Errorf("normalnode: %w. %s. %s", why, keep, do)
+	}
+	return fmt.Errorf("normalnode: %w: the disk holds data of an earlier authority, and it was not recovered: %w. %s. %s", ErrEarlierData, why, keep, do)
+}
+
 // beginRuns is roleState.begin for an install. The authority that is installed keeps what it
 // began from, as its roles stay. For another one the old roles go first, and are fenced:
 // what they still wrote behind the look would be missing in what the new one begins from. So
-// if this refuses, no authority is installed, as after every install that fails.
+// if this refuses, no authority is installed, as after every install that fails, and the
+// refusal says so (C1): without runs a refused look leaves the node as it was.
 func (r *Replication) beginRuns(ctx context.Context, a record.NormalAuthority, hash record.Hash) (*runStart, error) {
 	r.mu.Lock()
 	if r.closed || r.authority != nil && r.hash == hash {
@@ -136,7 +160,11 @@ func (r *Replication) beginRuns(ctx context.Context, a record.NormalAuthority, h
 	r.resetRolesLocked(record.Hash{})
 	r.mu.Unlock()
 	notify(hooks, dropped)
-	return r.roles.begin(ctx, a)
+	begins, err := r.roles.begin(ctx, a)
+	if err != nil {
+		return nil, fmt.Errorf("%w. The roles of the authority before went first, so this node has no authority now and serves nothing", err)
+	}
+	return begins, nil
 }
 
 // beginning is what begin found for a. It is under the lock of the Replication.

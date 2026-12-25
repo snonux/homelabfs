@@ -50,6 +50,10 @@ type answer struct {
 	serial      uint64
 	certificate frameAt
 
+	// transaction: the cut is that of a COMMITTED COMPLETE (PublishedLog.Note). It never
+	// becomes complete, and no PUBLISHED is ever made of it.
+	transaction bool
+
 	complete                bool
 	grant, result, accepted frameAt
 	// What the bytes of the acceptance need beside the references.
@@ -139,6 +143,41 @@ func (t *answers) record(visible record.SelectedRef) (bool, error) {
 	t.serials[serial] = &answer{slot: t.slots[slot], serial: serial, certificate: t.at(visible.Certificate)}
 	t.newest = max(t.newest, serial)
 	return true, nil
+}
+
+// noteTransaction is record for the cut of a transaction's COMMITTED COMPLETE.
+func (t *answers) noteTransaction(cut record.SelectedRef) (bool, error) {
+	added, err := t.record(cut)
+	if err != nil || !added {
+		return added, err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.serials[cut.Slot.Serial].transaction = true
+	return true, nil
+}
+
+// wrote reports that the log has the cut of an ordinary write. A cut of a transaction is
+// none: what a transaction did, a recovery proves from the disks (run_recovery.go), so a
+// view that showed nothing else is not one whose data a second view would start empty over
+// (errGone).
+func (t *answers) wrote() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, a := range t.serials {
+		if !a.transaction {
+			return true
+		}
+	}
+	return false
+}
+
+// ofTransaction reports that the cut at serial is that of a transaction.
+func (t *answers) ofTransaction(serial uint64) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	a := t.serials[serial]
+	return a != nil && a.transaction
 }
 
 // forget removes a cut that record added and that never became visible.

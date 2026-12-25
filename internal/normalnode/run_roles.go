@@ -125,6 +125,63 @@ func (r *closureRuns) close() {
 	}
 }
 
+// restartWait is the status of a node whose view stays reserved for a transaction
+// (docs/spec/Transactions/07-one-order-visible-cuts.md, item 5). An install, or a stop of
+// the role, ended the service while the transaction had the view. Nobody in this process
+// can finish it: the service is gone, and a new one would need a new view beside this one,
+// which A never builds (errHeld). So no later install of this process makes the node A
+// again, under whatever authority, and no reader, domain or retirement that goes changes
+// that (TestAnInstallEndsTheServiceInItsBarrier). Only a new start does: its RAM is empty,
+// and a new authority recovers the transaction from the disks. It is an errHeld.
+type restartWait struct {
+	authority record.Hash
+	id        record.TxnID
+	commit    bool
+}
+
+func (w *restartWait) Error() string {
+	decided := "this process was not told whether its COMMIT is decided; the disks say it"
+	if w.commit {
+		decided = "its COMMIT is decided, so it must be finished and may have been seen"
+	}
+	return fmt.Sprintf("WAITING(restart): A's view of authority %x stays reserved for transaction %d of session %v, whose service ended in an install or a stop of the role; %s. "+
+		"Nobody in this process can finish it, so no later install here makes this node A again, under no authority, and this never ends by itself. "+
+		"Start the node again: a new authority then recovers the transaction from the disks. The node may still be B or C",
+		w.authority[:6], w.id.Request.Number, w.id.Request.Session.Nonce, decided)
+}
+
+func (w *restartWait) Unwrap() error { return errHeld }
+
+// reserved is the restartWait of a released closure of authority, or nil if no transaction
+// has its view. It takes the stream lock.
+func (r *closureRuns) reserved(authority record.Hash) *restartWait {
+	if r == nil || r.service == nil {
+		return nil
+	}
+	id, commit, ok := r.service.Reserved()
+	if !ok {
+		return nil
+	}
+	return &restartWait{authority: authority, id: id, commit: commit}
+}
+
+// RestartWait reports that this process can never be A again, because the view of a
+// released closure stays reserved for a transaction, or nil. The install that is refused
+// for it says the same. It holds no lock while it asks the roles, and they take theirs alone.
+func (r *Replication) RestartWait() error {
+	r.mu.Lock()
+	roles := r.roles
+	r.mu.Unlock()
+	if roles == nil {
+		return nil
+	}
+	var wait *restartWait
+	if errors.As(roles.heldErr(), &wait) {
+		return wait
+	}
+	return nil
+}
+
 // letTrim lets the trim go on: a Machine that is gone asks for no certificate. The caller
 // holds the stream lock, behind the fence.
 func (r *closureRuns) letTrim() {
@@ -250,6 +307,7 @@ func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequ
 			Journals: func(node, _ record.UUID) record.OriginStream { return originStream(a, node, s.cfg.Journal) },
 			Caches:   s.cfg.runs.caches(), StorageLimits: r.limits,
 			Views: []fsservice.TransactionView{{ID: s.cfg.PermissionView, Volume: stream.Volume}},
+			Cuts:  c.published, // the one cut of each transaction (part 7 of the transactions)
 			Order: held, Room: gate, Place: held.PlaceFrame, Lock: lock, Stuck: machine.Stuck}, begins)
 		return err
 	})
