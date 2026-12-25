@@ -216,6 +216,21 @@ func fillSmallFiles(t *testing.T, dir string, tc smallCase, settle time.Duration
 	v.opensOnAndOn()
 }
 
+// workspacesOf is the names of the volume's workspaces.
+func workspacesOf(t *testing.T, c Config) (ids []string) {
+	t.Helper()
+	entries, err := os.ReadDir(workspacesDir(c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			ids = append(ids, e.Name())
+		}
+	}
+	return ids
+}
+
 // keepOld takes the marker of every workspace away, so that the start that is measured removes
 // none and gives no space back. The function that it returns puts them back.
 func (v *smallVolume) keepOld() (remark func()) {

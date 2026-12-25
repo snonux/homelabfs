@@ -28,20 +28,6 @@ import (
 
 // Task fl5: nfs-serve without trim removes the workspaces of earlier starts.
 
-func workspacesOf(t *testing.T, c Config) (ids []string) {
-	t.Helper()
-	entries, err := os.ReadDir(workspacesDir(c))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			ids = append(ids, e.Name())
-		}
-	}
-	return ids
-}
-
 // currentOf is the workspace that l serves from.
 func currentOf(l *localService) string { return filepath.Base(filepath.Dir(l.paths[2])) }
 
