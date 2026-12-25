@@ -146,7 +146,6 @@ class Evidence:
         """Every file below the root, as sorted relative names; a link is named with '@'."""
         out = []
         for top, dirs, files in os.walk(self.root):
-            dirs.sort()
             for name in files + [d for d in dirs if (Path(top) / d).is_symlink()]:
                 p = Path(top) / name
                 out.append(p.relative_to(self.root).as_posix() + ('@' if p.is_symlink() or not p.is_file() else ''))
