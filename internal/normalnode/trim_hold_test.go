@@ -285,7 +285,7 @@ func TestReleasesAreNotedByThePasses(t *testing.T) {
 	if h := c.hold(); h != (trimHold{}) {
 		t.Fatalf("trims off: %+v", h)
 	}
-	c.looked(false)
+	c.looked(nil)
 	if h := c.hold(); h != (trimHold{unknown: true}) {
 		t.Fatalf("trims on, nothing looked at: %+v", h)
 	}
@@ -293,8 +293,8 @@ func TestReleasesAreNotedByThePasses(t *testing.T) {
 	if h := c.hold(); h != (trimHold{owed: 1, helps: true, unknown: true}) {
 		t.Fatalf("one waits: %+v", h)
 	}
-	c.looked(true)
-	c.looked(false) // a new round does not forget
+	c.looked([]gcTarget{{stream: s1}, {stream: s2}})
+	c.looked(nil) // a new round does not forget
 	c.recordTrim(s2, gcPass{err: retention.ErrNotDischarged})
 	if h := c.hold(); h != (trimHold{owed: 1, helps: true}) {
 		t.Fatalf("a pass without a release counts: %+v", h)

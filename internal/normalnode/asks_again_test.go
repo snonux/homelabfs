@@ -128,7 +128,9 @@ func TestAHeldReleaseOfNoTargetIsForgotten(t *testing.T) {
 	if h := b.holdBut(w.kind(kindEarlier)); h.owed != 0 || h.unknown {
 		t.Fatalf("after a round the stream that is no target still holds: %+v", h)
 	}
-	for kind := range trimKinds { // each in its turn, though low
+	// Each in its turn, still at what is kept, in the order of a round: the one that a round
+	// began comes first, and the others wait for it.
+	for _, kind := range []int{kindEarlier, kindCopy, kindOwn} {
 		w.finish(w.kind(kind))
 	}
 	if h := b.hold(); h != (trimHold{}) {

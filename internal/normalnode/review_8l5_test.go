@@ -319,11 +319,13 @@ func TestReviewShowsAFailedFirstRoundCountsAsALook(t *testing.T) {
 }
 
 // A release that waits, and then no pass on its stream ends with its unlinks: the stream is no
-// longer a target, or its trim has nothing left to choose. Its two files stay held, as the text
-// says. Shows what follows from it: below what is kept this node begins no release of any other
-// stream until it is restarted, and says "another release of this node waits" for one that no
-// pass will ever look at again.
-func TestReviewShowsAHeldReleaseThatNoPassEnds(t *testing.T) {
+// longer a target. Its two files stayed held, as the text said. Showed what followed from it:
+// below what is kept this node began no release of any other stream until it was restarted, and
+// said "another release of this node waits" for one that no pass would ever look at again.
+//
+// Closed by task 8l5 (R3), and so turned round: a round over all streams forgets the release of
+// a stream that is no target, and the trims of the others go on, below what is kept too.
+func TestReviewAHeldReleaseThatNoPassEnds(t *testing.T) {
 	w := newTrimWorld(t, 8430)
 	b := w.svc[roleB]
 	gone := w.kind(kindCopy)
@@ -335,25 +337,19 @@ func TestReviewShowsAHeldReleaseThatNoPassEnds(t *testing.T) {
 	for range 3 {
 		b.trimAll(t.Context()) // every stream that B has: none of them is the one
 	}
-	h := b.hold()
-	var said []string
-	for kind := range trimKinds {
-		p := w.pass(w.kind(kind))
-		if !errors.Is(p.err, ErrWriteFloor) {
-			t.Fatalf("kind %d: %+v", kind, p)
-		}
-		said = append(said, p.err.Error())
+	b.trimMu.Lock()
+	_, held := b.releases[gone]
+	b.trimMu.Unlock()
+	if held {
+		t.Errorf("the stream that is no target still holds: %+v", b.hold())
 	}
-	t.Logf("held: %+v; each stream says: %s", h, said[0])
-	if h.owed != 1 || h.helps || !strings.Contains(said[0], "another release of this node waits") {
-		t.Errorf("closed: turn this test round: %+v, %v", h, said)
-	}
-	free.Store(1 << 40)
-	for kind := range trimKinds {
+	// Each in its turn, still at what is kept, in the order of a round: the one that a round
+	// began comes first, and the others wait for it.
+	for _, kind := range []int{kindEarlier, kindCopy, kindOwn} {
 		w.finish(w.kind(kind))
 	}
-	if h := b.hold(); h.owed != 1 {
-		t.Errorf("with room: %+v", h)
+	if h := b.hold(); h != (trimHold{}) {
+		t.Errorf("at the end: %+v", h)
 	}
 }
 
