@@ -24,6 +24,7 @@ import time
 import unittest
 
 import canary_c6
+import canary_pair as pair
 import canary_rehearse as cr
 import canary_sheet
 import canary_smoke
@@ -33,7 +34,7 @@ from test_canary_steps import HERE, STATE
 REPO = HERE.parent.parent
 PAGE = REPO / 'docs/lab/Canary-rehearsal.md'
 HOSTS = ('F3_SSH=ssh -p 2201 lab@127.0.0.1\nROCKY_SSH=ssh -p 2202 root@localhost\nROCKY_STATE=echo running\n'
-         'ROCKY_START=true\nROCKY_STOP=true\n')
+         'ROCKY_START=true\nROCKY_STOP=true\nIMAGES=/tmp\n')
 
 # The real ssh's place. -G as ssh answers it; the reads of `look`; the power agent's texts; what the
 # middle by hand sends. Everything else goes to the played hosts, without the prelude.
@@ -74,6 +75,10 @@ if 'echo "GUEST' in text:
     sys.exit(0)
 if '/var/run/hfs-rehearse' in text:
     sys.exit(0)
+if 'kern.boottime' in cmd or '/proc/uptime' in cmd:
+    up = float(open('/proc/uptime').read().split()[0])
+    shift = json.load(open(T + '/shift.json')).get(host, [0, 0]) if os.path.exists(T + '/shift.json') else [0, 0]
+    sys.exit(print('%d %d' % (time.time() + shift[0], up + shift[1])))
 if host == 'rocky' and not script and 'umask 077; mkdir -p /var/tmp' not in cmd:
     for d in ('/var/tmp/', '/run/', '/var/tmp ', '/run '):
         cmd = re.sub(r'(?<![A-Za-z0-9.])' + d, root + d, cmd)
@@ -88,6 +93,14 @@ if host == 'rocky' and '# canary-load.sh' in text[:300]:
         sys.exit(print('RESULT DRY RUN start: nothing was done'))
     if words[0] == 'stop' and '--apply' not in words:
         sys.exit(print('RESULT DRY RUN stop: nothing was done'))
+    if words[0] == 'check' and m['check'] == ['fail']:  # the form of canary-client.py, as the evaluator reads it
+        now = int(time.time())
+        print('PROGRESS check 1 x ok 0.1\nRESULT ' + json.dumps({'workload': 'check', 'verdict': 'fail', 'ok': False, 'seed': run, 'operations': 1, 'began': now,
+              'ended': now, 'failures': ['ledger: entry 3 is changed']}))
+        sys.exit(1)
+    if words[0] == 'stop':  # the text of the real tool
+        model(unit='inactive')
+        sys.exit(print('PASS stop: hfs-%s.service ended' % run))
     if words[0] == 'start' and '--first' in words:
         assert m['mounted'] and m['unit'] == 'inactive' and not os.path.exists(r + '/workload')
         os.mkdir(r + '/workload')
@@ -96,7 +109,8 @@ if host == 'rocky' and '# canary-load.sh' in text[:300]:
         model(unit='active', lives=1, n=1, hurt=True)
         sys.exit(print('PASS start: hfs-%s.service, lifetime 01' % run))
     if words[0] == 'status' and m['unit'] == 'active' and not m['hurt']:  # a round is due in 45 s
-        model(intent_at=int(time.time()) - 75, ended_at=int(time.time()) - 73)
+        pace = int(os.environ.get('PLAYED_PACE', 120))
+        model(intent_at=int(time.time()) - pace + 45, ended_at=int(time.time()) - pace + 47)
 if host == 'rocky' and '# nfs7-client.sh' in text[:300] and 'guestgate-rocky' not in text:
     mnt = words[words.index('--mnt') + 1] if '--mnt' in words else ''
     if words[0] == 'mountstats':
@@ -120,10 +134,11 @@ sys.exit(p.returncode)
 # The namespace on Rocky: a workload of the smoke says what the evaluator wants, the damage is only noted.
 NSENTER = r'''#!/usr/bin/env python3
 import json, os, sys
+WORKLOADS = json.load(open(os.environ['T'] + '/workloads.json'))
 T, a = os.environ['T'], sys.argv[1:]
 line = ' '.join(a)
 if '/run/hfs-smoke/' in line:
-    print('RESULT ' + json.dumps(dict(json.load(open(T + '/smoke.json')), **{'workload': a[a.index('python3') + 2]}) | ({'sha256': open(T + '/mmap').read()} if 'mmap' in line else {})))
+    print('RESULT ' + json.dumps(dict(json.load(open(T + '/smoke.json')), **{'workload': WORKLOADS[line.split('/run/hfs-smoke/')[1].split()[1]]}) | ({'sha256': open(T + '/mmap').read()} if 'mmap' in line else {})))
 elif 'DAMAGED!' in line:
     f = T + '/hoststate/rocky/load.json'
     m = json.load(open(f))
@@ -134,7 +149,13 @@ elif 'DAMAGED!' in line:
 else:
     sys.exit('played nsenter: ' + line)
 '''
-GOOD = {'f3': {'OS': 'FreeBSD 15.1-RELEASE', 'GUEST': 'kvm', 'VMM': 'no', 'UID': '0', 'POOL': 'zroot ONLINE', 'BRIDGE': 'yes 1 0', 'PF': 'yes', 'ZREPL': 'no', 'LEFT': ''},
+INHIBIT = '''#!/bin/sh
+echo "$@" >"$T/inhibit"
+while :; do case $1 in --*) shift ;; *) break ;; esac; done
+"$@"
+exit $?
+'''
+GOOD = {'f3': {'OS': 'FreeBSD 15.1-RELEASE', 'GUEST': 'kvm', 'VMM': 'no', 'UID': '0', 'POOL': 'zroot ONLINE', 'BRIDGE': 'yes 1 0', 'PF': 'yes', 'ZREPL': 'no', 'MEM': str(2 << 30), 'ARC': str(512 << 20), 'SWAP': '2097152 0', 'LEFT': ''},
         'rocky': {'OS': 'rocky 9.9', 'GUEST': 'kvm', 'UID': '0', 'LAN': '0', 'CARD': '1', 'SELINUX': 'Enforcing', 'UTILS': '1', 'WHO': '0', 'LEFT': ''}}
 
 
@@ -149,11 +170,15 @@ class Rig(fs.Rig):
         self.command('bin/ssh', ADAPTER)
         (self.t / 'rockybin').mkdir()
         self.command('rockybin/nsenter', NSENTER)
+        self.command('bin/systemd-inhibit', INHIBIT)
+        (self.t / 'meminfo').write_text('MemTotal: 16000000 kB\nMemAvailable: 12000000 kB\n')
+        (self.t / 'power').mkdir()
         self.command('rockybin/doas', '#!/bin/sh\nshift\nexec "$@"\n')
         self.command('rockybin/journalctl', '#!/bin/sh\necho 2027-01-01 kernel: played\n')
         (self.t / 'rockyroot/run').mkdir()
         self.say(GOOD)
         (self.t / 'smoke.json').write_text(json.dumps({'ok': True, 'sha256': 'a' * 64}))
+        (self.t / 'workloads.json').write_text(json.dumps({e['args'][0]: e['workload'] for e in canary_smoke.entries()}))
         (self.t / 'mmap').write_text(canary_smoke.mmap_sha())
         self.file = self.t / 'hosts.txt'
         self.file.write_text(HOSTS)
@@ -164,7 +189,7 @@ class Rig(fs.Rig):
         f.write_text(re.sub(r'(?m)^BETWEEN_S=900 ', 'BETWEEN_S=1 ', f.read_text()))
         self.day = time.strftime('%Y%m%d', time.gmtime())
         self.run_name, self.e = 'canary-%s-r901' % self.day, self.work / ('checkout/docs/lab/results/%s-canary-r901' % self.day)
-        self.env.update(PLAYED_JOURNAL=str(self.e / 'journal'), REHEARSE_AGAIN_S='1', REHEARSE_BACK_S='120', HAND_METRICS_S='0', CANARY_SNAP_S='0')
+        self.env.update(PLAYED_JOURNAL=str(self.e / 'journal'), REHEARSE_AGAIN_S='1', REHEARSE_BACK_S='120', HAND_METRICS_S='0', CANARY_SNAP_S='0', REHEARSE_POWER_S='0.5', PAIR_MEMINFO=str(self.t / 'meminfo'), PAIR_POWER=str(self.t / 'power'), PAIR_EVERY_S='0.5', PAIR_GUESTS_S='5')
 
     def running(self):  # the script itself brings the canary so far
         self.model(new=True, unit='inactive', lives=0, n=0, holder=False)
@@ -216,6 +241,125 @@ class Whole(Rig):
         rows = dict(self.rows())
         self.assertEqual((rows['lost-write'], rows['check-final'], rows['evaluate']), ('PASS',) * 3)
         self.assertIn('"verdict": "fail"', (self.e / 'workload/check-final.out').read_text())
+        self.assertIn('RESULT FAIL', next((self.work / 'steps').glob('*-evaluate.out')).read_text())
+
+
+class Laptop(Rig):
+    """24 hours on the laptop pair, and a laptop that did not run through."""
+
+    def test_the_day(self):
+        self.env.update(REHEARSE_HOUR_S='2', PLAYED_PACE='300')
+        shutil.copy(REPO / 'docs/lab/canary-values.json', self.repo / 'docs/lab/canary-values.json')
+        self.e = self.work / ('checkout/docs/lab/results/%s-canary-r924' % self.day)
+        self.env['PLAYED_JOURNAL'] = str(self.e / 'journal')
+        p = self.rehearse('--day', '--i-may-stay-on', '--no-c6', code=4)
+        for step, at in (('F1-dry', '21:00'), ('F2-dry', '21:30'), ('F3-dry', '22:00'), ('stop-dry', '24:02')):
+            self.assertIn('%s waits for T0 + %s\n' % (step, at), p.stdout)
+        self.assertIn('not the canary on f3; zk5 stays open', p.stdout)
+        self.assertGreater([n for n, _ in self.rows()].count('look'), 3)
+        plan, own = json.loads((self.e / 'plan.json').read_text()), json.loads((REPO / 'docs/lab/canary-values.json').read_text())
+        self.assertEqual([plan[k] for k in ('watch_hours', 'pace_seconds', 'min_rounds')], [own[k] for k in ('watch_hours', 'pace_seconds', 'min_rounds')])
+        about = (self.e / 'README.md').read_text()
+        self.assertTrue(about.startswith('# 24 hours on the laptop pair: canary-%s-r924\n' % self.day) and 'not the canary on f3' in about, about)
+        self.assertIn('--what=sleep:idle:handle-lid-switch --mode=block', (self.t / 'inhibit').read_text())
+        self.assertFalse((self.work / 'pair/interrupted').exists())
+
+    def test_a_clock_that_was_set_interrupts(self):
+        def later():
+            while not (self.work / 'steps.tsv').exists() or 'plan-dry' not in (self.work / 'steps.tsv').read_text():
+                if done.wait(0.1):
+                    return
+            (self.t / 'shift.new').write_text('{"f3": [100, 0]}')
+            (self.t / 'shift.new').rename(self.t / 'shift.json')
+        done = threading.Event()
+        t = threading.Thread(target=later)
+        t.start()
+        self.addCleanup(t.join)
+        self.addCleanup(done.set)
+        p = self.rehearse('--no-c6', code=5)
+        self.assertRegex(p.last, r'^RESULT INTERRUPTED the clock of the VM f3 was moved by \d+ s \(')
+        self.assertNotIn('RESULT FAIL', p.stdout)
+        self.assertEqual(json.loads((self.work / 'summary.json').read_text())['result'], 'INTERRUPTED')
+        self.assertNotIn('cleanup', dict(self.rows()))  # nothing goes on, the VMs stay
+
+    def test_the_word_the_power_and_the_memory(self):
+        for args, change, code, why in (
+                (('--day',), None, 2, 'stays on'), (('--day', '--i-may-stay-on', '--kill', 'F1'), None, 2, 'belong to the rehearsal'),
+                ((), 'battery', 1, 'connect the power'), ((), 'memory', 1, 'of memory are available')):
+            with self.subTest(args=args, change=change):
+                if change == 'battery':
+                    (self.t / 'power/BAT0').mkdir()
+                    (self.t / 'power/BAT0/type').write_text('Battery\n')
+                if change == 'memory':
+                    (self.t / 'meminfo').write_text('MemAvailable: 4000000 kB\n')
+                p = self.rehearse(*args, code=code)
+                self.assertIn(why, p.stdout + p.stderr)
+                self.assertFalse(self.work.exists())
+
+    def test_without_an_inhibitor_nothing_begins(self):
+        self.env['HFS_PAIR_INHIBITED'] = '1'  # said, but not true
+        self.assertIn('no sleep inhibitor holds', self.rehearse(code=1).stdout)
+        self.assertFalse(self.work.exists())
+
+
+class Pair(unittest.TestCase):
+    def setUp(self):
+        self.t = Path(tempfile.mkdtemp(prefix='canary-pair-'))
+        self.addCleanup(shutil.rmtree, self.t, True)
+        (self.t / 'pair').mkdir()
+        old = os.environ.get('REHEARSE_WORK')
+        os.environ['REHEARSE_WORK'] = str(self.t)
+        self.addCleanup(lambda: os.environ.pop('REHEARSE_WORK') if old is None else os.environ.update(REHEARSE_WORK=old))
+
+    def test_what_the_laptops_clocks_say(self):
+        def at(real, mono, boot):
+            return {'real': 1e9 + real, 'mono': 50 + mono, 'boot': 900 + boot}
+        zero = at(0, 0, 0)
+        for last, now, want in ((at(80000, 80000, 80000), at(80005, 80005, 80005), ''), (zero, at(605, 5, 605), 'slept for 600 s'),
+                                (zero, at(300, 300, 300), 'stood still for 300 s'), (zero, at(-55, 5, 5), 'moved by -60 s'), (zero, at(65, 5, 5), 'moved by 60 s'),
+                                (zero, at(9, 5, 5), '')):
+            got = pair.host_moved(zero, last, now)
+            self.assertTrue(want in got and bool(want) == bool(got), (got, want))
+
+    def test_what_a_vms_clocks_say(self):
+        def at(real=0.0, up=0.0, wait=0.1):  # the host's time less the guest's
+            return {'real': pair.span(1e6, 1e6 + wait, 1e6 - real), 'up': pair.span(5e5, 5e5 + wait, 5e5 - 300 - up)}
+        self.assertEqual(pair.guest_moved('rocky', at(), at(real=4, up=3), False), ('', False))
+        self.assertIn('stopped or restarted', pair.guest_moved('f3', at(), at(up=600), False)[0])
+        self.assertEqual(pair.guest_moved('rocky', at(), at(up=600), True), ('', True))
+        self.assertRegex(pair.guest_moved('rocky', at(), at(real=60, up=600), True)[0], r'moved by -5\d s')
+        self.assertRegex(pair.guest_moved('f3', at(), at(real=-62), False)[0], r'moved by (5\d|60|61) s')
+        self.assertEqual(pair.guest_moved('f3', at(), at(real=-20, up=-20, wait=25), False), ('', False))  # a slow answer is no jump
+
+    def test_the_last_word(self):
+        host = self.t / 'pair/host.jsonl'
+        self.assertTrue(pair.judge().startswith('INTERRUPTED the clocks were not watched'))
+        host.write_text('{"boot_id": "another"}\n')
+        self.assertTrue(pair.judge().startswith('INTERRUPTED'))
+        self.assertIn('restarted or lost its power', pair.after())
+        host.write_text(json.dumps({'boot_id': Path('/proc/sys/kernel/random/boot_id').read_text().strip()}) + '\n')
+        self.assertIn('was not restarted', pair.after())
+        host.write_text('{}\n{"end": true}\n')
+        self.assertEqual(pair.judge(5.0), 'CLEAN')
+        (self.t / 'pair/interrupted').write_text('{"why": "W", "good_until": 100.0, "at": "A"}\n')
+        self.assertEqual((pair.judge(), pair.judge(101.0), pair.judge(99.0)), ('INTERRUPTED W (A)', 'INTERRUPTED W (A)', 'BEFORE W'))
+        self.assertEqual(pair.after(), 'INTERRUPTED W (A)')
+        (self.t / 'summary.json').write_text('{"result": "FAIL"}')
+        self.assertEqual(pair.after(), 'ENDED FAIL')
+
+    def test_after_by_the_script(self):
+        (self.t / 'pair/host.jsonl').write_text('{"boot_id": "another"}\n')
+        p = subprocess.run(['bash', str(HERE / 'canary-rehearse.sh'), '--after', str(self.t)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual((p.returncode, p.stdout.splitlines()[-1][10:]), (5, 'RESULT INTERRUPTED the laptop was restarted or lost its power'), p.stderr)
+
+    def test_the_power(self):
+        for name, files in (('mouse', {'type': 'Battery', 'scope': 'Device'}), ('BAT0', {'type': 'Battery'}), ('AC', {'type': 'Mains', 'online': '0'})):
+            (self.t / name).mkdir()
+            for k, v in files.items():
+                (self.t / name / k).write_text(v + '\n')
+            self.assertEqual(pair.power(self.t), 'none' if name == 'mouse' else 'battery')
+        (self.t / 'AC/online').write_text('1\n')
+        self.assertEqual(pair.power(self.t), 'mains')
 
 
 class Kills(Rig):
@@ -259,7 +403,7 @@ class Refusals(Rig):
                 ('root@localhost', 'root@rocky.lan', 'names a host of the lab'), ('lab@127.0.0.1', '10.0.0.7', 'does not go to the loopback'),
                 ('lab@127.0.0.1', 'example.org', 'does not go to the loopback'), ('ROCKY_STOP=true', 'ROCKY_STOP=virsh destroy rocky', 'by force'),
                 ('ROCKY_STOP=true', 'ROCKY_STOP=ssh f3 vm stop rocky', 'names a host'), ('ROCKY_STOP=true\n', '', 'has not all of'),
-                ('ssh -p 2201 lab@127.0.0.1', 'ssh -p 2202 root@localhost', 'the same host'), ('ssh -p 2201', 'mosh', 'is not "ssh'), ('ROCKY_START', 'ROCKY_BEGIN', 'not one of')):
+                ('ssh -p 2201 lab@127.0.0.1', 'ssh -p 2202 root@localhost', 'the same host'), ('ssh -p 2201', 'mosh', 'is not "ssh'), ('ROCKY_START', 'ROCKY_BEGIN', 'not one of'), ('IMAGES=/tmp', 'IMAGES=/nowhere/at/all', 'no directory')):
             with self.subTest(new=new):
                 self.file.write_text(good.replace(old, new))
                 self.refused(why)
@@ -279,7 +423,7 @@ class Refusals(Rig):
     def test_what_is_no_vm_of_a_rehearsal(self):
         for host, key, value, code in (('f3', 'GUEST', 'none', 2), ('f3', 'VMM', 'yes', 2), ('f3', 'OS', 'Linux 6', 2), ('rocky', 'GUEST', 'bhyve', 2), ('rocky', 'GUEST', 'none', 2),
                                        ('rocky', 'LAN', '1', 2), ('rocky', 'SELINUX', 'Permissive', 1), ('rocky', 'LEFT', '/run/hfs-c6', 1), ('f3', 'BRIDGE', 'no', 1),
-                                       ('f3', 'BRIDGE', 'yes 1 1', 1), ('f3', 'POOL', '', 1), ('rocky', 'CARD', '0', 1), ('f3', 'LEFT', 'zroot/hfs-canary/x', 1)):
+                                       ('f3', 'BRIDGE', 'yes 1 1', 1), ('f3', 'POOL', '', 1), ('f3', 'ARC', '0', 1), ('f3', 'MEM', str(1 << 30), 1), ('f3', 'SWAP', '2097152 4', 1), ('rocky', 'CARD', '0', 1), ('f3', 'LEFT', 'zroot/hfs-canary/x', 1)):
             with self.subTest(host=host, key=key, value=value):
                 self.say(dict(GOOD, **{host: dict(GOOD[host], **{key: value})}))
                 self.refused('REFUSED' if code == 2 else 'NOT READY', code=code)
@@ -521,6 +665,9 @@ use = T + '/use'
 if 'metrics' in cmd:
     n = open(T + '/r/run/hfs-c6/acks.log').read().count('\nEND ')
     print('homelabfs_history_use{node="x",limit="operations"} %d' % (n * int(open(use).read())))
+elif ' stats ' in cmd:  # there is no NFS mount here
+    n = open(T + '/r/run/hfs-c6/acks.log').read().count('\nEND ')
+    print('{"COMMIT": [%d, 0, 0, 5]}' % n)
 elif 'ip -o link' in cmd:
     print('eth9')
 elif 'systemctl stop' in cmd:
@@ -623,7 +770,7 @@ class Static(unittest.TestCase):
         self.assertEqual(functions, {'vm', 'swapinfo', 'sysctl', 'ps', 'ls'})
 
     def test_functions_are_short(self):
-        for f in ('canary-rehearse.sh', 'canary_rehearse.py', 'canary_c6.py', 'canary_sheet.py'):
+        for f in ('canary-rehearse.sh', 'canary_pair.py', 'canary_rehearse.py', 'canary_c6.py', 'canary_sheet.py'):
             at = None
             lines = (HERE / f).read_text().splitlines()
             for i, line in enumerate(lines + ['end']):

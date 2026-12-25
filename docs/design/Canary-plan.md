@@ -261,6 +261,7 @@ Covered by open tasks, so no new one:
 | [5](Canary-plan/05-evidence.md) | CN6, `canary_eval.py`: what a run's evidence holds, **the form of every file that CN5, CN7 and CN8 write**, and how the verdict is computed |
 | [6](Canary-plan/06-watcher.md) | CN7, `canary-watch.sh`: the looks, the limits, f3's swap and memory, not known, time, who gets the signal, **the calls the driver must make**, what only a real FreeBSD can show |
 | [7](Canary-plan/07-failures.md) | CN8, `fail F1`, `F2`, `F3`: what each step does in order, what it refuses, **the way back from every point**, the workload's names, what only a real host can show |
+| [8](Canary-plan/08-laptop-pair.md) | 24 hours on the laptop pair, while f3 carries production: what changes, INTERRUPTED, **what stays unproved** |
 
 ## Where older documents disagree
 

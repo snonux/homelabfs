@@ -181,6 +181,7 @@ LIVE = [
         ("docs/lab/NFS7-r8-jail.md", "NFS7 fill r8 (B3): the server in a VNET jail on f3 so that pf never sees its traffic; setup, isolation, self-test W1a before Rocky stops, W0 facts, assumed FreeBSD behaviour."),
         ("docs/lab/Guest-gate.md", "NFS guest gate G1-G10 (b55, tb5): pass, fail and inconclusive rules, workloads, limits, evidence files, placeholders (r9 passed)."),
         ("docs/lab/Canary-run.md", "The canary's run sheet."),
+        ("docs/lab/Canary-rehearsal.md", "Its rehearsal in two VMs."),
         ("docs/lab/Guest-gate-run.md", "NFS guest gate run sheet (b55, tb5): preconditions, steps and times, undo, state after every fault, rehearsal (r9 passed)."),
         ("docs/Lab-readiness.md", "Plan-bound boot and restoration readiness."),
         ("docs/Lab-runner.md", "Plan-bound lab runner (hfs-lab)."),

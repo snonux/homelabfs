@@ -10,6 +10,9 @@
 
 **Nothing of this has run on f3 or Rocky** (2026-12-25). It is followed first in the rehearsal.
 
+**f3 is not free now.** Since 2026-12-25 it carries the production node `r2` (12 GiB of 16). This sheet is for the day
+when it is free. Until then: [24 hours on the laptop pair](../design/Canary-plan/08-laptop-pair.md), which is no canary on f3.
+
 ## The hard limits
 
 - No production data, PV, consumer or production NFS. The canary's data are generated.
@@ -72,6 +75,9 @@ T0 is the moment of `RESULT PASS watch`. The watcher ends the volume at T0 + 25 
 The end (section 9): **not before T0 + 24:00, not begun after T0 + 24:30**. Cleanup and evidence: 20 min more.
 
 ## 1. Before the start
+
+**First of all: the owner has given this day for f3, and no VM but Rocky runs there.** `r2` is never stopped for a
+canary, by nobody here. Without both, not even `plan`. `vm list` is read before every section that changes f3.
 ```bash step=name on=both rc=0
 RUN=canary-20270101-r1        # the day of the plan; the same for the whole run, also after midnight
 BIN=/tmp/canary-build/homelabfs
@@ -113,7 +119,7 @@ rocky 'uptime; uname -r; who; getenforce'
 | Both answer without a question | The operator's key is not loaded. Its name is enough to find it: `ssh-add -l`; never print a key |
 | `vfs.zfs.arc.max: 1610612736` | Not there: block `arc`, below |
 | Swap `Used` is 0 | Block `rocky-stop` and what follows it |
-| `rocky` is `Running`, every other VM `Stopped` | Another VM runs: whose is it? Not this day. Rocky does not run: 12.4 |
+| `rocky` is `Running`, every other VM `Stopped` | Another VM runs (`r2` is production): **not this day**; it is not stopped. Rocky does not run: 12.4 |
 | Nobody is logged in on Rocky; SELinux is `Enforcing` | Ask them; F3 refuses while somebody is |
 
 Note `kern.boottime`. **Another start time later means that f3 was restarted**: 12.3.
@@ -140,7 +146,7 @@ Rocky is down for 2 to 12 minutes, with everything that runs on it. First the fo
 rocky "bash -s -- pin-check --run $RUN" <tools/lab/nfs7-rocky.sh
 rocky 'bash -s' <tools/lab/rocky-iormesh-check.sh
 rocky who
-tools/lab/fence-window.sh owed
+bash tools/lab/fence-window.sh owed
 ```
 | Must say | Else |
 |---|---|
@@ -164,16 +170,16 @@ Too little: wait, and read again; f3 gives memory back over minutes ([Power-cut]
 
 ### 2.1 plan
 ```bash step=owed on=both rc=0,1
-tools/lab/fence-window.sh owed
+bash tools/lab/fence-window.sh owed
 ```
 `none of the N runs in ... owes a finish` goes on. `NO RECORD of a driver` means that `~/.hfs-fence.lock` is missing:
 B8 is then not true. Only on the workstation that ran the earlier windows, and only after a look that nothing runs, a
 person writes `no run yet` into it. `OWES ...` or `A DRIVER LIVES`: that run first.
 ```bash step=plan-dry on=both rc=3 last="RESULT DRY RUN plan: nothing was written"
-tools/lab/canary-window.sh plan --run "$RUN" --bin "$BIN" --suite "$SUITE"
+bash tools/lab/canary-window.sh plan --run "$RUN" --bin "$BIN" --suite "$SUITE"
 ```
 ```bash step=plan on=both rc=0 last="every later action runs from"
-tools/lab/canary-window.sh plan --run "$RUN" --bin "$BIN" --suite "$SUITE" --apply
+bash tools/lab/canary-window.sh plan --run "$RUN" --bin "$BIN" --suite "$SUITE" --apply
 ```
 Seconds. It writes only `$E` on this machine. The reviewer compares the printed `sha256` of `plan.json`. A run has one
 plan: after a mistake take the next `rN`; no number is used twice. Way back: nothing to undo.
@@ -182,7 +188,7 @@ plan: after a mistake take the next `rN`; no number is used twice. Way back: not
 
 All of them only read. One after the other; keep every answer.
 ```bash step=check on=both rc=0 last="PASS check: B1 to B13 are true; nothing was changed"
-tools/lab/canary-window.sh check --run "$RUN"
+bash tools/lab/canary-window.sh check --run "$RUN"
 ```
 2 to 10 minutes. `STOP check:` names each point that is not true with its reason:
 
@@ -197,21 +203,21 @@ tools/lab/canary-window.sh check --run "$RUN"
 | B12 | The switch, the card or `nfs-utils` is gone: the window's work, not the canary's |
 | B13 | Something is left of an earlier run: its cleanup, or 12.7 |
 ```bash step=state on=both rc=0 last="RESULT FIRST state"
-tools/lab/canary-window.sh state --run "$RUN"
+bash tools/lab/canary-window.sh state --run "$RUN"
 ```
 ```bash step=state-again on=both rc=0 last="RESULT SAME state"
-tools/lab/canary-window.sh state --run "$RUN"
+bash tools/lab/canary-window.sh state --run "$RUN"
 ```
 The second one a day later, in a normal hour. `RESULT DIFFERS state` (1) prints what moves on a quiet host: `cleanup`
 would stop at it too. Find out what it is before `prepare`. `RESULT STOP state`: a host was not read; again.
 ```bash step=texts on=both rc=0 last="RESULT READ texts"
-tools/lab/canary-window.sh texts --run "$RUN"
+bash tools/lab/canary-window.sh texts --run "$RUN"
 ```
 ```bash step=dry-dataset on=both rc=0 last="RESULT PASS dry-dataset"
-tools/lab/canary-window.sh dry-dataset --run "$RUN"
+bash tools/lab/canary-window.sh dry-dataset --run "$RUN"
 ```
 ```bash step=dry-net on=both rc=0 last="RESULT PASS dry-net"
-tools/lab/canary-window.sh dry-net --run "$RUN"
+bash tools/lab/canary-window.sh dry-net --run "$RUN"
 ```
 `RESULT STOP texts`, `RESULT STOP dry-dataset`, `RESULT STOP dry-net` (1): the reason is above the line. No `prepare`.
 
@@ -220,11 +226,11 @@ tools/lab/canary-window.sh dry-net --run "$RUN"
 From here on the workstation has power and network, and its sleep and automatic updates are off. Block `hosts` once
 more: the cache limit is there and swap is 0.
 ```bash step=prepare-dry on=both rc=3 last="RESULT DRY RUN prepare: nothing was changed"
-tools/lab/canary-window.sh prepare --run "$RUN"
+bash tools/lab/canary-window.sh prepare --run "$RUN"
 ```
 The same line with status 1 means that `check`, which it runs again, stopped: section 2.2.
 ```bash step=prepare on=both rc=0 last="RESULT PASS prepare"
-tools/lab/canary-window.sh prepare --run "$RUN" --apply
+bash tools/lab/canary-window.sh prepare --run "$RUN" --apply
 ```
 20 minutes, 11 of them a wait. It makes the dataset, stages the tools, makes jail, network and volume. No daemon, no
 mount. **From now on the run owes its cleanup.** It runs once.
@@ -240,10 +246,10 @@ Way back: `cleanup-dry`, `cleanup`. No daemon ever ran, so it ends with `RESULT 
 
 ## 4. watch
 ```bash step=watch-dry on=both rc=3 last="RESULT DRY RUN watch: nothing was changed"
-tools/lab/canary-window.sh watch --run "$RUN"
+bash tools/lab/canary-window.sh watch --run "$RUN"
 ```
 ```bash step=watch on=both rc=0 last="RESULT PASS watch RUN"
-tools/lab/canary-window.sh watch --run "$RUN" --apply
+bash tools/lab/canary-window.sh watch --run "$RUN" --apply
 ```
 2 minutes. The daemon, then at once its watcher. **Write T0 down.** It runs once.
 
@@ -323,7 +329,7 @@ often as you like. `ERRORS` above 0 or another `UNIT`: 12.2.
 
 ## 7. Watching
 ```bash step=look on=both rc=0 last="RESULT GOOD look"
-tools/lab/canary-window.sh look --run "$RUN"
+bash tools/lab/canary-window.sh look --run "$RUN"
 ```
 A minute; at T0 + 1 h, once in the evening, before F1, and whenever you like. Nobody has to: the watcher ends the volume
 at every limit, and the dead-man behind it ends it when the watcher is silent for 120 s.
@@ -338,7 +344,7 @@ at every limit, and the dead-man behind it ends it when the watcher is silent fo
 | `RESULT DEAD look`, `RESULT ENDED look` (1) | The canary is over: `cleanup`. "cleanup AT ONCE" means it: only that frees f3's memory |
 | `RESULT NOT ENDED look` (1) | It says who does what; a person looks at f3 now |
 ```bash step=look-apply on=bad rc=0,1
-tools/lab/canary-window.sh look --run "$RUN" --apply
+bash tools/lab/canary-window.sh look --run "$RUN" --apply
 ```
 ```bash step=readonly on=bad rc=0 last="READ ONLY from now on"
 readonly_on
@@ -351,25 +357,25 @@ canary; the others are not made.** Before F1: `look` is `GOOD` and `load status`
 The dry run reads every condition and may be repeated. Its status decides: **3, and `--apply` may follow; 1, a line
 `NOT TRUE ...` says what is missing.** With `--apply` F1 and F2 wait up to one round for the right moment.
 ```bash step=F1-dry on=both rc=3 last="RESULT DRY RUN fail F1: nothing was changed" wait=1200
-tools/lab/canary-window.sh fail F1 --run "$RUN"
+bash tools/lab/canary-window.sh fail F1 --run "$RUN"
 ```
 ```bash step=F1 on=both rc=0 last="RESULT PASS fail F1 RUN"
-tools/lab/canary-window.sh fail F1 --run "$RUN" --apply
+bash tools/lab/canary-window.sh fail F1 --run "$RUN" --apply
 ```
 ```bash step=F2-dry on=both rc=3 last="RESULT DRY RUN fail F2: nothing was changed" wait=1200
-tools/lab/canary-window.sh fail F2 --run "$RUN"
+bash tools/lab/canary-window.sh fail F2 --run "$RUN"
 ```
 ```bash step=F2 on=both rc=0 last="RESULT PASS fail F2 RUN"
-tools/lab/canary-window.sh fail F2 --run "$RUN" --apply
+bash tools/lab/canary-window.sh fail F2 --run "$RUN" --apply
 ```
 **F3 stops Rocky**, for 2 to 12 minutes, longer while it waits for memory. Everything that runs on it is down.
 Stay until its last line. Its dry run also wants: nobody logged in, iormesh clean, no replication at work, swap 0,
 13 GiB with Rocky stopped.
 ```bash step=F3-dry on=both rc=3 last="RESULT DRY RUN fail F3: nothing was changed" wait=1200
-tools/lab/canary-window.sh fail F3 --run "$RUN"
+bash tools/lab/canary-window.sh fail F3 --run "$RUN"
 ```
 ```bash step=F3 on=both rc=0 last="RESULT PASS fail F3 RUN"
-tools/lab/canary-window.sh fail F3 --run "$RUN" --apply
+bash tools/lab/canary-window.sh fail F3 --run "$RUN" --apply
 ```
 | Last line | Do |
 |---|---|
@@ -381,7 +387,7 @@ tools/lab/canary-window.sh fail F3 --run "$RUN" --apply
 **Rocky is down or was not seen to start** (the last line names `fail F3` first): the same command again. It repeats
 no failure: it only brings Rocky back, by the memory rule, and never by force.
 ```bash step=rocky-back on=bad rc=1 last="RESULT ROCKY IS BACK fail F3 RUN"
-tools/lab/canary-window.sh fail F3 --run "$RUN" --apply
+bash tools/lab/canary-window.sh fail F3 --run "$RUN" --apply
 ```
 Up to 25 minutes. Status 1 is right: the canary is over. `RESULT STOP fail F3: Rocky is not back`: 12.4, then the same
 again. After it `cleanup`.
@@ -422,10 +428,10 @@ kernel_log
 ```
 `not responding` belongs only into the minutes of F1 and F2. At any other time it is a finding: write it into the README.
 ```bash step=unwatch-dry on=both rc=3 last="RESULT DRY RUN unwatch: nothing was changed"
-tools/lab/canary-window.sh unwatch --run "$RUN"
+bash tools/lab/canary-window.sh unwatch --run "$RUN"
 ```
 ```bash step=unwatch on=both rc=0 last="RESULT PASS unwatch RUN"
-tools/lab/canary-window.sh unwatch --run "$RUN" --apply
+bash tools/lab/canary-window.sh unwatch --run "$RUN" --apply
 ```
 5 minutes. It ends watcher and daemon and takes their files. **It comes before `cleanup`:** only it gives
 `minutes.jsonl` its end line.
@@ -443,10 +449,10 @@ on Rocky, and stops there. After `umount` the files come home and go by their na
 client_clear
 ```
 ```bash step=cleanup-dry on=both rc=3 last="RESULT DRY RUN cleanup: nothing was changed"
-tools/lab/canary-window.sh cleanup --run "$RUN"
+bash tools/lab/canary-window.sh cleanup --run "$RUN"
 ```
 ```bash step=cleanup on=both rc=1 last="RESULT KEPT cleanup"
-tools/lab/canary-window.sh cleanup --run "$RUN" --apply
+bash tools/lab/canary-window.sh cleanup --run "$RUN" --apply
 ```
 10 minutes. It may be repeated from every point, and is the way back from every point.
 
@@ -461,7 +467,7 @@ tools/lab/canary-window.sh cleanup --run "$RUN" --apply
 `kept` writes what stays into `KEPT.md` and closes the run. It needs a terminal, and the run's name is typed there. It
 removes nothing.
 ```bash step=kept on=both rc=0 last="RESULT KEPT CLOSED RUN" tty=1
-tools/lab/canary-window.sh kept --run "$RUN" --apply
+bash tools/lab/canary-window.sh kept --run "$RUN" --apply
 ```
 ```bash step=sums on=both rc=0
 python3 tools/lab/canary_eval.py sums "$E"
@@ -484,10 +490,10 @@ table's. The evidence is committed **without `homelabfs.bin`**: `git status` mus
 
 ## 11. Nothing is left
 ```bash step=owed-after on=both rc=0 last="none of the"
-tools/lab/fence-window.sh owed
+bash tools/lab/fence-window.sh owed
 ```
 ```bash step=state-after on=both rc=0,1 last="RESULT " wants="RESULT (DIFFERS|SAME) state"
-tools/lab/canary-window.sh state --run "$RUN"
+bash tools/lab/canary-window.sh state --run "$RUN"
 ```
 ```bash step=left-f3 on=both rc=0 last="LEFT f3 end"
 left_f3
@@ -511,7 +517,7 @@ of this run. Last: the workstation may sleep again.
 
 In every one: **first a read, then the one command that the read names.** `status` and `look` change nothing.
 ```bash step=status on=both rc=0
-tools/lab/canary-window.sh status --run "$RUN"
+bash tools/lab/canary-window.sh status --run "$RUN"
 ```
 ### 12.1 The watcher is silent
 
@@ -526,10 +532,11 @@ then section 9 from `stop` on, whatever the time. The evaluator then says `FAIL`
 
 ### 12.3 f3 was restarted
 
-It took Rocky, jail, daemon and watcher with it. The canary is over. f3 starts Rocky by itself.
+It took Rocky, jail, daemon and watcher with it. The canary is over. **Since 2026-12-25 f3 starts `r2` by itself, and
+Rocky not:** Rocky may then not be started beside it (`vms.sh` refuses), and `cleanup` waits until the owner has decided.
 
 1. `hosts`: f3 answers, another `kern.boottime`. Then `arc`, at once: the limit is gone.
-2. Rocky answers, and it is a new boot. A guest does not start by itself; if one runs, it is somebody else's.
+2. `rocky-start`, only if every other VM is `Stopped`. Rocky answers, and it is a new boot. A guest does not start by itself; if one runs, it is somebody else's.
 3. `look` (it reads `RESULT DEAD look` or `RESULT ENDED look`), then `cleanup-dry`, `cleanup`, `kept`.
 
 Not tried anywhere: a `cleanup` after a restart of f3. If it stops, keep everything and read the reason.

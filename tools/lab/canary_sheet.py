@@ -81,7 +81,7 @@ def why_not(step, run, rc, text):
     """'' if the answer is the sheet's, else what is not."""
     lines = [l for l in text.replace('\r', '').splitlines() if l.strip()]
     last = lines[-1] if lines else ''
-    want = step['last'].replace('RUN', run)
+    want = re.sub(r'(?<!DRY )\bRUN\b', run, step['last'])
     if rc not in step['rc']:
         return 'status %d, not %s; last line: %s' % (rc, ' or '.join(map(str, step['rc'])), last)
     if not last.startswith(want):

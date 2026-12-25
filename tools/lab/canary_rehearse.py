@@ -19,6 +19,7 @@ The hosts file is KEY=VALUE, outside every checkout of the repository:
   ROCKY_STATE=CMD    prints a line with `running`, or with `stopped`, `shut off` or `off`
   ROCKY_START=CMD    starts the Rocky VM and returns
   ROCKY_STOP=CMD     asks it to go down cleanly; `guest` for `systemctl poweroff` in it
+  IMAGES=DIRECTORY   where the VMs' disks lie; its free space is looked at
 
 Exit status: 0, 1 a VM is not as needed, 2 refused; `ssh`: that of the call.
 """
@@ -36,7 +37,7 @@ import sys
 import time
 
 HERE = Path(__file__).resolve().parent
-KEYS = ('F3_SSH', 'ROCKY_SSH', 'ROCKY_STATE', 'ROCKY_START', 'ROCKY_STOP')
+KEYS = ('F3_SSH', 'ROCKY_SSH', 'ROCKY_STATE', 'ROCKY_START', 'ROCKY_STOP', 'IMAGES')
 # The lab's names, as a whole word of a command or as the host behind a user name.
 LAB = re.compile(r'(?:^|[@/\s=:,])(?:f[0-3]|rocky|r[0-3]|hfs-test[0-2])(?:\.lan|\.wg\S*)?(?=$|[\s:/,])|\.lan\b', re.I)
 LAB_POWER = re.compile(r'(?:^|[@/\s=:,])f[0-3](?:\.\S*)?(?=$|[\s:/,])|\.lan\b|\bssh\b', re.I)  # the VM itself may be named rocky
@@ -117,6 +118,9 @@ if b=$(ifconfig vm-hfsnfs 2>/dev/null); then echo "BRIDGE yes $(printf '%s\n' "$
 if pfctl -sr >/dev/null 2>&1; then echo "PF yes"; else echo "PF no"; fi
 if grep -q zrepl /etc/rc.conf 2>/dev/null || pgrep -x zrepl >/dev/null 2>&1; then echo "ZREPL yes"; else echo "ZREPL no"; fi
 echo "LEFT $( (ls -d /var/tmp/hfs-nfs7-* 2>/dev/null; zfs list -H -o name -r zroot/hfs-canary 2>/dev/null | sed 1d; jls name 2>/dev/null | grep hfsnfs7) | tr '\n' ' ')"
+echo "MEM $(sysctl -n hw.physmem)"
+echo "ARC $(sysctl -n vfs.zfs.arc.max)"
+echo "SWAP $(swapinfo -k | awk 'NR > 1 && $1 != "Total" {all += $2; used += $3} END {print all + 0, used + 0}')"
 echo "NOW $(date +%s)"
 echo "END"
 '''
@@ -156,6 +160,11 @@ def read_hosts():
         key, eq, value = line.partition('=')
         if not eq or key not in KEYS or key in out or not value.strip():
             raise Refused('the hosts file: a line that is not one of %s=..., once' % ', '.join(KEYS))
+        if key == 'IMAGES':
+            if not Path(value.strip()).is_dir():
+                raise Refused('IMAGES is no directory')
+            out[key] = [value.strip()]
+            continue
         power = key.startswith('ROCKY_ST')
         if (LAB_POWER if power else LAB).search(value):
             raise Refused('%s names a host of the lab' % key)
@@ -235,6 +244,9 @@ def look():
         (f3['POOL'] == 'zroot ONLINE', 'f3: no healthy pool zroot'),
         (f3['UID'] == '0', 'f3: doas gives no root'),
         (bridge[0] == 'yes' and bridge[1:] == ['1', '0'], 'f3: the bridge vm-hfsnfs with the private card as its one member and no address'),
+        (int(f3['MEM']) >= 1800 << 20, 'f3: less than 2 GiB of memory'),
+        (0 < int(f3['ARC']) <= 512 << 20, 'f3: no limit of the ZFS cache, or one over 512 MiB: sysctl vfs.zfs.arc.max=536870912, after each start'),
+        (int(f3['SWAP'].split()[0]) >= 1 << 20 and f3['SWAP'].split()[1] == '0', 'f3: less than 1 GiB of swap, or swap in use'),
         (f3['PF'] == 'yes', 'f3: pf is not loaded (kldload pf)'),
         (f3['ZREPL'] == 'no', 'f3: zrepl is there; its answer is played'),
         (not f3['LEFT'].strip(), 'f3: something of an earlier rehearsal is left (%s): take the VM back to its snapshot' % f3['LEFT'].strip()),
@@ -365,12 +377,14 @@ def power():
     say_state(hosts, 'Running %d %d' % (pid, time.time()))
     print('POWER ready', flush=True)
     while os.getppid() == parent and not stop.exists():
-        p = on_f3(hosts, 'cat %s/request 2>/dev/null; exit 0\n' % STATE)
-        what = p.stdout.strip()
+        try:
+            what = on_f3(hosts, 'cat %s/request 2>/dev/null; exit 0\n' % STATE).stdout.strip()
+        except subprocess.SubprocessError:  # one slow answer in a day
+            what = ''
         if what in ('stop', 'start'):
             pid += what == 'start'
             power_do(hosts, what, pid)
-        time.sleep(1)
+        time.sleep(float(os.environ.get('REHEARSE_POWER_S', 3)))
     return 0
 
 
@@ -390,8 +404,28 @@ def built_of(binary):
     return commit.pop().decode()
 
 
+def suite_record(commit):
+    """(command, text) of the suite: the record that --suite names, as it is, or a planted one."""
+    if os.environ.get('REHEARSE_SUITE'):
+        text = Path(os.environ['REHEARSE_SUITE']).read_text()
+        said = re.search(r'(?m)^command: (.+)$', text)
+        if not said or 'commit: %s\n' % commit not in text:
+            raise Refused('the record of --suite is not of the program\'s commit %s, or has no command' % commit)
+        return said[1], text
+    said = 'PLANTED by canary-rehearse.sh, no suite ran'
+    return said, 'commit: %s\ncommand: %s\nresult: PASS\n' % (commit, said)
+
+
+def times(checkout):
+    """The plan's own times for the 24 hours; short ones for the rehearsal."""
+    if os.environ.get('REHEARSE_DAY') == '1':
+        plan = json.loads((Path(checkout) / 'docs/lab/canary-values.json').read_text())
+        return {k: plan[k] for k in ('watch_hours', 'pace_seconds', 'min_rounds')}
+    return {'watch_hours': 2, 'pace_seconds': 120, 'min_rounds': 5}
+
+
 def plant(checkout, binary, run):
-    """The evidence that a rehearsal cannot have: named as planted, only in the disposable checkout."""
+    """The evidence that a run on VMs cannot have: named as planted, only in the disposable checkout."""
     commit = built_of(binary)
     results, day = Path(checkout) / 'docs/lab/results', run.split('-')[1]
     gate = results / (day + '-guest-gate-r901')
@@ -403,27 +437,27 @@ def plant(checkout, binary, run):
     with open(gate / 'journal', 'a') as f:  # a gate of today ends its journal so
         f.write('%s undone\n' % time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))
     (gate / 'PLANTED.md').write_text('Planted by canary-rehearse.sh: r9 with the hash of the rehearsal\'s program. No gate ran with it.\n')
-    said = 'PLANTED by canary-rehearse.sh, no suite ran'
     work = Path(os.environ['REHEARSE_WORK'])
-    (work / 'planted-suite.txt').write_text('commit: %s\ncommand: %s\nresult: PASS\n' % (commit, said))
+    said, text = suite_record(commit)
+    (work / 'suite.txt').write_text(text)
     values = {'HOMELABFS_COMMIT': commit, 'HOMELABFS_SHA256': sha(binary), 'FULL_SUITE_COMMAND': said, 'SMOKE_GATE': gate.name}
-    (work / 'values.json').write_text(json.dumps({
-        'placeholders': [{'name': k, 'value': v, 'from': 'rehearsal'} for k, v in values.items()],
-        'watch_hours': 2, 'pace_seconds': 120, 'min_rounds': 5}, indent=1))
+    (work / 'values.json').write_text(json.dumps(dict(times(checkout), placeholders=[
+        {'name': k, 'value': v, 'from': 'canary-rehearse.sh'} for k, v in values.items()]), indent=1))
     return 0
 
 
 def tty(run, cmd):
-    """CMD with a terminal of its own, on which the run's name is typed once."""
-    typed = []
+    """CMD with a terminal of its own, on which the run's name is typed once, when it is asked for."""
+    seen = []
 
-    def keys(fd):
-        if not typed:
-            typed.append(1)
-            return (run + '\n').encode()
-        time.sleep(0.2)
-        return b''
-    status = pty.spawn(cmd, stdin_read=keys)
+    def screen(fd):
+        data = os.read(fd, 1024)
+        asked = b'Type the name' in b''.join(seen)
+        seen.append(data)
+        if not asked and b'Type the name' in b''.join(seen):
+            os.write(fd, (run + '\n').encode())
+        return data
+    status = pty.spawn(cmd, screen, lambda fd: b'')
     return os.waitstatus_to_exitcode(status)
 
 

@@ -2,7 +2,8 @@
 
 > **What:** how the canary's run sheet is rehearsed (task `xk5`, CN9): the two VMs, the hosts file, the commands,
 > everything that differs from the lab, and what a VM cannot show.
-> **When:** before the first canary, and after each change of the driver or of the sheet.
+> **When:** before the first canary, and after each change of the driver or of the sheet. The same script with other
+> times is [24 hours on the laptop pair](../design/Canary-plan/08-laptop-pair.md).
 > **Sections:** the commands; the hosts file; the two VMs; what differs; what is played; what it cannot show; C6; kills;
 > after a run.
 
@@ -20,16 +21,18 @@ tools/lab/canary-rehearse.sh --hosts ~/canary-vms.txt --bin /tmp/canary-build/ho
 tools/lab/canary-rehearse.sh --hosts ~/canary-vms.txt --bin /tmp/canary-build/homelabfs
 tools/lab/canary-rehearse.sh --hosts ~/canary-vms.txt --bin /tmp/canary-build/homelabfs --no-c6 --lost-write
 tools/lab/canary-rehearse.sh --hosts ~/canary-vms.txt --bin /tmp/canary-build/homelabfs --no-c6 --kill rocky-stopped
+tools/lab/canary-rehearse.sh --hosts ~/canary-vms.txt --bin /tmp/canary-build/homelabfs --day --i-may-stay-on
 ```
 
 The dry run only reads and ends with 3. A whole run takes about 2 hours, 17 minutes of them C6. **Before each run both VMs go
 back to their snapshot:** a canary that served keeps its volume, and the next run is refused beside it. The good
-end is status 4, `RESULT PASS WITH SKIPS: ...`, with only the steps that the sheet marks `on=lab`. Each run has a new
+end is status 4, `RESULT PASS WITH SKIPS: ...`, with only the steps that the sheet marks `on=lab`. The last line is for the day, and only
+after a rehearsal that passed. Status 5, `RESULT INTERRUPTED`: the laptop did not run through. Each run has a new
 directory below `/var/tmp` (`--work` names another): `steps.tsv`, `steps/`, `played.log`, `c6/`, and the run's evidence in `checkout/docs/lab/results`.
 
 ## The hosts file
 
-Outside the repository, `KEY=VALUE`, exactly these five. The ports are examples:
+Outside the repository, `KEY=VALUE`, exactly these six. The ports are examples:
 
 ```
 F3_SSH=ssh -p 2201 lab@127.0.0.1
@@ -37,9 +40,10 @@ ROCKY_SSH=ssh -p 2202 root@127.0.0.1
 ROCKY_STATE=virsh -c qemu:///session domstate canary-rocky
 ROCKY_START=virsh -c qemu:///session start canary-rocky
 ROCKY_STOP=virsh -c qemu:///session shutdown canary-rocky
+IMAGES=/home/me/vms
 ```
 
-`ROCKY_STATE` prints a line with `running`, or with `shut off`, `stopped` or `off`. `ROCKY_STOP` asks for a clean end;
+`IMAGES` is where the VMs' disks lie. `ROCKY_STATE` prints a line with `running`, or with `shut off`, `stopped` or `off`. `ROCKY_STOP` asks for a clean end;
 `ROCKY_STOP=guest` is `systemctl poweroff` in the VM. A key or a host key belongs into `~/.ssh/config`; both logins work without a question.
 
 Refused: a name of the lab (`f0` to `f3`, `*.lan`), a host that `ssh -G` does not resolve to the loopback, a jump host or
@@ -50,16 +54,18 @@ FreeBSD that is no VM or runs VMs itself (f3), and a Rocky under bhyve or with t
 
 | | FreeBSD, for f3 | Rocky, the client |
 |---|---|---|
-| System | 15.1, 2 CPUs, 4 GiB, root on ZFS with the pool `zroot` and 20 GiB free | 9.9, 2 CPUs, 2 GiB, SELinux enforcing |
+| System | 15.1, 2 CPUs, 2 GiB, 2 GiB of swap, root on ZFS with the pool `zroot` and 20 GiB free | 9.9, 2 CPUs, 2 GiB, SELinux enforcing |
 | Login | a user with `doas` without a password for everything, as on f3; its shell `tcsh` | `root` |
 | First card | the user network with ssh forwarded to the loopback | the same |
-| Second card | the private wire, no address; the only member of the bridge `vm-hfsnfs`, which has no address | the private wire, no address and no connection; its MAC address is `MAC=` in `tools/lab/nfs7-rocky.sh` |
+| Second card, QEMU's UDP socket on the loopback | the private wire, no address; the only member of the bridge `vm-hfsnfs`, which has no address | the private wire, no address and no connection; its MAC address is `MAC=` in `tools/lab/nfs7-rocky.sh` |
 | Installed | `doas`; `pf` loaded with a rule set that lets ssh in; no zrepl, no vm-bhyve | `nfs-utils`, `nftables`, NetworkManager, `python3` |
-| Clock | within 2 s of this machine's: the driver wants 3 | the same |
+| Clock | within 2 s of this machine's: the driver wants 3. `kern.timecounter.hardware` is `kvmclock`; set once, then no `ntpd`: a step of it ends the run | the same; `chronyd` with the laptop's clock (`refclock PHC /dev/ptp0`, module `ptp_kvm`), no server |
 
 On the FreeBSD VM, once, as root (`vtnet1` is the second card): `sysrc cloned_interfaces="bridge0"
-ifconfig_bridge0_name="vm-hfsnfs" ifconfig_vm_hfsnfs="addm vtnet1 up" ifconfig_vtnet1="up" pf_enable="YES"`, then a restart.
-On the Rocky VM: `dnf install nfs-utils nftables`, and a file in `/etc/NetworkManager/conf.d` with `no-auto-default=*`. Then the snapshots.
+ifconfig_bridge0_name="vm-hfsnfs" ifconfig_vm_hfsnfs="addm vtnet1 up" ifconfig_vtnet1="up" pf_enable="YES"`, then a restart. The bridge gets no address. By hand one call makes one change: FreeBSD's `ifconfig` does
+not take `addm X` and `inet A/30` together. `sysctl vfs.zfs.arc.max=536870912` after each start, or in `/etc/sysctl.conf`.
+On the Rocky VM: `dnf install nfs-utils nftables`, and a file in `/etc/NetworkManager/conf.d` with `no-auto-default=*`. Then the snapshots,
+of VMs that are **off**: one of a running VM brings back an old clock.
 
 ## What differs
 
@@ -68,7 +74,7 @@ On the Rocky VM: `dnf install nfs-utils nftables`, and a file in `/etc/NetworkMa
 | f3 is a machine of its own; Rocky is its guest under bhyve | Two VMs side by side; the workstation switches Rocky's off and on | that `vm stop` ends Rocky cleanly and in time, and what f3 does to a guest when memory is short |
 | The wire is a virtio card on f3's own bridge | The bridge has the VM's second card as its member | bhyve's network device under load |
 | f3's pf, with its real rules | A small rule set | that f3's rules let the jail's traffic pass |
-| 15.7 GiB, swap, a ZFS cache with a limit | 4 GiB; memory and swap are played for the driver | the memory rule, `vfs.zfs.arc.max`, swap that grows over a day |
+| 15.7 GiB, swap, a ZFS cache with a limit | 2 GiB, a cache limit of 512 MiB; memory and swap are played for the driver | the memory rule, `vfs.zfs.arc.max`, swap that grows over a day |
 | zrepl replicates to f2 every 10 minutes | None; its answer is played, the dataset tool finds no configuration | that the exclusion of `zroot/hfs-canary` works, and the snapshot job's part of `verify` |
 | Rocky runs a cluster, iormesh, a VPN | An empty Rocky | F3 with real services: `boot-check`, `lan-check`, who is logged in |
 | 24 hours, pace 300 s, 259 rounds | 2 hours in the plan, about 1 used; pace 120 s, 5 rounds | anything that grows with time: the history, the metadata, swap |

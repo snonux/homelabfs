@@ -64,6 +64,11 @@ for d in ('/var/tmp/', '/run/'):
     cmd = re.sub(r'(?<![A-Za-z0-9.])' + d, root + d, cmd)
 sys.exit(subprocess.run(['sh', '-c', cmd], input=data, env={'PATH': T + '/hostbin:/usr/bin:/bin', 'T': T}).returncode)
 '''
+# bash: one of the recorders is run as it is, whatever its mode.
+BASH = '''#!/bin/sh
+case ${1-} in tools/lab/*.sh) exec python3 "$@" ;; esac
+exec /bin/bash "$@"
+'''
 NSENTER = '''#!/bin/sh
 while [ "$1" != -- ]; do shift; done
 shift
@@ -94,7 +99,8 @@ class Rig(unittest.TestCase):
         for name in ('canary-hand.sh', 'canary_smoke.py', 'guestgate-client.py', 'nfs7-rocky.sh', 'rocky-iormesh-check.sh'):
             shutil.copy(HERE / name, lab / name)
         for name in ('canary-window.sh', 'fence-window.sh', 'vms.sh', 'canary_eval.py'):
-            script(lab / name, RECORD)
+            script(lab / name, RECORD, 0o755 if os.access(HERE / name, os.X_OK) else 0o644)  # what is not executable needs its bash
+        script(self.t / 'bin/bash', BASH)
         copies = self.e / 'reviewed/tools/lab'
         copies.mkdir(parents=True)
         names = ('nfs7-client.sh', 'nfs7-client.py', 'canary-load.sh', 'canary-client.py', 'nfs7-rocky.sh')
@@ -133,7 +139,7 @@ class Rig(unittest.TestCase):
         name = canary_sheet.one(SHEET, 'name')['body']
         name = re.sub(r'(?m)^RUN=\S+', 'RUN=' + RUN, name)
         name = name.replace('/tmp/canary-build', str(self.t / 'build'))
-        return subprocess.run(['bash', '-uo', 'pipefail', '-c', name + text], cwd=self.co, env=self.env, text=True, capture_output=True, stdin=subprocess.DEVNULL)
+        return subprocess.run(['/bin/bash', '-uo', 'pipefail', '-c', name + text], cwd=self.co, env=self.env, text=True, capture_output=True, stdin=subprocess.DEVNULL)
 
 
 def usage_of(name):
@@ -218,7 +224,7 @@ class Commands(Rig):
 
     def test_every_action_of_the_driver_has_its_place(self):
         """And a changing one stands behind its own dry run."""
-        rows = [s for s in canary_sheet.steps(SHEET) if 'tools/lab/canary-window.sh ' in s['body']]
+        rows = [s for s in canary_sheet.steps(SHEET) if 'bash tools/lab/canary-window.sh ' in s['body']]
         said = [re.search(r'canary-window\.sh (\S+(?: F\d)?)', s['body'])[1] for s in rows]
         self.assertEqual({a.split()[0] for a in said}, set(usage_of('canary-window.sh')))
         dry = set()
@@ -435,6 +441,7 @@ class Reader(unittest.TestCase):
             f.write_text(self.STEP)
             s = canary_sheet.one(f, 'a')
         self.assertEqual(canary_sheet.why_not(s, 'r1', 3, 'X 1\nPASS r1 and more\n\n'), '')
+        self.assertEqual(canary_sheet.why_not(dict(s, last='RESULT DRY RUN x'), 'r1', 0, 'X 1\nRESULT DRY RUN x\n'), '')
         for rc, text in ((1, 'X 1\nPASS r1\n'), (0, 'X 1\nPASS r1\nother\n'), (0, 'X 0\nPASS r1\n'), (0, '')):
             self.assertNotEqual(canary_sheet.why_not(s, 'r1', rc, text), '')
 
