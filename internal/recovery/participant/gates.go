@@ -87,7 +87,11 @@ func Look(ctx context.Context, root LookRoot, cluster, node record.UUID) (Gates,
 	if root == nil || !cluster.Valid() || !node.Valid() {
 		return Gates{}, fmt.Errorf("%w: store configuration", ErrInvalid)
 	}
-	s := newStore(lookOnly{root}, cluster, node)
+	only := lookOnly{root}
+	s := newStore(only, cluster, node)
+	if r, ok := root.(namer); ok {
+		s.root = lookNames{only, r}
+	}
 	if err := s.newerElsewhere(ctx); err != nil {
 		return Gates{}, err
 	}
@@ -131,6 +135,12 @@ func (lookOnly) Unlink(context.Context, string) error               { return err
 func (lookOnly) Rmdir(context.Context, string) error                { return errLookOnly }
 func (lookOnly) Mkdir(context.Context, string, fs.FileMode) error   { return errLookOnly }
 func (lookOnly) LockDir(context.Context, string) (io.Closer, error) { return nil, errLookOnly }
+
+// lookNames is a lookOnly over a root that lists names.
+type lookNames struct {
+	lookOnly
+	namer
+}
 
 type lookFile struct{ vfs.File }
 

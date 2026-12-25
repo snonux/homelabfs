@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -232,4 +233,25 @@ func TestLookWithoutTheKeyAgain(t *testing.T) {
 	if ok, err := n.InstallAuthority(); !ok || err != nil {
 		t.Fatalf("the next look: %v, %v", ok, err)
 	}
+}
+
+// The daemon keeps its admin socket in the control directory. No special file there, with or
+// without the key, makes an answer unreadable or keeps an authority out.
+func TestLookBesideASocket(t *testing.T) {
+	for _, takeover := range []*TakeoverOptions{nil, {Pause: time.Nanosecond}} {
+		h := newHeldNode(t, takeover)
+		if err := syscall.Mkfifo(filepath.Join(h.cfg.ControlDir, "replication-admin.sock"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		n := h.start()
+		if ok, err := n.InstallAuthority(); !ok || err != nil || !permitted(n) {
+			t.Fatalf("key %v: installed %v, %v", takeover != nil, ok, err)
+		}
+	}
+	h := answered(t, participant.StepGate)
+	if err := syscall.Mkfifo(filepath.Join(h.cfg.ControlDir, "replication-admin.sock"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.cfg.Replication.Takeover = nil
+	h.without(participant.ErrGatesStopped)
 }
