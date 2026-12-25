@@ -121,7 +121,7 @@ func (fw *FenceWorld) askNode(n Node, preds []record.NormalAuthority, r takeover
 	}
 	door, err := takeover.NewDoor(func() error { return nil }) // this world has no emergency
 	if err == nil {
-		err = door.Open(cfg)
+		err = door.Open(cfg, func() error { return nil }) // nor an authority to install
 	}
 	if err != nil {
 		fw.fatal("steps of %s: %v", n, err)

@@ -46,8 +46,9 @@ func successorOf(h *heldNode) record.NormalAuthority {
 
 // Finding 37: InstallAuthority looks once, at its beginning, whether an authority is installed.
 // While it waits for etcd a transition installs the successor. The first one then fails, and puts
-// steps behind the door of a node that has an authority. The D3 is answered and stored.
-func TestReviewT66bShowsStepsBesideAnAuthority(t *testing.T) {
+// steps behind the door of a node that has an authority. The D3 is answered and stored. Cured with
+// C38: the door asks under its own lock whether an authority is installed, and then has no steps.
+func TestReviewT66bNoStepsBesideAnAuthority(t *testing.T) {
 	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
 	h.grants.say(errAway)
 	grants := &grantsThen{moodyGrants: h.grants, err: errAway}
@@ -77,8 +78,8 @@ func TestReviewT66bShowsStepsBesideAnAuthority(t *testing.T) {
 		t.Fatal("the successor is gone")
 	}
 	r, err := n.takeover.door.Ask(t.Context(), h.ask(n, participant.StepGate))
-	if err != nil || len(r.Answer) == 0 || h.answers() != 1 {
-		t.Fatalf("a node with an authority answers %v: the finding is gone", err)
+	if !errors.Is(err, participant.ErrNoSteps) || len(r.Answer) != 0 || h.answers() != 0 || n.takeover.known != (record.Hash{}) {
+		t.Fatalf("a node with an authority answers: %v", err)
 	}
 }
 
@@ -237,7 +238,11 @@ func TestReviewT66bTransition(t *testing.T) {
 			// A step that runs: the door is held as by an ask.
 			inside, leave, ended := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			n.emergencyBarred = func() error { return nil }
-			reviewDo(t, n.knowClosure(h.auth))
+			hash, err := record.NormalAuthorityHash(h.auth)
+			reviewDo(t, err)
+			cfg, err := n.stepsUnder(h.auth, hash)
+			reviewDo(t, err)
+			reviewDo(t, n.takeover.door.Open(cfg, func() error { return nil })) // the node itself gives it none (C38)
 			calls := 0
 			n.emergencyBarred = func() error {
 				if calls++; calls == 2 {

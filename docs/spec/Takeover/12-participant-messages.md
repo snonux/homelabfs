@@ -253,10 +253,11 @@ Slice 6b. Every ask goes to the steps through one door, `participant.Door`, whoe
 2. **An install shuts the door** (C28). Every way to an authority shuts it first, a transition too, then looks for a [stored answer](#a-stored-answer-holds-the-node), and only then installs. An ask in that time is refused before any look: `BUSY`, with the install in `Detail`.
    The other way round, an ask that runs keeps the install out. Neither waits for the other: the install is tried again, and the node says `BEING_ASKED`.
 3. **A node with an authority has no steps** until 6i: `PERSON(other)`. After an install the steps are gone; after one that failed they are there again.
+   The door gets steps only if no authority is installed, and that is looked at under the lock that every install holds (C38): an install that failed may end after a transition put another authority in place.
 
 **An ask that stopped rights holds its launch, also without a stored answer.** What was stopped stays stopped, so this launch does not install that authority again (`GATES_STOPPED`). The next launch asks the disk only: nothing was answered.
 
-**Nobody goes round it.** Outside of its package the steps cannot be made or asked but by a `Door`, and none is made without a function that tells of an emergency. A test lists who makes a door, who opens the answer store, who uses the door of a node and who puts an authority in place; a slice that adds one has to change that list, in its review.
+**Nobody goes round it.** Outside of its package the steps cannot be made or asked but by a `Door`, and none is made without a function that tells of an emergency. A test lists who makes a door, who opens the answer store, who uses the door of a node and who puts an authority in place, also at the authorizer itself; a slice that adds one has to change that list, in its review.
 
 ## What a node says of its frames
 

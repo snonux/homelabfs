@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -251,7 +252,8 @@ func TestAskWithoutAnAnswerHoldsItsLaunch(t *testing.T) {
 }
 
 // Whatever becomes of an install, the door is open after it: with the steps if it was refused or
-// failed, and else without them, and the node may learn them anew.
+// failed, and else without them. While an authority is there the node learns none (C38), and once it is
+// lost it may again.
 func TestDoorAfterAnInstall(t *testing.T) {
 	gate := func(h *heldNode, n *Node, want error) {
 		t.Helper()
@@ -278,6 +280,21 @@ func TestDoorAfterAnInstall(t *testing.T) {
 	h.grants.say(nil)
 	if ok, err := n.InstallAuthority(); !ok || err != nil {
 		t.Fatal(ok, err)
+	}
+	gate(h, n, participant.ErrNoSteps)
+	if err := n.knowClosure(h.auth); err != nil {
+		t.Fatal(err)
+	}
+	if n.takeover.known != (record.Hash{}) {
+		t.Fatal("a node without steps says that it has them")
+	}
+	gate(h, n, participant.ErrNoSteps)
+	// An install that fails leaves no authority.
+	other := successorOf(h)
+	other.Volumes = slices.Clone(other.Volumes)
+	other.Volumes[0].Volume = id(77) // without a floor
+	if err := n.repl.Install(other); !errors.Is(err, promise.ErrIncomplete) || n.repl.Installed() {
+		t.Fatalf("installed: %v", err)
 	}
 	gate(h, n, participant.ErrNoSteps)
 	if err := n.knowClosure(h.auth); err != nil {

@@ -72,8 +72,12 @@ func (d *Door) emergency() error {
 
 // Open puts the steps of cfg behind the door in place of those that it had; a cfg without
 // closures leaves none. It stops the rights that a stored answer or the promise floor
-// closed, so it comes before the first right admits anything.
-func (d *Door) Open(cfg Config) error {
+// closed, so it comes before the first right admits anything. may has the last word while
+// nothing can be installed or asked (C38); if it refuses, the door has no steps.
+func (d *Door) Open(cfg Config, may func() error) error {
+	if may == nil {
+		return fmt.Errorf("%w: steps that nobody allowed", ErrInvalid)
+	}
 	if !d.use.TryLock() {
 		return ErrAsked // its answer could be missed by the new steps
 	}
@@ -84,6 +88,10 @@ func (d *Door) Open(cfg Config) error {
 		if node, err = newNode(cfg); err != nil {
 			return err
 		}
+	}
+	d.node = nil
+	if err := may(); err != nil {
+		return err
 	}
 	d.node = node
 	return nil
