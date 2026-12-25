@@ -13,8 +13,8 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 )
 
-// answered leaves the disk of a node that answered step and ended.
-func answered(t *testing.T, step uint16) *heldNode {
+// afterAnswer leaves the disk of a node that answered step and ended.
+func afterAnswer(t *testing.T, step uint16) *heldNode {
 	t.Helper()
 	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
 	h.grants.say(errAway)
@@ -105,7 +105,7 @@ func (h *heldNode) tree() (out string) {
 // C29. An answered D3 holds the node after a restart, before any promise, with the key and
 // without it, and without the promise floor too. Another authority is not held.
 func TestAnsweredGateHoldsARestartedNode(t *testing.T) {
-	h := answered(t, participant.StepGate)
+	h := afterAnswer(t, participant.StepGate)
 	n := h.start()
 	h.held(n, HeldGates, FloorComplete)
 	if err := n.Close(); err != nil {
@@ -169,7 +169,7 @@ func TestUnreadableAnswerHoldsARestartedNode(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h := answered(t, participant.StepGate)
+			h := afterAnswer(t, participant.StepGate)
 			spoil(t, h.answerFile("s00019.hfsntpa"))
 			h.auth.Closure = id(112) // also one that the answer did not name
 			raw, err := record.EncodeNormalAuthority(h.auth)
@@ -192,7 +192,7 @@ func TestUnreadableAnswerHoldsARestartedNode(t *testing.T) {
 
 // Without the key a file that is read again is not taken from the look before.
 func TestLookWithoutTheKeyReadsAgain(t *testing.T) {
-	h := answered(t, participant.StepGate)
+	h := afterAnswer(t, participant.StepGate)
 	h.cfg.Replication.Takeover = nil
 	file := h.answerFile("s00019.hfsntpa")
 	raw, err := os.ReadFile(file)
@@ -248,7 +248,7 @@ func TestLookBesideASocket(t *testing.T) {
 			t.Fatalf("key %v: installed %v, %v", takeover != nil, ok, err)
 		}
 	}
-	h := answered(t, participant.StepGate)
+	h := afterAnswer(t, participant.StepGate)
 	if err := syscall.Mkfifo(filepath.Join(h.cfg.ControlDir, "replication-admin.sock"), 0o600); err != nil {
 		t.Fatal(err)
 	}
