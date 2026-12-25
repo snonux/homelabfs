@@ -46,6 +46,9 @@ type Request struct {
 	To      record.Launch
 	Trigger transition.Trigger
 	Closes  []Close
+	// Closure is what a message says of the first predecessor, zero if there was no message. It is no part of
+	// the request's identity. The Door compares it with what the node knows.
+	Closure record.UUID
 }
 
 func isStep(step uint16) bool { return step == StepGate || step == StepPreserve || hasPromise(step) }
