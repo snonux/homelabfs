@@ -31,9 +31,18 @@ type toldClients struct {
 	code map[string]fsapi.Errno
 }
 
+// waits is how long the read of a call waits for A. Without a step A answers each one, however slow the machine is.
+func (c *toldClients) waits() time.Duration {
+	if c.at == 0 {
+		return gcWait
+	}
+	return c.patience()
+}
+
 func (c *toldClients) writer(node int, names ...string) {
 	for _, name := range names {
-		code := fsapi.Unavailable // no session with A: the call is not taken
+		c.clients[node].timeout = c.waits() // the one call before it has ended
+		code := fsapi.Unavailable           // no session with A: the call is not taken
 		r, err := c.create(node, name)
 		if err == nil {
 			c.mine.Lock()
@@ -54,9 +63,6 @@ func TestReviewT66i5bWhatTheClientsWereTold(t *testing.T) {
 	for victim, name := range roleNames {
 		run := func(t *testing.T, seed uint64, at int) (points int, told map[fsapi.Errno]int, lateOK int) {
 			c := &toldClients{stopLife: newStopLife(t, seed, false, victim, at, at%2 == 0, false), open: map[string]*fsapi.Request{}, late: map[string]bool{}, code: map[string]fsapi.Errno{}}
-			for _, i := range []int{roleB, roleC} {
-				c.clients[i].timeout = 100 * time.Millisecond // nobody answers behind the stop
-			}
 			var first sync.Once
 			hook := func(string) error {
 				first.Do(func() {
