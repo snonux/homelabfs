@@ -249,6 +249,7 @@ NO_SERIAL = re.compile(r'(?i)(?:\(null\)|<?no string>?|none|null|n/?a|unknown|em
 
 UNQUOTED = re.compile(r'[^\n\r"<]{0,%d}' % LONGEST)
 TOKEN = re.compile(r'[^\s,;"\'<>|{}\[\]()]{0,%d}' % LONGEST)
+ANGLED = re.compile(r'<([^<>\n]{1,%d})>' % LONGEST)
 QUOTED = {q: re.compile(r'[^%s\n]{0,%d}' % (q, LONGEST)) for q in '"\''}
 # Where a value without quotes ends for sure, and where it only seems to.
 ENDS = re.compile(r'[ \t,;]+(?=[\w.%-]+=)|[ \t]+(?=[A-Za-z][\w.-]*:(?:[ \t]|$))|[ \t]{2,}(?=[A-Za-z][\w .-]{0,40}[:=])|[ \t]*[|}\]]', re.A)
@@ -289,7 +290,10 @@ def value_at(v, at, whole=False, wwn=False):
         end = QUOTED[first].match(v, at + 1).end()
         return *trimmed(v, at + 1, end), v[end:end + 1] != first
     if first == '<':
-        return *trimmed(v, at + 1, TOKEN.match(v, at + 1).end()), False
+        m = ANGLED.match(v, at)
+        if m or v[at + 1:at + 2] in ('<', '"', "'"):
+            return *trimmed(v, at + 1, m.end(1) if m else TOKEN.match(v, at + 1).end()), False
+        return value_at(v, at + 1)
     end = UNQUOTED.match(v, at).end()
     text, doubt = v[at:end], end - at == LONGEST
     if not whole:
@@ -318,17 +322,27 @@ def serial(v, a, b, doubt=False, quote='', end=None):
     return a, b, 'SERIAL', wwn_key(text) or unquote(text), doubt, quote
 
 
+# Behind a short label only words of digits and capital letters are taken for a number of several words.
+CAPITALS = re.compile(r'[0-9A-Z][0-9A-Z-]{0,40}(?:[ \t]+[0-9A-Z][0-9A-Z-]{0,40}){1,5}(?![\w.:=+-])')
+ONE_MORE = re.compile(r'[ \t]+[0-9A-Z-]{2,40}(?![\w.:=+-])')
+
+
 def short_serial(v, at, quote):
     """Behind "serial", "ser" and "sn", which also stand for other things."""
-    first = v[at:at + 1]
-    at += first in ('"', "'", '<') and bool(first)
-    b = TOKEN.match(v, at).end()
-    text = v[at:b]
-    if not re.search(r'\d', text) or text[0] == '/' or NO_SERIAL.fullmatch(text):
+    closed = v[at:at + 1] in ('"', "'", '<')
+    a, b = value_at(v, at)[:2] if closed else (at, TOKEN.match(v, at).end())
+    m = None if closed else CAPITALS.match(v, at)
+    if m and re.search(r'\d', m.group()) and (b - a < 5 or not re.search(r'\d', v[a:b])):
+        b = m.end()  # the first word alone is no number
+    text = v[a:b]
+    if not text or text[0] == '/' or NO_SERIAL.fullmatch(text):
         return None
-    if len(text) < 5 or not re.fullmatch(r'[\w.+:-]+', text, re.A):
-        return at, b, 'SERIAL', None, False, ''
-    return serial(v, at, b, False, quote)
+    if not re.search(r'\d', text):
+        return (a, b, 'SERIAL', None, False, '') if re.fullmatch('[A-Z-]{5,}', text) else None
+    one = re.fullmatch(r'[\w.+:-]+', text, re.A)
+    if len(text) < 5 or not (one or closed or m):
+        return a, b, 'SERIAL', None, False, ''
+    return serial(v, a, b, not one or not closed and bool(ONE_MORE.match(v, b)), quote)
 
 
 def continued(v, b):
@@ -364,7 +378,7 @@ def serials(v):
     for m in TABLE.finditer(v):
         yield serial(v, *value_at(v, m.end(), wwn=bool(m['wwn'])))
     for m in KERNEL.finditer(v):
-        yield serial(v, m.end(), TOKEN.match(v, m.end()).end())
+        yield serial(v, *value_at(v, m.end()))
     for m in GEOM.finditer(v):
         yield serial(v, *value_at(v, m.end(), whole=bool(m['whole'])))
     for pattern in AROUND:

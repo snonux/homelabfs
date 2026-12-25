@@ -158,6 +158,29 @@ class Values(Base):
                 self.assertRegex(self.scrubbed(text % SERIAL, rc=1), r'^[\w ]+:? +SERIAL-1\n$')
                 self.assertIn('a.txt:1: look at this: SERIAL\n', self.out)
 
+    def test_a_serial_number_of_several_words(self):
+        for text, want in (('"serial": "MADE7 X12", "n": 1', '"serial": "SERIAL-1", "n": 1'), ('"serial": "MADE 7X"', '"serial": "SERIAL-1"'),
+                           ("SERIAL='AB CD 7'", "SERIAL='SERIAL-1'"), ('"serial":"AB,12","n":1', '"serial":"SERIAL-1","n":1'),
+                           ('{"m":"{\\"serial\\":\\"MADE 7X\\"}"}', '{"m":"{\\"serial\\":\\"SERIAL-1\\"}"}'),
+                           ('SN: MADE 7X1', 'SN: SERIAL-1'), ('ser=MADE 7X1,size=4096', 'ser=SERIAL-1,size=4096'), ('sn : AB CD 7 ', 'sn : SERIAL-1 '),
+                           ('ada0: Serial Number MADE 7X1', 'ada0: Serial Number SERIAL-1'), ('kernel: ada0: Serial Number MADE7 X1 Z', 'kernel: ada0: Serial Number SERIAL-1'),
+                           ('Serial Number: <MADE 7X1>', 'Serial Number: <SERIAL-1>'), ('Serial Number: <MADE 7X1', 'Serial Number: <SERIAL-1'),
+                           ('serial=<MADE 7X1>', 'serial=<SERIAL-1>'), ('<serial>MADE 7X1</serial>', '<serial>SERIAL-1</serial>')):
+            with self.subTest(text=text):
+                self.assertEqual(self.scrubbed(text + '\n', rc=0 if text[:8] == '<serial>' or text == 'Serial Number: <MADE 7X1>' else 1), want + '\n')
+
+    def test_columns_behind_a_short_label_stay(self):
+        for text, want, rc in (('sn=%s 5400 RPM', 'sn=SERIAL-1 5400 RPM', 1), ('SN:%s X12', 'SN:SERIAL-1 X12', 1), ('sn=%s ' + MAC, 'sn=SERIAL-1 MAC-1', 0),
+                               ('serial: %s on ada0', 'serial: SERIAL-1 on ada0', 0), ('SERIAL="%s" SIZE="1"', 'SERIAL="SERIAL-1" SIZE="1"', 0),
+                               ('ada0: Serial Number %s ada0: Command Queueing enabled', 'ada0: Serial Number SERIAL-1 ada0: Command Queueing enabled', 0)):
+            with self.subTest(text=text):
+                self.assertEqual(self.scrubbed(text % SERIAL + '\n', rc=rc), want + '\n')
+
+    def test_a_short_label_of_something_else(self):
+        text = ('serial: true\nserial = none\n"serial": "see below"\n"serial": "/dev/cuau0"\nSerial: Not Specified\nserial: see the console\n'
+                '"serial": "UNKNOWN"\nser=yes,no\n')
+        self.assertEqual(self.scrubbed(text), text)
+
     def test_a_wwn_ends_with_its_digits(self):
         wwn = '5002538e40abcdef'
         got = self.scrubbed('WWN: %s 500107862016 512\nLU WWN Device Id: 5 002538 e40abcdef 7\nWWN   0x%s   9\nby-id/scsi-3%s\n' % (wwn, wwn, wwn))
@@ -319,7 +342,7 @@ class LookAtThis(Base):
         for kind, value in (('MAC', '1:2:3:4:5:6'), ('MAC', 'a' + MAC), ('UUID', 'f' + UUID), ('UUID', '0123456789abcdef' * 2),
                             ('UUID', 'PARTUUID="abcd1234-01"'), ('MAC', MAC[:14]), ('MAC', '12_34_56_70_81_92'), ('MAC', 'run_26_12_25_10_11_12.log'), ('MAC', 'run-26-12-25-10-11-12.log'), ('MAC', 'x ab cd ef 12 34 56'), ('UUID', UUID[:-4]),
                             ('UUID', UUID2[:18]), ('UUID', UUID[19:]), ('UUID', '| %s |' % UUID[:19]), ('ADDR', 'version 10.1.2.3'), ('HOME', '/mnt/home/anna'),
-                            ('SERIAL', 'the serial of it is %s' % SERIAL), ('HOSTID', 'hostid: 0x1234abcd')):
+                            ('SERIAL', 'the serial of it is %s' % SERIAL), ('SERIAL', '"serial": "MADEUPX"'), ('SERIAL', 'SN: AB 1'), ('HOSTID', 'hostid: 0x1234abcd')):
             with self.subTest(value=value):
                 p = self.put('x\n%s\n' % value)
                 out = self.run_tool('--check', rc=1)

@@ -80,7 +80,8 @@ NOT_SEEN = """Not seen, and not named either:
   table; the rest of a serial number on another line, if it does not look like one;
 - a hardware address without separators, or a serial number, that stands nowhere in full
   form or behind a known label; a serial number away from its label if it has no digit, less
-  than four characters, or a letter or digit stuck to it."""
+  than four characters, a blank in it, or a letter or digit stuck to it; behind "serial",
+  "ser" or "sn" one of several words that has small letters and no quotes."""
 __doc__ = (__doc__ or '%s') % NOT_SEEN  # python3 -OO leaves the head out
 
 COMPRESSED = (b'\x1f\x8b', b'\x28\xb5\x2f\xfd', b'\xfd7zXZ', b'BZh', b'PK\x03\x04', b'\x04\x22\x4d\x18')

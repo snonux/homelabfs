@@ -27,7 +27,6 @@ OFF = '\x1b[0m'
 
 
 class Text(unittest.TestCase):
-    @gap
     def test_a_short_label_and_a_quoted_value_with_a_blank(self):
         """G1: "serial" and "ser" take one word only, also inside quotes; the rest, or all of it, stays without a word."""
         for text, rest in (('"serial": "MADE7 X12"', 'X12'), ('"serial": "MADE 7X"', '7X'), ('SERIAL="AB CD 7"', 'CD 7'), ('"serial":"AB,12"', 'AB,12'),
