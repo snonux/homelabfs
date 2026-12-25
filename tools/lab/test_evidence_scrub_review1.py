@@ -285,7 +285,6 @@ class Files(unittest.TestCase):
                 self.assertEqual([(x.name, x.read_text()) for x in out.iterdir()], [('f', 'outside')])
                 shutil.rmtree(sub) if what == 'file' else sub.unlink()
 
-    @gap
     def test_a_file_that_changes_while_the_names_are_put_right(self):
         """E9: all files are compared first and renamed after that. What b gets in between is lost."""
         (self.d / 'a').write_text(MAC)
@@ -319,7 +318,6 @@ class Files(unittest.TestCase):
                 for name in 'abc':
                     self.assertIn((self.d / name).read_text(), (name + ' ' + MAC, name + ' MAC-1'))
 
-    @gap
     def test_what_a_kill_leaves_behind(self):
         """E9: the new files beside the old ones stay, and the next run takes them for evidence."""
         for name in 'abc':
@@ -328,14 +326,30 @@ class Files(unittest.TestCase):
         p = self.tool()
         self.assertTrue(p.returncode == 2 or sorted(x.name for x in self.d.iterdir()) == ['a', 'b', 'c'], p.stdout)
 
-    @gap
     def test_the_run_after_a_cut(self):
-        """E9: a is cleaned, b and c are not; the tool says \"run it again\", and then one address has two words for good."""
+        """E9: a is cleaned, b and c are not. A second run would give one address two words for good:
+        it refuses, changes nothing, and says to start from a new copy, as the review's cure asks."""
         for name in 'abc':
             (self.d / name).write_text(MAC)
         self.killed('rename', 2)
-        self.tool()
-        self.assertEqual(len({(self.d / name).read_text() for name in 'abc'}), 1)
+        before = {x.name: x.read_text() for x in self.d.iterdir()}
+        p = self.tool()
+        self.assertEqual((p.returncode, 'from a new copy of the raw evidence' in p.stdout), (2, True), p.stdout)
+        self.assertEqual({x.name: x.read_text() for x in self.d.iterdir()}, before)
+
+    def test_a_failure_among_the_renames_is_noticed_by_the_next_run(self):
+        for name in 'abc':
+            (self.d / name).write_text(MAC)
+        real = os.rename
+
+        def broken(new, name, **kw):
+            if name != 'a':
+                raise OSError(5, 'Input/output error')
+            return real(new, name, **kw)
+        with mock.patch.object(scrub.os, 'rename', broken):
+            rc, out = self.main()
+        self.assertEqual((rc, '1 of 3 files are cleaned already' in out), (2, True), out)
+        self.assertEqual(self.tool().returncode, 2)
 
     def test_a_large_file(self):
         (self.d / 'a').write_text('one line of some words and numbers 12345\n' * 100000 + MAC + '\n')

@@ -27,9 +27,14 @@ file's name holds a value), LINK (the target of a symbolic link does), SPECIAL (
 socket, a device). No link is followed. All new files are written beside the old ones
 first and renamed only when every one of them is there.
 
+Work on a copy, after the run has ended, and keep the raw evidence until the result is
+read. If the tool is cut off, or fails while it renames, some files are cleaned and others
+are not, and a second run would give the same value another number. The new files that it
+leaves (.HEX.scrub-PID) show this, and a folder with such a file is refused: throw that
+copy away and start again from a new copy of the raw evidence.
+
 Exit 0: clean, or cleaned. 1: --check found something, or something cannot be cleaned.
-2: refused or failed. Only a failure while the files are renamed leaves some of them
-cleaned; the message says so.
+2: refused or failed.
 """
 import argparse
 import contextlib
@@ -82,6 +87,10 @@ SERIALS = [re.compile(p, re.M | re.I) for p in (
     r'(?<![\w-])(?-i:DISK-)([^\s/"\'\\,;:)]+?)(?=(?:[ps]\d+[a-h]?)?(?:[\s/"\'\\,;:)]|$))')]
 NO_SERIAL = re.compile(r'(?i)(?:\(null\)|<?no string>?|none|null|n/?a|unknown|empty|default string|not (?:specified|provided|available|present|applicable)'
                        r'|no asset (?:tag|information)|to be filled by o\.?e\.?m\.?|system serial number|chassis serial number|base board serial number|(.)\1*)')
+
+
+LEFT = re.compile(r'\.[0-9a-f]{16}\.scrub-\d+')  # what write_new calls a new file
+AGAIN = 'throw this copy away and start again from a new copy of the raw evidence'
 
 
 class Refused(Exception):
@@ -264,6 +273,8 @@ def read_tree(top):
         dirs.sort()
         if '.git' in dirs + files:
             raise Refused('DIRECTORY holds a .git: give the folder of one run')
+        if any(LEFT.fullmatch(name) for name in files):
+            raise Refused('DIRECTORY holds what a run that was cut off has left: ' + AGAIN)
         for name in sorted(dirs + files):
             path = os.path.normpath(os.path.join(root, name))
             if name in files or stat.S_ISLNK(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
@@ -322,8 +333,14 @@ def folder(top, path):
         os.close(fd)
 
 
+def unchanged(fd, name, e, show):
+    if not same(os.stat(name, dir_fd=fd, follow_symlinks=False), e.info):
+        raise Refused('%s changed meanwhile' % show(e.path))
+
+
 def rewrite(top, changed, texts, show):
-    """All new files first, then the names. Nothing has changed if this fails before the first name."""
+    """All new files first, then the names. Nothing has changed if this fails before the first name.
+    After that the new files that are left stay, so that the next run refuses the folder."""
     ready, renamed = [], 0
     try:
         for e, text in zip(changed, texts):
@@ -331,18 +348,18 @@ def rewrite(top, changed, texts, show):
                 ready.append((e, write_new(fd, name, text.encode('latin-1'), e.info)))
         for e, _ in ready:
             with folder(top, e.path) as (fd, name):
-                if not same(os.stat(name, dir_fd=fd, follow_symlinks=False), e.info):
-                    raise Refused('%s changed meanwhile' % show(e.path))
+                unchanged(fd, name, e, show)
         for e, new in ready:
             with folder(top, e.path) as (fd, name):
+                unchanged(fd, name, e, show)  # once more: a line written since then would be lost
                 os.rename(new, name, src_dir_fd=fd, dst_dir_fd=fd)
             renamed += 1
     except (OSError, Refused) as error:
         why = str(error) if isinstance(error, Refused) else error.strerror
         raise Refused('%s; %s' % (why, 'nothing was changed' if not renamed else
-                                  '%d of %d files are cleaned already, run it again' % (renamed, len(ready)))) from None
+                                  '%d of %d files are cleaned already: %s' % (renamed, len(ready), AGAIN))) from None
     finally:
-        for e, new in ready[renamed:]:
+        for e, new in ready if not renamed else ():
             with folder(top, e.path) as (fd, _):
                 os.unlink(new, dir_fd=fd)
 
