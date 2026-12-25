@@ -386,3 +386,88 @@ func TestReviewT66i2bTheEndBesideALookThatHangs(t *testing.T) {
 		t.Fatal("something began after the end")
 	}
 }
+
+// for10 is the request of attempt 10, at higher counters than attempt 9.
+func for10(t *testing.T, step uint16, to record.Launch) Request {
+	r := requestTo(t, step, to)
+	r.Key.Attempt = id(10)
+	for i := range r.Closes {
+		r.Closes[i].Promise = promiseBytes(t, r.Closes[i].Predecessor, 10, 3)
+	}
+	return r
+}
+
+// A C1 or C2 over two predecessors whose time ends when the promise for the first one is kept. It is no
+// answer. The same launch ends it at the repeat. After a restart the first authority is closed, no answer
+// is there, and the new launch answers both when it is asked. If another attempt with higher counters comes
+// in between, it gets both, and the first attempt is told that it was superseded, never that it is done.
+func TestReviewT66i2bAPromiseForOneOfTwo(t *testing.T) {
+	halves := 0
+	for _, step := range []uint16{StepPromise, StepRights} {
+		for _, then := range []string{"repeat", "restart", "other", "restart, other"} {
+			for at := 1; ; at++ {
+				self := launch(nodeA, life1)
+				root, d, door := behindDoor(t, noEmergency)
+				ctx, end := context.WithCancel(t.Context())
+				reached := false
+				root.set(func(n int, _, _ string) error {
+					if n == at {
+						reached = true
+						end()
+					}
+					return nil
+				})
+				_, err := door.Ask(ctx, controller, requestTo(t, step, self))
+				end()
+				door.ended(t)
+				root.set(nil)
+				if !reached {
+					break
+				}
+				if d.closed() != 1 {
+					continue // the promise is kept for none, or for both
+				}
+				halves++
+				if name := nameOf(requestTo(t, step, self), err); name != "NOT_YET(work)" || len(d.node.store.answers) != 0 || d.open() != 0 {
+					t.Fatalf("%s, %d answers, %d rights", name, len(d.node.store.answers), d.open())
+				}
+				if strings.HasPrefix(then, "restart") {
+					self = launch(nodeA, life2)
+					d = start(t, root, self)
+					door.node = d.node
+					if d.closed() != 1 || len(d.node.store.answers) != 0 {
+						t.Fatalf("after a restart %d are closed", d.closed())
+					}
+				}
+				want := Done
+				if strings.HasSuffix(then, "other") {
+					want = Superseded
+					door.askers.etcd, door.askers.known = &reservedAll{attempt: id(10), counter: 3}, map[record.UUID]*known{}
+					r := for10(t, step, self)
+					resp, err := askDoor(t, door, r)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if a, _, err := ReadResponse(r, resp); err != nil || a.Results[0].Outcome != Done || a.Results[1].Outcome != Done {
+						t.Fatalf("%s: the other attempt: %+v, %v", then, a, err)
+					}
+					door.askers.etcd, door.askers.known = nine(), map[record.UUID]*known{}
+				}
+				r := requestTo(t, step, self)
+				resp, err := askDoor(t, door, r)
+				if err != nil {
+					t.Fatalf("%s: %v", then, err)
+				}
+				if a, _, err := ReadResponse(r, resp); err != nil || a.Results[0].Outcome != want || a.Results[1].Outcome != want {
+					t.Fatalf("%s: %+v, %v", then, a, err)
+				}
+				if d.closed() != 2 || d.open() != 0 {
+					t.Fatalf("%s: %d closed, %d rights open", then, d.closed(), d.open())
+				}
+			}
+		}
+	}
+	if t.Logf("%d times one of two", halves); halves < 8 {
+		t.Fatal("too few")
+	}
+}
