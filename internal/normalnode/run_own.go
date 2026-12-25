@@ -326,3 +326,7 @@ func (s *roleState) stopOwnOrigin(c *closure) {
 		o.origin.Stop(why)
 	}
 }
+
+// PartnerWait reports on an A with runs that a slot of its own is open and its origin has
+// no session with B on which to end it (stub).
+func (r *Replication) PartnerWait() error { return nil }

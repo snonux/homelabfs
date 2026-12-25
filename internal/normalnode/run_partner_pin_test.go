@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -450,9 +451,10 @@ func TestAnotherLaunchOfBKeepsTheWholeCopyOfAsStream(t *testing.T) {
 // waits, none is answered and nothing is shown that was not answered.
 //
 // What the operator sees: B's status says PIN_FULL with the bytes and the bound, B's
-// release says PIN_FULL too, and B's carrier names the room of its role. A says nothing
-// (RestartWait is nil): its slot is open, and its origin waits for B. With room in the
-// pin B lets every slot go.
+// release says PIN_FULL too, and B's carrier names the room of its role. A's status names
+// the wait for its partner (PartnerWait): which slot, since when, which node. It is no
+// wait that only a restart ends (RestartWait is nil). With room in the pin B lets every
+// slot go.
 //
 // Not shown: that the two writes are then answered. This world has no client path, so
 // A's origin, whose session ended with operations in doubt, does not return; and in the
@@ -471,6 +473,9 @@ func TestAtAFullPinTheRoleFillsAndEveryWriterBehindWaits(t *testing.T) {
 		if mine, err := b.releaseOwn(); !mine || !errors.Is(err, fsapi.NoSpace) {
 			t.Fatalf("B's release at a full pin: %v, %v", mine, err)
 		}
+	}
+	if err := r.closure().checkHolder(time.Now, time.Hour); err != nil || r.nodes[roleA].r.PartnerWait() != nil {
+		t.Fatalf("with no slot open A names a wait for B: %v (the look: %v)", r.nodes[roleA].r.PartnerWait(), err)
 	}
 	first, second := r.asks("first"), r.asks("second")
 	for name, w := range map[string]ownAsk{"first": first, "second": second} {
@@ -507,7 +512,36 @@ func fullPinSeen(t *testing.T, r *runWorld, room int) {
 	if held := len(r.partner().Writes().Retained()); held != room {
 		t.Fatalf("B's role holds %d slots, and has room for %d", held, room)
 	}
-	if err := r.nodes[roleA].r.RestartWait(); err != nil {
-		t.Fatalf("A names a wait: %v; then the text of part 9, item 4 is to be changed", err)
+	a := r.nodes[roleA].r
+	if err := a.RestartWait(); err != nil {
+		t.Fatalf("A names a wait that only a restart ends: %v", err)
+	}
+	// A's status names the wait from its next look at the holder on: which slot, since
+	// when, and which partner it waits for.
+	at := time.Unix(1700000000, 0).UTC()
+	if err := r.closure().checkHolder(func() time.Time { return at }, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	h, _ := r.closure().machine.Holder()
+	wait := a.PartnerWait()
+	if wait == nil || !errors.Is(wait, fsapi.Unavailable) {
+		t.Fatalf("A's status names no wait for B: %v", wait)
+	}
+	for _, part := range []string{"WAITING(owner-partner)", fmt.Sprintf("slot %d", h.Slot.Serial), "node " + r.nodes[roleB].launch.Node.String(), at.Format(time.RFC3339), "PIN_FULL"} {
+		if !strings.Contains(wait.Error(), part) {
+			t.Fatalf("A's wait lacks %q: %v", part, wait)
+		}
+	}
+	later := at.Add(time.Minute)
+	if err := r.closure().checkHolder(func() time.Time { return later }, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if now := a.PartnerWait(); now == nil || !strings.Contains(now.Error(), at.Format(time.RFC3339)) {
+		t.Fatalf("a later look changed since when A waits: %v", now)
+	}
+	for _, other := range []int{roleB, roleC} {
+		if err := r.nodes[other].r.PartnerWait(); err != nil {
+			t.Fatalf("node %d names a wait for B: %v", other, err)
+		}
 	}
 }
