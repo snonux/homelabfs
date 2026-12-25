@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"sync/atomic"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/logicalview"
@@ -27,10 +28,27 @@ type RunGate struct {
 	c       RunGateConfig
 	disk    *diskRoom
 	refused atomic.Pointer[error]
+	// ctx ends with the roles (Close). Each word of a domain is asked with it.
+	ctx context.Context
+	end context.CancelFunc
+	// open are the questions that a domain has not answered, by its place in c.Domains.
+	// Only Enter reads and writes it, under A's stream lock.
+	open []*cleanWord
 }
 
-// RunGateConfig is what a RunGate asks. All of it is called under A's stream lock and
-// must not wait.
+// cleanLimit is how long a transaction waits for one domain's word if the config names no
+// limit. A domain stopped and drained before the transaction was submitted, so its word is
+// a look, not work; and all of A's writes wait behind the stream lock meanwhile.
+const cleanLimit = time.Second
+
+// cleanWord is one question to a cache domain. err is its answer once done is closed.
+type cleanWord struct {
+	done chan struct{}
+	err  error
+}
+
+// RunGateConfig is what a RunGate asks. All of it but the word of a domain is called under
+// A's stream lock and must not wait.
 type RunGateConfig struct {
 	View *logicalview.Store
 	// Machine has written all that B's phase role retains (sequencer.Machine).
@@ -44,11 +62,20 @@ type RunGateConfig struct {
 	Space SpaceSource
 	// Limits are the view's, which give the size of an ordinary write (write_floor.go).
 	Limits logicalview.Limits
+	// CleanLimit is how long a transaction waits for the word of one cache domain. Zero is
+	// cleanLimit.
+	CleanLimit time.Duration
 }
 
 // RunDomain is one cache domain's word before a transaction: Clean is nil only if the
 // domain has stopped new dirtying, and holds no dirty data, and stays so until the run
 // ends. It stopped and drained before the transaction was submitted.
+//
+// Clean is asked beside A's stream lock, not under it, with a context that ends with the
+// roles. It should return when the context ends, but the gate does not count on that (B2
+// of the review of 4d-4d; docs/spec/Transactions/07-one-order-visible-cuts.md, item 8):
+// a domain that has not answered in the gate's limit is not clean, and what it says later
+// is thrown away. So Clean may be in a call still when the next gate asks it.
 //
 // A successor's first run waits for it, and until that run is over A refuses every write.
 // So nobody can clean a domain then by writing through A: the node whose front end the
@@ -58,7 +85,7 @@ type RunGateConfig struct {
 // keeps dirty pages must be unmounted there. Clean may not wait for A.
 type RunDomain struct {
 	Domain logicalview.Domain
-	Clean  func() error
+	Clean  func(context.Context) error
 }
 
 // phaseMemory bounds the frames that B's phase role may retain under one authority. It
@@ -81,7 +108,9 @@ func NewRunGate(c RunGateConfig) (*RunGate, error) {
 		return nil, fmt.Errorf("normalnode: a cache domain without its word before a transaction: %w", fsapi.Invalid)
 	}
 	c.Domains = slices.Clone(c.Domains)
-	return &RunGate{c: c, disk: newDiskRoom(c.Space, c.Limits)}, nil
+	g := &RunGate{c: c, disk: newDiskRoom(c.Space, c.Limits), open: make([]*cleanWord, len(c.Domains))}
+	g.ctx, g.end = context.WithCancel(context.Background())
+	return g, nil
 }
 
 // Enter implements origintxn.Gate. It never says false without an error.
@@ -114,14 +143,62 @@ func (g *RunGate) enter(r origintxn.RunRequest) error {
 		if err := g.c.View.RoomForTransaction(); err != nil {
 			return fmt.Errorf("the view: %w", err)
 		}
-		for _, d := range g.c.Domains {
-			if err := d.Clean(); err != nil {
-				return fmt.Errorf("cache domain %v is not clean; the node of its front end must stop it and give up what it did not write, or unmount it, and write nothing through A for that: %w", d.Domain.ID, err)
+		for i := range g.c.Domains {
+			if err := g.clean(i); err != nil {
+				return err
 			}
 		}
 	}
 	return g.disk.holdRun(context.Background(), r.Slots*sequencer.FramesPerSlot, r.Bytes)
 }
+
+// clean asks domain i for its word and waits for it, for the end of the roles or for the
+// limit. Only an answer that came in that time, and that says so, makes the domain clean.
+// One that did not answer is not asked again before it has: it is refused at once, so a
+// silent domain costs each transaction no more than the first, and has one call at most.
+func (g *RunGate) clean(i int) error {
+	d := g.c.Domains[i]
+	if w := g.open[i]; w != nil {
+		select {
+		case <-w.done: // late, and about a time before: thrown away, a clean word too
+			g.open[i] = nil
+		default:
+			return fmt.Errorf("cache domain %v has not answered whether it is clean since an earlier transaction asked; it is not taken as clean: %w", d.Domain.ID, fsapi.Unavailable)
+		}
+	}
+	if g.ctx.Err() != nil {
+		return fmt.Errorf("the roles of this authority ended: %w", fsapi.Unavailable)
+	}
+	w := &cleanWord{done: make(chan struct{})}
+	go func() {
+		defer close(w.done)
+		w.err = d.Clean(g.ctx)
+	}()
+	limit := g.c.CleanLimit
+	if limit <= 0 {
+		limit = cleanLimit
+	}
+	t := time.NewTimer(limit)
+	defer t.Stop()
+	select {
+	case <-w.done:
+		if w.err != nil {
+			return fmt.Errorf("cache domain %v is not clean; the node of its front end must stop it and give up what it did not write, or unmount it, and write nothing through A for that: %w", d.Domain.ID, w.err)
+		}
+		return nil
+	case <-g.ctx.Done():
+		g.open[i] = w
+		return fmt.Errorf("cache domain %v did not answer whether it is clean before the roles of this authority ended: %w", d.Domain.ID, fsapi.Unavailable)
+	case <-t.C:
+		g.open[i] = w
+		return fmt.Errorf("cache domain %v did not answer in %v whether it is clean; it is not taken as clean, and what it says later does not count. The node of its front end must make it answer: %w", d.Domain.ID, limit, fsapi.Unavailable)
+	}
+}
+
+// Close ends the gate with the roles: a transaction that waits for a domain's word is
+// refused, and none is asked any more. It takes no lock, so the release of the roles calls
+// it before it waits for A's stream lock, which that transaction has.
+func (g *RunGate) Close() { g.end() }
 
 // Leave implements origintxn.Gate.
 func (g *RunGate) Leave(origintxn.RunRequest) { g.disk.dropRun() }

@@ -77,7 +77,7 @@ func TestRunGateRefusesByName(t *testing.T) {
 	}
 	enter(run, fsapi.Unavailable)
 	for name, c := range map[string]RunGateConfig{"no view": {Machine: &held}, "no machine": {View: cl.view},
-		"a domain that the view lacks": {View: cl.view, Machine: &held, Domains: []RunDomain{{Domain: logicalview.Domain{ID: id(1)}, Clean: func() error { return nil }}}}} {
+		"a domain that the view lacks": {View: cl.view, Machine: &held, Domains: []RunDomain{{Domain: logicalview.Domain{ID: id(1)}, Clean: func(context.Context) error { return nil }}}}} {
 		if _, err := NewRunGate(c); !errors.Is(err, fsapi.Invalid) {
 			t.Errorf("%s: %v", name, err)
 		}

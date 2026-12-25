@@ -311,9 +311,10 @@ func TestLook4d4eTheTextOfWaitingRestartIsFollowed(t *testing.T) {
 	}
 }
 
-// A text that costs the recovery if it is followed in its second half. A's journal ends in a
-// frame that was cut off, and B lives with its copy. The refusal says of B's launch: "seal
-// it, or prove that it ended". Sealing gives the copy, and the recovery goes on. Ending B
+// A text that cost the recovery if it was followed in its second half. A's journal ends in a
+// frame that was cut off, and B lives with its copy. The refusal said of B's launch: "seal
+// it, or prove that it ended". Since O2 it says "seal it, do not stop it", and why, and the
+// refusal behind an ended B does not ask for what B sealed any more; the test asks for both. Sealing gives the copy, and the recovery goes on. Ending B
 // (a restart is the way to prove it) loses the only copy: then the cut end is refused for
 // good. Nothing is lost silently, but the volume stays refused. This shows both ways.
 func TestLook4d4eEndingBInsteadOfSealingIt(t *testing.T) {
@@ -332,7 +333,7 @@ func TestLook4d4eEndingBInsteadOfSealingIt(t *testing.T) {
 	}
 	w.sealed = nil // nobody sealed B yet
 	err := install()
-	if err == nil || !strings.Contains(err.Error(), "seal it, or prove that it ended") {
+	if err == nil || !strings.Contains(err.Error(), "seal it, do not stop it") || !strings.Contains(err.Error(), "can lose the only copy") || strings.Contains(err.Error(), "prove that it ended") {
 		t.Fatalf("B lives and is not sealed: %v", err)
 	}
 	t.Logf("B lives: %s", lookEnd(err))
@@ -342,8 +343,8 @@ func TestLook4d4eEndingBInsteadOfSealingIt(t *testing.T) {
 		t.Fatalf("B ended, and its copy with it: %v", err)
 	}
 	t.Logf("B ended: %s", lookEnd(err))
-	if strings.Contains(err.Error(), "B sealed of its RAM") && !strings.Contains(err.Error(), "ended") {
-		t.Log("the refusal still asks for what B sealed, which no longer exists")
+	if strings.Contains(err.Error(), "B sealed of its RAM") || !strings.Contains(err.Error(), "nobody can hand that in any more") || !strings.Contains(err.Error(), "the volume stays refused") {
+		t.Fatalf("the refusal behind an ended B asks for what no longer exists, or does not say what that means: %s", lookEnd(err))
 	}
 	w.ended, w.sealed = w.ended[:ended], sealed // the other way: B was sealed
 	w.finish()
