@@ -387,12 +387,13 @@ named() { grep -q "^[^ ]* intent $1\$" "$E/journal" 2>/dev/null; }
 # nfs7-serve.sh's `status`, which the watcher asks every 10 s and which only
 # reads; its other calls are short, so the look is made three times before
 # cleanup stops for one (review 5, F7).
+# nothing_runs [REGEX]: lines that match REGEX are not counted either.
 nothing_runs() {
 	local h left i
 	for h in f3 rocky; do
 		for i in 1 2 3; do
 			rd "calls-$h" '^== end$' "${h}_text" "$(text_of calls "$T_CALLS")" || { say "$RD_WHY"; return 1; }
-			left=$(grep -v '^== ' "$RD") || continue 2
+			left=$(grep -Ev "^== ${1:+|$1}" "$RD") || continue 2
 			[ "$i" = 3 ] || sleep "$CALLS_S"
 		done
 		say "a call of this run still runs on $h: $(head -n 1 <<<"$left"). Wait for its end, then cleanup again"
@@ -678,6 +679,7 @@ canary_cleanup() {
 		return 0
 	fi
 	may_undo_steps || return
+	client_calls_ended || { say "RESULT STOP cleanup: nothing was changed"; return 1; }
 	undo_client || rc=$?
 	[ "$rc" = 0 ] || { say "RESULT STOP cleanup: the workload, its mount or its namespace on Rocky did not end (above); the daemon and everything else stay as they are. If no daemon answers, the dead-man starts refuse-all 120 s after the last heartbeat, and then the unmount can end. Again: $(way_out)"; return "$rc"; }
 	may_undo || return

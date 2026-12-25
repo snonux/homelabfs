@@ -15,8 +15,9 @@
 #                             failures/Fn.json, once, in the form of part 5
 #   arm --sha S               F2's way back: the guard, detached (daemon(8)) from the
 #                             staged copy with SHA-256 S. It outlives ssh and the driver
-#   cut --not-after SECONDS   the host end of the run's pair goes down. Refused without
-#                             a guard that runs, or later than SECONDS by f3's clock
+#   cut --not-after SECONDS   asks the guard to set the host end of the run's pair down.
+#                             Refused without a guard that runs, or later than SECONDS
+#                             by f3's clock
 #   disarm                    no cut is made any more; the guard ends by itself
 #   up                        the host end goes up, by hand
 #   link                      read-only: the link, the guard, the times
@@ -29,9 +30,10 @@
 #
 # The way back. Cut and guard share one directory, failures/link/turn: mkdir is
 # atomic, so exactly one of them makes it.
-# - `cut` makes it, then sets the link down. The guard sees it and sets the link
-#   up CUT_S seconds later, tries until it reads the flag UP, and looks for
-#   SETTLE_S more, in case a `cut` that had been held up comes after it.
+# - `cut` makes it and waits. The guard sees it and does both itself, one after the
+#   other: the link down, and up CUT_S seconds later. It tries until it reads the
+#   flag UP and looks for SETTLE_S more. A cut that is held up holds up its own way
+#   back with it, and never comes after it (W7 of the review of wk5).
 # - If no cut came within ARM_S seconds, the guard makes it itself and ends: from
 #   then on no cut can begin. So there is no moment with a cut and no guard.
 # The guard counts its own seconds: a clock that is set does not make the cut longer.
@@ -47,6 +49,7 @@ BRIDGE=vm-hfsnfs
 ARM_S=60
 CUT_S=60
 SETTLE_S=30
+ASKED_S=30 # how long `cut` waits for the guard's answer
 GIVE_UP_S=1800
 
 ACTION='' RUN='' APPLY=0 FAIL='' OK='' ENDED='' FACTS='' SHA='' LATEST=''
@@ -172,7 +175,7 @@ guard_runs() {
 link() {
 	say "LINK $(state)"
 	if guard_runs; then say "GUARD runs PID $GPID"; else say "GUARD no"; fi
-	say "TURN $(if [ -d "$LINK/turn" ]; then cat "$LINK/turn/owner" 2>/dev/null || say cut; else say none; fi)"
+	say "TURN $(if [ -d "$LINK/turn" ]; then cut -d" " -f1 "$LINK/turn/owner" 2>/dev/null || say taken; else say none; fi)"
 	for f in down up; do say "$f $(cat "$LINK/$f" 2>/dev/null || say -)"; done | tr '[:lower:]' '[:upper:]'
 	say "NOW $(now)"
 	say '== end'
@@ -202,7 +205,8 @@ do_arm() {
 }
 
 # take WHO: the turn, by one caller only.
-take() { mkdir "$LINK/turn" 2>/dev/null && say "$1" >"$LINK/turn/owner"; }
+# Its owner's line comes whole, after the directory: by a rename.
+take() { mkdir "$LINK/turn" 2>/dev/null && say "$1" >"$LINK/turn/new" && mv "$LINK/turn/new" "$LINK/turn/owner"; }
 
 do_cut() {
 	number "$LATEST" || usage
@@ -211,16 +215,29 @@ do_cut() {
 	[ "$APPLY" = 1 ] || { say "+ ifconfig $HEND down (the guard puts it up $CUT_S s later)"; return 0; }
 	guard_runs || refuse "no guard runs: the link is not cut without its way back"
 	on_time
-	take cut || refuse "the guard's time to wait for a cut is over, or a cut was made: nothing is cut"
-	# From here on this ends by itself, also when ssh is lost.
-	trap '' HUP PIPE
-	t=$(now)
-	put "$OUT/F2.began" "$t" || fail "$OUT/F2.began is there already, or cannot be written: the link was not cut"
-	ifconfig "$HEND" down || { ifconfig "$HEND" up; fail "ifconfig $HEND down failed; it was set up again"; }
-	put "$LINK/down" "$(now)" || true
-	[ "$(state)" = DOWN ] || fail "$HEND does not read as down after the cut"
-	say "BEGAN $t"
+	take "cut $LATEST" || refuse "the guard's time to wait for a cut is over, or a cut was made: nothing is cut"
+	n=0
+	until [ -e "$LINK/answer" ]; do
+		[ "$n" -lt "$ASKED_S" ] || fail "the guard did not say within $ASKED_S s that the link is down; it sets it up again itself, whenever it was"
+		sleep 1
+		n=$((n + 1))
+	done
+	a=$(cat "$LINK/answer")
+	[ "$a" = cut ] || fail "the guard did not cut: $a"
+	say "BEGAN $(cat "$OUT/F2.began")"
 	say 'PASS cut'
+}
+
+# lower: the guard's cut. 1: nothing was set down, or it is up again by the caller's guard_up. WHY says which.
+lower() {
+	ours || return 1
+	[ "$(state)" = UP ] || { WHY="$HEND is not UP"; return 1; }
+	l=$(sed -n 's/^cut \([0-9][0-9]*\)$/\1/p' "$LINK/turn/owner")
+	number "$l" && [ "$(now)" -le "$l" ] || { WHY="f3's clock is past ${l:-an unknown time}: a round is due (D45)"; return 1; }
+	put "$OUT/F2.began" "$(now)" || { WHY="$OUT/F2.began is there already, or cannot be written"; return 1; }
+	ifconfig "$HEND" down || { WHY="ifconfig $HEND down failed"; return 1; }
+	put "$LINK/down" "$(now)" || true
+	[ "$(state)" = DOWN ] || { WHY="$HEND does not read as down after the cut"; return 1; }
 }
 
 do_disarm() {
@@ -260,9 +277,21 @@ guard() {
 		sleep 1
 		n=$((n + 1))
 	done
-	[ "$(cat "$LINK/turn/owner" 2>/dev/null)" != disarm ] || { note 'disarmed; ended'; return 0; }
-	note 'a cut began'
-	sleep "$CUT_S"
+	n=0
+	until [ -e "$LINK/turn/owner" ] || [ "$n" -ge 5 ]; do sleep 1; n=$((n + 1)); done
+	case $(cat "$LINK/turn/owner" 2>/dev/null) in
+	disarm) note 'disarmed; ended'; return 0 ;;
+	'cut '*) ;;
+	*) note 'whoever took the turn did not say what for: nothing is cut; ended'; return 0 ;;
+	esac
+	if lower; then
+		put "$LINK/answer" cut || true
+		note 'the link is down'
+		sleep "$CUT_S"
+	else
+		put "$LINK/answer" "$WHY" || true
+		note "not cut: $WHY"
+	fi
 	guard_up || return
 	n=0
 	while [ "$n" -lt "$SETTLE_S" ]; do

@@ -23,7 +23,7 @@ The infrastructure was booted and tested on **2026-10-25**, following explicit a
 > production k3s node `r2` (12 GiB, starts by itself) and a Garage node run on f3, which has
 > 16 GiB. Rocky (12 GiB) is off and no longer starts by itself. **No lab step on f3, and `r2`
 > is never stopped, until Paul has decided how lab work goes on.** `vms.sh` starts nothing
-> beside a VM that is not `Stopped`. f3 to f2 replication has no target: the lab's datasets
+> beside a VM that is not `Stopped`. `start-rocky` also wants swap 0 and 13 GiB available, `stop-rocky` swap 0 and no other VM. f3 to f2 replication has no target: the lab's datasets
 > have no second copy. What this page says about f3 further down is from before.
 
 > **One lab window at a time.** Every driver that changes the lab takes one lock

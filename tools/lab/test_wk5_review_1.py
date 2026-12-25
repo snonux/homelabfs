@@ -1,8 +1,7 @@
 """The first review of the canary's planned failures (task wk5, CN8): REVIEW-wk5.md. No host.
 
 The rigs are the author's (test_canary_failsteps, test_guestgate_runner); what is attacked is the shipped text.
-A test of a finding asserts what is WANTED and is marked open_finding (expectedFailure) while the finding is open;
-HFS_SHOW=1 shows why it fails. When it is cured, unittest says "unexpected success" and the mark goes.
+A test of a finding asserts what is WANTED. All of them were open at 85ea4fe8 and are cured on wk5-cures.
 
     python3 -B -m unittest discover -s tools/lab -p 'test_wk5_review_1.py' -v
 """
@@ -19,7 +18,6 @@ from pathlib import Path
 
 import test_canary_failsteps as fs
 import test_guestgate_runner as gr
-from test_canary_review_seam import open_finding
 from test_canary_steps import HERE, RUN
 
 OUT = fs.OUT
@@ -114,7 +112,6 @@ kill_timed
         self.assertFalse(gr.nfs7.alive(pid), out)
         self.assertRegex(out, r'(?m)^KILLED pid=%d life=1 status=137$' % pid)
 
-    @open_finding
     def test_the_rest_of_the_text_comes_late(self):
         """W1: sh runs the first line when it is there. The line of the time is true; then ssh stalls, and the kill comes when the rest does."""
         pid = self.live()
@@ -122,7 +119,6 @@ kill_timed
         out = self.kill(latest, [lambda: self.past(latest)])
         self.assertTrue(gr.nfs7.alive(pid), 'killed after its last moment: ' + out)
 
-    @open_finding
     def test_the_volumes_lock_is_held_meanwhile(self):
         """W1: the time is read before the wait for the volume's lock, which is up to 230 s; the limit is 15 s before the round."""
         pid = self.live()
@@ -245,12 +241,18 @@ class Rocky(Rig):
         self.refused('F3', 'NOT TRUE only Rocky runs on f3')
         self.assertEqual((self.serving(), self.model()['mounted']), ((True, True), True))
 
-    def test_a_vm_of_others_starts_while_the_replication_is_awaited(self):
-        """W2: Rocky is started beside it. vms.sh start-rocky does not ask for it either."""
+    def test_a_vm_of_others_is_there_before_f3(self):
+        """D80: stopped is enough. Started while Rocky is down it would leave Rocky no way back."""
         self.as_passed('F1', 'F2')
         self.other_vm('Stopped')
+        self.refused('F3', "NOT TRUE no VM that is not the lab's is on f3: other1")
+        self.assertEqual((self.serving(), self.model()['mounted']), ((True, True), True))
+
+    def test_a_vm_of_others_starts_while_the_replication_is_awaited(self):
+        """W2: a VM that somebody made meanwhile. Rocky was started beside it."""
+        self.as_passed('F1', 'F2')
         self.zrepl("'127.0.0.1:5900  Yes [1]  Stopped' in f3",
-                   "open(T + '/answers/f3', 'w').write(re.sub(r'(?m)^(other1 .*)Stopped$', r'\\1Running (77)', f3).replace('== vmm\\n', '== vmm\\nother1\\n'))")
+                   "open(T + '/answers/f3', 'w').write(re.sub(r'(?m)^(rocky      default .*\\n)', r'\\1%sRunning (77)\\n', f3).replace('== vmm\\n', '== vmm\\nother1\\n'))" % self.OTHER)
         p = self.act('fail', 'F3', '--apply')
         self.was_busy()
         self.assertNotIn('start-rocky', p.changing, p.stdout)
@@ -258,8 +260,7 @@ class Rocky(Rig):
     def test_a_vm_of_others_starts_while_rocky_is_down(self):
         """Not admitted: Rocky stays down, and the way back does not start it either until that VM is stopped. Nothing touches that VM."""
         self.as_passed('F1', 'F2')
-        self.other_vm('Stopped')
-        self.played(("        return print('rocky stopped')", "        t = re.sub(r'(?m)^(other1 .*)Stopped$', r'\\1Running (77)', t).replace('== vmm\\n', '== vmm\\nother1\\n')\n"
+        self.played(("        return print('rocky stopped')", "        t = re.sub(r'(?m)^(rocky      default .*\\n)', r'\\1" + self.OTHER + "Running (77)\\n', t).replace('== vmm\\n', '== vmm\\nother1\\n')\n"
                      "        open(f, 'w').write(t)\n        return print('rocky stopped')"))
         p = self.act('fail', 'F3', '--apply')
         self.assertEqual((p.returncode, 'stop-rocky' in p.changing, 'start-rocky' in p.changing), (1, True, False), p.stdout)
@@ -278,7 +279,6 @@ class Rocky(Rig):
         self.was_busy()
         self.assertNotIn('stop-rocky', p.changing, p.stdout)
 
-    @open_finding
     def test_a_lost_read_is_no_failure_of_the_volume(self):
         """W4: ssh loses the read of Rocky's superblocks. Not known, so no record (D79); the driver writes ok: false."""
         self.as_passed('F1', 'F2')
@@ -316,7 +316,6 @@ class Vms(unittest.TestCase):
 class LongWait(Rig):
     CONSTANTS = (('LONG_S', '1800', '12'),)
 
-    @open_finding
     def test_a_long_wait_for_memory_is_no_failure_of_the_volume(self):
         """W4: f3 needs long for its 13 GiB, less than ADMIT_S. All survived; F3 took more than LONG_S by the host's wait: ok: false."""
         self.as_passed('F1', 'F2')
@@ -340,7 +339,6 @@ class LongWait(Rig):
 class Records(Rig):
     """What the record says, and what it leaves out."""
 
-    @open_finding
     def test_a_known_failure_is_not_lost_by_a_later_unknown(self):
         """W3: the daemon did not end by the SIGKILL's 137: FAILED_BY is set. Then the check stays unknown: 4, no record, INCONCLUSIVE."""
         (self.t / 'hoststate/f3/kill-status').write_text('0')
@@ -350,7 +348,6 @@ class Records(Rig):
         self.assertTrue(self.f3(OUT + '/F1.json').exists(), p.stdout)
         self.record('F1', ok=False)
 
-    @open_finding
     def test_f1_wants_a_round_that_began_after_the_kill(self):
         """W1: a kill that comes late meets a round that ended before it. No round ends after it ever again: RESULT PASS all the same."""
         self.played(("    vol = rundir + '/canary'\n    if not os.path.exists(vol + '/alive'):\n        sys.exit(print('REFUSED no live nfs-serve to kill')",
@@ -358,9 +355,9 @@ class Records(Rig):
                     "    if not os.path.exists(vol + '/alive'):\n        sys.exit(print('REFUSED no live nfs-serve to kill')"))
         p = self.act('fail', 'F1', '--apply')
         self.assertTrue(self.model()['hurt'] and self.model()['stuck'])  # no round since the kill
-        self.assertNotEqual(p.returncode, 0, p.stdout)
+        self.assertEqual((p.returncode, self.f3(OUT + '/F1.json').exists()), (4, False), p.stdout)
+        self.assertRegex(p.stdout, r'not known: which round is the first after the kill \(round \d+ began')
 
-    @open_finding
     def test_f2_wants_that_the_cut_cut_something(self):
         """W5: a round is acknowledged while the link is down: the traffic does not use it. 'writes_resumed_seconds': 0 and PASS."""
         self.as_passed('F1')
@@ -369,13 +366,12 @@ class Records(Rig):
                     "        rocky_model(n=rocky_model()['n'] + 1, intent_at=now, ended_at=now)"))
         p = self.act('fail', 'F2', '--apply')
         self.assertIn('fail-cut', p.changing)
-        self.assertNotEqual(p.returncode, 0, p.stdout)
+        self.assertEqual((p.returncode, self.f3(OUT + '/F2.json').exists()), (4, False), p.stdout)
 
 
 class Clock(Rig):
     CONSTANTS = (('RESUMED_S', '120', '4'),)
 
-    @open_finding
     def test_f3s_clock_steps_back_during_the_failure(self):
         """W6: writes go on after more than the limit; f3's clock went back meanwhile, so the record says less. Clocks are compared before only."""
         f = self.f3(OUT + '/F1.began')
@@ -395,7 +391,8 @@ class Clock(Rig):
         t.join()
         self.assertTrue(slow)
         self.assertIn('was acknowledged', p.stdout)
-        self.assertNotEqual(p.returncode, 0, p.stdout)
+        self.assertIn("NOT TRUE f3's clock is within", p.stdout)
+        self.assertEqual((p.returncode, self.f3(OUT + '/F1.json').exists()), (4, False), p.stdout)
 
 
 class Link(Rig):
@@ -420,20 +417,21 @@ class Link(Rig):
         rc, out = self.done(self.tool('arm', '--sha', sha, '--apply'))
         self.assertEqual(rc, 0, out)
 
-    @open_finding
     def test_a_cut_that_is_held_up_longer_than_the_guard_looks(self):
-        """W7: the cut has the turn and is stopped before `ifconfig down` for more than CUT_S + SETTLE_S (90 s). Then the link goes down with nobody there."""
+        """W7: `ifconfig down` is held up for longer than CUT_S + SETTLE_S (90 s). The guard does it itself, so its way back comes after it."""
         f = self.t / 'failbin/ifconfig'
         f.write_text(f.read_text().replace("    if a[1] == 'up' and", "    while a[1] == 'down' and not os.path.exists(T + '/go'):\n        __import__('time').sleep(0.05)\n    if a[1] == 'up' and", 1))
         self.assertIn("T + '/go'", f.read_text())
         self.armed()
         p = self.tool('cut', '--not-after', str(int(time.time()) + 600), '--apply')
         self.assertTrue(until(lambda: self.f3(OUT + '/link/turn').is_dir()))
-        self.guard_ends()
-        self.assertEqual(self.link(), 'UP')
+        time.sleep(self.CUT_S + 4 + 2 + 2)  # longer than all the guard's times together
+        self.assertEqual((self.link(), len(self.guards())), ('UP', 1))
         (self.t / 'go').touch()
         out = self.done(p)
-        time.sleep(1)
+        self.assertEqual((out[0], out[1].splitlines()[-1]), (0, 'PASS cut'))
+        self.guard_ends()
+        self.assertEqual((self.t / 'hoststate/f3/link.log').read_text(), 'down\nup\n')
         self.assertEqual((self.link(), self.guards()), ('UP', []), out)
 
     def test_two_cuts_at_once_and_a_late_one(self):
@@ -468,17 +466,17 @@ class Link(Rig):
         self.assertEqual(self.link(), 'UP')
 
     def test_the_guard_is_killed_after_the_cut(self):
-        """The driver sets the link up itself."""
+        """The driver sets the link up itself. That says nothing about the volume: no record (W4)."""
         self.as_passed('F1')
         self.played(("    if words[0] == 'cut' and p.returncode == 0:\n", "    if words[0] == 'cut' and p.returncode == 0:\n"
                     "        os.kill(int(open(rundir + '/failures/link/guard.pid').read()), 9)\n"))
         p = self.act('fail', 'F2', '--apply')
         self.assertEqual((p.returncode, 'fail-up' in p.changing, self.link()), (1, True, 'UP'), p.stdout)
+        self.assertFalse(self.f3(OUT + '/F2.json').exists())
         self.over('F2')
 
 
 class Cleanup(Rig):
-    @open_finding
     def test_a_call_that_still_runs_is_asked_for_before_the_unmount(self):
         """W8: a lost `mount` or `start` of this run still runs on Rocky. cleanup stops, unmounts and ends the namespace beside it, and only then looks;
         its last line says that nothing was changed."""
@@ -487,6 +485,11 @@ class Cleanup(Rig):
         p = self.act('cleanup', '--apply')
         self.assertIn('still runs on rocky', p.stdout)
         self.assertEqual((p.returncode, p.changing), (1, []), p.stdout)
+        self.assertEqual(p.stdout.splitlines()[-1], 'RESULT STOP cleanup: nothing was changed')
+        (self.t / 'hoststate/rocky/ps').write_text('4190078 python3 -B /var/tmp/hfs-nfs7-%s/bin/canary-client.py paced --first --log x\n' % RUN)
+        p = self.act('cleanup', '--apply')
+        self.assertIn('load-stop', p.changing)  # the workload itself is no such call; still there after its stop, it is one
+        self.assertIn('still runs on rocky', p.stdout)
 
     def test_an_unmount_that_hangs_ends_at_the_drivers_limit(self):
         """Never for ever, and nothing after it: the holder, the daemon and the run directory stay."""
