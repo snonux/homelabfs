@@ -134,6 +134,8 @@ func (v *session) begin(m record.NormalControl) error {
 		return bad("it asks nothing")
 	case h.Sender != v.Peer || h.Receiver != v.Self || h.Session != v.Session:
 		return bad("header of another launch or session")
+	case h.Closure == record.UUID{}: // the Door takes that as nobody's word (Request.Closure)
+		return bad("header without a closure")
 	case len(ask.Closes) == 0 || h.Authority != ask.Closes[0].Predecessor:
 		return bad("header of another authority")
 	}

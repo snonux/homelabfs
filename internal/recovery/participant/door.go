@@ -107,9 +107,9 @@ func (d *Door) Ask(ctx context.Context, from record.Launch, r Request) (Response
 	}
 	done := d.ask(r)
 	resp, err := d.askWithin(ctx, r)
-	done(err)
+	since := done(err)
 	if err != nil {
-		return Response{}, &shownError{err}
+		return Response{}, &shownError{err, since}
 	}
 	return resp, nil
 }
@@ -223,6 +223,10 @@ func (d *Door) askShown(ctx context.Context, r Request) (Response, error) {
 	defer leave()
 	if d.node == nil {
 		return Response{}, ErrNoSteps
+	}
+	// The header is compared here, where only the controller gets.
+	if c, knows := d.node.closures[r.Closes[0].Predecessor]; knows && r.Closure != (record.UUID{}) && r.Closure != c.Authority.Closure {
+		return Response{}, fmt.Errorf("%w: a header with closure %v, and the predecessor is of %v", ErrInvalid, r.Closure, c.Authority.Closure)
 	}
 	resp, err := d.node.handle(ctx, r, func(ctx context.Context, closures map[record.Hash]Closure) error {
 		if err := d.askers.may(ctx, r, closures); err != nil {

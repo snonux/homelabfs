@@ -32,8 +32,12 @@ var (
 )
 
 // shownError is an error for the controller of the attempt. Only Door.Ask makes one, so nobody
-// else is ever told a refusal by name.
-type shownError struct{ error }
+// else is ever told a refusal by name. since is the first time without a break that the attempt was told the
+// same.
+type shownError struct {
+	error
+	since time.Time
+}
 
 func (e *shownError) Unwrap() error { return e.error }
 

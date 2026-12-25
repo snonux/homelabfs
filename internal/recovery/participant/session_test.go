@@ -185,6 +185,13 @@ func under(t testing.TB, r Request) Request {
 	return r
 }
 
+func TestTheCodecTakesNoHeaderWithoutAClosure(t *testing.T) {
+	c := &fakeCarrier{Ends: Ends{Self: launch(nodeA, life1), Peer: controller, Session: id(4)}}
+	if _, err := record.EncodeControl(c.message(requestTo(t, StepGate, c.Self))); err == nil {
+		t.Fatal("it does")
+	}
+}
+
 func TestSessionsNeedADoorAndALog(t *testing.T) {
 	_, _, door := behindDoor(t, noEmergency)
 	for _, c := range []struct {
@@ -296,6 +303,7 @@ func TestWhatNoControllerSends(t *testing.T) {
 		"to another launch":   edit(func(m *record.NormalControl) { m.Header.Receiver = launch(nodeA, life2) }),
 		"of another launch":   edit(func(m *record.NormalControl) { m.Header.Sender = launch(nodeB, life2) }),
 		"of another session":  edit(func(m *record.NormalControl) { m.Header.Session = id(0x44) }),
+		"without a closure":   edit(func(m *record.NormalControl) { m.Header.Closure = record.UUID{} }),
 		"another authority":   edit(func(m *record.NormalControl) { m.Header.Authority = r.Closes[1].Predecessor }),
 		"no predecessor":      ask(func(a *record.StepAsk) { a.Closes = nil }),
 		"no attempt":          ask(func(a *record.StepAsk) { a.Attempt = record.UUID{} }),
@@ -487,7 +495,7 @@ func TestEveryRefusalFitsTheSession(t *testing.T) {
 		}
 		m := c.message(r)
 		ask := m.Payload.(record.StepAsk)
-		told, sent := s.refusal(m.Header, ask, &shownError{err})
+		told, sent := s.refusal(m.Header, ask, &shownError{error: err})
 		if sent != nil {
 			t.Fatalf("%s: %v", name, sent)
 		}

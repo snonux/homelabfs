@@ -180,6 +180,7 @@ func TestNobodyGoesRoundTheDoor(t *testing.T) {
 		node + "takeover_start.go startTakeover: participant.OpenStore",
 		node + "takeover_status.go shownAttempts: door.Asked", // for a person only
 		node + "transition_participant.go Install: installChanging",
+		"internal/recovery/participant/session.go reply: Ask", // for a session, which nobody serves before 6j
 		"internal/recovery/transition/install_local.go InstallLocal: Install of Authz",
 		"internal/replication/simtest/fence.go ReplayAuthority: Install of auth",
 		sim + "participant.NewDoor",
@@ -243,6 +244,21 @@ func doorUsers(name, path string) ([]string, error) {
 			}
 		}
 		if own {
+			ast.Inspect(d, func(x ast.Node) bool { // who asks, and who makes what asks
+				if c, ok := x.(*ast.CallExpr); ok {
+					switch f := c.Fun.(type) {
+					case *ast.SelectorExpr:
+						if f.Sel.Name == "Ask" || f.Sel.Name == "Serve" {
+							users = append(users, name+" "+in+": "+f.Sel.Name)
+						}
+					case *ast.Ident:
+						if f.Name == "NewSessions" {
+							users = append(users, name+" "+in+": "+f.Name)
+						}
+					}
+				}
+				return true
+			})
 			continue
 		}
 		add := func(what string) { users = append(users, name+" "+in+": "+what) }
@@ -263,7 +279,7 @@ func doorUsers(name, path string) ([]string, error) {
 				}
 			}
 			switch what := s.Sel.Name; {
-			case from == pkg && pkg != "" && slices.Contains([]string{"NewDoor", "Door", "OpenStore", "Look", "Refused"}, what):
+			case from == pkg && pkg != "" && slices.Contains([]string{"NewDoor", "Door", "OpenStore", "Look", "Refused", "NewSessions", "Sessions"}, what):
 				if what != "Door" || in != "a declaration" { // the field of a node
 					add("participant." + what)
 				}
