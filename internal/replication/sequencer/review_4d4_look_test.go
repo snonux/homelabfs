@@ -1,6 +1,7 @@
 package sequencer_test
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -297,5 +299,109 @@ func TestLook4d4QuestionsAfterTheFirstRunWasTakenBack(t *testing.T) {
 	}
 	if out := servedAnswer(s, s.service.RegisterSession(stranger)); out.State != fsapi.SessionReady {
 		t.Fatalf("the new session at the next authority: %+v", out)
+	}
+}
+
+// lookGate is the daemon's gate behind a cache domain's word, which no view of these worlds
+// has: while no is set it refuses as RunGate does for a domain that is not clean.
+type lookGate struct {
+	origintxn.Gate
+	no *error
+}
+
+func (g lookGate) Enter(r origintxn.RunRequest) (bool, error) {
+	if *g.no != nil && r.Transaction {
+		return false, *g.no
+	}
+	return g.Gate.Enter(r)
+}
+
+// Attack on checkHolder and AnswerOverdue: can a healthy A refuse every read for ever? A
+// successor's first run with a decided COMMIT is never taken back, and while it is not
+// over nobody reads. The gate lets it wait, for a cache domain that is not clean for
+// example. Here it waits so for longer than HolderWait, with a write behind it: nothing is
+// granted, the run stays, and as soon as the gate says yes the run ends and A reads and
+// writes again. So it ends if the domain gets clean without a write through A; who makes
+// it clean is 4d-4b's. What A says meanwhile does not name the gate (G1 of the report).
+func TestLook4d4ADecidedFirstRunWaitsAtTheGate(t *testing.T) {
+	dirty := errors.New("dirty data")
+	waited := 0
+	for k := 20; k < 90 && waited < 3; k += 2 {
+		now := time.Unix(1000, 0)
+		var no error
+		w := newCrashWorldWith(t, simulated(t, 5, vfs.Lose), func(w *crashWorld) {
+			w.now = func() time.Time { return now }
+			w.gates = func() (origintxn.Gate, error) {
+				g, err := normalnode.NewRunGate(normalnode.RunGateConfig{View: w.f.view, Machine: w.machine})
+				return lookGate{g, &no}, err
+			}
+		})
+		w.settle()
+		w.setup(w.nodes[inA])
+		w.settle()
+		w.rename(w.nodes[inA], 1)
+		for range k {
+			w.move()
+		}
+		w.crash(w.nodes[inA])
+		decided := w.decisions()
+		no = dirty
+		if err := w.takeover(inA, inB); err != nil {
+			t.Fatalf("after message %d: %v", k, err)
+		}
+		if w.machine.Unfinished() == nil {
+			continue // nothing decided without its result at this step
+		}
+		waited++
+		if commit, fixed := decided[1]; !fixed || !commit {
+			t.Fatalf("after message %d: unfinished, but decided %v (%v)", k, commit, fixed)
+		}
+		for range 200 {
+			if !w.move() {
+				break
+			}
+		}
+		before := len(w.slots())
+		w.write(w.nodes[inO2])
+		now = now.Add(2 * sequencer.HolderWait)
+		for range 20 {
+			a := w.nodes[inA]
+			a.mu.Lock()
+			_, err := w.machine.AnswerOverdue(t.Context())
+			a.mu.Unlock()
+			if err != nil {
+				t.Fatalf("after message %d: %v", k, err)
+			}
+			w.move()
+		}
+		err := w.machine.Unfinished()
+		if err == nil || len(w.slots()) != before || w.seq.Err() != nil {
+			t.Fatalf("after message %d, at the gate: unfinished %v, new slots %v, engine %v", k, err, w.slots()[before:], w.seq.Err())
+		}
+		if waited == 1 {
+			t.Logf("after message %d A says: %v", k, err)
+		}
+		no = nil
+		w.settle()
+		if err := w.machine.Unfinished(); err != nil || w.seq.Err() != nil || w.errs() != "" {
+			t.Fatalf("after message %d, through the gate: unfinished %v, engine %v, %s", k, err, w.seq.Err(), w.errs())
+		}
+		visible := 0
+		for _, n := range w.plans.visible {
+			if n == 1 {
+				visible++
+			}
+		}
+		if visible != 1 {
+			t.Fatalf("after message %d: the decided rename is visible %d times", k, visible)
+		}
+		w.write(w.nodes[inO2])
+		w.settle()
+		if kinds := w.slots(); kinds[len(kinds)-1] != record.NormalGrantKind {
+			t.Fatalf("after message %d: no write after the run: %v", k, kinds)
+		}
+	}
+	if waited == 0 {
+		t.Fatal("no step left a decided COMMIT without its result")
 	}
 }
