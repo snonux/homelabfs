@@ -128,7 +128,13 @@ Part 16 says that the log tells the number of the lines left out, once a minute.
 
 ### What ran
 
-Still running; it follows with the next commit.
+- With the race detector, eight processes at a time on four cores: my six tests in `normalnode` 204 times and my three in `participant` 200 times. All pass.
+- Once, without the race detector: every package that uses `participant`, `normalnode`, `transport` or `secevent`, also those that do so only in their tests. By name in parts, with the names compared with `-test.list`: `normalnode` 1150 of 1150, of which 2 skip themselves; `daemoncli` 672 of 672, 24 skip. The 26 others that have tests pass. All pass but one, `TestLeavingBytes`.
+- **`TestLeavingBytes` depends on the load of the machine, and did before this slice.** It takes the peak of the heap beside the garbage collector. Under the same load it failed 9 times in 75 at be944be7 with the tests of part 19, and 6 in 75 here. The next full suite can meet it.
+- Eighteen changes that break the code on purpose. One has no effect that anybody could see, as an error without a name is told as `PERSON(other)` too. Each other one is seen by the author's tests of this slice or by mine. Four only by mine: the rights without their lock, *served* only at the end of a whole install, and steps that do not stop what a stored answer or a closed floor has closed. For these four I ran the author's tests of the slice and of the door, not all tests of the packages. Five are seen by the author's only.
+- golangci-lint 2.15.0 on the three changed packages with their tests, with both limits at 0: nothing.
+- The quick set, of my tests branch against 2da51b03, so with the slice in it: PASS in 181 s, no test skipped. Its note on a test with another name is right: C70 turned it round.
+- The documentation checks, with this file in `docs/Index.md`. **The index has 43 bytes left** of its 24576, and the five earlier review files have no line in it, so they cannot be merged as they are.
 
 ### Not checked in part 20
 
