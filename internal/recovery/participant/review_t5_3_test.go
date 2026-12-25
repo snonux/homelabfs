@@ -260,7 +260,7 @@ func TestReviewT53NeitherTheRevisionNorTheFloorFalls(t *testing.T) {
 // What held: C1 of the largest size that is taken is followed by a C2 that fits, also when the floor rises or the node starts again between them,
 // whatever the outcome.
 func TestReviewT53SizeOfC2BehindC1(t *testing.T) {
-	const most = 5850
+	const most = 5850 - (1<<20-maxRecordBytes+record.NormalRefSize-1)/record.NormalRefSize // 5850 at the limit of 1 MiB, less what T6 took off
 	for _, between := range []string{"restart", "higher floor"} {
 		x, z := authority(0x20), authority(0x30)
 		disk, self := newDisk(t, 1, vfs.Lose), launch(nodeA, life1)

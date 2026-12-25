@@ -409,6 +409,9 @@ func EncodeControl(c NormalControl) ([]byte, error) {
 	if limit, what := controlLimit(kind); limit > 0 && len(payload) > limit {
 		return nil, failure(what)
 	}
+	if err := checkStepSize(kind, len(payload)); err != nil {
+		return nil, err
+	}
 	if err := controlContext(c); err != nil {
 		return nil, err
 	}
@@ -432,6 +435,9 @@ func DecodeControl(data []byte) (NormalControl, error) {
 	}
 	if limit, what := controlLimit(kind); limit > 0 && len(body)-controlHeaderBytes > limit {
 		return c, failure(what) // before any field is allocated
+	}
+	if err := checkStepSize(kind, len(body)-controlHeaderBytes); err != nil {
+		return c, err // likewise
 	}
 	if err := unmarshal(body[:controlHeaderBytes], &c.Header, false); err != nil {
 		return NormalControl{}, err
@@ -492,6 +498,9 @@ func controlPayload(kind uint16) any {
 	if p := orderPayload(kind); p != nil {
 		return p
 	}
+	if p := stepPayload(kind); p != nil {
+		return p
+	}
 	return transactionPayload(kind)
 }
 
@@ -511,6 +520,9 @@ func controlKind(payload any) uint16 {
 		return ControlPlacementSummaryKind
 	case PlacementAck:
 		return ControlPlacementAckKind
+	}
+	if kind := stepControlKind(payload); kind != 0 {
+		return kind
 	}
 	return orderControlKind(payload)
 }
@@ -534,7 +546,7 @@ func controlContext(c NormalControl) error {
 	if !valid {
 		return failure("normal control sender/body binding")
 	}
-	return nil
+	return stepContext(h, c.Payload)
 }
 
 // request walks a Request so its internal intent carries no selected
