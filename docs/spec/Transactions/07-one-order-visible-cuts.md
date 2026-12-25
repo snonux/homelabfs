@@ -1,0 +1,52 @@
+# Cross-volume transactions, part 7: which cuts count (r15 slice 4d-4e)
+
+Status: text of 2026-12-25. It fills in "phase cuts" of [part 6](06-one-order-joining.md), whose words it
+uses, and is decided under the owner's delegation. All of it is behind `RoleConfig.runs`, which no daemon sets.
+
+A *cut* is a slot with the certificate that selected it. A reader learns one from a `READ_REPLY`, an origin from
+`PUBLISHED`, any node from A's manifest. It names it as `AtLeast` of its next read. A's *published log*
+(`PublishedLog`) says which cuts may be named. A cut that is not in it is refused `INVALID` and gates nothing.
+
+1. **What the log is.** RAM of one launch of A under one authority. No sync writes it, and no journal, checkpoint or
+   other node has it. It proves nothing about a slot: the chain in the journals does. So a power cut ends the whole
+   log, at whatever step it comes. A second install of the same authority in the same process keeps it.
+2. **Which cuts are in it.** Those that the view shows or showed, and at most one that it is about to show.
+   - An ordinary write has one: its own certificate.
+   - A transaction has one: the certificate of its `COMPLETE` with the outcome COMMITTED. This is the one step at
+     which it becomes visible, for all volumes together.
+   - All other phase slots have none: session, affinity, claim, bind, prepare, decision, install, a `COMPLETE` of an
+     ABORT, result, retirement. The order goes over them, so serials of the log have gaps. No reader hears of such a
+     cut, and one that is named is `INVALID`.
+3. **The marks of a cut,** in this order, all under A's one stream lock:
+   - *noted:* the log has it, the view does not show it yet. A comes here with a transaction only when `COMPLETE` is
+     protected. A manifest may name the cut from here on. A read is refused: the gate of the view is shut for a
+     transaction, and a reader behind an ordinary cut that it names is held (`ErrReadBehind`).
+   - *shown:* the view shows it. Only now is there a reply that names it, and only later does a message of the
+     next slot leave, so nobody can name a cut that the log does not have.
+   - *taken back:* the view refused, so the log forgets it. An ordinary slot may be tried again. For a transaction
+     the service fails for good and the gate stays shut: `COMPLETE` is protected, so only `Recover` goes on.
+4. **What counts after a power cut of A.** The new authority starts with an empty log.
+
+   | The power goes | What the next authority does with the transaction | May somebody have seen it? |
+   |---|---|---|
+   | before the COMMIT decision is durable | it aborts it, or the client asks again | no |
+   | from there to *noted* | it finishes it, once, and shows it under a cut of its own | no |
+   | between *noted* and *shown* | the same | its cut in a manifest, never its effect |
+   | after *shown* | the same, or it has it in its base already | yes |
+
+   - *What was seen stays true.* An effect that a reader saw is in the base of the new authority, or the decided first
+     run brings it, and until that has ended nobody reads (part 6, item 3). No read goes back behind it.
+   - *An old cut does not count.* It names another authority, so it is `INVALID` with every successor, also if its
+     transaction is there. It gates nothing: the same reader may ask without it at once.
+   - *No old cut is taken over.* What `Recover` proves makes a base, not an entry of the log. The first cut of the
+     successor is that of the first write or transaction that it publishes itself. Until then a read is refused for want
+     of a cut, as under each new authority.
+   - A cut that was only noted, and one that was taken back, count for nothing anywhere.
+   - A power cut of B or C changes nothing in the log.
+5. **A view that stays reserved.** An install, or a stop of the role, can come while a transaction has the view. Its
+   service then ends and nobody in this process can finish it, so the view stays reserved and does not close. No later
+   install in this process can make the node A again, under no authority. The status says `WAITING(restart)`, with the
+   transaction, whether its COMMIT is decided, and that a new start and a new authority recover it from the disks.
+   The refused install says the same. It never ends by itself, and the node may still be B or C.
+6. **Not here:** the checkpoint and the snapshot, which refuse a chain with phase slots (4d-6), and a log that a
+   reader of an earlier authority could go on with.
