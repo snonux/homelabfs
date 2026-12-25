@@ -77,7 +77,7 @@ func TestDoorBehindTheRealBootGate(t *testing.T) {
 	h, f := gatedNode(t)
 	h.cfg.Emergency = realBoot(t, f)
 	n := h.start()
-	if _, err := h.steps(n).Ask(t.Context(), h.ask(n, participant.StepGate)); err != nil {
+	if _, err := askDoor(t.Context(), h.steps(n), h.ask(n, participant.StepGate)); err != nil {
 		t.Fatalf("in normal mode: %v", err)
 	}
 	if err := n.Close(); err != nil {
@@ -91,7 +91,7 @@ func TestDoorBehindTheRealBootGate(t *testing.T) {
 	}
 	tree := h.tree()
 	for _, step := range everyStep {
-		if r, err := n.takeover.door.Ask(t.Context(), h.ask(n, step)); !errors.Is(err, participant.ErrEmergency) || r.Answer != nil {
+		if r, err := askDoor(t.Context(), n.takeover.door, h.ask(n, step)); !errors.Is(err, participant.ErrEmergency) || r.Answer != nil {
 			t.Fatalf("step %d in an emergency: %+v, %v", step, r, err)
 		}
 	}
@@ -143,7 +143,7 @@ func TestDoorWhenTheGateTurns(t *testing.T) {
 	refused := func(when string) {
 		t.Helper()
 		for _, step := range everyStep {
-			if r, err := h.steps(n).Ask(t.Context(), h.ask(n, step)); !errors.Is(err, participant.ErrEmergency) || !errors.Is(err, gate.ErrDenied) || r.Answer != nil {
+			if r, err := askDoor(t.Context(), h.steps(n), h.ask(n, step)); !errors.Is(err, participant.ErrEmergency) || !errors.Is(err, gate.ErrDenied) || r.Answer != nil {
 				t.Fatalf("%s, step %d: %+v, %v", when, step, r, err)
 			}
 		}
@@ -153,8 +153,8 @@ func TestDoorWhenTheGateTurns(t *testing.T) {
 		t.Fatal("a refused ask left an answer")
 	}
 	install(normal)
-	turn = asked + 2 // after the step, before its answer goes out
-	if r, err := h.steps(n).Ask(t.Context(), h.ask(n, participant.StepGate)); !errors.Is(err, participant.ErrEmergency) || r.Answer != nil || h.answers() != 1 {
+	turn = asked + 3 // after the step, before its answer goes out
+	if r, err := askDoor(t.Context(), h.steps(n), h.ask(n, participant.StepGate)); !errors.Is(err, participant.ErrEmergency) || r.Answer != nil || h.answers() != 1 {
 		t.Fatalf("overtaken: %+v, %v, %d answers", r, err, h.answers())
 	}
 	refused("the emergency")
@@ -202,7 +202,7 @@ func TestInstallWhileAsked(t *testing.T) {
 	n.repl.earlier = func(context.Context, record.NormalAuthority) error {
 		n.repl.earlier = nil
 		go func() {
-			_, err := h.steps(n).Ask(context.Background(), h.ask(n, participant.StepGate))
+			_, err := askDoor(context.Background(), h.steps(n), h.ask(n, participant.StepGate))
 			ended <- err
 		}()
 		<-inside
@@ -229,13 +229,13 @@ func TestAskWithoutAnAnswerHoldsItsLaunch(t *testing.T) {
 	// An ask that is refused before anything is stopped holds nobody.
 	other := h.ask(n, participant.StepGate)
 	other.To.Incarnation = id(99)
-	if _, err := h.steps(n).Ask(t.Context(), other); err == nil {
+	if _, err := askDoor(t.Context(), h.steps(n), other); err == nil {
 		t.Fatal("answered for another launch")
 	}
 	if err := n.takeover.answers.Held(n.takeover.known); err != nil {
 		t.Fatalf("held by a refused ask: %v", err)
 	}
-	if _, err := h.steps(n).Ask(t.Context(), h.ask(n, participant.StepPreserve)); !errors.Is(err, errNoLedger) || h.answers() != 0 {
+	if _, err := askDoor(t.Context(), h.steps(n), h.ask(n, participant.StepPreserve)); !errors.Is(err, errNoLedger) || h.answers() != 0 {
 		t.Fatalf("D4 without a ledger: %v, %d answers", err, h.answers())
 	}
 	h.grants.say(nil)
@@ -257,7 +257,7 @@ func TestAskWithoutAnAnswerHoldsItsLaunch(t *testing.T) {
 func TestDoorAfterAnInstall(t *testing.T) {
 	gate := func(h *heldNode, n *Node, want error) {
 		t.Helper()
-		if _, err := n.takeover.door.Ask(t.Context(), h.ask(n, participant.StepGate)); !errors.Is(err, want) {
+		if _, err := askDoor(t.Context(), n.takeover.door, h.ask(n, participant.StepGate)); !errors.Is(err, want) {
 			t.Fatalf("asked: %v, want %v", err, want)
 		}
 	}
@@ -308,5 +308,27 @@ func TestBarredByTheStart(t *testing.T) {
 	n := &Node{emergencyActive: true, emergencyBarred: func() error { return nil }}
 	if err := n.barred(); !errors.Is(err, ErrEmergencyActive) {
 		t.Fatal(err)
+	}
+}
+
+// C19. The door of a node asks etcd whose the attempt is, and a node without a client for etcd
+// answers nobody.
+func TestDoorAsksWhoAsks(t *testing.T) {
+	for _, client := range []bool{true, false} {
+		h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+		h.grants.say(errAway)
+		if !client {
+			h.cfg.Replication.Takeover.Attempts = nil
+		}
+		n := h.start()
+		r := h.ask(n, participant.StepGate)
+		for _, from := range []record.Launch{{Node: asker.Node, Incarnation: id(99)}, {Node: id(4), Incarnation: asker.Incarnation}, r.To} {
+			if _, err := h.steps(n).Ask(t.Context(), from, r); err == nil || h.answers() != 0 {
+				t.Fatalf("%v was answered", from)
+			}
+		}
+		if _, err := askDoor(t.Context(), h.steps(n), r); client != (err == nil) || !client && h.answers() != 0 {
+			t.Fatalf("the controller, with a client for etcd %v: %v", client, err)
+		}
 	}
 }

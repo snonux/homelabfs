@@ -151,16 +151,17 @@ func (c Closure) stop() {
 	}
 }
 
-// handle is Door.Ask behind the door.
-func (n *Node) handle(ctx context.Context, r Request) (Response, error) {
-	raw, err := n.answer(ctx, r)
+// handle is Door.Ask behind the door. may has the last word before the first effect: it is asked
+// with the closures of this node, which have every predecessor of the request.
+func (n *Node) handle(ctx context.Context, r Request, may func(context.Context, map[record.Hash]Closure) error) (Response, error) {
+	raw, err := n.answer(ctx, r, may)
 	if err != nil {
 		return Response{}, err
 	}
 	return Response{By: n.self, Answer: raw}, nil
 }
 
-func (n *Node) answer(ctx context.Context, r Request) ([]byte, error) {
+func (n *Node) answer(ctx context.Context, r Request, may func(context.Context, map[record.Hash]Closure) error) ([]byte, error) {
 	if err := r.check(); err != nil {
 		return nil, err
 	}
@@ -187,6 +188,9 @@ func (n *Node) answer(ctx context.Context, r Request) ([]byte, error) {
 		return s.raw, nil
 	}
 	if err := n.admissible(r); err != nil {
+		return nil, err
+	}
+	if err := may(ctx, n.closures); err != nil {
 		return nil, err
 	}
 	n.store.stopping(r)

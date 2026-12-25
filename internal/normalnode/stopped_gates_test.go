@@ -19,7 +19,7 @@ func afterAnswer(t *testing.T, step uint16) *heldNode {
 	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
 	h.grants.say(errAway)
 	n := h.start()
-	if _, err := h.steps(n).Ask(t.Context(), h.ask(n, step)); err != nil {
+	if _, err := askDoor(t.Context(), h.steps(n), h.ask(n, step)); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := n.InstallAuthority(); ok || !errors.Is(err, participant.ErrGatesStopped) {
