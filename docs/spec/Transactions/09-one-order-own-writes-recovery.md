@@ -1,6 +1,6 @@
 # Cross-volume transactions, part 9: the recovery over a write of A's own (r15 slice 4d-4g, part 3)
 
-Status: text of 2026-12-25, decided under the owner's delegation. Nothing of it is built. It is part 3 of
+Status: text of 2026-12-25, decided under the owner's delegation. Built: slice 3a only (item 7), off. It is part 3 of
 [part 8](08-one-order-own-writes.md), whose words it uses, and it lifts part 8, item 5: today a successor over
 a chosen own write of A is refused `UNSUPPORTED` by name (`origintxn.Recover`, "ordinary operation"). The rules
 come first; each gets its test with its code, red first. Two conditions of the review of part 2 are rules here:
@@ -94,14 +94,14 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      under that authority: the frame is `Blocked`, as at a copy that is at its cap, nothing is written,
      trimmed or dropped, and A still owes the frame. The status says `PIN_FULL` with the authority, the
      pin's first frame, the pinned bytes and the limit. A then releases and trims nothing that waits for
-     B's copy, which is seen at A as for every replica that is behind.
-     The status of the node names the pin and why it holds (which authority, from which frame, and which of
-     the two ends it waits for), so that a pin that never ends is seen.
+     B's copy, which is seen at A as for every replica that is behind. Below the limit too the status of
+     the node names the pin and why it holds (which authority, from which frame, and which of the two ends
+     it waits for), so that a pin that never ends is seen.
    - The pin of a launch that does know (it released the slots itself) is in RAM with the receipts, and
      counts only while that launch lives; nothing durable is written for it. That costs room after a
      restart of B and no safety.
-   - The pin is counted against the room of B's copies and has a refusal by name when that room is full:
-     B then releases nothing more (part 8, item 4), and its ordinary role fills. No write is dropped for room.
+   - At a full pin B also releases nothing more (part 8, item 4), and its ordinary role fills. No write is
+     dropped for room.
    - Until this is built, a release at B is behind `RoleConfig.runs` and `holds` together, which no daemon
      sets for B, and a recovery over a released slot is refused with the rest of item 5 of part 8.
 5. **What stays refused.** A chain that has a write of another origin than A beside runs, if `Recover` does
@@ -112,6 +112,19 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
    each message of an own write, with the successor's view compared with what a client was answered; the
    same with a release at each step (item 4); a frame given twice (item 3); a trim of B's copy at the pin;
    two recoveries from the same evidence read the same history; a retried operation gets the first outcome.
+
+7. **The slices.** Each is off by default and reviewed alone.
+   - *3a, built:* `origintxn.Recover` reads a chosen own write of A when `RecoverInput.OwnWrites` is set,
+     which no daemon does, and names each in `Recovered.OwnWrites` in the order of their slots, with the
+     choice and the result if there is one. Every other chosen ordinary grant stays refused (item 5).
+     Without A's journal and without B's seal the recovery is refused by X1's name (item 2); B's disk copy
+     is not read yet, so that case is always refused. `fsservice.RecoverTransactions` builds no image
+     over a history with an own write and refuses it by name, `UNSUPPORTED`, "an own write of A is read
+     and not installed yet": the successor's view would lack it. So no successor begins over one yet.
+     Test: `TestTheRecoveryReadsAnOwnWriteAtEachPowerCut` holds what is read against what A's client was
+     answered at each sync and message.
+   - *3b:* the successor's images and ledger take the own writes, and a retried operation gets the first
+     outcome. *3c:* B's disk copy as a journal copy of A (item 2) and the pin (item 4).
 
 Open, with the default taken: whether the successor answers a retried own write from the recovered result or
 makes the client ask anew (default: from the result, by operation identity, as the ledger does for other

@@ -96,6 +96,22 @@ type RecoverInput struct {
 	Equivalents  []Equivalent
 	Gone         []record.Launch
 	Witnesses    []Witness
+	// OwnWrites lets the recovery read a chosen ordinary write of A's own (O is A, M is B):
+	// part 9 of the transactions. False, which every daemon has: such a chain is refused,
+	// ErrUnsupported. A chosen ordinary write of another origin is refused in both cases.
+	OwnWrites bool
+}
+
+// OwnWrite is one chosen ordinary write of A's own as the recovery read it: by its choice
+// and by nothing else. Result is O's word of what a COMMIT did; nil if none is durable, and
+// then the successor computes the effect again from the grant, under the same Operation.
+type OwnWrite struct {
+	Authority record.Hash
+	Serial    uint64
+	Grant     record.NormalRef
+	Operation record.UUID
+	Commit    bool
+	Result    *record.NormalRef
 }
 
 // Witness is what the sealed disk of one admitted node says of every journal of one
@@ -165,6 +181,7 @@ type Recovered struct {
 	frames       map[record.NormalRef][]byte
 	volatile     []Equivalent
 	unledgered   []record.Hash
+	own          []OwnWrite
 }
 
 // Transactions lists every claimed transaction in the closure's order.
@@ -240,6 +257,10 @@ func (r *Recovered) Generation() uint64 { return r.generation }
 // memory holder. The recovery did not wait for it. But if an origin's disk lost its end too,
 // an answered transaction can be missing without an error, so the operator must hear of it.
 func (r *Recovered) Unledgered() []record.Hash { return slices.Clone(r.unledgered) }
+
+// OwnWrites lists the chosen ordinary writes of A's own of every authority, in the order of
+// their slots. Empty unless RecoverInput.OwnWrites. No image of fsservice has them yet.
+func (r *Recovered) OwnWrites() []OwnWrite { return slices.Clone(r.own) }
 
 // lineage is one authority's chain as the evidence shows it.
 type lineage struct {
