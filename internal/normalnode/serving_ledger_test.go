@@ -204,11 +204,12 @@ func TestTheStepsOfAServingNode(t *testing.T) {
 						t.Fatalf("role %d after %d messages: last %+v of %v", role, cut, got.Last, refs)
 					}
 					want := []participant.Right{{Kind: fence.OriginChoice}}
-					if role == roleA {
+					switch role {
+					case roleA:
 						if want = append([]participant.Right{{Kind: fence.SequencerGate, Frontier: granted}}, want...); granted < 1 || cut > 0 && granted != 2 {
 							t.Fatalf("after %d messages A granted %d", cut, granted)
 						}
-					} else if role == roleB {
+					case roleB:
 						want = append(want, participant.Right{Kind: fence.PartnerMemory})
 					}
 					if !slices.Equal(got.Rights, want) {
