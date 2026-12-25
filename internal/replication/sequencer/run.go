@@ -72,6 +72,7 @@ type certificate struct {
 // turn is one run at the Machine. It implements origintxn.Turn.
 type turn struct {
 	m        *Machine
+	holder   func() context.Context // of the stream lock (HeldBy)
 	lease    *admission.Lease
 	request  origintxn.RunRequest
 	refused  bool
@@ -248,6 +249,10 @@ func (m *Machine) RunHolds(slot record.OrderedSlot) bool {
 // requests and barriers. A First run gets the closure at once, and is refused
 // unless nothing came before it.
 func (m *Machine) SubmitRun(r origintxn.RunRequest) (origintxn.Turn, error) {
+	return m.submitRun(r, context.Background)
+}
+
+func (m *Machine) submitRun(r origintxn.RunRequest, holder func() context.Context) (origintxn.Turn, error) {
 	switch {
 	case m.runs == nil:
 		return nil, reject(fsapi.Unsupported, "runs are disabled")
@@ -286,7 +291,7 @@ func (m *Machine) SubmitRun(r origintxn.RunRequest) (origintxn.Turn, error) {
 	if r.Largest == 0 {
 		r.Largest = r.Bytes
 	}
-	t := &turn{m: m, lease: lease, request: r, written: map[record.UUID]int{}}
+	t := &turn{m: m, holder: holder, lease: lease, request: r, written: map[record.UUID]int{}}
 	if !r.First {
 		m.runs.queued[lease] = t
 		return t, nil
@@ -471,7 +476,7 @@ func (t *turn) Grant(slot record.OrderedSlot, volume record.UUID, encode origint
 	if t.granted >= t.request.Slots {
 		return reject(fsapi.Invalid, "phase grant beyond the run's room")
 	}
-	if _, err := t.m.place(volume, encode); err != nil {
+	if _, err := t.m.place(t.holder(), volume, encode); err != nil {
 		return err
 	}
 	t.m.gave, t.m.runs.given = true, true
@@ -489,7 +494,7 @@ func (t *turn) Select(slot record.OrderedSlot, volume record.UUID, encode origin
 		return reject(fsapi.Invalid, "certificate without its grant")
 	}
 	var raw []byte
-	ref, err := t.m.place(volume, func(n uint64) ([]byte, record.NormalRef, error) {
+	ref, err := t.m.place(t.holder(), volume, func(n uint64) ([]byte, record.NormalRef, error) {
 		frame, ref, err := encode(n)
 		raw = frame
 		return frame, ref, err
@@ -540,11 +545,13 @@ func (t *turn) Fail(error) {
 // PlaceFrame is the origintxn.Placer of A's streams: A writes what it creates as M
 // or as O of a phase slot through the same ledgers as its grants.
 func (m *Machine) PlaceFrame(volume record.UUID, encode origintxn.Encode) error {
-	_, err := m.place(volume, encode)
+	_, err := m.place(context.Background(), volume, encode)
 	return err
 }
 
-func (m *Machine) place(volume record.UUID, encode origintxn.Encode) (record.NormalRef, error) {
+// place writes under the holder of the stream lock that ctx names. A holder's context is
+// never cut short by a caller that goes away: a half-done append would poison.
+func (m *Machine) place(ctx context.Context, volume record.UUID, encode origintxn.Encode) (record.NormalRef, error) {
 	if m.poisoned {
 		return record.NormalRef{}, ErrPoisoned
 	}
@@ -567,8 +574,7 @@ func (m *Machine) place(volume record.UUID, encode origintxn.Encode) (record.Nor
 			}
 		}()
 	}
-	// Not cut short by a caller that goes away: a half-done append would poison.
-	if err = m.installIn(context.Background(), ledger, ref, raw); err == nil {
+	if err = m.installIn(ctx, ledger, ref, raw); err == nil {
 		m.runs.wrote += int64(len(raw))
 	}
 	return ref, err

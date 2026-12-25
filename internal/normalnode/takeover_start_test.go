@@ -3,6 +3,7 @@ package normalnode
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -76,7 +78,38 @@ func newHeldNode(t *testing.T, takeover *TakeoverOptions) *heldNode {
 	if h.auth, ok, err = LoadAuthorityFile(h.cfg.Replication.AuthorityFile); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
+	if takeover != nil {
+		takeover.Attempts = &attemptsOver{h}
+	}
 	return h
+}
+
+// asker is the controller of every attempt that etcd has in these tests, or it is somebody else's.
+var asker = record.Launch{Node: id(3), Incarnation: id(31)}
+
+type askedAttempt struct{}
+
+// askDoor sends r as the controller of its attempt, which has all volumes reserved meanwhile.
+func askDoor(ctx context.Context, d *participant.Door, r participant.Request) (participant.Response, error) {
+	return d.Ask(context.WithValue(ctx, askedAttempt{}, r.Key.Attempt), asker, r)
+}
+
+// attemptsOver has every attempt over an authority, at the counters of heldNode.ask.
+type attemptsOver struct{ *heldNode }
+
+func (e *attemptsOver) GetAttempt(_ context.Context, id fsapi.UUID) (coord.AttemptRecord, error) {
+	hash, err := record.NormalAuthorityHash(e.auth)
+	a := coord.Attempt{Attempt: id, Controller: coord.Launch{Node: asker.Node, Incarnation: asker.Incarnation}, Trigger: coord.TriggerSequencer, Predecessors: []string{hex.EncodeToString(hash[:])}}
+	for _, v := range e.auth.Volumes {
+		a.Members = append(a.Members, v.Volume)
+		a.Reserved = append(a.Reserved, coord.MemberReservation{Volume: v.Volume, History: cluster.History{Epoch: 5, CoordinatorTerm: 5}})
+	}
+	return coord.AttemptRecord{Attempt: a}, err
+}
+
+func (e *attemptsOver) GetReservation(ctx context.Context, v fsapi.UUID) (coord.ReservationRecord, error) {
+	attempt, _ := ctx.Value(askedAttempt{}).(record.UUID)
+	return coord.ReservationRecord{Reservation: coord.Reservation{Volume: v, Attempt: attempt}}, nil
 }
 
 func (h *heldNode) start() *Node {
@@ -211,7 +244,7 @@ func TestHeldAfterPromise(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	ask := h.ask(n, participant.StepPromise)
-	if _, err := h.steps(n).Handle(t.Context(), ask); !errors.Is(err, promise.ErrIncomplete) {
+	if _, err := askDoor(t.Context(), h.steps(n), ask); !errors.Is(err, promise.ErrIncomplete) {
 		t.Fatalf("a promise without the startup floor: %v", err)
 	}
 	h.grants.say(nil)
@@ -225,7 +258,7 @@ func TestHeldAfterPromise(t *testing.T) {
 	if ok, err := n.InstallAuthority(); ok || !errors.Is(err, promise.ErrClosed) || h.grants.count() != reads {
 		t.Fatalf("no grant opens it, and yet: %v, %v, %d reads", ok, err, h.grants.count()-reads)
 	}
-	answer, err := h.steps(n).Handle(t.Context(), ask)
+	answer, err := askDoor(t.Context(), h.steps(n), ask)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,24 +269,24 @@ func TestHeldAfterPromise(t *testing.T) {
 	h.grants.say(errAway)
 	n = h.start()
 	h.held(n, HeldClosed, FloorWaiting)
-	handed, err := h.steps(n).Handle(t.Context(), ask)
+	handed, err := askDoor(t.Context(), h.steps(n), ask)
 	if err != nil || !bytes.Equal(handed.Answer, answer.Answer) || handed.By == answer.By || len(n.BlockedAttempts()) != 0 {
 		t.Fatalf("the next launch: %+v, %v", handed, err)
 	}
 	// Without role state there is no journal that could be asked, and no guess about it.
-	if _, err := h.steps(n).Handle(t.Context(), h.ask(n, participant.StepPreserve)); !errors.Is(err, errNoLedger) {
+	if _, err := askDoor(t.Context(), h.steps(n), h.ask(n, participant.StepPreserve)); !errors.Is(err, errNoLedger) {
 		t.Fatalf("D4: %v", err)
 	}
 }
 
-func (h *heldNode) steps(n *Node) *participant.Node {
+func (h *heldNode) steps(n *Node) *participant.Door {
 	h.t.Helper()
 	n.takeover.mu.Lock()
 	defer n.takeover.mu.Unlock()
-	if n.takeover.steps == nil {
+	if n.takeover.known == (record.Hash{}) {
 		h.t.Fatal("the node does not know its closure")
 	}
-	return n.takeover.steps
+	return n.takeover.door
 }
 
 func (h *heldNode) ask(n *Node, step uint16) participant.Request {
@@ -450,5 +483,49 @@ func TestHeldTellsTheWorstVolume(t *testing.T) {
 	g.err = nil
 	if ok, err := n.InstallAuthority(); !ok || err != nil {
 		t.Fatal(ok, err)
+	}
+}
+
+// C24. What a promise may not exceed is the registry that the node has now, also after a new one was
+// installed, and not the revision of its authority.
+func TestStepsKnowTheRegistryOfTheNode(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	h.grants.say(errAway)
+	n := h.start()
+	own := h.cfg.Loader.(loader).cfg.Revision
+	ask := func(above uint64) error {
+		r := h.ask(n, participant.StepPromise)
+		p, err := record.DecodeTransitionPromise(r.Closes[0].Promise)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.RegistryRevision += above
+		if r.Closes[0].Promise, err = record.EncodeTransitionPromise(p); err != nil {
+			t.Fatal(err)
+		}
+		_, err = askDoor(t.Context(), h.steps(n), r)
+		return err
+	}
+	if own != h.auth.RegistryRevision {
+		t.Fatalf("the registry is at %d and the authority at %d", own, h.auth.RegistryRevision)
+	}
+	var why *participant.RevisionAhead
+	if err := ask(1); !errors.As(err, &why) || why.Own != own || why.Promise != own+1 {
+		t.Fatalf("a promise above the registry: %v", err)
+	}
+	next := h.cfg.Loader.(loader)
+	next.cfg.Revision++
+	raised, err := cluster.Load(t.Context(), next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := n.endpoint.InstallRegistry(raised); err != nil {
+		t.Fatal(err)
+	}
+	if err := ask(2); !errors.As(err, &why) || why.Own != own+1 {
+		t.Fatalf("a promise above the raised registry: %v", err)
+	}
+	if err := ask(1); errors.As(err, &why) {
+		t.Fatalf("a promise at the raised registry: %v", err)
 	}
 }

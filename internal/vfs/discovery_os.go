@@ -3,6 +3,7 @@ package vfs
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"strings"
@@ -62,6 +63,30 @@ func (s *OS) OpenDir(ctx context.Context, name string) (Dir, error) {
 		return nil, err
 	}
 	return &osDir{backend: s, file: f}, nil
+}
+
+// Names lists a directory by name only. Unlike ReadDir it takes one with special files, such as
+// a socket, and says nothing of what a name is.
+func (s *OS) Names(ctx context.Context, name string) ([]string, error) {
+	dir, err := s.OpenDir(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = dir.Close() }()
+	var all []string
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		names, err := dir.(*osDir).file.Readdirnames(MaxReadDir)
+		all = append(all, names...)
+		if errors.Is(err, io.EOF) {
+			return all, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
 }
 
 // Rmdir removes one empty directory, never a regular file or the backing root.

@@ -86,6 +86,7 @@ func openLocalWith(ctx context.Context, c Config, config func(volumeIdentity) (f
 	}
 	fc.Pass.Interval = time.Duration(c.PassPeriodMS) * time.Millisecond
 	fc.ReportHistory = c.Metrics // the only reader that warns anybody (task ec5)
+	fc.TightSpace = c.tightStart
 	if local.start, err = chooseStart(ctx, c, sourcePath(c), fc); err != nil {
 		return nil, err
 	}

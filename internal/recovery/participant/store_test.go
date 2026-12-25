@@ -221,6 +221,9 @@ func TestStoreRefusesDamage(t *testing.T) {
 	} {
 		disk := newDisk(t, 1, vfs.Lose)
 		plant(t, disk, tc.path, tc.data)
+		if err := look(t, disk, record.Hash{7}); err == nil || errors.Is(err, ErrGatesStopped) {
+			t.Errorf("%s: a look says of any authority: %v", name, err)
+		}
 		healthy := rightsAnswer(t)
 		healthy.Key.Attempt = id(7)
 		healthy.Results[0].Promise = promiseBytes(t, healthy.Results[0].Predecessor, 7, 2)
@@ -247,6 +250,9 @@ func TestStoreRefusesDamage(t *testing.T) {
 				s := openStore(t, disk)
 				if b := s.Blocked(); len(b) != 1 || !errors.Is(b[blocked], ErrCorrupt) {
 					t.Errorf("%s: blocked %v", name, b)
+				}
+				if err := s.Held(record.Hash{7}); !errors.Is(err, ErrBlocked) {
+					t.Errorf("%s: the store says of any authority: %v", name, err)
 				}
 				for _, step := range steps {
 					a := gateAnswer(t, blocked[15])

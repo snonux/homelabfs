@@ -3,7 +3,6 @@ package participant
 import (
 	"errors"
 	"math"
-	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -15,9 +14,9 @@ import (
 // Review of ad5-t6-before, 6626ca5e (fourth part of REVIEW-ad5-t5-2.md on ad5-review-t5-2). A test named "Shows"
 // passes while its finding is open.
 
-// Finding 11. One promise with a wrong, high revision is taken without a question. Every later attempt is refused for good. The refusal
-// does not say which revision would do, so the controller discovers the same revision again, and each round leaves two more answers.
-func TestReviewT6ShowsAWrongRevisionClosesTheNode(t *testing.T) {
+// Finding 11. One promise with a wrong, high revision closes the node for every later attempt. Cured in slice 6c: a node takes none
+// above its own registry (TestRevisionAhead), and the refusal names the revision that would do. Here the registry was that high once.
+func TestReviewT6AWrongRevisionIsNamed(t *testing.T) {
 	self, a := launch(nodeC, life1), authority(0x20)
 	for _, wrong := range []uint64{1_000_003, math.MaxUint64} {
 		d, _ := startOver(t, newDisk(t, 1, vfs.Lose), self, &etcd{}, a)
@@ -34,10 +33,10 @@ func TestReviewT6ShowsAWrongRevisionClosesTheNode(t *testing.T) {
 			_, err := d.ask(t.Context(), onePredecessor(t, StepPromise, self, a, attempt, 4, counter, 1))
 			var why *Refusal
 			if !errors.As(err, &why) || why.Reason != ReasonRevision {
-				t.Fatalf("cured? turn this test round: %v", err)
+				t.Fatal(err)
 			}
-			if strings.Contains(err.Error(), "1000003") || strings.Contains(err.Error(), "18446744073709551615") {
-				t.Fatal("the refusal names the revision: that part is cured")
+			if why.Kept != wrong {
+				t.Fatalf("the refusal names revision %d, not %d", why.Kept, wrong)
 			}
 		}
 		t.Logf("revision %d kept: 10 rounds refused, %d more answers", wrong, stored)

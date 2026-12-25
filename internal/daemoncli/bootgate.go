@@ -40,7 +40,7 @@ func (s *replicationServe) emergencyGate(c Config) normalnode.EmergencyGate {
 			return nil, err
 		}
 		s.boot = boot
-		return &normalnode.EmergencyBoot{Active: boot.Active(),
+		return &normalnode.EmergencyBoot{Active: boot.Active(), Barred: boot.Barred,
 			Authorizer: func(normal transport.Authorizer) (transport.Authorizer, error) { return boot.Authorizer(normal) },
 			Install:    func(sessions normalnode.EmergencySessions) error { return boot.Install(sessions) }}, nil
 	}

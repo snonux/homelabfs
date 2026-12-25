@@ -2,6 +2,7 @@ package record
 
 import (
 	"bytes"
+	"fmt"
 	"reflect"
 	"strings"
 	"unicode"
@@ -87,6 +88,7 @@ const (
 	StepWaitsFloor
 	StepWaitsWork
 	StepWaitsRoom
+	StepNotShown // the asker has no name for it: its right could not be looked up yet
 )
 
 // Reasons of StepNever. The first seven are those of participant.Reason.
@@ -117,19 +119,47 @@ const (
 	StepPersonRevisionAhead
 	StepPersonAttemptUnknown
 	StepPersonOther
+	StepPersonEmergency
+	StepPersonRefused // all that an asker without the right is told
 )
 
-// Read is the verdict and its reason as this version reads them. known is false if either
-// is of a later version. A verdict that it does not know is StepPerson, never anything
-// milder, with reason 0: reasons are counted per verdict, so its number means nothing here.
-// A reason that it does not know keeps its number, which names nothing. Whoever decides by a
-// refusal asks this and not the fields, which are for showing.
+// Read is the verdict and its reason as this version reads them. known is false if either is of
+// a later version. What it does not know is a refusal that needs a person, never an answer and
+// never a wait: StepPerson with reason 0, as reasons are counted per verdict and the number means
+// nothing here. Only StepNever stays what it is, with the number of its reason, which names
+// nothing. Whoever decides by a refusal asks this and not the fields, which are for showing.
 func (r StepRefusal) Read() (verdict uint8, reason uint16, known bool) {
-	if r.Verdict < StepBusy || r.Verdict > StepOtherLaunch {
-		return StepPerson, 0, false
-	}
 	named, known := stepFields(r.Verdict, r.Reason)
-	return r.Verdict, r.Reason, known && (named&stepReason != 0) == (r.Reason != 0)
+	switch {
+	case known && (named&stepReason != 0) == (r.Reason != 0):
+		return r.Verdict, r.Reason, true
+	case r.Verdict == StepNever:
+		return StepNever, r.Reason, false
+	}
+	return StepPerson, 0, false
+}
+
+var stepVerdicts = [...]string{StepBusy: "BUSY", StepNotYet: "NOT_YET", StepNever: "NEVER", StepPerson: "PERSON", StepOtherLaunch: "OTHER_LAUNCH"}
+
+var stepReasons = map[uint8][]string{
+	StepNotYet: {"coordination", "startup-floor", "work", "no-room", "not-shown"},
+	StepNever: {"registry-revision", "counters-exhausted", "retired", "invalid-promise", "answer-too-large", "conflict-too-large",
+		"two-predecessors-of-one-volume", "not-the-controller", "attempt-differs", "not-reserved"},
+	StepPerson: {"damage", "newer-format", "store-full", "store-failed", "promise-gone", "other-request", "unknown-predecessor",
+		"coordination-denied", "coordination-unreadable", "revision-ahead", "attempt-unknown", "other", "emergency", "refused"},
+}
+
+// Name is what a person is shown, such as NEVER(registry-revision). One of a later version has
+// the verdict that Read gives it, and its numbers.
+func (r StepRefusal) Name() string {
+	verdict, reason, known := r.Read()
+	switch {
+	case !known:
+		return fmt.Sprintf("%s(unknown %d.%d)", stepVerdicts[verdict], r.Verdict, r.Reason)
+	case reason == 0:
+		return stepVerdicts[verdict]
+	}
+	return stepVerdicts[verdict] + "(" + stepReasons[verdict][reason-1] + ")"
 }
 
 // StepDetail makes an error fit for StepRefusal.Detail, whatever is in it: a body that does
@@ -278,6 +308,9 @@ func stepFields(verdict uint8, reason uint16) (named uint8, known bool) {
 	case StepBusy:
 		return stepWaiting | stepDetail, true
 	case StepNotYet:
+		if reason == StepNotShown {
+			return stepReason, true
+		}
 		return stepReason | stepWaiting | stepDetail, reason <= StepWaitsRoom
 	case StepNever:
 		named = stepReason | stepPredecessor
@@ -290,10 +323,13 @@ func stepFields(verdict uint8, reason uint16) (named uint8, known bool) {
 		return named, reason <= StepNeverReserved
 	case StepPerson:
 		named = stepReason | stepDetail
-		if reason == StepPersonRevisionAhead {
+		switch reason {
+		case StepPersonRevisionAhead:
 			named |= stepOwn
+		case StepPersonRefused:
+			named = stepReason
 		}
-		return named, reason <= StepPersonOther
+		return named, reason <= StepPersonRefused
 	case StepOtherLaunch:
 		return 0, true
 	}

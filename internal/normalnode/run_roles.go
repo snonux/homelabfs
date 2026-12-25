@@ -6,31 +6,24 @@ import (
 	"errors"
 	"fmt"
 	"sync/atomic"
-	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/replication/memory"
 	"git.buetow.org/homelabfs/internal/replication/orderwire"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/replication/verify"
+	"git.buetow.org/homelabfs/internal/storage"
 )
 
 // This file is the daemon's roles with the one order (r15 slice 4d-4b;
 // docs/spec/Transactions/06-one-order-joining.md): A's Machine with runs, its gate, its
 // journal as the reader and the stop of certificates, B's kept roles, and an End on both.
 // RoleConfig.runs switches all of it on, and nothing but a test sets that.
-
-// runsConfig is RoleConfig.runs.
-type runsConfig struct {
-	// over builds the transaction service of A. It gets what the roles have, and adds the
-	// log, the history, the snapshot gate and the clock.
-	over func(fsservice.TransactionConfig) (*fsservice.TransactionService, error)
-	now  func() time.Time
-}
 
 // orderCarrier is what the one order needs of the Carrier. SessionCarrier has it.
 type orderCarrier interface {
@@ -39,20 +32,11 @@ type orderCarrier interface {
 	TellOrder()
 }
 
-func (r *runsConfig) check(c Carrier) error {
-	if r == nil {
-		return nil
-	}
-	if _, ok := c.(orderCarrier); !ok || r.over == nil || r.now == nil {
-		return fmt.Errorf("normalnode: runs without a service, a clock or a carrier of the order: %w", fsapi.Invalid)
-	}
-	return nil
-}
-
 // orderParts is what the roles share with the Replication: the End that its carrier asks
 // for, and what the trims of its journals leave for B. It takes no lock that waits, for the
 // carrier asks under A's stream lock.
 type orderParts struct {
+	repl         *Replication
 	end          atomic.Pointer[orderwire.End]
 	certificates CertificateStop
 }
@@ -66,6 +50,11 @@ type closureRuns struct {
 	order   *memory.OneOrder // of A as M
 	unpin   func()
 	steps   uint64 // of the Machine, under the stream lock
+	gate    *RunGate
+	limits  storage.Limits                                                             // of the captured baseline
+	held    func(context.Context, record.TxnID, logicalview.Domain, record.Hash) error // runsConfig.held
+	looked  func() error                                                               // Replication.everyNodeLooked, until it was nil once
+	unasked atomic.Pointer[error]
 }
 
 var _ record.TxnFrames = (*closureRuns)(nil)
@@ -91,12 +80,33 @@ func (r *closureRuns) Send(m origintxn.Message) error {
 	return r.carrier.SendPhase(context.Background(), m)
 }
 
+// look asks for the other nodes' disks before the first run, where no lock is held. What
+// they said once stays said.
+func (r *closureRuns) look() {
+	if r.unasked.Load() == nil {
+		return
+	}
+	if err := r.looked(); err != nil {
+		r.unasked.Store(&err)
+		return
+	}
+	r.unasked.Store(nil)
+}
+
+// firstWait is what look found, for the gate, which holds the stream lock.
+func (r *closureRuns) firstWait() error {
+	if err := r.unasked.Load(); err != nil {
+		return *err
+	}
+	return nil
+}
+
 // verifies is what the closure's verifier needs to know phase slots, or nil.
 func (r *closureRuns) verifies() *verify.Transactions {
 	if r == nil {
 		return nil
 	}
-	return &verify.Transactions{Frames: r, Runs: true}
+	return &verify.Transactions{Frames: r, Runs: true, Domain: r.held}
 }
 
 // stepped notes a step of the Machine that did something.
@@ -106,46 +116,45 @@ func (r *closureRuns) stepped() {
 	}
 }
 
-// release ends the service, whose waiters hear INDETERMINATE, and lets the trim go on: a
-// Machine that is gone asks for no certificate. It takes the stream lock.
-func (r *closureRuns) release() {
-	if r == nil {
-		return
-	}
-	if r.service != nil {
+// close ends the service, whose waiters hear INDETERMINATE. It takes the stream lock.
+func (r *closureRuns) close() {
+	if r != nil && r.service != nil {
 		r.service.Close()
 	}
-	if r.unpin != nil {
+}
+
+// letTrim lets the trim go on: a Machine that is gone asks for no certificate. The caller
+// holds the stream lock, behind the fence.
+func (r *closureRuns) letTrim() {
+	if r != nil && r.unpin != nil {
 		r.unpin()
 	}
 }
 
 // streamLock is A's stream lock for the engine and what stands over it. Who has it is the
-// holder of the stream, as inside Sequence.
-type streamLock struct{ s *SerialStream }
-
-func (l streamLock) Lock() {
-	l.s.mu.Lock()
-	l.s.setHolder(new(holderToken))
+// holder of the stream, as inside Sequence, and only context names it, which nobody but the
+// service's part of the Machine gets (sequencer.Held). So the Ledger refuses a phase frame
+// that comes from anywhere else, also while another call or the service has the stream.
+type streamLock struct {
+	s     *SerialStream
+	token atomic.Pointer[holderToken]
 }
 
-func (l streamLock) Unlock() {
+func (l *streamLock) Lock() {
+	l.s.mu.Lock()
+	token := new(holderToken)
+	l.s.setHolder(token)
+	l.token.Store(token)
+}
+
+func (l *streamLock) Unlock() {
+	l.token.Store(nil)
 	l.s.setHolder(nil)
 	l.s.mu.Unlock()
 }
 
-// runLedger is the Ledger of a Machine with runs. The Machine writes a phase frame without
-// the context of the call that has the stream, so that nothing cuts the append short. Such
-// a frame needs a holder; one that names its call still needs exactly that one.
-type runLedger struct{ serialLedger }
-
-func (l runLedger) Install(ctx context.Context, ref record.NormalRef, frame []byte) error {
-	if ctx.Value(holderKey{}) == nil {
-		l.s.installMu.Lock()
-		ctx = context.WithValue(ctx, holderKey{}, l.s.holder)
-		l.s.installMu.Unlock()
-	}
-	return l.serialLedger.Install(ctx, ref, frame)
+func (l *streamLock) context() context.Context {
+	return context.WithValue(context.Background(), holderKey{}, l.token.Load())
 }
 
 // runNetwork notes what B lacks where an ordinary grant is given out whose M is B, before
@@ -197,6 +206,12 @@ func (s *roleState) reserve(ctx context.Context, a record.NormalAuthority, c *cl
 
 // machineWithRuns builds A's Machine, its gate and the service over both.
 func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequencer.Config) error {
+	if s.cfg.room == nil {
+		return fmt.Errorf("normalnode: runs without the room of A's disk, which the client path with its free space has: %w", fsapi.Unsupported)
+	}
+	if s.order.repl.snapshot != nil {
+		return fmt.Errorf("normalnode: runs beside the snapshot barrier, which does not wait for a transaction: %w", fsapi.Unsupported)
+	}
 	src, err := ownSource(c.source)
 	if err != nil {
 		return err
@@ -204,7 +219,8 @@ func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequ
 	stream, r := c.serial.Stream(), c.runs
 	stop, unpin := s.order.certificates.Stop(func(record.UUID) record.OriginStream { return stream }) // one volume (build)
 	r.unpin = unpin
-	m.Ledger, m.Network = runLedger{serialLedger{c.serial}}, runNetwork{c.published, r}
+	m.Network = runNetwork{c.published, r}
+	lock := &streamLock{s: c.serial}
 	c.machine, err = sequencer.NewWithRuns(context.Background(), m, sequencer.RunInputs{Stop: stop, Now: s.cfg.runs.now,
 		Certificates: JournalCertificates{Journal: func(of record.OriginStream) *segment.OriginSource {
 			if of != stream {
@@ -212,18 +228,20 @@ func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequ
 			}
 			return src
 		}}}, func(machine *sequencer.Machine) error {
-		gate, err := NewRunGate(RunGateConfig{View: c.view, Machine: machine, Limits: s.cfg.Limits})
+		gate, err := NewRunGate(RunGateConfig{View: c.view, Machine: machine, Domains: s.cfg.runs.gates(), FirstWait: r.firstWait, Limits: s.cfg.Limits})
 		if err != nil {
 			return err
 		}
-		gate.disk = s.cfg.room // the one that everything else that writes asks too
+		gate.disk, r.gate = s.cfg.room, gate // the room that everything else that writes asks too
 		if r.order, err = memory.NewOneOrder(s.local, a, m.Baseline, machine.Last); err != nil {
 			return err
 		}
-		r.service, err = s.cfg.runs.over(fsservice.TransactionConfig{View: c.view, Authority: a, Baseline: m.Baseline, Carrier: r,
+		held := machine.HeldBy(lock.context)
+		r.service, err = s.newChain(a, src, fsservice.TransactionConfig{View: c.view, Authority: a, Baseline: m.Baseline, Carrier: r,
 			Journals: func(node, _ record.UUID) record.OriginStream { return originStream(a, node, s.cfg.Journal) },
-			Views:    []fsservice.TransactionView{{ID: s.cfg.PermissionView, Volume: stream.Volume}},
-			Order:    machine, Room: gate, Place: machine.PlaceFrame, Lock: streamLock{c.serial}, Stuck: machine.Stuck})
+			Caches:   s.cfg.runs.caches(), StorageLimits: r.limits,
+			Views: []fsservice.TransactionView{{ID: s.cfg.PermissionView, Volume: stream.Volume}},
+			Order: held, Room: gate, Place: held.PlaceFrame, Lock: lock, Stuck: machine.Stuck})
 		return err
 	})
 	if err != nil {
@@ -265,6 +283,7 @@ func (c *closure) drive(ctx context.Context) {
 	if c.runs == nil {
 		return
 	}
+	c.runs.look()
 	for range 64 {
 		c.runs.service.Advance()
 		moved := false

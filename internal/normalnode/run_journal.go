@@ -52,6 +52,12 @@ type CertificateStop struct {
 // what the Machine left, when its role is released; nothing it says afterwards counts.
 func (c *CertificateStop) Stop(stream func(volume record.UUID) record.OriginStream) (set func(map[record.UUID]uint64), release func()) {
 	mine, released := map[record.OriginStream]uint64{}, false
+	drop := func() {
+		for s := range mine {
+			delete(c.from, s)
+		}
+		clear(mine)
+	}
 	set = func(first map[record.UUID]uint64) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -61,19 +67,16 @@ func (c *CertificateStop) Stop(stream func(volume record.UUID) record.OriginStre
 		if c.from == nil {
 			c.from = map[record.OriginStream]uint64{}
 		}
-		for s := range mine {
-			delete(c.from, s)
-		}
-		clear(mine)
+		drop()
 		for v, n := range first {
 			mine[stream(v)] = n
 		}
 		maps.Copy(c.from, mine)
 	}
 	return set, func() {
-		set(nil)
 		c.mu.Lock()
 		defer c.mu.Unlock()
+		drop() // in one step with the mark
 		released = true
 	}
 }

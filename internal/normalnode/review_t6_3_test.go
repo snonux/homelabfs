@@ -111,39 +111,62 @@ func TestReviewT63OneVolumeIsComplete(t *testing.T) {
 	}
 }
 
-// Finding 26. A held node answers D3 while installOrHold is between its looks and the install:
-// the answer is stored, says that the rights are stopped, and the node installs and has them.
-// The steps of the held node are forgotten only after the install.
-func TestReviewT63ShowsAnInstallOverAnAnsweredGate(t *testing.T) {
-	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
-	h.grants.say(errAway)
-	n := h.start()
-	h.grants.say(nil)
-	steps := h.steps(n) // what a session of step 6 would hold
-	n.repl.earlier = func(ctx context.Context, _ record.NormalAuthority) error {
-		_, err := steps.Handle(ctx, h.ask(n, participant.StepGate))
+// Finding 26, cured in slice 6b. A D3 at each point of an install of a held node: before the
+// door is shut it is answered and the node does not install; from then on it gets no answer, and
+// the node has its rights. Never both.
+func TestReviewT63NoInstallOverAnAnsweredGate(t *testing.T) {
+	gate := func(h *heldNode, n *Node, d *participant.Door) error {
+		_, err := askDoor(h.t.Context(), d, h.ask(n, participant.StepGate))
 		return err
 	}
-	ok, err := n.InstallAuthority()
-	if !ok || err != nil || !permitted(n) {
-		t.Fatalf("cured: installed %v, %v", ok, err)
-	}
-	// And after the install the same steps still answer.
-	if _, err := steps.Handle(t.Context(), h.ask(n, participant.StepGate)); err != nil {
-		t.Fatal(err)
+	for name, before := range map[string]bool{"before the door is shut": true, "after the look": false} {
+		t.Run(name, func(t *testing.T) {
+			h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+			h.grants.say(errAway)
+			n := h.start()
+			h.grants.say(nil)
+			door := h.steps(n)
+			asked := errors.New("not asked")
+			if before { // after the looks of installOrHold, which found nothing
+				n.repl.earlier = func(context.Context, record.NormalAuthority) error { asked = gate(h, n, door); return nil }
+			} else {
+				last := n.repl.before
+				n.repl.before = func(ctx context.Context, a record.NormalAuthority) (func(bool), error) {
+					done, err := last(ctx, a)
+					asked = gate(h, n, door)
+					return done, err
+				}
+			}
+			ok, err := n.InstallAuthority()
+			if before {
+				if asked != nil || ok || !errors.Is(err, participant.ErrGatesStopped) || permitted(n) {
+					t.Fatalf("asked: %v; installed %v, %v", asked, ok, err)
+				}
+				h.held(n, HeldGates, FloorComplete)
+				return
+			}
+			if !errors.Is(asked, participant.ErrInstalling) || !ok || err != nil || !permitted(n) {
+				t.Fatalf("asked: %v; installed %v, %v", asked, ok, err)
+			}
+			if err := gate(h, n, door); !errors.Is(err, participant.ErrNoSteps) {
+				t.Fatalf("a node with an authority: %v", err)
+			}
+			if h.answers() != 0 {
+				t.Fatal("a refused ask left an answer")
+			}
+		})
 	}
 }
 
-// The author's second open point: a node that stored D3 and restarts before C1 installs its old
-// authority again. Finding 27: so it does without the key, which no text says; there the store
-// of the answers is not even opened.
-func TestReviewT63ShowsAStoredGateHoldsNobody(t *testing.T) {
+// Finding 27, cured in slice 6a: a node that stored D3 and restarts before C1 does not install its
+// old authority again, with the key and without it.
+func TestReviewT63AStoredGateHoldsTheNode(t *testing.T) {
 	for name, key := range map[string]bool{"with the key": true, "the key taken away": false} {
 		t.Run(name, func(t *testing.T) {
 			h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
 			h.grants.say(errAway)
 			n := h.start()
-			if _, err := h.steps(n).Handle(t.Context(), h.ask(n, participant.StepGate)); err != nil {
+			if _, err := askDoor(t.Context(), h.steps(n), h.ask(n, participant.StepGate)); err != nil {
 				t.Fatal(err)
 			}
 			if err := n.Close(); err != nil {
@@ -153,8 +176,8 @@ func TestReviewT63ShowsAStoredGateHoldsNobody(t *testing.T) {
 			if !key {
 				h.cfg.Replication.Takeover = nil
 			}
-			if n = h.start(); !n.Replication().Installed() || !permitted(n) {
-				t.Fatal("cured: a stored D3 holds the node")
+			if n = h.start(); n.Replication().Installed() || permitted(n) {
+				t.Fatal("a stored D3 holds nobody")
 			}
 		})
 	}
