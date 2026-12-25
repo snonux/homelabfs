@@ -275,7 +275,8 @@ look_history() {
 	HISTORY=null
 	rm -f "$W/metrics"/*.prom 2>/dev/null || true
 	timeout "$ASK_S" jexec "$JAIL" "$JBIN" metrics --config "$JCONFIG" --textfile "$JRUN/watcher/metrics" >/dev/null 2>&1 || return 0
-	h=$(cat "$W/metrics"/*.prom 2>/dev/null | sed -n 's/^homelabfs_history_use{[^}]*limit="operations"[^}]*} \([0-9]*\)$/\1/p') || return 0
+	# The daemon wrote them: regular files only, and a megabyte of each at most.
+	h=$(for f in "$W/metrics"/*.prom; do if [ -f "$f" ]; then head -c 1048576 "$f"; fi; done 2>/dev/null | sed -n 's/^homelabfs_history_use{[^}]*limit="operations"[^}]*} \([0-9]*\)$/\1/p') || return 0
 	number "$h" && HISTORY=$h
 	return 0
 }

@@ -333,7 +333,14 @@ parse() {
 current() { cat "$VOL/current" 2>/dev/null || true; }
 life() { printf '%s/life-%s\n' "$VOL" "$(current)"; }
 mode_of() { cat "$1/mode" 2>/dev/null || true; }
-ready_line() { grep -h '^{"profile"' "$1/server.out" "$1/server.log" 2>/dev/null | head -n 1; }
+# What the daemon wrote is read with a bound: a first line without an end
+# would be held in memory whole, on a host where memory is short (f3).
+READ_MAX=65536
+ready_line() {
+	for rl in "$1/server.out" "$1/server.log"; do
+		if [ -f "$rl" ]; then head -c "$READ_MAX" "$rl"; fi
+	done 2>/dev/null | grep '^{"profile"' | head -n 1
+}
 declares() { ready_line "$1" | grep -q "\"$2\":true"; }
 
 # alive DIR: 0 only if the lifetime's PID runs and is this volume's nfs-serve.
@@ -1073,7 +1080,7 @@ status() {
 	say "SWAP $(swap_used)"
 	say "READY $(ready_line "$L")"
 	if alive "$L" && [ "$(mode_of "$L")" = run ]; then
-		say "NFSSTATUS $(nfs_status 2>/dev/null | tr -d '\n' || true)"
+		say "NFSSTATUS $(nfs_status 2>/dev/null | head -c "$READ_MAX" | tr -d '\n' || true)"
 	fi
 	say "HEARTBEAT age $(($(now) - $(cat "$VOL/heartbeat" 2>/dev/null || echo 0))) s"
 	return 0
