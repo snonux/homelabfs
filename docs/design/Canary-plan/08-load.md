@@ -171,7 +171,7 @@ logins are `guestgate.sh`'s, as before.
 
 ## What only a real host can show
 
-**A stock Rocky 9.9 VM of one's own**, SELinux enforcing, with `nfs-utils`, as root, about 5 minutes, from a checkout.
+**A stock Rocky 9.9 VM of one's own**, SELinux enforcing, with `nfs-utils`, as root, about 5 to 8 minutes, from a checkout.
 It refuses a host with the lab's names or address, and one that exports something.
 
     bash tools/lab/canary-load-vm.sh

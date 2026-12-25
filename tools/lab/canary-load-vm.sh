@@ -6,7 +6,7 @@
 # on a mount whose server is gone, the mark in the real kernel log.
 #
 # For a Rocky VM of one's own, never for the lab's: it refuses a host with
-# anything that has the lab's names or its address. One call, as root, about 5
+# anything that has the lab's names or its address. One call, as root, about 5 to 8
 # minutes, from a checkout (it needs nfs7-client.sh, nfs7-client.py,
 # canary-client.py beside it, and the package nfs-utils):
 #     bash canary-load-vm.sh [path/to/canary-load.sh]
@@ -69,8 +69,11 @@ start() { # SED HOW SECONDS
 }
 sum() { sha256sum "$1" | cut -d' ' -f1; }
 
+# A stop of nfs-server takes every export that is not in /etc/exports away.
+server_up() { systemctl start nfs-server && exportfs -o rw,no_root_squash,insecure,fsid=7791 "$SERVER:$VOL"; }
+
 undo() {
-	[ -z "$EXPORTED" ] || systemctl start nfs-server # else the unmount below could not end
+	[ -z "$EXPORTED" ] || server_up # else the unmount below could not end
 	call '' stop --apply
 	if [ -n "$HELD" ]; then
 		client umount --mnt a --apply && client ns-down --apply || echo "LEFT: the mount or the holder of $DIR; look before the VM is used again"
@@ -86,6 +89,7 @@ no_lab_here() {
 	[ "$(getenforce)" = Enforcing ] || refuse 'SELinux is not enforcing: this would show nothing'
 	systemd-detect-virt -q --vm || refuse 'this is no virtual machine'
 	command -v exportfs mount.nfs4 >/dev/null || refuse 'nfs-utils is not installed'
+	[ -r /var/log/audit/audit.log ] || refuse 'no /var/log/audit/audit.log: denials could not be seen'
 	[ -z "$(find /var/tmp -maxdepth 1 -name 'hfs-nfs7-*')" ] || refuse 'a run of the lab was here (/var/tmp/hfs-nfs7-*)'
 	[ -z "$(systemctl list-units --all --no-legend --plain 'hfs-*')" ] || refuse 'a unit hfs-* is here'
 	! ip -o addr | grep -q '172\.31\.254\.' || refuse "the lab's address is in use here"
@@ -101,11 +105,13 @@ make() {
 	trap 'exit 1' INT TERM HUP
 	ip link add hfsvm0 type dummy && LINK=1 && ip addr add "$SERVER/32" dev hfsvm0 && ip link set hfsvm0 up || refuse 'no interface'
 	systemctl -q is-active nfs-server || NFSD=1
-	systemctl start nfs-server && exportfs -o rw,no_root_squash,insecure,fsid=7791 "$SERVER:$VOL" && EXPORTED=1 || refuse 'the NFS server does not start'
+	server_up && EXPORTED=1 || refuse 'the NFS server does not start'
 	HELD=1
 	client ns-up --py-sha "$(sum "$HERE/nfs7-client.py")" --apply || refuse "no holder: $OUT"
 	mkdir -p "$DIR/mnt-a"
 	nsenter --target "$(cat "$DIR/holder.pid")" --mount -- timeout 60 mount -t nfs4 -o vers=4.2,hard,timeo=50 "$SERVER:$VOL" "$DIR/mnt-a" || refuse 'no mount'
+	# A server that just began may let a client wait for 90 s (its grace time).
+	nsenter --target "$(cat "$DIR/holder.pid")" --mount -- timeout -k 5 150 dd if=/dev/zero of="$DIR/mnt-a/begin" bs=1 count=1 status=none || refuse 'the mount takes no file'
 }
 
 told() { # what systemd was told: 600 s more than the 600 of the start, and 15 minutes for the end
@@ -155,7 +161,7 @@ server_gone() {
 	call '' smoke --tool nfs7-client.py --py-sha "$(sum "$HERE/nfs7-client.py")" --seconds 10 --apply -- basic --dir @a
 	t=$(($(date +%s) - t))
 	check "a command on a dead mount is ended after 10 s (it was $t s, status $RC)" "$([ "$t" -ge 9 ] && [ "$t" -le 30 ] && [ "$RC" != 0 ]; echo $?)" "$OUT"
-	systemctl start nfs-server
+	server_up
 	want 'the mount goes on when the server is back' done_now check
 }
 
