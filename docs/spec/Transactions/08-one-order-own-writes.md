@@ -48,12 +48,27 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
      item 5). An ordinary slot of A's that is open at B ends as usual if the ordinary role is well, but not
      if a takeover stopped B's right: then B answers nothing more, a repeat neither
      ([part 14 of the takeover](../Takeover/14-the-rights-of-a-serving-node.md#bs-memory-of-transactions)).
-     A seal for a recovery ends both roles for new slots: it seals the phase role and loses the order
-     (`origintxn.Partner.Seal`; S1 of the review of part 1), so a fragment that A sent before it heard of the
-     seal is refused behind it.
-   - *The room:* what the ordinary role holds counts against the same limit as before (`memoryLimits`). A
-     write for which there is no room is refused by name and ends the session; A's slot stays open, as for
-     every refusal of M. *Part 2* makes A ask for the room before the grant, as the gate does for a run.
+   - *A seal for a recovery ends both roles* (S1, C62). It seals the phase role, loses the order, and ends
+     the ordinary role: from then on B takes no fragment, no choice and no result, also of a slot that it
+     holds, and answers no repeat. Else an acceptance behind the seal would be one that the seal did not give.
+     A's open slot of its own stays open; the recovery decides it.
+   - *What the seal gives* (C62; Takeover part 14 names only the phase role). Of each own slot of A whose
+     choice B accepted: the fragment, the choice and the result, if B accepted it; and of a slot that B
+     released (below) the choice alone, for the rest is in B's copy of A's stream on B's disk. These go with
+     the frames of the phase role in the one answer of `Seal`.
+   - *The room and the release* (M1). What the ordinary role holds counts against the same limit as before
+     (`memoryLimits`). A write for which there is no room is refused by name and ends the session; A's slot
+     stays open, as for every refusal of M. B lets a slot go when two things hold, and nothing else counts
+     for either: B accepted its result, and B's own disk has A's fragment, choice and result in B's copy of
+     A's stream, each with the hash that the role holds. Only B's own receiver is asked; no other node's
+     word, no reply and no time. Then two disks have the write, A's and B's.
+   - *What stays of a released slot.* Its choice, for the seal, and B's three answers, so that a repeat of
+     the fragment, the choice or the result gets the answer that B gave, byte for byte. That is a few hundred
+     bytes for each slot, kept for the life of the process, as the phase role keeps its work. B keeps at most
+     4096 of them; with that many it releases nothing more, its room fills, and it refuses as above until a
+     new authority. Part 3 may let B's disk stand for them.
+   - A node without the release (`RoleConfig.holds`, which only the option for A's own release sets) lets
+     nothing go, and its room fills in the same way.
 5. **Power cuts: nothing of an own write counts yet.** B's ordinary role syncs nothing: all that it holds is
    RAM. A's part is in A's journal: the grant, the fragment, the choice, and with part 2 the certificate and
    the result. After a power cut of A, alone or with B, the successor is installed only over what `Recover`
@@ -64,9 +79,12 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
    - *From A's durable choice on:* `Recover` does not read a chain with an ordinary write that was chosen.
      The install is refused `UNSUPPORTED`, as earlier data that was not recovered, and says that no step of
      an operator changes that. Nothing is written, no directory is touched, and nothing is taken as clean.
-     Part 3 lifts this. What B holds of the write is not asked for until then, and `Seal` does not give it.
+     Part 3 lifts this. `Seal` gives what B holds of the write (item 4), so the refusal is this one by name,
+     and not that a copy is not whole.
    - *B alone loses its power:* its next launch has no roles under this authority, which is a B that is lost
      (item 4). A lives, and its own slot stays open until a new authority; then the two cases above hold.
+   - *With A's end* (part 2) a client of A is answered for an own write once it is published. A successor
+     over it is refused as above until part 3: the answer is not lost, and the volume is not served.
    - What is lost by this rule is availability, never an answer: no client is answered for an own write of A
      before part 2, and none after it before part 3 reads the chain.
 6. **A's end (part 2).** The Machine stays the only giver of serials. A's own origin is an origin as that of
@@ -99,9 +117,8 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
    - *Conditions of the review of part 1* (PASS with conditions, 2026-12-25; `REVIEW-r15-4d4g.md` on the
      branch `r15-review-4d4g`; its tests are `review_4d4g_test.go`). S1 is done. The others are due with part 2,
      before anything else of it:
-     - *M1, open.* What B's ordinary role holds is never released: the kept role has no coverage verifier,
-       and nothing calls `Release` for it. The room fills over the life of the process, and B then refuses
-       each own write for good. Part 2 makes results come, releases behind them, and tests the limit.
+     - *M1, done* (item 4, "The room and the release"), with *C62* of the review of ad5's 6f-2 (item 4,
+       "What the seal gives").
      - *R1, done* (item 2): what waits is forgotten with its session
        (`TestLook4d4gEightDurablesThatWaitForEver`, turned round).
      - *R2, done* (item 2): a fragment forgets nothing
