@@ -1,8 +1,8 @@
 # Review of tk5-watcher (`c82e5a74`): the driver starts, looks at and ends the daemon with its watcher
 
 > **What:** the driver's steps `watch`, `look`, `unwatch` and the seam to `canary-watch.sh`. **Part 1** reviews `c82e5a74` (F0 to F12);
-> **part 2** reviews the cures at `c46a1ee2` (S1 to S7); **part 3**, at the end, the cure of those at `2234b6c5` (V1, U1 to U3).
-> **The verdict and the conditions of part 3 count now**, with what part 2 still asks for the rehearsal and F12. **When:** before the
+> **part 2** reviews the cures at `c46a1ee2` (S1 to S7); **part 3** the cure of those at `2234b6c5` (V1, U1 to U3);
+> **part 4**, at the end, the cure of those at `aefbb803`. **The verdict of part 4 counts now**, with what part 2 still asks for the rehearsal and F12. **When:** before the
 > first `prepare --apply` and the first `watch --apply` on f3, and before the rehearsal. **Sections of each part:** verdict; conditions; findings;
 > your places; other cases; what was run.
 
@@ -277,3 +277,24 @@ so one silence of `ps` covers both.
 `test_canary_watchsteps.py`, 110 tests. All behave as described but for one stop by V1. **Until V1 is cured these modules can fail now and then on a loaded machine.** `test_rk5_review.py` passes with the new hash. The quick set of the tests' branch passes (golangci-lint 2.15.0, no test skipped).
 
 **Not shown:** FreeBSD, the real program, f3 or Rocky; how long `status` takes there while it swaps.
+
+# Part 4: the cure of V1 and U1 to U3 (`43451298..aefbb803`)
+
+## Verdict of part 4: PASS. `watch --apply` may run on f3 after the merge
+
+V1, U1, U2 and U3 are cured. No condition is left before the first `watch --apply`. As before, **the run must be planned after the merge**: a run uses the copies its plan made.
+The rehearsal still shows what part 1 lists, and F12 stands as in part 2.
+
+| Question | Answer |
+|---|---|
+| **V1: the limits** | **Yes.** Read from the arguments of `timeout` with no setting of the tests: `status`, `heartbeat` and `fail` have 40 s; `start`, `watch-start` and `watch-status` have 180 s |
+| **V1: the static test** | **It fails for the old mistake**, and also for `LOOK_S` set in `canary-steps.sh` or inside a function. It does not see `local LOOK_S=5`, which in bash reaches the called `serve` too. No such line exists today |
+| **Can `look` end a healthy canary?** | **I found no way with one fault.** It needs one of the firm rows, or the same thing missing in two readings. `ALIVE no` beside a `ps` that does not answer is no longer believed, also after a `fail` |
+| **Can it leave one that nobody guards without saying so?** | **No.** Each NOT KNOWN without a dead-man says `no dead-man was read as running: look again now`. If the daemon's status is cut after 40 s, `look` says that too, but not the `GUARD nobody` that it had already read |
+
+**Two small things, with the next change of the driver; neither blocks:** a *read* that was cut at 40 s still says "time limit of 180 s" (`got` in `canary-window.sh`; the changing calls name both limits now). And the static test could read `local` lines too.
+
+## What was run for part 4
+
+On btrfs, as a user that is not root, with PIDs from 1,500,000 on and bash in place of dash: `test_tk5_review_7.py`, `test_tk5_review_6.py`, `test_canary_review_seam.py` and `test_canary_watchsteps.py` at `aefbb803`, **115 tests, all pass**, with no stop as V1 gave before.
+`main` at `abc0c2636` merges without a conflict and changes no file of the driver. On that merged tree: the test of the limits and the static tests, also with the four mistakes above put in. No new test was written. Not shown: FreeBSD, the real program, f3 or Rocky.
