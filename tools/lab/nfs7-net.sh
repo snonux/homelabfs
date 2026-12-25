@@ -115,7 +115,7 @@ parse() {
 		esac
 		shift
 	done
-	printf '%s\n' "$RUN" | grep -Eq '^(nfs7|canary)-[0-9]{8}-r[0-9]{1,3}$' || usage
+	printf '%s' "$RUN" | tr '\n' '/' | grep -Eq '^(nfs7|canary)-[0-9]{8}-r[0-9]{1,3}$' || usage # tr: grep reads each line by itself
 	case $RUN:$ACTION:$APPLY in canary-*:status:0 | nfs7-*) ;; *) refuse "a canary only reads here (status): the switch and Rocky's second card are the window's" ;; esac
 	case $EXPECT_SLOT in '' | [0-9]:[0-7] | [12][0-9]:[0-7] | 3[01]:[0-7]) ;; *) usage ;; esac
 	case $CONF_SHA in '') ;; *[!0-9a-f]*) usage ;; *) [ ${#CONF_SHA} = 64 ] || usage ;; esac

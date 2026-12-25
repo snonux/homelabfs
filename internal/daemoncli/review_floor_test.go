@@ -35,39 +35,37 @@ func (s *catchUpCluster) asking(ask func(m int, disk *vfs.OS) normalnode.SpaceSo
 
 // F1. The file system counts what was written only some seconds later, as one does that
 // writes in groups. Then the node's own writes pass the floor before anybody sees it, and it is H1
-// again: a slot stays open, also with room.
+// again: a slot stays open, also with room. The answer is renewed only after the disk is full, so that the
+// speed of the machine does not matter. One renewed each 5 s did the same in the first look, in 3 of 3 runs.
 //
 // This shows a disk that answers late, unlike ZFS: near its limit that was at most 0.12 MiB late
 // (FreeBSD 15.1; Checkpoints-W3-daemon-wiring.md, "The write floor"), and 4.1 MiB are kept. So the
 // node does not add up its own writes, and this stays as it is.
 func TestReviewShowsAnOldAnswerPassesTheFloor(t *testing.T) {
-	const late = 5 * time.Second
 	s := newCheckpointCluster(t)
 	s.retiring() // else the view is full after 64 writes
 	dir := s.smallDisk(1, 64<<20)
 	var mu sync.Mutex
+	open := true // every answer is current
 	var last [3]vfs.Space
-	var at [3]time.Time
+	var old [3]bool // the answer stays as it is until the group ends
+	group := func(ends bool) { mu.Lock(); defer mu.Unlock(); old = [3]bool{}; open = ends }
 	s.run(s.asking(func(m int, disk *vfs.OS) normalnode.SpaceSource {
 		return func(ctx context.Context) (vfs.Space, error) {
 			mu.Lock()
 			defer mu.Unlock()
-			if time.Since(at[m]) < late {
+			if old[m] {
 				return last[m], nil
 			}
 			now, err := disk.Space(ctx)
-			if err == nil {
-				last[m], at[m] = now, time.Now()
-			}
+			last[m], old[m] = now, err == nil && !open
 			return now, err
 		}
 	}))
 	file := s.must(1, createCommand(s.root(1), "file")).Attr.Object
 	floor := s.floorOf(1)
 	leave(t, dir, floor+256<<10)
-	mu.Lock()
-	at = [3]time.Time{} // the group ends here, so the next question sees the small disk
-	mu.Unlock()
+	group(false) // begins here, so the next question sees the small disk, and all later ones the same
 	begin := time.Now()
 	var stop atomic.Bool
 	var beside sync.WaitGroup
@@ -80,19 +78,19 @@ func TestReviewShowsAnOldAnswerPassesTheFloor(t *testing.T) {
 	})
 	var err error
 	n := 0
-	for ; !errors.Is(err, fsapi.IO) && time.Since(begin) < 20*time.Second; n++ {
+	for ; !errors.Is(err, fsapi.IO) && time.Since(begin) < 60*time.Second; n++ {
 		_, err = s.call(1, clientRoot, fsapi.Command{Operation: fsapi.Write, Object: file, Data: make([]byte, 16<<10)})
 	}
 	stop.Store(true)
 	beside.Wait()
 	t.Logf("write %d after %v: %v, %d bytes free of a floor of %d", n, time.Since(begin), err, freeOf(t, dir), floor)
 	if !errors.Is(err, fsapi.IO) {
-		t.Fatal("closed, or too slow a machine: the floor held")
+		t.Fatal("closed: the floor held")
 	}
 	if err := os.Remove(filepath.Join(dir, "ballast")); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(late)
+	group(true)
 	if _, err := s.call(2, clientRoot, createCommand(s.root(2), "other")); !errors.Is(err, fsapi.Unavailable) || s.serves[0].node.Replication().SlotWait() == nil {
 		t.Errorf("closed: C writes again: %v", err)
 	}

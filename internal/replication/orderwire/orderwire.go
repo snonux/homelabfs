@@ -1,0 +1,326 @@
+// Package orderwire is what A and B tell each other about their one order, and how the
+// phase grants and their answers travel between nodes: item 2 of
+// docs/spec/Transactions/06-one-order-joining.md (r15 slice 4d-2). It decides what is
+// sent, and in which order; a Sender sends it. No daemon makes an End.
+package orderwire
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/origintxn"
+)
+
+var (
+	// ErrRole is a message that this node's role does not take.
+	ErrRole = errors.New("orderwire: not for this node's role")
+	// ErrNotOpened is a grant to B whose certificates nobody noted (Opened).
+	ErrNotOpened = errors.New("orderwire: a grant to B without its certificates")
+)
+
+// Sender sends to one peer on one session. The peer gets what one Sender sent in this
+// order, or, from some point on, none of it.
+type Sender interface {
+	Control(ctx context.Context, payload any) error
+	Data(ctx context.Context, frame []byte) error
+}
+
+// Machine is what A's end needs of the sequencer.Machine.
+type Machine interface {
+	PartnerSays(origintxn.OrderKnown) error
+	Unseen() [][]byte
+	Due() bool
+	NextPart() ([][]byte, error)
+}
+
+// Config is one node's part under one authority.
+type Config struct {
+	Self      record.Launch
+	Authority record.NormalAuthority
+	Machine   Machine            // on A
+	Partner   *origintxn.Partner // on B
+	// Locked runs step under the one lock of this node's order: A's stream lock, or the
+	// one of B's roles. A and B need it. No method is called with it held, except those
+	// that say so.
+	Locked func(ctx context.Context, step func() error) error
+	// Deliver takes a message for a phase role of this node other than B's memory.
+	Deliver func(context.Context, origintxn.Message) error
+	// Said is called on A after each word of B, so also after each READY with B: a run may
+	// begin now, A must send again what B did not answer, and what is Stuck gets its
+	// answer. err is a failure to read certificates back, which may pass. Nil: nobody asks.
+	Said func(ctx context.Context, err error)
+}
+
+// End is one node's end.
+type End struct {
+	c     Config
+	hash  record.Hash
+	book  book
+	order sync.Mutex // on B: held from taking what goes out until it is sent
+
+	mu    sync.Mutex
+	grant record.NormalRef // on A: the last grant whose M is B
+	row   [][]byte         // what B lacked then
+	asked *record.SelectedRef
+}
+
+// New returns this node's end.
+func New(c Config) (*End, error) {
+	hash, err := record.NormalAuthorityHash(c.Authority)
+	if err != nil {
+		return nil, err
+	}
+	a, b := c.Self == c.Authority.Sequencer, c.Self == c.Authority.OwnerPartner
+	if a != (c.Machine != nil) || b != (c.Partner != nil) || (a || b) != (c.Locked != nil) || c.Deliver == nil {
+		return nil, fmt.Errorf("%w: A needs its Machine, B its Partner, both a lock", ErrRole)
+	}
+	if b && (c.Partner.Known().Authority != hash || c.Partner.Known().Launch != c.Self) {
+		return nil, fmt.Errorf("%w: a partner of another authority or launch", ErrRole)
+	}
+	return &End{c: c, hash: hash}, nil
+}
+
+// IsSequencer reports whether l is A.
+func (e *End) IsSequencer(l record.Launch) bool { return l == e.c.Authority.Sequencer }
+
+// Ready begins a session with peer: B gives its word, and A forgets what it asked before.
+func (e *End) Ready(ctx context.Context, peer record.Launch, s Sender) error {
+	e.mu.Lock()
+	if peer == e.c.Authority.OwnerPartner {
+		e.asked = nil
+	}
+	e.mu.Unlock()
+	if e.c.Partner == nil || peer != e.c.Authority.Sequencer {
+		return nil
+	}
+	return e.Say(ctx, s)
+}
+
+// Control takes an OrderKnown or OrderCertificates of from. An error is one of the
+// protocol, and ends the session.
+func (e *End) Control(ctx context.Context, from record.Launch, payload any, s Sender) error {
+	switch p := payload.(type) {
+	case record.OrderKnown:
+		if e.c.Machine != nil && from == e.c.Authority.OwnerPartner {
+			return e.heard(ctx, from, p, s)
+		}
+	case record.OrderCertificates:
+		if e.c.Partner != nil && from == e.c.Authority.Sequencer {
+			return e.learn(ctx, p, s)
+		}
+	}
+	return fmt.Errorf("%w: %T", ErrRole, payload)
+}
+
+// learn takes A's certificates and answers. What B knows already may come again, also
+// beside an open slot; a B that is lost says so.
+func (e *End) learn(ctx context.Context, p record.OrderCertificates, s Sender) error {
+	err := e.c.Locked(ctx, func() error { return e.c.Partner.Learn(p.Certificates) })
+	if err != nil && !e.lost(ctx) {
+		return err
+	}
+	return e.Say(ctx, s)
+}
+
+func (e *End) lost(ctx context.Context) (lost bool) {
+	_ = e.c.Locked(ctx, func() error { lost = e.c.Partner.Known().Lost; return nil })
+	return lost
+}
+
+// Say sends A what B's phase role has to say, and then B's word as it is now: also that it
+// is taken back. So a word never overtakes an acceptance. Whoever is told by
+// origintxn.Partners.New that B is lost has to call it, but not from there.
+func (e *End) Say(ctx context.Context, s Sender) error { return e.flush(ctx, s, true) }
+
+func (e *End) flush(ctx context.Context, s Sender, word bool) error {
+	if e.c.Partner == nil {
+		return ErrRole
+	}
+	e.order.Lock()
+	defer e.order.Unlock()
+	var out []origintxn.Message
+	var k origintxn.OrderKnown
+	if err := e.c.Locked(ctx, func() error {
+		out, k = e.c.Partner.Phases().Outbox(), e.c.Partner.Known()
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, m := range out {
+		frames, err := e.book.out(m)
+		if err != nil {
+			return err
+		}
+		for _, f := range frames {
+			if err := s.Data(ctx, f); err != nil {
+				return err
+			}
+		}
+	}
+	if !word && !k.Lost {
+		return nil
+	}
+	return s.Control(ctx, record.OrderKnown{Order: k.Order, Last: k.Last, Lost: k.Lost})
+}
+
+// heard hands B's word to the Machine. If it answers the last part, the next one follows.
+func (e *End) heard(ctx context.Context, from record.Launch, p record.OrderKnown, s Sender) error {
+	if err := e.c.Locked(ctx, func() error {
+		return e.c.Machine.PartnerSays(origintxn.OrderKnown{Authority: e.hash, Launch: from, Order: p.Order, Last: p.Last, Lost: p.Lost})
+	}); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	next := e.asked == nil || p.Last != nil && *p.Last == *e.asked // else B did not take it: no answer to an answer
+	e.asked = nil
+	e.mu.Unlock()
+	var unread error
+	if next {
+		part, err := e.part(ctx)
+		unread = err
+		if err := e.certificates(ctx, part, s); err != nil {
+			return err
+		}
+	}
+	if e.c.Said != nil {
+		e.c.Said(ctx, unread)
+	}
+	return nil
+}
+
+// Ahead sends B the next part of what it lacks if that is due and no answer is owed. The
+// caller asks after its Steps. An error of the reader may pass; one of s ends the session.
+func (e *End) Ahead(ctx context.Context, s Sender) error {
+	if e.c.Machine == nil {
+		return ErrRole
+	}
+	part, err := e.part(ctx)
+	if err != nil {
+		return err
+	}
+	return e.certificates(ctx, part, s)
+}
+
+// part is the next one that is due, and notes that it was asked.
+func (e *End) part(ctx context.Context) (part [][]byte, err error) {
+	err = e.c.Locked(ctx, func() error {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if e.asked != nil || !e.c.Machine.Due() {
+			return nil
+		}
+		var err error
+		if part, err = e.c.Machine.NextPart(); err != nil || len(part) == 0 {
+			return err
+		}
+		last, _, err := record.CertificateCut(part[len(part)-1])
+		e.asked = &last
+		return err
+	})
+	return part, err
+}
+
+func (e *End) certificates(ctx context.Context, raws [][]byte, s Sender) error {
+	parts, err := record.SplitCertificates(raws)
+	if err != nil {
+		return err
+	}
+	for _, p := range parts {
+		if err := s.Control(ctx, p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Opened notes what B lacks for a grant whose M is B. A calls it with the lock held, where
+// the grant is given out, before the grant or its fragment can leave. The row stays the
+// same until that slot ends, for no other slot is given out beside it.
+func (e *End) Opened(grant record.NormalRef) {
+	row := e.c.Machine.Unseen()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.grant, e.row = grant, row
+}
+
+// Data sends to a frame of an ordinary or phase slot. Directly before the fragment of an
+// ordinary grant whose M is B, or the phase grant itself, go the certificates that B
+// lacked, each time that it is sent, for nobody knows what came through before.
+func (e *End) Data(ctx context.Context, to record.Launch, frame []byte, s Sender) error {
+	if e.c.Machine != nil && to == e.c.Authority.OwnerPartner {
+		grant, opens, err := opening(to, frame)
+		if err != nil {
+			return err
+		}
+		if opens {
+			e.mu.Lock()
+			known, row := e.grant == grant, e.row
+			e.mu.Unlock()
+			if !known {
+				return ErrNotOpened
+			}
+			if err := e.certificates(ctx, row, s); err != nil {
+				return err
+			}
+		}
+	}
+	return s.Data(ctx, frame)
+}
+
+// opening returns the grant that frame opens at its memory m.
+func opening(m record.Launch, frame []byte) (record.NormalRef, bool, error) {
+	r, err := record.DecodeNormal(frame)
+	if err != nil {
+		return record.NormalRef{}, false, err
+	}
+	if f, ok := r.Payload.(record.OriginFragment); ok {
+		ref, err := record.NormalReference(f.GrantBytes)
+		return ref, ref.Kind == record.NormalGrantKind, err
+	}
+	if h, ok := record.PhaseGrant(r.Payload); ok && h.Recipient == m {
+		ref, err := record.NormalReference(frame)
+		return ref, true, err
+	}
+	return record.NormalRef{}, false, nil
+}
+
+// Send sends a message of this node's phase engine or origin to m.To. The caller holds the
+// lock, under which the message was made. An error leaves the message to be sent again.
+func (e *End) Send(ctx context.Context, m origintxn.Message, s Sender) error {
+	frames, err := e.book.out(m)
+	if err != nil {
+		return err
+	}
+	if m.Kind == origintxn.MsgGrant && m.Memory && e.c.Machine != nil && m.To == e.c.Authority.OwnerPartner {
+		e.Opened(m.Grant)
+	}
+	for _, f := range frames {
+		if err := e.Data(ctx, m.To, f, s); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Frame takes a frame about a phase grant (Phase) that from created, and hands on the
+// message that it completes.
+func (e *End) Frame(ctx context.Context, from record.Launch, frame []byte, s Sender) error {
+	m, err := e.book.in(e.c.Self, from, frame)
+	if errors.Is(err, origintxn.ErrUnknown) && e.c.Partner != nil && e.lost(ctx) {
+		return e.Say(ctx, s) // this B was made again and never saw the grant
+	}
+	if err != nil || m == nil {
+		return err
+	}
+	if e.c.Partner == nil || !m.Memory && m.Kind != origintxn.MsgChoice && m.Kind != origintxn.MsgResult {
+		return e.c.Deliver(ctx, *m)
+	}
+	err = e.c.Locked(ctx, func() error { return e.c.Partner.Phases().Handle(*m) })
+	if err != nil && e.lost(ctx) {
+		return e.Say(ctx, s) // A may not know it yet
+	}
+	return errors.Join(err, e.flush(ctx, s, false))
+}

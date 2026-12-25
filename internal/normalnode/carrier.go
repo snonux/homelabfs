@@ -12,6 +12,7 @@ import (
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/replication/orderwire"
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
@@ -64,6 +65,8 @@ type SessionCarrier struct {
 	// limit bounds one Send, which may hold A's stream lock; zero leaves it to
 	// the transport's write deadline. Set before the first session.
 	limit time.Duration
+	// order is this node's end of the one order (r15 4d-2); nil: there is none.
+	order func() *orderwire.End
 
 	mu      sync.Mutex
 	links   map[fsapi.UUID]*carrierLink // by peer node
@@ -72,9 +75,11 @@ type SessionCarrier struct {
 	closing []fsapi.UUID // sessions to close on the worker
 	lastErr error
 	busy    bool // the worker is dispatching a message
-	closed  bool
-	wake    chan struct{}
-	done    chan struct{}
+	// orderDue: B's word has to go out (TellOrder).
+	orderDue bool
+	closed   bool
+	wake     chan struct{}
+	done     chan struct{}
 
 	readCtx     context.Context // socket readers (OpenSocket) stop with it
 	stopReaders context.CancelFunc
@@ -99,6 +104,8 @@ type CarrierConfig struct {
 	Replication *Replication
 	Planner     Planner
 	Observe     func(record.NormalControl)
+	// Order returns this node's end under the installed authority, or nil. No daemon sets it.
+	Order func() *orderwire.End
 }
 
 // maxInbox bounds the queued inbound messages of one carrier.
@@ -107,7 +114,7 @@ const maxInbox = 1024
 // runtimeCapability is the widest normal capability of a carried envelope; its
 // bytes do not name it. What a session negotiated is checked per message, by
 // the Authorizer in both directions and by a socket's Conn.
-var runtimeCapability = transport.NormalCapability{Journal: 3, Protocol: 3, Control: 3, Recovery: 3, Features: 7}
+var runtimeCapability = transport.NormalCapability{Journal: 3, Protocol: 3, Control: 3, Recovery: 3, Features: 15}
 
 type carrierLink struct {
 	peer   cluster.Identity
@@ -134,7 +141,7 @@ func NewSessionCarrier(c CarrierConfig) (*SessionCarrier, error) {
 	if c.Replication == nil {
 		return nil, fmt.Errorf("normalnode: carrier without replication")
 	}
-	s := &SessionCarrier{repl: c.Replication, planner: c.Planner, observe: c.Observe, links: map[fsapi.UUID]*carrierLink{},
+	s := &SessionCarrier{repl: c.Replication, planner: c.Planner, observe: c.Observe, order: c.Order, links: map[fsapi.UUID]*carrierLink{},
 		wake: make(chan struct{}, 1), done: make(chan struct{})}
 	s.readCtx, s.stopReaders = context.WithCancel(context.Background())
 	c.Replication.OnSessionClose(s.forget)
@@ -215,7 +222,7 @@ func (s *SessionCarrier) LastError() error {
 func (s *SessionCarrier) settled() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.inbox) == 0 && len(s.closing) == 0 && !s.busy
+	return len(s.inbox) == 0 && len(s.closing) == 0 && !s.busy && !s.orderDue
 }
 
 // Close stops the worker and the socket readers; queued messages are

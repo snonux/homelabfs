@@ -85,7 +85,7 @@ func TestNoProgramOffersTransactions(t *testing.T) {
 				return err
 			}
 			files++
-			if strings.Contains(string(raw), ".AdmitTransactionRequests(") {
+			if strings.Contains(string(raw), ".AdmitTransactionRequests(") || strings.Contains(string(raw), ".AdmitOneOrder(") {
 				t.Errorf("%s offers the transaction kinds", name)
 			}
 			return nil

@@ -110,7 +110,7 @@ parse() {
 		esac
 		shift
 	done
-	printf '%s\n' "$RUN" | grep -Eq '^(nfs7|canary)-[0-9]{8}-r[0-9]{1,3}$' || usage
+	printf '%s' "$RUN" | tr '\n' '/' | grep -Eq '^(nfs7|canary)-[0-9]{8}-r[0-9]{1,3}$' || usage # tr: grep reads each line by itself
 	case $BIN_SHA in '') ;; *[!0-9a-f]*) usage ;; *) [ ${#BIN_SHA} = 64 ] || usage ;; esac
 	KEEP=$KEEP_BASE/$RUN
 	JOURNAL=$KEEP/jail.journal

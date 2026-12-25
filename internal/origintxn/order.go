@@ -75,9 +75,9 @@ type Turn interface {
 	Next() (record.OrderedSlot, *record.SelectedRef)
 	Grant(slot record.OrderedSlot, volume record.UUID, encode Encode) error
 	Select(slot record.OrderedSlot, volume record.UUID, encode Encode) error
-	// Unseen returns, for the open grant, whose M is B, the certificates that B needs
-	// with it (memory.Reservation).
-	Unseen() [][]byte
+	// ToPartner says that B is the M of the open grant, which then goes to B behind the
+	// certificates that B lacks (orderwire).
+	ToPartner()
 	// End gives the closure back: last is the run's last protected slot, nil if
 	// it had none, and sources what its origins hold durably.
 	End(last *record.SelectedRef, sources []record.SourceCoverage) error

@@ -80,7 +80,8 @@ class Run:
 
 
 def mount_of(path, mountinfo='/proc/self/mountinfo'):
-    """(fstype, source) of the mount holding path (longest mount point)."""
+    """(fstype, source) of the mount holding path: the longest mount point,
+    and of two mounts on one point the later one, which lies on top."""
     real = os.path.realpath(path)
     best = (-1, None, None)
     with open(mountinfo) as f:
@@ -88,7 +89,7 @@ def mount_of(path, mountinfo='/proc/self/mountinfo'):
             fields = line.split()
             sep = fields.index('-')
             point = fields[4].replace('\\040', ' ')
-            if (real == point or real.startswith(point.rstrip('/') + '/')) and len(point) > best[0]:
+            if (real == point or real.startswith(point.rstrip('/') + '/')) and len(point) >= best[0]:
                 best = (len(point), fields[sep + 1], fields[sep + 2])
     return best[1], best[2]
 

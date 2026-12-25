@@ -2,8 +2,8 @@
 # canary-dataset.sh (task qk5, CN2 of docs/design/Canary-plan.md): the ZFS
 # dataset with a quota that holds one canary run. It is mounted where the
 # jail tool wants its run directory, so that everything the run writes on the
-# host counts against the quota. docs/design/Canary-plan.md, "The dataset
-# tool": the rules, the defaults taken, what only real ZFS shows.
+# host counts against the quota. docs/design/Canary-plan/01-dataset-tool.md:
+# the rules, the defaults taken, what only real ZFS shows.
 #
 # Runs on the host as root, on stdin like the other lab tools:
 #     ssh -o BatchMode=yes HOST "doas -n /bin/sh -s -- ACTION --run RUN [...]" \

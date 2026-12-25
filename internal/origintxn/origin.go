@@ -19,6 +19,9 @@ type Origin struct {
 	replies map[record.RequestID]Reply
 	out     []Message
 	sealed  map[record.Hash]bool
+	// broken is the first error of an append: the journal may have a hole there, so
+	// nothing is written or sent any more.
+	broken error
 	// NoSync sends the choice and the result without syncing them
 	// (NegativeSync of OriginTransactions.tla). Negative tests only.
 	NoSync bool
@@ -29,10 +32,12 @@ type Origin struct {
 
 type originSlot struct {
 	grant            grant
-	fragment, choice decoded
-	value            uint8
-	result           decoded
-	selection        []byte
+	fragment, choice decoded // set once written; a repeat syncs them again, and never writes others
+	written          uint8   // the value of choice
+	value            uint8   // the same once it is synced: only then it is sent
+	result           decoded // as choice
+	selection        []byte  // the one that result names
+	fixed            bool    // result is synced
 }
 
 // NewOrigin returns the origin of streams' launch over its journal.
@@ -67,6 +72,9 @@ func (o *Origin) Outbox() []Message {
 func (o *Origin) Handle(msg Message) error {
 	if msg.To != o.streams.self {
 		return ErrRole
+	}
+	if o.broken != nil && msg.Kind != MsgReply {
+		return o.broken
 	}
 	switch msg.Kind {
 	case MsgGrant:
@@ -106,6 +114,9 @@ func (o *Origin) granted(msg Message) error {
 	}
 	if s.value != 0 {
 		return o.sendChoice(s)
+	}
+	if s.written != 0 {
+		return o.syncChoice(s)
 	}
 	if !o.own[g.rec.Operation] || o.Decline > 0 {
 		if o.Decline > 0 {
@@ -155,7 +166,10 @@ func (o *Origin) write(s *originSlot, payload any) (decoded, error) {
 	if err != nil {
 		return decoded{}, err
 	}
-	return decoded{raw: raw, ref: ref}, o.log.Append(raw)
+	if o.broken = o.log.Append(raw); o.broken != nil {
+		return decoded{}, o.broken
+	}
+	return decoded{raw: raw, ref: ref}, nil
 }
 
 func (o *Origin) sync() error {
@@ -166,8 +180,12 @@ func (o *Origin) sync() error {
 }
 
 // choose is P3: the fragment that encloses the exact grant bytes, then the
-// irrevocable choice, synced before M hears of it.
+// irrevocable choice, synced before M hears of it. A choice that was written stays the
+// choice, also if its sync failed, for the journal may hold it all the same.
 func (o *Origin) choose(s *originSlot, value uint8, prepared *record.NormalRef) error {
+	if s.written != 0 {
+		return o.syncChoice(s)
+	}
 	var err error
 	if s.fragment, err = o.write(s, record.OriginFragment{GrantBytes: s.grant.raw}); err != nil {
 		return err
@@ -176,10 +194,15 @@ func (o *Origin) choose(s *originSlot, value uint8, prepared *record.NormalRef) 
 	if s.choice, err = o.write(s, record.OriginChoice{Grant: s.grant.ref, Slot: h.Slot, Choice: value, Prepared: prepared, Fragment: []record.NormalRef{s.fragment.ref}}); err != nil {
 		return err
 	}
+	s.written = value
+	return o.syncChoice(s)
+}
+
+func (o *Origin) syncChoice(s *originSlot) error {
 	if err := o.sync(); err != nil {
 		return err
 	}
-	s.value = value
+	s.value = s.written
 	return o.sendChoice(s)
 }
 
@@ -217,10 +240,13 @@ func (o *Origin) selected(msg Message) error {
 		if s.result, err = o.write(s, record.NormalResult{Grant: s.grant.ref, Selected: record.SelectedRef{Slot: h.Slot, Certificate: d.ref}, Value: value}); err != nil {
 			return err
 		}
+		s.selection = d.raw
+	}
+	if !s.fixed {
 		if err := o.sync(); err != nil {
 			return err
 		}
-		s.selection = d.raw
+		s.fixed = true
 	}
 	o.out = append(o.out, Message{Kind: MsgResult, From: o.streams.self, To: h.Recipient, Grant: s.grant.ref, Frames: [][]byte{s.result.raw, s.selection}, Through: s.result.ref.Sequence})
 	return nil

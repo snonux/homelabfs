@@ -347,7 +347,7 @@ jails, epairs, bridge and pf that nobody recorded: each assumption is listed
 with its source and the lab check that fails if it is wrong
 ([NFS7-r8-jail](lab/NFS7-r8-jail.md#what-is-assumed)). `test_canary_dataset.py` runs
 `canary-dataset.sh` (canary dataset with a quota) on `canary_zfsmodel.py`, an assumed model of ZFS, and
-`canary-quota-client.py` against a fake server; `test_review_canary_dataset.py` holds its review's attacks ([Canary-plan](design/Canary-plan.md#the-dataset-tool-cn2-task-qk5)). Answers the recording
+`canary-quota-client.py` against a fake server; `test_review_canary_dataset.py` holds its review's attacks ([its document](design/Canary-plan/01-dataset-tool.md)). Answers the recording
 lacks (`ip -o` forms, `GENERAL.CON-UUID`, `udevadm` after the pin, ...) are
 in `fx.NOT_RECORDED`, built from recorded values only; the fakes' own
 starting values (dnf ids, drop counters) are `fx.ASSUMED`; faults come from
@@ -378,7 +378,7 @@ The NFS guest gate (tb5): `test_guestgate_eval.py`, `_client.py`, `_runner.py` a
 `_rehearse.py` test evaluator, workloads, driver and rehearsal offline;
 `sudo tools/lab/guestgate-rehearse.sh` is its rehearsal ([run sheet](lab/Guest-gate-run.md)).
 
-The run kind `canary` (task rk5, [plan](design/Canary-plan.md#the-run-kind-in-the-tools-cn3)): `test_canary_kind.py`, on fake
+The run kind `canary` (task rk5, [plan](design/Canary-plan/03-run-kind.md)): `test_canary_kind.py`, on fake
 hosts, about a minute. Its `OldNames` holds the tools to what `main` gave for a run named `nfs7-*` before the kind
 existed: `canary_kind_record.py` runs the jail, serve, Rocky, client and net tools and the lock with fixed inputs and
 gives one SHA-256 per exit status, output, list of calls and written file (`testdata/canary-kind-old-names.json`). A

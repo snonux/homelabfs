@@ -11,9 +11,10 @@ import (
 
 // NormalCapability names the indivisible normal all-origin representation.
 // Features 1 is representation only; features 3 adds tag 22 CONTROL and the
-// runtime greeting; features 7 adds the transaction kinds of CONTROL (r15).
+// runtime greeting; features 7 adds the transaction kinds of CONTROL (r15) and
+// features 15 the two of the one order.
 // Only an Endpoint with Config.Normal set (off by default) negotiates one of
-// the last two in its control greeting. Emergency 2.0 is separate;
+// the last three in its control greeting. Emergency 2.0 is separate;
 // support for normal 3.0 does not imply emergency or mixed-version service.
 type NormalCapability struct {
 	Journal, Protocol, Control, Recovery uint16
@@ -21,9 +22,11 @@ type NormalCapability struct {
 }
 
 // controls reports the control feature, transactions that of the transaction
-// kinds; a valid capability with the second has the first.
+// kinds, order that of the one order; a valid capability with a later one has
+// those before it.
 func (c NormalCapability) controls() bool     { return c.Features&2 != 0 }
 func (c NormalCapability) transactions() bool { return c.Features&4 != 0 }
+func (c NormalCapability) order() bool        { return c.Features&8 != 0 }
 
 // EncodeNormalCapability returns the exact 24-byte descriptor of a supported c.
 func EncodeNormalCapability(c NormalCapability) ([]byte, error) {
@@ -80,7 +83,7 @@ func EncodeNormalGreeting(g NormalGreeting) ([]byte, error) {
 	return b, nil
 }
 
-// DecodeNormalGreeting accepts only journal 3.0 with runtime features (3 or 7).
+// DecodeNormalGreeting accepts only journal 3.0 with runtime features (3, 7 or 15).
 func DecodeNormalGreeting(b []byte) (NormalGreeting, error) {
 	if len(b) != normalGreetingSize || binary.BigEndian.Uint16(b) != record.NormalMajor || binary.BigEndian.Uint16(b[2:]) != 0 {
 		return NormalGreeting{}, fmt.Errorf("normal greeting version or length")
@@ -166,7 +169,7 @@ func DecodeNormalFrame(b []byte, limit uint32, c NormalCapability) (Frame, error
 // (features 1) and the runtime descriptors (features 3, records and control;
 // features 7, the transaction kinds too).
 func validateNormalCapability(c NormalCapability) error {
-	if c.Journal != 3 || c.Protocol != 3 || c.Control != 3 || c.Recovery != 3 || c.Features != 1 && c.Features != 3 && c.Features != 7 {
+	if c.Journal != 3 || c.Protocol != 3 || c.Control != 3 || c.Recovery != 3 || c.Features != 1 && c.Features != 3 && c.Features != 7 && c.Features != 15 {
 		return fmt.Errorf("unsupported normal component version/features")
 	}
 	return nil
@@ -204,6 +207,9 @@ func validateControlBody(f Frame, n NormalCapability) error {
 	}
 	if record.TransactionControl(c.Payload) && !n.transactions() {
 		return fmt.Errorf("transaction control without the transaction feature")
+	}
+	if record.OrderControl(c.Payload) && !n.order() {
+		return fmt.Errorf("order control without the order feature")
 	}
 	class := Live
 	switch c.Payload.(type) {

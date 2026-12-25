@@ -2255,10 +2255,26 @@ stop_window() {
 	return 1
 }
 
-# close_line_ok: line LINE of this folder's journal is one that owed names as no
+# folder_runs: the run that this folder's plan names, and each run that a line of
+# the lock names for it; "?" for a plan that cannot be read (review of rk5, R3).
+folder_runs() {
+	local run d
+	[ ! -e "$E/plan.json" ] || python3 -c 'import json, sys
+try:
+    r = json.load(open(sys.argv[1]))["run"]
+except Exception:
+    r = None
+print(r if isinstance(r, str) and r.strip() == r and r else "?")' "$E/plan.json"
+	lock_read | while IFS=$'\t' read -r run _ d; do [ ! "$d" -ef "$E" ] || printf '%s\n' "$run"; done
+}
+# close_line_ok: this folder is RUN's, and line LINE of this folder's journal is one that owed names as no
 # journal line (journal_debt). Read under the lock, before its line (window_lock).
 close_line_ok() {
-	journal_debt "$E" | grep -qx "line $LINE" ||
+	local names
+	names=$(folder_runs | LC_ALL=C sort -u | paste -sd ' ' -)
+	[ -n "$names" ] || die "nothing says whose folder $E is (no plan.json with a run, no line for it in $LOCK): nothing was done"
+	[ "$names" = "$RUN" ] || die "$E is the folder of $names, not of $RUN: close-line takes the folder's own run (the name decides how its journal is read); nothing was done"
+	journal_debt "$E" "$RUN" | grep -qx "line $LINE" ||
 		die "line $LINE of $E/journal is no line that cannot be read (owed names those): nothing was done"
 }
 # close_line: a person's end of a journal line that cannot be read, a window's,
