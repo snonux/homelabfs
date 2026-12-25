@@ -10,10 +10,15 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/sim"
 	"git.buetow.org/homelabfs/internal/transport"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // Review of r15 slice 4d-4b (771c61ef), my own attacks. Report: REVIEW-r15-4d4b-look.md.
@@ -461,4 +466,36 @@ func TestLook4d4bAnInstallBesideARunThatIsDriven(t *testing.T) {
 		}
 		t.Logf("round %d: %d requests, answers %v", round, len(asked)+1, states)
 	}
+}
+
+// The roles give the gate the disk room that the other writers of A ask, which only the
+// client path builds (RoleConfig.room). Without it the install with runs succeeds, and the
+// gate asks no disk at all: a full A is then held by the journal's reserve alone. This
+// holds the fact for 4d-4c, which must refuse runs without that room, or give the gate one.
+func TestLook4d4bTheGateWithoutTheRoomOfTheClientPath(t *testing.T) {
+	var gate *RunGate
+	w, _ := newCarrierWorldWith(t, 65, true, func(_ int, c *RoleConfig) {
+		c.Limits = logicalview.Limits{MaxSnapshotBytes: 64 << 10, MaxClaimBytes: 64 << 10, Versions: 64, Claims: 64, Handles: 8, Readers: 8, Dependencies: 64, Identities: 128}
+		disk, err := vfs.NewSimulator(vfs.Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Journals = NewSharedJournals(disk, segment.OriginLimits{})
+		c.runs = &runsConfig{now: time.Now, over: func(tc fsservice.TransactionConfig) (*fsservice.TransactionService, error) {
+			gate = tc.Room.(*RunGate)
+			tc.Log, tc.FreshHistory, tc.Gate = emptyRunLog{}, true, emptyRunLog{}
+			return fsservice.NewTransactionService(tc)
+		}}
+	})
+	if w.nodes[roleA].r.roles.cfg.room != nil {
+		t.Fatal("this world has the room of the client path")
+	}
+	w.install()
+	if gate == nil || gate.disk != nil {
+		t.Fatalf("the gate of roles without a disk room: %+v", gate)
+	}
+	if ok, err := gate.Enter(origintxn.RunRequest{Slots: 1 << 20, Bytes: 1 << 20}); !ok || err != nil {
+		t.Fatalf("a run of any size on a disk that nobody asked: %v, %v", ok, err)
+	}
+	gate.Leave(origintxn.RunRequest{})
 }
