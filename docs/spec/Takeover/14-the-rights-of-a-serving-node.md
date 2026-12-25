@@ -88,6 +88,7 @@ The right is `SequencerGate`, at A only. A takes it (`Admit`) before it does any
 - **What was published before the stop counts,** and so does a selection that is synced: a successor finds it in the stream. Nothing is reserved, granted, accepted, selected or published after it, and nothing of the kind is sent again.
 - **A request that was never granted is denied:** `Unavailable`, known to have no effect. One that comes after the stop hears it at once. One that waits in A's queue, or at its head for room or for a plan, hears it at the next look of the sweep, half a second later at the latest (a tenth of the holder's wait). An operation that the ledger knows as done hears `Stale`, as before.
 - **A message of a write that has its grant is refused,** and that ends its session, as at every refusal of A. So its origin wakes, and its client hears `IO`: in doubt. The same for a CANCEL whose operation has a grant: A would have to send the grant again.
+- **An origin with an operation in doubt sends it again in each new session,** and A refuses it each time and ends that session. So as long as only A is stopped, sessions with that origin open and end at the pace at which its daemon dials. It is noise and no danger: nothing is written, and it ends when that origin is stopped too or an authority is installed.
 - **An origin that has its grant and has nothing to say waits as it would without a takeover,** for its own cancel, for its own right to be stopped, or for the end of the session. `D3` goes to it too, if it can be reached.
 - **What still waits** is a request at the head whose candidate is staged and whose grant could not be written: nobody knows whether that frame is there. It waits for the end of its session, as today.
 - The status of A says it in the line of the writes, `WAITING(sequencer-gate)`, and before any slow holder.
@@ -116,7 +117,7 @@ Everybody in the daemon's code who moves A's Machine, its memory role or its str
 | `closure.sequence`, `closure.drive`, `roleState.reserve`, `roleState.machineWithRuns` | steps with runs | the first as its caller; the rest [not joined](#the-transaction-service) |
 | BARRIER at A (`sequencer`) | nobody: no daemon routes it | its step would be one of these |
 
-**How that is known.** `TestWhoAsksTheStreamOfA` finds every place in the product code of `normalnode` that takes the stream lock, runs a step, places a frame, or sends one of A's frames or a PUBLISHED, and fails for one that is not on its list.
+**How that is known.** `TestWhoAsksTheStreamOfA` finds every place in the product code of `normalnode` that takes the stream lock, runs a step, places a frame, or sends one of A's frames or a PUBLISHED, and fails for one that is not on its list. Each is there with its class; **a change that adds a step, in the runs too, has to say there which class it is.**
 
 ## Reads after a stop
 

@@ -1,6 +1,7 @@
 package normalnode
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
@@ -207,5 +209,61 @@ func TestNoClosureWithoutItsGate(t *testing.T) {
 	r.roles.cfg.rights = func(record.NormalAuthority, record.Hash) ([]*fence.Participant, error) { return nil, nil }
 	if err := r.Install(w.authority); !errors.Is(err, ErrNotReady) || r.Installed() || r.roles.closure != nil {
 		t.Fatal(err)
+	}
+}
+
+// catchGrant keeps the grant that A sends.
+type catchGrant struct {
+	Carrier
+	frame *[]byte
+}
+
+func (c catchGrant) Grant(_ context.Context, _ record.Launch, frame []byte) error {
+	*c.frame = bytes.Clone(frame)
+	return nil
+}
+
+// A's own origin has a grant when the gate stops. What it chooses hangs on its own right and not
+// on the gate's: its frames go into the stream that both share, until OriginChoice stops too.
+func TestTheOwnOriginOfAStoppedGate(t *testing.T) {
+	for _, chooses := range []bool{true, false} {
+		var grant []byte
+		w, b := newRoleWorldWith(t, 9620, func(i int, c *RoleConfig) {
+			if i == roleA {
+				c.Carrier = catchGrant{c.Carrier, &grant}
+			}
+		})
+		a := w.nodes[roleA].r
+		giveRights(a)
+		w.install()
+		b.connectAll()
+		cl, err := a.roles.closureFor(a.hash)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q, p := b.claim(roleA, "own")
+		q.Document.Internal.Intent = createIntent(p)
+		if err := cl.sequence(t.Context(), func(ctx context.Context) error {
+			if err := cl.machine.Submit(sequencer.Request{Wire: q, Launch: w.nodes[roleA].launch, Command: p.Command, Cred: p.Cred, Allocation: p.Allocation}); err != nil {
+				return err
+			}
+			b.claims[q.Operation] = q
+			_, err := cl.pump(ctx, q.Operation)
+			return err
+		}); err != nil || grant == nil {
+			t.Fatal(err)
+		}
+		next := cl.serial.Next()
+		rightOf(t, a, fence.SequencerGate).Stop()
+		if !chooses {
+			rightOf(t, a, fence.OriginChoice).Stop()
+		}
+		if err = b.bind(roleA, grant); err == nil {
+			o, _ := a.Origin()
+			err = o.HandleGrant(t.Context(), grant)
+		}
+		if wrote := cl.serial.Next() > next; wrote != chooses || chooses != (err == nil) || errors.Is(err, ErrGateStopped) {
+			t.Fatalf("its own right holds: %v, it wrote: %v, %v", chooses, wrote, err)
+		}
 	}
 }
