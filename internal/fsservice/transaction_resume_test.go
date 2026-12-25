@@ -139,7 +139,8 @@ func (h *txHarness) successor(next record.NormalAuthority, history *TransactionH
 	}
 	view.Budget = budget
 	c := h.config
-	c.FreshHistory, c.Authority, c.Journals = false, next, txJournals(next)
+	c.FreshHistory, c.Authority, c.Journals, c.Baseline = false, next, txJournals(next), history.Baseline()
+	h.partner = h.alone(&c, history.Generation())
 	c.View, err = logicalview.New(context.Background(), view)
 	return c, err
 }
@@ -174,7 +175,7 @@ func (h *txHarness) start(next record.NormalAuthority, history *TransactionHisto
 	h.mu.Lock()
 	h.lineage = append(h.lineage, next)
 	h.TransactionService, h.view, h.at = service, c.View, h.next
-	h.memory = origintxn.NewMemory(origintxn.NewStreams(next.OwnerPartner, c.Journals), next)
+	h.memory = h.partner
 	h.mu.Unlock()
 	service.Resume()
 	return nil

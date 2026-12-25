@@ -1,6 +1,8 @@
 package origintxn
 
 import (
+	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -52,8 +54,9 @@ func TestAttackAsksAreEnoughForARemoteOrigin(t *testing.T) {
 	}
 	o, p := r.overWire(r.lw, record.TransactionSession{Ask: id(0x91), Op: record.TransactionRegister, Operations: own(1 + len(r.v)), Session: r.session, Credentials: creds})
 	register := p.(record.TransactionSession)
-	must(r.seq.OpenSession(o, register.Operations[0], register.Session, register.Credentials))
-	must(r.seq.PublishAffinity(o, register.Operations[1:]))
+	must(r.seq.Together(func() error {
+		return errors.Join(r.seq.OpenSession(o, register.Operations[0], register.Session, register.Credentials), r.seq.PublishAffinity(o, register.Operations[1:]))
+	}))
 	r.run()
 
 	req, rid := r.request(1, "b")
@@ -69,8 +72,9 @@ func TestAttackAsksAreEnoughForARemoteOrigin(t *testing.T) {
 
 	o, p = r.overWire(r.lw, record.TransactionSession{Ask: id(0x93), Op: record.TransactionRetire, Operations: own(2), Session: r.session, Through: 1, Close: true, Credentials: creds})
 	retire := p.(record.TransactionSession)
-	must(r.seq.RetireSession(o, retire.Operations[0], retire.Session, retire.Through))
-	must(r.seq.CloseSession(o, retire.Operations[1], retire.Session))
+	must(r.seq.Together(func() error {
+		return errors.Join(r.seq.RetireSession(o, retire.Operations[0], retire.Session, retire.Through), r.seq.CloseSession(o, retire.Operations[1], retire.Session))
+	}))
 	r.run()
 	r.clean()
 	if s := r.seq.Session(r.session); !s.Closed || s.Floor != 1 {
@@ -98,6 +102,10 @@ var remote = []scenario{{name: "commit", last: 3}, {name: "cancel", last: 2, can
 // until a new authority of the same A takes the transaction over. No answer
 // that was given changes, and a durable decision stands, also if O's disk is
 // gone with it.
+//
+// Each case is cut into parts, for one alone takes minutes under -race. A part has every
+// parts-th state, so together they have each state once, and each part has some with a
+// request open.
 func TestAttackTheOriginDiesAndASurvives(t *testing.T) {
 	for _, c := range remote {
 		for _, disk := range []bool{true, false} {
@@ -105,57 +113,68 @@ func TestAttackTheOriginDiesAndASurvives(t *testing.T) {
 			if !disk {
 				name += "/disk-lost"
 			}
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				probe := c.begin(t)
-				waited := 0
-				for _, at := range probe.states(probe.known) {
-					w := c.begin(t)
-					w.advance(at)
-					if w.then != nil {
-						continue // no request yet
-					}
-					old := w.lw
-					w.gone[old.Node] = !disk
-					w.crash(old)
-					w.settle()
-					open := 0
-					for n := uint64(1); n <= c.last; n++ {
-						if p, _ := w.seq.Progress(record.RequestID{Session: w.session, Number: n}); p.Reply.Outcome == nil {
-							open++
-						}
-					}
-					if open > 0 {
-						waited++
-						for n := uint64(1); n <= c.last; n++ {
-							w.submit(w.lc, n)
-						}
-						mine := w.submit(w.la, c.last+1)
-						w.settle()
-						if p, _ := w.seq.Progress(mine); p.Reply.Outcome != nil {
-							t.Fatalf("message %d: a request passed the open transaction of a dead origin", at)
-						}
-					}
-					var after []func()
-					if disk {
-						for n := uint64(1); n <= c.last; n++ {
-							after = append(after, w.expect(t, n, c.code))
-						}
-					}
-					if err := w.recover(w.la, w.lb); err != nil {
-						t.Fatalf("message %d: %v", at, err)
-					}
-					w.settle()
-					for _, f := range after {
-						f()
-					}
-					w.finish(t)
-				}
-				if waited == 0 {
-					t.Fatal("O never died with a request open")
-				}
-			})
+			for part := range attackParts {
+				t.Run(fmt.Sprintf("%s/%d", name, part), func(t *testing.T) {
+					t.Parallel()
+					originDies(t, c, disk, part)
+				})
+			}
 		}
+	}
+}
+
+const attackParts = 6
+
+func originDies(t *testing.T, c scenario, disk bool, part int) {
+	probe := c.begin(t)
+	waited := 0
+	for i, at := range probe.states(probe.known) {
+		if i%attackParts != part {
+			continue
+		}
+		w := c.begin(t)
+		w.advance(at)
+		if w.then != nil {
+			continue // no request yet
+		}
+		old := w.lw
+		w.gone[old.Node] = !disk
+		w.crash(old)
+		w.settle()
+		open := 0
+		for n := uint64(1); n <= c.last; n++ {
+			if p, _ := w.seq.Progress(record.RequestID{Session: w.session, Number: n}); p.Reply.Outcome == nil {
+				open++
+			}
+		}
+		if open > 0 {
+			waited++
+			for n := uint64(1); n <= c.last; n++ {
+				w.submit(w.lc, n)
+			}
+			mine := w.submit(w.la, c.last+1)
+			w.settle()
+			if p, _ := w.seq.Progress(mine); p.Reply.Outcome != nil {
+				t.Fatalf("message %d: a request passed the open transaction of a dead origin", at)
+			}
+		}
+		var after []func()
+		if disk {
+			for n := uint64(1); n <= c.last; n++ {
+				after = append(after, w.expect(t, n, c.code))
+			}
+		}
+		if err := w.recover(w.la, w.lb); err != nil {
+			t.Fatalf("message %d: %v", at, err)
+		}
+		w.settle()
+		for _, f := range after {
+			f()
+		}
+		w.finish(t)
+	}
+	if waited == 0 {
+		t.Fatal("O never died with a request open")
 	}
 }
 
@@ -174,7 +193,7 @@ func TestAttackADecliningOriginStopsTheClosure(t *testing.T) {
 	}
 	other := r.execute(r.la, 2, "c")
 	r.run()
-	if r.reply(rid) != nil || r.reply(other) != nil || len(r.planner.published) != 0 {
+	if late := r.reply(other); r.reply(rid) != nil || late == nil || late.State != Unknown || late.Outcome != nil || len(r.planner.published) != 0 {
 		t.Fatal("something was answered or published")
 	}
 }

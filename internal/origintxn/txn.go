@@ -82,7 +82,7 @@ func (s *Sequencer) Execute(r Request) {
 	}
 	t := newTxn(r, id)
 	s.txns[id.Request] = t
-	_ = s.enqueue(t) // refused answers it
+	_ = s.submit(t) // refused answers it
 }
 
 func newTxn(r Request, id record.TxnID) *txn {
@@ -211,7 +211,7 @@ func (t *txn) resolve(s *Sequencer) {
 		}
 	}
 	slices.SortFunc(t.participants, func(a, b record.UUID) int { return bytes.Compare(a[:], b[:]) })
-	if s.cfg.Order != nil && !t.fits(s) {
+	if !t.fits(s) {
 		t.reject = uint16(fsapi.ResourceLimit)
 		return
 	}

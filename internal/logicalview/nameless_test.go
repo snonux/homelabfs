@@ -189,10 +189,13 @@ func TestNamelessEndRefusals(t *testing.T) {
 		t.Errorf("without a ledger: %v", err)
 	}
 	f := newNamelessFixture(t)
-	if err := f.view.ClaimTransactionOrder(); !errors.Is(err, fsapi.Unsupported) || !strings.Contains(err.Error(), "no transactions") {
+	if _, err := f.view.ReserveTransaction(t.Context(), uid(70)); !errors.Is(err, fsapi.Unsupported) || !strings.Contains(err.Error(), "no transactions") {
+		t.Errorf("a reservation: %v", err)
+	}
+	if err := f.view.AdmitsTransactions(); !errors.Is(err, fsapi.Unsupported) || !strings.Contains(err.Error(), "no transactions") {
 		t.Errorf("transactions: %v", err)
 	}
-	if _, err := f.restoring(t, func(s *logicalview.RecoveryState) { s.TransactionOrder = true }); err == nil || !strings.Contains(err.Error(), "no transactions") {
+	if _, err := f.restoring(t, func(s *logicalview.RecoveryState) { s.TransactionOrder = true }); !errors.Is(err, fsapi.Unsupported) {
 		t.Errorf("the state of a view with transactions: %v", err)
 	}
 	f.publishes(t, f.staged(t, 50, unlinkBase(t, f.snapshot(t), f.root, f.file)))
