@@ -267,7 +267,10 @@ func TestLook4d4cAnInstallThatEndsARunAtEachFrame(t *testing.T) {
 		installed := make(chan error, 1)
 		go func() { installed <- a.Install(next) }()
 		select {
-		case <-installed:
+		case err := <-installed: // refused at every cut, the last one too: the view retains its published claims (errHeld)
+			if !errors.Is(err, errHeld) {
+				t.Fatalf("cut %d: the install says %v", cut, err)
+			}
 		case <-time.After(time.Minute):
 			t.Fatalf("cut %d: the install waits for ever", cut)
 		}
