@@ -1,7 +1,7 @@
 # Ownership, fencing and takeover, part 14: the rights of a serving node
 
 > **What:** part 14 of [Ownership, fencing and takeover](../Takeover.md) (task `ad5`): what of a node that serves hangs on the rights that `D3` stops, so that a stop is true. Slice 6e, the origin's choice; slice 6f-1, the sequencer's gate, the reads and what B answers to snapshots; slice 6f-2 will add transactions. **When:** before touching a path that writes a frame of the origin or in A's stream, tells a client that a write is done, or answers a read.
-> **Sections:** The rights are made at the install; The origin's choice; A stop in the middle; Every path of the origin; The sequencer's gate; A stopped gate in the middle; Who asks A's stream; Reads after a stop; Who shows A's cut; What B answers to a snapshot; The transaction service. This summary is not normative; the text below decides.
+> **Sections:** The rights are made at the install; The origin's choice; A stop in the middle; Every path of the origin; The sequencer's gate; A stopped gate in the middle; Who asks A's stream; Reads after a stop; Who answers a client; Who shows A's cut; What B answers to a snapshot; The transaction service. This summary is not normative; the text below decides.
 
 ## The rights are made at the install
 
@@ -36,7 +36,7 @@ A CANCEL, A's answer to it and A's denial of a request need no right either: the
 - **Whoever waits is woken by the stop itself,** not by the next message, which may never come. An operation that is not done is then **in doubt**, `IO` to the client: also one with a synced COMMIT or a synced result, for A's word would come too late. It is never called done, and never called without effect, unless A had said so.
 - One that was done before the stop stays done, also for a caller that asks later.
 - A new write is refused before it is sent, so it is known to have no effect: `Unavailable`.
-- **What still holds a caller** is a sync of this node that hangs, as without a takeover: nobody knows what it did, and the origin's lock is held.
+- **What still holds a caller** is a sync of this node, or a send, that hangs, as without a takeover: nobody knows what it did, and the origin's lock is held. A send ends with the write deadline of the transport.
 - A floor that closes the authority stops the origin in the same way at its next message, also if nobody stopped the right.
 
 A refused message ends its session, as at every gated origin. The next session is READY for reads.
@@ -58,9 +58,11 @@ A refused message ends its session, as at every gated origin. The next session i
 | the origin of the transaction service (`origintxn.Origin`) | **not joined**, [below](#the-transaction-service) |
 | the successor's DECLINE for an old grant (`recovery.Machine`) | none: it acts under the successor. No daemon runs it |
 | the client path (`Client.settle`), the only one that turns an outcome into an answer to a client | none of its own: it asks `Outcome` and `Status` |
+| UNLINK, RMDIR and RENAME, which can end [with the answer of a read](#who-answers-a-client) | none of the origin's: the read hangs on `SequencerGate` |
+| `allorigin.Adapter.Submit`, `LocalGate.Submit`: they hand on a `Status`, which has the result of a write that is done | yes, in `Submit`. Nobody calls them for a write |
 | a barrier's body at A (`sequencer`), a barrier's trial frame for its room | none: they are no frames of an origin |
 
-**How that is known.** Two tests hold the list (`TestWhoChoosesAndWhoTells`, `TestEveryMethodOfTheOrigin`): one finds each place in the product code that makes one of these payloads or an origin, or asks one for an outcome; the other has every exported method of the origin with its class. A new one fails until it is on the list. Besides, the one function that writes the origin's frames, and the one that notes *done*, refuse whoever did not take the right first, with or without the key; so a new path that forgets it writes nothing in any test.
+**How that is known.** Two tests hold the list (`TestWhoChoosesAndWhoTells`, `TestEveryMethodOfTheOrigin`): one finds each place in the product code that makes one of these payloads or an origin, or that gets an `Outcome` or a `Status` from one; the other has every exported method of the origin with its class. A new one fails until it is on the list. Besides, the one function that writes the origin's frames, and the one that notes *done*, refuse whoever did not take the right first, with or without the key; so a new path that forgets it writes nothing in any test.
 
 **Other writers of the same stream** (acceptances of M, checkpoints, releases) make no choice. Those of A hang on [its gate](#the-sequencers-gate); the rest holds [no right](12-participant-messages.md#what-a-node-says-of-its-frames).
 
@@ -130,6 +132,18 @@ C37, decided 2026-12-25. After a `D3` the old A answers no reads: a successor ma
   - At A there is no message to wait for: the refusal is immediate.
 - **It is no proof that nobody reads old data.** It closes no view domain: what a client or its kernel has cached goes on, and an answer that A made before the stop may still be on its way when `D3` is answered. **`C3` stays the only proof.**
 - **Not at `PARTNER`.** There A goes on as sequencer and its view is carried on ([part 6](06-rc02-steps-and-partner-trigger.md#partner-trigger-step-scoping-rc02b)): reads and publication continue, and only grants of A's own origin stop, or all while the head slot is unretained. `SequencerGate` stops more than that, so **no step of a `PARTNER` attempt may stop it.** The steps refuse that trigger today; whoever builds it needs a narrower gate.
+
+## Who answers a client
+
+C48. What a client hears comes from one of these. The list is in `TestWhoAnswersAClient`, which finds each step of the client path:
+
+| Call | Ends with | After a stop |
+| --- | --- | --- |
+| a read | A's answer | the rules above |
+| CREATE and every other write | the origin's outcome, or A's denial | [a stop in the middle](#a-stop-in-the-middle) |
+| **UNLINK, RMDIR, RENAME** | they look up the names at A first. **If A refuses that read, its answer is the result of the write, and the origin is never asked** | as a read. Once A is stopped: `Unavailable`, also for a name that is missing. If only this node's `OriginChoice` is stopped and A serves: `NOT_FOUND` for a missing name, `Unavailable` for one that is there |
+
+So such a `NOT_FOUND` is a read and has its limits: an A that was not reached by a `D3` still gives it, and only `C3` proves that nobody hears it any more. Nothing was sent for it, so no write is lost.
 
 ## Who shows A's cut
 

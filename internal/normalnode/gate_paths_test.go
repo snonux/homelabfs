@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// The two lists are the tables "Who asks A's stream" and "Who shows A's cut" of
+// The lists are the tables "Who asks A's stream", "Who shows A's cut" and "Who answers a client" of
 // docs/spec/Takeover/14-the-rights-of-a-serving-node.md. Whoever adds a path changes list and table
 // in the same change, and says in the review what stops it at a takeover. A list is by class.
 
@@ -325,6 +325,37 @@ func TestWhoShowsACut(t *testing.T) {
 		},
 		"goes on: the manifest of a session": {
 			"coverage.go roleState.coverage: published.Newest",
+		},
+	})
+}
+
+// Every place of the client path that asks somebody for a result, or completes a call (C48). A
+// write can end with the answer of a read: UNLINK, RMDIR and RENAME look the names up first.
+func TestWhoAnswersAClient(t *testing.T) {
+	compareUses(t, uses(t, func(x, name string) bool {
+		return name == "Dispatch" || name == "Completion" ||
+			x == "c" && slices.Contains([]string{"read", "readUntil", "lookup", "look", "mutateNames", "mutate", "send", "settle"}, name)
+	}), map[string][]string{
+		"a read of A, which hangs on SequencerGate": {
+			"client.go Client.Dispatch: c.read",
+			"client_calls.go Client.read: c.readUntil",
+			"client_calls.go Client.readUntil: adapter.Dispatch",
+		},
+		"a write, which hangs on OriginChoice": {
+			"client.go Client.run: c.mutate",
+			"client_calls.go Client.mutate: c.send",
+			"client_calls.go Client.send: c.settle",
+			"client_names.go Client.mutateNames: c.send",
+		},
+		"a write that a read of A can end": {
+			"client.go Client.run: c.mutateNames",
+			"client_names.go Client.mutateNames: c.look",
+			"client_names.go Client.look: c.lookup",
+			"client_names.go Client.lookup: c.readUntil",
+		},
+		"hands on": {
+			"client.go finish: r.Completion",
+			"placement.go placementFrontend.Dispatch: fs.Dispatch",
 		},
 	})
 }

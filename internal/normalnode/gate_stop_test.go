@@ -395,3 +395,31 @@ func TestAStoppedGateEndsAPass(t *testing.T) {
 		}
 	}
 }
+
+// A write by name ends with what a read of A says, without the origin (C48). While A serves, a name
+// that is missing is NOT_FOUND, also at a node whose own right is stopped. After the stop of A there
+// is no such answer: every one of them is Unavailable, and nothing was sent.
+func TestAWriteByNameAfterTheStop(t *testing.T) {
+	c := newClientWorldLimited(t, 9550, ClientOptions{ReadTimeout: 100 * time.Millisecond}, simLimits, withRights)
+	c.writes(roleC, "first")
+	calls := func(name string) (out []fsapi.Errno) {
+		root := c.rootOf(roleC)
+		for _, q := range []fsapi.Command{{Operation: fsapi.Unlink}, {Operation: fsapi.Rmdir}, {Operation: fsapi.RenameOp, Destination: root, DestinationMount: root.Home, NewName: "new"}} {
+			q.Parent, q.Name = root, name
+			out = append(out, c.callsAs(roleC, fsapi.Cred{}, q).Code)
+		}
+		return out
+	}
+	none, no := fsapi.NotFound, fsapi.Unavailable
+	c.choiceOf(roleC).Stop()
+	if got := calls("missing"); !slices.Equal(got, []fsapi.Errno{none, none, none}) {
+		t.Fatal(got)
+	}
+	rightOf(t, c.nodes[roleA].r, fence.SequencerGate).Stop()
+	sent := c.net.requestsSent()
+	for _, name := range []string{"missing", "first"} {
+		if got := calls(name); !slices.Equal(got, []fsapi.Errno{no, no, no}) || c.net.requestsSent() != sent {
+			t.Fatal(name, got)
+		}
+	}
+}
