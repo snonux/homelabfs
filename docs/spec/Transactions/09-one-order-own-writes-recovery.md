@@ -143,8 +143,10 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      as for every write; "the first outcome" is that, and not the first reply's bytes, which no ledger
      keeps. An own write behind the claim of a transaction that is still open at the end of the recovery
      is refused, `UNSUPPORTED`: the successor publishes that transaction after its start, and the write
-     would come into the view before it. No test shows that refusal: a run holds the closure, so no
-     test world makes such a history.
+     would come into the view before it. A run holds the closure, so no test world makes such a
+     history; `TestAnOwnWriteBehindAnOpenTransactionIsRefused` and
+     `TestEffectsAreInTheOneOrderOfTheClosure` in `internal/origintxn` (Z1 of the review of 3b) build
+     by hand what the recovery holds once it has read the evidence, and ask the refusal and the order.
      The refusal of slice 3a, `fsservice.OwnWritesRead`, is gone with it: with the switch a successor
      over own writes begins. Without the switch it is refused as before (part 8, item 5).
      Tests: `TestASuccessorShowsTheOwnWritesThatWereAnswered` (three own writes, a power cut at each
