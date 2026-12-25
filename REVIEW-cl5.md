@@ -1,10 +1,12 @@
-**PASS with conditions: K1 and K4 before the merge** (independent review of cl5, journal-repair-rest c7116983 against main ba69f72f, 2026-12-25)
+**Part 2, 5266d692: PASS with conditions; one sentence of spec (L1a) with the merge, the rest before non-disposable data** (second look, 2026-12-25; see [Part 2](#part-2-5266d692))
+
+Part 1, for c7116983: **PASS with conditions: K1 and K4 before the merge** (independent review of cl5, journal-repair-rest c7116983 against main ba69f72f, 2026-12-25)
 
 # Review of cl5: the rest of journal-repair-tail
 
 **What:** the mark of a short own journal (C7), the refusal of what the emergency tools leave (C8), the status, the text on zeros.
 **When to read:** before cl5 is merged, and before the repair is used on data that is not disposable.
-**Sections:** conditions, findings, what held, rule text against code, runs.
+**Sections:** conditions, findings, what held, rule text against code, runs; then part 2 with the same for the cure.
 **Tests:** branch `cl5-review-1-tests`, 03662cff, `internal/daemoncli/cl5_review_test.go`. `TestRcl5K<N>_*` are findings and red until settled, the other `TestRcl5*` are guards. No product code changed.
 
 A is daemon 0, B 1, C 2. The *mark* is `--mark-lost JOURNAL --ends-at N`, a *note* is `replica-lost-v3/<stream>/lost`.
@@ -86,3 +88,63 @@ Two small things in the code: the comment of `cutJournal` now stands on the cons
 The author's `TestCl5*` and mine, each on ext4, on btrfs, as a user that is not root, and with `-race`: the author's all pass, mine have the same result everywhere, and there was no data race. The tests of `tornwitness`, the lag tests of `admin` and `TestMarkLost*` pass with `-race`.
 Quick set on 03662cff against ba69f72f, so with the author's changes: 412 s, all passes, lint with 2.16.0 too, but the eight red tests of K1 to K7. A ninth, `TestRcl5K7_OneUnreadableDirectory`, is left out for root and red for another user.
 golangci-lint 2.16.0 names one line in `internal/daemoncli`, `supervise_refuse.go:134` (errcheck). This branch does not touch it. No full suite, no lab host.
+
+# Part 2: 5266d692
+
+**What:** second look at the author's cure (c5de41e7, 4cb40cf4, 5266d692), 2026-12-25. **Verdict: PASS with conditions**, none of which holds up the merge but one sentence of spec (L1a).
+**Tests:** branch `cl5-review-2-tests`, 5e6b1cc8, made from 5266d692: `internal/daemoncli/cl5_review_2_test.go`. `TestRcl5bL<N>_*` are findings and red, the other `TestRcl5b*` are guards. No product code changed.
+
+## Conditions of part 2
+
+| | What | Due |
+|---|---|---|
+| L1a | The spec says that K1's loss is open where a daemon *noted* it and nobody marked the disk | with the merge of cl5 |
+| L1b | A disk with the note of a loss is no witness for another node's journal of which it cannot prove that it is younger | before the repair is used on data that is not disposable |
+| L2 | The mark asks first: a dry run and a `--confirm`, as the repair has, or the witness of the disk that has more | before the repair is used on data that is not disposable |
+| L3 | The refusal of a disk with a damaged mark says what to do | before the repair is used on data that is not disposable |
+
+## The findings of part 1
+
+| | State |
+|---|---|
+| K1 | Settled for a marked disk, in every order that I tried (below). The same loss without a mark is L1 |
+| K2, K3 | Settled. The printed command works for half of frame 5, half of frame 1, an empty directory and no directory, and the journal that begins after it is repaired |
+| K4 | Settled. A reply filled by its text, and one filled by its lists: both fit. In the second the marks stay and what gave way is counted; the first can lose the marks, which is what the code says of itself |
+| K5 | Settled |
+| K6 | Settled, with a real binary of ba69f72f |
+| K7 | Settled, the unreadable directory as a user that is not root |
+| T | Settled |
+
+One point of part 1 stays open, and the spec says so with its date: without an authority the status says nothing of the marks.
+
+## L1 (high, older than cl5): the loss of K1, noted by a daemon
+
+`TestRcl5bL1_ANotedLossThatTookAWholeCopy`. B had A's young journal up to frame 6, synced, so the write could be acknowledged. B's disk loses its last moment: the copy of A's journal with its directory, and frame 5 of its copy of C's journal, which B had confirmed.
+Before B's daemon starts, the repair refuses, rightly: "up to frame 4, and confirmed it up to frame 5". Then B's daemon starts, sees that loss and notes every journal *that it has*. A's is not among them. It comes again, frames 1 to 5, without a note.
+The repair on A now sets frame 6 aside. **A secured write is cut**, and nobody did anything but start the daemons.
+
+- It is no regression: the same steps give the same plan on main ba69f72f. So it does not hold up cl5, and it needs a torn end on A and the loss on B at once.
+- The argument of the cure holds here word for word: nothing on the disk tells a journal that began after the loss from a copy that was made again. The spec still says "A journal that begins after the loss has none, so one loss does not stop every later repair", and its Limits name the missing note, but not that a repair then cuts the frame.
+- The safe rule is the one of the mark: a disk with any note is no witness for another node's journal. The price is that one noted loss ends those repairs for good. A record in the note of what the other disks held then would make it smaller.
+
+## L2 (medium): one command, without a question, ends a node's word for good
+
+`TestRcl5bL2_AMarkOfAWholeJournal`. `--mark-lost` takes a journal that is whole and that no other disk has more of. It cannot see that, and says only "an operator says that another disk has more of it". Part 1 named it as small. Since the cure of K1 it costs more: no journal of any other node is repaired again, and nothing takes a mark back.
+`--ends-at 0 --stream NAME` goes further: by reading, it takes a name of this node and volume that never was a journal. The loss is of repairs, never of frames.
+
+## L3 (low): a damaged mark is a dead end without a word
+
+A mark that is half, empty, zeros, twice, of a later format or not readable makes the disk unreadable, for a witness and for the mark itself: "no whole mark of this journal". That is the safe side. But the refusal names only the file, and making the mark again is refused with the same words. The writer publishes the mark whole, so it takes a damaged disk to get there.
+
+## What held
+
+- **Random histories** (`TestRcl5bRandomHistories`): 32 histories, 341 steps: starts, losses, marks, sessions between some of the nodes, repairs, on one node or on several, also two nodes marked at different times. Marks (54) and repairs (35) were cut off at one of their changes, with the last new file empty, and losses took the notes and marks with them. After each step every cut end was asked for a plan. Of 147 plans none was for a frame that another node had synced or a client was told; 38 were on a marked node, for its own later journals.
+  With the rule of c7116983 put back the same histories find K1, also behind a cut mark: `start, cut repair, loss B, cut mark B, mark B, catch up`.
+  The cuts are of the names, not of bytes that were not synced; for those I rely on the author's and the older sweeps in `receiver` and `segment`.
+- **Damaged marks:** nine forms, none makes B a witness. If only the mark is gone and the notes stay, B is short again and the mark can be made again.
+- **Older binaries** on the disks of K1: ba69f72f on A, on B and on both, c7116983 on A and on B. All refuse. c7116983 on both still has K1; it was never merged.
+- **Right repairs:** the marked node's own later journals are repaired. Every journal of the *other* nodes is refused from the mark on, for good, and the refusal says that there is no way out. That is a hard price and an honest one: the torn journal stays as it is and no frame is lost.
+
+## Runs of part 2
+
+ext4 as root, btrfs as a user that is not root, and `-race` (there one of the four parts of the histories): the same result, no data race. The merged tests of part 1 pass as that user on btrfs. golangci-lint 2.16.0.
