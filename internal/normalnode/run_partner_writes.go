@@ -106,9 +106,15 @@ func (r *Replication) partnerData(ctx context.Context, header record.ControlHead
 		return true, fmt.Errorf("normalnode: a frame for B's memory role that is not of A's own stream: %w", fsapi.Permission)
 	}
 	return true, r.ownStep(ctx, header, p, func() (*memory.Acceptance, error) {
+		if p.sealed {
+			return nil, errSealed
+		}
 		p.writes.on(header.Session)
 		if err := p.writes.keep(ref, frame); err != nil {
 			return nil, err
+		}
+		if answer, released := p.receipts.answers[ref]; released && ref.Kind == record.NormalFragmentKind {
+			return &memory.Acceptance{Frame: answer}, nil // of a slot that B let go: as before
 		}
 		if ref.Kind == record.NormalFragmentKind {
 			a, err := p.Writes().Prepare(memory.Prepare{Fragment: frame})
@@ -151,6 +157,9 @@ func (r *Replication) partnerDurable(ctx context.Context, header record.ControlH
 		return true, fmt.Errorf("normalnode: DURABLE for kind %d is not routed: %w", d.Last.Kind, fsapi.Unsupported)
 	}
 	return true, r.ownStep(ctx, header, p, func() (*memory.Acceptance, error) {
+		if p.sealed {
+			return nil, errSealed
+		}
 		p.writes.on(header.Session)
 		if _, held := p.writes.frames[d.Last]; !held {
 			return nil, p.writes.wait(d)
@@ -162,6 +171,10 @@ func (r *Replication) partnerDurable(ctx context.Context, header record.ControlH
 // asserted answers A's DURABLE for a choice or a result that B holds, under B's lock. What
 // was answered waits no longer: a repeat brings its frame again.
 func (p *KeptPartner) asserted(d record.Durable) (*memory.Acceptance, error) {
+	if answer, released := p.receipts.answers[d.Last]; released { // of a slot that B let go
+		delete(p.writes.frames, d.Last)
+		return &memory.Acceptance{Frame: answer}, nil
+	}
 	raw := p.writes.frames[d.Last]
 	rec, err := record.DecodeNormal(raw)
 	if err != nil {

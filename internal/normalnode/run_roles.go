@@ -427,6 +427,7 @@ func (s *roleState) joinOrder(ctx context.Context, a record.NormalAuthority, has
 		if err != nil {
 			return err
 		}
+		p.releases(s.cfg.holds)
 		end, err := orderwire.New(orderwire.Config{Self: s.local, Authority: a, Partner: p.Partner, Locked: p.Locked, Right: s.memoryRight(hash), Deliver: func(_ context.Context, m origintxn.Message) error {
 			return fmt.Errorf("normalnode: a phase message for no role of B: %w", origintxn.ErrRole)
 		}})

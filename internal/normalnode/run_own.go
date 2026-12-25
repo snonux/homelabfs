@@ -162,8 +162,8 @@ func (r *Replication) ownClosure(header record.ControlHeader) *closure {
 // origin and not from the wire: the origin has them only once they are synced. Then
 // COMMIT_ACCEPT gives the Machine the choice, and RESULT_ACCEPT the result, which
 // publishes. The coverage is A's own: its stream holds the frame, and B accepted behind
-// A's DURABLE for it. An acceptance for a frame that the origin does not hold feeds nothing:
-// the slot is over, or it is not this origin's.
+// A's DURABLE for it. An acceptance of a slot that the origin has no frames of feeds
+// nothing: the slot is over.
 func (c *closure) ownAccepted(ctx context.Context, o *origin.Origin, accepted record.NormalRef, frame []byte) error {
 	rec, err := record.DecodeNormal(frame)
 	if err != nil {
@@ -184,8 +184,11 @@ func (c *closure) ownAccepted(ctx context.Context, o *origin.Origin, accepted re
 	if err := c.frames.Retain(accepted, frame); err != nil {
 		return err
 	}
-	if target == nil || a.Phase != acceptedChoice && a.Phase != acceptedResult {
+	if a.Phase != acceptedChoice && a.Phase != acceptedResult {
 		return nil // PREPARED_ACCEPT: the origin chose, and the Machine waits for the choice
+	}
+	if target == nil { // the origin refuses such an acceptance before, so this is not reached
+		return fmt.Errorf("normalnode: B accepted a frame that A's origin does not hold: %w", fsapi.Invalid)
 	}
 	sources := []record.SourceCoverage{{Stream: a.Target.Stream, Holder: a.Target.Creator, Through: a.Target.Sequence, Last: a.Target}}
 	return c.sequence(ctx, func(ctx context.Context) error {

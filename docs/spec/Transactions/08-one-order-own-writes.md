@@ -1,7 +1,12 @@
 # Cross-volume transactions, part 8: B's ordinary role for A's own writes (r15 slice 4d-4g)
 
-Status: text of 2026-12-25. Part 1 of three is built the same day and off: all of it is behind
-`RoleConfig.runs`, which no daemon sets. Parts 2 and 3 are text only. It fills in "*4d-4f, open:* B's ordinary
+> **What:** how a write of A's own gets B as its memory holder (r15 slice 4d-4g). Not normative; the text
+> below decides. **When:** before touching `run_partner*.go`, `run_own.go` or `carrier_own.go`; all of it is
+> off, and the recovery over such a write is part 3. **Sections:** 1 the cut into parts; 2 to 4 what B's
+> ordinary role takes, holds, lets go and gives to a seal; 5 power cuts; 6 A's end in one process; 7 tests.
+
+Status: text of 2026-12-25. Parts 1 and 2 of three are built the same day and off: all of it is behind
+`RoleConfig.runs`, which no daemon sets. Part 3 is text only. It fills in "*4d-4f, open:* B's ordinary
 role for A's own writes" of [part 6](06-one-order-joining.md), item 8, whose words it uses, and is decided under
 the owner's delegation. Item 7 names the test of each sentence.
 
@@ -13,8 +18,8 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
 1. **The cut of the slice.** The whole is too large for one review, so it has three parts, each off.
    - *Part 1, B's end (built):* items 2 to 5. B takes the frames of A's own write and answers them.
    - *Part 2, A's end (built, off):* item 6. A's own origin talks to A's Machine in the same process, the
-     Machine is fed with B's acceptances, and a client call on A is served. Until then no daemon and no client
-     makes a write of A's own; a test carries A's end by hand.
+     Machine is fed with B's acceptances, and the origin gets its reply. No daemon makes a write of A's own
+     yet (item 6).
    - *Part 3, the recovery (text only):* a chain with an ordinary write is read by `Recover` (part 5, slice 5).
      Until then item 5 holds.
 2. **What B takes, and from whom.** Only on a READY session with A, from A's launch, under the authority that
@@ -109,6 +114,10 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
    - *The certificate goes before the result.* A sends B its certificate of the slot directly before the
      origin's result, each time that the result is sent (`orderwire.End.Data`), for B needs it for
      `RESULT_ACCEPT` and forgets what waited with the session (item 2).
+   - *A's origin returns with A's own cut.* On a new session with B the origin of every other node asks its M
+     what it holds and takes M's cut. A's own origin does not: its M is B, and B's ordinary role may have let
+     a published slot go (item 4), or be a new launch that holds nothing. Its cut is the newest slot that A's
+     own closure published, which A reads from its own state; frames behind it are sent again as before.
    - *Before the grant* A refuses an own write `UNAVAILABLE` by name while B lacks a slot or is lost (part 6,
      items 3 and 5; the Machine's rule for every slot whose M is B).
    - *What it does not do yet.* No daemon makes a write of A's own: the client path of a daemon asks its
@@ -123,10 +132,11 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
        (`TestLook4d4gEightDurablesThatWaitForEver`, turned round).
      - *R2, done* (item 2): a fragment forgets nothing
        (`TestLook4d4gAFragmentAgainBetweenTheChoiceAndItsDurable`, turned round).
-     - *T1, open.* `RESULT_ACCEPT`, the certificate at B and the limit of eight frames are shown by no test;
-       part 2 makes them reachable.
-7. **Tests** (in `internal/normalnode`, of part 1). A's end is carried by hand: the request goes into A's
-   Machine, and its grant is handed to A's own origin; from there on all goes over the carrier.
+     - *T1, done* but for one case (item 7): `RESULT_ACCEPT` and the certificate at B, and the limit of eight
+       frames, have their tests. A power cut of B alone beside an A that lives is shown as far as a B that is
+       lost (`TestALostBRefusesAsOwnWrite`), not at each of its steps.
+7. **Tests** (in `internal/normalnode`). In the tests of part 1 the request goes into A's Machine by hand; from
+   the grant on all goes over the hand-over and the carrier, to the origin's reply.
    - Items 2 and 3: `TestBTakesAsOwnWrite` (fragment, choice, `DURABLE`; the answers reach A's origin, which
      writes its COMMIT, and B holds the slot), `TestAnOwnWriteOfABesideAJoinedOneInOneOrder`,
      `TestBAnswersARepeatOfAsOwnWriteAsBefore`, `TestBRefusesWhatIsNotAsOwn`, and
@@ -138,5 +148,19 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
    - Of the review: `TestLook4d4gADurableThatComesBeforeItsFrame`, `TestLook4d4gASealedBBehindAGrant` (S1,
      turned round), `TestLook4d4gAChoiceBehindTheSeal`, `TestLook4d4gAFrameOfASessionThatEnded`,
      `TestLook4d4gTheSessionEndsBeforeAsDurable`, `TestLook4d4gAPowerCutOnDisksThatKeepOrTear`.
-   - Not shown by a test (T1): `RESULT_ACCEPT` and the certificate at B, for the certificate is made by A's
-     Machine, which part 2 feeds; the limit of eight frames; and a power cut of B alone beside an A that lives.
+   - Item 4, the seal and the release: `TestASealGivesWhatBsOrdinaryRoleHolds`,
+     `TestASealedBTakesNothingMoreOfAnOwnWrite`, `TestBLetsAnOwnWriteGoWhenItsDiskHasIt` (not before; the room
+     is free; each frame again gets B's answer byte for byte; the seal gives the choice),
+     `TestBsRoomFillsWithoutTheReleaseAndNotWithIt`, `TestBKeepsABoundedNumberOfReleasedSlots`.
+   - Item 6: `TestAnOwnWriteOfAIsPublished` (with `RESULT_ACCEPT` and the certificate at B),
+     `TestAnOwnWriteOfAAWriteOfCAndARunInOneOrder`, `TestAnOwnWriteNeedsTheSessionWithB`,
+     `TestTheSessionWithBEndsInTheMiddleOfAnOwnWrite`, `TestBKeepsAtMostEightFramesThatWait`, and
+     `TestAPhaseFrameOfAnEndedSessionDoesNotReachTheNewEnd` for a late frame of an ended session.
+   - Rules of tests that changed with part 2, by name: a write counts as taken (`accepted`) with its reply and
+     B's three acceptances, where it was B's two; so `TestBTakesAsOwnWrite`,
+     `TestBAnswersARepeatOfAsOwnWriteAsBefore` and the tests of the review count three, and
+     `TestAnOwnWriteOfABesideAJoinedOneInOneOrder` sees the own write shown. `TestCertificatesGoBeforeAnOwnGrantToB`
+     holds B's answer until the session ended and looks at the next session too. None asserts less.
+   - Not shown by a test: a power cut of B alone at each step beside an A that lives; that A asks for B's
+     room before the grant (it does not: B refuses behind the grant, item 4); and the guard that a handed-over
+     message needs a READY session, beyond the session's identity, which no test reaches.

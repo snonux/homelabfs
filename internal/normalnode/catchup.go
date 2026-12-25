@@ -210,6 +210,18 @@ func (c *CatchUp) askRoom(ctx context.Context) {
 	}
 }
 
+// releases lets the memory roles of this node go through what its copies have by now: A's
+// (client_release.go), and B's ordinary role on a node that is B with runs
+// (run_partner_release.go).
+func (c *CatchUp) releases() {
+	if cl := c.repl.releasing(); cl != nil {
+		c.release(cl)
+	}
+	if mine, err := c.repl.releaseOwn(); mine {
+		c.o.Report("memory role of B", record.UUID{}, err)
+	}
+}
+
 // step brings the round in line with the installed authority, writes the due
 // checkpoints and sends them, and lets A's memory role go through what the copies
 // have by now.
@@ -232,9 +244,7 @@ func (c *CatchUp) step(ctx context.Context) {
 			return
 		}
 	}
-	if cl := c.repl.releasing(); cl != nil {
-		c.release(cl)
-	}
+	c.releases()
 	r := c.current()
 	if now := c.replicas(r.volume); !slices.Equal(now, r.replicas) {
 		r.replicas = now

@@ -105,13 +105,27 @@ func (p *Partner) Holds() bool { return p.phases.lost || p.order.Used() }
 
 // Seal ends B under this authority for a recovery: the phase role accepts nothing more and
 // gives what it kept (Memory.Seal), and the order is lost, so that the ordinary role takes
-// no new slot either (part 8, item 4). Else a write of A's own that A granted before it
-// heard of the seal would be prepared and accepted behind it, and the seal would not be
-// all that B held. A slot that the ordinary role holds already ends as usual.
+// no new slot either (part 8 of the transactions, item 4). Else a write of A's own that A
+// granted before it heard of the seal would be prepared and accepted behind it, and the
+// seal would not be all that B held.
+//
+// It gives what the ordinary role holds too: of each slot whose choice it accepted the
+// origin's fragment, its choice and, if accepted, its result. Without them a recovery finds
+// a result in the origin's journal whose choice the copy of its holder does not have. The
+// caller sees to it that the ordinary role accepts nothing behind the seal (it has the lock).
 func (p *Partner) Seal() ([][]byte, error) {
 	frames, err := p.phases.Seal()
 	p.order.Lose()
-	return frames, err
+	if err != nil {
+		return frames, err
+	}
+	for _, h := range p.writes.Retained() {
+		frames = append(frames, h.Fragment, h.Choice)
+		if h.Result != nil {
+			frames = append(frames, h.Result)
+		}
+	}
+	return frames, nil
 }
 
 // Phases is the memory role of the phase engine.

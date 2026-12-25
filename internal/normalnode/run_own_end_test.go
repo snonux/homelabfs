@@ -132,13 +132,24 @@ func TestAnOwnWriteOfAAWriteOfCAndARunInOneOrder(t *testing.T) {
 func TestAnOwnWriteNeedsTheSessionWithB(t *testing.T) {
 	r := newRunWorld(t, 153)
 	r.ready()
+	a := r.nodes[roleA].r
+	header, err := a.ownHeader()
+	if err != nil {
+		t.Fatal(err)
+	}
 	id := r.net.b.sessions[[2]int{roleA, roleB}]
-	r.nodes[roleA].r.CloseSession(id)
+	a.CloseSession(id)
 	r.nodes[roleB].r.CloseSession(id)
 	r.net.settle()
 	w := r.asks("own")
 	if w.err == nil || r.shows("own") {
 		t.Fatalf("without a session with B: %v, shown %v", w.err, r.shows("own"))
+	}
+	// A message that was handed over before the session ended is not taken behind its end.
+	q, p := r.net.b.claim(roleA, "late")
+	q.Document.Internal.Intent = createIntent(p)
+	if err := a.ownRequest(t.Context(), record.NormalControl{Header: header, Payload: q}, p); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("a request of A's own behind the end of the session with B: %v", err)
 	}
 	r.net.open(roleA, roleB)
 	r.net.settle()
