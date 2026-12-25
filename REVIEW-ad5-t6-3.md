@@ -1,16 +1,17 @@
-# Review of ad5, T6, third file: the ledger and the issued frontier
+# Review of ad5, T6, third file: the ledger, the issued frontier, and transactions
 
-> **What:** independent safety review of slice 6g (c8a2f543) of T6, with the verdict, conditions C54 to C58 and findings 53 to 56.
-> **When:** before slice 6f-2, 6h or 6i is built, before anybody uses the frontier of a `C2` (T9), or when a condition from C54 on is closed.
-> **Sections:** the two tables; Part 11 (c8a2f543); Do the attacks notice anything?; What ran; Not checked.
+> **What:** independent safety review of slices 6g (c8a2f543) and 6f-2 (2145cc81) of T6, with verdicts, conditions C54 to C62 and findings 53 to 60.
+> **When:** before slice 6h or 6i, part 2 of 4d-4g or T8 is built, before anybody uses the frontier of a `C2` (T9), or when a condition from C54 on is closed.
+> **Sections:** the two tables; Part 11 (c8a2f543); Part 12 (2145cc81); Do the attacks notice anything?; What ran; Not checked.
 
 Independent safety review of 2026-12-25. It continues `REVIEW-ad5-t6-2.md`; parts, findings and conditions go on from there. Report only: no product
-code or text changed. Tests: branch `ad5-review-t6-6g-tests`, `review_t6_6g_test.go` in `internal/normalnode`. A test with "Shows" in its name passes while
+code or text changed. Tests of part 11: branch `ad5-review-t6-6g-tests`, `review_t6_6g_test.go` in `internal/normalnode`. Of part 12: branch `ad5-review-t6-6f2-tests`, `review_t6_6f2_test.go` there and in `internal/replication/sequencer`. A test with "Shows" in its name passes while
 its finding is open.
 
 | Part | What | Verdict |
 |---|---|---|
 | 11 | `ad5-t6-6g`, c8a2f543 against 1ac0be59, slice 6g with C35 | **PASS with conditions**, C54 to C58 |
+| 12 | `ad5-t6-6f2`, 2145cc81 against be31574e (first 9a0f42c8 against 04dba075), slice 6f-2 with C36, C50, C53, C56 | **PASS with conditions**, C59 to C62 |
 
 | Condition | Due | State |
 |---|---|---|
@@ -18,11 +19,18 @@ its finding is open.
 | **C32**, nobody takes the last frame of `C2` for a frontier | T9 | the texts are met; the code that reads it is still to come |
 | **C54**, `D4` and `C2` end with their request also beside a disk that hangs | 6i | new |
 | **C55**, the operator is told what ends an uncertain write | 6h | new |
-| **C56**, `D4` at B does not say *nothing was pending* over acceptances that B has in RAM only | 6f-2 | new; belongs to C53 |
+| **C56**, `D4` at B does not say *nothing was pending* over acceptances that B has in RAM only | 6f-2 | **met** |
 | **C57**, a grant that a released role refused does not make the frontier unknown, or the text says that it does | 6i | new |
-| **C58**, the lint of the merge check passes | before the merge | new |
+| **C58**, the lint of the merge check passes | before the merge | **met** |
+| **C36**, the transaction service hangs on its rights | 6f-2 | **met** |
+| **C50**, the list of who writes in A's stream has the receiver and the trim | 6f-2 | **met** |
+| **C53**, no roles for runs beside rights that do not stop them | 6f-2 | **met**: they hang on the rights now |
+| **C59**, part 14 names the one who is refused by the stop, or that one hears `INDETERMINATE` | 6i | new |
+| **C60**, the status `WAITING(restart)` also for a service that failed before the stop | 6h | new |
+| **C61**, a recovery beside an old A that lives, or the text says that A ends first | text: 6i; code: before evidence is handed in (T8) | new |
+| **C62**, the text on what `Seal` gives has B's ordinary role | part 2 of 4d-4g | new |
 
-C47 and C50 to C53 are not part of this slice and stay as they are in the second file.
+C47, C51 and C52 are not part of these slices and stay as they are in the second file.
 
 ## Part 11: c8a2f543, slice 6g, the ledger of a serving node and the issued frontier
 
@@ -112,14 +120,91 @@ RAM reaches a successor. The same must be asked for runs. Test: `TestReviewT66gS
 
 One thing without a condition: the bytes of an answer can have a number beside `OriginChoice` or `PartnerMemory`, and the reader takes it. The text says that it means nothing. Whoever first reads a frontier (T9) takes it from `SequencerGate` alone.
 
+## Part 12: 2145cc81, slice 6f-2, transactions under the rights
+
+**PASS with four conditions.** I began at 9a0f42c8 and went on with 2145cc81, which has main and B's ordinary role; everything below ran on 2145cc81. No attack made A say something that a successor
+contradicts, no frame came out of a node behind `Drain`, and nothing hung. The findings are about words and a status, and about a takeover that waits longer than the text says.
+
+### Off by default
+
+By reading: `RoleConfig.runs` is a field that only its own package can set, and no product file sets it. So no key reaches it, `all_origin_takeover` neither. Without it a closure has no `runs`, `drive` returns at once, `joinOrder` makes no End, `partnerOf` says that the frame is
+for somebody else, and `KeptPartners` is empty, so the ledger answers as in 6g. With runs and without rights the lock asks nobody, `Right` is nil and `ownStep` gets a right that means nothing. `errRunsWithoutRights` is gone, and what it kept apart now needs its rights:
+a role that lacks one of them is not built. The author's test compares messages and frames with and without rights.
+
+### A stopped A
+
+| Attack | Result |
+|---|---|
+| All three rights stopped, as `D3` does it, at each of 110 syncs of A and each of 99 messages between A and B, from the opening of the session to the end of a rename, **and the old A lives on** | After `Drain` a successor recovers from the disks and from B's seal. Then clients, sweeps, `Resume` and a new session push the old A, and the successor recovers again: **the same history each time.** So nothing became durable behind `Drain` |
+| What the client heard | `INDETERMINATE` in all 209. No `COMMITTED` without the file at the successor, no `ABORTED` |
+| The frontier in each of these | Exactly the highest serial of all grants in A's journal, phase grants too |
+| The service wakes after the stop | A domain that ignores its context answers the barrier of a decided COMMIT after `Drain`, and says that all is well. A writes nothing, sends nothing, and the view does not take the word |
+| Stop twice, `Drain`, the same authority installed again at A and B, another one installed, both nodes closed, beside clients, sweeps and status, with a domain that is silent under the stream lock | 24 orders of these, also with the race detector: no deadlock, every call answered. By reading: the lock of a right is a leaf, the stream lock is always taken before it, and who wakes the service closes the gate first and without a lock |
+| Who waits while the gate asks a domain | **Finding 57** |
+| The status | Says `WAITING(restart)` from the stop on, with the decision; not in one case: **finding 58** |
+
+### A stopped B
+
+| Attack | Result |
+|---|---|
+| Stopped at each of 99 messages, then two installs with new sessions, then `Seal` | Stays stopped, by the same right. `D4` says *lost* 98 times and *nothing was pending* once, where B had admitted no slot yet, and the same before and after the installs. A hears of it each time, B sends no acceptance, and `Seal` gives as many frames as without the installs |
+| A B that only learned certificates | *Nothing was pending*, and the seal is empty |
+| Stopped at each time that it takes its right | No step of its roles without the right but the one that ends them, and no acceptance leaves behind the refusal, also not one that was made just before |
+| **A send that hangs** with the right held, of the phase role and of `ownStep` | `Drain` waits as long as its request and no longer, twice. An install at B and the look of `D4` do not hang with it. When the send ends the drain ends, and nothing follows. **How long,** by reading: with the client path a send ends after `HolderWait` (5 s unless set), which closes the connection; without it, at the write timeout of the transport. An answer of the phase role can be several frames, each with that limit, but the first that fails ends it. A step whose request is shorter gets no answer and is asked again |
+| **A slot that B prepared before the stop** | Stays open, as part 14 says. The choice gets no answer, not on three new sessions and three installs either. No session ends for it, B's word does not go round for ever, and a write of C behind it is neither shown nor done. `D4` says *lost*. Only a new authority ends it, which the takeover brings. If the takeover is given up after `D3`, the volume takes no write until there is one: that is true of every slot that a stop leaves open |
+| What `Seal` gives of such a slot | Nothing: **finding 60** |
+| `partnerData`, `asserted`, `answerOwn` | All go through `ownStep`, which has the right from before the frame is kept to the end of the send. The look for the session and the refusal of a frame that is not A's come before it, and change nothing |
+| `Stop` and `Seal` together in `partner.go` | In either order: both lose the order, and only `Lose` drops copies |
+
+### Finding 57: one who waits is told "refused"
+
+Rule 4 of part 14 says that whoever waits at the stop gets `INDETERMINATE` and "is never told *aborted* or *refused*". Steps: a transaction has its turn, and the gate asks a cache domain that does not answer. The stop closes the gate, so the run is refused inside its step, and
+the client hears `REJECTED`, `AUTHORITY_UNAVAILABLE`. **The answer is true:** nothing of it was granted, and it may come again with its number. Only the text is wrong, and the author's test takes either answer. Test: `TestReviewT66f2ShowsARefusalOfTheStop`.
+
+### Finding 58: no status for a service that failed first
+
+Steps: A's journal fails while a transaction has the view, so the service ends; then the rights are stopped. This node can never be A again, exactly as after a stop alone. But `RestartWait` asks whether the *stop* ended the service, and says nothing until the next install is refused.
+Test: `TestReviewT66f2ShowsNoStatusOfAServiceThatFailedFirst`.
+
+### Finding 59: the recovery waits for the old A
+
+Part 14 says of `WAITING(restart)` that the takeover does not wait for that start: "another node can be A at once, and this one may be B or C in it". With transactions it is not so. `Recover` wants for each node's journal the copy of its memory holder, or that holder's end. For B and C the holder is the **old A**. It lives,
+and nothing in the code can give its seal: `KeptPartners.Seal` knows B's roles only. So the install of the successor is refused, and an operator reads two opposite things: the refusal says "seal it, **do not stop it**", and the status of that node says "**Start the node again**".
+It is the safe side, and no daemon hands in evidence yet. An A of this build takes no phase of another node, so its seal would be empty; with an empty one, at the caller's word, the recovery goes on, and all my 209 cases ran that way.
+Test: `TestReviewT66f2ShowsARecoveryThatWaitsForTheOldA`.
+
+### Finding 60: `Seal` does not give what B's ordinary role holds
+
+Part 14 says "what B retained stays, and a recovery still gets it (`KeptPartners.Seal`)", and under `D4` that a successor needs "A's disk, or what `Seal` gives". Since 2145cc81 B has an ordinary role too, and `Seal` gives nothing of it; part 8 of the transactions says so. If A's disk is gone, a write of A's own that B
+accepted is in B's RAM and no recovery asks for it. Today nobody is answered for such a write, so nothing is lost. The place where a takeover reads the rule says the opposite.
+
+### Conditions
+
+- **C59, due in 6i:** rule 4 of part 14 names the one whose run was refused before its first grant, or that one hears `INDETERMINATE` too. My test turned round, and the author's says which.
+- **C60, due in 6h, with the other states:** the status says `WAITING(restart)` for a stopped A whose service failed first.
+- **C61:** *before 6i* part 14 says that with transactions the successor needs the end of the old A, or its seal. *Before anybody hands in evidence (T8)* a stopped A that lives can give that seal, proved empty by the code and not by the caller's word, or the refusal says for such a node that it may be ended.
+- **C62, due with part 2 of 4d-4g, before a client is answered for a write of A's own:** item 3 and the paragraph on `D4` say that `Seal` has the phase role only; and part 3 says how the rest reaches a successor.
+
 ## Do the attacks notice anything?
 
-Fourteen changes in a copy of c8a2f543. **The author's tests see all of them,** each in the package where the change is:
+**Part 11.** Fourteen changes in a copy of c8a2f543. **The author's tests see all of them,** each in the package where the change is:
 an uncertain grant that keeps the number before it; a refused one not taken back; an uncertain one of an earlier Machine forgotten; the last instead of the highest; the number instead of the error; grants of runs or ordinary ones not counted;
 a count of its own for each right or for the role; a close without a count, or without a drain; a role on a right without a count; a ledger that ignores an uncertain end, or waits for nobody. The last one is seen by the tests of step 5, not by those of this slice.
 **Mine see five:** the number before an uncertain grant, the number instead of the error, ordinary grants not counted, a role that counts elsewhere, a ledger that ignores an uncertain end.
 
+**Part 12.** 31 changes in copies of 2145cc81. The author's tests see 25 of them, 23 in `normalnode`. **Three only mine see:** a phase frame that B takes without its right, an acceptance that waits when the stop comes and still leaves, and a right that B gives back before the step.
+**Nobody sees three,** and I found no harm in them: certificates learned without the right (the order is lost by then, or they are true), a stopped own write that does not say `Lost` itself (whoever watches the right says it), and a watch that a reset leaves behind (it stops a role whose right is gone anyway).
+
 ## What ran
+
+Part 12, on 227f135e, my tests over 2145cc81:
+
+- My tests twice with the race detector: pass. Without it once at every single sync and message (`HOMELABFS_ALL_CUTS=1`): pass, 110 syncs and 99 messages.
+- golangci-lint 2.15.0 on the lines that are new since be31574e: nothing.
+- Quick set against be31574e: **PASS**, no test skipped, 335 s and so over the five minutes, on a machine that did other work too. It notes that `TestReviewT66gShowsAcceptancesOfBThatD4DoesNotName` is gone: that is my test of finding 56, turned round and renamed as C56 asks (`TestReviewT66gAcceptancesOfBThatD4CallsLost`).
+- `internal/normalnode` whole: by the author, not repeated.
+
+Part 11:
 
 - My tests with the race detector, two and three times: pass. Without it: pass.
 - Quick set of the tests branch (2536e64c) against 1ac0be59: **FAIL at the lint** (C58), and then it runs no test. With only that line changed, in a clone that I pushed nowhere: **PASS**, 233 s.
@@ -129,6 +214,8 @@ a count of its own for each right or for the role; a close without a count, or w
 ## Not checked
 
 - A real `D3` that stops these rights in a daemon: nothing asks before 6i.
-- Runs under rights: 6f-2. I only read how their grants are counted, and the author's test sees it if they are not.
+- A real send that hangs in a socket: my sends hang in the test network, and the limit is read, not measured.
+- `Recover` over a chain with an ordinary write of A's own: part 3 of 4d-4g. It refuses.
+- An old A that becomes B or C of the successor in the same process: I only recovered for it, and installed nothing there.
 - Who uses the frontier (`L1`, T9): no code reads it yet.
 - A disk that lies about a sync, FreeBSD, and the lab.
