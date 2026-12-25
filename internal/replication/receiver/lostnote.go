@@ -2,6 +2,7 @@ package receiver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -40,9 +41,38 @@ func (c *copyState) lostBehind() (last uint64) {
 func (r *Receiver) noteLoss(ctx context.Context, c *copyState, confirmed uint64) error {
 	text := fmt.Sprintf("This disk lost confirmed frames. Its copy of journal %s ended at frame %d, and this node had confirmed frame %d.\n", c.stream.Journal, c.through, confirmed)
 	if err := r.noteAll(ctx, text, c.stream); err != nil {
+		r.unnotedAll(err)
 		return c.unnoted(err)
 	}
 	return nil
+}
+
+// unnotedAll is for a loss or a doubt that could not be noted: no copy takes a frame until the
+// next Open, also not the others, and a copy that is opened later repeats the noting before
+// it takes one (REVIEW-cl5-6.md, Q2). Otherwise another copy would go on without a trace, on
+// a disk that is known to have lost.
+func (r *Receiver) unnotedAll(err error) {
+	r.doubt = true
+	for _, c := range r.streams {
+		if c.err == nil {
+			_ = c.unnoted(err)
+		}
+	}
+}
+
+// noteDamaged is for a copy that does not open: it is damaged within, which a cut write does
+// not do, so the disk lost something and nobody can say what else (REVIEW-cl5-6.md, Q6). The
+// trace is made before any copy takes a frame; the damaged copy stays closed either way. An
+// ended ctx is no damage.
+func (r *Receiver) noteDamaged(ctx context.Context, c *copyState, damage error) {
+	if ctx.Err() != nil || !errors.Is(damage, segment.ErrCorrupt) {
+		return // a read that failed can pass; the bytes that were read are not what was written only with ErrCorrupt
+	}
+	r.doubt = true
+	text := fmt.Sprintf("The copy of journal %s on this disk does not open, so the disk lost or changed bytes that were synced: %v\n", c.stream.Journal, damage)
+	if err := r.noteAll(ctx, text, c.stream); err != nil {
+		r.unnotedAll(err)
+	}
 }
 
 func (c *copyState) unnoted(err error) error {
@@ -197,13 +227,8 @@ func (r *Receiver) NoteDoubt(ctx context.Context) error {
 	defer r.mu.Unlock()
 	r.doubt = true
 	err := r.noteAll(ctx, doubtText)
-	if err == nil {
-		return nil
-	}
-	for _, c := range r.streams {
-		if c.err == nil {
-			_ = c.unnoted(err)
-		}
+	if err != nil {
+		r.unnotedAll(err)
 	}
 	return err
 }

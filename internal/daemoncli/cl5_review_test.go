@@ -168,6 +168,10 @@ func TestRcl5K6_AWitnessOfAnOlderBinary(t *testing.T) {
 	clean, _ := s.witness(0, stream, 6)
 	var raw []byte
 	if old, _, _ := strings.Cut(os.Getenv("HFS_CL5_OLD"), ":"); old != "" { // the first, where other tests take a list
+		// The disk as that binary's version leaves it: without the birth record (task cl5-traces), which it cannot read.
+		if err := os.RemoveAll(filepath.Join(s.configs[2].ControlDir, "normal-journal", tornwitness.BirthTree)); err != nil {
+			t.Fatal(err)
+		}
 		out, err := exec.Command(old, append([]string{"journal-witness", "--config", configName(s.configs[2]), "--disposable-validation"}, s.ask(stream, 6)...)...).Output()
 		if err != nil {
 			t.Fatalf("%v %s", err, out)

@@ -35,6 +35,7 @@ var cl5LossWords = []string{
 	"NoteLost", "NoteDoubt", "MarkLost", // receiver: the three ways to a trace
 	"noteLoss", "noteAll", "noteOpened", // receiver, within
 	"LostCopy", "RefusedCopy", // what normalnode and the receiver tell each other
+	"Damaged", "FindOwnCutEnd", "OpenCutOwn", // an own journal that does not open: a cut end, or damage within
 	"giveBirth", "noteLaunch", "checkBirth", "FitBirth", "EncodeBirth", "DecodeBirth", // the birth record (daemoncli, tornwitness)
 }
 
@@ -48,23 +49,45 @@ func cl5PlacesInCode(t *testing.T) map[string][]string {
 	out := map[string][]string{}
 	for _, pkg := range cl5LossPackages {
 		dir := filepath.Join("..", filepath.FromSlash(pkg))
-		parsed, err := parser.ParseDir(token.NewFileSet(), dir, func(i os.FileInfo) bool { return !strings.HasSuffix(i.Name(), "_test.go") }, 0)
-		if err != nil {
-			t.Fatal(err)
+		names, err := filepath.Glob(filepath.Join(dir, "*.go")) // every file, whatever its build tags
+		if err != nil || len(names) == 0 {
+			t.Fatalf("%s: %d files, %v", dir, len(names), err)
 		}
-		for _, p := range parsed {
-			for _, f := range p.Files {
-				for _, d := range f.Decls {
-					if fn, ok := d.(*ast.FuncDecl); ok && fn.Body != nil {
-						if words := cl5WordsIn(filepath.Base(pkg), fn.Body); len(words) > 0 {
-							out[filepath.Base(pkg)+"."+cl5FuncName(fn)] = words
-						}
+		for _, name := range names {
+			if strings.HasSuffix(name, "_test.go") {
+				continue
+			}
+			f, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range f.Decls {
+				if fn, ok := d.(*ast.FuncDecl); ok && fn.Body != nil {
+					if words := cl5WordsIn(filepath.Base(pkg), fn.Body); len(words) > 0 {
+						out[filepath.Base(pkg)+"."+cl5FuncName(fn)] = words
 					}
 				}
 			}
 		}
 	}
 	return out
+}
+
+// The finder itself: a function that uses a word is found, and a word of another package is not
+// taken for one of this.
+func TestCl5ThePlacesFinderFinds(t *testing.T) {
+	code := cl5PlacesInCode(t)
+	for _, want := range []string{"receiver.Receiver.NoteDoubt", "normalnode.CatchUp.begin", "daemoncli.giveBirth", "tornwitness.scan.birth", "normalnode.SharedJournals.Damaged"} {
+		if _, ok := code[want]; !ok {
+			t.Errorf("%s is not found", want)
+		}
+	}
+	if _, ok := code["retention.GrantFor"]; ok {
+		t.Error("the word unknown counts outside of normalnode")
+	}
+	if len(code) < 50 {
+		t.Errorf("only %d places", len(code))
+	}
 }
 
 func cl5FuncName(fn *ast.FuncDecl) string {

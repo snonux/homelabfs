@@ -325,11 +325,13 @@ func (r *Receiver) load(ctx context.Context, s record.OriginStream) (*copyState,
 	src, err := r.openCopy(ctx, c)
 	if err != nil {
 		c.state, c.err = StateFailed, err
+		r.noteDamaged(ctx, c, err)
 		return c, err
 	}
 	c.src = src
 	if err := r.reconcile(ctx, c); err != nil {
 		c.state, c.err = StateFailed, err
+		r.noteDamaged(ctx, c, err)
 		return c, err
 	}
 	if err := r.noteOpened(ctx, c); err != nil {

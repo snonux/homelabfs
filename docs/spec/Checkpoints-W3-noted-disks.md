@@ -6,6 +6,13 @@ a loss or the plan of `journal-repair-tail`. 2026-12-25, task cl5-l1 (`REVIEW-cl
 parts 2 to 5, and the owner's order of that day to turn the question round); **OPEN until
 reviewed**, and the repair stays for disposable data only.
 
+> **Summary (not normative; the text below decides).** What: the one rule by which
+> `journal-repair-tail` cuts a half frame, and why every other disk is refused.
+> When: before a change to the scan, the notes of a loss, the birth record or the plan.
+> Sections: the rule; the table of what a disk can hold; the loss without a trace (five
+> cases for the owner); the birth record; the places that learn of a loss or of damage
+> (one table, checked against the program text); the checks.
+
 ## The rule
 
 **Frame n at the cut end of a node's own journal was never secured by any node if all of
@@ -25,13 +32,14 @@ means "I never had it".
 - **The trace.** Before a daemon takes a frame for a copy after a loss or in a doubt, and
   before `--mark-lost` writes anything else, `replica-lost-v3` is made and synced into the
   journal root. Nothing ever removes it. So it is there from the first durable change of
-  any noting, whatever a power cut or a later loss leaves of the notes below it. That is
-  what the receiver does where it sees a loss. Three places see damage and do not come
-  there, and after one failed noting the other copies go on: case 2 of
-  [the loss without a trace](#the-loss-without-a-trace) is right, and it is open (Q1, Q2,
-  Q6; task `cl5-traces`). Also open (Q7): with a trace on the origin the plan refuses
-  before it prints the `journal-witness` line, so the operator is not told again to ask
-  the other nodes, of which one may have the frame.
+  any noting, whatever a power cut or a later loss leaves of the notes below it. Since
+  `cl5-traces` every place that learns of damage comes there
+  ([the places](#the-places-that-learn-of-a-loss-or-of-damage)): also an earlier journal
+  of the node itself that is damaged within (Q1) and a copy that is (Q6); and after a
+  noting that failed no copy takes a frame in that start, also not the others (Q2). What
+  is left of it is case 2 of [the loss without a trace](#the-loss-without-a-trace). With
+  a trace on the origin the plan still prints the `journal-witness` line, and says that
+  it is to find the frame and not for a repair (Q7).
 - **What goes out with this rule** (it was on `cl5-l1` only, never on `main`): the proof
   that a copy is younger than a noting, the list `noted-own`, the start that finished a
   noting, and the order of notes that the list needed. Each look of the review found one
@@ -56,12 +64,12 @@ origin or as a witness.
 
 | # | In the journal root | Scan | Start | Mark | Repair |
 |---|---|---|---|---|---|
-| 1 | no `replica-lost-v3` | no trace | nothing; a loss or doubt that the receiver sees makes row 2 before a frame is taken (not every one is seen: case 2 below) | makes row 2, notes, then the mark | **counts** |
+| 1 | no `replica-lost-v3` | no trace | nothing; a loss or doubt makes row 2 before a frame is taken (what is left: case 2 below) | makes row 2, notes, then the mark | **counts** |
 | 2 | the directory, empty (a noting cut after its first step; every note lost later) | trace | nothing | notes, then the mark | refuses for good |
 | 3 | notes of some journals, whole, as a temporary file only, or as an empty directory | trace (and `lost` for the journal in question) | nothing; the next loss or doubt notes the rest | notes the rest, then the mark | refuses for good |
 | 4 | notes and a whole mark | trace, `marked` | nothing | says that it is marked | refuses for good |
 | 5 | a mark that cannot be read | the disk cannot be read | nothing | refuses | refuses, by the file's name: move it away, keep it, mark again; row 3 after that |
-| 6 | a file where a note's directory belongs, or any other file that is no note | the disk cannot be read | a noting fails, the copy that lost takes no frame (the others do after a failed noting of a loss: Q2, case 2 below), and the error says what to do (P2) | refuses with the same words | refuses, by the file's name |
+| 6 | a file where a note's directory belongs, or any other file that is no note | the disk cannot be read | a noting fails, no copy takes a frame in that start (Q2), and the error says what to do (P2) | refuses with the same words | refuses, by the file's name |
 | 7 | `replica-lost-v3` is a file or anything else that is no directory | the disk cannot be read (Q4) | as 6, and the error says not to move it away alone | as 6 | refuses, by its name: move it away, keep it, and put an empty directory in its place, which is row 2 |
 
 What else lies on the disk (own journals, copies, whole, older, half or missing; one loss
@@ -143,10 +151,12 @@ that is there (`REVIEW-cl5-6.md`, Q3, and the owner's order of 2026-12-25).
   disk (the dataset not mounted, the journal set back to a snapshot alone) or by an
   older version leaves an incarnation without a `launch` file, and the disk refuses for
   good. What no program can tell is cases 3 and 4 above.
-- **An older version** does not know `birth-v1`: its daemon reads only its own trees and
-  leaves the directory alone, and its `journal-witness` and `journal-repair-tail` cannot
-  read such a disk ("a directory that this version does not know"). After it ran, the
-  disk is told apart by the missing `launch` file. The witness format is 9; a build
+- **An older version** does not know `birth-v1`. Its daemon writes nothing there and
+  removes nothing; on a root that has the record and no frame yet it installs no
+  authority (it takes the record for earlier data and waits), on one with frames it runs.
+  Its `journal-witness` and `journal-repair-tail` cannot read such a disk ("a directory
+  that this version does not know"). After it ran, the disk is told apart by the missing
+  `launch` file. *Not tried:* an older daemon on such a root; this is by its program text. The witness format is 9; a build
   before it refuses that, and this build refuses format 8, which did not ask.
 - **The operator's text.** A refusal says that the disk has no whole birth record or
   that it does not fit, that disks begun before this version have none, that the cut
@@ -165,7 +175,7 @@ the copy takes no frame until the next start.
 | Functions | What is learned | Who notes it, and before what |
 |---|---|---|
 | `receiver.Receiver.noteOpened`, `receiver.Receiver.noteLoss`, `receiver.copyState.unnoted` | a copy ends before a frame that this node confirmed | the receiver: trace and notes before the copy takes a frame; if that fails, every copy is closed and each later copy repeats the noting (Q2) |
-| `receiver.Receiver.load` | a copy does not open or does not fit its checkpoints: damaged within | the receiver: trace before any copy takes a frame, the damaged one stays closed (Q6); if the trace fails, as above |
+| `receiver.Receiver.load`, `receiver.Receiver.noteDamaged` | a copy does not open or does not fit its checkpoints: damaged within | the receiver: trace before any copy takes a frame, the damaged one stays closed (Q6); if the trace fails, as above |
 | `receiver.Receiver.NoteLost`, `receiver.Receiver.NoteDoubt` | the caller saw a loss in a closure checkpoint, or cannot read what the node confirmed | the receiver: trace before the caller lets a frame in; a failed doubt closes every copy |
 | `receiver.MarkLost`, `daemoncli.stoppedJournal.markLost` | the operator says that an own journal is short | `--mark-lost`, node stopped: trace first, then notes and mark |
 | `receiver.Receiver.openHeld`, `receiver.Receiver.releaseHeld` | the end of a copy is a cut write, with or without a confirmed frame behind it | cut and not confirmed: set aside, no loss; confirmed: `noteOpened` has made the trace before; other bytes come: the copy is closed |
@@ -173,13 +183,14 @@ the copy takes no frame until the next start.
 | `receiver.Receiver.TrimCopy`, `receiver.Receiver.trimmable`, `receiver.Receiver.loadDeparted` | a trim or the copy of a node that left failed | the copy is closed; nothing is taken after it; the next start's `load` judges the disk |
 | `receiver.Receiver.readManifest`, `receiver.decodePointer` | a resync stage or a checkpoint pointer does not decode | the open fails: `load` notes the damage; a stage is not installed |
 | `receiver.Receiver.Copy`, `receiver.Receiver.reaches`, `receiver.Receiver.Lost`, `receiver.Receiver.Refused` | readers ask what a copy that lost or was closed still gives | they report and refuse to read; the trace was made where the loss was learned |
-| `normalnode.CatchUp.begin`, `normalnode.CatchUp.openReceiver`, `normalnode.CatchUp.noteLost` | an earlier journal of this node does not open, or a closure checkpoint covers more than a copy has | the round: `NoteLost` for each short copy; `NoteDoubt` if the node's confirmations cannot be read, and if an own journal neither opens nor ends in one cut write (Q1); all before the receiver is given to the round, so before a frame |
+| `normalnode.CatchUp.begin`, `normalnode.CatchUp.openReceiver`, `normalnode.CatchUp.noteLost`, `normalnode.SharedJournals.Damaged`, `normalnode.SharedJournals.Torn` | an earlier journal of this node does not open, or a closure checkpoint covers more than a copy has | the round: `NoteLost` for each short copy; `NoteDoubt` if the node's confirmations cannot be read, and if an own journal neither opens nor ends in one cut write (Q1); all before the receiver is given to the round, so before a frame |
 | `normalnode.CatchUp.CopyExtent`, `normalnode.CatchUp.holds`, `normalnode.CatchUp.refusedCopies`, `normalnode.retiredState.refusedCopies`, `normalnode.CatchUp.adminCopies`, `normalnode.CatchUp.refusals`, `normalnode.CatchUp.inventory` | the round does not know all that the node confirmed, or a copy lost frames | they refuse to release, retire or serve and show it in the status; the trace was made at `begin` |
 | `normalnode.CatchUp.trimAll`, `normalnode.CatchUp.holdBut`, `normalnode.heldRoom.release`, `normalnode.heldRoom.sparesTrim` | the same, asked by retention | nothing is trimmed and room is held; no trace of their own |
 | `normalnode.damaged`, `normalnode.checkpointer.retire`, `normalnode.contradiction` | a closure checkpoint on the disk is damaged or contradicts the node's view | this node publishes and retires nothing any more in this start; no trace: the checkpoint store is no journal, and a witness reads it whole or cannot be read |
 | `normalnode.Node.installAtStart`, `normalnode.Node.lookForEarlierData`, `normalnode.earlierScan.frame`, `normalnode.earlierScan.refusal`, `normalnode.slotOf`, `normalnode.heldReason`, `normalnode.recoveryRefused`, `normalnode.roleState.begin` | the start finds data on the disk that the authority to be installed does not cover, or a frame that does not decode | the authority is not installed, so no frame is taken; no trace |
-| `normalnode.diskLook.file`, `normalnode.sealedDisk.read`, `recovery.Machine.verify`, `recovery.ScanStream`, `recovery.readFrame` | the takeover's survey reads a journal that is damaged or of an unknown authority | the survey fails and nothing is taken over; no trace: the node writes no frame from it |
+| `normalnode.diskLook.file`, `normalnode.diskLook.frames`, `normalnode.sealedDisk.read`, `recovery.Machine.verify`, `recovery.ScanStream`, `recovery.readFrame` | the takeover's survey reads a journal that is damaged or of an unknown authority | the survey fails and nothing is taken over; no trace: the node writes no frame from it |
 | `daemoncli.runRepairTail` | the older tail repair finds an end that is no cut write | it refuses; node stopped |
+| `daemoncli.stoppedJournal.cutOf`, `daemoncli.stoppedJournal.shortJournal` | `journal-repair-tail` looks for the cut end of an own journal, for the plan or for the mark | an end that is more than one cut write is refused; node stopped, and only `--mark-lost` writes (the trace first) |
 | `tornwitness.unread`, `daemoncli.stoppedJournal.controlRecords`, `daemoncli.stoppedJournal.promises`, `daemoncli.incarnations` | the witness or the plan cannot read or place something on the disk | no witness and no plan: the disk is in no repair while that is so; node stopped, nothing written |
 | `daemoncli.replicationServe.launched`, `daemoncli.giveBirth`, `daemoncli.noteLaunch` | a start on a journal root that is new, or that is not (begun again, emptied, not mounted, of an older version) | the start: `born` on a new root only, `launch` only beside a whole `born`, both before a frame; else nothing, and the disk refuses by itself |
 | `tornwitness.scan.birth`, `daemoncli.stoppedJournal.scan`, `daemoncli.stoppedJournal.checkBirth` | the disk has no birth record, or one that does not fit the node | the witness and the plan refuse the disk, with the operator's text |
@@ -205,6 +216,16 @@ Not in the program text, so in no row: a loss that leaves whole files (case 1 ab
   commands: the witness of that node, the plan that asks it, and the plan of a node that
   holds the row itself. It fails if a row of the table is not made (Q4).
 - The real commands: `TestCl5*`, `TestRcl5*`, `TestRcl6*` in `internal/daemoncli`; the tests that asked
-  for a repair on a noted or marked node are turned round and say so. Format 8 against the
-  builds before it, both ways: `TestCl5Format8AndOlderBuilds` and the three older guards
-  (`HFS_CL5_OLD`).
+  for a repair on a noted or marked node are turned round and say so. Format 9 against the
+  builds before it, both ways, on disks with the birth record and without:
+  `TestCl5Format8AndOlderBuilds` and the three older guards (`HFS_CL5_OLD`).
+- The birth record (`cl5_birth_test.go`): `TestCl5TheFirstStartMakesTheBirthRecord` (the
+  real start, and a repair on what it made), `TestCl5AStartThatIsNotTheFirstMakesNoBirthRecord`
+  (a root with entries; an empty root of a node that started before, which is Q3 with a
+  start), `TestCl5DisksWithoutABirthThatCounts` (thirteen disks, each as a witness and as
+  the origin). The fixtures of all other tests get their record from the product's own
+  function (`catchUpCluster.born`), and a test that sets a root back by copying it writes
+  the record for the new file (`cl5SameDisk`), which stands for the same disk.
+- The places: `TestCl5EveryPlaceThatLearnsOfALossIsInTheTable`. The cures:
+  `TestRcl6Q1_*`, `TestRcl6Q2_*` (Q2 and Q6), `TestRcl6Q3_*`, `TestRcl6Q7_*`,
+  `TestRcl6bR1_*`, in the reviewer's form again.

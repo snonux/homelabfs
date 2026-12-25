@@ -105,6 +105,7 @@ type catchUpRound struct {
 	// unknown is why not every earlier stream of this node is known; nil when
 	// all are.
 	unknown error
+	damaged error // one of them neither opens nor ends in one cut write: a doubt about the whole disk (Q1)
 	// torn are the earlier journals with a cut end. Their whole frames are sent and their
 	// checkpoints read. For everything else they are among the unknown ones.
 	torn     []delivery.Held
@@ -292,6 +293,7 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 		if r.torn, err = c.journals.Torn(ctx, a, c.self.Node, c.roles.Journal); err != nil {
 			return err
 		}
+		r.damaged = c.journals.Damaged(ctx, a, c.self.Node, c.roles.Journal)
 	}
 	if slices.Contains(r.volume.Replicas, c.self.Node) {
 		if err = c.openReceiver(ctx, a, r); err != nil {
@@ -353,7 +355,7 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 		return err
 	}
 	c.reportCuts(rcv)
-	c.noteLost(ctx, a, r, rcv, cuts, unread)
+	c.noteLost(ctx, a, r, rcv, cuts, errors.Join(unread, r.damaged))
 	var lost error // all in one report: the log shows only a few of an operation
 	for _, l := range rcv.Lost() {
 		held := ""

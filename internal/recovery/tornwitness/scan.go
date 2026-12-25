@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path"
@@ -291,8 +292,12 @@ var trees = []string{"origin-v3", "replica-v3", "replica-quarantine-v3", "replic
 
 func (s *scan) directory(ctx context.Context, dir string) error {
 	entries, err := readEntries(ctx, s.root, dir)
-	if err != nil && dir == "." && strings.Contains(err.Error(), lostTree) { // a link in the place of the trace
+	var entry *fs.PathError // the entry that could not be looked at, a link for one, by its own name (R1)
+	switch {
+	case err != nil && dir == "." && errors.As(err, &entry) && entry.Path == lostTree:
 		return unread(lostTree, errors.Join(errors.New(NoTraceDirectory), err))
+	case err != nil && dir == "." && entry != nil && entry.Path != "." && entry.Path != "":
+		return unread(entry.Path, fmt.Errorf("this entry of the journal root is a link or cannot be looked at. What to do: stop this node, move %s out of the journal root, and keep it; change nothing else there: %w", entry.Path, err))
 	}
 	if err != nil {
 		return unread(dir, err)

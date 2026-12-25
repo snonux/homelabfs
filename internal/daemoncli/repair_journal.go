@@ -35,8 +35,9 @@ Check first:
   - replication was stopped on every node before the first witness was made, and
     has not run on any of them since. A start of this node shows, one of another
     node does not: compare the times and starts above;
-  - no node's disk was replaced, emptied or set back to an older snapshot. Such
-    a disk knows of nothing, and its witness looks clean;
+  - no node's journal and control directory were set back together to an older
+    snapshot or to a copy made with zfs send, and no node was set up again under
+    its old name. Such a disk knows of nothing, and its witness looks clean;
   - the datasets do not have sync=disabled, and zpool status shows no errors;
   - every layer below keeps a flush (bhyve virtual disks: not verified);
   - a kill, a power cut or a full dataset explains the half frame;
@@ -44,16 +45,18 @@ Check first:
     memory alone can be this frame. Compare its operation with your clients.
 
 OPEN, and why this command is for disposable data only (REVIEW-cl5-6.md). The plan
-is made because no disk has a record of a loss. It throws a write that was
-confirmed as safe out of this journal for good, and no check here sees it, if:
+is made because no disk has a record of a loss and every disk has the birth
+record of its node. It throws a write that was confirmed as safe out of this
+journal for good, and no check here sees it, if:
   1. a node's disk lost data and nothing was written down: its program did not
      notice, or the power went or the disk was full before the record was safe,
      or the disk later lost that record too;
-  2. a node's program noticed damage and only said it in its log (a journal of
-     its own or a copy damaged within; a record that could not be written);
-  3. an older version of the program ever ran on a node's disk after a loss;
-  4. a disk that was asked was not that node's disk as it was: replaced, emptied,
-     its journal dataset not mounted, or set back to a snapshot or to a copy;
+  2. a node's program noticed damage, could not write it down, and the damage
+     was gone at its next start;
+  3. a node's journal and its control directory were set back together, to a
+     snapshot or to a copy on another host that keeps the file numbers;
+  4. a node was set up again under its old name, with a new control directory
+     and a new journal;
   5. all nodes failed at the same moment and the write was acknowledged from
      memory alone.
 Look at every node by hand before you confirm: its log, its mounts, its status.
@@ -291,11 +294,15 @@ func (j *stoppedJournal) plan(ctx context.Context, end *segment.OwnCutEnd, files
 	if p.Witnesses, err = j.readWitnesses(q, files); err != nil {
 		return p, err
 	}
+	missing := j.missing(p.Witnesses)
 	if err := errors.Join(p.emergency(), p.named(), p.lost()); err != nil {
+		if len(missing) > 0 { // the others are asked all the same: one may have the frame (Q7)
+			err = errors.Join(err, j.askWitnesses(output, p, missing, true))
+		}
 		return p, err
 	}
-	if missing := j.missing(p.Witnesses); len(missing) > 0 {
-		if err := j.askWitnesses(output, p, missing); err != nil {
+	if len(missing) > 0 {
+		if err := j.askWitnesses(output, p, missing, false); err != nil {
 			return p, err
 		}
 		return p, fmt.Errorf("%w: a witness of %d other nodes is missing", ErrJournalRefused, len(missing))
@@ -569,15 +576,28 @@ func countOf(starts string) string {
 	return count
 }
 
-func (j *stoppedJournal) askWitnesses(output io.Writer, p journalPlan, missing []fsapi.UUID) error {
-	_, err := fmt.Fprintf(output, `%s
-Nothing on this node's disk names it. Every other node has to answer too. Stop
+// askRefused is askWitnesses for a plan that is refused whatever the others say (REVIEW-cl5-6.md,
+// Q7): one of them may still have the frame whole, and only its answer shows that.
+const askRefused = `This journal is not repaired, whatever the other nodes say: the reason is below.
+One of them may still have this frame whole, and only its answer shows that. To
+find it, stop replication on all nodes, run this on each of the nodes below, and
+read "found" in the file that it writes:`
+
+const askForPlan = `Nothing on this node's disk names it. Every other node has to answer too. Stop
 replication on all nodes, and leave it stopped until the repair is done. Then run
-this on each of the nodes below, and bring the file that it writes here:
+this on each of the nodes below, and bring the file that it writes here:`
+
+func (j *stoppedJournal) askWitnesses(output io.Writer, p journalPlan, missing []fsapi.UUID, refused bool) error {
+	intro, then := askForPlan, "\nThen run this command again with --witness WITNESS for each file."
+	if refused {
+		intro, then = askRefused, "\nThe journal stays as it is; a frame that another node has is not lost."
+	}
+	_, err := fmt.Fprintf(output, `%s
+%s
 
   homelabfs journal-witness --config FILE --disposable-validation --stream %s --sequence %d --end %s --origin-starts %s > WITNESS
 
-`, p.head(), tornwitness.StreamText(p.Question.Stream), p.Question.Sequence, p.Question.End, p.Question.Starts)
+`, p.head(), intro, tornwitness.StreamText(p.Question.Stream), p.Question.Sequence, p.Question.End, p.Question.Starts)
 	for _, id := range missing {
 		note := ""
 		if slices.Index(j.peers, id) >= j.listed {
@@ -588,7 +608,7 @@ this on each of the nodes below, and bring the file that it writes here:
 		}
 	}
 	if err == nil {
-		_, err = fmt.Fprintln(output, "\nThen run this command again with --witness WITNESS for each file.")
+		_, err = fmt.Fprintln(output, then)
 	}
 	return err
 }
