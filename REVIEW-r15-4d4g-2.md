@@ -8,9 +8,9 @@
 > (e8ae0f48, K1, X1b, X2b), 2g (2101cdd7, slice 3a: the recovery reads an own write), 2h
 > (bb51bb23, slice 3b: the successor's images take the own writes; K2; in
 > [REVIEW-r15-4d4g-3.md](REVIEW-r15-4d4g-3.md)).
-> Part 2i (2e942160, slice 3c, the pin) is in that file too.
-> **Open at the end of 2i:** P4 and P5 (both before a daemon sets runs). Z1, K3 and P3
-> are met (2i). K2, Y1 and Y2 are cured, X2c is met by the text (2h).
+> Parts 2i (2e942160, slice 3c, the pin) and 2j (649a1120) are in that file too.
+> **Open at the end of 2j:** P4, N1 and W1 (before a daemon sets runs), T2 (text); see
+> that file's summary. P5 is cured (2j). Z1, K3 and P3 are met (2i). K2, Y1 and Y2 are cured, X2c is met by the text (2h).
 > **Of part 1:** S1 was cured before part 2 (on main with part 1). M1, R1 and R2 were
 > cured by part 2 and looked at there. T1 (what no test shows: `RESULT_ACCEPT`, the
 > certificate at B, the limit of eight frames) was due with part 2, which brought tests

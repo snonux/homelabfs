@@ -1,12 +1,13 @@
-# Review of r15 slice 4d-4g, parts 2h and 2i
+# Review of r15 slice 4d-4g, parts 2h to 2j
 
 > **Summary (not normative; the text below decides).** Continued from
 > [REVIEW-r15-4d4g-2.md](REVIEW-r15-4d4g-2.md). Read it for the verdict on slices 3b and 3c.
 > Sections: 2h (bb51bb23, slice 3b and K2: PASS with Z1, K3), 2i (2e942160, slice 3c, the
-> pin: PASS with P4, P5).
-> **Open at the end of 2i:** P4 (nothing ends a pin on a B that is not A) and P5 (another
-> launch of B under the old authority pins nothing), both before a daemon sets runs.
-> Z1, K3 and P3 are met (2i).
+> pin: PASS with P4, P5), 2j (649a1120: PASS with N1, W1, T2).
+> **Open at the end of 2j:** P4 (nothing ends a pin on a B that is not A; settled as
+> text, a condition of the key), N1 (a launch with an empty copy pins nothing later),
+> W1 (`PartnerWait` and the looks), all before a daemon sets runs; T2 (text). P5 is
+> cured (2j). Z1, K3 and P3 are met (2i).
 
 # Part 2h: slice 3b, what a successor shows over own writes; K2 (bb51bb23)
 
@@ -231,3 +232,78 @@ that a choice in B's seal names by its hash and that grant's results.
 My three tests once without `-race`, with my tests of the stops of 2f and 2h: pass.
 golangci-lint 2.15.0, strict, on `internal/normalnode`: 0 issues. `gofmt`, `go vet`: clean.
 None starts a goroutine of its own; the trim world waits with its own `until`.
+
+# Part 2j: P5, P4 as text, the full pin's end and A's wait for its partner (649a1120)
+
+Subject: `r15-one-order-4d4g3c-p4`, 652d491e..649a1120 (fbcd0434 P5; bbeb670d P4 as text
+and the full pin's end; 649a1120 `PartnerWait`). Tests: branch
+`r15-review-4d4g3c-p4-tests` (22a48dfb), file
+`internal/normalnode/review_4d4g3c_p4_test.go`. No product code changed. Host: `vm`.
+
+## Verdict
+
+**PASS with conditions.** **P5 is cured.** **P4 is settled as text**, and I take it so:
+the text says who writes a checkpoint, that nothing carries it to B, where the pin then
+ends, and it makes the transfer a condition of the key (part 6, item 8, 4d-6) and of
+`RoleConfig.runs`. P4 stays open under that name until the transfer exists.
+
+**By default one thing runs that did not:** `checkHolder` now notes at each look since
+when the open slot is seen (`noteSeen`: one atomic store), on every node with the client
+path, also without runs. Nothing reads it without runs: `PartnerWait` returns nil first,
+and no daemon calls it. No byte, order or answer changes.
+
+| | What | Due |
+|---|---|---|
+| N1 | A launch of B's node that finds its copy of A's stream empty at its first look (a lost disk) notes the end 0 and from then on pins nothing of what it copies, under the old authority and under the successor. The rule's reason, "what a launch before released is below it", does not hold for a disk that is filled again. That launch runs no trim today. | With the task that lets such a launch take a round; before a daemon sets runs |
+| W1 | `PartnerWait` speaks only from looks at the holder. An A without the client path has none but the sweep at a stop, so there it names nothing however long the writer hangs (N2). At a stopped A no look goes through, so it keeps saying that a B with room ends the wait, beside `RestartWait`, which says that only a restart does (N3). It compares with the constant `slotHolderWait`, not with `ClientOptions.HolderWait`, and nothing in a daemon shows it. | With the key that sets runs, when the status goes to the admin socket |
+| T2 | Part 9, item 4 says that behind A's release "B's copy is then the only journal" with the frames. C copies A's stream too and has them until its own trim, which no pin holds. "May be the only one" is right. | With the next change of that text |
+
+## P5, with each other launch of B's node
+
+`TestLook3cP5TheOtherLaunchesOfBsNode`, real disks: an own write is answered and released,
+A and B lose their power. The new launch of B's node without an authority pins nothing;
+under the old authority it has no roles of B, looks at the pin (`pinsCopy`) and keeps
+the whole copy up to the end of its first look, also when the copy grows or is asked
+with a shorter end; under the successor it keeps the whole copy of the old stream. C
+pins nothing of A's stream. `TestLook3cTheLaunchesOfBAndThePin` of 2i no longer logs
+its finding. With a copy that was empty at the first look: N1.
+
+Read: the new `|| local != a.OwnerPartner` keeps a launch that the authority does not
+name away from the receipts even if it had roles, which `joinOrder` does not give it.
+
+## Is the text of P4 right, and can B drop its copy another way
+
+- Right: only the sequencer writes the closure's checkpoint, on its own disk; a release
+  of A names a digest and carries no bytes; `receiver.AdvanceResync` has no caller that
+  drives it. `TestOnlyACheckpointOnBsOwnDiskEndsBsPin` read, not run. Too strong: T2.
+- Every trim of a copy that unlinks frames goes through `gcTrim.runCopy`, which asks
+  `partnerPins` before it decides; that holds for a departed and an earlier copy too.
+  Before the pin runs only `cleanup`: intents, spooled files and superseded anchors, no
+  frame. The notes of a loss that came with main write files and unlink none; a
+  conflict moves the other frame to quarantine. So with runs nothing on this branch
+  lets B drop pinned frames. Without runs, as every daemon is, B trims its copy by A's
+  checkpoint as before, and there are no own writes.
+
+## A wait that is named although nobody waits, or not named although a writer hangs
+
+`TestLook3cP4TheWaitForThePartnerAndTheLooks`, with a clock of the test: no name without
+a look (N2); none at the first look, none one nanosecond before the holder's wait, the
+name with B's node at it, and no `RestartWait`. With the messages back the write is
+answered; the name stays until the next look and is gone with it, as the text says.
+`TestLook3cP4TheWaitForThePartnerAtAStoppedA`: N3.
+
+Read: the name needs the last look's own slot of this launch and the same serial in
+`seen`, so a run's slot or another origin's is never named, and a new authority drops it.
+The sentence "A's origin has sent what it has" is said whenever the origin is not
+blocked; the status cannot know that B has the frames.
+
+## Not checked
+
+The author's long runs. `TestAtAFullPinTheRoleFillsAndEveryWriterBehindWaits` and
+`TestOnlyACheckpointOnBsOwnDiskEndsBsPin` beyond reading. The summary of part 6.
+
+## Runs
+
+My three tests and those of 2i once without `-race`: pass. golangci-lint 2.15.0, strict,
+on `internal/normalnode`: 0 issues. `gofmt`, `go vet`: clean. No goroutine and no sleep
+of their own; the clock is the test's.
