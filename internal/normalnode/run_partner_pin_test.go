@@ -512,18 +512,35 @@ func fullPinSeen(t *testing.T, r *runWorld, room int) {
 	if held := len(r.partner().Writes().Retained()); held != room {
 		t.Fatalf("B's role holds %d slots, and has room for %d", held, room)
 	}
+	aNamesItsPartner(t, r)
+}
+
+// aNamesItsPartner: with an own slot open that B does not accept, A's status names the wait
+// for its partner, and no wait that only a restart ends.
+func aNamesItsPartner(t *testing.T, r *runWorld) {
+	t.Helper()
 	a := r.nodes[roleA].r
 	if err := a.RestartWait(); err != nil {
 		t.Fatalf("A names a wait that only a restart ends: %v", err)
 	}
-	// A's status names the wait from its next look at the holder on: which slot, since
-	// when, and which partner it waits for.
+	// A's status names the wait once two looks at the holder, the holder's wait apart, saw
+	// the slot open: which slot, since when, and which partner it waits for.
 	at := time.Unix(1700000000, 0).UTC()
-	if err := r.closure().checkHolder(func() time.Time { return at }, time.Hour); err != nil {
-		t.Fatal(err)
+	look := func(now time.Time) error {
+		t.Helper()
+		if err := r.closure().checkHolder(func() time.Time { return now }, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		return a.PartnerWait()
+	}
+	if wait := look(at); wait != nil {
+		t.Fatalf("at the first look A names a wait: %v", wait)
+	}
+	if wait := look(at.Add(slotHolderWait - time.Nanosecond)); wait != nil {
+		t.Fatalf("before the holder's wait is over A names a wait: %v", wait)
 	}
 	h, _ := r.closure().machine.Holder()
-	wait := a.PartnerWait()
+	wait := look(at.Add(time.Minute))
 	if wait == nil || !errors.Is(wait, fsapi.Unavailable) {
 		t.Fatalf("A's status names no wait for B: %v", wait)
 	}
@@ -531,13 +548,6 @@ func fullPinSeen(t *testing.T, r *runWorld, room int) {
 		if !strings.Contains(wait.Error(), part) {
 			t.Fatalf("A's wait lacks %q: %v", part, wait)
 		}
-	}
-	later := at.Add(time.Minute)
-	if err := r.closure().checkHolder(func() time.Time { return later }, time.Hour); err != nil {
-		t.Fatal(err)
-	}
-	if now := a.PartnerWait(); now == nil || !strings.Contains(now.Error(), at.Format(time.RFC3339)) {
-		t.Fatalf("a later look changed since when A waits: %v", now)
 	}
 	for _, other := range []int{roleB, roleC} {
 		if err := r.nodes[other].r.PartnerWait(); err != nil {

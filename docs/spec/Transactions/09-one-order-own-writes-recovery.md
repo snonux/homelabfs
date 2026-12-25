@@ -109,10 +109,14 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      releases nothing, so its ordinary role fills with A's own writes; when it is full B refuses the
      next one behind A's grant, A's slot stays open, and every writer behind it waits. No answered
      write is lost and none is shown that was not answered. B's status and B's release say `PIN_FULL`
-     with the bytes and the bound, and B's carrier names the room of its role; A names no wait
+     with the bytes and the bound, and B's carrier names the room of its role. A's status names the
+     wait for its partner (`Replication.PartnerWait`, `WAITING(owner-partner)`): which own slot is
+     open, since when A's looks at the holder see it open, and which node B is. It speaks once the
+     slot has stayed open between two looks for as long as the others wait behind a slot, it is one
+     look old, and it is no `RestartWait`: a B with room ends it
      (`TestAtAFullPinTheRoleFillsAndEveryWriterBehindWaits`). The operator raises the bound of that
-     B and starts it again, or makes a takeover. That A says nothing there is open: A should ask for
-     B's room before the grant (part 8, item 4), and name the wait.
+     B and starts it again, or makes a takeover. Still open: that A asks for B's room before the
+     grant (part 8, item 4), so that the slot does not open at all.
    - B's launch that ends takes the receipts with it; its copy on disk stays. A new launch of B is a B
      that is lost for its roles (part 8, item 4), and its disk is then a journal copy of A like that of any
      other replica: it proves what it has, and its missing end is not a proof of anything.
@@ -233,8 +237,9 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
        every trim of a journal under runs, costs the next recovery its proof, never its safety. One
        more reason why no daemon sets runs.
      - On a B that is not A nothing brings a checkpoint to B's disk, so there the pin ends with the
-       authority only (item 4, P4). A daemon that sets runs needs the resync of a replica first, or
-       it reaches `PIN_FULL` at every B.
+       authority only (item 4, P4). No daemon may set runs before the resync of a replica brings
+       A's checkpoint to B's disk, or it reaches `PIN_FULL` at every B; that is a task of its own,
+       and a condition of the key (part 6, item 8, 4d-6).
      Tests: `TestBPinsItsCopyOfAsStreamFromTheOldestReleasedSlot`,
      `TestTheTrimOfBsCopyOfAsStreamTakesThePin`, `TestACheckpointOfAsClosureOnBsDiskEndsThePin`,
      `TestThePinOfALaunchThatDoesNotKnowEndsAtTheCopysEnd`,
