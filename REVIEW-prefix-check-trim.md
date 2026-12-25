@@ -70,3 +70,43 @@ In my test with the trim off no segment changed its place, no name in the cursor
 - They catch a broken cure: without the read lock `TestPrefixCheckInsideATrim` fails, and with every miss forgiven the loop never ends.
 - `python3 tools/quickset.py` on `c59aa93a`, which holds `9bed4c3f`, with golangci-lint 2.15.0 and shellcheck 0.11.0: PASS, 217 s.
 - Not run: the author's 200 repeats and package runs, the full suite, anything on ZFS, FreeBSD or the lab.
+
+# Second part: `prefix-check-pace` at `9400a49e` (R1 and R2, task 2m5)
+
+**Verdict: PASS with one small condition.** R1 and R2 are cured, and the branch can merge. The author's long runs were still going, so this judges the code. My tests are on `prefix-check-pace-review-tests` (`9a7c5732`). No product code was changed.
+
+| | What | Due |
+|---|---|---|
+| R3 | The spec's bound for a pass leaves out that each wait wakes up a little late, and that now adds up | one sentence, with the next change of that spec part |
+
+## The attacks
+
+| Attack | Result |
+|---|---|
+| A late pass reads the rest in one burst | No. Two reads are never closer than `min(BusyInterval, Pass / pieces)`, also on an idle volume, also when the process stood still for a day |
+| The guaranteed share under load | Stays: one piece per `BusyInterval`, also with a period of one nanosecond |
+| Nothing right after the open, the last piece by the end | Stays. The first piece comes one interval after the start, and the last one at the end if the time is enough |
+| Segments that fall away, are added or grow, in every order | 1,000 random passes with load and pauses mixed in, and 18 passes on a real volume with SEALs and trims inside them, a third of them with the trim off. Each keeps the bound of the spec, and no segment that stays is left out |
+| A segment that grows between the plan and the open | The pieces that were not planned come right after the end of the period, one `BusyInterval` apart. They are not spread over a new period |
+| A period shorter than its pieces need | Idle, the pass takes its period; under load, one `BusyInterval` for each piece |
+| A clock that jumps | Ahead, it is like a process that stood still. Back, the pass still ends at its end. A change of the wall clock does neither, because every time in a pass carries the monotonic reading |
+
+The new count takes the tail's lock once for each segment that is left, so at the limit of 1,024 segments about half a million times in a pass, spread over the period. That does not hold up a commit.
+
+**With the trim on and off** the text of the spec is what the code does, but for R3. Its numbers are right too: 1.6 s for a segment of 1 MiB, 26 s for one of 16 MiB, and 190 MiB for the largest journal that is read at `BusyInterval`. The three sentences of R2 are now true.
+
+## R3: late wake-ups add up
+
+Before, an idle pass was timed from its start, so a wait that ended late cost nothing. Now each wait counts from the last read. That is right, because it is what prevents the burst. But where `Pass / pieces` is at or below `BusyInterval`,
+no slack is left to take the delay.
+
+**Steps:** a journal of 190 MiB (3,000 pieces), idle, and each wait ends 1 ms late. The pass takes 303 s, and the spec says at most 300.1 s. With 100 pieces it is 300.001 s. At 1 GiB it is 316 s, far below the 27 minutes that the spec allows there.
+
+It is one delay for each piece and no more, so it is harmless. The spec could say that each piece may also add the time by which its wait ends late. Under load it was like this before. Test: `TestPassPaceLateWakeUpsAddUpOnce`.
+
+## Checks
+
+- My six tests pass with `-race`, three to five times. All go by a clock of their own.
+- A pace without the smallest distance and one without the guaranteed share both make them fail. A pace that plans only once does not: it still keeps the upper bound. By reading, the author's turned test of R1 catches that one, because it wants the exact period.
+- `python3 tools/quickset.py` on `9a7c5732`, which holds `9400a49e`: not finished when this was pushed.
+- Not run: the author's long runs, the full suite, anything on ZFS, FreeBSD or the lab.
