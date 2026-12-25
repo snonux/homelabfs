@@ -252,7 +252,7 @@ class DeadMan(tw.Real):
 
         def beat(first):
             env = dict(self.env, PATH='%s:%s' % (self.r.tmp / first, self.env['PATH']))
-            return subprocess.Popen(['dash', str(self.rundir / 'bin/nfs7-serve.sh'), 'heartbeat', '--run', tw.RUN, '--name', tw.NAME, '--apply'],
+            return subprocess.Popen([*tw.SH, str(self.rundir / 'bin/nfs7-serve.sh'), 'heartbeat', '--run', tw.RUN, '--name', tw.NAME, '--apply'],
                                     env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         writers = [beat('slow-mv')]
         time.sleep(0.5)
