@@ -27,7 +27,7 @@ connection. Kinds 49 to 55 are reserved for this task; 52 to 55 have no meaning 
 | 51 `StepRefusal` | `Ask uuid`; `Attempt uuid`; `Step u16`; `Verdict u8`; `Reason u16`; `Predecessor Hash` (zero if it is about none); `Epoch u64`; `Term u64`; `Kept u64`; `Own u64`; `Waiting u64`; `Detail string` (max 1,024 bytes) |
 
 - **Header.** `Authority` is the first predecessor of the request and `Closure` its closure. It is **not** the installed authority: the receiver may have none, or one
-  that its floor closes. A node that knows the predecessor ends the session if the closure is another. Sender, receiver and session are those of the takeover session. Kinds 50 and 51 carry the same authority and closure.
+  that its floor closes. A node that knows the predecessor ends the session if the closure is another, but [only for an asker whose right is shown](16-the-steps-at-a-serving-node.md#the-session-at-the-node). Sender, receiver and session are those of the takeover session. Kinds 50 and 51 carry the same authority and closure.
 - **`Ask`** is fresh for each message and only pairs it with its reply. The identity of a request is its key (attempt, step, node of `To`) with its bytes;
   a repeat is a new `Ask` with the same rest. A second reply to one `Ask`, or a reply to none, ends the session.
 - **Cluster** is that of the session, and goes into the request's digest.
@@ -143,7 +143,7 @@ In this order. All before 10 has no effect.
 9. The rest of the [comparison](#who-may-ask): trigger, predecessors, members, counters, reservations. Then the door is asked once more for an emergency, as etcd was read meanwhile.
 10. The rights under all named predecessors stop. The step runs. The answer is stored and synced, then sent.
 
-The node waits at 4 today, until the asker's time ends; `BUSY` at once comes with slice 6i.
+The node waits at 4 today, until the asker's time ends; `BUSY` at once comes with slice 6i-3. The closure in the header is compared after 3, [and not at 1](16-the-steps-at-a-serving-node.md#the-session-at-the-node).
 
 ## The registry revision
 
@@ -272,6 +272,13 @@ Slice 6a. Every answered step has stopped the rights under the predecessors that
 - **The node runs on** as one without an authority. With the key the reason is `GATES_STOPPED` or `ANSWER_UNREADABLE`, and it completes its floor, so that it can take a promise. Without the key each try to install says why in the log, and the start touches no promise floor.
 - What it could not read without the key it reads again at the next try; with the key it stays unread until the next start, as for the attempt that it blocks.
 
+### No older build
+
+C33. **A build before slice 6a knows nothing of stored answers.** On the control root of a node that answered a `D3` it installs the old authority and has all its rights again, with the key and without; no code can cure that. So:
+
+- **Before the first ask,** every node of the cluster runs a build with 6a to 6j, and only then the key is set, on any node. That is the upgrade order.
+- **After it** none of these nodes goes back to a build before 6a, not even for a try, as long as there is a directory `participant-v1` in its control directory. An older binary, an older image of the guest, and a copy of the control directory from before the answer all come to the same.
+
 ## The one door
 
 Slice 6b. Every ask goes to the steps through one door, `participant.Door`, whoever sends it: a session, or the controller at its own node. The door asks first [who asks](#who-may-ask), and none is made without a reader of etcd. Then, for the controller of the attempt, in this order:
@@ -281,7 +288,7 @@ Slice 6b. Every ask goes to the steps through one door, `participant.Door`, whoe
    **An emergency that begins while the daemon runs is not seen yet (C40):** the gate of the daemon gets its policy once, at the start, so the door stays open until the next start, as the gate does for normal frames. [Slice 6j](13-building-the-messages.md#the-slices-of-step-6) ends that before a daemon answers any ask.
 2. **An install shuts the door** (C28). Every way to an authority shuts it first, a transition too, then looks for a [stored answer](#a-stored-answer-holds-the-node), and only then installs. An ask in that time is refused before any look at the node: `BUSY`, with the install in `Detail`.
    The other way round, an ask that runs keeps the install out. Neither waits for the other: the install is tried again, and the node says `BEING_ASKED`.
-3. **A node with an authority has no steps** until 6i: `PERSON(other)`. After an install the steps are gone; after one that failed they are there again.
+3. **A node with an authority has no steps** until [slices 6i-5b and 6i-6](16-the-steps-at-a-serving-node.md#the-door-of-a-serving-node): `PERSON(other)`. After an install the steps are gone; after one that failed they are there again.
    The door gets steps only if no authority is installed, and that is looked at under the lock that every install holds (C38): an install that failed may end after a transition put another authority in place.
 
 **An ask that stopped rights holds its launch, also without a stored answer.** What was stopped stays stopped, so this launch does not install that authority again (`GATES_STOPPED_UNANSWERED`). The next launch asks the disk only: nothing was answered.

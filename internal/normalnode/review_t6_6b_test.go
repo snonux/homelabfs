@@ -139,6 +139,11 @@ func TestReviewT66bShowsRepeatsKeepASuccessorOut(t *testing.T) {
 
 // Asks and installs at the same moment, by both ways: never an answer and an authority of the
 // same launch, and nobody waits for the other.
+//
+// KNOWN RARE RED until slice 6i-3 (docs/spec/Takeover/16-the-steps-at-a-serving-node.md, "The place,
+// and who goes first"): under load asks and the two installs can refuse each other until all have
+// spent their tries. It then says "installed false with 0 answers given and 0 stored", about 1 run
+// in 60 on a busy machine, on main too. Nothing false was said. Any other message is a real fault.
 func TestReviewT66bAskOrInstall(t *testing.T) {
 	asked, installs := 0, 0
 	for round := range 60 {
