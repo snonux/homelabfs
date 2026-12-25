@@ -181,7 +181,8 @@ func (r *closureRuns) reserved(authority record.Hash) *restartWait {
 }
 
 // RestartWait reports that this process can never be A again, because the view of a
-// released closure stays reserved for a transaction, or nil. The install that is refused
+// released closure stays reserved for a transaction, or that A stands still under this
+// authority behind an own slot that nobody here can end (ownWait), or nil. The install that is refused
 // for it says the same. It holds no lock while it asks the roles, and they take theirs alone.
 func (r *Replication) RestartWait() error {
 	r.mu.Lock()
@@ -196,6 +197,9 @@ func (r *Replication) RestartWait() error {
 	var wait *restartWait
 	if errors.As(roles.heldErr(), &wait) {
 		return wait
+	}
+	if w := roles.ownWait(hash); w != nil { // an own slot of A that nobody here can end
+		return w
 	}
 	return nil
 }

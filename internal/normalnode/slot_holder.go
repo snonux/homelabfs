@@ -29,6 +29,7 @@ type slotHold struct {
 	serial uint64 // of the slot seen last, 0: none was open
 	since  time.Time
 	late   atomic.Pointer[sequencer.Holder] // set once it was open for too long
+	open   atomic.Pointer[sequencer.Holder] // the slot that was open at the last look, for ownWait
 }
 
 // checkHolder denies what waits behind a slot that has been open for limit. The
@@ -45,6 +46,10 @@ func (c *closure) checkHolder(clock func() time.Time, limit time.Duration) error
 	err := c.sequence(context.Background(), func(ctx context.Context) error {
 		now := clock()
 		h, open := c.machine.Holder()
+		c.hold.open.Store(nil)
+		if open {
+			c.hold.open.Store(&h)
+		}
 		switch {
 		case !open:
 			c.hold.serial = 0
