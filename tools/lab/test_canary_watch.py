@@ -116,7 +116,8 @@ esac'''
 SWAPINFO = '''[ "$*" = "-k" ] || { echo "swapinfo $*" >>"$FAKE/forbidden"; exit 64; }
 [ ! -e "$FAKE/swapinfo-fails" ] || exit 1
 /bin/cat "$FAKE/swapinfo"'''
-TIMEOUT = '''n=$1; shift
+TIMEOUT = '''[ "$1" != --foreground ] || exec /usr/bin/timeout "$@"  # the tools' own ps (review vk5, A2): a real limit
+n=$1; shift
 for a; do case $a in status | metrics | zfs | swapinfo) what=$a; break ;; esac; done
 if [ -e "$FAKE/hang-$what" ]; then
 	echo "$(($(/bin/cat "$FAKE/clock") + n))" >"$FAKE/clock"

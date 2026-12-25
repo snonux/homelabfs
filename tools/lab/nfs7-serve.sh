@@ -158,14 +158,47 @@ beat() {
 	return 1
 }
 stamp() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+# In the dead-man a word never decides (review vk5, A3): a line that the
+# journal or watchdog.log does not take ended it (set -e) before its signal,
+# and a daemon that hangs stayed. Every other action still fails on it.
 journal() {
 	[ "$APPLY" = 1 ] || return 0
-	printf '%s %s %s\n' "$(stamp)" "$NAME" "$*" >>"$JOURNAL"
+	(printf '%s %s %s\n' "$(stamp)" "$NAME" "$*" >>"$JOURNAL") 2>/dev/null || [ "$ACTION" = deadman ]
 }
 watchdog() {
 	say "WATCHDOG $*"
 	[ "$APPLY" = 1 ] || return 0
-	printf '%s %s %s\n' "$(stamp)" "$NAME" "$*" >>"$RUNDIR/watchdog.log"
+	(printf '%s %s %s\n' "$(stamp)" "$NAME" "$*" >>"$RUNDIR/watchdog.log") 2>/dev/null || [ "$ACTION" = deadman ]
+}
+# ps: every ps of this tool goes through here and has PS_S seconds (review
+# vk5, A2): without a limit one ps that hangs held the dead-man, under the
+# volume's lock, for as long as it hung. The answer goes to a file and not
+# to a pipe, and timeout ends the small shell around ps and not ps itself:
+# a ps that hangs in the kernel takes no signal, timeout(1) would wait for
+# it, and a pipe would stay open with it. So the caller goes on in any case;
+# the ps that hangs is left behind, and only a look from outside sees it.
+# --foreground: FreeBSD's timeout waits for all descendants without it.
+# No answer in time is exit status 124 and no output: "no reading" for every
+# caller. The dead-man says so, once a minute at most.
+PS_S=5
+ps() {
+	ps_f=$(mktemp "${TMPDIR:-/tmp}/hfs-ps.XXXXXX" 2>/dev/null) || return 1
+	ps_rc=0
+	# shellcheck disable=SC2016 # the small shell expands them
+	timeout --foreground "$PS_S" /bin/sh -c 'f=$1; shift; ps "$@" >"$f"; exit $?' ps "$ps_f" "$@" </dev/null || ps_rc=$?
+	[ "$ps_rc" = 124 ] || cat "$ps_f" 2>/dev/null || ps_rc=1
+	rm -f "$ps_f"
+	[ "$ps_rc" != 124 ] || ps_late >/dev/null 2>&1 || true
+	return "$ps_rc"
+}
+ps_late() {
+	if [ "$APPLY" != 1 ] || [ "$ACTION" != deadman ] || [ -z "${VOL-}" ]; then return 0; fi
+	pl_t=$(now)
+	pl_o=$(cat "$VOL/ps-late" 2>/dev/null) || pl_o=0
+	case $pl_o in '' | *[!0-9]*) pl_o=0 ;; esac
+	[ $((pl_t - pl_o)) -ge 60 ] || return 0
+	(echo "$pl_t" >"$VOL/ps-late") 2>/dev/null || true
+	watchdog "dead-man: ps gave no answer within $PS_S s: it waits, signals and starts nothing on this, and asks again at every look"
 }
 cmd() {
 	say "+ $*"
@@ -369,9 +402,21 @@ alive() {
 		ALIVE=lives
 		return 0
 	fi
-	al=$(ps -ww -o pid= -o command= -p "$pid,$$" 2>/dev/null) || true
-	if printf '%s\n' "$al" | awk -v me="$$" -v p="$pid" -v w="nfs-serve --config $JCONFIG" \
-		'$1 == me {s++} $1 == p {n++; if (index($0, w)) d++} END {exit !(s == 1 && !d && n <= 1)}'; then ALIVE=gone; fi
+	# A refuse-all server that died is started again by its supervisor a
+	# second later: with a supervisor that lives the lifetime is not gone (A4).
+	al_k=''
+	[ "$(cat "$1/mode" 2>/dev/null)" = run ] || al_k=$(cat "$1/supervisor.pid" 2>/dev/null) || al_k=''
+	case $al_k in '' | *[!0-9]* | "$pid") al_k='' ;; esac
+	# A ps that ended with an error after some rows gave no whole answer (A1).
+	al=$(ps -ww -o pid= -o command= -p "$pid${al_k:+,$al_k},$$" 2>/dev/null) || return 1
+	# `[homelabfs]` is a process that lives and whose arguments ps could
+	# not read (ps(1)): not known, never "gone" (A1). `<defunct>` is a zombie.
+	if printf '%s\n' "$al" | awk -v me="$$" -v p="$pid" -v k="$al_k" -v w="nfs-serve --config $JCONFIG" '
+		{c = $0; sub(/^[ \t]*[0-9]+[ \t]*/, "", c)}
+		$1 == me {s++}
+		$1 == p {n++; if (index($0, w)) d++; if (c ~ /^\[.*\]$/) u++}
+		k != "" && $1 == k && c != "<defunct>" {v++}
+		END {exit !(s == 1 && !d && !u && !v && n <= 1)}'; then ALIVE=gone; fi
 	return 1
 }
 # live: the current lifetime, as alive. A `current` that is there and names
@@ -766,7 +811,15 @@ stop() {
 # without one of them the dead-man is sent home. Returns stop's rc.
 after_stop() {
 	case $AFTER in
-	then-refuse-all) launch refuse-all ;;
+	then-refuse-all)
+		# Only over a daemon that is gone for sure, with a free port (A1).
+		if dead && port_free; then
+			launch refuse-all
+		else
+			say "FAIL lifetime $(current) lives, or whether it does is not known (port $PORT): NO refuse-all over it"
+			rc=1
+		fi
+		;;
 	restart)
 		# A fresh heartbeat first (task n65), as in start; if it cannot be
 		# written, or the launch fails, refuse-all at once.
@@ -790,7 +843,7 @@ after_stop() {
 	g8) now >"$VOL/g8-deadline.start" && say "G8 window: refuse-all in $G8_S s unless release" ;;
 	'')
 		# The dead-man is sent home only when the daemon is gone for sure (Z1).
-		if dead; then
+		if dead && port_free; then
 			printf 'stopped\n' >"$VOL/deadman.stop"
 		else
 			say "FAIL lifetime $(current) lives, or whether it does is not known: the dead-man goes on"

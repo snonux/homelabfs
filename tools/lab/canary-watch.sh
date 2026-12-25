@@ -77,6 +77,7 @@ ASK_S=30              # for an answer of the daemon or of zfs (the plan's limit 
 LATE_S=120            # the dead-man's time: a look that comes later than this after the last heartbeat ends the volume
 JUMP_S=5              # a step of the clock that is said; set back by this much, the run ends
 LONGEST_S=93600       # a run's end is at most 26 h after its first start
+PS_S=5                # for an answer of ps; none in time is no reading
 SLOW_S=30             # a ps call that takes longer than this is no reading for a proof
 SAME_S=2              # two readings of when one process began differ by at most this
 MISSED=3              # looks in a row without the dead-man: it is gone
@@ -116,6 +117,30 @@ mono() {
 	number "$boot" && echo $(($(now) - boot)) || echo ''
 }
 note() { printf '%s %s\n' "$(stamp)" "$*" >>"$W/watcher.log" 2>/dev/null || true; }
+# ps: every ps of the watcher, with PS_S seconds, as in nfs7-serve.sh (review
+# vk5, A2): the answer goes to a file, and timeout ends the small shell
+# around ps, so a ps that hangs in the kernel and takes no signal is left
+# behind and the look goes on. No answer in time is exit status 124 and no
+# output: no reading. The watcher says so in its log, once a minute at most.
+ps() {
+	ps_f=$(mktemp "${TMPDIR:-/tmp}/hfs-ps.XXXXXX" 2>/dev/null) || return 1
+	ps_rc=0
+	# shellcheck disable=SC2016 # the small shell expands them
+	timeout --foreground "$PS_S" /bin/sh -c 'f=$1; shift; ps "$@" >"$f"; exit $?' ps "$ps_f" "$@" </dev/null || ps_rc=$?
+	[ "$ps_rc" = 124 ] || cat "$ps_f" 2>/dev/null || ps_rc=1
+	rm -f "$ps_f"
+	[ "$ps_rc" != 124 ] || ps_late >/dev/null 2>&1 || true
+	return "$ps_rc"
+}
+ps_late() {
+	[ -d "${W-}" ] || return 0
+	pl_t=$(now)
+	pl_o=$(cat "$W/ps-late" 2>/dev/null) || pl_o=0
+	case $pl_o in '' | *[!0-9]*) pl_o=0 ;; esac
+	[ $((pl_t - pl_o)) -ge 60 ] || return 0
+	(echo "$pl_t" >"$W/ps-late") 2>/dev/null || true
+	note "ps gave no answer within $PS_S s: that is no reading; the watcher waits and asks again at the next look"
+}
 
 parse() {
 	ACTION=${1-}

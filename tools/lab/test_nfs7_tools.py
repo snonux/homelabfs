@@ -452,7 +452,8 @@ esac''',
 esac''',
     'ping': LOG + 'exit 0',
     'socat': LOG + 'cp "$FAKE/drops-probed" "$FAKE/drops"; exit 1',
-    'timeout': 'shift; exec "$@"',
+    # --foreground is the tools' own ps (review vk5, A2): that one has its real limit.
+    'timeout': '[ "$1" != --foreground ] || exec /usr/bin/timeout "$@"; shift; exec "$@"',
     'findmnt': 'exit 0',
 }
 NIC_IF = fx.NIC_IF
@@ -2129,7 +2130,8 @@ lock_skipped
 CLIENT_FAKES = {
     'nft': LOG + 'test -f "$FAKE/table" || exit 1; sed "s/@DROPS@/$(cat "$FAKE/drops")/" "$FAKE/nft-out"',
     'nsenter': LOG + 'while [ "$1" != -- ]; do shift; done; shift; exec "$@"',
-    'timeout': 'shift; exec "$@"',
+    # --foreground is the tools' own ps (review vk5, A2): that one has its real limit.
+    'timeout': '[ "$1" != --foreground ] || exec /usr/bin/timeout "$@"; shift; exec "$@"',
     'mount': LOG + 'for a; do last=$a; done; sed "s#@MNT@#$last#" "$FAKE/mountinfo-pin" >> "$FAKE/holder-mountinfo"',
     'umount': LOG + 'test -f "$FAKE/umount-fails" && exit 32; sed -i "\\# $1 #d" "$FAKE/holder-mountinfo"',
     'python3': LOG,
