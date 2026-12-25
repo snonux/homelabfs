@@ -317,7 +317,7 @@ func TestWhoShowsACut(t *testing.T) {
 			"client_ledger.go Replication.Ledger: view.Generation",
 			"client_ledger.go Replication.Ledger: view.Ledger",
 			"client_ledger.go closure.reserveAnswers: view.Ledger",
-			"closure.go roleState.reset: published.Newest",
+			"closure.go roleState.reset: published.wrote",
 			"slot_holder.go Replication.AnswersFault: published.unfinished",
 		},
 		"refused: clients": {
