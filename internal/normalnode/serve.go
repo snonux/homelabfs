@@ -178,6 +178,9 @@ func (n *Node) InstallAuthority() (bool, error) {
 		_, err := n.installOrHold(context.Background(), authority)
 		return err == nil, err
 	}
+	if err := n.refuseStoppedGates(context.Background(), authority); err != nil {
+		return false, err // before the promise floor writes anything, as the next one
+	}
 	if err := n.refuseEarlierData(context.Background(), authority); err != nil {
 		return false, err // before the promise floor writes anything
 	}

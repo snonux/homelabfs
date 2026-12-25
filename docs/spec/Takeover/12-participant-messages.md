@@ -223,7 +223,7 @@ Slice 6a. Every answered step has stopped the rights under the predecessors that
 - **What cannot be read holds every authority:** a damaged file, one of a later version, a directory of another version or cluster, a strange name, an error of the disk. Nobody knows whether it was a `D3` and for whom. The same after a write of the store with an uncertain end. A temporary file holds nothing: its answer was never given.
 - **Without `all_origin_takeover` too,** whatever other keys are set: whoever takes the key away must not open the gates. There the node only looks: it makes no directory, takes no lock, syncs and changes nothing, and without a store it does what it did before. With the key it asks the store that it has open; a store that does not open refuses the start, as before.
 - **The node runs on** as one without an authority. With the key the reason is `GATES_STOPPED` or `ANSWER_UNREADABLE`, and it completes its floor, so that it can take a promise. Without the key each try to install says why in the log, and the start touches no promise floor.
-- After an error of the disk it looks again at the next try. Any other finding stays until the next start, as nobody but the store writes there.
+- What it could not read without the key it reads again at the next try; with the key it stays unread until the next start, as for the attempt that it blocks.
 
 ## What a node says of its frames
 
@@ -306,7 +306,7 @@ Cut on 2026-12-25. Each is a change and a review of its own, behind the key, and
 
 | # | Slice | Due in it | Shown by |
 | --- | --- | --- | --- |
-| 6a | **A stored answer holds a restarted node**, with and without the key, also a damaged one: [rules](#a-stored-answer-holds-the-node) | **C29** | each step stored; damage of each kind; each key off; a power cut; no store: nothing written |
+| 6a | **A stored answer holds a restarted node**, with and without the key, also a damaged one: [rules](#a-stored-answer-holds-the-node). **Built** 2026-12-25: `participant/gates.go`, `normalnode/stopped_gates.go`, asked by every install | **C29** | each step stored; damage of each kind; each key off; a power cut; no store: nothing written |
 | 6b | **One door to the steps**, which nobody uses yet. It refuses at a node in an emergency, active or with the gate denying all, for all four steps and for stored answers too, by a name of its own (`PERSON`, a new reason). It shuts out an install: the steps are forgotten first, under a lock that every step takes, and then a stored answer is looked for. A node with an authority gets no steps: `PERSON(other)` | **C31, C28** | the real gate, active and denying all, with a session of before; a `D3` at every point of an install |
 | 6c | **The refusals by name:** one function from an error of the door to the body of kind 51, always one that the codec takes; `Kept` over all predecessors; `R > own` as `revision-ahead`, before any effect. Whoever reads `registry-revision` or `revision-ahead` is told what the way out costs | **C23, C24, C16** (its text is in [the registry revision](#the-registry-revision)) | every row of the tables of [Refusals](#refusals) from its real error; joined and long errors; `Kept` and `Own` never 0 |
 | 6d | **Who may ask:** the reads of etcd and the comparison, as a point of its own, at all four steps, before the first effect | **C19** | each row of [Who may ask](#who-may-ask); refused **at `D3` too**; the sender's launch, not only its node; etcd away before the first check and after it |

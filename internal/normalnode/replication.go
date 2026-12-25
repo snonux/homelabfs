@@ -133,6 +133,7 @@ type Replication struct {
 	// earlier refuses an authority over data on this node's disk, whoever installs it.
 	// Set before the first install, and only with the client path (takeJournal); or nil.
 	earlier   func(context.Context, record.NormalAuthority) error
+	stopped   func(context.Context, record.NormalAuthority) error // refuseStoppedGates, or nil without a Node
 	onClose   []func(record.UUID)
 	onInstall []func()              // called after every change of the installed authority
 	source    ReadSource            // A's read source (AttachReads), or nil
@@ -196,7 +197,7 @@ func (r *Replication) Install(authority record.NormalAuthority) error {
 // caller holds. It returns the generation it ran as: every call that gets the
 // lock before ctx ends, failed or not, starts a new generation. Every way to an
 // authority comes through here, a transition too, so with the client path the disk is
-// asked here once more (6a): the node of a new A may never have published itself, and
+// asked here once more (6a), and in every node its stored answers to a takeover: the node of a new A may never have published itself, and
 // would show an empty view beside the data. The look is before the lock, since it reads,
 // and so before anything is touched: a refusal leaves the installed authority and its
 // sessions as they are, like a request that never came.
@@ -207,6 +208,11 @@ func (r *Replication) installChanging(ctx context.Context, authority record.Norm
 	}
 	if r.earlier != nil {
 		if err := r.earlier(ctx, authority); err != nil {
+			return 0, err
+		}
+	}
+	if r.stopped != nil {
+		if err := r.stopped(ctx, authority); err != nil {
 			return 0, err
 		}
 	}

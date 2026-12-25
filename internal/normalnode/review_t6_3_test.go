@@ -119,8 +119,12 @@ func TestReviewT63ShowsAnInstallOverAnAnsweredGate(t *testing.T) {
 	h.grants.say(errAway)
 	n := h.start()
 	h.grants.say(nil)
-	steps := h.steps(n) // what a session of step 6 would hold
-	n.repl.earlier = func(ctx context.Context, _ record.NormalAuthority) error {
+	steps := h.steps(n)    // what a session of step 6 would hold
+	last := n.repl.stopped // since slice 6a it finds a D3 of before; this one comes after it
+	n.repl.stopped = func(ctx context.Context, a record.NormalAuthority) error {
+		if err := last(ctx, a); err != nil {
+			return err
+		}
 		_, err := steps.Handle(ctx, h.ask(n, participant.StepGate))
 		return err
 	}
@@ -134,10 +138,9 @@ func TestReviewT63ShowsAnInstallOverAnAnsweredGate(t *testing.T) {
 	}
 }
 
-// The author's second open point: a node that stored D3 and restarts before C1 installs its old
-// authority again. Finding 27: so it does without the key, which no text says; there the store
-// of the answers is not even opened.
-func TestReviewT63ShowsAStoredGateHoldsNobody(t *testing.T) {
+// Finding 27, cured in slice 6a: a node that stored D3 and restarts before C1 does not install its
+// old authority again, with the key and without it.
+func TestReviewT63AStoredGateHoldsTheNode(t *testing.T) {
 	for name, key := range map[string]bool{"with the key": true, "the key taken away": false} {
 		t.Run(name, func(t *testing.T) {
 			h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
@@ -153,8 +156,8 @@ func TestReviewT63ShowsAStoredGateHoldsNobody(t *testing.T) {
 			if !key {
 				h.cfg.Replication.Takeover = nil
 			}
-			if n = h.start(); !n.Replication().Installed() || !permitted(n) {
-				t.Fatal("cured: a stored D3 holds the node")
+			if n = h.start(); n.Replication().Installed() || permitted(n) {
+				t.Fatal("a stored D3 holds nobody")
 			}
 		})
 	}

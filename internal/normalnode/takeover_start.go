@@ -34,12 +34,14 @@ const startupPause = 5 * time.Second
 
 // Why no authority is installed (Held.Reason).
 const (
-	HeldNoAuthority  = "NO_AUTHORITY"   // there is no authority file
-	HeldFile         = "AUTHORITY_FILE" // it cannot be read, or is of another cluster
-	HeldClosed       = "CLOSED"         // the promise floor closed the authority
-	HeldRetired      = "RETIRED"        // a loss record superseded it
-	HeldQuarantined  = "QUARANTINED"    // the promise floor is damaged or contradicted
-	HeldStoreFailed  = "STORE_FAILED"   // a write of the promise store failed, until the next start
+	HeldNoAuthority  = "NO_AUTHORITY"      // there is no authority file
+	HeldFile         = "AUTHORITY_FILE"    // it cannot be read, or is of another cluster
+	HeldClosed       = "CLOSED"            // the promise floor closed the authority
+	HeldGates        = "GATES_STOPPED"     // this node answered a takeover step about it
+	HeldAnswer       = "ANSWER_UNREADABLE" // a stored answer cannot be read, so it may be about any
+	HeldRetired      = "RETIRED"           // a loss record superseded it
+	HeldQuarantined  = "QUARANTINED"       // the promise floor is damaged or contradicted
+	HeldStoreFailed  = "STORE_FAILED"      // a write of the promise store failed, until the next start
 	HeldGeneration   = "FOREIGN_GENERATION"
 	HeldEarlierData  = "EARLIER_DATA"  // the disk holds data that it is not of
 	HeldStartupFloor = "STARTUP_FLOOR" // Held.Floor says why it is not complete
@@ -117,13 +119,13 @@ func (n *Node) startTakeover(ctx context.Context, controlDir string, cluster rec
 // that the first two hold completes its startup floor too: only then can it take a promise.
 func (n *Node) installOrHold(ctx context.Context, authority record.NormalAuthority) (held bool, err error) {
 	t := n.takeover
-	data, shut := n.refuseEarlierData(ctx, authority), n.promises.Shut(authority)
-	installs := data == nil && shut == nil && t.floor == nil // then the grant has to be a fresh one
+	data, shut, gates := n.refuseEarlierData(ctx, authority), n.promises.Shut(authority), n.refuseStoppedGates(ctx, authority)
+	installs := data == nil && gates == nil && shut == nil && t.floor == nil // then the grant has to be a fresh one
 	if installs || !time.Now().Before(t.next) {
 		t.floor = n.completeFloor(ctx, authority)
 		shut = n.promises.Shut(authority)
 	}
-	for _, e := range []error{shut, data, t.floor} { // all of them, for the log; heldReason picks one
+	for _, e := range []error{shut, gates, data, t.floor} { // all of them, for the log; heldReason picks one
 		if err != nil && e != nil {
 			err = fmt.Errorf("%w. And: %w", err, e)
 		} else if e != nil {
@@ -157,7 +159,7 @@ func heldReason(err error) string {
 		name string
 	}{
 		{promise.ErrFailed, HeldStoreFailed}, {promise.ErrForeignGeneration, HeldGeneration}, {promise.ErrQuarantined, HeldQuarantined},
-		{promise.ErrRetired, HeldRetired}, {promise.ErrClosed, HeldClosed}, {ErrEarlierData, HeldEarlierData},
+		{promise.ErrRetired, HeldRetired}, {promise.ErrClosed, HeldClosed}, {participant.ErrGatesStopped, HeldGates}, {ErrStoppedGates, HeldAnswer}, {ErrEarlierData, HeldEarlierData},
 		{ErrPromiseStartup, HeldStartupFloor}, {promise.ErrIncomplete, HeldStartupFloor},
 	} {
 		if errors.Is(err, r.is) {

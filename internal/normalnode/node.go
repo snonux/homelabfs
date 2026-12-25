@@ -107,7 +107,8 @@ type Node struct {
 	journal       segment.Backend // ClientOptions.Journal, or nil: no check for earlier data
 	earlierMu     sync.Mutex      // guards earlier; a transition looks without installMu
 	earlier       earlierFinding
-	closed        bool // guarded by mu
+	answered      answeredGates // without Takeover: the answers of an earlier launch with it
+	closed        bool          // guarded by mu
 	closeOnce     sync.Once
 	closeErr      error // written inside closeOnce
 }
@@ -229,6 +230,7 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 		return fmt.Errorf("replication enabled without an authority file")
 	}
 	n.authorityFile = c.AuthorityFile
+	n.answered.controlDir, r.stopped = controlDir, n.refuseStoppedGates
 	if err := n.takeJournal(c.Client); err != nil {
 		return err
 	}
@@ -281,14 +283,14 @@ func (n *Node) installAtStart(ctx context.Context, clusterID fsapi.UUID) error {
 			return err
 		}
 		return nil // the node runs on without it (Held)
-	case n.refuseEarlierData(ctx, authority) != nil:
+	case n.refuseStoppedGates(ctx, authority) != nil, n.refuseEarlierData(ctx, authority) != nil:
 		return nil // unready, serves nothing; InstallAuthority reports why
 	case n.promiseStartup(ctx, authority) != nil:
 		return nil // promise floor not ready: unready, serves nothing
 	}
 	// The install looks at the disk once more. What only that look meets, a read error,
 	// holds the node back as the first look does.
-	if err := n.repl.Install(authority); !errors.Is(err, ErrEarlierData) {
+	if err := n.repl.Install(authority); !errors.Is(err, ErrEarlierData) && !errors.Is(err, ErrStoppedGates) {
 		return err
 	}
 	return nil

@@ -72,6 +72,7 @@ type Store struct {
 	blocked map[record.UUID]error // attempts with an unreadable file
 	damaged int                   // such files
 	failed  error
+	gates   Gates // what answers and blocked say
 }
 
 // OpenStore reads every answer. While another Store of the directory is open it
@@ -91,7 +92,7 @@ func OpenStore(ctx context.Context, root Root, cluster, node record.UUID) (_ *St
 	if err := root.Mkdir(ctx, Directory, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, err
 	}
-	s := &Store{root: root, cluster: cluster, node: node, answers: map[transition.Key][]byte{}, blocked: map[record.UUID]error{}}
+	s := newStore(root, cluster, node)
 	if s.lock, err = root.LockDir(ctx, Directory); err != nil {
 		return nil, err
 	}
@@ -99,6 +100,10 @@ func OpenStore(ctx context.Context, root Root, cluster, node record.UUID) (_ *St
 		return nil, errors.Join(err, s.Close())
 	}
 	return s, nil
+}
+
+func newStore(root Root, cluster, node record.UUID) *Store {
+	return &Store{root: root, cluster: cluster, node: node, answers: map[transition.Key][]byte{}, blocked: map[record.UUID]error{}}
 }
 
 // directoryStem and a number name the directory of every version of the store.
@@ -227,10 +232,13 @@ func (s *Store) loadAttempt(ctx context.Context, attempt record.UUID) error {
 		}
 		if damage != nil {
 			s.damaged++
-			s.blocked[attempt] = errors.Join(s.blocked[attempt], fmt.Errorf("%s/%s: %w", dir, name, damage))
+			damage = fmt.Errorf("%s/%s: %w", dir, name, damage)
+			s.blocked[attempt] = errors.Join(s.blocked[attempt], damage)
+			s.gates.unread = errors.Join(s.gates.unread, fmt.Errorf("%w: %w", ErrBlocked, damage))
 			continue
 		}
 		s.answers[k] = raw
+		s.gates.add(decoded(raw))
 	}
 	return nil
 }
@@ -383,6 +391,7 @@ func (s *Store) put(ctx context.Context, a Answer) ([]byte, error) {
 		return nil, fmt.Errorf("answer not stored: %w", err)
 	}
 	s.answers[a.Key] = raw
+	s.gates.add(a)
 	return bytes.Clone(raw), nil
 }
 
