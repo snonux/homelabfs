@@ -20,7 +20,8 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
    - *Part 2, A's end (built, off):* item 6. A's own origin talks to A's Machine in the same process, the
      Machine is fed with B's acceptances, and the origin gets its reply. No daemon makes a write of A's own
      yet (item 6).
-   - *Part 3, the recovery (text only):* a chain with an ordinary write is read by `Recover` (part 5, slice 5).
+   - *Part 3, the recovery (text only, [part 9](09-one-order-own-writes-recovery.md)):* a chain with an own
+     write is read by `Recover` (part 5, slice 5); it has Q1 and P3 of the review of part 2.
      Until then item 5 holds.
 2. **What B takes, and from whom.** Only on a READY session with A, from A's launch, under the authority that
    is installed, and only if B has runs. Everything else is refused as before.
