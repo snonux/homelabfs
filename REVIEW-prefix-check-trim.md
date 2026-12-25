@@ -107,6 +107,6 @@ It is one delay for each piece and no more, so it is harmless. The spec could sa
 ## Checks
 
 - My six tests pass with `-race`, three to five times. All go by a clock of their own.
-- A pace without the smallest distance and one without the guaranteed share both make them fail. A pace that plans only once does not: it still keeps the upper bound. By reading, the author's turned test of R1 catches that one, because it wants the exact period.
-- `python3 tools/quickset.py` on `9a7c5732`, which holds `9400a49e`: not finished when this was pushed.
+- A pace without the smallest distance and one without the guaranteed share both make them fail. A pace that plans only once does not: it still keeps the upper bound. The author's turned test of R1 catches that one (I tried it), because it wants the exact period.
+- `python3 tools/quickset.py` on `9a7c5732`, which holds `9400a49e`: PASS, 237 s.
 - Not run: the author's long runs, the full suite, anything on ZFS, FreeBSD or the lab.
