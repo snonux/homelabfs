@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/netip"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"git.buetow.org/homelabfs/internal/nfsbudget"
 	"git.buetow.org/homelabfs/internal/nfsfront"
 	"git.buetow.org/homelabfs/internal/nfsfront/nfsdev"
+	"git.buetow.org/homelabfs/internal/storage"
 )
 
 // The tests of the daemon job run it with a stand-in: this test binary again, which knows
@@ -32,6 +34,7 @@ import (
 const (
 	programEnv = "HFS_POWERCUT_PROGRAM" // the homelabfs of a test, for its writer too
 	listenEnv  = "HFS_POWERCUT_LISTEN"  // where the stand-in listens
+	silentEnv  = "HFS_POWERCUT_SILENT"  // if set, the stand-in logs nothing
 )
 
 func init() {
@@ -65,6 +68,9 @@ func useStandIn(t *testing.T) {
 // standIn is the stand-in's main. TestMain calls it for the daemon's commands.
 func standIn(args []string) error {
 	ctx := context.Background()
+	if os.Getenv(silentEnv) != "" {
+		log.SetOutput(io.Discard)
+	}
 	if args[0] == "node-init" {
 		fmt.Println(`{"format_version":1,"node_id":"n"}`)
 		return os.Mkdir(args[2], 0o700)
@@ -273,7 +279,7 @@ func TestKillDaemonRounds(t *testing.T) {
 		r := only(PlanRound("rehearsal", t.TempDir(), n, 0, Options{Daemon: true}), CaseDaemon, CaseControl)
 		e := rehearse(t, r, nil, cutAll)
 		x := e.Results[slices.IndexFunc(e.Results, func(r Result) bool { return r.Job == "daemon" })]
-		if !e.held(r.Jobs[0]) || x.Outcome != OutcomeOK || x.Unmeasured != "" || x.At < x.Logged {
+		if !e.held(r.Jobs[0]) || x.Outcome != OutcomeOK || !x.Reused || x.Fallback != "" || x.Unmeasured != "" || x.At < x.Logged {
 			t.Errorf("round %d: held %v, %+v", n, e.Acks.Held, x)
 		}
 		v := verdictOf(t, JudgeCuts([]RoundEvidence{e}, Options{}), CaseDaemon)
@@ -323,6 +329,257 @@ func TestDaemonJobSaysWhatItSaw(t *testing.T) {
 	}
 }
 
+// newDaemon makes a volume that the stand-in serves.
+func newDaemon(t *testing.T) Job {
+	t.Helper()
+	useStandIn(t)
+	j := only(PlanRound("rehearsal", t.TempDir(), 1, 0, Options{Daemon: true}), CaseDaemon).Jobs[0]
+	if err := os.MkdirAll(filepath.Dir(j.Dir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := initDaemon(t.Context(), j.Dir); err != nil {
+		t.Fatal(err)
+	}
+	return j
+}
+
+// trimmedDaemon runs commands until the journal has lost its beginning, and stops.
+func trimmedDaemon(t *testing.T) (j Job, commands int) {
+	t.Helper()
+	j = newDaemon(t)
+	d, err := serveDaemon(j.Dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := j.script()
+	for first := uint64(0); first <= 1; commands++ {
+		if commands == maxOps {
+			t.Fatal("no trim")
+		}
+		if err := d.client.run(s.Next()); err != nil {
+			t.Fatal(err)
+		}
+		if first, err = firstFrame(daemonVolume(j.Dir)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.stop(); err != nil {
+		t.Fatal(err)
+	}
+	return j, commands
+}
+
+// judgedWith is the verdict on 12 good rounds, one of whose daemon volumes has the result r.
+func judgedWith(t *testing.T, r Result) (Verdict, string) {
+	t.Helper()
+	e := madeUp(12, Options{Daemon: true})
+	r.Logged, r.At = 500, 501 // what madeUp has acknowledged
+	*result(e, 4, "daemon") = r
+	vs := JudgeCuts(e, Options{})
+	return verdictOf(t, vs, CaseDaemon), said(vs)
+}
+
+// TestDaemonSaysThatItReused: a trimmed volume that both starts reused, and the same one
+// with a daemon that logs nothing. The lines of its earlier starts are still in the log.
+func TestDaemonSaysThatItReused(t *testing.T) {
+	j, n := trimmedDaemon(t)
+	r := verifyDaemon(t.Context(), j, n)
+	if r.Outcome != OutcomeOK || !r.Reused || r.Fallback != "" || r.Block != nil || r.Unmeasured != "" {
+		t.Errorf("%+v", r)
+	}
+	if v, all := judgedWith(t, r); v.Verdict != Pass || !strings.Contains(all, "12 samples") {
+		t.Error(all)
+	}
+	t.Setenv(silentEnv, "1")
+	r = verifyDaemon(t.Context(), j, n+after) // the first one wrote on
+	if r.Outcome != OutcomeOK || r.Reused || r.Fallback != "" || strings.Count(r.Unmeasured, silentStart+": 0 start lines") != 2 {
+		t.Errorf("a silent daemon: %+v", r)
+	}
+	if v, all := judgedWith(t, r); v.Verdict != Pass || !strings.Contains(all, "round 5 daemon is no sample: "+silentStart) || !strings.Contains(all, "11 samples") {
+		t.Error(all)
+	}
+}
+
+// TestDaemonSaysWhyItRefused: a volume with one flipped bit, which the daemon builds again.
+// It names the same frame and block as a start in this process, and says no more of it.
+func TestDaemonSaysWhyItRefused(t *testing.T) {
+	held, n, _ := heldVolume(t, 202, 148)
+	damaged, want := flipped(t, held, n)
+	j := newDaemon(t)
+	if err := os.Rename(daemonVolume(j.Dir), daemonVolume(j.Dir)+"-empty"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(damaged.Dir, daemonVolume(j.Dir)); err != nil {
+		t.Fatal(err)
+	}
+	held.Name, held.Dir = j.Name, j.Dir // the script stays that of the volume
+	j = held
+	r := verifyDaemon(t.Context(), j, n)
+	if r.Outcome != OutcomeOK || r.Reused || r.Fallback != want.Fallback || r.Unmeasured != neverTrimmed {
+		t.Fatalf("%+v, want the reason %q", r, want.Fallback)
+	}
+	if b := r.Block; b == nil || b.Sequence != want.Block.Sequence || b.Block != want.Block.Block || b.Error != unseenBlock || b.harmless(0) || b.fault(0) {
+		t.Errorf("%+v, want %+v", b, want.Block)
+	}
+	r.Unmeasured = "" // the reason alone
+	if v, all := judgedWith(t, r); v.Verdict != Inconclusive || !strings.Contains(all, "FINDING round 5 daemon: "+want.Fallback) || !strings.Contains(all, unseenBlock) {
+		t.Error(all)
+	}
+}
+
+// flipped is a copy of a volume with one bit flipped, so that its start gives the words of
+// the harmless rebuild, and what a start of such a copy finds.
+func flipped(t *testing.T, j Job, n int) (Job, Result) {
+	t.Helper()
+	for _, p := range payloads(t, j.Dir) {
+		raw, err := os.ReadFile(filepath.Join(j.Dir, p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for at := 0; at < len(raw); at += storage.BlockSize {
+			bad := slices.Clone(raw)
+			bad[at+min(storage.BlockSize, len(raw)-at)/2] ^= 1
+			put := func() Job {
+				x := copied(t, j)
+				if err := os.WriteFile(filepath.Join(x.Dir, p), bad, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				return x
+			}
+			if r := verifyVolume(t.Context(), put(), n); r.Outcome == OutcomeOK && rewritten.MatchString(r.Fallback) {
+				return put(), r
+			}
+		}
+	}
+	t.Fatal("no flipped block gave the words")
+	return Job{}, Result{}
+}
+
+// TestATrimmedDaemonThatRefuses: it cannot build its store again, so it does not start. A
+// refusal that it logs stands in both fields. One from before it looks at the store, for an
+// index without a record, is not in the line: the start is unmeasured then, and as bad.
+func TestATrimmedDaemonThatRefuses(t *testing.T) {
+	j, n := trimmedDaemon(t)
+	for name, x := range map[string]struct {
+		file, fallback, unmeasured string
+	}{
+		"no marker":       {"journal/format.json", storage.ErrReuseRefused.Error() + ": format markers: ", ""},
+		"no index record": {"data/index.db", "", silentStart + ": 0 start lines"},
+	} {
+		kept := filepath.Join(daemonVolume(j.Dir), "workspaces", keptWorkspace(daemonVolume(j.Dir)), x.file)
+		raw, err := os.ReadFile(kept)
+		if err == nil {
+			err = os.Truncate(kept, 0)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := verifyDaemon(t.Context(), j, n)
+		if r.Outcome != OutcomeRefused || r.Reused || !strings.HasPrefix(r.Fallback, x.fallback) || (r.Fallback == "") != (x.fallback == "") ||
+			!strings.Contains(r.Error, r.Fallback) || r.Unmeasured != x.unmeasured {
+			t.Errorf("%s: %+v", name, r)
+		}
+		if v, all := judgedWith(t, r); v.Verdict != Fail {
+			t.Errorf("%s: %s", name, all)
+		}
+		if err := os.WriteFile(kept, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestStartLine: only one whole line of the form that the daemon writes says something.
+func TestStartLine(t *testing.T) {
+	const at, reused = "2026/12/25 10:44:52 ", `fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=3 last_redo_unverified=1 records=[a b]`
+	refused := strings.Replace(strings.Replace(reused, "true", "false", 1), `""`, `"a \"b\" c\nd"`, 1)
+	for name, x := range map[string]struct {
+		log  string
+		want storeTaken
+		err  string
+	}{
+		"reused":              {"other\n" + at + reused + "\n{}\n", storeTaken{reused: true, unverified: 3}, ""},
+		"without a time":      {reused, storeTaken{reused: true, unverified: 3}, ""},
+		"refused":             {at + refused + "\n", storeTaken{refused: "a \"b\" c\nd", unverified: 3}, ""},
+		"nothing":             {"", storeTaken{}, "0 start lines"},
+		"two":                 {at + reused + "\n" + at + refused + "\n", storeTaken{}, "2 start lines"},
+		"half a line":         {at + reused[:len(reused)-5], storeTaken{}, "0 start lines"},
+		"behind other words":  {"he said " + reused + "\n", storeTaken{}, "0 start lines"},
+		"no such number":      {strings.Replace(reused, "=3", "=99999999999999999999", 1), storeTaken{}, "out of range"},
+		"a new form":          {strings.Replace(reused, "fallbacks=0 ", "", 1), storeTaken{}, "0 start lines"},
+		"reason that is none": {strings.Replace(reused, `""`, `"\q"`, 1), storeTaken{}, "its reason"},
+	} {
+		got, err := parseStart(x.log)
+		if got != x.want || (err == nil) != (x.err == "") || err != nil && !strings.Contains(err.Error(), x.err) {
+			t.Errorf("%s: %+v, %v", name, got, err)
+		}
+	}
+}
+
+// TestLogOfOneStart: the lines from before the start do not count, a log that is not
+// there says nothing, and one without an end is not read to it.
+func TestLogOfOneStart(t *testing.T) {
+	dir := t.TempDir()
+	if from, err := logEnd(dir); from != 0 || err != nil {
+		t.Errorf("%d, %v", from, err)
+	}
+	if _, err := startSaid(dir, 0, nil); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("no log: %v", err)
+	}
+	file := filepath.Join(dir, "daemon.log")
+	line := `fsservice: start: reuse reused=true refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]` + "\n"
+	if err := os.WriteFile(file, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	from, err := logEnd(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, err := startSaid(dir, from, nil); err == nil {
+		t.Errorf("the start before spoke for this one: %+v", s)
+	}
+	if s, err := startSaid(dir, 0, nil); err != nil || !s.reused {
+		t.Errorf("%+v, %v", s, err)
+	}
+	if _, err := startSaid(dir, 0, io.ErrUnexpectedEOF); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("no start of the log: %v", err)
+	}
+	if err := os.Truncate(file, 1<<40); err != nil { // a hole: it takes no room
+		t.Fatal(err)
+	}
+	if _, err := startSaid(dir, 0, nil); err == nil || !strings.Contains(err.Error(), "more than") {
+		t.Errorf("an endless log: %v", err)
+	}
+}
+
+// TestWhatTheStartsSaidIsJudged: what the two starts said, in the judge's words. Every
+// one but a store that both reused is told; none is better than the empty fields were.
+func TestWhatTheStartsSaidIsJudged(t *testing.T) {
+	block := storage.ErrReuseRefused.Error() + ": redo source sequence 7: " + storage.ErrIntegrity.Error() + ": block 3"
+	good, silent := storeTaken{reused: true}, errors.New("0 start lines")
+	for name, x := range map[string]struct {
+		first, second       storeTaken
+		firstErr, secondErr error
+		want, why           string
+	}{
+		"both reused":          {good, good, nil, nil, Pass, "12 samples"},
+		"merged blocks":        {storeTaken{reused: true, unverified: 2}, good, nil, nil, Pass, "round 5 daemon: 2 blocks accepted by the redo merge rule"},
+		"a refused block":      {storeTaken{refused: block}, good, nil, nil, Inconclusive, "FINDING round 5 daemon: " + block + ": what stood in the block is not decided: " + unseenBlock},
+		"another reason":       {storeTaken{refused: "x"}, good, nil, nil, Inconclusive, "FINDING round 5 daemon: x"},
+		"no reason":            {storeTaken{}, good, nil, nil, Inconclusive, "FINDING round 5 daemon: " + notReused},
+		"a refused second one": {good, storeTaken{refused: block}, nil, nil, Inconclusive, "FINDING round 5 daemon: after a clean stop: " + block},
+		"a second one without": {good, storeTaken{}, nil, nil, Inconclusive, "after a clean stop: " + notReused},
+		"a silent first one":   {storeTaken{}, good, silent, nil, Pass, "11 samples"},
+		"a silent second one":  {good, storeTaken{}, nil, silent, Pass, "round 5 daemon is no sample: after a clean stop: " + silentStart},
+	} {
+		r := Result{Job: "daemon", Outcome: OutcomeOK}
+		r.took(x.first, x.firstErr)
+		r.tookAgain(x.second, x.secondErr)
+		if v, all := judgedWith(t, r); v.Verdict != x.want || !strings.Contains(all, x.why) {
+			t.Errorf("%s: %s", name, all)
+		}
+	}
+}
+
 // tornDaemon kills the daemon behind one more command, takes a few bytes off the last
 // frame and verifies. No checkpoint holds that frame, as after a real cut; it only
 // releases the file's handle, so the command stays. commands are in the volume already.
@@ -353,7 +610,7 @@ func tornDaemon(t *testing.T, j Job, commands int) {
 		t.Fatal(err)
 	}
 	r := verifyDaemon(t.Context(), j, commands+1)
-	if r.Outcome != OutcomeTorn || r.Tail == nil || r.Tail.At >= r.Tail.Size || r.At != commands+1 {
+	if r.Outcome != OutcomeTorn || r.Tail == nil || r.Tail.At >= r.Tail.Size || r.At != commands+1 || !r.Reused || r.Fallback != "" || strings.Contains(r.Unmeasured, silentStart) {
 		t.Errorf("half a frame: %+v, %+v", r, r.Tail)
 	}
 }

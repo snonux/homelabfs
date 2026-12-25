@@ -184,7 +184,10 @@ No sample, and no failure:
 - a daemon whose start after a kill was refused for half a frame, a torn tail as in every other
   job: it did not run at the cut;
 - a first trim whose next start found no second segment to remove;
-- a daemon volume whose journal still has its beginning.
+- a daemon volume whose journal still has its beginning;
+- a daemon volume one of whose two starts after the cut did not log how it took the kept store ("unmeasured" in the
+  text). The tool reads that from `daemon.log`, one line per start. A rebuild named there is a finding, never
+  excused, as the log does not say what stood in the block.
 
 **After INCONCLUSIVE** for want of samples, or after a STOP whose cause is known and that `judge` does
 not call a FAIL: a new run with a new name, from step 3 on, with `--first 13 --last 24`, which has every
@@ -343,7 +346,7 @@ INCONCLUSIVE for `all` for the one reason that section 4 allows: `full` was left
 **8 volumes of the cases `write` and `checkpoint` were rebuilt from the journal**: in each, the one block that
 the start named is one that the cut was allowed to take. Of the trimmed volumes' starts that were not cut
 themselves the judge counts none as rebuilt: 0 of 11, and 0 of 12 first trims. Its "0 of 6" for the daemon says
-nothing: the tool never fills `reused` for the daemon. The review shows it another way: all 12 daemon volumes had
+nothing: the tool of that run did not fill `reused` for the daemon. The review shows it another way: all 12 daemon volumes had
 lost the start of their journal, so they could only start from the kept store.
 
 **How long the daemon's starts take on f3**, over a short journal (section 3, step 6):
