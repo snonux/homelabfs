@@ -9,6 +9,8 @@
 > **Part 2** (below, at the end): `r15-one-order-4d4g2` 6e767606 against ba69f72f, A's end,
 > the release and the seal. PASS with conditions A1, Q1, H1, P3. Tests: branch
 > `r15-review-4d4g2-tests`.
+> **Part 2b** (at the end): 7753c27b, the release under B's right. PASS with conditions F1,
+> G1; Q1 is cured. Tests: branch `r15-review-4d4g2b-tests`.
 
 ## Verdict
 
@@ -234,3 +236,72 @@ after.
   A first start failed at once: golangci-lint 2.14.0 was first in the path.
 - My tests under `-race`: ok. golangci-lint 2.16.0 with
   `--max-same-issues 0 --max-issues-per-linter 0` on `internal/normalnode`: 0 issues.
+
+# Part 2b: the release under B's right (7753c27b)
+
+Subject: `r15-one-order-4d4g2` 7753c27b, only what changed since 842abaf2 (dd5b1172 and
+7753c27b). Tests: branch `r15-review-4d4g2b-tests`, file
+`internal/normalnode/review_4d4g2b_test.go`. No product code changed. Host: `vm`.
+
+## Verdict
+
+**PASS with conditions.** The merge need not wait for either. **Q1 is cured**: my test of it
+now reports that the seal has no frame twice and the role keeps the slot.
+
+| | What | Due |
+|---|---|---|
+| F1 | Two releases at once lose a receipt. The second notes the receipt again, hears `ErrState` from the role ("it went meanwhile") and drops the receipt, which is the first one's. The slot is then neither in the role nor in the receipts. Only the catch-up releases, one step at a time, so it needs a second caller. | Before anything but the catch-up's step calls the release; at the latest with part 3 |
+| G1 | A stopped A answers B's acceptance with an error, which ends the session with B. A stopped B says nothing and keeps the session. With `OriginChoice` not stopped the origin sends again on each new session. | Before a daemon makes a write of A's own |
+
+A1, H1 and P3 of part 2 stay open with their due times.
+
+## A stop, a drain, a D4 and a seal between the steps
+
+The steps: the role is read; B's disk is asked, with no lock and no right; then the right,
+then B's lock, the seal looked for, the receipt noted and the role's release, in one step.
+
+- **A stop or a seal** before the release and inside the question to the disk: the author's
+  tests. Read: both are asked where the role forgets, and nothing can come between the
+  receipt and the release, which are under one lock.
+- **A drain** waits only for the step that forgets, which asks no disk.
+- **D4** before the release, inside the question to the disk, behind the release and behind
+  a stop: lost each time, the same frames (`TestLook4d4g2bD4AroundARelease`). `Holds` is
+  of the order, which a release does not change.
+- **Behind a stop** a second release changes nothing, and a repeat of a slot that B let go
+  is not answered. The seal then gives no frame twice.
+- **A receipt without a release:** if the role refuses, the receipt is dropped under the
+  same lock. **A release without a receipt:** only F1.
+- **Lock order:** the right, then B's lock, then the Recipient's; the same order as
+  `ownStep`. The seal and the watcher of the stop take B's lock without the right, and none
+  waits for a drain inside it. `VerifyCoverage` reads `onDisk` under B's lock and no disk.
+  No cycle.
+- A release by any other way than `forget` finds `onDisk` empty and is refused: closed.
+
+## A's side inside c.sequence
+
+`TestLook4d4g2bAStoppedAKeepsNothingOfBsAcceptance`, for `PREPARED_ACCEPT`, `COMMIT_ACCEPT`
+and `RESULT_ACCEPT`: with `SequencerGate` stopped A keeps no frame of evidence more, the
+write is not shown and the origin has no reply. The call returns the stop as an error (G1).
+
+## The two tests of 6f-2 and the lists
+
+- `TestAStoppedMemoryTakesNoOwnWrite` and `TestDrainWaitsForAnAnswerToAnOwnWrite`: their
+  bodies are as before. Only the two places of the result changed: certificate and result
+  are A's own now, held back on the wire, where the test made them by hand. They prove what
+  they proved, on real frames.
+- `TestWhoAsksTheStreamOfA`: `ownAccepted: c.sequence` and `stepOwn: machine.Choose`,
+  `machine.Protect` are under "under the right". Right.
+- `TestWhoShowsACut`: `VerifyCoverage: memory.Coverage` is a type name and no view. Right.
+- `TestWhoRunsTheService`: `forget: p.Writes` has the right; `release: p.Writes` and
+  `releaseOwn: partners.of` read. Right.
+
+## Not checked
+
+- The author's runs. A stop exactly between the right and B's lock in `forget` by a test:
+  read only (the right is held, so a drain waits for the step).
+
+## Runs
+
+- `python3 tools/quickset.py origin/main` on 7b44ef2f: `RESULT PASS quick set of 7b44ef2f against b4bb6c40, 248 s`.
+- My tests under `-race`, three times: ok. golangci-lint 2.16.0, strict, on
+  `internal/normalnode`: 0 issues.
