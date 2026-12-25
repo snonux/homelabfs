@@ -239,6 +239,7 @@ func TestTornTailCut(t *testing.T) {
 					c.CutAt = 4 // after the first floor
 				}
 			}
+			c := c // the kinds of one mode run beside each other, after the loop: one case for all was the last kind's
 			t.Run(mode+"/"+kind, func(t *testing.T) {
 				t.Parallel()
 				v, want := killedInFrame(t, c)
