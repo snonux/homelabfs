@@ -3,8 +3,9 @@ No NFS, no host.
 
     python3 -B -m unittest discover -s tools/lab -p 'test_canary_review4.py' -v
 
-A test marked expectedFailure states what should hold and does not yet; its
-number is the condition's in REVIEW-sk5.md.
+The tests that were marked as expected failures (D8 to D10 in REVIEW-sk5.md) are
+ordinary tests since the cures of the branch sk5-check-line. One body changed with
+the cure: test_a_wrong_read_back_on_a_log_that_takes_nothing, see there.
 """
 from pathlib import Path
 from unittest import mock
@@ -19,7 +20,6 @@ _spec = importlib.util.spec_from_file_location('canary_review', HERE / 'test_can
 first = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(first)
 cc = first.cc
-gap = unittest.expectedFailure
 NFS = '.nfs000000000000002a00000001'
 
 
@@ -89,32 +89,43 @@ class Forgotten(Rig):
         self.assertGreater(told, 20)
         return passed
 
-    @gap
     def test_full_disk_at_every_byte(self):
         self.assertEqual(self.sweep(lambda: None), [])
 
-    @gap
     def test_full_disk_at_every_byte_and_a_new_start(self):
         self.assertEqual(self.sweep(lambda: self.paced(1)), [])
 
-    @gap
     def test_a_wrong_read_back_on_a_log_that_takes_nothing(self):
-        """Other bytes come back while a round only reads, and the log's disk has gone read-only."""
+        """Other bytes come back while a round only reads, and the log's disk has gone read-only.
+
+        Changed with the cure of D8. The review wanted 'fail' here. The cure writes CHECK before
+        each read-back, and if the log cannot take that line, nothing is read: no wrong bytes are
+        seen, the answer is 'unknown', and no later check can know more. The second half is the
+        case that the cure is for: the log takes CHECK and then nothing."""
         self.good(3)
-        flag, real = self.top / 'read-only', cc.read_older
+        flag, real, reads = self.top / 'read-only', cc.read_older, []
         flag.touch()
 
-        def read(run, a, log, st, tag):
-            with mock.patch.object(cc, 'read_name', lambda a, name: b'\0' * cc.SIZE), self.disk(0, errno.EROFS):
-                return real(run, a, log, st, tag)
-        with mock.patch.object(cc, 'read_older', read):
+        def zeros(a, name):
+            reads.append(name)
+            return b'\0' * cc.SIZE
+
+        def read(room):
+            def older(run, a, log, st, tag):
+                with mock.patch.object(cc, 'read_name', zeros), self.disk(room, errno.EROFS):
+                    return real(run, a, log, st, tag)
+            return mock.patch.object(cc, 'read_older', older)
+        with read(0):
             code, result = self.paced(1, '--read-only-flag', str(flag))
+        self.assertEqual((code, result['verdict'], reads), (3, 'unknown', []))
+        with read(len(cc.seal('CHECK read 1'))):
+            code, result = self.paced(1, '--read-only-flag', str(flag))
+        self.assertEqual(len(reads), 1)
         self.assertNotEqual(code, 0)
         self.assertEqual((result['verdict'], self.check()['verdict'] == 'pass'), ('fail', False))
 
 
 class FullDiskIsNoLoss(Rig):
-    @gap
     def test_starts_on_a_disk_that_stays_full(self):
         """D9: the volume is whole. Two starts on a full log disk, then there is room: never a fail."""
         self.good(2)
@@ -167,14 +178,12 @@ class ReallyGone(Rig):
         self.assertEqual(result['verdict'], 'unknown')
         self.assertIn('f-000005', result['unknown'][0])
 
-    @gap
     def test_wrong_bytes_that_only_the_open_finds(self):
         """D10: what was read is thrown away, and a changed file is unknown for ever."""
         self.good(5)
         self.damage(5)
         self.assertEqual(self.verdict('f-000005', listed=False)['verdict'], 'fail')
 
-    @gap
     def test_not_in_the_list_and_stale(self):
         """D10: the list lacks it and its handle is stale at every look: nothing "finds" it."""
         self.good(5)
@@ -189,7 +198,6 @@ class BehindTheClientsName(Rig):
         (self.vol / 'f-000002').rename(self.vol / (NFS + '2'))  # an acknowledged file under such a name
         self.assertEqual(self.check()['verdict'], 'fail')
 
-    @gap
     def test_a_foreign_file(self):
         """D10: a real one holds the bytes of a file that the run removed. These are not."""
         self.good(10)
