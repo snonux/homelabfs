@@ -1,15 +1,123 @@
 package normalnode
 
 import (
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
-// ErrNoSuccessor (stub).
-var ErrNoSuccessor = errors.New("normalnode: no successor")
+// ErrNoSuccessor refuses an authority that does not follow the installed one with another
+// B.
+var ErrNoSuccessor = errors.New("normalnode: the authority is no successor of the installed one with another B")
 
-// ReplaceAuthorityFile (stub).
+// ReplaceAuthorityFile is the operator's way to a new authority with another B
+// (docs/spec/Transactions/06-one-order-joining.md, item 3: no transition makes one by
+// itself). It replaces the installed authority file name by next and returns the name
+// under which the authority that was there is kept, in the same directory.
+//
+// It changes a file and nothing else. The node reads it at its next start, and that
+// install decides from the disks what the new authority begins from, or refuses; the
+// rights of the old launches are the transition's matter, not this file's.
+//
+// Defaults (fail closed, smallest scope):
+//   - The operator names the hash of the authority to replace. Another one in the file,
+//     none, or a file that does not load, is refused.
+//   - next must follow it (successorWithAnotherB).
+//   - The predecessor is copied first, to a new private file that is synced; then next is
+//     written beside it and renamed over name, which is the one step that changes what
+//     the node loads. A crash before it leaves the old file and leftovers, one after it
+//     the new file; in neither case a file with two links, which the loader refuses.
+//   - The file is read back through LoadAuthorityFile.
 func ReplaceAuthorityFile(name string, replaces record.Hash, next record.NormalAuthority) (kept string, err error) {
-	return "", errors.New("not built")
+	old, ok, err := LoadAuthorityFile(name)
+	if err != nil || !ok {
+		return "", fmt.Errorf("installed authority %s: nothing to replace: %v", name, err)
+	}
+	hash, err := record.NormalAuthorityHash(old)
+	if err != nil {
+		return "", err
+	}
+	if hash != replaces {
+		return "", fmt.Errorf("installed authority %s is %x, not %x, which was to be replaced", name, hash[:6], replaces[:6])
+	}
+	if err := successorWithAnotherB(old, next); err != nil {
+		return "", err
+	}
+	oldRaw, err := record.EncodeNormalAuthority(old)
+	if err != nil {
+		return "", err
+	}
+	raw, err := record.EncodeNormalAuthority(next)
+	if err != nil {
+		return "", err
+	}
+	if kept, err = keepReplaced(name, hash, oldRaw); err != nil {
+		return "", err
+	}
+	temp, err := writePrivateTemp(filepath.Dir(name), raw)
+	if err != nil {
+		return "", errors.Join(err, os.Remove(kept))
+	}
+	if err := os.Rename(temp, name); err != nil {
+		return "", errors.Join(fmt.Errorf("installed authority: %w", err), os.Remove(temp), os.Remove(kept))
+	}
+	if err := syncDirectory(filepath.Dir(name)); err != nil {
+		return kept, err
+	}
+	return kept, verifyInstalled(name, raw)
+}
+
+// keepReplaced writes the authority that is replaced to a file of its own beside name.
+// One that is there already is refused: it is of an earlier replacement of this hash.
+func keepReplaced(name string, hash record.Hash, raw []byte) (string, error) {
+	kept := name + ".replaced-" + hex.EncodeToString(hash[:8])
+	if _, err := os.Lstat(kept); !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("installed authority: %s is there already (%v)", kept, err)
+	}
+	temp, err := writePrivateTemp(filepath.Dir(name), raw)
+	if err != nil {
+		return "", err
+	}
+	if err := os.Rename(temp, kept); err != nil {
+		return "", errors.Join(fmt.Errorf("installed authority: %w", err), os.Remove(temp))
+	}
+	return kept, nil
+}
+
+// successorWithAnotherB is what a file can show of a successor: the same cluster, registry
+// and closure, the next manifest version, no older registry revision, the same volumes
+// each in a later epoch, no node of before left out, and a B that is another launch than
+// the B of before and not on A's node. It cannot show that the old launches are fenced.
+func successorWithAnotherB(old, next record.NormalAuthority) error {
+	refuse := func(why string) error { return fmt.Errorf("%w: %s", ErrNoSuccessor, why) }
+	switch {
+	case next.Cluster != old.Cluster || next.Registry != old.Registry || next.Closure != old.Closure:
+		return refuse("another cluster, registry or closure")
+	case next.ManifestVersion != old.ManifestVersion+1:
+		return refuse(fmt.Sprintf("manifest version %d does not follow %d", next.ManifestVersion, old.ManifestVersion))
+	case next.RegistryRevision < old.RegistryRevision:
+		return refuse("an older registry revision")
+	case next.OwnerPartner == old.OwnerPartner:
+		return refuse("the same B")
+	case next.OwnerPartner.Node == next.Sequencer.Node:
+		return refuse("B on A's node")
+	case len(next.Volumes) != len(old.Volumes):
+		return refuse("other volumes")
+	}
+	for i, v := range old.Volumes { // both are sorted by the encoding's rule
+		if n := next.Volumes[i]; n.Volume != v.Volume || n.Epoch <= v.Epoch {
+			return refuse(fmt.Sprintf("volume %s is missing or not in a later epoch", v.Volume))
+		}
+	}
+	for _, node := range old.Admitted {
+		if !slices.Contains(next.Admitted, node) {
+			return refuse(fmt.Sprintf("node %s is no longer admitted", node))
+		}
+	}
+	return nil
 }

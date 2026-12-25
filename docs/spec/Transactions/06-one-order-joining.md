@@ -168,7 +168,22 @@ owner's delegation, and the owner may override.
      and no daemon can write a phase slot today; the key (4d-6) must set it on every node without
      runs, which is one more of its conditions. A frame of the own chain that cannot be decoded is
      no phase slot to the look, as it is no refusal without it: a power cut leaves such a frame, and
-     the journal's readers decide on it. *Open:* the operator's command.
+     the journal's readers decide on it.
+     *Third step, built: the operator's command,* `authority-replace --config FILE --authority SRC
+     --cluster UUID --replaces HASH`, switched off (`authorityReplaceOn`, which only tests set; the
+     key turns it on). It replaces the installed authority file by a successor that the operator
+     hands in (`normalnode.ReplaceAuthorityFile`) and keeps the replaced one beside it. It changes
+     that file and nothing else, offline: the node's next start installs the successor over the
+     disks, or refuses. Defaults taken: the operator states the hash of the authority to replace,
+     and another one in the file is refused; the successor has the same cluster, registry and
+     closure, the next manifest version, no older registry revision, the same volumes each in a
+     later epoch, every node of before, and a B that is another launch than the B of before
+     (another launch of the same node counts: B is a launch) and not on A's node. A file cannot
+     show that the old launches are fenced; that stays with the install's recovery. Why off: a
+     daemon of today refuses every authority over another one's data, so a replaced file would
+     only keep the node from starting. *Open:* nothing in a daemon builds the successor for the
+     operator, and the status of item 3 (`WAITING(order-word)` with the operator's hint) is not
+     at the admin socket.
    - *4d-6, the key:* off by default. It offers bits 2 and 3 and calls `allowRuns`. Not before
      slice 5 reads a mixed chain and a checkpoint carries phase slots, as part 5 demands. And not
      before the resync of a replica (Checkpoints E5) brings A's checkpoint to B's disk: without it
