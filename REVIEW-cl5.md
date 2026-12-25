@@ -320,3 +320,10 @@ With both cures all tests of cl5 in `daemoncli` and of `tornwitness` pass, and i
 3. **N3.** Holds. 864 states of a stranger's journals (own tree, copy, notes, list; a node of the cluster or an unknown one), each with a start and with the mark: scan and receiver agree each time, and every own journal with a frame has a note after it.
 4. **The guards for older builds.** They still fail when they should. I built two false builds from 2cfe3723. One believes every witness: both guards fail. One hides notes and mark in its witness of today's format: `TestRcl5cOlderBuilds` fails. `TestRcl5bOlderBinaries` passes with it, rightly: there the short journal of B refuses the plan without B's word. A refusal that names the list gives no witness, so taking it is right. `TestRcl5K6_*` sees only the first binary of the list, so the oldest has to come first.
 
+## Runs of part 5
+
+- Tests: e50ba4ba. `HFS_CL5_LONG=1` gives both sweeps of place 1. The cures of P1 and P3 were tried as an overlay and are on no branch.
+- **`-race`, no data race:** the tests of `daemoncli` that start daemons for the repair, the marks and the losses (63 pass, only P1 red), those of `normalnode` on copies, catch-up, losses and the unreadable store (84 pass), and the whole package `receiver` with `-short` (only P1 to P3 red). `TestCl5K1AllOrders` was not among them.
+- The long histories of parts 2 and 3 at 2cfe3723, without `-race`: 113 plans in the noted ones, 24 on the word of a noted disk, none wrong.
+- Quick set against main at 4fe8c0ba, golangci-lint 2.15.0: only P1 to P3 are red. The package `receiver` took 277 s of its 280 s; I then moved one of my sweeps to the long run and did not repeat the quick set. The author's branch alone was not timed.
+- Not run: btrfs, a user that is not root, the real older binaries, the packages that use a changed package only in their tests.
