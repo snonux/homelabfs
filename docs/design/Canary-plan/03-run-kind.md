@@ -66,8 +66,8 @@ Open for CN5 or later:
 
 - **The keep directories (C3 of the review).** `nfs7-window.sh` W0 judges `/var/tmp/hfs-nfs7-keep` and the run
   directories on f3 and on Rocky by window names. A canary's directory there makes W0 of every later NFS window refuse
-  ("not a run name"). It fails closed, but for good: CN5 says who takes a canary's keep directories away on both hosts,
-  and when.
+  ("not a run name"). It fails closed, but for good. Who takes a canary's keep directories away on both hosts, and
+  when, is said in [part 4](04-driver.md#the-keep-directories); `check` of the driver has it as part of B13.
 - After a passed cleanup the run directory still holds `bin/`, `bin.sha256`, `serve.journal` and `watchdog.log`. CN2
   destroys only an empty dataset, so CN5 copies these to the evidence and removes them first.
 
