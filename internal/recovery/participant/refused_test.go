@@ -259,7 +259,7 @@ func TestRefusedByThePromise(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: Rights(a, hashOf(t, a), self)[0]}, Predecessor: a, Store: says})
+			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: Rights(a, hashOf(t, a), self)[0]}, Predecessor: a, Store: says, Flush: granted(0)})
 			if err != nil {
 				t.Fatal(err)
 			}

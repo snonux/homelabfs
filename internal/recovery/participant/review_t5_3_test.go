@@ -78,7 +78,7 @@ func TestReviewT53ADeniedGrantIsNoWait(t *testing.T) {
 			if incomplete {
 				_, _ = d.promises.Startup(t.Context(), promise.Lineage{Cluster: cluster, Generation: id(3), Volume: id(0x20)}, nil, badGrant{g})
 			}
-			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: d.rights[0].Domain(), Predecessor: a, Store: d.promises, Grants: badGrant{g}})
+			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: d.rights[0].Domain(), Predecessor: a, Store: d.promises, Grants: badGrant{g}, Flush: granted(0)})
 			if err != nil {
 				t.Fatal(err)
 			}
