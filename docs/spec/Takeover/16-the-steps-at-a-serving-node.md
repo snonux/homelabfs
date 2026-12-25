@@ -115,6 +115,7 @@ Two texts have to stand before 6i is merged, and they do: [no older build](12-pa
 | C84 | An ask with a wrong closure does not look answered | there, rule 6 | the same |
 | C85 | What bounds the sessions, and their end before what they use | [6j](13-building-the-messages.md#what-6j-does-with-the-sessions) | text, now; code in 6j |
 | C86 | The number of the refusals that the log leaves out is what was left out so far, and the line says so | [The session](#the-session-at-the-node), rule 6 | 6i-5b, a commit of its own |
+| C87 | No text promises that a restart helps the volume at the node of A or B, and the status says so after such a restart | [part 15](15-the-status-of-a-takeover.md#why-a-node-holds) | 6i-6, a commit of its own |
 
 ## The cut
 

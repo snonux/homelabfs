@@ -41,7 +41,7 @@ func (h *heldNode) tells(n *Node, when, reason string) {
 		if reason != "" {
 			h.t.Fatalf("%s: nothing is stopped, want %s", when, reason)
 		}
-	case s.Reason != reason || s.Error == "" || s.Needs != heldNeeds(reason, ""):
+	case s.Reason != reason || s.Error == "" || s.Needs != needsOf(reason, "", roleOf(h.auth, n.repl.local.Node), nil):
 		h.t.Fatalf("%s: %+v, want %s", when, s, reason)
 	}
 }
@@ -176,7 +176,7 @@ func TestTheReasonsOfAStoppedNodeAreInTheSpec(t *testing.T) {
 	if section, _, _ = strings.Cut(section, "\n## "); !ok {
 		t.Fatal("the section is gone")
 	}
-	for reason, restart := range map[string]bool{HeldGates: false, HeldUnanswered: true, HeldStoreFailed: true, HeldClosed: false} {
+	for reason, restart := range map[string]bool{HeldGates: false, HeldUnanswered: true, HeldStoreFailed: true, HeldClosed: false, HeldEarlierLaunch: false} {
 		_, row, ok := strings.Cut(section, "\n| `"+reason+"` | ")
 		row, _, _ = strings.Cut(row, "\n")
 		if !ok || strings.Contains(strings.ReplaceAll(row, "no restart helps", ""), "restart") != restart {

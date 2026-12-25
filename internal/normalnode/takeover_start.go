@@ -65,6 +65,10 @@ const (
 	HeldStartupFloor = "STARTUP_FLOOR" // Held.Floor says why it is not complete
 	HeldEmergency    = "EMERGENCY"
 	HeldOther        = "OTHER"
+
+	// HeldEarlierLaunch holds no install, so it is only in what the status says of an installed authority: that
+	// one names a launch of this node as A or B which is over.
+	HeldEarlierLaunch = "EARLIER_LAUNCH"
 )
 
 // The state of the startup floor (Held.Floor).
@@ -278,6 +282,7 @@ func heldReason(err error) string {
 		{promise.ErrRetired, HeldRetired}, {promise.ErrClosed, HeldClosed}, {participant.ErrFailed, HeldStoreFailed}, {participant.ErrBlocked, HeldAnswer},
 		{participant.ErrGatesUnanswered, HeldUnanswered}, {participant.ErrGatesStopped, HeldGates}, {ErrStoppedGates, HeldAnswer}, {ErrEarlierData, HeldEarlierData},
 		{participant.ErrAsked, HeldAsked}, {participant.ErrOtherInstall, HeldInstalling}, {ErrPromiseStartup, HeldStartupFloor}, {promise.ErrIncomplete, HeldStartupFloor},
+		{errEarlierLaunch, HeldEarlierLaunch},
 	} {
 		if errors.Is(err, r.is) {
 			return r.name
@@ -528,7 +533,10 @@ func (n *Node) AdminNotInstalled() *admin.NotInstalled {
 	}
 	utc := func(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 	out := &admin.NotInstalled{Reason: h.Reason, Since: utc(h.Since), Floor: h.Floor, BlockedAttempts: len(n.BlockedAttempts())}
-	out.Needs = needsOf(h.Reason, h.Floor, h.Err)
+	n.takeover.mu.Lock()
+	role := roleOf(n.takeover.about, n.lifetime.Identity().Node) // none before it knows an authority
+	n.takeover.mu.Unlock()
+	out.Needs = needsOf(h.Reason, h.Floor, role, h.Err)
 	if h.Err != nil {
 		out.Error = cutText(h.Err.Error())
 	}
@@ -539,7 +547,7 @@ func (n *Node) AdminNotInstalled() *admin.NotInstalled {
 		case c.Reason == h.Reason:
 			out.Error = cutText(c.Err.Error())
 		default:
-			out.Also = append(out.Also, admin.HeldAlso{Reason: c.Reason, Error: cutText(c.Err.Error()), Needs: needsOf(c.Reason, h.Floor, c.Err)})
+			out.Also = append(out.Also, admin.HeldAlso{Reason: c.Reason, Error: cutText(c.Err.Error()), Needs: needsOf(c.Reason, h.Floor, role, c.Err)})
 		}
 		told[c.Reason] = true
 	}

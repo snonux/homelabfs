@@ -82,8 +82,8 @@ func TestANodeThatServedStops(t *testing.T) {
 	}
 }
 
-// nextLaunch ends n and starts it again: it is held, and says again what n said.
-func (h *heldNode) nextLaunch(n *Node, asks []participant.Request, said [][]byte) {
+// restarted ends n and starts its next launch over the same disks.
+func (h *heldNode) restarted(n *Node) *Node {
 	h.t.Helper()
 	if err := n.Close(); err != nil {
 		h.t.Fatal(err)
@@ -91,7 +91,13 @@ func (h *heldNode) nextLaunch(n *Node, asks []participant.Request, said [][]byte
 	roles := *h.cfg.Replication.Roles
 	roles.Journals = NewSharedJournals(roles.Journals.(*SharedJournals).backend, sharedLimits)
 	h.cfg.Replication.Roles = &roles
-	next := h.start()
+	return h.start()
+}
+
+// nextLaunch ends n and starts it again: it is held, and says again what n said.
+func (h *heldNode) nextLaunch(n *Node, asks []participant.Request, said [][]byte) {
+	h.t.Helper()
+	next := h.restarted(n)
 	h.held(next, HeldGates, FloorComplete)
 	for i, ask := range asks {
 		if r, err := askDoor(h.t.Context(), h.steps(next), ask); err != nil || !bytes.Equal(r.Answer, said[i]) {

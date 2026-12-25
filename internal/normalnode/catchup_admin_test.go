@@ -106,9 +106,9 @@ func TestAdminReplyFitsWithAnyContent(t *testing.T) {
 				Retirement:   &admin.Retirement{State: x, CopiesRead: x, Refused: most(), LastPass: x, Kept: x},
 				NotInstalled: &admin.NotInstalled{Reason: HeldGeneration, Error: x, LastError: x, Needs: heldNeeds(HeldGeneration, "")},
 				Takeover: &admin.Takeover{Restart: (&restartWait{id: record.TxnID{}}).Error(),
-					Stopped: &admin.HeldAlso{Reason: HeldUnanswered, Error: x, Needs: heldNeeds(HeldUnanswered, "")}}}
+					Stopped: &admin.HeldAlso{Reason: HeldUnanswered, Error: x, Needs: needsOf(HeldUnanswered, "", "A", nil)}}}
 			for range n {
-				lag.NotInstalled.Also = append(lag.NotInstalled.Also, admin.HeldAlso{Reason: HeldUnanswered, Error: x, Needs: heldNeeds(HeldUnanswered, "")})
+				lag.NotInstalled.Also = append(lag.NotInstalled.Also, admin.HeldAlso{Reason: HeldUnanswered, Error: x, Needs: needsOf(HeldUnanswered, "", "A", nil)})
 				lag.Takeover.Attempts = append(lag.Takeover.Attempts, admin.TakeoverAttempt{Attempt: x, Unreadable: x, EtcdError: x, Detail: x, Predecessors: []string{x, x, x, x, x}})
 				lag.Entries = append(lag.Entries, admin.LagEntry{ReplicaNode: x, StreamOrigin: x, StreamJournal: x, State: x, Causes: []string{x}})
 				lag.Retention.Streams = append(lag.Retention.Streams, admin.RetentionStream{StreamOrigin: x, Blocked: []string{x, x}, Undischarged: []string{x, x}, Error: x})

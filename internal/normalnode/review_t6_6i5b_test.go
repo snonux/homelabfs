@@ -445,11 +445,11 @@ func TestReviewT66i5bABuildThatFailsBehindItsReserve(t *testing.T) {
 	}
 }
 
-// Finding 85. A step at A or B stops, and no answer is stored. The status says to restart this daemon once the attempt
-// is given up. But the authority names the very launches of A and B: the next one installs it, and may do nothing under
-// it but make a choice, which nobody asks for. So the volume gets no A back, and the status is silent then: it has
-// neither stopped nor not_installed. Only at C a restart ends the stop.
-func TestReviewT66i5bShowsThatARestartGivesNoABack(t *testing.T) {
+// Finding 85, cured with C87 and turned round. A step at A or B stops, and no answer is stored. The authority names
+// the very launches of A and B: the next one installs it, and may do nothing under it but make a choice, which nobody
+// asks for. So the volume gets no A back by a restart, and the status says that before it and after it. Only at C a
+// restart ends the stop, and there nothing is said behind it.
+func TestReviewT66i5bARestartGivesNoABack(t *testing.T) {
 	for role, name := range roleNames {
 		h, n, root := serves(t, role)
 		root.fail = participant.Directory // the first directory of the answers cannot be made
@@ -458,27 +458,34 @@ func TestReviewT66i5bShowsThatARestartGivesNoABack(t *testing.T) {
 		}
 		s := n.AdminTakeover().Stopped
 		if s == nil || s.Reason != HeldUnanswered || !strings.Contains(s.Needs, "restart this daemon") {
-			t.Fatalf("CURED? %s: %+v: turn this test round", name, s)
+			t.Fatalf("%s: %+v", name, s)
 		}
-		if err := n.Close(); err != nil {
-			t.Fatal(err)
+		if says := strings.Contains(s.Needs, "node of "+name+": no restart makes it "+name+" again, so the volume needs a successor"); says != (role != roleC) {
+			t.Fatalf("%s: %q", name, s.Needs)
 		}
-		roles := *h.cfg.Replication.Roles
-		roles.Journals = NewSharedJournals(roles.Journals.(*SharedJournals).backend, sharedLimits)
-		h.cfg.Replication.Roles = &roles
-		next := h.start()
+		next := h.restarted(n)
 		if ok, err := next.InstallAuthority(); !ok || err != nil {
 			t.Fatal(ok, err)
 		}
-		if permitted(next) != (role == roleC) || next.AdminTakeover().Stopped != nil || next.AdminNotInstalled() != nil {
-			t.Fatalf("CURED? %s: permitted %v, stopped %+v, not installed %+v: turn this test round", name, permitted(next), next.AdminTakeover().Stopped, next.AdminNotInstalled())
+		if permitted(next) != (role == roleC) || next.AdminNotInstalled() != nil {
+			t.Fatalf("%s: permitted %v, not installed %+v", name, permitted(next), next.AdminNotInstalled())
+		}
+		s = next.AdminTakeover().Stopped
+		if role == roleC {
+			if s != nil {
+				t.Fatalf("C: %+v", s)
+			}
+			continue
+		}
+		if s == nil || s.Reason != HeldEarlierLaunch || !strings.Contains(s.Error, "as "+name) || !strings.Contains(s.Needs, "successor") || !strings.Contains(s.Needs, "no restart helps") {
+			t.Fatalf("%s behind the restart: %+v", name, s)
 		}
 		var kinds []fence.Kind
 		for _, r := range next.repl.roles.rights[h.hash()] {
 			kinds = append(kinds, r.Domain().Kind)
 		}
 		if !slices.Equal(kinds, []fence.Kind{fence.OriginChoice}) {
-			t.Fatalf("CURED? %s has %v", name, kinds)
+			t.Fatalf("%s has %v", name, kinds)
 		}
 	}
 }
