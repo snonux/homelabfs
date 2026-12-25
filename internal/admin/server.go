@@ -8,6 +8,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"git.buetow.org/homelabfs/internal/sockpath"
 )
 
 // Server owns a private listener and at most sixteen short-lived requests.
@@ -31,6 +33,9 @@ func Listen(ctx context.Context, c Config) (*Server, error) {
 	}
 	if c.Status == nil || c.Audit == nil || c.NodeID == "" || c.VolumeID == "" || c.Generation == "" {
 		return nil, fmt.Errorf("admin status/audit and target identities required")
+	}
+	if err := sockpath.Check("admin socket", c.SocketPath); err != nil {
+		return nil, err
 	}
 	if err := privateParent(c.SocketPath); err != nil {
 		return nil, err
