@@ -67,6 +67,14 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
      for either: B accepted its result, and B's own disk has A's fragment, choice and result in B's copy of
      A's stream, each with the hash that the role holds. Only B's own receiver is asked; no other node's
      word, no reply and no time. Then two disks have the write, A's and B's.
+   - *The step that forgets has B's right and B's lock.* The question to B's disk has neither: it only
+     reads, and a disk that hangs holds up no step of B and no `Drain` of a takeover. Then B takes its right
+     as the memory (`PartnerMemory`), then its lock, and only there the role forgets and the receipt is
+     noted, in one step, for exactly the frames that the disk was asked for. A B that is stopped forgets
+     nothing, as it does nothing else without its right (Takeover part 14, item 4 of "B"); a B that was
+     sealed meanwhile forgets nothing either. So what a drained or a sealed B holds does not change behind
+     the drain or the seal, a slot is in the role or in the receipts and never in both, and a seal gives
+     each frame once (Q1 of the review of part 2; the rules of part 3 name it too).
    - *What stays of a released slot.* Its choice, for the seal, and B's three answers, so that a repeat of
      the fragment, the choice or the result gets the answer that B gave, byte for byte. That is a few hundred
      bytes for each slot, kept for the life of the process, as the phase role keeps its work. B keeps at most
@@ -152,6 +160,10 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
      `TestASealedBTakesNothingMoreOfAnOwnWrite`, `TestBLetsAnOwnWriteGoWhenItsDiskHasIt` (not before; the room
      is free; each frame again gets B's answer byte for byte; the seal gives the choice),
      `TestBsRoomFillsWithoutTheReleaseAndNotWithIt`, `TestBKeepsABoundedNumberOfReleasedSlots`.
+     Of the right: `TestAStoppedOrSealedBLetsNothingGo` (a stop and a seal, before the release and inside
+     its question to the disk), `TestAReleaseOnAHangingDiskHoldsNoDrainUp`,
+     `TestBForgetsOnlyWhatItsDiskWasAskedFor`; the lists `TestWhoAsksTheStreamOfA`, `TestWhoShowsACut` and
+     `TestWhoRunsTheService` name each of these steps.
    - Item 6: `TestAnOwnWriteOfAIsPublished` (with `RESULT_ACCEPT` and the certificate at B),
      `TestAnOwnWriteOfAAWriteOfCAndARunInOneOrder`, `TestAnOwnWriteNeedsTheSessionWithB`,
      `TestTheSessionWithBEndsInTheMiddleOfAnOwnWrite`, `TestBKeepsAtMostEightFramesThatWait`, and

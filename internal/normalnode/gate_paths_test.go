@@ -144,6 +144,9 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"inbound.go closure.accept: carrier.Data",
 			"inbound.go closure.accept: serial.Ledger",
 			"inbound.go closure.asserted: machine.Choose",
+			"run_own.go closure.ownAccepted: c.sequence", // an own write of A: B's acceptance, kept and stepped in c.sequence, which has the right
+			"run_own.go closure.stepOwn: machine.Choose", // inside that c.sequence
+			"run_own.go closure.stepOwn: machine.Protect",
 			"inbound.go closure.asserted: machine.Protect",
 			"inbound.go closure.asserted: recipient.Choose",
 			"inbound.go closure.asserted: recipient.Result",
@@ -293,6 +296,9 @@ func TestWhoShowsACut(t *testing.T) {
 			"client_retire.go checkpointer.leaving: view.Retirable",
 			"client_retire.go closure.behind: published.complete",
 			"client_retire.go roleState.makesRoom: published.Newest",
+		},
+		"not A's view: B's ordinary role names the type of what it is asked, and reads no disk there": {
+			"run_partner_release.go KeptPartner.VerifyCoverage: memory.Coverage",
 		},
 		"not A's view": {
 			"client_calls.go Client.claim: c.view",

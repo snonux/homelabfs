@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -70,16 +71,22 @@ func (c *receipts) drop(h memory.Retained) {
 	}
 }
 
-// VerifyCoverage is the CoverageVerifier of B's ordinary role, which outlives installs: it
-// asks the receiver of the newest one. Without one nothing is released.
+// VerifyCoverage is the CoverageVerifier of B's ordinary role. It reads no disk: it runs
+// under B's lock, in the step that forgets, and takes only the frames that release found on
+// B's own disk right before (onDisk), as B's own word.
 func (p *KeptPartner) VerifyCoverage(c memory.Coverage) error {
-	p.mu.Lock()
-	holds := p.holds
-	p.mu.Unlock()
-	if holds == nil {
-		return fmt.Errorf("%w: this node releases nothing of B's ordinary role", ErrNotReady)
+	if c.Source.Holder != p.self {
+		return fmt.Errorf("normalnode: node %s's word about a copy, not this node's: %w", c.Source.Holder.Node, fsapi.Permission)
 	}
-	return ownCopies{self: p.self, holds: holds}.VerifyCoverage(c)
+	if !slices.Contains(c.Frames, c.Source.Last) {
+		return fmt.Errorf("normalnode: coverage ends at a frame that the memory role does not hold: %w", fsapi.Invalid)
+	}
+	for _, f := range c.Frames {
+		if !slices.Contains(p.onDisk, f) {
+			return fmt.Errorf("%w: frame %d was not looked for on B's disk", receiver.ErrNotYet, f.Sequence)
+		}
+	}
+	return nil
 }
 
 // releases sets what says whether B's own disk has a frame; nil: nothing is released.
@@ -89,48 +96,87 @@ func (p *KeptPartner) releases(holds holdsFunc) {
 	p.holds = holds
 }
 
-// release lets go of every slot of B's ordinary role that may go. It reads the disk without
-// a time limit, so it runs outside B's lock; the receipt is kept before the role forgets,
-// so that a repeat is answered at each moment. A sealed B releases nothing: what its seal
-// gave stays what it holds. The error is the first that is more than a copy that is behind.
-func (p *KeptPartner) release() (first error) {
+// release lets go of every slot of B's ordinary role that may go. The error is the first
+// that is more than a copy that is behind.
+//
+// It reads the disk without a time limit, so that read has no lock and no right: a disk
+// that hangs holds up no step of B and no Drain of a takeover. The step that forgets is
+// short and has both: B's right as the memory (right; PartnerMemory), without which a
+// stopped B does nothing (Takeover part 14), and B's lock, under which it looks whether B
+// was sealed meanwhile. The receipt is noted in that same step, so that a slot is in the
+// role or in the receipts at each moment, never in both: a seal takes it from one.
+func (p *KeptPartner) release(right func() (func(), error)) (first error) {
+	p.mu.Lock()
+	holds := p.holds
+	p.mu.Unlock()
+	if holds == nil {
+		return nil
+	}
 	for _, h := range p.Writes().Retained() {
 		if h.Result == nil {
 			continue
 		}
-		var room bool
-		err := p.Locked(context.Background(), func() (err error) {
-			if p.sealed {
-				return nil
-			}
-			room, err = p.receipts.note(h)
-			return err
-		})
-		if err != nil || !room {
-			return errors.Join(first, err)
+		frames, err := framesOf(h)
+		if err == nil {
+			err = holds(context.Background(), frames)
 		}
-		if err := p.releaseSlot(h); err != nil && first == nil {
-			first = err
+		if err == nil {
+			var full bool
+			if full, err = p.forget(right, h, frames); full {
+				return errors.Join(first, err)
+			}
+		}
+		if err != nil && first == nil && !errors.Is(err, receiver.ErrNotYet) && !errors.Is(err, ErrNotReady) {
+			first = fmt.Errorf("slot %d stays in B's ordinary role: %w", h.Slot.Serial, err)
 		}
 	}
 	return first
 }
 
-// releaseSlot asks the role to forget h, whose receipt is kept, and takes the receipt back
-// if the role keeps the slot.
-func (p *KeptPartner) releaseSlot(h memory.Retained) error {
-	result, err := record.NormalReference(h.Result)
-	if err == nil {
+// framesOf are the frames of A that the role forgets with h.
+func framesOf(h memory.Retained) (frames []record.NormalRef, err error) {
+	for _, raw := range [][]byte{h.Fragment, h.Choice, h.Result} {
+		ref, err := record.NormalReference(raw)
+		if err != nil {
+			return nil, err
+		}
+		frames = append(frames, ref)
+	}
+	return frames, nil
+}
+
+// forget is the step that lets h go, whose frames B's disk has: under B's right and B's
+// lock. A B that is stopped or sealed forgets nothing, and that is no error. full: the
+// receipts have no room, and nothing more is released.
+func (p *KeptPartner) forget(right func() (func(), error), h memory.Retained, frames []record.NormalRef) (full bool, err error) {
+	leave, err := right()
+	if err != nil {
+		return true, nil // stopped: nothing of B's roles is stepped without the right
+	}
+	defer leave()
+	err = p.Locked(context.Background(), func() error {
+		if p.sealed {
+			full = true
+			return nil
+		}
+		room, err := p.receipts.note(h)
+		if err != nil || !room {
+			full = !room
+			return err
+		}
+		p.onDisk = frames
+		result := frames[len(frames)-1]
 		err = p.Writes().Release(h.Grant, record.SourceCoverage{Stream: result.Stream, Holder: p.self, Through: result.Sequence, Last: result})
-	}
-	if err == nil || errors.Is(err, memory.ErrState) { // ErrState: another call released it meanwhile
-		return nil
-	}
-	_ = p.Locked(context.Background(), func() error { p.receipts.drop(h); return nil })
-	if errors.Is(err, receiver.ErrNotYet) || errors.Is(err, ErrNotReady) {
-		return nil
-	}
-	return fmt.Errorf("slot %d stays in B's ordinary role: %w", h.Slot.Serial, err)
+		p.onDisk = nil
+		if err != nil {
+			p.receipts.drop(h) // the role keeps the slot, and answers for it
+		}
+		if errors.Is(err, memory.ErrState) { // it went meanwhile: no slot of this role
+			return nil
+		}
+		return err
+	})
+	return full, err
 }
 
 // releaseOwn lets B's ordinary role release what may go, on a node that is B with runs and
@@ -148,7 +194,7 @@ func (r *Replication) releaseOwn() (mine bool, err error) {
 	if p == nil {
 		return false, nil
 	}
-	return true, p.release()
+	return true, p.release(func() (func(), error) { return r.partnerRight(hash) })
 }
 
 // errSealed refuses a step of B's ordinary role behind a seal.

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/replication/memory"
 	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
@@ -262,5 +263,174 @@ func TestBKeepsABoundedNumberOfReleasedSlots(t *testing.T) {
 		if _, held := r.partner().Writes().Holding(g); held != (i == 2) {
 			t.Fatalf("slot %d is held %v", i, held)
 		}
+	}
+}
+
+// A B that is stopped or sealed lets nothing go, at each step of a release: before it, and
+// inside its question to B's disk, which has no lock and no right. The step that forgets
+// asks for B's right as the memory and looks for the seal under B's lock (part 8, item 4;
+// Takeover part 14). So what a drained B holds does not change behind the drain, which is
+// what D4 and a seal read: the slot stays in the role, no receipt is kept, and the seal
+// gives the write's three frames, each once.
+func TestAStoppedOrSealedBLetsNothingGo(t *testing.T) {
+	for _, at := range []string{"a stop before", "a stop inside the question to the disk", "a seal before", "a seal inside the question to the disk"} {
+		t.Run(at, func(t *testing.T) {
+			var b *Replication
+			var inside func()
+			var once sync.Once
+			r := newRunWorldWith(t, 166, func(role int, c *RoleConfig) {
+				withRunRights(c)
+				if role == roleB {
+					c.holds = func(context.Context, []record.NormalRef) error {
+						once.Do(func() {
+							if inside != nil {
+								inside()
+							}
+						})
+						return nil
+					}
+				}
+			})
+			r.ready()
+			b = r.nodes[roleB].r
+			sent := r.data()
+			w := r.asks("own")
+			if err := r.published(w, "own"); err != nil {
+				t.Fatal(err)
+			}
+			toB, _ := sent()
+			frames, grant := framesToB(t, toB), *w.status().Grant
+			var sealed [][]byte
+			stop := func() { stopAll(t, b, fence.PartnerMemory) }
+			seal := func() {
+				var err error
+				if sealed, err = b.roles.partners.Seal(b.hash); err != nil {
+					t.Error(err)
+				}
+			}
+			switch at {
+			case "a stop before":
+				stop()
+			case "a stop inside the question to the disk":
+				inside = stop
+			case "a seal before":
+				seal()
+			default:
+				inside = seal
+			}
+			before := r.partner().Writes().Retained()
+			if _, err := b.releaseOwn(); err != nil {
+				t.Fatal(err)
+			}
+			if _, held := r.partner().Writes().Holding(grant); !held || len(r.partner().Writes().Retained()) != len(before) {
+				t.Fatal("B let the write go behind its stop or its seal")
+			}
+			if n := len(r.partner().receipts.choices) + len(r.partner().receipts.answers); n != 0 {
+				t.Fatalf("B keeps %d parts of a receipt for a slot that it holds", n)
+			}
+			if sealed == nil {
+				seal()
+			}
+			for i, frame := range frames {
+				n := 0
+				for _, f := range sealed {
+					if bytes.Equal(f, frame) {
+						n++
+					}
+				}
+				if n != 1 {
+					t.Fatalf("the seal gives frame %d of the write %d times", i, n)
+				}
+			}
+		})
+	}
+}
+
+// A disk of B that hangs in a release holds no Drain of B's right up: the question to the
+// disk has no right. When the disk answers behind the drain, nothing is let go.
+func TestAReleaseOnAHangingDiskHoldsNoDrainUp(t *testing.T) {
+	asked, answer := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	r := newRunWorldWith(t, 167, func(role int, c *RoleConfig) {
+		withRunRights(c)
+		if role == roleB {
+			c.holds = func(context.Context, []record.NormalRef) error {
+				once.Do(func() { close(asked) })
+				<-answer
+				return nil
+			}
+		}
+	})
+	r.ready()
+	b := r.nodes[roleB].r
+	w := r.asks("own")
+	if err := r.published(w, "own"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := b.releaseOwn()
+		done <- err
+	}()
+	t.Cleanup(func() {
+		once.Do(func() {})
+		select {
+		case <-answer:
+		default:
+			close(answer)
+		}
+	})
+	<-asked
+	stopAll(t, b, fence.PartnerMemory) // it fails if the drain waits for the disk
+	close(answer)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, held := r.partner().Writes().Holding(*w.status().Grant); !held {
+		t.Fatal("B let the write go behind the drain of its right")
+	}
+}
+
+// The step that forgets takes B's own word for exactly the frames that the release found
+// on B's disk right before. With one of the write's frames not looked for, the role keeps
+// the slot, no receipt stays, and a repeat is answered by the role as before.
+func TestBForgetsOnlyWhatItsDiskWasAskedFor(t *testing.T) {
+	r, disk := ownReleaseWorld(t, 168)
+	disk.set(true)
+	w := r.asks("own")
+	if err := r.published(w, "own"); err != nil {
+		t.Fatal(err)
+	}
+	p, grant := r.partner(), *w.status().Grant
+	held := p.Writes().Retained()
+	if len(held) != 1 {
+		t.Fatalf("B holds %d slots", len(held))
+	}
+	frames, err := framesOf(held[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	right := func() (func(), error) { return func() {}, nil }
+	for lacks := range frames {
+		some := slices.Delete(slices.Clone(frames), lacks, lacks+1)
+		if lacks == len(frames)-1 {
+			some = append(some, frames[lacks-1]) // the coverage ends at a frame that was looked for
+		}
+		_, err := p.forget(right, held[0], some)
+		if !errors.Is(err, receiver.ErrNotYet) && lacks != len(frames)-1 || err == nil {
+			t.Fatalf("without frame %d on the disk: %v", lacks, err)
+		}
+		if _, still := p.Writes().Holding(grant); !still {
+			t.Fatalf("without frame %d on the disk B let the write go", lacks)
+		}
+		if n := len(p.receipts.choices) + len(p.receipts.answers); n != 0 {
+			t.Fatalf("without frame %d on the disk B keeps %d parts of a receipt", lacks, n)
+		}
+	}
+	if full, err := p.forget(right, held[0], frames); err != nil || full {
+		t.Fatal(full, err)
+	}
+	if _, still := p.Writes().Holding(grant); still {
+		t.Fatal("with all three on the disk B keeps the write")
 	}
 }

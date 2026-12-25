@@ -31,10 +31,11 @@ type KeptPartner struct {
 	authority record.Hash
 	baseline  record.Hash
 	self      record.Launch
-	lock      sync.Mutex    // the one lock of B's roles
-	writes    partnerWrites // under lock
-	receipts  receipts      // under lock: of the slots that the ordinary role released
-	sealed    bool          // under lock: Seal ended the ordinary role
+	lock      sync.Mutex         // the one lock of B's roles
+	writes    partnerWrites      // under lock
+	receipts  receipts           // under lock: of the slots that the ordinary role released
+	sealed    bool               // under lock: Seal ended the ordinary role
+	onDisk    []record.NormalRef // under lock: what release found on B's disk, for the step that forgets
 
 	mu    sync.Mutex // a leaf lock
 	tell  func()
