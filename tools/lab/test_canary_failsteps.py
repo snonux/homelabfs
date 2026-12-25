@@ -41,7 +41,8 @@ def serves_now():
     return os.path.exists(v + 'alive') and not os.path.exists(v + 'failed') and open(HS + 'f3/link').read() == 'UP'
 
 def load():
-    m, now, w = rocky_model(), int(time.time()), rundir + '/workload'
+    m, w = rocky_model(), rundir + '/workload'
+    now = int(time.time()) + m.get('clock', 0)
     if words[0] == 'status':
         if m['unit'] == 'active' and m['mounted'] and m['hurt'] and serves_now() and not m.get('stuck'):
             m = rocky_model(hurt=False, n=m['n'] + 1, intent_at=now, ended_at=now, errors=m['errors'] + m.get('will_err', 0))
@@ -450,6 +451,7 @@ class Refusals(Rig):
                 ('it only reads', lambda: self.status(READONLY='2026-12-25T10:00:00Z history 13107'), 'NOT TRUE the workload may write'),
                 ('no workload', lambda: self.model(unit='inactive'), 'NOT TRUE the workload runs'),
                 ('an error', lambda: self.model(errors=2), 'NOT TRUE the workload\'s log has no error: 2'),
+                ('Rocky\'s clock', lambda: self.model(clock=-9), 'NOT TRUE Rocky\'s clock is within 3 s of this machine\'s: it is [89] s off'),
                 ('no round yet', lambda: self.model(n=0), 'NOT TRUE the workload completed a round')):
             with self.subTest(name):
                 self.back('running')

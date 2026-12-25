@@ -29,7 +29,7 @@ true, or was not read, the step ends with 1, the journal has no `intent Fn`, and
 
 1. `watch` passed; the canary's end has not begun; no failure is open or did not pass; the order is F1, F2, F3 (D71).
 2. `look`'s own rules say GOOD, the watcher runs, and `READONLY` is `no`.
-3. f3's clock is within 3 s of the workstation's.
+3. f3's and Rocky's clocks are within 3 s of the workstation's: f3 judges a late call by a time that Rocky's clock gave.
 4. 900 s since the failure before (D72), and time before the watcher's end: 900 s for F1 and F2, 2,700 s for F3 (D73).
 5. The workload's unit is active, a round was completed, and its log has no error line.
 6. F3 only: nobody is logged in on Rocky, iormesh is clean, no replication runs, only Rocky runs on f3, swap is 0, and

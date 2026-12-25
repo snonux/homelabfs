@@ -33,7 +33,7 @@ VMS_S=180       # one call of vms.sh; it waits about 120 s for a clean stop
 ADMIT_S=${CANARY_ADMIT_S:-900} # how long F3 waits for 13 GiB with Rocky down
 BOOT_S=${CANARY_BOOT_S:-300}   # Rocky answers again after its start
 POLL_S=${CANARY_POLL_S:-3}
-FN='' BEFORE='' PACE='' BEGAN='' ROUND_END='' NOT_AFTER='' FACTS_SAID='' FAILED_BY='' IO_ERRORS=0
+FN='' F3_NOW='' BEFORE='' PACE='' BEGAN='' ROUND_END='' NOT_AFTER='' FACTS_SAID='' FAILED_BY='' IO_ERRORS=0
 NOT_MADE='' # set while what fails is the host's or the driver's, not HomelabFS's: no record then
 declare -A L=() # the workload as canary-load.sh status said it last
 
@@ -119,14 +119,24 @@ still_good() {
 	grep -qx 'READONLY no' "$RD" || { say "NOT TRUE the workload may write: the history is at 80%, it only reads, so no failure can show that writes go on"; return 1; }
 }
 
+# clock_near WHOSE AT T0 T1: AT was read between T0 and T1 of this machine's clock.
+# f3 judges a late call by a time that comes from Rocky's clock (NOT_AFTER), and
+# the record must lie in the journal's step: so both are compared with this one.
+clock_near() {
+	local off=0
+	[ "$2" -ge "$3" ] || off=$(($3 - $2))
+	[ "$2" -le "$4" ] || off=$(($2 - $4))
+	[ "$off" -le "$CLOCKS_S" ] || { say "NOT TRUE $1 clock is within $CLOCKS_S s of this machine's: it is $off s off"; return 1; }
+}
 clocks_true() {
-	local t0 t1 off=0
+	local t0 bad=0
 	t0=$(date +%s)
 	f3_now || { say "NOT TRUE f3's clock was read: $RD_WHY"; return 1; }
-	t1=$(date +%s)
-	[ "$F3_NOW" -ge "$t0" ] || off=$((t0 - F3_NOW))
-	[ "$F3_NOW" -le "$t1" ] || off=$((F3_NOW - t1))
-	[ "$off" -le "$CLOCKS_S" ] || { say "NOT TRUE f3's clock is within $CLOCKS_S s of this machine's: it is $off s off, and the record would not lie in the journal's step"; return 1; }
+	clock_near "f3's" "$F3_NOW" "$t0" "$(date +%s)" || bad=1
+	t0=$(date +%s)
+	load_true || return 1
+	clock_near "Rocky's" "${L[NOW]}" "$t0" "$(date +%s)" || bad=1
+	return "$bad"
 }
 
 # time_true: 900 s since the failure before, and room before the watcher's end.
@@ -155,8 +165,8 @@ load_true() {
 fail_ready() {
 	local bad=0
 	still_good || bad=1
-	if clocks_true; then time_true || bad=1; else bad=1; fi
-	load_true || bad=1
+	clocks_true || bad=1
+	[ -z "$F3_NOW" ] || time_true || bad=1
 	[ "$FN" != F3 ] || rocky_may_stop || bad=1
 	return "$bad"
 }
