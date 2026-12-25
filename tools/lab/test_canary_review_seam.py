@@ -212,7 +212,6 @@ class Findings(Seam):
         self.assertTrue((self.f3(W) / 'metrics').is_dir() and (self.f3(W) / 'metrics/node.prom').is_file())
         self.assertEqual((p.returncode, (self.e / 'watcher/minutes.jsonl').exists(), (self.e / 'metrics.prom').exists()), (0, True, True), p.stdout)
 
-    @open_finding
     def test_F2_a_dead_daemon_is_not_good(self):
         self.begun()
         os.kill(self.daemon_pid(), signal.SIGKILL)
@@ -221,7 +220,6 @@ class Findings(Seam):
         self.assertIn('ALIVE no', p.stdout)
         self.assertNotRegex(p.last, '^RESULT GOOD', p.stdout)
 
-    @open_finding
     def test_F2_a_volume_that_does_not_serve_is_not_good(self):
         self.begun()
         self.nfs(serving='false')
@@ -282,7 +280,6 @@ class Findings(Seam):
         self.assertEqual((p.returncode, p.last[:19]), (1, 'RESULT KEPT cleanup'), p.stdout + p.stderr)
         self.assertFalse(tw.alive(self.daemon_pid()))
 
-    @open_finding
     def test_F6_one_ps_that_fails_does_not_end_a_healthy_canary(self):
         self.begun()
         real = (self.t / 'realbin/ps').read_text()
@@ -300,7 +297,6 @@ class Findings(Seam):
         p = self.act('cleanup', '--apply')
         self.assertNotIn('still runs on f3', p.stdout)
 
-    @open_finding
     def test_F8_ended_is_not_believed_while_the_daemon_serves(self):
         """The watcher writes `ended` before its first try and is killed there: the volume still serves."""
         self.begun()

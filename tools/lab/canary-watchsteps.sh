@@ -11,6 +11,7 @@
 # The watcher's files that go into the evidence under watcher/ (part 6).
 WATCH_FILES=(minutes.jsonl ended not-ended watcher.log state swap-warning read-only)
 LATE_S=120 # a heartbeat this old is the dead-man's time (canary-watch.sh)
+LOOK_S=${CANARY_LOOK_S:-5} # between two readings of look
 
 watcher() { f3_tool canary-watch.sh "$1" --run "$RUN" --name "$CVOL" "${@:2}"; }
 utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
@@ -146,30 +147,94 @@ canary_watch() {
 
 # --- look ----------------------------------------------------------------------------------
 
-# look_judge: reads both status texts and sets VERDICT (good, end, ended,
-# unknown) and WHY. The first rule that holds decides (part 4's table).
+# nfs_says LINE: `serves` (serving true and the domain open), `closed`, or
+# nothing for a line that does not say both.
+nfs_says() {
+	python3 -c 'import json, sys
+try:
+    s = json.loads(sys.argv[1])
+    a, b = s["serving"], s["domain_closed"]
+except Exception:
+    sys.exit(0)
+if a is True and b is False:
+    print("serves")
+elif isinstance(a, bool) and isinstance(b, bool):
+    print("closed")' "$1"
+}
+
+# look_judge: reads both status texts and sets VERDICT (good, end, ended, dead,
+# unknown) and WHY; the first rule that holds decides (part 4's table). UNREAD:
+# a ps on the host gave no answer. SOFT: the reason is that something is
+# missing, which one reading does not prove (review 5: F2, F6, F8).
 look_judge() {
-	local w hb
-	VERDICT=unknown WHY=''
+	local w d hb says
+	VERDICT=unknown WHY='' UNREAD='' SOFT=''
 	rd watcher-status '^LAST ' watcher status || { WHY=$RD_WHY; return 0; }
 	w=$RD
 	rd daemon-status '^HEARTBEAT ' serve status --name "$CVOL" || { WHY=$RD_WHY; return 0; }
+	d=$RD
 	grep -E '^(WATCHER|ENDED|NOTENDED|READONLY|SWAPWARNING|DEADMAN|LOCK|HEARTBEAT|GUARD) ' "$w"
-	grep -E '^(ALIVE|RSS|LIFETIME) ' "$RD"
-	for hb in WATCHER ENDED NOTENDED GUARD HEARTBEAT; do
+	grep -E '^(ALIVE|RSS|LIFETIME|NFSSTATUS) ' "$d"
+	for hb in WATCHER ENDED NOTENDED GUARD HEARTBEAT DEADMAN; do
 		[ "$(grep -c "^$hb " "$w")" = 1 ] || { WHY="the watcher's status has no line $hb, or two ($w)"; return 0; }
 	done
+	[ "$(grep -c '^ALIVE ' "$d")" = 1 ] || { WHY="the daemon's status has no line ALIVE, or two ($d)"; return 0; }
+	grep -qx 'READONLY no' "$w" || say "READ ONLY: the history is at 80%: the workload must only read from now on ($(grep '^READONLY ' "$w"))"
+	grep -qx 'SWAPWARNING no' "$w" || say "SWAP WARNING on f3 ($(grep '^SWAPWARNING ' "$w"))"
+	if grep -qx 'ALIVE no' "$d"; then VERDICT=dead WHY="no daemon of the volume lives (ALIVE no)"; return 0; fi
+	grep -Eq '^ALIVE yes PID [0-9]+$' "$d" && grep -Eq '^LIFETIME [^ ]+ MODE run$' "$d" ||
+		{ WHY="the daemon's status does not say a live daemon in mode run ($d)"; return 0; }
+	says=$(nfs_says "$(sed -n 's/^NFSSTATUS //p' "$d")")
+	[ -n "$says" ] || { WHY="the daemon gave no NFSSTATUS line that says serving and domain_closed ($d)"; return 0; }
+	look_rules "$w" "$says"
+}
+
+# look_rules W SAYS: the rows of the table for a daemon that lives.
+look_rules() {
+	local w=$1 hb
 	hb=$(sed -n 's/^HEARTBEAT \([0-9][0-9]*\) s old.*/\1/p' "$w")
 	VERDICT=end
 	if ! grep -qx 'NOTENDED no' "$w"; then WHY="the watcher could not end the volume ($(grep '^NOTENDED ' "$w"))"
-	elif grep -q '^GUARD nobody' "$w"; then WHY="nobody guards ($(grep '^GUARD ' "$w"))"
-	elif ! grep -qx 'ENDED no' "$w"; then VERDICT=ended WHY=$(sed -n 's/^ENDED //p' "$w")
-	elif ! grep -q '^WATCHER runs PID [0-9]' "$w" && ! named watcher-stop; then WHY="the watcher does not run ($(grep '^WATCHER ' "$w"))"
+	elif [ "$2" = closed ]; then
+		VERDICT=ended WHY=$(sed -n 's/^ENDED //p' "$w")
+		[ "$WHY" != no ] || WHY="the daemon lives and does not serve (its NFSSTATUS), and the watcher wrote no end"
+	elif ! grep -qx 'ENDED no' "$w"; then WHY="the watcher wrote its end, but the daemon serves ($(grep '^ENDED ' "$w"))"
+	elif grep -Eq '^(WATCHER not known|DEADMAN not read|GUARD not known)' "$w"; then
+		VERDICT=unknown UNREAD=1 WHY="a ps on f3 gave no answer ($(grep -E '^(WATCHER not known|DEADMAN not read)' "$w" | paste -sd';' -))"
+	elif grep -q '^GUARD nobody' "$w"; then SOFT=1 WHY="nobody guards ($(grep '^GUARD ' "$w"))"
+	elif ! grep -q '^WATCHER runs PID [0-9]' "$w" && ! named watcher-stop; then SOFT=1 WHY="the watcher does not run ($(grep '^WATCHER ' "$w"))"
 	elif [ -z "$hb" ] || [ "$hb" -ge "$LATE_S" ]; then WHY="no heartbeat ($(grep '^HEARTBEAT ' "$w"))"
-	elif grep -q '^GUARD .*NO dead-man' "$w"; then WHY="no dead-man ($(grep '^GUARD ' "$w"))"
+	elif grep -q '^GUARD .*NO dead-man' "$w"; then SOFT=1 WHY="no dead-man ($(grep '^GUARD ' "$w"))"
 	else VERDICT=good; fi
-	grep -qx 'READONLY no' "$w" || say "READ ONLY: the history is at 80%: the workload must only read from now on ($(grep '^READONLY ' "$w"))"
-	grep -qx 'SWAPWARNING no' "$w" || say "SWAP WARNING on f3 ($(grep '^SWAPWARNING ' "$w"))"
+}
+
+# look_settled: one reading ends nothing that is only missing. A ps without an
+# answer is read again, up to three readings; a missing watcher or dead-man
+# must be missing in a second one, else that one decides (F6).
+look_settled() {
+	local n=1
+	look_judge
+	while [ "$n" -lt 3 ]; do
+		if [ "$VERDICT" = unknown ] && [ -n "$UNREAD" ]; then :; elif [ "$VERDICT" = end ] && [ -n "$SOFT" ] && [ "$n" = 1 ]; then :; else break; fi
+		say "reading again in $LOOK_S s: $WHY"
+		sleep "$LOOK_S"
+		n=$((n + 1))
+		look_judge
+	done
+}
+
+# look_free: look --apply acts under the lab's lock. 1, with BUSY: a watch or
+# unwatch of this run holds it, and look only reads: between the daemon's
+# start and the watcher's it would end the canary that just begins (F9).
+# Another holder does not stop it: nobody else ends this volume.
+look_free() {
+	local holder
+	BUSY=''
+	{ exec {LOOK_FD}<"$LOCK"; } 2>/dev/null || return 0
+	flock -n "$LOOK_FD" && return 0
+	holder=$(head -n 1 "$LOCK" 2>/dev/null)
+	if [[ $holder =~ ^pid\ [0-9]+,\ $RUN\ (watch|unwatch)\  ]]; then BUSY="${BASH_REMATCH[1]} of this run is under way (${holder%%,*})"; return 1; fi
+	say "another driver holds $LOCK ($holder): look acts without it"
 }
 
 # end_volume: nfs7-serve.sh fail, whose proof decides who gets the signal. No
@@ -187,6 +252,7 @@ look_end() { # the last line for a verdict, and the status
 	case $VERDICT in
 	good) say "RESULT GOOD look: the daemon serves, the watcher guards, the dead-man is behind it"; return 0 ;;
 	unknown) say "RESULT NOT KNOWN look: $WHY. Nothing was changed; look again. The dead-man needs no reader: it acts by itself"; return 4 ;;
+	dead) say "RESULT DEAD look: $WHY: nothing serves, and there is nothing to end. The one command: $(way_out)"; return 1 ;;
 	ended)
 		case $WHY in
 		*host:*) say "RESULT ENDED look: $WHY. cleanup AT ONCE: only it frees the daemon's memory on f3. The one command: $(way_out)" ;;
@@ -203,7 +269,7 @@ canary_look() {
 	named daemon || die "this run's journal names no daemon: there is nothing to look at"
 	reads_dir look
 	STEPS=$D
-	look_judge
+	look_settled
 	if [ "$VERDICT" != end ]; then
 		[ "$VERDICT" != ended ] || [ "$APPLY" != 1 ] || grep -q '^[^ ]* ended-by-watcher ' "$E/journal" || jline "ended-by-watcher ${WHY:0:200}" || true
 		look_end
@@ -213,11 +279,18 @@ canary_look() {
 		say "RESULT END IT look: $WHY. With --apply: nfs7-serve.sh fail --apply, then: $(way_out)"
 		return 1
 	fi
+	if ! look_free; then
+		say "RESULT END IT look: $WHY. Nothing was done: a $BUSY. Look again when it has ended"
+		return 1
+	fi
 	dlog_on
 	say "END IT: $WHY"
 	cstep end-volume '^VOLUME ended$' end_volume || rc=$?
 	if [ "$rc" = 0 ]; then
 		say "RESULT END IT look: $WHY. The volume was ended. The one command: $(way_out)"
+	elif [ "$rc" = 4 ]; then
+		say "RESULT NOT KNOWN look: $WHY, and whether nfs7-serve.sh fail ended the volume is not known: its answer was lost. Look again"
+		return 4
 	else
 		say "RESULT NOT ENDED look: $WHY, and nfs7-serve.sh fail did not end the volume (status $rc; $STEPS). The driver sends nothing itself: a person looks at f3 now. Then: $(way_out)"
 	fi
