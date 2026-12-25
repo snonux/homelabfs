@@ -415,6 +415,7 @@ func rtg5bCut(t *testing.T, who int, back bool, k int64, edit ...func(*RoleConfi
 	case <-ended:
 	}
 	<-ended
+	c.net.settle() // no carrier sends, and so reads lose, while it is taken away
 	c.net.lose = nil
 	c.net.settle()
 	reader := roleB + roleC - who // it never lost its session

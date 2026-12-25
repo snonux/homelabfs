@@ -189,6 +189,9 @@ func (s *roleState) stream(ctx context.Context, a record.NormalAuthority, c *clo
 	if c.serial, err = serialOver(stream, next, c.source); err != nil {
 		return err
 	}
+	if err = s.takeGate(c); err != nil {
+		return err
+	}
 	if c.runs != nil {
 		if err = s.reserve(ctx, a, c); err != nil {
 			return err
@@ -240,7 +243,7 @@ func (s *roleState) sequencer(a record.NormalAuthority, c *closure, baseline rec
 
 // readConfig serves reads from the same committed view the Machine feeds.
 func (c *closure) readConfig() sequencer.ReadConfig {
-	return sequencer.ReadConfig{View: c.view, Observer: c.planner, PermissionView: c.permissionView, Permissions: c.permissions, History: c.published, Base: c.machine.Base(), Unfinished: c.machine.Unfinished}
+	return sequencer.ReadConfig{View: c.view, Observer: c.planner, PermissionView: c.permissionView, Permissions: c.permissions, History: c.published, Base: c.machine.Base(), Unfinished: c.machine.Unfinished, Admit: c.serial.enter}
 }
 
 func originStream(a record.NormalAuthority, node, journal fsapi.UUID) record.OriginStream {
@@ -310,7 +313,7 @@ func (s *roleState) buildOrigin(a record.NormalAuthority, hash record.Hash, sess
 		if s.closure == nil || s.closure.hash != hash {
 			return fmt.Errorf("%w: owner origin without A's closure", ErrNotReady)
 		}
-		cfg.Shared = s.closure.serial
+		cfg.Shared = ownerStream{s.closure.serial}
 	} else {
 		src, next, err := s.cfg.Journals.Open(context.Background(), cfg.Stream)
 		if err != nil {

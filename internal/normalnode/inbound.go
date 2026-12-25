@@ -69,6 +69,9 @@ func (r *Replication) enqueue(ctx context.Context, cl *closure, q sequencer.Requ
 		e, err = cl.pump(ctx, q.Wire.Operation)
 		return err
 	})
+	if errors.Is(err, ErrGateStopped) {
+		e, err = cl.denyStopped(ctx, q, err)
+	}
 	if _, gone := r.sessionHeader(q.Session); gone != nil {
 		cl.withdraw(q.Session)
 	}
@@ -300,11 +303,11 @@ func (c *closure) isEvidence(ref record.NormalRef) bool {
 
 // accept runs one memory-recipient step and the Machine step that follows it
 // inside one Sequence call: the acceptance is installed on A's stream and
-// retained, the Machine is fed and pumped. The acceptance is sent after. A frame
+// retained, the Machine is fed and pumped. The acceptance is sent after, under the same right. A frame
 // that O sends again gets the acceptance it has (repeat).
 func (c *closure) accept(ctx context.Context, to record.Launch, step func() (memory.Acceptance, error), next func(context.Context, record.NormalRef) error) error {
 	var a memory.Acceptance
-	err := c.sequence(ctx, func(ctx context.Context) error {
+	return c.sequenceThen(ctx, func(ctx context.Context) error {
 		var err error
 		if a, err = step(); err != nil {
 			return err
@@ -323,11 +326,7 @@ func (c *closure) accept(ctx context.Context, to record.Launch, step func() (mem
 		}
 		_, err = c.pump(ctx, record.UUID{})
 		return err
-	})
-	if err != nil {
-		return err
-	}
-	return c.carrier.Data(ctx, to, slices.Clone(a.Frame))
+	}, func(ctx context.Context) error { return c.carrier.Data(ctx, to, slices.Clone(a.Frame)) })
 }
 
 // durable is O's DURABLE assertion at A: a choice yields COMMIT_ACCEPT and

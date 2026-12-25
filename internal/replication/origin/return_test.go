@@ -239,3 +239,29 @@ func TestReturnLiftsNoOtherGate(t *testing.T) {
 		t.Fatalf("%v", w.o.Blocked())
 	}
 }
+
+// Submit compares a claim under the first session and sends it on the current one, which Return
+// writes. For the race detector.
+func TestSubmitBesideReturn(t *testing.T) {
+	w := newWorld(t)
+	w.complete(0xad, 1)
+	cut, again := w.cut(), w.request(0xad)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 50 {
+			if st, err := w.o.Submit(ctx, again); err != nil || st.State != Replied {
+				t.Errorf("%+v, %v", st, err)
+			}
+		}
+	}()
+	session := uid(0xc0)
+	for i := range byte(50) {
+		w.o.Away(session)
+		session = uid(0xd0 + i%8)
+		if err := w.o.Return(session, cut); err != nil {
+			t.Error(err)
+		}
+	}
+	<-done
+}

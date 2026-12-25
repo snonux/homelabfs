@@ -131,6 +131,24 @@ change gets a quick set, and the full suite runs once per ten merges:
   lines (code without a test, a removed test) are for the reviewer.
   Of a failed step it prints the cause and the path of the whole output in `$TMPDIR`:
   keep that file and name it in the report, since a rare failure may not come again.
+- **Skipped tests are counted.** The quick set always ends with `SKIPPED N tests ...` and
+  the reasons, the most frequent first, or `SKIPPED 0 tests`: a skip is not a pass, and 358
+  tests that need a mount were skipped for weeks on a test machine without root while
+  nothing said so. The skipped tests of a changed package whose reason names a mount
+  (`tmpfs`, `mount`, `bind`, `loop`) run a second time under `unshare -rm`: root in a user
+  namespace and a mount namespace of their own, so every mount ends with the run, with the
+  step's time limit and temporary files below a short `/tmp/hfs-q...`. A failure there is a
+  `FAIL`; what still skips there is counted. Other "needs root" tests stay skipped: root of a
+  user namespace cannot give a file to another user or take a port below 1024, and five
+  such tests failed there. A machine that allows no user namespace gets a `NOTE` and goes on.
+- **Lint in the quick set** needs `golangci-lint` 2.15.0 or newer and says its version
+  (`PASS lint (golangci-lint 2.16.0)`). One that is missing or older is a `FAIL lint: ...` by
+  name, not a pass: on 2026-12-25 cloud sessions with 2.14.0 (errcheck 1.20) reported lint as
+  clean where the operator's newer one (errcheck 1.30, in 2.15.0 and later) named dropped
+  errors of channel receives, `<-ch` and `case <-ch:` of a `chan error`. The repository has no
+  lint configuration and lint was not skipped; only the version differed. It runs with
+  `--max-same-issues 0 --max-issues-per-linter 0`: by default the linter shows three findings
+  of a kind, and cures came in rounds. `mage lint` is unchanged: it skips a missing linter.
 - While writing, anchor the names, because `-run TestFoo` also runs `TestFooBar`:
   `go test -race -run '^TestFoo$' <package>`, for a subtest `-run '^TestParent$/^Sub$'`.
 - `HFS_ALL_KILLS=1` runs every case of `internal/smokeadapter`; without it, as in the quick set, its large
