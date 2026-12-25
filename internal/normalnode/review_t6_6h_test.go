@@ -1,0 +1,241 @@
+package normalnode
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+// Review of T6 slice 6h (b35b9118). A test with "Shows" in its name passes while its finding is open.
+
+// hungRoot is a control root whose directory syncs hang from hang on until let is closed.
+type hungRoot struct {
+	participant.Root
+	mu    sync.Mutex
+	hang  bool
+	hangs chan struct{}
+	let   chan struct{}
+}
+
+func (r *hungRoot) SyncDir(ctx context.Context, name string) error {
+	r.mu.Lock()
+	hang := r.hang
+	r.hang = false
+	r.mu.Unlock()
+	if hang {
+		close(r.hangs)
+		<-r.let
+	}
+	return r.Root.SyncDir(ctx, name)
+}
+
+// Finding 62. Part 15: the status "waits for no disk". While the disk hangs in the sync of an answer the
+// whole replication-lag of a node with the key gets no reply, and it is the one command that would
+// say what is wrong. Before this slice the reply came.
+func TestReviewT66hShowsAStatusThatWaitsForTheDisk(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	h.grants.say(errAway)
+	n := h.start()
+	disk, err := vfs.NewOS(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := &hungRoot{Root: disk, hangs: make(chan struct{}), let: make(chan struct{})}
+	store, err := participant.OpenStore(t.Context(), root, id(1), n.Identity().Node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	n.takeover.answers.Close() //nolint:errcheck // replaced below
+	n.takeover.answers = store
+	n.takeover.installed()
+	if err := n.knowClosure(h.auth); err != nil {
+		t.Fatal(err)
+	}
+	root.mu.Lock()
+	root.hang = true
+	root.mu.Unlock()
+	done := make(chan error, 1)
+	go func() {
+		_, err := askDoor(t.Context(), h.steps(n), h.ask(n, participant.StepGate))
+		done <- err
+	}()
+	<-root.hangs
+	if n.AdminNotInstalled() == nil { // it does not wait, as before
+		t.Fatal("no status")
+	}
+	told := make(chan struct{})
+	go func() { n.AdminTakeover(); close(told) }()
+	select {
+	case <-told:
+		t.Error("CURED? the status does not wait for the disk; turn this test round")
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(root.let)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	<-told
+	if a := n.AdminTakeover().Attempts; len(a) != 1 || strings.Join(a[0].Answered, "") != "D3" {
+		t.Fatalf("%+v", a)
+	}
+}
+
+// Finding 63, first half. An answer of a newer build is not damaged, and part 12 says: start the newer
+// build again. The status tells the person to put a copy of a damaged file back.
+func TestReviewT66hShowsANewerAnswerCalledDamaged(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	h.grants.say(errAway)
+	n := h.start()
+	if _, err := askDoor(t.Context(), h.steps(n), h.ask(n, participant.StepGate)); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Close(); err != nil {
+		t.Fatal(err)
+	}
+	files, err := filepath.Glob(filepath.Join(h.cfg.ControlDir, participant.Directory, "*", "*", "s*"))
+	if err != nil || len(files) != 1 {
+		t.Fatal(files, err)
+	}
+	raw, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Base(files[0]) // sNNNNN and the ending: a step that this build does not know
+	if err := os.WriteFile(filepath.Join(filepath.Dir(files[0]), "s00999"+base[6:]), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n = h.start()
+	newer := false
+	for _, err := range n.BlockedAttempts() {
+		newer = newer || errors.Is(err, participant.ErrNewer)
+	}
+	if !newer {
+		t.Fatalf("%v", n.BlockedAttempts())
+	}
+	h.grants.say(nil)
+	h.auth = successorOf(h) // which no readable answer names
+	if raw, err = record.EncodeNormalAuthority(h.auth); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.cfg.Replication.AuthorityFile, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := n.InstallAuthority(); ok {
+		t.Fatal(ok, err)
+	}
+	s := n.AdminNotInstalled()
+	if s.Reason != HeldAnswer || !strings.Contains(s.Needs, "put the damaged file back from a copy") || strings.Contains(s.Needs, "newer") {
+		t.Fatalf("CURED? %+v", s)
+	}
+}
+
+type crossedGrants struct{ *moodyGrants }
+
+func (g crossedGrants) GetGrant(_ context.Context, v fsapi.UUID) (a coord.Allocation, _ error) {
+	a.Revision = 1
+	a.Grant.Cluster, a.Grant.Volume = id(1), v
+	a.Grant.History.Generation, a.Grant.History.Configuration = id(99), id(15) // of another generation
+	a.Grant.History.Epoch, a.Grant.History.CoordinatorTerm = 9, 9
+	return a, nil
+}
+
+// Finding 63, second half. A floor that etcd contradicts is in quarantine too, and every file is whole. The
+// status still tells the person to put "the damaged one" back from a copy, which can only be an older one.
+func TestReviewT66hShowsAQuarantineWithoutADamagedFile(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	h.cfg.Replication.Promises.Grants = crossedGrants{h.grants}
+	n := h.start()
+	s := n.AdminNotInstalled()
+	if s == nil || s.Reason != HeldQuarantined || !strings.Contains(s.Error, "another lineage") || !strings.Contains(s.Needs, "put the damaged one back from a copy") {
+		t.Fatalf("CURED? %+v", s)
+	}
+}
+
+// Finding 64. Part 15 makes one exception to every restart: the node of B while A's disk cannot be read. A
+// refusal says it; the reasons of a held node, which say "restart" too, do not.
+func TestReviewT66hShowsARestartWithoutTheException(t *testing.T) {
+	for _, reason := range []string{HeldUnanswered, HeldStoreFailed, HeldAnswer, HeldQuarantined, HeldEmergency} {
+		if needs := heldNeeds(reason, ""); !strings.Contains(needs, "restart") || strings.Contains(needs, "node of B") {
+			t.Errorf("CURED? %s: %q", reason, needs)
+		}
+	}
+}
+
+// Everybody looks at the status, etcd is read for it, controllers of many attempts ask, the
+// successor is installed and the node closes, all at once. Nothing hangs, no line is without its attempt, and
+// after the successor there is none.
+func TestReviewT66hTheStatusBesideEverything(t *testing.T) {
+	for range 8 {
+		h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+		h.grants.say(errAway)
+		n := h.start()
+		door, stop := h.steps(n), make(chan struct{})
+		var asks, looks sync.WaitGroup
+		etcd := &statusEtcd{members: []fsapi.UUID{id(13)}}
+		for i := range byte(6) {
+			asks.Go(func() {
+				for _, step := range []uint16{participant.StepGate, participant.StepPreserve, participant.StepGate} {
+					r := h.ask(n, step)
+					r.Key.Attempt = id(120 + i)
+					_, _ = askDoor(t.Context(), door, r)
+				}
+			})
+		}
+		for i := range 3 {
+			looks.Go(func() {
+				for {
+					select {
+					case <-stop:
+						return
+					default:
+					}
+					if i == 0 {
+						n.readAttempts(t.Context(), etcd)
+					}
+					n.AdminNotInstalled()
+					s := n.AdminTakeover()
+					if len(s.Attempts) > adminAttempts || s.AttemptsOmitted > 2 {
+						t.Errorf("%+v", s)
+					}
+					for _, a := range s.Attempts {
+						if len(a.Answered)+len(a.Unanswered) == 0 && a.Unreadable == "" {
+							// Another attempt answered about the same gates.
+							if s.AttemptsOmitted == 0 && len(s.Attempts) == 1 {
+								t.Errorf("a line that says nothing: %+v", a)
+							}
+						}
+					}
+				}
+			})
+		}
+		asks.Wait()
+		h.grants.say(nil)
+		next := successorOf(h)
+		if err := n.promiseStartup(t.Context(), next); err != nil {
+			t.Fatal(err)
+		}
+		if err := n.repl.Install(next); err != nil {
+			t.Fatal(err)
+		}
+		if s := n.AdminTakeover(); len(s.Attempts) != 0 || n.AdminNotInstalled() != nil {
+			t.Fatalf("after the successor: %+v", s)
+		}
+		close(stop)
+		looks.Wait()
+		if err := n.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
