@@ -63,8 +63,8 @@ type Config struct {
 	// failure to read certificates back, which may pass. Nil: nobody asks.
 	Said func(ctx context.Context, err error)
 	// Frame gives A a frame that it retains. A needs it for a write of its own: its
-	// certificate of the slot goes to B directly before the origin's result. Nil: A sends no
-	// result of its own, and one is refused.
+	// certificate of the slot goes to B directly before the origin's result. Nil: nothing
+	// goes before a result, and B's memory role refuses one whose certificate it lacks.
 	Frame func(record.NormalRef) ([]byte, bool)
 }
 
@@ -387,7 +387,7 @@ func (e *End) certificateOf(ctx context.Context, frame []byte, s Sender) error {
 		return nil
 	}
 	if e.c.Frame == nil {
-		return ErrNoCertificate
+		return nil // as before part 2 of the own writes: B refuses a result whose certificate it lacks
 	}
 	certificate, held := e.c.Frame(result.Selected.Certificate)
 	if !held {
