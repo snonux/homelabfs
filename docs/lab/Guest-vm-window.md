@@ -4,7 +4,8 @@
 > measures the open conditions for `guestVMReleased`, with every command, the expected
 > output and the STOP rules. It can be run from this sheet alone. When: for the review of
 > this fill, then for the run. Sections: 1 what is measured, and with which guests; 2
-> defaults and their price; 3 before the window; 4 the window, and how long Rocky is off;
+> defaults and their price; 3 before the window (**3.0: every step in order, from the hashes
+> and the tag to `window --apply`**); 4 the window, and how long Rocky is off;
 > 5 after it; 6 if something stops, with the way back from every step; 7 what the window
 > cannot answer, and the open conditions; 8 the fakes; 9 the fill: every value, and which
 > ones are still to be read on f3.
