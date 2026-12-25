@@ -3,6 +3,8 @@
 package daemoncli
 
 import (
+	"errors"
+	"fmt"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -77,4 +79,71 @@ func TestOnlyTheFlagGivesTheStopsRoom(t *testing.T) {
 		}
 		closeTrimVolume(t, l)
 	}
+}
+
+// What a person can do with a volume that no longer starts on its disk though all its files are gone,
+// since the bound of a start counts the whole history (docs/spec/Durability/05-full-dataset.md, "A volume
+// that no longer starts"). Without trim; the last stop had 1.2 MiB, or no room, so that it failed.
+func TestTheWaysOutOfAVolumeWithoutFiles(t *testing.T) {
+	for _, left := range []uint64{1200 << 10, 0} {
+		t.Run(fmt.Sprint(left>>10, " KiB"), func(t *testing.T) {
+			t.Parallel()
+			c := emptiedByForce(t, left)
+			if _, err := openLocalWith(t.Context(), c, nfsDefault); !errors.Is(err, errStartRoom) {
+				t.Fatalf("an ordinary start on the same disk: %v", err)
+			}
+			other := copyVolume(t, c) // a disk with room
+			takesFiles(t, other)
+
+			remove := c
+			remove.RemoveOldWorkspaces = true
+			l, err := openLocalWith(t.Context(), remove, nfsDefault)
+			t.Logf("with remove_old_workspaces on the same disk: %.200v", err)
+			if (err == nil) != (left != 0) {
+				t.Errorf("a start with remove_old_workspaces after a stop with %d bytes: %v", left, err)
+			}
+			if err == nil {
+				closeTrimVolume(t, l)
+			}
+			ballastTo(t, c, 40<<20) // a larger quota
+			takesFiles(t, c)
+		})
+	}
+}
+
+const goneFiles = 40
+
+// emptiedByForce removes all files of a volume after a forced start, and stops it with so much left.
+func emptiedByForce(t *testing.T, left uint64) Config {
+	t.Helper()
+	c := trimVolume(t)
+	onSmallDisk(t, c, "64m")
+	l := openVolumeWith(t, c, nfsDefault)
+	putTailFiles(t, l, 0, goneFiles)
+	closeTrimVolume(t, l)
+	tight := c
+	tight.tightStart = true
+	l = openVolumeWith(t, tight, nfsDefault)
+	for i := range goneFiles {
+		name, _ := tailFile(i)
+		send(t, l, fsapi.Command{Operation: fsapi.Unlink, Parent: l.service.FrontendInfo().Root, Name: name})
+	}
+	ballastTo(t, c, left)
+	t.Logf("the stop with %d bytes: %.100v", left, l.close())
+	ballastTo(t, c, left)
+	return c
+}
+
+// takesFiles: no removed file is back, and new ones can be made.
+func takesFiles(t *testing.T, c Config) {
+	t.Helper()
+	l := openVolumeWith(t, c, nfsDefault)
+	defer closeTrimVolume(t, l)
+	for i := range goneFiles {
+		name, _ := tailFile(i)
+		if code := codeOf(t, l, fsapi.Command{Operation: fsapi.Lookup, Parent: l.service.FrontendInfo().Root, Name: name, Unreferenced: true}); code != fsapi.NotFound {
+			t.Errorf("%s: %v", name, code)
+		}
+	}
+	putTailFiles(t, l, goneFiles, 2)
 }

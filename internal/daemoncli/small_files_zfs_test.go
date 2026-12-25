@@ -114,6 +114,8 @@ func zfsCases() []smallCase {
 		{name: "in-place-bytes-kill", history: 1, quota: 48, kill: true},
 		{name: "in-place-mixed", history: smallWrite},
 		{name: "in-place-mixed-kill", history: smallWrite, kill: true},
+		{name: "in-place-holes", run: onItsBound(bytesInHoles), quota: 160},
+		{name: "in-place-symlinks", run: onItsBound(changedSymlinks)},
 		{name: "cut-files", cut: true, size: 128 << 10},
 		{name: "cut-files-compressed", cut: true, size: 128 << 10, compression: "on"},
 		{name: "tight-removes", run: tightRemoves, quota: 64},

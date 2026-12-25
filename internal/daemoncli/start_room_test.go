@@ -229,6 +229,21 @@ func TestTightRemovesToTheLastBlock(t *testing.T) {
 	tightRemoves(t, dir, smallCase{}, 0)
 }
 
+// The cases of TestZFSFullDatasets whose stop and start have just their bounds, on a tmpfs.
+func TestHistoriesOnTheirBounds(t *testing.T) {
+	for name, do := range map[string]boundHistory{"holes": bytesInHoles, "symlinks": changedSymlinks} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			if err := syscall.Mount("tmpfs", dir, "tmpfs", 0, "mode=0700,size=160m"); err != nil {
+				t.Skipf("no tmpfs: %v", err)
+			}
+			t.Cleanup(func() { _ = syscall.Unmount(dir, syscall.MNT_DETACH) })
+			onItsBound(do)(t, dir, smallCase{name: name}, 0)
+		})
+	}
+}
+
 // The cases of TestZFSFullDatasets with the last block, on a tmpfs that refuses the rename of a
 // removal as ZFS does. A tmpfs has no snapshots.
 func TestReallyFullDisk(t *testing.T) {

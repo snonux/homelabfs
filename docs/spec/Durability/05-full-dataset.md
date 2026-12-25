@@ -5,7 +5,7 @@
 > space. It builds [5.3 "Short of space"](../../design/Storage-core/02-formats-commands-checkpoint.md)
 > (D13) for the single node. **When:** before changing what is refused on a full disk, how a
 > start makes its workspace, or what a write costs on disk; and when a volume says that it is
-> short of space. **Sections:** The rule; The reserve; The start; Snapshots; What is decided
+> short of space or [no longer starts](#a-volume-that-no-longer-starts). **Sections:** The rule; The reserve; The start; Snapshots; What is decided
 > otherwise than in 5.3; Tests; Not done. This summary is not normative; the text below
 > decides.
 
@@ -21,7 +21,7 @@ file of a new identity included:
 | Growing: create, mkdir, symlink, link, write and truncate to larger | below the whole reserve |
 | What neither grows nor frees: setattr, rename, a write in place, a truncate that [gives back](#what-a-cut-gives-back) less than it takes (14 KiB); the pin of a file that is opened or looked up | about 1 MiB later, before the part for renames of open files. NFS reads then go on without a pin ([part 4](04-reads-of-a-full-history.md)) |
 | An NFS client's rename of a file that it unlinks while it has it open (to a name that begins with `.nfs`) | later still: only the parts for the removes, the start and the stop are left |
-| What frees: unlink, rmdir, rename over an existing name, a truncate that gives back more | only when the commit and the stop have no room; after a [forced start](#the-start) only when it has none itself |
+| What frees: unlink, rmdir, rename over an existing name, a truncate that gives back more | only when the commit and the stop have no room; after a [forced start](#the-start) without `trim` only when it has none itself |
 | release, reclaim, commit, stop | never by this rule |
 
 So nothing that a client can repeat without end uses the room of the next start (review of
@@ -65,11 +65,25 @@ volume has a small one. The parts, with the bounds they use:
 | Frame | Bytes |
 |---|---:|
 | A mutation that changes one object that is there and no name: a write, a truncate, a setattr; and its commit | 512 each, and 1/32 of the data of a write, but not over 2,048 |
+| Besides, the first write in each 256 KiB of a file, but for its first 256 KiB | 8,192, instead of the part for the data |
+| Besides, a mutation of a symlink that is there, if no name goes | its text, twice |
 | Every other | 2,048 |
 
-A frame of the first kind puts new records in the place of old ones and leaves only its receipt. That is two records of 120 bytes
+A frame of the first kind puts new records in the place of old ones and leaves its receipt. That is two records of 120 bytes
 together for two frames, so 60 for each. Pages that are half empty make 120 of it, and writing them anew without the old ones being free
-yet 240. About 130 were measured. The 1/32 is for the sums of new blocks, 32 bytes for each 4 KiB, with the same air. The start
+yet 240. About 130 were measured. The 1/32 is for the sums of new blocks, 32 bytes for each 4 KiB, with the same air.
+
+**Two such frames leave more than that** (review of gl5, J1 and J2). The sums are kept for 256 KiB together, in a record of 2 KiB however few of the
+blocks have data, and two of these do not fit in a page of 4 KiB. So the first byte in a hole takes a page, and once more when it is written anew. The
+first record of a file is in what its create counts. A symlink has its text of up to 4 KiB in its own record, so each setattr writes that anew. A
+remove or a rename over a name does so too and does not count it, as the part for the removes does not have it; there the 16 KiB for the object pay. Measured with
+the new count, on tmpfs: a byte in each 256 KiB of a file of 127 MiB takes 38 % of the index's bound, and 1,000 symlinks with the longest names
+and texts, each changed once, 82 %. A large file that is written from its start to its end now counts up to 3 % of its size more, twice.
+
+**On ZFS a frame in place has 94 to 165 bytes left of its bound** of 539 to 575, that is 512 and its data: measured in the guest named below, with both sectors, in random histories
+of about 900 such frames, of which the parts of the index that are there in any case are a large share. After 28,000 of them on tmpfs a frame took 144.
+
+The start
 reads the same from the journal as the running volume counts, so both have one number, and nothing on the disk changed for it.
 
 **A payload** counts by its size, holes included: whole blocks of 4 KiB, or whole records of
@@ -169,8 +183,11 @@ and no configuration key does it. What may happen:
   they take themselves, 286 KiB, and not the 4 MiB and more for the commit and the stop. This holds until the daemon
   ends, also when the start itself had just enough room. The price: the stop may have no room for its commit, or a remove may meet
   the end of the disk and stop the volume. Either loses nothing that was acknowledged; the next start reads it from the
-  journal. Remove large files first: a file under 14 KiB gives back less than its remove takes. What a remove frees is the payload in the present
+  journal. **But that next start can fail as well, and a forced one too**: then only more space helps, or what stands under
+  [A volume that no longer starts](#a-volume-that-no-longer-starts). So copy out in the same run what you need. Remove large files first: a file under 14 KiB gives back less than its remove takes. What a remove frees is the payload in the present
   workspace. The bound of the next start stays, because it counts the most that was ever held.
+  **With `trim` the flag does not do this** (review of gl5, J3): removes leave the room for the stop as always. A start from the kept workspace asks for no room,
+  so nobody needs the flag for it, and a stop without room would end that: of 1,500 empty directories 572 could be removed, and then neither start worked.
 - It runs out of space in the middle and ends. All acknowledged data is still in the journal. The
   part of a workspace that it leaves takes space, so the next try has less.
 
@@ -186,6 +203,28 @@ a tight quota, or leave room for more starts. The key
 volume opens again each time, and an emptied one takes writes again, but not as much as a new one.
 The next start is still refused when a failed start or an older program left a workspace, or
 while a snapshot holds the removed one.
+
+### A volume that no longer starts
+
+After removes with `--start-with-less-space`, without `trim`, a volume can be refused on its own disk though all its files are gone: the start builds a workspace from the whole
+history. All that was acknowledged is in the journal. Do not delete anything in the volume by hand. In this order:
+
+1. **Start it with the key [`remove_old_workspaces`](06-old-workspaces.md)**, if the last stop was clean. The start then removes the older workspaces first and has their
+   space. With 1.2 MiB free and all files removed the ordinary start is refused, the forced one fails, and this one works. It deletes for good what the
+   rule of that key allows. After a stop that failed for want of space it may be refused too.
+2. **Raise the quota, or free space in the pool**, by at least what the refusal names. All acknowledged data is there then. The number does not get smaller by removes, so
+   lower the quota again only as far as the key's removals gave space back.
+3. **Copy the whole volume directory**, with the daemon stopped, to a dataset with more room, and start it there with the new path in the configuration. Keep the old one until
+   the copy has served.
+4. If nothing in it is wanted any more, make a new volume. This one's history does not get shorter without `trim`.
+
+A forced start again on the same disk is no way out: when it fails it leaves a part of a workspace, and there is less room.
+
+### Back to an older build
+
+The builds before gl5 count 2 KiB for every frame. So one of them **can refuse to start a volume that this one filled** (review of gl5, J4): after 5,383 small
+writes on 24 MiB it wanted 23.6 MB, and 16.7 MB were free. It changes nothing. With a larger quota it opens the volume with every byte, and so does this build after it.
+Before going back on a full volume raise the quota, or use that build's `--start-with-less-space`.
 
 ## Snapshots
 
@@ -211,6 +250,8 @@ a remove frees only the payload in the present workspace.
   lets it use the whole reserve. The unlink of an open file has a part of its own.
 
 ## Tests
+
+`gl5_review_test.go` in both packages has the attacks of the review of gl5; `TestTheWaysOutOfAVolumeWithoutFiles` in `internal/daemoncli` holds the first three ways out.
 
 `disk_index_test.go` in `internal/fsservice`: a start on just the bound after thousands of commands in place, and the same number
 from the journal and the running volume.

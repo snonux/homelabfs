@@ -66,7 +66,6 @@ func TestReviewGl5HistoriesThatFillTheIndex(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		do   func(f *filled, r *rand.Rand)
-		wide bool // findings J1 and J2: the index is over its part, and the rest of the reserve has to pay
 	}{
 		// One byte in each group of 64 blocks makes a record of 2 KiB with 64 sums.
 		{"a byte in each group", func(f *filled, r *rand.Rand) {
@@ -83,23 +82,23 @@ func TestReviewGl5HistoriesThatFillTheIndex(t *testing.T) {
 					}
 				}
 			}
-		}, false},
+		}},
 		{"a byte in each group of the largest volume", func(f *filled, r *rand.Rand) {
 			o := f.create(f.c.Storage.Root, "wide")
 			truncate(f, o.Attr.Object, 127<<20)
 			for _, g := range r.Perm(508) {
 				f.ok(fsapi.Command{Operation: fsapi.Write, Handle: o.Handle, Offset: int64(g) << 18, Data: []byte{1}})
 			}
-		}, true},
+		}},
 		{"many symlinks, each changed after the last commit", func(f *filled, r *rand.Rand) {
 			symlinksChanged(f, r, 1000, true) // 2,200 by hand: 37 of 70 MB for the start
-		}, true},
+		}},
 		{"files of a byte with long names", func(f *filled, _ *rand.Rand) {
 			for i := range 500 {
 				o := f.create(f.c.Storage.Root, long(i))
 				f.ok(fsapi.Command{Operation: fsapi.Write, Handle: o.Handle, Data: []byte{1}})
 			}
-		}, false},
+		}},
 		{"all of many files again, in one commit", func(f *filled, r *rand.Rand) {
 			var all []fsapi.ObjectID
 			for i := range 400 {
@@ -113,7 +112,7 @@ func TestReviewGl5HistoriesThatFillTheIndex(t *testing.T) {
 					mode(f, all[i], round)
 				}
 			}
-		}, false},
+		}},
 		{"symlinks with long texts", func(f *filled, r *rand.Rand) {
 			var all []fsapi.ObjectID
 			for i := range 150 {
@@ -127,7 +126,7 @@ func TestReviewGl5HistoriesThatFillTheIndex(t *testing.T) {
 					f.ok(fsapi.Command{Operation: fsapi.Setattr, Object: all[i], Attributes: fsapi.Attributes{UID: &uid, GID: &gid}})
 				}
 			}
-		}, false},
+		}},
 		{"many commits", func(f *filled, _ *rand.Rand) {
 			o := f.create(f.c.Storage.Root, "one")
 			for i := range 1200 {
@@ -136,7 +135,7 @@ func TestReviewGl5HistoriesThatFillTheIndex(t *testing.T) {
 				}
 				mode(f, o.Attr.Object, i)
 			}
-		}, false},
+		}},
 		{"one commit", func(f *filled, _ *rand.Rand) {
 			o := f.create(f.c.Storage.Root, "one")
 			for i := range 1500 {
@@ -146,7 +145,7 @@ func TestReviewGl5HistoriesThatFillTheIndex(t *testing.T) {
 					mode(f, o.Attr.Object, i)
 				}
 			}
-		}, false},
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -173,7 +172,7 @@ func TestReviewGl5HistoriesThatFillTheIndex(t *testing.T) {
 				f.again()
 				_, after := onDisk(t, f.base)
 				t.Logf("start %d: %d of %d; its index %d of %d (%d %%); the stop took %d of %d", n, need-int64(freeIn(t, f.base)), need, after-before, bound, (after-before)*100/bound, stopped, stop)
-				if after-before > bound && !tc.wide {
+				if after-before > bound {
 					t.Errorf("the index takes more than its part")
 				}
 				if err := f.service.Close(); err != nil {

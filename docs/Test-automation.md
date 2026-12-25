@@ -435,7 +435,7 @@ zfs create POOL/el5
 HFS_ZFS_FULL=POOL/el5 ./daemoncli.test -test.run '^TestZFSFullDatasets$' -test.v
 ```
 
-Twenty-two cases run side by side. Thirteen fill the volume, each with its own quota (96 to 192 MiB), records of 128 KiB and
+Twenty-four cases run side by side. Thirteen fill the volume, each with its own quota (96 to 192 MiB), records of 128 KiB and
 no compression: empty files, 4 KiB, both with names of 250 bytes, 4 MiB, 20 MiB, 4 MiB with records
 of 8 KiB, 16 KiB and 1 MiB, two with `copies=2`, two with a snapshot. Each fills its volume until a file is refused, opens it again on
 the full dataset, reads all back and prints a table of used bytes and bounds. Then it starts the
@@ -446,7 +446,7 @@ dataset from outside to its last block, print what it then still allows (rename,
 first must open within two starts, the second may be refused and must open with a larger quota. In both a workspace that lost a part must say so.
 Alone they are `-test.run '^TestZFSFullDatasets$/^last-block'`.
 
-Seven are for task gl5, alone `-test.run '^TestZFSFullDatasets$/^(in-place|cut-files|tight)'`:
+Nine are for task gl5, alone `-test.run '^TestZFSFullDatasets$/^(in-place|cut-files|tight)'`:
 
 - `in-place-bytes`, `in-place-mixed`: a random history of writes, truncates and setattrs in 16 files that are there, with writes of one
   byte or of up to 64 KiB, until a command in place gets `NO_SPACE`; a clean stop, and the start on the full dataset with every
@@ -454,6 +454,8 @@ Seven are for task gl5, alone `-test.run '^TestZFSFullDatasets$/^(in-place|cut-f
   ends even if no command in place was refused, which the log then says: close to its quota ZFS makes nearly every write wait.
   These four start once on the full dataset, not three times.
 - The same with `-kill`: the history runs in a daemon of its own, which gets SIGKILL while it goes on at the full dataset.
+- `in-place-holes`, `in-place-symlinks`: a byte twice in each 256 KiB of two files that are holes, and 400 symlinks with the longest names and texts,
+  each changed once. The stop gets just what the reserve keeps for it, and the start just what it asks for; then all is read back.
 - `cut-files`, `cut-files-compressed`: files of 93 to 128 KiB, each cut to a byte, a half, a block, or nothing and then a byte written, without
   compression and with `compression=on`, which is ZFS's own default. The line `payload` compares the blocks after a `sync` with the count.
 - `tight-removes`: `--start-with-less-space` after something else took the space, removes from 600 and from 320 KiB free, one with no
