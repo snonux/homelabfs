@@ -50,7 +50,7 @@ func newTrimTail(t *testing.T, interval int64, pass time.Duration) *trimTail {
 	f.c.Storage.Reuse, f.c.Storage.Trim = true, true
 	f.c.Storage.IntervalBytes = interval
 	f.c.Segment.MaximumBytes = 4 << 10
-	f.c.PrefixCheck = PrefixCheck{Pass: pass}
+	f.c.PrefixCheck = PrefixCheck{Pass: pass, BusyInterval: time.Millisecond} // a pass that is due at once is quick
 	f.start()
 	h := f.create(f.c.Storage.Root, "f").Handle
 	x.w = func() { x.n++; f.writeCommit(h, x.n) }
