@@ -123,10 +123,17 @@ note() { printf '%s %s\n' "$(stamp)" "$*" >>"$W/watcher.log" 2>/dev/null || true
 # behind and the look goes on. No answer in time is exit status 124 and no
 # output: no reading. The watcher says so in its log, once a minute at most.
 ps() {
-	ps_f=$(mktemp "${TMPDIR:-/tmp}/hfs-ps.XXXXXX" 2>/dev/null) || return 1
+	ps_f=$(mktemp "${TMPDIR:-/tmp}/hfs-ps.XXXXXX" 2>/dev/null) || ps_f=''
+	if [ -z "$ps_f" ] || ! (echo >"$ps_f") 2>/dev/null; then
+		# No file takes the answer (a full disk): ps itself under timeout,
+		# which is all that is left; the last guard must still get its reading.
+		[ -z "$ps_f" ] || rm -f "$ps_f"
+		timeout "$PS_S" ps "$@"
+		return
+	fi
 	ps_rc=0
 	# shellcheck disable=SC2016 # the small shell expands them
-	timeout --foreground "$PS_S" /bin/sh -c 'f=$1; shift; ps "$@" >"$f"; exit $?' ps "$ps_f" "$@" </dev/null || ps_rc=$?
+	timeout --foreground "$PS_S" /bin/sh -c 'f=$1; shift; ps "$@" >"$f" 2>/dev/null; exit $?' ps "$ps_f" "$@" </dev/null || ps_rc=$?
 	[ "$ps_rc" = 124 ] || cat "$ps_f" 2>/dev/null || ps_rc=1
 	rm -f "$ps_f"
 	[ "$ps_rc" != 124 ] || ps_late >/dev/null 2>&1 || true

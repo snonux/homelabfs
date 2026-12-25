@@ -175,17 +175,25 @@ watchdog() {
 # volume's lock, for as long as it hung. The answer goes to a file and not
 # to a pipe, and timeout ends the small shell around ps and not ps itself:
 # a ps that hangs in the kernel takes no signal, timeout(1) would wait for
-# it, and a pipe would stay open with it. So the caller goes on in any case;
+# it, and a pipe would stay open with it (so its errors go nowhere, not to
+# the caller's stderr). So the caller goes on in any case;
 # the ps that hangs is left behind, and only a look from outside sees it.
 # --foreground: FreeBSD's timeout waits for all descendants without it.
 # No answer in time is exit status 124 and no output: "no reading" for every
 # caller. The dead-man says so, once a minute at most.
 PS_S=5
 ps() {
-	ps_f=$(mktemp "${TMPDIR:-/tmp}/hfs-ps.XXXXXX" 2>/dev/null) || return 1
+	ps_f=$(mktemp "${TMPDIR:-/tmp}/hfs-ps.XXXXXX" 2>/dev/null) || ps_f=''
+	if [ -z "$ps_f" ] || ! (echo >"$ps_f") 2>/dev/null; then
+		# No file takes the answer (a full disk): ps itself under timeout,
+		# which is all that is left; the last guard must still get its reading.
+		[ -z "$ps_f" ] || rm -f "$ps_f"
+		timeout "$PS_S" ps "$@"
+		return
+	fi
 	ps_rc=0
 	# shellcheck disable=SC2016 # the small shell expands them
-	timeout --foreground "$PS_S" /bin/sh -c 'f=$1; shift; ps "$@" >"$f"; exit $?' ps "$ps_f" "$@" </dev/null || ps_rc=$?
+	timeout --foreground "$PS_S" /bin/sh -c 'f=$1; shift; ps "$@" >"$f" 2>/dev/null; exit $?' ps "$ps_f" "$@" </dev/null || ps_rc=$?
 	[ "$ps_rc" = 124 ] || cat "$ps_f" 2>/dev/null || ps_rc=1
 	rm -f "$ps_f"
 	[ "$ps_rc" != 124 ] || ps_late >/dev/null 2>&1 || true

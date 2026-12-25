@@ -244,7 +244,13 @@ class OldPaths(unittest.TestCase):
     # goes back); record_since and mono_again (the start only from a reading with the time since boot close before
     # and after); the journal line after SIGUSR1 that may fail; three more if-then forms for shellcheck 0.11.0; and
     # the reads with a bound (READ_MAX, ready_line, nfs-status in status).
-    VK5_SERVE = 'c7fe001a3a4f9e02982bf1b99edf210cc5e78394cae7b237abad037d56d2297d'
+    # 314 since vk5-gaps (review vk5, A1 to A4; the review's last look read the 280 at 082d7d90, hash c7fe001a...): 36
+    # new lines and 4 of the 280 changed or gone. They are: journal and watchdog that decide nothing in the dead-man
+    # (A3); the function `ps` with its limit PS_S (and ps alone under timeout where no file takes the answer) and
+    # ps_late, the word of a dead-man that waits (A2); in alive the supervisor's PID, the ps that ended with an error
+    # and the awk program with `[name]` and the supervisor's row (A1, A4); in after_stop refuse-all and the dead-man's
+    # going home only if `dead && port_free` (A1).
+    VK5_SERVE = '38b4d270c5236ce3035aba62cb630ccaa508398bee7182e341554bb333bf2f48'
 
     def test_the_code_differs_only_there(self):
         def code(text):
@@ -252,7 +258,7 @@ class OldPaths(unittest.TestCase):
             return [l for l in text.splitlines() if l.strip() and not l.lstrip().startswith('#')]
         # nfs7-jail.sh: 12 more lines since tk5 (reviews of tk5, D1 and E5), all in rollback, each held below: it leaves
         # a jail whose path is another run's, and takes nothing after its own rollback came to its end.
-        for tool, lines in (('nfs7-jail.sh', 13), ('nfs7-client.sh', 1), ('nfs7-serve.sh', 280)):
+        for tool, lines in (('nfs7-jail.sh', 13), ('nfs7-client.sh', 1), ('nfs7-serve.sh', 314)):
             with self.subTest(tool):
                 p = subprocess.run(['git', '-C', str(ck.REPO), 'show', OldCheckout.BASE + ':tools/lab/' + tool], text=True, capture_output=True)
                 if p.returncode:
