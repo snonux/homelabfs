@@ -18,6 +18,7 @@ import (
 type syncDisk struct {
 	*vfs.Simulator
 	syncs, failAt int
+	before        func() // each sync, or nil
 }
 
 type syncDiskFile struct {
@@ -26,6 +27,9 @@ type syncDiskFile struct {
 }
 
 func (d *syncDisk) sync() error {
+	if d.before != nil {
+		d.before()
+	}
 	if d.syncs++; d.syncs == d.failAt {
 		return errInjected
 	}

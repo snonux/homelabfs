@@ -227,7 +227,7 @@ func newMixedWith(t *testing.T, enable func(*sequencer.Machine, map[record.UUID]
 	x.ledgers = map[record.UUID]*roomLedger{volume: {ledger: x.ledger, room: 1 << 30}, second: {ledger: &ledger{}, room: 1 << 30}}
 	var err error
 	x.machine, err = sequencer.New(sequencer.Config{Authority: x.authority, Closure: "closure", Stream: x.stream(launchA.Node), Baseline: sha256.Sum256([]byte("baseline")),
-		Planner: x.planner, View: headView{x.view}, Verifier: allow{}, Ledger: x.streamOfA(), Frames: x.flaky, Network: x.net, Budget: x.budget})
+		Planner: x.planner, View: headView{x.view}, Verifier: allow{}, Ledger: x.streamOfA(), Frames: x.flaky, Network: x.net, Budget: x.budget, Issued: x.issued})
 	if err != nil {
 		t.Fatal(err)
 	}
