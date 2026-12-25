@@ -821,7 +821,8 @@ class Looks(Local):
         info = self.top / 'mountinfo'
         info.write_text('21 1 0:1 / / rw - xfs disk rw\n35 21 0:2 / /mnt/a rw - nfs s:/ rw\n36 21 0:3 / /mnt/a rw - tmpfs none rw\n')
         self.assertEqual((cc.picked('/mnt/a/canary', str(info)), cc.picked('/mnt/b', str(info))), (('/mnt/a', '36'), ('/', '21')))
-        with mock.patch.object(cc, 'picked', lambda path, *info: ('/', '0')):
+        point = cc.picked(os.path.realpath(self.vol))[0]  # the real one: / can be another file system, refused before
+        with mock.patch.object(cc, 'picked', lambda path, *info: (point, '0')):
             code, result, _ = self.paced(1)
         self.assertEqual((code, os.listdir(self.vol), self.log.exists()), (2, [], False))
         self.assertIn('another mount hides that one', result['refused'])
