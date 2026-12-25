@@ -71,3 +71,18 @@ If the first ask of an attempt has a wrong closure, `Door.Asked` has the attempt
 - **C83, before 6j:** the bound counts by node, or each node has a part of it, and the log says once a minute that lines were left out. My test turned round.
 - **C84, before 6j:** such an ask leaves no trace, or one that says what it was. My test turned round.
 - **C85, before 6j, in its text and code:** `Sessions` itself has no bound. What bounds it is that the transport keeps one session for each peer and direction and ends an idle one, so 6j may serve no other carrier. And the end of the daemon waits for each `Serve` before it closes what the door uses; `Door.End` waits for the steps only.
+
+### What ran
+
+- 200 times each with the race detector, eight processes at a time on four cores: my nine tests in `participant` and two in `transport`. All pass.
+- Once, without the race detector: every package that uses `participant`, `normalnode` or `secevent`, also those that do so only in their tests. All pass. By name in parts, with the names compared with `-test.list`: `normalnode` 1135 of 1135, of which 2 skip themselves; `daemoncli` 672 of 672, 24 skip; `csihost` 112 of 112. All `TestWho...` tests are green.
+- Fourteen changes that break the code on purpose. The author's tests see thirteen. The other one, a `Serve` that does not wait for its answers, is seen by mine. Mine do not see a time that is not counted from the receipt, nor a missing bound of the asks on a session.
+- golangci-lint 2.15.0 on my new lines, with both limits at 0: nothing.
+- The quick set, of my tests branch against c2cf313a, so with the slice in it: PASS in 258 s, no test skipped. Its two notes: a test of part 18 has another name, as C80 turned it round, which is right; and `internal/secevent` got a name without a test of its own, which the tests of the session use.
+
+### Not checked in part 19
+
+- The lab, FreeBSD, a real etcd, a disk that really hangs.
+- The memory of a session was read from the code and not measured.
+- How the daemon will take sessions from the transport and end them: that is 6j.
+- The author's long runs were not repeated, and no full suite was run.
