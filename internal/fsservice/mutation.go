@@ -82,7 +82,12 @@ func (s *Service) mutate(ctx context.Context, cred fsapi.Cred, c fsapi.Command, 
 		refused()
 		return result, err
 	}
-	cost := planCost(p, len(c.Data))
+	cost, err := s.planCost(ctx, p, len(c.Data))
+	if err != nil {
+		refused()
+		return result, err
+	}
+	cost.texts = textAnew(prepared.Mutation.Redo)
 	if err = s.admitDisk(ctx, lineOf(c, p, cost), cost); err != nil {
 		refused()
 		return result, err
