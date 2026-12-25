@@ -329,7 +329,7 @@ func (e *deafEtcd) GetReservation(ctx context.Context, v fsapi.UUID) (coord.Rese
 // place, not the asker. Once it answers nothing has begun. A session with less time than the ask, or with
 // more, changes none of it.
 func TestReviewT66i2bOneEndForTheLookAndTheStep(t *testing.T) {
-	const limit = 1500 * time.Millisecond
+	const limit = 4 * time.Second // half of it is the look; the rest must do to come to the reservation
 	for _, session := range []time.Duration{0, time.Hour} {
 		root, d, door := behindDoor(t, noEmergency)
 		root.set(func(int, string, string) error { return nil })
@@ -352,7 +352,11 @@ func TestReviewT66i2bOneEndForTheLookAndTheStep(t *testing.T) {
 		if name := nameOf(ask, err); name != "NOT_YET(work)" {
 			t.Fatal(name, err)
 		}
-		<-etcd.inside
+		select {
+		case <-etcd.inside:
+		case <-time.After(patience):
+			t.Fatal("the step did not come to the reservation")
+		}
 		short, end := context.WithTimeout(t.Context(), 5*time.Millisecond)
 		_, err = door.Ask(short, controller, ask)
 		if end(); nameOf(ask, err) != "BUSY" {

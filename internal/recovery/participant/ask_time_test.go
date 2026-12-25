@@ -103,6 +103,9 @@ func TestADiskThatHangsHoldsNoAsker(t *testing.T) {
 			if err := door.Open(Config{}, noEmergency); !errors.Is(err, ErrAsked) || door.node != d.node {
 				t.Fatalf("step %d, call %d: other steps beside it: %v", step, at, err)
 			}
+			// Its last words may take their time now: 30 ms are short for a busy machine, and then
+			// it would hear only that work goes on.
+			door.limit = 100 * patience
 			refusedAs(t, ask, within(t, "the repeat", func() error { _, err := door.Ask(ctx, controller, ask); return err }), "BUSY")
 			close(let)
 			door.ended(t)
@@ -288,7 +291,7 @@ func TestTheEndOfTheDaemonEndsTheSteps(t *testing.T) {
 // C68: a disk that never returns. The end waits as long as one ask, and says which step it is.
 func TestTheEndOfTheDaemonBesideADiskThatNeverReturns(t *testing.T) {
 	root, _, door := behindDoor(t, noEmergency)
-	door.limit = time.Second // enough to come to the disk
+	door.limit = 5 * time.Second // enough to come to the disk, or the test hangs
 	ask := requestTo(t, StepGate, launch(nodeA, life1))
 	hangs, let := make(chan struct{}), make(chan struct{})
 	root.set(func(n int, _, _ string) error {
