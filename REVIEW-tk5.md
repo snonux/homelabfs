@@ -178,6 +178,7 @@ repeated alone is not `PASS` in this record without a line that says so.
 | `test_canary_window.py` | All pass, run in parts; 1 skipped, since root reads every folder |
 | Both modules on a real btrfs, their temporary folders too | The same results |
 | `tools/quickset.py` on the tests branch | **PASS**, 229 s; it runs no Python tests |
+| `tools/quickset.py` on this report's branch | Fails in `doc_index.py` only: a root report is not in the index, as with the earlier reviews. It ends there, before the Go tests; those passed on the tests branch, over the same code. If this file goes to `main`, it needs its line |
 
 ## Not checked
 
