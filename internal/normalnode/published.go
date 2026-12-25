@@ -58,7 +58,7 @@ var _ fsservice.TransactionCuts = (*PublishedLog)(nil)
 // A's stream lock, once COMPLETE is protected. The entry stays the cut alone: a transaction
 // has no result of an origin, so finish never completes it, and nothing releases or retires
 // over it. No other phase slot comes here, so the serials of the log have gaps.
-func (p *PublishedLog) Note(cut record.SelectedRef) (bool, error) { return p.record(cut) }
+func (p *PublishedLog) Note(cut record.SelectedRef) (bool, error) { return p.noteTransaction(cut) }
 
 // TakeBack forgets a cut that Note added and that the view refused. No reply named it.
 func (p *PublishedLog) TakeBack(cut record.SelectedRef) { p.forget(cut) }
@@ -112,7 +112,14 @@ func (p *PublishedLog) finished(e logicalview.Evidence) {
 // alone, but a names the rest: the role accepted one result for the slot, the one that
 // was published. It counts only for an acceptance of a result, and once the Machine is
 // done with the slot (open is false): until then the Machine must take its step.
+//
+// The cut of a transaction is no slot of an origin's write: an acceptance that names its
+// serial is refused, and nothing is sent. No role of A gives one today; without this an
+// entry that has the cut alone would be answered with whatever the acceptance names.
 func (p *PublishedLog) again(ctx context.Context, to record.Launch, a record.MemoryAcceptance, open bool) (bool, error) {
+	if p.ofTransaction(a.Slot.Serial) {
+		return false, fmt.Errorf("normalnode: an acceptance of an ordinary write at serial %d, which is the cut of a transaction: %w", a.Slot.Serial, fsapi.Invalid)
+	}
 	if done := p.complete(a.Slot.Serial); done != nil {
 		if done.grant.ref() != a.Grant {
 			return false, nil

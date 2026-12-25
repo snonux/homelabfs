@@ -190,6 +190,54 @@ func TestTheLogHasTheCutOfACommittedComplete(t *testing.T) {
 	r.carriersWell()
 }
 
+// countingNetwork counts the PUBLISHED that leave.
+type countingNetwork struct {
+	sequencer.Network
+	published int
+}
+
+func (n *countingNetwork) Published(context.Context, record.Launch, record.Published) error {
+	n.published++
+	return nil
+}
+
+// The entry of a transaction's cut has the cut alone, as that of an ordinary write has until
+// it is complete. For the ordinary one an acceptance of its result gets PUBLISHED again. For
+// the transaction's nothing is made up from what an acceptance names: it is refused.
+func TestNoPublishedIsMadeOfATransactionsCut(t *testing.T) {
+	net := &countingNetwork{}
+	log, err := NewPublishedLog(net)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cut := func(serial uint64) record.SelectedRef {
+		return record.SelectedRef{Slot: record.OrderedSlot{Authority: record.Hash{1}, Serial: serial}, Certificate: record.NormalRef{Sequence: serial, SHA256: record.Hash{byte(serial)}}}
+	}
+	ordinary, complete := cut(1), cut(2)
+	if added, err := log.record(ordinary); err != nil || !added {
+		t.Fatal(added, err)
+	}
+	if added, err := log.Note(complete); err != nil || !added {
+		t.Fatal(added, err)
+	}
+	acceptance := func(c record.SelectedRef) record.MemoryAcceptance {
+		return record.MemoryAcceptance{Slot: c.Slot, Phase: resultPhase}
+	}
+	if done, err := log.again(t.Context(), record.Launch{}, acceptance(ordinary), false); err != nil || !done || net.published != 1 {
+		t.Fatalf("an ordinary cut: %v, %v, %d sent", done, err, net.published)
+	}
+	if done, err := log.again(t.Context(), record.Launch{}, acceptance(complete), false); !errors.Is(err, fsapi.Invalid) || done || net.published != 1 {
+		t.Fatalf("the cut of a transaction: %v, %v, %d sent", done, err, net.published)
+	}
+	if got, ok := log.PublishedAt(2); !ok || got != complete {
+		t.Fatal("the cut is gone")
+	}
+	log.TakeBack(complete)
+	if _, ok := log.PublishedAt(2); ok || log.ofTransaction(2) {
+		t.Fatal("the cut was not taken back")
+	}
+}
+
 // markedDomain is a cache domain whose proof is asked for inside the view's Publish of a
 // transaction: there the cut is noted and not shown yet. at is called there, once.
 type markedDomain struct {
