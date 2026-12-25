@@ -483,7 +483,7 @@ answer `NFS3ERR_JUKEBOX` until SIGUSR1 or the end. Neither is undone.
 `nfs-serve --refuse-all` (with `--disposable-validation` and the NFS keys)
 opens no volume, takes no lock and makes no admin socket; it answers NULL
 and MOUNT, and every volume procedure `NFS3ERR_IO`. The ready line adds
-`fail_for_good`, `drill_hold` and `refuse_all`.
+`fail_for_good`, `drill_hold` and `refuse_all`. `nfs-serve --start-with-less-space` starts once though the disk may be too full: [the start](Durability/05-full-dataset.md#the-start).
 
 `inspect` validates the configured node/volume manifests and private root layout
 and prints the volume manifest. It is a metadata inspection, not journal replay,

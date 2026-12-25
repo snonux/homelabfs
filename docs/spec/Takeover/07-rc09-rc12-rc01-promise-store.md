@@ -425,8 +425,8 @@ anything is installed. No automatic route replaces a retirement.
 | `N` is byte-identical to the highest promise file | Duplicate: succeed without a new file. |
 | `N.Epoch > Ef` **and** `N.Term > Tf`, and `N.RegistryRevision` is at least the promise file's | Accept: write and sync, then acknowledge. |
 | `(N.Epoch, N.Term) = (Ef, Tf)`, the highest entry is a promise file, bytes differ | Conflict: refuse and report both promises; the attempt goes to `QUARANTINED`. |
-| `(N.Epoch, N.Term) = (Ef, Tf)`, the highest entry is a counter file | This is the attempt that etcd allocated while the node had not yet promised (or lost the promise to a restore). Each volume is checked against **its own** grant and floor entry: for every volume `v` of `N`'s predecessor authority, a fresh linearizable `GetGrant(v)` must return exactly `(N.Epoch, N.Term)` (the common counters of P1a), and, where `v`'s highest entry is a counter file, that grant's `Configuration` must equal **that** file's `Configuration`. Every allocation reserves a fresh configuration per volume, so configurations are never compared across volumes. If every volume passes, write the promise file for every volume. etcd serializes allocation, so only one attempt can hold those counters for those configurations. If any volume fails, refuse with `SUPERSEDED` and the counters of the counter file, which are those of `N`, and write nothing. Decided 2026-12-12 under the owner's delegation (review round 2); the owner may override. |
-| `N.Epoch > Ef` **and** `N.Term > Tf`, but `N.RegistryRevision` is below the promise file's | Refuse for good with `REFUSED(registry-revision)` and the floor: the floor does not supersede `N`, but no repeat of `N` is ever accepted. A new attempt with the current revision is needed. |
+| `(N.Epoch, N.Term) = (Ef, Tf)`, the highest entry is a counter file, and `N.RegistryRevision` is at least the promise file's, if there is one | This is the attempt that etcd allocated while the node had not yet promised (or lost the promise to a restore). Each volume is checked against **its own** grant and floor entry: for every volume `v` of `N`'s predecessor authority, a fresh linearizable `GetGrant(v)` must return exactly `(N.Epoch, N.Term)` (the common counters of P1a), and, where `v`'s highest entry is a counter file, that grant's `Configuration` must equal **that** file's `Configuration`. Every allocation reserves a fresh configuration per volume, so configurations are never compared across volumes. If every volume passes, write the promise file for every volume. etcd serializes allocation, so only one attempt can hold those counters for those configurations. If any volume fails, refuse with `SUPERSEDED` and the counters of the counter file, which are those of `N`, and write nothing. Decided 2026-12-12 under the owner's delegation (review round 2); the owner may override. |
+| The counters are those of the row above, or both higher, but `N.RegistryRevision` is below the promise file's | Refuse for good with `REFUSED(registry-revision)` and the floor: the floor does not supersede `N`, but no repeat of `N` is ever accepted, also not after a restart that wrote `N`'s own reservation as a counter floor. No grant is read for it. A new attempt with the current revision is needed. |
 | Anything else (lower, or crossing such as higher epoch with lower or equal term) | Refuse with `SUPERSEDED(Ef, Tf)`; the proposer's attempt must rediscover. |
 | `Ef` or `Tf` is `2^64 − 1` | No further promise is possible in this lineage: `NEEDS_OPERATOR`, recovery only through an authorized new generation. Counters never wrap. |
 | `N` resolves to a different recovery generation | Not comparable: refuse. A new generation enters only through the separately authorized loss/emergency route, never as an ordinary promise. |
@@ -478,7 +478,8 @@ floor** (P1c) from that grant, treats every older authority as closed and
 continues only as a recovery-only participant. It never invents promise
 bytes. etcd is outside the storage rollback domain (an etcd snapshot restore
 is S02 and needs a new generation). If etcd is unreachable, the startup floor
-cannot be completed and the result is `WAITING(coordination)`. No
+cannot be completed and the result is `WAITING(coordination)`. A read that etcd denies, a refused
+certificate and a damaged grant complete it neither, but have a name of their own. No
 old-authority grant, acceptance, choice or receipt is accepted while the
 floor is incomplete. So restoring an older local disk never establishes a
 lower promise, as the v1 rule requires.
@@ -510,7 +511,7 @@ counts **only while exactly that promise is on disk**, for every volume of the p
 nor another one for the attempt.
 
 **The steps** (`Node`). A request is refused before any effect if it is for another launch without a stored answer, names an unknown
-predecessor, or brings another promise than the attempt's other step had. So is one for an attempt that is blocked or lost a promise, and
+predecessor, names two predecessors over one volume, or brings another promise than the attempt's other step had. So is one for an attempt that is blocked or lost a promise, and
 one whose answer could be larger than a record (1 MiB): otherwise the effect would be there and could never be told. `C1` counts what `C2`
 adds, `D4` the most frames that the ledger can ever have pending. Then the rights under **all** named predecessors stop, for good and also
 after a restart once an answer is stored. `D3` does no more. `D4` waits for admitted work, syncs the pending frames and names them, or says
@@ -522,11 +523,12 @@ explicitly that there is none. That statement is no evidence of class 1, which t
 **No answer has a name.** At `C1` and `C2` alike. The node says it; it is not silence, closes nothing and is not stored, and what was
 stopped stays stopped. The message for it comes with T6.
 
-- *Not yet* (`ErrNotYet`): etcd is away, or the startup floor is not complete. The same request may be sent again.
-- *Never* (`ErrNever`, with a reason): no launch of this node ever accepts this request. Registry revision, retired volume, invalid promise
-  or size: only a new attempt may do better, and the guest of a healthy node is not to be stopped for it. Exhausted counters: only a new generation. A conflict whose two promises do
+- *Not yet* (`ErrNotYet`): etcd cannot be reached, or the startup floor is not complete. The same request may be sent again.
+- *Never* (`ErrNever`, with a reason): no launch of this node ever accepts this request. Registry revision, retired volume, invalid promise,
+  two predecessors over one volume, or size: only a new attempt may do better, and the guest of a healthy node is not to be stopped for it. Exhausted counters: only a new generation. A conflict whose two promises do
   not fit into one answer: the attempt goes to `QUARANTINED`, as after a conflict.
-- Any other error (damage, a failed write) says neither. A person looks.
+- Any other error says neither, and a person looks: damage, a failed write, `ErrGrantDenied` (etcd denies the read, or refuses the certificate), `ErrGrantUnreadable` (the grant is
+  damaged). The last two also when the startup floor is incomplete for that reason.
 
 **Store.** `participant-v1/<cluster>/<attempt>/s<step5>.hfsntpa` in the control root, written like a promise file (temporary file, sync,
 rename, sync of the directory), never rewritten or removed, at most 4,096. One store at a time holds the lock of `participant-v1`; a second
@@ -560,7 +562,8 @@ copy that a person put by must not have such a name.
 
 - *Damage:* start a new attempt that supersedes the blocked one. It has another UUID, so the file does not concern
   it. Leave the file; it may be copied out for inspection.
-- *Newer format*, of a file or a directory: start the newer build again. Nothing is broken.
+- *Newer format*, of a file or a directory: start the newer build again. Nothing is broken. **A newer build that was
+  started once bars the way back**, also if it never answered: its directory is enough. So decide on the upgrade before its first start, node by node.
 - *Unknown name:* find out who made it. Only what is certainly no answer may be moved out.
 - **Never** remove, edit, move or replace an answer, and never put back or remove `participant-v1` alone, without the
   `promise-v1` of the same moment beside it: the node would answer a key a second time.

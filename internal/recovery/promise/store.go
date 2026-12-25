@@ -32,8 +32,15 @@ type Config struct {
 var (
 	// ErrQuarantined: the volume's floor is damaged or behind its own stream.
 	ErrQuarantined = errors.New("promise floor quarantined")
-	// ErrIncomplete: the volume's startup floor (P3) is not complete.
+	// ErrIncomplete: the volume's startup floor (P3) is not complete. If the
+	// last grant read of Startup failed for one of the next two, that comes with it.
 	ErrIncomplete = errors.New("promise floor incomplete")
+	// ErrGrantDenied: etcd refuses this node the read of a grant, or the
+	// connection for its certificate. That does not pass by itself: a person looks.
+	ErrGrantDenied = errors.New("etcd denies the read of the grant")
+	// ErrGrantUnreadable: a grant was read and is damaged, or the read failed
+	// in a way that is not known to pass by itself. A person looks.
+	ErrGrantUnreadable = errors.New("the grant in etcd cannot be read")
 	// ErrClosed: an authority is below a stored floor.
 	ErrClosed = errors.New("authority closed by promise floor")
 	// ErrRetired: an installed kind 19 superseded an authority over the
@@ -79,7 +86,16 @@ type volumeState struct {
 	floor       Floor
 	retired     *Retirement // never mutated once set
 	quarantined error
-	complete    bool // startup floor (P3) done
+	complete    bool  // startup floor (P3) done
+	unread      error // why the last grant read failed, if that does not pass by itself
+}
+
+// incomplete is ErrIncomplete with its cause, if that needs a person.
+func (v *volumeState) incomplete(l Lineage) error {
+	if v != nil && v.unread != nil {
+		return fmt.Errorf("%w: %w", ErrIncomplete, v.unread)
+	}
+	return fmt.Errorf("%w: volume %v", ErrIncomplete, l.Volume)
 }
 
 // Store is one daemon lifetime's view of the promise store. It is safe for
@@ -209,7 +225,7 @@ func (s *Store) Closed(auth record.NormalAuthority) error {
 		case ok && st.retired != nil:
 			return st.retired.refusal()
 		case !ok || !st.complete:
-			return fmt.Errorf("%w: volume %v", ErrIncomplete, nv.Volume)
+			return st.incomplete(l)
 		}
 		if e, _ := st.floor.Effective(); nv.Epoch < e {
 			return fmt.Errorf("%w: volume %v epoch %d below floor %d", ErrClosed, nv.Volume, nv.Epoch, e)
@@ -245,7 +261,7 @@ func (s *Store) ready(l Lineage) (*volumeState, error) {
 	case v != nil && v.quarantined != nil:
 		return nil, v.quarantined
 	case v == nil || !v.complete:
-		return nil, fmt.Errorf("%w: volume %v", ErrIncomplete, l.Volume)
+		return nil, v.incomplete(l)
 	}
 	return v, nil
 }

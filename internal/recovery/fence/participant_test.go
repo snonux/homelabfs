@@ -119,7 +119,9 @@ func TestParticipantStoreAnswers(t *testing.T) {
 	}{
 		{promise.Result{Outcome: promise.Superseded, Epoch: 5, Term: 5}, nil, AnswerSuperseded},
 		{promise.Result{Outcome: promise.Conflict, Existing: []byte{1}}, nil, AnswerConflict},
+		{promise.Result{Outcome: promise.LowRevision, Epoch: 5, Term: 5}, nil, AnswerLowRevision},
 		{promise.Result{Outcome: promise.WaitingCoordination}, nil, 0},
+		{promise.Result{}, promise.ErrGrantDenied, 0},
 		{promise.Result{Outcome: promise.NeedsOperator}, nil, 0},
 		{promise.Result{}, promise.ErrFailed, 0},
 	}
@@ -132,7 +134,7 @@ func TestParticipantStoreAnswers(t *testing.T) {
 			}
 			continue
 		}
-		if err != nil || r.Answer != tc.answer {
+		if err != nil || r.Answer != tc.answer || r.Epoch != tc.res.Epoch || r.Term != tc.res.Term {
 			t.Fatalf("%v: %+v %v", tc.res.Outcome, r, err)
 		}
 	}

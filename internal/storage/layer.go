@@ -99,6 +99,7 @@ type layerTotals struct {
 	bytes       Bytes
 	orphanBytes Bytes
 	activePins  int
+	payload     PayloadUse
 }
 
 func (t layerTotals) clone() layerTotals {
@@ -221,6 +222,7 @@ func (t *layerTotals) change(root fsapi.ObjectID, bucket string, old, value []by
 				return err
 			}
 			t.bytes = moveBytes(t.bytes, sign, o.Attr.Size)
+			t.payload.Now += int64(sign) * PayloadOf(o.Attr)
 			if o.Attr.Object != root && o.Attr.Nlink == 0 && len(o.References) == 0 {
 				t.orphanBytes = moveBytes(t.orphanBytes, sign, o.Attr.Size)
 			}
@@ -232,6 +234,7 @@ func (t *layerTotals) change(root fsapi.ObjectID, bucket string, old, value []by
 			t.activePins += sign * boolInt(p.Active)
 		}
 	}
+	t.payload.Peak = max(t.payload.Peak, t.payload.Now)
 	return nil
 }
 

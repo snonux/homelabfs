@@ -31,6 +31,7 @@ const formatVersion = 1
 // Paths must be absolute, clean and contain no symlink components.
 type Config struct {
 	layout          *behaviorLayout // fixture-only; never decoded from normal configuration
+	tightStart      bool            // nfs-serve --start-with-less-space (start_room.go); never decoded either
 	FormatVersion   int             `json:"format_version"`
 	NodeID          string          `json:"node_id"`
 	VolumeID        string          `json:"volume_id"`

@@ -5,7 +5,7 @@
 > running or adding a test suite, a lab step or a repository check.
 > Sections: approval boundary, runner contract, failure behavior, race-sized
 > packages, long tests of the trim key, which tests run when, no lost tests at merge, off-lab rehearsal,
-> local NFS runs, storage crash harness runs, torn tail repair on real ZFS,
+> local NFS runs, storage crash harness runs, torn tail repair and small files on real ZFS,
 > documentation checks.
 
 [Native integration tests](Integration-tests.md) · [FreeBSD lab](FreeBSD-test-lab.md) · [Live smoke tests](Live-smoke-tests.md)
@@ -415,6 +415,32 @@ be there. After `=done` it must not, so there the second run never repairs.
 store and has trimmed its journal. It goes with every `_STOP` and with `_FULL`. The
 second run needs no extra variable: it sees the store, starts twice from it and fails if
 a start does not reuse it.
+
+## Small files on a full ZFS dataset (task el5)
+
+`TestZFSFullDatasets` (`internal/daemoncli`) measures the bounds of the
+[disk reserve](spec/Durability/05-full-dataset.md) in one call. It is built like the test above.
+It makes its datasets itself below the one it is given, so it needs that right, usually root,
+and 2 GiB free in the pool:
+
+```text
+zfs create POOL/el5
+HFS_ZFS_FULL=POOL/el5 ./daemoncli.test -test.run '^TestZFSFullDatasets$' -test.v
+```
+
+Thirteen cases run side by side, each with its own quota (96 to 192 MiB), records of 128 KiB and
+no compression: empty files, 4 KiB, both with names of 250 bytes, 4 MiB, 20 MiB, 4 MiB with records
+of 8 KiB, 16 KiB and 1 MiB, two with `copies=2`, two with a snapshot. Each fills its volume until a file is refused, opens it again on
+the full dataset, reads all back and prints a table of used bytes and bounds. It took a minute and
+a half on tmpfs. It destroys nothing; its log names the one dataset to destroy afterwards.
+
+It fails if a file is not as it was acknowledged, if a start is refused, or if a line passes its
+bound: "sums are over" means that the reserve did not hold; "the sums hold here" that a single
+bound is wrong for a volume with more of that. With `copies=2`, where the bounds are doubled, and with
+records of 1 MiB the reserve is known not to hold, so there it only tells. "Another limit of the volume was met first" asks for a smaller quota.
+
+`TestZFSSmallFiles` runs one case on a dataset that you made, with files of
+`HFS_ZFS_SMALL_BYTES` (0 to 64 MiB, 4096 without it): `HFS_ZFS_SMALL=/POOL/small`.
 
 ## Documentation checks
 
