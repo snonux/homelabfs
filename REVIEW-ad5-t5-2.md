@@ -2,7 +2,7 @@
 
 > **What:** second review of T5: the cures of `REVIEW-ad5-t5.md`, and the four steps (`internal/recovery/participant/node.go`), tested with `main` (fdca8ec0, `ad5-promise-sync` in it) merged in.
 > **When:** before the merge, and before T6 sends a request or a daemon makes a `Node`.
-> **Sections:** Verdict; Conditions; The questions; Findings; The cures; What held; Not checked; What ran; The cures of this review, `ad5-t5-cures` c0eff55d; Before T6, `ad5-t6-before` 6626ca5e, with the cut of T6; T6 step 1, the messages, `ad5-t6-1` 3327ada5 (each with its own verdict and conditions).
+> **Sections:** Verdict; Conditions; The questions; Findings; The cures; What held; Not checked; What ran; The cures of this review, `ad5-t5-cures` c0eff55d; Before T6, `ad5-t6-before` 6626ca5e, with the cut of T6; T6 step 1, the messages, `ad5-t6-1` 3327ada5; T6 step 2, the codecs, `ad5-t6-2` cd9d1b40 (each with its own verdict and conditions).
 
 ## Verdict
 
@@ -365,3 +365,81 @@ The summary block of part 12 names every section, in order, and says nothing tha
 ### Not checked
 
 Whether the real `Ledger` can keep the limit (step 5), and how one daemon offers two descriptors on one listener: today an endpoint has one offer, and its `Authorizer` learns the peer but not the kind of session. That is for step 4. No test, no quick set: no code to run.
+
+## T6 step 2, the codecs: `ad5-t6-2` cd9d1b40
+
+Kinds 49 to 51, `features` 18, the key `all_origin_takeover`, and C15, C16, C19 in the text. My tests are on `ad5-review-t6-2-tests` (192394ff). No product code changed.
+
+**PASS with conditions.** Nothing old passes on 18, no step kind passes on 3, 7 or 15, and the change in `wire.go` changes nothing for the old types. Nothing sends or reads the new bodies yet, so no finding acts today.
+
+### Conditions
+
+| | Condition | Due |
+|---|---|---|
+| C21 | Finding 19: the reason of an unknown verdict is never read by the table of `PERSON` | step 7, before anything reads a refusal |
+| C22 | Finding 20: `OTHER_LAUNCH` from the very launch that was asked is refused | step 7, the same |
+| C23 | Finding 21: a refusal that must name `Kept` or `Own` does not pass without it | step 6, before a node sends one |
+| C24 | Finding 22: one function makes a `Detail` from an error, and always gives one that the codec takes | step 6 |
+| C25 | Finding 23: the age of a session leaves room for the way of the message | step 4 |
+
+C15 (text), C16 and C19 (text) are met. The status of C15 and the test of C19 stay due in step 6, the start of the next attempt in T9. C17, C18 and C20 stand in the steps where they are due.
+
+### Findings
+
+A test named `Shows` passes while its finding is open.
+
+**19. Medium, for step 7: an old build can take a foreign reason for its own.** `TestReviewT62ShowsAForeignReasonReadAsOnesOwn`.
+`ReadVerdict` makes `PERSON` of an unknown verdict, but `Reason` keeps its number, and the numbers are counted per verdict.
+
+1. A later node sends verdict 6 with reason 10.
+2. An older controller reads `PERSON`, looks up reason 10 and finds `revision-ahead`.
+3. It holds with `NEEDS_OPERATOR(<node>:revision-ahead)`. The way out for that one restarts every daemon and stops the guests.
+
+It opens and closes nothing by itself, but it sends a person the wrong way, at the highest price there is. *Cure:* one method gives verdict **and** reason together, and says "unknown" for the pair.
+
+**20. Medium, for step 7: a launch that denies itself is believed.** `TestReviewT62ShowsTheAskedLaunchDenyingItself`.
+`CheckStepReply` takes `OTHER_LAUNCH` although the header's sender is exactly `To`. The asker then leaves "the old launch" to `C3`, which stops the guest of a node that lives. Only a faulty node sends this, but the asker has both launches at hand, and one comparison is enough.
+
+**21. Low: a named field may be missing.** `TestReviewT62ShowsARefusalWithoutItsNumber`.
+`NEVER(registry-revision)` passes with `Kept` 0, and `revision-ahead` with `Own` 0. Neither can be 0. With `Kept` 0 rule 3 of the registry section never holds a controller back, and the rounds without end of finding 11 are back.
+The codec refuses what is too much and not what is missing; only `Reason` is checked both ways.
+
+**22. Low, for step 6: real errors do not fit into `Detail`.** `TestReviewT62ShowsARealErrorIsNoDetail`.
+"`Detail` is the last error", without control characters. This package joins errors with `errors.Join`, which puts a line end between them; an attempt with two unreadable answers already has one. The codec refuses such a body, so a node that puts its error in as it is sends nothing, and the asker sees a lost session instead of `PERSON(damage)`.
+A cut at 1,024 bytes can also split a character, which is refused too. The codec is right to be strict; whoever fills the field needs a helper.
+
+**23. Low, in the text of C18: no room at the edge.**
+An ask may go onto a session whose last frame is a third of the timeout old, and the node may take two thirds. Together that is the whole timeout, and the way there and back comes on top. A reply at the limit is lost again. A quarter, or a limit for the node that is some seconds shorter, is enough.
+
+**24. Low, in the way out of C16.** Step 3 says "Start the guests". It should say that they start **under the guard** too, as step 2 does for the stop. The design never boots a guest outside of it, and the later proof (`guard-recorded-stop`, `host-boot-succession`) hangs on the guard's record. Words only; with the next change of part 12.
+
+### The questions
+
+**The tables against `stepFields`.** I typed them off from the text again and tried each verdict 0 to 5, each reason 0 to 13 and each of the seven fields alone (`TestReviewT62TablesOfPart12`). They agree in every row. The one gap is what is missing (21).
+
+**Unknown verdicts and reasons with any fields.** The decoder hands them out, which is what part 12 wants. By verdict:
+
+- *Unknown reason at `NOT_YET`:* the old build repeats and shows the number. It closes nothing.
+- *At `NEVER`:* the attempt ends. *At `PERSON`:* it holds. The foreign fields must simply not be read; that is 19.
+- *Unknown verdict:* finding 19.
+- *`BUSY` and `OTHER_LAUNCH` take no reason at all.* So a later version cannot add one: the old build ends the session. The same for a new field at a known reason. That is strict and right, but worth a sentence in part 12: a later version needs a **new reason** for a new field.
+
+**18 and the old kinds.** Held. The transport reads the first frame with its own capability, so a greeting with 18 fails before the peer's launch is looked at: no pin is set, no session touched. `Negotiate` compares whole descriptors, `compat` knows bits 0 to 3 only, and the `Authorizer` ends in "unknown control body".
+
+**`wire.go`.** Held. The new early return only leaves a loop in which every later call returned at once anyway, and the name of the field is added for the three new bodies and `StepClose` only.
+To be sure I ran one test in both trees, bfc46988 and this one (`TestReviewT62WireSaysWhatItSaid`): 103 types, 97,300 damaged payloads, 36,963 of them decoded in part. The error texts, the half-decoded values and the bytes written from them are the same to the last one. The test keeps the hash.
+A journal of an older build so reads as before, damaged or not.
+
+**The new limit and stored answers.** An answer between the two limits is taken for **damage**, not for a newer format. Its attempt is blocked, all others go on, and the file stays as it is (`TestReviewT62AnAnswerOverTheNewLimit`).
+That would be the wrong name if such a file existed. None does: outside of tests nothing opens the store. The other two records with this limit, the P7 record and `FENCE_COMPLETED`, stay far below it.
+
+**The changed T53.** The change is right and weakens nothing. But the test is called "the largest size", and it is not: my old number was 36 exclusions below the true edge, and the new one is 37 below. The edge is 5,840; `TestReviewT62T53IsStillAtTheEdge` holds it, and shows that one more is refused before anything stops.
+
+**The key.** Read and checked, used nowhere else. An older build refuses a configuration that has it, as with every key.
+
+### What ran
+
+- Quick set of 192394ff against 3327ada5: PASS, 156 s.
+- `internal/normalnode` in full: still running when this was pushed; the result follows.
+
+Not checked: FreeBSD at run time, the fuzz targets beyond their seeds, a real older binary at the other end of a connection.
