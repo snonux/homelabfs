@@ -42,6 +42,12 @@ Check first:
   - a kill, a power cut or a full dataset explains the half frame;
   - if all nodes failed at the same moment, a write that was acknowledged from
     memory alone can be this frame. Compare its operation with your clients.
+
+OPEN, and why this command is for disposable data only (REVIEW-cl5.md, L1): if a
+node's disk lost a whole copy of this journal with its directory, and its daemon
+has run since, that copy was made again and looks as if it never had this frame.
+Then this plan sets aside a frame that the node had synced. No check here sees
+it. Look at the status of every node: a node with marked_journals lost data once.
 `
 
 // ErrJournalRefused marks a cut end that stays where it is.

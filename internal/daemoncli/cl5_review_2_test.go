@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -344,11 +345,23 @@ func (w *rcl5World) cutRepair(m int, stream record.OriginStream, files []string)
 // Random histories of three nodes: losses, marks, starts, sessions and repairs on any of them, marks and
 // repairs that are cut off, and notes that a loss takes with it. The daemons write no note. After each step no
 // plan sets aside what another node had synced or a client was told.
+//
+// The short form, which the quick set runs, has 6 histories in each of the 4 parts, with every kind of step;
+// with the rule of c7116983 put back it finds K1 in the sixth (with 5 it does not). HFS_CL5_LONG=1 runs the 8 of the review (REVIEW-cl5.md, part 2),
+// and a number there runs so many.
 func TestRcl5bRandomHistories(t *testing.T) {
+	seeds := uint64(6)
+	if long := os.Getenv("HFS_CL5_LONG"); long != "" {
+		if n, err := strconv.ParseUint(long, 10, 32); err != nil {
+			t.Fatalf("HFS_CL5_LONG: %v", err)
+		} else {
+			seeds = max(n, 8)
+		}
+	}
 	for part := range uint64(4) {
 		t.Run(fmt.Sprint(part), func(t *testing.T) {
 			t.Parallel()
-			rcl5Histories(t, part, 8)
+			rcl5Histories(t, part, seeds)
 		})
 	}
 }
@@ -544,7 +557,9 @@ func TestRcl5bOlderBinaries(t *testing.T) {
 	}
 }
 
-// Finding L1. The same loss as in K1 with another trace, and no mark: B's disk lost frame 5 of its copy of C's
+// Finding L1, which is open (docs/spec/Checkpoints-W3-daemon-retention.md, "What is whole is sent", Limits): this
+// test shows it as it is. It is green while the repair cuts the frame, and red once that is cured, so that the cure
+// turns it round. The same loss as in K1 with another trace, and no mark: B's disk lost frame 5 of its copy of C's
 // journal, which it had confirmed, and with its directory the copy of A's young journal, whose frame 6 it had
 // synced. B's daemon sees the first and notes the journals that it has. A's journal is not among them; it comes
 // again without a note, and the repair sets frame 6 aside.
@@ -566,9 +581,14 @@ func TestRcl5bL1_ANotedLossThatTookAWholeCopy(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(filepath.Dir(s.framePath(1, "replica-lost-v3", ofC, 1)), "lost")); err != nil {
 		t.Fatal("B's daemon did not note the loss:", err)
 	}
-	if planned, said := s.cl5Repair(0, young, 6, true); planned {
-		t.Errorf("frame 6, which B had synced, was set aside:\n%.700s", said)
+	planned, said = s.cl5Repair(0, young, 6, true)
+	if !planned {
+		t.Fatalf("L1 is cured; turn this test round: the repair refuses now:\n%.700s", said)
 	}
+	if _, err := os.Stat(s.framePath(0, "origin-v3", young, 6)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the plan was taken and frame 6 is still there: %v", err)
+	}
+	t.Logf("Shows L1: frame 6, which B had synced, was set aside:\n%.300s", said)
 }
 
 // The ways out to their end, letter for letter: the journal that B begins after the printed mark is repaired. Of the
@@ -617,7 +637,8 @@ func TestRcl5bTheWaysOutLeadOut(t *testing.T) {
 	}
 }
 
-// Finding L2. The mark is taken of a journal that is whole, without a question: no other disk was asked whether it has
+// Finding L2, which is open: this test shows it as it is, green while one command does it, and red once the mark
+// asks first, so that the cure turns it round. The mark is taken of a journal that is whole, without a question: no other disk was asked whether it has
 // more. Since the cure of K1 that costs the node its word for all others, for good.
 func TestRcl5bL2_AMarkOfAWholeJournal(t *testing.T) {
 	s, stream := rcl5Torn(t)
@@ -627,12 +648,13 @@ func TestRcl5bL2_AMarkOfAWholeJournal(t *testing.T) {
 	}
 	out, err := s.command(0, "journal-repair-tail", "--mark-lost", whole.Journal.String(), "--ends-at", "3")
 	if err != nil {
-		return // it asked for more
+		t.Fatalf("L2 is cured; turn this test round: the mark asked for more: %v", err)
 	}
 	planned, said := s.cl5Repair(1, stream, 6, false)
-	if !planned {
-		t.Errorf("one command:\n%s\nand B's right repair is refused for good:\n%s", out, said)
+	if planned {
+		t.Fatalf("L2 is cured; turn this test round: B's right repair is still planned:\n%s", said)
 	}
+	t.Logf("Shows L2: one command:\n%s\nand B's right repair is refused for good:\n%.300s", out, said)
 }
 
 // The status of a node in trouble: lists that fill the frame, and marks. Everything that is left out is counted, and the
