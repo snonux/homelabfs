@@ -286,40 +286,44 @@ func (s *Service) runPrefixCheck() {
 	}
 }
 
-// prefixPass rereads every verified segment once and returns the pieces it
-// read. done is false when there was no verified tail to check (it is being
-// rebuilt).
+// prefixPass rereads once every segment that is verified when it begins, less
+// those that a trim takes meanwhile, and returns the pieces it planned. done is
+// false when there was no verified tail to check (it is being rebuilt). It goes
+// by first sequences: a trim moves the segments to lower numbers in the cursor,
+// and a pass that counted would leave out as many as were trimmed behind it.
 func (s *Service) prefixPass(ctx context.Context, start time.Time) (int64, bool, error) {
-	n, pieces := s.passSize()
-	if n == 0 {
+	segments, pieces := s.passSize()
+	if len(segments) == 0 {
 		return 0, false, nil
 	}
 	before := s.pacer(start, s.config.PrefixCheck.Pass/time.Duration(pieces))
-	for i := range n {
-		if err := s.checkSegment(ctx, i, before); err != nil {
+	for _, first := range segments {
+		if err := s.checkSegment(ctx, first, before); err != nil {
 			return 0, false, err
 		}
 	}
 	return pieces, true, nil
 }
 
-// passSize returns the verified segments and the pieces one pass reads,
+// passSize returns the first sequences of the verified segments, in order, and the
+// pieces one pass reads,
 // counted per segment (CheckVerified reads each segment in its own pieces).
-func (s *Service) passSize() (int, int64) {
+func (s *Service) passSize() ([]uint64, int64) {
 	t := &s.tail
 	piece := int64(s.config.PrefixCheck.PieceBytes)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.cursor == nil {
-		return 0, 0
+		return nil, 0
 	}
-	n := t.cursor.VerifiedSegments()
+	var segments []uint64
 	pieces := int64(0)
-	for i := range n {
+	for i := range t.cursor.VerifiedSegments() {
 		v, _ := t.cursor.Verified(i)
+		segments = append(segments, v.First)
 		pieces += max(1, (v.Size+piece-1)/piece)
 	}
-	return n, max(1, pieces)
+	return segments, max(1, pieces)
 }
 
 // pacer returns the wait before each piece of a pass that started at start
@@ -374,38 +378,44 @@ func (s *Service) yield(ctx context.Context, lastRead time.Time) (bool, error) {
 	return false, nil
 }
 
-// checkSegment rechecks verified segment i. A SEAL publication may rename
-// the open segment between the snapshot and the read; the renamed pin is
-// then checked instead. The rename happens in a commit's append, and the
-// cursor learns the sealed name only at that commit's advance, so a
-// missing file is decided under sourceCut (read side), after any commit in
-// flight. Any other missing file is a failure.
-func (s *Service) checkSegment(ctx context.Context, i int, before func(context.Context) error) error {
-	t := &s.tail
-	for attempt := 0; ; attempt++ {
-		t.mu.Lock()
-		v, ok := segment.VerifiedSegment{}, false
-		if t.cursor != nil {
-			v, ok = t.cursor.Verified(i)
-		}
-		t.mu.Unlock()
+// pinned returns the cursor's pin of the verified segment that starts at first.
+func (t *commitTail) pinned(first uint64) (segment.VerifiedSegment, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.cursor == nil {
+		return segment.VerifiedSegment{}, false
+	}
+	return t.cursor.VerifiedFrom(first)
+}
+
+// checkSegment rechecks the verified segment that starts at first. Between
+// the look at the cursor and the read, a SEAL publication may rename the file
+// and a trim may unlink it. Both happen, as seen by whoever holds sourceCut, in
+// one step with the cursor: a commit renames in its append and moves the cursor
+// at its advance, a trim unlinks and then drops the segments (trimTo), each
+// under one hold of the write side. So a missing file is decided under the read
+// side: it is a failure if the cursor still names that very file, and only then.
+//
+// Otherwise the check goes on with what the cursor names now: the sealed name,
+// or nothing once the segment is trimmed. It ends, however slow it is, for each
+// round needs a new name in the cursor, and a segment gets one new name in its
+// life, that of its SEAL.
+func (s *Service) checkSegment(ctx context.Context, first uint64, before func(context.Context) error) error {
+	for {
+		v, ok := s.tail.pinned(first)
 		if !ok {
-			// The tail is being rebuilt by a complete verification.
+			// Trimmed, or the cursor is invalid: then a complete verification
+			// failed and the volume stops.
 			return nil
 		}
 		err := segment.CheckVerified(ctx, s.config.Source, v, s.config.PrefixCheck.PieceBytes, before)
-		if !errors.Is(err, fs.ErrNotExist) || attempt > 0 {
+		if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 		s.sourceCut.RLock()
-		t.mu.Lock()
-		w, ok := segment.VerifiedSegment{}, false
-		if t.cursor != nil {
-			w, ok = t.cursor.Verified(i)
-		}
-		t.mu.Unlock()
+		now, ok := s.tail.pinned(first)
 		s.sourceCut.RUnlock()
-		if ok && w.Name == v.Name {
+		if ok && now.Name == v.Name {
 			return fmt.Errorf("%w: %s missing", segment.ErrPrefixChanged, v.Name)
 		}
 	}
