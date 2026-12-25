@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -322,5 +324,67 @@ func TestLook3bK2TheStopsWithoutALook(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The refusal of an own write behind an open transaction, over evidence that no node makes:
+// a rename and an own write behind it were answered, and the test takes the rename's last
+// result, and what follows from it, out of every journal, so that the transaction is open
+// and the own write stands behind its claim. Whatever the recovery says, it must not read
+// the history as clean; what it says is logged.
+func TestLook3bAnOwnWriteBehindAnOpenTransactionByChangedEvidence(t *testing.T) {
+	for _, both := range []bool{false, true} {
+		w := newPowerWorld(t, 235, vfs.Lose)
+		if !w.begin() || !w.work(1) {
+			t.Fatal("dark")
+		}
+		if !w.work(2) {
+			t.Fatal("dark")
+		}
+		write := w.asks("behind")
+		if s := write.status(); !effect(s) {
+			t.Fatalf("the own write: %+v", s)
+		}
+		w.cut(both)
+		in := w.ownEvidence()
+		r, err := origintxn.Recover(in)
+		if err != nil || len(r.OwnWrites()) != 1 || len(r.Effects()) != 3 || r.Effects()[2].Own == nil {
+			t.Fatalf("unchanged: %v", err)
+		}
+		taken := 0
+		without := func(frames [][]byte) [][]byte {
+			frames, last := append([][]byte(nil), frames...), -1
+			for i, raw := range frames {
+				rec, err := record.DecodeNormal(raw)
+				if err != nil {
+					continue // a ledger's entry of another kind
+				}
+				if _, is := rec.Payload.(record.TxnResult); is {
+					last = i
+				}
+			}
+			if last < 0 {
+				return frames
+			}
+			taken++
+			return append(frames[:last], frames[last+1:]...)
+		}
+		for j := range in.Journals {
+			in.Journals[j].Frames = without(in.Journals[j].Frames)
+		}
+		for j := range in.Equivalents {
+			in.Equivalents[j].Frames = without(in.Equivalents[j].Frames)
+		}
+		for j := range in.Witnesses {
+			in.Witnesses[j].Ledger = without(in.Witnesses[j].Ledger)
+		}
+		if taken == 0 {
+			t.Fatal("no journal has the result of the second rename")
+		}
+		r, err = origintxn.Recover(in)
+		if err == nil {
+			t.Fatalf("B too %v: without the result of the rename before it the recovery reads %d effects and %d own writes, and is not refused", both, len(r.Effects()), len(r.OwnWrites()))
+		}
+		t.Logf("B too %v: %d frames taken; the recovery is refused: %v (the rule of slice 3b: %v)", both, taken, err, errors.Is(err, origintxn.ErrUnsupported) && strings.Contains(err.Error(), "behind the open transaction"))
 	}
 }
