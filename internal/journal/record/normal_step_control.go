@@ -120,7 +120,8 @@ const (
 	StepPersonAttemptUnknown
 	StepPersonOther
 	StepPersonEmergency
-	StepPersonRefused // all that an asker without the right is told
+	StepPersonRefused   // all that an asker without the right is told
+	StepPersonUncertain // a write of a frame ended without a result: only the end of this launch helps
 )
 
 // Read is the verdict and its reason as this version reads them. known is false if either is of
@@ -146,7 +147,7 @@ var stepReasons = map[uint8][]string{
 	StepNever: {"registry-revision", "counters-exhausted", "retired", "invalid-promise", "answer-too-large", "conflict-too-large",
 		"two-predecessors-of-one-volume", "not-the-controller", "attempt-differs", "not-reserved"},
 	StepPerson: {"damage", "newer-format", "store-full", "store-failed", "promise-gone", "other-request", "unknown-predecessor",
-		"coordination-denied", "coordination-unreadable", "revision-ahead", "attempt-unknown", "other", "emergency", "refused"},
+		"coordination-denied", "coordination-unreadable", "revision-ahead", "attempt-unknown", "other", "emergency", "refused", "write-uncertain"},
 }
 
 // Name is what a person is shown, such as NEVER(registry-revision). One of a later version has
@@ -329,7 +330,7 @@ func stepFields(verdict uint8, reason uint16) (named uint8, known bool) {
 		case StepPersonRefused:
 			named = stepReason
 		}
-		return named, reason <= StepPersonRefused
+		return named, reason <= StepPersonUncertain
 	case StepOtherLaunch:
 		return 0, true
 	}

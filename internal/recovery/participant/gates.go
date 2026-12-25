@@ -19,18 +19,32 @@ import (
 // its rights under it are stopped for good. Only a successor opens them.
 var ErrGatesStopped = errors.New("participant: a takeover step stopped the gates under this authority")
 
+// ErrGatesUnanswered is an ErrGatesStopped without a stored answer: this launch stopped the
+// gates and no answer about them is on the disk, so the next launch does not know of it.
+var ErrGatesUnanswered = fmt.Errorf("%w, and no answer of it is stored", ErrGatesStopped)
+
 // Gates is what the stored answers say about the authorities of a node. The zero value holds
 // none.
 type Gates struct {
-	stopped map[record.Hash]record.UUID // by predecessor, one attempt that answered about it
+	stopped map[record.Hash]stop // by predecessor
 	unread  error
 }
 
+// stop is one attempt that stopped the gates under a predecessor, one that answered if any did.
+type stop struct {
+	attempt  record.UUID
+	answered bool
+}
+
 // Held is nil only if no answer names authority and every answer could be read. One that
-// could not may be about any authority. The error is ErrGatesStopped, or has the cause.
+// could not may be about any authority. The error is ErrGatesStopped, or has the cause. An
+// ErrGatesUnanswered comes with the cause, since a new start may find an answer there.
 func (g Gates) Held(authority record.Hash) error {
-	if attempt, ok := g.stopped[authority]; ok {
-		return fmt.Errorf("%w: attempt %s", ErrGatesStopped, attempt)
+	switch s, ok := g.stopped[authority]; {
+	case ok && s.answered:
+		return fmt.Errorf("%w: attempt %s", ErrGatesStopped, s.attempt)
+	case ok:
+		return errors.Join(fmt.Errorf("%w: attempt %s", ErrGatesUnanswered, s.attempt), g.unread)
 	}
 	return g.unread
 }
@@ -39,16 +53,16 @@ func (g Gates) Held(authority record.Hash) error {
 // its outcome.
 func (g *Gates) add(a Answer) {
 	for _, r := range a.Results {
-		g.stop(r.Predecessor, a.Key.Attempt)
+		g.stop(r.Predecessor, stop{a.Key.Attempt, true})
 	}
 }
 
-func (g *Gates) stop(predecessor record.Hash, attempt record.UUID) {
+func (g *Gates) stop(predecessor record.Hash, by stop) {
 	if g.stopped == nil {
-		g.stopped = map[record.Hash]record.UUID{}
+		g.stopped = map[record.Hash]stop{}
 	}
-	if _, ok := g.stopped[predecessor]; !ok {
-		g.stopped[predecessor] = attempt
+	if old, ok := g.stopped[predecessor]; !ok || by.answered && !old.answered {
+		g.stopped[predecessor] = by
 	}
 }
 
@@ -58,7 +72,8 @@ func (s *Store) stopping(r Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, c := range r.Closes {
-		s.gates.stop(c.Predecessor, r.Key.Attempt)
+		s.gates.stop(c.Predecessor, stop{r.Key.Attempt, false})
+		s.trace(r.Key.Attempt).stopped[c.Predecessor] = true
 	}
 }
 

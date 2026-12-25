@@ -92,8 +92,8 @@ func (s *roleState) takeGate(c *closure) error {
 	if err != nil {
 		return err
 	}
-	issued, ok := right.Flusher().(*sequencer.Issued)
-	if !ok || issued == nil {
+	issued := grantsOf(right)
+	if issued == nil {
 		return fmt.Errorf("%w: the right of A has no count of its grants", ErrNotReady)
 	}
 	c.serial.gate, c.issued = right, issued

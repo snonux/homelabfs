@@ -115,13 +115,13 @@ func (g *reopeningGrants) Close() error {
 
 type lagHook = func(context.Context) (admin.ReplicationLag, error)
 
-// notInstalledLag adds to replication-lag why this node runs without an authority. Before one
+// notInstalledLag adds to replication-lag why this node runs without an authority, and what it knows of takeovers. Before one
 // is installed the hook has nothing else to say and fails.
 func notInstalledLag(node *normalnode.Node, hook lagHook) lagHook {
 	return func(ctx context.Context) (admin.ReplicationLag, error) {
 		lag, err := orNoAuthority(hook(ctx))
 		if err == nil {
-			lag.NotInstalled = node.AdminNotInstalled()
+			lag.NotInstalled, lag.Takeover = node.AdminNotInstalled(), node.AdminTakeover()
 			normalnode.FitLag(&lag) // the hook made it fit without this
 		}
 		return lag, err

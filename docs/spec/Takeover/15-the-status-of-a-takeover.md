@@ -38,12 +38,12 @@ What a node with `all_origin_takeover` shows a person of a takeover, and what th
 | `unanswered` | this launch stopped gates for it, and no answer about them is stored |
 | `last_asked`, `silent_seconds` | the last request of **the attempt's controller** in this launch, by the monotonic clock. Without `last_asked`: not since this start, and the seconds count from it. Whoever else asks is in the log only |
 | `controller`, `reservation` | etcd. `UNKNOWN` until a read is answered; then what the last answered read said, as of `etcd_read`, and `etcd_error` while the newer reads fail. The reservation is `THIS`, `OTHER` or `NONE`; if the attempt has several volumes, `THIS` only if all name it. The controller is `NONE` if etcd has no such attempt |
-| `refused`, `refused_since` | the last refusal by name, as for the controller, if the last request got one; since when it is the same without a break |
+| `refused`, `refused_since`, `detail` | the last refusal by name, as for the controller, if the last request got one; since when it is the same without a break; its text, or the registry revision that this node keeps or has |
 | `needs` | what a person does about it, for the refusals [below](#what-a-refusal-needs) |
 
 **`marks`** are for a person:
 
-- `NOBODY_ASKS`: no request for longer than ten minutes, or since the start if that is longer ago. The gates are stopped and nobody goes on.
+- `NOBODY_ASKS`, only for an attempt about the authority of this node: no request for longer than ten minutes, or since the start if that is longer ago. The gates are stopped and nobody goes on.
 - `NEEDS_OPERATOR(controller-restarted)`: etcd names an earlier launch of **this** node as the controller. That attempt [goes no further](12-participant-messages.md#gates-that-stay-stopped). It is shown as soon as etcd said who the controller is.
 
 Only what this node has on its disk or in its RAM is shown. A controller whose own node was never asked has no line for its attempt here; its log shows it (T9).
