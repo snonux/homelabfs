@@ -145,7 +145,7 @@ func TestTheRightsOfARealNode(t *testing.T) {
 			t.Fatal("not installed, or the caller's roles were changed")
 		}
 		if !with {
-			if r.roles.cfg.rights != nil || r.roles.rights != nil {
+			if r.roles.cfg.rights != nil || r.roles.rights != nil || n.rights != nil || n.issued != nil || r.served != nil {
 				t.Fatal("rights without the key")
 			}
 			continue

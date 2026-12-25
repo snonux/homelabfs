@@ -177,6 +177,11 @@ func (n *Node) answer(ctx context.Context, r Request, may func(context.Context, 
 	if answered && s.answer.Request != r.digest() {
 		return nil, ErrOtherRequest
 	}
+	for _, c := range r.Closes { // the promises are looked for by the authorities that this node knows
+		if answered && n.closures[c.Predecessor].Ledger == nil {
+			return nil, fmt.Errorf("%w: %x", ErrUnknownPredecessor, c.Predecessor[:8])
+		}
+	}
 	if err := n.promisesHeld(ctx, r.Key); err != nil {
 		return nil, err
 	}

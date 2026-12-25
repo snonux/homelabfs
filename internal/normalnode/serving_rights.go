@@ -15,8 +15,8 @@ import (
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 )
 
-// servingRights are what one authority gives this launch. Nobody stops them before slice 6i
-// gives them to the takeover steps.
+// servingRights are what one authority gives this launch. The takeover steps have the same ones
+// (Node.rightsUnder), and refuse every ask under an authority that serves before slice 6i-5b.
 type servingRights []*fence.Participant
 
 // of returns the right of one kind.
@@ -29,8 +29,37 @@ func (s servingRights) of(kind fence.Kind) (*fence.Participant, error) {
 	return nil, fmt.Errorf("%w: the authority gives this launch no right %s", ErrNotReady, kind)
 }
 
-// rightsUnder makes the rights of this launch under authority, none of them stopped.
+// rightsUnder is the one set of rights of this launch under authority, for its life: the roles that
+// serve, the steps of a held node and those that an install brings along all get these objects.
 func (n *Node) rightsUnder(authority record.NormalAuthority, hash record.Hash) ([]*fence.Participant, error) {
+	n.rightsMu.Lock()
+	defer n.rightsMu.Unlock()
+	if out, made := n.rights[hash]; made {
+		return out, nil
+	}
+	out, err := n.makeRights(authority, hash)
+	if err != nil {
+		return nil, err
+	}
+	if n.rights == nil {
+		n.rights = map[record.Hash][]*fence.Participant{}
+	}
+	n.rights[hash] = out
+	return out, nil
+}
+
+// speaks: once it serves this node can say what it wrote, and its roles have the rights that a step stops.
+// Without that it has no steps beside an authority.
+func (n *Node) speaks() bool {
+	if n.repl.roles == nil || n.repl.roles.cfg.rights == nil {
+		return false
+	}
+	_, shared := n.repl.roles.cfg.Journals.(*SharedJournals)
+	return shared
+}
+
+// makeRights makes them, none of them stopped.
+func (n *Node) makeRights(authority record.NormalAuthority, hash record.Hash) ([]*fence.Participant, error) {
 	id, issued := n.lifetime.Identity(), n.issuedUnder(hash)
 	var out []*fence.Participant
 	for _, key := range participant.Rights(authority, hash, record.Launch{Node: id.Node, Incarnation: id.Incarnation}) {

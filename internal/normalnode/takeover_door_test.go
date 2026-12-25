@@ -257,9 +257,9 @@ func TestAskWithoutAnAnswerHoldsItsLaunch(t *testing.T) {
 	}
 }
 
-// Whatever becomes of an install, the door is open after it: with the steps if it was refused or
-// failed, and else without them. While an authority is there the node learns none (C38), and once it is
-// lost it may again.
+// Whatever becomes of an install, the door is open after it: with the steps of before if it was refused or
+// failed. A node without roles that serves has none, and learns none while an authority is there (C38). Once
+// that one is lost it has steps again, which say nothing about what it served (C70).
 func TestDoorAfterAnInstall(t *testing.T) {
 	gate := func(h *heldNode, n *Node, want error) {
 		t.Helper()
@@ -306,7 +306,7 @@ func TestDoorAfterAnInstall(t *testing.T) {
 	if err := n.knowClosure(h.auth); err != nil {
 		t.Fatal(err)
 	}
-	gate(h, n, nil)
+	gate(h, n, participant.ErrServed)
 }
 
 // An emergency that was active at the start bars the steps whatever its gate says later.

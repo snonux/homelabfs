@@ -157,6 +157,7 @@ func TestNobodyGoesRoundTheDoor(t *testing.T) {
 		"internal/emergency/hostreg/boot.go Install: Install of auth",
 		node + "node.go installAtStart: Install of repl",
 		node + "node.go startReplication: before of r",
+		node + "node.go startReplication: door.Served", // it only refuses
 		node + "replication.go Install: install of r",
 		node + "replication.go install: installChanging",
 		node + "replication.go installChanging: before of r",
@@ -168,6 +169,7 @@ func TestNobodyGoesRoundTheDoor(t *testing.T) {
 		node + "stopped_gates.go beforeInstall: door.GiveUpOwn",
 		node + "stopped_gates.go beforeInstall: door.Shut",
 		node + "stopped_gates.go beforeInstall: door.ShutOwn",
+		node + "stopped_gates.go bringSteps: door.Next",
 		node + "stopped_gates.go held: participant.Look",
 		node + "takeover_start.go EndSteps: door.End",
 		node + "takeover_start.go installOrHold: door.GiveUpOwn", // its own mark only
@@ -319,8 +321,8 @@ func mentionsNode(fn *ast.FuncDecl) (found bool) {
 	return found
 }
 
-// C38. The word that lets steps in is asked under the lock of the door, and without it there are none,
-// also not those of before.
+// C38. The word that lets steps in is asked under the lock of the door, and without it the door keeps those that
+// it had: they can be the ones of an install that came in meanwhile.
 func TestDoorAsksBeforeItGetsSteps(t *testing.T) {
 	_, d, door := behindDoor(t, noEmergency)
 	ask, why := requestTo(t, StepGate, launch(nodeA, life1)), errors.New("an authority is installed")
@@ -333,10 +335,10 @@ func TestDoorAsksBeforeItGetsSteps(t *testing.T) {
 		}
 		return why
 	})
-	if !errors.Is(err, why) || door.node != nil {
+	if !errors.Is(err, why) || door.node != d.node {
 		t.Fatalf("%v", err)
 	}
-	if _, err := askDoor(t, door, ask); !errors.Is(err, ErrNoSteps) {
+	if _, err := askDoor(t, door, ask); err != nil {
 		t.Fatalf("asked: %v", err)
 	}
 }

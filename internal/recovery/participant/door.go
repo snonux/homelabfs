@@ -21,8 +21,12 @@ var (
 	// ErrEmergency: the node is in an emergency, or its gate denies all. Nothing was looked
 	// at, or the answer is kept and not given.
 	ErrEmergency = errors.New("participant: this node is in an emergency")
-	// ErrNoSteps: this node has no steps to ask, as it has an authority or knows none.
+	// ErrNoSteps: this node has no steps to ask: it knows no authority, or cannot say what it wrote
+	// under the one that it has.
 	ErrNoSteps = errors.New("participant: this node has no takeover steps")
+	// ErrServed: this launch serves under that authority, or did. It answers no step about it before
+	// slices 6i-5b and 6i-6.
+	ErrServed = errors.New("participant: this launch serves under the predecessor, or did")
 	// ErrHangs: a step still ran a whole ask after it was told that its time is over, so it is at
 	// a disk that does not return. Nothing that the step uses may be closed.
 	ErrHangs = errors.New("participant: a takeover step does not end")
@@ -45,8 +49,11 @@ type Door struct {
 		idle  chan struct{} // closed when the last one ends, if End waits
 	}
 	place place
-	node  *Node    // whoever has the place reads and changes it; nil: no steps
-	asked struct { // for a person only (trace.go)
+	// Whoever has the place reads and changes these three.
+	node   *Node                // nil: no steps
+	next   *Node                // that the install brings along which has the door shut (Next)
+	served map[record.Hash]bool // for the life of the launch (Served)
+	asked  struct {             // for a person only (trace.go)
 		sync.Mutex
 		by map[record.UUID]askNote
 	}
@@ -66,7 +73,7 @@ func NewDoor(barred func() error, etcd Attempts, limit time.Duration) (*Door, er
 	if limit <= 0 {
 		return nil, fmt.Errorf("%w: a door whose asks have no end", ErrInvalid)
 	}
-	d := &Door{barred: barred, limit: limit}
+	d := &Door{barred: barred, limit: limit, served: map[record.Hash]bool{}}
 	d.askers = askers{etcd: etcd, known: map[record.UUID]*known{}, looking: map[record.UUID]bool{}, last: d.last()}
 	d.place.marks, d.place.markFor = map[waiter]mark{}, limit
 	d.life.over, d.life.end = context.WithCancel(context.Background())
@@ -228,12 +235,15 @@ func (d *Door) askShown(ctx context.Context, r Request) (Response, error) {
 	if c, knows := d.node.closures[r.Closes[0].Predecessor]; knows && r.Closure != (record.UUID{}) && r.Closure != c.Authority.Closure {
 		return Response{}, fmt.Errorf("%w: a header with closure %v, and the predecessor is of %v", ErrInvalid, r.Closure, c.Authority.Closure)
 	}
-	resp, err := d.node.handle(ctx, r, func(ctx context.Context, closures map[record.Hash]Closure) error {
-		if err := d.askers.may(ctx, r, closures); err != nil {
-			return err
-		}
-		return d.emergency() // etcd was read since
-	})
+	var resp Response
+	if err = d.mayAnswer(r); err == nil {
+		resp, err = d.node.handle(ctx, r, func(ctx context.Context, closures map[record.Hash]Closure) error {
+			if err := d.askers.may(ctx, r, closures); err != nil {
+				return err
+			}
+			return d.emergency() // etcd was read since
+		})
+	}
 	if barred := d.emergency(); barred != nil {
 		return Response{}, barred
 	}
@@ -241,6 +251,17 @@ func (d *Door) askShown(ctx context.Context, r Request) (Response, error) {
 		return Response{}, fmt.Errorf("%w: %w", errOver, ctx.Err())
 	}
 	return resp, err
+}
+
+// mayAnswer refuses each step about an authority that this launch served under (C70). One that the
+// steps do not know is theirs to refuse.
+func (d *Door) mayAnswer(r Request) error {
+	for _, c := range r.Closes {
+		if _, knows := d.node.closures[c.Predecessor]; knows && d.served[c.Predecessor] {
+			return fmt.Errorf("%w: %x", ErrServed, c.Predecessor[:8])
+		}
+	}
+	return nil
 }
 
 func (d *Door) emergency() error {
@@ -253,7 +274,8 @@ func (d *Door) emergency() error {
 // Open puts the steps of cfg behind the door in place of those that it had; a cfg without
 // closures leaves none. It stops the rights that a stored answer or the promise floor
 // closed, so it comes before the first right admits anything. may has the last word while
-// nothing can be installed or asked (C38); if it refuses, the door has no steps.
+// nothing can be installed or asked (C38); if it refuses, the door keeps what it had, which can be
+// the steps that an install brought along.
 func (d *Door) Open(cfg Config, may func() error) error {
 	if may == nil {
 		return fmt.Errorf("%w: steps that nobody allowed", ErrInvalid)
@@ -262,14 +284,10 @@ func (d *Door) Open(cfg Config, may func() error) error {
 		return err // an answer could be missed by the new steps
 	}
 	defer d.place.leave()
-	var node *Node
-	if len(cfg.Closures) > 0 {
-		var err error
-		if node, err = newNode(cfg); err != nil {
-			return err
-		}
+	node, err := stepsOf(cfg)
+	if err != nil {
+		return err
 	}
-	d.node = nil
 	if err := may(); err != nil {
 		return err
 	}
@@ -277,8 +295,31 @@ func (d *Door) Open(cfg Config, may func() error) error {
 	return nil
 }
 
-// Shut keeps every ask out until done is called, once. Then the steps are gone if an authority was
-// installed, and there again if not. It never waits. While an ask runs it is ErrAsked, and the install
+// stepsOf is nil for a cfg without closures.
+func stepsOf(cfg Config) (*Node, error) {
+	if len(cfg.Closures) == 0 {
+		return nil, nil
+	}
+	return newNode(cfg)
+}
+
+// Next makes the steps that an install brings along, as Open does. Only the install that has the door
+// shut calls it, before it changes anything. They come behind the door with done(true).
+func (d *Door) Next(cfg Config) error {
+	if !d.place.installs() {
+		return fmt.Errorf("%w: steps of an install that is not at the door", ErrInvalid)
+	}
+	node, err := stepsOf(cfg)
+	d.next = node
+	return err
+}
+
+// Served says that a role of this launch was built on authority. Only the install that has the door shut
+// calls it. From then on no step about it is answered in this launch, also if that install fails.
+func (d *Door) Served(authority record.Hash) { d.served[authority] = true }
+
+// Shut keeps every ask out until done is called, once. If an authority was installed, the door then has the
+// steps of Next, or none without it; if not, those of before are there again. It never waits. While an ask runs it is ErrAsked, and the install
 // of by goes before every new ask from then on: until its next try had its turn, whatever became of
 // it, until GiveUp, or until nobody repeated it for a while. A zero by is an install that has no
 // chance or is not tried again. While another install is here it is ErrOtherInstall, without a mark.
@@ -298,9 +339,10 @@ func (d *Door) shut(w waiter) (done func(installed bool), err error) {
 	}
 	return func(installed bool) {
 		if installed {
-			d.node = nil
-			d.place.forget() // there is no step any more to go before
+			d.node = d.next
+			d.place.forget() // whoever waits for another install comes again
 		}
+		d.next = nil
 		d.place.leave()
 	}, nil
 }
