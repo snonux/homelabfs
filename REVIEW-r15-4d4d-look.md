@@ -1,5 +1,11 @@
 # Review of r15 slice 4d-4d (independent look)
 
+> Summary (not normative; the parts below decide). An independent durability review of the
+> one order's recovery and visible cuts. Read it before merging 4d-4d or 4d-4e, or when a
+> condition named here comes due. Part 1: slice 4d-4d (Recover, B1, H1, E1), PASS with
+> conditions B2, E2, O1, M1, C1. Part 2: slice 4d-4e (the cut of a COMMITTED COMPLETE,
+> WAITING(restart), C1, O1), PASS with conditions O2, N1, V1.
+
 This file gets one part per part of the slice. "A new part in your review file of r15" is
 taken as this: a file of its own for 4d-4d, so that the second part can be added below.
 
