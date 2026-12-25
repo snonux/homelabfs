@@ -5,6 +5,7 @@
 from pathlib import Path
 from unittest import mock
 import contextlib
+import hashlib
 import io
 import os
 import re
@@ -201,6 +202,22 @@ class Files(Base):
         self.assertIn('0 of 1 files written', self.run_tool())
         self.assertEqual(self.tree(), before)
         self.assertEqual(self.run_tool('--check'), scrub.NOT_SEEN + '\n' + CLEAN)
+
+    def test_lists_of_checksums_that_no_longer_fit_are_named(self):
+        raw, plain = ('x\n%s\n' % MAC).encode(), b'nothing\n'
+        self.put(raw, 'a')
+        self.put(plain, 'b')
+        lists = {'SHA256SUMS': '%s  a\n%s  b\n' % (hashlib.sha256(raw).hexdigest(), hashlib.sha256(plain).hexdigest()),
+                 'home/anna/m.json': '{"a": {"sha512": "%s", "sha1": "%s"}}\n' % (hashlib.sha512(raw).hexdigest(), hashlib.sha1(raw).hexdigest().upper()),
+                 'other': '%s  b\n' % hashlib.sha256(plain).hexdigest()}
+        for name, text in lists.items():
+            self.put(text, name)
+        for args, when in ((('--check',), 'will no longer fit'), ((), 'no longer fit')):
+            out = self.run_tool(*args, rc=1)
+            self.assertEqual([x for x in out.splitlines() if 'checksum' in x],
+                             ['SHA256SUMS:-: 1 checksum of files here %s, for the files are changed' % when,
+                              '?/m.json:-: 2 checksums of files here %s, for the files are changed' % when])
+        self.assertEqual({name: (self.d / name).read_text() for name in lists}, lists)
 
     def test_new_values_never_get_a_number_that_is_taken(self):
         self.assertEqual(self.scrubbed('MAC-7 %s\n' % MAC), 'MAC-7 MAC-8\n')

@@ -155,7 +155,6 @@ class Printed(unittest.TestCase):
         self.assertNotIn(MAC, p.stdout + p.stderr)
         self.assertTrue(p.returncode == 2 or MAC not in (self.d / 'a').read_text(), p.stderr[-200:])
 
-    @gap
     def test_checksums_that_no_longer_fit_are_said(self):
         """F6: the evidence can hold a list of its own files' checksums. After the cleaning they are wrong, and nothing says so."""
         (self.d / 'a').write_text(MAC)

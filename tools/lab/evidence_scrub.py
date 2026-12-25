@@ -28,6 +28,11 @@ decides; a file's name shows ? in its place.
 
 "clean" means nothing more than that: read the evidence all the same.
 
+Checksums that the evidence holds of its own files are of the raw evidence: they no longer
+fit a file that was changed, and stay as they are. The output names each list with such
+checksums and says how many; it is no damage. It knows MD5, SHA-1 and SHA-2 of a whole file
+in hexadecimal digits, and only in the run that changes the file (or in --check before it).
+
 What cannot be cleaned is named and left alone: BINARY (NUL bytes or compressed), NAME (the
 file's name holds a value), LINK (the target of a symbolic link does), SPECIAL (a pipe, a
 socket, a device). No link is followed. All new files are written beside the old ones
@@ -45,6 +50,7 @@ that nobody expected: the last line says whether files were changed.
 """
 import argparse
 import contextlib
+import hashlib
 import os
 import re
 import stat
@@ -72,6 +78,7 @@ COMPRESSED = (b'\x1f\x8b', b'\x28\xb5\x2f\xfd', b'\xfd7zXZ', b'BZh', b'PK\x03\x0
 WORDS = re.compile(r'[0-9A-Za-z]+')
 BEHIND = re.compile(r'(?=[ps]\d|[^0-9A-Za-z]|\Z)')
 HEXES = forms.forms(r'<<H{12}(?:H{4}(?:H{16})?)?>>')
+SUMS = forms.forms(r'<<H{32,128}>>')
 
 
 def first_word(text):
@@ -367,6 +374,16 @@ def examine(entries, scrubber):
     return trouble
 
 
+def print_sums(entries, scrubber, when):
+    """Names the files that hold a checksum of a file that is changed: of its raw bytes, so no name in the list is needed."""
+    raw = [e.text.encode('latin-1') for e in entries if e.spans]
+    sums = {hashlib.new(kind, data, usedforsecurity=False).hexdigest() for data in raw for kind in ('md5', 'sha1', 'sha224', 'sha256', 'sha384', 'sha512')}
+    for e in entries if sums else ():
+        n = sum(m.group().lower() in sums for m in SUMS.finditer(e.text))
+        if n:
+            print('%s:-: %d checksum%s of files here %s, for the files are changed' % (scrubber.masked(e.path), n, 's' * (n != 1), when))
+
+
 def counts(entries, values):
     parts = []
     for kind in KINDS:
@@ -403,6 +420,7 @@ def check(entries, trouble, scrubber):
             print('%s:%d: %s' % (name, line, kind))
             seen += 1
     looks = print_looks(entries, scrubber)
+    print_sums(entries, scrubber, 'will no longer fit')
     print(NOT_SEEN)
     files = sum(not e.trouble for e in entries)
     if not seen and not looks and not trouble:
@@ -420,6 +438,7 @@ def clean(top, entries, trouble, scrubber, done):
             raise Refused('%s still holds a value after it was cleaned' % scrubber.masked(e.path))
     rewrite(top, changed, texts, scrubber.masked, done)
     looks = print_looks(entries, scrubber)
+    print_sums(entries, scrubber, 'no longer fit')
     print(NOT_SEEN)
     print('replaced: %s; to look at: %d; %d of %d files written' % (counts(entries, True), looks, len(changed), sum(not e.trouble for e in entries)))
     return 1 if trouble or looks else 0
