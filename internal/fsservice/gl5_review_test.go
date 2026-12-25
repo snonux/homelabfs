@@ -338,13 +338,13 @@ func filePath(t *testing.T, f *fixture, id fsapi.ObjectID) (found string) {
 // setattrs, removes. At each look the next start has room; now and then the volume is stopped, given
 // exactly that room, and started.
 func TestReviewGl5MixWithHoles(t *testing.T) {
-	for _, seed := range []uint64{1, 3, 5} {
+	for seed := range uint64(6) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			t.Parallel()
 			r := rand.New(rand.NewPCG(seed, 55))
 			f := newFilled(t, smallDisk(t, 56<<20))
 			f.start()
-			f.fill("f", []int{0, 1, 5000, 140 << 10, 300 << 10, 900 << 10}[seed])
+			f.fill("f", []int{0, 2, 5000, 140 << 10, 300 << 10, 900 << 10}[seed])
 			n, root := len(f.files), f.c.Storage.Root
 			answers, starts := map[string]int{}, 0
 			for i := range 1000 {
