@@ -89,11 +89,14 @@ func TestBNeedsEachCertificateBetween(t *testing.T) {
 	if err := take(s, raws[0], foreign); !errors.Is(err, memory.ErrInvalid) {
 		t.Errorf("a certificate of another authority: %v", err)
 	}
-	if !order.Empty() {
+	if !order.Empty() || order.Used() {
 		t.Fatal("a refusal left something")
 	}
 	if err := take(s, raws...); err != nil {
 		t.Fatal(err)
+	}
+	if !order.Used() {
+		t.Fatal("the order does not say that B kept a slot")
 	}
 	if err := take(s); err != nil { // the same again
 		t.Fatal(err)

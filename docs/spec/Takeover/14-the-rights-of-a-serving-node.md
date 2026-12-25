@@ -202,7 +202,7 @@ The rules are those of [What a node says of its frames](12-participant-messages.
 
 ## The transaction service
 
-C36, C53, C56. Slice 6f-2. A run of the phase engine, a transaction or a setup record, goes past the origin above: `fsservice.TransactionService` has an origin of its own at A, and B is its memory. Only tests switch it on (`RoleConfig.runs`). **Until all of this section holds, a node with rights builds none of it,** neither at A nor at B: half of it would be a false stop.
+C36, C53, C56. Slice 6f-2. A run of the phase engine, a transaction or a setup record, goes past the origin above: `fsservice.TransactionService` has an origin of its own at A, and B is its memory. Only tests switch it on (`RoleConfig.runs`). **A node with rights builds it on them or not at all,** at A as at B: half of it would be a false stop.
 
 ### Transactions at A
 
@@ -241,4 +241,4 @@ If only one of the two rights is stopped the service ends all the same. A run th
 
 **`D4` at B** (C56). The acceptances of B are frames of B itself, and no journal has them. What they stand for, the choices of A's own work, is in B's RAM too. So `D4` never says *nothing was pending* over a role that admitted a slot. **It says *lost*,** and names no frame: nothing here can be made durable by this step, and no asker may count on it. That is on the safe side: a successor then needs A's disk, or what `Seal` gives, which comes with the report `S1` (T8). A role that admitted nothing has nothing, and `D4` says *nothing was pending*.
 
-**How it is known that nobody goes past.** `TestWhoRunsTheService` finds each place that calls the service, takes its lock, or steps B's roles, and fails for one that is not on its list.
+**How it is known that nobody goes past.** `TestWhoRunsTheService` finds each place that calls the service or reaches B's roles, and fails for one that is not on its list.

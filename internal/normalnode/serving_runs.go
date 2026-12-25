@@ -103,6 +103,7 @@ func (s *roleState) watchMemory(hash record.Hash, p *KeptPartner) error {
 	if err != nil {
 		return err
 	}
+	s.unwatch()
 	ctx, cancel := context.WithCancel(context.Background())
 	s.order.unwatch = cancel
 	go func() {
