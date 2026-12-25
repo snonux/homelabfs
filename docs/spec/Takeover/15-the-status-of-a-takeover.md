@@ -1,0 +1,77 @@
+# Ownership, fencing and takeover, part 15: the status of a takeover at a node
+
+What a node with `all_origin_takeover` shows a person of a takeover, and what that person does (task `ad5`, T6 slice 6h; C15, C30, C41, C43, C46, C49, C55, C60). Read it before changing `replication-lag.not_installed` or `replication-lag.takeover`, and in an outage. *Decided 2026-12-25 under the owner's delegation; the owner may override.*
+
+**The status opens nothing, ends no attempt and starts none, and no program decides by it.** It waits for no disk and no etcd: what it says of etcd is what a reader in the background saw last.
+
+## Why a node holds
+
+`not_installed` has one `reason`, the one that decides, with its `error`. **`also` has each other thing that holds the node** at the same time, with a reason and an error of its own, so that no error hides behind the first 120 bytes of another (C30). `needs` says what a person does:
+
+| Reason | What ends it |
+| --- | --- |
+| `NO_AUTHORITY` | The authority file at `all_origin_authority`. The node looks again by itself |
+| `AUTHORITY_FILE` | A readable authority file of this cluster. The node looks again by itself |
+| `CLOSED` | Only a successor of this authority. No restart, no grant. Never edit or remove the promise file |
+| `RETIRED` | Only the authority that the loss record made way for |
+| `GATES_STOPPED` | The node **answered** a step, and the answer is on its disk: [only a successor](12-participant-messages.md#a-stored-answer-holds-the-node). A restart opens nothing |
+| `GATES_STOPPED_UNANSWERED` | This launch stopped the gates and **stored no answer** (C41). If the attempt goes on, its controller asks again: wait. If it is given up, **a restart of this daemon** ends it. The controller's own daemon is not restarted while its attempt runs |
+| `ANSWER_UNREADABLE` | If the error says *newer format*: **the newer build again.** Nothing is broken, and no copy is put back. Else that one file from a copy that has it, never the directory, then a restart. Never remove it: that opens gates that an answer may have stopped |
+| `BEING_ASKED` | Nothing. It passes |
+| `QUARANTINED` | A person looks. Keep every file of the promise store. **Only if the error calls a file damaged:** that one from a copy, then a restart. If the grant in etcd or the node's own stream contradicts the floor, every file is whole, and an older one that is put back loses a promise |
+| `STORE_FAILED` | A write of the promise store or of the answers has an uncertain end. See to the disk **and keep it**, then **restart this daemon**: only a new start finds out what is there |
+| `FOREIGN_GENERATION` | `all_origin_promise_generation` and the authority file name the same recovery generation. Correct the one that is wrong; never the store |
+| `EARLIER_DATA` | The journal directory has data of another authority. Keep it. Only the authority that it belongs to, or one that follows it, takes it |
+| `STARTUP_FLOOR` | By `floor`: `WAITING(coordination)` passes when etcd answers; `coordination-denied` needs this node's certificate or role put right; `coordination-unreadable` needs a person at the grant in etcd |
+| `EMERGENCY` | The end of the emergency, by its own procedure, then a restart |
+| `OTHER` | `error` and the log say what failed |
+
+**A restart is said only where it helps.** One exception to each of them, which each text of the status names: the node of B, while A's disk cannot be read. [What B retained](14-the-rights-of-a-serving-node.md#bs-memory-of-transactions) is in its RAM only and goes with the launch.
+
+## Attempts
+
+`takeover.attempts` has a line for each attempt that stopped gates here, or whose answer cannot be read. A line is left out once an authority is installed that the attempt does not name: then a successor has opened the gates. At most four are shown, those about the authority of this node first and then the last that were asked for; `attempts_omitted` counts the rest.
+
+| Field | From |
+| --- | --- |
+| `attempt`, `answered` (steps), `answered_by` (launches), `predecessors` | the answer store, so also after a restart. A damaged answer names only its attempt, and `unreadable` has the cause |
+| `unanswered` | this launch stopped gates for it, and no answer about them is stored |
+| `last_asked`, `silent_seconds` | the last request of **the attempt's controller** in this launch, by the monotonic clock. Without `last_asked`: not since this start, and the seconds count from it. Whoever else asks is in the log only |
+| `controller`, `reservation` | etcd. `UNKNOWN` until a read is answered; then what the last answered read said, as of `etcd_read`, and `etcd_error` while the newer reads fail. The reservation is `THIS`, `OTHER` or `NONE`; if the attempt has several volumes, `THIS` only if all name it. The controller is `NONE` if etcd has no such attempt |
+| `refused`, `refused_since`, `detail` | the last refusal by name, as for the controller, if the last request got one; since when it is the same without a break; its text, or the registry revision that this node keeps or has |
+| `needs` | what a person does about it, for the refusals [below](#what-a-refusal-needs) |
+
+**`marks`** are for a person:
+
+- `NOBODY_ASKS`, only for an attempt about the authority of this node: no request for longer than ten minutes, or since the start if that is longer ago. The gates are stopped and nobody goes on.
+- `NEEDS_OPERATOR(controller-restarted)`: etcd names an earlier launch of **this** node as the controller. That attempt [goes no further](12-participant-messages.md#gates-that-stay-stopped). It is shown as soon as etcd said who the controller is.
+
+Only what this node has on its disk or in its RAM is shown. A controller whose own node was never asked has no line for its attempt here; its log shows it (T9).
+
+**Load:** nothing while no attempt is shown. Else, every ten seconds, one read for each reservation of each attempt shown, and one for an attempt that was not read yet; its record never changes.
+
+`takeover.restart` has [`WAITING(restart)`](14-the-rights-of-a-serving-node.md#the-transaction-service) of a stopped A with a transaction in its view, also when its service had failed before the stop (C60). Transactions are switched on by tests only.
+
+## What a refusal needs
+
+| Refusal | What a person does |
+| --- | --- |
+| `NEVER(registry-revision)`, `PERSON(revision-ahead)` | **Raise nothing and stop no guest:** there is [no safe way to do it today](12-participant-messages.md#what-is-missing-for-a-raised-registry). At `revision-ahead` look at the promise and at the controller first |
+| `PERSON(write-uncertain)`, `PERSON(store-failed)` | [Below](#what-ends-an-uncertain-write) |
+| any other `NEVER` | The attempt is over. No guest is stopped for it |
+
+**The list of `participant.WayOut` is shown to nobody yet** (C46, C49). How a person reads `Kept` at a node and how an attempt is ended are both still missing, and the list says so itself. `refused` names the one `Kept` of this node that refused.
+
+**A refusal for the registry revision hides nothing worse** (C43). Before a node says `NEVER(registry-revision)` or `PERSON(revision-ahead)` it looks at the floors of **all** predecessors of the request. If one of them refuses for good, that refusal is given, and all guests are not stopped for an attempt that would fail anyway: `counters-exhausted`, `retired`, or `invalid-promise` for counters that are not above the predecessor's. Another promise at the same counters is `PERSON(other)`, as the attempt would end in quarantine.
+*Superseded* at another predecessor is no reason: the next attempt has higher counters and needs `Kept` all the same.
+
+## What ends an uncertain write
+
+A write of a frame, or of an answer, can end without a result: an error of the disk in a sync, or an append that was cancelled. Then **this launch never answers** `D4` or `C2` again (a frame), or any new step (the answer store), whatever is repeated and whoever asks. Whoever only waits, waits for ever. The refusal has a reason of its own for a frame, `PERSON(write-uncertain)`, 15; for the answer store it is `store-failed`, 4. What ends both, in this order:
+
+1. See to the disk: a restart on one that fails helps nobody. **Keep the disk,** also if a new one takes its place: what was written is on it and nowhere else, and step 4 needs its report.
+2. **Restart this daemon.** Not at the node of B while A's disk cannot be read ([above](#why-a-node-holds)). If this node is the controller's, its attempt ends with it.
+3. The controller asks again. It gets the stored answer if there is one, and else `OTHER_LAUNCH`. Then the old launch is closed by its own [exclusion](08-rc01-close-and-notes.md#t2-close-per-launch) (`C3`), and the new one is asked for itself.
+4. What the write left is on the disk, or it is not: only the report of that disk says it (`S1`, T8). For a grant that is the issued frontier too.
+
+The other reasons of `PERSON` can be put right at the running node, but for `damage`, `newer-format` and `promise-gone`, which need the files back and a restart.

@@ -186,7 +186,8 @@ func TestTrimFramesLeaveRoomForWhatFollows(t *testing.T) {
 	var free uint64
 	d := newDiskRoom(func(context.Context) (vfs.Space, error) { return vfs.Space{Free: free}, nil }, simLimits)
 	const small = 2048
-	for _, start := range []uint64{d.kept(), d.slot + 6*smallFile, d.slot + 6*smallFile + 1, d.slot + 7*smallFile - 1} {
+	stop := d.slot + uint64(copiedCheckpoint)*smallFile // 10 files since task 8l5, 6 before
+	for _, start := range []uint64{d.kept(), stop, stop + 1, stop + smallFile - 1} {
 		free = start
 		took := 0
 		for ; d.sparesCopy(t.Context(), small, receiver.CopiedCheckpoint); took++ {

@@ -176,6 +176,8 @@ type retentionGC struct {
 	releases    func(ctx context.Context, release record.NormalRef) ([]byte, error)
 	// within is checkpoints for the newest one that ends at or below end, or nil.
 	within func(replica record.Launch, stream record.OriginStream, end uint64) []byte
+	// found gives within a checkpoint that a pass read from a copy. nil: nobody keeps it.
+	found func(replica record.Launch, stream record.OriginStream, c olderCheckpoint)
 	// room runs write, which appends a release to o.Stream, if the disk has room for it. nil: always.
 	room func(target gcTarget, write func() error) error
 }

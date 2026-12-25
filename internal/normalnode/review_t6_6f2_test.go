@@ -426,8 +426,9 @@ func TestReviewT66f2ShowsARefusalOfTheStop(t *testing.T) {
 }
 
 // Finding 58: a service that failed before the stop, with a transaction in its view, is as dead as one
-// that the stop ended, but the status says nothing until the next install.
-func TestReviewT66f2ShowsNoStatusOfAServiceThatFailedFirst(t *testing.T) {
+// that the stop ended. Cured with C60 (slice 6h) and turned round: the status says so from the stop on,
+// and not before.
+func TestReviewT66f2TheStatusOfAServiceThatFailedFirst(t *testing.T) {
 	shown := 0
 	for at := 40; at < 100; at += 6 {
 		w := newStopWorld(t, 9890)
@@ -450,13 +451,16 @@ func TestReviewT66f2ShowsNoStatusOfAServiceThatFailedFirst(t *testing.T) {
 		if service.Err() == nil {
 			continue
 		}
+		if status := w.nodes[roleA].r.RestartWait(); status != nil {
+			t.Fatal("before the stop:", status)
+		}
 		stopAll(t, w.nodes[roleA].r, ofA...)
 		service.Recheck()
 		if _, _, reserved := service.Reserved(); !reserved {
 			continue
 		}
-		if status := w.nodes[roleA].r.RestartWait(); status != nil {
-			t.Fatalf("%v; turn this test round", status)
+		if status := w.nodes[roleA].r.RestartWait(); status == nil || !strings.Contains(status.Error(), "WAITING(restart)") {
+			t.Fatalf("the status says %v", status)
 		}
 		shown++
 	}

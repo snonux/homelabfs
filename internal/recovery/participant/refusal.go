@@ -3,6 +3,7 @@ package participant
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -167,19 +168,57 @@ func (n *Node) notAhead(r Request) error {
 			return err
 		}
 		if p.RegistryRevision > own {
+			if worse := n.worse(r); worse != nil {
+				return worse
+			}
 			return &RevisionAhead{Promise: p.RegistryRevision, Own: own}
 		}
 	}
 	return nil
 }
 
-// withKept completes a refusal for the registry revision. If a floor cannot be read, the highest
+// worse is a refusal for good by any predecessor of r that raising the registry would not cure
+// (C43, finding 40), or nil. It is asked before a person is told to raise it. Another promise at
+// the same counters has no such name, and needs a person: the attempt would end in quarantine.
+func (n *Node) worse(r Request) error {
+	for _, want := range r.Closes {
+		p, err := record.DecodeTransitionPromise(want.Promise)
+		if err != nil {
+			return err
+		}
+		a := n.closures[want.Predecessor].Authority
+		for _, v := range a.Volumes {
+			f, err := n.promises.Floor(promise.Lineage{Cluster: a.Cluster, Generation: a.RecoveryGeneration, Volume: v.Volume})
+			if err != nil {
+				return refusedBy(want.Predecessor, fmt.Errorf("the floor of volume %s: %w", v.Volume, err))
+			}
+			epoch, term := f.Effective()
+			same := f.Promise != nil && f.Promise.Epoch == p.Epoch && f.Promise.Term == p.Term
+			switch kept := same && slices.Equal(f.PromiseBytes, want.Promise); {
+			case v.Epoch >= p.Epoch:
+				return &Refusal{Reason: ReasonInvalid, Predecessor: want.Predecessor}
+			case !kept && (epoch == math.MaxUint64 || term == math.MaxUint64):
+				return &Refusal{Reason: ReasonExhausted, Predecessor: want.Predecessor, Epoch: epoch, Term: term}
+			case same && !kept:
+				return fmt.Errorf("%w: volume %s", errOtherPromise, v.Volume)
+			}
+		}
+	}
+	return nil
+}
+
+var errOtherPromise = errors.New("participant: another promise is kept at the counters of this one")
+
+// withKept completes a refusal for the registry revision, if no predecessor has a worse one. If a floor cannot be read, the highest
 // kept revision is not known, and its error is told instead: an attempt with one that is too low
 // would be refused again.
 func (n *Node) withKept(r Request, err error) error {
 	why, ok := errors.AsType[*Refusal](err)
 	if !ok || why.Reason != ReasonRevision {
 		return err
+	}
+	if worse := n.worse(r); worse != nil {
+		return worse
 	}
 	for _, want := range r.Closes {
 		a := n.closures[want.Predecessor].Authority
