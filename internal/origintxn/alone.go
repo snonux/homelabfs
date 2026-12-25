@@ -96,6 +96,8 @@ func (t *aloneTurn) State() TurnState {
 
 func (t *aloneTurn) Err() error { return t.o.err }
 
+func (t *aloneTurn) Waits(error) {}
+
 func (t *aloneTurn) Next() (record.OrderedSlot, *record.SelectedRef) {
 	serial := uint64(1)
 	if t.o.last != nil {

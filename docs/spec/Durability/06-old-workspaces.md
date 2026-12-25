@@ -6,7 +6,8 @@
 > deletes and cannot be undone. **When:** before turning the key on, before changing the markers or
 > `LAST`, and when old workspaces fill a dataset. **Sections:** What a volume opens from; The marker;
 > The rule, with the gap of question 6; How a removal begins, also on a full dataset; After a kill,
-> a panic or a hang; When, and how; Tests; Not done. This summary is not normative; the text below decides.
+> a panic or a hang, with how to copy evidence; When, and how; Tests; Run on ZFS; An older build after
+> this one; Not done. This summary is not normative; the text below decides.
 
 Nothing else removes a workspace: not `serve`, `mount`, the controlled runtime, or a start with `trim`.
 
@@ -139,8 +140,19 @@ Until then it takes room: on a full dataset a volume that was killed starts agai
 leaves no evidence for longer than to the next start that serves, or that has no room.
 
 What has no marker stays until a person removes it, and nothing bounds that: each failure
-leaves one, and when they fill the dataset the start is refused and says so. **Copy evidence out of the volume.**
-A copy that is put back under its own name with its marker is a workspace like any other and may go.
+leaves one, and when they fill the dataset the start is refused and says so.
+
+**Copy evidence out of the volume, and leave the copy there.** While no daemon runs, or once that workspace is no longer in use:
+
+1. Copy the whole directory to a place outside `workspaces`, with its empty directories: `cp -a`, `tar` or `rsync -a`. A copy
+   by `rsync --prune-empty-dirs`, or through git or an object store, leaves the always empty `progress` out.
+2. Compare the names, directories included, before the original goes.
+3. If it must lie in `workspaces` again, delete the marker (`STARTING`, `WORKSPACE`, `STOPPED` or `REMOVING`) from the copy first. Without one
+   no start ever removes it.
+
+A copy that is put back with its marker is a workspace like any other and may go. If it lost `progress` as well it counts as one whose
+[removal began](#how-a-removal-begins-also-on-a-full-dataset), and with the key it goes beside the next daemon, although it may be the whole evidence of the last kill
+(`TestKnownGapFL5_EvidencePutBackWithoutItsEmptyDirectory`).
 
 ## When, and how
 
@@ -183,16 +195,35 @@ that stays, with the reason. `nfs-status` has `old_workspaces_removed` (by this 
 
 With it off: `TestNothingGoesWithoutTheKey` and `TestKnownGapFL5_*`.
 
+## Run on ZFS
+
+FreeBSD 15.1, pools with sectors of 512 bytes and of 4 KiB,
+[`TestZFSFullDatasets`](../../Test-automation.md#small-files-on-a-full-zfs-dataset-task-el5), both `last-block` cases passed on both:
+
+| At 0 bytes free | ZFS answers |
+| --- | --- |
+| a rename, a new file | `EDQUOT` |
+| an unlink, an `rmdir` | allowed |
+
+So there a removal begins with the `rmdir` of `progress`, and the volume opened. With a snapshot that holds the old workspaces the start
+was refused and said why, and the volume opened with a larger quota. The mount check passed with `nullfs`, `tmpfs` and a child
+dataset (63 of 63 cases).
+
+## An older build after this one
+
+A build from before the sign (b61413ca, the first with the key) loses no data on such a volume, but it takes a
+workspace without `progress` for a whole one, and that misleads in two ways:
+
+- A half-removed workspace of a killed daemon is shown as evidence ("it did not stop cleanly: evidence until ..."), though its
+  objects are gone. **Files that are missing there are not a result of the kill.** Look whether `progress` is there.
+- One that has lost its index or `data` already stays as long as that build runs, with an error that it cannot be compared with the
+  journal. It takes little space, and this build removes it later.
+
+A build from before the key refuses a configuration that has it: take the key out before going back.
+
 ## Not done
 
-- **Before the key is on by default**: ZFS with a snapshot, and one lab window (review of fl5, C7).
-  `TestZFSFullDatasets` has two more starts with the key on each full dataset
-  ([how](../../Test-automation.md#small-files-on-a-full-zfs-dataset-task-el5)). The first version ran on
-  FreeBSD 15.1 with 512-byte sectors; 12 of 13 cases passed, and one start did not wait
-  for the space that the daemon before had freed. It waits now; that has not run on ZFS.
-- **A removal without the rename has not run on ZFS.** That ZFS at its quota refuses a rename and allows an unlink was measured
-  on FreeBSD 15.1; that it allows the `rmdir` of `progress` and the sync after it is what `TestZFSFullDatasets/last-block` is to show.
-- An older program does not know the sign: it takes a workspace without `progress` for a whole one, and asks question 6 of it.
+- **Before the key is on by default**: one lab window (review of fl5, D6).
 - [The gap of question 6](#the-gap-of-question-6). The evidence of a kill stays through the next daemon's life for that too.
 - On a file system that reorders writes a power cut can leave an index that does not read. Such a
   workspace stays until a person removes it. ZFS keeps the order.

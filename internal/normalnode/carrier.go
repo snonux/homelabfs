@@ -104,7 +104,8 @@ type CarrierConfig struct {
 	Replication *Replication
 	Planner     Planner
 	Observe     func(record.NormalControl)
-	// Order returns this node's end under the installed authority, or nil. No daemon sets it.
+	// Order returns this node's end under the installed authority, or nil. Node sets it with
+	// RoleConfig.runs, which no daemon has.
 	Order func() *orderwire.End
 }
 

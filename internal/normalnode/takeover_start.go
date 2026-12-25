@@ -314,20 +314,6 @@ func (t *takeoverStart) installed() {
 	t.steps, t.known = nil, record.Hash{}
 }
 
-// noLedger stands for the node's stream and RAM until T6 step 5. Without them the node can
-// answer D3 and C1 only.
-type noLedger struct{}
-
-var errNoLedger = errors.New("normalnode: this daemon cannot name its frames for a takeover yet")
-
-func (noLedger) MaxPending() int { return 0 }
-func (noLedger) Preserve(context.Context) ([]record.NormalRef, participant.RAM, error) {
-	return nil, 0, errNoLedger
-}
-func (noLedger) Last(context.Context) (*record.NormalRef, participant.LastState, error) {
-	return nil, 0, errNoLedger
-}
-
 // knowClosure makes the steps of this launch under the authority of its own disk. Its rights
 // admit nothing while the floor is closed or incomplete, and are not joined to any path that
 // serves: a node that is held has none. Where an authority is installed, D3 has to stop those
@@ -346,7 +332,7 @@ func (n *Node) knowClosure(authority record.NormalAuthority) error {
 	}
 	id := n.lifetime.Identity()
 	self := record.Launch{Node: id.Node, Incarnation: id.Incarnation}
-	c := participant.Closure{Authority: authority, Ledger: noLedger{}}
+	c := participant.Closure{Authority: authority, Ledger: n.ledgerFor(authority, self)}
 	for _, key := range participant.Rights(authority, hash, self) {
 		right, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: key}, Predecessor: authority, Store: n.promises, Grants: n.grants})
 		if err != nil {

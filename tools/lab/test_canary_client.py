@@ -1033,8 +1033,23 @@ class CheckLine(Local):
         with mock.patch.object(cc.os, 'write', write):
             self.paced(1)
         first = next(w for w in writes if b'START ' in w)
-        self.assertTrue(first.startswith(b'\nSTART '), first)
+        self.assertTrue(first.startswith(b' ~\nSTART '), first)
         self.assertNotIn(b'\n', writes[:writes.index(first)])
+
+    def test_a_line_that_lacked_only_its_line_break_never_gets_whole(self):
+        """Review sk5, D11: the disk was full for the last byte of an INTENT. The next lifetime ends
+        that line with a mark: its seal does not fit, so it is a torn line and not a round. Torn where
+        no round was open, it makes the run unknown for good, as any such line; never fail."""
+        self.good(2)
+        whole = cc.seal('INTENT 3 %s - 1.000' % ('0' * 64))
+        with open(self.log, 'a') as f:
+            f.write(cc.seal('START 1.000') + whole[:-1])
+        self.paced(1)
+        text = self.log.read_text()
+        self.assertIn(whole[:-1] + ' ~\nSTART ', text)
+        self.assertEqual(text.count('\nINTENT 3 '), 2)
+        v = self.check()
+        self.assertEqual((v['verdict'], v['failures']), ('unknown', []))
 
     def test_a_header_that_never_got_whole(self):
         """The first start's disk was full: nothing was ever written to the volume."""

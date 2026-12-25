@@ -42,8 +42,11 @@ type Ledger interface {
 	// names the same frames again: the answer to the first call may not have
 	// been stored.
 	Preserve(context.Context) ([]record.NormalRef, RAM, error)
-	// Last is the last durable frame of the node's own stream under the
-	// predecessor with HasLast, or nil with NoLast.
+	// Last is one durable frame of the node under the predecessor with HasLast: the
+	// last of one of its journals. It proves that this frame is there. It is no
+	// frontier and no upper bound, for no journal: another can have later frames.
+	// Nil with NoLast means that no journal in its place has or had a frame, which
+	// proves no absence. What the node has comes from S1.
 	Last(context.Context) (*record.NormalRef, LastState, error)
 }
 

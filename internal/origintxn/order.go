@@ -74,6 +74,9 @@ type Turn interface {
 	State() TurnState
 	// Err says why the State is TurnFailed.
 	Err() error
+	// Waits says why the Gate does not let a First run begin, which has the turn and keeps
+	// asking, and nil once it is in.
+	Waits(error)
 	// Next is the slot of the next grant, and its predecessor.
 	Next() (record.OrderedSlot, *record.SelectedRef)
 	Grant(slot record.OrderedSlot, volume record.UUID, encode Encode) error
@@ -282,6 +285,9 @@ func (s *Sequencer) take() bool {
 				r.refuse(s)
 				s.leave()
 				continue
+			}
+			if r.request.First {
+				r.turn.Waits(err)
 			}
 			if err != nil || !ok {
 				return false

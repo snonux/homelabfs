@@ -9,7 +9,7 @@
 > This summary is not normative; the text below decides.
 
 2026-12-24, plan only: nothing in it has run on the lab. Read from `main` at `fd984a34`. Written since, tested and
-reviewed off the lab only: the tools of CN2 and CN4 and the run kind of CN3 ([as built](#parts-as-built)).
+reviewed off the lab only: the tools of CN2 and CN4 and the run kind of CN3; written and tested: CN6 ([as built](#parts-as-built)).
 
 ## The canary in short
 
@@ -171,7 +171,7 @@ volume, read-only, until a person has looked at it. A new run takes a new name a
 |---|---|
 | Done | W: `docs/lab/results/YYYYMMDD-canary-rN/` with `plan.json` and hashes, the reviewed copies, journal, driver log, state before and after, the outputs of the workloads, the log of acknowledged writes, the watcher's minutes, metrics, daemon logs, `SHA256SUMS`, `README.md` |
 | Exists | The form of the gate's evidence, `guestgate_eval.py` for gate attempts |
-| Missing | An evaluator for the canary (CN6) |
+| Missing | The writers of the files (CN5, CN7, CN8). The evaluator, the list of files and their forms are `tools/lab/canary_eval.py` ([CN6, built](Canary-plan/05-evidence.md)) |
 | Good | `PASS` computed from the files alone: every step has its result, the minutes have no gap over 3 min, every acknowledged write was read back at the end. The same answer on a second machine |
 | Stops it | A missing, cut or changed file, or a gap: `INCONCLUSIVE`, never `PASS`. A lost or changed entry is `FAIL`, whatever else is missing |
 | Way back | Nothing to undo. Binaries (`*.bin`) and anything that looks like a key are not committed |
@@ -257,6 +257,7 @@ Covered by open tasks, so no new one:
 | [2](Canary-plan/02-workload.md) | CN4, the smoke list and the paced workload: the round, its log, the verdicts, the cost, what CN5 and CN9 keep to |
 | [3](Canary-plan/03-run-kind.md) | CN3, the run kind `canary` in the lab tools and the lock: where its directories lie, what a canary owes, what an old checkout does with its line, what is left for CN5 |
 | [4](Canary-plan/04-driver.md) | CN5, `canary-window.sh`: `plan`, `check` and `status`; how each point B1 to B13 is read; calls that were cut off; `prepare`, `cleanup` and a cut call; the canary that is kept and its end by a person (`kept`); **who removes a canary's keep directories** |
+| [5](Canary-plan/05-evidence.md) | CN6, `canary_eval.py`: what a run's evidence holds, **the form of every file that CN5, CN7 and CN8 write**, and how the verdict is computed |
 
 ## Where older documents disagree
 
@@ -288,8 +289,22 @@ Open points, each with the safest default taken. A review may change them.
 | D16 | A failed check at the start of a lifetime (CN4) | nothing is written, also not `FAILED`: a wrong `--dir` must not spoil the log. A failed check in a lifetime is written and stays |
 | D17 | A log line that is damaged right before a `START`, or cut at the log's end (CN4) | taken as torn while written. In an open round: the round is cut, `unknown`. With no round open: the run is `unknown` for good, since the line may have been a `FAILED`. Anywhere else it is `fail` |
 | D19 | A log whose identity file is missing or of another run (CN4) | `unknown`, and nothing more is written: not a loss of the volume, and not shown to be this run |
+| D20 | A file of the evidence that is not the one `SHA256SUMS` names (CN6) | not read: `INCONCLUSIVE`, also if it would have said `FAIL`. Never `PASS` |
+| D21 | A damaged line of the log in the evidence (CN6) | `INCONCLUSIVE`, though the workload's check calls it `fail`: there the log is the witness, here a changed file |
+| D22 | Memory "rising from hour to hour" (CN6; see D31) | the mean of the last full hour more than 32 MiB over the second hour's: `INCONCLUSIVE`, for a person to look at |
+| D23 | Skipped rounds (CN6; Paul, 2026-12-25) | outside a planned failure more than one for fifty that ran, or three in a row: `INCONCLUSIVE` |
+| D24 | A canary with a cut round (D12) (CN6) | `INCONCLUSIVE`: the last check is `unknown` |
 | D25 | The log cannot take the `CHECK` line before a check or a read-back (CN4) | nothing is checked or read; the lifetime ends as `unknown`. The review's test wanted `fail` for wrong bytes there; they are never seen |
 | D26 | "Gone" is proven (CN4) | by `check`, which opens the directory anew: its list lacks the name and the open says ESTALE. Other errors of the open stay `unknown` |
+| D27 | What a planned failure excuses (CN6, review uk5 E4) | `began` to `ended` of f3's own record inside the journal's step, at most 300 s for F1 and F2 and 1,800 s for F3; the journal's step excuses nothing |
+| D28 | A record that would excuse cannot be used (CN6) | what only it could excuse is `INCONCLUSIVE`, not `FAIL`; a limit of memory, swap, history or dataset stays `FAIL` |
+| D29 | The three clocks (CN6, review uk5 E2) | compared once at `check` (`clocks.json`); more than 5 s apart is `INCONCLUSIVE`; every comparison across two allows 5 s, the differences are not applied |
+| D30 | An output of the workload whose run cannot be shown because `plan.json` is unreadable (CN6) | what it tells still counts: a loss in it is `FAIL` |
+| D31 | Memory "rising" with a restart in the run (CN6, review uk5 E5) | judged for each daemon by itself: before F1 and after it; a series under four hours is not judged, and the output says so |
+| D32 | An operation's wait in a check, which has no time of its own (CN6, review uk5 E6) | at most 60 s and the seconds of planned failures inside its lifetime |
+| D33 | The hours of a run (CN6) | `watch_hours` in `plan.json`; a shorter watching is `INCONCLUSIVE`; the output always says how long |
+| D34 | The evaluator fails on a file (CN6, review uk5 E7) | a gap of that part; outside every part exit status 4 and no verdict |
+| D35 | A line of the log that lacked only its line break (CN4, review sk5 D11) | the next lifetime ends it with ` ~` and a line break: torn, never a whole line |
 | D18 | A read error in a round that only reads (CN4) | that lifetime is `unknown`; a later check that reads everything decides anew |
 
 ## Not checked
