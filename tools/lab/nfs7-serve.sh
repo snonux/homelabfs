@@ -549,8 +549,11 @@ deadman_tick() {
 	[ $((t - beat)) -ge "$DEADMAN_S" ] || return 0
 	if alive "$L" && [ "$(mode_of "$L")" = refuse-all ]; then return 0; fi
 	if alive "$L"; then
-		[ -f "$L/deadman.fired" ] && return 0
-		: >"$L/deadman.fired"
+		{ [ -f "$L/deadman.fired" ] || [ "$FIRED" = "$L" ]; } && return 0
+		# The mark, and in this dead-man's memory too: on a disk that takes
+		# nothing the file is not made, and it fires once all the same.
+		FIRED=$L
+		touch "$L/deadman.fired" 2>/dev/null || true
 		watchdog "dead-man: no heartbeat for $((t - beat)) s"
 		deadman_fail
 	elif [ ! -f "$VOL/g8-deadline.start" ]; then
@@ -571,6 +574,28 @@ deadman_fail() {
 	(hung) || true
 }
 
+# lock_cannot_be_made: nobody holds the lock, and no directory can be made
+# beside it either: the dataset is full or read-only (review vk5, W8). No
+# action can take the lock then, so the tick runs without it; a lock that an
+# action holds, or took and gave back meanwhile, is not this case.
+FIRED='' NOLOCK=0
+lock_cannot_be_made() {
+	[ ! -d "$VOL/lock" ] || return 1
+	if mkdir "$VOL/lock.probe.$$" 2>/dev/null; then
+		rmdir "$VOL/lock.probe.$$"
+		return 1
+	fi
+	[ ! -d "$VOL/lock" ]
+}
+# unlocked_tick: nothing in it ends the dead-man when a file cannot be written.
+unlocked_tick() {
+	if [ "$NOLOCK" = 0 ]; then
+		NOLOCK=1
+		watchdog "dead-man: $VOL/lock cannot be made and nobody holds it (dataset full?): it looks without the lock" 2>/dev/null || true
+	fi
+	deadman_tick 2>/dev/null || true
+}
+
 # deadman: each tick under the volume lock (a held lock skips the tick). With
 # its volume gone it ends: it could never take the lock or see deadman.stop
 # again (task 4b5). It decides to end under the lock too and then drops
@@ -588,8 +613,11 @@ deadman() {
 				rm -f "$VOL/deadman.pid"
 				return 0
 			fi
+			NOLOCK=0
 			deadman_tick
 			unlock
+		elif lock_cannot_be_made; then
+			unlocked_tick
 		else
 			lock_skipped
 		fi

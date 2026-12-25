@@ -38,7 +38,6 @@ class Clock(tw.Played):
         moved = 'Thu Dec 24 %02d:%02d:%02d 2026' % ((1200 + by) // 3600 % 24, (1200 + by) // 60 % 60, (1200 + by) % 60)
         self.at(at, STEP % by + '; echo "%s" >"$FAKE/lstart-%d"' % (moved, tw.PID))
 
-    @gap
     def test_a_step_forward_does_not_end_a_healthy_run(self):
         """W1: 7 s forward, as ntpd steps it. The daemon now "began" 7 s later and is a stranger for good."""
         self.step(30, 7)
@@ -46,7 +45,6 @@ class Clock(tw.Played):
         self.assertEqual((self.fails(), self.ended()), ([], ''), self.log())
         self.assertGreater(len(self.beats()), 30)
 
-    @gap
     def test_a_step_back_sends_the_signal(self):
         """W1: the reason to end at once is that the dead-man would wait so much longer. But no signal goes out."""
         self.step(30, -900)
@@ -54,7 +52,6 @@ class Clock(tw.Played):
         self.assertIn('set back', self.ended())
         self.assertEqual(len(self.fails()), 1, self.log())
 
-    @gap
     def test_the_lock_of_a_living_watcher_after_a_step(self):
         """W1: the owner's start time changed too, so `start` clears the lock of a watcher that runs."""
         owner = subprocess.Popen(['sleep', '60'])
@@ -97,7 +94,6 @@ class ReadOnce(tw.Played):
         body = 'case "$*" in *%s*) printf x >>"$FAKE/nth"; [ "$(/usr/bin/wc -c <"$FAKE/nth")" -ne %d ] || exit 1 ;; esac\n' % (needle, nth)
         self.program(self.bin / name, real.replace('#!/bin/sh\n', '#!/bin/sh\n' + body, 1))
 
-    @gap
     def test_the_time_since_boot_at_any_one_reading(self):
         """W3: one failed sysctl at the start, or right before a heartbeat, and the next look finds
         "the run's time is over" or "no heartbeat for 5010 s"."""
@@ -216,7 +212,6 @@ class DeadMan(tw.Real):
     def deadman(self):
         return int((self.vol / 'deadman.pid').read_text())
 
-    @gap
     def test_a_watcher_without_a_dead_man(self):
         """W7: the dead-man is what ends the volume when the watcher cannot. If it died, nobody says so, and
         the watcher gives heartbeats that nobody reads. `start` does not ask for it either."""
@@ -224,7 +219,6 @@ class DeadMan(tw.Real):
         os.kill(self.deadman(), signal.SIGKILL)
         self.assertIsNotNone(self.failed_within(tw.DEADMAN + 4), 'the dead-man is dead, and the canary goes on')
 
-    @gap
     def test_the_dead_man_on_a_full_dataset(self):
         """W8: the watcher's files, the heartbeat and the dead-man's lock lie on one dataset, the canary's own, with its quota.
         When it is full, mkdir fails: the watcher gives no heartbeat, and the dead-man cannot take its lock and looks at nothing."""
@@ -236,13 +230,17 @@ class DeadMan(tw.Real):
         (self.r.fake / 'full').unlink()
         self.assertIsNotNone(took, 'the watcher is dead, the dataset is full, and the dead-man did nothing')
 
-    @gap
     def test_a_lock_of_the_volume_that_nobody_holds(self):
         """W8: a call of nfs7-serve.sh hangs with the volume's lock, or was killed before it wrote its PID there. `fail` gives up, the watcher ends with "the dead-man
         acts", and the dead-man looks at nothing while the lock is there: a canary beyond its limit goes on."""
         self.started()
         time.sleep(1.5)
-        (self.vol / 'lock').mkdir()
+        while True:  # (vk5 cures: the dead-man's own tick holds the lock for a moment; the test's mkdir met it)
+            try:
+                (self.vol / 'lock').mkdir()
+                break
+            except FileExistsError:
+                time.sleep(0.01)
         self.addCleanup(lambda: (self.vol / 'lock').exists() and os.rmdir(self.vol / 'lock'))
         (self.r.fake / 'used').write_text('%d\n' % (3 << 30))
         took = self.failed_within(75)

@@ -321,6 +321,9 @@ Open points, each with the safest default taken. A review may change them.
 | D47 | Skipped rounds in a rehearsal of one hour (Paul, 2026-12-25) | none without its reason: the rule of one in fifty gives that for 12 rounds, unchanged |
 | D48 | Time without a round, and skips behind a failure (CN6, review uk5 E10) | `pace_seconds` in the plan; three rounds' time without one outside the failures is `INCONCLUSIVE`; a failure explains its own seconds' rounds and one more |
 | D49 | One operation's wait (CN6, review uk5 E13) | 60 s and the longest single planned failure in its lifetime, not their sum |
+| D50 | When a process began (CN7, review vk5 W1) | seconds since boot (time since boot less `ps -o etimes`), 2 s of tolerance, or the same `lstart`; a lock whose owner cannot be judged stays |
+| D51 | The dead-man gone or blind (CN7, W7, W8) | not seen in 3 looks, or the volume's lock with one holder for 300 s: the canary ends, `INCONCLUSIVE`; `start` refuses without a dead-man |
+| D52 | An end that the tool cannot make (CN7, W8) | after 60 s the watcher's own SIGUSR1 to the proven PID of a lifetime with `fail_for_good`; unproven in 12 looks: `watcher/not-ended`, exit 1 |
 | D18 | A read error in a round that only reads (CN4) | that lifetime is `unknown`; a later check that reads everything decides anew |
 
 ## Not checked

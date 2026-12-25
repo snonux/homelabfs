@@ -2,23 +2,39 @@
 # canary-watch-vm.sh (task vk5, CN7): what only a real FreeBSD can show about
 # canary-watch.sh. For a FreeBSD VM of one's own, never for f3: it refuses a
 # host with a bhyve guest or with the lab's jail. One call, as root or not:
-#     sh canary-watch-vm.sh [path/to/canary-watch.sh]
+#     sh canary-watch-vm.sh [--step-clock] [path/to/canary-watch.sh]
 # It asks the system's own ps, sysctl, swapinfo, timeout, date and daemon(8)
 # what the tests could only assume, then runs the watcher itself for half a
 # minute against a fake of nfs7-serve.sh, jexec and zfs, with looks of 1 s.
 # It writes only into a new directory below /var/tmp, which it leaves there,
 # changes no setting, and sends no signal but to processes it started itself
-# (the watcher's "fail" goes to the fake). The last line is
+# (the watcher's "fail" goes to the fake).
+#
+# --step-clock (review vk5, W1), given by hand and as root only: it steps the
+# system's clock 7 s forward and, some seconds later, 7 s back, each at the
+# edge of a second, so that the clock is right again within about a tenth of
+# a second. It asks what a step does to kern.boottime, to `ps -o lstart` and
+# to a process's start counted since boot, and whether a second watcher runs
+# through the step forward and ends its volume, with the signal, on the step
+# back. If it is ended in between, it steps back first. If something else set
+# the clock meanwhile, it leaves the clock alone and says so.
+#
+# The last line is
 #     RESULT PASS n checks        or        RESULT FAIL k of n: names
 # Exit status: 0 PASS, 1 FAIL, 2 refused.
 # docs/design/Canary-plan/06-watcher.md, "What only a real FreeBSD can show".
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
+STEP=0
+if [ "${1-}" = --step-clock ]; then
+	STEP=7
+	shift
+fi
 TOOL=${1:-$HERE/canary-watch.sh}
 RUN=canary-20261224-r1
 NAME=vmtest
-N=0 BAD=''
+N=0 BAD='' STEPPED=0
 
 refuse() {
 	echo "RESULT REFUSED $*"
@@ -34,24 +50,37 @@ check() {
 		BAD="$BAD $1"
 	fi
 }
-# lstart PID: as canary-watch.sh reads it.
-lstart() { ps -o state= -o lstart= -p "$1" 2>/dev/null | tr -s ' ' | sed -n 's/^ //; s/ $//; /^Z/d; s/^[^ ]* //p'; }
+# The watcher's own reading of a process and of the time since boot: its
+# functions now, number, mono, near, shows and proc, taken from its text.
+own_functions() {
+	awk '/^(now|number|mono|near|shows|proc)\(\) \{/ {on = 1; first = 1}
+		on {print}
+		on && (/^}$/ || (first && /}$/)) {on = 0}
+		{first = 0}' "$TOOL"
+}
 
 ask_ps() {
-	a=$(lstart $$) b=$(lstart $$)
-	[ -n "$a" ] && [ "$a" = "$b" ] && [ "$(printf '%s\n' "$a" | wc -l | tr -d ' ')" = 1 ]
-	check ps-lstart-of-a-living-process $? "'$a' then '$b'"
-	printf '%s\n' "$a" | grep -Eq '^[A-Z][a-z]{2} [A-Z][a-z]{2} [0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{4}$'
-	check ps-lstart-form $? "'$a'"
-	[ -z "$(lstart 99999999)" ]
-	check ps-of-no-process-is-empty $? "'$(lstart 99999999)'"
+	proc $$
+	a=$P_SINCE l=$P_LSTART
+	[ "$P" = lives ] && number "$a"
+	check ps-etimes-of-a-living-process $? "'$P' '$a': $(ps -o pid= -o state= -o etimes= -o lstart= -p "$$,$$" 2>&1)"
+	sleep 2
+	proc $$
+	[ "$P" = lives ] && number "$a" && near "$a" "$P_SINCE"
+	check ps-start-since-boot-stays $? "$a then $P_SINCE"
+	printf '%s\n' "$l" | grep -Eq '^[A-Z][a-z]{2} +[A-Z][a-z]{2} +[0-9]{1,2} [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{4}$'
+	check ps-lstart-form $? "'$l'"
+	proc 99999999
+	[ "$P" = gone ]
+	check ps-of-no-process-is-gone $? "'$P'"
 	# A zombie: its parent has become a sleep that waits for nobody.
 	sh -c 'true & exec sleep 4' >/dev/null 2>&1 &
 	sleep 1
 	zp=$(ps -ax -o pid= -o ppid= -o state= | awk -v p=$! '$2 == p && $3 ~ /^Z/ {print $1; exit}')
 	if [ -n "$zp" ]; then
-		[ -z "$(lstart "$zp")" ]
-		check ps-zombie-is-not-alive $? "PID $zp: '$(ps -o state= -o lstart= -p "$zp" 2>&1)'"
+		proc "$zp"
+		[ "$P" = gone ]
+		check ps-zombie-is-not-alive $? "PID $zp is '$P': '$(ps -o pid= -o state= -o etimes= -o lstart= -p "$zp" 2>&1)'"
 	else
 		check ps-zombie-is-not-alive 1 "no zombie could be made"
 	fi
@@ -103,48 +132,72 @@ ask_daemon() {
 	check daemon-is-not-our-child $? "PID '$dp', parent '$pp', we are $$"
 	case $tty in - | '?' | '??' | '') ok=0 ;; *) ok=1 ;; esac
 	check daemon-has-no-terminal "$ok" "tty '$tty'"
+	# As the watcher looks for the dead-man: the command line beside this shell's.
+	out=$(ps -o pid= -o state= -o command= -p "${dp:-0},$$" 2>&1)
+	shows "$out" "$$" && printf '%s\n' "$out" | awk -v p="${dp:-0}" '$1 == p && $2 !~ /^Z/' | grep -qF -- "sleep 3; echo done"
+	check ps-command-of-a-daemon $? "'$out'"
 	sleep 4
 	[ "$(cat "$D/d.out" 2>/dev/null)" = done ]
 	check daemon-output-file $? "'$(cat "$D/d.out" 2>&1)'"
 }
 
-# stage: the watcher with looks of 1 s and lines every 3 s, rooted in $D, and
-# fakes of the three things a VM does not have.
+# stage B RUN: the watcher with looks of 1 s and lines every 3 s, rooted in B,
+# and fakes of what a VM does not have: nfs7-serve.sh with its dead-man (a
+# shell that waits), the daemon (a sleep), jexec and zfs.
 stage() {
-	R=$D/root/var/tmp/hfs-nfs7-$RUN
+	B=$1 RUN=$2
+	R=$B/root/var/tmp/hfs-nfs7-$RUN
 	W=$R/watcher
-	mkdir -p "$R/bin" "$R/$NAME" "$D/bin" "$D/fake" || return 1
-	sed "s|^ROOT=\$|ROOT=$D/root|; s|^TICK_S=10 |TICK_S=1 |; s|^MINUTE_S=60 |MINUTE_S=3 |" "$TOOL" >"$R/bin/canary-watch.sh"
-	grep -q "^ROOT=$D/root\$" "$R/bin/canary-watch.sh" && grep -q '^TICK_S=1 ' "$R/bin/canary-watch.sh" || return 1
+	mkdir -p "$R/bin" "$R/$NAME" "$B/bin" "$B/fake" || return 1
+	sed "s|^ROOT=\$|ROOT=$B/root|; s|^TICK_S=10 |TICK_S=1 |; s|^MINUTE_S=60 |MINUTE_S=3 |" "$TOOL" >"$R/bin/canary-watch.sh"
+	grep -q "^ROOT=$B/root\$" "$R/bin/canary-watch.sh" && grep -q '^TICK_S=1 ' "$R/bin/canary-watch.sh" || return 1
 	sleep 600 &
-	echo $! >"$D/fake/pid"
-	echo 102400 >"$D/fake/rss"
+	echo $! >"$B/fake/pid"
+	echo 102400 >"$B/fake/rss"
 	cat >"$R/bin/nfs7-serve.sh" <<EOF
 #!/bin/sh
 case \$1 in
 status)
 	echo "VOLUME x"
 	echo "LIFETIME life-1 MODE run"
-	echo "ALIVE yes PID \$(cat "$D/fake/pid")"
-	echo "RSS \$(cat "$D/fake/rss")"
+	echo "ALIVE yes PID \$(cat "$B/fake/pid")"
+	echo "RSS \$(cat "$B/fake/rss")"
+	echo 'READY {"profile":"disposable-validation","fail_for_good":true}'
 	echo 'NFSSTATUS {"enabled":true,"serving":true,"domain_closed":false}' ;;
-heartbeat) date +%s >>"$D/fake/beats" ;;
-fail) date +%s >>"$D/fake/fails" ;;
+heartbeat) date +%s >>"$B/fake/beats"; date +%s >"$R/$NAME/heartbeat" ;;
+fail) date +%s >>"$B/fake/fails" ;;
+deadman) i=0; while [ ! -e "$B/fake/done" ] && [ \$i -lt 900 ]; do sleep 1; i=\$((i + 1)); done ;;
 esac
 EOF
-	cat >"$D/bin/jexec" <<EOF
+	cat >"$B/bin/jexec" <<EOF
 #!/bin/sh
 for a; do last=\$a; done
-echo 'homelabfs_history_use{limit="operations",volume="v"} 2500' >"$D/root\$last/vm.prom"
+echo 'homelabfs_history_use{limit="operations",volume="v"} 2500' >"$B/root\$last/vm.prom"
 EOF
-	printf '#!/bin/sh\necho 1073741824\n' >"$D/bin/zfs"
-	chmod 755 "$D/bin/jexec" "$D/bin/zfs"
+	printf '#!/bin/sh\necho 1073741824\n' >"$B/bin/zfs"
+	chmod 755 "$B/bin/jexec" "$B/bin/zfs"
+	/bin/sh "$R/bin/nfs7-serve.sh" deadman --run "$RUN" --name "$NAME" --apply &
+	echo $! >"$R/$NAME/deadman.pid"
+}
+# unstage B: the fakes of B end, and a watcher that still runs there.
+unstage() {
+	[ -d "$1/fake" ] || return 0
+	: >"$1/fake/done"
+	for w in "$1"/root/var/tmp/hfs-nfs7-*/watcher; do [ ! -d "$w" ] || : >"$w/stop"; done
+	kill "$(cat "$1/fake/pid" 2>/dev/null)" 2>/dev/null
+}
+# leave: whatever ends this script, the clock is stepped back and nothing of it runs on.
+leave() {
+	step_back >/dev/null
+	unstage "$D"
+	unstage "$D/step"
 }
 
-watch() { PATH=$D/bin:$PATH /bin/sh "$R/bin/canary-watch.sh" "$@" --run "$RUN" --name "$NAME"; }
+watch() { PATH=$B/bin:$PATH /bin/sh "$R/bin/canary-watch.sh" "$@" --run "$RUN" --name "$NAME"; }
+count() { wc -l <"$1" 2>/dev/null | tr -d ' '; }
 
 ask_watcher() {
-	stage
+	stage "$D" canary-20261224-r1
 	check stage $? "the watcher's copy in $D"
 	watch start --dataset zroot/vmtest --end $(($(date +%s) + 600)) --apply >"$D/start.out" 2>&1
 	check watcher-starts $? "$(cat "$D/start.out")"
@@ -152,15 +205,15 @@ ask_watcher() {
 	[ $? = 2 ] && grep -q 'a watcher of .* runs' "$D/second.out"
 	check second-watcher-refused $? "$(cat "$D/second.out")"
 	sleep 8
-	beats=$(wc -l <"$D/fake/beats" 2>/dev/null | tr -d ' ')
+	beats=$(count "$D/fake/beats")
 	[ "${beats:-0}" -ge 4 ] && [ ! -e "$D/fake/fails" ]
 	check heartbeats-in-8-s $? "${beats:-0} heartbeats; $(cat "$W/watcher.log" 2>&1 | tail -n 3)"
-	lines=$(wc -l <"$W/minutes.jsonl" 2>/dev/null | tr -d ' ')
+	lines=$(count "$W/minutes.jsonl")
 	[ "${lines:-0}" -ge 2 ] && ! grep -q null "$W/minutes.jsonl" && ! grep -vq '"heartbeat":true' "$W/minutes.jsonl"
 	check minutes-without-null $? "$(tail -n 2 "$W/minutes.jsonl" 2>&1)"
 	echo 614400 >"$D/fake/rss"
 	sleep 4
-	[ "$(wc -l <"$D/fake/fails" 2>/dev/null | tr -d ' ')" = 1 ] && grep -q ' memory 629145600 bytes' "$W/ended"
+	[ "$(count "$D/fake/fails")" = 1 ] && grep -q ' memory 629145600 bytes' "$W/ended"
 	check a-limit-ends-the-volume-once $? "fails: $(cat "$D/fake/fails" 2>&1); ended: $(cat "$W/ended" 2>&1)"
 	sleep 2
 	watch status >"$D/status.out" 2>&1
@@ -168,14 +221,82 @@ ask_watcher() {
 	check watcher-gone-after-the-end $? "$(head -n 1 "$D/status.out")"
 	watch finish --apply >"$D/finish.out" 2>&1 && tail -n 1 "$W/minutes.jsonl" | grep -q "^{\"end\":\".*\",\"minutes\":[0-9]*,\"run\":\"$RUN\"}\$"
 	check end-line $? "$(cat "$D/finish.out"); $(tail -n 1 "$W/minutes.jsonl" 2>&1)"
-	kill "$(cat "$D/fake/pid")" 2>/dev/null
+	unstage "$D"
+}
+
+# --- the step of the clock (--step-clock, as root) ---------------------------
+
+boot() { sysctl -n kern.boottime 2>/dev/null | sed -n 's/^{ sec = \([0-9]*\),.*/\1/p'; }
+# step_clock BY: at the edge of a second, so that a step forward and one back
+# leave the clock where it was. SET_AT, SET_UP: the clock and the time since
+# boot right after it.
+step_clock() {
+	s=$(date +%s)
+	while [ "$(date +%s)" = "$s" ]; do :; done
+	date "$(date -r $((s + 1 + $1)) +%Y%m%d%H%M.%S)" >/dev/null || return 1
+	STEPPED=$((STEPPED + $1))
+	SET_AT=$(date +%s) SET_UP=$(mono)
+}
+# step_back: undo what is left of the steps, unless something else has set the
+# clock since (then the clock is not where this script put it, and it stays).
+step_back() {
+	[ "$STEPPED" != 0 ] || return 0
+	off=$(($(date +%s) - SET_AT - ($(mono) - SET_UP)))
+	if [ "${off#-}" -gt 2 ]; then
+		echo "note the clock was set by something else meanwhile ($off s): it is left alone; this script's own steps sum to $STEPPED s"
+		STEPPED=0
+		return 1
+	fi
+	step_clock "-$STEPPED"
+}
+
+ask_step() {
+	stage "$D/step" canary-20261224-r2
+	check step-stage $? "a second watcher's copy in $D/step"
+	watch start --dataset zroot/vmtest --end $(($(date +%s) + 600)) --apply >"$B/start.out" 2>&1
+	check step-watcher-starts $? "$(cat "$B/start.out")"
+	sleep 4
+	dp=$(cat "$B/fake/pid")
+	proc "$dp"
+	s0=$P_SINCE l0=$P_LSTART b0=$(boot) beats0=$(count "$B/fake/beats")
+	step_clock "$STEP"
+	check step-forward-is-set $? "date could not set the clock"
+	sleep 5
+	proc "$dp"
+	s1=$P_SINCE l1=$P_LSTART b1=$(boot)
+	d=$((${b1:-0} - ${b0:-0}))
+	[ "$d" -ge $((STEP - 1)) ] && [ "$d" -le $((STEP + 1)) ]
+	check step-moves-kern-boottime $? "from '$b0' to '$b1'"
+	echo "note ps -o lstart of a living process: '$l0' before the step forward, '$l1' after: $([ "$l0" = "$l1" ] && echo "it did not move" || echo "it moved")"
+	number "$s0" && number "$s1" && near "$s0" "$s1"
+	check step-leaves-the-start-since-boot $? "'$s0' before, '$s1' after"
+	[ "$(count "$B/fake/beats")" -ge $((${beats0:-0} + 3)) ] && [ ! -e "$B/fake/fails" ] && [ ! -e "$W/ended" ] && grep -q 'the clock jumped by [6-8] s' "$W/watcher.log"
+	check watcher-runs-through-a-step-forward $? "$(cat "$W/ended" 2>&1 | head -n 1); $(tail -n 3 "$W/watcher.log" 2>&1)"
+	watch start --dataset zroot/vmtest --apply >"$B/second.out" 2>&1
+	[ $? = 2 ] && grep -q 'a watcher of .* runs' "$B/second.out"
+	check lock-of-a-living-watcher-after-a-step $? "$(cat "$B/second.out")"
+	step_back
+	check step-back-is-set $? "the clock is not where it was: look at it"
+	sleep 5
+	grep -q 'set back' "$W/ended" 2>/dev/null && [ "$(count "$B/fake/fails")" = 1 ]
+	check watcher-ends-with-the-signal-on-a-step-back $? "ended: $(cat "$W/ended" 2>&1); fails: $(cat "$B/fake/fails" 2>&1); $(tail -n 3 "$W/watcher.log" 2>&1)"
+	unstage "$D/step"
 }
 
 [ "$(uname -s)" = FreeBSD ] || refuse "this asks a real FreeBSD; here is $(uname -s)"
 [ -z "$(ls /dev/vmm 2>/dev/null)" ] || refuse "this host runs bhyve guests: use a VM of your own, never f3"
 ! jls -j hfsnfs7 >/dev/null 2>&1 || refuse "the lab's jail hfsnfs7 is here: use a VM of your own, never f3"
 [ -f "$TOOL" ] || refuse "no $TOOL"
+[ "$STEP" = 0 ] || [ "$(id -u)" = 0 ] || refuse "--step-clock sets the clock: as root only"
+eval "$(grep '^SAME_S=[0-9]* ' "$TOOL")"
+eval "$(own_functions)"
+[ -n "${SAME_S-}" ] || refuse "$TOOL has no SAME_S"
+for f in now number mono near shows proc; do
+	command -v "$f" >/dev/null 2>&1 || refuse "$TOOL has no function $f"
+done
 D=$(mktemp -d /var/tmp/canary-watch-vm.XXXXXX) || refuse "no directory below /var/tmp"
+trap leave EXIT
+trap 'exit 1' INT TERM HUP
 echo "FreeBSD $(uname -r), files in $D (left there)"
 /bin/sh -n "$TOOL"
 check sh-reads-the-script $? "/bin/sh -n"
@@ -184,6 +305,7 @@ ask_time
 ask_memory
 ask_daemon
 ask_watcher
+[ "$STEP" = 0 ] || ask_step
 if [ -z "$BAD" ]; then
 	echo "RESULT PASS $N checks"
 	exit 0

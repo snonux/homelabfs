@@ -42,6 +42,8 @@ TOOL = HERE / 'canary-watch.sh'
 START = te.T0 + 1810
 BOOT = START - 5000
 PID = 5004242  # above any pid_max: no real process of the test machine has it
+DEADMAN_PID = 5004300
+SINCE = 5000 - 610  # when the fake daemon began, in seconds since the played boot
 BEGAN = 'Thu Dec 24 00:20:00 2026'
 MIB = 1 << 20
 GIB = 1 << 30
@@ -87,8 +89,29 @@ if [ -e "$FAKE/hang-$what" ]; then
 	exit 124
 fi
 exec "$@"'''
-PS = '''case "$*" in "-o state= -o lstart= -p "*) if [ -f "$FAKE/lstart-$6" ]; then /bin/sed "s/^./S &/" "$FAKE/lstart-$6"; exit 0; fi ;; esac
-exec /bin/ps "$@"'''
+# ps as the watcher asks it. A PID with a file FAKE/lstart-PID began then, by the played clock; etimes is
+# the clock less that, as FreeBSD's ps computes it (so a step that moves the clock, the boot time and
+# lstart together leaves it). A real PID began 4000 + PID % 1000 seconds after the played boot.
+PS = '''case "$*" in
+"-o pid= -o state= -o etimes= -o lstart= -p "* | "-o pid= -o state= -o command= -p "*) ;;
+*) echo "ps $*" >>"$FAKE/forbidden"; exit 64 ;;
+esac
+[ ! -e "$FAKE/ps-fails" ] || exit 1
+c=$(/bin/cat "$FAKE/clock") b=$(/bin/cat "$FAKE/boot")
+for last; do :; done
+for p in $(echo "$last" | /usr/bin/tr , " "); do
+	real=$(/bin/ps -o state= -p "$p" 2>/dev/null | /usr/bin/tr -d " ")
+	if [ "$6" = command= ]; then
+		if [ -f "$FAKE/command-$p" ]; then echo "$p S $(/bin/cat "$FAKE/command-$p")"; elif [ -n "$real" ]; then echo "$p $real $(/bin/ps -o command= -p "$p")"; fi
+	elif [ -f "$FAKE/lstart-$p" ]; then
+		l=$(/bin/cat "$FAKE/lstart-$p")
+		[ -z "$l" ] || echo "$p S $((c - $(/bin/date -u -d "$l" +%s))) $l"
+	elif [ -n "$real" ]; then
+		echo "$p $real $((c - b - 4000 - p % 1000)) Thu Dec 24 00:00:00 2026"
+	fi
+done'''
+KILL = '''echo "$* $(/bin/cat "$FAKE/clock")" >>"$FAKE/kills"
+[ ! -e "$FAKE/kill-fails" ]'''
 JEXEC = '''[ "$1 $3" = "hfsnfs7 metrics" ] || exit 64
 [ ! -e "$FAKE/metrics-fails" ] || exit 1
 /bin/cp "$FAKE/prom" "$ROOTDIR$7/node.prom"'''
@@ -133,11 +156,12 @@ class Played(unittest.TestCase):
         for d in (self.fake, self.bin, self.rundir / 'bin', self.vol, self.w / 'metrics'):
             d.mkdir(parents=True)
         fakes = {'date': DATE, 'sleep': SLEEP, 'sysctl': SYSCTL, 'timeout': TIMEOUT, 'ps': PS, 'jexec': JEXEC, 'zfs': ZFS, 'daemon': DAEMON,
-                 'swapinfo': SWAPINFO, 'awk': 'exec /usr/bin/awk "$@"'}
+                 'swapinfo': SWAPINFO, 'awk': 'exec /usr/bin/awk "$@"', 'kill': KILL}
         fakes.update({n: 'exec %s "$@"' % shutil.which(n, path='/usr/bin:/bin') for n in WRAPPED})
         for name, body in fakes.items():
             self.program(self.bin / name, '#!/bin/sh\n' + COUNT + body + '\n')
-        text = TOOL.read_text().replace('\nROOT=\n', '\nROOT=%s\n' % self.root, 1)
+        text = TOOL.read_text().replace('\nROOT=\n', '\nROOT=%s\n' % self.root, 1).replace('\nKILL=/bin/kill\n', '\nKILL=%s/kill\n' % self.bin, 1)
+        self.assertIn('\nKILL=%s/kill\n' % self.bin, text)
         if self.tick:
             text = text.replace('\nTICK_S=10 ', '\nTICK_S=%d ' % self.tick, 1)
         self.assertIn('ROOT=%s\n' % self.root, text)
@@ -150,6 +174,8 @@ class Played(unittest.TestCase):
         self.clock(START)
         (self.fake / 'boot').write_text('%d\n' % BOOT)
         (self.fake / ('lstart-%d' % PID)).write_text(BEGAN + '\n')
+        (self.vol / 'deadman.pid').write_text('%d\n' % DEADMAN_PID)
+        (self.fake / ('command-%d' % DEADMAN_PID)).write_text('/bin/sh %s/bin/nfs7-serve.sh deadman --run %s --name %s --apply\n' % (self.rundir, RUN, NAME))
         (self.fake / 'used').write_text('%d\n' % (1 << 30))
         self.history(2500)
         self.swap(0)
@@ -231,6 +257,11 @@ class Played(unittest.TestCase):
     def fails(self):
         return self.times('fails')
 
+    def kills(self):
+        """The watcher's own signals: (arguments, seconds after START)."""
+        f = self.fake / 'kills'
+        return [(l.rsplit(' ', 1)[0], int(l.rsplit(' ', 1)[1]) - START) for l in f.read_text().splitlines()] if f.exists() else []
+
     def rows(self):
         f = self.w / 'minutes.jsonl'
         return [json.loads(l) for l in f.read_text().splitlines()] if f.exists() else []
@@ -285,7 +316,7 @@ class Good(Played):
         self.status_at(50, life='life-2', pid=4300)
         self.watch(100)
         self.assertEqual(self.beats(), [0, 10, 20, 50, 60, 70, 80, 90, 100])
-        self.assertEqual((self.w / 'daemon.seen').read_text(), 'life-2|4300|Thu Dec 24 01:00:00 2026\n')
+        self.assertEqual((self.w / 'daemon.seen').read_text(), 'life-2|4300|%d|Thu Dec 24 01:00:00 2026\n' % (5000 + 1790))
         self.assertEqual(self.fails(), [])
         # Review uk5, E14: every line says which daemon it saw.
         self.assertEqual([(r['daemon_pid'], r['daemon_started']) for r in self.rows()],
@@ -566,13 +597,63 @@ class Limits(Played):
         self.assertEqual(p.returncode, 2)
         self.assertIn('no second try', p.stderr)
 
-    def test_a_refused_fail_is_left_to_the_dead_man(self):
+    def test_a_refused_fail_is_followed_by_the_watchers_own_signal(self):
         (self.fake / 'fail-refused').touch()
         self.status(rss=600 * 1024)
         p = self.watch()
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertEqual((self.beats(), self.fails()), ([], [0]))
-        self.assertIn('the dead-man acts', self.log())
+        self.assertEqual((self.beats(), self.fails(), self.kills()), ([], [0], [('-USR1 %d' % PID, 0)]))
+        self.assertIn('SIGUSR1 to PID %d (life-1, begun %s) by the watcher itself' % (PID, BEGAN), self.log())
+        self.assertFalse((self.w / 'not-ended').exists())
+
+    def test_a_signal_of_its_own_that_fails_is_tried_again_and_said(self):
+        (self.fake / 'fail-refused').touch()
+        (self.fake / 'kill-fails').touch()
+        self.status(rss=600 * 1024)
+        p = self.watch()
+        self.assertEqual((p.returncode, len(self.fails()), len(self.kills())), (1, 12, 12), self.log())
+        self.assertIn('the volume could not be ended', (self.w / 'not-ended').read_text())
+
+    def test_a_dead_man_that_is_gone_ends_the_canary(self):
+        """Review vk5, W7: not seen in three looks in a row. One look without it ends nothing."""
+        self.at(20, '/bin/mv "$FAKE/command-%d" "$FAKE/away"' % DEADMAN_PID)
+        self.at(30, '/bin/mv "$FAKE/away" "$FAKE/command-%d"' % DEADMAN_PID)
+        self.at(100, '/bin/rm "%s"' % (self.vol / 'deadman.pid'))
+        self.watch(300)
+        self.assertEqual(self.beats(), [0, 10, 30, 40, 50, 60, 70, 80, 90])
+        self.assertEqual(self.fails(), [120])
+        self.assertIn('the dead-man of the volume is gone (not seen in 3 looks)', self.ended())
+        for text, name in (('/bin/sh x/nfs7-serve.sh deadman --run canary-20261224-r2 --name w6 --apply\n', 'another run'), ('sleep 600\n', 'another command')):
+            with self.subTest(name=name):
+                self.setUp()
+                (self.fake / ('command-%d' % DEADMAN_PID)).write_text(text)
+                self.watch(300)
+                self.assertEqual((self.beats(), self.fails()), ([], [20]))
+
+    def test_a_ps_that_fails_is_not_a_dead_man_that_is_gone(self):
+        self.at(20, 'touch "$FAKE/ps-fails"')
+        self.at(100, '/bin/rm "$FAKE/ps-fails"')
+        self.watch(200)
+        self.assertEqual((self.fails(), self.ended()), ([], ''), self.log())
+        self.assertEqual(self.beats()[:4], [0, 10, 100, 110])
+
+    def test_the_volumes_lock_held_for_good_ends_the_canary(self):
+        """Review vk5, W8: while one holder has the lock the dead-man looks at nothing. 300 s of that end the
+        run, by the watcher's own signal, since the tool cannot take the lock either."""
+        (self.fake / 'fail-refused').touch()
+        self.at(20, '/bin/mkdir "%s"; echo 77 >"%s"' % (self.vol / 'lock', self.vol / 'lock/pid'))
+        self.watch(600)
+        self.assertEqual(self.fails(), [320])
+        self.assertEqual(self.kills(), [('-USR1 %d' % PID, 320)])
+        self.assertIn("the volume's lock is held for 300 s (PID 77): the dead-man cannot look", self.ended())
+
+    def test_a_lock_that_changes_hands_or_is_the_dead_mans_ends_nothing(self):
+        (self.vol / 'lock').mkdir()
+        for at in range(0, 600, 250):
+            self.at(at, 'echo %d >"%s"' % (at, self.vol / 'lock/pid'))
+        self.at(600, 'echo %d >"%s"' % (DEADMAN_PID, self.vol / 'lock/pid'))
+        self.watch(1000)
+        self.assertEqual((self.fails(), self.kills(), self.ended()), ([], [], ''))
 
     def test_no_signal_after_the_dead_man_has_fired(self):
         (self.vol / 'current').write_text('1\n')
@@ -590,12 +671,16 @@ class Identity(Played):
     def test_a_pid_used_again_gets_no_heartbeat_and_no_signal(self):
         self.at(30, 'echo "Thu Dec 24 09:09:09 2026" >"$FAKE/lstart-%d"' % PID)
         p = self.watch()
-        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.returncode, 1, p.stderr)
         self.assertEqual(self.beats(), [0, 10, 20])
-        self.assertEqual(self.fails(), [], 'a signal for a process that is not the daemon seen first')
+        self.assertEqual((self.fails(), self.kills()), ([], []), 'a signal for a process that is not the daemon seen first')
         self.assertIn('is not the daemon that was seen first', self.log())
         self.assertIn('no signal', self.log())
         self.assertIn('no heartbeat for 120 s', self.ended())
+        # It tried at twelve looks, and says loudly that nothing was ended (review vk5, W1: it always says why).
+        self.assertIn('NOT ENDED after 12 looks', self.log())
+        self.assertIn('could not be ended', (self.w / 'not-ended').read_text())
+        self.assertRegex(self.act('status').stdout, r'\nNOTENDED 2026-12-24T00:3\d:\d\dZ the volume could not be ended')
 
     def test_the_time_is_over_and_the_pid_is_another_process(self):
         (self.w / 'end').write_text('%d\n' % (START + 25))
@@ -615,7 +700,7 @@ class Identity(Played):
         (self.fake / 'daemon.other').write_text('life-0|1|x\n')
         self.watch()
         self.assertEqual(self.fails(), [0])
-        self.assertEqual((self.w / 'daemon.seen').read_text(), 'life-1|%d|%s\n' % (PID, BEGAN))
+        self.assertEqual((self.w / 'daemon.seen').read_text(), 'life-1|%d|%d|%s\n' % (PID, SINCE, BEGAN))
 
     def test_no_answer_right_before_the_signal_uses_the_last_look(self):
         (self.w / 'end').write_text('%d\n' % (START + 15))
@@ -631,18 +716,46 @@ class Identity(Played):
         self.assertEqual(self.fails(), [])
         self.assertIn('no signal', self.log())
 
-    def test_the_script_sends_no_signal_itself(self):
+    def test_the_script_sends_one_signal_to_one_pid(self):
+        """The only signal of its own is SIGUSR1 to $PID in own_signal, after `identity` said yes there."""
         text = TOOL.read_text()
         code = '\n'.join(l.split(' # ')[0] for l in text.splitlines() if not l.lstrip().startswith('#'))
         for word in ('kill', 'pkill', 'pgrep', 'killall', 'pfctl', 'zfs set', 'zfs destroy', 'zfs inherit', 'vm ', 'bhyve', 'ssh', 'service '):
             self.assertNotRegex(code, r'(^|[\s;|&(])%s' % re.escape(word), word)
         self.assertEqual(re.findall(r'\bzfs [a-z]+', code), ['zfs get'])
-        self.assertEqual(sorted(set(re.findall(r'\bserve ([a-z]+)', code))), ['fail', 'heartbeat'])
+        self.assertEqual(sorted(set(re.findall(r'\bserve ([a-z]+)', code)) | set(re.findall(r'"\$SERVE" ([a-z]+)', code))), ['fail', 'heartbeat', 'status'])
+        self.assertEqual(re.findall(r'.*\$KILL.*', code), ['\t"$KILL" -USR1 "$PID" 2>>"$W/watcher.log" || { note "SIGUSR1 to PID $PID failed"; return 1; }'])
+        own = code[code.index('\nown_signal() {'):]
+        own = own[:own.index('\n}\n')]
+        self.assertLess(own.index('identity\n\t[ "$SAME" = yes ] || {'), own.index('"$KILL"'))
+        self.assertIn('\nKILL=/bin/kill\n', code)
+
+    def test_a_tool_that_cannot_fail_the_volume_and_the_watchers_own_signal(self):
+        """Review vk5, W8: the volume's lock is held, so nfs7-serve.sh fail gives up. The watcher's own signal goes
+        to the proven PID; not to a lifetime without fail_for_good, not to another process, not in refuse-all."""
+        for kw, kills in (({}, [('-USR1 %d' % PID, 0)]), ({'mode': 'refuse-all'}, []), ({'pid': PID + 1}, [])):
+            with self.subTest(kw=kw):
+                self.setUp()
+                (self.fake / 'fail-refused').touch()
+                self.status(rss=600 * 1024, **kw)
+                self.watch()
+                self.assertEqual(self.kills(), kills, self.log())
+        self.setUp()
+        (self.fake / 'fail-refused').touch()
+        (self.fake / 'status').write_text(self.status_text(rss=600 * 1024).replace('"fail_for_good":true', '"fail_for_good":false'))
+        p = self.watch()
+        self.assertEqual((self.kills(), p.returncode), ([], 1), self.log())
+        self.assertIn('has no fail_for_good', self.log())
+        self.assertTrue((self.w / 'not-ended').exists())
 
 
 class Clock(Played):
     def jump(self, at, by, boot=True):
-        self.at(at, 'echo $(($1 + %d)) >"$FAKE/clock"' % by + ('; echo $(($(/bin/cat "$FAKE/boot") + %d)) >"$FAKE/boot"' % by if boot else ''))
+        """A step of the clock as FreeBSD has it: the boot time and every process's lstart move with it
+        (review vk5, W1). boot=False: the clock alone, as on a system that keeps the boot time."""
+        step = ('; echo $(($(/bin/cat "$FAKE/boot") + %d)) >"$FAKE/boot"; l=$(/bin/cat "$FAKE/lstart-%d"); '
+                '/bin/date -u -d "@$(($(/bin/date -u -d "$l" +%%s) + %d))" "+%%a %%b %%e %%T %%Y" >"$FAKE/lstart-%d"' % (by, PID, by, PID))
+        self.at(at, 'echo $(($1 + %d)) >"$FAKE/clock"' % by + (step if boot else ''))
 
     def test_a_jump_forward_is_said_and_nothing_ends(self):
         self.jump(30, 300)
@@ -702,12 +815,40 @@ class Clock(Played):
         self.assertEqual(self.beats()[:3], [0, 10, 120])
         self.assertEqual(self.fails(), [])
 
-    def test_no_time_since_boot_is_no_heartbeat(self):
+    def test_no_time_since_boot_at_the_start_is_no_watcher(self):
+        """When it began itself cannot be read in five tries: it does not run, and says so."""
         (self.fake / 'boot-fails').touch()
-        self.watch(40)
-        self.assertEqual((self.beats(), self.fails()), ([], []))
-        self.assertTrue(all(not r['heartbeat'] for r in self.rows()))
-        self.assertIn('the time since boot cannot be read', self.log())
+        p = self.watch(40)
+        self.assertEqual((p.returncode, self.beats(), self.fails()), (2, [], []))
+        self.assertIn('when this watcher began cannot be read', p.stderr)
+        self.assertFalse((self.w / 'lock').exists())
+
+    def test_no_time_since_boot_is_no_heartbeat_and_no_end(self):
+        """Review vk5, W3: not 0 and not an end. No heartbeat while it cannot be read, and on when it can."""
+        self.at(20, 'touch "$FAKE/boot-fails"')
+        self.at(100, '/bin/rm "$FAKE/boot-fails"')
+        self.watch(200)
+        self.assertEqual((self.fails(), self.ended()), ([], ''), self.log())
+        self.assertEqual(self.beats()[:5], [0, 10, 100, 110, 120])
+        self.assertIn('not known: ps or the time since boot gave no answer', self.log())
+
+    def test_one_reading_of_the_time_since_boot_that_fails(self):
+        """W3, at each of the first readings of a run."""
+        for nth in range(1, 9):
+            with self.subTest(nth=nth):
+                self.setUp()
+                text = (self.bin / 'sysctl').read_text()
+                self.program(self.bin / 'sysctl', text.replace('[ ! -e "$FAKE/boot-fails" ] || exit 1', 'printf x >>"$FAKE/nth"; [ "$(/usr/bin/wc -c <"$FAKE/nth")" -ne %d ] || exit 1' % nth, 1))
+                self.watch(60)
+                self.assertEqual((self.fails(), self.ended()), ([], ''), self.log())
+                self.assertGreaterEqual(len(self.beats()), 5)
+
+    def test_a_step_keeps_the_daemons_start_in_the_lines(self):
+        """The lines name the daemon by what ps said at the first look: a step makes no new daemon of it."""
+        self.jump(30, 7)
+        self.watch(200)
+        self.assertEqual({(r['daemon_pid'], r['daemon_started']) for r in self.rows()}, {(PID, BEGAN)})
+        self.assertEqual((self.fails(), self.ended()), ([], ''))
 
 
 class FullDisk(Played):
@@ -835,9 +976,11 @@ class Lock(Played):
     def owner(self, pid, began):
         (self.w / 'lock').mkdir()
         (self.w / 'lock/owner').write_text('%d|%s\n' % (pid, began))
+        (self.w / 'minutes.jsonl').touch()
 
     def began(self, pid):
-        return ' '.join(subprocess.run(['/bin/ps', '-o', 'lstart=', '-p', str(pid)], capture_output=True, text=True).stdout.split())
+        """When a real PID began, in seconds since the played boot, as the played ps has it."""
+        return 4000 + pid % 1000
 
     def test_a_second_watcher_is_refused(self):
         self.owner(os.getpid(), self.began(os.getpid()))
@@ -852,11 +995,37 @@ class Lock(Played):
 
     def test_the_lock_of_a_pid_that_is_used_again_is_cleared(self):
         """The PID runs, but it began at another time: not the watcher."""
-        self.owner(os.getpid(), 'Thu Jan  1 00:00:00 1970')
+        self.owner(os.getpid(), self.began(os.getpid()) + 3)
         p = self.act('start', '--apply', '--dataset', 'zroot/x')
         self.assertEqual(p.returncode, 1, p.stderr)
         self.assertFalse((self.w / 'lock').exists())
         self.assertIn('WATCHER no', self.act('status').stdout)
+
+    def test_a_start_two_seconds_off_is_the_same_process(self):
+        """ps and the time since boot are two readings: up to 2 s between them are the same start."""
+        self.owner(os.getpid(), self.began(os.getpid()) - 2)
+        p = self.act('start', '--apply', '--dataset', 'zroot/x')
+        self.assertEqual((p.returncode, 'runs (PID %d)' % os.getpid() in p.stderr), (2, True), p.stderr)
+
+    def test_a_lock_whose_owner_cannot_be_judged_stays(self):
+        """Review vk5, W1: a second watcher never takes the lock of one that may live: an owner in another
+        form, a ps that fails, a time since boot that cannot be read."""
+        for owner, fails in (('%d|Thu Dec 24 00:30:00 2026' % os.getpid(), None), ('%d|%d' % (os.getpid(), self.began(os.getpid())), 'ps-fails'),
+                             ('%d|%d' % (os.getpid(), self.began(os.getpid())), 'boot-fails'), ('x|1', None)):
+            with self.subTest(owner=owner, fails=fails):
+                self.setUp()
+                (self.w / 'lock').mkdir()
+                (self.w / 'lock/owner').write_text(owner + '\n')
+                if fails:
+                    (self.fake / fails).touch()
+                p = self.act('start', '--apply', '--dataset', 'zroot/x')
+                self.assertEqual(p.returncode, 2, p.stderr)
+                self.assertRegex(p.stderr, 'is not known: its lock stays|no dead-man of .* is seen')
+                self.assertTrue((self.w / 'lock/owner').exists())
+                self.assertFalse((self.fake / 'daemons').exists())
+                self.assertIn('WATCHER not known (its lock is there)', self.act('status').stdout)
+                fin = self.act('finish')
+                self.assertEqual(fin.returncode, 2)
 
     def test_a_lock_without_an_owner_is_never_removed(self):
         (self.w / 'lock').mkdir()
@@ -866,7 +1035,7 @@ class Lock(Played):
         self.assertTrue((self.w / 'lock').is_dir())
 
     def test_two_starts_do_not_both_clear(self):
-        self.owner(1, 'x')
+        self.owner(1, 1)
         (self.w / 'lock.break').mkdir()
         p = self.act('start', '--apply', '--dataset', 'zroot/x')
         self.assertEqual(p.returncode, 2)
@@ -1030,8 +1199,8 @@ class Real(unittest.TestCase):
         binary.chmod(0o700)
         (self.rundir / 'bin/nfs7-serve.sh').write_text(self.r.text)
         text = TOOL.read_text().replace('\nROOT=\n', '\nROOT=%s\n' % self.r.root, 1).replace('\nTICK_S=10 ', '\nTICK_S=1 ', 1) \
-            .replace('\nLATE_S=120 ', '\nLATE_S=%d ' % DEADMAN, 1).replace('\nASK_S=30 ', '\nASK_S=2 ', 1)
-        for part in ('ROOT=%s\n' % self.r.root, '\nTICK_S=1 ', '\nLATE_S=%d ' % DEADMAN, '\nASK_S=2 '):
+            .replace('\nLATE_S=120 ', '\nLATE_S=%d ' % DEADMAN, 1).replace('\nASK_S=30 ', '\nASK_S=2 ', 1).replace('\nFAIL_S=60 ', '\nFAIL_S=3 ', 1)
+        for part in ('ROOT=%s\n' % self.r.root, '\nTICK_S=1 ', '\nLATE_S=%d ' % DEADMAN, '\nASK_S=2 ', '\nFAIL_S=3 '):
             self.assertIn(part, text)
         self.script = self.rundir / 'bin/canary-watch.sh'
         self.script.write_text(text)
@@ -1210,9 +1379,24 @@ class Real(unittest.TestCase):
 VM_FAKES = {
     'uname': '[ "$*" = "-s" ] && cat "$FAKE/uname" || echo 14.2-RELEASE',
     'jls': 'exit "$(cat "$FAKE/jls")"',
-    'date': 'case "$*" in "-u -r "*) e=$3; shift 3; exec /bin/date -u -d "@$e" "$@" ;; esac; exec /bin/date "$@"',
+    # The clock is the machine's and FAKE/offset: a date that sets it writes that file and never the machine's clock.
+    'date': '''off=$(cat "$FAKE/offset" 2>/dev/null || echo 0)
+now=$(($(/bin/date +%s) + off))
+case "$*" in
+"+%s") echo "$now" ;;
+"-u -r "*) exec /bin/date -u -d "@$3" "$4" ;;
+"-r "*) exec /bin/date -d "@$2" "$3" ;;
+"-u +"*) exec /bin/date -u -d "@$now" "$2" ;;
+[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].[0-9][0-9])
+	[ ! -e "$FAKE/date-set-fails" ] || exit 1
+	new=$(/bin/date -d "$(echo "$1" | sed 's/^\\(....\\)\\(..\\)\\(..\\)\\(..\\)\\(..\\)\\.\\(..\\)$/\\1-\\2-\\3 \\4:\\5:\\6/')" +%s) || exit 1
+	echo "$((new - now))" >>"$FAKE/date-set"
+	echo "$((new - $(/bin/date +%s)))" >"$FAKE/offset" ;;
+*) echo "date $*" >>"$FAKE/forbidden"; exit 64 ;;
+esac''',
+    'id': '[ "$*" = "-u" ] && cat "$FAKE/uid"',
     'sysctl': '''case "$*" in
-"-n kern.boottime") echo "{ sec = $(awk '$1 == "btime" {print $2}' /proc/stat), usec = 0 } Thu Dec 24 00:00:00 2026" ;;
+"-n kern.boottime") echo "{ sec = $(($(awk '$1 == "btime" {print $2}' /proc/stat) + $(cat "$FAKE/offset" 2>/dev/null || echo 0))), usec = 0 } Thu Dec 24 00:00:00 2026" ;;
 "-n vm.stats.vm."*) cat "$FAKE/vm" ;;
 *) exit 64 ;;
 esac''',
@@ -1236,28 +1420,71 @@ class VmScript(unittest.TestCase):
         (tmp / 'bin').mkdir()
         for name, body in VM_FAKES.items():
             Played.program(tmp / 'bin' / name, '#!/bin/sh\n' + body + '\n')
-        values = {'uname': 'FreeBSD\n', 'jls': '1\n', 'vm': '1000\n786432\n262144\n0\n4096\n',
+        values = {'uname': 'FreeBSD\n', 'jls': '1\n', 'uid': '1001\n', 'vm': '1000\n786432\n262144\n0\n4096\n',
                   'swapinfo': 'Device          1K-blocks     Used    Avail Capacity\n/dev/ada0p3 2097152 0 2097152 0%\n'}
         values.update(files)
         for name, text in values.items():
             (tmp / name).write_text(text)
         return {'PATH': '%s:/usr/bin:/bin:/usr/sbin:/sbin' % (tmp / 'bin'), 'FAKE': str(tmp), 'LC_ALL': 'C'}
 
-    def call(self, env):
-        return subprocess.run(['dash', str(HERE / 'canary-watch-vm.sh')], env=env, capture_output=True, text=True, timeout=120)
+    def call(self, env, *args):
+        p = subprocess.run(['dash', str(HERE / 'canary-watch-vm.sh'), *args], env=env, capture_output=True, text=True, timeout=180)
+        for d in re.findall(r'files in (\S+)', p.stdout):
+            self.addCleanup(shutil.rmtree, d, True)
+        self.assertFalse(Path(env['FAKE'], 'forbidden').exists(), 'a call of date that the fake does not know')
+        return p
+
+    def test_the_step_of_the_clock(self):
+        """--step-clock, with a date that sets a played offset only: 7 s forward, 7 s back, each once, and the
+        watcher's part in between. Not as another user, and not without the option."""
+        env, failing = self.rig(uid='0\n'), self.rig(uid='0\n', **{'date-set-fails': ''})
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            p, q = pool.map(lambda e: self.call(e, '--step-clock'), (env, failing))
+        # The clock that could not be set is said, and nothing is stepped back.
+        self.assertEqual(q.returncode, 1, q.stdout)
+        self.assertIn(' step-forward-is-set', q.stdout.splitlines()[-1])
+        self.assertFalse(Path(failing['FAKE'], 'date-set').exists())
+        self.assertEqual((p.returncode, p.stdout.splitlines()[-1]), (0, 'RESULT PASS 34 checks'), p.stdout + p.stderr)
+        self.assertEqual(Path(env['FAKE'], 'date-set').read_text().split(), ['7', '-7'])
+        self.assertEqual(Path(env['FAKE'], 'offset').read_text(), '0\n')
+        self.assertRegex(p.stdout, "note ps -o lstart of a living process: '.*' before the step forward, '.*' after: it did not move")
+        env = self.rig()
+        p = self.call(env, '--step-clock')
+        self.assertEqual((p.returncode, p.stdout), (2, 'RESULT REFUSED --step-clock sets the clock: as root only\n'))
+        self.assertFalse(Path(env['FAKE'], 'date-set').exists())
+
+    def test_a_step_that_is_cut_off(self):
+        """A script that is ended after the step forward steps back before it leaves, and leaves nothing running."""
+        env = self.rig(uid='0\n')
+        with open(Path(env['FAKE'], 'out'), 'w') as f:
+            q = subprocess.Popen(['dash', str(HERE / 'canary-watch-vm.sh'), '--step-clock'], env=env, stdout=f, stderr=subprocess.DEVNULL)
+        deadline = time.time() + 120
+        while not Path(env['FAKE'], 'date-set').exists() and time.time() < deadline:
+            time.sleep(0.2)
+        q.terminate()
+        self.assertEqual(q.wait(timeout=60), 1)
+        out = Path(env['FAKE'], 'out').read_text()
+        for d in re.findall(r'files in (\S+)', out):
+            self.addCleanup(shutil.rmtree, d, True)
+        self.assertEqual(Path(env['FAKE'], 'date-set').read_text().split(), ['7', '-7'], out)
+        deadline = time.time() + 15  # the watcher's next look sees its stop
+        while time.time() < deadline:
+            left = subprocess.run(['pgrep', '-af', re.findall(r'files in (\S+)', out)[0]], capture_output=True, text=True).stdout
+            if not left:
+                break
+            time.sleep(0.5)
+        self.assertEqual(left, '', 'something of the script runs on after it was ended')
 
     def test_pass_and_fail_end_in_a_result_line(self):
         good = self.rig()
         bad = self.rig(swapinfo='Device 512-blocks Used Avail Capacity\n/dev/ada0p3 4194304 0 4194304 0%\n', vm='1000\n786432\nmany\n0\n4096\n')
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
             p, q = pool.map(self.call, (good, bad))
-        for r in (p, q):
-            for d in re.findall(r'files in (\S+)', r.stdout):
-                self.addCleanup(shutil.rmtree, d, True)
-        self.assertEqual((p.returncode, p.stdout.splitlines()[-1]), (0, 'RESULT PASS 23 checks'), p.stdout + p.stderr)
+        self.assertEqual((p.returncode, p.stdout.splitlines()[-1]), (0, 'RESULT PASS 25 checks'), p.stdout + p.stderr)
         self.assertNotIn('not ok', p.stdout)
+        self.assertFalse(Path(good['FAKE'], 'date-set').exists(), 'the clock was set without --step-clock')
         last = q.stdout.splitlines()[-1]
-        self.assertEqual((q.returncode, last.split(':')[0]), (1, 'RESULT FAIL 5 of 23'), q.stdout + q.stderr)
+        self.assertEqual((q.returncode, last.split(':')[0]), (1, 'RESULT FAIL 5 of 25'), q.stdout + q.stderr)
         for name in ('sysctl-vm-five-numbers', 'swapinfo-header', 'swapinfo-numbers', 'heartbeats-in-8-s', 'minutes-without-null'):
             self.assertIn(' ' + name, last)
 
@@ -1270,10 +1497,16 @@ class VmScript(unittest.TestCase):
             self.assertEqual(sorted(Path(BASE).glob('canary-watch-vm.*')), before)
 
     def test_it_holds_what_the_watcher_holds(self):
-        """The lines it copied from the watcher are the watcher's: the reading of ps and of swapinfo."""
+        """The lines it copied from the watcher are the watcher's; the reading of ps and of the time since boot
+        are the watcher's own functions, taken from its text when it runs."""
         tool, vm = TOOL.read_text(), (HERE / 'canary-watch-vm.sh').read_text()
-        for piece in ("ps -o state= -o lstart= -p \"$1\" 2>/dev/null | tr -s ' ' | sed -n 's/^ //; s/ $//; /^Z/d; s/^[^ ]* //p'",
-                      'NR > 1 && $1 != "Total" {if ($2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+$/) bad = 1; t += $2; u += $3}',
+        p = subprocess.run(['dash', '-c', '%s\nTOOL=%s\nown_functions' % (vm[vm.index('own_functions() {'):vm.index('\nask_ps() {')], TOOL)], capture_output=True, text=True)
+        self.assertEqual(re.findall(r'^([a-z_]+)\(\) \{', p.stdout, re.M), ['now', 'number', 'mono', 'near', 'shows', 'proc'], p.stderr)
+        self.assertEqual(p.stdout.count('\n'), sum(tool[tool.index('\n%s() {' % f) + 1:].index('}\n') > 0 and
+                                                    tool[tool.index('\n%s() {' % f) + 1:].split('\n}\n')[0].count('\n') + 2 if not
+                                                    tool[tool.index('\n%s() {' % f) + 1:].split('\n')[0].endswith('}') else 1
+                                                    for f in ('now', 'number', 'mono', 'near', 'shows', 'proc')))
+        for piece in ('NR > 1 && $1 != "Total" {if ($2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+$/) bad = 1; t += $2; u += $3}',
                       'sysctl -n vm.stats.vm.v_swappgsout vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count vm.stats.vm.v_laundry_count hw.pagesize',
                       "sed -n 's/^{ sec = \\([0-9]*\\),.*/\\1/p'"):
             self.assertIn(piece, tool)

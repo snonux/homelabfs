@@ -40,10 +40,20 @@
 # files all end the same way: the dead-man fails the volume, within 130 s.
 #
 # Ended at once, with nfs7-serve.sh fail (SIGUSR1 to the run's daemon, whose
-# PID and command line that tool checks, after this one compared PID and
-# start time with what it saw before): memory at 512 MiB, the dataset over
+# PID and command line that tool checks, after this one compared the PID and
+# when it began with what it saw before): memory at 512 MiB, the dataset over
 # 2.5 GiB, the history at 90%, the end time over, a look that comes 120 s or
-# more after the last heartbeat, or the clock set back by 5 s or more.
+# more after the last heartbeat, the clock set back by 5 s or more, a dead-man
+# that is gone (three looks in a row) or that cannot look (the volume's lock
+# held by one holder for 300 s). If that tool cannot do it within 60 s (the
+# volume's lock is held), the watcher sends the one SIGUSR1 itself, to the
+# process that it has just proven to be the daemon seen first. An end that
+# could not be made is said in watcher/not-ended, and the exit status is 1.
+#
+# A process is known by its PID and by when it began, counted in seconds
+# since boot (the time since boot now, less ps's etimes): a step of the clock
+# moves `ps -o lstart` of every process on FreeBSD, and leaves that
+# (review vk5, W1). The same lstart to the second counts too.
 # The host's memory ends it the same way, with a reason that begins "host:"
 # (Paul, 2026-12-25: a full swap makes FreeBSD kill the largest process,
 # Rocky's bhyve, which must never happen): swap at 75%, or pages going out in
@@ -54,7 +64,7 @@
 # It reads the host; it writes only below /var/tmp/hfs-nfs7-RUN/watcher and,
 # through nfs7-serve.sh, the heartbeat and the one signal. It never touches
 # Rocky, a zfs property, pf, or anything that is not the run's.
-# Exit status: 0 done, 1 failed, 2 refused or usage.
+# Exit status: 0 done, 1 failed (also: the volume could not be ended), 2 refused or usage.
 set -eu
 
 ROOT=
@@ -66,6 +76,12 @@ ASK_S=30              # for an answer of the daemon or of zfs (the plan's limit 
 LATE_S=120            # the dead-man's time: a look that comes later than this after the last heartbeat ends the volume
 JUMP_S=5              # a step of the clock that is said; set back by this much, the run ends
 LONGEST_S=93600       # a run's end is at most 26 h after its first start
+SAME_S=2              # two readings of when one process began differ by at most this
+MISSED=3              # looks in a row without the dead-man: it is gone
+LOCK_LONG_S=300       # the volume's lock held so long by one holder: the dead-man cannot look
+FAIL_S=60             # for nfs7-serve.sh fail; then the watcher's own signal
+END_TRIES=12          # looks, 10 s apart, in which an end is tried
+KILL=/bin/kill
 RSS_MAX=536870912     # 512 MiB
 DATASET_MAX=2684354560 # 2.5 GiB
 OPERATIONS=16384      # the history's limit `operations`
@@ -135,20 +151,55 @@ serve() { /bin/sh "$SERVE" "$@" --run "$RUN" --name "$NAME"; }
 put() {
 	printf '%s\n' "$2" >"$1.new" 2>/dev/null && mv "$1.new" "$1" 2>/dev/null
 }
-# started PID: when that process began, as ps says it; empty if there is none
-# or only its remains (a zombie that nobody has reaped yet).
-started() { ps -o state= -o lstart= -p "$1" 2>/dev/null | tr -s ' ' | sed -n 's/^ //; s/ $//; /^Z/d; s/^[^ ]* //p'; }
+near() { [ $(($1 - $2)) -le "$SAME_S" ] && [ $(($2 - $1)) -le "$SAME_S" ]; }
+# same_start SINCE LSTART: the process that proc has just read began when the
+# one written down did: by the seconds since boot (which a step of the clock
+# leaves where it moves lstart), or by ps's lstart to the second (on a system
+# whose step leaves lstart and moves the other). SINCE must be a number.
+same_start() { number "$1" && { near "$1" "$P_SINCE" || [ "$2" = "$P_LSTART" ]; }; }
+# shows OUT PID: ps's answer OUT has a line of PID.
+shows() { printf '%s\n' "$1" | awk -v p="$2" '$1 == p {f = 1} END {exit !f}'; }
+
+# proc PID: P is `lives`, `gone` (no process, or only a zombie's remains) or
+# `unknown`: ps must show this shell too, so a ps that failed is not read as
+# "gone". P_SINCE: when it began, in seconds since boot; P_LSTART: as ps
+# prints it. A step of the clock changes P_LSTART and not P_SINCE.
+proc() {
+	P=unknown P_SINCE='' P_LSTART=''
+	out=$(ps -o pid= -o state= -o etimes= -o lstart= -p "$1,$$" 2>/dev/null) || true
+	pm=$(mono)
+	shows "$out" "$$" || return 0
+	line=$(printf '%s\n' "$out" | awk -v p="$1" '$1 == p {print; exit}')
+	# shellcheck disable=SC2086
+	set -- $line
+	if [ $# -lt 3 ]; then P=gone; return 0; fi
+	case $2 in Z*) P=gone; return 0 ;; esac
+	e=$3
+	shift 3
+	number "${e#-}" && [ -n "$pm" ] || return 0
+	P=lives P_SINCE=$((pm - e)) P_LSTART=$*
+}
 
 # --- one watcher at a time ---------------------------------------------------
 
-# The lock is the directory $W/lock; lock/owner holds the PID and the start
-# time of the watcher. A watcher lives if that PID still began then: a PID
-# that another process got later is not it.
-owner_lives() {
-	owner=$(cat "$W/lock/owner" 2>/dev/null) || return 1
-	pid=${owner%%|*}
-	number "$pid" || return 1
-	[ -n "${owner#*|}" ] && [ "$(started "$pid")" = "${owner#*|}" ]
+# The lock is the directory $W/lock; lock/owner holds the watcher's PID and
+# when it began (seconds since boot, and as ps prints it). owner_state: O is `lives`, `gone` (no
+# owner, no such process, or that PID began at another time: another process
+# got it later) or `unknown`. Only `gone` lets a start clear the lock: a
+# second watcher never takes the lock of one that may live (review vk5, W1).
+owner_state() {
+	O=unknown OPID=''
+	owner=$(cat "$W/lock/owner" 2>/dev/null) || { O=gone; return 0; }
+	OPID=${owner%%|*}
+	number "$OPID" || return 0
+	proc "$OPID"
+	case $P in
+	gone) O=gone ;;
+	lives)
+		rest=${owner#*|}
+		if ! number "${rest%%|*}"; then O=unknown; elif same_start "${rest%%|*}" "${rest#*|}"; then O=lives; else O=gone; fi
+		;;
+	esac
 }
 # clear_lock: remove the lock of a watcher that is gone. Only `start` does it,
 # one at a time (lock.break). A lock without an owner is never removed here:
@@ -156,19 +207,29 @@ owner_lives() {
 clear_lock() {
 	[ -d "$W/lock" ] || return 0
 	[ -f "$W/lock/owner" ] || refuse "$W/lock has no owner: a watcher is starting, or one died while it started; look, then remove the directory by hand"
-	! owner_lives || refuse "a watcher of $RUN runs (PID $(cat "$W/lock/owner" | cut -d'|' -f1))"
+	owner_state
+	[ "$O" != lives ] || refuse "a watcher of $RUN runs (PID $OPID)"
+	[ "$O" = gone ] || refuse "whether the watcher of $W/lock (PID $OPID) lives is not known: its lock stays; look, then remove the directory by hand"
 	mkdir "$W/lock.break" 2>/dev/null || refuse "$W/lock.break exists: another start clears the lock, or one died doing it; look, then remove it by hand"
-	if ! owner_lives; then
+	owner_state
+	if [ "$O" = gone ]; then
 		rm -f "$W/lock/owner"
 		rmdir "$W/lock"
 	fi
 	rmdir "$W/lock.break"
 }
+# take_lock: when this shell began is asked up to five times: one reading
+# that fails ends nothing (review vk5, W3).
 take_lock() {
 	mkdir "$W/lock" 2>/dev/null || refuse "a watcher of $RUN holds $W/lock"
-	put "$W/lock/owner" "$$|$(started $$)" || {
+	i=0
+	while proc $$ && [ "$P" != lives ] && [ "$i" -lt 4 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	[ "$P" = lives ] && put "$W/lock/owner" "$$|$P_SINCE|$P_LSTART" || {
 		rmdir "$W/lock" 2>/dev/null || true
-		refuse "$W/lock/owner cannot be written"
+		refuse "$W/lock/owner cannot be written, or when this watcher began cannot be read"
 	}
 }
 
@@ -180,15 +241,13 @@ field() { printf '%s\n' "$STATUS" | sed -n "s/^$1 //p" | head -n 1; }
 kib() { number "$1" && echo $(($1 * 1024)) || echo null; }
 
 # look_daemon: ALIVE (yes, no or null), PID, LIFE, RSS and SERVING (true,
-# false or null) from one answer of nfs7-serve.sh status; BEGAN, when that
-# process started, from ps.
+# false or null) from one answer of nfs7-serve.sh status.
 look_daemon() {
-	ALIVE=null PID='' LIFE='' RSS=null SERVING=null BEGAN=''
+	ALIVE=null PID='' LIFE='' RSS=null SERVING=null
 	STATUS=$(timeout "$ASK_S" /bin/sh "$SERVE" status --run "$RUN" --name "$NAME" 2>/dev/null) || return 0
 	case $(field ALIVE) in
 	"yes PID "*)
 		ALIVE=yes PID=$(field ALIVE | cut -d' ' -f3)
-		! number "$PID" || BEGAN=$(started "$PID")
 		;;
 	no) ALIVE=no SERVING=false ;;
 	*) return 0 ;;
@@ -255,17 +314,59 @@ look_dataset() {
 	return 0
 }
 
-# same_daemon: the PID is the one seen first in this lifetime, begun at the
-# same time. A new lifetime (the driver started the daemon again) is seen new.
-same_daemon() {
-	[ "$ALIVE" = yes ] && number "$PID" && [ -n "$LIFE" ] || return 1
-	began=$(started "$PID")
-	[ -n "$began" ] || return 1
-	seen=$(cat "$W/daemon.seen" 2>/dev/null) || seen=''
+# identity: SAME is `yes` (the PID is the one seen first in this lifetime,
+# begun at the same time since boot), `no`, `unknown` (ps or the time since
+# boot gave no answer) or `unwritten`. A new lifetime (the driver started the
+# daemon again) is seen new. BEGAN: when it began as ps said it at the first
+# look, so that a step of the clock does not make a new daemon of it.
+identity() {
+	SAME=no BEGAN=''
+	[ "$ALIVE" = yes ] && number "$PID" && [ -n "$LIFE" ] || return 0
+	proc "$PID"
+	case $P in gone) return 0 ;; unknown) SAME=unknown; return 0 ;; esac
+	BEGAN=$P_LSTART seen=''
+	if [ -f "$W/daemon.seen" ]; then
+		seen=$(cat "$W/daemon.seen" 2>/dev/null) || seen=''
+		[ -n "$seen" ] || { SAME=unknown; return 0; }
+	fi
 	case $seen in
-	"$LIFE|"*) [ "$seen" = "$LIFE|$PID|$began" ] ;;
-	*) put "$W/daemon.seen" "$LIFE|$PID|$began" ;;
+	"$LIFE|"*)
+		rest=${seen#*|}
+		spid=${rest%%|*} rest=${rest#*|}
+		if [ "$spid" = "$PID" ] && same_start "${rest%%|*}" "${rest#*|}"; then SAME=yes BEGAN=${rest#*|}; fi
+		;;
+	*) if put "$W/daemon.seen" "$LIFE|$PID|$P_SINCE|$P_LSTART"; then SAME=yes; else SAME=unwritten; fi ;;
 	esac
+}
+
+# look_deadman: DEADMAN is `yes`, `no` (not there in MISSED looks in a row) or
+# null (ps gave no answer, or it was not there in fewer looks). Without it
+# nobody ends the canary when the watcher dies (review vk5, W7). It is only
+# read: the PID of $VOL/deadman.pid and its command line.
+look_deadman() {
+	DEADMAN=null DM=$(cat "$VOL/deadman.pid" 2>/dev/null) || DM=''
+	if number "$DM"; then
+		out=$(ps -o pid= -o state= -o command= -p "$DM,$$" 2>/dev/null) || true
+		shows "$out" "$$" || return 0
+		if printf '%s\n' "$out" | awk -v p="$DM" '$1 == p && $2 !~ /^Z/' | grep -qF -- "nfs7-serve.sh deadman --run $RUN --name $NAME"; then
+			DEADMAN=yes DM_MISSED=0
+			return 0
+		fi
+	fi
+	DM_MISSED=$((DM_MISSED + 1))
+	[ "$DM_MISSED" -lt "$MISSED" ] || DEADMAN=no
+}
+
+# look_lock M: BLIND, the seconds for which one holder other than the dead-man
+# has held the volume's lock: the dead-man skips every look meanwhile.
+look_lock() {
+	BLIND=0
+	if [ ! -d "$VOL/lock" ]; then LOCK_HOLDER=''; return 0; fi
+	holder=$(cat "$VOL/lock/pid" 2>/dev/null) || holder=''
+	holder=${holder:-none}
+	if [ "$holder" = "$DM" ]; then LOCK_HOLDER=''; return 0; fi
+	if [ "$holder" != "$LOCK_HOLDER" ] || [ -z "$LOCK_SINCE" ]; then LOCK_HOLDER=$holder LOCK_SINCE=$1; return 0; fi
+	[ -z "$1" ] || BLIND=$(($1 - LOCK_SINCE))
 }
 
 # broken: the limit that a read value breaks, or nothing.
@@ -276,6 +377,9 @@ broken() {
 	# The host's own limits come last: what HomelabFS broke is said first.
 	if swap_at "$SWAP_END"; then echo "host: swap $SWAP of $SWAP_TOTAL bytes in use, $SWAP_END% or more"; fi
 	if [ "$STEADY" -ge "$STEADY_MINUTES" ]; then echo "host: pages went out to swap in each of the last $STEADY minutes with under $LOW_FREE bytes free"; fi
+	# And the guard's own: without the dead-man nothing ends a canary whose watcher dies.
+	if [ "$DEADMAN" = no ]; then echo "the dead-man of the volume is gone (not seen in $MISSED looks): nobody would end the canary if the watcher died"; fi
+	if [ "$BLIND" -ge "$LOCK_LONG_S" ]; then echo "the volume's lock is held for $BLIND s (PID $LOCK_HOLDER): the dead-man cannot look"; fi
 }
 # swap_at PERCENT: so much of f3's swap is in use.
 swap_at() {
@@ -290,32 +394,75 @@ unknown() {
 	for v in "memory $RSS" "history $HISTORY" "dataset $USED" "swap $SWAP" "swap-total $SWAP_TOTAL" "swapped-out $SWAP_OUT" "free $FREE"; do
 		[ "${v#* }" != null ] || { echo "${v% *} is not known"; return 0; }
 	done
-	same_daemon || echo "PID $PID is not the daemon that was seen first in $LIFE, or the watcher's files cannot be written"
+	case $SAME in
+	no) echo "PID $PID is not the daemon that was seen first in $LIFE"; return 0 ;;
+	unknown) echo "whether PID $PID is the daemon seen first in $LIFE is not known: ps or the time since boot gave no answer"; return 0 ;;
+	unwritten) echo "watcher/daemon.seen cannot be written"; return 0 ;;
+	esac
+	[ "$DEADMAN" = yes ] || echo "the dead-man of the volume was not seen"
 }
 
 # --- the end ------------------------------------------------------------------
 
 # end_volume WHY: once. The volume is failed by the reviewed tool, which
 # checks the PID and its command line itself and holds the volume's lock; this
-# one first compares the PID and its start time with what it saw before, and
-# sends nothing if the dead-man has acted or the process is another one.
+# one first proves that the PID is the process seen first. A watcher that ends
+# always says why and acts (review vk5, W1, W8): it tries at END_TRIES looks
+# until the signal is sent, the dead-man has acted or no daemon is alive; if
+# the tool cannot (the volume's lock is held), it sends the signal itself.
+# 1: nothing of that; watcher/not-ended says so.
 end_volume() {
 	note "END $1"
-	put "$W/ended" "$(stamp) $1" || true
+	put "$W/ended" "$(stamp) $1" || note "watcher/ended could not be written"
+	tries=1
+	until end_try; do
+		[ "$tries" -lt "$END_TRIES" ] || {
+			note "NOT ENDED after $tries looks: $1"
+			put "$W/not-ended" "$(stamp) the volume could not be ended ($SAID): $1" || true
+			return 1
+		}
+		tries=$((tries + 1))
+		sleep "$TICK_S"
+	done
+}
+
+# end_try: one try; 0 when nothing is left to do. SAID: why not.
+end_try() {
 	# A new look right before the signal; with no answer, what the last one saw.
 	was="$ALIVE|$PID|$LIFE"
 	look_daemon
 	[ "$ALIVE" != null ] || { ALIVE=${was%%|*} LIFE=${was##*|} PID=${was#*|}; PID=${PID%|*}; }
+	identity
 	life=$(cat "$VOL/current" 2>/dev/null) || life=''
 	if [ -f "$VOL/life-$life/deadman.fired" ]; then
 		note "the dead-man has failed the volume already: no signal"
-	elif ! same_daemon; then
-		note "no signal: the daemon is not alive, or PID ${PID:-?} is not the process seen first in ${LIFE:-this lifetime}; the dead-man acts"
-	elif serve fail --apply >>"$W/watcher.log" 2>&1; then
+	elif [ "$ALIVE" = no ]; then
+		note "no daemon of the run is alive: nothing to end"
+	elif [ "$SAME" != yes ]; then
+		said="no signal: PID ${PID:-?} is not proven to be the process seen first in ${LIFE:-this lifetime} ($SAME)"
+		[ "$said" = "${SAID-}" ] || note "$said"
+		SAID=$said
+		return 1
+	elif timeout "$FAIL_S" /bin/sh "$SERVE" fail --run "$RUN" --name "$NAME" --apply >>"$W/watcher.log" 2>&1; then
 		note "nfs7-serve.sh fail: sent"
 	else
-		note "nfs7-serve.sh fail was refused or failed: the dead-man acts"
+		SAID="nfs7-serve.sh fail was refused or failed, and the watcher's own signal was not sent"
+		note "nfs7-serve.sh fail was refused, failed or took over $FAIL_S s: the watcher's own signal"
+		own_signal
 	fi
+}
+
+# own_signal: the second way (review vk5, W8), when the tool cannot take the
+# volume's lock. SIGUSR1 to the one PID that was just proven to be the daemon
+# seen first, of a run lifetime whose ready line has fail_for_good (without
+# that, SIGUSR1 would end the process). Nothing else of the host is touched.
+own_signal() {
+	case $(field LIFETIME) in *" MODE run") ;; *) note "no signal: the lifetime is no run lifetime, or status gave no answer"; return 1 ;; esac
+	case $(field READY) in *'"fail_for_good":true'*) ;; *) note "no signal: the lifetime's ready line has no fail_for_good"; return 1 ;; esac
+	identity
+	[ "$SAME" = yes ] || { note "no signal: PID $PID is not proven to be the process seen first ($SAME)"; return 1; }
+	"$KILL" -USR1 "$PID" 2>>"$W/watcher.log" || { note "SIGUSR1 to PID $PID failed"; return 1; }
+	note "SIGUSR1 to PID $PID ($LIFE, begun $BEGAN) by the watcher itself"
 }
 
 # minute GOOD: one line of minutes.jsonl; 1 if the disk did not take it. The
@@ -337,9 +484,9 @@ minute() {
 over() {
 	if [ "$1" -ge "$END" ]; then echo "the end time $END is over"; return 0; fi
 	if [ -z "$2" ]; then return 0; fi
-	if [ "$2" -ge "$M_END" ]; then echo "the run's time is over by the time since boot"; return 0; fi
+	if [ -n "$M_END" ] && [ "$2" -ge "$M_END" ]; then echo "the run's time is over by the time since boot"; return 0; fi
 	if [ "$3" -le "-$JUMP_S" ]; then echo "the clock was set back by ${3#-} s: the dead-man would wait that much longer"; return 0; fi
-	if [ $(($2 - M_BEAT)) -ge "$LATE_S" ]; then echo "no heartbeat for $(($2 - M_BEAT)) s: the dead-man's $LATE_S s have passed"; fi
+	if [ -n "$M_BEAT" ] && [ $(($2 - M_BEAT)) -ge "$LATE_S" ]; then echo "no heartbeat for $(($2 - M_BEAT)) s: the dead-man's $LATE_S s have passed"; fi
 }
 
 # judge T M JUMP: WHY (what ends the run, or empty), GAP (what could not be
@@ -364,30 +511,46 @@ judge() {
 }
 
 # beat: the heartbeat of a good look. The time again, right before it: a look
-# that was held (SIGSTOP, a slow disk) past the dead-man's time gives none.
+# that was held (SIGSTOP, a slow disk) past the dead-man's time gives none,
+# and none without the time since boot (not known; nothing ends by it).
 beat() {
 	m=$(mono)
+	[ -n "$m" ] || { note "no heartbeat: the time since boot cannot be read"; return 0; }
 	why=$(over "$(now)" "$m" 0)
 	if [ -n "$why" ]; then
-		end_volume "$why"
+		end_volume "$why" || CODE=1
 		return 1
 	fi
 	if serve heartbeat --apply >/dev/null 2>&1; then M_BEAT=$m; fi
 }
 
+# since_boot M: what counts from the first time since boot that could be read
+# (review vk5, W3: a reading that fails is not 0).
+since_boot() {
+	[ -n "$1" ] || return 0
+	[ -n "$M_BEAT" ] || M_BEAT=$1
+	[ -n "$M_END" ] || M_END=$(($1 + END - t))
+	[ -n "$M_MINUTE" ] || M_MINUTE=$(($1 + MINUTE_S))
+}
+
 # tick: one look. It returns 1 when the watcher is done.
 tick() {
 	t=$(now) m=$(mono) jump=0
-	if [ -n "$m" ] && [ -n "$M_LAST" ]; then
-		jump=$(((t - T_LAST) - (m - M_LAST)))
+	if [ -n "$m" ] && [ -n "$M_LAST" ] && [ -n "$T_M" ]; then
+		jump=$(((t - T_M) - (m - M_LAST)))
 		[ "${jump#-}" -lt "$JUMP_S" ] || note "the clock jumped by $jump s"
 	fi
-	T_LAST=$t M_LAST=$m due=0
+	due=0
+	[ -z "$m" ] || M_LAST=$m T_M=$t
+	since_boot "$m"
 	if [ -z "$m" ] || [ "$m" -ge "$M_MINUTE" ] || [ -z "$GOOD_LAST" ]; then due=1; fi
 	look_daemon
+	identity
 	look_history
 	look_dataset
 	look_host "$due"
+	look_deadman
+	look_lock "$m"
 	judge "$t" "$m" "$jump"
 	# A line every minute, and at every look whose heartbeat is not the last look's.
 	if [ "$due" = 1 ] || [ "$good" != "$GOOD_LAST" ]; then
@@ -398,7 +561,7 @@ tick() {
 	GOOD_LAST=$good
 	put "$W/state" "$(stamp) heartbeat=$good ${why:-${gap:-good}}" || good=false
 	if [ -n "$why" ]; then
-		end_volume "$why"
+		end_volume "$why" || CODE=1
 		return 1
 	fi
 	[ "$good" != true ] || beat || return 1
@@ -414,12 +577,14 @@ run() {
 	trap 'rm -f "$W/lock/owner"; rmdir "$W/lock" 2>/dev/null; exit 0' TERM INT
 	m=$(mono) t=$(now)
 	[ -n "$m" ] || note "the time since boot cannot be read: no heartbeat"
-	OUT_LAST='' STEADY=0 SWAP=null SWAP_TOTAL=null FREE=null
-	T_LAST=$t M_LAST=$m M_BEAT=${m:-0} GAP_SAID='' GOOD_LAST='' M_MINUTE=$((${m:-0} + MINUTE_S)) M_END=$((${m:-0} + END - t))
+	OUT_LAST='' STEADY=0 SWAP=null SWAP_TOTAL=null FREE=null DM_MISSED=0 LOCK_HOLDER='' LOCK_SINCE='' CODE=0
+	T_M=$t M_LAST=$m M_BEAT='' GAP_SAID='' GOOD_LAST='' M_MINUTE='' M_END=''
+	since_boot "$m"
 	note "watcher $$ started: end $END, dataset $DATASET"
 	while tick; do sleep "$TICK_S"; done
 	rm -f "$W/lock/owner"
 	rmdir "$W/lock" 2>/dev/null || true
+	return "$CODE"
 }
 
 # --- the driver's actions -----------------------------------------------------
@@ -438,15 +603,21 @@ start() {
 	[ -f "$W/end" ] || [ $((END - $(now))) -le "$LONGEST_S" ] || refuse "the end time is more than $LONGEST_S s away"
 	say "+ watcher of $RUN until $END ($(date -u -r "$END" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "epoch $END")), dataset $DATASET: daemon(8) /bin/sh $SELF run"
 	[ "$APPLY" = 1 ] || return 0
+	DM_MISSED=0
+	look_deadman
+	[ "$DEADMAN" = yes ] || refuse "no dead-man of $VOL is seen (nfs7-serve.sh start starts it): nobody would read the watcher's heartbeat"
 	mkdir -p -m 0700 "$W" "$W/metrics"
 	clear_lock
 	rm -f "$W/stop"
 	put "$W/end" "$END" && put "$W/dataset" "$DATASET" || refuse "$W cannot be written"
 	daemon -f -p "$W/daemon.pid" -o "$W/watcher.out" /bin/sh "$SELF" run --run "$RUN" --name "$NAME" --apply
 	i=0
-	while [ "$i" -lt 50 ] && ! owner_lives; do sleep 0.1; i=$((i + 1)); done
-	owner_lives || { say "FAIL the watcher did not start (see $W/watcher.out)" >&2; exit 1; }
-	say "PASS watcher $(cut -d'|' -f1 "$W/lock/owner") of $RUN runs"
+	while owner_state && [ "$O" != lives ] && [ "$i" -lt 50 ]; do
+		sleep 0.1
+		i=$((i + 1))
+	done
+	[ "$O" = lives ] || { say "FAIL the watcher did not start (see $W/watcher.out)" >&2; exit 1; }
+	say "PASS watcher $OPID of $RUN runs"
 }
 
 stop() {
@@ -455,8 +626,8 @@ stop() {
 	[ -d "$W" ] || refuse "no watcher directory $W"
 	: >"$W/stop"
 	i=0
-	while owner_lives; do
-		[ "$i" -lt $((TICK_S + 3 * ASK_S + 10)) ] || { say "FAIL the watcher still runs" >&2; exit 1; }
+	while owner_state && [ "$O" != gone ]; do
+		[ "$i" -lt $((TICK_S + 3 * ASK_S + 10)) ] || { say "FAIL the watcher still runs, or whether it does is not known ($O)" >&2; exit 1; }
 		sleep 1
 		i=$((i + 1))
 	done
@@ -465,7 +636,9 @@ stop() {
 
 finish() {
 	[ -f "$MINUTES" ] || refuse "no $MINUTES"
-	! owner_lives || refuse "a watcher of $RUN runs: stop it first"
+	owner_state
+	[ "$O" != lives ] || refuse "a watcher of $RUN runs: stop it first"
+	[ "$O" = gone ] || refuse "whether the watcher of $W/lock lives is not known: look first"
 	[ ! -d "$W/lock" ] || refuse "$W/lock is there: a watcher died; its last line may be cut"
 	! tail -n 1 "$MINUTES" | grep -q '^{"end":' || refuse "$MINUTES has its end line"
 	[ -z "$(tail -c 1 "$MINUTES")" ] || refuse "$MINUTES ends in a cut line: it stays as it is, and the evaluator says so"
@@ -476,10 +649,12 @@ finish() {
 }
 
 status() {
-	say "WATCHER $(if owner_lives; then echo "runs PID $(cut -d'|' -f1 "$W/lock/owner")"; elif [ -d "$W/lock" ]; then echo "died (its lock is left)"; else echo no; fi)"
+	owner_state
+	say "WATCHER $(if [ "$O" = lives ]; then echo "runs PID $OPID"; elif [ "$O" = unknown ]; then echo "not known (its lock is there)"; elif [ -d "$W/lock" ]; then echo "died (its lock is left)"; else echo no; fi)"
 	say "END $(cat "$W/end" 2>/dev/null || echo -) NOW $(now)"
 	say "STATE $(cat "$W/state" 2>/dev/null || echo -)"
 	say "ENDED $(cat "$W/ended" 2>/dev/null || echo no)"
+	say "NOTENDED $(cat "$W/not-ended" 2>/dev/null || echo no)"
 	say "READONLY $(cat "$W/read-only" 2>/dev/null || echo no)"
 	say "SWAPWARNING $(cat "$W/swap-warning" 2>/dev/null || echo no)"
 	say "LAST $(tail -n 1 "$MINUTES" 2>/dev/null || echo -)"
