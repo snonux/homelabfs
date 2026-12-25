@@ -77,7 +77,7 @@ func TestReopeningGrants(t *testing.T) {
 		}
 		return err
 	}
-	read(coord.ErrUnavailable, 2)
+	_ = read(coord.ErrUnavailable, 2)
 	if !all[0].closed.Load() || all[1].closed.Load() {
 		t.Fatal("not the old client is closed")
 	}
@@ -88,7 +88,7 @@ func TestReopeningGrants(t *testing.T) {
 	next = nil
 	for _, err := range []error{nil, coord.ErrDenied, coord.ErrNotFound, context.Canceled} {
 		all[1].err = err
-		read(err, 2)
+		_ = read(err, 2)
 	}
 	if err := errors.Join(g.Close(), (*reopeningGrants)(nil).Close()); err != nil || !all[1].closed.Load() {
 		t.Fatal(err)
