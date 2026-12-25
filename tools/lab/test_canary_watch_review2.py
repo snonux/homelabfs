@@ -268,7 +268,7 @@ class DeadMan(tw.Real):
             signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
             resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
         self.beat()
-        p = subprocess.Popen(['dash', str(self.rundir / 'bin/nfs7-serve.sh'), 'deadman', '--run', tw.RUN, '--name', tw.NAME, '--apply'],
+        p = subprocess.Popen([*tw.SH, str(self.rundir / 'bin/nfs7-serve.sh'), 'deadman', '--run', tw.RUN, '--name', tw.NAME, '--apply'],
                              env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=no_bytes)
         self.addCleanup(p.wait)
         self.addCleanup(p.kill)

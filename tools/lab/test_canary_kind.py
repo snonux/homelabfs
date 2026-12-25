@@ -35,6 +35,14 @@ import test_vc5_zc5_review as vz
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 OLD = HERE / 'testdata/canary-kind-old-names.json'
+# What the proof before every signal changed for the old names too (review vk5, X1, X10 and Y3, the operator's
+# requirement of 2026-12-25: no signal on f3 without it): the host calls of four actions of nfs7-serve.sh, and two
+# files in a lifetime that hold when it began. Each with its digest; every other piece is as on main.
+PROOF = HERE / 'testdata/canary-kind-proof.json'
+
+
+def as_wanted():
+    return dict(json.loads(OLD.read_text()), **json.loads(PROOF.read_text()))
 RUN, C = T.RUN, 'canary-20261218-r1'
 CR = 'canary-20261224-r1'
 
@@ -45,8 +53,12 @@ class OldNames(unittest.TestCase):
     def test_every_piece_is_as_on_main(self):
         """One SHA-256 per piece. A difference names the part, the step and what
         of it; to read it: canary_kind_record.py --text, here and on origin/main."""
-        want, got = json.loads(OLD.read_text()), rec.digests(rec.record(HERE))
-        self.assertGreater(len(want), 600)
+        old, want, got = json.loads(OLD.read_text()), as_wanted(), rec.digests(rec.record(HERE))
+        self.assertGreater(len(old), 600)
+        proof = json.loads(PROOF.read_text())
+        self.assertEqual(sorted(re.sub(r'^serve/steps/\d+ (\S+) .*/(calls|[^/]+)$', r'\1 \2', p) for p in proof),
+                         ['fail calls', 'start calls', 'status calls', 'stop calls', 'stop launched.since', 'stop server.since'])
+        self.assertEqual([p for p in proof if p in old and not p.endswith('/calls')], [], 'only host calls of the old record may differ')
         self.assertEqual(sorted(got), sorted(want), 'the recorded pieces are not the same list')
         self.assertEqual([p for p in want if got[p] != want[p]], [])
 
@@ -58,7 +70,7 @@ class OldNames(unittest.TestCase):
         text = (HERE / 'nfs7-serve.sh').read_text()
         self.assertIn("canary-*) MORE_KEYS=',\"metrics\":true'", text)
         (lab / 'nfs7-serve.sh').write_text(text.replace('canary-*) MORE_KEYS=', '*) MORE_KEYS=', 1))
-        want, got = json.loads(OLD.read_text()), rec.digests(rec.record(lab, {'serve': rec.serve}))
+        want, got = as_wanted(), rec.digests(rec.record(lab, {'serve': rec.serve}))
         changed = [p for p in got if got[p] != want[p]]
         self.assertTrue(any(p.endswith('config.json') for p in changed), changed)
 

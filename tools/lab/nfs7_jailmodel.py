@@ -380,7 +380,12 @@ def ps_jid(s, a):
     at = [i for i, x in enumerate(a) if x.endswith('=')].index(a.index('jid='))
     real = [x for i, x in enumerate(a) if x != 'jid=' and not (x == '-o' and a[i + 1] == 'jid=')]
     out = subprocess.run(['/bin/ps'] + real, capture_output=True, text=True).stdout
-    for line in out.splitlines():
+    lines = out.splitlines()
+    if os.path.exists(FAKE + '/ps-names-twice'):
+        # A ps that prints a row for every time a PID is named in -p (some do; this machine's may not).
+        named = real[real.index('-p') + 1].split(',')
+        lines = [l for l in lines for _ in range(named.count(l.split()[0]))]
+    for line in lines:
         f = line.split(None, at)
         try:
             env = open('/proc/%s/environ' % f[0], 'rb').read().split(b'\0')

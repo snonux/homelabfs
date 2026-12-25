@@ -229,7 +229,11 @@ proved() {
 	jail_up || return 1
 	pv_m=$(mono)
 	[ -n "$pv_m" ] || return 1
-	pv_out=$(ps -ww -o pid= -o ppid= -o etimes= -o jid= -o uid= -o command= -p "$1${3:+,$3},$$" 2>/dev/null) || true
+	# No PID is named twice: some ps print a row for each naming, and two
+	# rows of one PID are no proof.
+	pv_k=${3-}
+	[ "$pv_k" != "$1" ] || pv_k=''
+	pv_out=$(ps -ww -o pid= -o ppid= -o etimes= -o jid= -o uid= -o command= -p "$1${pv_k:+,$pv_k},$$" 2>/dev/null) || true
 	# The time since boot before and after ps (review vk5, Y5): on a host
 	# that swaps ps takes seconds, and the age it shows is of some moment
 	# between the two. Over SLOW_S between them is no reading.
