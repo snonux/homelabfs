@@ -1,15 +1,19 @@
 package normalnode
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"sync/atomic"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
 	"git.buetow.org/homelabfs/internal/retention"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // Task 8l5: what the releases of a node that wait hold of its room (trim_hold.go), after L2 and L3
@@ -36,7 +40,7 @@ func (c *catchUpWorld) countedDisk(m int) *countedDisk {
 		switch {
 		case frameFile.MatchString(op):
 			d.lowest.Store(min(d.lowest.Load(), d.free.Add(^uint64(smallFile-1))))
-		case len(op) > 7 && op[:7] == "unlink " && frameFile.MatchString("rename " + op[7:]):
+		case len(op) > 7 && op[:7] == "unlink " && frameFile.MatchString("rename "+op[7:]):
 			d.free.Add(smallFile)
 		}
 		free.Store(d.free.Load())
@@ -113,7 +117,7 @@ func TestTwoLowNodesFreeEachOther(t *testing.T) {
 	t.Logf("C lacks %d frames of B and B %d of C; free above the slot: B %d files, C %d", w.ahead(roleB, roleC), w.ahead(roleC, roleB),
 		(b.free.Load()-b.room.slot)/smallFile, (c.free.Load()-c.room.slot)/smallFile)
 	var pb, pc gcPass
-	for n := 0; n < 200 && !(w.trimmedAt(roleB) && w.trimmedAt(roleC)); n++ {
+	for n := 0; n < 200 && (!w.trimmedAt(roleB) || !w.trimmedAt(roleC)); n++ {
 		if !w.trimmedAt(roleB) {
 			pb = w.passAt(roleB)
 		}
@@ -176,13 +180,16 @@ func TestReleasesThatWaitAreCounted(t *testing.T) {
 
 // B is low, lacks the last frames of C, and is restarted with a power loss, still low. A has
 // confirmed more of C's stream than B holds, and what B knew of A's older checkpoints was in
-// memory.
+// memory. A wrote a frame of its own after them, so they are frames in B's copy of A's stream:
+// a checkpoint is not sent alone, an owed frame takes it along.
 //
-// B must trim its copy all the same, without more disk: A's older checkpoint is a frame in B's
-// copy of A's stream.
+// B must trim its copy all the same, without more disk. (Without that frame of A it still
+// waits: the spec names it as open.)
 func TestALowNodeTrimsItsCopyAfterARestart(t *testing.T) {
 	w := newTrimWorld(t, 8120)
 	free, room := w.lowNode(roleB)
+	w.write(roleA, 1)
+	w.until("A's checkpoints at B", func() bool { return w.ahead(roleA, roleB) == 0 })
 	free.Store(room.kept())
 	w.write(roleC, 3)
 	for range 20 {
@@ -195,6 +202,7 @@ func TestALowNodeTrimsItsCopyAfterARestart(t *testing.T) {
 	}
 	w.relaunch(true)
 	w.svc[roleB].roles.room = room
+	w.lookedAtAll(roleB)
 	var p gcPass
 	for n := 0; n < 100 && !w.trimmed(s); n++ {
 		p = w.pass(s)
@@ -206,5 +214,144 @@ func TestALowNodeTrimsItsCopyAfterARestart(t *testing.T) {
 	}
 	if !w.trimmed(s) {
 		t.Errorf("a node restarted while low does not trim its copy: err %v, blocked %v", p.err, p.blocked)
+	}
+}
+
+// The limits of trim_hold.go in plain numbers of small files above the slot, to the byte: what
+// each waiting release adds, and what a node whose release waits for the others gives up.
+func TestTrimHoldInNumbers(t *testing.T) {
+	var free uint64
+	d := newDiskRoom(func(context.Context) (vfs.Space, error) { return vfs.Space{Free: free}, nil }, simLimits)
+	ctx := t.Context()
+	for _, c := range []struct {
+		name  string
+		h     trimHold
+		files uint64
+		ask   func(heldRoom) bool
+	}{
+		{"a release, none waits", trimHold{}, 3, func(r heldRoom) bool { return r.sparesTrim(ctx, ownRelease) }},
+		{"a release beside two", trimHold{owed: 2}, 7, func(r heldRoom) bool { return r.sparesTrim(ctx, ownRelease) }},
+		{"a release beside one that helps", trimHold{owed: 1, helps: true}, 5, func(r heldRoom) bool { return r.sparesTrim(ctx, ownRelease) }},
+		{"a checkpoint", trimHold{}, 4, func(r heldRoom) bool { return r.sparesCheckpoint(ctx, true) }},
+		{"a checkpoint, one is owed", trimHold{owed: 1}, 6, func(r heldRoom) bool { return r.sparesCheckpoint(ctx, true) }},
+		{"a checkpoint, one waits", trimHold{owed: 1, helps: true}, 3, func(r heldRoom) bool { return r.sparesCheckpoint(ctx, true) }},
+		{"a copied release", trimHold{}, 5, func(r heldRoom) bool { return r.sparesCopy(ctx, 2048, receiver.CopiedRelease) }},
+		{"a copied release, one waits", trimHold{owed: 1, helps: true}, 4, func(r heldRoom) bool { return r.sparesCopy(ctx, 2048, receiver.CopiedRelease) }},
+		{"a copied checkpoint", trimHold{}, 10, func(r heldRoom) bool { return r.sparesCopy(ctx, 2048, receiver.CopiedCheckpoint) }},
+		{"a copied checkpoint, one waits", trimHold{owed: 1, helps: true}, 5, func(r heldRoom) bool { return r.sparesCopy(ctx, 2048, receiver.CopiedCheckpoint) }},
+		{"a copied checkpoint, two wait", trimHold{owed: 2, helps: true}, 7, func(r heldRoom) bool { return r.sparesCopy(ctx, 2048, receiver.CopiedCheckpoint) }},
+	} {
+		free = d.slot + c.files*smallFile - 1
+		low := c.ask(d.with(c.h))
+		free++
+		if low || !c.ask(d.with(c.h)) {
+			t.Errorf("%s: %v one byte below %d files, %v at them", c.name, low, c.files, c.ask(d.with(c.h)))
+		}
+	}
+	// A node that does not know its releases yet lets nothing below what is kept.
+	free = d.kept() + smallFile - 1
+	unknown := d.with(trimHold{unknown: true})
+	if unknown.sparesTrim(ctx, ownRelease) || unknown.sparesCheckpoint(ctx, true) || unknown.sparesCopy(ctx, 2048, receiver.CopiedRelease) || unknown.release(ctx) == nil {
+		t.Error("a node that has not looked at its streams goes below what is kept")
+	}
+	// One release at a time below what is kept, and a refusal says which rule it was.
+	for h, want := range map[trimHold]string{{owed: 1}: "another release of this node waits", {unknown: true}: "no pass has looked", {}: ""} {
+		free = d.kept() + smallFile - 1
+		err := d.with(h).release(ctx)
+		if (want == "") != (err == nil) || err != nil && (!errors.Is(err, ErrWriteFloor) || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%+v below what is kept: %v", h, err)
+		}
+		free++
+		if err := d.with(h).release(ctx); err != nil {
+			t.Errorf("%+v at what is kept: %v", h, err)
+		}
+	}
+	free = d.slot + 3*smallFile - 1
+	if err := d.with(trimHold{}).release(ctx); !errors.Is(err, ErrWriteFloor) || !strings.Contains(err.Error(), "waits for room") {
+		t.Errorf("no room: %v", err)
+	}
+	if (*diskRoom)(nil).with(trimHold{unknown: true, owed: 9}).release(ctx) != nil {
+		t.Error("a node without a floor refuses")
+	}
+}
+
+// What the passes find of a release decides what is held: it waits from the pass that finds it
+// undischarged, stays owed when a later pass ends otherwise, and is gone with its unlinks. A new
+// release of the same stream does not count its own predecessor.
+func TestReleasesAreNotedByThePasses(t *testing.T) {
+	c := &CatchUp{trims: map[record.OriginStream]*RetentionObservation{}, releases: map[record.OriginStream]releaseState{}}
+	s1, s2 := record.OriginStream{Epoch: 1}, record.OriginStream{Epoch: 2}
+	waits := gcPass{err: fmt.Errorf("pass: %w", retention.ErrNotDischarged), trim: retention.TrimResult{Release: record.NormalRef{Sequence: 7}}}
+	if h := c.hold(); h != (trimHold{}) {
+		t.Fatalf("trims off: %+v", h)
+	}
+	c.looked(false)
+	if h := c.hold(); h != (trimHold{unknown: true}) {
+		t.Fatalf("trims on, nothing looked at: %+v", h)
+	}
+	c.recordTrim(s1, waits)
+	if h := c.hold(); h != (trimHold{owed: 1, helps: true, unknown: true}) {
+		t.Fatalf("one waits: %+v", h)
+	}
+	c.looked(true)
+	c.looked(false) // a new round does not forget
+	c.recordTrim(s2, gcPass{err: retention.ErrNotDischarged})
+	if h := c.hold(); h != (trimHold{owed: 1, helps: true}) {
+		t.Fatalf("a pass without a release counts: %+v", h)
+	}
+	if h := c.holdBut(s1); h != (trimHold{}) {
+		t.Fatalf("a new release of s1 counts the old one: %+v", h)
+	}
+	c.recordTrim(s1, gcPass{}) // blocked, or nothing to trim
+	if h := c.hold(); h != (trimHold{owed: 1}) {
+		t.Fatalf("a release that is not found waiting keeps its files and helps nobody: %+v", h)
+	}
+	c.recordTrim(s1, gcPass{err: errInjected})
+	c.recordTrim(s2, waits)
+	if h := c.hold(); h != (trimHold{owed: 2, helps: true}) {
+		t.Fatalf("two: %+v", h)
+	}
+	c.recordTrim(s1, gcPass{trim: retention.TrimResult{Through: 128}})
+	c.recordTrim(s2, gcPass{trim: retention.TrimResult{Through: 128}, err: errInjected}) // failed in the unlinks
+	if h := c.hold(); h != (trimHold{owed: 1}) {
+		t.Fatalf("after the unlinks of s1: %+v", h)
+	}
+}
+
+// found gives the table an older checkpoint that a pass read from a copy: only below all that
+// the table knows of that lifetime and stream, and never for a lifetime that reported nothing.
+func TestProgressTableTakesWhatACopyHolds(t *testing.T) {
+	n := newCatchUpNet(t, 8130)
+	a, own, s := n.w.nodes[roleB].launch, n.stream(roleB, "own"), n.stream(roleA, "a1")
+	ck := func(seq, durable uint64) []byte {
+		last, err := record.NormalReference(n.frame(s, roleA, durable))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return lookCheckpoint(t, own, seq, a, s, last)
+	}
+	table := newProgressTable()
+	table.found(a, s, olderCheckpoint{5, ck(1, 5)})
+	table.keepOlder()
+	table.found(a, s, olderCheckpoint{5, ck(1, 5)})
+	if table.within(a, s, 9) != nil {
+		t.Fatal("a checkpoint of a lifetime that reported nothing")
+	}
+	if err := table.take(a, id(1), ck(3, 20)); err != nil {
+		t.Fatal(err)
+	}
+	table.found(a, s, olderCheckpoint{20, ck(3, 20)})
+	table.found(a, s, olderCheckpoint{0, nil})
+	if table.within(a, s, 19) != nil {
+		t.Fatal("the newest one, or none, was kept as an older one")
+	}
+	table.found(a, s, olderCheckpoint{10, ck(2, 10)})
+	table.found(a, s, olderCheckpoint{12, ck(2, 12)}) // above the lowest: nothing new
+	if got := table.within(a, s, 15); got == nil || durableOf(t, got) != 10 {
+		t.Fatalf("within 15: %v", got)
+	}
+	table.found(a, s, olderCheckpoint{5, ck(1, 5)})
+	if got := table.within(a, s, 9); got == nil || durableOf(t, got) != 5 || len(table.older[a][s]) != 2 {
+		t.Fatalf("within 9: %v, %d kept", got, len(table.older[a][s]))
 	}
 }

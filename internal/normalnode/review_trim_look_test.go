@@ -206,14 +206,13 @@ func TestLookProgressTableNeverGivesWhatWasNotSaid(t *testing.T) {
 }
 
 // B is low, and its room is counted down by what its releases take. Each release is asked for with
-// the room of itself, its intent and its anchor, and the last two are not asked for again. But
-// the question is no reservation: a second and a third release, for other streams, are asked for
-// while the intent and the anchor of the first are still to come, for they wait until the other
-// nodes have confirmed it.
+// the room of itself, its intent and its anchor, and the last two are not asked for again. The
+// question was no reservation: a second and a third release, for other streams, were asked for
+// while the intent and the anchor of the first were still to come (L3 of the review).
 //
-// Shows that three releases pass with the room of five small files above the slot, and nine are
-// due: by the sizes of write_floor.go the open slot loses four of them.
-func TestLookShowsSeveralReleasesTakeTheRoomOfOne(t *testing.T) {
+// Closed by task 8l5, and so turned round: below what is kept one release waits at a time, so
+// with the room of five small files above the slot never more than those are due.
+func TestLookSeveralReleasesDoNotTakeTheRoomOfOne(t *testing.T) {
 	w := newTrimWorld(t, 7220)
 	var free atomic.Uint64
 	free.Store(1 << 40)
@@ -241,18 +240,18 @@ func TestLookShowsSeveralReleasesTakeTheRoomOfOne(t *testing.T) {
 		}
 		t.Logf("kind %d: %v, %d small files above the slot", kind, p.err, (int64(free.Load())-int64(room.slot))/smallFile)
 	}
-	if releases != waits {
-		t.Fatalf("%d releases, %d trims wait", releases, waits)
+	if releases != waits || releases != 1 {
+		t.Fatalf("%d releases, %d trims wait for the others", releases, waits)
 	}
 	due := releases * int(ownRelease)
 	t.Logf("%d releases are written and wait for the others; %d small files are due in all, with room for %d", releases, due, above)
 	switch {
 	case releases == 0:
 		t.Error("no release with room for one")
-	case due <= above:
-		t.Error("closed: turn this test round")
+	case due > above:
+		t.Errorf("%d small files are due with room for %d", due, above)
 	}
-	for kind := range trimKinds { // nothing is lost by it here: the unlinks of one come before the intent of the next
+	for kind := range trimKinds { // each in its turn
 		w.finish(w.kind(kind))
 	}
 	if releases != trimKinds {
@@ -264,9 +263,12 @@ func TestLookShowsSeveralReleasesTakeTheRoomOfOne(t *testing.T) {
 // waits until every other node has taken its release and confirmed it. The release stands behind
 // the checkpoints of its node, so the other one needs the room of a copied checkpoint for it.
 //
-// Shows that below that room each of the two waits for the other, for ever: B's release for C's
-// copy of it, and C's for B's. Neither frees anything, its copies included, so "a low node
-// trims for itself first, which needs nothing that it lacks" holds for one low node only. Room on
+// Showed that below that room each of the two waits for the other, for ever (L2 of the review).
+// Since task 8l5 a node whose release waits takes the other's without the room of a further
+// release of its own, so with the room of a copied release both end. The disks here answer the
+// same whatever is written; TestTwoLowNodesFreeEachOther counts.
+//
+// Still shows what stays open: below that neither frees anything, its copies included. Room on
 // one of them ends the trims of the other, and only then, with room there too, its own.
 func TestLookShowsTwoLowNodesWaitForEachOther(t *testing.T) {
 	for _, c := range []struct {
@@ -276,7 +278,7 @@ func TestLookShowsTwoLowNodesWaitForEachOther(t *testing.T) {
 	}{
 		{"what is kept", -1, true},
 		{"the room of a copied checkpoint", int(copiedCheckpoint), true},
-		{"the room of a copied release", int(copiedRelease), false},
+		{"the room of a copied release", int(copiedRelease), true},
 		{"the room of an awaited checkpoint", int(awaitedCheckpoint), false},
 		{"the room of a release", int(ownRelease), false},
 		{"less", int(ownRelease) - 1, false},
@@ -305,7 +307,7 @@ func TestLookShowsTwoLowNodesWaitForEachOther(t *testing.T) {
 						pb = w.pass(ofB)
 					}
 					if !cTrimmed {
-						pc = w.svc[roleC].current().trims.passOn(t.Context(), gcTarget{stream: ofC})
+						pc = w.passAt(roleC) // recorded, as trimAll does: what C's release holds decides (8l5)
 						cTrimmed = pc.trim.Changed && pc.err == nil
 					}
 					w.tick()
@@ -402,10 +404,10 @@ func TestLookTheLimitsInNumbers(t *testing.T) {
 		t.Fatalf("slot %d, kept %d, floor %d, a small file %d", d.slot, d.kept(), d.floor(), smallFile)
 	}
 	for files, spares := range map[uint64]func() bool{
-		3: func() bool { return d.sparesTrim(t.Context(), ownRelease) },
-		4: func() bool { return d.sparesCheckpoint(t.Context(), true) },
-		5: func() bool { return d.sparesCopy(t.Context(), 2048, 2) },
-		6: func() bool { return d.sparesCopy(t.Context(), 2048, 1) },
+		3:  func() bool { return d.sparesTrim(t.Context(), ownRelease) },
+		4:  func() bool { return d.sparesCheckpoint(t.Context(), true) },
+		5:  func() bool { return d.sparesCopy(t.Context(), 2048, 2) },
+		10: func() bool { return d.sparesCopy(t.Context(), 2048, 1) }, // 6 until task 8l5: four more stay for two low nodes
 	} {
 		free = slot + files*file - 1
 		low := spares()
