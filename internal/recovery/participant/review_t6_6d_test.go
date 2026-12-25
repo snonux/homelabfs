@@ -421,7 +421,7 @@ func TestReviewT66dTogether(t *testing.T) {
 		wg.Go(func() {
 			for n := range 200 {
 				resp, err := door.Ask(t.Context(), from, attemptAt(t, 40, fourSteps[(n+i)%4], self, counter))
-				if from != owner && (err == nil || resp.Answer != nil) || from == owner && err != nil && !errors.Is(err, ErrInstalling) && !errors.Is(err, ErrBusy) { // at once since 6i-3
+				if from != owner && (err == nil || resp.Answer != nil) || from == owner && err != nil && !errors.Is(err, ErrInstalling) && !errors.Is(err, ErrBusy) && !errors.Is(err, ErrNotYet) {
 					t.Errorf("%v: %v", from, err)
 				}
 			}
@@ -435,6 +435,11 @@ func TestReviewT66dTogether(t *testing.T) {
 		}
 	})
 	wg.Wait()
+	for _, step := range fourSteps { // whoever was BUSY (6i-3), or came beside the look for its next launch (6i-2b), gets it now
+		if resp, err := door.Ask(t.Context(), owner, attemptAt(t, 40, step, self, counter)); err != nil || resp.Answer == nil {
+			t.Fatalf("step %d: %v", step, err)
+		}
+	}
 	if _, err := door.node.promises.Floor(promise.Lineage{Cluster: cluster, Generation: id(3), Volume: id(0x20)}); err != nil {
 		t.Fatal(err)
 	}
