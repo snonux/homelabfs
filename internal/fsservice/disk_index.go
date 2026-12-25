@@ -23,6 +23,7 @@ const (
 // counts them from the journal and the service as it appends, so both have one number.
 type indexUse struct {
 	saved   int64 // by which all frames so far stay below indexPerFrame each
+	small   int64 // the frames in place
 	inPlace bool  // the last mutation was in place and its commit is still to come
 }
 
@@ -36,10 +37,12 @@ func (u *indexUse) see(payload any) {
 			if w, ok := p.Intent.Arguments.(record.Write); ok {
 				data = len(w.Data)
 			}
+			u.small++
 			u.saved += indexPerFrame - min(indexPerFrame, indexInPlace+int64(data)/indexSums)
 		}
 	case record.Commit:
 		if u.inPlace {
+			u.small++
 			u.saved += indexPerFrame - indexInPlace
 		}
 		u.inPlace = false

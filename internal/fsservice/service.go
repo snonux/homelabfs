@@ -447,7 +447,7 @@ func (s *Service) discover(ctx context.Context) error {
 		frames++
 		total += int64(len(e.Bytes))
 		s.prepared.see(e)
-		s.disk.index.see(e.Record.Payload)
+		s.disk.see(e.Record.Payload)
 		if frames > s.config.Apply.MaxFrames || total > s.config.Apply.MaxBytes {
 			return fsapi.NoSpace
 		}
@@ -689,7 +689,7 @@ func (s *Service) append(ctx context.Context, id fsapi.UUID, p any) (segment.Ent
 		return segment.Entry{}, err
 	}
 	s.journaledID(id)
-	s.disk.index.see(p)
+	s.disk.see(p)
 	s.observedSource = receipt.Reference.Position
 	r.Header.Sequence = receipt.Reference.Position.Sequence
 	raw, err := record.Encode(r)

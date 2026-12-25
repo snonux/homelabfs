@@ -69,7 +69,14 @@ type diskReserve struct {
 	now atomic.Uint64
 	low bool // the last growing command was refused
 	// index is of the whole journal, from the start on.
-	index indexUse
+	index   indexUse
+	payload payloadUse
+}
+
+// see counts one frame of the journal.
+func (r *diskReserve) see(payload any) {
+	r.index.see(payload)
+	r.payload.see(payload)
 }
 
 // diskLine is how much of the reserve a command must leave.
@@ -174,9 +181,9 @@ func (s *Service) diskNeed(ctx context.Context, line diskLine, cost diskCost) (i
 		return need, nil
 	}
 	if !s.config.Storage.Reuse {
-		use := s.applied.Store.PayloadUse()
+		use := &s.disk.payload
 		// The start replays the whole history, so it needs what the volume ever held at once.
-		need += startDisk(indexed, int64(totals.Objects+totals.Retired)+cost.objects, max(use.Peak, use.Now+cost.grows))
+		need += startDisk(indexed, int64(totals.Objects+totals.Retired)+cost.objects, max(use.peak, use.now+cost.grows))
 	}
 	need += int64(totals.Names) * removeDisk
 	if line <= standingLine && totals.Names > 0 {
@@ -228,9 +235,12 @@ func (s *Service) admitDisk(ctx context.Context, line diskLine, cost diskCost) e
 func (s *Service) planCost(ctx context.Context, p *plan, data int) (diskCost, error) {
 	c := diskCost{bytes: 2*int64(data) + commandDisk + createDisk, objects: int64(len(p.created))}
 	for id, o := range p.objects {
+		if o.Attr.Kind == fsapi.Directory {
+			continue
+		}
 		by := storage.PayloadOf(o.Attr)
 		if old, ok := p.original[id]; ok {
-			by -= storage.PayloadOf(old.Attr)
+			by = s.disk.payload.grows(id, old.Attr.Size, o.Attr.Size)
 		}
 		if by < 0 {
 			back, err := s.applied.Store.GivesBack(ctx, id, o.Attr.Size, removeDisk)
@@ -288,6 +298,9 @@ func StartDisk(ctx context.Context, c Config) (need int64, err error) {
 // JournalLook is what one reading of a whole journal tells, from its first frame to its end.
 type JournalLook struct {
 	StartDisk int64 // see the function
+	// What it is made of: the frames, and those of them that only change what is there; the
+	// bounds of the index and of all payload files, now and at their most; and the objects.
+	Frames, InPlace, Index, PayloadNow, PayloadPeak, Objects int64
 	// operations has the ID of every frame, objects the allocation of every object.
 	operations, objects map[fsapi.UUID]bool
 }
@@ -308,39 +321,28 @@ func ReadJournal(ctx context.Context, c Config) (l JournalLook, err error) {
 	}
 	defer func() { err = errors.Join(err, r.Close()) }()
 	l.operations, l.objects = map[fsapi.UUID]bool{}, map[fsapi.UUID]bool{}
-	sizes := map[fsapi.ObjectID]int64{} // what each payload takes
-	var frames, now, peak int64
+	ever := map[fsapi.ObjectID]bool{c.Storage.Root: true} // a removed one keeps its directory, and so counts
+	l.objects[c.Storage.Root.Allocation] = true
+	var use payloadUse
 	var index indexUse
-	resize := func(id fsapi.ObjectID, disk int64) {
-		now += disk - sizes[id]
-		sizes[id] = disk
-		l.objects[id.Allocation] = true
-		peak = max(peak, now)
-	}
-	resize(c.Storage.Root, 0)
 	for {
 		e, err := r.Next(ctx)
 		if errors.Is(err, io.EOF) {
-			l.StartDisk = startSlack + startDisk(index.disk(frames), int64(len(sizes)), peak)
+			l.InPlace, l.Index, l.PayloadNow, l.PayloadPeak, l.Objects = index.small, index.disk(l.Frames), use.now, use.peak, int64(len(ever))
+			l.StartDisk = startSlack + startDisk(l.Index, l.Objects, use.peak)
 			return l, nil
 		}
 		if err != nil {
 			return l, err
 		}
-		frames++
+		l.Frames++
 		index.see(e.Record.Payload)
+		use.see(e.Record.Payload)
 		l.operations[e.Record.Header.Operation] = true
-		switch p := e.Record.Payload.(type) {
-		case record.Mutation:
+		if p, ok := e.Record.Payload.(record.Mutation); ok {
 			for _, o := range p.Redo.Objects {
-				disk := int64(0)
-				if fsapi.Kind(o.After.Type) != fsapi.Directory {
-					disk = storage.PayloadDisk(int64(o.After.Size))
-				}
-				resize(o.Object, disk)
+				ever[o.Object], l.objects[o.Object.Allocation] = true, true
 			}
-		case record.Reclaim:
-			resize(p.Object, 0) // its directory stays, and so it still counts
 		}
 	}
 }

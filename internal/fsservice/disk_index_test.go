@@ -77,8 +77,7 @@ func (f *filled) sameBound(when string) {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	use := f.service.applied.Store.PayloadUse()
-	runs := startSlack + startDisk(f.service.disk.index.disk(f.service.writer.Usage().Frames), int64(totals.Objects+totals.Retired), use.Peak)
+	runs := startSlack + startDisk(f.service.disk.index.disk(f.service.writer.Usage().Frames), int64(totals.Objects+totals.Retired), f.service.disk.payload.peak)
 	starts, err := StartDisk(f.t.Context(), f.c)
 	if err != nil {
 		f.t.Fatal(err)

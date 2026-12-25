@@ -12,7 +12,7 @@ import (
 
 // plentyFree is more than a start of the largest volume with an NFS budget can need
 // (TestPlentyIsEnough). With it nobody reads the journal for the number.
-const plentyFree = 1 << 30
+const plentyFree = 4 << 30
 
 // tightStartFlag lets a person start all the same. The bound is right only for the worst
 // case, and whoever has no more space could not reach their data otherwise (review of el5, F3).

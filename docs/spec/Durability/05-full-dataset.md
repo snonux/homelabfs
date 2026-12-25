@@ -34,8 +34,8 @@ volume whose *history* is full the unlink of an open file is refused.
 A cut counts by the data that is stored behind the new end, and not by the size of the file (review of el5, G1):
 
 - Only blocks with data count. A hole gives nothing back, and neither does a block of zeros, which the volume cannot tell from one.
-- Only whole records of 128 KiB behind the new end count, unless the file is cut to nothing: as ZFS is known to work it keeps
-  the record that the new end is in at its size (not measured).
+- Only whole records of 128 KiB behind the new end count, unless the file is cut to nothing: ZFS keeps
+  the record that the new end is in at its [size](#the-reserve) (measured).
 
 The sums of the blocks in the index tell this. The disk is not asked, because ZFS says late what became free. So a cut that
 the disk would have paid for can be refused about 1 MiB earlier than before, and never the other way round, but for snapshots.
@@ -75,7 +75,21 @@ reads the same from the journal as the running volume counts, so both have one n
 **A payload** counts by its size, holes included: whole blocks of 4 KiB, or whole records of
 128 KiB once it is larger than one, and 4 KiB for what the file system keeps for the file. A
 file of more than one record has 16 KiB and 1/32 of its size besides, for its indirect
-blocks. By calculation this holds for ZFS with records of 8 to 128 KiB and sectors of up to 4 KiB.
+blocks. **A file that was cut counts by the largest size that it ever had**, up to one record of 128 KiB: 4 KiB alone while it is empty, and that size
+again from its first byte on. ZFS keeps the record that large. Measured in a guest here (OpenZFS 2.2.2 on Linux), with sectors of 512 bytes and of 4 KiB,
+after a `sync`:
+
+| A file of 128 KiB | `compression=off` | `compression=on` |
+|---|---:|---:|
+| cut to 64 KiB | 131,584 | 67,072 and 70,144 |
+| cut to a byte | 131,584 | 1,536 and 4,608 |
+| cut to nothing | 512 | 512 |
+| cut to nothing, then a byte written | 131,584 | 1,536 and 4,608 |
+
+So with compression, and on other file systems, a cut file takes less than it counts. The reserve does not ask which of the two it is.
+The start and the running volume count this from the journal, and nothing on the disk changed for it.
+
+By calculation the bound of a payload holds for ZFS with records of 8 to 128 KiB and sectors of up to 4 KiB.
 
 **`copies=2` or `3` is not covered.** Everything then takes two or three times as much, and
 the reserve does not know it. The start on the full dataset may fail there; the data stays
@@ -133,7 +147,7 @@ not enough free space for a start: DIR has N bytes free and a start needs up to 
 ```
 
 The bound is the second row of the table and 256 KiB; it is read from the journal, and only
-when less than 1 GiB is free. Room to stop or to grow is not in it: no volume is refused for
+when less than 4 GiB is free. Room to stop or to grow is not in it: no volume is refused for
 being small, and one without room to grow starts and answers growing commands with
 `NO_SPACE`.
 
@@ -226,9 +240,6 @@ next start has exactly the rest. `disk_cut_test.go` in `internal/fsservice`: wha
   measured there yet: records other than 128 KiB, and files over 4 MiB. Near a quota's end
   `statfs` was at most about 0.12 MiB late with synced appends; far from it up to 39 MiB, which
   matters only if others fill the pool at once.
-- **A file of at most one record that was cut** counts by its new size, in whole blocks of 4 KiB. As ZFS is known to work it keeps the
-  record at its size and fills it with zeros, which take nothing with compression and everything without. So without compression many files
-  of 128 KiB that are cut to a few bytes take more than they count. Not measured. `compression` other than `off` avoids it.
 - `df` on the client shows the logical budget, not the reserve: it can show free space while
   writes get `NO_SPACE`. `nfs-status` has both numbers.
 - Others can take the space between the question and the write. Then the volume stops as
