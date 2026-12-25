@@ -133,8 +133,8 @@ func reader(t *testing.T, own authorityOf, quiet bool, endpoints ...string) *coo
 	return readerWithin(t, own, quiet, 700*time.Millisecond, endpoints...)
 }
 
-// daemonRead is a daemon's bound of one read. A refusal can get lost with the connection, and the
-// library tries again after about 1 s: a test that wants its name waits as long as a daemon.
+// daemonRead is a daemon's bound of one read. A busy machine may not end every handshake within
+// reader's 700 ms: a test that wants a name of all members waits as long as a daemon.
 const daemonRead = 5 * time.Second
 
 func readerWithin(t *testing.T, own authorityOf, quiet bool, within time.Duration, endpoints ...string) *coord.Client {
