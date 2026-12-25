@@ -169,6 +169,8 @@ class Static(unittest.TestCase):
                 subprocess.run([shell, '-n', str(HERE / tool)], check=True)
                 if shutil.which('shellcheck'):
                     subprocess.run(['shellcheck'] + (['-s', 'sh'] if tool in POSIX else []) + [str(HERE / tool)], check=True)
+        if not shutil.which('shellcheck'):
+            self.skipTest('no shellcheck on this machine: the tools were parsed, not linted')
 
     def test_never_forced(self):
         """No tool sends SIGKILL, forces or lazily unmounts, or powers off."""

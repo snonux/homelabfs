@@ -420,7 +420,10 @@ launch_names() {
 	# The launch's time since boot, before anything is started (Y3): what
 	# the proof before a signal goes by if the start cannot be read later.
 	lm=$(mono_again) || lm=''
-	[ -n "$lm" ] && (echo "$lm" >"$L/launched.since") 2>/dev/null || { say "FAIL the time since boot could not be read or written: nothing was started"; return 1; }
+	if [ -z "$lm" ] || ! (echo "$lm" >"$L/launched.since") 2>/dev/null; then
+		say "FAIL the time since boot could not be read or written: nothing was started"
+		return 1
+	fi
 	(printf '%s\n' "$1" >"$L/mode") 2>/dev/null || return 1
 	(printf '%s\n' "$2" >"$VOL/current.new.$$") 2>/dev/null && mv -f "$VOL/current.new.$$" "$VOL/current"
 }
@@ -692,7 +695,7 @@ hung() {
 			exit 3
 		fi
 	else
-		[ "$ALIVE" = gone ] && port_free || not_known "no SIGQUIT and no refuse-all"
+		if [ "$ALIVE" != gone ] || ! port_free; then not_known "no SIGQUIT and no refuse-all"; fi
 		watchdog "no nfs-serve of $NAME runs: refuse-all at once"
 	fi
 	launch refuse-all
@@ -844,7 +847,10 @@ deadman_tick() {
 	[ ! -f "$VOL/g8-deadline.start" ] || whole "$g8" || { not_known_said "the G8 window's start cannot be read"; return 0; }
 	if [ -f "$VOL/g8-deadline.start" ] && [ ! -f "$VOL/released" ] && [ "$ALIVE" != lives ] &&
 		[ $((t - g8)) -ge "$G8_S" ]; then
-		[ "$ALIVE" = gone ] && port_free || { not_known_said "the G8 window is over, and no refuse-all is started"; return 0; }
+		if [ "$ALIVE" != gone ] || ! port_free; then
+			not_known_said "the G8 window is over, and no refuse-all is started"
+			return 0
+		fi
 		watchdog "dead-man: G8 window over without release: refuse-all"
 		rm -f "$VOL/g8-deadline.start"
 		launch refuse-all || true

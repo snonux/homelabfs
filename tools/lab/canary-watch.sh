@@ -234,10 +234,10 @@ take_lock() {
 		sleep 1
 		i=$((i + 1))
 	done
-	[ "$P" = lives ] && put "$W/lock/owner" "$$|$P_SINCE|$P_LSTART" || {
+	if [ "$P" != lives ] || ! put "$W/lock/owner" "$$|$P_SINCE|$P_LSTART"; then
 		rmdir "$W/lock" 2>/dev/null || true
 		refuse "$W/lock/owner cannot be written, or when this watcher began cannot be read"
-	}
+	fi
 }
 
 # --- a look -------------------------------------------------------------------
@@ -650,7 +650,8 @@ tick() {
 
 run() {
 	[ "$APPLY" = 1 ] || refuse "run is the watcher itself, under daemon(8) with --apply"
-	END=$(cat "$W/end" 2>/dev/null) && number "$END" || refuse "$W/end is missing: start sets it"
+	END=$(cat "$W/end" 2>/dev/null) || END=''
+	number "$END" || refuse "$W/end is missing: start sets it"
 	DATASET=$(cat "$W/dataset" 2>/dev/null) && [ -n "$DATASET" ] || refuse "$W/dataset is missing: start sets it"
 	[ ! -f "$W/ended" ] || refuse "the volume of $RUN was ended ($(cat "$W/ended")): no second try"
 	! tail -n 1 "$MINUTES" 2>/dev/null | grep -q '^{"end":' || refuse "$MINUTES has its end line (finish): no watcher after it"
@@ -690,10 +691,11 @@ start() {
 	DM_MISSED=0
 	look_deadman
 	[ "$DEADMAN" = yes ] || refuse "no dead-man of $VOL is seen (nfs7-serve.sh start starts it): nobody would read the watcher's heartbeat"
+	# shellcheck disable=SC2174 # the run's directory is there already: only these two are made
 	mkdir -p -m 0700 "$W" "$W/metrics"
 	clear_lock
 	rm -f "$W/stop"
-	put "$W/end" "$END" && put "$W/dataset" "$DATASET" || refuse "$W cannot be written"
+	if ! put "$W/end" "$END" || ! put "$W/dataset" "$DATASET"; then refuse "$W cannot be written"; fi
 	daemon -f -p "$W/daemon.pid" -o "$W/watcher.out" /bin/sh "$SELF" run --run "$RUN" --name "$NAME" --apply
 	i=0
 	while owner_state && [ "$O" != lives ] && [ "$i" -lt 50 ]; do
@@ -745,7 +747,10 @@ guard() {
 	say "DEADMAN $(if [ "$DEADMAN" = yes ]; then echo "runs PID $DM"; else echo "not seen (deadman.pid: ${DM:-none})"; fi)"
 	say "LOCK $(if [ -z "$holder" ]; then echo free; else echo "the volume's lock is held by PID $holder"; fi)"
 	say "HEARTBEAT $(if number "$hb"; then echo "$(($(now) - hb)) s old; the dead-man's time is $LATE_S s"; else echo "not readable"; fi)"
-	fired=$(ls "$VOL"/life-*/deadman.fired 2>/dev/null | head -1) || fired=''
+	fired=''
+	for f in "$VOL"/life-*/deadman.fired; do
+		if [ -e "$f" ]; then fired=$f; fi
+	done
 	if [ -f "$W/not-ended" ]; then
 		# First (review vk5, Y6): `ended` is written before the first try.
 		say "GUARD nobody: the watcher could not end the volume (watcher/not-ended): end the canary by hand"
