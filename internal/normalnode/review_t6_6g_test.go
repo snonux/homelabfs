@@ -11,11 +11,13 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
+	"git.buetow.org/homelabfs/internal/transport"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -482,6 +484,64 @@ func TestReviewT66gTheWayOutOfAnUncertainGrant(t *testing.T) {
 		t.Fatalf("the next launch finds slot %d, %v", granted, err)
 	}
 	if _, err := rightOf(t, n.r, fence.SequencerGate).Admit(); !errors.Is(err, fence.ErrGated) {
+		t.Fatal(err)
+	}
+}
+
+// Beside finding 52: a B with rights builds its roles for runs. Their acceptances are frames of B itself, it sent them
+// to A, and they are in its RAM only. D4 at B says that nothing was pending, and C2 does not know them.
+func TestReviewT66gShowsAcceptancesOfBThatD4DoesNotName(t *testing.T) {
+	r := newRunWorldWith(t, 8500, func(role int, c *RoleConfig) {
+		if role == roleB {
+			withRights(c)
+		}
+	})
+	b := r.nodes[roleB]
+	if !b.r.Installed() || b.r.roles.order.end.Load() == nil {
+		t.Fatal("finding 52 is closed: B has no roles for runs; take this test out")
+	}
+	var mu sync.Mutex
+	var sent []record.NormalRef
+	r.net.lose = func(f transport.Frame) bool {
+		if ref, err := record.NormalReference(f.Body); err == nil && f.Source == b.launch.Node && ref.Creator == b.launch && ref.Stream.Journal != b.r.roles.cfg.Journal {
+			mu.Lock()
+			defer mu.Unlock()
+			sent = append(sent, ref)
+		}
+		return false
+	}
+	r.ready()
+	if out := answered(r, r.rename(1, "one", "two")); out.State != fsapi.Committed {
+		t.Fatalf("%+v", out)
+	}
+	stopAndDrainB(t, b.r)
+	journals := b.r.roles.cfg.Journals.(*SharedJournals)
+	ledger := streamLedger{journals, r.authority, b.launch.Node, b.r.roles.cfg.Journal}
+	frames, ram, err := ledger.Preserve(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(sent) == 0 {
+		t.Fatal("B sent no acceptance of its own")
+	}
+	for _, ref := range sent {
+		if journals.opened(ref.Stream) != nil {
+			t.Fatalf("%+v has a journal", ref)
+		}
+	}
+	if ram != participant.RAMEmpty || len(frames) != 0 {
+		t.Fatalf("D4 says %d and %d frames; turn this test round", ram, len(frames))
+	}
+	t.Logf("%d frames of B in RAM only", len(sent))
+}
+
+func stopAndDrainB(t *testing.T, r *Replication) {
+	t.Helper()
+	p := rightOf(t, r, fence.PartnerMemory)
+	p.Stop()
+	if err := p.Drain(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 }
