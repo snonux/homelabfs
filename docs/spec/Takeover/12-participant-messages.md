@@ -51,12 +51,30 @@ certificate goes into it. A field that the table does not name is zero, `Predece
 | 4 `PERSON` | Neither of the two is known. A person looks | `Reason`, `Detail`; `Own` at `revision-ahead` |
 | 5 `OTHER_LAUNCH` | `To` is another launch of this node, and it left no answer. That launch needs its own [exclusion](08-rc01-close-and-notes.md#t2-close-per-launch) | the living launch is the header's sender |
 
-A verdict that the reader does not know is `PERSON`, and its reason is *unknown*, whatever its number: the numbers are counted per verdict (`StepRefusal.Read`). A reason that it does not know keeps its verdict and is shown as a number; at `NEVER` the attempt then ends and a person looks.
-A new reason never gets a verdict that is milder than the old reader's. A known pair takes exactly the fields of the table, so a later version needs a **new reason** for a new field, and `BUSY` and `OTHER_LAUNCH` never get a reason.
+**What the reader does not know is a refusal, never an answer and never a wait** (`StepRefusal.Read`). An unknown verdict is `PERSON`. So is an unknown reason of any verdict, as an old reader must not wait for what it cannot name; only `NEVER` stays `NEVER`: the attempt ends and a person looks.
+The reason is then *unknown*, whatever its number, as the numbers are counted per verdict; at `NEVER` the number is shown. A known pair takes exactly the fields of the table, so a later version needs a **new reason** for a new field, and `BUSY` and `OTHER_LAUNCH` never get a reason.
 `Kept` at `registry-revision` and `Own` at `revision-ahead` must be there: 0 is no revision, and the refusal is not taken. `OTHER_LAUNCH` from the very launch that was asked is not taken either.
+One function makes the body from the error of the door, `participant.Refused`, and always one that the codec takes; an error that it cannot name is `PERSON(other)`, never anything milder. Only a request that no controller sends has no refusal: the session ends.
 `Detail` is made from an error by `record.StepDetail` only: joined errors have line ends, and a body that the codec refuses would be silence.
 
-**`NOT_YET`:** 1 `coordination` (etcd did not answer), 2 `startup-floor` (not complete, and etcd is what is missing), 3 `work` (rights are stopped, but admitted work or a sync has not ended [in time](#one-request-at-a-time)), 4 `no-room` (no space for an answer on the disk).
+### What an asker without the right is told
+
+It is told that it is refused, and no more. The right of an asker is **shown** once the node has [found in etcd](#who-may-ask) that it is the controller of the attempt. To any other asker the node says one of two things, with every other field zero and no `Detail`:
+
+| Refusal | When |
+| --- | --- |
+| `NOT_YET(not-shown)`, reason 5 | The node could not look yet and that may pass: it is at another request, an install runs, or etcd does not answer |
+| `PERSON(refused)`, reason 14 | All else: etcd names another controller or has no such attempt, denies the read, or the node is in an emergency |
+
+- So nobody learns from a refusal which attempt or launch a node is at, what it stored, promised, knows or has in its registry, or whether an attempt exists. What is left is whether it is worth asking again: a true controller has to know that while etcd is away.
+- The node's log has the refusal by name in every case, for [status](13-building-the-messages.md#the-slices-of-step-6) too.
+- **The right is looked up before any refusal by name:** a refusal of [points 4 to 7](#a-request-at-the-node) goes out by name only after point 8 held, else as one of these two. At `BUSY` and in an emergency nobody looks.
+- `NEVER(not-the-controller)` and `PERSON(attempt-unknown)` are not sent any more; their numbers stay taken. **At `PERSON(refused)` the asker reads etcd itself,** as it may: its attempt is gone, belongs to another node (it leaves it alone), or is its own from before a [restart](#gates-that-stay-stopped) (`NEEDS_OPERATOR(controller-restarted)`). If etcd names it as the controller, a person looks at the node.
+- A **stored answer** still goes to whoever sends the identical request: that is no refusal, and [says nothing new](#who-may-ask).
+
+### The reasons
+
+**`NOT_YET`:** 1 `coordination` (etcd did not answer), 2 `startup-floor` (not complete, and etcd is what is missing), 3 `work` (rights are stopped, but admitted work or a sync has not ended [in time](#one-request-at-a-time)), 4 `no-room` (no space for an answer on the disk), 5 `not-shown` ([above](#what-an-asker-without-the-right-is-told)).
 An endless wait looks the same at first, and no list of etcd's replies is complete: an empty user name, a damaged member and a server that is no etcd are all taken for a wait today.
 So the node says since when and with which last error, and **status shows both at the node** ([built](../Replication-protocol-W1-config.md#not-installed-ad5-t6) for the startup floor) **and at the controller.** No time turns `NOT_YET` into another verdict or into a close.
 `Waiting` starts again with a new launch; the controller therefore also keeps the time of the first `NOT_YET` of that key in its own log.
@@ -69,14 +87,14 @@ So the node says since when and with which last error, and **status shows both a
 | 2 `counters-exhausted`, with the floor | `NEEDS_OPERATOR` | does not help; only a new generation |
 | 3 `retired`, 4 `invalid-promise`, 5 `answer-too-large`, 7 `two-predecessors-of-one-volume` | `NEEDS_OPERATOR` | may do better, after a person looked |
 | 6 `conflict-too-large` | `QUARANTINED`, as after `CONFLICT` | as after `CONFLICT` |
-| 8 `not-the-controller` | the **asker** stops. If another node is its controller, the attempt is left alone. If it is the asker's own from before a [restart](#gates-that-stay-stopped), it goes no further: `NEEDS_OPERATOR(controller-restarted)` | started by an operator, never by itself |
+| 8 `not-the-controller`, [not sent any more](#what-an-asker-without-the-right-is-told) | the **asker** stops. If another node is its controller, the attempt is left alone. If it is the asker's own from before a [restart](#gates-that-stay-stopped), it goes no further: `NEEDS_OPERATOR(controller-restarted)` | started by an operator, never by itself |
 | 9 `attempt-differs`: etcd's record of the attempt has another predecessor, volume, trigger or counter | `NEEDS_OPERATOR` | may do better |
 | 10 `not-reserved`: a volume is reserved by another attempt | ends `SUPERSEDED` | by the rule for [who may supersede](05-rc04-generations-rc02-entry.md#entry-into-the-transition) |
 
 1 to 7 are the reasons of the code (`participant.Reason`), with the same numbers.
 
 **`PERSON`:** 1 `damage`, 2 `newer-format`, 3 `store-full`, 4 `store-failed`, 5 `promise-gone`, 6 `other-request` (the key was answered for other bytes), 7 `unknown-predecessor` (P6's `UNKNOWN_PREDECESSOR`), 8 `coordination-denied`,
-9 `coordination-unreadable`, 10 `revision-ahead`, 11 `attempt-unknown` (etcd answered and has no such attempt), 12 `other`: every error without a name of its own, 13 `emergency` ([the door](#the-one-door)). The controller holds with `NEEDS_OPERATOR(<node>:<reason>)`.
+9 `coordination-unreadable`, 10 `revision-ahead`, 11 `attempt-unknown` (not sent any more), 12 `other`: every error without a name of its own, 13 `emergency` ([the door](#the-one-door)), 14 `refused` ([above](#what-an-asker-without-the-right-is-told)). If an error has several names, the one that needs a person goes before the one that may pass. The controller holds with `NEEDS_OPERATOR(<node>:<reason>)`.
 After the cause is gone the same request may be sent again; the node decides afresh.
 
 *A refused certificate* is 8 only if **every** endpoint refused (review, finding 9; built with step 3). If some did, it is `NOT_YET(coordination)` and `Detail` says how many and why: one member with a wrong certificate passes by itself
@@ -89,13 +107,13 @@ and `reservations/`, and writes nothing), and compares:
 
 | Against | Must hold | Else |
 | --- | --- | --- |
-| `transitions/<attempt>`, which exists exactly if the reservation was committed | it is there | `PERSON(attempt-unknown)`: the controller read it before it asked (`D2`), so an etcd was lost or put back |
-| its `Controller` | is the launch, node **and** incarnation, at the other end of the session | `NEVER(not-the-controller)` |
+| `transitions/<attempt>`, which exists exactly if the reservation was committed | it is there | `PERSON(refused)`. In the log: the attempt is unknown. A controller read it before it asked (`D2`), so an etcd was lost or put back |
+| its `Controller` | is the launch, node **and** incarnation, at the other end of the session | `PERSON(refused)`. In the log: not the controller |
 | its `Trigger`, `Predecessors` | equal trigger; every predecessor of the request is listed | `NEVER(attempt-differs)` |
 | its `Members`, `Reserved` | every volume of each named predecessor, **as the node's own disk has that authority**, is a member; at `C1` and `C2` the promise has the epoch and term that are reserved for it | `NEVER(attempt-differs)` |
 | `reservations/<volume>` of each of these volumes | names this attempt | `NEVER(not-reserved)` |
 
-- **Etcd away:** `NOT_YET(coordination)`, and nothing is stopped. Denied: `PERSON(coordination-denied)`. A record that cannot be read: `PERSON(coordination-unreadable)`.
+- **Etcd away:** `NOT_YET(not-shown)`, and nothing is stopped. Denied, or a record that cannot be read: `PERSON(refused)`; the log has the cause. The first two rows show the right, and from there on the refusals go out by name.
 - **Once per attempt and launch.** The attempt's record never changes, so a launch that has checked it **with success** keeps it in RAM and compares each later request with it, the sender too, without etcd. So the steps after `D3` go on while etcd is away, as the
   [design](../../design/Takeover-in-the-daemon.md#crashes-and-lost-messages) says. A new launch of the node reads again, and so does the next request after a check that failed.
 - **A reservation that is lost later** is not seen by this, and need not be: the later attempt has higher counters, and [part 5](05-rc04-generations-rc02-entry.md#entry-into-the-transition) says why the effects of the earlier one are safe to leave.
@@ -103,7 +121,7 @@ and `reservations/`, and writes nothing), and compares:
 - **A stored answer** is given for the identical request without this check, whoever asks on a takeover session: that stops, writes and tells nothing new, and it must work while etcd is away.
 - **What it is worth.** The transport knows a node by its address, and the incarnation is what that node says ([Transport](../Transport.md#address-identity-and-admission)). The check stops a wrong, old, lost or invented attempt and an asker that is not the controller. It does
   not stop an admitted node that lies; nothing in this cluster does.
-- **A restarted controller** is another launch, so it gets stored answers and `NEVER(not-the-controller)` for all else. Its attempt goes no further, and **only an operator starts the next one**; [what that costs](#gates-that-stay-stopped) is not little. [Part 7](07-rc09-rc12-rc01-promise-store.md#rc09-controller-skeleton-decisions) lets it go on with its log. That stays right for steps
+- **A restarted controller** is another launch, so it gets stored answers and `PERSON(refused)` for all else. Its attempt goes no further, and **only an operator starts the next one**; [what that costs](#gates-that-stay-stopped) is not little. [Part 7](07-rc09-rc12-rc01-promise-store.md#rc09-controller-skeleton-decisions) lets it go on with its log. That stays right for steps
   that ask no node. Here the stricter rule holds. With A lost, the controller is in the pair that `D1` recorded, so its restart ends the attempt anyway. At `COLD` it can be the third node: there the rule ends an attempt that could go on, which costs one attempt and no safety. The other choice, the same node with any incarnation, needs a rule against two controllers of one node.
 
 ## A request at the node
@@ -117,7 +135,7 @@ In this order. All before 9 has no effect.
 5. A stored answer is given. **End.**
 6. `To` is this launch, else `OTHER_LAUNCH`. The predecessors are known, no two over one volume, the promise is that of the attempt's other step, the answer will fit, and the store can be written.
 7. At `C1` and `C2`: the promise's registry revision is [not above the node's own](#the-registry-revision).
-8. **At all four steps, `D3` first of all:** [who asks](#who-may-ask).
+8. **At all four steps, `D3` first of all:** [who asks](#who-may-ask). It is looked up before a refusal of 4, 6 or 7 goes out, and without it that refusal has [no name](#what-an-asker-without-the-right-is-told).
 9. The rights under all named predecessors stop. The step runs. The answer is stored and synced, then sent.
 
 Points 7 and 8 are new. The rest is what `Node.Handle` does today, except that it waits at 3.
@@ -129,11 +147,11 @@ A promise with registry revision R that a node keeps refuses every later promise
 
 1. **No node keeps a promise above its own registry.** `R > own` is `PERSON(revision-ahead)` with `Own`, before any effect. It is not `NEVER`, because the node's registry may rise. A correct controller never causes it: a session exists only between nodes with
    exactly the same registry revision. The same comparison belongs before every other way into the promise store (`I8`, `I3`), when they are built.
-2. **The refusal names the kept revision.** `NEVER(registry-revision)` has in `Kept` the highest registry revision of a kept promise over all volumes of **all** predecessors of the request, not only the first that refused.
+2. **The refusal names the kept revision.** `NEVER(registry-revision)` has in `Kept` the highest registry revision of a kept promise over all volumes of **all** predecessors of the request, not only the first that refused. If one of them cannot be read, the highest is not known, and the refusal is that `PERSON`.
 3. **Rediscovery ends.** The attempt ends `SUPERSEDED`, and the controller syncs node and `Kept` in its log. No attempt over that closure is reserved while the registry of the controller's node is below the highest `Kept` that it knows: `NEEDS_OPERATOR(registry-revision:<node>:<Kept>)`. So
    there is no second round with the same registry. A controller on another node, which does not know it, makes one round and then knows.
 
-**The way out, for an operator.** Raise the registry revision to `Kept` or above, in the policy in etcd and in the static configuration of **every** node; until all have it, there is no session between those that differ. `Kept` itself is enough.
+**The way out, for an operator,** which whoever shows one of these two refusals has to tell with it (`participant.WayOut`). Raise the registry revision to `Kept` or above, in the policy in etcd and in the static configuration of **every** node; until all have it, there is no session between those that differ. `Kept` itself is enough.
 **This restarts every daemon,** because a daemon reads its registry only when it starts (`InstallRegistry` has no caller in it). Then each launch that had rights under the old authority is over, has closed nothing for a new attempt, and needs its own
 [exclusion](08-rc01-close-and-notes.md#t2-close-per-launch). So whoever only restarts the healthy daemons learns afterwards that their guests must be stopped too. In practice the order is:
 
