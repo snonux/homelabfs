@@ -159,6 +159,10 @@ type Config struct {
 	// DiskReserve refuses growing commands while the disk has less than the reserve
 	// (disk_reserve.go, task el5). Source and Workspace.Data must know their free space.
 	DiskReserve bool
+	// TightSpace is for a start that a person lets through with less space than its bound:
+	// what frees space needs to leave only what it takes itself, and not the room for the commit and the
+	// stop, or nobody could make room (gl5, G3).
+	TightSpace bool
 	// Logf receives the service's start line with Storage.Reuse on (the
 	// reuse outcome and the redo's unverified blocks, storage step S6,
 	// review k55s6 round 1 point 2). nil logs through the standard log

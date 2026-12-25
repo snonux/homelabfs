@@ -34,8 +34,8 @@ volume whose *history* is full the unlink of an open file is refused.
 A cut counts by the data that is stored behind the new end, and not by the size of the file (review of el5, G1):
 
 - Only blocks with data count. A hole gives nothing back, and neither does a block of zeros, which the volume cannot tell from one.
-- Only whole records of 128 KiB behind the new end count, unless the file is cut to nothing: ZFS keeps the record that the new
-  end is in at its size.
+- Only whole records of 128 KiB behind the new end count, unless the file is cut to nothing: as ZFS is known to work it keeps
+  the record that the new end is in at its size (not measured).
 
 The sums of the blocks in the index tell this. The disk is not asked, because ZFS says late what became free. So a cut that
 the disk would have paid for can be refused about 1 MiB earlier than before, and never the other way round, but for snapshots.
@@ -151,7 +151,7 @@ and no configuration key does it. What may happen:
 - It works. The volume serves reads, so the data can be copied out. Growing commands get `NO_SPACE`.
   **Removes work, so that room can be made** (review of el5, G3): unlink, rmdir, a rename over a name and a cut that gives back must leave only what
   they take themselves, 286 KiB, and not the 4 MiB and more for the commit and the stop. This holds until the daemon
-  ends, and only when the start really had less than its bound. The price: the stop may have no room for its commit, or a remove may meet
+  ends, also when the start itself had just enough room. The price: the stop may have no room for its commit, or a remove may meet
   the end of the disk and stop the volume. Either loses nothing that was acknowledged; the next start reads it from the
   journal. Remove large files first: a file under 14 KiB gives back less than its remove takes. What a remove frees is the payload in the present
   workspace. The bound of the next start stays, because it counts the most that was ever held.
@@ -215,6 +215,9 @@ otherwise: `TestReviewEl5F2_*` in `internal/daemoncli/oldworkspaces_test.go`.
 large files, long names, records of 8 KiB, 16 KiB and 1 MiB, `copies=2` and a snapshot. It fills a volume, opens it again, reads all
 back, and prints what was used beside each bound and beside their sum. The normal tests run
 the same on a small tmpfs.
+
+`tight_space_test.go` in `internal/daemoncli`: removes after starts with `--start-with-less-space`, down to the end of the space, and the
+next start has exactly the rest. `disk_cut_test.go` in `internal/fsservice`: what a cut gives back.
 
 ## Not done
 

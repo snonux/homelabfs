@@ -30,7 +30,8 @@ import (
 //
 // Each command may use some of them and must leave the rest (diskLine). A remove may use all
 // but the first: if others filled the disk, it is the client's only way out, and there are no
-// more removes than names. What can be repeated without end and gives nothing back, such as
+// more removes than names. After a start with less space than its bound it may use the first
+// as well (Config.TightSpace). What can be repeated without end and gives nothing back, such as
 // cutting a file byte by byte or cutting holes, never gets into the part for the start (review of el5, F1).
 //
 // The bounds below are for a file system with blocks of 4 KiB, and for ZFS with records of
@@ -150,6 +151,10 @@ func (s *Service) diskFree(ctx context.Context) (uint64, error) {
 
 // diskNeed is what must stay free at line after a command of that cost.
 func (s *Service) diskNeed(ctx context.Context, line diskLine, cost diskCost) (int64, error) {
+	if line == removingLine && s.config.TightSpace {
+		// If this is too little the volume or its stop fails, and the journal has it all.
+		return cost.bytes + removeDisk, nil
+	}
 	totals, err := s.applied.Store.Totals(ctx)
 	if err != nil {
 		return 0, err

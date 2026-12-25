@@ -16,10 +16,11 @@ const plentyFree = 1 << 30
 
 // tightStartFlag lets a person start all the same. The bound is right only for the worst
 // case, and whoever has no more space could not reach their data otherwise (review of el5, F3).
-// It is a way to the data, not to room: removes mostly get NO_SPACE after such a start, because
-// the commit and the stop keep theirs (G3).
+// After such a start removes work as well, so that room can be made (gl5, G3): they may use
+// what is kept for the commit and the stop (fsservice.Config.TightSpace), also when the start
+// itself had just enough.
 // It takes away this question and nothing else: every write, sync and check is the same, and
-// the running volume keeps its reserve. No configuration key does it, so no supervisor does.
+// the running volume keeps the rest of its reserve. No configuration key does it, so no supervisor does.
 const tightStartFlag = "start-with-less-space"
 
 // errStartRoom says that a start was refused before it changed anything, for want of space.
@@ -52,7 +53,7 @@ func checkStartRoom(ctx context.Context, c Config, fc fsservice.Config) (err err
 		slog.Default().Warn("starting with less free space than the start may need, as --"+tightStartFlag+" says", "volume", c.VolumeID, "free_bytes", free, "need_bytes", need)
 		return nil
 	}
-	return fmt.Errorf("%w: %s has %d bytes free and a start needs up to %d for a new workspace, so %d more: raise the quota or free space in the pool, and start again; nothing was changed, and all acknowledged data is in the journal. If there is no more space to get: the number is a bound, and a start often takes less. nfs-serve with --%s tries it once, to copy the data out: removes are mostly refused then as well. It may run out of space in the middle; then the acknowledged data is still in the journal, but the part of a workspace that it leaves in %s takes space too",
+	return fmt.Errorf("%w: %s has %d bytes free and a start needs up to %d for a new workspace, so %d more: raise the quota or free space in the pool, and start again; nothing was changed, and all acknowledged data is in the journal. If there is no more space to get: the number is a bound, and a start often takes less. nfs-serve with --%s tries it once, to copy the data out or to remove files. It may run out of space in the middle; then the acknowledged data is still in the journal, but the part of a workspace that it leaves in %s takes space too",
 		errStartRoom, c.VolumeDir, free, need, uint64(need)-free, tightStartFlag, workspacesDir(c))
 }
 
