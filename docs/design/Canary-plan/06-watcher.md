@@ -2,7 +2,7 @@
 
 > **What:** `tools/lab/canary-watch.sh`, the process on f3 that carries a canary while the workstation is away.
 > **When:** before writing `prepare` and `cleanup` of the driver, before the first canary, before changing a limit.
-> **Sections:** what it does; the limits; not known; time; who gets the signal; no reading is not a no; reads without a bound; one watcher; **the calls the driver
+> **Sections:** what it does; the limits; not known; time; who gets the signal; no reading is not a no (with A1 to A6); reads without a bound; one watcher; **the calls the driver
 > must make**; what ran; **what only a real FreeBSD can show**; defaults taken.
 > Not normative for the forms: [part 5](05-evidence.md) decides what `minutes.jsonl` must hold.
 
@@ -203,6 +203,31 @@ that came again, or a new lifetime, ends the dead-man's count of tries (Z5).
 | `cat VOL/current` in the watcher's end | no `deadman.fired` is found: it ends the volume | **open**: the safe side |
 | `swapinfo`, `zfs get`, `sysctl`, `status` in the watcher | `null` in the line, never a value | as before |
 
+### After the look at 082d7d90 (A1 to A6; slice `vk5-gaps`)
+
+- **A1.** A process whose arguments `ps` could not read is printed as `[homelabfs]`; a `ps` may also end with an
+  error after its first rows. Both are `unknown` now, never `gone`. `stop` launches refuse-all, or sends the dead-man
+  home, only over a daemon that is gone for sure **and** with a free port. The other side: a daemon that is dead and
+  still shown as `[name]` would be asked for ever, with a line a minute; a zombie is `<defunct>` and gone.
+- **A2.** Every `ps` of `nfs7-serve.sh` (and of `guestgate-f3.sh`, which is joined onto it) and of the watcher goes
+  through a function `ps` with `PS_S` = 5 s. The answer goes to a file below `/tmp`, and `timeout --foreground` ends
+  the small shell around `ps`, not `ps`: a `ps` that hangs in the kernel takes no signal, `timeout` would wait for
+  it, and a pipe would stay open with it. So the caller always goes on; the `ps` that hangs **is left behind**, and
+  only a look from outside (`ps` by a person) sees it. No answer in time is exit status 124 and no reading. The
+  dead-man says so in `watchdog.log` and the watcher in `watcher.log`, once a minute at most (`ps-late` holds when).
+  Where no file takes the answer (a full disk), `ps` runs under `timeout` alone: the last guard still gets its
+  reading, and only there a `ps` that cannot be killed holds its caller. A tool that is killed while it asks leaves
+  one empty file `hfs-ps.*` below `/tmp`.
+- **A3.** In the dead-man a line that `watchdog.log` or the journal does not take decides nothing; every other
+  action still fails on it. The other side: the dead-man then signals without its word in the log; `deadman.fired`
+  and the daemon's own output still show it.
+- **A4.** A refuse-all lifetime is gone only when its supervisor (`supervisor.pid`) is gone too: between two starts
+  by `daemon -r` it is `unknown`, and no second server is launched beside it. The other side: if the supervisor has
+  died and another process got its PID, the lifetime stays `unknown` with a line a minute, and no refuse-all is
+  started again; nothing listens then, so every mount is refused all the same.
+- **A5.** `look` takes `ALIVE unknown` for a silence and reads again (in `canary-watchsteps.sh`).
+- **A6.** The tests take a shell other than dash only if it counts past 32 bits and takes `ps` and `sleep` from PATH.
+
 ## Reads without a bound
 
 f3 has little memory and Rocky runs beside the run. A tool that reads a file
@@ -299,6 +324,15 @@ lab's jail) and ends in one `RESULT` line. It changes nothing but a new director
 proof's `ps` call with `jid` and `uid`, `ps -ww`, the watcher without a jail, and `--jail`. Please run
 `sh tools/lab/canary-watch-vm.sh` as nobody and as root, and as root `sh tools/lab/canary-watch-vm.sh --jail
 --step-clock`.
+
+`tools/lab/canary-alive-vm.sh` (as root, about a minute; the same refusals) asks what A1 to A4 assume:
+`ps -p GONE,SELF` ends with 0 and one row; a zombie is `<defunct>`; a process with more arguments than
+`kern.ps_arg_cache_limit` is `[name]` to the user nobody, and `alive` says `unknown` of it; the daemon's own command
+line is shorter than that limit; `timeout --foreground` and the `mktemp` form exist; `alive` against real processes
+(lives, gone, a zombie, a supervisor that lives); a `ps` of its own that answers after 2 s is taken, and one that
+hangs and takes no SIGTERM is no reading after 5 s, is left behind, and leaves no file; the dead-man's word comes
+once; a log that takes no line ends every action but the dead-man. **Not yet run on FreeBSD.** Not in it, for f3
+only: a `ps` that really hangs in the kernel, and the real `daemon -r` between two starts.
 
 ## Found on the way: the dead-man failed a healthy volume
 

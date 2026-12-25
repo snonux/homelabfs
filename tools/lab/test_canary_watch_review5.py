@@ -233,7 +233,6 @@ class Look(_Base):
         print('ALIVE unknown (no reading)\\nRSS -' if n > 0 else 'ALIVE yes PID 419910\\nRSS 20000')''' % (str(count), str(count))))
         count.write_text(str(times))
 
-    @gap
     def test_one_silence_is_read_again(self):
         self.watched()
         self.unread(1)
