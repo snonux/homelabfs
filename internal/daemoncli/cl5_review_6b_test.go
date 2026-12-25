@@ -118,3 +118,19 @@ func TestRcl6bTheAdviceIsFollowed(t *testing.T) {
 		cl5Must(t, os.RemoveAll(lost), os.RemoveAll(lost+"-elsewhere"))
 	}
 }
+
+// Finding R1 (low): a link beside a real trace, whose name only begins with the trace's, is reported as the trace
+// itself, "this is no directory", and the advice then takes the notes away. The disk stays out of every repair.
+func TestRcl6bR1_ALinkWithALikeName(t *testing.T) {
+	s, stream := rcl5Torn(t)
+	w := &cl5RowWorld{t: t, s: s, stream: stream}
+	lost := filepath.Join(w.root(2), "replica-lost-v3")
+	cl5Must(t, os.Mkdir(lost, 0o700), os.Symlink("nowhere", lost+"-old"))
+	counts, said := rcl6Counts(t, w)
+	if counts {
+		t.Fatal("it counts")
+	}
+	if strings.Contains(said, "as a whole: replica-lost-v3: this is no directory") {
+		t.Errorf("the trace is a directory, and the link replica-lost-v3-old is in the way: %s", said)
+	}
+}
