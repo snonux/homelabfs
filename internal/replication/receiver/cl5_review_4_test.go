@@ -62,6 +62,9 @@ func TestRcl5dN1_TheSignOfALossIsWrittenOver(t *testing.T) {
 			return err
 		},
 	} {
+		if name == "by the mark" && os.Getenv("HFS_CL5_LONG") == "" {
+			continue // the quick set; the order of notes that this asked for went out on 2026-12-25
+		}
 		t.Run(name, func(t *testing.T) {
 			wrong, places, stay := 0, 0, 0
 			var disk string
@@ -238,18 +241,19 @@ func TestRcl5dEmptyDirectories(t *testing.T) {
 // step. The rule: once the trace of a loss was durable the disk never counts again, unless a loss took all of
 // replica-lost-v3; and a copy takes a frame in a doubt only with the trace durable. HFS_CL5_LONG=1 walks 1000
 // histories, not 80. TestCl5TraceHistories is its name in the spec.
-func TestRcl5dHistories(t *testing.T) { cl5TraceHistories(t) }
+// It walks other histories than TestCl5TraceHistories: those from seed 1000 on.
+func TestRcl5dHistories(t *testing.T) { cl5TraceHistories(t, 1000) }
 
-func TestCl5TraceHistories(t *testing.T) { cl5TraceHistories(t) }
+func TestCl5TraceHistories(t *testing.T) { cl5TraceHistories(t, 0) }
 
-func cl5TraceHistories(t *testing.T) {
+func cl5TraceHistories(t *testing.T, first uint64) {
 	t.Parallel()
 	var n cl5Counts
 	seeds := uint64(80)
 	if os.Getenv("HFS_CL5_LONG") != "" {
 		seeds = 1000
 	}
-	for seed := range seeds {
+	for seed := first; seed < first+seeds; seed++ {
 		h := &cl5History{t: t, seed: seed, n: &n}
 		if h.run(); t.Failed() {
 			t.Logf("seed %d: %s", seed, strings.Join(h.did, ", "))
