@@ -414,7 +414,7 @@ class Lock(World):
         self.assertIn('OWES CLEANUP %s (' % CR, self.owed())
         self.canary('canary_lock cleanup; journal undone; canary_end cleanup')
         self.assertRegex(self.lock.read_text().splitlines()[0], r'^pid \d+, %s canary-cleanup since \S+, owes nothing, log ' % CR)
-        self.assertNotIn(CR, self.owed(0))
+        self.assertNotIn(CR, self.owed())
         self.assertNotIn('owes a cleanup: %s' % CR, self.lock.read_text())
 
     def test_an_unfinished_window_or_gate_keeps_a_canary_out(self):

@@ -268,8 +268,8 @@ finish_command() {
 # starts a VM. A canary's likewise, from its driver's copy (canary-window.sh,
 # CN5). A window's needs a checkout that can start Rocky (checkout_for).
 undo_command() {
-	local at driver=guestgate.sh
-	[[ $2 != canary-* ]] || driver=canary-window.sh
+	local at driver
+	if [[ $2 == canary-* ]]; then driver='canary-window.sh'; else driver='guestgate.sh'; fi
 	case $1 in
 	cleanup)
 		printf '%q/reviewed/tools/lab/%s cleanup --run %s --evidence %q --apply\n' "$3" "$driver" "$2" "$3"
