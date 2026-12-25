@@ -16,14 +16,16 @@ func TestAPinnedCopyTakesNoNewFrame(t *testing.T) {
 	f, other := newForeign(t, origins[0]), newForeign(t, origins[1])
 	full := false
 	var asked []int
+	var next uint64 // of the copy, as the last question saw it
 	l.pinned = func(s record.OriginStream, src *segment.OriginSource, size int) bool {
 		if s != f.stream {
 			return false
 		}
-		if src == nil || src.Next() != uint64(len(asked))+2 {
-			t.Errorf("the question for a frame of %d bytes has no copy, or not the copy as it is", size)
+		if src == nil {
+			t.Errorf("the question for a frame of %d bytes has no copy", size)
+			return false
 		}
-		asked = append(asked, size)
+		asked, next = append(asked, size), src.Next()
 		return full
 	}
 	l.open()
@@ -49,7 +51,7 @@ func TestAPinnedCopyTakesNoNewFrame(t *testing.T) {
 		t.Errorf("%+v", st)
 	}
 	full = false
-	if rep := l.ingest(two); rep.Action != Appended || len(asked) != 1 || asked[0] != len(two) {
+	if rep := l.ingest(two); rep.Action != Appended || len(asked) != 1 || asked[0] != len(two) || next != 2 {
 		t.Errorf("with room in the pin: %+v, asked %v", rep, asked)
 	}
 }

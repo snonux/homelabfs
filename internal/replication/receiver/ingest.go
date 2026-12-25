@@ -81,6 +81,9 @@ func (r *Receiver) apply(ctx context.Context, c *copyState, ref record.NormalRef
 	case c.isAnother(ref):
 		return r.conflict(ctx, c, n, frame)
 	}
+	if r.cfg.Pinned != nil && r.cfg.Pinned(c.stream, c.src, len(frame)) {
+		return Blocked, nil // a full pin: the frame stays owed, and the copy is not capped
+	}
 	var room bool
 	if room, c.trimWaits = r.roomFor(ref, frame); !room {
 		return Blocked, nil
