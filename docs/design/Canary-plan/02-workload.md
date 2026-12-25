@@ -75,12 +75,16 @@ After `fail`, after a volume that cannot be read and after a cut ledger line `pa
 round the next lifetime goes on, and the cut stays `unknown` in every later check. A round removes the old file only
 after `ACK file`, so a round cut before it leaves the old file certain: its loss is `fail`, not hidden by the cut.
 None of these is a failure of the volume, and none is told as one: log lines torn in an open round, one or several
-in a row, before the next `START` or at the log's end (the round is cut; the line break that ends a torn line is
-written in one call with the `START`), an error while a round only reads (`RERR`), an error of the log's own disk after
+in a row, before the next `START` or at the log's end (the round is cut; the mark and line break, ` ~`, that end a
+torn line are written in one call with the `START`; with the break alone a line that lacked only its last byte became
+a whole line that no lifetime had seen written: review sk5, D11), an error while a round only reads (`RERR`), an error of the log's own disk after
 a round's `END` was written, a check beside the running workload (it reads the log before and after the volume, and
 again if it changed), a second workload. A line torn while **no** round was open is another matter: what it said, a
 `FAILED` perhaps, is lost, so the run is `unknown` from then on, for good. A failed check and a wrong read-back stay
-`fail` in the lifetime's RESULT also if the log could not take their line or the last look no longer shows it. Smoke: a workload whose operations took
+`fail` in the lifetime's RESULT also if the log could not take their line or the last look no longer shows it. Every
+RESULT of `paced` and `check` names its run and its time (review uk5, E2): `seed`, `ident` (the identity in the log's
+first line, `null` if there is none), and `began` and `ended` in whole seconds since 1970 by the client's clock, the
+begin rounded down and the end up; [part 5](05-evidence.md) compares them. Smoke: a workload whose operations took
 longer than its limit is `fail`; `pass` needs exactly one
 `RESULT` line per workload, the last, with `"ok": true`, the hashes read after the restart equal to the written ones, and
 the measured use of the history within 2,000; a missing or cut output and a use that was not given are `unknown`.
