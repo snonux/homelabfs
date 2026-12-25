@@ -227,7 +227,23 @@ func TestBAnswersARepeatOfAsOwnWriteAsBefore(t *testing.T) {
 // is refused as before, and B holds nothing for it.
 func TestBRefusesWhatIsNotAsOwn(t *testing.T) {
 	r := newRunWorld(t, 124)
+	var mu sync.Mutex
+	var foreign []byte
+	r.net.lose = func(f transport.Frame) bool { // the fragment of C's write in ready
+		mu.Lock()
+		defer mu.Unlock()
+		if ref, err := record.NormalReference(f.Body); f.Kind == transport.Data && err == nil && ref.Kind == record.NormalFragmentKind && ref.Creator == r.nodes[roleC].launch {
+			foreign = bytes.Clone(f.Body)
+		}
+		return false
+	}
 	r.ready()
+	mu.Lock()
+	r.net.lose = nil
+	mu.Unlock()
+	if foreign == nil {
+		t.Fatal("C sent no fragment")
+	}
 	id := r.net.open(roleB, roleC)
 	sent := r.data()
 	w, ok := r.own("own")
@@ -242,6 +258,10 @@ func TestBRefusesWhatIsNotAsOwn(t *testing.T) {
 	toB, _ := sent()
 	if err := b.Data(t.Context(), header, fragmentOf(t, toB)); err == nil {
 		t.Fatal("B took a frame of A's from C")
+	}
+	// On A's session, a fragment that C made: A may not hand B what is not of its own stream.
+	if err := b.Data(t.Context(), r.net.b.header(roleA, roleB), foreign); !errors.Is(err, fsapi.Permission) {
+		t.Fatalf("a fragment of C on A's session: %v", err)
 	}
 	// A DURABLE of A for a frame of another creator.
 	other := w.grant
