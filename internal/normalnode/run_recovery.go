@@ -116,7 +116,13 @@ func (s *roleState) begin(ctx context.Context, a record.NormalAuthority) (*runSt
 		}
 		return nil, recoveryRefused(errors.Join(refusal, ErrEarlierData), errUnproved)
 	}
-	h, err := s.recoverRuns(ctx, journals.limits, a, e)
+	return s.proved(ctx, journals.limits, a, hash, e, refusal)
+}
+
+// proved is the end of begin: the history that the evidence e proves, or the refusal, which
+// names what e itself says is gone (errCopyGone).
+func (s *roleState) proved(ctx context.Context, limits segment.OriginLimits, a record.NormalAuthority, hash record.Hash, e runEvidence, refusal error) (*runStart, error) {
+	h, err := s.recoverRuns(ctx, limits, a, e)
 	if err != nil {
 		if e.copyGone() {
 			err = fmt.Errorf("%w: %w", err, errCopyGone)
