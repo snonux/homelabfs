@@ -127,8 +127,10 @@ type askNote struct {
 	running int
 }
 
-// ask notes a request of the controller. The caller calls done with what became of it.
-func (d *Door) ask(r Request) (done func(error)) {
+// ask notes a request of the controller. The caller calls done with what became of it, and learns since when
+// the attempt has been told the same refusal. A request that no controller sends (ErrInvalid) changes nothing
+// of what is shown.
+func (d *Door) ask(r Request) (done func(error) (since time.Time)) {
 	d.asked.Lock()
 	defer d.asked.Unlock()
 	if d.asked.by == nil {
@@ -137,7 +139,7 @@ func (d *Door) ask(r Request) (done func(error)) {
 	a := d.asked.by[r.Key.Attempt]
 	a.Last, a.running = time.Now(), a.running+1
 	d.asked.by[r.Key.Attempt] = a
-	return func(err error) {
+	return func(err error) time.Time {
 		var refused *record.StepRefusal
 		if err != nil {
 			ask := record.StepAsk{Attempt: r.Key.Attempt, Step: r.Key.Code}
@@ -151,13 +153,18 @@ func (d *Door) ask(r Request) (done func(error)) {
 		d.asked.Lock()
 		defer d.asked.Unlock()
 		a := d.asked.by[r.Key.Attempt]
-		if a.running--; refused == nil {
+		if a.running--; err != nil && refused == nil {
+			d.asked.by[r.Key.Attempt] = a
+			return time.Time{}
+		}
+		if refused == nil {
 			a.Since = time.Time{}
 		} else if a.Refused == nil || a.Refused.Verdict != refused.Verdict || a.Refused.Reason != refused.Reason {
 			a.Since = time.Now()
 		}
 		a.Refused = refused
 		d.asked.by[r.Key.Attempt] = a
+		return a.Since
 	}
 }
 

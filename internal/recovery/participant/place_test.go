@@ -137,22 +137,22 @@ func TestAMarkThatNobodyRepeats(t *testing.T) {
 	if door.KeepMarks(time.Hour); door.place.markFor != time.Hour {
 		t.Fatal(door.place.markFor)
 	}
-	first := door.place.marks[x].first
+	first := door.place.marks[waiter{by: x}].first
 	door.place.markFor = 50 * time.Millisecond
 	clear(door.place.marks)
 	leave, err := door.place.enter(ask.Key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	door.place.marks[x] = mark{first, first}
+	door.place.marks[waiter{by: x}] = mark{first, first}
 	if _, err := door.Shut(x); !errors.Is(err, ErrAsked) {
 		t.Fatal(err)
 	}
-	if m := door.place.marks[x]; m.first != first || !m.until.After(first) || time.Until(m.until) > 50*time.Millisecond {
+	if m := door.place.marks[waiter{by: x}]; m.first != first || !m.until.After(first) || time.Until(m.until) > 50*time.Millisecond {
 		t.Fatalf("%+v", m)
 	}
 	leave()
-	time.Sleep(time.Until(door.place.marks[x].until))
+	time.Sleep(time.Until(door.place.marks[waiter{by: x}].until))
 	if _, err := askDoor(t, door, ask); err != nil {
 		t.Fatalf("a mark that nobody repeats: %v", err)
 	}

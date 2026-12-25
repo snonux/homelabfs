@@ -29,8 +29,15 @@ type place struct {
 	sync.Mutex
 	since   time.Time       // it was taken; zero: it is free
 	step    *transition.Key // that has it; nil: an install has it
-	marks   map[record.Hash]mark
+	marks   map[waiter]mark
 	markFor time.Duration
+}
+
+// waiter is who left a mark. There are two ways to install an authority, the node's own try and any other,
+// such as an I3, and what the one gives up is not the other's (C80).
+type waiter struct {
+	by  record.Hash
+	own bool
 }
 
 // mark is an install that found a step here, and goes before every new ask at its next try.
@@ -54,12 +61,12 @@ func (p *place) enter(k transition.Key) (leave func(), err error) {
 		}
 		return nil, &atError{fmt.Errorf("%w, step %d of attempt %v", ErrBusy, p.step.Code, p.step.Attempt), p.since}
 	}
-	for by, m := range p.marks {
+	for w, m := range p.marks {
 		if !time.Now().Before(m.until) {
-			delete(p.marks, by)
+			delete(p.marks, w)
 			continue
 		}
-		return nil, &atError{fmt.Errorf("%w: that of %x waits and goes first", ErrInstalling, by[:8]), m.first}
+		return nil, &atError{fmt.Errorf("%w: that of %x waits and goes first", ErrInstalling, w.by[:8]), m.first}
 	}
 	p.since, p.step = time.Now(), &k
 	return p.leave, nil
@@ -77,33 +84,38 @@ func (p *place) forget() {
 	clear(p.marks)
 }
 
-// shut takes the place for an install, or for other steps. If a step has it and the install of by can
-// be tried again, that one goes first from now on; a zero by leaves no mark.
-func (p *place) shut(by record.Hash) error {
+// shut takes the place for an install, or for other steps. If a step has it and the install of w can
+// be tried again, that one goes first from now on; one of no authority leaves no mark.
+func (p *place) shut(w waiter) error {
 	p.Lock()
 	defer p.Unlock()
 	switch now := time.Now(); {
 	case p.since.IsZero():
 		p.since = now
-		delete(p.marks, by) // this is its turn
+		delete(p.marks, w) // this is its turn
 		return nil
 	case p.step == nil:
 		return ErrOtherInstall
-	case by != record.Hash{}:
-		m := p.marks[by]
+	case w.by != record.Hash{}:
+		m := p.marks[w]
 		if m.first.IsZero() {
 			m.first = now
 		}
 		m.until = now.Add(p.markFor)
-		p.marks[by] = m
+		p.marks[w] = m
 	}
 	return fmt.Errorf("%w, step %d of attempt %v", ErrAsked, p.step.Code, p.step.Attempt)
 }
 
 // GiveUp takes back the mark that an install of by left: it was refused before it came to the door,
-// so it does not wait for a step any more (C69).
-func (d *Door) GiveUp(by record.Hash) {
-	d.place.Lock()
-	defer d.place.Unlock()
-	delete(d.place.marks, by)
+// so it does not wait for a step any more (C69). That of the node's own try stays.
+func (d *Door) GiveUp(by record.Hash) { d.place.giveUp(waiter{by, false}) }
+
+// GiveUpOwn is GiveUp for the node's own try, and takes back no mark but its own (C80).
+func (d *Door) GiveUpOwn(by record.Hash) { d.place.giveUp(waiter{by, true}) }
+
+func (p *place) giveUp(w waiter) {
+	p.Lock()
+	defer p.Unlock()
+	delete(p.marks, w)
 }

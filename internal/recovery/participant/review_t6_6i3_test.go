@@ -26,7 +26,7 @@ func TestReviewT66i3ThePlaceAgainstAModel(t *testing.T) {
 		rng := rand.New(rand.NewPCG(seed, 6300))
 		door := &Door{}
 		p := &door.place
-		p.marks, p.markFor = map[record.Hash]mark{}, time.Hour
+		p.marks, p.markFor = map[waiter]mark{}, time.Hour
 		key := requestTo(t, StepGate, launch(nodeA, life1)).Key
 		var step, install bool
 		var leave func()
@@ -91,9 +91,9 @@ func TestReviewT66i3ThePlaceAgainstAModel(t *testing.T) {
 				door.GiveUp(by)
 				delete(waits, by)
 			case what == 10:
-				if m, ok := p.marks[by]; ok { // nobody repeated it for its whole time
+				if m, ok := p.marks[waiter{by: by}]; ok { // nobody repeated it for its whole time
 					m.until = time.Now()
-					p.marks[by] = m
+					p.marks[waiter{by: by}] = m
 					delete(waits, by)
 				}
 			}
@@ -101,7 +101,7 @@ func TestReviewT66i3ThePlaceAgainstAModel(t *testing.T) {
 				t.Fatalf("seed %d, move %d: step %v, install %v", seed, move, step, install)
 			}
 			for w := range waits {
-				if _, ok := p.marks[w]; !ok {
+				if _, ok := p.marks[waiter{by: w}]; !ok {
 					t.Fatalf("seed %d, move %d: the mark of %x is lost", seed, move, w[:1])
 				}
 			}

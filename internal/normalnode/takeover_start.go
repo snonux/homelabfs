@@ -241,15 +241,15 @@ func (n *Node) installOrHold(ctx context.Context, authority record.NormalAuthori
 	switch only := data == nil && gates == nil && shut == nil; {
 	case err == nil:
 	case only && errors.Is(t.floor, participant.ErrAsked): // as at the door: this install goes first from now on
-		if done, e := t.door.Shut(by); e == nil {
+		if done, e := t.door.ShutOwn(by); e == nil {
 			done(false) // that step ended meanwhile
 		}
 	default:
-		t.door.GiveUp(by) // refused before it came to the door (C69)
+		t.door.GiveUpOwn(by) // refused before it came to the door (C69)
 	}
 	if err == nil {
 		t.isAt("the install", by)
-		if err = n.repl.Install(authority); err == nil {
+		if err = n.repl.installOwn(authority); err == nil {
 			return false, nil
 		}
 		causes = []error{err}

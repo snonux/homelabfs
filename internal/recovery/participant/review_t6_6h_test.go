@@ -45,7 +45,7 @@ func TestReviewT66hTheRegistryIsBlamedOnlyIfItIsToBlame(t *testing.T) {
 		case errors.As(err, &kept) && kept.Reason == ReasonRevision:
 			need = kept.Kept
 		case err != nil:
-			body, _ := Refused{Err: &shownError{err}}.Reply(askOf(r))
+			body, _ := Refused{Err: &shownError{error: err}}.Reply(askOf(r))
 			other[body.Name()]++
 			continue
 		default:
