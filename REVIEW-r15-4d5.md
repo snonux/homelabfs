@@ -5,6 +5,7 @@ Beside [REVIEW-r15-4d4g-3.md](REVIEW-r15-4d4g-3.md), whose summary lists what is
 70c25e71 the refusal; 59429581 the operator's command). Tests: branch
 `r15-review-4d5-tests` (802639f2), files `internal/normalnode/review_4d5_test.go` and
 `internal/recovery/transition/review_4d5_test.go`. No product code changed. Host: `vm`.
+Part 4, slice 4d-6 (C1, V1, D2 cured; D1's first half): [REVIEW-r15-4d6.md](REVIEW-r15-4d6.md).
 
 ## Verdict
 
