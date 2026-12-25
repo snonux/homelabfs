@@ -25,7 +25,7 @@ func TestEveryMethodOfTheOrigin(t *testing.T) {
 		"HandleSelection": right, "Resume": right, "Submit": right, "SubmitBarrier": right,
 		"Cancel": decline, "Drain": decline,
 		"Away": told, "BarrierStatus": told, "Blocked": told, "Forget": told, "ForgetAnswered": told, "HandleCancelReply": told, "Newest": told, "Outcome": told, "Own": told,
-		"Refused": told, "Return": told, "Revoke": told, "Status": told, "Unresolved": told, "Wait": told, "WaitBarrier": told,
+		"Refused": told, "Return": told, "Revoke": told, "Status": told, "Stop": told, "Unresolved": told, "Wait": told, "WaitBarrier": told,
 	}
 	entered := map[string]bool{}
 	for _, f := range parsed(t, ".") {
