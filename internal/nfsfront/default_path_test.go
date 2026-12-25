@@ -55,6 +55,28 @@ func openFiles(t *testing.T) []string {
 	return out
 }
 
+// ownProcess reports whether this process runs t alone, and else runs t in one that does:
+// goroutines and open files are counted for the whole process, and those that an earlier
+// test left behind end while t counts.
+func ownProcess(t *testing.T) bool {
+	t.Helper()
+	const alone = "HFS_TEST_ALONE"
+	if os.Getenv(alone) == t.Name() {
+		return true
+	}
+	c := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v", "-test.count=1")
+	c.Env = append(os.Environ(), alone+"="+t.Name())
+	out, err := c.CombinedOutput()
+	t.Logf("%s", out)
+	switch said := string(out); {
+	case err == nil && strings.Contains(said, "--- SKIP: "+t.Name()):
+		t.Skip("in a process of its own")
+	case err != nil || !strings.Contains(said, "--- PASS: "+t.Name()):
+		t.Errorf("in a process of its own: %v", err)
+	}
+	return false
+}
+
 // stubFS is a filesystem that must never be called.
 type stubFS struct{ t *testing.T }
 
@@ -64,6 +86,9 @@ func (f stubFS) Dispatch(context.Context, *fsapi.Request, fsapi.Command) error {
 }
 
 func TestOffByDefaultStartsNothing(t *testing.T) {
+	if !ownProcess(t) {
+		return
+	}
 	volume := fsapi.UUID{1, 2, 3, 4, 5, 6, 0x40, 8, 0x80, 10, 11, 12, 13, 14, 15, 16}
 	valid := Config{Enabled: true, Service: stubFS{t}, Volume: volume, Root: fsapi.ObjectID{Home: volume, Allocation: fsapi.UUID{9, 6: 0x40, 8: 0x80}}, IOBytes: 65536, Clients: []netip.Addr{netip.MustParseAddr("127.0.0.1")}}
 	// The control: the same configuration is accepted when enabled, so
