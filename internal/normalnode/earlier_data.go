@@ -60,9 +60,7 @@ func checkEarlierData(ctx context.Context, root segment.Backend, a record.Normal
 // lookAtEarlierData is checkEarlierData, and with whole the look of a node without the key
 // for runs that must know of every phase slot: it does not end at the first frame of a
 // itself but reads the whole disk, and refuses a's own chain too if it holds a phase slot.
-// That costs a read of every frame at each install. A running node's look pays it (D1 of
-// the review of 4d-5: a disk with phase slots must not be taken in silence); the offline
-// installer's does not, and the node looks again before it installs. What it
+// That costs a read of every frame at each install, so it is not the default. What it
 // cannot decode under a's own chain is no phase slot to it, as it is no refusal without
 // whole: a power cut leaves such a frame, and the journal's readers decide on it.
 func lookAtEarlierData(ctx context.Context, root segment.Backend, a record.NormalAuthority, whole bool) (unread bool, err error) {
@@ -395,7 +393,7 @@ func (n *Node) lookForEarlierData(ctx context.Context, a record.NormalAuthority)
 	if err := n.earlierKept(hash); err != nil {
 		return err
 	}
-	unread, err := lookAtEarlierData(ctx, n.journal, a, true) // whole, for phase slots; without the lock: it can take long
+	unread, err := lookAtEarlierData(ctx, n.journal, a, n.phaseLook) // without the lock: it can take long
 	if err != nil && !errors.Is(err, ErrEarlierData) {
 		return err // the scan did not end
 	}
