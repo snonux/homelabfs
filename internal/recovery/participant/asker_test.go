@@ -215,6 +215,10 @@ func TestAnAskerWithoutTheRightLearnsNothing(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
+		"an install waits": func(_ *testing.T, _ *faultFS, _ *daemon, door *Door, _ Request) {
+			now := time.Now()
+			door.place.marks[record.Hash{1}] = mark{now, now.Add(time.Hour)}
+		},
 		"answered": func(t *testing.T, _ *faultFS, _ *daemon, door *Door, r Request) {
 			if _, err := askDoor(t, door, r); err != nil {
 				t.Fatal(err)
