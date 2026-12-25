@@ -294,6 +294,44 @@ class ThePairsClocks(unittest.TestCase):
         self.assertNotEqual(self.watched(lambda n: None), 'CLEAN')
 
 
+class TheHostsFile(unittest.TestCase):
+    """H1, H2. What of the hosts file gets through to another host, or to this machine itself. Nothing is run
+    but `ssh -G`, which asks nobody; 198.51.100.7 is an address of the documentation."""
+    GOOD = {'F3_SSH': 'ssh -p 2201 lab@127.0.0.1', 'ROCKY_SSH': 'ssh -p 2202 root@127.0.0.1', 'ROCKY_STATE': 'virsh -c qemu:///session domstate canary-rocky',
+            'ROCKY_START': 'virsh -c qemu:///session start canary-rocky', 'ROCKY_STOP': 'virsh -c qemu:///session shutdown canary-rocky', 'IMAGES': '/var/tmp'}
+
+    def refused(self, **change):
+        d = Path(tempfile.mkdtemp(prefix='canary-load-review-', dir='/var/tmp'))
+        self.addCleanup(shutil.rmtree, d, True)
+        (d / 'hosts').write_text(''.join('%s=%s\n' % kv for kv in dict(self.GOOD, **change).items()))
+        with mock.patch.dict(os.environ, REHEARSE_HOSTS=str(d / 'hosts'), REHEARSE_WORK=str(d)):
+            try:
+                cr.hosts_ok()
+            except cr.Refused:
+                return True
+        return False
+
+    def test_the_example_of_the_page(self):
+        self.assertFalse(self.refused())
+
+    def test_another_address_for_ssh(self):
+        for text in ('ssh lab@198.51.100.7', 'ssh -o HostName=198.51.100.7 127.0.0.1', 'ssh -J 198.51.100.7 127.0.0.1'):
+            self.assertTrue(self.refused(F3_SSH=text), text)
+
+    @unittest.expectedFailure
+    def test_words_behind_the_host(self):
+        """They are the head of every command there: from the VM on to anywhere."""
+        self.assertTrue(self.refused(F3_SSH='ssh -p 2201 lab@127.0.0.1 ssh lab@198.51.100.7'))
+
+    @unittest.expectedFailure
+    def test_a_stop_on_another_host_by_its_address(self):
+        self.assertTrue(self.refused(ROCKY_STOP='virsh -c qemu+tcp://198.51.100.7/system shutdown rocky'))
+
+    @unittest.expectedFailure
+    def test_a_stop_of_this_machine(self):
+        self.assertTrue(self.refused(ROCKY_STOP='systemctl poweroff'))
+
+
 class FreshHosts(ts.Steps):
     """A3. Two hosts that never had a run: the tools make hfs-nfs7-keep and nobody removes it, so the good
     cleanup finds them "not as before prepare", for ever. canary-rehearse.sh asks for just such VMs."""
