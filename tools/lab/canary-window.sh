@@ -888,7 +888,8 @@ status() {
 	if named daemon; then
 		STEPS=$D
 		look_judge
-		[ "$VERDICT" != end ] || say "RESULT END IT look: $WHY${SOFT:+ (one reading; look reads twice)}. With: $CANARY_SELF look --run $RUN --evidence $E --apply"
+		[ "$KIND" = firm ] || say "one reading only: look reads again before it says or does this"
+		[ "$VERDICT" != end ] || say "RESULT END IT look: $WHY. With: $CANARY_SELF look --run $RUN --evidence $E --apply"
 		look_end || true
 	fi
 	return 0

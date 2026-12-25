@@ -176,7 +176,6 @@ for _action, _calls in (('watch', ('start 1', 'status 1', 'heartbeat 1', 'watch-
 class Look(Real):
     """What look says of a daemon that is dead, hung, or not read."""
 
-    @open_finding
     def test_S1_a_daemon_that_died_two_minutes_ago(self):
         """The dead-man puts a refuse-all server in its place: ALIVE yes, MODE refuse-all. look: NOT KNOWN, for ever."""
         self.begun()
@@ -193,7 +192,6 @@ class Look(Real):
         p = self.act('cleanup', '--apply')
         self.assertEqual((p.returncode, p.last[:19], tw.alive(self.daemon_now())), (1, 'RESULT KEPT cleanup', False), p.stdout)
 
-    @open_finding
     def test_S2_a_hung_daemon_that_nobody_guards(self):
         """No NFSSTATUS, no watcher, no dead-man: look says NOT KNOWN and "the dead-man acts by itself". c82e5a74 said END IT."""
         self.begun()
@@ -203,7 +201,6 @@ class Look(Real):
         self.assertIn('GUARD nobody', p.stdout)
         self.assertRegex(p.last, '^RESULT END IT look')
 
-    @open_finding
     def test_S3_one_ps_without_an_answer_is_no_dead_daemon(self):
         """nfs7-serve.sh's `status` says ALIVE no when its ps gives no answer; look: DEAD, nothing to end, cleanup."""
         self.begun()
@@ -213,7 +210,6 @@ class Look(Real):
         self.assertTrue(tw.alive(self.daemon_pid()) and tw.alive(self.watcher_pid()))
         self.assertNotRegex(p.last, '^RESULT DEAD', 'a healthy canary is called dead, and its cleanup is the one command')
 
-    @open_finding
     def test_S4_one_ps_without_an_answer_is_no_ended_volume(self):
         """`fail` refuses "no live nfs-serve" for the same ps; the driver takes that for a good end."""
         self.begun()
@@ -224,7 +220,6 @@ class Look(Real):
         self.assertEqual((self.got('USR1'), tw.alive(self.daemon_pid())), ([], True))
         self.assertNotIn('The volume was ended', p.last, 'it serves, nobody guards it, and no signal was sent')
 
-    @open_finding
     def test_S5_a_clock_set_back_by_three_seconds(self):
         """The watcher takes up to 5 s (JUMP_S); look reads "-3 s old" as no heartbeat and ends the canary in one reading."""
         self.begun()
@@ -294,13 +289,11 @@ class Readings(ws.Rig):
     def test_missing_good(self):
         self.assertEqual(self.ends(self.MISSING, {}, {})[:2], (False, 2))
 
-    @open_finding
     def test_S6_unread_then_missing_once(self):
         """The rule: a watcher must be missing in a second reading. After an unread first one the first `missing` ends it."""
         ended, n, last = self.ends(self.UNREAD, self.MISSING, {})
         self.assertEqual((ended, n), (False, 3), last)
 
-    @open_finding
     def test_S7_the_watch_ends_between_the_last_reading_and_the_lock(self):
         """look reads "no watcher" while watch starts it. Before look asks for the lock, watch passes and gives it back: look ends a healthy canary."""
         self.prepared()
