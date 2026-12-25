@@ -247,7 +247,7 @@ func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequ
 			Journals: func(node, _ record.UUID) record.OriginStream { return originStream(a, node, s.cfg.Journal) },
 			Caches:   s.cfg.runs.caches(), StorageLimits: r.limits,
 			Views: []fsservice.TransactionView{{ID: s.cfg.PermissionView, Volume: stream.Volume}},
-			Order: held, Room: gate, Place: held.PlaceFrame, Lock: lock, Stuck: machine.Stuck}, begins)
+			Order: held, Room: gate, Place: held.PlaceFrame, Lock: lock, Stuck: machine.Stuck, Cuts: c.published}, begins)
 		return err
 	})
 	if err != nil {

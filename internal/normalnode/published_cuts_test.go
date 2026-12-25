@@ -441,8 +441,8 @@ func TestCutsCountAfterAPowerCutAtEachMessage(t *testing.T) {
 //
 //   - noted: the power goes before the view shows the cut. Nobody saw the effect.
 //   - shown: it goes at the next sync, that of the result's grant. A reader has the cut.
-//   - taken back: the view refused. The log forgot the cut and the gate stays shut, so
-//     nobody saw the effect, and only a recovery goes on.
+//   - taken back: the view refused, and the power goes there. The log forgot the cut and
+//     the gate stays shut, so nobody saw the effect, and only a recovery goes on.
 func TestCutsCountAfterAPowerCutAtEachMark(t *testing.T) {
 	for _, mark := range []string{"noted", "shown", "taken back"} {
 		for _, both := range []bool{false, true} {
@@ -459,12 +459,13 @@ func TestCutsCountAfterAPowerCutAtEachMark(t *testing.T) {
 						p.mu.Lock()
 						p.at = p.syncs + 1
 						p.mu.Unlock()
-					default:
+					default: // the power goes with the refusal: a service that failed has no later step
+						p.cut()
 						return errors.New("the domain does not stand by its word")
 					}
 					return nil
 				})
-				if w.begin() && w.work(1) && mark != "taken back" {
+				if w.begin() && w.work(1) {
 					t.Fatal("the power did not go")
 				}
 				noted := d.noted.Load()
