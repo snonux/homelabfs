@@ -45,12 +45,13 @@ func markerOf(t *testing.T, c Config, id string) (have string) {
 // Ballast takes the last block while the last commit, or one that runs when the stop begins, is
 // held at each of its points; or the journal fails: STOPPED is never written after a failed stop.
 func TestReviewFl5bNoFailedStopSaysStopped(t *testing.T) {
-	failures := 0
+	ran, failures := 0, 0
 	for _, point := range []failpoint.Name{failpoint.StorageCommitPages, failpoint.StorageCommitMeta} {
 		for _, underWay := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s under way %v", point, underWay), func(t *testing.T) {
 				c := trimVolume(t)
 				onSmallDisk(t, c, "64m")
+				ran++ // not where a user may not mount: there the case is skipped
 				registry, control := failpoint.NewForTesting()
 				l := openVolumeWith(t, c, func(v volumeIdentity) (fsservice.Config, error) {
 					fc, err := nfsDefault(v)
@@ -97,7 +98,7 @@ func TestReviewFl5bNoFailedStopSaysStopped(t *testing.T) {
 			})
 		}
 	}
-	if failures == 0 {
+	if ran > 0 && failures == 0 {
 		t.Error("no stop failed: this shows nothing")
 	}
 	t.Run("journal fails as the stop begins", func(t *testing.T) {
