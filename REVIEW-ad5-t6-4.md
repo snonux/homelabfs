@@ -298,7 +298,7 @@ rule 6 of part 16 gives a limit for a step only. Test: `TestReviewT66i2bShowsAnE
 
 ### What ran for part 17
 
-- With the race detector, up to nine of these processes at a time, 200 times each: the random asks, the look at the end, one end for both, the failing calls, the bytes used again, the end of a node, the return beside a stop, the order of the end without the key. The promise for one of two ran 60 times. The two of the daemon (the opening, the dial loop) were still running when this was written.
+- With the race detector, up to nine of these processes at a time, 200 times each: the random asks, the look at the end, one end for both, the failing calls, the bytes used again, the end of a node, the return beside a stop, the order of the end without the key. The promise for one of two ran 60 times. The two of the daemon (the opening, the dial loop) ran 200 times too. All pass.
 - A first run of the end of a node failed because my build cache had filled the disk; it was repeated whole and passed.
 - Eleven changes that break the code on purpose. Mine see eight, and the author's see one more. **Two are seen by nobody:** a `Return` that gives the right back at once instead of at its end, and an opening that is still told after the end of the daemon. Neither does harm by reading: the origin has its own lock, and a read after the end is refused before.
 - golangci-lint 2.15.0 on my new lines: nothing.
