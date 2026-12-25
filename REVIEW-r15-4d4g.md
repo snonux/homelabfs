@@ -11,6 +11,8 @@
 > `r15-review-4d4g2-tests`.
 > **Part 2b** (at the end): 7753c27b, the release under B's right. PASS with conditions F1,
 > G1; Q1 is cured. Tests: branch `r15-review-4d4g2b-tests`.
+> **Part 2c** (at the end): 0fbd3715, the cure of A1 and H1 and the text of part 9. PASS with
+> conditions W1, X1, X2, X3; A1 and H1 are cured. Tests: branch `r15-review-4d4g2-a1h1-tests`.
 
 ## Verdict
 
@@ -304,4 +306,81 @@ write is not shown and the origin has no reply. The call returns the stop as an 
 
 - `python3 tools/quickset.py origin/main` on 7b44ef2f: `RESULT PASS quick set of 7b44ef2f against b4bb6c40, 248 s`.
 - My tests under `-race`, three times: ok. golangci-lint 2.16.0, strict, on
+  `internal/normalnode`: 0 issues.
+
+# Part 2c: the cure of A1 and H1, and the text of part 9 (0fbd3715)
+
+Subject: `r15-one-order-4d4g2-a1h1` 0fbd3715 against 7753c27b. Tests: branch
+`r15-review-4d4g2-a1h1-tests`, file `internal/normalnode/review_4d4g2_a1h1_test.go` (it has
+the tests of part 2b merged in). No product code changed. Host: `vm`.
+
+## Verdict
+
+**PASS with conditions.** **A1 and H1 are cured**: my tests of part 2 report that A goes
+on behind all 8 cuts, and that the new session lives. None of the conditions holds the
+merge up. F1 and G1 of part 2b stay.
+
+| | What | Due |
+|---|---|---|
+| W1 | Part 8, item 6 says of `RestartWait`'s own slot "no path known leads there". One does: a stop of A's right to choose (`OriginChoice`, 6f-2) in the middle of an own write gates the origin for good, and A then names the slot (7 of 8 cuts). The code is right; the sentence is not. | With the next change of part 8, at the latest with part 3 |
+| X1 | Part 9, item 2, "no choice anywhere: the grant has no effect". With A's disk not readable and a B that lost its roles (a new launch), an answered own write has no choice anywhere either: it was in B's RAM. Item 5 refuses a lost B only "with a result in A's journal". The rule must refuse by name when neither A's journal is read whole nor B's seal is whole, and say what B's disk copy counts for then. | In the text, before the code of part 3 begins |
+| X2 | Part 9, item 4: the pin of B's copy is "the oldest own slot that B released", and the receipts go with B's launch. The text does not say how a new launch of B knows the pin. It must be durable, or a new launch trims nothing of A's stream until a checkpoint or a successor frees it. | In the text, before the code of part 3 begins |
+| X3 | Part 9, item 3 says "never in both and never in neither". With two releases at once it is in neither (F1). | With F1 |
+
+## A1: A's own origin is kept with A's closure
+
+- My test of part 2: behind 0 of 8 cuts A stands still (before: it stood behind those
+  with a grant).
+- `TestLook4d4g2cInstallsOnAAndBInTurn`, at each of 7 cuts: two installs on A with
+  nothing between, sessions again, one on B, one on A. A's origin is the same object, B's
+  roles are the same, the write has its reply and is shown or has no grant and is not
+  shown, the next own write and a write of C go through, and A names no wait.
+- Read: `keepsOwnOrigin` needs runs, the same hash for origin and closure, and a closure,
+  which only A has. An install of another authority and every node without runs go the
+  old way. `reset` has the lock around the question and the release.
+
+## H1: a handed-over message belongs to its session
+
+- My test of part 2: a control message of an ended session ends no session now.
+- A grant or a certificate carries the header of the moment of the hand-over, and is
+  asked first, before the frame is looked at.
+- What a dropped grant leaves: the Machine's slot is open and the origin has no grant.
+  `TestLook4d4g2cAGrantThatWasDroppedWithItsSession` makes that state. On the next
+  session the origin cancels, A declines the slot, the write has its reply with no effect
+  and is not shown, and the next own write and a write of C go through. No slot stays.
+- A message of the session of now whose step fails ends that session: `fail(m.session())`
+  names the right one, where it asked for the header of now before.
+
+## RestartWait's own slot
+
+- `TestLook4d4g2cAStopOfTheOriginInTheMiddleOfAnOwnWrite`: before the stop A names no
+  wait; behind a stop of `OriginChoice` it names the slot exactly when the Machine has
+  one open (7 cuts), and nothing when none is (1 cut). Never a wait without a slot, never
+  an open own slot behind a gated origin without a wait.
+- It reads what the last look at the holder noted. Between two looks it is one look old,
+  and inside a look it is empty for a moment. Both err to "no wait"; the next look
+  corrects it. Only `checkSlotHolder` looks.
+
+## Part 9 against what is built
+
+- Item 3 (Q1) is what 7753c27b does: see part 2b. Its last line is of part 3.
+- Item 2 keeps the slot rule: a choice that B's seal lacks was accepted by nobody, so
+  nobody was answered; taking A's durable choice as written is the safe side for a
+  COMMIT that a reader may have seen. `Recovered.Volatile` and the refusal "ordinary
+  operation" exist as named. X1 is its one hole.
+- Item 4 (P3) names who keeps B's copy, its two ends, its room and its refusal. X2.
+- Item 5 keeps part 8, item 5 for everything else. Item 6 lists the tests; none exists,
+  as said.
+- The Parts table and `docs/Index.md` have the new part; 79 lines, no summary needed.
+
+## Not checked
+
+- The author's runs. A second seal giving the same frames (item 3) by a test.
+- Part 9 has no code; items 1, 2, 4 and 5 are judged as text only.
+- Nothing in a daemon reaches this: unchanged from part 2 (`runs` has no setter).
+
+## Runs
+
+- `python3 tools/quickset.py origin/main` on 149747ed: `RESULT PASS quick set of 149747ed against b4bb6c40, 167 s`.
+- My tests under `-race`, twice: ok. golangci-lint 2.16.0, strict, on
   `internal/normalnode`: 0 issues.
