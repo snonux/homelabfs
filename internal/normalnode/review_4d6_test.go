@@ -21,9 +21,12 @@ import (
 // test that shows a finding logs it and says "cured" once it no longer occurs.
 
 // lookNode4d6 is a node without runs over disk, as a daemon of today has it.
+//
+// After the review the whole look went behind its switch again (Node.phaseLook, off), so
+// the author set the switch here: these tests are about the whole look.
 func lookNode4d6(t *testing.T, c *clientWorld, disk segment.Backend) *Node {
 	t.Helper()
-	return &Node{repl: c.nodes[roleC].r, journal: disk}
+	return &Node{repl: c.nodes[roleC].r, journal: disk, phaseLook: true}
 }
 
 // lookFrames4d6 are the names of the frames of a disk, in the order of the walk.
@@ -118,9 +121,10 @@ func (c *counting) Open(ctx context.Context, name string, flag int, perm os.File
 	return c.Backend.Open(ctx, name, flag, perm)
 }
 
-// What the look costs. On a node's own chain the look of before opened one frame; the
-// node's look opens every frame, and a pass is not kept, so the next look opens them all
-// again (K1). The numbers are opens, not time.
+// What the look costs (K1), turned round by the author after the review's decision. By
+// default the node's look opens no more frames than the look of before: the whole look is
+// behind its switch. With the switch, which the key sets, it opens every frame, and a
+// pass is not kept, so the next look opens them all again: that stays open for the key.
 func TestLook4d6TheLookReadsEveryFrameEachTime(t *testing.T) {
 	c, ofA, _ := written(t, 6402)
 	frames := len(lookFrames4d6(ofA))
@@ -128,8 +132,17 @@ func TestLook4d6TheLookReadsEveryFrameEachTime(t *testing.T) {
 	if err := CheckEarlierData(t.Context(), old, c.authority); err != nil {
 		t.Fatal(err)
 	}
+	byDefault := &counting{Backend: diskWith(t, ofA)}
+	n := lookNode4d6(t, c, byDefault)
+	n.phaseLook = false
+	if err := n.lookForEarlierData(t.Context(), c.authority); err != nil {
+		t.Fatal(err)
+	}
+	if byDefault.opens != old.opens || old.opens >= frames {
+		t.Fatalf("%d frames, the look of before opened %d, the node's look by default %d", frames, old.opens, byDefault.opens)
+	}
 	disk := &counting{Backend: diskWith(t, ofA)}
-	n := lookNode4d6(t, c, disk)
+	n = lookNode4d6(t, c, disk)
 	if err := n.lookForEarlierData(t.Context(), c.authority); err != nil {
 		t.Fatal(err)
 	}
@@ -137,14 +150,10 @@ func TestLook4d6TheLookReadsEveryFrameEachTime(t *testing.T) {
 	if err := n.lookForEarlierData(t.Context(), c.authority); err != nil {
 		t.Fatal(err)
 	}
-	if first < frames || old.opens > first {
-		t.Fatalf("%d frames, the look of before opened %d, the node's look %d", frames, old.opens, first)
+	if first < frames {
+		t.Fatalf("%d frames, and the whole look opened %d", frames, first)
 	}
-	if first == old.opens && disk.opens == first {
-		t.Log("K1 is cured: the node's look opens no more than the look of before, and a pass is kept")
-		return
-	}
-	t.Logf("K1: of %d frames the look of before opened %d; the node's look opens %d, and the next look %d again", frames, old.opens, first, disk.opens-first)
+	t.Logf("K1, open for the key: of %d frames the look of before opened %d; the whole look opens %d, and the next look %d again", frames, old.opens, first, disk.opens-first)
 }
 
 // A stop in the middle: a look whose context ends between two frames returns that end and
@@ -210,7 +219,7 @@ func TestLook4d6APhaseSlotThatCannotBeRead(t *testing.T) {
 	if len(phased) == 0 || len(phased) == len(lookFrames4d6(files)) {
 		t.Fatalf("%d of %d frames are of phase slots", len(phased), len(lookFrames4d6(files)))
 	}
-	one := keyless(t, w, w.disks[roleA])
+	one := keyless(t, w, w.disks[roleA], true)
 	one.journal = &counting{Backend: w.disks[roleA], bad: phased[0]}
 	first := one.refuseEarlierData(t.Context(), same)
 	if len(phased) > 1 && !errors.Is(first, ErrPhaseSlots) {
@@ -220,7 +229,7 @@ func TestLook4d6APhaseSlotThatCannotBeRead(t *testing.T) {
 	for _, name := range phased {
 		rest[name] = rest[name][:len(rest[name])/2] // as a bad sector, or a cut, leaves them
 	}
-	err := keyless(t, w, diskWith(t, rest)).refuseEarlierData(t.Context(), same)
+	err := keyless(t, w, diskWith(t, rest), true).refuseEarlierData(t.Context(), same)
 	switch {
 	case err == nil:
 		t.Logf("U1: with the %d frames of phase slots unreadable the look passes the disk in silence, and says nothing of what it could not read", len(phased))

@@ -33,13 +33,13 @@ func phaseDisks(t *testing.T, seed uint64) (w *powerWorld, same, next record.Nor
 }
 
 // keyless is a node without runs over disk, whose look reads the whole disk.
-func keyless(t *testing.T, w *powerWorld, disk *vfs.Simulator, whole bool) *Node {
+func keyless(t *testing.T, w *powerWorld, disk *vfs.Simulator, whole ...bool) *Node {
 	t.Helper()
 	r, err := NewReplication(w.nodes[roleC].launch, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Node{repl: r, journal: disk, phaseLook: whole}
+	return &Node{repl: r, journal: disk, phaseLook: len(whole) > 0 && whole[0]}
 }
 
 func isPhaseRefusal(err error) bool {

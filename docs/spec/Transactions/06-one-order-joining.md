@@ -213,6 +213,19 @@ owner's delegation, and the owner may override.
      that has it and sets it. So the key needs `phaseLook` on in every build that can meet such a
      disk, and it needs something that a build before it already refuses, for an older build
      cannot have the look.
+     From the review of 4d-6, with the whole look (`phaseLook`), which the key sets on every node
+     without runs; the look was the default for one commit and went behind its switch again:
+     *K1:* with the whole look every start of a healthy node reads every frame of its journal root
+     twice (the node's own check, then the install's look), where one frame was opened before. A
+     pass is not kept, so a node that is held by something else reads the whole root again at
+     every try of its install, which the dial loop makes each second.
+     *S1:* a stop does not end the look. `InstallAuthority` and `Replication.Install` look with
+     `context.Background()`, the first under the install's lock; only the first look of a start
+     has the start's context. Neither takes a context today, so handing one through changes both
+     and their callers.
+     *U1:* what the look cannot read it does not know, and it does not say so: with every frame of
+     a phase slot cut to half, or a directory unreadable, a disk with phase slots passes as long
+     as one frame names the authority. The look must say what it could not read.
      Before `authorityReplaceOn` is set outside tests:
      *R1:* the file's rule takes more than the same closure with another B: a replica less in a
      volume, another generation or configuration of a volume, a fence less or another lineage,
