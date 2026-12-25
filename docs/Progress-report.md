@@ -10,7 +10,7 @@
 Kept by the observer session; driven by worker/reviewer completion events, checked
 every 30 minutes during an active lab window and less often otherwise; committed
 when it changes.
-Last update: 2026-12-24 19:30Z (eight to ten lines of work in parallel). Sources:
+Last update: 2026-12-25 12:55Z (about six lines of work in parallel). Sources:
 README, `docs/Direction.md`, the run records, task notes and git. Run results
 are as recorded there, not re-verified by the observer. For r8 the observer also
 read the step results in the operator's logs, and for the gate r9 it counted the verdicts. Parts not named in the newest Check
@@ -35,8 +35,9 @@ This gives up finished 9p work to avoid more of it.**
   of the server. One server, disposable volumes; not yet a canary.
 - **Power-cut test passed** (12-24, `o55` r4 and r5, confirmed by the independent review): 22
   hard power-offs of a FreeBSD/ZFS guest, no confirmed write lost and no wrong content
-  served; 10 of them with journal trimming on. r3 and r4 of 12-23 had 26 more cuts. Its
-  limits are in the milestone table.
+  served; 10 of them with journal trimming on. Its limits are in the milestone table.
+- **Power cuts through the daemon's own trim switch passed** (12-25, `rc5` r6, reviewed):
+  12 of 12, also on volumes trimmed before, in a first trim and 4 in a daemon's start.
 - The frozen 9p path, its custom kernel patches and zq3 are removed from main (`d55`,
   tag `last-9p`).
 - HomelabFS is not yet a distributed filesystem in practice: nothing is
@@ -50,28 +51,27 @@ This gives up finished 9p work to avoid more of it.**
 | NFS lab preparation (`a55`, NFS7) | **Passed** (r8, 2026-12-22): W0-W9; server failure, hang and restart under a hard mount; three mount profiles |
 | NFS guest gate (G1-G10) | **Passed** ([r9](lab/results/20261223-guest-gate-r9/README.md), 2026-12-23): all ten gates, 76 of 76 attempts, none failed or inconclusive |
 | Fence exercise (`7b5`) | **Passed** ([r2](lab/results/20261223-fence-r2/README.md), 2026-12-23): five of five cases, never a false "stopped"; an exercise, not a fence proof |
-| Power-cut test on FreeBSD/ZFS (`o55`) | **Passed** ([r4 plain, r5 with trim](lab/Power-cut.md#result-r4-and-r5-of-2026-12-24), 2026-12-24, reviewed): 22 of 22 cuts. Limits: in the 11 volumes that were rebuilt from the journal only the one named block was examined; no start was cut after its redo had written file data; no write failed inside a frame on a full disk, so that undo is not shown on the lab; no cut between two unlinks of one trim or in a volume's first trim. The guest needs a disk that passes flushes on (`virtio-blk`, not bhyve's NVMe) |
+| Power-cut test on FreeBSD/ZFS (`o55`) | **Passed** ([r4 plain, r5 with trim](lab/Power-cut.md#result-r4-and-r5-of-2026-12-24), 2026-12-24, reviewed): 22 of 22 cuts. Limits: in the 11 volumes that were rebuilt from the journal only the one named block was examined; no start was cut after its redo had written file data; no write failed inside a frame on a full disk, so that undo is not shown on the lab. r6 (12-25, `rc5`) added 12 cuts, without the full-disk case. The guest needs a disk that passes flushes on (`virtio-blk`, not bhyve's NVMe) |
 | zq3 high-water mark (closed) | **T1-T4, T6-T10, and T11 in a weaker form** (r40, 2026-12-16) |
 | Previous mark | T1-T4, T6, T8-T10 (r36, 2026-12-15) |
 | zq3 never reached | T5; stronger proof for T11 |
 | Distributed parts in the default daemon | None |
 | Distributed parts behind the off-by-default switch | Sessions, READY, session carrier, role constructors; three nodes writing together work in simulation (R20), asynchronous delivery (R21), readiness and restart (R22); never on the lab |
-| Open tasks | 56 open on 12-24 at 19:30Z: `yr3` closed and split into twelve canary tasks, `tg5` new, `vc5` and `zc5` closed, 50 on 12-23 at 16:10Z, 72 that morning. Counts are not a progress measure |
+| Open tasks | 57 on 12-25 at 12:55Z, 56 on 12-24 at 19:30Z. Counts are not a progress measure |
 
 ## Overall estimate
 
-About **44%** of the whole project, give or take 10 points. This is the
-observer's judgement, not a measurement. Raised from 41% to 43% on
-2026-12-23 after the guest gate and to 44% on 12-24 after the power-cut test: only part 1
-went up.
+About **45%** of the whole project, give or take 10 points. This is the
+observer's judgement, not a measurement. Raised to 43% on 2026-12-23 (guest gate), to 44%
+on 12-24 and to 45% on 12-25 (power-cut tests, canary tools).
 
 | Part | Done, roughly | Why |
 |---|---|---|
-| 1. One machine, used from a VM | 77% | Correct in zq3's tests; NFS is connected to the real daemon, off by default; the storage core is being reworked to scale (4 of 6 steps merged, the fifth merged but switched off: its power-cut run passed and `rc5` is merged, a lab run through the daemon's own switch is missing; saves and reads are flat with a real NFS mount on the laptop); the NFS guest gate passed on the lab (r9); power cuts lost nothing, confirmed by review; the fix for a cut on a full disk is merged but its rare case did not come up on the lab |
+| 1. One machine, used from a VM | 79% | Correct in zq3's tests; NFS is connected to the real daemon, off by default; the storage core is being reworked to scale (4 of 6 steps merged, the fifth merged but switched off: its lab run through the daemon's own switch passed, five conditions remain; saves and reads are flat with a real NFS mount on the laptop); the NFS guest gate passed on the lab (r9); power cuts lost nothing, confirmed by review; the fix for a cut on a full disk is merged but its rare case did not come up on the lab |
 | 2. Replication between machines | 35-40% | Most parts exist and work together in simulation; the real daemon delivers and keeps copies, client reads and writes through it are merged in part, off by default (`9d5`): since 12-24 three server processes write past the old limit of 63 changes, and old records are freed from memory only after a verified checkpoint; a server can now say that it does not know how complete its copy is; the limit of about 460 changes per volume is raised to about 32,000 small writes to few files, 7,000 of the largest (by design, 12-24); nothing on real machines |
-| 3. Recovery when a machine fails | 25% | Much designed and simulated; a guard against starting a VM twice is merged, off, never used on f3 (`mb5`, 12-24); the check that a VM has really stopped passed its lab exercise (`7b5`); nothing in the daemon takes over from a failed node (`ad5`); first start, half-formed groups and their settings are wired in, off by default |
+| 3. Recovery when a machine fails | 25% | Much designed and simulated; a guard against starting a VM twice is merged, off, never used on f3 (`mb5`, 12-24); the check that a VM has really stopped passed its lab exercise (`7b5`); nothing in the daemon takes over from a failed node: the steps by which a server gives up its rights are being merged, off (`ad5`); first start, half-formed groups and their settings are wired in, off by default |
 | 4. Emergency mode, security, operations | 20% | Mostly designs and separate pieces |
-| 5. Packaging, Kubernetes, canary | 15% | Driver, node command and supervisor are merged, with one automatic restart after a crash (`mc5`, off, not yet tested on Rocky), and pass off-lab tests with a real NFS mount on the laptop; never on a Kubernetes node; no canary |
+| 5. Packaging, Kubernetes, canary | 17% | Driver, node command and supervisor are merged, with one automatic restart after a crash (`mc5`, off, not yet tested on Rocky), and pass off-lab tests with a real NFS mount on the laptop; never on a Kubernetes node; the canary's driver ran read-only on the real hosts (12-25), no canary yet |
 
 ## Recent zq3 runs
 
@@ -111,10 +111,11 @@ come back in two, its fix was never exercised.
   brings the half frame back. Nothing confirmed is lost. The fix (`gc5`) and a repair
   command for volumes already hit (`9c5`) are merged (12-23). The lab run of `o55` hit a
   full disk 5 times without harm, but never inside a frame: that case rests on local tests.
-- **Journal trimming stays off.** It is needed for long use. The power-cut run with trim
-  passed; its switch (`rc5`) is merged, turned off. Before it is turned on anywhere,
-  the review asks for a lab run of the merged `rc5` through the daemon's switch, a cut in the
-  start of a trimmed volume, and a disk that passes flushes on.
+- **Journal trimming stays off.** It is needed for long use. The lab run through its switch
+  passed (`rc5` r6); the review names five things still missing, among them the same test on
+  a full disk and proof that f3's own disk honours its flushes. The first canary runs without it.
+- **The first canary waits** for its watcher (`vk5`) and four fixes before it may run on f3.
+  f3's zrepl leaves its datasets out since 12-25 (through Paul's gonf recipes).
 - The limit of about 4,095 creates per volume is fixed (`vb5`, merged 12-23). A full
   volume can still delete files (`2c5`, merged).
 - **Limits of the r8 evidence:** the read-back in W7 came from the client's cache
@@ -358,11 +359,12 @@ working mount.
 | 12-19 08:05 | S6b code complete on its branch, safety review next; the flaky lab test (n65) turned out to be a real timing fault in the serving script that W6 to W8 would have hit | **loop cut**: lab tool fix B7 passed review at 05:53Z, then waited 3.5 h on an argument between its tests and the rule against hand-written test answers (h65) | B7 merges with the rule unchanged and a visible exceptions list; rule hardening is follow-up p65 after the window; W6 onwards waits for n65, the steps before it do not |
 | 12-19 08:35 | lab tool fix B7 merged; **preview of the undo passed on the real hosts** and matches the plan, its review is running; S6b written, all planned crash cases pass, reopen work flat from 4,000 to 64,000 writes (agent's figures), safety review running | new finding q65: with trim on, the set of operation IDs is never trimmed and a long run fails with no space after about 13,000 writes; trim is off outside tests, must be fixed before it is turned on | none |
 | 12-22 23:10 | window `a55` r8 closed 22:59Z, all steps passed; about 14 cloud agents on wiring, CSI, snapshot and recovery tasks | six peeked, none stuck | suggested limiting merges instead of parallel work, pushing before the long tests, and preparing `b55` early (`tb5`) |
-| 12-23 07:30 | no window open; f2 off; 26 tasks started; `gb5`, `fb5`, `2c5`, `vb5` and the second stack merged overnight | none known | suggested early rehearsals, cloud merge stacks and preparing `205`, whose plan then showed the two missing pieces; estimate per part reviewed |
+| 12-23 07:30 | no window open; f2 off; 26 tasks started; `gb5`, `fb5`, `2c5`, `vb5` and the second stack merged overnight | none known | suggested preparing `205`, whose plan then showed two missing pieces |
 | 12-23 12:45 | **`7b5` passed 10:15Z and `b55` passed 11:59Z**, both on the first try of their final version; Rocky was off about 7 minutes; full suite after ten merges found one outdated test, fixed; `o55` in preparation | none; the laptop ran out of memory at 10:30Z because of another session's emulators, before the real gate run began | estimate 41% to 43%; lab tool tests move from the laptop to the EC2 machine; `d55` prepared on a branch, merge after `o55` |
 | 12-23 16:15 | `o55` r3 and r4: 26 of 26 cuts passed, after r2 found in two minutes that bhyve's NVMe disk swallows flushes; `d55` merged (331,000 lines less); `2d5`, `1d5` closed | Rocky's start after r4 waited 15 minutes for f3's memory; one command released it and is in the run sheet | estimate 43% to 44%, taken back at 16:25; Paul leaves Rocky on NVMe (no important data there) |
 | 12-23 16:25 | **correction**: the independent review does not accept `o55`'s case `full`; the observer had taken the judge's PASS as it was | a new finding: a half frame can come back after a power cut on a full disk | estimate back to 43%; no lab window before the fixes are reviewed and the full suite is clean |
 | 12-24 08:35 | 13 reviewed `9d5` merges since 01:20Z, full suite passed at 03:13Z (agent's report); f2 off since 12-23 20:40Z, so `o55` waits | none; Wi-Fi off 06:20Z-07:41Z delayed one review | suggested the full suite at night; estimate stays 43%: nothing new on real machines |
 | 12-24 12:25 | `o55` r4 and r5 passed, confirmed by the independent review; r1 and r3 ended before any cut; `9d5` 6c5e and 6c6 merged | full suite on `25ba0b01` (agent's report): clean except `normalnode` on time limits, clean when repeated alone | estimate 43% to 44%; suggested reviewing r4 first and a cure for main's first-parent line |
-| 12-24 15:40 | Paul: more parallel work; eleven merges of branches since 12:25Z, nearly all switched off or tooling: four parts of `9d5`, two each of `hb5` (`sc5` closed), `mb5` and `cw3`, one of `mc5`. Full suite on `2d882c4c` (agent's report): no product fault; one rule breach in lab tools fixed, parts repeated alone, three crash fixtures too impatient for a slow disk, cure in work | one cloud reviewer stood 35 minutes at a permission prompt and was replaced; the review of the log repair command (`hb5`) blocked it for two ways to set aside a record that another server has | the refused write of 12:25Z was a small real fault, fixed; suggested memory instead of disk for the suite, and a look that freed `r15`; estimate stays 44%: nothing new on real machines |
-| 12-24 19:30 | Full suites on `707c01bb` and `8853cefe` completely green, power-cut rehearsal r98 5 of 5 (agent's report): build for the `rc5` lab run frozen (`rc5-window-freeze-3`), it waits for space on f3, about 12-25 10:30Z. Merged: `tg5` first slice, `r15` parts, takeover design (`ad5`), `mb5`, `hb5`, `cw3` cleanup | suite on `33f50a05` running, three red tests, one cause (agent: the tests) | suggested `ad5`, `qc5` and `yr3` for free lines; estimate stays 44%: nothing new on real machines |
+| 12-24 15:40 | Paul: more parallel work; eleven merges since 12:25Z, nearly all switched off or tooling (`9d5`, `hb5`, `mb5`, `cw3`, `mc5`). Full suite on `2d882c4c` (agent's report): no product fault | one cloud reviewer stood 35 minutes at a permission prompt and was replaced | the refused write of 12:25Z was a small real fault, fixed; estimate stays 44% |
+| 12-24 19:30 | Full suites on `707c01bb` and `8853cefe` completely green, power-cut rehearsal r98 5 of 5 (agent's report): build for the `rc5` lab run frozen (`rc5-window-freeze-3`), it waits for space on f3, about 12-25 10:30Z. Merged: `tg5` first slice, `r15` parts, takeover design (`ad5`), `mb5`, `hb5`, `cw3` cleanup | none | estimate stays 44% |
+| 12-25 12:55 | **`rc5` r6 passed** (12 of 12 cuts), Rocky off 17 minutes; merged since 03:20Z: `ad5` steps 5 and 6, `r15`, `8l5`, the canary's driver (`tk5`); `gl5`, `il5`, `kl5` closed. Full suite green on `ba69f72f` (agent's report) | `r15` part 2 held back: one write forgets without asking for its right | f3 gets no second device (Paul), so that part of `mb5` is parked; estimate 44% to 45% |
