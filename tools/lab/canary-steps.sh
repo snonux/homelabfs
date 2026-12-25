@@ -64,7 +64,7 @@ T_VAR_TMP='echo "== var tmp"; for d in hfs-nfs7-* hfs-nfs7-keep/*; do if [ -e "$
 echo "== end"'
 # shellcheck disable=SC2016
 T_CALLS='echo "== calls"; p=$(ps -ax -ww -o pid= -o args=) || p="FAILED ps"
-printf "%s\n" "$p" | grep -E "^FAILED|--run RUN( |\$)|hfs-nfs7-RUN([/ ]|\$)|zfs (create|destroy|mount|unmount|set|rename) .*hfs-canary" | grep -Ev "nfs7-serve\.sh deadman --run RUN | nfs-serve --config | nfs7-life |canary-watch\.sh run --run RUN " || true
+printf "%s\n" "$p" | grep -E "^FAILED|--run RUN( |\$)|hfs-nfs7-RUN([/ ]|\$)|zfs (create|destroy|mount|unmount|set|rename) .*hfs-canary" | grep -Ev "nfs7-serve\.sh deadman --run RUN | nfs-serve --config | nfs7-life |canary-watch\.sh run --run RUN |/bin/nfs7-serve\.sh status --run RUN " || true
 echo "== end"'
 T_DATASETS='zfs list -H -o name,guid -t filesystem,volume || echo "FAILED zfs list"
 echo "== end"'
@@ -377,12 +377,18 @@ named() { grep -q "^[^ ]* intent $1\$" "$E/journal" 2>/dev/null; }
 # counted: the daemon (nfs-serve --config), the shell that waits for it
 # (nfs7-life), its dead-man (nfs7-serve.sh deadman) and its watcher
 # (canary-watch.sh run). They end only when the daemon or the watcher was
-# stopped, and those stops are this cleanup's own (D7, E2).
+# stopped, and those stops are this cleanup's own (D7, E2). Nor the staged
+# nfs7-serve.sh's `status`, which the watcher asks every 10 s and which only
+# reads; its other calls are short, so the look is made three times before
+# cleanup stops for one (review 5, F7).
 nothing_runs() {
-	local h left
+	local h left i
 	for h in f3 rocky; do
-		rd "calls-$h" '^== end$' "${h}_text" "$(text_of calls "$T_CALLS")" || { say "$RD_WHY"; return 1; }
-		left=$(grep -v '^== ' "$RD") || continue
+		for i in 1 2 3; do
+			rd "calls-$h" '^== end$' "${h}_text" "$(text_of calls "$T_CALLS")" || { say "$RD_WHY"; return 1; }
+			left=$(grep -v '^== ' "$RD") || continue 2
+			[ "$i" = 3 ] || sleep "$CALLS_S"
+		done
 		say "a call of this run still runs on $h: $(head -n 1 <<<"$left"). Wait for its end, then cleanup again"
 		return 1
 	done
@@ -663,7 +669,9 @@ canary_cleanup() {
 	if [ "$rc" = 0 ] && named watcher; then undo_watcher || rc=$?; fi
 	if [ "$rc" = 0 ] && named "vol $CVOL"; then undo_volume || rc=$?; fi
 	# What the watcher and the daemon wrote, before anything of theirs could go: as far as it comes.
-	if [ "$rc" = 0 ] && named daemon; then take_all || say "not everything of the watcher and the daemon was taken (above); what is on f3 stays there"; fi
+	# Not again after a take that passed (review 5, F1): the stop above wrote
+	# into the text that `logs` gives, and the name daemon.log is taken once.
+	if [ "$rc" = 0 ] && named daemon && ! grep -q '^[^ ]* result take rc=0$' "$E/journal"; then take_all || say "not everything of the watcher and the daemon was taken (above); what is on f3 stays there"; fi
 	[ "$rc" != 0 ] || undo_rocky || rc=$?
 	[ "$rc" != 0 ] || undo_f3 || rc=$?
 	cleanup_end "$rc" || rc=$?

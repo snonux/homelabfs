@@ -314,12 +314,20 @@ class Findings(Seam):
         self.assertTrue((self.t / 'one').is_dir())
         self.assertEqual(self.got('USR1'), [], p.last)
 
-    @open_finding
     def test_F7_cleanup_does_not_stumble_over_the_watchers_own_question(self):
         self.begun()
         (self.t / 'hoststate/f3/ps').write_text('  %d /bin/sh /%s/bin/nfs7-serve.sh status --run %s --name canary\n' % (self.watcher_pid() + 1, RUNDIR, RUN))
         p = self.act('cleanup', '--apply')
         self.assertNotIn('still runs on f3', p.stdout)
+
+    def test_F7_another_call_of_the_staged_tool_still_stops_cleanup(self):
+        """Only its `status` is left out: a `fail` of the watcher that still runs is a call, after three looks."""
+        self.begun()
+        (self.t / 'hoststate/f3/ps').write_text('  %d /bin/sh /%s/bin/nfs7-serve.sh fail --run %s --name canary --apply\n' % (self.watcher_pid() + 1, RUNDIR, RUN))
+        p = self.act('cleanup', '--apply')
+        self.assertIn('a call of this run still runs on f3', p.stdout)
+        self.assertEqual(len(list((self.e / 'cleanup').glob('*calls-f3.txt'))), 3)
+        self.assertTrue(tw.alive(self.watcher_pid()))
 
     def test_F8_ended_is_not_believed_while_the_daemon_serves(self):
         """The watcher writes `ended` before its first try and is killed there: the volume still serves."""
@@ -335,7 +343,6 @@ class Findings(Seam):
 class Played(ws.Rig):
     """Findings that need no real tool."""
 
-    @open_finding
     def test_F1_the_daemons_log_is_the_same_after_a_clean_unwatch(self):
         """The real `logs` ends with serve.journal's lines, and cleanup's `stop` writes two more, daemon or not."""
         text = (self.t / 'bin/ssh').read_text()
@@ -413,11 +420,11 @@ class Played(ws.Rig):
                 self.good(key)
                 self.assertEqual(self.act('watch', '--apply').returncode, 0)  # nothing was begun: watch may run when the point is true
 
-    @open_finding
     def test_F11_a_cut_start_of_the_watcher_is_not_known(self):
         self.prepared()
         p = self.act('watch', '--apply', kill='watch-start 1 lost')
         self.assertIn('not-known watcher', '\n'.join(self.journal()), p.last)
+        self.assertEqual((p.returncode, p.changing[-1], self.serving()[0]), (4, 'stop', False), p.stdout)  # and the daemon is stopped all the same
 
 
 if __name__ == '__main__':

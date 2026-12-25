@@ -12,6 +12,7 @@
 WATCH_FILES=(minutes.jsonl ended not-ended watcher.log state swap-warning read-only)
 LATE_S=120 # a heartbeat this old is the dead-man's time (canary-watch.sh)
 LOOK_S=${CANARY_LOOK_S:-5} # between two readings of look
+CALLS_S=$LOOK_S # between two looks for a call that still runs (nothing_runs)
 STATUS_S=${CANARY_STATUS_S:-30} # for the daemon's first status with its program's hash
 
 watcher() { f3_tool canary-watch.sh "$1" --run "$RUN" --name "$CVOL" "${@:2}"; }
@@ -107,8 +108,11 @@ daemon_up() {
 # watcher, and its own word that it guards with the dead-man behind it.
 watcher_up() {
 	serve heartbeat --name "$CVOL" --apply || return
-	watcher start --dataset "$DS_PARENT/$RUN" --end "$1" --apply >"$STEPS/watcher-start.txt" 2>&1 || { cat "$STEPS/watcher-start.txt"; return 1; }
+	local rc=0
+	# Its status goes on to cstep: a cut start is not known, not failed (review 5, F11).
+	watcher start --dataset "$DS_PARENT/$RUN" --end "$1" --apply >"$STEPS/watcher-start.txt" 2>&1 || rc=$?
 	cat "$STEPS/watcher-start.txt"
+	[ "$rc" = 0 ] || return "$rc"
 	[[ $(tail -n 1 "$STEPS/watcher-start.txt") =~ ^PASS\ watcher\ [0-9]+\ of\ $RUN\ runs$ ]] || return 90
 	rd watcher-status '^LAST ' watcher status || { echo "$RD_WHY"; return 1; }
 	grep -qx 'GUARD the watcher' "$RD" || { echo "the watcher does not say that it guards with the dead-man behind it ($RD)"; return 1; }
