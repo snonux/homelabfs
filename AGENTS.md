@@ -16,6 +16,11 @@ On 2026-12-17 Paul moved the guest path from 9p to a local NFS mount: follow
 Before working on the lab, read `docs/Lab-operations.md` and
 `docs/Test-automation.md`. Use the user's f3s skill for infrastructure details.
 
+- **f3 carries production since 2026-12-25:** the k3s node `r2` (12 GiB of f3's
+  16, starts by itself) and a Garage node; f2 is out with a hardware defect. No
+  lab step on f3 (no guest, no Rocky, no setting) until Paul has decided how lab
+  work goes on. Never stop `r2`. After that too: `vm list` before every step.
+  Off f3 (local VMs, EC2, cloud) work goes on.
 - f3 hosts three FreeBSD guests, `hfs-test0` through `hfs-test2`, each 2 GiB.
   FUSE runs **inside each guest**, backed by that guest's own ZFS pool.
 - History: the independent Rocky/9p probe used host FUSE on f3. Do not conflate it with
@@ -103,6 +108,7 @@ r55/s55):
   shrink, except for a small stated margin for a necessary correction.
 - The checks are in `docs/Test-automation.md` (Documentation checks).
 
-The lab is replicated from f3 to f2 every 10 minutes. Read
+The lab was replicated from f3 to f2 every 10 minutes until f2 went out on
+2026-12-25: there is no second copy now. Read
 `docs/Lab-replication.md` before recovery or changing snapshot ownership.
 Never boot or modify the received sink directly.
