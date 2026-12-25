@@ -36,6 +36,15 @@ if name == 'nsenter':
     a = a[3:]
     a = a[1:] if a[0] == '--' else a
     os.execvp(a[0], a)
+if name == 'journalctl':
+    if os.path.exists(T + '/nojournal'):
+        sys.exit(1)
+    assert {'-k', '--utc'} <= set(a) and a[a.index('-o') + 1] == 'short-iso', a
+    print('2026-12-25T10:00:00+0000 vm kernel: DROP SRC=198.51.100.7\n2026-12-25T10:00:01+0000 vm kernel: nfs: server 172.31.254.1 not responding, still trying')
+    if os.path.exists(T + '/root/dev/kmsg') and not os.path.exists(T + '/deaf'):
+        for l in open(T + '/root/dev/kmsg'):
+            print('2026-12-25T10:00:02+0000 vm kernel: ' + l, end='')
+    sys.exit(0)
 if name == 'systemctl':
     if a[0] == 'is-active':
         print('active' if alive() else 'inactive')
@@ -59,7 +68,7 @@ class Load(unittest.TestCase):
         for d in ('bin', 'mnt-a'):
             (self.r / d).mkdir(parents=True)
         (self.t / 'cmd').mkdir()
-        for name in ('systemctl', 'systemd-run', 'nsenter'):
+        for name in ('systemctl', 'systemd-run', 'nsenter', 'journalctl'):
             (self.t / 'cmd' / name).write_text(PLAY)
             (self.t / 'cmd' / name).chmod(0o755)
         shutil.copy(HERE / 'canary-client.py', self.r / 'bin')
@@ -151,6 +160,75 @@ class Load(unittest.TestCase):
         self.log.write_text(whole + line('ERR 2 EIO') + line('RERR 1 x') + line('BAD 1') + line('FAILED x') + line('END 2 401.0'))
         s = self.status()
         self.assertEqual((s['ERRORS'], s['OPEN'], s['ENDED']), (['4'], ['no'], ['2', '401']))
+
+    def test_the_flag_ends_the_writing(self):
+        self.assertEqual(self.act('read-only', '--apply').returncode, 2)  # no workload was started
+        self.assertEqual(self.start('--first', '--apply').returncode, 0)
+        flag = self.r / 'workload/read-only'
+        self.assertEqual((self.act('read-only').returncode, flag.exists()), (0, False))
+        for _ in range(2):
+            p = self.act('read-only', '--apply')
+            self.assertEqual((p.returncode, p.stdout.splitlines()[-1][:14], flag.exists()), (0, 'PASS read-only', True), p.stdout + p.stderr)
+        for _ in range(600):
+            if self.log.read_text().count('\nREADONLY ') >= 2:
+                break
+            time.sleep(0.1)
+        lines = [l.split()[0] for l in self.log.read_text().splitlines()]
+        after = lines[lines.index('READONLY'):]
+        self.assertEqual((after.count('READONLY') >= 2, {'INTENT', 'ACK'} & set(after), self.status()['ERRORS']), (True, set(), ['0']), after)
+
+    def one(self, *words, seconds='30', tool='nfs7-client.py', sha=None, apply=True):
+        sha = sha or hashlib.sha256((self.r / 'bin' / tool).read_bytes()).hexdigest()
+        return self.act('smoke', '--tool', tool, '--py-sha', sha, '--seconds', seconds, *(['--apply'] if apply else []), '--', *words)
+
+    def test_one_command_of_the_smoke(self):
+        d = self.r / 'mnt-a'
+        p = self.one('basic', '--dir', '@a', apply=False)
+        self.assertEqual((p.returncode, p.stdout), (0, '+ timeout -k 10 30 python3 -B %s/bin/nfs7-client.py basic --dir %s\n' % (self.r, d)))
+        self.assertEqual(list(d.iterdir()), [])
+        p = self.one('basic', '--dir', '@a')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertTrue(p.stdout.splitlines()[-1].startswith('RESULT {') and list(d.iterdir()), p.stdout)
+        for words, more in (  # another file, a path, a mount that is not there, a name that is none
+                (('basic', '--dir', '@a'), dict(sha='0' * 64)), (('basic', '--dir', '/etc'), {}), (('basic', '--dir', '../x'), {}),
+                (('ids', '--dir', '@b'), {}), (('basic', '--dir', '@c'), {}), (('basic',), dict(seconds='0')), ((), {})):
+            self.assertEqual(self.one(*words, **more).returncode, 2, (words, more))
+        self.holder(who='--who=other')
+        self.assertEqual(self.one('basic', '--dir', '@a').returncode, 2)
+
+    def test_a_smoke_command_that_hangs_is_ended(self):
+        (self.r / 'bin/nfs7-client.py').write_text('import signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\ntime.sleep(3600)\n')
+        text = (HERE / 'canary-load.sh').read_text()
+        self.assertIn('timeout -k 10 "$SECS"', text)
+        t = time.monotonic()
+        p = self.one('basic', '--dir', '@a', seconds='1')
+        self.assertIn(p.returncode, (124, 137, -9))  # timeout ends itself as it ended the command
+        self.assertGreaterEqual(time.monotonic() - t, 10)
+
+    def test_the_marks_and_the_kernels_log(self):
+        kmsg = self.t / 'root/dev/kmsg'
+        kmsg.parent.mkdir()
+        kmsg.touch()
+        self.assertEqual((self.act('mark', '--step', 'watch').returncode, kmsg.read_text()), (0, ''))
+        for last in ('PASS mark watch', 'PASS mark watch: it is there already'):
+            p = self.act('mark', '--step', 'watch', '--apply')
+            self.assertEqual((p.returncode, p.stdout.splitlines()[-1], kmsg.read_text()), (0, last, 'hfs-canary-mark %s watch\n' % RUN), p.stdout + p.stderr)
+        self.assertEqual(self.act('mark', '--step', 'F1', '--apply').returncode, 2)
+        p = self.act('kernlog', '--since', '1790000000')
+        self.assertEqual((p.returncode, p.stdout.splitlines()), (0, [
+            '2026-12-25T10:00:01+0000 vm kernel: nfs: server 172.31.254.1 not responding, still trying',
+            '2026-12-25T10:00:02+0000 vm kernel: hfs-canary-mark %s watch' % RUN, 'LEFT OUT 1 other lines', 'END']), p.stderr)
+        self.assertEqual(self.act('kernlog', '--since', 'yesterday').returncode, 2)
+        (self.t / 'nojournal').touch()  # a log that is not read: no mark, no END
+        p, q = self.act('kernlog', '--since', '1790000000'), self.act('mark', '--step', 'stop-workload', '--apply')
+        self.assertEqual((p.returncode, 'END' in p.stdout, q.returncode, 'stop-workload' in kmsg.read_text()), (1, False, 1, False))
+
+    def test_a_mark_that_does_not_arrive(self):
+        (self.t / 'root/dev').mkdir()
+        (self.t / 'root/dev/kmsg').touch()
+        (self.t / 'deaf').touch()
+        p = self.act('mark', '--step', 'watch', '--apply')
+        self.assertEqual((p.returncode, 'PASS' in p.stdout), (1, False), p.stdout)
 
     def test_when_start_and_check_are_refused(self):
         self.assertEqual(self.start('--first', '--apply', '--py-sha', '0' * 64).returncode, 2)

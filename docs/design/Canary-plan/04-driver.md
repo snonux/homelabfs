@@ -16,8 +16,8 @@
 `06273913`, C8 of the review of `tk5`: 83 s; the hosts' answers are the tests' plays since,
 `tools/lab/testdata/canary-check-real.txt`). **`prepare`, `cleanup` and `kept` (`canary-steps.sh`) never ran on a
 host**: they are played on files and on the model of ZFS only (`test_canary_steps.py`), so nothing shows yet that the
-tools do on f3 and Rocky what the play does. `prepare` ends before the daemon's first start: the steps `smoke`,
-`watch` and `fail` of the plan are CN6 and CN7.
+tools do on f3 and Rocky what the play does. `prepare` ends before the daemon's first start: `watch` is
+below, `fail` in [part 7](07-failures.md), `smoke` and `load` in [part 8](08-load.md).
 
 The driver sources `guestgate.sh` and uses its functions (bounded calls, the reviewed copy, the reads of f3 and
 Rocky), and through it `nfs7-window.sh` and `fence-owed.sh`. It has no step that stops or starts a VM.
@@ -376,16 +376,9 @@ driver has no verdict. A cut call of a watcher step is `not known`, as any other
 `daemon-stop`, `watcher-stop`, `watcher-finish`, `end-volume`, and the fetches between them. After each, `cleanup`
 ends with the daemon and the watcher gone, or says what it does not know.
 
-**Left open, with the names the next steps use.** Nothing of this is built here.
-
-| Open | Whose | The hook |
-|---|---|---|
-| F1 to F3 and their records | CN8, built | [part 7](07-failures.md) |
-| The smoke, the mount, the paced workload's unit, `READONLY` passed on to it, the kernel log | a step of CN5 after CN8 | journal steps `smoke-before`, `restart`, `smoke-after`, `stop-workload`, `remount`, `final-check`; `restart` uses `unwatch`'s steps 1 and 2 and `watch`'s step 2 without `--end` |
-| The journal in the form of part 5 (`check`, `prepare`, ... each once), `clocks.json`, `state-before.json`, `state-after.json` | the same step | `take` is there for the two states |
-| A verdict that lets a served volume go (`mark --passed` after `canary_eval.py` says `PASS`) | the same step | until then: kept |
-
-`cleanup` ends what `F1` to `F3` need (part 7); a journal that names one of the workload's other steps stops it.
+**What this part left open is built:** F1 to F3 in [part 7](07-failures.md); the smoke, the mount, the workload, the
+evidence's own journal and the verdict that lets a served volume go in [part 8](08-load.md). Where this part says that
+a served volume is always kept, or that a journal with the workload's steps stops `cleanup`, part 8 decides.
 
 ## Before the first prepare
 

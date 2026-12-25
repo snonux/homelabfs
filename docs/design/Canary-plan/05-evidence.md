@@ -208,6 +208,6 @@ The kernel log's whole lines count also when the file is cut.
 
 ## Not checked
 
-No file of a real run exists: every form above is a definition that CN5, CN7 and CN8 build to, and CN9's rehearsal is
+No file of a real run exists ([part 8](08-load.md) has the writers): every form above is a definition that CN5, CN7 and CN8 build to, and CN9's rehearsal is
 the first to produce them. Whether the watcher can keep to one line a minute in F3, and what Rocky's kernel log looks
 like with times, is not known. The tests ran on ext4 and on a real btrfs (a loop device in a mount namespace of its own).

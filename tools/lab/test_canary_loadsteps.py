@@ -9,7 +9,9 @@ order of a directory's list, root's rights, small PIDs, dash or a fast machine:
     python3 -B -m unittest discover -s tools/lab -p test_canary_loadsteps.py -v
 """
 import json
+import os
 import re
+import subprocess
 import time
 import unittest
 
@@ -486,6 +488,18 @@ class Pieces(unittest.TestCase):
                 self.assertNotRegex(code, word, name)
             for m in re.finditer(r'(?ms)^(\w+)\(\) \{\n(.*?)^\}', (HERE / name).read_text()):
                 self.assertLess(len(m[2].splitlines()) + 2, 50, name + ' ' + m[1])
+
+    def test_the_limit_of_the_zfs_cache(self):
+        text = (HERE / 'canary-window.sh').read_text()
+        body = re.search(r'(?ms)^b10_arc\(\) \{\n.*?^\}\n', text)[0]
+        for value, rc, says in (('1610612736', 0, ''), ('1073741824', 0, ''), ('0', 1, 'has no limit'), ('1610612737', 1, 'at most 1610612736'),
+                                ('', 1, 'was not read'), ('-1', 1, 'was not read')):
+            p = subprocess.run(['bash', '-uc', '. %s/canary-hosts.sh; sysctl_of() { echo "$V"; }\n%sb10_arc x' % (HERE, body)],
+                               env=dict(os.environ, V=value), capture_output=True, text=True, timeout=60)
+            self.assertEqual((p.returncode, p.stderr), (rc, ''), value)
+            self.assertIn(says, p.stdout)
+            if says and says != 'was not read':
+                self.assertIn('sysctl vfs.zfs.arc.max=1610612736', p.stdout)
 
     def test_the_hosts_names_are_in_one_place(self):
         for name in ('canary-loadsteps.sh', 'canary-verdictsteps.sh'):

@@ -2,7 +2,7 @@
 
 > **What:** `canary-window.sh fail F1|F2|F3 --run RUN [--apply]`: what each step does in order, what it refuses, and
 > the way back from every point.
-> **When:** before running or changing a planned failure, before writing the steps that start and stop the workload.
+> **When:** before running or changing a planned failure, before changing the steps that start and stop the workload ([part 8](08-load.md)).
 > **Sections:** the files; before each failure; F1; F2; F3; **the way back from every point**; what is repeated;
 > the records; cleanup; the workload's names; what only a real host can show.
 > Not normative for the forms: [part 5](05-evidence.md) decides what `Fn.json` must hold.
@@ -151,20 +151,20 @@ f3's clock minus the age of the first acknowledged round by Rocky's own clock: a
 
 What a failure excuses is `began` to `ended`, 5 s wider on each side for the clocks, and at most 300 s (F1, F2) or
 1,800 s (F3) ([part 5](05-evidence.md)). `test_canary_failsteps.py` puts the driver's own records into a whole run and
-asks the evaluator at 5 s and at 6 s on both sides. The driver's journal has more lines than part 5 allows; its form
-for the evidence is still the later step of CN5 ([part 4](04-driver.md)).
+asks the evaluator at 5 s and at 6 s on both sides. The driver's journal has more lines than part 5 allows; the
+evidence has its own ([part 8](08-load.md#the-evidence)).
 
 ## Cleanup
 
-When the journal names `F1`, `F2` or `F3`, `cleanup` first asks both hosts whether a call of this run still runs (the
+When the journal names a planned failure, a smoke or a `load`, `cleanup` first asks both hosts whether a call of this run still runs (the
 workload and F2's guard are not counted) and changes nothing while one does. Then it makes sure that no guard runs and the link is up, stops the
 workload, unmounts once and ends the namespace. Then come its usual questions, `pin-check` first. The workload's
 log and outputs come home into `workload/`, and Rocky's run directory goes, each file by its hash. The volume was
-served, so the canary ends as kept, as before.
+served: it goes only with the verdict `PASS` (D87), else the canary ends as kept.
 
 ## The workload's names
 
-The steps that start and end the workload are not built. They must use these names (D76); `canary-load.sh` has them.
+The steps that start and end the workload are in [part 8](08-load.md). They use these names (D76); `canary-load.sh` has them.
 
 | What | Name |
 |---|---|
@@ -184,9 +184,9 @@ keeps the guard and `ps` shows it, that nothing passes during the cut, that the 
 with address and bridge as before, that an unused guard lets no cut begin, and the date form of the record.
 
 **A stock Rocky VM**, as root: `systemd-run` with these properties under SELinux, `systemctl stop` of the unit while a
-round runs, and `nsenter` into the holder's namespace. No script exists for it; CN9's rehearsal covers it.
+round runs, and `nsenter` into the holder's namespace: `canary-load-vm.sh` ([part 8](08-load.md#what-only-a-real-host-can-show)).
 
-**f3 and Rocky**, in a canary after `watch`, once the workload's steps exist. Each first without `--apply`:
+**f3 and Rocky**, in a canary after `load`. Each first without `--apply`:
 
     tools/lab/canary-window.sh fail F1 --run RUN
     tools/lab/canary-window.sh fail F1 --run RUN --apply
@@ -195,7 +195,7 @@ round runs, and `nsenter` into the holder's namespace. No script exists for it; 
 
 - Whether Rocky's NFS client goes on within 2 min after the link is up. Its retry interval can grow during the cut.
 - Whether a second `prep-net` in one run works after a boot. The code allows it; it was not tried.
-- Whether f3 has swap 0 at all after a day with Rocky running. On 2026-12-25 it had 93 % in use. Then F3 is refused, and
-  the canary cannot be `PASS` (D77).
+- Whether f3 has swap 0 at all after a day with Rocky running. On 2026-12-25 it had 93 % in use; since its ZFS cache has a limit
+  (D90) 87 readings had 0. With swap in use F3 is refused, and the canary cannot be `PASS` (D77).
 - How long f3 needs to have 13 GiB available again. After power cut r5 it took a while; F3 has 1,800 s in all.
 - Whether `vms.sh stop-rocky` ends within its 120 s with the namespace's shutdown inhibitor gone.
