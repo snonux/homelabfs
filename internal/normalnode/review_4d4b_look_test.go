@@ -80,6 +80,7 @@ func TestLook4d4bASecondInstallInTheMiddleOfARun(t *testing.T) {
 						t.Fatalf("cut %d: install on %d: %v", cut, i, err)
 					}
 				}
+				r.net.settle() // what was under way on the ended session still asks lose
 				mu.Lock()
 				wasLost := lost
 				mu.Unlock()
@@ -98,10 +99,10 @@ func TestLook4d4bASecondInstallInTheMiddleOfARun(t *testing.T) {
 					t.Fatalf("cut %d: after it %+v, %s", cut, out, r.names())
 				}
 				for i, c := range r.net.carriers {
-					if err := c.LastError(); err != nil && !errors.Is(err, origin.ErrNotSent) {
+					if err := c.LastError(); err != nil && !errors.Is(err, origin.ErrNotSent) && !errors.Is(err, ErrNotReady) {
 						t.Fatalf("cut %d: carrier %d: %v", cut, i, err)
 					} else if err != nil {
-						t.Logf("cut %d: carrier %d could not send on a session that the install ended: %v", cut, i, err)
+						t.Logf("cut %d: carrier %d had a message for a session that the install ended: %v", cut, i, err)
 					}
 				}
 				if wasLost == 0 {
