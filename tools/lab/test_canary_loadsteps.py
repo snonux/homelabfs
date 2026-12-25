@@ -61,7 +61,7 @@ def load():
         k = 'hfs-canary-mark %s %s' % (run, words[words.index('--step') + 1])
         if not [l for l in m['kernel'] if l.endswith(k)]:
             rocky_model(kernel=m['kernel'] + ['%s rocky kernel: %s' % (iso(now), k)])
-        print('PASS mark')
+        print('PASS mark ' + words[words.index('--step') + 1])
     elif words[0] == 'kernlog':
         print('\n'.join(m['kernel'] + ['LEFT OUT 7 other lines', 'END']))
     elif words[0] == 'read-only':
