@@ -6,6 +6,7 @@ package participant
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"slices"
@@ -154,25 +155,32 @@ func TestReviewT66cAheadOverSeveral(t *testing.T) {
 	}
 }
 
-// Finding 41: what the function tells the operator leaves out four things that the text of part 12
-// or its rule 1 has: to read Kept at every node first, that at the last revision this works only
-// once, and what to do if the promise and not the node is wrong. And it begins with the third step.
-func TestReviewT66cShowsTheWayOutLeavesOut(t *testing.T) {
-	kept := func(n uint64) string {
-		return WayOut(record.StepRefusal{Verdict: record.StepNever, Reason: record.StepNeverRevision, Kept: n})
+// Finding 41, cured (C44). The way out is a list in the order in which it is done: the promise is
+// looked at first, Kept is read at every node, the guests stop before the registry is raised, and it
+// says that the last revision works only once.
+func TestReviewT66cTheWayOutInOrder(t *testing.T) {
+	inOrder := func(text string, parts ...string) {
+		t.Helper()
+		at := 0
+		for _, p := range parts {
+			i := strings.Index(text[at:], p)
+			if i < 0 {
+				t.Fatalf("%q is not there, or too early, in:\n%s", p, text)
+			}
+			at += i + len(p)
+		}
+	}
+	rest := []string{"Stop all guests", "Raise the registry", "cannot be taken back", "restarts every daemon", "own exclusion", "18446744073709551615 this works only once", "Start the guests", "COLD attempt", "Never edit"}
+	for _, n := range []uint64{9, math.MaxUint64} {
+		kept := WayOut(record.StepRefusal{Verdict: record.StepNever, Reason: record.StepNeverRevision, Kept: n})
+		inOrder(kept, append([]string{fmt.Sprintf("revision %d ", n), "Raise nothing yet", "every node", "the highest"}, rest...)...)
+		if strings.Count(kept, "Raise the registry") != 1 {
+			t.Fatal(kept)
+		}
 	}
 	ahead := WayOut(record.StepRefusal{Verdict: record.StepPerson, Reason: record.StepPersonRevisionAhead, Own: 5})
-	last := strings.ReplaceAll(kept(math.MaxUint64), "18446744073709551615", "9")
-	switch {
-	case last != kept(9):
-		t.Fatal("CURED? the last revision has words of its own")
-	case strings.Contains(kept(9), "highest"), strings.Contains(kept(9), "every node's"):
-		t.Fatal("CURED? it asks for the highest of all nodes")
-	case !strings.HasPrefix(kept(9), "Raise the registry"):
-		t.Fatal("CURED? it does not begin with the third step")
-	case strings.Contains(ahead, "not behind"), strings.Contains(ahead, "Else"), strings.Contains(ahead, "controller"):
-		t.Fatal("CURED? it says what to do if the node is right")
-	}
+	inOrder(ahead, append([]string{"controller's promise", "registry revision 5.", "Raise nothing yet", "Look at the promise", "the same as here", "the promise is wrong", "raise nothing", "Only if this node is behind",
+		"every node", "the highest"}, rest...)...)
 }
 
 // No refusal of the node itself ends the session, which the asker could not tell from a lost one: only

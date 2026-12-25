@@ -380,7 +380,7 @@ func TestRevisionAhead(t *testing.T) {
 			r := onePredecessor(t, step, self, a, 9, ahead, 2, 1)
 			_, err := d.node.Handle(t.Context(), r)
 			got := refusedAs(t, r, err, "PERSON(revision-ahead)")
-			if got.Own != 5 || !strings.Contains(WayOut(got), "has registry revision 5 ") {
+			if got.Own != 5 || !strings.Contains(WayOut(got), "has registry revision 5.") {
 				t.Fatalf("%+v", got)
 			}
 			if f, err := d.promises.Floor(promise.Lineage{Cluster: cluster, Generation: id(3), Volume: id(0x20)}); err != nil || f.Promise != nil || disk.n != 0 || d.open() != open || d.ledger.calls != 0 || len(d.node.store.gates.stopped) != 0 {

@@ -156,16 +156,20 @@ A promise with registry revision R that a node keeps refuses every later promise
 3. **Rediscovery ends.** The attempt ends `SUPERSEDED`, and the controller syncs node and `Kept` in its log. No attempt over that closure is reserved while the registry of the controller's node is below the highest `Kept` that it knows: `NEEDS_OPERATOR(registry-revision:<node>:<Kept>)`. So
    there is no second round with the same registry. A controller on another node, which does not know it, makes one round and then knows.
 
-**The way out, for an operator,** which whoever shows one of these two refusals has to tell with it (`participant.WayOut`). Raise the registry revision to `Kept` or above, in the policy in etcd and in the static configuration of **every** node; until all have it, there is no session between those that differ. `Kept` itself is enough.
+**The way out, for an operator,** which whoever shows one of these two refusals has to tell with it (`participant.WayOut`, a list in the order in which it is done). In the end the registry revision is raised, in the policy in etcd and in the static configuration of **every** node; until all have it, there is no session between those that differ. `Kept` itself is enough.
+**A raised registry cannot be taken back, and neither can a promise that a node keeps.** So it is raised only after the questions are answered and the guests are stopped (C44).
 **This restarts every daemon,** because a daemon reads its registry only when it starts (`InstallRegistry` has no caller in it). Then each launch that had rights under the old authority is over, has closed nothing for a new attempt, and needs its own
 [exclusion](08-rc01-close-and-notes.md#t2-close-per-launch). So whoever only restarts the healthy daemons learns afterwards that their guests must be stopped too. In practice the order is:
 
-1. Read `Kept` at every node, and take the highest.
+1. Read `Kept` at every node, and take the highest. With a lower one all guests stop once more.
 2. Stop the guests in order, under the guard, so that each stop is recorded. The volume is away from here on.
 3. Raise the registry in etcd's policy and in the configuration of every node. Start the guests, **under the guard too**: it records each boot, and a later proof that a guest was stopped or followed by another boot hangs on that record.
 4. Start a `COLD` attempt.
 
-The same holds after `PERSON(revision-ahead)` if the node's registry is the one that is behind. At 2^64 − 1 this works once: the registry can never change again. Otherwise only an authorized new recovery generation helps. Never edit or remove the promise file.
+**After `PERSON(revision-ahead)` the controller's promise is looked at first.** A session exists only between equal registry revisions, so most likely the promise is wrong and the node is right: that is so if both registries are equal, or if the promise is above that of the controller's node too. Then the attempt ends, **nothing is raised**, and the fault is in the controller. Whoever raised the registry would make the node take the wrong promise and keep its revision for good.
+Only if the node's registry is behind that of the controller's node, the list above holds, with the highest of every `Kept` and of the controller's registry.
+
+At 2^64 − 1 this works once: the registry can never change again. Otherwise only an authorized new recovery generation helps. Never edit or remove the promise file.
 
 ## Sizes
 
