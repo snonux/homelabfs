@@ -1,10 +1,11 @@
 # Review of tk5-watcher (`c82e5a74`): the driver starts, looks at and ends the daemon with its watcher
 
-> **What:** the driver's steps `watch`, `look`, `unwatch` and the seam to `canary-watch.sh` (vk5, `883965ab`). **When:** before the
-> first `prepare --apply` and the first `watch --apply` on f3, and before the rehearsal. **Sections:** verdict; conditions; findings;
-> your four places; your other cases; what was run.
+> **What:** the driver's steps `watch`, `look`, `unwatch` and the seam to `canary-watch.sh`. **Part 1** reviews `c82e5a74` (F0 to F12);
+> **part 2**, at the end, reviews the cures at `c46a1ee2` (S1 to S7). **The verdict and the conditions of part 2 count now.** **When:** before the
+> first `prepare --apply` and the first `watch --apply` on f3, and before the rehearsal. **Sections of each part:** verdict; conditions; findings;
+> your places; other cases; what was run.
 
-## Verdict: PASS with conditions
+## Part 1: verdict PASS with conditions
 
 The branch may be merged. **`watch --apply` must not run on f3 yet**: with the real watcher `unwatch` never passes (F0), and `look` says GOOD of a
 dead daemon (F2). Both are hidden because the tests play both tools. I ran the driver over the real `nfs7-serve.sh` and the real `canary-watch.sh`.
@@ -108,3 +109,106 @@ is not root, on btrfs, with PIDs from 1,500,000 on, and with bash in place of da
 The author's modules were not run again. The quick set of the tests' branch (`b4ea152b`, golangci-lint 2.15.0) passes.
 
 **Not shown:** FreeBSD, `daemon(8)`, a real jail, the real program, f3 or Rocky. Times were short in the real tools (dead-man 12 s). F4 rests on a closed pipe as Linux gives it. How often F3 and F6 happen on f3 is not measured.
+
+# Part 2: the cures (`tk5-watcher-seam` at `c46a1ee2`)
+
+## Verdict of part 2: PASS with conditions
+
+The branch may be merged, with the new hash below. The seam to the real tools now works: `watch`, `look`, `unwatch` and `cleanup` pass over both. **Two of the eight
+conditions for `watch --apply` on f3 are not met whole (F6, F9).** What is left is all in `look`. The watcher, the dead-man, `watch`, `unwatch` and `cleanup` held against every attack below.
+
+| Condition | Met? | Why |
+|---|---|---|
+| F0 files come home | **yes** | One odd file no longer costs the others |
+| F2 dead or not serving is never GOOD | **yes** | But a dead daemon can stay NOT KNOWN for ever (S1) |
+| F3 the first status | **yes** | Asked until it serves with the plan's hash |
+| F4 a start whose `ssh` is lost | **yes** | On Linux; the rehearsal shows it on FreeBSD |
+| F5 a closed run stays closed | **yes** | |
+| F6 one missing answer ends nothing | **no** | Cured for the watcher's `ps` in the first reading. Not for the order "unread, then missing" (S6), and not for the daemon's own `ps` (S3, S4) |
+| F9 `look` beside `watch` | **no** | Cured while `watch` holds the lock. Not if it gives the lock back between look's last reading and its call (S7) |
+| F10 a debt, swap and Rocky | **yes** | A lost read there starts nothing, and `watch` may run again |
+
+F1, F7, F8 and F11 are cured too.
+
+## Conditions of part 2
+
+| Due | What |
+|---|---|
+| **With the merge** | `test_rk5_review.py` is red on the merged tree until its hash is renewed (below). `main` at `e4ba1310` merges without a conflict |
+| **Before the first `prepare --apply`** | Nothing new. As before: a run uses the copies its plan made, so **plan after the merge and after the cures of S2 to S7** |
+| **Before the first `watch --apply`** | S2, S3, S4, S6, S7. All can be cured in `canary-watchsteps.sh` alone, so neither tool and no hash changes again |
+| **Before the rehearsal** (CN9) | S1, S5. The rehearsal shows what part 1 lists, above all an `ssh` cut during `start` on f3 |
+| See F12 below | what is left of F12 |
+
+## Findings of part 2
+
+Each has a test in `tools/lab/test_tk5_review_6.py` that asserts what is wanted and is marked `open_finding`.
+
+**S7 (medium). `look --apply` can end the canary whose `watch` has just passed.** `look` judges first and takes the lock after. It reads "no watcher" twice while `watch`
+starts it. `watch` then passes and gives the lock back; `look` finds it free and sends `fail` on the old reading. The window is about one call long. *Cure:* judge once
+more after the lock is taken, and act on that.
+
+**S6 (medium). "Unread, then missing" ends a healthy canary after one missing reading.** The second reading of a missing watcher is made only if the *first* reading said missing. After an
+unread one the next `missing` is final. Part 4 of the plan promises two. *Cure:* count the missing readings, not all readings.
+
+**S3 (medium). One `ps` without an answer makes a living daemon DEAD.** `nfs7-serve.sh status` prints `ALIVE no` when its own `ps` gives no answer. `look` believes one reading, says "there is
+nothing to end" and names `cleanup` as the one command; that would end a healthy run. *Cure:* DEAD needs a second reading, as a missing watcher does.
+
+**S4 (medium). The same `ps` makes `look` say "The volume was ended" when no signal was sent.** `fail` refuses with `no live nfs-serve`, and the driver takes that for a good end. In the test nobody
+guards the daemon and it goes on serving. *Cure:* after this refusal read the status once more; only a second `ALIVE no` is the good end.
+
+**S2 (medium). A hung daemon that nobody guards is only NOT KNOWN.** No `NFSSTATUS`, no watcher, no dead-man: `look --apply` does nothing, each time, and says "the dead-man acts by itself". The status above it says `GUARD
+nobody`. In `c82e5a74` this was END IT, so the cure of F2 made it worse. *Cure:* `GUARD nobody` (seen twice) with `ALIVE yes` goes before the missing `NFSSTATUS`; and the sentence about the
+dead-man is said only if `DEADMAN runs`.
+
+**S5 (low). A clock set back by a few seconds ends the canary in one reading.** The watcher allows 5 s (`JUMP_S`). `look` reads `HEARTBEAT -3 s old` as no heartbeat, with no second reading. The next heartbeat, at most
+10 s later, would show it is well. *Cure:* the same 5 s, or a second reading.
+
+**S1 (low). A canary that died is NOT KNOWN for ever.** If the daemon dies and nobody beats, the dead-man puts a refuse-all server in its place. `status` then says `ALIVE yes`, `MODE refuse-all`, and `look`
+says "look again" without end. Nothing is unsafe, and `cleanup` ends that server cleanly (tested). But nobody is told to call it. *Cure:* `MODE refuse-all` is ENDED, with `cleanup`.
+
+## Your places
+
+| Place | Answer |
+|---|---|
+| `look_free` | The rule holds: a dead PID, another run whose name begins alike, this run's line further down, or its `cleanup` do not count, and `look` acts. The gap is the time before it (S7). If a stranger has the old holder's PID, `look` waits without need; it only reads then, which is the safe side |
+| `look_settled` | Missing, unread, missing: END IT, and right, since it was missing twice. Missing, unread, good, and missing, unread, unread: nothing ends. Unread first: S6 |
+| `trap '' HUP PIPE` | Right. I closed the pipe after each of the first lines, and sent `HUP` to the waiting start: never a daemon without a dead-man. The daemon does not inherit it, the dead-man does. The dead-man still ends by `TERM` and by `stop`. The refuse-all server that it starts later also ignores `HUP`; `TERM` works |
+| `still_true` | Right. A lost answer of f3 or of Rocky is STOP with no line `daemon` in the journal |
+
+## Your other cases
+
+| Case | Result, with the real tools |
+|---|---|
+| `ssh` breaks in each call of `watch` and `unwatch`, before its effect and after it (20 cases) | A lost read is made again. A lost change never passes; after `watch` no daemon stays, `unwatch` goes on when called again. `cleanup` ends all of them, and no `SIGUSR1` is sent |
+| Two drivers | Two `look --apply` at once: one or two `SIGUSR1`, only to this daemon, and `cleanup` ends well. `look` beside `watch`: S7 |
+| f3 restarts between two readings | DEAD, no signal, no `end-volume` in the journal |
+| A wrong "lives" | None found that says GOOD. S1 and S2 hold a dead or hung canary as NOT KNOWN |
+
+## The two tools outside the canary
+
+`canary-watch.sh` has no other user. Its two changed lines are texts of `status`; the watcher's own loop is as before.
+
+`nfs7-serve.sh` is also used by the guest gate and the NFS7 window. **No use is changed for the worse.** `say` can no longer end the tool, and nothing there relied on that: no caller asks `say` for its status. From a launch on,
+the actions `start`, `hung`, `stop --restart` and `stop --then-refuse-all` go on after a lost `ssh`. That closes the same gap there. The volume's lock may then stay held until the daemon is ready, up to 100 s in the guest gate; the next action waits for it.
+
+**This review covers the new hash.** Merged with `e4ba1310` the tool has **175** lines beyond its base (173 before), with the SHA-256
+`917f5828ddd51b697f0945c05df05070771b505379c43b8219edc0cf297b588f`. The two new ones are the `say` that never fails and the `trap`. Any further change of that file needs its own reading.
+
+## F12: what is left
+
+The lost answer of `fail` is cured. The rest is acceptable for this long:
+
+| Left | Until |
+|---|---|
+| `watch_hours` 25 gives an end at the watcher's limit of 26 h | A plan with 25. The plan has 24. If it happens, the watcher refuses and the daemon is stopped: safe, but the run is lost |
+| Two later copies in one second have one name | The first evaluation that is to count. Also seen: `unwatch` called again after a PASS puts a `daemon.log.later-TIME` beside the first, and still says PASS. Do not call it twice |
+| The run's folder holds `watch/`, `look-*/`, `home/` | The first evaluation (the rehearsal's). Somebody must say who leaves them out |
+
+## What was run for part 2
+
+`test_tk5_review_6.py` (branch `tk5-review-6-tests`, `96f7310cd`): 7 open findings, the others hold. As root on ext4 on the branch. Then merged with `e4ba1310`, together with `test_canary_review_seam.py`: as a user that is
+not root, on btrfs, with PIDs from 1,500,000 on, and with bash in place of dash; all 64 behave as described. `test_rk5_review.py` on the merged tree: only the hash is red. The quick set of the tests' branch
+passes (golangci-lint 2.15.0, no test skipped). The author's modules were not run again.
+
+**Not shown:** FreeBSD, `daemon(8)`, a real jail, the real program, f3 or Rocky. How often a `ps` on f3 gives no answer is not measured.
