@@ -167,3 +167,29 @@ func TestRcl6Q4_AFileInThePlaceOfTheTrace(t *testing.T) {
 		t.Errorf("B could not note its doubt, and the file is still in the way; frame 6 is set aside:\n%.300s", said)
 	}
 }
+
+// Q7, place 3. The origin has the trace, and C has frame 6 whole: a write that this disk lost. The first run of the command, without
+// witnesses, printed the journal-witness line for the others until now. It alone gives the values of --end and --origin-starts. With the
+// trace it refuses before that, so nobody is told to look at the other disks, and nobody learns that the frame is there.
+func TestRcl6Q7_NobodyIsAskedForTheOriginsFrame(t *testing.T) {
+	s, stream := rcl5Torn(t) // B's journal
+	if err := os.WriteFile(s.framePath(2, "replica-v3", stream, 6), nextFrame(t, stream, 6), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := s.command(1, "journal-repair-tail")
+	if !errors.Is(err, ErrJournalRefused) || !strings.Contains(out, "journal-witness") {
+		t.Fatalf("without a trace: %v\n%s", err, out)
+	}
+	if err := os.Mkdir(filepath.Join(s.configs[1].ControlDir, "normal-journal", "replica-lost-v3"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out, err = s.command(1, "journal-repair-tail")
+	if !errors.Is(err, ErrJournalRefused) {
+		t.Fatal(err, out)
+	}
+	if !strings.Contains(out+err.Error(), "journal-witness") {
+		t.Errorf("the refusal does not say how to ask the others, of which one has the frame:\n%s%v", out, err)
+	}
+	planned, said := s.cl5Repair(1, stream, 6, false)
+	cl5Refused(t, planned, said, "the file of frame 6 itself", "once noted a loss, a doubt or a mark") // asked with the test's own values both are said
+}
