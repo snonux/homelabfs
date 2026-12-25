@@ -83,7 +83,8 @@ is asked again at the next look, not a minute later; the count of five paging mi
 ## Time
 
 The end time is fixed by the first `start` of a run (`watcher/end`, at most 26 h away); a later start names the same
-one or none. It is over when the wall clock says so **or** when the time since boot says so, whichever is first: the
+one or none. The run's first watcher writes it in time since boot too (`watcher/end.since-boot`), and every later
+one reads that: a clock set back while no watcher runs, as in F3, gives no more time (W2). It is over when the wall clock says so **or** when the time since boot says so, whichever is first: the
 time since boot is `date +%s` less `kern.boottime`, which FreeBSD moves together with the clock. A clock set forward
 ends the run early; a clock set back gives no more time, and by 5 s or more it ends the run, because the heartbeat on
 the disk would then be a time to come and the dead-man would wait that much longer. A `sleep` that oversleeps is seen
@@ -201,7 +202,7 @@ written, and says so in `watchdog.log` if it can. A lock that somebody holds is 
   also when the minute's line is missing (D37, D38).
 - B10 of the plan ("swap 0 on f3" before a canary) is the driver's check and was left as it is, the stricter side;
   with the real host at 93% it will refuse until someone decides. Not this task's to change.
-- How much "not read" a run may have is the evaluator's: one line of fifty for each value, never 120 s in a row (D40).
+- How much "not read" a run may have is the evaluator's: one line of fifty, all values together, never two in a row (D40).
 - The watcher does not pause in F3: the driver stops it and starts it again (the table above).
 - Three looks without the dead-man, and 300 s of one holder on the volume's lock, end the canary; 60 s for
   `nfs7-serve.sh fail` before the watcher's own signal; 12 looks of trying before the loud end (D50 to D52).

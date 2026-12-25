@@ -843,6 +843,24 @@ class Clock(Played):
                 self.assertEqual((self.fails(), self.ended()), ([], ''), self.log())
                 self.assertGreaterEqual(len(self.beats()), 5)
 
+    def test_the_end_in_time_since_boot_is_fixed_once(self):
+        """Review vk5, W2: written by the first watcher of a run; a second one reads it, also after the clock
+        was set forward or back in between; a file that is no number is written anew."""
+        (self.w / 'end').write_text('%d\n' % (START + 600))
+        self.watch(50)
+        self.assertEqual((self.w / 'end.since-boot').read_text(), '%d\n' % (5000 + 600))
+        (self.w / 'stop').unlink()
+        self.events = []
+        for name in ('clock', 'boot'):
+            (self.fake / name).write_text('%d\n' % (int((self.fake / name).read_text()) + 300))
+        self.watch()
+        self.assertEqual((self.w / 'end.since-boot').read_text(), '%d\n' % (5000 + 600))
+        self.assertIn('the end time %d is over' % (START + 600), self.ended())  # the clock says so first, 300 s early
+        self.setUp()
+        (self.w / 'end.since-boot').write_text('soon\n')
+        self.watch(20)
+        self.assertEqual((self.w / 'end.since-boot').read_text(), '%d\n' % (5000 + 86400))
+
     def test_a_step_keeps_the_daemons_start_in_the_lines(self):
         """The lines name the daemon by what ps said at the first look: a step makes no new daemon of it."""
         self.jump(30, 7)

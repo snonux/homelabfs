@@ -311,8 +311,8 @@ Open points, each with the safest default taken. A review may change them.
 | D37 | f3's swap and memory (CN7; Paul, 2026-12-25) | read once a minute; 50% of swap warns, 75% or five paging minutes with under 1 GiB free end the canary; `INCONCLUSIVE` unless something else failed; "swap 0" as a limit of the run is gone, B10 is unchanged |
 | D38 | `watcher/ended` (CN7) | never `PASS`; `FAIL` if its reason is memory, dataset or history, else `INCONCLUSIVE` |
 | D39 | The clock on f3 during a run (CN7) | set back by 5 s or more ends the volume; the end time counts by the clock and by the time since boot, whichever is first |
-| D40 | A value the watcher did not read, in the evidence (CN6, review uk5 E11) | each value of a line is judged by itself; not read in at most one line of fifty and never 120 s in a row, else `INCONCLUSIVE`; an unknown or missing field is `INCONCLUSIVE`, once |
-| D41 | A new daemon in the watcher's lines (CN6 and CN7, review uk5 E14) | every line has the daemon's PID and start time; a new one outside a planned failure is `FAIL`; memory is judged for each by itself |
+| D40 | A value the watcher did not read, in the evidence (CN6, review uk5 E11) | each value of a line is judged by itself; lines with a value not read, all values together: at most one of fifty and never two in a row (Paul, 2026-12-25), else `INCONCLUSIVE`; an unknown or missing field is `INCONCLUSIVE`, once |
+| D41 | A new daemon in the watcher's lines (CN6 and CN7, review uk5 E14) | every line has the daemon's PID and start time; a new one outside a planned failure is `FAIL`; inside: one in F1, none in F2, one in F3, more is `FAIL`, fewer `INCONCLUSIVE` (review vk5, W10); memory is judged for each by itself |
 | D42 | A planned failure without a usable record (CN6, review uk5 E12) | it can excuse only its own step of the journal, at most its limit long; none if the step never began; replaces D28's "not known" for every time |
 | D43 | Names and outputs beside the run (CN6, review uk5 E8) | a name not in the list, an output without all its operations or not beside its own `START` and `STOP`, and a `driver.log` that does not end in `RESULT PASS` are `INCONCLUSIVE` |
 | D44 | Files that name no run (CN5 and CN6, review uk5 E9) | the driver writes `taken.list`, `TIME RUN SHA256  NAME`, when it takes one; a file not in it, of another run, other bytes or another time is `INCONCLUSIVE` |
@@ -324,6 +324,8 @@ Open points, each with the safest default taken. A review may change them.
 | D50 | When a process began (CN7, review vk5 W1) | seconds since boot (time since boot less `ps -o etimes`), 2 s of tolerance, or the same `lstart`; a lock whose owner cannot be judged stays |
 | D51 | The dead-man gone or blind (CN7, W7, W8) | not seen in 3 looks, or the volume's lock with one holder for 300 s: the canary ends, `INCONCLUSIVE`; `start` refuses without a dead-man |
 | D52 | An end that the tool cannot make (CN7, W8) | after 60 s the watcher's own SIGUSR1 to the proven PID of a lifetime with `fail_for_good`; unproven in 12 looks: `watcher/not-ended`, exit 1 |
+| D53 | The run's end after a clock set back between two watchers (CN7, W2) | the end in time since boot is written once, by the run's first watcher (`watcher/end.since-boot`) |
+| D54 | The last line of a run that the watcher ended (CN6, W13) | its missing heartbeat is the end's own; the reason in `watcher/ended` decides |
 | D18 | A read error in a round that only reads (CN4) | that lifetime is `unknown`; a later check that reads everything decides anew |
 
 ## Not checked

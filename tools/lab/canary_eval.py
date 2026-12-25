@@ -85,8 +85,9 @@ MINUTE_KEYS = ('at', 'daemon_pid', 'daemon_started', 'dataset_used_bytes', 'free
                'laundry_bytes', 'rss_bytes', 'serving', 'swap_bytes', 'swap_out_pages', 'swap_total_bytes')
 MINUTE_NUMBERS = tuple(k for k in MINUTE_KEYS if k not in ('at', 'heartbeat', 'serving', 'daemon_started'))
 DAEMON_KEYS = ('daemon_pid', 'daemon_started', 'dataset_used_bytes', 'history_operations', 'rss_bytes', 'serving')  # null while no daemon runs
-UNREAD_PART = 50               # a value that the watcher could not read: in at most one line of so many,
-UNREAD_ROW = 120               # and never for so many seconds in a row (the dead-man's time)
+UNREAD_PART = 50               # a line with a value that the watcher could not read: at most one of so many, all values together,
+UNREAD_ROW = 2                 # and never so many lines in a row (Paul, 2026-12-25; review vk5, W15)
+NEW_DAEMONS = {'F1': 1, 'F2': 0, 'F3': 1}  # the daemons that begin in each planned failure (review vk5, W10)
 SWAP_WARN, SWAP_END = 50, 75   # percent of f3's swap in use: said, and where the watcher ends the canary
 LOW_FREE = 1024 * MIB          # under so much free memory, pages that go out to swap count
 STEADY = 240                   # seconds: five lines a minute apart, each with pages going out and little free
@@ -840,10 +841,20 @@ def right_kind(key, value):
     return isinstance(value, str) and 0 < len(value) < 64 if key == 'daemon_started' else whole_number(value)
 
 
-def minute_of(i, row, ev, c, odd):
+def ended_at(ev):
+    """When the watcher ended the volume itself (watcher/ended), or None."""
+    try:
+        return seconds(ev.text('watcher/ended').split(' ', 1)[0], 'watcher/ended') if 'watcher/ended' in ev.names() else None
+    except Gap:
+        return None
+
+
+def minute_of(i, row, ev, c, odd, ended=None):
     """The time of one line of the watcher. Each value is judged by itself (review uk5, E11): a
     limit that a number breaks is FAIL whatever else the line lacks, could not read (null) or
-    has too much. ODD collects the fields that are missing or not known, with their first line."""
+    has too much. ODD collects the fields that are missing or not known, with their first line.
+    ENDED: from then on the watcher gives no heartbeat because it ended the volume, and the
+    reason in watcher/ended decides (review vk5, W13); "not serving" stays a FAIL."""
     if not isinstance(row, dict):
         raise Gap('watcher/minutes.jsonl line %d is no object' % i)
     at = seconds(row.get('at'), 'watcher/minutes.jsonl line %d' % i)
@@ -857,30 +868,26 @@ def minute_of(i, row, ev, c, odd):
     wrong = sorted(k for k in MINUTE_KEYS[1:] if row.get(k) is not None and not right_kind(k, row[k]))
     if wrong or (row.get('heartbeat', False) is None):
         c.gap('watcher/minutes.jsonl line %d has a value that is no number or no flag: %s' % (i, ', '.join(wrong) or 'heartbeat'))
-    unread = any(row.get(k) is None for k in MINUTE_KEYS if k in row)
+    unread = any(row.get(k) is None for k in MINUTE_KEYS if k in row) or (ended is not None and at >= ended - CLOCK)
     if not inside(ev.windows(), at) and (row.get('serving') is False or (row.get('heartbeat') is False and not unread)):
         ev.unexcused(c, 'watcher at %s: not serving, or no heartbeat, outside a planned failure' % row['at'], at)
     return at
 
 
 def not_read(ev, placed, c):
-    """A value that the watcher could not read is null. It counts as not read, with a limit of its
-    own (D40): in at most one line of fifty, and never for 120 s in a row, which is the time
-    after which the dead-man ends the run. While a planned failure holds the daemon, what only
-    the daemon can say is not counted."""
-    windows = ev.windows()
-    for key in MINUTE_KEYS[1:]:
-        count, since = 0, None
-        for at, row in placed:
-            if key in row and row[key] is None and not (key in DAEMON_KEYS and inside(windows, at)):
-                count, since = count + 1, at if since is None else since
-                if at - since >= UNREAD_ROW:
-                    c.gap('watcher: %s was not read from %s for %d s; under %d' % (key, iso_of(since), at - since, UNREAD_ROW))
-                    break
-            else:
-                since = None
-        if count * UNREAD_PART > len(placed):
-            c.gap('watcher: %s was not read in %d of %d lines; at most one in %d' % (key, count, len(placed), UNREAD_PART))
+    """A value that the watcher could not read is null, and its line has no heartbeat. Such
+    lines are counted together, whatever value it was (Paul, 2026-12-25; review vk5, W15): at
+    most one line of fifty, and never two in a row. While a planned failure holds the daemon,
+    what only the daemon can say is not counted."""
+    windows, count, row_of, said = ev.windows(), 0, 0, False
+    for at, row in placed:
+        keys = sorted(k for k in MINUTE_KEYS[1:] if k in row and row[k] is None and not (k in DAEMON_KEYS and inside(windows, at)))
+        count, row_of = count + bool(keys), row_of + 1 if keys else 0
+        if row_of >= UNREAD_ROW and not said:
+            said = True
+            c.gap('watcher: %d lines in a row with a value that was not read, at %s (%s); never %d' % (row_of, row['at'], ', '.join(keys), UNREAD_ROW))
+    if count * UNREAD_PART > len(placed):
+        c.gap('watcher: a value was not read in %d of %d lines; at most one in %d, all values together' % (count, len(placed), UNREAD_PART))
 
 
 def odd_fields(odd, c):
@@ -927,21 +934,44 @@ def ended_by_watcher(ev, c):
     tell('the watcher ended the volume: %s' % text)
 
 
+def failure_windows(ev):
+    """The window of each planned failure whose record can be used, by its name."""
+    out = {}
+    for f in PLANNED:
+        try:
+            began, ended, _ = ev.failure(f)
+            out[f] = (began - CLOCK, min(ended, began + EXCUSE[f]) + CLOCK)
+        except Gap:
+            pass
+    return out
+
+
 def daemons(ev, placed, c):
     """The lines of each daemon by itself: a new PID or start time is a new daemon (review uk5,
-    E14). One that began outside every planned failure is a FAIL: the daemon died by itself."""
-    series, last = [], None
+    E14). One that began outside every planned failure is a FAIL: the daemon died by itself.
+    Inside one, the plan says how many begin (review vk5, W10): one in F1 and in F3, none in F2.
+    More is a FAIL too; fewer shows that the failure was not made."""
+    series, last, new, named = [], None, dict.fromkeys(PLANNED, 0), failure_windows(ev)
     for at, row in placed:
         ident = (row.get('daemon_pid'), row.get('daemon_started'))
         if not (whole_number(ident[0]) and isinstance(ident[1], str)):
             continue
+        if series and series[-1][0] != ident:
+            for f in [f for f, w in named.items() if inside([w], last, at)][:1] or [None]:
+                if f is None:
+                    ev.unexcused(c, 'watcher at %s: a new daemon (PID %d, started %s) outside a planned failure' % (row['at'], ident[0], ident[1][:40]), last, at)
+                else:
+                    new[f] += 1
         if not series or series[-1][0] != ident:
-            if series and not inside(ev.windows(), last, at):
-                ev.unexcused(c, 'watcher at %s: a new daemon (PID %d, started %s) outside a planned failure' % (row['at'], ident[0], ident[1][:40]), last, at)
             series.append((ident, []))
         last = at
         if whole_number(row.get('rss_bytes')):
             series[-1][1].append((at, row['rss_bytes']))
+    for f in [f for f in named if series]:
+        if new[f] > NEW_DAEMONS[f]:
+            c.fail('watcher: %d new daemons in %s; the plan has %d' % (new[f], f, NEW_DAEMONS[f]))
+        elif new[f] < NEW_DAEMONS[f]:
+            c.gap('watcher: no new daemon in %s; the plan has %d: the failure was not made, or the lines do not show it' % (f, NEW_DAEMONS[f]))
     return series
 
 
@@ -974,11 +1004,11 @@ def part_watcher(ev, c):
     except Gap:
         end = {}
     body = lines[:-1] if sorted(end) == ['end', 'minutes', 'run'] else lines
-    rows, odd = [], {}
+    rows, odd, ended = [], {}, ended_at(ev)
     for i, line in enumerate(body, 1):
         try:
             row = ev.json(name, line)
-            rows.append((minute_of(i, row, ev, c, odd), row))
+            rows.append((minute_of(i, row, ev, c, odd, ended), row))
         except Gap as e:  # the lines after it are still looked at
             c.gap(str(e))
     odd_fields(odd, c)

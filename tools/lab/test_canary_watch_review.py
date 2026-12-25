@@ -63,7 +63,6 @@ class Clock(tw.Played):
         self.act('start', '--dataset', 'zroot/hfs-canary/' + tw.RUN, '--apply')
         self.assertTrue((self.w / 'lock/owner').exists(), 'the lock of a living watcher was removed')
 
-    @gap
     def test_a_step_back_while_no_watcher_runs_gives_no_more_time(self):
         """W2: F3 stops the watcher; the clock is set back by 900 s; the new one takes the end time by the clock alone."""
         (self.w / 'end').write_text('%d\n' % (tw.START + 600))
@@ -166,7 +165,6 @@ class HostMemory(tw.Played):
 class HostEnded(tw.Played):
     """What the watcher itself writes when the host's memory ends a run, given to the evaluator."""
 
-    @gap
     def test_the_verdict_of_a_run_that_the_host_s_swap_ended(self):
         """W13: 06-watcher.md and D37 say INCONCLUSIVE. The last line has every value, serving true and heartbeat
         false, and that alone is a FAIL of HomelabFS."""
@@ -311,7 +309,6 @@ class Evaluator(second.Rig):
         self.lines_of('watcher/minutes.jsonl', lambda x: x[:50] + [x[50][:80] + x[51]] + x[52:])
         self.not_pass()
 
-    @gap
     def test_the_lines_that_were_not_read_are_counted_together(self):
         """W15: one in fifty is counted for each of 12 values alone: a fifth of all lines may be without a heartbeat."""
         keys = [k for k in ce.MINUTE_KEYS if k not in ('at', 'heartbeat')]
@@ -325,20 +322,17 @@ class Evaluator(second.Rig):
         self.rows(fn)
         self.not_pass()
 
-    @gap
     def test_a_new_daemon_in_f2(self):
         """W10: F2 only cuts the network. The record says daemon_restarted false; the lines show another daemon, and it is excused."""
         self.daemons(lambda t: 0 if t <= te.STEP_AT['F1'] else 1 if t <= te.STEP_AT['F2'] + 60 else 2 if t <= te.STEP_AT['F3'] else 3)
         self.not_pass()
 
-    @gap
     def test_two_new_daemons_in_f1(self):
         """W10: the plan wants exactly one ended. The second one died by itself a minute after its start."""
         f1 = te.STEP_AT['F1']
         self.daemons(lambda t: 0 if t <= f1 else 1 if t <= f1 + 60 else 2 if t <= te.STEP_AT['F3'] else 3)
         self.not_pass()
 
-    @gap
     def test_f1_and_no_new_daemon(self):
         """W10: the record tells of a killed daemon; every line has the same one. Nothing was tried."""
         self.daemons(lambda t: 0 if t <= te.STEP_AT['F3'] else 1)

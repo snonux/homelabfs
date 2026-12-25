@@ -11,8 +11,9 @@
 # Actions (a dry run unless --apply):
 #   start --dataset DS --end EPOCH   starts the watcher under daemon(8), apart
 #                    from the ssh session. The end time is fixed by the first
-#                    start of a run; a later start (after `stop`) gives the
-#                    same one or none. Refused while a watcher of the run lives.
+#                    start of a run, by the clock and (by its first watcher)
+#                    in time since boot; a later start (after `stop`) gives
+#                    the same one or none. Refused while a watcher of the run lives.
 #   stop             the watcher ends at its next look. It gives no heartbeat
 #                    any more, so the dead-man fails the volume 120 s later
 #                    unless the daemon was stopped or released first.
@@ -525,12 +526,19 @@ beat() {
 }
 
 # since_boot M: what counts from the first time since boot that could be read
-# (review vk5, W3: a reading that fails is not 0).
+# (review vk5, W3: a reading that fails is not 0). The run's end in time
+# since boot is fixed once for the run, in watcher/end.since-boot (W2): a
+# watcher that starts after the clock was set back gets no more time by it.
 since_boot() {
 	[ -n "$1" ] || return 0
 	[ -n "$M_BEAT" ] || M_BEAT=$1
-	[ -n "$M_END" ] || M_END=$(($1 + END - t))
 	[ -n "$M_MINUTE" ] || M_MINUTE=$(($1 + MINUTE_S))
+	[ -z "$M_END" ] || return 0
+	M_END=$(cat "$W/end.since-boot" 2>/dev/null) || M_END=''
+	if ! number "$M_END"; then
+		M_END=$(($1 + END - t))
+		put "$W/end.since-boot" "$M_END" || note "watcher/end.since-boot could not be written"
+	fi
 }
 
 # tick: one look. It returns 1 when the watcher is done.

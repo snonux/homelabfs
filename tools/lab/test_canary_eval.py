@@ -917,28 +917,78 @@ class Watcher(Whole):
                 self.with_row(3000 + 60 * i, **(values if i == 4 else low))
             self.assertVerdict(ce.PASS)
 
-    def test_a_value_that_was_not_read_has_a_limit_of_its_own(self):
-        """D40: null is "not read". In at most one line of fifty, and never for 120 s in a row."""
-        for key in ('swap_bytes', 'swap_total_bytes', 'swap_out_pages', 'free_bytes', 'inactive_bytes', 'laundry_bytes', 'rss_bytes', 'serving',
-                    'history_operations', 'dataset_used_bytes', 'daemon_pid', 'daemon_started'):
+    def test_lines_with_a_value_that_was_not_read_have_a_limit(self):
+        """D40, as Paul set it on 2026-12-25 (review vk5, W15): null is "not read", and its line has no heartbeat.
+        Such a line is excused at most once in fifty lines, all values together, and never twice in a row."""
+        keys = ('swap_bytes', 'swap_total_bytes', 'swap_out_pages', 'free_bytes', 'inactive_bytes', 'laundry_bytes', 'rss_bytes', 'serving',
+                'history_operations', 'dataset_used_bytes', 'daemon_pid', 'daemon_started')
+        for key in keys:
             with self.subTest(key=key):
                 self.put('watcher/minutes.jsonl', minutes(), seal=False)
-                for at in (3000, 3060, 6000):  # 3 of 171 lines, 60 s in a row
+                for at in (3000, 4200, 6000):  # 3 of 171 lines, none beside another
                     self.with_row(at, heartbeat=False, **{key: None})
                 self.assertVerdict(ce.PASS)
-                self.with_row(6120, heartbeat=False, **{key: None})
-                self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'watcher: %s was not read in 4 of 171 lines; at most one in 50' % key)
-                self.put('watcher/minutes.jsonl', minutes(), seal=False)
-                for at in (3000, 3060, 3120):
-                    self.with_row(at, heartbeat=False, **{key: None})
-                self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'watcher: %s was not read from %s for 120 s; under 120' % (key, iso(3000)))
+                self.with_row(3060, heartbeat=False, **{key: None})
+                self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'watcher: 2 lines in a row with a value that was not read, at %s (%s); never 2' % (iso(3060), key))
+        self.put('watcher/minutes.jsonl', minutes(), seal=False)
+        for n, key in enumerate(keys[:4]):  # four lines, each with another value: counted together
+            self.with_row(3000 + 600 * n, heartbeat=False, **{key: None})
+        v = self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'watcher: a value was not read in 4 of 171 lines; at most one in 50, all values together')
+        self.assertEqual(len(v['parts']['watcher']['inconclusive']), 1)
+        self.put('watcher/minutes.jsonl', minutes(), seal=False)
+        self.with_row(3000, heartbeat=False, swap_bytes=None)
+        self.with_row(3060, heartbeat=False, rss_bytes=None)  # two in a row, of two values
+        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', '2 lines in a row with a value that was not read')
         self.put('watcher/minutes.jsonl', minutes(), seal=False)
         for at in range(STEP_AT['F1'] + 60, STEP_AT['F1'] + 240, 60):  # what the daemon says, while F1 holds it: not counted
             self.with_row(at, heartbeat=False, serving=False, rss_bytes=None, history_operations=None, daemon_pid=None, daemon_started=None)
         self.assertVerdict(ce.PASS)
         for at in range(STEP_AT['F1'] + 60, STEP_AT['F1'] + 240, 60):  # the host's own are counted there too
             self.with_row(at, swap_bytes=None)
-        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'swap_bytes was not read')
+        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'lines in a row with a value that was not read')
+
+    def test_the_last_line_of_a_run_that_the_watcher_ended(self):
+        """Review vk5, W13: the look that ends the run writes a line with every value and no heartbeat. The
+        reason in watcher/ended decides, not that line; a line that says "not serving" is a FAIL all the same."""
+        at = STEP_AT['F1'] - 600
+        rows = [r for r in self.rows()[:-1] if ce.seconds(r['at'], '') - T0 <= at]
+        rows[-1].update(heartbeat=False)
+        end = {'end': iso(at + 5), 'minutes': len(rows), 'run': RUN}
+        for reason, verdict in (('host: swap 1717986919 of 2147483648 bytes in use, 75% or more', ce.INCONCLUSIVE), ('the end time 1 is over', ce.INCONCLUSIVE),
+                                ('memory 629145600 bytes, the limit is 536870912', ce.FAIL)):
+            with self.subTest(reason=reason):
+                (self.ev / 'watcher/ended').write_text('%s %s\n' % (iso(at + 2), reason))
+                self.put_rows(rows + [end], count=False)
+                v = self.verdict()
+                self.assertEqual([x for x in self.reasons(v, 'fail') if 'heartbeat' in x], [])
+                self.assertEqual(v['parts']['watcher']['verdict'], verdict, v['parts']['watcher'])
+        rows[-1].update(serving=False)
+        self.put_rows(rows + [end], count=False)
+        self.assertIn('watcher at %s: not serving, or no heartbeat, outside a planned failure' % iso(at), self.reasons(self.verdict(), 'fail'))
+        rows[-1].update(serving=True)
+        rows[-3].update(heartbeat=False)  # a line without a heartbeat before the end is not the end's
+        self.put_rows(rows + [end], count=False)
+        self.assertIn('watcher at %s: not serving, or no heartbeat, outside a planned failure' % rows[-3]['at'], self.reasons(self.verdict(), 'fail'))
+
+    def test_the_daemons_that_begin_in_a_planned_failure(self):
+        """Review vk5, W10: one in F1, none in F2, one in F3. More is a FAIL, fewer is not a PASS."""
+        def daemons(of):
+            rows = self.rows()
+            for r in rows[:-1]:
+                n = of(ce.seconds(r['at'], '') - T0)
+                r.update(daemon_pid=4100 + n, daemon_started='Thu Dec 24 0%d:21:00 2026' % n)
+            self.put_rows(rows)
+        f1, f2, f3 = (STEP_AT[f] for f in ce.PLANNED)
+        daemons(lambda t: (t > f1) + (t > f3))
+        self.assertVerdict(ce.PASS)
+        daemons(lambda t: (t > f1) + (t > f2 + 60) + (t > f3))
+        self.assertVerdict(ce.FAIL, 'watcher', 'watcher: 1 new daemons in F2; the plan has 0')
+        daemons(lambda t: (t > f1) + (t > f1 + 60) + (t > f3))
+        self.assertVerdict(ce.FAIL, 'watcher', 'watcher: 2 new daemons in F1; the plan has 1')
+        daemons(lambda t: int(t > f3))
+        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'watcher: no new daemon in F1; the plan has 1')
+        daemons(lambda t: int(t > f1))
+        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'watcher: no new daemon in F3; the plan has 1')
 
     def test_the_watcher_ended_the_volume(self):
         (self.ev / 'watcher' / 'ended').write_text('%s host: swap 1700000000 of 2147483648 bytes in use, 75%% or more\n' % iso(3000))
@@ -983,8 +1033,9 @@ class Watcher(Whole):
                 for at in range(-20 * 3600, 6 * 3600, 60)]
         c = ce.Part()
         ce.rising(ev, rows, c)
-        self.assertEqual((len(c.gaps), c.fails), (1, []), c.gaps)
-        self.assertIn('memory rises of daemon 1 (PID 4100)', c.gaps[0])
+        rises = [g for g in c.gaps if g.startswith('memory rises')]
+        self.assertEqual((len(rises), c.fails), (1, []), c.gaps)
+        self.assertIn('memory rises of daemon 1 (PID 4100)', rises[0])
         self.assertRegex(ev.notes[0], r'^memory of daemon 1 \(PID 4100\): \d+ bytes in hour 2, \d+ in hour 2\d, 14400000 bytes an hour$')
         self.assertRegex(ev.notes[1], r'^memory of daemon 2 \(PID 4101\): \d+ bytes in hour 2, \d+ in hour \d, 14400000 bytes an hour$')
 
@@ -1024,9 +1075,9 @@ class Watcher(Whole):
             self.assertVerdict(ce.FAIL, 'watcher', 'watcher at %s: a new daemon (PID' % iso(3000))
         rows = self.rows()
         for r in rows[:-1]:
-            r.update(daemon_pid=4100, daemon_started='Thu Dec 24 00:20:00 2026')  # the same over F1 and F3: not this part's to judge
+            r.update(daemon_pid=4100, daemon_started='Thu Dec 24 00:20:00 2026')  # the same over F1 and F3: the failures were not made
         self.put_rows(rows)
-        self.assertVerdict(ce.PASS)
+        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'watcher: no new daemon in F1; the plan has 1')
 
     def test_each_value_of_a_line_is_judged_by_itself(self):
         """Review uk5, E11: a value that was not read, or a field of another version, hides no other."""

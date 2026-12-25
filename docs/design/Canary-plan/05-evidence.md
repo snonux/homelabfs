@@ -130,15 +130,17 @@ line is `{"end": TIME, "minutes": N, "run": RUN}` with the number of lines befor
 - `FAIL`, at any time, also inside a planned failure and beside values that were not read: memory at or over 512 MiB,
   history at or over 80% of 16,384, dataset over 2.5 GiB. Outside a planned failure also `serving` false, and
   `heartbeat` false in a line where every value was read.
-- **Not read** is `null` (also `serving` when `nfs-status` gave no answer). It is counted for each field, with a limit
-  of its own (D40): in at most **one line of fifty**, and never for **120 s in a row** (the dead-man's time); more is
-  `INCONCLUSIVE`, never `FAIL`. What only the daemon can say is not counted while a planned failure holds it; the
-  host's six are. `heartbeat` is never `null`.
+- **Not read** is `null` (also `serving` when `nfs-status` gave no answer), and its line has no heartbeat. Such lines
+  are counted **together, whatever value it was** (D40; Paul, 2026-12-25; review vk5, W15): at most **one line of
+  fifty**, and **never two in a row**; more is `INCONCLUSIVE`, never `FAIL`. What only the daemon can say is not
+  counted while a planned failure holds it; the host's six are. `heartbeat` is never `null`.
 - A field that is missing or that the evaluator does not know (a watcher of another version), and a value of another
   kind: `INCONCLUSIVE`, said once for each field; the other values of those lines are judged.
 - **A new daemon** (review uk5, E14) is a line whose `daemon_pid` or `daemon_started` differs from the line before
-  that had them. Between two lines that a planned failure touches it is expected; anywhere else it is `FAIL`: the
-  daemon died and came back by itself.
+  that had them. Anywhere outside the planned failures it is `FAIL`: the daemon died and came back by itself. Inside
+  them the plan says how many begin (review vk5, W10): **one in F1, none in F2, one in F3**. More is `FAIL`; fewer is
+  `INCONCLUSIVE`: the failure was not made. A step of f3's clock makes no new daemon: the watcher writes
+  `daemon_started` as it read it first in a lifetime.
 - `INCONCLUSIVE`: more than 180 s without a line, counted without the seconds a planned failure covers, from the
   journal's `watch` to the result of `stop-workload`; or memory that rises: the mean of the last full hour more than
   32 MiB over the mean of the second hour, **for each daemon by itself** (E5, E14); one with fewer than four hours is
@@ -149,6 +151,9 @@ failed. That is: `swap_bytes` at 75% of `swap_total_bytes` or more in a line, or
 each have `swap_out_pages` over 0 and `free_bytes` under 1 GiB. At 50% a NOTE says so. A NOTE always gives the swap at
 the first and the last line, **the growth in bytes an hour**, and the most. `watcher/ended` is there only if the
 watcher ended the volume: never `PASS`; `FAIL` if its reason is memory, dataset or history, else `INCONCLUSIVE`.
+The look that ends a run writes a line with every value and no heartbeat: from 5 s before the time in
+`watcher/ended` on, a missing heartbeat is the end's own and that reason decides (review vk5, W13); `serving` false
+stays `FAIL`.
 
 **A planned failure (CN8).** `{"run": RUN, "failure": "F1", "ok": true, "began": TIME, "ended": TIME, "facts": {...}}`,
 written on f3 with f3's clock. `began` is taken right before the first disturbing command; `ended` when the first
