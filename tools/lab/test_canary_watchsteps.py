@@ -634,13 +634,17 @@ class Unwatch(Rig):
         first = self.taken()
         self.f3(W + '/metrics/homelabfs-node.prom').write_text('homelabfs_history_use{limit="operations"} 99\n')
         self.f3(W + '/watcher.log').write_text('other\n')
-        p = self.act('cleanup', '--apply')
+        p = self.act('unwatch', '--apply')  # its take runs again; cleanup's does not after a take that passed (review 5, F1)
         self.assertIn('TAKEN TWICE metrics.prom', p.stdout)
         self.assertIn('TAKEN TWICE watcher/watcher.log', p.stdout)
         self.assertEqual(self.taken(), first)  # the first stays, with its line
         later = sorted(f.name.split('.later-')[0] for f in self.e.rglob('*.later-*'))
         self.assertEqual(later, ['metrics.prom', 'watcher.log'])
         self.assertIn('99', next(self.e.glob('metrics.prom.later-*')).read_text())
+        self.f3(W + '/watcher.log').write_text('a third\n')
+        p = self.kept()
+        self.assertNotIn('TAKEN TWICE', p.stdout)
+        self.assertEqual(len(list(self.e.rglob('*.later-*'))), 2)
 
 
 class Static(unittest.TestCase):

@@ -1375,7 +1375,9 @@ class Driver(Played):
                 ('a lock without a PID', lambda: (self.vol / 'lock').mkdir(), ["LOCK the volume's lock is held by PID none", 'GUARD nobody if this stays']),
                 ('no dead-man', lambda: (self.vol / 'deadman.pid').unlink(),
                  ['DEADMAN not seen (deadman.pid: none)', 'GUARD nobody: the watcher does not run and no dead-man is seen: end the canary by hand']),
-                ('ps fails', lambda: (self.fake / 'ps-fails').touch(), ['DEADMAN not seen (deadman.pid: %d)' % DEADMAN_PID, 'GUARD nobody: ']),
+                # Review 5 of tk5, F6: not read and not there apart; a ps without an answer proves nobody missing.
+                ('ps fails', lambda: (self.fake / 'ps-fails').touch(), ['DEADMAN not read (ps gave no answer; deadman.pid: %d)' % DEADMAN_PID,
+                                                                        'GUARD not known: ps gave no answer about the watcher or the dead-man: look again']),
                 ('no heartbeat file', lambda: (self.vol / 'heartbeat').unlink(), ['HEARTBEAT not readable']),
                 ('the volume was ended', lambda: (self.w / 'ended').write_text('x y\n'), ['GUARD none needed: the watcher ended the volume'])):
             with self.subTest(what):

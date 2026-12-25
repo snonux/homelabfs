@@ -405,6 +405,8 @@ canary_unwatch() {
 	fi
 	unwatch_steps || rc=$?
 	canary_end
+	# What the take said went into its step's file and driver.log: a person sees it here too.
+	grep -h '^TAKEN TWICE ' "$STEPS"/*-take.txt 2>/dev/null | sort -u || true
 	case $rc in
 	0) say "RESULT PASS unwatch $RUN (watcher and daemon ended cleanly, their files are taken). The one command: $(way_out)" ;;
 	4) say "RESULT NOT KNOWN unwatch at $NOT_KNOWN. Without a heartbeat the dead-man ends the volume after $LATE_S s. Again: $CANARY_SELF unwatch --run $RUN --evidence $E --apply" ;;
