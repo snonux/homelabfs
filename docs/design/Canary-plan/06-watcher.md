@@ -83,7 +83,9 @@ One of a time more than 5 s ahead is not fresh (X2). The driver gives heartbeats
 **Who guards, for a person** (X4). `status` also prints `DEADMAN` (runs, or not seen), `LOCK` (free, or the holder
 of the volume's lock), `HEARTBEAT` (its age) and one line `GUARD`: the watcher; the dead-man only; or **nobody**,
 when the watcher does not run and either no dead-man is seen or the volume's lock is held by another process, so the
-dead-man cannot look. That last case is the one nothing ends by itself.
+dead-man cannot look. That last case is the one nothing ends by itself. Also **nobody** (Y6): `watcher/not-ended`
+is there, which is looked at before `watcher/ended`; or no watcher runs and the heartbeat is 240 s old and more
+while no lifetime has `deadman.fired`.
 
 ## Not known
 
@@ -150,6 +152,20 @@ lifetime is `daemon(8)` on the host with a title of its own: it is proved by its
 and names it as its parent in the same call. A test finds a `kill` without that proof in either tool
 (`no_proof`). **What is left:** the moment between the `ps` call and the signal, some milliseconds, in which the PID
 would have to end and be given to another process; a shell has no way to close that.
+
+**No reading, no signal; but a guard asks again and says so** (review vk5, last look, Y1 to Y5).
+- **A slow `ps`** (Y5): on a host that swaps `ps` takes seconds. The time since boot is read before and after it,
+  and the start must fit between the two readings, with the 2 s; over 30 s between them is no reading. Jail, user
+  and command line are as strict as before.
+- **The dead-man** (Y2): "not proved at this moment" is not "the daemon hangs". It then sets no mark and sends no
+  SIGQUIT, asks again at every look (5 s) until the signal is sent or the daemon is gone, and writes
+  `dead-man: NO SIGUSR1 was sent ... (try N)` into `watchdog.log` at the first try and once a minute.
+  `deadman.fired` now means that SIGUSR1 was sent. A SIGQUIT whose proof fails is owed in the same way.
+- **The start** (Y3): `start` reads it up to five times. The launch's own time since boot is written into
+  `launched.since` before anything is started; a daemon whose start stayed unread is proved by having begun between
+  that and the end of its 15 s to get ready, so `fail` and `stop` can end it. `stop --restart` never launches
+  refuse-all over a daemon that lives.
+- **`guestgate-f3.sh kill9`** (Y1): its SIGKILL goes through the same `send`; refused otherwise.
 
 ## One watcher
 
@@ -238,6 +254,10 @@ More changes there after the second look (X1, X7, X8, X10): every signal goes th
 gets no signal: stop it with the copy that started it); the tick without the lock leaves a volume with
 `deadman.stop` alone; `launch` makes no `current` for a lifetime whose directory could not be made; `jail-gone` is
 written with `touch`, so a full disk does not end the dead-man; `ps -ww` for the command line.
+
+After the last look (Y4, Y7): a launch that cannot write the lifetime's files removes its directory again, takes a
+directory of that number that has no PID file, and renames `current` into place; a signal that comes while the
+lock is made and signed is acted on right after, so no lock stays without a PID.
 
 And for the lock (X3, X9): a lock whose PID cannot be written is removed again, the shell's own memory and not
 the file says whether it holds the lock, and the lock carries when it was taken (`lock/since`). The dead-man's tick

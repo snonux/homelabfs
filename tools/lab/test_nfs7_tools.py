@@ -1288,6 +1288,10 @@ class Serve(unittest.TestCase):
             (life / 'server.since').write_text('%d\n' % (int((life / 'server.since').read_text()) + 5))
         elif how == 'no start written down':
             (life / 'server.since').unlink()
+            (life / 'launched.since').unlink()
+        elif how == 'no start read, and launched at another time':
+            (life / 'server.since').unlink()
+            (life / 'launched.since').write_text('%d\n' % (int((life / 'launched.since').read_text()) - 60))
         elif how == 'a start that is no number':
             (life / 'server.since').write_text('soon\n')
         elif how == 'the boot time cannot be read':
@@ -1308,6 +1312,7 @@ class Serve(unittest.TestCase):
         one ps call must show the PID begun when it was written down, in the run's jail, of this user, with this
         run's command line. Whatever differs or cannot be read: REFUSED, and nothing is sent."""
         for how in ('on the host', 'another jail', 'begun at another time', 'no start written down', 'a start that is no number',
+                    'no start read, and launched at another time',
                     'the boot time cannot be read', 'a process of the host with the same words'):
             with self.subTest(how=how):
                 self.reap()
@@ -1348,6 +1353,40 @@ class Serve(unittest.TestCase):
         p = self.sv('stop', '--apply', '--pin', 'clear')
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertRegex(self.log(), r'USR2 \d+\n(.*\n)*USR1 \d+\n(.*\n)*TERM \d+\n(.*\n)*TERM \d+')
+
+    def test_a_restart_that_fails_never_launches_over_a_living_daemon(self):
+        """Review vk5, Y3: the new daemon runs and did not pass. It is stopped, with its proof, before refuse-all; if
+        it cannot be proved it stays `current`, and nothing is launched over it."""
+        self.init()
+        self.start()
+        (self.r.fake / 'no-f4g').touch()
+        p = self.sv('stop', '--apply', '--pin', 'held', '--restart')
+        self.assertEqual((p.returncode, (self.vol / 'current').read_text()), (1, '3\n'), p.stdout + p.stderr)
+        self.assertEqual((self.vol / 'life-3/mode').read_text(), 'refuse-all\n')
+        self.assertFalse(alive(int((self.vol / 'life-2/server.pid').read_text())))
+        self.assertEqual(self.sv('stop', '--apply', '--pin', 'clear').returncode, 0)
+        (self.r.fake / 'no-f4g').unlink()
+        self.start()
+        (self.r.fake / 'no-f4g').touch()
+        (self.r.fake / 'ps-jid').write_text(fx.ASSUMED['ps jid (the host)'])
+        p = self.sv('stop', '--apply', '--pin', 'held', '--restart')
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)  # the first SIGTERM has no proof: nothing is stopped or started
+        self.assertEqual((self.vol / 'current').read_text(), '4\n')
+
+    def test_a_start_that_could_not_be_read_goes_by_the_launch(self):
+        """Review vk5, Y3: the launch's time since boot is written before anything is started. A daemon whose own start
+        could not be read is proved by having begun between that and the end of its time to get ready; jail, user and
+        command line as ever."""
+        self.init()
+        self.start()
+        life = self.vol / 'life-1'
+        self.assertRegex((life / 'launched.since').read_text(), r'^\d+\n$')
+        (life / 'server.since').unlink()
+        self.assertEqual(self.sv('fail', '--apply').returncode, 0)
+        self.assertIn('USR1', self.log())
+        (self.r.fake / 'ps-jid').write_text(fx.ASSUMED['ps jid (the host)'])
+        self.assertEqual(self.sv('stop', '--apply', '--pin', 'clear').returncode, 2)
+        self.assertNotIn('TERM', self.log())
 
     def test_stop_refused_while_pinned(self):
         self.init()

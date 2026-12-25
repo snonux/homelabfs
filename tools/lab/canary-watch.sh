@@ -77,6 +77,7 @@ ASK_S=30              # for an answer of the daemon or of zfs (the plan's limit 
 LATE_S=120            # the dead-man's time: a look that comes later than this after the last heartbeat ends the volume
 JUMP_S=5              # a step of the clock that is said; set back by this much, the run ends
 LONGEST_S=93600       # a run's end is at most 26 h after its first start
+SLOW_S=30             # a ps call that takes longer than this is no reading for a proof
 SAME_S=2              # two readings of when one process began differ by at most this
 MISSED=3              # looks in a row without the dead-man: it is gone
 LOCK_LONG_S=300       # the volume's lock held so long by one holder: the dead-man cannot look
@@ -480,7 +481,12 @@ proved() {
 	pv_m=$(mono)
 	[ -n "$pv_m" ] || return 1
 	pv_out=$(ps -ww -o pid= -o ppid= -o etimes= -o jid= -o uid= -o command= -p "$1,$$" 2>/dev/null) || true
-	printf '%s\n' "$pv_out" | awk -v me="$$" -v p="$1" -v s="$2" -v m="$pv_m" -v j="$pv_jid" -v u="$pv_uid" \
+	# The time since boot before and after ps (review vk5, Y5): on a host
+	# that swaps ps takes seconds, and the age it shows is of some moment
+	# between the two. Over SLOW_S between them is no reading.
+	pv_n=$(mono)
+	[ -n "$pv_n" ] && [ "$pv_n" -ge "$pv_m" ] && [ $((pv_n - pv_m)) -le "${SLOW_S:-30}" ] || return 1
+	printf '%s\n' "$pv_out" | awk -v me="$$" -v p="$1" -v s="$2" -v m="$pv_m" -v n="$pv_n" -v j="$pv_jid" -v u="$pv_uid" \
 		-v b="$JBIN" -v c="$JCONFIG" -v tol="$SAME_S" '
 		$1 == me { self++ }
 		$1 == p {
@@ -490,9 +496,7 @@ proved() {
 		}
 		END {
 			if (self != 1 || np != 1 || pe !~ /^[0-9]+$/ || pu != u || pj != j || !pc) exit 1
-			d = m - pe - s
-			if (d < 0) d = -d
-			exit !(d <= tol)
+			exit !(n - pe >= s - tol && m - pe <= s + tol)
 		}'
 }
 own_signal() {
@@ -732,8 +736,14 @@ guard() {
 	say "DEADMAN $(if [ "$DEADMAN" = yes ]; then echo "runs PID $DM"; else echo "not seen (deadman.pid: ${DM:-none})"; fi)"
 	say "LOCK $(if [ -z "$holder" ]; then echo free; else echo "the volume's lock is held by PID $holder"; fi)"
 	say "HEARTBEAT $(if number "$hb"; then echo "$(($(now) - hb)) s old; the dead-man's time is $LATE_S s"; else echo "not readable"; fi)"
-	if [ -f "$W/ended" ]; then
+	fired=$(ls "$VOL"/life-*/deadman.fired 2>/dev/null | head -1) || fired=''
+	if [ -f "$W/not-ended" ]; then
+		# First (review vk5, Y6): `ended` is written before the first try.
+		say "GUARD nobody: the watcher could not end the volume (watcher/not-ended): end the canary by hand"
+	elif [ -f "$W/ended" ]; then
 		say "GUARD none needed: the watcher ended the volume"
+	elif [ "$O" != lives ] && [ "$DEADMAN" = yes ] && [ -z "$fired" ] && number "$hb" && [ $(($(now) - hb)) -ge $((LATE_S * 2)) ]; then
+		say "GUARD nobody: the watcher does not run, and the dead-man has let a heartbeat of $(($(now) - hb)) s pass without firing: end the canary by hand"
 	elif [ "$O" = lives ]; then
 		say "GUARD the watcher$([ "$DEADMAN" = yes ] || echo "; NO dead-man behind it")"
 	elif [ "$DEADMAN" != yes ]; then

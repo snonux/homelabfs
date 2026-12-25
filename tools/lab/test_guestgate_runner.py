@@ -1034,8 +1034,9 @@ class Pinned(Driver):
 
 
 PS_OF_THIS_TEST = r"""#!/bin/sh
-# ps -ax: only the processes with this test's FAKE in their environment
-[ "$1" = -ax ] || exec /bin/ps "$@"
+# ps -ax: only the processes with this test's FAKE in their environment. Every
+# other call is the rig's own ps, which knows the proof before a signal (jid).
+[ "$1" = -ax ] || exec "${0%/*}/ps-of-the-rig" "$@"
 /bin/ps -ax -o pid= | while read -r pid; do
 	tr '\0' '\n' 2>/dev/null <"/proc/$pid/environ" | grep -qxF "FAKE=$FAKE" || continue
 	/bin/ps -ww -p "$pid" -o command=
@@ -1056,6 +1057,8 @@ class Kill(nfs7.Serve):
         # every test. `ps -ax` shows only this test's processes, or two tests that
         # run at once take each other's server for a second one of their volume.
         ps = self.r.bin / 'ps'
+        (self.r.bin / 'ps-of-the-rig').write_text(ps.read_text())
+        (self.r.bin / 'ps-of-the-rig').chmod(0o700)
         ps.write_text(PS_OF_THIS_TEST)
         ps.chmod(0o700)
 
@@ -1205,6 +1208,30 @@ class Kill(nfs7.Serve):
         self.init()
         self.start()
         self.assertEqual(self.gate('stop', '--name', 'w6', '--pin', 'clear', '--apply').returncode, 0)
+
+    def test_no_sigkill_without_the_proof(self):
+        """Review vk5, Y1: f3 runs a production VM. kill9 goes through nfs7-serve.sh's `send`: a PID that ps shows on
+        the host, in another jail, or begun at another time is not killed, and no intent is written."""
+        self.init()
+        self.start()
+        life = self.vol / 'life-1'
+        pid = int((life / 'server.pid').read_text())
+        since = (life / 'server.since').read_text()
+        for how in ('ps jid (the host)', 'ps jid (another jail)', 'begun at another time'):
+            with self.subTest(how):
+                if how.startswith('ps jid'):
+                    (self.r.fake / 'ps-jid').write_text(nfs7.fx.ASSUMED[how])
+                else:
+                    (life / 'server.since').write_text('%d\n' % (int(since) + 5))
+                p = self.gate('kill9', '--name', 'w6', '--apply')
+                self.assertEqual((p.returncode, 'no SIGKILL' in p.stderr), (2, True), p.stdout + p.stderr)
+                self.assertTrue(nfs7.alive(pid))
+                self.assertNotIn('intent kill9', (self.vol.parent / 'serve.journal').read_text())
+                (self.r.fake / 'ps-jid').unlink(missing_ok=True)
+                (life / 'server.since').write_text(since)
+        p = self.gate('kill9', '--name', 'w6', '--apply')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse(nfs7.alive(pid))
 
     def test_refusals(self):
         self.init()

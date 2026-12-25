@@ -336,6 +336,10 @@ Open points, each with the safest default taken. A review may change them.
 | D62 | Who guards the volume (CN7, X4) | `status` says it in one line, `GUARD`; the driver says `GUARD nobody` loudly and ends the canary |
 | D63 | The dead-man's own lock (CN7, X3) | one holder and one time of taking it for 300 s ends the canary, whoever the holder is |
 | D64 | The volume's lock at the edge of the quota (`nfs7-serve.sh`, X9) | a lock that cannot be signed is removed; the dead-man looks without the lock when it cannot sign it or cannot take it from a dead holder |
+| D65 | A proof that fails for a moment (`nfs7-serve.sh`, Y2) | not "hangs": no mark, no SIGQUIT; the dead-man asks again at every look and says so in `watchdog.log` |
+| D66 | A start that cannot be read (Y3) | five readings; then the proof goes by the launch's time (`launched.since`, 15 s wide); never refuse-all over a living daemon |
+| D67 | A slow `ps` (Y5) | the start must fit between the readings of before and after `ps`, with 2 s; over 30 s is no reading |
+| D68 | `guestgate-f3.sh kill9` (Y1) | SIGKILL only through `send` and its proof |
 | D18 | A read error in a round that only reads (CN4) | that lifetime is `unknown`; a later check that reads everything decides anew |
 
 ## Not checked

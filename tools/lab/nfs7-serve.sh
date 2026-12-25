@@ -183,15 +183,28 @@ cmd() {
 # that one is the daemon as above and names it as its parent, in the same ps
 # call. Any reading that fails means no signal. What is left is the moment
 # between the ps call and the signal.
+# After the last look of that review (Y2, Y3, Y5): the time since boot is read
+# before and after ps, and the start must fit between the two readings with
+# SAME_S (a host that swaps); over SLOW_S between them is no reading. A start
+# that could not be read is replaced by the launch's time (launched.since),
+# READY_S wide. And the dead-man, which got no proof, asks again at every tick.
 SAME_S=2
+SLOW_S=30
 # whole TEXT: a whole number of at most 15 digits.
 whole() { case $1 in '' | *[!0-9]* | ????????????????*) return 1 ;; esac; }
-# record_since PID FILE: when PID began, in seconds since boot, into FILE.
+SINCE_TRIES=5
+# record_since PID FILE: when PID began, in seconds since boot, into FILE. One
+# reading that fails is read again, up to SINCE_TRIES times (review vk5, Y3).
 record_since() {
-	rs_m=$(mono)
-	rs_e=$(ps -o etimes= -p "$1" 2>/dev/null | tr -d ' ') || rs_e=''
-	whole "$rs_m" && whole "$rs_e" || return 1
-	echo $((rs_m - rs_e)) >"$2"
+	rs_i=0
+	while [ "$rs_i" -lt "$SINCE_TRIES" ]; do
+		rs_e=$(ps -o etimes= -p "$1" 2>/dev/null | tr -d ' ') || rs_e=''
+		rs_m=$(mono)
+		if whole "$rs_m" && whole "$rs_e" && (echo $((rs_m - rs_e)) >"$2") 2>/dev/null; then return 0; fi
+		rs_i=$((rs_i + 1))
+		sleep 0.2
+	done
+	return 1
 }
 # proved PID FILE [CHILD]: 0 only if PID is proved as above; FILE holds its
 # start since boot. With CHILD (another PID), PID is CHILD's parent on the host.
@@ -199,15 +212,30 @@ proved() {
 	case $1 in '' | *[!0-9]* | 0 | 1 | ??????????*) return 1 ;; esac
 	case ${3-} in *[!0-9]* | 0 | 1) return 1 ;; esac
 	[ "$1" != "$$" ] && [ "${3-}" != "$$" ] || return 1
-	pv_since=$(cat "$2" 2>/dev/null) || return 1
+	# When it began: the one second in FILE. FILE is not there or empty (the start
+	# could not be read in SINCE_TRIES readings; Y3): from the launch's time
+	# in launched.since, written before anything was started, to the end of
+	# its time to get ready.
+	pv_since=$(cat "$2" 2>/dev/null) || pv_since=''
+	pv_high=$pv_since
+	if [ ! -s "$2" ]; then
+		pv_since=$(cat "${2%/*}/launched.since" 2>/dev/null) || return 1
+		whole "$pv_since" || return 1
+		pv_high=$((pv_since + READY_S + 1))
+	fi
 	pv_jid=$(jls -j "$JAIL" jid 2>/dev/null) || return 1
 	pv_uid=$(id -u 2>/dev/null) || return 1
-	whole "$pv_since" && whole "$pv_jid" && whole "$pv_uid" && [ "$pv_jid" -gt 0 ] || return 1
+	whole "$pv_since" && whole "$pv_high" && whole "$pv_jid" && whole "$pv_uid" && [ "$pv_jid" -gt 0 ] || return 1
 	jail_up || return 1
 	pv_m=$(mono)
 	[ -n "$pv_m" ] || return 1
 	pv_out=$(ps -ww -o pid= -o ppid= -o etimes= -o jid= -o uid= -o command= -p "$1${3:+,$3},$$" 2>/dev/null) || true
-	printf '%s\n' "$pv_out" | awk -v me="$$" -v p="$1" -v k="${3-}" -v s="$pv_since" -v m="$pv_m" -v j="$pv_jid" -v u="$pv_uid" \
+	# The time since boot before and after ps (review vk5, Y5): on a host
+	# that swaps ps takes seconds, and the age it shows is of some moment
+	# between the two. Over SLOW_S between them is no reading.
+	pv_n=$(mono)
+	[ -n "$pv_n" ] && [ "$pv_n" -ge "$pv_m" ] && [ $((pv_n - pv_m)) -le "${SLOW_S:-30}" ] || return 1
+	printf '%s\n' "$pv_out" | awk -v me="$$" -v p="$1" -v k="${3-}" -v s="$pv_since" -v h="$pv_high" -v m="$pv_m" -v n="$pv_n" -v j="$pv_jid" -v u="$pv_uid" \
 		-v b="$JBIN" -v c="$JCONFIG" -v tol="$SAME_S" '
 		function daemon(   i) {
 			for (i = 6; i + 3 <= NF; i++)
@@ -219,17 +247,26 @@ proved() {
 		k != "" && $1 == k { nk++; kpp = $2; kj = $4; ku = $5; kc = daemon() }
 		END {
 			if (self != 1 || np != 1 || pe !~ /^[0-9]+$/ || pu != u) exit 1
-			d = m - pe - s
-			if (d < 0) d = -d
-			if (d > tol) exit 1
+			if (n - pe < s - tol || m - pe > h + tol) exit 1
 			if (k == "" || k == p) exit !(pj == j && pc)
 			exit !(nk == 1 && kpp == p && kj == j && ku == u && kc && pj == 0)
 		}'
 }
 # send SIG PID FILE [CHILD]: the only signal of this tool, and only to a
 # process that `proved` has just proved.
+# In the dead-man UNPROVED is 4: it must tell "not proved at this moment",
+# after which it asks again, from every other refusal (review vk5, Y2).
+UNPROVED=2
+need_proof() {
+	proved "$2" "$3" "${4-}" && return 0
+	printf 'REFUSED %s\n' "PID $2 is not proved to be this run's own process at this moment (its start since boot in $3, its jail, its user, its command line): no SIG$1" >&2
+	exit "${UNPROVED:-2}"
+}
 send() {
-	proved "$2" "$3" "${4-}" || refuse "PID $2 is not proved to be this run's own process at this moment (its start since boot in $3, its jail, its user, its command line): no SIG$1"
+	if ! proved "$2" "$3" "${4-}"; then
+		printf 'REFUSED PID %s is not proved to be this run'"'"'s own process at this moment: no SIG%s\n' "$2" "$1" >&2
+		exit "${UNPROVED:-2}"
+	fi
 	cmd kill "-$1" "$2"
 }
 
@@ -310,6 +347,21 @@ dry_check() { say "+ check: $* (made with --apply; checked then)"; }
 
 # launch MODE: a new lifetime directory, started under daemon(8). A run
 # lifetime's wrapper records the exit status; refuse-all runs under -r.
+# launch_names MODE N: the lifetime's own files and then `current`, which is
+# renamed into place: a write that fails never empties it.
+launch_names() {
+	# The launch's time since boot, before anything is started (Y3): what
+	# the proof before a signal goes by if the start cannot be read later.
+	lm=$(mono)
+	[ -n "$lm" ] && (echo "$lm" >"$L/launched.since") 2>/dev/null || { say "FAIL the time since boot could not be read or written: nothing was started"; return 1; }
+	(printf '%s\n' "$1" >"$L/mode") 2>/dev/null || return 1
+	(printf '%s\n' "$2" >"$VOL/current.new.$$") 2>/dev/null && mv -f "$VOL/current.new.$$" "$VOL/current"
+}
+# unlaunch: a lifetime that could not be named leaves no directory (Y4).
+unlaunch() {
+	rm -f "$VOL/current.new.$$" "$L/launched.since" "$L/mode"
+	rmdir "$L" 2>/dev/null || true
+}
 launch() {
 	n=$(current)
 	n=$((${n:-0} + 1))
@@ -320,9 +372,10 @@ launch() {
 	# Each of the three, or no new lifetime (review vk5, X8): behind `||`, as
 	# the dead-man calls it, set -e does not hold, and on a full disk `current`
 	# named a lifetime that was never made.
-	mkdir -m 0700 "$L" || return 1
-	printf '%s\n' "$1" >"$L/mode" || return 1
-	printf '%s\n' "$n" >"$VOL/current" || return 1
+	# A directory of that number without a PID file is a launch that gave up
+	# before `current` named it (review vk5, Y4): nothing was started in it.
+	mkdir -m 0700 "$L" 2>/dev/null || { [ -d "$L" ] && [ ! -e "$L/server.pid" ] && [ ! -e "$L/supervisor.pid" ]; } || return 1
+	launch_names "$1" "$n" || { unlaunch; return 1; }
 	journal "intent start life-$n $1"
 	if [ "$1" = run ]; then
 		# The single quotes are deliberate: $1-$4 are the inner shell's
@@ -346,7 +399,7 @@ wait_ready() {
 			# When it began, for the proof before every later signal.
 			if [ "$2" = refuse-all ]; then since_file=supervisor; else since_file=server; fi
 			record_since "$(cat "$1/$since_file.pid")" "$1/$since_file.since" ||
-				fail "lifetime $1: when PID $(cat "$1/$since_file.pid") began could not be written down: no signal can be sent to it (inspect it by hand)"
+				watchdog "lifetime ${1##*/}: when PID $(cat "$1/$since_file.pid") began could not be read in $SINCE_TRIES readings: the proof before a signal goes by the launch's time ($1/launched.since, $READY_S s)"
 			declares "$1" fail_for_good || fail "lifetime $1 did not declare fail_for_good; no hard mount may use it"
 			if [ "$2" = refuse-all ]; then
 				declares "$1" refuse_all || fail "lifetime $1 did not declare refuse_all"
@@ -412,7 +465,23 @@ lock_sign() {
 	LOCKED=0 NOPID=1
 	return 1
 }
+# While the lock is made and signed a signal is only noted (review vk5, Y7):
+# the trap would run after mkdir and before LOCKED=1, and leave a lock
+# without a PID, which nobody ever removes.
+LOCKING=0 SIGNALLED=0
+on_signal() {
+	[ "$LOCKING" = 1 ] || exit 1
+	SIGNALLED=1
+}
 lock_try() {
+	LOCKING=1
+	lt=0
+	lock_take || lt=$?
+	LOCKING=0
+	[ "$SIGNALLED" = 0 ] || exit 1
+	return "$lt"
+}
+lock_take() {
 	NOPID=0
 	if mkdir "$VOL/lock" 2>/dev/null; then
 		lock_sign
@@ -438,7 +507,7 @@ unlock() {
 lock() {
 	[ "$APPLY" = 1 ] && [ -d "$VOL" ] || return 0
 	trap unlock EXIT
-	trap 'exit 1' INT TERM HUP
+	trap on_signal INT TERM HUP
 	i=0
 	until lock_try; do
 		[ "$i" -gt 0 ] || say "waiting for the lock $VOL/lock (PID $(cat "$VOL/lock/pid" 2>/dev/null || echo none))"
@@ -536,6 +605,8 @@ hung() {
 	if live; then
 		[ "$(mode_of "$L")" = run ] || { say "refuse-all lifetime $(current) answers; nothing to do"; return 0; }
 		pid=$(cat "$L/server.pid")
+		# Asked before the journal's line too: a proof that fails writes no intent.
+		need_proof QUIT "$pid" "$L/server.since"
 		journal "intent hung life-$(current) pid=$pid"
 		watchdog "no answer within the grace after fail: SIGQUIT to PID $pid (goroutine dump to server.err)"
 		send QUIT "$pid" "$L/server.since"
@@ -597,6 +668,15 @@ stop() {
 		# written, or the launch fails, refuse-all at once.
 		if ! { beat && (launch run); }; then
 			watchdog "restart failed: refuse-all at once"
+			# Never refuse-all over a daemon that lives (review vk5, Y3):
+			# `current` would leave it, and no tool would find it again.
+			# A new daemon that runs and did not pass is stopped first,
+			# with its proof; if it stays, nothing is launched over it.
+			if live; then (stop_one) || true; fi
+			if live; then
+				watchdog "lifetime $(current) still lives: NO refuse-all over it; fail or stop it"
+				return 1
+			fi
 			launch refuse-all
 			return 1
 		fi
@@ -645,12 +725,12 @@ deadman_tick() {
 	[ $((t - beat)) -ge "$DEADMAN_S" ] || return 0
 	if alive "$L" && [ "$(mode_of "$L")" = refuse-all ]; then return 0; fi
 	if alive "$L"; then
-		{ [ -f "$L/deadman.fired" ] || [ "$FIRED" = "$L" ]; } && return 0
-		# The mark, and in this dead-man's memory too: on a disk that takes
-		# nothing the file is not made, and it fires once all the same.
-		FIRED=$L
-		touch "$L/deadman.fired" 2>/dev/null || true
-		watchdog "dead-man: no heartbeat for $((t - beat)) s"
+		if [ -f "$L/deadman.fired" ] || [ "$FIRED" = "$L" ]; then
+			# Fired, but the daemon gave no answer and its SIGQUIT had no proof: again.
+			[ "$QUIT_OWED" != "$L" ] || deadman_hung
+			return 0
+		fi
+		[ "$TRIES" != 0 ] || watchdog "dead-man: no heartbeat for $((t - beat)) s"
 		deadman_fail
 	elif [ ! -f "$VOL/g8-deadline.start" ]; then
 		watchdog "dead-man: no heartbeat for $((t - beat)) s and no daemon"
@@ -660,14 +740,51 @@ deadman_tick() {
 
 # deadman_fail: SIGUSR1; with no nfs-status answer within the grace after it
 # (or a refused fail), the hung path: SIGQUIT, then refuse-all.
+# A proof that fails for a moment (ps, sysctl, jls or id gave no answer) is
+# not a daemon that hangs (review vk5, Y2): no mark, no SIGQUIT, and the next
+# tick asks again, until the signal is sent or the daemon is gone. It says so
+# at the first try and then once a minute: the last guard never gives up in
+# silence. The mark deadman.fired means "SIGUSR1 was sent".
+TRIES=0 QUIT_OWED=''
+unproved() {
+	TRIES=$((TRIES + 1))
+	[ "$TRIES" = 1 ] || [ $((TRIES % 12)) = 0 ] || return 0
+	watchdog "dead-man: NO SIG$1 was sent: the daemon of ${L##*/} is not proved at this moment (try $TRIES); it asks again at every look" 2>/dev/null || true
+}
 deadman_fail() {
-	if (signal_daemon USR1 fail_for_good); then
+	rc=0
+	(signal_daemon USR1 fail_for_good) || rc=$?
+	if [ "$rc" = "$UNPROVED" ]; then
+		unproved USR1
+		return 0
+	fi
+	# The mark, and in this dead-man's memory too: on a disk that takes
+	# nothing the file is not made, and it fires once all the same.
+	FIRED=$L TRIES=0
+	touch "$L/deadman.fired" 2>/dev/null || true
+	if [ "$rc" = 0 ]; then
 		sleep "$GRACE_S"
 		alive "$L" || return 0
 		nfs_status >/dev/null 2>&1 && return 0
 		watchdog "dead-man: no nfs-status answer $GRACE_S s after SIGUSR1: hung"
 	fi
-	(hung) || true
+	deadman_hung
+}
+# deadman_hung: SIGQUIT and refuse-all; owed again at the next tick while its
+# proof fails and the daemon still gives no answer.
+deadman_hung() {
+	if [ "$QUIT_OWED" = "$L" ] && nfs_status >/dev/null 2>&1; then
+		QUIT_OWED='' TRIES=0
+		return 0
+	fi
+	rc=0
+	(hung) || rc=$?
+	if [ "$rc" = "$UNPROVED" ]; then
+		QUIT_OWED=$L
+		unproved QUIT
+	else
+		QUIT_OWED='' TRIES=0
+	fi
 }
 
 # lock_cannot_be_made: nobody holds the lock, and no directory can be made
@@ -716,8 +833,9 @@ unlocked_tick() {
 # removes deadman.stop) or starts a new one.
 deadman() {
 	[ "$APPLY" = 1 ] || refuse "deadman runs only under daemon(8) with --apply"
+	UNPROVED=4
 	trap unlock EXIT
-	trap 'exit 1' INT TERM HUP
+	trap on_signal INT TERM HUP
 	while :; do
 		[ -d "$VOL" ] || { watchdog "dead-man: no volume $VOL any more: it ends"; return 0; }
 		if lock_try; then

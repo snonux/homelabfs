@@ -3,8 +3,8 @@ and the cures of X1 to X10. No host.
 
     python3 -B -m unittest discover -s tools/lab -p 'test_canary_watch_review3.py' -v
 
-A test marked expectedFailure states what should hold and does not yet; its
-number (Y1 to Y7) is the condition's in REVIEW-vk5.md, "Last look".
+The marks of expected failures (Y1 to Y7 in REVIEW-vk5.md, "Last look") are
+off since their cures on vk5-canary-watcher.
 """
 from pathlib import Path
 import os
@@ -22,7 +22,6 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import test_canary_watch as tw  # noqa: E402
 
-gap = unittest.expectedFailure
 RUN, NAME = tw.RUN, tw.NAME
 DAEMON = '/var/tmp/hfs-nfs7-%s/bin/homelabfs nfs-serve --config /var/tmp/hfs-nfs7-%s/%s/config.json --disposable-validation' % (RUN, RUN, NAME)
 
@@ -117,7 +116,6 @@ jail_up() { :; }
 
 
 class Slow(tw.Played):
-    @gap
     def test_a_host_that_is_slow(self):
         """Y5: the host swaps, which is just when the canary must end, and ps takes 5 s. The time since boot is read before it,
         so the daemon seems to have begun 5 s earlier: no proof, in all 12 tries."""
@@ -135,14 +133,12 @@ class Status(tw.Played):
         out = self.act('status').stdout
         return re.search(r'(?m)^GUARD (.*)$', out).group(1)
 
-    @gap
     def test_an_end_that_was_not_made(self):
         """Y6: `ended` is written before the first try, and `not-ended` after the last: the canary runs, and nobody needs to guard it?"""
         (self.w / 'ended').write_text('2026-12-24T00:30:10Z host: swap\n')
         (self.w / 'not-ended').write_text('2026-12-24T00:32:10Z the volume could not be ended\n')
         self.assertNotIn('none needed', self.guard())
 
-    @gap
     def test_a_dead_man_that_hangs_and_no_watcher(self):
         """Y6: it has held its lock for 2000 s, and the heartbeat is as old: it does not guard."""
         (self.vol / 'lock').mkdir()
@@ -176,7 +172,10 @@ case "$*" in "-o etimes= -p "*) ! /bin/rm "$FAKE/since-once" 2>/dev/null || exit
     def beat(self):
         self.assertEqual(self.call('heartbeat').returncode, 0)
 
-    @gap
+    def watchdog(self):
+        f = self.rundir / 'watchdog.log'
+        return f.read_text() if f.exists() else ''
+
     def test_kill9_has_the_proof_too(self):
         """Y1: guestgate-f3.sh, on top of nfs7-serve.sh on f3, sends SIGKILL to the PID of server.pid after `alive` alone: no start,
         no jail, no user. The canary's plan names it for F1. Here ps says that the process is on the host, in no jail."""
@@ -189,7 +188,6 @@ case "$*" in "-o etimes= -p "*) ! /bin/rm "$FAKE/since-once" 2>/dev/null || exit
                            env=self.env, capture_output=True, text=True, timeout=60)
         self.assertTrue(tw.alive(pid), p.stdout + p.stderr)
 
-    @gap
     def test_a_signal_while_the_lock_is_made(self):
         """Y7: SIGTERM (or a lost ssh session's SIGHUP) during `mkdir lock`: the trap runs when mkdir is done and before LOCKED=1.
         The lock stays without a PID, which nobody ever removes: every action and the dead-man are shut out."""
@@ -207,21 +205,22 @@ case "$*" in "-o etimes= -p "*) ! /bin/rm "$FAKE/since-once" 2>/dev/null || exit
         self.assertIsNotNone(self.failed_within(tw.DEADMAN + 4))
         self.assertNotIn('QUIT', self.log())
 
-    @gap
     def test_the_dead_man_when_ps_gives_no_answer_for_a_moment(self):
         """Y2: it marks the lifetime as fired, then the proof fails, for SIGUSR1 and for SIGQUIT. It never tries again: the last
         guard is gone, and the volume goes on."""
         self.beat()
         (self.r.fake / 'ps-down').touch()
-        fired, until = self.vol / 'life-1/deadman.fired', time.time() + tw.DEADMAN + 5
-        while not fired.exists() and time.time() < until:
+        # With the cure (the author, vk5): the mark deadman.fired now means "SIGUSR1 was sent", so it is not there
+        # while the proof fails; the dead-man's own line in watchdog.log says that it tried and asks again.
+        fired, said, until = self.vol / 'life-1/deadman.fired', lambda: 'NO SIGUSR1 was sent' in self.watchdog(), time.time() + tw.DEADMAN + 5
+        while not said() and time.time() < until:
             time.sleep(0.05)
-        self.assertTrue(fired.exists())
+        self.assertTrue(said())
+        self.assertFalse(fired.exists())
         time.sleep(1.5)
         (self.r.fake / 'ps-down').unlink()
         self.assertIsNotNone(self.failed_within(tw.DEADMAN + 6))
 
-    @gap
     def test_the_dead_man_when_ps_fails_once(self):
         """Y2: only the proof for SIGUSR1 fails. A refused `fail` is taken for a daemon that hangs: SIGQUIT to a healthy one, and refuse-all."""
         self.beat()
@@ -230,7 +229,6 @@ case "$*" in "-o etimes= -p "*) ! /bin/rm "$FAKE/since-once" 2>/dev/null || exit
         self.assertFalse((self.r.fake / 'ps-once').exists())
         self.assertNotIn('QUIT', self.log())
 
-    @gap
     def test_a_restart_whose_start_could_not_be_written_down(self):
         """Y3: the new daemon is ready, and the one reading for server.since fails. `stop --restart` takes that for a daemon that did
         not start and launches refuse-all over it: `current` leaves the living daemon, and no tool finds it."""
@@ -240,7 +238,6 @@ case "$*" in "-o etimes= -p "*) ! /bin/rm "$FAKE/since-once" 2>/dev/null || exit
         second = int((self.vol / 'life-2/server.pid').read_text())
         self.assertFalse(tw.alive(second) and (self.vol / 'current').read_text() != '2\n', p.stdout + p.stderr)
 
-    @gap
     def test_a_start_whose_start_could_not_be_written_down(self):
         """Y3: `start` fails, the daemon runs without a dead-man, and `stop` refuses it for good."""
         self.assertEqual(self.call('stop', '--pin', 'clear').returncode, 0)
@@ -251,7 +248,6 @@ case "$*" in "-o etimes= -p "*) ! /bin/rm "$FAKE/since-once" 2>/dev/null || exit
         p = self.call('stop', '--pin', 'clear')
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
-    @gap
     def test_a_lifetime_s_directory_that_was_left(self):
         """Y4: at the edge of the quota `mkdir life-2` passes and its `mode` cannot be written: `launch` gives up and leaves the
         directory. With room again every later launch wants life-2 too, finds it there and gives up: no server ever."""

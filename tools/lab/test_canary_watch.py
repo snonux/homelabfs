@@ -178,7 +178,8 @@ def flag(value):
 def no_proof(code, kill):
     """The lines of shell CODE that send a signal (the form KILL) and do not come right after the proof."""
     lines = code.splitlines()
-    return [l for i, l in enumerate(lines) if re.search(kill, l) and not re.match(r'\s*proved "\$[A-Za-z0-9]+" .*\|\|', lines[i - 1])
+    after_if = lambda i: lines[i - 1].strip() == 'fi' and any(re.match(r'\s*if ! proved "\$2" "\$3" "\$\{4-\}"; then$', l) for l in lines[i - 5:i - 1])
+    return [l for i, l in enumerate(lines) if re.search(kill, l) and not after_if(i) and not re.match(r'\s*proved "\$[A-Za-z0-9]+" .*\|\|', lines[i - 1])
             and not (lines[i - 1].lstrip().startswith('{ note "no signal') and re.match(r'\s*proved "\$[A-Za-z0-9]+" .*\|\|$', lines[i - 2]))]
 
 
@@ -816,11 +817,46 @@ class Identity(Played):
         kills = [l.strip() for l in re.findall(r'.*\bkill\b.*', code) if not re.search(r'\bkill -0 "\$', l) and 'no SIGKILL' not in l]
         self.assertEqual(kills, ['cmd kill "-$1" "$2"'])
         self.assertEqual(no_proof(code, r'cmd kill '), [])
-        self.assertEqual(no_proof(code.replace('proved "$2" "$3" "${4-}" ||', 'true ||'), r'cmd kill '), ['\tcmd kill "-$1" "$2"'])
+        self.assertEqual(no_proof(code.replace('if ! proved "$2" "$3" "${4-}"; then', 'if false; then'), r'cmd kill '), ['\tcmd kill "-$1" "$2"'])
         self.assertEqual(sorted(set(re.findall(r'\bsend ([A-Z"$1]+) ', code))), ['"$1"', 'QUIT', 'TERM'])
         for text, form in ((code, r'pid= -o ppid= -o etimes= -o jid= -o uid= -o command= -p "\$1\$\{3:\+,\$3\},\$\$"'),
                            (TOOL.read_text(), r'pid= -o ppid= -o etimes= -o jid= -o uid= -o command= -p "\$1,\$\$"')):
             self.assertEqual(len(re.findall(r'ps -ww -o ' + form, text)), 1)
+        send = code[code.index('\nsend() {'):]
+        self.assertRegex(send[:send.index('\n}\n')], r'(?s)if ! proved .*\n\t\texit "\$\{UNPROVED:-2\}"\n\tfi\n\tcmd kill')
+
+    def test_a_slow_ps_does_not_loosen_which_process_it_is(self):
+        """Review vk5, Y5: the start must fit between the readings of before and after ps (5 s here), with the 2 s. A PID
+        that began outside that, on the host or of another user gets no signal; and a ps of over 30 s is no reading."""
+        for what, sh, seconds, sent in (
+                ('all of it', ':', 5, True),
+                ('begun 3 s before what ps can mean', '/bin/sed -i "s/|%d|/|%d|/" "$W/daemon.seen"' % (SINCE, SINCE + 3), 5, False),
+                ('begun 8 s after', '/bin/sed -i "s/|%d|/|%d|/" "$W/daemon.seen"' % (SINCE, SINCE - 8), 5, False),
+                ('on the host', 'echo 0 >"$FAKE/jid-%d"' % PID, 5, False),
+                ('another user', 'echo 12345 >"$FAKE/uid-%d"' % PID, 5, False),
+                ('a bhyve', 'echo "bhyve: rocky (bhyve)" >"$FAKE/command-%d"' % PID, 5, False),
+                ('ps takes 40 s', ':', 40, False)):
+            with self.subTest(what):
+                self.setUp()
+                ps = (self.bin / 'ps').read_text()
+                slow = 'case "$*" in *jid=*) echo $(($(/bin/cat "$FAKE/clock") + %d)) >"$FAKE/clock" ;; esac\n' % seconds
+                self.program(self.bin / 'ps', ps.replace('#!/bin/sh\n', '#!/bin/sh\n' + slow, 1))
+                (self.fake / 'fail-refused').touch()
+                (self.fake / 'used').write_text('%d\n' % (3 << 30))
+                serve = self.rundir / 'bin/nfs7-serve.sh'
+                self.program(serve, serve.read_text().replace('\nfail) ', '\nfail) %s; ' % sh, 1))
+                self.watch(60)
+                self.assertEqual(sorted({k for k, _ in self.kills()}), ['-USR1 %d' % PID] if sent else [], self.log())
+
+    def test_every_signal_of_guestgate_f3_follows_the_same_proof(self):
+        """Review vk5, Y1: guestgate-f3.sh runs on f3 on top of nfs7-serve.sh. Its SIGKILL goes through `send` there,
+        and it has no kill of its own."""
+        code = '\n'.join(l.split(' # ')[0] for l in (HERE / 'guestgate-f3.sh').read_text().splitlines()
+                         if not l.lstrip().startswith(('#', 'say "+ ')))  # `say "+ kill -KILL its PID..."` is the dry run's text
+        for word in ('pkill', 'killall', 'cmd kill', 'kill -', 'service ', 'jail -r'):
+            self.assertNotIn(word, code)
+        self.assertEqual([l.strip() for l in code.splitlines() if re.search(r'\bsend\b|\bkill\b', l) and not re.search(r'\b(refuse|fail) "[^"]*\bkill\b', l)],
+                         ['send KILL "$pid" "$L/server.since"'])
 
     def test_the_watchers_own_signal_needs_every_part_of_the_proof(self):
         """Review vk5, X1: the start since boot, the jail, the user and the command line with the run's own paths,
