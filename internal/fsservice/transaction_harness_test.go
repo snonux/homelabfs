@@ -161,6 +161,7 @@ type txHarness struct {
 	barriers []*txBarrier
 	verifier *txVerifier
 	memory   *origintxn.Memory
+	partner  *origintxn.Memory // of the next service, see successor
 	gate     *txGate
 	base     logicalview.Config // of the first authority
 	lineage  []record.NormalAuthority
@@ -298,13 +299,13 @@ func newTxHarness(t testing.TB, fx txconformance.Fixture, configureView func(*lo
 		h.barriers = append(h.barriers, b)
 		h.config.Caches = append(h.config.Caches, TransactionCache{Domain: d, Barrier: b})
 	}
+	h.memory = h.alone(&h.config, 0)
 	if configure != nil {
 		configure(&h.config)
 	}
 	if h.TransactionService, err = NewTransactionService(h.config); err != nil {
 		return nil, err
 	}
-	h.memory = origintxn.NewMemory(origintxn.NewStreams(viewConfig.Authority.OwnerPartner, h.config.Journals), viewConfig.Authority)
 	done := make(chan struct{})
 	go func() { defer close(done); h.wire() }()
 	t.Cleanup(func() {
@@ -316,6 +317,21 @@ func newTxHarness(t testing.TB, fx txconformance.Fixture, configureView func(*lo
 		<-done
 	})
 	return h, nil
+}
+
+// alone gives c the order of an engine without a Machine, and returns B's memory role.
+func (h *txHarness) alone(c *TransactionConfig, base uint64) *origintxn.Memory {
+	h.t.Helper()
+	order, err := origintxn.NewAlone(c.Authority, base)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	c.Order, c.Room, c.Place, c.Lock = order, order, order.Place, &sync.Mutex{}
+	m := origintxn.NewMemory(origintxn.NewStreams(c.Authority.OwnerPartner, c.Journals), c.Authority)
+	if err := order.Share(m, c.Baseline); err != nil {
+		h.t.Fatal(err)
+	}
+	return m
 }
 
 // Send implements TransactionCarrier.

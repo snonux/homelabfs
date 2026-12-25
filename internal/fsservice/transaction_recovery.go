@@ -38,6 +38,13 @@ type TransactionHistory struct {
 	images      []storage.Snapshot
 }
 
+// Baseline is what the successor's Order and memory roles bind, see
+// origintxn.Recovered.Baseline.
+func (h *TransactionHistory) Baseline() record.Hash { return h.recovered.Baseline() }
+
+// Generation is the least Base of the successor's Order.
+func (h *TransactionHistory) Generation() uint64 { return h.recovered.Generation() }
+
 // Unledgered lists the authorities of which nobody had the sequencer's ledger, see
 // origintxn.Recovered.Unledgered: the operator must hear of each.
 func (h *TransactionHistory) Unledgered() []record.Hash { return h.recovered.Unledgered() }
@@ -169,9 +176,6 @@ func ResumeTransactionService(c TransactionConfig, h *TransactionHistory) (*Tran
 		} else if held {
 			return nil, fmt.Errorf("%w: the transaction log holds a history of this authority already", fsapi.Stale)
 		}
-		if err := claimOrder(c.View); err != nil { // first: nothing changes the images from here on
-			return nil, err
-		}
 		if err := h.serves(cfg.Planner.(*transactionPlanner)); err != nil {
 			return nil, err
 		}
@@ -221,12 +225,7 @@ func (s *TransactionService) adopt(h *TransactionHistory) error {
 	for _, id := range h.recovered.Sessions() {
 		s.sessions[id] = nil
 	}
-	s.affinity = h.recovered.Affine()
-	if len(s.sessions) > 0 && !s.affinity {
-		if err := s.publishAffinity(); err != nil {
-			return err
-		}
-	}
+	s.affinity = h.recovered.Affine() // else see missingAffinity
 	for _, t := range h.recovered.Transactions() {
 		original, err := originalRequest(t.Original)
 		if err != nil {
@@ -238,7 +237,7 @@ func (s *TransactionService) adopt(h *TransactionHistory) error {
 		if s.unusable(t.ID.Request) {
 			continue
 		}
-		r := &transactionRequest{original: original}
+		r := &transactionRequest{recovered: true, original: original}
 		s.requests[t.ID.Request], s.open[t.ID.Request] = r, r
 	}
 	s.resumed = make(chan struct{})
@@ -284,7 +283,7 @@ func (s *TransactionService) protected() bool {
 			return false
 		}
 	}
-	return !s.affinity || s.seq.AffinityOpen()
+	return len(s.sessions) == 0 || s.seq.AffinityOpen()
 }
 
 // originalRequest is the inverse of the journal's canonical request bytes.

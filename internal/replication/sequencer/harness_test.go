@@ -198,7 +198,13 @@ func newFixture(t *testing.T) *fixture {
 // newFixtureWith builds the fixture over another baseline and view limits.
 func newFixtureWith(t *testing.T, snapshot storage.Snapshot, limits logicalview.Limits) *fixture {
 	t.Helper()
-	f := &fixture{t: t, authority: newAuthority(), frames: sequencer.NewFrameStore(), ledger: &ledger{}, net: &network{}, origins: map[record.UUID]*origin{}}
+	return newFixtureUnder(t, newAuthority(), snapshot, limits)
+}
+
+// newFixtureUnder does it for another authority, whose first volume is the snapshot's.
+func newFixtureUnder(t *testing.T, authority record.NormalAuthority, snapshot storage.Snapshot, limits logicalview.Limits) *fixture {
+	t.Helper()
+	f := &fixture{t: t, authority: authority, frames: sequencer.NewFrameStore(), ledger: &ledger{}, net: &network{}, origins: map[record.UUID]*origin{}}
 	f.flaky = &flakyFrames{FrameStore: f.frames}
 	config := admission.DefaultConfig()
 	pool := &config.Pools[admission.Recovery]
@@ -241,7 +247,7 @@ func (f *fixture) rebuildMachine(ledger sequencer.Ledger) {
 	if f.refuses != nil {
 		planner = f.refuses
 	}
-	m, err := sequencer.New(sequencer.Config{Authority: f.authority, Closure: "closure", Stream: f.stream(launchA.Node), Baseline: sha256.Sum256([]byte("baseline")),
+	m, err := sequencer.New(sequencer.Config{Authority: f.authority, Closure: "closure", Stream: f.stream(f.authority.Sequencer.Node), Baseline: sha256.Sum256([]byte("baseline")),
 		Planner: planner, View: view, Verifier: f.verifier, Ledger: ledger, Frames: f.flaky, Network: f.net, Budget: f.budget, Exact: f.exact})
 	if err != nil {
 		f.t.Fatal(err)
@@ -276,7 +282,7 @@ func (f *fixture) aWrite(ref record.NormalRef, raw []byte, asOrigin bool) {
 }
 
 func (f *fixture) stream(node record.UUID) record.OriginStream {
-	return record.OriginStream{Cluster: f.authority.Cluster, Volume: volume, Generation: position.Generation, Configuration: position.Configuration, Epoch: 1, Origin: node, Journal: uid(50 + node[15])}
+	return record.OriginStream{Cluster: f.authority.Cluster, Volume: volume, Generation: position.Generation, Configuration: position.Configuration, Epoch: f.authority.Volumes[0].Epoch, Origin: node, Journal: uid(50 + node[15])}
 }
 
 // observe runs one committed read or open at A's visible cut.

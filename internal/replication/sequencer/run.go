@@ -225,6 +225,13 @@ func (m *Machine) Last() *record.SelectedRef {
 	return m.runs.head
 }
 
+// RunHolds reports that slot is the last one granted to the run that holds the closure now.
+// Before that run ends, no other holder's grant goes out. False for a run that cannot end,
+// as its B is lost.
+func (m *Machine) RunHolds(slot record.OrderedSlot) bool {
+	return m.runs != nil && m.runs.held != nil && m.runs.held.granted > 0 && m.runs.held.slot == slot && !m.stuck()
+}
+
 // SubmitRun implements origintxn.Order: it queues a run in the same fair queue as
 // requests and barriers. A First run gets the closure at once, and is refused
 // unless nothing came before it.

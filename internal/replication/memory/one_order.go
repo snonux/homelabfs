@@ -17,7 +17,6 @@ type OneOrder struct {
 	self, sequencer     record.Launch
 	authority, baseline record.Hash
 	head                func() *record.SelectedRef // M is A: the last slot of A's Machine
-	descent             bool                       // false: phasesAlone
 
 	mu   sync.Mutex
 	last *record.SelectedRef // the last slot that this node saw protected, or was proved
@@ -45,16 +44,7 @@ func NewOneOrder(self record.Launch, authority record.NormalAuthority, baseline 
 	if baseline == (record.Hash{}) || (self == authority.Sequencer) != (head != nil) {
 		return nil, errors.New("memory: one order needs a baseline, and A's head exactly on A")
 	}
-	return &OneOrder{self: self, sequencer: authority.Sequencer, authority: hash, baseline: baseline, head: head, descent: true}, nil
-}
-
-// PhasesAlone returns the order of a phase engine that gives out its own serials: it
-// refuses a second grant of a serial, a grant beside an open one and a fork of the last
-// slot, and does not know what went to the other M, so it ignores certificates. It goes
-// with those serials (4d).
-func PhasesAlone(self record.Launch, authority record.NormalAuthority) *OneOrder {
-	hash, _ := record.NormalAuthorityHash(authority) // an invalid one matches no slot
-	return &OneOrder{self: self, sequencer: authority.Sequencer, authority: hash}
+	return &OneOrder{self: self, sequencer: authority.Sequencer, authority: hash, baseline: baseline, head: head}, nil
 }
 
 // Lose makes the order refuse every new slot of either role: this M does not know what an
@@ -67,7 +57,7 @@ func (o *OneOrder) Lose() {
 
 // Binds reports whether o was made for this launch, authority and baseline.
 func (o *OneOrder) Binds(self record.Launch, authority, baseline record.Hash) bool {
-	return o.descent && o.self == self && o.authority == authority && o.baseline == baseline
+	return o.self == self && o.authority == authority && o.baseline == baseline
 }
 
 // Empty reports that no slot was admitted yet.
@@ -113,12 +103,7 @@ func (o *OneOrder) Admit(r Reservation) (undo func(), err error) {
 			return nil, fmt.Errorf("%w: a cut that is not the predecessor", ErrOrder)
 		}
 	}
-	if o.descent {
-		err = o.descends(r)
-	} else {
-		err = o.noFork(r)
-	}
-	if err != nil {
+	if err := o.descends(r); err != nil {
 		return nil, err
 	}
 	before := o.last
@@ -164,7 +149,7 @@ func (o *OneOrder) noFork(r Reservation) error {
 func (o *OneOrder) Learn(certificates [][]byte) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.head != nil || !o.descent {
+	if o.head != nil {
 		return ErrRole
 	}
 	if o.lost {

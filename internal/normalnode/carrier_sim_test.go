@@ -289,7 +289,7 @@ func (n *memNet) settle() {
 		}
 		quiet++
 		for _, c := range n.carriers {
-			if !c.settled() {
+			if !c.Settled() {
 				quiet = 0
 			}
 		}

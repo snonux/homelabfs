@@ -34,7 +34,7 @@ func TestCommitProtectsEveryPhaseBeforeItPublishesOnce(t *testing.T) {
 				t.Fatalf("planner events %q, want both installs staged before one publication", got)
 			}
 			reply := r.reply(rid)
-			if reply == nil || reply.State != Committed || reply.Origin != o || reply.Outcome.Generation != 1 || r.seq.Generation() != 1 {
+			if reply == nil || reply.State != Committed || reply.Origin != o || reply.Outcome.Generation != 13 || r.seq.Generation() != 13 { // the serial of its view barrier
 				t.Fatalf("reply %+v generation %d", reply, r.seq.Generation())
 			}
 			if n := len(r.logs[o].volatile); n != 0 {

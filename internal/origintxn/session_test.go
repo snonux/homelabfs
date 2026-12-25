@@ -99,10 +99,7 @@ func TestClosedSessionStaysClosed(t *testing.T) {
 	if err := w.closeSession(w.lw); !errors.Is(err, ErrUnresolved) {
 		t.Fatalf("a request that is not retired: %v", err)
 	}
-	if err := w.retire(w.lw, 1); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.closeSession(w.lw); err != nil {
+	if err := w.seq.Together(func() error { return errors.Join(w.retire(w.lw, 1), w.closeSession(w.lw)) }); err != nil {
 		t.Fatal(err)
 	}
 	if s := w.answer(t, 2); s != Retired {
