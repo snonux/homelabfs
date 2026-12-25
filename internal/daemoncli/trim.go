@@ -184,7 +184,7 @@ func (l *localService) keepWorkspace(c Config, s keptStart, id string, fc *fsser
 		if err != nil {
 			return fsservice.Workspace{}, err
 		}
-		if err = createWorkspace(c, fresh.String()); err != nil {
+		if err = createWorkspace(c, fresh.String(), nil); err != nil {
 			return fsservice.Workspace{}, err
 		}
 		id = fresh.String()
@@ -212,9 +212,20 @@ func (l *localService) keepWorkspace(c Config, s keptStart, id string, fc *fsser
 	}
 }
 
-func createWorkspace(c Config, id string) error {
+// createWorkspace makes the directories of a workspace. mark, if set, runs before anything is in it.
+func createWorkspace(c Config, id string, mark func() error) error {
 	paths, parents := workspacePaths(c, id)
-	for _, name := range append(parents, paths[2:]...) {
+	for _, name := range parents {
+		if err := createPrivate(name); err != nil {
+			return err
+		}
+	}
+	if mark != nil {
+		if err := mark(); err != nil {
+			return err
+		}
+	}
+	for _, name := range paths[2:] {
 		if err := createPrivate(name); err != nil {
 			return err
 		}

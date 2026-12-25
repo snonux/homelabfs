@@ -147,27 +147,29 @@ func ownMemory() uint64 {
 }
 
 // diskLook adds up what the volume's directories take on disk. The workspaces of earlier
-// starts are not written any more, so they are counted once.
+// starts are not written any more, so they are counted once, and again when some were removed.
 type diskLook struct {
 	history string   // the journal's directory
 	now     []string // counted at each look
 	earlier string   // the directory of all workspaces
 	current string   // the name of the one in use
 	kept    *uint64
+	old     *oldWorkspaces
+	removed uint64 // of old, when kept was counted
 }
 
 func newDiskLook(c Config, l *localService) *diskLook {
 	workspace := filepath.Dir(l.paths[2])
-	return &diskLook{history: sourcePath(c), now: []string{workspace, l.paths[1]}, earlier: workspacesDir(c), current: filepath.Base(workspace)}
+	return &diskLook{history: sourcePath(c), now: []string{workspace, l.paths[1]}, earlier: workspacesDir(c), current: filepath.Base(workspace), old: l.old}
 }
 
 func (d *diskLook) take(ctx context.Context) (use diskUse, err error) {
-	if d.kept == nil {
+	if removed := d.old.removals(); d.kept == nil || removed != d.removed {
 		n, err := diskBytes(ctx, d.earlier, filepath.Join(d.earlier, d.current))
 		if err != nil {
 			return use, err
 		}
-		d.kept = &n
+		d.kept, d.removed = &n, removed
 	}
 	use.data = *d.kept
 	for _, dir := range d.now {

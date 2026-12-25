@@ -24,7 +24,8 @@ type localService struct {
 	paths   []string
 	roots   []*vfs.OS
 	lock    *os.File
-	start   keptStart // how it treated the kept workspace (trim.go)
+	start   keptStart      // how it treated the kept workspace (trim.go)
+	old     *oldWorkspaces // nil where nothing removes them (oldworkspaces.go)
 	faults  *testFaults
 	// frontend reports whether nfs-serve's front end admits volume calls;
 	// nil elsewhere. Only the metrics sampler reads it (task p15).
@@ -88,8 +89,11 @@ func openLocalWith(ctx context.Context, c Config, config func(volumeIdentity) (f
 	if local.start, err = chooseStart(ctx, c, sourcePath(c), fc); err != nil {
 		return nil, err
 	}
+	if local.old, err = openOldWorkspaces(ctx, c, fc, local.start); err != nil {
+		return nil, err
+	}
 	if local.start.kept == "" {
-		if err = checkStartRoom(ctx, c, fc); err != nil {
+		if err = startRoom(ctx, c, fc, local.old); err != nil {
 			return nil, err
 		}
 	}
@@ -108,7 +112,7 @@ func openLocalWith(ctx context.Context, c Config, config func(volumeIdentity) (f
 	}
 	base := filepath.Join(workspacesDir(c), workspace)
 	if isNew {
-		if err = createWorkspace(c, workspace); err != nil {
+		if err = createWorkspace(c, workspace, func() error { return local.old.mark(ctx, workspace) }); err != nil {
 			return nil, err
 		}
 	}
@@ -119,6 +123,7 @@ func openLocalWith(ctx context.Context, c Config, config func(volumeIdentity) (f
 	fc.Source, fc.Reservations = local.roots[0], local.roots[1]
 	fc.Workspace = local.workspace(generation)
 	local.keepWorkspace(c, local.start, workspace, &fc)
+	local.old.watch(&fc, workspace)
 	if c.EnableTestHooks {
 		fc.Segment.Failpoint = local.faults.journal
 	}
@@ -126,6 +131,7 @@ func openLocalWith(ctx context.Context, c Config, config func(volumeIdentity) (f
 	if err != nil {
 		return nil, fmt.Errorf("recover genesis into retained workspace %s: %w", base, err)
 	}
+	local.old.start()
 	return local, nil
 }
 
@@ -174,6 +180,10 @@ func (l *localService) closeAfter(cause error) error {
 	if l.service != nil {
 		err = l.service.Close()
 		l.service = nil
+	}
+	if l.old != nil { // after the service, which can still fail, and before the lock goes
+		err = errors.Join(err, l.old.close(cause))
+		l.old = nil
 	}
 	for i := len(l.roots) - 1; i >= 0; i-- {
 		err = errors.Join(err, l.roots[i].Close())
