@@ -1,0 +1,399 @@
+# Review of r15 slice 4d-4g, parts 2b to 2f
+
+> **Summary (not normative; the text below decides).** The later looks at part 2 of slice
+> 4d-4g, continued from [REVIEW-r15-4d4g.md](REVIEW-r15-4d4g.md) (part 1 and part 2). Read it
+> for the verdict on a commit and for the conditions that are open.
+> Sections: 2b (7753c27b, the release under B's right), 2c (0fbd3715, A1 and H1, text of
+> part 9), 2d (709cdafc, F1 and G1; BLOCK, lifted in 2e), 2e (8c6fdb84, B1 and B2), 2f
+> (e8ae0f48, K1, X1b, X2b).
+> Open at the end of 2f: K2 and X2c (part 2f); A1, H1, F1, G1, K1, Q1, W1, X1, X1b, X2,
+> X2b, X3, B1, B2 are cured or met; P3 is rule text in part 9 of the transactions.
+
+# Part 2b: the release under B's right (7753c27b)
+
+Subject: `r15-one-order-4d4g2` 7753c27b, only what changed since 842abaf2 (dd5b1172 and
+7753c27b). Tests: branch `r15-review-4d4g2b-tests`, file
+`internal/normalnode/review_4d4g2b_test.go`. No product code changed. Host: `vm`.
+
+## Verdict
+
+**PASS with conditions.** The merge need not wait for either. **Q1 is cured**: my test of it
+now reports that the seal has no frame twice and the role keeps the slot.
+
+| | What | Due |
+|---|---|---|
+| F1 | Two releases at once lose a receipt. The second notes the receipt again, hears `ErrState` from the role ("it went meanwhile") and drops the receipt, which is the first one's. The slot is then neither in the role nor in the receipts. Only the catch-up releases, one step at a time, so it needs a second caller. | Before anything but the catch-up's step calls the release; at the latest with part 3 |
+| G1 | A stopped A answers B's acceptance with an error, which ends the session with B. A stopped B says nothing and keeps the session. With `OriginChoice` not stopped the origin sends again on each new session. | Before a daemon makes a write of A's own |
+
+A1, H1 and P3 of part 2 stay open with their due times.
+
+## A stop, a drain, a D4 and a seal between the steps
+
+The steps: the role is read; B's disk is asked, with no lock and no right; then the right,
+then B's lock, the seal looked for, the receipt noted and the role's release, in one step.
+
+- **A stop or a seal** before the release and inside the question to the disk: the author's
+  tests. Read: both are asked where the role forgets, and nothing can come between the
+  receipt and the release, which are under one lock.
+- **A drain** waits only for the step that forgets, which asks no disk.
+- **D4** before the release, inside the question to the disk, behind the release and behind
+  a stop: lost each time, the same frames (`TestLook4d4g2bD4AroundARelease`). `Holds` is
+  of the order, which a release does not change.
+- **Behind a stop** a second release changes nothing, and a repeat of a slot that B let go
+  is not answered. The seal then gives no frame twice.
+- **A receipt without a release:** if the role refuses, the receipt is dropped under the
+  same lock. **A release without a receipt:** only F1.
+- **Lock order:** the right, then B's lock, then the Recipient's; the same order as
+  `ownStep`. The seal and the watcher of the stop take B's lock without the right, and none
+  waits for a drain inside it. `VerifyCoverage` reads `onDisk` under B's lock and no disk.
+  No cycle.
+- A release by any other way than `forget` finds `onDisk` empty and is refused: closed.
+
+## A's side inside c.sequence
+
+`TestLook4d4g2bAStoppedAKeepsNothingOfBsAcceptance`, for `PREPARED_ACCEPT`, `COMMIT_ACCEPT`
+and `RESULT_ACCEPT`: with `SequencerGate` stopped A keeps no frame of evidence more, the
+write is not shown and the origin has no reply. The call returns the stop as an error (G1).
+
+## The two tests of 6f-2 and the lists
+
+- `TestAStoppedMemoryTakesNoOwnWrite` and `TestDrainWaitsForAnAnswerToAnOwnWrite`: their
+  bodies are as before. Only the two places of the result changed: certificate and result
+  are A's own now, held back on the wire, where the test made them by hand. They prove what
+  they proved, on real frames.
+- `TestWhoAsksTheStreamOfA`: `ownAccepted: c.sequence` and `stepOwn: machine.Choose`,
+  `machine.Protect` are under "under the right". Right.
+- `TestWhoShowsACut`: `VerifyCoverage: memory.Coverage` is a type name and no view. Right.
+- `TestWhoRunsTheService`: `forget: p.Writes` has the right; `release: p.Writes` and
+  `releaseOwn: partners.of` read. Right.
+
+## Not checked
+
+- The author's runs. A stop exactly between the right and B's lock in `forget` by a test:
+  read only (the right is held, so a drain waits for the step).
+
+## Runs
+
+- `python3 tools/quickset.py origin/main` on 7b44ef2f: `RESULT PASS quick set of 7b44ef2f against b4bb6c40, 248 s`.
+- My tests under `-race`, three times: ok. golangci-lint 2.16.0, strict, on
+  `internal/normalnode`: 0 issues.
+
+# Part 2c: the cure of A1 and H1, and the text of part 9 (0fbd3715)
+
+Subject: `r15-one-order-4d4g2-a1h1` 0fbd3715 against 7753c27b. Tests: branch
+`r15-review-4d4g2-a1h1-tests`, file `internal/normalnode/review_4d4g2_a1h1_test.go` (it has
+the tests of part 2b merged in). No product code changed. Host: `vm`.
+
+## Verdict
+
+**PASS with conditions.** **A1 and H1 are cured**: my tests of part 2 report that A goes
+on behind all 8 cuts, and that the new session lives. None of the conditions holds the
+merge up. F1 and G1 of part 2b stay.
+
+| | What | Due |
+|---|---|---|
+| W1 | Part 8, item 6 says of `RestartWait`'s own slot "no path known leads there". One does: a stop of A's right to choose (`OriginChoice`, 6f-2) in the middle of an own write gates the origin for good, and A then names the slot (7 of 8 cuts). The code is right; the sentence is not. | With the next change of part 8, at the latest with part 3 |
+| X1 | Part 9, item 2, "no choice anywhere: the grant has no effect". With A's disk not readable and a B that lost its roles (a new launch), an answered own write has no choice anywhere either: it was in B's RAM. Item 5 refuses a lost B only "with a result in A's journal". The rule must refuse by name when neither A's journal is read whole nor B's seal is whole, and say what B's disk copy counts for then. | In the text, before the code of part 3 begins |
+| X2 | Part 9, item 4: the pin of B's copy is "the oldest own slot that B released", and the receipts go with B's launch. The text does not say how a new launch of B knows the pin. It must be durable, or a new launch trims nothing of A's stream until a checkpoint or a successor frees it. | In the text, before the code of part 3 begins |
+| X3 | Part 9, item 3 says "never in both and never in neither". With two releases at once it is in neither (F1). | With F1 |
+
+## A1: A's own origin is kept with A's closure
+
+- My test of part 2: behind 0 of 8 cuts A stands still (before: it stood behind those
+  with a grant).
+- `TestLook4d4g2cInstallsOnAAndBInTurn`, at each of 7 cuts: two installs on A with
+  nothing between, sessions again, one on B, one on A. A's origin is the same object, B's
+  roles are the same, the write has its reply and is shown or has no grant and is not
+  shown, the next own write and a write of C go through, and A names no wait.
+- Read: `keepsOwnOrigin` needs runs, the same hash for origin and closure, and a closure,
+  which only A has. An install of another authority and every node without runs go the
+  old way. `reset` has the lock around the question and the release.
+
+## H1: a handed-over message belongs to its session
+
+- My test of part 2: a control message of an ended session ends no session now.
+- A grant or a certificate carries the header of the moment of the hand-over, and is
+  asked first, before the frame is looked at.
+- What a dropped grant leaves: the Machine's slot is open and the origin has no grant.
+  `TestLook4d4g2cAGrantThatWasDroppedWithItsSession` makes that state. On the next
+  session the origin cancels, A declines the slot, the write has its reply with no effect
+  and is not shown, and the next own write and a write of C go through. No slot stays.
+- A message of the session of now whose step fails ends that session: `fail(m.session())`
+  names the right one, where it asked for the header of now before.
+
+## RestartWait's own slot
+
+- `TestLook4d4g2cAStopOfTheOriginInTheMiddleOfAnOwnWrite`: before the stop A names no
+  wait; behind a stop of `OriginChoice` it names the slot exactly when the Machine has
+  one open (7 cuts), and nothing when none is (1 cut). Never a wait without a slot, never
+  an open own slot behind a gated origin without a wait.
+- It reads what the last look at the holder noted. Between two looks it is one look old,
+  and inside a look it is empty for a moment. Both err to "no wait"; the next look
+  corrects it. Only `checkSlotHolder` looks.
+
+## Part 9 against what is built
+
+- Item 3 (Q1) is what 7753c27b does: see part 2b. Its last line is of part 3.
+- Item 2 keeps the slot rule: a choice that B's seal lacks was accepted by nobody, so
+  nobody was answered; taking A's durable choice as written is the safe side for a
+  COMMIT that a reader may have seen. `Recovered.Volatile` and the refusal "ordinary
+  operation" exist as named. X1 is its one hole.
+- Item 4 (P3) names who keeps B's copy, its two ends, its room and its refusal. X2.
+- Item 5 keeps part 8, item 5 for everything else. Item 6 lists the tests; none exists,
+  as said.
+- The Parts table and `docs/Index.md` have the new part; 79 lines, no summary needed.
+
+## Not checked
+
+- The author's runs. A second seal giving the same frames (item 3) by a test.
+- Part 9 has no code; items 1, 2, 4 and 5 are judged as text only.
+- Nothing in a daemon reaches this: unchanged from part 2 (`runs` has no setter).
+
+## Runs
+
+- `python3 tools/quickset.py origin/main` on 149747ed: `RESULT PASS quick set of 149747ed against b4bb6c40, 167 s`.
+- My tests under `-race`, twice: ok. golangci-lint 2.16.0, strict, on
+  `internal/normalnode`: 0 issues.
+
+# Part 2d: F1 and G1, and the texts of W1, X1, X2, X3 (709cdafc)
+
+Subject: `r15-one-order-4d4g3`, 149747ed..709cdafc. Tests: branch
+`r15-review-4d4g3-tests`, file `internal/normalnode/review_4d4g3_test.go`. No product code
+changed. Host: `vm`.
+
+## Verdict
+
+**BLOCK for the merge**, for one reason that is small to cure: the package
+`internal/replication/sequencer` is red on this branch (B1, B2). The quick set found it:
+it is the first one of this series that has the sequencer among the changed packages.
+The slice itself holds: **F1 and G1 are cured**, W1 and X3 are met by the text, and the
+other conditions do not hold the merge up.
+
+| | What | Due |
+|---|---|---|
+| B1 | `TestWithoutRunsTheMachineIsTheOneBefore` fails since 709cdafc: the state that the transcript notes is 392 bytes where it was 380, from line 3 on. The new field `Holder.Run` is in what the test prints of `Machine.Holder()`. Passes at 76f36324. | Before the merge |
+| B2 | `TestAFailedSyncInARun`, `TestCrashesInTheRunOfASuccessor`, `TestACrashInARunOnRealFiles`, `TestAFirstRunSaysWhyItWaitsAtTheGate` fail, and `TestTheServiceDiesAndItsSuccessorGoesOn` hangs until the package's time is over. First red at 8d995511 (part 2, the certificate before the result): the harness of these tests builds its `orderwire.End` of A without `Config.Frame`, and A's result is then refused with `ErrNoCertificate`. Green at the merge base b4bb6c40 and on main af8560b3, which does not have part 2. The one End of the product has `Frame`. Cure the harness, or say in the rule what an End without `Frame` does with a result; no test weakened. | Before the merge |
+| K1 | With only A's right as the sequencer stopped, in the middle of an own write: the slot is open, the client waits on, and `RestartWait` names nothing (7 of 8 cuts). It names the slot only when the right to choose is stopped too. A right does not come back, so nobody here ends that slot either. A takeover stops both; one that ends between its two stops leaves this. | Before a daemon makes a write of A's own |
+| X1b | Part 9, item 2, "unless that copy ends at a frame behind which A granted nothing more": the text names nothing that proves it. Without A's disk and B's RAM only A's own word of its issued grants could (its answer to the takeover, of the same launch). Name the proof, or drop the exception; until then it is never true. | In the text, before the code of part 3 begins |
+| X2b | Part 9, item 4: what a new launch of B keeps pinned is bounded "by the room of B's copies". That is no number in this text, and no number is named where it points. Name the limit (bytes or frames, and whose setting), and the refusal's name. | In the text, before the code of part 3 begins |
+
+## G1: a stopped A keeps the session
+
+`TestLook4d4g3AStopASessionAndANewStop`, behind each of 8 numbers of frames: the stop of
+the sequencer, a new session, a second install, then the stop of the right to choose.
+
+- The session with B lives behind the stop, and no carrier has an error at any step.
+- **B's room does not fill:** B holds at most the one slot, at most its three frames, and
+  no more than `ownWaiting` early ones, also behind a new session and an install.
+- An install gives a stopped A no right back; what A says is the same before and behind.
+- **Behind both stops nothing waits for ever:** the one at A's origin hears of the stop
+  (or has its reply), and A names a slot exactly when the Machine has an own one open.
+- **Behind the first stop alone** the client does wait: K1. B waits for nothing: it sent
+  its acceptance and holds the slot until a new authority, as the text says.
+
+## The sweep of a stopped A
+
+- `noteHolder` in `denyLeft` runs under the stream lock (`quiet`), where every step of
+  the Machine runs too; `denyLeft` read and changed the Machine there before. So it reads
+  at no moment when it may not.
+- `TestLook4d4g3TheSweepOfAStoppedAAtOnce`: sweeps, `RestartWait`, B's acceptance and the
+  two stops at once, 200 times with `-race` under load: no race, no error, and at the end
+  a slot is open exactly if A names one.
+- The list: `noteHolder: machine.Holder` under "builds it, or tells" is right. It
+  changes nothing of the stream, and one of its two callers has no right.
+- `Holder.Run`: read; `ownWait` skips a run's slot, whose wait is the service's.
+
+## F1: many releases, a seal and D4
+
+`TestLook4d4g3ReleasesASealAndD4AtOnce`, 200 times with `-race` under load: releases, one
+seal, D4 and repeats of A's results at once over three slots.
+
+- D4 says lost each time. A repeat is answered, or refused by name behind the seal.
+- Each slot is in the role or in the receipts, never both or neither.
+- The seal gives each frame once and the choice of each of the three slots once. **A
+  second seal gives the same frames** (not checked in part 2c). Behind the seal a
+  release moves nothing.
+- Read: the step asks the role again under B's lock, so a receipt is noted only for a
+  slot that is there, and only that step can take it back.
+
+## The texts
+
+- **W1:** says the path and that the wait is one look old. Met.
+- **X3:** item 3 holds for any number of releases. Met.
+- **X1:** says what I asked: neither whole is no proof, refused `UNAVAILABLE` by name,
+  B's disk copy counts up to its synced prefix, no operator's word empties the slot. Its
+  one exception has no proof: X1b.
+- **X2:** says what I asked: a new launch does not know the pin, so it trims nothing
+  until a checkpoint or a successor frees it; more than the old pin, never less; the
+  status names it. The bound is not a number: X2b.
+
+## The red package, and what I missed
+
+B2 is of part 2 and I did not find it there. My report of part 2 says that I looked at
+the change in `orderwire` for callers other than the slice; I looked at the product's
+callers and not at the Ends that the sequencer's tests build, and no quick set since had
+that package among the changed ones. Found by: the quick set on ff16d7a0, then each test
+alone at b4bb6c40, at each first-parent commit up to 7753c27b, at 76f36324, at 709cdafc
+and on main, in worktrees of their own.
+
+## Not checked
+
+- The author's runs. A takeover's own order of the two stops (K1 is made by hand).
+- Parts 8 and 9 beyond the lines that changed.
+
+## Runs
+
+- `python3 tools/quickset.py origin/main` on ff16d7a0:
+  `RESULT FAIL quick set of ff16d7a0 against b4bb6c40, 369 s`. The only failure is
+  `package internal/replication/sequencer` (B1, B2); every other part passed, with
+  `internal/normalnode` and my tests among them. Not run again.
+- The two tests with goroutines: 200 times each with `-race`, with three more such loops
+  beside them on 4 CPUs: PASS in all four. golangci-lint 2.16.0, strict, on
+  `internal/normalnode`: 0 issues.
+
+# Part 2e: the cures of B1 and B2 (8c6fdb84)
+
+Subject: `r15-one-order-4d4g3`, 709cdafc..8c6fdb84 (eb6cb257 and 8c6fdb84), only that.
+Tests: `r15-review-4d4g3-tests` has 8c6fdb84 merged in; one line of my test asks
+`Machine.RunSlot` where it read `Holder.Run`. No product code changed. Host: `vm`.
+
+## Verdict
+
+**PASS. The BLOCK of part 2d is lifted:** B1 and B2 are cured, and the sequencer's
+package is green. K1, X1b and X2b of part 2d stay, with their due times.
+
+## eb6cb257: an End without a frame store
+
+- **Each caller that makes an End of A.** The product has one, `run_roles.go`, and it
+  always gives `Frame`: there the certificate still goes directly before the result, and
+  an End that has the store and not the certificate still refuses (`ErrNoCertificate`).
+  The Ends of A without `Frame` are all in tests: the sequencer's two harnesses, and in
+  `normalnode` `carrier_order_test.go` and my `review_4d2_look_test.go`. They get what
+  they had before part 2. B's Ends send no result of A.
+- **A result without its certificate at B.** B's memory role checks a result against the
+  selection that it holds for the slot (`checkResult`: `Selected` must name B's own
+  certificate reference). Without the certificate it holds none, so the result is
+  refused whoever sent it. My test of part 2, `TestLook4d4g2AResultBeforeItsCertificate`,
+  sends exactly that over the wire and is in the run below. So the safety is B's, as
+  before part 2; the End's step is the order on the wire, and only the product's End
+  owes it.
+
+## 8c6fdb84: Holder as it was, RunSlot
+
+- `Holder` has its two fields again, so the transcript of
+  `TestWithoutRunsTheMachineIsTheOneBefore` is the old one.
+- `RunSlot` reads one field of the Machine. Its one caller is `noteHolder`, which both
+  of its callers reach under the stream lock: in `checkHolder`'s `c.sequence`, and in
+  `denyLeft`'s `quiet`. It reads where `Holder` reads, in the same step.
+- A run's slot is now not noted at all, where `ownWait` skipped it before: the same
+  answer, and my test of part 2d agrees behind every cut.
+- The list: `noteHolder: machine.RunSlot` under "builds it, or tells" is right; it tells.
+
+## Runs, whole, on 4ded0fa8 (8c6fdb84 with my tests)
+
+- `go test -count=1 ./internal/replication/... ./internal/origintxn/...`: all 11
+  packages with tests ok; `sequencer` 293 s, `simtest` 239 s, `origintxn` 187 s,
+  `receiver` 148 s, `origin` 44 s.
+- `internal/simtest` does not exist in this repository; the simulation tests are
+  `internal/replication/simtest`, which is in the run above.
+- `go test -count=1 ./internal/normalnode`, the one other package that uses `orderwire`
+  and `sequencer`: ok, 1057 s.
+- No `-race` and no quick set in this look. golangci-lint 2.16.0, strict, on
+  `internal/normalnode`: 0 issues.
+
+## Not checked
+
+- 8289f757 on main itself: I read eb6cb257 on the branch, not the commit on main.
+
+# Part 2f: the cure of K1, and the texts of X1b and X2b (e8ae0f48)
+
+Subject: `r15-one-order-4d4g3`, 8c6fdb84..e8ae0f48. Tests: `r15-review-4d4g3-tests`, file
+`internal/normalnode/review_4d4g3_k1_test.go` (e8ae0f48 is merged in there). No product
+code changed. Host: `vm`.
+
+## Verdict
+
+**PASS with conditions.** **K1 is cured** where the sweep runs; X1b is met; X2b is met but
+for one name. Nothing here holds the merge up.
+
+| | What | Due |
+|---|---|---|
+| K2 | The cure is in the sweep, and the node's look at the holder sweeps only at a node with the client path (`checkSlotHolder` asks `clientClosure`, which needs `resumes`). At an A with runs and without that path, a stop of the sequencer alone leaves what K1 was: the slot open, the client waiting, nothing named. Part 8 says "the sweep of a stopped A, which runs at each look at the holder" without that condition. Make runs need the client path, or sweep without it, and say which. | Before a daemon makes a write of A's own |
+| X2c | Part 9, item 4 names the bound `Limits.PartnerPin`. Eight types here are called `Limits`; say whose it is. | With the code of part 3 |
+
+## The stops in each order
+
+`TestLook4d4g3K1TheStopsInEachOrder`: the sequencer alone, the origin alone, one behind
+the other with a sweep between, and both at once with a sweep beside them; an own write
+under way behind each of 8 numbers of frames; then the looks at the holder and a new
+session.
+
+- **No client waits on**, for the write under way or for the next one, in any order.
+- **No client is told a result that the volume does not keep:** a reply with an effect
+  only for a write that A's view shows, a reply without one only for a write that it does
+  not show. In each order 1 cut ends with the result and 7 with the stop.
+- **The operator** is told `WAITING(restart)` with the slot and the authority exactly when
+  the Machine has an own slot open, and nothing else. Behind a stop of the sequencer the
+  reason reads "the right to choose is stopped: the sequencer's right is stopped: ...
+  sequencer-gate/... is closing"; behind a stop of the origin it names `origin-choice`.
+  So the operator can tell which right went.
+- The session with B lives and no carrier has an error.
+- Both at once, 200 times with `-race` under load: no race, the same answers.
+
+## The sweep and a right that stands
+
+- `TestLook4d4g3K1TheSweepStopsNoOriginWhoseRightStands`: looks at the holder in the
+  middle of an own write, with rights that stand and without rights at all, gate no
+  origin; the write ends as without them and the next one is published.
+- **A new right, read:** `stopOwnOrigin` asks the stream of the closure that was swept,
+  which hangs on the right of that authority, and stops only an origin of the same
+  authority. An install of another authority has a new closure, a new origin and a new
+  right; the look sweeps the installed closure only. An install of the same authority
+  keeps the stopped right, and so the stop. Not made by a test with a second authority.
+- The origin is called outside the stream lock and outside the roles' lock; a second stop
+  changes nothing. The list entry `stopOwnOrigin: serial.stopped` under "builds it, or
+  tells" is right: it asks, and takes a right away.
+
+## A restart behind the sweep
+
+`TestLook4d4g3K1ARestartBehindTheSweep`, on a disk that loses what was not synced: the
+sequencer stopped, the sweep, then A's power goes, behind each of 8 numbers of frames. 2
+successors begin and 6 are refused by name for the own write (part 8, item 5). A
+successor that begins shows the write exactly if its client was told a result. The sweep
+writes nothing, so a restart finds what a power cut without it finds.
+
+## Anything on with the default configuration
+
+No. `stopOwn` is set and called only with `runs`, which still has no setter outside
+tests. `Origin.Stop` has the one caller. Without rights the stream is never "stopped".
+
+## The texts
+
+- **K1's rule in part 8:** says what the code does (the stop outside the stream lock, a
+  DECLINE still allowed, `RestartWait` names the slot), except for K2.
+- **X1b:** the exception is gone, with the reason. Met.
+- **X2b:** the bound is a number now: 64 MiB unless set, per authority, for both pins,
+  with what B's receiver does at it (`Blocked`, nothing dropped) and the status
+  `PIN_FULL`. 64 MiB is what the phase role's memory is in the code (`phaseMemory`), and
+  `Blocked` is the receiver's answer at a cap. Neither `PartnerPin` nor `PIN_FULL` is in
+  the code, as part 9 says of itself: text only. X2c.
+
+## Not checked
+
+- The author's runs. A takeover's own two stops (made by hand here).
+- A sweep that meets an install of another authority at the same moment: read only.
+
+## Runs, once, without `-race`, on be199a3c
+
+- `internal/normalnode` in three parts by name: the 1153 names of `-test.list`, all
+  different, split into 392, 372 and 389, each part run by its exact names. 1152 passed.
+  `TestRetentionCompactsAnchors` failed once ("retention observation never matched", a
+  wait of 120 s) while three parts and six more packages ran at once on 4 CPUs; alone it
+  passed 3 times of 3. It is retention and has nothing of this change; I take it as load,
+  and it is not proved to be only that.
+- `internal/daemoncli` ok (960 s), `internal/recovery/transition`,
+  `internal/replication/allorigin`, `origin`, `sequencer` (177 s) and `simtest` ok: these
+  are all packages that use `normalnode` or `replication/origin`, their tests counted.
+- The test with goroutines ("at once") 200 times with `-race`, three more such loops
+  beside it: PASS in all four. golangci-lint 2.16.0, strict, on `internal/normalnode`:
+  0 issues. No quick set in this look.
