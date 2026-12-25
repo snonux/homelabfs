@@ -19,6 +19,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/sim"
 	"git.buetow.org/homelabfs/internal/transport"
 )
@@ -299,5 +300,187 @@ func TestLook4d4cAnInstallThatEndsARunAtEachFrame(t *testing.T) {
 			t.Logf("%d cuts: %v", cut, states)
 			break
 		}
+	}
+}
+
+// lookDomain is a cache domain whose barrier the test steers.
+type lookDomain struct {
+	mu      sync.Mutex
+	calls   int
+	answer  func(ctx context.Context, call int) (record.Hash, error)
+	checked int
+}
+
+func (d *lookDomain) Hold(ctx context.Context, _ fsservice.TransactionChange) (record.Hash, error) {
+	d.mu.Lock()
+	d.calls++
+	call, answer := d.calls, d.answer
+	d.mu.Unlock()
+	return answer(ctx, call)
+}
+
+func (d *lookDomain) heldFor(_ context.Context, _ record.TxnID, evidence record.Hash) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.checked++
+	if evidence != evidenceOfHold {
+		return fsapi.Stale
+	}
+	return nil
+}
+
+func (d *lookDomain) held() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.calls
+}
+
+func lookDomainWorld(t *testing.T, seed uint64, d *lookDomain) *runWorld {
+	t.Helper()
+	r := newRunWorldWith(t, seed, func(_ int, c *RoleConfig) {
+		c.Committed = withFile{c.Committed}
+		c.runs.domains = []runDomain{{RunDomain: RunDomain{Domain: logicalview.Domain{ID: sim.UUID(seed, "domain"), Session: sim.UUID(seed, "domain/session")}, Clean: func() error { return nil }}, Barrier: d, Held: d.heldFor}}
+	})
+	r.net.open(roleA, roleB)
+	r.net.open(roleA, roleC)
+	if out := r.register(); out.State != fsapi.SessionReady {
+		t.Fatalf("%+v", out)
+	}
+	return r
+}
+
+// lookUntil drives A until done says so.
+func lookUntil(r *runWorld, what string, done func() bool) {
+	r.t.Helper()
+	cl := r.closure()
+	for deadline := time.Now().Add(gcWait); !done(); {
+		if time.Now().After(deadline) {
+			r.t.Fatalf("never: %s", what)
+		}
+		if err := cl.checkHolder(time.Now, time.Hour); err != nil {
+			r.t.Fatal(err)
+		}
+		r.net.settle()
+	}
+}
+
+// A cache domain whose barrier fails, in a transaction whose COMMIT is decided. The one who
+// asked hears PENDING, never REJECTED or ABORTED, the view shows nothing of it, and the
+// same request asked again holds the barrier again and commits.
+func TestLook4d4cABarrierThatFails(t *testing.T) {
+	d := &lookDomain{answer: func(_ context.Context, call int) (record.Hash, error) {
+		if call == 1 {
+			return record.Hash{}, errors.New("the front end did not stop")
+		}
+		return evidenceOfHold, nil
+	}}
+	r := lookDomainWorld(t, 93, d)
+	out := answered(r, r.rename(1, "one", "two"))
+	if out.State != fsapi.Pending || d.held() != 1 {
+		t.Fatalf("behind a barrier that failed: %+v, held %d times", out, d.held())
+	}
+	if o, err := r.closure().view.Begin(t.Context()); err == nil {
+		_ = o.Close()
+		t.Fatal("the view takes a reader while the committed transaction is not shown")
+	}
+	if out = answered(r, r.rename(1, "one", "two")); out.State != fsapi.Committed || r.names() != "two" || d.held() != 2 {
+		t.Fatalf("asked again: %+v, %s, held %d times", out, r.names(), d.held())
+	}
+}
+
+// A cache domain whose barrier says something that its proof does not take. The committed
+// transaction is never shown on that word: no COMMITTED, and the view shows nothing of it.
+func TestLook4d4cABarrierWhoseWordIsNotProved(t *testing.T) {
+	d := &lookDomain{answer: func(context.Context, int) (record.Hash, error) {
+		return record.Hash{9}, nil
+	}}
+	r := lookDomainWorld(t, 94, d)
+	cl := r.closure()
+	c := r.rename(1, "one", "two")
+	lookUntil(r, "the barrier's word", func() bool { return d.held() > 0 })
+	for range 20 {
+		if err := cl.checkHolder(time.Now, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		r.net.settle()
+	}
+	select {
+	case <-c.Done():
+		out, err := c.Wait(t.Context())
+		if err != nil || out.State == fsapi.Committed || out.State == fsapi.Rejected || out.State == fsapi.Aborted {
+			t.Fatalf("on a word that is not proved: %+v, %v", out, err)
+		}
+		t.Logf("the one who asked hears state %v; the service: %v", out.State, cl.runs.service.Err())
+	default:
+		t.Logf("the one who asked waits; the service: %v", cl.runs.service.Err())
+	}
+	if o, err := cl.view.Begin(t.Context()); err == nil {
+		_ = o.Close()
+		if got := r.names(); got != "one" {
+			t.Fatalf("the view shows %q on a word that is not proved", got)
+		}
+	}
+	d.mu.Lock()
+	t.Logf("the barrier was held %d times, its word checked %d times", d.calls, d.checked)
+	d.mu.Unlock()
+}
+
+// A cache domain whose barrier does not end with its context, against the rule
+// (fsservice.TransactionBarrier). An install of another authority then waits with the lock
+// of the Replication for as long as the domain is silent, and nothing bounds that. When the
+// domain answers at last, and with a good word, the install ends, the one who asked hears
+// INDETERMINATE, and nothing is shown or written on that late word.
+func TestLook4d4cAnInstallBesideABarrierThatIgnoresItsContext(t *testing.T) {
+	in, answer := make(chan struct{}), make(chan struct{})
+	d := &lookDomain{answer: func(context.Context, int) (record.Hash, error) {
+		close(in)
+		<-answer
+		return evidenceOfHold, nil
+	}}
+	r := lookDomainWorld(t, 95, d)
+	a, cl := r.nodes[roleA].r, r.closure()
+	c := r.rename(1, "one", "two")
+	lookUntil(r, "the barrier", func() bool {
+		select {
+		case <-in:
+			return true
+		default:
+			return false
+		}
+	})
+	next := r.authority
+	next.RegistryRevision++
+	installed := make(chan error, 1)
+	go func() { installed <- a.Install(next) }()
+	looked := make(chan struct{})
+	time.Sleep(50 * time.Millisecond)                               // the install has its locks
+	go func() { _ = a.SessionReady(fsapi.UUID{}); close(looked) }() // anything that needs the Replication's lock
+	select {
+	case <-installed:
+		t.Fatal("the install did not wait for the barrier's goroutine")
+	case <-looked:
+		t.Log("the Replication's lock was free while the install waited")
+	case <-time.After(300 * time.Millisecond):
+		t.Log("the install waits for the silent domain, and with it everything that needs the Replication's lock")
+	}
+	select {
+	case <-c.Done(): // the service is closed before it waits for its goroutine
+	case <-time.After(time.Minute):
+		t.Fatal("the one who asked waits for the silent domain too")
+	}
+	before := cl.serial.Next()
+	close(answer)
+	select {
+	case <-installed:
+	case <-time.After(time.Minute):
+		t.Fatal("the install waits for ever behind the domain's answer")
+	}
+	<-looked
+	out, err := c.Wait(t.Context())
+	if err != nil || out.State != fsapi.Indeterminate {
+		t.Fatalf("%+v, %v", out, err)
+	}
+	if cl.serial.Next() != before || a.order.end.Load() == cl.runs.end {
+		t.Fatalf("on the late word the stream moved from %d to %d, or the End stayed", before, cl.serial.Next())
 	}
 }
