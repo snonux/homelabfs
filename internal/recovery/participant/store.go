@@ -43,7 +43,9 @@ var (
 	// ErrFull: the store holds as many answers as it may. A person decides.
 	ErrFull = errors.New("participant: answer store full")
 
-	errClosed = errors.New("participant: answer store closed")
+	// errNotStored: an answer left nothing on the disk, and may be tried again.
+	errNotStored = errors.New("participant: answer not stored")
+	errClosed    = errors.New("participant: answer store closed")
 )
 
 // Root is the node's private control root.
@@ -368,8 +370,8 @@ func (s *Store) writableLocked() error {
 func (s *Store) put(ctx context.Context, a Answer) ([]byte, error) {
 	ctx = context.WithoutCancel(ctx)
 	raw, err := EncodeAnswer(a)
-	if err != nil {
-		return nil, err
+	if err != nil { // this node's own fault, so not ErrInvalid, which blames the request
+		return nil, fmt.Errorf("participant: this node made no valid answer: %v", err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -389,7 +391,7 @@ func (s *Store) put(ctx context.Context, a Answer) ([]byte, error) {
 		return nil, err
 	}
 	if err := s.ensureDirs(ctx, a.Key.Attempt.String()); err != nil {
-		return nil, fmt.Errorf("answer not stored: %w", err)
+		return nil, fmt.Errorf("%w: %w", errNotStored, err)
 	}
 	name := s.dir() + "/" + a.Key.Attempt.String() + "/" + fileName(a.Key.Code)
 	if _, err := s.root.Stat(ctx, name); !errors.Is(err, fs.ErrNotExist) {
@@ -406,7 +408,7 @@ func (s *Store) put(ctx context.Context, a Answer) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %w", ErrFailed, err)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("answer not stored: %w", err)
+		return nil, fmt.Errorf("%w: %w", errNotStored, err)
 	}
 	s.answers[a.Key] = raw
 	s.gates.add(a)

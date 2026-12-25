@@ -53,15 +53,29 @@ func (r Reason) String() string {
 		ReasonInvalid: "invalid-promise", ReasonSize: "answer-too-large", ReasonConflict: "conflict-too-large", ReasonSharedVolume: "two-predecessors-of-one-volume"}[r]
 }
 
-// Refusal is an ErrNever with its reason. Epoch and Term are the floor at ReasonRevision and ReasonExhausted.
+// Refusal is an ErrNever with its reason. Epoch and Term are the floor at ReasonRevision and
+// ReasonExhausted. Kept is the highest registry revision of a promise that this node keeps, over
+// every volume of every predecessor of the request, at ReasonRevision only.
 type Refusal struct {
 	Reason      Reason
 	Predecessor record.Hash
 	Epoch, Term uint64
+	Kept        uint64
 }
 
 func (r *Refusal) Error() string {
-	return fmt.Sprintf("%v: %v (predecessor %x, floor %d,%d)", ErrNever, r.Reason, r.Predecessor[:8], r.Epoch, r.Term)
+	return fmt.Sprintf("%v: %v (predecessor %x, floor %d,%d, kept registry revision %d)", ErrNever, r.Reason, r.Predecessor[:8], r.Epoch, r.Term, r.Kept)
+}
+
+// RevisionAhead refuses a promise whose registry revision is above that of this node, before any
+// effect: kept, it would close the node for every attempt with the true one. It is no ErrNever,
+// as the node's registry may rise.
+type RevisionAhead struct {
+	Promise, Own uint64
+}
+
+func (r *RevisionAhead) Error() string {
+	return fmt.Sprintf("participant: the promise has registry revision %d, and this node has %d", r.Promise, r.Own)
 }
 
 // Is makes every Refusal an ErrNever.
@@ -133,6 +147,50 @@ func (n *Node) largest(r Request) (size int, conflict record.Hash, err error) {
 		}
 	}
 	return size, conflict, nil
+}
+
+// notAhead refuses a promise above the registry revision of this node.
+func (n *Node) notAhead(r Request) error {
+	if !hasPromise(r.Key.Code) {
+		return nil
+	}
+	own := n.revision()
+	if own == 0 {
+		return errors.New("participant: this node does not know its registry revision")
+	}
+	for _, c := range r.Closes {
+		p, err := record.DecodeTransitionPromise(c.Promise)
+		if err != nil {
+			return err
+		}
+		if p.RegistryRevision > own {
+			return &RevisionAhead{Promise: p.RegistryRevision, Own: own}
+		}
+	}
+	return nil
+}
+
+// withKept completes a refusal for the registry revision. If a floor cannot be read, the highest
+// kept revision is not known, and its error is told instead: an attempt with one that is too low
+// would be refused again.
+func (n *Node) withKept(r Request, err error) error {
+	why, ok := errors.AsType[*Refusal](err)
+	if !ok || why.Reason != ReasonRevision {
+		return err
+	}
+	for _, want := range r.Closes {
+		a := n.closures[want.Predecessor].Authority
+		for _, v := range a.Volumes {
+			f, err := n.promises.Floor(promise.Lineage{Cluster: a.Cluster, Generation: a.RecoveryGeneration, Volume: v.Volume})
+			if err != nil {
+				return fmt.Errorf("the highest kept registry revision: %w", err)
+			}
+			if f.Promise != nil {
+				why.Kept = max(why.Kept, f.Promise.RegistryRevision)
+			}
+		}
+	}
+	return err
 }
 
 // conflicting is the size of the largest other promise that is kept at the

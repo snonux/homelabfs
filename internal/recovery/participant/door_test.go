@@ -144,7 +144,8 @@ func TestDoorInAnEmergency(t *testing.T) {
 }
 
 // The one door stays the one: this is the list of everybody who makes a door, opens or looks at
-// an answer store, uses the door of a node, or puts an authority in place. Whoever adds one has
+// an answer store, uses the door of a node, puts an authority in place, or makes a refusal, where
+// only the check of who asks may say that the right is shown. Whoever adds one has
 // to change it, and says in the review why it does not go round the emergency check, the look
 // for a stopped gate, or the shut door.
 func TestNobodyGoesRoundTheDoor(t *testing.T) {
@@ -241,7 +242,7 @@ func doorUsers(name, path string) ([]string, error) {
 				from = x.Sel.Name
 			}
 			switch what := s.Sel.Name; {
-			case from == pkg && pkg != "" && slices.Contains([]string{"NewDoor", "Door", "OpenStore", "Look"}, what):
+			case from == pkg && pkg != "" && slices.Contains([]string{"NewDoor", "Door", "OpenStore", "Look", "Refused"}, what):
 				if what != "Door" || in != "a declaration" { // the field of a node
 					add("participant." + what)
 				}

@@ -346,7 +346,7 @@ func (n *Node) knowClosure(authority record.NormalAuthority) error {
 		}
 		c.Rights = append(c.Rights, right)
 	}
-	cfg := participant.Config{Self: self, Store: t.answers, Promises: n.promises}
+	cfg := participant.Config{Self: self, Store: t.answers, Promises: n.promises, Revision: func() uint64 { return n.endpoint.RegistryRevision() }}
 	if len(c.Rights) > 0 { // else the authority gives this node nothing to close
 		cfg.Closures = []participant.Closure{c}
 	}

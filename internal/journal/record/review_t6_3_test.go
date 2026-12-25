@@ -30,13 +30,14 @@ func TestReviewT63DetailAlwaysEncodes(t *testing.T) {
 			t.Fatalf("%q: %v", r.Detail, err)
 		}
 	}
-	last := map[uint8]uint16{StepBusy: 0, StepNotYet: 4, StepNever: 10, StepPerson: 13, StepOtherLaunch: 0}
+	last := map[uint8]uint16{StepBusy: 0, StepNotYet: 5, StepNever: 10, StepPerson: 14, StepOtherLaunch: 0}
 	for verdict := range 256 {
 		for reason := range uint16(300) {
 			most, ours := last[uint8(verdict)]
 			want := ours && reason <= most && (reason == 0) == (most == 0)
 			v, n, known := StepRefusal{Verdict: uint8(verdict), Reason: reason}.Read()
-			if known != want || !ours && (v != StepPerson || n != 0) || ours && (v != uint8(verdict) || n != reason) {
+			own := want || verdict == int(StepNever) // since slice 6c an unknown reason is no wait
+			if known != want || !own && (v != StepPerson || n != 0) || own && (v != uint8(verdict) || n != reason) {
 				t.Fatalf("%d, %d is read as %d, %d, known %v", verdict, reason, v, n, known)
 			}
 		}
