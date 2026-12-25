@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/fence"
@@ -56,7 +57,8 @@ func (r *closureRuns) watchRights() {
 }
 
 // stoppedWait is the restartWait of a role that still stands, whose service a takeover ended
-// while a transaction had the view, or nil. It does not wait for a step of A.
+// while a transaction had the view, or nil. One that had failed before the stop is as dead (C60):
+// its gate stays shut for good. It does not wait for a step of A.
 func (s *roleState) stoppedWait(authority record.Hash) *restartWait {
 	s.mu.Lock()
 	c := s.closure
@@ -66,10 +68,22 @@ func (s *roleState) stoppedWait(authority record.Hash) *restartWait {
 	}
 	r := c.runs
 	id, commit, why := r.service.Left()
-	if !errors.Is(why, ErrGateStopped) {
+	if why == nil || !errors.Is(why, ErrGateStopped) && !r.rightStopped() {
 		return nil
 	}
 	return &restartWait{authority: authority, id: id, commit: commit}
+}
+
+// rightStopped tells whether a takeover stopped a right that the service needs.
+func (r *closureRuns) rightStopped() bool {
+	return slices.ContainsFunc(r.rights, func(p *fence.Participant) bool {
+		select {
+		case <-p.Stopped():
+			return true
+		default:
+			return false
+		}
+	})
 }
 
 // lockedOrder is orderwire.Config.Locked on A. A stopped A takes no word of B and repeats

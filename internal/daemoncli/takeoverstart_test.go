@@ -313,7 +313,7 @@ func TestTakeoverStartWritesOnlyItsDirectory(t *testing.T) {
 			t.Fatalf("key %v: reopening %v, grants %v", on, serve.reopening, serve.grants)
 		}
 		reply, err := admin.Call(t.Context(), filepath.Join(s.configs[0].ControlDir, serveAdminSocket), admin.Request{Version: 1, Operation: "replication-lag"})
-		if on != (err == nil && reply.ReplicationLag.NotInstalled != nil) {
+		if on != (err == nil && reply.ReplicationLag.NotInstalled != nil && reply.ReplicationLag.Takeover != nil && reply.ReplicationLag.NotInstalled.Needs != "") {
 			t.Fatalf("key %v: %+v, %v", on, reply, err)
 		}
 		if err := stop(); err != nil {

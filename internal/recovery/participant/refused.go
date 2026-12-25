@@ -104,6 +104,8 @@ func named(err error) (verdict uint8, reason uint16) {
 		return person(record.StepPersonEmergency)
 	case is(ErrNoSteps):
 		return person(record.StepPersonOther)
+	case is(ErrUncertain):
+		return person(record.StepPersonUncertain)
 	case is(ErrPromiseGone):
 		return person(record.StepPersonPromiseGone)
 	case is(ErrCorrupt, promise.ErrQuarantined):
