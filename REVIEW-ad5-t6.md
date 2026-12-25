@@ -1,8 +1,8 @@
 # Review of ad5, T6: the stopped session, the takeover session, what a node says of its frames
 
-> **What:** independent safety review of steps 3 (rest), 4 and 5 and slice 6a of T6 and of the cut of step 6, with verdicts, conditions and findings 31 to 36.
+> **What:** independent safety review of steps 3 (rest), 4 and 5 and slices 6a and 6b of T6 and of the cut of step 6, with verdicts, conditions and findings 31 to 38.
 > **When:** before a slice of step 6 or T9 is built, or when a condition from C26 on is closed.
-> **Sections:** the two tables; Part 1 (94e5e859); Part 2 (1745852b); Part 3 (b0813386); Part 4 (e98db69f and the cut); Do the attacks notice anything?; What ran; Not checked.
+> **Sections:** the two tables; Part 1 (94e5e859); Part 2 (1745852b); Part 3 (b0813386); Part 4 (e98db69f and the cut); Part 5 (8711c30b); Part 6 (3c0592a7); Do the attacks notice anything?; What ran; Not checked.
 
 Independent safety review of 2026-12-25. It continues `REVIEW-ad5-t5-2.md`, which is full;
 findings go on from 31 and conditions from C31. Report only: no product code or text changed.
@@ -10,28 +10,36 @@ Tests: branch `ad5-review-t6-tests`, `review_t6_4_test.go` and `review_t6_4_off_
 `internal/transport`, `review_t6_4_test.go` in `internal/normalnode`. A test with "Shows" in its
 name passes while its finding is open. Part 3: branch `ad5-review-t6-5-tests`, `review_t6_5_test.go`
 and `review_t6_5_off_test.go` in `internal/normalnode`. Part 4: branch `ad5-review-t6-6a-tests`,
-`review_t6_6a_test.go` in `internal/daemoncli`, `internal/normalnode` and `internal/recovery/participant`.
+`review_t6_6a_test.go` in `internal/daemoncli`, `internal/normalnode` and `internal/recovery/participant`. Parts 5 and 6: branch `ad5-review-t6-6b-tests`,
+`review_t6_6b_test.go` in `internal/daemoncli` and `internal/normalnode`.
 
 | Part | What | Verdict |
 |---|---|---|
 | 1 | `ad5-t6-3`, 94e5e859 against e3fae822 | **PASS** |
 | 2 | `ad5-t6-4`, 1745852b, step 4 | **PASS with one condition**, C31, due with step 6 |
 | 3 | `ad5-t6-5`, b0813386 against 137d4859, step 5 | **PASS with one condition**, C32, due with T9 |
-| 4 | `ad5-t6-6a`, e98db69f against cadde787, slice 6a | **BLOCK**: finding 35 |
+| 4 | `ad5-t6-6a`, e98db69f against cadde787, slice 6a | **BLOCK**: finding 35; lifted by part 5 |
 | 4 | the cut of step 6 into 6a to 6j | **PASS with conditions**, C33 to C37 |
+| 5 | `ad5-t6-6a`, 8711c30b, slice 6a again | **PASS** |
+| 6 | `ad5-t6-6b`, 3c0592a7 against 8711c30b, slice 6b | **PASS with conditions**, C38 to C41 |
 
 | Condition | Due | State |
 |---|---|---|
 | C26, the floor of every volume | before step 4 | **met** |
 | C27, another install error reaches the status; the flaky test | before step 4 | **met** |
-| C28, C29, C30 | step 6 (C29 with the change that first stores a `D3`) | open; they stand in part 12 |
-| **C31**, an emergency shuts out the takeover session too | **step 6, before a daemon answers any ask** | open; it stands in part 12 |
+| C28, C29 | 6b, 6a | **met** |
+| C30 | 6h | open; it stands in part 12 |
+| **C31**, an emergency shuts out the takeover session too | 6b | **met** for what the gate knows; the rest is C40 |
 | **C32**, the last frame and *there is none* of a `C2` are no frontier and no proof of absence | **T9, before anything uses them** | open; it stands in part 12 |
-| **C33**, no build before 6a after a `D3` | before 6i | new |
-| **C34**, the way out of an unreadable answer | before 6i | new |
-| **C35**, one list of what 6i needs | before 6b | new |
-| **C36**, B's paths and the transaction service in the list of rights | 6f | new |
-| **C37**, no reads after `D3`, with its limits | 6f | new |
+| **C33**, no build before 6a after a `D3` | before 6i | open; it stands in part 12 |
+| **C34**, the way out of an unreadable answer | before 6i | open; it stands in part 12 |
+| **C35**, one list of what 6i needs | before 6b | **met** |
+| **C36**, B's paths and the transaction service in the list of rights | 6f | open; it stands in part 12 |
+| **C37**, no reads after `D3`, with its limits | 6f | open; it stands in part 12 |
+| **C38**, no steps beside an authority | before 6i | new |
+| **C39**, an install that waits goes first | 6i | new |
+| **C40**, an emergency that begins while the daemon runs | text before 6i, code before 6j | new |
+| **C41**, a stop without an answer has its own words | 6h | new |
 
 ## Part 1: 94e5e859, runs in every daemon
 
@@ -324,6 +332,106 @@ Three things belong to the decision, or it will be read too widely. That is **C3
 
 C29 stays open until finding 35 is cured.
 
+## Part 5: 8711c30b, slice 6a after the block
+
+**Verdict: PASS.** Findings 35 and 36 are cured, and C29 is met. No condition of its own; C33 and C34 stand in part 12.
+
+- **The cure is the asked one.** The control root is listed by names only, by the look and by the store with the key. An entry
+  `participant-v<number>` holds, whatever it is; every other entry holds nobody. A file that goes away meanwhile changes nothing.
+- **Real daemons in the lab's forms.** Three daemons with the admin socket and the promise floor, retention on all, on A only, and on B and
+  C only; an authority that comes while they run; then a restart of all three. In each control directory: a pipe, a dangling
+  link `participant-v1.old`, the socket of a dead program, and an attempt with half an answer in a `.tmp`. All became READY,
+  A took writes, and no log has a line about a held node, before or after the restart. `TestReviewT66bDaemonsBesideJunk`.
+- **The tests that broke** (`TestPlacementExchangeBetweenDaemons`, `TestRetentionServeMixedKeys`) pass, with the
+  restart and readiness tests of the daemon: 15 in 15 s, on the tree of 6b, which contains 6a.
+- **A transition** beside a socket installs its successor, with the key and without. `TestReviewT66bTransition`.
+- **What still holds a healthy node** is on purpose and written: a strange name *inside* `participant-v1`, another cluster there, a
+  directory of a later version, a disk error, and for one try a process without free file descriptors (from reading).
+- **The gap in the quick set is closed:** it always forms a cluster of running daemons now.
+
+## Part 6: 3c0592a7, slice 6b, the one door
+
+**Verdict: PASS with conditions** C38 to C41. None is due before the merge, because no product code asks the door
+anything: `Door.Ask` has one caller outside of tests, the simulator. C31 and C28 are met for this slice.
+
+### Finding 37: steps beside an authority (not blocking today)
+
+- **What.** `InstallAuthority` asks once, at its beginning, whether an authority is installed. A transition does not take its lock.
+  If its own install then fails, it calls `knowClosure`, which opens the door again.
+- **Steps.** A held node waits for etcd in `InstallAuthority`. A transition installs a successor; the door says
+  `ErrNoSteps`, as it should. The read fails. Now the door has steps, and the node, with an authority, answers a `D3` and
+  stores it. `TestReviewT66bShowsStepsBesideAnAuthority`.
+- **Weight.** Part 12 says that such a node has no steps until 6i. The answer was about the old authority, which this launch never had, so
+  I found no false answer here. No daemon runs transitions yet.
+- **Beside it, from reading:** `known` is set after `Open` and not together with it. An install in between leaves `known` set and the door empty. If that authority
+  is lost again, the node has no steps until its next start.
+
+### Finding 38: whoever asks without a pause keeps every install out
+
+- **What.** An install only tries the door and never waits, and asks share it. Eight askers that repeat **one request that was
+  answered long ago** kept a successor out at 50 of 50 tries in a second, one try each 20 ms.
+  `TestReviewT66bShowsRepeatsKeepASuccessorOut`.
+- **Which installs?** All, also of an authority that no answer is about: the successor of `I3` too.
+- **For how long?** One ask at most until its end, 13.3 s by default once 6i sets the limit; today `Ask` has only the
+  context of its caller. With overlapping asks: without end. An ask that waits behind another holds the door as well.
+- **Already today? No.** Nobody can send an ask to a daemon.
+- **`I3` loses the name.** `InstallLocal` puts the error in as text, so its caller sees *local installation refused* and
+  cannot tell `ErrAsked`, which passes by itself, from a refusal. The installed authority stays, and the same `I3` goes through afterwards.
+
+### The attacks
+
+| Attack | Result |
+|---|---|
+| Another package | cannot make or ask the steps: neither constructor nor method is exported. The author's list names each user of a door |
+| A copied door | goes round the lock, but `go vet`, so the quick set, refuses the copy, and the list names the package |
+| A door made without `NewDoor` | ends the process at the first ask; it answers nothing |
+| A door kept over an install | the same door without steps: `ErrNoSteps`. But see finding 37 |
+| A door kept over an emergency | the gate is asked at each ask, not at the opening |
+| A stored answer while the gate turns | the second question comes after the bytes are ready and right before they are given. What the gate does after that no code here can know; the session must end then |
+| Asks and installs at the same moment, 60 launches, by both ways | 5 answered, 55 installed (another split at each run), **never both**, and nobody waited |
+| The order of locks | no circle found. An install holds the lease, then **tries** the door, then the store's lock for the look, then its own. An ask tries the door, then takes its place and the store's lock. Neither waits for the door. A promise only interrupts the retention pass and does not wait |
+| A disk that hangs during an ask | the door stays held, as no context ends a sync. An install would hang on the same disk |
+| Reason 13 at a peer of before | 8711c30b decodes the body and reads `PERSON`, 13, *not known*, with the text. So it holds for a person, as it should |
+
+*A gap in the author's list, for information:* it does not see `n.repl.Authorizer().Install(a)`, which puts rights in place without
+`installChanging`. I added such a function to a copy, and the list stayed silent. Nobody does it today. It belongs into the list with C38.
+
+### An ask that stopped rights and got no answer
+
+It holds its launch, and the next launch knows nothing of it. That is right and on purpose: part 12 says so, the controller
+has nothing in its hand, and a promise that was already kept closes by the floor. **For a person it is not right yet.** Status
+and log say `GATES_STOPPED`; the configuration page explains that as *the node answered a takeover step*, and
+part 12 says that only a successor helps. In this case a restart helps. That is **C41**.
+
+### The boot gate
+
+- **A gate that cannot tell its mode** refuses the start with the key, before anything listens, and closes what was open. The daemon's
+  gate always tells it, and one that has no policy yet bars. Without the key such a gate starts as before. The text of the error,
+  *needs a normal endpoint and a complete decision*, does not say what is missing; only a programmer can meet it.
+- **An emergency that begins while the daemon runs is not seen.** In the daemon the gate gets its policy once, at the start.
+  The package that would change it later (`emergency/admit`) is used by no product code. So the door of a running daemon stays open in an emergency until
+  its next start. The author's test turns the real gate by hand. For normal frames it is the same and not new, but part 12
+  reads as if the door knew. That is **C40**.
+
+### The key off
+
+As before, but for 6a's look. A start with replication and one without make the same calls on 8711c30b and 3c0592a7 (98 and
+98, 75 and 76); the one difference is a call that the trace shows in two halves. From reading: without the key no door is made, and `beforeInstall` is only the look.
+
+### Is the list of C35 complete?
+
+For the slices, yes: *6a to 6g, all of them*, the two texts C33 and C34 in the row of 6i, and 6h through 6j. C36 and C37 are in 6f as asked.
+**Add C38 and C39 to the row of 6i, C40 to that of 6j and C41 to that of 6h.**
+
+### Conditions
+
+| | What | Due |
+|---|---|---|
+| **C38** | The door gets steps only if, under its lock, no authority is installed, and `known` changes together with it. The list of the door also sees an install at the Authorizer itself | before 6i is merged, and before a daemon runs a transition |
+| **C39** | An install that waits goes first: from then on new asks are `BUSY` until it has had its turn, and the running one has the limit. `I3` keeps the name of `ErrAsked` | in 6i |
+| **C40** | The door of a running daemon learns of an emergency that begins after its start; until it does, part 12 says that it does not | the sentence before 6i is merged, the code before 6j is |
+| **C41** | The status tells a gate that stopped **with** a stored answer (a successor) from one that stopped **without** (a restart), and the configuration page says both | in 6h |
+
 ## Do the attacks notice anything?
 
 I broke a copy of 1745852b in seven ways. Six are noticed: live connections of an old session go on; a
@@ -343,6 +451,10 @@ unread answer is remembered for good. One is noticed by nobody: an error at the 
 no store. Today the listing fails before it. **After the cure of finding 35 it is the only guard there,** and
 `TestReviewT66aStrangeStores` (a link in place of the store) then tests it.
 
+Part 6: eight changes in a copy of 3c0592a7, all noticed. By my tests: an install that does not shut the door; steps that stay after an install.
+Only by the author's: no second look at the emergency; no note of a stop without an answer; a look before the door is shut; a
+refused install that leaves the door shut; an ask that waits; no look after the door.
+
 ## What ran
 
 - My tests, also with the race detector in `transport`: pass.
@@ -354,6 +466,8 @@ no store. Today the listing fails before it. **After the cure of finding 35 it i
 - Part 4: my tests, also with the race detector, and one without root: pass. Quick set of the tests branch against
   4d6caa3e: **PASS**, 210 s; it does not see finding 35. Chosen daemon tests: pass on 4d6caa3e and in the copy with the
   tolerant listing, fail on e98db69f and on its merge with cadde787.
+- Parts 5 and 6: my tests, three times with the race detector: pass. Quick set of the tests branch against 8711c30b: **PASS**, 204 s. Its
+  note on a removed test is about mine for finding 26, which the author turned round as the finding is cured.
 
 ## Not checked
 
@@ -361,4 +475,5 @@ no store. Today the listing fails before it. **After the cure of finding 35 it i
 - FreeBSD, the lab, the full suite, and a real daemon in an emergency with the key.
 - Part 3: a node that serves (step 6), the report of `S1` (T8), the reader (T9), FreeBSD and the lab.
 - Part 4: a really full disk, FreeBSD and the lab; the other `daemoncli` tests on e98db69f.
-- Slices 6b to 6j, steps 7 and 8. Finding 31 was shown with the gate's pin, not with a gate that runs.
+- Parts 5 and 6: a transition between real daemons, as none runs one; an emergency at a real daemon with a session; FreeBSD and the lab.
+- Slices 6c to 6j, steps 7 and 8. Finding 31 was shown with the gate's pin, not with a gate that runs.
