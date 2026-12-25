@@ -109,6 +109,7 @@ def net():
     os.makedirs(keep, exist_ok=True)
     if words[0] == 'prep-net':
         note(keep, 'rocky.journal', 'result prep-net-conn rc=0')
+        open(keep + '/hfsnfs7.nft', 'w').write('table inet hfsnfs7 {}\n')  # as nfs7-rocky.sh prep_net_table
         state('nmcli', add='hfs-nfs7:1-2-3')
         state('nft', add='table inet hfs_nfs7')
         return print('PASS prep-net (played)')
@@ -346,6 +347,7 @@ class Prepare(Steps):
         home = self.e / 'home'
         self.assertIn(' made parent ', (home / 'f3/hfs-nfs7-keep' / RUN / 'dataset.journal').read_text())
         self.assertTrue((home / 'rocky/hfs-nfs7-keep' / RUN / 'rocky.journal').exists())
+        self.assertEqual((home / 'rocky/hfs-nfs7-keep' / RUN / 'hfsnfs7.nft').read_text(), 'table inet hfsnfs7 {}\n')
         self.assertEqual((home / 'f3/daemon.log').read_text(), 'LOGS END\n')
         p = self.cleaned()  # again, after its end: nothing is there, and it says so the same way
         self.assertFalse(set(p.changing) & {'mark', 'vol-cleanup', 'ds-create'})

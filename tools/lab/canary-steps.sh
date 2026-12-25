@@ -379,6 +379,8 @@ remove() {
 
 F3_RUN_FILES=(bin.sha256 serve.journal watchdog.log)
 F3_KEEP_FILES=(jail.journal dataset.journal)
+ROCKY_KEEP_FILES=(rocky.journal hfsnfs7.nft) # prep-net keeps the text of its table beside its journal
+rocky_names() { printf "hfs-nfs7-keep/$RUN/%s\n" "${ROCKY_KEEP_FILES[@]}"; }
 f3_names() {
 	local f
 	for f in "${F3_RUN_FILES[@]}"; do echo "hfs-nfs7-$RUN/$f"; done
@@ -406,11 +408,13 @@ undo_volume() {
 }
 
 undo_rocky() {
-	local r=hfs-nfs7-$RUN k=hfs-nfs7-keep/$RUN
+	local r=hfs-nfs7-$RUN k=hfs-nfs7-keep/$RUN f lines=()
 	if named net; then cstep undo-net '^PASS rollback' pins rollback --apply || return; fi
-	fetch rocky "$k/rocky.journal" || return 1
+	# shellcheck disable=SC2046 # names without blanks, one word each
+	fetch rocky $(rocky_names) || return 1
+	for f in "${ROCKY_KEEP_FILES[@]}"; do lines+=("unlink $k/$f $(home_sum rocky "$k/$f")"); done
 	cstep undo-rocky-files '^REMOVED ok$' remove rocky "only $r bin" "only $r/bin nfs7-client.py" "unlink $r/bin/nfs7-client.py ${WANT[nfs7-client.py]}" "rmdir $r/bin" "rmdir $r" \
-		"only $k rocky.journal" "unlink $k/rocky.journal $(home_sum rocky "$k/rocky.journal")" "rmdir $k"
+		"only $k $(IFS=,; echo "${ROCKY_KEEP_FILES[*]}")" "${lines[@]}" "rmdir $k"
 }
 
 # undo_f3_files: the run directory is emptied by name, once verify has shown
@@ -507,7 +511,8 @@ canary_cleanup() {
 		return 0
 	fi
 	may_undo || return
-	{ fetch f3 $(f3_names) && fetch rocky "hfs-nfs7-keep/$RUN/rocky.journal"; } || rc=1
+	# shellcheck disable=SC2046 # names without blanks, one word each
+	{ fetch f3 $(f3_names) && fetch rocky $(rocky_names); } || rc=1
 	if [ "$rc" = 0 ] && named "vol $CVOL"; then undo_volume || rc=$?; fi
 	[ "$rc" != 0 ] || undo_rocky || rc=$?
 	[ "$rc" != 0 ] || undo_f3 || rc=$?
