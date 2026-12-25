@@ -1,4 +1,6 @@
-**Part 2, 5266d692: PASS with conditions; one sentence of spec (L1a) with the merge, the rest before non-disposable data** (second look, 2026-12-25; see [Part 2](#part-2-5266d692))
+**Part 3, cl5-l1 56af2482: PASS with conditions; M1a and M2 with the merge, M1b and M3 before non-disposable data** (third look, 2026-12-25; see [Part 3](#part-3-cl5-l1-56af2482))
+
+Part 2: **5266d692: PASS with conditions; one sentence of spec (L1a) with the merge, the rest before non-disposable data** (second look, 2026-12-25; see [Part 2](#part-2-5266d692))
 
 Part 1, for c7116983: **PASS with conditions: K1 and K4 before the merge** (independent review of cl5, journal-repair-rest c7116983 against main ba69f72f, 2026-12-25)
 
@@ -6,7 +8,7 @@ Part 1, for c7116983: **PASS with conditions: K1 and K4 before the merge** (inde
 
 **What:** the mark of a short own journal (C7), the refusal of what the emergency tools leave (C8), the status, the text on zeros.
 **When to read:** before cl5 is merged, and before the repair is used on data that is not disposable.
-**Sections:** conditions, findings, what held, rule text against code, runs; then part 2 with the same for the cure.
+**Sections:** conditions, findings, what held, rule text against code, runs; then part 2 with the same for the cure, and part 3 for the cure of L1.
 **Tests:** branch `cl5-review-1-tests`, 03662cff, `internal/daemoncli/cl5_review_test.go`. `TestRcl5K<N>_*` are findings and red until settled, the other `TestRcl5*` are guards. No product code changed.
 
 A is daemon 0, B 1, C 2. The *mark* is `--mark-lost JOURNAL --ends-at N`, a *note* is `replica-lost-v3/<stream>/lost`.
@@ -151,3 +153,57 @@ ext4 as root, btrfs as a user that is not root, and `-race` (there one of the fo
 
 Quick set of 5e6b1cc8 against ba69f72f, 427 s: all pass but the two red tests L1 and L2.
 The changed tests of `internal/daemoncli` took 259 s of the 280 s that the set gives them, some 60 s of it `TestRcl5bRandomHistories`. Whoever merges these tests lowers its number of histories (`rcl5Histories(t, part, 8)`) if that gets too close; the old rule must still turn it red then.
+
+# Part 3: cl5-l1, 56af2482
+
+**What:** third look, at the cure of L1 to L3, from b5e1dd4c, 2026-12-25. **Verdict: PASS with conditions.** L1 as it was found is cured, and the branch is safer than what it is merged into in every case that I tried. But the proof can be false (M1), and then a secured frame is still cut.
+**Tests:** branch `cl5-review-3-tests`, 3154fca4, from 56af2482: `internal/daemoncli/cl5_review_3_test.go`. `TestRcl5cM<N>_*` are findings and red, the other `TestRcl5c*` are guards. No product code changed.
+
+## Conditions of part 3
+
+| | What | Due |
+|---|---|---|
+| M1a | The spec does not say that L1 is closed while M1 is open: "That is closed by the rule above" and "a note is written for every journal" are not true of notes that were cut off. The warning "OPEN" in the plan stays | with the merge of cl5-l1 |
+| M2 | A disk without a note is not said to have noted a loss | with the merge of cl5-l1 |
+| M1b | The proof rests on something that says that the notes are complete. Without it, as on every data directory of today, there is no proof | before the repair is used on data that is not disposable |
+| M3 | The way out of a damaged mark holds for a journal that is gone whole | before the repair is used on data that is not disposable |
+
+## M1 (high): a journal without a note is taken for a young one, and it can be an old one whose note is missing
+
+The proof: a frame of A's copy names a journal of B that has no note, so that journal began after the loss. It takes the *absence* of a file as evidence. `noteAll` writes the notes one by one, B's own journals **last**, and nothing says how many there should be.
+
+- **Notes that were cut off** (`TestRcl5cM1_TheNotesWereCutOff`, with the daemon's own `noteAll`). B had synced frame 6 of A's journal, whose frame 2 names B's journal of that time. B's disk loses that copy with its directory. B's daemon cannot read its closure store and notes all journals in doubt (`NoteDoubt`). It is killed between two notes, or one of them fails. The next start reads the store, sees no loss and writes no more notes. A's journal comes again. The plan prints that B's old journal "began after that", and **frame 6 is set aside**.
+  The power cut was tried at each of the 41 changes that the notes make; at 20 of them the disk has notes and the proof is false.
+  After a loss that a *checkpoint* shows this cannot happen: the short copy takes no frame before all notes are there, so the next start finds the loss again and goes on. The histories below went through that.
+- **One note is gone** (`TestRcl5cM1_OneNoteIsGone`). Three notes are there and say that B lost data; the one of B's own old journal is not. The same plan. It takes a second loss that hits this file and leaves no other trace. The notes are then among the youngest files on the disk.
+
+By reading, b5e1dd4c makes the same plan of these disks, so it is no regression. What is new is that the plan says it has a proof.
+
+*A cure that I would accept:* `noteAll` writes one more file, last, that names the own journals which it noted. The proof wants that file whole, and a journal that is not in it. Notes of today's builds have no such file, so they prove nothing and the disk is refused.
+
+## M2 (low): "it noted a loss (0 journals)"
+
+`TestRcl5cM2_*`. The scan looks for the proof also on a disk without a note, and the plan prints what it finds: "it noted a loss (0 journals); frame 2 of its copy names its own journal …, which began after that". Frames of daemons name such journals all the time, so the ordinary plan of a cluster that lost nothing says this.
+
+## M3 (low): L3's way out, for a journal that is gone whole
+
+`TestRcl5cM3_*`. The refusal prints `--mark-lost JOURNAL --ends-at N`, "with the journal's last whole frame". That is 0 here, and the command then wants `--stream NAME`, which the refusal does not print. Once the damaged mark is moved away, the repair's own refusal prints the whole command, so nobody is locked out.
+By a run as a user that is not root: a mark whose *file* cannot be read gives the system's error with the file's name, and not the advice.
+
+## The findings of part 2
+
+| | State |
+|---|---|
+| L1 | The case that was found is cured, in all orders that I tried. What is left of it is M1 |
+| L2 | Settled. The mark asks, writes nothing, and the command that it prints works |
+| L3 | Settled for half a mark, an empty one and one of a later format, to the letter; else M3 |
+
+## What held
+
+- **Random histories** (`TestRcl5cNotedHistories`): 32 histories, 287 steps, three nodes, losses on one node or on two at different times, once or more often; whole notes, notes that were cut off, notes that failed while other copies went on; copies that came back before the notes; marks, repairs cut off; frames that name an old or a new journal of the others. 113 plans, 24 of them on the word of a disk that noted a loss. None was for a frame that another node had synced or a client was told.
+  With the old rule put back they find L1: `start, loss B, catch up`. With a proof that does not look at the notes they find the same.
+  Every loss in them leaves the trace that a daemon sees. A loss without any trace stays uncovered, as the spec says; it is the larger limit of the command.
+- **Torn notes:** empty, zeros, only the temporary file: each counts. A directory of notes that cannot be read makes the disk unreadable.
+- **Older builds:** real binaries of af8560b3 (main) and b5e1dd4c. Their witness is refused for its format, and they refuse the new one. The code that writes a daemon's notes is the same in all three, so their notes count as today's do, with M1.
+- **Clocks:** no time goes into the proof. The rule compares names and notes alone.
+- **Right repairs, with the real daemons:** a cluster that lost nothing repairs on each node; two nodes that are new and have no copy are witnesses as before. After a noted loss of B, B's own later journals are repaired, and A's are too **once A wrote a `NormalFrontier` about B's new journal**. So daemons do write the proof, which the spec has as not shown. It came after 0 to 6 more frames of B. In one round of an earlier run it did not come within 20 s and 40 frames, and I did not look for the reason; the journal is refused then, which is safe. By reading, a journal that A had open at B's loss can prove itself the same way later.
