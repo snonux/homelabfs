@@ -1,0 +1,359 @@
+package normalnode
+
+// The start of a node that may not install its authority (T6 step 3, task ad5;
+// docs/spec/Takeover/12-participant-messages.md, "A restarted node"). Only with
+// ReplicationConfig.Takeover, off by default. A takeover needs the answers of
+// every node that lives, also of one whose promise floor closed its authority, so
+// such a node has to run: it starts, installs nothing and serves nothing, says why
+// by a name, and goes on completing its startup floor (P3) so that it can take
+// promises. It has its answer store open and knows its closure from its own disk.
+// Nobody is offered any of that yet: there is no session for it.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/fence"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+// TakeoverOptions turns that start on. It needs Promises. Pause is the least time
+// between two grant reads of a startup floor that is not complete; zero is 5 s.
+type TakeoverOptions struct{ Pause time.Duration }
+
+const startupPause = 5 * time.Second
+
+// Why no authority is installed (Held.Reason).
+const (
+	HeldNoAuthority  = "NO_AUTHORITY"   // there is no authority file
+	HeldFile         = "AUTHORITY_FILE" // it cannot be read, or is of another cluster
+	HeldClosed       = "CLOSED"         // the promise floor closed the authority
+	HeldRetired      = "RETIRED"        // a loss record superseded it
+	HeldQuarantined  = "QUARANTINED"    // the promise floor is damaged or contradicted
+	HeldStoreFailed  = "STORE_FAILED"   // a write of the promise store failed, until the next start
+	HeldGeneration   = "FOREIGN_GENERATION"
+	HeldEarlierData  = "EARLIER_DATA"  // the disk holds data that it is not of
+	HeldStartupFloor = "STARTUP_FLOOR" // Held.Floor says why it is not complete
+	HeldEmergency    = "EMERGENCY"
+	HeldOther        = "OTHER"
+)
+
+// The state of the startup floor (Held.Floor).
+const (
+	FloorUnknown      = "UNKNOWN" // not looked at in this launch
+	FloorComplete     = "COMPLETE"
+	FloorRecoveryOnly = "RECOVERY_ONLY" // the grant was above the floor; complete from now on
+	FloorWaiting      = "WAITING(coordination)"
+	FloorDenied       = "NEEDS_OPERATOR(coordination-denied)"
+	FloorUnreadable   = "NEEDS_OPERATOR(coordination-unreadable)"
+	FloorRefused      = "REFUSED" // by the store itself: Held.Reason has the name
+)
+
+// Held is why this node runs without an authority. Reason has been the same from Since on.
+// The startup floor is completed also while something else holds the node. WaitingSince is
+// when the first grant read was sent of those that failed since one was answered, zero if the
+// last was answered, and LastRead the error of the last one. Floor keeps a name that needs an operator until a
+// read is answered. The times have a monotonic clock and are of this launch.
+type Held struct {
+	Reason       string
+	Since        time.Time
+	Err          error
+	Floor        string
+	WaitingSince time.Time
+	LastRead     error
+}
+
+type takeoverStart struct {
+	pause   time.Duration
+	answers *participant.Store
+
+	mu    sync.Mutex // guards held, steps and known; never held over a read
+	held  Held
+	steps *participant.Node // what this launch could answer under the authority known
+	known record.Hash
+
+	// Of the start, and then of InstallAuthority under installMu.
+	next  time.Time // the next grant read while the node is held
+	floor error     // what the last one left, nil if complete
+}
+
+// startTakeover opens the answer store. One that cannot be read refuses the start, as the
+// promise store does: the node would not know what it answered.
+func (n *Node) startTakeover(ctx context.Context, controlDir string, cluster record.UUID, o *TakeoverOptions) error {
+	if o == nil {
+		return nil
+	}
+	if n.promises == nil {
+		return fmt.Errorf("normalnode: the takeover start needs the promise floor")
+	}
+	root, err := vfs.NewOS(ctx, controlDir)
+	if err != nil {
+		return err
+	}
+	n.services = append(n.services, root)
+	t := &takeoverStart{pause: o.Pause, held: Held{Reason: HeldNoAuthority, Since: time.Now(), Floor: FloorUnknown}}
+	if t.pause <= 0 {
+		t.pause = startupPause
+	}
+	if t.answers, err = participant.OpenStore(ctx, root, cluster, n.lifetime.Identity().Node); err != nil {
+		return fmt.Errorf("answers of takeover steps: %w", err)
+	}
+	n.services = append(n.services, t.answers)
+	n.takeover = t
+	return nil
+}
+
+// installOrHold installs authority or tells why not. held means that the node runs on
+// without it; the caller tries again. The disk is looked at first and etcd last, but a node
+// that the first two hold completes its startup floor too: only then can it take a promise.
+func (n *Node) installOrHold(ctx context.Context, authority record.NormalAuthority) (held bool, err error) {
+	t := n.takeover
+	data, shut := n.refuseEarlierData(ctx, authority), n.promises.Shut(authority)
+	installs := data == nil && shut == nil && t.floor == nil // then the grant has to be a fresh one
+	if installs || !time.Now().Before(t.next) {
+		t.floor = n.completeFloor(ctx, authority)
+		shut = n.promises.Shut(authority)
+	}
+	for _, e := range []error{shut, data, t.floor} { // all of them, for the log; heldReason picks one
+		if err != nil && e != nil {
+			err = fmt.Errorf("%w. And: %w", err, e)
+		} else if e != nil {
+			err = e
+		}
+	}
+	if err == nil {
+		if err = n.repl.Install(authority); err == nil {
+			t.installed()
+			return false, nil
+		}
+		// A promise or a read error between the looks above and this one holds the node too.
+		if heldReason(err) == HeldOther {
+			return false, err
+		}
+	}
+	if e := n.knowClosure(authority); e != nil {
+		return false, errors.Join(err, e)
+	}
+	t.hold(heldReason(err), err)
+	return true, err
+}
+
+func heldReason(err error) string {
+	for _, r := range []struct {
+		is   error
+		name string
+	}{
+		{promise.ErrFailed, HeldStoreFailed}, {promise.ErrForeignGeneration, HeldGeneration}, {promise.ErrQuarantined, HeldQuarantined},
+		{promise.ErrRetired, HeldRetired}, {promise.ErrClosed, HeldClosed}, {ErrEarlierData, HeldEarlierData},
+		{ErrPromiseStartup, HeldStartupFloor}, {promise.ErrIncomplete, HeldStartupFloor},
+	} {
+		if errors.Is(err, r.is) {
+			return r.name
+		}
+	}
+	return HeldOther
+}
+
+// lastRead keeps the error of the last grant read: Startup tells only one that needs a person.
+type lastRead struct {
+	promise.GrantReader
+	err error
+}
+
+func (r *lastRead) GetGrant(ctx context.Context, volume fsapi.UUID) (coord.Allocation, error) {
+	a, err := r.GrantReader.GetGrant(ctx, volume)
+	if r.err = err; errors.Is(err, coord.ErrNotFound) {
+		r.err = nil // an answer
+	}
+	return a, err
+}
+
+var errNoGrants = errors.New("this node has no client for etcd")
+
+// completeFloor is promiseStartup for a node that is held. It asks etcd only while the floor
+// is open or incomplete: what the control root closed, no grant opens.
+func (n *Node) completeFloor(ctx context.Context, authority record.NormalAuthority) error {
+	t := n.takeover
+	t.next = time.Now().Add(t.pause)
+	if err := n.promises.Closed(authority); err != nil && !errors.Is(err, promise.ErrIncomplete) {
+		name := FloorRefused
+		if errors.Is(err, promise.ErrClosed) {
+			name = FloorComplete // it is known in full, and closes
+		}
+		t.answered(name)
+		return nil // Shut has the reason
+	}
+	for _, v := range authority.Volumes {
+		l := promise.Lineage{Cluster: authority.Cluster, Generation: authority.RecoveryGeneration, Volume: v.Volume}
+		read, sent := &lastRead{GrantReader: n.grants}, time.Now()
+		var grants promise.GrantReader = read
+		if n.grants == nil {
+			read.err, grants = errNoGrants, nil
+		}
+		st, err := n.promises.Startup(ctx, l, nil, grants)
+		t.next = time.Now().Add(t.pause) // from the end of the read, which can take long
+		switch {
+		case read.err != nil:
+			name := floorName(n.promises.Unread(l))
+			t.waits(name, sent, read.err)
+			return fmt.Errorf("%w: volume %v: %s: %w", ErrPromiseStartup, v.Volume, name, read.err)
+		case err != nil: // the store refuses by itself, whatever etcd says
+			t.answered(FloorRefused)
+			return fmt.Errorf("%w: volume %v: %w", ErrPromiseStartup, v.Volume, err)
+		case st != promise.StartupReady:
+			t.answered(FloorRecoveryOnly)
+			t.next = time.Time{} // the floor is written: the next look compares with it
+			return fmt.Errorf("%w: volume %v: %s", ErrPromiseStartup, v.Volume, FloorRecoveryOnly)
+		}
+	}
+	t.answered(FloorComplete)
+	return nil
+}
+
+func floorName(unread error) string {
+	switch {
+	case errors.Is(unread, promise.ErrGrantDenied):
+		return FloorDenied
+	case errors.Is(unread, promise.ErrGrantUnreadable):
+		return FloorUnreadable
+	}
+	return FloorWaiting
+}
+
+func (t *takeoverStart) waits(floor string, sent time.Time, err error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.held.Floor, t.held.LastRead = floor, err
+	if t.held.WaitingSince.IsZero() {
+		t.held.WaitingSince = sent
+	}
+}
+
+func (t *takeoverStart) answered(floor string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.held.Floor, t.held.WaitingSince, t.held.LastRead = floor, time.Time{}, nil
+}
+
+func (t *takeoverStart) hold(reason string, err error) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.held.Reason != reason {
+		t.held.Reason, t.held.Since = reason, time.Now()
+	}
+	t.held.Err = err
+}
+
+// installed forgets what only a held node has.
+func (t *takeoverStart) installed() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.steps, t.known = nil, record.Hash{}
+}
+
+// noLedger stands for the node's stream and RAM until T6 step 5. Without them the node can
+// answer D3 and C1 only.
+type noLedger struct{}
+
+var errNoLedger = errors.New("normalnode: this daemon cannot name its frames for a takeover yet")
+
+func (noLedger) MaxPending() int { return 0 }
+func (noLedger) Preserve(context.Context) ([]record.NormalRef, participant.RAM, error) {
+	return nil, 0, errNoLedger
+}
+func (noLedger) Last(context.Context) (*record.NormalRef, participant.LastState, error) {
+	return nil, 0, errNoLedger
+}
+
+// knowClosure makes the steps of this launch under the authority of its own disk. Its rights
+// admit nothing while the floor is closed or incomplete, and are not joined to any path that
+// serves: a node that is held has none. Where an authority is installed, D3 has to stop those
+// paths first, so there steps stays nil.
+func (n *Node) knowClosure(authority record.NormalAuthority) error {
+	t := n.takeover
+	hash, err := record.NormalAuthorityHash(authority)
+	if err != nil {
+		return err
+	}
+	t.mu.Lock()
+	known := t.known == hash
+	t.mu.Unlock()
+	if known {
+		return nil
+	}
+	id := n.lifetime.Identity()
+	self := record.Launch{Node: id.Node, Incarnation: id.Incarnation}
+	c := participant.Closure{Authority: authority, Ledger: noLedger{}}
+	for _, key := range participant.Rights(authority, hash, self) {
+		right, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: key}, Predecessor: authority, Store: n.promises, Grants: n.grants})
+		if err != nil {
+			return err
+		}
+		c.Rights = append(c.Rights, right)
+	}
+	var steps *participant.Node
+	if len(c.Rights) > 0 { // else the authority gives this node nothing to close
+		steps, err = participant.NewNode(participant.Config{Self: self, Store: t.answers, Promises: n.promises, Closures: []participant.Closure{c}})
+		if err != nil {
+			return fmt.Errorf("closure of this node's own disk: %w", err)
+		}
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.steps, t.known = steps, hash
+	return nil
+}
+
+// Held says why this node runs without an authority. It is false once one is installed, and
+// without ReplicationConfig.Takeover. It waits for no read.
+func (n *Node) Held() (Held, bool) {
+	if n.takeover == nil || n.repl.Installed() {
+		return Held{}, false
+	}
+	n.takeover.mu.Lock()
+	defer n.takeover.mu.Unlock()
+	h := n.takeover.held
+	if n.emergencyActive {
+		h.Reason, h.Err = HeldEmergency, ErrEmergencyActive
+	}
+	return h, true
+}
+
+// BlockedAttempts are the takeover attempts that this node answers no more, as a stored
+// answer cannot be read, with the cause.
+func (n *Node) BlockedAttempts() map[record.UUID]error {
+	if n.takeover == nil {
+		return nil
+	}
+	return n.takeover.answers.Blocked()
+}
+
+// AdminNotInstalled is Held for the status, or nil.
+func (n *Node) AdminNotInstalled() *admin.NotInstalled {
+	h, ok := n.Held()
+	if !ok {
+		return nil
+	}
+	utc := func(t time.Time) string { return t.UTC().Format(time.RFC3339) }
+	out := &admin.NotInstalled{Reason: h.Reason, Since: utc(h.Since), Floor: h.Floor, BlockedAttempts: len(n.BlockedAttempts())}
+	if h.Err != nil {
+		out.Error = cutText(h.Err.Error())
+	}
+	if !h.WaitingSince.IsZero() {
+		out.WaitingSince, out.WaitingSeconds = utc(h.WaitingSince), uint64(max(0, time.Since(h.WaitingSince))/time.Second)
+		out.LastError = cutText(h.LastRead.Error())
+	}
+	return out
+}

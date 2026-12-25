@@ -91,6 +91,7 @@ type Node struct {
 	exchange    *placementExchange     // with Placement and Carrier (W6), or nil
 	client      *Client                // ReplicationConfig.Client (9d5), or nil
 	grants      promise.GrantReader    // the promise startup grant read, or nil
+	takeover    *takeoverStart         // ReplicationConfig.Takeover (T6), or nil
 	transitions []attachedTransition   // AttachTransition (W1), guarded by mu
 	participant *TransitionParticipant // Node.TransitionParticipant (task 255), or nil
 	services    []io.Closer
@@ -200,8 +201,8 @@ func (n *Node) normalAuthorizer(t *transport.Config) error {
 // stays unready and InstallAuthority retries (fail closed).
 func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, clusterID fsapi.UUID, controlDir string) error {
 	if !c.Enabled {
-		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil || c.Retention != nil || c.Readiness != nil || c.Promises != nil || c.Placement != nil || c.SnapshotGate || c.Checkpoints != nil || c.Client != nil {
-			return fmt.Errorf("replication role state, carrier, delivery, retention, readiness, promises, placement, snapshot gate, checkpoints or client path without the all-origin wiring enabled")
+		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil || c.Retention != nil || c.Readiness != nil || c.Promises != nil || c.Placement != nil || c.SnapshotGate || c.Checkpoints != nil || c.Client != nil || c.Takeover != nil {
+			return fmt.Errorf("replication role state, carrier, delivery, retention, readiness, promises, placement, snapshot gate, checkpoints, client path or takeover start without the all-origin wiring enabled")
 		}
 		return nil
 	}
@@ -219,6 +220,9 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 		return err
 	}
 	if err := n.startPromises(ctx, controlDir, clusterID, c.Promises); err != nil {
+		return err
+	}
+	if err := n.startTakeover(ctx, controlDir, clusterID, c.Takeover); err != nil {
 		return err
 	}
 	if c.AuthorityFile == "" {
@@ -272,6 +276,11 @@ func (n *Node) installAtStart(ctx context.Context, clusterID fsapi.UUID) error {
 		return nil // not installed: unready, serves nothing
 	case authority.Cluster != clusterID:
 		return fmt.Errorf("installed authority names another cluster")
+	case n.takeover != nil:
+		if held, err := n.installOrHold(ctx, authority); !held {
+			return err
+		}
+		return nil // the node runs on without it (Held)
 	case n.refuseEarlierData(ctx, authority) != nil:
 		return nil // unready, serves nothing; InstallAuthority reports why
 	case n.promiseStartup(ctx, authority) != nil:

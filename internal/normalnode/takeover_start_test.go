@@ -1,0 +1,352 @@
+package normalnode
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/fence"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/recovery/transition"
+	"git.buetow.org/homelabfs/internal/transport"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+// moodyGrants answers every grant read with err, or with "no grant".
+type moodyGrants struct {
+	mu    sync.Mutex
+	err   error
+	reads int
+}
+
+func (g *moodyGrants) GetGrant(context.Context, fsapi.UUID) (coord.Allocation, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.reads++
+	if g.err != nil {
+		return coord.Allocation{}, g.err
+	}
+	return coord.Allocation{}, coord.ErrNotFound
+}
+
+func (g *moodyGrants) say(err error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.err = err
+}
+
+func (g *moodyGrants) count() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.reads
+}
+
+var (
+	errAway   = fmt.Errorf("%w: no leader", coord.ErrUnavailable)
+	errDenied = fmt.Errorf("%w: every endpoint refused: %w", coord.ErrUnavailable, coord.RefusedTLS("etcd refuses this node's certificate"))
+)
+
+// heldNode is one node's directory over several launches.
+type heldNode struct {
+	t      *testing.T
+	cfg    Config
+	grants *moodyGrants
+	auth   record.NormalAuthority
+}
+
+func newHeldNode(t *testing.T, takeover *TakeoverOptions) *heldNode {
+	t.Helper()
+	h := &heldNode{t: t, grants: &moodyGrants{}}
+	h.cfg, _ = setup(t)
+	h.cfg.Transport.Network = transport.TCP{} // setup's checks a first launch only
+	h.cfg.Replication = ReplicationConfig{Enabled: true, AuthorityFile: writeAuthority(t, h.cfg, id(1), 0o600), Promises: &PromiseOptions{Generation: id(11), Grants: h.grants}, Takeover: takeover}
+	var ok bool
+	var err error
+	if h.auth, ok, err = LoadAuthorityFile(h.cfg.Replication.AuthorityFile); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	return h
+}
+
+func (h *heldNode) start() *Node {
+	h.t.Helper()
+	n, err := Start(h.t.Context(), h.cfg)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.t.Cleanup(func() { _ = n.Close() })
+	return n
+}
+
+// held checks that n runs without an authority, for this reason and with this floor, and
+// gives nobody a right.
+func (h *heldNode) held(n *Node, reason, floor string) Held {
+	h.t.Helper()
+	got, ok := n.Held()
+	if !ok || got.Reason != reason || got.Floor != floor {
+		h.t.Fatalf("held %v: %+v, want %s and %s", ok, got, reason, floor)
+	}
+	if n.Replication().Installed() || permitted(n) || n.Replication().Ready() == nil {
+		h.t.Fatal("a held node has an authority or rights")
+	}
+	if raw, err := n.Replication().Authorizer().Advertise(); err == nil {
+		h.t.Fatalf("a held node offers %d bytes", len(raw))
+	}
+	if s := n.AdminNotInstalled(); s == nil || s.Reason != reason || s.Floor != floor {
+		h.t.Fatalf("the status says %+v", s)
+	}
+	return got
+}
+
+func (h *heldNode) promise(epoch uint64) []byte {
+	h.t.Helper()
+	hash, err := record.NormalAuthorityHash(h.auth)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	raw, err := record.EncodeTransitionPromise(record.TransitionPromise{Transition: id(90), PredecessorAuthority: hash, RegistryRevision: h.auth.RegistryRevision, Epoch: epoch, Term: epoch,
+		Exclusions: []record.NormalRef{{Stream: record.OriginStream{Cluster: id(1), Volume: id(13), Generation: id(14), Configuration: id(15), Epoch: 1, Origin: id(3), Journal: id(6)},
+			Sequence: 1, Creator: record.Launch{Node: id(3), Incarnation: id(30)}, Kind: record.NormalCloseKind, SHA256: record.Hash{2}}}})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return raw
+}
+
+// Etcd away, denied, away again, back: the node waits by name, says since when and with
+// which last error, keeps the name until a read is answered, and then installs.
+func TestHeldWhileEtcdIsAway(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	h.grants.say(errAway)
+	before := time.Now()
+	n := h.start()
+	first := h.held(n, HeldStartupFloor, FloorWaiting)
+	if first.WaitingSince.Before(before) || !errors.Is(first.LastRead, errAway) || !errors.Is(first.Err, ErrPromiseStartup) || !strings.Contains(first.WaitingSince.String(), "m=") {
+		t.Fatalf("%+v", first)
+	}
+	again := func(err error, floor string) Held {
+		t.Helper()
+		h.grants.say(err)
+		if ok, e := n.InstallAuthority(); ok || !errors.Is(e, ErrPromiseStartup) || !errors.Is(e, err) || !strings.Contains(e.Error(), floor) {
+			t.Fatalf("%v: installed %v, %v", err, ok, e)
+		}
+		now := h.held(n, HeldStartupFloor, floor)
+		if now.Since != first.Since || now.WaitingSince != first.WaitingSince || !errors.Is(now.LastRead, err) {
+			t.Fatalf("the wait began anew: %+v, first %+v", now, first)
+		}
+		return now
+	}
+	again(errDenied, FloorDenied)
+	again(errAway, FloorDenied) // nobody answered
+	again(errors.New("damaged"), FloorUnreadable)
+	time.Sleep(time.Until(first.WaitingSince.Add(1100 * time.Millisecond)))
+	if s := n.AdminNotInstalled(); s.WaitingSeconds < 1 || s.WaitingSince == "" || s.LastError != "damaged" {
+		t.Fatalf("the status says %+v", s)
+	}
+	h.grants.say(nil)
+	if ok, err := n.InstallAuthority(); !ok || err != nil {
+		t.Fatalf("etcd is back: %v %v", ok, err)
+	}
+	if _, held := n.Held(); held || n.AdminNotInstalled() != nil || !permitted(n) {
+		t.Fatal("installed and still held")
+	}
+}
+
+// Between two reads there is a pause, and the state stays.
+func TestHeldNodeAsksWithAPause(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Hour})
+	h.grants.say(errAway)
+	n := h.start()
+	for range 3 {
+		if ok, err := n.InstallAuthority(); ok || !errors.Is(err, errAway) {
+			t.Fatal(ok, err)
+		}
+	}
+	h.held(n, HeldStartupFloor, FloorWaiting)
+	if got := h.grants.count(); got != 1 {
+		t.Fatalf("%d reads in one pause", got)
+	}
+}
+
+// After C1 the floor closes the node's own authority. Without the option the next start
+// fails, as before. With it the node starts, also while etcd is away, installs nothing, and
+// completes its floor when etcd answers. What it answered, the next launch hands on.
+func TestHeldAfterPromise(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	n := h.start()
+	p, err := record.DecodeTransitionPromise(h.promise(5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := n.Promises().Promise(t.Context(), h.auth, p, h.grants); err != nil || r.Outcome != promise.Accepted {
+		t.Fatal(r, err)
+	}
+	if err := n.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	off := h.cfg
+	off.Replication.Takeover = nil
+	if n, err := Start(t.Context(), off); !errors.Is(err, promise.ErrClosed) {
+		if err == nil {
+			_ = n.Close()
+		}
+		t.Fatalf("without the option the start gave %v", err)
+	}
+
+	h.grants.say(errAway)
+	n = h.start()
+	if got := h.held(n, HeldClosed, FloorWaiting); !errors.Is(got.Err, promise.ErrClosed) || !errors.Is(got.LastRead, errAway) {
+		t.Fatalf("%+v", got)
+	}
+	ask := h.ask(n, participant.StepPromise)
+	if _, err := h.steps(n).Handle(t.Context(), ask); !errors.Is(err, promise.ErrIncomplete) {
+		t.Fatalf("a promise without the startup floor: %v", err)
+	}
+	h.grants.say(nil)
+	if ok, err := n.InstallAuthority(); ok || !errors.Is(err, promise.ErrClosed) {
+		t.Fatalf("installed a closed authority: %v, %v", ok, err)
+	}
+	if got := h.held(n, HeldClosed, FloorComplete); !got.WaitingSince.IsZero() || got.LastRead != nil {
+		t.Fatalf("still waits: %+v", got)
+	}
+	reads := h.grants.count()
+	if ok, err := n.InstallAuthority(); ok || !errors.Is(err, promise.ErrClosed) || h.grants.count() != reads {
+		t.Fatalf("no grant opens it, and yet: %v, %v, %d reads", ok, err, h.grants.count()-reads)
+	}
+	answer, err := h.steps(n).Handle(t.Context(), ask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	h.grants.say(errAway)
+	n = h.start()
+	h.held(n, HeldClosed, FloorWaiting)
+	handed, err := h.steps(n).Handle(t.Context(), ask)
+	if err != nil || !bytes.Equal(handed.Answer, answer.Answer) || handed.By == answer.By || len(n.BlockedAttempts()) != 0 {
+		t.Fatalf("the next launch: %+v, %v", handed, err)
+	}
+	// Its ledger is not there yet.
+	if _, err := h.steps(n).Handle(t.Context(), h.ask(n, participant.StepPreserve)); !errors.Is(err, errNoLedger) {
+		t.Fatalf("D4: %v", err)
+	}
+}
+
+func (h *heldNode) steps(n *Node) *participant.Node {
+	h.t.Helper()
+	n.takeover.mu.Lock()
+	defer n.takeover.mu.Unlock()
+	if n.takeover.steps == nil {
+		h.t.Fatal("the node does not know its closure")
+	}
+	return n.takeover.steps
+}
+
+func (h *heldNode) ask(n *Node, step uint16) participant.Request {
+	h.t.Helper()
+	hash, err := record.NormalAuthorityHash(h.auth)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	c := participant.Close{Predecessor: hash}
+	attempt := id(92)
+	if step == participant.StepPromise {
+		c.Promise, attempt = h.promise(5), id(90)
+	}
+	launch := n.Identity()
+	return participant.Request{Cluster: id(1), Key: transition.Key{Attempt: attempt, Code: step, Instance: id(2)},
+		To: record.Launch{Node: launch.Node, Incarnation: launch.Incarnation}, Trigger: 1, Closes: []participant.Close{c}}
+}
+
+// A disk with data of another authority holds the node too, and its floor is completed all
+// the same: it has to be able to take the promise that ends this.
+func TestHeldOverEarlierData(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	file := h.cfg.Replication.AuthorityFile
+	h.cfg.Replication.AuthorityFile = filepath.Join(t.TempDir(), "none")
+	n := h.start()
+	h.held(n, HeldNoAuthority, FloorUnknown)
+	if ok, err := n.InstallAuthority(); ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	journal, err := vfs.NewOS(t.Context(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = journal.Close() })
+	if err := journal.Mkdir(t.Context(), "strange", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := vfs.PublishFile(t.Context(), journal, "strange/x.tmp", "strange/x", []byte("data"), nil); err != nil {
+		t.Fatal(err)
+	}
+	n.journal, n.authorityFile = journal, file
+	if ok, err := n.InstallAuthority(); ok || !errors.Is(err, ErrEarlierData) {
+		t.Fatal(ok, err)
+	}
+	h.held(n, HeldEarlierData, FloorComplete)
+	n.authorityFile = filepath.Dir(file) // no file that can be read
+	if ok, err := n.InstallAuthority(); ok || err == nil {
+		t.Fatal(ok, err)
+	}
+	h.held(n, HeldFile, FloorComplete)
+}
+
+// The rights that a held node knows admit nothing, whatever its floor says.
+func TestHeldRightsAdmitNothing(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	h.grants.say(errAway)
+	n := h.start()
+	hash, err := record.NormalAuthorityHash(h.auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	launch := n.Identity()
+	keys := participant.Rights(h.auth, hash, record.Launch{Node: launch.Node, Incarnation: launch.Incarnation})
+	if len(keys) != 1 || keys[0].Kind != fence.OriginChoice {
+		t.Fatalf("rights of a later launch: %v", keys)
+	}
+	right, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: keys[0]}, Predecessor: h.auth, Store: n.Promises()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := right.Admit(); !errors.Is(err, fence.ErrGated) {
+		t.Fatalf("admitted: %v", err)
+	}
+}
+
+// Without the option nothing of it is there, and the option needs the floor.
+func TestNoTakeoverStartByDefault(t *testing.T) {
+	h := newHeldNode(t, nil)
+	h.grants.say(errAway)
+	n := h.start()
+	if _, held := n.Held(); held || n.AdminNotInstalled() != nil || n.BlockedAttempts() != nil {
+		t.Fatal("held without the option")
+	}
+	if ok, err := n.InstallAuthority(); ok || !errors.Is(err, ErrPromiseStartup) {
+		t.Fatal(ok, err)
+	}
+	if _, err := os.Lstat(filepath.Join(h.cfg.ControlDir, participant.Directory)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("an answer store without the option: %v", err)
+	}
+	h = newHeldNode(t, &TakeoverOptions{})
+	h.cfg.Replication.Promises = nil
+	if n, err := Start(t.Context(), h.cfg); err == nil {
+		_ = n.Close()
+		t.Fatal("started without the promise floor")
+	}
+}

@@ -164,11 +164,19 @@ func (n *Node) InstallAuthority() (bool, error) {
 		return true, nil
 	}
 	authority, ok, err := LoadAuthorityFile(n.authorityFile)
+	if err == nil && ok && authority.Cluster != n.Cluster() {
+		err = fmt.Errorf("installed authority names another cluster")
+	}
 	switch {
-	case err != nil || !ok:
+	case err != nil:
+		n.takeover.hold(HeldFile, err)
 		return false, err
-	case authority.Cluster != n.Cluster():
-		return false, fmt.Errorf("installed authority names another cluster")
+	case !ok:
+		n.takeover.hold(HeldNoAuthority, nil)
+		return false, nil
+	case n.takeover != nil:
+		_, err := n.installOrHold(context.Background(), authority)
+		return err == nil, err
 	}
 	if err := n.refuseEarlierData(context.Background(), authority); err != nil {
 		return false, err // before the promise floor writes anything
