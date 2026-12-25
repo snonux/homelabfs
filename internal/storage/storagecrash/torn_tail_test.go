@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 
@@ -131,6 +132,24 @@ func startTorn(t *testing.T, v volume, src storage.Filesystem) segment.Tail {
 	return torn.Tail
 }
 
+// logLines keeps what a service logs.
+type logLines struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (l *logLines) logf(format string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lines = append(l.lines, fmt.Sprintf(format, args...))
+}
+
+func (l *logLines) all() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Join(l.lines, "\n")
+}
+
 // requireServes starts v twice, with a clean stop between, and compares it.
 func requireServes(t *testing.T, v volume, src storage.Filesystem, want map[string][]byte) {
 	t.Helper()
@@ -139,9 +158,11 @@ func requireServes(t *testing.T, v volume, src storage.Filesystem, want map[stri
 		if src != nil {
 			n.c.Source = src
 		}
+		var log logLines
+		n.c.Logf = log.logf
 		if err := n.start(latestWorkspace(v.Base) + 1); err != nil {
 			n.close()
-			t.Fatalf("start %d after the cut: %v", i+1, err)
+			t.Fatalf("start %d of 2 after the cut: %v\nlog:\n%s", i+1, err, log.all())
 		}
 		if s := n.service.Reuse(); v.Reuse && !s.Reused {
 			n.close()
@@ -153,9 +174,12 @@ func requireServes(t *testing.T, v volume, src storage.Filesystem, want map[stri
 				err = errors.New(d)
 			}
 		}
+		// A client sees only a code. Why the volume gave it is in its state and its log.
+		state := n.service.Status()
 		if err = errors.Join(err, n.stop()); err != nil {
 			n.close()
-			t.Fatalf("start %d after the cut: %v", i+1, err)
+			t.Fatalf("start %d of 2 after the cut: %v\nstate %d %q, writes refused %q, pass %+v\nlog:\n%s",
+				i+1, err, state.State, state.WaitReason, state.WritesRefused, state.Pass, log.all())
 		}
 		n.close()
 	}
