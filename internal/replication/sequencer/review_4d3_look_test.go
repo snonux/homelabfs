@@ -196,3 +196,88 @@ func TestLook4d3ATornFrameInARun(t *testing.T) {
 		}
 	}
 }
+
+// lookStatus asks the service once, without moving anything.
+func (j *joined) lookStatus(number uint64) fsapi.TransactionOutcome {
+	j.t.Helper()
+	id, err := fsapi.NewIdentityRequest(j.client, number)
+	if err != nil {
+		j.t.Fatal(err)
+	}
+	out, err := j.service.GetStatus(id).Wait(j.t.Context())
+	if err != nil {
+		j.t.Fatal(err)
+	}
+	return out
+}
+
+// Attack 2: settleRefused answers "rejected, as if never asked for" for what the engine
+// does not know. That must never be said of a request that has a grant. Here a request of
+// A's has its claim protected, a second one is queued behind it, and B says that it is
+// lost. The first one is the holder that may never end: it is INDETERMINATE for everybody,
+// now and when asked again, and never rejected. The second was granted nothing: for it
+// "rejected, not claimed" is true, and INDETERMINATE is allowed.
+func TestLook4d3NothingGrantedIsCalledRejected(t *testing.T) {
+	j := newJoined(t)
+	if out := answerOf(j, j.service.RegisterSession(j.client)); out.State != fsapi.SessionReady {
+		t.Fatalf("%+v", out)
+	}
+	first := j.move(1, here, there)
+	j.until(func() bool { return j.lookStatus(1).Claimed })
+	second := j.move(2, there, here)
+	hash, err := record.NormalAuthorityHash(j.authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.lock.Lock()
+	err = j.machine.PartnerSays(origintxn.OrderKnown{Authority: hash, Launch: launchB, Order: uid(99), Lost: true})
+	stuck := j.machine.Stuck()
+	j.lock.Unlock()
+	if err != nil || stuck == nil {
+		t.Fatalf("B's loss: %v; the holder is stuck: %v", err, stuck)
+	}
+	j.service.Advance()
+	j.service.Recheck()
+	for range 20 {
+		j.lock.Lock()
+		_, err := j.machine.Step(t.Context())
+		j.lock.Unlock()
+		if err != nil {
+			t.Fatalf("a step behind the loss: %v", err)
+		}
+		j.service.Advance()
+	}
+	check := func(when string, number uint64, out fsapi.TransactionOutcome) {
+		t.Helper()
+		t.Logf("%s, request %d: state %v, claimed %v, code %v, uncertainty %v", when, number, out.State, out.Claimed, out.Code, out.Uncertainty)
+		if number == 1 && out.State != fsapi.Indeterminate {
+			t.Errorf("%s: the request with a grant got %+v", when, out)
+		}
+		if number == 2 && out.State != fsapi.Indeterminate && (out.State != fsapi.Rejected || out.Claimed) {
+			t.Errorf("%s: the request behind it got %+v", when, out)
+		}
+	}
+	for number, c := range map[uint64]*fsapi.Completion[fsapi.TransactionOutcome]{1: first, 2: second} {
+		select {
+		case <-c.Done():
+			out, _ := c.Wait(t.Context())
+			check("the waiter", number, out)
+		default:
+			t.Errorf("request %d has no answer", number)
+		}
+		check("status", number, j.lookStatus(number))
+	}
+	for number, c := range map[uint64]*fsapi.Completion[fsapi.TransactionOutcome]{1: j.move(1, here, there), 2: j.move(2, there, here)} {
+		select {
+		case <-c.Done():
+			out, _ := c.Wait(t.Context())
+			check("again", number, out)
+		default:
+			t.Errorf("request %d again has no answer", number)
+		}
+	}
+	// With the real Machine the turn of a stuck holder is TurnFailed, so the engine and the
+	// service fail for good, and nothing is "answered as proved later" (4d-2) for a run:
+	// that way is only open for an ordinary slot at a lost B. Noted, not a finding.
+	t.Logf("the service: %v", j.service.Err())
+}
