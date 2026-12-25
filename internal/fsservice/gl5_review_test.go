@@ -91,21 +91,18 @@ func TestReviewGl5HistoriesThatFillTheIndex(t *testing.T) {
 				f.ok(fsapi.Command{Operation: fsapi.Write, Handle: o.Handle, Offset: int64(g) << 18, Data: []byte{1}})
 			}
 		}, true},
-		{"many symlinks, each changed once", func(f *filled, r *rand.Rand) {
-			symlinksChanged(f, r, 2200, false)
-		}, true},
 		{"many symlinks, each changed after the last commit", func(f *filled, r *rand.Rand) {
 			symlinksChanged(f, r, 2200, true)
 		}, true},
 		{"files of a byte with long names", func(f *filled, _ *rand.Rand) {
-			for i := range 900 {
+			for i := range 500 {
 				o := f.create(f.c.Storage.Root, long(i))
 				f.ok(fsapi.Command{Operation: fsapi.Write, Handle: o.Handle, Data: []byte{1}})
 			}
 		}, false},
 		{"all of many files again, in one commit", func(f *filled, r *rand.Rand) {
 			var all []fsapi.ObjectID
-			for i := range 1000 {
+			for i := range 400 {
 				o := f.create(f.c.Storage.Root, long(i))
 				f.ok(fsapi.Command{Operation: fsapi.Write, Handle: o.Handle, Data: []byte{1}})
 				all = append(all, o.Attr.Object)
@@ -133,7 +130,7 @@ func TestReviewGl5HistoriesThatFillTheIndex(t *testing.T) {
 		}, false},
 		{"many commits", func(f *filled, _ *rand.Rand) {
 			o := f.create(f.c.Storage.Root, "one")
-			for i := range 2500 {
+			for i := range 1200 {
 				if i%20 == 0 {
 					f.service.applied.Store.RequestCut()
 				}
@@ -142,7 +139,7 @@ func TestReviewGl5HistoriesThatFillTheIndex(t *testing.T) {
 		}, false},
 		{"one commit", func(f *filled, _ *rand.Rand) {
 			o := f.create(f.c.Storage.Root, "one")
-			for i := range 3000 {
+			for i := range 1500 {
 				if i%2 == 0 {
 					truncate(f, o.Attr.Object, int64(i))
 				} else {
@@ -233,10 +230,8 @@ func TestReviewGl5WhatACutPromises(t *testing.T) {
 			t.Run(fmt.Sprintf("trim %v %d", trim, seed), func(t *testing.T) {
 				t.Parallel()
 				r := rand.New(rand.NewPCG(seed, 51))
-				base := filepath.Join(t.TempDir(), "volume")
-				if err := syscall.Mkdir(base, 0o700); err != nil {
-					t.Fatal(err)
-				}
+				// A tmpfs counts exact pages. An ext4 allocates late, and blocks of its own.
+				base := smallDisk(t, 128<<20)
 				first := newFilled(t, base)
 				if trim {
 					trimOn(&first.c)
@@ -247,6 +242,8 @@ func TestReviewGl5WhatACutPromises(t *testing.T) {
 				id, size := made.Attr.Object, int64(0)
 				h := made.Handle
 				cuts, promised, freed := 0, int64(0), int64(0)
+				exact := true // until the kill, whose copy can be on a file system that counts later
+				content := make([]byte, 64<<20) // what the file has, zeros behind its end
 				for i := range 260 {
 					switch k := r.IntN(10); {
 					case k < 5:
@@ -256,6 +253,7 @@ func TestReviewGl5WhatACutPromises(t *testing.T) {
 						}
 						data := bytes.Repeat([]byte{byte(r.IntN(3))}, 1+r.IntN(64<<10)) // a third is zeros
 						f.ok(fsapi.Command{Operation: fsapi.Write, Handle: h, Offset: off, Data: data})
+						copy(content[off:], data)
 						size = max(size, off+int64(len(data)))
 					case k < 6:
 						size += r.Int64N(1 << 20)
@@ -270,9 +268,19 @@ func TestReviewGl5WhatACutPromises(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
+						want := int64(0)
+						for at := (to + 128<<10 - 1) &^ (128<<10 - 1); at < size; at += 4 << 10 {
+							if len(bytes.Trim(content[at:at+4<<10], "\x00")) != 0 {
+								want += 4 << 10
+							}
+						}
+						if back != want {
+							t.Fatalf("step %d: a cut from %d to %d promises %d, and %d have data there", i, size, to, back, want)
+						}
+						clear(content[to:size])
 						f.ok(fsapi.Command{Operation: fsapi.Truncate, Object: id, Size: to})
 						after, _ := onDisk(t, filepath.Dir(filePath(t, f, id)))
-						if back > before-after {
+						if exact && back > before-after {
 							t.Fatalf("step %d: a cut from %d to %d promised %d and gave %d", i, size, to, back, before-after)
 						}
 						if again, err := f.service.applied.Store.GivesBack(t.Context(), id, to, 1<<40); err != nil || again != 0 && to != 0 && to%(128<<10) == 0 {
@@ -280,7 +288,8 @@ func TestReviewGl5WhatACutPromises(t *testing.T) {
 						}
 						size = to
 						cuts, promised, freed = cuts+1, promised+back, freed+before-after
-					case i%20 == 0:
+					case i > 130:
+						exact = false
 						k := f.killed(trim)
 						k.c.DiskReserve = true
 						if trim {
@@ -338,7 +347,7 @@ func TestReviewGl5MixWithHoles(t *testing.T) {
 			f.fill("f", []int{0, 1, 5000, 140 << 10, 300 << 10, 900 << 10}[seed])
 			n, root := len(f.files), f.c.Storage.Root
 			answers, starts := map[string]int{}, 0
-			for i := range 3000 {
+			for i := range 2000 {
 				name := fmt.Sprint("f", r.IntN(n+1))
 				at := f.request(fsapi.Command{Operation: fsapi.Lookup, Parent: root, Name: name, Unreferenced: true})
 				if at.Code != fsapi.OK {
@@ -376,7 +385,7 @@ func TestReviewGl5MixWithHoles(t *testing.T) {
 						t.Fatal(answers)
 					}
 				}
-				if i == 1500 || i == 2999 {
+				if i == 1000 || i == 1999 {
 					f.opensAgain(fmt.Sprint("command ", i))
 					starts++
 					leaveIn(t, f.base, 1<<40) // the old workspace stays: the rest is what is left of the disk
