@@ -2,8 +2,8 @@
 
     python3 -B -m unittest discover -s tools/lab -p 'test_evidence_scrub_review4.py' -v
 
-A test marked expectedFailure is a gap: neither found nor named, by the tool or by its head. Its
-number (H1 to H4) is the condition's in REVIEW-evidence-scrub.md, part 4.
+H1 to H4 are the numbers of the conditions in REVIEW-evidence-scrub.md, part 4. They were gaps
+when these tests were written: neither found nor named, by the tool or by its head.
 """
 from pathlib import Path
 import sys
@@ -13,7 +13,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import evidence_scrub as scrub  # noqa: E402
 from test_evidence_scrub_review2 import MAC, SERIAL, UUID, scanned  # noqa: E402
 
-gap = unittest.expectedFailure
 RED, OFF = '\x1b[31m', '\x1b[0m'
 
 
@@ -59,7 +58,6 @@ class Colours(unittest.TestCase):
 
 
 class Serials(unittest.TestCase):
-    @gap
     def test_one_more_character_behind_a_short_label(self):
         """H3: a second word of one capital letter or digit; the head names words with small letters only."""
         for text, rest in (('serial: MADE7 X', ' X'), ('sn: MADE7X12 7', ' 7')):
@@ -67,7 +65,6 @@ class Serials(unittest.TestCase):
                 got, looks = scanned(text)[0]
                 self.assertTrue(not got.endswith(rest) or looks, got)
 
-    @gap
     def test_an_escaped_quote_behind_a_short_label(self):
         """H3."""
         got, looks = scanned('"serial": "AB\\"CD12"')[0]

@@ -162,6 +162,28 @@ class Values(Base):
             with self.subTest(text=text):
                 self.assertEqual(self.scrubbed(text + '\n', rc=0 if text[:8] == '<serial>' or text == 'Serial Number: <MADE 7X1>' else 1), want + '\n')
 
+    def test_the_last_word_of_one_character(self):
+        for text, want in (('serial: MADE7 X', 'serial: SERIAL-1'), ('sn: MADE7X12 7', 'sn: SERIAL-1'), ('SN:MADE7 X 1 ', 'SN:SERIAL-1 '), ('ser=MADE7 X,size=4096', 'ser=SERIAL-1,size=4096')):
+            with self.subTest(text=text):
+                self.assertEqual(self.scrubbed(text + '\n', rc=1), want + '\n')
+                self.assertIn('a.txt:1: look at this: SERIAL\n', self.out)
+
+    def test_a_quote_inside_a_quoted_number(self):
+        for text, want in (('"serial": "AB\\"CD12", "n": 1', '"serial": "SERIAL-1", "n": 1'), ('"serial_number":"AB\\"CD12","n":1', '"serial_number":"SERIAL-1","n":1'),
+                           ("SERIAL='AB\\'CD12' SIZE='1'", "SERIAL='SERIAL-1' SIZE='1'"), ('smbios.system.serial="AB\\"-12"', 'smbios.system.serial="SERIAL-1"'),
+                           ('{"m":"{\\"serial\\":\\"AB\\\\\\"CD12\\"}"}', '{"m":"{\\"serial\\":\\"SERIAL-1\\"}"}')):
+            with self.subTest(text=text):
+                self.assertEqual(self.scrubbed(text + '\n', rc=1), want + '\n')
+                self.assertIn('a.txt:1: look at this: SERIAL\n', self.out)
+
+    def test_a_table_needs_a_labelled_line(self):
+        """The head says so."""
+        table = 'NAME SERIAL\nada0 %s\n' % SERIAL
+        self.assertEqual(self.scrubbed(table), table)
+        self.assertRegex(self.out.replace('\n  ', ' '), 'only in a table')
+        self.put('ada0: Serial Number %s\n' % SERIAL, 'dmesg')
+        self.assertEqual(self.scrubbed(table), 'NAME SERIAL\nada0 SERIAL-1\n')
+
     def test_columns_behind_a_short_label_stay(self):
         for text, want, rc in (('sn=%s 5400 RPM', 'sn=SERIAL-1 5400 RPM', 1), ('SN:%s X12', 'SN:SERIAL-1 X12', 1), ('sn=%s ' + MAC, 'sn=SERIAL-1 MAC-1', 0),
                                ('serial: %s on ada0', 'serial: SERIAL-1 on ada0', 0), ('SERIAL="%s" SIZE="1"', 'SERIAL="SERIAL-1" SIZE="1"', 0),

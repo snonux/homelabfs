@@ -251,7 +251,8 @@ NO_SERIAL = re.compile(r'(?i)(?:\(null\)|<?no string>?|none|null|n/?a|unknown|em
 UNQUOTED = re.compile(r'[^\n\r"<]{0,%d}' % LONGEST)
 TOKEN = re.compile(r'[^\s,;"\'<>|{}\[\]()]{0,%d}' % LONGEST)
 ANGLED = re.compile(r'<([^<>\n]{1,%d})>' % LONGEST)
-QUOTED = {q: re.compile(r'[^%s\n]{0,%d}' % (q, LONGEST)) for q in '"\''}
+# A quote with a letter, a digit, + or - right behind it is a part of the value.
+QUOTED = {q: re.compile(r'(?:[^%s\n]|%s(?=[\w+-])){0,%d}' % (q, q, LONGEST), re.A) for q in '"\''}
 # Where a value without quotes ends for sure, and where it only seems to.
 ENDS = re.compile(r'[ \t,;]+(?=[\w.%-]+=)|[ \t]+(?=[A-Za-z][\w.-]*:(?:[ \t]|$))|[ \t]{2,}(?=[A-Za-z][\w .-]{0,40}[:=])|[ \t]*[|}\]]', re.A)
 SEEMS = re.compile(r'[,;]|[ \t]+\(|[ \t]+(?=[a-z]{3,}\b|[A-Z][a-z]+(?: [A-Za-z]+){0,2}:)', re.A)
@@ -267,7 +268,7 @@ GLUED = re.compile(r'(?!</|[,;][\w.%-]+=|["\'][,:}\])]|[,:]["\'])[^\s0-9A-Za-z]{
 def glued(v, a, b):
     """Whether something other than a blank follows directly behind v[a:b]."""
     if a and v[a - 1] in '"\'' and v[b:b + 1] == v[a - 1]:
-        return v[b + 1:b + 2].isalnum()
+        return False  # value_at has looked behind it
     return bool(GLUED.match(v, b))
 
 
@@ -289,7 +290,7 @@ def value_at(v, at, whole=False, wwn=False):
         return *m.span(1), False
     if first in QUOTED:
         end = QUOTED[first].match(v, at + 1).end()
-        return *trimmed(v, at + 1, end), v[end:end + 1] != first
+        return *trimmed(v, at + 1, end), v[end:end + 1] != first or first in v[at + 1:end]
     if first == '<':
         m = ANGLED.match(v, at)
         if m or v[at + 1:at + 2] in ('<', '"', "'"):
@@ -325,7 +326,8 @@ def serial(v, a, b, doubt=False, quote='', end=None):
 
 # Behind a short label only words of digits and capital letters are taken for a number of several words.
 CAPITALS = re.compile(r'[0-9A-Z][0-9A-Z-]{0,40}(?:[ \t]+[0-9A-Z][0-9A-Z-]{0,40}){1,5}(?![\w.:=+-])')
-ONE_MORE = re.compile(r'[ \t]+[0-9A-Z-]{2,40}(?![\w.:=+-])')
+ONE_MORE = re.compile(r'[ \t]+[0-9A-Z-]{1,40}(?![\w.:=+-])')
+CHARACTERS = re.compile(r'(?:[ \t]+[0-9A-Z](?![^\s,;])){1,5}')  # too short for a column
 
 
 def short_serial(v, at, quote):
@@ -343,7 +345,8 @@ def short_serial(v, at, quote):
     one = re.fullmatch(r'[\w.+:-]+', text, re.A)
     if len(text) < 5 or not (one or closed or m):
         return a, b, 'SERIAL', None, False, ''
-    return serial(v, a, b, not one or not closed and bool(ONE_MORE.match(v, b)), quote)
+    more = None if closed else CHARACTERS.match(v, b)
+    return serial(v, a, more.end() if more else b, not one or not closed and bool(ONE_MORE.match(v, b)), quote)
 
 
 def continued(v, b):
