@@ -3,13 +3,16 @@ package sequencer_test
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/origintxn"
+	"git.buetow.org/homelabfs/internal/replication/memory"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 )
 
@@ -19,9 +22,9 @@ type roomSource struct {
 	kept int
 }
 
-func (s *roomSource) Reserve(frames int) (func(), error) {
-	s.kept += frames
-	return func() { s.kept -= frames }, nil
+func (s *roomSource) KeepRun(r segment.RunRoom) (func(), error) {
+	s.kept += r.Frames
+	return func() { s.kept -= r.Frames }, nil
 }
 
 // syncedLog knows which frames of an origin are on its disk.
@@ -213,6 +216,7 @@ func (x *mixed) reorder(first, other sequencer.Ledger) {
 	}
 	a := origintxn.NewPlacedStreams(launchA, x.journal, x.machine.PlaceFrame)
 	x.mem[launchA], x.org[launchA] = origintxn.NewMemory(a, x.authority), origintxn.NewOrigin(a, frameLog{})
+	x.sharePhases(launchA)
 	x.seq, err = origintxn.NewSequencer(origintxn.Config{Authority: x.authority, Streams: a, Journals: x.journal, Baseline: sha256.Sum256([]byte("baseline")), Planner: x.plans,
 		Domains: []origintxn.Domain{{ID: uid(81), Kind: record.TxnDomainReader}, {ID: uid(82), Kind: record.TxnDomainCache}}, Order: x.machine, Gate: x.gate})
 	if err != nil {
@@ -221,9 +225,9 @@ func (x *mixed) reorder(first, other sequencer.Ledger) {
 }
 
 // F8: only the old Machine knows that its authority is spent. Built again under it, over
-// the same streams, a second one gives serial 1 a second time, and nothing in the package
-// objects. So part 4b must ask Spent before it lets a Machine go. This test states what
-// is; it changes with 4b if the package itself refuses.
+// the same streams, a second one gives serial 1 a second time. So its owner must ask Spent
+// before it lets a Machine go. Since 4d-3 the memory holder has the order and refuses that
+// grant, so nothing is protected twice.
 func TestReviewOnlySpentKnowsThatSerialsWereGiven(t *testing.T) {
 	x := newMixed(t)
 	x.setup(launchO1)
@@ -237,8 +241,15 @@ func TestReviewOnlySpentKnowsThatSerialsWereGiven(t *testing.T) {
 	}
 	x.session.Nonce = uid(62)
 	x.setup(launchO1)
-	x.settle()
-	first := 0
+	for range 20 {
+		if _, err := x.advance(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(x.failed) == 0 || !errors.Is(x.failed[0], memory.ErrConflict) {
+		t.Fatalf("the memory holder says %v", x.failed)
+	}
+	first, selected := 0, 0
 	for _, l := range x.ledgers {
 		for _, ref := range l.refs {
 			raw, _ := x.frames.Frame(ref)
@@ -249,10 +260,13 @@ func TestReviewOnlySpentKnowsThatSerialsWereGiven(t *testing.T) {
 			if p := grantOf(r); p != nil && p.slot.Serial == 1 {
 				first++
 			}
+			if c, ok := r.Payload.(record.SlotSelection); ok && c.Slot.Serial == 1 {
+				selected++
+			}
 		}
 	}
-	if first != 2 {
-		t.Fatalf("%d grants of serial 1", first)
+	if first != 2 || selected != 1 {
+		t.Fatalf("%d grants and %d certificates of serial 1", first, selected)
 	}
 }
 

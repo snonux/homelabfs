@@ -31,7 +31,9 @@ const (
 // floor, the Promise of every close report and equivalent in the node's own
 // verified origin streams (stream), and one linearizable grant read. Only
 // after StartupReady or StartupRecoveryOnly do Promise and Closed admit the
-// volume. It may be called again (for example after WAITING). The grant read
+// volume. It may be called again, after WAITING with or without an error. Its
+// error is that of this one read; the name of a failure that needs a person
+// stays in Unread and in ErrIncomplete until a read is answered. The grant read
 // runs without the store lock; the floor checks are repeated after it.
 func (s *Store) Startup(ctx context.Context, l Lineage, stream []record.TransitionPromise, grants GrantReader) (StartupState, error) {
 	s.mu.Lock()
@@ -52,7 +54,7 @@ func (s *Store) Startup(ctx context.Context, l Lineage, stream []record.Transiti
 	if st != 0 || err != nil {
 		return st, err
 	}
-	if v.unread != unread {
+	if v.unread != unread && (unread != nil || !waiting) { // a plain wait after a named error answers nothing
 		v.unread = unread
 		s.publish()
 	}

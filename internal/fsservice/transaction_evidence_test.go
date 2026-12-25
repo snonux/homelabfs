@@ -196,8 +196,14 @@ func TestTransactionResumePublishesAMissingAffinity(t *testing.T) {
 		if err := f.reopen(uid(6), uid(8)); err != nil {
 			t.Fatalf("message %d: %v", n, err)
 		}
-		w.drain(nil)
-		if !f.isResumed() {
+		early := func() bool { return f.isResumed() && !f.seq.AffinityOpen() && len(f.sessions) > 0 }
+		w.drain(func(origintxn.Message) bool {
+			if early() {
+				t.Fatalf("message %d: resumed without the affinity", n)
+			}
+			return false
+		})
+		if !f.isResumed() || early() {
 			t.Fatalf("message %d: not resumed", n)
 		}
 		w.register()

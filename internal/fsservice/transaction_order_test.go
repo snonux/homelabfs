@@ -16,7 +16,7 @@ import (
 
 // ordinaryStage plans a chmod of file as the ordinary sequencer does, in the
 // slot behind the visible cut (replication/sequencer Machine.plan).
-func (f *txFixture) ordinaryStage(file fsapi.ObjectID) logicalview.Stage {
+func (f *txFixture) ordinaryStage(file fsapi.ObjectID, operation uint64) logicalview.Stage {
 	f.t.Helper()
 	permissions, err := NewUnixPermissions(uid(419))
 	if err != nil {
@@ -32,7 +32,7 @@ func (f *txFixture) ordinaryStage(file fsapi.ObjectID) logicalview.Stage {
 	}
 	defer func() { _ = o.Close() }()
 	mode := uint16(0o600)
-	p, err := planner.Plan(f.t.Context(), o, txconformance.User, fsapi.Command{Mount: file.Home, Operation: fsapi.Setattr, Object: file, Attributes: fsapi.Attributes{Mode: &mode}}, uid(900), fsapi.ObjectID{})
+	p, err := planner.Plan(f.t.Context(), o, txconformance.User, fsapi.Command{Mount: file.Home, Operation: fsapi.Setattr, Object: file, Attributes: fsapi.Attributes{Mode: &mode}}, uid(operation), fsapi.ObjectID{})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -45,11 +45,10 @@ func (f *txFixture) ordinaryStage(file fsapi.ObjectID) logicalview.Stage {
 		Claim: p.Claim, Intent: p.Intent, Operations: []storage.Operation{p.Operation}}
 }
 
-// The chain uses the closure's slots from its first session on. The view must
-// not give one of them to an ordinary write, before the first publication or
-// after any (review finding C).
+// While a transaction holds the view, it takes no ordinary write; after its protected result
+// it does. That no slot is given twice is the Order's part, not the view's.
 func TestTransactionViewRefusesOrdinaryStages(t *testing.T) {
-	for _, when := range []string{"before the first session", "before the first request", "published, result not protected", "result protected"} {
+	for _, when := range []string{"published, result not protected", "result protected"} {
 		t.Run(when, func(t *testing.T) { ordinaryStageAt(t, when) })
 	}
 }
@@ -60,18 +59,17 @@ func ordinaryStageAt(t *testing.T, at string) {
 	f, w := openLoose(t)
 	before := f.before()
 	file := before.Entries[one("d/f")]
-	refused := func(when string) {
+	staged := func(when string, want error) bool {
 		t.Helper()
 		if when != at {
-			return
+			return false
 		}
-		if _, err := f.view.Stage(t.Context(), f.ordinaryStage(file)); !errors.Is(err, fsapi.Unsupported) {
-			t.Fatalf("an ordinary write in a slot of the chain: %v", err)
+		if _, err := f.view.Stage(t.Context(), f.ordinaryStage(file, 900)); !errors.Is(err, want) {
+			t.Fatalf("an ordinary write: %v", err)
 		}
+		return true
 	}
-	refused("before the first session")
 	w.register()
-	refused("before the first request")
 
 	// Stop with COMPLETE published and TxnResult not protected.
 	c := f.Execute(f.move())
@@ -86,7 +84,7 @@ func ordinaryStageAt(t *testing.T, at string) {
 	if done, shut := f.effect(before); !done || shut || finished(c) || len(after) != 1 {
 		t.Fatalf("done %v, shut %v, answered %v, %d messages", done, shut, finished(c), len(after))
 	}
-	refused("published, result not protected")
+	staged("published, result not protected", fsapi.Busy)
 	if err := f.view.WriteRecovery(t.Context(), &bytes.Buffer{}); !errors.Is(err, fsapi.Busy) {
 		t.Errorf("export before the result is protected: %v", err)
 	}
@@ -99,7 +97,9 @@ func ordinaryStageAt(t *testing.T, at string) {
 	if out := wait(t, c); out.State != fsapi.Committed {
 		t.Fatalf("%+v", out)
 	}
-	refused("result protected")
+	if staged("result protected", nil) {
+		return
+	}
 	var exported bytes.Buffer
 	if err := f.view.WriteRecovery(t.Context(), &exported); err != nil {
 		t.Errorf("export after the result is protected: %v", err)
@@ -134,7 +134,7 @@ func TestTransactionSuccessorHoldsTheReservation(t *testing.T) {
 				held := 0
 				var ordinary logicalview.Stage
 				if abort { // a COMMIT admits no planner yet
-					ordinary = f.ordinaryStage(before.Entries[one("d/f")])
+					ordinary = f.ordinaryStage(before.Entries[one("d/f")], 900)
 				}
 				check := func() {
 					if terminal() {
@@ -145,7 +145,7 @@ func TestTransactionSuccessorHoldsTheReservation(t *testing.T) {
 						t.Fatalf("message %d: exported before the result is protected again: %v", held, err)
 					}
 					if abort {
-						if _, err := f.view.Stage(t.Context(), ordinary); !errors.Is(err, fsapi.Unsupported) {
+						if _, err := f.view.Stage(t.Context(), ordinary); !errors.Is(err, fsapi.Busy) {
 							t.Fatalf("message %d: an ordinary write: %v", held, err)
 						}
 					}
@@ -161,17 +161,14 @@ func TestTransactionSuccessorHoldsTheReservation(t *testing.T) {
 				if err := f.view.WriteRecovery(t.Context(), &bytes.Buffer{}); err != nil {
 					t.Fatal(err)
 				}
-				if !abort {
-					ordinary = f.ordinaryStage(before.Entries[one("d/f")])
-				}
-				if _, err := f.view.Stage(t.Context(), ordinary); !errors.Is(err, fsapi.Unsupported) {
-					t.Fatalf("an ordinary write: %v", err)
-				}
 				// The next request gets the view.
 				c := f.Execute(f.request(2, fsapi.Rename, one("d/s"), two("t/s"), txconformance.User, nil))
 				w.drain(nil)
 				if out := wait(t, c); out.State != fsapi.Committed || f.Err() != nil {
 					t.Fatalf("%+v, %v", out, f.Err())
+				}
+				if _, err := f.view.Stage(t.Context(), f.ordinaryStage(before.Entries[one("d/f")], 901)); err != nil {
+					t.Fatalf("an ordinary write: %v", err)
 				}
 			})
 		}

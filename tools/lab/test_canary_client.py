@@ -341,8 +341,8 @@ class LogAttacks(Local):
             self.write_log(whole)
             self.without({i})
             text = cc.unseal(whole[i].rstrip('\n'))
-            if text.startswith('READ '):  # says nothing about a write
-                self.assertEqual(self.check()['verdict'], 'pass', text)
+            if text.startswith('READ '):  # says nothing about a write, but its CHECK has no result now: what was read?
+                self.assertEqual(self.check()['verdict'], 'unknown', text)
             else:
                 self.assertEqual(self.check()['verdict'], 'fail', text)
 
@@ -724,6 +724,370 @@ class OwnFaults(Local):
         """The helper's own --interval comes first; a later one wins."""
         code, result, _ = self.call('paced', '--rounds', '2', '--interval', '0')
         self.assertEqual((code, result['skipped_rounds']), (0, 0))
+
+
+class Looks(Local):
+    """The second and third look of the review (D1 to D7 in REVIEW-sk5.md), from the tool's side."""
+
+    def failing_add(self, *kinds):
+        real = cc.Log.add
+
+        def add(log, text):
+            if text.startswith(kinds):
+                raise OSError(errno.ENOSPC, 'the log\'s disk is full')
+            real(log, text)
+        return mock.patch.object(cc.Log, 'add', add)
+
+    def test_a_failed_check_stays_fail_when_the_log_cannot_take_it(self):
+        """D1: the file is back at the lifetime's last look, and the log has no FAILED."""
+        real, looks = cc.read_volume, []
+
+        def read(run, a):
+            ledger, files = real(run, a)
+            looks.append(1)
+            if len(looks) == 2:
+                files.pop('f-000002')
+            return ledger, files
+        self.good(1)
+        with mock.patch.object(cc, 'read_volume', read), self.failing_add('FAILED', 'STOP'):
+            code, result, _ = self.paced(4, '--check-every', '3')
+        self.assertEqual((code, result['verdict']), (1, 'fail'), result)
+        self.assertIn('an earlier check in this lifetime failed: f-000002', result['failures'][0])
+        self.assertEqual(len(result['unknown']), 2)  # the periodic check's CHECK has no result, and why
+        self.assertIn('a check (full) began and its result is not in the log', result['unknown'][0])
+        self.assertEqual(result['unknown'][1], 'the log could not take a line: ENOSPC')
+        self.assertNotIn('FAILED', self.log.read_text())
+        self.assertNotEqual(self.paced(1)[0], 2)  # the lock on the log was let go
+
+    def test_a_line_torn_between_two_rounds_is_unknown_for_good(self):
+        self.good(3)
+        with open(self.log, 'a') as f:
+            f.write('FAILED f-0000')
+        self.assertEqual(self.check()['unknown'], ['outside log: line %d was torn between two rounds: what it said is not known' % len(self.log_lines())])
+        code, result, _ = self.paced(2)
+        self.assertEqual((code, result['verdict'], result['complete']), (3, 'unknown', 5))
+        self.assertEqual(self.check()['verdict'], 'unknown')
+
+    def test_a_line_torn_in_a_round_is_the_cut_round_only(self):
+        self.good(3)
+        self.cut_at('create', True)
+        with open(self.log, 'a') as f:
+            f.write('ACK 4 fi')
+        result = self.check()
+        self.assertEqual((result['verdict'], result['cut'], len(result['unknown'])), ('unknown', [4], 1))
+
+    def test_names_that_are_no_text(self):
+        self.assertEqual([cc.shown(n) for n in ('f-000001', '.other', 'a b', 'a\nFAILED x', os.fsdecode(b'\xff'))],
+                         ['f-000001', '.other', "'a b'", "'a\\nFAILED x'", "'\\udcff'"])
+        self.good(2)
+        for name in (b'\xff', b'a\nb'):
+            os.close(os.open(os.fsencode(self.vol) + b'/' + name, os.O_CREAT | os.O_WRONLY))
+        code, result, lines = self.paced(1)
+        self.assertEqual((code, result['verdict'], len(result['failures'])), (1, 'fail', 2))
+        log = cc.Log(str(self.top / 'other.log'), 'LOG')
+        self.addCleanup(log.close)
+        log.add('FAILED %s\nEND 1' % os.fsdecode(b'\xff'))
+        self.assertEqual(cc.unseal((self.top / 'other.log').read_text().splitlines()[-1]), 'FAILED \\udcff\\nEND 1')
+
+    def test_an_error_line_after_the_round_s_end(self):
+        """D4: only the ERR of the round that just ended is the log's own disk."""
+        self.good(2)
+        text = self.log.read_text()
+        self.assertEqual(cc.read_rounds(text + cc.seal('ERR 2 9 EIO'), SEED)[1:], ([], []))
+        self.assertEqual(cc.read_rounds(text + cc.seal('ERR 1 9 EIO'), SEED)[1], ['outside log: a line ERR outside its round'])
+        self.assertEqual(cc.read_rounds(text + cc.seal('ERR x'), SEED)[1], ['outside log: a line ERR outside its round'])
+
+    def test_the_log_itself_is_locked(self):
+        """D3: also without LOG.lock, and by whatever name."""
+        self.good(1)
+        first = cc.Log(str(self.log), 'x')
+        self.addCleanup(first.close)
+        with self.assertRaises(cc.base.Refused):
+            cc.Log(str(self.log), 'x')
+        alias = self.top / 'alias'
+        alias.symlink_to(self.log)
+        for log in (self.log, alias):
+            out = io.StringIO()
+            self.assertEqual(cc.main(['paced', '--dir', str(self.vol), '--log', str(log), '--rounds', '1', '--interval', '0'], out), 2)
+            self.assertIn('another workload holds %s\n' % self.log, out.getvalue())
+        first.close()
+        self.assertEqual(self.paced(1)[0], 0)
+        self.assertFalse((self.top / 'alias.lock').exists())  # one name for the log and what is beside it
+
+    def test_the_kernel_is_asked_for_the_mount(self):
+        """D2: the mount that the names point to must be the one the open directory is on."""
+        fd = os.open(self.vol, os.O_RDONLY)
+        self.addCleanup(os.close, fd)
+        self.assertTrue(cc.mount_id(fd).isdigit())
+        self.assertTrue(cc.on_top(fd, os.path.realpath(self.vol)))
+        info = self.top / 'mountinfo'
+        info.write_text('21 1 0:1 / / rw - xfs disk rw\n35 21 0:2 / /mnt/a rw - nfs s:/ rw\n36 21 0:3 / /mnt/a rw - tmpfs none rw\n')
+        self.assertEqual((cc.picked('/mnt/a/canary', str(info)), cc.picked('/mnt/b', str(info))), (('/mnt/a', '36'), ('/', '21')))
+        real = cc.picked
+        with mock.patch.object(cc, 'picked', lambda path, *info: (real(path, *info)[0], '0')):  # the names point to another mount
+            code, result, _ = self.paced(1)
+        self.assertEqual((code, os.listdir(self.vol), self.log.exists()), (2, [], False))
+        self.assertIn('another mount hides that one', result['refused'])
+        with mock.patch.object(cc, 'mount_id', lambda fd: None):  # a kernel that does not say: no guess
+            self.assertEqual(self.paced(1)[0], 2)
+
+    def test_a_mount_that_hides_the_place_later(self):
+        real, state = cc.one_round, {}
+
+        def one(run, a, log, st):
+            if st['n'] == 2:
+                state['patch'] = mock.patch.object(cc, 'reached', lambda path: False)
+                state['patch'].start()
+                self.addCleanup(state['patch'].stop)
+            return real(run, a, log, st)
+        with mock.patch.object(cc, 'one_round', one):
+            code, result, _ = self.paced(3)
+        self.assertEqual((code, result['verdict'], sorted(os.listdir(self.vol))), (3, 'unknown', ['f-000001', 'ledger']))
+        self.assertIn('moved', result)
+
+    def test_the_identity_beside_the_log(self):
+        """D5: a log that is not shown to be this run's never passes, and nothing is written for it."""
+        self.good(3)
+        beside, text = Path(str(self.log) + '.run'), self.log.read_text()
+        for change, why in ((lambda: beside.write_text('0' * 32 + '\n'), 'the log is of another run than the identity beside it'),
+                            (beside.unlink, 'the run\'s identity beside the log cannot be read: ENOENT')):
+            change()
+            self.assertEqual((self.check()['verdict'], self.check()['unknown']), ('unknown', [why]))
+            for args in ((), ('--resume',)):
+                code, result, _ = self.paced(1, *args)
+                self.assertEqual((code, result['verdict'], self.log.read_text()), (3, 'unknown', text))
+        (self.vol / 'f-000003').unlink()
+        self.assertEqual(self.check()['verdict'], 'fail')  # a loss is still told
+
+    def hide(self, *hidden, times=10**6):
+        real, left = cc.list_names, [times]
+
+        def names(fd):
+            left[0] -= 1
+            return [n for n in real(fd) if n not in hidden] if left[0] >= 0 else real(fd)
+        return mock.patch.object(cc, 'list_names', names), left
+
+    def test_a_list_alone_never_says_missing(self):
+        """D6: by its name too; if the two differ, again, and then it is not known."""
+        self.good(4)
+        text = self.log.read_text()
+        patch, left = self.hide('f-000003')
+        with patch, mock.patch.object(cc.time, 'sleep') as sleep:
+            result = self.check()
+        self.assertEqual((result['verdict'], 10**6 - left[0], sleep.call_count), ('unknown', cc.LOOKS, cc.LOOKS - 1))
+        self.assertEqual(result['unknown'], ['f-000003: the list of the directory does not show it, an open by its name finds it'])
+        patch, left = self.hide('ledger')
+        with patch, mock.patch.object(cc.time, 'sleep'):
+            self.assertEqual((self.check()['verdict'], self.check()['unreadable']), ('unknown', True))
+            self.assertEqual((self.paced(1)[0], self.log.read_text()), (3, text))  # no write on a volume that cannot be read
+        patch, left = self.hide('ledger', 'f-000002', times=cc.LOOKS - 1)
+        with patch, mock.patch.object(cc.time, 'sleep'):
+            self.assertEqual(self.check()['verdict'], 'pass')
+        (self.vol / 'f-000002').unlink()
+        patch, left = self.hide('f-000002', 'f-000003', times=1)
+        with patch, mock.patch.object(cc.time, 'sleep'):
+            result = self.check()
+        self.assertEqual(result['failures'], ['f-000002 was acknowledged and is missing from the volume'])
+
+    def test_no_look_by_name_when_the_list_is_whole(self):
+        """The cost of a check stays what was measured: one read for each name."""
+        self.good(4)
+        code, result, lines = self.call('check')
+        self.assertEqual(sum(' read-direct ' in line for line in lines), 5, lines)
+        self.assertEqual(sum(' list ' in line for line in lines), 1)
+
+    def test_the_client_s_own_names(self):
+        """D7: .nfsXXXX is no foreign file: unknown while it is there, never FAILED."""
+        self.good(2)
+        own = self.vol / '.nfs000000000000002a00000001'
+        own.write_bytes(cc.content(SEED, 1))
+        self.assertEqual(self.check()['unknown'], ['%s is the client\'s own name of a removed file that is still open' % own.name])
+        code, result, _ = self.paced(2, '--check-every', '1')
+        self.assertEqual((code, result['verdict'], result['lifetime_rounds']), (3, 'unknown', 1))
+        self.assertNotIn('FAILED', self.log.read_text())
+        own.unlink()
+        self.assertEqual(self.check()['verdict'], 'pass')
+        for name in ('.nfs', '.nfs0000', '.nfsXYZ0000000000', 'x.nfs000000000000002a00000001', '.nfs000000000000002a00000001x'):
+            (self.vol / name).write_bytes(b'x')
+            self.assertEqual(self.check()['failures'], ['%s is on the volume and belongs to no round' % name])
+            (self.vol / name).unlink()
+
+
+class CheckLine(Local):
+    """The review's last look (D8 to D10 in REVIEW-sk5.md), from the tool's side."""
+
+    def texts(self):
+        return [cc.unseal(line.rstrip('\n')) for line in self.log_lines()]
+
+    def test_a_check_line_goes_before_each_check_and_read_back(self):
+        self.good(3)
+        flag = self.top / 'read-only'
+        flag.touch()
+        self.assertEqual(self.paced(2, '--check-every', '1', '--read-only-flag', str(flag))[0], 0)
+        kinds = [t.split()[0] + (' ' + t.split()[1] if t.startswith('CHECK ') else '') for t in self.texts()[1:]]
+        self.assertEqual(kinds[-12:], ['START'] + ['CHECK read', 'READONLY', 'CHECK full', 'CHECKED'] * 2 + ['CHECK full', 'CHECKED', 'STOP'])
+        for i, kind in enumerate(kinds):
+            if kind.startswith('CHECK '):
+                self.assertIn(kinds[i + 1], ('READ', 'READONLY', 'CHECKED'), i)
+            if kind in ('READ', 'READONLY', 'CHECKED'):
+                self.assertTrue(kinds[i - 1].startswith('CHECK '), i)
+        self.assertEqual(self.texts()[-2], 'CHECKED pass')
+
+    def test_a_check_without_its_result_is_unknown_for_good(self):
+        """A kill, or a log that takes no more, between the line and the answer."""
+        for line in ('CHECK full', 'CHECK read 2'):
+            self.setUp()
+            self.good(3)
+            with open(self.log, 'a') as f:
+                f.write(cc.seal(line))
+            self.assertEqual(self.check()['unknown'], ['outside log: line %d: a check (%s) began and its result is not in the log' % (len(self.log_lines()), line[6:])])
+            code, result, _ = self.paced(2)
+            self.assertEqual((code, result['verdict'], result['complete'], len(result['unknown'])), (3, 'unknown', 5, 1))
+            self.assertEqual(self.check()['verdict'], 'unknown')
+
+    def test_no_check_runs_when_its_line_cannot_be_written(self):
+        real = cc.Log.add
+
+        def add(log, text):
+            if text.startswith('CHECK full'):
+                raise OSError(errno.ENOSPC, 'the log\'s disk is full')
+            real(log, text)
+        with mock.patch.object(cc.Log, 'add', add), mock.patch.object(cc, 'full_check', side_effect=AssertionError('a check ran')):
+            code, result, _ = self.paced(4, '--check-every', '2')
+        self.assertEqual((code, result['verdict'], result['lifetime_rounds']), (3, 'unknown', 2))
+        self.assertEqual(result['unknown'], ['the log could not take the line before a check, so no check ran', 'the log could not take a line: ENOSPC'])
+        self.assertEqual(self.check()['verdict'], 'pass')  # nothing was looked at, so nothing is owed
+
+    def test_a_read_back_is_not_made_when_its_line_cannot_be_written(self):
+        real = cc.Log.add
+
+        def add(log, text):
+            if text.startswith('CHECK read'):
+                raise OSError(errno.EROFS, 'the log\'s disk is read-only')
+            real(log, text)
+        with mock.patch.object(cc.Log, 'add', add), mock.patch.object(cc, 'read_name', side_effect=AssertionError('a read')):
+            code, result, _ = self.paced(3)
+        self.assertEqual((code, result['verdict'], result['error']), (3, 'unknown', 'EROFS'))
+        self.assertEqual(self.check()['cut'], [2])
+
+    def test_a_wrong_read_back_is_in_the_result_when_the_log_takes_no_more(self):
+        self.good(3)
+        add, older = cc.Log.add, cc.read_older
+
+        def full(log, text):
+            if text.startswith(('BAD', 'CHECK full', 'STOP')):
+                raise OSError(errno.ENOSPC, 'the log\'s disk is full')
+            add(log, text)
+
+        def read(run, a, log, st, tag):
+            with mock.patch.object(cc, 'read_name', lambda a, name: b'\0' * cc.SIZE):
+                return older(run, a, log, st, tag)
+        with mock.patch.object(cc.Log, 'add', full), mock.patch.object(cc, 'read_older', read):
+            code, result, _ = self.paced(1)
+        self.assertEqual((code, result['verdict']), (1, 'fail'), result)
+        self.assertEqual(result['failures'], ['%s was read back with other bytes than were written' % result['bad']])
+        self.assertNotIn('BAD', self.log.read_text())
+        self.assertEqual(self.check()['verdict'], 'unknown')  # the CHECK has no result: not a pass
+
+    def test_a_check_beside_a_workload_that_is_checking(self):
+        """The CHECK at the log's end is not the reader's own: it cannot know the result."""
+        self.good(3)
+        seen = []
+        real = cc.full_check
+
+        def full(run, a):
+            v = real(run, a)
+            if a.workload == 'paced':
+                seen.append(self.check()['verdict'])
+            return v
+        with mock.patch.object(cc, 'full_check', full):
+            self.assertEqual(self.paced(1)[0], 0)
+        self.assertEqual((seen, self.check()['verdict']), (['unknown'], 'pass'))
+
+    def damaged(self, text, at, count=1):
+        lines = text.splitlines(keepends=True)
+        return ''.join(lines[:at] + ['x' + line[1:] for line in lines[at:at + count]] + lines[at + count:])
+
+    def test_damaged_lines_in_a_row(self):
+        """D9: before a START or at the log's end they were torn; anywhere else they are damage."""
+        self.good(2)
+        self.paced(2)
+        text, lines = self.log.read_text(), self.texts()
+        start = max(i for i, t in enumerate(lines) if t.startswith('START '))
+        for at, count, want in ((start - 2, 2, 'unknown'), (start - 1, 1, 'unknown'), (len(lines) - 2, 2, 'unknown'), (len(lines) - 1, 1, 'unknown'),
+                                (start - 3, 2, 'fail'), (start + 1, 1, 'fail'), (start - 2, 3, 'fail'), (2, 1, 'fail'), (0, 1, 'fail')):
+            self.log.write_text(self.damaged(text, at, count))
+            self.assertEqual(self.check()['verdict'], want, (at, count))
+        self.log.write_text(text[:5])
+        self.assertEqual(self.check()['verdict'], 'fail')  # a torn first line does not explain what is on the volume
+
+    def test_the_line_break_and_the_start_are_one_write(self):
+        self.good(2)
+        with open(self.log, 'a') as f:
+            f.write('STO')
+        writes, real = [], os.write
+
+        def write(fd, data):
+            writes.append(bytes(data))
+            return real(fd, data)
+        with mock.patch.object(cc.os, 'write', write):
+            self.paced(1)
+        first = next(w for w in writes if b'START ' in w)
+        self.assertTrue(first.startswith(b'\nSTART '), first)
+        self.assertNotIn(b'\n', writes[:writes.index(first)])
+
+    def test_a_header_that_never_got_whole(self):
+        """The first start's disk was full: nothing was ever written to the volume."""
+        self.log.write_text('LOG 2 hfs-c')
+        Path(str(self.log) + '.run').write_text('0' * 32 + '\n')
+        result = self.check()
+        self.assertEqual((result['verdict'], result['failures']), ('unknown', []))
+
+    def gone(self, name, error):
+        names, read = cc.list_names, cc.read_name
+
+        def reads(a, n):
+            if n == name:
+                raise OSError(error, 'attack')
+            return read(a, n)
+        return mock.patch.multiple(cc, list_names=lambda fd: [n for n in names(fd) if n != name], read_name=reads)
+
+    def test_gone_is_proven_by_a_directory_opened_anew(self):
+        """D10: not in the list and stale by its name. A lifetime holds an old directory; `check` opens it anew."""
+        self.good(4)
+        with self.gone('f-000003', errno.ESTALE), mock.patch.object(cc.time, 'sleep'):
+            result = self.check()
+            self.assertEqual(result['failures'], ['f-000003 was acknowledged; a directory opened anew does not list it and it cannot be opened: ESTALE'])
+            code, held, _ = self.paced(1, '--check-every', '1')
+        self.assertEqual((code, held['verdict']), (3, 'unknown'))
+        self.assertNotIn('FAILED', self.log.read_text())
+        for error in (errno.EIO, errno.EACCES):
+            with self.gone('f-000003', error), mock.patch.object(cc.time, 'sleep'):
+                result = self.check()
+            self.assertEqual((result['verdict'], result['unknown']),
+                             ('unknown', ['f-000003 cannot be read: %s by its name, and the list of the directory does not show it' % errno.errorcode[error]]))
+        with self.gone('ledger', errno.ESTALE), mock.patch.object(cc.time, 'sleep'):
+            self.assertIn('the ledger was acknowledged; a directory opened anew does not list it', self.check()['failures'][0])
+
+    def test_wrong_bytes_behind_a_list_that_lacks_the_name(self):
+        self.good(4)
+        (self.vol / 'f-000003').write_bytes(b'\0' * cc.SIZE)
+        names = cc.list_names
+        with mock.patch.object(cc, 'list_names', lambda fd: [n for n in names(fd) if n != 'f-000003']), mock.patch.object(cc.time, 'sleep'):
+            self.assertEqual(self.check()['failures'], ['f-000003 is not what was written'])
+
+    def test_the_client_s_own_name_holds_what_the_run_wrote(self):
+        self.good(10)
+        own = self.vol / '.nfs000000000000002a00000001'
+        for data, want in ((cc.content(SEED, 1), 'unknown'), (cc.content(SEED, 9), 'unknown'), (b'foreign', 'fail'), (cc.content(SEED, 11), 'fail'),
+                           (cc.content('other', 1), 'fail'), (b'', 'fail')):
+            own.write_bytes(data)
+            self.assertEqual(self.check()['verdict'], want, data[:8])
+        own.unlink()
+        for name in ('.nfs000000000000002a0000000', '.nfs000000000000002a000000011', '.nfs000000000000002A00000001'):
+            (self.vol / name).write_bytes(cc.content(SEED, 1))
+            self.assertEqual(self.check()['verdict'], 'fail', name)
+            (self.vol / name).unlink()
 
 
 class Judge(unittest.TestCase):

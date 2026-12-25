@@ -208,6 +208,10 @@ func (w *wire) value(v reflect.Value, tag string) {
 				continue
 			}
 			w.value(v.Field(i), tag)
+			if w.err != nil {
+				w.err = inStepField(t, t.Field(i).Name, w.err)
+				return
+			}
 		}
 		if w.err == nil {
 			w.err = validate(v.Interface())

@@ -418,8 +418,7 @@ func TestCheckReadReplyPerKind(t *testing.T) {
 }
 
 func FuzzDecodeControl(f *testing.F) {
-	fixture := newControlFixture(f)
-	for _, c := range append(fixture.all(), fixture.transactions()...) {
+	for _, c := range append(controlsBefore(f), steps(f)...) {
 		b, err := EncodeControl(c)
 		if err != nil {
 			f.Fatal(err)

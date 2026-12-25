@@ -14,6 +14,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/origintxn"
+	"git.buetow.org/homelabfs/internal/replication/memory"
 	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/txconformance"
 )
@@ -267,6 +268,13 @@ func TestThirdReviewSecondHolderOfOneLaunch(t *testing.T) {
 				defer f.mu.Unlock()
 				a := f.lineage[0]
 				f.memory = origintxn.NewMemory(origintxn.NewStreams(a.OwnerPartner, f.config.Journals), a)
+				order, err := memory.NewOneOrder(a.OwnerPartner, a, f.config.Baseline, nil)
+				if err == nil {
+					err = f.memory.Share(order, f.config.Baseline)
+				}
+				if err != nil {
+					t.Error(err)
+				}
 			}
 			return false
 		}

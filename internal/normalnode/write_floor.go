@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -37,6 +38,8 @@ type diskRoom struct {
 	ask SpaceSource
 	// slot is what one granted write may need here.
 	slot uint64
+	// run is what the run that has the closure may still need (RunGate).
+	run atomic.Uint64
 }
 
 func newDiskRoom(ask SpaceSource, l logicalview.Limits) *diskRoom {
@@ -55,7 +58,7 @@ func slotBytes(l logicalview.Limits) uint64 {
 // kept is what must stay free for the writes that were granted. Whatever can wait stops there:
 // the copies of other nodes' frames and the receiver's checkpoints, but for what a trim
 // waits for (trimFrame).
-func (d *diskRoom) kept() uint64 { return floorSlots * d.slot }
+func (d *diskRoom) kept() uint64 { return floorSlots*d.slot + d.run.Load() }
 
 // floor is what must be free for a new write: what is kept, and as much again. So the copies of
 // what was granted before do not stop as soon as new writes do.
@@ -63,7 +66,27 @@ func (d *diskRoom) floor() uint64 {
 	if d == nil {
 		return 0
 	}
-	return 2 * d.kept()
+	return 2*floorSlots*d.slot + d.run.Load()
+}
+
+// holdRun is begin for a run of the phase engine with so many frames and bytes at most in
+// all of A's streams together. It holds their room until dropRun.
+func (d *diskRoom) holdRun(ctx context.Context, frames, bytes int) error {
+	if d == nil {
+		return nil
+	}
+	d.run.Store(uint64(frames)*floorFrameDisk + uint64(bytes))
+	err := d.begin(ctx, 1)
+	if err != nil {
+		d.dropRun()
+	}
+	return err
+}
+
+func (d *diskRoom) dropRun() {
+	if d != nil {
+		d.run.Store(0)
+	}
 }
 
 // begin refuses a new write, with n in all whose grant may still come. An unknown space refuses
@@ -116,7 +139,7 @@ func (d *diskRoom) sparesTrim(ctx context.Context, f trimFrame) bool {
 		return true
 	}
 	s, err := d.ask(ctx)
-	return err == nil && s.Free >= d.slot+uint64(f)*smallFile
+	return err == nil && s.Free >= d.slot+d.run.Load()+uint64(f)*smallFile
 }
 
 // sparesCheckpoint is spares for a receiver checkpoint of this node. awaited: a trim waits for it.

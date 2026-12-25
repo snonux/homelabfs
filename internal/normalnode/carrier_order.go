@@ -2,6 +2,7 @@ package normalnode
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -65,15 +66,16 @@ func (s *SessionCarrier) phaseFrame(ctx context.Context, l carrierLink, frame []
 	return true, e.Frame(ctx, l.launch, frame, orderSender{s, l})
 }
 
-// SendPhase sends a message of this node's phase engine to m.To (orderwire.End.Send).
+// SendPhase sends a message of this node's phase engine to m.To (orderwire.End.Send). If
+// there is no session, that is an error, but what A sends goes over the next one.
 func (s *SessionCarrier) SendPhase(ctx context.Context, m origintxn.Message) error {
-	l, err := s.link(m.To)
-	if err != nil {
-		return err
-	}
 	e := s.orderEnd()
 	if e == nil {
 		return fmt.Errorf("%w: no one order here", ErrNotReady)
+	}
+	l, err := s.link(m.To)
+	if err != nil {
+		return errors.Join(err, e.Send(ctx, m, nil))
 	}
 	return e.Send(ctx, m, orderSender{s, l})
 }

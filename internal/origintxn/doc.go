@@ -26,9 +26,10 @@
 //     kind 3 grants only (memory.parseGrant refuses a fragment that encloses
 //     a phase grant), and this task may not change them. The package
 //     therefore carries its own phase-capable A, O and M with the same
-//     contracts and frames (kinds 4-7 and 11 are unchanged). An ordinary
-//     operation enters the same chain through SubmitOrdinary with a grant
-//     its own pipeline builds; folding both into one runtime sequencer is W7;
+//     contracts and frames (kinds 4-7 and 11 are unchanged);
+//   - the engine has no serials of its own: Config.Order gives out the slots, and
+//     sequencer.Machine is the only one a daemon may use. Alone serves tests and
+//     the simulator, and only under it does SubmitOrdinary take an operation;
 //   - A builds every phase grant from the Planner's single resolution, so O
 //     sends no phase content: no HFSNCTL kind is allocated, and the original
 //     request, a cancel and a retry travel as the caller's messages;

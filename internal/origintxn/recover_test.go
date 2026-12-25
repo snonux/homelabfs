@@ -260,6 +260,7 @@ func TestSuccessorTakesOnlyItsOwnHistory(t *testing.T) {
 	other.ManifestVersion++
 	w.a = next
 	cfg := Config{Authority: other, Streams: w.org[w.la].streams, Journals: w.journals, Planner: w.planner, Domains: w.domains}
+	w.alone(&cfg, r.generation)
 	if _, err := NewSuccessor(cfg, r); !errors.Is(err, ErrRole) {
 		t.Fatalf("another authority: %v", err)
 	}

@@ -64,7 +64,8 @@ type RecoveryState struct {
 	NextHandle        fsapi.OpenHandle
 	Sources           []record.SourceCoverage
 	Frontiers         Frontiers
-	// TransactionOrder keeps ordinary candidates out of the restored view too.
+	// TransactionOrder marks the state of a view whose transactions had an order of their
+	// own. Nobody writes it any more, and Restore refuses it.
 	TransactionOrder bool `json:",omitempty"`
 	// NamelessEnd is Config.NamelessEnd of the view, for all its versions. It stands here
 	// alone: the images have it in memory, and their catalogs do not.
@@ -191,7 +192,7 @@ func (w *boundedWriter) Write(p []byte) (int, error) {
 }
 
 func (s *Store) recoveryState() RecoveryState {
-	state := RecoveryState{Version: 1, Authority: s.hash, Generation: s.config.Generation, Sources: s.config.Sources, Frontiers: s.frontiers, NextHandle: s.nextHandle, TransactionOrder: s.chained, NamelessEnd: s.config.NamelessEnd}
+	state := RecoveryState{Version: 1, Authority: s.hash, Generation: s.config.Generation, Sources: s.config.Sources, Frontiers: s.frontiers, NextHandle: s.nextHandle, NamelessEnd: s.config.NamelessEnd}
 	for i, v := range s.versions {
 		if v == s.selected {
 			state.Selected = i
@@ -229,8 +230,8 @@ func (s *Store) restoreState(ctx context.Context, state RecoveryState) error {
 	if state.NamelessEnd != s.config.NamelessEnd {
 		return ErrNamelessEnd
 	}
-	if state.NamelessEnd && state.TransactionOrder {
-		return errNamelessTransactions
+	if state.TransactionOrder {
+		return fmt.Errorf("%w: the state of a view whose transactions had an order of their own", fsapi.Unsupported)
 	}
 	if state.Version != 1 || state.Authority != s.hash || len(state.Versions) < 1 || len(state.Versions) > l.Versions || state.Selected < 0 || state.Selected >= len(state.Versions) || state.Visible < 0 || state.Visible >= len(state.Versions) || len(state.Claims) > l.Claims || len(state.Identities) > l.ledger() || len(state.Used) > l.ledger() || len(state.Allocations) > l.ledger() || len(state.Handles) > l.Handles || len(state.Sources) > l.Dependencies || len(state.Frontiers.Sources) > l.Dependencies {
 		return fsapi.Invalid
@@ -284,9 +285,6 @@ func (s *Store) restoreState(ctx context.Context, state RecoveryState) error {
 		claims[c.Stage.Claim] = cloneClaim(c)
 	}
 	var pendingCandidate *pending
-	if state.Pending != nil && state.TransactionOrder {
-		return fsapi.Stale // the chain admits no ordinary candidate
-	}
 	if state.Pending != nil {
 		c, ok := claims[state.Pending.Claim]
 		if !ok {
@@ -383,7 +381,6 @@ func (s *Store) restoreState(ctx context.Context, state RecoveryState) error {
 	s.selected = selected
 	s.visible = visible
 	s.pending = pendingCandidate
-	s.chained = state.TransactionOrder
 	s.claims = claims
 	s.ledger = known
 	s.handles = handles

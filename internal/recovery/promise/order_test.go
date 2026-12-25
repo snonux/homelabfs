@@ -278,8 +278,8 @@ func TestRefusalWhateverTheOrder(t *testing.T) {
 }
 
 // A promise that was refused for its registry revision stays refused when the
-// next start finds the attempt's own reservation in etcd and writes it as a
-// counter floor. The bound is the revision of the promise that is kept.
+// next start finds the attempt's own grant in etcd (Allocate or Activate wrote
+// it; a reservation alone writes none) and writes it as a counter floor. The bound is the revision of the promise that is kept.
 func TestLowRevisionAtACounterFloor(t *testing.T) {
 	both := authority(1, vol1, vol2)
 	for _, kept := range []record.UUID{vol1, vol2} { // the other volume holds no promise

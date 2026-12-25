@@ -18,9 +18,8 @@ type Memory struct {
 	out       []Message
 	lost      bool
 	sealed    bool
-	order     *memory.OneOrder
-	shared    bool
-	ended     func() // Lose or Seal; nil: nobody asks (Partner)
+	order     *memory.OneOrder // nil until Share
+	ended     func()           // Lose or Seal; nil: nobody asks (Partner)
 }
 
 // holding is what M retains for one grant, and the acceptances it emitted.
@@ -33,23 +32,23 @@ type holding struct {
 	selection            []byte
 }
 
-// NewMemory returns the memory holder of streams' launch under authority.
+// NewMemory returns the memory holder of streams' launch under authority. It takes no
+// grant before Share.
 func NewMemory(streams *Streams, authority record.NormalAuthority) *Memory {
-	return &Memory{streams: streams, authority: authority, held: map[record.NormalRef]*holding{}, order: memory.PhasesAlone(streams.self, authority)}
+	return &Memory{streams: streams, authority: authority, held: map[record.NormalRef]*holding{}}
 }
 
-// Share makes the order that this holder checks the one of the node's ordinary memory
-// role too, before the first grant. The phases then come from an Order (order.go), and
-// B learns A's certificates before each grant (OneOrder.Learn).
+// Share gives this holder the order that it checks, which is the one of the node's ordinary
+// memory role too. B learns A's certificates before each grant (OneOrder.Learn).
 func (m *Memory) Share(o *memory.OneOrder, baseline record.Hash) error {
 	hash, err := record.NormalAuthorityHash(m.authority)
 	if err != nil {
 		return err
 	}
-	if m.lost || m.sealed || m.shared || !m.order.Empty() || !o.Binds(m.streams.self, hash, baseline) {
+	if m.lost || m.sealed || m.order != nil || !o.Binds(m.streams.self, hash, baseline) {
 		return ErrRole
 	}
-	m.order, m.shared = o, true
+	m.order = o
 	return nil
 }
 
@@ -107,7 +106,7 @@ func (m *Memory) Handle(msg Message) error {
 	if m.sealed {
 		return ErrSealed
 	}
-	if msg.To != m.streams.self {
+	if msg.To != m.streams.self || m.order == nil {
 		return ErrRole
 	}
 	switch msg.Kind {

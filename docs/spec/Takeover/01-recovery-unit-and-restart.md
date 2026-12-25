@@ -436,7 +436,9 @@ The old lifetime's rights end only with all four of these facts:
      `INSTALLING`, and confirms the revocation on that session.
 
    This uses no new message: the incarnation is already in the handshake, and
-   the confirmation is the session reaching recovery-only state.
+   the confirmation is the session reaching recovery-only state. The
+   [takeover session](12-participant-messages.md#the-takeover-session) is another
+   one and confirms no revocation.
 
    **Whom `EXCLUDING` waits for.** The successor knows A only after discovery,
    so before full exclusion it narrows the peer set from **hints that do not

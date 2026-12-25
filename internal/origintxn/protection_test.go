@@ -154,7 +154,7 @@ func TestCommittedTransactionIsProvenFromItsOwnSlots(t *testing.T) {
 				t.Fatalf("second: %v", err)
 			}
 			plan, _ := r.planner.Plan(record.TxnID{}, record.OriginalRequest{}, record.Credentials{})
-			if got.ID.Request.Number != 2 || got.Generation != 2 || got.Source != plan.Source || len(got.Domains) != len(r.domains) || got.Complete.Kind != record.TxnCompleteKind ||
+			if got.ID.Request.Number != 2 || got.Generation != 3+12+10 || got.Source != plan.Source || len(got.Domains) != len(r.domains) || got.Complete.Kind != record.TxnCompleteKind ||
 				!reflect.DeepEqual(got.Intent.Arguments, plan.Intent.Arguments) || len(got.Redo) != len(r.v) {
 				t.Fatalf("proven %+v", got)
 			}

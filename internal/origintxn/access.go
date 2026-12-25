@@ -37,6 +37,9 @@ func (s *Sequencer) SessionOpen(session fsapi.SessionID) bool { return s.Session
 // AffinityOpen reports a protected affinity on every member.
 func (s *Sequencer) AffinityOpen() bool { return len(s.affinity) == len(s.members()) }
 
+// AffinityOpening reports that records of the affinity are under way.
+func (s *Sequencer) AffinityOpening() bool { return s.copies > 0 }
+
 // Progress is how far one known request has come. Claimed is false until its
 // claim is protected, by this chain or an earlier one. Stage is zero then and once the reply is terminal.
 // Commit reports a protected COMMIT that is not terminal yet.

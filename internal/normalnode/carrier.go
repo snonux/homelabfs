@@ -218,8 +218,8 @@ func (s *SessionCarrier) LastError() error {
 	return s.lastErr
 }
 
-// settled reports that the inbox is empty and the worker is not dispatching.
-func (s *SessionCarrier) settled() bool {
+// Settled reports that the inbox is empty and the worker is not dispatching.
+func (s *SessionCarrier) Settled() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.inbox) == 0 && len(s.closing) == 0 && !s.busy && !s.orderDue

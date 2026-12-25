@@ -39,6 +39,11 @@ func (m *Machine) AllowRunsWith(t *testing.T, in RunInputs) error {
 	return m.allowRuns(t.Context(), in)
 }
 
+// NewJoined is newJoined.
+func NewJoined(t *testing.T, c Config, in RunInputs, over func(*Machine) error) (*Machine, error) {
+	return newJoined(t.Context(), c, in, over)
+}
+
 // testOrder is the identity of B's order where a test does not build B with Partners.New.
 var testOrder = record.UUID{0xb0, 6: 0x40, 8: 0x80}
 
