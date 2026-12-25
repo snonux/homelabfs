@@ -90,6 +90,29 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      serves if that checkpoint has frames written under the installed authority, which is then the
      successor of the stream's one and began from the recovery of everything before it. A disk that
      cannot say what its checkpoint covers frees nothing: the trim's pass fails.
+   - *Who brings a checkpoint to B's disk* (P4 of the review of slice 3c). Nobody does today. Only the
+     sequencer writes a checkpoint of the closure, and on its own disk. Two frames of A's own stream,
+     which B copies, speak of it: A's release (`SourceRelease`) names the checkpoint's digest and the
+     last frame of A's stream that A let go under it, and A's receiver checkpoint (`NormalFrontier`)
+     has a field for A's durable cut, which no catch-up fills. Neither carries the checkpoint's bytes.
+     B believes neither for its pin: each is A's word about A's disk, and behind A's release A's
+     journal no longer has the frames, so B's copy is then the only journal that does. From such a
+     frame B may take one thing, which digest to fetch; the bytes of that digest on B's own disk are
+     what B can prove. The transfer that would bring them is the resync of a replica (Checkpoints E5,
+     `receiver.AdvanceResync`), which no node drives.
+     So on a B that is not A the pin under an authority ends with that authority only: with a
+     takeover, behind which the successor serves. Until then it grows to its bound.
+     `TestOnlyACheckpointOnBsOwnDiskEndsBsPin` shows both sides with a checkpoint that A's producer
+     wrote: on A's disk alone it frees nothing at B; the same bytes on B's disk end the pin.
+   - *What a full pin ends in, and what the operator sees.* B takes no further frame of A's stream, so
+     A's delivery to B does not converge and A trims nothing that waits for B; C is not held up. B
+     releases nothing, so its ordinary role fills with A's own writes; when it is full B refuses the
+     next one behind A's grant, A's slot stays open, and every writer behind it waits. No answered
+     write is lost and none is shown that was not answered. B's status and B's release say `PIN_FULL`
+     with the bytes and the bound, and B's carrier names the room of its role; A names no wait
+     (`TestAtAFullPinTheRoleFillsAndEveryWriterBehindWaits`). The operator raises the bound of that
+     B and starts it again, or makes a takeover. That A says nothing there is open: A should ask for
+     B's room before the grant (part 8, item 4), and name the wait.
    - B's launch that ends takes the receipts with it; its copy on disk stays. A new launch of B is a B
      that is lost for its roles (part 8, item 4), and its disk is then a journal copy of A like that of any
      other replica: it proves what it has, and its missing end is not a proof of anything.
@@ -209,11 +232,16 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
        (`run_recovery.go`): no recovery starts from a checkpoint yet. So each end of the pin, as
        every trim of a journal under runs, costs the next recovery its proof, never its safety. One
        more reason why no daemon sets runs.
+     - On a B that is not A nothing brings a checkpoint to B's disk, so there the pin ends with the
+       authority only (item 4, P4). A daemon that sets runs needs the resync of a replica first, or
+       it reaches `PIN_FULL` at every B.
      Tests: `TestBPinsItsCopyOfAsStreamFromTheOldestReleasedSlot`,
      `TestTheTrimOfBsCopyOfAsStreamTakesThePin`, `TestACheckpointOfAsClosureOnBsDiskEndsThePin`,
      `TestThePinOfALaunchThatDoesNotKnowEndsAtTheCopysEnd`,
      `TestAFullPinTakesNoFurtherFrameOfAsStream`, `TestAPinIsFullForAFrameThatDoesNotFit`,
-     `TestAtAFullPinBReleasesNothing`; in `internal/replication/receiver`
+     `TestAtAFullPinBReleasesNothing`, `TestAnotherLaunchOfBKeepsTheWholeCopyOfAsStream`,
+     `TestOnlyACheckpointOnBsOwnDiskEndsBsPin`, `TestAtAFullPinTheRoleFillsAndEveryWriterBehindWaits`;
+     in `internal/replication/receiver`
      `TestAPinnedCopyTakesNoNewFrame`.
 
 Open, with the default taken: whether the successor answers a retried own write with the bytes of the

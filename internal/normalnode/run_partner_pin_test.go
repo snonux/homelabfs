@@ -11,6 +11,8 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/replication/memory"
+	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/retention"
 )
 
@@ -438,5 +440,74 @@ func TestAnotherLaunchOfBKeepsTheWholeCopyOfAsStream(t *testing.T) {
 	c := w.nodes[roleC].r
 	if pins, err := c.partnerPins(t.Context(), stream, 1<<20); err != nil || len(pins) != 0 {
 		t.Fatalf("C pins A's stream under the authority of the write: %+v, %v", pins, err)
+	}
+}
+
+// What a full pin ends in, read by the reviewer of slice 3c and shown here. At a full pin B
+// releases nothing, so its ordinary role fills: it has room for so many own writes of A.
+// The next one B refuses by name behind A's grant; that ends the session, A's slot stays
+// open and holds A's Machine, and the write behind it gets no grant either: every writer
+// waits, none is answered and nothing is shown that was not answered.
+//
+// What the operator sees: B's status says PIN_FULL with the bytes and the bound, B's
+// release says PIN_FULL too, and B's carrier names the room of its role. A says nothing
+// (RestartWait is nil): its slot is open, and its origin waits for B. With room in the
+// pin B lets every slot go.
+//
+// Not shown: that the two writes are then answered. This world has no client path, so
+// A's origin, whose session ended with operations in doubt, does not return; and in the
+// worlds with the client path A's view is full before B's role is.
+func TestAtAFullPinTheRoleFillsAndEveryWriterBehindWaits(t *testing.T) {
+	r, disk := ownReleaseWorld(t, 184)
+	disk.set(true)
+	b := r.nodes[roleB].r
+	room := int(b.roles.memoryLimits().Global.Operations / 3)
+	b.pinned.Store(&PartnerPin{Authority: b.hash, Stream: r.streamOfA(), Why: pinUnknown, Bytes: 2, Limit: 1, Full: true})
+	for i := range room {
+		name := fmt.Sprintf("own%d", i)
+		if err := r.published(r.asks(name), name); err != nil {
+			t.Fatalf("write %d of %d that B's role has room for: %v", i, room, err)
+		}
+		if mine, err := b.releaseOwn(); !mine || !errors.Is(err, fsapi.NoSpace) {
+			t.Fatalf("B's release at a full pin: %v, %v", mine, err)
+		}
+	}
+	first, second := r.asks("first"), r.asks("second")
+	for name, w := range map[string]ownAsk{"first": first, "second": second} {
+		if s := w.status(); s.State == origin.Replied || r.shows(name) {
+			t.Fatalf("with B's role full the write %s is %+v, shown %v", name, s, r.shows(name))
+		}
+	}
+	if first.status().Grant == nil || second.status().Grant != nil {
+		t.Fatalf("the first write has a grant: %v; the one behind the open slot has one: %v", first.status().Grant != nil, second.status().Grant != nil)
+	}
+	if _, open := r.closure().machine.Holder(); !open {
+		t.Fatal("A's slot is not open")
+	}
+	fullPinSeen(t, r, room)
+	b.pinned.Store(nil)
+	if mine, err := b.releaseOwn(); !mine || err != nil || len(r.partner().Writes().Retained()) != 0 {
+		t.Fatalf("B's release with room in the pin: %v, %v; its role holds %d slots", mine, err, len(r.partner().Writes().Retained()))
+	}
+}
+
+// fullPinSeen is what the operator sees once B's role is full at a full pin.
+func fullPinSeen(t *testing.T, r *runWorld, room int) {
+	t.Helper()
+	b := r.nodes[roleB].r
+	if refusal := r.net.carriers[roleB].LastError(); !errors.Is(refusal, memory.ErrCapacity) {
+		t.Fatalf("B's carrier says: %v", refusal)
+	}
+	if p := b.PartnerPin(); p == nil || !strings.Contains(p.String(), "PIN_FULL") || !strings.Contains(p.String(), "2 of 1 bytes") {
+		t.Fatalf("B's status says: %v", p)
+	}
+	if mine, err := b.releaseOwn(); !mine || err == nil || !strings.Contains(err.Error(), "PIN_FULL") {
+		t.Fatalf("B's release says: %v, %v", mine, err)
+	}
+	if held := len(r.partner().Writes().Retained()); held != room {
+		t.Fatalf("B's role holds %d slots, and has room for %d", held, room)
+	}
+	if err := r.nodes[roleA].r.RestartWait(); err != nil {
+		t.Fatalf("A names a wait: %v; then the text of part 9, item 4 is to be changed", err)
 	}
 }
