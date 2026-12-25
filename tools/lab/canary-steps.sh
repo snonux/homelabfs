@@ -58,7 +58,7 @@ T_VAR_TMP='echo "== var tmp"; for d in hfs-nfs7-* hfs-nfs7-keep/*; do if [ -e "$
 echo "== end"'
 # shellcheck disable=SC2016
 T_CALLS='echo "== calls"; p=$(ps -ax -ww -o pid= -o args=) || p="FAILED ps"
-printf "%s\n" "$p" | grep -E "^FAILED|--run RUN( |\$)|zfs (create|destroy|mount|unmount|set|rename) .*hfs-canary" || true
+printf "%s\n" "$p" | grep -E "^FAILED|--run RUN( |\$)|hfs-nfs7-RUN([/ ]|\$)|zfs (create|destroy|mount|unmount|set|rename) .*hfs-canary" || true
 echo "== end"'
 # shellcheck disable=SC2016
 T_SUMS='for f in LIST; do if [ -f "$f" ] && [ ! -L "$f" ]; then echo "$f $(sum "$f")"; else echo "$f absent"; fi; done
@@ -145,8 +145,10 @@ text_of() {
 	local body=${2//RUN/$RUN}
 	printf '# canary-window.sh: %s\n%s%s\n' "$1" "$T_HEAD" "${body//LIST/${3-}}"
 }
-f3_text() { f3_sh "$1"; }
-rocky_text() { "${ROCKY[@]}" 'bash -s' <<<"$1"; }
+# HOST_text TEXT [WORDS]: WORDS are arguments that the text never reads: ps on
+# the host shows them, so a removal that still runs is seen by its run (D3).
+f3_text() { "${F3[@]}" "doas -n /bin/sh -s${2:+ -- $2}" <<<"$1"; }
+rocky_text() { "${ROCKY[@]}" "bash -s${2:+ -- $2}" <<<"$1"; }
 
 # jline TEXT: one line of the journal, on the disk (the window's journal).
 jline() { journal "$1" && [ -s "$E/journal" ]; }
@@ -394,7 +396,7 @@ remove() {
 		[[ $l =~ ^[a-z]+\ [A-Za-z0-9._/,-]+(\ [A-Za-z0-9._,-]+)?$ ]] || { echo "STOP unsafe line: $l"; return 1; }
 		list+=$l$'\n'
 	done
-	"${host}_text" "$(text_of remove "$T_REMOVE" "${list%$'\n'}")"
+	"${host}_text" "$(text_of remove "$T_REMOVE" "${list%$'\n'}")" "text remove --run $RUN"
 }
 
 # part_lines HOST PATH...: PARTS becomes "unlink PATH SHA-256" for each of
@@ -478,8 +480,18 @@ destroy_ds() {
 	done
 }
 
+# create_cut: the dataset tool's create began, did not come to its end, and no
+# destroy began (its journal, as it came home). destroy then refuses, or takes
+# the parent for another's (D3: three moments inside create). The tool's own
+# way on is create once more; it makes what is missing, then all can go.
+create_cut() {
+	local j=$E/home/f3/hfs-nfs7-keep/$RUN/dataset.journal
+	grep -q ' intent create ' "$j" 2>/dev/null && ! grep -q ' result create rc=0$' "$j" && ! grep -q ' intent destroy ' "$j"
+}
+
 undo_f3() {
 	local k=hfs-nfs7-keep/$RUN f lines=()
+	if named dataset && create_cut; then cstep undo-create '^PASS create ' f3_tool canary-dataset.sh create --run "$RUN" --apply || return; fi
 	if named jail; then cstep undo-jail '^(PASS rollback|no jail was made by this run)$' f3_tool nfs7-jail.sh rollback --run "$RUN" --pin-clear --apply || return; fi
 	[ -z "$KEPT_WHY" ] || return 0
 	undo_f3_files || return

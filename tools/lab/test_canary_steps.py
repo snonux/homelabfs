@@ -521,6 +521,13 @@ class Kills(Steps):
                 p = self.act('cleanup', '--apply')
                 self.assertEqual((p.returncode, p.changing), (1, []), p.stdout + p.stderr)
                 self.assertIn('a call of this run still runs on f3:   812 /bin/sh -s -- apply', p.stdout)
+                for line in ("  813 /bin/sh -c umask 077; mkdir -p /var/tmp/hfs-nfs7-%s/bin && cat >/var/tmp/hfs-nfs7-%s/bin/homelabfs.part" % (RUN, RUN),
+                             '  814 /bin/sh -s -- text remove --run %s' % RUN):  # D3: a staging and a removal are seen too
+                    ps.write_text(line + '\n')
+                    p = self.act('cleanup', '--apply')
+                    self.assertEqual((p.returncode, p.changing), (1, []), p.stdout + p.stderr)
+                ps.write_text('  815 /bin/sh -s -- verify --run canary-20261225-r11\n  816 cat /var/tmp/hfs-nfs7-canary-20261225-r11/x\n')  # another run's
+                self.assertEqual(self.act('cleanup').returncode, 3)
                 ps.write_text('FAILED ps\n')  # not read: not known
                 p = self.act('cleanup', '--apply')
                 self.assertEqual((p.returncode, p.changing), (1, []), p.stdout + p.stderr)
