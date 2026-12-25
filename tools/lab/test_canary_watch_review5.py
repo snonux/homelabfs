@@ -256,8 +256,9 @@ class Look(_Base):
         self.assertRegex(p.last, '^RESULT NOT KNOWN look')
 
 
-for _name in [n for n in dir(_Base) if n.startswith('test_')]:
+for _name in [n for n in dir(_Base) if n.startswith('test_') and n not in vars(Look)]:
     setattr(Look, _name, None)
+del _Base  # else the loader runs the author's tests once more
 
 
 if __name__ == '__main__':
