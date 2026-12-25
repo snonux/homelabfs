@@ -63,7 +63,7 @@
 - [docs/spec/Replication-protocol-formation-recovery.md](spec/Replication-protocol-formation-recovery.md) (M): Part: operator recovery of a half-formed W1 formation group (055).
 - [docs/spec/Replication-protocol-W1-config.md](spec/Replication-protocol-W1-config.md) (M): Part of the replication protocol: replication-serve's W1 configuration keys (task 155) and the transition participant (255).
 - [docs/spec/Takeover.md](spec/Takeover.md) (S): Ownership, fencing, takeover and closure recovery (safety spec).
-  - [docs/spec/Takeover/](spec/Takeover/) (11 parts, S to L): pick one part from the doc's Parts table; never load the folder whole.
+  - [docs/spec/Takeover/](spec/Takeover/) (12 parts, S to L): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Fence-store.md](spec/Fence-store.md) (M): Fence broker store (8b5, lb5): file store, record checks, external tombstone copy, readers, installation check.
 - [docs/spec/Durability.md](spec/Durability.md) (S): Durability and read-freshness contract (safety spec).
   - [docs/spec/Durability/](spec/Durability/) (4 parts, M): pick one part from the doc's Parts table; never load the folder whole.

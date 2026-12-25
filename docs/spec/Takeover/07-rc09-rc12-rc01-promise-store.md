@@ -521,13 +521,13 @@ explicitly that there is none. That statement is no evidence of class 1, which t
 `C2` does not complete with it. A promise that is refused as superseded or as a conflict is an answer too, and is stored.
 
 **No answer has a name.** At `C1` and `C2` alike. The node says it; it is not silence, closes nothing and is not stored, and what was
-stopped stays stopped. The message for it comes with T6.
+stopped stays stopped. [Part 12](12-participant-messages.md#refusals) has the message for it, not built yet.
 
 - *Not yet* (`ErrNotYet`): etcd cannot be reached, or the startup floor is not complete. The same request may be sent again.
 - *Never* (`ErrNever`, with a reason): no launch of this node ever accepts this request. Registry revision, retired volume, invalid promise,
   two predecessors over one volume, or size: only a new attempt may do better, and the guest of a healthy node is not to be stopped for it. Exhausted counters: only a new generation. A conflict whose two promises do
   not fit into one answer: the attempt goes to `QUARANTINED`, as after a conflict.
-- Any other error says neither, and a person looks: damage, a failed write, `ErrGrantDenied` (etcd denies the read, or refuses the certificate), `ErrGrantUnreadable` (the grant is
+- Any other error says neither, and a person looks: damage, a failed write, `ErrGrantDenied` (etcd denies the read; a refused certificate should be here too, but `GetGrant` does not tell it, so today it is a *not yet*), `ErrGrantUnreadable` (the grant is
   damaged). The last two also when the startup floor is incomplete for that reason.
 
 **Store.** `participant-v1/<cluster>/<attempt>/s<step5>.hfsntpa` in the control root, written like a promise file (temporary file, sync,
