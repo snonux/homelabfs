@@ -118,7 +118,7 @@ class Values(Base):
         self.assertEqual(got, 'Serial Number: SERIAL-1\n\x1b[1mSERIAL-1\x1b[0m\n')
 
     def test_what_only_looks_like_an_address_in_other_dress(self):
-        text = ('run_26_12_25_10_11_12.log 2026_12_25_10_11_12\n10 20 30 40 50 60\n0000: 02 00 5e 10 0a 0b 08 00 45 00\n   4004e0:\t0f 84 0a 0b 00 00    \tje\n'
+        text = ('2026_12_25_10_11_12\n10 20 30 40 50 60\n0000: 02 00 5e 10 0a 0b 08 00 45 00\n   4004e0:\t0f 84 0a 0b 00 00    \tje\n'
                 '20261225-1011-1213 2026-12-25-10-11 26-12-25-10-11 1:02:03\n')
         self.assertEqual(self.scrubbed(text), text)
 
@@ -141,7 +141,7 @@ class Values(Base):
                 ('WWN                   %s\n', 'WWN                   SERIAL-1\n'),
                 ('   ident: %s\n', '   ident: SERIAL-1\n'),
                 ('   lunid: %s\n', '   lunid: SERIAL-1\n'),
-                ('   lunname: ATA DISK %s\n', '   lunname: SERIAL-1\n'),
+                ('   lunname: %s\n', '   lunname: SERIAL-1\n'),
                 ('\t%s\t# Disk ident.\n', '\tSERIAL-1\t# Disk ident.\n'),
                 ('/dev/diskid/DISK-%sp2\n', '/dev/diskid/DISK-SERIAL-1p2\n'),
                 ('\tSerial Number: %s\n', '\tSerial Number: SERIAL-1\n'),
@@ -153,7 +153,7 @@ class Values(Base):
                 self.assertEqual(self.scrubbed(text % SERIAL), want)
 
     def test_a_serial_number_with_a_blank_may_be_two_columns(self):
-        for text in ('Serial Number: /%s/A 1/\n', 'Serial Number: %s  512\n', 'WWN  %s 512\n'):
+        for text in ('Serial Number: /%s/A 1/\n', 'Serial Number: %s  512\n', 'WWN  %s 512\n', '   ident: %s 5400 RPM\n', '   lunname: ATA DISK %s\n'):
             with self.subTest(text=text):
                 self.assertRegex(self.scrubbed(text % SERIAL, rc=1), r'^[\w ]+:? +SERIAL-1\n$')
                 self.assertIn('a.txt:1: look at this: SERIAL\n', self.out)
@@ -317,7 +317,7 @@ class Files(Base):
 class LookAtThis(Base):
     def test_a_guess_is_named_and_not_replaced(self):
         for kind, value in (('MAC', '1:2:3:4:5:6'), ('MAC', 'a' + MAC), ('UUID', 'f' + UUID), ('UUID', '0123456789abcdef' * 2),
-                            ('UUID', 'PARTUUID="abcd1234-01"'), ('MAC', MAC[:14]), ('MAC', '12_34_56_70_81_92'), ('MAC', 'x ab cd ef 12 34 56'), ('UUID', UUID[:-4]),
+                            ('UUID', 'PARTUUID="abcd1234-01"'), ('MAC', MAC[:14]), ('MAC', '12_34_56_70_81_92'), ('MAC', 'run_26_12_25_10_11_12.log'), ('MAC', 'run-26-12-25-10-11-12.log'), ('MAC', 'x ab cd ef 12 34 56'), ('UUID', UUID[:-4]),
                             ('UUID', UUID2[:18]), ('UUID', UUID[19:]), ('UUID', '| %s |' % UUID[:19]), ('ADDR', 'version 10.1.2.3'), ('HOME', '/mnt/home/anna'),
                             ('SERIAL', 'the serial of it is %s' % SERIAL), ('HOSTID', 'hostid: 0x1234abcd')):
             with self.subTest(value=value):
@@ -492,6 +492,15 @@ class Status(Base):
         r = subprocess.run(['bash', '-c', '"$@" > /dev/full; echo $?', 'bash', sys.executable, '-B', str(TOOL), str(self.d), '--check'],
                            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.assertEqual(r.stdout, '2\n')
+
+    def test_python_that_leaves_out_docstrings(self):
+        p = self.put(MAC)
+        for option in ('-O', '-OO'):
+            for args, rc, want in ((('--help',), 0, scrub.NOT_SEEN), (('--check',), 1, 'found: MAC 1'), ((), 0, 'replaced: MAC 1')):
+                with self.subTest(option=option, args=args):
+                    p.write_text(MAC)
+                    r = subprocess.run([sys.executable, option, '-B', str(TOOL), str(self.d), *args], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                    self.assertEqual((r.returncode, want in r.stdout), (rc, True), r.stdout)
 
     def test_without_its_other_file(self):
         shutil.copy(TOOL, self.t / 'tool.py')

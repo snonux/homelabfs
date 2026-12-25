@@ -36,7 +36,6 @@ class Text(unittest.TestCase):
                 got, looks = scanned(text)[0]
                 self.assertTrue(rest not in got or looks, got)
 
-    @gap
     def test_columns_behind_ident(self):
         """G2: F4 without its cure in one place, for geom's ident goes to the end of the line."""
         for rest in ('5400 RPM', '  512'):
@@ -57,7 +56,6 @@ class Text(unittest.TestCase):
         a, b = scanned('10.1.1.1' + OFF + '5', '10.1.1.15')
         self.assertNotEqual(a[0].replace(OFF, '')[:6], b[0][:6])
 
-    @gap
     def test_an_address_with_underscores_that_could_be_a_date(self):
         """G4: with dashes it is named, with underscores not."""
         self.assertTrue(scanned('arp_02-10-20-10-11-12')[0][1])
@@ -142,7 +140,6 @@ class Status(unittest.TestCase):
         self.assertIn('sums:-: 1 checksum of', out.getvalue())
         self.assertIn('sums:1: look at this: UUID', out.getvalue())
 
-    @gap
     def test_python_without_its_docstrings(self):
         """G4: with PYTHONOPTIMIZE=2 the head is not there to be filled in: a traceback and exit 1."""
         self.put()

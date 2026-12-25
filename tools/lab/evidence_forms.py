@@ -147,7 +147,7 @@ def loose_key(v, m, known):
     if mac_key(digits) in known or blanks and re.search(r'(?i)(?:ether|mac|addr|address)["\']?[:= ]+$', v[max(0, m.start() - 12):m.start()]):
         return mac_key(digits)
     if digits.isdigit():
-        return '' if blanks or is_date(parts) else None  # with blanks: columns of numbers
+        return '' if blanks else None  # with blanks: columns of numbers; with _ it can be a date
     return None if blanks else mac_key(digits)
 
 
@@ -280,7 +280,7 @@ def trimmed(v, a, b):
 
 
 def value_at(v, at, whole=False, wwn=False):
-    """The value that begins at at: (start, end, doubt)."""
+    """The value that begins at at: (start, end, doubt). whole says that it goes to the end of the line."""
     first = v[at:at + 1]
     m = WWN.match(v, at) if wwn else None
     if m:
@@ -299,7 +299,7 @@ def value_at(v, at, whole=False, wwn=False):
             end = at + cut
     a, b = trimmed(v, at, end)
     # With a blank in it the value may be two columns.
-    return a, b, doubt or not whole and bool(re.search(r'\s', v[a:b]))
+    return a, b, doubt or bool(re.search(r'\s', v[a:b]))
 
 
 def serial(v, a, b, doubt=False, quote='', end=None):
