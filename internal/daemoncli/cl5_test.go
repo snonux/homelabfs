@@ -2,12 +2,15 @@ package daemoncli
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/recovery/tornwitness"
 )
 
 // Task cl5, C7 (docs/spec/Checkpoints-W3-daemon-retention.md, "An own journal that is short"):
@@ -195,5 +198,48 @@ func TestCl5WhatTheMarkRefuses(t *testing.T) {
 	}
 	if _, err := os.Stat(mark); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Task cl5, C8 ("What the emergency tools leave"): a disk with a resynced copy, or with whole
+// frames that were set aside, is refused with that reason, as the origin's disk and as a
+// witness's, and for any journal. Without them the same repair is planned.
+func TestCl5WhatTheEmergencyToolsLeft(t *testing.T) {
+	s := newCatchUpCluster(t)
+	earlier, ofA := s.writeEarlier(1, uuidN(201), 5), s.writeEarlier(0, uuidN(205), 5)
+	s.run(retentionServeOptions)
+	s.converged(1, earlier, 5)
+	s.converged(0, ofA, 5)
+	s.stop()
+	s.tear(1, earlier, 6, nextFrame(t, earlier, 6), 150)
+	anchor, err := segment.EncodeOriginAnchor(segment.OriginAnchor{Index: 1, First: 3, Basis: segment.AnchorResync, LastHash: record.Hash{4}, Checkpoint: record.Hash{5},
+		Ref: record.NormalRef{Stream: earlier, Sequence: 2, Creator: record.Launch{Node: earlier.Origin, Incarnation: uuidN(99)}, Kind: record.NormalReplicaPolicyKind, SHA256: record.Hash{6}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	aside := fmt.Sprintf("s%020d.%064x.frame", 3, 7)
+	for name, c := range map[string]struct {
+		file string
+		raw  []byte
+		want string
+	}{
+		"a witness's copy was resynced":          {filepath.Join(filepath.Dir(s.framePath(2, "replica-v3", earlier, 1)), segment.OriginAnchorName(1)), anchor, "a copy that was resynced"},
+		"a witness set frames of its own aside":  {filepath.Join(filepath.Dir(s.framePath(0, "origin-v3/divergent-evidence", ofA, 1)), aside), nextFrame(t, ofA, 3), "node " + s.configs[0].NodeID + ", journal " + tornwitness.StreamText(ofA) + ": frames of this journal that an emergency tool set aside"},
+		"the origin set frames of its own aside": {filepath.Join(filepath.Dir(s.framePath(1, "origin-v3/divergent-evidence", earlier, 1)), aside), nextFrame(t, earlier, 3), "node " + s.configs[1].NodeID + ", journal " + tornwitness.StreamText(earlier) + ": frames of this journal that an emergency tool set aside"},
+	} {
+		if planned, said := s.cl5Repair(1, earlier, 6, false); !planned {
+			t.Fatalf("%s: refused before: %s", name, said)
+		}
+		if err := os.MkdirAll(filepath.Dir(c.file), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(c.file, c.raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		planned, said := s.cl5Repair(1, earlier, 6, false)
+		cl5Refused(t, planned, said, "this command cannot judge", c.want)
+		if err := os.Remove(c.file); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

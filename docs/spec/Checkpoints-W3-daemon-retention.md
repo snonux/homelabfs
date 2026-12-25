@@ -334,6 +334,20 @@ replication stopped: `homelabfs journal-repair-tail --config FILE --disposable-v
 torn *first* after the loss; it needs the words of the other nodes at the open and is not built. The limits of the notes hold here too:
 a copy that is gone with its directory, and of which nothing was confirmed, has no note.
 
+### What the emergency tools leave
+
+(Task cl5, C8; decided 2026-12-25, not reviewed.) Two emergency tools change what a disk says about a journal. No command runs them yet;
+the rule is here before one does.
+
+- **A resynced copy** begins at an anchor that a checkpoint made, not its origin's frames. It never had the frames before the anchor, so it
+  cannot answer for them, and a count of them would call an honest origin short.
+- **Whole frames that were set aside** (`origin-v3/divergent-evidence`) were synced on their origin and perhaps sent, and the origin went on
+  with other frames under the same numbers. Which of the two a copy or a record names cannot be told by the number.
+
+The repair cannot judge either safely. A disk, the origin's or a witness's, that has one of them for *any* journal is refused, and the refusal
+names the journal and the file (a resynced copy of another journal than the one in question makes the disk unreadable, with that reason:
+nothing on it has the frames that could have named the cut one). Nothing ends that for such a disk: a rule that takes them needs the tool's own record of what it did.
+
 **A cut last frame of another journal** is no finding, since it was never durable, but for
 what its bytes name. Two torn nodes would else refuse each other for good. The witness and the plan list each
 with its journal, sequence and record kind.

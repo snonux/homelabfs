@@ -255,7 +255,7 @@ func (j *stoppedJournal) plan(ctx context.Context, end *segment.OwnCutEnd, files
 	if p.Witnesses, err = j.readWitnesses(q, files); err != nil {
 		return p, err
 	}
-	if err := errors.Join(p.named(), p.lost()); err != nil {
+	if err := errors.Join(p.emergency(), p.named(), p.lost()); err != nil {
 		return p, err
 	}
 	if missing := j.missing(p.Witnesses); len(missing) > 0 {
@@ -379,6 +379,23 @@ func faulty(node string, r tornwitness.Result) (all []error) {
 		all = append(all, fmt.Errorf("node %s has journal %s up to frame %d, and confirmed it up to frame %d", node, c.Journal, c.Held, c.Confirmed))
 	}
 	return all
+}
+
+// emergency refuses every disk on which an emergency tool left a resynced copy or whole frames
+// set aside, of whatever journal (docs/spec/Checkpoints-W3-daemon-retention.md, "What the
+// emergency tools leave"): a resynced copy never had the frames before its anchor, and frames
+// set aside were synced and perhaps sent under numbers that the origin used again.
+func (p journalPlan) emergency() error {
+	var all []error
+	for _, w := range append([]tornwitness.Witness{{Node: p.Node, Disk: p.Own}}, p.Witnesses...) {
+		for _, e := range w.Disk.Emergency {
+			all = append(all, fmt.Errorf("node %s, journal %s: %s (%s)", w.Node, e.Journal, e.Kind, e.Path))
+		}
+	}
+	if len(all) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: a disk has what an emergency tool left, and this command cannot judge what such a disk was told or has told. It moves nothing, now or later; keep every disk as it is:\n%w", ErrJournalRefused, errors.Join(all...))
 }
 
 // shorter names each journal of node of which another disk has more than its own disk. A copy
