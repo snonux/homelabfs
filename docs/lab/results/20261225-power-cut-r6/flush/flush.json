@@ -1,0 +1,10 @@
+{
+ "asked": 200,
+ "synced_done": 200,
+ "control_done": 200,
+ "synced": 204,
+ "control": 4,
+ "synced_late": false,
+ "control_late": false,
+ "calls": null
+}

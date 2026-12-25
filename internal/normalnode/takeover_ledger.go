@@ -16,7 +16,7 @@ import (
 var (
 	errNoLedger = errors.New("normalnode: this node keeps no journals that a takeover can ask for")
 	// errUncertainWrite: only a new start can tell whether the frame is on the disk.
-	errUncertainWrite = errors.New("normalnode: a write of this launch ended without a result")
+	errUncertainWrite = fmt.Errorf("normalnode: a frame of this launch: %w", participant.ErrUncertain)
 	// errTrimmed: this node had frames, and none that it could name is left.
 	errTrimmed = errors.New("normalnode: every frame of this node under the authority was trimmed")
 )

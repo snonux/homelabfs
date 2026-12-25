@@ -242,12 +242,18 @@ func TestAskWithoutAnAnswerHoldsItsLaunch(t *testing.T) {
 	if ok, err := n.InstallAuthority(); ok || !errors.Is(err, participant.ErrGatesStopped) {
 		t.Fatalf("installed %v, %v", ok, err)
 	}
-	h.held(n, HeldGates, FloorComplete)
+	h.held(n, HeldUnanswered, FloorComplete) // C41: a restart helps, as it does below
+	if s := n.AdminTakeover(); len(s.Attempts) != 1 || len(s.Attempts[0].Answered) != 0 || len(s.Attempts[0].Unanswered) != 1 || s.Attempts[0].Refused != "PERSON(other)" {
+		t.Fatalf("%+v", s)
+	}
 	if err := n.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if n = h.start(); !n.Replication().Installed() || !permitted(n) {
 		t.Fatal("the next launch is held, and nothing was answered")
+	}
+	if s := n.AdminTakeover(); len(s.Attempts) != 0 {
+		t.Fatalf("the next launch knows %+v", s)
 	}
 }
 

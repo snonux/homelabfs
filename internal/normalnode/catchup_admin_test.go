@@ -103,8 +103,12 @@ func TestAdminReplyFitsWithAnyContent(t *testing.T) {
 				return out
 			}
 			lag := admin.ReplicationLag{Stopped: x, Disconnected: most(), Ledger: &admin.Ledger{State: x}, Retention: &admin.Retention{Refused: most()},
-				Retirement: &admin.Retirement{State: x, CopiesRead: x, Refused: most(), LastPass: x, Kept: x}}
+				Retirement:   &admin.Retirement{State: x, CopiesRead: x, Refused: most(), LastPass: x, Kept: x},
+				NotInstalled: &admin.NotInstalled{Reason: HeldGeneration, Error: x, LastError: x, Needs: heldNeeds(HeldGeneration, "")},
+				Takeover:     &admin.Takeover{Restart: (&restartWait{id: record.TxnID{}}).Error()}}
 			for range n {
+				lag.NotInstalled.Also = append(lag.NotInstalled.Also, admin.HeldAlso{Reason: HeldUnanswered, Error: x, Needs: heldNeeds(HeldUnanswered, "")})
+				lag.Takeover.Attempts = append(lag.Takeover.Attempts, admin.TakeoverAttempt{Attempt: x, Unreadable: x, EtcdError: x, Detail: x, Predecessors: []string{x, x, x, x, x}})
 				lag.Entries = append(lag.Entries, admin.LagEntry{ReplicaNode: x, StreamOrigin: x, StreamJournal: x, State: x, Causes: []string{x}})
 				lag.Retention.Streams = append(lag.Retention.Streams, admin.RetentionStream{StreamOrigin: x, Blocked: []string{x, x}, Undischarged: []string{x, x}, Error: x})
 				lag.Copies = append(lag.Copies, admin.RefusedCopy{StreamOrigin: x, StreamJournal: x, Reason: x, Needs: x})
@@ -114,7 +118,8 @@ func TestAdminReplyFitsWithAnyContent(t *testing.T) {
 				t.Fatalf("%s, %d of each: it does not fit", name, n)
 			}
 			for list, has := range map[string]int{"entries": len(lag.Entries) + lag.Omitted, "copies": len(lag.Copies) + lag.CopiesOmitted, "disconnected": len(lag.Disconnected) + lag.DisconnectedOmitted,
-				"streams": len(lag.Retention.Streams) + lag.Retention.Omitted, "refused": len(lag.Retention.Refused) + lag.Retention.RefusedOmitted, "retirement": len(lag.Retirement.Refused) + lag.Retirement.Omitted} {
+				"streams": len(lag.Retention.Streams) + lag.Retention.Omitted, "refused": len(lag.Retention.Refused) + lag.Retention.RefusedOmitted, "retirement": len(lag.Retirement.Refused) + lag.Retirement.Omitted,
+				"also": len(lag.NotInstalled.Also) + lag.NotInstalled.AlsoOmitted, "attempts": len(lag.Takeover.Attempts) + lag.Takeover.AttemptsOmitted} {
 				if has != n {
 					t.Errorf("%s, %d of each: %s accounts for %d", name, n, list, has)
 				}

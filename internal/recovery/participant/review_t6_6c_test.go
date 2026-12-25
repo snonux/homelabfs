@@ -70,13 +70,11 @@ func TestReviewT66cShowsAHiddenEnd(t *testing.T) {
 	handle(t, d, both(t, StepPromise, self, 8, 4, math.MaxUint64, y))
 	r := both(t, StepPromise, self, 9, 4, 3, x, y)
 	_, err := d.node.Handle(t.Context(), r)
-	got := refusedAs(t, r, err, "NEVER(registry-revision)")
-	if got.Kept != 9 || WayOut(got) == "" || strings.Contains(WayOut(got), "exhausted") {
-		t.Fatalf("CURED? %+v", got)
+	// Turned round with slice 6h (C43): nobody is told to raise the registry for it.
+	got := refusedAs(t, r, err, "NEVER(counters-exhausted)")
+	if got.Predecessor != hashOf(t, y) || got.Epoch != math.MaxUint64 || WayOut(got) != "" {
+		t.Fatalf("%+v", got)
 	}
-	r = both(t, StepPromise, self, 10, got.Kept, 4, x, y) // after the way out
-	_, err = d.node.Handle(t.Context(), r)
-	refusedAs(t, r, err, "NEVER(counters-exhausted)")
 }
 
 // Kept is exact, whatever was kept before: one less is refused, and with it the attempt is taken.

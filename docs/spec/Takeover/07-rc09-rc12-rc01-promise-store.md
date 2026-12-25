@@ -567,7 +567,8 @@ copy that a person put by must not have such a name.
   started once bars the way back**, also if it never answered: its directory is enough. So decide on the upgrade before its first start, node by node.
 - *Unknown name:* find out who made it. Only what is certainly no answer may be moved out.
 - **Never** remove, edit, move or replace an answer, and never put back or remove `participant-v1` alone, without the
-  `promise-v1` of the same moment beside it: the node would answer a key a second time.
+  `promise-v1` of the same moment beside it: the node would answer a key a second time. The very same file from a copy replaces nothing, and
+  for one that cannot be read there is [one exception](15-the-status-of-a-takeover.md#an-answer-that-cannot-be-read), with a proof.
 
 **An older copy that is put back.** It is durable before it is used. But it, or an empty directory, lacks answers that were given, and the
 store cannot notice. The node, always as a new launch, may then make another answer to such a key. This stays harmless only while two rules

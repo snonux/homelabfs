@@ -79,6 +79,12 @@ func FitLag(l *admin.ReplicationLag) {
 		if r := l.Retirement; r != nil {
 			longer(len(r.Refused), func() { r.Refused, r.Omitted = r.Refused[:len(r.Refused)-1], r.Omitted+1 })
 		}
+		if h := l.NotInstalled; h != nil {
+			longer(len(h.Also), func() { h.Also, h.AlsoOmitted = h.Also[:len(h.Also)-1], h.AlsoOmitted+1 })
+		}
+		if t := l.Takeover; t != nil {
+			longer(len(t.Attempts), func() { t.Attempts, t.AttemptsOmitted = t.Attempts[:len(t.Attempts)-1], t.AttemptsOmitted+1 })
+		}
 		if longest == 0 {
 			return
 		}

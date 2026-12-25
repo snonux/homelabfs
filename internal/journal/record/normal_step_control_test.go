@@ -292,7 +292,7 @@ func TestStepControlRefusalsNameTheField(t *testing.T) {
 		}
 		return nil
 	}
-	last := map[uint8]uint16{1: 0, 2: 5, 3: 10, 4: 14, 5: 0}
+	last := map[uint8]uint16{1: 0, 2: 5, 3: 10, 4: 15, 5: 0}
 	for verdict, reasons := range last {
 		for reason := min(reasons, 1); reason <= reasons; reason++ {
 			for _, field := range []string{"Predecessor", "Epoch", "Term", "Kept", "Own", "Waiting", "Detail"} {
@@ -488,7 +488,7 @@ func TestCheckStepReply(t *testing.T) {
 // A verdict or a reason of a later version is a refusal that needs a person, whatever its number,
 // never an answer and never a wait. Only NEVER stays NEVER, with the number of its reason.
 func TestStepRefusalOfALaterVersion(t *testing.T) {
-	reasons := map[uint8]uint16{StepBusy: 0, StepNotYet: 5, StepNever: 10, StepPerson: 14, StepOtherLaunch: 0}
+	reasons := map[uint8]uint16{StepBusy: 0, StepNotYet: 5, StepNever: 10, StepPerson: 15, StepOtherLaunch: 0}
 	for verdict := range 256 {
 		for reason := range uint16(20) {
 			r := StepRefusal{Verdict: uint8(verdict), Reason: reason}
