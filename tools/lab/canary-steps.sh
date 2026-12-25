@@ -64,7 +64,7 @@ T_VAR_TMP='echo "== var tmp"; for d in hfs-nfs7-* hfs-nfs7-keep/*; do if [ -e "$
 echo "== end"'
 # shellcheck disable=SC2016
 T_CALLS='echo "== calls"; p=$(ps -ax -ww -o pid= -o args=) || p="FAILED ps"
-printf "%s\n" "$p" | grep -E "^FAILED|--run RUN( |\$)|hfs-nfs7-RUN([/ ]|\$)|zfs (create|destroy|mount|unmount|set|rename) .*hfs-canary" | grep -Ev "nfs7-serve\.sh deadman --run RUN | nfs-serve --config | nfs7-life |canary-watch\.sh run --run RUN " || true
+printf "%s\n" "$p" | grep -E "^FAILED|--run RUN( |\$)|hfs-nfs7-RUN([/ ]|\$)|zfs (create|destroy|mount|unmount|set|rename) .*hfs-canary" | grep -Ev "nfs7-serve\.sh deadman --run RUN | nfs-serve --config | nfs7-life |canary-watch\.sh run --run RUN |/bin/nfs7-serve\.sh status --run RUN " || true
 echo "== end"'
 T_DATASETS='zfs list -H -o name,guid -t filesystem,volume || echo "FAILED zfs list"
 echo "== end"'
@@ -132,6 +132,9 @@ while True:
     m = re.fullmatch(r"== file (\S+) ([0-9a-f]{64}) (\d+)", line)
     if not m:
         if re.fullmatch(r"== absent \S+", line):
+            continue
+        if len(sys.argv) > 3 and re.fullmatch(r"== odd \S+", line):
+            print(line[7:])
             continue
         sys.exit("not a whole answer, or a file that is no plain file: " + line[:80])
     name, sha, size = m.group(1), m.group(2), int(m.group(3))
@@ -202,7 +205,7 @@ cstep() {
 	124 | 137 | 255)
 		jline "not-known $name rc=$rc limit=$CALL_S" || true
 		NOT_KNOWN=$name
-		say "NOT KNOWN $name: its call was ended by the driver's time limit of $CALL_S s, or ssh lost it (status $rc). What it did, and whether it still runs on the host, is not known; it is not tried again ($f)"
+		say "NOT KNOWN $name: its call was ended by the driver's time limit of $CALL_S s ($LOOK_S s for status, heartbeat and fail of nfs7-serve.sh), or ssh lost it (status $rc). What it did, and whether it still runs on the host, is not known; it is not tried again ($f)"
 		return 4
 		;;
 	esac
@@ -219,13 +222,14 @@ cstep() {
 canary_lock() {
 	# shellcheck disable=SC2034 # note_lock's and undo_command's
 	local FRUN=$RUN LOCK_LOG=$E/journal CHECKOUT=${RESULTS%/docs/lab/results} REPO=${RESULTS%/docs/lab/results} undo='' debts
-	[ "$ACTION" = prepare ] || undo=1
-	[ -n "$undo" ] || [ -e "$LOCK" ] || die "no record of a driver of this user ($LOCK is missing): a run elsewhere would not be seen (B8). prepare starts nothing"
+	# watch starts a daemon: as prepare, it starts nothing while another run owes (review 5, F10).
+	case $ACTION in prepare | watch) ;; *) undo=1 ;; esac
+	[ -n "$undo" ] || [ -e "$LOCK" ] || die "no record of a driver of this user ($LOCK is missing): a run elsewhere would not be seen (B8). $ACTION starts nothing"
 	take_lock
 	debts=$(owing)
 	if [ -n "$debts" ]; then
 		say "$debts"
-		[ -n "$undo" ] || die "another run owes its end (the lines above): prepare starts nothing"
+		[ -n "$undo" ] || die "another run owes its end (the lines above): $ACTION starts nothing"
 	fi
 	# shellcheck disable=SC2119 # not its end: that is canary_end's
 	note_lock || [ -n "$undo" ] || die "cannot write $LOCK"
@@ -373,12 +377,18 @@ named() { grep -q "^[^ ]* intent $1\$" "$E/journal" 2>/dev/null; }
 # counted: the daemon (nfs-serve --config), the shell that waits for it
 # (nfs7-life), its dead-man (nfs7-serve.sh deadman) and its watcher
 # (canary-watch.sh run). They end only when the daemon or the watcher was
-# stopped, and those stops are this cleanup's own (D7, E2).
+# stopped, and those stops are this cleanup's own (D7, E2). Nor the staged
+# nfs7-serve.sh's `status`, which the watcher asks every 10 s and which only
+# reads; its other calls are short, so the look is made three times before
+# cleanup stops for one (review 5, F7).
 nothing_runs() {
-	local h left
+	local h left i
 	for h in f3 rocky; do
-		rd "calls-$h" '^== end$' "${h}_text" "$(text_of calls "$T_CALLS")" || { say "$RD_WHY"; return 1; }
-		left=$(grep -v '^== ' "$RD") || continue
+		for i in 1 2 3; do
+			rd "calls-$h" '^== end$' "${h}_text" "$(text_of calls "$T_CALLS")" || { say "$RD_WHY"; return 1; }
+			left=$(grep -v '^== ' "$RD") || continue 2
+			[ "$i" = 3 ] || sleep "$CALLS_S"
+		done
 		say "a call of this run still runs on $h: $(head -n 1 <<<"$left"). Wait for its end, then cleanup again"
 		return 1
 	done
@@ -399,13 +409,17 @@ may_undo() {
 	nothing_runs || { say "RESULT STOP cleanup: nothing was changed"; return 1; }
 }
 
-# fetch HOST NAME...: the named files of HOST come home, each compared by its SHA-256.
+# fetch HOST NAME...: the named files of HOST come home, each compared by its
+# SHA-256. A NAME may be a pattern for the host's shell (one that matches
+# nothing is absent). With FETCH_ODD set, what is no plain file there is said
+# and left, and the others come (review 5, F0); else it stops the fetch.
 fetch() {
 	local host=$1 why
 	shift
 	mkdir -p "$E/home/$host" || return 1
 	rd "home-$host" '^== end$' "${host}_text" "$(text_of fetch "$T_FETCH" "$*")" || { say "$RD_WHY"; return 1; }
-	why=$(python3 -c "$HOME_PY" "$RD" "$E/home/$host" 2>&1) || { say "the files of $host did not come home whole: ${why##*$'\n'}"; return 1; }
+	why=$(python3 -c "$HOME_PY" "$RD" "$E/home/$host" ${FETCH_ODD:+skip} 2>&1) || { say "the files of $host did not come home whole: ${why##*$'\n'}"; return 1; }
+	[ -z "$why" ] || say "no plain file on $host, left there: ${why//$'\n'/, }"
 }
 # home_sum HOST NAME: the SHA-256 of the copy that came home.
 home_sum() { awk -v n="$2" '$2 == n {print $1}' "$E/home/$1/sums" 2>/dev/null; }
@@ -655,7 +669,9 @@ canary_cleanup() {
 	if [ "$rc" = 0 ] && named watcher; then undo_watcher || rc=$?; fi
 	if [ "$rc" = 0 ] && named "vol $CVOL"; then undo_volume || rc=$?; fi
 	# What the watcher and the daemon wrote, before anything of theirs could go: as far as it comes.
-	if [ "$rc" = 0 ] && named daemon; then take_all || say "not everything of the watcher and the daemon was taken (above); what is on f3 stays there"; fi
+	# Not again after a take that passed (review 5, F1): the stop above wrote
+	# into the text that `logs` gives, and the name daemon.log is taken once.
+	if [ "$rc" = 0 ] && named daemon && ! grep -q '^[^ ]* result take rc=0$' "$E/journal"; then take_all || say "not everything of the watcher and the daemon was taken (above); what is on f3 stays there"; fi
 	[ "$rc" != 0 ] || undo_rocky || rc=$?
 	[ "$rc" != 0 ] || undo_f3 || rc=$?
 	cleanup_end "$rc" || rc=$?
