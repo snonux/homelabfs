@@ -46,7 +46,7 @@ VMS = Path(__file__).resolve().with_name("vms.sh")
 # Re-pinned on 2026-12-26 (second review of wk5: X1, X2, X4, X5, X7): every start asks for all other
 # VMs by find_beside (inventory with AUTO, kernel contexts, processes), before each lab guest anew;
 # stop-rocky-stay-down is new and no driver uses it. The pin before was c5db96d3.
-GUARDED_VMS_SHA256 = "fe5eaecf7cdf94bae4219aa40d05b421892287a23e955c03afeb4467c903cd22"
+GUARDED_VMS_SHA256 = "6ccb56568abb7321abadcbdc5ac3f762681ba4ae291eb928e0398331360ed14a"
 
 
 class Blocked(Exception):

@@ -91,12 +91,10 @@ class F3(w2.F3):
     def test_control_rocky_is_stopped_without_the_helpers(self):
         self.stops('38514 bhyve: rocky (bhyve)\n38490 /bin/sh /usr/local/sbin/vm _run rocky \n')
 
-    @open_finding
     def test_rocky_with_its_bhyves_helpers_can_be_stopped(self):
         """Y1: bhyve's Casper helpers are titled `bhyve: system.pwd` and `bhyve: system.grp`. They count as two VMs: stop-rocky, and so F3, refuses always."""
         self.stops(self.helpers())
 
-    @open_finding
     def test_start_rocky_beside_its_own_helpers_has_nothing_to_do(self):
         """Y1: Rocky runs already. That is what was asked for, and it is refused."""
         (self.tmp / 'vm-list').write_text(self.rocky_up)
@@ -130,7 +128,6 @@ class F3(w2.F3):
         (self.tmp / 'ps').write_text(' 1 vm\n 2 bhyve:\n 3 vm start\n 4 hfs-fence\n 5 hfs-fence launch -name\n 6 sh -c vm\n\n 7\n')
         self.gives('start-rocky', ['vm start rocky'])
 
-    @open_finding
     def test_forms_that_the_look_does_not_know(self):
         """Y4: Go takes -name=N and --name N as well; `vm install` runs a VM; vm-bhyve's own options may stand before the verb."""
         missed = []
@@ -164,16 +161,13 @@ class F3(w2.F3):
         for n in range(1, self.last_reading('start-rocky')):
             self.beside_at('start-rocky', n)
 
-    @open_finding
     def test_the_last_reading_of_start_rocky(self):
         """Y3: after the last look `stopped rocky` runs a whole vm list more, whose answer about others is thrown away. Not milliseconds: as long as vm list takes."""
         self.beside_at('start-rocky', self.last_reading('start-rocky'))
 
-    @open_finding
     def test_the_last_reading_of_start_lab(self):
         self.beside_at('start-lab', self.last_reading('start-lab'))
 
-    @open_finding
     def test_the_last_look_of_start_guest0_comes_before_its_other_checks(self):
         """Y3: swap, configuration, memory and one more vm list lie between."""
         (self.tmp / 'vm-list').write_text(self.whole + R2_NO + 'Stopped\n')
@@ -182,7 +176,6 @@ class F3(w2.F3):
         self.refuses('start-guest0')
 
     # Rocky's own state
-    @open_finding
     def test_stay_down_while_rocky_is_starting(self):
         """Y5: `vm start rocky` works, vm list says Stopped still. `Rocky ... stays down`, status 0, nothing is stopped, and Rocky comes up beside r2."""
         (self.tmp / 'ps').write_text(' 4711 /bin/sh /usr/local/sbin/vm _run rocky\n')
