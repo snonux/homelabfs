@@ -51,8 +51,10 @@ certificate goes into it. A field that the table does not name is zero, `Predece
 | 4 `PERSON` | Neither of the two is known. A person looks | `Reason`, `Detail`; `Own` at `revision-ahead` |
 | 5 `OTHER_LAUNCH` | `To` is another launch of this node, and it left no answer. That launch needs its own [exclusion](08-rc01-close-and-notes.md#t2-close-per-launch) | the living launch is the header's sender |
 
-A verdict that the reader does not know is `PERSON`. A reason that it does not know keeps its verdict and is shown as a number; at `NEVER` the attempt then ends and a person looks.
-A new reason never gets a verdict that is milder than the old reader's.
+A verdict that the reader does not know is `PERSON`, and its reason is *unknown*, whatever its number: the numbers are counted per verdict (`StepRefusal.Read`). A reason that it does not know keeps its verdict and is shown as a number; at `NEVER` the attempt then ends and a person looks.
+A new reason never gets a verdict that is milder than the old reader's. A known pair takes exactly the fields of the table, so a later version needs a **new reason** for a new field, and `BUSY` and `OTHER_LAUNCH` never get a reason.
+`Kept` at `registry-revision` and `Own` at `revision-ahead` must be there: 0 is no revision, and the refusal is not taken. `OTHER_LAUNCH` from the very launch that was asked is not taken either.
+`Detail` is made from an error by `record.StepDetail` only: joined errors have line ends, and a body that the codec refuses would be silence.
 
 **`NOT_YET`:** 1 `coordination` (etcd did not answer), 2 `startup-floor` (not complete, and etcd is what is missing), 3 `work` (rights are stopped, but admitted work or a sync has not ended [in time](#one-request-at-a-time)), 4 `no-room` (no space for an answer on the disk).
 An endless wait looks the same at first, and no list of etcd's replies is complete: an empty user name, a damaged member and a server that is no etcd are all taken for a wait today.
@@ -137,7 +139,7 @@ A promise with registry revision R that a node keeps refuses every later promise
 
 1. Read `Kept` at every node, and take the highest.
 2. Stop the guests in order, under the guard, so that each stop is recorded. The volume is away from here on.
-3. Raise the registry in etcd's policy and in the configuration of every node. Start the guests.
+3. Raise the registry in etcd's policy and in the configuration of every node. Start the guests, **under the guard too**: it records each boot, and a later proof that a guest was stopped or followed by another boot hangs on that record.
 4. Start a `COLD` attempt.
 
 The same holds after `PERSON(revision-ahead)` if the node's registry is the one that is behind. At 2^64 − 1 this works once: the registry can never change again. Otherwise only an authorized new recovery generation helps. Never edit or remove the promise file.
@@ -186,7 +188,8 @@ nothing of that kind, and nobody may read it as a revocation. When R17's handsha
 - **Beside the normal session.** A table of its own, at most one per peer **and direction**, that is, who dialled. Opening, replacing or losing a takeover session never closes, replaces or delays a normal one, and the reverse, except that `Close`, a new registry and a local revocation of the peer end both.
   It has two places of its own per peer in the connection limit, one for each direction, so that neither kind can take the other's.
 - **A newer one replaces the older** of the same peer and the same direction, never one of the other direction: two controllers that ask each other must not cut each other off. An asker that restarted must not wait for a dead connection. The [end of a session](#one-request-at-a-time) ends the waiting of its request.
-- **Who dials:** the controller. It closes the session when it has nothing open. Idle, it ends at the read timeout. It sends an ask only if the last frame that it received on the session is no older than a third of that timeout, and else opens a new one: its own read deadline counts from that frame, so on an older session a reply in time could come too late.
+- **Who dials:** the controller. It closes the session when it has nothing open. Idle, it ends at the read timeout. It sends an ask only if the last frame that it received on the session is no older than a quarter of that timeout, and else opens a new one: its own read deadline counts from that frame, so on an older session a reply in time could come too late.
+  With the two thirds that the [node may take](#one-request-at-a-time) a twelfth is left for the way there and back, 2.5 s by default.
 - **Rights.** None come from it. The Authorizer passes kinds 49 to 51 on it and nothing else, and passes these on no other session.
 
 ## A restarted node
