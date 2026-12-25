@@ -195,6 +195,8 @@ canary_watch() {
 	! named daemon || die "this run's daemon was started before: watch runs once. Go on with look, unwatch, or: $(way_out)"
 	! grep -q '^[^ ]* intent undo-' "$E/journal" || die "this run's cleanup has begun: no daemon is started. Go on with: $(way_out)"
 	HOURS=$(plan_field watch_hours) && [[ $HOURS =~ ^[0-9]+$ ]] || die "plan.json has no watch_hours: this plan is older than the watcher's steps; a new run is planned"
+	smoke_passed || ! named smoke-daemon || die "this run's smoke did not pass: no watching begins. Go on with: $(way_out)"
+	smoke_passed || say "NOTE this run has no smoke: load will refuse, and its verdict cannot be PASS"
 	[ "$APPLY" = 1 ] || { watch_dry; return; }
 	STEPS=$E/watch
 	dlog_on
@@ -204,8 +206,10 @@ canary_watch() {
 		say "RESULT STOP watch: a point is not true (above); no daemon was started. When it is true: watch again, or: $(way_out)"
 		return 1
 	fi
+	ev_begin watch || { canary_end; return 1; } # its result is load's: the first round
 	watch_steps || rc=$?
 	canary_end
+	[ "$rc" != 0 ] || ! smoke_passed || say "NEXT, within $(load_limit) s of $(sed -n 's/ intent watch$//p' "$E/steps.journal"): $CANARY_SELF load --run $RUN --evidence $E --apply"
 	case $rc in
 	0) say "RESULT PASS watch $RUN (the daemon serves and its watcher guards it). Look with: $CANARY_SELF look --run $RUN --evidence $E" ;;
 	4) say "RESULT NOT KNOWN watch at $NOT_KNOWN: whether a daemon runs is not known; what guards it is said above. The one command: $(way_out)" ;;
@@ -239,7 +243,7 @@ elif isinstance(a, bool) and isinstance(b, bool):
 # the dead-man was read as running. BY_WATCHER: the watcher wrote the end.
 look_judge() {
 	local w d hb
-	VERDICT=unknown WHY='' KIND=firm DM_RUNS='' BY_WATCHER='' MISS=''
+	VERDICT=unknown WHY='' KIND=firm DM_RUNS='' BY_WATCHER='' MISS='' READ_ONLY=''
 	rd watcher-status '^LAST ' watcher status || { WHY=$RD_WHY; return 0; }
 	w=$RD
 	rd daemon-status '^HEARTBEAT ' serve status --name "$CVOL" || { WHY=$RD_WHY; return 0; }
@@ -251,7 +255,8 @@ look_judge() {
 	done
 	[ "$(grep -c '^ALIVE ' "$d")" = 1 ] || { WHY="the daemon's status has no line ALIVE, or two ($d)"; return 0; }
 	! grep -q '^DEADMAN runs PID [0-9]' "$w" || DM_RUNS=1
-	grep -qx 'READONLY no' "$w" || say "READ ONLY: the history is at 80%: the workload must only read from now on ($(grep '^READONLY ' "$w"))"
+	grep -qx 'READONLY no' "$w" || READ_ONLY=1
+	[ -z "$READ_ONLY" ] || say "READ ONLY: the history is at 80%: the workload must only read from now on ($(grep '^READONLY ' "$w"))"
 	grep -qx 'SWAPWARNING no' "$w" || say "SWAP WARNING on f3 ($(grep '^SWAPWARNING ' "$w"))"
 	# ALIVE no is also what the tool says when its own ps gave no answer (S3):
 	# it needs a second reading, and beside a watcher's status that says in
@@ -347,7 +352,7 @@ look_free() {
 	flock -n "$LOOK_FD" && return 0
 	holder=$(head -n 1 "$LOCK" 2>/dev/null)
 	# The line stays after its driver ended: it counts while that process is there.
-	if [[ $holder =~ ^pid\ ([0-9]+),\ $RUN\ (watch|unwatch|fail)\  ]] && ps -p "${BASH_REMATCH[1]}" >/dev/null 2>&1; then
+	if [[ $holder =~ ^pid\ ([0-9]+),\ $RUN\ (watch|unwatch|fail|smoke|load|unload)\  ]] && ps -p "${BASH_REMATCH[1]}" >/dev/null 2>&1; then
 		BUSY="${BASH_REMATCH[2]} of this run is under way (${holder%%,*})"
 		return 1
 	fi
@@ -412,6 +417,7 @@ canary_look() {
 	BUSY=''
 	[ "$APPLY" != 1 ] || look_free || true # BUSY says why not
 	look_settled
+	[ "$VERDICT" != good ] || load_only_reads
 	if [ "$VERDICT" != end ]; then
 		[ -z "$BY_WATCHER" ] || [ "$APPLY" != 1 ] || grep -q '^[^ ]* ended-by-watcher ' "$E/journal" || jline "ended-by-watcher ${WHY:0:200}" || true
 		look_end

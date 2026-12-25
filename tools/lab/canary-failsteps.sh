@@ -26,6 +26,7 @@ RESUMED_S=120   # writes again within (canary_eval.py, RESUMED)
 KILL_READY_S=100
 LINK_DOWN_S=55  # a shorter cut shows nothing (canary_eval.py, FACTS)
 LINK_UP_S=90    # after the cut; then the driver sets the link up itself
+UP_NOTED_S=2    # so much later than it happened the guard may note that the link is up
 SHORT_S=300     # the longest F1 or F2 (D27)
 LONG_S=1800     # the longest F3 (D27)
 CLOCKS_S=3      # how far f3's clock may be from this machine's
@@ -274,19 +275,36 @@ recorded() {
 	fetch f3 "$n" && put_ev "failures/$FN.json" "$E/home/f3/$n" 0
 }
 
+# clocks_same: the clocks as before the failure. One that was set meanwhile makes
+# every time of the record worth nothing (W6).
+clocks_same() {
+	local t0 bad=0
+	t0=$(date +%s)
+	f3_now || { not_read "f3's clock at the end"; return 4; }
+	clock_near "f3's" "$F3_NOW" "$t0" "$(date +%s)" || bad=1
+	t0=$(date +%s)
+	load_read || { not_read "Rocky's clock at the end"; return 4; }
+	clock_near "Rocky's" "${L[NOW]}" "$t0" "$(date +%s)" || bad=1
+	[ "$bad" = 0 ] || RD_WHY='a clock was set during the failure' not_read "how long $FN took"
+}
+
 # failure_made: the step Fn of the journal, from its intent to its result. A failure
-# that did not pass gets its record too (ok false): it is known. One that is not
+# that did not pass gets its record too (ok false): it is known, whatever later could not
+# be read (W3). One that is not
 # known, or that the host kept from being made, gets none: INCONCLUSIVE, not FAIL.
 failure_made() {
 	local rc=0
+	ev_begin "$FN" || return 1
 	jline "intent $FN" || { say "STOP $FN: $E/journal does not take its line; nothing was begun"; return 1; }
 	"body_$FN" || rc=$?
 	if [ "$rc" = 0 ] && [ -n "$FAILED_BY" ]; then rc=1; fi
+	[ "$rc" != 0 ] || clocks_same || rc=4
 	if [ "$rc" = 0 ]; then
 		recorded true || rc=$?
-	elif [ "$rc" != 4 ] && [ -n "$BEGAN" ] && [ -z "$NOT_MADE" ]; then
+	elif { [ "$rc" != 4 ] || [ -n "$FAILED_BY" ]; } && [ -n "$BEGAN" ] && [ -z "$NOT_MADE" ]; then
 		recorded false || true
 	fi
+	ev_end "$FN" "$rc" || true
 	jline "result $FN rc=$rc" || { say "STOP $FN: $E/journal does not take its result"; return 1; }
 	return "$rc"
 }
@@ -296,18 +314,27 @@ began_of() { BEGAN=$(sed -n 's/^BEGAN \([0-9][0-9]*\)$/\1/p' "$STEPS"/*-"$1".txt
 # --- F1: the daemon is killed ---------------------------------------------------------------------
 
 # kill_timed: guestgate-f3.sh's kill9, whose proof decides, behind one line that
-# refuses on f3 when the call came too late (D45).
+# refuses on f3 when the call came too late (D45). kill9 reads the same time once
+# more after its lock and its proof: the rest of this text may come later (W1).
 kill_timed() {
 	local args TEXT
 	args=$(safe_args kill9 --run "$RUN" --name "$CVOL" --apply) || return 2
 	joined nfs7-serve.sh guestgate-f3.sh || return
 	# shellcheck disable=SC2016 # f3's sh expands it
-	TEXT="$(printf '[ "$(date +%%s)" -le %s ] || { echo "REFUSED too late"; exit 2; }' "$NOT_AFTER")"$'\n'$TEXT
+	TEXT="$(printf 'KILL_LATEST=%s; [ "$(date +%%s)" -le "$KILL_LATEST" ] || { echo "REFUSED too late"; exit 2; }' "$NOT_AFTER")"$'\n'$TEXT
 	"${F3[@]}" "doas -n /bin/sh -s -- $args" < <(printf '%s' "$TEXT")
 }
 
+# no_round_met ROUND: read after the kill, with no daemon: no round began or ended
+# since ROUND. Else the kill met a round, or came after one that would pass for the
+# first after it (W1).
+no_round_met() {
+	if ! load_read; then echo "$RD_WHY"; return 1; fi
+	[ "${L[INTENT]}" = "$1" ] && [ "${L[ENDED]}" = "$1" ] || { echo "round ${L[INTENT]} began since round $1 was the last"; return 1; }
+}
+
 body_F1() {
-	local rounds=${L[ENDED]} life=$D_LIFE pid=$D_PID t0 s rc=0
+	local rounds=${L[ENDED]} life=$D_LIFE pid=$D_PID t0 s rc=0 met=''
 	NOT_MADE=1
 	cstep F1-began '^BEGAN [0-9]+$' f3_fail began --fail F1 --not-after "$NOT_AFTER" --apply || return
 	began_of F1-began
@@ -316,6 +343,7 @@ body_F1() {
 	s=$(sed -n 's/^KILLED pid=[0-9]* life=[0-9]* status=\([0-9][0-9]*\)$/\1/p' "$STEPS"/*-F1-kill.txt)
 	[ -z "$s" ] || fact daemon_status "$s"
 	[ "${s:-137}" = 137 ] || not_good "the daemon ended with $s, not 137" || true
+	no_round_met "$rounds" >"$STEPS/F1-round.txt" || met=$(tail -n 1 "$STEPS/F1-round.txt")
 	t0=$SECONDS
 	cstep F1-start '' serve start --name "$CVOL" --apply || return
 	# Around the whole call: never shorter than the daemon needed.
@@ -324,6 +352,7 @@ body_F1() {
 	serves_now >"$STEPS/F1-serves.txt" || rc=$?
 	[ "$rc" != 4 ] || { not_read 'whether the new daemon serves'; return 4; }
 	[ "$rc" = 0 ] || { not_good "the new daemon does not serve: $(tail -n 1 "$STEPS/F1-serves.txt")"; return 1; }
+	[ -z "$met" ] || { RD_WHY=$met not_read 'which round is the first after the kill'; return 4; }
 	resumed "$rounds" 0 "$SHORT_S" || return
 	fact writes_resumed_seconds $((ROUND_END - BEGAN))
 	within "the time until writes went on" $((ROUND_END - BEGAN)) 0 "$RESUMED_S" || true
@@ -366,7 +395,11 @@ body_F2() {
 	cstep F2-cut '^PASS cut$' f3_fail cut --not-after "$NOT_AFTER" --apply || rc=$?
 	began_of F2-cut
 	# Whatever became of the call: the link is looked after until it is up.
-	[ "$rc" = 2 ] || link_back || not_good "the link did not come up by its armed way back within $LINK_UP_S s" || true
+	# A guard that did not do it is this tool's fault: no record against the volume (W4).
+	if [ "$rc" != 2 ] && ! link_back; then
+		not_good "the link did not come up by its armed way back within $LINK_UP_S s" || true
+		[ "$rc" != 0 ] || rc=1
+	fi
 	[ "$rc" = 0 ] || return "$rc"
 	NOT_MADE=''
 	down=$(link_field DOWN) UP_AT=$(link_field UP)
@@ -376,7 +409,9 @@ body_F2() {
 	within "the time without the link" $((UP_AT - down + 1)) "$LINK_DOWN_S" "$LINK_UP_S" || true
 	resumed "$rounds" 0 "$SHORT_S" || { rc=$?; fact io_errors "$IO_ERRORS"; return "$rc"; }
 	fact io_errors 0
-	[ "$ROUND_END" -ge "$UP_AT" ] || UP_AT=$ROUND_END # the round was through before `up` was noted
+	# A round that was acknowledged while the link was down did not use it: nothing was cut (W5).
+	[ "$ROUND_END" -ge $((UP_AT - UP_NOTED_S)) ] || { RD_WHY="round ${L[ENDED]} was acknowledged $((UP_AT - ROUND_END)) s before the link was up" not_read 'whether the cut cut anything'; return 4; }
+	[ "$ROUND_END" -ge "$UP_AT" ] || UP_AT=$ROUND_END # through before `up` was noted
 	fact writes_resumed_seconds $((ROUND_END - UP_AT))
 	within "the time until writes went on" $((ROUND_END - UP_AT)) 0 "$RESUMED_S" || true
 	daemon_read || { not_read "the daemon after F2"; return 4; }
@@ -390,20 +425,25 @@ body_F2() {
 boot_read() { rd "$1" '^== end$' rocky_text "$(text_of boot "$T_BOOT")"; }
 boot_field() { sed -n "s/^$1 //p" "$RD"; }
 
+# foreign_vms FILE: the VMs in f3's inventory that are not the lab's, running or stopped.
+foreign_vms() { snap_section "$1" 'vm list' | awk 'NR > 1 && NF && $1 !~ /^(rocky|freebsd|hfs-test[0-2])$/ {print $1}'; }
+
 # rocky_may_stop: nobody is on Rocky, iormesh is clean, no replication runs, and
 # f3 could take Rocky back: swap 0, no other VM, 13 GiB with what its bhyve holds (B10).
 rocky_may_stop() {
-	local bad=0 why f
+	local bad=0 why f vm
+	repl_idle || { say "NOT TRUE no replication runs"; bad=1; } # first: it may wait for minutes, and the rest must be new
 	boot_read rocky-before || { say "NOT TRUE Rocky was read: $RD_WHY"; return 1; }
 	KERNEL0=$(boot_field KERNEL) BOOT0=$(boot_field BOOT)
 	[ -n "$KERNEL0" ] && [ -n "$BOOT0" ] || { say "NOT TRUE Rocky's kernel and boot were read ($RD)"; return 1; }
 	[ -z "$(boot_field WHO)" ] || { say "NOT TRUE nobody is logged in on Rocky: $(boot_field WHO | head -n 1)"; bad=1; }
 	rd rocky-iormesh '^iormesh-check: clean$' rocky_iormesh || { say "NOT TRUE iormesh is clean: ${RD_WHY}"; bad=1; }
-	repl_idle || { say "NOT TRUE no replication runs"; bad=1; }
 	rd f3-before '^== end$' f3_first_read || { say "NOT TRUE f3 was read: $RD_WHY"; return 1; }
 	f=$RD
 	only_rocky_runs "$f" || { say "NOT TRUE only Rocky runs on f3"; bad=1; }
-	for why in b10_swap b10_room; do why=$("$why" "$f") || { say "NOT TRUE Rocky could be started again: $why"; bad=1; }; done
+	vm=$(foreign_vms "$f" | paste -sd, -)
+	[ -z "$vm" ] || { say "NOT TRUE no VM that is not the lab's is on f3: $vm. Started while Rocky is down it would leave Rocky no way back (D80)"; bad=1; }
+	for why in b10_swap b10_arc b10_room; do why=$("$why" "$f") || { say "NOT TRUE Rocky could be started again: $why"; bad=1; }; done
 	return "$bad"
 }
 
@@ -425,17 +465,20 @@ do_rocky_stop() {
 
 # admitted: Rocky is down and f3 has room for it, by the window's own rule
 # (admit_rocky: every guest stopped, no other VM, no daemon, swap 0, 13 GiB).
-# Asked again every MEM_RETRY s for ADMIT_S s; never started without it.
+# Asked again every MEM_RETRY s for ADMIT_S s; never started without it. The
+# replication is waited for first: the reading of f3 is the last thing before
+# the start, and vms.sh judges the same once more on f3 (W2 of the review).
 admitted() {
 	local t0=$SECONDS
 	while :; do
-		if rd f3-admission '^== end$' f3_first_read; then
-			if [ "$(vm_state_of "$RD" rocky)" = Stopped ] && swap_read "$RD" && admit_rocky "$RD" && repl_idle; then return 0; fi
+		if ! repl_idle; then :
+		elif rd f3-admission '^== end$' f3_first_read; then
+			if [ "$(vm_state_of "$RD" rocky)" = Stopped ] && swap_read "$RD" && admit_rocky "$RD"; then return 0; fi
 		else say "admission: $RD_WHY"; fi
 		[ $((SECONDS - t0)) -lt "$ADMIT_S" ] || break
 		sleep "$MEM_RETRY"
 	done
-	not_good "Rocky's start was not admitted within $ADMIT_S s: it stays down, and nothing is forced"
+	not_good "Rocky's start was not admitted within $ADMIT_S s (the lines above say why; swap that stays in use needs a person: swapoff, swapon): it stays down, and nothing is forced"
 }
 
 # do_rocky_start: the start, a new boot that answers, its LAN and its units.
@@ -467,7 +510,8 @@ rocky_leaves() {
 	cstep F3-ns-down '^PASS ns-down$' client ns-down --apply || return
 	unpinned || { grep -q '^RESULT PINNED' "$RD" || { not_read 'whether a mount is left on Rocky: Rocky is NOT stopped'; return 4; }
 		fact pin_clear false; not_good "PINNED: a mount from the server is left, or could not be ruled out ($RD_WHY): Rocky is NOT stopped, the daemon and its watcher go on"; return 3; }
-	rd nfsfs '^NFSFS (GONE|ABSENT) ' gate_rocky superblock -- 60 || { fact pin_clear false; not_good "Rocky's kernel still holds the export ($RD_WHY): Rocky is NOT stopped"; return 3; }
+	rd nfsfs '^NFSFS (GONE|ABSENT) ' gate_rocky superblock -- 60 || { grep -q '^NFSFS ALIVE ' "$RD" || { not_read "whether Rocky's kernel dropped the export: Rocky is NOT stopped"; return 4; }
+		fact pin_clear false; not_good "Rocky's kernel still holds the export ($RD_WHY): Rocky is NOT stopped"; return 3; }
 	fact pin_clear true
 	NOT_MADE=1 # from here to Rocky's network, what fails is not HomelabFS's
 	rocky_may_stop || { not_good "Rocky may not be stopped now (above): it was NOT stopped, the daemon and its watcher go on"; return 1; }
@@ -475,6 +519,8 @@ rocky_leaves() {
 	cstep F3-daemon-stop '^DAEMON down$' daemon_down || return
 	# Minutes may have passed: everything is read once more right before the stop.
 	rocky_may_stop && unpinned || { not_good "Rocky may not be stopped now (above): it was NOT stopped"; return 1; }
+	# The kernel's log of this boot is the evidence's, and may be gone after the start.
+	kernel_take 1-before-F3 || { not_good "the kernel's log on Rocky was not read (above): it was NOT stopped"; return 1; }
 	jline "rocky-before boot=$BOOT0 kernel=$KERNEL0" || return 1
 	cstep rocky-stopped '^ROCKY stopped$' do_rocky_stop
 }
@@ -500,22 +546,20 @@ daemon_again() {
 }
 
 client_again() {
-	local end left
 	cstep F3-ns-up '^PASS ns-up' client ns-up --py-sha "${WANT[nfs7-client.py]}" --apply || return
 	cstep F3-mount '^PASS mount ' client mount --mnt a --profile p2 --apply || return
 	fact mounted true
-	end=$(sed -n 's/^[^ ]* watching end=\([0-9][0-9]*\)$/\1/p' "$E/journal" | tail -n 1)
-	left=$((end - 3600 - $(date +%s))) # an hour before the watcher's end is the clean end's
-	[ "$left" -ge "$PACE" ] || left=$PACE
-	cstep F3-load-start '^PASS start' load start --resume --pace "$PACE" --max-seconds "$left" --py-sha "${WANT[canary-client.py]}" --apply
+	cstep F3-load-start '^PASS start' load start --resume --pace "$PACE" --max-seconds "$(load_seconds)" --py-sha "${WANT[canary-client.py]}" --apply
 }
 
 body_F3() {
-	local rounds kernel same=false
+	local rounds kernel same=false admit whole
 	cstep F3-began '^BEGAN [0-9]+$' f3_fail began --fail F3 --apply || return
 	began_of F3-began
 	rocky_leaves || return
+	admit=$SECONDS
 	admitted || return
+	admit=$((SECONDS - admit))
 	cstep rocky-started '^ROCKY up$' do_rocky_start || return
 	kernel=$(cat "$STEPS/kernel-after")
 	[ "$kernel" != "$KERNEL0" ] || same=true
@@ -526,8 +570,13 @@ body_F3() {
 	server_again || return
 	client_again || return
 	resumed "$rounds" "${L[ERRORS]}" "$SHORT_S" || return
-	within "the whole of F3" $((ROUND_END - BEGAN)) 0 "$LONG_S" || true
 	load_check || return
+	whole=$((ROUND_END - BEGAN))
+	if [ "$whole" -gt "$LONG_S" ] && [ $((whole - admit)) -le "$LONG_S" ]; then
+		RD_WHY="$whole s, of them $admit s for f3's memory" not_read "whether the volume alone keeps F3 within $LONG_S s"
+		return 4
+	fi
+	within "the whole of F3" "$whole" 0 "$LONG_S" || true
 	good_again
 }
 
@@ -653,16 +702,25 @@ fail_end() {
 
 # --- cleanup's part on Rocky --------------------------------------------------------------------------
 
-# undo_client: a canary with a planned failure has a workload and a mount. They
+# client_calls_ended: before the workload is stopped and unmounted, no call of this
+# run goes on on a host: a lost `mount` would mount beside it (W8 of the review).
+# Not counted: the workload itself and F2's guard, which undo_client looks for.
+client_calls_ended() {
+	client_used || return 0
+	nothing_runs '/bin/canary-client\.py paced |/bin/canary-fail\.sh guard --run '
+}
+
+# undo_client: a canary with a smoke, a workload or a planned failure has mounts. They
 # end first: the workload after its round, one normal unmount, the namespace.
 undo_client() {
-	named 'F[123]' || return 0
+	client_used || return 0
 	rd link '^== end$' f3_fail link || { say "$RD_WHY"; return 1; }
 	[ "$(link_field GUARD)" = no ] || { say "the guard of F2's link still runs on f3 (at most some minutes): then cleanup again"; return 1; }
 	case $(link_field LINK) in UP | ABSENT) ;; *) cstep undo-link '^PASS up$' f3_fail up --apply || return ;; esac
 	cstep undo-load '^PASS stop' load stop --apply || return
-	rd client-status '' client status || { say "$RD_WHY"; return 1; }
-	! grep -q '^MOUNT ' "$RD" || cstep undo-umount '^PASS umount ' client umount --mnt a --apply || return
+	undo_mounts || return
+	# As far as it comes: a canary that ended early has marks and lines in it too.
+	! named load-mark || [ -f "$E/client/kernel.log" ] || kernel_home || say "the kernel's log did not come home (above)"
 	cstep undo-ns-down '^(PASS ns-down|no live holder)$' client ns-down --apply || return
 	records_home
 }
@@ -684,7 +742,7 @@ ROCKY_RUN_FILES=(client.journal client.log holder.pid holder.log)
 client_files() {
 	local r=hfs-nfs7-$RUN n names=()
 	CLIENT_LINES=()
-	named 'F[123]' || return 0
+	client_used || return 0
 	for n in "${ROCKY_RUN_FILES[@]}"; do names+=("$r/$n"); done
 	fetch rocky "${names[@]}" "$r/workload/*" || return 1
 	for n in "$E/home/rocky/$r/workload"/*; do
@@ -693,5 +751,5 @@ client_files() {
 		CLIENT_LINES+=("unlink $r/workload/${n##*/} $(home_sum rocky "$r/workload/${n##*/}")")
 	done
 	for n in "${ROCKY_RUN_FILES[@]}"; do CLIENT_LINES+=("unlink $r/$n $(home_sum rocky "$r/$n")"); done
-	CLIENT_LINES+=("rmdir $r/workload" "rmdir $r/mnt-a")
+	CLIENT_LINES+=("rmdir $r/workload" "rmdir $r/mnt-b" "rmdir $r/mnt-a")
 }

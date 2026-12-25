@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """canary_pair.py (task yk5): was the pair of local VMs let run? For canary-rehearse.sh.
-docs/design/Canary-plan/08-laptop-pair.md: a run whose laptop slept, stood still, was
+docs/design/Canary-plan/09-laptop-pair.md: a run whose laptop slept, stood still, was
 restarted or had its clock moved is INTERRUPTED: no PASS, and no FAIL of HomelabFS.
 
   canary_pair.py before             power, memory, disk and the sleep inhibitor (reads only)

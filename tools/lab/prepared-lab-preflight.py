@@ -40,7 +40,10 @@ VMS = Path(__file__).resolve().with_name("vms.sh")
 # Re-pinned on 2026-12-25: start-rocky refuses beside any VM that is not Stopped (f3 carries
 # r2, production, since then) and start-lab says why it does; nothing starts that did not
 # before. The mb5 pin was 47ca4a3e.
-GUARDED_VMS_SHA256 = "d2673f1b625ffa7cd46ba75e63073aab53e4cde74f14daf4d829749b3d8aac7f"
+# Re-pinned once more on 2026-12-25 (task wk5, W2 of its review): start-rocky wants swap 0 and
+# 13 GiB available in the moment of the start, stop-rocky refuses beside another VM and with swap
+# in use; start-lab, stop-lab and start-guest0 are unchanged. The pin before was d2673f1b.
+GUARDED_VMS_SHA256 = "0e70d1852a432ed3a36a2c0fe07da3d3cb00033e94065b2f6e2754e0faa038a3"
 
 
 class Blocked(Exception):

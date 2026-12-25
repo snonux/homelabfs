@@ -1,8 +1,8 @@
 """Tests of the canary's rehearsal (task yk5): canary-rehearse.sh, canary_rehearse.py, canary_c6.py.
 
 No VM and no host. Whole runs: the real script, the real driver, the real sheet and the real
-helper, on the played hosts of test_canary_failsteps.py, which stand behind an adapter (ADAPTER)
-in the place of the real ssh. The prelude (the played commands of f3) and the power agent are
+helper, on the played hosts of test_canary_whole.py (the real workload, check and evaluator; its hours
+are played by one clock), which stand behind an adapter (ADAPTER) in the place of the real ssh. The prelude (the played commands of f3) and the power agent are
 tested apart, against the driver's own functions, because those hosts play vms.sh as a whole.
 So nothing here shows how a VM, an NFS client or a daemon behaves.
 
@@ -22,13 +22,13 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 
 import canary_c6
 import canary_pair as pair
 import canary_rehearse as cr
 import canary_sheet
-import canary_smoke
-import test_canary_failsteps as fs
+import test_canary_whole as tw
 from test_canary_steps import HERE, STATE
 
 REPO = HERE.parent.parent
@@ -36,9 +36,9 @@ PAGE = REPO / 'docs/lab/Canary-rehearsal.md'
 HOSTS = ('F3_SSH=ssh -p 2201 lab@127.0.0.1\nROCKY_SSH=ssh -p 2202 root@localhost\nROCKY_STATE=echo running\n'
          'ROCKY_START=true\nROCKY_STOP=true\nIMAGES=/tmp\n')
 
-# The real ssh's place. -G as ssh answers it; the reads of `look`; the power agent's texts; what the
-# middle by hand sends. Everything else goes to the played hosts, without the prelude.
-ADAPTER = r'''#!/usr/bin/env python3
+# The real ssh's place. -G as ssh answers it; the reads of `look`; the power agent's texts; the plain
+# commands of the sheet. Everything else goes to the played hosts, without the prelude.
+ADAPTER = r"""#!/usr/bin/env python3
 import json, os, re, subprocess, sys, time
 T = os.environ['T']
 a, port, g = sys.argv[1:], '', False
@@ -57,98 +57,27 @@ assert target in ('127.0.0.1', 'localhost'), sys.argv
 host, cmd = {'2201': 'f3', '2202': 'rocky'}[port], ' '.join(a[1:])
 script = re.match(r'(doas -n /bin/sh -s|bash -s)( -- .*)?$', cmd)
 data = sys.stdin.buffer.read() if script or 'cat >' in cmd else b''
-text = data.decode('utf-8', 'replace')
-MARK = '# canary_rehearse.py: the end of the played commands\n'
-if MARK in text:
-    text = text.split(MARK, 1)[1]
-words = cmd.split(' -- ', 1)[1].split() if ' -- ' in cmd else []
+MARK = b'# canary_rehearse.py: the end of the played commands\n'
+if MARK in data:
+    data = data.split(MARK, 1)[1]
 root = '%s/%sroot' % (T, host)
-F = T + '/hoststate/rocky/load.json'
-m = json.load(open(F))
-def model(**change):
-    m.update(change)
-    open(F + '.adapter', 'w').write(json.dumps(m))
-    os.replace(F + '.adapter', F)
-if 'echo "GUEST' in text:
+if b'echo "GUEST' in data:
     said = json.load(open(T + '/look.json'))[host]
     print('\n'.join('%s %s' % kv for kv in said.items()) + '\nNOW %d\nEND' % time.time())
     sys.exit(0)
-if '/var/run/hfs-rehearse' in text:
+if b'/var/run/hfs-rehearse' in data:
     sys.exit(0)
 if 'kern.boottime' in cmd or '/proc/uptime' in cmd:
     up = float(open('/proc/uptime').read().split()[0])
     shift = json.load(open(T + '/shift.json')).get(host, [0, 0]) if os.path.exists(T + '/shift.json') else [0, 0]
     sys.exit(print('%d %d' % (time.time() + shift[0], up + shift[1])))
-if host == 'rocky' and not script and 'umask 077; mkdir -p /var/tmp' not in cmd:
-    for d in ('/var/tmp/', '/run/', '/var/tmp ', '/run '):
-        cmd = re.sub(r'(?<![A-Za-z0-9.])' + d, root + d, cmd)
-    sys.exit(subprocess.run(['sh', '-c', cmd], input=data, env={'PATH': T + '/rockybin:' + T + '/hostbin:/usr/bin:/bin', 'T': T, 'PLAYED_HOST': 'rocky'}).returncode)
-if host == 'f3' and not script and 'umask 077' not in cmd:
-    cmd = cmd.replace('/var/tmp', root + '/var/tmp')
-    sys.exit(subprocess.run(['sh', '-c', cmd], env={'PATH': T + '/rockybin:' + T + '/hostbin:/usr/bin:/bin', 'T': T, 'PLAYED_HOST': 'f3'}).returncode)
-run = words[words.index('--run') + 1] if '--run' in words else ''
-r = '%s/var/tmp/hfs-nfs7-%s' % (root, run)
-if host == 'rocky' and '# canary-load.sh' in text[:300]:
-    if words[0] == 'start' and '--apply' not in words:
-        sys.exit(print('RESULT DRY RUN start: nothing was done'))
-    if words[0] == 'stop' and '--apply' not in words:
-        sys.exit(print('RESULT DRY RUN stop: nothing was done'))
-    if words[0] == 'check' and m['check'] == ['fail']:  # the form of canary-client.py, as the evaluator reads it
-        now = int(time.time())
-        print('PROGRESS check 1 x ok 0.1\nRESULT ' + json.dumps({'workload': 'check', 'verdict': 'fail', 'ok': False, 'seed': run, 'operations': 1, 'began': now,
-              'ended': now, 'failures': ['ledger: entry 3 is changed']}))
-        sys.exit(1)
-    if words[0] == 'stop':  # the text of the real tool
-        model(unit='inactive')
-        sys.exit(print('PASS stop: hfs-%s.service ended' % run))
-    if words[0] == 'start' and '--first' in words:
-        assert m['mounted'] and m['unit'] == 'inactive' and not os.path.exists(r + '/workload')
-        os.mkdir(r + '/workload')
-        for name in ('acks.log', 'acks.log.run', 'acks.log.lock', 'paced-01.out'):
-            open(r + '/workload/' + name, 'w').write(name + '\n')
-        model(unit='active', lives=1, n=1, hurt=True)
-        sys.exit(print('PASS start: hfs-%s.service, lifetime 01' % run))
-    if words[0] == 'status' and m['unit'] == 'active' and not m['hurt']:  # a round is due in 45 s
-        pace = int(os.environ.get('PLAYED_PACE', 120))
-        model(intent_at=int(time.time()) - pace + 45, ended_at=int(time.time()) - pace + 47)
-if host == 'rocky' and '# nfs7-client.sh' in text[:300] and 'guestgate-rocky' not in text:
-    mnt = words[words.index('--mnt') + 1] if '--mnt' in words else ''
-    if words[0] == 'mountstats':
-        sys.exit(print('device played'))
-    if words[0] in ('ns-up', 'mount') and '--apply' not in words:
-        sys.exit(print('RESULT DRY RUN %s: nothing was done' % words[0]))
-    if mnt == 'b':
-        if words[0] == 'mount':
-            os.mkdir(r + '/mnt-b')
-        sys.exit(print('PASS %s b' % words[0]))
-    if words[0] == 'ns-up':
-        for name in ('client.journal', 'client.log', 'holder.log', 'holder.pid'):
-            open(r + '/' + name, 'w').write('4190001\n')
-    if words[0] == 'mount':
-        os.makedirs(r + '/mnt-a', exist_ok=True)
-    if words[0] == 'ns-down':
-        os.path.exists(r + '/holder.pid') and os.unlink(r + '/holder.pid')
-p = subprocess.run([T + '/bin/ssh-hosts', 'f3' if host == 'f3' else 'root@rocky.lan', cmd], input=(text if script else data.decode('latin-1')).encode('utf-8' if script else 'latin-1'))
-sys.exit(p.returncode)
-'''
-# The namespace on Rocky: a workload of the smoke says what the evaluator wants, the damage is only noted.
-NSENTER = r'''#!/usr/bin/env python3
-import json, os, sys
-WORKLOADS = json.load(open(os.environ['T'] + '/workloads.json'))
-T, a = os.environ['T'], sys.argv[1:]
-line = ' '.join(a)
-if '/run/hfs-smoke/' in line:
-    print('RESULT ' + json.dumps(dict(json.load(open(T + '/smoke.json')), **{'workload': WORKLOADS[line.split('/run/hfs-smoke/')[1].split()[1]]}) | ({'sha256': open(T + '/mmap').read()} if 'mmap' in line else {})))
-elif 'DAMAGED!' in line:
-    f = T + '/hoststate/rocky/load.json'
-    m = json.load(open(f))
-    assert m['mounted'] and m['unit'] == 'inactive', m
-    m['check'] = ['fail']
-    open(f, 'w').write(json.dumps(m))
-    print('DAMAGED')
-else:
-    sys.exit('played nsenter: ' + line)
-'''
+if not script and 'umask 077' not in cmd:
+    for d in ('/var/tmp', '/run'):
+        cmd = re.sub(r'(?<![A-Za-z0-9.])' + d + r'(?=[/ ;])', root + d, cmd)
+    path = ':'.join([T + '/plainbin'] + ([T + '/rockybin'] if host == 'rocky' else []) + [T + '/hostbin', '/usr/bin', '/bin'])
+    sys.exit(subprocess.run(['sh', '-c', cmd], env={'PATH': path, 'T': T, 'PLAYED_HOST': host}).returncode)
+sys.exit(subprocess.run([T + '/bin/ssh-hosts', 'f3' if host == 'f3' else 'root@rocky.lan', cmd], input=data).returncode)
+"""
 INHIBIT = '''#!/bin/sh
 echo "$@" >"$T/inhibit"
 while :; do case $1 in --*) shift ;; *) break ;; esac; done
@@ -160,39 +89,41 @@ GOOD = {'f3': {'OS': 'FreeBSD 15.1-RELEASE', 'GUEST': 'kvm', 'VMM': 'no', 'UID':
 
 
 def setUpModule():
-    fs.setUpModule()
+    tw.setUpModule()
 
 
-class Rig(fs.Rig):
+class Rig(tw.Whole):
     def setUp(self):
+        self.day = time.strftime('%Y%m%d', time.gmtime())
         super().setUp()
         (self.t / 'bin/ssh').rename(self.t / 'bin/ssh-hosts')
-        self.command('bin/ssh', ADAPTER)
-        (self.t / 'rockybin').mkdir()
-        self.command('rockybin/nsenter', NSENTER)
-        self.command('bin/systemd-inhibit', INHIBIT)
+        for d in ('plainbin', 'power', 'rockyroot/run'):
+            (self.t / d).mkdir()
+        for name, text in (('bin/ssh', ADAPTER), ('bin/systemd-inhibit', INHIBIT), ('plainbin/doas', '#!/bin/sh\nshift\nexec "$@"\n')):
+            self.command(name, text)
         (self.t / 'meminfo').write_text('MemTotal: 16000000 kB\nMemAvailable: 12000000 kB\n')
-        (self.t / 'power').mkdir()
-        self.command('rockybin/doas', '#!/bin/sh\nshift\nexec "$@"\n')
-        self.command('rockybin/journalctl', '#!/bin/sh\necho 2027-01-01 kernel: played\n')
-        (self.t / 'rockyroot/run').mkdir()
         self.say(GOOD)
-        (self.t / 'smoke.json').write_text(json.dumps({'ok': True, 'sha256': 'a' * 64}))
-        (self.t / 'workloads.json').write_text(json.dumps({e['args'][0]: e['workload'] for e in canary_smoke.entries()}))
-        (self.t / 'mmap').write_text(canary_smoke.mmap_sha())
         self.file = self.t / 'hosts.txt'
         self.file.write_text(HOSTS)
         self.work = self.t / 'work'
         for name in ('Canary-run.md', 'Canary-rehearsal.md'):
             shutil.copy(REPO / 'docs/lab' / name, self.repo / 'docs/lab' / name)
-        f = self.repo / 'tools/lab/canary-failsteps.sh'  # as the rig above has shortened it, and the wait between two failures
-        f.write_text(re.sub(r'(?m)^BETWEEN_S=900 ', 'BETWEEN_S=1 ', f.read_text()))
-        self.day = time.strftime('%Y%m%d', time.gmtime())
-        self.run_name, self.e = 'canary-%s-r901' % self.day, self.work / ('checkout/docs/lab/results/%s-canary-r901' % self.day)
-        self.env.update(PLAYED_JOURNAL=str(self.e / 'journal'), REHEARSE_AGAIN_S='1', REHEARSE_BACK_S='120', HAND_METRICS_S='0', CANARY_SNAP_S='0', REHEARSE_POWER_S='0.5', PAIR_MEMINFO=str(self.t / 'meminfo'), PAIR_POWER=str(self.t / 'power'), PAIR_EVERY_S='0.5', PAIR_GUESTS_S='5')
+        self.env.update(REHEARSE_AGAIN_S='100', REHEARSE_BACK_S='300', CANARY_SNAP_S='0', REHEARSE_POWER_S='0.5', PAIR_MEMINFO=str(self.t / 'meminfo'),
+                        PAIR_POWER=str(self.t / 'power'), PAIR_EVERY_S='0.5', PAIR_GUESTS_S='5')
+        self.of_run('r901')
 
-    def running(self):  # the script itself brings the canary so far
-        self.model(new=True, unit='inactive', lives=0, n=0, holder=False)
+    def of_run(self, number):
+        """The played hosts know the run that the script will make."""
+        self.run_name, self.e = 'canary-%s-%s' % (self.day, number), self.work / ('checkout/docs/lab/results/%s-canary-%s' % (self.day, number))
+        self.env['PLAYED_JOURNAL'] = str(self.e / 'journal')
+        for name in ('systemctl', 'systemd-run', 'nsenter'):
+            self.command('rockybin/' + name, tw.SYSTEMD.replace(tw.RUN, self.run_name))
+
+    def all_ends(self):
+        super().all_ends()
+        lock = self.t / ('f3root/var/tmp/hfs-nfs7-%s/watcher/lock' % self.run_name)
+        if lock.is_dir():
+            lock.rmdir()
 
     def say(self, look):
         (self.t / 'look.json').write_text(json.dumps(look))
@@ -214,21 +145,24 @@ class Rig(fs.Rig):
 
     def nothing_left(self, kept=True):
         m = self.model()
-        self.assertEqual((m['unit'], m['mounted'], m['holder']), ('inactive', False, False))
+        self.assertEqual((m['unit'], m['mounts'], m['holder']), ('inactive', [], False))
         self.assertFalse(list((self.t / 'rockyroot/var/tmp').glob('hfs-nfs7-canary*')) or list((self.t / 'rockyroot/run').iterdir()))
         self.assertEqual((self.t / 'hoststate/f3/jls').read_text() + (self.t / 'hoststate/f3/ps').read_text(), '')
         self.assertEqual((self.t / ('f3root/var/tmp/hfs-nfs7-' + self.run_name)).exists(), kept)
+        self.assertEqual('zroot/hfs-canary/' + self.run_name in self.hosts_now()[0], kept)
         self.assertFalse((self.t / 'hoststate/f3/STOPPED-WITH-A-MOUNT').exists())
 
 
 class Whole(Rig):
     def test_the_whole_sheet(self):
-        p = self.rehearse('--no-c6', code=4)
+        """From the first look to PASS, and nothing is left on either host."""
+        p = self.rehearse(code=4)
         sheet = canary_sheet.steps(REPO / 'docs/lab/Canary-run.md')
         want = [(s['name'], 'SKIP' if s['on'] == 'lab' else 'PASS') for s in sheet if s['on'] != 'bad']
-        self.assertEqual([r for r in self.rows() if not r[0].startswith('smoke-calls')], want)
+        self.assertEqual(self.rows(), want)
         self.assertEqual(p.last, 'RESULT PASS WITH SKIPS: ' + ' '.join(n for n, r in want if r == 'SKIP'))
-        self.nothing_left()
+        self.nothing_left(kept=False)
+        self.assertEqual((self.e / 'verdict.txt').read_text().splitlines()[-1], 'RESULT PASS')
         self.assertEqual(json.loads((self.work / 'summary.json').read_text())['result'], 'PASS WITH SKIPS')
         self.assertEqual(sorted(f.name for f in (self.e / 'failures').glob('F?.json')), ['F1.json', 'F2.json', 'F3.json'])
         played = (self.work / 'played.log').read_text()
@@ -237,33 +171,46 @@ class Whole(Rig):
         self.assertFalse(list((self.repo / 'docs/lab/results').glob('*-canary-r901')))  # only the copy has the run
 
     def test_a_damaged_ledger_is_told(self):
-        self.rehearse('--no-c6', '--lost-write', code=4)
+        """8 bytes of the real ledger: the last check says fail, the volume stays, the verdict is FAIL."""
+        self.rehearse('--lost-write', code=4)
         rows = dict(self.rows())
-        self.assertEqual((rows['lost-write'], rows['check-final'], rows['evaluate']), ('PASS',) * 3)
+        self.assertEqual([rows[n] for n in ('lost-write', 'unload', 'cleanup', 'kept', 'verdict')], ['PASS'] * 5)
         self.assertIn('"verdict": "fail"', (self.e / 'workload/check-final.out').read_text())
-        self.assertIn('RESULT FAIL', next((self.work / 'steps').glob('*-evaluate.out')).read_text())
+        self.nothing_left()
+
+    def test_c6_has_a_run_of_its_own(self):
+        """No capture is possible here, so C6 itself does not pass; its mount and the way back do."""
+        p = self.rehearse('--c6', code=1)
+        self.assertEqual(p.last, 'RESULT FAIL AT c6')
+        rows = [n for n, r in self.rows() if r == 'PASS']
+        self.assertEqual(rows[rows.index('watch'):], ['watch', 'c6-mount', 'cleanup', 'kept', 'verdict', 'owed-after', 'state-after', 'left-f3', 'left-rocky'])
+        self.nothing_left()
 
 
 class Laptop(Rig):
     """24 hours on the laptop pair, and a laptop that did not run through."""
 
     def test_the_day(self):
-        self.env.update(REHEARSE_HOUR_S='2', PLAYED_PACE='300')
-        shutil.copy(REPO / 'docs/lab/canary-values.json', self.repo / 'docs/lab/canary-values.json')
-        self.e = self.work / ('checkout/docs/lab/results/%s-canary-r924' % self.day)
-        self.env['PLAYED_JOURNAL'] = str(self.e / 'journal')
+        self.env['REHEARSE_HOUR_S'] = '150'  # so T0 + 24 h is the end of the played plan's one hour; F2 and F3 wait their 900 s
+        self.of_run('r924')
+        f = self.repo / 'docs/lab/canary-values.json'
+        f.write_text(json.dumps(dict(json.loads(f.read_text()), pace_seconds=300)))
         p = self.rehearse('--day', '--i-may-stay-on', code=4)
-        self.assertNotIn('c6', dict(self.rows()))
-        for step, at in (('F1-dry', '21:00'), ('F2-dry', '21:30'), ('F3-dry', '22:00'), ('stop-dry', '24:02')):
+        for step, at in (('F1-dry', '21:00'), ('F2-dry', '21:30'), ('F3-dry', '22:00'), ('unload-dry', '24:02')):
             self.assertIn('%s waits for T0 + %s\n' % (step, at), p.stdout)
         self.assertIn('not the canary on f3; zk5 stays open', p.stdout)
         self.assertGreater([n for n, _ in self.rows()].count('look'), 3)
-        plan, own = json.loads((self.e / 'plan.json').read_text()), json.loads((REPO / 'docs/lab/canary-values.json').read_text())
-        self.assertEqual([plan[k] for k in ('watch_hours', 'pace_seconds', 'min_rounds')], [own[k] for k in ('watch_hours', 'pace_seconds', 'min_rounds')])
         about = (self.e / 'README.md').read_text()
         self.assertTrue(about.startswith('# 24 hours on the laptop pair: canary-%s-r924\n' % self.day) and 'not the canary on f3' in about, about)
         self.assertIn('--what=sleep:idle:handle-lid-switch --mode=block', (self.t / 'inhibit').read_text())
         self.assertFalse((self.work / 'pair/interrupted').exists())
+        self.nothing_left(kept=False)
+
+    def test_the_day_has_the_plans_own_times(self):
+        own = json.loads((REPO / 'docs/lab/canary-values.json').read_text())
+        for day, want in (('1', [own[k] for k in ('watch_hours', 'pace_seconds', 'min_rounds')]), ('0', [1, 300, 8])):
+            with unittest.mock.patch.dict(os.environ, REHEARSE_DAY=day):
+                self.assertEqual(list(cr.times(REPO).values()), want)
 
     def test_a_clock_that_was_set_interrupts(self):
         def later():
@@ -277,7 +224,7 @@ class Laptop(Rig):
         t.start()
         self.addCleanup(t.join)
         self.addCleanup(done.set)
-        p = self.rehearse('--no-c6', code=5)
+        p = self.rehearse(code=5)
         self.assertRegex(p.last, r'^RESULT INTERRUPTED the clock of the VM f3 was moved by \d+ s \(')
         self.assertNotIn('RESULT FAIL', p.stdout)
         self.assertEqual(json.loads((self.work / 'summary.json').read_text())['result'], 'INTERRUPTED')
@@ -365,11 +312,11 @@ class Pair(unittest.TestCase):
 
 class Kills(Rig):
     def killed(self, point, kept=True, back=False):
-        p = self.rehearse('--no-c6', '--kill', point, code=4)
+        p = self.rehearse('--kill', point, code=4)
         names = [n for n, _ in self.rows()]
         self.assertIn('kill at ' + point, names)
         self.assertEqual('rocky-back' in names, back, names)
-        self.assertEqual('kept' in names, kept, names)
+        self.assertEqual(('kept' in names, 'verdict' in names), (kept, kept), names)
         self.assertIn('SIGKILL to the driver', p.stdout)
         self.nothing_left(kept)
         return p
@@ -377,8 +324,11 @@ class Kills(Rig):
     def test_in_prepare(self):
         self.killed('stage-rocky', kept=False)
 
-    def test_in_watch(self):
-        self.killed('watcher')
+    def test_in_smoke(self):
+        self.killed('smoke-restart')
+
+    def test_in_load(self):
+        self.killed('load-start')
 
     def test_while_the_link_is_cut(self):
         self.killed('F2-cut')
@@ -386,8 +336,12 @@ class Kills(Rig):
     def test_while_rocky_is_down(self):
         self.killed('rocky-started', back=True)
 
+    def test_in_cleanup_after_a_good_canary(self):
+        """The evidence was judged PASS before the volume went: cleanup again ends as well."""
+        self.killed('undo-net', kept=False)
+
     def test_a_point_that_never_comes(self):
-        p = self.rehearse('--no-c6', '--kill', 'no-such-step', code=1)
+        p = self.rehearse('--kill', 'no-such-step', code=1)
         self.assertEqual(p.last, 'RESULT FAIL AT kill at no-such-step')
 
 
@@ -436,7 +390,7 @@ class Refusals(Rig):
         self.assertIn('\nrocky-stop(SKIP)\n', p.stdout)
 
     def test_arguments(self):
-        for args in (('--kill', 'F1;x'), ('--kill',), ('--fast',), ('--kill', 'F1', '--lost-write')):
+        for args in (('--kill', 'F1;x'), ('--kill',), ('--fast',), ('--kill', 'F1', '--lost-write'), ('--c6', '--lost-write'), ('--day', '--i-may-stay-on', '--c6')):
             self.assertEqual(self.rehearse(*args).returncode, 2, args)
         self.assertFalse(self.work.exists())
 
@@ -502,7 +456,7 @@ class Played(unittest.TestCase):
         (self.t / 'bin').mkdir()
         (self.t / ('root' + cr.STATE)).mkdir(parents=True)
         self.d = self.t / ('root' + cr.STATE)
-        for name, text in {'ifconfig': '#!/bin/sh\nexit 0\n', 'sockstat': '#!/bin/sh\necho USER\n', 'sysctl': '#!/bin/sh\necho "$1: 0"\n'}.items():
+        for name, text in {'ifconfig': '#!/bin/sh\nexit 0\n', 'sockstat': '#!/bin/sh\necho USER\n', 'sysctl': '#!/bin/sh\nfor n; do case $n in vfs.zfs.arc.max) echo "$n: 536870912" ;; *) echo "$n: 0" ;; esac; done\n'}.items():
             (self.t / 'bin' / name).write_text(text)
             (self.t / 'bin' / name).chmod(0o755)
         self.env = {'PATH': '%s/bin:/usr/bin:/bin' % self.t, 'HFS_REHEARSE_ROOT': str(self.t / 'root'), 'HOME': str(self.t), 'LC_ALL': 'C'}
@@ -524,7 +478,7 @@ class Played(unittest.TestCase):
 
     def test_the_first_read_while_rocky_runs(self):
         (self.d / 'state').write_text('Running 90001 %d\n' % (time.time() - 100))
-        p = self.driver('only_rocky_runs "$F" && b10_swap "$F" && b10_age "$F" && b10_room "$F" && mem_available "$F" && rocky_holds "$F" && rocky_age "$F"', self.first())
+        p = self.driver('only_rocky_runs "$F" && b10_swap "$F" && b10_age "$F" && b10_arc "$F" && b10_room "$F" && mem_available "$F" && rocky_holds "$F" && rocky_age "$F"', self.first())
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         free, held, age = map(int, p.stdout.split())
         self.assertEqual((free, held), (6 << 30, 8 << 20))

@@ -1,4 +1,4 @@
-# Canary plan, part 8: 24 hours on the laptop pair
+# Canary plan, part 9: 24 hours on the laptop pair
 
 > **What:** the canary's day in two local VMs on one laptop, while f3 carries production: the pair, what changes in
 > the plan, what stays unproved, and what happens when the laptop sleeps, restarts or its clock jumps.
@@ -30,12 +30,11 @@ Nothing of it goes over the Wi-Fi: the laptop may change networks. How both are 
 
 | | Rehearsal | `--day --i-may-stay-on` |
 |---|---|---|
-| Hours, pace, rounds | 2 h in the plan, 120 s, 5 | [canary-values.json](../../lab/canary-values.json): 24 h, 300 s, 259 |
+| Hours, pace, rounds | 1 h, 300 s, 8 | [canary-values.json](../../lab/canary-values.json): 24 h, 300 s, 259 |
 | F1, F2, F3 | as soon as the driver lets them | T0 + 21:00, 21:30, 22:00, as in the sheet |
-| The end | after F3 | T0 + 24:02; the watcher would end it at 25:00 |
+| The end (`unload`) | T0 + 1:00 | T0 + 24:02; the watcher would end it at 25:00 |
 | In between | - | the sheet's `look` every hour; "not known" is asked three times |
-| `--kill`, `--lost-write` | yes | refused |
-| C6 | yes | no: it is measured before, in the rehearsal |
+| `--kill`, `--lost-write`, `--c6` | yes, each a run of its own | refused: C6 is measured before |
 | Run | `canary-DAY-r901` | `canary-DAY-r924` |
 
 ## What changes in the plan
@@ -53,7 +52,7 @@ Nothing of it goes over the Wi-Fi: the laptop may change networks. How both are 
 | F3 Rocky's clean restart | real for the client: a clean stop, a new boot, SELinux, the mount again. **Without the 13 GiB rule** | the hypervisor's power button in the place of `vm stop` |
 | pf | the VM's own, a small rule set | - |
 | The clock | the driver's limit of 3 s at `check` | the clocks of laptop and VMs are watched all day, below |
-| The ZFS cache limit | `vfs.zfs.arc.max=536870912` on the VM, set after each start; not f3's 1610612736 | the script reads it and refuses without it |
+| The ZFS cache limit | `vfs.zfs.arc.max=536870912` on the VM, set after each start; not f3's 1610612736 | the script and the driver read the real one: the driver takes any limit up to f3's |
 | The watcher's rule "pages out in five readings with under 1 GiB free" | as on f3 | with 2 GiB there is seldom 1 GiB free: **five minutes of paging end the run** as `host:`, INCONCLUSIVE |
 | Replication | none | - |
 
@@ -61,9 +60,9 @@ Nothing of it goes over the Wi-Fi: the laptop may change networks. How both are 
 
 | Gate | Here |
 |---|---|
-| G1 mount | the smoke's `basic`, `rename`, `locks`, `mmap`, `ids`, SQLite, and a fresh mount |
+| G1 mount | the smoke's `basic`, `rename`, `locks`, `mmap`, `ids`, SQLite, all read again after a restart |
 | G3 kill | F1: SIGKILL while the workload runs, then a check. Once, not five times |
-| G8 open | in part: F3 stops the daemon cleanly, with no file open |
+| G8 open | in part: the smoke's clean restart under two mounts, with no file open |
 | G8 clean, G8 killed (`internal/nodemount`), G7 (pods and labels) | **nothing** |
 
 `guestgate-rehearse.sh` runs on Linux with a soft mount and another build: no stand-in. `guestgate.sh` itself against the
@@ -114,7 +113,7 @@ if the VMs answer, `pair/f3-1.tar` (watcher) and `pair/rocky-1.tar` (workload). 
 
 The script refuses to begin when:
 
-- `--day` comes without `--i-may-stay-on`: the laptop's owner agrees to 25 hours. The rehearsal needs no such word;
+- `--day` comes without `--i-may-stay-on`: the laptop's owner agrees to 26 hours. The rehearsal needs no such word;
 - no `systemd-inhibit` holds: the script runs itself below one (`sleep:idle:handle-lid-switch`, `block`) until it ends;
 - the laptop runs on its battery. Pulled out later, that is noted;
 - less than 5 GiB of memory are available, 10 GiB free where the VMs' disks lie, or 2 GiB at the work directory;
@@ -145,7 +144,8 @@ For the report, as it is, also after a run without a fault:
 8. **Rocky with its real services**: cluster, iormesh, VPN; `boot-check`, `lan-check`.
 9. **The network between two machines**: the wire is one laptop's memory; its times are no measurement for the lab.
 10. **A loss of the server's power**: no part of this run ([Power-cut](../../lab/Power-cut.md) has it).
-11. **The evaluator's PASS**: not reachable before the driver writes what the sheet names under "What is not built".
+11. **A `RESULT VERDICT PASS`** says that this day held every rule of the evaluator on this pair. It judges neither B4 nor B6, nor
+    any point above.
 
 ## Defaults taken
 

@@ -104,7 +104,7 @@ FILES = (
     ('SHA256SUMS', 'CN6', 'names every other file but README.md, with its SHA-256'),
     ('plan.json', 'CN5', 'run, binary_sha256, min_rounds, watch_hours, pace_seconds, artifacts'),
     ('plan.sha256', 'CN5', 'the SHA-256 of plan.json'),
-    ('reviewed/NAME', 'CN5', 'the reviewed copy of every artifact of the plan, with the plan\'s hash'),
+    ('reviewed/NAME', 'CN5', 'the reviewed copy of every artifact of the plan but the program, with the plan\'s hash'),
     ('nfs-status.json', 'CN5', 'serving, the plan\'s binary, 64 MiB'),
     ('journal', 'CN5', 'intent and result rc=0 of every step, in order'),
     ('clocks.json', 'CN5', 'run, f3_seconds, rocky_seconds: each clock less the workstation\'s at `check`, at most 5 s'),
@@ -147,6 +147,8 @@ def required():
     return sorted(FIXED + tuple('smoke/%s.out' % e['name'] for e in smoke.entries())
                   + tuple('failures/%s%s' % (f, end) for f in PLANNED for end in ('.json', '-check.out')))
 OPTIONAL = ('watcher/ended', 'watcher/watcher.log', 'watcher/state', 'watcher/swap-warning', 'watcher/read-only')
+KEY_WORDS = b'PRIVATE' + b' KEY'  # in two parts: this file is itself a reviewed copy in the evidence
+PROGRAM = 'homelabfs'  # the plan's one artifact that is no text
 UNLISTED = ('SHA256SUMS', 'README.md')  # the report is written from the verdict
 
 
@@ -398,7 +400,7 @@ def part_sums(ev, c):
             continue
         if hashlib.sha256(data).hexdigest() != listed[name]:
             c.gap('%s was cut or changed after the run ended' % name)
-        if name.endswith('.bin') or b'PRIVATE KEY' in data:
+        if name.endswith('.bin') or KEY_WORDS in data:
             c.gap('%s is a binary or looks like a key: it does not belong into the evidence' % name)
 
 
@@ -419,6 +421,8 @@ def part_plan(ev, c):
     if not isinstance(artifacts, dict) or not artifacts:
         raise Gap('plan.json names no artifacts')
     for name in sorted(artifacts):
+        if name == PROGRAM and artifacts[name] == plan.get('binary_sha256'):
+            continue  # a binary is not kept: nfs-status.json says which one the daemon ran, below
         try:
             if not re.fullmatch(r'[A-Za-z0-9._-]+', name) or hashlib.sha256(ev.data('reviewed/' + name)).hexdigest() != artifacts[name]:
                 c.gap('reviewed/%s is not the artifact of the plan' % name)

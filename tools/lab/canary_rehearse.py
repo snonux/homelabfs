@@ -53,7 +53,7 @@ PLAYED = (
     ('f3', '`vm list`, `vm switch list`, `vm stop rocky`, `vm start rocky`', 'a request in a file; the workstation switches the Rocky VM off and on'),
     ('f3', '`/dev/vmm`', 'one entry `rocky` while that VM runs'),
     ('f3', '`swapinfo -k` in the driver\'s reads', 'no swap in use; the watcher reads the real one'),
-    ('f3', '`sysctl` of the memory in the driver\'s first read', '16 GiB; 6 GiB available, 14 GiB with Rocky stopped'),
+    ('f3', '`sysctl` of the memory in the driver\'s first read and in `vms.sh`; not the cache\'s limit', '16 GiB; 6 GiB available, 14 GiB with Rocky stopped'),
     ('f3', 'the line of Rocky\'s bhyve in `ps`', '8 GiB held; its age is that of the last start'),
     ('f3', '`zrepl status --mode dump`', 'idle'),
     ('Rocky', '`nfs7-rocky.sh lan-check`', 'passes'),
@@ -88,12 +88,16 @@ vm() {
 }
 swapinfo() { printf '%s\n' 'Device 1K-blocks Used Avail Capacity' '/dev/played 2097152 0 2097152 0%'; }
 sysctl() {
+	hfs_f=3670016; if hfs_runs; then hfs_f=1572864; fi
 	case "$*" in
-	'hw.physmem hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count kstat.zfs.misc.arcstats.size kstat.zfs.misc.arcstats.c_min net.inet.ip.forwarding')
-		hfs_f=3670016; if hfs_runs; then hfs_f=1572864; fi
+	'-n hw.pagesize') echo 4096 ;;
+	'-n vm.stats.vm.v_free_count') echo "$hfs_f" ;;
+	'-n vm.stats.vm.v_inactive_count') echo 0 ;;
+	'-n kstat.zfs.misc.arcstats.size' | '-n kstat.zfs.misc.arcstats.c_min') echo 536870912 ;;
+	'hw.physmem hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count kstat.zfs.misc.arcstats.size kstat.zfs.misc.arcstats.c_min vfs.zfs.arc.max net.inet.ip.forwarding')
 		printf '%s\n' 'hw.physmem: 17179869184' 'hw.pagesize: 4096' "vm.stats.vm.v_free_count: $hfs_f" 'vm.stats.vm.v_inactive_count: 0' \
 			'kstat.zfs.misc.arcstats.size: 536870912' 'kstat.zfs.misc.arcstats.c_min: 536870912'
-		command sysctl net.inet.ip.forwarding ;;
+		command sysctl vfs.zfs.arc.max net.inet.ip.forwarding ;;
 	*) command sysctl "$@" ;;
 	esac
 }
@@ -132,7 +136,7 @@ echo "CARD $(ip -o link show | grep -ic ' @MAC@ ')"
 echo "SELINUX $(getenforce 2>/dev/null)"
 echo "UTILS $(rpm -q nfs-utils 2>/dev/null | grep -c '^nfs-utils-[0-9]')"
 echo "WHO $(who | wc -l | tr -d ' ')"
-echo "LEFT $(ls -d /var/tmp/hfs-nfs7-* /run/hfs-smoke /run/hfs-c6 2>/dev/null | tr '\n' ' ')"
+echo "LEFT $(ls -d /var/tmp/hfs-nfs7-* /run/hfs-c6 2>/dev/null | tr '\n' ' ')"
 echo "NOW $(date +%s)"
 echo "END"
 '''
@@ -417,11 +421,11 @@ def suite_record(commit):
 
 
 def times(checkout):
-    """The plan's own times for the 24 hours; short ones for the rehearsal."""
+    """The plan's own times for the 24 hours; one hour at the plan's pace for the rehearsal."""
     if os.environ.get('REHEARSE_DAY') == '1':
         plan = json.loads((Path(checkout) / 'docs/lab/canary-values.json').read_text())
         return {k: plan[k] for k in ('watch_hours', 'pace_seconds', 'min_rounds')}
-    return {'watch_hours': 2, 'pace_seconds': 120, 'min_rounds': 5}
+    return {'watch_hours': 1, 'pace_seconds': 300, 'min_rounds': 8}
 
 
 def plant(checkout, binary, run):

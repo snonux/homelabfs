@@ -3,8 +3,8 @@
 > **What:** how the canary's run sheet is rehearsed (task `xk5`, CN9): the two VMs, the hosts file, the commands,
 > everything that differs from the lab, and what a VM cannot show.
 > **When:** before the first canary, and after each change of the driver or of the sheet. The same script with other
-> times is [24 hours on the laptop pair](../design/Canary-plan/08-laptop-pair.md).
-> **Sections:** the commands; the hosts file; the two VMs; what differs; what is played; what it cannot show; C6; kills;
+> times is [24 hours on the laptop pair](../design/Canary-plan/09-laptop-pair.md).
+> **Sections:** the commands; the short scripts first; the hosts file; the two VMs; what differs; what is played; what it cannot show; C6; kills;
 > after a run.
 
 `tools/lab/canary-rehearse.sh` runs the blocks of [Canary-run](Canary-run.md) with their own words, in their order,
@@ -19,16 +19,31 @@ mkdir -p /tmp/canary-build
 GOTOOLCHAIN=go1.27.4 GOEXPERIMENT=nodwarf5 CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -trimpath -o /tmp/canary-build/homelabfs ./cmd/homelabfs
 tools/lab/canary-rehearse.sh --hosts ~/canary-vms.txt --bin /tmp/canary-build/homelabfs --dry-run
 tools/lab/canary-rehearse.sh --hosts ~/canary-vms.txt --bin /tmp/canary-build/homelabfs
-tools/lab/canary-rehearse.sh --hosts ~/canary-vms.txt --bin /tmp/canary-build/homelabfs --no-c6 --lost-write
-tools/lab/canary-rehearse.sh --hosts ~/canary-vms.txt --bin /tmp/canary-build/homelabfs --no-c6 --kill rocky-stopped
+tools/lab/canary-rehearse.sh --hosts ~/canary-vms.txt --bin /tmp/canary-build/homelabfs --lost-write
+tools/lab/canary-rehearse.sh --hosts ~/canary-vms.txt --bin /tmp/canary-build/homelabfs --kill rocky-stopped
+tools/lab/canary-rehearse.sh --hosts ~/canary-vms.txt --bin /tmp/canary-build/homelabfs --c6
 tools/lab/canary-rehearse.sh --hosts ~/canary-vms.txt --bin /tmp/canary-build/homelabfs --day --i-may-stay-on
 ```
 
-The dry run only reads and ends with 3. A whole run takes about 2 hours, 17 minutes of them C6. **Before each run both VMs go
-back to their snapshot:** a canary that served keeps its volume, and the next run is refused beside it. The good
-end is status 4, `RESULT PASS WITH SKIPS: ...`, with only the steps that the sheet marks `on=lab`. The last line is for the day, and only
+The dry run only reads and ends with 3. A whole run takes about 2 hours: `unload` is refused before the plan's one hour of watching
+is over. `--c6` takes about 1 hour. **Before each run both VMs go back to their snapshot:** a run without a `PASS` keeps its volume,
+and the next one is refused beside it. The good end is a canary with `RESULT VERDICT PASS` that leaves nothing, and status 4, `RESULT PASS WITH SKIPS: ...`, with only the steps that the sheet marks `on=lab`. The last line is for the day, and only
 after a rehearsal that passed. Status 5, `RESULT INTERRUPTED`: the laptop did not run through. Each run has a new
 directory below `/var/tmp` (`--work` names another): `steps.tsv`, `steps/`, `played.log`, `c6/`, and the run's evidence in `checkout/docs/lab/results`.
+
+## First, the short scripts on the same VMs
+
+They find in minutes what would end a rehearsal after an hour. On the FreeBSD VM, as root, in a copy of the checkout (each cleans up
+after itself, but leaves files below `/var/tmp`), then on the Rocky VM; afterwards both go back to their snapshots:
+
+```
+sh tools/lab/canary-watch-vm.sh --jail --step-clock
+sh tools/lab/canary-fail-vm.sh tools/lab/canary-fail.sh
+bash tools/lab/canary-load-vm.sh
+```
+
+What they show: [part 6](../design/Canary-plan/06-watcher.md), [7](../design/Canary-plan/07-failures.md), [8](../design/Canary-plan/08-load.md).
+`canary-fail-vm.sh` makes the bridge `vm-hfsnfs` itself: run it before that bridge is set up, or on a FreeBSD VM without it.
 
 ## The hosts file
 
@@ -74,17 +89,18 @@ of VMs that are **off**: one of a running VM brings back an old clock.
 | f3 is a machine of its own; Rocky is its guest under bhyve | Two VMs side by side; the workstation switches Rocky's off and on | that `vm stop` ends Rocky cleanly and in time, and what f3 does to a guest when memory is short |
 | The wire is a virtio card on f3's own bridge | The bridge has the VM's second card as its member | bhyve's network device under load |
 | f3's pf, with its real rules | A small rule set | that f3's rules let the jail's traffic pass |
-| 15.7 GiB, swap, a ZFS cache with a limit | 2 GiB, a cache limit of 512 MiB; memory and swap are played for the driver | the memory rule, `vfs.zfs.arc.max`, swap that grows over a day |
+| 15.7 GiB, swap, a ZFS cache with a limit | 2 GiB, a cache limit of 512 MiB; memory and swap are played for the driver | the memory rule, the limit of 1.5 GiB, swap that grows over a day |
 | zrepl replicates to f2 every 10 minutes | None; its answer is played, the dataset tool finds no configuration | that the exclusion of `zroot/hfs-canary` works, and the snapshot job's part of `verify` |
 | Rocky runs a cluster, iormesh, a VPN | An empty Rocky | F3 with real services: `boot-check`, `lan-check`, who is logged in |
-| 24 hours, pace 300 s, 259 rounds | 2 hours in the plan, about 1 used; pace 120 s, 5 rounds | anything that grows with time: the history, the metadata, swap |
+| 24 hours, pace 300 s, 259 rounds | 1 hour, pace 300 s, 8 rounds | anything that grows with time: the history, the metadata, swap |
 | The wait of 660 s for a snapshot | 20 s | - |
 | The suite on the commit, a guest gate with the program | Both **planted** in the disposable copy, and named so there | B4 and B6 |
 | The lock in the user's home, one for all runs | A home of its own in the work directory | a run that another session owes |
 | The names `f3`, `rocky.lan` and their host keys | `ssh` on PATH turns them into the VMs and drops the driver's own options | the pinned host key |
 | The driver from the day's own evidence folder | From a copy of the checkout | - |
 
-Not shortened: the 900 s between two failures, the 60 s without the link, the watcher's times.
+Not shortened: the pace, the 900 s between two failures, the 60 s without the link, the watcher's times. A `RESULT VERDICT PASS` here is
+the evaluator's word on one hour with these two VMs: **it is no canary's PASS**, and it does not look at the planted B4 and B6.
 
 ### What is played
 
@@ -95,7 +111,7 @@ By `tools/lab/canary_rehearse.py`; a test compares this list with it. All else i
 | f3 | `vm list`, `vm switch list`, `vm stop rocky`, `vm start rocky` | a request in a file; the workstation switches the Rocky VM off and on |
 | f3 | `/dev/vmm` | one entry `rocky` while that VM runs |
 | f3 | `swapinfo -k` in the driver's reads | no swap in use; the watcher reads the real one |
-| f3 | `sysctl` of the memory in the driver's first read | 16 GiB; 6 GiB available, 14 GiB with Rocky stopped |
+| f3 | `sysctl` of the memory in the driver's first read and in `vms.sh`; not the cache's limit | 16 GiB; 6 GiB available, 14 GiB with Rocky stopped |
 | f3 | the line of Rocky's bhyve in `ps` | 8 GiB held; its age is that of the last start |
 | f3 | `zrepl status --mode dump` | idle |
 | Rocky | `nfs7-rocky.sh lan-check` | passes |
@@ -109,11 +125,10 @@ By `tools/lab/canary_rehearse.py`; a test compares this list with it. All else i
 - **Replication**: that no job takes the canary's dataset, and that one at work holds F3 back.
 - **The memory rule**: 13 GiB, swap 0 and the age of Rocky's bhyve pass here by played numbers. **On the lab it is the likeliest reason why F3 is refused.**
 - **A day**: wear, growth, the night's jobs.
-- **The driver's open steps** (mount, workload; see the sheet): the stand-in by hand is rehearsed until they are there. Then the rehearsal is run again.
 
 ## C6: the client's calls
 
-After the smoke, before the workload, only here ([part 2](../design/Canary-plan/02-workload.md)):
+A run of its own, `--c6`: the sheet up to `watch`, then this on a mount of its own in the place of the workload, then `cleanup`. Only here ([part 2](../design/Canary-plan/02-workload.md)):
 `tools/lab/canary_c6.py`. One real `paced` runs three rounds 305 s apart, the third with a check, in a directory of its
 own. The task names two short measurements, the review five points; the two are the lists of its point 5, and all five are taken:
 
@@ -125,22 +140,23 @@ own. The task names two short measurements, the review five points; the two are 
 | The mount as the kernel has it | `options` | `hard`, and no `nocto`; else status 1 |
 | Lists | `lists`, `odd_check` | Is a new file seen in a directory held open? Is a removed open file `.nfsXXXX`, and is the check then `unknown`? |
 
-For the smoke: `steps/*-smoke-calls-0.out` and `-1.out` are the mount's counters around its first part, and
-`smoke/use.json` in the evidence is the use of the history. A C6 that does not pass ends the run as FAIL.
+For the smoke: `smoke/use.json` in the evidence is the use of the history. A C6 that does not pass ends the run as FAIL.
 **A measurement on a VM counts for the client's calls, not for its times.**
 
 ## Kills of the driver
 
 `--kill POINT` ends the driver and its calls with SIGKILL when the journal has `intent POINT`; `--kill POINT+20` 20 s later.
 Then the sheet's way back must work: `rocky-back` if Rocky was being stopped or started, `cleanup` until it ends, `kept`,
-and nothing is left. One point in each run, in this order of weight:
+`verdict`, and nothing is left. One point in each run, in this order of weight:
 
 | Point | Why |
 |---|---|
 | `rocky-stopped`, `rocky-stopped+20`, `rocky-started` | Rocky is down, or on its way, and nobody waits for it |
 | `F2-cut` | The link is down; only f3's own guard sets it up again |
 | `F1`, `F3-daemon-stop`, `F3-daemon` | A hard mount without a daemon; a daemon without its watcher |
+| `smoke-daemon+60`, `smoke-restart` | The driver gave the heartbeat: the dead-man must end the volume before Rocky can unmount |
 | `daemon`, `watcher` | The daemon runs and the watcher may not |
+| `load-mount-a`, `load-start`, `unload-stop`, `unload-umount` | A mount or a workload under the watcher, and nobody waits |
 | `dataset`, `jail`, `net`, `stage-f3` | `cleanup` must end with `RESULT PASS cleanup` |
 | `unwatch` has `watcher-stop`, `daemon-stop`; `cleanup` has `undo-net`, `undo-jail` | An end that is cut, and taken up again |
 

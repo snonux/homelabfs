@@ -2,8 +2,8 @@
 """canary_c6.py (task yk5): C6 of the review of sk5, measured on a real NFS client.
 
 docs/design/Canary-plan/02-workload.md, "CN9 measures on Rocky's kernel client".
-Only canary-rehearse.sh runs it, between the smoke and the workload. The canary
-is mounted at mnt-a then; this works in mnt-a/c6 and mnt-a/c6-lists, never in the
+Only canary-rehearse.sh --c6 runs it, under the watcher and in the place of the
+workload. The canary is mounted at mnt-a then; this works in mnt-a/c6 and mnt-a/c6-lists, never in the
 workload's own directory, and with a log of its own.
 
   canary_c6.py run RUN OUTDIR     on the workstation: everything, about 17 minutes
