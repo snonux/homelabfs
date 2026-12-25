@@ -9,7 +9,7 @@ It becomes public: no name, address, MAC or UUID. Answer "yes" or "no", and for
 [both] the command, and what the person knows.
 
 Run:
-Frozen commit:
+Frozen commit (its tag):
 Date and time (UTC):
 
 A. The operator's list (condition 8), for VM rocky and its LAN address, Rocky running.
@@ -28,21 +28,29 @@ A. The operator's list (condition 8), for VM rocky and its LAN address, Rocky ru
 6. [you] No CARP, VRRP or other shared or moving address is used for it:
 Noted, no answer needed: [cmd] net.ipv4.ip_forward in the VM is:
 
-B. By eye before the window (3.5). One "no" is a STOP.
+B. By eye before the window (3.5). One "no" is a STOP. 1, 2 and 8 are looked at once
+   more directly before window --apply, 8 last.
 1. [both] Nobody else works on f3, owed names no run, and no jail hfsnfs7 is there:
 2. [cmd] No process on f3 names a VM, except rocky's own two:
 3. [cmd] Swap used is 0:
-   AFTER-STOP in facts/f3-facts.txt (the driver checks it) is:
-   Limit of the ZFS cache, its size, unused bytes in the zones:
+   AFTER-STOP (facts writes it into facts/f3-facts.txt, the driver checks it) is:
+   The limit of the ZFS cache is 1610612736 (0: f3 started again, sheet 3.0):
+   Size of the cache, its floor, unused bytes in the zones:
 4. [you] The NOTE lines of facts were read and are harmless:
 5. [both] Rocky's kernel, failed units and running units (facts/rocky.txt) are the
    normal ones:
 6. [you] The VNC console shows a login prompt:
 7. [cmd] hfs-test0 and hfs-test1 each have 1 GiB of room or more:
-8. [cmd] Replication: no error, and a cycle has just ended:
+8. [cmd] Replication (zrepl status only with --mode dump): no error, and a cycle
+   has just ended:
 9. [cmd] hfs-test1's last run ended by itself, and neither guest's configuration
    has on_restart or bhyve_options:
 10. [cmd] f3's release is that of section 9:
+   f3's start time (kern.boottime) in step 5 of the sheet:
+   Directly before window --apply it is the same (if not, the run is over: back to
+   step 5 with the next number):
+
+C and D can be answered on any day before; write them here when the form is copied.
 
 C. The UUIDs (condition 9). Not needed for the window, but before guest_vm is set.
 [cmd] f0, f1, f2 and f3: all four differ:
