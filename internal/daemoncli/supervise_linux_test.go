@@ -260,7 +260,7 @@ func supervise(t *testing.T, r *csiRig, child string, env ...string) *supervised
 				return
 			}
 			if st.PID != 0 {
-				t.Cleanup(func() { _ = syscall.Kill(st.PID, syscall.SIGKILL) })
+				t.Cleanup(func() { endOurs(r.config, st.PID) })
 			}
 			s.states <- st
 		}
@@ -295,6 +295,22 @@ func (s *supervised) want(state, reason string) superviseState {
 		s.t.Fatalf("no state, want %s", state)
 	}
 	return superviseState{}
+}
+
+// endOurs kills pid if it is a process of this configuration still. A cleanup runs long after
+// most of its daemons have ended, and the kernel gives their numbers to other processes: a
+// bare kill ended the supervisor of another test. The handle is taken before the look, so
+// that what is looked at is what is killed.
+func endOurs(config string, pid int) {
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return
+	}
+	defer func() { _ = p.Release() }()
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/environ")
+	if err == nil && strings.Contains("\x00"+string(raw), "\x00"+configEnv+"="+config+"\x00") {
+		_ = p.Kill()
+	}
 }
 
 func (s *supervised) signal(sig syscall.Signal) {
@@ -1137,7 +1153,7 @@ func TestSuperviseKilledDuringStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	t.Cleanup(func() { endOurs(r.config, pid) })
 	put(t, filepath.Join(r.file.Dir, "go"), nil)
 	appears(t, filepath.Join(r.file.Dir, "printed"))
 }
