@@ -1,11 +1,13 @@
 package sequencer_test
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -114,6 +116,83 @@ func TestLook4d3SessionsBreakTwiceInARun(t *testing.T) {
 			if ended {
 				break
 			}
+		}
+	}
+}
+
+// lookDisks are simulated disks with their own loss of data and of names.
+func lookDisks(t *testing.T, seed uint64, data, names vfs.LossMode) func(int) *crashDisk {
+	return func(at int) *crashDisk {
+		s, err := vfs.NewSimulator(vfs.Config{Seed: seed + uint64(at), DataLoss: data, NamespaceLoss: names})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &crashDisk{Backend: s, sim: s}
+	}
+}
+
+// Attack 7: does the crash harness lose what a real power cut loses? The journal syncs each
+// frame inside Append, and the world crashes a node only between two messages, so in the
+// sweep at every message nothing is ever unsynced: the simulator has nothing to lose. What
+// a power cut in the middle of an append leaves is in the author's failed-sync test, but
+// only as "all of the frame" or "nothing of it" (Keep, Lose); the torn frame, which is the
+// usual case, is left out there with a pointer to the journal's own tests.
+//
+// Here the frame whose sync fails is torn by the crash, or kept or lost by chance, for
+// each node of a run. Where the node's disk can be read again, the next authority goes on
+// from it, keeps what was decided and what was told, and shows nothing twice: that holds.
+// But a torn frame cannot be read again at all by the journals as this world opens them
+// (normalnode.SegmentJournals.Open, as a node does at its start): the way of
+// docs/design/Torn-tail-repair.md is not in this world, so no test shows a run that goes on
+// behind the usual end of a power cut.
+//
+// RED on purpose (finding X2 of REVIEW-r15-4d3-look.md): it counts those disks.
+func TestLook4d3ATornFrameInARun(t *testing.T) {
+	for at, name := range map[int]string{inO1: "origin", inA: "A as sequencer and memory", inA + 10: "A as origin"} {
+		origin := inO1
+		if at >= 10 {
+			at, origin = at-10, inA
+		}
+		for _, loss := range []vfs.LossMode{vfs.Tear, vfs.Random} {
+			t.Run(fmt.Sprintf("%s, loss %d", name, loss), func(t *testing.T) {
+				t.Parallel()
+				hit, unread, resumed := 0, 0, 0
+				var why error
+				for k := 1; k < 60; k += 3 {
+					names := []vfs.LossMode{vfs.Lose, vfs.Keep}[k%2]
+					w := beginCrash(t, lookDisks(t, uint64(1000+k), loss, names), origin)
+					n := w.nodes[at]
+					n.disk.fail = k
+					for range 2000 { // the power goes with the sync that fails
+						if n.disk.hit || !w.move() {
+							break
+						}
+					}
+					if !n.disk.hit {
+						break
+					}
+					hit++
+					w.crash(n)
+					n.sources = map[record.OriginStream]*segment.OriginSource{} // read what the crash left
+					if _, err := n.frames(); err != nil {
+						unread, why = unread+1, err
+						continue
+					}
+					decided := w.decisions()
+					if err := w.takeover(inA, inB); err != nil {
+						t.Fatalf("sync %d: the next authority does not come: %v", k, err)
+					}
+					w.finish(decided)
+					resumed++
+				}
+				t.Logf("%d power cuts in an append: %d resumed, %d disks unreadable", hit, resumed, unread)
+				if hit < 3 {
+					t.Fatalf("only %d syncs were hit", hit)
+				}
+				if unread > 0 {
+					t.Errorf("after %d of %d power cuts in an append the node's journal does not open again in this world, last: %v", unread, hit, why)
+				}
+			})
 		}
 	}
 }
