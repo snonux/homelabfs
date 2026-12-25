@@ -570,7 +570,7 @@
  "serve/steps/22 fail --run nfs7-20261218-r1 --name w6 --apply/rc": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9",
  "serve/steps/22 fail --run nfs7-20261218-r1 --name w6 --apply/stderr": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126",
  "serve/steps/22 fail --run nfs7-20261218-r1 --name w6 --apply/stdout": "d0f896f8ca1e6a88676f5f6dc22efb3b3ad6f330e24435681598c87f5da5e0ad",
- "serve/steps/23 stop --run nfs7-20261218-r1 --name w6 --pin clear --apply/calls": "db9c3c78849a70440b15b0ed42c13c23028efc0b618b022b72822ca056bda9be",
+ "serve/steps/23 stop --run nfs7-20261218-r1 --name w6 --pin clear --apply/calls": "7d8bb79019bcbdb40a4ec3c005b3df376a78fecf7b4b1d8d35f7524b111fbf5f",
  "serve/steps/23 stop --run nfs7-20261218-r1 --name w6 --pin clear --apply/files/var": "2c756e421552404722b1354d3b93a8f258c89688f796ffe2daa3e9f0922cf11f",
  "serve/steps/23 stop --run nfs7-20261218-r1 --name w6 --pin clear --apply/files/var/tmp": "2c756e421552404722b1354d3b93a8f258c89688f796ffe2daa3e9f0922cf11f",
  "serve/steps/23 stop --run nfs7-20261218-r1 --name w6 --pin clear --apply/files/var/tmp/hfs-nfs7-nfs7-20261218-r1": "2c756e421552404722b1354d3b93a8f258c89688f796ffe2daa3e9f0922cf11f",
