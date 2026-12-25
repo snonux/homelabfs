@@ -45,7 +45,7 @@ func TestAbruptProcessLossReplaysAcknowledgedBytes(t *testing.T) {
 	if _, err := initVolume(t.Context(), c); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute) // against a hang: the child starts a whole daemon first
 	defer cancel()
 	bin, err := os.Executable()
 	if err != nil {
