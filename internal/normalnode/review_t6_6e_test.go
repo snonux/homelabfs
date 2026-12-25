@@ -137,3 +137,20 @@ func TestReviewT66eAnInstallWithoutRights(t *testing.T) {
 	c.ac = c.net.open(roleA, roleC)
 	c.writes(roleC, "file")
 }
+
+// Finding 46, shown while it is open: a mutation by name can end without the origin. A's answer to
+// the read before it is told as the result of the write, also after the stop.
+func TestReviewT66eShowsAResultFromAReadAfterTheStop(t *testing.T) {
+	c := newClientWorldLimited(t, 1792, ClientOptions{ReadTimeout: time.Second}, simLimits, withRights)
+	c.writes(roleC, "first")
+	c.choiceOf(roleC).Stop()
+	unlink := func(name string) fsapi.Errno {
+		return c.callsAs(roleC, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Unlink, Parent: c.rootOf(roleC), Name: name}).Code
+	}
+	if code := unlink("first"); code != fsapi.Unavailable {
+		t.Fatalf("a write after the stop: %v", code)
+	}
+	if code := unlink("missing"); code != fsapi.NotFound {
+		t.Fatalf("finding 46 is closed: %v; turn this test round", code)
+	}
+}
