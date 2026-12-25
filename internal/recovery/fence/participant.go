@@ -126,6 +126,9 @@ func (p *Participant) Close(ctx context.Context, pr record.TransitionPromise) (R
 	case promise.Superseded:
 		r.Answer, r.Epoch, r.Term = AnswerSuperseded, res.Epoch, res.Term
 		return r, nil
+	case promise.LowRevision:
+		r.Answer, r.Epoch, r.Term = AnswerLowRevision, res.Epoch, res.Term
+		return r, nil
 	case promise.Conflict:
 		r.Answer, r.Promise = AnswerConflict, res.Existing
 		return r, nil

@@ -327,7 +327,9 @@ in F3 or C5 blocks the service. An fsync is never retried after an error. The
 store is reopened through R1-R9 from the last committed checkpoint; the lost
 interval layers are rebuilt by redo.
 
-**Short of space** (observer's decision: a full volume must be freeable).
+**Short of space** (observer's decision: a full volume must be freeable;
+built for the single node in smaller form, see
+[el5](../../spec/Durability/05-full-dataset.md)).
 Commands are split by their plan, as `admitPlan` does today by judging the
 planned state (`mutation.go:537`-`:546`):
 

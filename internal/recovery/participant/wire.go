@@ -12,7 +12,7 @@ import (
 
 const (
 	headerBytes    = 24
-	maxRecordBytes = 1 << 20
+	maxRecordBytes = record.MaxStepAnswer // so that every stored answer can be sent
 )
 
 var (

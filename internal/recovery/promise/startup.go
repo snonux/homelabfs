@@ -19,7 +19,8 @@ const (
 	// or a missed transition); a counter floor was written and every older
 	// authority is closed. The node continues only as a recovery participant.
 	StartupRecoveryOnly
-	// StartupWaiting: etcd is unreachable; WAITING(coordination).
+	// StartupWaiting: etcd is unreachable; WAITING(coordination). With an
+	// error it is not known to pass by itself (ErrGrantDenied, ErrGrantUnreadable).
 	StartupWaiting
 	// StartupQuarantined: the stream evidence is above the control root, the
 	// grant is crossed with the floor, or the floor is damaged.
@@ -44,14 +45,19 @@ func (s *Store) Startup(ctx context.Context, l Lineage, stream []record.Transiti
 	}
 	a, err := grants.GetGrant(ctx, l.Volume)
 	missing := errors.Is(err, coord.ErrNotFound)
-	if err != nil && !missing {
-		return StartupWaiting, nil
-	}
+	waiting, unread := err != nil && !missing, grantError(l.Volume, err)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, st, err := s.startupCheckLocked(l, stream)
 	if st != 0 || err != nil {
 		return st, err
+	}
+	if v.unread != unread {
+		v.unread = unread
+		s.publish()
+	}
+	if waiting {
+		return StartupWaiting, unread
 	}
 	if missing {
 		v.complete = true

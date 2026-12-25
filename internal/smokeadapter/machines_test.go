@@ -104,6 +104,7 @@ func TestEndSparesAForeignProcess(t *testing.T) {
 	other, own := exec.Command("sleep", "60"), exec.Command("tail", "-f", m.dir+"/own")
 	m.file(t, "own", "")
 	for name, c := range map[string]*exec.Cmd{"foreign": bystander(t, other), "mine": bystander(t, own)} {
+		awaitCommandLine(t, c)
 		m.file(t, name, strconv.Itoa(c.Process.Pid)+"\n")
 		m.end(name)
 	}
@@ -115,6 +116,22 @@ func TestEndSparesAForeignProcess(t *testing.T) {
 	if state, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", other.Process.Pid)); err != nil || strings.Contains(string(state), ") Z") {
 		t.Errorf("the foreign one ended: %s, %v", state, err)
 	}
+}
+
+// awaitCommandLine waits until /proc has the arguments of c. Start returns while the kernel is
+// still in the exec, and for a moment the command line is empty or that of this test: end then
+// spares the test's own process too, and the wait for its end never ends.
+func awaitCommandLine(t *testing.T, c *exec.Cmd) {
+	t.Helper()
+	want := strings.Join(c.Args, "\x00") + "\x00"
+	var line []byte
+	for range 1000 {
+		if line, _ = os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", c.Process.Pid)); string(line) == want {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("the command line of %v is %q after 10 s", c.Args, line)
 }
 
 func (m *machines) file(t *testing.T, name, data string) {

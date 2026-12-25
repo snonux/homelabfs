@@ -1,4 +1,4 @@
-# Canary plan, part 3: evidence and verdict (CN6, task uk5)
+# Canary plan, part 5: evidence and verdict (CN6, task uk5)
 
 What was built for step 6 of [the canary plan](../Canary-plan.md): what a run's evidence directory holds, the form of
 every file, also of those whose writers do not exist yet, and how the verdict is computed. Off the lab, 2026-12-25.

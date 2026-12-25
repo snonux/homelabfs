@@ -149,6 +149,7 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	s.openTrim()
 	s.trimLeftovers(ctx)
 	s.logHistory(ctx)
+	s.logDisk(ctx)
 	// Not before: a store that is refused for reuse fails too, and another takes its place.
 	s.applied.Store.OnStop(s.storeStopped)
 	s.setState(Serving, "")
@@ -331,6 +332,7 @@ func (s *Service) run() {
 		}
 		s.tail.busy.Add(1)
 		result := s.evaluate(ctx, cmd)
+		s.publishDisk(ctx)
 		s.publishUsed()
 		s.publishHistory()
 		s.tail.busy.Add(-1)
@@ -773,6 +775,9 @@ func configure(c *Config) error {
 	// may come back once its frame is gone: nobody has argued either (task rc5).
 	if c.Storage.Trim && (c.Protocol != nil || c.Validation == nil) {
 		return fmt.Errorf("%w: Storage.Trim and replication exclude each other: only the local validation profile without a Protocol trims its journal", fsapi.Invalid)
+	}
+	if err := c.checkDiskReserve(); err != nil {
+		return err
 	}
 	if c.Clock == nil {
 		c.Clock = fsapi.WallClock{}
