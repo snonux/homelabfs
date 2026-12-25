@@ -111,6 +111,7 @@ type takeoverStart struct {
 	etcd  map[record.UUID]etcdSays // of the attempts that are shown (readAttempts)
 
 	started time.Time
+	reader  *attemptWatch
 
 	// Of the start, and then of InstallAuthority under installMu.
 	next  time.Time // the next grant read while the node is held
@@ -147,7 +148,8 @@ func (n *Node) startTakeover(ctx context.Context, controlDir string, cluster rec
 		return err
 	}
 	n.takeover = t
-	n.services = append(n.services, n.watchAttempts(attempts))
+	t.reader = n.watchAttempts(attempts)
+	n.services = append(n.services, t.reader)
 	return nil
 }
 
@@ -448,7 +450,7 @@ func (n *Node) AdminNotInstalled() *admin.NotInstalled {
 	}
 	utc := func(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 	out := &admin.NotInstalled{Reason: h.Reason, Since: utc(h.Since), Floor: h.Floor, BlockedAttempts: len(n.BlockedAttempts())}
-	out.Needs = heldNeeds(h.Reason, h.Floor)
+	out.Needs = needsOf(h.Reason, h.Floor, h.Err)
 	if h.Err != nil {
 		out.Error = cutText(h.Err.Error())
 	}
@@ -459,7 +461,7 @@ func (n *Node) AdminNotInstalled() *admin.NotInstalled {
 		case c.Reason == h.Reason:
 			out.Error = cutText(c.Err.Error())
 		default:
-			out.Also = append(out.Also, admin.HeldAlso{Reason: c.Reason, Error: cutText(c.Err.Error()), Needs: heldNeeds(c.Reason, h.Floor)})
+			out.Also = append(out.Also, admin.HeldAlso{Reason: c.Reason, Error: cutText(c.Err.Error()), Needs: needsOf(c.Reason, h.Floor, c.Err)})
 		}
 		told[c.Reason] = true
 	}
