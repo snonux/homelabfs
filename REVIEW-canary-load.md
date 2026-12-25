@@ -55,4 +55,12 @@ fails. Rocky's cloud image has no `socat`, and Canary-rehearsal.md does not name
 line. No look before the start reads it. Tonight: `dnf install nfs-utils nftables socat`, before the snapshot. **Seen in a real run** on a FreeBSD 15.1 and a Rocky 9.9 VM set up as the page says: `prepare` stops at `net` after 9 minutes with
 `timeout: failed to run command 'socat'` and `FAIL the out drop counter did not rise (0 -> 0)`. All before it passes there.
 
+**A3, due before the rehearsal: on fresh VMs the good `cleanup` is never a PASS.** The tools make `/var/tmp/hfs-nfs7-keep` on both
+hosts and never remove it (it is the parent of every run's folder). `cleanup` compares both hosts with `before`, where it was
+not there: `f3: > hfs-nfs7-keep`, `rocky: > hfs-nfs7-keep`, then `RESULT STOP cleanup: the hosts are not as before prepare`, status 1, and
+again so each time. **Seen in the real VMs.** So a rehearsal that goes well for two hours ends with `RESULT FAIL AT cleanup`, and
+so would the 24 hours. The played hosts of the tests have the folder already.
+Tonight, before the snapshots, as root on **both** VMs: `mkdir -m 700 /var/tmp/hfs-nfs7-keep` (f3's by `doas`). The cure: the page names it
+and `check` wants it, or the state leaves this one empty parent out.
+
 Due before the rehearsal, for A1: merge `canary-load-steps` at `4171d580` or later into `yk5-run-sheet`, and run it from there.
