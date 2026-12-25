@@ -1,4 +1,4 @@
-PASS with conditions: J3 before the merge, the rest before the next lab window (independent review of gl5-index-bound 2b9b6f87)
+Second look, 4fe8fc69: PASS with conditions, none before the merge (at the end). First look: PASS with conditions: J3 before the merge, the rest before the next lab window (independent review of gl5-index-bound 2b9b6f87)
 
 # Independent review of gl5: 2b9b6f87
 
@@ -70,3 +70,70 @@ came back, and no other file was missing. From 290 KiB on all 60 files could be 
 
 Quick set on a5dde679 against fb51f06f, 301 s: all passes but the changed tests, where exactly J1, J2 and J3 fail. The sizes in this report are partly from earlier, longer runs of the same tests (2,200
 symlinks before the start on its bound; 1,000 in the committed one). The test with the build before needs `HFS_GL5_OLD` and is left out without it. No full suite.
+
+---
+
+# Second look: 4fe8fc69
+
+**Verdict: PASS with conditions, none of them before the merge.** J1 to J4 are met. **Tests:** branch `gl5-review-2-tests`, 0886a2fa: `gl5_review_2_test.go` in
+`internal/fsservice` and in `internal/daemoncli`, `gl5_review_pattern_test.go`. `TestReviewGl5bK<N>_*` are findings and red. Linux with tmpfs; the runs on ZFS are the user's and still going on.
+The builds compared: before gl5 (c4718ed4), the first look (2b9b6f87), this one.
+
+## Conditions
+
+| | What | Due |
+|---|---|---|
+| K1 | The text says that this build can refuse a volume that an older one filled, and what then helps | before a volume with data of an older build gets this one |
+| K2 | A rename over a symlink counts the two texts that it writes, or the text names the gap | before the next lab window |
+| Z | The user's 24 cases on ZFS pass on 4fe8fc69, with both sectors | before the next lab window |
+
+## Findings
+
+**K1. Up to this build is as hard as back.** A build before gl5 filled a disk of 96 MiB with 464 files of 100 KiB, each cut to 2 KiB. It opens that volume itself, before and after. This build refuses: 45.7 MB are free, and it wants
+70.9 MB. It changes nothing, and `--start-with-less-space` opened it. On ZFS without compression the new number is the right one and the old start was the danger. With compression, and on tmpfs, it is refused without need. The text has
+"Back to an older build" and not this way. `TestReviewGl5bK1_*`; it needs a test binary of the older build and is left out without one.
+
+**K2. A rename over a symlink takes more than twice its part, and it is not new.** The frame has the texts of both. With names of 255 bytes and texts of 4,095, 32 to 33 KB for each, of 14 KiB. On a volume of 80 MiB that was
+full of 1,005 such symlinks each was renamed over the next: from about the 940th on the next start had no room, at the end by 5 MB. With a snapshot or without, and the same in both builds before. Nothing is lost, the volume serves and stops,
+and the start is refused with its reason. It takes about a thousand texts of 4 KiB; I did not measure short ones. `TestReviewGl5bK2_*`.
+
+## What was asked
+
+**The largest size ever.** It is kept nowhere on the disk: each start counts it from the journal, and the running volume goes on from there. So without `trim` nothing can forget it. A model of my own beside random writes, cuts, renames, renames over and
+removes, with 7 to 11 stops, kills and indexes built anew in each of four volumes (more in longer runs): the volume, the journal and the model had the same number each time. A volume of an older build has the sizes in its journal too, so it is
+**not** taken as small; that is K1.
+
+With `trim` the journal does forget it, and then the file is taken as small. That does no harm: with `trim` the reserve has no part for the payload of a start, and each command asks the disk anew and has 256 KiB to spare, more than one record. On a disk that takes a
+whole record for each first byte, as ZFS does, with 124 of 250 sizes forgotten: `NO_SPACE` came in time, and the volume served, stopped, started and was emptied.
+
+**J3.** With `trim` the flag no longer lowers the line: my case has no remove, a good stop and two good starts. New: removes down to the line with others taking space, then a stop or a kill, with a kept workspace and at the first start with `trim`: two
+starts each on what was left, all right. Without `trim` it is as before, and the text now says so and names the ways out.
+
+**J1 and J2.** My histories on just their bounds, stop and start: all pass, and the index is within its part in each. A byte in each 256 KiB: 38 % (333 % before). Symlinks changed once: 82 % (176 %). The least air is 84 %, symlinks changed eight times.
+
+**The remove of a symlink.** Measured, with the longest names and texts: 10,380 bytes on the disk and 4,137 in the bound of the next start, 14,517 of 14,336. The 181 bytes too many are 3 MB for the 16,384 names that a volume can have, and the fixed 4 MiB have that. With
+a commit after each tenth remove it is 23 KB for 600 names, as the index is once written anew; that is the stop's part and does not grow with the names. A full volume of 1,005 such symlinks was emptied, also under a snapshot, and the next start had room. So the unlink may stay
+uncounted. The rename over may not (K2).
+
+**Is `NO_SPACE` earlier now?** Number of rounds until the first refusal, on 96 MiB:
+
+| Pattern | Before gl5 | First look | Now |
+|---|---:|---:|---:|
+| New files of 8 KiB | 972 | 1,026 | 1,026 |
+| New files of 16 KiB, cut to 2 KiB and written to 16 KiB again | 604 | 678 | 678 |
+| 40 files of 8 KiB, saved again and again (opened with truncate) | 2,513 | 3,585 (1) | 3,585 (1) |
+| 40 files of 60 KiB, cut to nothing, then 2 KiB again and again | 2,898 | 3,585 (1) | 3,585 (1) |
+| Saved by a new file and a rename over the old | 1,277 | 1,388 | 1,387 |
+| 4 KiB at random in a file of 16 MiB | 2,943 | 3,706 | 3,654 |
+| New files of 4 MiB | 8 | 8 | 8 |
+| **New files of 100 KiB, each cut to 2 KiB** | **459** | **491** | **322** |
+
+(1) The disk still had room above the reserve; another limit ended it, I take it the one of the history.
+
+So the common pattern, small files written, cut and written again, gets further than before gl5. Only files that stay much smaller than they once were get less: 30 % fewer here. On ZFS without compression that is right. With compression it is the price of not asking which it is, and
+the text says so.
+
+## Runs
+
+Quick set on 0886a2fa against 4fe8fc69, so for these tests and not for the author's: 225 s, all passes but `TestReviewGl5bK2_*`. The first look's J1, J2, J3, histories, mix and cuts by hand on this build: all pass. The
+numbers here are partly from longer runs than the committed tests (patterns on 96 MiB and not 48, 600 symlinks and not 300). No full suite.
