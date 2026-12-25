@@ -2,6 +2,7 @@ package normalnode
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -20,6 +21,15 @@ import (
 type ownMessage struct {
 	control *record.NormalControl
 	data    []byte
+	header  record.ControlHeader // of a data frame: A to itself when it was handed over
+}
+
+// session is the session in which m was made.
+func (m ownMessage) session() record.UUID {
+	if m.control != nil {
+		return m.control.Header.Session
+	}
+	return m.header.Session
 }
 
 // toSelf reports whether a message for to is one of this node to itself that is handed
@@ -68,16 +78,18 @@ func (s *SessionCarrier) handOwn(ctx context.Context) bool {
 	s.own = s.own[1:]
 	s.busy = true
 	s.mu.Unlock()
-	if err := s.receiveOwn(ctx, m); err != nil {
-		header, _ := s.repl.ownHeader() // the zero session is none, and nothing is closed
-		s.fail(header.Session, err)
+	// A message of a session that ended is dropped: it ends no session, for its own has
+	// ended and the one of now did nothing (H1 of the review of 4d-4g part 2).
+	// Nor does a stopped A end the session: it takes nothing and answers nothing (G1).
+	if err := s.receiveOwn(ctx, m); err != nil && !errors.Is(err, errOwnStale) && !stoppedA(err) {
+		s.fail(m.session(), err)
 	}
 	return true
 }
 
 func (s *SessionCarrier) receiveOwn(ctx context.Context, m ownMessage) error {
 	if m.control == nil {
-		return s.repl.ownData(ctx, m.data)
+		return s.repl.ownData(ctx, m.header, m.data)
 	}
 	c := *m.control
 	switch c.Payload.(type) {

@@ -80,7 +80,7 @@
   - [docs/spec/Preferred-owner/](spec/Preferred-owner/) (2 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Preferred-owner-W6-wiring.md](spec/Preferred-owner-W6-wiring.md) (M): W6 placement request counters at frontend admission (off by default) and the remaining handoff slices.
 - [docs/spec/Transactions.md](spec/Transactions.md) (S): Cross-volume transactions.
-  - [docs/spec/Transactions/](spec/Transactions/) (8 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
+  - [docs/spec/Transactions/](spec/Transactions/) (9 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Volumes.md](spec/Volumes.md) (M): Volumes and replication-group boundaries.
 - [docs/spec/Public-claims.md](spec/Public-claims.md) (M): Ordinary public bindings and the durable claim ledger.
 - [docs/spec/Logical-views.md](spec/Logical-views.md) (S): Bounded committed owner RAM views.
@@ -151,7 +151,7 @@
 - [docs/lab/Emergency-E01-E04-runbook.md](lab/Emergency-E01-E04-runbook.md) (S): EW1a/EW1b (tasks l15, e65) emergency lab profiles E01-E04: preconditions and steps (not run).
 - [docs/lab/Fence-store.md](lab/Fence-store.md) (M): Fence broker store (lb5): install store, copy and key on f3, check them, and act on an incident (not run).
 - [docs/lab/Fence-exercise.md](lab/Fence-exercise.md) (S): Isolated fence exercise (s15): install the f3 helper, enrol hfs-test0..2, dry run, bounded ACPI stop, negative cases (not run).
-- [docs/lab/Guest-vm-window.md](lab/Guest-vm-window.md) (M): Run sheet of the guest_vm window (qc5): the open conditions for guestVMReleased, one per step, with the guests, STOP rules and by-hand checks (not run).
+- [docs/lab/Guest-vm-window.md](lab/Guest-vm-window.md) (L): Run sheet of the guest_vm window (qc5): the open conditions for guestVMReleased, one per step, with the guests, STOP rules and by-hand checks (not run).
 - [docs/lab/Fence-exercise-sheet.md](lab/Fence-exercise-sheet.md) (M): Run-sheet of the fence exercise (7b5): fence-window.sh steps, STOP rules, rollback, f3-only facts, fakes, store test on ZFS (not run).
 - [docs/lab/Power-cut-trim-window.md](lab/Power-cut-trim-window.md) (M): Run sheet of the window before the trim key is set (rc5): cuts of the real daemon with it, in a trimmed start and in a first trim (not run on the lab).
 - [docs/lab/Power-cut-room.md](lab/Power-cut-room.md) (S): Power-cut runs: room on f3 and in the guest, and removing the datasets of older runs (`--clean`).

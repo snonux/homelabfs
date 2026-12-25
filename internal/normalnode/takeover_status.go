@@ -65,7 +65,7 @@ func heldNeeds(reason, floor string) string {
 		return "wait while the attempt goes on; once it is given up, restart this daemon: no answer is stored, so the next start does not know of it" + notAtB
 	case HeldAnswer:
 		return "put that one file back from a copy that has it, never the directory, and restart; never remove it, as that can open gates that a takeover stopped" + notAtB
-	case HeldAsked:
+	case HeldAsked, HeldInstalling:
 		return "nothing; it passes"
 	case HeldQuarantined:
 		return "a person: keep every file of the promise store. Only if the error says that a file is damaged, put that one back from a copy and restart; if a grant or the stream contradicts the floor, every file is whole: put no older one back" + notAtB

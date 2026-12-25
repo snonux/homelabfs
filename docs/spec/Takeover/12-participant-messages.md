@@ -143,7 +143,7 @@ In this order. All before 10 has no effect.
 9. The rest of the [comparison](#who-may-ask): trigger, predecessors, members, counters, reservations. Then the door is asked once more for an emergency, as etcd was read meanwhile.
 10. The rights under all named predecessors stop. The step runs. The answer is stored and synced, then sent.
 
-The node waits at 4 today, until the asker's time ends; `BUSY` at once comes with slice 6i-3. The closure in the header is compared after 3, [and not at 1](16-the-steps-at-a-serving-node.md#the-session-at-the-node).
+At 4 it does not wait: `BUSY` comes at once, also [while an install waits](16-the-steps-at-a-serving-node.md#the-place-and-who-goes-first). The closure in the header is compared after 3, [and not at 1](16-the-steps-at-a-serving-node.md#the-session-at-the-node).
 
 ## The registry revision
 
@@ -213,7 +213,7 @@ The daemon's connection takes messages of 1 MiB (1,048,576 bytes), with the enve
 A node works on one request at a time, over all attempts and sessions. The place must not be held by an asker that is gone.
 
 - **Limit.** The node replies within two thirds of the transport's read timeout, 20 s by default, counted from the receipt. A session has no PING, so a later reply could meet a closed connection. Reads of etcd count.
-- **At the limit,** or when the session ends, the node stops waiting for etcd and for admitted work. If the session is there it says `NOT_YET(work)` or `NOT_YET(coordination)`. A **sync** that has begun is never abandoned: it ends, and if the
+- **At the limit,** or when the session ends, the node stops waiting for etcd and for admitted work ([part 16](16-the-steps-at-a-serving-node.md#an-ask-and-its-time); built with 6i-2b). If the session is there it says `NOT_YET(work)` or `NOT_YET(coordination)`. A **sync** that has begun is never abandoned: it ends, and if the
   answer is then complete it is stored for the repeat. Until that sync has ended the place is not free, and others get `BUSY`. Admitted work does not hold the place: one write that is stuck must not keep the node from every other attempt. The real `Ledger` keeps the same rule for its syncs. What was stopped stays stopped.
 - **`BUSY`** is said at once; nothing queues. The connection is read while a request runs, so a second ask gets its `BUSY`. One asker has one ask open per node.
 - **Repeats** wait from 1 s, doubling to 30 s, each with some chance in it, so that two askers do not keep step. The asker takes no reply within the full read timeout as uncertainty, closes the session and repeats on a new one.
@@ -287,7 +287,7 @@ Slice 6b. Every ask goes to the steps through one door, `participant.Door`, whoe
    The mode is asked again before the first effect and before an answer goes out. A step that an emergency overtakes ends, and its answer is kept and not given. A node without the boot gate knows of no emergency; it serves in one, and answers too.
    **An emergency that begins while the daemon runs is not seen yet (C40):** the gate of the daemon gets its policy once, at the start, so the door stays open until the next start, as the gate does for normal frames. [Slice 6j](13-building-the-messages.md#the-slices-of-step-6) ends that before a daemon answers any ask.
 2. **An install shuts the door** (C28). Every way to an authority shuts it first, a transition too, then looks for a [stored answer](#a-stored-answer-holds-the-node), and only then installs. An ask in that time is refused before any look at the node: `BUSY`, with the install in `Detail`.
-   The other way round, an ask that runs keeps the install out. Neither waits for the other: the install is tried again, and the node says `BEING_ASKED`.
+   The other way round, an ask that runs keeps the install out. Neither waits for the other: the node says `BEING_ASKED`, the install is tried again, and until then it [goes before every new ask](16-the-steps-at-a-serving-node.md#the-place-and-who-goes-first) (C39).
 3. **A node with an authority has no steps** until [slices 6i-5b and 6i-6](16-the-steps-at-a-serving-node.md#the-door-of-a-serving-node): `PERSON(other)`. After an install the steps are gone; after one that failed they are there again.
    The door gets steps only if no authority is installed, and that is looked at under the lock that every install holds (C38): an install that failed may end after a transition put another authority in place.
 
@@ -311,7 +311,7 @@ Slice 6b. Every ask goes to the steps through one door, `participant.Door`, whoe
 - *There is none* means that no journal of this node under the predecessor that is **in its place** has or had a frame. If all frames of all of them were trimmed, that would be false and no frame can be named: an error.
   **It proves no absence** and completes nothing by itself (C32): it is also said after a journal was set aside from its first frame on, or when the directory of the journals is gone, and the bytes of a fragment can be at A although its append failed here.
 - **Every earlier journal must open,** also when another one could give the frame: opening verifies it and syncs file and directories, so a power cut takes back nothing that was named. One that is damaged, torn at its end, or has a strange name is an error. A torn end is set aside by the operator's command, as for every other use; `S1` is to read it (T8).
-  A slow open ends with the request, and the repeat goes on with the journals that are already open.
+  A slow open ends with the request, and so does the wait for a lock that somebody else holds at the disk; the repeat goes on with the journals that are already open.
 - **The errors** are `PERSON(write-uncertain)` for such a write and else `PERSON(other)`, with `Detail`, except the end of the request's time, which is `NOT_YET(work)`. Nothing of them is stored; what was stopped stays stopped.
 
 **A serving node has the same ledger** (slice 6g): [why it holds there](14-the-rights-of-a-serving-node.md#the-frames-of-a-serving-node), and [A's issued frontier](14-the-rights-of-a-serving-node.md#the-issued-frontier), which `C2` gives beside it. Nobody can ask one before 6i.

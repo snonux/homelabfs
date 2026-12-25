@@ -59,8 +59,8 @@ func InstallLocal(r Roles, inst Installation) (record.Hash, error) {
 		return record.Hash{}, fmt.Errorf("%w: installation does not name launch %v", ErrInstallLocal, r.Local)
 	}
 	a := inst.Authority
-	if err := r.Authz.Install(a); err != nil {
-		return record.Hash{}, fmt.Errorf("%w: %v", ErrInstallLocal, err)
+	if err := r.Authz.Install(a); err != nil { // by its name: one that passes by itself is tried again
+		return record.Hash{}, fmt.Errorf("%w: %w", ErrInstallLocal, err)
 	}
 	for _, l := range inst.Expected {
 		if l.Node == r.Local.Node || l.Node == a.Sequencer.Node || l.Node == a.OwnerPartner.Node {

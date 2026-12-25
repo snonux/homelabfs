@@ -1,8 +1,11 @@
 package tornwitness
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"path"
 	"strings"
 
@@ -95,4 +98,48 @@ func (s *scan) cutThen(name, node string, r Result) {
 		}
 		s.find(name, fmt.Sprintf("node %s had the beginning of frame %d", node, c.Sequence))
 	}
+}
+
+// shortMarkName is the file beside the note of a loss that marks an own journal as short
+// (receiver.MarkLost writes it; docs/spec/Checkpoints-W3-daemon-retention.md, "An own journal
+// that is short").
+const shortMarkName = "short"
+
+const (
+	shortMarkFormat = "homelabfs.journal-short/1"
+	maxShortMark    = 4 << 10
+)
+
+// ShortMark says that an operator marked the loss of a frame of an own journal: it ended at
+// EndsAt then, at the time Made of the node's clock and after its Starts. Why is for people.
+type ShortMark struct {
+	Format  string `json:"format"`
+	Journal string `json:"journal"`
+	EndsAt  uint64 `json:"ends_at"`
+	Made    string `json:"made"`
+	Starts  string `json:"starts"`
+	Why     string `json:"why"`
+}
+
+// Encode returns the file.
+func (m ShortMark) Encode() ([]byte, error) {
+	m.Format = shortMarkFormat
+	raw, err := json.MarshalIndent(m, "", " ")
+	return append(raw, '\n'), err
+}
+
+// DecodeShortMark reads a file of Encode and nothing else.
+func DecodeShortMark(raw []byte) (m ShortMark, err error) {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&m); err != nil {
+		return m, err
+	}
+	if _, err := d.Token(); !errors.Is(err, io.EOF) {
+		return m, errors.New("something follows the mark")
+	}
+	if _, err := ParseStream(m.Journal); err != nil || m.Format != shortMarkFormat || !markText.MatchString(m.Starts) || m.Made == "" {
+		return m, errors.Join(errors.New("not a mark of format "+shortMarkFormat), err)
+	}
+	return m, nil
 }

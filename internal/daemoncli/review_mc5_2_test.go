@@ -201,8 +201,8 @@ func TestReviewSupervisorKilledInTheGap(t *testing.T) {
 		case "waiting": // the daemon of the killed supervisor lives on, alone
 			r.ready()
 			r.wantNFS("the orphan serves", 0)
-			daemonGone(t, r)
-			s.want("refusing", "")
+			killDaemon(t, r) // s waits for the lock, and may have it before this test could look
+			s.want("refusing", "has ended")
 		case "serving":
 			kill(t, st.PID)
 			if spent {

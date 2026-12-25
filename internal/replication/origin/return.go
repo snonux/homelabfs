@@ -35,6 +35,7 @@ func (o *Origin) Away(session record.UUID) {
 // none. The origin goes on only if
 //
 //   - the end of the session is all that gates it;
+//   - its right is not stopped: under a stop nothing lifts what bars a DECLINE (C74);
 //   - nothing is in doubt: A denied each operation, or it is Replied, and each
 //     barrier is attested or refused. Frames and messages of any other one may
 //     be lost. With Config.Resume an operation in doubt is no hindrance: the
@@ -52,6 +53,11 @@ func (o *Origin) Return(session record.UUID, cut *record.SelectedRef) error {
 	if !errors.Is(o.blocked, ErrAway) {
 		return o.blocked
 	}
+	done, err := o.admit()
+	if err != nil {
+		return err
+	}
+	defer done()
 	if n := o.inDoubt(); n > 0 {
 		o.block(fmt.Errorf("%w: %w with %d operations in doubt", ErrBlocked, ErrAway, n))
 		return o.blocked

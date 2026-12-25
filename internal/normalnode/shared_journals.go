@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync"
 
+	"git.buetow.org/homelabfs/internal/ctxlock"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/replication/origin"
@@ -53,13 +54,20 @@ func (j *SharedJournal) Exclusive(ctx context.Context, fn func() error) error {
 
 // Journal returns the open journal of stream, creating it when it does not
 // exist. After an uncertain append it refuses the stream until the next
-// lifetime: only a full open may decide what such a write left.
+// lifetime: only a full open may decide what such a write left. It waits for
+// another open and for a running append no longer than ctx.
 func (s *SharedJournals) Journal(ctx context.Context, stream record.OriginStream) (*SharedJournal, error) {
-	s.mu.Lock()
+	if err := ctxlock.Lock(ctx, &s.mu); err != nil {
+		return nil, err
+	}
 	defer s.mu.Unlock()
 	if j := s.open[stream]; j != nil {
-		if err := j.Err(); err != nil {
-			return nil, fmt.Errorf("normalnode: this journal is closed until a restart: %w", err)
+		broken, err := j.ErrWithin(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if broken != nil {
+			return nil, fmt.Errorf("normalnode: this journal is closed until a restart: %w", broken)
 		}
 		return j, nil
 	}

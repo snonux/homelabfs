@@ -10,7 +10,7 @@
 > `segment.OriginSource.Reopen` or `Replication.Install`, or before wiring the
 > loop into the daemon.
 > Sections: one pass, the authority lease, a promise and a pass, own-stream
-> evidence, files a trim writes, a torn earlier journal, what retains, decisions, failures, default path, what a delivery
+> evidence, files a trim writes, a torn earlier journal (with the mark of a short own journal, what the emergency tools leave, and the status), what retains, decisions, failures, default path, what a delivery
 > pass costs, tests, not done.
 
 2026-12-22. First slice of W3 (recovery split), changed after durability review
@@ -300,7 +300,7 @@ plan prints both.
 kind; a node that has to be asked without a witness; a witness to another question, out
 of date, of another node, cut or changed; a witness that has less of the journal than some
 disk shows its node to have confirmed, unless the copy was trimmed; a witness that has less of a journal of
-its own node than another disk (a copy is made of synced frames only, so that node lost data), and the same for the origin itself; a
+its own node than another disk (a copy is made of synced frames only, so that node lost data), and the same for the origin itself, unless that journal is [marked](#an-own-journal-that-is-short); a
 running replication, here or where the witness is made; a file on any of the disks that
 cannot be read, decoded or placed, a last frame that is itself cut excepted; a disk, the origin's too, that has
 less of *any* journal than its own node confirmed or than its closure checkpoints cover, whether a daemon has seen that or not; a
@@ -312,6 +312,40 @@ directory; several torn journals at once without `--journal`; every damage that 
 than a cut end, as for a copy
 ([rules](../design/Core-client-release.md#a-copy-whose-last-frame-was-cut-off)). There
 is no option that skips one of these.
+
+### An own journal that is short
+
+(Task cl5, C7; changed after `REVIEW-cl5.md`, K1 to K5.) No node sends an origin its own frames. So a node that lost a frame of an *old* journal of its own stays short of the copies,
+and until they let that journal go, perhaps for good, the rule refuses every repair of that node's journals and every repair that asks it
+as a witness (`TestRway1cShortForGood`). For the node's *own later* journals the way out is a mark, which the refusal prints. On that node, with replication stopped: `homelabfs journal-repair-tail --config FILE --disposable-validation --mark-lost JOURNAL --ends-at N`.
+
+- **What it does.** It refuses unless the journal is this node's own and its last whole frame is N. Half a frame behind N stays where it is, for good (K2).
+  A journal that is gone whole is marked with `--ends-at 0 --stream NAME`, the name as the refusal prints it (K3). It writes [the note of a loss](#what-is-whole-is-sent)
+  for *every* journal on the disk, as a daemon does when a copy lost frames, and then, last, `replica-lost-v3/<stream>/short`: N, the time and
+  the node's starts. Without that file nothing counts as marked, so a mark that was cut off is made again.
+- **What a marked disk still proves.** Only this: an *own* journal of that node without a note began after the mark, since a note was written for every journal
+  then and only this node makes its own journals, each under a new name. Such a journal can be repaired, with the other nodes as witnesses.
+- **What it cannot prove, so does not witness (K1).** The loss can have taken whole copies with their directories, of which nothing is left to note, and replication makes
+  them again without a note. So a copy without a note on a marked disk need not be of a journal that began after the mark, and nothing on that disk tells the two apart.
+  A disk with a mark, whatever its journals hold now (K5), is therefore **no witness for any journal of another node**, with or without a copy: those repairs
+  refuse, and the refusal says that there is no way out. *Not built:* a mark that carries what every other disk held when it was made could prove which journals are younger.
+- **A journal that is shorter than its mark** lost more and refuses, until it is marked again. Every journal with a note stays as it is for good.
+
+**Defaults taken** (2026-12-25): the mark is made by hand; a daemon that marks at its open is not built. Two marked nodes are no witnesses for each other, so then no journal of theirs is repaired. Tests: `TestCl5*`, `TestRcl5*`, and all orders of loss, mark, start, catching up, second mark and repair in `TestCl5K1AllOrders`.
+
+### What the emergency tools leave
+
+(Task cl5, C8; decided 2026-12-25, not reviewed.) Two emergency tools change what a disk says about a journal. No command runs them yet;
+the rule is here before one does.
+
+- **A resynced copy** begins at an anchor that a checkpoint made, not its origin's frames. It never had the frames before the anchor, so it
+  cannot answer for them, and a count of them would call an honest origin short.
+- **Whole frames that were set aside** (`origin-v3/divergent-evidence`) were synced on their origin and perhaps sent, and the origin went on
+  with other frames under the same numbers. Which of the two a copy or a record names cannot be told by the number.
+
+The repair cannot judge either safely. A disk, the origin's or a witness's, that has one of them for *any* journal is refused, and the refusal
+names the journal and the file (a resynced copy of another journal than the one in question makes the disk unreadable, with that reason:
+nothing on it has the frames that could have named the cut one). What was set aside stays for good. A resynced copy reads as a trimmed one once a later trim removed its anchor (`CompactAnchors`; by reading): it then counts frames that it never had, which can only refuse more. A rule that takes them needs the tool's own record of what it did. The witness format is 5 since cl5, so that the silence of an older binary, which looks for neither, is not read as "found nothing" (K6).
 
 **A cut last frame of another journal** is no finding, since it was never durable, but for
 what its bytes name. Two torn nodes would else refuse each other for good. The witness and the plan list each
@@ -352,7 +386,7 @@ restart driver finds it.
 - With `all_origin_checkpoints` a baseline that no manifest names, left by a publication
   that was cut off, refuses if it has the journal's ID.
 - `journal-repair-tail` refuses bytes of full length that are wrong, zeros among them, on purpose
-  (decided 2026-12-25). On ZFS a power cut does not make a tail of zeros. The new length of a
+  (decided 2026-12-25; r15-4d4, Z1), and says in that refusal that the rule to take them is not built (`TestCl5ZerosStayRefused`). On ZFS a power cut does not make a tail of zeros. The new length of a
   file and its bytes change in the same transaction, a transaction group is on the disk whole
   or not at all, and an fsync that was cut off replays a beginning of the intent log. So what
   is left is no file, an empty one, the beginning of the frame, or all of it. This is by
@@ -388,10 +422,10 @@ A note counts for its journal, whatever the frame, and has no way to be cleared.
 has none, so one loss does not stop every later repair.
 
 **Limits.** A frame that somebody puts back into a stopped node's copy by hand, before a daemon saw the loss, leaves no note. A copy that is gone with its
-directory, and of which nothing was confirmed, gets none: the node has no word of it. A replica with more
+directory, and of which nothing was confirmed, gets none: the node has no word of it. **Open, and a loss (`REVIEW-cl5.md`, L1; older than cl5):** that copy can be of another node's journal whose last frame this node had synced. Its daemon notes the loss for the journals that it still has, the lost copy comes back without a note, and `journal-repair-tail` then sets aside a secured frame, without a mark and with nothing done but a start of the daemons (`TestRcl5bL1_*` shows it). Until that is cured the command must not be used on data that is not disposable, and its plan says so. A replica with more
 than the torn origin has never counts as current, and gets the whole frames once in each session.
 *Still open:* if the store cannot be read and the notes cannot be written either, a copy that is made after that writes its own note
-alone (four faults at once, `TestRway1bFailedDoubtAndANewCopy`); and the status does not say that a doubt was noted, only the log does.
+alone (four faults at once, `TestRway1bFailedDoubtAndANewCopy`). **The status** (task cl5) says what is marked: `marked_journals` of `replication-lag` has each journal with a note or a [mark](#an-own-journal-that-is-short), the marks first, then the newest, with when (a mark's own time; of a note, when its file was last written) and why (its text, cut). It is read from the disk at each request, and the list is bounded: each journal once for its notes, the other lists of the reply give way before the marks do, and what could not be read is said in `marked_journals_unread` (`TestCl5TheStatusSaysWhatIsMarked`, `TestCl5MarkedLag`, `TestRcl5K4_*`, `TestRcl5K7_*`). *Open, due before an operator or a monitor relies on the list:* without an installed authority `replication-lag` fails and says nothing of the marks.
 
 Tests: `daemoncli/lost_way1_test.go`, `daemoncli/rway1_test.go`, `daemoncli/rway1b_test.go`, `normalnode/rway1_test.go`, `receiver/lostnote_test.go` (a kill at each step, a second loss
 during the first), `segment/origin_source_cut_own_test.go`.

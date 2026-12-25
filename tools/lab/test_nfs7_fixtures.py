@@ -22,7 +22,9 @@ from pathlib import Path
 import ast
 import ipaddress
 import json
+import os
 import re
+import shutil
 import tempfile
 import unittest
 
@@ -529,6 +531,39 @@ class WholeWindowDryRun(unittest.TestCase):
                 if step == 'W1b':
                     self.assertIn('projected', out)
                 done.append(step)
+
+
+class OutsideRunBase(unittest.TestCase):
+    """hl5: the directory that tests name as "no place for a run base" is none,
+    whatever TMPDIR and HOME are, and is gone after the test."""
+
+    def test_it_is_outside_empty_and_removed(self):
+        made = []
+
+        class Inner(unittest.TestCase):
+            def runTest(self):
+                made.append(fx.outside_run_base(self, 'hfs-hl5-'))
+                real = os.path.realpath(made[0])
+                assert os.path.isdir(real) and os.listdir(real) == [] and not fx.run_base_place(real), real
+                assert not (real + '/').startswith(('/var/tmp/', '/run/')), real
+
+        result = Inner().run()
+        self.assertTrue(result.wasSuccessful() and not result.skipped, result.errors + result.failures + result.skipped)
+        self.assertEqual(len(made), 1)
+        self.assertFalse(os.path.lexists(made[0]), 'left behind')
+
+    def test_places_under_var_tmp_and_run_are_passed_over(self):
+        self.assertTrue(all(fx.run_base_place(p) for p in ('/var/tmp', '/var/tmp/x/y', '/run', '/run/user/1')))
+        self.assertFalse(any(fx.run_base_place(p) for p in ('/var/tmpx', '/runner', '/tmp', '/', '/var')))
+        allowed = tempfile.mkdtemp(prefix='hfs-hl5-', dir='/var/tmp') if os.access('/var/tmp', os.W_OK | os.X_OK) else '/var/tmp'
+        self.addCleanup(lambda: allowed != '/var/tmp' and shutil.rmtree(allowed, True))
+        link = os.path.join(fx.outside_run_base(self, 'hfs-hl5-'), 'link')  # a link counts with its target, as realpath -e
+        os.symlink(allowed, link)
+        self.assertTrue(fx.run_base_place(link))
+        with self.assertRaises(unittest.SkipTest) as skipped:
+            fx.outside_run_base(self, 'hfs-hl5-', places=[allowed, link, '/run', '/nonexistent-hl5'])
+        self.assertIn('no writable directory outside /var/tmp and /run', str(skipped.exception))
+        self.assertEqual(os.listdir(allowed) if allowed != '/var/tmp' else [], [])
 
 
 if __name__ == '__main__':

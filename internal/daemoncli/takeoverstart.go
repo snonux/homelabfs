@@ -49,6 +49,7 @@ type reopeningGrants struct {
 	mu      sync.Mutex // never held over a read, an opening or a Close
 	client  grantClient
 	reads   map[grantClient]int // the reads that run on each client
+	since   time.Time           // when the last opening began
 	opening bool                // one opening at a time
 	ended   bool
 }
@@ -137,10 +138,15 @@ func (g *reopeningGrants) leave(client grantClient) {
 func (g *reopeningGrants) reopen(ctx context.Context, old grantClient) error {
 	g.mu.Lock()
 	if g.client != old || g.opening || g.ended {
+		since := g.since
+		hangs := g.opening && !g.ended && time.Since(since) >= openingWait
 		g.mu.Unlock()
+		if hangs { // each read tells it, as long as it lasts (C76)
+			return fmt.Errorf("opening one has not ended in %v", time.Since(since).Round(time.Second))
+		}
 		return nil
 	}
-	g.opening = true
+	g.opening, g.since = true, time.Now()
 	g.mu.Unlock()
 	opened := make(chan error, 1)
 	go func() { opened <- g.replace(old) }()

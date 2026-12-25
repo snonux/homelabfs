@@ -13,9 +13,9 @@ import (
 // Review of the text of T6 slice 6i (docs/spec/Takeover/16-the-steps-at-a-serving-node.md, 4fb885cc). Each
 // test shows what the code does today where a rule of that part decides. It passes while that is so.
 
-// Part 16: an install that finds a step running is refused and does not wait itself. Today it waits: its first look
-// at the stored answers takes the lock that the step holds over its syncs, and it comes before the door.
-func TestReviewT66iShowsAnInstallThatWaitsForTheDisk(t *testing.T) {
+// Finding 67, cured with C69 and turned round: an install does not wait for a step at a disk that hangs. Its first
+// look at the stored answers took the lock that the step holds over its syncs, before it came to the door.
+func TestReviewT66iAnInstallWaitsForNoDisk(t *testing.T) {
 	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
 	h.grants.say(errAway)
 	n := h.start()
@@ -29,46 +29,63 @@ func TestReviewT66iShowsAnInstallThatWaitsForTheDisk(t *testing.T) {
 		asked <- err
 	}()
 	<-root.hangs
-	if _, err := n.takeover.door.Shut(); !errors.Is(err, participant.ErrAsked) {
-		t.Fatal(err) // the door itself does not wait
+	for _, err := range []error{h.triedAtOnce(n), n.repl.Install(h.auth)} {
+		if !errors.Is(err, participant.ErrGatesStopped) {
+			t.Fatal(err) // it is stopped already, whether its answer gets stored or not
+		}
 	}
-	tried := make(chan error, 1)
-	go func() { _, err := n.InstallAuthority(); tried <- err }()
-	select {
-	case err := <-tried:
-		t.Errorf("CURED? the install came back with %v; turn this test round", err)
-		tried <- err
-	case <-time.After(300 * time.Millisecond):
+	if err := n.repl.Install(successorOf(h)); !errors.Is(err, participant.ErrAsked) {
+		t.Fatal(err) // nothing stopped that one, and a step runs
 	}
 	close(root.let)
 	if err := <-asked; err != nil {
 		t.Fatal(err)
 	}
-	if err := <-tried; !errors.Is(err, participant.ErrGatesStopped) {
+	if err := h.triedAtOnce(n); !errors.Is(err, participant.ErrGatesStopped) || errors.Is(err, participant.ErrGatesUnanswered) {
 		t.Fatal(err)
 	}
 }
 
-// Part 16 gives an ask an end and says what a step does that runs then. It does not say that none may begin
-// after it. Today one does: the controller has given up, and the gates stop, with a stored answer.
-func TestReviewT66iShowsAStepThatBeginsAfterItsTime(t *testing.T) {
+// triedAtOnce is a try of InstallAuthority that may wait for no step.
+func (h *heldNode) triedAtOnce(n *Node) error {
+	h.t.Helper()
+	tried := make(chan error, 1)
+	go func() { _, err := n.InstallAuthority(); tried <- err }()
+	select {
+	case err := <-tried:
+		return err
+	case <-time.After(gcWait / 6):
+		h.t.Fatal("the install waits for the step")
+	}
+	panic("unreachable")
+}
+
+// Finding 66, cured with C67 and turned round: no step begins after the end of its ask. The controller has
+// given up, so nothing stops, nothing is stored, and a stored answer is not given either.
+func TestReviewT66iNoStepBeginsAfterItsTime(t *testing.T) {
 	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
 	h.grants.say(errAway)
 	n := h.start()
-	door, stopped := h.steps(n), 0
-	for i := range byte(20) {
+	door := h.steps(n)
+	over, end := context.WithCancel(t.Context())
+	end()
+	for round := range 2 {
+		for i := range byte(20) {
+			r := h.ask(n, participant.StepGate)
+			r.Key.Attempt = id(100 + i)
+			if resp, err := askDoor(over, door, r); err == nil || resp.Answer != nil {
+				t.Fatalf("an answer after the end: %v", resp)
+			}
+		}
+		if stored := h.answersStored(n); stored != round || len(n.takeover.answers.Traces()) != round {
+			t.Fatalf("round %d: %d answers, %+v", round, stored, n.takeover.answers.Traces())
+		}
 		r := h.ask(n, participant.StepGate)
-		r.Key.Attempt = id(100 + i)
-		over, end := context.WithCancel(t.Context())
-		end()
-		if _, err := askDoor(over, door, r); err == nil {
-			stopped++
+		r.Key.Attempt = id(100)
+		if _, err := askDoor(t.Context(), door, r); err != nil { // in its time, so the next round finds it stored and known
+			t.Fatal(err)
 		}
 	}
-	if stopped == 0 {
-		t.Fatal("CURED? no step began after the end of its ask; turn this test round")
-	}
-	t.Logf("%d of 20 asks were over before they came, and were answered; %d answers stored", stopped, h.answersStored(n))
 }
 
 func (h *heldNode) answersStored(n *Node) int {

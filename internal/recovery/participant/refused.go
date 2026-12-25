@@ -21,7 +21,8 @@ type Refused struct {
 	// attempt; without that the asker is told that it is refused, and no more: to wait, unless
 	// etcd itself said that there is nothing to wait for. No other error shows in it (C42).
 	Err error
-	// Waiting is since when the node is at the other request, or waits for the same thing.
+	// Waiting is since when the node waits for the same thing. What the Door says of the other request
+	// or install that it is at comes first.
 	Waiting time.Duration
 }
 
@@ -63,7 +64,11 @@ func (r Refused) Named(ask record.StepAsk) (body record.StepRefusal, ok bool) {
 		}
 		body.Verdict, body.Reason = record.StepPerson, record.StepPersonOther
 	case record.StepBusy, record.StepNotYet:
-		body.Waiting = uint64(max(0, r.Waiting.Milliseconds()))
+		waiting := r.Waiting
+		if at, ok := errors.AsType[*atError](r.Err); ok {
+			waiting = time.Since(at.since)
+		}
+		body.Waiting = uint64(max(0, waiting.Milliseconds()))
 	}
 	if ahead, is := errors.AsType[*RevisionAhead](r.Err); is && body.Reason == record.StepPersonRevisionAhead && body.Verdict == record.StepPerson {
 		body.Own = ahead.Own

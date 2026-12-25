@@ -382,8 +382,9 @@ func (f hookedFile) Sync(ctx context.Context) error {
 }
 
 // C2 of A beside a writer without a right that begins after the first look at the journal and
-// hangs in its sync; and D4 beside an open of another journal that hangs. The step does not end with its request.
-func TestReviewT66gShowsAStepThatOutlivesItsRequest(t *testing.T) {
+// hangs in its sync; and D4 beside an open of another journal that hangs. Finding 53, cured with C54 and
+// turned round: the step ends with its request, and gives the door back while the disk still hangs.
+func TestReviewT66gAStepEndsWithItsRequest(t *testing.T) {
 	for _, step := range []uint16{participant.StepRights, participant.StepPreserve} {
 		var disk *hookedDisk
 		s := newServingWorldOver(t, func(d *syncDisk) segment.Backend {
@@ -440,19 +441,29 @@ func TestReviewT66gShowsAStepThatOutlivesItsRequest(t *testing.T) {
 		}()
 		select {
 		case err := <-answered:
-			t.Errorf("step %d ended with its request: %v; turn this test round", step, err)
-		case <-time.After(time.Second):
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("step %d: %v", step, err)
+			}
+		case <-time.After(gcWait):
+			t.Errorf("step %d outlives its request", step)
+		}
+		<-stuck
+		for end := time.Now().Add(gcWait); ; time.Sleep(time.Millisecond) {
+			if reopen, err := door.Shut(record.Hash{}); err == nil {
+				reopen(false)
+				break
+			} else if time.Now().After(end) {
+				t.Errorf("step %d keeps the door: %v", step, err)
+				break
+			}
 		}
 		cancel()
 		close(free)
 		if err := <-wrote; err != nil {
 			t.Error(err)
 		}
-		select {
-		case err := <-answered:
-			t.Logf("step %d ended after the disk: %v", step, err)
-		case <-time.After(gcWait):
-			t.Error("the step never ends")
+		if _, err := s.ask(t.Context(), door, roleA, step); err != nil {
+			t.Errorf("the repeat of step %d: %v", step, err)
 		}
 	}
 }

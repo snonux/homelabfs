@@ -18,8 +18,10 @@ import (
 
 // witnessFormat changes with what a scan looks for: a file of an older format did not look for
 // all of it, and an empty field in it would read as "found nothing". Format 4 looks for losses
-// that no daemon has seen (Result.Short).
-const witnessFormat = "homelabfs.journal-witness/4"
+// that no daemon has seen (Result.Short), format 5 for what the emergency tools leave
+// (Result.Emergency) and the marks (Result.Marked): a witness of an older binary looked for
+// neither, and its silence would read as "found nothing" (REVIEW-cl5.md, K6).
+const witnessFormat = "homelabfs.journal-witness/5"
 
 // MaxWitness bounds a witness file. It has some 300 bytes for each journal on the disk, and
 // every start of every node makes a journal.

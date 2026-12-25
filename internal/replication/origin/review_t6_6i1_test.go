@@ -76,7 +76,9 @@ func TestReviewT66i1AStoppedOriginBesideOneThatIsNot(t *testing.T) {
 				n[i] = len(w.source.frames) - was
 			}
 			if both[1].o.cfg.Session == uid(next) {
-				if back := both[0].o.cfg.Session == uid(next); back { // stopped: finding 73
+				if back := both[0].o.cfg.Session == uid(next); back && stopped { // finding 73, closed by C74
+					t.Fatalf("seed %d: a stopped origin came back", seed)
+				} else if back {
 					bar = false
 				} else if !stopped {
 					t.Fatalf("seed %d: %v, %v", seed, errs[0], errs[1])
@@ -109,9 +111,9 @@ func TestReviewT66i1AStoppedOriginBesideOneThatIsNot(t *testing.T) {
 	}
 }
 
-// Finding 73: a session that ends and comes back before the origin heard of its stop lifts the bar.
-// Part 14 says that nothing does. Only with Config.Resume, which each origin with clients has.
-func TestReviewT66i1ShowsAReturnUnderAStoppedRight(t *testing.T) {
+// Finding 73, closed by C74: a session that ends and comes back before the origin heard of its stop
+// lifts no bar. Only with Config.Resume, which each origin with clients has, is there one to lift.
+func TestReviewT66i1NoReturnUnderAStoppedRight(t *testing.T) {
 	for _, heard := range []bool{true, false} {
 		w := newWorld(t)
 		w.o.cfg.Resume = true
@@ -129,11 +131,8 @@ func TestReviewT66i1ShowsAReturnUnderAStoppedRight(t *testing.T) {
 		back := w.o.Return(uid(0xc1), w.cut())
 		_, err := w.o.Cancel(ctx, uid(0xad))
 		st, _ := w.o.Status(uid(0xad))
-		if heard && (back == nil || !errors.Is(err, ErrAway) || st.State != Staged) {
-			t.Fatalf("the stop was heard: %v, %v, %v", back, err, st.State)
-		}
-		if !heard && (back != nil || err != nil || st.State != Declined) {
-			t.Fatalf("finding 73 is closed: %v, %v, %v; turn this test round", back, err, st.State)
+		if !errors.Is(back, ErrStopped) || !errors.Is(err, ErrAway) || st.State != Staged {
+			t.Fatalf("heard %v: %v, %v, %v", heard, back, err, st.State)
 		}
 		if _, err := w.o.Submit(ctx, w.request(0xaf)); !errors.Is(err, ErrStopped) { // it chooses nothing all the same
 			t.Fatal(err)
