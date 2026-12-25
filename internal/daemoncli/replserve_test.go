@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -173,9 +174,20 @@ func (s *serveCluster) await(what string, cond func() bool) {
 			for m, l := range s.logs {
 				s.t.Logf("daemon %d log:\n%s", m, l.String())
 			}
+			s.t.Logf("all goroutines:\n%s", allGoroutines())
 			s.t.Fatalf("timed out waiting for %s", what)
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// allGoroutines is what every goroutine of the process does: a wait that ends by its time
+// limit says with it whether the product stands still, and where.
+func allGoroutines() []byte {
+	for size := 1 << 20; ; size *= 2 {
+		if b := make([]byte, size); size >= 64<<20 || runtime.Stack(b, true) < size {
+			return b[:runtime.Stack(b, true)]
+		}
 	}
 }
 

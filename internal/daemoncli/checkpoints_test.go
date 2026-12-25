@@ -58,6 +58,32 @@ func (s *catchUpCluster) checkpoints(m int) normalnode.CheckpointObservation {
 	return o
 }
 
+// writesUntil creates files, by turns on B and C and named from file next on, until A has
+// published k checkpoints without a fault, and returns the next free number.
+//
+// A number of writes does not say how many checkpoints follow it. A checkpoint is cut at the
+// newest slot of the moment it is taken, and the next one is due only so many slots after that
+// cut. A producer that comes late, behind a busy machine or behind a first pass that failed
+// because a copy was not there yet, cuts its first one near the last write, and then rightly
+// publishes no second one for ever (task zl5). So this writes one file at a time and lets the
+// producer look at each: every checkpoint needs at most as many slots as make one due.
+func (s *catchUpCluster) writesUntil(k uint64, next int) int {
+	s.t.Helper()
+	const due = 4 // everyFourSlots
+	enough := func() bool { o := s.checkpoints(0); return o.Published >= k && o.Err == nil }
+	for last := next + int(k)*due; !enough(); next++ {
+		if next == last {
+			s.t.Fatalf("%d checkpoints not published after %d more files: %+v\n%s", k, int(k)*due, s.checkpoints(0), allGoroutines())
+		}
+		s.must(1+next%2, createCommand(s.root(1+next%2), fmt.Sprint("file ", next)))
+		seen := s.checkpoints(0).Passes + 2 // one pass at least began after the file
+		s.await(fmt.Sprintf("a pass of the producer after file %d", next), func() bool {
+			return enough() || s.checkpoints(0).Passes >= seen
+		})
+	}
+	return next
+}
+
 // stored are the names in daemon m's checkpoint store.
 func (s *catchUpCluster) stored(m int) (names []string) {
 	for name := range s.journalFiles(m) {
