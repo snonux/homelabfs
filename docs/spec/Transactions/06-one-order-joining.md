@@ -157,8 +157,18 @@ owner's delegation, and the owner may override.
      second is A. If none has it, nobody is chosen (`order-partner-unavailable`), and a recorded pair
      is verified again against the launch that answers now. Default taken: only B needs the property,
      as item 1 says; A builds its own order as M in any case. Nothing carries the property from a
-     launch to the transition yet: no daemon runs a transition. *Open:* the operator's command, and
-     the refusal of a chain with phase slots by a node without the key.
+     launch to the transition yet: no daemon runs a transition.
+     *Second step, built: the refusal.* The look for earlier data (`lookAtEarlierData`) names phase
+     slots. Over another authority's chain it read the whole disk already; its refusal now adds
+     `ErrPhaseSlots` with the first such file and slot, by default. Over the node's own chain the
+     look ends at the first frame of that authority, so it sees no phase slot behind it; with
+     `Node.phaseLook` it reads the whole disk and refuses the own chain too
+     (`UNSUPPORTED(phase-slots)`, kept like every finding; nothing is installed, so nothing is
+     written). Defaults taken: `phaseLook` is off, as it costs a read of every frame at each install
+     and no daemon can write a phase slot today; the key (4d-6) must set it on every node without
+     runs, which is one more of its conditions. A frame of the own chain that cannot be decoded is
+     no phase slot to the look, as it is no refusal without it: a power cut leaves such a frame, and
+     the journal's readers decide on it. *Open:* the operator's command.
    - *4d-6, the key:* off by default. It offers bits 2 and 3 and calls `allowRuns`. Not before
      slice 5 reads a mixed chain and a checkpoint carries phase slots, as part 5 demands. And not
      before the resync of a replica (Checkpoints E5) brings A's checkpoint to B's disk: without it

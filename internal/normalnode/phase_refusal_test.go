@@ -48,14 +48,20 @@ func isPhaseRefusal(err error) bool {
 }
 
 // Under the same authority, as after a restart without the key: the look that reads the
-// whole disk refuses by name on every node's disk that holds a phase slot, names the file
-// and the slot, and the refusal is kept.
+// whole disk refuses by name on a disk that holds a phase slot, names the file and the
+// slot, and the refusal is kept. A disk of the same chain without one passes.
 func TestANodeWithoutTheKeyRefusesItsOwnChainWithPhaseSlots(t *testing.T) {
 	w, same, _ := phaseDisks(t, 431)
 	for _, role := range []int{roleA, roleB, roleC} {
 		before := diskFiles(t, w.disks[role])
 		n := keyless(t, w, w.disks[role], true)
 		err := n.refuseEarlierData(t.Context(), same)
+		if role != roleA { // in this world only A's disk holds the transaction's slots
+			if err != nil || len(before) == 0 {
+				t.Fatalf("node %d, whose disk holds %d files and no phase slot: %v", role, len(before), err)
+			}
+			continue
+		}
 		if !isPhaseRefusal(err) || !strings.Contains(err.Error(), "UNSUPPORTED(phase-slots)") || !strings.Contains(err.Error(), ".hfsn") {
 			t.Fatalf("node %d: %v", role, err)
 		}
