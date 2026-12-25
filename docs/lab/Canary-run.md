@@ -42,7 +42,8 @@ Taken here, each time the safest way:
 
 | Missing | What this sheet does |
 |---|---|
-| Smoke, mount, first start of the workload, its end, the last check | By hand with the reviewed tools (sections 5, 6, 9). **Nothing is written into the run's `journal`:** `cleanup` stops at a step that it does not know |
+| **OPEN:** mount, the workload's first start, its stop and unmount | The driver's steps for them are being built (branch `canary-load-steps`). Their places, 5.1, 6 and 9, say what each has to do. The blocks there are a stand-in by hand, for the rehearsal: **no canary starts on the lab with them** |
+| Smoke, the last check | By hand with the reviewed tools (5.2, 9). **Nothing by hand is written into the run's `journal`:** `cleanup` stops at a step that it does not know |
 | The daemon's clean restart in the smoke | **Not done.** `watch` runs once, and a restart behind the watcher's back ends the canary. The checks "after" read on a fresh mount instead; F1 and F3 restart the daemon |
 | `READONLY` passed on to the workload | By hand, section 7 |
 | `clocks.json`, `state-before.json`, `state-after.json`, the journal's form of part 5, `client/kernel.log` with its marks | Not made. **So the evaluator can say `INCONCLUSIVE` or `FAIL`, never `PASS`** |
@@ -110,14 +111,19 @@ rocky 'uptime; uname -r; who; getenforce'
 | Must say | Else |
 |---|---|
 | Both answer without a question | The operator's key is not loaded. Its name is enough to find it: `ssh-add -l`; never print a key |
-| `vfs.zfs.arc.max: 1610612736` | After every start of f3 the limit is gone, and no tool sets it: block `arc` |
+| `vfs.zfs.arc.max: 1610612736` | Not there: block `arc`, below |
 | Swap `Used` is 0 | Block `rocky-stop` and what follows it |
 | `rocky` is `Running`, every other VM `Stopped` | Another VM runs: whose is it? Not this day. Rocky does not run: 12.4 |
 | Nobody is logged in on Rocky; SELinux is `Enforcing` | Ask them; F3 refuses while somebody is |
 
 Note `kern.boottime`. **Another start time later means that f3 was restarted**: 12.3.
+
+**The ZFS cache limit.** `vfs.zfs.arc.max=1610612736` on f3 must hold before the start. Without it the cache grows
+into the memory of Rocky and the daemon and f3 begins to swap; B10 and F3 want swap 0, and swap that is in use does
+not go back by itself. **Every start of f3 loses it, and no tool sets it: set it again after each one.** It is read
+again right before `prepare`. The last line must be the number:
 ```bash step=arc on=lab rc=0 why="the memory of f3 cannot be shown on a VM"
-ssh -o BatchMode=yes f3 'doas -n sysctl vfs.zfs.arc.max=1610612736'
+ssh -o BatchMode=yes f3 'doas -n sysctl vfs.zfs.arc.max=1610612736; sysctl -n vfs.zfs.arc.max'
 ```
 ```bash step=replication on=lab rc=0 why="there is no zrepl on the VM"
 ssh -o BatchMode=yes f3 'doas -n zrepl status --mode dump'
@@ -211,7 +217,8 @@ tools/lab/canary-window.sh dry-net --run "$RUN"
 
 ## 3. prepare
 
-From here on the workstation has power and network, and its sleep and automatic updates are off.
+From here on the workstation has power and network, and its sleep and automatic updates are off. Block `hosts` once
+more: the cache limit is there and swap is 0.
 ```bash step=prepare-dry on=both rc=3 last="RESULT DRY RUN prepare: nothing was changed"
 tools/lab/canary-window.sh prepare --run "$RUN"
 ```
@@ -251,6 +258,10 @@ Way back from here on: `cleanup`. A daemon ran, so it ends with `RESULT KEPT cle
 ## 5. Mount and smoke
 
 ### 5.1 The mount
+
+**OPEN: a step of the driver.** It has to: refuse unless `look` is `GOOD`; write its intent and result into the journal,
+under a name that `cleanup` knows; make the namespace and one hard mount (profile `p2`) with the reviewed tools; say `NOT KNOWN`
+when a call's end is lost; and let `cleanup` take mount and namespace back when none of F1 to F3 was begun. Stand-in:
 ```bash step=mount-dry on=both rc=0 last="RESULT DRY RUN mount: nothing was done"
 mount_a
 ```
@@ -292,6 +303,10 @@ smoke_clear
 first `client umount --mnt b --apply`. A second time it says `SMOKE cleared` too.
 
 ## 6. The workload
+
+**OPEN: a step of the driver.** It has to: refuse without the mount, after a smoke that is not `pass`, and a second
+time; take the pace from the plan, and end the workload an hour before the watcher's end; be in the journal, so that
+`cleanup` knows the workload's files; and pass only when the log has its `START`. Stand-in:
 ```bash step=load-dry on=both rc=0 last="RESULT DRY RUN start: nothing was done"
 load_first
 ```
@@ -335,7 +350,7 @@ canary; the others are not made.** Before F1: `look` is `GOOD` and `load status`
 
 The dry run reads every condition and may be repeated. Its status decides: **3, and `--apply` may follow; 1, a line
 `NOT TRUE ...` says what is missing.** With `--apply` F1 and F2 wait up to one round for the right moment.
-```bash step=F1-dry on=both rc=3 last="RESULT DRY RUN fail F1: nothing was changed" wait=600
+```bash step=F1-dry on=both rc=3 last="RESULT DRY RUN fail F1: nothing was changed" wait=1200
 tools/lab/canary-window.sh fail F1 --run "$RUN"
 ```
 ```bash step=F1 on=both rc=0 last="RESULT PASS fail F1 RUN"
@@ -375,6 +390,10 @@ again. After it `cleanup`.
 
 **Not before T0 + 24:00**: the evaluator wants 24 h of watching and `min_rounds` rounds. All of this must be done by
 T0 + 25:00, when the watcher ends the volume. 15 minutes.
+
+**OPEN: a step of the driver** for `stop`, and one for `umount`. They have to: let the running round end, never by
+SIGKILL; bring the workload's log and outputs home; unmount normally, never `-f` or `-l`; end with `NOT PINNED`; and be
+repeatable after a lost call. The last check on a fresh mount lies between them. Stand-in:
 ```bash step=stop-dry on=both rc=0 last="RESULT DRY RUN stop: nothing was done"
 load stop
 ```
