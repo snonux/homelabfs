@@ -335,16 +335,30 @@ func TestRefusedNamesTheHighestKeptRevision(t *testing.T) {
 
 	d, _ := startOver(t, newDisk(t, 1, vfs.Lose), self, &etcd{}, x, y)
 	handle(t, d, both(t, StepPromise, self, 7, 5, 2, x, y))
-	d.node.promises = blindFloor{d.promises}
 	r := both(t, StepPromise, self, 9, 4, 3, x, y)
+	second := x // the first one refuses
+	if hashOf(t, x) == r.Closes[0].Predecessor {
+		second = y
+	}
+	d.node.promises = blindFloor{d.promises, second.Volumes[0].Volume}
 	_, err := d.node.Handle(t.Context(), r)
+	refusedAs(t, r, err, "PERSON(damage)")
+	// The same if the floor was still read before the promise.
+	err = d.node.withKept(r, &Refusal{Predecessor: r.Closes[0].Predecessor, Reason: ReasonRevision})
 	refusedAs(t, r, err, "PERSON(damage)")
 }
 
-type blindFloor struct{ Promises }
+// blindFloor cannot read the floor of one volume.
+type blindFloor struct {
+	Promises
+	volume record.UUID
+}
 
-func (blindFloor) Floor(promise.Lineage) (promise.Floor, error) {
-	return promise.Floor{}, promise.ErrQuarantined
+func (b blindFloor) Floor(l promise.Lineage) (promise.Floor, error) {
+	if l.Volume == b.volume {
+		return promise.Floor{}, promise.ErrQuarantined
+	}
+	return b.Promises.Floor(l)
 }
 
 // C24. A promise above the registry of this node is refused before any effect, with the node's own
@@ -379,7 +393,16 @@ func TestRevisionAhead(t *testing.T) {
 		own = 1 // a stored answer is given all the same
 		handle(t, d, r)
 	}
-	if _, err := newNode(Config{Self: self}); !errors.Is(err, ErrInvalid) {
+	d := start(t, newDisk(t, 1, vfs.Lose), self)
+	cfg := Config{Self: self, Store: d.node.store, Promises: d.promises, Revision: func() uint64 { return 1 }}
+	for _, c := range d.node.closures {
+		cfg.Closures = append(cfg.Closures, c)
+	}
+	if _, err := newNode(cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Revision = nil
+	if _, err := newNode(cfg); !errors.Is(err, ErrInvalid) {
 		t.Fatal("a node that does not know its registry:", err)
 	}
 }
@@ -398,6 +421,7 @@ func TestRefusedOfManyErrors(t *testing.T) {
 	}{
 		{"PERSON(other)", []error{errors.New("no name")}},
 		{"PERSON(other)", []error{syscall.ENOSPC}}, // not of the answer
+		{"PERSON(other)", []error{promise.ErrIncomplete}},
 		{"PERSON(emergency)", []error{ErrNotYet, ErrCorrupt, ErrEmergency}},
 		{"PERSON(promise-gone)", []error{ErrNotYet, ErrPromiseGone}},
 		{"PERSON(damage)", []error{ErrBlocked, ErrNewer, ErrCorrupt}},

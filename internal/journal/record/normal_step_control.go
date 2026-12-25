@@ -311,7 +311,7 @@ func stepFields(verdict uint8, reason uint16) (named uint8, known bool) {
 		if reason == StepNotShown {
 			return stepReason, true
 		}
-		return stepReason | stepWaiting | stepDetail, reason <= StepNotShown
+		return stepReason | stepWaiting | stepDetail, reason <= StepWaitsRoom
 	case StepNever:
 		named = stepReason | stepPredecessor
 		switch reason {

@@ -589,21 +589,29 @@ func FuzzStepRefusal(f *testing.F) { fuzzStep(f, ControlStepRefusalKind) }
 
 // The names are those of part 12, by number.
 func TestStepRefusalNames(t *testing.T) {
-	for want, r := range map[string]StepRefusal{
-		"BUSY": {Verdict: 1}, "OTHER_LAUNCH": {Verdict: 5}, "NOT_YET(coordination)": {Verdict: 2, Reason: 1}, "NOT_YET(not-shown)": {Verdict: 2, Reason: 5},
-		"NEVER(registry-revision)": {Verdict: 3, Reason: 1}, "NEVER(not-reserved)": {Verdict: 3, Reason: 10}, "PERSON(damage)": {Verdict: 4, Reason: 1},
-		"PERSON(revision-ahead)": {Verdict: 4, Reason: 10}, "PERSON(other)": {Verdict: 4, Reason: 12}, "PERSON(refused)": {Verdict: 4, Reason: 14},
-		"PERSON(unknown 2.6)": {Verdict: 2, Reason: 6}, "NEVER(unknown 3.11)": {Verdict: 3, Reason: 11}, "PERSON(unknown 9.1)": {Verdict: 9, Reason: 1},
+	for verdict, want := range map[uint8]string{
+		1: "BUSY", 5: "OTHER_LAUNCH", 2: "NOT_YET coordination startup-floor work no-room not-shown",
+		3: "NEVER registry-revision counters-exhausted retired invalid-promise answer-too-large conflict-too-large two-predecessors-of-one-volume " +
+			"not-the-controller attempt-differs not-reserved",
+		4: "PERSON damage newer-format store-full store-failed promise-gone other-request unknown-predecessor coordination-denied " +
+			"coordination-unreadable revision-ahead attempt-unknown other emergency refused",
 	} {
-		if got := r.Name(); got != want {
-			t.Errorf("%s, want %s", got, want)
+		names := strings.Fields(want)
+		if len(names) == 1 {
+			if got := (StepRefusal{Verdict: verdict}).Name(); got != want {
+				t.Errorf("%s, want %s", got, want)
+			}
+		}
+		for reason, name := range names[1:] {
+			r := StepRefusal{Verdict: verdict, Reason: uint16(reason + 1)}
+			if got := r.Name(); got != names[0]+"("+name+")" {
+				t.Errorf("%d.%d is %s, want %s", verdict, reason+1, got, name)
+			}
 		}
 	}
-	for verdict, names := range stepReasons {
-		for i := range names {
-			if _, _, known := (StepRefusal{Verdict: verdict, Reason: uint16(i + 1)}).Read(); !known {
-				t.Errorf("a name for %d.%d", verdict, i+1)
-			}
+	for want, r := range map[string]StepRefusal{"PERSON(unknown 2.6)": {Verdict: 2, Reason: 6}, "NEVER(unknown 3.11)": {Verdict: 3, Reason: 11}, "PERSON(unknown 9.1)": {Verdict: 9, Reason: 1}} {
+		if got := r.Name(); got != want {
+			t.Errorf("%s, want %s", got, want)
 		}
 	}
 }

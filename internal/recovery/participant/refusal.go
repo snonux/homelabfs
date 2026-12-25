@@ -154,10 +154,7 @@ func (n *Node) notAhead(r Request) error {
 	if !hasPromise(r.Key.Code) {
 		return nil
 	}
-	own := n.revision()
-	if own == 0 {
-		return errors.New("participant: this node does not know its registry revision")
-	}
+	own := n.revision() // 0, which no registry has, refuses all
 	for _, c := range r.Closes {
 		p, err := record.DecodeTransitionPromise(c.Promise)
 		if err != nil {
