@@ -12,9 +12,11 @@ import (
 // NormalCapability names the indivisible normal all-origin representation.
 // Features 1 is representation only; features 3 adds tag 22 CONTROL and the
 // runtime greeting; features 7 adds the transaction kinds of CONTROL (r15) and
-// features 15 the two of the one order.
-// Only an Endpoint with Config.Normal set (off by default) negotiates one of
-// the last three in its control greeting. Emergency 2.0 is separate;
+// features 15 the two of the one order. Features 18 is a takeover session (ad5,
+// T6; docs/spec/Takeover/12-participant-messages.md): CONTROL with kinds 49 to 51
+// and nothing else, no records. No Endpoint offers or accepts it yet.
+// Only an Endpoint with Config.Normal set (off by default) negotiates 3, 7 or 15
+// in its control greeting. Emergency 2.0 is separate;
 // support for normal 3.0 does not imply emergency or mixed-version service.
 type NormalCapability struct {
 	Journal, Protocol, Control, Recovery uint16
@@ -23,10 +25,18 @@ type NormalCapability struct {
 
 // controls reports the control feature, transactions that of the transaction
 // kinds, order that of the one order; a valid capability with a later one has
-// those before it.
+// those before it. A takeover capability is none of them but controls.
 func (c NormalCapability) controls() bool     { return c.Features&2 != 0 }
 func (c NormalCapability) transactions() bool { return c.Features&4 != 0 }
 func (c NormalCapability) order() bool        { return c.Features&8 != 0 }
+func (c NormalCapability) takeover() bool     { return c.Features&16 != 0 }
+
+// takeoverFeatures is the one value of a takeover session: control and bit 4.
+const takeoverFeatures = 2 | 16
+
+// minTakeoverMessage is the smallest message limit that a side of a takeover session may
+// offer: the largest stored answer then fits.
+const minTakeoverMessage = 1 << 20
 
 // EncodeNormalCapability returns the exact 24-byte descriptor of a supported c.
 func EncodeNormalCapability(c NormalCapability) ([]byte, error) {
@@ -83,7 +93,8 @@ func EncodeNormalGreeting(g NormalGreeting) ([]byte, error) {
 	return b, nil
 }
 
-// DecodeNormalGreeting accepts only journal 3.0 with runtime features (3, 7 or 15).
+// DecodeNormalGreeting accepts only journal 3.0 with runtime features (3, 7 or 15) or those
+// of a takeover session (18), whose sides take messages of at least 1 MiB.
 func DecodeNormalGreeting(b []byte) (NormalGreeting, error) {
 	if len(b) != normalGreetingSize || binary.BigEndian.Uint16(b) != record.NormalMajor || binary.BigEndian.Uint16(b[2:]) != 0 {
 		return NormalGreeting{}, fmt.Errorf("normal greeting version or length")
@@ -97,6 +108,9 @@ func DecodeNormalGreeting(b []byte) (NormalGreeting, error) {
 	c, err := DecodeNormalCapability(b[helloSize:])
 	if err != nil || !c.controls() || g.limits.Message < HeaderSize+normalGreetingSize {
 		return NormalGreeting{}, fmt.Errorf("normal greeting capability or limits")
+	}
+	if c.takeover() && g.limits.Message < minTakeoverMessage {
+		return NormalGreeting{}, fmt.Errorf("takeover greeting: message limit below 1 MiB")
 	}
 	return NormalGreeting{g.revision, g.limits, g.cluster, c}, nil
 }
@@ -167,9 +181,10 @@ func DecodeNormalFrame(b []byte, limit uint32, c NormalCapability) (Frame, error
 
 // validateNormalCapability accepts the representation-only descriptor
 // (features 1) and the runtime descriptors (features 3, records and control;
-// features 7, the transaction kinds too).
+// features 7, the transaction kinds too; features 15, the one order too) and that
+// of a takeover session (features 18).
 func validateNormalCapability(c NormalCapability) error {
-	if c.Journal != 3 || c.Protocol != 3 || c.Control != 3 || c.Recovery != 3 || c.Features != 1 && c.Features != 3 && c.Features != 7 && c.Features != 15 {
+	if c.Journal != 3 || c.Protocol != 3 || c.Control != 3 || c.Recovery != 3 || c.Features != 1 && c.Features != 3 && c.Features != 7 && c.Features != 15 && c.Features != takeoverFeatures {
 		return fmt.Errorf("unsupported normal component version/features")
 	}
 	return nil
@@ -189,6 +204,9 @@ func validateNormalMessage(f Frame, c NormalCapability) error {
 		}
 		return validateControlBody(f, c)
 	case Data, Accepted, Progress, StatusReply:
+		if c.takeover() {
+			return fmt.Errorf("normal record on a takeover session")
+		}
 		if f.Kind == Data && f.Class != Live && f.Class != Bulk || f.Kind != Data && f.Class != Control {
 			return fmt.Errorf("normal message class")
 		}
@@ -199,7 +217,8 @@ func validateNormalMessage(f Frame, c NormalCapability) error {
 
 // validateControlBody fixes the class by control kind and binds the control
 // header to the frame's transport source, destination and session. A
-// transaction kind needs the session's own feature.
+// transaction kind needs the session's own feature. The step kinds pass on a
+// takeover session and only there, and nothing else passes on it.
 func validateControlBody(f Frame, n NormalCapability) error {
 	c, err := record.DecodeControl(f.Body)
 	if err != nil {
@@ -211,9 +230,17 @@ func validateControlBody(f Frame, n NormalCapability) error {
 	if record.OrderControl(c.Payload) && !n.order() {
 		return fmt.Errorf("order control without the order feature")
 	}
+	step := record.StepControl(c.Payload)
+	if step && !n.takeover() {
+		return fmt.Errorf("step control without the takeover feature")
+	}
+	if !step && n.takeover() {
+		return fmt.Errorf("normal control on a takeover session")
+	}
 	class := Live
 	switch c.Payload.(type) {
-	case record.SessionManifest, record.SessionReady, record.Durable, record.Published, record.FormationVote, record.EarlierDataChecked:
+	case record.SessionManifest, record.SessionReady, record.Durable, record.Published, record.FormationVote, record.EarlierDataChecked,
+		record.StepAsk, record.StepAnswer, record.StepRefusal:
 		class = Control
 	}
 	if f.Class != class {

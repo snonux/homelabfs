@@ -59,10 +59,16 @@ const (
 	// AnswerRefused: the domain cannot close cooperatively (a mounted cache
 	// domain before G-08).
 	AnswerRefused
+	// AnswerLowRevision is REFUSED(registry-revision): the floor (Ef, Tf) is not
+	// above P, but the node keeps a promise of a higher registry revision and
+	// never takes P. The attempt must rediscover. It is not AnswerRefused: the
+	// domain can close cooperatively, and its launch needs no fence for this.
+	AnswerLowRevision
 )
 
 // Reply is one participant answer. Promise is the canonical promise body
-// (CLOSED and CONFLICT); Epoch and Term are the refusing floor (SUPERSEDED).
+// (CLOSED and CONFLICT); Epoch and Term are the refusing floor (SUPERSEDED and
+// REFUSED(registry-revision)).
 // Frontier is the domain's issued frontier for CLOSED.
 type Reply struct {
 	Domain      Key
@@ -201,6 +207,8 @@ func (c *Closer) Reply(ctx context.Context, r Reply) error {
 	case AnswerClosed:
 	case AnswerSuperseded:
 		return fmt.Errorf("%w: %s floor (%d,%d)", ErrRediscover, r.Domain, r.Epoch, r.Term)
+	case AnswerLowRevision:
+		return fmt.Errorf("%w: %s refused the registry revision for good, floor (%d,%d)", ErrRediscover, r.Domain, r.Epoch, r.Term)
 	case AnswerConflict:
 		return fmt.Errorf("%w: %s", ErrQuarantine, r.Domain)
 	case AnswerRefused:

@@ -156,6 +156,9 @@ type Config struct {
 	// ReportHistory adds History to the status (history_use.go, task ec5).
 	// Off, nothing is copied and the status has none.
 	ReportHistory bool
+	// DiskReserve refuses growing commands while the disk has less than the reserve
+	// (disk_reserve.go, task el5). Source and Workspace.Data must know their free space.
+	DiskReserve bool
 	// Logf receives the service's start line with Storage.Reuse on (the
 	// reuse outcome and the redo's unverified blocks, storage step S6,
 	// review k55s6 round 1 point 2). nil logs through the standard log
@@ -250,8 +253,9 @@ type Service struct {
 	// frame: owed to the journal reserves (journal_budget.go, task 2c5).
 	orphans     map[fsapi.ObjectID]int64
 	history     *historyReport // nil without Config.ReportHistory
-	usedAt      uint64         // the worker's: the journal sequence of used (used_bytes.go)
-	used        atomic.Uint64  // the used bytes plus one, 0 while unknown
+	disk        diskReserve
+	usedAt      uint64        // the worker's: the journal sequence of used (used_bytes.go)
+	used        atomic.Uint64 // the used bytes plus one, 0 while unknown
 	lifetimes   map[fsapi.ObjectID]*lifetime
 	unpinned    int // lifetimes without the pin they should have (task xc5)
 	handles     map[fsapi.OpenHandle]handle

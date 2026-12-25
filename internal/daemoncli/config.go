@@ -31,6 +31,7 @@ const formatVersion = 1
 // Paths must be absolute, clean and contain no symlink components.
 type Config struct {
 	layout          *behaviorLayout // fixture-only; never decoded from normal configuration
+	tightStart      bool            // nfs-serve --start-with-less-space (start_room.go); never decoded either
 	FormatVersion   int             `json:"format_version"`
 	NodeID          string          `json:"node_id"`
 	VolumeID        string          `json:"volume_id"`
@@ -132,6 +133,11 @@ type Config struct {
 	// takes it, and a removed name leave no trace (tg5; docs/spec/Configuration.md); needs
 	// AllOriginRetirement. It is fixed when the volume begins. Absent, both stay.
 	AllOriginNamelessEnd bool `json:"all_origin_nameless_end,omitempty"`
+	// AllOriginTakeover will let this node ask and answer the messages of a takeover (ad5,
+	// T6; docs/spec/Takeover/12-participant-messages.md); needs AllOriginRetirement,
+	// AllOriginReadiness and the etcd keys. So far it is only read and checked: set or
+	// absent, nothing is offered, accepted or sent.
+	AllOriginTakeover bool `json:"all_origin_takeover,omitempty"`
 	// PassPeriodMS is the period of the store's background checksum pass
 	// in milliseconds (g55, storage step S4a A6). The pass is always on;
 	// zero takes the default of 24 h. At least 10 ms.
@@ -362,7 +368,7 @@ func jsonFields(dest any) ([]string, error) {
 		return []string{"format_version", "data_root", "journal_root", "control_root", "node_id", "volume_id"}, nil
 	case *Config:
 		return []string{"format_version", "node_id", "volume_id", "control_dir", "volume_dir", "mountpoint", "enable_test_hooks", "all_origin", "all_origin_authority", "all_origin_cluster", "all_origin_port",
-			"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints", "all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss", "all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control", "all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_snapshot_signer", "all_origin_retention", "all_origin_client_io", "all_origin_checkpoints", "all_origin_retirement", "all_origin_nameless_end", "all_origin_etcd_watch", "pass_period_ms",
+			"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints", "all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss", "all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control", "all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_snapshot_signer", "all_origin_retention", "all_origin_client_io", "all_origin_checkpoints", "all_origin_retirement", "all_origin_nameless_end", "all_origin_etcd_watch", "all_origin_takeover", "pass_period_ms",
 			"nfs_listen", "nfs_client", "nfs_logical_bytes", "nfs_max_connections", "nfs_csi", "nfs_ready_timeout_ms", "nfs_restart_after_kill", "nfs_unpinned_reads",
 			"metrics", "trim"}, nil
 	case *csiFile:

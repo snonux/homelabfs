@@ -76,6 +76,7 @@ MARKS = ('START', 'STOP', 'READONLY', 'SKIP', 'RERR', 'TORN')  # lines between r
 EXIT = {'pass': 0, 'fail': 1, 'unknown': 3}
 NOFOLLOW = os.O_NOFOLLOW | os.O_CLOEXEC
 OWN_NAME = re.compile(r'\.nfs[0-9a-f]{24}')  # Linux' NFS client: a removal of an open file is a rename to this
+TORN_END = b' ~\n'  # ends a line that a lifetime died in: with it the line's seal never fits
 RESULTS = ('CHECKED', 'FAILED', 'BAD', 'READ', 'READONLY', 'ERR', 'RERR')  # what ends a CHECK
 
 
@@ -687,10 +688,13 @@ class Log:
         os.fsync(self.fd)
 
     def start(self, text):
-        """A lifetime's first line. If the last lifetime died in a line, the line break that ends
-        it goes out in the same call: nothing lies between the torn line and this START."""
+        """A lifetime's first line. If the last lifetime died in a line, the end of that line
+        goes out in the same call: nothing lies between the torn line and this START. The end is
+        a mark and a line break, not the break alone (review sk5, D11): a line that lacked only
+        its line break would become a whole, sealed line that no lifetime ever saw as written,
+        and a round's INTENT so completed stood before the same round's second INTENT."""
         size = os.fstat(self.fd).st_size
-        self.put(b'\n' if size and os.pread(self.fd, 1, size - 1) != b'\n' else b'', text)
+        self.put(TORN_END if size and os.pread(self.fd, 1, size - 1) != b'\n' else b'', text)
 
     def close(self):
         if self.fd is not None:
@@ -960,11 +964,27 @@ def parser():
     return p
 
 
+def signed(run, a):
+    """Every RESULT names its run and its time (review uk5, E2): the seed, the identity of the
+    log it worked with (null while none is known), and when the program began and ended, in
+    whole seconds of this machine's clock (the begin rounded down, the end up)."""
+    began, finish = math.floor(time.time()), run.finish
+
+    def ident():  # a check learns it from the log's first line
+        try:
+            with open(a.log, errors='replace') as f:
+                return a.ident or ident_of(f.readline()) or None
+        except OSError:
+            return a.ident
+    run.finish = lambda ok, **fields: finish(ok, **dict(fields, seed=a.seed, ident=ident(), began=began, ended=math.ceil(time.time())))
+
+
 def main(argv=None, out=sys.stdout):
     a = parser().parse_args(argv)
     a.held, a.dirfd, a.rootfd, a.ident, a.log_locked, a.hidden, a.fresh, a.own = [], None, None, None, False, [], False, False
     a.log = os.path.realpath(a.log)  # one name for the log, the lock and the identity beside it
     run = base.Run(a.workload, 10**6, out)
+    signed(run, a)
     try:
         if not 0 < a.rounds <= MAX_ROUNDS or a.interval < 0 or not a.seed.isascii() or ' ' in a.seed or (a.first and a.resume):
             raise base.Refused('--rounds is 1 to %d, --interval not negative, --seed one ASCII word, --first or --resume' % MAX_ROUNDS)

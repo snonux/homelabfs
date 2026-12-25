@@ -47,7 +47,7 @@ import (
 //     whose pending read is recorded only if it resumes.
 
 // ErrLeaderLost is LEADER_LOST: a retryable coordination failure.
-var ErrLeaderLost = errors.New("simtest: coordination leader lost (retryable)")
+var ErrLeaderLost = fmt.Errorf("%w: simtest: coordination leader lost (retryable)", coord.ErrUnavailable)
 
 // CoordReader is the grant reader every node and the controller use. It
 // injects LEADER_LOST for a bounded number of calls.

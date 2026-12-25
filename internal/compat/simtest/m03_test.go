@@ -439,12 +439,15 @@ func TestM03UnknownVersions(t *testing.T) {
 		t.Fatalf("N0 records %+v", got)
 	}
 	h.check("disk versions")
-	// HFSNCAP features 15: the side that reads it classifies it.
-	_, err := w.DialWith("N1", "N2", normal, simtest.Hello{Dialer: hfsncap(15)})
+	// HFSNCAP with a feature bit that no family defines: the side that reads it classifies it.
+	// It is the highest bit, because the low ones are given out one by one (15 was unknown until
+	// r15 defined bit 3), and a bit that is known is a mismatch and not unknown.
+	const rogue = 1<<63 | 3
+	_, err := w.DialWith("N1", "N2", normal, simtest.Hello{Dialer: hfsncap(rogue)})
 	if !errors.Is(err, simtest.ErrNoSession) || len(records(w, "N1", simtest.KindRefused)) != 1 {
 		t.Fatalf("rogue dialer: %v", err)
 	}
-	_, err = w.DialWith("N1", "N2", normal, simtest.Hello{Acceptor: hfsncap(15)})
+	_, err = w.DialWith("N1", "N2", normal, simtest.Hello{Acceptor: hfsncap(rogue)})
 	if !errors.Is(err, simtest.ErrNoSession) {
 		t.Fatalf("rogue acceptor: %v", err)
 	}
@@ -462,5 +465,5 @@ func TestM03UnknownVersions(t *testing.T) {
 	if len(w.Sessions) != 0 {
 		t.Fatalf("refused HELLOs left sessions %+v", w.Sessions)
 	}
-	h.check("HFSNCAP features 15")
+	h.check("HFSNCAP with an unknown feature")
 }

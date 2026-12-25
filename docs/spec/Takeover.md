@@ -7,7 +7,7 @@
 > (RC02), promise persistence and domain close (RC01), and the scoped
 > fixed-owner v1 appendix. **When:** before touching internal/recovery,
 > internal/fencebroker, internal/coord reservations, promotion or accept-loss; load
-> only the part that holds your section. **Parts:** 10, in the table below;
+> only the part that holds your section. **Parts:** 12, in the table below;
 > every old section link lands in the section map at the end. This summary is
 > not normative; the text below decides.
 
@@ -51,6 +51,7 @@ other, are marked in place; most are in
 | [9. v1 appendix: authority, serving and native fence policy](Takeover/09-v1-authority-and-fence.md) | Appendix: scoped fixed-owner v1 design and evidence; Authority and transition scope; Explicit serving authority; no clock lease assumption; Approved isolated fence policy: native-vm-stop-v1 | 3572-4001 |
 | [10. v1 appendix: controller state, promises, rejoin, validation](Takeover/10-v1-controller-and-validation.md) | Durable controller state and resumable steps; Promise and history-selection rules; Activation, partner changes and rejoin; All-node reboot and exceptional recovery; Model and validation obligations | 4002-4379 |
 | [11. The broker process](Takeover/11-broker-process.md) | The broker process, before it is built | new |
+| [12. The messages to a participant](Takeover/12-participant-messages.md) | Scope; The three messages; Refusals; Who may ask; A request at the node; The registry revision; Sizes; One request at a time; The takeover session; A restarted node; Gates that stay stopped; What the asker does; The steps of T6; Open | new |
 
 ## Section map
 
@@ -139,3 +140,4 @@ Every heading of the old single file under its old anchor, so links to
 - <a id="all-node-reboot-and-exceptional-recovery"></a>[All-node reboot and exceptional recovery](Takeover/10-v1-controller-and-validation.md#all-node-reboot-and-exceptional-recovery)
 - <a id="model-and-validation-obligations"></a>[Model and validation obligations](Takeover/10-v1-controller-and-validation.md#model-and-validation-obligations)
 - <a id="the-broker-process-before-it-is-built"></a>[The broker process, before it is built](Takeover/11-broker-process.md#the-broker-process-before-it-is-built)
+- <a id="the-messages-to-a-participant"></a>[The messages to a participant (T6)](Takeover/12-participant-messages.md#scope)

@@ -114,9 +114,8 @@ are further keys allowed only with `all_origin:true` and read only by
   key; `loadConfig` refuses anything else (status admission does not inspect
   the key). Without these keys coordination is unreachable and no authority
   is installed.
-- `all_origin_etcd_watch` (bool, needs the etcd keys): says in the log and in
-  `replication-lag` when etcd does not answer, has no quorum or names another authority. It
-  decides nothing ([what nobody may conclude](Replication-protocol-W1-config.md#etcd-watch-ad5-t1)).
+- `all_origin_etcd_watch` (bool, needs the etcd keys): says in the log and in `replication-lag` when etcd does not answer, has no quorum or names
+  another authority. It decides nothing ([what nobody may conclude](Replication-protocol-W1-config.md#etcd-watch-ad5-t1)).
 - `all_origin_admin` (bool): the replication-serve admin socket
   `control_dir/replication-admin.sock` and its audit log
   `control_dir/replication-admin.audit.jsonl`
@@ -226,6 +225,7 @@ are further keys allowed only with `all_origin:true` and read only by
   A restarted A, which refuses its authority for the data on its disk, says both too. While A runs it writes damaged files of its newest checkpoint again (`a damaged file is written again` in the log); after a restart it cannot, see below.
 - `all_origin_nameless_end` (bool, needs `all_origin_retirement`; [tg5](../design/Core-client-receipts.md#the-space-of-an-object-without-a-name-tg5)): in A's view a file ends with its last name, and a removed name leaves no trace, so ordinary use no longer fills a volume; the ledger still does, after about 10,900 saves by rename.
   **A program in another guest that has the file open gets `STALE`, also for bytes that it saved with `fsync`.** Set it on every node or on none, before the volume's first write: it is fixed for that volume, and a checkpoint of the other setting is refused: the log of A, also of a restarted one, names the key, and `ledger` says `MISSING(all_origin_nameless_end)`, or `REFUSED(...)` if the key is set and was not. Before the first checkpoint nothing notices a change. Older software refuses the checkpoints (version 4).
+- `all_origin_takeover` (bool, needs `all_origin_retirement`, `all_origin_readiness` and the etcd keys): will let this node ask and answer the messages of a [takeover](Takeover/12-participant-messages.md). **It has no effect yet:** it is read and checked, and nothing is offered or sent.
 
 ### What a full disk does
 
@@ -483,7 +483,7 @@ answer `NFS3ERR_JUKEBOX` until SIGUSR1 or the end. Neither is undone.
 `nfs-serve --refuse-all` (with `--disposable-validation` and the NFS keys)
 opens no volume, takes no lock and makes no admin socket; it answers NULL
 and MOUNT, and every volume procedure `NFS3ERR_IO`. The ready line adds
-`fail_for_good`, `drill_hold` and `refuse_all`.
+`fail_for_good`, `drill_hold` and `refuse_all`. `nfs-serve --start-with-less-space` starts once though the disk may be too full: [the start](Durability/05-full-dataset.md#the-start).
 
 `inspect` validates the configured node/volume manifests and private root layout
 and prints the volume manifest. It is a metadata inspection, not journal replay,
