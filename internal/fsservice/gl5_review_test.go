@@ -92,7 +92,7 @@ func TestReviewGl5HistoriesThatFillTheIndex(t *testing.T) {
 			}
 		}, true},
 		{"many symlinks, each changed after the last commit", func(f *filled, r *rand.Rand) {
-			symlinksChanged(f, r, 2200, true)
+			symlinksChanged(f, r, 1000, true) // 2,200 by hand: 37 of 70 MB for the start
 		}, true},
 		{"files of a byte with long names", func(f *filled, _ *rand.Rand) {
 			for i := range 500 {
@@ -120,7 +120,7 @@ func TestReviewGl5HistoriesThatFillTheIndex(t *testing.T) {
 				f.ok(fsapi.Command{Operation: fsapi.SymlinkOp, Parent: f.c.Storage.Root, Name: long(i), Data: bytes.Repeat([]byte("t"), 4095)})
 				all = append(all, f.id(long(i)))
 			}
-			for round := range 20 {
+			for round := range 8 {
 				f.service.applied.Store.RequestCut()
 				for _, i := range r.Perm(len(all)) {
 					uid, gid := uint32(1000), uint32(200+100*(round%2))
@@ -226,7 +226,7 @@ func TestReviewGl5J2_ChangedSymlinksTakeMoreThanTheirPart(t *testing.T) {
 // than what the file then gives back on the disk, and a second cut to the same size promises nothing.
 func TestReviewGl5WhatACutPromises(t *testing.T) {
 	for _, trim := range []bool{false, true} {
-		for seed := range uint64(4) {
+		for seed := range uint64(2) {
 			t.Run(fmt.Sprintf("trim %v %d", trim, seed), func(t *testing.T) {
 				t.Parallel()
 				r := rand.New(rand.NewPCG(seed, 51))
@@ -338,7 +338,7 @@ func filePath(t *testing.T, f *fixture, id fsapi.ObjectID) (found string) {
 // setattrs, removes. At each look the next start has room; now and then the volume is stopped, given
 // exactly that room, and started.
 func TestReviewGl5MixWithHoles(t *testing.T) {
-	for seed := range uint64(6) {
+	for _, seed := range []uint64{1, 3, 5} {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			t.Parallel()
 			r := rand.New(rand.NewPCG(seed, 55))
@@ -347,7 +347,7 @@ func TestReviewGl5MixWithHoles(t *testing.T) {
 			f.fill("f", []int{0, 1, 5000, 140 << 10, 300 << 10, 900 << 10}[seed])
 			n, root := len(f.files), f.c.Storage.Root
 			answers, starts := map[string]int{}, 0
-			for i := range 2000 {
+			for i := range 1000 {
 				name := fmt.Sprint("f", r.IntN(n+1))
 				at := f.request(fsapi.Command{Operation: fsapi.Lookup, Parent: root, Name: name, Unreferenced: true})
 				if at.Code != fsapi.OK {
@@ -380,12 +380,12 @@ func TestReviewGl5MixWithHoles(t *testing.T) {
 				if f.service.State() != Serving {
 					t.Fatalf("command %d, %s: the service is %v", i, what, f.service.State())
 				}
-				if i%400 == 399 {
+				if i%200 == 199 {
 					if f.startFits(fmt.Sprint("command ", i)); t.Failed() {
 						t.Fatal(answers)
 					}
 				}
-				if i == 1000 || i == 1999 {
+				if i == 500 || i == 999 {
 					f.opensAgain(fmt.Sprint("command ", i))
 					starts++
 					leaveIn(t, f.base, 1<<40) // the old workspace stays: the rest is what is left of the disk

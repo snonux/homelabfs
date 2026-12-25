@@ -71,7 +71,7 @@ func TestReviewGl5RemovesDownToTheLastBlock(t *testing.T) {
 							}
 						}
 						if free > left {
-							free = max(left, free-100<<10)
+							free -= min(100<<10, free-left)
 						}
 					}
 					gone := l.service.State()
