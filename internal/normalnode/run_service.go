@@ -31,6 +31,13 @@ type runsConfig struct {
 	// ownWrites lets the recovery read a chosen write of A's own (origintxn.RecoverInput.OwnWrites).
 	// Only tests set it; the successor over one is still refused, by another name (slice 3a).
 	ownWrites bool
+	// partnerPin is Limits.PartnerPin of this node: the bound in bytes of B's pin of its copy of
+	// A's stream (run_partner_pin.go); 0: partnerPinDefault. It is here and not in the node's
+	// Limits while only tests set runs: so no key and no daemon reaches it.
+	partnerPin int64
+	// cuts is what the current checkpoint of the installed closure on this node's disk covers
+	// of each stream, for the ends of the pin; nil: it is read from the disk (closureCuts).
+	cuts func(context.Context) ([]record.SourceCut, error)
 }
 
 // runDomain is one cache domain of A's view: its word before a transaction, its half of the
