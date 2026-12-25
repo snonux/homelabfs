@@ -151,7 +151,24 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      sync and message, up to two answered behind a cut; the view against what was answered and against
      what the recovery read), `TestARetriedOwnWriteIsNotDoneASecondTimeByTheSuccessor`,
      `TestADeclinedOwnWriteHasNoEffectAtTheSuccessor`.
-   - *3c:* B's disk copy as a journal copy of A (item 2) and the pin (item 4).
+   - *3c, first step, built:* B's disk copy for the slots that B released. With the switch the node
+     completes what B sealed of A's own work from B's own sealed disk, before it hands the evidence to
+     the recovery (`run_recovery_partner_disk.go`): for each choice in B's seal whose fragment the seal
+     does not have, the fragment that the choice names by its hash, and the results of that grant.
+     Nothing else of the copy is taken, so the copy decides no slot by itself, and `origintxn.Recover`
+     is unchanged. A fragment that B's disk lacks leaves the recovery waiting, as before.
+     Default taken: this changes what the recovery reads, and not when a successor begins. The two
+     cases in which B's disk has more than A's are refused by older rules, which stay: without A's
+     disk nobody has A's ledger (the node waits, `Unledgered`), and a journal of A that is shorter than
+     a copy of it contradicts that copy (`STALE`, slice 4d-4d). So today B's copy makes the refusal
+     the true one, and no successor begins on it.
+     X1's refusal now says, for each earlier authority, how long the longest copy of A's stream on
+     another disk is and from which slot on nothing is known; it lifts nothing (item 2).
+     Tests: `TestAReleasedOwnWriteIsReadFromBsDiskWithoutAsDisk`,
+     `TestAReleasedOwnWriteWhoseFragmentBsDiskLacksIsRefused`,
+     `TestAReleasedOwnWriteAtEachPowerCutOfTheNext` (a release, then a power cut of A at each sync of
+     the next write), `TestWithoutAsDiskAndBsRAMTheRefusalNamesWhereBsCopyEnds`.
+   - *3c, second step:* the pin (item 4).
 
 Open, with the default taken: whether the successor answers a retried own write with the bytes of the
 first reply (default, built in 3b: no; it refuses the repeat by operation identity, as the ledger does for

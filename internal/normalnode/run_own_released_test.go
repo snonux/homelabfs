@@ -101,6 +101,9 @@ func TestAReleasedOwnWriteIsReadFromBsDiskWithoutAsDisk(t *testing.T) {
 		t.Fatalf("B holds %d slots and %d receipts behind the release", held, receipts)
 	}
 	w.cut(false)
+	if r, err := w.read(); err != nil || len(r.OwnWrites()) != 1 || len(r.Unledgered()) != 0 {
+		t.Fatalf("with A's disk: %v", err)
+	}
 	w.withoutAsDisk()
 	r, err := w.read()
 	if err != nil {
@@ -133,7 +136,7 @@ func TestAReleasedOwnWriteWhoseFragmentBsDiskLacksIsRefused(t *testing.T) {
 				t.Fatalf("B holds %d slots and %d receipts behind the release", held, receipts)
 			}
 			w.cut(false)
-			dir, frames := w.copyTo(roleC) // a second copy, to take the bytes from
+			dir, frames := w.copyTo(roleB) // the same bytes again, for the names
 			to := "replica-v3/" + strings.TrimPrefix(dir, "origin-v3/")
 			for i, name := range frames {
 				f, err := w.disks[roleB].Open(t.Context(), to+"/"+name, os.O_RDWR, 0)
@@ -144,7 +147,7 @@ func TestAReleasedOwnWriteWhoseFragmentBsDiskLacksIsRefused(t *testing.T) {
 					err = errors.Join(f.Close(), w.disks[roleB].Unlink(t.Context(), to+"/"+name))
 				} else if i > 0 { // each frame's bytes one place higher
 					raw := make([]byte, 1<<20)
-					from, oerr := w.disks[roleC].Open(t.Context(), to+"/"+frames[i-1], os.O_RDONLY, 0)
+					from, oerr := w.disks[roleA].Open(t.Context(), dir+"/"+frames[i-1], os.O_RDONLY, 0)
 					n, _ := from.ReadAt(t.Context(), raw, 0)
 					_, werr := f.WriteAt(t.Context(), raw[:n], 0)
 					err = errors.Join(oerr, werr, f.Truncate(t.Context(), int64(n)), f.Sync(t.Context()), f.Close(), from.Close())
@@ -153,13 +156,10 @@ func TestAReleasedOwnWriteWhoseFragmentBsDiskLacksIsRefused(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			w.hide = func(e *runEvidence) {
-				old := w.launches[roleA][0].Node
-				e.Disks = slices.DeleteFunc(e.Disks, func(d sealedDisk) bool {
-					return d.Reporter.Node == old || d.Reporter.Node == w.nodes[roleC].launch.Node
-				})
-			}
-			if _, err := w.read(); !errors.Is(err, origintxn.ErrWaiting) || !strings.Contains(err.Error(), "a choice without the fragment of its grant") {
+			w.withoutAsDisk()
+			// A copy with other bytes at a place is in doubt as a whole, and says so first.
+			want := map[string]string{"nothing": "a choice without the fragment of its grant", "another frame": "doubtful-disk"}[how]
+			if _, err := w.read(); !errors.Is(err, origintxn.ErrWaiting) || !strings.Contains(err.Error(), want) {
 				t.Fatalf("without the fragment on B's disk: %v", err)
 			}
 		})
@@ -233,6 +233,7 @@ func TestWithoutAsDiskAndBsRAMTheRefusalNamesWhereBsCopyEnds(t *testing.T) {
 	}
 	w.release()
 	w.cut(true)
+	w.copyTo(roleB)              // B's disk kept its copy; the power world syncs no directory of it
 	read, _ := w.readOwnWrites() // with A's disk
 	if len(read) != 1 {
 		t.Fatalf("with A's disk: %+v", read)
