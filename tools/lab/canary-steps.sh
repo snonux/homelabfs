@@ -23,6 +23,7 @@ CVOL=canary # the one volume of a canary (VOL is the gate's)
 DS_PARENT=zroot/hfs-canary
 SNAP_S=${CANARY_SNAP_S:-660} # more than one interval of the snapshot job (10 min)
 STEPS='' RD='' RD_WHY='' NOT_KNOWN='' KEPT_WHY=''
+PARTS=()
 # The steps that this file writes and can undo. Any other name in the journal is
 # a later task's (smoke, watch, fail): cleanup then undoes nothing.
 KNOWN_STEPS='^(dataset|stage-f3|jail|net|stage-rocky|vol canary|undo-[a-z0-9-]+)$'
@@ -254,8 +255,23 @@ sums_are() {
 	[ "$(grep -v '^== end$' "$RD")" = "${want%$'\n'}" ] || { echo "a staged file on $host is not the reviewed one ($RD)"; return 1; }
 	echo "STAGED ok"
 }
+# stage_text DIR NAME SHA MODE: the command that takes one file on its stdin.
+# A line that is lost while the file is sent ends cat with status 0 and a part
+# of the file (D2 of the second review of tk5: the program is the longest
+# transfer, so this is the likeliest cut). So the file is written as NAME.part
+# and gets its name only when its SHA-256 is the plan's. No quote in it but
+# double ones: f3's login shell gets it inside single quotes.
+stage_text() {
+	local f=$1/$2.part
+	# shellcheck disable=SC2016 # the host's sh expands it
+	printf 'umask 077; mkdir -p %s && cat >%s && h=$(sha256 -q %s 2>/dev/null || sha256sum %s | cut -c1-64) && [ "$h" = %s ] && chmod %s %s && mv %s %s' \
+		"$1" "$f" "$f" "$f" "$3" "$4" "$f" "$f" "$1/$2"
+}
 do_stage_f3() {
-	with_reviewed nfs7-serve.sh stage_f3 || return
+	local dir=/var/tmp/hfs-nfs7-$RUN/bin TEXT
+	reviewed nfs7-serve.sh || return
+	"${F3[@]}" "doas -n /bin/sh -c '$(stage_text "$dir" homelabfs "${WANT[homelabfs]}" 0700)'" <"$E/homelabfs.bin" || return
+	"${F3[@]}" "doas -n /bin/sh -c '$(stage_text "$dir" nfs7-serve.sh "${WANT[nfs7-serve.sh]}" 0600)'" < <(printf '%s' "$TEXT") || return
 	sums_are f3 "hfs-nfs7-$RUN/bin" "homelabfs ${WANT[homelabfs]}" "nfs7-serve.sh ${WANT[nfs7-serve.sh]}"
 }
 # do_stage_rocky: the client tool into Rocky's run directory, on stdin. No
@@ -263,7 +279,7 @@ do_stage_f3() {
 do_stage_rocky() {
 	local dir=/var/tmp/hfs-nfs7-$RUN TEXT
 	reviewed nfs7-client.py || return
-	"${ROCKY[@]}" "umask 077; mkdir -p $dir/bin && chmod 0700 $dir && cat >$dir/bin/nfs7-client.py" < <(printf '%s' "$TEXT") || return
+	"${ROCKY[@]}" "$(stage_text "$dir/bin" nfs7-client.py "${WANT[nfs7-client.py]}" 0600) && chmod 0700 $dir" < <(printf '%s' "$TEXT") || return
 	sums_are rocky "hfs-nfs7-$RUN/bin" "nfs7-client.py ${WANT[nfs7-client.py]}"
 }
 do_volume() {
@@ -381,6 +397,22 @@ remove() {
 	"${host}_text" "$(text_of remove "$T_REMOVE" "${list%$'\n'}")"
 }
 
+# part_lines HOST PATH...: PARTS becomes "unlink PATH SHA-256" for each of
+# these files that is there: what a cut staging left (stage_text). Its hash
+# is read and written into the journal first; then it goes by that hash, as
+# every file does. Never in a subshell: PARTS is the caller's.
+part_lines() {
+	local host=$1 p h
+	shift
+	PARTS=()
+	rd "parts-$host" '^== end$' "${host}_text" "$(text_of sums "$T_SUMS" "$*")" || { say "$RD_WHY"; return 1; }
+	while read -r p h; do
+		[[ $h =~ ^[0-9a-f]{64}$ ]] || continue
+		jline "part $host $p $h" || return 1
+		PARTS+=("unlink $p $h")
+	done <"$RD"
+}
+
 F3_RUN_FILES=(bin.sha256 serve.journal watchdog.log)
 F3_KEEP_FILES=(jail.journal dataset.journal)
 ROCKY_KEEP_FILES=(rocky.journal hfsnfs7.nft) # prep-net keeps the text of its table beside its journal
@@ -417,17 +449,20 @@ undo_rocky() {
 	# shellcheck disable=SC2046 # names without blanks, one word each
 	fetch rocky $(rocky_names) || return 1
 	for f in "${ROCKY_KEEP_FILES[@]}"; do lines+=("unlink $k/$f $(home_sum rocky "$k/$f")"); done
-	cstep undo-rocky-files '^REMOVED ok$' remove rocky "only $r bin" "only $r/bin nfs7-client.py" "unlink $r/bin/nfs7-client.py ${WANT[nfs7-client.py]}" "rmdir $r/bin" "rmdir $r" \
+	part_lines rocky "$r/bin/nfs7-client.py.part" || return 1
+	cstep undo-rocky-files '^REMOVED ok$' remove rocky "only $r bin" "only $r/bin nfs7-client.py,nfs7-client.py.part" "${PARTS[@]}" "unlink $r/bin/nfs7-client.py ${WANT[nfs7-client.py]}" "rmdir $r/bin" "rmdir $r" \
 		"only $k $(IFS=,; echo "${ROCKY_KEEP_FILES[*]}")" "${lines[@]}" "rmdir $k"
 }
 
-# undo_f3_files: the run directory is emptied by name, once verify has shown
-# that it is the dataset's. A dataset that is gone already has nothing in it.
+# undo_f3_files: the run directory is emptied by name and SHA-256. No verify
+# is called here (a dataset that is gone, or whose create was cut, would fail
+# it): the hashes guard each file, and destroy refuses a dataset with a file.
 undo_f3_files() {
 	local r=hfs-nfs7-$RUN f lines=()
 	fetch f3 $(f3_names) || return 1
 	for f in "${F3_RUN_FILES[@]}"; do lines+=("unlink $r/$f $(home_sum f3 "$r/$f")"); done
-	cstep undo-f3-files '^REMOVED ok$' remove f3 "only $r bin,$(IFS=,; echo "${F3_RUN_FILES[*]}")" "only $r/bin homelabfs,nfs7-serve.sh" \
+	part_lines f3 "$r/bin/homelabfs.part" "$r/bin/nfs7-serve.sh.part" || return 1
+	cstep undo-f3-files '^REMOVED ok$' remove f3 "only $r bin,$(IFS=,; echo "${F3_RUN_FILES[*]}")" "only $r/bin homelabfs,nfs7-serve.sh,homelabfs.part,nfs7-serve.sh.part" "${PARTS[@]}" \
 		"unlink $r/bin/homelabfs ${WANT[homelabfs]}" "unlink $r/bin/nfs7-serve.sh ${WANT[nfs7-serve.sh]}" "rmdir $r/bin" "${lines[@]}"
 }
 

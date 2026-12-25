@@ -43,7 +43,8 @@ from test_canary_window import FOLDER, HERE, RUN, sha
 # line, and played. $T/kill holds at most one line "KEY NTH MODE": at the NTH
 # call of KEY, MODE before|after ends the driver with SIGKILL before or after
 # the call's effect, hang-before|hang-after waits for the driver's time limit,
-# lost ends with ssh's own 255 and no effect, fail with 1 and no effect.
+# lost ends with ssh's own 255 and no effect, fail with 1 and no effect, cut
+# gives the call half of its input and then ends with 255.
 HOSTS = r'''#!/usr/bin/env python3
 import fcntl, os, re, shutil, signal, subprocess, sys, time
 T = os.environ['T']
@@ -77,10 +78,9 @@ def note(d, name, line):
         f.write('2026-12-25T10:00:00Z %s\n' % line)
 
 def staged():
-    path = re.search(r'cat >(\S+?)\'?( |$)', cmd).group(1)
-    os.makedirs(os.path.dirname(root + path), exist_ok=True)
-    open(root + path, 'wb').write(data)
-    os.chmod(root + path, 0o700 if 'chmod 0700 ' + path in cmd else 0o600)
+    """The staging command itself, as the host's shell would run it, below the played root."""
+    line = re.search(r"/bin/sh -c '(.*)'$", cmd).group(1) if host == 'f3' else cmd
+    sys.exit(subprocess.run(['sh', '-c', line.replace('/var/tmp/', tmp + '/')], input=data).returncode)
 
 def jail():
     if words[0] == 'apply':
@@ -160,7 +160,7 @@ elif host == 'f3' and words and '# nfs7-serve.sh' in head:
 elif host == 'rocky' and words and words[0] in ('prep-net', 'rollback'):
     key, play = {'rollback': 'net-rollback'}.get(words[0], words[0]), net
 elif 'umask 077;' in cmd and 'cat >' in cmd:
-    key, play = 'stage-' + re.search(r'cat >\S*/([^/\' ]+)', cmd).group(1), staged
+    key, play = 'stage-' + re.search(r'cat >\S*/([^/\' ]+)\.part ', cmd).group(1), staged
 else:
     sys.exit(subprocess.run([T + '/bin/ssh-check', *sys.argv[1:]], input=data).returncode)
 
@@ -189,6 +189,14 @@ def end_driver():
     os.unlink(T + '/kill')
     os.kill(int(re.match(r'pid (\d+),', open(lock).read()).group(1)), signal.SIGKILL)
 
+if mode == 'cut':  # the line is lost while the call's input is sent: the host sees its end
+    os.unlink(T + '/kill')
+    data = data[:len(data) // 2]
+    if os.fork() == 0:
+        play()
+        os._exit(0)
+    os.wait()
+    sys.exit(255)
 if mode in ('lost', 'fail'):
     os.unlink(T + '/kill')
     sys.exit(255 if mode == 'lost' else print('FAIL played') or 1)
@@ -519,6 +527,21 @@ class Kills(Steps):
                 ps.write_text('')
                 self.cleaned()
 
+    def test_a_staging_that_was_cut_leaves_a_part_that_cleanup_takes(self):
+        """D2: cat on the host sees the end of its input and ends with 0. The part never has the file's name."""
+        r = 'var/tmp/hfs-nfs7-%s/bin/' % RUN
+        for key, host, name in (('stage-homelabfs', 'f3', 'homelabfs'), ('stage-nfs7-serve.sh', 'f3', 'nfs7-serve.sh'), ('stage-nfs7-client.py', 'rocky', 'nfs7-client.py')):
+            with self.subTest(key):
+                self.back('planned')
+                p = self.act('prepare', '--apply', kill=key + ' 1 cut')
+                self.assertEqual(p.returncode, 4, p.stdout + p.stderr)
+                part = self.t / (host + 'root') / (r + name + '.part')
+                self.assertTrue(part.exists())
+                self.assertFalse((self.t / (host + 'root') / (r + name)).exists())
+                h = sha(part)
+                self.cleaned()
+                self.assertIn('part %s hfs-nfs7-%s/bin/%s.part %s' % (host, RUN, name, h), self.journal())  # its hash is written before it goes
+
     def test_a_cut_call_of_cleanup(self):
         self.prepared()
         p = self.act('cleanup', '--apply', kill='ds-destroy 1 hang-after', CANARY_CALL_S='3')
@@ -736,10 +759,14 @@ class Static(unittest.TestCase):
     def test_what_it_never_holds(self):
         """No VM, service or network command of its own, no rm, no kill, no pattern that removes: the tools' own undo, and files by name and hash."""
         code = [l for l in self.TOOL.read_text().splitlines() if not l.lstrip().startswith('#')]
-        for word in (r'vms\.sh', r'\bvm (start|stop|destroy|poweroff)', r'zfs (destroy|create|rollback|set|rename) [^.]', r'(^|[ ;|&(])rm ', r'\bp?kill ', r'doas -n /bin/sh -c',
+        for word in (r'vms\.sh', r'\bvm (start|stop|destroy|poweroff)', r'zfs (destroy|create|rollback|set|rename) [^.]', r'(^|[ ;|&(])rm ', r'\bp?kill ',
                      r'\bservice ', r'systemctl (start|stop|restart|enable|disable|mask)', r'nmcli connection (add|delete|modify|up|down)', r'nft (add|delete|flush)',
                      r'pfctl -[a-zA-Z]*[fFdeE]', r'\bjail -[cmr]', r'--force|-rf\b', r'unlink "\$[a-z]+"/\*', r'iormesh', r'hfs-zq3'):
             self.assertFalse([l for l in code if re.search(word, l)], word)
+        # Root's shell gets a command line of the driver's own only to take a file on stdin: to NAME.part, renamed when its hash is right.
+        own = [l.strip() for l in code if 'doas -n /bin/sh -c' in l]
+        self.assertEqual(len(own), 2, own)
+        self.assertTrue(all(re.fullmatch(r"\"\$\{F3\[@\]\}\" \"doas -n /bin/sh -c '\$\(stage_text \"\$dir\" \S+ \"\$\{WANT\[\S+\]\}\" 0[67]00\)'\" <.* \|\| return", l) for l in own), own)
         # A file goes only by unlink of one name with its hash, a directory only by rmdir.
         removing = [l.strip() for l in code if re.search(r'\b(unlink|rmdir) "\$p"', l)]
         self.assertEqual(len(removing), 2, removing)

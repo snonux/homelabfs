@@ -216,7 +216,7 @@ class Asked(Rig):
         self.assertEqual(p.returncode, 4)
         b = self.t / 'f3root' / RUNDIR / 'bin'
         b.mkdir()
-        shutil.copy(self.t / 'part', b / 'homelabfs')
+        shutil.copy(self.t / 'part', b / 'homelabfs.part')  # tk5-second, D2: a part has the name NAME.part until its hash is right
         p = self.cleanup()
         self.assertEqual((p.returncode, p.last[:19]), (0, 'RESULT PASS cleanup'), p.last)
 
@@ -224,7 +224,7 @@ class Asked(Rig):
         self.act('prepare', '--apply', kill='stage-nfs7-client.py 1 lost')
         b = self.t / 'rockyroot' / RUNDIR / 'bin'
         b.mkdir(parents=True)
-        (b / 'nfs7-client.py').write_text('#!/usr')
+        (b / 'nfs7-client.py.part').write_text('#!/usr')  # tk5-second, D2: as above
         p = self.cleanup()
         self.assertEqual((p.returncode, p.last[:19]), (0, 'RESULT PASS cleanup'), p.last)
 
