@@ -14,6 +14,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/origintxn"
+	"git.buetow.org/homelabfs/internal/replication/memory"
 	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/txconformance"
 )
@@ -30,6 +31,7 @@ func cutJournal(in *TransactionRecovery, node fsapi.UUID, lost int) (left int) {
 			in.Evidence.Journals[i].Frames = j.Frames[:left:left]
 		}
 	}
+	sealDisks(&in.Evidence)
 	return left
 }
 
@@ -113,6 +115,7 @@ func TestThirdReviewKeptCopiesAreAFixpoint(t *testing.T) {
 			"kept and journal": {first, journals}, "kept alone": {first, without}, "kept twice": {slices.Concat(first, first), without}, "sealed and kept": {slices.Concat(sealed, first), journals},
 		} {
 			in.Evidence.Equivalents, in.Evidence.Journals = x.copies, x.journals
+			sealDisks(&in.Evidence)
 			got, err := RecoverTransactions(t.Context(), in)
 			if err != nil {
 				t.Fatalf("message %d, %s: %v", n, name, err)
@@ -146,6 +149,7 @@ func TestThirdReviewKeepingTheSealedCopyFailsClosed(t *testing.T) {
 		f.log.durable = nil // the disk
 		next, in = f.recovery(uid(9), uid(8))
 		in.Evidence.Journals = slices.DeleteFunc(in.Evidence.Journals, func(j origintxn.Journal) bool { return j.Node == uid(6) })
+		sealDisks(&in.Evidence)
 		in.Evidence.Equivalents = append(sealed, in.Evidence.Equivalents[len(in.Evidence.Equivalents)-1])
 		err := f.serve(next, in)
 		switch {
@@ -264,6 +268,13 @@ func TestThirdReviewSecondHolderOfOneLaunch(t *testing.T) {
 				defer f.mu.Unlock()
 				a := f.lineage[0]
 				f.memory = origintxn.NewMemory(origintxn.NewStreams(a.OwnerPartner, f.config.Journals), a)
+				order, err := memory.NewOneOrder(a.OwnerPartner, a, f.config.Baseline, nil)
+				if err == nil {
+					err = f.memory.Share(order, f.config.Baseline)
+				}
+				if err != nil {
+					t.Error(err)
+				}
 			}
 			return false
 		}

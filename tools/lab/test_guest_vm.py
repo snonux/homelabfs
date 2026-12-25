@@ -176,6 +176,9 @@ class Lab(fence.Lab):
             (t / 'f3' / name).unlink(missing_ok=True)
             write(t / 'f3' / name, text)
         sysctl = "elif me == 'sysctl':\n    if a[-1] == 'security.jail.jailed': print(0); sys.exit()\n"
+        arc = '    free, inactive, arc = R8[up]\n'
+        self.assertIn(arc, f3)
+        f3 = f3.replace(arc, arc + "    arc = int(rd('arc') or arc)\n")
         write(t / 'f3/.f3', f3.replace("elif me == 'sysctl':\n", sysctl, 1))
         write(t / 'root/zroot/bhyve/homelabfs-lab/hfs-test1/hfs-test1.conf', 'x')
         (t / 'root/var/tmp').mkdir()
@@ -255,6 +258,20 @@ class Host(Lab):
         self.assertTrue(self.pid('hfs-test1'))
         self.ok(self.host('stop-lab', '1', 'apply'))
         self.assertEqual((self.pid('hfs-test1'), self.pid('hfs-test0')), ('', zero))
+
+    def test_hfs_test1_starts_beside_a_large_arc(self):
+        """f3 with hfs-test0 up, 2026-12-24 (20261224-power-cut-r5/guests.txt): 625509 free pages
+        and 10.6e9 bytes of ARC, which ZFS gives back. The fake takes 2 GiB off for hfs-test0."""
+        write(self.t / 'mem-down', '1149797 23543')
+        write(self.t / 'arc', '10601885760')
+        self.vm('stop', 'rocky')
+        self.vm('start', 'hfs-test0')
+        self.assertIn('admitted: %d bytes' % (625509 * 4096 + 10601885760 - 527494912), self.ok(self.host('start-lab', 'apply')))
+        self.assertTrue(self.pid('hfs-test1'))
+        self.ok(self.host('stop-lab', '1', 'apply'))
+        write(self.t / 'sysctl-unread', 'kstat.zfs.misc.arcstats.size')
+        self.assertIn('REFUSED', self.ok(self.host('start-lab', 'apply'), 2))
+        self.assertEqual(self.pid('hfs-test1'), '')
 
     def test_stop_lab_stops_the_named_guest_only(self):
         self.vm('stop', 'rocky')
@@ -339,7 +356,8 @@ class Window(Lab):
         self.assertEqual((calls.count('start hfs-test0'), calls.count('start hfs-test1')), (2, 1))
         self.assertNotIn(self.pid('rocky'), ('', rocky))
         self.assertEqual((self.pid('hfs-test0'), self.pid('hfs-test1'), self.canary()), ('', '', []))
-        self.assertIn('arp -d 172.31.253.11', self.calls())
+        # Before rounds 2 and 3 of duplicate, so that both guests answer anew, and after it.
+        self.assertGreaterEqual(self.calls().count('arp -d 172.31.253.11'), 3)
         self.assertNotRegex(self.read('ssh'), r' f2( |$)')
         self.assertIn('owes a finish', self.ok(self.drive('owed')))
         self.assert_public()

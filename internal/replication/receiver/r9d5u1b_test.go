@@ -296,6 +296,9 @@ func TestR9d5U1bSealCutWhileALostCopyIsFilled(t *testing.T) {
 	if c.state != StateFailed || len(r.SetAside()) != 0 {
 		t.Error("it opens now; correct the review")
 	}
+	if refused := r.Refused(); len(refused) != 1 || !errors.Is(refused[0].Err, segment.ErrCutConfirmed) {
+		t.Errorf("the status cannot tell it from other damage: %+v", refused)
+	}
 }
 
 // The same cut end in the node's own stream is refused as ever, and nothing is moved.

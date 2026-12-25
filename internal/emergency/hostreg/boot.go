@@ -105,6 +105,14 @@ func (in *Installed) Boot(ctx context.Context, self cluster.Identity, launchID s
 // RECOVERING_EMERGENCY. No normal authority may be installed then.
 func (b *Boot) Active() bool { return b.Outcome != gate.Normal }
 
+// Barred is that of this boot's gate, which bars also while it does not exist yet.
+func (b *Boot) Barred() error {
+	if b.auth == nil {
+		return fmt.Errorf("%w: the boot gate has no policy", gate.ErrDenied)
+	}
+	return b.auth.Barred()
+}
+
 // bootAuthorizer is the endpoint Authorizer of a gated boot: the gate
 // decides every frame, and a normal session is negotiated only in normal
 // mode (transport.Negotiator; the gate itself has no normal capability).

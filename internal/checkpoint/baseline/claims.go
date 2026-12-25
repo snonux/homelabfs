@@ -188,7 +188,7 @@ func ClaimsOf(data []byte, visit func(logicalview.Claim) error) error {
 	return b.decodeClaims(r, data, visit)
 }
 
-// Ranged reports whether b is of version 2 or 3, with its claims in artifacts of their own.
+// Ranged reports whether b is of version 2, 3 or 4, with its claims in artifacts of their own.
 func (b Baseline) Ranged() bool { return len(b.Ranges) > 0 }
 
 // WithRanges returns b as version 2, with its claims in ranges. Every claim up to the cut

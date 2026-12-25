@@ -1,6 +1,7 @@
 package simtest
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -543,6 +544,62 @@ func TestRetireResyncPointerNotDurable(t *testing.T) {
 		f.finish(p3)
 		f.replay(p3)
 	}
+}
+
+// r's process ends between a rename and the sync of its directory, the next one
+// goes on from what it finds, and then the power goes. What the next one
+// reported as installed must still be there. A failed sync is no report.
+func TestResyncProcessEndThenPowerCut(t *testing.T) {
+	t.Parallel()
+	t.Run("root pointer", func(t *testing.T) {
+		t.Parallel()
+		f := newResyncFixture(t, 28, vfs.Lose)
+		p2 := f.behind()
+		f.finish(p2)
+		p3 := f.supersede(p2)
+		f.stop(p3, "link:ROOT")
+		failing := false
+		f.openOn(stepDisk{Simulator: f.disk, step: func(op string) error {
+			if failing && op == "syncdir "+f.gated() {
+				return errCrash
+			}
+			return nil
+		}})
+		failing = true
+		if _, ok, err := f.r.InstalledCheckpoint(f.ctx); ok || !errors.Is(err, errCrash) {
+			t.Fatalf("installed without a sync: %v %v", ok, err)
+		}
+		failing = false
+		f.crash() // Open alone made the pointer durable
+		if d, ok, err := f.r.InstalledCheckpoint(f.ctx); err != nil || !ok || d != p3.d {
+			t.Fatalf("installed %x %v %v after the power cut, want D3", d, ok, err)
+		}
+		f.replay(p3)
+	})
+	t.Run("artifact of the install root", func(t *testing.T) {
+		t.Parallel()
+		f := newResyncFixture(t, 29, vfs.Lose)
+		p := f.behind()
+		f.openOn(stepDisk{Simulator: f.disk, step: func(op string) error {
+			if op == "syncdir "+f.rootDir(p) {
+				return errCrash
+			}
+			return nil
+		}})
+		_, good := f.holders(p, -1)
+		if _, err := f.r.AdvanceResync(f.ctx, f.resync(p, good)); !errors.Is(err, errCrash) {
+			t.Fatal(err)
+		}
+		f.open()
+		f.finish(p)
+		f.crash()
+		if d, ok, err := f.r.InstalledCheckpoint(f.ctx); err != nil || !ok || d != p.d {
+			t.Fatalf("installed %x %v %v", d, ok, err)
+		}
+		if got := f.readFile(f.rootDir(p) + "/baseline"); !bytes.Equal(got, p.baseline) {
+			t.Fatalf("the installed root lost its artifact: %d bytes", len(got))
+		}
+	})
 }
 
 // Without directory removal the emptied directories stay and are no reason to

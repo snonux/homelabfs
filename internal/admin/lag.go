@@ -23,22 +23,88 @@ const lagOperation = "replication-lag"
 // readiness evidence, and grants nothing. One reply holds roughly 35-40
 // entries before the 16 KiB admin frame refuses it.
 type ReplicationLag struct {
-	Enabled      bool       `json:"enabled"`
-	Passes       uint64     `json:"passes"`
-	CutPasses    uint64     `json:"cut_passes"`
-	LastPassCut  bool       `json:"last_pass_cut"`
-	Converged    bool       `json:"converged"`
-	Stopped      string     `json:"stopped,omitempty"`
-	Disconnected []string   `json:"disconnected"`
-	Throttled    int        `json:"throttled"`
-	Released     int        `json:"released"`
-	Entries      []LagEntry `json:"entries"`
+	Enabled      bool     `json:"enabled"`
+	Passes       uint64   `json:"passes"`
+	CutPasses    uint64   `json:"cut_passes"`
+	LastPassCut  bool     `json:"last_pass_cut"`
+	Converged    bool     `json:"converged"`
+	Stopped      string   `json:"stopped,omitempty"`
+	Disconnected []string `json:"disconnected"`
+	// DisconnectedOmitted counts those that did not fit.
+	DisconnectedOmitted int        `json:"disconnected_omitted,omitempty"`
+	Throttled           int        `json:"throttled"`
+	Released            int        `json:"released"`
+	Entries             []LagEntry `json:"entries"`
 	// Omitted counts entries that did not fit. An observer that cuts the
 	// entries keeps those that are not CURRENT.
-	Omitted    int         `json:"omitted,omitempty"`
-	Retention  *Retention  `json:"retention,omitempty"`
-	Ledger     *Ledger     `json:"ledger,omitempty"`
-	Retirement *Retirement `json:"retirement,omitempty"`
+	Omitted int `json:"omitted,omitempty"`
+	// AdmissionFull counts the requests that A denied since the authority was installed
+	// because its admission budget had no room.
+	AdmissionFull uint64      `json:"admission_full,omitempty"`
+	Retention     *Retention  `json:"retention,omitempty"`
+	Ledger        *Ledger     `json:"ledger,omitempty"`
+	Retirement    *Retirement `json:"retirement,omitempty"`
+	// Copies are the copies of other nodes' streams on which this node does not rest, on
+	// every node and whatever its keys are; CopiesOmitted counts those that did not fit.
+	Copies        []RefusedCopy `json:"refused_copies,omitempty"`
+	CopiesOmitted int           `json:"refused_copies_omitted,omitempty"`
+	Etcd          *EtcdWatch    `json:"etcd,omitempty"`
+	// NotInstalled is there with all_origin_takeover while no authority is installed.
+	NotInstalled *NotInstalled `json:"not_installed,omitempty"`
+}
+
+// NotInstalled is why a node with all_origin_takeover runs without an authority
+// (docs/spec/Replication-protocol-W1-config.md, "Not installed"). It serves nothing, and
+// nothing here opens anything. Reason has been the same from Since on, Error is its text. Floor
+// is the startup floor (P3), which the node goes on completing. WaitingSince and
+// WaitingSeconds, of the monotonic clock of this launch, are there while no grant read was
+// answered, with the LastError of one. BlockedAttempts counts takeover attempts of which a
+// stored answer cannot be read.
+type NotInstalled struct {
+	Reason          string `json:"reason"`
+	Since           string `json:"since"`
+	Error           string `json:"error,omitempty"`
+	Floor           string `json:"floor"`
+	WaitingSince    string `json:"waiting_since,omitempty"`
+	WaitingSeconds  uint64 `json:"waiting_seconds,omitempty"`
+	LastError       string `json:"last_error,omitempty"`
+	BlockedAttempts int    `json:"blocked_attempts,omitempty"`
+}
+
+// EtcdWatch is what a node with all_origin_etcd_watch last saw of etcd. It admits, stops and
+// proves nothing (docs/spec/Replication-protocol-W1-config.md, "Etcd watch"). State is
+// UNKNOWN before the first round, ANSWERS, NO_ANSWER, NO_QUORUM (a member answers, but not
+// with a quorum) or UNREADABLE (this node may not read the keys, or not understand them).
+// Since is when a round first found it, Checked the end of the last round. Authority is
+// UNKNOWN, NOT_INSTALLED (this node runs under none), NONE (etcd names none), SAME, OTHER or
+// ALLOCATION (etcd names no other, but has an allocation that is not the one this node runs
+// under), as of AuthorityRead, the last read with a quorum. Named is the hash of the OTHER
+// authority or the configuration of the ALLOCATION, Epoch that of etcd's allocation.
+type EtcdWatch struct {
+	State          string `json:"state"`
+	Since          string `json:"since"`
+	Checked        string `json:"checked,omitempty"`
+	Authority      string `json:"authority"`
+	AuthoritySince string `json:"authority_since"`
+	AuthorityRead  string `json:"authority_read,omitempty"`
+	Named          string `json:"named,omitempty"`
+	Epoch          uint64 `json:"epoch,omitempty"`
+}
+
+// RefusedCopy is one copy that this node does not read, trim or count on, and on A a reason
+// why no checkpoint is published: then the volume stops taking writes once A's view is full.
+// Under the node's own stream it stands for all its copies. A copy that lost frames has all up
+// to Through, and this node once confirmed those up to Confirmed. CutFrame: the beginning of
+// frame Through+1 is there and waits for the whole one. Needs says what ends it, and what
+// does not.
+type RefusedCopy struct {
+	StreamOrigin  string `json:"stream_origin"`
+	StreamJournal string `json:"stream_journal"`
+	Reason        string `json:"reason"`
+	Through       uint64 `json:"through"`
+	Confirmed     uint64 `json:"confirmed,omitempty"`
+	CutFrame      bool   `json:"cut_frame,omitempty"`
+	Needs         string `json:"needs,omitempty"`
 }
 
 // Retirement is what A's view gave up of the finished slots, with all_origin_retirement.
@@ -68,7 +134,9 @@ type Retirement struct {
 // all_origin_retirement. Nothing leaves it: State is OK, WARNING(ledger) from 90 % on,
 // and STOPPED(ledger-full) once every write is refused for good. Without the key it is
 // there only as MISSING(all_origin_retirement): the store needs it, and A publishes no
-// checkpoint. A restarted A says that too, although no authority is installed. Percent is
+// checkpoint. MISSING(all_origin_nameless_end) and REFUSED(all_origin_nameless_end) say the
+// same of a store that was made with that key, or without it, and this node has the other
+// setting. A restarted A says that too, although no authority is installed. Percent is
 // that of the fuller part. WithoutEffect are entries of slots that were granted and declined.
 type Ledger struct {
 	State         string `json:"state"`
@@ -86,9 +154,30 @@ type Ledger struct {
 // Streams are the streams a pass looked at, Omitted those that did not fit.
 type Retention struct {
 	Refused            []string          `json:"refused"`
+	RefusedOmitted     int               `json:"refused_omitted,omitempty"`
 	CheckpointsBlocked int               `json:"checkpoints_blocked"`
 	Streams            []RetentionStream `json:"streams"`
 	Omitted            int               `json:"omitted,omitempty"`
+	Archive            *ArchiveRoom      `json:"archive,omitempty"`
+}
+
+// ArchiveRoom says whether the file system of the journals has room for an archive of trimmed
+// frames, as it was at Asked. State is OK while at least Limit is free and this node's last
+// checkpoint was not refused for want of room, else FULL, or UNKNOWN with Error. Refused is why
+// that checkpoint was refused: it can need more than there is above Limit. TOO_SMALL: the whole
+// file system has no more than Limit, so even an empty one gets no checkpoint. On ZFS that is also
+// so while others fill the pool. All but OK stop new checkpoints and with them new trims. No daemon writes an archive yet, but with
+// all_origin_checkpoints A writes checkpoints.
+type ArchiveRoom struct {
+	State string `json:"state"`
+	Free  uint64 `json:"free"`
+	Total uint64 `json:"total"`
+	Limit uint64 `json:"limit"`
+	// Floor is what must be free for a new write with all_origin_client_io.
+	Floor   uint64 `json:"floor,omitempty"`
+	Asked   string `json:"asked"`
+	Error   string `json:"error,omitempty"`
+	Refused string `json:"refused,omitempty"`
 }
 
 // RetentionStream is the state of one stream. Through is the highest released
@@ -140,9 +229,16 @@ func (s *Server) lagResponse(ctx context.Context, r Request) Response {
 		response.Error = "replication lag unavailable"
 		return response
 	}
-	response.ReplicationLag = &lag
-	if raw, err := json.Marshal(response); err != nil || len(raw)+1 > maxFrame {
+	if !lag.Fits() {
 		return Response{Version: protocolVersion, Error: "replication lag exceeds admin bound"}
 	}
+	response.ReplicationLag = &lag
 	return response
+}
+
+// Fits reports whether a reply with l fits one admin frame. One that does not is refused, so an
+// observer with much to say leaves something out and counts it.
+func (l *ReplicationLag) Fits() bool {
+	raw, err := json.Marshal(Response{Version: protocolVersion, ReplicationLag: l})
+	return err == nil && len(raw)+1 <= maxFrame
 }

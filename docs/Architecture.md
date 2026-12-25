@@ -72,7 +72,7 @@ all-origin path and source-aware recovery gates are in [Replication](Replication
 | [Local administration](spec/Administration.md) | Private peer-authenticated Unix status socket, control audit and explicit bounded test hook; no recovery authority |
 | [Immutable checkpoints](spec/Checkpoints.md) | Local immutable checkpoint artifacts; distributed acceptance/retention and daemon source-trim integration remain external |
 | [Platform interfaces](Platform-interfaces.md) | Shared core, two FUSE adapters, and the earlier bhyve virtio-9p path |
-| [NFS guest path](NFS-guest-path.md) | Plan: NFS front end in the daemon, stock guest kernel, gate G1-G10; the front end (`internal/nfsfront`) passed its first [lab window](lab/results/20261223-nfs7-r8/README.md); the guest gate has not run |
+| [NFS guest path](NFS-guest-path.md) | Plan: NFS front end in the daemon, stock guest kernel, gate G1-G10; the front end (`internal/nfsfront`) passed its first [lab window](lab/results/20261223-nfs7-r8/README.md) and the [guest gate](lab/results/20261223-guest-gate-r9/README.md) |
 | [Security](Security.md) | Proposed WireGuard transport, node identity, authorization, and encryption |
 | [Snapshots and restore](Snapshots-and-restore.md) | External ZFS snapshots and coordinated restore |
 | [Integration tests](Integration-tests.md) | 36 native FreeBSD scenario families, assertions, and rollout gates |
@@ -109,7 +109,8 @@ fencing or deployment design. Representative test patterns feed volume policy; b
 capacity feeds fixture mapping and acceptance profiles. Guest/host fencing is chosen in
 the takeover spec, not postponed to CSI. Since 2026-12-17 all-origin code wiring no longer waits
 for a guest gate ([direction](Direction.md), item 4); it stays off by default,
-and use on shared hosts and canaries waits for the NFS guest gate (`b55`). Old
+and use on shared hosts and canaries waits for a reviewed plan; the NFS guest gate (`b55`)
+passed on 2026-12-23, on f3 only. Old
 fixed-owner model success does not satisfy that gate. This is development ordering, not permission to add the guest path to native Stage 1.
 Rollout planning may happen before test execution finishes; publication,
 canary deployment and test exercises retain their own prerequisites (reviewed

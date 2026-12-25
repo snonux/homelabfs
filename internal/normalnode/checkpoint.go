@@ -7,7 +7,8 @@ package normalnode
 //
 //  1. takes the authority lease, so no retention pass and no change of the
 //     authority runs meanwhile; a change cancels it;
-//  2. archives the sealed instances of every listed stream, admission open;
+//  2. archives the sealed instances of every listed stream, admission open, if that leaves
+//     the free space that the journals need (archive_room.go);
 //  3. closes the closure gate, drains, and takes K, the end of A's own stream
 //     and the view's state at K from memory; then the loop opens the gate again;
 //  4. reads A's own stream up to that end and the other origins' durable
@@ -57,11 +58,13 @@ const (
 // and shared, and excluded from trims by the authority lease. Promise returns
 // the latest promise of the authority's lineage, nil if there is none: the
 // producer cannot know it. Interval spaces the loop (zero: one minute). Drain
-// bounds how long one pass of the loop keeps admission closed (zero: 2 s).
+// bounds how long one pass of the loop keeps admission closed (zero: 2 s). Space asks for the
+// free space of the file system that holds the journals and Backend.
 type CheckpointOptions struct {
 	Backend  closurestore.Backend
 	Streams  func(context.Context, record.NormalAuthority) ([]CheckpointStream, error)
 	Promise  func(context.Context, record.NormalAuthority) (*record.NormalRef, error)
+	Space    SpaceSource
 	Interval time.Duration
 	Drain    time.Duration
 	// Leaser, if set, gives out this producer's checkpoints as retention leases.
@@ -186,7 +189,7 @@ func newCheckpointer(r *Replication, o CheckpointOptions) (*checkpointer, error)
 	switch {
 	case r.snapshot == nil || r.roles == nil:
 		return nil, errors.New("the checkpoint producer needs role state and the snapshot gate")
-	case o.Backend == nil || o.Streams == nil || o.Promise == nil || o.Interval < 0 || o.Drain < 0:
+	case o.Backend == nil || o.Streams == nil || o.Promise == nil || o.Space == nil || o.Interval < 0 || o.Drain < 0:
 		return nil, errors.New("invalid checkpoint configuration")
 	}
 	if o.Interval == 0 {
@@ -540,7 +543,14 @@ func (e *checkpointEvidence) uncovered() error {
 	return nil
 }
 
+// archiveAll writes what is sealed and not archived yet. Before the first byte it asks whether
+// there is room for all of it, also when nothing is new: the baseline takes room too. It asks
+// again before each artifact, since the journals grow meanwhile.
 func (e *checkpointEvidence) archiveAll(ctx context.Context) error {
+	if err := e.roomForAll(ctx); err != nil {
+		return err
+	}
+	e.store.LimitRoom(e.p.askRoom)
 	for _, s := range e.streams() {
 		refs, err := e.store.Archive(ctx, s.Stream, s.Source)
 		if err != nil {

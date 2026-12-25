@@ -19,10 +19,9 @@ The infrastructure was booted and tested on **2026-10-25**, following explicit a
 > as they are. What has run on the lab is in the
 > [README](../README.md) status.
 
-> **One lab window at a time, driven from one terminal (2026-12-23).** The fence and the
-> power-cut drivers take a lock (`~/.hfs-fence.lock`); `nfs7-window.sh` and the guest gate
-> take none, so a second driver beside one of them is not refused. A lock for all is written,
-> not passed, and paused (tasks `vc5`, `zc5`). Before a window
+> **One lab window at a time.** Every driver that changes the lab takes one lock
+> (`~/.hfs-fence.lock`, in `tools/lab/fence-owed.sh`, task `vc5`): fence, power cut, NFS7
+> window and guest gate; a second one is refused at once. Dry runs take none. Before a window
 > `tools/lab/fence-window.sh owed` must name no run. After a crash of the workstation look
 > at Rocky on f3 first (`vm list`), then at `owed`.
 
@@ -58,13 +57,12 @@ flowchart TB
 
 Each native VM executes its **own** FUSE process and kernel module, using its **own** ZFS storage. f3 provides virtual hardware and outer disk storage. There is no host FUSE mount in this native data path. The guests can reach one another, but no replication or etcd service exists yet.
 
-The guest path is moving to `Rocky (stock kernel) → NFSv3 over a private
-host-only network → HomelabFS daemon on f3 → ZFS`. Task `a55` (NFS7) prepares
-the lab network, tools and rollback, and task `b55` (NFS8) runs the guest gate
-G1-G10. NFS7's window passed on 2026-12-23
-([result](lab/results/20261223-nfs7-r8/README.md)): Rocky keeps a second card on
+The guest path is `Rocky (stock kernel) → NFSv3 over a private
+host-only network → HomelabFS daemon on f3 → ZFS`. Both lab steps passed on 2026-12-23: NFS7's window (task `a55`,
+[result](lab/results/20261223-nfs7-r8/README.md)) and the guest gate G1-G10
+(task `b55`, [result](lab/results/20261223-guest-gate-r9/README.md)). Rocky keeps a second card on
 f3's host-only switch `hfsnfs`; the server runs in a jail that each window makes
-and removes. The gate has not run. The Rocky
+and removes. The Rocky
 phase still needs the three lab guests stopped first. For the listener,
 addresses and port, and how they are
 kept clear of f0's production NFS, see [NFS-guest-path.md](NFS-guest-path.md).

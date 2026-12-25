@@ -29,6 +29,7 @@ type CommittedTxn struct {
 	Domains    []TxnDomain
 	Generation uint64
 	Source     ObjectID
+	Before     SelectedRef // the claim's predecessor
 }
 
 // VerifyTxnCommitted checks that cut selects the protected COMPLETE of a
@@ -40,7 +41,7 @@ type CommittedTxn struct {
 // none); the run must begin behind it.
 //
 // It applies the phase rules of VerifyTxnGraph to that run. It cannot see what
-// only older history shows: whether previous is an ancestor of the claim, an
+// only older history shows: whether previous is an ancestor of the claim (VerifyTxnUnseen proves that), an
 // earlier claim of the same request, a floor or a CLOSED session before it, and
 // the affinity copies on members other than the one the bind names. Those stay
 // with A, which builds the chain, and with VerifyTxnGraph. Like every graph
@@ -63,7 +64,9 @@ func VerifyTxnCommitted(authority Hash, sequencer Launch, cut SelectedRef, previ
 	if err := s.verify(); err != nil {
 		return CommittedTxn{}, err
 	}
-	return s.committed(completeRef)
+	out, err := s.committed(completeRef)
+	out.Before = *s.graph[claimRef].Payload.(TxnClaim).Header.Predecessor // walk has found one
+	return out, err
 }
 
 // txnSpan is the graph of one transaction's run of slots. Frames that are in

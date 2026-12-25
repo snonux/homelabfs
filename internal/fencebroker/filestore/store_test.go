@@ -572,12 +572,12 @@ func TestOnlyTestsOpenUnprivileged(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if files < 100 || declared != 4 {
+	if files < 100 || declared != 5 {
 		t.Fatalf("%d files checked, %d declarations", files, declared)
 	}
 }
 
-var unprivileged = regexp.MustCompile(`(Open|OpenCopied|Read|Exclude)Unprivileged\b`)
+var unprivileged = regexp.MustCompile(`(Open|OpenCopied|Read|ReadFile|Exclude)Unprivileged\b`)
 
 // N4: a state alone means that its request was lost.
 func TestListRefusesAStateWithoutItsRequest(t *testing.T) {
@@ -648,5 +648,51 @@ func TestStoreReplacedWhileOpening(t *testing.T) {
 	}}
 	if err := s.start(); !errors.Is(err, ErrReplaced) {
 		t.Errorf("start: %v", err)
+	}
+}
+
+// A file outside the store is read by the rules for a record in it.
+func TestReadFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	name := filepath.Join(dir, "file")
+	for what, c := range map[string]struct {
+		change func()
+		want   error
+	}{
+		"safe":           {func() {}, nil},
+		"group writable": {func() { chmod(t, name, 0o620) }, ErrUnsafe},
+		"second link": {func() {
+			if err := os.Link(name, name+"2"); err != nil {
+				t.Fatal(err)
+			}
+		}, ErrUnsafe},
+		"symlink":   {func() { link(t, name) }, noFollow},
+		"directory": {func() { move(t, name); mkdir(t, name) }, ErrUnsafe},
+		"missing":   {func() { move(t, name) }, unix.ENOENT},
+		"oversized": {func() { write(t, name, strings.Repeat("x", maxFile+1)) }, ErrSize},
+	} {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+		mkdir(t, dir)
+		write(t, name, "text")
+		c.change()
+		b, err := ReadFileUnprivileged(name)
+		if !errors.Is(err, c.want) || (err == nil) != (string(b) == "text") {
+			t.Errorf("%s: %d bytes, %v", what, len(b), err)
+		}
+	}
+	// The real one also looks at the path and at every directory above.
+	for _, bad := range []string{"file", dir + "/../file", "/"} {
+		if _, err := ReadFile(bad); !errors.Is(err, ErrUnsafe) {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+	mkdir(t, dir+"/open")
+	chmod(t, dir+"/open", 0o777)
+	write(t, dir+"/open/file", "text")
+	if _, err := ReadFile(dir + "/open/file"); !errors.Is(err, ErrUnsafe) {
+		t.Errorf("below a directory of everybody: %v", err)
 	}
 }

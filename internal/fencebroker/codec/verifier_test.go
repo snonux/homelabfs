@@ -22,7 +22,7 @@ func (s store) Resolve(h record.Hash) ([]byte, error) {
 
 type guards struct{ err error }
 
-func (g guards) Current(record.UUID, GuardBinding) error { return g.err }
+func (g guards) Current(record.UUID, NodeLaunch, GuardBinding) error { return g.err }
 
 func pinsFor(t *testing.T, r Request) Pins {
 	allow, digest := mustAllowlist(t)

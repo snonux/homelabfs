@@ -63,8 +63,9 @@ type promoSurvey struct {
 
 func promoSurveyOf(w *World) promoSurvey {
 	w.T.Helper()
-	sv := promoSurvey{in: selection.Input{Frontier: selection.Frontier{Basis: selection.FrontierSurvey}}, frames: map[record.NormalRef][]byte{}}
+	sv := promoSurvey{in: selection.Input{Frontier: selection.Frontier{Basis: selection.FrontierSurvey}, Admitted: w.Authority.Admitted}, frames: map[record.NormalRef][]byte{}}
 	a := w.Launch(NodeA)
+	sv.in.Disks = []selection.Disk{w.ledgerDisk(a), sealedDisk(w.Launch(NodeB), nil)}
 	var issued uint64
 	var chose bool
 	var last record.NormalRef
@@ -111,6 +112,7 @@ func promoSurveyOf(w *World) promoSurvey {
 func (sv *promoSurvey) origin(w *World, n Node) {
 	raws, refs := promoFrames(w, n)
 	l := w.Launch(n)
+	sv.in.Disks = append(sv.in.Disks, sealedDisk(l, refs))
 	state := uint8(2)
 	for i, raw := range raws {
 		sv.frames[refs[i]] = raw

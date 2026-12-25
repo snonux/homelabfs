@@ -99,6 +99,12 @@ func (m *Machine) SubmitBarrier(r BarrierRequest) error {
 	if !slices.Contains(m.config.Authority.Admitted, r.Launch.Node) {
 		return reject(fsapi.Permission, "origin not admitted")
 	}
+	if m.runs.blocked() {
+		return errPartner
+	}
+	if m.stuck() {
+		return errLost
+	}
 	if m.inUse(r.Operation) {
 		return reject(fsapi.Exists, "operation already submitted")
 	}
@@ -130,7 +136,7 @@ func (m *Machine) CancelBarrier(origin record.OriginStream, operation record.UUI
 // inUse reports whether operation is queued or outstanding as a request or
 // barrier.
 func (m *Machine) inUse(operation record.UUID) bool {
-	if m.find(operation) != nil || m.slot != nil && m.slot.request.Wire.Operation == operation || m.barrier != nil && m.barrier.request.Operation == operation {
+	if m.find(operation) != nil || m.slot != nil && m.slot.request.Wire.Operation == operation || m.barrier != nil && m.barrier.request.Operation == operation || m.runs.inUse(operation) {
 		return true
 	}
 	for _, r := range m.barriers {
@@ -141,11 +147,11 @@ func (m *Machine) inUse(operation record.UUID) bool {
 	return false
 }
 
-// issueBarrier captures the visible selected cut, which with no slot
-// outstanding is the queue cut, and the recorded durable coverage of the
-// origin streams that produced it (see cover), then sends the NormalBarrier
-// body to O. A failed
-// capture keeps the dispatched barrier uncaptured for the next Step.
+// issueBarrier captures the visible selected cut, or after a run the head above
+// it (run.go), which with no slot outstanding is the queue cut, and the recorded
+// durable coverage of the origin streams that produced it (see cover), then sends
+// the NormalBarrier body to O. A failed capture keeps the dispatched barrier
+// uncaptured for the next Step.
 func (m *Machine) issueBarrier(ctx context.Context) (Event, error) {
 	b := m.barrier
 	r := b.request
@@ -160,7 +166,7 @@ func (m *Machine) issueBarrier(ctx context.Context) (Event, error) {
 	if err != nil {
 		return Event{}, fmt.Errorf("%s: barrier cut: %w", errPrefix, err)
 	}
-	if cut == nil {
+	if cut = m.previous(cut); cut == nil {
 		return m.finishBarrier(ctx, BarrierDone{Operation: r.Operation, Empty: true})
 	}
 	body := record.NormalBarrier{Authority: m.config.Authority, Origin: r.Origin, Recipient: m.recipient(r.Launch.Node), Sources: m.coverage()}

@@ -69,7 +69,8 @@ defines the following seven resumable phases:
 4. Reconcile the ordered slot/predecessor chain across all source streams.
    Preserve selected COMMITs; conservatively adopt exact durable COMMITs whose
    selection or result is unknown. Resolve ordinary NO_EFFECT only from exact
-   durable DECLINE or complete sealed proof of closed absence. Preserve protected
+   durable DECLINE or complete sealed proof of closed absence
+   ([only if the seal does not end too early](spec/Takeover/01-recovery-unit-and-restart.md#t2-short-seal)). Preserve protected
    transaction decisions and unknown results; never abort on timeout/cancel.
    Missing evidence or contradictory bytes gates the whole dependent closure.
 5. For crash recovery, durably materialize the full selected graph, payload bases,

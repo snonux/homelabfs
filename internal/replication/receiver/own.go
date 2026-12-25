@@ -85,6 +85,7 @@ func (r *Receiver) noteCheckpoint(data []byte, seq uint64) {
 	default:
 		return
 	}
+	c.confirms(info)
 	if c.ck != nil && c.ck.launch == info.launch && info.through < c.ck.through {
 		// Durable is monotone per launch: a decreasing frame is no evidence.
 		return
@@ -125,7 +126,7 @@ func (r *Receiver) Flush(ctx context.Context) error {
 // pending as CHECKPOINT_BLOCKED; ingest continues meanwhile. On an own stream
 // that is trimmed (OriginSource.ReserveRelease) it also writes a checkpoint
 // again that would hold back the trim, and while that stream is full it writes
-// only what a trim waits for (keep.go).
+// only what a trim waits for (keep.go). Config.OwnRoom can hold back more.
 //
 // One pass goes once through every copy there is when it begins, in turns of
 // turnWork. exclusive runs each turn while every other append to r's own stream
@@ -162,6 +163,7 @@ func (r *Receiver) flushTurn(ctx context.Context, todo []*copyState) ([]*copySta
 	now, own := r.cfg.Now(), r.ownRoom()
 	for work := 0; len(todo) > 0 && work < turnWork; todo = todo[1:] {
 		c := todo[0]
+		c.looksAgain(ctx)
 		behind := r.behind(c, own)
 		if r.departed[c.stream] == c {
 			if !behind {
@@ -178,7 +180,7 @@ func (r *Receiver) flushTurn(ctx context.Context, todo []*copyState) ([]*copySta
 			continue
 		}
 		needed := trimmed(own.state) && (behind || c.awaited(r.cfg.Self))
-		if own.state.Full && !needed {
+		if own.state.Full && !needed || r.cfg.OwnRoom != nil && !r.cfg.OwnRoom(needed) {
 			c.blocked = true
 			continue
 		}
@@ -251,9 +253,6 @@ func (r *Receiver) writeCheckpoint(ctx context.Context, c *copyState, needed boo
 	}
 	c.pending, c.zeroDue, c.blocked = false, false, false
 	c.zeroDone = c.zeroDone || c.through == 0
-	if c.state == StateLost {
-		c.state = StateOK
-	}
 	return nil
 }
 

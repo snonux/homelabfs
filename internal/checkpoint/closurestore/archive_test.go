@@ -3,6 +3,7 @@ package closurestore
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"testing"
 
@@ -326,4 +327,98 @@ func TestArtifactsAreStageable(t *testing.T) {
 	if _, err := receiver.NewStageHolder(raw, parts); err != nil {
 		t.Fatalf("two chunks: %v", err)
 	}
+}
+
+// ToArchive is exactly what Archive then writes, and nothing for what is archived.
+func TestToArchive(t *testing.T) {
+	f := newFixture(t, vfs.Config{}, 7)
+	need := func(when string, want uint64) {
+		t.Helper()
+		if got, err := f.s.ToArchive(testStream, f.src); err != nil || got != want {
+			t.Errorf("%s: %d bytes, %v, want %d", when, got, err, want)
+		}
+	}
+	before, err := f.s.ToArchive(testStream, f.src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, err := f.s.Archive(t.Context(), testStream, f.src)
+	if err != nil || len(refs) != 2 {
+		t.Fatalf("%+v %v", refs, err)
+	}
+	if wrote := refs[0].Artifact.Length + refs[1].Artifact.Length; before != wrote {
+		t.Errorf("%d bytes announced, %d written", before, wrote)
+	}
+	need("archived", 0)
+	f.append(3)
+	if got, err := f.s.ToArchive(testStream, f.src); err != nil || got == 0 {
+		t.Errorf("a new instance: %d %v", got, err)
+	}
+	if err := f.s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.ToArchive(testStream, f.src); err == nil {
+		t.Error("a closed store answers")
+	}
+}
+
+// An artifact that an attempt left behind is found by its hash, one that is damaged or missing
+// is not, and nothing is written. Each instance is read once.
+func TestFindArchived(t *testing.T) {
+	f := newFixture(t, vfs.Config{}, 10)
+	refs, err := f.s.Archive(t.Context(), testStream, f.src)
+	if err != nil || len(refs) != 3 {
+		t.Fatalf("%+v %v", refs, err)
+	}
+	file := func(n int) string { return f.s.dir + "/" + artifactName(refs[n].Artifact.SHA256) }
+	if err := f.s.b.Unlink(t.Context(), file(1)); err != nil {
+		t.Fatal(err)
+	}
+	d, err := f.s.b.Open(t.Context(), file(2), os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.WriteAt(t.Context(), []byte{0xff}, 150); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(d.Sync(t.Context()), d.Close(), f.s.Close()); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(t.Context(), f.s.b, f.s.cluster, f.s.closure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	all := refs[0].Artifact.Length + refs[1].Artifact.Length + refs[2].Artifact.Length
+	if got, err := s.ToArchive(testStream, f.src); err != nil || got != all {
+		t.Fatalf("before: %d %v, want %d", got, err, all)
+	}
+	src := &countingReads{OriginSource: f.src}
+	for range 2 {
+		if err := s.FindArchived(t.Context(), testStream, src); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.ToArchive(testStream, f.src); err != nil || got != all-refs[0].Artifact.Length {
+			t.Errorf("after: %d %v", got, err)
+		}
+	}
+	if src.reads != 3 {
+		t.Errorf("%d reads of 3 instances", src.reads)
+	}
+	if err := s.b.Unlink(t.Context(), file(2)); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := s.Archive(t.Context(), testStream, f.src); err != nil || !slices.Equal(again, refs) {
+		t.Errorf("%+v %v", again, err)
+	}
+}
+
+type countingReads struct {
+	*segment.OriginSource
+	reads int
+}
+
+func (c *countingReads) SealedInstance(ctx context.Context, index int) (segment.SealedInstance, error) {
+	c.reads++
+	return c.OriginSource.SealedInstance(ctx, index)
 }

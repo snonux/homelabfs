@@ -249,10 +249,24 @@ func (s *catchUpCluster) keptAll(m int, before map[string]bool) {
 	}
 }
 
+// lagOf asks daemon m for its replication-lag.
+func (s *catchUpCluster) lagOf(m int) (admin.Response, error) {
+	s.t.Helper()
+	return admin.Call(s.t.Context(), filepath.Join(s.configs[m].ControlDir, serveAdminSocket), admin.Request{Version: 1, Operation: "replication-lag"})
+}
+
 // retention is what the admin socket of daemon m answers.
 func (s *catchUpCluster) retention(m int) admin.Retention {
 	s.t.Helper()
-	response, err := admin.Call(s.t.Context(), filepath.Join(s.configs[m].ControlDir, serveAdminSocket), admin.Request{Version: 1, Operation: "replication-lag"})
+	response, err := s.lagOf(m)
+	// A daemon is READY a moment before its catch-up has the authority; until then the socket
+	// says "unavailable" (AdminReplicationLag).
+	s.await("the status", func() bool {
+		if response.Error == "replication lag unavailable" {
+			response, err = s.lagOf(m)
+		}
+		return response.Error != "replication lag unavailable"
+	})
 	if err != nil || response.ReplicationLag == nil || response.ReplicationLag.Retention == nil {
 		s.t.Fatalf("daemon %d: %+v %v", m, response, err)
 	}
@@ -325,5 +339,19 @@ func TestRetentionServeRefusedLease(t *testing.T) {
 		if o.Trims != 0 || !strings.Contains(o.Error, errNoSurvey.Error()) {
 			t.Fatalf("stream: %+v", o)
 		}
+	}
+}
+
+// The admin socket says whether the disk of the journals has room for an archive, as that disk
+// answers. How full it is depends on the machine.
+func TestRetentionServeTellsTheArchiveRoom(t *testing.T) {
+	opts := retentionServeOptions
+	opts.tick = slowTick
+	s := newCatchUpCluster(t)
+	s.run(opts)
+	var got *admin.ArchiveRoom
+	s.await("the free space", func() bool { got = s.retention(1).Archive; return got != nil })
+	if got.Total == 0 || got.Limit < min(got.Total/10, 16<<30) || got.Limit < 32<<20 || got.Error != "" || (got.State == "FULL") != (got.Free < got.Limit) {
+		t.Errorf("%+v", *got)
 	}
 }

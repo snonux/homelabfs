@@ -171,6 +171,7 @@ func (s *replicationServe) step(ctx context.Context) {
 		s.report("origin", fsapi.UUID{}, r.OriginGate())
 	}
 	s.report("writes", fsapi.UUID{}, r.SlotWait())
+	s.report("admission", fsapi.UUID{}, r.AdmissionWait())
 	s.report("answers", fsapi.UUID{}, r.AnswersFault())
 	s.reportLedger()
 	s.report("first write", fsapi.UUID{}, r.FirstWriteWait())

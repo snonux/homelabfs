@@ -143,7 +143,8 @@ func (f *Fake) stale(spec fsapi.TransactionSpec, object, srcParent, dstParent, e
 		destinationName = existing.revision
 	}
 	mismatch := func(want fsapi.ExpectedRevision, got uint64) bool { return want.Set && want.Value != got }
-	return spec.ExpectedSource.Set && spec.ExpectedSource.Value != object.id ||
+	other := func(want fsapi.ExpectedObject, got *fakeObject) bool { return want.Set && want.Value != got.id }
+	return other(spec.ExpectedSource, object) || other(spec.SourceParentObject, srcParent) || other(spec.DestinationParentObject, dstParent) ||
 		mismatch(spec.SourceParent, srcParent.revision) || mismatch(spec.SourceName, object.revision) ||
 		mismatch(spec.DestinationParent, dstParent.revision) || mismatch(spec.DestinationName, destinationName)
 }

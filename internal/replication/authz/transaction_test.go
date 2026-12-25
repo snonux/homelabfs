@@ -23,10 +23,10 @@ func transactionPayloads() (asks, answers []any) {
 	end := record.Endpoint{Volume: id(0x61), View: id(0x63), Components: []string{"a"}}
 	ask := id(0x64)
 	return []any{
-		record.TransactionExecute{Ask: ask, Original: record.OriginalRequest{Version: 1, ID: r, Operation: 1, Source: end, Destination: end, Replacement: 1}},
+		record.TransactionExecute{Ask: ask, Operation: ask, Original: record.OriginalRequest{Version: 1, ID: r, Operation: 1, Source: end, Destination: end, Replacement: 1}},
 		record.TransactionCancel{Ask: ask, ID: r},
 		record.TransactionStatus{Ask: ask, ID: r},
-		record.TransactionSession{Ask: ask, Op: record.TransactionRegister, Session: r.Session},
+		record.TransactionSession{Ask: ask, Op: record.TransactionRegister, Operations: []record.UUID{ask, r.Session.Nonce}, Session: r.Session},
 	}, []any{
 		record.TransactionAnswer{Ask: ask, ID: r, State: uint8(fsapi.RetiredID)},
 		record.TransactionSessionAnswer{Ask: ask, Session: r.Session, State: uint8(fsapi.SessionReady)},

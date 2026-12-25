@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -58,7 +59,8 @@ type outstanding struct {
 	digest    record.Hash
 	staged    bool
 	plan      fsservice.Planned
-	waited    bool // the ledger had no room for the grant; encode it again
+	waited    bool // no room for the grant, or no proof of its predecessor: encode it again
+	full      bool // it waits for room in A's stream
 	grantRaw  []byte
 	grant     record.NormalRef
 	choice    Choice
@@ -80,6 +82,10 @@ type Machine struct {
 	covered  map[record.OriginStream]record.SourceCoverage // per-stream coverage behind the visible cut
 	replaced *replacedSeed                                 // the accepted SeedReplacedA, for an identical retry
 	transfer *imported                                     // the imported placement transfer at A' (transfer_import.go)
+	gave     bool                                          // a grant went out: no second Machine under this authority (Spent)
+	runs     *runs                                         // nil: runs are disabled (run.go)
+
+	unfinished *atomic.Pointer[Unfinished] // read without the caller's lock
 }
 
 // New validates the configuration and installed authority.
@@ -100,10 +106,13 @@ func New(c Config) (*Machine, error) {
 	if c.NoEffect.Code == 0 {
 		c.NoEffect.Code = uint16(defaultNoEffect)
 	}
+	if c.Issued == nil {
+		c.Issued = new(Issued)
+	}
 	if c.Cost == (admission.Resources{}) {
 		c.Cost = admission.Resources{Operations: defaultCostOps, Workers: defaultCostWorkers}
 	}
-	return &Machine{config: c, hash: hash, queued: map[*admission.Lease]Request{}}, nil
+	return &Machine{config: c, hash: hash, queued: map[*admission.Lease]Request{}, unfinished: &atomic.Pointer[Unfinished]{}}, nil
 }
 
 // Submit queues one origin request fairly by origin peer. A duplicate
@@ -177,12 +186,13 @@ func (m *Machine) cancel(operation fsapi.UUID, by func(Request) bool) record.Can
 // not granted. Nobody waits for an answer on it any more, and a grant for a node
 // that is gone would hold the closure's one slot. The dispatched request goes
 // too while nothing of it is staged; once the view holds its candidate it stays,
-// as a granted one does. The next Step dispatches what is left.
+// as a granted one does. Runs of the session go in the same way (run.go). The next
+// Step dispatches what is left.
 func (m *Machine) Withdraw(session record.UUID) error {
 	if !session.Valid() {
 		return nil
 	}
-	var errs []error
+	errs := []error{m.withdrawRuns(session)}
 	for lease, r := range m.queued {
 		if r.Session == session {
 			delete(m.queued, lease)
@@ -209,6 +219,11 @@ func (m *Machine) Step(ctx context.Context) (Event, error) {
 	if m.poisoned {
 		return Event{}, ErrPoisoned
 	}
+	if m.stuck() {
+		if e, denied, err := m.denyBehind(ctx); denied || err != nil {
+			return e, err
+		}
+	}
 	if s := m.slot; s != nil {
 		if s.phase <= planned {
 			return m.issue(ctx)
@@ -218,11 +233,17 @@ func (m *Machine) Step(ctx context.Context) (Event, error) {
 	if e, ok, err := m.stepBarrier(ctx, nil); ok {
 		return e, err
 	}
+	if e, ok, err := m.stepRun(ctx, nil); ok {
+		return e, err
+	}
 	lease, ok := m.config.Budget.Next()
 	if !ok {
 		return Event{Kind: Idle}, nil
 	}
 	if e, ok, err := m.stepBarrier(ctx, lease); ok {
+		return e, err
+	}
+	if e, ok, err := m.stepRun(ctx, lease); ok {
 		return e, err
 	}
 	r, ok := m.queued[lease]
@@ -245,22 +266,36 @@ func (m *Machine) plan(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	p, err := m.config.Planner.Plan(ctx, o, r.Cred, r.Command, r.Wire.Operation, r.Allocation)
+	p, err := m.planned(ctx, o, r)
 	if closeErr := o.Close(); err == nil && closeErr != nil {
 		err = closeErr
 	}
 	if err != nil {
 		return err
 	}
-	serial := uint64(1)
-	if p.Cut != nil {
-		serial = p.Cut.Slot.Serial + 1
+	if m.config.Exact {
+		if err := sameIntent(r.Wire.Document, p.Mutation.Intent); err != nil {
+			return err
+		}
 	}
-	s.stage = logicalview.Stage{Slot: record.OrderedSlot{Authority: m.hash, Sequencer: m.config.Authority.Sequencer, Serial: serial}, Previous: p.Cut,
+	previous, serial := m.previous(p.Cut), uint64(1)
+	if previous != nil {
+		serial = previous.Slot.Serial + 1
+	}
+	s.stage = logicalview.Stage{Slot: record.OrderedSlot{Authority: m.hash, Sequencer: m.config.Authority.Sequencer, Serial: serial}, Previous: previous,
 		Origin: r.Wire.Origin, OriginLaunch: r.Launch, Recipient: m.recipient(r.Launch.Node), Claim: p.Claim, Intent: p.Intent, Operations: []storage.Operation{p.Operation}}
 	s.plan = p
 	s.grantRaw, s.grant, err = m.grantFrame(s.stage, r, p)
 	return err
+}
+
+// planned asks the planner. An ExactPlanner compares before it reserves the
+// operation's ID; plan compares again, whatever the planner did.
+func (m *Machine) planned(ctx context.Context, o *logicalview.Observation, r Request) (fsservice.Planned, error) {
+	if exact, ok := m.config.Planner.(ExactPlanner); ok && m.config.Exact {
+		return exact.PlanExact(ctx, o, r.Cred, r.Command, r.Wire.Operation, r.Allocation, func(planned record.Intent) error { return sameIntent(r.Wire.Document, planned) })
+	}
+	return m.config.Planner.Plan(ctx, o, r.Cred, r.Command, r.Wire.Operation, r.Allocation)
 }
 
 // deny answers a planning refusal. A refused request was never granted, so it
@@ -270,7 +305,9 @@ func (m *Machine) plan(ctx context.Context) error {
 func (m *Machine) deny(ctx context.Context, err error) (Event, error) {
 	s := m.slot
 	var code fsapi.Errno
-	if !errors.As(err, &code) || code == fsapi.OK || int(code) > maxReplyCode && code != fsapi.Busy {
+	final := errors.As(err, &code)
+	code = wireCode(code)
+	if !final || code == fsapi.OK || int(code) > maxReplyCode && code != fsapi.Busy {
 		s.phase = idle
 		return Event{}, fmt.Errorf("%s: planning: %w", errPrefix, err)
 	}
@@ -279,17 +316,30 @@ func (m *Machine) deny(ctx context.Context, err error) (Event, error) {
 		return Event{}, fmt.Errorf("%s: release denied lease: %w", errPrefix, releaseErr)
 	}
 	reply := record.RequestReply{Operation: s.request.Wire.Operation, State: replyDenied, Code: uint16(code)}
-	switch code {
+	switch code { // only DENIED has a code on the wire
 	case fsapi.Busy:
 		reply.State, reply.Code = replyBusy, 0
 	case fsapi.Unsupported:
-		reply.State = replyUnsupported
+		reply.State, reply.Code = replyUnsupported, 0
 	}
 	event := Event{Kind: Denied, Operation: reply.Operation, Code: code}
 	if err := m.config.Network.Reply(ctx, s.request.Launch, reply); err != nil {
 		return event, fmt.Errorf("%s: deny reply: %w", errPrefix, err)
 	}
 	return event, nil
+}
+
+// wireCode is the nearest code that a reply can carry for a final refusal that has
+// none on the wire (record.RequestReply ends at 15). As a transient failure it would
+// keep the head of the closure for ever, and nobody could write any more.
+func wireCode(code fsapi.Errno) fsapi.Errno {
+	switch code {
+	case fsapi.TooManyLinks:
+		return fsapi.NoSpace // a limit is reached
+	case fsapi.NameTooLong:
+		return fsapi.Invalid
+	}
+	return code
 }
 
 // issue stages the candidate (once), installs the grant and sends it.
@@ -309,13 +359,29 @@ func (m *Machine) issue(ctx context.Context) (Event, error) {
 		if s.grantRaw, s.grant, err = m.grantFrame(s.stage, s.request, s.plan); err != nil {
 			return Event{}, err
 		}
-		s.waited = false
+		s.waited, s.full = false, false
+	}
+	if s.stage.Recipient == m.config.Authority.OwnerPartner && m.runs.refusesB() {
+		if err := m.unstage(); err != nil {
+			return Event{}, err
+		}
+		return m.deny(ctx, fsapi.Unavailable)
 	}
 	if !s.staged && noRoom(m.config.Ledger, s.grantRaw) {
 		// New work waits first when the stream is full: no grant exists and
 		// nothing is staged. The request keeps the head of the queue.
 		s.waited = true
+		m.waitsForRoom(s)
 		return Event{Kind: Waiting, Operation: s.request.Wire.Operation, Slot: s.stage.Slot}, nil
+	}
+	if !s.staged && m.runs != nil {
+		if stands, err := m.planStands(ctx); err != nil {
+			s.waited = true // as below
+			m.waits(s.request.Wire.Operation)
+			return Event{}, err
+		} else if !stands {
+			return m.deny(ctx, fsapi.Busy)
+		}
 	}
 	if !s.staged {
 		digest, err := m.config.View.Stage(ctx, s.stage)
@@ -326,15 +392,24 @@ func (m *Machine) issue(ctx context.Context) (Event, error) {
 			return m.deny(ctx, err)
 		}
 		if err != nil {
+			// Above a run the proof may be missing for good. Nothing was granted or
+			// staged, so DenyWaiting may answer the request.
+			s.waited = m.runs != nil
+			m.waits(s.request.Wire.Operation)
 			return Event{}, fmt.Errorf("%s: stage candidate: %w", errPrefix, err)
 		}
 		s.digest, s.staged = digest, true
 	}
-	if err := m.install(ctx, s.grant, s.grantRaw); err != nil {
-		s.waited = errors.Is(err, segment.ErrNoRoom)
+	if err := m.counted(s.stage.Slot.Serial, func() error { return m.install(ctx, s.grant, s.grantRaw) }); err != nil {
+		if s.waited = errors.Is(err, segment.ErrNoRoom); s.waited {
+			m.waitsForRoom(s)
+		}
 		return Event{}, err
 	}
-	s.phase = granted
+	s.phase, m.gave = granted, true
+	if m.runs != nil {
+		m.runs.refusing = false
+	}
 	event := Event{Kind: Granted, Operation: s.request.Wire.Operation, Slot: s.stage.Slot, Grant: s.grant}
 	if err := m.config.Network.Grant(ctx, s.request.Launch, s.grantRaw); err != nil {
 		return event, fmt.Errorf("%s: send grant: %w", errPrefix, err)
@@ -347,10 +422,14 @@ func (m *Machine) issue(ctx context.Context) (Event, error) {
 // serializes the whole call against origin placements
 // (normalnode.SerialStream; see the StreamAllocator type comment).
 func (m *Machine) install(ctx context.Context, ref record.NormalRef, raw []byte) error {
+	return m.installIn(ctx, m.config.Ledger, ref, raw)
+}
+
+func (m *Machine) installIn(ctx context.Context, ledger Ledger, ref record.NormalRef, raw []byte) error {
 	if err := m.config.Frames.Retain(ref, raw); err != nil {
 		return fmt.Errorf("%s: retain own frame: %w", errPrefix, err)
 	}
-	if err := m.config.Ledger.Install(ctx, ref, raw); errors.Is(err, segment.ErrNoRoom) {
+	if err := ledger.Install(ctx, ref, raw); errors.Is(err, segment.ErrNoRoom) {
 		m.config.Frames.Forget(ref) // the position stays free for another frame
 		return fmt.Errorf("%s: %w", errPrefix, err)
 	} else if err != nil {

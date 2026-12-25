@@ -17,7 +17,8 @@ import (
 
 // The FreeBSD tools the helper calls, over plain files under $FAKE. vms/NAME
 // holds the end of the vm list row, "exit" is bhyve's exit status once it
-// ended. Every state-changing vm call is logged.
+// ended. Every state-changing vm call is logged. Linux and FreeBSD both run them:
+// where one lacks a tool or /proc, the stub takes what the other has.
 var stubs = map[string]string{
 	"vm": `case $1 in
 list) echo 'NAME DATASTORE LOADER CPU MEMORY VNC AUTO STATE'
@@ -42,7 +43,9 @@ esac`,
 '-ww -p 4242 -o lstart=') [ -e "$FAKE/exit" ] || cat "$FAKE/lstart" ;;
 *wchan=) [ ! -e "$FAKE/reuse-pid" ] || echo 'Tue Dec 22 10:11:13 2026' >"$FAKE/lstart"
 	echo 'kqread ' ;;
-*args=) case $(tr '\0' ' ' <"/proc/$3/cmdline") in
+*args=) if [ -e /proc/self/cmdline ]; then args=$(tr '\0' ' ' <"/proc/$3/cmdline"); else args="$(/bin/ps -ww -p "$3" -o args=) "; fi
+	case $args in
+	' ') exit 1 ;;
 	*'/pwait -v 4242 ') echo 'pwait -v 4242' ;;
 	?*) echo 'sleep 60' ;;
 	*) exit 1 ;;
@@ -65,9 +68,9 @@ esac; done
 exec /usr/bin/grep "$@"`,
 	"ls":       `[ ! -e "$FAKE/ls-fails" ] || exit 1; exec /bin/ls "$@"`,
 	"daemon":   `shift; "$@" </dev/null >/dev/null 2>&1 &`,
-	"lockf":    `[ "$1 $2 $3" = '-kn -t 2' ] || exit 64; [ -e "$4" ] || exit 69; shift 3; exec flock -o -w 2 "$@"`,
+	"lockf":    `[ "$1 $2 $3" = '-kn -t 2' ] || exit 64; [ -e "$4" ] || exit 69; [ ! -x /usr/bin/lockf ] || exec /usr/bin/lockf "$@"; shift 3; exec flock -o -w 2 "$@"`,
 	"stat":     `case $2 in %u) if grep -Fqx -- "$3" "$FAKE/foreign"; then echo 1001; else cat "$FAKE/uid"; fi ;; %u:%Op) echo 0:40700 ;; %i) echo 77 ;; *) exit 1 ;; esac`,
-	"sha256":   `sha256sum "$2" | cut -d' ' -f1`,
+	"sha256":   `[ ! -x /sbin/sha256 ] || exec /sbin/sha256 -q "$2"; sha256sum "$2" | cut -d' ' -f1`,
 	"sysrc":    `sed -n "s/^$4=\"\(.*\)\"/\1/p" "$2"`,
 	"sysctl":   `cat "$FAKE/boot"`,
 	"procstat": `printf 'PID COMM OSREL PATH\n%s bhyve 1500000 %s\n' "$2" "$(cat "$FAKE/binary")"`,
@@ -147,6 +150,18 @@ func (h *host) closing() string {
 // The supervisor is detached, so nothing else leads to it.
 func (h *host) processes() int {
 	n := 0
+	if _, err := os.Stat("/proc/self/environ"); err != nil { // FreeBSD: ps shows the environment
+		out, err := exec.Command("/bin/ps", "axwwe", "-o", "command=").Output()
+		if err != nil {
+			h.t.Errorf("ps: %v", err)
+		}
+		for line := range strings.Lines(string(out)) {
+			if strings.Contains(" "+strings.TrimSpace(line)+" ", " FAKE="+h.dir+" ") {
+				n++
+			}
+		}
+		return n
+	}
 	environs, _ := filepath.Glob("/proc/[0-9]*/environ")
 	for _, name := range environs {
 		if b, err := os.ReadFile(name); err == nil && strings.Contains("\x00"+string(b), "\x00FAKE="+h.dir+"\x00") {

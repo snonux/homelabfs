@@ -64,7 +64,7 @@ func (m *Machine) ImportTransfer(in TransferInput) error {
 		}
 		return reject(fsapi.Stale, "a different transfer was already imported")
 	}
-	if m.slot != nil || len(m.queued) != 0 || len(m.barriers) != 0 || m.barrier != nil || len(m.covered) != 0 || m.config.Ledger.Next() != 1 {
+	if m.slot != nil || len(m.queued) != 0 || len(m.barriers) != 0 || m.barrier != nil || len(m.covered) != 0 || m.config.Ledger.Next() != 1 || m.runs.any() || m.runs.gave() {
 		return reject(fsapi.Stale, "transfer import into a machine that already has history")
 	}
 	t := in.Transfer

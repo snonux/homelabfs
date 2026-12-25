@@ -20,6 +20,7 @@ type adminService struct {
 	server  *admin.Server
 	audit   *admin.AuditLog
 	metrics *metricsSampler // the metrics key, or nil
+	self    *selfReport     // nil without nfs-status and metrics
 }
 
 func (f *testFaults) toggle(ctx context.Context, fault string, enabled bool) error {
@@ -71,17 +72,22 @@ func startAdmin(ctx context.Context, c Config, l *localService, nfs func(context
 	for _, hook := range hooks {
 		hook(&config)
 	}
+	if nfs != nil || c.Metrics {
+		l.self = startSelfReport(c, l)
+	}
 	m := serveMetrics(c, &config, nil, l)
 	s, err := admin.Listen(ctx, config)
 	if err != nil {
 		m.close()
+		l.self.close()
 		return nil, err
 	}
-	return &adminService{server: s, audit: a, metrics: m}, nil
+	return &adminService{server: s, audit: a, metrics: m, self: l.self}, nil
 }
 func (a *adminService) close() error {
 	err := a.server.Close()
 	a.metrics.close()
+	a.self.close()
 	return errors.Join(err, a.audit.Close())
 }
 func adminPosition(p fsapi.Position) *admin.Position {

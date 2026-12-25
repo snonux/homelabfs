@@ -248,6 +248,11 @@ func concurrentTransition(s *concurrentState, i ConcurrentIntent, allocation fsa
 		delete(s.names, i.Source)
 		object.Nlink--
 		s.objects[id] = object
+	case "rmdir":
+		if code := concurrentRmdir(s, i, id); code != "" {
+			result.Code = code
+			return result
+		}
 	default:
 		result.Code = "unsupported"
 		return result
@@ -294,6 +299,29 @@ func concurrentCreate(s *concurrentState, i ConcurrentIntent, allocation fsapi.O
 	s.names[i.Source] = allocation
 	s.objects[allocation] = object
 	return ConcurrentResult{Status: "committed", Code: "ok", Object: allocation}
+}
+
+func concurrentRmdir(s *concurrentState, i ConcurrentIntent, id fsapi.ObjectID) string {
+	object := s.objects[id]
+	if code := concurrentMutableParent(*s, i.Source, i.Cred); code != "" {
+		return code
+	}
+	if !concurrentSticky(*s, i.Source, i.Cred) {
+		return "permission"
+	}
+	if object.Kind != fsapi.Directory {
+		return "type"
+	}
+	for name := range s.names {
+		if name.Volume == i.Source.Volume && strings.HasPrefix(name.Name, i.Source.Name+"/") {
+			return "not_empty"
+		}
+	}
+	delete(s.names, i.Source)
+	concurrentAdjustParent(s, i.Source, -1)
+	object.Nlink = 0
+	s.objects[id] = object
+	return ""
 }
 
 func concurrentNamespace(s *concurrentState, i ConcurrentIntent, id fsapi.ObjectID) string {

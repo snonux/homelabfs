@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sync/atomic"
 
@@ -11,7 +12,9 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/replication/memory"
 	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
@@ -24,6 +27,9 @@ import (
 // exception is the release of a finished slot, which writes nothing.
 type closure struct {
 	hash           record.Hash
+	spent          bool         // its Machine gave out a slot, as far as release knows (errSpent)
+	gaveRun        func() bool  // Machine.GaveRun, or it has to finish one (Machine.Unfinished)
+	restart        *restartWait // why the released closure is held for good, or nil (roleState.reset)
 	view           *logicalview.Store
 	planner        *fsservice.LogicalPlanner
 	permissions    fsservice.UnixPermissions
@@ -34,6 +40,7 @@ type closure struct {
 	answers        *admission.Lease // the memory of published (client_ledger.go), or nil
 	verifier       *verify.Verifier
 	serial         *SerialStream
+	issued         *sequencer.Issued // where the right of A counts the grants, or nil (takeGate)
 	published      *PublishedLog
 	machine        *sequencer.Machine
 	recipient      *memory.Recipient
@@ -44,6 +51,8 @@ type closure struct {
 	clients        bool // the client path: REQUESTs reach the Machine
 	ended          endedSessions
 	hold           slotHold
+	runs           *closureRuns            // the one order of writes and transactions, or nil
+	full           admissionFull           // requests denied because budget had no room
 	wish           atomic.Pointer[cutWish] // the checkpoint producer waits for a cut (client_checkpoint.go)
 }
 
@@ -84,8 +93,15 @@ func (s *roleState) build(ctx context.Context, a record.NormalAuthority) (*closu
 	if err != nil {
 		return nil, err
 	}
+	if err := s.spentErr(hash); err != nil {
+		return nil, err
+	}
 	c := &closure{hash: hash, frames: sequencer.NewFrameStore(), carrier: s.carrier(), clients: s.cfg.planner != nil}
 	c.budget = s.cfg.Budget // one budget for the view and the Machine
+	if s.cfg.runs != nil {
+		c.runs = &closureRuns{partner: a.OwnerPartner, carrier: s.cfg.Carrier.(orderCarrier), held: s.cfg.runs.held, looked: func() error { return s.order.repl.everyNodeLooked(hash) }}
+		c.runs.unasked.Store(&errNotLooked)
+	}
 	baseline, err := s.view(ctx, a, c)
 	if err == nil {
 		err = s.stream(ctx, a, c)
@@ -100,29 +116,51 @@ func (s *roleState) build(ctx context.Context, a record.NormalAuthority) (*closu
 	return c, nil
 }
 
-// view builds the committed view over A's captured baseline and its planner.
-func (s *roleState) view(ctx context.Context, a record.NormalAuthority, c *closure) (record.Hash, error) {
-	var snapshot storage.Snapshot
-	var limits storage.Limits
-	var err error
+// baseline is what the authority begins from: with runs what was recovered, else, and if
+// there was nothing before it, this node's committed state.
+func (s *roleState) baseline(ctx context.Context, a record.NormalAuthority) (storage.Snapshot, storage.Limits, record.Hash, error) {
+	if s.cfg.runs == nil {
+		return s.captured(ctx, a)
+	}
+	h, err := s.beginning(a)
+	if err != nil {
+		return storage.Snapshot{}, storage.Limits{}, record.Hash{}, err
+	}
+	if h.history == nil {
+		return s.captured(ctx, a)
+	}
+	return h.history.Images()[0], h.limits, h.history.Baseline(), nil
+}
+
+// captured captures this node's committed state, and names it.
+func (s *roleState) captured(ctx context.Context, a record.NormalAuthority) (snapshot storage.Snapshot, limits storage.Limits, hash record.Hash, err error) {
 	if ac, ok := s.cfg.Committed.(AuthorityCommitted); ok {
 		snapshot, limits, err = ac.BaselineFor(ctx, a)
 	} else {
 		snapshot, limits, err = s.cfg.Committed.Baseline(ctx)
 	}
 	if err != nil {
-		return record.Hash{}, fmt.Errorf("normalnode: committed baseline: %w", err)
+		return snapshot, limits, hash, fmt.Errorf("normalnode: committed baseline: %w", err)
 	}
-	baseline, err := baselineHash(snapshot, limits)
+	hash, err = baselineHash(snapshot, limits)
+	return snapshot, limits, hash, err
+}
+
+// view builds the committed view over A's captured baseline and its planner.
+func (s *roleState) view(ctx context.Context, a record.NormalAuthority, c *closure) (record.Hash, error) {
+	snapshot, limits, baseline, err := s.baseline(ctx, a)
 	if err != nil {
 		return record.Hash{}, err
+	}
+	if c.runs != nil {
+		c.runs.limits = limits
 	}
 	trust := s.cfg.Trust
 	if s.cfg.holds != nil {
 		c.trust = &retireTrust{inner: trust}
 		trust = c.trust
 	}
-	if c.verifier, err = verify.New(verify.Config{Authority: a, Frames: c.frames, Delegate: trust}); err != nil {
+	if c.verifier, err = verify.New(verify.Config{Authority: a, Frames: c.frames, Delegate: trust, Transactions: c.runs.verifies()}); err != nil {
 		return record.Hash{}, err
 	}
 	var generation fsapi.UUID
@@ -130,7 +168,7 @@ func (s *roleState) view(ctx context.Context, a record.NormalAuthority, c *closu
 		return record.Hash{}, err
 	}
 	limit := s.cfg.Limits
-	if c.view, err = logicalview.New(ctx, logicalview.Config{Authority: a, Generation: generation, Baseline: []storage.Snapshot{snapshot}, Budget: c.budget, Verifier: c.verifier, Limits: limit}); err != nil {
+	if c.view, err = logicalview.New(ctx, logicalview.Config{Authority: a, Generation: generation, Baseline: []storage.Snapshot{snapshot}, Budget: c.budget, Verifier: c.verifier, Domains: s.cfg.runs.inventory(), Limits: limit, NamelessEnd: s.cfg.NamelessEnd}); err != nil {
 		return record.Hash{}, fmt.Errorf("normalnode: committed view: %w", err)
 	}
 	c.permissionView = s.cfg.PermissionView
@@ -151,6 +189,14 @@ func (s *roleState) stream(ctx context.Context, a record.NormalAuthority, c *clo
 	c.source = &fencedSource{source: src}
 	if c.serial, err = serialOver(stream, next, c.source); err != nil {
 		return err
+	}
+	if err = s.takeGate(c); err != nil {
+		return err
+	}
+	if c.runs != nil {
+		if err = s.reserve(ctx, a, c); err != nil {
+			return err
+		}
 	}
 	if err = c.reserveAnswers(a); err != nil {
 		return err
@@ -173,12 +219,21 @@ func (s *roleState) sequencer(a record.NormalAuthority, c *closure, baseline rec
 	if c.trust != nil {
 		view.later = func() bool { return s.makesRoom(c) }
 	}
-	c.machine, err = sequencer.New(sequencer.Config{Authority: a, Closure: hex.EncodeToString(a.Closure[:]), Stream: c.serial.Stream(), Baseline: baseline,
-		Planner: planner, View: view, Verifier: c.verifier, Ledger: c.serial.Ledger(), Frames: c.frames, Network: c.published, Budget: c.budget})
+	config := sequencer.Config{Authority: a, Closure: hex.EncodeToString(a.Closure[:]), Stream: c.serial.Stream(), Baseline: baseline,
+		Planner: planner, View: view, Verifier: c.verifier, Ledger: c.serial.Ledger(), Frames: c.frames, Network: c.published, Budget: c.budget, Exact: c.clients, Issued: c.issued}
+	if c.runs != nil {
+		err = s.machineWithRuns(a, c, config)
+	} else {
+		c.machine, err = sequencer.New(config)
+	}
 	if err != nil {
 		return err
 	}
+	c.published.base, c.gaveRun = c.machine.Base, func() bool { return c.machine.GaveRun() || c.machine.Unfinished() != nil }
 	m := memory.Config{Self: s.local, Authority: a, Baseline: baseline, Limits: s.memoryLimits(), Stream: memoryStream{c.serial, s.local}}
+	if c.runs != nil {
+		m.OneOrder = c.runs.order
+	}
 	if s.cfg.holds != nil {
 		c.copies = &ownCopies{self: s.local, holds: s.cfg.holds}
 		m.Coverage = c.copies
@@ -189,7 +244,7 @@ func (s *roleState) sequencer(a record.NormalAuthority, c *closure, baseline rec
 
 // readConfig serves reads from the same committed view the Machine feeds.
 func (c *closure) readConfig() sequencer.ReadConfig {
-	return sequencer.ReadConfig{View: c.view, Observer: c.planner, PermissionView: c.permissionView, Permissions: c.permissions, History: c.published}
+	return sequencer.ReadConfig{View: c.view, Observer: c.planner, PermissionView: c.permissionView, Permissions: c.permissions, History: c.published, Base: c.machine.Base(), Unfinished: c.machine.Unfinished, Admit: c.serial.enter}
 }
 
 func originStream(a record.NormalAuthority, node, journal fsapi.UUID) record.OriginStream {
@@ -232,6 +287,7 @@ func (c *closure) pump(ctx context.Context, own record.UUID) (sequencer.Event, e
 		if e.Kind == sequencer.Idle || e.Kind == sequencer.Waiting {
 			return e, nil
 		}
+		c.runs.stepped()
 	}
 	return e, nil
 }
@@ -247,17 +303,24 @@ func (s *roleState) buildOrigin(a record.NormalAuthority, hash record.Hash, sess
 	s.origin.release()
 	var source *fencedSource
 	cfg := origin.Config{Authority: a, Stream: originStream(a, s.local.Node, s.cfg.Journal), Launch: s.local, Session: session, Peer: s.carrier(), Resume: s.cfg.planner != nil}
+	if s.cfg.rights != nil { // else Right stays nil, and nobody is asked
+		right, err := s.rights[hash].of(fence.OriginChoice)
+		if err != nil {
+			return err
+		}
+		cfg.Right = right
+	}
 	if s.local == a.Sequencer {
 		if s.closure == nil || s.closure.hash != hash {
 			return fmt.Errorf("%w: owner origin without A's closure", ErrNotReady)
 		}
-		cfg.Shared = s.closure.serial
+		cfg.Shared = ownerStream{s.closure.serial}
 	} else {
 		src, next, err := s.cfg.Journals.Open(context.Background(), cfg.Stream)
 		if err != nil {
 			return fmt.Errorf("normalnode: origin journal: %w", err)
 		}
-		source = &fencedSource{source: src}
+		source = &fencedSource{source: src, room: s.cfg.room}
 		if _, shared := src.(*SharedJournal); shared {
 			serial, err := serialOver(cfg.Stream, next, source)
 			if err != nil {
@@ -283,13 +346,22 @@ func (s *roleState) buildOrigin(a record.NormalAuthority, hash record.Hash, sess
 type fencedSource struct {
 	source origin.Source
 	fenced atomic.Bool
+
+	// room is asked before this node's origin asks for a grant, nil on A's own source.
+	// expected are the grants that may still come. The origin's lock guards it.
+	room     *diskRoom
+	expected int
 }
 
 func (f *fencedSource) Append(ctx context.Context, frame []byte) (record.NormalRef, error) {
 	if f.fenced.Load() {
 		return record.NormalRef{}, fmt.Errorf("%w: journal of a released role", ErrNotReady)
 	}
-	return f.source.Append(ctx, frame)
+	ref, err := f.source.Append(ctx, frame)
+	if err == nil && f.room != nil && ref.Kind == record.NormalFragmentKind && f.expected > 0 {
+		f.expected-- // as the source counts
+	}
+	return ref, err
 }
 
 // Admits forwards sequencer.Admitter.
@@ -300,11 +372,33 @@ func (f *fencedSource) Admits(frame []byte) error {
 	return nil
 }
 
-// ExpectGrants forwards origin.GrantRoom.
-func (f *fencedSource) ExpectGrants(n int) error {
-	if g, ok := f.source.(origin.GrantRoom); ok {
-		return g.ExpectGrants(n)
+// KeepRun forwards sequencer.Reserver.
+func (f *fencedSource) KeepRun(room segment.RunRoom) (func(), error) {
+	if f.fenced.Load() {
+		return nil, fmt.Errorf("%w: journal of a released role", ErrNotReady)
 	}
+	if r, ok := f.source.(sequencer.Reserver); ok {
+		return r.KeepRun(room)
+	}
+	return nil, fmt.Errorf("normalnode: a journal that keeps no room for runs: %w", segment.ErrNeverFits)
+}
+
+// ExpectGrants forwards origin.GrantRoom, unless one grant more is below the write floor of
+// this node's disk. That is before the request is sent, so nobody opens a slot for it.
+func (f *fencedSource) ExpectGrants(n int) error {
+	if n > f.expected {
+		if err := f.room.begin(context.Background(), n); errors.Is(err, fsapi.NoSpace) {
+			return fmt.Errorf("%w: %w", segment.ErrNoRoom, err)
+		} else if err != nil {
+			return err
+		}
+	}
+	if g, ok := f.source.(origin.GrantRoom); ok {
+		if err := g.ExpectGrants(n); err != nil {
+			return err
+		}
+	}
+	f.expected = n
 	return nil
 }
 
@@ -318,6 +412,7 @@ func (c *closure) release() bool {
 	if c == nil {
 		return true
 	}
+	c.runs.close() // before the lock, which it takes
 	if c.serial != nil {
 		c.serial.mu.Lock() // no Machine call or origin placement is running
 		defer c.serial.mu.Unlock()
@@ -325,6 +420,9 @@ func (c *closure) release() bool {
 	if c.source != nil {
 		c.source.fenced.Store(true)
 	}
+	c.runs.letTrim()
+	// Under the lock and behind the fence: this Machine gives out nothing more.
+	c.spent = c.spent || c.machine != nil && c.machine.Spent()
 	if c.view != nil && c.view.Close() != nil {
 		return false
 	}
@@ -359,23 +457,33 @@ func (b *boundOrigin) release() {
 // claims, which only retirement against a verified durable replacement may
 // release, RC/W) is held: fenced, unreachable, its reservation still
 // counted, and retried on every later reset. It is never dropped silently. One that
-// published anything leaves gone behind, whether it closed or not.
+// published an ordinary write leaves gone behind, whether it closed or not. The cut of a
+// transaction does not: with runs the next authority begins from what the recovery proves
+// of the disks, not from an empty view (answers.wrote).
 func (s *roleState) reset(keep record.Hash) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.origin.release()
 	s.origin = nil
+	s.unwatch()
 	if s.closure != nil && (keep == (record.Hash{}) || s.closure.hash != keep) {
 		s.held = append(s.held, s.closure)
 		s.closure = nil
 	}
+	if s.closure == nil {
+		s.order.end.Store(nil)
+	}
 	kept := s.held[:0]
 	for _, c := range s.held {
 		closed := c.release() // it waits for a publication that runs
-		if _, ok := c.published.Newest(); ok {
+		if c.spent {
+			s.spend(c.hash)
+		}
+		if c.published.wrote() {
 			s.gone = true
 		}
 		if !closed {
+			c.restart = c.runs.reserved(c.hash) // after release, which has the stream lock
 			kept = append(kept, c)
 		}
 	}
@@ -386,10 +494,16 @@ func (s *roleState) reset(keep record.Hash) {
 // errHeld refuses a new closure while a released one is still held.
 var errHeld = fmt.Errorf("normalnode: A's released closure still retains published claims; retirement is RC/W: %w", fsapi.Busy)
 
-// heldErr reports whether a released closure is still held.
+// heldErr reports whether a released closure is still held. One whose view a transaction
+// keeps says so (restartWait): a retirement gives the others back, and nothing gives that one.
 func (s *roleState) heldErr() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for _, c := range s.held {
+		if c.restart != nil {
+			return c.restart
+		}
+	}
 	if len(s.held) > 0 {
 		return errHeld
 	}
@@ -402,6 +516,30 @@ func (s *roleState) heldErr() error {
 // view closes, and the check of the disk (CheckEarlierData) lets the same authority pass.
 // It holds until a view can be restored from a checkpoint (6e).
 var errGone = fmt.Errorf("normalnode: A's view of this lifetime has published and is gone; another would start empty over its data: %w", fsapi.Busy)
+
+// errSpent refuses a second Machine under an authority whose first one gave out a slot,
+// a run's included, or may have (Machine.Spent; C4 of the review of r15 slice 4a): it
+// would give serial 1 again. Only a new authority goes on. Unlike errGone it also knows a
+// slot that was never published.
+var errSpent = fmt.Errorf("normalnode: A's Machine of this authority gave out a slot and is gone; another would give the same serials again: %w", fsapi.Busy)
+
+// spend remembers an authority whose Machine is gone, for the life of the process. The
+// caller holds mu.
+func (s *roleState) spend(hash record.Hash) {
+	if s.spent == nil {
+		s.spent = map[record.Hash]bool{}
+	}
+	s.spent[hash] = true
+}
+
+func (s *roleState) spentErr(hash record.Hash) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.spent[hash] {
+		return errSpent
+	}
+	return nil
+}
 
 // secondErr reports why A builds no view now. An exit does not ask it (heldErr).
 func (s *roleState) secondErr() error {

@@ -38,6 +38,17 @@ type TransactionHistory struct {
 	images      []storage.Snapshot
 }
 
+// Baseline is what the successor's Order and memory roles bind, see
+// origintxn.Recovered.Baseline.
+func (h *TransactionHistory) Baseline() record.Hash { return h.recovered.Baseline() }
+
+// Generation is the least Base of the successor's Order.
+func (h *TransactionHistory) Generation() uint64 { return h.recovered.Generation() }
+
+// Unledgered lists the authorities of which nobody had the sequencer's ledger, see
+// origintxn.Recovered.Unledgered: the operator must hear of each.
+func (h *TransactionHistory) Unledgered() []record.Hash { return h.recovered.Unledgered() }
+
 // RecoverTransactions reads the closure's whole transaction history and builds
 // the images its successor serves: the first baseline with every finished
 // commit replayed in the closure's order. It decides nothing. fsapi.Unavailable
@@ -165,9 +176,6 @@ func ResumeTransactionService(c TransactionConfig, h *TransactionHistory) (*Tran
 		} else if held {
 			return nil, fmt.Errorf("%w: the transaction log holds a history of this authority already", fsapi.Stale)
 		}
-		if err := claimOrder(c.View); err != nil { // first: nothing changes the images from here on
-			return nil, err
-		}
 		if err := h.serves(cfg.Planner.(*transactionPlanner)); err != nil {
 			return nil, err
 		}
@@ -214,15 +222,11 @@ func (s *TransactionService) adopt(h *TransactionHistory) error {
 	for _, id := range h.recovered.Operations() {
 		s.origin.Own(id)
 	}
+	s.earlier = map[fsapi.SessionID]bool{}
 	for _, id := range h.recovered.Sessions() {
-		s.sessions[id] = nil
+		s.sessions[id], s.earlier[id] = nil, true
 	}
-	s.affinity = h.recovered.Affine()
-	if len(s.sessions) > 0 && !s.affinity {
-		if err := s.publishAffinity(); err != nil {
-			return err
-		}
-	}
+	s.affinity = h.recovered.Affine() // else see missingAffinity
 	for _, t := range h.recovered.Transactions() {
 		original, err := originalRequest(t.Original)
 		if err != nil {
@@ -234,7 +238,7 @@ func (s *TransactionService) adopt(h *TransactionHistory) error {
 		if s.unusable(t.ID.Request) {
 			continue
 		}
-		r := &transactionRequest{original: original}
+		r := &transactionRequest{recovered: true, original: original}
 		s.requests[t.ID.Request], s.open[t.ID.Request] = r, r
 	}
 	s.resumed = make(chan struct{})
@@ -257,7 +261,8 @@ func (s *TransactionService) Resume() {
 // Resumed closes once every recovered session, the affinity and the open
 // transaction are protected under this service's own authority. Until then
 // requests of a session not yet protected again are answered INDETERMINATE. It
-// stays open if the service fails first; see Err.
+// stays open if the service fails first (see Err), and if the Order takes the first run
+// back: then only the next authority can go on.
 func (s *TransactionService) Resumed() <-chan struct{} { return s.resumed }
 
 // settleResumption runs under mu, whenever the exchange has come to rest.
@@ -280,7 +285,7 @@ func (s *TransactionService) protected() bool {
 			return false
 		}
 	}
-	return !s.affinity || s.seq.AffinityOpen()
+	return len(s.sessions) == 0 || s.seq.AffinityOpen()
 }
 
 // originalRequest is the inverse of the journal's canonical request bytes.
@@ -297,8 +302,12 @@ func originalRequest(r record.OriginalRequest) (fsapi.OriginalRequest, error) {
 	spec := fsapi.TransactionSpec{Version: r.Version, ID: r.ID, Operation: fsapi.NamespaceOperation(r.Operation), Source: endpoint(r.Source), Destination: endpoint(r.Destination),
 		Replacement: fsapi.ReplacementPolicy(r.Replacement), SourceParent: revision(r.SourceParent), SourceName: revision(r.SourceName),
 		DestinationParent: revision(r.DestinationParent), DestinationName: revision(r.DestinationName)}
-	if r.ExpectedSource != nil {
-		spec.ExpectedSource = fsapi.ExpectedObject{Set: true, Value: *r.ExpectedSource}
+	object := func(v *fsapi.ObjectID) fsapi.ExpectedObject {
+		if v == nil {
+			return fsapi.ExpectedObject{}
+		}
+		return fsapi.ExpectedObject{Set: true, Value: *v}
 	}
+	spec.ExpectedSource, spec.SourceParentObject, spec.DestinationParentObject = object(r.ExpectedSource), object(r.SourceParentObject), object(r.DestinationParentObject)
 	return fsapi.NewOriginalRequest(spec)
 }

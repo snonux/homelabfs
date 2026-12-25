@@ -60,11 +60,20 @@ type Planner interface {
 	Plan(ctx context.Context, o *logicalview.Observation, cred fsapi.Cred, c fsapi.Command, claim fsapi.UUID, allocation fsapi.ObjectID) (fsservice.Planned, error)
 }
 
+// ExactPlanner is a Planner that lets Config.Exact compare the planned intent before
+// the plan reserves the operation's ID. *fsservice.LogicalPlanner implements it.
+type ExactPlanner interface {
+	Planner
+	PlanExact(ctx context.Context, o *logicalview.Observation, cred fsapi.Cred, c fsapi.Command, claim fsapi.UUID, allocation fsapi.ObjectID, same func(record.Intent) error) (fsservice.Planned, error)
+}
+
 // View is the committed logical view of the closure. *logicalview.Store
 // implements it. The machine is its only mutator.
 type View interface {
 	Begin(context.Context) (*logicalview.Observation, error)
 	Stage(context.Context, logicalview.Stage) (record.Hash, error)
+	// Unstage drops a staged candidate that got no grant.
+	Unstage(claim fsapi.UUID, digest record.Hash) error
 	Select(context.Context, logicalview.Evidence) error
 	Publish(context.Context, logicalview.Evidence) error
 }
@@ -106,6 +115,11 @@ type Network interface {
 // result a DECLINE resolves to. Budget queues mutating requests of this
 // closure; the machine must be its only Enqueue caller. Cost is charged per
 // queued request (zero selects one worker and one operation).
+//
+// Exact says that every request document carries the whole intent, so that A
+// selects the metadata alone. A plan with another intent is then denied before
+// the grant (sameIntent). Without it A may resolve more than O could know, such
+// as the offset of an append, and nothing is compared.
 type Config struct {
 	Authority record.NormalAuthority
 	Closure   string
@@ -120,6 +134,8 @@ type Config struct {
 	Network   Network
 	Budget    *admission.Budget
 	Cost      admission.Resources
+	Exact     bool
+	Issued    *Issued // of the authority in this launch; nil: a count that nobody reads
 }
 
 // Request is one immutable origin submission (REQUEST O -> A). Wire is the
@@ -163,6 +179,7 @@ const (
 	Denied                                // Denied: the request was refused before any grant.
 	BarrierIssued                         // BarrierIssued: a barrier captured the cut and was sent to O.
 	BarrierCompleted                      // BarrierCompleted: a barrier was answered without a frame.
+	RunStarted                            // RunStarted: a run has the closure; the phase engine goes on (run.go).
 )
 
 // Event reports one Step. Code is set for Denied and a refused barrier; Slot

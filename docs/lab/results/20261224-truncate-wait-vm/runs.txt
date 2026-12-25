@@ -1,0 +1,10 @@
+64 MiB, truncate false: the truncate itself 0s, the commit 171.098666ms, the longest of 2 writes beside it 170.866812ms, 0 reached the hard limit
+64 MiB, truncate true: the truncate itself 7.725754ms, the commit 53.794583ms, the longest of 3 writes beside it 47.51917ms, 0 reached the hard limit
+64 MiB, truncate false: the truncate itself 0s, the commit 70.497187ms, the longest of 2 writes beside it 68.891289ms, 0 reached the hard limit
+64 MiB, truncate true: the truncate itself 9.152392ms, the commit 68.581971ms, the longest of 3 writes beside it 54.143129ms, 0 reached the hard limit
+64 MiB, truncate false: the truncate itself 0s, the commit 66.580607ms, the longest of 2 writes beside it 66.28807ms, 0 reached the hard limit
+64 MiB, truncate true: the truncate itself 4.799679ms, the commit 67.62482ms, the longest of 3 writes beside it 54.718431ms, 0 reached the hard limit
+64 MiB, truncate false: the truncate itself 0s, the commit 57.941245ms, the longest of 2 writes beside it 57.849829ms, 0 reached the hard limit
+64 MiB, truncate true: the truncate itself 5.545039ms, the commit 62.288409ms, the longest of 3 writes beside it 52.327399ms, 0 reached the hard limit
+64 MiB, truncate false: the truncate itself 0s, the commit 57.644397ms, the longest of 2 writes beside it 57.540174ms, 0 reached the hard limit
+64 MiB, truncate true: the truncate itself 4.629773ms, the commit 284.893066ms, the longest of 2 writes beside it 229.634403ms, 0 reached the hard limit

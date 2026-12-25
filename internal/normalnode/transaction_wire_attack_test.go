@@ -15,7 +15,7 @@ import (
 func attackAnswers(seed uint64) []any {
 	id := transactionAsks(seed)[1].(record.TransactionCancel).ID
 	return []any{
-		record.TransactionAnswer{Ask: sim.UUID(seed, "ask/execute"), ID: id, State: uint8(fsapi.Rejected), Code: uint8(fsapi.UnknownID)},
+		record.TransactionAnswer{Ask: sim.UUID(seed, "ask/execute"), ID: id, State: uint8(fsapi.Rejected), Code: uint8(fsapi.ResourceLimit)},
 		record.TransactionSessionAnswer{Ask: sim.UUID(seed, "ask/session"), Session: id.Session, State: uint8(fsapi.SessionClosed)},
 		record.TransactionRefusal{Ask: sim.UUID(seed, "ask/execute"), Kind: 40, Reason: record.TransactionNoService},
 	}
@@ -134,14 +134,14 @@ func TestAttackRefusalThatCannotLeave(t *testing.T) {
 	admitTransactions(w, roleA, roleB, roleC)
 	n.open(roleA, roleB)
 	ac := n.open(roleA, roleC)
-	n.refuse = func(f transport.Frame) error {
+	n.refuse.set(func(f transport.Frame) error {
 		if c, err := record.DecodeControl(f.Body); err == nil {
 			if _, is := c.Payload.(record.TransactionRefusal); is {
 				return fsapi.Busy
 			}
 		}
 		return nil
-	}
+	})
 	if err := n.send(roleC, roleA, transactionAsks(65)[0]); err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestAttackRefusalThatCannotLeave(t *testing.T) {
 	if len(n.observed()) != 0 || w.nodes[roleA].r.SessionReady(ac) {
 		t.Fatalf("observed %v, READY %v", n.observed(), w.nodes[roleA].r.SessionReady(ac))
 	}
-	n.refuse = nil
+	n.refuse.set(nil)
 	n.open(roleA, roleC)
 	if err := n.send(roleC, roleA, transactionAsks(65)[0]); err != nil {
 		t.Fatal(err)

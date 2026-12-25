@@ -18,6 +18,7 @@ var reasonOf = map[selection.Reason]evidence.WaitReason{
 	selection.ReasonMissingReport:     evidence.MissingReport,
 	selection.ReasonUnknownSource:     evidence.MissingSource,
 	selection.ReasonUnknownDependency: evidence.MissingDependency,
+	selection.ReasonDoubtfulDisk:      evidence.MissingReport,
 	selection.ReasonUnknownChoice:     evidence.UncertainResult,
 }
 

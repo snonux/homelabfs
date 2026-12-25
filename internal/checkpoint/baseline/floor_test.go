@@ -131,8 +131,8 @@ func TestReceiptFloorInBaselineAndRestore(t *testing.T) {
 		}
 	}
 	unknown := slices.Clone(raw)
-	binary.BigEndian.PutUint32(unknown[len(magic):], 4)
-	if _, err := Decode(m, unknown); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "unknown version 4") {
+	binary.BigEndian.PutUint32(unknown[len(magic):], 5)
+	if _, err := Decode(m, unknown); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "unknown version 5") {
 		t.Fatal(err)
 	}
 	if _, err := b.Restore(t.Context(), logicalview.Config{}, nil); !errors.Is(err, ErrNeedsLedger) {

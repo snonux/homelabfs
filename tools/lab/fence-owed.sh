@@ -23,12 +23,22 @@
 # names itself in the file (its run is OTHER_RUN). It owes no finish. What it owes
 # is what its own journal shows done and not undone (journal_debt, review round 2),
 # whatever its line says; ", owes nothing" is written only when that is nothing.
+#
+# A canary (task rk5, CN3 of docs/design/Canary-plan.md) is a run named
+# canary-YYYYMMDD-rN. Its driver takes this lock as a gate does and names itself
+# in the file, so a canary, a gate, a window, a fence run and a power cut run
+# keep each other out. It is known by its name alone. From the first step in its
+# journal until its cleanup writes "undone" it owes that cleanup (CANARY_CHANGES):
+# a canary lives for a day, and nothing else may take the lab meanwhile. Its way
+# out is the cleanup of the driver's copy in its own folder (undo_command). The
+# lines of the other kinds are read and written as before.
 
 LOCK=$HOME/.hfs-fence.lock # one driver per workstation user, whatever the run or checkout
 # shellcheck disable=SC2088 # written into the evidence as it is
 TILDE='~/'
 RUN_NAME='(fence|power-cut|guest-vm)-([0-9]{8})-r([0-9]{1,2})'
-OTHER_RUN='nfs7-[0-9]{8}-r[0-9]{1,3}' # no group: LOCK_LINE's groups keep their numbers
+# No group: LOCK_LINE's groups keep their numbers. Both stand inside one there.
+OTHER_RUN='nfs7-[0-9]{8}-r[0-9]{1,3}|canary-[0-9]{8}-r[0-9]{1,3}'
 # Groups: 2 run, 6 action, 7 dry run, 8 what is owed, 9 its run, 13 owes nothing, 14 folder.
 LOCK_LINE="^(pid [0-9]+, ($RUN_NAME|$OTHER_RUN) ([A-Za-z0-9-]+)( \(dry run\))? since [^ ]+|owes a (finish|rollback|cleanup): (\?|$RUN_NAME|$OTHER_RUN))(, owes nothing)?, log (/.+)/[A-Za-z0-9.-]+\$"
 SINCE=''
@@ -79,17 +89,20 @@ lock_lines() {
 # ended owing nothing (the mark was written from its journal) may take its folder
 # away, as a fence run may (review round 3, H6); while the folder is there, its
 # journal decides. The kept form "owes a rollback" is a window's, "owes a
-# cleanup" a gate's.
+# cleanup" a gate's or a canary's. A canary is one by its name, whatever its
+# line or folder say: its way is its cleanup, after a person's close N or look.
 line_kind() {
 	local run=${BASH_REMATCH[2]}${BASH_REMATCH[9]} act=${BASH_REMATCH[6]}${BASH_REMATCH[7]}${BASH_REMATCH[8]} ended=${BASH_REMATCH[13]} d=${BASH_REMATCH[14]} kind
-	if [[ $run == nfs7-* ]]; then
+	if [[ $run == nfs7-* || $run == canary-* ]]; then
 		kind=nothing
-		if [ -z "$ended" ] || [ -e "$d" ] || [ -L "$d" ]; then kind=$(journal_debt "$d" | sed -n 's/^way //p'); fi
+		if [ -z "$ended" ] || [ -e "$d" ] || [ -L "$d" ]; then kind=$(journal_debt "$d" "$run" | sed -n 's/^way //p'); fi
 		# A gate by its line, or by its folder: close-line's line takes a gate's place.
 		[ ! -e "$d/reviewed/tools/lab/guestgate.sh" ] || act=gate-$act
-		case $act:$kind in
-		gate-*:rollback | gate-*:w9 | cleanup:rollback | cleanup:w9) kind=cleanup ;;
-		gate-*:?* | cleanup:?*) [ "$kind" = nothing ] || kind=cleanup-$kind ;; # a gate's close N or look
+		case $run:$act:$kind in
+		canary-*:*:close\ * | canary-*:*:look) kind=cleanup-$kind ;;
+		canary-*:*:?*) [ "$kind" = nothing ] || kind=cleanup ;;
+		*:gate-*:rollback | *:gate-*:w9 | *:cleanup:rollback | *:cleanup:w9) kind=cleanup ;;
+		*:gate-*:?* | *:cleanup:?*) [ "$kind" = nothing ] || kind=cleanup-$kind ;; # a gate's close N or look
 		esac
 		kind=${kind:-nothing}
 	elif [ -n "$ended" ]; then
@@ -108,6 +121,12 @@ line_kind() {
 # one by one. A volume's intent has no result in every step (W4): it is a change,
 # never a step that was cut off; a step's is, until its result.
 CHANGES='^(W1a|W3|W4|W5c|W6|W7|W8|undo-w3|vol .+|stage-f3|jail|net|stage-rocky|stage-gate)$'
+# A canary's: every step. Its driver is not written yet (CN5), so no list of its
+# steps can be right, and a step that this file does not know must not read as
+# "nothing owed". Its preflight (W0) changes nothing, as a window's. Only
+# "undone" settles a canary (review of rk5, R1): a step of its own that is
+# called W9, undo-w3, guest0-started or rocky-conf-w0 is a step like any other.
+CANARY_CHANGES='.'
 # rocky: 2 stopped by this run, 1 its start began and nothing proved it, 0 up:
 # its start ended, or the driver saw it running (rocky-seen-running), or a
 # rollback passed. conf: rocky.conf holds W3's NIC (a rollback put W0's back:
@@ -125,14 +144,14 @@ function settle() { split("", cut); split("", open); guest = 0; conf = 0 }
 { k = ($3 == "vol" || $3 == "attempt") ? $3 " " $4 : $3; ok = $4 == "rc=0" }
 $2 == "closed-by-hand" && $3 == "line" { delete bad[$4]; next }
 $2 == "undone" { settle(); rocky = 0; next }
-$2 == "result" && (k == "W9" || k == "undo-w3") && ok { settle(); undo = 0; next }
+$2 == "result" && (k == "W9" || k == "undo-w3") && ok && !canary { settle(); undo = 0; next }
 $2 == "rocky-seen-running" { rocky = 0; next }
 $2 == "intent" && k == "rocky-stopped" { rocky = 2; next }
 $2 == "intent" && k == "rocky-started" { rocky = 1; next }
 $2 == "result" && k == "rocky-started" && ok { rocky = 0; next }
-$2 == "intent" && k == "guest0-started" { guest = 1; next }
-$2 == "result" && k == "guest0-started" { guest = 0; next }
-$2 == "result" && k == "rocky-conf-w0" && ok { conf = 0; next }
+$2 == "intent" && k == "guest0-started" && !canary { guest = 1; next }
+$2 == "result" && k == "guest0-started" && !canary { guest = 0; next }
+$2 == "result" && k == "rocky-conf-w0" && ok && !canary { conf = 0; next }
 $2 == "intent" && k != "W0" { if (k !~ /^vol /) cut[k] = 1; if (k ~ changes) open[k] = 1; if (k == "W3") conf = 1; if (k == "undo-w3") undo = 1; next }
 $2 == "result" { delete cut[k] }
 END {
@@ -144,31 +163,37 @@ END {
 	for (k in open) if (!(k in cut)) debt("open " k)
 	if (n) print "way " (first ? "close " first : undo ? "undo-w3" : (conf && !rocky) ? "w9" : "rollback")
 }'
-# journal_debt DIR: what the journal of the NFS7 window or guest gate in DIR shows
+# journal_debt DIR [RUN]: what the journal of the NFS7 window, guest gate or
+# canary (RUN names one: CANARY_CHANGES) in DIR shows
 # done and not undone, one line each (rocky stopped, rocky starting, cut STEP: it
 # began and has no result, open WHAT, line N: no journal line, unread WHY), then
 # "way KIND" (JOURNAL_AWK). Nothing: it owes nothing. What cannot be read is a
 # debt; with no journal to read, the way is "look": a person finds the folder or
 # the journal (no command can run without it). A folder without a journal did
-# nothing (the first intent makes it), as long as its state names no step but W0.
+# nothing (the first intent makes it), as long as its state names no step but W0;
+# with such a step a missing journal, and an empty one (R2), is a debt.
 journal_debt() {
-	local j=$1/journal
+	local j=$1/journal changes=$CHANGES canary=0
+	[[ ${2-} != canary-* ]] || changes=$CANARY_CHANGES canary=1
 	if ! { [ -d "$1" ] && [ -r "$1" ] && [ -x "$1" ]; }; then
 		printf '%s\n' "unread its folder $1 is not there or cannot be read" 'way look'
 	elif [ ! -e "$j" ] && [ ! -L "$j" ]; then
 		no_step_ran "$1" || printf '%s\n' "unread $j is missing, but a step ran" 'way look'
 	elif [ ! -f "$j" ] || [ ! -r "$j" ]; then
 		printf '%s\n' "unread $j cannot be read" 'way look'
+	elif [ ! -s "$j" ] && ! no_step_ran "$1"; then
+		# What a crash of this machine leaves before the first lines are on its disk.
+		printf '%s\n' "unread $j is empty, but a step ran" 'way look'
 	else
-		tr '\0' '?' <"$j" | awk -v changes="$CHANGES" "$JOURNAL_AWK" | LC_ALL=C sort
+		tr '\0' '?' <"$j" | awk -v changes="$changes" -v canary="$canary" "$JOURNAL_AWK" | LC_ALL=C sort
 	fi
 }
 no_step_ran() {
 	[ ! -e "$1/state.json" ] || python3 -c 'import json,sys; sys.exit(any(k != "W0" for k in json.load(open(sys.argv[1]))))' "$1/state.json" 2>/dev/null
 }
-# debt_text DIR: journal_debt in words.
+# debt_text DIR [RUN]: journal_debt in words.
 debt_text() {
-	journal_debt "$1" | sed -n 's/^rocky stopped$/Rocky is stopped by this run and not started since/p
+	journal_debt "$1" "${2-}" | sed -n 's/^rocky stopped$/Rocky is stopped by this run and not started since/p
 		s/^rocky starting$/its start of Rocky began and nothing proves it/p
 		s/^cut \(.*\)$/\1 was cut off/p; s/^open \(.*\)$/\1 is not undone/p; s/^unread //p
 		s/^line \(.*\)$/line \1 is no journal line (cut by a full disk?)/p' | paste -sd ';' - | sed 's/;/; /g'
@@ -240,12 +265,14 @@ finish_command() {
 }
 # undo_command KIND RUN DIR: the way out (line_kind) as a command that works from
 # any directory. A gate's runs from the copy its plan made: its cleanup never
-# starts a VM. A window's needs a checkout that can start Rocky (checkout_for).
+# starts a VM. A canary's likewise, from its driver's copy (canary-window.sh,
+# CN5). A window's needs a checkout that can start Rocky (checkout_for).
 undo_command() {
-	local at
+	local at driver
+	if [[ $2 == canary-* ]]; then driver='canary-window.sh'; else driver='guestgate.sh'; fi
 	case $1 in
 	cleanup)
-		printf '%q/reviewed/tools/lab/guestgate.sh cleanup --run %s --evidence %q --apply\n' "$3" "$2" "$3"
+		printf '%q/reviewed/tools/lab/%s cleanup --run %s --evidence %q --apply\n' "$3" "$driver" "$2" "$3"
 		return
 		;;
 	look)
@@ -280,8 +307,14 @@ undo_from() {
 	f=$(sed -n 's/^[^ ]* undo-w3-from \(nfs7-[0-9]*-r[0-9]*\)$/\1/p' "$1/journal" 2>/dev/null | tail -n 1)
 	echo "${f:-<the run whose W3 it undoes>}"
 }
-# way_word KIND: as owed names it.
-way_word() { case $1 in w9 | cleanup) echo CLEANUP ;; undo-w3) echo UNDO-W3 ;; close\ *) echo CLOSE-LINE ;; *) echo ROLLBACK ;; esac; }
+# way_word KIND [RUN]: as owed names it. A canary (RUN) has no rollback: what is
+# not a person's close-line is its cleanup, a lost folder too.
+way_word() {
+	case $1 in w9 | cleanup) echo CLEANUP ;; undo-w3) echo UNDO-W3 ;; close\ *) echo CLOSE-LINE ;; *)
+		if [[ ${2-} == canary-* ]]; then echo CLEANUP; else echo ROLLBACK; fi
+		;;
+	esac
+}
 # own_line RUN DIR: an NFS7 window's or a gate's line of this driver's own folder:
 # no debt to it, and its new line takes its place. The folder only: a second
 # folder of the same run name is another journal and does not settle the first
@@ -310,7 +343,7 @@ owing() {
 		elif [[ $why =~ ^(rollback|w9|undo-w3|cleanup|(cleanup-)?(look|close\ [0-9]+))$ ]]; then
 			if ! own_line "$run" "$d"; then
 				why=${why#cleanup-}
-				say "OWES $(way_word "$why") $run (its journal $d/journal: $(debt_text "$d")): $(undo_command "$why" "$run" "$d")"
+				say "OWES $(way_word "$why" "$run") $run (its journal $d/journal: $(debt_text "$d" "$run")): $(undo_command "$why" "$run" "$d")"
 			fi
 		elif [ ! -d "$d" ]; then
 			say "OWES FINISH $run (its folder $d is not there, so nothing says whether Rocky is down). Look for it on another branch (git log --all --oneline -- $d), in git stash list, or in another checkout that was moved; bring it back, then run owed again"
@@ -371,8 +404,8 @@ lock_closed() { [ -z "${LOCK_FD-}" ] || exec {LOCK_FD}>&-; }
 # the lock. Every run that owes stays named, and so does what could not be read
 # or found: its folder may go away, or was away already. At the end of a run
 # that owes nothing any more the line says so: then its folder may go. end: a
-# fence run, by its state; ended: an NFS7 window or a gate, by its journal
-# (journal_debt), never by the step that ended. An NFS7 window's or a gate's line
+# fence run, by its state; ended: an NFS7 window, a gate or a canary, by its journal
+# (journal_debt), never by the step that ended. An NFS7 window's, a gate's or a canary's line
 # that owes stays until a later line of the same run ($E) takes its place.
 # LOCK_LOG: the log to follow, if not $E/driver.log (an NFS7 window's step log).
 note_lock() {
@@ -394,7 +427,7 @@ note_lock() {
 	SINCE=${SINCE:-$(stamp)}
 	[ "$APPLY" = 1 ] || [ "$ACTION" = facts ] || dry=' (dry run)'
 	case ${1-} in
-	ended) [ -n "$(journal_debt "$E")" ] || ended=', owes nothing' ;;
+	ended) [ -n "$(journal_debt "$E" "$FRUN")" ] || ended=', owes nothing' ;;
 	end) if [[ $(debt_of "$E") =~ ^(done|closed)$ ]]; then ended=', owes nothing'; fi ;;
 	esac
 	printf '%s\n' "pid $$, $FRUN $ACTION$dry since $SINCE$ended, log ${LOCK_LOG:-$E/driver.log}" ${keep:+"$keep"} >"$LOCK.new" &&

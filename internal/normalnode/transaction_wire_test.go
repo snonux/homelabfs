@@ -16,10 +16,10 @@ func transactionAsks(seed uint64) []any {
 	id := record.RequestID{Session: fsapi.SessionID{Principal: record.Principal{Realm: sim.UUID(seed, "realm"), Subject: "u"}, Anchor: sim.UUID(seed, "anchor"), Nonce: sim.UUID(seed, "nonce")}, Number: 1}
 	end := record.Endpoint{Volume: id.Session.Anchor, View: sim.UUID(seed, "view"), Components: []string{"a"}}
 	return []any{
-		record.TransactionExecute{Ask: sim.UUID(seed, "ask/execute"), Original: record.OriginalRequest{Version: 1, ID: id, Operation: 1, Source: end, Destination: end, Replacement: 1}},
+		record.TransactionExecute{Ask: sim.UUID(seed, "ask/execute"), Operation: sim.UUID(seed, "operation"), Original: record.OriginalRequest{Version: 1, ID: id, Operation: 1, Source: end, Destination: end, Replacement: 1}},
 		record.TransactionCancel{Ask: sim.UUID(seed, "ask/cancel"), ID: id},
 		record.TransactionStatus{Ask: sim.UUID(seed, "ask/status"), ID: id},
-		record.TransactionSession{Ask: sim.UUID(seed, "ask/session"), Op: record.TransactionRetire, Session: id.Session, Close: true},
+		record.TransactionSession{Ask: sim.UUID(seed, "ask/session"), Op: record.TransactionRetire, Operations: []record.UUID{sim.UUID(seed, "operation")}, Session: id.Session, Close: true},
 	}
 }
 

@@ -3,18 +3,24 @@ package smokeadapter
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/labrunner"
+	"git.buetow.org/homelabfs/internal/nfsfront/nfsdev"
 )
 
 // The commands of create and L10 run here for real, in one directory that stands for both
@@ -33,7 +39,30 @@ func TestMain(m *testing.M) {
 		fakeDaemon(dir, os.Args[1:])
 		return
 	}
-	os.Exit(m.Run())
+	os.Exit(sideBySide(m))
+}
+
+// atOnce is how many tests and cases run side by side, whatever the number of processors:
+// they wait for the scripts' sleeps for most of their time.
+const atOnce = 12
+
+// sideBySide gives all tests one agent, so that those with machines can be parallel, which
+// t.Setenv forbids, and runs them. -parallel still decides if it is given.
+func sideBySide(m *testing.M) int {
+	flag.Parse()
+	given := false
+	flag.Visit(func(f *flag.Flag) { given = given || f.Name == "test.parallel" })
+	dir, err := os.MkdirTemp("", "hfs-agent-")
+	fail(err)
+	defer func() { _ = os.RemoveAll(dir) }()
+	agent, err := net.Listen("unix", filepath.Join(dir, "s"))
+	fail(err)
+	defer func() { _ = agent.Close() }()
+	fail(os.Setenv("SSH_AUTH_SOCK", agent.Addr().String()))
+	if !given {
+		fail(flag.Set("test.parallel", strconv.Itoa(max(atOnce, runtime.GOMAXPROCS(0)))))
+	}
+	return m.Run()
 }
 
 // superblocks is an empty /proc/fs/nfsfs/volumes, and superblock the row of the mount in "line".
@@ -41,6 +70,8 @@ const (
 	superblocks = "NV SERVER   PORT DEV          FSID                              FSC\n"
 	superblock  = "v3 ac1ffe01 7d31 0:52         1:0                               no"
 )
+
+// Linux has no file flags: the sticky bit stands for the flags that keep a name.
 
 // machines is a lab whose two machines do what they are told.
 type machines struct {
@@ -50,6 +81,57 @@ type machines struct {
 
 func (m *machines) path(parts ...string) string {
 	return filepath.Join(append([]string{m.dir}, parts...)...)
+}
+
+// end stops the daemon whose PID is in the file. Many have ended long before, and their PIDs
+// are used again: a process that does not name this lab's directory gets no signal.
+func (m *machines) end(file string) {
+	raw, err := os.ReadFile(m.path(file))
+	pid, perr := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || perr != nil {
+		return
+	}
+	line, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	if err == nil && strings.Contains(string(line), m.dir+"/") {
+		_ = syscall.Kill(pid, syscall.SIGTERM)
+	}
+}
+
+// The PID of an ended daemon may be that of another test's program.
+func TestEndSparesAForeignProcess(t *testing.T) {
+	t.Parallel()
+	m := &machines{dir: t.TempDir()}
+	other, own := exec.Command("sleep", "60"), exec.Command("tail", "-f", m.dir+"/own")
+	m.file(t, "own", "")
+	for name, c := range map[string]*exec.Cmd{"foreign": bystander(t, other), "mine": bystander(t, own)} {
+		awaitCommandLine(t, c)
+		m.file(t, name, strconv.Itoa(c.Process.Pid)+"\n")
+		m.end(name)
+	}
+	if err := own.Wait(); err == nil || !strings.Contains(err.Error(), "terminated") {
+		t.Errorf("its own: %v", err)
+	}
+	// A signal to it would have come before the one that was waited for, or right after.
+	time.Sleep(100 * time.Millisecond)
+	if state, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", other.Process.Pid)); err != nil || strings.Contains(string(state), ") Z") {
+		t.Errorf("the foreign one ended: %s, %v", state, err)
+	}
+}
+
+// awaitCommandLine waits until /proc has the arguments of c. Start returns while the kernel is
+// still in the exec, and for a moment the command line is empty or that of this test: end then
+// spares the test's own process too, and the wait for its end never ends.
+func awaitCommandLine(t *testing.T, c *exec.Cmd) {
+	t.Helper()
+	want := strings.Join(c.Args, "\x00") + "\x00"
+	var line []byte
+	for range 1000 {
+		if line, _ = os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", c.Process.Pid)); string(line) == want {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("the command line of %v is %q after 10 s", c.Args, line)
 }
 
 func (m *machines) file(t *testing.T, name, data string) {
@@ -70,9 +152,7 @@ func newMachines(t *testing.T, l *lab, program, start string) *machines {
 	m.adapter.health = func(context.Context, *Transport, labrunner.SmokeVolume) (any, error) { return "the test says so", nil }
 	m.req.Plan.EvidenceDir = t.TempDir()
 	t.Cleanup(func() {
-		if pid, err := os.ReadFile(m.path("pid")); err == nil {
-			_ = exec.Command("kill", strings.TrimSpace(string(pid))).Run()
-		}
+		m.end("pid")
 		_ = os.RemoveAll(dir)
 	})
 	for _, d := range []string{"db", "bin"} { // the operator makes the first, a boot leaves no "run"
@@ -100,6 +180,7 @@ func newMachines(t *testing.T, l *lab, program, start string) *machines {
 	m.file(t, "nfsfs", superblocks)
 	m.file(t, "line", strings.Replace(nfsLine(t), labMount, m.path("mnt/hfs-smoke-run-f0"), 1))
 	m.programs(t, start)
+	m.ranClean(t)
 	return m
 }
 
@@ -115,19 +196,20 @@ func (m *machines) programs(t *testing.T, start string) {
 	for name, body := range map[string]string{
 		"uname": `case "$M$1" in guest-s) echo Linux;; host-s) echo FreeBSD;; host-r) echo 15.0-TEST;; *) echo 5.14.0-test;; esac`,
 		// Digests are those of the text before its paths were moved.
-		"sha256": `case "$2" in */bin/*) sha256sum "$2";; *) ` + back + ` "$2" | sha256sum;; esac | cut -d" " -f1`,
+		"sha256": `[ $# = 1 ] && { sha256sum | cut -d" " -f1; exit; }; case "$2" in */bin/*) sha256sum "$2";; *) ` + back + ` "$2" | sha256sum;; esac | cut -d" " -f1`,
 		"daemon": `[ "$1 $2" = "-f -p" ] || exit 1; export f="$3"; shift 3; setsid sh -c '` + start + ` "$@" & echo $! >"$f"; echo $! >"$T/pid"; wait; unlink "$f"' x "$@" </dev/null >/dev/null 2>&1 &`,
 		// On the host it is only asked for the table, which Linux writes the same way.
-		"mount":  `[ "$M $1" = "host -p" ] && { cat /proc/self/mounts "$T/hostmounts" 2>/dev/null; exit 0; }; [ -e "$T/mount-fails" ] && { echo "mount: no" >&2; exit 32; }; echo "$*" >"$T/mounted"; cat "$T/line" >>"$T/mountinfo"; echo "` + superblock + `" >>"$T/nfsfs"`,
+		"mount":  `[ "$M $1" = "host -p" ] && { [ -e "$T/oldpath" ] || cat /proc/self/mounts; cat "$T/hostmounts" 2>/dev/null; echo "x / ufs rw 1 1"; exit 0; }; [ -e "$T/mount-fails" ] && { echo "mount: no" >&2; exit 32; }; echo "$*" >"$T/mounted"; cat "$T/line" >>"$T/mountinfo"; echo "` + superblock + `" >>"$T/nfsfs"`,
 		"umount": `[ "$1" = -i ] || exit 1; [ -e "$T/busy" ] && { echo "umount: $2: target is busy." >&2; exit 32; }; grep -vF " $2 " "$T/mountinfo" >"$T/new"; mv "$T/new" "$T/mountinfo"; [ -e "$T/copy" ] && unlink "$T/mountinfo.copy"; [ -e "$T/superblock-stays" ] || head -n 1 "$T/nfsfs" >"$T/new" && mv "$T/new" "$T/nfsfs"; [ -e "$T/view" ] && cat "$T/view" >>"$T/mountinfo"; :`,
-		"lockf":  `[ "$1 $2 $3 $4 $5" = "-k -n -s -t 0" ] && [ -e "$6" ] || exit 69; flock -n "$6" "$7" || exit 75`,
-		// The one use is rootQuery.
-		"python3": `id=$("$T/bin/homelabfs" nfs-status --config "$(dirname "$T"/db/run/*/config.json)/config.json" | sed 's/.*"root_file_id":\([0-9]*\).*/\1/'); echo "0 52 $id 8 1"`,
+		"lockf":  `[ "$*" = "-s -t 0 9" ] || exit 64; flock -n 9 || exit 75`,
+		// Beside the loader, which runs the real one, the one use is rootQuery.
+		"python3": `case "$3" in *hashlib*) exec env PATH=/usr/local/bin:/usr/bin:/bin python3 "$@";; esac; id=$("$T/bin/homelabfs" nfs-status --config "$(dirname "$T"/db/run/*/config.json)/config.json" | sed 's/.*"root_file_id":\([0-9]*\).*/\1/'); echo "0 52 $id 8 1"`,
 	} {
 		if err := writeProgram(m.path("bin", name), "#!/bin/sh\n"+body+"\n"); err != nil {
 			t.Fatal(err)
 		}
 	}
+	there += ` -e 's|-flags +[a-z,]*|-perm -1000|g' -e 's|stat -f %d|stat -c %d|g'`
 	line := acceptedMount(t)
 	if line.Device != "0:52" {
 		t.Fatalf("the fixture's device is %s", line.Device)
@@ -136,11 +218,15 @@ func (m *machines) programs(t *testing.T, start string) {
 for remote; do :; done
 case "$*" in *HostKeyAlias=r0*) M=guest;; *) M=host;; esac
 export M T='%s' %s='%s'
+# With -race the fake daemon is this test program, which would sleep a second at each exit.
+export GORACE=atexit_sleep_ms=0
 export PATH="$T/bin:$PATH"
 printf '%%s\n' "$M $remote" >>'%s'
 line=$(printf '%%s\n' "$remote" | %s)
-%s | sh -c "$line" >"$T/out" 2>"$T/err"
+case "$remote" in *hashlib*) cat;; *) %s;; esac | sh -c "$line" >"$T/out" 2>"$T/err"
 s=$?
+# What the probe left goes into a real volume, whose journal the owner has.
+case "$remote" in *hashlib*) if [ -e "$T/mirrors" ]; then "$T/bin/homelabfs" mirror 2>>"$T/mirror.err" || exit 99; fi;; esac
 %s "$T/err" >&2
 %s "$T/out"
 exit $s
@@ -204,6 +290,10 @@ func fakeDaemon(dir string, args []string) {
 	if args[0] == "with-address" {
 		fail(withAddress(args[1:]))
 	}
+	if args[0] == "mirror" {
+		fail(mirror(dir))
+		return
+	}
 	if args[0] == "-version" {
 		fmt.Println("v1")
 		return
@@ -219,26 +309,52 @@ func fakeDaemon(dir string, args []string) {
 			fail(os.Mkdir(filepath.Join(c.Volume, d), 0o700))
 		}
 		fail(os.WriteFile(filepath.Join(c.Volume, "volume.json"), nil, 0o600))
+		if _, err := os.Stat(filepath.Join(dir, "mirrors")); err == nil {
+			fail(nfsdev.Init(context.Background(), filepath.Join(dir, "mirror"), 0o755))
+			fail(publishMirror(dir, c))
+			v, err := nfsdev.Open(context.Background(), filepath.Join(dir, "mirror"))
+			fail(err)
+			fail(os.WriteFile(filepath.Join(dir, "root"), fmt.Append(nil, fileID(v.Info.Root)), 0o600))
+			fail(v.Close())
+		}
 		fail(os.WriteFile(filepath.Join(c.Volume, "source/data"), nil, 0o600))
 		fallthrough
 	case "inspect":
-		fmt.Printf("{\"node_id\":%q,\"volume_id\":%q,\"generation\":\"g\"}\n", c.NodeID, c.VolumeID)
+		at := admin.Position{Generation: "g"}
+		if raw, err := os.ReadFile(filepath.Join(dir, "position")); err == nil {
+			fail(json.Unmarshal(raw, &at))
+		}
+		fmt.Printf("{\"node_id\":%q,\"volume_id\":%q,\"generation\":%q}\n", c.NodeID, c.VolumeID, at.Generation)
 	case "nfs-serve":
 		c.serve(dir, ready)
 	default:
 		_, err := os.Stat(ready)
 		fail(err)
 		if args[0] == "status" {
-			fmt.Println(strings.NewReplacer(`"node_id":"n"`, `"node_id":"`+c.NodeID+`"`, `"volume_id":"v"`, `"volume_id":"`+c.VolumeID+`"`, `"volume":"v"`, `"volume":"`+c.VolumeID+`"`).Replace(labStatus))
+			start, err := os.ReadFile(filepath.Join(dir, "restarted"))
+			if err != nil {
+				start = []byte("at-start")
+			}
+			status := labStatus
+			if at, err := os.ReadFile(filepath.Join(dir, "position")); err == nil {
+				i, j := strings.Index(status, `{"volume":"v"`), strings.Index(status, `,"backing_slots"`)
+				status = status[:i] + string(at) + status[j:]
+			}
+			fmt.Println(strings.NewReplacer("at-start", string(start), `"node_id":"n"`, `"node_id":"`+c.NodeID+`"`, `"volume_id":"v"`, `"volume_id":"`+c.VolumeID+`"`, `"volume":"v"`, `"volume":"`+c.VolumeID+`"`).Replace(status))
 			return
 		}
 		connections, err := os.ReadFile(filepath.Join(dir, "connections"))
 		if err != nil {
 			connections = []byte("0")
 		}
+		root, err := os.ReadFile(filepath.Join(dir, "root"))
+		if err != nil {
+			root = []byte("1")
+		}
 		program, err := os.ReadFile(os.Args[0])
 		fail(err)
-		fmt.Printf("{\"enabled\":true,\"listen\":%q,\"epoch\":1,\"serving\":true,\"domain_closed\":false,\"root_file_id\":1,\"logical_bytes\":%d,\"open_connections\":%s,\"binary_sha256\":%q}\n", c.Listen, c.Bytes, connections, digest(string(program)))
+		facts, _ := os.ReadFile(filepath.Join(dir, "facts")) // what an earlier daemon does not say
+		fmt.Printf("{\"enabled\":true,\"listen\":%q,\"epoch\":1,\"serving\":true,\"domain_closed\":false,\"root_file_id\":%s,\"logical_bytes\":%d,\"open_connections\":%s,\"binary_sha256\":%q%s}\n", c.Listen, root, c.Bytes, connections, digest(string(program)), facts)
 	}
 }
 

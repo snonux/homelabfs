@@ -32,8 +32,16 @@ type Config struct {
 var (
 	// ErrQuarantined: the volume's floor is damaged or behind its own stream.
 	ErrQuarantined = errors.New("promise floor quarantined")
-	// ErrIncomplete: the volume's startup floor (P3) is not complete.
+	// ErrIncomplete: the volume's startup floor (P3) is not complete. If a grant
+	// read of Startup failed for one of the next two and none was answered since,
+	// that comes with it.
 	ErrIncomplete = errors.New("promise floor incomplete")
+	// ErrGrantDenied: etcd refuses this node the read of a grant, or the
+	// connection for its certificate. That does not pass by itself: a person looks.
+	ErrGrantDenied = errors.New("etcd denies the read of the grant")
+	// ErrGrantUnreadable: a grant was read and is damaged, or the read failed
+	// in a way that is not known to pass by itself. A person looks.
+	ErrGrantUnreadable = errors.New("the grant in etcd cannot be read")
 	// ErrClosed: an authority is below a stored floor.
 	ErrClosed = errors.New("authority closed by promise floor")
 	// ErrRetired: an installed kind 19 superseded an authority over the
@@ -69,6 +77,14 @@ func (f Floor) Effective() (uint64, uint64) {
 	return e, t
 }
 
+// below refuses a volume whose epoch the floor closed.
+func (f Floor) below(nv record.NormalVolume) error {
+	if e, _ := f.Effective(); nv.Epoch < e {
+		return fmt.Errorf("%w: volume %v epoch %d below floor %d", ErrClosed, nv.Volume, nv.Epoch, e)
+	}
+	return nil
+}
+
 // promiseAtTop reports whether the highest entry is a promise file.
 func (f Floor) promiseAtTop() bool {
 	e, t := f.Effective()
@@ -79,7 +95,16 @@ type volumeState struct {
 	floor       Floor
 	retired     *Retirement // never mutated once set
 	quarantined error
-	complete    bool // startup floor (P3) done
+	complete    bool  // startup floor (P3) done
+	unread      error // the last named failure of a grant read since one was answered
+}
+
+// incomplete is ErrIncomplete with its cause, if that needs a person.
+func (v *volumeState) incomplete(l Lineage) error {
+	if v != nil && v.unread != nil {
+		return fmt.Errorf("%w: %w", ErrIncomplete, v.unread)
+	}
+	return fmt.Errorf("%w: volume %v", ErrIncomplete, l.Volume)
 }
 
 // Store is one daemon lifetime's view of the promise store. It is safe for
@@ -133,6 +158,11 @@ func (s *Store) publish() {
 
 // Open loads every floor in the control root. It fails closed on an
 // unreadable tree; damage inside one volume directory quarantines that volume.
+//
+// It syncs each directory before it trusts the names in it, and refuses if that
+// fails: a process that ended between the rename of an entry and the sync of its
+// directory left a name that a power cut can still take away. A promise answered
+// from such a name would not be on disk (N2).
 func Open(ctx context.Context, root Root, cfg Config) (*Store, error) {
 	if root == nil || !cfg.Cluster.Valid() || !cfg.Generation.Valid() {
 		return nil, fmt.Errorf("%w: store configuration", ErrInvalid)
@@ -204,10 +234,48 @@ func (s *Store) Closed(auth record.NormalAuthority) error {
 		case ok && st.retired != nil:
 			return st.retired.refusal()
 		case !ok || !st.complete:
-			return fmt.Errorf("%w: volume %v", ErrIncomplete, nv.Volume)
+			return st.incomplete(l)
 		}
-		if e, _ := st.floor.Effective(); nv.Epoch < e {
-			return fmt.Errorf("%w: volume %v epoch %d below floor %d", ErrClosed, nv.Volume, nv.Epoch, e)
+		if err := st.floor.below(nv); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Unread is why a grant read of Startup needs a person (ErrGrantDenied or
+// ErrGrantUnreadable), from then until a read is answered, else nil. It never
+// blocks.
+func (s *Store) Unread(l Lineage) error {
+	v, err := s.view()
+	if err != nil {
+		return nil // Closed and Startup say that the store failed
+	}
+	return v.volumes[l].unread
+}
+
+// Shut tells whether the control root alone closes auth: a loss record, damage, or a floor
+// above a volume's epoch. It does not need the startup floor, so it answers while etcd is
+// away. Nil is no leave to act; only Closed gives that.
+func (s *Store) Shut(auth record.NormalAuthority) error {
+	err := s.Closed(auth)
+	if !errors.Is(err, ErrIncomplete) {
+		return err
+	}
+	v, err := s.view()
+	if err != nil {
+		return err
+	}
+	for _, nv := range auth.Volumes {
+		st := v.volumes[Lineage{auth.Cluster, auth.RecoveryGeneration, nv.Volume}]
+		switch {
+		case st.quarantined != nil:
+			return st.quarantined
+		case st.retired != nil:
+			return st.retired.refusal()
+		}
+		if err := st.floor.below(nv); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -240,7 +308,7 @@ func (s *Store) ready(l Lineage) (*volumeState, error) {
 	case v != nil && v.quarantined != nil:
 		return nil, v.quarantined
 	case v == nil || !v.complete:
-		return nil, fmt.Errorf("%w: volume %v", ErrIncomplete, l.Volume)
+		return nil, v.incomplete(l)
 	}
 	return v, nil
 }
@@ -270,6 +338,9 @@ func (s *Store) loadTree(ctx context.Context) error {
 			}
 			for _, v := range vols {
 				l := Lineage{c, g, v}
+				if err := s.root.SyncDir(ctx, lineageDir(l)); err != nil {
+					return fmt.Errorf("promise store: %w", err)
+				}
 				st := s.volume(l)
 				st.floor, st.retired, st.quarantined = s.loadVolume(ctx, l)
 			}
@@ -278,9 +349,12 @@ func (s *Store) loadTree(ctx context.Context) error {
 	return nil
 }
 
-// subdirs lists a tree level; every entry must be a directory named by a
+// subdirs syncs and lists a tree level; every entry must be a directory named by a
 // canonical UUID, or the whole load fails closed.
 func (s *Store) subdirs(ctx context.Context, dir string) ([]record.UUID, error) {
+	if err := s.root.SyncDir(ctx, dir); err != nil {
+		return nil, fmt.Errorf("promise store: %w", err)
+	}
 	entries, err := s.list(ctx, dir)
 	if err != nil {
 		return nil, err

@@ -87,7 +87,14 @@ func (p *LogicalPlanner) AskLedger(claim fsapi.UUID) error { return p.config.Vie
 // zero allocation. It performs no source append, sync or backing installation.
 // Ordinary cross-mount/foreign-home mutations remain closed until typed 8w3.
 func (p *LogicalPlanner) Plan(ctx context.Context, observation *logicalview.Observation, cred fsapi.Cred, c fsapi.Command, claim fsapi.UUID, allocation fsapi.ObjectID) (Planned, error) {
-	return p.plan(ctx, observation, cred, c, claim, allocation, nil)
+	return p.plan(ctx, observation, cred, c, claim, allocation, nil, nil)
+}
+
+// PlanExact is Plan for a caller that knows which intent it wants: same judges the
+// planned one (its SelectedMetadata is A's own) before the plan reserves any identity,
+// so a refused request costs none, with a permanent ledger or without.
+func (p *LogicalPlanner) PlanExact(ctx context.Context, observation *logicalview.Observation, cred fsapi.Cred, c fsapi.Command, claim fsapi.UUID, allocation fsapi.ObjectID, same func(record.Intent) error) (Planned, error) {
+	return p.plan(ctx, observation, cred, c, claim, allocation, nil, same)
 }
 
 // PlanDelegatedWrite limits the selected prefix after resolving the authoritative
@@ -97,10 +104,10 @@ func (p *LogicalPlanner) PlanDelegatedWrite(ctx context.Context, observation *lo
 	if c.Operation != fsapi.Write || maxEnd < 0 {
 		return Planned{}, fsapi.Invalid
 	}
-	return p.plan(ctx, observation, cred, c, claim, allocation, &maxEnd)
+	return p.plan(ctx, observation, cred, c, claim, allocation, &maxEnd, nil)
 }
 
-func (p *LogicalPlanner) plan(ctx context.Context, observation *logicalview.Observation, cred fsapi.Cred, c fsapi.Command, claim fsapi.UUID, allocation fsapi.ObjectID, maxEnd *int64) (Planned, error) {
+func (p *LogicalPlanner) plan(ctx context.Context, observation *logicalview.Observation, cred fsapi.Cred, c fsapi.Command, claim fsapi.UUID, allocation fsapi.ObjectID, maxEnd *int64, same func(record.Intent) error) (Planned, error) {
 	if err := p.config.View.AskLedger(claim); err != nil {
 		return Planned{}, err
 	}
@@ -156,10 +163,10 @@ func (p *LogicalPlanner) plan(ctx context.Context, observation *logicalview.Obse
 		if creation && (!allocation.Valid() || allocation.Home != c.Mount) {
 			return fsapi.UUID{}, fsapi.ObjectID{}, fsapi.Invalid
 		}
-		if err := p.config.View.PlanIdentity(ctx, claim, allocation); err != nil {
-			return fsapi.UUID{}, fsapi.ObjectID{}, err
+		if same != nil {
+			return claim, allocation, nil // reserved below, once the intent is known
 		}
-		return claim, allocation, nil
+		return claim, allocation, p.config.View.PlanIdentity(ctx, claim, allocation)
 	}}
 	prepared, err := prepareMutation(ctx, cred, c, plan, config)
 	if err != nil {
@@ -167,6 +174,14 @@ func (p *LogicalPlanner) plan(ctx context.Context, observation *logicalview.Obse
 	}
 	if prepared.Mutation == nil {
 		return Planned{}, fsapi.Invalid
+	}
+	if same != nil {
+		if err = same(prepared.Mutation.Intent); err != nil {
+			return Planned{}, err
+		}
+		if err = p.config.View.PlanIdentity(ctx, claim, allocation); err != nil {
+			return Planned{}, err
+		}
 	}
 	if image.Position.Sequence == math.MaxUint64 {
 		return Planned{}, fsapi.NoSpace

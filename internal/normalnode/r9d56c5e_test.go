@@ -99,7 +99,7 @@ func TestR9d56c5eOriginReturnsAfterForgetting(t *testing.T) {
 		w.away(roleC, w.ac)
 		code := w.code(r)
 		w.net.settle()
-		w.net.lose = nil
+		w.net.lose.set(nil)
 		for n := range 3 { // refused while C's slot is open
 			if r, err := w.create(roleB, fmt.Sprint("meanwhile ", n)); err != nil {
 				t.Fatal(err)
@@ -179,7 +179,8 @@ func TestR9d56c5eRepeatedCreate(t *testing.T) {
 	again := func(what string, operation fsapi.UUID, name string, code fsapi.Errno) {
 		err := cl.serial.Sequence(t.Context(), func(ctx context.Context) error {
 			volume := w.authority.Volumes[0].Volume
-			q := sequencer.Request{Wire: wire, Launch: w.nodes[roleC].launch, Session: id(1), Allocation: fsapi.ObjectID{Home: volume, Allocation: operation},
+			object := fsapi.ObjectID{Home: volume, Allocation: operation}
+			q := sequencer.Request{Wire: createOf(wire, name, object), Launch: w.nodes[roleC].launch, Session: id(1), Allocation: object,
 				Command: fsapi.Command{Operation: fsapi.Create, Mount: volume, Parent: w.rootOf(roleC), Name: name, Mode: 0o644, Flags: clientFlags}}
 			q.Wire.Operation = operation
 			if err := cl.machine.Submit(q); err != nil {
@@ -240,7 +241,7 @@ func TestR9d56c5eRepeatBehindALateHolder(t *testing.T) {
 	w.away(roleC, w.ac)
 	_ = w.code(r)
 	w.net.settle()
-	w.net.lose = nil
+	w.net.lose.set(nil)
 	cl := w.closureOfA()
 	if _, open := cl.machine.Holder(); !open {
 		t.Fatal("no slot is open")

@@ -280,8 +280,14 @@ class LockLines(unittest.TestCase):  # F1, F2, F4, F10 of round 1; round 2 of th
     def test_a_child_keeps_no_lock(self):
         for close, held in (('lock_closed; ', False), ('', True)):
             with self.subTest(close=close):
-                p = self.bash('take_lock; ( %sexec sleep 3 ) </dev/null >/dev/null 2>&1 & echo $!' % close)
+                p = self.bash('take_lock; ( %sexec sleep 30 ) </dev/null >/dev/null 2>&1 & echo $!' % close)
                 self.addCleanup(subprocess.run, ['kill', '-KILL', p.stdout.strip()], stderr=subprocess.DEVNULL)
+                # Its exec comes after lock_closed: only from then on the answer is final. Asked once,
+                # because a lock that is kept is free too when the sleep ends.
+                end = time.time() + 10
+                while Path('/proc/%s/comm' % p.stdout.strip()).read_text() != 'sleep\n':
+                    self.assertLess(time.time(), end, 'the child does not begin')
+                    time.sleep(0.01)
                 with open(self.t / LOCK) as f:
                     try:
                         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)

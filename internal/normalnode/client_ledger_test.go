@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"runtime"
 	"slices"
 	"sync"
@@ -366,8 +368,25 @@ func TestAnswersAreBudgeted(t *testing.T) {
 }
 
 // answerBytes is not less than what an entry takes, at the sizes at which Go's maps have
-// the most room to spare.
+// the most room to spare. It measures in a process of its own: the heap belongs to the whole
+// process, and what earlier tests leave behind goes while this one measures.
 func TestAnswerBytes(t *testing.T) {
+	const own = "HFS_TEST_ANSWER_BYTES"
+	if os.Getenv(own) == "" {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestAnswerBytes$", "-test.v", "-test.count=1")
+		cmd.Env = append(os.Environ(), own+"=1")
+		out, err := cmd.CombinedOutput()
+		t.Logf("%s", out)
+		if err != nil || !bytes.Contains(out, []byte("--- PASS: TestAnswerBytes")) {
+			t.Fatalf("the measuring process: %v", err)
+		}
+		return
+	}
+	measureAnswerBytes(t)
+}
+
+func measureAnswerBytes(t *testing.T) {
+	t.Helper()
 	c := newClientWorld(t, 9195, time.Second)
 	c.writes(roleC, "one")
 	first := c.closureOfA().published.complete(1)
@@ -378,8 +397,7 @@ func TestAnswerBytes(t *testing.T) {
 		runtime.ReadMemStats(&m)
 		return m.HeapAlloc
 	}
-	most := uint64(0)
-	for _, n := range []int{1000, 1800, 3600, 7200, 14400, 28800, 32768} {
+	fill := func(n int) uint64 {
 		before := heap()
 		var table answers
 		for i := range uint64(n) {
@@ -393,10 +411,20 @@ func TestAnswerBytes(t *testing.T) {
 			a.result.sequence = i + 1
 			table.serials[i+1], table.results[a.result.position] = &a, &a
 		}
-		per := (heap() - before) / uint64(n)
+		after := heap()
 		runtime.KeepAlive(&table)
-		t.Logf("%d entries: %d bytes each", n, per)
-		most = max(most, per)
+		return max(after, before) - before
+	}
+	most := uint64(0)
+	for _, n := range []int{1000, 1800, 3600, 7200, 14400, 28800, 32768} {
+		// The world's nodes go on meanwhile and allocate too, or free: the median of five.
+		var each []uint64
+		for range 5 {
+			each = append(each, fill(n)/uint64(n))
+		}
+		slices.Sort(each)
+		t.Logf("%d entries: %d bytes each", n, each)
+		most = max(most, each[2])
 	}
 	if one := uint64(unsafe.Sizeof(baseline.Range{})) + 64; one > 16*listBytes { // with the name
 		t.Fatalf("%d bytes for a range", one)

@@ -46,9 +46,14 @@ func (r *Recipient) Prepare(in Prepare) (Acceptance, error) {
 	if err != nil {
 		return Acceptance{}, err
 	}
+	undo, err := r.admit(h)
+	if err != nil {
+		return Acceptance{}, err
+	}
 	owned := uint64(len(in.Fragment))
 	a, lease, err := r.emit(h, PreparedAccepted, owned, size, record.MemoryAcceptance{Target: h.grantRef})
 	if err != nil {
+		undo()
 		return Acceptance{}, err
 	}
 	h.fragment, h.dependencies = bytes.Clone(in.Fragment), deps
@@ -102,10 +107,13 @@ func (r *Recipient) checkAuthority(h *holding) error {
 // before its RESULT stays reserved for its grant, so no rival grant for it is
 // accepted here. Serial 1 names the configured baseline; a successor names the slot this M last retained a
 // RESULT for. Cuts must name that same trusted predecessor: older cuts would
-// need certificates M does not hold.
+// need certificates M does not hold. With a OneOrder admit decides, over both roles.
 func (r *Recipient) checkOrder(g record.NormalGrant) error {
 	if r.handedOff != nil && g.Slot == *r.handedOff {
 		return ErrTransferred
+	}
+	if r.cfg.OneOrder != nil {
+		return nil
 	}
 	if r.pending != nil {
 		if r.pending.grant.Slot == g.Slot {
@@ -128,6 +136,15 @@ func (r *Recipient) checkOrder(g record.NormalGrant) error {
 		}
 	}
 	return nil
+}
+
+// admit reserves the slot in the order that both roles share, if there is one.
+func (r *Recipient) admit(h *holding) (undo func(), err error) {
+	if r.cfg.OneOrder == nil {
+		return func() {}, nil
+	}
+	g := h.grant
+	return r.cfg.OneOrder.Admit(Reservation{Grant: h.grantRef, Slot: g.Slot, Predecessor: g.Predecessor, Baseline: g.Baseline, Cuts: g.Cuts})
 }
 
 // ownDependencies requires exactly the grant's dependency set as verified

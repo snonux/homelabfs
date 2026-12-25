@@ -1,0 +1,65 @@
+PASS runs
+  power-cut-20261224-r98: rounds 1 to 5, FreeBSD binary be6b558cf93c
+  power-cut-20261224-r98: a VM on a workstation, NOT the lab: it says nothing about f3
+  power-cut-20261224-r98: its state says that the window began, and no end: it runs yet, or its driver was killed
+  nothing else was read: every run that began has to be given, also one that ended early
+INCONCLUSIVE write
+  round 3 reuse: rebuilt, not reused: storage: kept store not reused: redo source sequence 2111: IO: payload block checksum mismatch: block 0: block 0 of f000144 stands at the checkpoint (after 550); command 551 was the first to rewrite it
+  round 4 reuse: rebuilt, not reused: storage: kept store not reused: redo source sequence 1012: IO: payload block checksum mismatch: block 0: block 0 of f000075 stands at the checkpoint (after 267); command 268 was the first to rewrite it
+  10 samples, 16 needed
+  blocks behind the rebuilds: 2 at the checkpoint, 0 at a version since the checkpoint, 0 a mix
+INCONCLUSIVE checkpoint
+  round 2 commit: rebuilt, not reused: storage: kept store not reused: redo source sequence 708: IO: payload block checksum mismatch: block 0: block 0 of f000048 holds what command 186 gave it (a version since the checkpoint; checkpoint after 183)
+  5 samples, 8 needed
+  blocks behind the rebuilds: 0 at the checkpoint, 1 at a version since the checkpoint, 0 a mix
+INCONCLUSIVE rotation
+  5 samples, 6 needed
+INCONCLUSIVE tear
+  60 samples, 96 needed
+  tear4k: 20 samples, 24 needed
+  tear66k: 20 samples, 24 needed
+  tear1m: 20 samples, 24 needed
+INCONCLUSIVE trimmed-start
+  round 2 start: 2 blocks accepted by the redo merge rule
+  round 4 start: never stood at storage.payload-written: reused: the redo wrote no file data
+  3 samples, 8 needed
+  recover.journal-synced: 0 samples, 1 needed
+  storage.payload-written: 0 samples, 1 needed
+  recover.redo-committed: 0 samples, 1 needed
+  recover.serving: 0 samples, 1 needed
+  0 of 4 starts rebuilt and were not cut in their start
+INCONCLUSIVE first-trim
+  5 samples, 6 needed
+  storage.trim-dir-synced: 1 samples, 2 needed
+  0 of 5 starts rebuilt and were not cut in their start
+INCONCLUSIVE daemon
+  5 samples, 8 needed
+  daemon.trimmed: 3 samples, 4 needed
+  daemon.starts: 2 samples, 4 needed
+  2 cuts fell into a start of the daemon, 2 needed
+  0 of 2 starts rebuilt and were not cut in their start
+COUNTED torn tails
+  tear4k: 0 of 20 streams end in half a frame
+  tear66k: 0 of 20 streams end in half a frame
+  tear1m: 0 of 20 streams end in half a frame
+  volumes: 0 of 35 starts were refused for half a frame
+INCONCLUSIVE flush
+  0 appends each: 0 syncs of the image with fsync, 0 without
+  the guest finished 0 and 0 of 0 appends, 100 needed
+INCONCLUSIVE full
+  0 of 4 attempts
+COUNTED full inside a frame
+  0 of 0 attempts with a write that failed inside a frame, at 0 different sizes
+INCONCLUSIVE all
+  5 of 5 rounds count, 8 needed
+  write is INCONCLUSIVE
+  checkpoint is INCONCLUSIVE
+  rotation is INCONCLUSIVE
+  tear is INCONCLUSIVE
+  trimmed-start is INCONCLUSIVE
+  first-trim is INCONCLUSIVE
+  daemon is INCONCLUSIVE
+  power-cut-20261224-r98: a VM on a workstation, NOT the lab: it says nothing about f3
+  power-cut-20261224-r98: its state says that the window began, and no end: it runs yet, or its driver was killed
+  flush is INCONCLUSIVE
+  full is INCONCLUSIVE

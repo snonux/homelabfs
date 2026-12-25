@@ -3,8 +3,8 @@ package metrics
 // section is a family group of Observability.md, in document order. Families
 // of sectionHealth are never dropped; under the series budget or the reply
 // bound the others are dropped whole, last catalog entry first, so placement
-// goes before retention, retention before frontiers, frontiers before the
-// history use, that before readiness (Observability.md, "Series budget").
+// goes before the volume's use, that before retention, retention before frontiers, frontiers
+// before the history use, that before readiness (Observability.md, "Series budget").
 type section uint8
 
 const (
@@ -13,6 +13,7 @@ const (
 	sectionHistory
 	sectionFrontier
 	sectionRetention
+	sectionUsage
 	sectionPlacement
 )
 
@@ -83,6 +84,10 @@ const (
 	famHistoryLimit             = "homelabfs_history_limit"
 	famHistoryFirstLimit        = "homelabfs_history_first_limit"
 	famUnreclaimableOrphans     = "homelabfs_unreclaimable_orphans"
+	famUsedBytes                = "homelabfs_used_bytes"
+	famDiskBytes                = "homelabfs_disk_bytes"
+	famHistoryDiskBytes         = "homelabfs_history_disk_bytes"
+	famDiskAge                  = "homelabfs_disk_age_seconds"
 	famUnreclaimableOrphanBytes = "homelabfs_unreclaimable_orphan_bytes"
 )
 
@@ -138,6 +143,10 @@ var catalog = []spec{
 	{famQueueLimit, Gauge, sectionRetention, false, "Hard limit of the replica's async sender queue."},
 	{famDataset, Gauge, sectionRetention, false, "Journal dataset capacity fields from the daemon's own statfs and configuration."},
 	{famJournalsLeft, Gauge, sectionRetention, false, "Journals that still fit within the bound before trims or new work stop."},
+	{famUsedBytes, Gauge, sectionUsage, false, "Logical bytes of the volume that count against its budget."},
+	{famDiskBytes, Gauge, sectionUsage, false, "Disk space of the volume's directories at the last look, without the journal's history."},
+	{famHistoryDiskBytes, Gauge, sectionUsage, false, "Disk space of the journal's history at the last look."},
+	{famDiskAge, Gauge, sectionUsage, false, "Age of the last look at the disk space, when the snapshot was taken."},
 	{famRequests, Counter, sectionPlacement, false, "Original requests counted at this daemon's frontend."},
 	{famWindowRequests, Gauge, sectionPlacement, false, "Requests of the origin in the last closed complete five-minute window."},
 	{famWindowComplete, Gauge, sectionPlacement, false, "1 when the origin's last closed window summary is complete."},

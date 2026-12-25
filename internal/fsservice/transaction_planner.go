@@ -39,6 +39,7 @@ type transactionPlanner struct {
 	limits       storage.Limits
 	logicalBytes int64
 	chain        transactionChain
+	cuts         TransactionCuts // TransactionConfig.Cuts, or nil
 	active       *activeTransaction
 	err          error
 }
@@ -58,6 +59,9 @@ type activeTransaction struct {
 	redo        map[fsapi.UUID]record.Redo
 	installed   map[fsapi.UUID]bool
 	acks        []logicalview.Domain
+	// commit: the engine told the planner that COMMIT is decided, by an INSTALL of it that
+	// is protected, or by adopting it from an earlier authority. False says nothing.
+	commit bool
 }
 
 var _ origintxn.Adopter = (*transactionPlanner)(nil)
@@ -102,6 +106,7 @@ func (p *transactionPlanner) Adopt(id record.TxnID, plan origintxn.Plan, commit 
 		p.active = a
 		return nil
 	}
+	a.commit = true
 	reservation.Gate()
 	images, err := reservation.Images(p.ctx)
 	if err != nil {
@@ -114,6 +119,9 @@ func (p *transactionPlanner) Adopt(id record.TxnID, plan origintxn.Plan, commit 
 	return nil
 }
 
+// Abandon ends the reservation of an adopted ABORT that gets no slot.
+func (p *transactionPlanner) Abandon(id record.TxnID) { p.Release(id, false) }
+
 // Install checks that the engine installs exactly the redo Plan projected.
 func (p *transactionPlanner) Install(id record.TxnID, volume fsapi.UUID, redo record.Redo) {
 	a := p.active
@@ -121,11 +129,12 @@ func (p *transactionPlanner) Install(id record.TxnID, volume fsapi.UUID, redo re
 		p.fail(fmt.Errorf("%w: install differs from the prepared transaction", fsapi.Stale))
 		return
 	}
-	a.installed[volume] = true
+	a.installed[volume], a.commit = true, true
 }
 
 // Publish is the one visibility advance. It takes the evidence from the chain
 // itself: the last selected cut must select this request's COMMITTED COMPLETE.
+// That cut is the only one of the transaction that anybody may name (show).
 func (p *transactionPlanner) Publish(id record.TxnID, generation uint64) {
 	if p.err != nil {
 		return
@@ -144,11 +153,30 @@ func (p *transactionPlanner) Publish(id record.TxnID, generation uint64) {
 	publication, err := p.publication(id, generation)
 	if err == nil {
 		publication.Acks = a.acks
-		err = a.reservation.Publish(p.ctx, publication)
+		err = p.show(a, publication)
 	}
 	if err != nil {
 		p.fail(fmt.Errorf("publish transaction: %w", err))
 	}
+}
+
+// show makes the effect visible at its cut. The cut is noted first: a reader learns it from
+// the first reply behind the view's step and may name it at once, and must find it then. A
+// cut that the view refused is taken back, for no reader was told of it; the planner has
+// failed then, and the gate of the view stays shut.
+func (p *transactionPlanner) show(a *activeTransaction, publication logicalview.TransactionPublication) error {
+	added := false
+	if p.cuts != nil {
+		var err error
+		if added, err = p.cuts.Note(publication.Cut); err != nil {
+			return err
+		}
+	}
+	err := a.reservation.Publish(p.ctx, publication)
+	if err != nil && added {
+		p.cuts.TakeBack(publication.Cut)
+	}
+	return err
 }
 
 // Discard drops the effect of an aborted request. It ignores any other one.
@@ -446,7 +474,8 @@ func (c closureCatalog) walk(e record.Endpoint, cred fsapi.Cred) (endpoint, fsap
 // revision counts every change of that name, and is zero for a virgin one.
 func staleExpectation(r record.OriginalRequest, object storage.Object, source, destination endpoint) bool {
 	differs := func(want *uint64, got uint64) bool { return want != nil && *want != got }
-	return r.ExpectedSource != nil && *r.ExpectedSource != object.Attr.Object ||
+	other := func(want *fsapi.ObjectID, got storage.Object) bool { return want != nil && *want != got.Attr.Object }
+	return other(r.ExpectedSource, object) || other(r.SourceParentObject, source.parent) || other(r.DestinationParentObject, destination.parent) ||
 		differs(r.SourceParent, source.parent.Attr.Revision) || differs(r.SourceName, source.entry.Revision) ||
 		differs(r.DestinationParent, destination.parent.Attr.Revision) || differs(r.DestinationName, destination.entry.Revision)
 }

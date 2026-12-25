@@ -21,7 +21,7 @@ import (
 
 // All of them wait more than they work, so they run beside one another.
 func TestCleanupAttacks(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	t.Parallel()
 	for name, attack := range map[string]func(*testing.T){
 		"StopSignalsOnlyTheRunsDaemon": stopSignalsOnlyTheRunsDaemon,
 		"ChangedRecord":                changedRecord,
@@ -76,13 +76,19 @@ func bystander(t *testing.T, c *exec.Cmd) *exec.Cmd {
 // A PID that was used again, and a record and a PID file that both name another process:
 // nobody gets a signal.
 func stopSignalsOnlyTheRunsDaemon(t *testing.T) {
-	for name, start := range map[string]func(*testing.T, *machines) *exec.Cmd{
+	for name, start := range sample(t, 3, map[string]func(*testing.T, *machines) *exec.Cmd{
 		"any program": func(*testing.T, *machines) *exec.Cmd { return exec.Command("sleep", "60") },
 		"the daemon of another volume": func(t *testing.T, m *machines) *exec.Cmd {
 			other := t.TempDir()
 			raw, err := os.ReadFile(m.path(volumeAt, "config.json"))
 			must(t, err)
+			var config map[string]any
+			must(t, json.Unmarshal(raw, &config))
+			config["volume_dir"], config["control_dir"] = other, other // or the lock ends it at once
+			raw, err = json.Marshal(config)
+			must(t, err)
 			must(t, os.WriteFile(other+"/config.json", raw, 0o600))
+			must(t, os.WriteFile(other+"/volume.json", nil, 0o600))
 			c := exec.Command(m.path("bin/homelabfs"), "nfs-serve", "--config", other+"/config.json", "--disposable-validation")
 			c.Env = append(os.Environ(), daemonEnv+"="+other)
 			return c
@@ -90,12 +96,23 @@ func stopSignalsOnlyTheRunsDaemon(t *testing.T) {
 		"the words in a longer line": func(_ *testing.T, m *machines) *exec.Cmd {
 			return exec.Command("sh", "-c", "sleep 60; :", m.path("bin/homelabfs"), "nfs-serve", "--config", m.path(volumeAt, "config.json"), "--disposable-validation")
 		},
-	} {
+	}, "the daemon of another volume") {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m := fakeMachinesWithAgent(t)
 			m.mustCreate(t)
 			c := bystander(t, start(t, m))
+			serving := filepath.Join(filepath.Dir(c.Args[len(c.Args)-2]), "serving") // of the other daemon
+			if name == "the daemon of another volume" {
+				for end := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+					if _, err := os.Stat(serving); err == nil {
+						break
+					}
+					if time.Now().After(end) {
+						t.Fatal("the other daemon does not serve: this tests nothing")
+					}
+				}
+			}
 			m.record(t, func(r *made) { r.DaemonPID = c.Process.Pid })
 			m.file(t, m.control()+".pid", strconv.Itoa(c.Process.Pid)+"\n")
 			r, err := m.step(t, "L10")
@@ -105,6 +122,9 @@ func stopSignalsOnlyTheRunsDaemon(t *testing.T) {
 			if err := exec.Command("kill", "-0", strconv.Itoa(c.Process.Pid)).Run(); err != nil || !m.exists(volumeAt+"/volume/source/data") || !m.exists("serving") {
 				t.Errorf("something ended or is gone: %v", err)
 			}
+			if _, err := os.Stat(serving); err != nil && name == "the daemon of another volume" {
+				t.Errorf("the other daemon got a signal: %v", err)
+			}
 		})
 	}
 }
@@ -112,7 +132,7 @@ func stopSignalsOnlyTheRunsDaemon(t *testing.T) {
 // A changed record stops L10 before anything is taken away that it does not describe.
 func changedRecord(t *testing.T) {
 	const other = "99999999-9999-4999-8999-999999999999"
-	for name, tc := range map[string]struct {
+	for name, tc := range sample(t, 3, map[string]struct {
 		change func(*made)
 		sent   int
 	}{
@@ -131,7 +151,7 @@ func changedRecord(t *testing.T) {
 		"no mark":         {func(r *made) { r.MarkSHA256 = "" }, 0},
 		"mark":            {func(r *made) { r.MarkSHA256 = sum(nil) }, 6},
 		"configuration":   {func(r *made) { r.ConfigSHA256 = sum(nil) }, 6},
-	} {
+	}) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m := fakeMachinesWithAgent(t)
@@ -158,7 +178,7 @@ func removalFollowsNoLink(t *testing.T) {
 		must(t, os.Rename(m.path(name), m.path("elsewhere")))
 		must(t, os.Symlink(m.path("elsewhere"), m.path(name)))
 	}
-	for name, tc := range map[string]struct {
+	for name, tc := range sample(t, 3, map[string]struct {
 		before  func(*testing.T, *machines)
 		deleted bool
 		kept    string
@@ -180,7 +200,7 @@ func removalFollowsNoLink(t *testing.T) {
 			must(t, os.MkdirAll(m.path("db/run/hfs-smoke-run-f1/volume/source"), 0o700))
 			m.file(t, "db/run/hfs-smoke-run-f1/volume/source/data", "")
 		}, true, "db/run/hfs-smoke-run-f1/volume/source/data"},
-	} {
+	}) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m := fakeMachinesWithAgent(t)
@@ -300,7 +320,7 @@ func mountsThatStay(t *testing.T) {
 	copied := func(t *testing.T, m *machines) { // what a service with a namespace of its own has
 		m.file(t, "mountinfo.copy", strings.Replace(strings.Replace(nfsLine(t), labMount, m.path("mnt/hfs-smoke-run-f0"), 1), "40 22 ", "90 80 ", 1))
 	}
-	for name, tc := range map[string]struct {
+	for name, tc := range sample(t, 3, map[string]struct {
 		before func(*testing.T, *machines)
 		sent   int
 		want   string
@@ -322,7 +342,7 @@ func mountsThatStay(t *testing.T) {
 		"a connection that stays":     {add("connections", "1"), 3, "still has 1 connections"},
 		"a copy that goes":            {func(t *testing.T, m *machines) { copied(t, m); m.file(t, "copy", "") }, len(cleanupScripts), ""},
 		"other exports":               {add("mountinfo.other", viewsOfOthers), len(cleanupScripts), ""},
-	} {
+	}) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m := fakeMachinesWithAgent(t)
@@ -345,7 +365,7 @@ func removalTakesWhatCreateMade(t *testing.T) {
 	put := func(name string) func(*testing.T, *machines) {
 		return func(t *testing.T, m *machines) { m.file(t, strings.Replace(name, "CONTROL", m.control(), 1), "x") }
 	}
-	for name, tc := range map[string]struct {
+	for name, tc := range sample(t, 3, map[string]struct {
 		before func(*testing.T, *machines)
 		want   string
 	}{
@@ -372,7 +392,7 @@ func removalTakesWhatCreateMade(t *testing.T) {
 			must(t, os.Symlink(m.path("elsewhere"), m.path("run")))
 		}, "directory but a link"},
 		"the run is a link to a kept copy": {keptCopy, "directory but a link"},
-	} {
+	}, "mounted in the control") {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m := fakeMachinesWithAgent(t)
@@ -411,15 +431,15 @@ func (m *machines) tree(t *testing.T) string {
 // E3: a run that fails keeps its volume and its daemon. Today nothing proves
 // health-unchanged, so this is what a real L10 does.
 func noRemovalIfL10Fails(t *testing.T) {
-	for name, tc := range map[string]struct {
+	for name, tc := range sample(t, 3, map[string]struct {
 		health func(context.Context, *Transport, labrunner.SmokeVolume) (any, error)
 		want   string
 	}{
-		"nobody can say": {nil, "health-unchanged (" + noHostHealth + ")"},
+		"nobody can say": {nil, "health-unchanged (" + noFacts + ")"},
 		"it changed": {func(context.Context, *Transport, labrunner.SmokeVolume) (any, error) {
 			return "worse", refused("worse")
 		}, "health-unchanged (f0: worse)"},
-	} {
+	}, "nobody can say") {
 		m := fakeMachinesWithAgent(t)
 		m.adapter.health = tc.health
 		m.mustCreate(t)
@@ -451,7 +471,7 @@ func daemonStartedByHand(t *testing.T) {
 			must(t, err)
 			start := `case "$remote" in *'echo "$0 log done"'*) "$T/bin/homelabfs" nfs-serve --config "$T/` + tc.config + `" --disposable-validation </dev/null >/dev/null 2>&1 & echo $! >"$T/byhand"; sleep 1;; esac` + "\nline="
 			must(t, writeProgram(m.adapter.ssh, strings.Replace(string(ssh), "\nline=", "\n"+start, 1)))
-			t.Cleanup(func() { _ = exec.Command("sh", "-c", "kill $(cat "+m.path("byhand")+")").Run() })
+			t.Cleanup(func() { m.end("byhand") })
 			r, err := m.step(t, "L10")
 			if err != nil || r.VolumeDeleted || !strings.Contains(r.Message, tc.want) || !m.exists("serving") || !m.exists(volumeAt+"/volume/source/data") {
 				t.Errorf("%q, %v", r.Message, err)

@@ -16,7 +16,7 @@ var (
 
 // majorFor maps a kind and form to its single accepted major version.
 func majorFor(kind, form uint8) uint16 {
-	if kind == KindAllowlist {
+	if kind == KindAllowlist || kind == KindRecordedStop {
 		return 1
 	}
 	return uint16(form)
@@ -27,7 +27,7 @@ func knownTuple(kind uint8, major, minor uint16, form uint8) bool {
 	switch kind {
 	case KindRequest, KindAttestation:
 		return minor == 0 && (form == Form1 || form == Form2) && major == uint16(form)
-	case KindAllowlist:
+	case KindAllowlist, KindRecordedStop:
 		return major == 1 && minor == 0 && form == 0
 	}
 	return false

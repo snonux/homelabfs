@@ -14,8 +14,9 @@
 These five selected workload shapes inform volume semantics (`9q3`) and later
 canary fixture mapping (`gv3`). They are requirements and fixture designs, not
 implemented fixtures or compatibility results. No tests, lab operations or
-deployment were performed to write this document. Every installation and test
-run still needs its own [explicit approval](Test-automation.md).
+deployment were performed to write this document. The first canary is smaller:
+one volume on one host ([plan](design/Canary-plan.md)); these patterns are for a
+later one. A run needs a reviewed plan, [no per-run approval](Test-automation.md).
 
 Use synthetic bytes in disposable, run-owned volumes only. Existing workloads,
 PVs, data, NFS, stunnel, CARP, monitoring and power automation remain in place.

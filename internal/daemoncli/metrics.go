@@ -101,6 +101,9 @@ func serveMetrics(c Config, config *admin.Config, node *normalnode.Node, local *
 			refused := local.guestRefused()
 			in.GuestRefused = &refused
 		}
+		if local != nil {
+			in.Usage = local.self.usage()
+		}
 		return in, nil
 	}}
 	if local != nil {
@@ -182,7 +185,7 @@ func metricsSocket(c Config) string {
 // loadMetricsConfig loads the configuration of a client command as status
 // does, without touching the volume or the mount.
 func loadMetricsConfig(ctx context.Context, name string) (Config, error) {
-	c, err := loadStatusConfig(ctx, name)
+	c, err := withSockets(loadStatusConfig(ctx, name))
 	if err != nil {
 		return c, err
 	}

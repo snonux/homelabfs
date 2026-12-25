@@ -52,7 +52,7 @@ the optional `enable_test_hooks` boolean (default `false`):
 The UUIDs above are examples. `node_id` must be the UUID returned by `node-init`;
 choose a fresh, nonzero canonical lowercase UUID for each new `volume_id`.
 All paths must be absolute and clean, have existing real directory parents, and
-contain no symlink components. The three configured paths must be disjoint,
+contain no symlink components. <a id="socket-path-limit"></a>The daemon's unix sockets in `control_dir` (`admin-<volume_id>.sock`; with `all_origin_admin` only `replication-admin.sock`) must fit the system's socket address, 107 bytes on Linux and 103 on FreeBSD: with a longer `control_dir` every command that binds or dials one refuses before it makes anything, with length and limit; commands without a socket (`inspect`, the repair commands) work there, and `volume-init` and `node-init` go on with one warning line (`internal/sockpath`, il5). The three configured paths must be disjoint,
 including ancestor/descendant relationships. Configuration and identity files
 must be regular, mode 0600, singly linked and owned by the daemon's effective UID.
 Field names are exact and case-sensitive, including in node/volume identity files.
@@ -114,6 +114,8 @@ are further keys allowed only with `all_origin:true` and read only by
   key; `loadConfig` refuses anything else (status admission does not inspect
   the key). Without these keys coordination is unreachable and no authority
   is installed.
+- `all_origin_etcd_watch` (bool, needs the etcd keys): says in the log and in `replication-lag` when etcd does not answer, has no quorum or names
+  another authority. It decides nothing ([what nobody may conclude](Replication-protocol-W1-config.md#etcd-watch-ad5-t1)).
 - `all_origin_admin` (bool): the replication-serve admin socket
   `control_dir/replication-admin.sock` and its audit log
   `control_dir/replication-admin.audit.jsonl`
@@ -189,25 +191,25 @@ are further keys allowed only with `all_origin:true` and read only by
   ([limits](Checkpoints-W3-daemon-wiring.md#limits)).
 - `all_origin_client_io` (bool, needs `all_origin_retention`, excludes
   `all_origin_snapshot_holder`): the client path through the distributed core,
-  slices 1, 2a and 6a ([design](../design/Core-client-io.md)). **Nothing in the daemon
-  calls it yet**: no mount, no NFS and no socket. Set it on every node or on none,
-  and only when all run this version. A grants the first write only after every node of the
-  authority told it that its disk holds no earlier data; one without the key never does, and
-  A's log names it. From then on A serves the other nodes without B. It refuses writes
+  slices 1, 2a, 6a and part of 2b ([design](../design/Core-client-io.md)). **Nothing in the daemon
+  calls it yet**: no mount, no NFS, no socket. Set it on every node or on none, all of this version.
+  A grants the first write once every node of the authority said that its disk holds no earlier data
+  (A's log names one without the key), and then serves the others without B. It refuses writes
   behind a node that has held the slot for 5 s (`WAITING(slot-holder)` in its log).
   **After a restart of A or of all three nodes the data is kept, but not served until
   `ad5`.** A new authority over a volume that was written, or whose journals cannot be
   read, is refused by the daemon and by `authority-install`; for disposable data the only
   way on is a new, empty `control_dir` on each node
-  ([6a](../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)).
-  For disposable data only; an authority takes at most 63 mutations.
+  ([6a](../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)). For disposable data only; an authority takes at most 63 mutations, more with `all_origin_retirement`.
+  **Ordinary use fills a volume (64 KiB) for good:** replaced and removed files and names keep their space. 29 saves of a 1 KiB file by rename, or 65 empty files made and removed, end in `NO_SPACE`; deleting does not help, only a new, empty volume does (or `all_origin_nameless_end` from the start). `replication-lag` does not show it.
 - `all_origin_checkpoints` (bool, needs `all_origin_client_io`): while this node is A it
   publishes a checkpoint of the volume after every 16 mutations, looked for once a minute, in
   `closure-v3/` of the journal directory
   ([6b](../design/Core-client-io.md#the-checkpoint-producer-beside-the-clients-6b)).
   **Nothing reads or deletes them yet**: a restart serves no data because of it, and the
-  directory only grows. A failure is in the log as `checkpoint producer`; clients do not
-  notice it. Each node may have it on or off.
+  directory only grows. It writes only while more than a [limit](Checkpoints-W3-daemon-wiring.md#the-archive-and-its-limit)
+  of the journals' disk is free. A failure is in the log as `checkpoint producer`; clients do not
+  notice it, unless `all_origin_retirement` is on ([full disk](#what-a-full-disk-does)). Each node may have it on or off.
 - `all_origin_retirement` (bool, needs `all_origin_checkpoints`): while this node is A its
   memory role forgets a finished mutation once it is published and A's own copy on disk has
   the origin's frames ([6c2](../design/Core-client-release.md)), and its view the claims that a checkpoint on
@@ -220,8 +222,21 @@ are further keys allowed only with `all_origin:true` and read only by
   **once on it stays on for good** for that volume: without it a checkpoint with a retired claim is refused.
   Checkpoints get another format ([6c4](../design/Core-client-retirement.md#checkpoint-and-restore)): each writes the new mutations only.
   Without the key A then publishes nothing over them; the log names the key, and `ledger` says `MISSING(all_origin_retirement)`.
-  A restarted A, which refuses its authority for the data on its disk, says both too.
-  While A runs it writes damaged files of its newest checkpoint again (`a damaged file is written again` in the log); after a restart it cannot, see below.
+  A restarted A, which refuses its authority for the data on its disk, says both too. While A runs it writes damaged files of its newest checkpoint again (`a damaged file is written again` in the log); after a restart it cannot, see below.
+- `all_origin_nameless_end` (bool, needs `all_origin_retirement`; [tg5](../design/Core-client-receipts.md#the-space-of-an-object-without-a-name-tg5)): in A's view a file ends with its last name, and a removed name leaves no trace, so ordinary use no longer fills a volume; the ledger still does, after about 10,900 saves by rename.
+  **A program in another guest that has the file open gets `STALE`, also for bytes that it saved with `fsync`.** Set it on every node or on none, before the volume's first write: it is fixed for that volume, and a checkpoint of the other setting is refused: the log of A, also of a restarted one, names the key, and `ledger` says `MISSING(all_origin_nameless_end)`, or `REFUSED(...)` if the key is set and was not. Before the first checkpoint nothing notices a change. Older software refuses the checkpoints (version 4).
+- `all_origin_takeover` (bool, needs `all_origin_retirement`, `all_origin_readiness` and the etcd keys): will let this node ask and answer the messages of a [takeover](Takeover/12-participant-messages.md). So far it takes the greeting of a takeover session, but reads and sends nothing on one. And a node whose authority is closed runs on without it, serves nothing, and says [why](Replication-protocol-W1-config.md#not-installed-ad5-t6). Taking the key away opens no gate that an answer [stopped](Takeover/12-participant-messages.md#a-stored-answer-holds-the-node).
+
+### What a full disk does
+
+The disk is the one with the journal directory. No key frees space there: nothing is trimmed or deleted yet. `replication-lag` shows `archive`. No acknowledged write is lost. The way out is more disk or a higher quota *before* it is full: afterwards more room does not bring the writes back. The write floor prevents that, unless somebody else fills the disk in that moment, or the file system counts this node's own writes seconds late. ZFS near its limit does not (at most 0.12 MiB late with 4 to 8 MiB left, FreeBSD 15.1). A pool that others can fill needs a reservation for this dataset, on **every** node. Never delete journals or `closure-v3/`.
+
+| Key | Below the limit (a tenth, at most 16 GiB, at least 57 MiB, or 34 without `all_origin_retirement`) | Below the [write floor](Checkpoints-W3-daemon-wiring.md#the-write-floor), 8 MiB | No byte left in the middle of a write |
+|---|---|---|---|
+| `all_origin_retention` | nothing stops; `archive` says `FULL`, or `TOO_SMALL` if the whole file system has no more than the limit: a larger one helps, or, on ZFS, room that others in the pool give back | no floor without the next key | the node's own stream ends in half a frame, and its copies of others fall behind. After a restart it writes on, but trims nothing until `journal-repair-tail` |
+| `all_origin_client_io` | nothing stops | B or C: its own new writes get `NO_SPACE`, and its copies wait. A: every node's do. Reads go on, no slot stays open, and with room all goes on by itself | a write in flight gets `IO`: in doubt. If it had its grant, **every node's writes get `UNAVAILABLE` for good**, also with room again and after a restart (`WAITING(slot-holder)` in A's log); reads go on. If the full disk is A's, reads stop on every node too, and a restarted A serves no data |
+| `all_origin_checkpoints` | A writes no new checkpoint and says so in the log; clients go on | as for client I/O | as for client I/O |
+| `all_origin_retirement` | **writing ends:** after up to 63 more mutations every write gets `NO_SPACE`; reads go on. Before that a client can hear `UNAVAILABLE`, until the next pass has failed. It goes on by itself once a checkpoint has room, which takes more disk | as for client I/O | as for client I/O |
 
 ### When the checkpoint store stays shut
 
@@ -250,8 +265,7 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
   checked (operator's duty). Port 1024-65535, not 2049.
 - `nfs_client` (one address, required): the only admitted client, same
   family, not the listen address. Its source ports must be below 1024.
-- `nfs_logical_bytes` (required): the volume budget, checked by
-  `nfsbudget.New` (4-128 MiB in whole MiB).
+- `nfs_logical_bytes` (required): the volume budget, 4-128 MiB in whole MiB (`nfsbudget.New`).
 - `nfs_max_connections` (optional, 1-16, default 4).
 - `nfs_unpinned_reads` (optional, default false; task `3d5`): LOOKUP and READ
   journal no pin, so reading uses up no history
@@ -263,8 +277,8 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
   [starts it again, once](CSI-supervisor.md#one-restart-after-a-kill). Not run on any host yet.
   `mkdir`, `ln`, `rm`, `rmdir` and `mv` in the guest can then report an error although they worked, and
   a repeated `rm` or `mv` can hit a name made anew: [calls that are sent again](../design/Restart-after-kill.md#a-call-that-is-sent-again).
-- `nfs_csi` (absolute path, optional; needs the keys above): CSI publication,
-  below.
+- <a id="remove-old-workspaces"></a>`remove_old_workspaces` (optional, default `false`; refused with `trim`): `nfs-serve` [removes the workspaces](Durability/06-old-workspaces.md) that earlier starts left. **It deletes, and nothing undoes that.** Off, the log says what would go.
+- `nfs_csi` (absolute path, optional; needs the keys above): CSI publication, below.
 
 <a id="nfs-csi"></a>**CSI publication (`sa5`), off by default.** `nfs_csi` names a
 second private JSON file (mode 0600). With it, `nfs-serve` serves the volume only
@@ -337,8 +351,7 @@ starts, contacts or signals a daemon; a running `replication-serve` with no
 authority installed reads the file at its next dial tick, task 435) and
 refuses a configuration without
 `all_origin:true`. The `--authority` file must be a regular file (not a
-symlink, FIFO or directory) of at most 1 MiB holding exactly one canonical
-`NormalAuthority` encoding; the authority must name the `--cluster` UUID (this
+symlink, FIFO or directory) of at most 1 MiB holding exactly one canonical `NormalAuthority` encoding; the authority must name the `--cluster` UUID (this
 configuration names no cluster, and a node start refuses an authority of
 another cluster; task 135), admit `node_id` and name `volume_id`. It writes `all_origin_authority` once:
 an existing file there is refused and left untouched (replacing an installed
@@ -355,7 +368,8 @@ installed path and the authority hash as JSON. A crash between linking and
 removing the temporary name leaves a `.authority-install-*` file next to
 `all_origin_authority` and the authority file with two links, which startup
 refuses (fail closed); both names stay for inspection, and the operator
-removes the temporary name after checking it.
+removes the temporary name after checking it. A start syncs the directory before it
+uses the file, so the daemon must be able to read that directory.
 
 `homelabfs snapshot COMMAND --config FILE --set UUID` (ab5) sends one
 [barrier operation](Backup-policy.md#admin-barrier-operations) to the
@@ -456,7 +470,7 @@ closed), then revokes the authority; only once Revoke reports the front
 end's domain closed are the admin socket and the volume closed. Otherwise
 admission is blocked and both stay until process exit. `nfs-status --config
 FILE` prints the read-only `nfs` admin observation
-([Administration](Administration.md#nfs-855)).
+([Administration](Administration.md#nfs-855)), also [the volume's use and the host](Observability-daemon-wiring.md#what-the-daemon-says-of-its-use-and-its-host).
 
 Hard-mount controls (task `865`, off until used; [NFS7 window
 plan](../lab/NFS7-window-plan.md) section 4): `nfs-serve` catches SIGUSR1
@@ -468,7 +482,7 @@ answer `NFS3ERR_JUKEBOX` until SIGUSR1 or the end. Neither is undone.
 `nfs-serve --refuse-all` (with `--disposable-validation` and the NFS keys)
 opens no volume, takes no lock and makes no admin socket; it answers NULL
 and MOUNT, and every volume procedure `NFS3ERR_IO`. The ready line adds
-`fail_for_good`, `drill_hold` and `refuse_all`.
+`fail_for_good`, `drill_hold` and `refuse_all`. `nfs-serve --start-with-less-space` starts once though the disk may be too full: [the start](Durability/05-full-dataset.md#the-start).
 
 `inspect` validates the configured node/volume manifests and private root layout
 and prints the volume manifest. It is a metadata inspection, not journal replay,
@@ -512,7 +526,7 @@ daemons from opening the same source writer. It remains held through service
 close. Each recovery creates a new UUID-named private workspace and replays the
 verified genesis history. The logical root/allocation identities survive; old
 serving handles and generations do not. All prior workspaces remain, including
-failed attempts. Allocation reservations live outside these fresh workspaces;
+failed attempts, but for the key [`remove_old_workspaces`](#remove-old-workspaces). Allocation reservations live outside these fresh workspaces;
 one lasts only as long as its create, and a start removes leftovers (task vb5,
 [Durability](Durability.md#removal-of-reservation-files-task-vb5-2026-12-22)).
 No other cleanup/GC is implicit.

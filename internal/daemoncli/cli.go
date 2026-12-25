@@ -75,6 +75,9 @@ func runNodeInit(ctx context.Context, args []string, output, stderr io.Writer) e
 	if *dir == "" || f.NArg() != 0 {
 		return fmt.Errorf("node-init requires --control DIR and no positional arguments")
 	}
+	if _, err := io.WriteString(stderr, nodeSocketWarning(*dir)); err != nil {
+		return err
+	}
 	n, err := initNode(ctx, *dir)
 	if err != nil {
 		return err
@@ -88,6 +91,7 @@ type volumeFlags struct {
 	config                           string
 	validation, selfClient, selfTest bool
 	refuseAll                        bool   // nfs-serve only (task 865)
+	tightStart                       bool   // nfs-serve only (task el5)
 	textfile                         string // nfs-supervise only (task 7c5)
 	confirm                          string // volume-repair-tail only (task 9c5)
 }
@@ -112,6 +116,9 @@ func runVolumeCommand(ctx context.Context, args []string, output, stderr io.Writ
 	}
 	switch v.command {
 	case "volume-init":
+		if _, err := io.WriteString(stderr, socketWarning(c)); err != nil {
+			return err
+		}
 		identity, err := initVolume(ctx, c)
 		return encodeVolume(output, identity, err)
 	case "inspect":
@@ -120,11 +127,22 @@ func runVolumeCommand(ctx context.Context, args []string, output, stderr io.Writ
 	case "volume-repair-tail":
 		return runRepairTail(ctx, c, v.config, v.confirm, output, stderr)
 	}
+	return runServing(ctx, c, v, output, stderr)
+}
+
+// runServing is mount, serve and nfs-serve. All but nfs-serve --refuse-all bind
+// the admin socket, so they refuse a control_dir that is too long for it before
+// they open the volume (task il5).
+func runServing(ctx context.Context, c Config, v volumeFlags, output, stderr io.Writer) error {
 	logger := slog.New(slog.NewJSONHandler(stderr, nil))
 	if v.command == "nfs-serve" && v.refuseAll {
-		return runNFSRefuseAll(ctx, c, output, logger)
+		return runNFSRefuseAll(ctx, c, output, logger) // makes no admin socket
+	}
+	if err := checkSocketPaths(c); err != nil {
+		return err
 	}
 	if v.command == "nfs-serve" {
+		c.tightStart = v.tightStart
 		return runNFSServe(ctx, c, output, logger)
 	}
 	if replicationConfig(c).Enabled {
@@ -160,6 +178,7 @@ func parseVolumeFlags(args []string, stderr io.Writer) (volumeFlags, error) {
 	f.BoolVar(&v.selfClient, "self-client", false, "admit only this executable's controlled immutable-credential client")
 	f.BoolVar(&v.selfTest, "self-test", false, "perform bounded built-in synthetic I/O then normally unmount")
 	f.BoolVar(&v.refuseAll, "refuse-all", false, "nfs-serve only: open no volume and answer every volume call NFS3ERR_IO (task 865, hard-mount lab safety)")
+	f.BoolVar(&v.tightStart, tightStartFlag, false, "nfs-serve only: start although the free space is less than the start may need, to copy the data out or to remove files: whatever grows gets no space, removes may use the room of the stop; it can fail in the middle and leave a part of a workspace that takes even more")
 	f.StringVar(&v.textfile, "textfile", "", "nfs-supervise only: node_exporter textfile directory for the supervisor's state")
 	f.StringVar(&v.confirm, "confirm", "", "volume-repair-tail only: the digest of the plan that a run without this flag printed")
 	if err := f.Parse(args[1:]); err != nil {
@@ -176,6 +195,8 @@ func (v volumeFlags) check() error {
 	switch {
 	case v.refuseAll && v.command != "nfs-serve":
 		return fmt.Errorf("--refuse-all is only for nfs-serve")
+	case v.tightStart && (v.command != "nfs-serve" || v.refuseAll):
+		return fmt.Errorf("--%s is only for nfs-serve, without --refuse-all", tightStartFlag)
 	case v.textfile != "" && (v.command != "nfs-supervise" || !filepath.IsAbs(v.textfile) || filepath.Clean(v.textfile) != v.textfile):
 		return fmt.Errorf("--textfile is only for nfs-supervise and names a clean absolute directory")
 	case v.confirm != "" && v.command != "volume-repair-tail":
@@ -199,7 +220,7 @@ func (v volumeFlags) check() error {
 // runStatus asks the running daemon for its status without traversing the
 // active mount.
 func runStatus(ctx context.Context, configPath string, output io.Writer) error {
-	c, err := loadStatusConfig(ctx, configPath)
+	c, err := withSockets(loadStatusConfig(ctx, configPath))
 	if err != nil {
 		return err
 	}

@@ -435,7 +435,7 @@ func validateConcurrentIntent(i ConcurrentIntent, members map[fsapi.UUID]bool) e
 		return fmt.Errorf("unsupported intent bounds/path/metadata")
 	}
 	switch i.Kind {
-	case "create", "mkdir", "chmod", "unlink", "barrier":
+	case "create", "mkdir", "chmod", "unlink", "rmdir", "barrier":
 		if len(i.Data) != 0 || i.Offset != 0 || i.Size != 0 {
 			return fmt.Errorf("unexpected intent payload/range")
 		}

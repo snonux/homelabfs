@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 
+	"git.buetow.org/homelabfs/internal/guestmount"
 	"git.buetow.org/homelabfs/internal/labrunner"
 )
 
@@ -48,7 +49,7 @@ func readMade(req labrunner.SmokeRequest) (made, error) {
 // is stopped and the volume removed only if every other check of L10 is proven by then.
 func (a adapter) cleanup(ctx context.Context, req labrunner.SmokeRequest, f findings, r *labrunner.SmokeReceipt) error {
 	if a.health == nil {
-		f.lacks("health-unchanged", noHostHealth)
+		f.lacks("health-unchanged", noFacts)
 	}
 	v, _ := volumeOf(req)
 	m, err := readMade(req)
@@ -58,6 +59,9 @@ func (a adapter) cleanup(ctx context.Context, req labrunner.SmokeRequest, f find
 	commands, err := ledgerOf(req).ended()
 	if err != nil {
 		return f.note("clients-stopped", "commands", nil, err)
+	}
+	if err := cleanRun(req); err != nil { // before anything is sent, so that preservation finds all as it was
+		return f.note("volume-deleted", "records of the run", nil, err)
 	}
 	t, err := a.connect(ctx, req, v, "connection", f)
 	if t == nil {
@@ -77,11 +81,8 @@ func (a adapter) cleanup(ctx context.Context, req labrunner.SmokeRequest, f find
 		return err
 	}
 	r.ClientsStopped = true
-	if a.health != nil {
-		seen, err := a.health(ctx, t, v)
-		if err := f.note("health-unchanged", v.Owner, seen, err); err != nil {
-			return err
-		}
+	if err := a.hostHealth(ctx, t, v, f); err != nil {
+		return err
 	}
 	if !f.provenBut(req, "volume-deleted", "no-residue") {
 		f.lacks("volume-deleted", "kept with its daemon, because another check is not proven")
@@ -112,6 +113,19 @@ func (f findings) provenBut(req labrunner.SmokeRequest, except ...string) bool {
 // disconnected waits a little until the daemon has no connection left: one that stays is a
 // client that no mount table of this guest shows.
 func (a adapter) disconnected(ctx context.Context, t *Transport, v labrunner.SmokeVolume, f findings) error {
+	open, err := a.openConnections(ctx, t, v)
+	return noteConnections(f, v, open, err)
+}
+
+func noteConnections(f findings, v labrunner.SmokeVolume, open uint64, err error) error {
+	if err == nil && open != 0 {
+		err = refused("the daemon still has %d connections", open)
+	}
+	return f.note("clients-stopped", v.Owner, map[string]uint64{"open_connections": open}, err)
+}
+
+// openConnections is the last answer of the daemon, asked again while there is one.
+func (a adapter) openConnections(ctx context.Context, t *Transport, v labrunner.SmokeVolume) (uint64, error) {
 	open, err := t.connections(ctx, v)
 	for range maxAsks {
 		if err != nil || open == 0 || !pauseFor(ctx, a.pause) {
@@ -119,10 +133,7 @@ func (a adapter) disconnected(ctx context.Context, t *Transport, v labrunner.Smo
 		}
 		open, err = t.connections(ctx, v)
 	}
-	if err == nil && open != 0 {
-		err = refused("the daemon still has %d connections", open)
-	}
-	return f.note("clients-stopped", v.Owner, map[string]uint64{"open_connections": open}, err)
+	return open, err
 }
 
 // connections is the daemon's open_connections, which it must say.
@@ -157,14 +168,7 @@ func (a adapter) unmountable(ctx context.Context, t *Transport, v labrunner.Smok
 	if err != nil {
 		return f.note("normal-unpublish", v.Owner, nil, err)
 	}
-	table, err := t.read(ctx, Guest, "mounts", "cat /proc/self/mountinfo")
-	if err != nil {
-		return f.note("normal-unpublish", v.Guest, nil, err)
-	}
-	g, err := oneMount(table, v)
-	if err == nil && (g.ID != m.MountID || g.Device != m.Device || g.Source != m.Source) {
-		err = refused("the mount %d of %s on device %s is not the one that create made: %d, %s, %s", g.ID, g.Source, g.Device, m.MountID, m.Source, m.Device)
-	}
+	g, err := t.recordedMount(ctx, v, m)
 	if err != nil {
 		return f.note("normal-unpublish", v.Guest, g, err)
 	}
@@ -180,6 +184,19 @@ func (a adapter) unmountable(ctx context.Context, t *Transport, v labrunner.Smok
 	return f.note("normal-unpublish", v.Guest+" views before", views, err)
 }
 
+// recordedMount is the one mount at v's guest mount, if it is the one that create made.
+func (t *Transport) recordedMount(ctx context.Context, v labrunner.SmokeVolume, m made) (guestmount.GuestMount, error) {
+	table, err := t.read(ctx, Guest, "mounts", "cat /proc/self/mountinfo")
+	if err != nil {
+		return guestmount.GuestMount{}, err
+	}
+	g, err := oneMount(table, v)
+	if err == nil && (g.ID != m.MountID || g.Device != m.Device || g.Source != m.Source) {
+		err = refused("the mount %d of %s on device %s is not the one that create made: %d, %s, %s", g.ID, g.Source, g.Device, m.MountID, m.Source, m.Device)
+	}
+	return g, err
+}
+
 // unpublish unmounts once. The rule allows more attempts only after a restart of the server,
 // and nothing here restarts it; after a failed L10 the runner asks for preservation.
 func (t *Transport) unpublish(ctx context.Context, v labrunner.SmokeVolume, m made, f findings) error {
@@ -187,14 +204,7 @@ func (t *Transport) unpublish(ctx context.Context, v labrunner.SmokeVolume, m ma
 	if err != nil {
 		return f.note("normal-unpublish", v.Guest+" unmount", nil, err)
 	}
-	views, err := t.views(ctx, "views-after", v, m)
-	if err == nil {
-		err = views.gone()
-	}
-	if err == nil {
-		err = t.unmounted(ctx, v)
-	}
-	return f.note("normal-unpublish", v.Guest+" views after", views, err)
+	return t.withdrawn(ctx, v, m, f)
 }
 
 func (t *Transport) unmounted(ctx context.Context, v labrunner.SmokeVolume) error {

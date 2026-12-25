@@ -1159,6 +1159,8 @@ func (e s01Excluder) Exclude(_ context.Context, l record.Launch) evidence.Exclus
 
 type s01Promises struct{ seen [][]byte }
 
+func (p *s01Promises) Closed(record.NormalAuthority) error { return nil }
+
 func (p *s01Promises) Promise(_ context.Context, _ record.NormalAuthority, tp record.TransitionPromise, _ promise.GrantReader) (promise.Result, error) {
 	b, err := record.EncodeTransitionPromise(tp)
 	if err != nil {

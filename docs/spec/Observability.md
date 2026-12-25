@@ -5,7 +5,7 @@
 > rule or alert. **Sections:** Principles; Exposition and listener (Gap 10,
 > decision); Naming, units and labels; Scrape health; Liveness and readiness;
 > History use; The five frontiers and origin durable sources; Retention,
-> replica lag and capacity; Original request counts and D10 placement counters;
+> replica lag and capacity; Volume use; Original request counts and D10 placement counters;
 > and 4 more.
 > This summary is not normative; the text below decides.
 
@@ -337,6 +337,14 @@ such exporter runs on a host, the corresponding alert rule is absent there,
 and SN13's rule file states the dependency. Decided under the delegation; the
 owner may instead approve a read-only `zfs get -Hp usedbysnapshots,available`
 collector in the bridge.
+
+## Volume use
+
+Families `homelabfs_used_bytes`, `homelabfs_disk_bytes`,
+`homelabfs_history_disk_bytes` and `homelabfs_disk_age_seconds`, gauges with the
+label `volume`: the members of the same name of `nfs-status`
+([meaning](Observability-daemon-wiring.md#what-the-daemon-says-of-its-use-and-its-host)).
+Absent while unknown.
 
 ## Original request counts and D10 placement counters
 

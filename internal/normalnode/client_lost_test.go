@@ -36,13 +36,13 @@ func (c *clientWorld) pausedWrite(i int) (r *fsapi.Request, resume func()) {
 func (c *clientWorld) keepGrant(i int) (<-chan transport.Frame, func(transport.Frame)) {
 	held := make(chan transport.Frame, 1)
 	var once atomic.Bool // a later grant passes
-	c.net.lose = func(f transport.Frame) bool {
+	c.net.lose.set(func(f transport.Frame) bool {
 		if f.Destination != c.nodes[i].launch.Node || !isGrant(f) || once.Swap(true) {
 			return false
 		}
 		held <- f
 		return true
-	}
+	})
 	return held, func(f transport.Frame) {
 		c.t.Helper()
 		wire, err := transport.EncodeNormalFrame(f, transport.MaxMessage, runtimeCapability)
@@ -158,12 +158,12 @@ func TestClientLostDenialEndsOnlyItsOwnSession(t *testing.T) {
 	c := newClientWorld(t, 810, time.Second)
 	first, resume := c.pausedWrite(roleB)
 	queued := c.queue(roleC, "first") // exists once B's write is published
-	c.net.refuse = func(f transport.Frame) error {
+	c.net.refuse.set(func(f transport.Frame) error {
 		if f.Session == c.ac && f.Source == c.nodes[roleA].launch.Node {
 			return errors.New("the connection broke")
 		}
 		return nil
-	}
+	})
 	resume()
 	c.goesOn(first)
 	if c.nodes[roleA].r.SessionReady(c.ac) {
@@ -181,12 +181,12 @@ func TestClientLostGrantDoesNotEndAnotherStep(t *testing.T) {
 	c := newClientWorld(t, 820, time.Second)
 	first, resume := c.pausedWrite(roleB)
 	c.queue(roleC, "queued")
-	c.net.refuse = func(f transport.Frame) error {
+	c.net.refuse.set(func(f transport.Frame) error {
 		if f.Session == c.ac && isGrant(f) {
 			return errors.New("the connection broke")
 		}
 		return nil
-	}
+	})
 	resume()
 	if code := c.code(first); code != fsapi.OK {
 		t.Fatalf("B's published write: %v; A: %v", code, c.net.carriers[roleA].LastError())
@@ -210,7 +210,7 @@ func TestClientSessionClosedInsideAnotherStep(t *testing.T) {
 	a := c.nodes[roleA].r
 	closed := make(chan struct{})
 	var once atomic.Bool
-	c.net.sending = func(_ context.Context, f transport.Frame) {
+	c.net.sending.set(func(_ context.Context, f transport.Frame) {
 		m, err := record.DecodeControl(f.Body)
 		if err != nil || f.Source != c.nodes[roleA].launch.Node {
 			return
@@ -225,7 +225,7 @@ func TestClientSessionClosedInsideAnotherStep(t *testing.T) {
 			}
 		}
 		t.Error("the link to C stays")
-	}
+	})
 	resume()
 	c.goesOn(first)
 	<-closed
@@ -280,7 +280,7 @@ func TestRequestQueuedAfterItsSessionClosed(t *testing.T) {
 	}
 	command := fsapi.Command{Operation: fsapi.Create, Mount: stream.Volume, Parent: root, Name: "late", Mode: 0o644, Flags: clientFlags}
 	late := func(session fsapi.UUID) record.UUID {
-		wire, _, err := c.clients[roleC].claim(clientCall{fsapi.NewRequest(fsapi.Cred{}), command}, stream)
+		wire, _, err := c.clients[roleC].claim(clientCall{fsapi.NewRequest(fsapi.Cred{}), command}, stream, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

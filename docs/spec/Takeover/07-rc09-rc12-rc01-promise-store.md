@@ -1,12 +1,14 @@
 # Ownership, fencing and takeover, part 7 of 10: RC09/RC12 decisions; RC01 promise persistence (P1)
 
 > **What:** part 7 of 10 of [Ownership, fencing and takeover](../Takeover.md),
-> lines 2765-3198 of the old single file, moved unchanged except rebased links
-> (task v55). **When:** for the RC09 controller skeleton, RC12 materialize and
+> lines 2765-3198 of the old single file, moved with rebased links
+> (task v55) and corrected since; by `ad5` T2 on 2026-12-24: what the
+> promise lists in `Exclusions` (P1e), evidence at `S3` and `I5`, 32-byte nonce.
+> **When:** for the RC09 controller skeleton, RC12 materialize and
 > install, and where a participant persists its promise (RC01 P1).
 > **Sections:** RC09 controller skeleton decisions; RC12 materialize and
-> install decisions; Where a participant persists its promise (P1). This
-> summary is not normative; the text below decides.
+> install decisions; Where a participant persists its promise (P1); Stored
+> answers and record codecs (T5). This summary is not normative; the text below decides.
 
 <!-- moved text below, unchanged except rebased links (task v55) -->
 ### RC09 controller skeleton decisions
@@ -32,11 +34,15 @@ under the owner's delegation; the owner may override.**
   one group; a row that needs several kinds of evidence has one group per
   kind. So `C2` needs an acknowledgement (6) and the old-authority frame ref
   (1); `M2` and `M3` need a frame ref (1) and the receipt acknowledgement (6);
-  `I5` needs an attestation (3 or 4) and a barrier acknowledgement (6). `C3`
-  (6 or 4), `D4` (1 or 6, the lost-RAM statement) and `S3` (3 or 4) are single
-  groups of alternatives; `D5` needs class 2. Each item's locator must also
+  `I5` needs a barrier acknowledgement (6) and, for each old launch, an
+  attestation (3 or 4) or its recorded answers (6). `C3`
+  (6 or 4), `D4` (1 or 6, the statement that nothing was pending or that RAM is lost) and, for each old launch, `S3`
+  (3, 4 or 6) are single groups of alternatives
+  ([T2](08-rc01-close-and-notes.md#t2-close-per-launch); the code still
+  wants a 3 or 4 at `S3` and `I5`); `D5` needs class 2. Each item's locator must also
   have the shape of the evidence table: class 1 nonempty, classes 2 and 3
-  empty, class 4 exactly 16 bytes, class 5 at least one key byte plus the
+  empty, class 4 exactly 32 bytes ([T2](08-rc01-close-and-notes.md#t2-bytes-first);
+  the code still wants 16), class 5 at least one key byte plus the
   8-byte revision, class 6 exactly 32 bytes.
 - **Evidence check before COMPLETE.** The controller rejects evidence outside
   the step's classes as an action defect (not a hold, not retried) and calls
@@ -101,7 +107,9 @@ under the owner's delegation; the owner may override.**
   log's COMPLETE evidence, so a restart rebuilds identical requests. `M1`
   records the pair as two class-6 items, one per member: the locator is the
   member's actual launch, the digest binds the role and both launches.
-- **`M1` eligibility.** A candidate (RC03 ranking, best first) is eligible
+- **`M1` eligibility.** (Since T2 the pair is chosen at `D1` and `M1` only confirms
+  it, [part 3](03-fr3-promotion-and-admission.md#choosing-the-prospective-pair-a-b); this code still
+  chooses here.) A candidate (RC03 ranking, best first) is eligible
   when its actual incarnation answers, it is RecoveryReady and it reports
   every durable prefix the closure recorded for that node at least as long.
   The recorded floor is keyed by node: a different disk identity never
@@ -270,6 +278,32 @@ A volume belongs to exactly one predecessor authority, so every volume gets
 exactly one promise from the transition, and no two promises of one
 transition ever meet at the same volume floor.
 
+<a id="t2-exclusions"></a>
+**What `Exclusions` lists (P1e).** *Decided 2026-12-24 under the owner's
+delegation (task `ad5`, T2); the owner may override.* The promise is sent before
+anything is closed, so it can list no proof of a close, and it lists none. For each
+member volume of the predecessor, `Exclusions` holds the ref of the selection
+certificate of the last selected slot of which the sender durably holds a verified
+copy; the set is without repeats and in canonical order. This holds for `C1`, `I8` and
+[joint admission](03-fr3-promotion-and-admission.md#em21-implementation-decisions),
+where the last selected slot is the boundary. A volume without such a slot adds
+nothing. If no volume has one, no promise can be built. So `D1` checks
+this and refuses with `NEEDS_OPERATOR(no-selected-slot)`, before anything is reserved
+or gated: a volume that was never written has no takeover, and a person decides.
+
+Nobody may read the field as the proof of a stop or a close, or as the end of the
+selected cut: only the survey finds that. The sender's certificate can be older than
+another node's. So the bytes are built once and stored before they are sent
+([bytes first](08-rc01-close-and-notes.md#t2-bytes-first)).
+
+*Before:* the 3.0 codec demanded at least one entry; RC02
+([part 6](06-rc02-steps-and-partner-trigger.md#open-after-rc02)) left its meaning at
+`C1` to RC01, and RC01 did not give one.
+
+*Code:* `placement.Actions` builds it this way. Nothing checks it at `D1`. For `C1` nothing outside the simulator
+builds a promise, and the simulator lists an invented close ref. No store or verifier
+of a promise looks at what the field names.
+
 **Volume scope.** A participant applies a promise to every volume of its
 predecessor authority and writes one file per volume. It acknowledges only
 after all of these files are synced. A crash between files leaves some
@@ -391,11 +425,14 @@ anything is installed. No automatic route replaces a retirement.
 | `N` is byte-identical to the highest promise file | Duplicate: succeed without a new file. |
 | `N.Epoch > Ef` **and** `N.Term > Tf`, and `N.RegistryRevision` is at least the promise file's | Accept: write and sync, then acknowledge. |
 | `(N.Epoch, N.Term) = (Ef, Tf)`, the highest entry is a promise file, bytes differ | Conflict: refuse and report both promises; the attempt goes to `QUARANTINED`. |
-| `(N.Epoch, N.Term) = (Ef, Tf)`, the highest entry is a counter file | This is the attempt that etcd allocated while the node had not yet promised (or lost the promise to a restore). Each volume is checked against **its own** grant and floor entry: for every volume `v` of `N`'s predecessor authority, a fresh linearizable `GetGrant(v)` must return exactly `(N.Epoch, N.Term)` (the common counters of P1a), and, where `v`'s highest entry is a counter file, that grant's `Configuration` must equal **that** file's `Configuration`. Every allocation reserves a fresh configuration per volume, so configurations are never compared across volumes. If every volume passes, write the promise file for every volume. etcd serializes allocation, so only one attempt can hold those counters for those configurations. If any volume fails, refuse with `SUPERSEDED` and write nothing. Decided 2026-12-12 under the owner's delegation (review round 2); the owner may override. |
-| Anything else (lower, crossing such as higher epoch with lower or equal term, or a lower registry revision) | Refuse with `SUPERSEDED(Ef, Tf)`; the proposer's attempt must rediscover. |
+| `(N.Epoch, N.Term) = (Ef, Tf)`, the highest entry is a counter file, and `N.RegistryRevision` is at least the promise file's, if there is one | This is the attempt whose **grant** is in etcd while the node had not yet promised (or lost the promise to a restore). A grant is written by the older `Allocate`, or by `Activate` at `I4`; a closure reservation (`D2`, `Reserve`) writes none, so an attempt that only reserved never meets this row through its own reservation. Each volume is checked against **its own** grant and floor entry: for every volume `v` of `N`'s predecessor authority, a fresh linearizable `GetGrant(v)` must return exactly `(N.Epoch, N.Term)` (the common counters of P1a), and, where `v`'s highest entry is a counter file, that grant's `Configuration` must equal **that** file's `Configuration`. Every allocation reserves a fresh configuration per volume, so configurations are never compared across volumes. If every volume passes, write the promise file for every volume. etcd serializes allocation, so only one attempt can hold those counters for those configurations. If any volume fails, refuse with `SUPERSEDED` and the counters of the counter file, which are those of `N`, and write nothing. Decided 2026-12-12 under the owner's delegation (review round 2); the owner may override. |
+| The counters are those of the row above, or both higher, but `N.RegistryRevision` is below the promise file's | Refuse for good with `REFUSED(registry-revision)` and the floor: the floor does not supersede `N`, but no repeat of `N` is ever accepted, also not after a restart that wrote a grant with `N`'s own counters as a counter floor (before 2026-12-25 this said `N`'s own reservation, which is no grant and becomes no floor). No grant is read for it. A new attempt with the current revision is needed. |
+| Anything else (lower, or crossing such as higher epoch with lower or equal term) | Refuse with `SUPERSEDED(Ef, Tf)`; the proposer's attempt must rediscover. |
 | `Ef` or `Tf` is `2^64 − 1` | No further promise is possible in this lineage: `NEEDS_OPERATOR`, recovery only through an authorized new generation. Counters never wrap. |
 | `N` resolves to a different recovery generation | Not comparable: refuse. A new generation enters only through the separately authorized loss/emergency route, never as an ordinary promise. |
 | A volume of `N`'s predecessor authority is retired (P1d) | Refuse, whatever the counters; nothing is written for any volume. |
+
+If several volumes refuse, the answer is the strongest one, whatever their order: conflict, `NEEDS_OPERATOR`, superseded, registry revision.
 
 Both counters must rise strictly, matching "epochs/terms greater than every
 validated promise in that lineage" in the v1 text. Acceptance and promise
@@ -410,6 +447,15 @@ below `Ef`.
 report or equivalent that embeds the promise is appended to the node's
 stream. So a crash between the two leaves the root ahead of the stream, never
 behind it, and the stream-above-root check in P3 fires only on real damage.
+
+**A name counts only when it is durable** (2026-12-24, task `ad5`). A process that ends
+between the rename of an entry and the sync of its directory leaves a name that the next
+process can read and a power cut can still take away. So opening the store syncs each
+directory before it reads the names in it, and a sync that fails refuses the whole store.
+Before this, a repeat could be answered `DUPLICATE` for a promise that the disk then lost.
+The controller's log keeps the same rule: its last record and its directory are synced
+before anything is read from it. So do the installed authority, a replica's root pointer
+and install root, and a tree that `L3` preserved.
 
 **Load before accept, and no rollback (P3).** At startup, before the
 recovery-only handshake or any session is admitted, the node loads every
@@ -432,7 +478,8 @@ floor** (P1c) from that grant, treats every older authority as closed and
 continues only as a recovery-only participant. It never invents promise
 bytes. etcd is outside the storage rollback domain (an etcd snapshot restore
 is S02 and needs a new generation). If etcd is unreachable, the startup floor
-cannot be completed and the result is `WAITING(coordination)`. No
+cannot be completed and the result is `WAITING(coordination)`. A read that etcd denies, a refused
+certificate and a damaged grant complete it neither, but have a name of their own. No
 old-authority grant, acceptance, choice or receipt is accepted while the
 floor is incomplete. So restoring an older local disk never establishes a
 lower promise, as the v1 rule requires.
@@ -443,3 +490,104 @@ trim and replacement domain: no checkpoint install, trim or restore reads,
 lowers or replaces it. Whether the all-origin closure checkpoint manifest
 also embeds floors as evidence is left to RC05 (closure checkpoint layout).
 
+### Stored answers and record codecs (T5)
+
+*Decided 2026-12-24 under the owner's delegation (task `ad5`, T5); the owner may override.* **Built as a library** in
+`internal/recovery/participant`: formats, store and the four steps. No message brings a request yet, and no daemon calls it.
+
+**One key, one answer.** A node keeps its answer to `D3`, `D4`, `C1` and `C2` under the key (attempt, step, node) and syncs it **before** it
+gives it. A repeat of the identical request gets the same bytes, also after a restart. Another request under an answered key is refused. The
+answer names the request by its SHA-256, and the request includes the launch it is meant for, the trigger, and each predecessor with the
+exact bytes of its promise.
+
+**Who made it.** The answer names the launch that made it. A later launch of the node may hand on what is stored; those bytes still speak
+for the earlier launch only. It makes no answer in the earlier launch's name. So a `CLOSED(P)` that was not stored leaves that launch to
+[exclusion](08-rc01-close-and-notes.md#t2-close-per-launch).
+
+**Who gives it.** The message around the stored bytes names the launch that gives them. If that is not the launch that was asked, then at
+`D3` and `D4` it is **no** answer: gate and RAM were those of a launch that is over, and before `C1` nothing binds the later one. At `C1`
+and `C2` it counts, as the promise binds the node; it closes the rights of the earlier launch only. A stored `C1` or `C2` that says done
+counts **only while exactly that promise is on disk**, for every volume of the predecessor. If it is not, the node gives neither that answer
+nor another one for the attempt.
+
+**The steps** (`Node`). All of this is for the controller of the attempt only ([who may ask](12-participant-messages.md#who-may-ask)). A request is refused before any effect if it is for another launch without a stored answer, names an unknown
+predecessor, names two predecessors over one volume, or brings another promise than the attempt's other step had. So is one for an attempt that is blocked or lost a promise, and
+one whose answer could be larger than a record (1,040,384 bytes, so that [each can be sent](12-participant-messages.md#sizes)): otherwise the effect would be there and could never be told. `C1` counts what `C2`
+adds, `D4` the most frames that the ledger can ever have pending. Then the rights under **all** named predecessors stop, for good and also
+after a restart once an answer is stored. `D3` does no more. `D4` waits for admitted work, syncs the pending frames and names them, or says
+explicitly that nothing was pending; a repeat after an error names them again. A launch that is not the authority's A or B, on the node that
+was, says that the RAM is lost. `C1` syncs the promise. `C2` closes each right of the launch and names one frame of the node, the last
+of [one journal](12-participant-messages.md#what-a-node-says-of-its-frames), or says explicitly that there is none. The frame is no frontier and no upper bound, *there is none* proves no absence,
+and what the node has comes from `S1`, for every journal. *There is none* is no evidence of class 1, which the row of `C2` wants beside the acknowledgement, so today
+`C2` does not complete with it. A promise that is refused as superseded or as a conflict is an answer too, and is stored.
+
+**No answer has a name.** At `C1` and `C2` alike. The node says it; it is not silence, closes nothing and is not stored, and what was
+stopped stays stopped. [Part 12](12-participant-messages.md#refusals) has the message for it; nothing sends it yet.
+
+- *Not yet* (`ErrNotYet`): etcd cannot be reached, or the startup floor is not complete. The same request may be sent again.
+- *Never* (`ErrNever`, with a reason): no launch of this node ever accepts this request. Registry revision, retired volume, invalid promise,
+  two predecessors over one volume, or size: only a new attempt may do better, and the guest of a healthy node is not to be stopped for it. Exhausted counters: only a new generation. A conflict whose two promises do
+  not fit into one answer: the attempt goes to `QUARANTINED`, as after a conflict.
+- Any other error says neither, and a person looks: damage, a failed write, `ErrGrantDenied` (etcd denies the read; a refused certificate should be here too, but `GetGrant` does not tell it, so today it is a *not yet*), `ErrGrantUnreadable` (the grant is
+  damaged). The last two also when the startup floor is incomplete for that reason.
+
+**Store.** `participant-v1/<cluster>/<attempt>/s<step5>.hfsntpa` in the control root, written like a promise file (temporary file, sync,
+rename, sync of the directory), never rewritten or removed, at most 4,096. One store at a time holds the lock of `participant-v1`; a second
+one is refused. When it is opened, the control root, each directory and each file are synced before a name or a byte is trusted; a sync that
+fails refuses the store. Otherwise an answer whose writer ended before its sync, or a copy that was put back without one, could be given,
+lost by a power cut and made again with other bytes. A leftover `<valid name>.tmp` was never given and is ignored. Without room on the disk
+no answer is given, and the same request may be tried again. After an error from the rename on, only opening the store again may tell.
+
+**Damage.** A file with the name of an answer that is torn, damaged, unreadable, of a newer format, or of another cluster, node, attempt or
+step blocks **its attempt** on this node, all steps, for as long as it is so. Every other attempt goes on. The node cannot know which
+predecessors that answer named. If it was a `C1` or `C2` that said done, P is on the disk and closes the predecessor: no right under it is
+given again, whatever can be read. If it was a `D3` or `D4`, there may be no promise, and the gates of the later launch are open again, as
+they are when the node ended before it answered at all. What protects then is **not** the missing `CLOSED(P)`, as the controller can close
+the earlier launch by exclusion. It is two other rules:
+
+1. **A restarted node serves nothing until a transition,** so the later launch does not use its rights.
+2. **The rights of a later launch count too.** One that shows up before `C4` is complete enlarges the
+   [inventory](08-rc01-close-and-notes.md#per-domain-close-handshake-p6): each of its rights is closed as well, or it is given none. A close set that has only the earlier launch is not complete.
+
+This library holds neither: it gives a later launch its choice right. The check belongs to the controller's `C4` (T9). To close every
+authority of the node instead would let one bad sector of an old attempt stop the node for good. An unknown name, or another cluster's
+directory, refuses the **whole store**. All files stay as they are. An undamaged record of a newer version or step has an error of its own,
+`newer format`: every version keeps magic, version and the CRC32C at the end, so damage does not look like it.
+
+**A newer build.** Whoever writes answers to another directory names it `participant-v<number>` in the same control root, and creates and
+syncs it before the first answer in it. It holds the lock of `participant-v1` as well, and leaves that directory. A build that finds such a
+directory of a version it does not know refuses the whole store with the error `newer format`, because keys may have been answered there. A
+copy that a person put by must not have such a name.
+
+**What a person may do.** The node reports the blocked attempts with file and cause.
+
+- *Damage:* start a new attempt that supersedes the blocked one. It has another UUID, so the file does not concern
+  it. Leave the file; it may be copied out for inspection.
+- *Newer format*, of a file or a directory: start the newer build again. Nothing is broken. **A newer build that was
+  started once bars the way back**, also if it never answered: its directory is enough. So decide on the upgrade before its first start, node by node.
+- *Unknown name:* find out who made it. Only what is certainly no answer may be moved out.
+- **Never** remove, edit, move or replace an answer, and never put back or remove `participant-v1` alone, without the
+  `promise-v1` of the same moment beside it: the node would answer a key a second time.
+
+**An older copy that is put back.** It is durable before it is used. But it, or an empty directory, lacks answers that were given, and the
+store cannot notice. The node, always as a new launch, may then make another answer to such a key. This stays harmless only while two rules
+hold: a launch answers only requests to itself, which the asker checks, and the controller keeps the first answer in its own log and never
+replaces it. If only the promises are older, a stored `CLOSED(P)` without P is not given (above). If both are older, the [startup
+floor](#where-a-participant-persists-its-promise-p1) from etcd's grant and the node's own stream is what still closes the old authority.
+
+**Bytes.** Each record has the frame of a promise file: magic, version 1.0, reserved, total and body length, body, CRC32C. Integers are
+big-endian, `bytes` and lists have a `u32` length or count, `Launch` is node and incarnation, a ref is a canonical `NormalRef`. Only the
+bytes that the encoder writes are accepted.
+
+| Magic | Body |
+| --- | --- |
+| `HFSNTPA\0` answer | `Cluster`, `Attempt`, step `u16`, node, `Launch`, request SHA-256, list of results (1 to 32, rising by predecessor) |
+| its result | predecessor hash, promise `bytes`, outcome `u8` (1 done, 2 superseded, 3 conflict), epoch, term, existing promise `bytes`, RAM `u8` (1 flushed, 2 nothing was pending, 3 lost), list of refs, list of (right `u8`, frontier `u64`), last-frame state `u8` (1 there is one, 2 none), list of at most one ref: the last frame of one journal, no frontier |
+| `HFSNFRQ\0` P7 record | kind `u8` (1 detected, 2 requested, 3 withdrawn), ordinal, closure, authority hash, `Launch`, cause `bytes` (UTF-8, at most 1,024), ordinal referred to, time `i64` |
+| `HFSNFCL\0` `FENCE_COMPLETED` | domain (kind `u8`, `Launch`, view, predecessor hash), promise `bytes`, method `u8` (1 cooperative, 2 fenced), attestation hash, frontier, ordinal |
+
+A field that does not belong to the step or the outcome is zero or empty. `D4` always has a RAM state and a done `C2` always a last-frame
+state: zero there is refused, and so is a list that does not fit the state. Flushed has at least one ref, nothing pending has none. The refs
+of `D4` rise strictly by stream and sequence. A conflict carries another canonical promise at the same epoch and term; a superseded one a
+floor that is not below the promise in both. A promise is there exactly at `C1` and `C2`. Refs are frames of the node's own stream. Rights
+are those of `C2`; a view is not among them, as it closes at `C3`. `PARTNER` gives these steps another scope and is refused.

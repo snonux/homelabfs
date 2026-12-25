@@ -149,6 +149,7 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	s.openTrim()
 	s.trimLeftovers(ctx)
 	s.logHistory(ctx)
+	s.logDisk(ctx)
 	// Not before: a store that is refused for reuse fails too, and another takes its place.
 	s.applied.Store.OnStop(s.storeStopped)
 	s.setState(Serving, "")
@@ -271,11 +272,20 @@ func (s *Service) Close() error {
 	// (the suffix is empty), the S6b guard goes (U4).
 	if s.applied.Store != nil {
 		err = errors.Join(err, s.applied.Store.CloseClean(end))
+		s.stoppedCleanly = end != 0 && err == nil
 		// A late reader of the closed store tells nothing more, so this wait is the last.
 		s.applied.Store.OnStop(func(error) {})
 		s.telling.Wait()
 	}
 	return err
+}
+
+// StoppedCleanly reports, after Close has returned, that nothing ever blocked the service, that
+// the journal ends where the service knows it ends, and that the store committed all of it.
+func (s *Service) StoppedCleanly() bool {
+	s.sourceCut.Lock()
+	defer s.sourceCut.Unlock()
+	return s.stoppedCleanly
 }
 
 // cleanEnd is the journal end a clean stop may name to drop the S6b guard,
@@ -305,6 +315,7 @@ func (s *Service) run() {
 		if cmd.controlled != nil {
 			s.tail.busy.Add(1)
 			cmd.controlled(ctx)
+			s.publishUsed()
 			s.publishHistory()
 			s.tail.busy.Add(-1)
 			s.retryLocks(ctx)
@@ -330,6 +341,8 @@ func (s *Service) run() {
 		}
 		s.tail.busy.Add(1)
 		result := s.evaluate(ctx, cmd)
+		s.publishDisk(ctx)
+		s.publishUsed()
 		s.publishHistory()
 		s.tail.busy.Add(-1)
 		if cmd.value.Operation == fsapi.WaitLock && result.Code == fsapi.WouldBlock {
@@ -434,6 +447,7 @@ func (s *Service) discover(ctx context.Context) error {
 		frames++
 		total += int64(len(e.Bytes))
 		s.prepared.see(e)
+		s.disk.see(e.Record.Payload)
 		if frames > s.config.Apply.MaxFrames || total > s.config.Apply.MaxBytes {
 			return fsapi.NoSpace
 		}
@@ -675,6 +689,7 @@ func (s *Service) append(ctx context.Context, id fsapi.UUID, p any) (segment.Ent
 		return segment.Entry{}, err
 	}
 	s.journaledID(id)
+	s.disk.see(p)
 	s.observedSource = receipt.Reference.Position
 	r.Header.Sequence = receipt.Reference.Position.Sequence
 	raw, err := record.Encode(r)
@@ -771,6 +786,9 @@ func configure(c *Config) error {
 	// may come back once its frame is gone: nobody has argued either (task rc5).
 	if c.Storage.Trim && (c.Protocol != nil || c.Validation == nil) {
 		return fmt.Errorf("%w: Storage.Trim and replication exclude each other: only the local validation profile without a Protocol trims its journal", fsapi.Invalid)
+	}
+	if err := c.checkDiskReserve(); err != nil {
+		return err
 	}
 	if c.Clock == nil {
 		c.Clock = fsapi.WallClock{}

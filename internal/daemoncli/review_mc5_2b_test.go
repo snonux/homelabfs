@@ -44,8 +44,8 @@ func TestReviewDigestCoversEveryKey(t *testing.T) {
 		switch v.Kind() {
 		case reflect.Struct:
 			for i := range v.NumField() {
-				if v.Type().Field(i).Name == "layout" {
-					continue // never read from a file
+				if n := v.Type().Field(i).Name; n == "layout" || n == "tightStart" {
+					continue // never read from a file: a test's fixture, and nfs-serve's flag for one start (el5)
 				}
 				if !v.Type().Field(i).IsExported() {
 					t.Errorf("%s.%s is not exported, so the digest cannot see it", name, v.Type().Field(i).Name)

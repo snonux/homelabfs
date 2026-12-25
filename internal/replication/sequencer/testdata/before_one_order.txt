@@ -1,0 +1,319 @@
+== mixed
+call step gives kind 1, code 0, serial 0 766 bytes, SHA-256 0d330b903cabab8b4513fc773539c4735bfc07002b35086e3e2715d09c0d4ff2
+  state 380 bytes, SHA-256 1e195fb729e6d58bb964af6cc630537b535ebc62d7c15cbc786e5ae59fbba3d0
+call step gives kind 6, code 0, serial 0 771 bytes, SHA-256 26765760f1118b60d26317563cf8c2bb6104d40262d7e15d410823c08fa57394
+  done 701 bytes, SHA-256 51a1c00a1a46672ba61f4cd2a0836466c48742a56f874d908599c3f273aa6b34
+  state 380 bytes, SHA-256 1e195fb729e6d58bb964af6cc630537b535ebc62d7c15cbc786e5ae59fbba3d0
+call step gives kind 3, code 0, serial 1 909 bytes, SHA-256 b9fa9248861aef3dc5c511a3eba82971f170329b3797343262a68eca8b318ee0
+  sent grant 2830 bytes, SHA-256 b66eb3ba3a668688ce366b8a8d6c841a7eac0a517b525c05f655b96ac69a94a2
+  wrote 568 bytes, SHA-256 8e3fa0ad9cba9619084d6e1a6cd174c8383f5435d116865a80034cc39e5b834b
+  state 450 bytes, SHA-256 4b5933ce254d7e36519196878c48209926db6a16753a2c7a161354019c821067
+call resend null
+  sent grant 2830 bytes, SHA-256 b66eb3ba3a668688ce366b8a8d6c841a7eac0a517b525c05f655b96ac69a94a2
+  state 450 bytes, SHA-256 4b5933ce254d7e36519196878c48209926db6a16753a2c7a161354019c821067
+call choose null
+  sent selected 2828 bytes, SHA-256 cad97eb979c1ea4bf28ea1d3e36ed0933d388d12456ab2d6813098aa5778da97
+  wrote 568 bytes, SHA-256 28e5eac6ccaef648e7faeb507546fc9344d1acab0b42c1f1f0188b20d49ffc34
+  wrote 566 bytes, SHA-256 7f7f474e300fd9ec08b0a9ba58dec7f0f2990be502f2613812be7e437565c11c
+  wrote 567 bytes, SHA-256 47d31656bc5f32d260b1ab9f753a9970fb42acd600c58445ac48aa35a682fc99
+  state 450 bytes, SHA-256 162c1087928e6268a369cdd4c03702e122630ec1ddddd003b0be19ac05a44a20
+call choose again null
+  state 450 bytes, SHA-256 162c1087928e6268a369cdd4c03702e122630ec1ddddd003b0be19ac05a44a20
+call step gives kind 2, code 0, serial 1 909 bytes, SHA-256 b789e5cb079d0ba043bec9190b17f41d122236dc2ed6d2fe24c158b98fad16f0
+  state 450 bytes, SHA-256 162c1087928e6268a369cdd4c03702e122630ec1ddddd003b0be19ac05a44a20
+call resend null
+  sent selected 2828 bytes, SHA-256 cad97eb979c1ea4bf28ea1d3e36ed0933d388d12456ab2d6813098aa5778da97
+  state 450 bytes, SHA-256 162c1087928e6268a369cdd4c03702e122630ec1ddddd003b0be19ac05a44a20
+call protect null
+  sent published 3257 bytes, SHA-256 c4de311c255f2f1f0cda43c5bee0f95c8b01ca892a393d782c295b37ef06b10e
+  wrote 567 bytes, SHA-256 e1d12fa06e9e5468bfb99941d05b7c0de5bcfabfa79876c0ad124499f8905a96
+  state 1406 bytes, SHA-256 b06c2fb4614c44af7a6cb45b1651cca35dd8bd395411e0dc9031d835c35796a9
+call protect again null
+  error replication sequencer: no outstanding slot: STALE
+  state 1406 bytes, SHA-256 b06c2fb4614c44af7a6cb45b1651cca35dd8bd395411e0dc9031d835c35796a9
+call export 2178 bytes, SHA-256 33f9aa5d0f8657e2de023c1b53e27a1f69769a155b4bd94bdd95e6f65032b528
+  state 1406 bytes, SHA-256 b06c2fb4614c44af7a6cb45b1651cca35dd8bd395411e0dc9031d835c35796a9
+call step gives kind 3, code 0, serial 2 918 bytes, SHA-256 4ddbbcacd5fa0abcc39c2bc7ad815990a4434716f841781851dc655997da5ff5
+  sent grant 2839 bytes, SHA-256 871e31d5e5f04637f17c37617c4567b17b30ef39fc819a736bfb00a73cc90ab0
+  wrote 577 bytes, SHA-256 36cd3220757d0a0dfcaaf01b212a00585f16263c0cc0c13d799905231e7b8643
+  state 1476 bytes, SHA-256 e0a2dac28fc71b04fc5124b3720d82608918d1264a044ad2d92f821bc523a864
+call resend null
+  sent grant 2839 bytes, SHA-256 871e31d5e5f04637f17c37617c4567b17b30ef39fc819a736bfb00a73cc90ab0
+  state 1476 bytes, SHA-256 e0a2dac28fc71b04fc5124b3720d82608918d1264a044ad2d92f821bc523a864
+call choose null
+  sent selected 2830 bytes, SHA-256 881bb204d6f569dd2352ac1c3fcbb03b3dfb48755d79e483aad3e7ff167551cd
+  wrote 569 bytes, SHA-256 c6e236eb7e465c8e44b283e8b919abe562379fad73d48da2d3096a50c6969df8
+  wrote 571 bytes, SHA-256 5436d57db3c2d002e01e081a994842d7c5521c8e5a57e0ffc443000c3e9df28f
+  wrote 568 bytes, SHA-256 59bf9917f43ff68e98a00b182e9ecd8a528b157227a02b3a6a56182cee6dd453
+  state 1477 bytes, SHA-256 2d19b81408502b38c97a1db368a27bce3b0df280807fd25d06dc638fced44499
+call choose again null
+  state 1477 bytes, SHA-256 2d19b81408502b38c97a1db368a27bce3b0df280807fd25d06dc638fced44499
+call step gives kind 2, code 0, serial 2 918 bytes, SHA-256 e3a6ecb6b062a534e28a75272eba6e400981244d46dd2dfb3b19e7ad3694c632
+  state 1477 bytes, SHA-256 2d19b81408502b38c97a1db368a27bce3b0df280807fd25d06dc638fced44499
+call resend null
+  sent selected 2830 bytes, SHA-256 881bb204d6f569dd2352ac1c3fcbb03b3dfb48755d79e483aad3e7ff167551cd
+  state 1477 bytes, SHA-256 2d19b81408502b38c97a1db368a27bce3b0df280807fd25d06dc638fced44499
+call protect null
+  sent published 3277 bytes, SHA-256 9c7830dda99abf16cfa3a7abcf54f14e2e93db6d60ab0d909b53548e707d2908
+  wrote 573 bytes, SHA-256 07b7b1e213b5f1ee23e6069c1a1533f6633271410d88a9822c09858e5fae0c5d
+  state 2444 bytes, SHA-256 2a1cabd17fbf9775c0e9d581e2fee2a7b8246c39caeb9638d83c05a24d773810
+call protect again null
+  error replication sequencer: no outstanding slot: STALE
+  state 2444 bytes, SHA-256 2a1cabd17fbf9775c0e9d581e2fee2a7b8246c39caeb9638d83c05a24d773810
+call export 3216 bytes, SHA-256 e6ffa2e6cb42e8805db4afd13eb4132707310a23cbf8d5df4306ef84356a54f2
+  state 2444 bytes, SHA-256 2a1cabd17fbf9775c0e9d581e2fee2a7b8246c39caeb9638d83c05a24d773810
+call step gives kind 3, code 0, serial 3 911 bytes, SHA-256 e6199e679d0ff2b9216f87175f8ebf7f14d52f5d440ac26cf834d85723202382
+  sent grant 2831 bytes, SHA-256 d98c35a74987fc75a2c1952812ee5803d97720e9fae8cb98b5dc718366cfa887
+  wrote 570 bytes, SHA-256 5664925967d3b330980128d02b5d679ae0fbf4def5800c302b52d22461a4f6ba
+  state 2514 bytes, SHA-256 1785573f3909219bec9bffcd9acdf8a739d596d69fa5168284dde3fbe536c67e
+call resend null
+  sent grant 2831 bytes, SHA-256 d98c35a74987fc75a2c1952812ee5803d97720e9fae8cb98b5dc718366cfa887
+  state 2514 bytes, SHA-256 1785573f3909219bec9bffcd9acdf8a739d596d69fa5168284dde3fbe536c67e
+call choose null
+  sent selected 2831 bytes, SHA-256 e6f7a1f48a76bdaac1303700c17aeb9385bd136baa8827d225c126b9d52b3d1c
+  wrote 572 bytes, SHA-256 a99fa665549cfaf965faba80dcc0cf27305e3a0f0dae4fa71559405bc51f58b1
+  wrote 570 bytes, SHA-256 6cfa5dfe9f494b02547e8d90aaef7567decb62a3804d3aa0f20cf0cc1db45099
+  state 2514 bytes, SHA-256 0e7486cfbcbda27da16ff3a6e79947f7d82fa8604d098f407d9cc9e44f013e7f
+call choose again null
+  state 2514 bytes, SHA-256 0e7486cfbcbda27da16ff3a6e79947f7d82fa8604d098f407d9cc9e44f013e7f
+call step gives kind 2, code 0, serial 3 911 bytes, SHA-256 e233e6b96b7c905193ec89c203ca990b2d2939a540984697ee976d25e3735aec
+  state 2514 bytes, SHA-256 0e7486cfbcbda27da16ff3a6e79947f7d82fa8604d098f407d9cc9e44f013e7f
+call resend null
+  sent selected 2831 bytes, SHA-256 e6f7a1f48a76bdaac1303700c17aeb9385bd136baa8827d225c126b9d52b3d1c
+  state 2514 bytes, SHA-256 0e7486cfbcbda27da16ff3a6e79947f7d82fa8604d098f407d9cc9e44f013e7f
+call protect null
+  sent published 3263 bytes, SHA-256 46d99f5002e2f1332edac8bfd6c787dddba0002df5e036c1aac1f1764df328d3
+  wrote 573 bytes, SHA-256 e7b42a51bfe3235c5161db9e5ab474460c91015cc9da3178f2e1f4bb684975dc
+  state 3469 bytes, SHA-256 9c78c539c8011d93dc59ead7ee769b053240f54bc0c2a300b6af8b5ce8b0c0a2
+call protect again null
+  error replication sequencer: no outstanding slot: STALE
+  state 3469 bytes, SHA-256 9c78c539c8011d93dc59ead7ee769b053240f54bc0c2a300b6af8b5ce8b0c0a2
+call export 4243 bytes, SHA-256 255be2eeb3916bf7bbdff16946fa7a9a6c29563810b02ebe3c84cb9e7739ec4b
+  state 3469 bytes, SHA-256 9c78c539c8011d93dc59ead7ee769b053240f54bc0c2a300b6af8b5ce8b0c0a2
+call step gives kind 4, code 2, serial 0 771 bytes, SHA-256 97829e2bdf0ca766cb49d3b6d99fc75331a307afef4bd78fdaa99a5e7cc88075
+  sent reply 2838 bytes, SHA-256 80ae4b9b449b7767c0ba9f8b9c3472d554bcad21ff917205b1cc208902116dda
+  state 3469 bytes, SHA-256 9c78c539c8011d93dc59ead7ee769b053240f54bc0c2a300b6af8b5ce8b0c0a2
+call step gives kind 3, code 0, serial 4 912 bytes, SHA-256 37abb2897b8c4a8efcfcb277ad1c42ae2ee3f86176361734fde0200dfe5480a6
+  sent grant 2832 bytes, SHA-256 87f7188d528c4122dfcc876b962dfde7c41345cb9d38e2a65a1a5cb8c1f7230a
+  wrote 571 bytes, SHA-256 4ba04ce2b64b123db5d5391e7862978d9ae7d8b643926f25e070905cd187e96f
+  state 3539 bytes, SHA-256 63cc5a9cbb5ff1893ebed484e1d154490572362e250d064e14fdbbe351a3cd24
+call resend null
+  sent grant 2832 bytes, SHA-256 87f7188d528c4122dfcc876b962dfde7c41345cb9d38e2a65a1a5cb8c1f7230a
+  state 3539 bytes, SHA-256 63cc5a9cbb5ff1893ebed484e1d154490572362e250d064e14fdbbe351a3cd24
+call choose null
+  sent selected 2828 bytes, SHA-256 bdabd33aaf980d15cd3fba2e0b0759e98645db6340cfd4385c09dd742c0a2607
+  wrote 570 bytes, SHA-256 784f8a0243eb087a18c0ce16137b72816e06d7aa578eb100446341fa07092b62
+  wrote 564 bytes, SHA-256 64eb4aa956f882d9012eb072e645b142c3683af4a76f64873142efb9e4a0a0ca
+  wrote 567 bytes, SHA-256 3f97f24e639cd22af54722976874fc902f379a34cc5759773f56aa29d396b2b3
+  state 3539 bytes, SHA-256 c47fc63f3855b2acf0516497202ea9c42a76ad7a5949c5d7d49bbc94dcee1f6a
+call choose again null
+  state 3539 bytes, SHA-256 c47fc63f3855b2acf0516497202ea9c42a76ad7a5949c5d7d49bbc94dcee1f6a
+call step gives kind 2, code 0, serial 4 912 bytes, SHA-256 5062c8618692d717bda8862b9762b165628da9a338244bfd7972ad7f8c930079
+  state 3539 bytes, SHA-256 c47fc63f3855b2acf0516497202ea9c42a76ad7a5949c5d7d49bbc94dcee1f6a
+call resend null
+  sent selected 2828 bytes, SHA-256 bdabd33aaf980d15cd3fba2e0b0759e98645db6340cfd4385c09dd742c0a2607
+  state 3539 bytes, SHA-256 c47fc63f3855b2acf0516497202ea9c42a76ad7a5949c5d7d49bbc94dcee1f6a
+call protect null
+  sent published 3269 bytes, SHA-256 04f8462352668811b043c8b26ee2892b648d91cbf036201c36c97574e6754214
+  wrote 572 bytes, SHA-256 9d06d4dff559327c33388c80c35e1eb4ee344b550fe797db1efceefe205cfbb5
+  state 3479 bytes, SHA-256 f9fd308e5eff51b4dc7278daf34ea2a85fe779294d240fb841af49fc95d6819e
+call protect again null
+  error replication sequencer: no outstanding slot: STALE
+  state 3479 bytes, SHA-256 f9fd308e5eff51b4dc7278daf34ea2a85fe779294d240fb841af49fc95d6819e
+call export 956 bytes, SHA-256 9a9ff873405d07a70d96d55a0f75027c1702ab07ad73386bedd72fb88e4dbacc
+  error replication sequencer: transfer export with queued or unissued work: BUSY
+  state 3479 bytes, SHA-256 f9fd308e5eff51b4dc7278daf34ea2a85fe779294d240fb841af49fc95d6819e
+call cancel queued {"Operation":[0,0,0,0,0,0,64,0,128,0,0,0,0,0,0,107],"State":1,"Grant":null}
+  state 3479 bytes, SHA-256 f9fd308e5eff51b4dc7278daf34ea2a85fe779294d240fb841af49fc95d6819e
+call step gives kind 5, code 0, serial 4 832 bytes, SHA-256 242a571cd41a969154b6715d629056099ea0c3ec356cd6a32079aa18169dd438
+  barrier 5878 bytes, SHA-256 a8939e7397f40df2388c8b30cc4a9a778a43fdca8e6fd0766dd418de44d3ebca
+  state 3480 bytes, SHA-256 a9bfcf5912eb1957067f719fd1a97a6a657db293bba4ff01b4306ee9a29aca27
+call resend null
+  barrier 5878 bytes, SHA-256 a8939e7397f40df2388c8b30cc4a9a778a43fdca8e6fd0766dd418de44d3ebca
+  state 3480 bytes, SHA-256 a9bfcf5912eb1957067f719fd1a97a6a657db293bba4ff01b4306ee9a29aca27
+call step gives kind 2, code 0, serial 4 832 bytes, SHA-256 dc5a020bfd5f3187c12fa78941b29f4da7e5fe90f65859c514b66b4bfcc3eaae
+  state 3480 bytes, SHA-256 a9bfcf5912eb1957067f719fd1a97a6a657db293bba4ff01b4306ee9a29aca27
+call export null
+  error replication sequencer: transfer export with queued or unissued work: BUSY
+  state 3480 bytes, SHA-256 a9bfcf5912eb1957067f719fd1a97a6a657db293bba4ff01b4306ee9a29aca27
+call complete barrier null
+  done 1684 bytes, SHA-256 6628d0df074677f27d3376c9db0e84157c21b516104db39fec90f08631c6dd37
+  state 3477 bytes, SHA-256 bd149aa8c37cd7510780d834e599475453c49a537af88b5b268a149345b97784
+call step gives kind 3, code 0, serial 5 915 bytes, SHA-256 5777d01d8170e861380c8f348b1b637657f05614c301f215914117d1ff37dc0e
+  sent grant 2835 bytes, SHA-256 58d9735215f0f9d679771c6f06bf9647cb83bda76cc1b45ffff34ddbd839ba7f
+  wrote 574 bytes, SHA-256 400290e12ca822f4dfb3a36260f01e5e042c350e2720fd164ef40c60a3939919
+  state 3546 bytes, SHA-256 e62ed95185c607221599546e9d0c6693880d1a040f6a304d4e45882a4c5645d8
+call cancel granted 645 bytes, SHA-256 18d986b1d23ab5d5e097f5b49ad26960881f80c99ea1589d365161c9ac127352
+  state 3546 bytes, SHA-256 e62ed95185c607221599546e9d0c6693880d1a040f6a304d4e45882a4c5645d8
+call deny queued null
+  sent reply 2839 bytes, SHA-256 37946e9d55f3bf5a02c7009df6ebd765a1054d4ea7828bcd3c6e89bd381205f2
+  state 3546 bytes, SHA-256 e62ed95185c607221599546e9d0c6693880d1a040f6a304d4e45882a4c5645d8
+call completed null
+  sent selected 2829 bytes, SHA-256 d95d7f73ec7fef2c6ec57ea71f0a7bb63d36a0e683eeedeee1fe89652e2f7367
+  sent published 3276 bytes, SHA-256 49cc53700b4a63bf0ef8e77295d44a77179a9028956d09505bdf33e52e0e65d5
+  wrote 571 bytes, SHA-256 ca0ec96d04f0a77f94bdf748c454640988602ddbf375d9c75b7ab4fbf89f2cf2
+  wrote 571 bytes, SHA-256 a1ea6a9f677b85a60741140de89f69d29a1d092b7bef46e41c76abfbb84c56dc
+  wrote 568 bytes, SHA-256 41b51b226b7c321861c4356b24577f975ce2103e29c5c6f9da9df146aa366465
+  wrote 574 bytes, SHA-256 956e2b600d23331e2936944b32e110a28cf8f161d9e5760243dad31b05e11f0f
+  state 3489 bytes, SHA-256 d04a26902609dd4b5f4f40db68dd2aab21a48ee93718fc253f5220c63a1a08ef
+call step gives kind 3, code 0, serial 6 908 bytes, SHA-256 5c9b1ffc2103db8a67d97279e61860cff3d4416155f4a8afac57d9a3124d2ad6
+  error replication sequencer: send grant: UNAVAILABLE
+  wrote 567 bytes, SHA-256 546ecb6f63a010e9a50f58b6b90f2193b13b673ecfded14b2ef2e4dbbe13165e
+  state 3559 bytes, SHA-256 dec5c0396a00cec3f7c10b1f17a9566379b876b7ac0be6408dfefb7a43c4ce42
+call step gives kind 2, code 0, serial 6 908 bytes, SHA-256 03a3bd86f798a7c7c13e036f69b34cc64ea95dc11781d4f076205ce6368f3f5d
+  state 3559 bytes, SHA-256 dec5c0396a00cec3f7c10b1f17a9566379b876b7ac0be6408dfefb7a43c4ce42
+call resend null
+  sent grant 2828 bytes, SHA-256 75d31778da187ab7837b124011f6b97435d1dfe9ca85b593415851b29b9ee4ba
+  state 3559 bytes, SHA-256 dec5c0396a00cec3f7c10b1f17a9566379b876b7ac0be6408dfefb7a43c4ce42
+call choose null
+  sent selected 2830 bytes, SHA-256 36e560b6a238ee40505d136457e9c8236b668717e941e11364ee9661f8682c5b
+  wrote 573 bytes, SHA-256 89bcc666d08484e868ea8477568d5bf399ea03bdb06cdd190e4725531c3bc769
+  wrote 565 bytes, SHA-256 9e22f66e0fba092a044c5b30934cbc8e48ab2f1d8a45ce671fbe17c0c8d3f6ee
+  wrote 569 bytes, SHA-256 7c5cd49d9011dd2684f1d654b847c4b5823413edff542f24260a74ef8e4ff628
+  state 3559 bytes, SHA-256 f1c344ac0062e3e774f388325612954f0a85b654d2730d1b2d180e2cbe733371
+call choose again null
+  state 3559 bytes, SHA-256 f1c344ac0062e3e774f388325612954f0a85b654d2730d1b2d180e2cbe733371
+call step gives kind 2, code 0, serial 6 908 bytes, SHA-256 03a3bd86f798a7c7c13e036f69b34cc64ea95dc11781d4f076205ce6368f3f5d
+  state 3559 bytes, SHA-256 f1c344ac0062e3e774f388325612954f0a85b654d2730d1b2d180e2cbe733371
+call resend null
+  sent selected 2830 bytes, SHA-256 36e560b6a238ee40505d136457e9c8236b668717e941e11364ee9661f8682c5b
+  state 3559 bytes, SHA-256 f1c344ac0062e3e774f388325612954f0a85b654d2730d1b2d180e2cbe733371
+call protect null
+  sent published 3269 bytes, SHA-256 b3bfe22e582d46b4a4c85818bf4d0e91efb2c8f80b215cd829a343fbfbecca79
+  wrote 573 bytes, SHA-256 47230c808b183bc0ada9a903f5607ced650d20f12a4cd1cc517b5a1f04b8b396
+  state 3489 bytes, SHA-256 14ded5497dcaf49b7e876f08006a8deb1f1c836c7830c218ee3bf92b714cbfd8
+call protect again null
+  error replication sequencer: no outstanding slot: STALE
+  state 3489 bytes, SHA-256 14ded5497dcaf49b7e876f08006a8deb1f1c836c7830c218ee3bf92b714cbfd8
+call export 4262 bytes, SHA-256 56e46bc468076a99d4f6b2f2ba152ffb1e96899f571fa26208b332715fc9a437
+  state 3489 bytes, SHA-256 14ded5497dcaf49b7e876f08006a8deb1f1c836c7830c218ee3bf92b714cbfd8
+== full stream
+call step gives kind 2, code 0, serial 1 832 bytes, SHA-256 10fcb1ad73888d915ed59567b4dac14bbb88fe6205f9df661efc8f7c87d7b629
+  state 381 bytes, SHA-256 122a5a23619e76078b43177f690ecced19a9b3073dfd376acdaaa05cce4f5b93
+call step gives kind 2, code 0, serial 1 832 bytes, SHA-256 10fcb1ad73888d915ed59567b4dac14bbb88fe6205f9df661efc8f7c87d7b629
+  state 381 bytes, SHA-256 122a5a23619e76078b43177f690ecced19a9b3073dfd376acdaaa05cce4f5b93
+call deny waiting true
+  sent reply 2838 bytes, SHA-256 e48aca8d509ad2154d883a878e09e2b2882d485a0d23f334acbd76d0747d8b48
+  state 380 bytes, SHA-256 1e195fb729e6d58bb964af6cc630537b535ebc62d7c15cbc786e5ae59fbba3d0
+call step gives kind 2, code 0, serial 1 832 bytes, SHA-256 07f76378bc335c28b247a045e0ba1c8f8a9f8d87da2b5667a6ad32538e4c0342
+  state 381 bytes, SHA-256 122a5a23619e76078b43177f690ecced19a9b3073dfd376acdaaa05cce4f5b93
+call step gives kind 3, code 0, serial 1 911 bytes, SHA-256 bfb76be1ad77013ab9544f6af9eb3c8b793365decabcadeb8db7cf4eaab04354
+  sent grant 2832 bytes, SHA-256 dbf76f65a2ace99b58c751fb5522028a9453b90a19661ce226133cf7b325ecd9
+  state 450 bytes, SHA-256 4b5933ce254d7e36519196878c48209926db6a16753a2c7a161354019c821067
+call completed null
+  sent selected 2836 bytes, SHA-256 a90040dea296dcb71bfb9234ae0fd7a637b5e53f1207c36aa8c9597a434b7d06
+  sent published 3285 bytes, SHA-256 1e692d1786c716d72597285af4ef8586cec28182a7af7d7166f5d536b05eb484
+  state 1416 bytes, SHA-256 79a1918e29b40898385f1a32c6807e7ff9632ecbe1c3db61c3c5f87317d3f21f
+== poisoned ledger
+call step gives kind 3, code 0, serial 1 907 bytes, SHA-256 bea5acca4923a61f76367a4ed3b5de79098930f42036b6c0d600346ba9decb16
+  sent grant 2828 bytes, SHA-256 d9ad953b132d232b328839a4f69ad48c17bb3d362225ccab6939b77592717e8c
+  wrote 566 bytes, SHA-256 ac8396bc557f305d33e21ee13c37308a40905113528543f2d6b4929f039d0c5c
+  state 450 bytes, SHA-256 4b5933ce254d7e36519196878c48209926db6a16753a2c7a161354019c821067
+call resend null
+  sent grant 2828 bytes, SHA-256 d9ad953b132d232b328839a4f69ad48c17bb3d362225ccab6939b77592717e8c
+  state 450 bytes, SHA-256 4b5933ce254d7e36519196878c48209926db6a16753a2c7a161354019c821067
+call choose null
+  sent selected 2831 bytes, SHA-256 5d957a5e5f047fc785ed226a173c77737ea0563605d3c736ab621261b3df59c0
+  wrote 568 bytes, SHA-256 5567279c1409928405b4eb2655cee9ee12cc2996ac55aff514d51dbaed166042
+  wrote 572 bytes, SHA-256 2c249c0066c249f7c730b386e43706233c237cb636bff703b7b49bd3bb17eed3
+  wrote 570 bytes, SHA-256 bd8ca452e7945155b6523e580d9d7cb1d733fd6fe30989a77d8220e89aa78d32
+  state 450 bytes, SHA-256 162c1087928e6268a369cdd4c03702e122630ec1ddddd003b0be19ac05a44a20
+call choose again null
+  state 450 bytes, SHA-256 162c1087928e6268a369cdd4c03702e122630ec1ddddd003b0be19ac05a44a20
+call step gives kind 2, code 0, serial 1 907 bytes, SHA-256 d5d59044192b50a7c006cb00cb8335657a96060752ccd0d4a71262b3fa1e031c
+  state 450 bytes, SHA-256 162c1087928e6268a369cdd4c03702e122630ec1ddddd003b0be19ac05a44a20
+call resend null
+  sent selected 2831 bytes, SHA-256 5d957a5e5f047fc785ed226a173c77737ea0563605d3c736ab621261b3df59c0
+  state 450 bytes, SHA-256 162c1087928e6268a369cdd4c03702e122630ec1ddddd003b0be19ac05a44a20
+call protect null
+  sent published 3270 bytes, SHA-256 68df07b5e4db23107a6ce0c5fd06a065b772cb437ea28eb30e1062f48d27735a
+  wrote 568 bytes, SHA-256 0e2df03dac12ef1d36a126d2f9a927222230e6bded6e2cf968fe920170183991
+  state 1415 bytes, SHA-256 f7f6c7ed48b9e25edb40ab13ad0a17d642900a05b1d029b299a6b341eca18c62
+call protect again null
+  error replication sequencer: no outstanding slot: STALE
+  state 1415 bytes, SHA-256 f7f6c7ed48b9e25edb40ab13ad0a17d642900a05b1d029b299a6b341eca18c62
+call export 2190 bytes, SHA-256 b6e0c773b53bf45a1f25ec04dbfb7928484cc652c543570ede8da847f575bb58
+  state 1415 bytes, SHA-256 f7f6c7ed48b9e25edb40ab13ad0a17d642900a05b1d029b299a6b341eca18c62
+call step gives kind 0, code 0, serial 0 766 bytes, SHA-256 98c95c3f4f56ebb24878d959b3372b92d65fbba4300e3e55d438a9c7b6d50129
+  error replication sequencer: ledger poisoned: IO
+  state 1417 bytes, SHA-256 db702c6e74ff60e44bc482cf2ed37d7289b270da190ad6237ebfca33dc6a6e35
+call step gives kind 0, code 0, serial 0 766 bytes, SHA-256 98c95c3f4f56ebb24878d959b3372b92d65fbba4300e3e55d438a9c7b6d50129
+  error replication sequencer: ledger poisoned
+  state 1417 bytes, SHA-256 db702c6e74ff60e44bc482cf2ed37d7289b270da190ad6237ebfca33dc6a6e35
+call export null
+  error replication sequencer: ledger poisoned
+  state 1417 bytes, SHA-256 db702c6e74ff60e44bc482cf2ed37d7289b270da190ad6237ebfca33dc6a6e35
+== restart
+call step gives kind 3, code 0, serial 1 907 bytes, SHA-256 bea5acca4923a61f76367a4ed3b5de79098930f42036b6c0d600346ba9decb16
+  sent grant 2828 bytes, SHA-256 d9ad953b132d232b328839a4f69ad48c17bb3d362225ccab6939b77592717e8c
+  wrote 566 bytes, SHA-256 ac8396bc557f305d33e21ee13c37308a40905113528543f2d6b4929f039d0c5c
+  state 450 bytes, SHA-256 4b5933ce254d7e36519196878c48209926db6a16753a2c7a161354019c821067
+call resend null
+  sent grant 2828 bytes, SHA-256 d9ad953b132d232b328839a4f69ad48c17bb3d362225ccab6939b77592717e8c
+  state 450 bytes, SHA-256 4b5933ce254d7e36519196878c48209926db6a16753a2c7a161354019c821067
+call choose null
+  sent selected 2831 bytes, SHA-256 5d957a5e5f047fc785ed226a173c77737ea0563605d3c736ab621261b3df59c0
+  wrote 568 bytes, SHA-256 5567279c1409928405b4eb2655cee9ee12cc2996ac55aff514d51dbaed166042
+  wrote 572 bytes, SHA-256 2c249c0066c249f7c730b386e43706233c237cb636bff703b7b49bd3bb17eed3
+  wrote 570 bytes, SHA-256 bd8ca452e7945155b6523e580d9d7cb1d733fd6fe30989a77d8220e89aa78d32
+  state 450 bytes, SHA-256 162c1087928e6268a369cdd4c03702e122630ec1ddddd003b0be19ac05a44a20
+call choose again null
+  state 450 bytes, SHA-256 162c1087928e6268a369cdd4c03702e122630ec1ddddd003b0be19ac05a44a20
+call step gives kind 2, code 0, serial 1 907 bytes, SHA-256 d5d59044192b50a7c006cb00cb8335657a96060752ccd0d4a71262b3fa1e031c
+  state 450 bytes, SHA-256 162c1087928e6268a369cdd4c03702e122630ec1ddddd003b0be19ac05a44a20
+call resend null
+  sent selected 2831 bytes, SHA-256 5d957a5e5f047fc785ed226a173c77737ea0563605d3c736ab621261b3df59c0
+  state 450 bytes, SHA-256 162c1087928e6268a369cdd4c03702e122630ec1ddddd003b0be19ac05a44a20
+call protect null
+  sent published 3270 bytes, SHA-256 68df07b5e4db23107a6ce0c5fd06a065b772cb437ea28eb30e1062f48d27735a
+  wrote 568 bytes, SHA-256 0e2df03dac12ef1d36a126d2f9a927222230e6bded6e2cf968fe920170183991
+  state 1415 bytes, SHA-256 f7f6c7ed48b9e25edb40ab13ad0a17d642900a05b1d029b299a6b341eca18c62
+call protect again null
+  error replication sequencer: no outstanding slot: STALE
+  state 1415 bytes, SHA-256 f7f6c7ed48b9e25edb40ab13ad0a17d642900a05b1d029b299a6b341eca18c62
+call export 2190 bytes, SHA-256 b6e0c773b53bf45a1f25ec04dbfb7928484cc652c543570ede8da847f575bb58
+  state 1415 bytes, SHA-256 f7f6c7ed48b9e25edb40ab13ad0a17d642900a05b1d029b299a6b341eca18c62
+call step gives kind 5, code 0, serial 1 832 bytes, SHA-256 62566f38fbf1cb4e0a4937bda1d8f8ddc6c951ee63b11c0f09750daa75cdadd1
+  barrier 3819 bytes, SHA-256 cd627319d8d436bcd15c6e74e312669575d5ed4ab92ea18111994ac336ad1cb8
+  state 1417 bytes, SHA-256 db702c6e74ff60e44bc482cf2ed37d7289b270da190ad6237ebfca33dc6a6e35
+call end revoked 1
+  state 1415 bytes, SHA-256 f7f6c7ed48b9e25edb40ab13ad0a17d642900a05b1d029b299a6b341eca18c62
+call seed null
+  state 1363 bytes, SHA-256 96d8eec77a91504f1a0157846f1493856c3882eb77e1a8efe7e32b406b835c30
+call step gives kind 5, code 0, serial 1 832 bytes, SHA-256 b0c05e1c69c98b3f081d5cdd6456824e510be229f58894460f7c987241c607a2
+  barrier 3767 bytes, SHA-256 0e2f42ba14bf49f75eda996ae67ca950df5e123647bb5ea971cee4222f937ccd
+  state 1365 bytes, SHA-256 e21ec72d96f37398b07f3c52cc78cd99f7898a6f3ffbba61f65a39d37ce66cbd
+call seed replaced null
+  state 1363 bytes, SHA-256 1e22cc0aa9e449f62e43448e220955e2a31761a9bcb785929edac033cd5d9f77
+call step gives kind 3, code 0, serial 1 912 bytes, SHA-256 aa5a88a02da4cf0977c2b8eb409e7df8c840f876303938f08f21cb08873542c1
+  sent grant 2833 bytes, SHA-256 fb6d075987c5aadeae77e2a8c36340afa42408f6c89c4d1edc42bfabbf54119b
+  wrote 571 bytes, SHA-256 367a5dbabe005f3c6e6273a69e31cd0073e6d8eed5780e4ab5f8cc1f3013030b
+  state 1433 bytes, SHA-256 75186a477073a24f39493c9180a7da3cac5f6bf4b0a83545920f054abb1a4750
+call resend null
+  sent grant 2833 bytes, SHA-256 fb6d075987c5aadeae77e2a8c36340afa42408f6c89c4d1edc42bfabbf54119b
+  state 1433 bytes, SHA-256 75186a477073a24f39493c9180a7da3cac5f6bf4b0a83545920f054abb1a4750
+call choose null
+  sent selected 2833 bytes, SHA-256 32d110d30335487c91cc3bbb0f5a4da9a7cc6cbb1c0ba94bc70e44c47dde8691
+  wrote 565 bytes, SHA-256 27f3b39aea309c8d3684acbdaf1c87556349755030ee22821adf2027b99760ae
+  wrote 573 bytes, SHA-256 5446ea59455a78851b00065dbd7370030a16fa030af42b9e295e49db2107a0a9
+  wrote 572 bytes, SHA-256 adbde89d1a08a9a5dbcfcc3e12258d59762003de3928ec0843609585ca94f34a
+  state 1433 bytes, SHA-256 df14e1bbda7877d0e2556271c79dc6ca2e1f87795d8ae05bebba316ab1a897da
+call choose again null
+  state 1433 bytes, SHA-256 df14e1bbda7877d0e2556271c79dc6ca2e1f87795d8ae05bebba316ab1a897da
+call step gives kind 2, code 0, serial 1 912 bytes, SHA-256 fde168bdc73aebf83d3cda2ca4cb4026d276ba67fac9781eca9f3b1a735aea3d
+  state 1433 bytes, SHA-256 df14e1bbda7877d0e2556271c79dc6ca2e1f87795d8ae05bebba316ab1a897da
+call resend null
+  sent selected 2833 bytes, SHA-256 32d110d30335487c91cc3bbb0f5a4da9a7cc6cbb1c0ba94bc70e44c47dde8691
+  state 1433 bytes, SHA-256 df14e1bbda7877d0e2556271c79dc6ca2e1f87795d8ae05bebba316ab1a897da
+call protect null
+  sent published 3283 bytes, SHA-256 e9decf0982c7e8cf9f30bab5073cb5945139065c8cd7ea4ff53ad5d975d2d39e
+  wrote 570 bytes, SHA-256 b2231d0f231e029baf2ffd82339f1267fb4c189a12bb4e724af4097b46526634
+  state 2403 bytes, SHA-256 24f6f1b9f750112d3e2a507b4a69c23b8b587952b16af6f9ac484a9874600c81
+call protect again null
+  error replication sequencer: no outstanding slot: STALE
+  state 2403 bytes, SHA-256 24f6f1b9f750112d3e2a507b4a69c23b8b587952b16af6f9ac484a9874600c81
+call export 3180 bytes, SHA-256 75ef9c337ae1cd2fa635a861d9dbc00c354c5fcdcc926887c3ed42ecf9d3ef4b
+  state 2403 bytes, SHA-256 24f6f1b9f750112d3e2a507b4a69c23b8b587952b16af6f9ac484a9874600c81
+call step gives kind 5, code 0, serial 1 832 bytes, SHA-256 db2d5363c094707dd578a1ef533927bdf19f4e8ff68b4615c51e1c310631ff50
+  barrier 4809 bytes, SHA-256 017df148c4b307ae0aa8ba13dbe0d113aec00e91b2e2df0c008db7a2934352e3
+  state 2405 bytes, SHA-256 10d0ea20899572ad0e3cc666e3b7ebac1c45b0d8a477573c561ecd292b14a8bd

@@ -51,8 +51,9 @@ type slotFrame struct {
 
 // finishesUncounted names the kinds that finish a transaction or a recovery, and
 // those a participant writes before it installs an authority: they must not wait
-// for the peers that only this install names. Their room is not counted: no node
-// writes them to an own stream yet, and a writer must add its steps here first.
+// for the peers that only this install names. Their room is not counted here. A run
+// of the phase engine has the room of its frames (KeepRun); no node writes the others
+// to an own stream yet, and a writer must add its steps here first.
 func finishesUncounted(kind uint16) bool {
 	switch kind {
 	case record.TxnResultKind, record.TxnInstallKind, record.TxnViewBarrierKind, record.TxnCompleteKind, record.NormalRecoveryKind,
@@ -153,6 +154,9 @@ func (s *OriginSource) counted(f slotFrame) bool {
 	if f.setStep != noSetStep {
 		return s.countedSet(f)
 	}
+	if s.countedRun(f) {
+		return true
+	}
 	if o, open := s.slots[f.grant]; open {
 		return o.owed&f.step != 0
 	}
@@ -163,12 +167,18 @@ func (s *OriginSource) counted(f slotFrame) bool {
 // announced grant has no known size yet, so its frames count in full.
 func (s *OriginSource) owed() demand {
 	var d demand
-	for _, o := range s.slots {
+	for grant, o := range s.slots {
+		if s.run != nil && phaseKind(grant.Kind) {
+			continue // the run's room has it
+		}
 		n := bits.OnesCount8(uint8(o.owed))
 		d = d.and(demand{n, int64(n) * o.size, o.size})
 	}
 	for _, o := range s.sets {
 		d = d.and(o.demand())
+	}
+	if s.run != nil {
+		d = d.and(s.run.demand)
 	}
 	if s.expected > 0 {
 		size := min(record.MaxFrame, s.limit.Bytes)
@@ -185,6 +195,7 @@ func (s *OriginSource) wrote(f slotFrame, ref record.NormalRef) {
 	if s.reserve {
 		f.note(s.slots)
 		f.noteSet(s.sets)
+		s.noteRun(f)
 		s.noteCheckpoint(f)
 	}
 }

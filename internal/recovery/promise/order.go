@@ -33,12 +33,17 @@ const (
 	// NeedsOperator: a floor counter is exhausted (2^64-1).
 	NeedsOperator
 	// WaitingCoordination: a counter-floor match needs etcd, which is
-	// unreachable.
+	// unreachable. That passes by itself; a read that etcd denies and a damaged
+	// grant are errors (ErrGrantDenied, ErrGrantUnreadable).
 	WaitingCoordination
+	// LowRevision: the promise is above the floor, or at a counter floor, but its
+	// registry revision is below that of the stored promise. It is refused for
+	// good; only another attempt may do better. Result carries the floor.
+	LowRevision
 )
 
 var outcomeNames = map[Outcome]string{Accepted: "ACCEPTED", Duplicate: "DUPLICATE", Superseded: "SUPERSEDED", Conflict: "CONFLICT",
-	NeedsOperator: "NEEDS_OPERATOR", WaitingCoordination: "WAITING(coordination)"}
+	NeedsOperator: "NEEDS_OPERATOR", WaitingCoordination: "WAITING(coordination)", LowRevision: "REFUSED(registry-revision)"}
 
 func (o Outcome) String() string {
 	if s, ok := outcomeNames[o]; ok {
@@ -48,7 +53,7 @@ func (o Outcome) String() string {
 }
 
 // Result is one promise answer. Epoch and Term are the refusing floor's
-// effective counters (Superseded); Existing is the stored promise (Conflict).
+// effective counters (Superseded, LowRevision); Existing is the stored promise (Conflict).
 type Result struct {
 	Outcome     Outcome
 	Epoch, Term uint64
@@ -58,7 +63,7 @@ type Result struct {
 // decision is the P2 verdict for one volume.
 type decision struct {
 	l       Lineage
-	outcome Outcome // Accepted, Duplicate, Superseded, Conflict, NeedsOperator
+	outcome Outcome // Accepted, Duplicate, Superseded, Conflict, NeedsOperator, LowRevision
 	grant   bool    // equal to a counter floor: needs a fresh grant match
 	floor   Floor
 }
@@ -93,8 +98,10 @@ func (s *Store) Promise(ctx context.Context, pred record.NormalAuthority, p reco
 		if grants == nil {
 			return Result{Outcome: WaitingCoordination}, nil
 		}
-		var ok bool
-		if allocs, ok = readGrants(ctx, pred, grants); !ok {
+		if allocs, err = readGrants(ctx, pred, grants); err != nil {
+			return Result{}, err
+		}
+		if allocs == nil {
 			return Result{Outcome: WaitingCoordination}, nil
 		}
 	}
@@ -168,15 +175,20 @@ func (s *Store) admit(pred record.NormalAuthority, p record.TransitionPromise) (
 func decide(l Lineage, f Floor, p record.TransitionPromise, body []byte) decision {
 	d := decision{l: l, floor: f}
 	ef, tf := f.Effective()
+	low := f.Promise != nil && p.RegistryRevision < f.Promise.RegistryRevision
 	switch {
 	case samePromise(f, body) && f.promiseAtTop():
 		d.outcome = Duplicate
 	case ef == math.MaxUint64 || tf == math.MaxUint64:
 		d.outcome = NeedsOperator
-	case p.Epoch > ef && p.Term > tf && (f.Promise == nil || p.RegistryRevision >= f.Promise.RegistryRevision):
+	case p.Epoch > ef && p.Term > tf && low:
+		d.outcome = LowRevision
+	case p.Epoch > ef && p.Term > tf:
 		d.outcome = Accepted
 	case p.Epoch == ef && p.Term == tf && f.promiseAtTop():
 		d.outcome = Conflict
+	case p.Epoch == ef && p.Term == tf && low: // the counter floor may be the attempt's own grant
+		d.outcome = LowRevision
 	case p.Epoch == ef && p.Term == tf:
 		d.outcome, d.grant = Accepted, true
 	default:
@@ -185,10 +197,11 @@ func decide(l Lineage, f Floor, p record.TransitionPromise, body []byte) decisio
 	return d
 }
 
-// combine returns the strongest refusal, if any volume refuses.
+// combine returns the strongest refusal, if any volume refuses. A floor that
+// explains the refusal comes before a registry revision, whatever the order of the volumes.
 func combine(ds []decision) (Result, bool) {
 	var worst *decision
-	rank := map[Outcome]int{Conflict: 3, NeedsOperator: 2, Superseded: 1}
+	rank := map[Outcome]int{Conflict: 4, NeedsOperator: 3, Superseded: 2, LowRevision: 1}
 	for i := range ds {
 		if rank[ds[i].outcome] > 0 && (worst == nil || rank[ds[i].outcome] > rank[worst.outcome]) {
 			worst = &ds[i]
@@ -215,9 +228,9 @@ func needsGrant(ds []decision) bool {
 }
 
 // readGrants reads a fresh grant for every volume of pred, without any store
-// lock. A volume without an allocation maps to nil. Any other error means
-// etcd is unreachable (ok false).
-func readGrants(ctx context.Context, pred record.NormalAuthority, grants GrantReader) (map[fsapi.UUID]*coord.Allocation, bool) {
+// lock. A volume without an allocation maps to nil. No map and no error means
+// that etcd is unreachable.
+func readGrants(ctx context.Context, pred record.NormalAuthority, grants GrantReader) (map[fsapi.UUID]*coord.Allocation, error) {
 	out := make(map[fsapi.UUID]*coord.Allocation, len(pred.Volumes))
 	for _, nv := range pred.Volumes {
 		a, err := grants.GetGrant(ctx, nv.Volume)
@@ -225,18 +238,34 @@ func readGrants(ctx context.Context, pred record.NormalAuthority, grants GrantRe
 		case errors.Is(err, coord.ErrNotFound):
 			out[nv.Volume] = nil
 		case err != nil:
-			return nil, false
+			return nil, grantError(nv.Volume, err)
 		default:
 			out[nv.Volume] = &a
 		}
 	}
-	return out, true
+	return out, nil
+}
+
+// grantError names a failed grant read that needs a person. It is nil if the
+// read may succeed by itself later: etcd cannot be reached, or the caller gave up.
+func grantError(v fsapi.UUID, err error) error {
+	refused := coord.RefusedTLS("")
+	switch {
+	case err == nil || errors.Is(err, coord.ErrNotFound):
+		return nil
+	case errors.Is(err, coord.ErrDenied) || errors.As(err, &refused):
+		return fmt.Errorf("%w: volume %v: %w", ErrGrantDenied, v, err)
+	case errors.Is(err, coord.ErrUnavailable) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
+		return nil
+	}
+	return fmt.Errorf("%w: volume %v: %w", ErrGrantUnreadable, v, err)
 }
 
 // matchGrants implements the counter-floor row: if any volume sits exactly
 // at a counter floor, every volume of pred needs a fresh grant at exactly the
 // promise counters, and each counter-floored volume's grant configuration
-// must equal that counter file's.
+// must equal that counter file's. The refusal names the counter floor, which
+// is at the promise's counters, and not another volume's lower one.
 func matchGrants(pred record.NormalAuthority, p record.TransitionPromise, ds []decision, allocs map[fsapi.UUID]*coord.Allocation) (Result, bool) {
 	for _, d := range ds {
 		a := allocs[d.l.Volume]
@@ -250,9 +279,7 @@ func matchGrants(pred record.NormalAuthority, p record.TransitionPromise, ds []d
 			}
 		}
 		if !ok {
-			r := Result{Outcome: Superseded}
-			r.Epoch, r.Term = d.floor.Effective()
-			return r, false
+			return Result{Outcome: Superseded, Epoch: p.Epoch, Term: p.Term}, false
 		}
 	}
 	return Result{}, true

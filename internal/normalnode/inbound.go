@@ -48,7 +48,7 @@ func (r *Replication) Request(ctx context.Context, c record.NormalControl, p Pla
 // which is never taken inside the stream lock (release waits the other way).
 func (r *Replication) enqueue(ctx context.Context, cl *closure, q sequencer.Request) (e sequencer.Event, err error) {
 	unconfirmed := r.FirstWriteWait() != nil // it takes r.mu too
-	err = cl.serial.Sequence(ctx, func(ctx context.Context) error {
+	err = cl.sequence(ctx, func(ctx context.Context) error {
 		if denied, refused, err := cl.refuseFirst(ctx, q, unconfirmed); refused {
 			e = denied
 			return err
@@ -69,6 +69,9 @@ func (r *Replication) enqueue(ctx context.Context, cl *closure, q sequencer.Requ
 		e, err = cl.pump(ctx, q.Wire.Operation)
 		return err
 	})
+	if errors.Is(err, ErrGateStopped) {
+		e, err = cl.denyStopped(ctx, q, err)
+	}
 	if _, gone := r.sessionHeader(q.Session); gone != nil {
 		cl.withdraw(q.Session)
 	}
@@ -81,20 +84,29 @@ func (r *Replication) enqueue(ctx context.Context, cl *closure, q sequencer.Requ
 // and an operation that A has already, which nobody may deny.
 func (c *closure) submit(ctx context.Context, q sequencer.Request) (e sequencer.Event, refused bool, err error) {
 	err = c.machine.Submit(q)
+	if err == nil {
+		c.full.now.Store(false)
+	}
 	if !c.clients || !errors.Is(err, admission.ErrCapacity) {
 		return sequencer.Event{}, false, err
 	}
+	c.full.denied.Add(1)
+	c.full.now.Store(true)
 	err = c.published.Reply(ctx, q.Launch, record.RequestReply{Operation: q.Wire.Operation, State: replyBusy})
 	return sequencer.Event{Kind: sequencer.Denied, Operation: q.Wire.Operation, Code: fsapi.Busy}, true, err
 }
 
 // Data is one creator frame on a READY session: A's grant, selection
 // certificate or M's acceptance go to this node's origin; an origin's
-// fragment, choice or result go to A's closure. Anything else is refused.
+// fragment, choice or result go to A's closure. With runs, what A sends B of a write of its
+// own goes to B's ordinary memory role first. Anything else is refused.
 func (r *Replication) Data(ctx context.Context, header record.ControlHeader, frame []byte) error {
 	ref, err := record.NormalReference(frame)
 	if err != nil {
 		return err
+	}
+	if mine, err := r.partnerData(ctx, header, ref, frame); mine {
+		return err // of A's own write, for B's ordinary memory role (run_partner_writes.go)
 	}
 	switch ref.Kind {
 	case record.NormalGrantKind, record.NormalAcceptanceKind, record.NormalSelectionKind:
@@ -142,6 +154,9 @@ func (r *Replication) Control(ctx context.Context, c record.NormalControl) error
 			return o.HandleCancelReply(c)
 		}
 	case record.Durable:
+		if mine, err := r.partnerDurable(ctx, c.Header, body); mine {
+			return err
+		}
 		cl, err := r.admitClosure(c.Header)
 		if err != nil {
 			return err
@@ -288,11 +303,11 @@ func (c *closure) isEvidence(ref record.NormalRef) bool {
 
 // accept runs one memory-recipient step and the Machine step that follows it
 // inside one Sequence call: the acceptance is installed on A's stream and
-// retained, the Machine is fed and pumped. The acceptance is sent after. A frame
+// retained, the Machine is fed and pumped. The acceptance is sent after, under the same right. A frame
 // that O sends again gets the acceptance it has (repeat).
 func (c *closure) accept(ctx context.Context, to record.Launch, step func() (memory.Acceptance, error), next func(context.Context, record.NormalRef) error) error {
 	var a memory.Acceptance
-	err := c.serial.Sequence(ctx, func(ctx context.Context) error {
+	return c.sequenceThen(ctx, func(ctx context.Context) error {
 		var err error
 		if a, err = step(); err != nil {
 			return err
@@ -311,11 +326,7 @@ func (c *closure) accept(ctx context.Context, to record.Launch, step func() (mem
 		}
 		_, err = c.pump(ctx, record.UUID{})
 		return err
-	})
-	if err != nil {
-		return err
-	}
-	return c.carrier.Data(ctx, to, slices.Clone(a.Frame))
+	}, func(ctx context.Context) error { return c.carrier.Data(ctx, to, slices.Clone(a.Frame)) })
 }
 
 // durable is O's DURABLE assertion at A: a choice yields COMMIT_ACCEPT and

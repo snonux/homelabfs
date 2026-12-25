@@ -106,9 +106,19 @@ func (f *fixture) close(n int, origins []int, through uint64) {
 	}
 	c := &f.contrib[n]
 	c.Reports = append(c.Reports, selection.CloseReport{OriginCloseReport: record.OriginCloseReport{Origin: oldLaunch(n), Reporter: oldLaunch(n), State: state, IssuedThrough: issued}})
+	c.Disk = &selection.Disk{Node: nodeID(n)}
+	if n == f.seq && through == 0 {
+		c.Disk.Ends = []selection.End{ownEnd(ref(f.closure, n, 4, record.NormalGrantKind))}
+	}
 	if through > 0 {
+		c.Disk.Ends = []selection.End{ownEnd(ref(f.closure, n, through, record.NormalChoiceKind))}
 		c.Sources = append(c.Sources, record.SourceCoverage{Stream: stream(f.closure, n), Holder: oldLaunch(n), Through: through, Last: ref(f.closure, n, through, record.NormalChoiceKind)})
 	}
+}
+
+// ownEnd is a sealed journal that ends in last.
+func ownEnd(last record.NormalRef) selection.End {
+	return selection.End{Stream: last.Stream, First: 1, Through: last.Sequence, Frames: map[uint64]record.NormalRef{last.Sequence: last}}
 }
 
 func (f *fixture) config() Config {

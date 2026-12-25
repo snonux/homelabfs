@@ -338,14 +338,26 @@ func (t *trim) appendRelease(ctx context.Context, n uint64, sg StreamGrant, want
 		return releaseFrame{}, err
 	}
 	temp := spoolPrefix + t.grant.Lease.String() + releaseSuffix
-	ref, err := t.cfg.Own.AppendSpooled(context.WithoutCancel(ctx), b, temp)
+	begun := false
+	write := func() (err error) {
+		begun = true
+		want.ref, err = t.cfg.Own.AppendSpooled(context.WithoutCancel(ctx), b, temp)
+		return err
+	}
+	if t.cfg.WriteRelease == nil {
+		err = write()
+	} else {
+		err = t.cfg.WriteRelease(write)
+	}
+	if err != nil && !begun {
+		return releaseFrame{}, err
+	}
 	if err != nil {
 		t.dropSpooled(ctx, temp, err)
 		// Neither writes anything; every other failure poisons Own.
 		res.Changed = !errors.Is(err, segment.ErrNotPublished) && !errors.Is(err, segment.ErrLimit)
 		return releaseFrame{}, err
 	}
-	want.ref = ref
 	return want, nil
 }
 

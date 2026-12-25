@@ -71,13 +71,13 @@ func (h host) Observe(_ context.Context, c fencebroker.Call) (fencebroker.Observ
 	return fencebroker.Observation{Launch: c.Launch, Exited: true, NoDomain: true, NoReplacement: true, Continuous: true,
 		HostBoot: h.boot, Stopped: h.clock.Now()}, nil
 }
-func (h host) Roles(context.Context, codec.EnrolledTarget) ([]fencebroker.Role, error) {
-	return collateral(), nil
+func (h host) Roles(context.Context, codec.Allowlist, codec.EnrolledTarget, codec.Request) (fencebroker.Found, error) {
+	return fencebroker.Found{Roles: collateral(), Evidence: "inventory"}, nil
 }
 
 type allow struct{}
 
-func (allow) Authorize(context.Context, codec.Request) error { return nil }
+func (allow) Authorize(context.Context, codec.Request) (string, error) { return "authorization", nil }
 
 func collateral() []fencebroker.Role {
 	return []fencebroker.Role{{Kind: fencebroker.RoleSequencer, Subject: record.UUID(volume)}, {Kind: fencebroker.RoleMount, Subject: record.UUID(view)}}
@@ -102,7 +102,8 @@ type option func(*worldConfig)
 type worldConfig struct {
 	transition, recovery em.UUID
 	key                  ed25519.PrivateKey
-	request              func(*codec.Request) // changes what the broker is asked to sign
+	request              func(*codec.Request)        // changes what the broker is asked to sign
+	before               func(*world, codec.Request) // runs before each request is sent
 }
 
 func planOf(t *testing.T, transition em.UUID) (em.Plan, []byte) {
@@ -208,6 +209,9 @@ func newWorld(t *testing.T, opts ...option) *world {
 			Nonce: hash(0xe0 + byte(i)), Authorization: record.Artifact{Kind: 6, ID: rid(0x77), Length: 512, SHA256: hash(0x66)}}
 		if cfg.request != nil {
 			cfg.request(&r)
+		}
+		if cfg.before != nil {
+			cfg.before(w, r)
 		}
 		req, err := codec.EncodeRequest(r)
 		if err != nil {
@@ -497,4 +501,8 @@ func FuzzDecodeSet(f *testing.F) {
 			t.Fatalf("an accepted set has a second encoding: %v", err)
 		}
 	})
+}
+
+func (host) Present(context.Context, codec.Allowlist, codec.EnrolledTarget, record.UUID) ([]codec.GuestViews, string, error) {
+	return nil, "", errors.New("no inventory of views here")
 }

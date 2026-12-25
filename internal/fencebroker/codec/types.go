@@ -12,6 +12,8 @@ const (
 	KindRequest     uint8 = 1
 	KindAttestation uint8 = 2
 	KindAllowlist   uint8 = 3
+	// KindRecordedStop is defined in docs/spec/Fence-store.md, "Recorded stop".
+	KindRecordedStop uint8 = 4
 
 	// Form1 is the flat normal authority form (request and verifier 1.0).
 	Form1 uint8 = 1
@@ -66,6 +68,8 @@ var (
 	ErrGuard = errors.New("fencecodec: guard continuity not proven")
 	// ErrUnresolved: the attestation bytes are missing or differ from Ref.
 	ErrUnresolved = errors.New("fencecodec: attestation bytes unresolved")
+	// ErrViews: question, stop request and present inventory name different views.
+	ErrViews = errors.New("fencecodec: views differ")
 )
 
 // NodeLaunch is the Emergency-format launch identity.

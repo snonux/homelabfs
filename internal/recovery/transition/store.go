@@ -41,6 +41,7 @@ type Store struct {
 	mu      sync.Mutex
 	backend Backend
 	cluster record.UUID
+	durable map[string]bool // the logs that this Store made durable (settle)
 }
 
 // NewStore binds a store to a control root and cluster. It creates nothing.
@@ -48,7 +49,7 @@ func NewStore(b Backend, cluster record.UUID) (*Store, error) {
 	if b == nil || !cluster.Valid() {
 		return nil, errors.New("transition: store needs a backend and cluster")
 	}
-	return &Store{backend: b, cluster: cluster}, nil
+	return &Store{backend: b, cluster: cluster, durable: map[string]bool{}}, nil
 }
 
 func (s *Store) root() string { return "transition-v1/" + s.cluster.String() }
@@ -267,6 +268,7 @@ func (l *Log) append(ctx context.Context, r Record) error {
 		return err
 	}
 	if err := l.store.write(ctx, l.dir, recordName(r.Ordinal), raw); err != nil {
+		delete(l.store.durable, l.dir) // the record can be there without being durable
 		l.err = fmt.Errorf("transition: append failed, log preserved: %w", err)
 		return l.err
 	}
@@ -288,8 +290,9 @@ func parseName(name string) (uint64, bool) {
 }
 
 // ensureDir creates each missing component of a private 0700 path below the
-// control root and syncs its parent; an existing component must be a 0700
-// directory (Stat rejects symlinks).
+// control root; an existing component must be a 0700 directory (Stat rejects
+// symlinks). It syncs the parent of each, also of one that exists: an earlier
+// process may have ended between the two.
 func (s *Store) ensureDir(ctx context.Context, dir string) error {
 	parts := strings.Split(dir, "/")
 	for i := range parts {
@@ -302,16 +305,13 @@ func (s *Store) ensureDir(ctx context.Context, dir string) error {
 			if err := s.backend.Mkdir(ctx, p, 0o700); err != nil {
 				return err
 			}
-			if err := s.backend.SyncDir(ctx, parent); err != nil {
-				return err
-			}
-			continue
-		}
-		if err != nil {
+		} else if err != nil {
 			return err
-		}
-		if !info.Mode.IsDir() || info.Mode.Perm() != 0o700 {
+		} else if !info.Mode.IsDir() || info.Mode.Perm() != 0o700 {
 			return fmt.Errorf("%w: %s is not a private directory", ErrCorrupt, p)
+		}
+		if err := s.backend.SyncDir(ctx, parent); err != nil {
+			return err
 		}
 	}
 	return nil

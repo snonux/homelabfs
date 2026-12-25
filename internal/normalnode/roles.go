@@ -13,6 +13,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/storage"
@@ -72,13 +73,22 @@ type RoleConfig struct {
 	PermissionView fsapi.UUID // namespace view of the Unix permission policy
 	Budget         *admission.Budget
 	Limits         logicalview.Limits
+	NamelessEnd    bool // logicalview.Config.NamelessEnd of A's view (key all_origin_nameless_end)
 
 	// planner wraps the planner of A's Machine; only the client path sets it
 	// (client.go). Nil leaves the logical planner alone.
 	planner func(*fsservice.LogicalPlanner) sequencer.Planner
+	// room is the write floor of the client path, or nil.
+	room *diskRoom
 	// holds lets A's memory role release published slots (client_release.go); only
 	// ClientOptions.Retirement sets it. Nil, the role holds everything.
 	holds holdsFunc
+	// rights makes the rights of this launch under an authority. Nil, the default: no takeover
+	// can stop the roles (ReplicationConfig.Takeover), and no role asks for one.
+	rights func(record.NormalAuthority, record.Hash) ([]*fence.Participant, error)
+	// runs joins phase slots and ordinary writes in one order (run_roles.go). Nil, always
+	// but in tests: none of that is built, and every byte and its order are as without it.
+	runs *runsConfig
 }
 
 // Committed supplies A's committed state as a verified baseline snapshot.
@@ -132,7 +142,7 @@ func (c RoleConfig) check() error {
 	if c.Committed == nil || c.Journals == nil || !c.Journal.Valid() || !c.PermissionView.Valid() || c.Budget == nil || c.Limits == (logicalview.Limits{}) {
 		return fmt.Errorf("normalnode: incomplete role configuration")
 	}
-	return nil
+	return c.runs.check(c.Carrier)
 }
 
 // baselineHash is the closure baseline hash every grant and M's acceptance
@@ -163,10 +173,17 @@ type roleState struct {
 	producer atomic.Pointer[checkpointer]
 
 	mu      sync.Mutex
-	closure *closure   // A's closure state of the last built authority
-	held    []*closure // released closures whose view still retains claims
-	gone    bool       // a released view had published: build refuses for good (errGone)
+	closure *closure             // A's closure state of the last built authority
+	held    []*closure           // released closures whose view still retains claims
+	gone    bool                 // a released view had published: build refuses for good (errGone)
+	spent   map[record.Hash]bool // authorities whose released Machine gave out a slot (errSpent)
 	origin  *boundOrigin
+
+	rights map[record.Hash]servingRights // per authority, for the life of this launch (takeRights)
+
+	order    *orderParts // of the Replication
+	partners KeptPartners
+	begins   *runStart // of the authority that is installed or about to be, with runs on (Replication.installChanging)
 }
 
 // boundOrigin is this node's origin for one installed authority, bound to

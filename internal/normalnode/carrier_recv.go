@@ -88,6 +88,7 @@ func (s *SessionCarrier) run() {
 			for _, id := range closing {
 				s.repl.CloseSession(id)
 			}
+			s.sayOrder(ctx)
 			if m != nil {
 				if err := s.receive(ctx, *m); err != nil {
 					s.fail(m.session, err)
@@ -144,7 +145,16 @@ func (s *SessionCarrier) dispatch(ctx context.Context, m inbound) error {
 	if m.frame.Kind == transport.Progress && s.progress != nil {
 		return s.progress(l.launch, l.header.Session, m.frame.Body)
 	}
-	return s.repl.Data(ctx, reversed(l.header), m.frame.Body)
+	return s.data(ctx, *l, m.frame.Body)
+}
+
+// data routes one DATA frame that the Authorizer let in: one about a phase grant to this
+// node's End of the one order, any other to the Replication.
+func (s *SessionCarrier) data(ctx context.Context, l carrierLink, frame []byte) error {
+	if mine, err := s.phaseFrame(ctx, l, frame); mine {
+		return err
+	}
+	return s.repl.Data(ctx, reversed(l.header), frame)
 }
 
 // idle marks the worker done with what next handed it.
@@ -178,12 +188,18 @@ func (s *SessionCarrier) control(ctx context.Context, l carrierLink, raw []byte)
 		if err := s.peerManifest(ctx, l, raw); err != nil {
 			return err
 		}
-		return s.repl.resumeOrigin(ctx, id)
+		if err := s.repl.resumeOrigin(ctx, id); err != nil {
+			return err
+		}
+		return s.orderReady(ctx, l)
 	case record.SessionReady:
 		if err := s.repl.PeerReady(id, raw); err != nil {
 			return err
 		}
-		return s.repl.resumeOrigin(ctx, id)
+		if err := s.repl.resumeOrigin(ctx, id); err != nil {
+			return err
+		}
+		return s.orderReady(ctx, l)
 	case record.Request:
 		return s.request(ctx, c)
 	case record.ReadRequest:
@@ -200,6 +216,8 @@ func (s *SessionCarrier) control(ctx context.Context, l carrierLink, raw []byte)
 		return s.repl.peerChecked(id)
 	case record.SnapshotAsk, record.SnapshotAnswer:
 		return s.repl.snapshotControl(ctx, s, l, c)
+	case record.OrderKnown, record.OrderCertificates:
+		return s.orderControl(ctx, l, c.Payload)
 	case record.PlacementSummary, record.PlacementAck:
 		if s.placement != nil {
 			s.placement(c, raw)

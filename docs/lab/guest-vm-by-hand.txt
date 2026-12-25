@@ -1,0 +1,43 @@
+By hand, for one guest_vm window (docs/lab/Guest-vm-window.md, 3.4, 3.5 and 5.3).
+Copy this form into the evidence folder as by-hand.txt and fill in the copy.
+It becomes public: no name, address, MAC or UUID. Answer "yes" or "no", and for
+"no" what was seen. An empty line counts as "no".
+
+Run:
+Date and time (UTC):
+
+A. The operator's list (condition 8), for VM rocky and its LAN address, Rocky running.
+   The commands are in 3.4. All six must be "yes", else no window --apply.
+1. The address is on an interface of the VM, once, fixed or reserved by DHCP,
+   and no failover tool moves it:
+2. The MAC of that interface is the one in f3's ARP entry and in one line of
+   vm-public's table, and that line names a tap:
+3. That tap is opened by the PID that vm list shows for rocky:
+4. Nothing else has the address (arping -D: 0 responses) or the MAC; no clone
+   or restored copy of the VM runs, here or elsewhere:
+5. No NAT, router or proxy ARP is between the VM and f3:
+6. No CARP, VRRP or other shared or moving address is used for it:
+Noted, no answer needed: net.ipv4.ip_forward in the VM is:
+
+B. By eye before the window (3.5). One "no" is a STOP.
+1. Nobody else works on f3, and no jail hfsnfs7 is there:
+2. No process on f3 names a VM, except rocky's own two:
+3. AFTER-STOP in facts/f3-facts.txt (the driver checks it) is:
+4. The NOTE lines of facts were read and are harmless:
+5. Rocky's kernel, failed units and running units are the normal ones:
+6. The VNC console shows a login prompt:
+7. hfs-test0 and hfs-test1 each have 1 GiB of room or more:
+8. Replication: no error, and a cycle has just ended:
+9. hfs-test1's last run ended by itself, and neither guest's configuration
+   has on_restart or bhyve_options:
+10. f3's release is that of section 9:
+
+C. The UUIDs (condition 9). Not needed for the window, but before guest_vm is set.
+f0, f1, f2 and f3: all four differ:
+A host that was off:
+
+D. Condition 11. Only Paul can answer it, not an agent (5.3).
+A volume takes at most 128 unproven stages, each reboot of the guest with a
+stage adds one, and no tool removes one. Confirmed:
+
+Signed: the operator

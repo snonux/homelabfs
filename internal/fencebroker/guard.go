@@ -2,7 +2,6 @@ package fencebroker
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"slices"
 
@@ -46,19 +45,22 @@ func PermitLaunch(s Reader, vm record.UUID, l codec.NodeLaunch) error {
 	return fmt.Errorf("%w: VM %v launch %v", ErrInhibited, vm, l.Launch)
 }
 
-// CheckLaunch is PermitLaunch for a caller inside the broker process. The
-// broker writes nothing while it is asked.
+// CheckLaunch is PermitLaunch for a caller inside the broker process. It writes at most
+// the record of an incident that it met; PermitLaunch by itself cannot.
 func (b *Broker) CheckLaunch(vm record.UUID, l codec.NodeLaunch) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return PermitLaunch(b.cfg.Store, vm, l)
+	return b.met(vm, PermitLaunch(b.cfg.Store, vm, l))
 }
 
 // AuthorizeRecoveryLaunch records one separately authorized fresh launch of
 // a fenced VM: a new incarnation and launch identity that boots RECOVERING.
 // It is refused while an operation on the VM is open, and for any launch
-// that reuses a revoked incarnation or launch identity. It bumps the guard
-// revision, so attestations bound to the earlier revision stop verifying.
+// that reuses a revoked incarnation or launch identity. A launch is granted once: one that
+// shares an identity with an earlier grant is refused too, also after an error. Without a COMPLETED stop of the
+// launch before it is refused too, unless GiveUpProof was called. It bumps the guard
+// revision, so an attestation bound to the earlier revision is not accepted for the
+// first time any more; whoever recorded it before asks for a recorded stop.
 func (b *Broker) AuthorizeRecoveryLaunch(_ context.Context, vm record.UUID, l codec.NodeLaunch, auth record.Artifact) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -71,7 +73,7 @@ func (b *Broker) AuthorizeRecoveryLaunch(_ context.Context, vm record.UUID, l co
 	}
 	v, err := checkVM(b.cfg.Store, vm)
 	if err != nil {
-		return err
+		return b.met(vm, err)
 	}
 	if op, ok := v.open(vm); ok {
 		return fmt.Errorf("%w: VM %v has open operation %x", ErrConflict, vm, op.digest[:8])
@@ -83,6 +85,17 @@ func (b *Broker) AuthorizeRecoveryLaunch(_ context.Context, vm record.UUID, l co
 	if t.revokes(l) {
 		return fmt.Errorf("%w: recovery launch reuses a revoked identity", ErrInhibited)
 	}
+	if err := v.grantedBefore(vm, l); err != nil {
+		return err
+	}
+	if err := v.checkProof(); err != nil {
+		return err
+	}
+	return b.writeGrant(vm, t, l, auth)
+}
+
+// writeGrant puts the grant into the tombstone and then into the audit.
+func (b *Broker) writeGrant(vm record.UUID, t tombstone, l codec.NodeLaunch, auth record.Artifact) error {
 	t.Revision++
 	t.Recovery = &recoveryGrant{Launch: l, Authorization: auth}
 	raw, err := encodeTombstone(t)
@@ -95,21 +108,35 @@ func (b *Broker) AuthorizeRecoveryLaunch(_ context.Context, vm record.UUID, l co
 	return b.audit(EventRecoveryLaunch, auth.SHA256, vm, 0, t.grantDetail())
 }
 
-// Current implements codec.GuardState: the attested guard must be the
-// VM's durable tombstone at the same revision and exact bytes, and the
-// other records must not know a later one.
-func (b *Broker) Current(vm record.UUID, g codec.GuardBinding) error {
-	v, err := checkVM(b.cfg.Store, vm)
-	if err != nil {
-		return err
+// grantedBefore refuses a launch that shares an identity with the standing grant, confirmed or not, or with a
+// recorded one. A second grant could end the proof about the launch for good: a kill, or
+// another launch between the two, makes it look as if a later launch had been allowed (seenInTime).
+func (v vmRecords) grantedBefore(vm record.UUID, l codec.NodeLaunch) error {
+	const draw = "a launch is granted once; draw new identities"
+	if g := v.guard.Recovery; g != nil && (g.Launch.Launch == l.Launch || g.Launch.Incarnation == l.Incarnation) {
+		if v.granted(vm, l) {
+			return fmt.Errorf("%w: launch %v has the standing grant already and may start; %s for another one", ErrConflict, l.Launch, draw)
+		}
+		return fmt.Errorf("%w: launch %v shares an identity with the standing grant, or its grant was interrupted: %s", ErrConflict, l.Launch, draw)
 	}
-	if !v.exists {
-		return fmt.Errorf("%w: VM %v has no tombstone", ErrIncident, vm)
-	}
-	if g.Guard != v.guard.Guard || g.Revision != v.guard.Revision || g.SHA256 != sha256.Sum256(v.raw) {
-		return fmt.Errorf("guard of VM %v is at revision %d, attested %d", vm, v.guard.Revision, g.Revision)
+	for _, a := range v.audits {
+		if a.Event == EventRecoveryLaunch && a.VM == vm && sharesGrantedIdentity(a.Detail, l) {
+			return fmt.Errorf("%w: launch %v shares an identity with a recorded grant (audit %d): %s", ErrConflict, l.Launch, a.Sequence, draw)
+		}
 	}
 	return nil
+}
+
+// Current implements codec.GuardState: it is FirstCheck in the broker, which also records an
+// incident that it meets.
+func (b *Broker) Current(vm record.UUID, l codec.NodeLaunch, g codec.GuardBinding) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	v, err := checkVM(b.cfg.Store, vm)
+	if err != nil {
+		return b.met(vm, err)
+	}
+	return v.firstCheck(vm, l, g)
 }
 
 // Resolve implements codec.Resolver over the stored signed attestations.

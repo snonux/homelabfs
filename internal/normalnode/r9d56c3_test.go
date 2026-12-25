@@ -95,6 +95,17 @@ func TestR9d56c3LastEntryAndTheOriginGone(t *testing.T) {
 	t.Logf("%d cuts: %d times the last slot was declined, %d times B had the entry", total, declined, taken)
 }
 
+// createOf is the CREATE q for another name and object. The document has to say what the
+// command says: A denies a plan with other arguments than the request.
+func createOf(q record.Request, name string, object fsapi.ObjectID) record.Request {
+	internal := *q.Document.Internal
+	create := internal.Intent.Arguments.(record.Create)
+	create.Name = name
+	create.Object = record.ObjectID{Home: record.UUID(object.Home), Allocation: record.UUID(object.Allocation)}
+	internal.Intent.Arguments, q.Document.Internal = create, &internal
+	return q
+}
+
 // The same operation comes to A again: queued twice, from two sessions, while its slot is
 // open, after its plan was dropped, after a refusal and after its publication.
 func TestR9d56c3OneIDOneEffect(t *testing.T) {
@@ -112,7 +123,7 @@ func TestR9d56c3OneIDOneEffect(t *testing.T) {
 	cl := c.closureOfA()
 	object := cl.view.Claims()[0].Stage.Operations[0].Object
 	request := func(n uint64, name string, allocation fsapi.ObjectID, session uint64) sequencer.Request {
-		q := sequencer.Request{Wire: wire, Launch: c.nodes[roleC].launch, Session: id(byte(session)), Cred: fsapi.Cred{}, Allocation: allocation,
+		q := sequencer.Request{Wire: createOf(wire, name, allocation), Launch: c.nodes[roleC].launch, Session: id(byte(session)), Cred: fsapi.Cred{}, Allocation: allocation,
 			Command: fsapi.Command{Operation: fsapi.Create, Mount: c.authority.Volumes[0].Volume, Parent: c.rootOf(roleC), Name: name, Mode: 0o644, Flags: clientFlags}}
 		if n != 0 {
 			q.Wire.Operation = id(byte(n))

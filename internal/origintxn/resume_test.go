@@ -135,11 +135,7 @@ func (w *world) states(what func() int) []int {
 func (w *world) choices() (n int) {
 	for _, l := range w.logs {
 		for _, raw := range l.durable {
-			d, err := decode(raw)
-			if err != nil {
-				w.t.Fatal(err)
-			}
-			if _, ok := d.rec.Payload.(record.OriginChoice); ok {
+			if _, ok := w.decoded(raw).rec.Payload.(record.OriginChoice); ok {
 				n++
 			}
 		}

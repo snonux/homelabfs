@@ -71,6 +71,12 @@ type ReadConfig struct {
 	PermissionView fsapi.UUID
 	Permissions    fsservice.PermissionPolicy
 	History        PublishedHistory
+	Base           uint64 // Machine.Base: a generation is it plus the serial
+	// Unfinished is Machine.Unfinished, or nil: while it is an error nobody may read.
+	Unfinished func() error
+	// Admit takes the right of A for one read, until done is called, or says that a takeover
+	// stopped it: then there is no answer. Nil: nobody is asked.
+	Admit func() (done func(), err error)
 }
 
 // PublishedHistory is A's own record of the certificates it published under
@@ -90,7 +96,7 @@ type PublishedHistory interface {
 // "Read routing"; R10 first cut): it answers LOOKUP, GETATTR, READDIR, READ,
 // ACCESS and READLINK from the committed logical view at the visible cut,
 // never from a staged or selected-but-unpublished candidate. READ_REPLY names
-// that exact cut and its generation (the published serial, as PUBLISHED does)
+// that exact cut and its generation (Base plus the published serial, as PUBLISHED does)
 // and carries no cache rights: a READ opens and releases its handle inside
 // the one observation. Transport role checks (authz: READER to SEQUENCER)
 // stay in front of it. An AtLeast is first verified against A's own
@@ -149,15 +155,27 @@ func (s *ReadServer) DropSession(session record.UUID) {
 
 // Serve answers one READ_REQUEST with the READ_REPLY to send back on the same
 // session. A filesystem refusal is a reply with Code; an unbound request, an
-// unverified AtLeast, a baseline view, a cut behind AtLeast, a gated session
-// or a transient failure is an error and no reply.
+// unverified AtLeast, a baseline view, a cut behind AtLeast, a gated session,
+// a stopped right (Admit) or a transient failure is an error and no reply.
 func (s *ReadServer) Serve(ctx context.Context, request record.NormalControl) (record.NormalControl, error) {
 	q, err := s.bind(request)
 	if err != nil {
 		return record.NormalControl{}, err
 	}
+	if s.config.Admit != nil {
+		done, err := s.config.Admit()
+		if err != nil {
+			return record.NormalControl{}, fmt.Errorf("%s: read: %w", errPrefix, err)
+		}
+		defer done()
+	}
 	if err := s.verify(q.AtLeast); err != nil {
 		return record.NormalControl{}, err
+	}
+	if s.config.Unfinished != nil {
+		if err := s.config.Unfinished(); err != nil {
+			return record.NormalControl{}, err
+		}
 	}
 	o, err := s.config.View.Begin(ctx)
 	if err != nil {
@@ -174,13 +192,13 @@ func (s *ReadServer) Serve(ctx context.Context, request record.NormalControl) (r
 	if cut == nil {
 		return record.NormalControl{}, ErrNoPublishedCut
 	}
-	p := record.ReadReply{Read: q.Read, Cut: *cut, Generation: cut.Slot.Serial}
+	p := record.ReadReply{Read: q.Read, Cut: *cut, Generation: s.config.Base + cut.Slot.Serial}
 	if err := s.answer(ctx, o, q, &p); err != nil {
 		code, ok := replyCode(err)
 		if !ok {
 			return record.NormalControl{}, fmt.Errorf("%s: read: %w", errPrefix, err)
 		}
-		p = record.ReadReply{Read: q.Read, Cut: *cut, Generation: cut.Slot.Serial, Code: uint16(code)}
+		p = record.ReadReply{Read: q.Read, Cut: *cut, Generation: s.config.Base + cut.Slot.Serial, Code: uint16(code)}
 	}
 	h := request.Header
 	reply := record.NormalControl{Header: record.ControlHeader{Authority: h.Authority, Closure: h.Closure, Sender: h.Receiver, Receiver: h.Sender, Session: h.Session}, Payload: p}

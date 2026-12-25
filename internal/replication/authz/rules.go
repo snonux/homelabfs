@@ -161,6 +161,10 @@ func (v view) control(f transport.Frame) error {
 		return v.transaction(Origin, Sequencer)
 	case record.TransactionAnswer, record.TransactionSessionAnswer, record.TransactionRefusal:
 		return v.transaction(Sequencer, Origin)
+	case record.OrderKnown:
+		return v.partners(v.receiver, v.sender)
+	case record.OrderCertificates:
+		return v.partners(v.sender, v.receiver)
 	}
 	return fmt.Errorf("unknown control body")
 }
@@ -172,6 +176,39 @@ func (v view) transaction(sender, receiver Role) error {
 		return fmt.Errorf("transaction requests not negotiated on this session")
 	}
 	return v.need(sender, receiver)
+}
+
+// partners (r15 4d-2) admits what A and B tell each other about their one order:
+// only between the installed two, on a READY session that negotiated it.
+func (v view) partners(a, b record.Launch) error {
+	switch {
+	case !v.session.order:
+		return fmt.Errorf("the one order is not negotiated on this session")
+	case !v.session.ready:
+		return fmt.Errorf("session not READY")
+	case a != v.auth.authority.Sequencer || b != v.auth.authority.OwnerPartner:
+		return fmt.Errorf("not between the installed sequencer and its owner partner")
+	}
+	return nil
+}
+
+// phaseGrant (r15 4d-2) admits a grant of the transaction engine from A to its
+// origin, or to B as the memory of A's own; A's other role needs no message.
+func (v view) phaseGrant(h record.TxnSlot) error {
+	if !v.session.order {
+		return fmt.Errorf("phase grants are not negotiated on this session")
+	}
+	to := Origin
+	if h.OriginLaunch == v.auth.authority.Sequencer {
+		to = Memory
+	}
+	if err := v.need(Sequencer, to); err != nil {
+		return err
+	}
+	if hash, err := record.NormalAuthorityHash(h.Authority); err != nil || hash != v.auth.hash || h.Recipient != memoryFor(v.auth, h.OriginLaunch) || to == Origin && h.OriginLaunch != v.receiver || to == Memory && h.Recipient != v.receiver {
+		return fmt.Errorf("phase grant authority, origin or memory differs")
+	}
+	return nil
 }
 
 // earlierDataChecked (9d5, 6a) is a node's word about its own disk, to the
@@ -309,6 +346,9 @@ func (v view) data(f transport.Frame) error {
 		return v.acceptance(r)
 	case record.OriginOpen, record.OriginSeal, record.OriginChoice, record.OriginFragment, record.NormalResult:
 		return v.toMemory()
+	}
+	if h, ok := record.PhaseGrant(r.Payload); ok {
+		return v.phaseGrant(h)
 	}
 	return fmt.Errorf("record kind is not live normal-path traffic")
 }

@@ -219,13 +219,13 @@ func TestR9d5LaterGrantHangs(t *testing.T) {
 	c := newClientWorldWith(t, 109400, ClientOptions{ReadTimeout: time.Second, HolderWait: wait})
 	session := c.ac
 	hung := make(chan time.Time, 1)
-	c.net.hang = func(f transport.Frame) bool {
+	c.net.hang.set(func(f transport.Frame) bool {
 		if f.Session != session || !isGrant(f) {
 			return false
 		}
 		hung <- time.Now()
 		return true
-	}
+	})
 	if _, err := c.create(roleC, "held"); err != nil {
 		t.Fatal(err)
 	}

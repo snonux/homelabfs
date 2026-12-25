@@ -63,33 +63,41 @@ func (r *Replication) Ledger() (use logicalview.LedgerUse, view fsapi.UUID, ok b
 	return cl.view.Ledger(), cl.view.Generation(), true
 }
 
-// keyMissingFor reports whether the newest checkpoint of a's closure on this node's disk
-// needs the key all_origin_retirement, which is not set. A daemon reads its keys only when
-// it starts, and an A that starts again refuses its authority for the data on its disk
-// (refuseEarlierData). So its producer never runs, and nobody else would name the key.
-// This only reads. A checkpoint that cannot be read says nothing about the key.
-func (n *Node) keyMissingFor(ctx context.Context, a record.NormalAuthority) bool {
-	if n.repl == nil || n.repl.roles == nil || n.repl.roles.cfg.Limits.Ledger > 0 {
-		return false
+// wrongKeyFor is the key that the newest checkpoint of a's closure on this node's disk does
+// not fit, or nil. A daemon reads its keys only when it starts, and an A that starts again
+// refuses its authority for the data on its disk (refuseEarlierData). So its producer never
+// runs, and nobody else would name the key. This only reads. A checkpoint that cannot be
+// read says nothing about a key, nor does a volume that has none yet.
+func (n *Node) wrongKeyFor(ctx context.Context, a record.NormalAuthority) *keyRefusal {
+	if n.repl == nil || n.repl.roles == nil {
+		return nil
 	}
 	m, raw, err := closurestore.ReadCurrent(ctx, n.journal, a.Cluster, a.Closure)
 	if err != nil || raw == nil {
-		return false
+		return nil
 	}
 	b, err := baseline.Decode(m, raw)
-	return err == nil && b.Ranged()
+	if err != nil {
+		return nil
+	}
+	return refusedKey(b, n.repl.roles.cfg.Limits.Ledger > 0, n.repl.roles.cfg.NamelessEnd)
 }
 
-// adminLedger is Ledger for the admin socket, or nil. An A whose store needs the ledger,
-// and that has none, says so: it publishes nothing. So does a node that installed no
+// adminLedger is Ledger for the admin socket, or nil. An A whose store does not fit one of
+// its keys (refusedKey) says so: it publishes nothing. So does a node that installed no
 // authority over such a store.
 func (r *Replication) adminLedger() *admin.Ledger {
 	u, _, ok := r.Ledger()
+	wrong := r.wrongKey.Load()
 	if !ok {
-		if r.keyMissing.Load() && (r.clientClosure() != nil || !r.Installed()) {
-			return &admin.Ledger{State: "MISSING(all_origin_retirement)"}
+		if wrong != nil && (r.clientClosure() != nil || !r.Installed()) {
+			return &admin.Ledger{State: wrong.state}
 		}
 		return nil
 	}
-	return &admin.Ledger{State: LedgerState(u), IDs: u.IDs, Objects: u.Objects, Limit: u.Limit, Percent: u.Percent(), WithoutEffect: u.WithoutEffect}
+	state := LedgerState(u)
+	if wrong != nil {
+		state = wrong.state
+	}
+	return &admin.Ledger{State: state, IDs: u.IDs, Objects: u.Objects, Limit: u.Limit, Percent: u.Percent(), WithoutEffect: u.WithoutEffect}
 }

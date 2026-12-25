@@ -25,6 +25,7 @@ type script struct {
 	stdin   []byte
 	effects bool
 	daemon  bool // command.daemon
+	output  int  // command.output
 	// check looks at what it printed before its last words, when it did its work. An error
 	// leaves the end uncertain.
 	check func(said string) error
@@ -61,7 +62,7 @@ func (s script) command() (command, error) {
 	line := fmt.Sprintf(`sh -c 'no() { echo "$0 %[1]s failed: $*"; exit %[2]d; }; busy() { echo "$0 %[1]s busy"; exit %[3]d; }; %[4]s; echo "$0 %[1]s done"' %[5]s`,
 		s.name, scriptFailed, scriptBusy, s.body, cmp.Or(s.tag, plainTag))
 	return command{name: s.name, line: strings.Join(append([]string{line}, s.args...), " "), ends: []int{scriptDone, scriptFailed, scriptBusy},
-		effects: s.effects, daemon: s.daemon, proof: s.proof, busy: func(r Result) bool { return r.Exit == scriptBusy }}, nil
+		effects: s.effects, daemon: s.daemon, output: s.output, proof: s.proof, busy: func(r Result) bool { return r.Exit == scriptBusy }}, nil
 }
 
 // proof accepts only a script's own last words for its status.

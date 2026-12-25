@@ -47,8 +47,13 @@ PROBE=vers=3,proto=tcp,port=32049,mountport=32049,mountproto=tcp,nolock,soft,ret
 APPLY=0 RUN='' MNT='' OTHER='' PROFILE=p1 PY_SHA='' ACTION=''
 EXTRA=()
 
+# usage: a window's line as it always was; the canary's form (task rk5: a run
+# named canary-YYYYMMDD-rN, with the same paths and rules) only for a name that
+# begins like one.
 usage() {
-	echo "Usage: nfs7-client.sh {ns-up|mount|refusal-probe|workload|umount|mountstats|ns-down|status} --run nfs7-YYYYMMDD-rN [--apply] [--py-sha S] [--mnt a|b] [--other b] [--profile p1|p2|p3] [-- WORKLOAD ARGS]" >&2
+	local form=nfs7-YYYYMMDD-rN
+	[[ $RUN != canary* ]] || form=canary-YYYYMMDD-rN
+	echo "Usage: nfs7-client.sh {ns-up|mount|refusal-probe|workload|umount|mountstats|ns-down|status} --run $form [--apply] [--py-sha S] [--mnt a|b] [--other b] [--profile p1|p2|p3] [-- WORKLOAD ARGS]" >&2
 	exit 2
 }
 say() { printf '%s\n' "$*"; }
@@ -90,7 +95,7 @@ parse() {
 		esac
 		shift
 	done
-	[[ $RUN =~ ^nfs7-[0-9]{8}-r[0-9]{1,3}$ ]] || usage
+	[[ $RUN =~ ^(nfs7|canary)-[0-9]{8}-r[0-9]{1,3}$ ]] || usage
 	[[ $MNT =~ ^[ab]?$ && $OTHER =~ ^[ab]?$ && $PROFILE =~ ^p[123]$ ]] || usage
 	RUNDIR=$BASE/hfs-nfs7-$RUN
 	PY=$RUNDIR/bin/nfs7-client.py

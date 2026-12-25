@@ -72,6 +72,9 @@ func (s *scan) manifest(ctx context.Context, name string, raw []byte) error {
 			return err
 		}
 		n.walk(m)
+		for _, cut := range m.Sources { // over frames that this disk had
+			s.covered[cut.Stream] = max(s.covered[cut.Stream], cut.Through)
+		}
 		file := baselineFile(path.Dir(name), m)
 		info, err := s.root.Stat(ctx, file)
 		if err != nil {

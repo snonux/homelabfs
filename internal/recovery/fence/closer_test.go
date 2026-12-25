@@ -77,6 +77,7 @@ func TestCloserRefusesNonPositiveReplies(t *testing.T) {
 		{"other incarnation", closedReply(t, other, p), ErrNotPositive},
 		{"other promise", closedReply(t, choice, promiseOf(predA, 8, 2, 2)), ErrNotPositive},
 		{"superseded", Reply{Domain: choice, Answer: AnswerSuperseded, Epoch: 3, Term: 3}, ErrRediscover},
+		{"low revision", Reply{Domain: choice, Answer: AnswerLowRevision, Epoch: 1, Term: 1}, ErrRediscover},
 		{"conflict", Reply{Domain: choice, Answer: AnswerConflict, Promise: body(t, promiseOf(predA, 8, 2, 2))}, ErrQuarantine},
 		{"unknown predecessor", Reply{Domain: choice, Answer: AnswerUnknownPredecessor}, ErrNotPositive},
 	}

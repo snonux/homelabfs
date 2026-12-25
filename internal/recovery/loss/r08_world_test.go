@@ -350,6 +350,8 @@ type fakePromises struct {
 	seen [][]byte
 }
 
+func (f *fakePromises) Closed(record.NormalAuthority) error { return nil }
+
 func (f *fakePromises) Promise(_ context.Context, _ record.NormalAuthority, p record.TransitionPromise, _ promise.GrantReader) (promise.Result, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

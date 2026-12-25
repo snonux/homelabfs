@@ -71,6 +71,8 @@ type Store struct {
 	current          *Checkpoint
 	durable          map[record.ArtifactRef]bool // known durable in this lifetime
 	archived         map[archiveKey]record.ArchiveRef
+	absent           map[archiveKey]bool                 // FindArchived found no artifact
+	room             func(context.Context, uint64) error // LimitRoom
 	err              error
 	heal             *healer // nil unless OpenHealing opened it
 }
@@ -125,7 +127,7 @@ func open(ctx context.Context, b Backend, cluster, closure record.UUID, heal *he
 	if err := b.SyncDir(ctx, dir); err != nil {
 		return nil, err
 	}
-	s := &Store{b: b, lock: lock, dir: dir, cluster: cluster, closure: closure, durable: map[record.ArtifactRef]bool{}, archived: map[archiveKey]record.ArchiveRef{}, heal: heal}
+	s := &Store{b: b, lock: lock, dir: dir, cluster: cluster, closure: closure, durable: map[record.ArtifactRef]bool{}, archived: map[archiveKey]record.ArchiveRef{}, absent: map[archiveKey]bool{}, heal: heal}
 	if err := s.recover(ctx); err != nil {
 		return nil, err
 	}

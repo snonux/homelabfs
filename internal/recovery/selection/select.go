@@ -28,18 +28,22 @@ type state struct {
 	choices  map[record.NormalRef]Choice
 	closures map[record.Launch]closure
 	sources  []record.SourceCoverage
+	disks    map[record.UUID]Disk
+	absence  bool   // every admitted disk was there to contradict a seal
+	selected uint64 // the highest slot that a disk names as selected
 }
 
 // Select resolves the verified survey into one ordered cut or block reasons.
 // It is pure: the same Input always gives the same Decision.
 func Select(in Input) Decision {
 	s := &state{in: in, blocks: map[Block]bool{}, grants: map[uint64]Grant{},
-		choices: map[record.NormalRef]Choice{}, closures: map[record.Launch]closure{}}
+		choices: map[record.NormalRef]Choice{}, closures: map[record.Launch]closure{}, disks: map[record.UUID]Disk{}}
 	for _, c := range in.Choices {
 		s.choices[c.Ref] = c
 	}
 	frontier := s.checkFrontier()
 	s.checkOrigins()
+	s.checkDisks()
 	s.checkPositions()
 	var cut []Slot
 	if frontier {

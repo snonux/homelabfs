@@ -18,6 +18,7 @@ type Streams struct {
 	self     record.Launch
 	journals Journals
 	next     map[record.OriginStream]uint64
+	place    Placer // of an Order, which then owns the positions
 }
 
 // NewStreams returns the creator positions of self, starting at sequence 1.
@@ -25,13 +26,46 @@ func NewStreams(self record.Launch, journals Journals) *Streams {
 	return &Streams{self: self, journals: journals, next: map[record.OriginStream]uint64{}}
 }
 
+// NewPlacedStreams returns the creator positions of A where an Order owns them:
+// every frame of every role of A is written through place.
+func NewPlacedStreams(self record.Launch, journals Journals, place Placer) *Streams {
+	s := NewStreams(self, journals)
+	s.place = place
+	return s
+}
+
 // Self is the launch that creates the frames.
 func (s *Streams) Self() record.Launch { return s.self }
 
 // encode writes payload as the next frame of self's stream for volume.
 func (s *Streams) encode(volume, operation record.UUID, payload any) ([]byte, record.NormalRef, error) {
+	return s.encodeWith(s.place, volume, operation, payload)
+}
+
+func (s *Streams) encodeWith(place Placer, volume, operation record.UUID, payload any) ([]byte, record.NormalRef, error) {
 	stream := s.journals(s.self.Node, volume)
-	sequence := s.next[stream] + 1
+	if place == nil {
+		sequence := s.next[stream] + 1
+		raw, ref, err := s.frame(stream, sequence, operation, payload)
+		if err == nil {
+			s.next[stream] = sequence
+		}
+		return raw, ref, err
+	}
+	var raw []byte
+	var ref record.NormalRef
+	err := place(volume, func(sequence uint64) ([]byte, record.NormalRef, error) {
+		var err error
+		raw, ref, err = s.frame(stream, sequence, operation, payload)
+		return raw, ref, err
+	})
+	if err != nil {
+		return nil, record.NormalRef{}, err
+	}
+	return raw, ref, nil
+}
+
+func (s *Streams) frame(stream record.OriginStream, sequence uint64, operation record.UUID, payload any) ([]byte, record.NormalRef, error) {
 	raw, err := record.EncodeNormal(record.NormalRecord{Stream: stream, Sequence: sequence, Operation: operation, Creator: s.self, Payload: payload})
 	if err != nil {
 		return nil, record.NormalRef{}, fmt.Errorf("origintxn: encode %T: %w", payload, err)
@@ -40,7 +74,6 @@ func (s *Streams) encode(volume, operation record.UUID, payload any) ([]byte, re
 	if err != nil {
 		return nil, record.NormalRef{}, err
 	}
-	s.next[stream] = sequence
 	return raw, ref, nil
 }
 

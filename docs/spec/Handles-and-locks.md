@@ -24,7 +24,10 @@ or transport compatibility evidence.
 A handle names an exact object allocation, open access mode and serving
 generation. Unlink, final hard-link removal and rename replacement never retarget
 it. Data stays readable and writable through existing descriptors until final
-close; chmod does not revoke descriptor rights. Lookup references and open
+close (not on the all-origin client path, which has no handles: with
+`all_origin_nameless_end` an object ends with its last name, and its data with it;
+[tg5](../design/Core-client-receipts.md#the-space-of-an-object-without-a-name-tg5));
+chmod does not revoke descriptor rights. Lookup references and open
 references have separate counts. Forget never closes handles, and final open
 release never drains outstanding kernel lookup references. Both conservatively
 share a protected home HANDLE_PIN. The final combined drain protects a

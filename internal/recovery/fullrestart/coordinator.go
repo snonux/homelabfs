@@ -62,6 +62,9 @@ type Contribution struct {
 	Reports     []selection.Report
 	Equivalents []selection.Equivalent
 	Sources     []record.SourceCoverage
+	// Disk is what else the launch's disk says of any journal. Without that of every
+	// admitted node no missing choice counts as absent.
+	Disk *selection.Disk
 }
 
 // Status is one evaluation. Report and ReportDigest are set unless
@@ -154,6 +157,9 @@ func (c *Coordinator) Contribute(from record.Launch, e Contribution) error {
 	if c.booted[from.Node] != from {
 		return errors.New("fullrestart: contribution from a launch that is not booted")
 	}
+	if e.Disk != nil && e.Disk.Node != from.Node {
+		return fmt.Errorf("fullrestart: node %s hands in the disk of node %s", from.Node, e.Disk.Node)
+	}
 	c.contrib[from] = e
 	return nil
 }
@@ -210,6 +216,13 @@ func (c *Coordinator) Evaluate(now time.Time) Status {
 // proving sequencer launch to the highest frontier its ledger proved.
 func (c *Coordinator) merge() (selection.Input, map[record.Launch]selection.Frontier) {
 	in := selection.Input{Base: c.cfg.Base}
+	for _, p := range c.cfg.Predecessors {
+		for _, n := range p.Authority.Admitted {
+			if !slices.Contains(in.Admitted, n) {
+				in.Admitted = append(in.Admitted, n)
+			}
+		}
+	}
 	ledgers := map[record.Launch]selection.Frontier{}
 	from := make([]record.Launch, 0, len(c.contrib))
 	for l := range c.contrib {
@@ -233,6 +246,9 @@ func (c *Coordinator) merge() (selection.Input, map[record.Launch]selection.Fron
 		in.Reports = append(in.Reports, e.Reports...)
 		in.Equivalents = append(in.Equivalents, e.Equivalents...)
 		in.Sources = append(in.Sources, e.Sources...)
+		if e.Disk != nil {
+			in.Disks = append(in.Disks, *e.Disk)
+		}
 	}
 	return in, ledgers
 }
@@ -300,6 +316,7 @@ func (c *Coordinator) exclusions() ([]evidence.Exclusion, []record.Launch) {
 func reasonsOf(d selection.Decision) []evidence.WaitReason {
 	m := map[selection.Reason]evidence.WaitReason{
 		selection.ReasonUnknownFrontier: evidence.MissingReport, selection.ReasonMissingReport: evidence.MissingReport,
+		selection.ReasonDoubtfulDisk:  evidence.MissingReport,
 		selection.ReasonUnknownSource: evidence.MissingSource, selection.ReasonUnknownDependency: evidence.MissingDependency,
 		selection.ReasonUnknownChoice: evidence.UncertainResult, selection.ReasonContradiction: evidence.Contradiction,
 	}

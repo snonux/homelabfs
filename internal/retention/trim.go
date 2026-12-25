@@ -148,6 +148,9 @@ type TrimConfig struct {
 	Discharge    Discharger
 	Through      uint64
 	OtherRelease func(ctx context.Context, release record.NormalRef) ([]byte, error)
+	// WriteRelease runs write, which appends a new release to Own, or refuses before it: then
+	// nothing is written, Own stays usable and the next trim tries again. nil always runs it.
+	WriteRelease func(write func() error) error
 }
 
 // TrimResult reports one trim. Through is the released prefix (0: nothing

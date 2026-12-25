@@ -16,6 +16,7 @@ func nfsServiceConfig(v volumeIdentity, b nfsbudget.Budget) (fsservice.Config, e
 		return c, err
 	}
 	c.Limits = fsservice.Limits{}
+	c.DiskReserve = true // task el5: a full dataset refuses growth and stays open
 	if err := b.Apply(&c); err != nil {
 		return fsservice.Config{}, err
 	}

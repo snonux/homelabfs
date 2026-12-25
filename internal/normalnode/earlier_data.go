@@ -130,7 +130,7 @@ func readEntries(ctx context.Context, root segment.Backend, dir string) (out []v
 }
 
 // streamTrees are the trees whose names go <tree>/<cluster>/<volume>/....
-var streamTrees = []string{"origin-v3", "replica-v3", "replica-quarantine-v3", "replica-gated-v3"}
+var streamTrees = []string{"origin-v3", "replica-v3", "replica-quarantine-v3", "replica-gated-v3", "replica-lost-v3"}
 
 // foreign reports whether name is the directory of a volume that the authority
 // does not name. A name that is no volume ID, and every tree that is not one of
@@ -187,7 +187,27 @@ func (s *earlierScan) frame(ctx context.Context, name string, info vfs.Info) (sl
 	if err != nil {
 		return slot, false, err
 	}
+	if h, phase := phaseSlot(r.Payload); phase {
+		return h, true, nil
+	}
 	return slotOf(r.Payload)
+}
+
+// phaseSlot is the slot of a phase grant of the transaction engine, or of the fragment that
+// carries one. slotOf knows ordinary writes alone and calls such a fragment one without a
+// grant, so the look named a healthy journal of transactions damaged (O1 of the review of
+// 4d-4d). The look only asks whose data it is; whoever takes a frame for a write still asks
+// slotOf, and is refused.
+func phaseSlot(payload any) (record.OrderedSlot, bool) {
+	if f, ok := payload.(record.OriginFragment); ok {
+		r, err := record.DecodeNormal(f.GrantBytes)
+		if err != nil {
+			return record.OrderedSlot{}, false
+		}
+		payload = r.Payload
+	}
+	h, phase := record.PhaseGrant(payload)
+	return h.Slot, phase
 }
 
 func (s *earlierScan) read(ctx context.Context, name string, size int64) ([]byte, error) {
@@ -304,7 +324,7 @@ func (n *Node) refuseEarlierData(ctx context.Context, a record.NormalAuthority) 
 	if err := n.lookForEarlierData(ctx, a); err != nil {
 		return err
 	}
-	n.repl.keyMissing.Store(false)
+	n.repl.wrongKey.Store(nil)
 	n.repl.selfChecked(hash)
 	return nil
 }
@@ -315,6 +335,9 @@ func (n *Node) refuseEarlierData(ctx context.Context, a record.NormalAuthority) 
 // again. Only a read error is looked at again (earlierFinding.keep). A pass is not kept:
 // the next authority that is installed may write.
 func (n *Node) lookForEarlierData(ctx context.Context, a record.NormalAuthority) error {
+	if n.repl != nil && n.repl.roles != nil && n.repl.roles.cfg.runs != nil { // a node may have no Replication
+		return nil // each install looks itself, at more, and can go on from what it proves (Replication.beginRuns)
+	}
 	hash, err := record.NormalAuthorityHash(a)
 	if err != nil {
 		return err
@@ -326,9 +349,11 @@ func (n *Node) lookForEarlierData(ctx context.Context, a record.NormalAuthority)
 	if err != nil && !errors.Is(err, ErrEarlierData) {
 		return err // the scan did not end
 	}
-	if err != nil && n.keyMissingFor(ctx, a) {
-		n.repl.keyMissing.Store(true)
-		err = fmt.Errorf("%w. And: %w", err, errRetirementKey)
+	if err != nil {
+		if wrong := n.wrongKeyFor(ctx, a); wrong != nil {
+			n.repl.wrongKey.Store(wrong)
+			err = fmt.Errorf("%w. And: %w", err, wrong.err)
+		}
 	}
 	n.earlierMu.Lock()
 	defer n.earlierMu.Unlock()

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -41,7 +42,10 @@ func newCheckpointCluster(t *testing.T) *catchUpCluster {
 // everyFourSlots publishes often enough for a test.
 func everyFourSlots() serveOptions {
 	opts := retentionServeOptions
-	opts.checkpoints = func(o *normalnode.ClientCheckpoints) { o.Interval, o.Slots = 20*time.Millisecond, 4 }
+	opts.checkpoints = func(o *normalnode.ClientCheckpoints) {
+		o.Interval, o.Slots = 20*time.Millisecond, 4
+		o.Space = func(context.Context) (vfs.Space, error) { return vfs.Space{Total: 1 << 40, Free: 1 << 40}, nil } // not the machine's own disk
+	}
 	return opts
 }
 
@@ -244,6 +248,32 @@ func TestCheckpointsOnAFullDisk(t *testing.T) {
 	if o := s.checkpoints(0); o.Published != 0 || !errors.Is(o.Err, syscall.ENOSPC) {
 		t.Fatalf("%+v", o)
 	}
+	s.must(2, createCommand(s.root(2), "after"))
+}
+
+// Below the archive's limit A publishes nothing, says so in the log and to the admin socket, and
+// clients go on. The daemon asks its own disk if no test says otherwise.
+func TestCheckpointsBelowTheLimit(t *testing.T) {
+	s := newCheckpointCluster(t)
+	opts := everyFourSlots()
+	limits := opts.checkpoints
+	var own atomic.Bool
+	opts.checkpoints = func(o *normalnode.ClientCheckpoints) {
+		if space, err := o.Space(t.Context()); err == nil && space.Total > 0 {
+			own.Store(true)
+		}
+		limits(o)
+		o.Space = func(context.Context) (vfs.Space, error) { return vfs.Space{Total: 1 << 40, Free: 1}, nil }
+	}
+	s.run(opts)
+	for n := range 5 {
+		s.must(1+n%2, createCommand(s.root(1+n%2), fmt.Sprint(n)))
+	}
+	s.await("the report", func() bool { return strings.Contains(s.logs[0].String(), "the archive is full") })
+	if o := s.checkpoints(0); o.Published != 0 || !errors.Is(o.Err, normalnode.ErrArchiveFull) || !own.Load() {
+		t.Fatalf("%+v, own disk %v", o, own.Load())
+	}
+	s.await("the status", func() bool { r := s.retention(0).Archive; return r != nil && r.State == "FULL" && r.Refused != "" })
 	s.must(2, createCommand(s.root(2), "after"))
 }
 

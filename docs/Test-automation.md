@@ -5,7 +5,7 @@
 > running or adding a test suite, a lab step or a repository check.
 > Sections: approval boundary, runner contract, failure behavior, race-sized
 > packages, long tests of the trim key, which tests run when, no lost tests at merge, off-lab rehearsal,
-> local NFS runs, storage crash harness runs, torn tail repair on real ZFS,
+> local NFS runs, storage crash harness runs, torn tail repair and small files on real ZFS,
 > documentation checks.
 
 [Native integration tests](Integration-tests.md) · [FreeBSD lab](FreeBSD-test-lab.md) · [Live smoke tests](Live-smoke-tests.md)
@@ -103,7 +103,7 @@ change gets a quick set, and the full suite runs once per ten merges:
 |---|---|
 | After every change, and before its merge | **The change's own tests** (small, isolated, covering what it changes) and the **quick set**, at most 5 minutes together: both builds, vet, lint, docs checks, the fast tests of the changed packages, and a small fixed set over the real daemon: write, restart, read back, a few crash points |
 | Review | The reviewer's own attacks and probes; no repeat of the author's runs |
-| After every 10 merges to `main` | **Full suite**: `go test -race ./...` with the long crash, random and simulation tests |
+| After every 10 merges to `main` | **Full suite**: `HFS_ALL_KILLS=1 go test -race ./...` with the long crash, random and simulation tests |
 | Before a lab window, and at the end of the project | The full suite on exactly the commit whose program goes to the lab, plus the lab drivers' own tests. It must pass |
 
 - **This holds for storage-critical changes too** (disk format, sync, journal, replay,
@@ -131,8 +131,33 @@ change gets a quick set, and the full suite runs once per ten merges:
   lines (code without a test, a removed test) are for the reviewer.
   Of a failed step it prints the cause and the path of the whole output in `$TMPDIR`:
   keep that file and name it in the report, since a rare failure may not come again.
+  With `-short`, five sweeps over crash points in `internal/replication/sequencer` take every
+  third point (`shortStride`): `TestACrashAtEveryMessageOfARun`, `TestAFailedSyncInARun`,
+  `TestTheServiceDiesAndItsSuccessorGoesOn`, `TestLook4d3ATornFrameInARun` and
+  `TestLook4d4TheGateAndASuccessorsFirstRun`. The full run and a run of a changed test have no
+  `-short` and take every point as before.
+- **Skipped tests are counted.** The quick set always ends with `SKIPPED N tests ...` and
+  the reasons, the most frequent first, or `SKIPPED 0 tests`: a skip is not a pass, and 358
+  tests that need a mount were skipped for weeks on a test machine without root while
+  nothing said so. The skipped tests of a changed package whose reason names a mount
+  (`tmpfs`, `mount`, `bind`, `loop`) run a second time under `unshare -rm`: root in a user
+  namespace and a mount namespace of their own, so every mount ends with the run, with the
+  step's time limit and temporary files below a short `/tmp/hfs-q...`. A failure there is a
+  `FAIL`; what still skips there is counted. Other "needs root" tests stay skipped: root of a
+  user namespace cannot give a file to another user or take a port below 1024, and five
+  such tests failed there. A machine that allows no user namespace gets a `NOTE` and goes on.
+- **Lint in the quick set** needs `golangci-lint` 2.15.0 or newer and says its version
+  (`PASS lint (golangci-lint 2.16.0)`). One that is missing or older is a `FAIL lint: ...` by
+  name, not a pass: on 2026-12-25 cloud sessions with 2.14.0 (errcheck 1.20) reported lint as
+  clean where the operator's newer one (errcheck 1.30, in 2.15.0 and later) named dropped
+  errors of channel receives, `<-ch` and `case <-ch:` of a `chan error`. The repository has no
+  lint configuration and lint was not skipped; only the version differed. It runs with
+  `--max-same-issues 0 --max-issues-per-linter 0`: by default the linter shows three findings
+  of a kind, and cures came in rounds. `mage lint` is unchanged: it skips a missing linter.
 - While writing, anchor the names, because `-run TestFoo` also runs `TestFooBar`:
   `go test -race -run '^TestFoo$' <package>`, for a subtest `-run '^TestParent$/^Sub$'`.
+- `HFS_ALL_KILLS=1` runs every case of `internal/smokeadapter`; without it, as in the quick set, its large
+  tables run a fixed sample and log `SAMPLE: N of M cases`. A full run without it does not count.
 - A full run has no `-run` filter (splitting a package into parts
   that together cover every test is fine), no `-short` and no early stop. Slow
   packages keep `-timeout 55m`. Record `GOMAXPROCS` and `-p` if you pin them.
@@ -343,7 +368,9 @@ W0, `undo-w3` and the step walk from window r5's end state (B6,
 (fill r8) with the real `nfs7-serve.sh` on `nfs7_jailmodel.py`, a model of f3's
 jails, epairs, bridge and pf that nobody recorded: each assumption is listed
 with its source and the lab check that fails if it is wrong
-([NFS7-r8-jail](lab/NFS7-r8-jail.md#what-is-assumed)). Answers the recording
+([NFS7-r8-jail](lab/NFS7-r8-jail.md#what-is-assumed)). `test_canary_dataset.py` runs
+`canary-dataset.sh` (canary dataset with a quota) on `canary_zfsmodel.py`, an assumed model of ZFS, and
+`canary-quota-client.py` against a fake server; `test_review_canary_dataset.py` holds its review's attacks ([its document](design/Canary-plan/01-dataset-tool.md)). Answers the recording
 lacks (`ip -o` forms, `GENERAL.CON-UUID`, `udevadm` after the pin, ...) are
 in `fx.NOT_RECORDED`, built from recorded values only; the fakes' own
 starting values (dnf ids, drop counters) are `fx.ASSUMED`; faults come from
@@ -373,6 +400,17 @@ the run directory; tests in `test_nfs7_rehearse.py`.
 The NFS guest gate (tb5): `test_guestgate_eval.py`, `_client.py`, `_runner.py` and
 `_rehearse.py` test evaluator, workloads, driver and rehearsal offline;
 `sudo tools/lab/guestgate-rehearse.sh` is its rehearsal ([run sheet](lab/Guest-gate-run.md)).
+
+The canary's driver (task tk5, [its document](design/Canary-plan/04-driver.md)): `test_canary_window.py` runs
+`canary-window.sh` from a temporary checkout with a played `ssh`; `canary-dataset.sh` runs behind it on its model. Each
+point B1 to B13 is refused by itself; a read that was cut off, lost or empty is not true. About 4.5 minutes.
+
+The run kind `canary` (task rk5, [plan](design/Canary-plan/03-run-kind.md)): `test_canary_kind.py`, on fake
+hosts, about a minute. Its `OldNames` holds the tools to what `main` gave for a run named `nfs7-*` before the kind
+existed: `canary_kind_record.py` runs the jail, serve, Rocky, client and net tools and the lock with fixed inputs and
+gives one SHA-256 per exit status, output, list of calls and written file (`testdata/canary-kind-old-names.json`). A
+change that is meant to alter one of them records the file again, from a checkout where only that change differs, and
+says so in its commit; `--text` shows the pieces themselves.
 
 `tools/lab/nfs-cost.sh` (task 065) measures the user-visible write and read
 cost over a guarded mount; results in [Performance](Performance.md#user-visible-cost-on-main-task-065-2026-12-17).
@@ -411,6 +449,61 @@ be there. After `=done` it must not, so there the second run never repairs.
 store and has trimmed its journal. It goes with every `_STOP` and with `_FULL`. The
 second run needs no extra variable: it sees the store, starts twice from it and fails if
 a start does not reuse it.
+
+## Small files on a full ZFS dataset (task el5)
+
+`TestZFSFullDatasets` (`internal/daemoncli`) measures the bounds of the
+[disk reserve](spec/Durability/05-full-dataset.md) in one call. It is built like the test above.
+It makes its datasets itself below the one it is given, so it needs that right, usually root,
+and 4 GiB free in the pool:
+
+```text
+zfs create POOL/el5
+HFS_ZFS_FULL=POOL/el5 ./daemoncli.test -test.run '^TestZFSFullDatasets$' -test.v
+```
+
+Twenty-four cases run side by side. Thirteen fill the volume, each with its own quota (96 to 192 MiB), records of 128 KiB and
+no compression: empty files, 4 KiB, both with names of 250 bytes, 4 MiB, 20 MiB, 4 MiB with records
+of 8 KiB, 16 KiB and 1 MiB, two with `copies=2`, two with a snapshot. Each fills its volume until a file is refused, opens it again on
+the full dataset, reads all back and prints a table of used bytes and bounds. Then it starts the
+volume twice more with `remove_old_workspaces`, which works only if each start removes the
+[older workspace](spec/Durability/06-old-workspaces.md) and waits for its space; with a snapshot or `copies=2` a refusal is only told. It took two
+minutes on tmpfs. The two others, `last-block` and `last-block-snapshot`, leave two old workspaces that could go, fill the
+dataset from outside to its last block, print what it then still allows (rename, new file, unlink, rmdir), and start with the key: the
+first must open within two starts, the second may be refused and must open with a larger quota. In both a workspace that lost a part must say so.
+Alone they are `-test.run '^TestZFSFullDatasets$/^last-block'`.
+
+Nine are for task gl5, alone `-test.run '^TestZFSFullDatasets$/^(in-place|cut-files|tight)'`:
+
+- `in-place-bytes`, `in-place-mixed`: a random history of writes, truncates and setattrs in 16 files that are there, with writes of one
+  byte or of up to 64 KiB, until a command in place gets `NO_SPACE`; a clean stop, and the start on the full dataset with every
+  acknowledged byte. After 40 seconds something else takes the space, and after 80 the history
+  ends even if no command in place was refused, which the log then says: close to its quota ZFS makes nearly every write wait.
+  These four start once on the full dataset, not three times.
+- The same with `-kill`: the history runs in a daemon of its own, which gets SIGKILL while it goes on at the full dataset.
+- `in-place-holes`, `in-place-symlinks`: a byte twice in each 256 KiB of two files that are holes, and 400 symlinks with the longest names and texts,
+  each changed once. The stop gets just what the reserve keeps for it, and the start just what it asks for; then all is read back.
+- `cut-files`, `cut-files-compressed`: files of 93 to 128 KiB, each cut to a byte, a half, a block, or nothing and then a byte written, without
+  compression and with `compression=on`, which is ZFS's own default. The line `payload` compares the blocks after a `sync` with the count.
+  A start with `remove_old_workspaces` waits 10 seconds for the space of what it removes, so on a very slow pool "start 1 more" can be refused;
+  the message then says that it waited.
+- `tight-removes`: `--start-with-less-space` after something else took the space, removes from 600 and from 320 KiB free, one with no
+  free block, a stop there, and an ordinary start with the space back, which must have exactly what was not removed.
+
+Each table has the bound that a start reads from the journal, and what was left of it. After all cases one table has a
+line for each: what the index took for each frame (in the histories in place: for each frame in place, whose bound is 512 and a part
+of the data) and the start at its most, each with its bound and what was left. That table comes last in the log;
+the two `last-block` cases measure no start and are not in it.
+
+The test destroys nothing; its log names the one dataset to destroy afterwards.
+
+It fails if a file is not as it was acknowledged, if a start is refused, or if a line passes its
+bound: "sums are over" means that the reserve did not hold; "the sums hold here" that a single
+bound is wrong for a volume with more of that. With `copies=2`, where the bounds are doubled, and with
+records of 1 MiB the reserve is known not to hold, so there it only tells. "Another limit of the volume was met first" asks for a smaller quota.
+
+`TestZFSSmallFiles` runs one case on a dataset that you made, with files of
+`HFS_ZFS_SMALL_BYTES` (0 to 64 MiB, 4096 without it): `HFS_ZFS_SMALL=/POOL/small`.
 
 ## Documentation checks
 

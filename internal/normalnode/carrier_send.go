@@ -117,6 +117,9 @@ func (s *SessionCarrier) dataTo(ctx context.Context, to record.Launch, frame []b
 	if err != nil {
 		return err
 	}
+	if e := s.orderEnd(); e != nil {
+		return e.Data(ctx, to, slices.Clone(frame), orderSender{s, l})
+	}
 	return s.send(ctx, l, transport.Data, transport.Live, slices.Clone(frame))
 }
 

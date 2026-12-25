@@ -1,0 +1,62 @@
+{
+ "count": {
+  "commit": 180,
+  "control.0": 99,
+  "daemon": 269,
+  "first": 700,
+  "left": 568,
+  "plain": 353,
+  "reuse": 268,
+  "rotate": 479,
+  "tear1m.0": 27,
+  "tear1m.1": 25,
+  "tear1m.2": 26,
+  "tear1m.3": 27,
+  "tear4k.0": 27,
+  "tear4k.1": 27,
+  "tear4k.2": 27,
+  "tear4k.3": 27,
+  "tear66k.0": 27,
+  "tear66k.1": 27,
+  "tear66k.2": 28,
+  "tear66k.3": 27
+ },
+ "held_ms": {
+  "commit": 7666,
+  "daemon": 7831,
+  "first": 200,
+  "rotate": 7184
+ },
+ "missed": {
+  "start": {
+   "error": "",
+   "why": "reused: the redo wrote no file data",
+   "torn": false,
+   "block": null
+  }
+ },
+ "waiting": null,
+ "writes": {},
+ "synced": {
+  "commit": 176,
+  "first": 1,
+  "left": 568,
+  "reuse": 267,
+  "rotate": 478
+ },
+ "synced_through": {
+  "commit": 671,
+  "first": 2690,
+  "left": 2233,
+  "reuse": 1009,
+  "rotate": 1853
+ },
+ "daemon": {
+  "daemon": "starts"
+ },
+ "open": null,
+ "cut_asked": true,
+ "ended": "silence",
+ "ended_ms": 1798134641293,
+ "errors": null
+}

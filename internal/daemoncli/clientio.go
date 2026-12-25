@@ -50,7 +50,7 @@ func (s *replicationServe) clientCheckpoints(o *normalnode.ClientCheckpoints) {
 	if o == nil {
 		return
 	}
-	o.Backend = s.store
+	o.Backend, o.Space = s.store, s.store.Space
 	o.Report = s.checkpointReport()
 	if s.opts.checkpoints != nil {
 		s.opts.checkpoints(o)

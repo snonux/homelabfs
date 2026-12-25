@@ -156,6 +156,13 @@ type Config struct {
 	// ReportHistory adds History to the status (history_use.go, task ec5).
 	// Off, nothing is copied and the status has none.
 	ReportHistory bool
+	// DiskReserve refuses growing commands while the disk has less than the reserve
+	// (disk_reserve.go, task el5). Source and Workspace.Data must know their free space.
+	DiskReserve bool
+	// TightSpace is for a start that a person lets through with less space than its bound:
+	// what frees space needs to leave only what it takes itself, and not the room for the commit and the
+	// stop, or nobody could make room (gl5, G3). With Storage.Reuse it does nothing.
+	TightSpace bool
 	// Logf receives the service's start line with Storage.Reuse on (the
 	// reuse outcome and the redo's unverified blocks, storage step S6,
 	// review k55s6 round 1 point 2). nil logs through the standard log
@@ -219,6 +226,7 @@ type Service struct {
 	telling           sync.WaitGroup // log lines of storeStopped that are under way
 	endedBlocked      bool           // a failure had blocked serving when the worker ended; set before done closes (cleanEnd, task 0c5)
 	operation         atomic.Int64   // start of the worker's operation, 0 when idle (progress.go)
+	stoppedCleanly    bool           // set by Close (StoppedCleanly)
 	observedSource    fsapi.Position
 	mu                sync.Mutex
 	closed            bool
@@ -250,6 +258,9 @@ type Service struct {
 	// frame: owed to the journal reserves (journal_budget.go, task 2c5).
 	orphans     map[fsapi.ObjectID]int64
 	history     *historyReport // nil without Config.ReportHistory
+	disk        diskReserve
+	usedAt      uint64        // the worker's: the journal sequence of used (used_bytes.go)
+	used        atomic.Uint64 // the used bytes plus one, 0 while unknown
 	lifetimes   map[fsapi.ObjectID]*lifetime
 	unpinned    int // lifetimes without the pin they should have (task xc5)
 	handles     map[fsapi.OpenHandle]handle

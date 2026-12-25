@@ -1,6 +1,7 @@
 package sequencer
 
 import (
+	"bytes"
 	"fmt"
 	"slices"
 
@@ -67,6 +68,31 @@ func grantDocument(d record.RequestDocument, intent record.Intent) (record.Reque
 	internal := *d.Internal
 	internal.Intent = intent
 	return record.RequestDocument{Class: d.Class, Internal: &internal}, nil
+}
+
+// sameIntent refuses a plan that is not the mutation that O asked for: A
+// resolved a name to another object, or its planner derived other arguments. O
+// compares the grant with its own request byte for byte and would refuse it, and
+// a refused grant leaves A's one slot open. So the same bytes decide here. The
+// names may have changed since O looked: the refusal is Unavailable, nothing
+// happened, and O may look and ask again. What has no canonical form was not
+// compared and never will be: Invalid.
+func sameIntent(d record.RequestDocument, planned record.Intent) error {
+	if d.Internal == nil || d.Internal.Intent.Kind != planned.Kind || len(d.Internal.Intent.SelectedMetadata) != 0 {
+		return reject(fsapi.Unavailable, "the plan is not the requested operation")
+	}
+	asked, err := record.EncodeArguments(planned.Kind, d.Internal.Intent.Arguments)
+	if err != nil {
+		return reject(fsapi.Invalid, "the request has no canonical form")
+	}
+	plan, err := record.EncodeArguments(planned.Kind, planned.Arguments)
+	if err != nil {
+		return reject(fsapi.Invalid, "the plan has no canonical form")
+	}
+	if !bytes.Equal(asked, plan) {
+		return reject(fsapi.Unavailable, "the plan has other arguments than the request")
+	}
+	return nil
 }
 
 // grantResult fixes the terminal syscall output once, at grant time. The

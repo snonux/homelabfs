@@ -496,11 +496,16 @@ func (r *Receiver) pointsTo(ctx context.Context, d record.Hash) (bool, error) {
 }
 
 // readPointer loads the root pointer and the manifest it names; nil when no
-// pointer was ever published.
+// pointer was ever published. It makes the pointer durable first: an install
+// that ended before the sync of the directory left one that a power cut takes
+// back to the older root, after this one was reported as installed.
 func (r *Receiver) readPointer(ctx context.Context) (*installedRoot, error) {
 	name := r.gatedDir() + "/" + pointerName
 	present, err := exists(ctx, r.cfg.Backend, name)
 	if err != nil || !present {
+		return nil, err
+	}
+	if err := r.cfg.Backend.SyncDir(ctx, r.gatedDir()); err != nil {
 		return nil, err
 	}
 	raw, err := readBounded(ctx, r.cfg.Backend, name, 4096)
@@ -590,6 +595,10 @@ func (r *Receiver) installRoot(ctx context.Context, p *stagePlan) error {
 			if err := verifyWhole(ctx, r.cfg.Backend, target, a); err != nil {
 				return err
 			}
+			// An install that ended after the rename may not have synced the name.
+			if err := r.cfg.Backend.SyncDir(ctx, dir); err != nil {
+				return err
+			}
 			continue
 		}
 		tmp, err := r.assemble(ctx, p, dir, a)
@@ -662,8 +671,13 @@ func verifyWhole(ctx context.Context, b segment.Backend, name string, a record.A
 }
 
 // installCopies is E5 install step 2 for every foreign stream of v in the
-// manifest whose copy ends below Sources[s].Through. The caller holds r.mu.
+// manifest whose copy ends below Sources[s].Through. It looks at every copy before it changes
+// the first one: a changed copy takes no frame until the root pointer is published, so a
+// refusal in between would close whole copies beside the one that stops it. The caller holds
+// r.mu.
 func (r *Receiver) installCopies(ctx context.Context, p *stagePlan) error {
+	var copies []*copyState
+	var cuts []record.SourceCut
 	for _, sc := range p.m.Sources {
 		if !r.copyStream(sc.Stream) || sc.Through == 0 || sc.Last == nil {
 			continue
@@ -672,8 +686,16 @@ func (r *Receiver) installCopies(ctx context.Context, p *stagePlan) error {
 		if err != nil {
 			return err
 		}
-		stream := sc.Stream
-		_, err = c.src.InstallResync(ctx, segment.ResyncInstall{Through: sc.Through, LastHash: sc.Last.SHA256, Policy: p.basis, Checkpoint: p.d,
+		if c.held != nil {
+			// Also if the resync covers that frame: see "How a loss ends" in
+			// docs/design/Core-client-release.md.
+			return fmt.Errorf("receiver: frame %d of the copy of origin %s is cut off and may not be set aside", c.held.Sequence, sc.Stream.Origin)
+		}
+		copies, cuts = append(copies, c), append(cuts, sc)
+	}
+	for i, c := range copies {
+		sc, stream := cuts[i], c.stream
+		_, err := c.src.InstallResync(ctx, segment.ResyncInstall{Through: sc.Through, LastHash: sc.Last.SHA256, Policy: p.basis, Checkpoint: p.d,
 			TempName: newTempName, Failpoint: func(point string) error {
 				return p.fail.at(fmt.Sprintf("copy:%s/%s:%s", stream.Origin, stream.Journal, point))
 			}})
@@ -715,6 +737,7 @@ func (r *Receiver) reloadCopies(ctx context.Context, m record.ClosureCheckpoint)
 func (c *copyState) reset() {
 	c.src, c.err, c.state, c.through, c.last, c.holeAt = nil, nil, StateOK, 0, record.NormalRef{}, 0
 	c.pending, c.lostLaunch, c.gated = false, false, false
+	c.closure, c.missing, c.held = nil, nil, nil
 }
 
 // ResyncPhase derives r's phase for policy from durable files alone. owed is

@@ -6,7 +6,7 @@
 > **When:** before installing, and when a check or a guest start says so.
 > **Sections:** One window for all of it (Back to a running Rocky; The second pool); Install; Incident; A launch that does not end;
 > A vmm context that stays; Close the guests' configurations; Plans while an operation
-> is open; Replace the programs. This summary is not normative; the text below decides.
+> is open; What is open; A proof that the first check refuses; Replace the programs. This summary is not normative; the text below decides.
 
 Status: **not run**; nothing uses the store yet. For the local orchestrator, as
 root on f3. The rules are in [Fence broker store](../spec/Fence-store.md); read
@@ -211,7 +211,8 @@ create it again.
 Any `ErrIncident` or `ErrCorrupt` of the broker, or a `records:` line with
 `FAIL`, is an incident. One damaged record, such as a gap in the audit numbers,
 can refuse the launches of all three guests, also of one never fenced. That is
-intended.
+intended. **No incident:** *record written by a newer build*. Nothing is damaged; put the
+[newest build](#replace-the-programs) in.
 
 1. Start no guest and send no stop. Leave the guests as they are: one that runs
    keeps running, one that is stopped stays stopped.
@@ -230,6 +231,7 @@ intended.
 | copy unreadable, `no such file` at its root, not its own dataset | copy not mounted or its pool is missing | import or mount it, check again |
 | `the store is older` | the store was put back, for example by a boot environment | nothing: store is damaged |
 | `the copy is older`, `differ at revision` | the copy was put back or replaced | nothing: copy is damaged |
+| `the bytes of the proof attest/… are damaged` | that file was changed; nothing was recorded. If one guest alone says so, the proof is of its completed stop, and the others start | put back that one file from a snapshot, only if its SHA-256 is its name; else nothing: store is damaged |
 | audit gap, missing request, state, tombstone or attestation, ordinal behind, corrupt record | a record was lost or changed | nothing: store is damaged |
 
 **Finish an interrupted write.** Only with the first line, for exactly one VM,
@@ -245,7 +247,8 @@ sync
 ```
 
 Run `store-check` again: every line must say `ok`. Then start the broker and send
-the same request again, or authorize the same recovery launch again.
+the same request again. An interrupted grant is not repeated: draw
+[new identities](#a-proof-that-the-first-check-refuses) and authorize those.
 
 **Damaged store or copy.** There is no repair. A new store beside the old
 guests would not know which launches were revoked. So:
@@ -428,11 +431,38 @@ a proof while the file is changed, but it cannot take back one that was given.
 
 ## Plans while an operation is open
 
-An open operation blocks every launch of its VM, also of one never guarded. Only
-the same request can finish it, and only while its plan is configured. **Keep a
-plan configured until its operations are COMPLETED or UNKNOWN.** If it was
-removed, put the same plan back and send the same request; nothing else unblocks
-the VM.
+An open operation blocks every launch of its VM, also of one never guarded. In its
+120 s only the same request can finish it, and only while its plan is configured. After
+them the broker process ends it
+[by itself](../spec/Fence-store.md#looks-and-ends), so start that process if none runs; or
+send the same request once more. **Keep a plan configured until its operations are COMPLETED or
+UNKNOWN**: an exit that is recorded but not proven waits for it. After a start of f3 you have 120 s from
+the start of the broker process to put a refused inventory or authorization right for such an exit. If it was removed, put
+the same plan back and send the same request.
+
+**After an UNKNOWN, first the proof, then the recovery launch.** The broker refuses that launch
+([`ErrUnproven`](../spec/Fence-store.md#looks-and-ends)) while there is no proof that the launch before
+ended. The way depends on the reason in the result:
+
+1. *the guest ended, but the look before the proof refused*: put the inventory or the authorization
+   right and send a **new** request about the old launch, before f3 starts again. The guest is
+   down already; the helper still shows its exit.
+2. *the 120 s budget ended without a positive completion*: see why the guest did not end, then the same. If f3 has
+   started again since, no request can bring the proof any more.
+   *the clock of the host went back*: nothing is wrong with the guest. See that the clock is right, then the same.
+3. Only if no proof can come, or nobody needs one: the owner gives it up by name, and the audit keeps
+   that name. **A takeover that waits for this proof then waits for good**, so look for open attempts first.
+   Then authorize the recovery launch.
+
+**A launch is granted once.** After an error, or after another launch, draw new identities, a new launch UUID **and** a new
+incarnation, and authorize those. If the broker says that the launch *has the standing grant already and may start*, the first
+try worked: start it. In any other refusal of a repeat nothing was granted.
+
+No command does step 3 or the authorization yet; they come with the broker process. Never help
+yourself by changing the store.
+
+Install no new allowlist while a takeover attempt is open: it ends the
+[recorded stop](../spec/Fence-store.md#recorded-stop) of the launches before, and no command here brings it back.
 
 **Replace neither the helper `hfs-fence-host` nor the broker's `hfs-fence` build
 meanwhile.** Each enrolment pins the helper's digest and refuses every other one, so
@@ -440,10 +470,59 @@ the open operation could not be finished with it. Look for open operations first
 it was replaced, put back exactly the old helper and build, whose digest the
 enrolment names, and send the same request.
 
+## What is open
+
+`hfs-fence broker-show -store DIR -copy DIR`, as root on f3, shows the open operations and what a run of `broker-end`
+would do. It takes no lock, writes nothing and opens no key. It says *not looked at* for the inventory, the Authorizer
+and the kernel's word on the clock.
+
+| Exit | Meaning |
+|---|---|
+| 0 | nothing is open and nothing is wrong |
+| 1 | not looked: wrong call, store unreadable, or it changed during each try |
+| 3 | an operation is open, or this clock is behind the records |
+| 4 | records damaged, contradictory or of a newer build |
+| 5 | store and copy differ: only the incident is shown |
+
+*Accepted under ANOTHER allowlist* means that somebody replaced the allowlist, which needs a new store: only the old one, in both
+places, lets a recorded exit be completed. *ANOTHER policy* means that this program is not the build that accepted the operation: end it with that build.
+*The proof is stored* means that only the plan of the named run is needed.
+
+**To end it:** `hfs-fence broker-end -store DIR -copy DIR -plans FILE -apply`, as root on f3. **Not run yet, and not without a reviewed run sheet.**
+It stops no guest and allows none. It ends what is over, waits up to 120 s for the rest and completes an exit whose proof is stored; meanwhile every start of the three guests is refused.
+Run `broker-show` first: where that says *would refuse to start*, this refuses too and changes nothing. An obstacle of one guest is named, and the others are ended. It prints each operation that ended, also beside an error:
+if the clock goes back in the wrong moment, one can end UNKNOWN before its 120 s. It exits with 0 if nothing is open and nothing is wrong, else with 1 and the reason. If it says that the clock *may be wrong by* more than the limit, look at `ntpd`: if it runs and has its servers, try again after its next sample, at most some 20 to 40 minutes. No path may
+contain the name of a guest. The [plans file](../spec/Takeover/11-broker-process.md#the-broker-process-before-it-is-built) must hold the plan of each recorded exit, and one plan in any case.
+
+`broker-show` can be run at any time, also beside the broker. 4 and 5 are an [incident](#incident) only if `store-check` says so too, [with the broker stopped](../spec/Fence-store.md#reading-beside-the-broker).
+
+## A proof that the first check refuses
+
+The check of a new proof says *the attested tombstone … holds a grant for the later launch …*, or *the end of launch …
+was seen at guard revision …, after … grants, and not all from its own on were for it …*. Nothing is
+damaged and it is no incident. The proof is about an older launch L, but when L's end was seen, a
+later launch M was already allowed, and may have run. That happens when the proof about L was given up, or when a
+build from before that rule granted M, and somebody asked about L again.
+
+**There is no way to a proof about L any more**: no new request and no recorded stop brings one. The grant of M
+stands. A takeover that needs L's end waits. What is left is a restart of f3 and `COLD` with
+[`host-boot-succession`](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot), which only
+the simulator has today; until then the owner decides about the volume.
+
+**Do not** stop M to ask about L once more. That brings a signed proof too, but it is refused in the same
+way, because M may have run before. If M itself has to be closed, ask for a stop of M: that
+proof is good. **To avoid it,** look for open takeovers before you give a proof up.
+
 ## Replace the programs
 
 Needed when the helper or a package below `hfs-fence` has changed since the
-installation, also before a second attempt with a rebased ON. As root on f3:
+installation, also before a second attempt with a rebased ON.
+
+Replace every installed copy of `hfs-fence` in this one window. An older one beside a newer broker does not
+know its newer records: it calls the store corrupt and refuses all three guests. Before a store is given up as
+[damaged](#incident), run `store-check` with the newest build.
+
+As root on f3:
 
 1. No operation is [open](#plans-while-an-operation-is-open), no broker and no
    `hfs-fence launch` runs, all three guests are `Stopped`, no permit file is left.
@@ -466,10 +545,17 @@ installation, also before a second attempt with a rebased ON. As root on f3:
    ```
 
 4. `store-check` with the new program: both digests are the new ones, every line `ok`.
-   If it stopped before the first `mv`, the old programs still stand. Between the two `mv`
-   the pair does not fit, and everything refuses: do the second one.
+   If only `hfs-fence.new` is left, step 3 stopped between its two `mv`: the pair does not
+   fit, and everything refuses. Do the second one. If `hfs-fence-host.new` is there too, it
+   [stopped before the first](#a-replacement-that-stopped-before-its-first-mv).
 5. A new helper needs a new `preflight` of all three guests: older enrolments no longer
    match. The allowlist does not name the helper and stays.
+
+**The way back closes** as soon as a broker of the new build wrote a record that the old one does not know, for
+example *proof given up*, or an UNKNOWN of a launch that was never revoked. If you do not know whether one
+did, run `store-check` directly after the way back: if the old program then says that the store is corrupt or that a
+record is of a newer build, nothing is lost. Move the `.old` files to the evidence folder and put the **new** programs in again, from step 1 on. Only `store-check` of
+the newest build decides whether a store is damaged.
 
 **Way back,** only if at least one `mv` of step 3 ran; before that the old programs still
 stand. Step 1 holds here too. Compare `sha256 -q` of both `.old` files with the digests of
@@ -488,8 +574,32 @@ sync)
 ```
 
 It may be run again after a break. `store-check` then shows the two old digests and every
-line `ok`. Enrolments made with the new helper no longer match. Older ones do, unless f3
+line `ok`, unless the way back was closed already (above). Enrolments made with the new helper no longer match. Older ones do, unless f3
 or the guest has started again since: then a new `preflight` of all three guests.
 
 After either way move the `.old` files to the run's evidence folder before the next
 replacement.
+
+### A replacement that stopped before its first mv
+
+The old programs still stand, but its `.new` files, and `.old` ones if it came that far,
+block the next try. They may be cut short, so none of them is used again. First compare
+`sha256 -q` of both installed programs with the digests of step 2; if one differs, stop:
+this is another case. Set `e` to the run's evidence folder. Then, as root on f3:
+
+```sh
+(set -eu
+n=/var/db/homelabfs-fence/bin
+if [ ! -d "${e:?is the evidence folder}" ]; then echo "$e is no folder: stop"; exit 1; fi
+if [ ! -e $n/hfs-fence-host.new ]; then echo "the first mv ran, or nothing began: stop"; exit 1; fi
+for f in hfs-fence-host.new hfs-fence.new hfs-fence-host.old hfs-fence.old; do
+  if [ -e "$e/$f" ]; then echo "$e/$f is there: stop"; exit 1; fi
+done
+for f in hfs-fence.new hfs-fence-host.old hfs-fence.old hfs-fence-host.new; do
+  if [ -e $n/$f ]; then mv $n/$f "$e/$f"; fi
+done
+sync)
+```
+
+If this script is interrupted, run it again with `e` set to **another, new evidence folder**,
+because it stops at what the first run has moved there. Then begin again with step 1.

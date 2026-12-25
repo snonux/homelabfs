@@ -85,7 +85,9 @@ owner-origin partner, recovery must:
    A durable COMMIT whose selection is unknown is conservatively adopted with
    complete dependencies and reprotected; it may have committed without a reply.
    Conflicting same-key bytes, incompatible grants or COMMIT versus DECLINE
-   quarantine. Proven closed absence of a COMMIT may resolve NO_EFFECT only
+   quarantine. Proven closed absence of a COMMIT
+   ([only if the seal does not end too early](../Takeover/01-recovery-unit-and-restart.md#t2-short-seal))
+   may resolve NO_EFFECT only
    after the complete survey or its verified equivalents, never from a placement
    majority or missing result.
 4. Materialize the complete recovered cut, exact results/claims, source manifest

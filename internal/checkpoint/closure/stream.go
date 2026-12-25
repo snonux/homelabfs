@@ -15,6 +15,8 @@ type Read struct {
 	count uint64
 	last  record.NormalRef
 	kept  []keptFrame // in stream order
+	// phase is the first phase grant of a transaction that was read, kept or not.
+	phase *record.NormalRef
 }
 
 type keptFrame struct {
@@ -33,6 +35,9 @@ func (s *Stream) Take(ref record.NormalRef, raw []byte, keep bool) error {
 	}
 	s.Read.count++
 	s.Read.last = ref
+	if txnRange(ref.Kind) && s.Read.phase == nil {
+		s.Read.phase = &ref
+	}
 	if keep {
 		s.Read.kept = append(s.Read.kept, keptFrame{ref.Sequence, raw})
 	}

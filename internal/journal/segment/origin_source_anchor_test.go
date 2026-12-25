@@ -217,6 +217,39 @@ func TestOriginSourceOpensAfterReleaseTrim(t *testing.T) {
 	assertInstances(t, f.mustOpen(t).Instances(), want)
 }
 
+func TestOriginSourceLastFrame(t *testing.T) {
+	want := func(s *OriginSource, ref *record.NormalRef) {
+		t.Helper()
+		got, err := s.LastFrame(t.Context())
+		if err != nil || (got == nil) != (ref == nil) || got != nil && *got != *ref {
+			t.Fatalf("last frame %+v, %v; want %+v", got, err, ref)
+		}
+	}
+	f := newAnchorFixture(t)
+	want(f.mustOpen(t), nil)
+	a := f.released(t)
+	nine := f.ref(t, 9)
+	want(f.mustOpen(t), &nine)
+	f.writeAnchor(t, a)
+	f.unlinkFrames(t, 1, 6)
+	f.unlink(t, originSealName(0), originSealName(1))
+	want(f.mustOpen(t), &nine)
+
+	// A copy whose basis is elsewhere can lose every frame.
+	f = newAnchorFixture(t)
+	a, _ = f.copyReleased(t)
+	f.append(t, f.mustOpen(t), 10, 10) // seals the instance of 7 to 9
+	a.Index, a.First, a.PreviousSeal, a.LastHash = 3, 10, f.sealHash(t, 2), f.ref(t, 9).SHA256
+	f.writeAnchor(t, a)
+	f.unlinkFrames(t, 1, 10)
+	f.unlink(t, originSealName(0), originSealName(1), originSealName(2))
+	s := f.mustOpen(t)
+	want(s, nil)
+	if s.Next() != 10 {
+		t.Fatalf("next %d", s.Next())
+	}
+}
+
 // TestOriginSourceOpensMidTrim walks every crash point of the decided
 // per-instance unlink order (Checkpoints.md E2, "Per-instance unlink order"):
 // for each released instance, ascending, unlink its frames (any subset may be

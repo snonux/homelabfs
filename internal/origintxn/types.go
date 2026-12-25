@@ -71,8 +71,11 @@ type Reply struct {
 	Result  record.NormalRef
 }
 
-// Request is one Execute as A receives it from the origin that took it.
+// Request is one Execute as A receives it from the origin that took it. Session is
+// the connection it came on, if the caller knows one: under an Order the end of that
+// session takes the request back while nothing of it was granted.
 type Request struct {
+	Session     record.UUID
 	Origin      record.Launch
 	Operation   record.UUID
 	Original    record.OriginalRequest
@@ -102,7 +105,9 @@ type Planner interface {
 	Discard(id record.TxnID)
 }
 
-// Log is O's journal: an appended frame is durable only after Sync.
+// Log is O's journal: an appended frame is durable only after Sync. After a Sync that
+// failed, a later one gives no error only if it covers every frame appended before; a log
+// that cannot know that keeps its error, as the service's does.
 type Log interface {
 	Append(frame []byte) error
 	Sync() error
@@ -128,7 +133,8 @@ const (
 )
 
 // Config is A's installed closure and its seams. Streams are A's creator
-// positions; a Memory colocated with A shares them.
+// positions; a Memory colocated with A shares them. Order and Gate are required: the
+// engine gives out no serial itself (order.go).
 type Config struct {
 	Authority record.NormalAuthority
 	Streams   *Streams
@@ -137,9 +143,11 @@ type Config struct {
 	Planner   Planner
 	Domains   []Domain
 	Bug       Bug
+	Order     Order
+	Gate      Gate
 }
 
-// Ordinary is one single-slot operation outside any transaction. Build
+// Ordinary is one single-slot operation outside any transaction, of a chain that is Alone. Build
 // returns its grant payload (a kind 3 grant of the ordinary pipeline) for the
 // header A reserved; a nil payload means the operation is denied without a
 // slot. Done reports the slot's selection, or false without one.

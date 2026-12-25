@@ -52,6 +52,8 @@ func TestCopiesInOtherNamespaces(t *testing.T) {
 			out, err := exec.Command("sh", "-c", c.line).Output()
 			must(t, err)
 			said, _ := lastLine(string(out))
+			// Only the type is not the kernel's: the look counts NFS mounts alone.
+			said = strings.ReplaceAll(said, " - tmpfs 172.31.254.1:/ ", " - nfs 172.31.254.1:/ ")
 			s, err := readViews(said+"--\n", v, m)
 			must(t, err)
 			if len(s.foreign) != 0 {

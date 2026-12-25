@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fencebroker"
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
@@ -78,13 +79,19 @@ func (x *Executor) Arm(ctx context.Context) error {
 	return nil
 }
 
+// left is the time that a call may take: also after a clock that went back never more than
+// the bound of one call.
+func (x *Executor) left(c fencebroker.Call) time.Duration {
+	return min(c.Deadline.Sub(x.clock.Now()), fencebroker.RPCBudget)
+}
+
 // Stop implements fencebroker.Executor.
 func (x *Executor) Stop(ctx context.Context, c fencebroker.Call) error {
 	g, err := x.guest(c)
 	if err != nil {
 		return err
 	}
-	return x.client.stop(ctx, c.Deadline.Sub(x.clock.Now()), g, c.Request, c.Attempt)
+	return x.client.stop(ctx, x.left(c), g, c.Request, c.Attempt)
 }
 
 // Observe implements fencebroker.Executor. An error or any flag that is not
@@ -94,7 +101,7 @@ func (x *Executor) Observe(ctx context.Context, c fencebroker.Call) (fencebroker
 	if err != nil {
 		return fencebroker.Observation{}, err
 	}
-	o, err := x.client.observe(ctx, c.Deadline.Sub(x.clock.Now()), g)
+	o, err := x.client.observe(ctx, x.left(c), g)
 	if err != nil {
 		return fencebroker.Observation{}, err
 	}

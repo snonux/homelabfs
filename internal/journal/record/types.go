@@ -49,15 +49,18 @@ type Endpoint struct {
 	Components   []string `wire:"min=1,max=256"`
 }
 
-// OriginalRequest is the public canonical request wire schema.
+// OriginalRequest is the public canonical request wire schema. Version 2 ends
+// with the two parent objects; in version 1 they are absent from the bytes. A
+// RequestDocument holds version 1 only.
 type OriginalRequest struct {
-	Version                                                      uint16 `wire:"enum=1:1"`
+	Version                                                      uint16 `wire:"enum=1:2"`
 	ID                                                           RequestID
 	Operation                                                    uint8 `wire:"enum=1:2"`
 	Source, Destination                                          Endpoint
 	Replacement                                                  uint8 `wire:"enum=1:2"`
 	ExpectedSource                                               *ObjectID
 	SourceParent, SourceName, DestinationParent, DestinationName *uint64
+	SourceParentObject, DestinationParentObject                  *ObjectID `wire:"since=2"`
 }
 
 // InternalRequest retains all original requested values and selected afterimages.

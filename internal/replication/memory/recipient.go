@@ -34,6 +34,7 @@ var (
 	ErrCapacity    = errors.New("memory: Memory-pool credits exhausted")
 	ErrCoverage    = errors.New("memory: durable coverage not verified")
 	ErrTransfer    = errors.New("memory: transfer not protected")
+	ErrLost        = errors.New("memory: this launch lost what it retained under the authority")
 	ErrTransferred = errors.New("memory: obligation was transferred to another holder")
 )
 
@@ -102,6 +103,7 @@ type Config struct {
 	Coverage  CoverageVerifier
 	Transfer  TransferVerifier
 	Now       func() record.Time
+	OneOrder  *OneOrder // shared with the phase role; nil, the default: runs are disabled
 }
 
 // Acceptance is one emitted MemoryAcceptance frame and its exact identity.
@@ -150,6 +152,9 @@ func New(cfg Config) (*Recipient, error) {
 	}
 	if cfg.Stream == nil {
 		return nil, errors.New("memory: stream allocator is required")
+	}
+	if cfg.OneOrder != nil && !cfg.OneOrder.Binds(cfg.Self, h, cfg.Baseline) {
+		return nil, errors.New("memory: the one order is another launch's, authority's or baseline's")
 	}
 	g := &gate{permits: map[string]string{}}
 	var pools [admission.ClassCount]admission.Limits

@@ -1,7 +1,6 @@
 package fencebroker
 
 import (
-	"crypto/sha256"
 	"fmt"
 
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
@@ -36,5 +35,33 @@ func ReadGuard(s Reader, vm record.UUID, launch codec.NodeLaunch) (codec.GuardBi
 	if !v.guard.revokes(launch) {
 		return codec.GuardBinding{}, fmt.Errorf("%w: tombstone of VM %v does not revoke launch %v", ErrInhibited, vm, launch.Launch)
 	}
-	return codec.GuardBinding{Guard: v.guard.Guard, Revision: v.guard.Revision, SHA256: sha256.Sum256(v.raw)}, nil
+	return v.binding(), nil
+}
+
+// FirstCheck is the guard's part of the first check of an attestation, for whoever verifies one
+// beside the broker; s should be a filestore.Read result. The attested guard g must be the VM's durable
+// tombstone at the same revision and exact bytes, and the other records must not know a
+// later one. The end of the attested launch must have been seen before a later launch was allowed,
+// which may have run (Takeover, part 8, T2): the tombstone holds no recovery grant, and
+// seenInTime counts those that it held before. It writes nothing.
+func FirstCheck(s Reader, vm record.UUID, launch codec.NodeLaunch, g codec.GuardBinding) error {
+	v, err := checkVM(s, vm)
+	if err != nil {
+		return err
+	}
+	return v.firstCheck(vm, launch, g)
+}
+
+func (v vmRecords) firstCheck(vm record.UUID, l codec.NodeLaunch, g codec.GuardBinding) error {
+	if !v.exists {
+		return fmt.Errorf("%w: VM %v has no tombstone", ErrIncident, vm)
+	}
+	if g != v.binding() {
+		return fmt.Errorf("guard of VM %v is at revision %d, attested %d", vm, v.guard.Revision, g.Revision)
+	}
+	if r := v.guard.Recovery; r != nil {
+		return fmt.Errorf("%w: the attested tombstone of VM %v, revision %d, holds a grant for the later launch %v: no proof of an earlier one is accepted",
+			ErrHistory, vm, g.Revision, r.Launch.Launch)
+	}
+	return v.seenInTime(vm, l, g)
 }

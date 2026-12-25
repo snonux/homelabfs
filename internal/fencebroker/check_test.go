@@ -94,15 +94,22 @@ func TestStateReachesItsAudit(t *testing.T) {
 		EventStopFailed:    steps[3:],
 		EventCompleted:     {StepCompleted},
 		EventUnknown:       {StepUnknown},
+		EventProofGivenUp:  {StepUnknown},
 	} {
 		for _, step := range steps {
-			if got := (opState{Step: step, Attempts: 1}).reached(AuditRecord{Event: ev, Attempts: 1}); got != slices.Contains(want, step) {
+			if got := (opState{Step: step, Attempts: 1, GuardRevision: 1}).reached(AuditRecord{Event: ev, Attempts: 1}); got != slices.Contains(want, step) {
 				t.Errorf("step %d after event %d: %v", step, ev, got)
 			}
 		}
 	}
 	if (opState{Step: StepStopping, Attempts: 1}).reached(AuditRecord{Event: EventStopSignalled, Attempts: 2}) {
 		t.Error("one attempt reached an audit of two")
+	}
+	unrevoked := opState{Step: StepUnknown}
+	for ev, want := range map[AuditEvent]bool{EventAccepted: true, EventGuarded: false, EventUnknown: true, EventCompleted: false, EventProofGivenUp: false} {
+		if got := unrevoked.reached(AuditRecord{Event: ev}); got != want {
+			t.Errorf("ended without a tombstone, event %d: %v", ev, got)
+		}
 	}
 }
 
@@ -124,7 +131,7 @@ func TestTerminalStateContradictsItsAudit(t *testing.T) {
 			t.Fatal(err)
 		}
 		if unknown {
-			ref := hashOf(0x44)
+			ref := record.Hash(sha256.Sum256([]byte("made up")))
 			st.Step, st.Reason, st.Ordinal, st.HostBoot, st.BrokerBoot, st.Attestation = StepCompleted, "", 1, hostBoot, boot, ref
 			if err := errors.Join(r.store.Put(ordinalPath, encodeOrdinal(1)), r.store.Put(attestPath(ref), []byte("made up"))); err != nil {
 				t.Fatal(err)
@@ -249,14 +256,17 @@ func TestUnconfirmedGrantBorrowsNoConfirmation(t *testing.T) {
 			}
 			r.store.CrashAfter(1)
 			vm := uid(0x10 + second.vm)
-			if err := r.b.AuthorizeRecoveryLaunch(t.Context(), vm, second.launch, second.auth); !errors.Is(err, ErrCrashed) {
+			if err := r.b.grantAgain(vm, second.launch, second.auth); !errors.Is(err, ErrCrashed) {
 				t.Fatal(err)
 			}
 			r.restart()
 			if err := r.b.CheckLaunch(vm, second.launch); !errors.Is(err, ErrInhibited) {
 				t.Errorf("unconfirmed: %v", err)
 			}
-			if err := r.b.AuthorizeRecoveryLaunch(t.Context(), vm, second.launch, second.auth); err != nil {
+			if err := r.b.AuthorizeRecoveryLaunch(t.Context(), vm, second.launch, second.auth); !errors.Is(err, ErrConflict) {
+				t.Errorf("granted once more: %v", err)
+			}
+			if err := r.b.grantAgain(vm, second.launch, second.auth); err != nil {
 				t.Fatal(err)
 			}
 			if err := r.b.CheckLaunch(vm, second.launch); err != nil {
@@ -300,7 +310,7 @@ func TestEarlierConfirmationIsNotReused(t *testing.T) {
 			if c.killed[i] {
 				r.store.CrashAfter(1)
 			}
-			if err := r.b.AuthorizeRecoveryLaunch(t.Context(), uid(0x10), l, auth); (err != nil) != c.killed[i] {
+			if err := r.b.grantAgain(uid(0x10), l, auth); (err != nil) != c.killed[i] {
 				t.Fatal(err)
 			}
 			if c.killed[i] {
@@ -310,7 +320,7 @@ func TestEarlierConfirmationIsNotReused(t *testing.T) {
 		if err := r.b.CheckLaunch(uid(0x10), grants[last]); !errors.Is(err, ErrInhibited) {
 			t.Errorf("%s, unconfirmed: %v", name, err)
 		}
-		if err := r.b.AuthorizeRecoveryLaunch(t.Context(), uid(0x10), grants[last], auth); err != nil {
+		if err := r.b.grantAgain(uid(0x10), grants[last], auth); err != nil {
 			t.Fatal(err)
 		}
 		if err := r.b.CheckLaunch(uid(0x10), grants[last]); err != nil {

@@ -10,6 +10,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/replication/memory"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/replication/verify"
 	"git.buetow.org/homelabfs/internal/storage"
@@ -144,7 +145,10 @@ type fixture struct {
 	t         *testing.T
 	authority record.NormalAuthority
 	view      *logicalview.Store
-	stages    sequencer.View // the machine's view when it is not view itself
+	stages    sequencer.View    // the machine's view when it is not view itself
+	exact     bool              // Config.Exact
+	intent    *record.Intent    // of the next submitted request documents; nil: none
+	refuses   sequencer.Planner // the machine's planner when it is not planner itself
 	planner   *fsservice.LogicalPlanner
 	frames    *sequencer.FrameStore
 	flaky     *flakyFrames
@@ -155,8 +159,19 @@ type fixture struct {
 	bSequence uint64 // B's own stream, for owner-origin acceptances
 	verifier  *verify.Verifier
 	budget    *admission.Budget
-	shared    *sequencer.StreamAllocator // A's stream when the shared allocator is configured
-	grantRaw  []byte                     // one real grant frame, for allocator tests
+	issued    *sequencer.Issued                   // nil: the machine has its own
+	shared    *sequencer.StreamAllocator          // A's stream when the shared allocator is configured
+	grantRaw  []byte                              // one real grant frame, for allocator tests
+	real      map[record.Launch]*memory.Recipient // nil: M's acceptances are made up
+	learn     func([][]byte) error                // B's order; nil: it checks none
+}
+
+// toB gives B, before a grant whose M it is, the certificates that it lacks, as the wire does.
+func (f *fixture) toB(m record.Launch) error {
+	if m != launchB || f.learn == nil {
+		return nil
+	}
+	return f.learn(f.machine.Unseen())
 }
 
 func newAuthority() record.NormalAuthority {
@@ -184,7 +199,13 @@ func newFixture(t *testing.T) *fixture {
 // newFixtureWith builds the fixture over another baseline and view limits.
 func newFixtureWith(t *testing.T, snapshot storage.Snapshot, limits logicalview.Limits) *fixture {
 	t.Helper()
-	f := &fixture{t: t, authority: newAuthority(), frames: sequencer.NewFrameStore(), ledger: &ledger{}, net: &network{}, origins: map[record.UUID]*origin{}}
+	return newFixtureUnder(t, newAuthority(), snapshot, limits)
+}
+
+// newFixtureUnder does it for another authority, whose first volume is the snapshot's.
+func newFixtureUnder(t *testing.T, authority record.NormalAuthority, snapshot storage.Snapshot, limits logicalview.Limits, domains ...logicalview.Domain) *fixture {
+	t.Helper()
+	f := &fixture{t: t, authority: authority, issued: new(sequencer.Issued), frames: sequencer.NewFrameStore(), ledger: &ledger{}, net: &network{}, origins: map[record.UUID]*origin{}}
 	f.flaky = &flakyFrames{FrameStore: f.frames}
 	config := admission.DefaultConfig()
 	pool := &config.Pools[admission.Recovery]
@@ -199,7 +220,7 @@ func newFixtureWith(t *testing.T, snapshot storage.Snapshot, limits logicalview.
 		t.Fatal(err)
 	}
 	f.view, err = logicalview.New(t.Context(), logicalview.Config{Authority: f.authority, Generation: uid(40), Baseline: []storage.Snapshot{snapshot}, Budget: budget, Verifier: verifier,
-		Limits: limits})
+		Limits: limits, Domains: domains})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,8 +244,12 @@ func (f *fixture) rebuildMachine(ledger sequencer.Ledger) {
 	if f.stages != nil {
 		view = f.stages
 	}
-	m, err := sequencer.New(sequencer.Config{Authority: f.authority, Closure: "closure", Stream: f.stream(launchA.Node), Baseline: sha256.Sum256([]byte("baseline")),
-		Planner: f.planner, View: view, Verifier: f.verifier, Ledger: ledger, Frames: f.flaky, Network: f.net, Budget: f.budget})
+	var planner sequencer.Planner = f.planner
+	if f.refuses != nil {
+		planner = f.refuses
+	}
+	m, err := sequencer.New(sequencer.Config{Authority: f.authority, Closure: "closure", Stream: f.stream(f.authority.Sequencer.Node), Baseline: sha256.Sum256([]byte("baseline")),
+		Planner: planner, View: view, Verifier: f.verifier, Ledger: ledger, Frames: f.flaky, Network: f.net, Budget: f.budget, Exact: f.exact, Issued: f.issued})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -258,7 +283,7 @@ func (f *fixture) aWrite(ref record.NormalRef, raw []byte, asOrigin bool) {
 }
 
 func (f *fixture) stream(node record.UUID) record.OriginStream {
-	return record.OriginStream{Cluster: f.authority.Cluster, Volume: volume, Generation: position.Generation, Configuration: position.Configuration, Epoch: 1, Origin: node, Journal: uid(50 + node[15])}
+	return record.OriginStream{Cluster: f.authority.Cluster, Volume: volume, Generation: position.Generation, Configuration: position.Configuration, Epoch: f.authority.Volumes[0].Epoch, Origin: node, Journal: uid(50 + node[15])}
 }
 
 // observe runs one committed read or open at A's visible cut.
@@ -309,6 +334,9 @@ func (f *fixture) submit(from record.Launch, op byte, c fsapi.Command) record.UU
 	wire := record.Request{Operation: claim, Origin: f.stream(from.Node), Credentials: record.Credentials{UID: owner.UID, GID: owner.GID, Groups: owner.Groups},
 		Document: record.RequestDocument{Class: 2, Internal: &record.InternalRequest{Version: 1, ID: record.RequestID{Session: fsapi.SessionID{Principal: fsapi.Principal{Realm: uid(60), Subject: "u"}, Anchor: volume, Nonce: uid(61)}, Number: uint64(op)},
 			NamespaceVolume: volume, View: uid(41)}}} // A selects the intent
+	if f.intent != nil {
+		wire.Document.Internal.Intent = *f.intent
+	}
 	var allocation fsapi.ObjectID
 	if c.Operation == fsapi.Create || c.Operation == fsapi.Mkdir || c.Operation == fsapi.SymlinkOp {
 		allocation = fsapi.ObjectID{Home: volume, Allocation: uid(150 + op)}

@@ -1,8 +1,10 @@
 # Ownership, fencing and takeover, part 4 of 10: RC14/RC15 decisions; RC04 restart, report and accept-loss
 
 > **What:** part 4 of 10 of [Ownership, fencing and takeover](../Takeover.md),
-> lines 1454-1907 of the old single file, moved unchanged except rebased links
-> (task v55). **When:** for the RC14 and RC15 decisions, full-cluster restart,
+> lines 1454-1907 of the old single file, moved with rebased links
+> (task v55) and corrected since; by `ad5` T2 on 2026-12-24: a pointer to
+> the pair at `D1`.
+> **When:** for the RC14 and RC15 decisions, full-cluster restart,
 > exclusion after a cold reboot, the recovery evidence report and accept-loss.
 > **Sections:** RC14 promotion decisions; RC15 returning-owner implementation
 > decisions; Full-cluster restart (gr3); Exclusion after a cold reboot; Manual
@@ -38,7 +40,9 @@ override.**
   the replaced node, the former A or otherwise ineligible holds
   `NEEDS_OPERATOR(preference-refused)` and is never substituted. An eligible
   preferred A' without a distinct B' is `WAITING(partner-unavailable)`.
-- **M1 ranking.** `Pair.Candidates` is exactly `[A', B']`, so RC12's `M1`
+- **M1 ranking.** (Since T2 the pair is recorded at `D1`,
+  [part 3](03-fr3-promotion-and-admission.md#choosing-the-prospective-pair-a-b).)
+  `Pair.Candidates` is exactly `[A', B']`, so RC12's `M1`
   cannot fall through to a third node; a node that turns ineligible at `M1`
   leaves `M1` in `WAITING(pair-unavailable)` and the next attempt chooses
   again.
@@ -257,7 +261,7 @@ routes exclude a predecessor launch L after a cold reboot:
 | Route | Evidence | Scope |
 | --- | --- | --- |
 | `host-boot-succession` | The fence broker's durable launch guard records the host boot ID with every guarded VM launch. L's VM launch carries a host boot ID that differs from the current host boot ID, the guard registry is continuous (never restored from a copy) and the guarded launcher is the only launch path. A host reboot ends every guest of the earlier host boot. | Enrolled `hfs-test0`–`hfs-test2` only, the existing allowlist. |
-| `guard-recorded-stop` | The same guard records that L's exact VM launch ended, observed by the broker's own supervisor, before any later launch of that guest was granted. | Same allowlist. |
+| `guard-recorded-stop` | The same guard records that L's exact VM launch ended, observed by the broker's own supervisor, before any later launch of that guest was granted. The broker signs it as a [recorded stop](../Fence-store.md#recorded-stop). | Same allowlist. |
 | `native-vm-stop-v1` | The approved [fence](09-v1-authority-and-fence.md#approved-isolated-fence-policy-native-vm-stop-v1) stops a launch that is still running. | Same allowlist. |
 | `lifetime-exclusion` | The four facts of [Positive exclusion](01-recovery-unit-and-restart.md#positive-exclusion-excluding), when the guest kept running and only the daemon restarted. A changed guest boot identity satisfies fact 2 only together with facts 1, 3 and 4. | Any admitted node whose non-local client domains are covered (fact 3). |
 

@@ -424,6 +424,13 @@ const (
 	ControlTransactionAnswerKind        uint16 = 44 // r15: A answers O (44-46)
 	ControlTransactionSessionAnswerKind uint16 = 45
 	ControlTransactionRefusalKind       uint16 = 46
+
+	ControlOrderKnownKind        uint16 = 47 // r15 4d-2: B tells A about their one order
+	ControlOrderCertificatesKind uint16 = 48 // r15 4d-2: A gives B the slots that it lacks
+
+	ControlStepAskKind     uint16 = 49 // ad5 T6: a takeover's controller asks a node for a step
+	ControlStepAnswerKind  uint16 = 50 // the node's stored answer
+	ControlStepRefusalKind uint16 = 51 // or its refusal; 52 to 55 are reserved
 )
 
 // MaxPlacementSummary bounds a PlacementSummary's bytes. The largest valid one

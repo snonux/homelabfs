@@ -23,7 +23,9 @@ maximum do not supply those bytes, close an issued grant or prove absence.
 A non-loss activation requires the complete sealed-origin survey or positive
 exclusion plus exact verified durable equivalents, including the complete issued-
 grant frontier and all choices/results/dependencies. Resolve ordinary grants by
-exact durable DECLINE or proven closed absence for NO_EFFECT; adopt/reprotect an
+exact durable DECLINE or proven closed absence
+([only if the seal does not end too early](../Takeover/01-recovery-unit-and-restart.md#t2-short-seal))
+for NO_EFFECT; adopt/reprotect an
 exact durable COMMIT even if selection/result was unknown. Preserve transaction
 COMMIT and bound prepare/home/claim ledgers. Missing unique source/frontier gates
 the closure until recovery or separate explicit whole-closure loss selection.

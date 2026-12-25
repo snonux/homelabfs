@@ -26,6 +26,8 @@ const PreservedDir = "loss-preserved"
 type DirPreserver struct {
 	Root func(holder record.Launch) string
 	Rel  func(p Preserve) string
+
+	sync func(dir string) error // tests; nil is syncDir
 }
 
 func (d DirPreserver) paths(transition record.UUID, p Preserve) (src, dst string, err error) {
@@ -49,13 +51,19 @@ func (d DirPreserver) Preserve(ctx context.Context, transition record.UUID, p Pr
 		if err := os.Rename(src, dst); err != nil {
 			return record.Hash{}, err
 		}
-		for _, dir := range append([]string{filepath.Dir(src)}, ancestors(d.Root(p.Holder), filepath.Dir(dst))...) {
-			if err := syncDir(dir); err != nil {
-				return record.Hash{}, err
-			}
-		}
 	} else if err != nil {
 		return record.Hash{}, err
+	}
+	// Also when the tree was there: the call that moved it may have ended
+	// before these syncs.
+	sync := d.sync
+	if sync == nil {
+		sync = syncDir
+	}
+	for _, dir := range append([]string{filepath.Dir(src)}, ancestors(d.Root(p.Holder), filepath.Dir(dst))...) {
+		if err := sync(dir); err != nil {
+			return record.Hash{}, err
+		}
 	}
 	_, h, err := Manifest(ctx, dst)
 	return h, err

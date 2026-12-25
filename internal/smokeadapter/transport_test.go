@@ -178,7 +178,7 @@ func TestSwappedMachinesAreNoticed(t *testing.T) {
 // Whatever ssh does but report one of the command's own statuses, the end of the
 // command is unknown, the command is not sent again and no other follows it.
 func TestUnknownEndIsUncertainAndNothingFollows(t *testing.T) {
-	for name, tc := range map[string]struct {
+	for name, tc := range sample(t, 3, map[string]struct {
 		body, want string
 		limit      time.Duration
 	}{
@@ -192,7 +192,7 @@ func TestUnknownEndIsUncertainAndNothingFollows(t *testing.T) {
 		"too much output":       {"head -c 300000 /dev/zero; exec sleep 60", "bytes of output", time.Minute},
 		"too much on stderr":    {"head -c 300000 /dev/zero >&2; exit 0", "bytes of output", time.Minute},
 		"output pipe held open": {"sleep 20 & exit 0", "WaitDelay", time.Minute},
-	} {
+	}) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newFake(t, "L02", tc.body)

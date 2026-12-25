@@ -147,12 +147,15 @@ func (r *Replication) SnapshotChanged() <-chan struct{} {
 }
 
 // SnapshotCurrent returns nil while generation is the last install and its
-// authority still permits this node: a promise that closes the authority
-// ends it before any install does.
+// authority still permits this node: a promise that closes the authority, or
+// a takeover that stops A's right, ends it before any install does.
 func (r *Replication) SnapshotCurrent(generation uint64) error {
-	_, _, now, ok := r.installedAt()
+	_, hash, now, ok := r.installedAt()
 	if !ok || now != generation || r.auth.Permitted(r.local) == 0 {
 		return ErrSnapshotAuthority
+	}
+	if err := r.gateStopped(hash); err != nil {
+		return fmt.Errorf("%w: %w", ErrSnapshotAuthority, err)
 	}
 	return nil
 }
@@ -258,7 +261,7 @@ func (g *snapshotGate) drainStep(ctx context.Context, cl *closure, owner string)
 	go func() {
 		defer func() { <-g.draining }()
 		var r result
-		r.err = cl.serial.Sequence(context.WithoutCancel(ctx), func(ctx context.Context) error {
+		r.err = cl.sequence(context.WithoutCancel(ctx), func(ctx context.Context) error {
 			for more := true; more; {
 				if r.drained = cl.machine.Quiescent(); r.drained {
 					return nil

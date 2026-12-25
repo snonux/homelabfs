@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -105,6 +106,8 @@ func TestNFSKeysRefused(t *testing.T) {
 		"connections only":       func(c *Config) { c.NFSMaxConnections = 2 },
 		"ready limit only":       func(c *Config) { c.NFSReadyTimeoutMS = 5000 },
 		"unpinned reads only":    func(c *Config) { c.NFSUnpinnedReads = true },
+		"old workspaces only":    func(c *Config) { c.RemoveOldWorkspaces = true },
+		"old workspaces, trim":   func(c *Config) { validNFS(c); c.RemoveOldWorkspaces, c.Trim = true, true },
 		"restart only":           func(c *Config) { c.NFSRestartAfterKill = true },
 		"restart without CSI":    func(c *Config) { validNFS(c); c.NFSRestartAfterKill = true },
 		"ready limit 999 ms":     func(c *Config) { validNFS(c); c.NFSReadyTimeoutMS = 999 },
@@ -585,6 +588,9 @@ func TestNFSServeRequiresReservedPorts(t *testing.T) {
 // serve path's body to match it while started and both to return to the
 // same files after close.
 func TestNFSKeysAbsentChangeNothing(t *testing.T) {
+	if !ownProcess(t) {
+		return
+	}
 	_, file := nfsFixture(t, func(*Config) {})
 	raw, err := os.ReadFile(file)
 	if err != nil {
@@ -600,8 +606,8 @@ func TestNFSKeysAbsentChangeNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	mainFields := []string{"format_version", "node_id", "volume_id", "control_dir", "volume_dir", "mountpoint", "enable_test_hooks", "all_origin", "all_origin_authority", "all_origin_cluster", "all_origin_port",
-		"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints", "all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss", "all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control", "all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_snapshot_signer", "all_origin_retention", "all_origin_client_io", "all_origin_checkpoints", "all_origin_retirement", "pass_period_ms"}
-	if !slices.Equal(fields, append(append(slices.Clone(mainFields), nfsKeyNames...), "metrics", "trim")) {
+		"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints", "all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss", "all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control", "all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_snapshot_signer", "all_origin_retention", "all_origin_client_io", "all_origin_checkpoints", "all_origin_retirement", "all_origin_nameless_end", "all_origin_etcd_watch", "all_origin_takeover", "pass_period_ms"}
+	if !slices.Equal(fields, append(append(slices.Clone(mainFields), nfsKeyNames...), "metrics", "trim", "remove_old_workspaces")) {
 		t.Fatalf("configuration keys %v", fields)
 	}
 	loaded, err := loadConfig(t.Context(), file)
@@ -694,6 +700,28 @@ func TestNFSKeysAbsentChangeNothing(t *testing.T) {
 	if g1 != gMain || len(f1) != len(fMain) || g2 != g0 || !slices.Equal(f2, f0) {
 		t.Fatalf("goroutines %d -> %d (main %d) -> %d, files %d -> %d (main %d) -> %d", g0, g1, gMain, g2, len(f0), len(f1), len(fMain), len(f2))
 	}
+}
+
+// ownProcess reports whether this process runs t alone, and else runs t in one that does.
+// Open files and goroutines are counted for the whole process: what the tests before left
+// behind (an embedded etcd, its connections) goes away while t counts.
+func ownProcess(t *testing.T) bool {
+	t.Helper()
+	const alone = "HFS_TEST_ALONE"
+	if os.Getenv(alone) == t.Name() {
+		return true
+	}
+	c := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v", "-test.count=1")
+	c.Env = append(os.Environ(), alone+"="+t.Name())
+	out, err := c.CombinedOutput()
+	t.Logf("%s", out)
+	switch said := string(out); {
+	case err == nil && strings.Contains(said, "--- SKIP: "+t.Name()):
+		t.Skip("in a process of its own")
+	case err != nil || !strings.Contains(said, "--- PASS: "+t.Name()):
+		t.Errorf("in a process of its own: %v", err)
+	}
+	return false
 }
 
 // stableFDs returns the open-file list once it has not changed for 300 ms

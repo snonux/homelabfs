@@ -1028,10 +1028,38 @@ func (tw *TransitionWorld) report(n Node) []byte {
 	return h.Sum(nil)
 }
 
+// sealedDisk is what n's sealed disk says of its own journals, whose frames are refs.
+func sealedDisk(n record.Launch, refs []record.NormalRef) selection.Disk {
+	d := selection.Disk{Node: n.Node}
+	for _, r := range refs {
+		i := slices.IndexFunc(d.Ends, func(e selection.End) bool { return e.Stream == r.Stream })
+		if i < 0 {
+			i = len(d.Ends)
+			d.Ends = append(d.Ends, selection.End{Stream: r.Stream, First: r.Sequence, Frames: map[uint64]record.NormalRef{}})
+		}
+		d.Ends[i].Through, d.Ends[i].Frames[r.Sequence] = max(d.Ends[i].Through, r.Sequence), r
+	}
+	return d
+}
+
+// ledgerDisk is the sealed disk of A, whose journal is its synced ledger.
+func (w *World) ledgerDisk(a record.Launch) selection.Disk {
+	var refs []record.NormalRef
+	for _, raw := range w.A.Ledger.Frames()[:w.A.Ledger.Durable()] {
+		ref, err := record.NormalReference(raw)
+		if err != nil {
+			w.fatal("ledger: %v", err)
+		}
+		refs = append(refs, ref)
+	}
+	return sealedDisk(a, refs)
+}
+
 // Select builds the verified survey from A's durable ledger and the
 // origins' durable frames and runs RC11 selection.
 func (tw *TransitionWorld) Select() (selection.Decision, error) {
-	in := selection.Input{Frontier: selection.Frontier{Basis: selection.FrontierSurvey}}
+	in := selection.Input{Frontier: selection.Frontier{Basis: selection.FrontierSurvey}, Admitted: tw.Authority.Admitted}
+	in.Disks = []selection.Disk{tw.ledgerDisk(tw.Launch(NodeA)), sealedDisk(tw.Launch(NodeB), nil)}
 	if err := tw.surveyLedger(&in); err != nil {
 		return selection.Decision{}, err
 	}
@@ -1074,6 +1102,7 @@ func (tw *TransitionWorld) surveyOrigin(in *selection.Input, n Node) error {
 		return err
 	}
 	l := tw.Launch(n)
+	in.Disks = append(in.Disks, sealedDisk(l, refs))
 	state := uint8(2)
 	for i, raw := range raws {
 		r, err := record.DecodeNormal(raw)

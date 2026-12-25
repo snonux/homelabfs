@@ -227,6 +227,10 @@ type Image struct {
 	// ReceiptFloor is the sequence at and below which Receipts has none any more. Only an
 	// image of a logical view may have one (floored.go).
 	ReceiptFloor uint64
+	// NamelessEnd says that an object ends with its last name and that a removed name leaves
+	// no trace (nameless.go). Only an image of a logical view may say so. No catalog has it:
+	// whoever writes such an image must say it beside the catalog.
+	NamelessEnd bool
 }
 
 // Store serializes catalog publication and payload I/O. After an I/O error its
@@ -280,6 +284,8 @@ type Store struct {
 	// and operation IDs (S6, B5, D3): the index holds receipts only in
 	// (receiptFloor, slots]. Zero while nothing was deleted.
 	receiptFloor uint64
+	// namelessEnd is that of the image a projection works on; a real store never has it.
+	namelessEnd bool
 	// trims counts running T2 calls; trimMu runs them one at a time;
 	// trimStopped refuses new ones (S6).
 	trims       sync.WaitGroup

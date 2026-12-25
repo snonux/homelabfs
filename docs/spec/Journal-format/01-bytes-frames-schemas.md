@@ -164,6 +164,9 @@ components. View policy determines authorized traversal; it is not a host path.
 expected_source_parent_revision:optional<u64> || expected_source_name_revision:
 optional<u64> || expected_destination_parent_revision:optional<u64> ||
 expected_destination_name_revision:optional<u64>`.
+Version 2 (r15) ends with `|| expected_source_parent:optional<ObjectID> ||
+expected_destination_parent:optional<ObjectID>`. It exists in control kind 40 and
+`TxnClaim` only; a RequestDocument holds version 1.
 Present parent revisions must be nonzero. Present name revisions may be zero
 (the virgin absent EntryState); presence 1 plus zero is distinct from absence 0.
 Canonical request bytes are this exact encoding. Digest = SHA-256 of those bytes.

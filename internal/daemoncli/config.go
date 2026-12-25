@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/sockpath"
 	"git.buetow.org/homelabfs/internal/vfs"
 	"golang.org/x/sys/unix"
 )
@@ -31,6 +32,7 @@ const formatVersion = 1
 // Paths must be absolute, clean and contain no symlink components.
 type Config struct {
 	layout          *behaviorLayout // fixture-only; never decoded from normal configuration
+	tightStart      bool            // nfs-serve --start-with-less-space (start_room.go); never decoded either
 	FormatVersion   int             `json:"format_version"`
 	NodeID          string          `json:"node_id"`
 	VolumeID        string          `json:"volume_id"`
@@ -101,6 +103,11 @@ type Config struct {
 	// digits, that recovery-set seals must verify against (ab5). Without it
 	// backup-release refuses every REPLACE.
 	AllOriginSnapshotSigner string `json:"all_origin_snapshot_signer,omitempty"`
+	// AllOriginEtcdWatch lets this node say, in its log and in replication-lag,
+	// when etcd does not answer, has no quorum or names another authority
+	// (ad5, etcdwatch.go); needs the etcd keys. It decides nothing. Absent, no
+	// watch exists.
+	AllOriginEtcdWatch bool `json:"all_origin_etcd_watch,omitempty"`
 	// AllOriginRetention turns on rolling own journals, the receiver and the
 	// delivery between all nodes (gb5, retentionserve.go); needs
 	// AllOriginPromises and AllOriginAdmin. A node without it gets no copies.
@@ -123,6 +130,16 @@ type Config struct {
 	// that refused requests do not fill; otherwise its origin does, for its own
 	// clients. Absent, everything stays.
 	AllOriginRetirement bool `json:"all_origin_retirement,omitempty"`
+	// AllOriginNamelessEnd lets a file end with its last name in A's view, in the slot that
+	// takes it, and a removed name leave no trace (tg5; docs/spec/Configuration.md); needs
+	// AllOriginRetirement. It is fixed when the volume begins. Absent, both stay.
+	AllOriginNamelessEnd bool `json:"all_origin_nameless_end,omitempty"`
+	// AllOriginTakeover will let this node ask and answer the messages of a takeover (ad5,
+	// T6; docs/spec/Takeover/12-participant-messages.md); needs AllOriginRetirement,
+	// AllOriginReadiness and the etcd keys. So far a node whose promise floor closed its
+	// authority, or is not complete, runs on under none and says why (takeoverstart.go);
+	// nothing of a takeover is offered, accepted or sent. Absent, such a start fails.
+	AllOriginTakeover bool `json:"all_origin_takeover,omitempty"`
 	// PassPeriodMS is the period of the store's background checksum pass
 	// in milliseconds (g55, storage step S4a A6). The pass is always on;
 	// zero takes the default of 24 h. At least 10 ms.
@@ -156,6 +173,10 @@ type Config struct {
 	// by default; serve, mount and nfs-serve read it. It excludes AllOrigin and the
 	// data an earlier replication left in ControlDir.
 	Trim bool `json:"trim,omitempty"`
+	// RemoveOldWorkspaces lets nfs-serve remove what earlier starts without Trim left behind
+	// (task fl5, oldworkspaces.go), off by default: it deletes, and nothing undoes that. It
+	// needs the NFS keys and excludes Trim, whose starts leave nothing.
+	RemoveOldWorkspaces bool `json:"remove_old_workspaces,omitempty"`
 }
 
 type nodeIdentity struct {
@@ -209,26 +230,13 @@ func loadConfigMode(ctx context.Context, name string, onDisk int) (Config, error
 			return c, err
 		}
 	}
-	paths := []string{c.ControlDir, c.VolumeDir, c.Mountpoint}
-	for i, p := range paths {
-		if !filepath.IsAbs(p) || filepath.Clean(p) != p || p == "/" {
-			return c, fmt.Errorf("path must be clean, absolute and below root: %q", p)
-		}
-		if i < onDisk {
-			if err := checkPath(p, true); err != nil {
-				return c, err
-			}
-		}
-		for _, other := range paths[:i] {
-			if containsPath(p, other) || containsPath(other, p) {
-				return c, fmt.Errorf("administrative paths overlap: %s and %s", p, other)
-			}
-		}
+	if err := checkAdminPaths(c, onDisk); err != nil {
+		return c, err
 	}
 	if c.PassPeriodMS != 0 && (c.PassPeriodMS < 10 || c.PassPeriodMS > 365*24*3600*1000) {
 		return c, fmt.Errorf("pass_period_ms out of range: %d", c.PassPeriodMS)
 	}
-	if err := checkAllOrigin(c, onDisk < len(paths)); err != nil {
+	if err := checkAllOrigin(c, onDisk < 3); err != nil {
 		return c, err
 	}
 	if err := checkMetricsKey(c); err != nil {
@@ -239,6 +247,82 @@ func loadConfigMode(ctx context.Context, name string, onDisk int) (Config, error
 	}
 	_, err := nfsSettingsOf(c)
 	return c, err
+}
+
+// checkAdminPaths checks control_dir, volume_dir and mountpoint, and looks up the
+// first onDisk of them.
+func checkAdminPaths(c Config, onDisk int) error {
+	paths := []string{c.ControlDir, c.VolumeDir, c.Mountpoint}
+	for i, p := range paths {
+		if !filepath.IsAbs(p) || filepath.Clean(p) != p || p == "/" {
+			return fmt.Errorf("path must be clean, absolute and below root: %q", p)
+		}
+		if i < onDisk {
+			if err := checkPath(p, true); err != nil {
+				return err
+			}
+		}
+		for _, other := range paths[:i] {
+			if containsPath(p, other) || containsPath(other, p) {
+				return fmt.Errorf("administrative paths overlap: %s and %s", p, other)
+			}
+		}
+	}
+	return nil
+}
+
+// configSockets are the unix sockets that the daemon of c binds in control_dir
+// and that its client commands dial. An all-origin configuration is served by
+// replication-serve alone, which binds one only with all_origin_admin; every
+// other configuration has the admin socket of its volume. A new socket of the
+// daemon belongs here (internal/sockpath, sites_test.go).
+func configSockets(c Config) []string {
+	switch {
+	case !c.AllOrigin:
+		return []string{socketPath(c)}
+	case c.AllOriginAdmin:
+		return []string{filepath.Join(c.ControlDir, serveAdminSocket)}
+	}
+	return nil
+}
+
+// withSockets is for the commands that bind or dial a socket of the daemon
+// (commandAsks): it takes a loader's result and adds checkSocketPaths. Every
+// other command reads the same configuration without it, so that a volume in
+// a directory that is too long to serve can still be looked at and repaired.
+func withSockets(c Config, err error) (Config, error) {
+	if err != nil {
+		return c, err
+	}
+	return c, checkSocketPaths(c)
+}
+
+// socketWarning is the line of volume-init, which goes on in a control_dir that
+// is too long: the volume can be made, looked at and repaired there, not served.
+func socketWarning(c Config) string {
+	err := checkSocketPaths(c)
+	if err == nil {
+		return ""
+	}
+	return fmt.Sprintf("warning: no daemon can serve this volume here: %v\n", err)
+}
+
+// nodeSocketWarning is the line of node-init, which knows no configuration: it
+// counts the longest socket of a daemon, the admin socket of a volume.
+func nodeSocketWarning(dir string) string {
+	return socketWarning(Config{ControlDir: dir, VolumeID: strings.Repeat("0", 36)})
+}
+
+// checkSocketPaths refuses a control_dir whose longest socket bind would refuse
+// (task il5). It looks at no disk: bind counts the bytes of the path as it is
+// written here, and control_dir is absolute and clean.
+func checkSocketPaths(c Config) error {
+	for _, name := range configSockets(c) {
+		if err := sockpath.Check("control_dir", name); err != nil {
+			return fmt.Errorf("%w (at most %d bytes for this configuration)", err, sockpath.Max-len(name)+len(c.ControlDir))
+		}
+	}
+	return nil
 }
 
 func checkPath(name string, missingFinal bool) error {
@@ -353,9 +437,9 @@ func jsonFields(dest any) ([]string, error) {
 		return []string{"format_version", "data_root", "journal_root", "control_root", "node_id", "volume_id"}, nil
 	case *Config:
 		return []string{"format_version", "node_id", "volume_id", "control_dir", "volume_dir", "mountpoint", "enable_test_hooks", "all_origin", "all_origin_authority", "all_origin_cluster", "all_origin_port",
-			"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints", "all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss", "all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control", "all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_snapshot_signer", "all_origin_retention", "all_origin_client_io", "all_origin_checkpoints", "all_origin_retirement", "pass_period_ms",
+			"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints", "all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss", "all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control", "all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_snapshot_signer", "all_origin_retention", "all_origin_client_io", "all_origin_checkpoints", "all_origin_retirement", "all_origin_nameless_end", "all_origin_etcd_watch", "all_origin_takeover", "pass_period_ms",
 			"nfs_listen", "nfs_client", "nfs_logical_bytes", "nfs_max_connections", "nfs_csi", "nfs_ready_timeout_ms", "nfs_restart_after_kill", "nfs_unpinned_reads",
-			"metrics", "trim"}, nil
+			"metrics", "trim", "remove_old_workspaces"}, nil
 	case *csiFile:
 		return csiFileFields, nil
 	case *killedRecord:

@@ -9,6 +9,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
@@ -56,18 +57,40 @@ func (w *coveredWorld) whole(n uint64, cut bool) map[string]string {
 	return before
 }
 
-// refuses wants the copy to be closed and no byte on the disk to have changed.
+// refuses wants the copy to be closed, and unchanged.
 func (w *coveredWorld) refuses(before map[string]string, reason string) {
 	w.t.Helper()
-	if st := w.copies.rcv.Status(w.copies.streamOfC()); st.State != receiver.StateFailed || len(w.copies.rcv.SetAside()) != 0 {
-		w.t.Fatalf("%+v, set aside %v", st, w.copies.rcv.SetAside())
+	if st := w.copies.rcv.Status(w.copies.streamOfC()); st.State != receiver.StateFailed {
+		w.t.Fatalf("%+v", st)
 	}
-	w.copies.unknown("a copy that is not opened", w.c, reason)
+	w.unchanged(before, reason)
+}
+
+// noted wants the note that A lost frames of its copy of C's stream.
+func (w *coveredWorld) noted() {
+	w.t.Helper()
+	name := "replica-lost-v3" + strings.TrimPrefix(segment.OriginDirectory(w.copies.streamOfC()), "origin-v3") + "/lost"
+	if _, err := w.disk.Stat(w.t.Context(), name); err != nil {
+		w.t.Fatal("no note of the loss: ", err)
+	}
+}
+
+// unchanged wants the copy to be unknown for reason, and no byte on the disk to have changed
+// but for the note of a loss.
+func (w *coveredWorld) unchanged(before map[string]string, reason string) {
+	w.t.Helper()
+	if aside := w.copies.rcv.SetAside(); len(aside) != 0 {
+		w.t.Fatalf("set aside %v", aside)
+	}
+	w.copies.unknown("a copy that nobody may rest on", w.c, reason)
 	after := diskFiles(w.t, w.disk)
 	for name := range after {
 		if _, had := before[name]; !had && strings.HasPrefix(name, "origin-v3/") {
 			delete(after, name) // the empty own stream of the new lifetime
 		}
+	}
+	for _, files := range []map[string]string{before, after} {
+		maps.DeleteFunc(files, func(name, _ string) bool { return strings.HasPrefix(name, "replica-lost-v3") })
 	}
 	if !maps.Equal(before, after) {
 		w.t.Fatal("the disk was changed")
@@ -87,7 +110,20 @@ func TestCutFrameOfAClosureCheckpoint(t *testing.T) {
 	}
 	t.Run("a covered frame", func(t *testing.T) {
 		w := newCoveredWorld(t, 9980)
-		w.refuses(w.whole(w.covered.Sequence-1, true), "this node confirmed it")
+		before := w.whole(w.covered.Sequence-1, true)
+		if l := w.copies.rcv.Lost(); len(l) != 1 || l[0].Through != w.covered.Sequence-1 || l[0].Confirmed != w.covered.Sequence || !l[0].Cut {
+			t.Fatalf("lost %+v", l)
+		}
+		w.unchanged(before, "it lost frames that it had")
+		w.noted()
+		w.copies.feedAll()
+		if l, aside := w.copies.rcv.Lost(), w.copies.rcv.SetAside(); len(l) != 0 || len(aside) != 1 || aside[0].Sequence != w.covered.Sequence {
+			t.Fatalf("lost %+v, set aside %+v", l, aside)
+		}
+		if err := w.copies.rcv.Holds(t.Context(), w.covered); err != nil {
+			t.Fatal(err)
+		}
+		w.copies.knows("the next lifetime", w.copies.lifetime(153), w.covered.Sequence)
 	})
 	t.Run("the frame behind the covered ones", func(t *testing.T) {
 		w := newCoveredWorld(t, 9981)
@@ -107,6 +143,7 @@ func TestCutFrameOfAClosureCheckpoint(t *testing.T) {
 		}
 		reason := fmt.Sprintf("ended at %d when it was opened, and this node had confirmed %d", w.covered.Sequence-1, w.covered.Sequence)
 		w.copies.unknown("a copy that ends before it", w.c, reason)
+		w.noted()
 		if refused := w.c.refusedCopies(w.c.round); len(refused) != 1 || !strings.Contains(refused[0].Err.Error(), reason) {
 			t.Fatalf("the status has %+v", refused)
 		}
@@ -124,6 +161,7 @@ func TestCutFrameOfAClosureCheckpoint(t *testing.T) {
 		w.nodes[roleA].r.retired = retiredState{} // it is in RAM
 		c := w.copies.lifetime(152)
 		w.copies.unknown("no copy", c, "no copy of it is open")
+		w.noted()
 		if _, err := w.copies.rcv.Need(t.Context(), w.copies.streamOfC()); err != nil {
 			t.Fatal(err)
 		}

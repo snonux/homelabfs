@@ -21,8 +21,10 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/replication/delivery"
@@ -39,14 +41,19 @@ const defaultCatchUpPass = 10 * time.Second
 // passes (zero: one second). Report gets the failures of a few fixed operations,
 // each with the peer it is about (zero: none), and nil once such an operation
 // succeeds; it must not block.
-// Retention, nil by default, also trims the streams.
+// Retention, nil by default, also trims the streams. Space, nil by default, lets the admin
+// socket say whether the disk of the journals has room for an archive.
 type CatchUpOptions struct {
 	Dial      BulkDialer
 	Interval  time.Duration
 	Report    func(op string, peer record.UUID, err error)
 	Retention *CatchUpRetention
+	Space     SpaceSource
 	// pass bounds a delivery pass; zero is defaultCatchUpPass. Only tests set it.
 	pass time.Duration
+	// storeWait is the pause between two reads of a closure store that cannot be read; zero is
+	// defaultStoreWait. Only tests set it.
+	storeWait time.Duration
 }
 
 // CatchUp is the running service. The node closes it.
@@ -78,6 +85,8 @@ type CatchUp struct {
 	trims    map[record.OriginStream]*RetentionObservation
 	stopped  error // the failure of an own stream that ended the trims
 
+	room atomic.Pointer[admin.ArchiveRoom] // the last answer of o.Space, or nil
+
 	peersMu  sync.Mutex     // guards reserved; orders the reads of the authority in syncPeers
 	reserved *SharedJournal // the latest own stream with a reserve, or nil
 }
@@ -90,7 +99,10 @@ type catchUpRound struct {
 	earlier    []*SharedJournal
 	// unknown is why not every earlier stream of this node is known; nil when
 	// all are.
-	unknown  error
+	unknown error
+	// torn are the earlier journals with a cut end. Their whole frames are sent and their
+	// checkpoints read. For everything else they are among the unknown ones.
+	torn     []delivery.Held
 	receiver *receiver.Receiver // nil on a node outside R(v)
 	delivery *asyncDelivery
 	trims    *retentionGC    // nil without a lease holder, or when refused
@@ -180,11 +192,21 @@ func (c *CatchUp) run(ctx context.Context) {
 	defer t.Stop()
 	for {
 		c.step(ctx)
+		c.askRoom(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
+	}
+}
+
+// askRoom asks the disk of the journals for its space, for the admin socket.
+func (c *CatchUp) askRoom(ctx context.Context) {
+	if c.o.Space != nil {
+		room := adminArchiveRoom(ctx, c.o.Space, c.repl.largestCheckpoint(), time.Now())
+		room.Floor = c.roles.room.floor()
+		c.room.Store(room)
 	}
 }
 
@@ -227,7 +249,16 @@ func (c *CatchUp) step(ctx context.Context) {
 	if cerr != nil {
 		return
 	}
-	c.transport.roomAgain(func(s record.OriginStream) bool { return r.receiver.Status(s).State != receiver.StateCapped })
+	c.transport.roomAgain(func(s record.OriginStream) bool {
+		st := r.receiver.Status(s)
+		if st.TrimWaits != receiver.Ordinary {
+			return c.roles.room.sparesCopy(ctx, 0, st.TrimWaits)
+		}
+		return st.State != receiver.StateCapped && c.roles.room.sparesAgain(ctx)
+	})
+	if r.trims != nil {
+		c.transport.table.reached(func(s record.OriginStream) uint64 { return r.receiver.Status(s).Through })
+	}
 	c.transport.push(ctx, checkpoints)
 }
 
@@ -249,6 +280,9 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 	}
 	if r.earlier, r.unknown = c.journals.Earlier(ctx, a, c.self.Node, c.roles.Journal); r.unknown != nil {
 		c.o.Report("earlier journals", record.UUID{}, r.unknown)
+		if r.torn, err = c.journals.Torn(ctx, a, c.self.Node, c.roles.Journal); err != nil {
+			return err
+		}
 	}
 	if slices.Contains(r.volume.Replicas, c.self.Node) {
 		if err = c.openReceiver(ctx, a, r); err != nil {
@@ -277,11 +311,18 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 // openReceiver opens this node's copies and reports each one that lost frames
 // this node confirmed: their creator may have let them go since. It is an alarm
 // only. The copy goes on from what it has, and gets the frames again when the
-// creator still has them.
+// creator still has them. Until then nobody reads from it (adminCopies).
 func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r *catchUpRound) error {
+	cuts, unread := c.cutsAtOpen(ctx, a)
+	if err := ctx.Err(); err != nil { // a stop is no doubt about the disk
+		return err
+	}
 	var earlier []*segment.OriginSource
 	for _, j := range r.earlier {
 		earlier = append(earlier, j.OriginSource)
+	}
+	for _, h := range r.torn { // what it confirmed there counts, though it may not be all
+		earlier = append(earlier, h.Source)
 	}
 	covered := func(ctx context.Context, s record.OriginStream) (*record.NormalRef, error) {
 		return coveredBy(ctx, c.journals.backend, a, s)
@@ -291,15 +332,24 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 		Covered:        covered,
 		CheckpointLoan: true, // else a node that writes little stops confirming (task sc5)
 		// step asked whether this launch may append at all; a promise can close a since.
-		Permitted: func() bool { return c.repl.auth.Closed(a) == nil }})
+		Permitted: func() bool { return c.repl.auth.Closed(a) == nil },
+		// A copy or a checkpoint can wait, a granted write cannot (write_floor.go).
+		OwnRoom: func(awaited bool) bool { return c.roles.room.sparesCheckpoint(context.Background(), awaited) },
+		Room: func(size int, frame receiver.CopyFrame) bool {
+			return c.roles.room.sparesCopy(context.Background(), size, frame)
+		}})
 	if err != nil {
 		return err
 	}
 	c.reportCuts(rcv)
-	c.noteLost(ctx, a, r, rcv)
+	c.noteLost(ctx, a, r, rcv, cuts, unread)
 	var lost error // all in one report: the log shows only a few of an operation
 	for _, l := range rcv.Lost() {
-		lost = errors.Join(lost, fmt.Errorf("normalnode: the copy of node %s's journal %s ends at %d, but this node confirmed %d", l.Stream.Origin, l.Stream.Journal, l.Through, l.Confirmed))
+		held := ""
+		if l.Cut {
+			held = fmt.Sprintf(". The write of frame %d was cut off; what is there stays until its creator has sent that frame again", l.Through+1)
+		}
+		lost = errors.Join(lost, fmt.Errorf("normalnode: the copy of node %s's journal %s ends at %d, but this node confirmed %d%s. The status names it until that ends: %s", l.Stream.Origin, l.Stream.Journal, l.Through, l.Confirmed, held, lossNeeds(l.Through, l.Confirmed)))
 	}
 	if lost != nil {
 		c.o.Report("copy lost frames", record.UUID{}, lost)
@@ -381,7 +431,7 @@ func (r *catchUpRound) held() []delivery.Held {
 	for _, j := range r.earlier {
 		out = append(out, delivery.Held{Stream: j.Stream(), Source: j.OriginSource})
 	}
-	return out
+	return append(out, r.torn...)
 }
 
 // flush writes the due checkpoints while no role appends. Roles get their turn

@@ -123,7 +123,8 @@ may replace them, and every one only refuses more.
    `sha256` = SHA-256 over `"HFS-LAUNCH-GUARD-1\0" || count:u16` and, sorted
    by VM, `vm || guard || revision:u64 || tombstone SHA-256`. The evidence's
    `guard_revision` and `guard_sha256` must equal it. A VM never fenced, a
-   missing or moved tombstone, or a mismatch refuses.
+   missing or moved tombstone, a mismatch, or a later launch that was allowed before the end
+   was seen (`FirstCheck`) refuses.
 3. **Pins: exact, no defaults.** The request's `run` must equal the Plan's
    `run`, which must equal the binding's `run`; its `recovery` must equal
    the Plan's `transition` (the per-attempt identifier, as the attempt UUID
@@ -136,7 +137,7 @@ may replace them, and every one only refuses more.
    the host boot come from the binding file. Anything else refuses.
 
 Code: `internal/emergency/launchverify` (`New`, `EncodeSet`, `DeriveGuard`,
-`PlanGuard`), read-only `fencebroker.ReadGuard`, and
+`PlanGuard`), read-only `fencebroker.ReadGuard` and `FirstCheck`, and
 `hostreg.Installed.LaunchVerifier`. Only verifier version 2 with coverage
 form 2 and request 2.0 is admitted; everything else stays
 `ErrVerifierUnimplemented`. The verifier is built only from the binding's

@@ -29,6 +29,11 @@
 //     unchosen grant gives NO_EFFECT only when its origin's own sealed report
 //     closes the lifetime. An equivalent never proves absence. Anything else
 //     is an unknown choice.
+//   - Disks (Takeover, part 1, "A seal can end too early"). A sealed report proves
+//     absence only next to the sealed disk of every admitted node. A journal that
+//     ends below what a disk says of it, or has another frame there, quarantines the
+//     closure. So does a missing choice of a slot that a disk names as selected. A
+//     disk that was not read whole or has a mark of loss holds it.
 //   - Sources. Each chosen slot's choice and fragment frames, and a COMMIT's
 //     dependencies, must lie inside a durable prefix some holder preserved.
 //

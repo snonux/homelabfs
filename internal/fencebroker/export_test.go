@@ -2,6 +2,7 @@ package fencebroker
 
 import (
 	"context"
+	"crypto/ed25519"
 	"testing"
 	"time"
 
@@ -52,6 +53,24 @@ func (s *StoreRig) Host(hang bool, loseReplies int) {
 	}
 }
 
+// Present sets the present inventory: the first VM was looked at in l and has these views,
+// by default those of every request.
+func (s *StoreRig) Present(l codec.NodeLaunch, views ...record.UUID) {
+	s.r.exec.mu.Lock()
+	defer s.r.exec.mu.Unlock()
+	s.r.exec.present = presentAt(fixtureAllowlist(), l, views...)
+}
+
+// Views are those of every request.
+func (s *StoreRig) Views() []record.UUID { return []record.UUID{uid(0x75), uid(0x76)} }
+
+// Key and Plans are those of the broker.
+func (s *StoreRig) Key() ed25519.PrivateKey { return brokerKey }
+func (s *StoreRig) Plans() []Plan           { return []Plan{fixturePlan()} }
+
+// Now is the time on the broker clock.
+func (s *StoreRig) Now() time.Time { return s.r.clock.Now() }
+
 // Elapsed and Advance read and move the broker clock.
 func (s *StoreRig) Elapsed() time.Duration  { return s.r.clock.Now().Sub(t0) }
 func (s *StoreRig) Advance(d time.Duration) { s.r.clock.Advance(d) }
@@ -59,6 +78,34 @@ func (s *StoreRig) Advance(d time.Duration) { s.r.clock.Advance(d) }
 // Authorize records l as the recovery launch of the first VM.
 func (s *StoreRig) Authorize(l codec.NodeLaunch) error {
 	return s.r.b.AuthorizeRecoveryLaunch(s.r.t.Context(), uid(0x10), l, recovery)
+}
+
+// AuthorizeAgain is Authorize as builds before M1 and M2 did it: also for a launch that was
+// granted before. Their stores have such grants, and every rule has to hold there too.
+func (s *StoreRig) AuthorizeAgain(l codec.NodeLaunch) error {
+	return s.r.b.grantAgain(uid(0x10), l, recovery)
+}
+
+func (b *Broker) grantAgain(vm record.UUID, l codec.NodeLaunch, auth record.Artifact) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	v, err := checkVM(b.cfg.Store, vm)
+	if err != nil {
+		return b.met(vm, err)
+	}
+	if _, ok := v.open(vm); ok {
+		return ErrConflict
+	}
+	if !v.exists {
+		return ErrNotFound
+	}
+	if v.guard.revokes(l) {
+		return ErrInhibited
+	}
+	if err := v.checkProof(); err != nil {
+		return err
+	}
+	return b.writeGrant(vm, v.guard, l, auth)
 }
 
 // VerifyOn checks a completed result that stopped launch l.
@@ -96,4 +143,10 @@ func (s *StoreRig) Stops() int { return s.r.exec.stopCalls }
 // Verify checks a completed result as the takeover side does.
 func (s *StoreRig) Verify(res Result) error {
 	return verifier(s.r.t, s.r).Verify(fenceAtt(res, oldLaunch(0)))
+}
+
+// IsIncidentRecord reports whether raw is the audit record of an incident.
+func IsIncidentRecord(raw []byte) bool {
+	a, err := decodeAudit(raw)
+	return err == nil && a.Event == EventIncident
 }

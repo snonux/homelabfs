@@ -19,6 +19,9 @@ func New(ctx context.Context, config Config) (*Store, error) {
 		if baseline.Image.ReceiptFloor != 0 { // nobody would know the IDs below it
 			return nil, fmt.Errorf("%w: a new view on files with a receipt floor", fsapi.Unsupported)
 		}
+		if baseline.Image.NamelessEnd { // nor the IDs of the objects that ended
+			return nil, fmt.Errorf("%w: a new view on files whose nameless objects ended", fsapi.Unsupported)
+		}
 	}
 	return open(ctx, config)
 }
@@ -26,6 +29,9 @@ func New(ctx context.Context, config Config) (*Store, error) {
 // open is New, also for Restore, which replaces the baseline and the ledger.
 func open(ctx context.Context, config Config) (*Store, error) {
 	if err := configure(&config); err != nil {
+		return nil, err
+	}
+	if err := config.checkNamelessEnd(); err != nil {
 		return nil, err
 	}
 	known, err := baselineBounds(config)
@@ -57,6 +63,10 @@ func open(ctx context.Context, config Config) (*Store, error) {
 	s := &Store{config: config, hash: hash, arena: normal, recovery: recovery, claims: map[fsapi.UUID]Claim{}, ledger: known, handles: map[fsapi.OpenHandle]openHandle{}}
 	v := &version{images: map[fsapi.UUID]storage.Snapshot{}}
 	for _, baseline := range config.Baseline {
+		baseline, err := config.marked(baseline)
+		if err != nil {
+			return nil, err
+		}
 		image, err := storage.Project(ctx, baseline, nil, config.Limits.Storage, config.Limits.MaxSnapshotBytes)
 		if err != nil {
 			return nil, err
@@ -164,6 +174,20 @@ func (s *Store) Stage(ctx context.Context, stage Stage) (record.Hash, error) {
 		}
 	}
 	return digest, nil
+}
+
+// Unstage drops the candidate of claim, for which no grant exists: nothing of it can ever be
+// selected. The identities that it used stay used, so the same operation cannot come again.
+func (s *Store) Unstage(claim fsapi.UUID, digest record.Hash) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p := s.pending; s.closed || p == nil || p.next.cut != nil || p.claim.Stage.Claim != claim || p.claim.Digest != digest {
+		return fsapi.Stale
+	}
+	delete(s.claims, claim)
+	s.ledger.put(claim, 3)
+	s.pending = nil
+	return nil
 }
 
 // Select installs the externally verified selected cut in owned RAM. It still
@@ -410,8 +434,8 @@ func (s *Store) Close() error {
 	return nil
 }
 
-func configure(c *Config) error {
-	l := &c.Limits
+// WithDefaults is l with the default for each bound that is zero. Ledger and Storage stay.
+func (l Limits) WithDefaults() Limits {
 	if l.MaxSnapshotBytes == 0 {
 		l.MaxSnapshotBytes = 128 << 10
 	}
@@ -436,6 +460,12 @@ func configure(c *Config) error {
 	if l.Dependencies == 0 {
 		l.Dependencies = 256
 	}
+	return l
+}
+
+func configure(c *Config) error {
+	c.Limits = c.Limits.WithDefaults()
+	l := &c.Limits
 	if c.Verifier == nil || c.Budget == nil || !c.Generation.Valid() || len(c.Baseline) == 0 || len(c.Baseline) > 64 || len(c.Sources) > l.Dependencies || len(c.Domains) > l.Dependencies {
 		return fsapi.Invalid
 	}

@@ -346,3 +346,16 @@ func TestCopyIsOnAnotherFileSystem(t *testing.T) {
 		}
 	}
 }
+
+// Only a store that was opened with its copy says so: the broker gives no recorded stop
+// over any other.
+func TestOnlyACopiedStoreHasACopy(t *testing.T) {
+	t.Parallel()
+	type copied interface{ HasCopy() bool }
+	if c, ok := any(&Copied{}).(copied); !ok || !c.HasCopy() {
+		t.Error("the store with a copy does not say so")
+	}
+	if _, ok := any(&Store{}).(copied); ok {
+		t.Error("a store without a copy may say that it has one")
+	}
+}

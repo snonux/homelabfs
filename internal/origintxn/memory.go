@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/replication/memory"
 )
 
 // Memory is the distinct memory holder M of the phase rule: A for a remote
@@ -17,6 +18,9 @@ type Memory struct {
 	out       []Message
 	lost      bool
 	sealed    bool
+	stopped   bool             // a takeover stopped the right of this holder (Partner.Stop)
+	order     *memory.OneOrder // nil until Share
+	ended     func()           // Lose or Seal; nil: nobody asks (Partner)
 }
 
 // holding is what M retains for one grant, and the acceptances it emitted.
@@ -29,14 +33,38 @@ type holding struct {
 	selection            []byte
 }
 
-// NewMemory returns the memory holder of streams' launch under authority.
+// NewMemory returns the memory holder of streams' launch under authority. It takes no
+// grant before Share.
 func NewMemory(streams *Streams, authority record.NormalAuthority) *Memory {
 	return &Memory{streams: streams, authority: authority, held: map[record.NormalRef]*holding{}}
 }
 
+// Share gives this holder the order that it checks, which is the one of the node's ordinary
+// memory role too. B learns A's certificates before each grant (OneOrder.Learn).
+func (m *Memory) Share(o *memory.OneOrder, baseline record.Hash) error {
+	hash, err := record.NormalAuthorityHash(m.authority)
+	if err != nil {
+		return err
+	}
+	if m.lost || m.sealed || m.order != nil || !o.Binds(m.streams.self, hash, baseline) {
+		return ErrRole
+	}
+	m.order = o
+	return nil
+}
+
 // Lose drops every retained frame. The loss is known: M refuses every later
 // phase, so no new completion rests on the lost copies.
-func (m *Memory) Lose() { m.held, m.lost = map[record.NormalRef]*holding{}, true }
+func (m *Memory) Lose() {
+	m.held, m.lost = map[record.NormalRef]*holding{}, true
+	m.end()
+}
+
+func (m *Memory) end() {
+	if m.ended != nil {
+		m.ended()
+	}
+}
 
 // Seal ends this holder: it accepts nothing more, so A can select nothing
 // more, and it returns every choice it accepted, each with its fragment and
@@ -46,6 +74,7 @@ func (m *Memory) Lose() { m.held, m.lost = map[record.NormalRef]*holding{}, true
 // one with empty RAM.
 func (m *Memory) Seal() ([][]byte, error) {
 	m.sealed = true
+	m.end()
 	if self := m.streams.self; m.lost || self != m.authority.Sequencer && self != m.authority.OwnerPartner {
 		return nil, ErrLost
 	}
@@ -75,10 +104,10 @@ func (m *Memory) Handle(msg Message) error {
 	if m.lost {
 		return ErrLost
 	}
-	if m.sealed {
+	if m.sealed || m.stopped {
 		return ErrSealed
 	}
-	if msg.To != m.streams.self {
+	if msg.To != m.streams.self || m.order == nil {
 		return ErrRole
 	}
 	switch msg.Kind {
@@ -118,8 +147,13 @@ func (m *Memory) prepare(msg Message) error {
 	}
 	h := m.held[g.ref]
 	if h == nil {
+		undo, err := m.order.Admit(memory.Reservation{Grant: g.ref, Slot: g.header.Slot, Predecessor: g.header.Predecessor, Baseline: g.header.Baseline})
+		if err != nil {
+			return err
+		}
 		h = &holding{grant: g}
 		if h.prepared, err = m.accept(h, 1, g.ref, 0); err != nil {
+			undo()
 			return err
 		}
 		m.held[g.ref] = h
@@ -203,7 +237,8 @@ func (m *Memory) retainResult(h *holding, msg Message) error {
 	if err != nil {
 		return err
 	}
-	bound := s.Grant == g.ref && s.Slot == g.header.Slot && s.Choice == h.choice.ref && s.Acceptance == h.choiceAccept.ref
+	p, q := s.Predecessor, g.header.Predecessor
+	bound := s.Grant == g.ref && s.Slot == g.header.Slot && (p == nil && q == nil || p != nil && q != nil && *p == *q) && s.Choice == h.choice.ref && s.Acceptance == h.choiceAccept.ref
 	bound = bound && r.Grant == g.ref && r.Selected == (record.SelectedRef{Slot: g.header.Slot, Certificate: selection.ref}) && result.rec.Stream == g.header.Origin
 	if !bound || msg.Through < result.ref.Sequence {
 		return fmt.Errorf("%w: result", ErrBinding)
@@ -213,5 +248,6 @@ func (m *Memory) retainResult(h *holding, msg Message) error {
 		return err
 	}
 	h.result, h.selection, h.resultAccept = result, selection.raw, accept
+	m.order.Protected(g.ref, selection.ref)
 	return nil
 }

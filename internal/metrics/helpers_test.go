@@ -60,6 +60,7 @@ func cut(serial uint64, auth record.Hash, seq record.Launch) *record.SelectedRef
 func fullInput() VolumeInput {
 	snap, phase, operation, frontend := 3*time.Second, 90*time.Second, 2*time.Second, true
 	confirm, room := 2, 12
+	used, disk, history, age := uint64(5000), uint64(12288), uint64(66048), uint64(17)
 	pref := nodeA
 	return VolumeInput{
 		Volume:      volume,
@@ -69,6 +70,7 @@ func fullInput() VolumeInput {
 		SnapshotAge: &snap, OperationAge: &operation, FrontendServing: &frontend, ServingAdmitted: true,
 		Recovery:     &recovery.Status{Closure: uid(0x07), Phase: recovery.Serving, Hold: recovery.Running, RecoveryReady: true},
 		PhaseAge:     &phase,
+		Usage:        admin.Usage{UsedBytes: &used, DiskBytes: &disk, HistoryDiskBytes: &history, DiskAgeSeconds: &age},
 		Frontier:     fullFrontier(),
 		Retention:    fullRetention(),
 		JournalsLeft: &JournalsLeft{Streams: 4000, CheckpointRoom: &room},

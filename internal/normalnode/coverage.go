@@ -26,7 +26,8 @@ func (r *Replication) AttachRoles(c RoleConfig) error {
 	case r.authority != nil:
 		return fmt.Errorf("normalnode: attach role state before the authority is installed")
 	}
-	r.roles = &roleState{cfg: c, local: r.local}
+	r.order.repl = r
+	r.roles = &roleState{cfg: c, local: r.local, order: &r.order}
 	r.source = r.roles
 	return nil
 }

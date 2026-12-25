@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,16 +37,36 @@ type memNet struct {
 	links     map[fsapi.UUID][2]*memLink
 	holdReady bool           // keeps every READY of C in readies
 	readies   []func() error // each delivers one
+	// The four hooks are set and cleared by tests while carriers send. So they are
+	// no plain fields: "net.lose = f" does not compile; write net.lose.set(f), and
+	// net.lose.set(nil) to clear it.
+	//
 	// lose, when set, sees every envelope before it is delivered; true loses it
 	// (client_sim_test.go). It is called without a lock of memNet.
-	lose func(transport.Frame) bool
+	lose hook[func(transport.Frame) bool]
 	// sending, when set, runs after an envelope was delivered and before its
 	// Send returns, with the sender's context.
-	sending func(context.Context, transport.Frame)
+	sending hook[func(context.Context, transport.Frame)]
 	// refuse, when set, sees every envelope first; its error is the Send's.
-	refuse func(transport.Frame) error
+	refuse hook[func(transport.Frame) error]
 	// hang, when set, tells which envelope's Send waits until its context ends.
-	hang func(transport.Frame) bool
+	hang hook[func(transport.Frame) bool]
+}
+
+// hook is a function that a test sets while others call it: both go through one
+// atomic pointer, so that neither sees the other's write half done. A send that
+// has read the hook goes on with what it read.
+type hook[F any] struct{ f atomic.Pointer[F] }
+
+// set puts f in place; nil clears the hook.
+func (h *hook[F]) set(f F) { h.f.Store(&f) }
+
+// get returns the hook of this moment, nil if there is none.
+func (h *hook[F]) get() (f F) {
+	if p := h.f.Load(); p != nil {
+		f = *p
+	}
+	return f
 }
 
 type sentWire struct {
@@ -77,19 +99,20 @@ func (l *memLink) Send(ctx context.Context, class transport.Class, wire []byte) 
 	if err != nil {
 		return err
 	}
-	if l.net.refuse != nil {
-		if err := l.net.refuse(f); err != nil {
+	if refuse := l.net.refuse.get(); refuse != nil {
+		if err := refuse(f); err != nil {
 			return err
 		}
 	}
-	if l.net.hang != nil && l.net.hang(f) {
+	if hang := l.net.hang.get(); hang != nil && hang(f) {
 		<-ctx.Done()
 		return ctx.Err()
 	}
-	if l.net.sending != nil {
-		defer l.net.sending(ctx, f)
+	if sending := l.net.sending.get(); sending != nil {
+		defer sending(ctx, f)
 	}
-	if l.net.drop(f) || l.net.lose != nil && l.net.lose(f) {
+	lose := l.net.lose.get()
+	if l.net.drop(f) || lose != nil && lose(f) {
 		return nil
 	}
 	l.net.mu.Lock()
@@ -285,11 +308,12 @@ func (n *memNet) settle() {
 	deadline := time.Now().Add(gcWait)
 	for quiet := 0; quiet < 2; {
 		if time.Now().After(deadline) {
-			n.b.w.t.Fatal("carriers did not settle")
+			stacks := make([]byte, 4<<20)
+			n.b.w.t.Fatalf("carriers did not settle:\n%s", stacks[:runtime.Stack(stacks, true)])
 		}
 		quiet++
 		for _, c := range n.carriers {
-			if !c.settled() {
+			if !c.Settled() {
 				quiet = 0
 			}
 		}

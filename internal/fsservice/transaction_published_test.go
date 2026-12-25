@@ -31,6 +31,7 @@ type realVerifier struct {
 	// before sees each publication ahead of the real check.
 	before func(logicalview.Check)
 	deny   error
+	runs   bool // verify.Transactions.Runs
 	asked  []logicalview.Domain
 }
 
@@ -66,7 +67,7 @@ func (v *realVerifier) Check(ctx context.Context, c logicalview.Check) error {
 		v.h.mu.Lock()
 		v.seq = v.h.seq
 		v.h.mu.Unlock()
-		v.Verifier, err = verify.New(verify.Config{Authority: c.Authority, Frames: verify.FrameMap{}, Transactions: &verify.Transactions{Frames: v, Domain: v.domain}})
+		v.Verifier, err = verify.New(verify.Config{Authority: c.Authority, Frames: verify.FrameMap{}, Transactions: &verify.Transactions{Frames: v, Domain: v.domain, Runs: v.runs}})
 		if err != nil {
 			return err
 		}
@@ -401,4 +402,82 @@ func TestRealVerifierRefusalPublishesNothing(t *testing.T) {
 	if v.published != 0 {
 		t.Fatalf("%d publications", v.published)
 	}
+}
+
+// With Runs the claim must also descend from the visible cut: the result of the
+// transaction before, a refused one and a status lie between, and nothing else changes.
+func TestRealVerifierWithRuns(t *testing.T) {
+	f, v := openRealTx(t)
+	v.runs = true // before the first publication, which builds the verifier
+	for n, r := range []fsapi.ExecuteRequest{
+		f.move(),
+		f.request(2, fsapi.Rename, one("d/none"), two("t/none"), txconformance.User, nil), // there is no such file
+		f.request(3, fsapi.Link, two("t/existing"), one("d/again"), txconformance.User, nil),
+	} {
+		if out := wait(t, f.Execute(r)); (out.State == fsapi.Committed) != (n != 1) {
+			t.Fatalf("request %d: %+v", n+1, out)
+		}
+	}
+	f.idle()
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.published != 2 {
+		t.Fatalf("%d publications", v.published)
+	}
+}
+
+// losing is a chain in which the exchange of one kind is lost.
+type losing struct {
+	record.TxnFrames
+	kind uint16
+}
+
+func (l losing) ResultAcceptance(grant record.NormalRef) (record.NormalRef, bool) {
+	if grant.Kind == l.kind {
+		return record.NormalRef{}, false
+	}
+	return l.TxnFrames.ResultAcceptance(grant)
+}
+
+// With Runs a transaction whose claim is not behind the visible cut is refused: one
+// that jumps over a commit which the view does not have, and one behind a slot whose
+// evidence is lost. Without Runs neither is noticed here.
+func TestRealVerifierRefusesATransactionNotBehindTheCut(t *testing.T) {
+	f, v := openRealTx(t)
+	var seen []logicalview.Check
+	v.before = func(c logicalview.Check) { seen = append(seen, c) }
+	for _, r := range []fsapi.ExecuteRequest{f.move(), f.request(2, fsapi.Rename, two("t/existing"), one("d/f"), txconformance.User, nil)} {
+		if out := wait(t, f.Execute(r)); out.State != fsapi.Committed {
+			t.Fatalf("%+v", out)
+		}
+	}
+	f.idle()
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	first, second := seen[0], seen[1]
+	jump := second
+	jump.Stage.Previous = nil
+	check := func(name string, runs bool, trust *record.SelectedRef, lost uint16, c logicalview.Check, want error) {
+		t.Helper()
+		w := newRealVerifier(t, first.Authority, true)
+		w.seq = f.seq
+		real, err := verify.New(verify.Config{Authority: first.Authority, Frames: verify.FrameMap{}, Transactions: &verify.Transactions{Frames: losing{w, lost}, Domain: w.domain, Runs: runs}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if trust != nil {
+			if err := real.Trust(*trust); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := real.Check(t.Context(), c); !errors.Is(err, want) || want == nil && err != nil {
+			t.Errorf("%s: %v, want %v", name, err, want)
+		}
+	}
+	cut := first.Evidence.Selected
+	check("behind the cut", true, &cut, 0, second, nil)
+	check("over a commit", true, nil, 0, jump, fsapi.Invalid)
+	check("over a commit without runs", false, nil, 0, jump, nil)
+	check("behind lost evidence", true, &cut, record.TxnResultKind, second, fsapi.Unavailable)
+	check("behind lost evidence without runs", false, &cut, record.TxnResultKind, second, nil)
 }

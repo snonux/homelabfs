@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -225,6 +226,36 @@ func TestCanonicalRequestJournalGolden(t *testing.T) {
 	}
 }
 
+func parentObject() fsapi.ExpectedObject {
+	return fsapi.ExpectedObject{Set: true, Value: fsapi.ObjectID{Home: uuid(1), Allocation: uuid(2)}}
+}
+
+// Version 2 is version 1 with another number and the two objects at the end.
+func TestCanonicalRequestOfVersion2(t *testing.T) {
+	spec := transactionSpec()
+	one := original(t, spec).CanonicalBytes()
+	spec.Version = fsapi.TransactionVersionParents
+	bare := original(t, spec)
+	spec.SourceParentObject = parentObject()
+	source := original(t, spec)
+	spec.SourceParentObject, spec.DestinationParentObject = fsapi.ExpectedObject{}, parentObject()
+	destination := original(t, spec)
+	object := parentObject().Value
+	id := append(append([]byte{1}, object.Home[:]...), object.Allocation[:]...)
+	body := append([]byte{0, 2}, one[2:]...)
+	for name, c := range map[string]struct {
+		got  fsapi.OriginalRequest
+		tail []byte
+	}{"bare": {bare, []byte{0, 0}}, "source": {source, append(slices.Clone(id), 0)}, "destination": {destination, append([]byte{0}, id...)}} {
+		if want := append(slices.Clone(body), c.tail...); !bytes.Equal(c.got.CanonicalBytes(), want) {
+			t.Fatalf("%s: %x, want %x", name, c.got.CanonicalBytes(), want)
+		}
+	}
+	if source.Equal(destination) || source.Digest() == destination.Digest() {
+		t.Fatal("the two parents are the same request")
+	}
+}
+
 func TestEndpointBounds(t *testing.T) {
 	spec := transactionSpec()
 	spec.ID.Session.Principal.Subject = strings.Repeat("u", 1024)
@@ -247,7 +278,8 @@ func TestEndpointBounds(t *testing.T) {
 
 func TestRejectInvalidOriginalRequest(t *testing.T) {
 	for name, change := range map[string]func(*fsapi.TransactionSpec){
-		"version":             func(s *fsapi.TransactionSpec) { s.Version++ },
+		"version":             func(s *fsapi.TransactionSpec) { s.Version = 0 },
+		"later-version":       func(s *fsapi.TransactionSpec) { s.Version = fsapi.TransactionVersionParents + 1 },
 		"operation":           func(s *fsapi.TransactionSpec) { s.Operation = 0 },
 		"link-replace":        func(s *fsapi.TransactionSpec) { s.Operation = fsapi.Link },
 		"replacement":         func(s *fsapi.TransactionSpec) { s.Replacement = 0 },
@@ -276,6 +308,10 @@ func TestRejectInvalidOriginalRequest(t *testing.T) {
 		"nul":                                func(s *fsapi.TransactionSpec) { s.Source.Components = []string{"a\x00b"} },
 		"embedded-slash":                     func(s *fsapi.TransactionSpec) { s.Source.Components = []string{"a/b"} },
 		"expected-object":                    func(s *fsapi.TransactionSpec) { s.ExpectedSource.Set = true },
+		"parent-object-version-1":            func(s *fsapi.TransactionSpec) { s.SourceParentObject = parentObject() },
+		"destination-object-version-1":       func(s *fsapi.TransactionSpec) { s.DestinationParentObject = parentObject() },
+		"empty-parent-object":                func(s *fsapi.TransactionSpec) { s.Version, s.SourceParentObject.Set = 2, true },
+		"hidden-parent-object":               func(s *fsapi.TransactionSpec) { s.Version, s.DestinationParentObject.Value.Home = 2, uuid(1) },
 		"hidden-object":                      func(s *fsapi.TransactionSpec) { s.ExpectedSource.Value.Home = uuid(1) },
 		"zero-source-parent-revision":        func(s *fsapi.TransactionSpec) { s.SourceParent.Set = true },
 		"zero-destination-parent-revision":   func(s *fsapi.TransactionSpec) { s.DestinationParent.Set = true },

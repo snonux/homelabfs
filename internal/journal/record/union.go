@@ -249,6 +249,9 @@ func (w *wire) document(v reflect.Value) {
 		return
 	}
 	w.value(selected.Elem(), "")
+	if class == 1 && w.err == nil && selected.Elem().Field(0).Uint() != 1 {
+		w.bad("request document version") // later ones exist in transaction kinds only
+	}
 }
 func (w *wire) provisional(v reflect.Value) {
 	t := v.Type()

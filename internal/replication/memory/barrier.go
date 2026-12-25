@@ -99,6 +99,9 @@ func (r *Recipient) checkBarrier(rec record.NormalRecord, b record.NormalBarrier
 	if r.pending != nil || r.handedOff != nil {
 		return ErrState
 	}
+	if r.cfg.OneOrder != nil {
+		return r.cfg.OneOrder.barrier(b.Cuts)
+	}
 	return nil
 }
 

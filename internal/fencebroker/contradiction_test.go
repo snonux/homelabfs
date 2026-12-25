@@ -217,7 +217,8 @@ func TestOpenOperationInhibitsLaunches(t *testing.T) {
 }
 
 // A kill between the grant and its audit record leaves a grant nobody was
-// told about. It allows no launch until it is authorized again.
+// told about. It allows no launch, and the same one is not granted again: a launch with new
+// identities is.
 func TestUnconfirmedGrantAllowsNoLaunch(t *testing.T) {
 	f := newFiles(t)
 	f.submit(f.Request(), fencebroker.Completed)
@@ -227,11 +228,15 @@ func TestUnconfirmedGrantAllowsNoLaunch(t *testing.T) {
 	}
 	f.restart()
 	f.noLaunch(fencebroker.ErrInhibited)
-	if err := f.Authorize(f.Fresh(0)); err != nil {
+	if err := f.Authorize(f.Fresh(0)); !errors.Is(err, fencebroker.ErrConflict) {
+		t.Fatalf("the interrupted one once more: %v", err)
+	}
+	f.noLaunch(fencebroker.ErrInhibited)
+	if err := f.Authorize(f.Fresh(1)); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.b.CheckLaunch(f.VM(0), f.Fresh(0)); err != nil {
-		t.Errorf("authorized again: %v", err)
+	if err := f.b.CheckLaunch(f.VM(0), f.Fresh(1)); err != nil {
+		t.Errorf("new identities: %v", err)
 	}
 }
 

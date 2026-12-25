@@ -163,7 +163,9 @@ func repairConfig(c Config, v volumeIdentity) (fsservice.Config, error) {
 	if n == nil {
 		return serviceConfig(v)
 	}
-	return nfsServiceConfig(v, n.budget)
+	fc, err := nfsServiceConfig(v, n.budget)
+	fc.DiskReserve = false // a repair opens no service and writes no new data
+	return fc, err
 }
 
 // keptStore opens the data root of the store that workspaces/REUSE names; without

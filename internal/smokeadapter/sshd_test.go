@@ -3,6 +3,7 @@ package smokeadapter
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -201,6 +203,26 @@ func TestRealSSHD(t *testing.T) {
 		if err != nil || !strings.Contains(string(r.Stdout), `"root": 7`) {
 			t.Fatalf("%s, %v", r.Stdout, err)
 		}
+	})
+	t.Run("names", func(t *testing.T) {
+		if runtime.GOOS != "linux" {
+			t.Skip("the guest's script")
+		}
+		root := filepath.Join(s.dir, "root")
+		if err := errors.Join(os.MkdirAll(root+"/step", 0o700), os.WriteFile(root+"/step/a b,c", []byte("xy"), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		out, err := s.transport(t, s.port, s.known).script(within(t, time.Minute), Guest, script{name: "names", body: namesBody, args: []string{root}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		list, err := readNames(out)
+		slices.SortFunc(list, func(a, b name) int { return strings.Compare(a.Path, b.Path) })
+		if err != nil || len(list) != 2 || list[0].Path != "step" || !list[0].Dir || list[1] != (name{"step/a b,c", false, 2}) {
+			t.Errorf("%+v, %v", list, err)
+		}
+		_, err = s.transport(t, s.port, s.known).script(within(t, time.Minute), Guest, script{name: "names", body: namesBody, args: []string{root + "/none"}})
+		wantRefused(t, err, "mounted root")
 	})
 	t.Run("the remote limit ends the command", func(t *testing.T) { s.outlastLimit(t) })
 	t.Run("lost connection", func(t *testing.T) { s.loseConnection(t) })

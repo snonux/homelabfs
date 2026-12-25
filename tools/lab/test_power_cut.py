@@ -266,6 +266,10 @@ class Scripts(Lab):
         self.assertIn('+ vm poweroff', self.ok(self.host('cut', pid, start)))
         self.assertEqual((self.pid('hfs-test0'), self.calls()), (pid, ['start hfs-test0']))
         self.host('cut', pid, start, 'apply')
+        # The call returns before the killed process has ended; the window waits for that too (guests_gone).
+        end = time.monotonic() + 60
+        while self.pid('hfs-test0') and time.monotonic() < end:
+            time.sleep(0.05)
         self.assertEqual((self.pid('hfs-test0'), self.calls()[-1]), ('', 'poweroff -f hfs-test0'))
         self.assertTrue(self.pid('rocky'))
 

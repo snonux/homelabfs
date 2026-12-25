@@ -5,11 +5,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
 
+	"git.buetow.org/homelabfs/internal/fencebroker/brokershow"
 	"git.buetow.org/homelabfs/internal/fencebroker/sshexec"
 )
 
@@ -18,6 +20,15 @@ func main() {
 	defer cancel()
 	if err := sshexec.CLI(ctx, os.Args[1:], os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "hfs-fence:", err)
-		os.Exit(1)
+		os.Exit(exitCode(err))
 	}
+}
+
+// exitCode is 1 for each error, except that broker-show says with it what it found.
+func exitCode(err error) int {
+	var status brokershow.Status
+	if errors.As(err, &status) {
+		return status.ExitCode()
+	}
+	return 1
 }

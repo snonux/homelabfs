@@ -50,6 +50,33 @@ type endedRecord struct {
 	At   time.Time `json:"at"`
 }
 
+// readEnd reads the record of an end. A person may have written it (docs/Live-smoke-tests.md,
+// "After a kill"), so each member must be there: one that is left out says nothing.
+func readEnd(path string) (endedRecord, error) {
+	var r struct {
+		Sent *bool      `json:"sent"`
+		Exit *int       `json:"exit"`
+		Busy *bool      `json:"busy"`
+		At   *time.Time `json:"at"`
+	}
+	if err := labrunner.ReadJSON(path, &r); err != nil {
+		return endedRecord{}, err
+	}
+	var missing []string
+	for _, m := range []struct {
+		name  string
+		there bool
+	}{{"sent", r.Sent != nil}, {"exit", r.Exit != nil}, {"busy", r.Busy != nil}, {"at", r.At != nil}} {
+		if !m.there {
+			missing = append(missing, m.name)
+		}
+	}
+	if len(missing) != 0 {
+		return endedRecord{}, fmt.Errorf("%s does not say %s", filepath.Base(path), strings.Join(missing, ", "))
+	}
+	return endedRecord{Sent: *r.Sent, Exit: *r.Exit, Busy: *r.Busy, At: *r.At}, nil
+}
+
 const sentPrefix, endedPrefix, lockPrefix = "smoke-sent.", "smoke-ended.", "smoke-lock."
 
 // key names an attempt's two files. The first attempt has no number; the dot before
@@ -95,20 +122,23 @@ func (l ledger) admit(r sentRecord) (string, error) {
 	if err != nil {
 		return "", refused("operation record: %w", err)
 	}
-	names := map[string]bool{}
+	ends := map[string]endedRecord{}
 	for _, e := range entries {
-		names[e.Name()] = true
-	}
-	for name := range names {
-		if key, ok := strings.CutPrefix(name, sentPrefix); ok && strings.HasPrefix(key, l.volume+".") && !names[endedPrefix+key] {
-			return "", uncertain("the end of an earlier command is unknown: %s has no %s; nothing with effects is sent to this volume", name, endedPrefix+key)
+		key, ok := strings.CutPrefix(e.Name(), sentPrefix)
+		if !ok || !strings.HasPrefix(key, l.volume+".") {
+			continue
+		}
+		if ends[key], err = readEnd(filepath.Join(l.dir, endedPrefix+key)); err != nil {
+			return "", uncertain("the end of an earlier command is unknown, and nothing with effects is sent to this volume: %w", err)
 		}
 	}
 	r.Attempt = 1
-	for names[sentPrefix+l.key(r.Command, r.Attempt)] {
-		var last endedRecord
-		err := labrunner.ReadJSON(filepath.Join(l.dir, endedPrefix+l.key(r.Command, r.Attempt)), &last)
-		if err != nil || last.Sent && !last.Busy {
+	for {
+		last, ok := ends[l.key(r.Command, r.Attempt)]
+		if !ok {
+			break
+		}
+		if last.Sent && !last.Busy {
 			return "", refused("%s was sent already in step %s and is not sent again", r.Command, l.step)
 		}
 		if r.Attempt++; r.Attempt > maxAttempts {
@@ -136,8 +166,8 @@ func (l ledger) ended() (map[string]endedRecord, error) {
 		if !ok || !strings.HasPrefix(key, l.volume+".") {
 			continue
 		}
-		var end endedRecord
-		if err := labrunner.ReadJSON(filepath.Join(l.dir, endedPrefix+key), &end); err != nil {
+		end, err := readEnd(filepath.Join(l.dir, endedPrefix+key))
+		if err != nil {
 			return nil, uncertain("the end of an earlier command is unknown: %w", err)
 		}
 		all[strings.TrimSuffix(strings.TrimPrefix(key, l.volume+"."), ".json")] = end

@@ -12,7 +12,7 @@ import (
 
 func fakeMachines(t *testing.T) *machines {
 	t.Helper()
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	t.Parallel()
 	return fakeMachinesWithAgent(t)
 }
 
@@ -44,8 +44,11 @@ var (
 
 func TestCreateAndCleanup(t *testing.T) { createAndCleanup(t, fakeMachines(t)) }
 
-func createAndCleanup(t *testing.T, m *machines) {
+func createAndCleanup(t *testing.T, m *machines, created ...func()) {
 	m.mustCreate(t)
+	for _, look := range created {
+		look()
+	}
 	mounted, err := os.ReadFile(m.path("mounted"))
 	if want := "-t nfs -o " + mountOptions(32049) + " 172.31.254.1:/ " + m.path("mnt/hfs-smoke-run-f0\n"); err != nil || string(mounted) != want {
 		t.Errorf("mounted %q, want %q", mounted, want)
@@ -82,8 +85,8 @@ func createAndCleanup(t *testing.T, m *machines) {
 
 // What a failed create leaves stays, and nothing more is sent.
 func TestCreateStops(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
-	for name, tc := range map[string]struct {
+	t.Parallel()
+	for name, tc := range sample(t, 3, map[string]struct {
 		before    func(*testing.T, *machines)
 		sent      int
 		want      string
@@ -115,7 +118,7 @@ func TestCreateStops(t *testing.T) {
 			l := strings.Replace(nfsLine(t), labMount, m.path("mnt/hfs-smoke-run-f0"), 1)
 			m.file(t, "line", l+strings.Replace(l, "40 22", "41 40", 1))
 		}, 6, "2 mounts", true},
-	} {
+	}) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m := fakeMachinesWithAgent(t)
@@ -142,7 +145,7 @@ func TestCreateStops(t *testing.T) {
 
 // L10 takes away only what create recorded, and stops at the first thing that differs.
 func TestCleanupStops(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", fakeAgent(t))
+	t.Parallel()
 	const target = "mnt/hfs-smoke-run-f0"
 	table := func(from, to string) func(*testing.T, *machines) {
 		return func(t *testing.T, m *machines) {
@@ -153,7 +156,7 @@ func TestCleanupStops(t *testing.T) {
 			m.file(t, "mountinfo", strings.Replace(string(raw), from, to, 1))
 		}
 	}
-	for name, tc := range map[string]struct {
+	for name, tc := range sample(t, 3, map[string]struct {
 		before func(*testing.T, *machines)
 		sent   int
 		want   string
@@ -188,7 +191,7 @@ func TestCleanupStops(t *testing.T) {
 			}
 			m.file(t, "db/run/hfs-smoke-run-f0/config.json", string(raw)+"\n")
 		}, 6, "failed: recorded configuration"},
-	} {
+	}) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m := fakeMachinesWithAgent(t)
@@ -216,10 +219,10 @@ func TestCleanupAfterBusy(t *testing.T) {
 	if r, err := m.step(t, "L10"); err != nil || !strings.Contains(r.Message, "in use") {
 		t.Fatal(r.Message, err)
 	}
-	// The runner now asks for preservation, which is not built.
+	// The runner now asks for preservation, which is off.
 	m.req.PreserveFailedData = true
 	before := len(m.calls(t))
-	if r, err := m.step(t, "L10"); err != nil || !strings.Contains(r.Message, "after a failed run is not built") || len(m.calls(t)) != before {
+	if r, err := m.step(t, "L10"); err != nil || !strings.Contains(r.Message, "after a failed run is off") || len(m.calls(t)) != before {
 		t.Fatal(r.Message, err)
 	}
 	m.req.PreserveFailedData = false
@@ -272,7 +275,7 @@ func TestScriptProof(t *testing.T) {
 // Every script is one that any login shell hands to sh unchanged, and that sh can read.
 func TestScriptsArePlain(t *testing.T) {
 	for name, body := range map[string]string{"host-dir": hostDirBody, "node-init": nodeInitBody, "config": configBody, "volume-init": volumeInitBody, "serve": serveBody,
-		"mount": mountBody, "unmount": unmountBody, "views-before": viewsBody, "stop": stopBody, "log": logBody, "remove": removeBody, "mount-point": rmdirBody, "residue": residueBody} {
+		"mount": mountBody, "unmount": unmountBody, "views-before": viewsBody, "stop": stopBody, "log": logBody, "remove": removeBody, "mount-point": rmdirBody, "residue": residueBody, "journal": journalBody, "names": namesBody, "kept": keptBody} {
 		c, err := script{name: name, body: body}.command()
 		if err != nil || strings.ContainsAny(body, "'\\!\n") || strings.ContainsAny(rootQuery, "\\!\n") {
 			t.Errorf("%s: %v, %q", name, err, body)

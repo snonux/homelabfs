@@ -102,7 +102,7 @@ func newTxnRecovery(t *testing.T, seed uint64, class txnClass, ordinary string, 
 
 // survey builds the verified survey of the transaction chain and selects it.
 func (r *txnRecovery) survey() (selection.Decision, selection.TxnDecision, []selection.TxnPhase) {
-	in := selection.Input{Frontier: selection.Frontier{Basis: selection.FrontierSealedLedger}}
+	in := selection.Input{Frontier: selection.Frontier{Basis: selection.FrontierSealedLedger}, Admitted: r.tw.Authority.Admitted}
 	_, frames, err := r.x.Seq.Graph()
 	if err != nil {
 		r.t.Fatalf("ledger: %v", err)
@@ -114,6 +114,7 @@ func (r *txnRecovery) survey() (selection.Decision, selection.TxnDecision, []sel
 			through[ref.Stream] = ref
 		}
 	}
+	in.Disks = append(in.Disks, sealedDisk(r.x.launches[NodeA], r.x.Seq.Issued()))
 	for _, ref := range r.x.Seq.Issued() {
 		rec, err := record.DecodeNormal(frames[ref])
 		if err != nil {
@@ -146,6 +147,7 @@ func (r *txnRecovery) survey() (selection.Decision, selection.TxnDecision, []sel
 func (r *txnRecovery) surveyOrigin(in *selection.Input, n Node, cover func(record.NormalRef)) {
 	l := r.x.launches[n]
 	state := uint8(2)
+	var refs []record.NormalRef
 	for _, raw := range r.x.logs[n].durable {
 		rec, err := record.DecodeNormal(raw)
 		if err != nil {
@@ -156,6 +158,7 @@ func (r *txnRecovery) surveyOrigin(in *selection.Input, n Node, cover func(recor
 			r.t.Fatalf("journal of %s: %v", n, err)
 		}
 		cover(ref)
+		refs = append(refs, ref)
 		switch p := rec.Payload.(type) {
 		case record.OriginChoice:
 			in.Choices, state = append(in.Choices, selection.ChoiceOf(ref, p)), 3
@@ -163,6 +166,7 @@ func (r *txnRecovery) surveyOrigin(in *selection.Input, n Node, cover func(recor
 			in.Results = append(in.Results, selection.ResultOf(ref, p))
 		}
 	}
+	in.Disks = append(in.Disks, sealedDisk(l, refs))
 	var issued uint64
 	for _, g := range in.Grants {
 		if g.Origin == l {

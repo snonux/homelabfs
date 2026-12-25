@@ -75,6 +75,7 @@ type VolumeInput struct {
 	Retention       *RetentionSource
 	JournalsLeft    *JournalsLeft // nil without delivery between the nodes
 	Placement       *PlacementSource
+	Usage           admin.Usage // a nil member is not known
 }
 
 // FrontierSource is the node's NormalFrontier records of the volume, the
