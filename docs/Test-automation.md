@@ -431,8 +431,10 @@ HFS_ZFS_FULL=POOL/el5 ./daemoncli.test -test.run '^TestZFSFullDatasets$' -test.v
 Thirteen cases run side by side, each with its own quota (96 to 192 MiB), records of 128 KiB and
 no compression: empty files, 4 KiB, both with names of 250 bytes, 4 MiB, 20 MiB, 4 MiB with records
 of 8 KiB, 16 KiB and 1 MiB, two with `copies=2`, two with a snapshot. Each fills its volume until a file is refused, opens it again on
-the full dataset, reads all back and prints a table of used bytes and bounds. It took a minute and
-a half on tmpfs. It destroys nothing; its log names the one dataset to destroy afterwards.
+the full dataset, reads all back and prints a table of used bytes and bounds. Then it starts the
+volume twice more, which works only if each start removes the
+[older workspace](spec/Durability/06-old-workspaces.md); with a snapshot or `copies=2` a refusal is only told. It took two
+minutes on tmpfs. It destroys nothing; its log names the one dataset to destroy afterwards.
 
 It fails if a file is not as it was acknowledged, if a start is refused, or if a line passes its
 bound: "sums are over" means that the reserve did not hold; "the sums hold here" that a single

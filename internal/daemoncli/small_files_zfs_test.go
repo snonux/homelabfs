@@ -20,6 +20,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/nfsbudget"
+	"git.buetow.org/homelabfs/internal/oldspace"
 	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -195,6 +196,7 @@ func fillSmallFiles(t *testing.T, dir string, tc smallCase, settle time.Duration
 	if v.beforeStart != nil {
 		v.beforeStart()
 	}
+	remark := v.keepOld()
 	low, stop := v.watch()
 	l, err := v.tryOpen()
 	stop()
@@ -210,6 +212,62 @@ func fillSmallFiles(t *testing.T, dir string, tc smallCase, settle time.Duration
 		return
 	}
 	v.report(full, v.usage(frames), started, *low)
+	remark()
+	v.opensOnAndOn()
+}
+
+// keepOld takes the marker of every workspace away, so that the start that is measured removes
+// none and gives no space back. The function that it returns puts them back.
+func (v *smallVolume) keepOld() (remark func()) {
+	v.t.Helper()
+	root, err := vfs.NewOS(v.t.Context(), workspacesDir(v.c))
+	if err != nil {
+		v.t.Fatal(err)
+	}
+	v.t.Cleanup(func() { _ = root.Close() })
+	ids := workspacesOf(v.t, v.c)
+	for _, id := range ids {
+		if err := oldspace.Unmark(v.t.Context(), root, id); err != nil {
+			v.t.Fatal(err)
+		}
+	}
+	return func() {
+		v.t.Helper()
+		for _, id := range ids {
+			if err := oldspace.Mark(v.t.Context(), root, v.c.VolumeID, id); err != nil {
+				v.t.Fatal(err)
+			}
+		}
+	}
+}
+
+// opensOnAndOn starts the full volume twice more (task fl5). The first of these finds two
+// workspaces and room for none, so it must remove the older one and wait for its space, which
+// a snapshot does not give back.
+func (v *smallVolume) opensOnAndOn() {
+	v.t.Helper()
+	for i := range 2 {
+		begin, before := time.Now(), v.free()
+		l, err := v.tryOpen()
+		if err != nil && (v.snapshot || v.uncovered) {
+			v.t.Logf("start %d more was refused, as a snapshot or copies allow: %v", i+1, err)
+			return
+		}
+		if err != nil {
+			v.t.Fatalf("start %d more on the full dataset: %v", i+1, err)
+		}
+		took := time.Since(begin)
+		l.old.work.Wait()
+		removed, kept := l.old.counts()
+		if i == 1 {
+			v.readAll(l)
+		}
+		v.close(l)
+		if removed == nil || *removed == 0 || *kept != 0 || len(workspacesOf(v.t, v.c)) != 1 {
+			v.t.Fatalf("start %d more: %v removed, %q are there", i+1, removed, workspacesOf(v.t, v.c))
+		}
+		v.t.Logf("start %d more took %v with %d bytes free before it, and %d older workspaces were removed", i+1, took.Round(time.Millisecond), before, *removed)
+	}
 }
 
 // failed tells what had no room, and shows that all data is there once there is some.

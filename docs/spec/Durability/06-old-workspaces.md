@@ -71,7 +71,8 @@ that stays, with the reason. `nfs-status` has `old_workspaces_removed` (by this 
 
 ## Not done
 
-- Not run on ZFS or on the lab. The tests ran on tmpfs, ext4 or a model.
+- Not run on ZFS or on the lab. The tests ran on tmpfs, ext4 or a model. `TestZFSFullDatasets` has it
+  now: two more starts on each full dataset ([how](../../Test-automation.md#small-files-on-a-full-zfs-dataset-task-el5)).
 - **Workspaces from before this change stay**, because nothing says what they are. A volume that is
   full of them still needs more quota.
 - One workspace of a failure takes the room of the next start on a full volume, as before.
