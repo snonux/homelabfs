@@ -1,7 +1,8 @@
 package receiver
 
 // Fourth review of cl5 (REVIEW-cl5.md, part 4): attacks on the noting that is whole, the cure of M1.
-// The names with N and a number are findings and red.
+// The names with N and a number were findings and red; they are cured (N1: the unlisted own journals are noted
+// first; N2: a new copy repeats the whole noting; N3: one rule for what is own) and stay as the tests of the cures.
 
 import (
 	"errors"

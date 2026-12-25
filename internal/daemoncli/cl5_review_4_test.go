@@ -12,7 +12,7 @@ import (
 // journal 202 of B is listed. B's next journal has no note, and A's frame 2 names it. B's disk then loses the note of
 // 202 and its copy of A's journal, whose frame 6 B had synced. The noting that finishes the notes, which a start runs
 // first, is cut off. In the places where it has written the note of 202 again and not yet the one of
-// the other, B's word is taken, and frame 6 is set aside.
+// the other, B's word was taken, and frame 6 was set aside. Cured: the noting writes the note of the other journal first.
 func TestRcl5dN1_ASecuredFrameIsSetAside(t *testing.T) {
 	s := newCatchUpCluster(t)
 	listed := s.writeEarlier(1, uuidN(202), 5)

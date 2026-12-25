@@ -65,13 +65,28 @@ func (r *Receiver) noteAll(ctx context.Context, text string, more ...record.Orig
 	if err != nil {
 		return err
 	}
+	if err := r.ownTree(ctx); err != nil {
+		return err
+	}
 	listed, err := r.readNotedOwn(ctx)
 	if err != nil {
 		return err
 	}
 	streams = slices.AppendSeq(append(append(streams, more...), listed...), maps.Keys(r.streams)) // also one whose directory is gone
 	streams = slices.AppendSeq(streams, maps.Keys(r.departed))
-	slices.SortStableFunc(streams, func(x, y record.OriginStream) int { return cmp.Compare(btoi(!r.own(x)), btoi(!r.own(y))) })
+	// First the own journals that the list does not name, then those that it names, then the rest.
+	// A listed journal whose note is gone is the only sign of a later loss; it must stay until
+	// each journal that could prove falsely has its note (REVIEW-cl5.md, N1).
+	rank := func(s record.OriginStream) int {
+		switch {
+		case !r.own(s):
+			return 2
+		case slices.Contains(listed, s):
+			return 1
+		}
+		return 0
+	}
+	slices.SortStableFunc(streams, func(x, y record.OriginStream) int { return cmp.Compare(rank(x), rank(y)) })
 	for _, s := range streams {
 		if err := r.writeLossNote(ctx, s, text); err != nil {
 			return err
@@ -80,16 +95,22 @@ func (r *Receiver) noteAll(ctx context.Context, text string, more ...record.Orig
 	return r.writeNotedOwn(ctx, listed)
 }
 
-func btoi(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
-// own: s is a journal of this node.
+// own: s is a journal of this node, or of a node that has a journal in the own tree: the scan
+// of the repair takes every journal there as own, and all have one rule (REVIEW-cl5.md, N3).
 func (r *Receiver) own(s record.OriginStream) bool {
 	return s.Origin == r.cfg.Self.Node || r.ownToo[s.Origin]
+}
+
+// ownTree reads whose journals the own tree has.
+func (r *Receiver) ownTree(ctx context.Context) error {
+	here, err := r.streamsBelow(ctx, originRoot, nil)
+	if r.ownToo == nil {
+		r.ownToo = map[record.UUID]bool{}
+	}
+	for _, s := range here {
+		r.ownToo[s.Origin] = true
+	}
+	return err
 }
 
 // ErrNotingUnfinished: the notes of a loss on this disk are not whole and could not be made
@@ -170,7 +191,7 @@ func (r *Receiver) writeNotedOwn(ctx context.Context, listed []record.OriginStre
 // that the list names is gone), every journal on the disk is noted and the list is written.
 func (r *Receiver) finishNoting(ctx context.Context) error {
 	noted, err := r.streamsBelow(ctx, lostRoot, nil)
-	if err != nil {
+	if err = errors.Join(err, r.ownTree(ctx)); err != nil {
 		return fmt.Errorf("%w: %w", ErrNotingUnfinished, err)
 	}
 	listed, err := r.readNotedOwn(ctx)
@@ -325,8 +346,8 @@ func (r *Receiver) noteOpened(ctx context.Context, c *copyState) error {
 	if last := c.lostBehind(); last > 0 {
 		return r.noteLoss(ctx, c, last)
 	}
-	if r.doubt {
-		if err := r.writeLossNote(ctx, c.stream, doubtText); err != nil {
+	if r.doubt { // the whole noting again: the first one can have failed, and one note alone would look whole (REVIEW-cl5.md, N2)
+		if err := r.noteAll(ctx, doubtText, c.stream); err != nil {
 			return c.unnoted(err)
 		}
 	}
@@ -343,18 +364,8 @@ const shortMark = "short"
 // then, last, mark beside the note of s. So whoever finds the mark knows that all the notes
 // are durable. It returns the journals that have a note now.
 func MarkLost(ctx context.Context, backend segment.Backend, s record.OriginStream, text string, mark []byte) ([]record.OriginStream, error) {
-	r := &Receiver{cfg: Config{Backend: backend}, noted: map[record.OriginStream]bool{}, ownToo: map[record.UUID]bool{}}
-	// Whose disk this is: the node of the journals in the own tree, or of s if that tree is gone.
-	here, err := r.streamsBelow(ctx, originRoot, nil)
-	if err != nil {
-		return nil, err
-	}
-	for _, own := range here {
-		r.ownToo[own.Origin] = true
-	}
-	if len(here) == 0 {
-		r.ownToo[s.Origin] = true
-	}
+	// Whose disk this is: the node of the journals in the own tree (noteAll reads it), and of s, which the caller checked.
+	r := &Receiver{cfg: Config{Backend: backend}, noted: map[record.OriginStream]bool{}, ownToo: map[record.UUID]bool{s.Origin: true}}
 	if err := r.noteAll(ctx, text, s); err != nil {
 		return nil, err
 	}

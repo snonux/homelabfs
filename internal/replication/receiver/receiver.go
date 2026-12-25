@@ -190,7 +190,7 @@ type Receiver struct {
 	kept      []KeptAside
 	noted     map[record.OriginStream]bool // the note of a loss is durable (lostnote.go)
 	doubt     bool                         // see NoteDoubt
-	ownToo    map[record.UUID]bool         // MarkLost, which has no Config.Self: the node of this disk
+	ownToo    map[record.UUID]bool         // the nodes with a journal in the own tree; MarkLost: and of the marked journal
 }
 
 // Open re-derives every copy and checkpoint from durable state alone: it
