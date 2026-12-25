@@ -2,6 +2,7 @@ package normalnode
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -49,6 +50,10 @@ func (s *roleState) originSession(hash record.Hash) (fsapi.UUID, bool) {
 	return s.origin.session, true
 }
 
+// errOwnStale refuses a handed-over message that was made in another session than the one
+// that A's origin has now. The worker drops it (SessionCarrier.handOwn).
+var errOwnStale = fmt.Errorf("%w: a message of A to itself that is not of the session of its origin", ErrNotReady)
+
 // admitOwn admits a handed-over message: its header is the one of A to itself now, and the
 // session of A's origin with B is READY. So an own write lives and ends with that session,
 // as the write of another origin does with its session with A.
@@ -56,7 +61,7 @@ func (r *Replication) admitOwn(header record.ControlHeader) (*closure, *origin.O
 	r.mu.Lock()
 	want, err := r.ownHeaderLocked()
 	if err == nil && header != want {
-		err = fmt.Errorf("%w: a message of A to itself that is not of the session of its origin", ErrNotReady)
+		err = errOwnStale
 	}
 	if err == nil {
 		if bound, ok := r.sessions[want.Session]; !ok || !bound.ready || bound.peer != r.authority.OwnerPartner {
@@ -120,22 +125,19 @@ func (r *Replication) ownControl(ctx context.Context, c record.NormalControl) er
 	return fmt.Errorf("normalnode: control %T of A to itself is not routed: %w", c.Payload, fsapi.Unsupported)
 }
 
-// ownData routes a handed-over creator frame: A's grant or certificate, to A's origin.
-func (r *Replication) ownData(ctx context.Context, frame []byte) error {
+// ownData routes a handed-over creator frame: A's grant or certificate, to A's origin. header
+// is the one of A to itself when the frame was handed over.
+func (r *Replication) ownData(ctx context.Context, header record.ControlHeader, frame []byte) error {
+	_, o, err := r.admitOwn(header) // first: a frame of a session that ended is not looked at
+	if err != nil {
+		return err
+	}
 	ref, err := record.NormalReference(frame)
 	if err != nil {
 		return err
 	}
 	if ref.Kind != record.NormalGrantKind && ref.Kind != record.NormalSelectionKind {
 		return fmt.Errorf("normalnode: DATA kind %d of A to itself is not routed: %w", ref.Kind, fsapi.Unsupported)
-	}
-	header, err := r.ownHeader()
-	if err != nil {
-		return err
-	}
-	_, o, err := r.admitOwn(header)
-	if err != nil {
-		return err
 	}
 	return toOrigin(ctx, o, ref.Kind, frame)
 }
@@ -236,4 +238,50 @@ func (c *closure) keepOwn(own [][]byte, target record.NormalRef) (found []byte, 
 		}
 	}
 	return found, nil
+}
+
+// ownWait says that the slot of an own write of A is open and nobody in this process can end
+// it (part 8 of the transactions, item 6). Only A's own origin has its choice and its
+// result; if A has none under this authority, or it is gated for good, the slot stays open
+// until a new authority. An origin that is away is not that: it returns with its next
+// session. It is an errHeld, as the wait of a transaction is.
+type ownWait struct {
+	authority record.Hash
+	slot      record.OrderedSlot
+	why       error // what gates the origin, or nil: A has none
+}
+
+func (w *ownWait) Error() string {
+	why := "A has no origin under this authority that holds its grant"
+	if w.why != nil {
+		why = fmt.Sprintf("A's own origin is gated for good (%v)", w.why)
+	}
+	return fmt.Sprintf("WAITING(restart): slot %d of authority %x is open for a write of A's own, and %s. "+
+		"Only that origin could choose for it, so A grants nothing more under this authority, to itself or to another node, and this never ends by itself. "+
+		"Start the node again: a new authority then decides the slot from the disks",
+		w.slot.Serial, w.authority[:6], why)
+}
+
+func (w *ownWait) Unwrap() error { return errHeld }
+
+// ownWait is the ownWait of the installed closure, or nil. It reads what the last look at
+// the holder noted (closure.checkHolder), and waits for no step of A and for no handler.
+func (s *roleState) ownWait(authority record.Hash) *ownWait {
+	s.mu.Lock()
+	c, o := s.closure, s.origin
+	s.mu.Unlock()
+	if s.cfg.runs == nil || c == nil || c.hash != authority {
+		return nil
+	}
+	h := c.hold.open.Load()
+	if h == nil || h.Launch != s.local {
+		return nil
+	}
+	if o == nil || o.hash != authority {
+		return &ownWait{authority: authority, slot: h.Slot}
+	}
+	if why := o.origin.Blocked(); why != nil && !errors.Is(why, origin.ErrAway) {
+		return &ownWait{authority: authority, slot: h.Slot, why: why}
+	}
+	return nil
 }

@@ -20,7 +20,8 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
    - *Part 2, A's end (built, off):* item 6. A's own origin talks to A's Machine in the same process, the
      Machine is fed with B's acceptances, and the origin gets its reply. No daemon makes a write of A's own
      yet (item 6).
-   - *Part 3, the recovery (text only):* a chain with an ordinary write is read by `Recover` (part 5, slice 5).
+   - *Part 3, the recovery (text only, [part 9](09-one-order-own-writes-recovery.md)):* a chain with an own
+     write is read by `Recover` (part 5, slice 5); it has Q1 and P3 of the review of part 2.
      Until then item 5 holds.
 2. **What B takes, and from whom.** Only on a READY session with A, from A's launch, under the authority that
    is installed, and only if B has runs. Everything else is refused as before.
@@ -74,7 +75,7 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
      nothing, as it does nothing else without its right (Takeover part 14, item 4 of "B"); a B that was
      sealed meanwhile forgets nothing either. So what a drained or a sealed B holds does not change behind
      the drain or the seal, a slot is in the role or in the receipts and never in both, and a seal gives
-     each frame once (Q1 of the review of part 2; the rules of part 3 name it too).
+     each frame once (Q1 of the review of part 2; [part 9](09-one-order-own-writes-recovery.md), item 3).
    - *What stays of a released slot.* Its choice, for the seal, and B's three answers, so that a repeat of
      the fragment, the choice or the result gets the answer that B gave, byte for byte. That is a few hundred
      bytes for each slot, kept for the life of the process, as the phase role keeps its work. B keeps at most
@@ -113,6 +114,24 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
      session and is withdrawn with it, as the request of another origin is with its session. A message whose
      step fails ends that session, as a carried one would end its own; the origin then goes on with the next
      session as every origin does (it cancels a request without a grant and sends its own frames again).
+   - *A handed-over message belongs to the session in which it was made* (H1 of the review of part 2). Each
+     one, a control body, a grant or a certificate, carries the header of A to itself of the moment in which
+     it was put into the queue. It is taken only if that is still the header of now. One of a session that
+     ended is dropped: it is not taken under the next session, and it ends no session, for its own has ended
+     and the next one did nothing. The origin sends again on the next session what it needs, as after every
+     lost session. A step that fails for a message of the session of now ends that session, as before.
+   - *A's own origin lives as long as A's closure* (A1 of the review of part 2). The slot of an own write is
+     in A's Machine, and what can end it, the choice and the result, is in A's own origin. So the two are
+     kept and let go together: a second install of the same authority on A keeps the closure, the Machine and
+     the own origin with its operations, where it built a new origin before, which knew nothing of the open
+     slot. The sessions of A ended with the install, so the origin is away, and on the next READY session
+     with B it returns and sends again, as after every lost session. An install of another authority lets
+     both go; then the recovery decides (item 5). The origin of a node that is not A is built anew at each
+     install, as before.
+   - *`RestartWait` names an own slot that nobody in this process can end:* the Machine's open slot is of A's
+     own launch, and A has no origin that holds its grant, or that origin is gated for good (not: away). It
+     says which slot, and that only a new start and a new authority end it. With the rule above no path
+     known leads there; it is the name for one that is not known.
    - *B's acceptances feed the Machine.* B's `PREPARED_ACCEPT`, `COMMIT_ACCEPT` and `RESULT_ACCEPT` go to
      A's origin first, as before. Then A keeps the frame as evidence, with the origin's own fragment, choice
      and result, which it reads from the origin and not from the wire. `COMMIT_ACCEPT` gives the Machine the
