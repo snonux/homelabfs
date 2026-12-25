@@ -143,7 +143,7 @@ func TestReviewFenceAtAnyMoment(t *testing.T) {
 		if err := os.Remove(filepath.Join(r.file.Dir, killedFile)); err != nil && !os.IsNotExist(err) {
 			t.Fatal(err)
 		}
-		s := supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"=100ms")
+		s := supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"="+restartProbe)
 		pid := s.want("serving", "").PID
 		g := r.guest()
 		kill(t, pid)
@@ -178,7 +178,7 @@ func TestReviewFenceAtAnyMoment(t *testing.T) {
 // restarted daemon has proven itself. The new stage is served, and the restart stays spent.
 func TestReviewNewStageWhileProving(t *testing.T) {
 	r := restartRig(t)
-	s := supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"=100ms")
+	s := supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"="+restartProbe)
 	pid := s.want("serving", "").PID
 	stage := r.ready().Stage.Generation
 	kill(t, pid)

@@ -283,7 +283,7 @@ func TestSuperviseVerdict(t *testing.T) {
 	r := etcdRig(t)
 	r.c.NFSRestartAfterKill = true
 	writeAllOrigin(t, r.config, r.c)
-	s := supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"=100ms")
+	s := supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"="+restartProbe)
 	pid := s.want("serving", "").PID
 	r.stage()
 	g := r.guest()
