@@ -292,6 +292,25 @@ class Holds(Rig):
         self.assertEqual([l for l in lines if '--apply' in l or not re.fullmatch(
             r"f3\t(doas -n /bin/sh -s( -- (create|verify|dry-run|status)( [a-z0-9 -]+)?)?)|\S*rocky\S*\tbash -s( -- (status|lan-check|pin-check|left|prep-net)( [a-z0-9 -]+)?)?", l)], [])
 
+    def test_d5_with_the_values_and_zrepl_of_today(self):
+        """The values of B4 to B6 are not set and a job covers zroot: check ends with STOP for B4, B5, B6 and B11 and no other,
+        prepare's dry run with status 1; state, texts, dry-net and cleanup's dry run are as good as with them."""
+        self.back('planned')
+        for f in ('plan.json', 'plan.sha256'):
+            (self.e / f).unlink()
+        shutil.rmtree(self.e / 'reviewed')
+        self.values(HOMELABFS_COMMIT=None, HOMELABFS_SHA256=None, FULL_SUITE_COMMAND=None, SMOKE_GATE=None)
+        self.plan()
+        z = self.t / 'f3root/usr/local/etc/zrepl'
+        z.mkdir(parents=True)
+        (z / 'zrepl.yml').write_text('jobs:\n- name: s\n  type: snap\n  filesystems:\n    "zroot<": true\n')
+        self.assertEqual(self.check().bad, {'B4', 'B5', 'B6', 'B11'})
+        for args, rc, last in ((('prepare',), 1, 'RESULT DRY RUN prepare'), (('cleanup',), 3, 'RESULT DRY RUN cleanup'), (('state',), 0, 'RESULT FIRST state'),
+                               (('texts',), 0, 'RESULT READ texts'), (('dry-net',), 0, 'RESULT PASS dry-net'), (('dry-dataset',), 1, 'RESULT STOP dry-dataset')):
+            p = self.act(*args)
+            self.assertEqual((p.returncode, p.last[:len(last)]), (rc, last), p.stdout + p.stderr)
+        self.assertEqual(self.journal(), [])
+
     def recorded(self, wrap):
         """Runs D5; each text as sent also runs for real, unchanged, on recorders of every changing command, through WRAP."""
         rec = self.t / 'rec'
