@@ -390,12 +390,28 @@ class Played(ws.Rig):
         self.assertRegex(p.stdout, r'another driver holds \S+ \(.*\): look acts without it')
         self.assertEqual(('intent end-volume' in self.journal(), self.f3(VOL + '/failed').exists()), (True, True), p.stdout)
 
-    @open_finding
     def test_F10_watch_starts_nothing_while_another_run_owes(self):
         self.prepared()
         self.lock.write_text(self.lock.read_text() + 'owes a cleanup: canary-20261201-r1, log %s/journal\n' % (self.t / 'ev/20261201-canary-r1'))
         p = self.act('watch', '--apply')
         self.assertEqual((p.returncode, p.changing), (2, []), p.stdout)
+        self.assertIn('another run owes its end (the lines above): watch starts nothing', p.stderr)
+
+    def test_F10_watch_reads_swap_and_rocky_again(self):
+        """prepare may be long ago: B9 and B10 must be true again before a daemon starts."""
+        self.prepared()
+        self.save('prepared')
+        for key, old, new, said in (('f3', '== swap\nDevice', '== swap\nNo swap', 'B10 NOT TRUE'), ('rocky-iormesh', 'iormesh-check: clean', 'iormesh-check: NOT clean', 'B9 NOT TRUE')):
+            with self.subTest(said):
+                self.back('prepared')
+                self.change(key, old, new)
+                p = self.act('watch', '--apply')
+                self.assertEqual((p.returncode, p.changing), (1, []), p.stdout)
+                self.assertIn(said, p.stdout)
+                self.assertRegex(p.last, '^RESULT STOP watch: a point is not true .*no daemon was started')
+                self.assertFalse(ws.Rig.serving(self)[0] or 'intent daemon' in self.journal())
+                self.good(key)
+                self.assertEqual(self.act('watch', '--apply').returncode, 0)  # nothing was begun: watch may run when the point is true
 
     @open_finding
     def test_F11_a_cut_start_of_the_watcher_is_not_known(self):

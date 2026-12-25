@@ -154,6 +154,22 @@ watch_dry() {
 	return 3
 }
 
+# still_true: prepare may be long ago. Both hosts are read again, and B9 (only
+# Rocky runs, iormesh is clean) and B10 (swap 0, a young bhyve, room) must be
+# true before a daemon starts (review 5, F10).
+still_true() {
+	local b why bad=0 l
+	reads_dir watch-check
+	read_hosts
+	for b in B9 B10; do
+		if why=$("point_$b" 2>&1) && [ -z "$why" ]; then continue; fi
+		bad=1
+		say "$b NOT TRUE"
+		while IFS= read -r l; do say "  $b: $l"; done <<<"${why:-no reason was given: it counts as not true}"
+	done
+	return "$bad"
+}
+
 plan_field() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$E/plan.json" "$1" 2>/dev/null; }
 
 canary_watch() {
@@ -166,6 +182,11 @@ canary_watch() {
 	STEPS=$E/watch
 	dlog_on
 	canary_lock
+	if ! still_true; then
+		canary_end
+		say "RESULT STOP watch: a point is not true (above); no daemon was started. When it is true: watch again, or: $(way_out)"
+		return 1
+	fi
 	watch_steps || rc=$?
 	canary_end
 	case $rc in

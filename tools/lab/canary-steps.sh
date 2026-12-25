@@ -222,13 +222,14 @@ cstep() {
 canary_lock() {
 	# shellcheck disable=SC2034 # note_lock's and undo_command's
 	local FRUN=$RUN LOCK_LOG=$E/journal CHECKOUT=${RESULTS%/docs/lab/results} REPO=${RESULTS%/docs/lab/results} undo='' debts
-	[ "$ACTION" = prepare ] || undo=1
-	[ -n "$undo" ] || [ -e "$LOCK" ] || die "no record of a driver of this user ($LOCK is missing): a run elsewhere would not be seen (B8). prepare starts nothing"
+	# watch starts a daemon: as prepare, it starts nothing while another run owes (review 5, F10).
+	case $ACTION in prepare | watch) ;; *) undo=1 ;; esac
+	[ -n "$undo" ] || [ -e "$LOCK" ] || die "no record of a driver of this user ($LOCK is missing): a run elsewhere would not be seen (B8). $ACTION starts nothing"
 	take_lock
 	debts=$(owing)
 	if [ -n "$debts" ]; then
 		say "$debts"
-		[ -n "$undo" ] || die "another run owes its end (the lines above): prepare starts nothing"
+		[ -n "$undo" ] || die "another run owes its end (the lines above): $ACTION starts nothing"
 	fi
 	# shellcheck disable=SC2119 # not its end: that is canary_end's
 	note_lock || [ -n "$undo" ] || die "cannot write $LOCK"
