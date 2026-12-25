@@ -365,6 +365,11 @@ func TestLook4d4gAPowerCutOnDisksThatKeepOrTear(t *testing.T) {
 // fragment, but a session still ends for other reasons. A's origin says that there is no
 // session, its slot stays as it is on the disk, and the next session gets all of it again;
 // now B takes it then.
+//
+// B answers the fragment before the session ends. If that answer reached A before the
+// session was closed there too, A's origin wrote its choice, and the slot was not Staged any
+// more (red under load in 783 of 4000 runs). The order is held, not a time: what B sends A
+// on this session waits until both ends have closed it, and is then of a session that ended.
 func TestLook4d4gTheSessionEndsBeforeAsDurable(t *testing.T) {
 	r := newRunWorldWith(t, 137, func(_ int, c *RoleConfig) {
 		c.planner = func(p *fsservice.LogicalPlanner) sequencer.Planner { return p } // an origin that resumes
@@ -378,6 +383,10 @@ func TestLook4d4gTheSessionEndsBeforeAsDurable(t *testing.T) {
 	}
 	id := r.net.b.sessions[[2]int{roleA, roleB}]
 	b := r.nodes[roleB].r
+	fromB := r.net.links[id][1]
+	fromB.mu.Lock()
+	fromB.live = false // B's answers wait
+	fromB.mu.Unlock()
 	var once sync.Once
 	r.net.refuse = func(f transport.Frame) error {
 		c, err := record.DecodeControl(f.Body)
@@ -400,6 +409,13 @@ func TestLook4d4gTheSessionEndsBeforeAsDurable(t *testing.T) {
 	}
 	r.nodes[roleA].r.CloseSession(id) // as the end of the connection does
 	r.net.settle()
+	if err := fromB.start(); err != nil { // B's answers come to a session that ended
+		t.Logf("what B sent on the ended session: %v", err)
+	}
+	r.net.settle()
+	if w.state() != origin.Staged {
+		t.Fatalf("with B's answer on the ended session the slot is %v", w.state())
+	}
 	r.net.open(roleA, roleB)
 	r.net.settle()
 	w.err = nil
