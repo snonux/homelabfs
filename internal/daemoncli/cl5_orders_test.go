@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/normalnode"
 )
 
 // REVIEW-cl5.md, K1: all orders of a loss on B, a mark on B, a start of the daemons, catching
@@ -28,6 +29,8 @@ type cl5Orders struct {
 	old, new [3]record.OriginStream
 	started  bool
 	reached  bool                      // A's third frame reaches B before the power goes
+	l1       bool                      // the losses and starts of TestCl5L1AllOrders
+	pending  bool                      // B's disk shows a loss that no daemon noted yet
 	synced   [3]map[record.UUID]uint64 // by node and journal: the highest frame it ever had synced
 	told     map[record.UUID]uint64    // by journal: the highest frame a client was told
 	half     map[record.UUID]bool      // by journal: its origin's disk has half a frame behind the whole ones
@@ -57,7 +60,7 @@ func (o *cl5Orders) state(left []string) (sum [sha256.Size]byte) {
 		}
 	}
 	steps := slices.Sorted(slices.Values(left))
-	h.Write(fmt.Append(nil, o.started, o.reached, o.synced, o.told, o.half, steps))
+	h.Write(fmt.Append(nil, o.started, o.reached, o.pending, o.synced, o.told, o.half, steps))
 	return [sha256.Size]byte(h.Sum(nil))
 }
 
@@ -107,8 +110,12 @@ func (o *cl5Orders) copyFrames(from, to int, stream record.OriginStream, through
 // had reached B, which synced it, and A's memory had told the client (the review's K1: A's disk
 // did not keep what it had sent). The others' reached nobody.
 func (o *cl5Orders) start() {
-	for m := range 3 {
-		o.new[m] = o.s.writeEarlier(m, uuidN(byte(220+m)), 2)
+	for _, m := range []int{1, 0, 2} {
+		if o.l1 && m != 1 {
+			o.new[m] = o.writeNaming(m, uuidN(byte(220+m)), o.new[1])
+		} else {
+			o.new[m] = o.s.writeEarlier(m, uuidN(byte(220+m)), 2)
+		}
 		j := o.new[m].Journal
 		o.synced[m][j], o.told[j] = 2, 2
 		o.s.tear(m, o.new[m], 3, nextFrame(o.s.t, o.new[m], 3), 150)
@@ -131,9 +138,49 @@ func (o *cl5Orders) journals(m int) []record.OriginStream {
 	return []record.OriginStream{o.old[m]}
 }
 
+// writeNaming begins a journal of daemon m with two frames, of which the second says that m has
+// the first frame of names, B's journal of the same start; and m does have it.
+func (o *cl5Orders) writeNaming(m int, journal record.UUID, names record.OriginStream) record.OriginStream {
+	o.s.t.Helper()
+	o.copyFrames(1, m, names, 1)
+	disk := o.s.disk(m)
+	defer func() { _ = disk.Close() }()
+	stream := o.s.stream(m, journal)
+	j, err := normalnode.NewSharedJournals(disk, retentionServeOptions.journals).Journal(o.s.t.Context(), stream)
+	if err != nil {
+		o.s.t.Fatal(err)
+	}
+	if err := appendFrame(o.s.t.Context(), j, uuidN(99)); err != nil {
+		o.s.t.Fatal(err)
+	}
+	raw, err := record.EncodeNormal(record.NormalRecord{Stream: stream, Sequence: 2, Operation: uuidN(102), Creator: record.Launch{Node: stream.Origin, Incarnation: uuidN(99)},
+		Payload: record.NormalFrontier{Stream: names, Received: 1, Durable: 1}})
+	if err != nil {
+		o.s.t.Fatal(err)
+	}
+	if _, err := j.Append(o.s.t.Context(), raw); err != nil {
+		o.s.t.Fatal(err)
+	}
+	return stream
+}
+
+// note: B's daemon sees a loss that its disk shows and notes every journal that the disk has, own
+// and copy, with the daemon's own code, which ends with the list of the noted own journals.
+// Without such a loss it notes nothing.
+func (o *cl5Orders) note() {
+	if !o.pending {
+		return
+	}
+	if !o.s.rcl5Note(1, o.old[1], -1) {
+		o.s.t.Fatal("the notes are not whole")
+	}
+	o.pending = false
+}
+
 // catchUp: every node gets the whole frames of every journal that its origin's disk has, also
 // of the journals that the daemons of the beginning wrote. Half a frame is not sent.
 func (o *cl5Orders) catchUp() {
+	o.note()
 	for m := range 3 {
 		frames, err := filepath.Glob(filepath.Join(o.root(m), "origin-v3", "*", "*", "*", "*", "*", "*", "*", "s*.hfsn"))
 		if err != nil {
@@ -175,6 +222,13 @@ func (o *cl5Orders) catchUp() {
 // lose: B's disk loses its last moment. Of each own journal the half frame and the last whole
 // one are gone, and every copy with its directory. The notes and the marks stay.
 func (o *cl5Orders) lose() {
+	if o.l1 { // the loss of L1: every copy with its directory, and nothing of B's own journals
+		if err := os.RemoveAll(filepath.Join(o.root(1), "replica-v3")); err != nil {
+			o.s.t.Fatal(err)
+		}
+		o.pending = true
+		return
+	}
 	for _, stream := range o.journals(1) {
 		last := o.whole(1, stream)
 		o.half[stream.Journal] = false
@@ -193,7 +247,7 @@ func (o *cl5Orders) lose() {
 // That it is refused is no fault.
 func (o *cl5Orders) mark() {
 	last := o.whole(1, o.old[1])
-	_, err := o.s.command(1, "journal-repair-tail", "--mark-lost", o.old[1].Journal.String(), "--ends-at", fmt.Sprint(last))
+	_, err := o.s.command(1, "journal-repair-tail", "--mark-lost", o.old[1].Journal.String(), "--ends-at", fmt.Sprint(last), "--no-longer-a-witness")
 	if err != nil && !errors.Is(err, ErrJournalRefused) {
 		o.s.t.Fatal(err)
 	}
@@ -265,7 +319,7 @@ func (o *cl5Orders) keep() (back func()) {
 			o.s.t.Fatal(err)
 		}
 	}
-	started, told, half, synced := o.started, cloneBook(o.told), cloneBook(o.half), [3]map[record.UUID]uint64{}
+	started, pending, told, half, synced := o.started, o.pending, cloneBook(o.told), cloneBook(o.half), [3]map[record.UUID]uint64{}
 	for m := range 3 {
 		synced[m] = cloneBook(o.synced[m])
 	}
@@ -285,7 +339,7 @@ func (o *cl5Orders) keep() (back func()) {
 			}
 			o.synced[m] = cloneBook(synced[m])
 		}
-		o.started, o.told, o.half = started, cloneBook(told), cloneBook(half)
+		o.started, o.pending, o.told, o.half = started, pending, cloneBook(told), cloneBook(half)
 	}
 }
 
@@ -354,6 +408,8 @@ func (o *cl5Orders) walk(done []string, left []string, orders *int) {
 			o.lose()
 		case "mark":
 			o.mark()
+		case "note":
+			o.note()
 		case "start":
 			o.start()
 		case "catch up":
@@ -379,7 +435,8 @@ func (o *cl5Orders) walk(done []string, left []string, orders *int) {
 	}
 }
 
-func TestCl5K1AllOrders(t *testing.T) {
+// cl5Base is three stopped nodes that each have all of an old journal of each.
+func cl5Base(t *testing.T) *cl5Orders {
 	o := &cl5Orders{s: newCatchUpCluster(t), told: map[record.UUID]uint64{}, half: map[record.UUID]bool{}}
 	for m := range 3 {
 		o.old[m] = o.s.writeEarlier(m, uuidN(byte(210+m)), 5)
@@ -394,19 +451,41 @@ func TestCl5K1AllOrders(t *testing.T) {
 		o.told[o.old[m].Journal] = 5
 	}
 	o.s.stop()
-	back := o.keep()
+	return o
+}
+
+// cl5AllOrders walks every order of steps twice, with A's third frame on B and without. The two
+// walks have a cluster each and run beside each other and beside the other tests that say so
+// (REVIEW-cl5.md, part 3: the same orders in less time).
+func cl5AllOrders(t *testing.T, l1 bool, steps []string, orders int) {
+	t.Parallel()
 	for _, reached := range []bool{true, false} {
-		back()
-		orders := 0
-		o.reached, o.planned, o.refused, o.seen, o.walked = reached, map[string]int{}, 0, map[[sha256.Size]byte]bool{}, 0
-		o.walk(nil, []string{"loss", "mark", "start", "catch up", "mark", "repair"}, &orders)
-		t.Logf("A's frame reached B: %v. %d orders over %d different states; repairs planned by node %v, refused %d", reached, orders, o.walked, o.planned, o.refused)
-		if t.Failed() {
-			return
-		}
-		// Without the frame at B there are honest repairs, of each node; with it there are none.
-		if honest := o.planned["A"] > 0 && o.planned["B"] > 0 && o.planned["C"] > 0; orders != 360 || o.refused == 0 || honest == reached {
-			t.Errorf("the test shows too little or too much: %d orders, planned %v, refused %d", orders, o.planned, o.refused)
-		}
+		t.Run(fmt.Sprintf("A's frame reached B: %v", reached), func(t *testing.T) {
+			t.Parallel()
+			o := cl5Base(t)
+			o.l1, o.reached, o.planned, o.seen = l1, reached, map[string]int{}, map[[sha256.Size]byte]bool{}
+			walked := 0
+			o.walk(nil, steps, &walked)
+			t.Logf("%d orders over %d different states; repairs planned by node %v, refused %d", walked, o.walked, o.planned, o.refused)
+			// Without the frame at B there are honest repairs, of each node; with it there is none of A's journal.
+			if honest := o.planned["A"] > 0 && o.planned["B"] > 0 && o.planned["C"] > 0; !t.Failed() && (walked != orders || o.refused == 0 || honest == reached || reached && o.planned["A"] > 0) {
+				t.Errorf("the test shows too little or too much: %d orders, planned %v, refused %d", walked, o.planned, o.refused)
+			}
+		})
 	}
+}
+
+func TestCl5K1AllOrders(t *testing.T) {
+	cl5AllOrders(t, false, []string{"loss", "mark", "start", "catch up", "mark", "repair"}, 360)
+}
+
+// REVIEW-cl5.md, L1 (docs/spec/Checkpoints-W3-daemon-retention.md, "A disk that noted a loss proves, or
+// is no witness"): all orders of a loss on B, the note of B's daemon, the copies made again, a
+// start, a second loss and a repair on each node. The loss takes every copy on B with its directory and
+// nothing of B's own journals, so that the frames that come back take its trace away; B's daemon
+// notes the journals that it still has. In the start A and C each write a frame that names B's
+// new journal, which is the proof that a noted disk needs. After every step of every order: no
+// repair plans to set aside a frame that another node had synced or that a client was told.
+func TestCl5L1AllOrders(t *testing.T) {
+	cl5AllOrders(t, true, []string{"loss", "note", "catch up", "start", "loss", "repair"}, 360)
 }
