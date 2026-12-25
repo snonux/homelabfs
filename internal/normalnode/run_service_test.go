@@ -1,0 +1,291 @@
+package normalnode
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/replication/sequencer"
+	"git.buetow.org/homelabfs/internal/sim"
+	"git.buetow.org/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+// testDomain is a cache domain of A's view.
+type testDomain struct {
+	mu     sync.Mutex
+	dirty  error
+	proved int
+	held   []fsservice.TransactionChange
+	blocks chan struct{} // if set, Hold says here that it waits, and waits until its context ends
+}
+
+func (d *testDomain) clean() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.dirty
+}
+
+func (d *testDomain) set(dirty error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.dirty = dirty
+}
+
+func (d *testDomain) Hold(ctx context.Context, c fsservice.TransactionChange) (record.Hash, error) {
+	d.mu.Lock()
+	d.held = append(d.held, c)
+	d.mu.Unlock()
+	if d.blocks != nil {
+		close(d.blocks)
+		<-ctx.Done()
+		return record.Hash{}, ctx.Err()
+	}
+	return evidenceOfHold, nil
+}
+
+var evidenceOfHold = record.Hash(sha256.Sum256([]byte("nothing of it is cached")))
+
+func (d *testDomain) heldFor(_ context.Context, _ record.TxnID, evidence record.Hash) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if evidence != evidenceOfHold {
+		return fsapi.Stale
+	}
+	d.proved++
+	return nil
+}
+
+// withFile is a baseline that has the empty file "one", for a view with a cache domain takes
+// no ordinary write yet (G-08).
+type withFile struct{ Committed }
+
+func (b withFile) Baseline(ctx context.Context) (storage.Snapshot, storage.Limits, error) {
+	s, limits, err := b.Committed.Baseline(ctx)
+	if err != nil {
+		return s, limits, err
+	}
+	root := s.Image.Root
+	file := fsapi.ObjectID{Home: root.Home, Allocation: sim.UUID(1, "file")}
+	s.Image.Objects = append(s.Image.Objects, storage.Object{Descriptor: storage.Descriptor{Object: file, Kind: fsapi.Regular, Creation: sim.UUID(1, "file/creation")},
+		Attr: fsapi.Attr{Object: file, Kind: fsapi.Regular, Mode: 0o666, Nlink: 1, Revision: 1}, LedgerRevision: 1, References: []storage.Reference{{Parent: root, Name: "one", Revision: 1}}})
+	s.Image.Entries = append(s.Image.Entries, storage.Entry{Parent: root, Name: "one", Revision: 1, Target: &file})
+	s.Image.Payloads = append(s.Image.Payloads, storage.Payload{Object: file, SHA256: storage.PayloadDigest(nil)})
+	s.Data = append(s.Data, []byte{})
+	return s, limits, nil
+}
+
+func newDomainWorld(t *testing.T, seed uint64, d *testDomain) *runWorld {
+	t.Helper()
+	r := newRunWorldWith(t, seed, func(_ int, c *RoleConfig) {
+		c.Committed = withFile{c.Committed}
+		c.runs.domains = []runDomain{{RunDomain: RunDomain{Domain: logicalview.Domain{ID: sim.UUID(seed, "domain"), Session: sim.UUID(seed, "domain/session")}, Clean: d.clean}, Barrier: d, Held: d.heldFor}}
+	})
+	r.net.open(roleA, roleB)
+	r.net.open(roleA, roleC)
+	if out := r.register(); out.State != fsapi.SessionReady {
+		t.Fatalf("%+v", out)
+	}
+	return r
+}
+
+// The roles give one list of cache domains to the view, the gate and the service (D2). A
+// transaction is refused by name while a domain is not clean, and the barrier in each is
+// held before the change is seen.
+func TestTheRolesGiveTheirCacheDomains(t *testing.T) {
+	d := &testDomain{dirty: errors.New("two dirty pages")}
+	r := newDomainWorld(t, 81, d)
+	out := answered(r, r.rename(1, "one", "two"))
+	if out.State != fsapi.Rejected || out.Code != fsapi.AuthorityUnavailable || r.names() != "one" {
+		t.Fatalf("beside a dirty domain: %+v, %s", out, r.names())
+	}
+	if err := r.closure().runs.gate.Refused(); err == nil || !strings.Contains(err.Error(), "two dirty pages") {
+		t.Fatalf("the gate says %v", err)
+	}
+	d.set(nil)
+	if out = answered(r, r.rename(1, "one", "two")); out.State != fsapi.Committed {
+		t.Fatalf("%+v, service %v", out, r.closure().runs.service.Err())
+	}
+	if r.names() != "two" || d.proved != 1 {
+		t.Fatalf("%s, and the barrier's word was checked %d times", r.names(), d.proved)
+	}
+	if len(d.held) != 1 || len(d.held[0].Names) != 2 {
+		t.Fatalf("the barrier was held for %+v", d.held)
+	}
+	r.carriersWell()
+}
+
+// An install takes the role away while the service waits in the barrier of a committed
+// transaction: for a cache domain, or for a reader of the old cut. It has the locks of the
+// Replication and of the roles then, and Close waits for the service's goroutine (C1).
+func TestAnInstallEndsTheServiceInItsBarrier(t *testing.T) {
+	for _, reader := range []bool{false, true} {
+		name := map[bool]string{false: "a domain that does not answer", true: "a reader that stays"}[reader]
+		t.Run(name, func(t *testing.T) {
+			d := &testDomain{}
+			if !reader {
+				d.blocks = make(chan struct{})
+			}
+			r := newDomainWorld(t, 82, d)
+			a, cl := r.nodes[roleA].r, r.closure()
+			if reader {
+				o, err := cl.view.Begin(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = o.Close() }()
+			}
+			c := r.rename(1, "one", "two")
+			waits := func() bool {
+				if reader { // the gate of the view is shut
+					o, err := cl.view.Begin(t.Context())
+					if err == nil {
+						_ = o.Close()
+					}
+					return err != nil
+				}
+				select {
+				case <-d.blocks:
+					return true
+				default:
+					return false
+				}
+			}
+			for deadline := time.Now().Add(gcWait); !waits(); {
+				if time.Now().After(deadline) {
+					t.Fatal("the transaction never came to its barrier")
+				}
+				if err := cl.checkHolder(time.Now, time.Hour); err != nil {
+					t.Fatal(err)
+				}
+				r.net.settle()
+			}
+			next := r.authority
+			next.RegistryRevision++
+			installed := make(chan error, 1)
+			go func() { installed <- a.Install(next) }()
+			select {
+			case <-installed:
+			case <-time.After(gcWait):
+				t.Fatal("the install waits for ever")
+			}
+			out, err := c.Wait(t.Context())
+			if err != nil || out.State != fsapi.Indeterminate {
+				t.Fatalf("%+v, %v", out, err)
+			}
+			if !reader && len(d.held) != 1 || a.order.end.Load() == cl.runs.end {
+				t.Fatalf("the barrier was asked %d times, or the End stayed", len(d.held))
+			}
+		})
+	}
+}
+
+// The service's log is A's journal, which has every other frame of A too. Only phase frames
+// are a history, and with one no fresh chain is built over that journal.
+func TestTheLogKnowsAHistoryOfTransactions(t *testing.T) {
+	r := newRunWorld(t, 83)
+	r.net.open(roleA, roleB)
+	r.net.open(roleA, roleC)
+	r.create("one")
+	cl, a := r.closure(), r.nodes[roleA].r
+	src, err := ownSource(cl.source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := runLog{own: src}
+	if empty, err := log.Empty(); err != nil || !empty || src.Next() == 1 {
+		t.Fatalf("a journal with an ordinary write alone, next %d: %v, %v", src.Next(), empty, err)
+	}
+	if out := r.register(); out.State != fsapi.SessionReady {
+		t.Fatalf("%+v", out)
+	}
+	for name, l := range map[string]runLog{"its own": log, "an earlier lifetime's": {own: emptySource(t, cl.serial.Stream()), earlier: append(log.earlier, src)}} {
+		if empty, err := l.Empty(); err != nil || empty {
+			t.Fatalf("%s: a run is no history: %v", name, err)
+		}
+		mine, err := l.Holds(a.hash)
+		other, err2 := l.Holds(record.Hash{1})
+		if !mine || other || err != nil || err2 != nil {
+			t.Fatalf("%s: %v, %v; another authority %v, %v", name, mine, err, other, err2)
+		}
+	}
+	held := cl.machine.HeldBy(context.Background)
+	_, err = a.roles.newChain(r.authority, src, fsservice.TransactionConfig{View: cl.view, Authority: r.authority, Carrier: cl.runs, Order: held, Room: cl.runs.gate, Place: held.PlaceFrame, Lock: &streamLock{s: cl.serial},
+		Journals: func(node, _ record.UUID) record.OriginStream {
+			return originStream(r.authority, node, a.roles.cfg.Journal)
+		},
+		Views: []fsservice.TransactionView{{ID: r.view, Volume: r.authority.Volumes[0].Volume}}})
+	if !errors.Is(err, fsapi.Unsupported) || !strings.Contains(err.Error(), "holds a history") {
+		t.Fatalf("a fresh chain over a history: %v", err)
+	}
+	// The log takes a frame that the journal has, as it is, and no other.
+	raw, ok := cl.runs.Frame(cl.machine.Last().Certificate)
+	before := src.Next()
+	if !ok || log.Append(raw) != nil || src.Next() != before {
+		t.Fatal("a frame that the Machine wrote was refused, or written again")
+	}
+	again, err := record.DecodeNormal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.Sequence = before
+	frame, err := record.EncodeNormal(again)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := log.Append(frame); !errors.Is(err, fsapi.IO) || src.Next() != before {
+		t.Fatalf("a frame around the Machine: %v", err)
+	}
+}
+
+// No run begins before every node said that its disk holds no earlier data, as no write does.
+func TestNoRunBeforeEveryNodeLooked(t *testing.T) {
+	r := newRunWorld(t, 84)
+	a := r.nodes[roleA].r
+	a.roles.cfg.planner = func(p *fsservice.LogicalPlanner) sequencer.Planner { return p } // as the client path has it
+	ids := []fsapi.UUID{r.net.open(roleA, roleB), r.net.open(roleA, roleC)}
+	if out := r.register(); out.State != fsapi.SessionRejected || out.Code != fsapi.AuthorityUnavailable {
+		t.Fatalf("before any node looked: %+v", out)
+	}
+	if err := r.closure().runs.gate.Refused(); err == nil || !strings.Contains(err.Error(), "BLOCKED(missing-report)") {
+		t.Fatalf("the gate says %v", err)
+	}
+	a.selfChecked(a.hash)
+	for i, id := range ids {
+		if out := r.register(); out.State != fsapi.SessionRejected {
+			t.Fatalf("with %d of 3 nodes: %+v", i+1, out)
+		}
+		if err := a.peerChecked(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out := r.register(); out.State != fsapi.SessionReady {
+		t.Fatalf("after every node looked: %+v", out)
+	}
+	if err := a.everyNodeLooked(record.Hash{1}); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("for another authority: %v", err)
+	}
+}
+
+// emptySource is a journal of stream that nothing was written to.
+func emptySource(t *testing.T, stream record.OriginStream) *segment.OriginSource {
+	t.Helper()
+	disk, err := vfs.NewSimulator(vfs.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, err := NewSharedJournals(disk, segment.OriginLimits{}).Journal(t.Context(), stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return j.OriginSource
+}

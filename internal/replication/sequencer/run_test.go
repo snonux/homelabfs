@@ -551,10 +551,10 @@ func TestNoProductionPathAllowsRuns(t *testing.T) {
 		"internal/normalnode/run_roles.go: stop, unpin := s.order.certificates.Stop(func(record.UUID) record.OriginStream { return stream }) // one volume (build)",
 		"internal/normalnode/run_roles.go: c.machine, err = sequencer.NewWithRuns(context.Background(), m, sequencer.RunInputs{Stop: stop, Now: s.cfg.runs.now,",
 		"internal/normalnode/run_roles.go: Certificates: JournalCertificates{Journal: func(of record.OriginStream) *segment.OriginSource {",
-		"internal/normalnode/run_roles.go: gate, err := NewRunGate(RunGateConfig{View: c.view, Machine: machine, Limits: s.cfg.Limits})",
+		"internal/normalnode/run_roles.go: gate, err := NewRunGate(RunGateConfig{View: c.view, Machine: machine, Domains: s.cfg.runs.gates(), FirstWait: r.firstWait, Limits: s.cfg.Limits})",
 		"internal/normalnode/run_roles.go: if r.order, err = memory.NewOneOrder(s.local, a, m.Baseline, machine.Last); err != nil {",
 		"internal/normalnode/run_roles.go: held := machine.HeldBy(lock.context)",
-		"internal/normalnode/run_roles.go: Order:    held, Room: gate, Place: held.PlaceFrame, Lock: lock, Stuck: machine.Stuck})",
+		"internal/normalnode/run_roles.go: Order: held, Room: gate, Place: held.PlaceFrame, Lock: lock, Stuck: machine.Stuck})",
 		"internal/origintxn/alone.go: order, err := memory.NewOneOrder(self, o.authority, baseline, head)", // of Alone.Share
 		"internal/origintxn/order.go: turn, err := s.cfg.Order.SubmitRun(r.request)",
 		"internal/origintxn/partner.go: type Partners struct {", // only KeptPartners has one, so nobody calls its New, where the rest is

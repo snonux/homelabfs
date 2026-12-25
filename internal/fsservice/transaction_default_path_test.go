@@ -46,6 +46,9 @@ func TestNoProductionPathBuildsATransactionService(t *testing.T) {
 			"origintxn.NewSequencer":    "internal/fsservice/transaction_service.go",
 			"origintxn.NewSuccessor":    "internal/fsservice/transaction_recovery.go",
 		} {
+			if word == "NewTransactionService(" && filepath.ToSlash(rel) == "internal/normalnode/run_service.go" {
+				continue // behind RoleConfig.runs, which only tests set (TestNoProductionPathAllowsRuns)
+			}
 			if strings.Contains(string(source), word) && filepath.ToSlash(rel) != owner {
 				t.Errorf("%s uses %s", rel, word)
 			}

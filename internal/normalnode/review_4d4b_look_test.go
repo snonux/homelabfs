@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
-	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/logicalview"
@@ -72,6 +71,7 @@ func TestLook4d4bASecondInstallInTheMiddleOfARun(t *testing.T) {
 					lost++
 					return true
 				}
+				service := r.closure().runs.service
 				c := r.rename(1, "one", "two")
 				r.closure().drive(t.Context())
 				r.net.settle()
@@ -90,8 +90,8 @@ func TestLook4d4bASecondInstallInTheMiddleOfARun(t *testing.T) {
 				if out := answered(r, c); out.State != fsapi.Committed || r.names() != "two" {
 					t.Fatalf("cut %d (%d lost): %+v, %s", cut, wasLost, out, r.names())
 				}
-				if r.services != 1 {
-					t.Fatalf("cut %d: %d services", cut, r.services)
+				if r.closure().runs.service != service {
+					t.Fatalf("cut %d: another service", cut)
 				}
 				// and the order goes on: a write of C, and a second run
 				r.create("three")
@@ -469,7 +469,6 @@ func TestLook4d4bAnInstallBesideARunThatIsDriven(t *testing.T) {
 // client path builds (RoleConfig.room). Without it the gate would ask no disk at all, so an
 // install with runs is refused (D1; in 4d-4b it succeeded).
 func TestLook4d4bTheGateWithoutTheRoomOfTheClientPath(t *testing.T) {
-	asked := false
 	w, _ := newCarrierWorldWith(t, 65, true, func(_ int, c *RoleConfig) {
 		c.Limits = logicalview.Limits{MaxSnapshotBytes: 64 << 10, MaxClaimBytes: 64 << 10, Versions: 64, Claims: 64, Handles: 8, Readers: 8, Dependencies: 64, Identities: 128}
 		disk, err := vfs.NewSimulator(vfs.Config{})
@@ -477,11 +476,7 @@ func TestLook4d4bTheGateWithoutTheRoomOfTheClientPath(t *testing.T) {
 			t.Fatal(err)
 		}
 		c.Journals = NewSharedJournals(disk, segment.OriginLimits{})
-		c.runs = &runsConfig{now: time.Now, over: func(tc fsservice.TransactionConfig) (*fsservice.TransactionService, error) {
-			asked = true
-			tc.Log, tc.FreshHistory, tc.Gate = emptyRunLog{}, true, emptyRunLog{}
-			return fsservice.NewTransactionService(tc)
-		}}
+		c.runs = &runsConfig{now: time.Now}
 	})
 	if w.nodes[roleA].r.roles.cfg.room != nil {
 		t.Fatal("this world has the room of the client path")
@@ -490,7 +485,7 @@ func TestLook4d4bTheGateWithoutTheRoomOfTheClientPath(t *testing.T) {
 	if err := a.Install(w.authority); !errors.Is(err, fsapi.Unsupported) || !strings.Contains(err.Error(), "room of A's disk") {
 		t.Fatalf("an install with runs and no room for the gate: %v", err)
 	}
-	if asked || a.order.end.Load() != nil || a.Ready() == nil {
+	if a.order.end.Load() != nil || a.Ready() == nil {
 		t.Fatal("something of the refused install is there")
 	}
 }
