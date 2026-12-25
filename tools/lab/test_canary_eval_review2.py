@@ -59,27 +59,23 @@ class Rig(te.Whole):
 class StillPass(Rig):
     """What is missing, foreign, older or doubled, and the run passes."""
 
-    @gap
     def test_one_lifetime_s_output_twice(self):
         """E8: the driver fetched one file under both names. What the first lifetime told is lost."""
         shutil.copy(self.ev / 'workload' / 'paced-02.out', self.ev / 'workload' / 'paced-01.out')
         self.seal()
         self.not_pass()
 
-    @gap
     def test_an_output_that_lost_its_beginning(self):
         """E8: only the RESULT is there. The waits of its operations were not judged, and nobody says so."""
         self.lines_of('workload/paced-01.out', lambda lines: lines[-1:])
         self.not_pass()
 
-    @gap
     def test_a_file_that_nobody_knows_tells_a_loss(self):
         """E8: the last check failed, was made again and passed. The first output was kept beside it."""
         shutil.copy(self.ev / 'workload' / 'check-final.out', self.ev / 'workload' / 'check-final-1.out')
         self.tell('workload/check-final-1.out')
         self.not_pass()
 
-    @gap
     def test_the_driver_s_own_result_is_bad(self):
         """E8: the last line has to be a RESULT, but any will do."""
         self.put('driver.log', 'RESULT FAIL final-check: a wrong entry\n')
@@ -154,7 +150,6 @@ class HiddenFail(Rig):
         self.rows(lambda t, r: r.update(rss_bytes=900 * MIB, host_swap_bytes=0))
         self.assertVerdict(ce.FAIL, 'watcher')
 
-    @gap
     def test_the_daemon_died_before_any_planned_failure(self):
         """E12: the driver stops there, so F1 to F3 never began. They cannot excuse anything."""
         self.put('journal', te.journal(ce.STEPS[:6]), seal=False)
@@ -164,20 +159,17 @@ class HiddenFail(Rig):
         self.rows(lambda t, r: r.update(serving=t < 5400))
         self.assertVerdict(ce.FAIL, 'watcher')
 
-    @gap
     def test_a_failure_far_away_from_a_record_that_is_missing(self):
         """E12: the server was away an hour before F3 began; only the record of F3 is missing."""
         (self.ev / 'failures' / 'F3.json').unlink()
         self.rows(lambda t, r: r.update(serving=not 3600 < t < 5400))
         self.assertVerdict(ce.FAIL, 'watcher')
 
-    @gap
     def test_not_responding_in_a_kernel_log_that_was_cut(self):
         """E12: every whole line counts first, but not in this file."""
         self.put('client/kernel.log', te.kernel_log(((5400, 'nfs: server 172.31.254.1 not responding, still trying'),), end='2026-12-'))
         self.assertVerdict(ce.FAIL, 'client')
 
-    @gap
     def test_a_loss_told_by_an_output_of_another_identity(self):
         """E12: not taken, and right so, but nothing says that a loss stands in it."""
         self.tell('failures/F2-check.out')
@@ -185,7 +177,6 @@ class HiddenFail(Rig):
         self.assertVerdict(ce.INCONCLUSIVE)
         self.assertIn('f-000002', self.run_eval()[1])
 
-    @gap
     def test_a_loss_and_a_log_without_its_first_line(self):
         """E12: the last check tells a loss; of acks.log only the first line is damaged. Without the file at all it is FAIL."""
         self.tell('workload/check-final.out')

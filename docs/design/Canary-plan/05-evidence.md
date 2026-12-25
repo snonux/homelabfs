@@ -90,7 +90,7 @@ E1): one that was never there is `INCONCLUSIVE`, although `SHA256SUMS` does not 
 | `watcher/minutes.jsonl` | CN7 | See below |
 | `failures/Fn.json`, `failures/Fn-check.out` | CN8 | See below; the output of `check` after each failure: `pass`, `direct` |
 | `client/kernel.log` | CN5 | See below |
-| `driver.log`, `daemon.log`, `metrics.prom` | CN5, CN7 | Kept and summed. `driver.log` ends with a `RESULT` line; `daemon.log` has a line; `metrics.prom` holds `homelabfs_history_use` |
+| `driver.log`, `daemon.log`, `metrics.prom` | CN5, CN7 | Kept and summed. The last line of `driver.log` begins with `RESULT PASS`; any other word is `INCONCLUSIVE` (review uk5, E8); `daemon.log` has a line; `metrics.prom` holds `homelabfs_history_use` |
 
 **The guest's kernel log (CN5).** `journalctl -k --utc -o short-iso` (or `short-iso-precise`) from before the step
 `watch` to after `stop-workload`, then a line `END`. A line's time is read as `YYYY-MM-DDTHH:MM:SS`, an optional
@@ -156,9 +156,22 @@ and it saw the rounds the log had then: at least those begun before the check be
 **The excuse** (review uk5, E4). The time in which a round may wait, the watcher may see no daemon and the client may
 say "not responding" is `began` to `ended` of `Fn.json`, and at most **300 s for F1 and F2, 1,800 s for F3**. A record
 that is longer is `INCONCLUSIVE`, and the time after the limit is judged as any other. The journal's step excuses
-nothing: a workstation that sleeps in a step makes the step long, not the excuse. If a record cannot be used (missing,
-of another time, or its step has no result), what only it could excuse is `INCONCLUSIVE`, not `FAIL`; a limit of
-memory, history or dataset is `FAIL` at any time.
+nothing: a workstation that sleeps in a step makes the step long, not the excuse. A limit of memory, history or dataset
+is `FAIL` at any time.
+
+**A record that cannot be used** (missing, of another time, or its step has no result; review uk5, E12) can excuse
+only its own step of the journal, from the intent to the result and at most the failure's limit: what only it could
+excuse there is `INCONCLUSIVE`, everywhere else it is `FAIL`. A failure whose step has no intent in a journal that can
+be read never began and excuses nothing: a daemon that dies before F1 is a `FAIL`, though the driver stopped there. Only
+with a journal that cannot be read is the time of the failures not known at all.
+
+**Nothing beside the run** (review uk5, E8 and E12). A name that the list (`canary_eval.py files`) does not have is
+`INCONCLUSIVE`: a check that failed and was made again must not lie unseen beside the good one. An output of the
+workload holds as many `PROGRESS` and `ERROR` lines as its RESULT's `operations`. `paced-NN.out` begins and ends
+beside the `START` and `STOP` of lifetime NN in the log (within 1 s, the client's clock) and tells of the rounds the
+log has there. A log whose first line does not give its identity is compared with no output, as if it were missing;
+what the outputs tell still counts. An output of another identity is not taken, and the reason says what it tells.
+The kernel log's whole lines count also when the file is cut.
 
 ## Not checked
 

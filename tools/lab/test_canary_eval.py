@@ -107,7 +107,7 @@ def build(top, played=True):
     basic = '5f' * 32
     files = {'plan.json': plan, 'plan.sha256': '%s  plan.json\n' % hashlib.sha256(plan.encode()).hexdigest(),
              'nfs-status.json': dump({'serving': True, 'binary_sha256': 'ab' * 32, 'logical_bytes': ce.LOGICAL}),
-             'journal': journal(), 'driver.log': 'RESULT DONE\n', 'state-before.json': state, 'state-after.json': state,
+             'journal': journal(), 'driver.log': 'RESULT PASS canary %s\n' % RUN, 'state-before.json': state, 'state-after.json': state,
              'clocks.json': dump({'run': RUN, 'f3_seconds': 1, 'rocky_seconds': -2}),
              'smoke/use.json': dump({'run': RUN, 'before': 12, 'after': 700}), 'watcher/minutes.jsonl': minutes(),
              'client/kernel.log': kernel_log(),
@@ -267,7 +267,7 @@ class Good(Whole):
         for name in self.names():
             self.assertTrue(any(Path(name).match(pattern(p)) and name.count('/') == p.count('/') for p in listed), name)
         for p in listed:
-            if p != 'watcher/ended':  # there only if the watcher ended the volume
+            if p not in ce.OPTIONAL:  # there only if the watcher wrote them
                 self.assertTrue(any(Path(name).match(pattern(p)) for name in self.names()), p)
         self.assertEqual({line.split()[1] for line in out.getvalue().splitlines()}, {'CN4', 'CN5', 'CN6', 'CN7', 'CN8'})
 
@@ -540,7 +540,8 @@ class Lost(Whole):
 
     def slow(self, name, seconds):
         lines = (self.ev / 'workload' / name).read_text().splitlines(keepends=True)
-        self.put('workload/' + name, ''.join(lines[:-1]) + 'PROGRESS paced 999 read-direct ok %.1f\n' % (seconds * 1000) + lines[-1])
+        # in the place of the last operation: the RESULT tells how many lines there are (review uk5, E8)
+        self.put('workload/' + name, ''.join(lines[:-2]) + 'PROGRESS paced 999 read-direct ok %.1f\n' % (seconds * 1000) + lines[-1])
 
     def test_the_wait_of_each_operation(self):
         """Review uk5, E6. The first lifetime ran before every failure: 60 s. The second ran from
@@ -559,6 +560,24 @@ class Lost(Whole):
         text = (self.ev / 'workload' / 'paced-01.out').read_text()
         self.put('workload/paced-01.out', text.replace(' ok ', ' ok x', 1))
         self.assertVerdict(ce.INCONCLUSIVE, 'workload', 'an operation without its time')
+
+    def test_names_that_no_run_has(self):
+        """Review uk5, E8: a file that nobody knows is never judged, so it is a gap."""
+        for name in ('workload/check-final-1.out', 'notes.txt', 'smoke/other.out', 'failures/F4.json', 'workload/paced-1.out', 'watcher/x'):
+            with self.subTest(name=name):
+                self.put(name, 'x\n')
+                self.assertVerdict(ce.INCONCLUSIVE, 'files', '%s is no file of a run' % name)
+                (self.ev / name).unlink()
+        for name in ce.OPTIONAL:
+            self.put(name, '%s the end time 1 is over\n' % iso(3000))
+        v = self.verdict()
+        self.assertEqual(v['parts']['files']['inconclusive'], [])
+
+    def test_only_result_pass_is_good_in_the_drivers_log(self):
+        for last, want in (('RESULT PASS canary\n', ce.PASS), ('RESULT FAIL final-check\n', ce.INCONCLUSIVE), ('RESULT DONE\n', ce.INCONCLUSIVE),
+                           ('RESULT PASSED\n', ce.PASS), ('done\n', ce.INCONCLUSIVE)):
+            self.put('driver.log', 'line\n' + last)
+            self.assertVerdict(want)
 
     def test_a_crash_is_no_verdict(self):
         """Review uk5, E7: status 1 means FAIL. In a part it is a gap; outside every part status 4."""
@@ -626,8 +645,10 @@ class Steps(Whole):
         for i, step in enumerate(ce.STEPS):
             with self.subTest(step=step):
                 self.put('journal', journal(ce.STEPS[:i] + ce.STEPS[i + 1:]))
-                v = self.verdict()  # without a planned failure's time the client's wait in it is not known to be excused
-                self.assertEqual(v['verdict'], ce.INCONCLUSIVE, v)
+                v = self.verdict()
+                # A planned failure that the journal does not have never began: it excuses nothing (review uk5, E12),
+                # so the daemon that was away in it is a FAIL.
+                self.assertIn(v['verdict'], (ce.INCONCLUSIVE, ce.FAIL) if step in ce.PLANNED else (ce.INCONCLUSIVE,), v)
                 self.assertIn('journal: step %s is missing' % step, v['parts']['journal']['inconclusive'])
                 self.put('journal', journal(rc=lambda s: 1 if s == step else 0))
                 self.assertVerdict(ce.INCONCLUSIVE, 'journal', 'step %s ended with rc=1' % step)
@@ -872,6 +893,29 @@ class Watcher(Whole):
         self.assertIn('memory rises of daemon 1 (PID 4100)', c.gaps[0])
         self.assertRegex(ev.notes[0], r'^memory of daemon 1 \(PID 4100\): \d+ bytes in hour 2, \d+ in hour 2\d, 14400000 bytes an hour$')
         self.assertRegex(ev.notes[1], r'^memory of daemon 2 \(PID 4101\): \d+ bytes in hour 2, \d+ in hour \d, 14400000 bytes an hour$')
+
+    def test_a_record_that_is_missing_excuses_its_own_step_only(self):
+        """Review uk5, E12: the daemon dies and the driver stops; or one record is lost."""
+        away = STEP_AT['F2'] + 60
+        (self.ev / 'failures' / 'F2.json').unlink()
+        self.seal()
+        self.assertVerdict(ce.INCONCLUSIVE)
+        self.with_row(away, serving=False, heartbeat=False)  # inside the step of the lost record: not known
+        v = self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'the time of a planned failure is not known')
+        self.assertEqual(v['parts']['watcher']['fail'], [])
+        self.with_row(3000, serving=False, heartbeat=False)  # far from it: a FAIL
+        self.assertVerdict(ce.FAIL, 'watcher', 'watcher at %s: not serving' % iso(3000))
+        self.setUp()
+        (self.ev / 'failures' / 'F2.json').unlink()
+        self.put('journal', journal(tuple(s for s in ce.STEPS if s != 'F2')))  # the step never began: nothing is excused
+        self.with_row(away, serving=False, heartbeat=False)
+        self.assertVerdict(ce.FAIL, 'watcher', 'watcher at %s: not serving' % iso(away))
+        self.setUp()
+        (self.ev / 'failures' / 'F2.json').unlink()
+        self.put('journal', journal()[:-5])  # a journal that cannot be read: nothing is known
+        self.with_row(3000, serving=False, heartbeat=False)
+        v = self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'the time of a planned failure is not known')
+        self.assertEqual(v['parts']['watcher']['fail'], [])
 
     def test_a_new_daemon_outside_a_planned_failure(self):
         """Review uk5, E14: the watcher writes the daemon's PID and start time into each line. One that
