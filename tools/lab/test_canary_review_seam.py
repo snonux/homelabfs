@@ -206,7 +206,7 @@ class Findings(Seam):
     """Each asserts what is wanted."""
 
     @open_finding
-    def test_B1_the_real_watchers_files_come_home(self):
+    def test_F0_the_real_watchers_files_come_home(self):
         """watcher/metrics is a directory on f3; the driver fetches it as a file, and then takes nothing at all."""
         self.begun()
         p = self.act('unwatch', '--apply')
