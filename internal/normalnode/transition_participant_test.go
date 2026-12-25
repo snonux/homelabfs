@@ -341,19 +341,19 @@ func TestTransitionParticipantAbsentChangesNothing(t *testing.T) {
 	for _, c := range cases {
 		cfg, _ := setup(t)
 		c.configure(t, &cfg)
-		before := settledGoroutines()
+		mark := markGoroutines()
 		n, err := Start(context.Background(), cfg)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		during := settledGoroutines()
+		during := mark.settled()
 		files := controlListing(t, cfg.ControlDir, n.lifetime.Identity().Incarnation.String())
 		if n.participant != nil {
 			t.Fatalf("%s: participant built at start", c.name)
 		}
 		if !c.gated {
-			if !slices.Equal(files, listing) || during-before != 1 {
-				t.Fatalf("%s: files %q, goroutines %d -> %d", c.name, files, before, during)
+			if !slices.Equal(files, listing) || during != 1 {
+				t.Fatalf("%s: files %q, %d goroutines started", c.name, files, during)
 			}
 			if _, err := n.TransitionParticipant(TransitionParticipantConfig{}); !errors.Is(err, errReadinessOff) {
 				t.Fatalf("%s: %v", c.name, err)
@@ -365,7 +365,7 @@ func TestTransitionParticipantAbsentChangesNothing(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, h2, _ := n.Replication().InstalledAuthority()
-			if settledGoroutines() != during || !slices.Equal(controlListing(t, cfg.ControlDir, n.lifetime.Identity().Incarnation.String()), files) ||
+			if mark.settled() != during || !slices.Equal(controlListing(t, cfg.ControlDir, n.lifetime.Identity().Incarnation.String()), files) ||
 				h2 != h || !slices.Equal(n.Readiness().Statuses(), statuses) {
 				t.Fatalf("%s: building the participant changed the node", c.name)
 			}
@@ -373,10 +373,8 @@ func TestTransitionParticipantAbsentChangesNothing(t *testing.T) {
 		if err := n.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if after := settledGoroutines(); after != before {
-			t.Fatalf("%s: goroutines %d -> %d -> %d", c.name, before, during, after)
-		}
-		t.Logf("%s: goroutines %d -> %d, files %q", c.name, before, during, files)
+		mark.want(t, 0, c.name+", closed")
+		t.Logf("%s: %d goroutines started, files %q", c.name, during, files)
 	}
 }
 

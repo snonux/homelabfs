@@ -3,6 +3,7 @@ package normalnode
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -654,6 +655,7 @@ func TestPlacementExchangeNeedsKeyAndCarrier(t *testing.T) {
 			cfg.Replication.Roles = &RoleConfig{Committed: StoreBaseline{Store: roleStore(t, w.authority)}}
 			cfg.Replication.Carrier = &CarrierOptions{}
 		}
+		mark := markGoroutines()
 		n := &Node{}
 		r, err := NewReplication(record.Launch{Node: id(2), Incarnation: id(20)}, nil)
 		if err != nil {
@@ -666,19 +668,21 @@ func TestPlacementExchangeNeedsKeyAndCarrier(t *testing.T) {
 		if _, err := n.startCarrier(cfg.Replication); err != nil {
 			t.Fatal(err)
 		}
-		before, services := settledGoroutines(), len(n.services)
+		want := 0
+		if c.carrier {
+			want++ // the carrier's worker
+		}
+		mark.want(t, want, fmt.Sprintf("%+v, before the exchange", c))
+		services := len(n.services)
 		n.startPlacementExchange()
 		on := c.placement && c.carrier
 		if (n.exchange != nil) != on || (len(n.services) == services+1) != on {
 			t.Fatalf("%+v: exchange %v", c, n.exchange)
 		}
-		want := before
 		if on {
 			want++
 		}
-		if got := settledGoroutines(); got != want {
-			t.Fatalf("%+v: goroutines %d -> %d", c, before, got)
-		}
+		mark.want(t, want, fmt.Sprintf("%+v, with the exchange if it is on", c))
 		if _, err := n.AdminPlacement(t.Context()); (err == nil) != on {
 			t.Fatalf("%+v: view %v", c, err)
 		}
@@ -687,14 +691,7 @@ func TestPlacementExchangeNeedsKeyAndCarrier(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if on {
-			want -= 2 // the exchange and the carrier
-		} else if c.carrier {
-			want--
-		}
-		if got := settledGoroutines(); got != want {
-			t.Fatalf("%+v: %d goroutines after close, want %d", c, got, want)
-		}
+		mark.want(t, 0, fmt.Sprintf("%+v, closed", c)) // the exchange and the carrier
 	}
 }
 

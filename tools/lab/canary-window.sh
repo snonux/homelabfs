@@ -74,6 +74,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then canary_handoff "$@"; fi
 SELF=$CANARY_SELF OWN=$CANARY_OWN
 
 CALL_S=${CANARY_CALL_S:-180} # one call to a host; above the 60 s of each call in canary-dataset.sh
+# nfs7-serve.sh's status, heartbeat and fail have guestgate.sh's LOOK_S (40 s; GUESTGATE_LOOK_S), in its serve.
 RETRY_S=${CANARY_RETRY_S:-$RETRY_S}
 READS_S=${CANARY_READS_S:-600} # from the first read of the hosts to the verdict of check (reads_fresh)
 LIST=${CANARY_VALUES:-$REPO/docs/lab/canary-values.json}
@@ -888,6 +889,7 @@ status() {
 	if named daemon; then
 		STEPS=$D
 		look_judge
+		[ "$KIND" = firm ] || say "one reading only: look reads again before it says or does this"
 		[ "$VERDICT" != end ] || say "RESULT END IT look: $WHY. With: $CANARY_SELF look --run $RUN --evidence $E --apply"
 		look_end || true
 	fi

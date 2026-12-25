@@ -63,15 +63,19 @@ func (n *Node) beforeInstall(ctx context.Context, a record.NormalAuthority) (don
 		if err != nil {
 			return nil, err
 		}
+		shut, giveUp := t.door.Shut, t.door.GiveUp
+		if ctx.Value(ownTry{}) != nil {
+			shut, giveUp = t.door.ShutOwn, t.door.GiveUpOwn
+		}
 		if err := n.refuseStoppedGates(ctx, a); err != nil {
-			t.door.GiveUp(by)
+			giveUp(by)
 			return nil, err
 		}
 		if n.promises.Closed(a) != nil {
-			t.door.GiveUp(by)
+			giveUp(by)
 			by = record.Hash{}
 		}
-		reopen, err := t.door.Shut(by)
+		reopen, err := shut(by)
 		if err != nil {
 			return nil, err
 		}

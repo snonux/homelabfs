@@ -280,6 +280,9 @@ func (c *lineage) covered(in RecoverInput) error {
 			continue
 		}
 		if !slices.ContainsFunc(in.Journals, func(j Journal) bool { return j.Node == node }) {
+			if in.OwnWrites && node == c.authority.Sequencer.Node {
+				return fmt.Errorf("%w: no journal of A (node %x) and no copy of its memory holder B", ErrOwnUndecided, node[:4])
+			}
 			return fmt.Errorf("%w: no journal of the admitted origin %x", ErrWaiting, node[:4])
 		}
 		if m := memoryHolder(c.authority, node); !slices.Contains(in.Gone, m) {

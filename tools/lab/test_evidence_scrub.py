@@ -73,8 +73,6 @@ class Values(Base):
                 ('GENERAL.HWADDR:02\\:00\\:5e\\:10\\:0a\\:0b\n', 'GENERAL.HWADDR:MAC-1\n'),
                 ('arp_02_00_5e_10_0a_0b.txt\n', 'arp_MAC-1.txt\n'),
                 ('ether 02 00 5e 10 0a 0b\n', 'ether MAC-1\n'),
-                ('x 02:00:\x1b[01;31m\x1b[K5e\x1b[m\x1b[K:10:0a:0b\x1b[0m\n', 'x MAC-1\x1b[0m\n'),
-                ('5\x1b[32m%s\x1b[0m5\n' % MAC, '5\x1b[32mMAC-1\x1b[0m5\n'),
                 ('guid 02:00:5e:ff:fe:10:0a:0b\n', 'guid MAC-1\n')):
             with self.subTest(text=text):
                 self.assertEqual(self.scrubbed(text), want)
@@ -109,16 +107,11 @@ class Values(Base):
         self.assertIn('a.txt:4: look at this: UUID\n', self.out)
         self.assertEqual(got, 'UUID-1\nx/UUID-1/y\nMachine ID: UUID-2\nmd5 0123456789abcdef0123456789abcdee\n')
 
-    def test_uuids_with_underscores_and_colours(self):
-        got = self.scrubbed('%s vol_%s_x\n%s\x1b[31m%s\x1b[0m%s\n' % (UUID, UUID.replace('-', '_'), UUID[:10], UUID[10:15], UUID[15:]))
-        self.assertEqual(got, 'UUID-1 vol_UUID-1_x\nUUID-1\n')
-
-    def test_a_coloured_serial_number(self):
-        got = self.scrubbed('Serial Number: MADE\x1b[31mUP7X\x1b[0m001\n\x1b[1m%s\x1b[0m\n' % SERIAL, rc=1)
-        self.assertEqual(got, 'Serial Number: SERIAL-1\n\x1b[1mSERIAL-1\x1b[0m\n')
+    def test_uuids_with_underscores(self):
+        self.assertEqual(self.scrubbed('%s vol_%s_x\n' % (UUID, UUID.replace('-', '_'))), 'UUID-1 vol_UUID-1_x\n')
 
     def test_what_only_looks_like_an_address_in_other_dress(self):
-        text = ('run_26_12_25_10_11_12.log 2026_12_25_10_11_12\n10 20 30 40 50 60\n0000: 02 00 5e 10 0a 0b 08 00 45 00\n   4004e0:\t0f 84 0a 0b 00 00    \tje\n'
+        text = ('2026_12_25_10_11_12\n10 20 30 40 50 60\n0000: 02 00 5e 10 0a 0b 08 00 45 00\n   4004e0:\t0f 84 0a 0b 00 00    \tje\n'
                 '20261225-1011-1213 2026-12-25-10-11 26-12-25-10-11 1:02:03\n')
         self.assertEqual(self.scrubbed(text), text)
 
@@ -141,7 +134,7 @@ class Values(Base):
                 ('WWN                   %s\n', 'WWN                   SERIAL-1\n'),
                 ('   ident: %s\n', '   ident: SERIAL-1\n'),
                 ('   lunid: %s\n', '   lunid: SERIAL-1\n'),
-                ('   lunname: ATA DISK %s\n', '   lunname: SERIAL-1\n'),
+                ('   lunname: %s\n', '   lunname: SERIAL-1\n'),
                 ('\t%s\t# Disk ident.\n', '\tSERIAL-1\t# Disk ident.\n'),
                 ('/dev/diskid/DISK-%sp2\n', '/dev/diskid/DISK-SERIAL-1p2\n'),
                 ('\tSerial Number: %s\n', '\tSerial Number: SERIAL-1\n'),
@@ -153,10 +146,55 @@ class Values(Base):
                 self.assertEqual(self.scrubbed(text % SERIAL), want)
 
     def test_a_serial_number_with_a_blank_may_be_two_columns(self):
-        for text in ('Serial Number: /%s/A 1/\n', 'Serial Number: %s  512\n', 'WWN  %s 512\n'):
+        for text in ('Serial Number: /%s/A 1/\n', 'Serial Number: %s  512\n', 'WWN  %s 512\n', '   ident: %s 5400 RPM\n', '   lunname: ATA DISK %s\n'):
             with self.subTest(text=text):
                 self.assertRegex(self.scrubbed(text % SERIAL, rc=1), r'^[\w ]+:? +SERIAL-1\n$')
                 self.assertIn('a.txt:1: look at this: SERIAL\n', self.out)
+
+    def test_a_serial_number_of_several_words(self):
+        for text, want in (('"serial": "MADE7 X12", "n": 1', '"serial": "SERIAL-1", "n": 1'), ('"serial": "MADE 7X"', '"serial": "SERIAL-1"'),
+                           ("SERIAL='AB CD 7'", "SERIAL='SERIAL-1'"), ('"serial":"AB,12","n":1', '"serial":"SERIAL-1","n":1'),
+                           ('{"m":"{\\"serial\\":\\"MADE 7X\\"}"}', '{"m":"{\\"serial\\":\\"SERIAL-1\\"}"}'),
+                           ('SN: MADE 7X1', 'SN: SERIAL-1'), ('ser=MADE 7X1,size=4096', 'ser=SERIAL-1,size=4096'), ('sn : AB CD 7 ', 'sn : SERIAL-1 '),
+                           ('ada0: Serial Number MADE 7X1', 'ada0: Serial Number SERIAL-1'), ('kernel: ada0: Serial Number MADE7 X1 Z', 'kernel: ada0: Serial Number SERIAL-1'),
+                           ('Serial Number: <MADE 7X1>', 'Serial Number: <SERIAL-1>'), ('Serial Number: <MADE 7X1', 'Serial Number: <SERIAL-1'),
+                           ('serial=<MADE 7X1>', 'serial=<SERIAL-1>'), ('<serial>MADE 7X1</serial>', '<serial>SERIAL-1</serial>')):
+            with self.subTest(text=text):
+                self.assertEqual(self.scrubbed(text + '\n', rc=0 if text[:8] == '<serial>' or text == 'Serial Number: <MADE 7X1>' else 1), want + '\n')
+
+    def test_the_last_word_of_one_character(self):
+        for text, want in (('serial: MADE7 X', 'serial: SERIAL-1'), ('sn: MADE7X12 7', 'sn: SERIAL-1'), ('SN:MADE7 X 1 ', 'SN:SERIAL-1 '), ('ser=MADE7 X,size=4096', 'ser=SERIAL-1,size=4096')):
+            with self.subTest(text=text):
+                self.assertEqual(self.scrubbed(text + '\n', rc=1), want + '\n')
+                self.assertIn('a.txt:1: look at this: SERIAL\n', self.out)
+
+    def test_a_quote_inside_a_quoted_number(self):
+        for text, want in (('"serial": "AB\\"CD12", "n": 1', '"serial": "SERIAL-1", "n": 1'), ('"serial_number":"AB\\"CD12","n":1', '"serial_number":"SERIAL-1","n":1'),
+                           ("SERIAL='AB\\'CD12' SIZE='1'", "SERIAL='SERIAL-1' SIZE='1'"), ('smbios.system.serial="AB\\"-12"', 'smbios.system.serial="SERIAL-1"'),
+                           ('{"m":"{\\"serial\\":\\"AB\\\\\\"CD12\\"}"}', '{"m":"{\\"serial\\":\\"SERIAL-1\\"}"}')):
+            with self.subTest(text=text):
+                self.assertEqual(self.scrubbed(text + '\n', rc=1), want + '\n')
+                self.assertIn('a.txt:1: look at this: SERIAL\n', self.out)
+
+    def test_a_table_needs_a_labelled_line(self):
+        """The head says so."""
+        table = 'NAME SERIAL\nada0 %s\n' % SERIAL
+        self.assertEqual(self.scrubbed(table), table)
+        self.assertRegex(self.out.replace('\n  ', ' '), 'only in a table')
+        self.put('ada0: Serial Number %s\n' % SERIAL, 'dmesg')
+        self.assertEqual(self.scrubbed(table), 'NAME SERIAL\nada0 SERIAL-1\n')
+
+    def test_columns_behind_a_short_label_stay(self):
+        for text, want, rc in (('sn=%s 5400 RPM', 'sn=SERIAL-1 5400 RPM', 1), ('SN:%s X12', 'SN:SERIAL-1 X12', 1), ('sn=%s ' + MAC, 'sn=SERIAL-1 MAC-1', 0),
+                               ('serial: %s on ada0', 'serial: SERIAL-1 on ada0', 0), ('SERIAL="%s" SIZE="1"', 'SERIAL="SERIAL-1" SIZE="1"', 0),
+                               ('ada0: Serial Number %s ada0: Command Queueing enabled', 'ada0: Serial Number SERIAL-1 ada0: Command Queueing enabled', 0)):
+            with self.subTest(text=text):
+                self.assertEqual(self.scrubbed(text % SERIAL + '\n', rc=rc), want + '\n')
+
+    def test_a_short_label_of_something_else(self):
+        text = ('serial: true\nserial = none\n"serial": "see below"\n"serial": "/dev/cuau0"\nSerial: Not Specified\nserial: see the console\n'
+                '"serial": "UNKNOWN"\nser=yes,no\n')
+        self.assertEqual(self.scrubbed(text), text)
 
     def test_a_wwn_ends_with_its_digits(self):
         wwn = '5002538e40abcdef'
@@ -317,9 +355,9 @@ class Files(Base):
 class LookAtThis(Base):
     def test_a_guess_is_named_and_not_replaced(self):
         for kind, value in (('MAC', '1:2:3:4:5:6'), ('MAC', 'a' + MAC), ('UUID', 'f' + UUID), ('UUID', '0123456789abcdef' * 2),
-                            ('UUID', 'PARTUUID="abcd1234-01"'), ('MAC', MAC[:14]), ('MAC', '12_34_56_70_81_92'), ('MAC', 'x ab cd ef 12 34 56'), ('UUID', UUID[:-4]),
+                            ('UUID', 'PARTUUID="abcd1234-01"'), ('MAC', MAC[:14]), ('MAC', '12_34_56_70_81_92'), ('MAC', 'run_26_12_25_10_11_12.log'), ('MAC', 'run-26-12-25-10-11-12.log'), ('MAC', 'x ab cd ef 12 34 56'), ('UUID', UUID[:-4]),
                             ('UUID', UUID2[:18]), ('UUID', UUID[19:]), ('UUID', '| %s |' % UUID[:19]), ('ADDR', 'version 10.1.2.3'), ('HOME', '/mnt/home/anna'),
-                            ('SERIAL', 'the serial of it is %s' % SERIAL), ('HOSTID', 'hostid: 0x1234abcd')):
+                            ('SERIAL', 'the serial of it is %s' % SERIAL), ('SERIAL', '"serial": "MADEUPX"'), ('SERIAL', 'SN: AB 1'), ('HOSTID', 'hostid: 0x1234abcd')):
             with self.subTest(value=value):
                 p = self.put('x\n%s\n' % value)
                 out = self.run_tool('--check', rc=1)
@@ -361,7 +399,7 @@ class LookAtThis(Base):
         self.assertLess(seconds(16000), 12 * seconds(2000))  # 8 times as long if linear, 64 if quadratic
 
     def test_a_long_line_of_one_thing_takes_no_longer_each(self):
-        for part in ('\\', 'ab:', 'serial ', 'Serial Number:\n ', 'DISK-', '-', '12-', '\x1b[m', '/home/a', 'ata-_', ' ', '0'):
+        for part in ('\\', 'ab:', 'serial ', 'Serial Number:\n ', 'DISK-', '-', '12-', '\xc3\x9b', '/home/a', 'ata-_', ' ', '0'):
             with self.subTest(part=part):
                 at = time.process_time()
                 scrub.examine([scrub.Entry('f', '', part * (100000 // len(part)))], scrub.Scrubber())
@@ -493,10 +531,57 @@ class Status(Base):
                            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.assertEqual(r.stdout, '2\n')
 
+    def test_python_that_leaves_out_docstrings(self):
+        p = self.put(MAC)
+        for option in ('-O', '-OO'):
+            for args, rc, want in ((('--help',), 0, scrub.NOT_SEEN), (('--check',), 1, 'found: MAC 1'), ((), 0, 'replaced: MAC 1')):
+                with self.subTest(option=option, args=args):
+                    p.write_text(MAC)
+                    r = subprocess.run([sys.executable, option, '-B', str(TOOL), str(self.d), *args], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                    self.assertEqual((r.returncode, want in r.stdout), (rc, True), r.stdout)
+
     def test_without_its_other_file(self):
         shutil.copy(TOOL, self.t / 'tool.py')
         r = subprocess.run([sys.executable, '-B', str(self.t / 'tool.py'), str(self.d)], env={}, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.assertEqual((r.returncode, r.stdout), (2, 'REFUSED ModuleNotFoundError in evidence_forms.py; nothing was changed\n'))
+
+
+class Colours(Base):
+    """One file with a terminal escape sequence, and nothing is written in the whole folder."""
+    def test_it_is_refused_with_its_name_and_the_advice(self):
+        self.put(MAC, 'a')
+        for text in (b'\x1b[31m%s\x1b[0m', b'x\x1b]0;%s\x07', b'\x1b(B %s', b'%s\x1b', b'\x9b31m%s', b'\xe9\x9b1m%s', b'\xc2\x9b31m%s', b'\xe0\x80\x9b %s',
+                     b'{"m":"\\u001b[31m%s"}', b'{"m":"{\\"m\\":\\"\\\\u001B[1m%s\\"}"}', b'"\\u009b1m%s"', b'\\x1b[1m%s', b'\\033[1m%s', b'\\e[1m%s', b'%%1B[1m%s', b'^[[01;31m%s^[[0m'):
+            for args in ((), ('--check',)):
+                with self.subTest(text=text, args=args):
+                    self.put(text % MAC.encode(), 'logs/tap%s.txt' % MAC)
+                    before = self.tree()
+                    out = self.run_tool(*args, rc=2)
+                    self.assertEqual(out, 'REFUSED terminal escape sequences (colours) in logs/tapMAC-1.txt: take the evidence again without colours; nothing was changed\n')
+                    self.assertEqual(self.tree(), before)
+
+    def test_all_such_files_are_named(self):
+        for name in 'abc':
+            self.put('\x1b[0m' if name != 'b' else 'b', name)
+        self.assertIn(' in a, c: ', self.run_tool(rc=2))
+
+    def test_in_the_name_of_a_file_or_the_target_of_a_link(self):
+        p = self.put('x', 'd/10.1\x1b[m.1.1')
+        self.assertIn(' in d/?: ', self.run_tool(rc=2))
+        p.unlink()
+        os.symlink('/home/an\x1b[mna', self.d / 'l')
+        self.assertIn(' in l: ', self.run_tool(rc=2))
+        os.unlink(self.d / 'l')
+        Path(os.fsdecode(os.fsencode(self.d) + b'/10.1\x9bm.1.1')).write_text('x')
+        self.assertIn(' in ?: ', self.run_tool(rc=2))
+
+    def test_letters_that_only_hold_the_byte(self):
+        text = '\u00db \u2adb \u6728\u66db \U0001f6db \\xe2\\x9b\\x94 ^[[0-9]*m \\e x1b[0m'
+        self.assertEqual(self.scrubbed(text + '\n'), text + '\n')
+
+    def test_a_binary_file_is_no_text_with_colours(self):
+        self.put(b'\x89PNG\0\x1b\x9b', 'x.png')
+        self.assertIn('x.png:-: BINARY', self.run_tool(rc=1))
 
 
 class Keep(Base):

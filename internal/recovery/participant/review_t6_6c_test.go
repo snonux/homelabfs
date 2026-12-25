@@ -189,7 +189,7 @@ func TestReviewT66cOnlyBadRequestsEndTheSession(t *testing.T) {
 	bad := requestTo(t, StepGate, launch(nodeA, life1))
 	bad.Closes = nil
 	_, err := d.node.Handle(t.Context(), bad)
-	if _, ok := (Refused{Err: &shownError{err}}).Reply(askOf(bad)); ok || !errors.Is(err, ErrInvalid) {
+	if _, ok := (Refused{Err: &shownError{error: err}}).Reply(askOf(bad)); ok || !errors.Is(err, ErrInvalid) {
 		t.Fatal(err)
 	}
 	// A result that this node could not encode is its own fault.

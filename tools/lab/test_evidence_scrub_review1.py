@@ -64,16 +64,21 @@ class Text(unittest.TestCase):
             ('smartctl', 'LU WWN Device Id: 5 002538 e40abcdef', 'e40abcdef')))
 
     def test_a_value_beside_a_letter(self):
-        """E1: a letter or digit beside the value hides it. Go's JSON writes < as \\u003c, and a colour ends in m."""
+        """E1: a letter or digit beside the value hides it. Go's JSON writes < as \\u003c."""
         self.gone([(name, text, value) for value in (MAC, UUID) for name, text in (
             ('Go JSON', '{"line":"\\u003c%s\\u003e"}' % value),
             ('an escaped quote', '\\u0022%s\\u0022' % value),
-            ('a colour', '\x1b[32m%s\x1b[0m' % value),
-            ('an escaped colour', '\\u001b[32m%s\\u001b[0m' % value),
             ('a word before', 'tap%s up' % value))]
             + [('Go JSON of usbconfig', 'iSerialNumber = 0x0003  \\u003c%s\\u003e' % SERIAL, SERIAL),
                ('an option', 'bhyve -U%s vm' % UUID, UUID),
                ('a partition behind', '/dev/x/%sp1' % UUID, UUID)])
+
+    def test_a_value_beside_a_colour(self):
+        """E1: a colour ends in m. By a later decision such a file is refused."""
+        for value in (MAC, UUID):
+            for text in ('\x1b[32m%s\x1b[0m', '\\u001b[32m%s\\u001b[0m'):
+                with self.subTest(text), self.assertRaises(scrub.Refused):
+                    cleaned(text % value)
 
     def test_check_prints_a_value_beside_a_letter(self):
         """E1: what it does not see in a file's name, it prints."""

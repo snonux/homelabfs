@@ -38,7 +38,7 @@ def serve():
         print('ALIVE yes PID 419910\nRSS 20000' if alive else 'ALIVE no\nRSS -')
         print('SWAP 0\nREADY {"fail_for_good":true}')
         if alive:
-            print('NFSSTATUS {"serving":%s,"binary_sha256":"%s","logical_bytes":67108864}' % (
+            print('NFSSTATUS {"serving":%s,"domain_closed":false,"binary_sha256":"%s","logical_bytes":67108864}' % (
                 'false' if os.path.exists(vol + '/failed') else 'true', open(rundir + '/bin.sha256').read().strip()))
         return print('HEARTBEAT age 3 s')
     if '--apply' not in words:
@@ -70,6 +70,11 @@ def serve():
         open(vol + '/heartbeat', 'w').close()
     elif words[0] == 'fail':
         if not alive:
+            sys.exit(print('REFUSED no live nfs-serve of ' + vol) or 2)
+        if os.path.exists(vol + '/fail-blind'):  # its ps gave no answer: it finds no daemon, though one lives
+            sys.exit(print('REFUSED no live nfs-serve of ' + vol) or 2)
+        if os.path.exists(vol + '/fail-late'):  # the daemon died after look's last reading
+            os.unlink(vol + '/alive')
             sys.exit(print('REFUSED no live nfs-serve of ' + vol) or 2)
         if os.path.exists(vol + '/fail-refuses'):
             sys.exit(print('REFUSED the daemon is not proved at this moment: no signal') or 2)
@@ -118,7 +123,8 @@ def watch():
         open(w + '/dataset', 'w').write(words[words.index('--dataset') + 1] + '\n')
         with open(minutes, 'a') as f:
             f.write('{"at":"2026-12-25T10:00:00Z","heartbeat":true}\n')
-        open(w + '/metrics', 'w').write('homelabfs_history_use{limit="operations"} 12\n')
+        os.makedirs(w + '/metrics', exist_ok=True)  # as the real watcher: a directory with the one file of the node
+        open(w + '/metrics/homelabfs-node.prom', 'w').write('homelabfs_history_use{limit="operations"} 12\n')
         open(w + '/watcher.log', 'a').write('began\n')
         state('ps', add=line)
         print('PASS watcher 419950 of %s runs' % run)
@@ -159,6 +165,7 @@ def setUpModule():
 class Rig(cs.Steps):
     def setUp(self):
         super().setUp()
+        self.env['CANARY_LOOK_S'] = '1'  # between two readings of look; 5 s on the lab
         (self.t / 'bin/ssh').write_text(HOSTS)
         (self.t / 'bin/ssh').chmod(0o755)
 
@@ -350,6 +357,24 @@ class Watch(Rig):
         self.assertEqual((p.returncode, p.changing[-1], self.f3(VOL + '/alive').exists()), (1, 'stop', False), p.stdout)
         self.kept('a watcher without a dead-man')
 
+    def test_a_stop_that_does_not_come_through_reads_the_host_before_it_names_the_dead_man(self):
+        """Review 5, F4: a lost start may have left a daemon without a dead-man; the driver says what the host shows."""
+        self.prepared()
+        self.f3(VOL + '/alive').write_text('')  # the play's start refuses: a lifetime runs
+        self.save('alive')
+        for status, said in ((dict(), r'Its dead-man runs \(DEADMAN runs PID 419900\): the dead-man ends the volume 120 s after the last heartbeat'),
+                             (dict(DEADMAN='not seen (deadman.pid: none)'), r'NO dead-man is seen \(DEADMAN not seen \(deadman.pid: none\)\): if a daemon runs, nobody ends it. AT ONCE: \S+ look .* --apply'),
+                             (None, r'f3 was not read \(.*\): whether the dead-man ends the volume is not known. As soon as f3 answers: \S+ look ')):
+            with self.subTest(said[:20]):
+                self.back('alive')
+                if status is None:
+                    (self.t / 'hoststate/f3/watch-status').write_text('FAILED ps\n')
+                else:
+                    self.status(**status)
+                p = self.act('watch', '--apply', kill='stop 1 fail')
+                self.assertEqual(p.returncode, 1, p.stdout)
+                self.assertRegex(p.stdout, 'the daemon was NOT stopped by the driver[.,] .*' + said)
+
     def test_a_daemon_that_does_not_come(self):
         self.prepared()
         p = self.act('watch', '--apply', kill='start 1 fail')
@@ -427,7 +452,6 @@ class Look(Rig):
            (dict(GUARD='nobody: the watcher does not run and no dead-man is seen: end the canary by hand', WATCHER='no'), 'nobody guards'),
            (dict(GUARD='nobody if this stays: the watcher does not run, and while the volume\'s lock is held by PID 7 the dead-man cannot look', WATCHER='died (its lock is left)'), 'nobody guards'),
            (dict(WATCHER='no', GUARD='the dead-man only: the watcher does not run'), 'the watcher does not run'),
-           (dict(WATCHER='not known (its lock is there)'), 'the watcher does not run'),
            (dict(HEARTBEAT="120 s old; the dead-man's time is 120 s"), 'no heartbeat'),
            (dict(HEARTBEAT='not readable'), 'no heartbeat'),
            (dict(GUARD='the watcher; NO dead-man behind it', DEADMAN='not seen (deadman.pid: none)'), 'no dead-man'))
@@ -459,6 +483,7 @@ class Look(Rig):
 
     def test_a_volume_that_the_watcher_ended(self):
         self.watched()
+        self.f3(VOL + '/failed').write_text('')  # the watcher's signal reached it: it lives and does not serve
         j = self.journal()
         p = self.looks(1, '^RESULT ENDED look: 2026-12-25T10:00:00Z memory 600 MiB. The one command: ', ENDED='2026-12-25T10:00:00Z memory 600 MiB', GUARD='none needed: the watcher ended the volume')
         self.assertNotIn('AT ONCE', p.last)
@@ -490,15 +515,120 @@ class Look(Rig):
         self.assertEqual(self.journal()[-1], 'result end-volume rc=2')
         self.assertFalse(self.f3(VOL + '/failed').exists())
 
-    def test_a_daemon_that_is_gone_is_a_good_end(self):
+    def test_a_dead_daemon_is_said_as_dead(self):
+        """Review 5, F2: never GOOD, and nothing to end: no `fail` is sent after a daemon that is gone."""
         self.watched()
         for f in ('alive', 'deadman'):
             self.f3(VOL + '/' + f).unlink()
         (self.t / 'hoststate/f3/ps').write_text('  419950 /bin/sh /%s/bin/canary-watch.sh run --run %s --name canary --apply\n' % (RUNDIR, RUN))
-        p = self.act('look', '--apply')
-        self.assertEqual((p.returncode, p.changing), (1, ['fail']), p.stdout)
-        self.assertRegex(p.last, '^RESULT END IT look: no dead-man .*The volume was ended')
+        for args in ((), ('--apply',)):
+            p = self.act('look', *args)
+            self.assertEqual((p.returncode, p.changing), (1, []), p.stdout)
+            self.assertRegex(p.last, r'^RESULT DEAD look: no daemon of the volume lives \(ALIVE no\): nothing serves.* cleanup ')
+        self.assertRegex(self.act('status').stdout, '(?m)^RESULT DEAD look')
         self.kept()
+
+    def test_what_the_daemon_says_decides(self):
+        """F2, F8: GOOD needs one ALIVE yes, MODE run and an NFSSTATUS that serves with its domain open."""
+        self.watched()
+        ssh = (self.t / 'bin/ssh').read_text()
+        line = '"serving":%s,"domain_closed":false,'
+        self.assertIn(line, ssh)
+        for new, rc, last in ((line, 0, '^RESULT GOOD look'), ('"serving":%s,"domain_closed":true,', 1, '^RESULT ENDED look: the daemon lives and does not serve'),
+                              ('"serving":%s,', 4, '^RESULT NOT KNOWN look: the daemon gave no NFSSTATUS line that says serving and domain_closed'),
+                              ('"serving":"%s","domain_closed":false,', 4, '^RESULT NOT KNOWN look'), ('"domain_closed":false,"x":%s,', 4, '^RESULT NOT KNOWN look')):
+            with self.subTest(new):
+                (self.t / 'bin/ssh').write_text(ssh.replace(line, new))
+                for args in ((), ('--apply',)):
+                    p = self.act('look', *args)
+                    self.assertEqual((p.returncode, p.changing), (rc, []), p.stdout)
+                    self.assertRegex(p.last, last)
+        for old, new in (('LIFETIME life-%d MODE run', 'LIFETIME life-%d MODE other'), ('LIFETIME life-%d MODE run', 'LIFETIME life-%d'), ("'ALIVE yes PID 419910\\nRSS 20000'", "'ALIVE yes PID 419910\\nALIVE no\\nRSS 20000'")):
+            with self.subTest(new):
+                self.assertIn(old, ssh)
+                (self.t / 'bin/ssh').write_text(ssh.replace(old, new))
+                p = self.act('look', '--apply')
+                self.assertEqual((p.returncode, p.changing, p.last[:21]), (4, [], 'RESULT NOT KNOWN look'), p.stdout)
+        (self.t / 'bin/ssh').write_text(ssh)
+        # F8: the watcher wrote `ended` and the daemon still serves: that is no end.
+        p = self.looks(1, '^RESULT END IT look: the watcher wrote its end, but the daemon serves .*The volume was ended', ['fail'], apply=True,
+                       ENDED='2026-12-25T10:00:00Z memory 600 MiB', GUARD='none needed: the watcher ended the volume', WATCHER='no')
+
+    def test_a_refuse_all_server_in_the_canarys_place(self):
+        """Review 5, S1: the dead-man put it there after the daemon died: the canary is over, and cleanup is named."""
+        self.watched()
+        ssh = (self.t / 'bin/ssh').read_text()
+        (self.t / 'bin/ssh').write_text(ssh.replace('LIFETIME life-%d MODE run', 'LIFETIME life-%d MODE refuse-all'))
+        j = self.journal()
+        for args in ((), ('--apply',)):
+            p = self.act('look', *args)
+            self.assertEqual((p.returncode, p.changing), (1, []), p.stdout)
+            self.assertRegex(p.last, r"^RESULT ENDED look: the canary's daemon is gone, a refuse-all server stands in its place \(LIFETIME life-1 MODE refuse-all\). The one command: \S+ cleanup ")
+            self.assertNotIn('reading again', p.stdout)
+        self.assertEqual(self.journal(), j)  # the watcher wrote no end: no line says that it did
+
+    def test_a_heartbeat_from_a_clock_that_was_set_back(self):
+        """S5: up to 5 s in the future is taken as fresh, as the watcher does; more, or not readable, needs a second reading."""
+        self.watched()
+        for hb in ('-1', '-5'):
+            p = self.looks(0, '^RESULT GOOD look', apply=True, HEARTBEAT="%s s old; the dead-man's time is 120 s" % hb)
+        self.assertFalse(self.f3(VOL + '/failed').exists())
+        p = self.looks(1, '^RESULT END IT look: no heartbeat .*The volume was ended', ['fail'], apply=True, HEARTBEAT="-6 s old; the dead-man's time is 120 s")
+        self.assertEqual(p.stdout.count('reading again in 1 s: no heartbeat'), 1, p.stdout)
+
+    def test_a_stale_heartbeat_is_firm(self):
+        self.watched()
+        p = self.looks(1, '^RESULT END IT look: no heartbeat', ['fail'], apply=True, HEARTBEAT="120 s old; the dead-man's time is 120 s")
+        self.assertNotIn('reading again', p.stdout)
+
+    def test_a_fail_that_finds_no_daemon_proves_no_end(self):
+        """S4: its ps may have given no answer. The status is read again; only ALIVE no there is "no daemon lives"."""
+        self.watched()
+        self.save('watched')
+        nobody = dict(GUARD='nobody: the watcher does not run and no dead-man is seen: end the canary by hand', WATCHER='no')
+        self.f3(VOL + '/fail-blind').write_text('')
+        p = self.looks(1, r'^RESULT NOT ENDED look: nobody guards .* fail found no live daemon, which the status does not confirm: no signal was sent .*At once again: \S+ look .* --apply$',
+                       ['fail'], apply=True, **nobody)
+        self.assertEqual((self.journal()[-1], self.f3(VOL + '/failed').exists()), ('result end-volume rc=3', False))
+        self.assertNotIn('was ended', p.stdout)
+        self.back('watched')
+        self.f3(VOL + '/fail-late').write_text('')
+        p = self.looks(1, r'^RESULT END IT look: nobody guards .*No signal was needed: no daemon of the volume lives any more', ['fail'], apply=True, **nobody)
+        self.assertEqual(self.journal()[-1], 'result end-volume rc=0')
+        self.assertNotIn('The volume was ended', p.stdout)
+
+    def test_not_known_names_the_dead_man_only_if_it_was_read(self):
+        """S2: "the dead-man acts by itself" is said only with DEADMAN runs in the reading."""
+        self.watched()
+        p = self.looks(4, '^RESULT NOT KNOWN look: a ps on f3 gave no answer .*The dead-man needs no reader: it acts by itself$', apply=True,
+                       WATCHER='not known (its lock is there)', GUARD='not known: ps gave no answer about the watcher or the dead-man: look again')
+        p = self.looks(4, '^RESULT NOT KNOWN look: a ps on f3 gave no answer .*Nothing was changed, and no dead-man was read as running: look again now$', apply=True,
+                       DEADMAN='not read (ps gave no answer; deadman.pid: 419900)', GUARD='not known: ps gave no answer about the watcher or the dead-man: look again')
+        # A daemon that hangs (no NFSSTATUS) and nobody guards: END IT, after two readings.
+        ssh = (self.t / 'bin/ssh').read_text()
+        (self.t / 'bin/ssh').write_text(ssh.replace('"serving":%s,"domain_closed":false,', '"x":%s,'))
+        p = self.looks(4, '^RESULT NOT KNOWN look: the daemon gave no NFSSTATUS line', apply=True)
+        self.assertEqual(p.stdout.count('reading again in 1 s'), 2)
+        p = self.looks(1, '^RESULT END IT look: nobody guards .*The volume was ended', ['fail'], apply=True, WATCHER='no', DEADMAN='not seen (deadman.pid: none)',
+                       GUARD='nobody: the watcher does not run and no dead-man is seen: end the canary by hand')
+        self.assertEqual(p.stdout.count('reading again in 1 s: nobody guards'), 1)
+
+    def test_a_ps_without_an_answer_ends_nothing(self):
+        """F6: not known is read again and stays not known; what is missing must be missing twice."""
+        self.watched()
+        for status in (dict(WATCHER='not known (its lock is there)', GUARD='not known: ps gave no answer about the watcher or the dead-man: look again'),
+                       dict(DEADMAN='not read (ps gave no answer; deadman.pid: 419900)', GUARD='not known: ps gave no answer about the watcher or the dead-man: look again')):
+            p = self.looks(4, '^RESULT NOT KNOWN look: a ps on f3 gave no answer', apply=True, **status)
+            self.assertEqual(p.stdout.count('reading again in 1 s'), 2, p.stdout)  # three readings
+        self.assertFalse(self.f3(VOL + '/failed').exists())
+        # Missing in the first reading and there in the second: the second decides.
+        ssh = (self.t / 'bin/ssh').read_text()
+        once = "        if os.path.exists(over):\n"
+        self.assertIn(once, ssh)
+        (self.t / 'bin/ssh').write_text(ssh.replace(once, "        if os.path.exists(over) and not os.path.exists(over + '.read'):\n            open(over + '.read', 'w').close()\n"))
+        p = self.looks(0, '^RESULT GOOD look', apply=True, WATCHER='no', GUARD='the dead-man only: the watcher does not run')
+        self.assertEqual(p.stdout.count('reading again in 1 s: the watcher does not run'), 1, p.stdout)
+        self.assertEqual(self.serving(), (True, True))
 
     def test_status_shows_both_and_changes_nothing(self):
         self.prepared()
@@ -566,15 +696,19 @@ class Unwatch(Rig):
         self.watched()
         self.act('unwatch', '--apply')
         first = self.taken()
-        self.f3(W + '/metrics').write_text('homelabfs_history_use{limit="operations"} 99\n')
+        self.f3(W + '/metrics/homelabfs-node.prom').write_text('homelabfs_history_use{limit="operations"} 99\n')
         self.f3(W + '/watcher.log').write_text('other\n')
-        p = self.act('cleanup', '--apply')
+        p = self.act('unwatch', '--apply')  # its take runs again; cleanup's does not after a take that passed (review 5, F1)
         self.assertIn('TAKEN TWICE metrics.prom', p.stdout)
         self.assertIn('TAKEN TWICE watcher/watcher.log', p.stdout)
         self.assertEqual(self.taken(), first)  # the first stays, with its line
         later = sorted(f.name.split('.later-')[0] for f in self.e.rglob('*.later-*'))
         self.assertEqual(later, ['metrics.prom', 'watcher.log'])
         self.assertIn('99', next(self.e.glob('metrics.prom.later-*')).read_text())
+        self.f3(W + '/watcher.log').write_text('a third\n')
+        p = self.kept()
+        self.assertNotIn('TAKEN TWICE', p.stdout)
+        self.assertEqual(len(list(self.e.rglob('*.later-*'))), 2)
 
 
 class Static(unittest.TestCase):
@@ -588,6 +722,68 @@ class Static(unittest.TestCase):
         ends = sorted(set(re.findall(r'\b(?:serve|watcher) (?:fail|stop|start|finish|heartbeat|status|logs)\b', '\n'.join(code))))
         self.assertEqual(ends, ['serve fail', 'serve heartbeat', 'serve logs', 'serve start', 'serve status', 'serve stop', 'watcher finish', 'watcher start',
                                 'watcher status', 'watcher stop'])
+
+    # A file that is sourced later sets a name of a file it sources: its value there is gone for every function
+    # of the earlier file too (review 7 of tk5, V1: LOOK_S, the pause of look, was guestgate.sh's limit of status,
+    # heartbeat and fail). Each such name is here with its reason; any other is red.
+    CHAIN = {'canary': ('canary-window.sh', 'canary-steps.sh', 'canary-watchsteps.sh'), 'guestgate.sh': ('guestgate.sh',),
+             'nfs7-window.sh': ('nfs7-window.sh',), 'fence-owed.sh': ('fence-owed.sh',)}
+    SOURCES = (('canary', 'guestgate.sh'), ('canary', 'nfs7-window.sh'), ('canary', 'fence-owed.sh'), ('guestgate.sh', 'nfs7-window.sh'),
+               ('guestgate.sh', 'fence-owed.sh'), ('nfs7-window.sh', 'fence-owed.sh'))
+    SETTINGS = {  # a limit or a setting of the sourced file, replaced on purpose
+        ('canary', 'guestgate.sh', 'CALL_S'): "the canary's limit of a call, 180 s (above canary-dataset.sh's 60 s); `remotes` is called again with it",
+        ('canary', 'guestgate.sh', 'RETRY_S'): "only CANARY_RETRY_S replaces it; the default is the gate's",
+        ('canary', 'guestgate.sh', 'LIST'): "the canary's values in place of the gate's placeholders: values_ok and value read LIST",
+        ('canary', 'guestgate.sh', 'TOOLS'): "the artifacts that plan records are the canary's",
+        ('canary', 'nfs7-window.sh', 'TOOLS'): "the canary's artifacts again, over the window's list",
+        ('guestgate.sh', 'nfs7-window.sh', 'TOOLS'): "the gate's own artifacts",
+        ('canary', 'guestgate.sh', 'SELF'): "the command that runs, for the handoff and the one command of a last line",
+        ('canary', 'guestgate.sh', 'OWN'): "the evidence directory of the reviewed copy that runs",
+        ('canary', 'nfs7-window.sh', 'REPO'): "the handoff: from there on the reviewed copy counts (and a subshell for `owing`)",
+        ('canary', 'nfs7-window.sh', 'LAB'): "the handoff",
+        ('guestgate.sh', 'nfs7-window.sh', 'REPO'): "the gate's handoff",
+        ('guestgate.sh', 'nfs7-window.sh', 'LAB'): "the gate's handoff",
+        ('guestgate.sh', 'nfs7-window.sh', 'F3'): "`remotes`: every call gets its time limit",
+        ('guestgate.sh', 'nfs7-window.sh', 'ROCKY'): "`remotes`: the same for Rocky",
+    }
+    STATE = {  # what one run works with: empty in the sourced file, filled by whoever parses the command
+        ('canary', 'nfs7-window.sh'): 'ACTION AF APPLY BIN E RUN PARTS', ('canary', 'guestgate.sh'): 'D WHY',
+        ('guestgate.sh', 'nfs7-window.sh'): 'ACTION AF APPLY BIN E RUN STEP WD_ACTED',
+    }
+    TOKEN = re.compile(r'(?:^|[\s;({])([A-Z][A-Z0-9_]*)(?:\[[^]]*\])?\+?=')
+
+    def names(self, files, top):
+        """The upper-case names that FILES set: at the top level only, or anywhere but in a line of `local`."""
+        out = set()
+        for f in files:
+            for line in (HERE / f).read_text().splitlines():
+                s = line.strip()
+                if s.startswith(('#', 'local ')) or top and not re.match(r'[A-Z][A-Z0-9_]*(\[[^]]*\])?=', line):
+                    continue
+                out |= set(self.TOKEN.findall(line))
+        return out
+
+    def test_no_file_sets_a_limit_or_setting_of_a_file_it_sources_but_the_named_ones(self):
+        found = {(a, b, n) for a, b in self.SOURCES for n in self.names(self.CHAIN[a], False) & self.names(self.CHAIN[b], True)}
+        want = set(self.SETTINGS) | {(a, b, n) for (a, b), names in self.STATE.items() for n in names.split()}
+        self.assertEqual(found - want, set(), 'set again by a file that sources it, and not named here with a reason')
+        self.assertEqual(want - found, set(), 'named here, and no more set twice: take it out')
+        self.assertTrue(all(len(r) > 8 for r in self.SETTINGS.values()))
+        # The names that are limits (seconds) and are set twice: only these two, and LOOK_S is none of them.
+        self.assertEqual({n for _, _, n in found if n.endswith('_S')}, {'CALL_S', 'RETRY_S'})
+        # The pause of look has a name that no other script of the lab has.
+        for f in HERE.glob('*.sh'):
+            if f.name != 'canary-watchsteps.sh':
+                self.assertNotRegex(f.read_text(), r'\bREAD_PAUSE_S\b', f.name)
+        self.assertNotRegex(self.TOOL.read_text(), r'(?m)^\s*LOOK_S=')
+
+    def test_the_parts_of_the_canary_do_not_set_each_others_settings(self):
+        """canary-steps.sh and canary-watchsteps.sh are read after canary-window.sh's settings, and one after the other."""
+        w, s, ws_ = (self.names((f,), True) for f in self.CHAIN['canary'])
+        later = self.names(('canary-steps.sh', 'canary-watchsteps.sh'), False)
+        self.assertEqual(later & w, {'D'})  # the folder of one action's reads: reads_dir sets it, the steps use it
+        self.assertEqual(self.names(('canary-watchsteps.sh',), False) & s, {'STEPS'})  # the folder of one action's steps
+        self.assertEqual(ws_ & (w | s), set())
 
     def test_functions_are_short(self):
         text = self.TOOL.read_text()

@@ -1,6 +1,12 @@
 # Cross-volume transactions, part 9: the recovery over a write of A's own (r15 slice 4d-4g, part 3)
 
-Status: text of 2026-12-25, decided under the owner's delegation. Nothing of it is built. It is part 3 of
+> **What:** how a successor recovers over a write of A's own (O is A, M is B): what decides a slot, what a
+> seal of B is, who keeps B's copy, what stays refused. **When:** before changing `origintxn.Recover`, the
+> successor's images or B's release and trim. **Sections:** 1 what is given; 2 how an own slot is decided;
+> 3 a seal is one cut; 4 who keeps B's copy; 5 what stays refused; 6 tests; 7 the slices and what is built.
+
+Status: text of 2026-12-25, decided under the owner's delegation. Built: slices 3a and 3b (item 7), off.
+It is part 3 of
 [part 8](08-one-order-own-writes.md), whose words it uses, and it lifts part 8, item 5: today a successor over
 a chosen own write of A is refused `UNSUPPORTED` by name (`origintxn.Recover`, "ordinary operation"). The rules
 come first; each gets its test with its code, red first. Two conditions of the review of part 2 are rules here:
@@ -42,7 +48,8 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      successor's baseline has it, and it is one of the frames that must be durable before the successor
      serves (`Recovered.Volatile`).
    - *A choice in B's seal:* it counts, whether A's journal can be read or not. If A's journal has another
-     choice for the same grant the recovery is refused, `INVALID`, and nothing is taken as clean.
+     choice for the same grant the recovery is refused as a contradiction, `STALE`, and nothing is taken
+     as clean (`TestTwoChoicesForOneOwnGrantAreRefused`).
    - *A result:* it is O's word of what the write did. A result in A's journal whose choice B's seal lacks,
      while B's seal is given as whole, stays what it is today: the copy is not all that M held, the recovery
      waits and says so. With item 3 that cannot come from a release or a seal that crossed.
@@ -87,21 +94,23 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      has, until one of the two ends above frees it (a checkpoint of A's closure that covers the copy's end
      and is durable on B's disk, or a successor that serves). That is more than the pin of the launch
      before, never less.
-   - *The bound of the pin is a number* (X2b of the review of part 2d): `Limits.PartnerPin`, a setting of
-     B's own node, in bytes of B's copy of A's stream from the pin's first frame on. Unset it is 64 MiB,
+   - *The bound of the pin is a number* (X2b of the review of part 2d): `Limits.PartnerPin` of the node
+     that is B under the authority (X2c of the review of part 2f): the `Limits` of that node's own
+     configuration, as it started with them, and not A's, not C's and nothing in the authority's record,
+     in bytes of B's copy of A's stream from the pin's first frame on. Unset it is 64 MiB,
      the room of the memory role in bytes. It bounds both pins, the one of a launch that released and the
      one of a new launch. When the pinned bytes reach it, B's receiver takes no further frame of A's stream
      under that authority: the frame is `Blocked`, as at a copy that is at its cap, nothing is written,
      trimmed or dropped, and A still owes the frame. The status says `PIN_FULL` with the authority, the
      pin's first frame, the pinned bytes and the limit. A then releases and trims nothing that waits for
-     B's copy, which is seen at A as for every replica that is behind.
-     The status of the node names the pin and why it holds (which authority, from which frame, and which of
-     the two ends it waits for), so that a pin that never ends is seen.
+     B's copy, which is seen at A as for every replica that is behind. Below the limit too the status of
+     the node names the pin and why it holds (which authority, from which frame, and which of the two ends
+     it waits for), so that a pin that never ends is seen.
    - The pin of a launch that does know (it released the slots itself) is in RAM with the receipts, and
      counts only while that launch lives; nothing durable is written for it. That costs room after a
      restart of B and no safety.
-   - The pin is counted against the room of B's copies and has a refusal by name when that room is full:
-     B then releases nothing more (part 8, item 4), and its ordinary role fills. No write is dropped for room.
+   - At a full pin B also releases nothing more (part 8, item 4), and its ordinary role fills. No write is
+     dropped for room.
    - Until this is built, a release at B is behind `RoleConfig.runs` and `holds` together, which no daemon
      sets for B, and a recovery over a released slot is refused with the rest of item 5 of part 8.
 5. **What stays refused.** A chain that has a write of another origin than A beside runs, if `Recover` does
@@ -113,7 +122,38 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
    same with a release at each step (item 4); a frame given twice (item 3); a trim of B's copy at the pin;
    two recoveries from the same evidence read the same history; a retried operation gets the first outcome.
 
-Open, with the default taken: whether the successor answers a retried own write from the recovered result or
-makes the client ask anew (default: from the result, by operation identity, as the ledger does for other
-writes); and whether B's disk may stand for the receipts so that their bound of 4096 goes (default: no, the
-bound stays, part 8, item 4).
+7. **The slices.** Each is off by default and reviewed alone.
+   - *3a, built:* `origintxn.Recover` reads a chosen own write of A when `RecoverInput.OwnWrites` is set,
+     which no daemon does, and names each in `Recovered.OwnWrites` in the order of their slots, with the
+     choice and the result if there is one. Every other chosen ordinary grant stays refused (item 5).
+     Without A's journal and without B's seal the recovery is refused by X1's name (item 2); B's disk copy
+     is not read yet, so that case is always refused.
+     Test: `TestTheRecoveryReadsAnOwnWriteAtEachPowerCut` holds what is read against what A's client was
+     answered at each sync and message.
+   - *3b, built:* the successor's images take the own writes. `Recovered.Effects` gives the terminal
+     COMMITTED transactions and the COMMITs of own writes in the one order of the closure: by authority
+     and then by serial, a transaction where its result stands, for a run holds the closure until it
+     ends. `fsservice.RecoverTransactions` applies each over the first baseline in that order; an own
+     write by its grant's redo, at the next slot of its volume's image, under its operation, as A's
+     planner projected it. So a COMMIT without a result needs nothing more than its grant. A redo that
+     does not fit the history before it is refused, `STALE`, and nothing is built. A DECLINE has no effect
+     and leaves no entry in the ledger, as a request that A denied before a grant leaves none.
+     The image's receipt of the slot has the operation, and the successor's view enters every receipt
+     into its ledger as done. So a retried own write is refused as a repeat and never done a second time,
+     as for every write; "the first outcome" is that, and not the first reply's bytes, which no ledger
+     keeps. An own write behind the claim of a transaction that is still open at the end of the recovery
+     is refused, `UNSUPPORTED`: the successor publishes that transaction after its start, and the write
+     would come into the view before it. No test shows that refusal: a run holds the closure, so no
+     test world makes such a history.
+     The refusal of slice 3a, `fsservice.OwnWritesRead`, is gone with it: with the switch a successor
+     over own writes begins. Without the switch it is refused as before (part 8, item 5).
+     Tests: `TestASuccessorShowsTheOwnWritesThatWereAnswered` (three own writes, a power cut at each
+     sync and message, up to two answered behind a cut; the view against what was answered and against
+     what the recovery read), `TestARetriedOwnWriteIsNotDoneASecondTimeByTheSuccessor`,
+     `TestADeclinedOwnWriteHasNoEffectAtTheSuccessor`.
+   - *3c:* B's disk copy as a journal copy of A (item 2) and the pin (item 4).
+
+Open, with the default taken: whether the successor answers a retried own write with the bytes of the
+first reply (default, built in 3b: no; it refuses the repeat by operation identity, as the ledger does for
+every write, and does it no second time); and whether B's disk may stand for the receipts so that their
+bound of 4096 goes (default: no, the bound stays, part 8, item 4).

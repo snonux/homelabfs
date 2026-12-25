@@ -738,7 +738,9 @@ guard() {
 	holder=''
 	if [ -d "$VOL/lock" ]; then holder=$(cat "$VOL/lock/pid" 2>/dev/null) || holder=''; holder=${holder:-none}; fi
 	hb=$(cat "$VOL/heartbeat" 2>/dev/null) || hb=''
-	say "DEADMAN $(if [ "$DEADMAN" = yes ]; then echo "runs PID $DM"; else echo "not seen (deadman.pid: ${DM:-none})"; fi)"
+	# Not read and not there apart (review 5 of tk5, F6): look_deadman counts a
+	# look in which it is not there, and none in which ps gave no answer.
+	say "DEADMAN $(if [ "$DEADMAN" = yes ]; then echo "runs PID $DM"; elif [ "$DM_MISSED" = 0 ]; then echo "not read (ps gave no answer; deadman.pid: ${DM:-none})"; else echo "not seen (deadman.pid: ${DM:-none})"; fi)"
 	say "LOCK $(if [ -z "$holder" ]; then echo free; else echo "the volume's lock is held by PID $holder"; fi)"
 	say "HEARTBEAT $(if number "$hb"; then echo "$(($(now) - hb)) s old; the dead-man's time is $LATE_S s"; else echo "not readable"; fi)"
 	fired=$(ls "$VOL"/life-*/deadman.fired 2>/dev/null | head -1) || fired=''
@@ -747,6 +749,8 @@ guard() {
 		say "GUARD nobody: the watcher could not end the volume (watcher/not-ended): end the canary by hand"
 	elif [ -f "$W/ended" ]; then
 		say "GUARD none needed: the watcher ended the volume"
+	elif [ "$O" = unknown ] || { [ "$DEADMAN" != yes ] && [ "$DM_MISSED" = 0 ]; }; then
+		say "GUARD not known: ps gave no answer about the watcher or the dead-man: look again"
 	elif [ "$O" != lives ] && [ "$DEADMAN" = yes ] && [ -z "$fired" ] && number "$hb" && [ $(($(now) - hb)) -ge $((LATE_S * 2)) ]; then
 		say "GUARD nobody: the watcher does not run, and the dead-man has let a heartbeat of $(($(now) - hb)) s pass without firing: end the canary by hand"
 	elif [ "$O" = lives ]; then

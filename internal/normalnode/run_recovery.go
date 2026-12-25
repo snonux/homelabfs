@@ -258,21 +258,9 @@ func (s *roleState) recoverRuns(ctx context.Context, limits segment.OriginLimits
 	if err != nil {
 		return nil, err
 	}
-	in := origintxn.RecoverInput{Predecessors: e.Predecessors, Successor: a, Baseline: baseline, Equivalents: e.Copies, Gone: e.Ended}
-	highest := map[record.Hash]uint64{}
-	for _, d := range e.Disks {
-		journal, witnesses, err := d.read(ctx, limits, a, e, highest)
-		if err != nil {
-			return nil, fmt.Errorf("the disk of node %v: %w", d.Reporter.Node, err)
-		}
-		in.Journals, in.Witnesses = append(in.Journals, journal), append(in.Witnesses, witnesses...)
-	}
-	for _, c := range e.Copies {
-		for _, raw := range c.Frames {
-			if err := raise(highest, raw); err != nil {
-				return nil, err
-			}
-		}
+	in, highest, err := s.runInput(ctx, limits, a, e, baseline)
+	if err != nil {
+		return nil, err
 	}
 	keep := e.Keep
 	if s.local != a.Sequencer {
@@ -291,6 +279,29 @@ func (s *roleState) recoverRuns(ctx context.Context, limits segment.OriginLimits
 	}
 	h.base = max(h.base, history.Generation())
 	return h, nil
+}
+
+// runInput is the evidence as the recovery takes it: what was handed in, and what each
+// sealed disk holds. highest has, for each authority, the highest serial that any frame
+// speaks of.
+func (s *roleState) runInput(ctx context.Context, limits segment.OriginLimits, a record.NormalAuthority, e runEvidence, baseline record.Hash) (origintxn.RecoverInput, map[record.Hash]uint64, error) {
+	in := origintxn.RecoverInput{Predecessors: e.Predecessors, Successor: a, Baseline: baseline, Equivalents: e.Copies, Gone: e.Ended, OwnWrites: s.cfg.runs.ownWrites}
+	highest := map[record.Hash]uint64{}
+	for _, d := range e.Disks {
+		journal, witnesses, err := d.read(ctx, limits, a, e, highest)
+		if err != nil {
+			return in, nil, fmt.Errorf("the disk of node %v: %w", d.Reporter.Node, err)
+		}
+		in.Journals, in.Witnesses = append(in.Journals, journal), append(in.Witnesses, witnesses...)
+	}
+	for _, c := range e.Copies {
+		for _, raw := range c.Frames {
+			if err := raise(highest, raw); err != nil {
+				return in, nil, err
+			}
+		}
+	}
+	return in, highest, nil
 }
 
 // raise notes the highest serial that a frame speaks of, for each authority.
