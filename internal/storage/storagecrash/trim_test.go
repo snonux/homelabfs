@@ -212,7 +212,7 @@ func copyFile(t *testing.T, from, to string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(to, raw, 0o600); err != nil {
+	if err = writeSparse(to, raw); err != nil {
 		t.Fatal(err)
 	}
 }

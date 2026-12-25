@@ -555,7 +555,7 @@ func plantStale(t *testing.T, ctl *failpoint.Control, v volume, k uint64) <-chan
 		}
 		raw, err := os.ReadFile(stale)
 		if err == nil {
-			err = os.WriteFile(filepath.Join(workspaceDir(v.Base, k), "data", "index.db"), raw, 0o600)
+			err = writeSparse(filepath.Join(workspaceDir(v.Base, k), "data", "index.db"), raw)
 		}
 		planted <- err
 	}()

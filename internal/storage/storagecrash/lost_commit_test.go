@@ -119,7 +119,7 @@ func requireStaleAfterTrim(t *testing.T, v volume, want map[string][]byte, begin
 		t.Fatalf("fixture: with the key on again the journal still begins at %d", now)
 	}
 	startsAndServes(t, v, true, want, "the key on again")
-	if err = os.WriteFile(indexDB, old, 0o600); err != nil {
+	if err = writeSparse(indexDB, old); err != nil {
 		t.Fatal(err)
 	}
 	requireRefused(t, v, "an old index with the kept next_floor")

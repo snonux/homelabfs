@@ -65,7 +65,7 @@ func readIndexCopy(path string, layout *index.Layout, fn func(index.Index) error
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	cp := filepath.Join(dir, "index.db")
-	if err = os.WriteFile(cp, raw, 0o600); err != nil {
+	if err = writeSparse(cp, raw); err != nil {
 		return err
 	}
 	ix, err := index.OpenBolt(cp, index.BoltOptions{Layout: layout, Existing: true})
@@ -250,7 +250,7 @@ func TestLayoutOptionalRedoBucket(t *testing.T) {
 		}
 		probe := filepath.Join(t.TempDir(), "index.db")
 		raw, _ := os.ReadFile(path)
-		if err := os.WriteFile(probe, raw, 0o600); err != nil {
+		if err := writeSparse(probe, raw); err != nil {
 			t.Fatal(err)
 		}
 		ix, err := index.OpenBolt(probe, index.BoltOptions{Layout: index.V2, Existing: true})
@@ -585,7 +585,7 @@ func TestGuardPutPowerCut(t *testing.T) {
 		t.Fatal(err)
 	}
 	n.close()
-	if err = os.WriteFile(path, raw, 0o600); err != nil {
+	if err = writeSparse(path, raw); err != nil {
 		t.Fatal(err)
 	}
 	if err = guardOff(path); err != nil {

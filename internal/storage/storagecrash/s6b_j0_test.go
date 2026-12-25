@@ -602,24 +602,10 @@ func leaveWorkspace(t *testing.T, v volume) {
 	t.Helper()
 	k := latestWorkspace(v.Base)
 	from, to := workspaceDir(v.Base, k), workspaceDir(v.Base, k+1)
-	err := filepath.WalkDir(from, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(from, p)
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			return os.Mkdir(filepath.Join(to, rel), 0o700)
-		}
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(filepath.Join(to, rel), raw, 0o600)
-	})
-	if err != nil {
+	if err := os.Mkdir(to, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyTree(from, to); err != nil {
 		t.Fatal(err)
 	}
 }
