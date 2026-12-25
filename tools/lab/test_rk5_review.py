@@ -218,7 +218,8 @@ class OldPaths(unittest.TestCase):
         def code(text):
             text = re.sub(r'(?ms)^usage\(\) \{.*?^\}\n', '', text)
             return [l for l in text.splitlines() if l.strip() and not l.lstrip().startswith('#')]
-        for tool, lines in (('nfs7-jail.sh', 1), ('nfs7-client.sh', 1), ('nfs7-serve.sh', 5)):
+        # nfs7-jail.sh: two more lines since tk5 (second review, D1): rollback leaves a jail whose path is another run's.
+        for tool, lines in (('nfs7-jail.sh', 3), ('nfs7-client.sh', 1), ('nfs7-serve.sh', 5)):
             with self.subTest(tool):
                 p = subprocess.run(['git', '-C', str(ck.REPO), 'show', OldCheckout.BASE + ':tools/lab/' + tool], text=True, capture_output=True)
                 if p.returncode:
@@ -227,7 +228,7 @@ class OldPaths(unittest.TestCase):
                 more = [l for l in new if l not in old]
                 self.assertEqual(len(more), lines, more)
                 for l in more:
-                    self.assertRegex(l, r'nfs7\|canary|MORE_|nfs_logical_bytes')
+                    self.assertRegex(l, r'nfs7\|canary|MORE_|nfs_logical_bytes|^\tif jail_up "\$JAIL" && \[ "\$\(jls -j "\$JAIL" path 2>/dev/null\)" != "\$RUNDIR" \]; then$|^\t\trefuse "jail \$JAIL is up with another path than')
 
 
 if __name__ == '__main__':
