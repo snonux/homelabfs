@@ -108,7 +108,8 @@ r55/s55):
   shrink, except for a small stated margin for a necessary correction.
 - The checks are in `docs/Test-automation.md` (Documentation checks).
 
-The lab was replicated from f3 to f2 every 10 minutes until f2 went out on
-2026-12-25: there is no second copy now. Read
+The lab was replicated from f3 to f2 every 10 minutes. f2 was removed from the
+cluster on 2026-12-25 due to a hardware defect, so this fails while f2 is off:
+there is no second copy now. Read
 `docs/Lab-replication.md` before recovery or changing snapshot ownership.
 Never boot or modify the received sink directly.
