@@ -20,7 +20,6 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/nfsbudget"
-	"git.buetow.org/homelabfs/internal/oldspace"
 	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -242,7 +241,7 @@ func (v *smallVolume) opensOnAndOn() {
 		begin, before := time.Now(), v.free()
 		l, err := v.tryOpen()
 		if err != nil && (v.snapshot || v.uncovered) {
-			v.t.Logf("start %d more was refused, as a snapshot or copies allow: %v", i+1, err)
+			v.t.Logf("start %d more was refused with %d bytes free before it, as a snapshot or copies allow: %v", i+1, before, err)
 			return
 		}
 		if err != nil {
