@@ -22,11 +22,11 @@
 CVOL=canary # the one volume of a canary (VOL is the gate's)
 DS_PARENT=zroot/hfs-canary
 SNAP_S=${CANARY_SNAP_S:-660} # more than one interval of the snapshot job (10 min)
-STEPS='' RD='' RD_WHY='' NOT_KNOWN='' KEPT_WHY=''
-PARTS=()
+STEPS='' RD='' RD_WHY='' NOT_KNOWN='' KEPT_WHY='' BACK=''
+PARTS=() CLIENT_LINES=()
 # The steps that this file writes and can undo. Any other name in the journal is
-# a later task's (smoke, watch, fail): cleanup then undoes nothing.
-KNOWN_STEPS='^(dataset|stage-f3|jail|net|stage-rocky|vol canary|daemon|watcher|daemon-stop|watcher-stop|watcher-finish|take|end-volume|undo-[a-z0-9-]+)$'
+# a later task's (smoke, restart, ...): cleanup then undoes nothing.
+KNOWN_STEPS='^(dataset|stage-f3|jail|net|stage-rocky|vol canary|daemon|watcher|daemon-stop|watcher-stop|watcher-finish|take|end-volume|F[123](-[a-z-]+)?|rocky-stopped|rocky-started|undo-[a-z0-9-]+)$'
 
 # The texts that run on a host. Each begins with its name and ROOT=, which is
 # empty on a host (the tests set it, as for canary-dataset.sh), and ends with a
@@ -223,7 +223,8 @@ canary_lock() {
 	# shellcheck disable=SC2034 # note_lock's and undo_command's
 	local FRUN=$RUN LOCK_LOG=$E/journal CHECKOUT=${RESULTS%/docs/lab/results} REPO=${RESULTS%/docs/lab/results} undo='' debts
 	# watch starts a daemon: as prepare, it starts nothing while another run owes (review 5, F10).
-	case $ACTION in prepare | watch) ;; *) undo=1 ;; esac
+	# fail as well, but not F3's way back, which only brings Rocky up again.
+	case $ACTION${BACK:+-back} in prepare | watch | fail) ;; *) undo=1 ;; esac
 	[ -n "$undo" ] || [ -e "$LOCK" ] || die "no record of a driver of this user ($LOCK is missing): a run elsewhere would not be seen (B8). $ACTION starts nothing"
 	take_lock
 	debts=$(owing)
@@ -297,7 +298,10 @@ do_stage_f3() {
 	# The watcher runs from its staged copy, beside the serve tool that it calls (part 6).
 	reviewed canary-watch.sh || return
 	"${F3[@]}" "doas -n /bin/sh -c '$(stage_text "$dir" canary-watch.sh "${WANT[canary-watch.sh]}" 0600)'" < <(printf '%s' "$TEXT") || return
-	sums_are f3 "hfs-nfs7-$RUN/bin" "homelabfs ${WANT[homelabfs]}" "nfs7-serve.sh ${WANT[nfs7-serve.sh]}" "canary-watch.sh ${WANT[canary-watch.sh]}"
+	# F2's way back runs from its staged copy, as the dead-man does (part 7).
+	reviewed canary-fail.sh || return
+	"${F3[@]}" "doas -n /bin/sh -c '$(stage_text "$dir" canary-fail.sh "${WANT[canary-fail.sh]}" 0600)'" < <(printf '%s' "$TEXT") || return
+	sums_are f3 "hfs-nfs7-$RUN/bin" "homelabfs ${WANT[homelabfs]}" "nfs7-serve.sh ${WANT[nfs7-serve.sh]}" "canary-watch.sh ${WANT[canary-watch.sh]}" "canary-fail.sh ${WANT[canary-fail.sh]}"
 }
 # do_stage_rocky: the client tool into Rocky's run directory, on stdin. No
 # holder and no mount: they belong to the step that starts the daemon.
@@ -305,7 +309,9 @@ do_stage_rocky() {
 	local dir=/var/tmp/hfs-nfs7-$RUN TEXT
 	reviewed nfs7-client.py || return
 	"${ROCKY[@]}" "$(stage_text "$dir/bin" nfs7-client.py "${WANT[nfs7-client.py]}" 0600) && chmod 0700 $dir" < <(printf '%s' "$TEXT") || return
-	sums_are rocky "hfs-nfs7-$RUN/bin" "nfs7-client.py ${WANT[nfs7-client.py]}"
+	reviewed canary-client.py || return
+	"${ROCKY[@]}" "$(stage_text "$dir/bin" canary-client.py "${WANT[canary-client.py]}" 0600)" < <(printf '%s' "$TEXT") || return
+	sums_are rocky "hfs-nfs7-$RUN/bin" "nfs7-client.py ${WANT[nfs7-client.py]}" "canary-client.py ${WANT[canary-client.py]}"
 }
 do_volume() {
 	serve volume-init --name "$CVOL" --bin-sha "${WANT[homelabfs]}" --apply || return
@@ -396,17 +402,21 @@ nothing_runs() {
 
 # may_undo: what stops a cleanup before it changes anything. 3: pinned or not known.
 may_undo() {
-	local debt unknown
+	may_undo_steps || return
 	rd pin-check '^RESULT NOT PINNED$' pins pin-check ||
 		{ say "$RD_WHY"; say "RESULT PINNED cleanup: a mount from the server is left on Rocky, or could not be ruled out. Nothing was changed; Rocky must not be stopped"; return 3; }
+	nothing_runs || { say "RESULT STOP cleanup: nothing was changed"; return 1; }
+}
+# may_undo_steps: what the journal alone says against a cleanup.
+may_undo_steps() {
+	local debt unknown
 	debt=$(journal_debt "$E" "$RUN")
 	if grep -Eq '^rocky (stopped|starting)$' <<<"$debt"; then
-		say "RESULT STOP cleanup: this run stopped Rocky (F3) and did not see it start. This cleanup starts no VM. A person starts it by the run sheet (docs/Lab-operations.md), once f3 has swap 0 and 13 GiB available with Rocky down; then cleanup again"
+		say "RESULT STOP cleanup: this run stopped Rocky (F3) and did not see it start. This cleanup starts no VM. The one command that brings Rocky back, once f3 has swap 0 and 13 GiB available: $CANARY_SELF fail F3 --run $RUN --evidence $E --apply; then cleanup again"
 		return 1
 	fi
 	unknown=$(sed -n 's/^[^ ]* intent //p' "$E/journal" 2>/dev/null | grep -Ev "$KNOWN_STEPS" | sort -u | paste -sd, -)
 	[ -z "$unknown" ] || { say "RESULT STOP cleanup: the journal names steps that this cleanup cannot undo ($unknown). Nothing was changed"; return 1; }
-	nothing_runs || { say "RESULT STOP cleanup: nothing was changed"; return 1; }
 }
 
 # fetch HOST NAME...: the named files of HOST come home, each compared by its
@@ -491,8 +501,11 @@ undo_rocky() {
 	# shellcheck disable=SC2046 # names without blanks, one word each
 	fetch rocky $(rocky_names) || return 1
 	for f in "${ROCKY_KEEP_FILES[@]}"; do lines+=("unlink $k/$f $(home_sum rocky "$k/$f")"); done
-	part_lines rocky "$r/bin/nfs7-client.py.part" || return 1
-	cstep undo-rocky-files '^REMOVED ok$' remove rocky "only $r bin" "only $r/bin nfs7-client.py,nfs7-client.py.part" "${PARTS[@]}" "unlink $r/bin/nfs7-client.py ${WANT[nfs7-client.py]}" "rmdir $r/bin" "rmdir $r" \
+	client_files || return 1
+	part_lines rocky "$r/bin/nfs7-client.py.part" "$r/bin/canary-client.py.part" || return 1
+	cstep undo-rocky-files '^REMOVED ok$' remove rocky "only $r bin${CLIENT_LINES[*]:+,workload,mnt-a,$(IFS=,; echo "${ROCKY_RUN_FILES[*]}")}" \
+		"only $r/bin nfs7-client.py,nfs7-client.py.part,canary-client.py,canary-client.py.part" "${PARTS[@]}" \
+		"unlink $r/bin/nfs7-client.py ${WANT[nfs7-client.py]}" "unlink $r/bin/canary-client.py ${WANT[canary-client.py]}" "rmdir $r/bin" "${CLIENT_LINES[@]}" "rmdir $r" \
 		"only $k $(IFS=,; echo "${ROCKY_KEEP_FILES[*]}")" "${lines[@]}" "rmdir $k"
 }
 
@@ -503,10 +516,10 @@ undo_f3_files() {
 	local r=hfs-nfs7-$RUN f lines=()
 	fetch f3 $(f3_names) || return 1
 	for f in "${F3_RUN_FILES[@]}"; do lines+=("unlink $r/$f $(home_sum f3 "$r/$f")"); done
-	part_lines f3 "$r/bin/homelabfs.part" "$r/bin/nfs7-serve.sh.part" "$r/bin/canary-watch.sh.part" || return 1
+	part_lines f3 "$r/bin/homelabfs.part" "$r/bin/nfs7-serve.sh.part" "$r/bin/canary-watch.sh.part" "$r/bin/canary-fail.sh.part" || return 1
 	cstep undo-f3-files '^REMOVED ok$' remove f3 "only $r bin,$(IFS=,; echo "${F3_RUN_FILES[*]}")" \
-		"only $r/bin homelabfs,nfs7-serve.sh,canary-watch.sh,homelabfs.part,nfs7-serve.sh.part,canary-watch.sh.part" "${PARTS[@]}" \
-		"unlink $r/bin/homelabfs ${WANT[homelabfs]}" "unlink $r/bin/nfs7-serve.sh ${WANT[nfs7-serve.sh]}" "unlink $r/bin/canary-watch.sh ${WANT[canary-watch.sh]}" "rmdir $r/bin" "${lines[@]}"
+		"only $r/bin homelabfs,nfs7-serve.sh,canary-watch.sh,canary-fail.sh,homelabfs.part,nfs7-serve.sh.part,canary-watch.sh.part,canary-fail.sh.part" "${PARTS[@]}" \
+		"unlink $r/bin/homelabfs ${WANT[homelabfs]}" "unlink $r/bin/nfs7-serve.sh ${WANT[nfs7-serve.sh]}" "unlink $r/bin/canary-watch.sh ${WANT[canary-watch.sh]}" "unlink $r/bin/canary-fail.sh ${WANT[canary-fail.sh]}" "rmdir $r/bin" "${lines[@]}"
 }
 
 # destroy_ds NAME DATASET: the dataset tool's destroy. "used" falls some seconds
@@ -628,6 +641,7 @@ journal_lost() {
 cleanup_dry() {
 	local rc=0
 	STEPS=$E/cleanup-dry
+	! named 'F[123]' || say "+ would first stop the workload (after its round), unmount and end the namespace on Rocky; until then a mount is there"
 	may_undo || rc=$?
 	if [ -s "$E/journal" ]; then
 		say "+ would undo, of what the journal names: $(sed -n 's/^[^ ]* intent //p' "$E/journal" | sort -u | paste -sd, -)"
@@ -663,6 +677,9 @@ canary_cleanup() {
 		say "RESULT NOTHING TO UNDO cleanup: this run's journal has no line"
 		return 0
 	fi
+	may_undo_steps || return
+	undo_client || rc=$?
+	[ "$rc" = 0 ] || { say "RESULT STOP cleanup: the workload, its mount or its namespace on Rocky did not end (above); the daemon and everything else stay as they are. Again: $(way_out)"; return "$rc"; }
 	may_undo || return
 	# shellcheck disable=SC2046 # names without blanks, one word each
 	{ fetch f3 $(f3_names) && fetch rocky $(rocky_names); } || rc=1
