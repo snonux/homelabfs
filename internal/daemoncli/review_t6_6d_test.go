@@ -50,7 +50,9 @@ func TestReviewT66dShowsAnAskOutlivesItsTime(t *testing.T) {
 	close(slow.leave)
 	<-hung
 	<-failed
-	<-asked
+	if err := <-asked; !errors.Is(err, coord.ErrUnavailable) { // its own turn came at last, and etcd was away
+		t.Errorf("the late answer: %v", err)
+	}
 	if err := g.Close(); err != nil {
 		t.Fatal(err)
 	}
