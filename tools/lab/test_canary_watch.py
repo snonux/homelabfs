@@ -16,6 +16,7 @@ Nothing here reaches a lab host. Two rigs:
 Run it with  python3 -B -m unittest test_canary_watch  in tools/lab.
 """
 from pathlib import Path
+import concurrent.futures
 import json
 import os
 import re
@@ -198,13 +199,18 @@ class Played(unittest.TestCase):
         (self.fake / name).write_text(self.status_text(**kw))
         self.at(offset, '/bin/cp "$FAKE/%s" "$FAKE/status"' % name)
 
-    def watch(self, seconds=None, *args, pid=False):
-        """The watcher's run; SECONDS: watcher/stop is made then."""
+    def arm(self, seconds=None):
+        """Write what the played clock does at its times; SECONDS: watcher/stop is made then."""
         if seconds is not None:
             self.at(seconds, ': >"$W/stop"')
         body = ''.join('[ "$1" -lt %d ] || [ -e "$FAKE/did-%d" ] || { : >"$FAKE/did-%d"; %s; }\n' % (START + t, i, i, c)
                        for i, (t, c) in enumerate(self.events))
         self.program(self.fake / 'events', '#!/bin/sh\n' + body)
+
+    def watch(self, seconds=None, *args, pid=False, armed=False):
+        """The watcher's run; SECONDS: watcher/stop is made then."""
+        if not armed:
+            self.arm(seconds)
         cmd = ['dash', str(self.script), 'run', '--run', RUN, '--name', NAME, '--apply', *args]
         if pid:
             cmd = ['dash', '-c', 'echo $$ >"$FAKE/pid"; exec "$@"', 'x'] + cmd
@@ -268,7 +274,8 @@ class Good(Played):
     def test_the_workstation_is_not_needed(self):
         """An hour with nobody but the watcher: nothing ends."""
         self.watch(3600)
-        self.assertEqual((len(self.beats()), self.fails(), self.ended()), (361, [], ''))
+        self.assertEqual((len(self.beats()), self.fails(), self.ended()), (3600 // (self.tick or 10) + 1, [], ''))
+        self.assertEqual(len(self.rows()), 61)
 
     def test_a_new_lifetime_of_the_daemon_is_seen_new(self):
         """F1: the driver starts the daemon again; another PID in another lifetime."""
@@ -301,10 +308,11 @@ class WholeRun(Good):
         self.skipTest('in Good')
 
     test_a_line_every_minute_in_the_form_of_the_evidence = test_the_heartbeat_is_the_serve_tools_file = \
-        test_the_workstation_is_not_needed = test_a_new_lifetime_of_the_daemon_is_seen_new = test_a_good_run_gives_a_heartbeat_at_every_look
+        test_a_new_lifetime_of_the_daemon_is_seen_new = test_a_good_run_gives_a_heartbeat_at_every_look
 
 
 Good.test_the_whole_evidence_passes_with_the_watchers_file = lambda self: self.skipTest('in WholeRun')
+Good.test_the_workstation_is_not_needed = lambda self: self.skipTest('in WholeRun, a look a minute: an hour of looks every 10 s takes half a minute')
 
 
 class NotKnown(Played):
@@ -756,36 +764,47 @@ class Killed(Played):
         self.watch(10, pid=True)
         return (self.fake / 'n').stat().st_size
 
+    def killed_at(self, k):
+        """Run the armed watcher that is killed at step K; what a new start then returns."""
+        p = self.watch(pid=True, armed=True)
+        self.assertEqual(p.returncode, -9, (k, p.stderr))
+        (self.fake / 'kill-at').unlink()
+        beats = self.beats()
+        self.assertEqual(self.fails(), [], k)
+        self.assertFalse(self.ended(), k)
+        for line in (self.w / 'minutes.jsonl').read_text().splitlines() if (self.w / 'minutes.jsonl').exists() else []:
+            self.assertEqual(sorted(json.loads(line)), list(ce.MINUTE_KEYS), k)
+        status = self.act('status').stdout.splitlines()[0]
+        self.assertIn(status, ('WATCHER died (its lock is left)', 'WATCHER no'), k)
+        if (self.w / 'minutes.jsonl').exists():
+            fin = self.act('finish')
+            self.assertEqual((fin.returncode, 'a watcher died' in fin.stderr), (2, True), (k, fin.stderr))
+        # A new start: it clears the dead watcher's lock, or names what a person must look at.
+        again = self.act('start', '--apply', '--dataset', 'zroot/hfs-canary/' + RUN)
+        if again.returncode == 2:
+            self.assertRegex(again.stderr, r'lock has no owner|lock\.break exists', k)
+        else:
+            self.assertEqual(again.returncode, 1, (k, again.stderr))  # the fake daemon(8) starts nothing
+            self.assertFalse((self.w / 'lock').exists(), k)
+            self.assertTrue((self.fake / 'daemons').exists(), k)
+        self.assertEqual(self.beats(), beats, k)  # a start alone gives no heartbeat
+        return again.returncode
+
     def test_killed_at_each_step(self):
+        """A rig for each step, all written first: no program file is written while a watcher is started."""
         n = self.steps()
         self.assertGreater(n, 100)
-        seen = {}
+        cases = []
         for k in range(1, n + 1):
-            self.setUp()
-            (self.fake / 'kill-at').write_text('%d\n' % k)
-            p = self.watch(10, pid=True)
-            self.assertEqual(p.returncode, -9, (k, p.stderr))
-            (self.fake / 'kill-at').unlink()
-            beats = self.beats()
-            self.assertEqual(self.fails(), [], k)
-            self.assertFalse(self.ended(), k)
-            for line in (self.w / 'minutes.jsonl').read_text().splitlines() if (self.w / 'minutes.jsonl').exists() else []:
-                self.assertEqual(sorted(json.loads(line)), list(ce.MINUTE_KEYS), k)
-            status = self.act('status').stdout.splitlines()[0]
-            self.assertIn(status, ('WATCHER died (its lock is left)', 'WATCHER no'), k)
-            if (self.w / 'minutes.jsonl').exists():
-                fin = self.act('finish')
-                self.assertEqual((fin.returncode, 'a watcher died' in fin.stderr), (2, True), (k, fin.stderr))
-            # A new start: it clears the dead watcher's lock, or names what a person must look at.
-            again = self.act('start', '--apply', '--dataset', 'zroot/hfs-canary/' + RUN)
-            if again.returncode == 2:
-                self.assertRegex(again.stderr, r'lock has no owner|lock\.break exists', k)
-            else:
-                self.assertEqual(again.returncode, 1, (k, again.stderr))  # the fake daemon(8) starts nothing
-                self.assertFalse((self.w / 'lock').exists(), k)
-                self.assertTrue((self.fake / 'daemons').exists(), k)
-            seen[again.returncode] = seen.get(again.returncode, 0) + 1
-            self.assertEqual(self.beats(), beats, k)
+            case = Killed('killed_at')
+            case.setUp()
+            self.addCleanup(case.doCleanups)
+            (case.fake / 'kill-at').write_text('%d\n' % k)
+            case.arm(10)
+            cases.append(case)
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            codes = list(pool.map(lambda kc: kc[1].killed_at(kc[0]), enumerate(cases, 1)))
+        seen = {c: codes.count(c) for c in set(codes)}
         self.assertGreater(seen.get(1, 0), n * 3 // 4, seen)
 
     def test_killed_while_it_ends_the_volume(self):
