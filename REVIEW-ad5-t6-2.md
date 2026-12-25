@@ -1,17 +1,19 @@
-# Review of ad5, T6, second file: who may ask
+# Review of ad5, T6, second file: who may ask, and the origin's right
 
-> **What:** independent safety review of slice 6d of T6 (201bc680), with verdict, conditions C45 and C46 and findings 42 and 43.
-> **When:** before slice 6h or 6i is built, or when a condition from C42 on is closed.
-> **Sections:** the two tables; Part 8 (201bc680); Do the attacks notice anything?; What ran; Not checked.
+> **What:** independent safety review of slices 6d (201bc680) and 6e (1ab9f6a7) of T6, with verdicts, conditions C45 to C49 and findings 42 to 48.
+> **When:** before slice 6f, 6h or 6i is built, or when a condition from C42 on is closed.
+> **Sections:** the two tables; Part 8 (201bc680); Part 9 (1ab9f6a7); Do the attacks notice anything?; What ran; Not checked.
 
 Independent safety review of 2026-12-25. It continues `REVIEW-ad5-t6.md`, which is full; parts, findings and conditions
 go on from there. Report only: no product code or text changed. Tests: branch `ad5-review-t6-6d-tests`,
 `review_t6_6d_test.go` in `internal/recovery/participant` and `internal/daemoncli`, `review_t6_6d_linux_test.go` in
-`internal/coord`. A test with "Shows" in its name passes while its finding is open.
+`internal/coord`; for part 9 branch `ad5-review-t6-6e-tests`, `review_t6_6e_test.go` in `internal/normalnode` and in
+`internal/replication/origin`, there also `review_t6_6e_right_test.go`. A test with "Shows" in its name passes while its finding is open.
 
 | Part | What | Verdict |
 |---|---|---|
 | 8 | `ad5-t6-6d`, 201bc680 against 3dc41ec6, slice 6d with C42 and C44 | **PASS with conditions**, C45 and C46 |
+| 9 | `ad5-t6-6e`, 1ab9f6a7 against 2d9b911f, slice 6e with C46 and C45 in row 6i | **PASS with conditions**, C47 to C49 |
 
 | Condition | Due | State |
 |---|---|---|
@@ -19,10 +21,13 @@ go on from there. Report only: no product code or text changed. Tests: branch `a
 | **C42**, without the right, only the look at etcd decides what is said | 6d | **met** |
 | **C43**, a refusal for the revision does not hide a worse one | 6h | open; it stands in part 13 |
 | **C44**, the way out says all that part 12 says | 6h | **met**; what part 12 itself leaves out is C46 |
-| **C45**, an ask ends when its time ends, also before etcd is read | 6i | new |
-| **C46**, the way out can be done with all guests stopped, and says what stays stopped | 6h | new |
+| **C45**, an ask ends when its time ends, also before etcd is read | 6i | open; it stands in part 13 |
+| **C46**, the way out can be done with all guests stopped, or says that it cannot, and says what stays stopped | 6h | **met**; one false sentence is left, C49 |
+| **C47**, what gates an origin after the stop bars the DECLINE too | 6i | new |
+| **C48**, the list of paths has every answer to a client | 6f | new |
+| **C49**, the way out does not say that `Kept` can be read today | 6h | new |
 
-The other open conditions (C30 to C41) are in the table of the first file. None changed.
+The other open conditions (C30 to C41) are in the table of the first file. C36 is met for the origin by exclusion: a node with rights builds no transactions; the rest of it stays in 6f.
 
 ## Part 8: 201bc680, slice 6d, who may ask
 
@@ -100,20 +105,106 @@ only callers are tests and the simulator. A node without a client for etcd answe
   daemons start). And after a wrong promise: the gates that this attempt stopped stay stopped until another attempt installs a successor; do not restart
   the daemons for it.
 
+## Part 9: 1ab9f6a7, slice 6e, the origin's right
+
+**PASS with three conditions.** Without a stopped right I found no difference, with the key off or on. After a stop I found no choice, no
+success and no waiter that should not be there. None of the findings can do harm today: nobody can stop a right of a serving node before 6i.
+
+### Question 1: nothing is stopped
+
+| Question | Result |
+|---|---|
+| Bytes, order, calls, errors | **The same.** 450 random lives of 150 steps (remote, A's own, and remote on a shared stream, which is what a daemon has), with failed syncs, full streams, lost and unsent messages, repeats, wrong claims, denials, lost sessions, `Drain`, `Forget` and `Revoke`. The traces of the origin of 2d9b911f and of this one are equal byte by byte. 90 of them stay as a test, also with an open right |
+| Locks | None new without the key. With it one: the right's own mutex, taken under the origin's lock, with nothing taken in it but an atomic read of the floor. `Stop` and `Drain` of the right are called without the origin's lock. So there is no cycle with barrier, resume or install |
+| Time | One question for a message: 25 ns without a right, 130 ns with one. A sync is far above that |
+| No right, or one that is not joined yet | Without the key `Right` is nil and nobody is asked. With the key an origin without its right **is not built**, and the session does not become READY. An install whose rights fail leaves no authority and no origin, and the next one works |
+| Between start and join | There is no such moment: the maker of rights is in the configuration before the roles are attached, and the rights are made in the install, before any role |
+| Can the author's test see a change | **On its one path, yes; beside it, partly.** `right_trace_test.go` has one life without a fault, not on the shared stream of a remote node. Of 13 changes in the origin it sees 2 alone, and all the author's tests of the package see 9. Two that count and that they miss: an origin that is away writes a DECLINE; a remote origin on a shared stream can write none. The random lives see both. No test sees a lock that costs only time; I read for that |
+
+### Question 2: a right that is stopped in the middle
+
+| Question | Result |
+|---|---|
+| A choice after the stop | **None.** 56 random lives with a stop from another goroutine, 32 of them inside a step: after `Drain` no frame but a DECLINE |
+| A COMMITTED that the new side does not have | **None.** Nothing became `Replied` after `Drain`. What is told later was noted before, with A's PUBLISHED and synced results |
+| B, which is origin and partner | Its right stopped at every message of a CREATE: OK only if A published it, else `IO`. Afterwards reads work at B and C, a new write is `Unavailable`, and the node stops at once |
+| A caller that waits for ever | **None.** `Wait` and `WaitBarrier` end by the stop alone. A sync **or a send** that hangs holds them, and `Drain` too. Part 14 names only the sync. The send ends with the write deadline of the transport |
+| An UNKNOWN told as a refusal | **No.** `Unavailable` comes only if nothing was sent, or if A says that it never granted. A grant that the stopped origin refused stays in doubt: `IO` |
+| Resume and return | A new session lifts nothing, and nothing is sent again |
+| A restart between stop and answer | The new launch has fresh rights, and no answer was given. So the controller has nothing to count on, and asks again. With a stored answer 6a holds the node. Read, not run |
+| The transactions of r15 | Refused beside the rights, before anything of them is built. B's part of them makes no choice. The three items for 6f are complete for what I read |
+| A node that is released, then drained | The fence of its journal refuses the DECLINE |
+
+### Finding 44: a reason that comes after the stop does not bar the DECLINE
+
+The first reason that gates an origin stays. If that is the stop, a later `Revoke` or a failed sync is not noted, and `Cancel` and `Drain`
+go on writing DECLINEs. Steps, for the origin alone: stage a grant, stop the right, let the origin hear of it, `Revoke`, `Cancel`: a frame. With `Revoke` first:
+none. And: two staged grants, stop, the sync of the first DECLINE fails, the second is appended at the same position. The package says that a revoked
+origin writes none and that nothing goes on after an uncertain sync, and part 14 says that a stopped origin declines "only where it did before".
+**No harm in the daemon today:** the journal is fenced at the release, the segment store takes nothing after an uncertain write, a DECLINE never contradicts
+the operation's own choice, and A, whose stream has no such fence for its origin, takes no client calls yet.
+Tests: `TestReviewT66eShowsADeclineAfterStopAndRevoke`, `TestReviewT66eShowsADeclineAfterAnUncertainOne`.
+
+### Finding 45: a data race that is older than this slice
+
+`Submit` reads the origin's session before it takes the lock (`canonical`), and `Return` writes it under the lock. The race detector shows it. What was read is
+overwritten at once by the session of the claims, so no byte is wrong. The code is the same in 2d9b911f. No condition; it is a small repair for whoever is next in the file.
+
+### Finding 46: a write by name can end without the origin
+
+UNLINK, RMDIR and RENAME first read the names at A, and a refusal of that read is the result of the write. After the stop UNLINK of a name that is there gives
+`Unavailable`, and of a missing one `NOT_FOUND`. Nothing was sent, so nothing is lost. But once the new side has made that name, the old one still says that it does not exist.
+That is a read after `D3` (C37), and the list of part 14 does not say that a write hangs on it. Test: `TestReviewT66eShowsAResultFromAReadAfterTheStop`.
+
+### Finding 47: what the list of paths cannot see
+
+`TestWhoChoosesAndWhoTells` looks for `Outcome`. `Status` gives the result too, once an operation is done. A function that answers a client from
+`Status` passes the test, and so does a choice made in a list literal. No product code does either: the second could not be written without the right. In the table are
+missing `allorigin.Adapter` and `normalnode.LocalGate`, whose `Submit` hands out a status with the result; nothing calls them for writes.
+
+### Finding 48 and the text of C46
+
+**The text invents no step.** I looked for each thing that it calls missing: the guard is off, no command calls `PutPolicy`, nothing holds a daemon back. What it says after
+a wrong promise agrees with 6a and with part 8. **One sentence is not true:** "only the questions below can be asked". The first question is the kept revision at every node, and
+nothing shows it: no command, no status, only the binary promise file. The controller gets `Kept` only with a refusal, from the nodes that refuse. No command ends an attempt either. Both belong on the list of what is missing.
+And "a restart opens nothing" holds for a gate with a stored answer; row 6h has the difference already.
+
+### Conditions
+
+- **C47, due in 6i, before a step can stop a right that a serving node uses:** a `Revoke`, or a sync with an uncertain end, that comes after the stop bars the DECLINE as it does
+  without a stop; my two "Shows" tests turned round. Or part 14 and the package say otherwise, with the reason why it is safe, also for A's own stream.
+- **C48, due in 6f, with C37:** the list in part 14 has the writes that a read answers, the adapter and the gate; and its test finds whoever reads a result from `Status`.
+- **C49, due in 6h, before `WayOut` has a caller:** how `Kept` is read at a node, and how an attempt is ended, or both on the list of what is missing. In the same change part 14 says
+  that a hanging send holds a caller too.
+
 ## Do the attacks notice anything?
 
-Thirteen changes in a copy of 201bc680, all noticed by my tests: what is in RAM serves any asker; only the node of the controller is compared; no
+**Part 8.** Thirteen changes in a copy of 201bc680, all noticed by my tests: what is in RAM serves any asker; only the node of the controller is compared; no
 controller is compared; trigger, predecessors, members, both counters, only the term not compared; a reservation of another attempt is taken; no
 reservation is read; the comparison comes after the stop; "away" needs a person; the read is serializable.
 
+**Part 9.** Sixteen changes in a copy of 1ab9f6a7; my tests see 13. The other three: room taken before a grant is checked, which only a wrong
+grant for a withdrawn write would show; `Wait` gives the gate of an origin that is not stopped, which cannot happen; and barriers that a stop does not wake, which the author's
+tests see. Seen are, among others: a repeat is refused while gated, one more look at the room, the right given back too early, PUBLISHED or an acceptance that
+does not ask, nobody woken, a waiter without an error, an origin without its right, errors of the rights ignored, a journal without its fence.
+
 ## What ran
+
+**Part 8**
 
 - My tests, three times with the race detector: pass.
 - Quick set of the tests branch against 3dc41ec6: **PASS**, 104 s. A first run failed at the vet for FreeBSD, by a test file of mine that needs Linux.
+- `internal/normalnode` and `internal/daemoncli` whole: by the author, not repeated.
+
+**Part 9**
+
+- My tests, three times with the race detector: pass. The 450 lives once on each origin; 90 stay in the test.
+- Quick set of the tests branch (ffffea5b) against 2d9b911f: **PASS**, 110 s. A first run failed at lint, by a line of my test.
 - `internal/normalnode` and `internal/daemoncli` whole: by the author, not repeated.
 
 ## Not checked
 
 - A real etcd of three members with one that lags: the reads were looked at in the client, and the lag was played by a fake.
 - An ask over a real session (6j), the header of the request against the session (6i), an emergency in a real daemon while etcd is read.
+- A `D3` that stops these rights (6i), A as an origin of client writes (not built), a real node that ends between stop and answer.
 - FreeBSD and the lab.
