@@ -89,7 +89,7 @@ func TestRunGateRefusesByName(t *testing.T) {
 func TestTheTrimLeavesWhatBLacks(t *testing.T) {
 	f := newGCFixture(t, 8, 0)
 	n := f.start(t)
-	stop, _ := n.repl.certificates.Stop(func(record.UUID) record.OriginStream { return deliveryStream(id(2)) })
+	stop, _ := n.repl.order.certificates.Stop(func(record.UUID) record.OriginStream { return deliveryStream(id(2)) })
 	stop(map[record.UUID]uint64{id(3): 5})
 	f.leases.set(func(l *gcLeases) { l.cover = 7 })
 	if o := waitGC(t, n, func(o RetentionObservation) bool { return o.Trims == 1 }); o.Through != 3 {

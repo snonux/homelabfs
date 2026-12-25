@@ -15,7 +15,8 @@ import (
 // The carrier's part of the one order (r15 slice 4d-2). Without CarrierConfig.Order
 // nothing here runs, and OrderKnown or OrderCertificates ends its session.
 
-// orderSender sends to one peer on one session, all of it on the live connection.
+// orderSender sends to one peer on one session, all of it on the live connection. A message
+// that is lost ends the session, for A sends it again only on the next one.
 type orderSender struct {
 	s *SessionCarrier
 	l carrierLink
@@ -26,11 +27,11 @@ func (o orderSender) Control(ctx context.Context, payload any) error {
 	if err != nil {
 		return err
 	}
-	return o.s.send(ctx, o.l, transport.NormalControl, controlClass(payload), raw)
+	return o.s.sendOrEnd(ctx, o.l, transport.NormalControl, controlClass(payload), raw)
 }
 
 func (o orderSender) Data(ctx context.Context, frame []byte) error {
-	return o.s.send(ctx, o.l, transport.Data, transport.Live, frame)
+	return o.s.sendOrEnd(ctx, o.l, transport.Data, transport.Live, frame)
 }
 
 func (s *SessionCarrier) orderEnd() *orderwire.End {
