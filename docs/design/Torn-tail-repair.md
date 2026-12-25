@@ -251,7 +251,7 @@ frame n except the evidence file, whose name includes the tail's hash.
 | kill -9, then a power cut during the next start | As for a power cut. | J0 came first, or no record names the frame (5). |
 | kill -9 | Up to one partial write in the cache; earlier frames whole. | The process never reached `Flush` for it. C9 makes the read bytes durable before anything depends on them. |
 | Power cut between two ZFS transactions of one write | A prefix of the unsynced bytes. | Synced bytes stay (3). Unsynced bytes belong to the one unanswered command. |
-| Power cut that leaves zeros or a hole (not expected on ZFS) | A full-length frame with wrong bytes, or a bad magic. | Not a torn tail: bad CRC or magic, refused as today. |
+| Power cut that leaves zeros or a hole (not expected on ZFS) | A full-length frame with wrong bytes, or a bad magic. | Not a torn tail: bad CRC or magic, refused as today, [on purpose](../spec/Checkpoints-W3-daemon-retention.md#a-torn-earlier-journal). |
 
 **Reuse.** With J0 at every Reuse start, a record names only frames that were
 synced first, by `Flush` or by J0. So `Through` < n in every fault above, and

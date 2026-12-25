@@ -19,6 +19,9 @@ type Unfinished struct {
 	Transactions []record.TxnID
 	// Why is what the run waits for, or nil once it has the closure.
 	Why error
+	// AtGate: Why is something that A lacks beside B (origintxn.Gate), so another B would not
+	// help. The run has the closure and begins by itself once that is there.
+	AtGate bool
 }
 
 // Error implements error.
@@ -32,7 +35,11 @@ func (u *Unfinished) Error() string {
 	for _, t := range u.Transactions {
 		fmt.Fprintf(&b, "; transaction %d of session %v at %v", t.Request.Number, t.Request.Session.Nonce, t.Request.Session.Anchor)
 	}
-	b.WriteString("; if that B does not come back, an operator must install a new authority with another B")
+	if u.AtGate {
+		b.WriteString("; A asks again by itself and goes on once that is there, and another B does not help")
+	} else {
+		b.WriteString("; if that B does not come back, an operator must install a new authority with another B")
+	}
 	return b.String()
 }
 
@@ -52,7 +59,7 @@ func (m *Machine) Unfinished() error {
 func (m *Machine) waitsFor(why error) {
 	if u := m.unfinished.Load(); u != nil {
 		next := *u
-		next.Why = why
+		next.Why, next.AtGate = why, false
 		m.unfinished.Store(&next)
 	}
 }

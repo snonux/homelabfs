@@ -310,7 +310,11 @@ func (n *Node) startCarrier(c ReplicationConfig) (ReplicationConfig, error) {
 	if c.Roles == nil || c.Roles.Carrier != nil {
 		return c, fmt.Errorf("a session carrier needs role state without a carrier")
 	}
-	carrier, err := NewSessionCarrier(CarrierConfig{Replication: n.repl, Planner: c.Carrier.Planner, Observe: c.Carrier.Observe})
+	cfg := CarrierConfig{Replication: n.repl, Planner: c.Carrier.Planner, Observe: c.Carrier.Observe}
+	if c.Roles.runs != nil {
+		cfg.Order = n.repl.order.end.Load
+	}
+	carrier, err := NewSessionCarrier(cfg)
 	if err != nil {
 		return c, err
 	}

@@ -90,7 +90,7 @@ func TestTheTrimLeavesWhatBLacks(t *testing.T) {
 	f := newGCFixture(t, 8, 7)
 	f.leases.mu.Lock() // no pass gets a lease before the stop is there
 	n := f.start(t)
-	stop := n.repl.certificates.Stop(func(record.UUID) record.OriginStream { return deliveryStream(id(2)) })
+	stop, _ := n.repl.order.certificates.Stop(func(record.UUID) record.OriginStream { return deliveryStream(id(2)) })
 	stop(map[record.UUID]uint64{id(3): 5})
 	f.leases.mu.Unlock()
 	if o := waitGC(t, n, func(o RetentionObservation) bool { return o.Trims == 1 }); o.Through != 3 {
@@ -111,19 +111,28 @@ func TestTwoMachinesStopTheirOwnStreams(t *testing.T) {
 	of := func(epoch uint64) func(record.UUID) record.OriginStream {
 		return func(v record.UUID) record.OriginStream { return record.OriginStream{Volume: v, Epoch: epoch} }
 	}
-	old, next := c.Stop(of(1)), c.Stop(of(2))
+	old, release := c.Stop(of(1))
+	next, _ := c.Stop(of(2))
 	old(map[record.UUID]uint64{id(1): 3, id(2): 4})
 	next(map[record.UUID]uint64{id(1): 9})
 	old(map[record.UUID]uint64{id(2): 6})
-	for _, x := range []struct {
-		stream record.OriginStream
-		from   uint64
-	}{{of(1)(id(1)), 0}, {of(1)(id(2)), 6}, {of(2)(id(1)), 9}, {of(2)(id(2)), 0}} {
-		pins := c.pins(x.stream)
-		if len(pins) > 1 || (len(pins) == 1) != (x.from > 0) || len(pins) == 1 && (pins[0].From != x.from || pins[0].Stream != x.stream) {
-			t.Errorf("%v: %+v, want %d", x.stream, pins, x.from)
+	want := func(when string, first uint64) {
+		t.Helper()
+		for _, x := range []struct {
+			stream record.OriginStream
+			from   uint64
+		}{{of(1)(id(1)), 0}, {of(1)(id(2)), first}, {of(2)(id(1)), 9}, {of(2)(id(2)), 0}} {
+			pins := c.pins(x.stream)
+			if len(pins) > 1 || (len(pins) == 1) != (x.from > 0) || len(pins) == 1 && (pins[0].From != x.from || pins[0].Stream != x.stream) {
+				t.Errorf("%s, %v: %+v, want %d", when, x.stream, pins, x.from)
+			}
 		}
 	}
+	want("both", 6)
+	release()
+	want("the first one released", 0)
+	old(map[record.UUID]uint64{id(1): 1, id(2): 1}) // the End of that authority may still have a word of B
+	want("and it speaks again", 0)
 }
 
 // Only a frame below the trim, or another one in its place, is gone for good.
@@ -175,9 +184,9 @@ func TestBsRolesAreKeptByAuthority(t *testing.T) {
 	var kept KeptPartners
 	r := admission.Resources{Bytes: 64 << 20, Operations: 4096, OwnerRAM: 64 << 20, Dependencies: 64 << 20}
 	b := w.nodes[roleB].launch
-	build := func(a record.NormalAuthority, baseline byte) (*origintxn.Partner, error) {
-		return kept.For(origintxn.NewStreams(b, nil), memory.Config{Self: b, Authority: a, Baseline: sha256.Sum256([]byte{baseline}),
-			Limits: admission.Limits{Global: r, PerPeer: r, PerVolume: r}, Stream: idleStream{}}, bytes.NewReader(bytes.Repeat([]byte{7}, 16)), func(origintxn.OrderKnown) {})
+	build := func(a record.NormalAuthority, baseline byte) (*KeptPartner, error) {
+		return kept.For(memory.Config{Self: b, Authority: a, Baseline: sha256.Sum256([]byte{baseline}),
+			Limits: admission.Limits{Global: r, PerPeer: r, PerVolume: r}}, bytes.NewReader(bytes.Repeat([]byte{7}, 16)), func() {})
 	}
 	one, err := build(w.authority, 1)
 	if err != nil || one.Known().Lost {

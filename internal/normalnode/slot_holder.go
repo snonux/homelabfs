@@ -40,7 +40,7 @@ type slotHold struct {
 // as long as limit, and a slot may open meanwhile: with a time from before the wait
 // the slot would count as that much older, and what is behind it would be denied early.
 func (c *closure) checkHolder(clock func() time.Time, limit time.Duration) error {
-	return c.serial.Sequence(context.Background(), func(ctx context.Context) error {
+	return c.sequence(context.Background(), func(ctx context.Context) error {
 		now := clock()
 		h, open := c.machine.Holder()
 		switch {
@@ -124,7 +124,7 @@ func (c *closure) repeat(ctx context.Context, to record.Launch, a memory.Accepta
 // cancel answers CANCEL. An origin that cancels after a lost session may never
 // have got its grant, so A sends the same one again; O declines it.
 func (c *closure) cancel(ctx context.Context, header record.ControlHeader, q record.Cancel) error {
-	return c.serial.Sequence(ctx, func(ctx context.Context) error {
+	return c.sequence(ctx, func(ctx context.Context) error {
 		reply := c.machine.CancelFrom(header.Sender, q.Operation)
 		if err := c.carrier.Control(ctx, header.Sender, record.NormalControl{Header: reversed(header), Payload: reply}); err != nil {
 			return err

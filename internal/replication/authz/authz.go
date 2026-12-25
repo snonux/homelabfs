@@ -425,6 +425,14 @@ func (a *Authorizer) MarkReady(session fsapi.UUID) error {
 	return nil
 }
 
+// Ready reports whether MarkReady marked the session, and nobody dropped it since.
+func (a *Authorizer) Ready(session fsapi.UUID) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	b := a.sessions[session]
+	return b != nil && b.ready
+}
+
 // Drop unbinds a closed or revoked session.
 func (a *Authorizer) Drop(session fsapi.UUID) {
 	a.mu.Lock()
