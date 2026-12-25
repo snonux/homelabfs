@@ -185,7 +185,8 @@ func (r *closureRuns) reserved(authority record.Hash) *restartWait {
 
 // RestartWait reports that this process can never be A again, because the view of a
 // released closure stays reserved for a transaction, or that A stands still under this
-// authority behind an own slot that nobody here can end (ownWait), or nil. The install that is refused
+// authority behind an own slot that nobody here can end (ownWait), or that the sweep of the
+// stopped A failed (sweepWait), or nil. The install that is refused
 // for it says the same. It holds no lock while it asks the roles, and they take theirs alone.
 func (r *Replication) RestartWait() error {
 	r.mu.Lock()
@@ -204,11 +205,33 @@ func (r *Replication) RestartWait() error {
 	if w := roles.ownWait(hash); w != nil { // an own slot of A that nobody here can end
 		return w
 	}
-	return nil
+	return roles.sweepWait(hash) // K3: behind the named waits, which say more
 }
 
-// swept notes how the sweep of a stopped A ended (K3 of the review of slice 3b).
-func (r *closureRuns) swept(error) {}
+// swept notes how the sweep of a stopped A ended (K3 of the review of slice 3b). At an A
+// without the client path no look by the clock follows the sweep, so nobody would hear its
+// error: it is kept until a sweep ends well, and RestartWait tells it (sweepWait).
+func (r *closureRuns) swept(err error) {
+	if err == nil {
+		r.failed.Store(nil)
+		return
+	}
+	r.failed.Store(&err)
+}
+
+// sweepWait is the error of the last sweep of the installed closure's stopped A, or nil.
+func (s *roleState) sweepWait(authority record.Hash) error {
+	s.mu.Lock()
+	c := s.closure
+	s.mu.Unlock()
+	if c == nil || c.hash != authority || c.runs == nil {
+		return nil
+	}
+	if err := c.runs.failed.Load(); err != nil {
+		return fmt.Errorf("WAITING(sequencer-gate): the sweep of the stopped A failed, so what waited there without a grant may wait on: %w: %w", *err, fsapi.Unavailable)
+	}
+	return nil
+}
 
 // letTrim lets the trim go on: a Machine that is gone asks for no certificate. The caller
 // holds the stream lock, behind the fence.

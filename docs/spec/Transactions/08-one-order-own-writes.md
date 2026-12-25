@@ -157,7 +157,9 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
      their own.
      The sweep does not wait for a look by the clock, which only a node with the client path has (K2 of
      the review of part 2f): the watcher of the service's rights runs it as soon as one of them is
-     stopped, at every A with runs.
+     stopped, at every A with runs. An error of that sweep is kept until a sweep ends well, and
+     `RestartWait` tells it behind the named waits (K3 of the review of slice 3b): at an A without the
+     client path nothing else would.
    - *B's acceptances feed the Machine.* B's `PREPARED_ACCEPT`, `COMMIT_ACCEPT` and `RESULT_ACCEPT` go to
      A's origin first, as before. Then A keeps the frame as evidence, with the origin's own fragment, choice
      and result, which it reads from the origin and not from the wire. `COMMIT_ACCEPT` gives the Machine the
