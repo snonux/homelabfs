@@ -324,7 +324,6 @@ class Played(ws.Rig):
         p = self.act('cleanup', '--apply')
         self.assertNotIn('TAKEN TWICE', p.stdout)
 
-    @open_finding
     def test_F5_a_closed_run_stays_closed(self):
         """A daemon that never came: cleanup closes the run. look --apply then reopens it."""
         self.prepared()
@@ -334,7 +333,6 @@ class Played(ws.Rig):
         p = self.act('look', '--apply')
         self.assertEqual((self.journal()[-1], (self.e / 'driver.log').read_text() == log), ('undone', True), p.stdout)
 
-    @open_finding
     def test_F5_a_kept_and_closed_run_stays_closed(self):
         self.watched()
         self.kept()
@@ -343,7 +341,6 @@ class Played(ws.Rig):
         self.act('unwatch', '--apply')
         self.assertEqual(self.journal()[-1], 'undone')
 
-    @open_finding
     def test_F9_look_beside_a_watch_that_is_at_work(self):
         """A look --apply between the daemon's start and the watcher's: the canary that just begins is ended."""
         self.prepared()
@@ -359,6 +356,15 @@ class Played(ws.Rig):
         (self.t / 'go-on').touch()
         out = w.communicate(timeout=120)[0]
         self.assertFalse(self.f3(VOL + '/failed').exists(), p.stdout + out)
+        self.assertRegex(p.stdout, r'RESULT END IT look: the watcher does not run .*Nothing was done: a watch of this run is under way \(pid \d+\)')
+        self.assertNotIn('intent end-volume', self.journal())
+        # Another holder does not stop it: nobody else would end this volume.
+        self.status(GUARD='nobody: the watcher does not run and no dead-man is seen: end the canary by hand', WATCHER='no')
+        with self.lock.open() as f:
+            cs.fcntl.flock(f, cs.fcntl.LOCK_EX)
+            p = self.do('look', '--apply')
+        self.assertRegex(p.stdout, r'another driver holds \S+ \(.*\): look acts without it')
+        self.assertEqual(('intent end-volume' in self.journal(), self.f3(VOL + '/failed').exists()), (True, True), p.stdout)
 
     @open_finding
     def test_F10_watch_starts_nothing_while_another_run_owes(self):

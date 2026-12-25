@@ -233,7 +233,11 @@ look_free() {
 	{ exec {LOOK_FD}<"$LOCK"; } 2>/dev/null || return 0
 	flock -n "$LOOK_FD" && return 0
 	holder=$(head -n 1 "$LOCK" 2>/dev/null)
-	if [[ $holder =~ ^pid\ [0-9]+,\ $RUN\ (watch|unwatch)\  ]]; then BUSY="${BASH_REMATCH[1]} of this run is under way (${holder%%,*})"; return 1; fi
+	# The line stays after its driver ended: it counts while that process is there.
+	if [[ $holder =~ ^pid\ ([0-9]+),\ $RUN\ (watch|unwatch)\  ]] && ps -p "${BASH_REMATCH[1]}" >/dev/null 2>&1; then
+		BUSY="${BASH_REMATCH[2]} of this run is under way (${holder%%,*})"
+		return 1
+	fi
 	say "another driver holds $LOCK ($holder): look acts without it"
 }
 
@@ -264,8 +268,16 @@ look_end() { # the last line for a verdict, and the status
 	return 1
 }
 
+# A closed run stays closed (review 5, F5; D1 of the second review): no call,
+# no line behind `undone` or behind the last line of driver.log.
+not_closed() {
+	[ "$(tail -n 1 "$E/journal" 2>/dev/null | cut -d' ' -f2-)" != undone ] ||
+		die "this run is closed: its journal ends with 'undone'. $ACTION does nothing more, and makes no call"
+}
+
 canary_look() {
 	local rc=0
+	not_closed
 	named daemon || die "this run's journal names no daemon: there is nothing to look at"
 	reads_dir look
 	STEPS=$D
@@ -317,6 +329,7 @@ unwatch_steps() {
 
 canary_unwatch() {
 	local rc=0
+	not_closed
 	named watcher || die "this run's journal names no watcher: there is nothing to end. Go on with: $(way_out)"
 	if [ "$APPLY" != 1 ]; then
 		say "+ nfs7-rocky.sh pin-check: NOT PINNED, else nothing is begun"
