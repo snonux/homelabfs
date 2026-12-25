@@ -440,6 +440,6 @@ That would be the wrong name if such a file existed. None does: outside of tests
 ### What ran
 
 - Quick set of 192394ff against 3327ada5: PASS, 156 s.
-- `internal/normalnode` in full: still running when this was pushed; the result follows.
+- `internal/normalnode` in full: PASS on cd9d1b40, once, without `-race`, 1,037 s beside the quick set.
 
 Not checked: FreeBSD at run time, the fuzz targets beyond their seeds, a real older binary at the other end of a connection.
