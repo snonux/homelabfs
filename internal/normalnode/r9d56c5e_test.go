@@ -99,7 +99,7 @@ func TestR9d56c5eOriginReturnsAfterForgetting(t *testing.T) {
 		w.away(roleC, w.ac)
 		code := w.code(r)
 		w.net.settle()
-		w.net.lose = nil
+		w.net.lose.set(nil)
 		for n := range 3 { // refused while C's slot is open
 			if r, err := w.create(roleB, fmt.Sprint("meanwhile ", n)); err != nil {
 				t.Fatal(err)
@@ -241,7 +241,7 @@ func TestR9d56c5eRepeatBehindALateHolder(t *testing.T) {
 	w.away(roleC, w.ac)
 	_ = w.code(r)
 	w.net.settle()
-	w.net.lose = nil
+	w.net.lose.set(nil)
 	cl := w.closureOfA()
 	if _, open := cl.machine.Holder(); !open {
 		t.Fatal("no slot is open")

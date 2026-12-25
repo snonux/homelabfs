@@ -24,14 +24,14 @@ func TestAPhaseFrameOfASessionThatAnInstallEnded(t *testing.T) {
 	var mu sync.Mutex
 	var phase []byte
 	a, b := r.nodes[roleA].launch, r.nodes[roleB].r
-	r.net.lose = func(f transport.Frame) bool {
+	r.net.lose.set(func(f transport.Frame) bool {
 		mu.Lock()
 		defer mu.Unlock()
 		if phase == nil && f.Kind == transport.Data && f.Source == a.Node && f.Destination == b.local.Node && orderwire.Phase(f.Body) {
 			phase = f.Body
 		}
 		return false
-	}
+	})
 	if out := answered(r, r.rename(1, "one", "two")); out.State != fsapi.Committed {
 		t.Fatalf("%+v", out)
 	}
@@ -73,22 +73,22 @@ func TestAPhaseFrameOfAnEndedSessionDoesNotReachTheNewEnd(t *testing.T) {
 			var mu sync.Mutex
 			var phases [][]byte
 			a, b := r.nodes[roleA].launch, r.nodes[roleB].r
-			r.net.lose = func(f transport.Frame) bool {
+			r.net.lose.set(func(f transport.Frame) bool {
 				mu.Lock()
 				defer mu.Unlock()
 				if f.Kind == transport.Data && f.Source == a.Node && f.Destination == b.local.Node && orderwire.Phase(f.Body) {
 					phases = append(phases, f.Body)
 				}
 				return false
-			}
+			})
 			if out := answered(r, r.rename(1, "one", "two")); out.State != fsapi.Committed {
 				t.Fatalf("%+v", out)
 			}
 			r.net.settle()
 			mu.Lock()
 			frames := phases
-			r.net.lose = nil
 			mu.Unlock()
+			r.net.lose.set(nil)
 			carrier := r.net.carriers[roleB]
 			old, err := carrier.link(a) // the Authorizer let the frames of this session in
 			if len(frames) == 0 || err != nil {

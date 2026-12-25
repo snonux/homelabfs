@@ -32,7 +32,7 @@ type heldBack struct {
 func (r *runWorld) holdBack(choice, durable bool) *heldBack {
 	h := &heldBack{}
 	a, b := r.nodes[roleA].launch.Node, r.nodes[roleB].launch.Node
-	r.net.lose = func(f transport.Frame) bool {
+	r.net.lose.set(func(f transport.Frame) bool {
 		if f.Source != a || f.Destination != b {
 			return false
 		}
@@ -59,7 +59,7 @@ func (r *runWorld) holdBack(choice, durable bool) *heldBack {
 			return durable
 		}
 		return false
-	}
+	})
 	return h
 }
 
@@ -323,7 +323,7 @@ func TestLook4d4gAPowerCutOnDisksThatKeepOrTear(t *testing.T) {
 							t.Fatalf("cut %d: with the power on B did not take the write: %v", at, err)
 						}
 					}
-					w.net.lose = nil
+					w.net.lose.set(nil)
 					w.cut(both)
 					w.lineage = append(w.lineage, w.authority)
 					err := w.nodes[roleA].r.Install(w.authority)
@@ -378,16 +378,16 @@ func TestLook4d4gTheSessionEndsBeforeAsDurable(t *testing.T) {
 	fromB.live = false // B's answers wait
 	fromB.mu.Unlock()
 	var once sync.Once
-	r.net.refuse = func(f transport.Frame) error {
+	r.net.refuse.set(func(f transport.Frame) error {
 		c, err := record.DecodeControl(f.Body)
 		if _, ok := c.Payload.(record.Durable); err != nil || !ok || f.Destination != r.nodes[roleB].launch.Node {
 			return nil
 		}
 		once.Do(func() { b.CloseSession(id) })
 		return nil
-	}
+	})
 	w, ok := r.own("own")
-	r.net.refuse = nil
+	r.net.refuse.set(nil)
 	if !ok || !errors.Is(w.err, ErrNotReady) {
 		t.Fatalf("granted %v; the origin behind a session that ended before its DURABLE: %v", ok, w.err)
 	}

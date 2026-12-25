@@ -211,10 +211,15 @@ func startRoom(ctx context.Context, c Config, fc fsservice.Config, o *oldWorkspa
 // of the time are over, in which late space has come, and not at all in this start when the files
 // that went have what is missing. Then their space comes later, or a snapshot holds it, and the
 // next start, which finds nothing free any more, decides again.
+//
+// The evidence so has three tenths of the time to go, 3 s. On a slow disk, or on a dataset near
+// its quota, that can be too little: the time cuts the removal, the start is refused and says
+// so, and the next start, for which a workspace whose removal began is free, goes on with it
+// first and with all its time. Each start so removes more, and none waits longer than freedWait.
 func (o *oldWorkspaces) makeRoom(ctx context.Context, refused error) error {
-	begin := time.Now()
+	begin := roomNow()
 	end := begin.Add(freedWait)
-	limited, cancel := context.WithDeadline(ctx, end)
+	limited, cancel := roomLimit(ctx, end)
 	defer cancel()
 	p, err := o.plan(limited)
 	if err != nil {
@@ -241,7 +246,11 @@ func (o *oldWorkspaces) makeRoom(ctx context.Context, refused error) error {
 	if err != nil || room {
 		return err
 	}
-	return fmt.Errorf("%w. With remove_old_workspaces %d workspaces of earlier starts were removed before that, and nothing else, and the start waited %v for space. It can still come: start again in a minute. It does not come while a snapshot holds what was removed, or while the workspaces that stay need it, which the log names", refused, o.removed.Load(), time.Since(begin).Round(time.Second))
+	cut := ""
+	if limited.Err() != nil && ctx.Err() == nil {
+		cut = " The time ended a removal that had begun; the next start goes on with it."
+	}
+	return fmt.Errorf("%w. With remove_old_workspaces %d workspaces of earlier starts were removed before that, and nothing else, and the start waited %v for space.%s It can still come: start again in a minute. It does not come while a snapshot holds what was removed, or while the workspaces that stay need it, which the log names", refused, o.removed.Load(), roomNow().Sub(begin).Round(time.Second), cut)
 }
 
 // waitRoom asks until the time is over whether there is room for the start.
@@ -251,7 +260,7 @@ func (o *oldWorkspaces) waitRoom(ctx context.Context, until time.Time) (bool, er
 		if err != nil || free >= uint64(o.journal.StartDisk) {
 			return err == nil, err
 		}
-		if !time.Now().Before(until) {
+		if !roomNow().Before(until) {
 			return false, nil
 		}
 		select {

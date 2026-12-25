@@ -101,7 +101,7 @@ owner's delegation, and the owner may override.
    - *Owner:* a B whose order was made again counts as lost, and nothing heals it. One object
      of the process builds the partners and knows for which authorities there was one. A
      second one refuses each slot, and `Seal` says `ErrLost`, not "nothing accepted".
-   - A B whose phase role lost its copies or was sealed is lost too. In each case B tells A at
+   - A B whose phase role lost its copies or was sealed is lost too. So is one whose right a takeover stopped, but that one keeps its copies. In each case B tells A at
      once, and A counts another `Order` as lost also if B does not say so.
    - Then runs and A's own writes are off until a new authority, and the writes of others go on.
    - *A run with work of A's own,* also if that comes later in it, is taken back if it was granted nothing. After a grant its slot stays

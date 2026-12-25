@@ -131,6 +131,11 @@ change gets a quick set, and the full suite runs once per ten merges:
   lines (code without a test, a removed test) are for the reviewer.
   Of a failed step it prints the cause and the path of the whole output in `$TMPDIR`:
   keep that file and name it in the report, since a rare failure may not come again.
+  With `-short`, five sweeps over crash points in `internal/replication/sequencer` take every
+  third point (`shortStride`): `TestACrashAtEveryMessageOfARun`, `TestAFailedSyncInARun`,
+  `TestTheServiceDiesAndItsSuccessorGoesOn`, `TestLook4d3ATornFrameInARun` and
+  `TestLook4d4TheGateAndASuccessorsFirstRun`. The full run and a run of a changed test have no
+  `-short` and take every point as before.
 - **Skipped tests are counted.** The quick set always ends with `SKIPPED N tests ...` and
   the reasons, the most frequent first, or `SKIPPED 0 tests`: a skip is not a pass, and 358
   tests that need a mount were skipped for weeks on a test machine without root while

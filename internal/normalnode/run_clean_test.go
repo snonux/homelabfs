@@ -72,10 +72,16 @@ func (d *silentDomain) says(err error) {
 // newSilentWorld is newDomainWorld with d as the one cache domain and limit as the gate's.
 func newSilentWorld(t *testing.T, seed uint64, d *silentDomain, limit time.Duration) *runWorld {
 	t.Helper()
+	return newSilentWorldWith(t, seed, d, limit, func(*RoleConfig) {})
+}
+
+func newSilentWorldWith(t *testing.T, seed uint64, d *silentDomain, limit time.Duration, edit func(*RoleConfig)) *runWorld {
+	t.Helper()
 	r := newRunWorldWith(t, seed, func(_ int, c *RoleConfig) {
 		c.Committed = withFile{c.Committed}
 		c.runs.cleanLimit = limit
 		c.runs.domains = []runDomain{{RunDomain: RunDomain{Domain: logicalview.Domain{ID: sim.UUID(seed, "domain"), Session: sim.UUID(seed, "domain/session")}, Clean: d.clean}, Barrier: d, Held: d.heldFor}}
+		edit(c)
 	})
 	t.Cleanup(func() { // no call stays behind the test
 		d.silent.Store(false)

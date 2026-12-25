@@ -7,7 +7,6 @@ package normalnode
 import (
 	"fmt"
 
-	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
@@ -81,7 +80,3 @@ func (s *roleState) takeRights(authority record.NormalAuthority, hash record.Has
 	s.rights[hash] = append(servingRights{}, all...)
 	return nil
 }
-
-// errRunsWithoutRights: neither the transaction service nor the memory roles that B keeps for it
-// hold the rights yet (C36), so neither A nor B of an authority has both (C53).
-var errRunsWithoutRights = fmt.Errorf("normalnode: transactions beside a takeover, which could not stop them: %w", fsapi.Unsupported)

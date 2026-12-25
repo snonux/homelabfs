@@ -770,7 +770,7 @@ func TestReleaseBesideALostSession(t *testing.T) {
 		w.away(roleC, w.ac)
 		code := w.code(r)
 		w.net.settle()
-		w.net.lose = nil
+		w.net.lose.set(nil)
 		w.net.open(roleA, roleC)
 		if w.ends(fmt.Sprintf("cut %d", k), code) {
 			applied++

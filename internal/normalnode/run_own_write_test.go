@@ -111,7 +111,7 @@ func (r *runWorld) data() func() (toB, fromB [][]byte) {
 	var mu sync.Mutex
 	var to, from [][]byte
 	a, b := r.nodes[roleA].launch.Node, r.nodes[roleB].launch.Node
-	r.net.lose = func(f transport.Frame) bool {
+	r.net.lose.set(func(f transport.Frame) bool {
 		mu.Lock()
 		defer mu.Unlock()
 		switch {
@@ -122,7 +122,7 @@ func (r *runWorld) data() func() (toB, fromB [][]byte) {
 			to = append(to, bytes.Clone(f.Body))
 		}
 		return false
-	}
+	})
 	return func() ([][]byte, [][]byte) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -229,17 +229,17 @@ func TestBRefusesWhatIsNotAsOwn(t *testing.T) {
 	r := newRunWorld(t, 124)
 	var mu sync.Mutex
 	var foreign []byte
-	r.net.lose = func(f transport.Frame) bool { // the fragment of C's write in ready
+	r.net.lose.set(func(f transport.Frame) bool { // the fragment of C's write in ready
 		mu.Lock()
 		defer mu.Unlock()
 		if ref, err := record.NormalReference(f.Body); f.Kind == transport.Data && err == nil && ref.Kind == record.NormalFragmentKind && ref.Creator == r.nodes[roleC].launch {
 			foreign = bytes.Clone(f.Body)
 		}
 		return false
-	}
+	})
 	r.ready()
 	mu.Lock()
-	r.net.lose = nil
+	r.net.lose.set(nil)
 	mu.Unlock()
 	if foreign == nil {
 		t.Fatal("C sent no fragment")
@@ -379,7 +379,7 @@ func TestNothingOfAnOwnWriteCountsAfterAPowerCut(t *testing.T) {
 							t.Fatalf("cut %d: with the power on B did not take the write: %v", at, err)
 						}
 					}
-					w.net.lose = nil
+					w.net.lose.set(nil)
 					w.cut(both)
 					whole := w.refusedForAnOwnWrite()
 					if whole {

@@ -532,6 +532,77 @@ func TestALostWordGoesOutAtOnce(t *testing.T) {
 	}
 }
 
+// wordOnly keeps the last word that is sent.
+type wordOnly struct{ record.OrderKnown }
+
+func (*wordOnly) Data(context.Context, []byte) error { return errors.New("a frame") }
+
+func (w *wordOnly) Control(_ context.Context, p any) error {
+	w.OrderKnown = p.(record.OrderKnown)
+	return nil
+}
+
+// A takeover stops the right of B, at each time that B takes it in turn. B answers that with its
+// lost word, ends no session, gives back what it took, and accepts nothing more.
+func TestAStoppedRightLosesTheWord(t *testing.T) {
+	for at := 1; ; at++ {
+		w := newWired(t)
+		asked, inside := 0, 0
+		c := orderwire.Config{Self: launchB, Authority: w.authority, Partner: w.b,
+			Locked:  func(_ context.Context, step func() error) error { return step() },
+			Deliver: func(_ context.Context, m origintxn.Message) error { return w.handle(m) },
+			Right: func() (func(), error) {
+				if asked++; asked >= at {
+					return nil, errors.New("stopped")
+				}
+				inside++
+				return func() { inside-- }, nil
+			}}
+		var err error
+		if w.ends[launchB], err = orderwire.New(c); err != nil {
+			t.Fatal(err)
+		}
+		advance := func() {
+			for range 40 {
+				if _, err := w.advance(); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if at == 1 { // a word alone says it too, with no message of A before it
+			var said wordOnly
+			if err := w.ends[launchB].Say(t.Context(), &said); err != nil || !said.Lost {
+				t.Fatalf("B says %+v without its right: %v", said.OrderKnown, err)
+			}
+		}
+		w.connectAll()
+		if !w.b.Known().Lost { // else A opens no session
+			w.setup(launchA)
+			advance()
+			w.rename(launchA, 1)
+			advance()
+		}
+		if len(w.errs) != 0 || inside != 0 {
+			t.Fatalf("stopped at %d: sessions ended: %v, %d rights are kept", at, w.errs, inside)
+		}
+		if asked < at {
+			if at < 10 {
+				t.Fatalf("B asked for its right %d times", asked)
+			}
+			return
+		}
+		if !w.b.Known().Lost || !errors.Is(w.machine.RunsBlocked(), sequencer.ErrLost) {
+			t.Fatalf("stopped at %d: B says %+v, A %v", at, w.b.Known(), w.machine.RunsBlocked())
+		}
+		if i := slices.Index(w.log, "lost"); i < 0 || slices.Contains(w.log[i:], fmt.Sprint("phase ", record.NormalAcceptanceKind)) {
+			t.Fatalf("stopped at %d: an acceptance behind the word: %q", at, w.log)
+		}
+		if at == 1 && w.b.Holds() {
+			t.Fatal("B kept a slot without its right")
+		}
+	}
+}
+
 // A gives B certificates ahead of a grant: from half of the room on, one part at a time,
 // each answer brings the next; none beside a slot that B has open.
 func TestCertificatesGoAhead(t *testing.T) {
@@ -630,6 +701,7 @@ func TestOrderWireRefusals(t *testing.T) {
 		"A without a lock":      {Self: launchA, Authority: w.authority, Machine: w.machine, Deliver: deliver},
 		"B without its partner": {Self: launchB, Authority: w.authority, Locked: locked, Deliver: deliver},
 		"an origin with one":    {Self: launchO1, Authority: w.authority, Partner: w.b, Locked: locked, Deliver: deliver},
+		"A with B's right":      {Self: launchA, Authority: w.authority, Machine: w.machine, Locked: locked, Deliver: deliver, Right: func() (func(), error) { return func() {}, nil }},
 		"no engine":             {Self: launchO1, Authority: w.authority},
 	} {
 		if _, err := orderwire.New(c); !errors.Is(err, orderwire.ErrRole) {

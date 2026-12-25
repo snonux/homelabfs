@@ -109,7 +109,7 @@ func newModelLimited(t *testing.T, seed uint64, options ClientOptions, limits lo
 		m.files[i] = out.Attr.Object
 	}
 	m.net.settle()
-	m.net.lose = m.network
+	m.net.lose.set(m.network)
 	return m
 }
 

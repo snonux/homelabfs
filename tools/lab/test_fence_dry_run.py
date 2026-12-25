@@ -60,6 +60,9 @@ class DryRun(Round3):  # S1
         self.until(lambda: "'stop-rocky'" in self.read('ssh'), p)
         os.killpg(p.pid, signal.SIGKILL)
         p.wait()
+        # The call behind the stop is in a session of its own and goes on for its 0.5 s. It
+        # still writes the log that is read here, and into the directory that the cleanup removes.
+        self.assertEqual(self.settled(), [], 'what the killed driver left does not end')
         self.assertNotRegex(self.log(), 'RESULT PASS (window|finish)')
         self.assertNotIn('finish passed', self.read('e/state'))
 
