@@ -138,7 +138,7 @@ func (o *oldWorkspaces) sayAhead(id string, err error) {
 		slog.Default().Error("the journal has lost its end: a workspace of an earlier start knows more, and may have the only copy of acknowledged files. It stays; copy it out of the volume before anything else", "volume", o.c.VolumeID, "workspace", id, "error", err)
 		return
 	}
-	slog.Default().Warn("a workspace of an earlier start stays: it cannot be compared with the journal", "volume", o.c.VolumeID, "workspace", id, "error", err)
+	slog.Default().Error("a workspace of an earlier start stays: it cannot be compared with the journal", "volume", o.c.VolumeID, "workspace", id, "error", err)
 }
 
 // compare returns nil if the journal has all that the workspace is known to know: the last
@@ -168,7 +168,7 @@ func (o *oldWorkspaces) compare(ctx context.Context, w oldspace.Workspace) (err 
 	}
 	id, some, err := storage.LastOperation(ctx, data)
 	switch {
-	case err != nil && w.State == oldspace.Starting:
+	case errors.Is(err, storage.ErrNoIndex) && w.State == oldspace.Starting:
 		return nil // it was killed while it built the index from the journal, and served nobody
 	case err != nil:
 		return fmt.Errorf("its index: %w", err)

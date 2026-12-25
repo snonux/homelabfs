@@ -257,3 +257,33 @@ func TestStartWaitsForTheRemovalOfTheDaemonBefore(t *testing.T) {
 	}
 	wantWorkspaces(t, c, currentOf(l))
 }
+
+// An old workspace whose index is damaged stays, stopped or killed, and the daemon goes on (G3).
+func TestADamagedIndexStays(t *testing.T) {
+	for _, state := range []string{oldspace.Starting, oldspace.Marker, oldspace.Stopped} {
+		t.Run(state, func(t *testing.T) {
+			c := removingVolume(t)
+			l := swept(t, c)
+			putTailFiles(t, l, 0, 2)
+			old, index := currentOf(l), filepath.Join(l.paths[2], "index.db")
+			closeTrimVolume(t, l)
+			raw, err := os.ReadFile(index)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for at := 2 * 4096; at < len(raw); at += 4096 {
+				raw[at] ^= 0x55 // the number of each page
+			}
+			dir := filepath.Join(workspacesDir(c), old)
+			if err := errors.Join(os.WriteFile(index, raw, 0o600), os.Rename(filepath.Join(dir, oldspace.Stopped), filepath.Join(dir, state))); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				l = swept(t, c)
+				checkTailFiles(t, l, 2)
+				wantWorkspaces(t, c, old, currentOf(l))
+				closeTrimVolume(t, l)
+			}
+		})
+	}
+}

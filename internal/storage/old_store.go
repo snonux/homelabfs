@@ -18,8 +18,8 @@ import (
 var ErrNoIndex = errors.New("no committed index")
 
 // LastOperation is the ID of the last operation that the index in data has committed, false for
-// an index with none. The store must be one without Trim that nobody uses: it is opened to read
-// only, and nothing in it changes.
+// an index with none. The store must be one without Trim that nobody uses. Nothing in it
+// changes, and damage of any kind is an error (index.File).
 func LastOperation(ctx context.Context, data Filesystem) (id fsapi.UUID, some bool, err error) {
 	host, ok := data.(interface{ HostPath() string })
 	if !ok || host.HostPath() == "" {
@@ -30,36 +30,32 @@ func LastOperation(ctx context.Context, data Filesystem) (id fsapi.UUID, some bo
 	} else if err != nil {
 		return id, false, err
 	}
-	// A page that was never written may end bbolt with a panic.
-	defer func() {
-		if p := recover(); p != nil {
-			err = fmt.Errorf("%w: %v", index.ErrCorrupt, p)
-		}
-	}()
-	ix, err := index.OpenBolt(filepath.Join(host.HostPath(), indexFile), index.BoltOptions{Layout: index.V2, ReadOnly: true})
+	f, err := index.OpenFile(filepath.Join(host.HostPath(), indexFile))
 	if err != nil {
 		return id, false, err
 	}
-	defer func() { err = errors.Join(err, ix.Close()) }()
-	err = ix.View(func(r index.Reader) error {
-		raw, ok, err := r.Get(index.Meta, index.StateKey)
-		if err != nil || !ok {
-			return errors.Join(err, ErrNoIndex)
-		}
-		c, err := index.DecodeCheckpoint(raw)
-		if err != nil || c.Totals.Receipts == 0 {
-			return err
-		}
-		// Without Trim the receipts are those of the slots from 1 on, so the last has their number.
-		raw, ok, err = r.Get(index.Receipts, index.SlotKey(c.Totals.Receipts))
-		if err != nil || !ok {
-			return errors.Join(err, fmt.Errorf("%w: the last receipt is missing", index.ErrCorrupt))
-		}
-		receipt, err := index.DecodeReceipt(raw)
-		id, some = receipt.ID, err == nil
-		return err
-	})
-	return id, some, err
+	defer func() { err = errors.Join(err, f.Close()) }()
+	if blank, err := f.Blank(); err != nil || blank {
+		return id, false, firstErr(err, ErrNoIndex)
+	}
+	if _, ok, err := f.Get(index.Meta, index.FormatKey); err != nil || !ok {
+		return id, false, firstErr(err, fmt.Errorf("%w: no format marker", index.ErrCorrupt))
+	}
+	raw, ok, err := f.Get(index.Meta, index.StateKey)
+	if err != nil || !ok {
+		return id, false, firstErr(err, ErrNoIndex)
+	}
+	c, err := index.DecodeCheckpoint(raw)
+	if err != nil || c.Totals.Receipts == 0 {
+		return id, false, err
+	}
+	// Without Trim the receipts are those of the slots from 1 on, so the last has their number.
+	raw, ok, err = f.Get(index.Receipts, index.SlotKey(c.Totals.Receipts))
+	if err != nil || !ok {
+		return id, false, firstErr(err, fmt.Errorf("%w: the last receipt is missing", index.ErrCorrupt))
+	}
+	receipt, err := index.DecodeReceipt(raw)
+	return receipt.ID, err == nil, err
 }
 
 // SyncIndex makes the index in data durable, which a store without Reuse does not do.
