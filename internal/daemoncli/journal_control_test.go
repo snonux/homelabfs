@@ -55,7 +55,9 @@ func TestJournalScanKnowsTheControlDirectory(t *testing.T) {
 			var out string
 			var err error
 			if m == 1 {
-				if out, err = s.command(1, "journal-repair-tail"); err != nil && strings.Contains(out, "missing: node ") {
+				// Since Q7 a plan that is refused for the node's own disk names the nodes to ask too; only this
+				// sentence says that nothing was found here.
+				if out, err = s.command(1, "journal-repair-tail"); err != nil && strings.Contains(out, "missing: node ") && strings.Contains(out, "Nothing on this node's disk names it") {
 					err = nil // it came past its own disk
 				}
 			} else if out, err = s.command(0, "journal-witness", s.ask(stream, 6)...); err == nil && strings.Contains(out, find) {

@@ -415,9 +415,14 @@ func TestJournalRepairOfSeveral(t *testing.T) {
 		s.tear(1, stream, 4, nextFrame(t, stream, 4), 180)
 		streams = append(streams, stream)
 	}
+	// The fixture gives every root its birth record (catchUpCluster.born); this node has no journal directory yet.
+	if err := os.RemoveAll(filepath.Join(s.configs[0].ControlDir, "normal-journal")); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.command(0, "journal-witness", s.ask(streams[0], 4)...); err == nil {
 		t.Fatal("a witness without a journal directory")
 	}
+	s.born(0)
 	for _, m := range []int{0, 2} {
 		if err := s.disk(m).Close(); err != nil {
 			t.Fatal(err)
