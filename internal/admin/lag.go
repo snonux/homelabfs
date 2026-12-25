@@ -77,7 +77,7 @@ type NotInstalled struct {
 	BlockedAttempts int        `json:"blocked_attempts,omitempty"`
 }
 
-// HeldAlso is one more thing that holds a node without an authority.
+// HeldAlso is one more thing that holds a node without an authority, or what stopped one that has one.
 type HeldAlso struct {
 	Reason string `json:"reason"`
 	Error  string `json:"error"`
@@ -86,8 +86,11 @@ type HeldAlso struct {
 
 // Takeover is what a node knows of the takeover attempts that stopped its gates
 // (docs/spec/Takeover/15-the-status-of-a-takeover.md). It is for a person: it opens nothing, ends
-// no attempt and starts none. Restart is there while this process can never be A again.
+// no attempt and starts none. Restart is there while this process can never be A again. Stopped is
+// there while an authority is installed that this node may not act under any more: not_installed,
+// which would say why, is not there then.
 type Takeover struct {
+	Stopped         *HeldAlso         `json:"stopped,omitempty"`
 	Attempts        []TakeoverAttempt `json:"attempts"`
 	AttemptsOmitted int               `json:"attempts_omitted,omitempty"`
 	Restart         string            `json:"restart,omitempty"`

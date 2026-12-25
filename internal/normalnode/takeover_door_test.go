@@ -71,6 +71,9 @@ func realBoot(t *testing.T, f *hostregtest.Fixture) EmergencyGate {
 
 var everyStep = []uint16{participant.StepGate, participant.StepPreserve, participant.StepPromise, participant.StepRights}
 
+// promiseSteps keep a promise, so a launch that served refuses them (C70).
+var promiseSteps = everyStep[2:]
+
 // C31 with the real boot gate: it lets the steps through in normal mode, and once an emergency is
 // declared the next launch answers none, not even what is stored.
 func TestDoorBehindTheRealBootGate(t *testing.T) {
@@ -259,7 +262,7 @@ func TestAskWithoutAnAnswerHoldsItsLaunch(t *testing.T) {
 
 // Whatever becomes of an install, the door is open after it: with the steps of before if it was refused or
 // failed. A node without roles that serves has none, and learns none while an authority is there (C38). Once
-// that one is lost it has steps again, which say nothing about what it served (C70).
+// that one is lost it has steps again, which keep no promise about what it served (C70), but stop it.
 func TestDoorAfterAnInstall(t *testing.T) {
 	gate := func(h *heldNode, n *Node, want error) {
 		t.Helper()
@@ -306,7 +309,8 @@ func TestDoorAfterAnInstall(t *testing.T) {
 	if err := n.knowClosure(h.auth); err != nil {
 		t.Fatal(err)
 	}
-	gate(h, n, participant.ErrServed)
+	h.refusesAll(n, "it is on the disk", participant.ErrServed)
+	gate(h, n, nil)
 }
 
 // An emergency that was active at the start bars the steps whatever its gate says later.
