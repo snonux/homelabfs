@@ -1,16 +1,17 @@
 # Review of ad5, T6, fifth file: the session at the node, and the door of a serving node
 
-> **What:** independent safety reviews of slices 6i-4 (be944be7) and 6i-5a (e47d4a66) of T6. Conditions C82 to C86, findings 80 to 84.
-> **When:** before slice 6i-5b lets a serving node answer, before 6j gives a daemon the session, or when a condition from C82 on is closed.
-> **Sections:** the two tables; Part 19: the session at the node; Part 20: one set of rights and the exchange at an install. Each part: the attacks, the default configuration, the findings, the conditions, what ran, what was not checked.
+> **What:** independent safety reviews of slices 6i-4 (be944be7), 6i-5a (e47d4a66) and 6i-5b (b23b29d9) of T6. Conditions C82 to C87, findings 80 to 85.
+> **When:** before slice 6i-6 lets a serving node promise, before 6j gives a daemon the session, or when a condition from C82 on is closed.
+> **Sections:** the two tables; Part 19: the session at the node; Part 20: one set of rights and the exchange at an install; Part 21: the steps at a serving node. Each part: the attacks, the default configuration, the findings, the conditions, what ran, what was not checked.
 
 Independent safety reviews of 2026-12-25. They continue `REVIEW-ad5-t6-4.md`, which is on the branch of part 19; parts, findings and conditions go on from there. Report only: no product code or text changed.
-Tests: branch `ad5-review-t6-6i-4-tests` for part 19, `ad5-review-t6-6i-5a-tests` for part 20 (`review_t6_6i5a_test.go` in `internal/normalnode` and in `internal/recovery/participant`).
+Tests: branch `ad5-review-t6-6i-4-tests` for part 19, `ad5-review-t6-6i-5a-tests` for part 20 (`review_t6_6i5a_test.go` in `internal/normalnode` and in `internal/recovery/participant`), `ad5-review-t6-6i-5b-tests` for part 21 (`internal/normalnode/review_t6_6i5b_test.go`).
 
 | Part | What | Verdict |
 |---|---|---|
 | 19 | 6i-4, `ad5-t6-6i-4`, be944be7 against c2cf313a: the session at the node; C80, C81 | **PASS with conditions**, C82 to C85 |
 | 20 | 6i-5a, `ad5-t6-6i-5a`, e47d4a66 against 2da51b03: one set of rights, and the exchange at the install; C82 to C85 | **PASS with one condition**, C86 |
+| 21 | 6i-5b, `ad5-t6-6i-5b`, b23b29d9 against e47d4a66: `D3` and `D4` at a node that serves; C86 | **PASS with one condition**, C87 |
 
 | Condition | Due before |
 |---|---|
@@ -21,7 +22,8 @@ Tests: branch `ad5-review-t6-6i-4-tests` for part 19, `ad5-review-t6-6i-5a-tests
 | **C84**, an ask with a wrong closure does not look like an answered one | **closed** by 7d5bc711 and 8cae338a |
 | **C85**, 6j says what bounds the number of sessions, and ends them before what they use | the text **closed**; the code 6j |
 | **C70**, for slice 6i-5a; **C73** | **closed** by 82cc35a9 (C70: `C1` and `C2` stay refused until 6i-6) |
-| **C86**, the log tells how many refusals it left out, also if nobody asks again | 6j |
+| **C86**, the log tells how many refusals it left out, also if nobody asks again | **closed** by b23b29d9, by its text |
+| **C87**, the status does not promise that a restart helps the volume at A or B | 6j |
 
 ## Part 19: be944be7, slice 6i-4, with C80 and C81
 
@@ -142,3 +144,48 @@ Part 16 says that the log tells the number of the lines left out, once a minute.
 - Transactions at a serving node beyond the failure of B's role above.
 - That a step at a serving node stops all that it should: nothing lets one through before 6i-5b.
 - The author's long runs were not repeated, and no full suite was run.
+
+## Part 21: b23b29d9, slice 6i-5b, with C86
+
+**PASS with one condition**, C87, due with 6j. It may be merged now. I found no client that was told something false, no right that stopped for one who may not ask, and no answer whose stop was not held by the next start. C86 is closed: the line says *left out so far*, and what it does not tell.
+
+### The attacks, in the order asked
+
+| Attack | Result |
+|---|---|
+| 1. Does a step stop all that it should | Yes. By the code it stops every right that this launch has under the authority, and the roles got those same objects. After it no write that was in flight at the stopped node was told as done |
+| 1. Nothing before the asker is entitled | Sixteen kinds of a wrong ask, at A, B and C, with `D3` and `D4`: another node or launch, no such attempt, etcd away at each of its two reads or denied, no reservation or that of another, a predecessor or volume that is not the attempt's, another trigger, closure or launch of ours, an emergency, a time that is over. Each is refused, every right stays open, nothing is stored, and the status names no stop |
+| 2. A client's write in flight | One writer at B and one at C at the same time, and the step at each message and disk step of that life: 234 points at A, 83 at B, 83 at C. Every call ends. `OK` only with a published slot, `Unavailable` only without a claim at A, else `IO` (in doubt). No call of a client at the stopped node that was still open when the answer was begun was told `OK`. The author's test ignores what the calls return once somebody has asked, so this was open |
+| 2. The others, after a step at B or C | See *A step at one node can hold up the volume* below |
+| 3. Two at once, and a lost answer | The first asker goes away at each step of the disk, and another attempt asks just then: `BUSY`. Later four repeats of each at once, over a new door: both attempts are answered, each with the same bytes every time |
+| 4. A crash between the stored answer and the rest | The power goes at each step of the disk. Whoever had an answer finds the node held at its next start. `GATES_STOPPED_UNANSWERED` was said only where no answer is stored, `GATES_STOPPED` only where one is, and `STORE_FAILED` where nobody can know |
+| 5. A build of A that fails behind its reserve | **My note in part 20 was wrong.** The reserve is a count in RAM, not a frame. I made the build fail right behind it, with transactions: the launch is not *served*, the journal is empty, and `D4` says just that. Nothing to do |
+| 6. Stopped by one who never takes over | **Yes, for good, and that is the rule** of part 12: the answer is on the disk, and the attempt can come back. It holds at A, B and C over two restarts, and also without the key. The operator sees `GATES_STOPPED`, that only a successor helps and no restart, the attempt with its step, and after ten minutes `NOBODY_ASKS`. The command for a successor is not there yet, so 6j must not come to a volume that matters before it is |
+
+**A step at one node can hold up the volume.** If `D3` comes to B or C while a write is open there, that slot never ends, and A refuses the writes of every node until a new authority. After 58 of the 83 points at B and 59 at C the other node got `Unavailable`; after the others it went on writing. **That is no fault:** a slot that may have been chosen cannot be left out. A says it, as `WAITING(slot-holder)`, with the node and the slot, but not that a takeover stopped that node; this is in the status of the node itself.
+
+### With the default configuration
+
+**Nothing changes.** Without `all_origin_takeover` there is no door, no step and no status of a takeover. With the key the status gets the new field `takeover.stopped`, which is empty as long as nobody asks, and before 6j nobody can. The new text in the log is for takeover sessions only.
+
+### Finding 85: the status promises a restart that gives no A back
+
+A step at A stops the rights, and its answer cannot be stored. The status says *once it is given up, restart this daemon*, and part 15 says *a restart is said only where it helps*. But the authority names this very launch of A. The next launch installs the same authority and gets no right of a sequencer, so the volume still has no A. With B it is the same for the partner. Only at C does the restart end the stop. Then the takeover status is silent: neither `stopped` nor `not_installed`, only a readiness that does not come. `WAITING(sequencer-transition)` is reported only by a daemon with `--restart`.
+
+**No data is at risk,** and nothing is lost by the restart that was not lost by the stop. But a person who does what the status says takes the matter for done, and the volume needs a takeover. `STORE_FAILED` gives the same advice; there the restart does find out what is on the disk, but it does not bring A back either. Texts of before this slice, for a held node, are right, as that one served nothing; it is this slice that shows them at a node that serves. Test: `TestReviewT66i5bShowsThatARestartGivesNoABack`.
+
+### Condition
+
+- **C87, before 6j:** at the node of A and of B the texts of `takeover.stopped`, and part 15, say that a restart does not make it A or B again and that the volume needs a successor. After such a restart the status says so too, without `--restart`. My test turned round.
+
+### What ran
+
+- The repeats, the variants and the quick set are still running; their results follow here.
+
+### Not checked in part 21
+
+- The lab, FreeBSD, a real etcd, a disk that really hangs, and the real daemon with the key on.
+- `C1` and `C2` at a serving node, which stay refused until 6i-6, beyond that they are.
+- A step at A in the middle of a transaction: the author's tests of 6i-5a and before have it, and no daemon has transactions.
+- An attempt whose reservation goes away after the node saw it: the node keeps what it saw for its launch, as part 12 says, and I found nothing in the code that takes a reservation away without another attempt.
+- The author's long runs were not repeated, no full suite was run, and I did not look at `TestWriteFloor`.

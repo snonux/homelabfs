@@ -64,7 +64,7 @@
 - [docs/spec/Replication-protocol-W1-config.md](spec/Replication-protocol-W1-config.md) (M): Part of the replication protocol: replication-serve's W1 configuration keys (task 155) and the transition participant (255).
 - [docs/spec/Takeover.md](spec/Takeover.md) (S): Ownership, fencing, takeover and closure recovery (safety spec).
   - [docs/spec/Takeover/](spec/Takeover/) (16 parts, S to L): pick one part from the doc's Parts table; never load the folder whole.
-- [REVIEW-ad5-t6-5.md](../REVIEW-ad5-t6-5.md) (S): Reviews of T6 (ad5) from slice 6i-4 on: the session and door of a serving node.
+- [REVIEW-ad5-t6-5.md](../REVIEW-ad5-t6-5.md) (M): Reviews of T6 (ad5) from slice 6i-4 on: the session and door of a serving node.
 - [docs/spec/Fence-store.md](spec/Fence-store.md) (M): Fence broker store (8b5, lb5): file store, record checks, external tombstone copy, readers, installation check.
 - [docs/spec/Durability.md](spec/Durability.md) (S): Durability and read-freshness contract (safety spec).
   - [docs/spec/Durability/](spec/Durability/) (6 parts, M): pick one part from the doc's Parts table; never load the folder whole.
