@@ -462,6 +462,27 @@ class Lost(Whole):
         self.put('workload/acks.log.run', '0' * 32 + '\n')
         self.assertVerdict(ce.INCONCLUSIVE, 'workload', 'is not the identity of the log')
 
+    def test_a_line_torn_between_two_rounds(self):
+        """What the log lost there, a FAILED perhaps, no later check knows."""
+        lines = (self.ev / 'workload' / 'acks.log').read_text().splitlines(keepends=True)
+        start = max(i for i, line in enumerate(lines) if (cc.unseal(line.rstrip('\n')) or '').startswith('START '))
+        self.put('workload/acks.log', ''.join(lines[:start] + ['FAILED f-0000\n'] + lines[start:]))
+        self.assertVerdict(ce.INCONCLUSIVE, 'workload', '1 torn line(s) between two rounds')
+
+    def test_skipped_rounds_are_counted(self):
+        self.change('workload/paced-01.out', lambda r: r.update(skipped_rounds=1))
+        self.assertVerdict(ce.INCONCLUSIVE, 'workload', '1 rounds were skipped and %d run' % sum(ROUNDS))
+        for bad in (None, -1, '0', True, 0.0):
+            self.change('workload/paced-01.out', lambda r: r.update(skipped_rounds=bad))
+            self.assertVerdict(ce.INCONCLUSIVE, 'workload', 'does not say how many rounds it skipped')
+        self.change('workload/paced-01.out', lambda r: r.pop('skipped_rounds'))
+        self.assertVerdict(ce.INCONCLUSIVE, 'workload', 'does not say how many rounds it skipped')
+        self.assertEqual(ce.SKIPPED_PART, 10)
+
+    def test_the_last_lifetime_saw_the_whole_log(self):
+        self.change('workload/paced-02.out', lambda r: r.update(rounds=r['rounds'] - 1))
+        self.assertVerdict(ce.INCONCLUSIVE, 'workload', 'paced-02.out saw %d rounds at its end, the log has %d' % (sum(ROUNDS) - 1, sum(ROUNDS)))
+
     def test_lifetimes_and_outputs_one_to_one(self):
         (self.ev / 'workload' / 'paced-02.out').unlink()
         self.seal()

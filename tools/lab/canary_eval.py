@@ -54,6 +54,7 @@ MINUTE_GAP = 180               # seconds between two of the watcher's lines
 ROUND_WAIT = 60                # seconds for one round outside a planned failure
 BETWEEN_FAILURES = 900         # seconds of good watching between two
 RESUMED = 120                  # seconds until writes go on after F1 and F2
+SKIPPED_PART = 10              # more skipped rounds than one for 10 that ran: the pace was not kept
 RUN = re.compile(r'canary-\d{8}-r\d+')
 ISO = r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ'
 STEPS = ('check', 'prepare', 'smoke-before', 'restart', 'smoke-after', 'watch', 'F1', 'F2', 'F3',
@@ -375,9 +376,11 @@ def log_facts(ev, c, seed):
     """(rounds, lifetimes, round times) of the log of acknowledged writes."""
     lines = ev.lines('workload/acks.log')
     text = '\n'.join(lines) + '\n'
-    rounds, bad = cc.parse_log(text, seed)
+    rounds, bad, torn = cc.read_rounds(text, seed)
     for b in bad:
         (c.gap if of_the_log(b) else c.fail)('workload/acks.log: %s' % b[len('outside log: '):])
+    if torn:
+        c.gap('workload/acks.log has %d torn line(s) between two rounds: what was said there is not known' % torn)
     if ev.text('workload/acks.log.run') != '%s\n' % cc.ident_of(text):
         c.gap('workload/acks.log.run is not the identity of the log')
     fields = [(cc.unseal(line) or '').split() for line in lines]
@@ -395,6 +398,28 @@ def log_facts(ev, c, seed):
     return rounds, sum(f[:1] == ['START'] for f in fields), spans
 
 
+def lifetimes_told(ev, c, outs, rounds):
+    """Every lifetime's RESULT counts, not only the last check: one fail decides. A lifetime
+    that skipped its rounds can pass by itself; here the skipped ones are counted."""
+    skipped, last = 0, None
+    for name in outs:
+        try:
+            last = ev.result(name, 'paced')
+            if told(c, name, last):
+                if not whole_number(last.get('skipped_rounds')):
+                    raise Gap('%s does not say how many rounds it skipped' % name)
+                skipped += last['skipped_rounds']
+        except Gap as e:
+            last = None
+            c.gap(str(e))
+    if rounds is None:
+        return
+    if last is not None and last.get('rounds') != len(rounds):
+        c.gap('%s saw %s rounds at its end, the log has %d' % (outs[-1], last.get('rounds'), len(rounds)))
+    if skipped * SKIPPED_PART > len(rounds):
+        c.gap('%d rounds were skipped and %d run: more than one in %d' % (skipped, len(rounds), SKIPPED_PART))
+
+
 def part_workload(ev, c):
     """What is missing here never hides what another file tells: every output is read."""
     try:
@@ -410,11 +435,7 @@ def part_workload(ev, c):
     outs = [n for n in ev.names() if re.fullmatch(r'workload/paced-\d\d\.out', n)]
     if rounds is not None and (outs != ['workload/paced-%02d.out' % i for i in range(1, lifetimes + 1)] or not outs):
         c.gap('the log has %d lifetimes, the outputs are: %s' % (lifetimes, ' '.join(outs) or 'none'))
-    for name in outs:
-        try:
-            told(c, name, ev.result(name, 'paced'))
-        except Gap as e:
-            c.gap(str(e))
+    lifetimes_told(ev, c, outs, rounds)
     try:
         last = ev.result('workload/check-final.out', 'check')
         if told(c, 'workload/check-final.out', last) and rounds is not None:
