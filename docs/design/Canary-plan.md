@@ -319,6 +319,8 @@ Open points, each with the safest default taken. A review may change them.
 | D45 | When F1 and F2 begin (CN8, review uk5 E15) | in the last 60 s before a round is due; CN8 does not write by itself; the limits (300 s, 120 s) stay |
 | D46 | The evaluator cannot run or write (CN6) | exit status 5, as 4 no verdict; `sums` that cannot write is `REFUSED`, 2 |
 | D47 | Skipped rounds in a rehearsal of one hour (Paul, 2026-12-25) | none without its reason: the rule of one in fifty gives that for 12 rounds, unchanged |
+| D48 | Time without a round, and skips behind a failure (CN6, review uk5 E10) | `pace_seconds` in the plan; three rounds' time without one outside the failures is `INCONCLUSIVE`; a failure explains its own seconds' rounds and one more |
+| D49 | One operation's wait (CN6, review uk5 E13) | 60 s and the longest single planned failure in its lifetime, not their sum |
 | D18 | A read error in a round that only reads (CN4) | that lifetime is `unknown`; a later check that reads everything decides anew |
 
 ## Not checked

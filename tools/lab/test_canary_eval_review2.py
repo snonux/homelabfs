@@ -3,8 +3,8 @@ cures of E1 to E7. No NFS, no host.
 
     python3 -B -m unittest discover -s tools/lab -p 'test_canary_eval_review2.py' -v
 
-A test marked expectedFailure states what should hold and does not yet; its
-number is the condition's in REVIEW-uk5.md.
+The marks of expected failures (E8 to E14) are off since their cures on
+vk5-canary-watcher; three bodies changed with them and say why.
 """
 from pathlib import Path
 from unittest import mock
@@ -19,7 +19,6 @@ sys.path.insert(0, str(HERE))
 import test_canary_eval as te  # noqa: E402
 
 ce, cc = te.ce, te.ce.cc
-gap = unittest.expectedFailure
 HOUR, MIB = 3600, 1 << 20
 LOSS = 'f-000002 was acknowledged and is missing'
 
@@ -93,14 +92,12 @@ class StillPass(Rig):
         self.seal()
         self.not_pass()
 
-    @gap
     def test_hours_without_a_round_between_two_lifetimes(self):
         """E10: 3 skipped rounds in a row are too many, but 20 hours between STOP and START are no SKIP."""
         end = 1800 + 24 * HOUR
         self.build_at({'F1': end - 3 * HOUR, 'F2': end - 2 * HOUR, 'F3': end - HOUR})
         self.not_pass()
 
-    @gap
     def test_a_long_skip_after_a_round_that_a_failure_only_touched(self):
         """E10: the round was over in a moment. The 30 that follow are explained by a failure of 3 minutes."""
         log = self.ev / 'workload' / 'acks.log'
@@ -182,7 +179,6 @@ class HiddenFail(Rig):
         self.lines_of('workload/acks.log', lambda ls: ['LOG 2 x' + ls[0][7:]] + ls[1:])
         self.assertVerdict(ce.FAIL, 'workload')
 
-    @gap
     def test_a_read_of_a_quarter_of_an_hour(self):
         """E13: one operation is excused by all the failures of its lifetime together."""
         shutil.copy(self.ev / 'workload' / 'paced-02.out', self.ev / 'workload' / 'paced-01.out')

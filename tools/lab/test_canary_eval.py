@@ -95,6 +95,9 @@ def kernel_log(more=None, zone='+0000', end='END\n'):
     return ''.join('%s rocky kernel: %s\n' % (iso(at).replace('Z', zone), text) for at, text in rows) + end
 
 
+PACE = 2400  # the plan's pace of this run: its seven rounds lie up to 6,000 s apart
+
+
 def taken_line(ev, name, run=None):
     """The driver's line for a file that it takes now: state-before in `check`, the others in `cleanup`."""
     at = STEP_AT['check' if name == 'state-before.json' else 'cleanup'] + 10
@@ -109,7 +112,7 @@ def build(top, played=True):
     for d in (top / 'volume', log.parent, ev / 'reviewed', ev / 'smoke', ev / 'workload', ev / 'watcher', ev / 'failures', ev / 'client'):
         d.mkdir(parents=True)
     artifact = b'#!/bin/sh\n# the reviewed tool\n'
-    plan = dump({'run': RUN, 'binary_sha256': 'ab' * 32, 'min_rounds': sum(ROUNDS), 'watch_hours': 3, 'artifacts': {'canary-window.sh': hashlib.sha256(artifact).hexdigest()}})
+    plan = dump({'run': RUN, 'binary_sha256': 'ab' * 32, 'min_rounds': sum(ROUNDS), 'watch_hours': 3, 'pace_seconds': PACE, 'artifacts': {'canary-window.sh': hashlib.sha256(artifact).hexdigest()}})
     state = dump({'vms': ['rocky'], 'datasets': ['zroot/a'], 'listeners': ['tcp 22'], 'pf_rules': ['block all']})
     basic = '5f' * 32
     files = {'plan.json': plan, 'plan.sha256': '%s  plan.json\n' % hashlib.sha256(plan.encode()).hexdigest(),
@@ -561,13 +564,13 @@ class Lost(Whole):
         self.slow('paced-01.out', 60)
         self.assertVerdict(ce.PASS)
         self.slow('paced-01.out', 61)
-        self.assertVerdict(ce.FAIL, 'workload', 'operation 999 (read-direct) took 61 s; the limit is 60 s and 0 s of planned failures')
+        self.assertVerdict(ce.FAIL, 'workload', 'operation 999 (read-direct) took 61 s; the limit is 60 s and 0 s of a planned failure')
         self.setUp()
         self.change('workload/paced-02.out', lambda r: r.update(began=T0 + STEP_AT['F1'] + 100))  # 85 s of F1 lie in it
         self.slow('paced-02.out', 145)
         self.assertVerdict(ce.PASS)
         self.slow('paced-02.out', 146)
-        self.assertVerdict(ce.FAIL, 'workload', 'took 146 s; the limit is 60 s and 85 s of planned failures')
+        self.assertVerdict(ce.FAIL, 'workload', 'took 146 s; the limit is 60 s and 85 s of a planned failure')
         self.setUp()
         text = (self.ev / 'workload' / 'paced-01.out').read_text()
         self.put('workload/paced-01.out', text.replace(' ok ', ' ok x', 1))
@@ -655,22 +658,48 @@ class Lost(Whole):
     def test_one_skipped_round_in_fifty_and_never_three_in_a_row(self):
         """Paul, 2026-12-25. The run of the tests has 7 rounds: one skipped is more than one in fifty."""
         self.skip(2, 1)
-        self.assertVerdict(ce.INCONCLUSIVE, 'workload', '1 rounds were skipped outside a planned failure and 7 run: more than one in 50')
+        self.assertVerdict(ce.INCONCLUSIVE, 'workload', '1 rounds were skipped that no planned failure explains, and 7 run: more than one in 50')
         with mock.patch.object(ce, 'SKIPPED_PART', 7):
             self.assertVerdict(ce.PASS)
             self.setUp()
             self.skip(2, 3)
-            self.assertVerdict(ce.INCONCLUSIVE, 'workload', '3 rounds in a row were skipped outside a planned failure')
+            self.assertVerdict(ce.INCONCLUSIVE, 'workload', '3 rounds in a row were skipped that no planned failure explains')
 
     def test_rounds_skipped_behind_a_planned_failure_are_explained(self):
-        """A round that a failure held ends late: the rounds whose time passed meanwhile are not counted."""
+        """A round that a failure held ends late: the rounds whose time passed meanwhile are not counted,
+        as many as the failure's own seconds make at the plan's pace, and one more (review uk5, E10)."""
         self.round_took(170, STEP_AT['F1'] - 20)
-        self.skip(2, 5)
+        self.skip(2, 1)  # F1 took 190 s with the clocks' 5 s on both sides; the pace is 2,400 s: one
         self.assertVerdict(ce.PASS)
+        self.setUp()
+        self.round_took(170, STEP_AT['F1'] - 20)
+        self.skip(2, 2)
+        self.assertVerdict(ce.INCONCLUSIVE, 'workload', '1 rounds were skipped that no planned failure explains')
         self.setUp()
         self.round_took(30, STEP_AT['F1'] - 40)
         self.skip(2, 1)
-        self.assertVerdict(ce.INCONCLUSIVE, 'workload', '1 rounds were skipped outside a planned failure')
+        self.assertVerdict(ce.INCONCLUSIVE, 'workload', '1 rounds were skipped that no planned failure explains')
+        ev = ce.Evidence(self.ev)
+        held = (T0 + STEP_AT['F1'] + 10, T0 + STEP_AT['F1'] + 20)
+        for n, want in ((4, []), (5, ['1 rounds were skipped that no planned failure explains, and 20 run: more than one in 50'])):
+            c = ce.Part()
+            ce.skipped(ev, c, {'skips': [(n, held)], 'rounds': [0] * 20}, None, 60)  # 190 s at 60 s: three, and one more
+            self.assertEqual(c.gaps, want)
+
+    def test_no_round_for_a_long_time(self):
+        """Review uk5, E10: between two lifetimes nothing counts as skipped. The plan names the pace; three
+        rounds' time without one, outside the planned failures, is too long."""
+        self.assertVerdict(ce.PASS)
+        self.change('plan.json', lambda r: r.update(pace_seconds=1900))
+        (self.ev / 'plan.sha256').write_text('%s  plan.json\n' % hashlib.sha256((self.ev / 'plan.json').read_bytes()).hexdigest())
+        self.seal()
+        v = self.assertVerdict(ce.INCONCLUSIVE, 'workload', 'no round began for 5')
+        self.assertEqual(len(v['parts']['workload']['inconclusive']), 1, v['parts']['workload'])
+        for bad in (0, 3601, None, '300', 300.0, True):
+            self.change('plan.json', lambda r: r.update(pace_seconds=bad))
+            (self.ev / 'plan.sha256').write_text('%s  plan.json\n' % hashlib.sha256((self.ev / 'plan.json').read_bytes()).hexdigest())
+            self.seal()
+            self.assertVerdict(ce.INCONCLUSIVE, 'plan', 'plan.json: pace_seconds, the time from one round to the next, is no number from 1 to 3600')
 
     def test_the_last_lifetime_saw_the_whole_log(self):
         self.change('workload/paced-02.out', lambda r: r.update(rounds=r['rounds'] - 1))

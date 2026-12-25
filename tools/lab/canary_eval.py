@@ -100,7 +100,7 @@ FACTS = {  # what CN8 records of each planned failure: key -> (its type, the rul
 # name, written by, how it is judged. NN counts the workload's lifetimes from 01.
 FILES = (
     ('SHA256SUMS', 'CN6', 'names every other file but README.md, with its SHA-256'),
-    ('plan.json', 'CN5', 'run, binary_sha256, min_rounds, artifacts'),
+    ('plan.json', 'CN5', 'run, binary_sha256, min_rounds, watch_hours, pace_seconds, artifacts'),
     ('plan.sha256', 'CN5', 'the SHA-256 of plan.json'),
     ('reviewed/NAME', 'CN5', 'the reviewed copy of every artifact of the plan, with the plan\'s hash'),
     ('nfs-status.json', 'CN5', 'serving, the plan\'s binary, 64 MiB'),
@@ -411,6 +411,8 @@ def part_plan(ev, c):
         c.gap('plan.json: min_rounds is no number from 1 to %d' % cc.MAX_ROUNDS)
     if not whole_number(plan.get('watch_hours')) or not 1 <= plan['watch_hours'] <= 48:
         c.gap('plan.json: watch_hours is no number from 1 to 48')
+    if pace_of(plan) is None:
+        c.gap('plan.json: pace_seconds, the time from one round to the next, is no number from 1 to 3600')
     artifacts = plan.get('artifacts')
     if not isinstance(artifacts, dict) or not artifacts:
         raise Gap('plan.json names no artifacts')
@@ -427,6 +429,18 @@ def part_plan(ev, c):
         c.fail('nfs-status.json: the daemon ran binary %s, the plan has %s' % (status.get('binary_sha256'), plan.get('binary_sha256')))
     if status.get('serving') is not True or status.get('logical_bytes') != LOGICAL:
         c.gap('nfs-status.json: not serving %d bytes' % LOGICAL)
+
+
+def seed_of(plan):
+    """The seed of the workload's log is the plan's run; a run that is no name seals nothing."""
+    run = plan.get('run')
+    return run if isinstance(run, str) and RUN.fullmatch(run) else 'no run'
+
+
+def pace_of(plan):
+    """The seconds from one round of the workload to the next, as the plan names them; None if it does not."""
+    pace = plan.get('pace_seconds') if isinstance(plan, dict) else None
+    return pace if whole_number(pace) and 1 <= pace <= 3600 else None
 
 
 def read_journal(ev):
@@ -644,7 +658,7 @@ def log_facts(ev, c, seed):
 def quiet_log(ev):
     """The log's facts for a part that does not judge the log; None if it cannot be used."""
     try:
-        return log_facts(ev, Part(), str(ev.json('plan.json').get('run')))
+        return log_facts(ev, Part(), seed_of(ev.json('plan.json')))
     except Gap:
         return None
 
@@ -686,24 +700,41 @@ def seen(c, name, r, log):
         c.gap('%s saw %s rounds; the log had %d to %d at its time' % (name, json.dumps(r.get('rounds')), lo, hi))
 
 
-def skipped(ev, c, log, told_skipped):
-    """Rounds that were not run because the one before took too long. A planned failure
-    explains those after a round that it held; of the others one for 50, and never 3 in a row."""
-    windows = ev.windows()
-    free = [n for n, span in log['skips'] if not (span and inside(windows, span[0], span[0] if span[1] is None else span[1]))]
+def skipped(ev, c, log, told_skipped, pace):
+    """Rounds that were not run because the one before took too long. A planned failure that
+    held that round explains as many as its own seconds make at the plan's pace, and one more
+    (review uk5, E10); of the others one for 50 that ran, and never 3 in a row."""
+    free = []
+    for n, span in log['skips']:
+        held = [w for w in ev.windows() if span and inside([w], span[0], span[0] if span[1] is None else span[1])]
+        explained = max((w[1] - w[0]) // pace + 1 for w in held) if held and pace else 0
+        free.append(max(0, n - explained))
     if told_skipped is not None and told_skipped != sum(n for n, _ in log['skips']):
         c.gap('the outputs tell of %d skipped rounds, the log of %d' % (told_skipped, sum(n for n, _ in log['skips'])))
     if sum(free) * SKIPPED_PART > len(log['rounds']):
-        c.gap('%d rounds were skipped outside a planned failure and %d run: more than one in %d' % (sum(free), len(log['rounds']), SKIPPED_PART))
+        c.gap('%d rounds were skipped that no planned failure explains, and %d run: more than one in %d' % (sum(free), len(log['rounds']), SKIPPED_PART))
     if free and max(free) >= SKIPPED_ROW:
-        c.gap('%d rounds in a row were skipped outside a planned failure' % max(free))
+        c.gap('%d rounds in a row were skipped that no planned failure explains' % max(free))
+
+
+def paced(ev, c, log, lo, hi, pace):
+    """The time without a round, also between two lifetimes, where nothing counts as skipped
+    (review uk5, E10): from the journal's watch to stop-workload no stretch outside the planned
+    failures is as long as three rounds at the plan's pace."""
+    if pace is None or lo is None:
+        return
+    starts = sorted(span[0] for span in log['spans'].values())
+    for a, b in zip([lo] + starts, starts + [hi]):
+        if outside(ev.windows(), a, b) >= SKIPPED_ROW * pace + CLOCK:
+            c.gap('no round began for %d s from %s, outside the planned failures; the pace is %d s' % (outside(ev.windows(), a, b), iso_of(int(a)), pace))
 
 
 def waits(ev, c, name, r):
     """The longest wait of one operation (review uk5, E6): every PROGRESS and ERROR line of a
     lifetime's output ends with its milliseconds. Such a line has no time of its own, so an
-    operation may take the 60 s and what the planned failures cover of its lifetime, began to ended."""
-    excused = sum(max(0, min(r['ended'], w[1]) - max(r['began'], w[0])) for w in ev.windows())
+    operation may take the 60 s and what one planned failure, the longest, covers of its
+    lifetime, began to ended: 900 s lie between two failures, so no operation spans two (E13)."""
+    excused = max([max(0, min(r['ended'], w[1]) - max(r['began'], w[0])) for w in ev.windows()], default=0)
     for line in ev.text(name).splitlines():
         f = line.split()
         if f[:1] in (['PROGRESS'], ['ERROR']) and len(f) == 6:
@@ -714,7 +745,7 @@ def waits(ev, c, name, r):
             if took is None or took != took:
                 c.gap('%s: an operation without its time: %s' % (name, line[:80]))
             elif took > ROUND_WAIT + excused:
-                ev.unexcused(c, '%s: operation %s (%s) took %.0f s; the limit is %d s and %d s of planned failures' %
+                ev.unexcused(c, '%s: operation %s (%s) took %.0f s; the limit is %d s and %d s of a planned failure' %
                              (name, f[2], f[3], took, ROUND_WAIT, excused), r['began'], r['ended'])
 
 
@@ -731,7 +762,7 @@ def beside(c, name, r, life):
         c.gap('%s tells of %s rounds in its lifetime, the log has %d there' % (name, json.dumps(r.get('lifetime_rounds')), rounds))
 
 
-def lifetimes_told(ev, c, outs, log, lo, hi):
+def lifetimes_told(ev, c, outs, log, lo, hi, pace):
     """Every lifetime's RESULT counts, not only the last check: one fail decides. A lifetime
     that skipped its rounds can pass by itself; here the skipped ones are counted."""
     count, last, all_told = 0, None, True
@@ -751,7 +782,7 @@ def lifetimes_told(ev, c, outs, log, lo, hi):
         return
     if last is not None and last.get('rounds') != len(log['rounds']):
         c.gap('%s saw %s rounds at its end, the log has %d' % (outs[-1], last.get('rounds'), len(log['rounds'])))
-    skipped(ev, c, log, count if all_told else None)
+    skipped(ev, c, log, count if all_told else None, pace)
 
 
 def final_told(ev, c, plan, log):
@@ -785,7 +816,7 @@ def part_workload(ev, c):
         plan = {}
         c.gap(str(e))
     try:
-        log = log_facts(ev, c, str(plan.get('run')))
+        log = log_facts(ev, c, seed_of(plan))
     except Gap as e:
         log = None
         c.gap(str(e))
@@ -793,13 +824,14 @@ def part_workload(ev, c):
     outs = [n for n in ev.names() if re.fullmatch(r'workload/paced-\d\d\.out', n)]
     if log is not None and (outs != ['workload/paced-%02d.out' % i for i in range(1, log['lifetimes'] + 1)] or not outs):
         c.gap('the log has %d lifetimes, the outputs are: %s' % (log['lifetimes'], ' '.join(outs) or 'none'))
-    lifetimes_told(ev, c, outs, log, lo, hi)
+    lifetimes_told(ev, c, outs, log, lo, hi, pace_of(plan))
     try:
         final_told(ev, c, plan, log)
     except Gap as e:
         c.gap(str(e))
     if log is not None:
         round_times(ev, c, log, lo, hi)
+        paced(ev, c, log, lo, hi, pace_of(plan))
 
 
 def right_kind(key, value):

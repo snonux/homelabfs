@@ -78,7 +78,7 @@ E1): one that was never there is `INCONCLUSIVE`, although `SHA256SUMS` does not 
 | File | Written by | Form, and what is good |
 |---|---|---|
 | `SHA256SUMS` | CN6, `sums`, when the run has ended | `HASH  NAME` for every other file but `README.md`, names relative with `/` |
-| `plan.json`, `plan.sha256` | CN5 | `run` (`canary-YYYYMMDD-rN`), `binary_sha256`, `min_rounds` (1 to 300), `watch_hours` (1 to 48; 24 for the canary, less for a rehearsal: from the intent of `watch` to the result of `stop-workload`), `artifacts` (name to hash); `HASH  plan.json` |
+| `plan.json`, `plan.sha256` | CN5 | `run` (`canary-YYYYMMDD-rN`), `binary_sha256`, `min_rounds` (1 to 300), `pace_seconds` (1 to 3,600), `watch_hours` (1 to 48; 24 for the canary, less for a rehearsal: from the intent of `watch` to the result of `stop-workload`), `artifacts` (name to hash); `HASH  plan.json` |
 | `reviewed/NAME` | CN5 | The reviewed copy of every artifact, with the plan's hash |
 | `nfs-status.json` | CN5 | `serving` true, `binary_sha256` as the plan, `logical_bytes` 67108864 |
 | `journal` | CN5 | `TIME intent STEP`, then `TIME result STEP rc=N`, for `check prepare smoke-before restart smoke-after watch F1 F2 F3 stop-workload remount final-check cleanup`, in this order, each once, every `rc=0`. `watch` begins before the workload and the watcher are started and ends when both run; a step `Fn` holds the failure and the check after it; 900 s lie between the result of one and the intent of the next |
@@ -104,11 +104,19 @@ the client saw (`INCONCLUSIVE`). "not responding" outside a planned failure's ti
 **The longest wait** (review uk5, E6). A round from `INTENT` to `END` takes at most 60 s outside a planned failure.
 A check lies between two rounds, so every `PROGRESS` and `ERROR` line of a lifetime's output is judged too: its last
 field is the operation's milliseconds. Such a line has no time of its own; an operation may take 60 s and the seconds
-of planned failures that lie in its lifetime (`began` to `ended` of the RESULT).
+that **one** planned failure, the longest, covers of its lifetime (`began` to `ended` of the RESULT): 900 s lie
+between two failures, so no operation spans two (review uk5, E13).
 
-**Skipped rounds** (Paul, 2026-12-25). A round whose time has passed is not run late; the log notes `SKIP N`. Those
-after a round that a planned failure held are explained. Of the others at most one for fifty rounds that ran, and never
-three in a row; more is `INCONCLUSIVE`. The outputs' `skipped_rounds` must add up to the log's.
+**Skipped rounds** (Paul, 2026-12-25). A round whose time has passed is not run late; the log notes `SKIP N`. Of
+those after a round that a planned failure held, as many are explained as the failure's own seconds make at the
+plan's pace, and one more (review uk5, E10). Of the others at most one for fifty rounds that ran, and never three in a
+row; more is `INCONCLUSIVE`. For a rehearsal of one hour (12 rounds) that is: no skipped round without its reason. The
+outputs' `skipped_rounds` must add up to the log's.
+
+**The pace** (E10). `plan.json` names `pace_seconds` (1 to 3,600; 300 for the canary), the workload's `--pace`.
+Between two lifetimes nothing counts as skipped, so the time itself is judged: from the intent of `watch` to the
+result of `stop-workload` no stretch without the begin of a round, outside the planned failures, is as long as three
+rounds at that pace.
 
 **The watcher's minutes ([CN7](06-watcher.md)).** One JSON line a minute with exactly `at`; of the daemon `daemon_pid`,
 `daemon_started` (its start time as `ps` prints it, a text), `rss_bytes`, `history_operations`, `dataset_used_bytes`,
