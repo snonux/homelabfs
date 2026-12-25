@@ -170,7 +170,7 @@ func TestReviewT66hANewerAnswerIsNotDamaged(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(filepath.Dir(files[0]), "s00999"+base[6:]), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n = h.start()
+	n = alone(t, h.start()) // its own reader would read h.auth while the test changes it below
 	newer := false
 	for _, err := range n.BlockedAttempts() {
 		newer = newer || errors.Is(err, participant.ErrNewer)
