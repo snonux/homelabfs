@@ -154,9 +154,9 @@ failed. That is: `swap_bytes` at 75% of `swap_total_bytes` or more in a line, or
 each have `swap_out_pages` over 0 and `free_bytes` under 1 GiB. At 50% a NOTE says so. A NOTE always gives the swap at
 the first and the last line, **the growth in bytes an hour**, and the most. `watcher/ended` is there only if the
 watcher ended the volume: never `PASS`; `FAIL` if its reason is memory, dataset or history, else `INCONCLUSIVE`.
-The look that ends a run writes a line with every value and no heartbeat: from 5 s before the time in
-`watcher/ended` on, a missing heartbeat is the end's own and that reason decides (review vk5, W13); `serving` false
-stays `FAIL`.
+The look that ends a run writes a line with every value and no heartbeat: in **the last line**, if it is from 5 s
+before the time in `watcher/ended` on, a missing heartbeat is the end's own and that reason decides (review vk5, W13,
+X6); in any line before it, and `serving` false in any line, it stays `FAIL`.
 
 **A planned failure (CN8).** `{"run": RUN, "failure": "F1", "ok": true, "began": TIME, "ended": TIME, "facts": {...}}`,
 written on f3 with f3's clock. `began` is taken right before the first disturbing command; `ended` when the first

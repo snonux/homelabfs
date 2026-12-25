@@ -1003,6 +1003,12 @@ class Watcher(Whole):
         self.put_rows(rows + [end], count=False)
         self.assertIn('watcher at %s: not serving, or no heartbeat, outside a planned failure' % iso(at), self.reasons(self.verdict(), 'fail'))
         rows[-1].update(serving=True)
+        (self.ev / 'watcher/ended').write_text('%s the end time 1 is over\n' % iso(at - 3000))  # a time long before the last line (review vk5, X6)
+        rows[-2].update(heartbeat=False)
+        self.put_rows(rows + [end], count=False)
+        self.assertEqual([x for x in self.reasons(self.verdict(), 'fail') if 'heartbeat' in x],
+                         ['watcher at %s: not serving, or no heartbeat, outside a planned failure' % rows[-2]['at']])
+        rows[-2].update(heartbeat=True)
         rows[-3].update(heartbeat=False)  # a line without a heartbeat before the end is not the end's
         self.put_rows(rows + [end], count=False)
         self.assertIn('watcher at %s: not serving, or no heartbeat, outside a planned failure' % rows[-3]['at'], self.reasons(self.verdict(), 'fail'))

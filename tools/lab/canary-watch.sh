@@ -369,8 +369,10 @@ look_lock() {
 	BLIND=0
 	if [ ! -d "$VOL/lock" ]; then LOCK_HOLDER=''; return 0; fi
 	holder=$(cat "$VOL/lock/pid" 2>/dev/null) || holder=''
-	holder=${holder:-none}
-	if [ "$holder" = "$DM" ]; then LOCK_HOLDER=''; return 0; fi
+	# One hold is one holder and one time of taking it (lock/since). The
+	# dead-man's own lock counts too (review vk5, X3): it takes one for every
+	# look, a new one each time; one that stays is a dead-man that hangs.
+	holder="${holder:-none} since $(cat "$VOL/lock/since" 2>/dev/null || echo '?')"
 	if [ "$holder" != "$LOCK_HOLDER" ] || [ -z "$LOCK_SINCE" ]; then LOCK_HOLDER=$holder LOCK_SINCE=$1; return 0; fi
 	[ -z "$1" ] || BLIND=$(($1 - LOCK_SINCE))
 }
@@ -385,7 +387,7 @@ broken() {
 	if [ "$STEADY" -ge "$STEADY_MINUTES" ]; then echo "host: pages went out to swap in each of the last $STEADY minutes with under $LOW_FREE bytes free"; fi
 	# And the guard's own: without the dead-man nothing ends a canary whose watcher dies.
 	if [ "$DEADMAN" = no ]; then echo "the dead-man of the volume is gone (not seen in $MISSED looks): nobody would end the canary if the watcher died"; fi
-	if [ "$BLIND" -ge "$LOCK_LONG_S" ]; then echo "the volume's lock is held for $BLIND s (PID $LOCK_HOLDER): the dead-man cannot look"; fi
+	if [ "$BLIND" -ge "$LOCK_LONG_S" ]; then echo "the volume's lock is held for $BLIND s (PID ${LOCK_HOLDER% since *}): the dead-man cannot look"; fi
 }
 # swap_at PERCENT: so much of f3's swap is in use.
 swap_at() {

@@ -3,8 +3,8 @@ No host.
 
     python3 -B -m unittest discover -s tools/lab -p 'test_canary_watch_review2.py' -v
 
-A test marked expectedFailure states what should hold and does not yet; its
-number (X1 to X9) is the condition's in REVIEW-vk5.md, "Second look".
+The marks of expected failures (X1 to X9 in REVIEW-vk5.md, "Second look") are
+off since their cures on vk5-canary-watcher.
 """
 from pathlib import Path
 import json
@@ -25,7 +25,6 @@ import test_canary_eval_review2 as second  # noqa: E402
 import test_canary_watch as tw  # noqa: E402
 
 ce = te.ce
-gap = unittest.expectedFailure
 
 
 class OwnSignal(tw.Played):
@@ -86,7 +85,6 @@ class Guard(tw.Played):
         self.assertIn('no heartbeat for', self.ended())
         self.assertLessEqual(self.fails()[0], 240)
 
-    @gap
     def test_a_dead_man_that_hangs_with_the_lock(self):
         """X3: the dead-man itself hangs in a look, with the volume's lock (`jls` and `nfs-status` have no limit there).
         A lock of the dead-man is left out of BLIND, and `ps` shows it alive."""
@@ -160,7 +158,6 @@ class HealthyLines(tw.Played):
 
 
 class Evidence(second.Rig):
-    @gap
     def test_an_end_file_of_an_early_time_hides_no_line(self):
         """X6: watcher/ended says a time an hour before the last lines. Sixty lines without a heartbeat after it are excused;
         a watcher that ended writes no line after its end. Never PASS, but a FAIL becomes INCONCLUSIVE."""
@@ -258,7 +255,6 @@ class DeadMan(tw.Real):
         current = (self.vol / 'current').read_text().strip()
         self.assertTrue((self.vol / ('life-' + current)).is_dir(), 'current is %r, there is %s' % (current, sorted(p.name for p in self.vol.glob('life-*'))))
 
-    @gap
     def test_a_disk_that_takes_directories_and_no_bytes(self):
         """X9: at the edge of the quota mkdir passes and the PID cannot be written. The dead-man's own `unlock` does not know its lock
         then and leaves it: a lock without a PID, and the dead-man is blind from its first tick on."""
@@ -280,7 +276,6 @@ class DeadMan(tw.Real):
         self.assertIsNotNone(self.failed_within(tw.DEADMAN + 4), 'the lock is %s, PID %r' % (
             (self.vol / 'lock').exists(), (self.vol / 'lock/pid').read_text() if (self.vol / 'lock/pid').exists() else None))
 
-    @gap
     def test_a_lock_of_a_dead_process_on_a_full_dataset(self):
         """X9: the lock of an action that was killed. Taking it away needs lock.break, a directory: it cannot be made, and the dead-man
         skips every tick."""

@@ -239,6 +239,12 @@ gets no signal: stop it with the copy that started it); the tick without the loc
 `deadman.stop` alone; `launch` makes no `current` for a lifetime whose directory could not be made; `jail-gone` is
 written with `touch`, so a full disk does not end the dead-man; `ps -ww` for the command line.
 
+And for the lock (X3, X9): a lock whose PID cannot be written is removed again, the shell's own memory and not
+the file says whether it holds the lock, and the lock carries when it was taken (`lock/since`). The dead-man's tick
+runs without the lock in two more cases of a full dataset: its own lock could not be signed, or the lock is a dead
+process's and `lock.break` cannot be made. The watcher counts **the dead-man's own lock** too: one hold is one
+holder and one `since`; the same one for 300 s is a dead-man that hangs, and the canary ends.
+
 A second change there (review vk5, W8): when the dataset is full, `mkdir` of the volume's lock fails though nobody
 holds it, and the dead-man skipped every look. It now probes with a second directory; if that cannot be made either,
 its tick runs without the lock (no action can take it then), fires once by its own memory if the mark cannot be
@@ -255,5 +261,6 @@ written, and says so in `watchdog.log` if it can. A lock that somebody holds is 
 - The watcher does not pause in F3: the driver stops it and starts it again (the table above).
 - Three looks without the dead-man, and 300 s of one holder on the volume's lock, end the canary; 60 s for
   `nfs7-serve.sh fail` before the watcher's own signal; 12 looks of trying before the loud end (D50 to D52).
-- A lock of the volume that is held for good while the watcher is dead too is still not closed: `nfs7-serve.sh` says
-  so in `watchdog.log`, as before. Curing that needs a change of the lock itself, with its own review.
+- A lock of the volume that a **living** process holds for good while the watcher is dead too is still not closed:
+  `nfs7-serve.sh` says so in `watchdog.log`, and the watcher's `status` says `GUARD nobody if this stays` (X4).
+  Curing that needs a change of the lock itself, with its own review.

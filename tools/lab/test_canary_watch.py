@@ -718,13 +718,18 @@ class Limits(Played):
         self.assertEqual(self.kills(), [('-USR1 %d' % PID, 320)])
         self.assertIn("the volume's lock is held for 300 s (PID 77): the dead-man cannot look", self.ended())
 
-    def test_a_lock_that_changes_hands_or_is_the_dead_mans_ends_nothing(self):
+    def test_a_lock_that_changes_hands_ends_nothing_and_the_dead_mans_own_counts(self):
+        """One hold is one holder and one time of taking it. The dead-man takes the lock anew for every look
+        (lock/since changes): nothing. Its lock that stays is a dead-man that hangs (review vk5, X3): the end."""
         (self.vol / 'lock').mkdir()
         for at in range(0, 600, 250):
             self.at(at, 'echo %d >"%s"' % (at, self.vol / 'lock/pid'))
         self.at(600, 'echo %d >"%s"' % (DEADMAN_PID, self.vol / 'lock/pid'))
-        self.watch(1000)
-        self.assertEqual((self.fails(), self.kills(), self.ended()), ([], [], ''))
+        for at in range(600, 1400, 100):
+            self.at(at, '/bin/cat "$FAKE/clock" >"%s"' % (self.vol / 'lock/since'))
+        self.watch(1700)
+        self.assertEqual(self.fails(), [1600], self.log())
+        self.assertIn("the volume's lock is held for 300 s (PID %d): the dead-man cannot look" % DEADMAN_PID, self.ended())
 
     def test_no_signal_after_the_dead_man_has_fired(self):
         (self.vol / 'current').write_text('1\n')

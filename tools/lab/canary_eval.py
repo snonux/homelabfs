@@ -1023,7 +1023,8 @@ def part_watcher(ev, c):
     for i, line in enumerate(body, 1):
         try:
             row = ev.json(name, line)
-            rows.append((minute_of(i, row, ev, c, odd, ended), row))
+            # Only the last line can be the end's own (D54; review vk5, X6): a watcher that ended writes none after it.
+            rows.append((minute_of(i, row, ev, c, odd, ended if i == len(body) else None), row))
         except Gap as e:  # the lines after it are still looked at
             c.gap(str(e))
     odd_fields(odd, c)

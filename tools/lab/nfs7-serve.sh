@@ -394,12 +394,29 @@ lock_break() {
 	BREAKING=0
 	return "$broken"
 }
-lock_try() {
-	if mkdir "$VOL/lock" 2>/dev/null; then
-		echo $$ >"$VOL/lock/pid"
-		lock_s >"$VOL/lock/limit"
-		LOCKED=1
+# lock_sign: this shell's PID into the lock it has just made, and when (for
+# the canary's watcher, which so tells one long hold from many short ones). A
+# lock whose PID cannot be written is removed again (review vk5, X9): at the
+# edge of the quota mkdir passes and no byte can be written, and a lock
+# without a PID is one that nobody ever removes. NOPID says so to the dead-man.
+NOPID=0
+lock_sign() {
+	# LOCKED first: a shell that is ended right here still removes its lock.
+	LOCKED=1
+	if (echo $$ >"$VOL/lock/pid") 2>/dev/null; then
+		(now >"$VOL/lock/since") 2>/dev/null || true
+		(lock_s >"$VOL/lock/limit") 2>/dev/null || true
 		return 0
+	fi
+	rm -rf "$VOL/lock"
+	LOCKED=0 NOPID=1
+	return 1
+}
+lock_try() {
+	NOPID=0
+	if mkdir "$VOL/lock" 2>/dev/null; then
+		lock_sign
+		return
 	fi
 	held=$(cat "$VOL/lock/pid" 2>/dev/null) || return 1
 	case $held in '' | *[!0-9]*) return 1 ;; esac
@@ -407,16 +424,15 @@ lock_try() {
 	lock_break "$held" || return 1
 	say "stale lock of PID $held removed"
 	mkdir "$VOL/lock" 2>/dev/null || return 1
-	echo $$ >"$VOL/lock/pid"
-	lock_s >"$VOL/lock/limit"
-	LOCKED=1
+	lock_sign
 }
+# unlock goes by LOCKED, this shell's own memory, not by the file (X9).
 unlock() {
 	[ "$BREAKING" = 0 ] || rmdir "$VOL/lock.break" 2>/dev/null || true
 	BREAKING=0
 	[ "$LOCKED" = 1 ] || return 0
 	LOCKED=0
-	[ "$(cat "$VOL/lock/pid" 2>/dev/null)" != $$ ] || rm -rf "$VOL/lock"
+	rm -rf "$VOL/lock"
 }
 # lock: an action's lock, released when the action exits.
 lock() {
@@ -667,6 +683,20 @@ lock_cannot_be_made() {
 	fi
 	[ ! -d "$VOL/lock" ]
 }
+# lock_of_the_dead: the lock is that of a process that is gone, and it cannot
+# be taken away, because lock.break cannot be made and nobody has it (a full
+# dataset; review vk5, X9). No action can take the lock then either.
+lock_of_the_dead() {
+	held=$(cat "$VOL/lock/pid" 2>/dev/null) || return 1
+	case $held in '' | *[!0-9]*) return 1 ;; esac
+	! kill -0 "$held" 2>/dev/null || return 1
+	[ ! -d "$VOL/lock.break" ] || return 1
+	if mkdir "$VOL/lock.probe.$$" 2>/dev/null; then
+		rmdir "$VOL/lock.probe.$$"
+		return 1
+	fi
+	[ ! -d "$VOL/lock.break" ]
+}
 # unlocked_tick: nothing in it ends the dead-man when a file cannot be written.
 # A volume that `stop` or `release` took from the dead-man (deadman.stop) is
 # left alone here too (review vk5, X7).
@@ -674,7 +704,7 @@ unlocked_tick() {
 	[ ! -f "$VOL/deadman.stop" ] || return 0
 	if [ "$NOLOCK" = 0 ]; then
 		NOLOCK=1
-		watchdog "dead-man: $VOL/lock cannot be made and nobody holds it (dataset full?): it looks without the lock" 2>/dev/null || true
+		watchdog "dead-man: $VOL/lock cannot be made, signed or taken from a dead holder, and nobody holds it (dataset full?): it looks without the lock" 2>/dev/null || true
 	fi
 	deadman_tick 2>/dev/null || true
 }
@@ -699,7 +729,7 @@ deadman() {
 			NOLOCK=0
 			deadman_tick
 			unlock
-		elif lock_cannot_be_made; then
+		elif [ "$NOPID" = 1 ] || lock_cannot_be_made || lock_of_the_dead; then
 			unlocked_tick
 		else
 			lock_skipped
