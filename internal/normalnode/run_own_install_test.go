@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/replication/origin"
@@ -426,5 +427,32 @@ func TestAStopOfTheSequencerAloneWithoutTheClientPath(t *testing.T) {
 			}
 			return
 		}
+	}
+}
+
+// K3 of the review of slice 3b: the sweep that a stopped right starts has nobody who hears
+// its error at an A without the client path, where no look by the clock follows. The error
+// is kept and RestartWait tells it, where A's other waits are told, until a sweep ends well.
+func TestTheErrorOfTheSweepOfAStoppedAIsTold(t *testing.T) {
+	r := newRunWorldWith(t, 191, func(_ int, c *RoleConfig) { withRunRights(c) })
+	r.readyChecked()
+	a := r.nodes[roleA].r
+	if a.resumes() || a.RestartWait() != nil {
+		t.Fatalf("this world has the client path: %v; A waits: %v", a.resumes(), a.RestartWait())
+	}
+	failed := errors.New("the disk said no")
+	cl := r.closure()
+	cl.runs.swept(failed)
+	if err := a.RestartWait(); !errors.Is(err, failed) || !errors.Is(err, fsapi.Unavailable) || !strings.Contains(err.Error(), "WAITING(sequencer-gate)") {
+		t.Fatalf("behind a sweep that failed A says: %v", err)
+	}
+	cl.runs.swept(nil)
+	if err := a.RestartWait(); err != nil {
+		t.Fatalf("behind a sweep that ended well A says: %v", err)
+	}
+	stopAll(t, a, fence.SequencerGate) // the real sweep, which ends well here
+	r.net.settle()
+	if err := a.RestartWait(); errors.Is(err, failed) || err != nil && strings.Contains(err.Error(), "the sweep") {
+		t.Fatalf("behind the real sweep A says: %v", err)
 	}
 }

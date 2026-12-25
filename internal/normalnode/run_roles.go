@@ -51,9 +51,10 @@ type closureRuns struct {
 	end     *orderwire.End
 	order   *memory.OneOrder // of A as M
 	unpin   func()
-	stopOwn func() // stops A's own origin once the sequencer's right is gone (roleState.stopOwnOrigin)
-	sweep   func() // closure.checkHolder, once a right of the service is stopped (watchRights)
-	steps   uint64 // of the Machine, under the stream lock
+	stopOwn func()                // stops A's own origin once the sequencer's right is gone (roleState.stopOwnOrigin)
+	sweep   func()                // closure.checkHolder, once a right of the service is stopped (watchRights)
+	failed  atomic.Pointer[error] // of the last sweep, for RestartWait (swept)
+	steps   uint64                // of the Machine, under the stream lock
 	gate    *RunGate
 	limits  storage.Limits                                                             // of the captured baseline
 	held    func(context.Context, record.TxnID, logicalview.Domain, record.Hash) error // runsConfig.held
@@ -205,6 +206,9 @@ func (r *Replication) RestartWait() error {
 	}
 	return nil
 }
+
+// swept notes how the sweep of a stopped A ended (K3 of the review of slice 3b).
+func (r *closureRuns) swept(error) {}
 
 // letTrim lets the trim go on: a Machine that is gone asks for no certificate. The caller
 // holds the stream lock, behind the fence.
