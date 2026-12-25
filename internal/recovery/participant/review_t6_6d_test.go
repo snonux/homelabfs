@@ -384,18 +384,28 @@ func TestReviewT66dNoStandstill(t *testing.T) {
 	}
 }
 
-// Finding 43: what WayOut leaves open. The daemon, its configuration and, in the lab, a member of etcd
-// are in the guests, which are all stopped when both are to be changed. And after a wrong
-// promise nothing is said of the gates that D3 stopped, which no restart opens.
-func TestReviewT66dShowsTheWayOutStopsHalfWay(t *testing.T) {
+// Finding 43, cured (C46). The way out says before anything else that it cannot be done to its end today,
+// why, and what is missing; and after a wrong promise that the gates stay stopped and that restarting the
+// daemons opens nothing.
+func TestReviewT66dTheWayOutSaysWhereItEnds(t *testing.T) {
 	kept := WayOut(record.StepRefusal{Verdict: record.StepNever, Reason: record.StepNeverRevision, Kept: 9})
 	ahead := WayOut(record.StepRefusal{Verdict: record.StepPerson, Reason: record.StepPersonRevisionAhead, Own: 5})
-	stop, raise, begin := strings.Index(kept, "Stop all guests"), strings.Index(kept, "in the configuration of every node"), strings.Index(kept, "Start the guests")
-	if stop < 0 || raise < stop || begin < raise || strings.Contains(kept, "in a guest") {
-		t.Fatalf("CURED?\n%s", kept)
+	for _, way := range []string{kept, ahead} {
+		first, list, ok := strings.Cut(way, "\n1. ")
+		if !ok || !strings.Contains(list, "Stop all guests") {
+			t.Fatal(way)
+		}
+		for _, says := range []string{"Today there is no safe way", "stop no guest", "in a guest", "started by hand", "the guard has not recorded", "Missing are", "daemon held back", "etcd's policy"} {
+			if !strings.Contains(first, says) {
+				t.Fatalf("%q is not said before the list:\n%s", says, way)
+			}
+		}
 	}
-	if wrong, _, _ := strings.Cut(ahead, "2. Only"); !strings.Contains(wrong, "end the attempt") || strings.Contains(wrong, "restart") || strings.Contains(wrong, "gate") {
-		t.Fatalf("CURED?\n%s", ahead)
+	wrong, _, _ := strings.Cut(ahead, "2. Only")
+	for _, says := range []string{"end the attempt", "gates that the attempt stopped stay stopped", "until another attempt installs a successor", "Do not restart the daemons", "a restart opens nothing", "its own exclusion"} {
+		if !strings.Contains(wrong, says) {
+			t.Fatalf("%q is not said:\n%s", says, ahead)
+		}
 	}
 }
 

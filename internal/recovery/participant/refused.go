@@ -149,7 +149,12 @@ func named(err error) (verdict uint8, reason uint16) {
 // WayOut is what an operator has to be told with a refusal for a registry revision, or "". It is
 // a list in the order in which it is done: a registry that was raised cannot be taken back, and a
 // promise that a node keeps neither, so both come after the questions and after the guests (C44).
+// It says first that the list cannot be done to its end today, and what is missing (C46).
 func WayOut(r record.StepRefusal) string {
+	const gap = "Today there is no safe way to raise the registry, so stop no guest for it: only the questions below can be asked. " +
+		"The daemon and its configuration are in a guest, and with all guests off nobody reaches them; a guest that is started by hand to get at them is a boot that the guard has not recorded, " +
+		"and a later proof that a guest was stopped hangs on that record. Missing are the launch guard in use, a guarded start with the daemon held back, a command that raises etcd's policy, " +
+		"and a settled place for etcd. The order, once they are there:\n"
 	const last = "Raise the registry to that revision, in etcd's policy and in the configuration of every node. This cannot be taken back, and it restarts every daemon: " +
 		"each launch that had rights under the old authority then needs its own exclusion. " +
 		"If the revision is 18446744073709551615 this works only once, as the registry can never change again.\n"
@@ -158,14 +163,16 @@ func WayOut(r record.StepRefusal) string {
 		"Never edit or remove the promise file. See docs/spec/Takeover/12-participant-messages.md, The registry revision."
 	switch verdict, reason, _ := r.Read(); {
 	case verdict == record.StepNever && reason == record.StepNeverRevision:
-		return fmt.Sprintf("This node keeps a promise with registry revision %d and refuses every lower one. In this order:\n", r.Kept) +
+		return fmt.Sprintf("This node keeps a promise with registry revision %d and refuses every lower one.\n", r.Kept) + gap +
 			"1. Raise nothing yet. Read the kept revision at every node, and take the highest: with a lower one all guests stop once more.\n" +
 			"2. " + stop + "3. " + last + "4. " + end
 	case verdict == record.StepPerson && reason == record.StepPersonRevisionAhead:
-		return fmt.Sprintf("The controller's promise is above the registry of this node, which has registry revision %d. In this order:\n", r.Own) +
+		return fmt.Sprintf("The controller's promise is above the registry of this node, which has registry revision %d.\n", r.Own) + gap +
 			"1. Raise nothing yet. Look at the promise and at the registry of the controller's node. If that registry is the same as here, or the promise is above it too, " +
 			"the promise is wrong and this node is right: end the attempt, raise nothing, and look for the fault in the controller. " +
-			"With a raised registry this node would keep the wrong promise for good.\n" +
+			"With a raised registry this node would keep the wrong promise for good. " +
+			"The gates that the attempt stopped stay stopped, also at the healthy nodes, until another attempt installs a successor. " +
+			"Do not restart the daemons for it: a restart opens nothing, and each launch then needs its own exclusion.\n" +
 			"2. Only if this node is behind the controller's: read the kept revision at every node, and take the highest of them and of the controller's registry.\n" +
 			"3. " + stop + "4. " + last + "5. " + end
 	}

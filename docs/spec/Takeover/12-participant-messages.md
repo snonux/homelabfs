@@ -161,15 +161,32 @@ A promise with registry revision R that a node keeps refuses every later promise
 **This restarts every daemon,** because a daemon reads its registry only when it starts (`InstallRegistry` has no caller in it). Then each launch that had rights under the old authority is over, has closed nothing for a new attempt, and needs its own
 [exclusion](08-rc01-close-and-notes.md#t2-close-per-launch). So whoever only restarts the healthy daemons learns afterwards that their guests must be stopped too. In practice the order is:
 
-1. Read `Kept` at every node, and take the highest. With a lower one all guests stop once more.
+1. Read `Kept` at every node, and take the highest. With a lower one all guests stop once more. **Today it ends here** ([below](#what-is-missing-for-a-raised-registry)); stop no guest for it.
 2. Stop the guests in order, under the guard, so that each stop is recorded. The volume is away from here on.
 3. Raise the registry in etcd's policy and in the configuration of every node. Start the guests, **under the guard too**: it records each boot, and a later proof that a guest was stopped or followed by another boot hangs on that record.
 4. Start a `COLD` attempt.
 
-**After `PERSON(revision-ahead)` the controller's promise is looked at first.** A session exists only between equal registry revisions, so most likely the promise is wrong and the node is right: that is so if both registries are equal, or if the promise is above that of the controller's node too. Then the attempt ends, **nothing is raised**, and the fault is in the controller. Whoever raised the registry would make the node take the wrong promise and keep its revision for good.
+**After `PERSON(revision-ahead)` the controller's promise is looked at first.** A session exists only between equal registry revisions, so most likely the promise is wrong and the node is right: that is so if both registries are equal, or if the promise is above that of the controller's node too. Then the attempt ends, **nothing is raised**, and the fault is in the controller. [The daemons are left alone](#after-a-wrong-promise). Whoever raised the registry would make the node take the wrong promise and keep its revision for good.
 Only if the node's registry is behind that of the controller's node, the list above holds, with the highest of every `Kept` and of the controller's registry.
 
 At 2^64 − 1 this works once: the registry can never change again. Otherwise only an authorized new recovery generation helps. Never edit or remove the promise file.
+
+### What is missing for a raised registry
+
+C46. **There is no safe way to do step 3 today, so nobody begins with step 2.** The daemon and its configuration are inside the guest, and a member of etcd may be too. With all guests off nobody reaches them. Whoever starts a guest by hand to get at them makes a boot that the guard
+has not recorded, and a later proof that a guest was stopped hangs on that record. It opens nothing, but costs the proof. What is missing, each with its own review:
+
+- **The launch guard in use.** It is built and off (`launch_guard=off`), so no start of a guest is recorded, nor its stop.
+- **A guarded start with the daemon held back:** the guest runs, its configuration can be written, and it is certain that no daemon starts before every node has the new one. Nothing defines or checks that.
+- **A tool that raises the policy.** `coord.Client.PutPolicy` compares and swaps, but no command calls it. Nothing compares the policy with the configuration of every node before a daemon starts.
+- **A place for etcd** that is settled: with its members in the guests, the policy can be written only while enough of them run, so after the guarded start.
+
+Until then the volume stays away in this case, and the attempt at `NEEDS_OPERATOR(registry-revision:<node>:<Kept>)`. `WayOut` says so, before the list. Whoever closes these gaps writes the steps here and in `WayOut`, and tries them on the lab, before 6h shows the list to anybody as something to do.
+
+### After a wrong promise
+
+C46. The attempt ended and nothing was raised, but its `D3` came before its promise. **So the gates that it stopped stay stopped, also at the healthy nodes: they still serve nothing.** [A stored answer holds the node](#a-stored-answer-holds-the-node), so only another attempt that installs a successor opens them.
+**Restarting the daemons opens nothing,** and it costs each launch its [exclusion](08-rc01-close-and-notes.md#t2-close-per-launch): from a fault in one attempt it makes a stop of all guests. The daemons stay up, the fault in the controller is found, and the next attempt goes to the launches that live.
 
 ## Sizes
 
