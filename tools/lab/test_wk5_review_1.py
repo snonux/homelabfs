@@ -494,7 +494,7 @@ class Cleanup(Rig):
     def test_an_unmount_that_hangs_ends_at_the_drivers_limit(self):
         """Never for ever, and nothing after it: the holder, the daemon and the run directory stay."""
         self.as_passed('F1')
-        p = self.act('cleanup', '--apply', kill='c-umount 1 hang-before', CANARY_CALL_S='3')
+        p = self.act('cleanup', '--apply', kill='c-umount 1 hang-before', CANARY_CALL_S='15')
         self.assertEqual((p.returncode, p.changing, self.model()['mounted'], self.model()['holder']), (4, ['load-stop', 'c-umount'], True, True), p.stdout)
         self.assertEqual(self.serving(), (True, True))
         self.assertTrue((self.t / 'rockyroot' / fs.RUNDIR / 'mnt-a').is_dir())

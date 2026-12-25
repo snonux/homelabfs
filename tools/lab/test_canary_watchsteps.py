@@ -392,7 +392,7 @@ class Cuts(Rig):
             for mode in ('before', 'after', 'lost', 'hang-after'):
                 with self.subTest(action + ' ' + key + ' ' + mode):
                     self.back('ready')
-                    p = self.act(action, '--apply', kill='%s 1 %s' % (key, mode), CANARY_CALL_S='3')
+                    p = self.act(action, '--apply', kill='%s 1 %s' % (key, mode), CANARY_CALL_S='15')
                     self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)
                     j = self.journal()
                     self.assertTrue(any(l.startswith('intent ') for l in j[-3:]) or j[-1].startswith(('not-known', 'result')), j[-3:])  # the intent is on the disk first

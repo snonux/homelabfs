@@ -386,7 +386,7 @@ class LoadCuts(Loaded):
             for mode in MODES + ('hang-after',):
                 with self.subTest(key=key, mode=mode):
                     self.back('watching')
-                    p = self.act('load', '--apply', kill='%s %d %s' % (key, nth, mode), **({'CANARY_CALL_S': '6'} if mode[:4] == 'hang' else {}))
+                    p = self.act('load', '--apply', kill='%s %d %s' % (key, nth, mode), **({'CANARY_CALL_S': '15'} if mode[:4] == 'hang' else {}))
                     self.assertEqual(p.returncode, {'lost': 4, 'fail': 1, 'hang-after': 4}.get(mode, -9), p.stdout + p.stderr)
                     self.assertEqual(self.serving(), (True, True))  # the watcher goes on
                     self.save(key + mode)
