@@ -93,7 +93,7 @@ func (g *RunGate) enter(r origintxn.RunRequest) error {
 		return fmt.Errorf("a run with work of another node, whose room A does not see: %w", fsapi.Unsupported)
 	}
 	if held := g.c.Machine.RunBytes(); held+int64(r.Bytes) > phaseMemory {
-		return fmt.Errorf("B holds %d bytes of phases and the run needs %d more: %w", held, r.Bytes, fsapi.NoSpace)
+		return fmt.Errorf("node B holds %d bytes of phases and the run needs %d more: %w", held, r.Bytes, fsapi.NoSpace)
 	}
 	if r.Transaction {
 		if err := g.c.View.RoomForTransaction(); err != nil {
