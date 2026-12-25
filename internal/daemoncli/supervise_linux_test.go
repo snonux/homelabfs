@@ -430,6 +430,28 @@ func kill(t *testing.T, pid int) {
 	}
 }
 
+// killGone also waits until the process has ended. Until then it has its locks and its port: on
+// a loaded machine the memory of a -race process alone takes a while to go, and a supervisor
+// that starts meanwhile rightly says that another daemon uses the records.
+func killGone(t *testing.T, pid int) {
+	t.Helper()
+	fd, err := unix.PidfdOpen(pid, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = unix.Close(fd) }()
+	kill(t, pid)
+	for deadline := time.Now().Add(time.Minute); ; {
+		n, err := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, 1000)
+		if n == 1 {
+			return
+		}
+		if err != nil && !errors.Is(err, unix.EINTR) || time.Now().After(deadline) {
+			t.Fatalf("process %d does not end after SIGKILL: %v", pid, err)
+		}
+	}
+}
+
 // TestSuperviseKilledDaemon: a real daemon is killed under a stage. The hard mount
 // gets NFS3ERR_IO from the same address, nothing else can take the export or the
 // records, and a stop is refused until the stage has ended.

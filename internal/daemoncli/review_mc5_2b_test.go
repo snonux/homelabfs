@@ -166,7 +166,7 @@ func TestReviewFenceAtAnyMoment(t *testing.T) {
 		_ = s.cmd.Process.Kill()
 		_ = s.ends()
 		if pid := daemonPID(t, &supervisor{config: r.config}); pid != 0 {
-			kill(t, pid)
+			killGone(t, pid)
 		}
 	}
 	for state, n := range seen {
