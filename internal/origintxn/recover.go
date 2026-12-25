@@ -25,6 +25,9 @@ var (
 	// ErrStarted: a successor was started from this history before, and what
 	// that one did since is not in it.
 	ErrStarted = errors.New("origintxn: a history starts one successor only")
+	// ErrOwnUndecided: neither A's journal nor what B held of A's own writes is there, so
+	// "no choice anywhere" proves nothing (part 9 of the transactions, item 2). It waits.
+	ErrOwnUndecided = fmt.Errorf("%w: an own write of A may be decided above the copy that is left", ErrWaiting)
 	// ErrSealed refuses a message of an authority whose history was surveyed.
 	ErrSealed = errors.New("origintxn: the authority is sealed for recovery")
 )
@@ -323,6 +326,7 @@ func Recover(in RecoverInput) (*Recovered, error) {
 		if err := r.fold(c); err != nil {
 			return nil, err
 		}
+		r.ownWrites(c)
 		r.baseline = c.digest(r.baseline)
 		r.predecessors = append(r.predecessors, c.hash)
 	}
@@ -376,29 +380,9 @@ func (c *lineage) resolve(evidence RecoverInput, baseline record.Hash) error {
 func (c *lineage) choose(evidence RecoverInput, baseline record.Hash, without *record.NormalRef) error {
 	in := selection.Input{Choices: c.choices, Results: c.results, Frontier: selection.Frontier{Basis: selection.FrontierSurvey}}
 	last := map[record.Launch]uint64{}
-	var phases []selection.TxnPhase
-	for ref, g := range c.grants {
-		if without != nil && ref == *without {
-			continue
-		}
-		h := g.header
-		in.Frontier.Through = max(in.Frontier.Through, h.Slot.Serial)
-		last[h.OriginLaunch] = max(last[h.OriginLaunch], h.Slot.Serial)
-		if err := g.restsOn(baseline); err != nil {
-			return err
-		}
-		if _, ok := c.chosen[ref]; !ok {
-			in.Grants = append(in.Grants, unchosen(g))
-			continue
-		}
-		switch g.rec.Payload.(type) {
-		case record.TxnHome, record.TxnLifetime:
-			return fmt.Errorf("%w: kind %d", ErrUnsupported, ref.Kind)
-		case record.NormalGrant:
-			return fmt.Errorf("%w: ordinary operation", ErrUnsupported)
-		}
-		sg, phase, _ := selection.PhaseOf(ref, g.rec)
-		in.Grants, phases = append(in.Grants, sg), append(phases, phase)
+	phases, err := c.granted(evidence, baseline, without, &in, last)
+	if err != nil {
+		return err
 	}
 	for _, g := range c.ledger {
 		if err := g.restsOn(baseline); err != nil {
@@ -429,6 +413,64 @@ func (c *lineage) choose(evidence RecoverInput, baseline record.Hash, without *r
 	}
 	c.cut, c.verdicts = d.Cut, t.Transactions
 	return nil
+}
+
+// ownWrite reports that g is an ordinary write of A's own under c: its origin is the
+// sequencer's launch and its memory holder the partner, as the slot rule has it for O=A.
+// Only such a one is read (part 9 of the transactions, item 5).
+func (c *lineage) ownWrite(g grant) bool {
+	_, ordinary := g.rec.Payload.(record.NormalGrant)
+	return ordinary && g.header.OriginLaunch == c.authority.Sequencer && g.header.Recipient == c.authority.OwnerPartner
+}
+
+// ownWrites notes the chosen own writes of c's cut, in the order of the slots: COMMIT if
+// the slot's outcome is, else DECLINE. A grant that nobody chose is no write.
+func (r *Recovered) ownWrites(c *lineage) {
+	for _, slot := range c.cut {
+		g := c.grants[slot.Grant]
+		if _, chosen := c.chosen[slot.Grant]; !chosen || !c.ownWrite(g) {
+			continue
+		}
+		w := OwnWrite{Authority: c.hash, Serial: slot.Serial, Grant: slot.Grant, Operation: g.rec.Operation, Commit: slot.Outcome == selection.OutcomeCommit}
+		if i := slices.IndexFunc(c.results, func(x selection.Result) bool { return x.Grant == slot.Grant }); i >= 0 {
+			w.Result = &c.results[i].Ref
+		}
+		r.own = append(r.own, w)
+	}
+}
+
+// granted puts every grant of the journals but without into in, and returns the phases of
+// the chosen ones. last gets each origin's highest serial. A chosen grant that this engine
+// cannot resume is refused: an ordinary write unless it is A's own and the evidence reads those.
+func (c *lineage) granted(evidence RecoverInput, baseline record.Hash, without *record.NormalRef, in *selection.Input, last map[record.Launch]uint64) (phases []selection.TxnPhase, err error) {
+	for ref, g := range c.grants {
+		if without != nil && ref == *without {
+			continue
+		}
+		h := g.header
+		in.Frontier.Through = max(in.Frontier.Through, h.Slot.Serial)
+		last[h.OriginLaunch] = max(last[h.OriginLaunch], h.Slot.Serial)
+		if err := g.restsOn(baseline); err != nil {
+			return nil, err
+		}
+		if _, ok := c.chosen[ref]; !ok {
+			in.Grants = append(in.Grants, unchosen(g))
+			continue
+		}
+		switch g.rec.Payload.(type) {
+		case record.TxnHome, record.TxnLifetime:
+			return nil, fmt.Errorf("%w: kind %d", ErrUnsupported, ref.Kind)
+		case record.NormalGrant:
+			if !evidence.OwnWrites || !c.ownWrite(g) {
+				return nil, fmt.Errorf("%w: ordinary operation", ErrUnsupported)
+			}
+			in.Grants = append(in.Grants, unchosen(g)) // no phase: its choice alone decides it
+			continue
+		}
+		sg, phase, _ := selection.PhaseOf(ref, g.rec)
+		in.Grants, phases = append(in.Grants, sg), append(phases, phase)
+	}
+	return phases, nil
 }
 
 // restsOn refuses a grant that names another history than the one recovered before its

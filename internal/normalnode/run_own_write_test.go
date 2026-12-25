@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -410,11 +411,8 @@ func TestNothingOfAnOwnWriteCountsAfterAPowerCut(t *testing.T) {
 	}
 }
 
-// readOwnWrites recovers on A for the successor with the reading of own writes switched on,
-// and returns what the recovery read: the own writes of A in the order of their slots. The
-// successor itself is refused by name as long as it does not install them (slice 3a of
-// part 9 of the transactions); began is true if there was none and it would begin.
-func (w *powerWorld) readOwnWrites() (own []origintxn.OwnWrite, began bool) {
+// recoverOwn recovers on A for the successor with the reading of own writes switched on.
+func (w *powerWorld) recoverOwn() error {
 	w.t.Helper()
 	w.lineage = append(w.lineage, w.authority)
 	defer func() { w.lineage = w.lineage[:len(w.lineage)-1] }()
@@ -426,6 +424,15 @@ func (w *powerWorld) readOwnWrites() (own []origintxn.OwnWrite, began bool) {
 	a.cfg.runs.ownWrites = true
 	defer func() { a.cfg.runs.ownWrites = false }()
 	_, err = a.recoverRuns(w.t.Context(), a.cfg.Journals.(*SharedJournals).limits, w.authority, e)
+	return err
+}
+
+// readOwnWrites returns what recoverOwn read: the own writes of A in the order of their
+// slots. The successor itself is refused by name as long as it does not install them (slice
+// 3a of part 9 of the transactions); began is true if there was none and it would begin.
+func (w *powerWorld) readOwnWrites() (own []origintxn.OwnWrite, began bool) {
+	w.t.Helper()
+	err := w.recoverOwn()
 	var read *fsservice.OwnWritesRead
 	switch {
 	case err == nil:
@@ -434,6 +441,33 @@ func (w *powerWorld) readOwnWrites() (own []origintxn.OwnWrite, began bool) {
 		w.t.Fatalf("the recovery with own writes: %v", err)
 	}
 	return read.Writes, false
+}
+
+// X1: an own write was answered, then A and B lose their power, and A's disk cannot be
+// read. The choice was in A's journal and in B's RAM, and both are gone: the recovery is
+// refused by name (part 9 of the transactions, item 2), and the grant is never taken as
+// without effect. With A's disk it reads the write.
+func TestAnAnsweredOwnWriteWithoutAsDiskAndBsRAMIsRefusedByName(t *testing.T) {
+	w := newPowerWorld(t, 131, vfs.Lose)
+	if !w.begin() || !w.work(1) {
+		t.Fatal("dark")
+	}
+	write, granted := w.own("own")
+	if err := w.accepted(write); !granted || err != nil {
+		t.Fatalf("B did not take the write: %v", err)
+	}
+	w.cut(true)
+	if own, began := w.readOwnWrites(); began || len(own) != 1 || !own[0].Commit {
+		t.Fatalf("with A's disk the recovery reads %+v, and a successor would begin: %v", own, began)
+	}
+	old := w.launches[roleA][0].Node
+	w.hide = func(e *runEvidence) {
+		e.Disks = slices.DeleteFunc(e.Disks, func(d sealedDisk) bool { return d.Reporter.Node == old })
+	}
+	err := w.recoverOwn()
+	if !errors.Is(err, origintxn.ErrOwnUndecided) || !errors.Is(err, fsapi.Unavailable) || !strings.Contains(err.Error(), "an own write of A may be decided above the copy that is left") {
+		t.Fatalf("without A's disk and B's RAM: %v", err)
+	}
 }
 
 // The recovery reads an own write of A after a power cut of A, alone or with B, at each sync
