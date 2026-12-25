@@ -110,9 +110,10 @@ When everything was read, a person removes it by hand, in this order: Rocky `umo
 
 ## What only the run can show
 
-Tried on 2026-12-25 without a VM: all of it with played hosts (`tools/lab/test_old_workspaces_pair.py`), and once with the real `homelabfs`,
-claim store and guest on Linux, with tmpfs in place of ZFS, stand-ins for the jail and FreeBSD's commands, and an NFS client in user space. That run
-passed the judge: 294 files, 74 MB. **Each start with data took up to 9 or 10 s of the 15 s**, almost all of it before the daemon serves and none of it for a disk.
+Tried on 2026-12-25 without a VM: all of it with played hosts (`tools/lab/test_old_workspaces_pair.py`), and twice with the real `homelabfs`,
+claim store and guest on Linux, with tmpfs in place of ZFS, stand-ins for the jail and FreeBSD's commands, and an NFS client in user space. Both
+runs passed the judge: 294 and 295 files, 74 MB. **Each start with data took up to 10 s of the 15 s, and up to 13 s while a compiler ran beside it**,
+without any disk. The time grows with the volume: with 137 MB in the workspace a start took 14 s.
 A laptop's disk and ZFS come on top, so a FAIL of rule 1 is possible, and is then a finding and not a fault of the scripts.
 
 Assumed of FreeBSD, and seen first in `begin` or `clean-1`:
