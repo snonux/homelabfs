@@ -77,7 +77,7 @@ func TestReviewT6ShowsARefusedAttemptCanStillBeCompleted(t *testing.T) {
 // a node that refuses keeps its floor and the promise it had.
 func TestReviewT6LowRevisionBesideAnotherReservation(t *testing.T) {
 	a := authority(0x20)
-	for _, counter := range []uint64{4, 5, 6} { // below, at and above another attempt's reservation
+	for _, counter := range []uint64{4, 5, 6} { // below, at and above another attempt's grant
 		disk, grants := newDisk(t, 1, vfs.Lose), &etcd{epoch: map[byte]uint64{}}
 		d, _ := startOver(t, disk, launch(nodeC, life1), grants, a)
 		handle(t, d, onePredecessor(t, StepPromise, launch(nodeC, life1), a, 8, 4, 2, 1))
