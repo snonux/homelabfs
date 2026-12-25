@@ -450,6 +450,12 @@ Defaults taken for open points (safest first; a review may change them).
   as changes of files with the tools' last lines; the dataset tool runs on its model. The two state texts were read
   twice, 60 s apart, on the real hosts (2026-12-25): f3 the same, Rocky differed only in the reader's own session,
   which is left out since. Not shown: the same over a day (`state` is the command for it), that `jail rollback` and `rollback` answer a second call as the play does, how long `used` takes to fall.
+- **`watch`, `look` and `unwatch` ran on no host.** `nfs7-serve.sh` and `canary-watch.sh` are played there as files
+  with the lines their texts print (`test_canary_watchsteps.py`): the real `start`, `fail`, `stop` and the real
+  watcher were not called by the driver. Not shown: how long the real `start` takes against the driver's limit of a
+  call, the real `NFSSTATUS` line as `nfs-status.json`, `ps` on f3 with the watcher under `daemon(8)`. Another run's
+  debt in `driver.log` was not played. `cleanup` after `watch` was found to stop for ever when the watcher had never
+  made its directory; cured, with its test.
 - A kill is played at each changing call, before and after its effect. Inside a tool's own run: a staging with half
   of its input, and the three moments of a cut `create` (by lines taken out of the tool's journal, the reviewer's tests).
 - The staging command and the four read-only actions ran on no host: `sha256 -q` on f3 and `sha256sum` on Rocky, the
