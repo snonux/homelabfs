@@ -6,9 +6,10 @@
 > trim. When: for the review of this fill, then for the run.
 > Sections: 1 what is cut; 2 rules; 3 steps; 4 PASS, FAIL, INCONCLUSIVE; 5 time; 6 cleaning;
 > 7 what it does not show, with the stop points that would need a change of the product;
-> 8 rehearsal.
+> 8 rehearsal; 9 result.
 
-Status: **prepared and reviewed once (PASS with conditions, worked in here), not run on the lab.** The driver, its locks, its refusals and the general rules
+Status: **run on the lab on 2026-12-25 as r6: `RESULT PASS window`, its review is open ([section 9](#9-result-r6-of-2026-12-25)).
+The key `trim` stays off.** The driver, its locks, its refusals and the general rules
 are those of the [power-cut test](Power-cut.md); this sheet only adds to them.
 
 ## 1. What is cut
@@ -322,3 +323,45 @@ finding ([evidence](results/20261224-power-cut-r94-vm/about.txt), with the write
 binaries of `fd984a34`, from which it differs only in two test files of `normalnode`: 5 of 5 rounds count,
 no finding ([evidence](results/20261224-power-cut-r98-vm/about.txt)). r96 on the earlier `c3897ac0`: the same.
 If the build is of a later commit that changes the daemon or the tool, they run again.
+
+## 9. Result: r6 of 2026-12-25
+
+One window, `--trimmed --daemon --short --last 12`, with the binaries of `8853cefe`
+(`go version -m`: unmodified). [The judge](results/20261225-power-cut-r6/judge-r6.txt) says PASS for
+`flush`, `write`, `checkpoint`, `rotation`, `tear`, `trimmed-start`, `first-trim` and `daemon`, and
+INCONCLUSIVE for `all` for the one reason that section 4 allows: `full` was left out.
+
+> No acknowledged command was lost in **12 cuts**. No start was refused for half a frame (0 of 84),
+> nothing was a finding, and every round counts.
+
+| Case | Samples | Needed | Note |
+|---|---|---|---|
+| `trimmed-start` | 10 | 8 | round 9 never stood at `payload-written`: its redo wrote no file data; the point has its sample from another round |
+| `first-trim` | 12 | 6 | none rebuilt |
+| `daemon` | 12 | 8 | **4 cuts fell into a start of the daemon**, 2 needed |
+
+**8 volumes of the cases `write` and `checkpoint` were rebuilt from the journal**: in each, the one block that
+the start named is one that the cut was allowed to take. Of the trimmed volumes' starts that were not cut
+themselves the judge counts none as rebuilt: 0 of 11, 0 of 12 first trims, 0 of 6 of the daemon.
+
+**How long the daemon's starts take on f3**, over a short journal (section 3, step 6):
+
+| Round | Starts | Median | Longest | A start was open |
+|---|---|---|---|---|
+| 2 | 10 | 218 ms | 795 ms | 64 % |
+| 4 | 9 | 219 ms | 1449 ms | 74 % |
+| 6 | 9 | 407 ms | 1022 ms | 72 % |
+| 8 | 10 | 101 ms | 841 ms | 61 % |
+| 10 | 12 | 172 ms | 907 ms | 63 % |
+| 12 | 11 | 368 ms | 1484 ms | 72 % |
+
+**Time and room.** Rocky was down for 17 min, 16 of them for the guest; it was up again within a minute. Before
+the window Rocky was stopped once more for a minute, to empty f3's swap, which `facts` wants at 0 and which
+stood at 93 %. The run took 5.8 GiB of `hfs-test0`'s quota (21.7 to 15.4 billion bytes free); 5.6 GiB were expected.
+A second window of 12 rounds does not fit until snapshots have gone.
+
+The verdict that the driver wrote inside the window says that the run has no end yet; that is as it
+should be (section 3, step 5). Addresses, hardware addresses, names and home paths are taken out of the
+evidence; the judge says the same of both copies, byte for byte.
+
+**Not shown:** what section 7 names, unchanged.
