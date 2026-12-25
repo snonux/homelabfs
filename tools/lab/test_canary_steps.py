@@ -836,7 +836,7 @@ class Static(unittest.TestCase):
             self.assertFalse([l for l in code if re.search(word, l)], word)
         # Root's shell gets a command line of the driver's own only to take a file on stdin: to NAME.part, renamed when its hash is right.
         own = [l.strip() for l in code if 'doas -n /bin/sh -c' in l]
-        self.assertEqual(len(own), 2, own)
+        self.assertEqual(len(own), 3, own)  # the program, the serve tool, the watcher
         self.assertTrue(all(re.fullmatch(r"\"\$\{F3\[@\]\}\" \"doas -n /bin/sh -c '\$\(stage_text \"\$dir\" \S+ \"\$\{WANT\[\S+\]\}\" 0[67]00\)'\" <.* \|\| return", l) for l in own), own)
         # A file goes only by unlink of one name with its hash, a directory only by rmdir.
         removing = [l.strip() for l in code if re.search(r'\b(unlink|rmdir) "\$p"', l)]
