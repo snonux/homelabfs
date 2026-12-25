@@ -64,6 +64,54 @@ type Result struct {
 	// Short are the journals of which this disk has less than its own node confirmed: such a
 	// loss, whether a daemon has seen it or not.
 	Short []ShortCopy `json:"short,omitempty"`
+	// Marked are the own journals of this disk's node of which an operator marked the loss, each
+	// with the frame at which it ended then (ShortMark). The plan leaves such a journal out while
+	// it still ends there.
+	Marked map[string]ShortMark `json:"marked,omitempty"`
+	// Emergency is what the emergency tools left on this disk, for any journal: a copy that
+	// begins at a resync anchor, and whole frames that were set aside
+	// (docs/spec/Checkpoints-W3-daemon-retention.md, "What the emergency tools leave"). The repair
+	// cannot judge them and refuses the disk. At most maxEmergency are listed.
+	Emergency []Emergency `json:"emergency,omitempty"`
+}
+
+// Emergency is one file of Result.Emergency.
+type Emergency struct {
+	Journal string `json:"journal"`
+	Path    string `json:"path"`
+	Kind    string `json:"kind"`
+}
+
+// The kinds of Emergency.
+const (
+	EmergencyResync   = "a copy that was resynced: it begins at a checkpoint, not at its origin's frames"
+	EmergencySetAside = "frames of this journal that an emergency tool set aside"
+)
+
+const maxEmergency = 16
+
+// divergentTree is where segment.QuarantineOriginSuffix puts the frames it sets aside.
+const divergentTree = "divergent-evidence"
+
+// emergency notes one file that an emergency tool left.
+func (s *scan) emergency(stream record.OriginStream, name, kind string) {
+	if len(s.out.Emergency) < maxEmergency {
+		s.out.Emergency = append(s.out.Emergency, Emergency{Journal: StreamText(stream), Path: name, Kind: kind})
+	}
+}
+
+// divergent notes name if it lies in divergentTree. A file there whose journal cannot be told
+// is not read as one: the disk cannot be judged.
+func (s *scan) divergent(name string) error {
+	if !slices.Contains(strings.Split(path.Dir(name), "/"), divergentTree) {
+		return nil
+	}
+	stream, ok := streamOf(path.Dir(name))
+	if !ok {
+		return unread(name, errors.New("a file that was set aside outside of a stream's directory"))
+	}
+	s.emergency(stream, name, EmergencySetAside)
+	return nil
 }
 
 // ShortCopy is a journal that ends at Held on this disk, and which its node had up to Confirmed.
@@ -252,10 +300,13 @@ func (s *scan) file(ctx context.Context, name string, info vfs.Info) error {
 	}
 	s.count(raw)
 	if strings.HasPrefix(name, lostTree+"/") {
-		return s.lostNote(name)
+		return s.lostNote(name, raw)
 	}
 	if s.note(name, raw) {
 		return nil
+	}
+	if err := s.divergent(name); err != nil {
+		return err
 	}
 	if evidence, own := s.setAside(name); own {
 		return nil // an earlier run of the repair made it
@@ -273,7 +324,7 @@ func (s *scan) file(ctx context.Context, name string, info vfs.Info) error {
 
 // lostNote takes a file below lostTree. That it is there is enough: one that a power cut left
 // unfinished was begun because of a loss too.
-func (s *scan) lostNote(name string) error {
+func (s *scan) lostNote(name string, raw []byte) error {
 	stream, ok := streamOf(path.Dir(name))
 	if !ok {
 		return unread(name, errors.New("a note of a loss outside of a stream's directory"))
@@ -282,6 +333,17 @@ func (s *scan) lostNote(name string) error {
 	if stream == s.q.Stream {
 		s.out.Lost = name
 	}
+	if path.Base(name) != shortMarkName {
+		return nil
+	}
+	mark, err := DecodeShortMark(raw)
+	if err != nil || len(raw) > maxShortMark || mark.Journal != StreamText(stream) {
+		return unread(name, errors.Join(errors.New("no whole mark of this journal"), err))
+	}
+	if s.out.Marked == nil {
+		s.out.Marked = map[string]ShortMark{}
+	}
+	s.out.Marked[mark.Journal] = mark
 	return nil
 }
 
@@ -352,6 +414,15 @@ func streamOf(dir string) (s record.OriginStream, ok bool) {
 	}
 	return s, strings.HasSuffix(segment.OriginDirectory(s), "/"+strings.Join(parts, "/"))
 }
+
+// LossTree is where the notes of a loss and the marks lie, each in its journal's directory.
+const LossTree = lostTree
+
+// ShortMarkName is the name of a ShortMark in that directory; every other file is a note.
+const ShortMarkName = shortMarkName
+
+// StreamOfDirectory returns the journal whose directory in one of the trees dir is.
+func StreamOfDirectory(dir string) (record.OriginStream, bool) { return streamOf(path.Clean(dir)) }
 
 func isStreamFile(e vfs.Entry) bool {
 	_, _, ok := streamFile(e.Name)
@@ -430,6 +501,9 @@ func (s *scan) beside(ctx context.Context, stream record.OriginStream, name stri
 	anchor, err := segment.DecodeOriginAnchor(raw)
 	if err != nil {
 		return unread(name, err)
+	}
+	if anchor.Basis == segment.AnchorResync {
+		s.emergency(stream, name, EmergencyResync)
 	}
 	s.trimmed[stream] = max(s.trimmed[stream], anchor.First)
 	s.has(stream, max(anchor.First, 1)-1)
@@ -526,6 +600,9 @@ func (s *scan) trimsArchived() error {
 			if in.first <= next {
 				next = max(next, in.last+1)
 			}
+		}
+		if next < first && slices.ContainsFunc(s.out.Emergency, func(e Emergency) bool { return e.Kind == EmergencyResync && e.Journal == StreamText(stream) }) {
+			return unread(segment.OriginDirectory(stream), fmt.Errorf("%s. It never had the frames from %d to %d, and no archive here has them, so this disk cannot say what they named", EmergencyResync, next, first-1))
 		}
 		if next < first {
 			return unread(segment.OriginDirectory(stream), fmt.Errorf("frames from %d on were trimmed and are in no archive here", next))

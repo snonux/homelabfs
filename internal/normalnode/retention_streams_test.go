@@ -80,7 +80,7 @@ func newTrimWorldWith(t *testing.T, seed uint64, replicas segment.OriginLimits) 
 
 // lookedAtAll says that a pass of m has looked at each of its streams (trim_hold.go). A test that
 // restarts a node says it again, if it is not about the time before that.
-func (w *trimWorld) lookedAtAll(m int) { w.svc[m].looked(true) }
+func (w *trimWorld) lookedAtAll(m int) { w.svc[m].looked(w.svc[m].current().targets()) }
 
 func (w *trimWorld) writeEarlier(c *catchUpWorld) {
 	t := c.w.t

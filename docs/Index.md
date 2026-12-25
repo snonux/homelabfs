@@ -21,7 +21,7 @@
 - [docs/Canary-patterns.md](Canary-patterns.md) (M): Five representative synthetic canary workload patterns.
 - [docs/Canary-volumes.md](Canary-volumes.md) (M): Synthetic canary volumes, their placement and isolation.
 - [docs/design/Canary-plan.md](design/Canary-plan.md) (M): Plan for the first canary on f3 (yr3): conditions, steps, limits, separation, tasks CN1 to CN12.
-  - [docs/design/Canary-plan/](design/Canary-plan/) (5 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
+  - [docs/design/Canary-plan/](design/Canary-plan/) (6 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/Capacity-plan.md](Capacity-plan.md) (M): Bounded canary capacity and resource budgets.
 - [docs/Deployment-readiness.md](Deployment-readiness.md) (M): Prerequisites before any canary deployment.
 - [docs/Deployment-tests.md](Deployment-tests.md) (S): Guest-path and Kubernetes lifecycle compatibility tests.
@@ -63,7 +63,7 @@
 - [docs/spec/Replication-protocol-formation-recovery.md](spec/Replication-protocol-formation-recovery.md) (M): Part: operator recovery of a half-formed W1 formation group (055).
 - [docs/spec/Replication-protocol-W1-config.md](spec/Replication-protocol-W1-config.md) (M): Part of the replication protocol: replication-serve's W1 configuration keys (task 155) and the transition participant (255).
 - [docs/spec/Takeover.md](spec/Takeover.md) (S): Ownership, fencing, takeover and closure recovery (safety spec).
-  - [docs/spec/Takeover/](spec/Takeover/) (15 parts, S to L): pick one part from the doc's Parts table; never load the folder whole.
+  - [docs/spec/Takeover/](spec/Takeover/) (16 parts, S to L): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Fence-store.md](spec/Fence-store.md) (M): Fence broker store (8b5, lb5): file store, record checks, external tombstone copy, readers, installation check.
 - [docs/spec/Durability.md](spec/Durability.md) (S): Durability and read-freshness contract (safety spec).
   - [docs/spec/Durability/](spec/Durability/) (6 parts, M): pick one part from the doc's Parts table; never load the folder whole.
@@ -151,7 +151,7 @@
 - [docs/lab/Emergency-E01-E04-runbook.md](lab/Emergency-E01-E04-runbook.md) (S): EW1a/EW1b (tasks l15, e65) emergency lab profiles E01-E04: preconditions and steps (not run).
 - [docs/lab/Fence-store.md](lab/Fence-store.md) (M): Fence broker store (lb5): install store, copy and key on f3, check them, and act on an incident (not run).
 - [docs/lab/Fence-exercise.md](lab/Fence-exercise.md) (S): Isolated fence exercise (s15): install the f3 helper, enrol hfs-test0..2, dry run, bounded ACPI stop, negative cases (not run).
-- [docs/lab/Guest-vm-window.md](lab/Guest-vm-window.md) (M): Run sheet of the guest_vm window (qc5): the open conditions for guestVMReleased, one per step, with the guests, STOP rules and by-hand checks (not run).
+- [docs/lab/Guest-vm-window.md](lab/Guest-vm-window.md) (L): Run sheet of the guest_vm window (qc5): the open conditions for guestVMReleased, one per step, with the guests, STOP rules and by-hand checks (not run).
 - [docs/lab/Fence-exercise-sheet.md](lab/Fence-exercise-sheet.md) (M): Run-sheet of the fence exercise (7b5): fence-window.sh steps, STOP rules, rollback, f3-only facts, fakes, store test on ZFS (not run).
 - [docs/lab/Power-cut-trim-window.md](lab/Power-cut-trim-window.md) (M): Run sheet of the window before the trim key is set (rc5): cuts of the real daemon with it, in a trimmed start and in a first trim (not run on the lab).
 - [docs/lab/Power-cut-room.md](lab/Power-cut-room.md) (S): Power-cut runs: room on f3 and in the guest, and removing the datasets of older runs (`--clean`).

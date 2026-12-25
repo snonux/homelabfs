@@ -33,7 +33,10 @@
 #                      512 MiB; 64 MiB take about 250 MiB.
 #
 # kill9 kills only the daemon that nfs7-serve.sh recorded for this volume, and only
-# after alive() checked its PID and command line; the window's tools never use
+# after alive() checked its PID and command line and nfs7-serve.sh's `send` proved,
+# in one ps call right before, that the PID is this run's daemon at that moment (its
+# start since boot, its jail, its user, its command line; review vk5, Y1): REFUSED
+# otherwise, exit 2, and nothing is killed. The window's tools never use
 # SIGKILL and do not get to. It then removes the dead daemon's admin socket: the
 # next start refuses to replace one (finding NFS6-F1), and a person may remove it
 # once no daemon owns it. Here the wrapper has reaped that daemon, and the
@@ -109,8 +112,12 @@ kill9() {
 	[ -n "$id" ] || fail "no volume_id in $CONFIG; nothing was killed"
 	# From here on this ends by itself, also when the ssh session is lost.
 	trap '' HUP PIPE
+	# No SIGKILL to a process that is not proved to be this run's daemon at
+	# this moment (review vk5, Y1; nfs7-serve.sh, "The proof before a signal"):
+	# asked before the journal's line, and again right before the signal.
+	need_proof KILL "$pid" "$L/server.since"
 	journal "intent kill9 life-$(current) pid=$pid"
-	cmd kill -KILL "$pid"
+	send KILL "$pid" "$L/server.since"
 	[ "$APPLY" = 1 ] || { say "+ remove $VOL/control/admin-$id.sock"; return 0; }
 	wait_exit "$L" 10 || { journal "result kill9 rc=1"; fail "PID $pid still runs 10 s after SIGKILL"; }
 	i=0

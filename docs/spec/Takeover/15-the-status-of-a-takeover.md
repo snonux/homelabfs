@@ -2,7 +2,7 @@
 
 What a node with `all_origin_takeover` shows a person of a takeover, and what that person does (task `ad5`, T6 slice 6h; C15, C30, C41, C43, C46, C49, C55, C60). Read it before changing `replication-lag.not_installed` or `replication-lag.takeover`, and in an outage. *Decided 2026-12-25 under the owner's delegation; the owner may override.*
 
-**The status opens nothing, ends no attempt and starts none, and no program decides by it.** It waits for no disk and no etcd: what it says of etcd is what a reader in the background saw last.
+**The status opens nothing, ends no attempt and starts none, and no program decides by it.** It waits for no etcd: what it says of that is what a reader in the background saw last. **Nor does it wait for an answer that is being stored** (C64): what it shows of the answer store has a lock of its own, which is held over no call to the disk. While a disk hangs in an answer, the attempt is there with what was stopped and is not answered. **It can still wait for an install** (C68): that holds the lock of the installed authority while it releases the old roles, and that waits for a publication that runs, so for its sync. Beside a disk that hangs there, the log is what is left.
 
 ## Why a node holds
 
@@ -15,11 +15,12 @@ What a node with `all_origin_takeover` shows a person of a takeover, and what th
 | `CLOSED` | Only a successor of this authority. No restart, no grant. Never edit or remove the promise file |
 | `RETIRED` | Only the authority that the loss record made way for |
 | `GATES_STOPPED` | The node **answered** a step, and the answer is on its disk: [only a successor](12-participant-messages.md#a-stored-answer-holds-the-node). A restart opens nothing |
-| `GATES_STOPPED_UNANSWERED` | This launch stopped the gates and **stored no answer** (C41). If the attempt goes on, its controller asks again: wait. If it is given up, **a restart of this daemon** ends it. The controller's own daemon is not restarted while its attempt runs |
-| `ANSWER_UNREADABLE` | If the error says *newer format*: **the newer build again.** Nothing is broken, and no copy is put back. Else that one file from a copy that has it, never the directory, then a restart. Never remove it: that opens gates that an answer may have stopped |
+| `GATES_STOPPED_UNANSWERED` | This launch stopped the gates and **stored no answer** (C41). If the attempt goes on, its controller asks again: wait. If it is given up, **a restart of this daemon** ends it, unless the step was a `C1` or `C2`: they keep the promise first, and if that is on the disk the next start says `CLOSED` (C72). The controller's own daemon is not restarted while its attempt runs |
+| `ANSWER_UNREADABLE` | If the error says *newer format*: **the newer build again.** Nothing is broken, and no copy is put back. Else that one file from a copy that has it, never the directory, then a restart. Never remove it: that opens gates that an answer may have stopped. [What else there is](#an-answer-that-cannot-be-read) |
 | `BEING_ASKED` | Nothing. It passes |
+| `BEING_INSTALLED` | Nothing. Another install, that of a transition, has the door at this moment |
 | `QUARANTINED` | A person looks. Keep every file of the promise store. **Only if the error calls a file damaged:** that one from a copy, then a restart. If the grant in etcd or the node's own stream contradicts the floor, every file is whole, and an older one that is put back loses a promise |
-| `STORE_FAILED` | A write of the promise store or of the answers has an uncertain end. See to the disk **and keep it**, then **restart this daemon**: only a new start finds out what is there |
+| `STORE_FAILED` | A write of the promise store or of the answers has an uncertain end. See to the disk **and keep it**, then **restart this daemon**: only a new start finds out what is there. Beside a step, a startup floor or an install that hangs at that disk it ends without closing anything, after 20 s at the latest, and its log names it (C68, C78). If it has not ended after a minute, it hangs in closing its files: kill this daemon, no guest and no host. [That is a crash, and safe](16-the-steps-at-a-serving-node.md#an-ask-and-its-time) |
 | `FOREIGN_GENERATION` | `all_origin_promise_generation` and the authority file name the same recovery generation. Correct the one that is wrong; never the store |
 | `EARLIER_DATA` | The journal directory has data of another authority. Keep it. Only the authority that it belongs to, or one that follows it, takes it |
 | `STARTUP_FLOOR` | By `floor`: `WAITING(coordination)` passes when etcd answers; `coordination-denied` needs this node's certificate or role put right; `coordination-unreadable` needs a person at the grant in etcd |
@@ -27,6 +28,24 @@ What a node with `all_origin_takeover` shows a person of a takeover, and what th
 | `OTHER` | `error` and the log say what failed |
 
 **A restart is said only where it helps.** One exception to each of them, which each text of the status names: the node of B, while A's disk cannot be read. [What B retained](14-the-rights-of-a-serving-node.md#bs-memory-of-transactions) is in its RAM only and goes with the launch.
+
+## An answer that cannot be read
+
+C34. The node holds every authority, a successor too, for nobody knows what was answered, and about whom. **To remove the file is to say that nothing was answered: it opens the gates.** So a person has two ways, and else the node stays out. The other two nodes go on without it.
+
+1. **The file from a copy** of this control directory, a snapshot or a replica, **that has this very file.** One from before it was written has no such file and is no copy: it opens the gates like removing it. Only the file is put back, never the whole directory: older promises beside newer answers, or the reverse, lose something that the node said. The bytes of an answer never change, so the same file is no other answer. Then restart the daemon.
+2. **A successor that is proved.** The file's directory has the ID of its attempt. All of this must hold:
+   - etcd still has the record `transitions/<attempt>`, and it lists the predecessors;
+   - the volume is served by a later authority, whose install the other two nodes show in their status;
+   - `all_origin_authority` of this node names that authority, and it is **none** of the listed predecessors, for a second takeover may have asked about the first one's successor.
+
+   Then the gates that open are those of an authority which this node never installs again. Stop the daemon, take a snapshot of the control directory, **move the file out of it to a place where it is kept,** and start the daemon. If one of the three cannot be shown, this way is closed.
+
+**This is an exception to a rule of [part 7](07-rc09-rc12-rc01-promise-store.md#stored-answers-and-record-codecs-t5),** *never remove, edit, move or replace an answer*, as the node would answer a key a second time. Here that harms nobody: the attempt is over, as its successor serves, and its controller keeps the first answer.
+
+**That the launch which answered is over is not enough by itself.** Once the [exclusion](08-rc01-close-and-notes.md#t2-close-per-launch) of every launch of this node that may have answered is recorded in the attempt, the attempt counts on that and no longer on the answer, and a later launch is asked for itself. But nothing records an exclusion or shows one yet (T9, T12), so nobody can prove it today, and nobody goes this way.
+
+A directory or a file of a **newer version** is not damaged: it needs the newer build. A promise file is [never edited or removed](12-participant-messages.md#the-registry-revision), whatever this section says.
 
 ## Attempts
 
@@ -52,6 +71,16 @@ Only what this node has on its disk or in its RAM is shown. A controller whose o
 
 `takeover.restart` has [`WAITING(restart)`](14-the-rights-of-a-serving-node.md#the-transaction-service) of a stopped A with a transaction in its view, also when its service had failed before the stop (C60). Transactions are switched on by tests only.
 
+## A stopped node that serves
+
+C72. *With slice 6i-5b.* A step takes no authority away, so `not_installed` is not there, and `WAITING(sequencer-gate)` at A says only that something stopped. **So `takeover.stopped` says what a held node is told in `not_installed`:** with the reasons and the words [above](#why-a-node-holds), one of these three.
+
+| Reason | What ends it |
+| --- | --- |
+| `GATES_STOPPED` | the answer is stored: only a successor |
+| `GATES_STOPPED_UNANSWERED` | no answer is stored: wait, or a restart of this daemon if the attempt is given up; not at the node of B while A's disk cannot be read |
+| `CLOSED` | a promise is kept, whether an answer is stored or not: only a successor. *Before 6i-6* |
+
 ## What a refusal needs
 
 | Refusal | What a person does |
@@ -63,6 +92,7 @@ Only what this node has on its disk or in its RAM is shown. A controller whose o
 **The list of `participant.WayOut` is shown to nobody yet** (C46, C49). How a person reads `Kept` at a node and how an attempt is ended are both still missing, and the list says so itself. `refused` names the one `Kept` of this node that refused.
 
 **A refusal for the registry revision hides nothing worse** (C43). Before a node says `NEVER(registry-revision)` or `PERSON(revision-ahead)` it looks at the floors of **all** predecessors of the request. If one of them refuses for good, that refusal is given, and all guests are not stopped for an attempt that would fail anyway: `counters-exhausted`, `retired`, or `invalid-promise` for counters that are not above the predecessor's. Another promise at the same counters is `PERSON(other)`, as the attempt would end in quarantine.
+**Not so yet for `retired`** (C66, finding 61): a predecessor that a loss record retired can be hidden behind the registry of another one, by the order of their hashes, and at `PERSON(revision-ahead)` always. So whoever reads one of these two refusals does not know that the others would agree. Nobody stops a guest for it today, as the status says so. Before `WayOut` gets a caller or a controller acts on such a refusal (T7), the look asks for the retirement too.
 *Superseded* at another predecessor is no reason: the next attempt has higher counters and needs `Kept` all the same.
 
 ## What ends an uncertain write

@@ -264,13 +264,7 @@ func (c *CatchUp) step(ctx context.Context) {
 	if cerr != nil {
 		return
 	}
-	c.transport.roomAgain(func(s record.OriginStream) bool {
-		st := r.receiver.Status(s)
-		if st.TrimWaits != receiver.Ordinary {
-			return c.roles.room.with(c.hold()).sparesCopy(ctx, 0, st.TrimWaits)
-		}
-		return st.State != receiver.StateCapped && c.roles.room.sparesAgain(ctx)
-	})
+	c.transport.roomAgain(func(s record.OriginStream) bool { return c.roomAgain(ctx, r, s) })
 	if r.trims != nil {
 		c.transport.table.reached(func(s record.OriginStream) uint64 { return r.receiver.Status(s).Through })
 	}
@@ -517,4 +511,27 @@ func (c *CatchUp) DeliveryObservation() (DeliveryObservation, bool) {
 		return DeliveryObservation{}, false
 	}
 	return r.delivery.observe(), true
+}
+
+// roomAgain reports whether the copy of s, which took no frame for want of room, has room now, so
+// that its creator is asked to send again what it refused.
+//
+// A stream whose first frames were refused has no copy, and so no checkpoint to ask with (task
+// ll5). Need opens the empty copy and makes the checkpoint that says "nothing yet" due; the next
+// flush writes it, and the transport sends it twice, as for any other copy. That happens once
+// for a stream: from then on it has a copy.
+func (c *CatchUp) roomAgain(ctx context.Context, r *catchUpRound, s record.OriginStream) bool {
+	st := r.receiver.Status(s)
+	if st.TrimWaits != receiver.Ordinary {
+		return c.roles.room.with(c.hold()).sparesCopy(ctx, 0, st.TrimWaits)
+	}
+	if st.State == receiver.StateCapped || !c.roles.room.sparesAgain(ctx) {
+		return false
+	}
+	if st.State != 0 {
+		return true
+	}
+	_, err := r.receiver.Need(ctx, s)
+	c.o.Report("a copy that found no room", s.Origin, err)
+	return err == nil
 }

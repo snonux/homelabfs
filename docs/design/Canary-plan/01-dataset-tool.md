@@ -161,9 +161,12 @@ back for a person. With el5's build (2026-12-25) the client gets `NOSPC` and the
 ### The exclusion on f3, before the first apply (L1)
 
 Read-only on f3, the tool's reader says rightly that the `snap` job with `"zroot<": true` covers `zroot/hfs-canary`:
-`create` refuses there today. A person, not a tool, changes `zrepl.yml` and keeps what each step printed:
+`create` refuses there today. No tool of the lab changes `zrepl.yml`. **It is changed where the file is made**: if a
+configuration tool renders f3's `zrepl.yml` (it does from 2026-12-25 on, and nobody edits the file by hand then), in
+that tool's source of the file, and the tool writes it; else in the file itself. The line is the same either way, and
+the dataset tool's check on f3 decides whether it is there. Whoever makes the change keeps what each step printed:
 
-1. In `/usr/local/etc/zrepl/zrepl.yml`, under `filesystems:` of **every** job that covers `zroot` (each `push`, `snap`
+1. In `/usr/local/etc/zrepl/zrepl.yml` as it is on f3 afterwards, under `filesystems:` of **every** job that covers `zroot` (each `push`, `snap`
    or `source` job with `"zroot<": true` or `"<": true`), one line more, with the indent of the entries beside it:
    `"zroot/hfs-canary<": false`. Without `<` it excludes only the parent. One job without the line still covers.
 2. `zrepl configcheck`: it must end with 0. A wrong indent is no YAML, and zrepl would not start with it.

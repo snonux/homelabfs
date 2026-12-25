@@ -842,8 +842,10 @@ class Static(unittest.TestCase):
         for tool in (TOOL, VM):
             with self.subTest(tool=tool):
                 subprocess.run(['dash' if shutil.which('dash') else 'sh', '-n', str(HERE / tool)], check=True)
-                if shutil.which('shellcheck'):
-                    subprocess.run(['shellcheck', '-s', 'sh', str(HERE / tool)], check=True)
+            with self.subTest(tool=tool, part='shellcheck'):  # of its own, so that a skip is seen (hl5)
+                if not shutil.which('shellcheck'):
+                    self.skipTest('shellcheck is not installed: the lint of %s did not run' % tool)
+                subprocess.run(['shellcheck', '-s', 'sh', str(HERE / tool)], check=True)
 
     def test_functions_are_short(self):
         for tool in (TOOL, VM):

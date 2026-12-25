@@ -199,16 +199,28 @@ func TestReviewT66fShowsAReadAnswerAfterTheDrain(t *testing.T) {
 	}
 }
 
-// Finding 51: the pointer to a checkpoint moves after Drain, if the stop comes after the last look.
-func TestReviewT66fShowsAPointerThatMovesAfterTheDrain(t *testing.T) {
+// Finding 51, cured by C52 and turned round: a stop that comes after the last look finds the right
+// held, and Drain waits for the rename of the pointer and for its sync. Nothing moves after it.
+func TestReviewT66fNoPointerMovesAfterTheDrain(t *testing.T) {
 	g := newGateLife(t, 7400, withRights)
 	g.fed(3)
 	right := rightOf(t, g.nodes[roleA].r, fence.SequencerGate)
-	pointers := 0
+	pointers, waited := 0, 0
+	drained := make(chan error, 1)
 	step := func(op string) error {
 		if strings.HasPrefix(op, "rename ") && strings.HasSuffix(op, "/CURRENT") {
 			if pointers++; pointers == 2 { // the first is that of an empty store
-				stopAndDrain(t, right)
+				right.Stop()
+				go func() { drained <- right.Drain(t.Context()) }()
+			}
+		}
+		if pointers == 2 && waited < 2 { // the rename, and then the sync of the directory
+			waited++
+			select {
+			case err := <-drained:
+				t.Errorf("drained at %s: %v", op, err)
+				drained <- err
+			case <-time.After(30 * time.Millisecond):
 			}
 		}
 		return nil
@@ -216,11 +228,19 @@ func TestReviewT66fShowsAPointerThatMovesAfterTheDrain(t *testing.T) {
 	g.disk.step.Store(&step)
 	err := g.p.pass(t.Context())
 	g.disk.step.Store(nil)
-	if pointers < 2 {
-		t.Fatal("no pointer was written:", err)
+	if pointers != 2 || waited != 2 {
+		t.Fatalf("%d pointers, %d steps: %v", pointers, waited, err)
+	}
+	select {
+	case err := <-drained:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(gcWait):
+		t.Fatal("the right was not given back")
 	}
 	if n := g.p.observed().Published; n != 1 {
-		t.Fatalf("finding 51 is closed: %d published, %v; turn this test round", n, err)
+		t.Fatalf("%d published, %v", n, err)
 	}
 	if n := len(g.live()); n != 3 {
 		t.Fatal("claims were given up after the stop:", n)

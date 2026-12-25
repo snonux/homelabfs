@@ -373,9 +373,36 @@ def pfctl(s, a):
         sys.stdout.write(open(FAKE + '/pf').read())
 
 
+def ps_jid(s, a):
+    """`-o jid=`, which Linux's ps does not have (nfs7-serve.sh's proof before a signal): the real
+    ps without it, and the column put in. A process that the fake jexec started (JAILROOT in its
+    environment) is in that jail; any other is on the host, jid 0. FAKE/ps-jid says another one."""
+    at = [i for i, x in enumerate(a) if x.endswith('=')].index(a.index('jid='))
+    real = [x for i, x in enumerate(a) if x != 'jid=' and not (x == '-o' and a[i + 1] == 'jid=')]
+    out = subprocess.run(['/bin/ps'] + real, capture_output=True, text=True).stdout
+    lines = out.splitlines()
+    if os.path.exists(FAKE + '/ps-names-twice'):
+        # A ps that prints a row for every time a PID is named in -p (some do; this machine's may not).
+        named = real[real.index('-p') + 1].split(',')
+        lines = [l for l in lines for _ in range(named.count(l.split()[0]))]
+    for line in lines:
+        f = line.split(None, at)
+        try:
+            env = open('/proc/%s/environ' % f[0], 'rb').read().split(b'\0')
+        except OSError:
+            env = []
+        root = next((e[9:].decode() for e in env if e.startswith(b'JAILROOT=')), None)
+        jid = next((1 + sorted(s['jails']).index(n) for n in s['jails'] if s['jails'][n]['path'] == root), 0)
+        if os.path.exists(FAKE + '/ps-jid'):
+            jid = int(open(FAKE + '/ps-jid').read())
+        print(' '.join(f[:at] + [str(jid)] + f[at:]))
+
+
 def ps(s, a):
     """ps -J JAIL: the daemon if it runs (the only process a test puts in a
     jail); every other form is the real ps."""
+    if 'jid=' in a:
+        return ps_jid(s, a)
     if '-J' not in a:
         os.execv('/bin/ps', ['ps'] + a)
     if fault('ps'):

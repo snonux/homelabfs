@@ -47,7 +47,7 @@ func (c *CatchUp) startTrims(ctx context.Context, a record.NormalAuthority, r *c
 		return fmt.Errorf("retention needs a stream with more or larger instances: %w", err)
 	}
 	c.transport.table.keepOlder()
-	c.looked(false)
+	c.looked(nil)
 	r.trims = &retentionGC{o: RetentionOptions{Stream: r.own.Stream(), Journal: c.roles.Journal, Backend: c.journals.backend, Intents: c.journals.backend, IntentDir: reclaimDirectory,
 		Leases: o.Leases, Exclusive: r.own.Exclusive, WindowFrames: o.WindowFrames, ReleaseTimeout: o.ReleaseTimeout, Records: o.Records},
 		self: c.self, repl: c.repl, sender: r.delivery.sender, src: r.own.OriginSource, generation: r.generation, checkpoints: c.transport.table.checkpoint, within: c.transport.table.within, found: c.transport.table.found, releases: r.release, room: c.releaseRoom(r)}
@@ -62,7 +62,9 @@ func (c *CatchUp) startTrims(ctx context.Context, a record.NormalAuthority, r *c
 func (c *CatchUp) releaseRoom(r *catchUpRound) func(gcTarget, func() error) error {
 	return func(target gcTarget, write func() error) error {
 		asked := func() error {
-			if err := c.roles.room.with(c.holdBut(target.stream)).release(context.Background()); err != nil {
+			room := c.roles.room.with(c.holdBut(target.stream))
+			room.by = c.heldBy(target.stream)
+			if err := room.release(context.Background()); err != nil {
 				return err
 			}
 			return write()
@@ -152,13 +154,14 @@ func (c *CatchUp) trimAll(ctx context.Context) {
 		c.recordTrim(r.own.Stream(), gcPass{err: fmt.Errorf("retention needs every earlier journal: %w", r.unknown)})
 		return
 	}
-	for _, target := range r.targets() {
+	targets := r.targets()
+	for _, target := range targets {
 		if ctx.Err() != nil || c.trimsStopped() {
 			return
 		}
 		c.recordTrim(target.stream, r.trims.passOn(ctx, target))
 	}
-	c.looked(true)
+	c.looked(targets)
 }
 
 func (c *CatchUp) runTrims(ctx context.Context) {

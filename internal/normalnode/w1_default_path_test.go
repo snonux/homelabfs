@@ -4,11 +4,9 @@ import (
 	"context"
 	"io/fs"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 // W1 default-path proof (docs/spec/Replication-protocol.md, "W1 wiring",
@@ -38,20 +36,6 @@ func controlListing(t *testing.T, dir string, incarnation string) []string {
 	return out
 }
 
-// settledGoroutines waits briefly for exiting goroutines and counts.
-func settledGoroutines() int {
-	n := runtime.NumGoroutine()
-	for range 50 {
-		time.Sleep(2 * time.Millisecond)
-		if m := runtime.NumGoroutine(); m == n {
-			return n
-		} else {
-			n = m
-		}
-	}
-	return n
-}
-
 // listing is the control directory every default-path case leaves.
 var listing = []string{"cluster.json", "incarnations", "incarnations/INCARNATION.json", "node.json"}
 
@@ -75,12 +59,12 @@ func TestW1DefaultPathUnchanged(t *testing.T) {
 	for _, c := range cases {
 		cfg, _ := setup(t)
 		c.configure(t, &cfg)
-		before := settledGoroutines()
+		mark := markGoroutines()
 		n, err := Start(context.Background(), cfg)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		during := settledGoroutines()
+		mark.want(t, c.extra, c.name+", started")
 		files := controlListing(t, cfg.ControlDir, n.lifetime.Identity().Incarnation.String())
 		if n.readiness != nil || n.formation != nil || n.promises != nil || n.transitions != nil {
 			t.Fatalf("%s: W1 state built: %+v", c.name, n)
@@ -88,11 +72,8 @@ func TestW1DefaultPathUnchanged(t *testing.T) {
 		if err := n.Close(); err != nil {
 			t.Fatal(err)
 		}
-		after := settledGoroutines()
-		t.Logf("%s: goroutines %d -> %d -> %d, files %q", c.name, before, during, after, files)
-		if during-before != c.extra || after != before {
-			t.Fatalf("%s: goroutines %d -> %d -> %d, want +%d and back", c.name, before, during, after, c.extra)
-		}
+		mark.want(t, 0, c.name+", closed")
+		t.Logf("%s: %d goroutines, files %q", c.name, c.extra, files)
 		if !slices.Equal(files, listing) {
 			t.Fatalf("%s: control directory %q, want %q", c.name, files, listing)
 		}

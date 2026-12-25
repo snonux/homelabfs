@@ -12,7 +12,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -23,7 +25,7 @@ func behindDoor(t *testing.T, barred func() error) (*faultFS, daemon, *Door) {
 	t.Helper()
 	root := newDisk(t, 1, vfs.Lose)
 	d := start(t, root, launch(nodeA, life1))
-	door, err := NewDoor(barred, &reservedAll{attempt: id(9), counter: 2})
+	door, err := NewDoor(barred, &reservedAll{attempt: id(9), counter: 2}, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,17 +37,17 @@ func behindDoor(t *testing.T, barred func() error) (*faultFS, daemon, *Door) {
 }
 
 func TestDoorNeedsAnEmergencyCheck(t *testing.T) {
-	if d, err := NewDoor(nil, &reservedAll{}); d != nil || !errors.Is(err, ErrInvalid) {
+	if d, err := NewDoor(nil, &reservedAll{}, time.Minute); d != nil || !errors.Is(err, ErrInvalid) {
 		t.Fatalf("%v, %v", d, err)
 	}
-	d, err := NewDoor(noEmergency, &reservedAll{attempt: id(9), counter: 2})
+	d, err := NewDoor(noEmergency, &reservedAll{attempt: id(9), counter: 2}, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := d.Open(Config{Closures: []Closure{{}}}, noEmergency); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("steps of nothing: %v", err)
 	}
-	if done, err := d.Shut(); err != nil {
+	if done, err := d.Shut(record.Hash{}); err != nil {
 		t.Fatalf("a failed Open keeps the door: %v", err)
 	} else {
 		done(false)
@@ -62,17 +64,17 @@ func TestDoorShut(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, installed := range []bool{false, true} {
-		done, err := door.Shut()
+		done, err := door.Shut(record.Hash{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err := askDoor(t, door, ask); !errors.Is(err, ErrInstalling) {
 			t.Fatalf("through a shut door: %v", err)
 		}
-		if _, err := door.Shut(); !errors.Is(err, ErrAsked) {
+		if _, err := door.Shut(record.Hash{}); !errors.Is(err, ErrOtherInstall) || errors.Is(err, ErrAsked) {
 			t.Fatalf("shut twice: %v", err)
 		}
-		if err := door.Open(Config{}, noEmergency); !errors.Is(err, ErrAsked) || door.node != d.node {
+		if err := door.Open(Config{}, noEmergency); !errors.Is(err, ErrOtherInstall) || door.node != d.node {
 			t.Fatalf("new steps behind a shut door: %v", err)
 		}
 		done(installed)
@@ -90,7 +92,7 @@ func TestDoorWhileAsked(t *testing.T) {
 	var shut, open error
 	_, d, door := behindDoor(t, func() error {
 		if calls++; calls == 3 { // after the step, before its answer goes out
-			_, shut = door.Shut()
+			_, shut = door.Shut(record.Hash{})
 			open = door.Open(Config{}, noEmergency)
 		}
 		return nil
@@ -155,20 +157,30 @@ func TestNobodyGoesRoundTheDoor(t *testing.T) {
 		"internal/emergency/hostreg/boot.go Install: Install of auth",
 		node + "node.go installAtStart: Install of repl",
 		node + "node.go startReplication: before of r",
-		node + "replication.go Install: installChanging",
+		node + "replication.go Install: install of r",
+		node + "replication.go install: installChanging",
 		node + "replication.go installChanging: before of r",
 		node + "replication.go installChanging: replaceLocked",
+		node + "replication.go installOwn: install of r",
 		node + "replication.go replaceLocked: Install of auth",
 		node + "serve.go InstallAuthority: Install of repl",
+		node + "stopped_gates.go beforeInstall: door.GiveUp",
+		node + "stopped_gates.go beforeInstall: door.GiveUpOwn",
 		node + "stopped_gates.go beforeInstall: door.Shut",
+		node + "stopped_gates.go beforeInstall: door.ShutOwn",
 		node + "stopped_gates.go held: participant.Look",
-		node + "takeover_start.go installOrHold: Install of repl",
+		node + "takeover_start.go EndSteps: door.End",
+		node + "takeover_start.go installOrHold: door.GiveUpOwn", // its own mark only
+		node + "takeover_start.go installOrHold: door.ShutOwn",   // to leave a mark; it opens again at once
+		node + "takeover_start.go installOrHold: installOwn of repl",
 		node + "takeover_start.go knowClosure: door.Open",
 		node + "takeover_start.go startTakeover: door",
+		node + "takeover_start.go startTakeover: door.KeepMarks",
 		node + "takeover_start.go startTakeover: participant.NewDoor",
 		node + "takeover_start.go startTakeover: participant.OpenStore",
 		node + "takeover_status.go shownAttempts: door.Asked", // for a person only
 		node + "transition_participant.go Install: installChanging",
+		"internal/recovery/participant/session.go reply: Ask", // for a session, which nobody serves before 6j
 		"internal/recovery/transition/install_local.go InstallLocal: Install of Authz",
 		"internal/replication/simtest/fence.go ReplayAuthority: Install of auth",
 		sim + "participant.NewDoor",
@@ -232,6 +244,21 @@ func doorUsers(name, path string) ([]string, error) {
 			}
 		}
 		if own {
+			ast.Inspect(d, func(x ast.Node) bool { // who asks, and who makes what asks
+				if c, ok := x.(*ast.CallExpr); ok {
+					switch f := c.Fun.(type) {
+					case *ast.SelectorExpr:
+						if f.Sel.Name == "Ask" || f.Sel.Name == "Serve" {
+							users = append(users, name+" "+in+": "+f.Sel.Name)
+						}
+					case *ast.Ident:
+						if f.Name == "NewSessions" {
+							users = append(users, name+" "+in+": "+f.Name)
+						}
+					}
+				}
+				return true
+			})
 			continue
 		}
 		add := func(what string) { users = append(users, name+" "+in+": "+what) }
@@ -252,7 +279,7 @@ func doorUsers(name, path string) ([]string, error) {
 				}
 			}
 			switch what := s.Sel.Name; {
-			case from == pkg && pkg != "" && slices.Contains([]string{"NewDoor", "Door", "OpenStore", "Look", "Refused"}, what):
+			case from == pkg && pkg != "" && slices.Contains([]string{"NewDoor", "Door", "OpenStore", "Look", "Refused", "NewSessions", "Sessions"}, what):
 				if what != "Door" || in != "a declaration" { // the field of a node
 					add("participant." + what)
 				}
@@ -266,8 +293,8 @@ func doorUsers(name, path string) ([]string, error) {
 				add(what)
 			case what == "before" && (from == "r" || from == "repl") && !strings.HasSuffix(name, "/client_checkpoint_streams.go"): // where r is a reader
 				add("before of " + from)
-			case what == "Install" && from == "repl":
-				add("Install of " + from)
+			case (what == "Install" || what == "install" || what == "installOwn") && (from == "repl" || from == "r"):
+				add(what + " of " + from)
 			}
 			return true
 		})
@@ -301,7 +328,7 @@ func TestDoorAsksBeforeItGetsSteps(t *testing.T) {
 		t.Fatalf("steps that nobody allowed: %v", err)
 	}
 	err := door.Open(Config{}, func() error {
-		if _, err := door.Shut(); !errors.Is(err, ErrAsked) {
+		if _, err := door.Shut(record.Hash{}); !errors.Is(err, ErrOtherInstall) {
 			t.Errorf("an install may begin meanwhile: %v", err)
 		}
 		return why

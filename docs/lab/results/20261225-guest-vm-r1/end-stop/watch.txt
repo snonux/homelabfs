@@ -1,0 +1,6 @@
+=== RUN   TestRealEnd
+    watch_freebsd_amd64_test.go:44:    0.002s launch: bhyve/1 hfs-test0 HOST BOOT 1278667000 89105 259564677197000
+    watch_freebsd_amd64_test.go:44:    0.021s ended=false runs=the first run taps=tap0:89105
+    watch_freebsd_amd64_test.go:44:    9.278s ended=true runs=none taps=
+--- PASS: TestRealEnd (12.39s)
+PASS

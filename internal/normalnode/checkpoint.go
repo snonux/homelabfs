@@ -741,13 +741,14 @@ func (e *checkpointEvidence) anchor(ctx context.Context, v ckpt.Stream) (uint64,
 }
 
 // Publish makes the captured checkpoint current, if the install it was
-// captured for still holds right before the pointer moves.
+// captured for still holds right before the pointer moves. The right of A is held until the
+// pointer is durable, so none moves after a takeover drained that right.
 func (e *checkpointEvidence) Publish(ctx context.Context, digest record.Hash, manifest []byte) error {
 	m, err := record.DecodeClosureCheckpoint(manifest)
 	if err != nil {
 		return err
 	}
-	c, err := e.store.Publish(ctx, m, func() error { return e.p.r.SnapshotCurrent(e.generation) }, e.claimArtifacts()...)
+	c, err := e.store.Publish(ctx, m, func() (func(), error) { return e.p.r.holdCurrent(e.generation) }, e.claimArtifacts()...)
 	if err != nil {
 		return err
 	}

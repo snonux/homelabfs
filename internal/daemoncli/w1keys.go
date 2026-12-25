@@ -269,6 +269,6 @@ func addServeHooks(config *admin.Config, c Config, node *normalnode.Node, snapsh
 		if c.AllOriginTakeover {
 			lag = notInstalledLag(node, lag)
 		}
-		config.ReplicationLag = watch.lag(lag)
+		config.ReplicationLag = markedLag(c.ControlDir, watch.lag(lag))
 	}
 }

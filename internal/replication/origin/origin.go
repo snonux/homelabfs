@@ -192,6 +192,7 @@ type Origin struct {
 	grants   map[record.NormalRef]*operation
 	barriers map[record.UUID]*barrierOp
 	blocked  error                 // set by block
+	bars     error                 // why no DECLINE is written either; set by block and gate
 	reported atomic.Pointer[error] // blocked, for readers that must not wait for mu
 	again    []*operation          // in doubt at the last Return: Resume sends them again
 	// forgotten is the newest cut of the operations that ForgetAnswered dropped, or nil.

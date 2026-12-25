@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"slices"
 
+	"git.buetow.org/homelabfs/internal/ctxlock"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
@@ -166,15 +167,23 @@ func (s *roleState) unwatch() {
 // Holds reports whether B's roles under the authority with hash ever kept a slot, or lost what
 // they kept.
 func (k *KeptPartners) Holds(hash record.Hash) bool {
+	held, _ := k.holdsWithin(context.Background(), hash)
+	return held
+}
+
+// holdsWithin is Holds for a caller that waits for a step of B no longer than ctx.
+func (k *KeptPartners) holdsWithin(ctx context.Context, hash record.Hash) (bool, error) {
 	k.mu.Lock()
 	p := k.kept[hash]
 	k.mu.Unlock()
 	if p == nil {
-		return false
+		return false, nil
 	}
-	p.lock.Lock()
+	if err := ctxlock.Lock(ctx, &p.lock); err != nil {
+		return false, err
+	}
 	defer p.lock.Unlock()
-	return p.Holds()
+	return p.Holds(), nil
 }
 
 // partnerLedger is the ledger of a node with B's roles for runs. Their acceptances are frames of
@@ -195,7 +204,11 @@ func (l partnerLedger) Preserve(ctx context.Context) ([]record.NormalRef, partic
 	if err != nil {
 		return nil, 0, err
 	}
-	if l.kept.Holds(hash) {
+	held, err := l.kept.holdsWithin(ctx, hash)
+	if err != nil {
+		return nil, 0, err
+	}
+	if held {
 		return refs, participant.RAMLost, nil
 	}
 	return refs, ram, nil

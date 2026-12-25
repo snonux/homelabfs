@@ -6,6 +6,7 @@ hosts only.
     python3 -B -m unittest discover -s tools/lab -p test_rk5_review.py -v
 """
 from pathlib import Path
+import hashlib
 import json
 import re
 import shutil
@@ -227,7 +228,13 @@ TK5_ROLLBACK = """rolled_back() {
 
 class OldPaths(unittest.TestCase):
     """The apply paths that the recorder does not take: the code of jail and serve is
-    main's but for the name, the usage and the one more key."""
+    main's but for the name, the usage, the one more key, and lines that a later review read."""
+
+    # nfs7-serve.sh: 168 more lines since vk5 (the watcher's canary): the proof before a signal, the guard that asks
+    # again, the dead-man's own lock, the launch. REVIEW-vk5.md (branch vk5-review-1) read them up to 70cd6a65; 81b121ac
+    # changed two places after it (no PID named twice, an if-then), run on FreeBSD 15.1 as nobody and as root. They
+    # are held by the hash of all of them in order: a line more, less or changed is red until somebody read it.
+    VK5_SERVE = 'fb402d7c03abe89c845e9d4d0a28bf7a45a2c8e9ef4fedc7a0894a32841b6956'
 
     def test_the_code_differs_only_there(self):
         def code(text):
@@ -235,7 +242,7 @@ class OldPaths(unittest.TestCase):
             return [l for l in text.splitlines() if l.strip() and not l.lstrip().startswith('#')]
         # nfs7-jail.sh: 12 more lines since tk5 (reviews of tk5, D1 and E5), all in rollback, each held below: it leaves
         # a jail whose path is another run's, and takes nothing after its own rollback came to its end.
-        for tool, lines in (('nfs7-jail.sh', 13), ('nfs7-client.sh', 1), ('nfs7-serve.sh', 5)):
+        for tool, lines in (('nfs7-jail.sh', 13), ('nfs7-client.sh', 1), ('nfs7-serve.sh', 173)):
             with self.subTest(tool):
                 p = subprocess.run(['git', '-C', str(ck.REPO), 'show', OldCheckout.BASE + ':tools/lab/' + tool], text=True, capture_output=True)
                 if p.returncode:
@@ -243,6 +250,9 @@ class OldPaths(unittest.TestCase):
                 old, new = code(p.stdout), code((HERE / tool).read_text())
                 more = [l for l in new if l not in old]
                 self.assertEqual(len(more), lines, more)
+                if tool == 'nfs7-serve.sh':
+                    self.assertEqual(hashlib.sha256('\n'.join(more).encode()).hexdigest(), self.VK5_SERVE, more)
+                    continue
                 for l in more:
                     if l not in TK5_ROLLBACK:
                         self.assertRegex(l, r'nfs7\|canary|MORE_|nfs_logical_bytes')

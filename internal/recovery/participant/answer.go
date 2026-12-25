@@ -46,6 +46,9 @@ type Request struct {
 	To      record.Launch
 	Trigger transition.Trigger
 	Closes  []Close
+	// Closure is what a message says of the first predecessor, zero if there was no message. It is no part of
+	// the request's identity. The Door compares it with what the node knows.
+	Closure record.UUID
 }
 
 func isStep(step uint16) bool { return step == StepGate || step == StepPreserve || hasPromise(step) }
@@ -88,6 +91,23 @@ func (r Request) check() error {
 		}
 	}
 	return nil
+}
+
+// own is the request with bytes of its own (C77). One that no message can carry is not copied: its answer,
+// which has these promises too, could not be stored either. It comes after check.
+func (r Request) own() (Request, error) {
+	size := 4 // as in a message
+	for _, c := range r.Closes {
+		size += len(c.Predecessor) + 4 + len(c.Promise)
+	}
+	if size > record.MaxStepCloses {
+		return Request{}, &Refusal{Reason: ReasonSize, Predecessor: r.Closes[0].Predecessor}
+	}
+	r.Closes = slices.Clone(r.Closes)
+	for i, c := range r.Closes {
+		r.Closes[i].Promise = bytes.Clone(c.Promise)
+	}
+	return r, nil
 }
 
 // digest names the whole request.

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	registry "git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/coord"
@@ -84,7 +85,7 @@ func asked(t *testing.T, etcd *reservedAll) (*faultFS, daemon, *Door) {
 	t.Helper()
 	root := newDisk(t, 1, vfs.Lose)
 	d := start(t, root, launch(nodeA, life1))
-	door, err := NewDoor(noEmergency, etcd)
+	door, err := NewDoor(noEmergency, etcd, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,11 +206,19 @@ func TestAnAskerWithoutTheRightLearnsNothing(t *testing.T) {
 		"fresh":    func(*testing.T, *faultFS, *daemon, *Door, Request) {},
 		"no steps": func(_ *testing.T, _ *faultFS, _ *daemon, door *Door, _ Request) { door.node = nil },
 		"installing": func(t *testing.T, _ *faultFS, _ *daemon, door *Door, _ Request) {
-			if _, err := door.Shut(); err != nil {
+			if _, err := door.Shut(record.Hash{}); err != nil {
 				t.Fatal(err)
 			}
 		},
-		"busy": func(_ *testing.T, _ *faultFS, d *daemon, _ *Door, _ Request) { d.node.busy <- struct{}{} },
+		"busy": func(t *testing.T, _ *faultFS, _ *daemon, door *Door, r Request) {
+			if _, err := door.place.enter(r.Key); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"an install waits": func(_ *testing.T, _ *faultFS, _ *daemon, door *Door, _ Request) {
+			now := time.Now()
+			door.place.marks[waiter{by: record.Hash{1}}] = mark{now, now.Add(time.Hour)}
+		},
 		"answered": func(t *testing.T, _ *faultFS, _ *daemon, door *Door, r Request) {
 			if _, err := askDoor(t, door, r); err != nil {
 				t.Fatal(err)
@@ -313,7 +322,7 @@ func TestTheStepsGoOnWithoutEtcd(t *testing.T) {
 		t.Fatalf("the next launch of the controller: %v", err)
 	}
 
-	again, err := NewDoor(noEmergency, etcd)
+	again, err := NewDoor(noEmergency, etcd, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +398,7 @@ func TestInvalidBeforeEtcd(t *testing.T) {
 	if err := door.askers.may(t.Context(), requestTo(t, StepGate, launch(nodeA, life1)), nil); !errors.Is(err, errNotController) {
 		t.Fatalf("an attempt that nobody has shown: %v", err)
 	}
-	if _, err := NewDoor(noEmergency, nil); !errors.Is(err, ErrInvalid) {
+	if _, err := NewDoor(noEmergency, nil, time.Minute); !errors.Is(err, ErrInvalid) {
 		t.Fatal(err)
 	}
 	r = requestTo(t, StepGate, launch(nodeA, life1))

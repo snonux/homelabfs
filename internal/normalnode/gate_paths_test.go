@@ -206,7 +206,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			// K1: it asks only whether the right is gone, and then stops A's own origin, which takes
 			// rights away and gives none. It steps nothing of the stream.
 			"run_own.go roleState.stopOwnOrigin: serial.stopped",
-			"serving_gate.go Replication.gateStopped: serial.stopped",
+			"serving_gate.go Replication.gateRight: serial.enter",
 			"serving_gate.go roleState.takeGate: serial.gate",
 			"slot_holder.go Replication.SlotWait: machine.Unfinished",
 			"slot_holder.go Replication.SlotWait: serial.stopped",

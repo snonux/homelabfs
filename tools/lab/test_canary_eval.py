@@ -11,6 +11,7 @@ import json
 import os
 import random
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -54,10 +55,17 @@ def smoke_line(workload, **more):
     return 'PROGRESS %s 1 x ok 0.1\nRESULT %s\n' % (workload, json.dumps(dict(more, workload=workload, ok=True), sort_keys=True))
 
 
-def minutes(rss=lambda at: 100 << 20, serving=lambda at: True):
+def daemon_at(at):
+    """F1 and F3 each end the daemon and start a new one: its PID and its start time, as ps prints it."""
+    n = sum(at > STEP_AT[f] for f in ('F1', 'F3'))
+    return {'daemon_pid': 4100 + n, 'daemon_started': 'Thu Dec 24 0%d:20:00 2026' % n}
+
+
+def minutes(rss=lambda at: 100 << 20, serving=lambda at: True, daemon=daemon_at):
     begin, end, f3 = STEP_AT['watch'], STEP_AT['stop-workload'], STEP_AT['F3']
-    rows = [{'at': iso(at), 'rss_bytes': rss(at), 'swap_bytes': 0, 'history_operations': 2000 + min(at, 12600) // 20,
-             'dataset_used_bytes': 1 << 30, 'serving': serving(at), 'heartbeat': True}
+    rows = [{**daemon(at), 'at': iso(at), 'rss_bytes': rss(at), 'swap_bytes': 0, 'history_operations': 2000 + min(at, 12600) // 20,
+             'dataset_used_bytes': 1 << 30, 'serving': serving(at), 'heartbeat': True, 'guard': True,
+             'swap_total_bytes': 2 << 30, 'swap_out_pages': 0, 'free_bytes': 3 << 30, 'inactive_bytes': 1 << 30, 'laundry_bytes': 0}
             for at in range(begin + 60, end + 1, 60) if not f3 < at < f3 + FAILURE_TAKES['F3']]  # the watcher pauses in F3
     return ''.join(dump(r) for r in rows) + dump({'end': iso(end), 'minutes': len(rows), 'run': RUN})
 
@@ -87,6 +95,15 @@ def kernel_log(more=None, zone='+0000', end='END\n'):
     return ''.join('%s rocky kernel: %s\n' % (iso(at).replace('Z', zone), text) for at, text in rows) + end
 
 
+PACE = 2400  # the plan's pace of this run: its seven rounds lie up to 6,000 s apart
+
+
+def taken_line(ev, name, run=None):
+    """The driver's line for a file that it takes now: state-before in `check`, the others in `cleanup`."""
+    at = STEP_AT['check' if name == 'state-before.json' else 'cleanup'] + 10
+    return '%s %s %s  %s\n' % (iso(at), run or RUN, hashlib.sha256((ev / name).read_bytes()).hexdigest(), name)
+
+
 def build(top, played=True):
     """A whole good run below top: the volume, the log outside it, and evidence/.
     played=False: the workload runs by the real clock, at another time than the journal's."""
@@ -95,12 +112,12 @@ def build(top, played=True):
     for d in (top / 'volume', log.parent, ev / 'reviewed', ev / 'smoke', ev / 'workload', ev / 'watcher', ev / 'failures', ev / 'client'):
         d.mkdir(parents=True)
     artifact = b'#!/bin/sh\n# the reviewed tool\n'
-    plan = dump({'run': RUN, 'binary_sha256': 'ab' * 32, 'min_rounds': sum(ROUNDS), 'watch_hours': 3, 'artifacts': {'canary-window.sh': hashlib.sha256(artifact).hexdigest()}})
+    plan = dump({'run': RUN, 'binary_sha256': 'ab' * 32, 'min_rounds': sum(ROUNDS), 'watch_hours': 3, 'pace_seconds': PACE, 'artifacts': {'canary-window.sh': hashlib.sha256(artifact).hexdigest()}})
     state = dump({'vms': ['rocky'], 'datasets': ['zroot/a'], 'listeners': ['tcp 22'], 'pf_rules': ['block all']})
     basic = '5f' * 32
     files = {'plan.json': plan, 'plan.sha256': '%s  plan.json\n' % hashlib.sha256(plan.encode()).hexdigest(),
              'nfs-status.json': dump({'serving': True, 'binary_sha256': 'ab' * 32, 'logical_bytes': ce.LOGICAL}),
-             'journal': journal(), 'driver.log': 'RESULT DONE\n', 'state-before.json': state, 'state-after.json': state,
+             'journal': journal(), 'driver.log': 'RESULT PASS canary %s\n' % RUN, 'state-before.json': state, 'state-after.json': state,
              'clocks.json': dump({'run': RUN, 'f3_seconds': 1, 'rocky_seconds': -2}),
              'smoke/use.json': dump({'run': RUN, 'before': 12, 'after': 700}), 'watcher/minutes.jsonl': minutes(),
              'client/kernel.log': kernel_log(),
@@ -118,6 +135,7 @@ def build(top, played=True):
     files['workload/check-final.out'] = client(top, log, 'check', at=at['final'])[1]
     for name, text in files.items():
         (ev / name).write_text(text)
+    (ev / 'taken.list').write_text(''.join(taken_line(ev, name) for name in ce.taken_names()))
     (ev / 'reviewed' / 'canary-window.sh').write_bytes(artifact)
     shutil.copy(log, ev / 'workload' / 'acks.log')
     shutil.copy(str(log) + '.run', ev / 'workload' / 'acks.log.run')
@@ -169,7 +187,11 @@ class Whole(unittest.TestCase):
         ce.write_sums(self.ev)
 
     def put(self, name, text, seal=True):
+        """The run made this file so: the driver's line in taken.list is of these bytes."""
         (self.ev / name).write_text(text)
+        if name in ce.taken_names():
+            lines = [x for x in (self.ev / 'taken.list').read_text().splitlines(keepends=True) if not x.endswith('  %s\n' % name)]
+            (self.ev / 'taken.list').write_text(''.join(lines) + taken_line(self.ev, name))
         if seal:
             self.seal()
 
@@ -260,7 +282,8 @@ class Good(Whole):
         for name in self.names():
             self.assertTrue(any(Path(name).match(pattern(p)) and name.count('/') == p.count('/') for p in listed), name)
         for p in listed:
-            self.assertTrue(any(Path(name).match(pattern(p)) for name in self.names()), p)
+            if p not in ce.OPTIONAL:  # there only if the watcher wrote them
+                self.assertTrue(any(Path(name).match(pattern(p)) for name in self.names()), p)
         self.assertEqual({line.split()[1] for line in out.getvalue().splitlines()}, {'CN4', 'CN5', 'CN6', 'CN7', 'CN8'})
 
     def test_a_report_may_be_added(self):
@@ -532,7 +555,8 @@ class Lost(Whole):
 
     def slow(self, name, seconds):
         lines = (self.ev / 'workload' / name).read_text().splitlines(keepends=True)
-        self.put('workload/' + name, ''.join(lines[:-1]) + 'PROGRESS paced 999 read-direct ok %.1f\n' % (seconds * 1000) + lines[-1])
+        # in the place of the last operation: the RESULT tells how many lines there are (review uk5, E8)
+        self.put('workload/' + name, ''.join(lines[:-2]) + 'PROGRESS paced 999 read-direct ok %.1f\n' % (seconds * 1000) + lines[-1])
 
     def test_the_wait_of_each_operation(self):
         """Review uk5, E6. The first lifetime ran before every failure: 60 s. The second ran from
@@ -540,17 +564,125 @@ class Lost(Whole):
         self.slow('paced-01.out', 60)
         self.assertVerdict(ce.PASS)
         self.slow('paced-01.out', 61)
-        self.assertVerdict(ce.FAIL, 'workload', 'operation 999 (read-direct) took 61 s; the limit is 60 s and 0 s of planned failures')
+        self.assertVerdict(ce.FAIL, 'workload', 'operation 999 (read-direct) took 61 s; the limit is 60 s and 0 s of a planned failure')
         self.setUp()
         self.change('workload/paced-02.out', lambda r: r.update(began=T0 + STEP_AT['F1'] + 100))  # 85 s of F1 lie in it
         self.slow('paced-02.out', 145)
         self.assertVerdict(ce.PASS)
         self.slow('paced-02.out', 146)
-        self.assertVerdict(ce.FAIL, 'workload', 'took 146 s; the limit is 60 s and 85 s of planned failures')
+        self.assertVerdict(ce.FAIL, 'workload', 'took 146 s; the limit is 60 s and 85 s of a planned failure')
         self.setUp()
         text = (self.ev / 'workload' / 'paced-01.out').read_text()
         self.put('workload/paced-01.out', text.replace(' ok ', ' ok x', 1))
         self.assertVerdict(ce.INCONCLUSIVE, 'workload', 'an operation without its time')
+
+    def test_names_that_no_run_has(self):
+        """Review uk5, E8: a file that nobody knows is never judged, so it is a gap."""
+        for name in ('workload/check-final-1.out', 'notes.txt', 'smoke/other.out', 'failures/F4.json', 'workload/paced-1.out', 'watcher/x'):
+            with self.subTest(name=name):
+                self.put(name, 'x\n')
+                self.assertVerdict(ce.INCONCLUSIVE, 'files', '%s is no file of a run' % name)
+                (self.ev / name).unlink()
+        for name in ce.OPTIONAL:
+            self.put(name, '%s the end time 1 is over\n' % iso(3000))
+        v = self.verdict()
+        self.assertEqual(v['parts']['files']['inconclusive'], [])
+
+    def test_every_file_is_tied_to_its_run(self):
+        """Review uk5, E9: the smoke, the states, nfs-status.json, the daemon's log and the metrics name no
+        run and no time. The driver's taken.list does it for them."""
+        self.assertEqual(len(ce.taken_names()), 14)
+        whole = (self.ev / 'taken.list').read_text()
+        for name in ce.taken_names():
+            with self.subTest(name=name):
+                line = taken_line(self.ev, name)
+                self.put('taken.list', whole.replace(line, ''))
+                self.assertVerdict(ce.INCONCLUSIVE, 'journal', '%s is not in taken.list' % name)
+                self.put('taken.list', whole.replace(line, taken_line(self.ev, name, 'canary-20250101-r9')))
+                self.assertVerdict(ce.INCONCLUSIVE, 'journal', 'taken.list: %s was taken in run canary-20250101-r9' % name)
+                self.put('taken.list', whole.replace(line, line.replace(iso(STEP_AT['check' if name == 'state-before.json' else 'cleanup'] + 10), iso(-3600))))
+                self.assertVerdict(ce.INCONCLUSIVE, 'journal', 'taken.list: %s was not taken between' % name)
+                self.put('taken.list', whole)
+                text = (self.ev / name).read_text()
+                (self.ev / name).write_text(text + '\n' if name.endswith(('.log', '.prom')) else text.replace('}', ' }', 1))
+                self.seal()  # the same content to every part that reads it, but not the bytes that were taken
+                self.assertVerdict(ce.INCONCLUSIVE, 'journal', '%s is not the file that the driver took' % name)
+                (self.ev / name).write_text(text)
+                self.seal()
+        self.assertVerdict(ce.PASS)
+        self.put('taken.list', whole.replace(taken_line(self.ev, 'state-before.json'), taken_line(self.ev, 'state-before.json').replace(
+            iso(STEP_AT['check'] + 10), iso(STEP_AT['cleanup'] + 10))))  # the state "before" was read at the end
+        self.assertVerdict(ce.INCONCLUSIVE, 'journal', 'state-before.json was not taken between check and check')
+        for bad in (whole + whole.splitlines(keepends=True)[0], whole[:-1], whole.replace('  ', ' ', 1), ''):
+            self.put('taken.list', bad)
+            self.assertVerdict(ce.INCONCLUSIVE, 'journal')
+
+    def test_no_verdict_has_a_status_of_its_own(self):
+        """Review uk5, second look: Python's own status 1 reads as FAIL. Output that cannot be written and a
+        missing module are status 5."""
+        tool = str(Path(ce.__file__))
+        for target in ('/dev/full',):
+            with open(target, 'w') as full:
+                p = subprocess.run([sys.executable, '-B', tool, 'evaluate', str(self.ev)], stdout=full, stderr=subprocess.PIPE, text=True)
+            self.assertEqual((p.returncode, p.stderr), (5, 'NOT RUN the output could not be written: No space left on device; no verdict\n'))
+        p = subprocess.Popen([sys.executable, '-B', tool, 'evaluate', str(self.ev), '--json'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        p.stdout.close()  # the reader is gone before the first byte
+        self.assertEqual(p.wait(), 5, p.stderr.read())
+        p.stderr.close()
+        alone = self.top / 'alone'
+        alone.mkdir()
+        shutil.copy(tool, alone / 'canary_eval.py')
+        p = subprocess.run([sys.executable, '-B', str(alone / 'canary_eval.py'), 'evaluate', str(self.ev)], capture_output=True, text=True)
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (5, '', 'NOT RUN ModuleNotFoundError: canary_eval.py lacks a module; no verdict\n'))
+        p = subprocess.run([sys.executable, '-B', tool, 'evaluate', str(self.ev)], capture_output=True, text=True)
+        self.assertEqual((p.returncode, p.stdout.splitlines()[-1]), (0, 'RESULT PASS'))
+        with mock.patch.object(ce.os, 'open', side_effect=PermissionError(13, 'Permission denied')):
+            (self.ev / 'SHA256SUMS').unlink()
+            out = io.StringIO()
+            self.assertEqual((ce.main(['sums', str(self.ev)], out), out.getvalue()), (2, 'REFUSED SHA256SUMS cannot be written: Permission denied\n'))
+
+    def test_only_result_pass_is_good_in_the_drivers_log(self):
+        for last, want in (('RESULT PASS canary %s\n' % RUN, ce.PASS), ('RESULT FAIL final-check %s\n' % RUN, ce.INCONCLUSIVE), ('RESULT DONE\n', ce.INCONCLUSIVE),
+                           ('RESULT PASS %s 13 steps\n' % RUN, ce.PASS), ('done\n', ce.INCONCLUSIVE)):
+            self.put('driver.log', 'line\n' + last)
+            self.assertVerdict(want)
+
+    def test_the_drivers_log_is_of_this_run_alone(self):
+        """Review vk5, W11: driver.log is in no list with its run. Its last line names the plan's run, and no
+        line names another."""
+        for text, why in (('RESULT PASS canary\n', 'its last line does not name it'), ('RESULT PASS canary-20250101-r9\n', 'canary-20250101-r9'),
+                          ('%s: start\ncanary-20250101-r9: start\nRESULT PASS canary %s\n' % (RUN, RUN), 'canary-20250101-r9'),
+                          ('RESULT PASS canary %s0\n' % RUN, RUN + '0')):
+            with self.subTest(text=text):
+                self.put('driver.log', text)
+                self.assertVerdict(ce.INCONCLUSIVE, 'journal', 'driver.log is not of run %s alone: %s' % (RUN, why))
+
+    def test_files_beside_the_reviewed_copies_and_files_taken_and_left_out(self):
+        """Review vk5, W11."""
+        (self.ev / 'reviewed' / 'notes.txt').write_text('x\n')
+        self.seal()
+        self.assertVerdict(ce.INCONCLUSIVE, 'plan', 'reviewed/notes.txt is no artifact of the plan')
+        (self.ev / 'reviewed' / 'notes.txt').unlink()
+        text = (self.ev / 'taken.list').read_text()
+        self.put('taken.list', text + text.splitlines()[0].split('  ')[0] + '  smoke/basic-1.out\n')
+        self.assertVerdict(ce.INCONCLUSIVE, 'journal', 'taken.list: smoke/basic-1.out was taken and is not in the evidence')
+
+    def test_a_part_shows_twenty_reasons_of_a_kind(self):
+        """Review vk5, W12: the same reason once with its number, twenty of a kind, and how many more."""
+        self.put('watcher/minutes.jsonl', 'x\n' * 5000)
+        v = self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'watcher/minutes.jsonl is no JSON: cut or changed (5000 times)')
+        self.assertEqual(len(v['parts']['watcher']['inconclusive']), 2)
+        self.put('watcher/minutes.jsonl', ''.join(dump({'at': iso(3000 + i), 'rss_bytes': 'x'}) for i in range(5000)))  # each line its own reason
+        v = self.assertVerdict(ce.INCONCLUSIVE, 'watcher', ' more of this kind in this part are not shown')
+        self.assertEqual(len(v['parts']['watcher']['inconclusive']), 21)
+        self.assertRegex(v['parts']['watcher']['inconclusive'][-1], r'^\d{4} more of this kind')
+        self.assertLess(len(self.run_eval()[1]), 8000)
+        self.assertEqual(ce.shown(['a', 'b', 'a', 'a']), ['a (3 times)', 'b'])
+        c = ce.Part()
+        for i in range(30):
+            c.fail('lost %d' % i)
+            c.gap('gap')
+        self.assertEqual((len(ce.shown(c.fails)), ce.shown(c.fails)[-1], ce.shown(c.gaps)), (21, '10 more of this kind in this part are not shown', ['gap (30 times)']))
 
     def test_a_crash_is_no_verdict(self):
         """Review uk5, E7: status 1 means FAIL. In a part it is a gap; outside every part status 4."""
@@ -563,22 +695,48 @@ class Lost(Whole):
     def test_one_skipped_round_in_fifty_and_never_three_in_a_row(self):
         """Paul, 2026-12-25. The run of the tests has 7 rounds: one skipped is more than one in fifty."""
         self.skip(2, 1)
-        self.assertVerdict(ce.INCONCLUSIVE, 'workload', '1 rounds were skipped outside a planned failure and 7 run: more than one in 50')
+        self.assertVerdict(ce.INCONCLUSIVE, 'workload', '1 rounds were skipped that no planned failure explains, and 7 run: more than one in 50')
         with mock.patch.object(ce, 'SKIPPED_PART', 7):
             self.assertVerdict(ce.PASS)
             self.setUp()
             self.skip(2, 3)
-            self.assertVerdict(ce.INCONCLUSIVE, 'workload', '3 rounds in a row were skipped outside a planned failure')
+            self.assertVerdict(ce.INCONCLUSIVE, 'workload', '3 rounds in a row were skipped that no planned failure explains')
 
     def test_rounds_skipped_behind_a_planned_failure_are_explained(self):
-        """A round that a failure held ends late: the rounds whose time passed meanwhile are not counted."""
+        """A round that a failure held ends late: the rounds whose time passed meanwhile are not counted,
+        as many as the failure's own seconds make at the plan's pace, and one more (review uk5, E10)."""
         self.round_took(170, STEP_AT['F1'] - 20)
-        self.skip(2, 5)
+        self.skip(2, 1)  # F1 took 190 s with the clocks' 5 s on both sides; the pace is 2,400 s: one
         self.assertVerdict(ce.PASS)
+        self.setUp()
+        self.round_took(170, STEP_AT['F1'] - 20)
+        self.skip(2, 2)
+        self.assertVerdict(ce.INCONCLUSIVE, 'workload', '1 rounds were skipped that no planned failure explains')
         self.setUp()
         self.round_took(30, STEP_AT['F1'] - 40)
         self.skip(2, 1)
-        self.assertVerdict(ce.INCONCLUSIVE, 'workload', '1 rounds were skipped outside a planned failure')
+        self.assertVerdict(ce.INCONCLUSIVE, 'workload', '1 rounds were skipped that no planned failure explains')
+        ev = ce.Evidence(self.ev)
+        held = (T0 + STEP_AT['F1'] + 10, T0 + STEP_AT['F1'] + 20)
+        for n, want in ((4, []), (5, ['1 rounds were skipped that no planned failure explains, and 20 run: more than one in 50'])):
+            c = ce.Part()
+            ce.skipped(ev, c, {'skips': [(n, held)], 'rounds': [0] * 20}, None, 60)  # 190 s at 60 s: three, and one more
+            self.assertEqual(c.gaps, want)
+
+    def test_no_round_for_a_long_time(self):
+        """Review uk5, E10: between two lifetimes nothing counts as skipped. The plan names the pace; three
+        rounds' time without one, outside the planned failures, is too long."""
+        self.assertVerdict(ce.PASS)
+        self.change('plan.json', lambda r: r.update(pace_seconds=1900))
+        (self.ev / 'plan.sha256').write_text('%s  plan.json\n' % hashlib.sha256((self.ev / 'plan.json').read_bytes()).hexdigest())
+        self.seal()
+        v = self.assertVerdict(ce.INCONCLUSIVE, 'workload', 'no round began for 5')
+        self.assertEqual(len(v['parts']['workload']['inconclusive']), 1, v['parts']['workload'])
+        for bad in (0, 3601, None, '300', 300.0, True):
+            self.change('plan.json', lambda r: r.update(pace_seconds=bad))
+            (self.ev / 'plan.sha256').write_text('%s  plan.json\n' % hashlib.sha256((self.ev / 'plan.json').read_bytes()).hexdigest())
+            self.seal()
+            self.assertVerdict(ce.INCONCLUSIVE, 'plan', 'plan.json: pace_seconds, the time from one round to the next, is no number from 1 to 3600')
 
     def test_the_last_lifetime_saw_the_whole_log(self):
         self.change('workload/paced-02.out', lambda r: r.update(rounds=r['rounds'] - 1))
@@ -618,8 +776,10 @@ class Steps(Whole):
         for i, step in enumerate(ce.STEPS):
             with self.subTest(step=step):
                 self.put('journal', journal(ce.STEPS[:i] + ce.STEPS[i + 1:]))
-                v = self.verdict()  # without a planned failure's time the client's wait in it is not known to be excused
-                self.assertEqual(v['verdict'], ce.INCONCLUSIVE, v)
+                v = self.verdict()
+                # A planned failure that the journal does not have never began: it excuses nothing (review uk5, E12),
+                # so the daemon that was away in it is a FAIL.
+                self.assertIn(v['verdict'], (ce.INCONCLUSIVE, ce.FAIL) if step in ce.PLANNED else (ce.INCONCLUSIVE,), v)
                 self.assertIn('journal: step %s is missing' % step, v['parts']['journal']['inconclusive'])
                 self.put('journal', journal(rc=lambda s: 1 if s == step else 0))
                 self.assertVerdict(ce.INCONCLUSIVE, 'journal', 'step %s ended with rc=1' % step)
@@ -692,7 +852,7 @@ class Watcher(Whole):
         self.put_rows(rows)
 
     def test_the_limits(self):
-        for values, why in (({'rss_bytes': 512 << 20}, 'memory'), ({'swap_bytes': 1}, 'swap'), ({'history_operations': 13108}, 'history'),
+        for values, why in (({'rss_bytes': 512 << 20}, 'memory'), ({'history_operations': 13108}, 'history'),
                             ({'dataset_used_bytes': (2560 << 20) + 1}, 'dataset'), ({'serving': False}, 'not serving'),
                             ({'heartbeat': False}, 'not serving, or no heartbeat')):
             with self.subTest(why=why):
@@ -707,10 +867,10 @@ class Watcher(Whole):
         self.with_row(STEP_AT['F1'] + 60, **away)
         self.assertVerdict(ce.PASS)
         self.with_row(3000, **away)
-        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'no number')
+        self.assertVerdict(ce.FAIL, 'watcher', 'not serving')  # no daemon, and no planned failure (was hidden by the nulls: E11)
         self.put('watcher/minutes.jsonl', minutes())
-        self.with_row(STEP_AT['F1'] + 60, serving=False, heartbeat=False, swap_bytes=4096)  # a limit holds there too
-        self.assertVerdict(ce.FAIL, 'watcher', 'swap')
+        self.with_row(STEP_AT['F1'] + 60, serving=False, heartbeat=False, rss_bytes=600 << 20)  # a limit holds there too
+        self.assertVerdict(ce.FAIL, 'watcher', 'memory')
 
     def test_a_gap_of_more_than_three_minutes(self):
         rows = self.rows()
@@ -740,7 +900,8 @@ class Watcher(Whole):
                                  ('a field more', [dict(rows[0], more=1)] + rows[1:], True),
                                  ('a number as text', [dict(rows[0], rss_bytes='1')] + rows[1:], True),
                                  ('a flag as number', [dict(rows[0], serving=1)] + rows[1:], True),
-                                 ('NaN', [dict(rows[0], rss_bytes=float('nan'))] + rows[1:], True),
+                                 ('a start time as a number', [dict(rows[0], daemon_started=5)] + rows[1:], True),
+                                 ('the heartbeat not read', [dict(rows[0], heartbeat=None)] + rows[1:], True),
                                  ('no time', [dict(rows[0], at='soon')] + rows[1:], True)):
             with self.subTest(what=what):
                 self.put_rows([dict(r) for r in bad], count)
@@ -749,9 +910,139 @@ class Watcher(Whole):
     def test_a_bad_line_does_not_hide_a_broken_limit_after_it(self):
         rows = self.rows()
         rows[0]['at'] = 'soon'
-        rows[40]['swap_bytes'] = 1
+        rows[40]['rss_bytes'] = 600 << 20
         self.put_rows(rows)
-        self.assertVerdict(ce.FAIL, 'watcher', 'swap')
+        self.assertVerdict(ce.FAIL, 'watcher', 'memory')
+
+    def test_the_hosts_swap_is_inconclusive_not_fail(self):
+        """The operator, 2026-12-25: f3's swap fills with Rocky's VM up; the watcher ends the canary at 75%.
+        That is the host, not HomelabFS: INCONCLUSIVE, unless something else failed."""
+        gib = 1 << 30
+        self.with_row(3000, swap_bytes=gib - 1)  # under 50% of 2 GiB: nothing
+        v = self.assertVerdict(ce.PASS)
+        self.assertIn('host swap: 0 bytes at %s, 0 at %s, 0 bytes an hour; the most %d of %d' % (iso(1860), iso(12600), gib - 1, 2 * gib), v['notes'])
+        self.with_row(3000, swap_bytes=gib)  # 50%: said
+        v = self.assertVerdict(ce.PASS)
+        self.assertIn('host: swap at 50%% or more from %s: %d of %d bytes' % (iso(3000), gib, 2 * gib), v['notes'])
+        self.with_row(3000, swap_bytes=gib + gib // 2 - 1)
+        self.assertVerdict(ce.PASS)
+        self.with_row(3000, swap_bytes=gib + gib // 2)  # 75%
+        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'host: swap at 75%% or more from %s' % iso(3000))
+        self.with_row(3060, rss_bytes=600 << 20)  # something else failed
+        self.assertVerdict(ce.FAIL, 'watcher', 'memory')
+
+    def test_the_growth_of_swap_is_said(self):
+        rows = self.rows()
+        for i, r in enumerate(rows[:-1]):
+            r['swap_bytes'] = i * 1000000
+        self.put_rows(rows)
+        v = self.assertVerdict(ce.PASS)
+        self.assertTrue(any(n.startswith('host swap: 0 bytes at') and n.split(', ')[2] == '56983240 bytes an hour; the most 170000000 of 2147483648' for n in v['notes']), v['notes'])
+        self.assertIn('NOTE host swap: ', self.run_eval()[1])
+
+    def test_pages_going_out_with_little_free(self):
+        low = dict(swap_out_pages=10, free_bytes=(1 << 30) - 1)
+        for n, want in ((4, ce.PASS), (5, ce.INCONCLUSIVE)):  # five lines a minute apart
+            self.put('watcher/minutes.jsonl', minutes(), seal=False)
+            for i in range(n):
+                self.with_row(3000 + 60 * i, **low)
+            v = self.assertVerdict(want)
+        self.assertIn('host: pages went out to swap from 240 s before %s on, with under 1073741824 bytes free' % iso(3240), v['parts']['watcher']['inconclusive'])
+        for values in (dict(low, swap_out_pages=0), dict(low, free_bytes=1 << 30)):  # one minute without: not steady
+            self.put('watcher/minutes.jsonl', minutes(), seal=False)
+            for i in range(9):
+                self.with_row(3000 + 60 * i, **(values if i == 4 else low))
+            self.assertVerdict(ce.PASS)
+
+    def test_lines_with_a_value_that_was_not_read_have_a_limit(self):
+        """D40, as the operator set it on 2026-12-25 (review vk5, W15): null is "not read", and its line has no heartbeat.
+        Such a line is excused at most once in fifty lines, all values together, and never twice in a row."""
+        keys = ('swap_bytes', 'swap_total_bytes', 'swap_out_pages', 'free_bytes', 'inactive_bytes', 'laundry_bytes', 'rss_bytes', 'serving',
+                'history_operations', 'dataset_used_bytes', 'daemon_pid', 'daemon_started')
+        for key in keys:
+            with self.subTest(key=key):
+                self.put('watcher/minutes.jsonl', minutes(), seal=False)
+                for at in (3000, 4200, 6000):  # 3 of 171 lines, none beside another
+                    self.with_row(at, heartbeat=False, **{key: None})
+                self.assertVerdict(ce.PASS)
+                self.with_row(3060, heartbeat=False, **{key: None})
+                self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'watcher: 2 lines in a row with a value that was not read, at %s (%s); never 2' % (iso(3060), key))
+        self.put('watcher/minutes.jsonl', minutes(), seal=False)
+        for n, key in enumerate(keys[:4]):  # four lines, each with another value: counted together
+            self.with_row(3000 + 600 * n, heartbeat=False, **{key: None})
+        v = self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'watcher: a value was not read in 4 of 171 lines; at most one in 50, all values together')
+        self.assertEqual(len(v['parts']['watcher']['inconclusive']), 1)
+        self.put('watcher/minutes.jsonl', minutes(), seal=False)
+        self.with_row(3000, heartbeat=False, swap_bytes=None)
+        self.with_row(3060, heartbeat=False, rss_bytes=None)  # two in a row, of two values
+        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', '2 lines in a row with a value that was not read')
+        self.put('watcher/minutes.jsonl', minutes(), seal=False)
+        for at in range(STEP_AT['F1'] + 60, STEP_AT['F1'] + 240, 60):  # what the daemon says, while F1 holds it: not counted
+            self.with_row(at, heartbeat=False, serving=False, rss_bytes=None, history_operations=None, daemon_pid=None, daemon_started=None)
+        self.assertVerdict(ce.PASS)
+        for at in range(STEP_AT['F1'] + 60, STEP_AT['F1'] + 240, 60):  # the host's own are counted there too
+            self.with_row(at, swap_bytes=None)
+        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'lines in a row with a value that was not read')
+
+    def test_the_last_line_of_a_run_that_the_watcher_ended(self):
+        """Review vk5, W13: the look that ends the run writes a line with every value and no heartbeat. The
+        reason in watcher/ended decides, not that line; a line that says "not serving" is a FAIL all the same."""
+        at = STEP_AT['F1'] - 600
+        rows = [r for r in self.rows()[:-1] if ce.seconds(r['at'], '') - T0 <= at]
+        rows[-1].update(heartbeat=False)
+        end = {'end': iso(at + 5), 'minutes': len(rows), 'run': RUN}
+        for reason, verdict in (('host: swap 1717986919 of 2147483648 bytes in use, 75% or more', ce.INCONCLUSIVE), ('the end time 1 is over', ce.INCONCLUSIVE),
+                                ('memory 629145600 bytes, the limit is 536870912', ce.FAIL)):
+            with self.subTest(reason=reason):
+                (self.ev / 'watcher/ended').write_text('%s %s\n' % (iso(at + 2), reason))
+                self.put_rows(rows + [end], count=False)
+                v = self.verdict()
+                self.assertEqual([x for x in self.reasons(v, 'fail') if 'heartbeat' in x], [])
+                self.assertEqual(v['parts']['watcher']['verdict'], verdict, v['parts']['watcher'])
+        rows[-1].update(serving=False)
+        self.put_rows(rows + [end], count=False)
+        self.assertIn('watcher at %s: not serving, or no heartbeat, outside a planned failure' % iso(at), self.reasons(self.verdict(), 'fail'))
+        rows[-1].update(serving=True)
+        (self.ev / 'watcher/ended').write_text('%s the end time 1 is over\n' % iso(at - 3000))  # a time long before the last line (review vk5, X6)
+        rows[-2].update(heartbeat=False)
+        self.put_rows(rows + [end], count=False)
+        self.assertEqual([x for x in self.reasons(self.verdict(), 'fail') if 'heartbeat' in x],
+                         ['watcher at %s: not serving, or no heartbeat, outside a planned failure' % rows[-2]['at']])
+        rows[-2].update(heartbeat=True)
+        rows[-3].update(heartbeat=False)  # a line without a heartbeat before the end is not the end's
+        self.put_rows(rows + [end], count=False)
+        self.assertIn('watcher at %s: not serving, or no heartbeat, outside a planned failure' % rows[-3]['at'], self.reasons(self.verdict(), 'fail'))
+
+    def test_the_daemons_that_begin_in_a_planned_failure(self):
+        """Review vk5, W10: one in F1, none in F2, one in F3. More is a FAIL, fewer is not a PASS."""
+        def daemons(of):
+            rows = self.rows()
+            for r in rows[:-1]:
+                n = of(ce.seconds(r['at'], '') - T0)
+                r.update(daemon_pid=4100 + n, daemon_started='Thu Dec 24 0%d:21:00 2026' % n)
+            self.put_rows(rows)
+        f1, f2, f3 = (STEP_AT[f] for f in ce.PLANNED)
+        daemons(lambda t: (t > f1) + (t > f3))
+        self.assertVerdict(ce.PASS)
+        daemons(lambda t: (t > f1) + (t > f2 + 60) + (t > f3))
+        self.assertVerdict(ce.FAIL, 'watcher', 'watcher: 1 new daemons in F2; the plan has 0')
+        daemons(lambda t: (t > f1) + (t > f1 + 60) + (t > f3))
+        self.assertVerdict(ce.FAIL, 'watcher', 'watcher: 2 new daemons in F1; the plan has 1')
+        daemons(lambda t: int(t > f3))
+        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'watcher: no new daemon in F1; the plan has 1')
+        daemons(lambda t: int(t > f1))
+        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'watcher: no new daemon in F3; the plan has 1')
+
+    def test_the_watcher_ended_the_volume(self):
+        (self.ev / 'watcher' / 'ended').write_text('%s host: swap 1700000000 of 2147483648 bytes in use, 75%% or more\n' % iso(3000))
+        self.seal()
+        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'the watcher ended the volume: %s host: swap 1700000000' % iso(3000))
+        for reason, want in (('memory 600000000 bytes, the limit is 536870912', ce.FAIL), ('dataset 3000000000 bytes, the limit is 2684354560', ce.FAIL),
+                             ('history 14745 operations, 90% of 16384', ce.FAIL), ('the end time 1798158610 is over', ce.INCONCLUSIVE),
+                             ('the clock was set back by 7 s: the dead-man would wait that much longer', ce.INCONCLUSIVE), ('', ce.INCONCLUSIVE)):
+            (self.ev / 'watcher' / 'ended').write_text('%s %s\n' % (iso(3000), reason))
+            self.seal()
+            self.assertVerdict(want, 'watcher', 'the watcher ended the volume')
 
     def test_memory_that_rises_from_hour_to_hour(self):
         empty = self.top / 'empty'  # no record of F1: one series
@@ -759,7 +1050,8 @@ class Watcher(Whole):
 
         def told(rss, hours=24):
             c = ce.Part()
-            ce.rising(ce.Evidence(empty), [(T0 + at, rss(at)) for at in range(0, hours * 3600 + 1800, 60)], c)
+            ce.rising(ce.Evidence(empty), [(T0 + at, {'rss_bytes': rss(at), 'daemon_pid': 7, 'daemon_started': 'x'})
+                                           for at in range(0, hours * 3600 + 1800, 60)], c)
             return c.gaps
         self.assertEqual(told(lambda at: 100 << 20), [])
         self.assertEqual(told(lambda at: (100 << 20) + at * 400), [])  # 1.4 MiB an hour: 30 MiB from hour 2 to hour 24
@@ -773,17 +1065,82 @@ class Watcher(Whole):
     def test_memory_is_judged_for_each_daemon_and_always_said(self):
         """Review uk5, E5: F1 kills the daemon. The hours before it and after it are two series, and the output names both."""
         v = self.verdict()
-        self.assertEqual(v['notes'], ['watched for 3 h 00 min; the plan wants 3 h', 'memory before F1: not judged, it needs four hours',
-                                      'memory after F1: not judged, it needs four hours'])
+        self.assertEqual(v['notes'], ['watched for 3 h 00 min; the plan wants 3 h',
+                                      'host swap: 0 bytes at %s, 0 at %s, 0 bytes an hour; the most 0 of 2147483648' % (iso(1860), iso(12600)),
+                                      'memory of daemon 1 (PID 4100): not judged, it needs four hours',
+                                      'memory of daemon 2 (PID 4101): not judged, it needs four hours',
+                                      'memory of daemon 3 (PID 4102): not judged, it needs four hours'])
         self.assertIn('NOTE watched for 3 h 00 min; the plan wants 3 h\n', self.run_eval()[1])
         ev = ce.Evidence(self.ev)
-        rows = [(T0 + at, (400 << 20) + (at if at < 7200 else at - 7200) * 4000) for at in range(-20 * 3600, 6 * 3600, 60)]
+        rows = [(T0 + at, {'rss_bytes': (400 << 20) + (at if at < 7200 else at - 7200) * 4000, 'daemon_pid': 4100 + (at >= 7200), 'daemon_started': 'x'})
+                for at in range(-20 * 3600, 6 * 3600, 60)]
         c = ce.Part()
         ce.rising(ev, rows, c)
-        self.assertEqual(len(c.gaps), 1, c.gaps)
-        self.assertIn('memory rises before F1', c.gaps[0])
-        self.assertRegex(ev.notes[0], r'^memory before F1: \d+ bytes in hour 2, \d+ in hour 2\d, 14400000 bytes an hour$')
-        self.assertRegex(ev.notes[1], r'^memory after F1: \d+ bytes in hour 2, \d+ in hour \d, 14400000 bytes an hour$')
+        rises = [g for g in c.gaps if g.startswith('memory rises')]
+        self.assertEqual((len(rises), c.fails), (1, []), c.gaps)
+        self.assertIn('memory rises of daemon 1 (PID 4100)', rises[0])
+        self.assertRegex(ev.notes[0], r'^memory of daemon 1 \(PID 4100\): \d+ bytes in hour 2, \d+ in hour 2\d, 14400000 bytes an hour$')
+        self.assertRegex(ev.notes[1], r'^memory of daemon 2 \(PID 4101\): \d+ bytes in hour 2, \d+ in hour \d, 14400000 bytes an hour$')
+
+    def test_a_record_that_is_missing_excuses_its_own_step_only(self):
+        """Review uk5, E12: the daemon dies and the driver stops; or one record is lost."""
+        away = STEP_AT['F2'] + 60
+        (self.ev / 'failures' / 'F2.json').unlink()
+        self.seal()
+        self.assertVerdict(ce.INCONCLUSIVE)
+        self.with_row(away, serving=False, heartbeat=False)  # inside the step of the lost record: not known
+        v = self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'the time of a planned failure is not known')
+        self.assertEqual(v['parts']['watcher']['fail'], [])
+        self.with_row(3000, serving=False, heartbeat=False)  # far from it: a FAIL
+        self.assertVerdict(ce.FAIL, 'watcher', 'watcher at %s: not serving' % iso(3000))
+        self.setUp()
+        (self.ev / 'failures' / 'F2.json').unlink()
+        self.put('journal', journal(tuple(s for s in ce.STEPS if s != 'F2')))  # the step never began: nothing is excused
+        self.with_row(away, serving=False, heartbeat=False)
+        self.assertVerdict(ce.FAIL, 'watcher', 'watcher at %s: not serving' % iso(away))
+        self.setUp()
+        (self.ev / 'failures' / 'F2.json').unlink()
+        self.put('journal', journal()[:-5])  # a journal that cannot be read: nothing is known
+        self.with_row(3000, serving=False, heartbeat=False)
+        v = self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'the time of a planned failure is not known')
+        self.assertEqual(v['parts']['watcher']['fail'], [])
+
+    def test_a_new_daemon_outside_a_planned_failure(self):
+        """Review uk5, E14: the watcher writes the daemon's PID and start time into each line. One that
+        died by itself and came back is seen, and is a FAIL; over F1 and F3 it is expected."""
+        self.assertVerdict(ce.PASS)
+        for change in ({'daemon_pid': 4999}, {'daemon_started': 'Thu Dec 24 00:55:00 2026'}):
+            rows = self.rows()
+            for r in rows[:-1]:
+                if 3000 <= ce.seconds(r['at'], '') - T0 < STEP_AT['F1']:
+                    r.update(change)
+            self.put_rows(rows)
+            self.assertVerdict(ce.FAIL, 'watcher', 'watcher at %s: a new daemon (PID' % iso(3000))
+        rows = self.rows()
+        for r in rows[:-1]:
+            r.update(daemon_pid=4100, daemon_started='Thu Dec 24 00:20:00 2026')  # the same over F1 and F3: the failures were not made
+        self.put_rows(rows)
+        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'watcher: no new daemon in F1; the plan has 1')
+
+    def test_each_value_of_a_line_is_judged_by_itself(self):
+        """Review uk5, E11: a value that was not read, or a field of another version, hides no other."""
+        for more in ({'history_operations': None, 'serving': None}, {'host_swap_bytes': 0}, {'heartbeat': None}, {'serving': 'yes'}):
+            self.put('watcher/minutes.jsonl', minutes(), seal=False)
+            self.with_row(3000, rss_bytes=600 << 20, **more)
+            self.assertVerdict(ce.FAIL, 'watcher', 'watcher at %s: memory 629145600 bytes' % iso(3000))
+        self.put('watcher/minutes.jsonl', minutes(), seal=False)
+        self.with_row(STEP_AT['F2'] + 60, dataset_used_bytes=3 << 30, history_operations=None)  # also in a planned failure
+        self.assertVerdict(ce.FAIL, 'watcher', 'dataset')
+        self.put('watcher/minutes.jsonl', minutes(), seal=False)
+        self.with_row(3000, more=1)
+        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'watcher/minutes.jsonl has the field more (first in line 20)')
+        self.put('watcher/minutes.jsonl', minutes(), seal=False)
+        rows = self.rows()
+        for r in rows[30:-1]:
+            del r['laundry_bytes']
+        self.put_rows(rows)
+        v = self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'watcher/minutes.jsonl lacks the field laundry_bytes (first in line 31)')
+        self.assertEqual(len(v['parts']['watcher']['inconclusive']), 1)
 
     def test_the_hours_of_the_plan(self):
         self.change('plan.json', lambda r: r.update(watch_hours=4))

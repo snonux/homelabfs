@@ -27,7 +27,7 @@ connection. Kinds 49 to 55 are reserved for this task; 52 to 55 have no meaning 
 | 51 `StepRefusal` | `Ask uuid`; `Attempt uuid`; `Step u16`; `Verdict u8`; `Reason u16`; `Predecessor Hash` (zero if it is about none); `Epoch u64`; `Term u64`; `Kept u64`; `Own u64`; `Waiting u64`; `Detail string` (max 1,024 bytes) |
 
 - **Header.** `Authority` is the first predecessor of the request and `Closure` its closure. It is **not** the installed authority: the receiver may have none, or one
-  that its floor closes. A node that knows the predecessor ends the session if the closure is another. Sender, receiver and session are those of the takeover session. Kinds 50 and 51 carry the same authority and closure.
+  that its floor closes. A node that knows the predecessor ends the session if the closure is another, but [only for an asker whose right is shown](16-the-steps-at-a-serving-node.md#the-session-at-the-node). Sender, receiver and session are those of the takeover session. Kinds 50 and 51 carry the same authority and closure.
 - **`Ask`** is fresh for each message and only pairs it with its reply. The identity of a request is its key (attempt, step, node of `To`) with its bytes;
   a repeat is a new `Ask` with the same rest. A second reply to one `Ask`, or a reply to none, ends the session.
 - **Cluster** is that of the session, and goes into the request's digest.
@@ -143,7 +143,7 @@ In this order. All before 10 has no effect.
 9. The rest of the [comparison](#who-may-ask): trigger, predecessors, members, counters, reservations. Then the door is asked once more for an emergency, as etcd was read meanwhile.
 10. The rights under all named predecessors stop. The step runs. The answer is stored and synced, then sent.
 
-The node waits at 4 today, until the asker's time ends; `BUSY` at once comes with slice 6i.
+At 4 it does not wait: `BUSY` comes at once, also [while an install waits](16-the-steps-at-a-serving-node.md#the-place-and-who-goes-first). The closure in the header is compared after 3, [and not at 1](16-the-steps-at-a-serving-node.md#the-session-at-the-node).
 
 ## The registry revision
 
@@ -213,10 +213,10 @@ The daemon's connection takes messages of 1 MiB (1,048,576 bytes), with the enve
 A node works on one request at a time, over all attempts and sessions. The place must not be held by an asker that is gone.
 
 - **Limit.** The node replies within two thirds of the transport's read timeout, 20 s by default, counted from the receipt. A session has no PING, so a later reply could meet a closed connection. Reads of etcd count.
-- **At the limit,** or when the session ends, the node stops waiting for etcd and for admitted work. If the session is there it says `NOT_YET(work)` or `NOT_YET(coordination)`. A **sync** that has begun is never abandoned: it ends, and if the
+- **At the limit,** or when the session ends, the node stops waiting for etcd and for admitted work ([part 16](16-the-steps-at-a-serving-node.md#an-ask-and-its-time); built with 6i-2b). If the session is there it says `NOT_YET(work)` or `NOT_YET(coordination)`. A **sync** that has begun is never abandoned: it ends, and if the
   answer is then complete it is stored for the repeat. Until that sync has ended the place is not free, and others get `BUSY`. Admitted work does not hold the place: one write that is stuck must not keep the node from every other attempt. The real `Ledger` keeps the same rule for its syncs. What was stopped stays stopped.
 - **`BUSY`** is said at once; nothing queues. The connection is read while a request runs, so a second ask gets its `BUSY`. One asker has one ask open per node.
-- **Repeats** wait from 1 s, doubling to 30 s, each with some chance in it, so that two askers do not keep step. The asker takes no reply within the full read timeout as uncertainty, closes the session and repeats on a new one.
+- **Repeats wait** (C81): from 1 s after the reply or the lost session, doubling to 30 s, each with some chance in it, so that two askers do not keep step. **That holds after `BUSY` above all:** it comes at once, so an asker without a pause would ask as fast as the network lets it for as long as a disk hangs. It also gives an install that waits its turn. `BUSY` never ends an attempt, however often it comes. The asker takes no reply within the full read timeout as uncertainty, closes the session and repeats on a new one.
 - **Two attempts at once** thus come in turn. Which one wins is decided by etcd (`D2`) and by the order of the promises, never by who got the place.
 
 ## The takeover session
@@ -272,6 +272,13 @@ Slice 6a. Every answered step has stopped the rights under the predecessors that
 - **The node runs on** as one without an authority. With the key the reason is `GATES_STOPPED` or `ANSWER_UNREADABLE`, and it completes its floor, so that it can take a promise. Without the key each try to install says why in the log, and the start touches no promise floor.
 - What it could not read without the key it reads again at the next try; with the key it stays unread until the next start, as for the attempt that it blocks.
 
+### No older build
+
+C33. **A build before slice 6a knows nothing of stored answers.** On the control root of a node that answered a `D3` it installs the old authority and has all its rights again, with the key and without; no code can cure that. So:
+
+- **Before the first ask,** every node of the cluster runs a build with 6a to 6j, and only then the key is set, on any node. That is the upgrade order.
+- **After it** none of these nodes goes back to a build before 6a, not even for a try, as long as there is a directory `participant-v1` in its control directory. An older binary, an older image of the guest, and a copy of the control directory from before the answer all come to the same.
+
 ## The one door
 
 Slice 6b. Every ask goes to the steps through one door, `participant.Door`, whoever sends it: a session, or the controller at its own node. The door asks first [who asks](#who-may-ask), and none is made without a reader of etcd. Then, for the controller of the attempt, in this order:
@@ -280,8 +287,8 @@ Slice 6b. Every ask goes to the steps through one door, `participant.Door`, whoe
    The mode is asked again before the first effect and before an answer goes out. A step that an emergency overtakes ends, and its answer is kept and not given. A node without the boot gate knows of no emergency; it serves in one, and answers too.
    **An emergency that begins while the daemon runs is not seen yet (C40):** the gate of the daemon gets its policy once, at the start, so the door stays open until the next start, as the gate does for normal frames. [Slice 6j](13-building-the-messages.md#the-slices-of-step-6) ends that before a daemon answers any ask.
 2. **An install shuts the door** (C28). Every way to an authority shuts it first, a transition too, then looks for a [stored answer](#a-stored-answer-holds-the-node), and only then installs. An ask in that time is refused before any look at the node: `BUSY`, with the install in `Detail`.
-   The other way round, an ask that runs keeps the install out. Neither waits for the other: the install is tried again, and the node says `BEING_ASKED`.
-3. **A node with an authority has no steps** until 6i: `PERSON(other)`. After an install the steps are gone; after one that failed they are there again.
+   The other way round, an ask that runs keeps the install out. Neither waits for the other: the node says `BEING_ASKED`, the install is tried again, and until then it [goes before every new ask](16-the-steps-at-a-serving-node.md#the-place-and-who-goes-first) (C39).
+3. **A node with an authority has no steps** until [slices 6i-5b and 6i-6](16-the-steps-at-a-serving-node.md#the-door-of-a-serving-node): `PERSON(other)`. After an install the steps are gone; after one that failed they are there again.
    The door gets steps only if no authority is installed, and that is looked at under the lock that every install holds (C38): an install that failed may end after a transition put another authority in place.
 
 **An ask that stopped rights holds its launch, also without a stored answer.** What was stopped stays stopped, so this launch does not install that authority again (`GATES_STOPPED_UNANSWERED`). The next launch asks the disk only: nothing was answered.
@@ -304,7 +311,7 @@ Slice 6b. Every ask goes to the steps through one door, `participant.Door`, whoe
 - *There is none* means that no journal of this node under the predecessor that is **in its place** has or had a frame. If all frames of all of them were trimmed, that would be false and no frame can be named: an error.
   **It proves no absence** and completes nothing by itself (C32): it is also said after a journal was set aside from its first frame on, or when the directory of the journals is gone, and the bytes of a fragment can be at A although its append failed here.
 - **Every earlier journal must open,** also when another one could give the frame: opening verifies it and syncs file and directories, so a power cut takes back nothing that was named. One that is damaged, torn at its end, or has a strange name is an error. A torn end is set aside by the operator's command, as for every other use; `S1` is to read it (T8).
-  A slow open ends with the request, and the repeat goes on with the journals that are already open.
+  A slow open ends with the request, and so does the wait for a lock that somebody else holds at the disk; the repeat goes on with the journals that are already open.
 - **The errors** are `PERSON(write-uncertain)` for such a write and else `PERSON(other)`, with `Detail`, except the end of the request's time, which is `NOT_YET(work)`. Nothing of them is stored; what was stopped stays stopped.
 
 **A serving node has the same ledger** (slice 6g): [why it holds there](14-the-rights-of-a-serving-node.md#the-frames-of-a-serving-node), and [A's issued frontier](14-the-rights-of-a-serving-node.md#the-issued-frontier), which `C2` gives beside it. Nobody can ask one before 6i.
@@ -329,7 +336,7 @@ How the next attempt is started, and that the command names these costs, is T9.
 | --- | --- |
 | an answer | checks it against its own request (`ReadResponse`), syncs it in its log, and never replaces the first one |
 | no reply, a lost session | knows nothing. Repeats the identical request. **Never** a close, never a no |
-| `BUSY`, `NOT_YET` | repeats, shows since when, and with which last error |
+| `BUSY`, `NOT_YET` | repeats [after a pause of 1 s or more](#one-request-at-a-time), shows since when, and with which last error |
 | `NEVER`, `SUPERSEDED`, `CONFLICT` | ends or holds the attempt as above. From then on the attempt **closes nothing more**, not by an answer and not by exclusion, and never completes `C4` |
 | `PERSON` | holds. Asks for no stop of the guest because of it |
 | `OTHER_LAUNCH` | leaves the old launch to `C3` |

@@ -289,50 +289,95 @@ func (r *runWorld) heldAcceptance(t *testing.T, phase uint8) (ownAsk, []byte) {
 // nothing waits for ever: a takeover stops both rights of A, the one who waits at A's
 // origin hears that the right to choose is stopped, and A names the slot (RestartWait).
 // Before, the stop came back as an error and ended the session with B, each time anew.
+//
+// Since K2 the stop itself starts the sweep, which stops A's own origin too. The acceptance
+// can come before that or after it, so each case is asked in both orders.
 func TestAStoppedAKeepsTheSessionWithB(t *testing.T) {
 	for _, phase := range []uint8{1, acceptedChoice, acceptedResult} {
 		for _, kinds := range [][]fence.Kind{{fence.SequencerGate}, ofA} {
-			t.Run(fmt.Sprintf("phase %d, %d rights stopped", phase, len(kinds)), func(t *testing.T) {
-				r := newRunWorldWith(t, 186, func(_ int, c *RoleConfig) { withRunRights(c) })
-				r.ready()
-				w, frame := r.heldAcceptance(t, phase)
-				a := r.nodes[roleA].r
-				session := r.net.b.sessions[[2]int{roleA, roleB}]
-				stopAll(t, a, kinds...)
-				sent := r.data()
-				if err := a.Data(t.Context(), r.net.b.header(roleB, roleA), frame); err != nil {
-					t.Fatalf("a stopped A answers B's acceptance with an error, which ends the session: %v", err)
-				}
-				r.net.settle()
-				// With its right to choose A's origin still writes its choice behind B's
-				// PREPARED_ACCEPT and sends it; that is the origin's step and not the sequencer's.
-				want := 0
-				if phase == 1 && len(kinds) == 1 {
-					want = 1
-				}
-				if toB, _ := sent(); len(toB) != want || !r.sessionReady(session) {
-					t.Fatalf("a stopped A sent B %d frames, not %d; the session lives: %v", len(toB), want, r.sessionReady(session))
-				}
-				r.carriersWell()
-				if r.shows("own") || w.status().State == origin.Replied {
-					t.Fatalf("a stopped A published: shown %v, the origin is %v", r.shows("own"), w.status().State)
-				}
-				stopAll(t, a, ofA...) // a takeover stops both
-				ctx, cancel := context.WithTimeout(t.Context(), gcWait)
-				defer cancel()
-				if _, err := w.origin.Wait(ctx, w.operation); !errors.Is(err, origin.ErrStopped) {
-					t.Fatalf("who waits at A's origin hears: %v", err)
-				}
-				cl, _ := a.roles.closureFor(a.hash)
-				if err := cl.checkHolder(time.Now, time.Hour); err != nil {
-					t.Fatal(err)
-				}
-				var wait *ownWait
-				if err := a.RestartWait(); !errors.As(err, &wait) {
-					t.Fatalf("A does not name the slot that nobody ends: %v", err)
-				}
-			})
+			for _, swept := range []bool{false, true} {
+				t.Run(fmt.Sprintf("phase %d, %d rights stopped, swept %v", phase, len(kinds), swept), func(t *testing.T) {
+					stoppedAGetsAnAcceptance(t, phase, kinds, swept)
+				})
+			}
 		}
+	}
+}
+
+// stoppedAGetsAnAcceptance is one case of TestAStoppedAKeepsTheSessionWithB: B's acceptance of
+// phase comes to an A whose rights of these kinds are stopped, after the sweep or before it.
+func stoppedAGetsAnAcceptance(t *testing.T, phase uint8, kinds []fence.Kind, swept bool) {
+	r := newRunWorldWith(t, 186, func(_ int, c *RoleConfig) { withRunRights(c) })
+	r.ready()
+	w, frame := r.heldAcceptance(t, phase)
+	a := r.nodes[roleA].r
+	session := r.net.b.sessions[[2]int{roleA, roleB}]
+	sweepDone := r.orderTheSweep(swept)
+	stopAll(t, a, kinds...)
+	sweepDone(t)
+	sent := r.data()
+	if err := a.Data(t.Context(), r.net.b.header(roleB, roleA), frame); err != nil {
+		t.Fatalf("a stopped A answers B's acceptance with an error, which ends the session: %v", err)
+	}
+	r.net.settle()
+	// With its right to choose, and before the sweep, A's origin still writes its choice behind
+	// B's PREPARED_ACCEPT and sends it; that is the origin's step and not the sequencer's.
+	want := 0
+	if phase == 1 && len(kinds) == 1 && !swept {
+		want = 1
+	}
+	if toB, _ := sent(); len(toB) != want || !r.sessionReady(session) {
+		t.Fatalf("a stopped A sent B %d frames, not %d; the session lives: %v", len(toB), want, r.sessionReady(session))
+	}
+	r.carriersWell()
+	if r.shows("own") || w.status().State == origin.Replied {
+		t.Fatalf("a stopped A published: shown %v, the origin is %v", r.shows("own"), w.status().State)
+	}
+	stopAll(t, a, ofA...) // a takeover stops both
+	r.nobodyWaitsAtA(t, w)
+}
+
+// orderTheSweep takes the sweep that a stop of A's rights starts (K2) out of the race with what
+// the test does next: with run it is waited for by the function that comes back, else it does not run.
+func (r *runWorld) orderTheSweep(run bool) func(*testing.T) {
+	runs := r.closure().runs
+	sweep, done := runs.sweep, make(chan struct{})
+	var once sync.Once
+	runs.sweep = func() { // the watcher reads it only behind the stop, so this is no race
+		if run {
+			sweep()
+			once.Do(func() { close(done) })
+		}
+	}
+	return func(t *testing.T) {
+		t.Helper()
+		if !run {
+			return
+		}
+		select {
+		case <-done:
+		case <-time.After(gcWait):
+			t.Fatal("the stop started no sweep")
+		}
+	}
+}
+
+// nobodyWaitsAtA: who waits for w at A's origin hears that it is stopped, and A names the slot that nobody ends.
+func (r *runWorld) nobodyWaitsAtA(t *testing.T, w ownAsk) {
+	t.Helper()
+	a := r.nodes[roleA].r
+	ctx, cancel := context.WithTimeout(t.Context(), gcWait)
+	defer cancel()
+	if _, err := w.origin.Wait(ctx, w.operation); !errors.Is(err, origin.ErrStopped) {
+		t.Fatalf("who waits at A's origin hears: %v", err)
+	}
+	cl, _ := a.roles.closureFor(a.hash)
+	if err := cl.checkHolder(time.Now, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	var wait *ownWait
+	if err := a.RestartWait(); !errors.As(err, &wait) {
+		t.Fatalf("A does not name the slot that nobody ends: %v", err)
 	}
 }
 
