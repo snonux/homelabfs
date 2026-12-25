@@ -213,8 +213,8 @@ func (r *runWorld) readyChecked() {
 // The limit of what waits at B (T1): a ninth frame of A's own that waits on one session is
 // refused, which ends the session, and the next session begins empty.
 func TestBKeepsAtMostEightFramesThatWait(t *testing.T) {
-	r := newRunWorld(t, 155)
-	r.ready()
+	r := newRunWorldWith(t, 155, func(_ int, c *RoleConfig) { c.planner = resumingPlanner })
+	r.readyChecked()
 	held := r.holdBack(true, true)
 	w, ok := r.own("own")
 	if !ok || w.err != nil {
@@ -249,7 +249,8 @@ func TestBKeepsAtMostEightFramesThatWait(t *testing.T) {
 	r.net.lose.set(nil)
 	r.net.open(roleA, roleB)
 	r.net.settle()
-	if err := r.accepted(w); err != nil {
-		t.Fatalf("on the next session: %v", err)
+	if h, held := r.heldAtB(w); !held || len(h.Accepted) != 3 || w.state() != origin.Replied {
+		t.Fatalf("on the next session B holds it %v with %d acceptances, and the origin is %v", held, len(h.Accepted), w.state())
 	}
+	r.carriersWell()
 }

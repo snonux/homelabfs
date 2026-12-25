@@ -367,9 +367,11 @@ func TestTheRoleTakesItsPinsWithIt(t *testing.T) {
 // fragment and ended the session, and this test showed A's origin behind that refusal. Its
 // rule changed with B's ordinary role
 // (docs/spec/Transactions/08-one-order-own-writes.md): B takes the fragment and answers, A's
-// origin goes on to its COMMIT, and on the next session certificates, fragment and choice go
-// again, in this order, and B answers them as before. The variant in which B ended the
-// session before A's DURABLE has no ground any more, for B does not end it.
+// origin goes on, and on the next session certificates and fragment go again, in this
+// order, and B answers the fragment as before. The variant in which B ended the session
+// before A's DURABLE has no ground any more, for B does not end it. With A's end (part 2) the
+// write no longer stops at A's COMMIT, so the test holds B's first answer back until the
+// session has ended: only then is there a fragment to send again.
 func TestCertificatesGoBeforeAnOwnGrantToB(t *testing.T) {
 	want := []string{"record.OrderCertificates", fmt.Sprint(record.NormalFragmentKind), "record.Durable"}
 	r := newRunWorldWith(t, 55, func(_ int, c *RoleConfig) {
@@ -384,10 +386,12 @@ func TestCertificatesGoBeforeAnOwnGrantToB(t *testing.T) {
 	}
 	r.create("three") // B lacks it
 	id := r.net.b.sessions[[2]int{roleA, roleB}]
-	toB := r.net.links[id][0]
-	toB.mu.Lock()
-	toB.live = false // B reads it when A is through
-	toB.mu.Unlock()
+	toB, fromB := r.net.links[id][0], r.net.links[id][1]
+	for _, l := range []*memLink{toB, fromB} {
+		l.mu.Lock()
+		l.live = false // B reads it when A is through, and A reads B's answer when the session is over
+		l.mu.Unlock()
+	}
 	before := r.sentToB(0)
 	w, granted := r.own("own")
 	if !granted || w.err != nil {
@@ -396,24 +400,25 @@ func TestCertificatesGoBeforeAnOwnGrantToB(t *testing.T) {
 	if got := r.sentToB(len(before)); !slices.Equal(got, want) {
 		t.Fatalf("to B went %v", got)
 	}
-	if w.state() != origin.Staged {
-		t.Fatalf("before B's answer the slot is %v", w.state())
-	}
 	if err := toB.start(); err != nil {
 		t.Fatal(err)
 	}
 	r.net.settle()
-	if err := r.accepted(w); err != nil {
-		t.Fatal(err)
+	if h, held := r.heldAtB(w); !held || len(h.Accepted) != 1 || w.state() != origin.Staged {
+		t.Fatalf("B holds the slot %v with %d acceptances, and before B's answer the origin is %v", held, len(h.Accepted), w.state())
 	}
 	a.CloseSession(id) // as the end of the connection does
+	r.nodes[roleB].r.CloseSession(id)
+	r.net.settle()
+	if err := fromB.start(); err != nil { // B's answer comes to a session that ended
+		t.Logf("B's answer on the ended session: %v", err)
+	}
 	r.net.settle()
 	before = r.sentToB(0)
 	r.net.open(roleA, roleB)
 	r.net.settle()
-	again := []string{want[0], want[1], fmt.Sprint(record.NormalChoiceKind), want[2]}
 	got := r.sentToB(len(before))
-	if i := slices.Index(got, want[1]); i < 1 || !slices.Equal(got[i-1:], again) {
+	if i := slices.Index(got, want[1]); i < 1 || i+2 > len(got) || !slices.Equal(got[i-1:i+2], want) {
 		t.Fatalf("on the next session went %v", got)
 	}
 	if err := r.accepted(w); err != nil {

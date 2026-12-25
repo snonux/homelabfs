@@ -70,6 +70,14 @@ func (o *Origin) Return(session record.UUID, cut *record.SelectedRef) error {
 	return nil
 }
 
+// Newest is the newest slot that A published to this origin, or nil. A sequencer that is its
+// own origin returns with it: see Return, whose cut is then A's own word.
+func (o *Origin) Newest() *record.SelectedRef {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.newest()
+}
+
 // block sets what gates the origin; nil opens it.
 func (o *Origin) block(err error) {
 	o.blocked = err

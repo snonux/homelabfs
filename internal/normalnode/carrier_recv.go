@@ -94,8 +94,9 @@ func (s *SessionCarrier) run() {
 					s.fail(m.session, err)
 				}
 			}
+			handed := s.handOwn(ctx)
 			s.idle()
-			if m == nil {
+			if m == nil && !handed {
 				break
 			}
 		}
