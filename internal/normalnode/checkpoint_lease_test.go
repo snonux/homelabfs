@@ -956,7 +956,9 @@ func TestLeaseCloseWaitsForTheArchive(t *testing.T) {
 		case <-time.After(20 * time.Millisecond):
 		}
 		close(release)
-		<-verified // refused or not: its context has ended
+		if err := <-verified; err != nil { // refused or not: its context has ended
+			t.Logf("the check that ran: %v", err)
+		}
 		if err := <-closed; err != nil {
 			t.Error(err)
 		}

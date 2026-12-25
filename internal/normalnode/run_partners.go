@@ -29,7 +29,8 @@ type KeptPartners struct {
 type KeptPartner struct {
 	*origintxn.Partner
 	baseline record.Hash
-	lock     sync.Mutex // the one lock of B's roles
+	lock     sync.Mutex    // the one lock of B's roles
+	writes   partnerWrites // under lock
 
 	mu   sync.Mutex // a leaf lock
 	tell func()
