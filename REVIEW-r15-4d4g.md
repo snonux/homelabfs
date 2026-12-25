@@ -18,6 +18,8 @@
 > conditions K1, X1b, X2b. Tests: branch `r15-review-4d4g3-tests`.
 > **Part 2e** (at the end): 8c6fdb84, the cures of B1 and B2. PASS; the BLOCK of part 2d is
 > lifted. K1, X1b, X2b stay.
+> **Part 2f** (at the end): e8ae0f48, the cure of K1 and the texts of X1b and X2b. PASS with
+> conditions K2, X2c; K1 is cured where the sweep runs.
 
 ## Verdict
 
@@ -539,3 +541,96 @@ package is green. K1, X1b and X2b of part 2d stay, with their due times.
 ## Not checked
 
 - 8289f757 on main itself: I read eb6cb257 on the branch, not the commit on main.
+
+# Part 2f: the cure of K1, and the texts of X1b and X2b (e8ae0f48)
+
+Subject: `r15-one-order-4d4g3`, 8c6fdb84..e8ae0f48. Tests: `r15-review-4d4g3-tests`, file
+`internal/normalnode/review_4d4g3_k1_test.go` (e8ae0f48 is merged in there). No product
+code changed. Host: `vm`.
+
+## Verdict
+
+**PASS with conditions.** **K1 is cured** where the sweep runs; X1b is met; X2b is met but
+for one name. Nothing here holds the merge up.
+
+| | What | Due |
+|---|---|---|
+| K2 | The cure is in the sweep, and the node's look at the holder sweeps only at a node with the client path (`checkSlotHolder` asks `clientClosure`, which needs `resumes`). At an A with runs and without that path, a stop of the sequencer alone leaves what K1 was: the slot open, the client waiting, nothing named. Part 8 says "the sweep of a stopped A, which runs at each look at the holder" without that condition. Make runs need the client path, or sweep without it, and say which. | Before a daemon makes a write of A's own |
+| X2c | Part 9, item 4 names the bound `Limits.PartnerPin`. Eight types here are called `Limits`; say whose it is. | With the code of part 3 |
+
+## The stops in each order
+
+`TestLook4d4g3K1TheStopsInEachOrder`: the sequencer alone, the origin alone, one behind
+the other with a sweep between, and both at once with a sweep beside them; an own write
+under way behind each of 8 numbers of frames; then the looks at the holder and a new
+session.
+
+- **No client waits on**, for the write under way or for the next one, in any order.
+- **No client is told a result that the volume does not keep:** a reply with an effect
+  only for a write that A's view shows, a reply without one only for a write that it does
+  not show. In each order 1 cut ends with the result and 7 with the stop.
+- **The operator** is told `WAITING(restart)` with the slot and the authority exactly when
+  the Machine has an own slot open, and nothing else. Behind a stop of the sequencer the
+  reason reads "the right to choose is stopped: the sequencer's right is stopped: ...
+  sequencer-gate/... is closing"; behind a stop of the origin it names `origin-choice`.
+  So the operator can tell which right went.
+- The session with B lives and no carrier has an error.
+- Both at once, 200 times with `-race` under load: no race, the same answers.
+
+## The sweep and a right that stands
+
+- `TestLook4d4g3K1TheSweepStopsNoOriginWhoseRightStands`: looks at the holder in the
+  middle of an own write, with rights that stand and without rights at all, gate no
+  origin; the write ends as without them and the next one is published.
+- **A new right, read:** `stopOwnOrigin` asks the stream of the closure that was swept,
+  which hangs on the right of that authority, and stops only an origin of the same
+  authority. An install of another authority has a new closure, a new origin and a new
+  right; the look sweeps the installed closure only. An install of the same authority
+  keeps the stopped right, and so the stop. Not made by a test with a second authority.
+- The origin is called outside the stream lock and outside the roles' lock; a second stop
+  changes nothing. The list entry `stopOwnOrigin: serial.stopped` under "builds it, or
+  tells" is right: it asks, and takes a right away.
+
+## A restart behind the sweep
+
+`TestLook4d4g3K1ARestartBehindTheSweep`, on a disk that loses what was not synced: the
+sequencer stopped, the sweep, then A's power goes, behind each of 8 numbers of frames. 2
+successors begin and 6 are refused by name for the own write (part 8, item 5). A
+successor that begins shows the write exactly if its client was told a result. The sweep
+writes nothing, so a restart finds what a power cut without it finds.
+
+## Anything on with the default configuration
+
+No. `stopOwn` is set and called only with `runs`, which still has no setter outside
+tests. `Origin.Stop` has the one caller. Without rights the stream is never "stopped".
+
+## The texts
+
+- **K1's rule in part 8:** says what the code does (the stop outside the stream lock, a
+  DECLINE still allowed, `RestartWait` names the slot), except for K2.
+- **X1b:** the exception is gone, with the reason. Met.
+- **X2b:** the bound is a number now: 64 MiB unless set, per authority, for both pins,
+  with what B's receiver does at it (`Blocked`, nothing dropped) and the status
+  `PIN_FULL`. 64 MiB is what the phase role's memory is in the code (`phaseMemory`), and
+  `Blocked` is the receiver's answer at a cap. Neither `PartnerPin` nor `PIN_FULL` is in
+  the code, as part 9 says of itself: text only. X2c.
+
+## Not checked
+
+- The author's runs. A takeover's own two stops (made by hand here).
+- A sweep that meets an install of another authority at the same moment: read only.
+
+## Runs, once, without `-race`, on be199a3c
+
+- `internal/normalnode` in three parts by name: the 1153 names of `-test.list`, all
+  different, split into 392, 372 and 389, each part run by its exact names. 1152 passed.
+  `TestRetentionCompactsAnchors` failed once ("retention observation never matched", a
+  wait of 120 s) while three parts and six more packages ran at once on 4 CPUs; alone it
+  passed 3 times of 3. It is retention and has nothing of this change; I take it as load,
+  and it is not proved to be only that.
+- `internal/daemoncli` ok (960 s), `internal/recovery/transition`,
+  `internal/replication/allorigin`, `origin`, `sequencer` (177 s) and `simtest` ok: these
+  are all packages that use `normalnode` or `replication/origin`, their tests counted.
+- The test with goroutines ("at once") 200 times with `-race`, three more such loops
+  beside it: PASS in all four. golangci-lint 2.16.0, strict, on `internal/normalnode`:
+  0 issues. No quick set in this look.
