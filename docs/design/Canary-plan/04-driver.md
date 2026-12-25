@@ -315,29 +315,36 @@ known, or that nobody guards, with `look --apply` as the command. `watch` cannot
 **`look`** reads `canary-watch.sh status` and `nfs7-serve.sh status` (reads only) into `look-TIME-PID/` and says one
 of these, the first that holds. With `--apply` it also makes the call of the third column.
 
-| The two status texts say | `look` says | With `--apply` |
-|---|---|---|
-| one is not whole; no single `ALIVE` line; `ALIVE yes` without `MODE run` or without an `NFSSTATUS` line that has `serving` and `domain_closed` | `RESULT NOT KNOWN look` (4) | nothing; look again. Nobody reads for the dead-man: it acts by itself |
-| `ALIVE no` | `RESULT DEAD look: no daemon of the volume lives` (1) | nothing to end; `cleanup` |
-| `NOTENDED` not `no` | `RESULT END IT look: the watcher could not end the volume` (1) | `nfs7-serve.sh fail --apply` |
-| `"serving":false` or `"domain_closed":true` | `RESULT ENDED look: REASON` (1), REASON from `ENDED`; with `host:` first: `cleanup AT ONCE: only it frees the daemon's memory` | nothing to end; the journal gets `ended-by-watcher REASON` |
-| `ENDED` not `no`, and the daemon serves | `RESULT END IT look: the watcher wrote its end, but the daemon serves` (1) | `nfs7-serve.sh fail --apply` |
-| `WATCHER not known`, `DEADMAN not read` or `GUARD not known` (a `ps` gave no answer) | `RESULT NOT KNOWN look` (4) | nothing |
-| `GUARD nobody ...` | `RESULT END IT look: nobody guards` (1) | `fail` |
-| `WATCHER` not `runs`, with no `unwatch` begun | `RESULT END IT look: the watcher does not run` (1) | `fail` |
-| `HEARTBEAT` 120 s old or more, or not readable | `RESULT END IT look: no heartbeat` (1) | `fail` |
-| `GUARD the watcher; NO dead-man behind it` | `RESULT END IT look: no dead-man` (1) | `fail` |
-| none of these | `RESULT GOOD look` (0); `READONLY` and `SWAPWARNING` are said beside it | - |
+| The two status texts say | `look` says | Reading | With `--apply` |
+|---|---|---|---|
+| one is not whole; no single `ALIVE` line; `ALIVE yes` without a `MODE` | `RESULT NOT KNOWN look` (4) | firm | nothing; look again |
+| `ALIVE no` | `RESULT DEAD look: no daemon of the volume lives` (1) | twice | nothing to end; `cleanup` |
+| `MODE refuse-all` | `RESULT ENDED look: the canary's daemon is gone, a refuse-all server stands in its place` (1) | firm | nothing; `cleanup` |
+| `NOTENDED` not `no` | `RESULT END IT look: the watcher could not end the volume` (1) | firm | `nfs7-serve.sh fail --apply` |
+| `"serving":false` or `"domain_closed":true` | `RESULT ENDED look: REASON` (1), REASON from `ENDED`; with `host:` first: `cleanup AT ONCE: only it frees the daemon's memory` | firm | nothing to end; with a REASON the journal gets `ended-by-watcher REASON` |
+| `ENDED` not `no`, and the daemon serves | `RESULT END IT look: the watcher wrote its end, but the daemon serves` (1) | firm | `fail` |
+| `WATCHER not known`, `DEADMAN not read` or `GUARD not known` (a `ps` gave no answer) | `RESULT NOT KNOWN look` (4) | unread | nothing |
+| `GUARD nobody ...` | `RESULT END IT look: nobody guards` (1) | twice | `fail` |
+| no `NFSSTATUS` line that has `serving` and `domain_closed` | `RESULT NOT KNOWN look` (4) | unread | nothing |
+| `WATCHER` not `runs`, with no `unwatch` begun | `RESULT END IT look: the watcher does not run` (1) | twice | `fail` |
+| `HEARTBEAT` 120 s old or more | `RESULT END IT look: no heartbeat` (1) | firm | `fail` |
+| `HEARTBEAT` not readable, or more than 5 s in the future | the same | twice | `fail` |
+| `GUARD the watcher; NO dead-man behind it` | `RESULT END IT look: no dead-man` (1) | twice | `fail` |
+| none of these | `RESULT GOOD look` (0); `READONLY` and `SWAPWARNING` are said beside it | firm | - |
 
-**A dead daemon or one that does not serve is never GOOD.** **One reading ends nothing that is only missing**: a
-`ps` without an answer is read again, up to three times 5 s apart, and stays NOT KNOWN; a watcher or a dead-man that
-is not there (the three rows from `GUARD nobody` on, but the heartbeat) must be missing in a second reading 5 s
-later, else the second reading decides. **`look --apply` takes the lab's lock for its call**: while a `watch` or
-`unwatch` of this run holds it, `look` only reads and says `nothing was done`; with another holder it acts without
-the lock. `look` and `unwatch` refuse a closed run (journal ends with `undone`) without a call, as `cleanup` does.
+**`look` never ends a canary on one unclear reading, and never says that something ended without proof; but what
+nobody guards is not left for ever** (review 5, part 2: S1 to S7). It reads up to three times, 5 s apart. A *firm*
+row decides at once. A row marked *twice* decides when a second reading says the same; an *unread* one is read
+again. Three readings that do not settle are NOT KNOWN, with the sentence that the dead-man acts by itself only if
+`DEADMAN runs` was read. A daemon that hangs with `GUARD nobody` is so END IT, not NOT KNOWN; one `ps` without an
+answer in `nfs7-serve.sh status` (`ALIVE no`) is not DEAD. A heartbeat up to 5 s in the future is a clock set back,
+as the watcher takes it. **`look --apply` takes the lab's lock before its first reading** and holds it to its end:
+while a `watch` or `unwatch` of this run holds it, `look` only reads and says `Nothing was done`; with another
+holder it acts without the lock. **A `fail` that finds no live daemon** proves no end: the status is read once more,
+and only `ALIVE no` there is said as "no daemon lives"; else `RESULT NOT ENDED look`, no signal was sent, look
+again. `look` and `unwatch` refuse a closed run (journal ends with `undone`) without a call, as `cleanup` does.
 
-After a `fail` the journal has `intent end-volume` and its result, and the last line names `cleanup`. A `fail` that
-is refused because no daemon lives is a good end. One whose answer is lost is said as not known, one that fails otherwise as `RESULT NOT ENDED look` (1): a person
+After a `fail` the journal has `intent end-volume` and its result, and the last line names `cleanup`. One whose answer is lost is said as not known, one that fails otherwise as `RESULT NOT ENDED look` (1): a person
 looks at f3 with the lines of `status`; the driver has no second way and sends nothing itself. `READONLY` is said,
 not acted on: the workload's call is not built (below). `status` shows the same lines and the same judgement
 after its own, and changes nothing.
@@ -447,6 +454,7 @@ Defaults taken for open points (safest first; a review may change them).
 | T26 | A daemon that is dead, or lives and does not serve (review 5, F2, F8) | never GOOD: `DEAD`, or `ENDED`; an `ended` file with a daemon that serves is END IT |
 | T27 | A reading in which something is only missing (F6) | NOT KNOWN for a `ps` without an answer; END IT for a missing watcher or dead-man only after a second reading |
 | T28 | `look --apply` beside a `watch` or `unwatch` of the same run (F9) | reads only |
+| T30 | A reading of `look` that is unclear (S1 to S7) | never acted on alone: firm, twice or unread per row; the lock is taken before the first reading |
 | T29 | `watch` while another run owes, or long after `prepare` (F10) | refused as `prepare`; B9 and B10 are read again |
 
 ## Not checked
