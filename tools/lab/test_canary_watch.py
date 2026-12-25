@@ -1160,5 +1160,80 @@ class Real(unittest.TestCase):
         self.assertIsNone(self.failed_within(2 * DEADMAN), self.log())
 
 
+
+VM_FAKES = {
+    'uname': '[ "$*" = "-s" ] && cat "$FAKE/uname" || echo 14.2-RELEASE',
+    'jls': 'exit "$(cat "$FAKE/jls")"',
+    'date': 'case "$*" in "-u -r "*) e=$3; shift 3; exec /bin/date -u -d "@$e" "$@" ;; esac; exec /bin/date "$@"',
+    'sysctl': '''case "$*" in
+"-n kern.boottime") echo "{ sec = $(awk '$1 == "btime" {print $2}' /proc/stat), usec = 0 } Thu Dec 24 00:00:00 2026" ;;
+"-n vm.stats.vm."*) cat "$FAKE/vm" ;;
+*) exit 64 ;;
+esac''',
+    'swapinfo': 'cat "$FAKE/swapinfo"',
+    # daemon(8): a session of its own, the PID in the file, the output in the other.
+    'daemon': '''[ "$1 $2 $4" = "-f -p -o" ] || exit 64
+pidfile=$3 out=$5
+shift 5
+setsid /bin/sh -c 'echo $$ >"$0"; exec "$@"' "$pidfile" "$@" >"$out" 2>&1 </dev/null &''',
+}
+
+
+class VmScript(unittest.TestCase):
+    """canary-watch-vm.sh, the script for Paul's FreeBSD VM, here under dash with FreeBSD's commands
+    as fakes over Linux's: that it ends in a RESULT line, PASS when all is as assumed and FAIL with
+    the names when not. What the real FreeBSD answers, only the VM can show."""
+
+    def rig(self, **files):
+        tmp = Path(tempfile.mkdtemp(prefix='canary-watch-vm-', dir=BASE))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / 'bin').mkdir()
+        for name, body in VM_FAKES.items():
+            Played.program(tmp / 'bin' / name, '#!/bin/sh\n' + body + '\n')
+        values = {'uname': 'FreeBSD\n', 'jls': '1\n', 'vm': '1000\n786432\n262144\n0\n4096\n',
+                  'swapinfo': 'Device          1K-blocks     Used    Avail Capacity\n/dev/ada0p3 2097152 0 2097152 0%\n'}
+        values.update(files)
+        for name, text in values.items():
+            (tmp / name).write_text(text)
+        return {'PATH': '%s:/usr/bin:/bin:/usr/sbin:/sbin' % (tmp / 'bin'), 'FAKE': str(tmp), 'LC_ALL': 'C'}
+
+    def call(self, env):
+        return subprocess.run(['dash', str(HERE / 'canary-watch-vm.sh')], env=env, capture_output=True, text=True, timeout=120)
+
+    def test_pass_and_fail_end_in_a_result_line(self):
+        good = self.rig()
+        bad = self.rig(swapinfo='Device 512-blocks Used Avail Capacity\n/dev/ada0p3 4194304 0 4194304 0%\n', vm='1000\n786432\nmany\n0\n4096\n')
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            p, q = pool.map(self.call, (good, bad))
+        for r in (p, q):
+            for d in re.findall(r'files in (\S+)', r.stdout):
+                self.addCleanup(shutil.rmtree, d, True)
+        self.assertEqual((p.returncode, p.stdout.splitlines()[-1]), (0, 'RESULT PASS 23 checks'), p.stdout + p.stderr)
+        self.assertNotIn('not ok', p.stdout)
+        last = q.stdout.splitlines()[-1]
+        self.assertEqual((q.returncode, last.split(':')[0]), (1, 'RESULT FAIL 5 of 23'), q.stdout + q.stderr)
+        for name in ('sysctl-vm-five-numbers', 'swapinfo-header', 'swapinfo-numbers', 'heartbeats-in-8-s', 'minutes-without-null'):
+            self.assertIn(' ' + name, last)
+
+    def test_it_refuses_another_system_and_the_lab_host(self):
+        for files, why in (({'uname': 'Linux\n'}, 'here is Linux'), ({'jls': '0\n'}, 'never f3')):
+            before = sorted(Path(BASE).glob('canary-watch-vm.*'))
+            p = self.call(self.rig(**files))
+            self.assertEqual((p.returncode, p.stdout.count('\n')), (2, 1), p.stdout)
+            self.assertRegex(p.stdout, r'^RESULT REFUSED .*%s' % why)
+            self.assertEqual(sorted(Path(BASE).glob('canary-watch-vm.*')), before)
+
+    def test_it_holds_what_the_watcher_holds(self):
+        """The lines it copied from the watcher are the watcher's: the reading of ps and of swapinfo."""
+        tool, vm = TOOL.read_text(), (HERE / 'canary-watch-vm.sh').read_text()
+        for piece in ("ps -o state= -o lstart= -p \"$1\" 2>/dev/null | tr -s ' ' | sed -n 's/^ //; s/ $//; /^Z/d; s/^[^ ]* //p'",
+                      'NR > 1 && $1 != "Total" {if ($2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+$/) bad = 1; t += $2; u += $3}',
+                      'sysctl -n vm.stats.vm.v_swappgsout vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count vm.stats.vm.v_laundry_count hw.pagesize',
+                      "sed -n 's/^{ sec = \\([0-9]*\\),.*/\\1/p'"):
+            self.assertIn(piece, tool)
+            self.assertIn(piece, vm)
+        self.assertEqual(subprocess.run(['dash', '-n', str(HERE / 'canary-watch-vm.sh')]).returncode, 0)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -733,9 +733,15 @@ def host_memory(ev, rows, c):
 
 
 def ended_by_watcher(ev, c):
-    """watcher/ended is there only if the watcher ended the volume itself: never a PASS."""
-    if 'watcher/ended' in ev.names():
-        c.gap('the watcher ended the volume: %s' % ' '.join(ev.text('watcher/ended').split())[:300])
+    """watcher/ended is there only if the watcher ended the volume itself: never a PASS. A limit of
+    HomelabFS (memory, dataset, history) is FAIL also if the minute's line was not written; the
+    host's memory, the end time and the clock are not HomelabFS's failure."""
+    if 'watcher/ended' not in ev.names():
+        return
+    text = ' '.join(ev.text('watcher/ended').split())[:300]
+    reason = text.split(' ', 1)[1] if ' ' in text else ''
+    tell = c.fail if reason.startswith(('memory ', 'dataset ', 'history ')) else c.gap
+    tell('the watcher ended the volume: %s' % text)
 
 
 def rising(ev, rows, c):

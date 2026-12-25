@@ -1,0 +1,144 @@
+# Canary plan, part 6: the watcher on f3 (CN7, as built)
+
+> **What:** `tools/lab/canary-watch.sh`, the process on f3 that carries a canary while the workstation is away.
+> **When:** before writing `prepare` and `cleanup` of the driver, before the first canary, before changing a limit.
+> **Sections:** what it does; the limits; not known; time; who gets the signal; one watcher; **the calls the driver
+> must make**; what ran; **what only a real FreeBSD can show**; defaults taken.
+> Not normative for the forms: [part 5](05-evidence.md) decides what `minutes.jsonl` must hold.
+
+Nothing of it has run on f3 or on any FreeBSD. It is off until the driver calls it; no existing run kind calls it.
+
+## What it does
+
+It runs as root under FreeBSD's `/bin/sh` with the base system's tools only (`date`, `sysctl`, `ps`, `timeout`,
+`swapinfo`, `awk`, `sed`, `daemon`, `jexec`, `zfs get`), from the copy staged next to the staged `nfs7-serve.sh`, and
+calls that reviewed tool for everything it already does: `status`, `heartbeat`, `fail`. It holds no `kill`.
+
+Every 10 s it looks; every minute, and at every look whose heartbeat differs from the look before, it appends one line
+to `watcher/minutes.jsonl`. A value it could not read is `null` there.
+
+| Read | With | Limit of 30 s |
+|---|---|---|
+| alive, PID, lifetime, memory, `nfs-status` | `nfs7-serve.sh status` | yes |
+| history operations | `jexec hfsnfs7 homelabfs metrics --textfile` into `watcher/metrics`, limit `operations` | yes |
+| dataset used | `zfs get -Hp -o value used DATASET` | yes |
+| f3's swap in use and in all | `swapinfo -k`, all devices added; once a minute | yes |
+| pages swapped out, free, inactive, laundry | `sysctl -n vm.stats.vm.v_swappgsout v_free_count v_inactive_count v_laundry_count hw.pagesize`; once a minute | - |
+
+**The heartbeat** is `nfs7-serve.sh heartbeat`, the file the dead-man reads. A look gives it only if all of this
+holds: every value was read; none breaks a limit; `nfs-status` says serving and the domain is open; the daemon is the
+process seen first in this lifetime (same PID, same start time); the minute's line and `watcher/state` were written;
+the end time is not over, read again right before the heartbeat. After the volume was ended it never gives one.
+
+So a watcher that is killed, stopped (SIGSTOP), hung in a command, or whose files the disk does not take, and a daemon
+that does not answer, all end the same way: the dead-man fails the volume, at the latest 120 s after the last
+heartbeat plus its poll of 5 s. A stopped watcher that comes back later gives no heartbeat first: it sees its own
+lateness and ends the volume.
+
+## The limits
+
+| What | At | Then | Verdict ([part 5](05-evidence.md)) |
+|---|---|---|---|
+| Daemon memory | 512 MiB | ends the volume at once | `FAIL` |
+| Dataset used | over 2.5 GiB | ends the volume | `FAIL` |
+| History operations | 80% (13,107) | `watcher/read-only` for the driver, once; it cannot reach Rocky itself | - |
+| History operations | 90% (14,745) | ends the volume | `FAIL` |
+| f3's swap in use | 50% | `watcher/swap-warning`, once, and a line in `watcher.log` | a NOTE |
+| f3's swap in use | 75% | ends the volume, reason `host: swap ...` | `INCONCLUSIVE` |
+| Pages out to swap in each of 5 readings a minute apart, under 1 GiB free each time | - | ends the volume, reason `host: pages ...` | `INCONCLUSIVE` |
+| The end time, by the clock or by the time since boot | over | ends the volume | `INCONCLUSIVE` |
+| The clock set back by 5 s or more between two looks | - | ends the volume | `INCONCLUSIVE` |
+| A look 120 s or more after the last heartbeat | - | ends the volume | `INCONCLUSIVE` |
+
+"Ends the volume" is `nfs7-serve.sh fail --apply`: SIGUSR1 to the run's daemon, which then refuses everything for
+good. The reason and its time go to `watcher/ended` first; with that file there is no second start for the run.
+
+**f3's memory** (Paul, 2026-12-25). On the real host 2 GiB of swap filled to 93% in a day and a half with Rocky's VM
+up; with swap full FreeBSD kills the largest process, which is Rocky's bhyve, and that is a forced kill of Rocky. So
+the canary ends itself cleanly before. The plan's earlier "swap 0" is gone: swap in use by itself ends nothing. The
+watcher changes no setting of f3 for it and never touches Rocky. A limit of HomelabFS is said before the host's when
+both are broken in one look.
+
+## Not known
+
+A look with any value not read gives no heartbeat and writes why into `watcher.log` (once per reason) and `null` into
+the line. **The safe number: looks without a heartbeat for 120 s end the run**, by the dead-man; the plan names 30 s
+for an answer of `nfs-status` and 120 s for the dead-man, and nothing longer for any other value. That is 12 looks in
+a row, fewer when a command takes its 30 s. One good look in between begins the count anew. A host number that failed
+is asked again at the next look, not a minute later; the count of five paging minutes begins anew after it.
+
+## Time
+
+The end time is fixed by the first `start` of a run (`watcher/end`, at most 26 h away); a later start names the same
+one or none. It is over when the wall clock says so **or** when the time since boot says so, whichever is first: the
+time since boot is `date +%s` less `kern.boottime`, which FreeBSD moves together with the clock. A clock set forward
+ends the run early; a clock set back gives no more time, and by 5 s or more it ends the run, because the heartbeat on
+the disk would then be a time to come and the dead-man would wait that much longer. A `sleep` that oversleeps is seen
+at the next look: 120 s or more since the last heartbeat end the volume by the watcher's own hand.
+
+## Who gets the signal
+
+Never a pattern. The watcher asks `nfs7-serve.sh status` again right before, compares the PID and its start time
+(`ps -o lstart=`) with `watcher/daemon.seen` (lifetime, PID, start time, written at the first look of each lifetime),
+and only then calls `nfs7-serve.sh fail`, which checks the PID, the command line and the ready line itself and holds
+the volume's lock. A PID that another process got, a daemon that is gone, a dead-man that has already acted: no
+signal, a line in `watcher.log`, and the dead-man acts. A new lifetime (F1) is seen new.
+
+## One watcher
+
+`watcher/lock` is a directory; `lock/owner` holds the watcher's PID and start time. A second `start` or `run` is
+refused while that process lives (a zombie does not live). A dead watcher's lock is cleared only by `start`, one at a
+time (`lock.break`). A lock without an owner, or a left `lock.break`, is never removed by the tool: it names the
+directory for a person to look at.
+
+## The calls the driver must make
+
+`prepare` and `cleanup` are written on `tk5-second`; `canary-window.sh` was not touched here. On f3, as the other
+staged tools: `doas -n /bin/sh /var/tmp/hfs-nfs7-RUN/bin/canary-watch.sh ACTION --run RUN --name NAME [--apply]`.
+
+| When | Call | Note |
+|---|---|---|
+| `prepare`, with the other tools | stage `canary-watch.sh` as `RUNDIR/bin/canary-watch.sh`; its hash into `reviewed/` | it refuses without the staged `nfs7-serve.sh` |
+| step `watch`, after `nfs7-serve.sh start` passed | `nfs7-serve.sh heartbeat --apply`, then `start --dataset DS --end EPOCH --apply` | `PASS watcher PID of RUN runs`; the end time is the plan's `watch_hours` after now |
+| every minute or less, while the workstation is there | `status` (reads only) | `ENDED` not `no`: go to cleanup; `READONLY` not `no`: tell the workload to read only; `SWAPWARNING` |
+| before F3, and before the clean stop of the daemon | `stop --apply` | no heartbeat from then on: stop or release the daemon within 120 s, or give heartbeats yourself |
+| after F3 | `nfs7-serve.sh heartbeat --apply`, then `start --dataset DS --apply` (no `--end`) | clears the dead watcher's lock; the same end time |
+| step `stop-workload`, after `stop` | `finish --apply` | the end line; refused if a watcher died (the file then stays cut, `INCONCLUSIVE`) |
+| before `nfs7-serve.sh cleanup` | copy `watcher/minutes.jsonl`, and `watcher/ended` if it is there, into the evidence under the same names | `watcher.log`, `state`, `swap-warning`, `read-only` under `watcher/` too: not judged, but read by people |
+
+F1 and F2 need no call: in F1 the watcher sees no daemon, gives no heartbeat and takes the new lifetime as new; the
+driver's own `start` of the new lifetime must give the first heartbeat, as today.
+
+## What ran
+
+`tools/lab/test_canary_watch.py`, about 3 minutes, on ext4 and on btrfs. The script runs under `dash` there.
+*Played*: every command a fake and the clock a file that only `sleep` moves: a good day, each value unreadable or
+hanging, each limit at and under its number, the end time by both clocks, the clock forward and back, a sleep that
+oversleeps, a PID used again by another process (the daemon's and the watcher's), a full disk for each of its files
+(`/dev/full`), killed before every single command of two looks and of an ending look, the lock in each state, and the
+whole evidence with the watcher's own file through `canary_eval.py`. *Real time*: the real `nfs7-serve.sh` with its
+dead-man at 6 s for 120 s and a fake daemon: the watcher alone keeps the volume; killed, stopped and returned, a daemon
+that does not answer, the end time and a limit each fail it in time; two watchers; a start again after a kill.
+
+## What only a real FreeBSD can show
+
+`tools/lab/canary-watch-vm.sh` asks these on a FreeBSD VM (never on f3: it refuses a host with a bhyve guest or the
+lab's jail) and ends in one `RESULT` line. It changes nothing but a new directory below `/var/tmp`.
+
+- `/bin/sh` there reads the script and runs a played day of it (dash is close to it, not it).
+- `ps -o state= -o lstart= -p PID` prints one stable line for a living process, `Z` for a zombie, nothing for none.
+- `sysctl -n kern.boottime` has the form `{ sec = N, usec = N } ...`, and the five `vm.stats` names print five numbers.
+- `swapinfo -k` has the header with `1K-blocks`, and a `Total` line with two devices.
+- `timeout 2 sleep 30` ends after 2 s with a status that is not 0; `date -u -r EPOCH` works.
+- `daemon -f -p FILE -o FILE` starts a process that lives after its starter's session is gone.
+- Not in the script, for f3 only: that `kern.boottime` moves with a step of the clock on that release; the real
+  `homelabfs metrics` line; the 130 s with the real daemon; `daemon(8)` under an `ssh` that is cut.
+
+## Defaults taken
+
+- 120 s without a heartbeat end the run, whatever could not be read (D36). The plan had a number for `nfs-status` only.
+- The host's limits are judged `INCONCLUSIVE`; a reason of memory, dataset or history in `watcher/ended` is `FAIL`
+  also when the minute's line is missing (D37, D38).
+- B10 of the plan ("swap 0 on f3" before a canary) is the driver's check and was left as it is, the stricter side;
+  with the real host at 93% it will refuse until someone decides. Not this task's to change.
+- The watcher does not pause in F3: the driver stops it and starts it again (the table above).

@@ -805,6 +805,12 @@ class Watcher(Whole):
         (self.ev / 'watcher' / 'ended').write_text('%s host: swap 1700000000 of 2147483648 bytes in use, 75%% or more\n' % iso(3000))
         self.seal()
         self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'the watcher ended the volume: %s host: swap 1700000000' % iso(3000))
+        for reason, want in (('memory 600000000 bytes, the limit is 536870912', ce.FAIL), ('dataset 3000000000 bytes, the limit is 2684354560', ce.FAIL),
+                             ('history 14745 operations, 90% of 16384', ce.FAIL), ('the end time 1798158610 is over', ce.INCONCLUSIVE),
+                             ('the clock was set back by 7 s: the dead-man would wait that much longer', ce.INCONCLUSIVE), ('', ce.INCONCLUSIVE)):
+            (self.ev / 'watcher' / 'ended').write_text('%s %s\n' % (iso(3000), reason))
+            self.seal()
+            self.assertVerdict(want, 'watcher', 'the watcher ended the volume')
 
     def test_memory_that_rises_from_hour_to_hour(self):
         empty = self.top / 'empty'  # no record of F1: one series
