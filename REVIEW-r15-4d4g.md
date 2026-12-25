@@ -16,6 +16,8 @@
 > **Part 2d** (at the end): 709cdafc, F1 and G1 and the texts. BLOCK for the merge: the
 > sequencer's package is red (B1 of this slice, B2 of part 2). F1 and G1 are cured;
 > conditions K1, X1b, X2b. Tests: branch `r15-review-4d4g3-tests`.
+> **Part 2e** (at the end): 8c6fdb84, the cures of B1 and B2. PASS; the BLOCK of part 2d is
+> lifted. K1, X1b, X2b stay.
 
 ## Verdict
 
@@ -483,3 +485,57 @@ and on main, in worktrees of their own.
 - The two tests with goroutines: 200 times each with `-race`, with three more such loops
   beside them on 4 CPUs: PASS in all four. golangci-lint 2.16.0, strict, on
   `internal/normalnode`: 0 issues.
+
+# Part 2e: the cures of B1 and B2 (8c6fdb84)
+
+Subject: `r15-one-order-4d4g3`, 709cdafc..8c6fdb84 (eb6cb257 and 8c6fdb84), only that.
+Tests: `r15-review-4d4g3-tests` has 8c6fdb84 merged in; one line of my test asks
+`Machine.RunSlot` where it read `Holder.Run`. No product code changed. Host: `vm`.
+
+## Verdict
+
+**PASS. The BLOCK of part 2d is lifted:** B1 and B2 are cured, and the sequencer's
+package is green. K1, X1b and X2b of part 2d stay, with their due times.
+
+## eb6cb257: an End without a frame store
+
+- **Each caller that makes an End of A.** The product has one, `run_roles.go`, and it
+  always gives `Frame`: there the certificate still goes directly before the result, and
+  an End that has the store and not the certificate still refuses (`ErrNoCertificate`).
+  The Ends of A without `Frame` are all in tests: the sequencer's two harnesses, and in
+  `normalnode` `carrier_order_test.go` and my `review_4d2_look_test.go`. They get what
+  they had before part 2. B's Ends send no result of A.
+- **A result without its certificate at B.** B's memory role checks a result against the
+  selection that it holds for the slot (`checkResult`: `Selected` must name B's own
+  certificate reference). Without the certificate it holds none, so the result is
+  refused whoever sent it. My test of part 2, `TestLook4d4g2AResultBeforeItsCertificate`,
+  sends exactly that over the wire and is in the run below. So the safety is B's, as
+  before part 2; the End's step is the order on the wire, and only the product's End
+  owes it.
+
+## 8c6fdb84: Holder as it was, RunSlot
+
+- `Holder` has its two fields again, so the transcript of
+  `TestWithoutRunsTheMachineIsTheOneBefore` is the old one.
+- `RunSlot` reads one field of the Machine. Its one caller is `noteHolder`, which both
+  of its callers reach under the stream lock: in `checkHolder`'s `c.sequence`, and in
+  `denyLeft`'s `quiet`. It reads where `Holder` reads, in the same step.
+- A run's slot is now not noted at all, where `ownWait` skipped it before: the same
+  answer, and my test of part 2d agrees behind every cut.
+- The list: `noteHolder: machine.RunSlot` under "builds it, or tells" is right; it tells.
+
+## Runs, whole, on 4ded0fa8 (8c6fdb84 with my tests)
+
+- `go test -count=1 ./internal/replication/... ./internal/origintxn/...`: all 11
+  packages with tests ok; `sequencer` 293 s, `simtest` 239 s, `origintxn` 187 s,
+  `receiver` 148 s, `origin` 44 s.
+- `internal/simtest` does not exist in this repository; the simulation tests are
+  `internal/replication/simtest`, which is in the run above.
+- `go test -count=1 ./internal/normalnode`, the one other package that uses `orderwire`
+  and `sequencer`: ok, 1057 s.
+- No `-race` and no quick set in this look. golangci-lint 2.16.0, strict, on
+  `internal/normalnode`: 0 issues.
+
+## Not checked
+
+- 8289f757 on main itself: I read eb6cb257 on the branch, not the commit on main.
