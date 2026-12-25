@@ -11,10 +11,12 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/origintxn"
+	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/sim"
 	"git.buetow.org/homelabfs/internal/transport"
@@ -352,54 +354,114 @@ func TestTheRoleTakesItsPinsWithIt(t *testing.T) {
 }
 
 // An ordinary grant of A's own has B as its M. What B lacks goes directly before the
-// fragment that brings it. B's ordinary role is not reached by any daemon yet, so the slot
-// is not followed any further.
+// fragment that brings it. B's ordinary role is not reached by any daemon yet: B refuses the
+// fragment and ends the session. If that is quicker than A, the DURABLE behind the fragment
+// has no session. A's origin says so, and its slot stays as it is on the disk: the next
+// session gets all of it again. The slot is not followed any further.
 func TestCertificatesGoBeforeAnOwnGrantToB(t *testing.T) {
-	r := newRunWorld(t, 55)
-	r.ready()
-	r.create("three") // B lacks it
-	cl := r.closure()
-	q, p := r.net.b.claim(roleA, "own")
-	q.Document.Internal.Intent = createIntent(p)
-	if err := cl.sequence(t.Context(), func(ctx context.Context) error {
-		if err := cl.machine.Submit(sequencer.Request{Wire: q, Launch: r.nodes[roleA].launch, Command: p.Command, Cred: p.Cred, Allocation: p.Allocation}); err != nil {
-			return err
-		}
-		_, err := cl.pump(ctx, q.Operation)
-		return err
-	}); err != nil || len(r.a.grants) != 1 {
-		t.Fatalf("%d grants, %v", len(r.a.grants), err)
+	want := []string{"record.OrderCertificates", fmt.Sprint(record.NormalFragmentKind), "record.Durable"}
+	for _, quick := range []bool{false, true} {
+		t.Run(fmt.Sprintf("B ends the session first %v", quick), func(t *testing.T) {
+			r := newRunWorldWith(t, 55, func(_ int, c *RoleConfig) {
+				c.planner = func(p *fsservice.LogicalPlanner) sequencer.Planner { return p } // an origin that resumes
+			})
+			a := r.nodes[roleA].r
+			a.selfChecked(a.hash)
+			for _, role := range []int{roleB, roleC} {
+				if err := a.peerChecked(r.net.open(roleA, role)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.create("three") // B lacks it
+			cl := r.closure()
+			q, p := r.net.b.claim(roleA, "own")
+			q.Document.Internal.Intent = createIntent(p)
+			if err := cl.sequence(t.Context(), func(ctx context.Context) error {
+				if err := cl.machine.Submit(sequencer.Request{Wire: q, Launch: r.nodes[roleA].launch, Command: p.Command, Cred: p.Cred, Allocation: p.Allocation}); err != nil {
+					return err
+				}
+				_, err := cl.pump(ctx, q.Operation)
+				return err
+			}); err != nil || len(r.a.grants) != 1 {
+				t.Fatalf("%d grants, %v", len(r.a.grants), err)
+			}
+			if err := r.net.b.bind(roleA, r.a.grants[0]); err != nil {
+				t.Fatal(err)
+			}
+			o, err := a.Origin()
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := r.net.b.sessions[[2]int{roleA, roleB}]
+			durable := func(f transport.Frame) bool {
+				c, err := record.DecodeControl(f.Body)
+				_, ok := c.Payload.(record.Durable)
+				return err == nil && ok && f.Destination == r.nodes[roleB].launch.Node
+			}
+			knows := func() bool { // B's carrier takes what comes on the session
+				_, err := r.net.carriers[roleB].link(r.nodes[roleA].launch)
+				return err == nil
+			}
+			toB := r.net.links[id][0]
+			if quick {
+				r.net.refuse = func(f transport.Frame) error {
+					for deadline := time.Now().Add(gcWait); durable(f) && knows(); time.Sleep(time.Millisecond) {
+						if time.Now().After(deadline) {
+							return errors.New("B took the fragment")
+						}
+					}
+					return nil
+				}
+			} else { // B reads it when A is through
+				toB.mu.Lock()
+				toB.live = false
+				toB.mu.Unlock()
+			}
+			before := r.sentToB(0)
+			err = o.HandleGrant(t.Context(), r.a.grants[0])
+			if quick != errors.Is(err, ErrNotReady) || !quick && err != nil {
+				t.Fatal(err)
+			}
+			if got := r.sentToB(len(before)); !slices.Equal(got, want) {
+				t.Fatalf("to B went %v", got)
+			}
+			if s, _ := o.Status(q.Operation); s.State != origin.Staged {
+				t.Fatalf("the slot is %v", s.State)
+			}
+			r.net.refuse = nil
+			if !quick {
+				_ = toB.start() // B may end the session before the last of it
+			}
+			r.net.settle()
+			a.CloseSession(id) // as the end of the connection does
+			before = r.sentToB(0)
+			r.net.lose = func(f transport.Frame) bool { // so that B does not end this one too
+				return durable(f) || f.Kind == transport.Data && f.Destination == r.nodes[roleB].launch.Node
+			}
+			r.net.open(roleA, roleB)
+			got := r.sentToB(len(before))
+			if i := slices.Index(got, want[1]); i < 1 || i+2 != len(got) || !slices.Equal(got[i-1:], want) {
+				t.Fatalf("on the next session went %v", got)
+			}
+		})
 	}
-	if err := r.net.b.bind(roleA, r.a.grants[0]); err != nil {
-		t.Fatal(err)
-	}
-	o, err := r.nodes[roleA].r.Origin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.net.mu.Lock()
-	before := len(r.net.wires)
-	r.net.mu.Unlock()
-	if err := o.HandleGrant(t.Context(), r.a.grants[0]); err != nil {
-		t.Fatal(err)
-	}
-	r.net.settle()
-	var sent []string
+}
+
+// sentToB names what went to B after the first from messages.
+func (r *runWorld) sentToB(from int) (sent []string) {
 	r.net.mu.Lock()
 	defer r.net.mu.Unlock()
-	for _, w := range r.net.wires[before:] {
-		if w.to != roleB {
+	for _, f := range r.net.sent {
+		if f.Destination != r.nodes[roleB].launch.Node {
 			continue
 		}
-		if c, err := record.DecodeControl(w.frame.Body); err == nil {
+		if c, err := record.DecodeControl(f.Body); err == nil {
 			sent = append(sent, fmt.Sprintf("%T", c.Payload))
-		} else if ref, err := record.NormalReference(w.frame.Body); err == nil {
+		} else if ref, err := record.NormalReference(f.Body); err == nil {
 			sent = append(sent, fmt.Sprint(ref.Kind))
 		}
 	}
-	if len(sent) < 2 || sent[0] != "record.OrderCertificates" || sent[1] != fmt.Sprint(record.NormalFragmentKind) {
-		t.Fatalf("to B went %v", sent)
-	}
+	return sent[from:]
 }
 
 // A phase frame that comes to the Machine beside the service is refused, also while the
