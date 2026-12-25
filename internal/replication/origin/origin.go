@@ -274,12 +274,12 @@ func admitted(a record.NormalAuthority, node record.UUID) bool {
 // send error the REQUEST may have arrived and is not sent again: A could deny
 // the first and grant the second.
 func (o *Origin) Submit(ctx context.Context, req record.Request) (Status, error) {
-	canon, err := o.canonical(req)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	canon, err := o.canonical(req) // reads the session, which Return writes
 	if err != nil {
 		return Status{}, err
 	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
 	if _, ok := o.barriers[req.Operation]; ok {
 		return Status{}, ErrIDConflict
 	}
