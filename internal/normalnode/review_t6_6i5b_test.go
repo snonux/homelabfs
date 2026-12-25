@@ -25,15 +25,16 @@ import (
 // toldClients is a life with a writer at B and one at C at the same time.
 type toldClients struct {
 	*stopLife
-	mine sync.Mutex
-	open map[string]*fsapi.Request
-	late map[string]bool // not completed when the first answer was begun
-	code map[string]fsapi.Errno
+	mine    sync.Mutex
+	endless bool // there is no step in this life
+	open    map[string]*fsapi.Request
+	late    map[string]bool // not completed when the first answer was begun
+	code    map[string]fsapi.Errno
 }
 
 // waits is how long the read of a call waits for A. Without a step A answers each one, however slow the machine is.
 func (c *toldClients) waits() time.Duration {
-	if c.at == 0 {
+	if c.endless {
 		return gcWait
 	}
 	return c.patience()
@@ -76,7 +77,7 @@ func (c *toldClients) creates(node int, name string) fsapi.Errno {
 func TestReviewT66i5bWhatTheClientsWereTold(t *testing.T) {
 	for victim, name := range roleNames {
 		run := func(t *testing.T, seed uint64, at int) (points int, told map[fsapi.Errno]int, lateOK int) {
-			c := &toldClients{stopLife: newStopLife(t, seed, false, victim, at, at%2 == 0, false), open: map[string]*fsapi.Request{}, late: map[string]bool{}, code: map[string]fsapi.Errno{}}
+			c := &toldClients{endless: at == 0, stopLife: newStopLife(t, seed, false, victim, at, at%2 == 0, false), open: map[string]*fsapi.Request{}, late: map[string]bool{}, code: map[string]fsapi.Errno{}}
 			var first sync.Once
 			hook := func(string) error {
 				first.Do(func() {
@@ -98,11 +99,16 @@ func TestReviewT66i5bWhatTheClientsWereTold(t *testing.T) {
 			both.Go(func() { c.writer(roleB, "b1", "b2", "b3") })
 			both.Go(func() { c.writer(roleC, "c1", "c2", "c3") })
 			both.Wait()
+			c.net.settle()
 			c.mu.Lock()
 			points = c.seen
+			short := points < at
+			if short {
+				c.at = -1 // a late message does not stop too
+			}
 			c.mu.Unlock()
 			if at > 0 {
-				if points < at {
+				if short {
 					c.stop()
 				}
 				select {
