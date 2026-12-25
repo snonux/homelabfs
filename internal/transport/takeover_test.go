@@ -742,6 +742,47 @@ func TestTakeoverTellsOfABadMessageAfterTheEnd(t *testing.T) {
 	}
 }
 
+// The other half: a good message that is read only after the end of its session is refused, but nobody did
+// anything wrong. That holds for an ask at the node and for a reply at the asker.
+func TestTakeoverTellsOfNoGoodMessageAfterTheEnd(t *testing.T) {
+	var ev events
+	ends := make([]*Endpoint, 2)
+	for i := range ends {
+		cfg := takeoverConfig(t, byte(2+i), byte(12+i))
+		cfg.SecurityEvents = ev.hook
+		ends[i] = endpoint(t, cfg)
+	}
+	mine, theirs := openTakeover(t, ends[0], ends[1])
+	ask, _, refusal := stepsFor(mine)
+	frame := func(from *TakeoverSession, payload any) Frame {
+		body, err := record.EncodeControl(record.NormalControl{Header: header(from), Payload: payload})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Frame{Kind: NormalControl, Class: Control, Body: body}
+	}
+	late := map[string]struct {
+		to *Conn
+		f  Frame
+	}{"an ask": {theirs.c, frame(mine, ask)}, "a reply": {mine.c, frame(theirs, refusal)}}
+	for name, m := range late {
+		if err := m.to.endpoint.authorize(m.to, m.f, Incoming); err != nil {
+			t.Fatalf("%s is no good message: %v", name, err)
+		}
+	}
+	if err := errors.Join(mine.Close(), theirs.Close()); err != nil {
+		t.Fatal(err)
+	}
+	for name, m := range late {
+		if err := m.to.endpoint.authorize(m.to, m.f, Incoming); !errors.Is(err, net.ErrClosed) {
+			t.Errorf("%s after the end: %v", name, err)
+		}
+	}
+	if got := ev.take(); len(got) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
 // Bytes that do not decode end a normal session without an event, as before there was a takeover session.
 func TestANormalSessionTellsOfNoBadBytes(t *testing.T) {
 	for _, takeover := range []bool{false, true} {

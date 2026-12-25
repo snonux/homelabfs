@@ -133,6 +133,8 @@ func TestReviewT66i4TheTransportTellsWhatItRefuses(t *testing.T) {
 		"one that is too large":            func(t *testing.T, v *served) []byte { return transport.ReviewFrame(t, v.mine, make([]byte, 1<<20)) },
 		"a header of another session":      func(t *testing.T, v *served) []byte { return transport.ReviewFrame(t, v.mine, encoded(t, v)) },
 		"a whole frame of another session": func(t *testing.T, _ *served) []byte { return transport.ReviewFrame(t, other.mine, []byte("late")) },
+		// This one decodes, header and all: only the look at the identities of the frame tells it from an ask of v.
+		"a good ask in the frame of another session": func(t *testing.T, v *served) []byte { return transport.ReviewFrame(t, other.mine, encoded(t, v)) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
