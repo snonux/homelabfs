@@ -63,10 +63,9 @@ func TestReviewT63EveryEndpointRefuses(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			// As a held node: a new client for each read. A refusal can get lost: a member that closes
-			// at once resets the connection, and the alert with it. The library tries again after 1 s,
-			// which is more than this test's 700 ms, but not more than a daemon's 5 s. So a name may
-			// be missing once. It must not be missing always, and never be there without its cause.
+			// As a held node: a new client for each read. A busy machine may not end a handshake within
+			// this test's 700 ms, so a name may be missing once. It must not be missing always, and never
+			// be there without its cause. (A refusal whose connection was reset is no longer lost.)
 			named := 0
 			for range 5 {
 				st, err := startupError(t, reader(t, own, true, c.endpoints...))

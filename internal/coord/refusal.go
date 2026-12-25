@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"google.golang.org/grpc/credentials"
 )
@@ -141,6 +142,29 @@ type notingConn struct {
 	refusals *refusals
 	endpoint string
 	accepted atomic.Bool
+	failed   atomic.Bool // a write
+}
+
+// lastRead bounds the read before a Close. After a failed write the connection is
+// over, so what there is to read is there already.
+const lastRead = 100 * time.Millisecond
+
+func (c *notingConn) Write(b []byte) (int, error) {
+	n, err := c.Conn.Write(b)
+	if err != nil {
+		c.failed.Store(true)
+	}
+	return n, err
+}
+
+// Close reads first if a write failed and nothing was ever read. A member that
+// refuses closes at once, so the library's next write can fail before it reads; it
+// then closes, and the alert that says why would be thrown away unread.
+func (c *notingConn) Close() error {
+	if c.failed.Load() && !c.accepted.Load() && c.SetReadDeadline(time.Now().Add(lastRead)) == nil {
+		_, _ = c.Read(make([]byte, 1)) // it notes what it reads
+	}
+	return c.Conn.Close()
 }
 
 func (c *notingConn) Read(b []byte) (int, error) {
