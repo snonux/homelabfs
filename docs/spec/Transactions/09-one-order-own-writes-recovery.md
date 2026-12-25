@@ -93,8 +93,10 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      has, until one of the two ends above frees it (a checkpoint of A's closure that covers the copy's end
      and is durable on B's disk, or a successor that serves). That is more than the pin of the launch
      before, never less.
-   - *The bound of the pin is a number* (X2b of the review of part 2d): `Limits.PartnerPin`, a setting of
-     B's own node, in bytes of B's copy of A's stream from the pin's first frame on. Unset it is 64 MiB,
+   - *The bound of the pin is a number* (X2b of the review of part 2d): `Limits.PartnerPin` of the node
+     that is B under the authority (X2c of the review of part 2f): the `Limits` of that node's own
+     configuration, as it started with them, and not A's, not C's and nothing in the authority's record,
+     in bytes of B's copy of A's stream from the pin's first frame on. Unset it is 64 MiB,
      the room of the memory role in bytes. It bounds both pins, the one of a launch that released and the
      one of a new launch. When the pinned bytes reach it, B's receiver takes no further frame of A's stream
      under that authority: the frame is `Blocked`, as at a copy that is at its cap, nothing is written,
