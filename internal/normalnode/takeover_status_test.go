@@ -47,6 +47,16 @@ func (e *statusEtcd) GetReservation(_ context.Context, v fsapi.UUID) (coord.Rese
 	return coord.ReservationRecord{Reservation: coord.Reservation{Volume: v, Attempt: attempt}}, e.err
 }
 
+// alone ends the reads of etcd that n makes by itself, for a test that reads in its place. Else a
+// pass of that reader in the middle of the test puts what it saw over what the test read (C63).
+func alone(t *testing.T, n *Node) *Node {
+	t.Helper()
+	if err := n.takeover.reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 // C15. A node that answered a D3 and started again shows the attempt from its disk, who answered,
 // and what etcd says of the controller and of the reservation, with etcd away before and after.
 func TestStatusOfAnAnsweredAttempt(t *testing.T) {
@@ -84,7 +94,7 @@ func TestStatusOfAnAnsweredAttempt(t *testing.T) {
 	// The controller was the launch of this node that answered: it is gone.
 	etcd := &statusEtcd{err: errAway, controller: coord.Launch{Node: r.To.Node, Incarnation: r.To.Incarnation}, members: []fsapi.UUID{id(13), id(14)}, holder: map[fsapi.UUID]fsapi.UUID{id(13): r.Key.Attempt}}
 	h.cfg.Replication.Takeover.Attempts = etcd
-	n = h.start()
+	n = alone(t, h.start())
 	h.held(n, HeldGates, FloorWaiting)
 	n.readAttempts(t.Context(), etcd)
 	if got := line(n); got.LastAsked != "" || got.Controller != "UNKNOWN" || got.Reservation != "UNKNOWN" || got.Read != "" || got.Err == "" || got.AnsweredBy != r.To.Incarnation.String() || got.Marks != "" {
@@ -138,7 +148,7 @@ func TestStatusOfAnAnsweredAttempt(t *testing.T) {
 func TestStatusOfOtherControllers(t *testing.T) {
 	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
 	h.grants.say(errAway)
-	n := h.start()
+	n := alone(t, h.start())
 	if _, err := askDoor(t.Context(), h.steps(n), h.ask(n, participant.StepGate)); err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +268,7 @@ func TestTheRightOfANamesAnUncertainGrant(t *testing.T) {
 func TestStatusOfManyAttempts(t *testing.T) {
 	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
 	h.grants.say(errAway)
-	n := h.start()
+	n := alone(t, h.start())
 	for i := range byte(adminAttempts + 2) {
 		r := h.ask(n, participant.StepGate)
 		r.Key.Attempt = id(120 + i)

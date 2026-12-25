@@ -34,7 +34,19 @@ const (
 	etcdOther   = "OTHER"
 )
 
-const onlySuccessor = "only a successor of this authority; no restart helps"
+const (
+	onlySuccessor = "only a successor of this authority; no restart helps"
+	// notAtB is the exception to every restart: what B retained is in its RAM only.
+	notAtB = "; not at the node of B while A's disk cannot be read"
+)
+
+// needsOf is heldNeeds for one cause. An answer of a newer build is whole.
+func needsOf(reason, floor string, err error) string {
+	if reason == HeldAnswer && errors.Is(err, participant.ErrNewer) {
+		return "start the newer build again, which wrote the answer: nothing is broken, so put no copy back; never remove the file, as that can open gates that a takeover stopped"
+	}
+	return heldNeeds(reason, floor)
+}
 
 // heldNeeds is what ends a reason, for a person. A restart is named only where it helps.
 func heldNeeds(reason, floor string) string {
@@ -50,15 +62,15 @@ func heldNeeds(reason, floor string) string {
 	case HeldGates:
 		return onlySuccessor + ", as the answer to the takeover is on the disk"
 	case HeldUnanswered:
-		return "wait while the attempt goes on; once it is given up, restart this daemon: no answer is stored, so the next start does not know of it"
+		return "wait while the attempt goes on; once it is given up, restart this daemon: no answer is stored, so the next start does not know of it" + notAtB
 	case HeldAnswer:
-		return "put the damaged file back from a copy and restart; never remove it, as that can open gates that a takeover stopped"
+		return "put that one file back from a copy that has it, never the directory, and restart; never remove it, as that can open gates that a takeover stopped" + notAtB
 	case HeldAsked:
 		return "nothing; it passes"
 	case HeldQuarantined:
-		return "a person: keep the files of the promise store, put the damaged one back from a copy and restart"
+		return "a person: keep every file of the promise store. Only if the error says that a file is damaged, put that one back from a copy and restart; if a grant or the stream contradicts the floor, every file is whole: put no older one back" + notAtB
 	case HeldStoreFailed:
-		return "see to the disk, then restart this daemon: only a new start finds out what is on it"
+		return "see to the disk and keep it, as only it knows what was written; then restart this daemon: only a new start finds that out" + notAtB
 	case HeldGeneration:
 		return "make all_origin_promise_generation and the authority file name the same generation; never change the store"
 	case HeldEarlierData:
@@ -72,7 +84,7 @@ func heldNeeds(reason, floor string) string {
 		}
 		return "etcd must answer; then it passes by itself"
 	case HeldEmergency:
-		return "end the emergency by its own procedure, then restart"
+		return "end the emergency by its own procedure, then restart" + notAtB
 	}
 	return "a person: see error and the log"
 }

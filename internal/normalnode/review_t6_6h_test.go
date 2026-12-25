@@ -85,11 +85,11 @@ func TestReviewT66hAnAnswerWithAnUncertainEnd(t *testing.T) {
 		t.Fatal(ok, err)
 	}
 	s := n.AdminNotInstalled()
-	if s.Reason != HeldStoreFailed || !strings.Contains(s.Needs, "see to the disk") {
+	if s.Reason != HeldStoreFailed || !strings.Contains(s.Needs, "see to the disk and keep it") {
 		t.Fatalf("%+v", s)
 	}
 	l := n.AdminTakeover().Attempts[0]
-	if l.Refused != "PERSON(store-failed)" || !strings.Contains(l.Needs, "see to the disk") || len(l.Answered) != 0 {
+	if l.Refused != "PERSON(store-failed)" || !strings.Contains(l.Needs, "see to the disk and keep it") || len(l.Answered) != 0 {
 		t.Fatalf("%+v", l)
 	}
 }
@@ -147,8 +147,8 @@ func TestReviewT66hShowsAStatusThatWaitsForTheDisk(t *testing.T) {
 }
 
 // Finding 63, first half. An answer of a newer build is not damaged, and part 12 says: start the newer
-// build again. The status tells the person to put a copy of a damaged file back.
-func TestReviewT66hShowsANewerAnswerCalledDamaged(t *testing.T) {
+// build again. Cured with C65 and turned round: the status says so, and names no copy.
+func TestReviewT66hANewerAnswerIsNotDamaged(t *testing.T) {
 	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
 	h.grants.say(errAway)
 	n := h.start()
@@ -190,8 +190,8 @@ func TestReviewT66hShowsANewerAnswerCalledDamaged(t *testing.T) {
 		t.Fatal(ok, err)
 	}
 	s := n.AdminNotInstalled()
-	if s.Reason != HeldAnswer || !strings.Contains(s.Needs, "put the damaged file back from a copy") || strings.Contains(s.Needs, "newer") {
-		t.Fatalf("CURED? %+v", s)
+	if s.Reason != HeldAnswer || !strings.Contains(s.Needs, "start the newer build again") || strings.Contains(s.Needs, "from a copy") {
+		t.Fatalf("%+v", s)
 	}
 }
 
@@ -206,23 +206,24 @@ func (g crossedGrants) GetGrant(_ context.Context, v fsapi.UUID) (a coord.Alloca
 }
 
 // Finding 63, second half. A floor that etcd contradicts is in quarantine too, and every file is whole. The
-// status still tells the person to put "the damaged one" back from a copy, which can only be an older one.
-func TestReviewT66hShowsAQuarantineWithoutADamagedFile(t *testing.T) {
+// status told the person to put "the damaged one" back from a copy, which can only be an older one. Cured with
+// C65 and turned round: a copy is only for a file that the error calls damaged.
+func TestReviewT66hAQuarantineWithoutADamagedFile(t *testing.T) {
 	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
 	h.cfg.Replication.Promises.Grants = crossedGrants{h.grants}
 	n := h.start()
 	s := n.AdminNotInstalled()
-	if s == nil || s.Reason != HeldQuarantined || !strings.Contains(s.Error, "another lineage") || !strings.Contains(s.Needs, "put the damaged one back from a copy") {
-		t.Fatalf("CURED? %+v", s)
+	if s == nil || s.Reason != HeldQuarantined || !strings.Contains(s.Error, "another lineage") || !strings.Contains(s.Needs, "every file is whole: put no older one back") {
+		t.Fatalf("%+v", s)
 	}
 }
 
 // Finding 64. Part 15 makes one exception to every restart: the node of B while A's disk cannot be read. A
-// refusal says it; the reasons of a held node, which say "restart" too, do not.
-func TestReviewT66hShowsARestartWithoutTheException(t *testing.T) {
+// refusal says it, and since C65 the reasons of a held node, which say "restart" too. Turned round.
+func TestReviewT66hEachRestartHasTheException(t *testing.T) {
 	for _, reason := range []string{HeldUnanswered, HeldStoreFailed, HeldAnswer, HeldQuarantined, HeldEmergency} {
-		if needs := heldNeeds(reason, ""); !strings.Contains(needs, "restart") || strings.Contains(needs, "node of B") {
-			t.Errorf("CURED? %s: %q", reason, needs)
+		if needs := heldNeeds(reason, ""); !strings.Contains(needs, "restart") || !strings.Contains(needs, "node of B") {
+			t.Errorf("%s: %q", reason, needs)
 		}
 	}
 }

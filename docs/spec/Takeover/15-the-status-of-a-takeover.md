@@ -16,17 +16,17 @@ What a node with `all_origin_takeover` shows a person of a takeover, and what th
 | `RETIRED` | Only the authority that the loss record made way for |
 | `GATES_STOPPED` | The node **answered** a step, and the answer is on its disk: [only a successor](12-participant-messages.md#a-stored-answer-holds-the-node). A restart opens nothing |
 | `GATES_STOPPED_UNANSWERED` | This launch stopped the gates and **stored no answer** (C41). If the attempt goes on, its controller asks again: wait. If it is given up, **a restart of this daemon** ends it. The controller's own daemon is not restarted while its attempt runs |
-| `ANSWER_UNREADABLE` | The file from a copy, then a restart. Never remove it: that opens gates that an answer may have stopped |
+| `ANSWER_UNREADABLE` | If the error says *newer format*: **the newer build again.** Nothing is broken, and no copy is put back. Else that one file from a copy that has it, never the directory, then a restart. Never remove it: that opens gates that an answer may have stopped |
 | `BEING_ASKED` | Nothing. It passes |
-| `QUARANTINED` | The promise floor is damaged. Keep its files; a person looks. The file from a copy, then a restart |
-| `STORE_FAILED` | A write of the promise store or of the answers has an uncertain end. See to the disk, then **restart this daemon**: only a new start finds out what is there |
+| `QUARANTINED` | A person looks. Keep every file of the promise store. **Only if the error calls a file damaged:** that one from a copy, then a restart. If the grant in etcd or the node's own stream contradicts the floor, every file is whole, and an older one that is put back loses a promise |
+| `STORE_FAILED` | A write of the promise store or of the answers has an uncertain end. See to the disk **and keep it**, then **restart this daemon**: only a new start finds out what is there |
 | `FOREIGN_GENERATION` | `all_origin_promise_generation` and the authority file name the same recovery generation. Correct the one that is wrong; never the store |
 | `EARLIER_DATA` | The journal directory has data of another authority. Keep it. Only the authority that it belongs to, or one that follows it, takes it |
 | `STARTUP_FLOOR` | By `floor`: `WAITING(coordination)` passes when etcd answers; `coordination-denied` needs this node's certificate or role put right; `coordination-unreadable` needs a person at the grant in etcd |
 | `EMERGENCY` | The end of the emergency, by its own procedure, then a restart |
 | `OTHER` | `error` and the log say what failed |
 
-**A restart is said only where it helps.** One exception to each of them: the node of B, while A's disk cannot be read. [What B retained](14-the-rights-of-a-serving-node.md#bs-memory-of-transactions) is in its RAM only and goes with the launch.
+**A restart is said only where it helps.** One exception to each of them, which each text of the status names: the node of B, while A's disk cannot be read. [What B retained](14-the-rights-of-a-serving-node.md#bs-memory-of-transactions) is in its RAM only and goes with the launch.
 
 ## Attempts
 
@@ -69,7 +69,7 @@ Only what this node has on its disk or in its RAM is shown. A controller whose o
 
 A write of a frame, or of an answer, can end without a result: an error of the disk in a sync, or an append that was cancelled. Then **this launch never answers** `D4` or `C2` again (a frame), or any new step (the answer store), whatever is repeated and whoever asks. Whoever only waits, waits for ever. The refusal has a reason of its own for a frame, `PERSON(write-uncertain)`, 15; for the answer store it is `store-failed`, 4. What ends both, in this order:
 
-1. See to the disk: a restart on one that fails helps nobody.
+1. See to the disk: a restart on one that fails helps nobody. **Keep the disk,** also if a new one takes its place: what was written is on it and nowhere else, and step 4 needs its report.
 2. **Restart this daemon.** Not at the node of B while A's disk cannot be read ([above](#why-a-node-holds)). If this node is the controller's, its attempt ends with it.
 3. The controller asks again. It gets the stored answer if there is one, and else `OTHER_LAUNCH`. Then the old launch is closed by its own [exclusion](08-rc01-close-and-notes.md#t2-close-per-launch) (`C3`), and the new one is asked for itself.
 4. What the write left is on the disk, or it is not: only the report of that disk says it (`S1`, T8). For a grant that is the issued frontier too.
