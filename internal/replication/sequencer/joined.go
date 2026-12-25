@@ -11,6 +11,12 @@ import (
 // transaction service. Its phase frames go to the Ledger with the context that holder gives,
 // which names the holder of the lock; the Machine's own SubmitRun and PlaceFrame name nobody,
 // so a Ledger that checks the holder refuses them.
+//
+// The context names whoever has the lock now, not the goroutine that calls. So a call through
+// this handle from a second goroutine, while the service has the lock, is taken. That each
+// call comes under the lock is the rule of the one that has the handle, and nothing here can
+// check it: so nobody but the service's own configuration gets one, and nobody passes it on
+// (TestNoProductionPathAllowsRuns lists each HeldBy).
 type Held struct {
 	m      *Machine
 	holder func() context.Context

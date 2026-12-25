@@ -39,7 +39,7 @@ func runNFSCSIEndRefused(ctx context.Context, args []string, output, stderr io.W
 	if *name == "" || *stage == 0 || f.NArg() != 0 {
 		return errors.New("nfs-csi-end-refused requires --config FILE, --stage N and no positional arguments")
 	}
-	c, err := loadStatusConfig(ctx, *name)
+	c, err := withSockets(loadStatusConfig(ctx, *name))
 	if err != nil {
 		return err
 	}

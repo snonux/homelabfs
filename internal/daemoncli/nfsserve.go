@@ -363,7 +363,7 @@ func nfsObservation(n *nfsSettings, s *nfsfront.Server, a *nfsfront.Authority, l
 // runNFSStatus reads the running nfs-serve's NFS observation through the
 // admin socket.
 func runNFSStatus(ctx context.Context, configPath string, output io.Writer) error {
-	c, err := loadStatusConfig(ctx, configPath)
+	c, err := withSockets(loadStatusConfig(ctx, configPath))
 	if err != nil {
 		return err
 	}
