@@ -133,3 +133,102 @@ No product code sets `RoleConfig.runs` or `runsConfig.evidence`. Without runs
 `python3 tools/quickset.py origin/main`, once, on 1383dc1d:
 `RESULT PASS quick set of 1383dc1d against 5f2591e5, 355 s`. My tests alone under `-race`:
 ok, and `golangci-lint` 0 issues.
+
+## Part 2: slice 4d-4e, the cut of a COMMITTED COMPLETE in the published log
+
+Subject: `r15-one-order-4d4e` 0a40b815 against 1383dc1d; what came in from main was not
+looked at. Tests: branch `r15-review-4d4e-look-tests`, file
+`internal/normalnode/review_4d4e_look_test.go`. No product code changed. Host: `vm`.
+
+### Verdict
+
+**PASS with conditions.** Nothing was found that shows a cut before the view does, keeps a
+cut that was taken back, or lets a view begin empty over what transactions wrote.
+
+| | What | Due |
+|---|---|---|
+| O2 | The refusal for a living B says "seal it, or prove that it ended". The second half costs the recovery when A's journal ends in a cut frame: ending B loses the only copy, and the volume then stays refused for good. That refusal still asks for "what B sealed of its RAM", which no longer exists. Say: seal it, do not stop it. | Before a key can reach runs (as O1) |
+| N1 | A manifest made between the note and the view names the noted cut as visible (`roleState.coverage` reads `Newest()` under the Replication's lock, not the stream lock). If the view refuses, a peer was told a visible cut that never was. A read that names it is INVALID then and gates nothing. | Before anything trusts `Coverage.Visible` of A as a cut to read at |
+| V1 | The look of `begin` skips foreign volumes. After transactions alone, an authority of this closure that names another volume passes `begin` as a first one; only the committed store refused it (STALE). `errGone` refused it for the whole process before. | Before a Replication with runs can be given a second volume |
+
+### `transactionPlanner.show`
+
+Held. A reader that names the noted cut before the view shows it is not answered early: the
+read waits for the view's step. If the view shows the cut, the read is answered at it with
+the new names. If the view refuses, the read ends without a reply, the cut is INVALID for
+this reader and for another one, the log is empty again, and the gate stays shut
+(`TestLook4d4eAReaderNamesTheCutBetweenTheNoteAndTheView`). The read server gates the
+reader's session at the noted cut for that time; with the view shut for good that changes
+nothing. N1 is the one way I found to hear of the cut in between.
+
+### `answers.wrote` and `roleState.reset`: what stands where `errGone` stood
+
+Held. Before this slice a view of transactions alone had no cut in the log, so `errGone`
+never stood behind it; the change keeps that, and does not open anything new. What refuses
+instead, tried in one process after two committed transactions and a release
+(`TestLook4d4eAfterTransactionsAloneNoInstallBeginsEmpty`):
+
+| Install | Refused by |
+|---|---|
+| the same authority again | `errSpent` |
+| the same with a new revision | the look: data of this authority, roles gone (STALE) |
+| the next epoch, no evidence; roles that take none; this node as B or as third node | `WAITING(run-evidence)` |
+| the next epoch, evidence without disks | the recovery waits |
+| another volume | the committed store (V1) |
+
+After all of them a restart with true evidence has every answer. A second view in the same
+process needs a control plane that calls this launch ended (as in E2); then it begins from
+the disks and shows every rename, behind serial 20, never empty
+(`TestLook4d4eASecondViewInTheSameProcessBeginsFromTheDisks`).
+
+`noteTransaction` sets its mark after `record` gave the lock back. An install in that
+moment sees an ordinary cut and sets `errGone`: the safe side.
+
+### Callers of `Newest()`
+
+Read, not tested except the first:
+- `roleState.coverage`: names a transaction's cut now, also one that is only noted (N1).
+- `checkpointer.gated`, `due`, `take`, the snapshot cut: go one step further than before for
+  a closure of transactions alone and end at `errCutRuns`; that sets the producer's error,
+  so `makesRoom` is false and the Machine does not wait for room that never comes.
+- `unproven`, `roomLow`, the heal: compare serials only.
+
+### `recoveryRefused` and `phaseSlot`
+
+`recoveryRefused` keeps `ErrEarlierData` and the reason, and drops the look's text. The
+start of a node treats it as before (unready, no error). `phaseSlot` makes the look know a
+phase frame. One effect to know: a journal of phase frames of the authority that is asked
+for now ends the look as "the same authority" where it was "damaged" before. With runs
+`begin` still refuses A and B over it (STALE), and a launch that restarted is no longer the
+A that the authority names.
+
+### The author's probe: A's last synced frame gone whole, and no copy
+
+Only a disk that lied about a sync. An append syncs the file and then its directory before
+it returns, and A acts on nothing before that, so an honest disk loses a whole frame only
+if the append never returned. A witness of the end helps only if it is durable somewhere
+else: a copy on another disk is read and refuses already. With B's RAM gone in the same
+power cut nothing else exists, so no rule in A's own journal can show it. The spec should
+say that a recovery from A's disk alone trusts each sync of A.
+
+### The texts
+
+- `WAITING(restart)`: followed. A is started again and the decided transaction is
+  COMMITTED once, none aborted (`TestLook4d4eTheTextOfWaitingRestartIsFollowed`).
+- "Do not empty or replace the directories": right, and the look's advice of new
+  directories is gone from these refusals.
+- "seal it, or prove that it ended": O2 (`TestLook4d4eEndingBInsteadOfSealingIt`). It loses
+  nothing silently, but it can leave the volume refused for good.
+- C1 and O1 of part 1 are met. B2 and E2 are open with their due time, as the spec says.
+
+### Not checked
+
+- The spec text of part 7 against the code, beyond what the tests above touch.
+- The checkpointer and the snapshot beside runs: read only, no test.
+- The author's power sweeps were not repeated. The full race suite was not run.
+
+### Quick set
+
+`python3 tools/quickset.py origin/main`, once, on 0395ab14:
+`RESULT PASS quick set of 0395ab14 against 2d9b911f, 346 s`. My tests alone under `-race`:
+ok. `golangci-lint run --max-same-issues 0 --max-issues-per-linter 0`: 0 issues.
