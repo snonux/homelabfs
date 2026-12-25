@@ -10,6 +10,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/replication/memory"
 	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/transport"
@@ -206,12 +207,13 @@ func TestLook4d4gAFragmentAgainBetweenTheChoiceAndItsDurable(t *testing.T) {
 	}
 }
 
-// FINDING S1. Item 4 says that a B whose phase role was sealed refuses each new slot of the
-// ordinary role. It does not: the seal ends the phase role and tells A, but the order is
-// not lost (memory.OneOrder.Lose is called only for an order that was made again), so the
-// ordinary role takes a new slot behind the seal. A gave the grant and sent the fragment
-// before B was sealed; B gets it afterwards, prepares it and answers. The author's test
-// returns before it comes here, because A hears first. The test shows what B does today.
+// S1 of the review, turned round with its cure. Item 4 says that a B whose phase role was
+// sealed refuses each new slot of the ordinary role. It did not: the seal ended the phase
+// role and told A, but the order was not lost, so the ordinary role took a new slot behind
+// the seal. Now Seal loses the order too (origintxn.Partner.Seal). A gave the grant and sent
+// the fragment before B was sealed; B gets it afterwards and refuses it, the session ends,
+// and A's origin stays where its fragment is durable. The author's
+// TestALostBRefusesAsOwnWrite returns before it comes here, because A hears first.
 func TestLook4d4gASealedBBehindAGrant(t *testing.T) {
 	r := newRunWorld(t, 133)
 	r.ready()
@@ -234,12 +236,15 @@ func TestLook4d4gASealedBBehindAGrant(t *testing.T) {
 	}
 	err = toB.start()
 	r.net.settle()
-	h, held := r.heldAtB(w)
-	if !held {
-		t.Logf("a sealed B refused the new slot: S1 is cured (%v; %v)", err, r.net.carriers[roleB].LastError())
-		return
+	if h, held := r.heldAtB(w); held {
+		t.Fatalf("a B that was sealed, and says that it is lost, took a new slot of the ordinary role and gave %d acceptances", len(h.Accepted))
 	}
-	t.Logf("S1: a B that was sealed, and says that it is lost, took a new slot of the ordinary role and gave %d acceptances", len(h.Accepted))
+	if refusal := r.net.carriers[roleB].LastError(); !errors.Is(refusal, memory.ErrLost) {
+		t.Fatalf("B's refusal of the new slot: %v (the link: %v)", refusal, err)
+	}
+	if w.state() != origin.Staged {
+		t.Fatalf("behind B's refusal A's origin is %v", w.state())
+	}
 	again, err := b.roles.partners.Seal(b.hash)
 	if err != nil || len(again) != len(first) {
 		t.Fatalf("a second seal gives %d frames and the first gave %d: %v", len(again), len(first), err)

@@ -108,8 +108,9 @@ func (k *KeptPartners) of(hash record.Hash) *KeptPartner {
 	return k.kept[hash]
 }
 
-// Seal ends B's phase role under the authority with hash, for a recovery, and returns what
-// it kept of A's own work (origintxn.Memory.Seal). ErrLost: this process has no such role, or
+// Seal ends B's roles under the authority with hash, for a recovery, and returns what the
+// phase role kept of A's own work (origintxn.Partner.Seal). The ordinary role takes no new
+// slot behind it (S1 of the review of 4d-4g part 1). ErrLost: this process has no such role, or
 // lost what it held, and its launch counts as ended (RecoverInput.Gone).
 func (k *KeptPartners) Seal(hash record.Hash) ([][]byte, error) {
 	k.mu.Lock()
@@ -120,7 +121,7 @@ func (k *KeptPartners) Seal(hash record.Hash) ([][]byte, error) {
 	}
 	p.lock.Lock()
 	defer p.lock.Unlock()
-	return p.Phases().Seal()
+	return p.Partner.Seal()
 }
 
 // acceptances places those of B's ordinary memory role. They are in RAM, as all that B has
