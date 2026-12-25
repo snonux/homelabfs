@@ -124,12 +124,16 @@ type Replication struct {
 	deps  Dependencies
 	auth  *authz.Authorizer
 
-	// pinned is B's pin of its copy of A's stream as the catch-up last noted it, and pinBlocked
-	// whether the receiver refused the last new frame of that stream for it (run_partner_pin.go).
+	// pinned is B's pin of its copy of A's stream as the catch-up last noted it, and pinRefused
+	// the size of the new frame of that stream that the receiver refused last for it, 0 if it
+	// took the last one (run_partner_pin.go).
 	pinned     atomic.Pointer[PartnerPin]
-	pinBlocked atomic.Bool
+	pinRefused atomic.Int64
 
-	mu        sync.Mutex
+	mu sync.Mutex
+	// pinEnd is where a copy ended when this launch first found that it does not know what
+	// was released of it (run_partner_pin.go, latched).
+	pinEnd    map[record.OriginStream]uint64
 	authority *record.NormalAuthority
 	hash      record.Hash
 	sessions  map[fsapi.UUID]*session

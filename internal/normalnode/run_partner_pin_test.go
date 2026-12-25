@@ -108,6 +108,14 @@ func TestBPinsItsCopyOfAsStreamFromTheOldestReleasedSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 	pinned("behind the seal")
+	onlyBPinsAsStream(t, r)
+}
+
+// onlyBPinsAsStream: A and C pin nothing of A's stream, B pins nothing of C's, and a copy of
+// a stream of another authority than the installed one is kept whole.
+func onlyBPinsAsStream(t *testing.T, r *runWorld) {
+	t.Helper()
+	b := r.nodes[roleB].r
 	for _, node := range []int{roleA, roleC} {
 		if from, id, held := r.pinnedFrom(node); held {
 			t.Fatalf("node %d pins A's stream from %d (%s)", node, from, id)
@@ -295,6 +303,9 @@ func TestAFullPinTakesNoFurtherFrameOfAsStream(t *testing.T) {
 	if !w.reported(roleB, "PIN_FULL") {
 		t.Fatal("the catch-up did not report the full pin")
 	}
+	if svc.roomAgain(t.Context(), svc.current(), s) {
+		t.Fatal("at a full pin the copy says that it has room again, so A would be asked to send in vain at each step")
+	}
 	had := svc.current().receiver.Status(s).Through
 	w.write(roleA, 3)
 	for range 20 {
@@ -309,7 +320,7 @@ func TestAFullPinTakesNoFurtherFrameOfAsStream(t *testing.T) {
 	b.roles.cfg.runs.partnerPin = 0 // the default, 64 MiB
 	w.until("A's frames arrive with room in the pin", func() bool {
 		svc.step(t.Context())
-		return svc.current().receiver.Status(s).Through == had+3
+		return svc.current().receiver.Status(s).Through >= had+3
 	})
 	pin = b.PartnerPin()
 	if pin == nil || pin.Full || pin.Limit != partnerPinDefault || strings.Contains(pin.String(), "PIN_FULL") || !strings.Contains(pin.String(), "does not know what was released") {
@@ -340,5 +351,48 @@ func TestAtAFullPinBReleasesNothing(t *testing.T) {
 	b.pinned.Store(nil)
 	if mine, err := b.releaseOwn(); !mine || err != nil || len(r.partner().Writes().Retained()) != 0 {
 		t.Fatalf("B's release with room: %v, %v", mine, err)
+	}
+}
+
+// A pin below its bound is full too for a frame that does not fit: the receiver refuses
+// that frame, the next look says PIN_FULL, and a frame that fits ends it.
+func TestAPinIsFullForAFrameThatDoesNotFit(t *testing.T) {
+	w := newTrimWorld(t, 363)
+	b, svc := w.w.nodes[roleB].r, w.svc[roleB]
+	s := w.own(roleA).Stream()
+	b.roles.cfg.runs = &runsConfig{}
+	defer func() { b.roles.cfg.runs = nil }()
+	ev, err := svc.current().receiver.CopyEvidence(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.notePin(t.Context(), s, ev.Source); err != nil || b.PartnerPin() == nil {
+		t.Fatalf("the pin of a B that does not know: %v, %v", b.PartnerPin(), err)
+	}
+	b.roles.cfg.runs.partnerPin = b.PartnerPin().Bytes + 1
+	look := func() *PartnerPin {
+		t.Helper()
+		if err := b.notePin(t.Context(), s, ev.Source); (err != nil) != b.PartnerPin().Full || err != nil && !errors.Is(err, fsapi.NoSpace) {
+			t.Fatalf("the look says %v for the pin %v", err, b.PartnerPin())
+		}
+		return b.PartnerPin()
+	}
+	if p := look(); p.Full {
+		t.Fatalf("one byte below its bound the pin is full: %v", p)
+	}
+	if b.pinFull(w.own(roleC).Stream(), ev.Source, 2) {
+		t.Fatal("the pin refused a frame of another stream")
+	}
+	if !b.pinFull(s, ev.Source, 2) {
+		t.Fatal("a frame of two bytes was taken with one byte of room")
+	}
+	if p := look(); !p.Full {
+		t.Fatalf("a frame was refused, and the pin is not full: %v", p)
+	}
+	if b.pinFull(s, ev.Source, 1) {
+		t.Fatal("a frame of one byte was refused with one byte of room")
+	}
+	if p := look(); p.Full {
+		t.Fatalf("the last frame was taken, and the pin is full: %v", p)
 	}
 }

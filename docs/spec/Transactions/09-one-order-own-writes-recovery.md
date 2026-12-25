@@ -5,7 +5,7 @@
 > successor's images or B's release and trim. **Sections:** 1 what is given; 2 how an own slot is decided;
 > 3 a seal is one cut; 4 who keeps B's copy; 5 what stays refused; 6 tests; 7 the slices and what is built.
 
-Status: text of 2026-12-25, decided under the owner's delegation. Built: slices 3a and 3b (item 7), off.
+Status: text of 2026-12-25, decided under the owner's delegation. Built: slices 3a, 3b and 3c (item 7), off.
 It is part 3 of
 [part 8](08-one-order-own-writes.md), whose words it uses, and it lifts part 8, item 5: today a successor over
 a chosen own write of A is refused `UNSUPPORTED` by name (`origintxn.Recover`, "ordinary operation"). The rules
@@ -80,10 +80,16 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
    fragment, choice and result in B's copy of A's stream on B's disk. That copy is the second disk of the
    write, so it must not go before something else has taken its place.
    - B does not trim its copy of A's stream below the oldest own slot of A that it released under an
-     authority, while that authority is the installed one or its successor has not begun to serve.
+     authority, while that authority is the installed one or its successor has not begun to serve. A
+     slot begins at its grant and ends at its result.
    - It is free again when a checkpoint of A's closure that covers the slot is durable on B's own disk
      (B's receiver holds it; the same question that A's release asks of its copies), or when a successor
      serves whose baseline has the write. Then the recovery starts above the slot and does not read it.
+     Both ends are read from B's own disk, from the current checkpoint of the closure there: it covers
+     a slot if it covers the slot's result, so a slot that it cuts into stays whole; and the successor
+     serves if that checkpoint has frames written under the installed authority, which is then the
+     successor of the stream's one and began from the recovery of everything before it. A disk that
+     cannot say what its checkpoint covers frees nothing: the trim's pass fails.
    - B's launch that ends takes the receipts with it; its copy on disk stays. A new launch of B is a B
      that is lost for its roles (part 8, item 4), and its disk is then a journal copy of A like that of any
      other replica: it proves what it has, and its missing end is not a proof of anything.
@@ -93,7 +99,9 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      trims nothing of its copy of A's stream of that authority at all, from the first frame that the copy
      has, until one of the two ends above frees it (a checkpoint of A's closure that covers the copy's end
      and is durable on B's disk, or a successor that serves). That is more than the pin of the launch
-     before, never less.
+     before, never less. The copy's end is the frame at which the copy ended when that launch first
+     found that it does not know: what a launch before released is below it, so a checkpoint that
+     covers that frame frees the copy for good, also if the copy has grown since.
    - *The bound of the pin is a number* (X2b of the review of part 2d): `Limits.PartnerPin` of the node
      that is B under the authority (X2c of the review of part 2f): the `Limits` of that node's own
      configuration, as it started with them, and not A's, not C's and nothing in the authority's record,
@@ -106,6 +114,10 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      B's copy, which is seen at A as for every replica that is behind. Below the limit too the status of
      the node names the pin and why it holds (which authority, from which frame, and which of the two ends
      it waits for), so that a pin that never ends is seen.
+     The bytes are counted by whole instances of the copy: the instance in which the pin's first frame
+     lies counts whole, so the count is never less than what is pinned. A frame that does not fit below
+     the limit is refused too, and the pin is then full for as long as that frame is the next one. A
+     copy with a full pin does not ask A to send again; it asks when the pin has room.
    - The pin of a launch that does know (it released the slots itself) is in RAM with the receipts, and
      counts only while that launch lives; nothing durable is written for it. That costs room after a
      restart of B and no safety.
@@ -170,19 +182,34 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      `TestAReleasedOwnWriteWhoseFragmentBsDiskLacksIsRefused`,
      `TestAReleasedOwnWriteAtEachPowerCutOfTheNext` (a release, then a power cut of A at each sync of
      the next write), `TestWithoutAsDiskAndBsRAMTheRefusalNamesWhereBsCopyEnds`.
-   - *3c, second step, built in part:* the pin in the trim (item 4; `run_partner_pin.go`). With runs,
-     the trim of a copy takes `Replication.partnerPins`: B keeps its copy of A's stream from the first
-     frame of the oldest own slot that it released; a B without roles under the installed authority
-     keeps the whole copy; a stopped or sealed B keeps its pin. A copy of a stream of another
-     authority than the installed one is kept whole by every node with runs, which is more than the
-     rule asks for: such a node cannot tell who was A and B then.
+   - *3c, second step, built:* the pin (item 4; `run_partner_pin.go`), with its two ends and its bound.
+     With runs, the trim of a copy takes `Replication.partnerPins`: B keeps its copy of A's stream from
+     the grant of the oldest own slot that it released and that the checkpoint of A's closure on B's
+     disk does not cover whole; a B without roles under the installed authority keeps the whole copy up
+     to the frame at which it ended when that launch first looked; a stopped or sealed B keeps its pin.
+     A copy of a stream of another authority than the installed one is kept whole by every node with
+     runs, which is more than the rule asks for: such a node cannot tell who was A and B then. It is
+     free when the installed authority serves.
+     The bound: the catch-up notes the pin at each step (`Replication.PartnerPin`), B's receiver asks
+     it before each new frame of A's stream (`receiver.Config.Pinned`; the frame is `Blocked`), and
+     at a full pin B's release does nothing and says `PIN_FULL`, as the catch-up's report does.
+     Defaults taken:
+     - `Limits.PartnerPin` is `runsConfig.partnerPin` while only tests set runs, so that no key and
+       no daemon reaches it; it moves to the node's `Limits` with the key that sets runs.
+     - The status is `Replication.PartnerPin` and the catch-up's report. The admin socket does not
+       show it; that comes with the same key.
+     - The bound holds the pin under the installed authority. A copy of an earlier authority takes
+       no new frame, so its pin does not grow.
+     - A recovery over a journal or a copy that was trimmed is refused today, `UNSUPPORTED`
+       (`run_recovery.go`): no recovery starts from a checkpoint yet. So each end of the pin, as
+       every trim of a journal under runs, costs the next recovery its proof, never its safety. One
+       more reason why no daemon sets runs.
      Tests: `TestBPinsItsCopyOfAsStreamFromTheOldestReleasedSlot`,
-     `TestTheTrimOfBsCopyOfAsStreamTakesThePin`.
-     *Not built:* the two ends of the pin (a checkpoint of A's closure on B's disk; a successor that
-     serves) and its bound (`Limits.PartnerPin`, `PIN_FULL`, the status). Until they are, a pin only
-     grows: the copy fills to its cap, its frames are `Blocked` there as at every full copy, and
-     nothing is dropped. That costs room and no safety, and is one more reason why no daemon sets
-     runs.
+     `TestTheTrimOfBsCopyOfAsStreamTakesThePin`, `TestACheckpointOfAsClosureOnBsDiskEndsThePin`,
+     `TestThePinOfALaunchThatDoesNotKnowEndsAtTheCopysEnd`,
+     `TestAFullPinTakesNoFurtherFrameOfAsStream`, `TestAPinIsFullForAFrameThatDoesNotFit`,
+     `TestAtAFullPinBReleasesNothing`; in `internal/replication/receiver`
+     `TestAPinnedCopyTakesNoNewFrame`.
 
 Open, with the default taken: whether the successor answers a retried own write with the bytes of the
 first reply (default, built in 3b: no; it refuses the repeat by operation identity, as the ledger does for

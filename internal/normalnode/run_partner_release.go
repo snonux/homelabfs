@@ -33,6 +33,13 @@ type receipts struct {
 	limit   int                         // 0: ownReceipts
 	choices map[record.NormalRef][]byte // by grant
 	answers map[record.NormalRef][]byte
+	spans   map[record.NormalRef]slotSpan // by grant, for the pin of B's copy (run_partner_pin.go)
+}
+
+// slotSpan is where a released slot lies in A's stream: from its grant to its result.
+type slotSpan struct {
+	stream      record.OriginStream
+	first, last uint64
 }
 
 // note keeps the receipt of h; false: there is no room for one more.
@@ -48,22 +55,25 @@ func (c *receipts) note(h memory.Retained) (bool, error) {
 		return false, fmt.Errorf("normalnode: a slot with its result has %d acceptances: %w", len(h.Accepted), fsapi.Invalid)
 	}
 	if c.choices == nil {
-		c.choices, c.answers = map[record.NormalRef][]byte{}, map[record.NormalRef][]byte{}
+		c.choices, c.answers, c.spans = map[record.NormalRef][]byte{}, map[record.NormalRef][]byte{}, map[record.NormalRef]slotSpan{}
 	}
+	span := slotSpan{stream: h.Grant.Stream, first: h.Grant.Sequence, last: h.Grant.Sequence}
 	for i, frame := range [][]byte{h.Fragment, h.Choice, h.Result} {
 		ref, err := record.NormalReference(frame)
 		if err != nil {
 			return false, err
 		}
 		c.answers[ref] = h.Accepted[i].Frame
+		span.first, span.last = min(span.first, ref.Sequence), max(span.last, ref.Sequence)
 	}
-	c.choices[h.Grant] = h.Choice
+	c.choices[h.Grant], c.spans[h.Grant] = h.Choice, span
 	return true, nil
 }
 
 // drop forgets the receipt of h again: its slot was not released.
 func (c *receipts) drop(h memory.Retained) {
 	delete(c.choices, h.Grant)
+	delete(c.spans, h.Grant)
 	for _, frame := range [][]byte{h.Fragment, h.Choice, h.Result} {
 		if ref, err := record.NormalReference(frame); err == nil {
 			delete(c.answers, ref)
@@ -196,6 +206,9 @@ func (r *Replication) releaseOwn() (mine bool, err error) {
 	p := s.partners.of(hash)
 	if p == nil {
 		return false, nil
+	}
+	if err := r.PartnerPin().err(); err != nil {
+		return true, err // at a full pin B releases nothing more, and its ordinary role fills
 	}
 	return true, p.release(func() (func(), error) { return r.partnerRight(hash) })
 }
