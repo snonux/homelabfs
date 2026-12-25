@@ -211,6 +211,45 @@ class Lock(ws.Rig):
         self.kept('killed in its pause')
 
 
+class Limits(ws.Rig):
+    """V1: guestgate.sh's serve gives status, heartbeat and fail LOOK_S seconds; canary-watchsteps.sh sets LOOK_S to its pause of 5 s."""
+
+    def slow(self, key, seconds):
+        """The call KEY takes SECONDS on f3; each call's limit (timeout's) goes to $T/limits."""
+        text = (self.t / 'bin/ssh').read_text()
+        old = "lock = os.environ['HOME']"
+        (self.t / 'bin/ssh').write_text(text.replace(old, "open(T + '/limits', 'a').write('%%s %%s\\n' %% (key, open('/proc/%%d/cmdline' %% os.getppid()).read().split('\\0')[3]))\n"
+                                                     "if key == %r:\n    time.sleep(%r)\n" % (key, seconds) + old, 1))
+
+    @open_finding
+    def test_V1_every_call_has_the_limit_that_the_driver_says(self):
+        """As on the lab: CANARY_LOOK_S is not set. The text of a cut call says 180 s."""
+        del self.env['CANARY_LOOK_S']
+        self.prepared()
+        self.slow('none', 0)
+        self.assertEqual(self.act('watch', '--apply').returncode, 0)
+        self.assertEqual(self.act('look').returncode, 0)
+        self.status(WATCHER='no', DEADMAN='not seen (deadman.pid: none)', GUARD=NOBODY)
+        self.act('look', '--apply')
+        limits = {tuple(l.split()) for l in (self.t / 'limits').read_text().splitlines()}
+        self.assertTrue({'start', 'status', 'heartbeat', 'fail'} <= {k for k, _ in limits}, limits)
+        self.assertEqual({(k, n) for k, n in limits if int(n) < 30}, set())  # 30 s: what the watcher itself gives the same question
+
+    @open_finding
+    def test_V1_a_slow_status_does_not_end_the_canary_that_begins(self):
+        self.prepared()
+        self.slow('status', 2)
+        p = self.act('watch', '--apply')
+        self.assertRegex(p.last, '^RESULT PASS watch', 'the daemon lives and serves; its status took 2 s with a pause of 1 s set')
+
+    @open_finding
+    def test_V1_a_slow_status_does_not_leave_what_nobody_guards(self):
+        self.watched()
+        self.status(WATCHER='no', DEADMAN='not seen (deadman.pid: none)', GUARD=NOBODY)
+        self.slow('status', 2)
+        self.assertRegex(self.act('look', '--apply').last, '^RESULT END IT look: nobody guards .*The volume was ended')
+
+
 for _name in dir(Readings6):  # these run in their own module
     if _name.startswith('test_'):
         setattr(Order, _name, None)
