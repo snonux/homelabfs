@@ -3,6 +3,7 @@ package participant
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -39,9 +40,13 @@ func within[T any](t *testing.T, what string, f func() T) T {
 func (d *Door) ended(t *testing.T) {
 	t.Helper()
 	for end := time.Now().Add(patience); ; time.Sleep(time.Millisecond) {
-		if done, err := d.Shut(); err == nil {
-			done(false)
-			return
+		d.life.Lock()
+		steps := len(d.life.steps) // also one that has not come to the place yet
+		d.life.Unlock()
+		if done, err := d.Shut(record.Hash{}); err == nil {
+			if done(false); steps == 0 {
+				return
+			}
 		}
 		if time.Now().After(end) {
 			t.Fatal("the step keeps the door")
@@ -92,7 +97,7 @@ func TestADiskThatHangsHoldsNoAsker(t *testing.T) {
 			if d.open() != 0 {
 				t.Fatalf("step %d, call %d: rights are open", step, at)
 			}
-			if _, err := door.Shut(); !errors.Is(err, ErrAsked) {
+			if _, err := door.Shut(record.Hash{}); !errors.Is(err, ErrAsked) {
 				t.Fatalf("step %d, call %d: an install beside it: %v", step, at, err)
 			}
 			if err := door.Open(Config{}, noEmergency); !errors.Is(err, ErrAsked) || door.node != d.node {
@@ -389,7 +394,7 @@ func TestAsksInstallsAndTheEnd(t *testing.T) {
 		}
 	}
 	loop(func() {
-		if done, err := door.Shut(); err == nil {
+		if done, err := door.Shut(record.Hash{}); err == nil {
 			if running.Load() != 0 {
 				t.Error("an install beside a step")
 			}
@@ -399,7 +404,8 @@ func TestAsksInstallsAndTheEnd(t *testing.T) {
 		time.Sleep(50 * time.Microsecond)
 	})
 	loop(func() { d.node.store.Traces(); door.Asked() })
-	for end := time.Now().Add(patience); (installs.Load() < 10 || len(door.Asked()) == 0) && time.Now().Before(end); {
+	answered := func(a Trace) bool { return len(a.Steps) > 0 }
+	for end := time.Now().Add(patience); (installs.Load() < 10 || len(door.Asked()) == 0 || !slices.ContainsFunc(d.node.store.Traces(), answered)) && time.Now().Before(end); {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if err := door.End(); err != nil {

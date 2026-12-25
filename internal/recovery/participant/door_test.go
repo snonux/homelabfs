@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -46,7 +47,7 @@ func TestDoorNeedsAnEmergencyCheck(t *testing.T) {
 	if err := d.Open(Config{Closures: []Closure{{}}}, noEmergency); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("steps of nothing: %v", err)
 	}
-	if done, err := d.Shut(); err != nil {
+	if done, err := d.Shut(record.Hash{}); err != nil {
 		t.Fatalf("a failed Open keeps the door: %v", err)
 	} else {
 		done(false)
@@ -63,17 +64,17 @@ func TestDoorShut(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, installed := range []bool{false, true} {
-		done, err := door.Shut()
+		done, err := door.Shut(record.Hash{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err := askDoor(t, door, ask); !errors.Is(err, ErrInstalling) {
 			t.Fatalf("through a shut door: %v", err)
 		}
-		if _, err := door.Shut(); !errors.Is(err, ErrAsked) {
+		if _, err := door.Shut(record.Hash{}); !errors.Is(err, ErrOtherInstall) || errors.Is(err, ErrAsked) {
 			t.Fatalf("shut twice: %v", err)
 		}
-		if err := door.Open(Config{}, noEmergency); !errors.Is(err, ErrAsked) || door.node != d.node {
+		if err := door.Open(Config{}, noEmergency); !errors.Is(err, ErrOtherInstall) || door.node != d.node {
 			t.Fatalf("new steps behind a shut door: %v", err)
 		}
 		done(installed)
@@ -91,7 +92,7 @@ func TestDoorWhileAsked(t *testing.T) {
 	var shut, open error
 	_, d, door := behindDoor(t, func() error {
 		if calls++; calls == 3 { // after the step, before its answer goes out
-			_, shut = door.Shut()
+			_, shut = door.Shut(record.Hash{})
 			open = door.Open(Config{}, noEmergency)
 		}
 		return nil
@@ -161,12 +162,16 @@ func TestNobodyGoesRoundTheDoor(t *testing.T) {
 		node + "replication.go installChanging: replaceLocked",
 		node + "replication.go replaceLocked: Install of auth",
 		node + "serve.go InstallAuthority: Install of repl",
+		node + "stopped_gates.go beforeInstall: door.GiveUp",
 		node + "stopped_gates.go beforeInstall: door.Shut",
 		node + "stopped_gates.go held: participant.Look",
 		node + "takeover_start.go EndSteps: door.End",
 		node + "takeover_start.go installOrHold: Install of repl",
+		node + "takeover_start.go installOrHold: door.GiveUp", // its own mark only
+		node + "takeover_start.go installOrHold: door.Shut",   // to leave a mark; it opens again at once
 		node + "takeover_start.go knowClosure: door.Open",
 		node + "takeover_start.go startTakeover: door",
+		node + "takeover_start.go startTakeover: door.KeepMarks",
 		node + "takeover_start.go startTakeover: participant.NewDoor",
 		node + "takeover_start.go startTakeover: participant.OpenStore",
 		node + "takeover_status.go shownAttempts: door.Asked", // for a person only
@@ -303,7 +308,7 @@ func TestDoorAsksBeforeItGetsSteps(t *testing.T) {
 		t.Fatalf("steps that nobody allowed: %v", err)
 	}
 	err := door.Open(Config{}, func() error {
-		if _, err := door.Shut(); !errors.Is(err, ErrAsked) {
+		if _, err := door.Shut(record.Hash{}); !errors.Is(err, ErrOtherInstall) {
 			t.Errorf("an install may begin meanwhile: %v", err)
 		}
 		return why

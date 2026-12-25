@@ -3,12 +3,16 @@ package normalnode
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // The end of a node beside a takeover step at a disk that hangs (C68, T6 slice 6i-2b, task ad5;
@@ -173,4 +177,73 @@ func TestAJournalIsAskedForBesideAnAppendThatHangs(t *testing.T) {
 		t.Fatal(err)
 	}
 
+}
+
+// C78. The startup floor or an install of this node hangs, and no step runs. The end waits for it no longer than
+// for a step, counted from the same moment, and names it. What ends in time is waited for, and without
+// takeover all is.
+func TestTheEndNamesItsOwnWriteThatHangs(t *testing.T) {
+	for _, at := range []string{"the startup floor", "the install"} {
+		h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+		h.cfg.Transport.Timeout = 300 * time.Millisecond
+		h.grants.say(errAway)
+		n := h.start()
+		h.grants.say(nil)
+		hangs, let := make(chan struct{}), make(chan struct{})
+		if at == "the install" {
+			before := n.repl.before
+			n.repl.before = func(ctx context.Context, a record.NormalAuthority) (func(bool), error) {
+				close(hangs)
+				<-let
+				return before(ctx, a)
+			}
+		} else {
+			root := &hungRoot{hangs: hangs, let: let}
+			var err error
+			if root.Root, err = vfs.NewOS(t.Context(), t.TempDir()); err != nil {
+				t.Fatal(err)
+			}
+			if n.promises, err = promise.Open(t.Context(), root, promise.Config{Cluster: h.auth.Cluster, Generation: h.auth.RecoveryGeneration}); err != nil {
+				t.Fatal(err)
+			}
+			n.grants = &epochGrants{epoch: map[fsapi.UUID]uint64{id(13): 4}} // which is written down
+			root.mu.Lock()
+			root.hang = true
+			root.mu.Unlock()
+		}
+		over := make(chan struct{})
+		go func() { defer close(over); _, _ = n.InstallAuthority() }()
+		<-hangs
+		since := time.Now()
+		if err := n.EndSteps(); err != nil {
+			t.Fatal(err)
+		}
+		err := n.EndInstalls(over, since)
+		if took := time.Since(since); !errors.Is(err, ErrOwnWork) || !strings.Contains(err.Error(), at) || took < n.askTime || took > n.askTime+gcWait {
+			t.Fatalf("%s, after %v: %v", at, took, err)
+		}
+		ask, began := n.askTime, time.Now()
+		n.askTime = gcWait
+		if err := n.EndInstalls(over, began.Add(-gcWait)); !errors.Is(err, ErrOwnWork) || time.Since(began) >= gcWait {
+			t.Fatalf("from the same moment: %v", err)
+		}
+		n.askTime = ask
+		time.AfterFunc(20*time.Millisecond, func() { close(let) })
+		if err := n.EndInstalls(over, time.Now().Add(gcWait)); err != nil {
+			t.Fatal(err)
+		}
+		for range 1000 { // both are over
+			if err := n.EndInstalls(over, since); err != nil {
+				t.Fatalf("it has ended: %v", err)
+			}
+		}
+		if n.takeover.at != "" {
+			t.Fatal(n.takeover.at)
+		}
+	}
+	n, over := &Node{askTime: time.Nanosecond}, make(chan struct{})
+	time.AfterFunc(20*time.Millisecond, func() { close(over) })
+	if err := n.EndInstalls(over, time.Time{}); err != nil {
+		t.Fatalf("without the key: %v", err)
+	}
 }

@@ -21,12 +21,8 @@ var (
 	// ErrEmergency: the node is in an emergency, or its gate denies all. Nothing was looked
 	// at, or the answer is kept and not given.
 	ErrEmergency = errors.New("participant: this node is in an emergency")
-	// ErrInstalling: an install of an authority has the door shut. Nothing was looked at.
-	ErrInstalling = errors.New("participant: an authority is being installed")
 	// ErrNoSteps: this node has no steps to ask, as it has an authority or knows none.
 	ErrNoSteps = errors.New("participant: this node has no takeover steps")
-	// ErrAsked: the door cannot be shut or get other steps, since an ask is running.
-	ErrAsked = errors.New("participant: a takeover step is being answered")
 	// ErrHangs: a step still ran a whole ask after it was told that its time is over, so it is at
 	// a disk that does not return. Nothing that the step uses may be closed.
 	ErrHangs = errors.New("participant: a takeover step does not end")
@@ -48,9 +44,9 @@ type Door struct {
 		steps map[*transition.Key]bool
 		idle  chan struct{} // closed when the last one ends, if End waits
 	}
-	use   sync.RWMutex // held for reading by a running step, for writing by Shut
-	node  *Node        // guarded by use; nil: no steps
-	asked struct {     // for a person only (trace.go)
+	place place
+	node  *Node    // whoever has the place reads and changes it; nil: no steps
+	asked struct { // for a person only (trace.go)
 		sync.Mutex
 		by map[record.UUID]askNote
 	}
@@ -59,6 +55,7 @@ type Door struct {
 // NewDoor needs barred, which tells why this node answers nothing now, or nil. It is asked
 // up to three times for every ask, beside others, and must not wait. etcd tells whose an attempt is.
 // limit is the time of one ask, by the monotonic clock: two thirds of the transport's read timeout.
+// An install that waits goes first for as long, unless KeepMarks says longer.
 func NewDoor(barred func() error, etcd Attempts, limit time.Duration) (*Door, error) {
 	if barred == nil {
 		return nil, fmt.Errorf("%w: a door that knows of no emergency", ErrInvalid)
@@ -71,6 +68,7 @@ func NewDoor(barred func() error, etcd Attempts, limit time.Duration) (*Door, er
 	}
 	d := &Door{barred: barred, limit: limit}
 	d.askers = askers{etcd: etcd, known: map[record.UUID]*known{}, looking: map[record.UUID]bool{}, last: d.last()}
+	d.place.marks, d.place.markFor = map[record.Hash]mark{}, limit
 	d.life.over, d.life.end = context.WithCancel(context.Background())
 	d.life.steps = map[*transition.Key]bool{}
 	return d, nil
@@ -89,6 +87,7 @@ func (d *Door) last() time.Duration { return d.limit / 100 }
 // Ask returns within the time of one ask, or a hundredth of it after the end of ctx, whatever etcd
 // and the disk do. Then its step has begun nothing, or gives up each wait that can be given up. A
 // call to the disk that began goes on, and the step keeps its place and the door until it has ended.
+// The bytes of r are the caller's again as soon as Ask returns (C77).
 //
 // from is the launch that sent this request, by its header, and not who opened the session. If it
 // is not the controller of the attempt, nothing of this node is looked at, and Refused tells it no
@@ -117,6 +116,10 @@ func (d *Door) Ask(ctx context.Context, from record.Launch, r Request) (Response
 
 // askWithin has the step run by itself and waits for it no longer than its time.
 func (d *Door) askWithin(ctx context.Context, r Request) (Response, error) {
+	r, err := r.own() // the caller may be gone, and use its bytes again, before the step ends
+	if err != nil {
+		return Response{}, err
+	}
 	ended, err := d.begin(r)
 	if err != nil {
 		return Response{}, err
@@ -213,10 +216,11 @@ func (d *Door) askShown(ctx context.Context, r Request) (Response, error) {
 	if err := d.emergency(); err != nil {
 		return Response{}, err
 	}
-	if !d.use.TryRLock() {
-		return Response{}, ErrInstalling
+	leave, err := d.place.enter(r.Key)
+	if err != nil {
+		return Response{}, err
 	}
-	defer d.use.RUnlock()
+	defer leave()
 	if d.node == nil {
 		return Response{}, ErrNoSteps
 	}
@@ -250,10 +254,10 @@ func (d *Door) Open(cfg Config, may func() error) error {
 	if may == nil {
 		return fmt.Errorf("%w: steps that nobody allowed", ErrInvalid)
 	}
-	if !d.use.TryLock() {
-		return ErrAsked // its answer could be missed by the new steps
+	if err := d.place.shut(record.Hash{}); err != nil {
+		return err // an answer could be missed by the new steps
 	}
-	defer d.use.Unlock()
+	defer d.place.leave()
 	var node *Node
 	if len(cfg.Closures) > 0 {
 		var err error
@@ -269,16 +273,24 @@ func (d *Door) Open(cfg Config, may func() error) error {
 	return nil
 }
 
-// Shut keeps every ask out until done is called, once. Then the steps are gone if an
-// authority was installed, and there again if not. While an ask runs it is ErrAsked.
-func (d *Door) Shut() (done func(installed bool), err error) {
-	if !d.use.TryLock() {
-		return nil, ErrAsked
+// Shut keeps every ask out until done is called, once. Then the steps are gone if an authority was
+// installed, and there again if not. It never waits. While an ask runs it is ErrAsked, and the install
+// of by goes before every new ask from then on: until its next try had its turn, whatever became of
+// it, until GiveUp, or until nobody repeated it for a while. A zero by is an install that has no
+// chance or is not tried again. While another install is here it is ErrOtherInstall, without a mark.
+func (d *Door) Shut(by record.Hash) (done func(installed bool), err error) {
+	if err := d.place.shut(by); err != nil {
+		return nil, err
 	}
 	return func(installed bool) {
 		if installed {
 			d.node = nil
+			d.place.forget() // there is no step any more to go before
 		}
-		d.use.Unlock()
+		d.place.leave()
 	}, nil
 }
+
+// KeepMarks says how long an install that waits goes first after its last try, if that is longer than
+// one ask: twice the pause between two tries. It comes before the first ask.
+func (d *Door) KeepMarks(atLeast time.Duration) { d.place.markFor = max(d.place.markFor, atLeast) }

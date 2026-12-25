@@ -90,6 +90,23 @@ func (r Request) check() error {
 	return nil
 }
 
+// own is the request with bytes of its own (C77). One that no message can carry is not copied: its answer,
+// which has these promises too, could not be stored either. It comes after check.
+func (r Request) own() (Request, error) {
+	size := 4 // as in a message
+	for _, c := range r.Closes {
+		size += len(c.Predecessor) + 4 + len(c.Promise)
+	}
+	if size > record.MaxStepCloses {
+		return Request{}, &Refusal{Reason: ReasonSize, Predecessor: r.Closes[0].Predecessor}
+	}
+	r.Closes = slices.Clone(r.Closes)
+	for i, c := range r.Closes {
+		r.Closes[i].Promise = bytes.Clone(c.Promise)
+	}
+	return r, nil
+}
+
 // digest names the whole request.
 func (r Request) digest() record.Hash {
 	b := append([]byte(requestDomain), r.Cluster[:]...)

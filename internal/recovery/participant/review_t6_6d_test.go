@@ -429,16 +429,16 @@ func TestReviewT66dTogether(t *testing.T) {
 	}
 	wg.Go(func() {
 		for range 200 {
-			if done, err := door.Shut(); err == nil {
+			if done, err := door.Shut(record.Hash{}); err == nil {
 				done(false)
 			}
 		}
 	})
 	wg.Wait()
-	// Two asks of one node at once: one of them may be told to come again (6i-2b, one look at a
-	// time for each asking node). With nobody beside it the controller has its answer.
-	if resp, err := door.Ask(t.Context(), owner, attemptAt(t, 40, fourSteps[0], self, counter)); err != nil || resp.Answer == nil {
-		t.Errorf("the controller alone: %v", err)
+	for _, step := range fourSteps { // whoever was BUSY (6i-3), or came beside the look for its next launch (6i-2b), gets it now
+		if resp, err := door.Ask(t.Context(), owner, attemptAt(t, 40, step, self, counter)); err != nil || resp.Answer == nil {
+			t.Fatalf("step %d: %v", step, err)
+		}
 	}
 	if _, err := door.node.promises.Floor(promise.Lineage{Cluster: cluster, Generation: id(3), Volume: id(0x20)}); err != nil {
 		t.Fatal(err)

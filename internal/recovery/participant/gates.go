@@ -83,10 +83,11 @@ func (s *Store) stopping(r Request) {
 func (g Gates) Known() bool { return g.unread == nil }
 
 // Held is Gates.Held of what the Store has now. After a write with an uncertain end it does
-// not know its own answers, and after Close nothing.
+// not know its own answers, and after Close nothing. It waits for no answer that is being stored:
+// what that one is about has stopped before (C69).
 func (s *Store) Held(authority record.Hash) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.shown.Lock()
+	defer s.shown.Unlock()
 	g := s.gates
 	if s.failed != nil {
 		g.unread = errors.Join(g.unread, fmt.Errorf("%w: %w", ErrFailed, s.failed))

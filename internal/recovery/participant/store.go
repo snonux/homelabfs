@@ -75,8 +75,8 @@ type Store struct {
 	damaged int                   // such files
 	failed  error
 
-	// What a person is shown. It changes under mu and shown together, and shown is held over no
-	// call to the disk, so whoever has one of them may read it (C64).
+	// What a person is shown and an install asks. It changes under mu and shown together, and so do lock
+	// and failed. shown is held over no call to the disk, so whoever has one of the two may read it (C64).
 	shown  sync.Mutex
 	gates  Gates // what answers and blocked say
 	traces map[record.UUID]*trace
@@ -180,7 +180,9 @@ func (s *Store) Close() error {
 		return nil
 	}
 	lock := s.lock
+	s.shown.Lock()
 	s.lock = nil
+	s.shown.Unlock()
 	return lock.Close()
 }
 
@@ -400,7 +402,7 @@ func (s *Store) put(ctx context.Context, a Answer) ([]byte, error) {
 	}
 	name := s.dir() + "/" + a.Key.Attempt.String() + "/" + fileName(a.Key.Code)
 	if _, err := s.root.Stat(ctx, name); !errors.Is(err, fs.ErrNotExist) {
-		s.failed = errors.Join(fmt.Errorf("%s exists", name), err)
+		s.fails(errors.Join(fmt.Errorf("%s exists", name), err))
 		return nil, fmt.Errorf("%w: %w", ErrFailed, s.failed)
 	}
 	spooled := false
@@ -409,7 +411,7 @@ func (s *Store) put(ctx context.Context, a Answer) ([]byte, error) {
 		return nil
 	})
 	if err != nil && spooled {
-		s.failed = err
+		s.fails(err)
 		return nil, fmt.Errorf("%w: %w", ErrFailed, err)
 	}
 	if err != nil {
@@ -418,6 +420,13 @@ func (s *Store) put(ctx context.Context, a Answer) ([]byte, error) {
 	s.answers[a.Key] = raw
 	s.added(a)
 	return bytes.Clone(raw), nil
+}
+
+// fails: from now on nobody in this launch knows what is on the disk. The caller holds s.mu.
+func (s *Store) fails(why error) {
+	s.shown.Lock()
+	defer s.shown.Unlock()
+	s.failed = why
 }
 
 // ensureDirs creates each level and syncs its parent, also of a level that

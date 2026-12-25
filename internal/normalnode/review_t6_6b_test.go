@@ -9,7 +9,6 @@ import (
 	"errors"
 	"net"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -83,9 +82,10 @@ func TestReviewT66bNoStepsBesideAnAuthority(t *testing.T) {
 	}
 }
 
-// Finding 38: whoever asks without a pause keeps every install out, also that of a successor
-// that no answer is about, and also if he only repeats a request that was answered long ago.
-func TestReviewT66bShowsRepeatsKeepASuccessorOut(t *testing.T) {
+// Finding 38, cured with C39 and turned round: whoever asks without a pause kept every install out, also
+// that of a successor that no answer is about, and also if he only repeated a request that was answered
+// long ago. Now an install that was refused goes first at its next try.
+func TestReviewT66bRepeatsLetASuccessorIn(t *testing.T) {
 	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
 	h.grants.say(errAway)
 	n := h.start()
@@ -116,7 +116,7 @@ func TestReviewT66bShowsRepeatsKeepASuccessorOut(t *testing.T) {
 	}
 	time.Sleep(10 * time.Millisecond)
 	refused, installed := 0, false
-	for end := time.Now().Add(time.Second); time.Now().Before(end) && !installed; time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(gcWait); time.Now().Before(end) && !installed && refused < 20; time.Sleep(20 * time.Millisecond) {
 		switch err := n.repl.Install(successorOf(h)); {
 		case err == nil:
 			installed = true
@@ -128,22 +128,15 @@ func TestReviewT66bShowsRepeatsKeepASuccessorOut(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
-	t.Logf("%d installs refused, one a tick; installed %v", refused, installed)
-	if refused == 0 {
-		t.Skip("not met on this machine")
-	}
-	if !installed {
-		reviewDo(t, n.repl.Install(successorOf(h)))
+	if t.Logf("%d installs refused, one a tick", refused); !installed {
+		t.Fatal("the successor never got in")
 	}
 }
 
 // Asks and installs at the same moment, by both ways: never an answer and an authority of the
 // same launch, and nobody waits for the other.
-//
-// KNOWN RARE RED until slice 6i-3 (docs/spec/Takeover/16-the-steps-at-a-serving-node.md, "The place,
-// and who goes first"): under load asks and the two installs can refuse each other until all have
-// spent their tries. It then says "installed false with 0 answers given and 0 stored", about 1 run
-// in 60 on a busy machine, on main too. Nothing false was said. Any other message is a real fault.
+// Until slice 6i-3 it was red now and then: under load all could refuse each other until each had
+// spent its tries. Now whoever has the place gets on, and an ask that finds it taken hears so at once.
 func TestReviewT66bAskOrInstall(t *testing.T) {
 	asked, installs := 0, 0
 	for round := range 60 {
@@ -174,7 +167,7 @@ func TestReviewT66bAskOrInstall(t *testing.T) {
 						mu.Lock()
 						answers++
 						mu.Unlock()
-					case errors.Is(err, participant.ErrInstalling), errors.Is(err, participant.ErrNoSteps):
+					case errors.Is(err, participant.ErrInstalling), errors.Is(err, participant.ErrBusy), errors.Is(err, participant.ErrNoSteps):
 					default:
 						t.Errorf("asked: %v", err)
 					}
@@ -266,8 +259,8 @@ func TestReviewT66bTransition(t *testing.T) {
 				_, _ = askDoor(context.Background(), n.takeover.door, other)
 			}()
 			<-inside
-			// The error of I3 has the words of ErrAsked and not its identity (finding 38).
-			if err := send(); err == nil || errors.Is(err, participant.ErrAsked) || !strings.Contains(err.Error(), participant.ErrAsked.Error()) {
+			// The error of I3 has the name of ErrAsked too, as it passes by itself (finding 38, cured with 6i-3).
+			if err := send(); !errors.Is(err, participant.ErrAsked) || !errors.Is(err, transition.ErrInstallLocal) {
 				t.Fatalf("I3 beside an ask: %v", err)
 			}
 			if now, _, _, ok := n.repl.installedAt(); !ok || now.RegistryRevision != h.auth.RegistryRevision {

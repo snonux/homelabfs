@@ -81,7 +81,7 @@ log says why.
   `GATES_STOPPED` (the node [answered a takeover step](Takeover/12-participant-messages.md#a-stored-answer-holds-the-node) about it: only a successor helps),
   `GATES_STOPPED_UNANSWERED` (a step of this launch stopped the gates and stored no answer: a restart helps, once the attempt is given up),
   `ANSWER_UNREADABLE` (a stored answer cannot be read, so it may be about any authority),
-  `BEING_ASKED` (a takeover step [is being answered](Takeover/12-participant-messages.md#the-one-door), which keeps an install out; tried again),
+  `BEING_ASKED` (a takeover step [is being answered](Takeover/12-participant-messages.md#the-one-door), which keeps an install out; tried again), `BEING_INSTALLED` (so does another install),
   `QUARANTINED`, `STORE_FAILED`, `FOREIGN_GENERATION`, `EARLIER_DATA`, `STARTUP_FLOOR`,
   `EMERGENCY`, `OTHER`; `error` has the text. What the disk alone closes is told while etcd
   is away. If several hold, `also` has each of the others with its own `error`; one error is cut at 120 bytes, and the log has all of it. `needs` says [what a person does](Takeover/15-the-status-of-a-takeover.md#why-a-node-holds). `OTHER` is
