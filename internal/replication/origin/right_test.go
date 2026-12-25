@@ -305,6 +305,42 @@ func TestAStopWakesWhoeverWaits(t *testing.T) {
 	}
 }
 
+// A barrier's caller is woken though nobody waits for a write.
+func TestAStopWakesABarrierAlone(t *testing.T) {
+	w := newWorld(t)
+	right := w.rightOf(&floor{})
+	w.o.cfg.Right = right
+	if _, err := w.o.SubmitBarrier(ctx, uid(0xb1), FileSync); err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(5*time.Millisecond, right.Stop)
+	st, err := within(t, func() (BarrierStatus, error) { return w.o.WaitBarrier(ctx, uid(0xb1)) })
+	if st.State != BarrierBlocked || !errors.Is(err, ErrStopped) {
+		t.Fatalf("%+v, %v", st, err)
+	}
+}
+
+// An operation that is forgotten before its waiter looks again is told as before: nothing.
+func TestAWaitOverAForgottenOperation(t *testing.T) {
+	w := newWorld(t)
+	w.reach(Submitted)
+	type heard struct {
+		st  Status
+		err error
+	}
+	waits := make(chan heard, 1)
+	go func() { st, err := w.o.Wait(ctx, uid(0xad)); waits <- heard{st, err} }()
+	time.Sleep(10 * time.Millisecond) // it waits by now; if not, it does not know the operation
+	w.o.mu.Lock()
+	w.o.ops[uid(0xad)].finish()
+	time.Sleep(10 * time.Millisecond)
+	delete(w.o.ops, uid(0xad))
+	w.o.mu.Unlock()
+	if h, _ := within(t, func() (heard, error) { return <-waits, nil }); h.st.State != 0 || h.err != nil && !errors.Is(h.err, ErrUnknown) {
+		t.Fatalf("%+v", h)
+	}
+}
+
 // reach brings 0xad to state.
 func (w *world) reach(state State) {
 	w.t.Helper()
@@ -457,7 +493,7 @@ func TestNoFrameWithoutTheRight(t *testing.T) {
 	if err := w.o.choose(ctx, op, choiceCommit, &grant); !errors.Is(err, ErrRefused) || op.state != Staged {
 		t.Fatalf("a COMMIT: %v", err)
 	}
-	for _, payload := range []any{record.OriginFragment{}, record.NormalResult{}, record.NormalBarrier{}} {
+	for _, payload := range []any{record.OriginChoice{Choice: choiceCommit}, record.OriginFragment{}, record.NormalResult{}, record.NormalBarrier{}} {
 		if _, _, refusal, err := w.o.place(ctx, uid(0xad), payload, nil); !errors.Is(refusal, ErrRefused) || !strings.Contains(refusal.Error(), "without the right") || err != nil {
 			t.Fatalf("%T: %v, %v", payload, refusal, err)
 		}

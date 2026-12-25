@@ -114,6 +114,12 @@ func TestAStoppedRightAtEveryMessage(t *testing.T) {
 // The right is that of one node's own origin: A's and B's stopped ones leave a write of C alone.
 func TestTheRightOfAnotherOrigin(t *testing.T) {
 	c := newClientWorldLimited(t, 690, ClientOptions{ReadTimeout: time.Second}, simLimits, withRights)
+	all := c.nodes[roleA].r.roles.rights[c.nodes[roleA].r.hash]
+	for _, p := range all {
+		if got, err := all.of(p.Domain().Kind); err != nil || got != p || len(all) < 2 {
+			t.Fatalf("%s: %v, %v", p.Domain().Kind, got, err)
+		}
+	}
 	c.choiceOf(roleA).Stop()
 	c.choiceOf(roleB).Stop()
 	if r, err := c.create(roleC, "file"); err != nil || c.code(r) != fsapi.OK {
@@ -158,8 +164,8 @@ func TestTheRightsOfARealNode(t *testing.T) {
 			t.Fatalf("%v, want %v", got, want)
 		}
 		choice, err := r.roles.rights[r.hash].of(fence.OriginChoice)
-		if err != nil {
-			t.Fatal(err)
+		if err != nil || choice.Domain().Kind != fence.OriginChoice {
+			t.Fatal(choice.Domain(), err)
 		}
 		choice.Stop()
 		other := h.auth
