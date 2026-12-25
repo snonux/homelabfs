@@ -251,3 +251,50 @@ func TestTheRightOfANamesAnUncertainGrant(t *testing.T) {
 		t.Fatalf("%T", right.Flusher())
 	}
 }
+
+// Many attempts: the last ones that were asked for are shown and the others counted. Etcd is asked
+// for no more than those, and once if it is away. An attempt about another authority than that of
+// this node is behind those about it, and has no mark.
+func TestStatusOfManyAttempts(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	h.grants.say(errAway)
+	n := h.start()
+	for i := range byte(adminAttempts + 2) {
+		r := h.ask(n, participant.StepGate)
+		r.Key.Attempt = id(120 + i)
+		if _, err := askDoor(t.Context(), h.steps(n), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := n.AdminTakeover()
+	if len(s.Attempts) != adminAttempts || s.AttemptsOmitted != 2 || s.Attempts[0].Attempt != id(125).String() || s.Attempts[3].Attempt != id(122).String() {
+		t.Fatalf("%+v", s)
+	}
+	etcd := &statusEtcd{err: errAway}
+	n.readAttempts(t.Context(), etcd)
+	if etcd.attempts != 1 {
+		t.Fatalf("%d reads of an etcd that is away", etcd.attempts)
+	}
+	for _, a := range n.AdminTakeover().Attempts {
+		if a.EtcdError == "" {
+			t.Fatalf("%+v", a)
+		}
+	}
+	etcd.err = nil
+	n.readAttempts(t.Context(), etcd)
+	if etcd.attempts != 1+adminAttempts {
+		t.Fatalf("%d reads", etcd.attempts)
+	}
+	long := time.Now().Add(-2 * nobodyAsks)
+	for _, ours := range []bool{true, false} {
+		if !ours {
+			n.takeover.trying(successorOf(h))
+		}
+		shown, _ := n.shownAttempts()
+		shown[0].asked.Last = long
+		l := shown[0].line(etcdSays{}, coord.Launch{}, long)
+		if shown[0].ours != ours || slices.Contains(l.Marks, markNobodyAsks) != ours {
+			t.Fatalf("ours %v: %+v", ours, l)
+		}
+	}
+}
