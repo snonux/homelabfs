@@ -57,6 +57,8 @@ func TestAStoppedGateAtEveryPoint(t *testing.T) {
 			g := newGateLife(t, 9400+uint64(k), withRights)
 			right := rightOf(t, g.nodes[roleA].r, fence.SequencerGate)
 			n, drained, at := 0, make(chan struct{}), 0
+			var issued uint64
+			var unknown error
 			g.mu.Lock()
 			g.each = func() {
 				g.mu.Lock()
@@ -67,6 +69,7 @@ func TestAStoppedGateAtEveryPoint(t *testing.T) {
 						if right.Drain(context.Background()) == nil {
 							g.mu.Lock()
 							at = len(g.lines)
+							issued, unknown = right.Flusher().Flush(context.Background())
 							g.mu.Unlock()
 							close(drained)
 						}
@@ -98,6 +101,10 @@ func TestAStoppedGateAtEveryPoint(t *testing.T) {
 				t.Fatal("the status says", err)
 			}
 			g.judge(k, at)
+			// The frontier that A said when its work had ended covers every grant, for ever.
+			if again, err := right.Flusher().Flush(t.Context()); err != nil || unknown != nil || again != issued || issued != g.granted {
+				t.Fatalf("stop at %d: the frontier is %d and then %d, %v, %v; a grant of %d was sent", k, issued, again, unknown, err, g.granted)
+			}
 		})
 	}
 }

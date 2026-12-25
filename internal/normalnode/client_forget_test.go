@@ -122,7 +122,7 @@ func TestClientForgetsNothingInDoubt(t *testing.T) {
 				t.Fatalf("cut %d: in doubt, and the origin has %v, %+v", k, known, st)
 			}
 		}
-		c.net.lose = nil
+		c.net.lose.set(nil)
 		c.net.open(roleA, roleC)
 		c.ends(fmt.Sprintf("cut %d", k), code)
 		o, ids = c.ofC()

@@ -92,6 +92,28 @@ func (ps *Partners) New(streams *Streams, cfg memory.Config, random io.Reader, t
 	return p, nil
 }
 
+// Stop ends both roles for a takeover: no slot is admitted and no phase retained from here on,
+// and A is told that the word is taken back. What the phase role retained stays, for Seal.
+func (p *Partner) Stop() {
+	p.order.Lose()
+	p.phases.stopped, p.phases.out = true, nil
+	p.phases.end()
+}
+
+// Holds reports whether either role ever kept a slot, or lost what it may have kept.
+func (p *Partner) Holds() bool { return p.phases.lost || p.order.Used() }
+
+// Seal ends B under this authority for a recovery: the phase role accepts nothing more and
+// gives what it kept (Memory.Seal), and the order is lost, so that the ordinary role takes
+// no new slot either (part 8, item 4). Else a write of A's own that A granted before it
+// heard of the seal would be prepared and accepted behind it, and the seal would not be
+// all that B held. A slot that the ordinary role holds already ends as usual.
+func (p *Partner) Seal() ([][]byte, error) {
+	frames, err := p.phases.Seal()
+	p.order.Lose()
+	return frames, err
+}
+
 // Phases is the memory role of the phase engine.
 func (p *Partner) Phases() *Memory { return p.phases }
 

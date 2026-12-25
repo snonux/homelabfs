@@ -179,14 +179,14 @@ func TestReviewT66fShowsAReadAnswerAfterTheDrain(t *testing.T) {
 	c.writes(roleC, "first")
 	held, on := make(chan struct{}), make(chan struct{})
 	var once sync.Once
-	c.net.refuse = func(f transport.Frame) error {
+	c.net.refuse.set(func(f transport.Frame) error {
 		if b, err := record.DecodeControl(f.Body); err == nil {
 			if _, ok := b.Payload.(record.ReadReply); ok {
 				once.Do(func() { close(held); <-on })
 			}
 		}
 		return nil
-	}
+	})
 	r, err := c.dispatch(roleC, fsapi.Command{Operation: fsapi.Lookup, Parent: c.rootOf(roleC), Name: "first", Unreferenced: true})
 	if err != nil {
 		t.Fatal(err)
@@ -227,9 +227,9 @@ func TestReviewT66fShowsAPointerThatMovesAfterTheDrain(t *testing.T) {
 	}
 }
 
-// Finding 52: runs and rights exclude each other at A only. A node B with both builds the kept
-// roles, and they go on after its right PartnerMemory is stopped.
-func TestReviewT66fShowsRunsAtABWithRights(t *testing.T) {
+// Finding 52, closed: a B with rights and runs builds its roles on PartnerMemory (slice 6f-2). After
+// Stop and Drain it accepts nothing, so no transaction of A commits.
+func TestReviewT66fNoRunsAtABWithRights(t *testing.T) {
 	r := newRunWorldWith(t, 7500, func(role int, c *RoleConfig) {
 		if role == roleB {
 			withRights(c)
@@ -237,11 +237,14 @@ func TestReviewT66fShowsRunsAtABWithRights(t *testing.T) {
 	})
 	b := r.nodes[roleB].r
 	if !b.Installed() || b.roles.order.end.Load() == nil {
-		t.Fatal("finding 52 is closed: B has no roles for runs; turn this test round")
+		t.Fatal("B has no roles for runs")
 	}
-	stopAndDrain(t, rightOf(t, b, fence.PartnerMemory))
 	r.ready()
-	if out := answered(r, r.rename(1, "one", "two")); out.State != fsapi.Committed {
-		t.Fatalf("finding 52 is closed: %+v; turn this test round", out)
+	stopAndDrain(t, rightOf(t, b, fence.PartnerMemory))
+	if out := answered(r, r.rename(1, "one", "two")); out.State != fsapi.Indeterminate && (out.State != fsapi.Rejected || out.Code != fsapi.AuthorityUnavailable) {
+		t.Fatalf("%+v", out)
+	}
+	if got := r.names(); got != "one" {
+		t.Fatalf("the transaction shows: %s", got)
 	}
 }

@@ -67,7 +67,7 @@ func TestAFailedSyncInARun(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			every := max(1, crashEvery(t)/2)
+			every := shortStride(max(1, crashEvery(t)/2))
 			for k := 1 + origin%every; ; k += every {
 				loss := []vfs.LossMode{vfs.Lose, vfs.Keep}[k/every%2] // a torn frame: TestLook4d3ATornFrameInARun
 				w := beginCrash(t, simulated(t, uint64(k), loss), origin)

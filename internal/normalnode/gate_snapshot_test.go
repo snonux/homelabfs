@@ -20,7 +20,7 @@ import (
 func giveRights(r *Replication) {
 	r.roles.cfg.rights = func(a record.NormalAuthority, hash record.Hash) (out []*fence.Participant, err error) {
 		for _, key := range participant.Rights(a, hash, r.local) {
-			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: key}, Predecessor: a, Store: openFloor{}})
+			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: key}, Predecessor: a, Store: openFloor{}, Flush: new(sequencer.Issued)})
 			if err != nil {
 				return nil, err
 			}
@@ -117,7 +117,7 @@ func TestSnapshotAsksHangOnTheRights(t *testing.T) {
 	// The stop of A comes while an ask is on its way out.
 	his := rightOf(t, a, fence.SequencerGate)
 	out, on := make(chan struct{}), make(chan struct{})
-	p.net.refuse = func(f transport.Frame) error {
+	p.net.refuse.set(func(f transport.Frame) error {
 		if c, err := record.DecodeControl(f.Body); err == nil {
 			if _, ok := c.Payload.(record.SnapshotAsk); ok {
 				close(out)
@@ -125,7 +125,7 @@ func TestSnapshotAsksHangOnTheRights(t *testing.T) {
 			}
 		}
 		return nil
-	}
+	})
 	go func() {
 		_, _ = p.link.Ask(t.Context(), record.SnapshotAsk{Op: record.SnapshotFetch})
 		said <- record.SnapshotAnswer{}

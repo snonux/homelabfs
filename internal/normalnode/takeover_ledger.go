@@ -36,7 +36,7 @@ type streamLedger struct {
 func (n *Node) ledgerFor(authority record.NormalAuthority, self record.Launch) participant.Ledger {
 	if n.repl.roles != nil {
 		if journals, ok := n.repl.roles.cfg.Journals.(*SharedJournals); ok {
-			return streamLedger{journals, authority, self.Node, n.repl.roles.cfg.Journal}
+			return partnerLedger{streamLedger{journals, authority, self.Node, n.repl.roles.cfg.Journal}, &n.repl.roles.partners}
 		}
 	}
 	return noLedger{}

@@ -40,6 +40,7 @@ type closure struct {
 	answers        *admission.Lease // the memory of published (client_ledger.go), or nil
 	verifier       *verify.Verifier
 	serial         *SerialStream
+	issued         *sequencer.Issued // where the right of A counts the grants, or nil (takeGate)
 	published      *PublishedLog
 	machine        *sequencer.Machine
 	recipient      *memory.Recipient
@@ -219,7 +220,7 @@ func (s *roleState) sequencer(a record.NormalAuthority, c *closure, baseline rec
 		view.later = func() bool { return s.makesRoom(c) }
 	}
 	config := sequencer.Config{Authority: a, Closure: hex.EncodeToString(a.Closure[:]), Stream: c.serial.Stream(), Baseline: baseline,
-		Planner: planner, View: view, Verifier: c.verifier, Ledger: c.serial.Ledger(), Frames: c.frames, Network: c.published, Budget: c.budget, Exact: c.clients}
+		Planner: planner, View: view, Verifier: c.verifier, Ledger: c.serial.Ledger(), Frames: c.frames, Network: c.published, Budget: c.budget, Exact: c.clients, Issued: c.issued}
 	if c.runs != nil {
 		err = s.machineWithRuns(a, c, config)
 	} else {
@@ -464,6 +465,7 @@ func (s *roleState) reset(keep record.Hash) {
 	defer s.mu.Unlock()
 	s.origin.release()
 	s.origin = nil
+	s.unwatch()
 	if s.closure != nil && (keep == (record.Hash{}) || s.closure.hash != keep) {
 		s.held = append(s.held, s.closure)
 		s.closure = nil

@@ -476,7 +476,10 @@ func (t *turn) Grant(slot record.OrderedSlot, volume record.UUID, encode origint
 	if t.granted >= t.request.Slots {
 		return reject(fsapi.Invalid, "phase grant beyond the run's room")
 	}
-	if _, err := t.m.place(t.holder(), volume, encode); err != nil {
+	if err := t.m.counted(slot.Serial, func() error {
+		_, err := t.m.place(t.holder(), volume, encode)
+		return err
+	}); err != nil {
 		return err
 	}
 	t.m.gave, t.m.runs.given = true, true

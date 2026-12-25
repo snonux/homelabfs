@@ -136,6 +136,44 @@ func TestOnlyAPartnerGivesTheWord(t *testing.T) {
 	}
 }
 
+// A stopped partner says that it is lost, once, and refuses a phase as a sealed one does. What it kept
+// is still there for Seal, which a lost one has not.
+func TestAStoppedPartnerKeepsItsCopies(t *testing.T) {
+	r := newRig(t, BugNone)
+	c := admission.Resources{Bytes: 1 << 20, Operations: 64, OwnerRAM: 1 << 20, Dependencies: 1 << 20}
+	cfg := memory.Config{Self: r.lb, Authority: r.a, Baseline: r.seq.cfg.Baseline, Limits: admission.Limits{Global: c, PerPeer: c, PerVolume: c}, Stream: noStream{}}
+	told := 0
+	p, err := new(Partners).New(NewStreams(r.lb, r.journals), cfg, bytes.NewReader(bytes.Repeat([]byte{1}, 16)), func(k OrderKnown) {
+		if told++; !k.Lost {
+			t.Error("told that it is not lost")
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Holds() {
+		t.Fatal("a new partner holds something")
+	}
+	p.Stop()
+	p.Stop()
+	if told != 1 || !p.Known().Lost || p.Holds() || p.Phases().Outbox() != nil {
+		t.Fatalf("told %d times, %+v, holds %v", told, p.Known(), p.Holds())
+	}
+	if err := p.Phases().Handle(Message{Kind: MsgGrant, From: r.la, To: r.lb}); !errors.Is(err, ErrSealed) {
+		t.Fatalf("a phase after the stop: %v", err)
+	}
+	if _, err := p.order.Admit(memory.Reservation{}); !errors.Is(err, memory.ErrLost) {
+		t.Fatalf("an ordinary slot after the stop: %v", err)
+	}
+	if _, err := p.Phases().Seal(); err != nil {
+		t.Fatalf("Seal after the stop: %v", err)
+	}
+	p.Phases().Lose()
+	if !p.Holds() {
+		t.Fatal("one that lost what it kept says that it kept nothing")
+	}
+}
+
 type noStream struct{}
 
 func (noStream) Next(record.OriginStream, record.Launch) (record.OriginStream, uint64, error) {

@@ -466,8 +466,13 @@ func (fw *FenceWorld) CloseRound(nodes ...Node) {
 	}
 }
 
+// noneGranted is the issued frontier of these worlds: their sequencers grant nothing.
+type noneGranted struct{}
+
+func (noneGranted) Flush(context.Context) (uint64, error) { return 0, nil }
+
 func (fw *FenceWorld) participant(n Node, d fence.Domain, pred record.NormalAuthority) *fence.Participant {
-	p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: d, Predecessor: pred, Store: fw.Stores[n], Grants: fw.reader})
+	p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: d, Predecessor: pred, Store: fw.Stores[n], Grants: fw.reader, Flush: noneGranted{}})
 	if err != nil {
 		fw.fatal("participant %s: %v", d.Key, err)
 	}

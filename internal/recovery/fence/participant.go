@@ -32,7 +32,7 @@ type ParticipantConfig struct {
 	Predecessor record.NormalAuthority
 	Store       PromiseStore
 	Grants      promise.GrantReader // for the counter-floor row; may be nil
-	Flush       Flusher             // optional
+	Flush       Flusher             // a SequencerGate without one cannot be closed; else optional
 }
 
 // Participant serializes a domain's close with its pending appends, syncs
@@ -80,6 +80,9 @@ func (p *Participant) Admit() (done func(), err error) {
 
 // Domain returns the domain this participant closes.
 func (p *Participant) Domain() Domain { return p.cfg.Domain }
+
+// Flusher returns what its close asks for the issued frontier, or nil.
+func (p *Participant) Flusher() Flusher { return p.cfg.Flush }
 
 // Stop admits nothing more under the predecessor, for good. It waits for
 // nothing and writes nothing.
@@ -149,6 +152,9 @@ func (p *Participant) Close(ctx context.Context, pr record.TransitionPromise) (R
 	if p.cfg.Domain.Kind == View && p.cfg.Domain.Mounted {
 		r.Answer = AnswerRefused
 		return r, nil
+	}
+	if p.cfg.Domain.Kind == SequencerGate && p.cfg.Flush == nil {
+		return Reply{}, fmt.Errorf("%w: %s has no source of its issued frontier", ErrInvalid, p.cfg.Domain.Key)
 	}
 	if p.cfg.Flush != nil {
 		if r.Frontier, err = p.cfg.Flush.Flush(ctx); err != nil {

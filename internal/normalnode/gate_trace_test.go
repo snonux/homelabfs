@@ -28,6 +28,8 @@ type gateLife struct {
 	lines []string
 	each  func() // before a line is noted, or nil
 	lose  func(transport.Frame) bool
+
+	granted uint64 // the highest slot of a grant that A wrote or sent
 }
 
 func (g *gateLife) note(format string, args ...any) {
@@ -68,8 +70,19 @@ func (j notedJournals) Open(ctx context.Context, stream record.OriginStream) (or
 }
 
 func (s notedSource) Append(ctx context.Context, frame []byte) (record.NormalRef, error) {
+	s.g.grant(frame)
 	s.g.note("append %s", bodyName(frame))
 	return s.OriginSource.Append(ctx, frame)
+}
+
+// grant notes the slot of a grant.
+func (g *gateLife) grant(body []byte) {
+	r, err := record.DecodeNormal(body)
+	if p, ok := r.Payload.(record.NormalGrant); err == nil && ok {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.granted = max(g.granted, p.Slot.Serial)
+	}
 }
 
 // bodyName is the kind of a frame or control body, with what it says in one number.
@@ -114,15 +127,16 @@ func newGateLife(t *testing.T, seed uint64, edit ...func(*RoleConfig)) *gateLife
 		}
 	})
 	a := g.nodes[roleA].launch.Node
-	g.net.lose = func(f transport.Frame) bool {
+	g.net.lose.set(func(f transport.Frame) bool {
 		if f.Source == a {
+			g.grant(f.Body)
 			g.note("to %v: %s", f.Destination == g.nodes[roleC].launch.Node, bodyName(f.Body))
 		}
 		g.mu.Lock()
 		lose := g.lose
 		g.mu.Unlock()
 		return lose != nil && lose(f)
-	}
+	})
 	return g
 }
 

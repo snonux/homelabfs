@@ -144,7 +144,9 @@ const (
 	NoLast
 )
 
-// Right is one closed right of the answering launch.
+// Right is one closed right of the answering launch. Frontier is the highest slot that the launch
+// granted under the predecessor, and only a SequencerGate has one: beside any other right it is 0
+// and means nothing. An answer without a SequencerGate says no frontier, not 0.
 type Right struct {
 	Kind     fence.Kind
 	Frontier uint64

@@ -80,7 +80,8 @@ func (o ownerStream) Place(ctx context.Context, encode func(position uint64) ([]
 	return o.alloc.Place(ctx, encode)
 }
 
-// takeGate hangs the stream of a new closure on the right of A, if this node has rights.
+// takeGate hangs the stream of a new closure on the right of A, if this node has rights. Its
+// Machine counts its grants where that right looks for the issued frontier.
 func (s *roleState) takeGate(c *closure) error {
 	if s.cfg.rights == nil {
 		return nil
@@ -91,7 +92,18 @@ func (s *roleState) takeGate(c *closure) error {
 	if err != nil {
 		return err
 	}
-	c.serial.gate = right
+	issued, ok := right.Flusher().(*sequencer.Issued)
+	if !ok || issued == nil {
+		return fmt.Errorf("%w: the right of A has no count of its grants", ErrNotReady)
+	}
+	c.serial.gate, c.issued = right, issued
+	if c.runs != nil { // a transaction is A's own work, so its steps are the origin's too
+		choice, err := s.rights[c.hash].of(fence.OriginChoice)
+		if err != nil {
+			return err
+		}
+		c.runs.rights = []*fence.Participant{right, choice}
+	}
 	return nil
 }
 

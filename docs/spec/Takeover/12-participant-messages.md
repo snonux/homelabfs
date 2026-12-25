@@ -294,7 +294,7 @@ Slice 6b. Every ask goes to the steps through one door, `participant.Door`, whoe
 
 - **Nothing waits in RAM for a sync.** Every frame that a daemon creates today (grant, selection, acceptance of M, fragment, choice, result) is synced in the call that creates it, and nobody is told that it is durable before. (The bytes of a fragment are sent while they are synced; the DURABLE for it follows the sync.) A grant is so by way (a) of
   [G-13](../Replication-protocol/01-roles-grants-commit.md#message-schema-addendum-r01-gaps-g-01-and-g-13), as built in `sequencer.StreamAllocator`. So once the admitted work has ended, `D4` answers *nothing was pending*, and the most frames that it can name is 0.
-  One thing can be in RAM only: an acceptance for which A's stream had no room. It was sent to nobody and proves nothing, so `D4` does not name it.
+  One thing can be in RAM only: an acceptance for which A's stream had no room. It was sent to nobody and proves nothing, so `D4` does not name it. (B's memory of transactions is in RAM too, and [there `D4` says *lost*](14-the-rights-of-a-serving-node.md#bs-memory-of-transactions).)
   **Whoever moves a sync out of that call, as way (b) would, has to change this ledger in the same change:** `MaxPending` counts what can wait, and `Preserve` syncs and names it.
 - **A write with an uncertain end** (an error of the disk, or a cancelled append) is neither pending nor absent. The journal then takes no frame until the next start, and the ledger gives an **error, no answer**, at `D4` and at `C2`. Only a new start can tell what is on the disk, and that is a later launch.
 - **A running append of another writer** of the stream (a checkpoint, a release) is waited for, but not longer than the request. It holds no right, so nothing drains it.
@@ -307,7 +307,7 @@ Slice 6b. Every ask goes to the steps through one door, `participant.Door`, whoe
   A slow open ends with the request, and the repeat goes on with the journals that are already open.
 - **The errors** are `PERSON(other)` with `Detail`, except the end of the request's time, which is `NOT_YET(work)`. Nothing of them is stored; what was stopped stays stopped.
 
-**Only a node without an authority has this ledger so far,** like its [rights](13-building-the-messages.md#open). What a serving node needs besides is in slices 6e to 6g.
+**A serving node has the same ledger** (slice 6g): [why it holds there](14-the-rights-of-a-serving-node.md#the-frames-of-a-serving-node), and [A's issued frontier](14-the-rights-of-a-serving-node.md#the-issued-frontier), which `C2` gives beside it. Nobody can ask one before 6i.
 
 ## Gates that stay stopped
 

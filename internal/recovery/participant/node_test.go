@@ -19,6 +19,11 @@ import (
 
 type noGrants struct{}
 
+// granted is a right's source of the issued frontier.
+type granted uint64
+
+func (g granted) Flush(context.Context) (uint64, error) { return uint64(g), nil }
+
 func (noGrants) GetGrant(context.Context, fsapi.UUID) (coord.Allocation, error) {
 	return coord.Allocation{}, coord.ErrNotFound
 }
@@ -82,7 +87,7 @@ func tryStart(t testing.TB, root *faultFS, self record.Launch) (d daemon, err er
 		}
 		c := Closure{Authority: a, Ledger: d.ledger}
 		for _, k := range Rights(a, hashOf(t, a), self) {
-			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: k}, Predecessor: a, Store: d.promises, Grants: noGrants{}})
+			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: k}, Predecessor: a, Store: d.promises, Grants: noGrants{}, Flush: granted(0)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -396,7 +401,7 @@ func TestRefusalAfterAClosedRight(t *testing.T) {
 	}
 	c := Closure{Authority: a, Ledger: &ledger{node: nodeA}}
 	for _, k := range Rights(a, hashOf(t, a), self) {
-		p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: k}, Predecessor: a, Store: promises})
+		p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: k}, Predecessor: a, Store: promises, Flush: granted(0)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -717,7 +722,7 @@ func TestNewNodeAsksThePromiseStore(t *testing.T) {
 		}
 		c := Closure{Authority: a, Ledger: &ledger{node: nodeA}}
 		for _, k := range Rights(a, hashOf(t, a), self) {
-			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: k}, Predecessor: a, Store: &overtaken{}})
+			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: k}, Predecessor: a, Store: &overtaken{}, Flush: granted(0)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -848,7 +853,7 @@ func TestRefusalsHaveNames(t *testing.T) {
 				t.Fatal(err)
 			}
 			k := Rights(a, hashOf(t, a), self)[0]
-			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: k}, Predecessor: a, Store: says})
+			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: k}, Predecessor: a, Store: says, Flush: granted(0)})
 			if err != nil {
 				t.Fatal(err)
 			}

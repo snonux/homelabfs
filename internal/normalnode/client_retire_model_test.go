@@ -232,11 +232,11 @@ func TestRetirementModel(t *testing.T) {
 // only once its first frame came, and no checkpoint without a copy of each.
 func (m *model) bothWrote(w *releaseWorld) {
 	m.t.Helper()
-	lose := m.net.lose
-	m.net.lose = nil
+	lose := m.net.lose.get()
+	m.net.lose.set(nil)
 	m.writes(roleB, "of B")
 	m.net.settle()
-	m.net.lose = lose
+	m.net.lose.set(lose)
 	w.feedAll()
 }
 
@@ -248,7 +248,7 @@ func (m *model) repeatsOldFrames() (n int64) {
 		m.away([]int{roleB, roleC}[i], m.net.b.sessions[[2]int{roleA, []int{roleB, roleC}[i]}])
 	}
 	m.net.settle()
-	m.net.lose = nil
+	m.net.lose.set(nil)
 	m.net.open(roleA, roleC)
 	m.net.settle()
 	cl := m.closureOfA()

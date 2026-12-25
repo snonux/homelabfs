@@ -263,12 +263,12 @@ func (r *runWorld) ready() {
 // toB makes the carrier do what with each phase frame from A to B, until it is changed.
 func (r *runWorld) toB(what func() error) {
 	b := r.nodes[roleB].launch.Node
-	r.net.refuse = func(f transport.Frame) error {
+	r.net.refuse.set(func(f transport.Frame) error {
 		if f.Destination == b && f.Kind == transport.Data {
 			return what()
 		}
 		return nil
-	}
+	})
 }
 
 // B is lost in the middle of a run, also after a second install, whose carrier has to hear
@@ -284,9 +284,9 @@ func TestARunHearsThatBIsLost(t *testing.T) {
 				r.net.open(roleA, roleB)
 				r.net.open(roleA, roleC)
 			}
-			r.net.lose = func(f transport.Frame) bool {
+			r.net.lose.set(func(f transport.Frame) bool {
 				return f.Destination == r.nodes[roleB].launch.Node && f.Kind == transport.Data
-			}
+			})
 			c := r.rename(1, "one", "two")
 			r.closure().drive(t.Context())
 			r.net.settle()
@@ -324,7 +324,7 @@ func TestALostPhaseMessageGoesOnTheNextSession(t *testing.T) {
 	if r.nodes[roleA].r.SessionReady(id) {
 		t.Fatal("the session that lost a phase message lives")
 	}
-	r.net.refuse = nil
+	r.net.refuse.set(nil)
 	r.net.open(roleA, roleB)
 	if out := answered(r, c); out.State != fsapi.Committed || r.names() != "two" {
 		t.Fatalf("%+v, %s", out, r.names())
@@ -360,97 +360,63 @@ func TestTheRoleTakesItsPinsWithIt(t *testing.T) {
 }
 
 // An ordinary grant of A's own has B as its M. What B lacks goes directly before the
-// fragment that brings it. B's ordinary role is not reached by any daemon yet: B refuses the
-// fragment and ends the session. If that is quicker than A, the DURABLE behind the fragment
-// has no session. A's origin says so, and its slot stays as it is on the disk: the next
-// session gets all of it again. The slot is not followed any further.
+// fragment that brings it, each time that it is sent. Until r15 slice 4d-4g B refused the
+// fragment and ended the session, and this test showed A's origin behind that refusal. Its
+// rule changed with B's ordinary role
+// (docs/spec/Transactions/08-one-order-own-writes.md): B takes the fragment and answers, A's
+// origin goes on to its COMMIT, and on the next session certificates, fragment and choice go
+// again, in this order, and B answers them as before. The variant in which B ended the
+// session before A's DURABLE has no ground any more, for B does not end it.
 func TestCertificatesGoBeforeAnOwnGrantToB(t *testing.T) {
 	want := []string{"record.OrderCertificates", fmt.Sprint(record.NormalFragmentKind), "record.Durable"}
-	for _, quick := range []bool{false, true} {
-		t.Run(fmt.Sprintf("B ends the session first %v", quick), func(t *testing.T) {
-			r := newRunWorldWith(t, 55, func(_ int, c *RoleConfig) {
-				c.planner = func(p *fsservice.LogicalPlanner) sequencer.Planner { return p } // an origin that resumes
-			})
-			a := r.nodes[roleA].r
-			a.selfChecked(a.hash)
-			for _, role := range []int{roleB, roleC} {
-				if err := a.peerChecked(r.net.open(roleA, role)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			r.create("three") // B lacks it
-			cl := r.closure()
-			q, p := r.net.b.claim(roleA, "own")
-			q.Document.Internal.Intent = createIntent(p)
-			if err := cl.sequence(t.Context(), func(ctx context.Context) error {
-				if err := cl.machine.Submit(sequencer.Request{Wire: q, Launch: r.nodes[roleA].launch, Command: p.Command, Cred: p.Cred, Allocation: p.Allocation}); err != nil {
-					return err
-				}
-				_, err := cl.pump(ctx, q.Operation)
-				return err
-			}); err != nil || len(r.a.grants) != 1 {
-				t.Fatalf("%d grants, %v", len(r.a.grants), err)
-			}
-			if err := r.net.b.bind(roleA, r.a.grants[0]); err != nil {
-				t.Fatal(err)
-			}
-			o, err := a.Origin()
-			if err != nil {
-				t.Fatal(err)
-			}
-			id := r.net.b.sessions[[2]int{roleA, roleB}]
-			durable := func(f transport.Frame) bool {
-				c, err := record.DecodeControl(f.Body)
-				_, ok := c.Payload.(record.Durable)
-				return err == nil && ok && f.Destination == r.nodes[roleB].launch.Node
-			}
-			knows := func() bool { // B's carrier takes what comes on the session
-				_, err := r.net.carriers[roleB].link(r.nodes[roleA].launch)
-				return err == nil
-			}
-			toB := r.net.links[id][0]
-			if quick {
-				r.net.refuse = func(f transport.Frame) error {
-					for deadline := time.Now().Add(gcWait); durable(f) && knows(); time.Sleep(time.Millisecond) {
-						if time.Now().After(deadline) {
-							return errors.New("B took the fragment")
-						}
-					}
-					return nil
-				}
-			} else { // B reads it when A is through
-				toB.mu.Lock()
-				toB.live = false
-				toB.mu.Unlock()
-			}
-			before := r.sentToB(0)
-			err = o.HandleGrant(t.Context(), r.a.grants[0])
-			if quick != errors.Is(err, ErrNotReady) || !quick && err != nil {
-				t.Fatal(err)
-			}
-			if got := r.sentToB(len(before)); !slices.Equal(got, want) {
-				t.Fatalf("to B went %v", got)
-			}
-			if s, _ := o.Status(q.Operation); s.State != origin.Staged {
-				t.Fatalf("the slot is %v", s.State)
-			}
-			r.net.refuse = nil
-			if !quick {
-				_ = toB.start() // B may end the session before the last of it
-			}
-			r.net.settle()
-			a.CloseSession(id) // as the end of the connection does
-			before = r.sentToB(0)
-			r.net.lose = func(f transport.Frame) bool { // so that B does not end this one too
-				return durable(f) || f.Kind == transport.Data && f.Destination == r.nodes[roleB].launch.Node
-			}
-			r.net.open(roleA, roleB)
-			got := r.sentToB(len(before))
-			if i := slices.Index(got, want[1]); i < 1 || i+2 != len(got) || !slices.Equal(got[i-1:], want) {
-				t.Fatalf("on the next session went %v", got)
-			}
-		})
+	r := newRunWorldWith(t, 55, func(_ int, c *RoleConfig) {
+		c.planner = func(p *fsservice.LogicalPlanner) sequencer.Planner { return p } // an origin that resumes
+	})
+	a := r.nodes[roleA].r
+	a.selfChecked(a.hash)
+	for _, role := range []int{roleB, roleC} {
+		if err := a.peerChecked(r.net.open(roleA, role)); err != nil {
+			t.Fatal(err)
+		}
 	}
+	r.create("three") // B lacks it
+	id := r.net.b.sessions[[2]int{roleA, roleB}]
+	toB := r.net.links[id][0]
+	toB.mu.Lock()
+	toB.live = false // B reads it when A is through
+	toB.mu.Unlock()
+	before := r.sentToB(0)
+	w, granted := r.own("own")
+	if !granted || w.err != nil {
+		t.Fatalf("granted %v: %v", granted, w.err)
+	}
+	if got := r.sentToB(len(before)); !slices.Equal(got, want) {
+		t.Fatalf("to B went %v", got)
+	}
+	if w.state() != origin.Staged {
+		t.Fatalf("before B's answer the slot is %v", w.state())
+	}
+	if err := toB.start(); err != nil {
+		t.Fatal(err)
+	}
+	r.net.settle()
+	if err := r.accepted(w); err != nil {
+		t.Fatal(err)
+	}
+	a.CloseSession(id) // as the end of the connection does
+	r.net.settle()
+	before = r.sentToB(0)
+	r.net.open(roleA, roleB)
+	r.net.settle()
+	again := []string{want[0], want[1], fmt.Sprint(record.NormalChoiceKind), want[2]}
+	got := r.sentToB(len(before))
+	if i := slices.Index(got, want[1]); i < 1 || !slices.Equal(got[i-1:], again) {
+		t.Fatalf("on the next session went %v", got)
+	}
+	if err := r.accepted(w); err != nil {
+		t.Fatalf("after the next session: %v", err)
+	}
+	r.carriersWell()
 }
 
 // sentToB names what went to B after the first from messages.

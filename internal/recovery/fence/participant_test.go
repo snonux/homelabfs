@@ -107,6 +107,20 @@ func TestParticipantCloseIsSerializedWithPendingWork(t *testing.T) {
 	}
 }
 
+// The gate of a sequencer without a source of its issued frontier is not closed: nobody hears 0.
+func TestNoCloseWithoutAFrontier(t *testing.T) {
+	s := &store{result: promise.Result{Outcome: promise.Accepted}}
+	for kind, closes := range map[Kind]bool{SequencerGate: false, OriginChoice: true, PartnerMemory: true} {
+		p, err := NewParticipant(ParticipantConfig{Domain: dom(kind, launch(12), record.UUID{}, predHash(t)), Predecessor: predAuthority(), Store: s})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r, err := p.Close(t.Context(), promiseOf(predHash(t), 9, 2, 2)); (err == nil) != closes || !closes && (!errors.Is(err, ErrInvalid) || r.Answer != 0) {
+			t.Errorf("%s: %+v, %v", kind, r, err)
+		}
+	}
+}
+
 // Refusals of the store map to the P6 answers; a store failure or an
 // unreachable etcd gives no reply at all.
 func TestParticipantStoreAnswers(t *testing.T) {

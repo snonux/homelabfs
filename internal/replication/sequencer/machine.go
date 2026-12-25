@@ -106,6 +106,9 @@ func New(c Config) (*Machine, error) {
 	if c.NoEffect.Code == 0 {
 		c.NoEffect.Code = uint16(defaultNoEffect)
 	}
+	if c.Issued == nil {
+		c.Issued = new(Issued)
+	}
 	if c.Cost == (admission.Resources{}) {
 		c.Cost = admission.Resources{Operations: defaultCostOps, Workers: defaultCostWorkers}
 	}
@@ -397,7 +400,7 @@ func (m *Machine) issue(ctx context.Context) (Event, error) {
 		}
 		s.digest, s.staged = digest, true
 	}
-	if err := m.install(ctx, s.grant, s.grantRaw); err != nil {
+	if err := m.counted(s.stage.Slot.Serial, func() error { return m.install(ctx, s.grant, s.grantRaw) }); err != nil {
 		if s.waited = errors.Is(err, segment.ErrNoRoom); s.waited {
 			m.waitsForRoom(s)
 		}
