@@ -3,7 +3,7 @@
 > **What:** independent review, report only, of `49bd05ad` (`evidence-scrub`): `tools/lab/evidence_scrub.py` and its line in
 > `docs/Test-automation.md`. **Read it** before evidence that the tool cleaned is committed. **Sections:** verdict, conditions, what it lets
 > through, words, damage, files, the lab's addresses, what the tool says of itself, what ran; then **part 2**, the look at the cures,
-> `864d5d70`, which has the conditions that are open: F1 to F6.
+> `864d5d70`, F1 to F6; then **part 3**, the last look at `3707f522`, which has the conditions that are open: G1 to G4.
 
 ## Verdict: PASS with conditions, none before the merge
 
@@ -191,3 +191,35 @@ Against the first look 203 UUIDs more are found, which are the machine IDs of E3
 - On btrfs, as root and as nobody, with PIDs over 150 000: these, and the 30 of the first look as the author has them: green.
 - Large and long: 1 MB lines of JSON, hex, letters and colons, 100 000 blanks and backslashes: at most 5 s each; 8 MB of text 20 s.
 - `864d5d70` contains `origin/main`. Not run: the author's own tests, the quick set, the full suite, any lab host.
+
+# Part 3: the last look, `3707f522`
+
+## Verdict: PASS with conditions. The tool may clean its first evidence, if that has no serial numbers of disks and no colours in it
+
+F1 to F6 are cured. Measured as agreed: a gap is what is neither found nor named, a value that is printed, evidence lost without a word, or a wrong exit status.
+
+| # | What | Due |
+|---|---|---|
+| G1 | `"serial"`, `SERIAL=` and `ser=` take one word, also inside quotes: of `"serial": "MADE7 X12"` the `X12` stays, and `"MADE 7X"`, `"AB CD 7"` and `"AB,12"` stay whole. The kernel's `Serial Number MADE 7X1` leaves `7X1`. Nothing is said | before evidence with disks is committed |
+| G2 | Columns behind `ident:` are still lost without a word (F4) | the same |
+| G3 | What follows a colour is read as part of an address or a home path: in `10.1.1.1`, colour, `5` the 5 is lost, and the word is that of `10.1.1.15`. Only serial numbers are named for it | before evidence with colours is committed |
+| G4 | Small: an address of digits that could be a date is named with dashes, but not with underscores; `python3 -OO` ends with a traceback and exit 1 | when the file is next changed |
+
+Each has a test marked `expectedFailure`. Cures: G1, inside quotes the value goes to the closing quote; behind the kernel's label a second word is named. G2, name a value with a blank here too. G3, say "look at this" for every kind with a colour in it.
+
+**No value was printed** in anything I tried: names, arguments, errors, a stop among the renames. A full or closed output gives exit 2.
+
+## The three decisions
+
+- **Checksums that no longer fit are listed and do not change the status: right.** It is no fault, and a person can do nothing about it. An MD5 gives exit 1 all the same, for 32 digits can be a UUID; that is the safe side, but the tool could leave out those that it has
+  itself recognised.
+- **Seven parts are replaced whole if the address is not known: right.** A lost port is named, a kept octet would be published. With the address known, `:22` stays.
+- **Six bytes behind a colon and a tab are not named: right.** The head says so. It holds for a known address too, which is rare in machine code and does no harm.
+
+## The scratch copy of the evidence
+
+By counts and shapes: only values changed, all 1496 JSON files still parse, "look at this" stands nowhere. New are two addresses with escaped colons, as `nmcli -t` prints them: **F2 was no theory.** The lists of checksums that no longer fit are named.
+
+## What ran
+
+`evidence-scrub-review-1-tests` at `653467db`: `tools/lab/test_evidence_scrub_review3.py`, 13 tests, 6 marked. These and the tests of the first two looks are green on btrfs, as root and as nobody, with PIDs over 150 000. Not run: the author's own tests, the quick set, the full suite.
