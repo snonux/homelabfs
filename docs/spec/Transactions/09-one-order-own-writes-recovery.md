@@ -70,8 +70,8 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
    (`ErrLost`) with a result in A's journal are refused as today.
 6. **Tests that the code brings** (none exists yet): a power cut of A, of B and of both at each sync and at
    each message of an own write, with the successor's view compared with what a client was answered; the
-   same with a release at each step (item 4); a frame given twice (item 3); a trim of B's copy at the pin; two recoveries
-   from the same evidence read the same history; a retried operation gets the first outcome.
+   same with a release at each step (item 4); a frame given twice (item 3); a trim of B's copy at the pin;
+   two recoveries from the same evidence read the same history; a retried operation gets the first outcome.
 
 Open, with the default taken: whether the successor answers a retried own write from the recovered result or
 makes the client ask anew (default: from the result, by operation identity, as the ledger does for other
