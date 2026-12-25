@@ -49,6 +49,20 @@ func (h *TransactionHistory) Generation() uint64 { return h.recovered.Generation
 // origintxn.Recovered.Unledgered: the operator must hear of each.
 func (h *TransactionHistory) Unledgered() []record.Hash { return h.recovered.Unledgered() }
 
+// OwnWritesRead refuses a history that has an ordinary write of A's own: the recovery read
+// it (origintxn.RecoverInput.OwnWrites), and no image is built over it yet, so a successor
+// that began from one would lack the write (part 9 of the transactions, slice 3a). It is
+// fsapi.Unsupported, and Writes says what was read.
+type OwnWritesRead struct {
+	Writes []origintxn.OwnWrite
+}
+
+func (e *OwnWritesRead) Error() string {
+	return fmt.Sprintf("an own write of A is read and not installed yet (%d of them, the first is slot %d)", len(e.Writes), e.Writes[0].Serial)
+}
+
+func (e *OwnWritesRead) Unwrap() error { return fsapi.Unsupported }
+
 // RecoverTransactions reads the closure's whole transaction history and builds
 // the images its successor serves: the first baseline with every finished
 // commit replayed in the closure's order. It decides nothing. fsapi.Unavailable
@@ -61,6 +75,9 @@ func RecoverTransactions(ctx context.Context, in TransactionRecovery) (*Transact
 	recovered, err := origintxn.Recover(in.Evidence)
 	if err != nil {
 		return nil, recoveryError(err)
+	}
+	if own := recovered.OwnWrites(); len(own) > 0 {
+		return nil, &OwnWritesRead{Writes: own}
 	}
 	h := &TransactionHistory{recovered: recovered, authorities: map[record.Hash]record.NormalAuthority{}}
 	for _, a := range append(slices.Clone(in.Evidence.Predecessors), in.Evidence.Successor) {

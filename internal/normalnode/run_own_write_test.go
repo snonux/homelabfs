@@ -5,12 +5,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/replication/memory"
 	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
@@ -400,6 +403,130 @@ func TestNothingOfAnOwnWriteCountsAfterAPowerCut(t *testing.T) {
 							t.Fatalf("%d successors began and %d were refused; behind the whole write %v: the cuts do not go through an own write, or its choice does not count", began, refused, whole)
 						}
 						t.Logf("%d cuts: %d successors began, %d were refused, and the one behind the whole write", at-1, began, refused-1)
+						return
+					}
+				}
+			})
+		}
+	}
+}
+
+// recoverOwn recovers on A for the successor with the reading of own writes switched on.
+func (w *powerWorld) recoverOwn() error {
+	w.t.Helper()
+	w.lineage = append(w.lineage, w.authority)
+	defer func() { w.lineage = w.lineage[:len(w.lineage)-1] }()
+	e, err := w.evidence(w.t.Context(), w.authority)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	a := w.nodes[roleA].r.roles
+	a.cfg.runs.ownWrites = true
+	defer func() { a.cfg.runs.ownWrites = false }()
+	_, err = a.recoverRuns(w.t.Context(), a.cfg.Journals.(*SharedJournals).limits, w.authority, e)
+	return err
+}
+
+// readOwnWrites returns what recoverOwn read: the own writes of A in the order of their
+// slots. The successor itself is refused by name as long as it does not install them (slice
+// 3a of part 9 of the transactions); began is true if there was none and it would begin.
+func (w *powerWorld) readOwnWrites() (own []origintxn.OwnWrite, began bool) {
+	w.t.Helper()
+	err := w.recoverOwn()
+	var read *fsservice.OwnWritesRead
+	switch {
+	case err == nil:
+		return nil, true
+	case !errors.As(err, &read) || !errors.Is(err, fsapi.Unsupported) || len(read.Writes) == 0:
+		w.t.Fatalf("the recovery with own writes: %v", err)
+	}
+	return read.Writes, false
+}
+
+// X1: an own write was answered, then A and B lose their power, and A's disk cannot be
+// read. The choice was in A's journal and in B's RAM, and both are gone: the recovery is
+// refused by name (part 9 of the transactions, item 2), and the grant is never taken as
+// without effect. With A's disk it reads the write.
+func TestAnAnsweredOwnWriteWithoutAsDiskAndBsRAMIsRefusedByName(t *testing.T) {
+	w := newPowerWorld(t, 131, vfs.Lose)
+	if !w.begin() || !w.work(1) {
+		t.Fatal("dark")
+	}
+	write, granted := w.own("own")
+	if err := w.accepted(write); !granted || err != nil {
+		t.Fatalf("B did not take the write: %v", err)
+	}
+	w.cut(true)
+	if own, began := w.readOwnWrites(); began || len(own) != 1 || !own[0].Commit {
+		t.Fatalf("with A's disk the recovery reads %+v, and a successor would begin: %v", own, began)
+	}
+	old := w.launches[roleA][0].Node
+	w.hide = func(e *runEvidence) {
+		e.Disks = slices.DeleteFunc(e.Disks, func(d sealedDisk) bool { return d.Reporter.Node == old })
+	}
+	err := w.recoverOwn()
+	if !errors.Is(err, origintxn.ErrOwnUndecided) || !errors.Is(err, fsapi.Unavailable) || !strings.Contains(err.Error(), "an own write of A may be decided above the copy that is left") {
+		t.Fatalf("without A's disk and B's RAM: %v", err)
+	}
+}
+
+// The recovery reads an own write of A after a power cut of A, alone or with B, at each sync
+// of A and at each message between A and B (part 9 of the transactions, item 2). What it
+// reads is held against what A's client was answered: a write that was answered with its
+// effect is read as chosen COMMIT, under its operation, and never as a grant without
+// effect. Before A's choice is durable nothing is read and the successor would begin, as
+// without the switch. Without the switch the install is refused as before.
+func TestTheRecoveryReadsAnOwnWriteAtEachPowerCut(t *testing.T) {
+	for _, both := range []bool{false, true} {
+		for _, bySync := range []bool{true, false} {
+			t.Run(fmt.Sprintf("B too %v, at a sync %v", both, bySync), func(t *testing.T) {
+				t.Parallel()
+				read, none, answered := 0, 0, 0
+				for at := 1; ; at++ {
+					w := newPowerWorld(t, 127, vfs.Lose)
+					if !w.begin() || !w.work(1) {
+						t.Fatal("dark")
+					}
+					if p := w.power[roleA]; bySync {
+						p.mu.Lock()
+						p.at = p.syncs + at
+						p.mu.Unlock()
+					} else {
+						w.cutAtMessage(at)
+					}
+					write, _ := w.own("own")
+					cut := w.dark()
+					var told origin.Status
+					if write.origin != nil {
+						told, _ = write.origin.Status(write.operation)
+					}
+					w.net.lose.set(nil)
+					w.cut(both)
+					own, began := w.readOwnWrites()
+					effect := told.State == origin.Replied && !told.NoEffect && told.Denied == nil
+					switch {
+					case began && effect:
+						t.Fatalf("cut %d: the client was answered %+v, and the recovery reads no own write", at, told)
+					case began:
+						none++
+					case len(own) != 1 || own[0].Operation != write.operation:
+						t.Fatalf("cut %d: the recovery reads %+v for operation %v", at, own, write.operation)
+					case effect && (!own[0].Commit || own[0].Result == nil):
+						t.Fatalf("cut %d: the client was answered %+v, and the recovery reads %+v", at, told, own[0])
+					default:
+						read++
+					}
+					if effect {
+						answered++
+					}
+					if began != !w.refusedForAnOwnWrite() {
+						t.Fatalf("cut %d: with the switch a successor would begin: %v, and without it the other", at, began)
+					}
+					if !cut {
+						if none == 0 || read < 2 || answered == 0 {
+							t.Fatalf("%d cuts: %d read nothing, %d read the write, %d were answered: the cuts do not go through an own write", at, none, read, answered)
+						}
+						t.Logf("%d cuts: %d read nothing, %d read the write, %d of them answered", at, none, read, answered)
 						return
 					}
 				}
