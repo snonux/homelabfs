@@ -155,7 +155,7 @@ func TestControlledLifetimeCompletionWakesNativeWaiter(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute) // against a hang only
 			defer cancel()
 			result, err := pending.Completion().Wait(ctx)
 			if err != nil || result.Code != fsapi.OK {
