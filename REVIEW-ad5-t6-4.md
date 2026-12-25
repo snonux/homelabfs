@@ -1,32 +1,35 @@
 # Review of ad5, T6, fourth file: the steps at a serving node
 
-> **What:** independent safety review of slice 6i of T6: its text before any code (4fb885cc), and its first two slices of code, 6i-1 (18fb7058) and 6i-2a (f7c2db6b), each with a verdict of its own. Conditions C67 to C76, findings 66 to 74.
+> **What:** independent safety review of slice 6i of T6: its text before any code (4fb885cc), and its first three slices of code, 6i-1 (18fb7058), 6i-2a (f7c2db6b) and 6i-2b (936f3379), each with a verdict of its own. Conditions C67 to C78, findings 66 to 76.
 > **When:** before a further slice of 6i is built or merged, or when a condition from C67 on is closed.
-> **Sections:** the two tables; Part 14 (4fb885cc): the attacks, the findings, the conditions of before, the cut, what may go first, the new conditions; What ran and Not checked for it; Part 15 (6i-1); Part 16 (6i-2a); The text after its review (08c0608a); What ran for parts 15 and 16; Not checked in them.
+> **Sections:** the two tables; Part 14 (4fb885cc): the attacks, the findings, the conditions of before, the cut, what may go first, the new conditions; What ran and Not checked for it; Part 15 (6i-1); Part 16 (6i-2a); The text after its review (08c0608a); What ran for parts 15 and 16; Not checked in them; Part 17 (6i-2b and C74), with what ran and what was not checked.
 
 Independent safety review of 2026-12-25. It continues `REVIEW-ad5-t6-3.md`; parts, findings and conditions go on from there. Report only: no product code or text changed.
-Tests: branch `ad5-review-t6-6i-text-tests`, `review_t6_6i_test.go` in `internal/normalnode`. Each shows what the code does today where a rule of part 16 decides. For part 15 `ad5-review-t6-6i-1-tests` (`review_t6_6i1_test.go` in three packages), for part 16 `ad5-review-t6-6i-2a-tests` (`review_t6_6i2a_test.go` in `internal/daemoncli`).
+Tests: branch `ad5-review-t6-6i-text-tests`, `review_t6_6i_test.go` in `internal/normalnode`. Each shows what the code does today where a rule of part 16 decides. For part 15 `ad5-review-t6-6i-1-tests` (`review_t6_6i1_test.go` in three packages), for part 16 `ad5-review-t6-6i-2a-tests` (`review_t6_6i2a_test.go` in `internal/daemoncli`), for part 17 `ad5-review-t6-6i-2b-tests` (`review_t6_6i2b*_test.go` in four packages).
 
 | Part | What | Verdict |
 |---|---|---|
 | 14 | `ad5-t6-6i`, 4fb885cc against ba69f72f: part 16, its conditions and its cut; the texts of parts 7, 12 to 15 that came with it | **PASS with conditions**, C67 to C73 |
 | 15 | 6i-1, `ad5-t6-6i-1`, 18fb7058 against 08c0608a: C47 and C52 | **PASS with conditions**, C74 and C75 |
 | 16 | 6i-2a, `ad5-t6-6i-2a`, f7c2db6b against 08c0608a: the client of etcd | **PASS with a condition**, C76 |
+| 17 | 6i-2b and C74, `ad5-t6-6i-2b`, 936f3379 against af8560b3: an ask ends with its time | **PASS with conditions**, C77 and C78 |
 
 The text 08c0608a meets C67 to C73 [as texts](#the-text-after-its-review-08c0608a). What is due as code stays due with the slices of its table, where 6i-2 is now 6i-2b, and 6i-5 is 6i-5a and 6i-5b.
 
 | Condition | Due before |
 |---|---|
-| **C67**, no step begins after the end of its ask | 6i-2 |
-| **C68**, the disk that hangs for ever: the end of the daemon, and the other locks of the status | 6i-2 |
+| **C67**, no step begins after the end of its ask | **closed** by 6i-2b |
+| **C68**, the disk that hangs for ever: the end of the daemon, and the other locks of the status | **closed** by 6i-2a and 6i-2b, but see C78 |
 | **C69**, an install really does not wait, and leaves no mark if it is refused anyway | 6i-3 |
 | **C70**, `C1` and `C2` are refused wherever this launch served, not only where it serves now | 6i-5 |
 | **C71**, 6i-5 in two; its row names what a false `D4` costs | 6i-5 |
 | **C72**, a person at a stopped node that serves is told what ends it | 6i-5; for a kept promise 6i-6 |
 | **C73**, small contradictions in the texts | 6i-5 |
-| **C74**, no return of a session lifts a bar under a stopped right | 6i-5b |
+| **C74**, no return of a session lifts a bar under a stopped right | **closed** by c02306b3 |
 | **C75**, part 14 names the open that makes a moved pointer durable | 6i-5b, text |
-| **C76**, a client that nobody can open is told as long as that lasts | with 6i-2b |
+| **C76**, a client that nobody can open is told as long as that lasts | **closed** by 6i-2b |
+| **C77**, a step has its own copy of the request | 6i-4 |
+| **C78**, the end of the daemon beside a hanging write of its own | 6i-5b, code or text |
 
 ## Part 14: 4fb885cc, the text of slice 6i
 
@@ -232,3 +235,75 @@ says monotonic, *until the next try of the node*, and one answer for a stored st
 - The lab, FreeBSD, a real etcd that answers: its reads were judged by the code of `internal/coord`.
 - No suite and no quick set. Finding 72 was shown in the store alone, not in a node with a stop between the look and the open.
 - That nobody but the producer opens the store to write is by a search of the code.
+
+## Part 17: 936f3379, slice 6i-2b, with C74
+
+**PASS with conditions**, C77 and C78. It may be merged now. I found no yes that is not on the disk, no lasting no for something that was granted, and no step that begins after its time.
+
+| Point | Cured? |
+|---|---|
+| C45, one look for each asking node, and an ask ends with its time | **Yes** |
+| C54, the waits of a step end with the ask; what cannot end keeps place and door | **Yes** |
+| C64, the status waits for no answer that is being stored | **Yes** |
+| C67, nothing has its first effect after the end of the ask | **Yes** |
+| C68, the end of the daemon beside a step at a disk that hangs | **Yes, as it was asked.** A hanging write of the daemon itself is another case: finding 76 |
+| C76, an opening that hangs is told by each read that fails | **Yes**, for as long as it lasts and no longer |
+| C74, no return under a stopped right | **Yes**, in every order |
+
+### With the default configuration
+
+**Nothing of the takeover is on.** Without `all_origin_takeover` there is no door, no store of answers and no goroutine of either, and `EndSteps` returns at once. Three changes do run without the key:
+
+1. **`run` of the daemon.** The dial loop has a goroutine of its own. The order is that of before: end of the loops, admin socket, node, journals. An end that comes in the middle of an install closes nothing until that install is through. One test of both orders passes on this branch and, unchanged, on main af8560b3. **I see no difference for a node of today.**
+2. **The locks of the journals** (`Journal`, `Earlier`) are tried every 5 ms and no longer queued for. A free lock is taken as before, also by a caller whose time is over. Beside four writers without any pause it took 0.34 s on average, where a queue took 0.4 ms (race detector, each sync 1 ms). It always came. Only the catch-up (`all_origin_retention`) asks so beside writers, once for each install, so I ask for nothing here.
+3. **`Return` of the origin** asks for a right. Without the key there is none, and it does what it did.
+
+### The attacks
+
+| Attack | Result |
+|---|---|
+| An ask that ends at a random time, by its limit, its session or the end of the daemon, 60 lives with a disk of uneven speed | A yes is always the bytes on the disk. A no was always `NOT_YET` or `BUSY`. If the rights had stopped, the status showed it |
+| The late answer, once and twice, and at the next launch | The same bytes each time |
+| The disk hangs at each call and **fails** after the asker has gone | 36 repeats got their answer, 60 were told `PERSON(store-failed)`; none a no for good. The next launch had what was given |
+| A limit that is set too late: the look takes half the time, then the step hangs | One end for both together, with a session that is longer and with none. The place stayed taken, and nothing had begun when the read came back |
+| `C1` or `C2` over two predecessors that keeps the promise for the first one only | See below |
+| The end of a node beside asks of all steps, installs and looks at the status | It ends, no goroutine outlives it, a later ask is told `NOT_YET`, and the next launch has every answer that was given |
+| A look at etcd whose client hears nothing, at the end of the daemon | The end does not wait for it. That goroutine does outlive the node until the client answers; it touches nothing but its own notes |
+| An opening of the client that hangs, five readers at a time | Silent for the first 2 s, then told by each. Silent after it ended, with a client or without, and at the end of the daemon. The next opening counts from its own begin |
+| C74: all 720 orders of a stop, its news, the end of the session, two returns and a revoke, with `Config.Resume` and without; and a return beside a stop | No return came back under a stopped right, and no DECLINE passed another bar. What a return did was done before `Drain` ended |
+
+A free place can be called `BUSY` if the time is over at that moment. That costs a repeat and nothing else.
+
+**A promise for one of two is right as it is.** It is the state that a power cut between the two writes always could leave. 104 times I ended the ask there. The same launch did the rest at the repeat. After a restart the first authority was closed, no answer was there, and the new launch answered both. If another attempt with
+higher counters came in between, before or after a restart, it got both, and the first attempt was told *superseded* for both, never *done* for one.
+
+**20 s is the right number.** The daemon's transport has a read timeout of 30 s, `run` gives it to the node, and the node takes two thirds. Part 14 of this review still says 13.3 s; that was the text of then.
+
+**The tests that were turned round** still attack what they attacked, by reading their changes; none got weaker. My test of 6b now asks again on `NOT_YET`, which one look for each node makes necessary.
+
+### Finding 75: a step goes on reading the request of an asker that has left
+
+`Ask` returns while its step still runs, and the step reads the same bytes on. If the caller reads its next message into them, the step cannot finish its own answer: with the disk hanging at each call of `C1` and `C2`, the repeat had to write 52 times and not 39. **No harm today:** no session asks yet, no promise of the other message was kept and no wrong answer was
+stored, as nothing with a promise begins after the end. It is a data race all the same, and nothing tells a caller of it. Test: `TestReviewT66i2bABufferThatIsUsedAgain`.
+
+### Finding 76: the end still waits without a limit for a write of the daemon itself
+
+The steps: a node without an authority writes its startup floor, or installs, and the disk hangs in that write. No step runs, or one that waited for that lock has given up. So `EndSteps` finds nothing, and `run` then waits for the dial loop without a limit. That was so before, and nothing is lost. But part 15 sends a person to *restart this daemon* for just such a disk, and
+rule 6 of part 16 gives a limit for a step only. Test: `TestReviewT66i2bShowsAnEndThatWaitsForTheDialLoop`, where a read of etcd without an end stands for the write.
+
+### Conditions
+
+- **C77, before 6i-4**, which reads asks from a session: the door copies the request before the step begins, or `Ask` says that the caller leaves the bytes alone for good, and the session does.
+- **C78, before 6i-5b:** with the key, the end waits for the dial loop no longer than for a step and then ends the process in the same way; or parts 15 and 16 say that such a daemon has to be killed, and why that is safe.
+
+### What ran for part 17
+
+- With the race detector, up to nine of these processes at a time, 200 times each: the random asks, the look at the end, one end for both, the failing calls, the bytes used again, the end of a node, the return beside a stop, the order of the end without the key. The promise for one of two ran 60 times. The two of the daemon (the opening, the dial loop) were still running when this was written.
+- A first run of the end of a node failed because my build cache had filled the disk; it was repeated whole and passed.
+- Eleven changes that break the code on purpose. Mine see eight, and the author's see one more. **Two are seen by nobody:** a `Return` that gives the right back at once instead of at its end, and an opening that is still told after the end of the daemon. Neither does harm by reading: the origin has its own lock, and a read after the end is refused before.
+- golangci-lint 2.15.0 on my new lines: nothing.
+
+### Not checked in part 17
+
+- The lab, FreeBSD, a real etcd, a real disk that hangs. A process whose thread is in such a call may not end before the disk returns, whatever the daemon does.
+- No suite and no quick set. `TestRetentionCompactsAnchors`, which failed once in the author's run and is said to be flaky on main: **I could not make it fail**, in 960 runs on this branch and 960 on main, with the race detector and partly under load. By a search, the retention files that it tests call none of the changed functions. So the reason is still open, and *flaky on main* is not confirmed here.
