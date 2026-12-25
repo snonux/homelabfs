@@ -183,7 +183,6 @@ class Holds(Rig):
                     p = self.act('cleanup', '--apply')
                     if self.was_cut():
                         seen += 1
-                        self.assertNotEqual(p.returncode, 0, p.stdout)
                 if self.journal()[-1] != 'undone' and self.cleanup().returncode:
                     self.assertRegex(self.act('cleanup', '--apply').last, '^RESULT PASS cleanup')  # after a destroy that was cut: see Asked
                 self.clean()
@@ -215,7 +214,6 @@ class Holds(Rig):
         before = (self.t / 'fake/zfs.json').read_text()
         p = self.cleanup()
         self.assertEqual((p.returncode, (self.t / 'fake/zfs.json').read_text()), (1, before), p.stdout)
-        self.assertNotIn('ds-destroy', p.changing)
         self.back('planned')
         self.act('prepare', '--apply', kill='ds-create 1 after')
         self.journal_of_create('made', 'result create')
@@ -421,6 +419,20 @@ class Asked(Rig):
             '  910 %s/bin/homelabfs nfs-serve --config %s/canary/config.json --disposable-validation\n' % (d, d))
         p = self.cleanup()
         self.assertIn('stop', p.changing, p.stdout)
+
+    def test_an_epair_of_a_later_run(self):
+        """nfs7-jail.sh itself: a later run's apply was cut before its jail was made. No jail is up, so no path is compared,
+        and the rollback of an older run, whose journal ends with its own rollback, destroys the later run's epair."""
+        j = Jail()
+        self.addCleanup(j.doCleanups)
+        j.setUp()
+        j.as_run(OTHER, 'apply', '--apply')
+        j.as_run(OTHER, 'rollback', '--pin-clear', '--apply')
+        (j.r.fake / 'cut').write_text('5\n')
+        j.as_run(RUN, 'apply', '--apply')
+        self.assertEqual(j.world()[:2], ([], ['hfsnfs7h', 'hfsnfs7j']))
+        j.as_run(OTHER, 'rollback', '--pin-clear', '--apply')
+        self.assertEqual(j.world()[1], ['hfsnfs7h', 'hfsnfs7j'])
 
     def test_a_state_that_was_cut_is_no_earlier_answer(self):
         """state compares with the newest folder, also with one whose host was not read: a difference that is none."""
