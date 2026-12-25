@@ -351,6 +351,8 @@ The recorder's own times still bound the whole round.
 **It is no lab run and never counts as one.** Its `plan.sha256sums` names the script, by which
 `judge` knows it: every verdict says `NOT the lab`, and beside a lab run it is refused. `flush` is
 not measured there, so the whole is INCONCLUSIVE at best; read the verdict of each case.
+Kept under `results/` it goes without its file `run`: with it the lab's drivers take the folder for
+a lab run that owes its `finish`, and refuse to start another.
 
 ## 6. If something stops
 

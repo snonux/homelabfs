@@ -587,7 +587,7 @@ class Look(Rig):
         self.save('watched')
         nobody = dict(GUARD='nobody: the watcher does not run and no dead-man is seen: end the canary by hand', WATCHER='no')
         self.f3(VOL + '/fail-blind').write_text('')
-        p = self.looks(1, r'^RESULT NOT ENDED look: nobody guards .* fail found no live daemon, which the status does not confirm: no signal was sent .*At once again: \S+ look .* --apply$',
+        p = self.looks(1, r'^RESULT NOT ENDED look: nobody guards .* fail found no live daemon or had no answer about it, and the status does not say that none lives: no signal was sent .*At once again: \S+ look .* --apply$',
                        ['fail'], apply=True, **nobody)
         self.assertEqual((self.journal()[-1], self.f3(VOL + '/failed').exists()), ('result end-volume rc=3', False))
         self.assertNotIn('was ended', p.stdout)

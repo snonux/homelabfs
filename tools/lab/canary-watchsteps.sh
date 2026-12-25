@@ -355,15 +355,16 @@ look_free() {
 }
 
 # end_volume: nfs7-serve.sh fail, whose proof decides who gets the signal. A
-# fail that finds no live daemon proves no end: its ps may have given no
-# answer (S4). The status is read once more: only ALIVE no there is "no daemon
-# lives"; else 3, and no signal was sent.
+# fail that finds no live daemon proves no end (S4), and one that says that it
+# is not known whether the daemon lives (its ps gave no answer) even less; both
+# sent no signal. The status is read once more: only ALIVE no there is "no
+# daemon lives"; else 3: ask again at once.
 end_volume() {
 	local rc=0
 	serve fail --name "$CVOL" --apply >"$STEPS/fail.txt" 2>&1 || rc=$?
 	cat "$STEPS/fail.txt"
 	if [ "$rc" = 0 ]; then echo "VOLUME ended"; return 0; fi
-	grep -q 'no live nfs-serve' "$STEPS/fail.txt" || return "$rc"
+	grep -q -e '^REFUSED no live nfs-serve' -e '^REFUSED whether lifetime .* lives is not known at this moment' "$STEPS/fail.txt" || return "$rc"
 	rd status-after-fail '^HEARTBEAT ' serve status --name "$CVOL" || { echo "$RD_WHY"; return 3; }
 	grep '^ALIVE ' "$RD"
 	[ "$(grep -c '^ALIVE ' "$RD")" = 1 ] && grep -qx 'ALIVE no' "$RD" || return 3
@@ -433,7 +434,7 @@ canary_look() {
 	elif [ "$rc" = 0 ]; then
 		say "RESULT END IT look: $WHY. The volume was ended. The one command: $(way_out)"
 	elif [ "$rc" = 3 ]; then
-		say "RESULT NOT ENDED look: $WHY, and nfs7-serve.sh fail found no live daemon, which the status does not confirm: no signal was sent ($STEPS). At once again: $CANARY_SELF look --run $RUN --evidence $E --apply"
+		say "RESULT NOT ENDED look: $WHY, and nfs7-serve.sh fail found no live daemon or had no answer about it, and the status does not say that none lives: no signal was sent ($STEPS). At once again: $CANARY_SELF look --run $RUN --evidence $E --apply"
 	elif [ "$rc" = 4 ]; then
 		say "RESULT NOT KNOWN look: $WHY, and whether nfs7-serve.sh fail ended the volume is not known: its answer was lost. Look again"
 		return 4

@@ -15,3 +15,6 @@ verdict.txt         INCONCLUSIVE for all else: no cut rounds were asked for. It 
                     driver recorded its end; the state file has it (window passed).
 
 A call some minutes earlier as r97 was refused before it did anything: the wrong VM, without the pool.
+
+Not kept here: the file run (with it the lab's drivers take the folder for a lab run that owes its
+finish, and refuse to start another) and vm.log (empty).
