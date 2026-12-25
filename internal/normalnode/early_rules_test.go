@@ -190,7 +190,7 @@ func TestEarlyLiveClose(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(gcWait): // what is at fault here never ends, so only a loaded machine felt a shorter wait
 			t.Fatal("close hangs")
 		}
 		select {

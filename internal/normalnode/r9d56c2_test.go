@@ -169,9 +169,11 @@ func TestR9d56c2TheSameAuthorityAgain(t *testing.T) {
 
 // One file of A's copy is read slowly, as from a bad sector. The text says that this
 // holds up no other slot. C writes; does a session of B with A still work meanwhile?
+// The file is read until B has its answer, so a B that waits for it never gets one, and no
+// time of this machine decides.
 func TestR9d56c2SlowCopyHoldsUpNobody(t *testing.T) {
-	const slow = 3 * time.Second
 	w := newReleaseWorld(t, 64300)
+	w.clients[roleB].timeout = gcWait
 	w.writes(roleC, "one")
 	w.net.settle()
 	w.feedAll()
@@ -187,14 +189,14 @@ func TestR9d56c2SlowCopyHoldsUpNobody(t *testing.T) {
 		}
 		return w.code(r), time.Since(start)
 	}
-	if code, took := look(); code != fsapi.OK || took > slow/2 {
+	if code, took := look(); code != fsapi.OK {
 		t.Fatalf("before: %v after %v", code, took)
 	}
 	cl := w.closureOfA()
-	holds, reading := cl.copies.holds, make(chan struct{}, 8)
+	holds, reading, read := cl.copies.holds, make(chan struct{}, 8), make(chan struct{})
 	cl.copies.holds = func(ctx context.Context, frames []record.NormalRef) error {
 		reading <- struct{}{}
-		time.Sleep(slow)
+		<-read
 		return holds(ctx, frames)
 	}
 	// The cure took the look out of the write, so the catch-up's step makes it here.
@@ -207,8 +209,9 @@ func TestR9d56c2SlowCopyHoldsUpNobody(t *testing.T) {
 	<-reading
 	start := time.Now()
 	code, took := look()
+	close(read)
 	t.Logf("B's getattr: %v after %v; C's write: %v after %v", code, took.Round(time.Millisecond), w.code(r), time.Since(start).Round(time.Millisecond))
-	if code != fsapi.OK || took > slow/2 {
+	if code != fsapi.OK {
 		t.Error("the slow file of C's slot held up B")
 	}
 	if err := <-released; err != nil {

@@ -85,12 +85,17 @@ func TestReviewTrimsOffNothingChanges(t *testing.T) {
 		}
 	}
 	svc := c.svc[roleB]
-	const n = 1_000_000
-	start := time.Now()
-	for range n {
-		_ = svc.hold()
+	// The quickest of many short rows: what a look costs is in each of them, and what else a loaded
+	// machine did in only some.
+	const rows, n = 1000, 1000
+	each := time.Hour
+	for range rows {
+		start := time.Now()
+		for range n {
+			_ = svc.hold()
+		}
+		each = min(each, time.Since(start)/n)
 	}
-	each := time.Since(start) / n
 	t.Logf("one look at what is held: %v", each)
 	if each > 2*time.Microsecond {
 		t.Errorf("a look takes %v", each)
