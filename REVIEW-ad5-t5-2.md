@@ -2,7 +2,7 @@
 
 > **What:** second review of T5: the cures of `REVIEW-ad5-t5.md`, and the four steps (`internal/recovery/participant/node.go`), tested with `main` (fdca8ec0, `ad5-promise-sync` in it) merged in.
 > **When:** before the merge, and before T6 sends a request or a daemon makes a `Node`.
-> **Sections:** Verdict; Conditions; The questions; Findings; The cures; What held; Not checked; What ran; The cures of this review, `ad5-t5-cures` c0eff55d; Before T6, `ad5-t6-before` 6626ca5e, with the cut of T6 (each with its own verdict and conditions).
+> **Sections:** Verdict; Conditions; The questions; Findings; The cures; What held; Not checked; What ran; The cures of this review, `ad5-t5-cures` c0eff55d; Before T6, `ad5-t6-before` 6626ca5e, with the cut of T6; T6 step 1, the messages, `ad5-t6-1` 3327ada5 (each with its own verdict and conditions).
 
 ## Verdict
 
@@ -246,3 +246,122 @@ The order is good on the whole. What I miss, the first three most:
 
 Five new tests, about 8 s, nearly all of it waiting for the etcd client. Quick set of de0608ad against 6626ca5e: PASS, 189 s. No product code was changed.
 Not checked: a real etcd cluster with several members (mine are stand-ins with the real client), FreeBSD, ZFS. The cut was read as given in the request, not as a document.
+
+## T6 step 1, the messages: `ad5-t6-1` 3327ada5
+
+Text only: part 12 of the Takeover spec, and the corrections in parts 1, 7, 8 and in P2's table. Read against the code of the same commit. No test was written, no product text changed.
+
+**PASS with conditions.** I found no way in which one of the four steps closes a right that still acts, takes an old launch's answer for a new one's, or lets anybody but the attempt's controller cause a **new** effect.
+What I found costs liveness, or tells an operator less than the truth. The text can be merged; each condition says when it is due.
+
+### Conditions
+
+| | Condition | Due |
+|---|---|---|
+| C15 | Finding 13: the text says who goes on after the controller's restart, with what, and what it costs; the design's crash rule and refusal 8 agree with it. A node whose gates an attempt stopped shows attempt, controller launch and the time of its last request | text: before step 6; status: step 6; the start of the next attempt: T9 |
+| C16 | Finding 14: the way out for the registry says that it restarts every daemon, and what follows | text: before step 6, which sends this refusal |
+| C17 | Finding 15: takeover sessions are kept by peer **and** by who dialled; "a newer one replaces the older" only within the same direction | step 4 |
+| C18 | Finding 16: an ask is sent only on a session that will live as long as the reply may take, else on a new one | step 4, used in step 7 |
+| C19 | Finding 17: "who asks" is a point of its own in the order, for all four steps; refused by test at `D3` too | step 6 |
+| C20 | Finding 18: a controller that repeats reads its own reservation again, and stops if it is lost | step 7 |
+
+Of the older ones: C13 has its text here; its check stays due in step 6. C11 and C12 have their text, and are due in step 3. C5 and C14 stay with T9.
+
+### Findings
+
+**13. Medium: after a restart of the controller the gates stay stopped, and the way out is dearer than the text says.**
+
+1. The operator starts attempt X on B. `D3` is answered by B and C. (If A was healthy after all, by A too.)
+2. B's **daemon** restarts, its guest runs on. B is another launch. It gets stored answers, and `NEVER(not-the-controller)` for all else.
+3. C lives, its gates are stopped for good, and nobody asks it again. No part says that C or B shows this. "Supersedes its attempt by a new one" sounds automatic, but by decision 1 of the design only an operator starts an attempt.
+4. The operator starts Y on B. Y needs a close of B's **old** launch. [Part 8](docs/spec/Takeover/08-rc01-close-and-notes.md) leaves only a stop of B's guest for it, or `COLD`. That stop ends B's new daemon, the controller of Y, and [part 3](docs/spec/Takeover/03-fr3-promotion-and-admission.md) keeps a launch in such a guest out of the pair.
+   With A lost, C alone is no pair. So a restart of one daemon after `D3` turns a `SEQUENCER` takeover into a wait for a partner or a `COLD` one.
+
+So the default is safe, and I would keep it: going on with the old attempt would not help, as the pair is lost with the launch. But three texts do not fit:
+
+- The design still says that the open step "is asked for by its key" after B's crash. That is now refused.
+- Refusal 8 says "the attempt is another's and is left alone". For a restarted controller it is its own, and nobody else will end it.
+- "In the first version the controller is always in the pair" holds with A lost. The scope of the first version also names `COLD`, where all three nodes live and the controller can be the third. There the rule ends an attempt that could go on. That costs one attempt, no safety.
+
+**14. Medium: the way out for a kept registry revision ends every launch.**
+The text: raise the registry in the policy and in the static configuration of every node, "then start a new attempt". `Endpoint.InstallRegistry` has no caller in the daemon; the registry is read at the start. So each daemon has to be restarted.
+Then every launch that holds rights under the old authority is gone without a close for the new attempt, and each needs its exclusion, as in finding 13. In practice the way out is: stop the guests in order under the guard, raise the registry everywhere, then `COLD`.
+An operator who follows the text as it is restarts healthy daemons and only then learns that their guests must be stopped too. The same holds for `PERSON(revision-ahead)`.
+
+**15. Medium for liveness: two controllers cut each other's sessions.**
+"At most one per peer", "a newer one replaces the older", and "the controller dials". Nothing says that the two directions are apart.
+
+1. X runs on B, and the operator lets C supersede it by Y, although B still lives.
+2. B dials C for X. At both ends this is **the** takeover session with that peer.
+3. C dials B for Y. It replaces the first one, at both ends. X's request at C ends with it.
+4. B takes the lost session as uncertainty and dials again, 1 s later. That ends Y's request at B. And so on.
+
+Short requests get through. A `D4` or `C2` that waits for admitted work is cut off each time, and both sides see lost sessions instead of `BUSY`. Step 8 wants to prove exactly this pair of attempts.
+The rule itself is right for its purpose, an asker that restarted; it needs only the direction in its key. The place in the connection limit is then two per peer.
+
+**16. Low: the 20 s do not fit into a session that has waited.**
+The limit counts from the receipt of the ask. The asker's read deadline counts from the frame that it received last (`readFrame` sets it when the read begins, and nothing else moves it).
+
+- After a `BUSY` and a pause of 16 s, the asker's own connection closes 14 s after the ask. A reply after 14 to 20 s is lost, although the node kept its limit. The node sees the session end and stops waiting.
+- After a `NOT_YET(work)` at 20 s, the node's connection closes 10 s later. Each repeat with a pause of 10 s or more meets a closed one.
+
+Nothing unsafe: it is uncertainty, and a new session helps. But the text gives 20 s as the cure for just this. *Cure:* no ask on a session whose last received frame is older than a third of the timeout.
+
+**17. Low: the order can be read as if `D3` were not checked.**
+Point 7 of the order: "At `C1` and `C2`: the promise's registry revision … Then who asks." The section before it wants the check before the **first** effect, and that is `D3`. Read by itself, point 7 has it at `C1` and `C2` only, which would open again the hole that this part closes.
+
+**18. Low: an attempt that lost its reservation can go on asking without end.**
+The check is kept in RAM, so a node never tells X that Y has replaced it, before X comes to `C1`. If X hangs at `D4` in `NOT_YET(work)`, it repeats for ever and holds the node's place up to 20 s in every 50.
+Y still gets in, as X's pauses are longer than its turns. But nothing ends X, and the status shows two attempts at work. X's controller can read its own reservation; the node need not.
+
+### The questions
+
+**Who may ask.** *Can anybody else stop a healthy node's gates for good?* Not by mistake, and not with an old, lost, foreign or invented attempt: record, launch, trigger, predecessor, members and reservation must all fit. A daemon's certificate may read these keys and not write them (`coord.Permissions`).
+Two can: whoever holds a controller's certificate, and an admitted node that lies about its incarnation. The text says the second. A right attempt started by mistake can too; that is finding 13.
+*Can a real controller be refused for ever?* Only after its restart (13). A failed check should not be kept in RAM; the text says so only for `PERSON` ("decides afresh").
+
+**The attempt ended or replaced meanwhile.** Safe:
+
+- `transitions/<attempt>` never changes. A reservation is lost only to an attempt that covers **all** its members (`checkSuperseded`), so there is no half-lost one. It is enough to have read them once.
+- A late `D3` or `D4` of X stops only rights under a predecessor that Y closes as well. If Y is installed, the new authority is another predecessor and is not touched.
+- A late `C1` of X before Y's: Y's counters are higher and win. After Y's: refused. X's `CLOSED(P)` counts for X only.
+- What is left is finding 18.
+
+**The separate session.** An old launch's answer cannot be taken for the new one's: the stored bytes name their maker, the header names the sender, `To` names the asked one, and `ReadResponse` compares. It does not get round the exclusion: `OTHER_LAUNCH` closes nothing, and a new launch hands on only what the old one had on disk.
+An old node really does refuse 18 before its table of sessions is touched, so its normal session stays (`decodeHello` comes before `install`).
+
+**No revocation.** Right, and said in both places (part 1 and here). Nothing in the four steps relies on one: the asker counts a launch as closed by its own answers or by exclusion, never because a newer launch showed itself.
+
+**A sync longer than 20 s.** Safe. Both stores go on after the end of the request (`context.WithoutCancel`), so a limit cannot leave a store marked as failed. The repeat has another `Ask`, but that is not in the digest, so it gets the stored bytes.
+Two words to make sharper: "until **that work** has ended the place is not free" must mean the sync, not the admitted work, else one stuck write holds the node for every attempt. And the real `Ledger` (step 5) must keep the same rule for its syncs.
+
+**`BUSY` and two attempts.** They do not wait for each other: a turn ends after 20 s, and neither holds anything that the other needs. Only a sync that never returns keeps the place for good; that is a dead disk, and `Waiting` shows it. The pauses should have some chance in them, so that two askers do not keep step. The real trouble is the session (15).
+
+**A revision above the node's own.** The check is right and at the right point, before any effect. Rounds end: a refusal by counters may come first and names no `Kept`, so there can be two rounds, not more. The way out is finding 14.
+
+**Sizes.** They fit: envelope 144 and header 128 bytes in the 4,096 that are left free; the answer's 8 KiB leave room for the rest of the body; the limit is the one of kinds 47 and 48 (`MaxOrderControl`). 4,096 exclusions at about 178 bytes are 729,000.
+
+**The five defaults.** The branch does not number them; these are the ones I found and judged:
+
+| Default | |
+|---|---|
+| A restarted controller is another launch | keep; finding 13 |
+| A revision above the node's own is `PERSON`, not `NEVER` | right, the guest is not to be stopped for it; finding 14 for the way out |
+| A session of its own, `features` 18, without pin and without revocation | right; finding 15 |
+| One request at a time, 20 s, `BUSY` at once | right; finding 16 |
+| Smaller sizes, never a split message | right |
+
+### Summary and text
+
+The summary block of part 12 names every section, in order, and says nothing that the text does not. "Text only" is true of the messages; the text itself marks what the code does today. One thing is worth a word there, as a reader decides by it: all of it is behind a key that is off.
+`Takeover.md` now says 12 parts, which is right. Its row for part 12 leaves out "Scope" and "Open".
+
+### The corrections
+
+- **P2's table, part 7:** right. `Reserve` writes no grant; `Activate` and the old `Allocate` do. This takes up my correction above.
+- **Part 7, the refused certificate:** right, it is a "not yet" today.
+- **Part 1 and part 8:** right. Normal-format, Transport and Versioning say the same as part 12: kinds 49 to 55, bit 4, 18 refused today.
+
+### Not checked
+
+Whether the real `Ledger` can keep the limit (step 5), and how one daemon offers two descriptors on one listener: today an endpoint has one offer, and its `Authorizer` learns the peer but not the kind of session. That is for step 4. No test, no quick set: no code to run.
