@@ -222,7 +222,7 @@ says monotonic, *until the next try of the node*, and one answer for a stored st
 ## What ran for parts 15 and 16
 
 - **Part 16, with the race detector under load, 200 times:** my five tests and the author's six of the client (`TestAnOpeningThatHangs`, `TestTheEndBesideReads`, both `TestReopeningGrants`, `TestReviewT66dAnAskWaitsForNoOtherRead`, `TestReviewT63NoClientAfterClose`): all pass.
-- **Part 15, the same, 200 times:** my two tests with goroutines and the author's `TestReviewT66fNoPointerMovesAfterTheDrain`: *still running, the result follows.* A first run found a race of my own test, which listed the directory beside a pass that removes its spools; that is cured, and it was no fault of the product.
+- **Part 15, the same, 200 times:** my two tests with goroutines and the author's `TestReviewT66fNoPointerMovesAfterTheDrain`: all pass, on 81e2ba44. A first run found a race of my own test, which listed the directory beside a pass that removes its spools; that is cured, and it was no fault of the product.
 - My tests of the origin and of the store have no goroutines. The store's ran 20 times with the race detector.
 - Eleven changes that break the code on purpose, five in 6i-1 and six in 6i-2a: the author's tests see each one. Mine see nine: not a stop that clears the bar of an earlier reason, nor an old client whose last reader had gone.
 - golangci-lint 2.15.0 on my new lines: nothing.
