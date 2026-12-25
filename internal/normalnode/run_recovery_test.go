@@ -132,6 +132,12 @@ func (f powerFile) DataSync(ctx context.Context) error {
 
 func newPowerWorld(t *testing.T, seed uint64, loss vfs.LossMode) *powerWorld {
 	t.Helper()
+	return newPowerWorldWith(t, seed, loss, func(*RoleConfig) {})
+}
+
+// newPowerWorldWith is newPowerWorld whose roles edit changes, in each launch.
+func newPowerWorldWith(t *testing.T, seed uint64, loss vfs.LossMode, edit func(*RoleConfig)) *powerWorld {
+	t.Helper()
 	w := &powerWorld{told: map[uint64]fsapi.TransactionOutcome{}}
 	names := loss
 	if loss == vfs.Tear {
@@ -146,6 +152,7 @@ func newPowerWorld(t *testing.T, seed uint64, loss vfs.LossMode) *powerWorld {
 		c.Committed = withFile{c.Committed}
 		c.Journals = NewSharedJournals(w.power[role], segment.OriginLimits{})
 		c.runs.evidence = w.evidence
+		edit(c)
 		w.configs[role] = *c
 	})
 	for i, n := range w.nodes {
