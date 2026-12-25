@@ -177,6 +177,8 @@ func TestSwappedMachinesAreNoticed(t *testing.T) {
 
 // Whatever ssh does but report one of the command's own statuses, the end of the
 // command is unknown, the command is not sent again and no other follows it.
+// remoteSeconds rounds the local deadline down and needs a whole second: the case of that
+// name has one, and nine tenths more for the time until run looks at it.
 func TestUnknownEndIsUncertainAndNothingFollows(t *testing.T) {
 	for name, tc := range sample(t, 3, map[string]struct {
 		body, want string
@@ -188,7 +190,7 @@ func TestUnknownEndIsUncertainAndNothingFollows(t *testing.T) {
 		"command not found":     {"exit 127", "status 127", time.Minute},
 		"unlisted status":       {"exit 1", "status 1", time.Minute},
 		"ssh is killed":         {"kill -9 $$", "killed", time.Minute},
-		"local deadline":        {"exec sleep 60", "deadline exceeded", reserveSeconds*time.Second + 1100*time.Millisecond},
+		"local deadline":        {"exec sleep 60", "deadline exceeded", reserveSeconds*time.Second + 1900*time.Millisecond},
 		"too much output":       {"head -c 300000 /dev/zero; exec sleep 60", "bytes of output", time.Minute},
 		"too much on stderr":    {"head -c 300000 /dev/zero >&2; exit 0", "bytes of output", time.Minute},
 		"output pipe held open": {"sleep 20 & exit 0", "WaitDelay", time.Minute},
