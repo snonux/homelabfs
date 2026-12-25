@@ -128,9 +128,22 @@ watch_steps() {
 		return 0
 	fi
 	say "no daemon stays without its watcher: stopping the daemon"
-	cstep daemon-stop '' serve stop --name "$CVOL" --pin clear --apply ||
-		say "the daemon was NOT stopped by the driver: the dead-man ends the volume $LATE_S s after the last heartbeat. Look with: $CANARY_SELF look --run $RUN --evidence $E"
+	cstep daemon-stop '' serve stop --name "$CVOL" --pin clear --apply || not_stopped
 	return "$rc"
+}
+
+# not_stopped: the stop did not come through. Before anything is said about
+# the dead-man, the host is read: a start whose answer was lost may have left
+# a daemon with none (review 5, F4).
+not_stopped() {
+	local look="$CANARY_SELF look --run $RUN --evidence $E --apply"
+	if ! rd guard-after-stop '^LAST ' watcher status; then
+		say "the daemon was NOT stopped by the driver, and f3 was not read ($RD_WHY): whether the dead-man ends the volume is not known. As soon as f3 answers: $look"
+	elif grep -q '^DEADMAN runs PID [0-9]' "$RD"; then
+		say "the daemon was NOT stopped by the driver. Its dead-man runs ($(grep '^DEADMAN ' "$RD")): the dead-man ends the volume $LATE_S s after the last heartbeat. Look with: $look"
+	else
+		say "the daemon was NOT stopped by the driver, and NO dead-man is seen ($(grep '^DEADMAN ' "$RD")): if a daemon runs, nobody ends it. AT ONCE: $look"
+	fi
 }
 
 watch_dry() {
@@ -157,7 +170,7 @@ canary_watch() {
 	canary_end
 	case $rc in
 	0) say "RESULT PASS watch $RUN (the daemon serves and its watcher guards it). Look with: $CANARY_SELF look --run $RUN --evidence $E" ;;
-	4) say "RESULT NOT KNOWN watch at $NOT_KNOWN: whether a daemon runs is not known; without a watcher the dead-man ends it. The one command: $(way_out)" ;;
+	4) say "RESULT NOT KNOWN watch at $NOT_KNOWN: whether a daemon runs is not known; what guards it is said above. The one command: $(way_out)" ;;
 	*) say "RESULT STOP watch: no canary serves. The one command: $(way_out)"; rc=1 ;;
 	esac
 	return "$rc"

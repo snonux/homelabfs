@@ -286,7 +286,6 @@ class Findings(Seam):
         (self.t / 'bin/ssh').write_text(text)
         return self.act('watch', '--apply')
 
-    @open_finding
     def test_F4_a_start_that_is_lost_leaves_a_dead_man(self):
         p = self.lost_start()
         self.assertEqual(p.returncode, 4, p.stdout + p.stderr)
@@ -296,9 +295,11 @@ class Findings(Seam):
         self.assertTrue((self.f3(VOL) / 'deadman.pid').exists(), 'the daemon serves, and there is no dead-man that could end it')
 
     def test_after_a_lost_start_look_and_cleanup_find_the_way(self):
-        self.lost_start()
+        p = self.lost_start()
+        self.assertRegex(p.stdout, r'Its dead-man runs \(DEADMAN runs PID %d\)' % self.deadman_pid())  # read from the host, not assumed
         (self.t / 'net-gone').unlink()
-        self.assertRegex(self.act('look').last, '^RESULT END IT look: nobody guards')
+        # Since F4 the lost start has its dead-man: the watcher is what is missing.
+        self.assertRegex(self.act('look').last, '^RESULT END IT look: the watcher does not run')
         p = self.act('cleanup', '--apply')
         self.assertEqual((p.returncode, p.last[:19]), (1, 'RESULT KEPT cleanup'), p.stdout + p.stderr)
         self.assertFalse(tw.alive(self.daemon_pid()))

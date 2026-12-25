@@ -352,6 +352,24 @@ class Watch(Rig):
         self.assertEqual((p.returncode, p.changing[-1], self.f3(VOL + '/alive').exists()), (1, 'stop', False), p.stdout)
         self.kept('a watcher without a dead-man')
 
+    def test_a_stop_that_does_not_come_through_reads_the_host_before_it_names_the_dead_man(self):
+        """Review 5, F4: a lost start may have left a daemon without a dead-man; the driver says what the host shows."""
+        self.prepared()
+        self.f3(VOL + '/alive').write_text('')  # the play's start refuses: a lifetime runs
+        self.save('alive')
+        for status, said in ((dict(), r'Its dead-man runs \(DEADMAN runs PID 419900\): the dead-man ends the volume 120 s after the last heartbeat'),
+                             (dict(DEADMAN='not seen (deadman.pid: none)'), r'NO dead-man is seen \(DEADMAN not seen \(deadman.pid: none\)\): if a daemon runs, nobody ends it. AT ONCE: \S+ look .* --apply'),
+                             (None, r'f3 was not read \(.*\): whether the dead-man ends the volume is not known. As soon as f3 answers: \S+ look ')):
+            with self.subTest(said[:20]):
+                self.back('alive')
+                if status is None:
+                    (self.t / 'hoststate/f3/watch-status').write_text('FAILED ps\n')
+                else:
+                    self.status(**status)
+                p = self.act('watch', '--apply', kill='stop 1 fail')
+                self.assertEqual(p.returncode, 1, p.stdout)
+                self.assertRegex(p.stdout, 'the daemon was NOT stopped by the driver[.,] .*' + said)
+
     def test_a_daemon_that_does_not_come(self):
         self.prepared()
         p = self.act('watch', '--apply', kill='start 1 fail')
