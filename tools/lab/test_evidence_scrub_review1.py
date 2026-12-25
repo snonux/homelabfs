@@ -311,6 +311,8 @@ class Files(unittest.TestCase):
     def test_a_kill_leaves_each_file_whole(self):
         for call, n in (('fsync', 1), ('fsync', 3), ('fchmod', 2), ('rename', 1), ('rename', 2), ('rename', 3)):
             with self.subTest(call=call, n=n):
+                shutil.rmtree(self.d)
+                self.d.mkdir()
                 for name in 'abc':
                     (self.d / name).write_text(name + ' ' + MAC)
                 self.killed(call, n)
@@ -325,6 +327,15 @@ class Files(unittest.TestCase):
         self.killed('rename', 1)
         p = self.tool()
         self.assertTrue(p.returncode == 2 or sorted(x.name for x in self.d.iterdir()) == ['a', 'b', 'c'], p.stdout)
+
+    @gap
+    def test_the_run_after_a_cut(self):
+        """E9: a is cleaned, b and c are not; the tool says \"run it again\", and then one address has two words for good."""
+        for name in 'abc':
+            (self.d / name).write_text(MAC)
+        self.killed('rename', 2)
+        self.tool()
+        self.assertEqual(len({(self.d / name).read_text() for name in 'abc'}), 1)
 
     def test_a_large_file(self):
         (self.d / 'a').write_text('one line of some words and numbers 12345\n' * 100000 + MAC + '\n')
