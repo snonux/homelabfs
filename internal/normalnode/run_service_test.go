@@ -219,13 +219,25 @@ func TestTheLogKnowsAHistoryOfTransactions(t *testing.T) {
 		}
 	}
 	held := cl.machine.HeldBy(context.Background)
-	_, err = a.roles.newChain(r.authority, src, fsservice.TransactionConfig{View: cl.view, Authority: r.authority, Carrier: cl.runs, Order: held, Room: cl.runs.gate, Place: held.PlaceFrame, Lock: &streamLock{s: cl.serial},
+	config := fsservice.TransactionConfig{View: cl.view, Authority: r.authority, Carrier: cl.runs, Order: held, Room: cl.runs.gate, Place: held.PlaceFrame, Lock: &streamLock{s: cl.serial},
 		Journals: func(node, _ record.UUID) record.OriginStream {
 			return originStream(r.authority, node, a.roles.cfg.Journal)
 		},
-		Views: []fsservice.TransactionView{{ID: r.view, Volume: r.authority.Volumes[0].Volume}}})
+		Views: []fsservice.TransactionView{{ID: r.view, Volume: r.authority.Volumes[0].Volume}}}
+	_, err = a.roles.newChain(r.authority, src, config)
 	if !errors.Is(err, fsapi.Unsupported) || !strings.Contains(err.Error(), "holds a history") {
 		t.Fatalf("a fresh chain over a history: %v", err)
+	}
+	// The next lifetime has a new journal, and finds the history in the earlier one.
+	later := &roleState{cfg: a.roles.cfg, local: a.roles.local}
+	later.cfg.Journal = sim.UUID(83, "the next journal")
+	next, err := later.cfg.Journals.(*SharedJournals).Journal(t.Context(), originStream(r.authority, later.local.Node, later.cfg.Journal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = later.newChain(r.authority, next.OriginSource, config)
+	if !errors.Is(err, fsapi.Unsupported) || !strings.Contains(err.Error(), "holds a history") {
+		t.Fatalf("a fresh chain over an earlier journal with a history: %v", err)
 	}
 	// The log takes a frame that the journal has, as it is, and no other.
 	raw, ok := cl.runs.Frame(cl.machine.Last().Certificate)
@@ -244,6 +256,23 @@ func TestTheLogKnowsAHistoryOfTransactions(t *testing.T) {
 	}
 	if err := log.Append(frame); !errors.Is(err, fsapi.IO) || src.Next() != before {
 		t.Fatalf("a frame around the Machine: %v", err)
+	}
+}
+
+// A journal whose beginning was trimmed cannot say that there was no transaction.
+func TestATrimmedLogDoesNotKnowItsHistory(t *testing.T) {
+	f := newGCFixture(t, 8, 7)
+	log := runLog{own: f.src}
+	if empty, err := log.Empty(); err != nil || !empty {
+		t.Fatalf("before the trim: %v, %v", empty, err)
+	}
+	n := f.start(t)
+	waitGC(t, n, func(o RetentionObservation) bool { return o.Trims == 1 })
+	if empty, err := log.Empty(); empty || !errors.Is(err, fsapi.Unsupported) {
+		t.Fatalf("after the trim: %v, %v", empty, err)
+	}
+	if held, err := log.Holds(record.Hash{1}); held || !errors.Is(err, fsapi.Unsupported) {
+		t.Fatalf("after the trim: %v, %v", held, err)
 	}
 }
 

@@ -419,6 +419,11 @@ func TestAPhaseFrameBesideTheServiceIsRefused(t *testing.T) {
 		t.Fatal(ok, err)
 	}
 	lock := &streamLock{s: cl.serial}
+	if err := cl.serial.Sequence(t.Context(), func(context.Context) error {
+		return cl.serial.Ledger().Install(lock.context(), record.NormalRef{}, nil)
+	}); err == nil || !strings.Contains(err.Error(), "outside its Sequence call") {
+		t.Fatalf("a call of the service without its lock, beside another call: %v", err)
+	}
 	lock.Lock()
 	err = cl.machine.PlaceFrame(cl.serial.Stream().Volume, func(at uint64) ([]byte, record.NormalRef, error) {
 		again.Sequence = at

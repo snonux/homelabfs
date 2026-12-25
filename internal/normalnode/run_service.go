@@ -141,7 +141,7 @@ func (l runLog) Sync() error { return l.own.Err() }
 // this node as a replica are no history of transactions.
 func (l runLog) Empty() (bool, error) {
 	found, err := l.find(func([]byte) (bool, error) { return true, nil })
-	return !found, err
+	return !found && err == nil, err
 }
 
 // Holds implements fsservice.TransactionLog.
@@ -158,7 +158,7 @@ func (l runLog) find(is func(frame []byte) (bool, error)) (bool, error) {
 			return false, err
 		}
 		for at := uint64(1); ; at++ {
-			frame, ref, err := cursor.Next(ctx)
+			frame, _, err := cursor.Next(ctx)
 			if errors.Is(err, io.EOF) {
 				if at != src.Next() {
 					return false, fmt.Errorf("normalnode: a journal that was trimmed does not tell its history of transactions: %w", fsapi.Unsupported)
@@ -167,9 +167,6 @@ func (l runLog) find(is func(frame []byte) (bool, error)) (bool, error) {
 			}
 			if err != nil {
 				return false, err
-			}
-			if ref.Sequence != at {
-				return false, fmt.Errorf("normalnode: a journal that was trimmed does not tell its history of transactions: %w", fsapi.Unsupported)
 			}
 			if !orderwire.Phase(frame) {
 				continue
