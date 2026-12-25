@@ -458,22 +458,53 @@ class Check(Rig):
         self.refuted('B2', 'does not say PASS')
 
     def test_b3_the_power_cuts(self):
+        """C4: the judge's joint verdict and both runs' own, each by its SHA-256. Every changed text is refused."""
         d = self.own('20261224-power-cut-r5')
         text = (RESULTS / '20261224-power-cut-r5/verdict.txt').read_text()
-        for bad, why in ((text.replace('PASS write', 'FAIL write', 1), 'verdict.txt: FAIL write'), (text.replace('PASS runs\n', '', 1), 'not every run has its line PASS runs'),
-                         ('', 'not every run has its line PASS runs'), (text + 'UNKNOWN start\n', 'verdict.txt: UNKNOWN start'),
-                         (text.replace('PASS trim', 'INCONCLUSIVE trim', 1), 'the case "trim" passed in no run')):
-            with self.subTest(why):
+        for bad in (text.replace('PASS write', 'FAIL write', 1), text.replace('PASS runs\n', '', 1), '', text + 'UNKNOWN start\n',
+                    text.replace('PASS trim', 'INCONCLUSIVE trim', 1), text + '\n'):
+            with self.subTest(bad[-40:]):
                 self.assertNotEqual(bad, text)
                 self.replaced(d, 'verdict.txt', bad)
-                self.refuted('B3', why)
+                self.refuted('B3', 'power-cut-r5/verdict.txt is not the verdict that was judged')
         (d / 'verdict.txt').unlink()
         self.refuted('B3', 'power-cut-r5/verdict.txt was not read')
         (d / 'verdict.txt').symlink_to(RESULTS / '20261224-power-cut-r5/verdict.txt')
-        # r5 alone is INCONCLUSIVE all (short, no case "full"): without r4's PASS all the point is not true.
-        d = self.own('20261224-power-cut-r4')
-        self.replaced(d, 'verdict.txt', text)
-        self.refuted('B3', 'no run says PASS all|the case "full" passed in no run')
+        self.passes()
+        # r5 alone is INCONCLUSIVE all (short, no case "full"): r4's verdict in its place is refused too.
+        d4 = self.own('20261224-power-cut-r4')
+        self.replaced(d4, 'verdict.txt', text)
+        self.refuted('B3', 'power-cut-r4/verdict.txt is not the verdict that was judged')
+
+    def test_b3_the_joint_verdict(self):
+        d = self.own('20261224-power-cut-r5')
+        joint = (RESULTS / '20261224-power-cut-r5/judge-r4-r5.txt').read_text()
+        self.assertEqual(joint.splitlines()[:3], ['PASS runs', '  power-cut-20261224-r4: rounds 1 to 12, FreeBSD binary 2e96abfa87ce',
+                                                 '  power-cut-20261224-r5: rounds 1 to 10, FreeBSD binary 2e96abfa87ce'])
+        self.assertIn('\nPASS all\n  22 of 22 rounds count, 8 needed\n', joint)
+        for bad in (joint.replace('PASS all', 'INCONCLUSIVE all'), joint[:joint.index('PASS all')], joint.replace('PASS full', 'FAIL full'), ''):
+            with self.subTest(bad[-40:]):
+                self.replaced(d, 'judge-r4-r5.txt', bad)
+                self.refuted('B3', 'judge-r4-r5.txt is not the verdict that was judged')
+        (d / 'judge-r4-r5.txt').unlink()
+        self.refuted('B3', 'judge-r4-r5.txt was not read')
+
+    def test_b3_the_pinned_text_is_read_too(self):
+        """With the hashes of other texts in the driver, a joint verdict that says no PASS all, or lacks a run, is still refused."""
+        d = self.own('20261224-power-cut-r5')
+        joint = (RESULTS / '20261224-power-cut-r5/judge-r4-r5.txt').read_text()
+        shutil.copytree(self.e / 'reviewed', self.t / 'r2')
+        tool = self.t / 'r2/tools/lab/canary-window.sh'
+        pinned = tool.read_text()
+        for bad, why in ((joint.replace('PASS all', 'INCONCLUSIVE all'), "does not end with the judge's PASS all"),
+                         (joint.replace('  power-cut-20261224-r5: rounds', '  power-cut-20261224-r4: rounds'), 'does not name the run of 20261224-power-cut-r5')):
+            with self.subTest(why):
+                self.replaced(d, 'judge-r4-r5.txt', bad)
+                tool.write_text(pinned.replace(sha(RESULTS / '20261224-power-cut-r5/judge-r4-r5.txt'), sha(d / 'judge-r4-r5.txt')))
+                p = subprocess.run(['bash', '-c', '. "$1"; RESULTS=$2; point_B3', '-', str(tool), str(self.results)], text=True,
+                                   capture_output=True, env=self.env)
+                self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                self.assertIn(why, p.stdout)
 
     def replan(self, **values):
         """A new plan in the same folder (a test's way; a run has one plan)."""

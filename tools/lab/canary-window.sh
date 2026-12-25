@@ -83,7 +83,13 @@ declare -A VAL=() # the plan's values, read once (canary_plan_ok)
 # that made the plan. A later run of one of them is a change of this file.
 B1_WINDOW=20261223-nfs7-r8
 B2_GATE=20261223-guest-gate-r9
-B3_CUTS=(20261224-power-cut-r4 20261224-power-cut-r5)
+# B3: the judge's verdict over both power cut runs together, made on 2026-12-25
+# by "power-cut-window.sh judge 20261224-power-cut-r4 20261224-power-cut-r5" in
+# docs/lab/results, and each run's own verdict as it stood then (C4 of the
+# review of tk5). "FILE SHA-256", below docs/lab/results.
+B3_JOINT='20261224-power-cut-r5/judge-r4-r5.txt 730d81f5f7f5b0be4af875a4187be994bf103911364f253617704be29d5d1eee'
+B3_RUNS='20261224-power-cut-r4/verdict.txt 8f98b568ffccaf3621b743437567b03a3eb02748124d91ffd8c6d82d95e9ea9f
+20261224-power-cut-r5/verdict.txt b6d900b5ba8a68cf1ee8912a9bd9106881d1c9c7579585ff40d101b154feb87e'
 B7_WAIT=20261224-truncate-wait-vm/about.txt
 SMOKE_GATES=(G1 G3 G8)
 # The line of L1 (docs/design/Canary-plan/01-dataset-tool.md): a person adds it.
@@ -329,32 +335,23 @@ point_B2() {
 	out=$(evaluator evaluate "$d" 2>&1) || { echo "guestgate_eval.py does not say PASS for $d: $(tail -n 1 <<<"$out")"; return 1; }
 }
 
-# B3: the verdicts of both power cut runs, as the judge wrote them. Each run was
-# judged ("PASS runs"), no case is FAIL or has a word that is not known, and each
-# case passed in one run at least: r5 was short, without the case "full", so its
-# own "all" is INCONCLUSIVE; over both the judge said PASS all (Power-cut.md).
-# The judge itself is not run again here.
+# B3: the judge's own word over both runs, not a sum of the lines of two files:
+# cases of two builds, a verdict that was cut, or one run twice would add up to
+# the same lines. The joint verdict is one file with a fixed SHA-256, and it
+# must say PASS all and name both runs; each run's verdict is the one that
+# stood beside it. The judge itself is not run again here (it needs go).
 point_B3() {
-	local d files=()
-	for d in "${B3_CUTS[@]}"; do
-		[ -f "$RESULTS/$d/verdict.txt" ] && [ -r "$RESULTS/$d/verdict.txt" ] || { echo "$RESULTS/$d/verdict.txt was not read"; return 1; }
-		files+=("$RESULTS/$d/verdict.txt")
-	done
-	awk '
-FNR == 1 { files++ }
-/^[^ ]/ {
-	k = $0; sub(/^[^ ]+ /, "", k)
-	if ($1 == "PASS") pass[k] = 1
-	else if ($1 == "INCONCLUSIVE") open[k] = 1
-	else if ($1 != "COUNTED") { print FILENAME ": " $0; bad = 1 }
-	if ($0 == "PASS runs") runs++
-}
-END {
-	for (k in open) if (!(k in pass)) { print "the case \"" k "\" passed in no run"; bad = 1 }
-	if (!("all" in pass)) { print "no run says PASS all"; bad = 1 }
-	if (runs != files || files != n) { print "not every run has its line PASS runs"; bad = 1 }
-	exit bad
-}' n="${#files[@]}" "${files[@]}" 2>&1 || { echo "the power cuts' verdicts are not all PASS"; return 1; }
+	local f sha rc=0 joint=$RESULTS/${B3_JOINT% *}
+	while read -r f sha; do
+		[ -f "$RESULTS/$f" ] && [ -r "$RESULTS/$f" ] || { echo "$RESULTS/$f was not read"; rc=1; continue; }
+		[ "$(sha_of "$RESULTS/$f")" = "$sha" ] || { echo "$RESULTS/$f is not the verdict that was judged (its SHA-256 is not $sha)"; rc=1; }
+	done <<<"$B3_JOINT"$'\n'"$B3_RUNS"
+	[ "$rc" = 0 ] || return 1
+	[ "$(grep -E '^[^ ]' "$joint" | tail -n 1)" = 'PASS all' ] || { echo "$joint does not end with the judge's PASS all"; rc=1; }
+	while read -r f _; do
+		grep -q "^  power-cut-${f:0:8}-${f:19:2}: rounds " "$joint" || { echo "$joint does not name the run of $f"; rc=1; }
+	done <<<"$B3_RUNS"
+	return "$rc"
 }
 
 # suite_field NAME: the value of "NAME: value" in the record, if it has that line once.
