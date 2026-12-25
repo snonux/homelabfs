@@ -2,7 +2,7 @@
 
 > **What:** `tools/lab/canary-watch.sh`, the process on f3 that carries a canary while the workstation is away.
 > **When:** before writing `prepare` and `cleanup` of the driver, before the first canary, before changing a limit.
-> **Sections:** what it does; the limits; not known; time; who gets the signal; no reading is not a no; one watcher; **the calls the driver
+> **Sections:** what it does; the limits; not known; time; who gets the signal; no reading is not a no; reads without a bound; one watcher; **the calls the driver
 > must make**; what ran; **what only a real FreeBSD can show**; defaults taken.
 > Not normative for the forms: [part 5](05-evidence.md) decides what `minutes.jsonl` must hold.
 
