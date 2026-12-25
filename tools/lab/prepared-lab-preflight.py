@@ -37,7 +37,10 @@ VMS = Path(__file__).resolve().with_name("vms.sh")
 # Re-pinned on 2026-12-24 (task mb5): the lab guests start through start_guest,
 # whose launch guard is off, so the commands on f3 are the same; the a55 pin was
 # c22bafb3. The fencing review of mb5 before the merge has to cover this pin.
-GUARDED_VMS_SHA256 = "47ca4a3e9ce0152b54f99ba8347261f43e2a7f3c4aeffb617a8d64abc3affc56"
+# Re-pinned on 2026-12-25: start-rocky refuses beside any VM that is not Stopped (f3 carries
+# r2, production, since then) and start-lab says why it does; nothing starts that did not
+# before. The mb5 pin was 47ca4a3e.
+GUARDED_VMS_SHA256 = "d2673f1b625ffa7cd46ba75e63073aab53e4cde74f14daf4d829749b3d8aac7f"
 
 
 class Blocked(Exception):

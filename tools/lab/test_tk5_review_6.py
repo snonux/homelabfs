@@ -6,11 +6,13 @@ says "unexpected success" and the mark goes. HFS_SHOW=1 makes the open ones fail
 
     python3 -B -m unittest discover -s tools/lab -p 'test_tk5_review_6.py' -v
 """
+import contextlib
 import fcntl
 import os
 import shutil
 import signal
 import subprocess
+import threading
 import time
 import unittest
 
@@ -220,12 +222,33 @@ class Look(Real):
         self.assertEqual((self.got('USR1'), tw.alive(self.daemon_pid())), ([], True))
         self.assertNotIn('The volume was ended', p.last, 'it serves, nobody guards it, and no signal was sent')
 
+    @contextlib.contextmanager
+    def heartbeat_ahead(self, seconds):
+        """The heartbeat stays so far in the future until look has read it: written once, it was 0 s old for a look that
+        came 4 s later on a loaded machine. Put in place by a rename, as the watcher does: nobody reads half of it."""
+        beat, stop = self.f3(VOL) / 'heartbeat', threading.Event()
+
+        def write():
+            while True:
+                new = beat.with_name('heartbeat.test')
+                new.write_text('%d\n' % (time.time() + seconds))
+                os.replace(new, beat)
+                if stop.wait(0.2):
+                    return
+        writer = threading.Thread(target=write)
+        writer.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            writer.join()
+
     def test_S5_a_clock_set_back_by_three_seconds(self):
         """The watcher takes up to 5 s (JUMP_S); look reads "-3 s old" as no heartbeat and ends the canary in one reading."""
         self.begun()
         os.kill(self.watcher_pid(), signal.SIGSTOP)  # so that its next heartbeat does not hide the moment
-        (self.f3(VOL) / 'heartbeat').write_text('%d\n' % (time.time() + 4))
-        p = self.act('look', '--apply')
+        with self.heartbeat_ahead(4):
+            p = self.act('look', '--apply')
         os.kill(self.watcher_pid(), signal.SIGCONT)
         self.assertRegex(p.stdout, r'HEARTBEAT -\d s old')
         self.assertEqual(self.got('USR1'), [], p.last)

@@ -172,6 +172,40 @@ class HostScript(HostRig):
                 self.assertNotEqual(proc.returncode, 0)
                 self.assertEqual([c for c in log if c.startswith('vm ')], [])
 
+    def beside(self, action, needle, *rows):
+        """action with these rows beside the lab's: refused with a reason, and no VM is touched."""
+        self.inventory()
+        with (self.tmp / 'vm-list').open('a') as f:
+            f.write(''.join(row + '\n' for row in rows))
+        for shell, proc, log in self.run_action(action):
+            with self.subTest(action=action, rows=rows, shell=shell):
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                self.assertIn(needle, proc.stderr)
+                self.assertEqual([c for c in log if c.startswith('vm ')], [])
+
+    def test_nothing_starts_beside_a_vm_that_is_not_the_labs(self):
+        """Since 2026-12-25 f3 carries r2, a production k3s node: Rocky (12 GiB) or a lab guest
+        beside it takes memory that it needs. Every state but Stopped counts."""
+        for state in ('Running (4711)', 'Locked (f3.lan)', 'Bootloader (4711)'):
+            row = 'r2 default uefi 4 12G - Yes [1] ' + state
+            self.beside('start-rocky', 'not stopped: r2', row)
+            self.beside('start-lab', 'Another VM runs', row)
+            self.beside('start-guest0', 'another VM runs', row)
+
+    def test_a_vm_that_is_stopped_hinders_nothing(self):
+        with (self.tmp / 'vm-list').open('a') as f:
+            f.write('r2 default uefi 4 12G - Yes [1] Stopped\n')
+        self.assert_started('start-rocky', ['vm start rocky'])
+
+    def test_no_rocky_without_a_whole_inventory(self):
+        for rows in ('', HEADER + '\n', HEADER + '\nfreebsd default uefi 2 2G - No Stopped\n'):
+            (self.tmp / 'vm-list').write_text(rows)
+            for shell, proc, log in self.run_action('start-rocky'):
+                with self.subTest(rows=rows, shell=shell):
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertIn('vm list has no row of rocky', proc.stderr)
+                    self.assertEqual([c for c in log if c.startswith('vm ')], [])
+
     def test_start_lab_without_zq3(self):
         self.assert_started('start-lab', ['vm start hfs-test%d' % i for i in range(3)])
 
