@@ -12,7 +12,7 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
 
 1. **The cut of the slice.** The whole is too large for one review, so it has three parts, each off.
    - *Part 1, B's end (built):* items 2 to 5. B takes the frames of A's own write and answers them.
-   - *Part 2, A's end (text only):* item 6. A's own origin talks to A's Machine in the same process, the
+   - *Part 2, A's end (built, off):* item 6. A's own origin talks to A's Machine in the same process, the
      Machine is fed with B's acceptances, and a client call on A is served. Until then no daemon and no client
      makes a write of A's own; a test carries A's end by hand.
    - *Part 3, the recovery (text only):* a chain with an ordinary write is read by `Recover` (part 5, slice 5).
@@ -69,15 +69,33 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
      (item 4). A lives, and its own slot stays open until a new authority; then the two cases above hold.
    - What is lost by this rule is availability, never an answer: no client is answered for an own write of A
      before part 2, and none after it before part 3 reads the chain.
-6. **A's end (part 2, text only).** The Machine stays the only giver of serials, and all of this runs under
-   A's stream lock or beside it as the origin of another node does.
-   - A's own origin sends its request to A's Machine in the process. A message from A to A is not carried:
-     it is handed over by A's own worker, never inside the call that sends it.
-   - The grant, the certificate and `PUBLISHED` reach A's own origin the same way.
-   - B's `COMMIT_ACCEPT` and `RESULT_ACCEPT` are kept as evidence and feed the Machine (`Choose`, `Protect`);
-     A's coverage of its own stream is its own sync. A sends B its certificate before the result.
-   - Before the grant A refuses an own write `UNAVAILABLE` by name while B lacks a slot or has no room
-     (part 6, item 3).
+6. **A's end (part 2).** The Machine stays the only giver of serials. A's own origin is an origin as that of
+   every other node: it has its own frames in A's stream, it is bound to A's session with its M, which is B,
+   and it is away while that session is not READY.
+   - *A message of A to itself is not carried; it is handed over.* The request and a cancel of A's origin to
+     A's Machine, and the Machine's reply, grant, certificate and `PUBLISHED` to A's origin, are put into a
+     queue of A's carrier, and A's own worker takes them out, in their order, never inside the call that
+     sends them: the sender may hold the stream lock or the origin's lock. The queue has the limit of the
+     inbox; a message for which there is no room is refused `BUSY` to its sender.
+   - *What admits it.* A handed-over message is taken only on a node that is A with runs, under the installed
+     authority, and only while the session of A's origin with B is READY: the request counts as one of that
+     session and is withdrawn with it, as the request of another origin is with its session. A message whose
+     step fails ends that session, as a carried one would end its own; the origin then goes on with the next
+     session as every origin does (it cancels a request without a grant and sends its own frames again).
+   - *B's acceptances feed the Machine.* B's `PREPARED_ACCEPT`, `COMMIT_ACCEPT` and `RESULT_ACCEPT` go to
+     A's origin first, as before. Then A keeps the frame as evidence, with the origin's own fragment, choice
+     and result, which it reads from the origin and not from the wire. `COMMIT_ACCEPT` gives the Machine the
+     choice (`Choose`), `RESULT_ACCEPT` the result (`Protect`), which publishes. The coverage of A's stream
+     that the Machine is given is A's own: the origin synced the frame before it sent it, and B accepts only
+     behind A's `DURABLE`. A frame that the origin does not hold as durable feeds nothing.
+   - *The certificate goes before the result.* A sends B its certificate of the slot directly before the
+     origin's result, each time that the result is sent (`orderwire.End.Data`), for B needs it for
+     `RESULT_ACCEPT` and forgets what waited with the session (item 2).
+   - *Before the grant* A refuses an own write `UNAVAILABLE` by name while B lacks a slot or is lost (part 6,
+     items 3 and 5; the Machine's rule for every slot whose M is B).
+   - *What it does not do yet.* No daemon makes a write of A's own: the client path of a daemon asks its
+     origin only with the rights of 6f, which are another task's. And item 5 holds: a successor over a
+     chosen own write is refused until part 3.
    - *Conditions of the review of part 1* (PASS with conditions, 2026-12-25; `REVIEW-r15-4d4g.md` on the
      branch `r15-review-4d4g`; its tests are `review_4d4g_test.go`). S1 is done. The others are due with part 2,
      before anything else of it:
