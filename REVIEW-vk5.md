@@ -4,7 +4,8 @@
 > `06-watcher.md`, the heartbeat in `nfs7-serve.sh`, and the cures of E8 to E15 in `canary_eval.py`. **Read it** before the driver
 > starts the watcher and before the rehearsal (CN9). **Sections:** verdict, conditions, details, the author's list, E8 to E15, what ran;
 > then the **second look** at `d7a67067`, X1 to X10; then the **last look** at `19cc6415`,
-> Y1 to Y7; then **one more look** at `70cd6a65`, which has the conditions that are open: Z1 to Z5.
+> Y1 to Y7; then **one more look** at `70cd6a65`, Z1 to Z5; then **vk5-alive** at `082d7d90`,
+> which has the conditions that are open: A1 to A6.
 
 ## Verdict: PASS with conditions
 
@@ -402,3 +403,87 @@ fresh, and with a new lifetime.
 - No conflict with `origin/main` as fetched for this look.
 - Not run, as you asked: the author's tests, the quick set, the FreeBSD script. Also not run: the full suite, any lab host.
 - In the tests the fake refuse-all server starts although the port is in use. On f3 `daemon -r` would try again until the port is free; `current` has left the living daemon all the same.
+
+# vk5-alive: `082d7d90`
+
+## Verdict: PASS with conditions. None before the merge; A1 to A4 before the run of 24 hours on f3
+
+**No way was found by which a signal reaches a process that is not the run's own.** Z1 to Z5 are met, Z1 with one hole (A1). The merge lost no guard, but
+`look` does not know the third answer of `alive` (A5). What is left is about guards that fall silent or act twice, not about other people's processes.
+
+| # | What | Due |
+|---|---|---|
+| A1 | `alive` takes a PID whose arguments `ps` could not read for "gone": SIGQUIT to a healthy daemon, or refuse-all over it | before the first run on f3 |
+| A2 | No `ps` has a time limit: if it hangs, the dead-man and the watcher both wait, and nobody says so | before the run of 24 hours |
+| A3 | A line that cannot be written to `watchdog.log` ends the dead-man, before the signal (older than this range) | before the run of 24 hours |
+| A4 | A refuse-all server between two starts of `daemon -r` is "gone": a second one is launched (older) | before the run of 24 hours |
+| A5 | `ALIVE unknown` is a firm reading for `look`: it is not read again | before the rehearsal |
+| A6 | Without dash the tests take a shell that cannot run the tools | when the tests are next changed |
+
+Each of A1 to A5 has a test marked `expectedFailure`.
+
+## Your questions
+
+**Another process for the daemon?** Not for a signal. `alive` asks only for the command line, so a process with the same words is "lives" for it, but every signal goes through the proof (start since boot, jail,
+user, binary and config), and `kill9` too. I gave `server.pid` the PID of a stranger and of a process with the daemon's own words in its arguments: `fail`, `hold`, `hung` and `stop` refused all, and nothing was started.
+- **PID used again:** as above. If a process with the same words had the PID, the dead-man would ask for ever and say so once a minute; harmless and very unlikely.
+- **Two rows of one PID:** no proof, and "unknown" for `alive`. Two rows of the asking shell: the same.
+- **The daemon for another:** yes, by A1.
+
+**Can a stop hit a process that is not the run's own?** No.
+
+**The merge.** I compared every function of the files that both branches changed, in the base, both parents and the result. Only `guard` was changed by both in different ways, and it has both changes. `run` and `start` of the watcher have the
+form of vk5-alive with the regular-file guard of both; the top of `nfs7-serve.sh` has both. Lost: nothing. Missing in meaning: A5. It merges into `origin/main` as fetched for this look without a conflict.
+
+**The guess about EC2** (the refuse-all stops): **harmless if it is wrong.** The change only leaves out a second naming of the same PID, and the proof asks the same of the row as before. On f3 it does nothing: there the
+supervisor and its daemon are two PIDs, and FreeBSD's `ps` goes through the processes once and prints one row for each (read in its source). But if it is wrong, the cause of the failed stops is still open: look at the next EC2 run for `is not proved`.
+
+**Reads without a bound that are left.**
+- **The journals:** they cannot fill the watcher. It reads none of them, the others stream. In the worst case the dead-man writes one line a minute (under 1 MB a day), `watcher.log` and `minutes.jsonl` one a look (some MB a day).
+  `server.err` has no bound, but the watcher ends the canary at the dataset's limit.
+- **The small state files:** a pipe under such a name hangs the reader, an endless device fills it. The document says that only root can put one there. The daemon is root too, in a jail whose root is this directory, so a daemon
+  gone wrong could. I see no way by accident in 24 hours, so this is no condition; `[ -f ]` before each `cat` is cheap.
+- **`nfs-status`** in the dead-man has a time limit of its own, in the client.
+
+## Z1 to Z5
+
+| # | Met | |
+|---|---|---|
+| Z1 | yes, but for A1 | a `ps` that fails, at each of the questions; a PID that could not be written; a stop |
+| Z2 | yes | after the signal nothing changes the exit status |
+| Z3 | yes | both tools. The watcher's own `lock/owner` is still written after a slow `ps`; `lstart` covers it unless the clock steps too |
+| Z4 | yes | five readings |
+| Z5 | **yes** | a fresh heartbeat and a new lifetime both set the count back; my test passes, the second part by reading |
+
+## The conditions
+
+**A1.** When FreeBSD's `ps` cannot read a process's arguments it prints the name in square brackets, `[homelabfs]` (its manual and `fmt_argv`). The second question of `alive` sees the PID without the words and says "gone". This is Z1 again, for a
+reading that fails for one process and not for all:
+- once, in `signal_daemon`: "no live nfs-serve", taken for a daemon that hangs: **SIGQUIT to a healthy daemon**, then refuse-all;
+- once, in `stop --then-refuse-all`: refuse-all is launched although the tool has just seen that the port is in use;
+- twice in a row, in `stop`: `deadman.stop` is written, and the daemon lives without a guard. The exit status is 1.
+
+A `ps` that ends with an error after the shell's own row is taken for "gone" too. How often either happens on f3 I do not know; for a short command line the kernel keeps a copy, so it should be rare. Cure: `[...]` as the command, or an exit status
+that is not 0, is "unknown"; and `stop` launches or sends the dead-man home only with a free port, as the failed restart does already.
+
+**A2.** With a `ps` that hangs, the dead-man holds the lock and the watcher waits in its own look. In the test neither wrote a word while the heartbeat went stale. If only the dead-man hangs, the watcher ends the canary after 300 s; that part is
+right. Cure: `timeout` before each `ps` of the two, as the watcher has for `zfs`; no answer in time is "unknown". A `ps` that cannot be killed stays silent all the same: only a look from outside sees that.
+
+**A3.** Under the lock `deadman_tick` runs with `set -e`, and `watchdog "dead-man: no heartbeat ..."` has no `|| true`. In the test the log took no line: the dead-man died and no signal was sent. Without the lock the same call is guarded. Cure: the
+word never decides: `watchdog` itself returns 0 in the dead-man.
+
+**A4.** The server of a refuse-all lifetime died, its supervisor lives: at the next look a second lifetime was launched. The first supervisor goes on, and no tool finds it. Cure: a refuse-all lifetime is gone only if its supervisor is gone too.
+
+**A5.** `look_judge` was written for `yes` and `no`. `ALIVE unknown (no reading)` falls to "does not say a live daemon" with KIND firm, so one silent `ps` ends `look` with NOT KNOWN (exit 4). It changes nothing and is on the safe side, but its own rule
+says that what was not read is read again. Cure: KIND unread for that line.
+
+**A6.** `small_sh` takes busybox or mksh if dash is missing. Debian's busybox runs its own `ps` and `sleep` and so goes past the fakes; mksh counts with 32 bits, so 3 GiB is less than the limit. One test of the fourth look fails with
+mksh for that reason (checked), two with busybox (its applets are the likely cause; not followed to the end). Cure: ask the shell for both before it is taken.
+
+## What ran
+
+- `vk5-review-5-tests` at `6fb1c14ad`, on top of `082d7d90`: `tools/lab/test_canary_watch_review5.py`, 12 tests, 9 marked; with the marks off each fails for the reason given here. No other file changed.
+- It and the tests of the fourth look on btrfs, as nobody, with PIDs over 150 000: green with dash. Without dash, with mksh: the new ones green, one of the fourth look red (A6); with busybox two red (A6).
+- shellcheck 0.11.0 on both tools: clean. golangci-lint 2.15.0 is installed; no Go file is in question. `test_rk5_review` (the hash of the lines): green.
+- FreeBSD's `ps` was read in its source, not run. No lab host.
+- Not run: the author's other tests, the quick set, the full suite.
