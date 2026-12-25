@@ -89,8 +89,8 @@ holds. Each choice is
      Alone it is safe because nothing outside its tests can switch it on.
      Decided while building: all calls go from the engine to the Machine, which
      never calls back; after a step its caller calls `Advance`. `Config.Gate` stands
-     for the room at O, M and the view and for the domains' word, and has no real
-     implementation yet; neither has `Reserver` for A's own streams. A successor's
+     for the room at O, M and the view and for the domains' word; that and
+     `Reserver` for A's own streams are real since 4d-4. A successor's
      first run is not refused for want of room: it waits, and nobody goes before it.
      Without B's word it may be taken back ([part 6](06-one-order-joining.md), item 3).
      A close beside a floor under way is refused, as two runs could change places.
