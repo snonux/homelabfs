@@ -76,7 +76,14 @@ func TestReviewFl5bNoFailedStopSaysStopped(t *testing.T) {
 					filled <- n
 				}()
 				for i := 0; i < 600 && (i < 100 || underWay && a.Hits() == 0); i++ {
-					_ = request(t, l, fsapi.Command{Operation: fsapi.Mkdir, Parent: l.service.FrontendInfo().Root, Name: fmt.Sprintf("a-longer-name-for-the-index-%d", i), Mode: 0o700})
+					r := fsapi.NewRequest(fsapi.Cred{UID: uint32(os.Geteuid()), GID: uint32(os.Getegid())})
+					cmd := fsapi.Command{Operation: fsapi.Mkdir, Mount: l.service.FrontendInfo().Volume, Parent: l.service.FrontendInfo().Root, Name: fmt.Sprintf("a-longer-name-for-the-index-%d", i), Mode: 0o700}
+					if err := l.service.Dispatch(t.Context(), r, cmd); err != nil {
+						break // the commit has failed already, before the stop: the same is asked of it
+					}
+					if _, err := r.Completion().Wait(t.Context()); err != nil {
+						t.Fatal(err)
+					}
 				}
 				closed := l.close()
 				have := markerOf(t, c, id)

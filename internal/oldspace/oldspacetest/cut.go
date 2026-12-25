@@ -25,6 +25,8 @@ type FS interface {
 type Cut struct {
 	fs   FS
 	left atomic.Int64
+	// Dead, if set, is called at each change that is refused: with the power the process ends.
+	Dead func()
 }
 
 // New cuts f after n changes.
@@ -39,9 +41,19 @@ func New(f FS, n int) *Cut {
 func (c *Cut) Off() bool { return c.left.Load() < 0 }
 
 // Go on with the same number of changes in another FS.
-func (c *Cut) Go(f FS) *Cut { return New(f, int(max(c.left.Load(), -1))) }
+func (c *Cut) Go(f FS) *Cut {
+	next := New(f, int(max(c.left.Load(), -1)))
+	next.Dead = c.Dead
+	return next
+}
 
-func (c *Cut) now() bool { return c.left.Add(-1) < 0 }
+func (c *Cut) now() bool {
+	off := c.left.Add(-1) < 0
+	if off && c.Dead != nil {
+		c.Dead()
+	}
+	return off
+}
 
 func (c *Cut) Stat(ctx context.Context, name string) (vfs.Info, error) { return c.fs.Stat(ctx, name) }
 

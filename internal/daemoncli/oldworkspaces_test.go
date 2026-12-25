@@ -222,9 +222,12 @@ func remains(t *testing.T, c Config, current string) (left []string) {
 func dieAt(t *testing.T, c Config, n int, room bool) bool {
 	t.Helper()
 	var cut *oldspacetest.Cut
-	oldSpaceFS = func(f oldspace.FS) oldspace.FS { cut = oldspacetest.New(f, n); return cut }
+	// A start serves also on a disk that refuses its marker, so the death must end it.
+	alive, die := context.WithCancel(t.Context())
+	defer die()
+	oldSpaceFS = func(f oldspace.FS) oldspace.FS { cut = oldspacetest.New(f, n); cut.Dead = die; return cut }
 	defer func() { oldSpaceFS = func(f oldspace.FS) oldspace.FS { return f } }()
-	l, err := openLocalWith(t.Context(), c, func(v volumeIdentity) (fsservice.Config, error) {
+	l, err := openLocalWith(alive, c, func(v volumeIdentity) (fsservice.Config, error) {
 		fc, err := nfsDefault(v)
 		if o, oldErr := openOldWorkspaces(t.Context(), c, fc, keptStart{}); room && err == nil {
 			if oldErr != nil {
@@ -244,7 +247,7 @@ func dieAt(t *testing.T, c Config, n int, room bool) bool {
 		l.old.work.Wait()
 		err = l.close()
 	}
-	if err != nil && !errors.Is(err, oldspacetest.ErrCut) {
+	if err != nil && !errors.Is(err, oldspacetest.ErrCut) && !(cut.Off() && errors.Is(err, context.Canceled)) {
 		t.Fatal(err)
 	}
 	return cut.Off()
