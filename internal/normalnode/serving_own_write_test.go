@@ -25,11 +25,6 @@ func newOwnWorld(t *testing.T, seed uint64) *runWorld {
 	return r
 }
 
-// durableFor is A's DURABLE for its own frame ref.
-func (r *runWorld) durableFor(ref record.NormalRef) record.NormalControl {
-	return record.NormalControl{Header: r.net.b.header(roleA, roleB), Payload: record.Durable{Stream: ref.Stream, Through: ref.Sequence, Last: ref}}
-}
-
 // ownPlaces are the steps of B's ordinary role that end in an acceptance. Each brings a write of A
 // up to before its step, and returns the message that begins it.
 var ownPlaces = map[string]func(*testing.T, *runWorld) (step func(context.Context, *Replication) error){
