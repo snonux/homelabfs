@@ -75,7 +75,7 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
      nothing, as it does nothing else without its right (Takeover part 14, item 4 of "B"); a B that was
      sealed meanwhile forgets nothing either. So what a drained or a sealed B holds does not change behind
      the drain or the seal, a slot is in the role or in the receipts and never in both, and a seal gives
-     each frame once (Q1 of the review of part 2; the rules of part 3 name it too).
+     each frame once (Q1 of the review of part 2; [part 9](09-one-order-own-writes-recovery.md), item 3).
    - *What stays of a released slot.* Its choice, for the seal, and B's three answers, so that a repeat of
      the fragment, the choice or the result gets the answer that B gave, byte for byte. That is a few hundred
      bytes for each slot, kept for the life of the process, as the phase role keeps its work. B keeps at most

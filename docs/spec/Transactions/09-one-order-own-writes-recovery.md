@@ -4,7 +4,7 @@ Status: text of 2026-12-25, decided under the owner's delegation. Nothing of it 
 [part 8](08-one-order-own-writes.md), whose words it uses, and it lifts part 8, item 5: today a successor over
 a chosen own write of A is refused `UNSUPPORTED` by name (`origintxn.Recover`, "ordinary operation"). The rules
 come first; each gets its test with its code, red first. Two conditions of the review of part 2 are rules here:
-Q1 (item 3) and P3 (item 4).
+Q1 (item 3, whose part at B is built with part 2) and P3 (item 4).
 
 A write of A's *own* has A as its origin O and B as its memory holder M. What the disks and B have of it:
 
@@ -35,18 +35,20 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      outcome and not a second write. A fragment that is nowhere while the choice is COMMIT is refused,
      `UNAVAILABLE`: the write may have been seen, and its bytes are gone.
    - A client that waited at the old A hears a doubt, never an answer that the recovery did not prove.
-3. **A seal is one cut of B (Q1).** Today a seal that comes while a release asks B's disk gives the slot's
-   choice twice, and the role lets the slot go behind the seal. Nothing is missing, but what B holds after
-   the seal is less than what the seal named. The rule:
-   - The disk is asked outside B's lock, as now. The role forgets under B's lock, and only if B is not
-     sealed; the receipt is noted in the same step, not before. So a slot is in the role or in the receipts
-     at each moment under the lock, never in both and never in neither.
+3. **A seal is one cut of B (Q1).** A seal that came while a release asked B's disk gave the slot's choice
+   twice, and the role let the slot go behind the seal. Nothing was missing, but what B held after the seal
+   was less than what the seal named. The rule, which part 2 has built with the right of the step that
+   forgets (part 8, item 4; `TestAStoppedOrSealedBLetsNothingGo`, and the review's
+   `TestLook4d4g2ASealInTheMiddleOfARelease`, which says so):
+   - The disk is asked outside B's lock and without B's right. The role forgets under B's right and B's
+     lock, and only if B is not sealed; the receipt is noted in the same step, not before. So a slot is in
+     the role or in the receipts at each moment under the lock, never in both and never in neither.
    - A seal takes each slot from exactly one of the two, each frame once, and behind it B releases nothing,
      accepts nothing and answers no repeat. A second seal gives the same frames.
    - A repeat that comes between the disk's answer and the forgetting is answered by the role, which still
      holds the slot; behind the forgetting by the receipt. The answer is the same bytes.
-   - The recovery takes a frame that it is given twice as one, if the bytes are equal, and refuses two
-     different frames at one position, as for every journal.
+   - What part 3 adds: the recovery takes a frame that it is given twice as one, if the bytes are equal,
+     and refuses two different frames at one position, as for every journal.
 4. **Who keeps B's copy of a released slot (P3).** A released slot is its choice in B's RAM and its
    fragment, choice and result in B's copy of A's stream on B's disk. That copy is the second disk of the
    write, so it must not go before something else has taken its place.
@@ -68,8 +70,7 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
    (`ErrLost`) with a result in A's journal are refused as today.
 6. **Tests that the code brings** (none exists yet): a power cut of A, of B and of both at each sync and at
    each message of an own write, with the successor's view compared with what a client was answered; the
-   same with a release at each step (item 4) and with a seal inside a release (item 3,
-   `TestLook4d4g2ASealInTheMiddleOfARelease` turned round); a trim of B's copy at the pin; two recoveries
+   same with a release at each step (item 4); a frame given twice (item 3); a trim of B's copy at the pin; two recoveries
    from the same evidence read the same history; a retried operation gets the first outcome.
 
 Open, with the default taken: whether the successor answers a retried own write from the recovered result or
