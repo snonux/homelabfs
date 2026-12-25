@@ -23,6 +23,7 @@ from pathlib import Path
 import atexit
 import json
 import os
+import pwd
 import re
 import shutil
 import tempfile
@@ -33,6 +34,34 @@ os.environ['HOME'] = tempfile.mkdtemp(prefix='nfs7-home-')
 atexit.register(shutil.rmtree, os.environ['HOME'], True)
 
 HERE = Path(__file__).resolve().parent
+
+
+def run_base_place(path):
+    """True where the drivers allow a run base: the real path is /var/tmp,
+    /run or below one (safe_run_base in nfs-guard.sh)."""
+    return (os.path.realpath(path) + '/').startswith(('/var/tmp/', '/run/'))
+
+
+def outside_run_base(test, prefix, places=None):
+    """A new, empty directory that is surely no place for a run base (task
+    hl5), removed when the test ends. Neither TMPDIR nor HOME says where: this
+    module's HOME is a temporary directory, and both may lie under /var/tmp
+    or /run, where a base is allowed. The first of the user's real home, /tmp,
+    /dev/shm and this checkout that resolves elsewhere and takes a directory
+    is used; without one the test is skipped and says so."""
+    if places is None:
+        places = [pwd.getpwuid(os.getuid()).pw_dir, '/tmp', '/dev/shm', str(HERE)]
+    for place in places:
+        real = os.path.realpath(place)
+        if run_base_place(real) or not os.path.isdir(real):
+            continue
+        try:
+            made = tempfile.mkdtemp(prefix=prefix, dir=real)
+        except OSError:
+            continue
+        test.addCleanup(shutil.rmtree, made, True)
+        return made
+    test.skipTest('no writable directory outside /var/tmp and /run among %s' % ', '.join(places))
 REC = HERE.parent.parent / 'docs/lab/results/20261218-nfs7/W0-preflight'
 REC_R2 = HERE.parent.parent / 'docs/lab/results/20261218-nfs7-r2/W0-preflight'
 REC_R3 = HERE.parent.parent / 'docs/lab/results/20261218-nfs7-r3'
