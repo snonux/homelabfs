@@ -143,9 +143,9 @@ followed by `cleanup --apply`, with no daemon. That is the whole first evening.
 |---|---|
 | `Holds` (11) | Green |
 | `Asked` (13) | Red, as intended |
-| As the user `nobody`, on btrfs, temporary folders too: mine | MINE |
-| The same for `test_canary_steps`, `test_canary_window` and `test_tk5_review` | THEIRS |
-| `tools/quickset.py` on the tests branch | QUICK |
+| As the user `nobody`, on btrfs, temporary folders too: mine | The same: 11 green, 13 red |
+| The same for `test_canary_steps`, `test_canary_window` and `test_tk5_review` | All green, 21, 61 and 18; none skipped, so also the two that root skips |
+| `tools/quickset.py` on the tests branch | **PASS**, 157 s; it runs no Python tests. On this report's branch `doc_index.py` wants a line for the report, as before; I did not run the set there |
 
 ## Not checked
 
