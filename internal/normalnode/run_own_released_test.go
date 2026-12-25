@@ -69,17 +69,28 @@ func (w *releasedWorld) withoutAsDisk() {
 	}
 }
 
-// readsOwn turns the reading of own writes on at every node, for the installs of a successor.
-func (w *releasedWorld) readsOwn() {
-	for _, n := range w.nodes {
-		n.r.roles.cfg.runs.ownWrites = true
+// read is what origintxn.Recover reads from the evidence as the node builds it.
+func (w *releasedWorld) read() (*origintxn.Recovered, error) {
+	w.t.Helper()
+	return origintxn.Recover(w.ownEvidence())
+}
+
+// noSuccessor requires that the node itself still refuses a successor without A's disk, by
+// the name of A's ledger: the transactions of B and C had their copies in A's RAM, and
+// nobody has A's grants. That rule is older than own writes, and B's disk does not lift it.
+func (w *releasedWorld) noSuccessor() {
+	w.t.Helper()
+	_, err := w.recoverOwn()
+	if !errors.Is(err, fsapi.Unavailable) || !strings.Contains(err.Error(), "nobody has the ledger of A") {
+		w.t.Fatalf("the node without A's disk: %v", err)
 	}
 }
 
 // An own write is answered and B lets it go: B's RAM has its choice alone, and B's disk has
 // the fragment and the result. Then A loses its power and its disk cannot be read. B lives
 // and seals. The recovery reads the write as COMMIT with its result from B's seal and B's
-// disk, and the successor shows it. Without the copy on B's disk it waits, as before.
+// disk, as an effect of the history. Before slice 3c it waited for "the fragment of its
+// grant". The node still begins no successor: nobody has A's ledger.
 func TestAReleasedOwnWriteIsReadFromBsDiskWithoutAsDisk(t *testing.T) {
 	w := newReleasedWorld(t, 151)
 	write := w.asks("own")
@@ -90,23 +101,27 @@ func TestAReleasedOwnWriteIsReadFromBsDiskWithoutAsDisk(t *testing.T) {
 		t.Fatalf("B holds %d slots and %d receipts behind the release", held, receipts)
 	}
 	w.cut(false)
-	if own, _ := w.readOwnWrites(); len(own) != 1 || !own[0].Commit {
-		t.Fatalf("with A's disk: %+v", own)
-	}
 	w.withoutAsDisk()
-	own, none := w.readOwnWrites()
-	if none || len(own) != 1 || own[0].Operation != write.operation || !own[0].Commit || own[0].Result == nil {
+	r, err := w.read()
+	if err != nil {
+		t.Fatalf("without A's disk: %v", err)
+	}
+	own, effects := r.OwnWrites(), r.Effects()
+	if len(own) != 1 || own[0].Operation != write.operation || !own[0].Commit || own[0].Result == nil {
 		t.Fatalf("without A's disk the recovery reads %+v", own)
 	}
-	w.readsOwn()
-	if !w.begin() || !w.shows("own") {
-		t.Fatalf("the successor without A's disk shows the released write: %v", w.shows("own"))
+	if len(effects) == 0 || effects[len(effects)-1].Own == nil || effects[len(effects)-1].Own.Grant != own[0].Grant {
+		t.Fatalf("the released write is not the last effect: %+v", effects)
 	}
+	if len(r.Unledgered()) != 1 {
+		t.Fatalf("without A's disk %d authorities are without a ledger", len(r.Unledgered()))
+	}
+	w.noSuccessor()
 }
 
 // The same, and B's disk does not have the fragment that B's choice names: it has nothing of
-// A's stream, or another frame at the fragment's place. The recovery waits, and no successor
-// begins: the write was answered, and its bytes are not there.
+// A's stream, or another frame at the fragment's place. The recovery waits for the fragment:
+// the write was answered, and its bytes are not there.
 func TestAReleasedOwnWriteWhoseFragmentBsDiskLacksIsRefused(t *testing.T) {
 	for _, how := range []string{"nothing", "another frame"} {
 		t.Run(how, func(t *testing.T) {
@@ -118,7 +133,7 @@ func TestAReleasedOwnWriteWhoseFragmentBsDiskLacksIsRefused(t *testing.T) {
 				t.Fatalf("B holds %d slots and %d receipts behind the release", held, receipts)
 			}
 			w.cut(false)
-			dir, frames := w.copyTo(roleC) // only to learn the names
+			dir, frames := w.copyTo(roleC) // a second copy, to take the bytes from
 			to := "replica-v3/" + strings.TrimPrefix(dir, "origin-v3/")
 			for i, name := range frames {
 				f, err := w.disks[roleB].Open(t.Context(), to+"/"+name, os.O_RDWR, 0)
@@ -127,7 +142,7 @@ func TestAReleasedOwnWriteWhoseFragmentBsDiskLacksIsRefused(t *testing.T) {
 				}
 				if how == "nothing" {
 					err = errors.Join(f.Close(), w.disks[roleB].Unlink(t.Context(), to+"/"+name))
-				} else if i > 0 { // each frame's bytes one place lower
+				} else if i > 0 { // each frame's bytes one place higher
 					raw := make([]byte, 1<<20)
 					from, oerr := w.disks[roleC].Open(t.Context(), to+"/"+frames[i-1], os.O_RDONLY, 0)
 					n, _ := from.ReadAt(t.Context(), raw, 0)
@@ -144,11 +159,9 @@ func TestAReleasedOwnWriteWhoseFragmentBsDiskLacksIsRefused(t *testing.T) {
 					return d.Reporter.Node == old || d.Reporter.Node == w.nodes[roleC].launch.Node
 				})
 			}
-			_, err := w.recoverOwn()
-			if !errors.Is(err, fsapi.Unavailable) && !errors.Is(err, fsapi.Stale) {
+			if _, err := w.read(); !errors.Is(err, origintxn.ErrWaiting) || !strings.Contains(err.Error(), "a choice without the fragment of its grant") {
 				t.Fatalf("without the fragment on B's disk: %v", err)
 			}
-			t.Logf("%s: %v", how, err)
 		})
 	}
 }
@@ -156,8 +169,8 @@ func TestAReleasedOwnWriteWhoseFragmentBsDiskLacksIsRefused(t *testing.T) {
 // A release at each step. The first own write is answered and released by B. A's power goes
 // at each sync of a second one, B lives and seals, and A's disk cannot be read. The recovery
 // reads the first as COMMIT with its result, from B's disk; the second as B's seal has it:
-// an answered one as COMMIT. The successor shows what was read as COMMIT and nothing else,
-// and a second recovery from the same evidence reads the same.
+// an answered one as COMMIT. A second recovery from the same evidence reads the same, and
+// the node begins no successor.
 func TestAReleasedOwnWriteAtEachPowerCutOfTheNext(t *testing.T) {
 	two := 0
 	for at := 1; ; at++ {
@@ -179,9 +192,16 @@ func TestAReleasedOwnWriteAtEachPowerCutOfTheNext(t *testing.T) {
 		w.net.lose.set(nil)
 		w.cut(false)
 		w.withoutAsDisk()
-		own, none := w.readOwnWrites()
-		again, _ := w.readOwnWrites()
-		if none || len(own) > 2 || own[0].Operation != first.operation || !own[0].Commit || own[0].Result == nil || len(again) != len(own) || again[0].Grant != own[0].Grant {
+		r, err := w.read()
+		if err != nil {
+			t.Fatalf("cut %d: %v", at, err)
+		}
+		next, err := w.read()
+		if err != nil {
+			t.Fatalf("cut %d, the second recovery: %v", at, err)
+		}
+		own, again := r.OwnWrites(), next.OwnWrites()
+		if len(own) == 0 || len(own) > 2 || own[0].Operation != first.operation || !own[0].Commit || own[0].Result == nil || len(again) != len(own) || again[0].Grant != own[0].Grant || r.Baseline() != next.Baseline() {
 			t.Fatalf("cut %d: the recovery reads %+v, and then %+v", at, own, again)
 		}
 		if len(own) == 2 {
@@ -190,10 +210,7 @@ func TestAReleasedOwnWriteAtEachPowerCutOfTheNext(t *testing.T) {
 		if answered && (len(own) != 2 || own[1].Operation != second.operation || !own[1].Commit) {
 			t.Fatalf("cut %d: the second write was answered, and the recovery reads %+v", at, own)
 		}
-		w.readsOwn()
-		if !w.begin() || !w.shows("first") || w.shows("second") != (len(own) == 2 && own[1].Commit) {
-			t.Fatalf("cut %d: the successor shows the first: %v, the second: %v; read %+v", at, w.shows("first"), w.shows("second"), own)
-		}
+		w.noSuccessor()
 		if !cut {
 			if at < 5 || two == 0 {
 				t.Fatalf("%d cuts, behind %d of them the second write is read", at, two)
@@ -221,6 +238,7 @@ func TestWithoutAsDiskAndBsRAMTheRefusalNamesWhereBsCopyEnds(t *testing.T) {
 		t.Fatalf("with A's disk: %+v", read)
 	}
 	serial := read[0].Serial
+	w.kept = nil // what that recovery kept is not there either
 	w.withoutAsDisk()
 	_, err := w.recoverOwn()
 	want := fmt.Sprintf("from slot %d on nothing is known", serial+1)
