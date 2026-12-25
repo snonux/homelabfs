@@ -26,10 +26,11 @@ const FloorStep = 1024
 // SessionStatus is what A can prove about a session. Floor and Closed hold
 // from the first moment of a successor, because an earlier authority proved
 // them; Settled is false while this chain still protects a record of the
-// session, and Closing true while that is its tombstone. Target is above Floor while a floor is under way.
+// session, and Closing true while that is its tombstone. Target is above Floor while a floor is
+// under way. Opening is true while the OPEN record is: a run that was refused ends that too.
 type SessionStatus struct {
-	Open, Closing, Closed, Settled bool
-	Floor, Target                  uint64
+	Open, Closing, Closed, Settled, Opening bool
+	Floor, Target                           uint64
 }
 
 // retirement is the session chain behind its OPEN record.
@@ -56,9 +57,9 @@ func (s *Sequencer) Session(id fsapi.SessionID) SessionStatus {
 	_, open := s.sessions[id]
 	r := s.retired[id]
 	if r == nil {
-		return SessionStatus{Open: open, Settled: open}
+		return SessionStatus{Open: open, Settled: open, Opening: s.opening[id]}
 	}
-	return SessionStatus{Open: open && !r.closing, Closing: open && r.closing && !r.closed, Closed: r.closed, Settled: open && r.pending == 0, Floor: r.floor, Target: r.target}
+	return SessionStatus{Opening: s.opening[id], Open: open && !r.closing, Closing: open && r.closing && !r.closed, Closed: r.closed, Settled: open && r.pending == 0, Floor: r.floor, Target: r.target}
 }
 
 // unusable reports a request number that may never be claimed again, or not
@@ -101,7 +102,7 @@ func (s *Sequencer) queueFloor(o record.Launch, operation record.UUID, id fsapi.
 		return record.TxnFloor{Header: h, Session: s.sessions[id], Previous: s.sessionTail(id), PreviousFloor: r.issued, NewFloor: through, Terminal: s.terminals(id, r.issued, through)}, nil
 	}
 	terminals := int(min(through-min(through, r.issued), FloorStep))
-	return s.enqueue(&single{ordinary: Ordinary{Origin: o, Volume: id.Anchor, Operation: operation, Build: build}, reissue: true, content: terminals * refBytes, after: func(p protected) {
+	return s.submit(&single{ordinary: Ordinary{Origin: o, Volume: id.Anchor, Operation: operation, Build: build}, reissue: true, content: terminals * refBytes, after: func(p protected) {
 		r.latest, r.issued, r.floor = &p, through, max(r.floor, through)
 		r.pending--
 		for rid := range s.txns {
@@ -147,7 +148,7 @@ func (s *Sequencer) queueClose(o record.Launch, operation record.UUID, id fsapi.
 		p.Header, p.State, p.Floor, p.Previous = h, record.TxnSessionClosed, r.issued, &tail
 		return p, nil
 	}
-	return s.enqueue(&single{ordinary: Ordinary{Origin: o, Volume: id.Anchor, Operation: operation, Build: build}, reissue: true, after: func(p protected) {
+	return s.submit(&single{ordinary: Ordinary{Origin: o, Volume: id.Anchor, Operation: operation, Build: build}, reissue: true, after: func(p protected) {
 		r.latest, r.closed = &p, true
 		r.pending--
 	}, undo: func() { r.closing, r.pending = false, r.pending-1 }})

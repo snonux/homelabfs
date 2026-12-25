@@ -257,7 +257,7 @@ func TestAnOrderOfAnotherIsNotShared(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !order.Binds(launchB, h, baseline) || order.Binds(launchA, h, baseline) || order.Binds(launchB, record.Hash{1}, baseline) || order.Binds(launchB, h, record.Hash{1}) || memory.PhasesAlone(launchB, a).Binds(launchB, h, record.Hash{}) {
+	if !order.Binds(launchB, h, baseline) || order.Binds(launchA, h, baseline) || order.Binds(launchB, record.Hash{1}, baseline) || order.Binds(launchB, h, record.Hash{1}) || order.Binds(launchB, h, record.Hash{}) {
 		t.Fatal("it binds another one")
 	}
 	if _, err := memory.New(memory.Config{Self: launchA, Authority: a, Baseline: baseline, Limits: memoryLimits(1), Stream: w, OneOrder: order}); err == nil {
@@ -331,36 +331,5 @@ func TestABarrierKeepsTheOrder(t *testing.T) {
 	}
 	if err := retain(b, launchA, cuts[2]); !errors.Is(err, memory.ErrState) {
 		t.Fatalf("beside an open slot: %v", err)
-	}
-}
-
-// A phase engine that counts its own serials has no proof of a gap, but one serial is
-// granted once.
-func TestPhasesAloneTakeASerialOnce(t *testing.T) {
-	w := newWorld(t)
-	_, cuts := certificates(t, w, 4)
-	a, _ := authorityFor(t, launchA)
-	order := memory.PhasesAlone(launchB, a)
-	admit := func(serial uint64, grant byte, previous *record.SelectedRef) error {
-		ref := record.NormalRef{Kind: record.TxnClaimKind, SHA256: record.Hash{grant}}
-		_, err := order.Admit(memory.Reservation{Grant: ref, Slot: record.OrderedSlot{Authority: cuts[0].Slot.Authority, Sequencer: launchA, Serial: serial}, Predecessor: previous})
-		if err == nil {
-			order.Protected(ref, cuts[serial-1].Certificate)
-		}
-		return err
-	}
-	if err := admit(3, 1, &cuts[1]); err != nil { // 1 and 2 went to the other M
-		t.Fatal(err)
-	}
-	for serial, previous := range map[uint64]*record.SelectedRef{1: nil, 2: &cuts[0], 3: &cuts[1]} {
-		if err := admit(serial, 2, previous); !errors.Is(err, memory.ErrConflict) {
-			t.Errorf("serial %d again: %v", serial, err)
-		}
-	}
-	if err := admit(4, 2, &record.SelectedRef{Slot: cuts[2].Slot, Certificate: cuts[0].Certificate}); !errors.Is(err, memory.ErrOrder) {
-		t.Fatalf("a fork: %v", err)
-	}
-	if err := admit(4, 2, &cuts[2]); err != nil {
-		t.Fatal(err)
 	}
 }

@@ -44,6 +44,32 @@ func newSeen(t *testing.T, runs bool) (*mixed, *engineFrames) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	x.seeBoth(verifier)
+	x.counted = &editedPlanner{Planner: x.planner}
+	x.machine, err = sequencer.New(sequencer.Config{Authority: x.authority, Closure: "closure", Stream: x.stream(launchA.Node), Baseline: sha256.Sum256([]byte("baseline")),
+		Planner: x.counted, View: x.view, Verifier: x.verifier, Ledger: x.ledgers[volume], Frames: x.flaky, Network: x.net, Budget: x.budget})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := x.machine.AllowRuns(t, map[record.UUID]sequencer.Ledger{second: x.ledgers[second]}, mixedBase); err != nil {
+		t.Fatal(err)
+	}
+	a := origintxn.NewPlacedStreams(launchA, x.journal, x.machine.PlaceFrame)
+	x.mem[launchA], x.org[launchA] = origintxn.NewMemory(a, x.authority), origintxn.NewOrigin(a, frameLog{})
+	x.sharePhases(launchA)
+	x.seq, err = origintxn.NewSequencer(origintxn.Config{Authority: x.authority, Streams: a, Journals: x.journal, Baseline: sha256.Sum256([]byte("baseline")), Planner: x.plans,
+		Domains: []origintxn.Domain{{ID: uid(81), Kind: record.TxnDomainReader}, {ID: uid(82), Kind: record.TxnDomainCache}}, Order: x.machine, Gate: x.gate})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return x, frames
+}
+
+// seeBoth gives x a real view of both volumes, whose second one is empty, and its planner.
+func (x *mixed) seeBoth(verifier *verify.Verifier) {
+	t := x.t
+	t.Helper()
+	var err error
 	other := baseline()
 	home := fsapi.ObjectID{Home: second, Allocation: root.Allocation}
 	other.Image.Volume, other.Image.Root, other.Image.Position.Volume = second, home, second
@@ -61,23 +87,7 @@ func newSeen(t *testing.T, runs bool) (*mixed, *engineFrames) {
 	if x.planner, err = fsservice.NewLogicalPlanner(fsservice.LogicalConfig{View: x.view, Permissions: permissions, Clock: fixedClock{}}); err != nil {
 		t.Fatal(err)
 	}
-	x.verifier, x.counted = verifier, &editedPlanner{Planner: x.planner}
-	x.machine, err = sequencer.New(sequencer.Config{Authority: x.authority, Closure: "closure", Stream: x.stream(launchA.Node), Baseline: sha256.Sum256([]byte("baseline")),
-		Planner: x.counted, View: x.view, Verifier: x.verifier, Ledger: x.ledgers[volume], Frames: x.flaky, Network: x.net, Budget: x.budget})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := x.machine.AllowRuns(t, map[record.UUID]sequencer.Ledger{second: x.ledgers[second]}, mixedBase); err != nil {
-		t.Fatal(err)
-	}
-	a := origintxn.NewPlacedStreams(launchA, x.journal, x.machine.PlaceFrame)
-	x.mem[launchA], x.org[launchA] = origintxn.NewMemory(a, x.authority), origintxn.NewOrigin(a, frameLog{})
-	x.seq, err = origintxn.NewSequencer(origintxn.Config{Authority: x.authority, Streams: a, Journals: x.journal, Baseline: sha256.Sum256([]byte("baseline")), Planner: x.plans,
-		Domains: []origintxn.Domain{{ID: uid(81), Kind: record.TxnDomainReader}, {ID: uid(82), Kind: record.TxnDomainCache}}, Order: x.machine, Gate: x.gate})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return x, frames
+	x.verifier = verifier
 }
 
 // editedPlanner changes a plan after it was made.

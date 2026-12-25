@@ -297,9 +297,17 @@ func (w *world) install(next record.NormalAuthority, r *Recovered) error {
 	}
 	var err error
 	cfg := Config{Authority: next, Streams: w.org[next.Sequencer].streams, Journals: w.journals, Planner: w.planner, Domains: w.domains}
+	for _, o := range w.org {
+		o.streams.place = nil // of an earlier A
+	}
+	w.alone(&cfg, r.generation)
 	if w.configure != nil {
 		w.configure(&cfg)
+		if l, ok := cfg.Order.(*line); ok {
+			w.order = l.Alone
+		}
 	}
+	w.share(r.baseline)
 	w.seq, err = NewSuccessor(cfg, r)
 	return err
 }

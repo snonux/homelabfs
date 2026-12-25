@@ -281,9 +281,8 @@ owner may override.*
    that encloses a phase grant, and the sequencer owns its serial chain. SN23
    may not change them. `origintxn` therefore has its own `Sequencer` (A),
    `Origin` (O) and `Memory` (M) for the P1–P7 exchange, using the unchanged
-   kinds 4–7 and 11. An ordinary operation enters the same chain through
-   `SubmitOrdinary` with a kind 3 grant that its own pipeline builds. Folding
-   both into one runtime sequencer is W7.
+   kinds 4–7 and 11. Their slots come from the one order of ordinary writes and
+   phases ([part 5](05-one-order.md)); the engine has no serials of its own.
 3. **Phase request carriage (open choice 2).** A builds every phase grant
    from one path resolution (`Planner.Plan`) after the protected claim, so O
    sends no phase content. No `HFSNCTL` kind is allocated. The original
@@ -389,10 +388,8 @@ holds that. Kind 3 grants still reject foreign-home mutations. Each choice is
 
    Readers then continue, but the view's reservation stays until the protected
    `TxnResult`, for ABORT and REJECTED too: no export and no next transaction
-   before that. The chain takes the view's order for good
-   (`ClaimTransactionOrder`): sessions, claims and results use slots the view
-   never sees, so it refuses every ordinary stage, before the first publication
-   and after any, until one sequencer serves both.
+   before that, and an ordinary stage is `BUSY`. Afterwards it takes one
+   again; the one order ([part 5](05-one-order.md)) gives out the slots.
 4. **Barrier.** After a protected COMMIT and all installs the view admits no
    new observation, waits for the open ones, then asks each cache domain in
    turn. ABORT changes nothing visible and shuts no gate. A failed domain

@@ -43,7 +43,9 @@ func TestReviewCopiesStayUpWithTrimsOff(t *testing.T) {
 	}
 	copied := func() uint64 { return c.svc[roleB].current().receiver.Status(c.own(roleA).Stream()).Through }
 	c.write(roleA, 1) // checkpoints alone are not sent; an owed frame takes them along
-	c.until("A's first frames at B", func() bool { return copied() == c.own(roleA).Next()-1 })
+	// Only up to the owed frame: a checkpoint that A writes after it stays at A until the next one.
+	owed := c.own(roleA).Next() - 1
+	c.until("A's first frames at B", func() bool { return copied() >= owed })
 	free.Store(room.kept())
 	before := copied()
 	const writes = 10

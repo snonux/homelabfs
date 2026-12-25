@@ -226,6 +226,15 @@ func (r *Recovered) Affine() bool { return len(r.affinity) > 0 }
 // the same history.
 func (r *Recovered) Volatile() []Equivalent { return slices.Clone(r.volatile) }
 
+// Baseline is what the successor's chain binds: the hash of this history. The order and the
+// memory roles of a closure that resumes it are made with it (sequencer.Config.Baseline,
+// memory.Config.Baseline).
+func (r *Recovered) Baseline() record.Hash { return r.baseline }
+
+// Generation is the highest visibility generation of the history. The Base of the
+// successor's Order is not below it.
+func (r *Recovered) Generation() uint64 { return r.generation }
+
 // Unledgered lists the authorities, oldest first, of which nobody had the sequencer's
 // ledger: its node's sealed disk was not handed in, and not every origin had the copy of its
 // memory holder. The recovery did not wait for it. But if an origin's disk lost its end too,

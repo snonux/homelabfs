@@ -5,8 +5,8 @@
 > verification, the known limits of storage steps S4a and S4b, reuse (S5) and
 > journal trim (S6, S6b). **When:** before any change that affects when a
 > write is acknowledged, what a read may return, journal verification, reuse
-> or trim, or when a read journals a pin; load only the part you need.
-> **Parts:** 4, in the table below;
+> or trim, when a read journals a pin, or what a full disk refuses; load only the part you need.
+> **Parts:** 5, in the table below;
 > every old section link lands in the section map at the end. This summary is
 > not normative; the text below decides.
 
@@ -63,6 +63,7 @@ column.
 | [2. Journal verification, rotation, reservations, S4 limits](Durability/02-journal-verification-and-limits.md) | Journal prefix verification (task f55, 2026-12-17); Interrupted segment rotation (task b65, 2026-12-18); Unfinished reservation files (task f65, 2026-12-18); Removal of reservation files (task vb5, 2026-12-22; new, not in the old file); Known limits of storage step S4a (task m55, 2026-12-17); Known limits of storage step S4b (task m55, 2026-12-18) | 217-465 |
 | [3. Reuse, journal trim and performance](Durability/03-reuse-trim-performance.md) | Reuse of the store across a restart (storage step S5, task k55, 2026-12-18); Journal trim (storage step S6, task k55 part 2, 2026-12-18); Performance consequence and validation | 466-594 |
 | [4. Reads of a full history](Durability/04-reads-of-a-full-history.md) | The fault; Who needs the pin; Three ways; Decision; What is built; Step B: NFS reads without a pin (3d5, off by default); Tests; With ub5 and ac5; Not done (tasks xc5, 3d5) | new |
+| [5. A full dataset](Durability/05-full-dataset.md) | The rule; The reserve; The start; Snapshots; What is decided otherwise than in 5.3; Tests; Not done (task el5) | new |
 
 ## Section map
 

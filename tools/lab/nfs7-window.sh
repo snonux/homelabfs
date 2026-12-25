@@ -238,9 +238,15 @@ parse() {
 		shift
 	done
 	[ -z "$FROM" ] || [[ $FROM =~ ^nfs7-[0-9]{8}-r[0-9]{1,3}$ && $FROM != "$RUN" ]] || usage
-	[[ $RUN =~ ^nfs7-([0-9]{8})-r[0-9]{1,3}$ ]] || usage
 	# Absolute: the lock and owed name this folder from anywhere.
-	E=$(realpath -m "${E:-$REPO/docs/lab/results/${BASH_REMATCH[1]}-nfs7}")
+	if [[ $ACTION == close-line && $RUN =~ ^canary-([0-9]{8})-(r[0-9]{1,3})$ ]]; then
+		# A canary's cut journal line is closed here too (fence-owed.sh, task
+		# rk5); no other action of the window takes a canary.
+		E=$(realpath -m "${E:-$REPO/docs/lab/results/${BASH_REMATCH[1]}-canary-${BASH_REMATCH[2]}}")
+	else
+		[[ $RUN =~ ^nfs7-([0-9]{8})-r[0-9]{1,3}$ ]] || usage
+		E=$(realpath -m "${E:-$REPO/docs/lab/results/${BASH_REMATCH[1]}-nfs7}")
+	fi
 	[ "$APPLY" = 0 ] || AF=(--apply)
 	mkdir -p "$E"
 }
@@ -2249,14 +2255,30 @@ stop_window() {
 	return 1
 }
 
-# close_line_ok: line LINE of this folder's journal is one that owed names as no
+# folder_runs: the run that this folder's plan names, and each run that a line of
+# the lock names for it; "?" for a plan that cannot be read (review of rk5, R3).
+folder_runs() {
+	local run d
+	[ ! -e "$E/plan.json" ] || python3 -c 'import json, sys
+try:
+    r = json.load(open(sys.argv[1]))["run"]
+except Exception:
+    r = None
+print(r if isinstance(r, str) and r.strip() == r and r else "?")' "$E/plan.json"
+	lock_read | while IFS=$'\t' read -r run _ d; do [ ! "$d" -ef "$E" ] || printf '%s\n' "$run"; done
+}
+# close_line_ok: this folder is RUN's, and line LINE of this folder's journal is one that owed names as no
 # journal line (journal_debt). Read under the lock, before its line (window_lock).
 close_line_ok() {
-	journal_debt "$E" | grep -qx "line $LINE" ||
+	local names
+	names=$(folder_runs | LC_ALL=C sort -u | paste -sd ' ' -)
+	[ -n "$names" ] || die "nothing says whose folder $E is (no plan.json with a run, no line for it in $LOCK): nothing was done"
+	[ "$names" = "$RUN" ] || die "$E is the folder of $names, not of $RUN: close-line takes the folder's own run (the name decides how its journal is read); nothing was done"
+	journal_debt "$E" "$RUN" | grep -qx "line $LINE" ||
 		die "line $LINE of $E/journal is no line that cannot be read (owed names those): nothing was done"
 }
-# close_line: a person's end of a journal line that cannot be read, a window's or
-# a gate's (review round 3, H1). It changes no host and decides nothing: the
+# close_line: a person's end of a journal line that cannot be read, a window's,
+# a gate's or a canary's (review round 3, H1; task rk5). It changes no host and decides nothing: the
 # person read that line and those around it, looked at Rocky and f3, and decided
 # what it was (a start of Rocky by hand, if it was a stop: vms.sh's own rules).
 # The line stays as it is; "closed-by-hand line N" says that it was read by hand.
