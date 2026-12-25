@@ -72,13 +72,13 @@ SELF=$CANARY_SELF OWN=$CANARY_OWN
 CALL_S=${CANARY_CALL_S:-180} # one call to a host; above the 60 s of each call in canary-dataset.sh
 RETRY_S=${CANARY_RETRY_S:-$RETRY_S}
 READS_S=${CANARY_READS_S:-600} # from the first read of the hosts to the verdict of check (reads_fresh)
-remotes "$CALL_S"
 LIST=${CANARY_VALUES:-$REPO/docs/lab/canary-values.json}
 TOOLS=(nfs7-net.sh nfs7-jail.sh nfs7-rocky.sh nfs7-serve.sh nfs7-client.sh nfs7-client.py nfs7-window.sh fence-owed.sh
 	guestgate.sh guestgate_eval.py guestgate-f3.sh guestgate-rocky.sh rocky-iormesh-check.sh canary-dataset.sh canary-window.sh)
 POINTS=(B1 B2 B3 B4 B5 B6 B7 B8 B9 B10 B11 B12 B13)
 SUITE='' RESULTS='' D=''
 declare -A VAL=() # the plan's values, read once (canary_plan_ok)
+declare -A EV=()  # the plan's hashes of the evidence that B1 to B3, B6 and B7 read
 # The evidence that B1 to B3 and B7 name, below docs/lab/results of the checkout
 # that made the plan. A later run of one of them is a change of this file.
 B1_WINDOW=20261223-nfs7-r8
@@ -88,10 +88,29 @@ B2_GATE=20261223-guest-gate-r9
 # docs/lab/results, and each run's own verdict as it stood then (C4 of the
 # review of tk5). "FILE SHA-256", below docs/lab/results.
 B3_JOINT='20261224-power-cut-r5/judge-r4-r5.txt 730d81f5f7f5b0be4af875a4187be994bf103911364f253617704be29d5d1eee'
+B3_CUTS=(20261224-power-cut-r4 20261224-power-cut-r5)
 B3_RUNS='20261224-power-cut-r4/verdict.txt 8f98b568ffccaf3621b743437567b03a3eb02748124d91ffd8c6d82d95e9ea9f
 20261224-power-cut-r5/verdict.txt b6d900b5ba8a68cf1ee8912a9bd9106881d1c9c7579585ff40d101b154feb87e'
 B7_WAIT=20261224-truncate-wait-vm/about.txt
 SMOKE_GATES=(G1 G3 G8)
+# What B1 to B3 and B7 read, below docs/lab/results: plan records one SHA-256
+# each, and a point is not true if it differs then and now (C7 of the review of
+# tk5: the checkout lives on after the plan was reviewed). A name with / at its
+# end is a folder: one hash over the hash and name of every file in it.
+EVIDENCE=("$B1_WINDOW/state.json" "$B1_WINDOW/journal" "$B2_GATE/" "${B3_JOINT% *}" "${B3_CUTS[0]}/verdict.txt" "${B3_CUTS[1]}/verdict.txt" "$B7_WAIT")
+EVID_PY='
+import hashlib, os, sys
+def sha(p):
+    return hashlib.sha256(open(p, "rb").read()).hexdigest()
+def tree(d):
+    names = [os.path.relpath(os.path.join(at, f), d) for at, _, files in os.walk(d, followlinks=True) for f in files]
+    lines = ["%s  %s\n" % (sha(os.path.join(d, n)), n) for n in sorted(names)]
+    return hashlib.sha256("".join(lines).encode()).hexdigest() if names else "missing"
+for name in sys.argv[2:]:
+    try:
+        print(name, tree(sys.argv[1] + "/" + name) if name.endswith("/") else sha(sys.argv[1] + "/" + name))
+    except OSError:
+        print(name, "missing")'
 # The line of L1 (docs/design/Canary-plan/01-dataset-tool.md): a person adds it.
 ZREPL_LINE='"zroot/hfs-canary<": false'
 # shellcheck disable=SC2016 # the hosts' sh expands it
@@ -116,6 +135,7 @@ p=$(ps -ax -ww -o pid= -o rss= -o args=) || p="FAILED ps"
 echo "== daemons"; printf "%s\n" "$p" | grep -E "^FAILED|nfs-serve --config /var/tmp/hfs-nfs7-|hfs-zq3-" || true
 echo "== bhyve"; printf "%s\n" "$p" | grep -E "^FAILED|bhyve" || true
 echo "== sockstat"; s=$(sockstat -4l -p 32049 2>&1) || s="x sockstat failed: $s"; printf "%s\n" "$s" | awk "NR > 1 || /^x /"
+echo "== age"; a=$(ps -ax -o pid= -o etimes= -o comm=) || a="FAILED ps"; printf "%s\n" "$a" | awk "/^FAILED/ || \$3 == \"bhyve\" {print \$1, \$2}"
 echo "== end"'
 # shellcheck disable=SC2016 # f3's sh expands it
 F3_MORE='echo "== jails"; j=$(jls name 2>&1) || j="FAILED $j"; echo "jails:" $j
@@ -174,16 +194,41 @@ plan_text() {
 	printf 'homelabfs %s\nfull-suite %s\n' "$(sha_of "$BIN")" "$(sha_of "$SUITE")"
 }
 
+# evidence_now ROOT NAME...: "NAME SHA-256" of each, or "NAME missing".
+evidence_now() { python3 -c "$EVID_PY" "$@"; }
+
+# ev_same NAME...: each is now what the plan recorded.
+ev_same() {
+	local name v rc=0
+	while read -r name v; do
+		[ "$v" != missing ] && [ "$v" = "${EV[$name]-}" ] && continue
+		echo "$RESULTS/$name is not what the plan recorded (plan.json, evidence), or it was not read then or now"
+		rc=1
+	done < <(evidence_now "$RESULTS" "$@")
+	return "$rc"
+}
+
+# plan_evidence: the names of EVIDENCE and the folder of SMOKE_GATE, if the
+# list of values names one, with their hashes in this checkout.
+plan_evidence() {
+	local gate
+	gate=$(value SMOKE_GATE "$LIST" 2>/dev/null) || gate=''
+	[[ $gate =~ ^[0-9]{8}-guest-gate-r[0-9]{1,3}$ ]] || gate=''
+	evidence_now "$REPO/docs/lab/results" "${EVIDENCE[@]}" ${gate:+"$gate/"}
+}
+
 # plan: without --apply it says what it would record and writes nothing.
 plan() {
-	local t copy=$E/reviewed text
+	local t copy=$E/reviewed text ev
 	[ -f "$BIN" ] && [ -f "$SUITE" ] || die "plan needs --bin (FreeBSD homelabfs) and --suite (the record of the full suite on its commit: B4)"
 	[ ! -e "$E/plan.json" ] || die "$E/plan.json exists: a run has one plan"
 	values_ok "$LIST"
 	for t in "${TOOLS[@]}"; do [ -f "$LAB/$t" ] || die "$LAB/$t is missing"; done
 	text=$(plan_text) || die "a tool could not be read"
+	ev=$(plan_evidence) || die "the evidence of B1 to B7 could not be read"
 	if [ "$APPLY" != 1 ]; then
 		while IFS= read -r t; do say "+ record $t"; done <<<"$text"
+		while IFS= read -r t; do say "+ record evidence $t"; done <<<"$ev"
 		say "+ copy the tools, $HOSTS, the binary and the record into $E"
 		say "RESULT DRY RUN plan: nothing was written"
 		return 3
@@ -195,7 +240,8 @@ plan() {
 	python3 -c '
 import json, sys
 arts = dict(l.split() for l in sys.stdin)
-json.dump({"run": sys.argv[1], "kind": "canary", "artifacts": arts, "placeholders": json.load(open(sys.argv[2]))["placeholders"]}, open(sys.argv[3], "w"), indent=1, sort_keys=True)' "$RUN" "$LIST" "$E/plan.json" <<<"$text" ||
+ev = dict(l.split() for l in sys.argv[4].splitlines())
+json.dump({"run": sys.argv[1], "kind": "canary", "artifacts": arts, "evidence": ev, "placeholders": json.load(open(sys.argv[2]))["placeholders"]}, open(sys.argv[3], "w"), indent=1, sort_keys=True)' "$RUN" "$LIST" "$E/plan.json" "$ev" <<<"$text" ||
 		die "plan.json could not be written"
 	sha_of "$E/plan.json" >"$E/plan.sha256"
 	REPO=$copy LAB=$copy/tools/lab # from here on the copy is what counts
@@ -228,9 +274,13 @@ for name, path in sorted(files.items()):
     if sha(path) != arts[name]:
         sys.exit(name + " differs from the reviewed fill")
 for p in plan["placeholders"]:
-    print("%s\t%s" % (p["name"], "" if p["value"] is None else p["value"]))' "$E" "$LAB" "$REPO/$HOSTS" "$RUN" "${TOOLS[@]}" 2>&1) || die "${why##*$'\n'}"
-	VAL=()
-	while IFS=$'\t' read -r name v; do VAL[$name]=$v; done <<<"$why"
+    print("%s\t%s" % (p["name"], "" if p["value"] is None else p["value"]))
+for name, v in sorted(plan.get("evidence", {}).items()):
+    print("EV %s\t%s" % (name, v))' "$E" "$LAB" "$REPO/$HOSTS" "$RUN" "${TOOLS[@]}" 2>&1) || die "${why##*$'\n'}"
+	VAL=() EV=()
+	while IFS=$'\t' read -r name v; do
+		if [[ $name == EV\ * ]]; then EV[${name#EV }]=$v; else VAL[$name]=$v; fi
+	done <<<"$why"
 	load_hashes
 	IFS= read -r RESULTS <"$E/checkout" && [ -n "$RESULTS" ] || die "$E/checkout names no checkout"
 	RESULTS=$RESULTS/docs/lab/results
@@ -320,7 +370,8 @@ read_hosts() {
 # --- B1 to B7: what earlier runs and the review of the build showed ------------------
 
 point_B1() {
-	local d=$RESULTS/$B1_WINDOW debt
+	local d=$RESULTS/$B1_WINDOW debt rc=0
+	ev_same "$B1_WINDOW/state.json" "$B1_WINDOW/journal" || rc=1
 	python3 -c '
 import json, sys
 s = json.load(open(sys.argv[1]))
@@ -328,11 +379,14 @@ sys.exit(any(s.get(k, {}).get("outcome") != "passed" for k in ("W6", "W7", "W8",
 		{ echo "$d/state.json does not show W6, W7, W8 and W9 passed, or was not read"; return 1; }
 	debt=$(debt_text "$d")
 	[ -z "$debt" ] || { echo "the window's journal $d/journal is not settled: $debt"; return 1; }
+	return "$rc"
 }
 
 point_B2() {
-	local d=$RESULTS/$B2_GATE out
+	local d=$RESULTS/$B2_GATE out rc=0
+	ev_same "$B2_GATE/" || rc=1
 	out=$(evaluator evaluate "$d" 2>&1) || { echo "guestgate_eval.py does not say PASS for $d: $(tail -n 1 <<<"$out")"; return 1; }
+	return "$rc"
 }
 
 # B3: the judge's own word over both runs, not a sum of the lines of two files:
@@ -342,6 +396,7 @@ point_B2() {
 # stood beside it. The judge itself is not run again here (it needs go).
 point_B3() {
 	local f sha rc=0 joint=$RESULTS/${B3_JOINT% *}
+	ev_same "${B3_JOINT% *}" "${B3_CUTS[0]}/verdict.txt" "${B3_CUTS[1]}/verdict.txt" || rc=1
 	while read -r f sha; do
 		[ -f "$RESULTS/$f" ] && [ -r "$RESULTS/$f" ] || { echo "$RESULTS/$f was not read"; rc=1; continue; }
 		[ "$(sha_of "$RESULTS/$f")" = "$sha" ] || { echo "$RESULTS/$f is not the verdict that was judged (its SHA-256 is not $sha)"; rc=1; }
@@ -386,6 +441,7 @@ point_B6() {
 	name=$(val SMOKE_GATE)
 	[[ $name =~ ^[0-9]{8}-guest-gate-r[0-9]{1,3}$ ]] || { echo "SMOKE_GATE is not set in the plan's values (the folder of the gate run with this program)"; return 1; }
 	d=$RESULTS/$name
+	ev_same "$name/" || rc=1
 	python3 -c '
 import hashlib, json, sys
 d, sha = sys.argv[1:]
@@ -401,44 +457,64 @@ sys.exit(not ok)' "$d" "$(sha_of "$E/homelabfs.bin")" 2>/dev/null || { echo "$d 
 }
 
 point_B7() {
-	grep -q '^Result: under 1 s in all ' "$RESULTS/$B7_WAIT" 2>/dev/null ||
-		{ echo "$RESULTS/$B7_WAIT does not say 'Result: under 1 s in all ...', or was not read"; return 1; }
+	local rc=0
+	ev_same "$B7_WAIT" || rc=1
+	# The whole sentence: "in all but two of the ten" begins the same way (C6).
+	grep -q '^Result: under 1 s in all ten commits, so B7 of the canary plan is met\.' "$RESULTS/$B7_WAIT" 2>/dev/null ||
+		{ echo "$RESULTS/$B7_WAIT does not say 'Result: under 1 s in all ten commits, so B7 of the canary plan is met.', or was not read"; rc=1; }
+	return "$rc"
 }
 
 # --- B8: no other run holds the lab or owes an end --------------------------------------
 
-# plan_run DIR: the run that its plan.json names, or nothing.
-plan_run() {
-	python3 -c 'import json,sys; r=json.load(open(sys.argv[1])).get("run"); print(r if isinstance(r, str) else "")' "$1/plan.json" 2>/dev/null || true
-}
-
-# canary_of DIR: the run if DIR is a canary's folder, by its plan, else by its
-# name. "?" for a folder that is a canary's and says no run: its name goes on
-# after -canary-rN (what a person does with a failed run) or it holds the
-# driver's copy, and its plan is missing or damaged (C2 of the review of tk5).
-canary_of() {
-	local name=${1##*/} run
-	run=$(plan_run "$1")
-	if [[ $run =~ $NAME_RE ]]; then
-		echo "$run"
-	elif [[ $name =~ ^([0-9]{8})-canary-(r[0-9]{1,3})$ ]]; then
-		echo "canary-${BASH_REMATCH[1]}-${BASH_REMATCH[2]}"
-	elif [[ $name == *-canary-r* ]] || [ -e "$1/reviewed/tools/lab/canary-window.sh" ]; then
-		echo '?'
-	fi
-}
-
-# window_of DIR: the run if DIR is an NFS window's or a guest gate's folder, by
-# its plan, else by the beginning of its name (20261219-nfs7-r6-undo is one).
-window_of() {
-	local name=${1##*/} run
-	run=$(plan_run "$1")
-	if [[ $run =~ ^nfs7-[0-9]{8}-r[0-9]{1,3}$ ]]; then
-		echo "$run"
-	elif [[ $name =~ ^([0-9]{8})-(nfs7|guest-gate)-(r[0-9]{1,3}) ]]; then
-		echo "nfs7-${BASH_REMATCH[1]}-${BASH_REMATCH[3]}"
-	fi
-}
+# What a folder of runs is, for B8. One line "KIND <tab> RUN <tab> DIR" for every
+# folder but this run's own in the folders that hold runs:
+# - canary: by the run in its plan.json, else by its name YYYYMMDD-canary-rN. Its
+#   RUN is "?" when it is a canary's and says no run: its name goes on after
+#   -canary-rN (what a person does with a failed run) or it holds the driver's
+#   copy, and its plan is missing or damaged (C2 of the review of tk5).
+# - window: an NFS window's or a guest gate's, by its plan, else by the beginning
+#   of its name (20261219-nfs7-r6-undo is one).
+# - other: every other folder. unread: a folder of runs that cannot be listed.
+# One process for all of them, and each list is read once and sorted: the real
+# check spent most of its 83 s starting one process a folder (C8).
+FOLDERS_PY='
+import json, os, re, sys
+own = sys.argv[1]
+def plan_run(d):
+    try:
+        r = json.load(open(d + "/plan.json")).get("run")
+    except (OSError, ValueError, AttributeError):
+        return ""
+    return r if isinstance(r, str) else ""
+def kind(d):
+    name, run = os.path.basename(d), plan_run(d)
+    if re.fullmatch(r"canary-[0-9]{8}-r[0-9]{1,3}", run):
+        return "canary", run
+    m = re.fullmatch(r"([0-9]{8})-canary-(r[0-9]{1,3})", name)
+    if m:
+        return "canary", "canary-%s-%s" % m.groups()
+    if "-canary-r" in name or os.path.exists(d + "/reviewed/tools/lab/canary-window.sh"):
+        return "canary", "?"
+    if re.fullmatch(r"nfs7-[0-9]{8}-r[0-9]{1,3}", run):
+        return "window", run
+    m = re.match(r"([0-9]{8})-(nfs7|guest-gate)-(r[0-9]{1,3})", name)
+    if m:
+        return "window", "nfs7-%s-%s" % (m.group(1), m.group(3))
+    return "other", "-"
+for at in sys.stdin.read().splitlines():
+    if not os.path.exists(at):
+        continue
+    try:
+        names = sorted(os.listdir(at))
+    except OSError:
+        print("unread\t-\t" + at)
+        continue
+    for n in names:
+        d = at + "/" + n
+        if os.path.isdir(d) and not (os.path.exists(own) and os.path.samefile(d, own)):
+            print("%s\t%s\t%s" % (kind(d) + (d,)))'
+FOLDERS='' # read once a check (folders_read)
 
 # canary_parents: the folders that hold runs: the checkout's, this run's, and
 # those of the runs that the lock names.
@@ -451,39 +527,24 @@ canary_parents() {
 	} | LC_ALL=C sort -u
 }
 
-# run_folders: every folder but this run's own in the folders that hold runs,
-# one a line. A folder that cannot be listed is a line "UNREAD DIR". Each list
-# is read anew, in the shell's sorted order.
-run_folders() {
-	local at d
-	while IFS= read -r at; do
-		[ -e "$at" ] || continue
-		ls "$at/" >/dev/null 2>&1 || { echo "UNREAD $at"; continue; }
-		for d in "$at"/*/; do
-			d=${d%/}
-			[ -d "$d" ] && ! [ "$d" -ef "$E" ] || continue
-			printf '%s\n' "$d"
-		done
-	done < <(canary_parents)
-}
+# folders_read: FOLDERS (FOLDERS_PY) for this check.
+folders_read() { FOLDERS=$(canary_parents | python3 -c "$FOLDERS_PY" "$E") || FOLDERS=$'unread\t-\tthe folders of runs'; }
 
 # canaries_owe: one line for each other canary whose journal shows a step and
 # no "undone", read here, whatever the lock says, and for each folder of a
 # canary that says no run. A folder that cannot be listed is one line too.
 canaries_owe() {
-	local d run debt
-	while IFS= read -r d; do
-		case $d in UNREAD\ *) echo "the folder ${d#UNREAD } cannot be read, so its canaries are unknown"; continue ;; esac
-		run=$(canary_of "$d")
-		case $run in
-		'') ;;
-		\?) echo "the folder $d is a canary's, but its run is not known: its name is not YYYYMMDD-canary-rN and its plan.json names no canary. What it owes cannot be read; give it its name back, then check reads its journal" ;;
-		*)
+	local kind run d debt
+	while IFS=$'\t' read -r kind run d; do
+		case $kind:$run in
+		unread:*) echo "the folder $d cannot be read, so its canaries are unknown" ;;
+		canary:\?) echo "the folder $d is a canary's, but its run is not known: its name is not YYYYMMDD-canary-rN and its plan.json names no canary. What it owes cannot be read; give it its name back, then check reads its journal" ;;
+		canary:*)
 			debt=$(debt_text "$d" "$run")
 			[ -z "$debt" ] || echo "the canary $run owes its cleanup (its journal $d/journal: $debt): $(undo_command cleanup "$run" "$d")"
 			;;
 		esac
-	done < <(run_folders)
+	done <<<"$FOLDERS"
 }
 
 # The journals of two windows and of the gate r9 end without what settles a
@@ -497,10 +558,9 @@ SETTLED_OLD='20261218-nfs7-r3 f2a858a85a87b11f1f23a4a48f1238da8881ce68167b99ba42
 # windows_owe: as canaries_owe, for the journal of every NFS window and guest
 # gate: an old checkout's undo drops their lines from the lock too (C2).
 windows_owe() {
-	local d run debt way CHECKOUT=${RESULTS%/docs/lab/results}
-	while IFS= read -r d; do
-		case $d in UNREAD\ *) continue ;; esac # canaries_owe said it
-		[ -z "$(canary_of "$d")" ] && run=$(window_of "$d") && [ -n "$run" ] || continue
+	local kind run d debt way CHECKOUT=${RESULTS%/docs/lab/results}
+	while IFS=$'\t' read -r kind run d; do
+		[ "$kind" = window ] || continue
 		debt=$(debt_text "$d" "$run")
 		[ -n "$debt" ] || continue
 		! grep -qxF "${d##*/} $(sha_of "$d/journal" 2>/dev/null)" <<<"$SETTLED_OLD" || continue
@@ -509,7 +569,7 @@ windows_owe() {
 		# folder has no copy of the driver (r9), so the name says it too.
 		if [ -e "$d/reviewed/tools/lab/guestgate.sh" ] || [[ ${d##*/} == *-guest-gate-r* ]]; then case $way in rollback | w9) way=cleanup ;; esac fi
 		echo "the run $run owes its end (its journal $d/journal: $debt): $(undo_command "${way:-look}" "$run" "$d")"
-	done < <(run_folders)
+	done <<<"$FOLDERS"
 }
 
 # lock_mark: what the lock and the copy beside it hold now, as one word.
@@ -548,6 +608,7 @@ lock_free() {
 
 point_B8() {
 	local rc=0 list f
+	folders_read
 	lock_free || rc=1
 	list=$(REPO=${RESULTS%/docs/lab/results} && owing) || { echo "what other runs owe was not read"; rc=1; }
 	[ -z "$list" ] || { echo "$list"; rc=1; }
@@ -578,12 +639,64 @@ point_B9() {
 # with a number in use. An error text in its place is not "no swap in use".
 swap_read() { snap_section "$1" swap | awk 'NR == 1 && $1 != "Device" {bad = 1} NR > 1 && $3 !~ /^[0-9]+$/ {bad = 1} END {exit bad || NR < 1}'; }
 
+# rocky_pid FILE: the PID of Rocky's bhyve, as vm list names it.
+rocky_pid() {
+	local pid
+	pid=$(snap_section "$1" 'vm list' | awk '$1 == "rocky" && $NF ~ /^\([0-9]+\)$/ {gsub(/[()]/, "", $NF); print $NF}')
+	[[ $pid =~ ^[0-9]+$ ]] && echo "$pid"
+}
+# rocky_holds FILE: the KiB that Rocky's bhyve holds: its one line in the
+# section bhyve, by that PID. rocky_age FILE: the seconds since its start.
+rocky_holds() {
+	local pid
+	pid=$(rocky_pid "$1") || return 1
+	snap_section "$1" bhyve | awk -v p="$pid" '$1 == p {n++; v = $2} END {if (n != 1 || v !~ /^[0-9]+$/) exit 1; print v}'
+}
+rocky_age() {
+	local pid
+	pid=$(rocky_pid "$1") || return 1
+	snap_section "$1" age | awk -v p="$pid" '$1 == p {n++; v = $2} END {if (n != 1 || v !~ /^[0-9]+$/) exit 1; print v}'
+}
+
+# b10_swap, b10_age: f3's swap is 0 and Rocky's bhyve is young. In a day and a
+# half with Rocky up the swap grew from 0 to 93 % of 2 GiB, and a full swap
+# ends in FreeBSD killing Rocky's bhyve: a canary of some days starts on a
+# fresh one. The way out is a person's; this driver stops and starts no VM.
+B10_AGE_S=43200 # 12 hours
+b10_swap() {
+	local used
+	swap_read "$1" || { echo "f3's swap was not read (swapinfo's table is not in the read): not known; it counts as not true"; return 1; }
+	used=$(swap_used "$1")
+	[ "$used" = 0 ] || { echo "swap is in use on f3: $used KiB (swapinfo -k), and B10 wants 0"; return 1; }
+}
+b10_age() {
+	local age
+	age=$(rocky_age "$1") || { echo "when Rocky's bhyve was started was not read (its one line of ps, by the PID of vm list): not known; it counts as not true"; return 1; }
+	[ "$age" -le "$B10_AGE_S" ] && return 0
+	echo "Rocky's bhyve was started $((age / 3600)) h $((age % 3600 / 60)) min ago, and B10 wants at most $((B10_AGE_S / 3600)) h: f3's swap fills while Rocky is up. The way out: a clean stop and start of Rocky by the run sheet (docs/Lab-operations.md), by a person or the window's operator, never by this driver; then check again"
+	return 1
+}
+
+# B10: swap 0, a young bhyve, and room: with Rocky stopped, f3 would have what
+# is available now and what Rocky's bhyve really holds, and never more than it
+# has. The window's sum added Rocky's whole 12 GiB, most of which Rocky never
+# touched: it gave 24 GiB on this host of 15.7 and was true on any day (C5 of
+# the review of tk5). All three are told, not only the first. It says nothing
+# about a day later: prepare reads again, and F3 before it stops Rocky.
 point_B10() {
-	local m0
+	local f=$D/f3.txt m0 held phys after bad=0 ps
 	f3_first || return 1
-	swap_read "$D/f3.txt" && [ "$(swap_used "$D/f3.txt")" = 0 ] || { echo "swap is in use on f3, or was not read"; return 1; }
-	m0=$(mem_available "$D/f3.txt") || { echo "f3's memory was not read"; return 1; }
-	[ $((m0 + 12 * GIB)) -ge $((13 * GIB)) ] || { echo "$m0 bytes available + Rocky's 12 GiB is under 13 GiB: a restart of Rocky (F3) could not be admitted"; return 1; }
+	b10_swap "$f" || bad=1
+	b10_age "$f" || bad=1
+	m0=$(mem_available "$f") || { echo "f3's memory was not read"; return 1; }
+	held=$(rocky_holds "$f") || { echo "what Rocky's bhyve holds was not read (its one line of ps, by the PID of vm list)"; return 1; }
+	phys=$(sysctl_of "$f" hw.physmem) ps=$(sysctl_of "$f" hw.pagesize)
+	[[ $phys =~ ^[0-9]+$ ]] || { echo "f3's memory was not read (hw.physmem)"; return 1; }
+	after=$((m0 + held * 1024))
+	[ "$after" -le "$phys" ] || after=$phys
+	[ "$after" -ge $((13 * GIB)) ] && return "$bad"
+	echo "f3 has $m0 bytes available ($(sysctl_of "$f" vm.stats.vm.v_free_count) pages free + $(sysctl_of "$f" vm.stats.vm.v_inactive_count) inactive of $ps bytes, + what the ARC can give back: $(sysctl_of "$f" kstat.zfs.misc.arcstats.size) - $(sysctl_of "$f" kstat.zfs.misc.arcstats.c_min)); with the $((held * 1024)) that Rocky's bhyve holds, at most the $phys of f3, that is under 13 GiB: a restart of Rocky (F3) could not be admitted"
+	return 1
 }
 
 # B11: the dataset tool's dry run of create reads the pool, its room and every
@@ -676,6 +789,8 @@ point_B13() {
 	local rc=0 debt
 	debt=$(debt_text "$E" "$RUN")
 	[ -z "$debt" ] || { echo "this run's own journal has steps ($debt): check is for before prepare; see status"; rc=1; }
+	# Also a journal that ends with "undone": the run was there (C6).
+	[ ! -s "$E/journal" ] && [ ! -e "$E/state.json" ] || { echo "this run has a journal or a state already: a run name is used once; a new canary takes a new name"; rc=1; }
 	b13_f3 || rc=1
 	b13_rocky || rc=1
 	return "$rc"
@@ -739,12 +854,16 @@ not_yet() { die "$1 is not written yet (after the reviews of rk5 and qk5): nothi
 # limits_ok: the limits that the environment may set are numbers in their
 # range. READS_S can only be lowered.
 limits_ok() {
+	# timeout 0 is no limit at all (C6). Under the 60 s of a call inside the
+	# dataset tool the limit only cuts earlier: more "not known", never a "true".
+	[[ $CALL_S =~ ^[0-9]{1,3}$ ]] && [ "$CALL_S" -ge 1 ] && [ "$CALL_S" -le 600 ] || die "CANARY_CALL_S is $CALL_S: a number from 1 to 600"
 	[[ $READS_S =~ ^[0-9]{1,3}$ ]] && [ "$READS_S" -ge 1 ] && [ "$READS_S" -le 600 ] || die "CANARY_READS_S is $READS_S: a number from 1 to 600"
 }
 
 canary_main() {
 	parse "$@"
 	limits_ok
+	remotes "$CALL_S"
 	case $ACTION in
 	plan)
 		plan

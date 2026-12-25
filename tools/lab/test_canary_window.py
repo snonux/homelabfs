@@ -5,8 +5,8 @@ checkout, with a played `ssh` on PATH (SSH below). What is real: the driver, the
 functions of guestgate.sh, nfs7-window.sh and fence-owed.sh that it uses, the
 evaluator on the evidence of r8 and r9, and canary-dataset.sh, which runs behind
 the played ssh on the ASSUMED model canary_zfsmodel.py. What is played: every
-other answer of f3 and Rocky (GOOD), written from the tools' code and from the
-snapshot that the gate's tests use; none of it was read on a host.
+other answer of f3 and Rocky (GOOD). They are what the hosts answered to the one
+real check (testdata/canary-check-real.txt), with swap set to 0.
 
 Covered: plan as a dry run and applied; the handoff to the copy; every point B1
 to B13 refused at least once, each by itself; each read cut off by the driver's
@@ -104,45 +104,32 @@ except OSError:
     sys.exit(0)
 '''
 
-F3_TXT = '''== vm list
-NAME       DATASTORE  LOADER     CPU  MEMORY  VNC             AUTO     STATE
-freebsd    default    bhyveload  4    1G      -               No       Stopped
-iom1       default    uefi       2    2G      -               No       Stopped
-rocky      default    uefi       4    12G     127.0.0.1:5900  Yes [1]  Running (6387)
-hfs-test0  hfslab     bhyveload  2    2G      -               No       Stopped
-hfs-test1  hfslab     bhyveload  2    2G      -               No       Stopped
-hfs-test2  hfslab     bhyveload  2    2G      -               No       Stopped
-== vmm
-rocky
-== swap
-Device          1K-blocks     Used    Avail Capacity
-/dev/ada0p3       2097152        0  2097152     0%
-== sysctl
-hw.physmem: 16879837184
-hw.pagesize: 4096
-vm.stats.vm.v_free_count: 3211853
-vm.stats.vm.v_inactive_count: 395577
-kstat.zfs.misc.arcstats.size: 664540568
-kstat.zfs.misc.arcstats.c_min: 527494912
-net.inet.ip.forwarding: 0
-== daemons
-== bhyve
- 6387 9437184 bhyve: rocky (bhyve)
-== sockstat
-== end
-'''
-KEEP = '== run dirs\n== keep\nnfs7-20261223-r8\n== end\n'
-GOOD = {
-    'f3': F3_TXT,
-    'f3-more': '== jails\njails:\n== interfaces\ninterfaces: re0 lo0 vm-hfsnfs tap0\n== zfs calls\n' + KEEP,
-    'f3-net': 'DRY RUN: nothing is changed (add --apply)\nf3 state for %s (read-only)\nrocky: Running\nswitch hfsnfs: present\nforwarding: 0\n' % RUN,
-    'rocky-status': 'DRY RUN: nothing is changed (add --apply)\nlo UNKNOWN\nnfs-utils-2.5.4-38.el9.x86_64\n',
-    'rocky-lan': 'network1: enp0s6 (MAC of the plan)\nPASS lan-check: the LAN card is named by 10-hfs-lan.link\n',
-    'rocky-pins': 'RESULT NOT PINNED\n',
-    'rocky-left': 'LEFT END\n',
-    'rocky-iormesh': '== time\n== eBPF programs\niormesh-check: clean\n',
-    'rocky-keep': KEEP,
-}
+SWAP_REAL = '/dev/ada0p3       2097152  1955920   141232    93%'
+SWAP_NONE = '/dev/ada0p3       2097152        0  2097152     0%'
+BHYVE = '38514 5960860 bhyve: rocky (bhyve)\n'
+
+
+def real_answers():
+    """What f3 and Rocky answered to the one real check of 2026-12-25 (C8 of the review of tk5; commit 06273913):
+    testdata/canary-check-real.txt, as it came, addresses and identifiers replaced."""
+    out, key = {}, None
+    for line in (HERE / 'testdata/canary-check-real.txt').read_text().splitlines(True):
+        m = re.match(r'##### (\S+) \(status (\d+)\)$', line)
+        if m:
+            key = m.group(1)
+            out[key] = ''
+        else:
+            out[key] += line
+    return out
+
+
+REAL = real_answers()
+# The played answers are the real ones. One line differs: on that day f3 had swap in use, which B10 refuses.
+# f3-dataset is not played: the tool runs on the model (the real answer was the refusal for the zrepl job).
+AGE = '== age\n38514 3600\n'  # the answers were given before B10 read the age
+F3_TXT = REAL['f3'].replace(SWAP_REAL, SWAP_NONE).replace('== end\n', AGE + '== end\n')
+KEEP = REAL['rocky-keep']
+GOOD = dict({k: v for k, v in REAL.items() if k != 'f3-dataset'}, f3=F3_TXT)
 FIX = None
 
 
@@ -314,6 +301,18 @@ class Plan(Rig):
         self.assertEqual(p.returncode, 2)
         self.assertIn('a run has one plan', p.stderr)
 
+    def test_the_plan_records_the_evidence_of_b1_to_b7(self):
+        """C7: a review of plan.json covers what B1 to B3, B6 and B7 read."""
+        self.plan()
+        ev = json.loads((self.e / 'plan.json').read_text())['evidence']
+        files = ['20261223-nfs7-r8/state.json', '20261223-nfs7-r8/journal', '20261224-power-cut-r4/verdict.txt', '20261224-power-cut-r5/verdict.txt',
+                 '20261224-power-cut-r5/judge-r4-r5.txt', '20261224-truncate-wait-vm/about.txt']
+        self.assertEqual(sorted(ev), sorted(files + ['20261223-guest-gate-r9/', SMOKE + '/']))
+        for name in files:
+            self.assertEqual(ev[name], sha(RESULTS / name), name)
+        self.assertRegex(ev[SMOKE + '/'], '^[0-9a-f]{64}$')
+        self.assertNotEqual(ev[SMOKE + '/'], ev['20261223-guest-gate-r9/'])
+
     def test_what_plan_refuses(self):
         for args, why in ((('--bin', str(self.bin)), 'plan needs --bin'), (('--suite', str(self.suite)), 'plan needs --bin'),
                           (('--bin', str(self.t / 'none'), '--suite', str(self.suite)), 'plan needs --bin')):
@@ -448,14 +447,14 @@ class Check(Rig):
         (d / 'state.json').unlink()
         (d / 'state.json').symlink_to(RESULTS / '20261223-nfs7-r8/state.json')
         self.replaced(d, 'journal', (RESULTS / '20261223-nfs7-r8/journal').read_text() + '2026-12-23T12:00:00Z intent W3\n')
-        self.refuted('B1', 'is not settled: W3')
+        self.refuted('B1 B8', 'is not settled: W3')  # B8 reads every window's journal itself (C2)
 
     def test_b2_the_gate(self):
         d = self.own('20261223-guest-gate-r9')
         (d / 'G3').unlink()
         self.refuted('B2', 'does not say PASS')
         (self.results / '20261223-guest-gate-r9').rename(self.results / 'away')
-        self.refuted('B2', 'does not say PASS')
+        self.refuted('B2 B8', 'does not say PASS')  # r9's journal is settled under its own folder name only (C2)
 
     def test_b3_the_power_cuts(self):
         """C4: the judge's joint verdict and both runs' own, each by its SHA-256. Every changed text is refused."""
@@ -501,10 +500,32 @@ class Check(Rig):
             with self.subTest(why):
                 self.replaced(d, 'judge-r4-r5.txt', bad)
                 tool.write_text(pinned.replace(sha(RESULTS / '20261224-power-cut-r5/judge-r4-r5.txt'), sha(d / 'judge-r4-r5.txt')))
-                p = subprocess.run(['bash', '-c', '. "$1"; RESULTS=$2; point_B3', '-', str(tool), str(self.results)], text=True,
+                p = subprocess.run(['bash', '-c', '. "$1"; RESULTS=$2; ev_same() { :; }; point_B3', '-', str(tool), str(self.results)], text=True,
                                    capture_output=True, env=self.env)
                 self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
                 self.assertIn(why, p.stdout)
+
+    def test_evidence_that_changed_since_the_plan(self):
+        """C7: a file that still says the right thing, but is not the one the plan recorded."""
+        for folder, name, text, point in (('20261223-nfs7-r8', 'state.json', lambda t: t + '\n', 'B1'), ('20261223-guest-gate-r9', 'README.md', lambda t: t + '\n', 'B2'),
+                                          ('20261224-truncate-wait-vm', 'about.txt', lambda t: t + '\n', 'B7'), (SMOKE, 'README.md', lambda t: t + '\n', 'B6')):
+            with self.subTest(point):
+                d = self.own(folder)
+                self.replaced(d, name, text((d / name).resolve().read_text()))
+                self.refuted(point, 'is not what the plan recorded')
+                (d / name).unlink()
+                (d / name).symlink_to(((RESULTS if folder != SMOKE else FIX) / folder / name))
+        self.passes()
+        # A file more in a gate's folder is a change of it.
+        d = self.results / '20261223-guest-gate-r9'
+        (d / 'more.txt').write_text('x')
+        self.refuted('B2', '20261223-guest-gate-r9/ is not what the plan recorded')
+        # A plan from before C7 holds no hashes: nothing of it counts.
+        plan = json.loads((self.e / 'plan.json').read_text())
+        del plan['evidence']
+        (self.e / 'plan.json').write_text(json.dumps(plan))
+        (self.e / 'plan.sha256').write_text(sha(self.e / 'plan.json') + '\n')
+        self.assertEqual(self.check().bad, {'B1', 'B2', 'B3', 'B6', 'B7'})
 
     def replan(self, **values):
         """A new plan in the same folder (a test's way; a run has one plan)."""
@@ -673,8 +694,8 @@ class Check(Rig):
             with self.subTest(why):
                 self.change('f3', old, new)
                 self.refuted('B9', why)
-        self.change('f3', 'Yes [1]  Running (6387)', 'Yes [1]  Stopped')
-        self.refuted('B9', 'Rocky does not run')
+        self.change('f3', 'Yes [1]  Running (38514)', 'Yes [1]  Stopped')
+        self.refuted('B9 B10', 'Rocky does not run')  # and B10: what its bhyve holds is not known then (C5)
         self.good('f3')
 
     def test_b9_iormesh(self):
@@ -686,15 +707,54 @@ class Check(Rig):
         self.refuted('B9', 'is not clean')
 
     def test_b10_memory(self):
-        self.change('f3', '/dev/ada0p3       2097152        0  2097152     0%', '/dev/ada0p3       2097152     4096  2093056     0%')
-        self.refuted('B10', 'swap is in use')
-        self.answer('f3', F3_TXT.replace('v_free_count: 3211853', 'v_free_count: 100').replace('v_inactive_count: 395577', 'v_inactive_count: 100'))
+        self.change('f3', SWAP_NONE, '/dev/ada0p3       2097152     4096  2093056     0%')
+        self.refuted('B10', 'swap is in use on f3: 4096 KiB')
+        self.answer('f3', REAL['f3'])  # as f3 was on the day of the real check
+        self.refuted('B10', 'swap is in use on f3: 1955920 KiB')
+        self.answer('f3', F3_TXT.replace('v_free_count: 113028', 'v_free_count: 100').replace('v_inactive_count: 1256437', 'v_inactive_count: 100'))
         p = self.refuted('B10', "is under 13 GiB")
         self.assertNotIn('B9 NOT', p.stdout)
-        self.change('f3', 'vm.stats.vm.v_free_count: 3211853\n', '')
+        self.change('f3', 'vm.stats.vm.v_free_count: 113028\n', '')
         self.refuted('B10', 'memory was not read')
-        self.change('f3', '== swap\nDevice          1K-blocks     Used    Avail Capacity\n/dev/ada0p3       2097152        0  2097152     0%\n', '')
-        self.refuted('B10', 'or was not read')
+        self.change('f3', '== swap\nDevice          1K-blocks     Used    Avail Capacity\n' + SWAP_NONE + '\n', '')
+        self.refuted('B10', "f3's swap was not read")
+
+    def test_b10_what_rocky_really_holds(self):
+        """C5: the sum can fail on a host with 15.7 GiB. The window's rule added Rocky's whole 12 GiB and was true on any day."""
+        pages = lambda gib: str(int(gib * GIB / 4096))
+        low = F3_TXT.replace('v_free_count: 113028', 'v_free_count: ' + pages(1.5)).replace('v_inactive_count: 1256437', 'v_inactive_count: ' + pages(0.5))
+        self.answer('f3', low)  # 2 GiB and 3 GiB of the ARC available, 5.7 GiB held: under 13, where 5 + 12 was over
+        p = self.refuted('B10', "that Rocky's bhyve holds, at most the 16879837184 of f3, that is under 13 GiB")
+        self.assertNotIn('B9 NOT', p.stdout)
+        self.answer('f3', low.replace('38514 5960860 bhyve', '38514 %d bhyve' % (11.5 * GIB / 1024)))  # 11.5 GiB held: 13.6
+        self.passes()
+        # Never more than the host has: a sum over hw.physmem is cut to it.
+        self.answer('f3', F3_TXT.replace('hw.physmem: 16879837184', 'hw.physmem: %d' % (13 * GIB - 1)))
+        self.refuted('B10', 'at most the %d of f3, that is under 13 GiB' % (13 * GIB - 1))
+        for old, new in ((BHYVE, ''), ('38514 5960860 bhyve', '38515 5960860 bhyve'), ('38514 5960860 bhyve', '38514 - bhyve'), (BHYVE, BHYVE + '38514 1 bhyve: rocky (bhyve)\n')):
+            with self.subTest(new):
+                self.change('f3', old, new)
+                self.refuted('B10', "what Rocky's bhyve holds was not read")
+
+    def test_b10_how_long_rocky_is_up(self):
+        """f3's swap fills while Rocky is up: a bhyve of over 12 hours is not true, with the way out, which is a person's."""
+        self.change('f3', '38514 3600\n', '38514 43200\n')
+        self.passes()
+        self.change('f3', '38514 3600\n', '38514 43201\n')
+        p = self.refuted('B10', "Rocky's bhyve was started 12 h 0 min ago, and B10 wants at most 12 h.*a clean stop and start of Rocky by the run sheet.*never by this driver")
+        self.assertNotIn('B9 NOT', p.stdout)
+        self.answer('f3', REAL['f3'].replace('== end\n', '== age\n38514 129600\n== end\n'))  # a day and a half, swap at 93 %: both are told
+        p = self.refuted('B10', 'swap is in use on f3: 1955920 KiB')
+        self.assertRegex(p.stdout, 'started 36 h 0 min ago')
+        for old, new in ((AGE, ''), ('38514 3600', '38515 3600'), ('38514 3600', '38514 -'), ('38514 3600\n', '38514 3600\n38514 5\n')):
+            with self.subTest(new):
+                self.change('f3', old, new)
+                self.refuted('B10', "when Rocky's bhyve was started was not read.*not known")
+        self.change('f3', '38514 3600\n', 'FAILED ps\n')  # the whole read counts for nothing then (C1)
+        self.refuted('B9 B10 B13', 'a command of the read failed|FAILED ps')
+        # The pages as numbers in the reason.
+        self.answer('f3', F3_TXT.replace('v_free_count: 113028', 'v_free_count: 100').replace('v_inactive_count: 1256437', 'v_inactive_count: 200'))
+        self.refuted('B10', r'100 pages free \+ 200 inactive of 4096 bytes, \+ what the ARC can give back: 3822820176 - 527494912')
 
     def zrepl(self, text):
         f = self.t / 'f3root/usr/local/etc/zrepl/zrepl.yml'
@@ -736,9 +796,9 @@ class Check(Rig):
     def test_b12_switch_card_and_nfs_utils(self):
         for key, old, new, why in (('f3-net', 'switch hfsnfs: present', 'switch hfsnfs: absent', 'no switch hfsnfs'),
                                    ('f3-net', 'switch hfsnfs: present\n', '', 'no switch hfsnfs'),
-                                   ('rocky-lan', 'network1: enp0s6 (MAC of the plan)\n', '', 'second network card is not there'),
+                                   ('rocky-lan', 'network1: enp0s5f1 (MAC 02:00:00:00:00:01)\n', '', 'second network card is not there'),
                                    ('rocky-lan', 'PASS lan-check', 'FAIL lan-check', 'second network card is not there'),
-                                   ('rocky-status', 'nfs-utils-2.5.4-38.el9.x86_64', 'package nfs-utils is not installed', 'nfs-utils is not installed')):
+                                   ('rocky-status', 'nfs-utils-2.5.4-45.el9.x86_64', 'package nfs-utils is not installed', 'nfs-utils is not installed')):
             with self.subTest(why=why, new=new):
                 self.change(key, old, new)
                 self.refuted('B12', why)
@@ -746,9 +806,9 @@ class Check(Rig):
 
     def test_b13_what_an_earlier_run_left_on_f3(self):
         for key, old, new, why in (('f3-more', 'jails:\n', 'jails: hfsnfs7\n', 'a jail or an epair is left: hfsnfs7'),
-                                   ('f3-more', 'vm-hfsnfs tap0', 'vm-hfsnfs tap0 epair0a', 'a jail or an epair is left: epair0a'),
+                                   ('f3-more', 'vm-hfsnfs tap0 tap1', 'vm-hfsnfs tap0 tap1 epair0a', 'a jail or an epair is left: epair0a'),
                                    ('f3-more', 'jails:\n', 'jails: FAILED jls: no\n', 'jails and interfaces were not read'),
-                                   ('f3-more', '== interfaces\ninterfaces: re0 lo0 vm-hfsnfs tap0\n', '', 'jails and interfaces were not read'),
+                                   ('f3-more', '== interfaces\ninterfaces: re0 lo0 vm-public pflog0 vm-hfslab wg0 vm-hfsnfs tap0 tap1\n', '', 'jails and interfaces were not read'),
                                    ('f3-more', '== zfs calls\n', '== zfs calls\n 812 zfs destroy zroot/hfs-canary/canary-20261224-r7\n', 'a changing zfs command still runs'),
                                    ('f3-more', '== end\n', '', 'was not read to its end'),
                                    ('f3-more', '== keep\n', '== keep\nFAILED ls\n', 'was not read to its end'),
@@ -784,6 +844,14 @@ class Check(Rig):
         # A finished window's directories stay, as its W0 accepts them.
         self.change('f3-more', '== run dirs\n', '== run dirs\n/var/tmp/hfs-nfs7-nfs7-20261223-r9\n')
         self.passes()
+
+    def test_b13_a_run_name_is_used_once(self):
+        """C6: a journal that owes nothing, or a state, says that the run was there."""
+        (self.e / 'journal').write_text('2026-12-25T10:00:00Z intent dataset\n2026-12-25T10:00:01Z result dataset rc=0\n2026-12-25T11:00:00Z undone\n')
+        self.refuted('B13', 'a run name is used once')
+        (self.e / 'journal').unlink()
+        (self.e / 'state.json').write_text('{}')
+        self.refuted('B13', 'a run name is used once')
 
     def test_b13_this_run_s_own_journal(self):
         (self.e / 'journal').write_text('2026-12-25T10:00:00Z intent prepare\n')
@@ -822,6 +890,16 @@ class Check(Rig):
         self.assertNotIn('not known', p.stdout)
         self.assertRegex(p.stdout, r"B12: the read 'f3-net' failed \(status 255")
 
+    def test_the_time_limit_of_a_call_is_a_number_in_its_range(self):
+        """C6: timeout 0 is no limit at all."""
+        for bad in ('0', '601', ' ', '1e2', '-1', '0x10'):
+            with self.subTest(bad):
+                for action in ('check', 'status'):
+                    p = self.do(action, CANARY_CALL_S=bad)
+                    self.assertEqual(p.returncode, 2, p.stdout)
+                    self.assertIn('REFUSED CANARY_CALL_S is', p.stderr)
+        self.assertEqual(self.calls(), [])
+
     def test_what_a_tool_answered_is_not_asked_again(self):
         self.faults('rocky-lan rc 1\nf3-net rc 2\n')
         self.refuted('B12', "the read 'f3-net' failed \\(status 2")
@@ -847,8 +925,8 @@ class Check(Rig):
             with self.subTest(new):
                 self.change('f3', old, new)
                 self.refuted(points, 'f3: a command of the read failed .*not known')
-        self.change('f3', 'Device          1K-blocks     Used    Avail Capacity\n/dev/ada0p3       2097152        0  2097152     0%\n', 'swapinfo: kvm_open: no\n')
-        self.refuted('B10', 'swap is in use on f3, or was not read')
+        self.change('f3', 'Device          1K-blocks     Used    Avail Capacity\n' + SWAP_NONE + '\n', 'swapinfo: kvm_open: no\n')
+        self.refuted('B10', "f3's swap was not read .*not known")
         self.change('f3-more', '== zfs calls\n', '== zfs calls\nFAILED ps\n')
         self.good('f3')
         self.refuted('B13', 'the processes were not read \\(ps failed\\): not known')

@@ -86,7 +86,7 @@ class Holds(Rig):
         self.answer('rocky-lan', 'initramfs: usr/lib/modules/x/virtio_net.ko.xz\nnetwork1: enp0s5f1 (MAC 58:9c:fc:0a:55:02)\nPASS lan-check: 10.20.0.123 on enp0s5\n')
         self.answer('rocky-pins', 'RESULT NOT PINNED\n')
         self.answer('rocky-status', GOOD['rocky-status'] + 'RESULT NOT PINNED\njournal: x\n')
-        self.answer('f3', (w0 / 'f3.txt').read_text() + '== daemons\n== sockstat\n== end\n')  # tk5-second: the end mark that C1 asks for
+        self.answer('f3', (w0 / 'f3.txt').read_text() + '== daemons\n== bhyve\n6387 5960860 bhyve: rocky (bhyve)\n== sockstat\n== age\n6387 60\n== end\n')  # tk5-second: the end mark of C1, the line of C5 and the age of B10
         self.passes()
         self.answer('rocky-status', 'Das Paket nfs-utils ist nicht installiert\n')
         self.refuted('B12', 'nfs-utils is not installed')
