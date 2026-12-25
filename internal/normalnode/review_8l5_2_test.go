@@ -323,3 +323,35 @@ func TestReview2ATargetKeepsItsRelease(t *testing.T) {
 		t.Errorf("after a round over nothing: %+v", h)
 	}
 }
+
+// Ground for the rule "After a restart" that is written and not built (a creator that is asked
+// sends its stream to its last frame). Shows today's state, trims off: C only copies, so behind
+// the frame that opens its stream there are only checkpoints, which it does not owe (D7). A and
+// B have none of them, however many C writes, and a question changes nothing. So "to its last
+// frame" is, for a node like C, every checkpoint of its lifetime; and a copy of such frames
+// makes no checkpoint due at the node that takes it, which is built already.
+func TestReview2ShowsWhatACreatorDoesNotOwe(t *testing.T) {
+	c := newCatchUpWorld(t, 8650)
+	c.openAll()
+	for range 12 {
+		c.write(roleB, 1)
+		want := c.own(roleB).Next() - 1
+		c.until("B's frame at C, confirmed", func() bool {
+			return c.svc[roleC].current().receiver.Status(c.own(roleB).Stream()).CheckpointThrough >= want
+		})
+	}
+	for range 100 {
+		c.tick()
+	}
+	ofC := c.own(roleC).Stream()
+	last := c.own(roleC).Next() - 1
+	atA, atB := c.svc[roleA].current().receiver.Status(ofC), c.svc[roleB].current().receiver.Status(ofC)
+	o, _ := c.svc[roleC].DeliveryObservation()
+	t.Logf("C wrote %d frames; A has its stream to %d, B to %d; C's lag is converged: %v", last, atA.Through, atB.Through, o.Converged)
+	if last < 12 || atA.Through > 1 || atB.Through > 1 || !o.Converged {
+		t.Errorf("closed, or the ground of the rule changed: C wrote %d, A has %d, B has %d, converged %v", last, atA.Through, atB.Through, o.Converged)
+	}
+	if atA.Pending || atB.Pending {
+		t.Errorf("a checkpoint is due for C's stream: %+v, %+v", atA, atB)
+	}
+}
