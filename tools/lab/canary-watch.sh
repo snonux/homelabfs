@@ -639,12 +639,17 @@ tick() {
 	[ ! -f "$W/stop" ] || { note "stopped by $W/stop"; return 1; }
 }
 
+# last_minute prints the last line of the minutes, and fails without them. Only a regular file is
+# read: of a device behind that name (/dev/full gives zeros without an end) tail would keep
+# everything in memory until the host has none left (62 GB in 25 s, a test on 2026-12-25).
+last_minute() { [ -f "$MINUTES" ] && tail -n 1 "$MINUTES" 2>/dev/null; }
+
 run() {
 	[ "$APPLY" = 1 ] || refuse "run is the watcher itself, under daemon(8) with --apply"
 	END=$(cat "$W/end" 2>/dev/null) && number "$END" || refuse "$W/end is missing: start sets it"
 	DATASET=$(cat "$W/dataset" 2>/dev/null) && [ -n "$DATASET" ] || refuse "$W/dataset is missing: start sets it"
 	[ ! -f "$W/ended" ] || refuse "the volume of $RUN was ended ($(cat "$W/ended")): no second try"
-	! tail -n 1 "$MINUTES" 2>/dev/null | grep -q '^{"end":' || refuse "$MINUTES has its end line (finish): no watcher after it"
+	! last_minute | grep -q '^{"end":' || refuse "$MINUTES has its end line (finish): no watcher after it"
 	take_lock
 	trap 'rm -f "$W/lock/owner"; rmdir "$W/lock" 2>/dev/null; exit 0' TERM INT
 	m=$(mono) t=$(now)
@@ -670,7 +675,7 @@ start() {
 		[ -z "$END" ] || [ "$END" = "$(cat "$W/end")" ] || refuse "the end time of $RUN is $(cat "$W/end"), fixed by its first start"
 		END=$(cat "$W/end")
 	fi
-	! tail -n 1 "$MINUTES" 2>/dev/null | grep -q '^{"end":' || refuse "$MINUTES has its end line (finish): no watcher after it"
+	! last_minute | grep -q '^{"end":' || refuse "$MINUTES has its end line (finish): no watcher after it"
 	number "$END" || usage
 	[ "$END" -gt "$(now)" ] || refuse "the end time $END is over"
 	[ -f "$W/end" ] || [ $((END - $(now))) -le "$LONGEST_S" ] || refuse "the end time is more than $LONGEST_S s away"
@@ -764,7 +769,7 @@ status() {
 	say "READONLY $(cat "$W/read-only" 2>/dev/null || echo no)"
 	say "SWAPWARNING $(cat "$W/swap-warning" 2>/dev/null || echo no)"
 	guard
-	say "LAST $(tail -n 1 "$MINUTES" 2>/dev/null || echo -)"
+	say "LAST $(last_minute || echo -)"
 }
 
 parse "$@"

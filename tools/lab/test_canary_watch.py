@@ -1089,8 +1089,13 @@ class FullDisk(Played):
         (self.w / name).symlink_to('/dev/full')
 
     def test_minutes_that_cannot_be_written(self):
+        """And that are not read either: /dev/full gives zeros without an end, and a tail on it took 62 GB
+        in 25 s on 2026-12-25. This tail reads no device, it says that it was asked to."""
+        self.program(self.bin / 'tail', '#!/bin/sh\nfor f; do :; done\n[ ! -c "$f" ] || { echo "$f" >>"$FAKE/tail-of-a-device"; exit 1; }\n'
+                     'exec %s "$@"\n' % shutil.which('tail', path='/usr/bin:/bin'))
         self.full('minutes.jsonl')
         p = self.watch()
+        self.assertFalse((self.fake / 'tail-of-a-device').exists(), 'the watcher reads a device without an end')
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(self.beats(), [], 'a heartbeat for a look whose line was not written')
         self.assertEqual(self.fails(), [120])
