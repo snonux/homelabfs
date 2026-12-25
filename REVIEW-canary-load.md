@@ -52,7 +52,7 @@ It came with `f1416a2b`, which `yk5-run-sheet` at `63489c9d` holds. The author's
 **A2, due before the rehearsal: install `socat` on the Rocky VM.** `prep-net` proves its own filter with `socat`
 (`nfs7-rocky.sh`, `prep_net_verify`): a probe that cannot run counts as "the drop counter did not rise", and `prepare`
 fails. Rocky's cloud image has no `socat`, and Canary-rehearsal.md does not name it: neither under "Installed" nor in its `dnf`
-line. No look before the start reads it. Tonight: `dnf install nfs-utils nftables socat`, before the snapshot. *By reading the tool
-and by a look at the real image; a real run is on its way to that point.*
+line. No look before the start reads it. Tonight: `dnf install nfs-utils nftables socat`, before the snapshot. **Seen in a real run** on a FreeBSD 15.1 and a Rocky 9.9 VM set up as the page says: `prepare` stops at `net` after 9 minutes with
+`timeout: failed to run command 'socat'` and `FAIL the out drop counter did not rise (0 -> 0)`. All before it passes there.
 
 Due before the rehearsal, for A1: merge `canary-load-steps` at `4171d580` or later into `yk5-run-sheet`, and run it from there.
