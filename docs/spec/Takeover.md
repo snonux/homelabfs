@@ -51,7 +51,7 @@ other, are marked in place; most are in
 | [9. v1 appendix: authority, serving and native fence policy](Takeover/09-v1-authority-and-fence.md) | Appendix: scoped fixed-owner v1 design and evidence; Authority and transition scope; Explicit serving authority; no clock lease assumption; Approved isolated fence policy: native-vm-stop-v1 | 3572-4001 |
 | [10. v1 appendix: controller state, promises, rejoin, validation](Takeover/10-v1-controller-and-validation.md) | Durable controller state and resumable steps; Promise and history-selection rules; Activation, partner changes and rejoin; All-node reboot and exceptional recovery; Model and validation obligations | 4002-4379 |
 | [11. The broker process](Takeover/11-broker-process.md) | The broker process, before it is built | new |
-| [12. The messages to a participant](Takeover/12-participant-messages.md) | The three messages; Refusals; Who may ask; A request at the node; The registry revision; Sizes; One request at a time; The takeover session; A restarted node; What the asker does; The steps of T6 | new |
+| [12. The messages to a participant](Takeover/12-participant-messages.md) | Scope; The three messages; Refusals; Who may ask; A request at the node; The registry revision; Sizes; One request at a time; The takeover session; A restarted node; Gates that stay stopped; What the asker does; The steps of T6; Open | new |
 
 ## Section map
 

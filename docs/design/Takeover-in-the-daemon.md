@@ -137,8 +137,9 @@ The rules for all rows, so that the table only has what differs:
 
 - **A message that is lost or comes twice.** The controller repeats the identical request; the node answers from its stored answer and does nothing twice.
   No reply is uncertainty, never a no. This needs answers *on disk*: today's participant has them in RAM (slice T5).
-- **The controller's node (B) crashes.** The log is read again, completed steps are verified again, the open one is asked for by its key. If B was already
-  named in the pair (`M1` on), its launch is another now: the attempt cannot go on, and a new attempt supersedes it with a higher epoch. It takes over
+- **The controller's node (B) crashes,** or only its daemon restarts. The log is read again and completed steps are verified again, but no node takes a new step from another launch
+  than the one that reserved: [the attempt goes no further](../spec/Takeover/12-participant-messages.md#gates-that-stay-stopped), and gates stay stopped until **an operator** starts another one. (Until 2026-12-25 this said
+  that the open step is asked for by its key.) The new attempt has a higher epoch, and needs exclusion of B's old launch, so a stop of B's guest or `COLD`. It takes over
   all that is written, except the proof of the stop, which names the old attempt (point 7 below): it waits until the guard's own record of that stop can be used.
 - **Etcd is gone.** Steps 1 and 10 wait. The steps between them need no etcd and may go on under the existing reservation. Nothing opens, since `V1` comes after `I4`.
 - **Two operators, on B and on C.** `D2` is one transaction: one wins, the other has sent nothing and ends. C may supersede B's attempt only if the
