@@ -62,8 +62,12 @@ func (c *closure) checkHolder(clock func() time.Time, limit time.Duration) error
 		}
 		return nil
 	})
-	if errors.Is(err, ErrGateStopped) {
-		return c.denyLeft()
+	if !errors.Is(err, ErrGateStopped) {
+		return err
+	}
+	err = c.denyLeft()
+	if c.runs != nil {
+		c.runs.stopOwn() // K1; outside the stream lock, which the origin's steps take inside their own
 	}
 	return err
 }

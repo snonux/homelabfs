@@ -150,9 +150,9 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
      behind it the Machine steps nothing more under this authority, and an own slot that is open then is
      ended by nobody in this process, whether A's right to choose stands or not. A takeover stops both; one
      that ends between its two stops leaves this. So the sweep of a stopped A, which runs at each look at
-     the holder, does two things more with runs: `RestartWait` names an own slot that is open at a stopped
-     sequencer, and A's own origin is stopped for good, as by a stop of its right, so that who waits there
-     hears it (`origin.ErrStopped`) and does not wait on. The origin may still write a DECLINE; nothing
+     the holder, does one thing more with runs: it stops A's own origin for good, as a stop of its right
+     does. Who waits there hears it (`origin.ErrStopped`) and does not wait on, and `RestartWait` names the
+     open slot, as for every own slot whose origin is gated for good. The origin may still write a DECLINE; nothing
      takes it. The stop of the origin comes outside the stream lock, which the origin's steps take inside
      their own.
    - *B's acceptances feed the Machine.* B's `PREPARED_ACCEPT`, `COMMIT_ACCEPT` and `RESULT_ACCEPT` go to

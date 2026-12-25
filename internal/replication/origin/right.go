@@ -55,6 +55,17 @@ func (o *Origin) stop(why error) {
 
 var errStop = errors.New("a takeover step asked for it")
 
+// Stop gates the origin for good, as a stop of its right does, and wakes everybody who
+// waits: they hear ErrStopped. It is for an origin whose sequencer is the same node and
+// lost its right as the sequencer: no slot of this origin ends any more under the
+// authority, whatever the origin may still choose (part 8 of the transactions, item 6,
+// K1). It writes nothing; a DECLINE stays allowed, as behind a stop of the right.
+func (o *Origin) Stop(why error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.stop(why)
+}
+
 // stopping is closed once the right is stopped. Without a right it never is.
 func (o *Origin) stopping() <-chan struct{} {
 	if o.cfg.Right == nil {
