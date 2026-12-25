@@ -56,7 +56,7 @@ is legal in kind 40 and in `TxnClaim` only; v1 records, kind 3 grants and E2 ref
 
 | Missing | Carried by | Slice |
 | --- | --- | --- |
-| Phase grants (records 40 to 53) from A to O and to M | live DATA, as a kind 3 grant; only the Authorizer's rule is missing. Choice, fragment, acceptances, selection and result have theirs | 9 |
+| Phase grants (records 40 to 53) from A to O and to M | live DATA, as a kind 3 grant; the Authorizer's rule came with 4d-2, under feature bit 3. Choice, fragment, acceptances, selection and result had theirs | 4d-2 |
 | The barrier's question to a cache domain on another node (`TxnID`, domain, changed objects and names) and its evidence | two new control kinds | 7 |
 | The holder's sealed copy: the question, the frames, then their count and digest | frames as historical DATA, two new control kinds | 9: a restart of A asks for it; 10 uses it for a takeover |
 

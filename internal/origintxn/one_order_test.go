@@ -37,31 +37,44 @@ func TestThePhaseRoleOfBNeedsAProof(t *testing.T) {
 	if held.Frames == nil {
 		t.Fatal("no grant for B")
 	}
-	order, err := memory.NewOneOrder(r.lb, r.a, r.seq.cfg.Baseline, nil)
-	if err != nil {
-		t.Fatal(err)
+	fresh := func() (*Memory, *memory.OneOrder) {
+		order, err := memory.NewOneOrder(r.lb, r.a, r.seq.cfg.Baseline, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return NewMemory(NewStreams(r.lb, r.journals), r.a), order
 	}
-	b := NewMemory(NewStreams(r.lb, r.journals), r.a)
+	b, order := fresh()
 	if err := b.Share(order, record.Hash{1}); !errors.Is(err, ErrRole) {
 		t.Fatalf("an order with another baseline: %v", err)
 	}
 	if err := b.Share(order, r.seq.cfg.Baseline); err != nil {
 		t.Fatal(err)
 	}
-	give := func(c ...[]byte) error {
-		m := held
-		m.Frames = append([][]byte{held.Frames[0]}, c...)
-		return b.Handle(m)
+	give := func(b *Memory, order *memory.OneOrder, c [][]byte) error {
+		if err := order.Learn(c); err != nil {
+			return err
+		}
+		return b.Handle(held)
 	}
 	for name, c := range map[string][][]byte{"nothing": nil, "one lost": certificates[1:], "the last lost": certificates[:len(certificates)-1]} {
-		if err := give(c...); !errors.Is(err, memory.ErrOrder) || !order.Empty() || len(b.Outbox()) != 0 {
+		b, order := fresh()
+		if err := b.Share(order, r.seq.cfg.Baseline); err != nil {
+			t.Fatal(err)
+		}
+		if err := give(b, order, c); !errors.Is(err, memory.ErrOrder) || len(b.Outbox()) != 0 {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if err := give(certificates...); err != nil || len(b.Outbox()) != 1 || order.Empty() {
+	if err := give(b, order, certificates); err != nil || len(b.Outbox()) != 1 || order.Empty() {
 		t.Fatal(err)
 	}
-	if err := give(); err != nil || len(b.Outbox()) != 1 { // the same grant again
+	with := held // the certificates do not travel in the message
+	with.Frames = append([][]byte{held.Frames[0]}, certificates...)
+	if err := b.Handle(with); !errors.Is(err, ErrBinding) {
+		t.Fatalf("certificates in the message: %v", err)
+	}
+	if err := give(b, order, nil); err != nil || len(b.Outbox()) != 1 { // the same grant again
 		t.Fatalf("again: %v", err)
 	}
 	if err := b.Share(order, r.seq.cfg.Baseline); !errors.Is(err, ErrRole) {

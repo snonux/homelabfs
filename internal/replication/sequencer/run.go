@@ -456,11 +456,8 @@ func (t *turn) Select(slot record.OrderedSlot, volume record.UUID, encode origin
 	return nil
 }
 
-// Unseen implements origintxn.Turn.
-func (t *turn) Unseen() [][]byte {
-	t.toB, t.usedB = t.open, t.usedB || t.open
-	return t.m.Unseen()
-}
+// ToPartner implements origintxn.Turn.
+func (t *turn) ToPartner() { t.toB, t.usedB = t.open, t.usedB || t.open }
 
 // End implements origintxn.Turn. The run's last slot becomes the head, and what its
 // origins hold joins the coverage that a barrier names.

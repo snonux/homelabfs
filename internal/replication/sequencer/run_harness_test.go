@@ -307,6 +307,9 @@ func (x *mixed) handle(m origintxn.Message) error {
 		return x.mem[m.To].Handle(m)
 	}
 	if m.Kind == origintxn.MsgGrant && m.Memory {
+		if err := x.toB(m.To); err != nil {
+			return err
+		}
 		return x.mem[m.To].Handle(m)
 	}
 	return x.org[m.To].Handle(m)
