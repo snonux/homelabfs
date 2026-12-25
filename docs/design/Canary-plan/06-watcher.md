@@ -2,7 +2,7 @@
 
 > **What:** `tools/lab/canary-watch.sh`, the process on f3 that carries a canary while the workstation is away.
 > **When:** before writing `prepare` and `cleanup` of the driver, before the first canary, before changing a limit.
-> **Sections:** what it does; the limits; not known; time; who gets the signal; one watcher; **the calls the driver
+> **Sections:** what it does; the limits; not known; time; who gets the signal; no reading is not a no; one watcher; **the calls the driver
 > must make**; what ran; **what only a real FreeBSD can show**; defaults taken.
 > Not normative for the forms: [part 5](05-evidence.md) decides what `minutes.jsonl` must hold.
 
@@ -166,6 +166,42 @@ would have to end and be given to another process; a shell has no way to close t
   that and the end of its 15 s to get ready, so `fail` and `stop` can end it. `stop --restart` never launches
   refuse-all over a daemon that lives.
 - **`guestgate-f3.sh kill9`** (Y1): its SIGKILL goes through the same `send`; refused otherwise.
+
+## No reading is not a no
+
+Review vk5, one more look (Z1 to Z5; slice `vk5-alive`). **`alive` in `nfs7-serve.sh` has three answers:** `lives`;
+`gone` (a second `ps` shows the asking shell and not the PID, or the PID with another command line); and
+`unknown`. Without a PID (`server.pid` could not be written, as on a full disk) a lifetime is gone only if its exit
+status is written, or the jail is up and nothing listens on the port. On `unknown` an action refuses (exit 2,
+`not known at this moment`), `status` prints `ALIVE unknown (no reading)`, and the dead-man does nothing, asks again
+at every look, and says so in `watchdog.log` at the first try and once a minute. So no reading never leads to
+refuse-all, to SIGQUIT, to a start, to a cleanup or to a stop that calls itself done; `stop` writes `deadman.stop`
+only when the daemon is gone for sure, and a restart that failed launches refuse-all only then and with a free port.
+
+Also: after the signal nothing changes `signal_daemon`'s exit status (Z2); the start is written down only from a
+reading with the time since boot before and after `ps` at most 1 s apart, in `server.since` and in the watcher's
+`daemon.seen`, which stays unwritten for that look (Z3); the launch's time is read up to five times (Z4); a heartbeat
+that came again, or a new lifetime, ends the dead-man's count of tries (Z5).
+
+**Every other reading whose failure was taken for a no**, in the three tools that run on f3:
+
+| Reading | A failure was taken for | Now |
+|---|---|---|
+| `cat LIFE/mode` | "refuse-all; nothing to signal": the dead-man marked the lifetime as fired and sent nothing, for good | no reading: refused, asked again |
+| `cat heartbeat`, the file is there | a heartbeat of 1970: SIGUSR1 at once | asked again for 120 s; then it is old |
+| `cat g8-deadline.start` | an arithmetic error, which ends the shell: the dead-man | asked again |
+| `nfs-status` after SIGUSR1 | "hung": SIGQUIT to a daemon that answers | asked three times |
+| `ps -ax` in `kill9` (`others`) | "no other daemon": the admin socket was removed | FAIL, the socket stays |
+| `jls` in `port_free` | "no jail, so the port is free" | as before for `start` and `stop`, which ask `jail_up` or the PID too; not enough for "gone" without a PID |
+| `cat current`, the file is there | "no lifetime" | no reading |
+| `jls` in `jail_up`, for the dead-man | "the jail is gone": one wrong line in `watchdog.log`, the tick is skipped | **open**: harmless, it asks again at the next tick |
+| the ready line (`declares`) | "did not declare fail_for_good": the dead-man goes on to SIGQUIT and refuse-all | **open**: it ends the volume, which is the safe side; a daemon that lives passed this check at its start |
+| `kill -0` of `deadman.pid` (`deadman_runs`) | "no dead-man": `start` starts a second one | **open**: both look under the lock, the mark lets one fire, both go home at a stop |
+| `kill -0` of the lock's holder | "the holder is dead" (also EPERM, for another user's process) | **open**: all of a run's tools are one user's |
+| `grep` of the journal (`meant`), `cat gate-since` | "nobody meant it": `ENDED BY ITSELF` for a stopped lifetime | **open**: a wrong line fails the gate, never passes it |
+| `cat watcher/lock/owner` | "the owner is gone" | **open**: a lock without an owner is never removed by `start` |
+| `cat VOL/current` in the watcher's end | no `deadman.fired` is found: it ends the volume | **open**: the safe side |
+| `swapinfo`, `zfs get`, `sysctl`, `status` in the watcher | `null` in the line, never a value | as before |
 
 ## One watcher
 

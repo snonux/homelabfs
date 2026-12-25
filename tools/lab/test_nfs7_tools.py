@@ -1373,6 +1373,38 @@ class Serve(unittest.TestCase):
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)  # the first SIGTERM has no proof: nothing is stopped or started
         self.assertEqual((self.vol / 'current').read_text(), '4\n')
 
+    def test_no_reading_is_not_no_daemon(self):
+        """Review vk5, Z1: `alive` has three answers. While ps gives no answer, status says so, every action refuses,
+        and nothing is signalled, started or called done. The same for a mode that cannot be read."""
+        self.init()
+        self.start()
+        (self.vol / 'deadman.stop').write_text('the test acts alone\n')
+        life = self.vol / 'life-1'
+        daemon = int((life / 'server.pid').read_text())
+        self.addCleanup(lambda: alive(daemon) and os.kill(daemon, 15))
+        ps = self.r.bin / 'ps'
+        ps.write_text(ps.read_text().replace('#!/bin/sh\n', '#!/bin/sh\n[ ! -e "$FAKE/ps-down" ] || exit 1\n', 1))
+        (self.r.fake / 'ps-down').touch()
+        self.assertIn('\nALIVE unknown (no reading)\n', self.sv('status').stdout)
+        for args in (('fail',), ('hold',), ('hung',), ('stop', '--pin', 'clear'), ('stop', '--pin', 'held', '--restart'), ('start',)):
+            with self.subTest(args=args):
+                p = self.sv(*args, '--apply')
+                self.assertEqual((p.returncode, 'is not known at this moment' in p.stderr), (2, True), p.stdout + p.stderr)
+        (self.r.fake / 'ps-down').unlink()
+        self.assertIn('\nALIVE yes PID %d\n' % daemon, self.sv('status').stdout)
+        (life / 'mode').rename(life / 'mode.kept')
+        (life / 'mode').mkdir()
+        for args in (('fail',), ('hung',), ('stop', '--pin', 'clear')):
+            p = self.sv(*args, '--apply')
+            self.assertEqual((p.returncode, 'the mode of life-1 cannot be read' in p.stderr), (2, True), p.stdout + p.stderr)
+        (life / 'mode').rmdir()
+        (life / 'mode.kept').rename(life / 'mode')
+        time.sleep(0.3)
+        self.assertEqual(self.log().count('USR') + self.log().count('TERM') + self.log().count('QUIT'), 0, self.log())
+        self.assertEqual(((self.vol / 'current').read_text(), alive(daemon)), ('1\n', True))
+        self.assertEqual(self.sv('stop', '--apply', '--pin', 'clear').returncode, 0)
+        self.assertIn('\nALIVE no\n', self.sv('status').stdout)
+
     def test_a_start_that_could_not_be_read_goes_by_the_launch(self):
         """Review vk5, Y3: the launch's time since boot is written before anything is started. A daemon whose own start
         could not be read is proved by having begun between that and the end of its time to get ready; jail, user and

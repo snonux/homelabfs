@@ -1037,6 +1037,7 @@ PS_OF_THIS_TEST = r"""#!/bin/sh
 # ps -ax: only the processes with this test's FAKE in their environment. Every
 # other call is the rig's own ps, which knows the proof before a signal (jid).
 [ "$1" = -ax ] || exec "${0%/*}/ps-of-the-rig" "$@"
+[ ! -e "$FAKE/ax-fails" ] || exit 1
 /bin/ps -ax -o pid= | while read -r pid; do
 	tr '\0' '\n' 2>/dev/null <"/proc/$pid/environ" | grep -qxF "FAKE=$FAKE" || continue
 	/bin/ps -ww -p "$pid" -o command=
@@ -1208,6 +1209,27 @@ class Kill(nfs7.Serve):
         self.init()
         self.start()
         self.assertEqual(self.gate('stop', '--name', 'w6', '--pin', 'clear', '--apply').returncode, 0)
+
+    def test_a_process_list_without_an_answer_keeps_the_admin_socket(self):
+        """Review vk5, Z1: `ps -ax` that fails is not "no other daemon of the volume"."""
+        import socket
+        self.init()
+        self.start()
+        vid = json.loads((self.vol / 'config.json').read_text())['volume_id']
+        control = self.vol / 'control'
+        control.mkdir(exist_ok=True)
+        s = socket.socket(socket.AF_UNIX)
+        self.addCleanup(s.close)
+        cwd = os.getcwd()
+        os.chdir(control)
+        try:
+            s.bind('admin-%s.sock' % vid)
+        finally:
+            os.chdir(cwd)
+        (self.r.fake / 'ax-fails').touch()
+        p = self.gate('kill9', '--name', 'w6', '--apply')
+        self.assertEqual((p.returncode, 'the process list gave no answer' in p.stdout + p.stderr), (1, True), p.stdout + p.stderr)
+        self.assertEqual([f.name for f in control.iterdir()], ['admin-%s.sock' % vid])
 
     def test_no_sigkill_without_the_proof(self):
         """Review vk5, Y1: f3 runs a production VM. kill9 goes through nfs7-serve.sh's `send`: a PID that ps shows on
