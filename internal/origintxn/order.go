@@ -258,6 +258,11 @@ func (s *Sequencer) take() bool {
 			return false
 		}
 		r := s.active
+		if !r.entered && r.tooEarly(s) {
+			r.refuse(s)
+			s.leave()
+			continue
+		}
 		if !r.entered {
 			ok, err := s.cfg.Gate.Enter(r.request)
 			r.asked = err == nil
@@ -278,6 +283,17 @@ func (s *Sequencer) take() bool {
 		s.leave()
 	}
 	return false
+}
+
+// tooEarly reports a new transaction whose session lacks the affinity. It was queued behind
+// the run that should have published it, and the Order refused that one. Nothing of the
+// transaction was claimed, so it may come again; a claim could only be rejected for good.
+func (r *run) tooEarly(s *Sequencer) bool {
+	if len(r.works) == 0 {
+		return false
+	}
+	t, ok := r.works[0].(*txn)
+	return ok && t.adopted == nil && !s.affine(t)
 }
 
 // dropRefused answers for every run that the Order took back, also behind a run that
