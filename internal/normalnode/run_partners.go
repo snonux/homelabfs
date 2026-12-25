@@ -121,7 +121,7 @@ func (k *KeptPartners) Seal(hash record.Hash) ([][]byte, error) {
 	}
 	p.lock.Lock()
 	defer p.lock.Unlock()
-	return p.Partner.Seal()
+	return p.Seal()
 }
 
 // acceptances places those of B's ordinary memory role. They are in RAM, as all that B has
