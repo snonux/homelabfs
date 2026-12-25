@@ -2,6 +2,8 @@ package segment
 
 import (
 	"bytes"
+	"errors"
+	"math/rand/v2"
 	"testing"
 )
 
@@ -63,5 +65,80 @@ func TestLook4d4WhatATailOfZerosIs(t *testing.T) {
 	t.Logf("of %d beginnings with a tail of zeros: %d are taken as cut frames if the file is shorter than the frame, %d at full length", len(frame), taken["short"], taken["full"])
 	if taken["short"] == 0 {
 		t.Fatal("a short file with zeros behind a whole header is no cut frame any more: the docs say that it is")
+	}
+}
+
+// Attack on the room of a run: the author's test gives a run the loosest room, each frame
+// counted as the largest. Here the room is the tightest that is true: Bytes is the sum of
+// the frames to come and Largest the largest of them, the largest frame comes last or
+// first or anywhere, others take all they may between any two frames, and a second run
+// follows the first at once. A run that got its room writes every frame; one that did
+// not left the reserve as it was; after both the trim's release still fits.
+func TestLook4d4TheTightestRoomOfARun(t *testing.T) {
+	kept, refused, second := 0, 0, 0
+	for seed := range uint64(120) {
+		r := rand.New(rand.NewPCG(seed, 4)) //nolint:gosec // a seeded order
+		f, s := roomFixture(t, 3+int(seed%3))
+		for level := r.Uint64N(60); s.next <= level; {
+			if _, err := s.Append(f.ctx, originFrame(t, s.next)); errors.Is(err, ErrNoRoom) {
+				break
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		}
+		serial := 0
+		for run := range 2 {
+			slots := 1 + r.IntN(6)
+			deps := make([]int, 3*slots)
+			var room RunRoom
+			for i := range deps {
+				deps[i] = 1 + r.IntN(40)
+				size := int64(len(phaseFrame(t, 1<<40, serial+1+i/3, 1+i%3, deps[i])))
+				room.Frames, room.Bytes, room.Largest = room.Frames+1, room.Bytes+size, max(room.Largest, size)
+			}
+			before := s.Reserve()
+			release, err := s.KeepRun(room)
+			if errors.Is(err, ErrNoRoom) || errors.Is(err, ErrNeverFits) {
+				if refused++; s.Reserve() != before {
+					t.Fatalf("seed %d: a refusal changed %+v into %+v", seed, before, s.Reserve())
+				}
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			kept, second = kept+1, second+run
+			for i, d := range deps {
+				if (run == 1 || seed%2 == 1) && r.IntN(3) > 0 {
+					f.fillUp(t, s) // on even seeds the first run is alone, so that a second one has room
+				}
+				if _, err := f.phase(t, s, serial+1+i/3, 1+i%3, d); err != nil {
+					t.Fatalf("seed %d, run %d: frame %d of %d (room %+v, left %+v): %v", seed, run, i+1, len(deps), room, s.run, err)
+				}
+			}
+			serial += slots
+			if run == 1 || seed%2 == 1 {
+				f.fillUp(t, s)
+			}
+			release()
+			if got := s.Reserve(); got.Open != 0 || got.Owed != 0 || got.Short {
+				t.Fatalf("seed %d, run %d: after the run %+v", seed, run, got)
+			}
+		}
+		f.fillUp(t, s)
+		if len(s.sealed) > 0 {
+			last, err := s.readFrame(f.ctx, s.sealed[0].last)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.frames[s.sealed[0].last] = last
+			if _, err := s.AppendSpooled(f.ctx, f.releaseFrame(t, s.next, s.sealed[0].last, 0), "tmp-release"); err != nil {
+				t.Fatalf("seed %d: the trim's release: %v", seed, err)
+			}
+		}
+	}
+	t.Logf("%d runs kept their room, %d of them right behind another; %d were refused", kept, second, refused)
+	if kept < 20 || refused < 5 || second < 10 {
+		t.Fatalf("%d kept, %d second ones, %d refused", kept, second, refused)
 	}
 }
