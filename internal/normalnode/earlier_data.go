@@ -32,6 +32,9 @@ import (
 // already holds data, or something that it cannot read.
 var ErrEarlierData = errors.New("normalnode: this authority is not installed over what the disk already holds")
 
+// ErrPhaseSlots (stub).
+var ErrPhaseSlots = errors.New("normalnode: phase slots")
+
 // errSameAuthority ends a scan: the data is of the authority that is asked for.
 var errSameAuthority = errors.New("the same authority")
 

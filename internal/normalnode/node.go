@@ -116,6 +116,7 @@ type Node struct {
 	journal       segment.Backend // ClientOptions.Journal, or nil: no check for earlier data
 	earlierMu     sync.Mutex      // guards earlier; a transition looks without installMu
 	earlier       earlierFinding
+	phaseLook     bool          // stub
 	askTime       time.Duration // of one ask of a takeover step
 	answered      answeredGates // without Takeover: the answers of an earlier launch with it
 	closed        bool          // guarded by mu
