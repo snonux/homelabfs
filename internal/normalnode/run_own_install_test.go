@@ -334,3 +334,53 @@ func TestAStoppedAKeepsTheSessionWithB(t *testing.T) {
 		}
 	}
 }
+
+// K1: a stop of A's right as the sequencer alone, behind each number of frames of an own
+// write. A right does not come back, so nobody here ends a slot that is open then. At A's
+// next look at the holder: with an own slot open A names it (RestartWait), and who waits
+// at A's origin hears that it is stopped; with none open A names nothing, and the write has
+// its reply or was never granted. Before, the client waited on and nothing named the slot
+// until the right to choose was stopped too.
+func TestAStopOfTheSequencerAloneNamesTheSlotAndEndsTheWait(t *testing.T) {
+	t.Parallel()
+	named := 0
+	for cut := 0; ; cut++ {
+		r := newRunWorldWith(t, 187, func(_ int, c *RoleConfig) { withRunRights(c); c.planner = resumingPlanner })
+		r.readyChecked()
+		_, lost := r.cutAfter(cut)
+		w := r.asks("own")
+		wasLost := lost()
+		r.net.lose.set(nil)
+		a := r.nodes[roleA].r
+		stopAll(t, a, fence.SequencerGate)
+		r.net.settle()
+		if err := a.checkSlotHolder(time.Now, time.Hour); err != nil {
+			t.Fatalf("cut %d: the look at the holder: %v", cut, err)
+		}
+		_, open := r.closure().machine.Holder()
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second) // a wait that ends does so at once
+		_, werr := w.origin.Wait(ctx, w.operation)
+		cancel()
+		var wait *ownWait
+		isNamed := errors.As(a.RestartWait(), &wait)
+		s := w.status()
+		switch {
+		case open && (!isNamed || !errors.Is(werr, origin.ErrStopped)):
+			t.Fatalf("cut %d: an own slot is open at a stopped sequencer; A names it: %v (%v); who waits hears: %v", cut, isNamed, a.RestartWait(), werr)
+		case !open && (isNamed || errors.Is(werr, context.DeadlineExceeded)):
+			t.Fatalf("cut %d: no slot is open; A names one: %v; who waits hears: %v; the write is %+v", cut, isNamed, werr, s)
+		case !open && s.State != origin.Replied && s.Grant != nil && !errors.Is(werr, origin.ErrStopped):
+			t.Fatalf("cut %d: no slot is open and the write is %+v: %v", cut, s, werr)
+		}
+		if open {
+			named++
+		}
+		r.carriersWell()
+		if wasLost == 0 {
+			if named < 3 {
+				t.Fatalf("%d cuts, and only %d of them leave an own slot open", cut+1, named)
+			}
+			return
+		}
+	}
+}
