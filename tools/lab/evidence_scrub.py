@@ -390,13 +390,22 @@ def counts(entries, values):
     return ', '.join(parts)
 
 
+def lines(text, spans):
+    """(line, kind) of each span, once. The spans are in the order of the text, which is read once."""
+    found, line, at = {}, 1, 0
+    for a, _, kind, *_ in spans:
+        line, at = line + text.count('\n', at, a), a
+        found[line, kind] = None
+    return sorted(found)
+
+
 def check(entries, trouble, scrubber):
     seen = 0
     for e in entries:
-        lines = {(e.text.count('\n', 0, a) + 1, KINDS.index(kind)) for a, _, kind, _ in e.spans}
-        for line, kind in sorted(lines):
-            print('%s:%d: %s' % (scrubber.masked(e.path), line, KINDS[kind]))
-        seen += len(lines)
+        name = scrubber.masked(e.path) if e.spans else ''
+        for line, kind in lines(e.text, e.spans):
+            print('%s:%d: %s' % (name, line, kind))
+            seen += 1
     files = sum(not e.trouble for e in entries)
     if not seen and not trouble:
         print('clean: %d files' % files)

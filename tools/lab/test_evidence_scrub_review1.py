@@ -356,7 +356,6 @@ class Files(unittest.TestCase):
         self.assertEqual(self.tool().returncode, 0)
         self.assertTrue((self.d / 'a').read_text().endswith('12345\nMAC-1\n'))
 
-    @gap
     def test_check_of_a_large_log(self):
         """E10: for each value --check counts the lines from the start of the file: 2 MB with 40 000 addresses take over 10 s, 4 MB over a minute; cleaning is fast."""
         (self.d / 'a').write_text(('at %s on vm0 and some more words behind it\n' % MAC) * 40000)
