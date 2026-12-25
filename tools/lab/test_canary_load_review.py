@@ -11,9 +11,13 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
+from unittest import mock
 
 import canary_eval as ce
+import canary_pair as cp
+import canary_rehearse as cr
 import test_canary_eval as te
 
 cc = ce.cc
@@ -226,6 +230,56 @@ class TheLedger(unittest.TestCase):
             self.assertEqual(self.client('check', at=100), 1, f.name)
             f.write_bytes(data)
         self.assertEqual(self.client('check', at=100), 0)
+
+
+class ThePairsClocks(unittest.TestCase):
+    """P1. canary_pair.py reads the VMs' clocks in a thread of its own. The end line in host.jsonl is
+    the main thread's: it says nothing of the other one, and judge does not look at guests.jsonl."""
+
+    def watched(self, read):
+        """The verdict after READ stood for the look at a VM, for at most ten looks."""
+        d = Path(tempfile.mkdtemp(prefix='canary-load-review-', dir='/var/tmp'))
+        self.addCleanup(shutil.rmtree, d, True)
+        (d / 'pair').mkdir()
+        (d / 'journal').write_text('')
+        looks = []
+
+        def look(hosts, name):
+            looks.append(name)
+            try:
+                return read(len(looks))
+            finally:
+                if len(looks) == 10:
+                    (d / 'pair/stop').write_text('')
+
+        def main_sleeps(_):
+            """The main thread's pause: once the other one is at its end, the run is over."""
+            if not any(t is not threading.current_thread() and t.daemon and t.is_alive() for t in threading.enumerate()):
+                (d / 'pair/stop').write_text('')
+            os.sched_yield()
+        with mock.patch.dict(os.environ, REHEARSE_WORK=str(d)), mock.patch.object(cr, 'hosts_ok', dict), mock.patch.object(cp, 'GUESTS_S', 0), \
+                mock.patch.object(cp.time, 'sleep', main_sleeps), mock.patch.object(threading, 'excepthook', lambda _: None):
+            self.assertEqual(cp.Watch(d / 'journal').run(), 0)
+            return cp.judge()
+
+    def good(self, _):
+        now = cp.clocks()
+        return {'at': now['real'], 'boot': now['boot'], 'real': [-1, 0], 'up': [5, 6]}
+
+    def test_both_answer(self):
+        self.assertEqual(self.watched(self.good), 'CLEAN')
+
+    @unittest.expectedFailure
+    def test_the_thread_dies(self):
+        def full(n):
+            if n == 5:
+                raise OSError(28, 'No space left on device')
+            return self.good(n)
+        self.assertNotEqual(self.watched(full), 'CLEAN')
+
+    @unittest.expectedFailure
+    def test_no_vm_ever_answers(self):
+        self.assertNotEqual(self.watched(lambda n: None), 'CLEAN')
 
 
 if __name__ == '__main__':
