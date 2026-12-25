@@ -113,8 +113,24 @@ func (s *roleState) build(ctx context.Context, a record.NormalAuthority) (*closu
 	return c, nil
 }
 
-// baseline captures this node's committed state, and names it.
-func (s *roleState) baseline(ctx context.Context, a record.NormalAuthority) (snapshot storage.Snapshot, limits storage.Limits, hash record.Hash, err error) {
+// baseline is what the authority begins from: with runs what was recovered, else, and if
+// there was nothing before it, this node's committed state.
+func (s *roleState) baseline(ctx context.Context, a record.NormalAuthority) (storage.Snapshot, storage.Limits, record.Hash, error) {
+	if s.cfg.runs == nil {
+		return s.captured(ctx, a)
+	}
+	h, err := s.beginning(a)
+	if err != nil {
+		return storage.Snapshot{}, storage.Limits{}, record.Hash{}, err
+	}
+	if h.history == nil {
+		return s.captured(ctx, a)
+	}
+	return h.history.Images()[0], h.limits, h.history.Baseline(), nil
+}
+
+// captured captures this node's committed state, and names it.
+func (s *roleState) captured(ctx context.Context, a record.NormalAuthority) (snapshot storage.Snapshot, limits storage.Limits, hash record.Hash, err error) {
 	if ac, ok := s.cfg.Committed.(AuthorityCommitted); ok {
 		snapshot, limits, err = ac.BaselineFor(ctx, a)
 	} else {

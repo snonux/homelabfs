@@ -100,6 +100,21 @@ func (k *KeptPartners) For(cfg memory.Config, random io.Reader, tell func()) (*K
 	return p, nil
 }
 
+// Seal ends B's phase role under the authority with hash, for a recovery, and returns what
+// it kept of A's own work (origintxn.Memory.Seal). ErrLost: this process has no such role, or
+// lost what it held, and its launch counts as ended (RecoverInput.Gone).
+func (k *KeptPartners) Seal(hash record.Hash) ([][]byte, error) {
+	k.mu.Lock()
+	p := k.kept[hash]
+	k.mu.Unlock()
+	if p == nil {
+		return nil, origintxn.ErrLost
+	}
+	p.lock.Lock()
+	defer p.lock.Unlock()
+	return p.Phases().Seal()
+}
+
 // acceptances places those of B's ordinary memory role. They are in RAM, as all that B has
 // as M, so their stream is no journal of B, whose origin writes that one.
 type acceptances struct {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -285,7 +286,8 @@ func (n *memNet) settle() {
 	deadline := time.Now().Add(gcWait)
 	for quiet := 0; quiet < 2; {
 		if time.Now().After(deadline) {
-			n.b.w.t.Fatal("carriers did not settle")
+			stacks := make([]byte, 4<<20)
+			n.b.w.t.Fatalf("carriers did not settle:\n%s", stacks[:runtime.Stack(stacks, true)])
 		}
 		quiet++
 		for _, c := range n.carriers {

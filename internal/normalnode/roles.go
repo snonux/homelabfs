@@ -177,6 +177,7 @@ type roleState struct {
 
 	order    *orderParts // of the Replication
 	partners KeptPartners
+	begins   *runStart // of the authority that is installed or about to be, with runs on (Replication.installChanging)
 }
 
 // boundOrigin is this node's origin for one installed authority, bound to
