@@ -44,16 +44,52 @@ func ownDiskSlots() serveOptions {
 	return opts
 }
 
-// leave fills dir until no more than free bytes are left.
+// leave fills dir until no more than free bytes are left. It only adds to what an earlier call
+// put there, so no look finds more room meanwhile.
 func leave(t *testing.T, dir string, free uint64) {
 	t.Helper()
 	have := freeOf(t, dir)
 	if have <= free {
 		return
 	}
-	if err := os.WriteFile(filepath.Join(dir, "ballast"), make([]byte, have-free), 0o600); err != nil {
+	f, err := os.OpenFile(filepath.Join(dir, "ballast"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
 		t.Fatal(err)
 	}
+	_, err = f.Write(make([]byte, have-free))
+	if err := errors.Join(err, f.Close()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// leaveNothing takes the last byte of node m's disk while the node has nothing on its way. No
+// client may write meanwhile, and no checkpoint of A may be due.
+//
+// The floor cannot rule out that somebody else takes the last bytes between a look of the node
+// and the write behind it (Checkpoints-W3-daemon-wiring.md, "What still gets past it"). Then the
+// journal is closed until a restart. Without clients the node still writes its receiver
+// checkpoints and the copies. So first the disk is filled to where each look refuses those, with
+// room for one that looked before. Look and write are under one lock (receiver.Receiver), and
+// each step of the catch-up takes that lock before it asks for the free space that the status
+// shows. So the second, smaller number there says that a whole step ran after the first
+// filling: what had looked before has ended.
+//
+// A restart after the closed journal, to see that nothing is missing, is no way here: over
+// clients' data a node refuses the next authority (TestNewAuthorityOverDataOnAllThree).
+func (s *catchUpCluster) leaveNothing(m int, dir string) {
+	s.t.Helper()
+	floor := s.floorOf(m)
+	for _, free := range []uint64{floor / 4, floor / 8} { // copies and checkpoints stop at floor/2
+		leave(s.t, dir, free)
+		s.await("a look at the filled disk", func() bool {
+			a := s.retention(m).Archive
+			return a != nil && a.Error == "" && a.Free <= free
+		})
+	}
+	if err := s.serves[0].node.Replication().SlotWait(); err != nil {
+		s.t.Fatal(err)
+	}
+	ballast(s.t, dir)
 }
 
 func (s *catchUpCluster) try(m int, name string) error {
@@ -80,11 +116,10 @@ func TestWriteFloor(t *testing.T) {
 				s.run(ownDiskSlots())
 				s.must(1, createCommand(s.root(1), "one"))
 				s.must(2, createCommand(s.root(2), "two"))
-				floor := s.floorOf(full)
 				if last {
-					ballast(t, dir)
+					s.leaveNothing(full, dir)
 				} else {
-					leave(t, dir, floor-4096)
+					leave(t, dir, s.floorOf(full)-4096)
 				}
 				before := freeOf(t, dir)
 				for n := range 4 {
