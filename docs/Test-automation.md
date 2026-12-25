@@ -378,6 +378,10 @@ The NFS guest gate (tb5): `test_guestgate_eval.py`, `_client.py`, `_runner.py` a
 `_rehearse.py` test evaluator, workloads, driver and rehearsal offline;
 `sudo tools/lab/guestgate-rehearse.sh` is its rehearsal ([run sheet](lab/Guest-gate-run.md)).
 
+The canary's driver (task tk5, [its document](design/Canary-plan/04-driver.md)): `test_canary_window.py` runs
+`canary-window.sh` from a temporary checkout with a played `ssh`; `canary-dataset.sh` runs behind it on its model. Each
+point B1 to B13 is refused by itself; a read that was cut off, lost or empty is not true. About 4.5 minutes.
+
 The run kind `canary` (task rk5, [plan](design/Canary-plan/03-run-kind.md)): `test_canary_kind.py`, on fake
 hosts, about a minute. Its `OldNames` holds the tools to what `main` gave for a run named `nfs7-*` before the kind
 existed: `canary_kind_record.py` runs the jail, serve, Rocky, client and net tools and the lock with fixed inputs and
