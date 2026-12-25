@@ -1,8 +1,8 @@
 package normalnode
 
 // Independent review of T6 slice 6a: a stored answer holds the node
-// (docs/spec/Takeover/12-participant-messages.md). A test with "Shows" in its name passes
-// while its finding is open.
+// (docs/spec/Takeover/12-participant-messages.md). Findings 35 and 36 are cured, and their tests
+// turned round.
 
 import (
 	"errors"
@@ -107,7 +107,7 @@ func TestReviewT66aStrangeStores(t *testing.T) {
 // Two answers, one whole and one damaged: the whole one names the reason for its authority, and
 // the damaged one holds every other.
 func TestReviewT66aTwoAnswers(t *testing.T) {
-	h := answered(t, participant.StepGate)
+	h := afterAnswer(t, participant.StepGate)
 	n := h.start()
 	if _, err := h.steps(n).Handle(t.Context(), h.ask(n, participant.StepPreserve)); err != nil {
 		t.Logf("the second step: %v", err)
@@ -131,7 +131,7 @@ func TestReviewT66aTwoAnswers(t *testing.T) {
 // Many installs at once, while the answer appears under its name only after some looks: whoever
 // looked after it was there is refused, and nobody installs once one was held for the gate.
 func TestReviewT66aInstallsAtOnce(t *testing.T) {
-	h := answered(t, participant.StepGate)
+	h := afterAnswer(t, participant.StepGate)
 	h.cfg.Replication.Takeover = nil
 	for range 20 {
 		n := h.start()
@@ -154,9 +154,9 @@ func TestReviewT66aInstallsAtOnce(t *testing.T) {
 	}
 }
 
-// Finding 36: the look lists the whole control directory, and the listing fails if any file in it
-// goes away between its name and its data. A healthy node is then held until the next try.
-func TestReviewT66aShowsAFileThatGoesAwayHolds(t *testing.T) {
+// Finding 36, cured: the look reads only the names of the control directory, so a file that goes
+// away meanwhile holds nobody.
+func TestReviewT66aAFileThatGoesAwayHoldsNobody(t *testing.T) {
 	h := newHeldNode(t, nil)
 	n := h.start()
 	stop := make(chan struct{})
@@ -175,34 +175,22 @@ func TestReviewT66aShowsAFileThatGoesAwayHolds(t *testing.T) {
 			}
 		})
 	}
-	held, passed := 0, 0
 	for range 3000 {
 		n.answered.mu.Lock()
 		n.answered.known = false
 		n.answered.mu.Unlock()
-		switch err := n.refuseStoppedGates(t.Context(), h.auth); {
-		case err == nil:
-			passed++
-		case errors.Is(err, fs.ErrNotExist) && errors.Is(err, ErrStoppedGates):
-			held++
-		default:
-			t.Errorf("another error: %v", err)
+		if err := n.refuseStoppedGates(t.Context(), h.auth); err != nil {
+			t.Error(err)
+			break
 		}
 	}
 	close(stop)
 	wg.Wait()
-	t.Logf("%d looks passed, %d held a healthy node", passed, held)
-	if held == 0 || passed == 0 {
-		t.Skip("the race was not met on this machine")
-	}
-	if err := n.refuseStoppedGates(t.Context(), h.auth); err != nil {
-		t.Fatalf("the next look: %v", err)
-	}
 }
 
-// Finding 35, in one node: a socket, a pipe or a link anywhere in the control directory is taken
-// for an error of the disk, and holds a healthy node for as long as it is there.
-func TestReviewT66aShowsASpecialFileHolds(t *testing.T) {
+// Finding 35 in one node, cured: a socket, a pipe or a link in the control directory holds nobody,
+// unless it has the name of another version of the store.
+func TestReviewT66aASpecialFileHoldsByItsNameOnly(t *testing.T) {
 	for name, make := range map[string]func(t *testing.T, name string){
 		"socket": func(t *testing.T, name string) {
 			l, err := net.Listen("unix", name)
@@ -213,18 +201,23 @@ func TestReviewT66aShowsASpecialFileHolds(t *testing.T) {
 		"link": func(t *testing.T, name string) { reviewDo(t, os.Symlink("nowhere", name)) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			h := newHeldNode(t, nil)
-			file := filepath.Join(h.cfg.ControlDir, "x")
-			make(t, file)
-			n := h.start()
-			for range 3 {
-				if ok, err := n.InstallAuthority(); ok || !errors.Is(err, ErrStoppedGates) {
-					t.Fatalf("installed %v, %v: the finding is gone", ok, err)
+			t.Chdir(t.TempDir()) // a socket's name is short
+			for _, c := range []struct {
+				file  string
+				holds bool
+			}{{"x", false}, {"participant-v", false}, {"participant-v2", true}} {
+				h := newHeldNode(t, nil)
+				make(t, "made")
+				file := filepath.Join(h.cfg.ControlDir, c.file)
+				reviewDo(t, os.Rename("made", file))
+				n := h.start()
+				if ok, err := n.InstallAuthority(); ok == c.holds || errors.Is(err, participant.ErrNewer) != c.holds {
+					t.Fatalf("%s: installed %v, %v", c.file, ok, err)
 				}
-			}
-			reviewDo(t, os.Remove(file))
-			if ok, err := n.InstallAuthority(); !ok || err != nil {
-				t.Fatalf("without the file: %v, %v", ok, err)
+				reviewDo(t, os.Remove(file))
+				if ok, err := n.InstallAuthority(); !ok || err != nil {
+					t.Fatalf("without %s: %v, %v", c.file, ok, err)
+				}
 			}
 		})
 	}
@@ -235,7 +228,7 @@ func TestReviewT66aNoRightToRead(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads everything")
 	}
-	h := answered(t, participant.StepGate)
+	h := afterAnswer(t, participant.StepGate)
 	h.cfg.Replication.Takeover = nil
 	dir := filepath.Dir(h.answerFile("s00019.hfsntpa"))
 	for _, name := range []string{h.answerFile("s00019.hfsntpa"), dir, filepath.Dir(dir), filepath.Join(h.cfg.ControlDir, participant.Directory)} {

@@ -4,18 +4,17 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
-	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 )
 
-// Finding 35 (review of T6 slice 6a): three healthy daemons with all_origin_admin, without
-// all_origin_takeover and without any stored answer. The authority is installed while they run, as
-// at every first formation. The look lists the control directory, meets the daemon's own admin
-// socket there, takes it for an error of the disk, and no daemon ever installs.
-func TestReviewT66aShowsTheAdminSocketHoldsEveryNode(t *testing.T) {
+// Finding 35 (review of T6 slice 6a), cured: three healthy daemons with all_origin_admin, without
+// all_origin_takeover and without any stored answer. The authority is installed while they run,
+// beside their own admin sockets, as at every first formation. The quick set runs this always.
+func TestFormationBesideTheAdminSocket(t *testing.T) {
 	s := newServeCluster(t)
 	for m := range s.configs {
 		s.setKeys(m, func(c *Config) { c.AllOriginAdmin = true })
@@ -32,14 +31,7 @@ func TestReviewT66aShowsTheAdminSocketHoldsEveryNode(t *testing.T) {
 		}
 	}
 	s.install(0, 1)
-	time.Sleep(50 * opts.tick)
-	for m, serve := range s.serves {
-		ok, err := serve.node.InstallAuthority()
-		if ok || !errors.Is(err, normalnode.ErrStoppedGates) {
-			t.Fatalf("daemon %d: installed %v, %v: the finding is gone", m, ok, err)
-		}
-		if m == 0 {
-			t.Log(err)
-		}
-	}
+	s.await("an authority in each daemon", func() bool {
+		return !slices.ContainsFunc(s.serves[:], func(r *replicationServe) bool { return !r.node.Replication().Installed() })
+	})
 }
