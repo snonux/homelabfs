@@ -50,7 +50,7 @@ func TestReviewT66dShowsAnAskOutlivesItsTime(t *testing.T) {
 	close(slow.leave)
 	<-hung
 	<-failed
-	<-asked
+	t.Log(<-asked)
 	if err := g.Close(); err != nil {
 		t.Fatal(err)
 	}
