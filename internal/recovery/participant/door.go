@@ -68,7 +68,7 @@ func NewDoor(barred func() error, etcd Attempts, limit time.Duration) (*Door, er
 	}
 	d := &Door{barred: barred, limit: limit}
 	d.askers = askers{etcd: etcd, known: map[record.UUID]*known{}, looking: map[record.UUID]bool{}, last: d.last()}
-	d.place.marks, d.place.markFor = map[record.Hash]mark{}, limit
+	d.place.marks, d.place.markFor = map[waiter]mark{}, limit
 	d.life.over, d.life.end = context.WithCancel(context.Background())
 	d.life.steps = map[*transition.Key]bool{}
 	return d, nil
@@ -254,7 +254,7 @@ func (d *Door) Open(cfg Config, may func() error) error {
 	if may == nil {
 		return fmt.Errorf("%w: steps that nobody allowed", ErrInvalid)
 	}
-	if err := d.place.shut(record.Hash{}); err != nil {
+	if err := d.place.shut(waiter{}); err != nil {
 		return err // an answer could be missed by the new steps
 	}
 	defer d.place.leave()
@@ -279,7 +279,17 @@ func (d *Door) Open(cfg Config, may func() error) error {
 // it, until GiveUp, or until nobody repeated it for a while. A zero by is an install that has no
 // chance or is not tried again. While another install is here it is ErrOtherInstall, without a mark.
 func (d *Door) Shut(by record.Hash) (done func(installed bool), err error) {
-	if err := d.place.shut(by); err != nil {
+	return d.shut(waiter{by, false})
+}
+
+// ShutOwn is Shut for the node's own try, which has a mark of its own beside that of another install of the
+// same authority (C80).
+func (d *Door) ShutOwn(by record.Hash) (done func(installed bool), err error) {
+	return d.shut(waiter{by, true})
+}
+
+func (d *Door) shut(w waiter) (done func(installed bool), err error) {
+	if err := d.place.shut(w); err != nil {
 		return nil, err
 	}
 	return func(installed bool) {

@@ -185,12 +185,25 @@ func (r *Replication) Authorizer() *authz.Authorizer { return r.auth }
 // is stopped first, and Install waits for it to end (authorityLease); calls
 // that wait together install in any order.
 func (r *Replication) Install(authority record.NormalAuthority) error {
-	done, err := r.lease.change(context.Background())
+	return r.install(context.Background(), authority)
+}
+
+// ownTry in a context says that the install is the node's own try, which waits at the door to the takeover
+// steps under a mark of its own (C80).
+type ownTry struct{}
+
+// installOwn is Install for that try.
+func (r *Replication) installOwn(authority record.NormalAuthority) error {
+	return r.install(context.WithValue(context.Background(), ownTry{}, true), authority)
+}
+
+func (r *Replication) install(ctx context.Context, authority record.NormalAuthority) error {
+	done, err := r.lease.change(ctx)
 	if err != nil {
 		return err
 	}
 	defer done()
-	_, err = r.installChanging(context.Background(), authority)
+	_, err = r.installChanging(ctx, authority)
 	return err
 }
 

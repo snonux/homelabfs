@@ -157,18 +157,22 @@ func TestNobodyGoesRoundTheDoor(t *testing.T) {
 		"internal/emergency/hostreg/boot.go Install: Install of auth",
 		node + "node.go installAtStart: Install of repl",
 		node + "node.go startReplication: before of r",
-		node + "replication.go Install: installChanging",
+		node + "replication.go Install: install of r",
+		node + "replication.go install: installChanging",
 		node + "replication.go installChanging: before of r",
 		node + "replication.go installChanging: replaceLocked",
+		node + "replication.go installOwn: install of r",
 		node + "replication.go replaceLocked: Install of auth",
 		node + "serve.go InstallAuthority: Install of repl",
 		node + "stopped_gates.go beforeInstall: door.GiveUp",
+		node + "stopped_gates.go beforeInstall: door.GiveUpOwn",
 		node + "stopped_gates.go beforeInstall: door.Shut",
+		node + "stopped_gates.go beforeInstall: door.ShutOwn",
 		node + "stopped_gates.go held: participant.Look",
 		node + "takeover_start.go EndSteps: door.End",
-		node + "takeover_start.go installOrHold: Install of repl",
-		node + "takeover_start.go installOrHold: door.GiveUp", // its own mark only
-		node + "takeover_start.go installOrHold: door.Shut",   // to leave a mark; it opens again at once
+		node + "takeover_start.go installOrHold: door.GiveUpOwn", // its own mark only
+		node + "takeover_start.go installOrHold: door.ShutOwn",   // to leave a mark; it opens again at once
+		node + "takeover_start.go installOrHold: installOwn of repl",
 		node + "takeover_start.go knowClosure: door.Open",
 		node + "takeover_start.go startTakeover: door",
 		node + "takeover_start.go startTakeover: door.KeepMarks",
@@ -273,8 +277,8 @@ func doorUsers(name, path string) ([]string, error) {
 				add(what)
 			case what == "before" && (from == "r" || from == "repl") && !strings.HasSuffix(name, "/client_checkpoint_streams.go"): // where r is a reader
 				add("before of " + from)
-			case what == "Install" && from == "repl":
-				add("Install of " + from)
+			case (what == "Install" || what == "install" || what == "installOwn") && (from == "repl" || from == "r"):
+				add(what + " of " + from)
 			}
 			return true
 		})

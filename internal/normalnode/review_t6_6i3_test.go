@@ -35,10 +35,10 @@ func (h *heldNode) besideTheGate(n *Node, r participant.Request, what func()) er
 	return err
 }
 
-// Finding 77. There is one mark for each authority, but two ways to install it: the node's own try, and an I3.
-// The I3 waits beside a step. The try of the node, which only cannot reach etcd, takes the mark of both back,
-// so the next ask goes before the I3, which would have got in.
-func TestReviewT66i3ShowsATryThatTakesTheMarkOfAnI3(t *testing.T) {
+// Finding 77, cured (C80). There are two ways to install an authority, the node's own try and an I3, and each has
+// a mark of its own. The I3 waits beside a step. The try of the node, which only cannot reach etcd, takes back
+// none but its own, so the I3 still goes before the next ask.
+func TestReviewT66i3ATryLeavesTheMarkOfAnI3(t *testing.T) {
 	for _, tries := range []bool{false, true} {
 		h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
 		n := h.promisable()
@@ -56,8 +56,8 @@ func TestReviewT66i3ShowsATryThatTakesTheMarkOfAnI3(t *testing.T) {
 			}
 		}
 		_, err := askDoor(t.Context(), h.steps(n), other)
-		if out := errors.Is(err, participant.ErrInstalling); out == tries {
-			t.Fatalf("CURED? tries %v: the ask is told %v; turn this test round", tries, err)
+		if out := errors.Is(err, participant.ErrInstalling); !out {
+			t.Fatalf("tries %v: the ask is told %v", tries, err)
 		}
 		if err := n.repl.Install(h.auth); err != nil {
 			t.Fatalf("the I3 would not have got in: %v", err)
