@@ -95,6 +95,10 @@ pass are at least `min(BusyInterval, Pass / pieces)` apart, also on an idle volu
 (100 ms by default up to about 190 MiB of journal). The delay goes evenly into
 the time left. Only what does not fit there makes the pass end later: a process that
 stood still for a time adds at most that time to the bound above.
+Every wait also ends a little late, by the machine's timer, and the next one counts
+from there. Where `Pass / pieces` is at or below `BusyInterval` no slack takes that up,
+so it adds one such delay for each piece: with 1 ms, 303 s instead of 300 s for an idle
+journal of 190 MiB.
 
 The share's cost under steady load is a fixed rate, not a fraction of
 history: at most one 64 KiB read and SHA-256 per 100 ms (640 KiB/s), on the
