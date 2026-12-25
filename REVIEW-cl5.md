@@ -157,7 +157,7 @@ The changed tests of `internal/daemoncli` took 259 s of the 280 s that the set g
 # Part 3: cl5-l1, 56af2482
 
 **What:** third look, at the cure of L1 to L3, from b5e1dd4c, 2026-12-25. **Verdict: PASS with conditions.** L1 as it was found is cured, and the branch is safer than what it is merged into in every case that I tried. But the proof can be false (M1), and then a secured frame is still cut.
-**Tests:** branch `cl5-review-3-tests`, 3154fca4, from 56af2482: `internal/daemoncli/cl5_review_3_test.go`. `TestRcl5cM<N>_*` are findings and red, the other `TestRcl5c*` are guards. No product code changed.
+**Tests:** branch `cl5-review-3-tests`, 14639c78, from 56af2482: `internal/daemoncli/cl5_review_3_test.go`. `TestRcl5cM<N>_*` are findings and red, the other `TestRcl5c*` are guards. No product code changed.
 
 ## Conditions of part 3
 
@@ -207,3 +207,10 @@ By a run as a user that is not root: a mark whose *file* cannot be read gives th
 - **Older builds:** real binaries of af8560b3 (main) and b5e1dd4c. Their witness is refused for its format, and they refuse the new one. The code that writes a daemon's notes is the same in all three, so their notes count as today's do, with M1.
 - **Clocks:** no time goes into the proof. The rule compares names and notes alone.
 - **Right repairs, with the real daemons:** a cluster that lost nothing repairs on each node; two nodes that are new and have no copy are witnesses as before. After a noted loss of B, B's own later journals are repaired, and A's are too **once A wrote a `NormalFrontier` about B's new journal**. So daemons do write the proof, which the spec has as not shown. It came after 0 to 6 more frames of B. In one round of an earlier run it did not come within 20 s and 40 frames, and I did not look for the reason; the journal is refused then, which is safe. By reading, a journal that A had open at B's loss can prove itself the same way later.
+
+## Runs of part 3
+
+- ext4 as root, btrfs as a user that is not root, and `-race` (there one of the four parts of the histories): the same results, no data race. The numbers of the histories are of the long run, `HFS_CL5_LONG=1`; by default each part has three histories instead of eight, and still finds L1 with the old rule.
+- The packages that use a changed package only in their tests, once and without `-race`: `replication/receiver` (234 s), `replication/sequencer` (434 s) and `retention` (44 s) pass. `normalnode` reached my limit of 1700 s, beside other runs, at test 1114 of 1117, with no failure up to there; the last four and the six that run in parallel then passed on their own.
+- Quick set against af8560b3, twice (3154fca4 and 14639c78): **red, by time**. All steps pass but "changed tests internal/daemoncli", which was stopped at its 280 s. The same tests alone on the machine take 205 s, and only the four tests of M1 to M3 are red.
+  Of these 205 s, `TestCl5K1AllOrders` takes 98 s and `TestCl5L1AllOrders` 70 s, and mine some 19 s. So the branch itself is close to the limit on a busy machine. I would make those two smaller in the quick set before the merge; that is advice, not a condition.
