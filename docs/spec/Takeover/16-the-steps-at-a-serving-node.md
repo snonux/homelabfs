@@ -103,6 +103,7 @@ Two texts have to stand before 6i is merged, and they do: [no older build](12-pa
 | C76 | An opening of the client that hangs is told by each read that fails, as long as it lasts | [An ask and its time](#an-ask-and-its-time) | 6i-2b |
 | C77 | A step has its own copy of the request | [there](#an-ask-and-its-time), point 3 | 6i-3, a commit of its own |
 | C78 | The end of the daemon has a limit beside a hanging write of its own too | [there](#an-ask-and-its-time), point 6; [part 15](15-the-status-of-a-takeover.md#why-a-node-holds) | 6i-3, a commit of its own |
+| C81 | **Text:** a controller waits before it repeats, after `BUSY` too | [part 12](12-participant-messages.md#one-request-at-a-time) | 6i-4, a commit of its own |
 
 ## The cut
 

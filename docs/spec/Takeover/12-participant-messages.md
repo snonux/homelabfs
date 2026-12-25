@@ -216,7 +216,7 @@ A node works on one request at a time, over all attempts and sessions. The place
 - **At the limit,** or when the session ends, the node stops waiting for etcd and for admitted work ([part 16](16-the-steps-at-a-serving-node.md#an-ask-and-its-time); built with 6i-2b). If the session is there it says `NOT_YET(work)` or `NOT_YET(coordination)`. A **sync** that has begun is never abandoned: it ends, and if the
   answer is then complete it is stored for the repeat. Until that sync has ended the place is not free, and others get `BUSY`. Admitted work does not hold the place: one write that is stuck must not keep the node from every other attempt. The real `Ledger` keeps the same rule for its syncs. What was stopped stays stopped.
 - **`BUSY`** is said at once; nothing queues. The connection is read while a request runs, so a second ask gets its `BUSY`. One asker has one ask open per node.
-- **Repeats** wait from 1 s, doubling to 30 s, each with some chance in it, so that two askers do not keep step. The asker takes no reply within the full read timeout as uncertainty, closes the session and repeats on a new one.
+- **Repeats wait** (C81): from 1 s after the reply or the lost session, doubling to 30 s, each with some chance in it, so that two askers do not keep step. **That holds after `BUSY` above all:** it comes at once, so an asker without a pause would ask as fast as the network lets it for as long as a disk hangs. It also gives an install that waits its turn. `BUSY` never ends an attempt, however often it comes. The asker takes no reply within the full read timeout as uncertainty, closes the session and repeats on a new one.
 - **Two attempts at once** thus come in turn. Which one wins is decided by etcd (`D2`) and by the order of the promises, never by who got the place.
 
 ## The takeover session
@@ -336,7 +336,7 @@ How the next attempt is started, and that the command names these costs, is T9.
 | --- | --- |
 | an answer | checks it against its own request (`ReadResponse`), syncs it in its log, and never replaces the first one |
 | no reply, a lost session | knows nothing. Repeats the identical request. **Never** a close, never a no |
-| `BUSY`, `NOT_YET` | repeats, shows since when, and with which last error |
+| `BUSY`, `NOT_YET` | repeats [after a pause of 1 s or more](#one-request-at-a-time), shows since when, and with which last error |
 | `NEVER`, `SUPERSEDED`, `CONFLICT` | ends or holds the attempt as above. From then on the attempt **closes nothing more**, not by an answer and not by exclusion, and never completes `C4` |
 | `PERSON` | holds. Asks for no stop of the guest because of it |
 | `OTHER_LAUNCH` | leaves the old launch to `C3` |
