@@ -30,6 +30,7 @@ type reporter struct {
 
 	mu     sync.Mutex
 	state  string
+	spent  bool // the one automatic restart after a kill is used
 	wake   chan struct{}
 	quit   chan struct{}
 	ended  chan struct{}
@@ -77,12 +78,12 @@ func (r *reporter) run() {
 
 func (r *reporter) write() {
 	r.mu.Lock()
-	state := r.state
+	state, spent := r.state, r.spent
 	r.mu.Unlock()
 	if state == "" {
 		return
 	}
-	body, err := metrics.Supervisor(r.node, r.volume, state, time.Now())
+	body, err := metrics.Supervisor(r.node, r.volume, state, spent, time.Now())
 	if err == nil {
 		err = checkPath(r.dir, false)
 	}
@@ -115,6 +116,21 @@ func (r *reporter) set(state string) {
 	r.mu.Lock()
 	r.state = state
 	r.mu.Unlock()
+	r.awake()
+}
+
+// setSpent is for a kill that the state does not show: it is serving again.
+func (r *reporter) setSpent(spent bool) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.spent = spent
+	r.mu.Unlock()
+	r.awake()
+}
+
+func (r *reporter) awake() {
 	select {
 	case r.wake <- struct{}{}:
 	default: // a write that has not begun will see it

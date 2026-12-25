@@ -129,6 +129,16 @@ func TestMergeRejectsBadReplies(t *testing.T) {
 		{"bridge family", Reply{Volume: v3, Exposition: upReply(upHelp, "gauge", vl,
 			"# HELP "+famScrapeSuccess+" "+ssHelp+"\n# TYPE "+famScrapeSuccess+" gauge\n"+famScrapeSuccess+vl+" 1\n")}, FaultBridgeFamily},
 	}
+	for _, fam := range []string{famSupervisorState, famSupervisorUpdate, famSupervisorSpent} {
+		if _, ok := catalogIndex[fam]; ok {
+			t.Errorf("%s is in the daemon's catalog", fam)
+		}
+		cases = append(cases, struct {
+			name  string
+			bad   Reply
+			fault Fault
+		}{fam, Reply{Volume: v3, Exposition: upReply(upHelp, "gauge", vl, "# HELP "+fam+" x\n# TYPE "+fam+" gauge\n"+fam+vl+" 1\n")}, FaultBridgeFamily})
+	}
 	for _, c := range cases {
 		checkRejected(t, c.name, good, c.bad, c.fault)
 	}

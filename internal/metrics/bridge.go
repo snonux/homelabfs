@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -30,7 +31,7 @@ type Fault uint8
 const (
 	FaultCall         Fault = iota + 1 // the metrics call failed or missed its deadline
 	FaultMalformed                     // the exposition does not parse strictly
-	FaultBridgeFamily                  // a bridge-owned family appears in the reply
+	FaultBridgeFamily                  // a family of the bridge or of the export supervisor appears in the reply
 	FaultHelpType                      // HELP or TYPE differs from the first accepted reply
 	FaultVolume                        // a sample lacks the socket's volume label
 	FaultNode                          // a sample carries a node label
@@ -50,7 +51,8 @@ func BridgeFileName(node record.UUID) string { return "homelabfs-" + node.String
 
 // Merge builds one node's textfile from the volume replies under the bridge
 // merge rules of Observability.md: each reply is parsed strictly; a reply is
-// rejected when it failed, does not parse, carries a bridge-owned family, a
+// rejected when it failed, does not parse, carries a family of the bridge or of
+// the export supervisor (supervisor.go), a
 // sample without the socket's volume label or with a node label, HELP/TYPE
 // text that differs from the first accepted reply's, or no homelabfs_up
 // sample (every daemon reply carries one, so an empty reply is rejected). Accepted samples get
@@ -115,6 +117,9 @@ func (m *merger) check(fams []Family, vol string) (Fault, string) {
 	for _, f := range fams {
 		if i, ok := catalogIndex[f.Name]; ok && catalog[i].bridge {
 			return FaultBridgeFamily, "bridge-owned family " + f.Name
+		}
+		if strings.HasPrefix(f.Name, supervisorPrefix) {
+			return FaultBridgeFamily, "the export supervisor's family " + f.Name
 		}
 		if old, ok := m.fams[f.Name]; ok && (old.Help != f.Help || old.Type != f.Type) {
 			return FaultHelpType, "HELP/TYPE of " + f.Name + " differs from an earlier reply"
