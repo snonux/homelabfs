@@ -152,24 +152,53 @@ func recoveryRefused(earlier, why error) error {
 // what they still wrote behind the look would be missing in what the new one begins from. So
 // if this refuses, no authority is installed, as after every install that fails, and the
 // refusal says so (C1): without runs a refused look leaves the node as it was.
-func (r *Replication) beginRuns(ctx context.Context, a record.NormalAuthority, hash record.Hash) (*runStart, error) {
+func (r *Replication) beginRuns(ctx context.Context, a record.NormalAuthority, hash record.Hash) (runLook, error) {
 	r.mu.Lock()
 	if r.closed || r.authority != nil && r.hash == hash {
 		r.mu.Unlock()
-		return nil, nil
+		return runLook{}, nil
 	}
 	dropped := r.dropAllLocked()
 	hooks := r.hooksLocked()
 	r.authority, r.reads, r.confirmed = nil, nil, nil
 	r.auth.Uninstall()
 	r.resetRolesLocked(record.Hash{})
+	look := runLook{generation: r.generation} // behind the release: nothing writes from here on
 	r.mu.Unlock()
 	notify(hooks, dropped)
-	begins, err := r.roles.begin(ctx, a)
-	if err != nil {
-		return nil, fmt.Errorf("%w. The roles of the authority before went first, so this node has no authority now and serves nothing", err)
+	var err error
+	if look.begins, err = r.roles.begin(ctx, a); err != nil {
+		return runLook{}, fmt.Errorf("%w. The roles of the authority before went first, so this node has no authority now and serves nothing", err)
 	}
-	return begins, nil
+	return look, nil
+}
+
+// runLook is what beginRuns found, and the install generation of the Replication at that
+// time. begins is nil if the authority was installed already, which keeps what it began
+// from.
+type runLook struct {
+	begins     *runStart
+	generation uint64
+}
+
+// stillHoldsLocked compares the look with what was installed since, under the lock of the
+// Replication, where the install goes on (E2 of the review of 4d-4d). The look read the
+// disk without the lock. Roles that were installed since may have written behind it, and
+// answered clients: a history without that would lose it, and no error would say so.
+//
+// Every install that gets the lock makes a new generation, so the same generation means
+// that the node had no roles in between. If the very same authority is installed now, by a
+// call beside this one, its look held by this rule, and this call is a second install of
+// it: nil, the installed one keeps what it began from. Anything else refuses, and changes
+// nothing: what is installed now stays, and the caller installs again, with a new look.
+func (l runLook) stillHoldsLocked(r *Replication, hash record.Hash) (*runStart, error) {
+	switch {
+	case r.authority != nil && r.hash == hash:
+		return nil, nil
+	case l.begins != nil && l.generation == r.generation:
+		return l.begins, nil
+	}
+	return nil, fmt.Errorf("normalnode: %w. Nothing was changed: what is installed now stays. Install this authority again, and its look is new", errOldLook)
 }
 
 // beginning is what begin found for a. It is under the lock of the Replication.

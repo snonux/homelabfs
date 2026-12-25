@@ -125,6 +125,8 @@ func TestTwoInstallsOfOneAuthorityBesideEachOther(t *testing.T) {
 	if got := w.names(); got != script[1][1] {
 		t.Fatalf("the node shows %q", got)
 	}
+	w.net.open(roleA, roleB) // an install ends the sessions
+	w.net.open(roleA, roleC)
 	if !w.work(3) {
 		t.Fatal("dark")
 	}

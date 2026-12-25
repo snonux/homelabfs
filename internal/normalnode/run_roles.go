@@ -116,11 +116,19 @@ func (r *closureRuns) stepped() {
 	}
 }
 
-// close ends the service, whose waiters hear INDETERMINATE. It takes the stream lock. The
-// caller has the Replication's lock too, so it does not wait for a cache domain that is
-// silent although its context has ended (B1).
+// close ends the gate and the service, whose waiters hear INDETERMINATE. It takes the stream
+// lock. The caller has the Replication's lock too, so it waits for no cache domain: not
+// for one that is silent in its barrier although its context has ended (B1), and not for
+// one that is silent in Clean, where a transaction waits with the stream lock (B2). The
+// gate goes first for that.
 func (r *closureRuns) close() {
-	if r != nil && r.service != nil {
+	if r == nil {
+		return
+	}
+	if r.gate != nil {
+		r.gate.Close()
+	}
+	if r.service != nil {
 		r.service.End()
 	}
 }
