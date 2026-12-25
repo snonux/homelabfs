@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -35,7 +34,7 @@ func (g *epochGrants) GetGrant(_ context.Context, v fsapi.UUID) (coord.Allocatio
 }
 
 // twoVolumes gives the node an authority over volumes 13 and 23.
-func twoVolumes(t *testing.T, g *epochGrants) *heldNode {
+func twoVolumes(t *testing.T, g promise.GrantReader) *heldNode {
 	t.Helper()
 	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
 	h.cfg.Replication.Promises.Grants = g
@@ -52,10 +51,10 @@ func twoVolumes(t *testing.T, g *epochGrants) *heldNode {
 	return h
 }
 
-// Finding 25. The floor of the first volume closes the authority. From then on completeFloor
-// asks for no other volume, calls the floor COMPLETE, and no repeat changes that: this launch
-// can never take a promise, which needs the floor of every volume.
-func TestReviewT63ShowsTheSecondVolumeIsNeverAsked(t *testing.T) {
+// Finding 25, cured. The floor of the first volume closes the authority. The other volumes are asked
+// all the same, COMPLETE is said only when all are known, and then this launch can take a promise,
+// which needs the floor of every volume.
+func TestReviewT63EveryVolumeIsAsked(t *testing.T) {
 	for name, g := range map[string]*epochGrants{
 		"both grants are above the floor":  {epoch: map[fsapi.UUID]uint64{id(13): 4, id(23): 4}},
 		"etcd goes away between two reads": {epoch: map[fsapi.UUID]uint64{id(13): 4}, away: map[fsapi.UUID]bool{id(23): true}},
@@ -64,6 +63,9 @@ func TestReviewT63ShowsTheSecondVolumeIsNeverAsked(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := twoVolumes(t, g)
 			n := h.start()
+			if got, _ := n.Held(); g.away != nil && (got.Reason != HeldClosed || got.Floor != FloorWaiting || got.WaitingSince.IsZero() || !errors.Is(got.LastRead, errAway)) {
+				t.Fatalf("one volume waits: %+v", got)
+			}
 			g.away = nil // etcd is there from now on
 			for range 20 {
 				if ok, err := n.InstallAuthority(); ok || err == nil {
@@ -77,8 +79,15 @@ func TestReviewT63ShowsTheSecondVolumeIsNeverAsked(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := n.Promises().Promise(t.Context(), h.auth, p, g); !errors.Is(err, promise.ErrIncomplete) {
-				t.Fatalf("cured: %v", err)
+			hash, err := record.NormalAuthorityHash(h.auth)
+			if err != nil {
+				t.Fatal(err)
+			}
+			second := p.Exclusions[0] // the promise names every volume
+			second.Stream.Volume, second.Stream.Generation, second.Stream.Configuration = id(23), id(24), id(25)
+			p.PredecessorAuthority, p.Exclusions = hash, append(p.Exclusions, second)
+			if r, err := n.Promises().Promise(t.Context(), h.auth, p, g); err != nil || r.Outcome != promise.Accepted {
+				t.Fatal(r, err)
 			}
 		})
 	}
@@ -151,9 +160,9 @@ func TestReviewT63ShowsAStoredGateHoldsNobody(t *testing.T) {
 	}
 }
 
-// Finding 28. An install that fails for a reason without a name is not told: the status goes on
-// with the old reason and the old error, here a wait for etcd that is over.
-func TestReviewT63ShowsAStaleReason(t *testing.T) {
+// Finding 28, cured. An install that fails for a reason without a name is told as OTHER, with its
+// error, and not as the hold of before, here a wait for etcd that is over.
+func TestReviewT63NoStaleReason(t *testing.T) {
 	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
 	h.grants.say(errAway)
 	n := h.start()
@@ -165,8 +174,8 @@ func TestReviewT63ShowsAStaleReason(t *testing.T) {
 		t.Fatal(ok, err)
 	}
 	s := n.AdminNotInstalled()
-	if s == nil || s.Reason != HeldStartupFloor || s.Floor != FloorComplete || !strings.Contains(s.Error, FloorWaiting) || strings.Contains(s.Error, broken.Error()) {
-		t.Fatalf("cured: %+v", s)
+	if s == nil || s.Reason != HeldOther || s.Floor != FloorComplete || s.Error != broken.Error() || s.LastError != "" {
+		t.Fatalf("%+v", s)
 	}
 }
 

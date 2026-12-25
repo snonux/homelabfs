@@ -401,3 +401,54 @@ func TestHeldNodeInstallsAfterAFreshRead(t *testing.T) {
 		t.Fatalf("%v, %v, %d reads", ok, err, h.grants.count())
 	}
 }
+
+// volumeGrants answers per volume with an error, or with "no grant", and counts the reads.
+type volumeGrants struct {
+	err   map[fsapi.UUID]error
+	reads map[fsapi.UUID]int
+}
+
+func (g *volumeGrants) GetGrant(_ context.Context, v fsapi.UUID) (coord.Allocation, error) {
+	g.reads[v]++
+	if err := g.err[v]; err != nil {
+		return coord.Allocation{}, err
+	}
+	return coord.Allocation{}, coord.ErrNotFound
+}
+
+// The floor of a node is that of its worst volume. A name stays also in a pass that did not come
+// to its volume, and a wait of one volume ends the pass.
+func TestHeldTellsTheWorstVolume(t *testing.T) {
+	damaged, denied := errors.New("damaged"), fmt.Errorf("%w: no permission", coord.ErrDenied)
+	g := &volumeGrants{err: map[fsapi.UUID]error{id(13): damaged, id(23): denied}, reads: map[fsapi.UUID]int{}}
+	h := twoVolumes(t, nil)
+	h.cfg.Replication.Promises.Grants = g
+	n := h.start()
+	first := h.held(n, HeldStartupFloor, FloorDenied)
+	if !errors.Is(first.Err, denied) || !strings.Contains(first.Err.Error(), id(23).String()) {
+		t.Fatalf("%+v", first)
+	}
+	again := func(one, two error, floor string, last error) {
+		t.Helper()
+		g.err[id(13)], g.err[id(23)] = one, two
+		if ok, err := n.InstallAuthority(); ok || !errors.Is(err, last) {
+			t.Fatal(ok, err)
+		}
+		if now := h.held(n, HeldStartupFloor, floor); now.WaitingSince != first.WaitingSince || !errors.Is(now.LastRead, last) {
+			t.Fatalf("%+v", now)
+		}
+	}
+	again(errAway, nil, FloorDenied, errAway)
+	if g.reads[id(13)] != 2 || g.reads[id(23)] != 1 {
+		t.Fatalf("reads %v", g.reads)
+	}
+	again(damaged, nil, FloorUnreadable, damaged)
+	again(damaged, denied, FloorDenied, denied) // volume 23 was complete
+	again(errAway, nil, FloorDenied, errAway)
+	again(damaged, nil, FloorUnreadable, damaged)
+	again(nil, errAway, FloorWaiting, errAway)
+	g.err = nil
+	if ok, err := n.InstallAuthority(); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+}

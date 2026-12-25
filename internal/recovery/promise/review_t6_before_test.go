@@ -130,6 +130,15 @@ func silent(t *testing.T) string {
 
 func reader(t *testing.T, own authorityOf, quiet bool, endpoints ...string) *coord.Client {
 	t.Helper()
+	return readerWithin(t, own, quiet, 700*time.Millisecond, endpoints...)
+}
+
+// daemonRead is a daemon's bound of one read. A refusal can get lost with the connection, and the
+// library tries again after about 1 s: a test that wants its name waits as long as a daemon.
+const daemonRead = 5 * time.Second
+
+func readerWithin(t *testing.T, own authorityOf, quiet bool, within time.Duration, endpoints ...string) *coord.Client {
+	t.Helper()
 	dir := t.TempDir()
 	c, k := own.issue(t)
 	for name, b := range map[string][]byte{"ca": own.pem, "cert": c, "key": k} {
@@ -138,7 +147,7 @@ func reader(t *testing.T, own authorityOf, quiet bool, endpoints ...string) *coo
 		}
 	}
 	client, err := coord.NewEtcd(t.Context(), coord.EtcdConfig{Cluster: fsapi.UUID(cfg.Cluster), Capability: coord.Daemon, Endpoints: endpoints, Quiet: quiet,
-		CAFile: filepath.Join(dir, "ca"), CertFile: filepath.Join(dir, "cert"), KeyFile: filepath.Join(dir, "key"), DialTimeout: 700 * time.Millisecond, RequestTimeout: 700 * time.Millisecond})
+		CAFile: filepath.Join(dir, "ca"), CertFile: filepath.Join(dir, "cert"), KeyFile: filepath.Join(dir, "key"), DialTimeout: within, RequestTimeout: within})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,6 +183,9 @@ func TestReviewT6ARefusedCertificateHasItsName(t *testing.T) {
 			t.Parallel()
 			for _, quiet := range []bool{true, false} {
 				client := reader(t, own, quiet, c.endpoints...)
+				if c.named && quiet { // a name must be there; that it is missing elsewhere shows as soon
+					client = readerWithin(t, own, quiet, daemonRead, c.endpoints...)
+				}
 				st, err := startupError(t, client)
 				if named := errors.Is(err, ErrGrantDenied); st != StartupWaiting || named != (c.named && quiet) || err != nil != named {
 					t.Errorf("quiet %v: Startup %d, %v", quiet, st, err)

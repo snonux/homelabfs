@@ -78,12 +78,14 @@ on: it installs nothing, serves nothing and offers nothing, and `replication-lag
   readable, or of another cluster), `CLOSED` (by the promise floor), `RETIRED`,
   `QUARANTINED`, `STORE_FAILED`, `FOREIGN_GENERATION`, `EARLIER_DATA`, `STARTUP_FLOOR`,
   `EMERGENCY`, `OTHER`; `error` has the text. What the disk alone closes is told while etcd
-  is away. If several hold, `error` has all of them. The log has it too, as before.
+  is away. If several hold, the log has all of them; `error` is cut at 120 bytes. `OTHER` is
+  an install that failed for a cause without a name here; `error` has it.
 - **`floor`**, the [startup floor](Takeover/07-rc09-rc12-rc01-promise-store.md) (P3): `UNKNOWN`, `COMPLETE`,
   `RECOVERY_ONLY`, `REFUSED` (by the store), `WAITING(coordination)`,
   `NEEDS_OPERATOR(coordination-denied)` or `NEEDS_OPERATOR(coordination-unreadable)`. The
   last two stay until a read is answered. It is completed also under another `reason`:
   a node takes no promise before. Unlike without the key, that is so over earlier data too.
+  Every volume of the authority is asked, and the worst one is told: `COMPLETE` means all.
 - **`waiting_since`**, `waiting_seconds` (monotonic clock, of this launch) and `last_error`:
   while no grant read is answered. No list of etcd's replies is complete, so a wait that is
   long needs a person, whatever its name. No time changes a name.
