@@ -482,6 +482,33 @@ func TestReviewWhatARestartedNodeReadsFromACopy(t *testing.T) {
 	if end >= w.own(roleC).Next()-1 {
 		t.Fatalf("B has all of C: %d", end)
 	}
+	// Two frames that A never wrote stand in B's copy of A's stream, behind all that A sent: a
+	// checkpoint of A about C's stream that ends beyond B's copy of it, and one of another
+	// lifetime of A that ends within it. Neither may be what B takes.
+	refs := map[uint64]record.NormalRef{}
+	if err := segment.ScanOriginSource(t.Context(), w.disks[roleC].Simulator, s, trimLimits, func(ref record.NormalRef, _ []byte) error {
+		refs[ref.Sequence] = ref
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ofA := w.own(roleA).Stream()
+	next := b.current().receiver.Status(ofA).Through + 1
+	planted := map[string]receiver.Action{}
+	rep, err := b.current().receiver.Ingest(t.Context(), a.Node, lookCheckpoint(t, ofA, next, a, s, refs[end+1]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	planted["beyond the copy"] = rep.Action
+	other := a
+	other.Incarnation = id(98)
+	if rep, err = b.current().receiver.Ingest(t.Context(), a.Node, lookCheckpoint(t, ofA, next+1, other, s, refs[end])); err == nil {
+		planted["of another lifetime"] = rep.Action
+	}
+	t.Logf("planted in B's copy of A's stream: %v (%v); the copy of C's stream ends at %d", planted, err, end)
+	if planted["beyond the copy"] != receiver.Appended {
+		t.Fatalf("the frame beyond the copy was not taken: %v", planted)
+	}
 	inCopy := map[record.NormalRef]bool{}
 	src, err := b.current().receiver.Copy(w.own(roleA).Stream())
 	if err != nil {
