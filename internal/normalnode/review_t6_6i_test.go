@@ -13,9 +13,9 @@ import (
 // Review of the text of T6 slice 6i (docs/spec/Takeover/16-the-steps-at-a-serving-node.md, 4fb885cc). Each
 // test shows what the code does today where a rule of that part decides. It passes while that is so.
 
-// Part 16: an install that finds a step running is refused and does not wait itself. Today it waits: its first look
-// at the stored answers takes the lock that the step holds over its syncs, and it comes before the door.
-func TestReviewT66iShowsAnInstallThatWaitsForTheDisk(t *testing.T) {
+// Finding 67, cured with C69 and turned round: an install does not wait for a step at a disk that hangs. Its first
+// look at the stored answers took the lock that the step holds over its syncs, before it came to the door.
+func TestReviewT66iAnInstallWaitsForNoDisk(t *testing.T) {
 	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
 	h.grants.say(errAway)
 	n := h.start()
@@ -29,24 +29,35 @@ func TestReviewT66iShowsAnInstallThatWaitsForTheDisk(t *testing.T) {
 		asked <- err
 	}()
 	<-root.hangs
-	if _, err := n.takeover.door.Shut(); !errors.Is(err, participant.ErrAsked) {
-		t.Fatal(err) // the door itself does not wait
+	for _, err := range []error{h.triedAtOnce(n), n.repl.Install(h.auth)} {
+		if !errors.Is(err, participant.ErrGatesStopped) {
+			t.Fatal(err) // it is stopped already, whether its answer gets stored or not
+		}
 	}
-	tried := make(chan error, 1)
-	go func() { _, err := n.InstallAuthority(); tried <- err }()
-	select {
-	case err := <-tried:
-		t.Errorf("CURED? the install came back with %v; turn this test round", err)
-		tried <- err
-	case <-time.After(300 * time.Millisecond):
+	if err := n.repl.Install(successorOf(h)); !errors.Is(err, participant.ErrAsked) {
+		t.Fatal(err) // nothing stopped that one, and a step runs
 	}
 	close(root.let)
 	if err := <-asked; err != nil {
 		t.Fatal(err)
 	}
-	if err := <-tried; !errors.Is(err, participant.ErrGatesStopped) {
+	if err := h.triedAtOnce(n); !errors.Is(err, participant.ErrGatesStopped) || errors.Is(err, participant.ErrGatesUnanswered) {
 		t.Fatal(err)
 	}
+}
+
+// triedAtOnce is a try of InstallAuthority that may wait for no step.
+func (h *heldNode) triedAtOnce(n *Node) error {
+	h.t.Helper()
+	tried := make(chan error, 1)
+	go func() { _, err := n.InstallAuthority(); tried <- err }()
+	select {
+	case err := <-tried:
+		return err
+	case <-time.After(gcWait / 6):
+		h.t.Fatal("the install waits for the step")
+	}
+	panic("unreachable")
 }
 
 // Finding 66, cured with C67 and turned round: no step begins after the end of its ask. The controller has

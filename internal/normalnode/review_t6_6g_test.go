@@ -449,7 +449,7 @@ func TestReviewT66gAStepEndsWithItsRequest(t *testing.T) {
 		}
 		<-stuck
 		for end := time.Now().Add(gcWait); ; time.Sleep(time.Millisecond) {
-			if reopen, err := door.Shut(); err == nil {
+			if reopen, err := door.Shut(record.Hash{}); err == nil {
 				reopen(false)
 				break
 			} else if time.Now().After(end) {

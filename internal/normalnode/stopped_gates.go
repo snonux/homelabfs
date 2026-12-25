@@ -53,10 +53,25 @@ func (g *answeredGates) held(ctx context.Context, cluster, node record.UUID, aut
 // door to the takeover steps first and looks for a stopped gate then, so no ask is answered
 // between the look and the install (C28). done opens the door again: without steps if an
 // authority was installed.
+//
+// It waits for no step (C69). One that runs refuses the install, which then goes before the next
+// asks (C39), but not if it has no chance anyway: it keeps nobody out for that.
 func (n *Node) beforeInstall(ctx context.Context, a record.NormalAuthority) (done func(installed bool), err error) {
 	done = func(bool) {}
 	if t := n.takeover; t != nil {
-		reopen, err := t.door.Shut()
+		by, err := record.NormalAuthorityHash(a)
+		if err != nil {
+			return nil, err
+		}
+		if err := n.refuseStoppedGates(ctx, a); err != nil {
+			t.door.GiveUp(by)
+			return nil, err
+		}
+		if n.promises.Closed(a) != nil {
+			t.door.GiveUp(by)
+			by = record.Hash{}
+		}
+		reopen, err := t.door.Shut(by)
 		if err != nil {
 			return nil, err
 		}

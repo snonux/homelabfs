@@ -215,7 +215,7 @@ func TestEveryReasonSaysWhatEndsIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	all := []string{HeldNoAuthority, HeldFile, HeldClosed, HeldGates, HeldUnanswered, HeldAnswer, HeldAsked, HeldRetired, HeldQuarantined, HeldStoreFailed, HeldGeneration, HeldEarlierData, HeldStartupFloor, HeldEmergency, HeldOther}
+	all := []string{HeldNoAuthority, HeldFile, HeldClosed, HeldGates, HeldUnanswered, HeldAnswer, HeldAsked, HeldInstalling, HeldRetired, HeldQuarantined, HeldStoreFailed, HeldGeneration, HeldEarlierData, HeldStartupFloor, HeldEmergency, HeldOther}
 	helps := []string{HeldUnanswered, HeldAnswer, HeldQuarantined, HeldStoreFailed, HeldEmergency}
 	for _, reason := range all {
 		if !strings.Contains(string(doc), "\n| `"+reason+"` | ") {

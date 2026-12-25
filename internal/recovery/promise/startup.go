@@ -36,7 +36,22 @@ const (
 // stays in Unread and in ErrIncomplete until a read is answered. The grant read
 // runs without the store lock; the floor checks are repeated after it.
 func (s *Store) Startup(ctx context.Context, l Lineage, stream []record.TransitionPromise, grants GrantReader) (StartupState, error) {
-	s.mu.Lock()
+	return s.startup(ctx, l, stream, grants, func() bool { s.mu.Lock(); return true })
+}
+
+// ErrWriting: another call has the store, most likely over a sync, and TryStartup does not wait.
+var ErrWriting = errors.New("promise: the store is being written")
+
+// TryStartup is Startup for a caller that waits for no other write (C69). It is ErrWriting where Startup
+// would wait, and may be called again; a grant that it read is lost then.
+func (s *Store) TryStartup(ctx context.Context, l Lineage, stream []record.TransitionPromise, grants GrantReader) (StartupState, error) {
+	return s.startup(ctx, l, stream, grants, s.mu.TryLock)
+}
+
+func (s *Store) startup(ctx context.Context, l Lineage, stream []record.TransitionPromise, grants GrantReader, lock func() bool) (StartupState, error) {
+	if !lock() {
+		return StartupWaiting, ErrWriting
+	}
 	_, st, err := s.startupCheckLocked(l, stream)
 	s.mu.Unlock()
 	if st != 0 || err != nil {
@@ -48,7 +63,9 @@ func (s *Store) Startup(ctx context.Context, l Lineage, stream []record.Transiti
 	a, err := grants.GetGrant(ctx, l.Volume)
 	missing := errors.Is(err, coord.ErrNotFound)
 	waiting, unread := err != nil && !missing, grantError(l.Volume, err)
-	s.mu.Lock()
+	if !lock() {
+		return StartupWaiting, ErrWriting
+	}
 	defer s.mu.Unlock()
 	v, st, err := s.startupCheckLocked(l, stream)
 	if st != 0 || err != nil {

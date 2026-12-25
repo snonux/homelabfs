@@ -39,7 +39,7 @@ func within[T any](t *testing.T, what string, f func() T) T {
 func (d *Door) ended(t *testing.T) {
 	t.Helper()
 	for end := time.Now().Add(patience); ; time.Sleep(time.Millisecond) {
-		if done, err := d.Shut(); err == nil {
+		if done, err := d.Shut(record.Hash{}); err == nil {
 			done(false)
 			return
 		}
@@ -92,7 +92,7 @@ func TestADiskThatHangsHoldsNoAsker(t *testing.T) {
 			if d.open() != 0 {
 				t.Fatalf("step %d, call %d: rights are open", step, at)
 			}
-			if _, err := door.Shut(); !errors.Is(err, ErrAsked) {
+			if _, err := door.Shut(record.Hash{}); !errors.Is(err, ErrAsked) {
 				t.Fatalf("step %d, call %d: an install beside it: %v", step, at, err)
 			}
 			if err := door.Open(Config{}, noEmergency); !errors.Is(err, ErrAsked) || door.node != d.node {
@@ -389,7 +389,7 @@ func TestAsksInstallsAndTheEnd(t *testing.T) {
 		}
 	}
 	loop(func() {
-		if done, err := door.Shut(); err == nil {
+		if done, err := door.Shut(record.Hash{}); err == nil {
 			if running.Load() != 0 {
 				t.Error("an install beside a step")
 			}

@@ -421,7 +421,7 @@ func TestReviewT66dTogether(t *testing.T) {
 		wg.Go(func() {
 			for n := range 200 {
 				resp, err := door.Ask(t.Context(), from, attemptAt(t, 40, fourSteps[(n+i)%4], self, counter))
-				if from != owner && (err == nil || resp.Answer != nil) || from == owner && err != nil && !errors.Is(err, ErrInstalling) {
+				if from != owner && (err == nil || resp.Answer != nil) || from == owner && err != nil && !errors.Is(err, ErrInstalling) && !errors.Is(err, ErrBusy) { // at once since 6i-3
 					t.Errorf("%v: %v", from, err)
 				}
 			}
@@ -429,7 +429,7 @@ func TestReviewT66dTogether(t *testing.T) {
 	}
 	wg.Go(func() {
 		for range 200 {
-			if done, err := door.Shut(); err == nil {
+			if done, err := door.Shut(record.Hash{}); err == nil {
 				done(false)
 			}
 		}

@@ -206,11 +206,15 @@ func TestAnAskerWithoutTheRightLearnsNothing(t *testing.T) {
 		"fresh":    func(*testing.T, *faultFS, *daemon, *Door, Request) {},
 		"no steps": func(_ *testing.T, _ *faultFS, _ *daemon, door *Door, _ Request) { door.node = nil },
 		"installing": func(t *testing.T, _ *faultFS, _ *daemon, door *Door, _ Request) {
-			if _, err := door.Shut(); err != nil {
+			if _, err := door.Shut(record.Hash{}); err != nil {
 				t.Fatal(err)
 			}
 		},
-		"busy": func(_ *testing.T, _ *faultFS, d *daemon, _ *Door, _ Request) { d.node.busy <- struct{}{} },
+		"busy": func(t *testing.T, _ *faultFS, _ *daemon, door *Door, r Request) {
+			if _, err := door.place.enter(r.Key); err != nil {
+				t.Fatal(err)
+			}
+		},
 		"answered": func(t *testing.T, _ *faultFS, _ *daemon, door *Door, r Request) {
 			if _, err := askDoor(t, door, r); err != nil {
 				t.Fatal(err)

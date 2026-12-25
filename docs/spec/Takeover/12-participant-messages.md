@@ -143,7 +143,7 @@ In this order. All before 10 has no effect.
 9. The rest of the [comparison](#who-may-ask): trigger, predecessors, members, counters, reservations. Then the door is asked once more for an emergency, as etcd was read meanwhile.
 10. The rights under all named predecessors stop. The step runs. The answer is stored and synced, then sent.
 
-The node waits at 4 today, until the asker's time ends; `BUSY` at once comes with slice 6i-3. The closure in the header is compared after 3, [and not at 1](16-the-steps-at-a-serving-node.md#the-session-at-the-node).
+At 4 it does not wait: `BUSY` comes at once, also [while an install waits](16-the-steps-at-a-serving-node.md#the-place-and-who-goes-first). The closure in the header is compared after 3, [and not at 1](16-the-steps-at-a-serving-node.md#the-session-at-the-node).
 
 ## The registry revision
 
@@ -287,7 +287,7 @@ Slice 6b. Every ask goes to the steps through one door, `participant.Door`, whoe
    The mode is asked again before the first effect and before an answer goes out. A step that an emergency overtakes ends, and its answer is kept and not given. A node without the boot gate knows of no emergency; it serves in one, and answers too.
    **An emergency that begins while the daemon runs is not seen yet (C40):** the gate of the daemon gets its policy once, at the start, so the door stays open until the next start, as the gate does for normal frames. [Slice 6j](13-building-the-messages.md#the-slices-of-step-6) ends that before a daemon answers any ask.
 2. **An install shuts the door** (C28). Every way to an authority shuts it first, a transition too, then looks for a [stored answer](#a-stored-answer-holds-the-node), and only then installs. An ask in that time is refused before any look at the node: `BUSY`, with the install in `Detail`.
-   The other way round, an ask that runs keeps the install out. Neither waits for the other: the install is tried again, and the node says `BEING_ASKED`.
+   The other way round, an ask that runs keeps the install out. Neither waits for the other: the node says `BEING_ASKED`, the install is tried again, and until then it [goes before every new ask](16-the-steps-at-a-serving-node.md#the-place-and-who-goes-first) (C39).
 3. **A node with an authority has no steps** until [slices 6i-5b and 6i-6](16-the-steps-at-a-serving-node.md#the-door-of-a-serving-node): `PERSON(other)`. After an install the steps are gone; after one that failed they are there again.
    The door gets steps only if no authority is installed, and that is looked at under the lock that every install holds (C38): an install that failed may end after a transition put another authority in place.
 
