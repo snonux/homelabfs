@@ -2,7 +2,7 @@
 
 What a node with `all_origin_takeover` shows a person of a takeover, and what that person does (task `ad5`, T6 slice 6h; C15, C30, C41, C43, C46, C49, C55, C60). Read it before changing `replication-lag.not_installed` or `replication-lag.takeover`, and in an outage. *Decided 2026-12-25 under the owner's delegation; the owner may override.*
 
-**The status opens nothing, ends no attempt and starts none, and no program decides by it.** It waits for no etcd: what it says of that is what a reader in the background saw last. **It waits for no disk either, and takes no lock that is held over a sync** (C64). *With slice 6i-2;* today it takes the lock of the answer store, so while an answer is synced on a disk that hangs, `replication-lag` gives no reply, and 16 such looks take all places of the admin socket (finding 62).
+**The status opens nothing, ends no attempt and starts none, and no program decides by it.** It waits for no etcd: what it says of that is what a reader in the background saw last. **Nor does it wait for an answer that is being stored** (C64). *With slice 6i-2b;* today it takes the lock of the answer store, so while an answer is synced on a disk that hangs, `replication-lag` gives no reply, and 16 such looks take all places of the admin socket (finding 62). **It can still wait for an install** (C68): that holds the lock of the installed authority while it releases the old roles, and that waits for a publication that runs, so for its sync. Beside a disk that hangs there, the log is what is left.
 
 ## Why a node holds
 
@@ -15,7 +15,7 @@ What a node with `all_origin_takeover` shows a person of a takeover, and what th
 | `CLOSED` | Only a successor of this authority. No restart, no grant. Never edit or remove the promise file |
 | `RETIRED` | Only the authority that the loss record made way for |
 | `GATES_STOPPED` | The node **answered** a step, and the answer is on its disk: [only a successor](12-participant-messages.md#a-stored-answer-holds-the-node). A restart opens nothing |
-| `GATES_STOPPED_UNANSWERED` | This launch stopped the gates and **stored no answer** (C41). If the attempt goes on, its controller asks again: wait. If it is given up, **a restart of this daemon** ends it. The controller's own daemon is not restarted while its attempt runs |
+| `GATES_STOPPED_UNANSWERED` | This launch stopped the gates and **stored no answer** (C41). If the attempt goes on, its controller asks again: wait. If it is given up, **a restart of this daemon** ends it, unless the step was a `C1` or `C2`: they keep the promise first, and if that is on the disk the next start says `CLOSED` (C72). The controller's own daemon is not restarted while its attempt runs |
 | `ANSWER_UNREADABLE` | If the error says *newer format*: **the newer build again.** Nothing is broken, and no copy is put back. Else that one file from a copy that has it, never the directory, then a restart. Never remove it: that opens gates that an answer may have stopped. [What else there is](#an-answer-that-cannot-be-read) |
 | `BEING_ASKED` | Nothing. It passes |
 | `QUARANTINED` | A person looks. Keep every file of the promise store. **Only if the error calls a file damaged:** that one from a copy, then a restart. If the grant in etcd or the node's own stream contradicts the floor, every file is whole, and an older one that is put back loses a promise |
@@ -69,6 +69,16 @@ Only what this node has on its disk or in its RAM is shown. A controller whose o
 **Load:** nothing while no attempt is shown. Else, every ten seconds, one read for each reservation of each attempt shown, and one for an attempt that was not read yet; its record never changes.
 
 `takeover.restart` has [`WAITING(restart)`](14-the-rights-of-a-serving-node.md#the-transaction-service) of a stopped A with a transaction in its view, also when its service had failed before the stop (C60). Transactions are switched on by tests only.
+
+## A stopped node that serves
+
+C72. *With slice 6i-5b.* A step takes no authority away, so `not_installed` is not there, and `WAITING(sequencer-gate)` at A says only that something stopped. **So `takeover.stopped` says what a held node is told in `not_installed`:** with the reasons and the words [above](#why-a-node-holds), one of these three.
+
+| Reason | What ends it |
+| --- | --- |
+| `GATES_STOPPED` | the answer is stored: only a successor |
+| `GATES_STOPPED_UNANSWERED` | no answer is stored: wait, or a restart of this daemon if the attempt is given up; not at the node of B while A's disk cannot be read |
+| `CLOSED` | a promise is kept, whether an answer is stored or not: only a successor. *Before 6i-6* |
 
 ## What a refusal needs
 
