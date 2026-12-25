@@ -1,4 +1,4 @@
-Second look, 849fa1c6: PASS with conditions (at the end). First look, 77c9d83b: PASS with conditions: the removal goes behind a key that is off. On by default, as it is now: BLOCK
+Third look, b61413ca: PASS with conditions (at the end), none before the merge with the key off. Second look, 849fa1c6: PASS with conditions (at the end). First look, 77c9d83b: PASS with conditions: the removal goes behind a key that is off. On by default, as it is now: BLOCK
 
 # Independent review of fl5-old-workspaces 77c9d83b
 
@@ -211,3 +211,72 @@ the one to destroy.
 ## Runs
 
 Quick set on 8bb97d30 against 164e2ad9, 281 s: all passes but the changed tests, where exactly G1, G2 and G3 fail. No full suite.
+
+---
+
+# Third look: b61413ca
+
+**Verdict: PASS with conditions, none of them before the merge.** G1 to G3 are cured. **Tests:** branch `fl5-review-3-tests`, 6f72e053:
+`fl5_review_3_test.go` in `internal/daemoncli` and `internal/index`; the two `TestReviewFl5cH<N>_*` are the findings and red. Linux, with an
+imitation of ZFS at its quota: every rename and every new file refused, every unlink allowed. It stands only between the daemon and
+the markers, `LAST` and the removal; the start's own files are not refused. D3 of the second look is met (63 of 63 on FreeBSD, run by the user).
+
+## Conditions
+
+| | What | Due |
+|---|---|---|
+| E1 (H1) | The removal works on a dataset that refuses renames | before the key is on by default |
+| E2 (H2) | An index that lost a page is not taken for one that knows less, or the text names it beside the gap of question 6 | before the key is on by default |
+| D6 | ZFS with a snapshot, and one lab window | before the key is on by default |
+
+## Findings
+
+**H1. With the key, the removal cannot begin on a dataset that is really full.** Its first change is the rename to `REMOVING`, and that is
+what ZFS refuses at the quota. The unlinks that would make room are allowed, but never reached: a workspace that was free stayed, and the start was
+refused after its whole wait. So the key does not help in the very case that G1 was about. Nothing is lost, and the reserve normally leaves some room; a forced start
+or something else in the dataset can take that. A cure: if the rename is refused, first empty `data/objects`, which question 6 has compared by then, and
+try the rename again. If a kill comes in between, the index is still there and question 6 can be asked again. `TestReviewFl5cH1_*`.
+
+**H2. The reader can take an index that lost a page for a whole, older one.** Without syncs a power cut can keep the new meta page and lose others; there the
+older page lies, with a good number and a good CRC. With a quarter of the last commit's pages lost: 1,616 refused, 1,184 right, and **10 of 2,810
+read as whole but knowing less**. Then question 6 compares with an older operation and lets go what it should keep. That needs a power cut on a file system that reorders writes
+(not ZFS), a daemon that was running, and a journal that lost its end. bbolt has the same blindness, so this is no step back.
+Asking whether a receipt with the next number exists would find 5 of the 10. I would only write it down. `TestReviewFl5cH2_*`.
+
+## G1's cure
+
+With the key off, on a full dataset:
+
+- *Rename refused, unlink allowed:* three starts in a row served, each with all data, and stopped without an error. The workspaces have no marker.
+- *Unlink refused as well:* the same.
+- *Then a kill:* two kills in each case, and the next start has all data and removes nothing.
+- *There is room until the last step:* with the unlink allowed a kill leaves no marker, and the workspace stays for good, with the key later too.
+  With the unlink refused `STARTING` stays on a workspace that served. Without the key it stays. With the key it goes beside the next daemon, one life earlier than the
+  evidence of a kill should; question 6 still guards it. The text says so. ZFS allows the unlink, so I accept that.
+- *There is room again at the stop:* `STOPPED` is written, `LAST` names it, and a later start with the key removes it.
+
+With the key on the starts give the same. By reading: the marker is settled before the first command is served, so a kill in the middle of the cure costs no acknowledged write.
+
+What it costs with the key off: on a dataset that stays full each start leaves a workspace without a marker, which only a person can remove. That is right, but
+whoever turns the key on later finds that it does not free them.
+
+## The index reader
+
+- **A good one called damaged? No.** 400 commits with puts, overwrites, deletes and values over several pages: whole after each. So were 1,197 states of a
+  kill in the middle of a commit, and each gave the last commit. All keys were compared after every twentieth. An index of an older build has the same layout, as this change does not
+  touch it; one in the format before that (HFSIDX 1.0) is an error, so its workspace stays (both by reading).
+- **A damaged one called whole? Only as in H2.** For wrong bytes the CRC holds, as the author's tests show.
+- **Cost.** 197 MiB: 0.07 ms and 25 KiB of memory, with the file in the page cache; on a disk it is a handful of reads.
+- **With the key off nobody opens an old index.** I put a pipe in its place, on which an open would hang: start and stop went through. With the key on the workspace stays, and nothing hangs either.
+
+## The waiting times
+
+- 10 s in all, and 7 s before evidence goes. With a wait of 0.5 s and a removal that takes four times that, the start was refused after 0.51 s, and the evidence
+  stayed. Told to stop after 0.2 s, it ended at once. Both waits are fractions of the same limit; I did not run the real 10 s.
+- `READY_S=15` leaves 5 s for the start itself, as before.
+- By reading: "enough" adds up file lengths. With compression less comes back, so such a start waits its 10 s, is refused, and the next one takes the evidence. That is one start more, and the safe side.
+
+## Runs
+
+Quick set on 6f72e053 against d490007b (the `main` that is merged in), 215 s: all passes but the changed tests and the package `internal/index`, where exactly H1 and H2 fail.
+A run against 849fa1c6 was cut off by my own limit of 230 s, because that base also takes in all that came from `main`. No full suite.
