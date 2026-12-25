@@ -20,7 +20,8 @@ import (
 )
 
 // Attacks of the independent review of el5 (790eac20). TestReviewEl5F<N>_* are its
-// findings, settled since; TestKnownGapFL5_* are finding F2, which is open; the others are
+// findings, settled since; TestKnownGapFL5_* are finding F2, which
+// is so without the key remove_old_workspaces; the others are
 // guards.
 
 // ext4Disk is an ext4 of size bytes: unlike tmpfs it charges directories and indirect blocks.
@@ -79,8 +80,9 @@ func TestReviewEl5F1_TruncatesEatTheRoomOfTheNextStart(t *testing.T) {
 	f.startFits(fmt.Sprintf("after %d cuts by the client alone", cuts))
 }
 
-// The two known gaps of a full volume without trim (review of el5, F2). They assert what is so
-// today, and turn red when old workspaces are removed: that is task fl5, which turns them round.
+// The two known gaps of a full volume without trim (review of el5, F2). They assert what the
+// default gives. Only remove_old_workspaces removes old workspaces (task fl5; the same with the
+// key on is in internal/daemoncli, TestReviewEl5F2_AFullVolumeStartsAgainAndAgain).
 
 // Each start leaves a workspace, and the reserve has room for one. So a full volume starts once,
 // and the second start is refused.

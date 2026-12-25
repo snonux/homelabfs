@@ -48,6 +48,11 @@ type NFS struct {
 	// volume, besides what the command itself takes; below it such a command gets NO_SPACE
 	// (fsservice.Service.DiskReserve). As of the last command; absent while it is not known.
 	ReserveBytes *uint64 `json:"reserve_bytes,omitempty"`
+	// OldWorkspacesRemoved is how many workspaces of earlier starts this daemon removed, and
+	// OldWorkspacesKept how many it leaves beside its own (task fl5). Absent with trim, and
+	// until the first look at them has ended.
+	OldWorkspacesRemoved *uint64 `json:"old_workspaces_removed,omitempty"`
+	OldWorkspacesKept    *uint64 `json:"old_workspaces_kept,omitempty"`
 	// Host is what the daemon knows of its host and of itself.
 	Host *Host `json:"host,omitempty"`
 }
