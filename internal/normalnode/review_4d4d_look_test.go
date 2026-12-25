@@ -1,23 +1,36 @@
 package normalnode
 
 import (
+	"context"
 	"errors"
 	"os"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/origintxn"
+	"git.buetow.org/homelabfs/internal/sim"
 	"git.buetow.org/homelabfs/internal/transport"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // Review of r15 slice 4d-4d, first part (d43f84c9), my own attacks. Report:
 // REVIEW-r15-4d4d-look.md.
+
+// lookStep is the step of a sweep: 1 with HOMELABFS_ALL_CUTS, as in the author's sweeps (all
+// were run once for the review), else short, for the quick set.
+func lookStep(short int) int {
+	if os.Getenv("HOMELABFS_ALL_CUTS") != "" {
+		return 1
+	}
+	return short
+}
 
 // lookTraffic counts the envelopes between A and B from now on.
 func (r *runWorld) lookTraffic() func() int {
@@ -176,8 +189,9 @@ func (w *powerWorld) lookHighest(frames [][]byte) uint64 {
 // at each message of a run, its newest frame is cut off, and the successor must begin behind
 // the highest serial that B's copy speaks of, and do the client's work once.
 func TestLook4d4dTheSerialsGoOnBehindWhatOnlyBsCopyHas(t *testing.T) {
+	t.Parallel()
 	onlyB, refused, went := 0, 0, 0
-	for at := 1; ; at++ {
+	for at := 1; ; at += lookStep(24) {
 		w := newPowerWorld(t, 101, vfs.Lose)
 		w.cutAtMessage(at)
 		if w.begin() && w.work(1) {
@@ -316,10 +330,11 @@ func (w *powerWorld) lookRecover(what string) error {
 // told may be gone or changed. And the same without the loss behind it, which is damage in
 // the middle: that is refused each time.
 func TestLook4d4dAnEndCutAtEachFrameOfTheJournal(t *testing.T) {
+	t.Parallel()
 	for _, middle := range []bool{false, true} {
 		t.Run(map[bool]string{false: "the rest gone", true: "the rest there"}[middle], func(t *testing.T) {
 			went, refused, said := 0, 0, map[string]bool{}
-			for k := 0; ; k++ {
+			for k := 0; ; k += lookStep(24) {
 				w := newPowerWorld(t, 102, vfs.Lose)
 				if !w.begin() || !w.work(2) {
 					t.Fatal("dark")
@@ -328,6 +343,9 @@ func TestLook4d4dAnEndCutAtEachFrameOfTheJournal(t *testing.T) {
 				files := w.lookFrames()
 				if k >= len(files) || middle && k == len(files)-1 {
 					break
+				}
+				if k+lookStep(24) >= len(files) && !middle {
+					k = len(files) - 1 // the true end is always among them
 				}
 				w.lookEdit(files[k], func(old []byte) []byte { return old[:min(100, len(old))] })
 				if !middle {
@@ -365,6 +383,7 @@ func TestLook4d4dAnEndCutAtEachFrameOfTheJournal(t *testing.T) {
 // zeros, a byte more. B's copy is there, which opens the way for a cut-off end. If the
 // recovery goes on, nothing that the client was told may be gone.
 func TestLook4d4dADamagedFrameAtTheEnd(t *testing.T) {
+	t.Parallel()
 	for _, x := range []struct {
 		name string
 		edit func([]byte) []byte
@@ -382,6 +401,7 @@ func TestLook4d4dADamagedFrameAtTheEnd(t *testing.T) {
 		{"cut, and a wrong byte in what is left", func(b []byte) []byte { b[50] ^= 0x40; return b[:100] }},
 	} {
 		t.Run(x.name, func(t *testing.T) {
+			t.Parallel()
 			w := newPowerWorld(t, 103, vfs.Lose)
 			if !w.begin() || !w.work(2) {
 				t.Fatal("dark")
@@ -402,6 +422,7 @@ func TestLook4d4dADamagedFrameAtTheEnd(t *testing.T) {
 // launch of B, of a third node, for another node's journal, of another epoch. Each has the
 // right hash where it can. B lost its RAM with A, so no true copy exists.
 func TestLook4d4dACopyThatIsNotBsDoesNotOpenACutEnd(t *testing.T) {
+	t.Parallel()
 	type world struct {
 		*powerWorld
 		hash   record.Hash
@@ -433,6 +454,7 @@ func TestLook4d4dACopyThatIsNotBsDoesNotOpenACutEnd(t *testing.T) {
 		}},
 	} {
 		t.Run(x.name, func(t *testing.T) {
+			t.Parallel()
 			w := &world{powerWorld: newPowerWorld(t, 104, vfs.Lose)}
 			if !w.begin() || !w.work(1) {
 				t.Fatal("dark")
@@ -523,5 +545,236 @@ func TestLook4d4dBsCopyIsOlderThanAsJournal(t *testing.T) {
 	w.finish()
 	t.Logf("after the recovery: request 2 %+v, %d aborted", w.told[2], w.aborts)
 	w.cut(true) // and once more, from the disks alone
+	w.finish()
+}
+
+// B1 again, at the other word of a cache domain. The barrier no longer keeps an install
+// (TransactionService.End). But Clean, the word before a transaction, has no context, and it
+// is asked where A's stream lock is held, which the release of the roles takes under the
+// lock of the Replication. This shows what an install of another authority does while a
+// domain is silent in Clean: it reports, and fails only if the install never ends.
+func TestLook4d4dAnInstallBesideADomainThatIsSilentInClean(t *testing.T) {
+	var block atomic.Bool
+	in, answer := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	d := &lookDomain{answer: func(context.Context, int) (record.Hash, error) { return evidenceOfHold, nil }}
+	r := newRunWorldWith(t, 106, func(_ int, c *RoleConfig) {
+		c.Committed = withFile{c.Committed}
+		c.runs.domains = []runDomain{{RunDomain: RunDomain{Domain: logicalview.Domain{ID: sim.UUID(106, "domain"), Session: sim.UUID(106, "domain/session")}, Clean: func() error {
+			if block.Load() {
+				once.Do(func() { close(in) })
+				<-answer
+			}
+			return nil
+		}}, Barrier: d, Held: d.heldFor}}
+	})
+	r.net.open(roleA, roleB)
+	r.net.open(roleA, roleC)
+	if out := r.register(); out.State != fsapi.SessionReady {
+		t.Fatalf("%+v", out)
+	}
+	a, cl := r.nodes[roleA].r, r.closure()
+	block.Store(true)
+	c := r.rename(1, "one", "two")
+	driven := make(chan struct{})
+	go func() {
+		defer close(driven)
+		for i := 0; i < 50; i++ {
+			cl.drive(context.Background())
+			select {
+			case <-in:
+				return
+			default:
+				time.Sleep(time.Millisecond)
+			}
+		}
+	}()
+	select {
+	case <-in:
+	case <-driven:
+		select {
+		case <-in:
+		default:
+			t.Skip("Clean was not asked for this transaction")
+		}
+	case <-time.After(gcWait):
+		t.Fatal("neither Clean nor the end of the drive")
+	}
+	next := r.authority
+	next.RegistryRevision++
+	installed := make(chan error, 1)
+	go func() { installed <- a.Install(next) }()
+	looked := make(chan struct{})
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		_ = a.SessionReady(fsapi.UUID{}) // anything that needs the Replication's lock
+		close(looked)
+	}()
+	waited := false
+	select {
+	case err := <-installed:
+		t.Logf("the install did not wait for Clean: %v", err)
+	case <-time.After(time.Second):
+		waited = true
+		select {
+		case <-looked:
+			t.Log("the install waits for the domain that is silent in Clean; the Replication's lock is free")
+		default:
+			t.Log("the install waits for the domain that is silent in Clean, with the lock of the Replication: nothing that needs it goes on (B1, the rest of it)")
+		}
+	}
+	close(answer)
+	if waited {
+		select {
+		case err := <-installed:
+			t.Logf("after Clean answered the install ended: %v", err)
+		case <-time.After(gcWait):
+			t.Fatal("the install waits for ever behind Clean's answer")
+		}
+	}
+	<-driven
+	<-looked
+	select {
+	case <-c.Done():
+		out, err := c.Wait(t.Context())
+		if err != nil || out.State == fsapi.Committed && r.names() != "two" {
+			t.Fatalf("%+v, %v", out, err)
+		}
+		t.Logf("the one who asked heard state %v", out.State)
+	case <-time.After(time.Minute):
+		t.Fatal("the one who asked hears nothing")
+	}
+}
+
+// E1's look against an install. An install with runs looks at the disk and recovers the
+// history before it takes the lock of the Replication (beginRuns), and installs what it found
+// under the lock later. Between the two this goes: the authority before it is installed on
+// the same node, late, and a client's write is answered under it. The second install then
+// has a history without that write. With true evidence the look is refused, since the launches of the
+// first authority are not ended. With a control plane that calls them ended too early the
+// test reports whether the node itself notices that its look is old.
+func TestLook4d4dAnAuthorityThatWritesBetweenTheLookAndTheInstall(t *testing.T) {
+	w := newPowerWorld(t, 107, vfs.Lose)
+	if !w.begin() || !w.work(1) {
+		t.Fatal("dark")
+	}
+	w.cut(true)
+	one := w.authority
+	two := one
+	two.RegistryRevision++
+	two.ManifestVersion++
+	two.Volumes = slices.Clone(one.Volumes)
+	two.Volumes[0].Epoch++
+	hash, err := record.NormalAuthorityHash(two)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := w.nodes[roleA].r
+	between := false
+	a.before = func(_ context.Context, x record.NormalAuthority) (func(bool), error) {
+		if h, err := record.NormalAuthorityHash(x); err != nil || h != hash || between {
+			return func(bool) {}, err
+		}
+		between = true
+		w.lineage = w.lineage[:len(w.lineage)-1] // begin names it again
+		if !w.begin() || !w.work(2) {
+			t.Error("the first authority did not do its work")
+		}
+		return func(bool) {}, nil
+	}
+	w.lineage = append(w.lineage, one) // the control plane knows of both
+	err = a.Install(two)
+	if err != nil && !between {
+		// The evidence does not let the second one begin while the launches of the first
+		// may live. So the race needs a control plane that calls them ended too early.
+		t.Logf("with true evidence the second look is refused before it could race: %v", lookShort(err))
+		w.hide = func(e *runEvidence) { e.Ended = append(e.Ended, w.nodes[roleA].launch, w.nodes[roleB].launch) }
+		err = a.Install(two)
+		w.hide = nil
+	}
+	a.before = nil
+	if !between || t.Failed() {
+		t.Fatalf("the install of the second authority did not come to the lock: %v", err)
+	}
+	if err != nil {
+		t.Logf("the second install is refused: %v", lookShort(err))
+		if errors.Is(a.Ready(), ErrNotReady) {
+			t.Log("and the node has no authority")
+		}
+		return
+	}
+	// It is installed. With a true word of the control plane it would serve what the first
+	// one answered. Here the word was false, so this only reports what the node itself adds.
+	if got := w.names(); got != script[1][1] {
+		t.Logf("the second authority is installed with the history from before the write of the first: it shows %q, and the client was told that the rename to %q is done. Nothing in the node compares the look with what was installed since (E2)", got, script[1][1])
+		return
+	}
+	t.Log("the second authority shows the write of the first")
+}
+
+// A recovery repeated many times: eight lives, each over all the lives before it, with B
+// lost or living in turn. The generations that readers are given (base plus serial) never
+// go back and are never given twice, each answer stays, and each rename is there once.
+func TestLook4d4dEightLivesOneAfterTheOther(t *testing.T) {
+	t.Parallel()
+	w := newPowerWorld(t, 108, vfs.Lose)
+	var bases []uint64
+	highest := uint64(0) // generation that a life gave out
+	for life := 0; life < 8; life++ {
+		through := min(life+1, len(script))
+		if !w.begin() || !w.work(through) {
+			t.Fatalf("life %d: dark", life)
+		}
+		w.after(through)
+		a := w.nodes[roleA].r
+		base := a.roles.begins.base
+		if base < highest {
+			t.Fatalf("life %d goes on behind %d, and generation %d was given out before", life, base, highest)
+		}
+		if last := w.closure().machine.Last(); last != nil {
+			if last.Slot.Serial == 0 {
+				t.Fatalf("life %d: %+v", life, last)
+			}
+			highest = base + last.Slot.Serial
+		} else {
+			highest = max(highest, base)
+		}
+		bases = append(bases, base)
+		w.cut(life%2 == 0)
+	}
+	t.Logf("the lives went on behind %v; %d requests were aborted by a successor", bases, w.aborts)
+	w.finish()
+}
+
+// An install that the look refuses, beside an authority that runs. With runs the old roles
+// go before the look (beginRuns), so the node has no authority afterwards, although the
+// comment at installChanging says that a refusal leaves all as it is. That costs nothing
+// that was answered: the next authority recovers every answer.
+func TestLook4d4dARefusedInstallBesideARunningAuthority(t *testing.T) {
+	w := newPowerWorld(t, 109, vfs.Lose)
+	if !w.begin() || !w.work(2) {
+		t.Fatal("dark")
+	}
+	a := w.nodes[roleA].r
+	wrong := w.authority
+	wrong.RegistryRevision++
+	wrong.ManifestVersion++
+	wrong.Volumes = slices.Clone(wrong.Volumes)
+	wrong.Volumes[0].Epoch++
+	w.hide = func(e *runEvidence) { *e = runEvidence{} } // nobody proves anything for it
+	err := a.Install(wrong)
+	w.hide = nil
+	if err == nil || !errors.Is(err, ErrEarlierData) || !strings.Contains(err.Error(), "WAITING(run-evidence)") {
+		t.Fatalf("an authority over data, without evidence: %v", err)
+	}
+	if errors.Is(a.Ready(), ErrNotReady) {
+		t.Log("the refused install ended the authority that ran: the node has none now")
+	} else {
+		t.Log("the authority that ran stays")
+	}
+	if !strings.Contains(err.Error(), "no authority") && !strings.Contains(err.Error(), "none is installed") {
+		t.Logf("the refusal does not say that the node now serves nothing: %s", lookShort(err))
+	}
+	w.cut(false)
 	w.finish()
 }
