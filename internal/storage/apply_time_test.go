@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"math"
 	"testing"
 	"time"
 )
@@ -13,9 +14,20 @@ import (
 // not fail the time bound. With one round, as before 3c5, it did (194 us ->
 // 1.74 ms at load 14 to 47).
 func TestApplyWorkTimeToleratesLoad(t *testing.T) {
+	// The bound is a multiple of the fastest small sample, so the load is one too:
+	// on a slow machine 5 ms alone can be within it. gap is the shortest time from
+	// one small sample to the next, and so no less than the fastest of them.
+	var last time.Time
+	gap := time.Duration(math.MaxInt64)
 	w := applyWorkWith(t, Reclaim, 16, 2048, func(r *workRun) {
-		if r.others == 2048 && r.taken < workMinRounds*workSamples {
-			time.Sleep(5 * time.Millisecond)
+		if r.others == 16 {
+			now := time.Now()
+			if r.taken%workSamples != 0 {
+				gap = min(gap, now.Sub(last))
+			}
+			last = now
+		} else if r.taken < workMinRounds*workSamples {
+			time.Sleep(5*time.Millisecond + 10*gap)
 		}
 	})
 	reportWork(t, "reclaim", w)

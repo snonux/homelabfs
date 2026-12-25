@@ -216,6 +216,38 @@ func (f *fullFile) Sync(ctx context.Context) error {
 	return f.File.Sync(ctx)
 }
 
+// undoLimit is segment's: how long an undo is repeated.
+const undoLimit = 15 * time.Second
+
+// undoLines keeps what the service logs about an undo.
+type undoLines struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (l *undoLines) logf(format string, args ...any) {
+	if line := fmt.Sprintf(format, args...); strings.Contains(line, "undo of a failed write") {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.lines = append(l.lines, line)
+	}
+}
+
+func (l *undoLines) all() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.lines)
+}
+
+func (l *undoLines) count(words string) (n int) {
+	for _, line := range l.all() {
+		if strings.Contains(line, words) {
+			n++
+		}
+	}
+	return n
+}
+
 // TestFullPoolPowerLoss: the power goes after a write that failed on a full
 // dataset. Once a repeated truncate has succeeded the volume starts with every
 // acknowledged command. Before that it is refused: the gap that the comment of
@@ -227,7 +259,8 @@ func TestFullPoolPowerLoss(t *testing.T) {
 			v, _, after := killedTrimReports(t, midRun)
 			sim, _ := simSource(t, v)
 			src := &fullSource{ownedSim: ownedSim{sim}, durable: make(chan struct{})}
-			n, err := startOn(t, v, src, nil)
+			var said undoLines
+			n, err := startOnWith(t, v, src, nil, func(n *node) { n.c.Logf = said.logf })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -240,6 +273,12 @@ func TestFullPoolPowerLoss(t *testing.T) {
 					t.Fatalf("create on the full dataset: %v, %v", r.Code, err)
 				}
 			}
+			// Whoever waits for the undo waits for its end: its own limit, or the
+			// stop. A time alone says nothing, because a loaded machine is slow
+			// without waiting.
+			if ended := said.count("given up after"); !room && ended != 0 {
+				t.Errorf("a command ended the undo or waited for it, %v after the start: %q", time.Since(start), said.all())
+			}
 			if room {
 				src.set(true, true)
 				select {
@@ -251,8 +290,10 @@ func TestFullPoolPowerLoss(t *testing.T) {
 			if err = n.stop(); err != nil {
 				t.Fatal(err)
 			}
-			if took := time.Since(start); !room && took > 5*time.Second {
-				t.Errorf("the commands and the stop took %v", took)
+			// The undo ended because the stop told it to: before its limit, and the
+			// stop did not go on without it.
+			if took := time.Since(start); !room && (took >= undoLimit || said.count("given up after") != 1 || said.count("the stop goes on without it") != 0) {
+				t.Errorf("the commands and the stop took %v, the undo has a limit of %v: %q", took, undoLimit, said.all())
 			}
 			n.close()
 			sim.Crash()

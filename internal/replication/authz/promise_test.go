@@ -239,7 +239,7 @@ func TestCheckDoesNotBlockOnPromiseGrantRead(t *testing.T) {
 		if r == 0 {
 			t.Fatal("open successor lost its roles")
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(30 * time.Second): // for ever, if it waits: the release comes after this
 		t.Fatal("Check BLOCKED while Promise waits in GetGrant")
 	}
 }

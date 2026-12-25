@@ -412,11 +412,16 @@ func TestEtcdWatchEndDuringACall(t *testing.T) {
 	s := watchedDaemon(t, e, opts, p.endpoint)
 	s.awaitEtcd(0, etcdAnswers)
 	p.freeze()
-	time.Sleep(200 * time.Millisecond) // ten pauses: a call hangs now
-	checked := s.etcd(0).Checked
-	time.Sleep(1200 * time.Millisecond)
-	if now := s.etcd(0); now.Checked != checked || now.State != etcdAnswers {
-		t.Fatalf("no call hangs: checked %s, then %+v", checked, now)
+	// A call hangs once Checked stands still. An answer from before the freeze can be noted late.
+	checked, since := s.etcd(0).Checked, time.Now()
+	for end := since.Add(30 * time.Second); time.Since(since) < 1400*time.Millisecond; time.Sleep(20 * time.Millisecond) {
+		now := s.etcd(0)
+		if now.State != etcdAnswers || time.Now().After(end) {
+			t.Fatalf("no call hangs: checked %s, then %+v", checked, now)
+		}
+		if now.Checked != checked {
+			checked, since = now.Checked, time.Now()
+		}
 	}
 	began := time.Now()
 	s.stopOne(0)

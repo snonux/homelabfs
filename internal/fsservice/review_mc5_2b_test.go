@@ -132,7 +132,7 @@ func TestReviewStopWithASlowLog(t *testing.T) {
 				continue
 			}
 			t.Log("the command under way:", code)
-		case <-time.After(3 * time.Second):
+		case <-time.After(time.Minute): // the reader hangs until the test ends, so a command that waits for it never comes
 			t.Error("a command waits for the reader of the log")
 		}
 		return

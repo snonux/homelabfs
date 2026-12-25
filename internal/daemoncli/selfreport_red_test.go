@@ -23,9 +23,18 @@ func TestALongLookDoesNotAgeTheFileSystem(t *testing.T) {
 	})
 	defer r.close()
 	<-looking
-	first := r.fs.Load().at
-	time.Sleep(50 * fsPeriod)
-	if r.fs.Load().at.Equal(first) {
-		t.Errorf("the file system was not asked again in %s, though it should be every %s", time.Since(first), fsPeriod)
+	// The look may begin before the first question to the file system has its answer, and the next
+	// one may be late. The look ends only with the test, so an age that hangs on it grows for ever.
+	answer := func(what string, not time.Time) time.Time {
+		t.Helper()
+		for end := time.Now().Add(time.Minute); ; time.Sleep(time.Millisecond) {
+			if a := r.fs.Load(); a != nil && !a.at.Equal(not) {
+				return a.at
+			}
+			if time.Now().After(end) {
+				t.Fatalf("the file system was not asked %s beside the look, though it should be every %s", what, fsPeriod)
+			}
+		}
 	}
+	answer("again", answer("at all", time.Time{}))
 }

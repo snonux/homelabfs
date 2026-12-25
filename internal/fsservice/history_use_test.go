@@ -203,12 +203,14 @@ func TestHistoryUseFollowsATrim(t *testing.T) {
 	}
 	// A trim counted after the reply of a write ran while the worker was idle,
 	// so nothing but the trim itself can have updated the report. Three of
-	// them: one may have shrunk the journal just before that reply.
+	// them: one may have shrunk the journal just before that reply. The wait is
+	// for the trim itself: a loaded machine takes longer for one than any guess.
 	idle, writes := 0, 0
 	for ; idle < 3 && writes < 1000; writes++ {
 		f.writeCommit(h, writes+1)
 		trims := f.service.Trim().Trims
-		if !within(20*time.Millisecond, func() bool { return f.service.Trim().Trims > trims }) {
+		f.service.applied.Store.WaitTrimmed() // the worker is idle
+		if f.service.Trim().Trims == trims {
 			continue
 		}
 		idle++

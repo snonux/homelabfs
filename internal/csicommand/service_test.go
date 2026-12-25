@@ -234,14 +234,16 @@ func TestListenRefuses(t *testing.T) {
 func TestServeStops(t *testing.T) {
 	old := [2]time.Duration{stopGrace, stopAbort}
 	defer func() { stopGrace, stopAbort = old[0], old[1] }()
-	stopGrace, stopAbort = 300*time.Millisecond, 300*time.Millisecond
+	stopGrace, stopAbort = 2*time.Second, 2*time.Second // time enough for the two calls that end
+	release := make(chan struct{})
+	defer close(release)
 	for name, x := range map[string]struct {
 		hold func(ctx context.Context)
 		want string
 	}{
 		"short":     {func(context.Context) { time.Sleep(50 * time.Millisecond) }, ""},
 		"cancelled": {func(ctx context.Context) { <-ctx.Done() }, ""},
-		"stuck":     {func(context.Context) { time.Sleep(3 * time.Second) }, "still runs"},
+		"stuck":     {func(context.Context) { <-release }, "still runs"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			socket := filepath.Join(t.TempDir(), "s")

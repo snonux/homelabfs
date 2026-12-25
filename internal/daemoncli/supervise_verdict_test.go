@@ -283,7 +283,7 @@ func TestSuperviseVerdict(t *testing.T) {
 	r := etcdRig(t)
 	r.c.NFSRestartAfterKill = true
 	writeAllOrigin(t, r.config, r.c)
-	s := supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"=100ms")
+	s := supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"="+restartProbe)
 	pid := s.want("serving", "").PID
 	r.stage()
 	g := r.guest()
@@ -364,7 +364,8 @@ func TestSuperviseVerdictOpenPipe(t *testing.T) {
 	kill(t, pid)
 	begun := time.Now()
 	s.want("refusing", "its output stays open")
-	if d := time.Since(begun); d > 3*time.Second {
+	// supervisePipe is a second, and the other process has the pipe for 40: a loaded machine has the rest.
+	if d := time.Since(begun); d > 20*time.Second {
 		t.Error("IO after", d)
 	}
 	r.wantNFS("an open pipe", nfs3StatusIO)

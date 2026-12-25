@@ -168,12 +168,10 @@ func TestALateStopNeverHitsTheNextLaunch(t *testing.T) {
 	g := h.armed()
 	f := h.lock()
 	h.client.run = h.here()
-	if err := h.client.stop(t.Context(), replyMargin+300*time.Millisecond, g, request, 1); !errors.Is(err, context.DeadlineExceeded) {
+	if err := h.client.stop(t.Context(), replyMargin+500*time.Millisecond, g, request, 1); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("stop without time: %v", err)
 	}
-	if !h.waiting() {
-		t.Fatal("no helper waits")
-	}
+	until(t, "a helper waits", h.waiting)          // it may start its shell after the caller's time
 	h.put("lstart", "Tue Dec 22  11:11:12 2026\n") // the same pid, another process
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
@@ -192,10 +190,16 @@ func TestALateStopAndTheNextAttemptDoNotOverlap(t *testing.T) {
 	h := newHost(t)
 	g := h.armed()
 	h.put("slow-sync", "")
+	h.put("hold-sync", "")
 	h.client.run = h.here()
-	if err := h.client.stop(t.Context(), replyMargin+150*time.Millisecond, g, request, 1); !errors.Is(err, context.DeadlineExceeded) {
+	if err := h.client.stop(t.Context(), replyMargin+500*time.Millisecond, g, request, 1); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("stop without time: %v", err)
 	}
+	// The first one stands still, with the lock, until its attempt is on record: else the second
+	// could come before it.
+	attempt := filepath.Join(h.dir, "root/launch", strings.ReplaceAll(g.Launch, "-", ""), "stop.*.1")
+	until(t, "the first attempt is recorded", func() bool { made, _ := filepath.Glob(attempt); return len(made) == 1 })
+	h.remove("hold-sync")
 	if err := h.client.stop(t.Context(), rpc, g, request, 2); !errors.Is(err, ErrNoAnswer) {
 		t.Errorf("the second attempt: %v", err)
 	}

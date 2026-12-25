@@ -81,9 +81,9 @@ func TestServiceDriverRecordOutlivesClose(t *testing.T) {
 	w := newServiceWorld(t)
 	w.open(nil)
 	set := id(0x51)
-	w.start(set, admin.SnapshotDeadlines{GateMS: 15000, CutMS: 15000, HoldMS: 500})
+	w.start(set, admin.SnapshotDeadlines{GateMS: 15000, CutMS: 15000, HoldMS: 3000})
 	w.await(set, "HELD")
-	w.onNextRecord(w.s.stop)
+	w.onNextRecord(w.s.stop) // well before the hold ends
 	eventually(t, "the driver writes the hold-timeout", func() bool { return w.s.run.Err() != nil })
 	w.s.Close()
 	if got := w.lastPhase(); got != "ABORTED(hold-timeout)" {

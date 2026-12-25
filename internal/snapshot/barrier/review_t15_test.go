@@ -16,11 +16,13 @@ import (
 
 // Tests of the t15 durability review, round 1 (B1-B3, N1-N3).
 
-// slowGate opens after delay, or fails when the call's context ends first.
-// It records how long each Open was allowed to take.
+// slowGate opens after delay, or once held is closed if that is set, and fails
+// when the call's context ends first. It records how long each Open was allowed
+// to take.
 type slowGate struct {
 	*liveGate
 	delay  time.Duration
+	held   chan struct{}
 	mu     sync.Mutex
 	bounds []time.Duration
 }
@@ -33,8 +35,14 @@ func (g *slowGate) Open(ctx context.Context, closure record.UUID) error {
 	g.mu.Lock()
 	g.bounds = append(g.bounds, left)
 	g.mu.Unlock()
+	held := g.held
+	if held == nil {
+		ready := make(chan struct{})
+		defer time.AfterFunc(g.delay, func() { close(ready) }).Stop()
+		held = ready
+	}
 	select {
-	case <-time.After(g.delay):
+	case <-held:
 		return g.liveGate.Open(ctx, closure)
 	case <-ctx.Done():
 		return ctx.Err()
@@ -132,10 +140,11 @@ func TestRecoverOpensOnlyAfterTheAbort(t *testing.T) {
 }
 
 // B2, driver side: a gate that needs longer than an admin call may wait is
-// reopened by the driver, whose bound is long but finite.
+// reopened by the driver, whose bound is long but finite. The gate is held until
+// the test has seen it closed, however late that is.
 func TestServiceDriverGivesASlowOpenItsTime(t *testing.T) {
 	w := newServiceWorld(t)
-	slow := &slowGate{liveGate: w.gate, delay: reopenTimeout + 200*time.Millisecond}
+	slow := &slowGate{liveGate: w.gate, held: make(chan struct{})}
 	w.wrapGate = slow
 	w.open(nil)
 	set := id(0x51)
@@ -144,6 +153,12 @@ func TestServiceDriverGivesASlowOpenItsTime(t *testing.T) {
 	if !w.gate.isClosed() {
 		t.Fatal("status waited for the reopen")
 	}
+	eventually(t, "the driver reopens", func() bool { return len(slow.seen()) > 0 })
+	time.Sleep(reopenTimeout + 200*time.Millisecond) // longer than an admin call would wait
+	if n := len(slow.seen()); n != 1 || !w.gate.isClosed() {
+		t.Fatalf("the driver tried %d times to open a slow gate, closed %v", n, w.gate.isClosed())
+	}
+	close(slow.held)
 	eventually(t, "a slow gate reopens", func() bool { return !w.gate.isClosed() })
 	for _, b := range slow.seen() {
 		if b < 30*time.Second || b > 5*time.Minute {
@@ -153,22 +168,24 @@ func TestServiceDriverGivesASlowOpenItsTime(t *testing.T) {
 }
 
 // B2, admin side: the last hold-ack does not wait for a slow gate; the
-// driver then finishes the reopen.
+// driver then finishes the reopen. The gate opens only after the ack has
+// returned, so an ack that waits for it never does; nine synced records may take
+// their time.
 func TestServiceAdminCallDoesNotWaitForASlowOpen(t *testing.T) {
 	w := newServiceWorld(t)
-	slow := &slowGate{liveGate: w.gate, delay: 1500 * time.Millisecond}
+	slow := &slowGate{liveGate: w.gate, held: make(chan struct{})}
 	w.wrapGate = slow
 	w.open(nil)
 	set := id(0x51)
 	w.start(set, long)
 	w.await(set, "HELD")
-	begin := time.Now()
-	if st := w.ackAll(set); st.Phase != "RELEASED" || time.Since(begin) > 1200*time.Millisecond || !w.gate.isClosed() {
-		t.Fatalf("last ack: %+v after %v, gate closed %v", st, time.Since(begin), w.gate.isClosed())
+	if st := w.ackAll(set); st.Phase != "RELEASED" || !w.gate.isClosed() {
+		t.Fatalf("last ack: %+v, gate closed %v", st, w.gate.isClosed())
 	}
 	if b := slow.seen(); b[0] < 0 || b[0] > reopenTimeout {
 		t.Fatalf("an admin call bounds an Open by %v", b[0])
 	}
+	close(slow.held)
 	eventually(t, "the driver finishes the reopen", func() bool { return !w.gate.isClosed() })
 }
 

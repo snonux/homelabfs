@@ -214,16 +214,31 @@ func (g *gateWorld) queue(name string) *closure {
 	return cl
 }
 
-// abandon starts Close while the stream lock is held and lets its context
-// end: the drain step is left behind, waiting for the lock it returns.
+// leaveStep closes gate over a stream whose lock the caller holds, and ends the context once the
+// drain step runs: the step is left behind. A context with a time of its own could end before the
+// step began, and then there was none to wait for.
+func leaveStep(t *testing.T, gate SnapshotGate, closureID record.UUID) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	closed := make(chan error, 1)
+	go func() { closed <- gate.Close(ctx, closureID) }()
+	for end := time.Now().Add(gcWait); len(gate.r.snapshot.draining) == 0; time.Sleep(time.Millisecond) {
+		if len(closed) > 0 || time.Now().After(end) {
+			t.Fatal("no drain step begins")
+		}
+	}
+	cancel()
+	if err := <-closed; !errors.Is(err, context.Canceled) {
+		t.Errorf("close over a busy stream: %v", err)
+	}
+}
+
+// abandon leaves a drain step behind, waiting for the stream lock that it returns.
 func (g *gateWorld) abandon(cl *closure) (unlock func()) {
 	g.w.t.Helper()
 	cl.serial.mu.Lock()
-	ctx, cancel := context.WithTimeout(g.w.t.Context(), 20*time.Millisecond)
-	defer cancel()
-	if err := g.gate.Close(ctx, g.id); !errors.Is(err, context.DeadlineExceeded) {
-		g.w.t.Errorf("close over a busy stream: %v", err)
-	}
+	leaveStep(g.w.t, g.gate, g.id)
 	return cl.serial.mu.Unlock
 }
 

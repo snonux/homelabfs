@@ -771,11 +771,7 @@ func TestCheckpointCloseWaitsForTheGate(t *testing.T) {
 	}
 	gate := SnapshotGate{r: c.a, generation: c.in.Generation, owner: holdCheckpoint}
 	cl.serial.mu.Lock()
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer cancel()
-	if err := gate.Close(ctx, c.id); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("closed over a busy stream: %v", err)
-	}
+	leaveStep(t, gate, c.id)
 	close(c.p.done)
 	closed := make(chan error, 1)
 	go func() { closed <- c.p.Close() }()
@@ -914,7 +910,7 @@ func TestCheckpointObservationWhileTheDiskHangs(t *testing.T) {
 	go func() { o, _ := n.CheckpointObservation(); seen <- o }()
 	select {
 	case <-seen:
-	case <-time.After(2 * time.Second):
+	case <-time.After(gcWait): // what is at fault here never ends, so only a loaded machine felt a shorter wait
 		t.Error("the observation waits for the disk")
 	}
 	close(hung)

@@ -60,18 +60,66 @@ func TestNoProductionPathBuildsATransactionService(t *testing.T) {
 	}
 }
 
+// startedHere returns the stacks of the living goroutines that the calling one has
+// started, by number. The count of the whole process is no proof beside other tests: one
+// of an earlier test may start or end just then.
+func startedHere() map[string]string {
+	buf := make([]byte, 1<<20)
+	n := runtime.Stack(buf, true)
+	for ; n == len(buf); n = runtime.Stack(buf, true) {
+		buf = make([]byte, 2*len(buf))
+	}
+	number := func(stack string) string {
+		id, _, _ := strings.Cut(strings.TrimPrefix(stack, "goroutine "), " ")
+		return id
+	}
+	all, started := strings.Split(strings.TrimSpace(string(buf[:n])), "\n\n"), map[string]string{}
+	for _, stack := range all[1:] { // the first is the calling one
+		if strings.Contains(stack+"\n", " in goroutine "+number(all[0])+"\n") {
+			started[number(stack)] = stack
+		}
+	}
+	return started
+}
+
+// TestStartedHere: it sees what this goroutine started, and nothing that another did.
+func TestStartedHere(t *testing.T) {
+	before, stop, ended := startedHere(), make(chan struct{}), make(chan struct{})
+	other := make(chan struct{})
+	go func() { // stays until the end, and starts one more
+		defer close(ended)
+		go func() { close(other); <-stop }()
+		<-stop
+	}()
+	<-other
+	fresh := startedHere()
+	for id := range before {
+		delete(fresh, id)
+	}
+	if len(fresh) != 1 {
+		t.Errorf("%d goroutines, want the one started here: %v", len(fresh), fresh)
+	}
+	close(stop)
+	<-ended
+}
+
 // Construction alone starts no goroutine and writes nothing.
 func TestNewTransactionServiceStartsNothing(t *testing.T) {
 	built := false
 	_, _ = newTxHarness(t, txconformance.DefaultFixture(), nil, func(c *TransactionConfig) {
-		before := runtime.NumGoroutine()
+		before := startedHere()
 		s, err := NewTransactionService(*c)
 		if err != nil {
 			t.Fatal(err)
 		}
 		log := c.Log.(*txLog)
-		if after := runtime.NumGoroutine(); after > before || log.syncs != 0 || len(log.volatile) != 0 {
-			t.Fatalf("goroutines %d -> %d, %d syncs", before, after, log.syncs)
+		for id, stack := range startedHere() {
+			if _, old := before[id]; !old {
+				t.Fatalf("it started a goroutine:\n%s", stack)
+			}
+		}
+		if log.syncs != 0 || len(log.volatile) != 0 {
+			t.Fatalf("%d syncs, %d records", log.syncs, len(log.volatile))
 		}
 		s.Close()
 		built = true
