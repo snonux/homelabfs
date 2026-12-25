@@ -11,6 +11,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/replication/verify"
@@ -57,6 +58,12 @@ func (emptyLog) Holds(record.Hash) (bool, error) { return false, nil }
 
 func newJoined(t *testing.T) *joined {
 	t.Helper()
+	return newJoinedSeen(t, func(v *logicalview.Store) sequencer.View { return v })
+}
+
+// newJoinedSeen lets the Machine see the view through what seen makes of it.
+func newJoinedSeen(t *testing.T, seen func(*logicalview.Store) sequencer.View) *joined {
+	t.Helper()
 	x := newMixed(t)
 	j := &joined{mixed: x}
 	verifier, err := verify.New(verify.Config{Authority: x.authority, Frames: x.frames, Delegate: allow{}, Transactions: &verify.Transactions{Frames: serviceFrames{j}, Runs: true}})
@@ -66,7 +73,7 @@ func newJoined(t *testing.T) *joined {
 	x.seeBoth(verifier)
 	base := record.Hash(sha256.Sum256([]byte("baseline")))
 	x.machine, err = sequencer.NewJoined(t, sequencer.Config{Authority: x.authority, Closure: "closure", Stream: x.stream(launchA.Node), Baseline: base,
-		Planner: x.planner, View: x.view, Verifier: x.verifier, Ledger: x.ledgers[volume], Frames: x.flaky, Network: x.net, Budget: x.budget},
+		Planner: x.planner, View: seen(x.view), Verifier: x.verifier, Ledger: x.ledgers[volume], Frames: x.flaky, Network: x.net, Budget: x.budget},
 		sequencer.RunInputs{Ledgers: map[record.UUID]sequencer.Ledger{second: x.ledgers[second]}, Certificates: framesUnder{x.flaky}, Stop: func(map[record.UUID]uint64) {}, Now: time.Now},
 		func(m *sequencer.Machine) error {
 			j.service, err = fsservice.NewTransactionService(fsservice.TransactionConfig{View: x.view, Authority: x.authority, Baseline: base, Journals: x.journal, Log: emptyLog{}, Carrier: j,
