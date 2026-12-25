@@ -93,7 +93,7 @@ func (s *earlierScan) directory(ctx context.Context, dir string) error {
 	}
 	for _, e := range entries {
 		name := path.Join(dir, e.Name)
-		if s.foreign(name) {
+		if s.foreign(name) || name == birthTree && e.Info.Mode.IsDir() {
 			continue
 		}
 		if e.Info.Mode.IsDir() {
@@ -128,6 +128,10 @@ func readEntries(ctx context.Context, root segment.Backend, dir string) (out []v
 		}
 	}
 }
+
+// birthTree is the birth record of the journal root (daemoncli, birth.go; task cl5-traces).
+// The start writes it before an authority is installed, and it holds data of none.
+const birthTree = "birth-v1"
 
 // streamTrees are the trees whose names go <tree>/<cluster>/<volume>/....
 var streamTrees = []string{"origin-v3", "replica-v3", "replica-quarantine-v3", "replica-gated-v3", "replica-lost-v3"}

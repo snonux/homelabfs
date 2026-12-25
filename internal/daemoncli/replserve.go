@@ -186,8 +186,10 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	} else if err == nil {
 		s.grants, err = openGrants(ctx, c, s.registry.Cluster(), opts.etcdTimeout)
 	}
+	var newRoot bool // nothing was ever written into the journal root (birth.go)
 	if err == nil {
 		s.inUse, s.journal, err = openServedJournal(ctx, filepath.Join(c.ControlDir, "normal-journal"))
+		newRoot = err == nil && emptyDir(filepath.Join(c.ControlDir, "normal-journal"))
 	}
 	if err == nil { // again, now that a start with trim can see this node's journal
 		err = checkTrimData(ctx, c)
@@ -219,7 +221,7 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	s.node, err = normalnode.Start(ctx, normalnode.Config{ControlDir: c.ControlDir, Node: node, Loader: loader,
 		Transport: transport.Config{Local: local, Network: transport.TCP{}, Limits: transport.Limits{Message: 1 << 20, Queue: 64, Bytes: 4 << 20, Operations: 64},
 			MaxConnections: serveConnections(c), Timeout: opts.timeout, Normal: true, Takeover: c.AllOriginTakeover},
-		Replication: replication, Emergency: s.emergencyGate(c)})
+		Replication: replication, Emergency: s.emergencyGate(c), Launched: s.launched(c, newRoot)})
 	if err != nil {
 		return nil, s.closeJournal(err)
 	}

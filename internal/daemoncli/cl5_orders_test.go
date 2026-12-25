@@ -2,6 +2,7 @@ package daemoncli
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,10 +11,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/recovery/tornwitness"
 )
 
 // REVIEW-cl5.md, K1: all orders of a loss on B, a mark on B, a start of the daemons, catching
@@ -345,7 +349,40 @@ func (o *cl5Orders) keep() (back func()) {
 
 // cl5CopyTree copies the regular files and directories below from to to, with their modes and
 // times: a journal checks the mode of its files, and the status reads the time of a note.
+//
+// The tests use it to set a journal root back to an earlier state of the same disk. A copy of
+// a birth record is worth nothing, by the number of its file (birth.go), so the record in to
+// is written again for the file that it now is: cl5SameDisk.
 func cl5CopyTree(from, to string) error {
+	return errors.Join(cl5CopyFiles(from, to), cl5SameDisk(to))
+}
+
+// cl5SameDisk makes the copied birth record in root one of this file, as if the tree had
+// never been copied.
+func cl5SameDisk(root string) error {
+	name := filepath.Join(root, tornwitness.BirthTree, tornwitness.BirthFile)
+	raw, err := os.ReadFile(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	var b struct{ Cluster, Node string }
+	if err == nil {
+		err = json.Unmarshal(raw, &b)
+	}
+	info, statErr := os.Stat(name)
+	cluster, errC := fsapi.ParseUUID(b.Cluster)
+	node, errN := fsapi.ParseUUID(b.Node)
+	if err = errors.Join(err, statErr, errC, errN); err != nil {
+		return err
+	}
+	raw, err = tornwitness.EncodeBirth(cluster, node, info.Sys().(*syscall.Stat_t).Ino)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(name, raw, 0o600)
+}
+
+func cl5CopyFiles(from, to string) error {
 	return filepath.WalkDir(from, func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err

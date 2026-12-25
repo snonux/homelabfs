@@ -92,6 +92,11 @@ func TestJournalRepairRefusesOldWitnesses(t *testing.T) {
 	if err := errors.Join(os.MkdirAll(dir, 0o700), os.WriteFile(filepath.Join(dir, uuidN(77).String()+".json"), nil, 0o600)); err != nil {
 		t.Fatal(err)
 	}
+	// A start notes itself in the birth record too; without that the disk is refused for the start alone.
+	node, err := fsapi.ParseUUID(s.configs[1].NodeID)
+	if err = errors.Join(err, noteLaunch(filepath.Join(s.configs[1].ControlDir, "normal-journal"), cluster.Identity{Cluster: uuidN(1), Node: node, Incarnation: uuidN(77)})); err != nil {
+		t.Fatal(err)
+	}
 	old("a start of the origin")
 	args = s.witnesses(stream, 6)
 	s.dryRun(args)

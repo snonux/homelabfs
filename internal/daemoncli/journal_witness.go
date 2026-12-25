@@ -134,7 +134,11 @@ func (j *stoppedJournal) scan(ctx context.Context, q tornwitness.Question, own *
 	if err != nil {
 		return tornwitness.Result{}, err
 	}
-	return tornwitness.Scan(ctx, j.root, q, own, extra...)
+	r, err := tornwitness.Scan(ctx, j.root, q, own, extra...)
+	if err == nil {
+		err = j.checkBirth(&r)
+	}
+	return r, err
 }
 
 // maxRecordBook bounds what is read of a file beside the journal root.

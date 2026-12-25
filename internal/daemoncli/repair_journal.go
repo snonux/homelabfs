@@ -406,9 +406,20 @@ func (p journalPlan) lost() error {
 func traced(node string, r tornwitness.Result) []error {
 	why := r.Unproved()
 	if why == "" {
-		return nil
+		return unborn(node, r)
 	}
 	return []error{fmt.Errorf("node %s once noted a loss, a doubt or a mark: %s. Such a disk cannot say what it once had, so it is in no repair, of its own journals or as a witness for another node's. What to do: nothing to this journal, the cut end stays as it is. There is no way out by a flag, and a way to make that node count again (a new data directory for it) is not built. Never move %s away by hand: that makes a false witness", node, why, tornwitness.LossTree)}
+}
+
+// unborn refuses a disk, the origin's or a witness's, without a birth record that counts
+// (birth.go). The trace is a sign that a healthy disk lacks, and so does a disk that was
+// emptied, replaced or not mounted; the record is the sign that only this node's journal has.
+func unborn(node string, r tornwitness.Result) []error {
+	why := r.NotBorn()
+	if why == "" {
+		return nil
+	}
+	return []error{fmt.Errorf("node %s cannot show that its disk is the journal that this node began and always ran on: %s. Such a disk cannot say what the node once had, so it is in no repair, of its own journals or as a witness for another node's. Every disk that was begun before this version is one. %s", node, why, tornwitness.BirthAdvice)}
 }
 
 // faulty says what shows that node's disk r lost frames that it had synced, of whichever

@@ -65,6 +65,11 @@ type Result struct {
 	// daemon or the mark made it at a loss or a doubt, and nothing removes it. Such a disk is in
 	// no repair (docs/spec/Checkpoints-W3-noted-disks.md). Empty on a disk without it.
 	Trace string `json:"trace,omitempty"`
+	// Birth is the birth record of this disk, if it is whole (birth.go). Unborn says why a record
+	// that is there does not count: not whole, of another file, or not fitting the node
+	// (FitBirth). A disk without a Birth, or with an Unborn, is in no repair.
+	Birth  *Birth `json:"birth,omitempty"`
+	Unborn string `json:"unborn,omitempty"`
 	// Short are the journals of which this disk has less than its own node confirmed: such a
 	// loss, whether a daemon has seen it or not.
 	Short []ShortCopy `json:"short,omitempty"`
@@ -151,6 +156,21 @@ func (r Result) Unproved() string {
 	}
 	return ""
 }
+
+// NotBorn says why this disk is in no repair for want of a birth record that counts; empty if
+// it has one. The caller has compared the record with the node (FitBirth).
+func (r Result) NotBorn() string {
+	switch {
+	case r.Unborn != "":
+		return r.Unborn
+	case r.Birth == nil:
+		return NoBirth
+	}
+	return ""
+}
+
+// BirthAdvice is what a person does about a disk that NotBorn refuses.
+const BirthAdvice = birthAdvice
 
 // Clear reports whether nothing names the frame.
 func (r Result) Clear() bool { return len(r.Found) == 0 && r.More == 0 }
@@ -289,6 +309,10 @@ func (s *scan) directory(ctx context.Context, dir string) error {
 	for _, e := range entries {
 		name := path.Join(dir, e.Name)
 		switch {
+		case dir == "." && e.Name == BirthTree && e.Info.Mode.IsDir():
+			err = s.birth(ctx)
+		case dir == "." && e.Name == BirthTree:
+			return unread(name, errors.New("this is no directory, and the birth record has this name"))
 		case dir == "." && e.Info.Mode.IsDir() && !slices.Contains(trees, e.Name):
 			return unread(name, errors.New("a directory that this version does not know"))
 		case dir == "." && e.Name == lostTree && !e.Info.Mode.IsDir():
