@@ -259,7 +259,7 @@ func (o *cl5Orders) lose() {
 // That it is refused is no fault.
 func (o *cl5Orders) mark() {
 	last := o.whole(1, o.old[1])
-	_, err := o.s.command(1, "journal-repair-tail", "--mark-lost", o.old[1].Journal.String(), "--ends-at", fmt.Sprint(last))
+	_, err := o.s.command(1, "journal-repair-tail", "--mark-lost", o.old[1].Journal.String(), "--ends-at", fmt.Sprint(last), "--no-longer-a-witness")
 	if err != nil && !errors.Is(err, ErrJournalRefused) {
 		o.s.t.Fatal(err)
 	}

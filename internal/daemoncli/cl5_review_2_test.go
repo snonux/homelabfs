@@ -229,7 +229,7 @@ func (w *rcl5World) mark(m int, cut bool) {
 
 func (w *rcl5World) markOne(m int, stream record.OriginStream, cut bool) {
 	whole, _ := w.ends(m, stream)
-	args := []string{"--mark-lost", stream.Journal.String(), "--ends-at", fmt.Sprint(whole)}
+	args := []string{"--mark-lost", stream.Journal.String(), "--ends-at", fmt.Sprint(whole), "--no-longer-a-witness"}
 	if whole == 0 {
 		args = append(args, "--stream", tornwitness.StreamText(stream))
 	}
@@ -634,9 +634,9 @@ func TestRcl5bTheWaysOutLeadOut(t *testing.T) {
 	}
 }
 
-// Finding L2, which is open: this test shows it as it is, green while one command does it, and red once the mark
-// asks first, so that the cure turns it round. The mark is taken of a journal that is whole, without a question: no other disk was asked whether it has
-// more. Since the cure of K1 that costs the node its word for all others, for good.
+// Finding L2, turned round by its cure. The mark was taken of a journal that is whole, without a question: no other
+// disk was asked whether it has more, and since the cure of K1 that costs the node its word for all others, for good.
+// Now the command asks first: without the flag that says so it writes nothing, and B's right repair is still planned.
 func TestRcl5bL2_AMarkOfAWholeJournal(t *testing.T) {
 	s, stream := rcl5Torn(t)
 	whole := s.writeEarlier(0, uuidN(204), 3)
@@ -644,14 +644,15 @@ func TestRcl5bL2_AMarkOfAWholeJournal(t *testing.T) {
 		t.Fatal(said)
 	}
 	out, err := s.command(0, "journal-repair-tail", "--mark-lost", whole.Journal.String(), "--ends-at", "3")
-	if err != nil {
-		t.Fatalf("L2 is cured; turn this test round: the mark asked for more: %v", err)
+	if !errors.Is(err, ErrJournalRefused) || !strings.Contains(err.Error(), "--no-longer-a-witness") || !strings.Contains(err.Error(), "for good") {
+		t.Fatalf("one command, without a question: %v\n%s", err, out)
 	}
-	planned, said := s.cl5Repair(1, stream, 6, false)
-	if planned {
-		t.Fatalf("L2 is cured; turn this test round: B's right repair is still planned:\n%s", said)
+	if _, err := os.Stat(filepath.Join(s.configs[0].ControlDir, "normal-journal", "replica-lost-v3")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the question wrote a note:", err)
 	}
-	t.Logf("Shows L2: one command:\n%s\nand B's right repair is refused for good:\n%.300s", out, said)
+	if planned, said := s.cl5Repair(1, stream, 6, false); !planned {
+		t.Errorf("B's right repair is refused after a mark that only asked:\n%s", said)
+	}
 }
 
 // The status of a node in trouble: lists that fill the frame, and marks. Everything that is left out is counted, and the

@@ -71,3 +71,54 @@ func TestCl5SetAsideWithoutAJournal(t *testing.T) {
 		t.Fatalf("%d listed, %v", len(r.Emergency), err)
 	}
 }
+
+// REVIEW-cl5.md, L1: a disk with the note of a loss says so, and its copy of the journal in
+// question proves to be younger only by a whole frame of the live copy, before the cut one, that
+// names an own journal of this disk's node which is on the disk and has no note.
+func TestCl5L1TheProofOfAYoungerCopy(t *testing.T) {
+	own, noted, gone, other := streamBy(11, 21), streamBy(11, 22), streamBy(11, 23), streamBy(12, 24)
+	base := func(t *testing.T) disk {
+		d := newDisk(t)
+		d.copyOf("origin-v3", own, 2)
+		d.copyOf("origin-v3", noted, 2)
+		d.copyOf("replica-v3", other, 2)
+		d.put(fileOf("replica-lost-v3", noted, "lost"), []byte("why\n"))
+		d.put(fileOf("replica-lost-v3", other, "lost"), []byte("why\n"))
+		d.copyOf("replica-v3", torn, 2)
+		return d
+	}
+	names := func(n uint64, stream record.OriginStream) []byte {
+		return encode(t, torn, n, record.NormalFrontier{Stream: stream, Received: 1, Durable: 1})
+	}
+	for name, c := range map[string]struct {
+		put  func(d disk)
+		want *Younger
+	}{
+		"no frame names a journal of this node":       {func(disk) {}, nil},
+		"frame 3 names an own journal without a note": {func(d disk) { d.put(fileOf("replica-v3", torn, frameName(3)), names(3, own)) }, &Younger{Frame: 3, Journal: StreamText(own)}},
+		"it names an own journal with a note":         {func(d disk) { d.put(fileOf("replica-v3", torn, frameName(3)), names(3, noted)) }, nil},
+		"it names an own journal that is not here":    {func(d disk) { d.put(fileOf("replica-v3", torn, frameName(3)), names(3, gone)) }, nil},
+		"it names a journal of another node":          {func(d disk) { d.put(fileOf("replica-v3", torn, frameName(3)), names(3, other)) }, nil},
+		"the frame is in another tree than the copy":  {func(d disk) { d.put(fileOf("replica-quarantine-v3", torn, frameName(1)), names(1, own)) }, nil},
+		"the own journal got its note later": {func(d disk) {
+			d.put(fileOf("replica-v3", torn, frameName(3)), names(3, own))
+			d.put(fileOf("replica-lost-v3", own, "tmp-1"), nil)
+		}, nil},
+	} {
+		d := base(t)
+		c.put(d)
+		r, err := d.scan(nil)
+		if err != nil || r.Noted < 2 {
+			t.Fatalf("%s: %d noted, %v", name, r.Noted, err)
+		}
+		if (r.Younger == nil) != (c.want == nil) || c.want != nil && *r.Younger != *c.want {
+			t.Errorf("%s: %+v, want %+v", name, r.Younger, c.want)
+		}
+	}
+	d := newDisk(t)
+	d.copyOf("origin-v3", own, 2)
+	d.copyOf("replica-v3", torn, 2)
+	if r, err := d.scan(nil); err != nil || r.Noted != 0 {
+		t.Fatalf("a disk without a note: %d noted, %v", r.Noted, err)
+	}
+}

@@ -96,7 +96,7 @@ func TestRway1bWitnessOfTheEarlierBranchState(t *testing.T) {
 }
 
 // The cost of finding 2's cure. Nothing was lost anywhere; A's closure store cannot be read at
-// one start, however often it is tried (normalnode's TestStoreReadAgainAtTheOpen has the read that fails for a moment). The journals of that time are never repaired any more, one that begins later is.
+// one start, however often it is tried (normalnode's TestStoreReadAgainAtTheOpen has the read that fails for a moment). The journals of that time are never repaired any more. One that begins later was, until the cure of REVIEW-cl5.md L1: A's disk has notes now, and its copy of B's later journal has no frame that names a journal which A began after them, so A is no witness for it either.
 func TestRway1bCostOfOneFailedRead(t *testing.T) {
 	s := newCatchUpCluster(t)
 	first := s.writeEarlier(1, uuidN(201), 5)
@@ -124,12 +124,12 @@ func TestRway1bCostOfOneFailedRead(t *testing.T) {
 	for _, k := range []struct {
 		name    string
 		stream  record.OriginStream
-		planned bool
-	}{{"before the failed read", first, false}, {"of that start", during, false}, {"after it", after, true}} {
+		refusal string
+	}{{"before the failed read", first, "once lost frames"}, {"of that start", during, "once lost frames"}, {"after it", after, "noted a loss"}} {
 		last := s.lastFrame(1, k.stream)
 		s.tear(1, k.stream, last+1, nextFrame(t, k.stream, last+1), 150)
 		out, err := s.command(1, "journal-repair-tail", s.witnesses(k.stream, last+1)...)
-		if (err == nil) != k.planned || err != nil && !strings.Contains(err.Error(), "once lost frames") {
+		if err == nil || !strings.Contains(err.Error(), k.refusal) {
 			t.Errorf("a journal %s: %v\n%s", k.name, err, out)
 		}
 		if err := os.Remove(s.framePath(1, "origin-v3", k.stream, last+1)); err != nil {

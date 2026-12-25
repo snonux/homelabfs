@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"path"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -73,6 +74,83 @@ type Result struct {
 	// (docs/spec/Checkpoints-W3-daemon-retention.md, "What the emergency tools leave"). The repair
 	// cannot judge them and refuses the disk. At most maxEmergency are listed.
 	Emergency []Emergency `json:"emergency,omitempty"`
+	// Noted counts the journals of which this disk has the note of a loss, a daemon's or a mark's.
+	// Such a disk can have lost whole copies without a trace, so it is a witness for another
+	// node's journal only with Younger (docs/spec/Checkpoints-W3-daemon-retention.md, "A disk
+	// that noted a loss proves, or is no witness").
+	Noted int `json:"noted,omitempty"`
+	// Younger is the proof that this disk's copy of the journal in question, from Frame on, was
+	// written after every loss that the disk noted; nil without one.
+	Younger *Younger `json:"younger,omitempty"`
+}
+
+// Younger: frame Frame of the copy, which is whole and before the cut frame, names Journal, a
+// journal of this disk's own node that is on the disk and has no note. A note is written for
+// every journal that a disk has, and only the node itself begins its own journals, each under
+// a new name; so Journal began after the last noted loss, and the frame was written after that.
+type Younger struct {
+	Frame   uint64 `json:"frame"`
+	Journal string `json:"journal"`
+}
+
+// naming is a frame of the copy in question and a journal that it names.
+type naming struct {
+	frame  uint64
+	stream record.OriginStream
+}
+
+// streamsNamed collects every journal that a decoded value names in a field of its own. Bytes
+// within it are not opened: a proof that is missed only refuses.
+func streamsNamed(v reflect.Value, out map[record.OriginStream]bool) {
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		if !v.IsNil() {
+			streamsNamed(v.Elem(), out)
+		}
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			if v.Type().Elem().Kind() == reflect.Uint8 {
+				return
+			}
+			streamsNamed(v.Index(i), out)
+		}
+	case reflect.Struct:
+		if v.Type() == streamType {
+			out[v.Interface().(record.OriginStream)] = true
+			return
+		}
+		for i := range v.NumField() {
+			streamsNamed(v.Field(i), out)
+		}
+	default: // numbers, texts, flags; no record has a map
+	}
+}
+
+// names notes which journals frame n of the copy in question names.
+func (s *scan) namesOf(n uint64, raw []byte) {
+	r, err := record.DecodeNormal(raw)
+	if err != nil {
+		return // the scan refuses it elsewhere
+	}
+	found := map[record.OriginStream]bool{}
+	streamsNamed(reflect.ValueOf(r.Payload), found)
+	for stream := range found {
+		s.naming = append(s.naming, naming{n, stream})
+	}
+}
+
+// younger sets Result.Noted and Result.Younger.
+func (s *scan) younger() {
+	s.out.Noted = len(s.noted)
+	slices.SortFunc(s.naming, func(x, y naming) int {
+		return cmp.Or(cmp.Compare(x.frame, y.frame), strings.Compare(StreamText(x.stream), StreamText(y.stream)))
+	})
+	for _, n := range s.naming {
+		if s.ownHere[n.stream] && !s.noted[n.stream] && n.stream != s.q.Stream && n.frame <= s.out.Held {
+			s.out.Younger = &Younger{Frame: n.frame, Journal: StreamText(n.stream)}
+			return
+		}
+	}
 }
 
 // Emergency is one file of Result.Emergency.
@@ -142,7 +220,7 @@ type Extra struct {
 // file of the stream at or past the question's frame is a finding.
 func Scan(ctx context.Context, root segment.Backend, q Question, own *segment.OwnCutEnd, extra ...Extra) (Result, error) {
 	s := &scan{root: root, q: q, own: own, archived: map[record.OriginStream][]span{}, trimmed: map[record.OriginStream]uint64{}, nodes: map[fsapi.UUID]bool{}, settled: map[string]bool{},
-		here: map[fsapi.UUID]bool{}, covered: map[record.OriginStream]uint64{},
+		here: map[fsapi.UUID]bool{}, covered: map[record.OriginStream]uint64{}, noted: map[record.OriginStream]bool{}, ownHere: map[record.OriginStream]bool{},
 		out: Result{Confirmed: map[string]uint64{}, Journals: map[string]uint64{}}}
 	if err := s.directory(ctx, "."); err != nil {
 		return Result{}, err
@@ -157,6 +235,7 @@ func Scan(ctx context.Context, root segment.Backend, q Question, own *segment.Ow
 		return Result{}, err
 	}
 	s.short()
+	s.younger()
 	for node := range s.nodes {
 		s.out.Nodes = append(s.out.Nodes, node.String())
 	}
@@ -199,6 +278,9 @@ type scan struct {
 	words    []word
 	covered  map[record.OriginStream]uint64 // by the closure checkpoints on this disk
 	settled  map[string]bool                // what an earlier repair of the journal set aside, without "partial"
+	noted    map[record.OriginStream]bool   // the journals with a note of a loss
+	ownHere  map[record.OriginStream]bool   // the own journals of this disk's node that are on it
+	naming   []naming                       // what the whole frames of the copy in question name
 }
 
 // has notes that frames of stream up to n are on this disk, or were until a trim.
@@ -330,6 +412,7 @@ func (s *scan) lostNote(name string, raw []byte) error {
 		return unread(name, errors.New("a note of a loss outside of a stream's directory"))
 	}
 	s.nodes[stream.Origin] = true
+	s.noted[stream] = true
 	if stream == s.q.Stream {
 		s.out.Lost = name
 	}
@@ -338,7 +421,7 @@ func (s *scan) lostNote(name string, raw []byte) error {
 	}
 	mark, err := DecodeShortMark(raw)
 	if err != nil || len(raw) > maxShortMark || mark.Journal != StreamText(stream) {
-		return unread(name, errors.Join(errors.New("no whole mark of this journal"), err))
+		return unread(name, errors.Join(fmt.Errorf("no whole mark of this journal. What to do: move that file out of the journal root, keep it, and make the mark again (homelabfs journal-repair-tail --config FILE --disposable-validation --mark-lost %s --ends-at N, with the journal's last whole frame); the notes beside it stay, so until then the disk counts as it did before the mark", stream.Journal), err))
 	}
 	if s.out.Marked == nil {
 		s.out.Marked = map[string]ShortMark{}
@@ -449,6 +532,7 @@ func (s *scan) stream(ctx context.Context, dir string, entries []vfs.Entry) erro
 	s.nodes[stream.Origin] = true
 	if dir == segment.OriginDirectory(stream) {
 		s.here[stream.Origin] = true
+		s.ownHere[stream] = true
 	}
 	var frames []vfs.Entry
 	for _, e := range entries {
@@ -559,6 +643,9 @@ func (s *scan) streamFrame(ctx context.Context, stream record.OriginStream, dir 
 	}
 	if stream == s.q.Stream && n < s.q.Sequence {
 		s.out.Held = max(s.out.Held, n)
+		if dir == strings.Replace(segment.OriginDirectory(stream), "origin-v3", "replica-v3", 1) {
+			s.namesOf(n, raw)
+		}
 	}
 	s.has(stream, n)
 	s.out.Frames++

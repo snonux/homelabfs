@@ -25,12 +25,21 @@ import (
 // Review of cl5, journal-repair-rest c7116983 (REVIEW-cl5.md on cl5-review-1). TestRcl5K<N>_* are
 // findings and red until settled; the others are guards. A is daemon 0, B 1 and C 2.
 
-// rcl5Way runs the command that a refusal prints for the journal, letter for letter, on daemon m.
+// rcl5Way runs the command that a refusal prints for the journal, letter for letter, on daemon m. Since the
+// cure of L2 that command asks first: it must refuse and name the flag that says so, and then it is run with it.
 func (s *catchUpCluster) rcl5Way(m int, journal, said string) (string, error) {
 	s.t.Helper()
 	for line := range strings.Lines(said) {
 		if at := strings.Index(line, "--mark-lost "+journal+" "); at >= 0 {
-			return s.command(m, "journal-repair-tail", strings.Fields(line[at:])...)
+			args := strings.Fields(line[at:])
+			out, err := s.command(m, "journal-repair-tail", args...)
+			if err == nil {
+				s.t.Fatalf("the printed mark did not ask first:\n%s", out)
+			}
+			if !strings.Contains(err.Error(), "--no-longer-a-witness") {
+				return out, err // refused for another reason
+			}
+			return s.command(m, "journal-repair-tail", append(args, "--no-longer-a-witness")...)
 		}
 	}
 	s.t.Fatalf("the refusal prints no way out for %s:\n%s", journal, said)
@@ -39,7 +48,7 @@ func (s *catchUpCluster) rcl5Way(m int, journal, said string) (string, error) {
 
 func (s *catchUpCluster) rcl5Mark(m int, stream record.OriginStream, n int) {
 	s.t.Helper()
-	if out, err := s.command(m, "journal-repair-tail", "--mark-lost", stream.Journal.String(), "--ends-at", fmt.Sprint(n)); err != nil {
+	if out, err := s.command(m, "journal-repair-tail", "--mark-lost", stream.Journal.String(), "--ends-at", fmt.Sprint(n), "--no-longer-a-witness"); err != nil {
 		s.t.Fatalf("%v\n%s", err, out)
 	}
 }

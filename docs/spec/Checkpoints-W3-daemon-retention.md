@@ -322,7 +322,7 @@ as a witness (`TestRway1cShortForGood`). For the node's *own later* journals the
 - **What it does.** It refuses unless the journal is this node's own and its last whole frame is N. Half a frame behind N stays where it is, for good (K2).
   A journal that is gone whole is marked with `--ends-at 0 --stream NAME`, the name as the refusal prints it (K3). It writes [the note of a loss](#what-is-whole-is-sent)
   for *every* journal on the disk, as a daemon does when a copy lost frames, and then, last, `replica-lost-v3/<stream>/short`: N, the time and
-  the node's starts. Without that file nothing counts as marked, so a mark that was cut off is made again.
+  the node's starts. Without that file nothing counts as marked, so a mark that was cut off is made again. **It asks first** (`REVIEW-cl5.md`, L2): without `--no-longer-a-witness` the command checks all of this, writes nothing, and says what the mark ends for good; no disk can see whether the journal is short, so the flag is the operator's word. **A mark that cannot be read** (L3) makes the disk unreadable for every command; the refusal says to move that file out of the journal root, keep it, and make the mark again, which the notes beside it allow.
 - **What a marked disk still proves.** Only this: an *own* journal of that node without a note began after the mark, since a note was written for every journal
   then and only this node makes its own journals, each under a new name. Such a journal can be repaired, with the other nodes as witnesses.
 - **What it cannot prove, so does not witness (K1).** The loss can have taken whole copies with their directories, of which nothing is left to note, and replication makes
@@ -339,6 +339,7 @@ as a witness (`TestRway1cShortForGood`). For the node's *own later* journals the
 
 - **The proof.** A whole frame m of the copy, before the cut frame, names a journal of this disk's own node that is on this disk and has no note. Such a journal began after every loss that this disk noted (a note is written for every journal on the disk, and only this node makes its own journals, each under a new name), and nobody can name it before it began. So frame m and all behind it were written after the loss, and the loss cannot have taken them from this disk. `journal-witness` gives the proof as `younger` (format 6), the plan prints it.
 - **Without it** a disk with a note of any journal, a daemon's or the mark's own, is **no witness for a journal of another node**: with a copy or without, and whichever build wrote the notes. The refusal says that there is no way out for this cut end, and that journals written from now on can prove themselves once they name a journal that the noted node begins later. [A marked disk](#an-own-journal-that-is-short) is no witness even with a proof.
+- **The price.** Also a note of doubt, after a closure store that could not be read and with nothing lost, ends that node's word for every journal of the others that cannot prove itself (`TestRway1bCostOfOneFailedRead`). The proof is shown with a frame that the tests write; that a daemon's own frames give it is not shown.
 - **Not covered,** as for a disk without a note: a loss that left no trace, or that no daemon has seen yet and none of the repair's own checks sees. Tests: `TestCl5L1*`, `TestRcl5bL1_*`.
 
 ### What the emergency tools leave
@@ -433,14 +434,10 @@ during the first), `segment/origin_source_cut_own_test.go`.
 
 ## What retains
 
-Each of these keeps every byte, is reported and is retried: no installed
-authority; no lease; a checkpoint that does not verify; a stream it does not
-list; another frame at its cut; a replica of R(v) without a known launch; an
-offline or lagging replica; a torn earlier journal; any `PinCategories` category, or Checkpoint,
-Membership or Replica (removed replicas), not surveyed; a pin or recovery hold;
-an unresolved grant or an open transaction in the checkpoint; an archive that
-starts after the first retained frame, or does not verify; the own-stream
-evidence above; an authority that is changing; a stream that
+Each of these keeps every byte, is reported and is retried: no installed authority; no lease; a checkpoint that does not verify; a stream it does not
+list; another frame at its cut; a replica of R(v) without a known launch; an offline or lagging replica; a torn earlier journal; any `PinCategories` category, or Checkpoint,
+Membership or Replica (removed replicas), not surveyed; a pin or recovery hold; an unresolved grant or an open transaction in the checkpoint; an archive that
+starts after the first retained frame, or does not verify; the own-stream evidence above; an authority that is changing; a stream that
 already holds 4096 anchors (`retention.ErrAnchors`, before the release frame).
 
 "Current launch" means the launch the delivery loop was given. If a replica

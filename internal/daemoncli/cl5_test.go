@@ -52,7 +52,7 @@ func (s *catchUpCluster) cl5Repair(origin int, stream record.OriginStream, n uin
 
 // cl5Mark marks B's old journal as ending at frame n.
 func (s *catchUpCluster) cl5Mark(old record.OriginStream, n string) (string, error) {
-	return s.command(1, "journal-repair-tail", "--mark-lost", old.Journal.String(), "--ends-at", n)
+	return s.command(1, "journal-repair-tail", "--mark-lost", old.Journal.String(), "--ends-at", n, "--no-longer-a-witness")
 }
 
 // cl5Next starts all daemons again, lets daemon m write a frame into its new journal, waits
@@ -376,4 +376,67 @@ func must[T any](v T, err error) T {
 		panic(err)
 	}
 	return v
+}
+
+// REVIEW-cl5.md, L2: the mark asks first. Without --no-longer-a-witness it checks, writes
+// nothing and says what it ends; with it the mark is made.
+func TestCl5L2TheMarkAsksFirst(t *testing.T) {
+	s, old, _ := cl5Short(t)
+	notes := filepath.Join(s.configs[1].ControlDir, "normal-journal", "replica-lost-v3")
+	out, err := s.command(1, "journal-repair-tail", "--mark-lost", old.Journal.String(), "--ends-at", "4")
+	if !errors.Is(err, ErrJournalRefused) {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, want := range []string{"nothing was written", "ends at frame 4", "no witness for a journal of another node", "for good", "--mark-lost " + old.Journal.String() + " --ends-at 4 --no-longer-a-witness"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the question does not say %q:\n%v", want, err)
+		}
+	}
+	if _, err := os.Stat(notes); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the question wrote a note:", err)
+	}
+	if out, err := s.command(1, "journal-repair-tail", "--mark-lost", old.Journal.String(), "--ends-at", "5"); !errors.Is(err, ErrJournalRefused) || strings.Contains(err.Error(), "--no-longer-a-witness") {
+		t.Fatalf("a wrong end is asked about: %v\n%s", err, out)
+	}
+	if out, err := s.command(1, "journal-repair-tail", "--no-longer-a-witness"); err == nil || !strings.Contains(err.Error(), "go together") {
+		t.Fatalf("the flag alone: %v\n%s", err, out)
+	}
+	if out, err := s.cl5Mark(old, "4"); err != nil || !strings.Contains(out, "marked: journal") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// REVIEW-cl5.md, L3: a mark that cannot be read makes the disk unreadable, for a witness and
+// for the mark itself. The refusal says what to do, and doing it leads out.
+func TestCl5L3ADamagedMark(t *testing.T) {
+	s, old, ofA := cl5Short(t)
+	if out, err := s.cl5Mark(old, "4"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	mark := filepath.Join(filepath.Dir(s.framePath(1, "replica-lost-v3", old, 1)), "short")
+	if err := os.Truncate(mark, 20); err != nil {
+		t.Fatal(err)
+	}
+	s.tear(0, ofA, 6, nextFrame(t, ofA, 6), 150)
+	_, witness := s.command(1, "journal-witness", s.ask(ofA, 6)...)
+	_, again := s.cl5Mark(old, "4")
+	for _, err := range []error{witness, again} {
+		if err == nil {
+			t.Fatal("a disk with half a mark is read")
+		}
+		for _, want := range []string{"no whole mark of this journal", "move that file out of the journal root", "keep it", "--mark-lost " + old.Journal.String()} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("the refusal does not say %q:\n%v", want, err)
+			}
+		}
+	}
+	if err := os.Rename(mark, filepath.Join(t.TempDir(), "short")); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := s.cl5Mark(old, "4"); err != nil {
+		t.Fatalf("the mark after the damaged one was moved: %v\n%s", err, out)
+	}
+	if _, err := s.command(1, "journal-witness", s.ask(ofA, 6)...); err != nil {
+		t.Fatal(err)
+	}
 }

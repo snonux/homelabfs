@@ -57,6 +57,7 @@ type repairJournalFlags struct {
 	config, journal, confirm string
 	witnesses                []string
 	markLost, gone           string // an own journal that is short (repair_journal_mark.go)
+	noWitness                bool   // the operator's word that the mark may end this node's word for good
 	endsAt                   uint64
 }
 
@@ -73,6 +74,7 @@ func parseRepairJournal(args []string, stderr io.Writer) (v repairJournalFlags, 
 	})
 	f.StringVar(&v.markLost, "mark-lost", "", "the UUID of an own journal of this node that lost its last frames; with --ends-at, and nothing else")
 	f.Uint64Var(&v.endsAt, "ends-at", 0, "the last whole frame that the journal of --mark-lost still has; 0 with --stream if it is gone whole")
+	f.BoolVar(&v.noWitness, "no-longer-a-witness", false, "with --mark-lost: make the mark, which ends this node's word as a witness for the journals of other nodes for good; without it the command only says what it would do")
 	f.StringVar(&v.gone, "stream", "", "with --mark-lost and --ends-at 0: the name of a journal that is gone whole, as the refusal prints it")
 	if err := f.Parse(args); err != nil {
 		return v, err
@@ -84,6 +86,9 @@ func parseRepairJournal(args []string, stderr io.Writer) (v repairJournalFlags, 
 	f.Visit(func(given *flag.Flag) { endsAt = endsAt || given.Name == "ends-at" })
 	if (v.markLost != "") != endsAt || v.markLost != "" && (v.journal != "" || v.confirm != "" || len(v.witnesses) > 0) {
 		return v, errors.New("--mark-lost UUID and --ends-at N go together, and with no other flag of the repair")
+	}
+	if v.noWitness && v.markLost == "" {
+		return v, errors.New("--no-longer-a-witness and --mark-lost go together")
 	}
 	if (v.gone != "") != (endsAt && v.endsAt == 0) {
 		return v, errors.New("--stream NAME and --ends-at 0 go together: they mark a journal of which no whole frame is left")
@@ -102,7 +107,7 @@ func runRepairJournal(ctx context.Context, args []string, output, stderr io.Writ
 	}
 	defer func() { retErr = errors.Join(retErr, j.close()) }()
 	if v.markLost != "" {
-		return j.markLost(ctx, v.markLost, v.gone, v.endsAt, output)
+		return j.markLost(ctx, v, output)
 	}
 	end, err := j.cutJournal(ctx, v.journal)
 	if err != nil {
@@ -375,7 +380,7 @@ func (p journalPlan) lost() error {
 			all = append(all, fmt.Errorf("node %s has the journal up to frame %d, and confirmed it up to frame %d", w.Node, w.Disk.Held, confirmed))
 		}
 		short, _ := p.shorter(w.Node, w.Disk)
-		all = append(append(all, short...), markedWitness(w)...)
+		all = append(append(append(all, short...), markedWitness(w)...), notedWitness(w)...)
 	}
 	if len(all) == 0 {
 		return nil
@@ -399,6 +404,21 @@ func markedWitness(w tornwitness.Witness) []error {
 		copy = "has no copy of this journal, and cannot say whether it lost one"
 	}
 	return []error{fmt.Errorf("node %s lost frames that it had synced (journal %s, marked %s) and %s. A marked disk is no witness for a journal of another node, since nothing on it proves which journals began after the mark. There is no way out: this cut end stays as it is", w.Node, journal, w.Disk.Marked[journal].Made, copy)}
+}
+
+// notedWitness refuses a witness whose disk has the note of a loss of any journal and no
+// proof that its copy of this journal is younger than that loss (REVIEW-cl5.md, L1). The loss
+// can have taken the copy with its directory, which leaves nothing to note, and replication
+// makes it again. A marked disk is refused by markedWitness, with or without a proof.
+func notedWitness(w tornwitness.Witness) []error {
+	if w.Disk.Noted == 0 || w.Disk.Younger != nil || len(w.Disk.Marked) > 0 {
+		return nil
+	}
+	copy := "has a copy of this journal without a note, which can have been made again after the loss"
+	if w.Disk.Held == 0 {
+		copy = "has no copy of this journal, and cannot say whether it lost one"
+	}
+	return []error{fmt.Errorf("node %s noted a loss (%d journals on its disk have the note) and %s. Such a disk is a witness for a journal of another node only if a whole frame of its copy, before the cut one, names a journal that this node began after the loss; none does. There is no way out for this cut end: it stays as it is. A journal that is written from now on can prove itself, once it has a frame behind which that node began a journal", w.Node, w.Disk.Noted, copy)}
 }
 
 // faulty says what shows that node's disk r lost frames that it had synced, of whichever
@@ -478,7 +498,7 @@ func wayOut(stream record.OriginStream, has uint64) string {
 	if has == 0 {
 		gone = " --stream " + tornwitness.StreamText(stream)
 	}
-	return fmt.Sprintf(" No node sends it back. For this node's own journals that begin later there is a way out, on that node:\n  homelabfs journal-repair-tail --config FILE --disposable-validation --mark-lost %s --ends-at %d%s\n  The journals that are on its disk then stay as they are for good, and it is no witness for a journal of another node any more", stream.Journal, has, gone)
+	return fmt.Sprintf(" No node sends it back. For this node's own journals that begin later there is a way out, on that node:\n  homelabfs journal-repair-tail --config FILE --disposable-validation --mark-lost %s --ends-at %d%s\n  It asks first. The journals that are on its disk then stay as they are for good, and it is no witness for a journal of another node any more", stream.Journal, has, gone)
 }
 
 func results(witnesses []tornwitness.Witness) (out []tornwitness.Result) {
@@ -579,6 +599,9 @@ func (p journalPlan) print(output io.Writer, j *stoppedJournal, v repairJournalF
 		fmt.Fprintf(&b, "read:      node %s: %d frames in %d files; it has the journal up to frame %d\n", node, r.Frames, r.Files, r.Held)
 		for _, c := range r.Cut {
 			fmt.Fprintf(&b, "           on it, journal %s ends in a cut frame %d: %s\n", c.Journal, c.Sequence, c.Kind)
+		}
+		if r.Younger != nil {
+			fmt.Fprintf(&b, "           it noted a loss (%d journals); frame %d of its copy names its own journal %s, which began after that\n", r.Noted, r.Younger.Frame, r.Younger.Journal)
 		}
 		for _, journal := range slices.Sorted(maps.Keys(r.Marked)) {
 			fmt.Fprintf(&b, "           its own journal %s lost frames and was marked %s at frame %d; it is left out while it ends there\n", journal, r.Marked[journal].Made, r.Marked[journal].EndsAt)
