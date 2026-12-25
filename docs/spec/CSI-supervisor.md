@@ -113,7 +113,7 @@ daemon that ended, except when it stopped cleanly for a SIGHUP or an accepted st
   lost, is sent again. So `mkdir`, `ln`, `rm`, `rmdir` and `mv` can report an error ("exists", "no such
   file") **although they worked**, and a repeated `rm` or `mv` can hit a name that was made anew
   meanwhile. Files that are written and `O_EXCL` are safe. [Every call](../design/Restart-after-kill.md#a-call-that-is-sent-again).
-- **To get IO instead,** also while the state is `starting`: SIGUSR1.
+- **To get IO instead,** also while the state is `starting`: SIGUSR1. `killed.json` then names it as the reason.
 - **What to do then:** find out who killed it, [look at the claim](CSI-records.md#lost-claim-answers), send
   SIGHUP. Until a daemon that was started by SIGHUP serves, no other kill is followed by a restart,
   however much time has passed. The log then says "one automatic restart after a kill is allowed again".
@@ -122,7 +122,10 @@ daemon that ended, except when it stopped cleanly for a SIGHUP or an accepted st
   supervisor refuses until SIGHUP. Do not edit or remove it. Without the key it is neither read nor written,
   **so an old one stays:** if the key is switched on again later with a new supervisor, an old `refused`
   stops its first start until SIGHUP. A refusal that cannot be written is tried again every second.
-- **No alarm yet** for a restart that worked (slice 3): only the log and `killed.json` show it.
+- **An alarm,** also if the restart worked: [`HomelabFSDaemonKilled`](#alarms), if `--textfile` is on. It ends
+  with that SIGHUP too. `killed.json` keeps it for a new supervisor (`restarted`, or `spent` in a refusal).
+- **If the disk of the daemon's program hangs** during the restart, the supervisor waits 10 s for each look
+  at it, then ends the daemon with SIGKILL and refuses. SIGHUP starts nothing until that disk answers.
 - The daemon also writes a second line on its standard output, `{"no_restart":"<reason>"}`, before it
   refuses for a reason that only its memory holds, and `nfs-status` shows its `answer`.
 - The decision comes before refuse-all, so after a kill the IO comes some milliseconds later than without
@@ -288,6 +291,10 @@ until the disk answers.
 |---|---|
 | `homelabfs_supervisor_state{state}` | 1 for the present state, 0 for each other: those above and `stopped`, after an accepted stop |
 | `homelabfs_supervisor_last_update_timestamp_seconds` | When it was written |
+| `homelabfs_supervisor_restart_spent` | 1 if the daemon was killed and its [one automatic restart](#one-restart-after-a-kill) is used, until a daemon that an operator started by SIGHUP serves. It outlives this supervisor. Always 0 without `nfs_restart_after_kill` |
+
+They are about a time without a daemon, or about the daemon before this one, so no reply of a daemon may
+carry them: the metrics bridge rejects one that does.
 
 The rules in [homelabfs.rules.yml](../ops/alerts/homelabfs.rules.yml), all `page`, **installed in
 no Prometheus**:
@@ -299,6 +306,9 @@ no Prometheus**:
 | `HomelabFSExportHung` | `hung` |
 | `HomelabFSExportWaiting` | `starting`, `ending` or `waiting`, together for 5 min. A recovery that `nfs_ready_timeout_ms` allows to take longer pages too: nobody answers meanwhile |
 | `HomelabFSSupervisorSilent` | For 2 min: the last news is over 120 s old, or the series of the last 7 days are gone (supervisor killed, exporter or host down). Not after `stopped` |
+| `HomelabFSDaemonKilled` | `restart_spent` is 1, also while the export serves again: a restart that works must not hide the crash. Not while `stopped`, since then nothing runs, but again under the next supervisor if no SIGHUP came. If the export refuses as well, `HomelabFSExportRefused` pages too |
+
+`HomelabFSDaemonKilled` needs the key; without it a kill gives `refusing`, which pages.
 
 What no rule can see: a supervisor that never reported, for example because it was never
 started or the flag is missing, and one that has been silent for more than 7 days without a file. A

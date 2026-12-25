@@ -101,11 +101,10 @@ func TestSuperviseTextfileSpent(t *testing.T) {
 	r := restartRig(t)
 	dir := textfileDir(t)
 	file := supervisorFile(t, r, dir)
-	start := func() *supervised {
-		return supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"="+restartProbe, textfileEnv+"="+dir)
-	}
+	env := []string{poolEnv + "=wait", probeEnv + "=" + restartProbe, textfileEnv + "=" + dir}
+	start := func() *supervised { return supervise(t, r, "daemon", env...) }
 	end := func(s *supervised) {
-		s.signal(syscall.SIGKILL)
+		killGone(t, s.cmd.Process.Pid)
 		_ = s.ends()
 	}
 	s := start()
@@ -123,7 +122,6 @@ func TestSuperviseTextfileSpent(t *testing.T) {
 	s.want("refusing", "")
 	reportsSpent(t, file, "refusing", 1)
 	end(s)
-
 	s = start() // killed.json says "restarted"
 	pid = s.want("serving", "").PID
 	reportsSpent(t, file, "serving", 1)
@@ -135,7 +133,6 @@ func TestSuperviseTextfileSpent(t *testing.T) {
 		t.Errorf("the refusal has forgotten the restart: %+v", k)
 	}
 	end(s)
-
 	s = start() // killed.json says "refused"
 	s.want("refusing", "the last supervisor refused")
 	reportsSpent(t, file, "refusing", 1)
