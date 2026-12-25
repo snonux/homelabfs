@@ -1,3 +1,5 @@
+**Part 4, cl5-l1 acc4d0da: PASS with conditions; N1 and N1s with the merge, N2 and N3 before non-disposable data** (fourth look, 2026-12-25; see [Part 4](#part-4-cl5-l1-acc4d0da))
+
 **Part 3, cl5-l1 56af2482: PASS with conditions; M1a and M2 with the merge, M1b and M3 before non-disposable data** (third look, 2026-12-25; see [Part 3](#part-3-cl5-l1-56af2482))
 
 Part 2: **5266d692: PASS with conditions; one sentence of spec (L1a) with the merge, the rest before non-disposable data** (second look, 2026-12-25; see [Part 2](#part-2-5266d692))
@@ -8,7 +10,7 @@ Part 1, for c7116983: **PASS with conditions: K1 and K4 before the merge** (inde
 
 **What:** the mark of a short own journal (C7), the refusal of what the emergency tools leave (C8), the status, the text on zeros.
 **When to read:** before cl5 is merged, and before the repair is used on data that is not disposable.
-**Sections:** conditions, findings, what held, rule text against code, runs; then part 2 with the same for the cure, and part 3 for the cure of L1.
+**Sections:** conditions, findings, what held, rule text against code, runs; then part 2 with the same for the cure, part 3 for the cure of L1, and part 4 for the cure of M1.
 **Tests:** branch `cl5-review-1-tests`, 03662cff, `internal/daemoncli/cl5_review_test.go`. `TestRcl5K<N>_*` are findings and red until settled, the other `TestRcl5*` are guards. No product code changed.
 
 A is daemon 0, B 1, C 2. The *mark* is `--mark-lost JOURNAL --ends-at N`, a *note* is `replica-lost-v3/<stream>/lost`.
@@ -214,3 +216,66 @@ By a run as a user that is not root: a mark whose *file* cannot be read gives th
 - The packages that use a changed package only in their tests, once and without `-race`: `replication/receiver` (234 s), `replication/sequencer` (434 s) and `retention` (44 s) pass. `normalnode` reached my limit of 1700 s, beside other runs, at test 1114 of 1117, with no failure up to there; the last four and the six that run in parallel then passed on their own.
 - Quick set against af8560b3, twice (3154fca4 and 14639c78): **red, by time**. All steps pass but "changed tests internal/daemoncli", which was stopped at its 280 s. The same tests alone on the machine take 205 s, and only the four tests of M1 to M3 are red.
   Of these 205 s, `TestCl5K1AllOrders` takes 98 s and `TestCl5L1AllOrders` 70 s, and mine some 19 s. So the branch itself is close to the limit on a busy machine. I would make those two smaller in the quick set before the merge; that is advice, not a condition.
+
+# Part 4: cl5-l1, acc4d0da
+
+**What:** fourth look, at the cure of M1 to M3: everything from 56af2482 to acc4d0da, 2026-12-25. **Verdict: PASS with conditions.** The list of the noted own journals is the right cure, and it holds against a single power cut during a noting. But a second loss followed by a cut (N1), and a doubt that could not be noted (N2), still give a false proof. With N1 a secured frame was cut with the real tools.
+**Tests:** branch `cl5-review-4-tests`, from acc4d0da: `internal/replication/receiver/cl5_review_4_test.go` and `internal/daemoncli/cl5_review_4_test.go`. `TestRcl5dN<N>_*` are findings and red, the other `TestRcl5d*` are guards. No product code changed.
+
+## Conditions of part 4
+
+| | What | Due |
+|---|---|---|
+| N1 | A noting writes first the own journals that the list does *not* name, then those that it names, then the copies | with the merge of cl5-l1 |
+| N1s | The spec: "A power cut from the first change of (1) to the end of (3) leaves a noted own journal that the file lacks, or no file" is not true today. It is once N1 is cured, except for N2, which it has to name. "OPEN" stays in the plan and in the spec | with the merge of cl5-l1 |
+| N2 | After a doubt that could not be noted whole, no new copy takes a frame in that launch either | before the repair is used on data that is not disposable |
+| N3 | Scan, start and mark have one rule for what is an own journal | before the repair is used on data that is not disposable |
+
+## N1 (high): the noting destroys the sign of the loss before it has replaced it
+
+`TestRcl5dN1_TheSignOfALossIsWrittenOver`, `TestRcl5dN1_ASecuredFrameIsSetAside`. It answers place 2, and it is a state that place 1 does not name.
+
+1. B's noting is whole: the list names its journal 62. Journal 63 begins later and has no note. A's frame 2 names 63. B syncs A's frame 6.
+2. B's disk loses A's copy and the note of 62. The scan sees it: "names journal 62, and the note of that journal is gone". No proof. Right.
+3. B starts. `finishNoting` runs `noteAll`, which takes the own journals by name. It writes the note of 62 again, and **now the disk looks whole**. The power goes before the note of 63.
+4. The next start sees a whole noting and does nothing. 63 is older than the loss and has no note, so it proves, for good.
+
+189 of 633 places of the cut (all steps of a start, three kinds of loss) leave the false proof, and the next start leaves all 189. With the mark in place of the start: 189 of 1305. With the commands and files on a real disk: 10 of 48 places, and after `--confirm` **half of frame 6 is gone from A's journal, although B had synced the whole frame**. The plan says that 63 "began after that".
+Journal names are random, so with one noted and one later journal it happens in about half of the orders. It is no regression: 56af2482 makes the false proof in step 2 already.
+
+*Cure, tried in a copy:* sort the own journals that are not in the list before the ones that are. The note of 63 then comes first, and as long as the list lacks it the disk is not whole. All N1 tests and the author's `TestNotedOwn*` pass with it.
+
+## N2 (medium): a doubt of which only a new copy has a note
+
+`TestRcl5dN2_ADoubtThatOnlyANewCopyNoted`. The list is whole from before. The closure store cannot be read, and the first note cannot be written, as on a full disk. `NoteDoubt` closes the open copies, but the daemon goes on. When there is room again, a copy that it makes new writes its own note alone (`noteOpened`). So something of the doubt is durable, the list is whole, and journal 63, older than the doubt, proves, also after the next start. The new copy itself is safe, since it has a note; the word about every *other* copy is not.
+The spec has the case as "still open (four faults at once)", but not that it gives a false proof. By reading, a build before the list that notes on such a disk and is killed after the copies leaves the same state.
+*Cure, tried in a copy:* `noteOpened` calls `noteAll` while there is a doubt, and the copy takes no frame if that fails.
+
+## N3 (low): an own tree with the journals of another node
+
+`TestRcl5dN3_TheOwnTreeOfAnotherNode`, place 3. The scan takes every origin below `origin-v3` as own, the receiver only its configured node. After a whole noting and three starts the scan still says "the noting was cut off", and the refusal says that a start ends that. It fails closed when the noting ends. By reading it does not when it is cut: the receiver notes the stranger's journals *behind* the copies, so a list from before can look whole. I found no way there but a new identity on a kept journal root. *Cure:* the receiver takes the origins of the own tree as own too, as `MarkLost` does.
+
+## The four places
+
+1. **The gap that stays. It may stay, also for data that is not disposable, but it is not the only state.** N1 and N2 are two more. The gap itself is the same as a loss that left no trace: a disk without any note gives the same plan after it, so the list makes nothing worse. No file can close it, since the doubt comes before the first write. It is also longer than a power cut: a noting that *fails* at its first change is forgotten by the next start (`TestRcl5dTheGapThatStays`). Whoever lets the repair onto other data accepts losses without a trace as a whole, and the spec should name this one there.
+2. **`finishNoting`.** N1. An own journal of which an empty directory survived gets no note and cannot prove, since the scan wants a file of it (`TestRcl5dEmptyDirectories`). The empty directory of a note counts as the note on both sides, which refuses.
+3. **Own by the tree or by the node.** N3.
+4. **`MarkLost`.** Taking the node from the own tree holds. The command checks that the journal is of the configured node; if the own tree is gone, nothing on the disk can prove until a daemon begins a journal. It has N1, as above, up to the mark itself; a marked disk is no witness.
+
+## M1 to M3, and the author's changes to tests
+
+- M1 as found is cured: notes cut off, one note gone, and every data directory of today. M2 and M3 are settled.
+- `TestRcl5cTornNotes` as a list asks the same three things. The map was my mistake.
+- `TestRcl5cOlderBuilds` may take the refusal of the old build: nobody takes B's word, which is what I asked. That an old witness is refused for its format is then no longer seen there; `TestRway1WitnessOfTheOlderFormat` has it, with 6. I did not run it with old binaries again.
+- The all-orders tests cover the same orders. Run at 14639c78 and at acc4d0da, all four walks have 360 orders each and the same numbers of states (253, 349, 187, 206), plans by node and refusals.
+
+## What held
+
+- **Random histories of one disk** (`TestRcl5dHistories`): starts, doubts, naming frames, the loss of a note or of the list, cuts at any step of the receiver. With the cures of N1 and N2: 1000 histories, 4739 looks with a proof, 4183 with a noting that is not whole, 6028 cuts, no journal that was older than a shown loss proved. Without them the default 80 histories find N1.
+
+## Runs of part 4
+
+- Tests: 26a25f53. `HFS_CL5_LONG=1` gives the 1000 histories. The cures were tried as an overlay of `lostnote.go` and are not on any branch.
+- Quick set against main, golangci-lint 2.15.0: every step passes but the three that hold my red tests (package `receiver` 236 s, its changed tests, changed tests of `daemoncli` 170 s). In them only `TestRcl5dN1` to `N3` and the histories, which find N1, are red. So `daemoncli` is back within its 280 s. `receiver` with my tests is near that limit.
+- `-race`, the receiver tests with both cures: no data race; only N3 is red.
+- Not run: btrfs, a user that is not root, the packages that use a changed package only in their tests, a real daemon with a store that cannot be read (N2 is shown in the receiver).
