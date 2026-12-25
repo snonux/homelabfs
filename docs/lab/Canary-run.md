@@ -515,6 +515,9 @@ Outside F3 nothing of the canary stops Rocky. The daemon goes on alone, and the 
    `rocky-start`. Too little: wait for it. The daemon's 512 MiB count too, and it can only be ended after Rocky is back.
 4. After it, always: `cleanup-dry`, `cleanup`. The canary is over; Rocky's boot ended mount and workload.
 
+Rocky itself harms another VM on f3: that is the owner's decision. Only on their word
+`vms.sh --approved-action stop-rocky-stay-down`, a clean stop with no start after it. The canary is then over.
+
 ### 12.5 The workstation slept, or lost its network
 
 From `load`'s end on the canary needs neither. In section 7: `look`, and go on. **`smoke` needs both.** Inside a step: the new shell, `owed`, then `status`.
