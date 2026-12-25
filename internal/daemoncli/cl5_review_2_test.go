@@ -557,12 +557,12 @@ func TestRcl5bOlderBinaries(t *testing.T) {
 	}
 }
 
-// Finding L1, which is open (docs/spec/Checkpoints-W3-daemon-retention.md, "What is whole is sent", Limits): this
-// test shows it as it is. It is green while the repair cuts the frame, and red once that is cured, so that the cure
-// turns it round. The same loss as in K1 with another trace, and no mark: B's disk lost frame 5 of its copy of C's
-// journal, which it had confirmed, and with its directory the copy of A's young journal, whose frame 6 it had
-// synced. B's daemon sees the first and notes the journals that it has. A's journal is not among them; it comes
-// again without a note, and the repair sets frame 6 aside.
+// Finding L1, turned round by its cure (docs/spec/Checkpoints-W3-daemon-retention.md, "A disk that noted a loss
+// proves, or is no witness"). The same loss as in K1 with another trace, and no mark: B's disk lost frame 5 of its
+// copy of C's journal, which it had confirmed, and with its directory the copy of A's young journal, whose frame 6
+// it had synced. B's daemon sees the first and notes the journals that it has. A's journal is not among them; it comes
+// again without a note. Before the cure the repair set frame 6 aside; now B, which noted a loss, has to prove that
+// A's frames are younger than that, and cannot.
 func TestRcl5bL1_ANotedLossThatTookAWholeCopy(t *testing.T) {
 	s := newCatchUpCluster(t)
 	ofC := s.writeEarlier(2, uuidN(202), 5)
@@ -582,13 +582,10 @@ func TestRcl5bL1_ANotedLossThatTookAWholeCopy(t *testing.T) {
 		t.Fatal("B's daemon did not note the loss:", err)
 	}
 	planned, said = s.cl5Repair(0, young, 6, true)
-	if !planned {
-		t.Fatalf("L1 is cured; turn this test round: the repair refuses now:\n%.700s", said)
+	cl5Refused(t, planned, said, "noted a loss", "There is no way out")
+	if _, err := os.Stat(s.framePath(0, "origin-v3", young, 6)); err != nil {
+		t.Errorf("frame 6, which B had synced, was set aside: %v", err)
 	}
-	if _, err := os.Stat(s.framePath(0, "origin-v3", young, 6)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("the plan was taken and frame 6 is still there: %v", err)
-	}
-	t.Logf("Shows L1: frame 6, which B had synced, was set aside:\n%.300s", said)
 }
 
 // The ways out to their end, letter for letter: the journal that B begins after the printed mark is repaired. Of the

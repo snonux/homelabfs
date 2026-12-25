@@ -333,6 +333,14 @@ as a witness (`TestRway1cShortForGood`). For the node's *own later* journals the
 
 **Defaults taken** (2026-12-25): the mark is made by hand; a daemon that marks at its open is not built. Two marked nodes are no witnesses for each other, so then no journal of theirs is repaired. Tests: `TestCl5*`, `TestRcl5*`, and all orders of loss, mark, start, catching up, second mark and repair in `TestCl5K1AllOrders`.
 
+### A disk that noted a loss proves, or is no witness
+
+(`REVIEW-cl5.md`, L1; task cl5-l1, decided 2026-12-25, not reviewed.) The loss that a note stands for can have taken a whole copy with its directory, of which no note could be written: the copy of another node's journal whose last frame this node had synced. Replication makes it again, without a note, and before this rule the repair then set that frame aside. Nothing on the disk tells such a copy from one that was never lost, so the copy has to prove it:
+
+- **The proof.** A whole frame m of the copy, before the cut frame, names a journal of this disk's own node that is on this disk and has no note. Such a journal began after every loss that this disk noted (a note is written for every journal on the disk, and only this node makes its own journals, each under a new name), and nobody can name it before it began. So frame m and all behind it were written after the loss, and the loss cannot have taken them from this disk. `journal-witness` gives the proof as `younger` (format 6), the plan prints it.
+- **Without it** a disk with a note of any journal, a daemon's or the mark's own, is **no witness for a journal of another node**: with a copy or without, and whichever build wrote the notes. The refusal says that there is no way out for this cut end, and that journals written from now on can prove themselves once they name a journal that the noted node begins later. [A marked disk](#an-own-journal-that-is-short) is no witness even with a proof.
+- **Not covered,** as for a disk without a note: a loss that left no trace, or that no daemon has seen yet and none of the repair's own checks sees. Tests: `TestCl5L1*`, `TestRcl5bL1_*`.
+
 ### What the emergency tools leave
 
 (Task cl5, C8; decided 2026-12-25, not reviewed.) Two emergency tools change what a disk says about a journal. No command runs them yet;
@@ -396,33 +404,26 @@ restart driver finds it.
 
 ### What is whole is sent
 
-(Task 9d5, way 1.) A replica that lost confirmed frames can get them back from their origin alone, so
-the daemon opens a torn earlier journal for reading, up to its last whole frame, and delivers it like
-the others (`SharedJournals.Torn`, `segment.OpenCutOwn`). It writes nothing to it, the cut frame or
-seal stays in its place, and no frame can be appended. The node also reads its own receiver checkpoints
+(Task 9d5, way 1.) A replica that lost confirmed frames can get them back from their origin alone, so the daemon opens a torn earlier journal for reading, up to its last whole frame, and delivers it like
+the others (`SharedJournals.Torn`, `segment.OpenCutOwn`). It writes nothing to it, the cut frame or seal stays in its place, and no frame can be appended. The node also reads its own receiver checkpoints
 there, to see its own losses. For all else the journal stays unknown: no trim, no release, no cut copy set aside. Any other damage keeps it closed.
 
 **The note of a loss.** The disk that lost frame 5 of one journal can have lost frame 6 of another in the same
 moment, and no checkpoint names that one yet. So before a copy that lost confirmed frames takes one again, the receiver writes
-`replica-lost-v3/<stream>/lost`, durably, for *every* journal on the disk, its own ones too; if it
-cannot, the copy takes none until the next round. A start that dies between two notes has no lost frame back, so the
-next one finds the loss again. It also does so for frames that only a closure
-checkpoint covers. If the closure store cannot be read at the open, the read is repeated: five in all, one second apart. If the last one
-fails too, a loss is possible and not known, and all journals are
-noted the same way, with those whose copy is made later in that round. Nothing removes a note. `journal-witness` reports it as `lost` (format 4; one
+`replica-lost-v3/<stream>/lost`, durably, for *every* journal on the disk, its own ones too; if it cannot, the copy takes none until the next round. A start that dies between two notes has no lost frame back, so the
+next one finds the loss again. It also does so for frames that only a closure checkpoint covers. If the closure store cannot be read at the open, the read is repeated: five in all, one second apart. If the last one
+fails too, a loss is possible and not known, and all journals are noted the same way, with those whose copy is made later in that round. Nothing removes a note. `journal-witness` reports it as `lost` (format 4; one
 of an older format, which did not look for all of this, is refused), and the repair of that journal refuses.
 
 **All nodes need this program before one of them sends.** A node with an older one takes the frames back and notes nothing,
-and after its update its witness looks clean. No node checks the version of another. So replication stands
-still on all nodes until each of them has the new program. Nothing runs that way today.
+and after its update its witness looks clean. No node checks the version of another. So replication stands still on all nodes until each of them has the new program. Nothing runs that way today.
 
 **Defaults taken** (2026-12-24; reviewed twice, the cures of the second look not yet): no key of its own, since a replica takes no frame that it
-did not take before and all of it needs `all_origin_retention`, which is off by default.
-A note counts for its journal, whatever the frame, and has no way to be cleared. A journal that begins after the loss
-has none, so one loss does not stop every later repair.
+did not take before and all of it needs `all_origin_retention`, which is off by default. A note counts for its journal, whatever the frame, and has no way to be cleared. An *own* journal that begins after the loss
+has none and can be repaired; of another node's journal [the noted disk has to prove](#a-disk-that-noted-a-loss-proves-or-is-no-witness) that the frames in question are younger than its loss.
 
 **Limits.** A frame that somebody puts back into a stopped node's copy by hand, before a daemon saw the loss, leaves no note. A copy that is gone with its
-directory, and of which nothing was confirmed, gets none: the node has no word of it. **Open, and a loss (`REVIEW-cl5.md`, L1; older than cl5):** that copy can be of another node's journal whose last frame this node had synced. Its daemon notes the loss for the journals that it still has, the lost copy comes back without a note, and `journal-repair-tail` then sets aside a secured frame, without a mark and with nothing done but a start of the daemons (`TestRcl5bL1_*` shows it). Until that is cured the command must not be used on data that is not disposable, and its plan says so. A replica with more
+directory, and of which nothing was confirmed, gets none: the node has no word of it. That is closed by the rule below (L1). A replica with more
 than the torn origin has never counts as current, and gets the whole frames once in each session.
 *Still open:* if the store cannot be read and the notes cannot be written either, a copy that is made after that writes its own note
 alone (four faults at once, `TestRway1bFailedDoubtAndANewCopy`). **The status** (task cl5) says what is marked: `marked_journals` of `replication-lag` has each journal with a note or a [mark](#an-own-journal-that-is-short), the marks first, then the newest, with when (a mark's own time; of a note, when its file was last written) and why (its text, cut). It is read from the disk at each request, and the list is bounded: each journal once for its notes, the other lists of the reply give way before the marks do, and what could not be read is said in `marked_journals_unread` (`TestCl5TheStatusSaysWhatIsMarked`, `TestCl5MarkedLag`, `TestRcl5K4_*`, `TestRcl5K7_*`). *Open, due before an operator or a monitor relies on the list:* without an installed authority `replication-lag` fails and says nothing of the marks.
