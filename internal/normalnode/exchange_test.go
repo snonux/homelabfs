@@ -321,8 +321,9 @@ func TestANodeThatServedAnotherAuthority(t *testing.T) {
 	if _, err := askDoor(t.Context(), h.steps(n), ask); err != nil {
 		t.Fatalf("about one that it never served: %v", err)
 	}
-	h.auth = served
-	h.refusesAll(n, "it is gone", participant.ErrUnknownPredecessor)
+	gone := *h // since that answer the status looks the attempt up, which reads h.auth
+	gone.auth = served
+	gone.refusesAll(n, "it is gone", participant.ErrUnknownPredecessor)
 }
 
 // C38 with steps: a transition installs a successor while the node is at its own try. What that one brought
@@ -439,6 +440,9 @@ func TestTheStepsFollowTheAuthority(t *testing.T) {
 		if installed == next {
 			want = participant.ErrUnknownPredecessor
 		}
+		// An install whose last try met a step has left its mark, and nobody repeats it here (C39).
+		n.takeover.door.GiveUp(next)
+		n.takeover.door.GiveUpOwn(own)
 		for _, r := range asks {
 			if _, err := askDoor(t.Context(), n.takeover.door, r); !errors.Is(err, want) {
 				t.Fatalf("round %d: %v, want %v", round, err, want)
