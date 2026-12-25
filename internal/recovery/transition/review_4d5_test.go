@@ -94,10 +94,10 @@ func (l *lookNodes) Status(ctx context.Context, node record.UUID) (NodeStatus, e
 	return l.nodes.Status(ctx, node)
 }
 
-// The default choice with a third candidate that does not answer. Before the slice the
-// choice ended at the second eligible launch and never asked the third. If it asks every
-// candidate now, a node that is down behind two that are ready fails the choice, without
-// the option too (D2).
+// The default choice with a third candidate that does not answer (D2 of the review of
+// 4d-5, turned round by the author once it was cured). Without the option the choice ends
+// at the second eligible launch and never asks the third, as before the slice: a node that
+// is down behind two that are ready does not fail it.
 func TestLook4d5TheDefaultChoiceAndACandidateThatIsDown(t *testing.T) {
 	nodeC := fill[record.UUID](0xc1)
 	l := &lookNodes{nodes: newNodes(t), down: nodeC}
@@ -106,15 +106,13 @@ func TestLook4d5TheDefaultChoiceAndACandidateThatIsDown(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := m.Perform(context.Background(), Request{Attempt: testAttempt, Step: stepOf(t, codeM1)})
-	if err == nil {
-		p, ok := decodePair(SortEvidence(out.Evidence))
-		if !ok || p.A != launchA || p.B != launchB {
-			t.Fatalf("the default pair: %+v %v", p, ok)
-		}
-		t.Logf("D2 is cured: the default choice asked %d candidates and took the first two", len(l.asked))
-		return
+	if err != nil {
+		t.Fatalf("by default the choice asked all %d candidates, and with the third one down it says: %v", len(l.asked), err)
 	}
-	t.Logf("D2: by default the choice now asks all %d candidates, and with the third one down it says: %v; before the slice it chose the first two", len(l.asked), err)
+	p, ok := decodePair(SortEvidence(out.Evidence))
+	if !ok || p.A != launchA || p.B != launchB || len(l.asked) != 2 {
+		t.Fatalf("the default pair: %+v %v, after %d asks", p, ok, len(l.asked))
+	}
 }
 
 // Without the option nothing of the property is read, in the choice and in the
