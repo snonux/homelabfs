@@ -64,7 +64,7 @@ column.
 | [3. Reuse, journal trim and performance](Durability/03-reuse-trim-performance.md) | Reuse of the store across a restart (storage step S5, task k55, 2026-12-18); Journal trim (storage step S6, task k55 part 2, 2026-12-18); Performance consequence and validation | 466-594 |
 | [4. Reads of a full history](Durability/04-reads-of-a-full-history.md) | The fault; Who needs the pin; Three ways; Decision; What is built; Step B: NFS reads without a pin (3d5, off by default); Tests; With ub5 and ac5; Not done (tasks xc5, 3d5) | new |
 | [5. A full dataset](Durability/05-full-dataset.md) | The rule; The reserve; The start; Snapshots; What is decided otherwise than in 5.3; Tests; Not done (task el5) | new |
-| [6. Old workspaces](Durability/06-old-workspaces.md) | What a volume opens from; The rule; When, and how; Tests; Not done (task fl5) | new |
+| [6. Old workspaces](Durability/06-old-workspaces.md) | What a volume opens from; The marker; The rule; After a kill, a panic or a hang; When, and how; Tests; Not done (task fl5; behind a key that is off) | new |
 
 ## Section map
 

@@ -104,7 +104,7 @@ question scans the volume or waits for the worker or a disk.
 | Member | Meaning |
 | --- | --- |
 | `used_bytes` | What counts against `logical_bytes`, as in `df` on the guest: the sizes of all files, with holes, and of removed files until they are reclaimed. Current: copied before each answer to a command. |
-| `disk_bytes` | Blocks that the volume's directory takes, without the history: the present workspace, those of earlier starts (`nfs-serve` removes [older ones](Durability/06-old-workspaces.md)) and the reservations. |
+| `disk_bytes` | Blocks that the volume's directory takes, without the history: the present workspace, those of earlier starts (each start without `trim` leaves one, unless [`remove_old_workspaces`](Durability/06-old-workspaces.md) is on) and the reservations. |
 | `history_disk_bytes` | Blocks that the journal's history takes. It grows with every write, also when `used_bytes` does not. |
 | `disk_age_seconds` | How long ago the look for these two began. |
 | `reserve_bytes` | How much must be free on that disk for a command that grows the volume, besides what the command itself takes; below it such a command gets `NO_SPACE` ([the reserve](Durability/05-full-dataset.md)). As of the last command. What is left to grow is `host.fs_free_bytes` less this, as old as that one is. No metric. |

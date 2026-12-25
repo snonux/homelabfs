@@ -265,8 +265,7 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
   checked (operator's duty). Port 1024-65535, not 2049.
 - `nfs_client` (one address, required): the only admitted client, same
   family, not the listen address. Its source ports must be below 1024.
-- `nfs_logical_bytes` (required): the volume budget, checked by
-  `nfsbudget.New` (4-128 MiB in whole MiB).
+- `nfs_logical_bytes` (required): the volume budget, 4-128 MiB in whole MiB (`nfsbudget.New`).
 - `nfs_max_connections` (optional, 1-16, default 4).
 - `nfs_unpinned_reads` (optional, default false; task `3d5`): LOOKUP and READ
   journal no pin, so reading uses up no history
@@ -278,8 +277,8 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
   [starts it again, once](CSI-supervisor.md#one-restart-after-a-kill). Not run on any host yet.
   `mkdir`, `ln`, `rm`, `rmdir` and `mv` in the guest can then report an error although they worked, and
   a repeated `rm` or `mv` can hit a name made anew: [calls that are sent again](../design/Restart-after-kill.md#a-call-that-is-sent-again).
-- `nfs_csi` (absolute path, optional; needs the keys above): CSI publication,
-  below.
+- <a id="remove-old-workspaces"></a>`remove_old_workspaces` (optional, default `false`; refused with `trim`): `nfs-serve` [removes the workspaces](Durability/06-old-workspaces.md) that earlier starts left. **It deletes, and nothing undoes that.** Off, the log says what would go.
+- `nfs_csi` (absolute path, optional; needs the keys above): CSI publication, below.
 
 <a id="nfs-csi"></a>**CSI publication (`sa5`), off by default.** `nfs_csi` names a
 second private JSON file (mode 0600). With it, `nfs-serve` serves the volume only
@@ -526,8 +525,8 @@ A nonblocking exclusive file lock on the volume manifest prevents two compliant
 daemons from opening the same source writer. It remains held through service
 close. Each recovery creates a new UUID-named private workspace and replays the
 verified genesis history. The logical root/allocation identities survive; old
-serving handles and generations do not. Prior workspaces remain, including
-failed attempts, but `nfs-serve` without `trim` removes those that [no start needs](Durability/06-old-workspaces.md). Allocation reservations live outside these fresh workspaces;
+serving handles and generations do not. All prior workspaces remain, including
+failed attempts, but for the key [`remove_old_workspaces`](#remove-old-workspaces). Allocation reservations live outside these fresh workspaces;
 one lasts only as long as its create, and a start removes leftovers (task vb5,
 [Durability](Durability.md#removal-of-reservation-files-task-vb5-2026-12-22)).
 No other cleanup/GC is implicit.
