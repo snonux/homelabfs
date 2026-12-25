@@ -31,6 +31,7 @@ class Proof(unittest.TestCase):
     HEAD = third.Proof.HEAD.replace('now() { echo 6000; }', 'now() { read -r t <"$T/at"; sed -i 1d "$T/at"; echo $((t + 1000)); }') + 'READY_S=15 SLOW_S=30\n'
 
     def setUp(self):
+        tw.need_sh(self)
         self.tmp = Path(tempfile.mkdtemp(prefix='canary-proof-', dir='/var/tmp'))
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
@@ -45,7 +46,7 @@ class Proof(unittest.TestCase):
         text = (HERE / tool).read_text()
         names = ('mono', 'whole', 'proved') if tool == SERVE else ('number', 'mono', 'proved')
         call = 'proved 777 "$T/since"' if tool == SERVE else 'proved 777 "$(cat "$T/since" 2>/dev/null)"'
-        p = subprocess.run(['dash', '-c', self.HEAD + ''.join(function(text, n) for n in names) + 'if %s; then echo yes; else echo no; fi\n' % call],
+        p = subprocess.run([*tw.SH, '-c', self.HEAD + ''.join(function(text, n) for n in names) + 'if %s; then echo yes; else echo no; fi\n' % call],
                            env={'PATH': '/usr/bin:/bin', 'T': str(self.tmp)}, capture_output=True, text=True, timeout=20)
         self.assertIn(p.stdout, ('yes\n', 'no\n'), p.stderr)
         return p.stdout == 'yes\n'
@@ -81,7 +82,7 @@ class Proof(unittest.TestCase):
         text = (HERE / SERVE).read_text()
         (self.tmp / 'at').write_text('1003\n1008\n' * 12)
         body = self.HEAD.replace('ps() { sed "s/ME/$$/" "$T/ps"; }', 'ps() { read -r x <"$T/at"; sed -i 1d "$T/at"; echo 3; }') + 'SINCE_TRIES=5\nsleep() { :; }\n'
-        p = subprocess.run(['dash', '-c', body + ''.join(function(text, n) for n in ('mono', 'whole', 'record_since')) + 'record_since 777 "$T/since" || :\n'],
+        p = subprocess.run([*tw.SH, '-c', body + ''.join(function(text, n) for n in ('mono', 'whole', 'record_since')) + 'record_since 777 "$T/since" || :\n'],
                            env={'PATH': '/usr/bin:/bin', 'T': str(self.tmp)}, capture_output=True, text=True, timeout=20)
         self.assertEqual(p.stderr, '')
         f = self.tmp / 'since'
@@ -247,7 +248,7 @@ esac
             signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
             resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
         self.beat()
-        p = subprocess.Popen(['dash', str(self.rundir / 'bin/nfs7-serve.sh'), 'deadman', '--run', RUN, '--name', NAME, '--apply'],
+        p = subprocess.Popen([*tw.SH, str(self.rundir / 'bin/nfs7-serve.sh'), 'deadman', '--run', RUN, '--name', NAME, '--apply'],
                              env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=no_bytes)
         self.addCleanup(p.wait)
         self.addCleanup(p.kill)

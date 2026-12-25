@@ -356,7 +356,7 @@ alive() {
 		return 1
 		;;
 	esac
-	if kill -0 "$pid" 2>/dev/null && ps -ww -p "$pid" -o command= 2>/dev/null | grep -qF -- "nfs-serve --config $JCONFIG"; then
+	if ps -ww -p "$pid" -o command= 2>/dev/null | grep -qF -- "nfs-serve --config $JCONFIG"; then
 		ALIVE=lives
 		return 0
 	fi

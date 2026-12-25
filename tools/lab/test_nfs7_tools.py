@@ -2271,6 +2271,8 @@ READ_ONLY_CALLS = [
     r'ss -Hlntu .*', r'jls( -j \S+)? (path|jid|name)', r'netstat -j \S+ -an -p tcp', r'jexec \S+ \S+/bin/homelabfs nfs-status --config \S+',
     r'ip (-o link show|-o -4 addr show dev \S+|-br .*|route get \S+|route show default)', r'nmcli -t( -f [A-Z,]+)? connection show',
     r'nft (list table inet hfsnfs7|-a list chains|list chain inet hfsnfs7 out|-c -f -)',
+    # alive's two questions (review vk5, Z1): it asks ps without asking `kill -0` first.
+    r'ps -ww -p \d+ -o command=', r'ps -ww -o pid= -o command= -p \d+,\d+',
 ]
 
 
