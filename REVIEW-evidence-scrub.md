@@ -2,7 +2,8 @@
 
 > **What:** independent review, report only, of `49bd05ad` (`evidence-scrub`): `tools/lab/evidence_scrub.py` and its line in
 > `docs/Test-automation.md`. **Read it** before evidence that the tool cleaned is committed. **Sections:** verdict, conditions, what it lets
-> through, words, damage, files, the lab's addresses, what the tool says of itself, what ran.
+> through, words, damage, files, the lab's addresses, what the tool says of itself, what ran; then **part 2**, the look at the cures,
+> `864d5d70`, which has the conditions that are open: F1 to F6.
 
 ## Verdict: PASS with conditions, none before the merge
 
@@ -102,3 +103,91 @@ The line in `docs/Test-automation.md` should not say "replaces ... serial number
 - The quick set of `ea0f7397` against `2555ac08`: PASS, with golangci-lint 2.16.0. It runs no test of this tool.
 - No Go package changed, so there is no package that uses one only in its tests.
 - Not run: the author's 38 tests on their own, the full suite, any lab host. "By reading" has no test.
+
+# Part 2: the cures, `864d5d70`
+
+## Verdict: PASS with conditions, none before the merge
+
+E1 to E10 are cured as I reported them. On the evidence of this repository the new scanner did what it should: **only the values changed.** With forms of my own I still found
+values that stay without a word, and one crash that a script can take for success.
+
+| # | What | Due |
+|---|---|---|
+| F1 | A disk's name that ends in `_` ends the program with a traceback and **exit 1**; nothing is cleaned | before the first evidence that the tool cleaned is committed |
+| F2 | Addresses and UUIDs in other dress, or only begun: not replaced, not named, not in the head | the same; for those only begun or cut twice, a line in the head is enough |
+| F6 | Checksums that the evidence holds of its own files are wrong after the cleaning, and nothing says so | the same; a line in the head and in the output is enough |
+| F3 | A part of a disk's number, or the last octet of an address, can stay | before evidence with disks is committed |
+| F4 | Columns behind a labelled value are lost without "look at this" | the same as F3 |
+| F5 | `argparse` prints arguments that it did not want | before the tool is made part of a run's script |
+
+Each has a test marked `expectedFailure`.
+
+## Your questions
+
+**Is a part of a value ever published?** Yes, without a word in F3's first four cases, and named in the fifth.
+
+**Is evidence ever lost behind a label?** Yes, F4. What the first look had is cured: commas, `NAME=`, JSON numbers, also in JSON inside JSON.
+
+**Does "clean" come with something left that the head does not name?** Yes, F2.
+
+**Does `--check` print a value?** Not in the names of files and folders in the forms that the scanner knows, also not in the traceback of F1. It does for a name with underscores (F2), and by `argparse` (F5).
+
+## The three decisions
+
+**"Look at this" gives exit 1 also when cleaning: right.** A person has to decide before the commit, so it must not look like success. The fear that it is always 1 is not borne out: on all 5206 files of the
+old evidence there was not one such line. But 1 must then mean only that. Python's own exit after a traceback is 1 as well: F1.
+
+**The run after a cut refuses: right, and better than what my test asked.** Equal words after a cut would need the values written down beside the evidence, which is what nobody wants there. The change of my test is right. It also refuses after a cut
+before the first rename, where nothing had changed yet; that costs a new copy and no more.
+
+**A seventh part after an address is replaced and named: right** for one with a letter, as it can be the address's own. For one of digits the tool keeps it, as a port. `vlan_5:ADDRESS` with an address that ends in digits then
+becomes `MAC-1:11`: the word holds the vlan, and the last octet stays. It is named, but where the address is not known from elsewhere, replacing all seven is the safe side.
+
+## The conditions
+
+**F1.** `by-id/ata-Make_`, `ID_SERIAL=Make_` and the like, as a script prints them with an empty variable: `disk_names` uses a match that is not there. The program stops, no file is touched, and the exit is 1, which the head explains as "cleaned, but look". A script
+would go on and commit raw evidence. Cure: the missing match, and any exception that is not expected becomes "REFUSED, nothing was changed" (or how many files were) with exit 2, by its type only.
+
+**F2.** Not replaced, not named, and "clean":
+- `nmcli -t` escapes colons, `02\:00\:...`, and the lab's Rocky has NetworkManager; `\:` is not among the escapes;
+- an address or UUID with underscores, as scripts make names of them, and an address with blanks;
+- `grep --color`: a colour inside a value becomes a blank there, and the value falls apart. Cure: a colour is nothing at all, but still a boundary: try both;
+- a UUID without its end, five octets, a value in two rows of a table or on three lines. The head names a cut only for the serial number.
+
+**F3.** `DISK-AB%2FCD12` leaves `%2FCD12`, for the slash is read before the name ends. `DISK-X:77`, a quote inside a quoted number and a `<` inside one without quotes do the same. Cure: "look at this" wherever something other than a blank follows the
+cut directly. The fifth case is the vlan above.
+
+**F4.** `Serial Number: X 5400 RPM`, `serial number  X    512`, `WWN: X 500107862016 512` and `Serial Number: X DATE OK` lose all behind X. The scanner sees an end only before `NAME=`, `Name:`, a comma or a word in small letters. Cure: a WWN ends after its 16 or 32 digits; for the
+others, name the line when the value holds a blank.
+
+**F5.** With a shell pattern that gives two folders, `argparse` prints the second name. Cure: an own message without the argument.
+
+**F6.** One run's evidence holds a list of checksums of its own files. All 1558 entries that I could check in the repository fit before the cleaning; **716 of them, all in one run, did not fit after it**. A reader would take that for damage. Cure: say it in the head, and name lists whose
+files were changed. The lists themselves should stay as they are: they are of the raw evidence.
+
+Small, and tried without a test: `10.001.001.001`, `C:\Users\NAME` and the hexadecimal addresses of `/proc/net/tcp` are not seen; `by-id/scsi-3WWN` and `WWN` get two words; a serial number of 16 digits is also replaced where a counter
+has the same digits. The first three belong into the head.
+
+## The scratch copy of the evidence
+
+Compared by a program of its own, by counts and shapes only:
+
+| | |
+|---|---|
+| Files | 5206 read as text; 1733 changed |
+| Replaced | MAC 2544, UUID 11983, HOME 6077, ADDR 1399, SERIAL 0; to look at: 0 |
+| Lines that differ in anything but a value | 0; the number of lines is the same in every file |
+| Replaced text that has not the shape of its kind | 0 (6 addresses stand in reverse order, as a name server is asked) |
+| Words with more than one value | 0 (one address stands also in its IPv6 form) |
+| JSON files that parsed before | 1496; 698 of them changed; 0 no longer parse |
+| All words of 40 and of 64 hex digits, and all dates with times | the same, in number and content |
+| Second run | finds nothing |
+
+Against the first look 203 UUIDs more are found, which are the machine IDs of E3, and the 6 reversed addresses. No other hex form of an address or UUID was left that my wider patterns find. The run took 66 s, half of before.
+
+## What ran
+
+- `evidence-scrub-review-1-tests` at `2ac606fb`, on top of `864d5d70`: `tools/lab/test_evidence_scrub_review2.py`, 16 tests, 10 marked `expectedFailure`; with the marks off each fails for the reason given here. All values are made up. No product file changed.
+- On btrfs, as root and as nobody, with PIDs over 150 000: these, and the 30 of the first look as the author has them: green.
+- Large and long: 1 MB lines of JSON, hex, letters and colons, 100 000 blanks and backslashes: at most 5 s each; 8 MB of text 20 s.
+- `864d5d70` contains `origin/main`. Not run: the author's own tests, the quick set, the full suite, any lab host.
