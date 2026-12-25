@@ -2,7 +2,7 @@
 
 Slice 6i of T6 (task `ad5`), behind `all_origin_takeover`, which is off. It is the first slice in which a request can stop a right of a node that serves. Read it before touching the door, what runs a step, an install, or whoever reads asks from a session. The rights themselves are in [part 14](14-the-rights-of-a-serving-node.md), messages and refusals in [part 12](12-participant-messages.md). *Decided 2026-12-25 under the owner's delegation; the owner may override.*
 
-**Nothing of this part is built yet.** The [cut](#the-cut) says which slice brings which rule. **Until [6j](13-building-the-messages.md#the-slices-of-step-6) no daemon reads an ask from a session,** so in a daemon nobody can ask any step, with the key either.
+The [cut](#the-cut) says which slice brings which rule; a rule holds in the code once its row says *Built*. **Until [6j](13-building-the-messages.md#the-slices-of-step-6) no daemon reads an ask from a session,** so in a daemon nobody can ask any step, with the key either.
 
 ## What an asker can do here
 
