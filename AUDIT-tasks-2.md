@@ -2,7 +2,108 @@
 
 > **What:** what is still missing before each of 16 tasks can be closed, checked against `origin/main` 15e5d582b.
 > **When:** before you close one of them or plan the night. Drop this file at a merge.
-> **Sections:** Evidence per task (the summary and the order for the night come with the last push).
+> **Sections:** Result; Table; Order for the night; Evidence per task; Stale text; Limits of this audit.
+
+## Result
+
+- **Three can be closed now:** `uk5`, `tg5`, `8l5`. First carry over the points named in their sections.
+- **One more can be closed tonight:** `fl5`, after one run in the local VM pair, if its reviewer or the owner accepts the pair as D6's "lab window".
+- **The other twelve cannot.** Eight are LARGER, four are BLOCKED. Small pieces of `mc5` and `rc5` fit into the night, but they close nothing.
+- **Do not clean the dataset of the power-cut run r6 on f3:** its 12 `daemon.log` have not been read (`rc5`, point 3).
+
+## Table
+
+"VM pair": would the two local VMs prove what the task's host step asks for?
+
+| Task | Verdict | What is left | VM pair |
+|---|---|---|---|
+| uk5 | **CLOSE NOW** | Nothing. One hint goes to `tk5` | not needed |
+| tg5 | **CLOSE NOW** | Nothing. READDIR goes to `9d5` | not needed |
+| 8l5 | **CLOSE NOW** | Nothing. Three conditions of trims go to `hb5` | not needed |
+| fl5 | **ONE SMALL STEP** | One run with `remove_old_workspaces` on, and a word that the pair counts | yes, but not f3's speed |
+| mc5 | LARGER | Alarm, N1, N3 (small), then M1 to M8 with a kernel client | M1 to M6 yes; M7 and part of M8 no |
+| hb5 | LARGER | Resync transport and driver, bootstrap, what comes before the first trim; days | no, three nodes |
+| 9d5 | LARGER | Six slices up to NFS and FUSE; weeks | slice 5 only |
+| cw3 | LARGER | A6 waits for `9d5`; then the baseline on f3 | A1 to A5 only |
+| tr3 | LARGER | Package, target, boot order (about a day); publication needs the owner's word | all but publication and f3's boot |
+| nv3 | LARGER | Snapshot tool, bundle, tested restore; 1 to 2 days, then `tr3` | ZFS part yes; zrepl and keys no |
+| zb5 | LARGER | Four features, each with a design | mounts only |
+| 9b5 | LARGER | No configuration gives a daemon a producer; seven points of the producer | no, three nodes |
+| rc5 | BLOCKED by f3 | r6's logs, f3's disk, cuts on the canary's build; also small steps | point 1 yes; 3 and 4 no |
+| aw3 | BLOCKED by `r15`, `205`, `ad5`, `jr3`, then f3 | The native run on three guests | no |
+| o15 | BLOCKED by `205`, then f3 | Event sink, recovery client, four SEC checks | SEC09 in part |
+| ov3 | BLOCKED by `cw3`, `nv3`, `ad5`, f3 | All exercises | scripts and a restore only |
+
+## Order for the night
+
+**First, about 15 minutes:** close `uk5`, `tg5` and `8l5` and write their carry-overs into `tk5`, `9d5`, `ad5`, `zl5` and `hb5`.
+
+**Then side by side.** One file is shared: a new README under `docs/lab/results` needs its line in `tools/docs/doc_index.py`, so A and C both add one there.
+The second of them to merge keeps both lines and runs `doc_index.py write` again. All other files are apart.
+
+| Step | Closes | Files | Needs |
+|---|---|---|---|
+| A `fl5` window | `fl5` | `docs/lab/results/<new>`, `docs/spec/Durability/06-old-workspaces.md` | the VM pair; the word on D6 |
+| B `mc5` slice 3, N1, N3 | nothing | `docs/ops/alerts/*`, `internal/metrics/supervisor.go`, `internal/daemoncli/supervise*.go`, `docs/spec/CSI-supervisor.md`, `docs/design/Restart-after-kill.md` | `promtool` |
+| C `rc5` power-offs on a full dataset | nothing | `docs/lab/results/<new>`, `docs/lab/Power-cut.md`, `docs/lab/Power-cut-trim-window.md`, `docs/Trim-runbook.md` | a FreeBSD VM that is not A's |
+| D `rc5` reasons in the judge | nothing | `internal/powercut/daemon.go` and its test | nothing |
+
+- **VMs:** C switches its VM off six times, so it must not be A's. If the laptop has no room for a third VM, or the canary's day runs on the pair, do A and C one after the other.
+- **Branches on their way to main:** the eleven that looked active to me (among them `next-stack-4`, `cl5-traces`, `canary-load-steps`) change no file of A to D. Of 57 unmerged branches with a commit since
+  2026-12-24, some review branches touch C's `Power-cut*.md` (`tk5-review-2`, `rc5-r6-review`), as does `mb5-5c-on`; `fl5-review-2-tests` touches A's spec page. 142 more could not be compared here (short history). Look again at the merge.
+- **If agents are left over** (closes nothing): READDIR for `9d5`, the tool with fake tests for `nv3`, the package target for `tr3`. I would leave o15's event sink: it waits for `205`, and `cl5` changes the same file (`replserve.go`).
+
+### Prompt A: fl5
+
+```text
+Task fl5, last condition D6 (docs/spec/Durability/06-old-workspaces.md, "Not done"). Branch fl5-pair-window from origin/main.
+Only the local VM pair (FreeBSD 15.1 with ZFS, Rocky 9.9); no f3, no production. Write the short run sheet first and have it reviewed.
+Set up nfs-serve in a jail under nfs-supervise, on a new disposable dataset with a small quota, with "remove_old_workspaces": true.
+nfs7-serve.sh does not write that key, so use a configuration of your own.
+From Rocky, fill the volume to NO_SPACE with files whose SHA-256 you keep. Then three clean stops and starts, one SIGKILL and start, one ZFS snapshot and start.
+After each start record: boot or pid, workspaces before and after, free bytes, seconds until it serves, what the log says it removed, and all SHA-256 again.
+PASS: every start serves within the tool's limits, no acknowledged file is lost, old workspaces go, the evidence of the kill stays as the spec says.
+Put the evidence into docs/lab/results with a README that says "local pair, not f3", and what it does not show (f3's disk speed). The key stays off by default.
+Run the docs checks and the quick set, push, ask for an independent review. The reviewer says whether the pair counts as D6's window. Keep failed resources.
+```
+
+### Prompt B: mc5
+
+```text
+Task mc5: slice 3, N1 and N3. Branch mc5-slice-3 from origin/main. Read docs/design/Restart-after-kill.md and REVIEW of branch mc5-review-2. No lab.
+N1: supervise_serve.go, child.sameProgram calls os.Stat in the supervisor's loop. Bound it (`within`, or another way that keeps signals and the deadline alive). Test: a look that hangs, and a SIGTERM that still works.
+N3: supervise_verdict.go, against(): after SIGUSR1 killed.json must name SIGUSR1, also if the daemon was never ready or was being ended. One table test for each case.
+Slice 3: the supervisor's textfile gets a series that says "killed, and the one automatic restart is used"; it stays until an operator's SIGHUP. No daemon reply may carry it.
+Add the rule HomelabFSDaemonKilled (page) and its promtool test: it fires after a restart that worked, and not after a clean stop. Run promtool; if it is missing, say so and do not call it passed.
+Update docs/spec/CSI-supervisor.md ("Alarms") and Restart-after-kill.md. The key nfs_restart_after_kill stays off.
+Own tests plus `python3 tools/quickset.py origin/main`, at most 5 minutes. Push and ask for one independent review. mc5 stays open for M1 to M8.
+```
+
+### Prompt C: rc5, power-offs on a full dataset
+
+```text
+Task rc5, point 1 of "Before the key is set" (docs/lab/Power-cut-trim-window.md). Branch rc5-zfsfull from origin/main.
+Read docs/lab/Power-cut.md, the part on the undo of half a frame, and the head of tools/lab/power-cut-vm.sh.
+Use a disposable FreeBSD VM with ZFS of its own, not the pair of fl5. No f3. The VM's disk must honour flushes; write down how it is attached.
+Build segment.test for FreeBSD from the commit under test and note the commit. That document asks for the same commit as the lab runs: say if it differs.
+Run power-cut-vm.sh with --last 3 and the case zfsfull: 3 power-offs at "undone" and 3 at "failed", each on a new dataset.
+Each round needs both boots (they differ) and the acknowledged count N. A round without one of them does not count.
+"undone" must pass. "failed" may only say "incomplete journal tail", with all N records in front of it. Anything else is a FAIL: keep it and stop.
+Evidence into docs/lab/results with a README; update the three texts, also the stale lines 22-27 of docs/Trim-runbook.md. The key stays off.
+Docs checks, push, ask for an independent review. rc5 stays open.
+```
+
+### Prompt D: rc5, reasons in the judge
+
+```text
+Task rc5, a finding of the r6 review (REVIEW-rc5-r6.md on rc5-r6-review, F2). Branch rc5-daemon-reasons from origin/main. No lab.
+internal/powercut/daemon.go, checkDaemon never fills Reused, Fallback, Block and Unverified; verify.go:166 does it for rounds without a daemon.
+At its start the daemon logs "reuse reused=… refused=… redo_unverified=…" (internal/fsservice/reuse.go:70): fill the fields from daemon.log. Do not open the volume a second time, and do not change the daemon.
+What the daemon does not say stays unknown and is named as unmeasured, never as harmless.
+Tests: a reused store, a refused one with its reason, and a log that says nothing. The judge must not become milder: run the judge over the r6 evidence before and after and compare.
+Change only daemon.go and its test. If the judge needs more, stop and describe it.
+Own tests plus `python3 tools/quickset.py origin/main`, at most 5 minutes. Push and ask for an independent review. rc5 stays open.
+```
 
 ## Evidence per task
 
@@ -264,3 +365,17 @@ Before the key is set on a canary (`docs/lab/Power-cut-trim-window.md`, "Not sho
 | Loss of a host or of power | BLOCKED by f3 and hardware |
 
 - CN1 to CN12 of the canary do not cover it. **Local VMs:** they rehearse the scripts and a restore; power, fencing and takeover stay unproven.
+
+## Stale text
+
+- `docs/Trim-runbook.md:22-27`: the power-cut window "is prepared and has not run". r6 ran and passed.
+- `docs/spec/Checkpoints-W3-daemon-wiring.md`, "Before any lease holder" 16: `installRoot` is "not fixed". The code syncs the directory now.
+
+## Limits of this audit
+
+- **Not run:** the full suite, race runs, `promtool` (not installed here), and anything on FreeBSD, ZFS or a host. For evidence of such runs I read the files on main.
+- **Run on main, all passed:** the four evaluator modules (136 tests); the client tests of `tg5` in `normalnode` and `sequencer`; the write-floor tests of `8l5`. Without `-race`.
+- **One failure on a branch:** `test_canary_loadsteps` on `canary-load-steps` fails or runs out of time in this container (status 90, "RESULT STOP load"). I did not find the cause. It belongs to `tk5`.
+- **Not finished:** the reviewer's tests on `vk5-gaps` and `wk5-cures`; one of the two runs was cut off by my time limit. `uk5` does not rest on them.
+- **Docs checks:** links and sizes pass. `doc_index.py check` fails because this file is not in the index; I changed nothing else, and the file is dropped at a merge.
+- Points marked "not checked" count as OPEN. Sizes are estimates.
