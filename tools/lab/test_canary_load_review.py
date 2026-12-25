@@ -19,6 +19,7 @@ import canary_eval as ce
 import canary_pair as cp
 import canary_rehearse as cr
 import test_canary_eval as te
+import test_canary_steps as ts
 
 cc = ce.cc
 
@@ -278,8 +279,45 @@ class ThePairsClocks(unittest.TestCase):
         self.assertNotEqual(self.watched(full), 'CLEAN')
 
     @unittest.expectedFailure
+    def test_a_look_that_waits_through_a_pause(self):
+        """P2. The VM stands for 12 s while its look waits: that look says "between 0 and 12 s", it becomes
+        the last one, and the next look fits. Seen with a real VM. A look that wide says nothing."""
+        a = {'real': [-1, 0], 'up': [5, 6]}
+        waits = {'real': [-1, 12], 'up': [5, 18]}
+        after = {'real': [11, 12], 'up': [17, 18]}
+        self.assertTrue(cp.guest_moved('rocky', a, after, False)[0])  # without the look between them it is seen
+        looks = [a, waits, after]
+        self.assertNotEqual(self.watched(lambda n: dict(looks[min((n - 1) // 2, 2)], at=0, boot=n)), 'CLEAN')
+
+    @unittest.expectedFailure
     def test_no_vm_ever_answers(self):
         self.assertNotEqual(self.watched(lambda n: None), 'CLEAN')
+
+
+class FreshHosts(ts.Steps):
+    """A3. Two hosts that never had a run: the tools make hfs-nfs7-keep and nobody removes it, so the good
+    cleanup finds them "not as before prepare", for ever. canary-rehearse.sh asks for just such VMs."""
+
+    @unittest.expectedFailure
+    def test_prepare_then_cleanup(self):
+        for host in ('f3', 'rocky'):
+            (self.t / (host + 'root') / 'var/tmp/hfs-nfs7-keep').rmdir()
+        self.prepared()
+        p = self.act('cleanup', '--apply')
+        self.assertEqual((p.returncode, p.last[:19]), (0, 'RESULT PASS cleanup'), p.stdout + p.stderr)
+
+
+class WhatThePageInstalls(unittest.TestCase):
+    """A2. prep-net proves its filter with socat; a stock Rocky has none, and prepare then fails."""
+
+    @unittest.expectedFailure
+    def test_socat_is_named(self):
+        self.assertIn('socat', (HERE / 'nfs7-rocky.sh').read_text())
+        self.assertIn('socat', (HERE.parents[1] / 'docs/lab/Canary-rehearsal.md').read_text())
+
+
+def setUpModule():
+    ts.setUpModule()
 
 
 if __name__ == '__main__':
