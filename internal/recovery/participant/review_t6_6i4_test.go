@@ -77,9 +77,16 @@ func TestReviewT66i4AWrongClosureBehindTheEnd(t *testing.T) {
 }
 
 // lateBad has a reply that cannot be sent, and then a bad message that was read already.
-type lateBad struct{ *fakeCarrier }
+type lateBad struct {
+	*fakeCarrier
+	calls int
+	reads chan struct{} // closed when that message is waited for
+}
 
-func (c lateBad) Receive(ctx context.Context) (record.NormalControl, error) {
+func (c *lateBad) Receive(ctx context.Context) (record.NormalControl, error) {
+	if c.calls++; c.calls == 2 {
+		close(c.reads)
+	}
 	select {
 	case m := <-c.in:
 		return m, nil
@@ -90,11 +97,19 @@ func (c lateBad) Receive(ctx context.Context) (record.NormalControl, error) {
 }
 
 // Finding 80 again, cured: a reply that cannot be sent does not hide the bad message that is read beside it.
+// The reply is made only once that message is being waited for: what nobody reads any more is not told.
 func TestReviewT66i4ABadMessageBehindALostReply(t *testing.T) {
-	_, _, door := behindDoor(t, noEmergency)
+	var reads chan struct{}
+	_, _, door := behindDoor(t, func() error {
+		if reads != nil {
+			<-reads
+		}
+		return nil
+	})
+	reads = make(chan struct{})
 	s, w := sessionsOf(t, door)
 	c := &fakeCarrier{Ends: Ends{Cluster: cluster, Self: launch(nodeA, life1), Peer: controller, Session: id(4)}, in: make(chan record.NormalControl), done: make(chan struct{}), ended: make(chan error, 1), refuse: errors.New("lost")}
-	go func() { c.ended <- s.Serve(t.Context(), c.Ends, lateBad{c}) }()
+	go func() { c.ended <- s.Serve(t.Context(), c.Ends, &lateBad{fakeCarrier: c, reads: reads}) }()
 	c.in <- c.message(under(t, requestTo(t, StepGate, c.Self)))
 	if err := c.over(t); !errors.Is(err, c.refuse) || !errors.Is(err, ErrProtocol) || w.count() != 1 {
 		t.Fatalf("%v, %d events", err, w.count())
