@@ -15,14 +15,15 @@ import (
 // that ends in .sock. Each has the number of such lines and what keeps its
 // path under the limit. A new line fails TestEverySocketSiteIsKnown: check its
 // path with Check where the path is first known (for a socket in control_dir,
-// add it to configSockets in internal/daemoncli/config.go), then list it here.
+// add it to configSockets in internal/daemoncli/config.go; a command that binds
+// or dials it loads its configuration with withSockets), then list it here.
 var sites = map[string]struct {
 	lines int
 	how   string
 }{
 	"internal/admin/server.go":                   {1, "Listen: Check before the bind; every admin socket of the daemon and of the lab supervisors is bound here"},
 	"internal/admin/loss_serve.go":               {1, "dialPrivate: Check before the dial; every Call* dials here"},
-	"internal/daemoncli/admin.go":                {1, "admin-VOLUME.sock in control_dir: configSockets, checked when the configuration is read"},
+	"internal/daemoncli/admin.go":                {1, "admin-VOLUME.sock in control_dir: configSockets, checked by every command that binds or dials (withSockets)"},
 	"internal/daemoncli/w1keys.go":               {1, "replication-admin.sock in control_dir: configSockets"},
 	"internal/daemoncli/supervise.go":            {1, "dials socketPath of a loaded configuration"},
 	"internal/daemoncli/journal_control.go":      {1, "reads names in control_dir, binds and dials nothing"},
@@ -51,7 +52,10 @@ func siteLines(t *testing.T, root string) map[string]int {
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(root, path)
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
 		base := d.Name()
 		if d.IsDir() {
 			if base == ".git" || rel == "evidence" || rel == "docs" || rel == "internal/sockpath" {

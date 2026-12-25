@@ -153,7 +153,7 @@ are preserved and refused, including stale sockets after a crash. Inspect a stal
 path and confirm no daemon owns it before an administrator removes it. The daemon never
 deletes one; only the [CSI supervisor](CSI-supervisor.md#the-stale-admin-socket) does. The socket's path, as
 written, may have at most 103 bytes on FreeBSD and 107 on Linux; a longer one is
-[refused when the configuration is read](Configuration.md#socket-path-limit) (il5).
+[refused by the commands that use it](Configuration.md#socket-path-limit) (il5).
 
 Both server and client inspect credentials on the actual connected socket.
 Linux uses `SO_PEERCRED` (UID, GID and PID); FreeBSD uses

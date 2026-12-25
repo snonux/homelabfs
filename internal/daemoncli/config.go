@@ -233,9 +233,6 @@ func loadConfigMode(ctx context.Context, name string, onDisk int) (Config, error
 	if err := checkAdminPaths(c, onDisk); err != nil {
 		return c, err
 	}
-	if err := checkSocketPaths(c); err != nil {
-		return c, err
-	}
 	if c.PassPeriodMS != 0 && (c.PassPeriodMS < 10 || c.PassPeriodMS > 365*24*3600*1000) {
 		return c, fmt.Errorf("pass_period_ms out of range: %d", c.PassPeriodMS)
 	}
@@ -287,6 +284,33 @@ func configSockets(c Config) []string {
 		return []string{filepath.Join(c.ControlDir, serveAdminSocket)}
 	}
 	return nil
+}
+
+// withSockets is for the commands that bind or dial a socket of the daemon
+// (commandAsks): it takes a loader's result and adds checkSocketPaths. Every
+// other command reads the same configuration without it, so that a volume in
+// a directory that is too long to serve can still be looked at and repaired.
+func withSockets(c Config, err error) (Config, error) {
+	if err != nil {
+		return c, err
+	}
+	return c, checkSocketPaths(c)
+}
+
+// socketWarning is the line of volume-init, which goes on in a control_dir that
+// is too long: the volume can be made, looked at and repaired there, not served.
+func socketWarning(c Config) string {
+	err := checkSocketPaths(c)
+	if err == nil {
+		return ""
+	}
+	return fmt.Sprintf("warning: no daemon can serve this volume here: %v\n", err)
+}
+
+// nodeSocketWarning is the line of node-init, which knows no configuration: it
+// counts the longest socket of a daemon, the admin socket of a volume.
+func nodeSocketWarning(dir string) string {
+	return socketWarning(Config{ControlDir: dir, VolumeID: strings.Repeat("0", 36)})
 }
 
 // checkSocketPaths refuses a control_dir whose longest socket bind would refuse
