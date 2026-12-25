@@ -3,6 +3,7 @@ package participant
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -399,7 +400,8 @@ func TestAsksInstallsAndTheEnd(t *testing.T) {
 		time.Sleep(50 * time.Microsecond)
 	})
 	loop(func() { d.node.store.Traces(); door.Asked() })
-	for end := time.Now().Add(patience); (installs.Load() < 10 || len(door.Asked()) == 0) && time.Now().Before(end); {
+	answered := func(a Trace) bool { return len(a.Steps) > 0 }
+	for end := time.Now().Add(patience); (installs.Load() < 10 || len(door.Asked()) == 0 || !slices.ContainsFunc(d.node.store.Traces(), answered)) && time.Now().Before(end); {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if err := door.End(); err != nil {
