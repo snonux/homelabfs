@@ -2,6 +2,7 @@ package normalnode
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -86,25 +87,21 @@ func (r *Replication) partnerData(ctx context.Context, header record.ControlHead
 	if !ownOfSequencer(header, ref) {
 		return true, fmt.Errorf("normalnode: a frame for B's memory role that is not of A's own stream: %w", fsapi.Permission)
 	}
-	var answer *memory.Acceptance
-	err = p.Locked(ctx, func() error {
+	return true, r.ownStep(ctx, header, p, func() (*memory.Acceptance, error) {
 		if err := p.writes.keep(ref, frame); err != nil {
-			return err
+			return nil, err
 		}
 		if ref.Kind == record.NormalFragmentKind {
 			a, err := p.Writes().Prepare(memory.Prepare{Fragment: frame})
-			answer = &a
-			return err
+			return &a, err
 		}
 		d, waited := p.writes.early[ref]
 		if !waited {
-			return nil
+			return nil, nil
 		}
 		delete(p.writes.early, ref)
-		answer, err = p.asserted(d)
-		return err
+		return p.asserted(d)
 	})
-	return true, r.answerOwn(ctx, header, answer, err)
 }
 
 // certificateOfOwn reports whether frame is A's certificate of a slot whose origin is A.
@@ -134,20 +131,16 @@ func (r *Replication) partnerDurable(ctx context.Context, header record.ControlH
 	default:
 		return true, fmt.Errorf("normalnode: DURABLE for kind %d is not routed: %w", d.Last.Kind, fsapi.Unsupported)
 	}
-	var answer *memory.Acceptance
-	err = p.Locked(ctx, func() error {
+	return true, r.ownStep(ctx, header, p, func() (*memory.Acceptance, error) {
 		if _, held := p.writes.frames[d.Last]; !held {
 			if p.writes.early == nil || len(p.writes.early) >= ownWaiting {
-				return fmt.Errorf("normalnode: DURABLE for a frame of A's own that B does not hold: %w", fsapi.Invalid)
+				return nil, fmt.Errorf("normalnode: DURABLE for a frame of A's own that B does not hold: %w", fsapi.Invalid)
 			}
 			p.writes.early[d.Last] = d
-			return nil
+			return nil, nil
 		}
-		var err error
-		answer, err = p.asserted(d)
-		return err
+		return p.asserted(d)
 	})
-	return true, r.answerOwn(ctx, header, answer, err)
 }
 
 // asserted answers A's DURABLE for a choice or a result that B holds, under B's lock.
@@ -171,6 +164,29 @@ func (p *KeptPartner) asserted(d record.Durable) (*memory.Acceptance, error) {
 		return nil, fmt.Errorf("normalnode: DURABLE for %T is not routed: %w", rec.Payload, fsapi.Unsupported)
 	}
 	return &a, err
+}
+
+// ownStep runs a step of B's ordinary role under B's lock and sends what it answers. All of it
+// has B's right as the memory, which a takeover stops: a stopped B keeps nothing, answers
+// nothing, a repeat neither, and says that it is lost. That is no error, which would end the
+// session, as for the phase role (orderwire.End.Frame).
+func (r *Replication) ownStep(ctx context.Context, header record.ControlHeader, p *KeptPartner, step func() (*memory.Acceptance, error)) error {
+	leave, err := r.partnerRight(p.authority)
+	if err != nil {
+		p.stop(ctx)
+		return nil
+	}
+	defer leave()
+	var answer *memory.Acceptance
+	err = p.Locked(ctx, func() (err error) {
+		answer, err = step()
+		return err
+	})
+	if errors.Is(err, memory.ErrLost) && r.memoryStopped(p.authority) {
+		p.stop(ctx) // the stop came between the right and the lock (watchMemory)
+		return nil
+	}
+	return r.answerOwn(ctx, header, answer, err)
 }
 
 // answerOwn sends B's acceptance to A, outside B's lock. An error of the step ends the

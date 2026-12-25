@@ -28,9 +28,10 @@ type KeptPartners struct {
 // that of the newest install.
 type KeptPartner struct {
 	*origintxn.Partner
-	baseline record.Hash
-	lock     sync.Mutex    // the one lock of B's roles
-	writes   partnerWrites // under lock
+	authority record.Hash
+	baseline  record.Hash
+	lock      sync.Mutex    // the one lock of B's roles
+	writes    partnerWrites // under lock
 
 	mu   sync.Mutex // a leaf lock
 	tell func()
@@ -80,7 +81,7 @@ func (k *KeptPartners) For(cfg memory.Config, random io.Reader, tell func()) (*K
 		p.tells(tell)
 		return p, nil
 	}
-	p := &KeptPartner{baseline: cfg.Baseline, tell: tell}
+	p := &KeptPartner{authority: hash, baseline: cfg.Baseline, tell: tell}
 	cfg.Stream = &acceptances{self: cfg.Self, journal: authorityID(hash, "write acceptances of B"), last: map[record.OriginStream]uint64{}}
 	phases := authorityID(hash, "phase acceptances of B")
 	streams := origintxn.NewStreams(cfg.Self, func(node, volume record.UUID) record.OriginStream {

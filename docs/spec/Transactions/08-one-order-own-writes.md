@@ -41,7 +41,9 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
    second install of the same authority, and a new session, find the same role with what it holds.
    - *B is lost* (its order was made again, or its phase role was sealed or lost its copies): the ordinary
      role refuses each new slot, B tells A at once, and A's own writes are off until a new authority (part 6,
-     item 5). An ordinary slot of A's that is open at B ends as usual if the ordinary role is well.
+     item 5). An ordinary slot of A's that is open at B ends as usual if the ordinary role is well, but not
+     if a takeover stopped B's right: then B answers nothing more, a repeat neither
+     ([part 14 of the takeover](../Takeover/14-the-rights-of-a-serving-node.md#bs-memory-of-transactions)).
      A seal for a recovery ends both roles for new slots: it seals the phase role and loses the order
      (`origintxn.Partner.Seal`; S1 of the review of part 1), so a fragment that A sent before it heard of the
      seal is refused behind it.

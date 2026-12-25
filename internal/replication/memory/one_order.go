@@ -22,6 +22,7 @@ type OneOrder struct {
 	last *record.SelectedRef // the last slot that this node saw protected, or was proved
 	open *reserved
 	lost bool
+	used bool // a slot was admitted, and not taken back
 }
 
 type reserved struct {
@@ -67,6 +68,13 @@ func (o *OneOrder) Empty() bool {
 	return o.last == nil && o.open == nil
 }
 
+// Used reports whether either role ever kept a slot. Certificates do not count.
+func (o *OneOrder) Used() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.used
+}
+
 // Reservation is one grant that a memory role is asked to retain, ordinary or phase.
 type Reservation struct {
 	Grant       record.NormalRef
@@ -106,13 +114,13 @@ func (o *OneOrder) Admit(r Reservation) (undo func(), err error) {
 	if err := o.descends(r); err != nil {
 		return nil, err
 	}
-	before := o.last
-	o.last, o.open = r.Predecessor, &reserved{grant: r.Grant, slot: r.Slot}
+	before, used := o.last, o.used
+	o.last, o.open, o.used = r.Predecessor, &reserved{grant: r.Grant, slot: r.Slot}, true
 	return func() {
 		o.mu.Lock()
 		defer o.mu.Unlock()
 		if o.open != nil && o.open.grant == r.Grant {
-			o.last, o.open = before, nil
+			o.last, o.open, o.used = before, nil, used
 		}
 	}, nil
 }

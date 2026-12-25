@@ -13,6 +13,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/origintxn"
+	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/replication/memory"
 	"git.buetow.org/homelabfs/internal/replication/orderwire"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
@@ -39,6 +40,7 @@ type orderParts struct {
 	repl         *Replication
 	end          atomic.Pointer[orderwire.End]
 	certificates CertificateStop
+	unwatch      context.CancelFunc // of watchMemory, under roleState.mu
 }
 
 // closureRuns is what a closure has beside its Machine if runs are on, else nil.
@@ -55,6 +57,8 @@ type closureRuns struct {
 	held    func(context.Context, record.TxnID, logicalview.Domain, record.Hash) error // runsConfig.held
 	looked  func() error                                                               // Replication.everyNodeLooked, until it was nil once
 	unasked atomic.Pointer[error]
+	rights  []*fence.Participant // SequencerGate and OriginChoice, or none (takeGate)
+	unwatch context.CancelFunc   // of watchRights
 }
 
 var _ record.TxnFrames = (*closureRuns)(nil)
@@ -125,6 +129,9 @@ func (r *closureRuns) close() {
 	if r == nil {
 		return
 	}
+	if r.unwatch != nil {
+		r.unwatch()
+	}
 	if r.gate != nil {
 		r.gate.Close()
 	}
@@ -152,7 +159,7 @@ func (w *restartWait) Error() string {
 	if w.commit {
 		decided = "its COMMIT is decided, so it must be finished and may have been seen"
 	}
-	return fmt.Sprintf("WAITING(restart): A's view of authority %x stays reserved for transaction %d of session %v, whose service ended in an install or a stop of the role; %s. "+
+	return fmt.Sprintf("WAITING(restart): A's view of authority %x stays reserved for transaction %d of session %v, whose service ended in an install, a stop of the role or a takeover; %s. "+
 		"Nobody in this process can finish it, so no later install here makes this node A again, under no authority, and this never ends by itself. "+
 		"Start the node again: a new authority then recovers the transaction from the disks. The node may still be B or C",
 		w.authority[:6], w.id.Request.Number, w.id.Request.Session.Nonce, decided)
@@ -178,10 +185,13 @@ func (r *closureRuns) reserved(authority record.Hash) *restartWait {
 // for it says the same. It holds no lock while it asks the roles, and they take theirs alone.
 func (r *Replication) RestartWait() error {
 	r.mu.Lock()
-	roles := r.roles
+	roles, hash := r.roles, r.hash
 	r.mu.Unlock()
 	if roles == nil {
 		return nil
+	}
+	if w := roles.stoppedWait(hash); w != nil {
+		return w
 	}
 	var wait *restartWait
 	if errors.As(roles.heldErr(), &wait) {
@@ -202,13 +212,23 @@ func (r *closureRuns) letTrim() {
 // holder of the stream, as inside Sequence, and only context names it, which nobody but the
 // service's part of the Machine gets (sequencer.Held). So the Ledger refuses a phase frame
 // that comes from anywhere else, also while another call or the service has the stream.
+//
+// It takes the rights of A too, once it has the lock, and gives them back behind it. Without
+// one of them it names no holder, so the Ledger refuses each phase frame, and stopped tells the
+// service why (serving_runs.go).
 type streamLock struct {
-	s     *SerialStream
-	token atomic.Pointer[holderToken]
+	s      *SerialStream
+	rights []*fence.Participant
+	token  atomic.Pointer[holderToken]
+	leave  func() // under the lock, as why
+	why    error
 }
 
 func (l *streamLock) Lock() {
 	l.s.mu.Lock()
+	if l.leave, l.why = admitAll(l.rights); l.why != nil {
+		return
+	}
 	token := new(holderToken)
 	l.s.setHolder(token)
 	l.token.Store(token)
@@ -217,8 +237,13 @@ func (l *streamLock) Lock() {
 func (l *streamLock) Unlock() {
 	l.token.Store(nil)
 	l.s.setHolder(nil)
+	leave := l.leave
 	l.s.mu.Unlock()
+	leave()
 }
+
+// stopped is fsservice.TransactionConfig.Stopped. The caller has the lock.
+func (l *streamLock) stopped() error { return l.why }
 
 func (l *streamLock) context() context.Context {
 	return context.WithValue(context.Background(), holderKey{}, l.token.Load())
@@ -279,9 +304,6 @@ func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequ
 	if s.order.repl.snapshot != nil {
 		return fmt.Errorf("normalnode: runs beside the snapshot barrier, which does not wait for a transaction: %w", fsapi.Unsupported)
 	}
-	if s.cfg.rights != nil {
-		return errRunsWithoutRights
-	}
 	begins, err := s.beginning(a)
 	if err != nil {
 		return err
@@ -294,7 +316,7 @@ func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequ
 	stop, unpin := s.order.certificates.Stop(func(record.UUID) record.OriginStream { return stream }) // one volume (build)
 	r.unpin = unpin
 	m.Network = runNetwork{c.published, r}
-	lock := &streamLock{s: c.serial}
+	lock := &streamLock{s: c.serial, rights: r.rights}
 	c.machine, err = sequencer.NewWithRuns(context.Background(), m, sequencer.RunInputs{Stop: stop, Now: s.cfg.runs.now, Base: begins.base,
 		Certificates: JournalCertificates{Journal: func(of record.OriginStream) *segment.OriginSource {
 			if of != stream {
@@ -317,19 +339,20 @@ func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequ
 			Caches:   s.cfg.runs.caches(), StorageLimits: r.limits,
 			Views: []fsservice.TransactionView{{ID: s.cfg.PermissionView, Volume: stream.Volume}},
 			Cuts:  c.published, // the one cut of each transaction (part 7 of the transactions)
-			Order: held, Room: gate, Place: held.PlaceFrame, Lock: lock, Stuck: machine.Stuck}, begins)
+			Order: held, Room: gate, Place: held.PlaceFrame, Lock: lock, Stuck: machine.Stuck, Stopped: lock.stopped}, begins)
 		return err
 	})
 	if err != nil {
 		return err
 	}
 	r.end, err = orderwire.New(orderwire.Config{Self: s.local, Authority: a, Machine: c.machine,
-		Locked: func(ctx context.Context, step func() error) error {
-			return c.serial.Sequence(ctx, func(context.Context) error { return step() })
-		},
+		Locked:  c.lockedOrder,
 		Deliver: c.deliverPhase,
 		// What came of the reader's error is asked again with the next part that is due.
 		Said: func(ctx context.Context, _ error) { r.service.Recheck(); c.drive(ctx) }})
+	if err == nil {
+		r.watchRights()
+	}
 	return err
 }
 
@@ -391,8 +414,9 @@ func (s *roleState) joinOrder(ctx context.Context, a record.NormalAuthority, has
 		}
 		s.order.end.Store(c.runs.end)
 	case a.OwnerPartner:
-		if s.cfg.rights != nil {
-			return errRunsWithoutRights // PartnerMemory would not stop these roles
+		right, err := s.stopOfMemory(hash) // first: without its right no role is made, and none is kept
+		if err != nil {
+			return err
 		}
 		_, _, baseline, err := s.baseline(ctx, a)
 		if err != nil {
@@ -402,13 +426,14 @@ func (s *roleState) joinOrder(ctx context.Context, a record.NormalAuthority, has
 		if err != nil {
 			return err
 		}
-		end, err := orderwire.New(orderwire.Config{Self: s.local, Authority: a, Partner: p.Partner, Locked: p.Locked, Deliver: func(_ context.Context, m origintxn.Message) error {
+		end, err := orderwire.New(orderwire.Config{Self: s.local, Authority: a, Partner: p.Partner, Locked: p.Locked, Right: s.memoryRight(hash), Deliver: func(_ context.Context, m origintxn.Message) error {
 			return fmt.Errorf("normalnode: a phase message for no role of B: %w", origintxn.ErrRole)
 		}})
 		if err != nil {
 			return err
 		}
 		s.order.end.Store(end)
+		s.watchMemory(right, p)
 	}
 	return nil
 }
