@@ -382,8 +382,9 @@ func TestReplicationServeBacksOffADownPeer(t *testing.T) {
 	s.stopOne(2) // the dial loop has returned: its backoff is safe to read
 	failures := s.serves[2].backoff.failures[auth.Sequencer.Node]
 	took, most := time.Since(began), 3 // 8 for 300 ms
-	for next := time.Duration(0); next <= max(took, 300*time.Millisecond); most++ {
-		next += backoffDelay(most-2, 10*time.Millisecond, time.Second)
+	// The waits are written out here: a bound out of backoffDelay would follow its faults.
+	for next, wait := time.Duration(0), 10*time.Millisecond; next <= max(took, 300*time.Millisecond); most++ {
+		next, wait = next+wait, min(2*wait, time.Second)
 	}
 	if failures < 1 || failures > most {
 		t.Fatalf("C failed %d dials of a down A in %v, want 1 to %d", failures, took, most)
