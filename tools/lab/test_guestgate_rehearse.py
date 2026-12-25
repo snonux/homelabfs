@@ -177,7 +177,16 @@ class Command(unittest.TestCase):
 
     def test_refusals(self):
         self.assertEqual(self.go('--apply').returncode, 2)
-        self.assertEqual(self.go('--dry-run', HFS_NFS_RUN_BASE=str(Path.home())).returncode, 1)
+        # Not Path.home(): HOME is the fixtures' temporary directory, under /var/tmp with TMPDIR=/var/tmp (hl5).
+        outside = nfs7r.fx.outside_run_base(self, 'hfs-gate-home-')
+        p = self.go('--dry-run', HFS_NFS_RUN_BASE=outside)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn('%s resolves to %s, not under /var/tmp or /run' % (outside, os.path.realpath(outside)), p.stdout + p.stderr)
+        self.assertEqual(os.listdir(outside), [])
+        p = self.go('--dry-run', HFS_NFS_RUN_BASE=outside + '/absent')  # another refusal, with another reason
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn('does not exist', p.stdout + p.stderr)
+        self.assertNotIn('not under /var/tmp or /run', p.stdout + p.stderr)
 
     def test_no_hard_mount_and_no_host(self):
         code = '\n'.join(l for l in SCRIPT.read_text().splitlines() if not l.lstrip().startswith('#') and 'SKIP' not in l)
