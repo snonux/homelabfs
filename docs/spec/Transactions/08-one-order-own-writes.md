@@ -130,8 +130,22 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
      install, as before.
    - *`RestartWait` names an own slot that nobody in this process can end:* the Machine's open slot is of A's
      own launch, and A has no origin that holds its grant, or that origin is gated for good (not: away). It
-     says which slot, and that only a new start and a new authority end it. With the rule above no path
-     known leads there; it is the name for one that is not known.
+     says which slot, and that only a new start and a new authority end it. One path leads there (W1 of the
+     review of part 2c): a stop of A's right to choose (`OriginChoice`, Takeover part 14) in the middle of an
+     own write. The origin is gated for good by it, the slot has its grant and nobody may choose for it, and
+     A names the slot from its next look at the holder on
+     (`TestLook4d4g2cAStopOfTheOriginInTheMiddleOfAnOwnWrite`). Behind a stop without an open slot it names
+     nothing. The wait is one look old: between two looks it may still say "no wait".
+   - *A stopped A answers nothing and keeps the session* (G1 of the review of part 2b). When a takeover has
+     stopped A's right as the sequencer or its right to choose, A takes nothing of B's acceptance of an own
+     write, keeps no evidence, steps nothing and sends nothing for it, and that is no error: an error would
+     end the session over which B copies A's stream, and the origin would send again on each new one. The
+     same holds for a message that A handed to itself. A stopped B does the same (Takeover part 14). Nothing
+     waits for ever by it: who waits at A's origin hears that the right to choose is stopped, a request
+     without a grant is denied by the stopped A as every such request, and the open slot is named by
+     `RestartWait`, which a stopped A also notes at its sweep. A slot of a run is not such a slot: its
+     service ends it, and its wait has its own name. With only the sequencer's right stopped the origin still
+     writes and sends its choice behind B's `PREPARED_ACCEPT`: that is its step, and it has its right.
    - *B's acceptances feed the Machine.* B's `PREPARED_ACCEPT`, `COMMIT_ACCEPT` and `RESULT_ACCEPT` go to
      A's origin first, as before. Then A keeps the frame as evidence, with the origin's own fragment, choice
      and result, which it reads from the origin and not from the wire. `COMMIT_ACCEPT` gives the Machine the
@@ -187,6 +201,10 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
      `TestAnOwnWriteOfAAWriteOfCAndARunInOneOrder`, `TestAnOwnWriteNeedsTheSessionWithB`,
      `TestTheSessionWithBEndsInTheMiddleOfAnOwnWrite`, `TestBKeepsAtMostEightFramesThatWait`, and
      `TestAPhaseFrameOfAnEndedSessionDoesNotReachTheNewEnd` for a late frame of an ended session.
+     Of the review of part 2: `TestASecondInstallOnAInTheMiddleOfAnOwnWriteEndsIt` (A1),
+     `TestAHandedOverControlOfAnEndedSessionEndsNoSession` and `TestAHandedOverFrameOfAnEndedSessionIsDropped`
+     (H1), `TestRestartWaitNamesAnOwnSlotThatNobodyCanEnd`, `TestReleasesAtOnceLoseNoReceipt` (F1),
+     `TestAStoppedAKeepsTheSessionWithB` (G1).
    - Rules of tests that changed with part 2, by name: a write counts as taken (`accepted`) with its reply and
      B's three acceptances, where it was B's two; so `TestBTakesAsOwnWrite`,
      `TestBAnswersARepeatOfAsOwnWriteAsBefore` and the tests of the review count three, and

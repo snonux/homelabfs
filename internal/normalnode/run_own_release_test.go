@@ -434,3 +434,60 @@ func TestBForgetsOnlyWhatItsDiskWasAskedFor(t *testing.T) {
 		t.Fatal("with all three on the disk B keeps the write")
 	}
 }
+
+// F1: releases at once lose no receipt. Eight of them run over three slots that may go.
+// Afterwards each slot is in the receipts and not in the role, a seal gives its choice
+// once, and a repeat of its result gets B's answer.
+func TestReleasesAtOnceLoseNoReceipt(t *testing.T) {
+	r, disk := ownReleaseWorld(t, 169)
+	disk.set(true)
+	b := r.nodes[roleB].r
+	var grants []record.NormalRef
+	for i := range 3 {
+		name := fmt.Sprintf("own%d", i)
+		w := r.asks(name)
+		if err := r.published(w, name); err != nil {
+			t.Fatal(err)
+		}
+		grants = append(grants, *w.status().Grant)
+	}
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for range 8 {
+		wg.Go(func() {
+			_, err := b.releaseOwn()
+			errs <- err
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := r.partner()
+	sealed, err := b.roles.partners.Seal(b.hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, g := range grants {
+		_, held := p.Writes().Holding(g)
+		choice, receipt := p.receipts.choices[g]
+		if held || !receipt {
+			t.Fatalf("slot %d: in the role %v, in the receipts %v", i, held, receipt)
+		}
+		n := 0
+		for _, f := range sealed {
+			if bytes.Equal(f, choice) {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Fatalf("slot %d: the seal gives its choice %d times", i, n)
+		}
+	}
+	if len(p.receipts.answers) != 9 {
+		t.Fatalf("B keeps %d answers of three slots", len(p.receipts.answers))
+	}
+}

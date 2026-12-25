@@ -1,13 +1,16 @@
 package normalnode
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/transport"
@@ -246,5 +249,88 @@ func TestASecondInstallBuildsTheOriginOfAnotherNodeAnew(t *testing.T) {
 	r.installAgain(t)
 	if after, err := a.roles.originFor(a.hash); err != nil || after != kept {
 		t.Fatalf("A did not keep its own origin over the install: %v", err)
+	}
+}
+
+// heldAcceptance asks A's own origin for an own write and holds B's acceptance of phase
+// back, which it returns.
+func (r *runWorld) heldAcceptance(t *testing.T, phase uint8) (ownAsk, []byte) {
+	t.Helper()
+	var mu sync.Mutex
+	var held []byte
+	b := r.nodes[roleB].launch
+	r.net.lose.set(func(f transport.Frame) bool {
+		rec, err := record.DecodeNormal(f.Body)
+		if !r.lookBetweenAB(f) || err != nil || rec.Creator != b {
+			return false
+		}
+		a, ok := rec.Payload.(record.MemoryAcceptance)
+		if !ok || uint8(a.Phase) != phase {
+			return false
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		held = f.Body
+		return true
+	})
+	w := r.asks("own")
+	r.net.lose.set(nil)
+	mu.Lock()
+	defer mu.Unlock()
+	if held == nil {
+		t.Fatalf("B sent no acceptance of phase %d; the origin is %+v", phase, w.status())
+	}
+	return w, held
+}
+
+// G1: a stopped A answers nothing to B's acceptance of an own write and keeps the session,
+// as a stopped B does: no error ends the session over which B copies A's stream. And
+// nothing waits for ever: a takeover stops both rights of A, the one who waits at A's
+// origin hears that the right to choose is stopped, and A names the slot (RestartWait).
+// Before, the stop came back as an error and ended the session with B, each time anew.
+func TestAStoppedAKeepsTheSessionWithB(t *testing.T) {
+	for _, phase := range []uint8{1, acceptedChoice, acceptedResult} {
+		for _, kinds := range [][]fence.Kind{{fence.SequencerGate}, ofA} {
+			t.Run(fmt.Sprintf("phase %d, %d rights stopped", phase, len(kinds)), func(t *testing.T) {
+				r := newRunWorldWith(t, 186, func(_ int, c *RoleConfig) { withRunRights(c) })
+				r.ready()
+				w, frame := r.heldAcceptance(t, phase)
+				a := r.nodes[roleA].r
+				session := r.net.b.sessions[[2]int{roleA, roleB}]
+				stopAll(t, a, kinds...)
+				sent := r.data()
+				if err := a.Data(t.Context(), r.net.b.header(roleB, roleA), frame); err != nil {
+					t.Fatalf("a stopped A answers B's acceptance with an error, which ends the session: %v", err)
+				}
+				r.net.settle()
+				// With its right to choose A's origin still writes its choice behind B's
+				// PREPARED_ACCEPT and sends it; that is the origin's step and not the sequencer's.
+				want := 0
+				if phase == 1 && len(kinds) == 1 {
+					want = 1
+				}
+				if toB, _ := sent(); len(toB) != want || !r.sessionReady(session) {
+					t.Fatalf("a stopped A sent B %d frames, not %d; the session lives: %v", len(toB), want, r.sessionReady(session))
+				}
+				r.carriersWell()
+				if r.shows("own") || w.status().State == origin.Replied {
+					t.Fatalf("a stopped A published: shown %v, the origin is %v", r.shows("own"), w.status().State)
+				}
+				stopAll(t, a, ofA...) // a takeover stops both
+				ctx, cancel := context.WithTimeout(t.Context(), gcWait)
+				defer cancel()
+				if _, err := w.origin.Wait(ctx, w.operation); !errors.Is(err, origin.ErrStopped) {
+					t.Fatalf("who waits at A's origin hears: %v", err)
+				}
+				cl, _ := a.roles.closureFor(a.hash)
+				if err := cl.checkHolder(time.Now, time.Hour); err != nil {
+					t.Fatal(err)
+				}
+				var wait *ownWait
+				if err := a.RestartWait(); !errors.As(err, &wait) {
+					t.Fatalf("A does not name the slot that nobody ends: %v", err)
+				}
+			})
+		}
 	}
 }

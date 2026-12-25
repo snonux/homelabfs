@@ -159,6 +159,12 @@ func (p *KeptPartner) forget(right func() (func(), error), h memory.Retained, fr
 			full = true
 			return nil
 		}
+		// Another release may have let the slot go since this one read the role. Then its
+		// receipt is that release's: this step notes none and takes none back (F1 of the
+		// review of part 2b), so that the slot is never in neither.
+		if now, held := p.Writes().Holding(h.Grant); !held || len(now.Accepted) != len(h.Accepted) {
+			return nil
+		}
 		room, err := p.receipts.note(h)
 		if err != nil || !room {
 			full = !room
@@ -169,10 +175,7 @@ func (p *KeptPartner) forget(right func() (func(), error), h memory.Retained, fr
 		err = p.Writes().Release(h.Grant, record.SourceCoverage{Stream: result.Stream, Holder: p.self, Through: result.Sequence, Last: result})
 		p.onDisk = nil
 		if err != nil {
-			p.receipts.drop(h) // the role keeps the slot, and answers for it
-		}
-		if errors.Is(err, memory.ErrState) { // it went meanwhile: no slot of this role
-			return nil
+			p.receipts.drop(h) // the role keeps the slot, and answers for it; this step noted the receipt
 		}
 		return err
 	})

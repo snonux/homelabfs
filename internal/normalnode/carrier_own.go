@@ -80,7 +80,8 @@ func (s *SessionCarrier) handOwn(ctx context.Context) bool {
 	s.mu.Unlock()
 	// A message of a session that ended is dropped: it ends no session, for its own has
 	// ended and the one of now did nothing (H1 of the review of 4d-4g part 2).
-	if err := s.receiveOwn(ctx, m); err != nil && !errors.Is(err, errOwnStale) {
+	// Nor does a stopped A end the session: it takes nothing and answers nothing (G1).
+	if err := s.receiveOwn(ctx, m); err != nil && !errors.Is(err, errOwnStale) && !stoppedA(err) {
 		s.fail(m.session(), err)
 	}
 	return true

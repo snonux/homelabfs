@@ -28,6 +28,10 @@ func (m *Machine) Holder() (Holder, bool) {
 	return Holder{Slot: s.stage.Slot, Launch: s.request.Launch}, true
 }
 
+// RunSlot reports that the slot that Holder names is a phase slot of a run: its service ends
+// it, and no origin. Also for a run that cannot end, which RunHolds denies.
+func (m *Machine) RunSlot() bool { return m.runs.granted() }
+
 // DenyQueued answers every queued request with code. None of them was granted,
 // so none had an effect. The outstanding slot is not touched: that a caller does
 // not want to wait for it any longer proves nothing about it. A reply that

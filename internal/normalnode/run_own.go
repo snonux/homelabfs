@@ -159,6 +159,28 @@ func (r *Replication) ownClosure(header record.ControlHeader) *closure {
 	return cl
 }
 
+// acceptedOwn is B's acceptance of an own write of A: first for A's origin, then for A's
+// closure (ownAccepted). A stopped A, whose right to choose or whose right as the sequencer
+// a takeover stopped, takes nothing of it and answers nothing, and that is no error: an
+// error would end the session over which B copies A's stream, and the origin would send
+// again on each new one (G1 of the review of part 2b). A stopped B does the same (ownStep).
+// Who waits at the origin hears of the stop from the origin, and RestartWait names the slot.
+func (c *closure) acceptedOwn(ctx context.Context, o *origin.Origin, accepted record.NormalRef, frame []byte) error {
+	err := toOrigin(ctx, o, record.NormalAcceptanceKind, frame)
+	if err == nil {
+		err = c.ownAccepted(ctx, o, accepted, frame)
+	}
+	if stoppedA(err) {
+		return nil
+	}
+	return err
+}
+
+// stoppedA reports that err is the stop of one of A's rights by a takeover.
+func stoppedA(err error) bool {
+	return errors.Is(err, ErrGateStopped) || errors.Is(err, origin.ErrStopped)
+}
+
 // ownAccepted takes B's acceptance of a write of A's own, after A's origin took it. A keeps
 // the frame as evidence, with the origin's own frames of the slot, which it reads from the
 // origin and not from the wire: the origin has them only once they are synced. Then
@@ -274,7 +296,7 @@ func (s *roleState) ownWait(authority record.Hash) *ownWait {
 		return nil
 	}
 	h := c.hold.open.Load()
-	if h == nil || h.Launch != s.local {
+	if h == nil || h.Launch != s.local { // a run's slot is not noted: it is its service's
 		return nil
 	}
 	if o == nil || o.hash != authority {

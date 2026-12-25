@@ -166,7 +166,6 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"slot_holder.go closure.checkHolder: c.sequence",
 			"slot_holder.go closure.checkHolder: machine.AnswerOverdue",
 			"slot_holder.go closure.checkHolder: machine.DenyQueued",
-			"slot_holder.go closure.checkHolder: machine.Holder",
 			"slot_holder.go closure.deny: published.Reply",
 			"slot_holder.go closure.refuseBehind: machine.Holder",
 			"slot_holder.go closure.refuseBehind: machine.InUse",
@@ -188,6 +187,10 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"stream.go serialLedger.Install: alloc.Install",
 		},
 		"builds it, or tells": {
+			// It reads who holds the slot, for the status (RestartWait's own slot), and changes nothing: under
+			// the right in checkHolder's c.sequence, and at a stopped A inside denyLeft's quiet, where nothing runs.
+			"slot_holder.go closure.noteHolder: machine.Holder",
+			"slot_holder.go closure.noteHolder: machine.RunSlot", // whether that slot is a run's: it tells only
 			"checkpoint.go checkpointer.gather: cl.serial",
 			"client_retire.go closure.recipientNode: c.serial",
 			"closure.go memoryStream.Next: m.serial",
