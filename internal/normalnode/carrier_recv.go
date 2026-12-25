@@ -145,10 +145,16 @@ func (s *SessionCarrier) dispatch(ctx context.Context, m inbound) error {
 	if m.frame.Kind == transport.Progress && s.progress != nil {
 		return s.progress(l.launch, l.header.Session, m.frame.Body)
 	}
-	if mine, err := s.phaseFrame(ctx, *l, m.frame.Body); mine {
+	return s.data(ctx, *l, m.frame.Body)
+}
+
+// data routes one DATA frame that the Authorizer let in: one about a phase grant to this
+// node's End of the one order, any other to the Replication.
+func (s *SessionCarrier) data(ctx context.Context, l carrierLink, frame []byte) error {
+	if mine, err := s.phaseFrame(ctx, l, frame); mine {
 		return err
 	}
-	return s.repl.Data(ctx, reversed(l.header), m.frame.Body)
+	return s.repl.Data(ctx, reversed(l.header), frame)
 }
 
 // idle marks the worker done with what next handed it.

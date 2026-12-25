@@ -560,7 +560,7 @@ func TestLook4d4dAnInstallBesideADomainThatIsSilentInClean(t *testing.T) {
 	d := &lookDomain{answer: func(context.Context, int) (record.Hash, error) { return evidenceOfHold, nil }}
 	r := newRunWorldWith(t, 106, func(_ int, c *RoleConfig) {
 		c.Committed = withFile{c.Committed}
-		c.runs.domains = []runDomain{{RunDomain: RunDomain{Domain: logicalview.Domain{ID: sim.UUID(106, "domain"), Session: sim.UUID(106, "domain/session")}, Clean: func() error {
+		c.runs.domains = []runDomain{{RunDomain: RunDomain{Domain: logicalview.Domain{ID: sim.UUID(106, "domain"), Session: sim.UUID(106, "domain/session")}, Clean: func(context.Context) error {
 			if block.Load() {
 				once.Do(func() { close(in) })
 				<-answer

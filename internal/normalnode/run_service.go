@@ -23,6 +23,8 @@ import (
 type runsConfig struct {
 	now     func() time.Time
 	domains []runDomain
+	// cleanLimit is RunGateConfig.CleanLimit.
+	cleanLimit time.Duration
 	// evidence is what was sealed before a new authority (run_recovery.go). Nil: a disk
 	// with data of an earlier authority is refused. It is called with no lock held.
 	evidence func(ctx context.Context, successor record.NormalAuthority) (runEvidence, error)

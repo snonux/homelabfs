@@ -335,7 +335,7 @@ func (n *Node) refuseEarlierData(ctx context.Context, a record.NormalAuthority) 
 // again. Only a read error is looked at again (earlierFinding.keep). A pass is not kept:
 // the next authority that is installed may write.
 func (n *Node) lookForEarlierData(ctx context.Context, a record.NormalAuthority) error {
-	if s := n.repl.roles; s != nil && s.cfg.runs != nil {
+	if n.repl != nil && n.repl.roles != nil && n.repl.roles.cfg.runs != nil { // a node may have no Replication
 		return nil // each install looks itself, at more, and can go on from what it proves (Replication.beginRuns)
 	}
 	hash, err := record.NormalAuthorityHash(a)

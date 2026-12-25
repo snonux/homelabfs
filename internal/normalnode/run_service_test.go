@@ -32,7 +32,7 @@ type testDomain struct {
 	blocks chan struct{} // if set, Hold says here that it waits, and waits until its context ends
 }
 
-func (d *testDomain) clean() error {
+func (d *testDomain) clean(context.Context) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.dirty

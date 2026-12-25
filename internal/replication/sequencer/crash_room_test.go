@@ -52,7 +52,7 @@ func aFullA(t *testing.T, clean func() error, domains ...logicalview.Domain) *cr
 			view := w.f.view
 			var domains []normalnode.RunDomain
 			for _, d := range view.Domains() {
-				domains = append(domains, normalnode.RunDomain{Domain: d, Clean: clean})
+				domains = append(domains, normalnode.RunDomain{Domain: d, Clean: func(context.Context) error { return clean() }})
 			}
 			return normalnode.NewRunGate(normalnode.RunGateConfig{View: view, Machine: w.machine, Domains: domains})
 		}

@@ -70,6 +70,11 @@ const maxHistory = 256 << 20
 
 var errUnproved = fmt.Errorf("WAITING(run-evidence): nothing was handed in that proves what the disk holds: %w", fsapi.Unavailable)
 
+// errOldLook refuses an install whose look at the disk is older than what was installed
+// since (E2 of the review of 4d-4d; docs/spec/Transactions/07-one-order-visible-cuts.md,
+// item 8).
+var errOldLook = fmt.Errorf("the look at this node's disk is older than what was installed since: %w", fsapi.Stale)
+
 // begin finds out what authority a begins from on this node. An error refuses the install.
 func (s *roleState) begin(ctx context.Context, a record.NormalAuthority) (*runStart, error) {
 	hash, err := record.NormalAuthorityHash(a)
@@ -111,12 +116,41 @@ func (s *roleState) begin(ctx context.Context, a record.NormalAuthority) (*runSt
 		}
 		return nil, recoveryRefused(errors.Join(refusal, ErrEarlierData), errUnproved)
 	}
-	h, err := s.recoverRuns(ctx, journals.limits, a, e)
+	return s.proved(ctx, journals.limits, a, hash, e, refusal)
+}
+
+// proved is the end of begin: the history that the evidence e proves, or the refusal, which
+// names what e itself says is gone (errCopyGone).
+func (s *roleState) proved(ctx context.Context, limits segment.OriginLimits, a record.NormalAuthority, hash record.Hash, e runEvidence, refusal error) (*runStart, error) {
+	h, err := s.recoverRuns(ctx, limits, a, e)
 	if err != nil {
+		if e.copyGone() {
+			err = fmt.Errorf("%w: %w", err, errCopyGone)
+		}
 		return nil, recoveryRefused(refusal, fmt.Errorf("the transactions of the earlier authorities: %w", err))
 	}
 	h.hash = hash
 	return h, nil
+}
+
+// errCopyGone marks a refusal of the recovery under evidence that names a launch of B as
+// ended of which nothing sealed was handed in (O2 of the review of 4d-4e). The refusal
+// then does not ask for what B sealed of its RAM, which no longer exists.
+var errCopyGone = errors.New("a launch of B ended, and nothing that it sealed was handed in")
+
+// copyGone reports that a memory holder of an earlier authority is named as ended and no
+// copy of what it kept for A under that authority was handed in.
+func (e runEvidence) copyGone() bool {
+	for _, a := range e.Predecessors {
+		hash, err := record.NormalAuthorityHash(a)
+		if err != nil || !slices.Contains(e.Ended, a.OwnerPartner) {
+			continue
+		}
+		if !slices.ContainsFunc(e.Copies, func(c origintxn.Equivalent) bool { return c.Authority == hash && c.Missing == a.Sequencer.Node }) {
+			return true
+		}
+	}
+	return false
 }
 
 // recoveryRefused is a refusal of begin over data of an earlier authority (O1 of the review
@@ -124,7 +158,8 @@ func (s *roleState) begin(ctx context.Context, a record.NormalAuthority) (*runSt
 // another authority. The refusal is an ErrEarlierData then, as the look's is, but it does
 // not stand behind the look's text: that advises new, empty directories, which is for
 // disposable data that nobody recovers, and here the directories hold what clients were
-// answered. It says what to do instead, by the kind of why.
+// answered. It says what to do instead, by the kind of why, and asks for nothing that
+// the evidence itself says is gone (errCopyGone).
 func recoveryRefused(earlier, why error) error {
 	do := "Hand in what is missing or in doubt and install again: the sealed disk of every admitted node, what B sealed of its RAM, and each launch that ended"
 	switch {
@@ -134,6 +169,8 @@ func recoveryRefused(earlier, why error) error {
 		do = "The recovery does not read that yet, and no step of an operator changes it: the volume stays refused until it does"
 	case errors.Is(why, fsapi.Stale):
 		do = "The evidence contradicts the control root or itself. Hand in every authority that was ever installed, oldest first, and the disks as they are; this node does not choose between two disks"
+	case errors.Is(why, errCopyGone):
+		do = "Hand in what is missing or in doubt and install again: the sealed disk of every admitted node and each launch that ended. A launch of B ended without a seal, and what it held in RAM went with it: nobody can hand that in any more. If the refusal is for an end of A's journal that was cut off, nothing shows now whether A acted on it, and the volume stays refused"
 	}
 	keep := "Nothing was written. Do not empty or replace the directories: they hold what clients were answered"
 	if earlier == nil {
@@ -147,24 +184,53 @@ func recoveryRefused(earlier, why error) error {
 // what they still wrote behind the look would be missing in what the new one begins from. So
 // if this refuses, no authority is installed, as after every install that fails, and the
 // refusal says so (C1): without runs a refused look leaves the node as it was.
-func (r *Replication) beginRuns(ctx context.Context, a record.NormalAuthority, hash record.Hash) (*runStart, error) {
+func (r *Replication) beginRuns(ctx context.Context, a record.NormalAuthority, hash record.Hash) (runLook, error) {
 	r.mu.Lock()
 	if r.closed || r.authority != nil && r.hash == hash {
 		r.mu.Unlock()
-		return nil, nil
+		return runLook{}, nil
 	}
 	dropped := r.dropAllLocked()
 	hooks := r.hooksLocked()
 	r.authority, r.reads, r.confirmed = nil, nil, nil
 	r.auth.Uninstall()
 	r.resetRolesLocked(record.Hash{})
+	look := runLook{generation: r.generation} // behind the release: nothing writes from here on
 	r.mu.Unlock()
 	notify(hooks, dropped)
-	begins, err := r.roles.begin(ctx, a)
-	if err != nil {
-		return nil, fmt.Errorf("%w. The roles of the authority before went first, so this node has no authority now and serves nothing", err)
+	var err error
+	if look.begins, err = r.roles.begin(ctx, a); err != nil {
+		return runLook{}, fmt.Errorf("%w. The roles of the authority before went first, so this node has no authority now and serves nothing", err)
 	}
-	return begins, nil
+	return look, nil
+}
+
+// runLook is what beginRuns found, and the install generation of the Replication at that
+// time. begins is nil if the authority was installed already, which keeps what it began
+// from.
+type runLook struct {
+	begins     *runStart
+	generation uint64
+}
+
+// stillHoldsLocked compares the look with what was installed since, under the lock of the
+// Replication, where the install goes on (E2 of the review of 4d-4d). The look read the
+// disk without the lock. Roles that were installed since may have written behind it, and
+// answered clients: a history without that would lose it, and no error would say so.
+//
+// Every install that gets the lock makes a new generation, so the same generation means
+// that the node had no roles in between. If the very same authority is installed now, by a
+// call beside this one, its look held by this rule, and this call is a second install of
+// it: nil, the installed one keeps what it began from. Anything else refuses, and changes
+// nothing: what is installed now stays, and the caller installs again, with a new look.
+func (l runLook) stillHoldsLocked(r *Replication, hash record.Hash) (*runStart, error) {
+	switch {
+	case r.authority != nil && r.hash == hash:
+		return nil, nil
+	case l.begins != nil && l.generation == r.generation:
+		return l.begins, nil
+	}
+	return nil, fmt.Errorf("normalnode: %w. Nothing was changed: what is installed now stays. Install this authority again, and its look is new", errOldLook)
 }
 
 // beginning is what begin found for a. It is under the lock of the Replication.
