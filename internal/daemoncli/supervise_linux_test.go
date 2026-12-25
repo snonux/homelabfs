@@ -562,8 +562,30 @@ func TestSuperviseUnopenableVolume(t *testing.T) {
 	g.want("repaired", 0)
 }
 
-// daemonGone kills the daemon that the admin socket's process is.
+// daemonGone kills the daemon that the admin socket's process is, and waits until the records'
+// lock is free. Not beside a supervisor that waits for that lock: it may take it first, and
+// then the lock is not free any more. There killDaemon, and the supervisor says what it found.
 func daemonGone(t *testing.T, r *csiRig) {
+	t.Helper()
+	killDaemon(t, r)
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		f, err := os.Open(r.file.Dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		_ = f.Close()
+		if err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the daemon keeps its lock:", err)
+		}
+	}
+}
+
+// killDaemon kills the daemon that the admin socket's process is.
+func killDaemon(t *testing.T, r *csiRig) {
 	t.Helper()
 	conn, err := net.Dial("unix", socketPath(r.c))
 	if err != nil {
@@ -579,20 +601,6 @@ func daemonGone(t *testing.T, r *csiRig) {
 	}
 	_ = conn.Close()
 	kill(t, int(peer.Pid))
-	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		f, err := os.Open(r.file.Dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-		_ = f.Close()
-		if err == nil {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the daemon keeps its lock:", err)
-		}
-	}
 }
 
 // TestSuperviseSupervisorKilled: the daemon goes on without its supervisor. The next

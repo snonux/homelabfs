@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"slices"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/coord"
@@ -123,7 +124,7 @@ func (fw *FenceWorld) askNode(n Node, preds []record.NormalAuthority, r takeover
 		cfg.Closures = append(cfg.Closures, c)
 	}
 	attempt := reservedFor{fw.P2, r, preds, fw.Launch(NodeB)} // this world has no etcd here, and no emergency
-	door, err := takeover.NewDoor(func() error { return nil }, attempt)
+	door, err := takeover.NewDoor(func() error { return nil }, attempt, time.Minute)
 	if err == nil {
 		err = door.Open(cfg, func() error { return nil }) // nor an authority to install
 	}

@@ -28,12 +28,18 @@ type KeptPartners struct {
 // that of the newest install.
 type KeptPartner struct {
 	*origintxn.Partner
-	baseline record.Hash
-	lock     sync.Mutex    // the one lock of B's roles
-	writes   partnerWrites // under lock
+	authority record.Hash
+	baseline  record.Hash
+	self      record.Launch
+	lock      sync.Mutex         // the one lock of B's roles
+	writes    partnerWrites      // under lock
+	receipts  receipts           // under lock: of the slots that the ordinary role released
+	sealed    bool               // under lock: Seal ended the ordinary role
+	onDisk    []record.NormalRef // under lock: what release found on B's disk, for the step that forgets
 
-	mu   sync.Mutex // a leaf lock
-	tell func()
+	mu    sync.Mutex // a leaf lock
+	tell  func()
+	holds holdsFunc // of the newest install (run_partner_release.go)
 }
 
 // Locked runs step under the one lock of B's roles (orderwire.Config.Locked).
@@ -80,7 +86,8 @@ func (k *KeptPartners) For(cfg memory.Config, random io.Reader, tell func()) (*K
 		p.tells(tell)
 		return p, nil
 	}
-	p := &KeptPartner{baseline: cfg.Baseline, tell: tell}
+	p := &KeptPartner{authority: hash, self: cfg.Self, baseline: cfg.Baseline, tell: tell}
+	cfg.Coverage = p // it outlives installs, and asks the receiver of the newest one
 	cfg.Stream = &acceptances{self: cfg.Self, journal: authorityID(hash, "write acceptances of B"), last: map[record.OriginStream]uint64{}}
 	phases := authorityID(hash, "phase acceptances of B")
 	streams := origintxn.NewStreams(cfg.Self, func(node, volume record.UUID) record.OriginStream {
@@ -109,8 +116,10 @@ func (k *KeptPartners) of(hash record.Hash) *KeptPartner {
 }
 
 // Seal ends B's roles under the authority with hash, for a recovery, and returns what the
-// phase role kept of A's own work (origintxn.Partner.Seal). The ordinary role takes no new
-// slot behind it (S1 of the review of 4d-4g part 1). ErrLost: this process has no such role, or
+// roles kept of A's own work (origintxn.Partner.Seal): the frames of the phase role, of the
+// ordinary role each slot whose choice B accepted, and the choice of each slot that the
+// ordinary role released, whose other frames are on B's disk. The ordinary role takes nothing
+// more behind it, also of a slot that it holds (S1 and C62; part 8 of the transactions, item 4). ErrLost: this process has no such role, or
 // lost what it held, and its launch counts as ended (RecoverInput.Gone).
 func (k *KeptPartners) Seal(hash record.Hash) ([][]byte, error) {
 	k.mu.Lock()
@@ -121,7 +130,15 @@ func (k *KeptPartners) Seal(hash record.Hash) ([][]byte, error) {
 	}
 	p.lock.Lock()
 	defer p.lock.Unlock()
-	return p.Seal()
+	p.sealed = true // before the frames are taken: nothing is accepted behind them
+	frames, err := p.Seal()
+	if err != nil {
+		return frames, err
+	}
+	for _, choice := range p.receipts.choices {
+		frames = append(frames, choice)
+	}
+	return frames, nil
 }
 
 // acceptances places those of B's ordinary memory role. They are in RAM, as all that B has

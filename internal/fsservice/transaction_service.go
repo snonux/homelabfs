@@ -9,6 +9,7 @@ import (
 	"io"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -117,6 +118,10 @@ type TransactionConfig struct {
 	// Stuck says why the closure's holder may never end, or nil: with one order for all
 	// grants the Machine's (sequencer.Machine.Stuck). Nil: nothing is ever stuck.
 	Stuck func() error
+	// Stopped says why a takeover ended A's part, or nil. The service asks it under Lock at the
+	// beginning of each call, and then fails for good. Whoever sets it lets no frame be written
+	// in a call that begins with an error. Nil: nothing stops it.
+	Stopped func() error
 
 	Clock         fsapi.Clock
 	Random        io.Reader
@@ -156,6 +161,7 @@ type TransactionService struct {
 	last     *origintxn.Message
 	failed   error
 	closed   bool
+	left     atomic.Pointer[reservedTransaction]
 
 	// authorities holds every one whose receipts this service answers from.
 	authorities map[record.Hash]record.NormalAuthority
@@ -374,11 +380,39 @@ func (s *TransactionService) Reserved() (id record.TxnID, commit, ok bool) {
 	return record.TxnID{}, false, false
 }
 
-func (s *TransactionService) down() bool { return s.closed || s.failed != nil }
+// reservedTransaction is what had the view's reservation when the service failed.
+type reservedTransaction struct {
+	id     record.TxnID
+	commit bool
+	why    error
+}
+
+// Left is Reserved for a service that failed, with why it did. It takes no lock, so a status
+// can ask while a disk hangs.
+func (s *TransactionService) Left() (id record.TxnID, commit bool, why error) {
+	if l := s.left.Load(); l != nil {
+		return l.id, l.commit, l.why
+	}
+	return record.TxnID{}, false, nil
+}
+
+// down reports that nothing goes on any more. Every call asks it before it does anything, so
+// that is where a takeover ends the service.
+func (s *TransactionService) down() bool {
+	if s.failed == nil && !s.closed && s.config.Stopped != nil {
+		if err := s.config.Stopped(); err != nil {
+			s.fail(err)
+		}
+	}
+	return s.closed || s.failed != nil
+}
 
 func (s *TransactionService) fail(err error) {
 	if s.failed == nil {
 		s.failed = err
+		if a := s.planner.active; a != nil {
+			s.left.Store(&reservedTransaction{a.id, a.commit, err})
+		}
 		s.abandon()
 	}
 }

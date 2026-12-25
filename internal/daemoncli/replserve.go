@@ -76,6 +76,8 @@ type serveOptions struct {
 	// checkpoints changes the producer of all_origin_checkpoints. Only tests set
 	// it.
 	checkpoints func(*normalnode.ClientCheckpoints)
+	// endSteps takes the place of the node's EndSteps. Only tests set it.
+	endSteps func(*normalnode.Node) error
 }
 
 var defaultServeOptions = serveOptions{timeout: 30 * time.Second, tick: time.Second, maxBackoff: 30 * time.Second, etcdTimeout: 5 * time.Second, etcdWatch: 10 * time.Second}
@@ -132,12 +134,39 @@ func runReplicationServe(ctx context.Context, args []string, stderr io.Writer) e
 	}
 	opts := defaultServeOptions
 	opts.restart = *restart
-	s, err := startReplicationServe(ctx, c, slog.New(slog.NewJSONHandler(stderr, nil)), opts)
+	return serveUntil(ctx, c, slog.New(slog.NewJSONHandler(stderr, nil)), opts)
+}
+
+// serveUntil starts the daemon and runs it until ctx is canceled. With all_origin_takeover the end waits for
+// a start no longer than for a takeover step (C78): the startup floor or the install of the start may be at a
+// disk that hangs. Then the process ends without closing anything, which is a crash.
+func serveUntil(ctx context.Context, c Config, log *slog.Logger, opts serveOptions) error {
+	var s *replicationServe
+	var err error
+	started := make(chan struct{})
+	go func() { defer close(started); s, err = startReplicationServe(ctx, c, log, opts) }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		var late <-chan time.Time // never without the key
+		if c.AllOriginTakeover {
+			late = time.After(opts.timeout * 2 / 3)
+		}
+		select {
+		case <-started:
+		case <-late:
+			hangs := fmt.Errorf("%w: the start, most likely its startup floor or its install", normalnode.ErrOwnWork)
+			log.Error(endsAsItIs, "error", hangs)
+			return hangs
+		}
+	}
 	if err != nil {
 		return err
 	}
 	return s.run(ctx)
 }
+
+const endsAsItIs = "takeover: something is most likely at a disk that does not return; this daemon ends without closing anything"
 
 // startReplicationServe builds the normal node start. Without all_origin it
 // constructs nothing.
@@ -326,17 +355,35 @@ func (baselineOnlyTrust) Check(ctx context.Context, c logicalview.Check) error {
 	return ctx.Err()
 }
 
-// run runs the accept and dial loops until ctx is canceled, then closes the
-// admin socket (if any), the node (sockets, carrier, replication,
-// lifetime), the grant client (if any) and the journal root.
+// run runs the accept and dial loops until ctx is canceled, then ends the
+// takeover steps and closes the admin socket (if any), the node (sockets,
+// carrier, replication, lifetime), the grant client (if any) and the journal
+// root. If a takeover step hangs at the disk (C68), or with the key the dial
+// loop, which writes the startup floor and installs (C78), it closes none of
+// them and waits for nobody else: the process ends with the error, which is a
+// crash. Both have one end, a whole ask after that of ctx.
 func (s *replicationServe) run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	wg.Go(func() { s.acceptLoop(ctx) })
 	wg.Go(func() { s.watch.run(ctx) })
-	s.dialLoop(ctx)
+	dialed := make(chan struct{})
+	go func() { defer close(dialed); s.dialLoop(ctx) }()
+	<-ctx.Done()
+	endSteps := (*normalnode.Node).EndSteps
+	if s.opts.endSteps != nil {
+		endSteps = s.opts.endSteps
+	}
+	since := time.Now()
+	err := endSteps(s.node)
+	if err == nil {
+		err = s.node.EndInstalls(dialed, since)
+	}
 	cancel()
-	var err error
+	if err != nil {
+		s.log.Error(endsAsItIs, "error", cutError(err))
+		return err
+	}
 	if s.admin != nil {
 		err = s.admin.close()
 	}

@@ -5,7 +5,9 @@
 > removes a canary's directories, the defaults taken, what is not checked.
 > **When:** before running or changing the driver, before the first `prepare` on the lab, before the first canary.
 > **Sections:** State; Actions; The points of check; Calls to a host; prepare; cleanup; A STOP that repeats; A canary
-> that is kept; For the watcher's author; Before the first prepare; The keep directories; Decisions; Not checked.
+> that is kept; For the watcher's author; **The daemon and its watcher** (`watch`, `look`, `unwatch`, `driver.log`,
+> `taken.list`, the plan's three numbers, the hooks of CN8); Before the first prepare; The keep directories;
+> Decisions; Not checked.
 > This summary is not normative; the text below decides. The plan itself: [Canary-plan](../Canary-plan.md).
 
 ## State
@@ -31,6 +33,7 @@ Rocky), and through it `nfs7-window.sh` and `fence-owed.sh`. It has no step that
 | `cleanup --run RUN [--apply]` | Without `--apply`: what would stop it, and what it would undo (3). With it: [cleanup](#cleanup) |
 | `kept --run RUN --apply` | A person's end of a canary that keeps something: [A canary that is kept](#a-canary-that-is-kept) |
 | `state`, `texts`, `dry-dataset`, `dry-net` `--run RUN` | Read-only, no `--apply`: [Before the first prepare](#before-the-first-prepare) |
+| `watch`, `look`, `unwatch` `--run RUN [--apply]` | The daemon with its watcher, the look at both, their clean end: [The daemon and its watcher](#the-daemon-and-its-watcher) |
 
 Every action but `plan` runs from the copy that `plan` made, and first compares `plan.json`, each tool, the program
 and the record with the plan's hashes. A tool is compared again when it is sent. `check` and `status` take no `--apply`.
@@ -102,7 +105,9 @@ settles. A folder that cannot be listed is not true.
 ## Calls to a host
 
 Each call has the driver's own time limit, `CANARY_CALL_S` (180 s; each call inside `canary-dataset.sh` ends after
-60 s). A call that the limit ended is **not known**: what it found, and whether it still runs on the host, is not
+60 s). `status`, `heartbeat` and `fail` of `nfs7-serve.sh` have 40 s instead (`guestgate.sh`'s `LOOK_S`, in its
+`serve`; the watcher gives its own status 30 s). The pause between two readings of `look` is `READ_PAUSE_S`, 5 s,
+and no limit of any call (review 7, V1: under the name `LOOK_S` it had made that limit 5 s). A call that the limit ended is **not known**: what it found, and whether it still runs on the host, is not
 known. It is never said as failed or done, it is not tried again, and its points are not true. A call that ssh itself
 could not make or lost (status 255) is tried three times. What a tool answered stands and is not asked again. B13 also
 looks for a changing `zfs` command that an earlier call left running on f3.
@@ -256,23 +261,134 @@ of both hosts, writes `KEPT.md` (what stays and where, the difference if there w
 
 ## For the watcher's author
 
-For `vk5` (CN7) and the step that first starts the daemon (D7 of the second review). `cleanup` cannot yet stop a
-daemon that has no watcher, and must before any `start`:
+What `vk5` (CN7) and the first start of the daemon needed from `cleanup` is built: the next section. Still theirs:
+the holder, the namespace and the mount on Rocky (while a mount is left, `cleanup` ends as `PINNED`), and a name
+with `hfs`, `homelabfs` or `canary` for every transient unit, else the comparison after `cleanup` does not see it.
 
-- The step that starts the daemon writes an intent that `cleanup` knows. Today `KNOWN_STEPS` in `canary-steps.sh` has
-  only `prepare`'s steps: any other name makes `cleanup` undo nothing. Add the name there together with its undo.
-- The undo of a started daemon comes first, after `pin-check` and before the look for running calls would wait:
-  `nfs7-serve.sh stop --pin clear`, then the jail's rollback finds no process. The daemon, its
-  waiting shell and its dead-man are already not counted as calls that still run (E2), so `cleanup` comes to the
-  `stop` it has for a volume that was served; that is tested with a played `ps` only
-  (`test_a_running_daemon_is_no_call_of_the_run`). The rest is not: with a real daemon nothing has reached the branch "the
-  volume was served".
-- The holder, the namespace and the mount on Rocky are that step's too; while a mount is left, `cleanup` ends as
-  `PINNED` and changes nothing.
-- A transient unit that the watcher or the workload starts carries `hfs`, `homelabfs` or `canary` in its name, else
-  the comparison after `cleanup` does not see it left behind.
-- What is good today: `prepare` has no `start`, and the dead-man itself fails the volume after 120 s without a
-  heartbeat.
+## The daemon and its watcher
+
+Task tk5, the step after `vk5`: the calls of [part 6](06-watcher.md#the-calls-the-driver-must-make), built and played
+off the lab; none ran on a host. Every action is dry without `--apply` (reads only, status 3). The driver sends **no
+signal of its own**: a daemon is ended by `nfs7-serve.sh fail` or `stop`, whose proof decides, and by nothing else.
+It touches nothing of f3's or Rocky's configuration; zrepl's line and `da0` stay as the plan says.
+
+**What `plan` records now.** `plan.json` also holds `binary_sha256` (the program's hash), `watch_hours`,
+`pace_seconds` and `min_rounds`, as [part 5](05-evidence.md) reads them. They come from `canary-values.json`, beside
+the four values: `watch_hours` 1 to 25 (24), `pace_seconds` 1 to 3,600 (300), `min_rounds` 1 to 300 (nine tenths of
+the rounds that fit, 259). A number out of its range refuses the plan. `canary-watch.sh` is an artifact; `prepare`
+stages it beside `nfs7-serve.sh` with its hash, and `cleanup` takes it by that hash.
+
+**`driver.log`.** Every action with `--apply` writes what it says into `driver.log` of the run's folder, after a line
+`== TIME ACTION RUN`; a dry run and a read-only action write nothing there. The last line of a run that ended well
+is `RESULT PASS cleanup RUN ...`, with the run as a word of its own, which is what the evidence check reads (D43,
+D58). A line that names another canary's run (a debt of an earlier run, a foreign jail) stays in the log, and the
+evidence is then `INCONCLUSIVE`, rightly. A closed run writes nothing more.
+
+**`taken.list`.** `take NAME FILE` copies a file that names neither its run nor its time into the evidence under
+NAME and appends `TIME RUN SHA256  NAME` (D44). A name is taken once. Taken again with the same bytes, nothing is
+written; with other bytes the first stays, the later bytes are kept beside it as `NAME.later-TIME`, and the driver
+says so: a name that the list does not have makes the evidence `INCONCLUSIVE`, so a second taking never lies unseen.
+Taken in this step: `nfs-status.json` (in `watch`), `daemon.log` and `metrics.prom` (in `unwatch`, or in `cleanup`
+if there was none).
+
+**Not on f3 yet (2026-12-25):** the review of the seam between the driver and the real tools (`REVIEW-tk5-watcher.md`, branch `tk5-review-5`)
+asks for eight cures first (F0, F2 to F6, F9, F10), and a run that was planned before them is never watched.
+
+**`watch --apply`** begins the canary's serving. Refused unless `prepare` passed (`settled` in the journal), no
+daemon was ever started for the run, and no `cleanup` began. It takes the lab's lock as `prepare` does: **while
+another run owes its end, no daemon starts**. Then it reads both hosts again and B9 and B10 must be true (swap 0,
+Rocky's state), however long ago `prepare` was; else `RESULT STOP watch` and nothing was started.
+
+| # | Journal step | Calls | Good |
+|---|---|---|---|
+| 1 | `daemon` | `nfs7-serve.sh start --apply`, then `status` | status 0; `ALIVE yes`; within 30 s an `NFSSTATUS` line with `"serving":true` and the plan's `binary_sha256` (the daemon hashes its program after its ready line), taken as `nfs-status.json`. Another hash ends the start; no line, or one without the hash, is not taken |
+| 2 | `watcher` | `nfs7-serve.sh heartbeat --apply`, then `canary-watch.sh start --dataset zroot/hfs-canary/RUN --end EPOCH --apply`, then its `status` | `PASS watcher PID of RUN runs`; `GUARD the watcher` and nothing behind it |
+
+EPOCH is now plus `watch_hours` and one hour more, for the clean end (at most the watcher's 26 h); the journal gets
+`watching end=EPOCH`. It ends with `RESULT PASS watch RUN`.
+
+**No daemon without its watcher.** If step 2 fails, is refused or is cut (`not known`), the driver at once calls
+`nfs7-serve.sh stop --pin clear --apply` (step `daemon-stop`; nothing is mounted yet). **A start whose answer is
+lost** may have left a daemon: `start` goes on without its `ssh` (it ignores `HUP` and a closed pipe from the launch
+on, so the dead-man is started). If the stop is lost too, the driver reads the host once more before it says anything
+about the dead-man: `DEADMAN runs` and it says that the dead-man ends the volume after 120 s; else that this is not
+known, or that nobody guards, with `look --apply` as the command. `watch` cannot be run a second time.
+
+**`look`** reads `canary-watch.sh status` and `nfs7-serve.sh status` (reads only) into `look-TIME-PID/` and says one
+of these, the first that holds. With `--apply` it also makes the call of the third column.
+
+| The two status texts say | `look` says | Reading | With `--apply` |
+|---|---|---|---|
+| one is not whole; no single `ALIVE` line; `ALIVE yes` without a `MODE` | `RESULT NOT KNOWN look` (4) | firm | nothing; look again |
+| `ALIVE no` | `RESULT DEAD look: no daemon of the volume lives` (1) | twice | nothing to end; `cleanup` |
+| `MODE refuse-all` | `RESULT ENDED look: the canary's daemon is gone, a refuse-all server stands in its place` (1) | firm | nothing; `cleanup` |
+| `NOTENDED` not `no` | `RESULT END IT look: the watcher could not end the volume` (1) | firm | `nfs7-serve.sh fail --apply` |
+| `"serving":false` or `"domain_closed":true` | `RESULT ENDED look: REASON` (1), REASON from `ENDED`; with `host:` first: `cleanup AT ONCE: only it frees the daemon's memory` | firm | nothing to end; with a REASON the journal gets `ended-by-watcher REASON` |
+| `ENDED` not `no`, and the daemon serves | `RESULT END IT look: the watcher wrote its end, but the daemon serves` (1) | firm | `fail` |
+| `WATCHER not known`, `DEADMAN not read` or `GUARD not known` (a `ps` gave no answer) | `RESULT NOT KNOWN look` (4) | unread | nothing |
+| `GUARD nobody ...` | `RESULT END IT look: nobody guards` (1) | twice | `fail` |
+| no `NFSSTATUS` line that has `serving` and `domain_closed` | `RESULT NOT KNOWN look` (4) | unread | nothing |
+| `WATCHER` not `runs`, with no `unwatch` begun | `RESULT END IT look: the watcher does not run` (1) | twice | `fail` |
+| `HEARTBEAT` 120 s old or more | `RESULT END IT look: no heartbeat` (1) | firm | `fail` |
+| `HEARTBEAT` not readable, or more than 5 s in the future | the same | twice | `fail` |
+| `GUARD the watcher; NO dead-man behind it` | `RESULT END IT look: no dead-man` (1) | twice | `fail` |
+| none of these | `RESULT GOOD look` (0); `READONLY` and `SWAPWARNING` are said beside it | firm | - |
+
+**`look` never ends a canary on one unclear reading, and never says that something ended without proof; but what
+nobody guards is not left for ever** (review 5, part 2: S1 to S7). It reads up to three times, 5 s apart. A *firm*
+row decides at once. A row marked *twice* decides when a second reading misses the same thing (`GUARD nobody`
+counts for the watcher and for the dead-man; two different things, each missing once, do not add up); an *unread*
+one is read again. `ALIVE no` beside `WATCHER not known` or `DEADMAN not read` is unread, in a reading and after a
+`fail`; an `ended` file with no watcher, no dead-man and no `NFSSTATUS` is END IT, twice (review 7, U1 to U3). Three readings that do not settle are NOT KNOWN, with the sentence that the dead-man acts by itself only if
+`DEADMAN runs` was read. A daemon that hangs with `GUARD nobody` is so END IT, not NOT KNOWN; one `ps` without an
+answer in `nfs7-serve.sh status` (`ALIVE no`) is not DEAD. A heartbeat up to 5 s in the future is a clock set back,
+as the watcher takes it. **`look --apply` takes the lab's lock before its first reading** and holds it to its end:
+while a `watch` or `unwatch` of this run holds it, `look` only reads and says `Nothing was done`; with another
+holder it acts without the lock. **A `fail` that finds no live daemon** proves no end: the status is read once more,
+and only `ALIVE no` there is said as "no daemon lives"; else `RESULT NOT ENDED look`, no signal was sent, look
+again. `look` and `unwatch` refuse a closed run (journal ends with `undone`) without a call, as `cleanup` does.
+
+After a `fail` the journal has `intent end-volume` and its result, and the last line names `cleanup`. One whose answer is lost is said as not known, one that fails otherwise as `RESULT NOT ENDED look` (1): a person
+looks at f3 with the lines of `status`; the driver has no second way and sends nothing itself. `READONLY` is said,
+not acted on: the workload's call is not built (below). `status` shows the same lines and the same judgement
+after its own, and changes nothing.
+
+**`unwatch --apply`** is the clean end. First `pin-check` must say `NOT PINNED` (else nothing is begun, status 3).
+
+| # | Journal step | Call | Good |
+|---|---|---|---|
+| 1 | `watcher-stop` | `canary-watch.sh stop --apply` | `PASS no watcher of RUN runs` |
+| 2 | `daemon-stop` | `nfs7-serve.sh stop --pin clear --apply` | status 0, within the 120 s that no heartbeat comes |
+| 3 | `watcher-finish` | `canary-watch.sh finish --apply` | status 0; on a second call its refusal `has its end line` |
+| 4 | `take` | the watcher's files, `metrics.prom`, `daemon.log` | each whole, by the hash the host gave |
+
+Step 4 puts `watcher/minutes.jsonl`, and `ended`, `not-ended`, `watcher.log`, `state`, `swap-warning`, `read-only`
+if they are there, under `watcher/`; the one file `watcher/metrics/*.prom` as `metrics.prom`; the volume's logs as `daemon.log`. What is no plain file on the host is said and left there, and the others come. It
+ends with `RESULT PASS unwatch RUN`. Run again after a cut it goes on: each call is good a second time. Between 1
+and 2 the dead-man would end the volume after 120 s; that makes the canary a failed one, not an unsafe one.
+
+**`cleanup` knows these steps.** With `watcher` in the journal it first calls `canary-watch.sh stop --apply` and takes
+the files of step 4, unless a `take` passed before (a later `stop` writes into the logs again); then, as before, a volume that was served is stopped and **kept** with its
+dataset, and a person closes the run with `kept`. So in this step every canary whose daemon ran ends as kept: the
+driver has no verdict. A cut call of a watcher step is `not known`, as any other. The look for calls that still run is made up to three times, 5 s apart, and does not count a `status` of the staged `nfs7-serve.sh`: the watcher asks it every 10 s.
+
+**A cut between two steps**, each played in the tests before and after the call: `daemon`, `watcher`,
+`daemon-stop`, `watcher-stop`, `watcher-finish`, `end-volume`, and the fetches between them. After each, `cleanup`
+ends with the daemon and the watcher gone, or says what it does not know.
+
+**Left open, with the names the next steps use.** Nothing of this is built here.
+
+| Open | Whose | The hook |
+|---|---|---|
+| F1: `guestgate-f3.sh kill9`, then `nfs7-serve.sh start` | CN8 (`wk5`) | journal step `F1`; `start` gives the first heartbeat of the new lifetime, the watcher takes it as new; no call to the watcher |
+| F2: the run's epair down for 60 s | CN8 | journal step `F2`; no call to the watcher |
+| F3: Rocky restarted | CN8 | journal step `F3`: `canary-watch.sh stop --apply`, the daemon's clean stop and `release` within 120 s; afterwards `nfs7-serve.sh heartbeat --apply`, then `canary-watch.sh start --dataset DS --apply` with no `--end` |
+| `failures/Fn.json`, `Fn-check.out` | CN8 | written on f3, taken with `take` |
+| The smoke, the mount, the paced workload's unit, `READONLY` passed on to it, the kernel log | a step of CN5 after CN8 | journal steps `smoke-before`, `restart`, `smoke-after`, `stop-workload`, `remount`, `final-check`; `restart` uses `unwatch`'s steps 1 and 2 and `watch`'s step 2 without `--end` |
+| The journal in the form of part 5 (`check`, `prepare`, ... each once), `clocks.json`, `state-before.json`, `state-after.json` | the same step | `take` is there for the two states |
+| A verdict that lets a served volume go (`mark --passed` after `canary_eval.py` says `PASS`) | the same step | until then: kept |
+
+`cleanup` undoes none of `F1` to `F3` or of the workload's steps: a journal that names one stops it, as before.
 
 ## Before the first prepare
 
@@ -333,6 +449,17 @@ Defaults taken for open points (safest first; a review may change them).
 | T17 | A path in the removal list (finding 9) | refused if it begins with `/` or holds `..`. Not asked: that it begins with the run's directory; every caller's does |
 | T18 | `closed-kept` (finding 10) | counts only with the SHA-256 of the `KEPT.md` that is in the folder |
 | T19 | f3's listeners in the comparison | TCP only |
+| T20 | The end time given to the watcher | `watch_hours` and one hour; `watch_hours` at most 25 here, though part 5 reads up to 48: the watcher takes at most 26 h |
+| T21 | `min_rounds`, if the values do not give it | nine tenths of `watch_hours` at `pace_seconds`, at most 300 |
+| T22 | What `look --apply` does after it ended the volume | it names `cleanup` and does not run it: one action, one thing. For a reason `host:` it says "at once" |
+| T23 | A served volume after a clean `unwatch` | kept, as every served volume: no verdict in this step |
+| T24 | A file taken a second time with other bytes | the first stays in the list; the later one lies beside it under a name the list does not have |
+| T25 | The watcher fails to start, or its start is cut | the daemon is stopped at once by `nfs7-serve.sh stop`; the driver does not try the watcher again |
+| T26 | A daemon that is dead, or lives and does not serve (review 5, F2, F8) | never GOOD: `DEAD`, or `ENDED`; an `ended` file with a daemon that serves is END IT |
+| T27 | A reading in which something is only missing (F6) | NOT KNOWN for a `ps` without an answer; END IT for a missing watcher or dead-man only after a second reading |
+| T28 | `look --apply` beside a `watch` or `unwatch` of the same run (F9) | reads only |
+| T30 | A reading of `look` that is unclear (S1 to S7) | never acted on alone: firm, twice or unread per row; the lock is taken before the first reading |
+| T29 | `watch` while another run owes, or long after `prepare` (F10) | refused as `prepare`; B9 and B10 are read again |
 
 ## Not checked
 
@@ -342,6 +469,11 @@ Defaults taken for open points (safest first; a review may change them).
   as changes of files with the tools' last lines; the dataset tool runs on its model. The two state texts were read
   twice, 60 s apart, on the real hosts (2026-12-25): f3 the same, Rocky differed only in the reader's own session,
   which is left out since. Not shown: the same over a day (`state` is the command for it), that `jail rollback` and `rollback` answer a second call as the play does, how long `used` takes to fall.
+- **`watch`, `look` and `unwatch` ran on no host.** `test_canary_watchsteps.py` plays both tools as files;
+  `test_canary_review_seam.py` (review 5) runs the driver over the real `nfs7-serve.sh` and `canary-watch.sh` on
+  this machine, with a fake program, `daemon(8)` and jail and short times, and stays in the tree for the seam. Not
+  shown: FreeBSD, the real program's `NFSSTATUS` and how soon it has its hash, that `start` outlives a lost `ssh`
+  on f3 as it does a closed pipe on Linux. Another run's debt in `driver.log` was not played.
 - A kill is played at each changing call, before and after its effect. Inside a tool's own run: a staging with half
   of its input, and the three moments of a cut `create` (by lines taken out of the tool's journal, the reviewer's tests).
 - The staging command and the four read-only actions ran on no host: `sha256 -q` on f3 and `sha256sum` on Rocky, the

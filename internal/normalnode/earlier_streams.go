@@ -15,6 +15,7 @@ import (
 	"path"
 	"slices"
 
+	"git.buetow.org/homelabfs/internal/ctxlock"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -107,14 +108,20 @@ func (s *SharedJournals) Earlier(ctx context.Context, a record.NormalAuthority, 
 	var bad []error
 	for _, stream := range streams {
 		j, err := s.Journal(ctx, stream)
-		switch {
-		case err != nil:
-			bad = append(bad, fmt.Errorf("earlier journal %s: %w", stream.Journal, err))
-		case j.Next() == 1:
-			s.forget(stream) // a lifetime that wrote nothing
-		default:
-			out = append(out, j)
+		var next uint64
+		if err == nil {
+			next, err = j.NextWithin(ctx)
 		}
+		if err == nil && next == 1 { // a lifetime that wrote nothing
+			if err = s.forget(ctx, stream); err == nil {
+				continue
+			}
+		}
+		if err != nil {
+			bad = append(bad, fmt.Errorf("earlier journal %s: %w", stream.Journal, err))
+			continue
+		}
+		out = append(out, j)
 	}
 	return out, errors.Join(bad...)
 }
@@ -149,14 +156,25 @@ func (s *SharedJournals) isOpen(stream record.OriginStream) bool { return s.open
 // opened returns the journal of stream if this lifetime opened it, also one that such an
 // append closed. Unlike Journal it creates nothing.
 func (s *SharedJournals) opened(stream record.OriginStream) *SharedJournal {
-	s.mu.Lock()
+	j, _ := s.openedWithin(context.Background(), stream)
+	return j
+}
+
+// openedWithin is opened for a caller that waits for an open of another journal no longer than ctx.
+func (s *SharedJournals) openedWithin(ctx context.Context, stream record.OriginStream) (*SharedJournal, error) {
+	if err := ctxlock.Lock(ctx, &s.mu); err != nil {
+		return nil, err
+	}
 	defer s.mu.Unlock()
-	return s.open[stream]
+	return s.open[stream], nil
 }
 
 // forget drops a source that Earlier opened and handed to nobody.
-func (s *SharedJournals) forget(stream record.OriginStream) {
-	s.mu.Lock()
+func (s *SharedJournals) forget(ctx context.Context, stream record.OriginStream) error {
+	if err := ctxlock.Lock(ctx, &s.mu); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	delete(s.open, stream)
+	return nil
 }

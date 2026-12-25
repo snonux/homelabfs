@@ -95,12 +95,15 @@ func (r *runWorld) heldAtB(w ownWrite) (memory.Holding, bool) {
 	return r.partner().Writes().Holding(w.grant)
 }
 
-// accepted reports that B took w as far as part 1 goes: A's origin has B's PREPARED_ACCEPT
-// and wrote its COMMIT, and B holds the slot with that choice and its two acceptances.
+// accepted reports that B took w and that the write went the whole way. Until part 2 it
+// stopped at B's COMMIT_ACCEPT: A's origin had written its COMMIT, and B held the slot with
+// two acceptances. Its rule changed with A's end (part 8, item 6): B's COMMIT_ACCEPT feeds
+// A's Machine, so the slot is selected, the origin writes its result, B accepts it, and A
+// publishes. Now the origin has its reply and B holds three acceptances.
 func (r *runWorld) accepted(w ownWrite) error {
 	r.t.Helper()
 	h, held := r.heldAtB(w)
-	if w.err != nil || w.state() != origin.Committed || !held || h.Outcome != 1 || len(h.Accepted) != 2 {
+	if w.err != nil || w.state() != origin.Replied || !held || h.Outcome != 1 || len(h.Accepted) != 3 {
 		return fmt.Errorf("the origin is %v after %v; B holds it %v: %+v; carriers %v, %v", w.state(), w.err, held, h, r.net.carriers[roleA].LastError(), r.net.carriers[roleB].LastError())
 	}
 	return nil
@@ -111,7 +114,7 @@ func (r *runWorld) data() func() (toB, fromB [][]byte) {
 	var mu sync.Mutex
 	var to, from [][]byte
 	a, b := r.nodes[roleA].launch.Node, r.nodes[roleB].launch.Node
-	r.net.lose = func(f transport.Frame) bool {
+	r.net.lose.set(func(f transport.Frame) bool {
 		mu.Lock()
 		defer mu.Unlock()
 		switch {
@@ -122,7 +125,7 @@ func (r *runWorld) data() func() (toB, fromB [][]byte) {
 			to = append(to, bytes.Clone(f.Body))
 		}
 		return false
-	}
+	})
 	return func() ([][]byte, [][]byte) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -142,8 +145,9 @@ func fragmentOf(t *testing.T, frames [][]byte) []byte {
 	return nil
 }
 
-// B takes a write of A's own: the fragment, the choice and the DURABLE of each. Its answers
-// reach A's origin, which goes on to its COMMIT, and no session ends.
+// B takes a write of A's own: the fragment, the choice, the result and the DURABLE of each.
+// Its three answers reach A's origin and no session ends. (Until part 2 it gave two: the
+// write stopped at B's COMMIT_ACCEPT.)
 func TestBTakesAsOwnWrite(t *testing.T) {
 	r := newRunWorld(t, 121)
 	r.ready()
@@ -164,7 +168,7 @@ func TestBTakesAsOwnWrite(t *testing.T) {
 		}
 		kinds = append(kinds, ref.Kind)
 	}
-	if len(kinds) != 2 || kinds[0] != record.NormalAcceptanceKind || kinds[1] != record.NormalAcceptanceKind {
+	if len(kinds) != 3 || kinds[0] != record.NormalAcceptanceKind || kinds[1] != record.NormalAcceptanceKind || kinds[2] != record.NormalAcceptanceKind {
 		t.Fatalf("B answered with kinds %v", kinds)
 	}
 	r.carriersWell()
@@ -192,9 +196,9 @@ func TestAnOwnWriteOfABesideAJoinedOneInOneOrder(t *testing.T) {
 	if before == nil || h.Slot.Serial <= before.Slot.Serial {
 		t.Fatalf("B took the slot %d of the own write, and knew the order up to %+v", h.Slot.Serial, before)
 	}
-	// The slot is open at A until part 2 feeds the Machine, so a second run waits for it.
-	if r.names() != "two" {
-		t.Fatalf("the view shows %q", r.names())
+	// Until part 2 the slot stayed open at A. Now it is published, and the view has both.
+	if r.names() != "two" || !r.shows("own") {
+		t.Fatalf("the view shows %q, and the own write %v", r.names(), r.shows("own"))
 	}
 	r.carriersWell()
 }
@@ -214,10 +218,10 @@ func TestBAnswersARepeatOfAsOwnWriteAsBefore(t *testing.T) {
 	}
 	r.net.settle()
 	_, all := sent()
-	if len(first) != 2 || len(all) != 3 || !bytes.Equal(all[2], first[0]) {
-		t.Fatalf("%d answers, then %d; the repeat is answered as before: %v", len(first), len(all), len(all) == 3 && bytes.Equal(all[2], first[0]))
+	if len(first) != 3 || len(all) != 4 || !bytes.Equal(all[3], first[0]) {
+		t.Fatalf("%d answers, then %d; the repeat is answered as before: %v", len(first), len(all), len(all) == 4 && bytes.Equal(all[3], first[0]))
 	}
-	if h, _ := r.heldAtB(w); len(h.Accepted) != 2 {
+	if h, _ := r.heldAtB(w); len(h.Accepted) != 3 {
 		t.Fatalf("B holds %d acceptances", len(h.Accepted))
 	}
 	r.carriersWell()
@@ -229,17 +233,17 @@ func TestBRefusesWhatIsNotAsOwn(t *testing.T) {
 	r := newRunWorld(t, 124)
 	var mu sync.Mutex
 	var foreign []byte
-	r.net.lose = func(f transport.Frame) bool { // the fragment of C's write in ready
+	r.net.lose.set(func(f transport.Frame) bool { // the fragment of C's write in ready
 		mu.Lock()
 		defer mu.Unlock()
 		if ref, err := record.NormalReference(f.Body); f.Kind == transport.Data && err == nil && ref.Kind == record.NormalFragmentKind && ref.Creator == r.nodes[roleC].launch {
 			foreign = bytes.Clone(f.Body)
 		}
 		return false
-	}
+	})
 	r.ready()
 	mu.Lock()
-	r.net.lose = nil
+	r.net.lose.set(nil)
 	mu.Unlock()
 	if foreign == nil {
 		t.Fatal("C sent no fragment")
@@ -270,7 +274,7 @@ func TestBRefusesWhatIsNotAsOwn(t *testing.T) {
 	if !errors.Is(err, fsapi.Invalid) {
 		t.Fatalf("a DURABLE of A for a frame that is not A's: %v", err)
 	}
-	if h, _ := r.heldAtB(w); len(h.Accepted) != 2 {
+	if h, _ := r.heldAtB(w); len(h.Accepted) != 3 {
 		t.Fatalf("B holds %d acceptances", len(h.Accepted))
 	}
 }
@@ -293,7 +297,7 @@ func TestBsOrdinaryRoleOutlivesAnInstall(t *testing.T) {
 	if r.partner() != role {
 		t.Fatal("B's roles were made again")
 	}
-	if h, held := r.heldAtB(w); !held || h.Outcome != 1 || len(h.Accepted) != 2 {
+	if h, held := r.heldAtB(w); !held || h.Outcome != 1 || len(h.Accepted) != 3 {
 		t.Fatalf("after the install B holds it %v: %+v", held, h)
 	}
 }
@@ -379,7 +383,7 @@ func TestNothingOfAnOwnWriteCountsAfterAPowerCut(t *testing.T) {
 							t.Fatalf("cut %d: with the power on B did not take the write: %v", at, err)
 						}
 					}
-					w.net.lose = nil
+					w.net.lose.set(nil)
 					w.cut(both)
 					whole := w.refusedForAnOwnWrite()
 					if whole {

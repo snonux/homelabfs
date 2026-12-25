@@ -172,12 +172,27 @@ class DryRun(unittest.TestCase):
                 self.assertIn('FAIL settings', p.stdout)
 
     def test_run_base_under_home_is_refused(self):
-        home = tempfile.mkdtemp(prefix='hfs-nfs7r-home-', dir=os.path.expanduser('~'))
-        self.addCleanup(shutil.rmtree, home, True)
+        # Not "~": HOME is the fixtures' temporary directory, under /var/tmp with TMPDIR=/var/tmp (hl5).
+        home = fx.outside_run_base(self, 'hfs-nfs7r-home-')
         p = run(['--dry-run'], {'HFS_NFS_RUN_BASE': home})
         self.assertEqual(p.returncode, 1, p.stdout)
-        self.assertIn('not under /var/tmp or /run', p.stdout)
+        self.assertIn('%s resolves to %s, not under /var/tmp or /run' % (home, os.path.realpath(home)), p.stdout)
         self.assertEqual(os.listdir(home), [])
+
+    def test_the_refusal_is_for_the_place_not_for_a_missing_directory(self):
+        outside = fx.outside_run_base(self, 'hfs-nfs7r-place-')
+        p = run(['--dry-run'], {'HFS_NFS_RUN_BASE': outside + '/absent'})
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn('does not exist', p.stdout)
+        self.assertNotIn('not under /var/tmp or /run', p.stdout)
+        if not os.access('/var/tmp', os.W_OK | os.X_OK):
+            self.skipTest('/var/tmp takes no directory: the allowed place is not tried')
+        allowed = tempfile.mkdtemp(prefix='hfs-nfs7r-place-', dir='/var/tmp')
+        self.addCleanup(shutil.rmtree, allowed, True)
+        p = run(['--dry-run'], {'HFS_NFS_RUN_BASE': allowed})
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertNotIn('not under /var/tmp or /run', p.stdout + p.stderr)
+        self.assertEqual(os.listdir(allowed), [])
 
 
 def fake_bin(t, extra=None):
@@ -247,11 +262,10 @@ class GuardReExec(unittest.TestCase):
         self.assertEqual(os.listdir(self.base), [])
 
     def test_home_run_base_refused_before_anything(self):
-        home = tempfile.mkdtemp(prefix='hfs-nfs7r-home-', dir=os.path.expanduser('~'))
-        self.addCleanup(shutil.rmtree, home, True)
+        home = fx.outside_run_base(self, 'hfs-nfs7r-home-')  # not "~": see Static's test (hl5)
         p = run([], dict(self.env, HFS_NFS_RUN_BASE=home))
         self.assertEqual(p.returncode, 1, p.stdout)
-        self.assertIn('not under /var/tmp or /run', p.stdout)
+        self.assertIn('%s resolves to %s, not under /var/tmp or /run' % (home, os.path.realpath(home)), p.stdout)
         self.assertIn('RESULT INCOMPLETE', p.stdout)
         self.assertEqual(os.listdir(home), [])
         self.assertNotIn('netns', (self.t / 'ip.log').read_text() if (self.t / 'ip.log').exists() else '')

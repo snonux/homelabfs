@@ -52,6 +52,7 @@ type power struct {
 	syncs int
 	at    int
 	gone  bool
+	each  func(sync int) // before each sync, or nil
 }
 
 func (p *power) on(sync bool) error {
@@ -59,7 +60,9 @@ func (p *power) on(sync bool) error {
 	defer p.mu.Unlock()
 	if sync && !p.gone {
 		p.syncs++
-		p.gone = p.syncs == p.at
+		if p.gone = p.syncs == p.at; p.each != nil {
+			p.each(p.syncs)
+		}
 	}
 	if p.gone {
 		return errPowerGone
@@ -459,7 +462,7 @@ func TestRecoverAfterACutAtEachSync(t *testing.T) {
 func (w *powerWorld) cutAtMessage(at int) {
 	seen, mu, p := 0, sync.Mutex{}, w.power[roleA]
 	a, b := w.nodes[roleA].launch.Node, w.nodes[roleB].launch.Node
-	w.net.lose = func(f transport.Frame) bool {
+	w.net.lose.set(func(f transport.Frame) bool {
 		if f.Source != a && f.Destination != a || f.Source != b && f.Destination != b {
 			return false
 		}
@@ -469,7 +472,7 @@ func (w *powerWorld) cutAtMessage(at int) {
 			p.cut()
 		}
 		return seen >= at
-	}
+	})
 }
 
 // The same at each message between A and B. What A wrote for it is on the disk then.
@@ -483,7 +486,7 @@ func TestRecoverAfterACutAtEachMessage(t *testing.T) {
 				if w.begin() && w.work(1) {
 					return false
 				}
-				w.net.lose = nil
+				w.net.lose.set(nil)
 				w.cut(both)
 				w.finish()
 				return true

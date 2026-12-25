@@ -176,7 +176,7 @@ func (o *Origin) append(ctx context.Context, op *operation, payload any, encoded
 		o.gate(fmt.Errorf("%w: %w: %v", ErrBlocked, ErrUncertain, err))
 		return nil, record.NormalRef{}, fmt.Errorf("%w: %v", ErrUncertain, err)
 	}
-	if o.cfg.Resume {
+	if o.cfg.Resume || o.cfg.Evidence {
 		op.own = append(op.own, frame)
 	}
 	return frame, ref, nil

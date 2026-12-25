@@ -81,9 +81,14 @@ type CatchUp struct {
 	// trimming is held by the passes over all streams and by the end of a
 	// round, which so waits for them.
 	trimming sync.Mutex
-	trimMu   sync.Mutex // guards the two below
+	trimMu   sync.Mutex // guards the five below
 	trims    map[record.OriginStream]*RetentionObservation
 	stopped  error // the failure of an own stream that ended the trims
+	// What the releases of this node hold (trim_hold.go): those that wait by their stream,
+	// whether trims are on, and whether a pass has looked at every stream of this lifetime.
+	releases    map[record.OriginStream]releaseState
+	trimsOn     bool
+	lookedAtAll bool
 
 	room atomic.Pointer[admin.ArchiveRoom] // the last answer of o.Space, or nil
 
@@ -157,7 +162,7 @@ func newCatchUp(repl *Replication, carrier *SessionCarrier, o CatchUpOptions) (*
 	if o.Interval == 0 {
 		o.Interval = defaultDeliveryInterval
 	}
-	c := &CatchUp{o: o, late: clientPassLimit, self: repl.local, repl: repl, roles: repl.roles.cfg, journals: journals, done: make(chan struct{}), trims: map[record.OriginStream]*RetentionObservation{}}
+	c := &CatchUp{o: o, late: clientPassLimit, self: repl.local, repl: repl, roles: repl.roles.cfg, journals: journals, done: make(chan struct{}), trims: map[record.OriginStream]*RetentionObservation{}, releases: map[record.OriginStream]releaseState{}}
 	c.transport = newCatchUpTransport(carrier, o.Dial, c.ingest, o.Report)
 	repl.joinMesh()
 	if o.Retention != nil {
@@ -210,6 +215,18 @@ func (c *CatchUp) askRoom(ctx context.Context) {
 	}
 }
 
+// releaseRoles lets the memory roles of this node go through what its copies have by now: A's
+// (client_release.go), and B's ordinary role on a node that is B with runs
+// (run_partner_release.go).
+func (c *CatchUp) releaseRoles() {
+	if cl := c.repl.releasing(); cl != nil {
+		c.release(cl)
+	}
+	if mine, err := c.repl.releaseOwn(); mine {
+		c.o.Report("memory role of B", record.UUID{}, err)
+	}
+}
+
 // step brings the round in line with the installed authority, writes the due
 // checkpoints and sends them, and lets A's memory role go through what the copies
 // have by now.
@@ -232,9 +249,7 @@ func (c *CatchUp) step(ctx context.Context) {
 			return
 		}
 	}
-	if cl := c.repl.releasing(); cl != nil {
-		c.release(cl)
-	}
+	c.releaseRoles()
 	r := c.current()
 	if now := c.replicas(r.volume); !slices.Equal(now, r.replicas) {
 		r.replicas = now
@@ -249,13 +264,7 @@ func (c *CatchUp) step(ctx context.Context) {
 	if cerr != nil {
 		return
 	}
-	c.transport.roomAgain(func(s record.OriginStream) bool {
-		st := r.receiver.Status(s)
-		if st.TrimWaits != receiver.Ordinary {
-			return c.roles.room.sparesCopy(ctx, 0, st.TrimWaits)
-		}
-		return st.State != receiver.StateCapped && c.roles.room.sparesAgain(ctx)
-	})
+	c.transport.roomAgain(func(s record.OriginStream) bool { return c.roomAgain(ctx, r, s) })
 	if r.trims != nil {
 		c.transport.table.reached(func(s record.OriginStream) uint64 { return r.receiver.Status(s).Through })
 	}
@@ -334,9 +343,11 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 		// step asked whether this launch may append at all; a promise can close a since.
 		Permitted: func() bool { return c.repl.auth.Closed(a) == nil },
 		// A copy or a checkpoint can wait, a granted write cannot (write_floor.go).
-		OwnRoom: func(awaited bool) bool { return c.roles.room.sparesCheckpoint(context.Background(), awaited) },
+		OwnRoom: func(awaited bool) bool {
+			return c.roles.room.with(c.hold()).sparesCheckpoint(context.Background(), awaited)
+		},
 		Room: func(size int, frame receiver.CopyFrame) bool {
-			return c.roles.room.sparesCopy(context.Background(), size, frame)
+			return c.roles.room.with(c.hold()).sparesCopy(context.Background(), size, frame)
 		}})
 	if err != nil {
 		return err
@@ -500,4 +511,27 @@ func (c *CatchUp) DeliveryObservation() (DeliveryObservation, bool) {
 		return DeliveryObservation{}, false
 	}
 	return r.delivery.observe(), true
+}
+
+// roomAgain reports whether the copy of s, which took no frame for want of room, has room now, so
+// that its creator is asked to send again what it refused.
+//
+// A stream whose first frames were refused has no copy, and so no checkpoint to ask with (task
+// ll5). Need opens the empty copy and makes the checkpoint that says "nothing yet" due; the next
+// flush writes it, and the transport sends it twice, as for any other copy. That happens once
+// for a stream: from then on it has a copy.
+func (c *CatchUp) roomAgain(ctx context.Context, r *catchUpRound, s record.OriginStream) bool {
+	st := r.receiver.Status(s)
+	if st.TrimWaits != receiver.Ordinary {
+		return c.roles.room.with(c.hold()).sparesCopy(ctx, 0, st.TrimWaits)
+	}
+	if st.State == receiver.StateCapped || !c.roles.room.sparesAgain(ctx) {
+		return false
+	}
+	if st.State != 0 {
+		return true
+	}
+	_, err := r.receiver.Need(ctx, s)
+	c.o.Report("a copy that found no room", s.Origin, err)
+	return err == nil
 }

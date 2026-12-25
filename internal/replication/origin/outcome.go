@@ -1,6 +1,10 @@
 package origin
 
-import "git.buetow.org/homelabfs/internal/journal/record"
+import (
+	"bytes"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+)
 
 // Outcome is what a Replied operation did. Cut is its selected slot; Result is
 // the durable result; After holds the objects it changed, as A granted them.
@@ -21,4 +25,22 @@ func (o *Origin) Outcome(id record.UUID) (Outcome, bool) {
 		return Outcome{}, false
 	}
 	return Outcome{Cut: *op.selected, Result: op.result, NoEffect: op.choiceKind == choiceDecline, After: op.grant.Mutation.Redo.Objects}, true
+}
+
+// Own returns this origin's durable frames of the operation that grant names, in stream
+// order: its fragment, its choice and its result, as far as each is synced. It is nil for a
+// grant that this origin does not know, and for an operation that has its reply. A sequencer
+// that is its own origin reads them here as the evidence of its slot, and not from the wire.
+func (o *Origin) Own(grant record.NormalRef) [][]byte {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	op := o.grants[grant]
+	if op == nil {
+		return nil
+	}
+	out := make([][]byte, len(op.own))
+	for i, frame := range op.own {
+		out[i] = bytes.Clone(frame)
+	}
+	return out
 }

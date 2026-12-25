@@ -32,7 +32,7 @@ type heldBack struct {
 func (r *runWorld) holdBack(choice, durable bool) *heldBack {
 	h := &heldBack{}
 	a, b := r.nodes[roleA].launch.Node, r.nodes[roleB].launch.Node
-	r.net.lose = func(f transport.Frame) bool {
+	r.net.lose.set(func(f transport.Frame) bool {
 		if f.Source != a || f.Destination != b {
 			return false
 		}
@@ -59,7 +59,7 @@ func (r *runWorld) holdBack(choice, durable bool) *heldBack {
 			return durable
 		}
 		return false
-	}
+	})
 	return h
 }
 
@@ -110,18 +110,17 @@ func TestLook4d4gADurableThatComesBeforeItsFrame(t *testing.T) {
 	if err := b.Data(t.Context(), r.net.b.header(roleA, roleB), choice); err != nil {
 		t.Fatalf("the choice again: %v", err)
 	}
-	if h, _ := r.heldAtB(w); len(h.Accepted) != 2 {
+	if h, _ := r.heldAtB(w); len(h.Accepted) != 3 {
 		t.Fatalf("B holds %d acceptances", len(h.Accepted))
 	}
 	r.carriersWell()
 }
 
-// FINDING R1. The DURABLEs that wait for their frame are never forgotten: not with the next
-// fragment, which forgets the frames, not with a session, not with an install. Eight that
-// name frames which never come fill the place for the life of B's process, and from then on
-// B refuses each DURABLE that overtakes its frame, INVALID, and the session ends. A well A
-// does not send such DURABLEs, so this needs an A that is wrong; but then B does not get
-// well again. The test shows what B does today.
+// R1 of the review, turned round with its cure (4d-4g part 2). The DURABLEs that wait for
+// their frame were never forgotten: eight that name frames which never come filled the place
+// for the life of B's process, and B then refused each DURABLE that overtakes its frame. Now
+// what waits belongs to its session: a ninth on the same session is still refused, INVALID,
+// which ends it, and on the next session B takes a DURABLE before its frame again.
 func TestLook4d4gEightDurablesThatWaitForEver(t *testing.T) {
 	r := newRunWorld(t, 131)
 	r.ready()
@@ -143,35 +142,32 @@ func TestLook4d4gEightDurablesThatWaitForEver(t *testing.T) {
 			t.Fatalf("stale DURABLE %d: %v", i, err)
 		}
 	}
-	if err := b.Install(r.authority); err != nil { // the role is kept, and what waits in it
+	ninth := durable
+	if err := b.Control(t.Context(), ninth); !errors.Is(err, fsapi.Invalid) {
+		t.Fatalf("a ninth DURABLE that waits on one session: %v", err)
+	}
+	if err := b.Install(r.authority); err != nil { // the role is kept, but not what waited
 		t.Fatal(err)
 	}
 	r.net.settle()
 	r.net.open(roleA, roleB)
 	r.net.settle()
 	durable.Header = r.net.b.header(roleA, roleB)
-	err := b.Control(t.Context(), durable)
-	if !errors.Is(err, fsapi.Invalid) {
-		t.Fatalf("the true DURABLE before its frame, behind eight that wait for ever: %v", err)
+	if err := b.Control(t.Context(), durable); err != nil {
+		t.Fatalf("the true DURABLE before its frame, on the session behind eight that waited: %v", err)
 	}
-	t.Logf("R1: B refuses a DURABLE that overtakes its frame for the life of the process: %v", err)
-	// In the other order B is well: the frame first.
 	if err := b.Data(t.Context(), durable.Header, choice); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.Control(t.Context(), durable); err != nil {
-		t.Fatal(err)
-	}
-	if h, _ := r.heldAtB(w); len(h.Accepted) != 2 {
+	if h, _ := r.heldAtB(w); len(h.Accepted) != 2 { // A's origin is away behind the install, so the write stops here
 		t.Fatalf("B holds %d acceptances", len(h.Accepted))
 	}
 }
 
-// FINDING R2. A fragment forgets the choice that B keeps, also a fragment that B has
-// already, which is answered as before. If it comes between A's choice and the DURABLE for
-// it, the DURABLE finds no frame, waits, and B answers nothing and refuses nothing: A's
-// write stands until the session ends for another reason. The test shows what B does today,
-// and that the choice sent again ends it.
+// R2 of the review, turned round with its cure (4d-4g part 2). A fragment forgot the choice
+// that B kept, also a fragment that B had already. If it came between A's choice and the
+// DURABLE for it, the DURABLE found no frame and waited, and B answered nothing and refused
+// nothing. Now a fragment forgets nothing, and B answers the choice.
 func TestLook4d4gAFragmentAgainBetweenTheChoiceAndItsDurable(t *testing.T) {
 	r := newRunWorld(t, 132)
 	r.ready()
@@ -189,16 +185,10 @@ func TestLook4d4gAFragmentAgainBetweenTheChoiceAndItsDurable(t *testing.T) {
 		t.Fatalf("the DURABLE: %v", err)
 	}
 	r.net.settle()
-	h, _ := r.heldAtB(w)
-	if len(h.Accepted) == 2 {
-		t.Log("B answered the choice: R2 is cured")
-		return
+	if h, _ := r.heldAtB(w); len(h.Accepted) != 3 {
+		t.Fatalf("B holds %d acceptance for a choice whose DURABLE it has (its carrier: %v)", len(h.Accepted), r.net.carriers[roleB].LastError())
 	}
-	if err := r.net.carriers[roleB].LastError(); err != nil {
-		t.Fatalf("B's carrier says %v", err)
-	}
-	t.Logf("R2: B holds %d acceptance for a choice whose DURABLE it has: it answers nothing and refuses nothing", len(h.Accepted))
-	if err := b.Data(t.Context(), header, choice); err != nil {
+	if err := b.Data(t.Context(), header, choice); err != nil { // and a repeat is answered as before
 		t.Fatal(err)
 	}
 	r.net.settle()
@@ -279,7 +269,7 @@ func TestLook4d4gAChoiceBehindTheSeal(t *testing.T) {
 	r.net.settle()
 	h, _ := r.heldAtB(w)
 	t.Logf("behind the seal: choice %v, DURABLE %v, B holds %d acceptances, the origin is %v", errData, errDurable, len(h.Accepted), w.state())
-	if (len(h.Accepted) == 2) != (errData == nil && errDurable == nil) {
+	if (len(h.Accepted) >= 2) != (errData == nil && errDurable == nil) {
 		t.Fatal("B says one thing and holds another")
 	}
 }
@@ -333,7 +323,7 @@ func TestLook4d4gAPowerCutOnDisksThatKeepOrTear(t *testing.T) {
 							t.Fatalf("cut %d: with the power on B did not take the write: %v", at, err)
 						}
 					}
-					w.net.lose = nil
+					w.net.lose.set(nil)
 					w.cut(both)
 					w.lineage = append(w.lineage, w.authority)
 					err := w.nodes[roleA].r.Install(w.authority)
@@ -365,6 +355,11 @@ func TestLook4d4gAPowerCutOnDisksThatKeepOrTear(t *testing.T) {
 // fragment, but a session still ends for other reasons. A's origin says that there is no
 // session, its slot stays as it is on the disk, and the next session gets all of it again;
 // now B takes it then.
+//
+// B answers the fragment before the session ends. If that answer reached A before the
+// session was closed there too, A's origin wrote its choice, and the slot was not Staged any
+// more (red under load in 783 of 4000 runs). The order is held, not a time: what B sends A
+// on this session waits until both ends have closed it, and is then of a session that ended.
 func TestLook4d4gTheSessionEndsBeforeAsDurable(t *testing.T) {
 	r := newRunWorldWith(t, 137, func(_ int, c *RoleConfig) {
 		c.planner = func(p *fsservice.LogicalPlanner) sequencer.Planner { return p } // an origin that resumes
@@ -378,17 +373,21 @@ func TestLook4d4gTheSessionEndsBeforeAsDurable(t *testing.T) {
 	}
 	id := r.net.b.sessions[[2]int{roleA, roleB}]
 	b := r.nodes[roleB].r
+	fromB := r.net.links[id][1]
+	fromB.mu.Lock()
+	fromB.live = false // B's answers wait
+	fromB.mu.Unlock()
 	var once sync.Once
-	r.net.refuse = func(f transport.Frame) error {
+	r.net.refuse.set(func(f transport.Frame) error {
 		c, err := record.DecodeControl(f.Body)
 		if _, ok := c.Payload.(record.Durable); err != nil || !ok || f.Destination != r.nodes[roleB].launch.Node {
 			return nil
 		}
 		once.Do(func() { b.CloseSession(id) })
 		return nil
-	}
+	})
 	w, ok := r.own("own")
-	r.net.refuse = nil
+	r.net.refuse.set(nil)
 	if !ok || !errors.Is(w.err, ErrNotReady) {
 		t.Fatalf("granted %v; the origin behind a session that ended before its DURABLE: %v", ok, w.err)
 	}
@@ -400,6 +399,13 @@ func TestLook4d4gTheSessionEndsBeforeAsDurable(t *testing.T) {
 	}
 	r.nodes[roleA].r.CloseSession(id) // as the end of the connection does
 	r.net.settle()
+	if err := fromB.start(); err != nil { // B's answers come to a session that ended
+		t.Logf("what B sent on the ended session: %v", err)
+	}
+	r.net.settle()
+	if w.state() != origin.Staged {
+		t.Fatalf("with B's answer on the ended session the slot is %v", w.state())
+	}
 	r.net.open(roleA, roleB)
 	r.net.settle()
 	w.err = nil

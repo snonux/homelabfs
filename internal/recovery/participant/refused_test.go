@@ -84,6 +84,12 @@ func refusedAs(t *testing.T, r Request, err error, name string) record.StepRefus
 	}
 	got := sent(t, ask, body, from)
 	waits := got.Verdict == record.StepBusy || got.Verdict == record.StepNotYet
+	if at, ok := errors.AsType[*atError](err); ok { // the door knows it better than the caller
+		if since := uint64(time.Since(at.since).Milliseconds()); got.Verdict != record.StepBusy || at.since.IsZero() || got.Waiting > since || got.Waiting+60_000 < since {
+			t.Fatalf("%s, at it for %d ms: %+v", name, since, got)
+		}
+		got.Waiting = 1500
+	}
 	if waits != (got.Waiting == 1500) || (got.Detail != "") != (waits || got.Verdict == record.StepPerson) {
 		t.Fatalf("%s: %+v", name, got)
 	}
@@ -100,9 +106,9 @@ func TestRefusedFromTheRealError(t *testing.T) {
 	}
 	t.Run("door", func(t *testing.T) {
 		var barred error
-		_, d, door := behindDoor(t, func() error { return barred })
+		_, _, door := behindDoor(t, func() error { return barred })
 		r := requestTo(t, StepGate, launch(nodeA, life1))
-		again, err := NewDoor(noEmergency, &reservedAll{attempt: id(9), counter: 2})
+		again, err := NewDoor(noEmergency, &reservedAll{attempt: id(9), counter: 2}, time.Minute)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -112,18 +118,20 @@ func TestRefusedFromTheRealError(t *testing.T) {
 		_, err = askDoor(t, door, r)
 		refusedAs(t, r, err, "PERSON(emergency)")
 		barred = nil
-		done, err := door.Shut()
+		done, err := door.Shut(record.Hash{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		_, err = askDoor(t, door, r)
 		refusedAs(t, r, err, "BUSY")
 		done(false)
-		d.node.busy <- struct{}{} // another request is being answered
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel()
-		_, err = d.node.Handle(ctx, r)
+		leave, err := door.place.enter(r.Key) // another request is being answered
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = askDoor(t, door, r)
 		refusedAs(t, r, err, "BUSY")
+		leave()
 	})
 	t.Run("work", func(t *testing.T) {
 		d := start(t, newDisk(t, 1, vfs.Lose), launch(nodeA, life1))
@@ -435,6 +443,7 @@ func TestRefusedOfManyErrors(t *testing.T) {
 		{"PERSON(store-failed)", []error{errNotStored, syscall.ENOSPC, ErrFailed}},
 		{"PERSON(store-failed)", []error{context.Canceled, fence.ErrFailed}},
 		{"PERSON(coordination-denied)", []error{ErrNotYet, promise.ErrIncomplete, promise.ErrGrantDenied}},
+		{"PERSON(write-uncertain)", []error{context.Canceled, ErrUncertain, ErrFailed}},
 		{"PERSON(damage)", []error{never(ReasonRetired, 0), promise.ErrQuarantined}},
 		{"PERSON(other)", []error{&RevisionAhead{Promise: 3}}}, // without its number
 		{"PERSON(other)", []error{never(ReasonRevision, 0)}},

@@ -161,7 +161,7 @@ func beginCrash(t *testing.T, disk func(int) *crashDisk, origin int) *crashWorld
 // same authority nothing goes past the open run. The next authority resumes it before
 // any write, keeps each decision and each answer, and shows no effect twice.
 func TestACrashAtEveryMessageOfARun(t *testing.T) {
-	every, first := crashEvery(t), 0
+	every, first := shortStride(crashEvery(t)), 0
 	for _, origin := range []int{inO1, inA} {
 		for _, c := range []struct {
 			name    string
@@ -222,6 +222,18 @@ func crashEvery(t *testing.T) int {
 	n, err := strconv.Atoi(cmp.Or(os.Getenv("HFS_CRASH_EVERY"), "11"))
 	if err != nil || n < 1 {
 		t.Fatal("HFS_CRASH_EVERY")
+	}
+	return n
+}
+
+// shortStride is the step of a sweep over the crash points of a run: n, and with -short three
+// times n, so that the quick set takes every third of the points that the full run takes. The
+// five sweeps that use it were 84 of the package's 150 s of CPU, which with -short did not fit
+// into the quick set's limit on four cores. The full run, without -short, is as it was, and so
+// is a run of these tests by name without -short, as the quick set does for a changed test.
+func shortStride(n int) int {
+	if testing.Short() {
+		return 3 * n
 	}
 	return n
 }

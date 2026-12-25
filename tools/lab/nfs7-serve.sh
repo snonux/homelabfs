@@ -128,7 +128,9 @@ usage() {
 	echo "Usage: nfs7-serve.sh ACTION --run $form --name NAME [--apply] [--bin-sha S] [--refuse-all] [--pin clear|held] [--then-refuse-all|--restart|--g8] [--passed|--failed] [--set|--clear]" >&2
 	exit 2
 }
-say() { printf '%s\n' "$*"; }
+# A line that cannot be written (the caller's ssh is gone) does not end the
+# tool: start must still come to its dead-man (review 5 of tk5, F4).
+say() { printf '%s\n' "$*" 2>/dev/null || true; }
 refuse() {
 	printf 'REFUSED %s\n' "$*" >&2
 	exit 2
@@ -465,6 +467,11 @@ echo $! >server.pid; wait $!; echo $? >server.exit' nfs7-life "$L" "$JBIN" "$JCO
 		daemon -r -f -P "$L/supervisor.pid" -p "$L/server.pid" -o "$L/server.log" \
 			jexec "$JAIL" "$JBIN" nfs-serve --config "$JCONFIG" --disposable-validation --refuse-all
 	fi
+	# A daemon is launched: from here on a lost ssh (HUP, or a closed pipe at
+	# the next line) must not end this shell before the dead-man is started,
+	# else the daemon serves and nobody guards it (review 5 of tk5, F4). Set
+	# after the launch, so that the daemon does not inherit it.
+	trap '' HUP PIPE
 	wait_ready "$L" "$1"
 }
 

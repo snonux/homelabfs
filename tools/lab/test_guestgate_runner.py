@@ -1046,6 +1046,30 @@ exit 0
 """
 
 
+class NamesOnF3(unittest.TestCase):
+    """On f3 guestgate-f3.sh is joined onto nfs7-serve.sh, and canary-watch.sh calls nfs7-serve.sh as a process.
+    The static test of the driver's chain (test_canary_watchsteps, names set twice) does not see these three."""
+
+    AGAIN = {  # a name of nfs7-serve.sh that guestgate-f3.sh sets again, each with its reason
+        'READY_S': "the gate's start waits 100 s for the ready line; the proof's window from launched.since follows it",
+        'LOGICAL': "the journal's limit of the gate's volume, from JOURNAL_LOGICAL",
+    }
+
+    def test_the_joined_file_sets_only_the_named_ones_again(self):
+        import test_canary_watchsteps as ws
+        names = ws.Static('test_functions_are_short').names
+        found = names(('guestgate-f3.sh',), False) & names(('nfs7-serve.sh',), True)
+        self.assertEqual(found, set(self.AGAIN))
+        self.assertTrue(all(len(r) > 8 for r in self.AGAIN.values()))
+
+    def test_the_watcher_and_the_serve_tool_source_nothing(self):
+        """Neither takes another file's names; and the driver's names for its pause and its limit are not theirs."""
+        for f in ('canary-watch.sh', 'nfs7-serve.sh', 'guestgate-f3.sh'):
+            text = (HERE / f).read_text()
+            self.assertNotRegex(text, r'(?m)^\s*(\.|source)\s+\S', f)
+            self.assertNotRegex(text, r'\b(READ_PAUSE_S|LOOK_S|CANARY_LOOK_S)\b', f)
+
+
 class Kill(nfs7.Serve):
     """guestgate-f3.sh behind the real nfs7-serve.sh, a real process."""
 

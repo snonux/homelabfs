@@ -4,14 +4,36 @@
 > do in an incident, with a launch guard that waits, a vmm context that stays or an open
 > operation (lb5, mb5).
 > **When:** before installing, and when a check or a guest start says so.
-> **Sections:** One window for all of it; Install; Incident; A launch that does not end;
+> **Sections:** f3 has one device; One window for all of it; Install; Incident; A launch that does not end;
 > A vmm context that stays; Close the guests' configurations; Plans while an operation
 > is open; What is open; A proof that the first check refuses; Replace the programs. This summary is not normative; the text below decides.
 
-Status: **not run**; nothing uses the store yet. For the local orchestrator, as
+Status: **not run, and not possible at f3**, which [has one device](#f3-has-one-device). Nothing uses the store. For the local orchestrator, as
 root on f3. The rules are in [Fence broker store](../spec/Fence-store.md); read
 [Lab operations](../Lab-operations.md) first. Never print or copy the private
 attestation key.
+
+## f3 has one device
+
+Decided 2026-12-25 by the owner: f3 gets no second storage device. The store and its copy need two pools, and that rule
+[is not loosened](../spec/Fence-store.md#a-host-with-one-device). So **do not begin** the window, the installation or the closed configurations below: with
+those configurations and no guard, no lab guest starts any more. Do not make a second pool on a partition or in a file of f3's disk, and not two datasets in `zroot`.
+The steps stay here for a host that has two devices. The guard stays off, and `vms.sh` starts guests as before.
+
+**When a node must be known to be dead,** a person looks. For the lab guests `hfs-test0` to `hfs-test2` only:
+
+1. Stop it in order: `vms.sh --approved-action stop-lab` for all three. For one, shut it down from inside, with a power-off and not a reboot, which would start it again.
+2. As root on f3 look twice, a minute apart, and keep both outputs: `vm list` says `Stopped`; `ps -ax -ww -o pid,args` has no line with the guest's name; `/dev/vmm` has no entry of it.
+   All three must hold both times. An entry that stays: [A vmm context that stays](#a-vmm-context-that-stays).
+3. Tell everybody that nobody starts it, and look again directly before you rely on it. Nothing on f3 prevents a start.
+4. **It hangs or does not stop: then it is not dead.** Never force it. What surely ends every guest is a restart of f3. That is the owner's to decide, with Rocky stopped in order
+   first; afterwards f3 starts Rocky by itself, and no lab guest as long as `vm_list` names none (`sysctl -n kern.boottime` shows the restart). Then do step 2.
+5. **f3 does not answer: nothing is known.** Silence, a failed ping or a lapsed lease is no death. Somebody has to stand at the machine.
+
+The [fence exercise](Fence-exercise-sheet.md) can stop a guest too and sees the process end, by its own reviewed run sheet. Its result is no proof either.
+
+**What this is good for:** to decide as a person, for example to give a disposable volume up and make a new one. **What it is not:** it is true for the moment of the look, is not signed, and no
+takeover takes it; there is no `--force`. Never open the old volume elsewhere because of it: do not change the authority, the promises or etcd by hand. A volume that lost its sequencer waits.
 
 ## One window for all of it
 
@@ -25,7 +47,7 @@ rebased on exactly that `main`. Do not merge ON before step 11 has passed.
 
 **Before the window,** changing nothing on f3:
 
-- f3 has two pools (step 1 of [Install](#install-once)). With one there is no window.
+- f3 has two pools (step 1 of [Install](#install-once)). With one there is no window, and [it has one](#f3-has-one-device).
 - No case of the [fence exercise](Fence-exercise-sheet.md) is still wanted: once the
   store is there, its installer refuses. No [Power-cut](Power-cut.md) `disktype` is open.
 - The full suite passed on ON. `fence-window.sh owed` names no run.

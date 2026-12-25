@@ -382,8 +382,9 @@ func (f hookedFile) Sync(ctx context.Context) error {
 }
 
 // C2 of A beside a writer without a right that begins after the first look at the journal and
-// hangs in its sync; and D4 beside an open of another journal that hangs. The step does not end with its request.
-func TestReviewT66gShowsAStepThatOutlivesItsRequest(t *testing.T) {
+// hangs in its sync; and D4 beside an open of another journal that hangs. Finding 53, cured with C54 and
+// turned round: the step ends with its request, and gives the door back while the disk still hangs.
+func TestReviewT66gAStepEndsWithItsRequest(t *testing.T) {
 	for _, step := range []uint16{participant.StepRights, participant.StepPreserve} {
 		var disk *hookedDisk
 		s := newServingWorldOver(t, func(d *syncDisk) segment.Backend {
@@ -440,19 +441,29 @@ func TestReviewT66gShowsAStepThatOutlivesItsRequest(t *testing.T) {
 		}()
 		select {
 		case err := <-answered:
-			t.Errorf("step %d ended with its request: %v; turn this test round", step, err)
-		case <-time.After(time.Second):
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("step %d: %v", step, err)
+			}
+		case <-time.After(gcWait):
+			t.Errorf("step %d outlives its request", step)
+		}
+		<-stuck
+		for end := time.Now().Add(gcWait); ; time.Sleep(time.Millisecond) {
+			if reopen, err := door.Shut(record.Hash{}); err == nil {
+				reopen(false)
+				break
+			} else if time.Now().After(end) {
+				t.Errorf("step %d keeps the door: %v", step, err)
+				break
+			}
 		}
 		cancel()
 		close(free)
 		if err := <-wrote; err != nil {
 			t.Error(err)
 		}
-		select {
-		case err := <-answered:
-			t.Logf("step %d ended after the disk: %v", step, err)
-		case <-time.After(gcWait):
-			t.Error("the step never ends")
+		if _, err := s.ask(t.Context(), door, roleA, step); err != nil {
+			t.Errorf("the repeat of step %d: %v", step, err)
 		}
 	}
 }
@@ -489,30 +500,35 @@ func TestReviewT66gTheWayOutOfAnUncertainGrant(t *testing.T) {
 }
 
 // Finding 56: the acceptances of B's roles for runs are frames of B itself, it sent them to A, and they
-// are in its RAM only. The ledger does not know them and says that nothing was pending. So until slice
-// 6f-2 (C56) a B with these roles gets no rights, and nobody can ask it for a D4 (C53).
-func TestReviewT66gShowsAcceptancesOfBThatD4DoesNotName(t *testing.T) {
-	r := newRunWorldWith(t, 8500, func(int, *RoleConfig) {})
+// are in its RAM only. Closed with slice 6f-2 (C56): D4 says that this RAM is lost, and not that nothing
+// was pending.
+func TestReviewT66gAcceptancesOfBThatD4CallsLost(t *testing.T) {
+	r := newRunWorldWith(t, 8500, func(role int, c *RoleConfig) {
+		if role == roleB {
+			withRights(c)
+		}
+	})
 	b := r.nodes[roleB]
 	if !b.r.Installed() || b.r.roles.order.end.Load() == nil {
 		t.Fatal("B has no roles for runs")
 	}
 	var mu sync.Mutex
 	var sent []record.NormalRef
-	r.net.lose = func(f transport.Frame) bool {
+	r.net.lose.set(func(f transport.Frame) bool {
 		if ref, err := record.NormalReference(f.Body); err == nil && f.Source == b.launch.Node && ref.Creator == b.launch && ref.Stream.Journal != b.r.roles.cfg.Journal {
 			mu.Lock()
 			defer mu.Unlock()
 			sent = append(sent, ref)
 		}
 		return false
-	}
+	})
 	r.ready()
 	if out := answered(r, r.rename(1, "one", "two")); out.State != fsapi.Committed {
 		t.Fatalf("%+v", out)
 	}
 	journals := b.r.roles.cfg.Journals.(*SharedJournals)
-	ledger := streamLedger{journals, r.authority, b.launch.Node, b.r.roles.cfg.Journal}
+	stopAndDrain(t, rightOf(t, b.r, fence.PartnerMemory))
+	ledger := partnerLedger{streamLedger{journals, r.authority, b.launch.Node, b.r.roles.cfg.Journal}, &b.r.roles.partners}
 	frames, ram, err := ledger.Preserve(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -527,12 +543,8 @@ func TestReviewT66gShowsAcceptancesOfBThatD4DoesNotName(t *testing.T) {
 			t.Fatalf("%+v has a journal", ref)
 		}
 	}
-	if ram != participant.RAMEmpty || len(frames) != 0 {
-		t.Fatalf("D4 says %d and %d frames; turn this test round", ram, len(frames))
+	if ram != participant.RAMLost || len(frames) != 0 {
+		t.Fatalf("D4 says %d and %d frames", ram, len(frames))
 	}
 	t.Logf("%d frames of B in RAM only", len(sent))
-	giveRights(b.r)
-	if err := b.r.Install(r.authority); !errors.Is(err, errRunsWithoutRights) || b.r.Installed() {
-		t.Fatalf("a B with these roles and rights: %v", err)
-	}
 }

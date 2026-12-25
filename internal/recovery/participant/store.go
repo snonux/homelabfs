@@ -65,7 +65,7 @@ type stored struct {
 // or removed. From OpenStore to Close it holds the lock of its directory, so it
 // is the only writer.
 type Store struct {
-	mu      sync.Mutex
+	mu      sync.Mutex // of the steps, held over the syncs of an answer
 	root    Root
 	cluster record.UUID
 	node    record.UUID
@@ -74,7 +74,12 @@ type Store struct {
 	blocked map[record.UUID]error // attempts with an unreadable file
 	damaged int                   // such files
 	failed  error
-	gates   Gates // what answers and blocked say
+
+	// What a person is shown and an install asks. It changes under mu and shown together, and so do lock
+	// and failed. shown is held over no call to the disk, so whoever has one of the two may read it (C64).
+	shown  sync.Mutex
+	gates  Gates // what answers and blocked say
+	traces map[record.UUID]*trace
 }
 
 // OpenStore reads every answer. While another Store of the directory is open it
@@ -105,7 +110,7 @@ func OpenStore(ctx context.Context, root Root, cluster, node record.UUID) (_ *St
 }
 
 func newStore(root Root, cluster, node record.UUID) *Store {
-	return &Store{root: root, cluster: cluster, node: node, answers: map[transition.Key][]byte{}, blocked: map[record.UUID]error{}}
+	return &Store{root: root, cluster: cluster, node: node, answers: map[transition.Key][]byte{}, blocked: map[record.UUID]error{}, traces: map[record.UUID]*trace{}}
 }
 
 // directoryStem and a number name the directory of every version of the store.
@@ -175,7 +180,9 @@ func (s *Store) Close() error {
 		return nil
 	}
 	lock := s.lock
+	s.shown.Lock()
 	s.lock = nil
+	s.shown.Unlock()
 	return lock.Close()
 }
 
@@ -258,7 +265,7 @@ func (s *Store) loadAttempt(ctx context.Context, attempt record.UUID) error {
 			continue
 		}
 		s.answers[k] = raw
-		s.gates.add(decoded(raw))
+		s.added(decoded(raw))
 	}
 	return nil
 }
@@ -395,7 +402,7 @@ func (s *Store) put(ctx context.Context, a Answer) ([]byte, error) {
 	}
 	name := s.dir() + "/" + a.Key.Attempt.String() + "/" + fileName(a.Key.Code)
 	if _, err := s.root.Stat(ctx, name); !errors.Is(err, fs.ErrNotExist) {
-		s.failed = errors.Join(fmt.Errorf("%s exists", name), err)
+		s.fails(errors.Join(fmt.Errorf("%s exists", name), err))
 		return nil, fmt.Errorf("%w: %w", ErrFailed, s.failed)
 	}
 	spooled := false
@@ -404,15 +411,22 @@ func (s *Store) put(ctx context.Context, a Answer) ([]byte, error) {
 		return nil
 	})
 	if err != nil && spooled {
-		s.failed = err
+		s.fails(err)
 		return nil, fmt.Errorf("%w: %w", ErrFailed, err)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errNotStored, err)
 	}
 	s.answers[a.Key] = raw
-	s.gates.add(a)
+	s.added(a)
 	return bytes.Clone(raw), nil
+}
+
+// fails: from now on nobody in this launch knows what is on the disk. The caller holds s.mu.
+func (s *Store) fails(why error) {
+	s.shown.Lock()
+	defer s.shown.Unlock()
+	s.failed = why
 }
 
 // ensureDirs creates each level and syncs its parent, also of a level that

@@ -18,6 +18,9 @@ var _ Carrier = (*SessionCarrier)(nil)
 
 // Reply sends A's REQUEST reply to O.
 func (s *SessionCarrier) Reply(ctx context.Context, to record.Launch, r record.RequestReply) error {
+	if s.toSelf(to) {
+		return s.handOverControl(r)
+	}
 	l, err := s.link(to)
 	if err != nil {
 		return err
@@ -31,6 +34,13 @@ func (s *SessionCarrier) Reply(ctx context.Context, to record.Launch, r record.R
 
 // Grant sends A's grant frame to its origin.
 func (s *SessionCarrier) Grant(ctx context.Context, to record.Launch, frame []byte) error {
+	if s.toSelf(to) {
+		header, err := s.repl.ownHeader() // the session in which the frame is made
+		if err != nil {
+			return err
+		}
+		return s.handOver(ownMessage{data: slices.Clone(frame), header: header})
+	}
 	l, err := s.link(to)
 	if err != nil {
 		return err
@@ -68,6 +78,9 @@ func (s *SessionCarrier) Data(ctx context.Context, to record.Launch, frame []byt
 
 // Published sends A's PUBLISHED to an origin.
 func (s *SessionCarrier) Published(ctx context.Context, to record.Launch, p record.Published) error {
+	if s.toSelf(to) {
+		return s.handOverControl(p)
+	}
 	if s.limit == 0 { // without the client path the Machine sends it again
 		return s.controlTo(ctx, to, p)
 	}
@@ -85,6 +98,12 @@ func (s *SessionCarrier) Published(ctx context.Context, to record.Launch, p reco
 // Control sends an origin's control body. Its header must be the current
 // session's header towards to; a body built for an older session is refused.
 func (s *SessionCarrier) Control(ctx context.Context, to record.Launch, c record.NormalControl) error {
+	if s.toSelf(to) {
+		if err := s.handOver(ownMessage{control: &c}); err != nil {
+			return fmt.Errorf("%w: %w", origin.ErrNotSent, err)
+		}
+		return nil
+	}
 	l, err := s.link(to)
 	if err != nil {
 		return fmt.Errorf("%w: %w", origin.ErrNotSent, err)
@@ -113,6 +132,13 @@ func (s *SessionCarrier) controlTo(ctx context.Context, to record.Launch, payloa
 }
 
 func (s *SessionCarrier) dataTo(ctx context.Context, to record.Launch, frame []byte) error {
+	if s.toSelf(to) {
+		header, err := s.repl.ownHeader() // the session in which the frame is made
+		if err != nil {
+			return err
+		}
+		return s.handOver(ownMessage{data: slices.Clone(frame), header: header})
+	}
 	l, err := s.link(to)
 	if err != nil {
 		return err

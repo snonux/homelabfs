@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -29,7 +30,7 @@ func TestReviewT66cTheBareRefusalTellsNothing(t *testing.T) {
 	d.node.revision = func() uint64 { return secret }
 	away := nine()
 	away.err = coord.ErrUnavailable
-	door, err := NewDoor(noEmergency, away)
+	door, err := NewDoor(noEmergency, away, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,13 +71,11 @@ func TestReviewT66cShowsAHiddenEnd(t *testing.T) {
 	handle(t, d, both(t, StepPromise, self, 8, 4, math.MaxUint64, y))
 	r := both(t, StepPromise, self, 9, 4, 3, x, y)
 	_, err := d.node.Handle(t.Context(), r)
-	got := refusedAs(t, r, err, "NEVER(registry-revision)")
-	if got.Kept != 9 || WayOut(got) == "" || strings.Contains(WayOut(got), "exhausted") {
-		t.Fatalf("CURED? %+v", got)
+	// Turned round with slice 6h (C43): nobody is told to raise the registry for it.
+	got := refusedAs(t, r, err, "NEVER(counters-exhausted)")
+	if got.Predecessor != hashOf(t, y) || got.Epoch != math.MaxUint64 || WayOut(got) != "" {
+		t.Fatalf("%+v", got)
 	}
-	r = both(t, StepPromise, self, 10, got.Kept, 4, x, y) // after the way out
-	_, err = d.node.Handle(t.Context(), r)
-	refusedAs(t, r, err, "NEVER(counters-exhausted)")
 }
 
 // Kept is exact, whatever was kept before: one less is refused, and with it the attempt is taken.
@@ -126,7 +125,7 @@ func TestReviewT66cAheadOverSeveral(t *testing.T) {
 		d, _ := startOver(t, disk, self, &etcd{}, auths...)
 		own, open := uint64(5), d.open()
 		d.node.revision = func() uint64 { return own }
-		door, err := NewDoor(noEmergency, &reservedAll{attempt: id(9), counter: 2})
+		door, err := NewDoor(noEmergency, &reservedAll{attempt: id(9), counter: 2}, time.Minute)
 		if err != nil {
 			t.Fatal(err)
 		}

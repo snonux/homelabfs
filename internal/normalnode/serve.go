@@ -31,6 +31,13 @@ func (r *Replication) Installed() bool {
 	return r.authority != nil
 }
 
+// installedHash is the hash of the installed authority, if there is one.
+func (r *Replication) installedHash() (record.Hash, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.hash, r.authority != nil
+}
+
 // SessionWith returns the bound session with peer node (READY or not). A
 // closed session is forgotten, so a serve loop redials it.
 func (r *Replication) SessionWith(node fsapi.UUID) (fsapi.UUID, bool) {

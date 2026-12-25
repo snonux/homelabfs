@@ -418,7 +418,7 @@ func (w *powerWorld) readsOn(s seen, when string) (record.ReadReply, bool) {
 // first rename.
 func (w *powerWorld) counts(both bool, s seen, decided bool) (own bool) {
 	w.t.Helper()
-	w.net.lose = nil
+	w.net.lose.set(nil)
 	w.cut(both)
 	if !w.begin() {
 		w.t.Fatal("the successor is dark")

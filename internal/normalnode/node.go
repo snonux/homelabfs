@@ -20,6 +20,7 @@ import (
 	"io"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -115,6 +116,7 @@ type Node struct {
 	journal       segment.Backend // ClientOptions.Journal, or nil: no check for earlier data
 	earlierMu     sync.Mutex      // guards earlier; a transition looks without installMu
 	earlier       earlierFinding
+	askTime       time.Duration // of one ask of a takeover step
 	answered      answeredGates // without Takeover: the answers of an earlier launch with it
 	closed        bool          // guarded by mu
 	closeOnce     sync.Once
@@ -146,7 +148,7 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	n := &Node{lifetime: lifetime}
+	n := &Node{lifetime: lifetime, askTime: cfg.Transport.Timeout * 2 / 3}
 	var boot *EmergencyBoot
 	if cfg.Emergency != nil {
 		if boot, err = cfg.Emergency(ctx, lifetime.Identity()); err == nil && (boot == nil || boot.Authorizer == nil || boot.Install == nil || !cfg.Transport.Normal || boot.Barred == nil && cfg.Replication.Takeover != nil) {
@@ -379,10 +381,17 @@ func (n *Node) Close() error {
 	return n.closeErr
 }
 
-// close is the one run of Close. A service waits for its goroutines when it
+// close is the one run of Close. The takeover steps end first; beside one that does not, nothing
+// is closed at all (EndSteps). A service waits for its goroutines when it
 // closes, and they may ask the node something first (the driver of a snapshot
 // barrier does: SnapshotCurrent), so mu is not held here while anything closes.
 func (n *Node) close() error {
+	if err := n.EndSteps(); err != nil {
+		undrainedLifetimes.Lock()
+		defer undrainedLifetimes.Unlock()
+		undrainedLifetimes.entries = append(undrainedLifetimes.entries, n.lifetime)
+		return err
+	}
 	n.mu.Lock()
 	n.closed = true // Attach adds nothing from here on
 	services := n.services

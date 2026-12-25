@@ -101,10 +101,10 @@ func r9World(t *testing.T, seed uint64, power *r9Power) (*retireWorld, [roles]*g
 		carrier.planner, carrier.observe = cfg.Carrier.Planner, cfg.Carrier.Observe
 		c.hosts[i] = n
 	})
-	c.net.lose = func(f transport.Frame) bool {
+	c.net.lose.set(func(f transport.Frame) bool {
 		lose := power.lose.Load()
 		return lose != nil && (*lose)(f)
-	}
+	})
 	c.install()
 	for i, n := range c.hosts {
 		n.journal = c.disks[i]

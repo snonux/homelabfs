@@ -73,7 +73,7 @@ func newServingWorld(t *testing.T) *servingWorld {
 			for _, key := range participant.Rights(a, hash, at.b.w.nodes[at.from].launch) {
 				cfg := fence.ParticipantConfig{Domain: fence.Domain{Key: key}, Predecessor: a, Store: keptPromises{}}
 				if key.Kind == fence.SequencerGate {
-					cfg.Flush = issued
+					cfg.Flush = issuedFrontier{issued}
 				}
 				p, err := fence.NewParticipant(cfg)
 				if err != nil {
@@ -98,7 +98,7 @@ func (s *servingWorld) steps(role int) *participant.Door {
 		s.t.Fatal(err)
 	}
 	s.t.Cleanup(func() { _ = answers.Close() })
-	door, err := participant.NewDoor(func() error { return nil }, attemptsOf{s.authority})
+	door, err := participant.NewDoor(func() error { return nil }, attemptsOf{s.authority}, time.Minute)
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -271,7 +271,7 @@ func TestNoAnswerAfterAnUncertainFrameOfA(t *testing.T) {
 		}
 		for range 2 {
 			for _, step := range []uint16{participant.StepPreserve, participant.StepRights} {
-				if got, err := s.ask(t.Context(), door, roleA, step); !errors.Is(err, errUncertainWrite) && !errors.Is(err, sequencer.ErrIssuedUnknown) {
+				if got, err := s.ask(t.Context(), door, roleA, step); !errors.Is(err, participant.ErrUncertain) || !errors.Is(err, errUncertainWrite) && !errors.Is(err, sequencer.ErrIssuedUnknown) {
 					t.Fatalf("sync %d, step %d: %+v, %v", k, step, got, err)
 				}
 			}
