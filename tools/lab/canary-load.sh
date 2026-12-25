@@ -1,7 +1,9 @@
 #!/bin/bash
 # canary-load.sh (task wk5, CN8 of docs/design/Canary-plan.md): the canary's
-# paced workload on Rocky: what it does now, its clean stop, its start, a check.
-# docs/design/Canary-plan/07-failures.md, "The workload's names".
+# paced workload on Rocky: what it does now, its clean stop, its start, a check;
+# and what else the driver needs there: one command of the smoke, the marks in
+# the kernel's log and that log. docs/design/Canary-plan/07-failures.md, "The
+# workload's names", and 08-load.md.
 #
 # Runs as root on Rocky, on stdin: ssh ... 'bash -s -- ACTION --run RUN [...]' < tools/lab/canary-load.sh
 #
@@ -12,19 +14,32 @@
 #   the outputs  /var/tmp/hfs-nfs7-RUN/workload/paced-NN.out, one for each lifetime
 #   the program  /var/tmp/hfs-nfs7-RUN/bin/canary-client.py, beside nfs7-client.py
 #
-# Actions (stop and start: a dry run unless --apply):
+# Actions (those that change something: a dry run unless --apply):
 #   status       read-only; its lines are below, "LOAD END" is the last
 #   stop         `systemctl stop`: SIGTERM, and the client ends after its round. Never
 #                SIGKILL from here: a unit that does not end within STOP_S is said (1)
 #   start --first|--resume --pace S --max-seconds S --py-sha S
 #                the unit; done when the log has the new lifetime's START
 #   check        canary-client.py check in the namespace: its output and nothing else
+#   read-only    the flag workload/read-only: from the next round on the workload only reads
+#   smoke --tool nfs7-client.py|guestgate-client.py --py-sha S --seconds S -- WORKLOAD ARGS
+#                one command of canary_smoke.py's list in the namespace, ended after its
+#                seconds: its output and nothing else. An argument @a or @b is that mount.
+#                Without --apply it says the command
+#   mark --step watch|stop-workload
+#                one line "hfs-canary-mark RUN STEP" in the kernel's log; not a second one
+#   kernlog --since EPOCH
+#                read-only: this boot's kernel lines about NFS, hung tasks and the marks, in
+#                UTC; how many others were left out (they can hold addresses); END
 #
 # status prints: UNIT active|inactive|STATE; LIVES n (outputs); LOG yes|no; INTENT n TIME
 # and ENDED n TIME (the newest begun and the newest whole round, "0 0" for none; the
 # client's clock, whole seconds, INTENT rounded down and ENDED up); OPEN yes|no (a round
 # is under way or was cut); ERRORS n (ERR, RERR, BAD and FAILED lines); STARTS n; NOW TIME.
-# Exit status: 0 done, 1 failed, 2 refused or usage; check: the client's own.
+# Exit status: 0 done, 1 failed, 2 refused or usage; check and smoke: the client's own.
+# The unit ends by itself, also with no driver left: the client after --max-seconds, and
+# systemd ends the unit OVER_S later (SIGTERM, then after UNIT_STOP_S SIGKILL). The driver
+# gives the seconds so that all of it lies before the watcher ends the volume.
 set -uo pipefail
 
 ROOT=
@@ -32,11 +47,16 @@ PROC=$ROOT/proc
 STOP_S=150  # below the driver's limit of a call (180 s)
 START_S=20
 UNIT_STOP_S=900 # the unit's own patience: longer than one call may wait on a hard mount
+OVER_S=600      # for the last round and the last check after --max-seconds
+SERVER=172.31.254.1 # the daemon's address on the run's own wire (nfs7-jail.sh)
+MARK=hfs-canary-mark # canary_eval.py's
+KMSG=$ROOT/dev/kmsg
 
-ACTION='' RUN='' APPLY=0 HOW='' PACE='' MAX='' SHA=''
+ACTION='' RUN='' APPLY=0 HOW='' PACE='' MAX='' SHA='' TOOL='' SECS='' STEP='' SINCE=''
+EXTRA=()
 
 usage() {
-	echo 'Usage: canary-load.sh {status|stop|start|check} --run canary-YYYYMMDD-rN [--first|--resume --pace S --max-seconds S --py-sha S] [--apply]' >&2
+	echo 'Usage: canary-load.sh {status|stop|start|check|read-only|smoke|mark|kernlog} --run canary-YYYYMMDD-rN [--first|--resume --pace S --max-seconds S --py-sha S] [--tool T --py-sha S --seconds S -- WORKLOAD ARGS] [--step watch|stop-workload] [--since EPOCH] [--apply]' >&2
 	exit 2
 }
 say() { printf '%s\n' "$*"; }
@@ -50,10 +70,19 @@ parse() {
 		case $1 in
 		--apply) APPLY=1 ;;
 		--first | --resume) [ -z "$HOW" ] || usage; HOW=$1 ;;
-		--run | --pace | --max-seconds | --py-sha)
+		--run | --pace | --max-seconds | --py-sha | --tool | --seconds | --step | --since)
 			[ $# -ge 2 ] || usage
-			case $1 in --run) RUN=$2 ;; --pace) PACE=$2 ;; --max-seconds) MAX=$2 ;; --py-sha) SHA=$2 ;; esac
+			case $1 in
+			--run) RUN=$2 ;; --pace) PACE=$2 ;; --max-seconds) MAX=$2 ;; --py-sha) SHA=$2 ;;
+			--tool) TOOL=$2 ;; --seconds) SECS=$2 ;; --step) STEP=$2 ;; --since) SINCE=$2 ;;
+			esac
 			shift
+			;;
+		--)
+			[ "$ACTION" = smoke ] || usage
+			shift
+			EXTRA=("$@")
+			break
 			;;
 		*) usage ;;
 		esac
@@ -124,12 +153,13 @@ stop() {
 	say "PASS stop: $UNIT ended"
 }
 
-# holder: the PID of the live holder of the run's namespace, with the volume mounted in it.
+# holder [M]: the PID of the live holder of the run's namespace, with the volume mounted
+# in it at mnt-M (a if it is not named).
 holder() {
 	local pid
 	pid=$(cat "$RUNDIR/holder.pid" 2>/dev/null) && [[ $pid =~ ^[0-9]+$ ]] || return 1
 	tr '\0' ' ' <"$PROC/$pid/cmdline" 2>/dev/null | grep -q -- '--who=hfs-nfs7' || return 1
-	awk -v d="$RUNDIR/mnt-a" '$5 == d {for (i = 6; i < NF; i++) if ($i == "-") break; if ($(i + 1) ~ /^nfs4?$/ && index($(i + 2), "172.31.254.1:") == 1) f = 1} END {exit !f}' "$PROC/$pid/mountinfo" 2>/dev/null || return 1
+	awk -v d="$RUNDIR/mnt-${1:-a}" -v s="$SERVER:" '$5 == d {for (i = 6; i < NF; i++) if ($i == "-") break; if ($(i + 1) ~ /^nfs4?$/ && index($(i + 2), s) == 1) f = 1} END {exit !f}' "$PROC/$pid/mountinfo" 2>/dev/null || return 1
 	say "$pid"
 }
 
@@ -142,14 +172,14 @@ start() {
 	nn=$(printf '%02d' $(($(lives) + 1)))
 	out=$W/paced-$nn.out
 	[ ! -e "$out" ] || refuse "$out is there already"
-	args=(python3 "$PY" paced "$HOW" --dir "$DIR" --log "$LOG" --seed "$RUN" --rounds 300 --interval "$PACE" --max-seconds "$MAX" --read-only-flag "$W/read-only")
+	args=(python3 -B "$PY" paced "$HOW" --dir "$DIR" --log "$LOG" --seed "$RUN" --rounds 300 --interval "$PACE" --max-seconds "$MAX" --read-only-flag "$W/read-only")
 	say "+ systemd-run --unit=$UNIT --collect: nsenter into $pid: ${args[*]} >$out"
 	[ "$APPLY" = 1 ] || return 0
 	(umask 077 && mkdir -p "$W") || fail "$W cannot be made"
 	[ "$HOW" != --first ] || nsenter --target "$pid" --mount -- mkdir -p -m 0700 "$DIR" || fail "$DIR cannot be made"
 	before=$(log_facts | sed -n 's/^STARTS //p')
 	# shellcheck disable=SC2016 # the unit's sh expands them
-	systemd-run --unit="$UNIT" --collect --property=TimeoutStopSec="$UNIT_STOP_S" --property=RuntimeMaxSec="$((MAX + 1800))" \
+	systemd-run --unit="$UNIT" --collect --property=TimeoutStopSec="$UNIT_STOP_S" --property=RuntimeMaxSec="$((MAX + OVER_S))" \
 		/bin/sh -c 'out=$1; shift; umask 077; exec "$@" >"$out" 2>&1' sh "$out" nsenter --target "$pid" --mount -- "${args[@]}" || fail "systemd-run $UNIT"
 	until [ "$(log_facts | sed -n 's/^STARTS //p')" -gt "$before" ]; do
 		[ "$t" -lt "$START_S" ] && [ "$(unit_state)" = active ] || fail "$UNIT is $(unit_state) and its log has no new START after $t s: $(tail -n 1 "$out" 2>/dev/null)"
@@ -162,17 +192,80 @@ start() {
 check() {
 	local pid
 	pid=$(holder) || refuse "no live holder with $RUNDIR/mnt-a mounted from f3"
-	exec nsenter --target "$pid" --mount -- timeout 150 python3 "$PY" check --dir "$DIR" --log "$LOG" --seed "$RUN" </dev/null
+	exec nsenter --target "$pid" --mount -- timeout 150 python3 -B "$PY" check --dir "$DIR" --log "$LOG" --seed "$RUN" </dev/null
 }
+
+read_only() {
+	say "+ $W/read-only"
+	[ "$APPLY" = 1 ] || return 0
+	[ -d "$W" ] || refuse "$W is not there: no workload was started"
+	(umask 077 && : >>"$W/read-only") || fail "$W/read-only cannot be made"
+	say "PASS read-only: from the next round on the workload only reads"
+}
+
+smoke() {
+	local pid a m args=()
+	[[ $TOOL =~ ^(nfs7|guestgate)-client\.py$ && $SECS =~ ^[0-9]{1,3}$ && $SHA =~ ^[0-9a-f]{64}$ ]] && [ "$SECS" -ge 1 ] && [ ${#EXTRA[@]} -ge 1 ] || usage
+	for a in "${EXTRA[@]}"; do
+		case $a in
+		@a | @b)
+			m=${a#@}
+			holder "$m" >/dev/null || [ "$APPLY" = 0 ] || refuse "no live holder with $RUNDIR/mnt-$m mounted from f3"
+			args+=("$RUNDIR/mnt-$m")
+			;;
+		*/* | @*) refuse "a path in an argument: $a" ;;
+		*) args+=("$a") ;;
+		esac
+	done
+	if [ "$APPLY" = 0 ]; then say "+ timeout -k 10 $SECS python3 -B $RUNDIR/bin/$TOOL ${args[*]}"; return 0; fi
+	pid=$(holder) || refuse "no live holder with $RUNDIR/mnt-a mounted from f3"
+	[ "$(sha256sum "$RUNDIR/bin/$TOOL" | cut -d' ' -f1)" = "$SHA" ] || refuse "$RUNDIR/bin/$TOOL is not the reviewed file"
+	exec nsenter --target "$pid" --mount -- timeout -k 10 "$SECS" python3 -B "$RUNDIR/bin/$TOOL" "${args[@]}" </dev/null
+}
+
+kernel() { timeout 60 journalctl -k -q --no-pager --utc -o short-iso "$@" </dev/null; }
+
+mark() {
+	local text t=0
+	[[ $STEP =~ ^(watch|stop-workload)$ ]] || usage
+	text="$MARK $RUN $STEP"
+	say "+ $text >$KMSG"
+	[ "$APPLY" = 1 ] || return 0
+	kernel >/dev/null || fail 'the kernel log was not read: no mark was made'
+	# A call that was cut may have written it: two marks would say nothing.
+	if marked "$text"; then say "PASS mark $STEP: it is there already"; return 0; fi
+	printf '%s\n' "$text" >>"$KMSG" || fail "$KMSG does not take a line"
+	until marked "$text"; do
+		[ "$t" -lt 10 ] || fail "the mark is not in journalctl -k after $t s"
+		sleep 1
+		t=$((t + 1))
+	done
+	say "PASS mark $STEP"
+}
+marked() { grep -q -- "$1\$" <<<"$(kernel)"; }
+
+# kernlog: the lines about NFS, tasks that hang, and the marks. The others are only
+# counted: a firewall's lines hold addresses, and the evidence is public.
+kernlog() {
+	local all
+	[[ $SINCE =~ ^[0-9]{9,11}$ ]] || usage
+	all=$(kernel --since "@$SINCE") || fail 'the kernel log was not read'
+	grep -Ei "$KERNEL_LINES" <<<"$all" || true
+	say "LEFT OUT $(grep -Evic "$KERNEL_LINES" <<<"$all") other lines"
+	say 'END'
+}
+KERNEL_LINES="$MARK|nfs|rpc|lockd|not responding|hung_task|blocked for more than"
 
 main() {
 	parse "$@"
 	case $ACTION in
 	status) status ;;
 	check) check ;;
-	stop | start)
+	kernlog) kernlog ;;
+	smoke) smoke ;;
+	stop | start | read-only | mark)
 		[ "$APPLY" = 1 ] || say 'DRY RUN: nothing is changed (add --apply)'
-		"$ACTION"
+		"${ACTION//-/_}"
 		[ "$APPLY" = 1 ] || say "RESULT DRY RUN $ACTION: nothing was done"
 		;;
 	*) usage ;;

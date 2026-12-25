@@ -26,7 +26,7 @@ STEPS='' RD='' RD_WHY='' NOT_KNOWN='' KEPT_WHY='' BACK=''
 PARTS=() CLIENT_LINES=()
 # The steps that this file writes and can undo. Any other name in the journal is
 # a later task's (smoke, restart, ...): cleanup then undoes nothing.
-KNOWN_STEPS='^(dataset|stage-f3|jail|net|stage-rocky|vol canary|daemon|watcher|daemon-stop|watcher-stop|watcher-finish|take|end-volume|F[123](-[a-z-]+)?|rocky-stopped|rocky-started|undo-[a-z0-9-]+)$'
+KNOWN_STEPS='^(dataset|stage-f3|jail|net|stage-rocky|vol canary|daemon|watcher|daemon-stop|watcher-stop|watcher-finish|take|end-volume|F[123](-[a-z-]+)?|(smoke|load|unload)-[a-z-]+|rocky-stopped|rocky-started|undo-[a-z0-9-]+)$'
 
 # The texts that run on a host. Each begins with its name and ROOT=, which is
 # empty on a host (the tests set it, as for canary-dataset.sh), and ends with a
@@ -224,7 +224,7 @@ canary_lock() {
 	local FRUN=$RUN LOCK_LOG=$E/journal CHECKOUT=${RESULTS%/docs/lab/results} REPO=${RESULTS%/docs/lab/results} undo='' debts
 	# watch starts a daemon: as prepare, it starts nothing while another run owes (review 5, F10).
 	# fail as well, but not F3's way back, which only brings Rocky up again.
-	case $ACTION${BACK:+-back} in prepare | watch | fail) ;; *) undo=1 ;; esac
+	case $ACTION${BACK:+-back} in prepare | watch | fail | smoke | load) ;; *) undo=1 ;; esac
 	[ -n "$undo" ] || [ -e "$LOCK" ] || die "no record of a driver of this user ($LOCK is missing): a run elsewhere would not be seen (B8). $ACTION starts nothing"
 	take_lock
 	debts=$(owing)
@@ -311,7 +311,9 @@ do_stage_rocky() {
 	"${ROCKY[@]}" "$(stage_text "$dir/bin" nfs7-client.py "${WANT[nfs7-client.py]}" 0600) && chmod 0700 $dir" < <(printf '%s' "$TEXT") || return
 	reviewed canary-client.py || return
 	"${ROCKY[@]}" "$(stage_text "$dir/bin" canary-client.py "${WANT[canary-client.py]}" 0600)" < <(printf '%s' "$TEXT") || return
-	sums_are rocky "hfs-nfs7-$RUN/bin" "nfs7-client.py ${WANT[nfs7-client.py]}" "canary-client.py ${WANT[canary-client.py]}"
+	reviewed guestgate-client.py || return # the smoke's ids and sqlite
+	"${ROCKY[@]}" "$(stage_text "$dir/bin" guestgate-client.py "${WANT[guestgate-client.py]}" 0600)" < <(printf '%s' "$TEXT") || return
+	sums_are rocky "hfs-nfs7-$RUN/bin" "nfs7-client.py ${WANT[nfs7-client.py]}" "canary-client.py ${WANT[canary-client.py]}" "guestgate-client.py ${WANT[guestgate-client.py]}"
 }
 do_volume() {
 	serve volume-init --name "$CVOL" --bin-sha "${WANT[homelabfs]}" --apply || return
@@ -324,8 +326,16 @@ do_volume() {
 # first file is written: a file staged earlier would lie under the mount, and
 # without the mount everything would go to f3's pool with no quota. After the
 # jail and after the volume the dataset is read again.
+# $1: when the check that just passed began (the evidence's first step).
 prepare_steps() {
-	state_read before && jline "before f3=$(sha_of "$E/before/f3.txt") rocky=$(sha_of "$E/before/rocky.txt")" || return 1
+	local rc=0
+	check_kept "$1" && jline "before f3=$(sha_of "$E/before/f3.txt") rocky=$(sha_of "$E/before/rocky.txt")" || return 1
+	ev_begin prepare || return 1
+	prepare_changes || rc=$?
+	ev_end prepare "$rc" || return 1
+	return "$rc"
+}
+prepare_changes() {
 	cstep dataset '^PASS create ' f3_tool canary-dataset.sh create --run "$RUN" --apply || return
 	ds_verify verify-made || return 1
 	cstep stage-f3 '^STAGED ok$' do_stage_f3 || return
@@ -353,18 +363,19 @@ prepare_dry() {
 }
 
 canary_prepare() {
-	local rc=0
+	local rc=0 began
 	[ ! -s "$E/journal" ] && [ ! -e "$E/state.json" ] || die "this run has a journal already: prepare runs once. Go on with: $(way_out)"
 	[ "$APPLY" = 1 ] || { prepare_dry; return; }
 	STEPS=$E/prepare
 	dlog_on
 	canary_lock
+	began=$(utc)
 	if ! check; then
 		canary_end
 		say "RESULT STOP prepare: a point is not true (above); nothing was changed"
 		return 1
 	fi
-	prepare_steps || rc=$?
+	prepare_steps "$began" || rc=$?
 	canary_end
 	case $rc in
 	0) say "RESULT PASS prepare: dataset, jail, network and the volume $CVOL are there; no daemon runs and nothing is mounted. The run owes its cleanup from now on$([ "$SNAP_S" -ge 600 ] || echo " (the wait was shortened to $SNAP_S s: not a lab run)")" ;;
@@ -477,9 +488,11 @@ f3_names() {
 
 # undo_volume: the volume goes only if no lifetime ever served it: then it holds
 # nothing to look at, and it is marked passed and removed by the serve tool.
-# One that was served has no verdict here (CN6): its daemon is stopped, and it
-# stays with its dataset (KEPT_WHY).
+# One that was served goes only with a verdict PASS over the whole evidence
+# (volume_goes). Without it its daemon is stopped, and it stays with its dataset
+# (KEPT_WHY).
 undo_volume() {
+	local rc=0
 	rd volume '^== end$' f3_text "$(text_of volume "$T_VOLUME" "$CVOL")" || { say "$RD_WHY"; return 1; }
 	case $(head -n 1 "$RD") in
 	'VOLUME absent') return 0 ;;
@@ -489,6 +502,12 @@ undo_volume() {
 		;;
 	*)
 		KEPT_WHY="the volume $CVOL was served or is marked failed ($(head -n 1 "$RD")): it has no verdict, so it stays with its dataset"
+		if [[ $(head -n 1 "$RD") == *failed=no ]]; then
+			volume_goes || rc=$?
+			[ "$rc" != 0 ] || KEPT_WHY=''
+			[ "$rc" = 9 ] || return "$rc"
+			KEPT_WHY+="; $JUDGED"
+		fi
 		again serve logs --name "$CVOL" >"$E/home/f3/daemon.log" || true
 		cstep undo-vol-stop '' serve stop --name "$CVOL" --pin clear --apply
 		;;
@@ -502,10 +521,10 @@ undo_rocky() {
 	fetch rocky $(rocky_names) || return 1
 	for f in "${ROCKY_KEEP_FILES[@]}"; do lines+=("unlink $k/$f $(home_sum rocky "$k/$f")"); done
 	client_files || return 1
-	part_lines rocky "$r/bin/nfs7-client.py.part" "$r/bin/canary-client.py.part" || return 1
-	cstep undo-rocky-files '^REMOVED ok$' remove rocky "only $r bin${CLIENT_LINES[*]:+,workload,mnt-a,$(IFS=,; echo "${ROCKY_RUN_FILES[*]}")}" \
-		"only $r/bin nfs7-client.py,nfs7-client.py.part,canary-client.py,canary-client.py.part" "${PARTS[@]}" \
-		"unlink $r/bin/nfs7-client.py ${WANT[nfs7-client.py]}" "unlink $r/bin/canary-client.py ${WANT[canary-client.py]}" "rmdir $r/bin" "${CLIENT_LINES[@]}" "rmdir $r" \
+	part_lines rocky "$r/bin/nfs7-client.py.part" "$r/bin/canary-client.py.part" "$r/bin/guestgate-client.py.part" || return 1
+	cstep undo-rocky-files '^REMOVED ok$' remove rocky "only $r bin${CLIENT_LINES[*]:+,workload,mnt-a,mnt-b,$(IFS=,; echo "${ROCKY_RUN_FILES[*]}")}" \
+		"only $r/bin nfs7-client.py,nfs7-client.py.part,canary-client.py,canary-client.py.part,guestgate-client.py,guestgate-client.py.part" "${PARTS[@]}" \
+		"unlink $r/bin/nfs7-client.py ${WANT[nfs7-client.py]}" "unlink $r/bin/canary-client.py ${WANT[canary-client.py]}" "unlink $r/bin/guestgate-client.py ${WANT[guestgate-client.py]}" "rmdir $r/bin" "${CLIENT_LINES[@]}" "rmdir $r" \
 		"only $k $(IFS=,; echo "${ROCKY_KEEP_FILES[*]}")" "${lines[@]}" "rmdir $k"
 }
 
@@ -517,7 +536,9 @@ undo_f3_files() {
 	fetch f3 $(f3_names) || return 1
 	for f in "${F3_RUN_FILES[@]}"; do lines+=("unlink $r/$f $(home_sum f3 "$r/$f")"); done
 	part_lines f3 "$r/bin/homelabfs.part" "$r/bin/nfs7-serve.sh.part" "$r/bin/canary-watch.sh.part" "$r/bin/canary-fail.sh.part" || return 1
-	cstep undo-f3-files '^REMOVED ok$' remove f3 "only $r bin,$(IFS=,; echo "${F3_RUN_FILES[*]}")" \
+	SERVED_LINES=()
+	if named daemon || named smoke-daemon; then served_files || return 1; fi
+	cstep undo-f3-files '^REMOVED ok$' remove f3 "only $r bin,${SERVED_LINES[*]:+watcher,failures,use,}$(IFS=,; echo "${F3_RUN_FILES[*]}")" "${SERVED_LINES[@]}" \
 		"only $r/bin homelabfs,nfs7-serve.sh,canary-watch.sh,canary-fail.sh,homelabfs.part,nfs7-serve.sh.part,canary-watch.sh.part,canary-fail.sh.part" "${PARTS[@]}" \
 		"unlink $r/bin/homelabfs ${WANT[homelabfs]}" "unlink $r/bin/nfs7-serve.sh ${WANT[nfs7-serve.sh]}" "unlink $r/bin/canary-watch.sh ${WANT[canary-watch.sh]}" "unlink $r/bin/canary-fail.sh ${WANT[canary-fail.sh]}" "rmdir $r/bin" "${lines[@]}"
 }
@@ -625,6 +646,8 @@ cleanup_end() {
 		say "RESULT STOP cleanup: the hosts are not as before prepare (above: < before, > after). If it is this run's, take it back and run: $(way_out). If it is not, a person closes the run with: $CANARY_SELF kept --run $RUN --evidence $E --apply"
 		return 1
 	fi
+	state_json after || say "NOTE the evidence has no state-after.json (above): its verdict will not be PASS"
+	ev_end cleanup 0 || true
 	jline undone || { say "RESULT STOP cleanup: all is gone, but $E/journal does not take its end"; return 1; }
 	say "RESULT PASS cleanup $RUN (both hosts are as before prepare; the files of the run are in $E/home)"
 }
@@ -641,7 +664,7 @@ journal_lost() {
 cleanup_dry() {
 	local rc=0
 	STEPS=$E/cleanup-dry
-	! named 'F[123]' || say "+ would first stop the workload (after its round), unmount and end the namespace on Rocky; until then a mount is there"
+	! client_used || say "+ would first stop the workload (after its round), unmount and end the namespace on Rocky; until then a mount is there"
 	may_undo || rc=$?
 	if [ -s "$E/journal" ]; then
 		say "+ would undo, of what the journal names: $(sed -n 's/^[^ ]* intent //p' "$E/journal" | sort -u | paste -sd, -)"
@@ -678,6 +701,7 @@ canary_cleanup() {
 		return 0
 	fi
 	may_undo_steps || return
+	ev_begin cleanup || true
 	undo_client || rc=$?
 	[ "$rc" = 0 ] || { say "RESULT STOP cleanup: the workload, its mount or its namespace on Rocky did not end (above); the daemon and everything else stay as they are. If no daemon answers, the dead-man starts refuse-all 120 s after the last heartbeat, and then the unmount can end. Again: $(way_out)"; return "$rc"; }
 	may_undo || return

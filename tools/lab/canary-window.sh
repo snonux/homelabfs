@@ -12,6 +12,9 @@
 #   canary-window.sh state|texts|dry-dataset|dry-net --run RUN   read-only, before the first prepare
 #   canary-window.sh watch|look|unwatch --run RUN [--apply]      the daemon with its watcher; the look at both; their clean end
 #   canary-window.sh fail F1|F2|F3 --run RUN [--apply]           one planned failure: daemon killed, link cut, Rocky restarted
+#   canary-window.sh smoke|load|unload --run RUN [--apply]       the smoke list; mount and workload; their end with the last check
+#   canary-window.sh verdict --run RUN [--apply]                 the evidence directory and its verdict; no call to a host
+# The order: plan, check, prepare, smoke, watch, load, fail F1, F2, F3, unload, unwatch, cleanup, verdict; look at any time.
 #
 # RUN is canary-YYYYMMDD-rN. plan writes the evidence directory on this machine
 # and only with --apply; check and status only read. prepare, cleanup and kept
@@ -49,7 +52,7 @@ NAME_RE='^canary-([0-9]{8})-(r[0-9]{1,3})$'
 # made, before anything else of this checkout is read (as guestgate.sh's).
 canary_handoff() {
 	local args=("$@") run='' e='' copy
-	case ${1-} in check | status | prepare | cleanup | kept | state | texts | dry-dataset | dry-net | watch | look | unwatch | fail) ;; *) return 0 ;; esac
+	case ${1-} in check | status | prepare | cleanup | kept | state | texts | dry-dataset | dry-net | watch | look | unwatch | fail | smoke | load | unload | verdict) ;; *) return 0 ;; esac
 	while [ $# -gt 0 ]; do
 		case $1 in --run) run=${2-} ;; --evidence) e=${2-} ;; esac
 		shift
@@ -137,7 +140,7 @@ echo "== end"'
 F3_FIRST='echo "== vm list"; vm list || echo "FAILED vm list"
 echo "== vmm"; ls /dev/vmm 2>/dev/null || true
 echo "== swap"; swapinfo -k || echo "FAILED swapinfo"
-echo "== sysctl"; sysctl hw.physmem hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count kstat.zfs.misc.arcstats.size kstat.zfs.misc.arcstats.c_min net.inet.ip.forwarding || echo "FAILED sysctl"
+echo "== sysctl"; sysctl hw.physmem hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count kstat.zfs.misc.arcstats.size kstat.zfs.misc.arcstats.c_min vfs.zfs.arc.max net.inet.ip.forwarding || echo "FAILED sysctl"
 p=$(ps -ax -ww -o pid= -o rss= -o args=) || p="FAILED ps"
 echo "== daemons"; printf "%s\n" "$p" | grep -E "^FAILED|nfs-serve --config /var/tmp/hfs-nfs7-|hfs-zq3-" || true
 echo "== bhyve"; printf "%s\n" "$p" | grep -E "^FAILED|bhyve" || true
@@ -153,7 +156,7 @@ echo "== zfs calls"; p=$(ps -ax -ww -o pid= -o args=) || p="FAILED ps"; printf "
 # --- arguments, plan ---------------------------------------------------------------------
 
 usage() {
-	sed -n '6,14p' "$CANARY_SELF" >&2
+	sed -n '6,17p' "$CANARY_SELF" >&2
 	exit 2
 }
 
@@ -715,8 +718,19 @@ point_B10() {
 	f3_first || return 1
 	b10_swap "$f" || bad=1
 	b10_age "$f" || bad=1
+	b10_arc "$f" || bad=1
 	b10_room "$f" || bad=1
 	return "$bad"
+}
+# b10_arc: f3's ZFS cache has its limit. It is set at runtime, so a start of f3
+# takes it away, and then the cache and Rocky's memory push each other into swap.
+b10_arc() {
+	local max set
+	max=$(sysctl_of "$1" vfs.zfs.arc.max)
+	set="$H_ARC_WHY. A person sets it on the host again: sysctl vfs.zfs.arc.max=$H_ARC_MAX; then check again"
+	[[ $max =~ ^[0-9]+$ ]] || { echo "the limit of f3's ZFS cache was not read (vfs.zfs.arc.max): not known; it counts as not true"; return 1; }
+	[ "$max" != 0 ] || { echo "f3's ZFS cache has no limit (vfs.zfs.arc.max is 0): $set"; return 1; }
+	[ "$max" -le "$H_ARC_MAX" ] || { echo "the limit of f3's ZFS cache is $max bytes (vfs.zfs.arc.max), and B10 wants at most $H_ARC_MAX: $set"; return 1; }
 }
 b10_room() {
 	local f=$1 m0 held phys after ps
@@ -909,6 +923,12 @@ status() {
 . "$(dirname "$CANARY_SELF")/canary-watchsteps.sh" # watch, look, unwatch, driver.log, taken.list
 # shellcheck source=canary-failsteps.sh
 . "$(dirname "$CANARY_SELF")/canary-failsteps.sh" # fail F1, F2, F3
+# shellcheck source=canary-hosts.sh
+. "$(dirname "$CANARY_SELF")/canary-hosts.sh" # names, addresses and sizes of the two hosts
+# shellcheck source=canary-loadsteps.sh
+. "$(dirname "$CANARY_SELF")/canary-loadsteps.sh" # smoke, load, unload
+# shellcheck source=canary-verdictsteps.sh
+. "$(dirname "$CANARY_SELF")/canary-verdictsteps.sh" # the evidence's journal, verdict
 
 # limits_ok: the limits that the environment may set are numbers in their
 # range. READS_S can only be lowered.
@@ -939,7 +959,7 @@ canary_main() {
 		canary_plan_ok
 		"canary_${ACTION//-/_}"
 		;;
-	prepare | cleanup | kept | watch | look | unwatch | fail)
+	prepare | cleanup | kept | watch | look | unwatch | fail | smoke | load | unload | verdict)
 		canary_plan_ok
 		"canary_$ACTION" # guestgate.sh has a prepare and a cleanup of its own
 		;;

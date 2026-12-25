@@ -128,7 +128,10 @@ REAL = real_answers()
 # The played answers are the real ones. One line differs: on that day f3 had swap in use, which B10 refuses.
 # f3-dataset is not played: the tool runs on the model (the real answer was the refusal for the zrepl job).
 AGE = '== age\n38514 3600\n'  # the answers were given before B10 read the age
-F3_TXT = REAL['f3'].replace(SWAP_REAL, SWAP_NONE).replace('== end\n', AGE + '== end\n')
+ARC = 'vfs.zfs.arc.max: 1610612736\n'  # and before it read the cache's limit
+FWD = 'net.inet.ip.forwarding: '
+assert REAL['f3'].count(FWD) == 1
+F3_TXT = REAL['f3'].replace(SWAP_REAL, SWAP_NONE).replace(FWD, ARC + FWD).replace('== end\n', AGE + '== end\n')
 KEEP = REAL['rocky-keep']
 GOOD = dict({k: v for k, v in REAL.items() if k != 'f3-dataset'}, f3=F3_TXT)
 FIX = None

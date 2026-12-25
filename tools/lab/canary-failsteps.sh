@@ -279,6 +279,7 @@ recorded() {
 # known, or that the host kept from being made, gets none: INCONCLUSIVE, not FAIL.
 failure_made() {
 	local rc=0
+	ev_begin "$FN" || return 1
 	jline "intent $FN" || { say "STOP $FN: $E/journal does not take its line; nothing was begun"; return 1; }
 	"body_$FN" || rc=$?
 	if [ "$rc" = 0 ] && [ -n "$FAILED_BY" ]; then rc=1; fi
@@ -287,6 +288,7 @@ failure_made() {
 	elif [ "$rc" != 4 ] && [ -n "$BEGAN" ] && [ -z "$NOT_MADE" ]; then
 		recorded false || true
 	fi
+	ev_end "$FN" "$rc" || true
 	jline "result $FN rc=$rc" || { say "STOP $FN: $E/journal does not take its result"; return 1; }
 	return "$rc"
 }
@@ -403,7 +405,7 @@ rocky_may_stop() {
 	rd f3-before '^== end$' f3_first_read || { say "NOT TRUE f3 was read: $RD_WHY"; return 1; }
 	f=$RD
 	only_rocky_runs "$f" || { say "NOT TRUE only Rocky runs on f3"; bad=1; }
-	for why in b10_swap b10_room; do why=$("$why" "$f") || { say "NOT TRUE Rocky could be started again: $why"; bad=1; }; done
+	for why in b10_swap b10_arc b10_room; do why=$("$why" "$f") || { say "NOT TRUE Rocky could be started again: $why"; bad=1; }; done
 	return "$bad"
 }
 
@@ -475,6 +477,8 @@ rocky_leaves() {
 	cstep F3-daemon-stop '^DAEMON down$' daemon_down || return
 	# Minutes may have passed: everything is read once more right before the stop.
 	rocky_may_stop && unpinned || { not_good "Rocky may not be stopped now (above): it was NOT stopped"; return 1; }
+	# The kernel's log of this boot is the evidence's, and may be gone after the start.
+	kernel_take 1-before-F3 || { not_good "the kernel's log on Rocky was not read (above): it was NOT stopped"; return 1; }
 	jline "rocky-before boot=$BOOT0 kernel=$KERNEL0" || return 1
 	cstep rocky-stopped '^ROCKY stopped$' do_rocky_stop
 }
@@ -500,14 +504,10 @@ daemon_again() {
 }
 
 client_again() {
-	local end left
 	cstep F3-ns-up '^PASS ns-up' client ns-up --py-sha "${WANT[nfs7-client.py]}" --apply || return
 	cstep F3-mount '^PASS mount ' client mount --mnt a --profile p2 --apply || return
 	fact mounted true
-	end=$(sed -n 's/^[^ ]* watching end=\([0-9][0-9]*\)$/\1/p' "$E/journal" | tail -n 1)
-	left=$((end - 3600 - $(date +%s))) # an hour before the watcher's end is the clean end's
-	[ "$left" -ge "$PACE" ] || left=$PACE
-	cstep F3-load-start '^PASS start' load start --resume --pace "$PACE" --max-seconds "$left" --py-sha "${WANT[canary-client.py]}" --apply
+	cstep F3-load-start '^PASS start' load start --resume --pace "$PACE" --max-seconds "$(load_seconds)" --py-sha "${WANT[canary-client.py]}" --apply
 }
 
 body_F3() {
@@ -653,16 +653,17 @@ fail_end() {
 
 # --- cleanup's part on Rocky --------------------------------------------------------------------------
 
-# undo_client: a canary with a planned failure has a workload and a mount. They
+# undo_client: a canary with a smoke, a workload or a planned failure has mounts. They
 # end first: the workload after its round, one normal unmount, the namespace.
 undo_client() {
-	named 'F[123]' || return 0
+	client_used || return 0
 	rd link '^== end$' f3_fail link || { say "$RD_WHY"; return 1; }
 	[ "$(link_field GUARD)" = no ] || { say "the guard of F2's link still runs on f3 (at most some minutes): then cleanup again"; return 1; }
 	case $(link_field LINK) in UP | ABSENT) ;; *) cstep undo-link '^PASS up$' f3_fail up --apply || return ;; esac
 	cstep undo-load '^PASS stop' load stop --apply || return
-	rd client-status '' client status || { say "$RD_WHY"; return 1; }
-	! grep -q '^MOUNT ' "$RD" || cstep undo-umount '^PASS umount ' client umount --mnt a --apply || return
+	undo_mounts || return
+	# As far as it comes: a canary that ended early has marks and lines in it too.
+	! named load-mark || [ -f "$E/client/kernel.log" ] || kernel_home || say "the kernel's log did not come home (above)"
 	cstep undo-ns-down '^(PASS ns-down|no live holder)$' client ns-down --apply || return
 	records_home
 }
@@ -684,7 +685,7 @@ ROCKY_RUN_FILES=(client.journal client.log holder.pid holder.log)
 client_files() {
 	local r=hfs-nfs7-$RUN n names=()
 	CLIENT_LINES=()
-	named 'F[123]' || return 0
+	client_used || return 0
 	for n in "${ROCKY_RUN_FILES[@]}"; do names+=("$r/$n"); done
 	fetch rocky "${names[@]}" "$r/workload/*" || return 1
 	for n in "$E/home/rocky/$r/workload"/*; do
@@ -693,5 +694,5 @@ client_files() {
 		CLIENT_LINES+=("unlink $r/workload/${n##*/} $(home_sum rocky "$r/workload/${n##*/}")")
 	done
 	for n in "${ROCKY_RUN_FILES[@]}"; do CLIENT_LINES+=("unlink $r/$n $(home_sum rocky "$r/$n")"); done
-	CLIENT_LINES+=("rmdir $r/workload" "rmdir $r/mnt-a")
+	CLIENT_LINES+=("rmdir $r/workload" "rmdir $r/mnt-b" "rmdir $r/mnt-a")
 }
