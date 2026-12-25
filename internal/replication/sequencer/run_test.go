@@ -507,7 +507,7 @@ func TestRunsAreDisabled(t *testing.T) {
 // caller must give it. Alone, the order without a Machine, is the simulator's and the tests'.
 func TestNoProductionPathAllowsRuns(t *testing.T) {
 	root := filepath.Join("..", "..", "..")
-	uses := regexp.MustCompile(`\.allowRuns\(|\bOrder:\s|(cfg|[cC]onfig)\.Order\s*=[^=]|NewPlacedStreams\(|\.SubmitRun\(|\bOneOrder:\s|NewOneOrder\(|\.PartnerSays\(|\bPartners\b|\.phases\.Share\(|\bOrderKnown\{|NewAlone\(`)
+	uses := regexp.MustCompile(`\.allowRuns\(|\bOrder:\s|(cfg|[cC]onfig)\.Order\s*=[^=]|NewPlacedStreams\(|\.SubmitRun\(|\bOneOrder:\s|NewOneOrder\(|\.PartnerSays\(|\bPartners\b|\.phases\.Share\(|\bOrderKnown\{|NewAlone\(|\bnewJoined\(`)
 	files := 0
 	var found []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -539,7 +539,7 @@ func TestNoProductionPathAllowsRuns(t *testing.T) {
 		// The service, which no daemon builds, passes on what its caller must give it.
 		"internal/fsservice/transaction_service.go: streams := origintxn.NewPlacedStreams(c.Authority.Sequencer, c.Journals, c.Place)",
 		"internal/fsservice/transaction_service.go: seq, err := chain(origintxn.Config{Authority: c.Authority, Streams: streams, Journals: c.Journals, Baseline: c.Baseline, Planner: planner, Domains: domains, Order: c.Order, Gate: c.Room})",
-		"internal/journal/record/normal_order_control.go: return OrderKnown{}", // what B's word looks like
+		"internal/journal/record/normal_order_control.go: return OrderKnown{}",                             // what B's word looks like
 		"internal/origintxn/alone.go: order, err := memory.NewOneOrder(self, o.authority, baseline, head)", // of Alone.Share
 		"internal/origintxn/order.go: turn, err := s.cfg.Order.SubmitRun(r.request)",
 		"internal/origintxn/partner.go: type Partners struct {", // nobody has one, so nobody calls its New, where the rest is
@@ -549,6 +549,7 @@ func TestNoProductionPathAllowsRuns(t *testing.T) {
 		// The wire of slice 4d-2; nobody makes an orderwire.End.
 		"internal/replication/orderwire/orderwire.go: return s.Control(ctx, record.OrderKnown{Order: k.Order, Last: k.Last, Lost: k.Lost})",
 		"internal/replication/orderwire/orderwire.go: if err := e.c.Machine.PartnerSays(origintxn.OrderKnown{Authority: e.hash, Launch: from, Order: p.Order, Last: p.Last, Lost: p.Lost}); err != nil || !fresh {",
+		"internal/replication/sequencer/joined.go: if err := m.allowRuns(ctx, in); err != nil {", // of newJoined, which nobody calls
 		"internal/replication/simtest/txn.go: order, err := origintxn.NewAlone(w.Closure, 0)",
 		"internal/replication/simtest/txn.go: streams[n] = origintxn.NewPlacedStreams(w.launches[n], w.journal, order.Place)",
 		"internal/replication/simtest/txn.go: Baseline: baseline, Planner: w.store, Domains: config, Bug: bug, Order: order, Gate: order})"}

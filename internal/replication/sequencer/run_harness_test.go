@@ -8,11 +8,13 @@ import (
 	"slices"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/origintxn"
+	"git.buetow.org/homelabfs/internal/replication/memory"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 )
 
@@ -145,6 +147,7 @@ type mixed struct {
 	org       map[record.Launch]*origintxn.Origin
 	ledgers   map[record.UUID]*roomLedger
 	fullA     *fullable
+	orders    map[record.Launch]*memory.OneOrder
 	gate      *gate
 	plans     *renames
 	counted   *editedPlanner // of newSeen
@@ -170,9 +173,39 @@ const mixedBase = 40 // what an old chain resolved, in the tests of a successor'
 
 func newMixed(t *testing.T) *mixed {
 	t.Helper()
-	return newMixedWith(t, func(m *sequencer.Machine, ledgers map[record.UUID]sequencer.Ledger) error {
+	x := newMixedWith(t, func(m *sequencer.Machine, ledgers map[record.UUID]sequencer.Ledger) error {
 		return m.AllowRuns(t, ledgers, mixedBase)
 	})
+	x.share()
+	return x
+}
+
+// share gives both nodes their real ordinary role, and one order for it and the phase role.
+func (x *mixed) share() {
+	x.t.Helper()
+	x.real, x.orders = map[record.Launch]*memory.Recipient{}, map[record.Launch]*memory.OneOrder{}
+	base := record.Hash(sha256.Sum256([]byte("baseline")))
+	for l, head := range map[record.Launch]func() *record.SelectedRef{launchA: func() *record.SelectedRef { return x.machine.Last() }, launchB: nil} {
+		order, err := memory.NewOneOrder(l, x.authority, base, head)
+		if err != nil {
+			x.t.Fatal(err)
+		}
+		x.orders[l] = order
+		x.sharePhases(l)
+		r := admission.Resources{Bytes: 64 << 20, Operations: 4096, OwnerRAM: 64 << 20, Dependencies: 64 << 20}
+		if x.real[l], err = memory.New(memory.Config{Self: l, Authority: x.authority, Baseline: base, Limits: admission.Limits{Global: r, PerPeer: r, PerVolume: r}, Stream: mStream{x.fixture, l}, OneOrder: order}); err != nil {
+			x.t.Fatal(err)
+		}
+	}
+	x.learn = x.orders[launchB].Learn
+}
+
+// sharePhases gives the node's order to its phase role, also to one that was made again.
+func (x *mixed) sharePhases(l record.Launch) {
+	x.t.Helper()
+	if err := x.mem[l].Share(x.orders[l], sha256.Sum256([]byte("baseline"))); err != nil {
+		x.t.Fatal(err)
+	}
 }
 
 func newMixedWith(t *testing.T, enable func(*sequencer.Machine, map[record.UUID]sequencer.Ledger) error, full ...*fullable) *mixed {

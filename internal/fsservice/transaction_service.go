@@ -802,6 +802,10 @@ func refusedCode(err error) fsapi.TransactionCode {
 	return fsapi.TransactionIO
 }
 
+// Frames is A's retained chain for the view's verifier. It is read inside the view's calls,
+// so under TransactionConfig.Lock.
+func (s *TransactionService) Frames() record.TxnFrames { return s.seq }
+
 // Advance goes on after the Order moved: a run got its turn or was refused.
 func (s *TransactionService) Advance() {
 	s.mu.Lock()

@@ -290,14 +290,25 @@ func (w *crashWorld) tryInstall(a record.NormalAuthority, r *origintxn.Recovered
 		}
 		ledgers[v] = roomyLedger{l}
 	}
-	var err error
-	if w.machine, err = sequencer.New(sequencer.Config{Authority: a, Closure: "closure", Stream: w.journal(n.launch.Node, volume), Baseline: w.baseline,
-		Planner: w.f.planner, View: headView{w.f.view}, Verifier: allow{}, Ledger: ledgers[volume], Frames: w.f.flaky, Network: w.f.net, Budget: w.f.budget}); err != nil {
+	_, err := sequencer.NewJoined(w.t, sequencer.Config{Authority: a, Closure: "closure", Stream: w.journal(n.launch.Node, volume), Baseline: w.baseline,
+		Planner: w.f.planner, View: headView{w.f.view}, Verifier: allow{}, Ledger: ledgers[volume], Frames: w.f.flaky, Network: w.f.net, Budget: w.f.budget}, sequencer.RunInputs{Ledgers: map[record.UUID]sequencer.Ledger{second: ledgers[second]}, Base: w.base, Certificates: n, Stop: func(map[record.UUID]uint64) {}, Now: time.Now},
+		func(m *sequencer.Machine) error {
+			w.machine = m
+			return w.over(a, r, n, b)
+		})
+	if err != nil {
 		return err
 	}
-	if err := w.machine.AllowRunsWith(w.t, sequencer.RunInputs{Ledgers: map[record.UUID]sequencer.Ledger{second: ledgers[second]}, Base: w.base, Certificates: n, Stop: func(map[record.UUID]uint64) {}, Now: time.Now}); err != nil {
-		return err
+	for _, x := range w.nodes {
+		if x != n && !x.down {
+			w.connect(n, x)
+		}
 	}
+	return nil
+}
+
+// over builds what goes over the Machine: the roles of A and B, each node's End and the engine.
+func (w *crashWorld) over(a record.NormalAuthority, r *origintxn.Recovered, n, b *crashNode) error {
 	order, err := memory.NewOneOrder(n.launch, a, w.baseline, w.machine.Last)
 	if err != nil {
 		return err
@@ -336,15 +347,7 @@ func (w *crashWorld) tryInstall(a record.NormalAuthority, r *origintxn.Recovered
 		}
 		w.seq, err = origintxn.NewSuccessor(cfg, r)
 	}
-	if err != nil {
-		return err
-	}
-	for _, x := range w.nodes {
-		if x != n && !x.down {
-			w.connect(n, x)
-		}
-	}
-	return nil
+	return err
 }
 
 // Certificate reads A's own journal back.
