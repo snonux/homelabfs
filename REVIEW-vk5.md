@@ -4,7 +4,7 @@
 > `06-watcher.md`, the heartbeat in `nfs7-serve.sh`, and the cures of E8 to E15 in `canary_eval.py`. **Read it** before the driver
 > starts the watcher and before the rehearsal (CN9). **Sections:** verdict, conditions, details, the author's list, E8 to E15, what ran;
 > then the **second look** at `d7a67067`, X1 to X10; then the **last look** at `19cc6415`,
-> which has the conditions that are open: Y1 to Y7.
+> Y1 to Y7; then **one more look** at `70cd6a65`, which has the conditions that are open: Z1 to Z5.
 
 ## Verdict: PASS with conditions
 
@@ -327,3 +327,78 @@ this branch. Cure: let the trap only note the signal while the lock is made and 
 - On btrfs, as root and as nobody: that file three times each, and the 22 tests of the second look: green.
 - No conflict with `origin/main` (`9f30847e`), which the branch does not contain yet.
 - Not run, as you asked: the author's tests and the quick set. Also not run: the full suite, a FreeBSD, any lab host. "By reading" has no test.
+
+# One more look: `70cd6a65`
+
+## Verdict: PASS with conditions, none before the merge
+
+**The proof is as strict as before about which process it is.** Y1 to Y7 are cured as I reported them. But the dead-man can still refuse all beside a
+living daemon and send SIGQUIT to a healthy one. The proof is not at fault: **`alive`** is, the question that is asked before it. `main` has that already, so the merge makes
+nothing worse.
+
+| # | What | Due |
+|---|---|---|
+| Z1 | `alive` takes "no answer" for "no daemon" | before the first run on f3 |
+| Z2 | On a full disk, SIGQUIT to a daemon that failed the volume as asked | before the first run on f3 |
+| Z3 | A start written down by a slow `ps` is wrong, and then no proof ever passes | before the first run on f3 |
+| Z4 | The launch's time is read once: a planned restart becomes refuse-all | before the first run on f3 |
+| Z5 | The count of tries outlives a heartbeat: up to 11 looks of silence | before the rehearsal |
+
+Each has a test marked `expectedFailure`.
+
+## Your questions
+
+**Is the proof as strict?** Yes.
+- **The launch's window:** used only if `server.since` is missing or has no byte in it. One with a wrong number, a word or an empty line refuses. The window is from 2 s before the launch to 18 s
+  after; 3 s before, 19 s after or 600 s after is refused, and so is any `launched.since` that is not one number. Jail, user and command line stay. By reading:
+  under `guestgate-f3.sh` it is 101 s wide, as `READY_S` is 100 there; harmless, for the jail and the command line name this one daemon.
+- **The two readings around `ps`:** they widen the start by just the time that `ps` took. At 10 s, what is 3 s outside is refused, on both sides. 30 s passes, 31 s does not, and neither does a time that goes back.
+
+**Does the dead-man stop asking in silence?** No. Without a proof for 6 s of its short looks it asked on, wrote it down again, set no mark, and sent one SIGUSR1 when the proof was back. Z5 is a small rest.
+
+**Does it fire twice?** Not in anything I tried.
+
+**Refuse-all beside a living daemon, SIGQUIT to a healthy one?** Yes, both: Z1 and Z2.
+
+**Does a stop or release end its tries?** Yes, and so does a heartbeat. A stop that is itself refused for want of a proof does not end them, which is right.
+
+**`kill9`:** cured. Both the check before the journal and the signal need the proof. Read, not tried again: the author has tests.
+
+**May `unlaunch` remove a directory in which something was started?** No. `current` names the lifetime before `daemon(8)` runs, and `unlaunch` is called only before that. It removes its own three
+files and then only an empty directory. A directory with either PID file is not touched; one with other files keeps them, and a later start uses it.
+
+**The noted signal:** cured. By reading, no way is left to a lock without a PID by a signal that can be caught.
+
+## The conditions
+
+**Z1.** `alive` is false when `ps` fails, as when the daemon is gone. With one `ps` that failed, at the
+- first question of the dead-man: harmless;
+- second: "no daemon", and **refuse-all was launched beside the living daemon**. `current` leaves it: the volume is not failed, and no tool finds the daemon;
+- third, in `signal_daemon`: the refusal is taken for a daemon that hangs: **SIGQUIT to a healthy daemon**, then refuse-all;
+- first question of a plain `stop`: "no live lifetime", rc 1, but `deadman.stop` is written: the daemon lives without a guard.
+
+The same comes from `server.pid` that could not be written: `stop --restart` launched refuse-all over the new daemon. Cure:
+- `alive` needs three answers. As in the proof, `ps` must show the asking shell too; if not, it is "not known". The dead-man then looks again at the next tick, and an action refuses.
+- Before any refuse-all that follows "no daemon": the port must be free. A dead daemon does not listen.
+- `stop` writes `deadman.stop` only after rc 0.
+
+**Z2.** `signal_daemon` sends SIGUSR1 and then writes `result ... rc=0` into the journal. On a full disk that fails, so the dead-man reads "refused": no grace, no question to
+`nfs-status`, and SIGQUIT to a daemon that has just failed the volume and answers. Refuse-all cannot start on such a disk, so nobody answers the mount. Cure: after `send`, nothing may change the exit status.
+
+**Z3.** `record_since` reads the time since boot after `ps` only. With 5 s between the age and that reading, the start is written 5 s late. Every later proof is refused, for good, and `launched.since` is not asked, because there
+is a number. The watcher's `proc` does the same for `daemon.seen`: its own signal was refused in all 12 tries. Cure: read the time before and after, and keep the start only if the two differ by at most 1 s; else read again. If no try is
+good, write nothing in `nfs7-serve.sh`: the launch's window then does it.
+
+**Z4.** `launch_names` reads the time since boot once. When that failed in `stop --restart`, the old daemon was already stopped, and refuse-all took its place: the canary is over. Cure: up to five readings, as
+for the start.
+
+**Z5.** `TRIES` is not set back when a heartbeat comes again. The next time, `no heartbeat` is not written, and the first word on a missing proof can come 11 looks late (55 s). Cure: `TRIES=0` when the heartbeat is
+fresh, and with a new lifetime.
+
+## What ran
+
+- `vk5-review-4-tests` on top of `70cd6a65`: `tools/lab/test_canary_watch_review4.py`, 19 tests, 9 marked `expectedFailure`; with the marks off each fails for the reason given here. No other file changed.
+- On btrfs, as root and as nobody, twice each: green.
+- No conflict with `origin/main` as fetched for this look.
+- Not run, as you asked: the author's tests, the quick set, the FreeBSD script. Also not run: the full suite, any lab host.
+- In the tests the fake refuse-all server starts although the port is in use. On f3 `daemon -r` would try again until the port is free; `current` has left the living daemon all the same.
