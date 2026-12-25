@@ -488,17 +488,14 @@ func TestReviewT66gTheWayOutOfAnUncertainGrant(t *testing.T) {
 	}
 }
 
-// Beside finding 52: a B with rights builds its roles for runs. Their acceptances are frames of B itself, it sent them
-// to A, and they are in its RAM only. D4 at B says that nothing was pending, and C2 does not know them.
+// Finding 56: the acceptances of B's roles for runs are frames of B itself, it sent them to A, and they
+// are in its RAM only. The ledger does not know them and says that nothing was pending. So until slice
+// 6f-2 (C56) a B with these roles gets no rights, and nobody can ask it for a D4 (C53).
 func TestReviewT66gShowsAcceptancesOfBThatD4DoesNotName(t *testing.T) {
-	r := newRunWorldWith(t, 8500, func(role int, c *RoleConfig) {
-		if role == roleB {
-			withRights(c)
-		}
-	})
+	r := newRunWorldWith(t, 8500, func(int, *RoleConfig) {})
 	b := r.nodes[roleB]
 	if !b.r.Installed() || b.r.roles.order.end.Load() == nil {
-		t.Fatal("finding 52 is closed: B has no roles for runs; take this test out")
+		t.Fatal("B has no roles for runs")
 	}
 	var mu sync.Mutex
 	var sent []record.NormalRef
@@ -514,7 +511,6 @@ func TestReviewT66gShowsAcceptancesOfBThatD4DoesNotName(t *testing.T) {
 	if out := answered(r, r.rename(1, "one", "two")); out.State != fsapi.Committed {
 		t.Fatalf("%+v", out)
 	}
-	stopAndDrainB(t, b.r)
 	journals := b.r.roles.cfg.Journals.(*SharedJournals)
 	ledger := streamLedger{journals, r.authority, b.launch.Node, b.r.roles.cfg.Journal}
 	frames, ram, err := ledger.Preserve(t.Context())
@@ -535,13 +531,8 @@ func TestReviewT66gShowsAcceptancesOfBThatD4DoesNotName(t *testing.T) {
 		t.Fatalf("D4 says %d and %d frames; turn this test round", ram, len(frames))
 	}
 	t.Logf("%d frames of B in RAM only", len(sent))
-}
-
-func stopAndDrainB(t *testing.T, r *Replication) {
-	t.Helper()
-	p := rightOf(t, r, fence.PartnerMemory)
-	p.Stop()
-	if err := p.Drain(t.Context()); err != nil {
-		t.Fatal(err)
+	giveRights(b.r)
+	if err := b.r.Install(r.authority); !errors.Is(err, errRunsWithoutRights) || b.r.Installed() {
+		t.Fatalf("a B with these roles and rights: %v", err)
 	}
 }
