@@ -127,3 +127,9 @@ A *cut* is a slot with the certificate that selected it. A reader learns one fro
    - *V1, open. Due before a Replication with runs can be given a second volume.* The look of an install skips
      the volumes of other closures. After transactions alone, an authority of this closure that names another
      volume passes the look as a first one; only the committed store refuses it (`STALE`).
+10. **Condition of the review of 4d-4f** (PASS with a condition, 2026-12-25; part 3 of the same review; its tests
+    are `review_4d4f_look_test.go`). N1 and V1 stay open.
+    - *T1, open. Due before a daemon builds a cache domain for runs.* A transaction waits for a domain's word
+      for up to the limit (one second if none is given) with A's stream lock, so every write of A waits with it.
+      A domain that is slow, not silent, costs that again for each transaction that comes after its late answer.
+      The limit is chosen there, or the domain is asked before the stream lock is taken.
