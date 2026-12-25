@@ -52,10 +52,11 @@ func TestReviewT66i5aServedIsToldToTheControllerOnly(t *testing.T) {
 	}
 }
 
-// Finding 84. The log says that lines were left out, and with their number: but at the first of them, so it says
-// one. The others are told only if the same node is refused again after the minute. One that asks 200 times under
-// other names and goes away leaves "left out=1" for good.
-func TestReviewT66i5aShowsTheNumberThatIsLeftOut(t *testing.T) {
+// Finding 84, cured with C86 and turned round. The log says that lines were left out at the first of them, so its
+// number is one. The others are told only if the same node is refused again after the minute. One that asks 200
+// times under other names and goes away leaves that one line for good: so the line says that the number is what
+// was left out so far, that there may be more, and when they are told.
+func TestReviewT66i5aTheNumberIsWhatWasLeftOutSoFar(t *testing.T) {
 	_, _, door := behindDoor(t, noEmergency)
 	s, w := sessionsOf(t, door)
 	r := under(t, requestTo(t, StepGate, launch(nodeA, life1)))
@@ -67,7 +68,10 @@ func TestReviewT66i5aShowsTheNumberThatIsLeftOut(t *testing.T) {
 	}
 	told := 0
 	for _, l := range w.lines() {
-		if _, n, is := strings.Cut(l, `"left out"=`); is {
+		if _, n, is := strings.Cut(l, `"left out so far"=`); is {
+			if !strings.Contains(l, "there may be more than this number, and they are told only if it is refused again after a minute") {
+				t.Fatalf("it reads as if that were all: %s", l)
+			}
 			left, err := strconv.Atoi(strings.TrimSpace(n))
 			if err != nil {
 				t.Fatal(err)
@@ -76,7 +80,7 @@ func TestReviewT66i5aShowsTheNumberThatIsLeftOut(t *testing.T) {
 		}
 	}
 	if told != 1 {
-		t.Fatalf("CURED? %d of %d are told: turn this test round", told, asks-maxSaid)
+		t.Fatalf("%d of %d are told at once", told, asks-maxSaid)
 	}
 	// What brings the rest out: a refusal of the same node a minute later.
 	_, left := s.saysNow(record.Launch{Node: id(nodeC)}, "x", time.Now().Add(2*sayAgain))
