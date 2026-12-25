@@ -202,7 +202,7 @@ func newFixtureWith(t *testing.T, snapshot storage.Snapshot, limits logicalview.
 }
 
 // newFixtureUnder does it for another authority, whose first volume is the snapshot's.
-func newFixtureUnder(t *testing.T, authority record.NormalAuthority, snapshot storage.Snapshot, limits logicalview.Limits) *fixture {
+func newFixtureUnder(t *testing.T, authority record.NormalAuthority, snapshot storage.Snapshot, limits logicalview.Limits, domains ...logicalview.Domain) *fixture {
 	t.Helper()
 	f := &fixture{t: t, authority: authority, frames: sequencer.NewFrameStore(), ledger: &ledger{}, net: &network{}, origins: map[record.UUID]*origin{}}
 	f.flaky = &flakyFrames{FrameStore: f.frames}
@@ -219,7 +219,7 @@ func newFixtureUnder(t *testing.T, authority record.NormalAuthority, snapshot st
 		t.Fatal(err)
 	}
 	f.view, err = logicalview.New(t.Context(), logicalview.Config{Authority: f.authority, Generation: uid(40), Baseline: []storage.Snapshot{snapshot}, Budget: budget, Verifier: verifier,
-		Limits: limits})
+		Limits: limits, Domains: domains})
 	if err != nil {
 		t.Fatal(err)
 	}

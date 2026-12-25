@@ -236,6 +236,7 @@ An honest origin cannot send another one: its own stream has one frame per numbe
 - A last frame of *full length* with wrong bytes, and damage in the middle, refuse the whole copy, also the whole frames before
   it (W2). A disk that makes the length durable before the data ends most power losses within a write so: in the review all 127
   block patterns of one frame with full length and wrong bytes were refused. The same holds for a seal of 80 bytes. Only a checkpoint or O could tell it from damage of a confirmed frame.
+  On ZFS a power cut does not make such a tail (by reasoning, [not measured](../spec/Checkpoints-W3-daemon-retention.md#a-torn-earlier-journal)).
 - A copy that was resynced and has no frame yet, and the copy of an origin that left, are not repaired.
 
 **Tests.** `receiver/cut_test.go` and `cut_seal_test.go`: a cut at every byte of the frame and of the seal, a power loss at every step

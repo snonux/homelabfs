@@ -48,12 +48,16 @@ type CertificateStop struct {
 }
 
 // Stop returns the function for the Machine whose streams of each volume stream gives. A
-// later Machine of another authority has other streams and does not end these.
-func (c *CertificateStop) Stop(stream func(volume record.UUID) record.OriginStream) func(map[record.UUID]uint64) {
-	mine := map[record.OriginStream]uint64{}
-	return func(first map[record.UUID]uint64) {
+// later Machine of another authority has other streams and does not end these. release drops
+// what the Machine left, when its role is released; nothing it says afterwards counts.
+func (c *CertificateStop) Stop(stream func(volume record.UUID) record.OriginStream) (set func(map[record.UUID]uint64), release func()) {
+	mine, released := map[record.OriginStream]uint64{}, false
+	set = func(first map[record.UUID]uint64) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
+		if released {
+			return
+		}
 		if c.from == nil {
 			c.from = map[record.OriginStream]uint64{}
 		}
@@ -65,6 +69,12 @@ func (c *CertificateStop) Stop(stream func(volume record.UUID) record.OriginStre
 			mine[stream(v)] = n
 		}
 		maps.Copy(c.from, mine)
+	}
+	return set, func() {
+		set(nil)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		released = true
 	}
 }
 

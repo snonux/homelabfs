@@ -65,6 +65,7 @@ type crashWorld struct {
 	highest  uint64   // generation
 	limits   segment.OriginLimits
 	gates    func() (origintxn.Gate, error) // nil: one that takes all
+	domains  []logicalview.Domain           // of A's view
 	gate     origintxn.Gate
 	now      func() time.Time
 	served   *crashService // A's service in place of the bare engine, or nil
@@ -305,7 +306,7 @@ func (w *crashWorld) tryInstall(a record.NormalAuthority, r *origintxn.Recovered
 	alone, snapshot := a, baseline()
 	alone.Volumes = a.Volumes[:1]
 	snapshot.Image.Position.Epoch = a.Volumes[0].Epoch
-	w.f = newFixtureUnder(w.t, alone, snapshot, limits)
+	w.f = newFixtureUnder(w.t, alone, snapshot, limits, w.domains...)
 	n, b := w.node(a.Sequencer), w.node(a.OwnerPartner)
 	var view sequencer.View = headView{w.f.view}
 	if w.served != nil {

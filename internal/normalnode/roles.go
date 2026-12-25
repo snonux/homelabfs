@@ -82,6 +82,9 @@ type RoleConfig struct {
 	// holds lets A's memory role release published slots (client_release.go); only
 	// ClientOptions.Retirement sets it. Nil, the role holds everything.
 	holds holdsFunc
+	// runs joins phase slots and ordinary writes in one order (run_roles.go). Nil, always
+	// but in tests: none of that is built, and every byte and its order are as without it.
+	runs *runsConfig
 }
 
 // Committed supplies A's committed state as a verified baseline snapshot.
@@ -135,7 +138,7 @@ func (c RoleConfig) check() error {
 	if c.Committed == nil || c.Journals == nil || !c.Journal.Valid() || !c.PermissionView.Valid() || c.Budget == nil || c.Limits == (logicalview.Limits{}) {
 		return fmt.Errorf("normalnode: incomplete role configuration")
 	}
-	return nil
+	return c.runs.check(c.Carrier)
 }
 
 // baselineHash is the closure baseline hash every grant and M's acceptance
@@ -171,6 +174,9 @@ type roleState struct {
 	gone    bool                 // a released view had published: build refuses for good (errGone)
 	spent   map[record.Hash]bool // authorities whose released Machine gave out a slot (errSpent)
 	origin  *boundOrigin
+
+	order    *orderParts // of the Replication
+	partners KeptPartners
 }
 
 // boundOrigin is this node's origin for one installed authority, bound to

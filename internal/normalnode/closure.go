@@ -48,6 +48,7 @@ type closure struct {
 	clients        bool // the client path: REQUESTs reach the Machine
 	ended          endedSessions
 	hold           slotHold
+	runs           *closureRuns            // the one order of writes and transactions, or nil
 	full           admissionFull           // requests denied because budget had no room
 	wish           atomic.Pointer[cutWish] // the checkpoint producer waits for a cut (client_checkpoint.go)
 }
@@ -94,6 +95,9 @@ func (s *roleState) build(ctx context.Context, a record.NormalAuthority) (*closu
 	}
 	c := &closure{hash: hash, frames: sequencer.NewFrameStore(), carrier: s.carrier(), clients: s.cfg.planner != nil}
 	c.budget = s.cfg.Budget // one budget for the view and the Machine
+	if s.cfg.runs != nil {
+		c.runs = &closureRuns{partner: a.OwnerPartner, carrier: s.cfg.Carrier.(orderCarrier)}
+	}
 	baseline, err := s.view(ctx, a, c)
 	if err == nil {
 		err = s.stream(ctx, a, c)
@@ -108,20 +112,23 @@ func (s *roleState) build(ctx context.Context, a record.NormalAuthority) (*closu
 	return c, nil
 }
 
-// view builds the committed view over A's captured baseline and its planner.
-func (s *roleState) view(ctx context.Context, a record.NormalAuthority, c *closure) (record.Hash, error) {
-	var snapshot storage.Snapshot
-	var limits storage.Limits
-	var err error
+// baseline captures this node's committed state, and names it.
+func (s *roleState) baseline(ctx context.Context, a record.NormalAuthority) (snapshot storage.Snapshot, limits storage.Limits, hash record.Hash, err error) {
 	if ac, ok := s.cfg.Committed.(AuthorityCommitted); ok {
 		snapshot, limits, err = ac.BaselineFor(ctx, a)
 	} else {
 		snapshot, limits, err = s.cfg.Committed.Baseline(ctx)
 	}
 	if err != nil {
-		return record.Hash{}, fmt.Errorf("normalnode: committed baseline: %w", err)
+		return snapshot, limits, hash, fmt.Errorf("normalnode: committed baseline: %w", err)
 	}
-	baseline, err := baselineHash(snapshot, limits)
+	hash, err = baselineHash(snapshot, limits)
+	return snapshot, limits, hash, err
+}
+
+// view builds the committed view over A's captured baseline and its planner.
+func (s *roleState) view(ctx context.Context, a record.NormalAuthority, c *closure) (record.Hash, error) {
+	snapshot, _, baseline, err := s.baseline(ctx, a)
 	if err != nil {
 		return record.Hash{}, err
 	}
@@ -130,7 +137,7 @@ func (s *roleState) view(ctx context.Context, a record.NormalAuthority, c *closu
 		c.trust = &retireTrust{inner: trust}
 		trust = c.trust
 	}
-	if c.verifier, err = verify.New(verify.Config{Authority: a, Frames: c.frames, Delegate: trust}); err != nil {
+	if c.verifier, err = verify.New(verify.Config{Authority: a, Frames: c.frames, Delegate: trust, Transactions: c.runs.verifies()}); err != nil {
 		return record.Hash{}, err
 	}
 	var generation fsapi.UUID
@@ -160,6 +167,11 @@ func (s *roleState) stream(ctx context.Context, a record.NormalAuthority, c *clo
 	if c.serial, err = serialOver(stream, next, c.source); err != nil {
 		return err
 	}
+	if c.runs != nil {
+		if err = s.reserve(ctx, a, c); err != nil {
+			return err
+		}
+	}
 	if err = c.reserveAnswers(a); err != nil {
 		return err
 	}
@@ -181,13 +193,21 @@ func (s *roleState) sequencer(a record.NormalAuthority, c *closure, baseline rec
 	if c.trust != nil {
 		view.later = func() bool { return s.makesRoom(c) }
 	}
-	c.machine, err = sequencer.New(sequencer.Config{Authority: a, Closure: hex.EncodeToString(a.Closure[:]), Stream: c.serial.Stream(), Baseline: baseline,
-		Planner: planner, View: view, Verifier: c.verifier, Ledger: c.serial.Ledger(), Frames: c.frames, Network: c.published, Budget: c.budget, Exact: c.clients})
+	config := sequencer.Config{Authority: a, Closure: hex.EncodeToString(a.Closure[:]), Stream: c.serial.Stream(), Baseline: baseline,
+		Planner: planner, View: view, Verifier: c.verifier, Ledger: c.serial.Ledger(), Frames: c.frames, Network: c.published, Budget: c.budget, Exact: c.clients}
+	if c.runs != nil {
+		err = s.machineWithRuns(a, c, config)
+	} else {
+		c.machine, err = sequencer.New(config)
+	}
 	if err != nil {
 		return err
 	}
 	c.published.base, c.gaveRun = c.machine.Base, func() bool { return c.machine.GaveRun() || c.machine.Unfinished() != nil }
 	m := memory.Config{Self: s.local, Authority: a, Baseline: baseline, Limits: s.memoryLimits(), Stream: memoryStream{c.serial, s.local}}
+	if c.runs != nil {
+		m.OneOrder = c.runs.order
+	}
 	if s.cfg.holds != nil {
 		c.copies = &ownCopies{self: s.local, holds: s.cfg.holds}
 		m.Coverage = c.copies
@@ -241,6 +261,7 @@ func (c *closure) pump(ctx context.Context, own record.UUID) (sequencer.Event, e
 		if e.Kind == sequencer.Idle || e.Kind == sequencer.Waiting {
 			return e, nil
 		}
+		c.runs.stepped()
 	}
 	return e, nil
 }
@@ -358,6 +379,7 @@ func (c *closure) release() bool {
 	if c == nil {
 		return true
 	}
+	c.runs.release() // before the lock, which it takes
 	if c.serial != nil {
 		c.serial.mu.Lock() // no Machine call or origin placement is running
 		defer c.serial.mu.Unlock()
@@ -410,6 +432,9 @@ func (s *roleState) reset(keep record.Hash) {
 	if s.closure != nil && (keep == (record.Hash{}) || s.closure.hash != keep) {
 		s.held = append(s.held, s.closure)
 		s.closure = nil
+	}
+	if s.closure == nil {
+		s.order.end.Store(nil)
 	}
 	kept := s.held[:0]
 	for _, c := range s.held {

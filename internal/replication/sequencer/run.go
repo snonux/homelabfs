@@ -423,6 +423,20 @@ func (t *turn) Err() error {
 	return ErrPoisoned
 }
 
+// Waits implements origintxn.Turn. A lost B comes first: with it the run does not begin,
+// whatever the gate says.
+func (t *turn) Waits(why error) {
+	if t.stuck() {
+		return
+	}
+	t.m.waitsFor(why)
+	if u := t.m.unfinished.Load(); u != nil {
+		next := *u
+		next.AtGate = why != nil
+		t.m.unfinished.Store(&next)
+	}
+}
+
 // Next implements origintxn.Turn.
 func (t *turn) Next() (record.OrderedSlot, *record.SelectedRef) {
 	serial := uint64(1)

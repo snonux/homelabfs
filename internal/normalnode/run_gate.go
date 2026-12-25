@@ -46,6 +46,13 @@ type RunGateConfig struct {
 // RunDomain is one cache domain's word before a transaction: Clean is nil only if the
 // domain has stopped new dirtying, and holds no dirty data, and stays so until the run
 // ends. It stopped and drained before the transaction was submitted.
+//
+// A successor's first run waits for it, and until that run is over A refuses every write.
+// So nobody can clean a domain then by writing through A: the node whose front end the
+// domain is does it alone. The front end stops, and gives up what it did not write, which
+// nobody was told is safe. A front end that holds nothing itself, as the NFS one, is clean
+// once it stopped; what its guest has comes later, as new writes. A mount whose kernel
+// keeps dirty pages must be unmounted there. Clean may not wait for A.
 type RunDomain struct {
 	Domain logicalview.Domain
 	Clean  func() error
@@ -101,7 +108,7 @@ func (g *RunGate) enter(r origintxn.RunRequest) error {
 		}
 		for _, d := range g.c.Domains {
 			if err := d.Clean(); err != nil {
-				return fmt.Errorf("cache domain %v: %w", d.Domain.ID, err)
+				return fmt.Errorf("cache domain %v is not clean; the node of its front end must stop it and give up what it did not write, or unmount it, and write nothing through A for that: %w", d.Domain.ID, err)
 			}
 		}
 	}
