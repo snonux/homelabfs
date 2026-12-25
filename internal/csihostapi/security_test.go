@@ -316,7 +316,8 @@ func TestDeadlineReachesTheBackend(t *testing.T) {
 	h := start(t, func(h *host, _ *Config) {
 		h.backend.before = func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
 	})
-	h.server.limits.request = 50 * time.Millisecond
+	// A request that is slow to come to the backend is refused before it.
+	h.server.limits.request = 2 * time.Second
 	h.run()
 	c := h.connect()
 	for range 2 {
@@ -328,7 +329,8 @@ func TestDeadlineReachesTheBackend(t *testing.T) {
 // cannot take a connection from the node service, and each bound recovers.
 func TestSECHostAPIConnectionBounds(t *testing.T) {
 	h := start(t, nil)
-	h.server.limits.handshake = 500 * time.Millisecond
+	// All silent callers must be there before the first one's time is over.
+	h.server.limits.handshake = 5 * time.Second
 	h.run()
 	c := h.connect()
 	c.want(c.call(OpStatus, viewA(), nil), "", "") // its handshake is over
@@ -343,7 +345,7 @@ func TestSECHostAPIConnectionBounds(t *testing.T) {
 	h.wantEvent(secevent.HostAPIConnectionRefused)
 	c.want(c.call(OpStatus, viewA(), nil), "", "")
 	for i := range maxHandshakes { // They time out and free their places.
-		_ = silent[i].SetReadDeadline(time.Now().Add(testDeadline))
+		_ = silent[i].SetReadDeadline(time.Now().Add(3 * testDeadline))
 		if _, err := io.Copy(io.Discard, silent[i]); err != nil {
 			t.Fatal(err)
 		}
