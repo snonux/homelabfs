@@ -21,6 +21,8 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/nfsbudget"
+	"git.buetow.org/homelabfs/internal/oldspace"
+	"git.buetow.org/homelabfs/internal/oldspace/oldspacetest"
 	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -212,6 +214,19 @@ func TestSmallFilesOnAFullDisk(t *testing.T) {
 			fillSmallFiles(t, dir, tc.smallCase, 0)
 		})
 	}
+}
+
+// The cases of TestZFSFullDatasets with the last block, on a tmpfs that refuses the rename of a
+// removal as ZFS does. A tmpfs has no snapshots.
+func TestReallyFullDisk(t *testing.T) {
+	oldSpaceFS = func(f oldspace.FS) oldspace.FS { return oldspacetest.Full{FS: f} }
+	defer func() { oldSpaceFS = func(f oldspace.FS) oldspace.FS { return f } }()
+	dir := t.TempDir()
+	if err := syscall.Mount("tmpfs", dir, "tmpfs", 0, "mode=0700,size=48m"); err != nil {
+		t.Skipf("no tmpfs: %v", err)
+	}
+	t.Cleanup(func() { _ = syscall.Unmount(dir, syscall.MNT_DETACH) })
+	reallyFull(t, dir, smallCase{size: 1<<20 + 5000, lastBlock: true}, 0)
 }
 
 // A person can let a start through that only the bound refuses (review of el5, F3), by a flag

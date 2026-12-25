@@ -165,6 +165,7 @@ that stays, with the reason. `nfs-status` has `old_workspaces_removed` (by this 
 
 - `TestPowerCutAtEachStep`: the power goes at each change of the pointer, the markers and the
   removal, and what was not synced is lost, kept, or mixed at random (14 ways).
+  All of it also on a disk that refuses the rename, as `TestRemovalWithoutTheRename` does.
 - `TestHowTheyEnded`: what may go for each order of stops and kills. `TestWhatStays`.
 - `TestReviewFl5F1_*`, `TestReviewFl5ASymlinkAfterTheLook`, `TestMountInAWorkspaceStays`: mounts and
   links, before and after the look. Linux only.
@@ -173,6 +174,7 @@ that stays, with the reason. `nfs-status` has `old_workspaces_removed` (by this 
 
 - `TestDeathAtEachChangeOfTheRemoval`: the daemon ends at each of 234 changes, also of a removal before
   the start; the next start has every acknowledged byte.
+- `TestReallyFullDisk`, `TestReviewFl5cH1_*`: a disk without a free block that refuses the rename.
 - `TestFullVolumeKilledAtAnyMoment`: 30 times SIGKILL in a start or just after it, on a full disk.
 - `TestReviewEl5F2_*`: a full volume opens again and again, and takes writes when emptied.
 - `TestAStartWithoutItsMarker`, `TestADamagedIndexStays`, `TestReviewFl5b*`; in `internal/index` `TestFile*`.
@@ -188,7 +190,9 @@ With it off: `TestNothingGoesWithoutTheKey` and `TestKnownGapFL5_*`.
   ([how](../../Test-automation.md#small-files-on-a-full-zfs-dataset-task-el5)). The first version ran on
   FreeBSD 15.1 with 512-byte sectors; 12 of 13 cases passed, and one start did not wait
   for the space that the daemon before had freed. It waits now; that has not run on ZFS.
-- The mount check on FreeBSD is built and its result is not known here: `TestReviewFl5bMounts` tries `nullfs`, `tmpfs` and a child dataset.
+- **A removal without the rename has not run on ZFS.** That ZFS at its quota refuses a rename and allows an unlink was measured
+  on FreeBSD 15.1; that it allows the `rmdir` of `progress` and the sync after it is what `TestZFSFullDatasets/last-block` is to show.
+- An older program does not know the sign: it takes a workspace without `progress` for a whole one, and asks question 6 of it.
 - [The gap of question 6](#the-gap-of-question-6). The evidence of a kill stays through the next daemon's life for that too.
 - On a file system that reorders writes a power cut can leave an index that does not read. Such a
   workspace stays until a person removes it. ZFS keeps the order.

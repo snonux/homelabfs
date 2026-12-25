@@ -348,7 +348,7 @@ func TestRemovalWithoutTheRename(t *testing.T) {
 		put(t, sim, path.Join(id(1), "data", "index.db"))
 		seen := false
 		for n := 0; ; n++ {
-			if _, err := Remove(t.Context(), oldspacetest.New(oldspacetest.Full{FS: sim}, 2), volume, id(1), noPause); err == nil || n > 200 {
+			if _, err := Remove(t.Context(), oldspacetest.New(oldspacetest.Full{FS: sim}, 3), volume, id(1), noPause); err == nil || n > 200 {
 				break
 			}
 			names := below(tree(t, sim, "."), id(1))
