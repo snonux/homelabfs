@@ -25,7 +25,7 @@ The right is `OriginChoice`, at every node of S, at A too. The origin takes it (
 7. asks for a BARRIER, writes its frame and takes A's word that it is done. No daemon routes barriers yet.
 
 **A DECLINE does not need it** and `Drain` of the right does not wait for it: it only rules a COMMIT out ([part 8](08-rc01-close-and-notes.md#per-domain-close-handshake-p6) allows it after the close). A stopped origin writes one only where it did before, for a staged operation that is cancelled, also when the node stops. It takes no grant in order to decline it.
-**Whatever else bars a DECLINE without a stop bars it after one too** (C47): a `Revoke`, a sync with an uncertain end, the end of the session. The origin notes it beside the stop, and nothing lifts it again under this authority. The operation is then in doubt, and the successor decides. That holds for A's own origin as for the others, whose journal is fenced at the release besides. *With slice 6i-1;* today the first reason hides the later one, which does no harm in a daemon (finding 44).
+**Whatever else bars a DECLINE without a stop bars it after one too** (C47): a `Revoke`, a sync with an uncertain end, the end of the session. The origin notes it beside the stop, and nothing lifts it again under this authority. The operation is then in doubt, and the successor decides. That holds for A's own origin as for the others, whose journal is fenced at the release besides. It does not matter which of the two came first.
 **Whoever seals the journal for a report (`S1`, T8) ends these too:** the report includes them, so none may come after it.
 
 A CANCEL, A's answer to it and A's denial of a request need no right either: they write nothing, and say only that there is no grant.
@@ -77,7 +77,7 @@ The right is `SequencerGate`, at A only. A takes it (`Admit`) before it does any
 4. publishes, and says `PUBLISHED`;
 5. sends any of these again;
 6. writes the record of a snapshot in its stream, and asks B to keep one;
-7. takes a cut for a snapshot or a checkpoint, moves the pointer to a checkpoint, and lets the view give claims up. *With slice 6i-1* the right is held from the last look to the end of the rename and its sync (C52). Today it is given back before the rename, so the pointer can still move after `Drain`, to a true checkpoint of a cut from before the stop (finding 51);
+7. takes a cut for a snapshot or a checkpoint, moves the pointer to a checkpoint, and lets the view give claims up. The right is held from the last look to the end of the rename and its sync (C52), so no pointer moves after `Drain`. *No move is a repair:* a producer that finds the pointer damaged, or a rename that a disk lost, writes again what this launch had made current before the stop, and asks no right;
 8. answers a read, **but for the send** (C51): the right ends when the answer is made. So an answer from before the stop can still be on its way after `Drain`, and reach the client after the answer to the step. [That is allowed](#reads-after-a-stop), as only `C3` proves that nobody hears an old read any more; and a slow client does not hold a takeover up.
 
 **The right is asked inside the stream lock,** once for a step, whoever began the step: a message, the sweep, a snapshot, a checkpoint or a retirement. So a step that still waits for the lock when the stop comes is refused, and writes nothing. A step that has the right goes on to its end, the messages that it sends after the lock included, and `Drain` waits for it.

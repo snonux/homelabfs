@@ -197,7 +197,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"closure.go roleState.sequencer: machine.Unfinished",
 			"closure.go roleState.sequencer: serial.Ledger",
 			"closure.go roleState.stream: c.serial",
-			"serving_gate.go Replication.gateStopped: serial.stopped",
+			"serving_gate.go Replication.gateRight: serial.enter",
 			"serving_gate.go roleState.takeGate: serial.gate",
 			"slot_holder.go Replication.SlotWait: machine.Unfinished",
 			"slot_holder.go Replication.SlotWait: serial.stopped",

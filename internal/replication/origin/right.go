@@ -64,13 +64,8 @@ func (o *Origin) stopping() <-chan struct{} {
 }
 
 // barsDecline is what gates the origin, but for a stopped right: a DECLINE only rules a
-// COMMIT out.
-func (o *Origin) barsDecline() error {
-	if errors.Is(o.blocked, ErrStopped) {
-		return nil
-	}
-	return o.blocked
-}
+// COMMIT out. Whatever else gates it bars one beside a stop too, before it or after it (C47).
+func (o *Origin) barsDecline() error { return o.bars }
 
 // mayWrite refuses a frame of a caller that did not enter, whether the origin has a Right
 // or not, so that no path can forget it.
