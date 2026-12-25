@@ -502,9 +502,13 @@ func TestEveryRefusalFitsTheSession(t *testing.T) {
 		if err := c.Send(t.Context(), m.Header.Authority, m.Header.Closure, told); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if got := c.got(t, m).(record.StepRefusal); got.Name() != name {
-			t.Fatalf("%s, want %s", got.Name(), name)
+		if got := c.got(t, m).(record.StepRefusal); got.Name() != name || got.Waiting != 0 { // nobody said since when
+			t.Fatalf("%s for %d ms, want %s", got.Name(), got.Waiting, name)
 		}
+	}
+	hour := time.Now().Add(-time.Hour)
+	if got, _ := (Refused{Err: &shownError{ErrNotYet, hour}, Waiting: time.Second}).Reply(askOf(r)); got.Waiting != 1000 {
+		t.Fatalf("%d ms", got.Waiting)
 	}
 	if len(errs) != 19+9 {
 		t.Fatalf("%d refusals", len(errs))
@@ -769,6 +773,61 @@ func TestTheEndHidesNoBadMessage(t *testing.T) {
 		sends(c)
 		if err := c.over(t); !errors.Is(err, ErrProtocol) || w.count() != n+1 {
 			t.Fatalf("case %d: %v, %d events", n, err, w.count())
+		}
+	}
+}
+
+// The session ends at each call to the disk, and the next message is read into the bytes of the ask, one of
+// another attempt (C77). The step does what it was asked for, and the repeat gets that.
+func TestASessionWhoseBytesAreUsedAgain(t *testing.T) {
+	for _, step := range []uint16{StepPromise, StepRights} {
+		at := 1
+		for all := false; !all; at++ {
+			root, d, door := behindDoor(t, noEmergency)
+			door.limit = 3 * time.Second
+			s, _ := sessionsOf(t, door)
+			hangs, let := make(chan struct{}), make(chan struct{})
+			root.set(func(n int, _, _ string) error {
+				if n == at {
+					close(hangs)
+					<-let
+				}
+				return nil
+			})
+			c := dialled(t, s, controller)
+			m := c.message(under(t, requestTo(t, step, launch(nodeA, life1))))
+			c.in <- m
+			select {
+			case <-hangs:
+				_ = c.Close()
+			case back := <-c.out:
+				if _, all = back.Payload.(record.StepAnswer); !all {
+					t.Fatalf("%+v", back)
+				}
+				_ = c.Close()
+			}
+			if err := c.over(t); err != nil {
+				t.Fatal(err)
+			}
+			closes := m.Payload.(record.StepAsk).Closes
+			for i, x := range closes {
+				copy(x.Promise, promiseBytes(t, x.Predecessor, 8, 3))
+				closes[i] = record.StepClose{}
+			}
+			close(let)
+			door.ended(t)
+			door.limit = time.Minute
+			for _, v := range []byte{0x20, 0x30} {
+				if f, err := d.promises.Floor(promise.Lineage{Cluster: cluster, Generation: id(3), Volume: id(v)}); err != nil || f.Promise != nil && f.Promise.Transition != id(9) {
+					t.Fatalf("step %d, call %d: a promise of another attempt is kept: %+v, %v", step, at, f.Promise, err)
+				}
+			}
+			if _, ok := dialled(t, s, controller).asked(t, under(t, requestTo(t, step, launch(nodeA, life1)))).(record.StepAnswer); !ok {
+				t.Fatalf("step %d, call %d: the repeat gets no answer", step, at)
+			}
+		}
+		if at < 5 {
+			t.Fatalf("step %d has %d calls", step, at)
 		}
 	}
 }
