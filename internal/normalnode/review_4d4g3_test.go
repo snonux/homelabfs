@@ -64,12 +64,12 @@ func TestLook4d4g3AStopASessionAndANewStop(t *testing.T) {
 			if err := cl.checkHolder(time.Now, time.Hour); err != nil {
 				t.Fatalf("cut %d: the sweep: %v", cut, err)
 			}
-			h, open := cl.machine.Holder()
+			_, open := cl.machine.Holder()
 			err := a.RestartWait()
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 			defer cancel()
 			_, werr := w.origin.Wait(ctx, w.operation)
-			return lookAfterStop{open && !h.Run, err != nil, errors.Is(werr, context.DeadlineExceeded), w.status().State}, werr
+			return lookAfterStop{open && !cl.machine.RunSlot(), err != nil, errors.Is(werr, context.DeadlineExceeded), w.status().State}, werr
 		}
 		stopAll(t, a, fence.SequencerGate)
 		r.net.settle()
