@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -127,11 +128,18 @@ func TestTheRolesGiveTheirCacheDomains(t *testing.T) {
 // An install takes the role away while the service waits in the barrier of a committed
 // transaction: for a cache domain, or for a reader of the old cut. It has the locks of the
 // Replication and of the roles then, and Close waits for the service's goroutine (C1).
+//
+// The install is refused each time (errHeld), and so is every later one of this process, also
+// once the reader or the domain is gone: the view stays reserved for the transaction, whose
+// COMMIT is decided and which nobody here can finish any more. Neither the reader nor the
+// domain holds it, and nothing that comes later gives it back. Only a new launch goes on,
+// with an authority that recovers the transaction from the disks.
 func TestAnInstallEndsTheServiceInItsBarrier(t *testing.T) {
 	for _, reader := range []bool{false, true} {
 		name := map[bool]string{false: "a domain that does not answer", true: "a reader that stays"}[reader]
 		t.Run(name, func(t *testing.T) {
 			d := &testDomain{}
+			gone := func() error { return nil } // the domain's barrier ends with its context
 			if !reader {
 				d.blocks = make(chan struct{})
 			}
@@ -142,7 +150,7 @@ func TestAnInstallEndsTheServiceInItsBarrier(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer func() { _ = o.Close() }()
+				gone = o.Close
 			}
 			c := r.rename(1, "one", "two")
 			waits := func() bool {
@@ -174,7 +182,10 @@ func TestAnInstallEndsTheServiceInItsBarrier(t *testing.T) {
 			installed := make(chan error, 1)
 			go func() { installed <- a.Install(next) }()
 			select {
-			case <-installed:
+			case err := <-installed:
+				if !errors.Is(err, errHeld) {
+					t.Fatalf("the install beside the transaction: %v", err)
+				}
 			case <-time.After(gcWait):
 				t.Fatal("the install waits for ever")
 			}
@@ -184,6 +195,21 @@ func TestAnInstallEndsTheServiceInItsBarrier(t *testing.T) {
 			}
 			if !reader && len(d.held) != 1 || a.order.end.Load() == cl.runs.end {
 				t.Fatalf("the barrier was asked %d times, or the End stayed", len(d.held))
+			}
+			if err := gone(); err != nil {
+				t.Fatal(err)
+			}
+			later := next
+			later.RegistryRevision++
+			later.Volumes = slices.Clone(later.Volumes)
+			later.Volumes[0].Epoch++
+			for name, x := range map[string]record.NormalAuthority{"the same": next, "one of a new epoch": later, "the first": r.authority} {
+				if err := a.Install(x); !errors.Is(err, errHeld) || !errors.Is(a.Ready(), ErrNotReady) {
+					t.Fatalf("%s, after the reader or the domain has gone: %v, ready %v", name, err, a.Ready())
+				}
+			}
+			if err := cl.view.Close(); !errors.Is(err, fsapi.Busy) {
+				t.Fatalf("the view gave the decided transaction up: %v", err)
 			}
 		})
 	}
