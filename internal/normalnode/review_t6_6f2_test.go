@@ -21,7 +21,7 @@ import (
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
-// Review of T6 slice 6f-2 (9a0f42c8). "Shows" in a name: it passes while its finding is open.
+// Review of T6 slice 6f-2 (9a0f42c8, then 2145cc81). "Shows" in a name: it passes while its finding is open.
 
 // fates is what a successor that recovers now makes of each transaction, from the disks as they are
 // and what B sealed: one line for each, and the hash of the whole history.
@@ -104,8 +104,8 @@ func TestReviewT66f2ASuccessorBesideAnOldAThatLives(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				highest, payloads := uint64(0), map[record.NormalRef]any{}
-				payloads, _ = w.journal()
+				highest := uint64(0)
+				payloads, _ := w.journal()
 				for _, p := range payloads {
 					if g, ok := p.(record.NormalGrant); ok {
 						highest = max(highest, g.Slot.Serial)
@@ -491,5 +491,140 @@ func TestReviewT66f2ShowsARecoveryThatWaitsForTheOldA(t *testing.T) {
 	}
 	if names, _ := w.fates(sealed); !strings.Contains(names, "two") {
 		t.Fatal(names)
+	}
+}
+
+// B is sending an answer, of its ordinary role or of the phase role, when the takeover stops its right,
+// and the send hangs. Drain waits as long as its request and no longer. An install of the same authority
+// at B and a D4 beside the hanging send do not hang with it. When the send ends, Drain ends too, and nothing
+// goes behind it.
+func TestReviewT66f2ASendOfBThatHangs(t *testing.T) {
+	for _, own := range []bool{true, false} {
+		r := newOwnWorld(t, 9900)
+		b := r.nodes[roleB].r
+		right := rightOf(t, b, fence.PartnerMemory)
+		begin := func(ctx context.Context) error {
+			r.rename(1, "one", "two")
+			r.closure().drive(ctx)
+			return nil
+		}
+		if own {
+			step := ownPlaces["the fragment"](t, r)
+			begin = func(ctx context.Context) error { return step(ctx, b) }
+		}
+		hangs, let := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		sent := r.answersOfB(func() { once.Do(func() { close(hangs); <-let }) })
+		done := make(chan error, 1)
+		go func() { done <- begin(t.Context()) }()
+		select {
+		case <-hangs:
+		case <-time.After(gcWait):
+			t.Fatal("B sends nothing")
+		}
+		right.Stop()
+		for range 2 {
+			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+			began := time.Now()
+			if err := right.Drain(ctx); !errors.Is(err, context.DeadlineExceeded) || time.Since(began) > time.Second {
+				t.Fatalf("own %v: Drain beside a send that hangs: %v after %v", own, err, time.Since(began))
+			}
+			cancel()
+		}
+		beside := make(chan error, 1)
+		go func() {
+			err := b.Install(r.authority)
+			_, ram, err2 := partnerLedger{streamLedger{b.roles.cfg.Journals.(*SharedJournals), r.authority, b.local.Node, b.roles.cfg.Journal}, &b.roles.partners}.Preserve(context.Background())
+			if ram != participant.RAMLost {
+				err = errors.Join(err, errors.New("D4 does not say lost"))
+			}
+			beside <- errors.Join(err, err2)
+		}()
+		select {
+		case err := <-beside:
+			if err != nil {
+				t.Fatalf("own %v: %v", own, err)
+			}
+		case <-time.After(gcWait):
+			t.Fatalf("own %v: an install of B waits for the send that hangs", own)
+		}
+		close(let)
+		if err := <-done; err != nil {
+			t.Logf("own %v: the step ended with %v", own, err)
+		}
+		drained(t, right)
+		n := sent.Load()
+		r.net.open(roleA, roleB)
+		r.net.settle()
+		_ = r.closure().checkHolder(time.Now, time.Hour)
+		r.net.settle()
+		if sent.Load() != n {
+			t.Fatalf("own %v: %d answers behind Drain", own, sent.Load()-n)
+		}
+	}
+}
+
+// B has prepared a slot of A's own, and then its right is stopped. The slot stays open: the choice gets no
+// answer, on a new session neither, and after an install of B neither. No session ends for it, B does not
+// repeat its word for ever, D4 says lost, and a write of C behind the slot waits: it is not done and not told
+// that it is. The stop of A ends that wait.
+func TestReviewT66f2APreparedSlotStaysOpen(t *testing.T) {
+	r := newOwnWorld(t, 9910)
+	a, b := r.nodes[roleA].r, r.nodes[roleB].r
+	step := ownPlaces["the DURABLE of the choice"](t, r)
+	h, held := r.lastSlot()
+	if !held || len(h.Accepted) != 1 {
+		t.Fatalf("B did not prepare the slot: %+v", h)
+	}
+	var words atomic.Int64
+	sent := r.answersOfB(nil)
+	count := r.net.lose
+	r.net.lose = func(f transport.Frame) bool {
+		if f.Source == b.local.Node && f.Kind == transport.NormalControl {
+			words.Add(1)
+		}
+		return count(f)
+	}
+	stopAll(t, b, fence.PartnerMemory)
+	if err := step(t.Context(), b); err != nil {
+		t.Fatal(err)
+	}
+	r.create("three")
+	for range 3 {
+		if err := b.Install(r.authority); err != nil {
+			t.Fatal(err)
+		}
+		r.net.open(roleA, roleB)
+		r.net.settle()
+		if err := r.closure().checkHolder(time.Now, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		r.net.settle()
+	}
+	r.carriersWell()
+	if n := words.Load(); n > 60 {
+		t.Fatalf("B sent %d control messages", n)
+	}
+	h, held = r.lastSlot()
+	if sent.Load() != 0 || !held || len(h.Accepted) != 1 || !b.roles.partners.Holds(b.hash) {
+		t.Fatalf("B sent %d answers and holds %v %+v", sent.Load(), held, h)
+	}
+	if got := r.names(); got != "one" {
+		t.Fatalf("behind the open slot A shows %q", got)
+	}
+	if frames, err := b.roles.partners.Seal(b.hash); err != nil || slices.ContainsFunc(frames, func(f []byte) bool {
+		rec, err := record.DecodeNormal(f)
+		c, ok := rec.Payload.(record.OriginChoice)
+		return err != nil || ok && c.Grant == h.Grant
+	}) {
+		t.Fatalf("the seal: %v", err)
+	}
+	stopAll(t, a, ofA...)
+	if err := r.closure().checkHolder(time.Now, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	r.net.settle()
+	if r.names() != "one" {
+		t.Fatal(r.names())
 	}
 }
