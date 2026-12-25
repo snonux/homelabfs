@@ -20,7 +20,7 @@ import (
 func giveRights(r *Replication) {
 	r.roles.cfg.rights = func(a record.NormalAuthority, hash record.Hash) (out []*fence.Participant, err error) {
 		for _, key := range participant.Rights(a, hash, r.local) {
-			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: key}, Predecessor: a, Store: openFloor{}})
+			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: key}, Predecessor: a, Store: openFloor{}, Flush: new(sequencer.Issued)})
 			if err != nil {
 				return nil, err
 			}

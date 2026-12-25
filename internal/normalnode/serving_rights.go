@@ -11,6 +11,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/replication/sequencer"
 )
 
 // servingRights are what one authority gives this launch. Nobody stops them before slice 6i
@@ -29,16 +30,34 @@ func (s servingRights) of(kind fence.Kind) (*fence.Participant, error) {
 
 // rightsUnder makes the rights of this launch under authority, none of them stopped.
 func (n *Node) rightsUnder(authority record.NormalAuthority, hash record.Hash) ([]*fence.Participant, error) {
-	id := n.lifetime.Identity()
+	id, issued := n.lifetime.Identity(), n.issuedUnder(hash)
 	var out []*fence.Participant
 	for _, key := range participant.Rights(authority, hash, record.Launch{Node: id.Node, Incarnation: id.Incarnation}) {
-		right, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: key}, Predecessor: authority, Store: n.promises, Grants: n.grants})
+		cfg := fence.ParticipantConfig{Domain: fence.Domain{Key: key}, Predecessor: authority, Store: n.promises, Grants: n.grants}
+		if key.Kind == fence.SequencerGate {
+			cfg.Flush = issued
+		}
+		right, err := fence.NewParticipant(cfg)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, right)
 	}
 	return out, nil
+}
+
+// issuedUnder is the one count of A's grants under an authority, for the life of this launch:
+// every right of A answers from it, and every role of A counts in it.
+func (n *Node) issuedUnder(hash record.Hash) *sequencer.Issued {
+	n.issuedMu.Lock()
+	defer n.issuedMu.Unlock()
+	if n.issued == nil {
+		n.issued = map[record.Hash]*sequencer.Issued{}
+	}
+	if n.issued[hash] == nil {
+		n.issued[hash] = new(sequencer.Issued)
+	}
+	return n.issued[hash]
 }
 
 // takeRights gives the roles the rights under authority before any of them is built. An
@@ -63,5 +82,6 @@ func (s *roleState) takeRights(authority record.NormalAuthority, hash record.Has
 	return nil
 }
 
-// errRunsWithoutRights: the transaction service does not hold the rights yet (C36).
+// errRunsWithoutRights: neither the transaction service nor the memory roles that B keeps for it
+// hold the rights yet (C36), so neither A nor B of an authority has both (C53).
 var errRunsWithoutRights = fmt.Errorf("normalnode: transactions beside a takeover, which could not stop them: %w", fsapi.Unsupported)

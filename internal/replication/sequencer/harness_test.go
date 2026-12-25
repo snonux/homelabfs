@@ -159,6 +159,7 @@ type fixture struct {
 	bSequence uint64 // B's own stream, for owner-origin acceptances
 	verifier  *verify.Verifier
 	budget    *admission.Budget
+	issued    *sequencer.Issued                   // nil: the machine has its own
 	shared    *sequencer.StreamAllocator          // A's stream when the shared allocator is configured
 	grantRaw  []byte                              // one real grant frame, for allocator tests
 	real      map[record.Launch]*memory.Recipient // nil: M's acceptances are made up
@@ -204,7 +205,7 @@ func newFixtureWith(t *testing.T, snapshot storage.Snapshot, limits logicalview.
 // newFixtureUnder does it for another authority, whose first volume is the snapshot's.
 func newFixtureUnder(t *testing.T, authority record.NormalAuthority, snapshot storage.Snapshot, limits logicalview.Limits, domains ...logicalview.Domain) *fixture {
 	t.Helper()
-	f := &fixture{t: t, authority: authority, frames: sequencer.NewFrameStore(), ledger: &ledger{}, net: &network{}, origins: map[record.UUID]*origin{}}
+	f := &fixture{t: t, authority: authority, issued: new(sequencer.Issued), frames: sequencer.NewFrameStore(), ledger: &ledger{}, net: &network{}, origins: map[record.UUID]*origin{}}
 	f.flaky = &flakyFrames{FrameStore: f.frames}
 	config := admission.DefaultConfig()
 	pool := &config.Pools[admission.Recovery]
@@ -248,7 +249,7 @@ func (f *fixture) rebuildMachine(ledger sequencer.Ledger) {
 		planner = f.refuses
 	}
 	m, err := sequencer.New(sequencer.Config{Authority: f.authority, Closure: "closure", Stream: f.stream(f.authority.Sequencer.Node), Baseline: sha256.Sum256([]byte("baseline")),
-		Planner: planner, View: view, Verifier: f.verifier, Ledger: ledger, Frames: f.flaky, Network: f.net, Budget: f.budget, Exact: f.exact})
+		Planner: planner, View: view, Verifier: f.verifier, Ledger: ledger, Frames: f.flaky, Network: f.net, Budget: f.budget, Exact: f.exact, Issued: f.issued})
 	if err != nil {
 		f.t.Fatal(err)
 	}

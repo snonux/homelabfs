@@ -1,7 +1,7 @@
 # Ownership, fencing and takeover, part 14: the rights of a serving node
 
-> **What:** part 14 of [Ownership, fencing and takeover](../Takeover.md) (task `ad5`): what of a node that serves hangs on the rights that `D3` stops, so that a stop is true. Slice 6e, the origin's choice; slice 6f-1, the sequencer's gate, the reads and what B answers to snapshots; slice 6f-2 will add transactions. **When:** before touching a path that writes a frame of the origin or in A's stream, tells a client that a write is done, or answers a read.
-> **Sections:** The rights are made at the install; The origin's choice; A stop in the middle; Every path of the origin; The sequencer's gate; A stopped gate in the middle; Who asks A's stream; Reads after a stop; Who answers a client; Who shows A's cut; What B answers to a snapshot; The transaction service. This summary is not normative; the text below decides.
+> **What:** part 14 of [Ownership, fencing and takeover](../Takeover.md) (task `ad5`): what of a node that serves hangs on the rights that `D3` stops, so that a stop is true. Slice 6e, the origin's choice; slice 6f-1, the sequencer's gate, the reads and what B answers to snapshots; slice 6g, what a serving node says of its frames, and A's issued frontier; slice 6f-2 will add transactions. **When:** before touching a path that writes a frame of the origin or in A's stream, tells a client that a write is done, or answers a read.
+> **Sections:** The rights are made at the install; The origin's choice; A stop in the middle; Every path of the origin; The sequencer's gate; A stopped gate in the middle; Who asks A's stream; Reads after a stop; Who answers a client; Who shows A's cut; What B answers to a snapshot; The issued frontier; The frames of a serving node; The transaction service. This summary is not normative; the text below decides.
 
 ## The rights are made at the install
 
@@ -169,6 +169,32 @@ The right is `PartnerMemory`, at B. B holds it for as long as its store works on
 
 B has no other memory role in a daemon: A takes no writes of its own clients. Those that it keeps for runs come with 6f-2.
 
+## The issued frontier
+
+Slice 6g. `C2` closes the right `SequencerGate` with A's **issued frontier:** the highest serial that this launch granted under the predecessor. A successor that takes it too low can give a number out again whose write was acknowledged. One that is too high costs a wait: `L1` finds no grant at that number. So **what is not known counts as issued:**
+
+1. **A slot counts from before its grant is handed to the journal,** not from its send, its choice or its publication. A grant that was written and never sent counts. So does one whose slot was published long ago.
+2. **It is taken back only if the frame was refused unwritten** (no room, or it could not be kept): then nobody has the number, and the next grant gets it.
+3. **Any other end is uncertain, and then there is no frontier and no answer,** not even the number before it: the grant may be on the disk. That lasts as long as the launch, also after its role was released. The step ends with an error (`PERSON(other)` with `Detail`), and no answer of `C2` is stored. The promise that it kept stays, and what was stopped stays stopped.
+4. **One count for each authority, for the life of the launch,** as for the rights: whoever builds a role of A, or asks for rights, gets the same. So a released role takes nothing with it.
+5. **It is read after `Stop` and `Drain`.** A step that has the right may still grant; after it no path can: only A's Machine writes a grant, and [each of its steps](#who-asks-as-stream) asks the right first. What else may still be written to that stream grants nothing.
+6. **A right of A without a count gives no answer,** and no role of A is built on it.
+
+**What 0 says:** this launch granted nothing under this authority. It says nothing of the slots below the authority's base, which are of its predecessors, so whoever uses the number (`L1`, T9) takes the higher of the two.
+**A `C2` without the right `SequencerGate` has no frontier at all.** That is so at every node but A, and at A's node in a later launch: it is unknown there, not 0. The number beside `OriginChoice` and `PartnerMemory` is always 0 and means nothing.
+**The last frame of the same answer is no frontier** (C32), whatever it is: a checkpoint, a result or an acceptance can follow the last grant, and nobody may derive the one from the other.
+
+A slot that is reserved and has no grant does not count: nobody was told of it. Phase grants of runs count in the same way, though no node has both runs and rights before 6f-2.
+
+## The frames of a serving node
+
+The rules are those of [What a node says of its frames](12-participant-messages.md#what-a-node-says-of-its-frames), unchanged: a serving node has the same ledger. What makes them true there:
+
+- **`D4` asks the ledger only after `Drain` of every right** of the launch under the predecessor. All that creates a frame of the origin, of A or of B's answers does so between `Admit` and its end, and each of these frames is synced in there. So once the drain has ended, each frame that this launch has told anybody of, or could still send again, is in its journal, and `D4` says *nothing was pending*.
+- **Writers without a right go on:** a DECLINE, a checkpoint of a receiver, a release. `D4` and `C2` wait for one that runs, but no longer than the request. The last frame may be one of theirs, and a later one may follow it.
+- **An append with an uncertain end** gives no answer at `D4` and at `C2`, whosever it was. If it was a grant, the frontier says so too.
+- **It speaks of the node's own frames only.** What A or B keep in RAM **of another node's** (fragments, choices, results that they accepted) is for that node to keep: no write counts as done before that node has synced it too. `D4` neither names nor syncs it. Today B's memory role is not built in a daemon but for runs. **Whoever builds it for A's own writes** (task `9d5`) must first say how that RAM reaches a successor when A's disk is gone; *nothing was pending* is no permission to stop B.
+
 ## The transaction service
 
 C36. The ordinary writes of the one order go through the origin above. The transactions beside them do not: `fsservice.TransactionService` has its own origin at A, and only tests switch it on. **It needs:**
@@ -178,4 +204,4 @@ C36. The ordinary writes of the one order go through the origin above. The trans
 3. `SequencerGate` around its grants, decisions, selections and publications, and around the phase slots that the Machine gives it. Its stream lock (`streamLock`) goes past `Sequence`, and so past the gate;
 4. `PartnerMemory` around the acceptances of the memory roles that B keeps for them, and around B's certificates.
 
-Half of that would be a false stop, so all of it is **slice 6f-2**. **Until then the two exclude each other:** roles with transactions are not built at a node that has rights. Whoever wants both joins them first.
+Half of that would be a false stop, so all of it is **slice 6f-2**. **Until then the two exclude each other:** roles with transactions are not built at a node that has rights, neither those of A nor those of B, and the install fails. Whoever wants both joins them first.

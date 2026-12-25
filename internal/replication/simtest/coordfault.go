@@ -207,7 +207,7 @@ func (cw *CoordWorld) CloseRoundVia(nodes ...Node) {
 				continue
 			}
 			pred, pr := cw.resolve(d.Predecessor)
-			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: d, Predecessor: pred, Store: cw.Stores[n], Grants: cw.Clients[n]})
+			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: d, Predecessor: pred, Store: cw.Stores[n], Grants: cw.Clients[n], Flush: noneGranted{}})
 			if err != nil {
 				cw.fatal("participant %s: %v", d.Key, err)
 			}

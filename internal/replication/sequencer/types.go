@@ -135,6 +135,7 @@ type Config struct {
 	Budget    *admission.Budget
 	Cost      admission.Resources
 	Exact     bool
+	Issued    *Issued // of the authority in this launch; nil: a count that nobody reads
 }
 
 // Request is one immutable origin submission (REQUEST O -> A). Wire is the

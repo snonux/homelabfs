@@ -158,7 +158,7 @@ func startOver(t testing.TB, root *faultFS, self record.Launch, grants *etcd, au
 		}
 		c := Closure{Authority: a, Ledger: d.ledger}
 		for _, k := range Rights(a, hashOf(t, a), self) {
-			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: k}, Predecessor: a, Store: d.promises, Grants: grants})
+			p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: k}, Predecessor: a, Store: d.promises, Grants: grants, Flush: granted(0)})
 			if err != nil {
 				t.Fatal(err)
 			}
