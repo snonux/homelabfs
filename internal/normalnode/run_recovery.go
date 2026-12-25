@@ -70,6 +70,11 @@ const maxHistory = 256 << 20
 
 var errUnproved = fmt.Errorf("WAITING(run-evidence): nothing was handed in that proves what the disk holds: %w", fsapi.Unavailable)
 
+// errOldLook refuses an install whose look at the disk is older than what was installed
+// since (E2 of the review of 4d-4d; docs/spec/Transactions/07-one-order-visible-cuts.md,
+// item 8).
+var errOldLook = fmt.Errorf("the look at this node's disk is older than what was installed since: %w", fsapi.Stale)
+
 // begin finds out what authority a begins from on this node. An error refuses the install.
 func (s *roleState) begin(ctx context.Context, a record.NormalAuthority) (*runStart, error) {
 	hash, err := record.NormalAuthorityHash(a)

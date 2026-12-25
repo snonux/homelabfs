@@ -339,7 +339,7 @@ func lookDomainWorld(t *testing.T, seed uint64, d *lookDomain) *runWorld {
 	t.Helper()
 	r := newRunWorldWith(t, seed, func(_ int, c *RoleConfig) {
 		c.Committed = withFile{c.Committed}
-		c.runs.domains = []runDomain{{RunDomain: RunDomain{Domain: logicalview.Domain{ID: sim.UUID(seed, "domain"), Session: sim.UUID(seed, "domain/session")}, Clean: func() error { return nil }}, Barrier: d, Held: d.heldFor}}
+		c.runs.domains = []runDomain{{RunDomain: RunDomain{Domain: logicalview.Domain{ID: sim.UUID(seed, "domain"), Session: sim.UUID(seed, "domain/session")}, Clean: func(context.Context) error { return nil }}, Barrier: d, Held: d.heldFor}}
 	})
 	r.net.open(roleA, roleB)
 	r.net.open(roleA, roleC)

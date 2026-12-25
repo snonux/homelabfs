@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"sync/atomic"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/logicalview"
@@ -44,6 +45,9 @@ type RunGateConfig struct {
 	Space SpaceSource
 	// Limits are the view's, which give the size of an ordinary write (write_floor.go).
 	Limits logicalview.Limits
+	// CleanLimit is how long a transaction waits for the word of one cache domain. Zero is
+	// cleanLimit.
+	CleanLimit time.Duration
 }
 
 // RunDomain is one cache domain's word before a transaction: Clean is nil only if the
@@ -58,7 +62,7 @@ type RunGateConfig struct {
 // keeps dirty pages must be unmounted there. Clean may not wait for A.
 type RunDomain struct {
 	Domain logicalview.Domain
-	Clean  func() error
+	Clean  func(context.Context) error
 }
 
 // phaseMemory bounds the frames that B's phase role may retain under one authority. It
@@ -115,13 +119,16 @@ func (g *RunGate) enter(r origintxn.RunRequest) error {
 			return fmt.Errorf("the view: %w", err)
 		}
 		for _, d := range g.c.Domains {
-			if err := d.Clean(); err != nil {
+			if err := d.Clean(context.Background()); err != nil {
 				return fmt.Errorf("cache domain %v is not clean; the node of its front end must stop it and give up what it did not write, or unmount it, and write nothing through A for that: %w", d.Domain.ID, err)
 			}
 		}
 	}
 	return g.disk.holdRun(context.Background(), r.Slots*sequencer.FramesPerSlot, r.Bytes)
 }
+
+// Close ends the gate with the roles.
+func (g *RunGate) Close() {}
 
 // Leave implements origintxn.Gate.
 func (g *RunGate) Leave(origintxn.RunRequest) { g.disk.dropRun() }

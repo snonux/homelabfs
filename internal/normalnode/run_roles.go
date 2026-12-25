@@ -296,6 +296,7 @@ func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequ
 			return err
 		}
 		gate.disk, r.gate = s.cfg.room, gate // the room that everything else that writes asks too
+		gate.c.CleanLimit = s.cfg.runs.cleanLimit
 		if r.order, err = memory.NewOneOrder(s.local, a, m.Baseline, machine.Last); err != nil {
 			return err
 		}
