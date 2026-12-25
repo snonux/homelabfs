@@ -1,0 +1,11 @@
+=== RUN   TestGuestVMLab
+2026/12/25 17:52:44 fsservice: start: disk reserve 5267456 bytes, 325971820544 are free, 325966553088 are left to grow
+2026/12/25 17:52:44 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-2 workspace=UUID-3
+2026/12/25 17:52:44 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-2 workspace=UUID-4
+{"time":"2026-12-25T17:52:44.320655426Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"10.20.0.133:32050","client":"10.20.0.123","volume":"UUID-2","view":"canary","read_only":false,"csi_listen":"10.20.0.133:32051","last_stop":"clean","guest_vm":"rocky"}
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"10.20.0.133:32050","client":"10.20.0.123","volume_id":"UUID-2","generation":"UUID-5","logical_bytes":67108864,"fail_for_good":true,"drill_hold":false,"refuse_all":false,"csi_listen":"10.20.0.133:32051","csi_dir":{"device":2200630598386805247,"inode":387970}}
+LAB {"role":"serve","uid":8750}
+{"time":"2026-12-25T17:52:48.163396123Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-25T17:52:48.163563337Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+--- PASS: TestGuestVMLab (3.89s)
+PASS

@@ -1,0 +1,4 @@
+=== RUN   TestGuestVMLab
+LAB {"role":"stage","uid":0,"boot":"UUID-6","stage":1}
+--- PASS: TestGuestVMLab (0.06s)
+PASS

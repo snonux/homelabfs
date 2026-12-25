@@ -10,10 +10,10 @@
 > cannot answer, and the open conditions; 8 the fakes; 9 the fill: every value, and which
 > ones are still to be read on f3.
 
-**Prepared, not run.** Three reviews passed, and their conditions are worked in. On 2026-12-25
-it was read again against `main` `af8560b3` and against what changed on f3
-([3.0](#30-what-changed-on-f3-and-what-the-operator-does-in-order)); no tool had to change.
-The short look at that passed with conditions, which are worked in. The constant `guestVMReleased` stays false,
+**Run once, on 2026-12-25 from the tag `qc5-window-2`: `RESULT PASS window`**
+([evidence](results/20261225-guest-vm-r1/driver.log)). All six cases passed, `duplicate` without
+the `NOTE`; Rocky was off for about two and a half minutes. No second window is needed; open are
+the conditions 11 and 12. The constant `guestVMReleased` stays false,
 whatever the window says: changing it is a change of its own, with its own review (condition 12).
 
 The conditions are those of
@@ -129,7 +129,7 @@ line. Only `owed` and `plan` have none. Each step writes `docs/lab/results/YYYYM
 cd "$(git rev-parse --show-toplevel)"
 git status --short
 git log -1 --format=%H
-mkdir -p /tmp/qc5
+mkdir -p /tmp/qc5; export GOTOOLCHAIN=go1.27.5
 CGO_ENABLED=0 go test -c -trimpath -o /tmp/qc5/hfs-lab.linux ./internal/daemoncli
 env GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go test -c -trimpath -o /tmp/qc5/hfs-lab.freebsd ./internal/daemoncli
 env GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go test -c -trimpath -o /tmp/qc5/hfs-vmproc.freebsd ./internal/vmproc
@@ -323,7 +323,7 @@ the driver deletes f3's ARP entry of that address, and the right name must be pr
 | `two-guests`, `duplicate` | 3 min | A guest answers 12 s after its start (fence r2) |
 | Three `end-*` | 3 min | A clean stop took 10 to 20 s |
 | Rocky's start until healthy | 1 min | fence r2: 35 s |
-| **In all** | **about 8 min; plan 30** | fence r2 with five cases: 7 min; power-cut r6 with 12 cuts: 17 |
+| **In all** | **about 8 min; plan 30** | fence r2 with five cases: 7 min; power-cut r6 with 12 cuts: 17. **This window, r1: about 2.5** |
 
 30, because memory can hold up the start: 11 minutes in power-cut r5 (section 6). With every
 limit used up it is about two hours: 45 minutes in which cases may begin, up to 15 for the
@@ -567,10 +567,10 @@ print MAC addresses, UUIDs or names: paste no output into the form. `ROCKY` is s
 |---|---|
 | Run | `guest-vm-YYYYMMDD-r1`, the day of the window |
 | Commit | The tag of step 2 |
-| `hfs-lab.linux` | `8869e34f82f7cbcae1566c3e4d4cae8c69ccb76a73684c3e0f1dc8f1cec2d2fc` **OUT OF DATE: never take it, step 1 puts the new one here** |
-| `hfs-lab.freebsd` | `190fc55ad11a3302626eafeb9cd736b6a13f2820f3062c70c3f5020137d2b83f` **OUT OF DATE: never take it, step 1 puts the new one here** |
+| `hfs-lab.linux` | `cda39b8e45c0d53d3b38d89ed6477c04d6758e1079186ca44228df440bb6353d` |
+| `hfs-lab.freebsd` | `faf189f6c2e7fa374c33f2dc43bb58d4963cf8b293d7f17d53e7b4cb04353dfc` |
 | `hfs-vmproc.freebsd` | `61c56c5ac2ff4aed416c552310845e93360942d7ba1cd7be58b1d4726bd41885` |
-| Go for these three | `go1.27.5`, with the commands of 3.2, at `af8560b3`. `main` had other Go code already at `2555ac08`, so both `hfs-lab` are wrong there, and `sha256sum -c` says `FAILED`. A commit that changes only text leaves the binaries as they are |
+| Go for these three | `go1.27.5`, with the commands of 3.2, at `c811230e`. The first block asks for exactly that Go (`GOTOOLCHAIN`): the workstation's own was 1.27.4, and all three hashes came out different. A commit that changes only text leaves the binaries as they are |
 | Addresses, ports, uid | f3 10.20.0.133, Rocky 10.20.0.123, guests 172.31.253.11 and .12; 32050, 32051, 32379, 32380, free as `facts` checks; 8750 |
 
 **To be read on the day**

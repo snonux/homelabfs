@@ -1,0 +1,5 @@
+=== RUN   TestGuestVMLab
+{"level":"warn","ts":"2026-12-25T17:50:23.022391Z","logger":"etcd-client","caller":"v3@v3.6.16/retry_interceptor.go:68","msg":"retrying of unary invoker failed","target":"etcd-endpoints://0x86fdffa40/127.0.0.1:32379","peer":"Peer{Addr: <nil>, LocalAddr: <nil>, AuthInfo: <nil>}","method":"/etcdserverpb.KV/Range","attempt":0,"error":"rpc error: code = DeadlineExceeded desc = latest balancer error: connection error: desc = \"transport: Error while dialing: dial tcp 127.0.0.1:32379: connect: connection refused\""}
+LAB {"role":"records","uid":8750,"state":"releasing","end":"rebooted","boot":"UUID-6","stage":1,"error":"coordination unavailable: context deadline exceeded"}
+--- PASS: TestGuestVMLab (3.01s)
+PASS

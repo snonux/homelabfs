@@ -1,0 +1,4 @@
+=== RUN   TestGuestVMLab
+LAB {"role":"records","uid":8750,"claim":{"worker":"r0","stage":0,"unproven":1}}
+--- PASS: TestGuestVMLab (0.03s)
+PASS

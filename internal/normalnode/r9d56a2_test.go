@@ -130,6 +130,7 @@ func TestR9d56a2WordNotSent(t *testing.T) {
 		}
 		return nil
 	})
+	c.net.ends = true // C may be that quick: once in the full suite of 2026-12-25
 	c.ac = c.net.open(roleA, roleC)
 	c.net.settle()
 	if c.nodes[roleC].r.SessionReady(c.ac) || !c.waitsForC() {

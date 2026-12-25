@@ -307,3 +307,22 @@ func (s *roleState) ownWait(authority record.Hash) *ownWait {
 	}
 	return nil
 }
+
+// stopOwnOrigin stops A's own origin for good once A's right as the sequencer is stopped
+// (K1 of the review of part 2d; part 8 of the transactions, item 6). A right does not come
+// back, so nothing of this origin ends any more under the authority, and who waits there
+// must hear it and not wait on. The sweep of a stopped A calls it (closure.checkHolder), only
+// with runs. It holds no lock while it calls
+// the origin, and does nothing a second time that matters: the origin stays stopped.
+func (s *roleState) stopOwnOrigin(c *closure) {
+	why := c.serial.stopped()
+	if why == nil {
+		return
+	}
+	s.mu.Lock()
+	o := s.origin
+	s.mu.Unlock()
+	if o != nil && o.hash == c.hash {
+		o.origin.Stop(why)
+	}
+}

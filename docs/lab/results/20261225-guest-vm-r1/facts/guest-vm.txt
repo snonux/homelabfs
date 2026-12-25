@@ -1,0 +1,14 @@
+OK commands
+OK not in a jail
+OK uid 8750 is nobody's
+OK chroot gives uid 8750 and no other group
+OK 10.20.0.133 is on vm-public
+OK pf: the guest is in trusted_lan
+OK pf passes it to vm-public
+OK port 32050 is free
+OK port 32051 is free
+OK port 32379 is free
+OK port 32380 is free
+OK hfs-test1 has 2G
+OK 318433928 KiB free in /var/tmp
+OK uid 8750 has no process

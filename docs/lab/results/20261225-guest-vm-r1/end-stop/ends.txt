@@ -1,0 +1,2 @@
++ vm stop hfs-test0
+Sending ACPI shutdown to hfs-test0
