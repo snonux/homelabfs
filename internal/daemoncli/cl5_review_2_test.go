@@ -97,6 +97,7 @@ type rcl5World struct {
 	log                             []string
 	planned                         [3]int
 	marked                          [3]bool
+	proved                          int // plans that count a disk which noted a loss (cl5_review_3_test.go)
 	afterMark, cutMarks, cutRepairs int
 }
 
@@ -296,6 +297,9 @@ func (w *rcl5World) ask(take int) {
 			w.planned[m]++
 			if w.marked[m] {
 				w.afterMark++
+			}
+			if strings.Contains(strings.ReplaceAll(out, "it noted a loss (0 journals)", ""), "it noted a loss") {
+				w.proved++
 			}
 			for x := range 3 {
 				if x != m && w.synced[x][stream.Journal] > whole {
