@@ -2,7 +2,7 @@ package normalnode
 
 // Independent review of T6 slice 6b, the one door to the takeover steps
 // (docs/spec/Takeover/12-participant-messages.md). A test with "Shows" in its name passes while
-// its finding is open. See REVIEW-ad5-t6-2.md.
+// its finding is open. See REVIEW-ad5-t6.md.
 
 import (
 	"context"

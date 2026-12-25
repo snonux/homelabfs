@@ -1,6 +1,6 @@
 package daemoncli
 
-// Independent review of T6 slices 6a (after its block) and 6b. See REVIEW-ad5-t6-2.md.
+// Independent review of T6 slices 6a (after its block) and 6b. See REVIEW-ad5-t6.md.
 
 import (
 	"os"
