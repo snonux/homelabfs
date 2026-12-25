@@ -1,22 +1,29 @@
-# Review of ad5, T6: the stopped session and the takeover session
+# Review of ad5, T6: the stopped session, the takeover session, what a node says of its frames
+
+> **What:** independent safety review of steps 3 (rest), 4 and 5 of T6, with verdicts, conditions and findings 31 to 34.
+> **When to read:** before step 6 or T9 is built, or when a condition from C26 on is closed.
+> **Sections:** the two tables; Part 1 (94e5e859); Part 2 (1745852b); Part 3 (b0813386); Do the attacks notice anything?; What ran; Not checked.
 
 Independent safety review of 2026-12-25. It continues `REVIEW-ad5-t5-2.md`, which is full;
 findings go on from 31 and conditions from C31. Report only: no product code or text changed.
 Tests: branch `ad5-review-t6-tests`, `review_t6_4_test.go` and `review_t6_4_off_test.go` in
 `internal/transport`, `review_t6_4_test.go` in `internal/normalnode`. A test with "Shows" in its
-name passes while its finding is open.
+name passes while its finding is open. Part 3: branch `ad5-review-t6-5-tests`, `review_t6_5_test.go`
+and `review_t6_5_off_test.go` in `internal/normalnode`.
 
 | Part | What | Verdict |
 |---|---|---|
 | 1 | `ad5-t6-3`, 94e5e859 against e3fae822 | **PASS** |
 | 2 | `ad5-t6-4`, 1745852b, step 4 | **PASS with one condition**, C31, due with step 6 |
+| 3 | `ad5-t6-5`, b0813386 against 137d4859, step 5 | **PASS with one condition**, C32, due with T9 |
 
 | Condition | Due | State |
 |---|---|---|
 | C26, the floor of every volume | before step 4 | **met** |
 | C27, another install error reaches the status; the flaky test | before step 4 | **met** |
 | C28, C29, C30 | step 6 (C29 with the change that first stores a `D3`) | open; they stand in part 12 |
-| **C31**, an emergency shuts out the takeover session too | **step 6, before a daemon answers any ask** | new |
+| **C31**, an emergency shuts out the takeover session too | **step 6, before a daemon answers any ask** | open; it stands in part 12 |
+| **C32**, the last frame and *there is none* of a `C2` are no frontier and no proof of absence | **T9, before anything uses them** | new |
 
 ## Part 1: 94e5e859, runs in every daemon
 
@@ -113,6 +120,81 @@ only a session whose connection was accepted earlier.
   gives the same digest. From reading: every other branch asks for the key or for a place that only
   the key gives.
 
+## Part 3: b0813386, what a node says of its frames
+
+The ledger said nothing false that costs a frame today: nobody reads an ask, and a `C2` that says
+*there is none* does not complete. The condition is about whoever reads the answer later.
+
+### Finding 33: the last frame can be the wrong journal's, and the reader is not told
+
+- **Steps.** Launch 1 writes one frame in journal `…90`. Launch 2 writes five in journal `…60`, and B
+  and C acknowledge them. Launch 3 is asked: it names frame 1 of `…90`, as the bytes of the name
+  decide. `TestReviewT65ShowsAnOlderJournalNamed`; it writes the journals, B and C are not in it.
+- **Part 12 says so** ("not the newest, no frontier"). The places that a reader of the answer looks at
+  say the opposite: the `C2` row in part 6 ("the participant's last old-authority frame ref", as
+  evidence of class 1), part 7 ("names the node's last frame"), and the comments of
+  `participant.Ledger.Last` and `Result.Last` ("the last durable frame of the node's own stream").
+- **What it could cost.** A T9 that takes it as "this node has nothing above" would leave out four
+  acknowledged frames. `S1` has them, if every journal is in its report.
+
+### Finding 34: "there is none" is also said over frames that were set aside or lost
+
+- **Steps, 1.** A journal of two durable frames is moved as a whole to `divergent-evidence`
+  (`segment.QuarantineOriginSuffix` from frame 1). The journal is then as new, and the answer is
+  *there is none*. Part 12 says that is said "only if no journal … ever had a frame".
+  No daemon calls that function yet; the rejoin (RC15) will.
+- **Steps, 2.** The journal root is there and `origin-v3` is not: the same answer. The node cannot
+  know better, but the reader should. `TestReviewT65ShowsNoneOverFramesSetAside`, both.
+- **A torn first frame** that the operator set aside gives it too, and there it is right: the frame
+  was never durable, and at most its bytes had gone out.
+
+### C32, due with T9, before anything uses the last frame or the *none* of a `C2`
+
+1. The last frame proves that this frame is there. It is no frontier and no upper bound, for no
+   journal. What a node has comes from `S1`, for every journal of the node.
+2. *There is none* completes nothing by itself. It means: no journal that is in place has or had one.
+3. The `C2` row of part 6, part 7 and the two comments say what part 12 says. This part is only text
+   and can be done at once.
+
+### The questions
+
+- **"There is none" over data.** Attack: 300 random disks with two volumes, up to three earlier
+  journals in each, whole, empty, trimmed, torn or with one changed byte, and own ones, beside
+  journals of another epoch, configuration, generation and node. A model kept beside the disk gives
+  the expected answer; the ledger gave it each time. Damage and an unreadable directory are errors,
+  and only trimmed journals too. Journals of an **older authority** are left out on purpose: the
+  question names one predecessor, and each has its own ledger.
+- **Is nothing ever pending?** I read every writer of an own stream: grant, selection and
+  acceptance, fragment, choice and result, barrier, snapshot records, receiver checkpoints, and the
+  release with the seal before it. All append and sync in one call and speak after it. Attack: one
+  write through all roles, 24 runs; in eight an append of A or C was refused for want of room, at
+  least once for each of the six kinds and three times for an acceptance.
+  Everything that a node sends is compared with its journal at that moment: 23 grants, 18 selections,
+  59 DURABLE, 48 publications. **An acceptance without room was told to nobody.** Only the bytes of
+  a fragment go out earlier, as part 12 says.
+- **An answer from before a frame, sent after it.** Possible for writers without a right (checkpoint,
+  release): the named frame is still there, but no longer the last. That is C32, 1. With three askers
+  beside a writer of 120 frames over many rolls, no answer was older than what had returned before
+  the question. For grants, choices and acceptances the right is closed first; the paths that serve
+  are step 6.
+- **An uncertain write and a second start.** The first frame of C fails at each of its syncs. That
+  launch gives an error at `D4` and at `C2`. The next one, with and without a power cut between,
+  names the frame or says none, and further power cuts did not change it. It does forget that there
+  *was* an uncertain write. That is right for acknowledged frames, as no DURABLE had gone out; A can hold
+  the bytes of a fragment all the same, so *none* here says nothing about A.
+  *Not covered:* a disk that fails a sync, keeps the bytes in memory only and calls the next sync good.
+  Every start of a journal has that risk; it is not new.
+- **`LastFrame` against real journals.** The daemon's own trim with releases, seals and anchors, of
+  the running stream and of an earlier one: before and after each, for every journal, it names what
+  a scan of the files finds last. A trim that runs in between gives an error or the frame, never another.
+  (The last sentence is from reading.)
+- **Key off.** 566 calls on the disk of `SharedJournals`, `Earlier`, `Torn` and one write in all roles
+  have the same digest on 137d4859 and b0813386: names, order and sizes, and the bytes where they hold no
+  time of day. Two starts of the daemon with the other keys on, three runs each side: the same 716
+  file calls below the control directory. In two runs one line of the trace is one place off;
+  these are two threads, and the third run is equal to the old ones.
+  From reading: the ledger is only made behind the key.
+
 ## Do the attacks notice anything?
 
 I broke a copy of 1745852b in seven ways. Six are noticed: live connections of an old session go on; a
@@ -121,15 +203,23 @@ connections; a takeover session without a place; 18 taken with the key off. The 
 the revocation at the install, is not noticed, because the revocation also closes the socket: there
 are two guards, and one was left.
 
+Part 3: nine changes in a copy of b0813386, all noticed: no error for trimmed journals; an empty one
+counted as trimmed; the uncertain write ignored; a damaged earlier journal ignored; any listing error taken as absence;
+another frame than the last; own journals before the earlier ones; only the first volume; an
+acceptance sent before its install.
+
 ## What ran
 
 - My tests, also with the race detector in `transport`: pass.
 - Quick set of the tests branch against e3fae822: **PASS**, 501 s. It is over the five minutes, because that
   range also has a merge of `main` with changes in other packages. Its two notes on removed tests are
   about a change that came with that merge (3c2521f4).
+- Part 3: my tests, also three times with the race detector: pass. Quick set of its tests branch against
+  137d4859: **PASS**, 172 s.
 
 ## Not checked
 
 - The merge of `main` inside `ad5-t6-3`: only its own two commits were reviewed.
 - FreeBSD, the lab, the full suite, and a real daemon in an emergency with the key.
-- Steps 5 to 8. Finding 31 was shown with the gate's pin, not with a gate that runs.
+- Part 3: a node that serves (step 6), the report of `S1` (T8), the reader (T9), FreeBSD and the lab.
+- Steps 6 to 8. Finding 31 was shown with the gate's pin, not with a gate that runs.
