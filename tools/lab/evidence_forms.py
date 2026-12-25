@@ -35,8 +35,9 @@ def forms(pattern, flags=re.A):
 
 # --- escapes -------------------------------------------------------------------------------
 
-ESCAPES = re.compile(r'(?:\x1b|(?<!\\)\\+(?:u001[bB]|x1[bB]|033|e))\[[0-9;?]*[A-Za-z]'  # a colour
-                     r'|(?<!\\)\\+(?:u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2})|([nrt"/:._-]))|%(2[DdFf]|3[Aa])', re.A)
+COLOUR = r'(?:\x1b|(?<!\\)\\+(?:u001[bB]|x1[bB]|033|e))\[[0-9;?]*[A-Za-z]'
+MORE_NAME = re.compile(r'(?:%s)+[\w.\\-]' % COLOUR, re.A)  # behind a colour, what can be more of a name in a path
+ESCAPES = re.compile(COLOUR + r'|(?<!\\)\\+(?:u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2})|([nrt"/:._-]))|%(2[DdFf]|3[Aa])', re.A)
 
 
 class Plain:
@@ -70,6 +71,11 @@ class Plain:
         """A colour can stand inside a value (grep --color) or between two: both are tried, the first one first."""
         blank = cls(text)
         return [cls(text, ''), blank] if blank.colours else [blank]
+
+    def coloured(self, x, y):
+        """Whether a colour stands inside of text[x:y]."""
+        i = bisect.bisect_left(self.colours, x)
+        return i < len(self.colours) and self.colours[i] < y
 
     def real(self, a, b):
         """Where view[a:b] stands in the text."""
@@ -451,21 +457,22 @@ def homes(v, known=None):
 
 
 def private(text):
+    """The address, '' for a public one and for the lab's own, None if it is no address."""
     try:
         a = ipaddress.ip_address(text)
     except ValueError:
-        return ''
+        return None
     return str(a) if any(a in n for n in PRIVATE) and not any(a in n for n in LAB) else ''
 
 
 def addresses(v):
     for m in REVERSE.finditer(v):
-        yield *m.span(), 'ADDR', private('.'.join(reversed(m.groups()))), False, ''
+        yield *m.span(), 'ADDR', private('.'.join(reversed(m.groups()))) or '', False, ''
     for m in IPV4.finditer(v):
         key = private(m.group())
-        if key:
+        if key is not None:
             before = v[max(0, m.start() - 12):m.start()]
-            version = re.search(r'(?i)(?:(?<![a-z])v|version["\' :=]*|\d\.)$', before)
+            version = key and re.search(r'(?i)(?:(?<![a-z])v|version["\' :=]*|\d\.)$', before)
             yield *m.span(), 'ADDR', None if version else key, False, ''
 
 

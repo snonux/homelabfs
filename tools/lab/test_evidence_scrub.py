@@ -73,7 +73,6 @@ class Values(Base):
                 ('GENERAL.HWADDR:02\\:00\\:5e\\:10\\:0a\\:0b\n', 'GENERAL.HWADDR:MAC-1\n'),
                 ('arp_02_00_5e_10_0a_0b.txt\n', 'arp_MAC-1.txt\n'),
                 ('ether 02 00 5e 10 0a 0b\n', 'ether MAC-1\n'),
-                ('x 02:00:\x1b[01;31m\x1b[K5e\x1b[m\x1b[K:10:0a:0b\x1b[0m\n', 'x MAC-1\x1b[0m\n'),
                 ('5\x1b[32m%s\x1b[0m5\n' % MAC, '5\x1b[32mMAC-1\x1b[0m5\n'),
                 ('guid 02:00:5e:ff:fe:10:0a:0b\n', 'guid MAC-1\n')):
             with self.subTest(text=text):
@@ -110,8 +109,37 @@ class Values(Base):
         self.assertEqual(got, 'UUID-1\nx/UUID-1/y\nMachine ID: UUID-2\nmd5 0123456789abcdef0123456789abcdee\n')
 
     def test_uuids_with_underscores_and_colours(self):
-        got = self.scrubbed('%s vol_%s_x\n%s\x1b[31m%s\x1b[0m%s\n' % (UUID, UUID.replace('-', '_'), UUID[:10], UUID[10:15], UUID[15:]))
+        got = self.scrubbed('%s vol_%s_x\n%s\x1b[31m%s\x1b[0m%s\n' % (UUID, UUID.replace('-', '_'), UUID[:10], UUID[10:15], UUID[15:]), rc=1)
         self.assertEqual(got, 'UUID-1 vol_UUID-1_x\nUUID-1\n')
+
+    ON, OFF = '\x1b[01;31m\x1b[K', '\x1b[m\x1b[K'  # as grep --color writes them
+
+    def test_a_colour_inside_a_value_is_named(self):
+        for value, a, b, word in ((MAC, 6, 8, 'MAC'), (UUID, 10, 15, 'UUID'), ('10.1.1.15', 3, 4, 'ADDR'), ('/home/anna', 2, 5, 'HOME')):
+            with self.subTest(value=value):
+                got = self.scrubbed('x %s%s%s%s%s\nx %s\n' % (value[:a], self.ON, value[a:b], self.OFF, value[b:], value), rc=1)
+                self.assertEqual(got, 'x %s-1\nx %s-1\n' % (word, word))
+                self.assertTrue(self.out.startswith('a.txt:1: look at this: %s\nNot seen' % word), self.out)
+
+    def test_a_value_that_ends_in_two_places_gets_a_word_of_its_own(self):
+        """The colour ends inside the value, or the value ends there: nobody can tell. No part of it stays, and no other value has its word."""
+        for short, rest, word in (('10.1.1.1', '5', 'ADDR'), ('/home/anna', '2', 'HOME'), ('/home/anna', '-x', 'HOME'), ('2:0:5e:10:a:b', 'c', 'MAC')):
+            for colour in (self.OFF, '\x1b[0m', '\\u001b[0m'):
+                with self.subTest(short=short, colour=colour):
+                    got = self.scrubbed('%s\n%s%s\n%s%s%s ok\n' % (short, short, rest, self.ON, short, colour + rest), rc=1)
+                    self.assertEqual(got, '%s-1\n%s-2\n%s%s-3 ok\n' % (word, word, self.ON, word))
+                    self.assertIn('a.txt:3: look at this: %s\n' % word, self.out)
+
+    def test_text_behind_a_coloured_value_stays(self):
+        for value, rest, word in (('/home/anna', '# ls', 'HOME'), ('/home/anna', '~$ ls', 'HOME'), ('10.1.1.1', ':22', 'ADDR'), ('10.1.1.1', '/24', 'ADDR'), (UUID, '5 x', 'UUID'), (MAC, 'x', 'MAC')):
+            for before in ('', '3', 'foo', '#'):
+                with self.subTest(value=value, rest=rest, before=before):
+                    got = self.scrubbed('%s\x1b[34m%s\x1b[0m%s\n%s\n' % (before, value, rest, value))
+                    self.assertEqual(got, '%s\x1b[34m%s-1\x1b[0m%s\n%s-1\n' % (before, word, rest, word))
+
+    def test_a_coloured_label(self):
+        got = self.scrubbed('\x1b[1mSerial Number:\x1b[0m %s\n\x1b[1mDISK-\x1b[0m%s ether\x1b[0m %s\n' % (SERIAL, SERIAL, MAC))
+        self.assertEqual(got, '\x1b[1mSerial Number:\x1b[0m SERIAL-1\n\x1b[1mDISK-\x1b[0mSERIAL-1 ether\x1b[0m MAC-1\n')
 
     def test_a_coloured_serial_number(self):
         got = self.scrubbed('Serial Number: MADE\x1b[31mUP7X\x1b[0m001\n\x1b[1m%s\x1b[0m\n' % SERIAL, rc=1)

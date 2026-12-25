@@ -2,8 +2,8 @@
 
     python3 -B -m unittest discover -s tools/lab -p 'test_evidence_scrub_review3.py' -v
 
-What the head names as not seen need not be found. A test marked expectedFailure is a gap by
-that measure; its number (G1 to G4) is the condition's in REVIEW-evidence-scrub.md, part 3.
+What the head names as not seen need not be found. G1 to G4 are the numbers of the conditions in
+REVIEW-evidence-scrub.md, part 3; by that measure they were gaps when these tests were written.
 """
 from pathlib import Path
 from unittest import mock
@@ -21,7 +21,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import evidence_scrub as scrub  # noqa: E402
 from test_evidence_scrub_review2 import MAC, SERIAL, UUID, scanned  # noqa: E402
 
-gap = unittest.expectedFailure
 TOOL = Path(scrub.__file__).resolve()
 OFF = '\x1b[0m'
 
@@ -41,7 +40,6 @@ class Text(unittest.TestCase):
             got, looks = scanned('  ident: %s %s' % (SERIAL, rest))[0]
             self.assertTrue(rest in got or looks, got)
 
-    @gap
     def test_a_colour_behind_an_address_or_a_path(self):
         """G3: what follows the colour is read as a part of the value, is lost, and only a serial number is named for it."""
         for text, rest in (('10.1.1.1' + OFF + '5 ok', '5 ok'), ('\x1b[34m/home/anna' + OFF + '# ls', '# ls')):
@@ -49,7 +47,6 @@ class Text(unittest.TestCase):
                 got, looks = scanned(text)[0]
                 self.assertTrue(rest in got or looks, got)
 
-    @gap
     def test_two_addresses_get_two_words(self):
         """G3."""
         a, b = scanned('10.1.1.1' + OFF + '5', '10.1.1.15')
