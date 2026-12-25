@@ -426,10 +426,9 @@ func TestLook4d4cABarrierWhoseWordIsNotProved(t *testing.T) {
 }
 
 // A cache domain whose barrier does not end with its context, against the rule
-// (fsservice.TransactionBarrier). An install of another authority then waits with the lock
-// of the Replication for as long as the domain is silent, and nothing bounds that. When the
-// domain answers at last, and with a good word, the install ends, the one who asked hears
-// INDETERMINATE, and nothing is shown or written on that late word.
+// (fsservice.TransactionBarrier). An install of another authority does not wait for it (B1;
+// in 4d-4c it did, with the lock of the Replication). The one who asked hears INDETERMINATE,
+// and when the domain answers at last, and with a good word, nothing is shown or written on it.
 func TestLook4d4cAnInstallBesideABarrierThatIgnoresItsContext(t *testing.T) {
 	in, answer := make(chan struct{}), make(chan struct{})
 	d := &lookDomain{answer: func(context.Context, int) (record.Hash, error) {
@@ -452,17 +451,15 @@ func TestLook4d4cAnInstallBesideABarrierThatIgnoresItsContext(t *testing.T) {
 	next.RegistryRevision++
 	installed := make(chan error, 1)
 	go func() { installed <- a.Install(next) }()
-	looked := make(chan struct{})
-	time.Sleep(50 * time.Millisecond)                               // the install has its locks
-	go func() { _ = a.SessionReady(fsapi.UUID{}); close(looked) }() // anything that needs the Replication's lock
 	select {
-	case <-installed:
-		t.Fatal("the install did not wait for the barrier's goroutine")
-	case <-looked:
-		t.Log("the Replication's lock was free while the install waited")
-	case <-time.After(300 * time.Millisecond):
-		t.Log("the install waits for the silent domain, and with it everything that needs the Replication's lock")
+	case err := <-installed:
+		if !errors.Is(err, errHeld) {
+			t.Fatalf("the install beside the transaction: %v", err)
+		}
+	case <-time.After(gcWait):
+		t.Fatal("the install waits for the silent domain")
 	}
+	_ = a.SessionReady(fsapi.UUID{}) // the Replication's lock is free
 	select {
 	case <-c.Done(): // the service is closed before it waits for its goroutine
 	case <-time.After(time.Minute):
@@ -470,12 +467,7 @@ func TestLook4d4cAnInstallBesideABarrierThatIgnoresItsContext(t *testing.T) {
 	}
 	before := cl.serial.Next()
 	close(answer)
-	select {
-	case <-installed:
-	case <-time.After(time.Minute):
-		t.Fatal("the install waits for ever behind the domain's answer")
-	}
-	<-looked
+	cl.runs.service.Close() // it waits for the goroutine that hears the late word
 	out, err := c.Wait(t.Context())
 	if err != nil || out.State != fsapi.Indeterminate {
 		t.Fatalf("%+v, %v", out, err)

@@ -28,8 +28,9 @@ type runsConfig struct {
 // runDomain is one cache domain of A's view: its word before a transaction, its half of the
 // barrier in it, and the proof of what the barrier said (verify.Transactions.Domain), without
 // which a decided COMMIT could never be shown. None may take a lock of the roles or of the
-// Replication: an install has those while it waits for the barrier to end (closure.release).
-// Held is called inside the view and may not call it.
+// Replication: they are asked under A's stream lock, or beside an install that has those.
+// Held is called inside the view and may not call it. An install does not wait for Barrier
+// to return, so the next service can ask a domain that is still in the old call.
 type runDomain struct {
 	RunDomain
 	Barrier fsservice.TransactionBarrier
