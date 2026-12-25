@@ -5,9 +5,17 @@
 > for the verdict on a commit and for the conditions that are open.
 > Sections: 2b (7753c27b, the release under B's right), 2c (0fbd3715, A1 and H1, text of
 > part 9), 2d (709cdafc, F1 and G1; BLOCK, lifted in 2e), 2e (8c6fdb84, B1 and B2), 2f
-> (e8ae0f48, K1, X1b, X2b).
-> Open at the end of 2f: K2 and X2c (part 2f); A1, H1, F1, G1, K1, Q1, W1, X1, X1b, X2,
-> X2b, X3, B1, B2 are cured or met; P3 is rule text in part 9 of the transactions.
+> (e8ae0f48, K1, X1b, X2b), 2g (2101cdd7, slice 3a: the recovery reads an own write).
+> **Open at the end of 2g:** K2 (before a daemon makes a write of A's own), X2c (with the
+> code of part 3), Y1 and Y2 (with slice 3b), P3 (rule text in part 9, item 4; built with
+> slice 3c).
+> **Of part 1:** S1 was cured before part 2 (on main with part 1). M1, R1 and R2 were
+> cured by part 2 and looked at there. T1 (what no test shows: `RESULT_ACCEPT`, the
+> certificate at B, the limit of eight frames) was due with part 2, which brought tests
+> of all three; I did not hold part 8's list against T1 line by line.
+> **Of part 2:** A1 and H1 are cured (2c), Q1 is cured (2b).
+> **Of 2b to 2f:** F1, G1 (2d), B1, B2 (2e), K1 (2f) are cured; W1, X1, X1b, X2, X2b, X3
+> are met by the text.
 
 # Part 2b: the release under B's right (7753c27b)
 
@@ -397,3 +405,90 @@ tests. `Origin.Stop` has the one caller. Without rights the stream is never "sto
 - The test with goroutines ("at once") 200 times with `-race`, three more such loops
   beside it: PASS in all four. golangci-lint 2.16.0, strict, on `internal/normalnode`:
   0 issues. No quick set in this look.
+
+# Part 2g: slice 3a, the recovery reads a chosen own write of A (2101cdd7)
+
+Subject: `r15-one-order-4d4g3`, e8ae0f48..2101cdd7. Tests: `r15-review-4d4g3-tests`, file
+`internal/normalnode/review_4d4g3_3a_test.go` (2101cdd7 is merged in there). No product
+code changed. Host: `vm`.
+
+## Verdict
+
+**PASS with conditions.** Nothing holds the merge up: the switch is off in every daemon,
+and with it on no successor begins over an own write.
+
+| | What | Due |
+|---|---|---|
+| Y1 | Not attacked, for want of a harness that makes such frames in the time of a short look: two different choices for one grant (A's journal against B's seal), a certificate of another authority, and own writes under two authorities one behind the other (in 3a no successor begins over one, so a second term cannot be made by the nodes). The code that meets the first two is the engine of before the slice, which the slice does not change. Tests of these at the level of `origintxn`, by the author or by a review. | With slice 3b, which lets a successor begin |
+| Y2 | The author's gap stays in the author's tests: in each power-cut sub-test one cut is behind an answer. My test of two own writes closes it for 11 cuts (below); it should be in the product's tests, not only in the review's. | With slice 3b |
+
+K2 and X2c of part 2f stay.
+
+## An answered write that is read as nothing, as another one, or twice
+
+- **On disks that keep, tear or lose at random** what was not synced, A's power cut at
+  each of 11 syncs, alone or with B, with A's real end (the hand-over, B's acceptances,
+  the certificate): the write is read once under its operation or not at all, an
+  answered one as COMMIT with its result; a client that was told "no effect" is never
+  read as COMMIT; two recoveries from the same evidence say the same. Some torn cuts
+  are refused `UNAVAILABLE`, none begins over an answer.
+- **Two own writes**, the first answered, the second cut at each of 11 syncs, alone or
+  with B: the first is read each time, first, as COMMIT with its result; the second
+  behind it in 5 of 11 cuts, with a higher slot and another grant; never three, never
+  one twice. That is 11 cuts behind an answer for each variant (Y2).
+- **X1 with a journal of A that is there and went back**: an answered write, then the
+  newest k frames of A's journal gone, for each k up to all 60. With B's power gone too:
+  refused `UNAVAILABLE` 60 times of 60. With B's seal: read as COMMIT once, refused 59
+  times. Never "nothing read, a successor would begin".
+- **B's seal changed**: each frame twice, and the copy twice: read once, as COMMIT with
+  its result. Without the choices: refused, "a copy ... without the choice of a result".
+  Without the results: read once with A's result. Of another holder: refused, "which
+  was not its memory holder". No copy and B not ended: refused, "seal it, do not stop it".
+
+## A write that was never answered and is read as answered
+
+`OwnWrite` says what was chosen, not what was answered: a COMMIT that is durable at A
+counts although no client heard of it, as part 9, item 2 has it. `Result` is set only
+from a result frame of that grant, and a result is taken only behind the choice of its
+grant (`decisions`). So "answered" is never said of less than a durable result.
+
+## The refusals
+
+- Each refusal that my tests met has a code (`UNAVAILABLE` or `UNSUPPORTED`) and says
+  what is missing. `ErrOwnUndecided` is `ErrWaiting` with X1's sentence.
+- **No path goes on over one.** `Recover` has three callers' worth of code: `fsservice`
+  refuses a history with an own write by name (`OwnWritesRead`, `UNSUPPORTED`) right
+  behind `Recover` and before any image; `normalnode` reaches `Recover` only through
+  that; the third is the sequencer's test harness. `OwnWrites()` has the one reader.
+
+## With the switch off: the same as before the slice
+
+Read, line by line: `granted` is the loop that was in `choose`, with the same order of
+its steps; the one new branch needs `evidence.OwnWrites`. `covered`'s new branch needs
+`in.OwnWrites`. `ownWrites` adds only a chosen ordinary grant of A that is in the cut,
+and with the switch off `granted` has refused every chosen ordinary grant before a cut
+exists (the second `choose` of `resolve` leaves out a grant that has no choice). The
+switch is `runsConfig.ownWrites`, set by tests only. The whole packages below hold the
+earlier inputs.
+
+## The summary block
+
+It now says where the conditions of parts 1 and 2 stand.
+
+## Not checked
+
+- The author's runs. Y1. The sequencer's harness with the switch on beyond the author's
+  test. `Recovered.Volatile` for an own write whose choice only A's journal has.
+
+## Runs, once, without `-race`, on 2a299816
+
+- `internal/normalnode` in three parts by name: the 1159 names of `-test.list`, all
+  different, split into 394, 373 and 392, each part run by its exact names: all passed.
+- The 16 other packages that use `fsservice`, `origintxn` or `normalnode`, their tests
+  counted, all ok: `daemoncli` (1207 s), `fsservice` (1187 s), `storage/storagecrash`
+  (363 s), `powercut` (350 s), `replication/sequencer` (172 s), `origintxn` (144 s),
+  `nfsfront` (132 s), `replication/simtest` (106 s), `nfsfront/nfsdev` (96 s), `sim`,
+  `checkpoint/closure`, `fuseadapter`, `nfsbudget`, `recovery/transition`,
+  `replication/allorigin`, `replication/orderwire`.
+- golangci-lint 2.16.0, strict, on `internal/normalnode`: 0 issues. No `-race` and no
+  quick set in this look; my new tests start no goroutines of their own.
