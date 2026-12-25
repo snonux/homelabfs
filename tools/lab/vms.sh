@@ -6,6 +6,8 @@
 # (vmm context or process title); test_vms_sh.py exercises the HOST script.
 # No action starts anything beside a VM that is not the lab's: since 2026-12-25
 # f3 also carries r2, a production k3s node of 12 GiB. Nothing here stops it.
+# start-rocky and stop-rocky judge f3 in the text that runs there, right before
+# vm(8) is called: a caller's own reading may be minutes old by then (wk5, W2).
 set -euo pipefail
 # This branch acknowledges approval already checked by the plan-bound driver.
 # A flag or environment value does not authorize a future run.
@@ -234,7 +236,37 @@ refuse_beside_rocky() {
     test "$known" = rocky || beside="${beside}(vm list has no row of rocky)"
     echo "Refusing $action: not stopped: $beside" >&2
     echo "Nothing was started or stopped. A VM that is not the lab's (r2 is production) is never stopped for Rocky." >&2
+    rocky_later
+}
+# rocky_later: the end of a refusal. It is no lock: nothing was noted down, and
+# the same command judges anew each time. A run that owes Rocky's start says so.
+rocky_later() {
+    if stopped rocky; then
+        echo 'Rocky stays stopped. Once that is over, give the same command again (a run that was cut off: its own command): it starts Rocky then.' >&2
+    else
+        echo 'Rocky is left as it is. Once that is over, give the same command again.' >&2
+    fi
     exit 1
+}
+# Swap in use: Rocky would not be started again (below), so it is not stopped
+# either. A swapinfo that fails or says nothing is no zero.
+refuse_swap() {
+    swap_lines=$(swapinfo -k)
+    swap_kib=$(printf '%s\n' "$swap_lines" | awk 'NR==1 && $1=="Device" {head=1} NR>1 {used+=$3} END {if (head) printf "%d", used}')
+    test "$swap_kib" != 0 || return 0
+    echo "Refusing $action: f3 has ${swap_kib:-an unknown number of} KiB of swap in use, it must be 0." >&2
+    echo 'f3 may keep pages there for good: with memory free, a person takes them back by swapoff and swapon of the swap device.' >&2
+    rocky_later
+}
+# The memory rule of the NFS7 plan, section 2, phase C: swap 0 and 13 GiB
+# available (Rocky's 12 and 1 for its bhyve and f3).
+admit_rocky_memory() {
+    refuse_swap
+    available=$(available_bytes)
+    test "$available" -lt 13958643712 || { echo "admitted: available $available bytes"; return 0; }
+    echo "Refusing $action: available $available bytes < 13 GiB (Rocky's 12 GiB and 1 GiB)." >&2
+    echo 'The ZFS cache gives memory back slowly: some minutes may be enough.' >&2
+    rocky_later
 }
 refuse_guest0() {
     echo "Refusing $action: $*" >&2
@@ -273,13 +305,22 @@ case "$action" in
         admit_guest0
         if stopped hfs-test0; then start_guest hfs-test0; fi
         ;;
-    stop-rocky) stop_vm rocky ;;
+    stop-rocky)
+        # Not stopped where it could not be started again. The 13 GiB are the
+        # caller's to project: they can be read only after the stop.
+        stopped rocky || { refuse_beside_rocky; refuse_swap; }
+        stop_vm rocky
+        ;;
     stop-lab) for i in 0 1 2; do stop_vm "hfs-test$i"; done ;;
     start-rocky)
         refuse_zq3_launch
         refuse_beside_rocky
         for i in 0 1 2; do stopped "hfs-test$i"; done
-        if stopped rocky; then vm start rocky; fi
+        if stopped rocky; then
+            admit_rocky_memory
+            refuse_beside_rocky
+            vm start rocky
+        fi
         ;;
     start-lab)
         # The lab guests do not use Rocky's disk, but a live zq3 child means

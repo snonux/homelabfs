@@ -394,12 +394,12 @@ boot_field() { sed -n "s/^$1 //p" "$RD"; }
 # f3 could take Rocky back: swap 0, no other VM, 13 GiB with what its bhyve holds (B10).
 rocky_may_stop() {
 	local bad=0 why f
+	repl_idle || { say "NOT TRUE no replication runs"; bad=1; } # first: it may wait for minutes, and the rest must be new
 	boot_read rocky-before || { say "NOT TRUE Rocky was read: $RD_WHY"; return 1; }
 	KERNEL0=$(boot_field KERNEL) BOOT0=$(boot_field BOOT)
 	[ -n "$KERNEL0" ] && [ -n "$BOOT0" ] || { say "NOT TRUE Rocky's kernel and boot were read ($RD)"; return 1; }
 	[ -z "$(boot_field WHO)" ] || { say "NOT TRUE nobody is logged in on Rocky: $(boot_field WHO | head -n 1)"; bad=1; }
 	rd rocky-iormesh '^iormesh-check: clean$' rocky_iormesh || { say "NOT TRUE iormesh is clean: ${RD_WHY}"; bad=1; }
-	repl_idle || { say "NOT TRUE no replication runs"; bad=1; }
 	rd f3-before '^== end$' f3_first_read || { say "NOT TRUE f3 was read: $RD_WHY"; return 1; }
 	f=$RD
 	only_rocky_runs "$f" || { say "NOT TRUE only Rocky runs on f3"; bad=1; }
@@ -425,17 +425,20 @@ do_rocky_stop() {
 
 # admitted: Rocky is down and f3 has room for it, by the window's own rule
 # (admit_rocky: every guest stopped, no other VM, no daemon, swap 0, 13 GiB).
-# Asked again every MEM_RETRY s for ADMIT_S s; never started without it.
+# Asked again every MEM_RETRY s for ADMIT_S s; never started without it. The
+# replication is waited for first: the reading of f3 is the last thing before
+# the start, and vms.sh judges the same once more on f3 (W2 of the review).
 admitted() {
 	local t0=$SECONDS
 	while :; do
-		if rd f3-admission '^== end$' f3_first_read; then
-			if [ "$(vm_state_of "$RD" rocky)" = Stopped ] && swap_read "$RD" && admit_rocky "$RD" && repl_idle; then return 0; fi
+		if ! repl_idle; then :
+		elif rd f3-admission '^== end$' f3_first_read; then
+			if [ "$(vm_state_of "$RD" rocky)" = Stopped ] && swap_read "$RD" && admit_rocky "$RD"; then return 0; fi
 		else say "admission: $RD_WHY"; fi
 		[ $((SECONDS - t0)) -lt "$ADMIT_S" ] || break
 		sleep "$MEM_RETRY"
 	done
-	not_good "Rocky's start was not admitted within $ADMIT_S s: it stays down, and nothing is forced"
+	not_good "Rocky's start was not admitted within $ADMIT_S s (the lines above say why; swap that stays in use needs a person: swapoff, swapon): it stays down, and nothing is forced"
 }
 
 # do_rocky_start: the start, a new boot that answers, its LAN and its units.

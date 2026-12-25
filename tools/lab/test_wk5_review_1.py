@@ -211,7 +211,6 @@ class Rocky(Rig):
         self.passed('F3')
         self.was_busy()
 
-    @open_finding
     def test_f3_has_no_room_any_more_when_the_replication_ended(self):
         """W2: admitted() reads the memory, then waits up to 600 s for the replication, then starts Rocky by the old reading."""
         self.as_passed('F1', 'F2')
@@ -220,7 +219,6 @@ class Rocky(Rig):
         self.was_busy()
         self.assertNotIn('start-rocky', p.changing, p.stdout)
 
-    @open_finding
     def test_another_vm_runs_when_the_replication_ended(self):
         """W2: the same with a VM that vms.sh start-rocky does not look at (it asks for hfs-test0 to 2 only)."""
         self.as_passed('F1', 'F2')
@@ -247,7 +245,6 @@ class Rocky(Rig):
         self.refused('F3', 'NOT TRUE only Rocky runs on f3')
         self.assertEqual((self.serving(), self.model()['mounted']), ((True, True), True))
 
-    @open_finding
     def test_a_vm_of_others_starts_while_the_replication_is_awaited(self):
         """W2: Rocky is started beside it. vms.sh start-rocky does not ask for it either."""
         self.as_passed('F1', 'F2')
@@ -273,7 +270,6 @@ class Rocky(Rig):
         p = self.act('fail', 'F3', '--apply')
         self.assertEqual((p.returncode, p.changing), (1, ['start-rocky']), p.stdout)
 
-    @open_finding
     def test_somebody_logs_in_while_the_replication_is_awaited(self):
         """W2: rocky_may_stop reads who is on Rocky, then waits for the replication, then Rocky is stopped."""
         self.as_passed('F1', 'F2')
@@ -308,12 +304,10 @@ class Vms(unittest.TestCase):
         subprocess.run(['sh', '-s', '--', action], input=host, text=True, capture_output=True, env={'PATH': '%s:/usr/bin:/bin' % t}, timeout=60)
         return (t / 'calls').read_text().splitlines()
 
-    @open_finding
     def test_no_start_of_rocky_beside_a_vm_of_others(self):
         """W2: it asks for hfs-test0 to 2 only. The driver's admission is older by a call at least; a late call by minutes."""
         self.assertEqual(self.on_f3('start-rocky', 'Stopped'), [])
 
-    @open_finding
     def test_no_stop_of_rocky_beside_a_vm_of_others(self):
         """W2: Rocky could not be started again beside it, so it is not stopped."""
         self.assertEqual(self.on_f3('stop-rocky', 'Running (5)'), [])

@@ -412,13 +412,15 @@ admit_rocky() {
 }
 
 # rocky_start: the memory rule, retried every MEM_RETRY s for MEM_WAIT s
-# (ARC shrinks slowly), then vms.sh start-rocky (which only checks the guests).
+# (ARC shrinks slowly), then vms.sh start-rocky, which judges the same once more
+# on f3. The replication is waited for first: no wait between reading and start.
 rocky_start() {
 	local t0 snap=$E/$STEP-admission.txt
 	if [ "$APPLY" = 0 ] && f3_snapshot >"$snap" && [ "$(vm_state_of "$snap" rocky)" != Stopped ]; then
 		rocky_start_projected "$snap"
 		return
 	fi
+	[ "$APPLY" = 0 ] || repl_idle || return 1
 	t0=$(now)
 	until f3_snapshot >"$snap" && admit_rocky "$snap"; do
 		if [ $(($(now) - t0)) -ge "$MEM_WAIT" ]; then
@@ -428,7 +430,6 @@ rocky_start() {
 		sleep "$MEM_RETRY"
 	done
 	[ "$APPLY" = 1 ] || { say "+ vms.sh --approved-action start-rocky"; return 0; }
-	repl_idle || return 1
 	"$LAB/vms.sh" --approved-action start-rocky
 }
 # rocky_up: a start of Rocky by this run, noted before it as every change is: a
