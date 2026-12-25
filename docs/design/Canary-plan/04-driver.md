@@ -4,8 +4,8 @@
 > `check`, `status`, `prepare`, `cleanup` and `kept` do, how each point B1 to B13 is read, what a cut call means, who
 > removes a canary's directories, the defaults taken, what is not checked.
 > **When:** before running or changing the driver, before the first `prepare` on the lab, before the first canary.
-> **Sections:** State; Actions; The points of check; Calls to a host; prepare; cleanup; A canary that is kept; The keep
-> directories; Decisions; Not checked.
+> **Sections:** State; Actions; The points of check; Calls to a host; prepare; cleanup; A STOP that repeats; A canary
+> that is kept; For the watcher's author; Before the first prepare; The keep directories; Decisions; Not checked.
 > This summary is not normative; the text below decides. The plan itself: [Canary-plan](../Canary-plan.md).
 
 ## State
@@ -30,6 +30,7 @@ Rocky), and through it `nfs7-window.sh` and `fence-owed.sh`. It has no step that
 | `prepare --run RUN [--apply]` | Without `--apply`: `check`, and the list of its steps (3, or 1 if a point is not true). With it: [prepare](#prepare) |
 | `cleanup --run RUN [--apply]` | Without `--apply`: what would stop it, and what it would undo (3). With it: [cleanup](#cleanup) |
 | `kept --run RUN --apply` | A person's end of a canary that keeps something: [A canary that is kept](#a-canary-that-is-kept) |
+| `state`, `texts`, `dry-dataset`, `dry-net` `--run RUN` | Read-only, no `--apply`: [Before the first prepare](#before-the-first-prepare) |
 
 Every action but `plan` runs from the copy that `plan` made, and first compares `plan.json`, each tool, the program
 and the record with the plan's hashes. A tool is compared again when it is sent. `check` and `status` take no `--apply`.
@@ -125,7 +126,8 @@ leave a line `FAILED` when they fail, and that is **not known**, never "nothing 
 2. **The state before:** one read of each host (VMs, datasets with their guid, listeners, interfaces, pf rules,
    jails; connections, tables, unit files; the names in `/var/tmp`), kept as `before/f3.txt` and `before/rocky.txt`.
 3. **The steps**, each with `intent NAME` on the disk before its first call and `result NAME rc=N` after it:
-   `dataset` (`canary-dataset.sh create`), `stage-f3` (the program and `nfs7-serve.sh`, read back by SHA-256), `jail`
+   `dataset` (`canary-dataset.sh create`), `stage-f3` (the program and `nfs7-serve.sh`, each written as `NAME.part` and
+   renamed on the host only when its SHA-256 is the plan's, then read back), `jail`
    (`nfs7-jail.sh apply`), `net` (`nfs7-rocky.sh prep-net`), `stage-rocky` (`nfs7-client.py`, read back), `vol canary`
    (`nfs7-serve.sh volume-init`). The dataset is mounted before the first file is written: a file staged earlier would
    lie under the mount. After the dataset, after the jail and at the end, `canary-dataset.sh verify` must pass.
@@ -143,15 +145,26 @@ line is `RESULT NOT KNOWN prepare at NAME` with the one command that goes on: th
 changing call is never made a second time by `prepare`. A step that failed ends with `RESULT STOP prepare` and the
 same one command. `prepare` cannot be started again: a second one is refused and names `cleanup`.
 
+**A staging that was cut (D2 of the second review).** A line that is lost while a file is sent ends `cat` on the
+host with status 0 and a part of the file; the program is the longest transfer, so this is the likeliest cut. The
+part has the name `NAME.part` and never the file's. `cleanup` reads its hash, writes `part HOST NAME SHA-256` into
+the journal, and removes it by that name and hash.
+
 ## cleanup
 
-`cleanup --apply` runs from every state and any number of times; a kill at any of its calls leaves a state from which
-the same command goes on. Before it changes anything:
+`cleanup --apply` runs from every state but one, and any number of times; a kill at any of its calls leaves a state
+from which the same command goes on. **A closed run stays closed (D1):** if the journal ends with `undone`, `cleanup`
+refuses before the lock and before any call. The tools' journals of a closed run still name the jail and the table,
+and those names are every run's: a cleanup typed once more could take a later run's. For the same reason
+`nfs7-jail.sh rollback` now takes a jail that is up only if its path is this run's directory. A journal that is gone
+while the folders of a `prepare` or a `cleanup` are there is a STOP, not "nothing to undo". Before it changes anything:
 
 - **Rocky's mounts decide first:** `pin-check` must end with `RESULT NOT PINNED`. Else `RESULT PINNED cleanup`,
   status 3, nothing changed.
-- **No call of this run still runs** on f3 or Rocky (`ps`, for `--run RUN` and for a changing `zfs` command on a
-  canary's dataset): a call that was cut off may go on there. If one runs, or `ps` fails: stop, wait, again.
+- **No call of this run still runs** on f3 or Rocky (`ps`, for `--run RUN`, for the run's directory, and for a
+  changing `zfs` command on a canary's dataset): a call that was cut off may go on there. A staging names the run's
+  directory; the removal text runs with the words `text remove --run RUN`, which only `ps` reads (D3). If one runs,
+  or `ps` fails: stop, wait, again. A daemon's dead-man is not counted: it ends only after `cleanup`'s own stop.
 - **The journal names only steps of `canary-steps.sh`.** A step of a later task (`smoke`, `watch`) is not undone by
   guessing: stop. A journal that says this run stopped Rocky: stop; a person starts Rocky by the run sheet. `cleanup`
   starts and stops no VM and touches nothing of f3's or Rocky's own configuration.
@@ -164,21 +177,45 @@ Then, in reverse, **only what the journal names**:
    volume that was served, or is marked failed, has no verdict here: [it is kept](#a-canary-that-is-kept).
 3. `net`: `nfs7-rocky.sh rollback`. Then Rocky's run directory and keep directory.
 4. `jail`: `nfs7-jail.sh rollback --pin-clear`.
-5. The files in f3's run directory, then `dataset`: `canary-dataset.sh destroy --dataset zroot/hfs-canary/RUN`, and
+5. If the dataset tool's journal, as it came home, has `intent create`, no `result create rc=0` and no destroy, its
+   create was cut inside the tool: `cleanup` first calls `create --apply` once more, which makes and notes what is
+   missing (D3). Then the files in f3's run directory, then `dataset`: `canary-dataset.sh destroy --dataset zroot/hfs-canary/RUN`, and
    the parent only if the dataset tool's journal, as it came home, says `made parent`. Then f3's keep directory.
-6. A new read of both hosts, compared with the state before `prepare`. Only then `undone`. Left out of Rocky's unit files is
-   `session-NUMBER.scope` and nothing else: each read is an ssh login, and its own session is in the list (seen on
-   the real Rocky). Every other transient unit stays in: it may be one of ours, left behind.
+6. A new read of both hosts, compared with the state before `prepare`. Only then `undone`. Left out, because it comes
+   and goes by itself (D4; decided by Paul, 2026-12-25): on Rocky **every transient unit, but one with a name of ours**
+   (`hfs`, `homelabfs`, `canary`), so that a unit that we left behind is still seen; on f3 every socket that is not
+   TCP. Each read is an ssh login whose own `session-N.scope` is in the list (seen on the real Rocky), and the
+   cluster's scopes come and go. **Whatever of ours ever starts a transient unit must give it such a name.**
 
 **Each thing is proven to be the run's right before it goes, never by a pattern.** Dataset, jail and network go by
 their tools' own undo, which reads the tool's journal on the host (name, guid, mark). Files go by one text with a
 list: `unlink NAME SHA-256`, `rmdir DIR`, and `only DIR NAMES`. The text first checks the whole list (a file with
 another hash, or a name in a directory that the list does not have, is a STOP and nothing is removed), then removes
-each file after hashing it again. There is no `rm`, no `-r`, no `-f` and no wildcard. A `destroy` that refuses
+each file after hashing it again. A path of the list never begins with `/` or holds `..`. There is no `rm`, no
+`-r`, no `-f` and no wildcard. A `destroy` that refuses
 because `used` has not fallen yet is asked again for about a minute; nothing is forced.
 
 If the hosts are not as before, `cleanup` prints the difference, writes `differs` into the journal and stops: what is
 the run's is taken back and `cleanup` run again; what is not is closed by a person with `kept`.
+
+## A STOP that repeats
+
+After these, each `cleanup` ends in the same STOP and names itself; `kept` is closed for them, rightly. A person
+looks, types what is below by the thing's full name, then runs `cleanup` again (D6). Nothing here is typed before
+the answer of the read beside it was looked at.
+
+| The STOP says | Who looks, and at what | What may be typed, on which host |
+|---|---|---|
+| `canary-dataset.sh` refuses for a snapshot or bookmark of the run's dataset | the operator: `zfs list -t snapshot,bookmark -r zroot/hfs-canary/RUN` on f3; whose job made it (zrepl's line, [part 1](01-dataset-tool.md#the-exclusion-on-f3-before-the-first-apply-l1)) | `zfs destroy zroot/hfs-canary/RUN@NAME`, one full name each, no `-r`; never a name outside `zroot/hfs-canary/RUN` |
+| `nfs7-jail.sh`: `an epair may be left from a cut-short create: epairNa` | the operator: `ifconfig epairNa` on f3, and that no jail and no bridge holds it | `ifconfig epairNa destroy` for that one name |
+| `DIR holds NAME, which the list of this run does not name` | the operator: the file, on the host the output file names | copy it home if it matters, then `unlink` it by its full path; never the directory |
+| `FILE is not the file whose SHA-256 this run holds` | the operator: the file and its hash; a staged file that changed is a finding | written into the run's folder first; then `unlink` by its full path |
+| `jail hfsnfs7 is up with another path`, or a table or connection `was not made by this run` | the operator: which run it is (`owed`, the lock) | nothing: it is another run's, and that run's own cleanup takes it |
+| `the journal names steps that this cleanup cannot undo` | the author of that step (CN6, CN7) | that step's own undo, then `cleanup` |
+| `this run stopped Rocky` | the operator, by the run sheet ([Lab-operations](../../Lab-operations.md)) | the run sheet's start of Rocky, once f3 has swap 0 and 13 GiB |
+| `the journal is gone or empty, but its folders ... are there` | the operator: git, another copy | the journal back in its place; no command runs without it |
+| `the hosts are not as before prepare`, and the difference is not the run's | the operator | `kept`: it writes the difference into `KEPT.md` |
+| `RESULT PINNED cleanup` | the operator: Rocky's mounts ([NFS-guest-path](../../NFS-guest-path.md)) | the unmount by the client tool; Rocky is never stopped for it |
 
 ## A canary that is kept
 
@@ -199,6 +236,43 @@ of both hosts, writes `KEPT.md` (what stays and where, the difference if there w
 - W0 of an NFS window still refuses the keep directory ([part 3](03-run-kind.md#not-done-here)): a person removes
   the kept things before the next window, when the finding is written. The dataset is not set read-only: no reviewed
   tool does that.
+
+## For the watcher's author
+
+For `vk5` (CN7) and the step that first starts the daemon (D7 of the second review). `cleanup` cannot yet stop a
+daemon that has no watcher, and must before any `start`:
+
+- The step that starts the daemon writes an intent that `cleanup` knows. Today `KNOWN_STEPS` in `canary-steps.sh` has
+  only `prepare`'s steps: any other name makes `cleanup` undo nothing. Add the name there together with its undo.
+- The undo of a started daemon comes first, after `pin-check` and before the look for running calls would wait:
+  `nfs7-serve.sh stop --pin clear`, then the jail's rollback finds no process. The dead-man
+  (`nfs7-serve.sh deadman --run RUN`) is already not counted as a call that still runs; that one line is in and tested
+  (`test_a_daemon_without_its_watcher`). The rest is not: with a real daemon nothing has reached the branch "the
+  volume was served".
+- The holder, the namespace and the mount on Rocky are that step's too; while a mount is left, `cleanup` ends as
+  `PINNED` and changes nothing.
+- A transient unit that the watcher or the workload starts carries `hfs`, `homelabfs` or `canary` in its name, else
+  the comparison after `cleanup` does not see it left behind.
+- What is good today: `prepare` has no `start`, and the dead-man itself fails the volume after 120 s without a
+  heartbeat.
+
+## Before the first prepare
+
+All read-only, in the reviewer's order (D5). Each is one command from the checkout, after `plan --apply`; each keeps
+its answers in a new folder of the run's evidence directory. Stop at the first surprise; keep the answers as test data.
+
+| # | Command (`tools/lab/canary-window.sh ... --run RUN`) | Passes with | Answers in |
+|---|---|---|---|
+| 1 | `check` | `PASS check` | `check-TIME-PID/` |
+| 2 | `state`, twice, a day apart, and once in a normal hour of the cluster | `RESULT FIRST state`, then `RESULT SAME state` | `state-TIME-PID/` |
+| 3 | `texts` | `RESULT READ texts`: no call, `VOLUME absent`, every file `absent` | `texts-TIME-PID/` |
+| 4 | `dry-dataset`, after zrepl's line and its restart | `RESULT PASS dry-dataset` | `dry-dataset-TIME-PID/` |
+| 5 | `dry-net` | `RESULT PASS dry-net` (the jail's dry run, then `prep-net` without `--apply`) | `dry-net-TIME-PID/` |
+| 6 | `prepare`, then `cleanup` (both without `--apply`) | `RESULT DRY RUN prepare`, status 3; `RESULT DRY RUN cleanup`, status 3, no `PINNED`, no call running | `check-TIME-PID/`, `cleanup-dry/` |
+
+None of them takes the lock, writes a journal or sends `--apply` to a tool. On a host they run reads and the tools'
+dry runs; `nfs7-rocky.sh` makes and removes its own temporary directory on Rocky in every action, also in `pin-check`
+and in a dry run. The first changes after them are the reviewer's: the dataset tool alone, under a run name of its own.
 
 ## The keep directories
 
@@ -238,6 +312,9 @@ Defaults taken for open points (safest first; a review may change them).
 | T14 | A step in the journal that `canary-steps.sh` does not write | `cleanup` undoes nothing and stops |
 | T15 | The wait for the snapshot job | 660 s in `prepare`, then `verify`. A shorter `CANARY_SNAP_S` is said in the last line as "not a lab run" |
 | T16 | Rocky's bhyve older than 12 hours (B10) | not true; the restart is a person's or the window's operator's |
+| T17 | A path in the removal list (finding 9) | refused if it begins with `/` or holds `..`. Not asked: that it begins with the run's directory; every caller's does |
+| T18 | `closed-kept` (finding 10) | counts only with the SHA-256 of the `KEPT.md` that is in the folder |
+| T19 | f3's listeners in the comparison | TCP only |
 
 ## Not checked
 
@@ -245,10 +322,13 @@ Defaults taken for open points (safest first; a review may change them).
   added that the driver reads since (`== age`). `ps -o etimes=` on f3 was never read for real.
 - **`prepare`, `cleanup` and `kept` ran on no host.** `nfs7-jail.sh`, `nfs7-rocky.sh` and `nfs7-serve.sh` are played
   as changes of files with the tools' last lines; the dataset tool runs on its model. The two state texts were read
-  twice, 60 s apart, on the real hosts (2026-12-25): f3 the same, Rocky differed only in the reader's own session.
-  Not shown: the same over days (a login of another user, a listener or a unit that comes and goes would stop
-  `cleanup` with a difference, which a person closes with `kept`), that `jail rollback` and `rollback` answer a second call as the play does, how long `used` takes to fall.
-- A kill is played at each changing call, before and after its effect, not inside a tool's own run on the host.
+  twice, 60 s apart, on the real hosts (2026-12-25): f3 the same, Rocky differed only in the reader's own session,
+  which is left out since. Not shown: the same over a day (`state` is the command for it), that `jail rollback` and `rollback` answer a second call as the play does, how long `used` takes to fall.
+- A kill is played at each changing call, before and after its effect. Inside a tool's own run: a staging with half
+  of its input, and the three moments of a cut `create` (by lines taken out of the tool's journal, the reviewer's tests).
+- The staging command and the four read-only actions ran on no host: `sha256 -q` on f3 and `sha256sum` on Rocky, the
+  rename, and the command inside single quotes through f3's `tcsh` (the reviewer's test of that needs `tcsh`, which
+  this machine does not have: skipped here).
 - `check` does not run the judge; the joint verdict of B3 was made once, off the lab, from the committed evidence.
 - What `ps -o rss=` shows for Rocky's bhyve on f3, and the real answers of `left` and of both lists of `/var/tmp`:
   first seen in the one real `check` (C8).
