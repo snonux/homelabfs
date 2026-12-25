@@ -350,6 +350,9 @@ Open points, each with the safest default taken. A review may change them.
 | D77 | f3's swap in F3 (CN8) | must be 0 before Rocky is stopped and before it is started, as in every window. If f3 always swaps, F3 is refused and the canary is `INCONCLUSIVE`: the rule is not weakened here; CN9 decides |
 | D78 | F3 cut with Rocky down (CN8) | `fail F3 --apply` again only starts Rocky, by the same memory rule; `cleanup` starts no VM. That canary is over |
 | D79 | What gets no record (CN8) | what is not known, and what the host kept from being made. `ok: false` is only for a volume that did not survive |
+| D80 | A VM that is not the lab's on f3 (review of CN8) | no F3 as long as one is configured there, running or stopped: started while Rocky is down it leaves Rocky no way back. F1 and F2 do not ask. If B9 is ever relaxed for such a VM, this is not |
+| D81 | A round that meets the kill of F1 (review of CN8) | "not known", no record: which round is the first after the kill cannot be said, and a later one would come too late for the limit |
+| D82 | Who sets the link down in F2 (review of CN8) | the guard itself, on request, then up again: one process, so no cut comes after its way back ended |
 | D18 | A read error in a round that only reads (CN4) | that lifetime is `unknown`; a later check that reads everything decides anew |
 
 ## Not checked

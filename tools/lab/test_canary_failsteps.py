@@ -223,6 +223,12 @@ class Rig(ws.Rig):
 
     def setUp(self):
         super().setUp()
+        # The recorded f3 also has iom1 to iom3, stopped: they are not the lab's, and F3 is refused there (D80,
+        # test_wk5_review_1). The host of these tests has the lab's VMs only.
+        f3 = self.t / 'answers/f3'
+        text, n = re.subn(r'(?m)^iom[1-3] .* Stopped *\n', '', f3.read_text())
+        self.assertEqual(n, 3)
+        f3.write_text(text)
         (self.t / 'bin/ssh').write_text(HOSTS)
         (self.t / 'failbin').mkdir()
         for name in ('ifconfig', 'jls', 'daemon'):
