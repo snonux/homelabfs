@@ -6,7 +6,7 @@
 > how the broker learns what a guest hosts, and what it signs about a stop long past (8b5, lb5, mb5).
 > **When:** before changing `internal/fencebroker/filestore`, `launchguard`, `collateral`,
 > `copy.go` or `check.go`, starting a lab guest in a new place, or installing the
-> store. **Sections:** File store; Record checks; External tombstone copy;
+> store. **Sections:** File store; Record checks; External tombstone copy; A host with one device;
 > Reading beside the broker; Launch guard; Installation check; Collateral inventory; Looks and ends; Recorded stop. Record bytes, paths and the
 > policy are in [Takeover part 9](Takeover/09-v1-authority-and-fence.md). This
 > summary is not normative; the text below decides.
@@ -79,22 +79,15 @@ record of an operation, or restoring the whole store, shows only against the
 
 ## External tombstone copy
 
-A store put back as a whole, for example with an older boot environment, agrees
-with itself. The copy is what notices: a second directory with the same
-`allowlist.bin` and the same `guard/<vm>` records, and nothing else. Every rule
-of the file store applies to it, its own `flock` included.
+A store put back as a whole, for example with an older boot environment, agrees with itself. The copy is what notices: a second directory with the same `allowlist.bin` and the same `guard/<vm>` records,
+and nothing else. Every rule of the file store applies to it, its own `flock` included.
 
-**Place.** The copy is on f3, on another ZFS pool than the store, and outside the
-boot environments. `Open` refuses a copy on the file system of the store; the
-installation check demands the other pool. Without a second pool there is no
-copy, and the policy stays unavailable. A copy on another host would also
-survive the loss of f3, but it needs a credential and a network path at every
-stop, and losing f3 already blocks promotion. It is deferred.
+**Place.** The copy is on f3, on another ZFS pool than the store, and outside the boot environments. `Open` refuses a copy on the file system of the store; the installation check demands the other pool.
+Without a second pool there is no copy, and the policy stays unavailable. A copy on another host would also survive the loss of f3, but it needs a credential and a network path at every stop, and losing f3
+already blocks promotion. It is deferred.
 
-**Order.** A tombstone is made durable in the store, then in the copy, and only
-then is anything written or done that relies on it: the GUARDED state, a stop,
-or the audit record of a recovery grant. Before writing, the broker proves that
-both are readable and equal.
+**Order.** A tombstone is made durable in the store, then in the copy, and only then is anything written or done that relies on it: the GUARDED state, a stop, or the audit record of a recovery grant.
+Before writing, the broker proves that both are readable and equal.
 
 **Every read needs both, and they must be equal byte for byte.**
 
@@ -105,56 +98,64 @@ both are readable and equal.
 | copy unreadable, unmounted or replaced | error: the same refusals for every VM, but no incident; the operation resumes when the copy is back |
 | copy without the store's allowlist (an empty mount point) | the broker does not start |
 
-**No automatic repair (decision).** A kill between the two writes also leaves a
-difference, one revision wide, on which nothing relied. The broker could finish
-that write by itself. It does not: an old copy must never look normal, so this
-too is an incident. `InspectCopy` calls it "interrupted" when the copy is exactly
-one revision behind, is a predecessor of the store's tombstone, and no record
-relies on the newest revision. An operation relies on it when it holds that
-revision; a confirmed grant does only if the newest revision is that grant and
-not a revocation after it. Then the runbook says how to finish it by hand. The price is a
-manual step after a kill in that short window.
+**No automatic repair (decision).** A kill between the two writes also leaves a difference, one revision wide, on which nothing relied. The broker could finish that write by itself. It does not: an old
+copy must never look normal, so this too is an incident. `InspectCopy` calls it "interrupted" when the copy is exactly one revision behind, is a predecessor of the store's tombstone, and no record relies
+on the newest revision. An operation relies on it when it holds that revision; a confirmed grant does only if the newest revision is that grant and not a revocation after it. Then the runbook says how to
+finish it by hand. The price is a manual step after a kill in that short window.
 
-**Limit.** The copy holds tombstones only. A store put back to a moment after
-the VM's newest tombstone is not noticed. That allows no launch and no guard that
-was not allowed before, because every revocation and grant is a new tombstone.
-But an operation can then run again with fresh stop attempts and get a second,
-different attestation, and an action ordinal can be given out twice. Both
-attestations are true and bind the same guard. **Nobody may use the ordinal for
-order or against replay.** Losing store and copy together is not noticed
-either.
+**Limit.** The copy holds tombstones only. A store put back to a moment after the VM's newest tombstone is not noticed. That allows no launch and no guard that was not allowed before, because every
+revocation and grant is a new tombstone. But an operation can then run again with fresh stop attempts and get a second, different attestation, and an action ordinal can be given out twice. Both
+attestations are true and bind the same guard. **Nobody may use the ordinal for order or against replay.** Losing store and copy together is not noticed either. `filestore.Open` takes both directories;
+only tests can open a store without a copy.
 
-`filestore.Open` takes both directories; only tests can open a store without a
-copy.
+## A host with one device
+
+**Decided 2026-12-25 by the owner: f3 gets no second storage device.** It has one pool on one disk. What follows:
+
+- **The rule of the second pool stays as it is and is not loosened.** Two datasets, two partitions or a file of the same pool are no second place: one rewind or loss of the pool takes store and copy together, and
+  that is [not noticed](#external-tombstone-copy). **The code enforces only a part of it:** `Open` refuses only the same file system, and
+  `store-check` only the same pool name, so a pool on another partition or in a file passes both. Nobody may use that.
+- **So the store is not installed, the launch guard is not switched on, and there is no proof of the fence at f3.** `launch_guard` stays `off`, `GUARD` stays `none`, and `sshexec.New` refuses. `mb5-5c-on` stays unmerged.
+
+| Part | Without a second device |
+|---|---|
+| The [isolated exercise](../lab/Fence-exercise.md) and its helper | works at f3 and needs no store. It can stop a lab guest and see it end; every result says `fence_proof: false` |
+| Codecs, verifiers, file store, record checks, broker, guard, recorded stop, `broker-show`, `broker-end` | of use in tests, and in a VM with two virtual disks. They hold the rules for the takeover's code and its fake broker. At f3 they have no store to work on |
+| `store-check` at f3 | can only say `FAIL` |
+| Installation, the closed configurations of the guests, 5c, `Submit`, a [recorded stop](#recorded-stop) and `host-boot-succession` at f3 | not possible. The last two need the guard's own records |
+
+**What depends on it** ([slices of the takeover](../design/Takeover-in-the-daemon.md#slices)). A test or a VM can show the code; it says nothing about f3:
+
+- **T7, T8** can be built and tested: they need no proof themselves. In a real takeover with a report from the lost node, T8 there needs a recovery launch, which only the guard permits: not at f3.
+- **T10, T12, T14, T15** need the broker's answer: only with the fake broker of a test build, or in VMs. In a daemon the missing proof stays a wait.
+- **T16, the lab evidence, and step 6 of `mb5`** cannot be done on this lab. So no takeover of a lost sequencer, no `COLD` and no second takeover is shown there.
+  What an operator does instead is in the [runbook](../lab/Fence-store.md#f3-has-one-device). It is no proof for a takeover.
+
+**Open idea, nothing is built: the copy on another host.** No variant inside f3 is known that keeps every promise: whatever lies in the one pool goes back with it. A copy on a host outside f3 and outside the guests
+could keep them, if it confirms a tombstone only when that is durable, is read and compared at each check, keeps every other broker out, and is itself never put back unseen. The received replica on f2 is none of
+that. It would lose: availability (no stop and no launch while that host or the network is away) and simplicity (a credential on f3, a protocol, a lock across hosts, and a new safety review). It stays
+[deferred](#external-tombstone-copy).
 
 ## Reading beside the broker
 
-`filestore.Read` is for every process that is not the broker, such as the launch
-guard and the takeover side.
+`filestore.Read` is for every process that is not the broker, such as the launch guard and the takeover side.
 
 - It takes no lock: even a shared one would keep a starting broker out.
 - It writes nothing and does not repair what a killed broker left.
-- It returns one moment of store and copy, never parts of two. It reads
-  everything until two reads in a row are equal. The broker never puts a record
-  back to an earlier content, so nothing changed between them.
-- It tries 20 times, 10 ms apart. Then a store that kept changing is an error,
-  and a store and copy that still differ are an incident. That is about 190 ms:
-  a copy whose sync takes longer looks the same. So this incident counts only
-  if it is still there with the broker stopped. Until then it refuses.
+- It returns one moment of store and copy, never parts of two. It reads everything until two reads in a row are equal. The broker never puts a record back to an earlier content, so nothing changed
+  between them.
+- It tries 20 times, 10 ms apart. Then a store that kept changing is an error, and a store and copy that still differ are an incident. That is about 190 ms: a copy whose sync takes longer looks the
+  same. So this incident counts only if it is still there with the broker stopped. Until then it refuses.
 - All checks on owners, modes, paths, allowlist and copy are those of `Open`.
 
-**Limit.** The answer is as old as the read, and its newest record may not be
-durable yet. A process that acts on it must keep the broker from writing from
-before the read until it has acted, as the [launch guard](#launch-guard) does.
+**Limit.** The answer is as old as the read, and its newest record may not be durable yet. A process that acts on it must keep the broker from writing from before the read until it has acted, as the
+[launch guard](#launch-guard) does.
 
-**Permission.** Only nil from `PermitLaunch` permits a launch; the broker's
-`CheckLaunch` is the same function. It demands a VM of the allowlist and a launch
-of that VM's node, records that agree, no open operation, and either no
-tombstone or the newest confirmed grant for exactly that launch. A readable
-guard (`ReadGuard`) or agreeing records (`CheckRecords`) permit nothing.
+**Permission.** Only nil from `PermitLaunch` permits a launch; the broker's `CheckLaunch` is the same function. It demands a VM of the allowlist and a launch of that VM's node, records that agree, no
+open operation, and either no tombstone or the newest confirmed grant for exactly that launch. A readable guard (`ReadGuard`) or agreeing records (`CheckRecords`) permit nothing.
 
-**`hfs-fence broker-show`** reads this way: it takes no lock, writes nothing and opens no key. It lists the open operations and what a
-run of `broker-end` would do; [the runbook](../lab/Fence-store.md#what-is-open) has its exit statuses.
+**`hfs-fence broker-show`** reads this way: it takes no lock, writes nothing and opens no key. It lists the open operations and what a run of `broker-end` would do; [the
+runbook](../lab/Fence-store.md#what-is-open) has its exit statuses.
 
 ## Launch guard
 
