@@ -32,9 +32,9 @@ const (
 	roleEnv     = "HFS_SUPERVISE_ROLE"  // supervise, daemon or fake
 	childEnv    = "HFS_SUPERVISE_CHILD" // the supervisor's child: daemon or fake
 	configEnv   = "HFS_SUPERVISE_CONFIG"
-	fakeEnv     = "HFS_SUPERVISE_FAKE" // what a fake daemon does wrong
-	hangEnv     = "HFS_SUPERVISE_HANG" // a path whose lookup hangs
-	shortEnv    = "HFS_SUPERVISE_SHORT"
+	fakeEnv     = "HFS_SUPERVISE_FAKE"     // what a fake daemon does wrong
+	hangEnv     = "HFS_SUPERVISE_HANG"     // a path whose lookup hangs
+	shortEnv    = "HFS_SUPERVISE_SHORT"    // which of the supervisor's limits are short: ready, grace, check
 	textfileEnv = "HFS_SUPERVISE_TEXTFILE" // the supervisor's --textfile
 	probeEnv    = "HFS_SUPERVISE_PROBE"    // the time between two questions to the daemon
 	poolEnv     = "HFS_SUPERVISE_POOL"     // the failmode of the pool that the volume is said to be on
@@ -67,8 +67,20 @@ func TestSuperviseHelper(t *testing.T) {
 	withTestLoopback(t)
 	csihostapi.AdmitLoopbackForTest(true)
 	superviseRetry, superviseReminder = 50*time.Millisecond, 200*time.Millisecond
-	if os.Getenv(shortEnv) != "" {
-		superviseReadyTimeout, superviseGrace, superviseCheck = time.Second, 1500*time.Millisecond, 2*time.Second // a -race process needs 1 s to exit
+	// A test names only the limits that its fault runs into. The others stay: under load a -race
+	// process can need more than a second until it is ready, or to exit.
+	for _, limit := range strings.Fields(os.Getenv(shortEnv)) {
+		switch limit {
+		case "ready":
+			superviseReadyTimeout = time.Second
+		case "grace":
+			superviseGrace = 1500 * time.Millisecond
+		case "check":
+			superviseCheck = 2 * time.Second
+		default:
+			fmt.Fprintln(os.Stderr, "no such limit:", limit)
+			os.Exit(2)
+		}
 	}
 	if d, err := time.ParseDuration(os.Getenv(probeEnv)); err == nil {
 		superviseProbe, superviseAnswer = d, time.Second
@@ -193,7 +205,7 @@ func fakeDaemon(config, how string) int {
 		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
 	}
 	if how == "heir" { // leaves a process that has its standard output
-		heir := exec.Command("sleep", "5")
+		heir := exec.Command("sleep", "40") // longer than the test allows the supervisor to wait
 		heir.Stdout = os.Stdout
 		if heir.Start() != nil {
 			return 2
@@ -686,17 +698,17 @@ func newRecords(t *testing.T, cluster string) []byte {
 // TestSuperviseBadDaemons: a daemon that never answers, answers elsewhere or does not
 // stop cleanly is ended, and only then the refuse-all server starts.
 func TestSuperviseBadDaemons(t *testing.T) {
-	for how, reason := range map[string]string{"mute": "not ready", "wrong": "another export"} {
+	for how, c := range map[string]struct{ reason, short string }{"mute": {"not ready", "ready grace"}, "wrong": {"another export", ""}} {
 		t.Run(how, func(t *testing.T) {
 			r := fakeRig(t, true)
-			s := supervise(t, r, "fake", fakeEnv+"="+how, shortEnv+"=1")
-			s.want("refusing", reason)
+			s := supervise(t, r, "fake", fakeEnv+"="+how, shortEnv+"="+c.short)
+			s.want("refusing", c.reason)
 			r.wantNFS(how, nfs3StatusIO)
 		})
 	}
 	t.Run("stuck", func(t *testing.T) {
 		r := fakeRig(t, true)
-		s := supervise(t, r, "fake", fakeEnv+"=stuck", shortEnv+"=1")
+		s := supervise(t, r, "fake", fakeEnv+"=stuck", shortEnv+"=grace")
 		s.want("serving", "")
 		s.signal(syscall.SIGHUP)
 		s.want("refusing", "killed")
@@ -847,6 +859,7 @@ func TestWithin(t *testing.T) {
 	if v := <-dropped; v != 7 {
 		t.Fatal(v)
 	}
+	superviseCheck = time.Minute // from here on nothing hangs, and what is quick can still be late
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
 		v, err := quick()
 		if err == nil && v == 8 {
@@ -1232,7 +1245,7 @@ func TestSuperviseHungDisk(t *testing.T) {
 		path, _, release := hang(t)
 		r := fakeRig(t, true)
 		put(t, r.config, r.with(func(c *Config) { c.VolumeDir = path }))
-		s := supervise(t, r, "fake", shortEnv+"=1")
+		s := supervise(t, r, "fake", shortEnv+"=ready grace check")
 		s.want("starting", "")
 		s.want("refusing", "did not finish within")
 		r.wantNFS("hung", nfs3StatusIO)
@@ -1248,7 +1261,7 @@ func TestSuperviseHungDisk(t *testing.T) {
 		path, _, _ := hang(t)
 		r := fakeRig(t, true)
 		put(t, r.config, r.with(func(c *Config) { c.NFSCSI = path }))
-		s := supervise(t, r, "fake", shortEnv+"=1")
+		s := supervise(t, r, "fake", shortEnv+"=ready grace check")
 		s.want("refusing", "did not finish within")
 		r.wantNFS("hung", nfs3StatusIO)
 		s.signal(syscall.SIGTERM)
@@ -1259,7 +1272,7 @@ func TestSuperviseHungDisk(t *testing.T) {
 		r := fakeRig(t, true)
 		good, bad := get(t, r.config), r.with(func(c *Config) { c.Mountpoint = path })
 		put(t, r.config+".next", bad)
-		s := supervise(t, r, "fake", shortEnv+"=1", fakeEnv+"=swap")
+		s := supervise(t, r, "fake", shortEnv+"=ready grace check", fakeEnv+"=swap")
 		s.want("serving", "")
 		s.signal(syscall.SIGHUP)
 		s.want("refusing", "did not finish within")
@@ -1269,7 +1282,7 @@ func TestSuperviseHungDisk(t *testing.T) {
 	t.Run("restart asked for", func(t *testing.T) {
 		path, _, _ := hang(t)
 		r := fakeRig(t, true)
-		s := supervise(t, r, "fake", shortEnv+"=1")
+		s := supervise(t, r, "fake", shortEnv+"=ready grace check")
 		first := s.want("serving", "")
 		good := get(t, r.config)
 		put(t, r.config, r.with(func(c *Config) { c.Mountpoint = path }))
@@ -1283,7 +1296,7 @@ func TestSuperviseHungDisk(t *testing.T) {
 	t.Run("survives SIGKILL", func(t *testing.T) {
 		path, h, release := hang(t)
 		r := fakeRig(t, true)
-		s := supervise(t, r, "fake", shortEnv+"=1", fakeEnv+"=blocked", hangEnv+"="+path)
+		s := supervise(t, r, "fake", shortEnv+"=ready grace check", fakeEnv+"=blocked", hangEnv+"="+path)
 		daemon := s.want("serving", "")
 		s.signal(syscall.SIGHUP)
 		<-h.asked

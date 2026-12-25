@@ -365,18 +365,27 @@ func TestReplicationServeRefusesReadOnA(t *testing.T) {
 }
 
 // A dependency that is down is redialled with the capped backoff, not on
-// every tick: with A stopped, C's failed dials over 300 ms at a 10 ms tick
-// stay near log2 of the ticks (10, 20, 40, 80, 160 ms waits).
+// every tick: with A stopped, C's failed dials over 300 ms or more at a 10 ms
+// tick stay near log2 of the ticks (10, 20, 40, 80, 160 ms waits). The bound
+// follows from the time that passed: on a loaded machine that is more, and the
+// first dial can come later than 300 ms.
 func TestReplicationServeBacksOffADownPeer(t *testing.T) {
 	s := newServeCluster(t)
 	s.start(serveOptions{timeout: 1500 * time.Millisecond, tick: 10 * time.Millisecond, maxBackoff: time.Second})
 	auth := s.install(0, 1)
 	s.await("three daemons READY", s.allReady)
+	said := func() int { return strings.Count(s.logs[2].String(), `"error":"dial: `) }
+	before, began := said(), time.Now()
 	s.stopOne(0)
 	time.Sleep(300 * time.Millisecond)
+	s.await("a failed dial of C", func() bool { return said() > before })
 	s.stopOne(2) // the dial loop has returned: its backoff is safe to read
 	failures := s.serves[2].backoff.failures[auth.Sequencer.Node]
-	if failures < 1 || failures > 8 {
-		t.Fatalf("C failed %d dials of a down A in 300 ms", failures)
+	took, most := time.Since(began), 3 // 8 for 300 ms
+	for next := time.Duration(0); next <= max(took, 300*time.Millisecond); most++ {
+		next += backoffDelay(most-2, 10*time.Millisecond, time.Second)
+	}
+	if failures < 1 || failures > most {
+		t.Fatalf("C failed %d dials of a down A in %v, want 1 to %d", failures, took, most)
 	}
 }

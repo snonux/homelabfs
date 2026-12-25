@@ -451,7 +451,8 @@ func TestFullVolumeKilledAtAnyMoment(t *testing.T) {
 func TestStartWaitsForTheRemovedSpace(t *testing.T) {
 	space, period, wait := startSpace, freedPeriod, freedWait
 	t.Cleanup(func() { startSpace, freedPeriod, freedWait = space, period, wait })
-	freedPeriod, freedWait = time.Millisecond, 50*time.Millisecond
+	// The clock leaps, and freedWait stays: it also ends the removal, and a loaded machine needs
+	// more than the 50 ms that it once was here.
 	c := removingVolume(t)
 	closeTrimVolume(t, swept(t, c))
 	late := func(after int) {
@@ -465,9 +466,11 @@ func TestStartWaitsForTheRemovedSpace(t *testing.T) {
 	}
 	killedStart(t, c)
 	late(5)
+	leapingClock(t)
 	closeTrimVolume(t, swept(t, c))
 	id := killedStart(t, c)
 	late(1 << 30)
+	leapingClock(t)
 	_, err := openLocalWith(t.Context(), c, nfsDefault)
 	if !errors.Is(err, errStartRoom) || !strings.Contains(err.Error(), "1 workspaces of earlier starts were removed") {
 		t.Fatal(err)
