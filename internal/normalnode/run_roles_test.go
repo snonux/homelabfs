@@ -38,6 +38,9 @@ type watchedCarrier struct {
 	self   record.Launch
 	ahead  atomic.Int64
 	grants [][]byte
+	// handsOver lets what A sends itself through to the carrier, which hands it over (part 8,
+	// item 6). Without it the test carries A's end by hand, as the tests of part 1 do.
+	handsOver atomic.Bool
 }
 
 func (c *watchedCarrier) CertificatesAhead(ctx context.Context, b record.Launch) error {
@@ -46,7 +49,7 @@ func (c *watchedCarrier) CertificatesAhead(ctx context.Context, b record.Launch)
 }
 
 func (c *watchedCarrier) Grant(ctx context.Context, to record.Launch, frame []byte) error {
-	if to != c.self {
+	if to != c.self || c.handsOver.Load() {
 		return c.SessionCarrier.Grant(ctx, to, frame)
 	}
 	c.grants = append(c.grants, slices.Clone(frame))
@@ -54,7 +57,7 @@ func (c *watchedCarrier) Grant(ctx context.Context, to record.Launch, frame []by
 }
 
 func (c *watchedCarrier) Control(ctx context.Context, to record.Launch, m record.NormalControl) error {
-	if to == c.self {
+	if to == c.self && !c.handsOver.Load() {
 		return nil // the REQUEST of A's own origin
 	}
 	return c.SessionCarrier.Control(ctx, to, m)
