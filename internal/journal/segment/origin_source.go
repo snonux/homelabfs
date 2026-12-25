@@ -300,6 +300,24 @@ func (s *OriginSource) Next() uint64 {
 	return next
 }
 
+// LastFrame returns the last frame of the verified suffix, read back from the disk, or nil
+// if the suffix has none: nothing was ever written, or all of it was trimmed (Next tells).
+func (s *OriginSource) LastFrame(ctx context.Context) (*record.NormalRef, error) {
+	first, next := s.bounds()
+	if first == next {
+		return nil, nil
+	}
+	data, err := s.readFrame(ctx, next-1)
+	if err != nil {
+		return nil, err
+	}
+	ref, err := record.NormalReference(data)
+	if err != nil {
+		return nil, err
+	}
+	return &ref, nil
+}
+
 // Err returns the failure after which this source refuses every append, or
 // nil. Only a new open of the directory gets past it.
 func (s *OriginSource) Err() error {

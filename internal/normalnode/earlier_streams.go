@@ -144,10 +144,14 @@ func (s *SharedJournals) Torn(ctx context.Context, a record.NormalAuthority, nod
 }
 
 // isOpen: also one that an uncertain append closed for this lifetime.
-func (s *SharedJournals) isOpen(stream record.OriginStream) bool {
+func (s *SharedJournals) isOpen(stream record.OriginStream) bool { return s.opened(stream) != nil }
+
+// opened returns the journal of stream if this lifetime opened it, also one that such an
+// append closed. Unlike Journal it creates nothing.
+func (s *SharedJournals) opened(stream record.OriginStream) *SharedJournal {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.open[stream] != nil
+	return s.open[stream]
 }
 
 // forget drops a source that Earlier opened and handed to nobody.

@@ -240,7 +240,7 @@ func TestHeldAfterPromise(t *testing.T) {
 	if err != nil || !bytes.Equal(handed.Answer, answer.Answer) || handed.By == answer.By || len(n.BlockedAttempts()) != 0 {
 		t.Fatalf("the next launch: %+v, %v", handed, err)
 	}
-	// Its ledger is not there yet.
+	// Without role state there is no journal that could be asked, and no guess about it.
 	if _, err := h.steps(n).Handle(t.Context(), h.ask(n, participant.StepPreserve)); !errors.Is(err, errNoLedger) {
 		t.Fatalf("D4: %v", err)
 	}
@@ -264,7 +264,7 @@ func (h *heldNode) ask(n *Node, step uint16) participant.Request {
 	}
 	c := participant.Close{Predecessor: hash}
 	attempt := id(92)
-	if step == participant.StepPromise {
+	if step == participant.StepPromise || step == participant.StepRights {
 		c.Promise, attempt = h.promise(5), id(90)
 	}
 	launch := n.Identity()
