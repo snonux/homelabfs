@@ -62,6 +62,9 @@ func (h *heldNode) promisesOn(n *Node) *hungRoot {
 		h.t.Fatal(err)
 	}
 	n.takeover.installed(record.Hash{})
+	n.rightsMu.Lock()
+	n.rights = nil // those of before promise to the store of before
+	n.rightsMu.Unlock()
 	if err := n.knowClosure(h.auth); err != nil {
 		h.t.Fatal(err)
 	}
