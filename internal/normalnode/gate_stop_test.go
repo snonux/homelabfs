@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -348,11 +349,11 @@ func TestAStoppedGateAnswersWhatWaits(t *testing.T) {
 // closedFloor closes the authority without a stop, as a promise does.
 type closedFloor struct {
 	openFloor
-	closed *bool
+	closed *atomic.Bool
 }
 
 func (f closedFloor) Closed(record.NormalAuthority) error {
-	if *f.closed {
+	if f.closed.Load() {
 		return promise.ErrIncomplete
 	}
 	return nil
@@ -360,7 +361,7 @@ func (f closedFloor) Closed(record.NormalAuthority) error {
 
 func TestAFloorStopsTheGateToo(t *testing.T) {
 	g := newGateLife(t, 9530, withRights)
-	closed := false
+	var closed atomic.Bool
 	p, err := fence.NewParticipant(fence.ParticipantConfig{Domain: rightOf(t, g.nodes[roleA].r, fence.SequencerGate).Domain(), Predecessor: g.authority, Store: closedFloor{closed: &closed}})
 	if err != nil {
 		t.Fatal(err)
@@ -370,7 +371,7 @@ func TestAFloorStopsTheGateToo(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.try(roleC, "one")
-	closed = true
+	closed.Store(true)
 	g.try(roleC, "two")
 	if all := g.all(); g.published() != 1 || all[len(all)-1] != "-> create "+fsapi.Unavailable.Error() {
 		t.Fatal(all[len(all)-1], g.published())
