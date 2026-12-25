@@ -229,6 +229,14 @@ func TestEveryCallerOfAStoppedA(t *testing.T) {
 		t.Fatal("Place:", err)
 	}
 	nothing("the producer")
+	// An operation that the ledger knows hears Stale and not "later", also without its claim.
+	for op, code := range map[fsapi.UUID]fsapi.Errno{g.claims()[0].Stage.Operations[0].ID: fsapi.Stale, id(97): fsapi.Unavailable} {
+		e, err := cl.denyStopped(t.Context(), sequencer.Request{Wire: record.Request{Operation: op}, Launch: g.nodes[roleC].launch}, ErrGateStopped)
+		if err != nil || e.Kind != sequencer.Denied || e.Code != code {
+			t.Fatalf("a request again: %+v, %v", e, err)
+		}
+	}
+	nothing("a request again")
 	// A's cut stays in the manifest: it says what was published.
 	if c, err := a.roles.coverage(a.hash, true); err != nil || c.Selected == nil || c.Selected.Slot.Serial != 4 {
 		t.Fatal(c, err)
@@ -281,44 +289,54 @@ func TestAStoppedGateInsideASlot(t *testing.T) {
 }
 
 // What waits behind a slot when the stop comes is denied by the next sweep, at once and not only
-// when the slot is late; a CANCEL takes a request back without the right.
+// when the slot is late. The end of a session takes its request back also on a stopped A, before
+// any sweep; else it would wait there for good.
 func TestAStoppedGateAnswersWhatWaits(t *testing.T) {
-	c := newClientWorldLimited(t, 9520, ClientOptions{ReadTimeout: time.Second, HolderWait: time.Hour}, simLimits, withRights)
-	c.lost(c.ac, 3) // C has a slot and says no more
-	held, err := c.create(roleC, "held")
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.until("a slot", func() bool {
-		open := false
-		c.machine(func(cl *closure) { _, open = cl.machine.Holder() })
-		return open
-	})
-	waits := func(name string) *fsapi.Request {
+	for _, ends := range []bool{false, true} {
+		c := newClientWorldLimited(t, 9520, ClientOptions{ReadTimeout: time.Second, HolderWait: time.Hour}, simLimits, withRights)
+		c.lost(c.ac, 3) // C has a slot and says no more
+		held, err := c.create(roleC, "held")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cl := c.closureOfA()
+		open := func() (open bool) {
+			_ = cl.serial.quiet(func() error { _, open = cl.machine.Holder(); return nil })
+			return open
+		}
+		c.until("a slot", open)
 		n := c.net.requestsSent()
-		r, err := c.create(roleB, name)
+		behind, err := c.create(roleB, "behind")
 		if err != nil {
 			t.Fatal(err)
 		}
 		c.until("a REQUEST", func() bool { return c.net.requestsSent() > n })
 		c.net.settle()
-		return r
-	}
-	behind := waits("behind")
-	cl := c.closureOfA()
-	rightOf(t, c.nodes[roleA].r, fence.SequencerGate).Stop()
-	if err := cl.checkHolder(time.Now, time.Hour); err != nil {
-		t.Fatal(err)
-	}
-	if code := c.code(behind); code != fsapi.Unavailable {
-		t.Fatal("what waited:", code)
-	}
-	if _, open := cl.machine.Holder(); !open {
-		t.Fatal("the slot is gone")
-	}
-	c.away(roleC, c.ac)
-	if code := c.code(held); code != fsapi.IO {
-		t.Fatal("the holder:", code)
+		operation := c.lastRequest(roleB).Operation
+		waits := func() (waits bool) {
+			_ = cl.serial.quiet(func() error { waits = cl.machine.InUse(operation); return nil })
+			return waits
+		}
+		if !waits() {
+			t.Fatal("it does not wait")
+		}
+		rightOf(t, c.nodes[roleA].r, fence.SequencerGate).Stop()
+		if ends {
+			c.away(roleB, c.net.b.sessions[[2]int{roleA, roleB}])
+		} else if err := cl.checkHolder(time.Now, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		if code := c.code(behind); code != fsapi.Unavailable && (!ends || code != fsapi.IO) {
+			t.Fatal("what waited:", code)
+		}
+		c.until("A has it no more", func() bool { return !waits() })
+		if !open() {
+			t.Fatal("the slot is gone")
+		}
+		c.away(roleC, c.ac)
+		if code := c.code(held); code != fsapi.IO {
+			t.Fatal("the holder:", code)
+		}
 	}
 }
 
