@@ -742,3 +742,33 @@ func kept(d daemon, step uint16) []byte {
 	defer d.node.store.mu.Unlock()
 	return d.node.store.answers[key(9, step, nodeA)]
 }
+
+// hangsUp is an asker that has closed the session by the time its message is read.
+type hangsUp struct{ *fakeCarrier }
+
+func (c hangsUp) Receive(ctx context.Context) (record.NormalControl, error) {
+	m, err := c.fakeCarrier.Receive(ctx)
+	_ = c.Close()
+	return m, err
+}
+
+// Whoever sends what no controller sends and hangs up at once is told of all the same.
+func TestTheEndHidesNoBadMessage(t *testing.T) {
+	_, _, door := behindDoor(t, noEmergency)
+	s, w := sessionsOf(t, door)
+	for n, sends := range []func(*fakeCarrier){
+		func(c *fakeCarrier) {
+			m := c.message(under(t, requestTo(t, StepGate, c.Self)))
+			m.Header.Sender = launch(nodeC, life1)
+			c.in <- m
+		},
+		func(c *fakeCarrier) { _, err := record.DecodeControl([]byte("HFSNCTL")); c.bad <- err },
+	} {
+		c := &fakeCarrier{Ends: Ends{Cluster: cluster, Self: launch(nodeA, life1), Peer: controller, Session: id(4)}, in: make(chan record.NormalControl), bad: make(chan error), done: make(chan struct{}), ended: make(chan error, 1)}
+		go func() { c.ended <- s.Serve(t.Context(), c.Ends, hangsUp{c}) }()
+		sends(c)
+		if err := c.over(t); !errors.Is(err, ErrProtocol) || w.count() != n+1 {
+			t.Fatalf("case %d: %v, %d events", n, err, w.count())
+		}
+	}
+}

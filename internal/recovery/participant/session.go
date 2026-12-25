@@ -84,13 +84,6 @@ func (s *Sessions) Serve(ctx context.Context, e Ends, c Carrier) error {
 	ctx, end := context.WithCancelCause(ctx)
 	v := &session{Sessions: s, Ends: e, carrier: c, end: end, open: map[record.UUID]bool{}}
 	var all sync.WaitGroup
-	all.Go(func() {
-		select {
-		case <-c.Done():
-			end(errGone)
-		case <-ctx.Done():
-		}
-	})
 	for ctx.Err() == nil {
 		m, err := c.Receive(ctx)
 		at := time.Now()
@@ -98,14 +91,15 @@ func (s *Sessions) Serve(ctx context.Context, e Ends, c Carrier) error {
 			err = v.begin(m)
 		} else if _, bad := errors.AsType[*record.Error](err); bad {
 			err = fmt.Errorf("%w: %w", ErrProtocol, err)
-		}
-		if err != nil {
+		} else {
 			select {
-			case <-c.Done(): // Receive may say so first
+			case <-c.Done():
 				err = errGone
 			default:
 			}
-			end(err)
+		}
+		if err != nil {
+			end(err) // and so each ask on it
 			break
 		}
 		all.Go(func() { v.answer(ctx, m, at) })
@@ -163,9 +157,6 @@ func (v *session) answer(ctx context.Context, m record.NormalControl, at time.Ti
 	if err != nil {
 		v.end(err)
 		return
-	}
-	if ctx.Err() != nil {
-		return // nobody is there any more
 	}
 	ctx, stop := context.WithTimeout(ctx, v.door.limit)
 	defer stop()
