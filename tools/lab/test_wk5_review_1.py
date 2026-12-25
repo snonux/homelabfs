@@ -361,6 +361,7 @@ class Records(Rig):
     def test_f2_wants_that_the_cut_cut_something(self):
         """W5: a round is acknowledged while the link is down: the traffic does not use it. 'writes_resumed_seconds': 0 and PASS."""
         self.as_passed('F1')
+        (self.t / 'hoststate/f3/cut-s').write_text('5')  # clearly longer than UP_NOTED_S, also on a slow machine
         self.played(("    if words[0] == 'cut' and p.returncode == 0:\n        rocky_model(hurt=True)",
                     "    if words[0] == 'cut' and p.returncode == 0:\n        now = int(time.time())\n"
                     "        rocky_model(n=rocky_model()['n'] + 1, intent_at=now, ended_at=now)"))
