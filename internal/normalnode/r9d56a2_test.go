@@ -103,13 +103,13 @@ func TestR9d56a2LostWord(t *testing.T) {
 	c := newClientWorld(t, 6302, time.Second)
 	c.net.settle()
 	c.forgetWord()
-	c.net.lose = isWord
+	c.net.lose.set(isWord)
 	c.ac = c.net.open(roleA, roleC)
 	c.net.settle()
 	if r, err := c.create(roleC, "early"); err != nil || c.code(r) != fsapi.Unavailable || !c.waitsForC() || c.published() != 0 {
 		t.Fatal("A granted without the word", err)
 	}
-	c.net.lose = nil
+	c.net.lose.set(nil)
 	c.nodes[roleA].r.CloseSession(c.ac)
 	c.nodes[roleC].r.CloseSession(c.ac)
 	c.ac = c.net.open(roleA, roleC)
@@ -124,12 +124,12 @@ func TestR9d56a2WordNotSent(t *testing.T) {
 	c := newClientWorld(t, 6303, time.Second)
 	c.net.settle()
 	c.forgetWord()
-	c.net.refuse = func(f transport.Frame) error {
+	c.net.refuse.set(func(f transport.Frame) error {
 		if isWord(f) {
 			return errors.New("broken connection")
 		}
 		return nil
-	}
+	})
 	c.ac = c.net.open(roleA, roleC)
 	c.net.settle()
 	if c.nodes[roleC].r.SessionReady(c.ac) || !c.waitsForC() {

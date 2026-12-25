@@ -96,7 +96,7 @@ func TestReviewT66f2ASuccessorBesideAnOldAThatLives(t *testing.T) {
 				for _, r := range rights {
 					drained(t, r)
 				}
-				w.net.lose = nil
+				w.net.lose.set(nil)
 				w.power[roleA].mu.Lock()
 				w.power[roleA].each = nil
 				w.power[roleA].mu.Unlock()
@@ -279,7 +279,7 @@ func TestReviewT66f2ABarrierThatEndsAfterTheDrain(t *testing.T) {
 	}
 	stopAll(t, r.nodes[roleA].r, ofA...)
 	end, sent := r.closure().serial.Next(), &phases{node: r.nodes[roleA].launch.Node}
-	r.net.lose = func(f transport.Frame) bool { sent.saw(f); return false }
+	r.net.lose.set(func(f transport.Frame) bool { sent.saw(f); return false })
 	r.closure().runs.service.Recheck() // it has heard of the stop
 	close(d.let)
 	r.closure().runs.service.Close() // waits for the barrier's goroutine
@@ -329,7 +329,7 @@ func TestReviewT66f2AStoppedBOverInstallsUntilSeal(t *testing.T) {
 				t.Fatal(err)
 			}
 			sent := &phases{node: w.nodes[roleB].launch.Node}
-			w.net.lose = func(f transport.Frame) bool { sent.saw(f); return false }
+			w.net.lose.set(func(f transport.Frame) bool { sent.saw(f); return false })
 			for range 2 {
 				if !again {
 					break
@@ -578,13 +578,13 @@ func TestReviewT66f2APreparedSlotStaysOpen(t *testing.T) {
 	}
 	var words atomic.Int64
 	sent := r.answersOfB(nil)
-	count := r.net.lose
-	r.net.lose = func(f transport.Frame) bool {
+	count := r.net.lose.get()
+	r.net.lose.set(func(f transport.Frame) bool {
 		if f.Source == b.local.Node && f.Kind == transport.NormalControl {
 			words.Add(1)
 		}
 		return count(f)
-	}
+	})
 	stopAll(t, b, fence.PartnerMemory)
 	if err := step(t.Context(), b); err != nil {
 		t.Fatal(err)

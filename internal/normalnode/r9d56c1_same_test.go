@@ -143,11 +143,11 @@ func TestR9d56c1SameAnswersAsBefore(t *testing.T) {
 				c.away(roleC, session)
 				_ = c.code(r)
 				c.net.settle()
-				c.net.lose = nil
+				c.net.lose.set(nil)
 				c.net.open(roleA, roleC)
 			default:
 				_ = c.code(r)
-				c.net.lose = nil
+				c.net.lose.set(nil)
 			}
 			c.until("the slot ends", c.quiescent)
 		}

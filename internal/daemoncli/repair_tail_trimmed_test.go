@@ -3,6 +3,7 @@ package daemoncli
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/apply"
 	"git.buetow.org/homelabfs/internal/failpoint"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
@@ -28,6 +30,16 @@ import (
 
 // trimSegment is small, so that few files already trim the journal.
 const trimSegment = 256 << 10
+
+// trimInterval is the checkpoint interval of these volumes; the redo bound is ten of
+// it. The service keeps what a kill leaves behind the last durable checkpoint within
+// two steps (fsservice, redoDue), and a step is less than a quarter of the bound and
+// one command. So two steps fit the bound only while a command is at most a quarter
+// of it. A file here is one write of 32 KiB: with an interval of 4 KiB (a bound of
+// 40960 bytes) two such writes behind the checkpoint, 69854 bytes, were refused at the
+// next start, in about 1 of 70 runs under load, when the kill came before the second
+// commit was durable. TestTheTrimmedVolumesFitTheRedoBound holds the sizes to the rule.
+const trimInterval = 16 << 10
 
 // openTrimmed starts the volume with Reuse and Trim and sizes that no key sets: from
 // the kept store if there is a pointer, and never from another one.
@@ -81,7 +93,7 @@ func openTrimmed(ctx context.Context, c Config) (_ *localService, retErr error) 
 	fc.Workspace = fsservice.Workspace{ID: generation, Data: l.roots[2], Journal: l.roots[3], Progress: l.roots[4]}
 	fc.Limits.LogicalBytes = 64 << 20
 	fc.Segment.MaximumBytes = trimSegment
-	fc.Storage.Reuse, fc.Storage.Trim, fc.Storage.IntervalBytes = true, true, 4<<10
+	fc.Storage.Reuse, fc.Storage.Trim, fc.Storage.IntervalBytes = true, true, trimInterval
 	if trimmedFailpoints != nil {
 		fc.Storage.Failpoints = trimmedFailpoints
 	}
@@ -107,6 +119,46 @@ func openTrimmed(ctx context.Context, c Config) (_ *localService, retErr error) 
 		return nil, fmt.Errorf("the kept store was not reused: %+v", l.service.Reuse())
 	}
 	return l, nil
+}
+
+// TestTheTrimmedVolumesFitTheRedoBound: every frame that the fixture's child wrote,
+// with the SEAL of its step, is at most a quarter of the redo bound, so that two
+// steps behind a checkpoint always fit and a start after any kill is not refused for
+// its suffix. The largest frame is measured, not assumed.
+func TestTheTrimmedVolumesFitTheRedoBound(t *testing.T) {
+	c, _ := fixtureConfig(t)
+	if _, err := initVolume(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	runTailChild(t, tailChild{Config: c, Files: trimmedFiles})
+	names, err := filepath.Glob(filepath.Join(c.VolumeDir, "source", "segments", "*", "*", "*", "*", "owner", "*.hfj"))
+	if err != nil || len(names) < 2 {
+		t.Fatal(names, err)
+	}
+	const seal = 228
+	var largest int
+	for _, name := range names {
+		raw, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rest := raw; len(rest) > 0; {
+			n := int(binary.BigEndian.Uint32(rest[20:]))
+			largest = max(largest, n)
+			rest = rest[n:]
+		}
+	}
+	_, data := tailFile(0)
+	if largest < len(data) {
+		t.Fatalf("the largest frame has %d bytes, a file %d: the frames were not read", largest, len(data))
+	}
+	_, bound := apply.RedoBound(storage.Config{IntervalBytes: trimInterval})
+	if int64(largest+seal) > bound/4 {
+		t.Fatalf("a frame of %d bytes with its SEAL is over a quarter of the redo bound of %d bytes: two steps behind a checkpoint may not fit", largest, bound)
+	}
+	if _, old := apply.RedoBound(storage.Config{IntervalBytes: 4 << 10}); int64(largest+seal) <= old/4 {
+		t.Fatalf("a frame of %d bytes would fit a bound of %d: this test holds nothing", largest, old)
+	}
 }
 
 // trimmedFailpoints is set only in the process that is killed (TestTailChild).

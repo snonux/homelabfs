@@ -25,12 +25,12 @@ func TestReviewT66eAStopOfTheOriginOfB(t *testing.T) {
 		c.net.settle()
 		right := c.choiceOf(roleB)
 		var seen atomic.Int64
-		c.net.lose = func(transport.Frame) bool {
+		c.net.lose.set(func(transport.Frame) bool {
 			if seen.Add(1) == k {
 				right.Stop()
 			}
 			return false
-		}
+		})
 		r, err := c.create(roleB, "file")
 		if err != nil {
 			t.Fatalf("stop %d: %v", k, err)
@@ -78,10 +78,10 @@ func TestReviewT66eAStopOfTheOriginOfB(t *testing.T) {
 func TestReviewT66eAReleasedOriginWritesNothing(t *testing.T) {
 	for _, stop := range []bool{false, true} {
 		c := newClientWorldLimited(t, 1790, ClientOptions{ReadTimeout: time.Second}, simLimits, withRights)
-		c.net.lose = func(f transport.Frame) bool { // A's acceptance never arrives, so the write stays staged
+		c.net.lose.set(func(f transport.Frame) bool { // A's acceptance never arrives, so the write stays staged
 			ref, err := record.NormalReference(f.Body)
 			return err == nil && ref.Kind == record.NormalAcceptanceKind
-		}
+		})
 		r, err := c.create(roleC, "file")
 		if err != nil {
 			t.Fatal(err)

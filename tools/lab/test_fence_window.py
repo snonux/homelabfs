@@ -25,6 +25,7 @@ import tempfile
 import time
 import unittest
 
+import left_running
 import nfs7_fixtures as fx
 
 HERE = Path(__file__).resolve().parent
@@ -318,7 +319,14 @@ class Lab(unittest.TestCase):
                 os.kill(int(p), signal.SIGKILL)
             except ProcessLookupError:
                 pass
+        # A killed driver leaves the call that had begun, in a session of its own; it must
+        # not write into the directory while that goes. No error of rmtree is passed over.
+        self.assertEqual(left_running.end(self.t), [], 'processes of this test that do not end')
         shutil.rmtree(self.t)
+
+    def settled(self, seconds=30):
+        """Waits for what a killed driver left running, but the fake guests; returns what still runs."""
+        return left_running.wait(self.t, seconds, self.read('all-pids').split())
 
     def read(self, name):
         p = self.t / name

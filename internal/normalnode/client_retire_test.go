@@ -265,7 +265,7 @@ func TestRetireBesideAnOpenSlot(t *testing.T) {
 	w.away(roleC, w.ac)
 	_ = w.code(r)
 	w.net.settle()
-	w.net.lose = nil
+	w.net.lose.set(nil)
 	w.net.open(roleA, roleC)
 	w.until("the slot ends", w.quiescent)
 	w.copies.feedAll()

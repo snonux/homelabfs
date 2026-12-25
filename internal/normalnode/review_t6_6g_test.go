@@ -503,14 +503,14 @@ func TestReviewT66gAcceptancesOfBThatD4CallsLost(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var sent []record.NormalRef
-	r.net.lose = func(f transport.Frame) bool {
+	r.net.lose.set(func(f transport.Frame) bool {
 		if ref, err := record.NormalReference(f.Body); err == nil && f.Source == b.launch.Node && ref.Creator == b.launch && ref.Stream.Journal != b.r.roles.cfg.Journal {
 			mu.Lock()
 			defer mu.Unlock()
 			sent = append(sent, ref)
 		}
 		return false
-	}
+	})
 	r.ready()
 	if out := answered(r, r.rename(1, "one", "two")); out.State != fsapi.Committed {
 		t.Fatalf("%+v", out)

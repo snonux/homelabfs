@@ -127,7 +127,7 @@ func newGateLife(t *testing.T, seed uint64, edit ...func(*RoleConfig)) *gateLife
 		}
 	})
 	a := g.nodes[roleA].launch.Node
-	g.net.lose = func(f transport.Frame) bool {
+	g.net.lose.set(func(f transport.Frame) bool {
 		if f.Source == a {
 			g.grant(f.Body)
 			g.note("to %v: %s", f.Destination == g.nodes[roleC].launch.Node, bodyName(f.Body))
@@ -136,7 +136,7 @@ func newGateLife(t *testing.T, seed uint64, edit ...func(*RoleConfig)) *gateLife
 		lose := g.lose
 		g.mu.Unlock()
 		return lose != nil && lose(f)
-	}
+	})
 	return g
 }
 

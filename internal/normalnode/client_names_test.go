@@ -359,13 +359,13 @@ func TestClientLooksAgain(t *testing.T) {
 			c.file(roleC, "b")
 			c.net.settle()
 			n := 0
-			c.net.lose = func(f transport.Frame) bool {
+			c.net.lose.set(func(f transport.Frame) bool {
 				if c.request(f) != nil {
 					n++
 					x.between(c, root, n)
 				}
 				return false
-			}
+			})
 			got := c.callsAs(roleC, fsapi.Cred{}, x.command(c, root)).Code
 			c.net.settle()
 			if got != x.want || n != x.tries {
@@ -377,7 +377,7 @@ func TestClientLooksAgain(t *testing.T) {
 			if !c.quiescent() {
 				t.Fatal("A holds it")
 			}
-			c.net.lose = nil
+			c.net.lose.set(nil)
 			c.enters()
 		})
 	}
@@ -627,7 +627,7 @@ func clientNameSessionLost(t *testing.T, edit ...func(*RoleConfig)) {
 				code = c.done(roleC, command).Code
 				c.net.settle()
 				n = seen()
-				c.net.lose = nil
+				c.net.lose.set(nil)
 				if k > 0 && n >= k {
 					c.away(roleC, c.ac)
 					c.net.settle()
