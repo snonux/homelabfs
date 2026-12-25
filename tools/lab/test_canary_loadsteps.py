@@ -164,6 +164,7 @@ class Rig(fs.Rig):
             (self.t / 'hoststate/f3' / name).write_text(text)
         (self.t / 'bin/ssh').write_text(HOSTS)
         self.model(unit='inactive', lives=0, n=0, holder=False, mounted=False, mounts=[], kernel=[], bad=[])
+        self.save('planned with its hosts')
         self.prepared()
         self.save('settled')
 
@@ -274,7 +275,7 @@ class Smoke(Rig):
         f = self.repo / 'tools/lab' / name
         self.assertEqual(f.read_text().count(old), 1)
         f.write_text(f.read_text().replace(old, new))
-        self.back('planned')
+        self.back('planned with its hosts')
         for n in ('plan.json', 'plan.sha256'):
             (self.e / n).unlink()
         cs.shutil.rmtree(self.e / 'reviewed')
@@ -385,7 +386,7 @@ class LoadCuts(Loaded):
             for mode in MODES + ('hang-after',):
                 with self.subTest(key=key, mode=mode):
                     self.back('watching')
-                    p = self.act('load', '--apply', kill='%s %d %s' % (key, nth, mode), **({'CANARY_CALL_S': '6'} if mode[:4] == 'hang' else {}))
+                    p = self.act('load', '--apply', kill='%s %d %s' % (key, nth, mode), **({'CANARY_CALL_S': '15'} if mode[:4] == 'hang' else {}))
                     self.assertEqual(p.returncode, {'lost': 4, 'fail': 1, 'hang-after': 4}.get(mode, -9), p.stdout + p.stderr)
                     self.assertEqual(self.serving(), (True, True))  # the watcher goes on
                     self.save(key + mode)

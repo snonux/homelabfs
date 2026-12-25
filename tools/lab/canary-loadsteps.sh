@@ -217,8 +217,10 @@ canary_smoke() {
 	fi
 	smoke_steps || rc=$?
 	if [ "$rc" != 4 ]; then
-		if ! smoke_down; then
+		smoke_down || down=$?
+		if [ "$down" != 0 ]; then
 			[ "$rc" != 0 ] || rc=1
+			[ "$rc$down" != 14 ] || rc=4 # a lost call is not known, here too
 			say "the smoke's mounts or its daemon did not end (above). The driver gives no heartbeat any more: the dead-man ends the volume after $LATE_S s, and then an unmount can end"
 		fi
 	fi

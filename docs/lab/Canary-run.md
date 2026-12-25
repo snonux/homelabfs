@@ -139,7 +139,8 @@ ssh -o BatchMode=yes f3 'doas -n grep -n hfs-canary /usr/local/etc/zrepl/zrepl.y
 Healthy is: each job `DONE`, both prunings complete, the newest snapshot at most 10 minutes old
 ([Lab-replication](../Lab-replication.md)). The second command must print `"zroot/hfs-canary<": false`, once in every
 job that covers `zroot`. It is put there by the configuration tool, never by hand, and zrepl is restarted after it
-([part 1, L1](../design/Canary-plan/01-dataset-tool.md)). Without it B11 stays not true. A job that fails: no canary.
+([part 1, L1](../design/Canary-plan/01-dataset-tool.md)). Without it B11 stays not true. A job that fails: no canary. That is also
+`planning-error`, the target is gone (f2 is out since 2026-12-25): the driver does not wait for it, but there is no second copy.
 
 **Rocky's clean restart**, on the day itself, if its bhyve is older than 12 h at the planned T0 or swap is in use.
 Rocky is down for 2 to 12 minutes, with everything that runs on it. First the four reads; all four must be good:
@@ -498,7 +499,8 @@ It took Rocky, jail, daemon and watcher with it. The canary is over. **Since 202
 Rocky not:** Rocky may then not be started beside it (`vms.sh` refuses), and `cleanup` waits until the owner has decided.
 
 1. `hosts`: f3 answers, another `kern.boottime`. Then `arc`, at once: the limit is gone.
-2. `rocky-start`, only if every other VM is `Stopped`. Rocky answers, and it is a new boot. A guest does not start by itself; if one runs, it is somebody else's.
+2. `vm list` may show Rocky as `Locked`: a person makes sure that no bhyve of it runs and clears the lock. Then
+   `rocky-start`, only if every other VM is `Stopped`. Rocky answers, and it is a new boot. A guest does not start by itself; if one runs, it is somebody else's.
 3. `look` (it reads `RESULT DEAD look` or `RESULT ENDED look`), then `cleanup-dry`, `cleanup`, `kept`, `verdict`.
 
 Not tried anywhere: a `cleanup` after a restart of f3. If it stops, keep everything and read the reason.

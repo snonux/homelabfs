@@ -36,7 +36,9 @@ true, or was not read, the step ends with 1, the journal has no `intent Fn`, and
 6. F3 only: nobody is logged in on Rocky, iormesh is clean, no replication runs, only Rocky runs on f3, swap is 0, and
    what is available plus what Rocky's bhyve holds is at least 13 GiB. **And no VM that is not the lab's is configured
    on f3, running or stopped** (D80): f3 as recorded has `iom1` to `iom3` and since 2026-12-25 `r2`, so F3 is refused there
-   until its owner decides otherwise. The replication is waited for first; everything else is read after that wait.
+   until its owner decides otherwise. That is said at once. Then the replication is waited for, and everything else is
+   read after that wait. What is waited for is a transfer that runs: one whose **target is gone** (zrepl says
+   `planning-error`) has none, so the step says so and goes on (D92).
 7. F1 and F2 only (D45, D74): no round is open, and the next is due in 15 to 60 s. The step waits for that time and looks
    once more. f3 itself refuses the disturbing call when it comes later than 15 s before the round.
 
@@ -115,16 +117,22 @@ Rocky beside a guest or below 13 GiB, and none stops it by force.**
 | F2, cut | Runs, its mount waits | The guard sets the link up; after 90 s the driver does too. `CLEANUP` | **The guard sets the link up after 60 s.** The daemon and the watcher do not notice. `CLEANUP` |
 | F2, the guard cannot set it up | Runs, its mount waits | It tries for 30 min. `CLEANUP` waits for its end, sets the link up, then unmounts | The same. By hand on f3: `ifconfig hfsnfs7h up` |
 | F2, the guard and the driver both dead after the cut | Runs, its mount waits | - | The link stays down. The daemon and its watcher go on. `CLEANUP` sets it up, then unmounts |
-| F2, f3 restarts after the cut | Runs, its mount waits | - | The jail and the pair are gone, so nothing stays down; no daemon answers. `CLEANUP` stops at the unmount as long as nothing answers: a person looks |
 | F3, until the watcher's stop | Runs | Pinned: `RESULT FAILED`, nothing else is stopped. `CLEANUP` | The daemon runs under its watcher. `CLEANUP` |
 | F3, watcher stopped, daemon not yet | Runs, nothing mounted | `CLEANUP` | The dead-man: refuse-all after 120 s. `CLEANUP` |
 | F3, Rocky's stop | Goes down | `BACK`: it waits up to 8 min for a late stop, then starts Rocky | **Down or going down.** `BACK`, then `CLEANUP` |
 | F3, waiting for 13 GiB | **Down**, no daemon | Not admitted for 900 s: it stays down. `BACK` when f3 has room, then `CLEANUP` | **Down.** `BACK`, then `CLEANUP` |
 | F3, a VM of others starts while Rocky is down | **Down** | Not admitted, by the driver and by `vms.sh`; that VM is never touched. `BACK` when its owner stopped it, then `CLEANUP` | The same |
 | F3, Rocky's start | Down, then up | `BACK` reads its state and never starts it twice; then `CLEANUP` | Up or **down**. The same |
+| Any point of F1 to F3: **f3 itself restarts** | **Goes down with f3: it is a VM there.** It does not start by itself | `HOST`, then `CLEANUP` | The same; the journal names no debt of Rocky's, so `BACK` is refused |
 | F3, after the boot | Runs | `CLEANUP` | A daemon runs under its watcher, or, cut between the two, its dead-man ends it after 120 s. `CLEANUP` |
 
 `CLEANUP` refuses while the journal says that this run stopped Rocky and did not see it start, and names `BACK`.
+
+`HOST`, by a person, after a restart of f3: jail, pair, daemon and watcher are gone, and so is Rocky's mount with its
+boot; the canary is over. `vm list` may show Rocky as `Locked` by f3 itself: a person makes sure that no bhyve of it runs
+and clears the lock. Then `tools/lab/vms.sh --approved-action start-rocky`, by its own rules (no other VM, swap 0,
+13 GiB); while `r2` is there Rocky stays down. The ZFS cache's limit has to be set again (D90). `CLEANUP` asks Rocky, so
+it comes after its start. This way was not played.
 
 ## What is repeated and what is not
 
@@ -145,7 +153,7 @@ f3's clock minus the age of the first acknowledged round by Rocky's own clock: a
 | Survived | `ok: true` | judges the facts |
 | Not survived, and it is known | `ok: false`, with the facts so far | `FAIL` |
 | Not survived, and a later read stayed unknown | `ok: false` | `FAIL` |
-| Not known: a lost call, a check that stayed `unknown`, a clock that was set meanwhile | none | `INCONCLUSIVE` |
+| Not known: a lost call, a check that stayed `unknown`, a clock that was set meanwhile, back or forward, when only times speak against the volume | none | `INCONCLUSIVE` |
 | The host or this tool kept it from being made: no kill, no cut, a guard that died, no room for Rocky | none | `INCONCLUSIVE` |
 | F3 over 1,800 s, and only by the wait for f3's memory | none | `INCONCLUSIVE` |
 

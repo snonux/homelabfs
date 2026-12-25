@@ -44,7 +44,7 @@ wants a whole round first, and 900 s lie between two failures. `unload` is refus
 | `nfs7-client.sh`, `nfs7-serve.sh`, `canary_smoke.py`, `canary_eval.py` | as before | the mount, the daemon, the fixed list and its verdict, the evaluator |
 
 The mount is `mnt-a` (and `mnt-b` in the smoke) in the run's directory below `/var/tmp`, in the private namespace of
-`nfs7-client.sh`, with the options of profile `p2` ([NFS6-result](../NFS6-result.md)). No other place, never below
+`nfs7-client.sh`, with the options of profile `p2` ([NFS6-result](../../NFS6-result.md)). No other place, never below
 `/home`, and no mount of Rocky's own is read or changed.
 
 ## smoke
