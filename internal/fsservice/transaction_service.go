@@ -142,7 +142,8 @@ type TransactionService struct {
 
 	// authorities holds every one whose receipts this service answers from.
 	authorities map[record.Hash]record.NormalAuthority
-	resumed     chan struct{} // closed when no resumption is open
+	resumed     chan struct{}            // closed when no resumption is open
+	earlier     map[fsapi.SessionID]bool // the sessions that came with the history
 	retirements []retirementWaiter
 }
 
@@ -818,10 +819,16 @@ func (s *TransactionService) Advance() {
 
 // settleRefused answers those whose run the Order refused or took back. Nothing of it was
 // granted, so they are as if they had never been asked for, and may come again. Only what
-// an earlier authority left open stays, without an answer: the next recovery decides it.
+// an earlier authority left stays, its sessions too, without an answer: the resumption is
+// not over, and the next authority does it again.
 func (s *TransactionService) settleRefused() {
 	for id, waiters := range s.sessions {
 		if status := s.seq.Session(id); len(waiters) > 0 && !status.Opening && !status.Open && !status.Closing && !status.Closed {
+			if s.earlier[id] {
+				finish(fsapi.SessionOutcome{Session: id, State: fsapi.SessionIndeterminate, Uncertainty: fsapi.MissingAuthority}, waiters)
+				s.sessions[id] = nil
+				continue
+			}
 			finish(fsapi.SessionOutcome{Session: id, State: fsapi.SessionRejected, Code: fsapi.AuthorityUnavailable}, waiters)
 			delete(s.sessions, id)
 		}

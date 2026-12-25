@@ -222,8 +222,9 @@ func (s *TransactionService) adopt(h *TransactionHistory) error {
 	for _, id := range h.recovered.Operations() {
 		s.origin.Own(id)
 	}
+	s.earlier = map[fsapi.SessionID]bool{}
 	for _, id := range h.recovered.Sessions() {
-		s.sessions[id] = nil
+		s.sessions[id], s.earlier[id] = nil, true
 	}
 	s.affinity = h.recovered.Affine() // else see missingAffinity
 	for _, t := range h.recovered.Transactions() {
@@ -260,7 +261,8 @@ func (s *TransactionService) Resume() {
 // Resumed closes once every recovered session, the affinity and the open
 // transaction are protected under this service's own authority. Until then
 // requests of a session not yet protected again are answered INDETERMINATE. It
-// stays open if the service fails first; see Err.
+// stays open if the service fails first (see Err), and if the Order takes the first run
+// back: then only the next authority can go on.
 func (s *TransactionService) Resumed() <-chan struct{} { return s.resumed }
 
 // settleResumption runs under mu, whenever the exchange has come to rest.

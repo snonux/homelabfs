@@ -539,7 +539,7 @@ func TestNoProductionPathAllowsRuns(t *testing.T) {
 		// The service, which no daemon builds, passes on what its caller must give it.
 		"internal/fsservice/transaction_service.go: streams := origintxn.NewPlacedStreams(c.Authority.Sequencer, c.Journals, c.Place)",
 		"internal/fsservice/transaction_service.go: seq, err := chain(origintxn.Config{Authority: c.Authority, Streams: streams, Journals: c.Journals, Baseline: c.Baseline, Planner: planner, Domains: domains, Order: c.Order, Gate: c.Room})",
-		"internal/journal/record/normal_order_control.go: return OrderKnown{}",                             // what B's word looks like
+		"internal/journal/record/normal_order_control.go: return OrderKnown{}", // what B's word looks like
 		// The daemon's parts of slice 4d-4; nobody makes one.
 		"internal/normalnode/run_journal.go: type JournalCertificates struct {",
 		"internal/normalnode/run_partners.go: type KeptPartners struct {",
