@@ -87,11 +87,12 @@ func TestRunGateRefusesByName(t *testing.T) {
 // A trim of an own stream stops before the oldest certificate that B lacks, and goes on
 // once B has it.
 func TestTheTrimLeavesWhatBLacks(t *testing.T) {
-	f := newGCFixture(t, 8, 0)
+	f := newGCFixture(t, 8, 7)
+	f.leases.mu.Lock() // no pass gets a lease before the stop is there
 	n := f.start(t)
 	stop := n.repl.certificates.Stop(func(record.UUID) record.OriginStream { return deliveryStream(id(2)) })
 	stop(map[record.UUID]uint64{id(3): 5})
-	f.leases.set(func(l *gcLeases) { l.cover = 7 })
+	f.leases.mu.Unlock()
 	if o := waitGC(t, n, func(o RetentionObservation) bool { return o.Trims == 1 }); o.Through != 3 {
 		t.Fatalf("trimmed to %d", o.Through)
 	}
