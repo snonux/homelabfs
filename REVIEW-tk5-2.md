@@ -2,10 +2,11 @@
 
 > **Summary (not normative; the text below decides).** What: an independent review of
 > `canary-window.sh` and `canary-steps.sh` at `29760521`, and at its end the third look at the cures, `efdbb22a`
-> (conditions E1 to E7). When: before the merge, before the runs of D5, before the first `prepare --apply`, and when
+> (conditions E1 to E7), and the fourth, `dd22ca71` (F1 to F3; what a first `prepare --apply` could harm or leave). When: before the merge, before the runs of D5, before the first `prepare --apply`, and when
 > the watcher (CN7) is written. Sections: verdict with conditions; findings; what held; the attacks asked for, one by
 > one; what to run on the hosts first; checks; not checked; the third look (verdict, findings, the points asked, D5
-> call by call, what is due before `prepare --apply`, checks).
+> call by call, what is due before `prepare --apply`, checks);
+> the fourth look (verdict, what could harm or stay, the points asked, checks).
 
 Report only, no code of the branch was changed. My tests are `tools/lab/test_tk5_review_2.py` on
 `tk5-review-2-tests`. Class `Holds` is green. Class `Asked` is **red at `29760521` on purpose**: each test
@@ -296,3 +297,89 @@ recorders of every command that could change a host, and once more under `strace
 
 Not checked: anything on f3 or Rocky; the staging command under FreeBSD's own `sh` and `sha256 -q`; the `awk` lines of the state text under FreeBSD's
 `awk` (step 2 of D5 shows both hosts' answers: look once that `== listeners` has the lines you expect, and not none).
+
+## Fourth look, `dd22ca71`
+
+Looked at only: E1 to E5 and E7, the dry cleanup without a journal, and what a first `prepare --apply`, followed at once by
+`cleanup --apply`, could do to f3 or leave there. My tests are `tools/lab/test_tk5_review_4.py` on `tk5-review-4-tests`: 44 green, and
+one, in class `Asked`, **red at `dd22ca71` on purpose** (F1). No product code was changed, and nothing of mine ran on a host.
+
+### Verdict of the fourth look
+
+**PASS with conditions.** E1 to E5 and E7 are closed. The branch may be merged. `prepare --apply`, with `cleanup --apply` right after it and
+no daemon, may run once F3 is done. F1 and F2 do not hold it up.
+
+| # | Condition | Due |
+|---|---|---|
+| F1 (low) | The dry `cleanup` of a run whose journal is gone, but whose folders are there, says what the applied one says: STOP | With the next change of the file |
+| F2 (low) | The table of ways out: how a person ends a cut line of `dataset.journal`; a row for a dataset that was made and not mounted | With the next change of the text |
+| F3 | What the third look asked for on the hosts, all of it: zrepl's line, its `configcheck` and restart; `dry-dataset` with `RESULT PASS`; the dataset tool alone, once, under a run name of its own, for more than 10 min; the values of B4 to B6; `PASS check` with the new plan | Before the first `prepare --apply` |
+
+F3 is not a fault of the branch. At `dd22ca71` `canary-values.json` has no values for B4 to B6 yet, so `prepare --apply` refuses by itself. Nothing in the
+repository shows that zrepl's restart or the dataset tool alone was done; if both were, only the values and `check` are left.
+
+### What could still harm the host, or stay
+
+**Harm to something foreign: I found no way.**
+
+- **Datasets.** The only changing calls are `zfs create` of `zroot/hfs-canary` and of `zroot/hfs-canary/RUN`, and `zfs destroy` of one of these by its full
+  name, with no `-r` or `-f`, after mark, run and guid were compared. A parent and a neighbour of another run kept their guids in all four cases I tried
+  (there before, or made meanwhile; `create` refused, or not).
+- **Jails and interfaces.** With another's jail or epair there, `apply` and `rollback` both end with 2 and change nothing. `check` (B13) also stops before
+  `prepare` if a jail `hfsnfs7*` or any `epairN` is on f3. The lab's bridge gets one member more and loses it again; `cleanup` does not touch the bridge otherwise.
+- **The pool.** `create` refuses if less than 20% would stay free with every canary's quota used.
+- No VM, no `pf.conf`, no `zrepl.yml`, no `rocky.conf`: no step writes them.
+
+**What `cleanup` cannot take away by itself.** In each of these it stops, says so, and keeps the journal; a person does one thing, then `cleanup` ends well:
+
+| What stays | When | What a person does |
+|---|---|---|
+| The dataset, its parent and the keep directory, because of a snapshot | The running zrepl did not read its line (a file without the restart). This is the likeliest one, and why the dataset tool goes alone first | The restart, then `zfs destroy` of that one snapshot by its full name |
+| The dataset, because it is not mounted | `zfs create` made it and could not mount it | `zfs mount zroot/hfs-canary/RUN` |
+| One epair with its first name (`epairNa`) | f3 or the tool dies between `ifconfig epair create` and the journal's line | `ifconfig epairNa destroy`, after looking |
+| The parent alone | `create` was cut before it noted the parent, and is refused now for room or a job | What the refusal names; `cleanup` then takes it |
+| Everything on f3 (Rocky's part is taken back first) | Another run's jail has come up meanwhile: `rollback` refuses with 2 | Nothing by hand: that run's own cleanup, then this one |
+| A run marked `differs` | Something else changed on Rocky or f3 between the two states | `kept`, if the difference is not the run's |
+
+**What stays by design, without a word in the comparison:** the kernel module `if_epair` stays loaded until f3's next reboot, if it was not
+loaded before. It does nothing without an epair. `state` does not read the loaded modules.
+
+### The points asked
+
+- **E1: closed.** A `create` cut before and after each of its two changes, then refused for room, for a job that covers, or by a failed `zfs create`: while it
+  is refused, either `cleanup` ends clean or it stops with the journal kept; once the reason is gone, it ends clean. That holds too with `cleanup` itself
+  killed before, killed after or cut off at each of its calls. Only 1 and 2 go on: after 3, 126, 127 or an answer without its last line
+  no `destroy` is sent. If the one read of `zfs list` fails, the keep directory stays. A dataset that was there before `prepare` does not hold it back.
+- **E2: closed; it misses no call of this run that I could name.** The three patterns are looked for in a line that already names this run. The daemon, its shell and the
+  dead-man are left out. Counted beside them: every action of the tools, the staging, the removal, `volume-init` by the program itself, a
+  changing `zfs` on any canary's dataset, another program in the run's directory. A running daemon does not hide a running `zfs destroy`. A foreign daemon was never in this look: it
+  asks for this run only, and B13 asks for any `nfs-serve` before `prepare`. The played `ps` is my own; f3's shows such a daemon first with CN7.
+- **E3: closed.** A folder without one host's answer is passed over, also two in a row; with no whole one it says `FIRST`, and a real difference is still seen.
+- **E4: closed.** Both destroys, killed before and after their changes: one `cleanup` more is enough. The new last line counts only with status 0 and only for this run's directory.
+- **E5: closed, and right for a tool that has run on the lab.**
+  - *Runs rolled back by the older tool* (their journals are on f3 now): a later run's `apply`, cut at each of its changes, is left as it is by the older run's
+    rollback, dry and applied, with status 2 whenever one of our names is there.
+  - *Its own things are still taken:* a rollback cut at each change goes on to its end; after `apply`, `rollback` and a second `apply` of the
+    same run, whole or cut at each change, the rollback takes all.
+  - *For a window:* the early end writes no line, so W0's look at the journal's last line (`jail_left`) is as before. A window's rollback typed again now says
+    "nothing is left" with status 0 in place of `PASS rollback`; only the canary's driver reads that line, and it knows both.
+- **E7: closed; every difference is named and right.**
+  - `nfs7-unrecorded.txt`: against `29760521` only the hash of `nfs7-jail.sh` differs, on ten lines, and `1e81e4447ffe` is the file's hash.
+  - `canary-kind-old-names.json`: one piece of all, the calls of the applied jail rollback. I made the record at both commits with its texts and
+    compared them: the only difference is `jls -j hfsnfs7 path` and one `jls -j hfsnfs7 jid` more, both reads. E5 itself adds none there.
+  - `test_rk5_review`: 13 lines in place of 1; the 12 new ones are listed one by one and are all in `rollback` and `rolled_back`. The rest is still asked for as before.
+- **The dry cleanup without a journal: right for a run that never began**, status 3 and no changing call. **F1:** it says the same,
+  "no journal yet: nothing to undo", for a run that was prepared and whose journal is gone. `cleanup --apply` says STOP there, and is right.
+  *Reproduce:* `Asked.test_the_dry_cleanup_of_a_run_whose_journal_is_gone`. *Fix:* the same look at the folders in `cleanup_dry`.
+- **F2:** the new row for "the journal's last line was cut" sends the reader to part 1 for the way to end that line. Part 1 has no such text. Only a power cut of f3 leads there.
+
+### Checks of the fourth look
+
+| Check | Result |
+|---|---|
+| `test_tk5_review_4` as root | 44 green, 1 red, as intended |
+| The same as `nobody`, on btrfs, temporary folders too | The same |
+| `test_tk5_review_3` | 27 green: `Asked` of the third look is green now |
+| The other tests of these tools, and the quick set | Running; the results come with the next commit |
+
+Not checked: anything on f3 or Rocky; a power cut of f3 between two steps; FreeBSD's own `ps` with the daemon's shell in it (CN7).
