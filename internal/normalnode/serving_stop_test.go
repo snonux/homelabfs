@@ -161,17 +161,22 @@ func installBeside(t *testing.T, role int, step uint16, at int) (points int) {
 	}
 	stays("behind the step")
 	h.tells(n, "behind the step", HeldGates)
-	if role == roleA {
-		return points // the view of a successor is a new one there, which this test has no baseline for
-	}
-	next := successorOf(h)
-	if err := n.repl.Install(next); err != nil {
-		t.Fatalf("point %d, the successor behind the step: %v", at, err)
-	}
-	if hash, err := record.NormalAuthorityHash(next); err != nil || n.takeover.known != hash {
-		t.Fatal("not the steps of the successor", err)
+	if role != roleA { // the view of a successor is a new one there, which this test has no baseline for
+		h.succeeds(n)
 	}
 	return points
+}
+
+// succeeds installs the successor at n, which brings its steps.
+func (h *heldNode) succeeds(n *Node) {
+	h.t.Helper()
+	next := successorOf(h)
+	if err := n.repl.Install(next); err != nil {
+		h.t.Fatal("the successor behind the step: ", err)
+	}
+	if hash, err := record.NormalAuthorityHash(next); err != nil || n.takeover.known != hash {
+		h.t.Fatal("not the steps of the successor", err)
+	}
 }
 
 // A D4 at B at each message of a write of A's own, whose memory is B: only tests build that. Once B has taken

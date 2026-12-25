@@ -125,25 +125,31 @@ func TestTheRolesAndTheStepsHaveOneSetOfRights(t *testing.T) {
 				t.Fatalf("role %d, %s: the steps are not those of the installed authority", role, name)
 			}
 			h.refusesAll(n, name, participant.ErrServed)
-			right, err := roles.of(kind)
-			if err != nil {
-				t.Fatal(err)
-			}
-			leave, err := right.Admit()
-			if err != nil {
-				t.Fatalf("role %d, %s: stopped by its own install: %v", role, name, err)
-			}
-			leave()
-			if _, err := askDoor(t.Context(), n.takeover.door, h.ask(n, participant.StepGate)); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := right.Admit(); err == nil {
-				t.Fatalf("role %d, %s: a step stopped other rights than those of the role", role, name)
-			}
+			h.stopsItsRole(n, kind)
 			if _, err := n.repl.gateRight(h.hash()); (err != nil) != (role == roleA) {
 				t.Fatalf("role %d, %s: the gate of A: %v", role, name, err)
 			}
 		}
+	}
+}
+
+// stopsItsRole: the right that the role of n hangs on admits until a step stops it, and no more then.
+func (h *heldNode) stopsItsRole(n *Node, kind fence.Kind) {
+	h.t.Helper()
+	right, err := n.repl.roles.rights[h.hash()].of(kind)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	leave, err := right.Admit()
+	if err != nil {
+		h.t.Fatalf("%s: stopped by its own install: %v", kind, err)
+	}
+	leave()
+	if _, err := askDoor(h.t.Context(), n.takeover.door, h.ask(n, participant.StepGate)); err != nil {
+		h.t.Fatal(err)
+	}
+	if _, err := right.Admit(); err == nil {
+		h.t.Fatalf("%s: a step stopped other rights than those of the role", kind)
 	}
 }
 
@@ -385,10 +391,7 @@ func TestTheStepsFollowTheAuthority(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		bad := successor
-		bad.Volumes = slices.Clone(bad.Volumes)
-		bad.Volumes[0].Volume = id(77) // without a floor, so it leaves no authority
-		was := map[record.Hash]bool{}  // written by whoever has the door shut
+		was := map[record.Hash]bool{} // written by whoever has the door shut
 		tell := n.repl.served
 		n.repl.served = func(hash record.Hash) {
 			if err := n.takeover.answers.Held(hash); err != nil {
@@ -398,30 +401,7 @@ func TestTheStepsFollowTheAuthority(t *testing.T) {
 			tell(hash)
 		}
 		asks := []participant.Request{h.ask(n, participant.StepGate), h.ask(n, participant.StepPreserve)}
-		begin := make(chan struct{})
-		var wg sync.WaitGroup
-		run := func(times int, f func()) {
-			wg.Go(func() {
-				<-begin
-				for range times {
-					f()
-				}
-			})
-		}
-		run(10, func() { _ = n.knowClosure(h.auth) })
-		run(10, func() { _ = n.knowClosure(successor); _ = n.knowClosure(h.auth) })
-		run(10, func() { _ = n.repl.Install(successor) })
-		if round%2 == 0 {
-			run(10, func() { _ = n.repl.Install(bad) })
-		}
-		run(10, func() { _, _ = n.InstallAuthority() })
-		if round%3 != 0 {
-			for i := range asks {
-				run(3, func() { _, _ = askDoor(t.Context(), n.takeover.door, asks[i]) })
-			}
-		}
-		close(begin)
-		wg.Wait()
+		h.allAtOnce(n, round, successor, asks)
 		installed, ok := n.repl.installedHash()
 		if !ok {
 			held++
@@ -445,4 +425,35 @@ func TestTheStepsFollowTheAuthority(t *testing.T) {
 		}
 	}
 	t.Logf("%d with an authority, %d without", served, held)
+}
+
+// allAtOnce runs each way to an authority beside the others and, in two rounds of three, beside asks.
+func (h *heldNode) allAtOnce(n *Node, round int, successor record.NormalAuthority, asks []participant.Request) {
+	bad := successor
+	bad.Volumes = slices.Clone(bad.Volumes)
+	bad.Volumes[0].Volume = id(77) // without a floor, so it leaves no authority
+	begin := make(chan struct{})
+	var wg sync.WaitGroup
+	run := func(times int, f func()) {
+		wg.Go(func() {
+			<-begin
+			for range times {
+				f()
+			}
+		})
+	}
+	run(10, func() { _ = n.knowClosure(h.auth) })
+	run(10, func() { _ = n.knowClosure(successor); _ = n.knowClosure(h.auth) })
+	run(10, func() { _ = n.repl.Install(successor) })
+	if round%2 == 0 {
+		run(10, func() { _ = n.repl.Install(bad) })
+	}
+	run(10, func() { _, _ = n.InstallAuthority() })
+	if round%3 != 0 {
+		for i := range asks {
+			run(3, func() { _, _ = askDoor(h.t.Context(), n.takeover.door, asks[i]) })
+		}
+	}
+	close(begin)
+	wg.Wait()
 }
