@@ -118,7 +118,8 @@ def watch():
         open(w + '/dataset', 'w').write(words[words.index('--dataset') + 1] + '\n')
         with open(minutes, 'a') as f:
             f.write('{"at":"2026-12-25T10:00:00Z","heartbeat":true}\n')
-        open(w + '/metrics', 'w').write('homelabfs_history_use{limit="operations"} 12\n')
+        os.makedirs(w + '/metrics', exist_ok=True)  # as the real watcher: a directory with the one file of the node
+        open(w + '/metrics/homelabfs-node.prom', 'w').write('homelabfs_history_use{limit="operations"} 12\n')
         open(w + '/watcher.log', 'a').write('began\n')
         state('ps', add=line)
         print('PASS watcher 419950 of %s runs' % run)
@@ -566,7 +567,7 @@ class Unwatch(Rig):
         self.watched()
         self.act('unwatch', '--apply')
         first = self.taken()
-        self.f3(W + '/metrics').write_text('homelabfs_history_use{limit="operations"} 99\n')
+        self.f3(W + '/metrics/homelabfs-node.prom').write_text('homelabfs_history_use{limit="operations"} 99\n')
         self.f3(W + '/watcher.log').write_text('other\n')
         p = self.act('cleanup', '--apply')
         self.assertIn('TAKEN TWICE metrics.prom', p.stdout)

@@ -133,6 +133,9 @@ while True:
     if not m:
         if re.fullmatch(r"== absent \S+", line):
             continue
+        if len(sys.argv) > 3 and re.fullmatch(r"== odd \S+", line):
+            print(line[7:])
+            continue
         sys.exit("not a whole answer, or a file that is no plain file: " + line[:80])
     name, sha, size = m.group(1), m.group(2), int(m.group(3))
     body = data[at:at + size]
@@ -399,13 +402,17 @@ may_undo() {
 	nothing_runs || { say "RESULT STOP cleanup: nothing was changed"; return 1; }
 }
 
-# fetch HOST NAME...: the named files of HOST come home, each compared by its SHA-256.
+# fetch HOST NAME...: the named files of HOST come home, each compared by its
+# SHA-256. A NAME may be a pattern for the host's shell (one that matches
+# nothing is absent). With FETCH_ODD set, what is no plain file there is said
+# and left, and the others come (review 5, F0); else it stops the fetch.
 fetch() {
 	local host=$1 why
 	shift
 	mkdir -p "$E/home/$host" || return 1
 	rd "home-$host" '^== end$' "${host}_text" "$(text_of fetch "$T_FETCH" "$*")" || { say "$RD_WHY"; return 1; }
-	why=$(python3 -c "$HOME_PY" "$RD" "$E/home/$host" 2>&1) || { say "the files of $host did not come home whole: ${why##*$'\n'}"; return 1; }
+	why=$(python3 -c "$HOME_PY" "$RD" "$E/home/$host" ${FETCH_ODD:+skip} 2>&1) || { say "the files of $host did not come home whole: ${why##*$'\n'}"; return 1; }
+	[ -z "$why" ] || say "no plain file on $host, left there: ${why//$'\n'/, }"
 }
 # home_sum HOST NAME: the SHA-256 of the copy that came home.
 home_sum() { awk -v n="$2" '$2 == n {print $1}' "$E/home/$1/sums" 2>/dev/null; }

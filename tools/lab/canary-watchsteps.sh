@@ -47,13 +47,20 @@ put_ev() {
 # take_all: the watcher's files, the metrics and the volume's logs come home
 # and into the evidence. Before nfs7-serve.sh cleanup, and it changes nothing.
 take_all() {
-	local w=hfs-nfs7-$RUN/watcher n rc=0 names=()
-	for n in "${WATCH_FILES[@]}" metrics; do names+=("$w/$n"); done
-	fetch f3 "${names[@]}" || return 1
+	local w=hfs-nfs7-$RUN/watcher n rc=0 names=() prom
+	for n in "${WATCH_FILES[@]}"; do names+=("$w/$n"); done
+	# The watcher's metrics are a directory with the one file homelabfs-NODE.prom.
+	FETCH_ODD=1 fetch f3 "${names[@]}" "$w/metrics/*.prom" || return 1
 	for n in "${WATCH_FILES[@]}"; do
 		[ ! -f "$E/home/f3/$w/$n" ] || put_ev "watcher/$n" "$E/home/f3/$w/$n" 0 || rc=1
 	done
-	[ ! -f "$E/home/f3/$w/metrics" ] || put_ev metrics.prom "$E/home/f3/$w/metrics" 1 || rc=1
+	prom=("$E/home/f3/$w"/metrics/*.prom)
+	if [ "${#prom[@]}" = 1 ] && [ -f "${prom[0]}" ]; then
+		put_ev metrics.prom "${prom[0]}" 1 || rc=1
+	elif [ "${#prom[@]}" -gt 1 ]; then
+		say "not taken: more than one metrics file came home ($E/home/f3/$w/metrics)"
+		rc=1
+	fi
 	if again serve logs --name "$CVOL" >"$E/home/f3/daemon.log" && [ "$(tail -n 1 "$E/home/f3/daemon.log")" = 'LOGS END' ]; then
 		put_ev daemon.log "$E/home/f3/daemon.log" 1 || rc=1
 	else
