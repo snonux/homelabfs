@@ -39,21 +39,35 @@ func (c *toldClients) waits() time.Duration {
 	return c.patience()
 }
 
+// writer creates names one after the other. A denies the later one of two whose plans met (sequencer/frames.go),
+// with no effect. Then the client tries again, under a new name to keep both ends, as long as nobody stopped anything.
 func (c *toldClients) writer(node int, names ...string) {
 	for _, name := range names {
-		c.clients[node].timeout = c.waits() // the one call before it has ended
-		code := fsapi.Unavailable           // no session with A: the call is not taken
-		r, err := c.create(node, name)
-		if err == nil {
-			c.mine.Lock()
-			c.open[name] = r
-			c.mine.Unlock()
-			code = c.stopLife.code(r)
+		for c.creates(node, name) == fsapi.Unavailable && !c.stopping() {
+			name += "+"
 		}
-		c.mine.Lock()
-		c.code[name] = code
-		c.mine.Unlock()
 	}
+}
+
+func (c *toldClients) stopping() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.fourth
+}
+
+func (c *toldClients) creates(node int, name string) fsapi.Errno {
+	c.clients[node].timeout = c.waits() // the call before it has ended
+	code := fsapi.Unavailable           // no session with A: the call is not taken
+	if r, err := c.create(node, name); err == nil {
+		c.mine.Lock()
+		c.open[name] = r
+		c.mine.Unlock()
+		code = c.stopLife.code(r)
+	}
+	c.mine.Lock()
+	defer c.mine.Unlock()
+	c.code[name] = code
+	return code
 }
 
 // The author's life runs its calls whatever becomes of them. Here each call of a client that was in flight when a
@@ -129,7 +143,7 @@ func TestReviewT66i5bWhatTheClientsWereTold(t *testing.T) {
 			return points, told, lateOK
 		}
 		points, _, _ := run(t, 20000, 0)
-		if points < 20 {
+		if points < 60 {
 			t.Fatalf("%s has a life of %d points", name, points)
 		}
 		var mu sync.Mutex
