@@ -321,7 +321,7 @@ func runNFSSupervise(ctx context.Context, config, textfile string, output, stder
 	sigs, stopSignals := superviseSignals()
 	defer stopSignals()
 	s := &supervisor{config: config, sigs: sigs, output: out, stderr: stderr, logger: slog.New(slog.NewJSONHandler(log, nil)), ready: superviseReadyTimeout}
-	c, err := within(&s.records, "reading the configuration", func() (Config, error) { return loadExportConfig(ctx, config) }, nil)
+	c, err := within(&s.records, "reading the configuration", func() (Config, error) { return withSockets(loadExportConfig(ctx, config)) }, nil)
 	if err != nil {
 		return err
 	}
@@ -575,7 +575,7 @@ type checked struct {
 // volume's lock will be free; and whatever changes after the look. The daemon finds
 // those itself, and then the export refuses.
 func (s *supervisor) check(ctx context.Context) (x checked, err error) {
-	c, err := loadConfig(ctx, s.config)
+	c, err := withSockets(loadConfig(ctx, s.config))
 	if err != nil {
 		return x, err
 	}

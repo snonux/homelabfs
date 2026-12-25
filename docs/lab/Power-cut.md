@@ -541,7 +541,7 @@ and so not for the whole** ([r3](results/20261223-power-cut-r3/verdict.txt),
 
 One build, `7e4e20a7` (`go version -m`: unmodified), for all windows of the day.
 [r4](results/20261224-power-cut-r4/verdict.txt) was plain, `--last 12`, with every case;
-[r5](results/20261224-power-cut-r5/verdict.txt) was `--trim --short --last 10`. `judge` over both
+[r5](results/20261224-power-cut-r5/verdict.txt) was `--trim --short --last 10`. `judge` over [both](results/20261224-power-cut-r5/judge-r4-r5.txt)
 says `PASS all`, 22 of 22 rounds, and the independent review agrees.
 
 > No acknowledged command was lost in **22 cuts**. In the **86** volumes whose store was reused,

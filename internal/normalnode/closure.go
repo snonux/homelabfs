@@ -14,6 +14,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/replication/memory"
 	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
@@ -298,6 +299,13 @@ func (s *roleState) buildOrigin(a record.NormalAuthority, hash record.Hash, sess
 	s.origin.release()
 	var source *fencedSource
 	cfg := origin.Config{Authority: a, Stream: originStream(a, s.local.Node, s.cfg.Journal), Launch: s.local, Session: session, Peer: s.carrier(), Resume: s.cfg.planner != nil}
+	if s.cfg.rights != nil { // else Right stays nil, and nobody is asked
+		right, err := s.rights[hash].of(fence.OriginChoice)
+		if err != nil {
+			return err
+		}
+		cfg.Right = right
+	}
 	if s.local == a.Sequencer {
 		if s.closure == nil || s.closure.hash != hash {
 			return fmt.Errorf("%w: owner origin without A's closure", ErrNotReady)

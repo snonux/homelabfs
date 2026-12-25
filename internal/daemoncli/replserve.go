@@ -126,7 +126,7 @@ func runReplicationServe(ctx context.Context, args []string, stderr io.Writer) e
 	if *config == "" || f.NArg() != 0 {
 		return fmt.Errorf("replication-serve requires --config FILE and no positional arguments")
 	}
-	c, err := loadConfig(ctx, *config)
+	c, err := withSockets(loadConfig(ctx, *config))
 	if err != nil {
 		return err
 	}

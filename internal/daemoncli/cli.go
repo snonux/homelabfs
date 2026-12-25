@@ -75,6 +75,9 @@ func runNodeInit(ctx context.Context, args []string, output, stderr io.Writer) e
 	if *dir == "" || f.NArg() != 0 {
 		return fmt.Errorf("node-init requires --control DIR and no positional arguments")
 	}
+	if _, err := io.WriteString(stderr, nodeSocketWarning(*dir)); err != nil {
+		return err
+	}
 	n, err := initNode(ctx, *dir)
 	if err != nil {
 		return err
@@ -113,6 +116,9 @@ func runVolumeCommand(ctx context.Context, args []string, output, stderr io.Writ
 	}
 	switch v.command {
 	case "volume-init":
+		if _, err := io.WriteString(stderr, socketWarning(c)); err != nil {
+			return err
+		}
 		identity, err := initVolume(ctx, c)
 		return encodeVolume(output, identity, err)
 	case "inspect":
@@ -121,9 +127,19 @@ func runVolumeCommand(ctx context.Context, args []string, output, stderr io.Writ
 	case "volume-repair-tail":
 		return runRepairTail(ctx, c, v.config, v.confirm, output, stderr)
 	}
+	return runServing(ctx, c, v, output, stderr)
+}
+
+// runServing is mount, serve and nfs-serve. All but nfs-serve --refuse-all bind
+// the admin socket, so they refuse a control_dir that is too long for it before
+// they open the volume (task il5).
+func runServing(ctx context.Context, c Config, v volumeFlags, output, stderr io.Writer) error {
 	logger := slog.New(slog.NewJSONHandler(stderr, nil))
 	if v.command == "nfs-serve" && v.refuseAll {
-		return runNFSRefuseAll(ctx, c, output, logger)
+		return runNFSRefuseAll(ctx, c, output, logger) // makes no admin socket
+	}
+	if err := checkSocketPaths(c); err != nil {
+		return err
 	}
 	if v.command == "nfs-serve" {
 		c.tightStart = v.tightStart
@@ -204,7 +220,7 @@ func (v volumeFlags) check() error {
 // runStatus asks the running daemon for its status without traversing the
 // active mount.
 func runStatus(ctx context.Context, configPath string, output io.Writer) error {
-	c, err := loadStatusConfig(ctx, configPath)
+	c, err := withSockets(loadStatusConfig(ctx, configPath))
 	if err != nil {
 		return err
 	}

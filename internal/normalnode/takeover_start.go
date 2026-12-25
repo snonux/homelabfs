@@ -20,7 +20,6 @@ import (
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
-	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -381,12 +380,9 @@ func (n *Node) stepsUnder(authority record.NormalAuthority, hash record.Hash) (p
 	id := n.lifetime.Identity()
 	self := record.Launch{Node: id.Node, Incarnation: id.Incarnation}
 	c := participant.Closure{Authority: authority, Ledger: n.ledgerFor(authority, self)}
-	for _, key := range participant.Rights(authority, hash, self) {
-		right, err := fence.NewParticipant(fence.ParticipantConfig{Domain: fence.Domain{Key: key}, Predecessor: authority, Store: n.promises, Grants: n.grants})
-		if err != nil {
-			return participant.Config{}, err
-		}
-		c.Rights = append(c.Rights, right)
+	var err error
+	if c.Rights, err = n.rightsUnder(authority, hash); err != nil {
+		return participant.Config{}, err
 	}
 	cfg := participant.Config{Self: self, Store: n.takeover.answers, Promises: n.promises, Revision: func() uint64 { return n.endpoint.RegistryRevision() }}
 	if len(c.Rights) > 0 { // else the authority gives this node nothing to close

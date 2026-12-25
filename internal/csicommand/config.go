@@ -20,6 +20,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/csihostapi"
 	"git.buetow.org/homelabfs/internal/csirecord"
+	"git.buetow.org/homelabfs/internal/sockpath"
 )
 
 const (
@@ -273,8 +274,8 @@ func parseEndpoint(text string) (string, error) {
 	if !ok {
 		return "", errors.New("--endpoint must be unix://PATH")
 	}
-	if len(path) > len(unix.RawSockaddrUnix{}.Path)-1 {
-		return "", errors.New("--endpoint is too long for a socket")
+	if err := sockpath.Check("--endpoint", path); err != nil {
+		return "", err
 	}
 	return path, checkPath("endpoint", path)
 }
