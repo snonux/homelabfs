@@ -64,11 +64,25 @@ func (e *evidenceCluster) cut(m, peer int) {
 	}
 }
 
-// gated requires that daemon m's origin refuses every write for a while.
+// gated requires that daemon m's origin refuses every write for a while. The origin hears of the
+// end of a session a moment after the session is gone. A write in between is refused too: nothing
+// of it left the node (ErrNotSent), and the origin takes it back. Only that answer may come before
+// the gate, and the gate has to come.
 func (e *evidenceCluster) gated(m int) {
 	e.t.Helper()
-	for end := time.Now().Add(500 * time.Millisecond); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-		if err := e.link(0, m, "refused", "refused"); !errors.Is(err, origin.ErrBlocked) {
+	gate := time.Now().Add(30 * time.Second)
+	var since time.Time // the first answer of the gate
+	for since.IsZero() || time.Since(since) < 500*time.Millisecond {
+		err := e.link(0, m, "refused", "refused")
+		switch {
+		case errors.Is(err, origin.ErrBlocked):
+			if since.IsZero() {
+				since = time.Now()
+			}
+			time.Sleep(20 * time.Millisecond)
+		case since.IsZero() && errors.Is(err, origin.ErrNotSent) && time.Now().Before(gate):
+			time.Sleep(time.Millisecond)
+		default:
 			e.t.Fatalf("the origin of daemon %d is not gated: %v", m, err)
 		}
 	}
