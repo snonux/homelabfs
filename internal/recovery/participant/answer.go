@@ -139,7 +139,8 @@ type LastState uint8
 const (
 	// HasLast: Last names it.
 	HasLast LastState = iota + 1
-	// NoLast: the node has no frame of its own under the predecessor.
+	// NoLast: no journal of the node under the predecessor that is in its place has
+	// or had a frame. That proves no absence (Ledger.Last).
 	NoLast
 )
 
@@ -161,7 +162,7 @@ type Result struct {
 	Frames      []record.NormalRef // D4: rising by stream and sequence
 	Rights      []Right            // C2: every right of the launch, by kind
 	LastState   LastState          // C2
-	Last        *record.NormalRef  // C2: the node's last frame under the predecessor, exactly with HasLast
+	Last        *record.NormalRef  // C2: a frame that is there, exactly with HasLast; no frontier (Ledger.Last)
 }
 
 // Answer is a node's answer to one request, made by Launch.
