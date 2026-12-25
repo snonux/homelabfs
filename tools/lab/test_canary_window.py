@@ -858,8 +858,13 @@ class Check(Rig):
                         self.answer('f3-more', (self.t / 'answers/f3-more').read_text().replace('== run dirs\n', '== run dirs\n/var/tmp/hfs-nfs7-canary-20261224-r7\n')))
         left()
         self.refuted('B13', 'the run directory /var/tmp/hfs-nfs7-canary-20261224-r7 of a canary is left')
-        kept = ('intent dataset', 'result dataset rc=0', 'kept the volume canary was served', 'closed-kept by-hand KEPT.md=%s' % ('0' * 64), 'undone')
+        text = '# Kept\n'
+        kept = ('intent dataset', 'result dataset rc=0', 'kept the volume canary was served', 'closed-kept by-hand KEPT.md=%s' % hashlib.sha256(text.encode()).hexdigest(), 'undone')
         d = self.canary(self.results, lines=kept)
+        self.refuted('B13', 'of a canary is left')  # the line names a KEPT.md that is not there
+        (d / 'KEPT.md').write_text(text + 'more\n')
+        self.refuted('B13', 'of a canary is left')  # or that is another text
+        (d / 'KEPT.md').write_text(text)
         self.passes()
         self.change('rocky-keep', '== keep\n', '== keep\ncanary-20261224-r8\n')  # another canary's
         self.refuted('B13', 'Rocky: /var/tmp/hfs-nfs7-keep/canary-20261224-r8 of a canary is left')

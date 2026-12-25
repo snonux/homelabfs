@@ -64,7 +64,7 @@ T_VAR_TMP='echo "== var tmp"; for d in hfs-nfs7-* hfs-nfs7-keep/*; do if [ -e "$
 echo "== end"'
 # shellcheck disable=SC2016
 T_CALLS='echo "== calls"; p=$(ps -ax -ww -o pid= -o args=) || p="FAILED ps"
-printf "%s\n" "$p" | grep -E "^FAILED|--run RUN( |\$)|hfs-nfs7-RUN([/ ]|\$)|zfs (create|destroy|mount|unmount|set|rename) .*hfs-canary" || true
+printf "%s\n" "$p" | grep -E "^FAILED|--run RUN( |\$)|hfs-nfs7-RUN([/ ]|\$)|zfs (create|destroy|mount|unmount|set|rename) .*hfs-canary" | grep -Ev "nfs7-serve\.sh deadman --run RUN " || true
 echo "== end"'
 # shellcheck disable=SC2016
 T_SUMS='for f in LIST; do if [ -f "$f" ] && [ ! -L "$f" ]; then echo "$f $(sum "$f")"; else echo "$f absent"; fi; done
@@ -93,7 +93,8 @@ T_REMOVE='checked() {
 		case $op in
 		unlink) [ -f "$p" ] && [ ! -L "$p" ] && [ "$(sum "$p")" = "$want" ] || { echo "STOP $p is not the file whose SHA-256 this run holds"; return 1; } ;;
 		rmdir) [ -d "$p" ] && [ ! -L "$p" ] || { echo "STOP $p is no directory"; return 1; } ;;
-		only) for n in $(ls -A "$p") ; do case ",$want," in *",$n,"*) ;; *) echo "STOP $p holds $n, which the list of this run does not name"; return 1 ;; esac; done ;;
+		only) n=$(ls -A "$p" | while IFS= read -r n; do case ",$want," in *",$n,"*) ;; *) echo "$n"; break ;; esac; done)
+			[ -z "$n" ] || { echo "STOP $p holds $n, which the list of this run does not name"; return 1; } ;;
 		esac
 	done
 }
@@ -355,7 +356,9 @@ canary_prepare() {
 named() { grep -q "^[^ ]* intent $1\$" "$E/journal" 2>/dev/null; }
 
 # nothing_runs: no call of this run, and no changing zfs command on a canary's
-# dataset, still runs on a host: a call that was cut off may go on there.
+# dataset, still runs on a host: a call that was cut off may go on there. A
+# daemon's dead-man (nfs7-serve.sh deadman) is not counted: it ends only when
+# its daemon was stopped, and that stop is this cleanup's (D7).
 nothing_runs() {
 	local h left
 	for h in f3 rocky; do
@@ -393,13 +396,15 @@ fetch() {
 home_sum() { awk -v n="$2" '$2 == n {print $1}' "$E/home/$1/sums" 2>/dev/null; }
 
 # remove HOST LINE...: T_REMOVE with these lines; a file without a hash that
-# came home is left out, so its directory stays and the step stops.
+# came home is left out, so its directory stays and the step stops. A path is
+# below /var/tmp: none begins with "/" or holds ".." (every caller's begins
+# with hfs-nfs7-RUN or hfs-nfs7-keep/RUN).
 remove() {
 	local host=$1 l list=''
 	shift
 	for l; do
 		case $l in unlink\ *\ ) continue ;; esac
-		[[ $l =~ ^[a-z]+\ [A-Za-z0-9._/,-]+(\ [A-Za-z0-9._,-]+)?$ ]] || { echo "STOP unsafe line: $l"; return 1; }
+		[[ $l =~ ^[a-z]+\ [A-Za-z0-9._/,-]+(\ [A-Za-z0-9._,-]+)?$ ]] && [[ ! $l =~ ^[a-z]+\ (/|.*\.\.) ]] || { echo "STOP unsafe line: $l"; return 1; }
 		list+=$l$'\n'
 	done
 	"${host}_text" "$(text_of remove "$T_REMOVE" "${list%$'\n'}")" "text remove --run $RUN"
@@ -568,6 +573,10 @@ canary_cleanup() {
 	STEPS=$E/cleanup
 	canary_lock
 	if [ ! -s "$E/journal" ]; then
+		if [ -e "$E/before" ] || [ -e "$E/prepare" ] || [ -e "$E/cleanup" ] || [ -e "$E/home" ]; then
+			say "RESULT STOP cleanup: this run's journal is gone or empty, but its folders of a prepare or a cleanup are there ($E). What it did is not known, and nothing was changed. A person brings the journal back (git, another copy) or looks at both hosts"
+			return 1
+		fi
 		canary_end
 		say "RESULT NOTHING TO UNDO cleanup: this run's journal has no line"
 		return 0

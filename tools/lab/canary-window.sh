@@ -729,12 +729,15 @@ point_B12() {
 }
 
 # closed_kept: the runs of canaries that a person closed as kept (canary-steps.sh,
-# kept): their folder's journal has "closed-kept" and owes nothing. Their
+# kept): their folder's journal has "closed-kept" with the SHA-256 of its KEPT.md and owes nothing. Their
 # directories on the hosts stay, and no later run is refused for them.
 closed_kept() {
-	local kind run d
+	local kind run d sha
 	while IFS=$'\t' read -r kind run d; do
-		[ "$kind" = canary ] && [ "$run" != '?' ] && grep -q '^[^ ]* closed-kept ' "$d/journal" 2>/dev/null && [ -z "$(journal_debt "$d" "$run")" ] || continue
+		[ "$kind" = canary ] && [ "$run" != '?' ] && [ -z "$(journal_debt "$d" "$run")" ] || continue
+		# The line holds the SHA-256 of what the person wrote down: without that file, the line says nothing.
+		sha=$(sed -n 's/^[^ ]* closed-kept by-hand KEPT.md=\([0-9a-f]\{64\}\)$/\1/p' "$d/journal" 2>/dev/null | tail -n 1)
+		[ -n "$sha" ] && [ -f "$d/KEPT.md" ] && [ "$(sha_of "$d/KEPT.md")" = "$sha" ] || continue
 		echo "$run"
 	done <<<"$FOLDERS"
 }
