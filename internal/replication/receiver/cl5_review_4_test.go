@@ -6,6 +6,7 @@ package receiver
 import (
 	"errors"
 	"math/rand/v2"
+	"os"
 	"path"
 	"strings"
 	"testing"
@@ -44,6 +45,7 @@ func rcl5dLose(t *testing.T, c *vfstest.Cut, s record.OriginStream) {
 // note of 62, which the scan sees. The noting that follows is cut off. A noting that writes the note of 62 before the
 // one of 63 takes the only sign of that loss away, and then 63, older than the loss, proves.
 func TestRcl5dN1_TheSignOfALossIsWrittenOver(t *testing.T) {
+	t.Parallel()
 	for name, write := range map[string]func(t *testing.T, c *vfstest.Cut) error{
 		"by the next start": func(t *testing.T, c *vfstest.Cut) error {
 			_, err := starts(t, c, 64, 63, 62)
@@ -227,10 +229,15 @@ func TestRcl5dEmptyDirectories(t *testing.T) {
 
 // Random histories of one disk: starts, doubts and frames that name the present journal, cut off at any step, and the
 // loss of a note or of the list on a disk whose noting is whole. The rule: once the disk said that its noting is not
-// whole, or a doubt changed something or was noted, no journal begun up to then proves, ever.
+// whole, or a doubt changed something or was noted, no journal begun up to then proves, ever. HFS_CL5_LONG=1 walks 1000 histories, not 80.
 func TestRcl5dHistories(t *testing.T) {
+	t.Parallel()
 	proofs, incomplete, cuts, wrong := 0, 0, 0, 0
-	for seed := range uint64(300) {
+	seeds := uint64(80)
+	if os.Getenv("HFS_CL5_LONG") != "" {
+		seeds = 1000
+	}
+	for seed := range seeds {
 		if rcl5dHistory(t, seed, &proofs, &incomplete, &cuts) {
 			continue
 		}
