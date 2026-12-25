@@ -20,8 +20,8 @@
 - [docs/Filesystem-semantics.md](Filesystem-semantics.md) (S): File operations, permissions and f3s workload compatibility.
 - [docs/Canary-patterns.md](Canary-patterns.md) (M): Five representative synthetic canary workload patterns.
 - [docs/Canary-volumes.md](Canary-volumes.md) (M): Synthetic canary volumes, their placement and isolation.
-- [docs/design/Canary-plan.md](design/Canary-plan.md) (M): Plan for the first canary on f3 (yr3): conditions, steps, limits, separation, tasks CN1 to CN12.
-  - [docs/design/Canary-plan/](design/Canary-plan/) (6 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
+- [docs/design/Canary-plan.md](design/Canary-plan.md) (M): First canary on f3 (yr3): the plan, tasks CN1 to CN12.
+  - [docs/design/Canary-plan/](design/Canary-plan/) (7 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/Capacity-plan.md](Capacity-plan.md) (M): Bounded canary capacity and resource budgets.
 - [docs/Deployment-readiness.md](Deployment-readiness.md) (M): Prerequisites before any canary deployment.
 - [docs/Deployment-tests.md](Deployment-tests.md) (S): Guest-path and Kubernetes lifecycle compatibility tests.
@@ -159,6 +159,7 @@
 - [docs/lab/Power-cut.md](lab/Power-cut.md) (M): Power-cut test of the storage core on ZFS (o55): cases, PASS rules, driver, full journal, J0, record size; result of 2026-12-24 (passed) and what it does not show.
 - [docs/lab/NFS7-r8-jail.md](lab/NFS7-r8-jail.md) (M): NFS7 fill r8 (B3): the server in a VNET jail on f3 so that pf never sees its traffic; setup, isolation, self-test W1a before Rocky stops, W0 facts, assumed FreeBSD behaviour.
 - [docs/lab/Guest-gate.md](lab/Guest-gate.md) (M): NFS guest gate G1-G10 (b55, tb5): pass, fail and inconclusive rules, workloads, limits, evidence files, placeholders (r9 passed).
+- [docs/lab/Canary-run.md](lab/Canary-run.md) (M): The canary's run sheet.
 - [docs/lab/Guest-gate-run.md](lab/Guest-gate-run.md) (M): NFS guest gate run sheet (b55, tb5): preconditions, steps and times, undo, state after every fault, rehearsal (r9 passed).
 - [docs/Lab-readiness.md](Lab-readiness.md) (S): Plan-bound boot and restoration readiness.
 - [docs/Lab-runner.md](Lab-runner.md) (M): Plan-bound lab runner (hfs-lab).
