@@ -34,6 +34,7 @@ type ownWrite struct {
 	grant     record.NormalRef
 	origin    *origin.Origin
 	err       error // of the origin when it took the grant
+	request   sequencer.Request
 }
 
 // own begins a write of A's own, the create of name. submitted is false if the Machine or
@@ -44,8 +45,9 @@ func (r *runWorld) own(name string) (w ownWrite, submitted bool) {
 	q, p := r.net.b.claim(roleA, name)
 	q.Document.Internal.Intent = createIntent(p)
 	w.operation = q.Operation
+	w.request = sequencer.Request{Wire: q, Launch: r.nodes[roleA].launch, Command: p.Command, Cred: p.Cred, Allocation: p.Allocation}
 	err := cl.sequence(r.t.Context(), func(ctx context.Context) error {
-		if err := cl.machine.Submit(sequencer.Request{Wire: q, Launch: r.nodes[roleA].launch, Command: p.Command, Cred: p.Cred, Allocation: p.Allocation}); err != nil {
+		if err := cl.machine.Submit(w.request); err != nil {
 			return err
 		}
 		_, err := cl.pump(ctx, q.Operation)
