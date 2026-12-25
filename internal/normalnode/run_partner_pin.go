@@ -78,9 +78,10 @@ func under(a record.NormalAuthority, stream record.OriginStream) bool {
 // None without runs. An error: the disk cannot say what its checkpoint covers, and then
 // nothing is known to be free.
 //
-//   - Under the installed authority only B pins, and only A's stream: from the first frame
-//     of the oldest slot that it released and that the checkpoint of A's closure on this
-//     disk does not cover whole, or the whole copy if it has no roles.
+//   - Under the installed authority only B's node pins, and only A's stream: from the first
+//     frame of the oldest slot that it released and that the checkpoint of A's closure on
+//     this disk does not cover whole, or the whole copy if it has no roles of B: it lost
+//     them, or it is another launch of B's node than the one that the authority names.
 //   - A copy of a stream of another authority than the installed one is kept whole by every
 //     node with runs: it cannot tell who was A and B then, nor what was released. That is
 //     more than the rule asks for, never less. It is free once the installed authority,
@@ -96,7 +97,9 @@ func (r *Replication) partnerPins(ctx context.Context, stream record.OriginStrea
 		return nil, nil
 	}
 	installed := under(*a, stream)
-	if installed && (local != a.OwnerPartner || stream.Origin != a.Sequencer.Node) {
+	// B's node, not B's launch (P5 of the review of slice 3c): another launch of that node
+	// has the same disk and the same copy, and knows less of what was released.
+	if installed && (local.Node != a.OwnerPartner.Node || stream.Origin != a.Sequencer.Node) {
 		return nil, nil
 	}
 	ends, err := s.ends(ctx, *a)
@@ -113,7 +116,7 @@ func (r *Replication) partnerPins(ctx context.Context, stream record.OriginStrea
 		why, until = pinEarlier, r.latched(stream, last)
 	default:
 		p := s.partners.of(hash)
-		if p == nil {
+		if p == nil || local != a.OwnerPartner {
 			why, until = pinUnknown, r.latched(stream, last)
 			break
 		}
@@ -211,12 +214,12 @@ func (r *Replication) PartnerPin() *PartnerPin {
 	return p
 }
 
-// pinsCopy: stream is A's own under the installed authority, and this node is its B with runs.
+// pinsCopy: stream is A's own under the installed authority, and this node is B's with runs.
 func (r *Replication) pinsCopy(stream record.OriginStream) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	a := r.authority
-	return r.roles != nil && r.roles.cfg.runs != nil && a != nil && r.local == a.OwnerPartner && stream.Origin == a.Sequencer.Node && under(*a, stream)
+	return r.roles != nil && r.roles.cfg.runs != nil && a != nil && r.local.Node == a.OwnerPartner.Node && stream.Origin == a.Sequencer.Node && under(*a, stream)
 }
 
 // notePin looks at the pin of the copy src of stream, A's own (pinsCopy), and keeps it for
