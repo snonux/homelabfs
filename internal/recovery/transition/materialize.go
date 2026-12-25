@@ -26,6 +26,7 @@ const (
 // Hold reasons of the RC12 actions.
 const (
 	reasonPair     = "pair-unavailable"
+	reasonOrder    = "order-partner-unavailable" // no eligible launch builds the one order
 	reasonDistinct = "pair-not-distinct"
 	reasonView     = "view-mismatch"
 )
@@ -69,6 +70,9 @@ type NodeStatus struct {
 	Disk    record.UUID
 	Ready   bool
 	Sources []record.SourceCoverage
+	// OneOrder is the launch's plain property that it builds both memory roles over one
+	// order (Transactions part 6, item 1). Only MaterializeConfig.OneOrder reads it.
+	OneOrder bool
 }
 
 // Graph is the complete selected graph L2 resolved, which M2 and M3 write:
@@ -113,6 +117,8 @@ type MaterializeConfig struct {
 	Graphs     GraphSource
 	Candidates []record.UUID
 	Floors     []Floor
+	// OneOrder asks that B builds the one order (stub).
+	OneOrder bool
 }
 
 // Materialize implements Materializer (M1–M4).
