@@ -58,7 +58,6 @@ func TestLook4d4RunsInARow(t *testing.T) {
 				done, refused := 0, 0
 				for number := uint64(1); number <= 12; number++ {
 					before := len(w.slots())
-					_ = before
 					w.lookRename(w.nodes[inA], number)
 					last := number
 					if pairs {
@@ -81,11 +80,11 @@ func TestLook4d4RunsInARow(t *testing.T) {
 					}
 					granted := 0
 					for n := first; n <= last; n++ {
-						switch told := w.told[n]; {
-						case told.State == origintxn.Committed:
+						switch told := w.told[n]; told.State {
+						case origintxn.Committed:
 							done++
 							granted += 12
-						case told.State == origintxn.Unknown: // refused before its first grant
+						case origintxn.Unknown: // refused before its first grant
 							refused++
 						default:
 							t.Fatalf("request %d: %+v", n, told)
