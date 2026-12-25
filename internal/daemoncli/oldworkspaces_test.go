@@ -31,6 +31,14 @@ import (
 // currentOf is the workspace that l serves from.
 func currentOf(l *localService) string { return filepath.Base(filepath.Dir(l.paths[2])) }
 
+// removingVolume is a volume with the key that lets nfs-serve remove.
+func removingVolume(t *testing.T) Config {
+	t.Helper()
+	c := trimVolume(t)
+	c.RemoveOldWorkspaces = true
+	return c
+}
+
 // swept opens the volume as nfs-serve does and waits until the removal has ended.
 func swept(t *testing.T, c Config) *localService {
 	t.Helper()
@@ -103,7 +111,7 @@ func TestReviewEl5F2_AFullVolumeStartsAgainAndAgain(t *testing.T) {
 	for _, wait := range []bool{true, false} {
 		t.Run(fmt.Sprintf("wait %v", wait), func(t *testing.T) {
 			t.Parallel()
-			c := trimVolume(t)
+			c := removingVolume(t)
 			onSmallDisk(t, c, "64m")
 			l := openVolumeWith(t, c, nfsDefault)
 			n := fillBig(t, l)
@@ -143,7 +151,7 @@ func TestReviewEl5F2_AFullVolumeStartsAgainAndAgain(t *testing.T) {
 
 // Each start leaves one workspace, its own, and says how many it removed.
 func TestReviewEl5F2_EachStartRemovesTheOlderWorkspace(t *testing.T) {
-	c := trimVolume(t)
+	c := removingVolume(t)
 	for i := range 3 {
 		l := swept(t, c)
 		if have := workspacesOf(t, c); !slices.Equal(have, []string{currentOf(l)}) {
@@ -164,7 +172,7 @@ func TestDeathAtEachChangeOfTheRemoval(t *testing.T) {
 	died := 0
 	for _, before := range []bool{false, true} {
 		for n := 0; ; n++ {
-			c := trimVolume(t)
+			c := removingVolume(t)
 			l := openVolumeWith(t, c, nfsDefault)
 			putTailFiles(t, l, 0, files)
 			closeTrimVolume(t, l)
@@ -248,7 +256,7 @@ func killedStart(t *testing.T, c Config) string {
 // What a failure left stays through later starts: a start that failed, and a volume that
 // stopped serving. A start that was only told to stop is no failure.
 func TestEvidenceOfAFailureStays(t *testing.T) {
-	c := trimVolume(t)
+	c := removingVolume(t)
 	closeTrimVolume(t, swept(t, c))
 	broken := errors.New("broken")
 	fails := func(answer func(cancel func(error)) error) {
@@ -300,7 +308,7 @@ func TestEvidenceOfAFailureStays(t *testing.T) {
 // With trim, and for serve and mount, nothing is marked and nothing goes. A volume that was
 // trimmed keeps the one workspace that opens it, also with trim off again.
 func TestNoRemovalWithTrimOrForMount(t *testing.T) {
-	c := trimVolume(t)
+	c := removingVolume(t)
 	for range 2 {
 		closeTrimVolume(t, openVolumeWith(t, c, serviceConfig))
 	}
@@ -310,7 +318,7 @@ func TestNoRemovalWithTrimOrForMount(t *testing.T) {
 	closeTrimVolume(t, swept(t, c))
 	old := workspacesOf(t, c)
 	on := c
-	on.Trim = true
+	on.Trim, on.RemoveOldWorkspaces = true, false
 	for range 2 {
 		l := openVolumeWith(t, on, nfsDefault)
 		if l.old != nil {
@@ -378,7 +386,7 @@ func killed(t *testing.T, child *exec.Cmd, serving bool, after time.Duration) st
 // SIGKILL at random moments of a start and of the removal, on a full disk. No start is refused,
 // and at the end all acknowledged bytes are there.
 func TestFullVolumeKilledAtAnyMoment(t *testing.T) {
-	c := trimVolume(t)
+	c := removingVolume(t)
 	onSmallDisk(t, c, "64m")
 	l := openVolumeWith(t, c, nfsDefault)
 	n := fillBig(t, l)
@@ -415,7 +423,7 @@ func TestStartWaitsForTheRemovedSpace(t *testing.T) {
 	space, period, wait := startSpace, freedPeriod, freedWait
 	t.Cleanup(func() { startSpace, freedPeriod, freedWait = space, period, wait })
 	freedPeriod, freedWait = time.Millisecond, 50*time.Millisecond
-	c := trimVolume(t)
+	c := removingVolume(t)
 	closeTrimVolume(t, swept(t, c))
 	late := func(after int) {
 		asked := 0
@@ -438,4 +446,31 @@ func TestStartWaitsForTheRemovedSpace(t *testing.T) {
 	if slices.Contains(workspacesOf(t, c), id) || len(workspacesOf(t, c)) != 1 {
 		t.Fatalf("%q are there", workspacesOf(t, c))
 	}
+}
+
+// Without the key nothing goes, also not for a start without room. The markers and LAST are
+// written all the same, and with the key on the next start removes what is there.
+func TestNothingGoesWithoutTheKey(t *testing.T) {
+	c := trimVolume(t)
+	for i := range 3 {
+		l := swept(t, c)
+		if removed, kept := l.old.counts(); *removed != 0 || *kept != uint64(i) || len(workspacesOf(t, c)) != i+1 {
+			t.Fatalf("start %d: %d removed, %d kept, %q", i, *removed, *kept, workspacesOf(t, c))
+		}
+		closeTrimVolume(t, l)
+	}
+	before := workspacesOf(t, c)
+	space := startSpace
+	startSpace = func(context.Context, *vfs.OS) (vfs.Space, error) { return vfs.Space{Total: 1}, nil }
+	_, err := openLocalWith(t.Context(), c, nfsDefault)
+	startSpace = space
+	if !errors.Is(err, errStartRoom) || !slices.Equal(before, workspacesOf(t, c)) {
+		t.Fatalf("%v; %q", err, workspacesOf(t, c))
+	}
+	c.RemoveOldWorkspaces = true
+	l := swept(t, c)
+	if have := workspacesOf(t, c); !slices.Equal(have, []string{currentOf(l)}) {
+		t.Fatalf("%q are there", have)
+	}
+	closeTrimVolume(t, l)
 }

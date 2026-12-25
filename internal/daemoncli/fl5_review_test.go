@@ -38,7 +38,7 @@ func (f noLast) Open(ctx context.Context, name string, flag int, perm fs.FileMod
 // the workspace before. The next start has no room, and removes the newer one: the text says that
 // the last workspace from which a start could serve always stays.
 func TestReviewFl5F2_AnOldLASTCostsTheNewerWorkspace(t *testing.T) {
-	c := trimVolume(t)
+	c := removingVolume(t)
 	l := swept(t, c)
 	first := currentOf(l)
 	closeTrimVolume(t, l)
@@ -82,7 +82,7 @@ func holding(t *testing.T, dir string, data []byte) (names []string) {
 // put an older journal back. It still reads well. The next start serves without the lost files, and
 // removes the workspace that has them.
 func TestReviewFl5F3_AJournalThatLostItsEnd(t *testing.T) {
-	c := trimVolume(t)
+	c := removingVolume(t)
 	l := swept(t, c)
 	putTailFiles(t, l, 0, 2)
 	closeTrimVolume(t, l)
@@ -116,7 +116,7 @@ func TestReviewFl5F3_AJournalThatLostItsEnd(t *testing.T) {
 
 // A person puts the workspace of a failure back from a snapshot, where it still had its marker.
 func TestReviewFl5AWorkspaceFromASnapshot(t *testing.T) {
-	c := trimVolume(t)
+	c := removingVolume(t)
 	l := swept(t, c)
 	id := currentOf(l)
 	dir := filepath.Join(workspacesDir(c), id)
@@ -146,7 +146,7 @@ func TestReviewFl5AWorkspaceFromASnapshot(t *testing.T) {
 
 // LAST in every damaged form: nothing goes before a start, and the start after it is as ever.
 func TestReviewFl5ADamagedLAST(t *testing.T) {
-	c := trimVolume(t)
+	c := removingVolume(t)
 	closeTrimVolume(t, swept(t, c))
 	last := filepath.Join(workspacesDir(c), oldspace.Pointer)
 	good, err := os.ReadFile(last)
@@ -197,7 +197,7 @@ func TestReviewFl5ADamagedLAST(t *testing.T) {
 
 // What a client sees while a workspace of 1,000 files goes.
 func TestReviewFl5CommandsBesideTheRemoval(t *testing.T) {
-	c := trimVolume(t)
+	c := removingVolume(t)
 	l := openVolumeWith(t, c, nfsDefault)
 	root := l.service.FrontendInfo().Root
 	const files = 1000
@@ -251,7 +251,7 @@ func TestReviewFl5CommandsBesideTheRemoval(t *testing.T) {
 // How long the marker of a failure is there after the failure: a kill in between costs the
 // evidence at the next start.
 func TestReviewFl5TheMarkerAfterAFailure(t *testing.T) {
-	c := trimVolume(t)
+	c := removingVolume(t)
 	c.EnableTestHooks = true
 	var took []time.Duration
 	for i := range 10 {

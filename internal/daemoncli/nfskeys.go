@@ -73,7 +73,7 @@ type nfsSettings struct {
 
 // hasNFSKey reports whether any NFS key is set.
 func hasNFSKey(c Config) bool {
-	return c.NFSListen != "" || c.NFSClient != "" || c.NFSLogicalBytes != 0 || c.NFSMaxConnections != 0 || c.NFSCSI != "" || c.NFSReadyTimeoutMS != 0 || c.NFSRestartAfterKill || c.NFSUnpinnedReads
+	return c.NFSListen != "" || c.NFSClient != "" || c.NFSLogicalBytes != 0 || c.NFSMaxConnections != 0 || c.NFSCSI != "" || c.NFSReadyTimeoutMS != 0 || c.NFSRestartAfterKill || c.NFSUnpinnedReads || c.RemoveOldWorkspaces
 }
 
 // nfsSettingsOf validates the NFS keys: nil without any of them, an error
@@ -87,6 +87,9 @@ func nfsSettingsOf(c Config) (*nfsSettings, error) {
 	}
 	if c.NFSListen == "" || c.NFSClient == "" || c.NFSLogicalBytes == 0 {
 		return nil, fmt.Errorf("nfs_listen, nfs_client and nfs_logical_bytes go together")
+	}
+	if c.RemoveOldWorkspaces && c.Trim {
+		return nil, fmt.Errorf("remove_old_workspaces and trim exclude each other: a start with trim leaves no workspace, and may need the one that is there")
 	}
 	listen, err := netip.ParseAddrPort(c.NFSListen)
 	if err != nil {

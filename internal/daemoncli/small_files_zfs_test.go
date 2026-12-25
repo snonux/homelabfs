@@ -175,7 +175,8 @@ func fillSmallFiles(t *testing.T, dir string, tc smallCase, settle time.Duration
 		t.Fatalf("%s holds a volume already, or cannot be read (%v): take a new dataset", dir, err)
 	}
 	c := zfsTailVolume(t, dir, config)
-	c.Metrics = true // so that the service counts its frames
+	c.Metrics = true             // so that the service counts its frames
+	c.RemoveOldWorkspaces = true // for opensOnAndOn
 	tc.copies = max(tc.copies, 1)
 	v := &smallVolume{smallCase: tc, t: t, c: c, settle: settle}
 	empty := v.settled()

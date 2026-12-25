@@ -197,6 +197,11 @@ func (o *oldWorkspaces) sweep(ctx context.Context, pause oldspace.Pause) error {
 	}
 	stay := uint64(len(kept))
 	for _, id := range old {
+		if !o.c.RemoveOldWorkspaces {
+			stay++
+			slog.Default().Info("a workspace of an earlier start would go with remove_old_workspaces", "volume", o.c.VolumeID, "workspace", id)
+			continue
+		}
 		gone, err := oldspace.Remove(ctx, o.fs, o.c.VolumeID, id, pause)
 		if ctx.Err() != nil {
 			return ctx.Err()
