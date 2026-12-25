@@ -30,11 +30,12 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      on B's disk has counts as a journal copy of A up to its synced prefix: a choice or a result in it
      decides its slot as in A's journal, and a certificate in it proves that the slot was selected. Above
      the end of that copy nothing is known, so the recovery is refused by name, `UNAVAILABLE`, "an own write
-     of A may be decided above the copy that is left", with the slot from which on it does not know, unless
-     that copy ends at a frame behind which A granted nothing more under this authority: a grant in the
-     copy whose slot has no choice in it is itself such an unknown. It waits for A's disk; no operator's
-     word makes the slot empty. A B that released nothing and holds no slot helps as little: it is not B's
-     word that is missing but the one that was in its RAM.
+     of A may be decided above the copy that is left", with the slot from which on it does not know. There
+     is no exception (X1b of the review of part 2d): nothing that is left proves that A granted nothing
+     above the copy's end, for the only word of that was A's own, and A's disk is what cannot be read. A
+     grant in the copy whose slot has no choice in it is such an unknown too. It waits for A's disk; no
+     operator's word makes the slot empty. A B that released nothing and holds no slot helps as little: it
+     is not B's word that is missing but the one that was in its RAM.
    - *A choice in A's journal that B's seal does not have,* with A's journal read whole: B did not accept
      it, so A selected nothing and nobody was answered. The choice still counts as written, for only O
      chooses and its durable choice is its word: COMMIT gives the write its effect, DECLINE gives none. The
@@ -85,8 +86,15 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      trims nothing of its copy of A's stream of that authority at all, from the first frame that the copy
      has, until one of the two ends above frees it (a checkpoint of A's closure that covers the copy's end
      and is durable on B's disk, or a successor that serves). That is more than the pin of the launch
-     before, never less. It is bounded by the room of B's copies, as the pin is; when that room is full B
-     takes no more of A's stream and says so by name, as a copy without room does today, and drops nothing.
+     before, never less.
+   - *The bound of the pin is a number* (X2b of the review of part 2d): `Limits.PartnerPin`, a setting of
+     B's own node, in bytes of B's copy of A's stream from the pin's first frame on. Unset it is 64 MiB,
+     the room of the memory role in bytes. It bounds both pins, the one of a launch that released and the
+     one of a new launch. When the pinned bytes reach it, B's receiver takes no further frame of A's stream
+     under that authority: the frame is `Blocked`, as at a copy that is at its cap, nothing is written,
+     trimmed or dropped, and A still owes the frame. The status says `PIN_FULL` with the authority, the
+     pin's first frame, the pinned bytes and the limit. A then releases and trims nothing that waits for
+     B's copy, which is seen at A as for every replica that is behind.
      The status of the node names the pin and why it holds (which authority, from which frame, and which of
      the two ends it waits for), so that a pin that never ends is seen.
    - The pin of a launch that does know (it released the slots itself) is in RAM with the receipts, and
