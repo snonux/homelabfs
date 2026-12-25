@@ -92,7 +92,7 @@ def kernel_log(more=None, zone='+0000', end='END\n'):
     if more is None:
         more = ((STEP_AT['F1'] + 30, 'nfs: server 172.31.254.1 not responding, still trying'), (STEP_AT['F1'] + 100, 'nfs: server 172.31.254.1 OK'))
     rows = sorted([(STEP_AT['watch'], '%s %s watch' % (ce.MARK, RUN)), (STEP_AT['stop-workload'] + 10, '%s %s stop-workload' % (ce.MARK, RUN))] + list(more))
-    return ''.join('%s rocky kernel: %s\n' % (iso(at).replace('Z', zone), text) for at, text in rows) + end
+    return ''.join('%s rocky %s: %s\n' % (iso(at).replace('Z', zone), 'unknown' if text.startswith(ce.MARK) else 'kernel', text) for at, text in rows) + end
 
 
 PACE = 2400  # the plan's pace of this run: its seven rounds lie up to 6,000 s apart

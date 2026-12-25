@@ -242,19 +242,23 @@ mark() {
 	done
 	say "PASS mark $STEP"
 }
-marked() { grep -q -- "$1\$" <<<"$(kernel)"; }
+# journald names a line that a program wrote to /dev/kmsg "unknown" (seen on Rocky 9.9), an older one "kernel".
+marked() { grep -Eq -- " (kernel|unknown): $1\$" <<<"$(kernel)"; }
 
 # kernlog: the lines about NFS, tasks that hang, and the marks. The others are only
-# counted: a firewall's lines hold addresses, and the evidence is public.
+# counted: a firewall's lines hold addresses, and the evidence is public. "NFSD:" is
+# an NFS server in this very host: no part of what the canary's client saw.
 kernlog() {
-	local all
+	local all ours
 	[[ $SINCE =~ ^[0-9]{9,11}$ ]] || usage
 	all=$(kernel --since "@$SINCE") || fail 'the kernel log was not read'
-	grep -Ei "$KERNEL_LINES" <<<"$all" || true
-	say "LEFT OUT $(grep -Evic "$KERNEL_LINES" <<<"$all") other lines"
+	ours=$(grep -Ei "$KERNEL_LINES" <<<"$all" | grep -Eiv "$SERVER_LINES") || true
+	[ -z "$ours" ] || say "$ours"
+	say "LEFT OUT $(($(grep -c . <<<"$all") - $(grep -c . <<<"$ours"))) other lines"
 	say 'END'
 }
 KERNEL_LINES="$MARK|nfs|rpc|lockd|not responding|hung_task|blocked for more than"
+SERVER_LINES=' kernel: NFSD: '
 
 main() {
 	parse "$@"

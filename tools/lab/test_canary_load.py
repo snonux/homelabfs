@@ -41,9 +41,10 @@ if name == 'journalctl':
         sys.exit(1)
     assert {'-k', '--utc'} <= set(a) and a[a.index('-o') + 1] == 'short-iso', a
     print('2026-12-25T10:00:00+0000 vm kernel: DROP SRC=198.51.100.7\n2026-12-25T10:00:01+0000 vm kernel: nfs: server 172.31.254.1 not responding, still trying')
+    print('2026-12-25T10:00:01+0000 vm kernel: NFSD: all clients done reclaiming, ending NFSv4 grace period (net f0000000)')
     if os.path.exists(T + '/root/dev/kmsg') and not os.path.exists(T + '/deaf'):
         for l in open(T + '/root/dev/kmsg'):
-            print('2026-12-25T10:00:02+0000 vm kernel: ' + l, end='')
+            print('2026-12-25T10:00:02+0000 vm unknown: ' + l, end='')
     sys.exit(0)
 if name == 'systemctl':
     if a[0] == 'is-active':
@@ -217,7 +218,7 @@ class Load(unittest.TestCase):
         p = self.act('kernlog', '--since', '1790000000')
         self.assertEqual((p.returncode, p.stdout.splitlines()), (0, [
             '2026-12-25T10:00:01+0000 vm kernel: nfs: server 172.31.254.1 not responding, still trying',
-            '2026-12-25T10:00:02+0000 vm kernel: hfs-canary-mark %s watch' % RUN, 'LEFT OUT 1 other lines', 'END']), p.stderr)
+            '2026-12-25T10:00:02+0000 vm unknown: hfs-canary-mark %s watch' % RUN, 'LEFT OUT 2 other lines', 'END']), p.stderr)
         self.assertEqual(self.act('kernlog', '--since', 'yesterday').returncode, 2)
         (self.t / 'nojournal').touch()  # a log that is not read: no mark, no END
         p, q = self.act('kernlog', '--since', '1790000000'), self.act('mark', '--step', 'stop-workload', '--apply')

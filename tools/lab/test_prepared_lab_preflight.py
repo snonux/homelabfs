@@ -433,6 +433,7 @@ class PreflightTests(unittest.TestCase):
             "sysctl": '#!/bin/sh\ncase "$2" in hw.physmem) echo 17179869184;; hw.pagesize) echo 4096;; vm.stats.vm.v_free_count) printf "%s\\n" "$HFS_FAKE_FREE";; vm.stats.vm.v_inactive_count) echo 1000000;; *) exit 99;; esac\n',
             "swapinfo": '#!/bin/sh\nprintf "Device 1K-blocks Used Avail Capacity\\n/dev/swap 1024 %s 1024 0%%\\n" "$HFS_FAKE_SWAP"\n',
             "sysrc": '#!/bin/sh\necho 2G\n',
+            "ps": '#!/bin/sh\necho "1 /sbin/init"\n',  # not this machine's own processes
             # hfs-fence launch ... -name NAME, reached only with the launch guard on.
             "guard": '#!/bin/sh\n[ "$1 $6" = "launch -name" ] || exit 99\nexec vm start "$7"\n',
         }

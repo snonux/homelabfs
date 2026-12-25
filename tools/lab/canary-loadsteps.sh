@@ -200,7 +200,7 @@ for l in sys.stdin:
 }
 
 canary_smoke() {
-	local rc=0
+	local rc=0 down=0
 	not_closed
 	grep -q '^[^ ]* settled ' "$E/journal" 2>/dev/null || die "smoke needs a prepare of this run that passed (its journal has no line 'settled')"
 	! named daemon || die "this run is watched already: the smoke comes before watch"

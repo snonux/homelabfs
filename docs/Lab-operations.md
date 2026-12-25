@@ -23,7 +23,9 @@ The infrastructure was booted and tested on **2026-10-25**, following explicit a
 > production k3s node `r2` (12 GiB, starts by itself) and a Garage node run on f3, which has
 > 16 GiB. Rocky (12 GiB) is off and no longer starts by itself. **No lab step on f3, and `r2`
 > is never stopped, until Paul has decided how lab work goes on.** `vms.sh` starts nothing
-> beside a VM that is not `Stopped`. `start-rocky` also wants swap 0 and 13 GiB available, `stop-rocky` swap 0 and no other VM. f3 to f2 replication has no target: the lab's datasets
+> beside a VM that is not `Stopped`, that is just starting, that starts by itself (AUTO), or that only the kernel knows;
+> `vm start` typed by hand asks nothing of that, so do not use it, also where older pages print it. For a Rocky that harms `r2`
+> there is `stop-rocky-stay-down`, a clean stop with no start after it, on Paul's word. `start-rocky` also wants swap 0 and 13 GiB available, `stop-rocky` swap 0 and no other VM. f3 to f2 replication has no target: the lab's datasets
 > have no second copy. What this page says about f3 further down is from before.
 
 > **One lab window at a time.** Every driver that changes the lab takes one lock
@@ -35,8 +37,8 @@ The infrastructure was booted and tested on **2026-10-25**, following explicit a
 > **A launch guard that waits (mb5, 2026-12-24; the guard is off, so today none can).** Once
 > it is on, `start-lab` and `start-guest0` return only when the bhyve of the guest is seen. A
 > start that says `both locks stay held`, or says nothing for 11 minutes, is such a guard.
-> **Do not start Rocky then, by no tool and not by hand.** `vms.sh start-rocky` does not see the
-> guard, and beside a running Rocky the guard never sees its guest and waits for good. Kill
+> **Do not start Rocky then, by no tool and not by hand.** `vms.sh start-rocky` refuses beside
+> the guard (since 2026-12-26); `vm start` by hand does not. Beside a running Rocky the guard never sees its guest and waits for good. Kill
 > nothing. Look first, on f3 and only reading: `vm list`, `ps -ax -ww -o pid,args`,
 > `ls /dev/vmm`, the guest's `vm-bhyve.log`. Then
 > [the steps](lab/Fence-store.md#a-launch-that-does-not-end).
