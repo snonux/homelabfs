@@ -270,7 +270,15 @@ func (w *crashWorld) install(a record.NormalAuthority, r *origintxn.Recovered) {
 
 func (w *crashWorld) tryInstall(a record.NormalAuthority, r *origintxn.Recovered) error {
 	w.t.Helper()
-	w.authority, w.queue = a, nil
+	for _, n := range w.nodes { // what a worker still sends belongs to the old authority
+		if !n.down {
+			n.idle()
+		}
+	}
+	w.mu.Lock()
+	w.queue = nil
+	w.mu.Unlock()
+	w.authority = a
 	w.lineage, w.recovered = append(w.lineage, a), r
 	limits := logicalview.Limits{MaxSnapshotBytes: 64 << 10, MaxClaimBytes: 64 << 10, Versions: 32, Claims: 32, Handles: 8, Readers: 4, Dependencies: 32, Identities: 64}
 	alone, snapshot := a, baseline()
