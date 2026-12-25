@@ -26,6 +26,7 @@ const (
 // Hold reasons of the RC12 actions.
 const (
 	reasonPair     = "pair-unavailable"
+	reasonOrder    = "order-partner-unavailable" // no eligible launch builds the one order
 	reasonDistinct = "pair-not-distinct"
 	reasonView     = "view-mismatch"
 )
@@ -69,6 +70,9 @@ type NodeStatus struct {
 	Disk    record.UUID
 	Ready   bool
 	Sources []record.SourceCoverage
+	// OneOrder is the launch's plain property that it builds both memory roles over one
+	// order (Transactions part 6, item 1). Only MaterializeConfig.OneOrder reads it.
+	OneOrder bool
 }
 
 // Graph is the complete selected graph L2 resolved, which M2 and M3 write:
@@ -113,6 +117,10 @@ type MaterializeConfig struct {
 	Graphs     GraphSource
 	Candidates []record.UUID
 	Floors     []Floor
+	// OneOrder asks that the launch chosen as B says that it builds both memory roles over
+	// one order (NodeStatus.OneOrder; Transactions part 6, items 1 and 8, 4d-5). False, the
+	// default: the property is not read, and the pair is chosen as before. No daemon sets it.
+	OneOrder bool
 }
 
 // Materialize implements Materializer (M1–M4).
@@ -184,8 +192,7 @@ func (m *Materialize) Perform(ctx context.Context, r Request) (Outcome, error) {
 func (m *Materialize) Verify(ctx context.Context, r Request, ev []Evidence) (bool, error) {
 	switch r.Step.Code {
 	case codeM1:
-		p, ok := decodePair(ev)
-		return ok && p.A.Node != p.B.Node, nil
+		return m.verifyPair(ctx, ev)
 	case codeM2, codeM3:
 		return m.verifyWrite(ctx, r, ev)
 	case codeM4:
@@ -194,28 +201,67 @@ func (m *Materialize) Verify(ctx context.Context, r Request, ev []Evidence) (boo
 	return false, nil
 }
 
-// choosePair picks the first two eligible candidates on distinct nodes.
+// choosePair picks the first two eligible candidates on distinct nodes, and asks no
+// candidate behind them. With
+// cfg.OneOrder B is an eligible one whose launch builds the one order (orderPair): a B
+// without that property would give no word, and runs would stay off under the new
+// authority for good.
 func (m *Materialize) choosePair(ctx context.Context) (Outcome, error) {
-	var chosen []record.Launch
+	var ready []NodeStatus
 	for _, node := range m.cfg.Candidates {
-		if len(chosen) == 1 && chosen[0].Node == node {
+		if slices.ContainsFunc(ready, func(st NodeStatus) bool { return st.Launch.Node == node }) {
 			continue
 		}
 		st, err := m.cfg.Nodes.Status(ctx, node)
 		if err != nil {
 			return Outcome{}, err
 		}
-		if !m.eligible(node, st) {
-			continue
+		if m.eligible(node, st) {
+			ready = append(ready, st)
 		}
-		if chosen = append(chosen, st.Launch); len(chosen) == 2 {
-			break
+		if !m.cfg.OneOrder && len(ready) == 2 {
+			break // as before the option: no further candidate is asked, so one that is down fails nothing
 		}
 	}
-	if len(chosen) < 2 {
+	if len(ready) < 2 {
 		return Outcome{Hold: Waiting, Reason: reasonPair}, nil
 	}
-	return Outcome{Evidence: pairEvidence(Pair{A: chosen[0], B: chosen[1]})}, nil
+	a, b := 0, 1
+	if m.cfg.OneOrder {
+		if a, b = orderPair(ready); b < 0 {
+			return Outcome{Hold: Waiting, Reason: reasonOrder}, nil
+		}
+	}
+	return Outcome{Evidence: pairEvidence(Pair{A: ready[a].Launch, B: ready[b].Launch})}, nil
+}
+
+// orderPair keeps the first of at least two eligible launches as A if another one builds
+// the one order, and that one is B. If only the first does, it is B and the second is A.
+// b is -1 if none does.
+func orderPair(ready []NodeStatus) (a, b int) {
+	for i, st := range ready[1:] {
+		if st.OneOrder {
+			return 0, i + 1
+		}
+	}
+	if ready[0].OneOrder {
+		return 1, 0
+	}
+	return 0, -1
+}
+
+// verifyPair reads a recorded pair again: distinct nodes, and with cfg.OneOrder a B that
+// is the launch that answers now and still says that it builds the one order.
+func (m *Materialize) verifyPair(ctx context.Context, ev []Evidence) (bool, error) {
+	p, ok := decodePair(ev)
+	if !ok || p.A.Node == p.B.Node {
+		return false, nil
+	}
+	if !m.cfg.OneOrder {
+		return true, nil
+	}
+	st, err := m.cfg.Nodes.Status(ctx, p.B.Node)
+	return err == nil && st.Launch == p.B && st.OneOrder, err
 }
 
 // eligible applies the M1 rule: an actual incarnation of the candidate node,
