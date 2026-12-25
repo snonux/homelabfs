@@ -150,15 +150,16 @@
 - [docs/lab/NFS7-window-plan.md](lab/NFS7-window-plan.md) (M): NFS7 (task a55) lab window plan: network, tools, send-queue test, hard mounts, NFS6 profile (not run).
 - [docs/lab/Emergency-E01-E04-runbook.md](lab/Emergency-E01-E04-runbook.md) (S): EW1a/EW1b (tasks l15, e65) emergency lab profiles E01-E04: preconditions and steps (not run).
 - [docs/lab/Fence-store.md](lab/Fence-store.md) (M): Fence broker store (lb5): install store, copy and key on f3, check them, and act on an incident (not run).
-- [docs/lab/Fence-exercise.md](lab/Fence-exercise.md) (S): Isolated fence exercise (s15): install the f3 helper, enrol hfs-test0..2, dry run, bounded ACPI stop, negative cases (not run).
-- [docs/lab/Guest-vm-window.md](lab/Guest-vm-window.md) (L): Run sheet of the guest_vm window (qc5): the open conditions for guestVMReleased, one per step, with the guests, STOP rules and by-hand checks (not run).
-- [docs/lab/Fence-exercise-sheet.md](lab/Fence-exercise-sheet.md) (M): Run-sheet of the fence exercise (7b5): fence-window.sh steps, STOP rules, rollback, f3-only facts, fakes, store test on ZFS (not run).
-- [docs/lab/Power-cut-trim-window.md](lab/Power-cut-trim-window.md) (M): Run sheet of the window before the trim key is set (rc5): cuts of the real daemon with it, in a trimmed start and in a first trim (not run on the lab).
+- [docs/lab/Fence-exercise.md](lab/Fence-exercise.md) (S): Isolated fence exercise (s15): f3 helper, enrolment, dry run, bounded ACPI stop, negative cases.
+- [docs/lab/Guest-vm-window.md](lab/Guest-vm-window.md) (L): Run sheet of the guest_vm window (qc5, passed): the open conditions for guestVMReleased, STOP rules, by-hand checks.
+- [docs/lab/Old-workspaces-pair.md](lab/Old-workspaces-pair.md) (S): Run sheet for remove_old_workspaces on a local pair of VMs with ZFS (fl5, D6): order, PASS rules (not run).
+- [docs/lab/Fence-exercise-sheet.md](lab/Fence-exercise-sheet.md) (M): Run sheet of the fence exercise (7b5, passed): steps, STOP rules, rollback, f3-only facts, store test on ZFS.
+- [docs/lab/Power-cut-trim-window.md](lab/Power-cut-trim-window.md) (M): Run sheet of the window before the trim key is set (rc5): cuts of the real daemon with it (not run on the lab).
 - [docs/lab/Power-cut-room.md](lab/Power-cut-room.md) (S): Power-cut runs: room on f3 and in the guest, and removing the datasets of older runs (`--clean`).
 - [docs/lab/Power-cut-verdict.md](lab/Power-cut-verdict.md) (M): Power-cut test: the rules for PASS, FAIL and INCONCLUSIVE, by which `judge` reads the evidence.
-- [docs/lab/Power-cut.md](lab/Power-cut.md) (M): Power-cut test of the storage core on ZFS (o55): cases, PASS rules, driver, full journal, J0, record size; result of 2026-12-24 (passed) and what it does not show.
-- [docs/lab/NFS7-r8-jail.md](lab/NFS7-r8-jail.md) (M): NFS7 fill r8 (B3): the server in a VNET jail on f3 so that pf never sees its traffic; setup, isolation, self-test W1a before Rocky stops, W0 facts, assumed FreeBSD behaviour.
-- [docs/lab/Guest-gate.md](lab/Guest-gate.md) (M): NFS guest gate G1-G10 (b55, tb5): pass, fail and inconclusive rules, workloads, limits, evidence files, placeholders (r9 passed).
+- [docs/lab/Power-cut.md](lab/Power-cut.md) (M): Power-cut test of the storage core on ZFS (o55): cases, PASS rules, driver, full journal, record size; passed on 2026-12-24, and its limits.
+- [docs/lab/NFS7-r8-jail.md](lab/NFS7-r8-jail.md) (M): NFS7 fill r8 (B3): the server in a VNET jail on f3, unseen by pf; setup, isolation, self-test, assumed FreeBSD behaviour.
+- [docs/lab/Guest-gate.md](lab/Guest-gate.md) (M): NFS guest gate G1-G10 (b55, tb5): rules of the verdicts, workloads, limits, evidence files (r9 passed).
 - [docs/lab/Guest-gate-run.md](lab/Guest-gate-run.md) (M): NFS guest gate run sheet (b55, tb5): preconditions, steps and times, undo, state after every fault, rehearsal (r9 passed).
 - [docs/Lab-readiness.md](Lab-readiness.md) (S): Plan-bound boot and restoration readiness.
 - [docs/Lab-runner.md](Lab-runner.md) (M): Plan-bound lab runner (hfs-lab).
