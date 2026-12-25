@@ -54,7 +54,11 @@ MINUTE_GAP = 180               # seconds between two of the watcher's lines
 ROUND_WAIT = 60                # seconds for one round outside a planned failure
 BETWEEN_FAILURES = 900         # seconds of good watching between two
 RESUMED = 120                  # seconds until writes go on after F1 and F2
-SKIPPED_PART = 10              # more skipped rounds than one for 10 that ran: the pace was not kept
+SKIPPED_PART = 50              # more skipped rounds than one for 50 that ran: the pace was not kept
+SKIPPED_ROW = 3                # so many skipped in a row: the same
+CLOCK = 5                      # seconds that two machines' clocks may differ; every comparison across two allows them
+EXCUSE = {'F1': 300, 'F2': 300, 'F3': 1800}  # seconds that a planned failure excuses, from its own record on f3
+MARK = 'hfs-canary-mark'       # the driver's word in the guest's kernel log at `watch` and `stop-workload`
 RUN = re.compile(r'canary-\d{8}-r\d+')
 ISO = r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ'
 STEPS = ('check', 'prepare', 'smoke-before', 'restart', 'smoke-after', 'watch', 'F1', 'F2', 'F3',
@@ -77,22 +81,33 @@ FILES = (
     ('reviewed/NAME', 'CN5', 'the reviewed copy of every artifact of the plan, with the plan\'s hash'),
     ('nfs-status.json', 'CN5', 'serving, the plan\'s binary, 64 MiB'),
     ('journal', 'CN5', 'intent and result rc=0 of every step, in order'),
-    ('driver.log', 'CN5', 'kept; not judged'),
+    ('clocks.json', 'CN5', 'run, f3_seconds, rocky_seconds: each clock less the workstation\'s at `check`, at most 5 s'),
+    ('driver.log', 'CN5', 'kept; its last line is a RESULT'),
     ('state-before.json', 'CN5', 'vms, datasets, listeners, pf_rules as `check` read them'),
     ('state-after.json', 'CN5', 'the same lists after `cleanup`: equal'),
     ('smoke/NAME.out', 'CN5', 'the nine outputs of canary_smoke.py\'s list'),
-    ('smoke/use.json', 'CN5', 'before, after: the history\'s operations around the smoke'),
+    ('smoke/use.json', 'CN5', 'run, before, after: the history\'s operations around the smoke'),
     ('workload/acks.log', 'CN4', 'the log of acknowledged writes; its seed is the run\'s name'),
     ('workload/acks.log.run', 'CN4', 'the run\'s identity, as in the log\'s first line'),
-    ('workload/paced-NN.out', 'CN5', 'the output of every lifetime of the workload'),
-    ('workload/check-final.out', 'CN5', 'the last check, on a fresh mount: pass, direct, all rounds'),
-    ('watcher/minutes.jsonl', 'CN7', 'a line a minute, no gap over 3 min, the limits, an end line'),
-    ('failures/Fn.json', 'CN8', 'F1, F2, F3: ok, began, ended, facts'),
-    ('failures/Fn-check.out', 'CN8', 'a check of the workload\'s log after each: pass'),
-    ('client/kernel.log', 'CN5', 'the guest\'s kernel log with times; "not responding" only in a planned failure; ends with END'),
-    ('metrics.prom', 'CN7', 'kept; not judged'),
-    ('daemon.log', 'CN5', 'kept; not judged'),
+    ('workload/paced-NN.out', 'CN5', 'the output of every lifetime of the workload, of this run, from `watch` to `stop-workload`'),
+    ('workload/check-final.out', 'CN5', 'the last check, on a fresh mount, in `final-check`: pass, direct, all rounds'),
+    ('watcher/minutes.jsonl', 'CN7', 'a line a minute, no gap over 3 min, the limits, an end line with the run'),
+    ('failures/Fn.json', 'CN8', 'F1, F2, F3: run, ok, began, ended (inside the journal\'s step), facts'),
+    ('failures/Fn-check.out', 'CN8', 'a check of the workload\'s log after each, in its step: pass'),
+    ('client/kernel.log', 'CN5', 'the guest\'s kernel log with times and the two marks; "not responding" only in a planned failure; ends with END'),
+    ('metrics.prom', 'CN7', 'kept; whole lines, the history\'s series in it'),
+    ('daemon.log', 'CN5', 'kept; whole lines'),
 )
+FIXED = ('plan.json', 'plan.sha256', 'nfs-status.json', 'journal', 'clocks.json', 'driver.log', 'state-before.json', 'state-after.json',
+         'smoke/use.json', 'workload/acks.log', 'workload/acks.log.run', 'workload/paced-01.out', 'workload/check-final.out',
+         'watcher/minutes.jsonl', 'client/kernel.log', 'metrics.prom', 'daemon.log')
+STAMP = re.compile(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:[.,]\d+)?(?:Z|\+00:?00) ')  # journalctl -k --utc -o short-iso or short-iso-precise
+
+
+def required():
+    """Every name a run holds, whatever happened in it (the plan's artifacts are named by the plan)."""
+    return sorted(FIXED + tuple('smoke/%s.out' % e['name'] for e in smoke.entries())
+                  + tuple('failures/%s%s' % (f, end) for f in PLANNED for end in ('.json', '-check.out')))
 UNLISTED = ('SHA256SUMS', 'README.md')  # the report is written from the verdict
 
 
@@ -135,7 +150,7 @@ class Evidence:
 
     def __init__(self, root):
         self.root = Path(root)
-        self._journal = None
+        self._journal = self._excuse = None
         self.sealed = {}  # name -> hash, once SHA256SUMS was read whole
         try:
             self.sealed = read_sums(self)
@@ -208,11 +223,55 @@ class Evidence:
             self._journal = read_journal(self)
         return self._journal
 
+    def step(self, name):
+        """(intent, result) of a step of the journal that has both."""
+        t = self.journal().get(name)
+        if not t or t[1] is None:
+            raise Gap('the journal does not say when %s began and ended' % name)
+        return t[0], t[1]
+
+    def failure(self, f):
+        """(began, ended, record) of a planned failure, as f3 recorded it inside the journal's step."""
+        r = self.json('failures/%s.json' % f)
+        began, ended = seconds(r.get('began'), 'failures/%s.json' % f), seconds(r.get('ended'), 'failures/%s.json' % f)
+        lo, hi = self.step(f)
+        if ended < began or began < lo - CLOCK or ended > hi + CLOCK:
+            raise Gap('failures/%s.json: %s to %s is not inside the journal\'s step %s' % (f, r['began'], r['ended'], f))
+        return began, ended, r
+
+    def span(self, c, begin, end):
+        """(lo, hi): from where begin() says to where end() says; (None, None) and a gap if the
+        journal or a record does not say. What an output tells is taken all the same."""
+        try:
+            return begin(), end()
+        except Gap as e:
+            c.gap(str(e))
+            return None, None
+
+    def excuse(self):
+        """(windows, known): the times in which the server may be away. A window is a failure's
+        own record, at most its limit long, and the clocks' difference wider on both sides. Not
+        known: a record cannot be used, so what happened outside the others is not judged a FAIL."""
+        if self._excuse is None:
+            windows, known = [], True
+            for f in PLANNED:
+                try:
+                    began, ended, _ = self.failure(f)
+                    windows.append((began - CLOCK, min(ended, began + EXCUSE[f]) + CLOCK))
+                except Gap:
+                    known = False
+            self._excuse = (windows, known)
+        return self._excuse
+
     def windows(self):
-        """The times of the planned failures: there the server may be away."""
-        times = self.journal()
-        # one without its result is taken as short as can be: nothing is excused by it
-        return [(times[f][0], times[f][0] if times[f][1] is None else times[f][1]) for f in PLANNED if f in times]
+        return self.excuse()[0]
+
+    def unexcused(self, c, what):
+        """Something that only a planned failure excuses, outside every known one."""
+        if self.excuse()[1]:
+            c.fail(what)
+        else:
+            c.gap('%s; the time of a planned failure is not known' % what)
 
 
 def inside(windows, begin, end=None):
@@ -248,6 +307,9 @@ def part_sums(ev, c):
             c.gap('%s is no plain file' % name[:-1])
         else:
             c.gap('%s is %s' % (name, 'missing' if name in listed else 'not in SHA256SUMS'))
+    for name in required():
+        if name not in there and name not in listed:
+            c.gap('%s is missing: every run holds it' % name)
     for name in sorted(set(there) & set(listed)):
         data = ev.raw(name)
         if hashlib.sha256(data).hexdigest() != listed[name]:
@@ -303,6 +365,16 @@ def read_journal(ev):
     return times
 
 
+def named(c, name, record, ev):
+    """A record carries the name of the plan's run."""
+    try:
+        run = ev.json('plan.json').get('run')
+    except Gap:
+        run = None  # told by the part `plan`
+    if run is None or record.get('run') != run:
+        c.gap('%s is of run %s, the plan\'s is %s' % (name, json.dumps(record.get('run')), json.dumps(run)))
+
+
 def part_journal(ev, c):
     times = ev.journal()
     if list(times) != list(STEPS[:len(times)]):
@@ -314,6 +386,21 @@ def part_journal(ev, c):
             c.gap('journal: step %s has no result' % step)
         elif times[step][2] != '0':
             c.gap('journal: step %s ended with rc=%s' % (step, times[step][2]))
+    for a, b in zip(PLANNED, PLANNED[1:]):
+        if a in times and b in times and times[a][1] is not None and times[b][0] - times[a][1] < BETWEEN_FAILURES:
+            c.gap('journal: %s began %d s after %s ended; %d s of good watching are needed' % (b, times[b][0] - times[a][1], a, BETWEEN_FAILURES))
+    clocks = ev.json('clocks.json')
+    for key in ('f3_seconds', 'rocky_seconds'):
+        if type(clocks.get(key)) is not int or abs(clocks[key]) > CLOCK:
+            c.gap('clocks.json: %s is %s; a clock may differ by %d s from the workstation\'s' % (key, json.dumps(clocks.get(key)), CLOCK))
+    named(c, 'clocks.json', clocks, ev)
+    last = ev.lines('driver.log')[-1:]
+    if not last or not last[0].startswith('RESULT '):
+        c.gap('driver.log does not end with a RESULT line: cut')
+    if not ev.lines('daemon.log'):
+        c.gap('daemon.log is empty')
+    if not any(line.startswith('homelabfs_history_use') for line in ev.lines('metrics.prom')):
+        c.gap('metrics.prom has no homelabfs_history_use')
 
 
 def part_state(ev, c):
@@ -322,7 +409,7 @@ def part_state(ev, c):
         if sorted(state) != list(STATE_KEYS) or not all(isinstance(state[k], list) for k in STATE_KEYS):
             raise Gap('%s has not exactly the lists %s' % (name, ', '.join(STATE_KEYS)))
     for key in STATE_KEYS:
-        if before[key] != after[key]:
+        if sorted(json.dumps(x, sort_keys=True) for x in before[key]) != sorted(json.dumps(x, sort_keys=True) for x in after[key]):
             c.gap('%s after the cleanup are not as before the run' % key)
 
 
@@ -338,6 +425,8 @@ def part_smoke(ev, c):
     except Gap as e:
         use = {}
         c.gap(str(e))
+    if use:
+        named(c, 'smoke/use.json', use, ev)
     before, after = (use.get(k) if whole_number(use.get(k)) else None for k in ('before', 'after'))
     v = smoke.evaluate(outputs, before, after)
     for name in sorted(v['workloads']):
@@ -372,7 +461,8 @@ def told(c, name, r):
 
 
 def log_facts(ev, c, seed):
-    """(rounds, lifetimes, round times) of the log of acknowledged writes."""
+    """What the log of acknowledged writes holds: rounds, lifetimes, the rounds' times
+    (spans), the skipped rounds with the span of the round before them, and its identity."""
     lines = ev.lines('workload/acks.log')
     text = '\n'.join(lines) + '\n'
     rounds, bad, lost = cc.read_rounds(text, seed)
@@ -385,38 +475,115 @@ def log_facts(ev, c, seed):
     fields = [(cc.unseal(line) or '').split() for line in lines]
     if not fields or fields[-1][:1] != ['STOP']:
         c.gap('workload/acks.log does not end with the STOP of a lifetime: cut, or the workload did not end')
-    spans = {}
+    spans, skips, last = {}, [], None
     for f in fields:
         try:
             if f[:1] == ['INTENT']:
-                spans[int(f[1])] = [float(f[4]), None]
+                last = int(f[1])
+                spans[last] = [float(f[4]), None]
             elif f[:1] == ['END'] and int(f[1]) in spans:
                 spans[int(f[1])][1] = float(f[2])
+            elif f[:1] == ['SKIP']:
+                skips.append((int(f[1]), spans.get(last)))
         except (IndexError, ValueError):
             c.gap('workload/acks.log: a round without its times')
-    return rounds, sum(f[:1] == ['START'] for f in fields), spans
+    return {'rounds': rounds, 'lifetimes': sum(f[:1] == ['START'] for f in fields), 'spans': spans, 'skips': skips, 'ident': cc.ident_of(text)}
 
 
-def lifetimes_told(ev, c, outs, rounds):
+def quiet_log(ev):
+    """The log's facts for a part that does not judge the log; None if it cannot be used."""
+    try:
+        return log_facts(ev, Part(), str(ev.json('plan.json').get('run')))
+    except Gap:
+        return None
+
+
+def own(ev, c, name, workload, log, lo, hi):
+    """The RESULT of an output of this run's workload. It names the plan's run and the log's
+    identity, or it is not taken; made outside lo to hi (seconds, the journal's) is a gap."""
+    r = ev.result(name, workload)
+    try:
+        run = ev.json('plan.json').get('run')
+    except Gap:
+        run = None
+    if run is None:  # what it tells still counts: a loss is a loss, whatever else is missing
+        c.gap('%s cannot be shown to be of this run: plan.json cannot be read' % name)
+    elif r.get('seed') != run or (log is not None and r.get('ident') != log['ident']):
+        raise Gap('%s is not an output of this run: seed %s, identity %s' % (name, json.dumps(r.get('seed')), json.dumps(r.get('ident'))))
+    if not whole_number(r.get('began')) or not whole_number(r.get('ended')) or r['ended'] < r['began']:
+        c.gap('%s does not say when it began and ended' % name)
+        r = dict(r, began=0, ended=0)
+    elif lo is not None and (r['began'] < lo - CLOCK or r['ended'] > hi + CLOCK):
+        c.gap('%s was made at another time than its step of the journal' % name)
+    return r
+
+
+def seen(c, name, r, log):
+    """A check saw the rounds that the log had at its time: those begun before it began, at
+    most those begun before it ended. The times are the client's own, in the log and in the RESULT."""
+    if log is None:
+        return
+    lo = sum(span[0] <= r['began'] for span in log['spans'].values())
+    hi = sum(span[0] <= r['ended'] for span in log['spans'].values())
+    if not whole_number(r.get('rounds')) or not lo <= r['rounds'] <= hi:
+        c.gap('%s saw %s rounds; the log had %d to %d at its time' % (name, json.dumps(r.get('rounds')), lo, hi))
+
+
+def skipped(ev, c, log, told_skipped):
+    """Rounds that were not run because the one before took too long. A planned failure
+    explains those after a round that it held; of the others one for 50, and never 3 in a row."""
+    windows = ev.windows()
+    free = [n for n, span in log['skips'] if not (span and inside(windows, span[0], span[0] if span[1] is None else span[1]))]
+    if told_skipped is not None and told_skipped != sum(n for n, _ in log['skips']):
+        c.gap('the outputs tell of %d skipped rounds, the log of %d' % (told_skipped, sum(n for n, _ in log['skips'])))
+    if sum(free) * SKIPPED_PART > len(log['rounds']):
+        c.gap('%d rounds were skipped outside a planned failure and %d run: more than one in %d' % (sum(free), len(log['rounds']), SKIPPED_PART))
+    if free and max(free) >= SKIPPED_ROW:
+        c.gap('%d rounds in a row were skipped outside a planned failure' % max(free))
+
+
+def lifetimes_told(ev, c, outs, log, lo, hi):
     """Every lifetime's RESULT counts, not only the last check: one fail decides. A lifetime
     that skipped its rounds can pass by itself; here the skipped ones are counted."""
-    skipped, last = 0, None
+    count, last, all_told = 0, None, True
     for name in outs:
         try:
-            last = ev.result(name, 'paced')
+            last = own(ev, c, name, 'paced', log, lo, hi)
             if told(c, name, last):
                 if not whole_number(last.get('skipped_rounds')):
                     raise Gap('%s does not say how many rounds it skipped' % name)
-                skipped += last['skipped_rounds']
+                count += last['skipped_rounds']
         except Gap as e:
-            last = None
+            last, all_told = None, False
             c.gap(str(e))
-    if rounds is None:
+    if log is None:
         return
-    if last is not None and last.get('rounds') != len(rounds):
-        c.gap('%s saw %s rounds at its end, the log has %d' % (outs[-1], last.get('rounds'), len(rounds)))
-    if skipped * SKIPPED_PART > len(rounds):
-        c.gap('%d rounds were skipped and %d run: more than one in %d' % (skipped, len(rounds), SKIPPED_PART))
+    if last is not None and last.get('rounds') != len(log['rounds']):
+        c.gap('%s saw %s rounds at its end, the log has %d' % (outs[-1], last.get('rounds'), len(log['rounds'])))
+    skipped(ev, c, log, count if all_told else None)
+
+
+def final_told(ev, c, plan, log):
+    name = 'workload/check-final.out'
+    last = own(ev, c, name, 'check', log, *ev.span(c, lambda: ev.step('final-check')[0], lambda: ev.step('final-check')[1]))
+    if told(c, name, last) and log is not None:
+        rounds = log['rounds']
+        complete = sum(r['state'] == 'complete' for r in rounds)
+        if (last.get('rounds'), last.get('complete'), last.get('cut')) != (len(rounds), complete, []):
+            c.gap('%s is not a check of this log: it saw %s rounds, the log has %d' % (name, last.get('rounds'), len(rounds)))
+        if not whole_number(plan.get('min_rounds')) or complete < plan['min_rounds']:
+            c.gap('%d rounds were completed, the plan wants %s' % (complete, plan.get('min_rounds')))
+
+
+def round_times(ev, c, log, lo, hi):
+    """Each round ran while the run was watched, and waited at most 60 s outside a planned failure."""
+    windows = ev.windows()
+    for n in sorted(log['spans']):
+        begin, end = log['spans'][n]
+        if lo is not None and (begin < lo - CLOCK or (begin if end is None else end) > hi + CLOCK):
+            c.gap('round %d ran at another time than the journal\'s watch to stop-workload' % n)
+        if end is not None and outside(windows, begin, end) > ROUND_WAIT:
+            ev.unexcused(c, 'round %d took %.0f s outside a planned failure; the limit is %d s' % (n, outside(windows, begin, end), ROUND_WAIT))
 
 
 def part_workload(ev, c):
@@ -427,49 +594,43 @@ def part_workload(ev, c):
         plan = {}
         c.gap(str(e))
     try:
-        rounds, lifetimes, spans = log_facts(ev, c, str(plan.get('run')))
+        log = log_facts(ev, c, str(plan.get('run')))
     except Gap as e:
-        rounds, lifetimes, spans = None, None, {}
+        log = None
         c.gap(str(e))
+    lo, hi = ev.span(c, lambda: ev.step('watch')[0], lambda: ev.step('stop-workload')[1])
     outs = [n for n in ev.names() if re.fullmatch(r'workload/paced-\d\d\.out', n)]
-    if rounds is not None and (outs != ['workload/paced-%02d.out' % i for i in range(1, lifetimes + 1)] or not outs):
-        c.gap('the log has %d lifetimes, the outputs are: %s' % (lifetimes, ' '.join(outs) or 'none'))
-    lifetimes_told(ev, c, outs, rounds)
+    if log is not None and (outs != ['workload/paced-%02d.out' % i for i in range(1, log['lifetimes'] + 1)] or not outs):
+        c.gap('the log has %d lifetimes, the outputs are: %s' % (log['lifetimes'], ' '.join(outs) or 'none'))
+    lifetimes_told(ev, c, outs, log, lo, hi)
     try:
-        last = ev.result('workload/check-final.out', 'check')
-        if told(c, 'workload/check-final.out', last) and rounds is not None:
-            complete = sum(r['state'] == 'complete' for r in rounds)
-            if (last.get('rounds'), last.get('complete'), last.get('cut')) != (len(rounds), complete, []):
-                c.gap('workload/check-final.out is not a check of this log: it saw %s rounds, the log has %d' % (last.get('rounds'), len(rounds)))
-            if not whole_number(plan.get('min_rounds')) or complete < plan['min_rounds']:
-                c.gap('%d rounds were completed, the plan wants %s' % (complete, plan.get('min_rounds')))
+        final_told(ev, c, plan, log)
     except Gap as e:
         c.gap(str(e))
-    windows = ev.windows()
-    for n in sorted(spans):
-        begin, end = spans[n]
-        if end is not None and outside(windows, begin, end) > ROUND_WAIT:
-            c.fail('round %d took %.0f s outside a planned failure; the limit is %d s' % (n, outside(windows, begin, end), ROUND_WAIT))
+    if log is not None:
+        round_times(ev, c, log, lo, hi)
 
 
-def minute_of(i, row, windows, c):
-    """The time of one line of the watcher, after its limits were looked at."""
+def minute_of(i, row, ev, c):
+    """The time of one line of the watcher, after its limits were looked at. A value that the
+    watcher could not read is null: outside a planned failure that is a gap, never a FAIL."""
     if sorted(row) != list(MINUTE_KEYS):
         raise Gap('watcher/minutes.jsonl line %d has not exactly the fields %s' % (i, ', '.join(MINUTE_KEYS)))
     at = seconds(row['at'], 'watcher/minutes.jsonl line %d' % i)
-    away = inside(windows, at)
+    away = inside(ev.windows(), at)
     numbers = ('rss_bytes', 'swap_bytes', 'history_operations', 'dataset_used_bytes')
-    if any(row[k] is None for k in numbers) and away:
+    if any(row[k] is None for k in numbers + ('serving',)) and away:
         return at  # no daemon to ask in a planned failure
     if not all(whole_number(row[k]) for k in numbers) or type(row['serving']) is not bool or type(row['heartbeat']) is not bool:
         raise Gap('watcher/minutes.jsonl line %d has a value that is no number or no flag' % i)
     for bad, what in ((row['rss_bytes'] >= RSS_LIMIT, 'memory %d bytes, the limit is %d' % (row['rss_bytes'], RSS_LIMIT)),
                       (row['swap_bytes'] > 0, 'swap %d bytes' % row['swap_bytes']),
                       (row['history_operations'] * 10 >= OPERATIONS * 8, 'history %d operations, 80%% of %d' % (row['history_operations'], OPERATIONS)),
-                      (row['dataset_used_bytes'] > DATASET_LIMIT, 'dataset %d bytes, the limit is %d' % (row['dataset_used_bytes'], DATASET_LIMIT)),
-                      (not away and not (row['serving'] and row['heartbeat']), 'not serving, or no heartbeat, outside a planned failure')):
+                      (row['dataset_used_bytes'] > DATASET_LIMIT, 'dataset %d bytes, the limit is %d' % (row['dataset_used_bytes'], DATASET_LIMIT))):
         if bad:
             c.fail('watcher at %s: %s' % (row['at'], what))
+    if not away and not (row['serving'] and row['heartbeat']):
+        ev.unexcused(c, 'watcher at %s: not serving, or no heartbeat, outside a planned failure' % row['at'])
     return at
 
 
@@ -488,38 +649,40 @@ def rising(rows, c):
 
 def part_watcher(ev, c):
     name = 'watcher/minutes.jsonl'
-    lines, windows, times = ev.lines(name), ev.windows(), ev.journal()
-    if 'watch' not in times or times.get('stop-workload', (None, None))[1] is None:
-        raise Gap('the journal does not say when the watching began and ended')
+    lines, windows = ev.lines(name), ev.windows()
+    began, stopped = ev.step('watch')[0], ev.step('stop-workload')[1]
     end = ev.json(name, lines[-1]) if lines else {}
-    if sorted(end) != ['end', 'minutes'] or end['minutes'] != len(lines) - 1 or not lines[:-1]:
+    if sorted(end) != ['end', 'minutes', 'run'] or end['minutes'] != len(lines) - 1 or not lines[:-1]:
         raise Gap('%s does not end with its end line and the number of its lines: cut' % name)
+    named(c, name, end, ev)
     rows = []
     for i, line in enumerate(lines[:-1], 1):
         try:
             row = ev.json(name, line)
-            rows.append((minute_of(i, row, windows, c), row['rss_bytes']))
+            rows.append((minute_of(i, row, ev, c), row['rss_bytes']))
         except Gap as e:  # the lines after it are still looked at
             c.gap(str(e))
     if not rows:
         return
-    at = [times['watch'][0]] + [r[0] for r in rows]
+    at = [began] + [r[0] for r in rows]
     for a, b in zip(at, at[1:]):
-        if b <= a and a != times['watch'][0]:
+        if b <= a and a != began:
             raise Gap('%s: the time does not go on at %d' % (name, b))
-        if outside(windows, a, b) > MINUTE_GAP:  # in F3 the watcher pauses
+        if outside(windows, a, b) > MINUTE_GAP + (CLOCK if a == began else 0):  # in F3 the watcher pauses
             c.gap('%s: a gap of %d s outside a planned failure; at most %d' % (name, outside(windows, a, b), MINUTE_GAP))
-    if times['stop-workload'][1] - at[-1] > MINUTE_GAP or seconds(end['end'], name) < at[-1]:
-        c.gap('%s ends %d s before the workload was stopped' % (name, times['stop-workload'][1] - at[-1]))
+    if at[1] < began - CLOCK:
+        c.gap('%s begins before the journal\'s watch' % name)
+    if stopped - at[-1] > MINUTE_GAP + CLOCK or seconds(end['end'], name) < at[-1]:
+        c.gap('%s ends %d s before the workload was stopped' % (name, stopped - at[-1]))
     rising(rows, c)
 
 
 def failure_facts(ev, c, f, last_end):
-    """One planned failure as CN8 recorded it; returns when it ended."""
-    r = ev.json('failures/%s.json' % f)
-    began, ended = seconds(r.get('began'), f), seconds(r.get('ended'), f)
-    if r.get('failure') != f or ended < began or not isinstance(r.get('facts'), dict) or type(r.get('ok')) is not bool:
+    """One planned failure as CN8 recorded it on f3; returns when it ended."""
+    began, ended, r = ev.failure(f)
+    if r.get('failure') != f or not isinstance(r.get('facts'), dict) or type(r.get('ok')) is not bool:
         raise Gap('failures/%s.json has not failure, ok, began, ended and facts' % f)
+    named(c, 'failures/%s.json' % f, r, ev)
     if not r['ok']:
         c.fail('%s was not survived' % f)
     for key in sorted(FACTS[f]):
@@ -528,35 +691,52 @@ def failure_facts(ev, c, f, last_end):
             c.gap('%s: %s was not recorded' % (f, key))
         elif not rule(value):
             c.fail('%s: %s is %s' % (f, key, json.dumps(value)))
+    if ended - began > EXCUSE[f]:
+        c.gap('%s took %d s; a planned failure excuses %d s, the rest is judged as any other time' % (f, ended - began, EXCUSE[f]))
     if last_end is not None and began - last_end < BETWEEN_FAILURES:
         c.gap('%s began %d s after the failure before it; %d s of good watching are needed' % (f, began - last_end, BETWEEN_FAILURES))
     return ended
 
 
 def part_failures(ev, c):
-    last_end = None
+    last_end, log, rounds = None, quiet_log(ev), 0
     for f in PLANNED:
         try:
             last_end = failure_facts(ev, c, f, last_end)
         except Gap as e:
             c.gap(str(e))
-        try:
-            told(c, 'failures/%s-check.out' % f, ev.result('failures/%s-check.out' % f, 'check'))
+        name = 'failures/%s-check.out' % f
+        try:  # the check after it: made after the failure had ended, inside its step
+            r = own(ev, c, name, 'check', log, *ev.span(Part(), lambda: ev.failure(f)[1], lambda: ev.step(f)[1]))
+            told(c, name, r)
+            seen(c, name, r, log)
+            if whole_number(r.get('rounds')) and r['rounds'] < rounds:
+                c.gap('%s saw %d rounds, the check before it %d' % (name, r['rounds'], rounds))
+            rounds = r['rounds'] if whole_number(r.get('rounds')) else rounds
         except Gap as e:
             c.gap(str(e))
 
 
 def part_client(ev, c):
-    lines, windows = ev.lines('client/kernel.log'), ev.windows()
+    """The guest's kernel log: the driver's two marks prove that it covers the watching."""
+    lines, windows, marks = ev.lines('client/kernel.log'), ev.windows(), {}
     if lines[-1:] != ['END']:
         raise Gap('client/kernel.log does not end with END: cut')
     for line in lines[:-1]:
+        m = STAMP.match(line)
+        at = seconds(m[1] + 'Z', 'client/kernel.log') if m else None
         if 'not responding' in line.lower():
-            m = re.match('(%s) ' % ISO, line)
-            if not m:
-                c.gap('client/kernel.log: a line "not responding" without its time')
-            elif not inside(windows, seconds(m[1], 'client/kernel.log')):
-                c.fail('client/kernel.log: the server did not respond at %s, outside a planned failure' % m[1])
+            if at is None:
+                c.gap('client/kernel.log: a line "not responding" without its time in UTC')
+            elif not inside(windows, at):
+                ev.unexcused(c, 'client/kernel.log: the server did not respond at %sZ, outside a planned failure' % m[1])
+        if MARK in line:
+            marks.setdefault(' '.join(line.split(MARK, 1)[1].split()), []).append(at)
+    run = ev.json('plan.json').get('run')
+    for step in ('watch', 'stop-workload'):
+        at, (lo, hi) = marks.get('%s %s' % (run, step), []), ev.step(step)
+        if len(at) != 1 or at[0] is None or not lo - CLOCK <= at[0] <= hi + CLOCK:
+            c.gap('client/kernel.log: the mark "%s %s %s" is not there once, at the time of that step' % (MARK, run, step))
 
 
 PARTS = (('files', part_sums), ('plan', part_plan), ('journal', part_journal), ('state', part_state), ('smoke', part_smoke),

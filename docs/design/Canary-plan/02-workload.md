@@ -80,7 +80,10 @@ written in one call with the `START`), an error while a round only reads (`RERR`
 a round's `END` was written, a check beside the running workload (it reads the log before and after the volume, and
 again if it changed), a second workload. A line torn while **no** round was open is another matter: what it said, a
 `FAILED` perhaps, is lost, so the run is `unknown` from then on, for good. A failed check and a wrong read-back stay
-`fail` in the lifetime's RESULT also if the log could not take their line or the last look no longer shows it. Smoke: a workload whose operations took
+`fail` in the lifetime's RESULT also if the log could not take their line or the last look no longer shows it. Every
+RESULT of `paced` and `check` names its run and its time (review uk5, E2): `seed`, `ident` (the identity in the log's
+first line, `null` if there is none), and `began` and `ended` in whole seconds since 1970 by the client's clock, the
+begin rounded down and the end up; [part 5](05-evidence.md) compares them. Smoke: a workload whose operations took
 longer than its limit is `fail`; `pass` needs exactly one
 `RESULT` line per workload, the last, with `"ok": true`, the hashes read after the restart equal to the written ones, and
 the measured use of the history within 2,000; a missing or cut output and a use that was not given are `unknown`.

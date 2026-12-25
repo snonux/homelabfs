@@ -4,7 +4,11 @@ No NFS, no host.
     python3 -B -m unittest discover -s tools/lab -p 'test_canary_eval_review.py' -v
 
 A test marked expectedFailure states what should hold and does not yet; its
-number is the condition's in REVIEW-uk5.md.
+number is the condition's in REVIEW-uk5.md. The marks of E1, E2 and E4 are gone
+(task uk5, branch uk5-cures): those tests hold now. Two bodies changed with
+the cure: long_run builds the whole run at its times, and the rounds "at
+another time" are made by the real clock, since the author's good run now
+plays the client's clock.
 """
 from pathlib import Path
 from unittest import mock
@@ -39,24 +43,21 @@ class Rig(te.Whole):
         return p.returncode, p.stdout, p.stderr
 
     def long_run(self, rss, hours=24, f1=None, takes=None, null=()):
-        """A run watched for so many hours, with its failures in the last ones."""
+        """A run watched for so many hours, with its failures in the last ones. Since the cures of
+        E1 and E2 the whole run is built anew at these times: the rounds, the checks and the marks
+        must lie where the journal says."""
         end = 1800 + hours * HOUR
         at = dict(te.STEP_AT, F1=f1 or end - 3 * HOUR, F2=end - 2 * HOUR, F3=end - HOUR)
         at.update({'stop-workload': end, 'remount': end + 60, 'final-check': end + 120, 'cleanup': end + 180})
         length = dict(te.STEP_TAKES, **(takes or {}))
+        shutil.rmtree(self.top)
+        self.top.mkdir()
         with mock.patch.object(te, 'STEP_AT', at), mock.patch.object(te, 'STEP_TAKES', length):
-            self.put('journal', te.journal(), seal=False)
-        rows = [{'at': te.iso(t), 'rss_bytes': rss(t, at), 'swap_bytes': 0, 'history_operations': 5000, 'dataset_used_bytes': 1 << 30,
-                 'serving': not any(a < t < b for a, b in null), 'heartbeat': True} for t in range(1860, end + 1, 60)]
-        self.put('watcher/minutes.jsonl', ''.join(te.dump(r) for r in rows) + te.dump({'end': te.iso(end), 'minutes': len(rows)}), seal=False)
-        for f in ce.PLANNED:
-            self.put('failures/%s.json' % f, te.dump({'failure': f, 'ok': True, 'began': te.iso(at[f]), 'ended': te.iso(at[f] + te.STEP_TAKES[f]),
-                                                      'facts': te.GOOD_FACTS[f]}), seal=False)
-        self.put('client/kernel.log', 'END\n')
+            te.build(self.top)
+            self.put('watcher/minutes.jsonl', te.minutes(lambda t: rss(t, at), lambda t: not any(a < t < b for a, b in null)))
 
 
 class Incomplete(Rig):
-    @gap
     def test_every_file_of_the_list_is_needed(self):
         """E1: a file that was never there is not in SHA256SUMS either, and nobody misses it."""
         kept = []
@@ -71,7 +72,6 @@ class Incomplete(Rig):
             (self.ev / name).write_bytes(data)
         self.assertEqual(kept, [])
 
-    @gap
     def test_an_empty_kernel_log(self):
         """E1: the log holds nothing but its end. That says nothing of what the client saw."""
         self.put('client/kernel.log', 'END\n')
@@ -79,7 +79,6 @@ class Incomplete(Rig):
 
 
 class AnotherRun(Rig):
-    @gap
     def test_the_failures_of_another_day(self):
         """E2: began and ended are compared with each other only, not with the journal."""
         for f in ce.PLANNED:
@@ -87,7 +86,6 @@ class AnotherRun(Rig):
                                                                    ended=r['ended'].replace('2026-12-24', '2025-01-01')))
         self.not_pass()
 
-    @gap
     def test_the_checks_of_another_run(self):
         """E2: a RESULT names no run. The same number of rounds is enough."""
         other = self.top / 'b'
@@ -100,19 +98,23 @@ class AnotherRun(Rig):
         self.seal()
         self.not_pass()
 
-    @gap
     def test_a_check_from_before_the_failure(self):
         """E2: F3's check saw one round of seven: it was made long before."""
         self.change('failures/F3-check.out', lambda r: r.update(rounds=1, complete=1))
         self.not_pass()
 
-    @gap
     def test_rounds_at_another_time_than_the_watching(self):
-        """E2: the good run of the author's tests has its rounds today and its journal on 2026-12-24."""
+        """E2: at d25a1551 the good run of the author's tests had its rounds on the day of the test and
+        its journal on 2026-12-24. Now that run plays the client's clock; here it runs by the real one."""
+        shutil.rmtree(self.top)
+        self.top.mkdir()
+        te.build(self.top, played=False)
         text = (self.ev / 'workload' / 'acks.log').read_text()
         first = float(ce.cc.unseal(next(x for x in text.splitlines() if x.startswith('INTENT'))).split()[4])
         self.assertGreater(abs(first - te.T0), 24 * HOUR)
-        self.not_pass()
+        v = self.verdict()
+        self.assertEqual(v['verdict'], ce.INCONCLUSIVE)
+        self.assertIn('round 1 ran at another time than the journal\'s watch to stop-workload', v['parts']['workload']['inconclusive'])
 
 
 class Hidden(Rig):
@@ -166,14 +168,12 @@ class Hidden(Rig):
 
 
 class Excuses(Rig):
-    @gap
     def test_a_step_of_five_hours(self):
         """E4: the driver's workstation slept in F1. The server was away for four hours of it."""
         f1 = 1800 + 15 * HOUR
         self.long_run(lambda t, at: 100 << 20, f1=f1, takes={'F1': 5 * HOUR}, null=[(f1 + 600, f1 + 4 * HOUR)])
         self.not_pass()
 
-    @gap
     def test_fifteen_minutes_between_two_in_the_journal(self):
         """E4: the pause is counted from Fn.json, the excuse from the journal."""
         with mock.patch.object(te, 'STEP_TAKES', dict(te.STEP_TAKES, F1=1790, F2=1790)):

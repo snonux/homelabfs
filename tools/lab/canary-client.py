@@ -960,11 +960,27 @@ def parser():
     return p
 
 
+def signed(run, a):
+    """Every RESULT names its run and its time (review uk5, E2): the seed, the identity of the
+    log it worked with (null while none is known), and when the program began and ended, in
+    whole seconds of this machine's clock (the begin rounded down, the end up)."""
+    began, finish = math.floor(time.time()), run.finish
+
+    def ident():  # a check learns it from the log's first line
+        try:
+            with open(a.log, errors='replace') as f:
+                return a.ident or ident_of(f.readline()) or None
+        except OSError:
+            return a.ident
+    run.finish = lambda ok, **fields: finish(ok, **dict(fields, seed=a.seed, ident=ident(), began=began, ended=math.ceil(time.time())))
+
+
 def main(argv=None, out=sys.stdout):
     a = parser().parse_args(argv)
     a.held, a.dirfd, a.rootfd, a.ident, a.log_locked, a.hidden, a.fresh, a.own = [], None, None, None, False, [], False, False
     a.log = os.path.realpath(a.log)  # one name for the log, the lock and the identity beside it
     run = base.Run(a.workload, 10**6, out)
+    signed(run, a)
     try:
         if not 0 < a.rounds <= MAX_ROUNDS or a.interval < 0 or not a.seed.isascii() or ' ' in a.seed or (a.first and a.resume):
             raise base.Refused('--rounds is 1 to %d, --interval not negative, --seed one ASCII word, --first or --resume' % MAX_ROUNDS)

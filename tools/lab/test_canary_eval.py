@@ -27,7 +27,16 @@ T0 = 1798070400  # 2026-12-24T00:00:00Z
 ROUNDS = (4, 3)
 STEP_AT = {'check': 0, 'prepare': 600, 'smoke-before': 1200, 'restart': 1500, 'smoke-after': 1600, 'watch': 1800,
            'F1': 7200, 'F2': 9000, 'F3': 10800, 'stop-workload': 12600, 'remount': 12660, 'final-check': 12720, 'cleanup': 12780}
-STEP_TAKES = {'F1': 180, 'F2': 180, 'F3': 600, 'watch': 1}
+STEP_TAKES = {'F1': 240, 'F2': 240, 'F3': 660, 'watch': 1}  # the journal's step: the failure and the check after it
+FAILURE_TAKES = {'F1': 180, 'F2': 180, 'F3': 600}  # as f3 records it
+
+
+def client_at():
+    """When each program of the client runs, by the client's clock: the first lifetime in the
+    watching, the second after F1, each check 10 s after its failure, the last check in its step."""
+    at = {f: STEP_AT[f] + FAILURE_TAKES[f] + 10 for f in ce.PLANNED}
+    return dict(at, **{'paced-01': STEP_AT['watch'] + 100, 'paced-02': STEP_AT['F1'] + 800, 'final': STEP_AT['final-check'] + 5})
+
 GOOD_FACTS = {'F1': {'daemon_status': 137, 'daemons_ended': 1, 'ready_seconds': 4, 'writes_resumed_seconds': 30},
               'F2': {'link_down_seconds': 60, 'link_up': True, 'daemon_restarted': False, 'io_errors': 0, 'writes_resumed_seconds': 45},
               'F3': {'pin_clear': True, 'same_kernel': True, 'mounted': True}}
@@ -45,27 +54,43 @@ def smoke_line(workload, **more):
     return 'PROGRESS %s 1 x ok 0.1\nRESULT %s\n' % (workload, json.dumps(dict(more, workload=workload, ok=True), sort_keys=True))
 
 
-def minutes(rss=lambda at: 100 << 20):
-    rows = [{'at': iso(at), 'rss_bytes': rss(at), 'swap_bytes': 0, 'history_operations': 2000 + at // 20,
-             'dataset_used_bytes': 1 << 30, 'serving': True, 'heartbeat': True}
-            for at in range(1860, 12601, 60) if not 10800 < at < 11400]  # the watcher pauses in F3
-    return ''.join(dump(r) for r in rows) + dump({'end': iso(12600), 'minutes': len(rows)})
+def minutes(rss=lambda at: 100 << 20, serving=lambda at: True):
+    begin, end, f3 = STEP_AT['watch'], STEP_AT['stop-workload'], STEP_AT['F3']
+    rows = [{'at': iso(at), 'rss_bytes': rss(at), 'swap_bytes': 0, 'history_operations': 2000 + min(at, 12600) // 20,
+             'dataset_used_bytes': 1 << 30, 'serving': serving(at), 'heartbeat': True}
+            for at in range(begin + 60, end + 1, 60) if not f3 < at < f3 + FAILURE_TAKES['F3']]  # the watcher pauses in F3
+    return ''.join(dump(r) for r in rows) + dump({'end': iso(end), 'minutes': len(rows), 'run': RUN})
 
 
 def journal(steps=ce.STEPS, rc=lambda step: 0):
     return ''.join('%s intent %s\n%s result %s rc=%d\n' % (iso(STEP_AT[s]), s, iso(STEP_AT[s] + STEP_TAKES.get(s, 30)), s, rc(s)) for s in steps)
 
 
-def client(top, log, workload, *args):
-    """Run the real workload; (exit status, its whole output)."""
-    out = io.StringIO()
-    with mock.patch.object(cc.base, 'REQUIRE_MOUNT', None):
+def client(top, log, workload, *args, at=None):
+    """Run the real workload; (exit status, its whole output). AT: the client's clock
+    begins at T0 + AT and goes on 10 ms with every look at it; without, the real clock."""
+    out, clock = io.StringIO(), [T0 + (at or 0)]
+
+    def played():
+        clock[0] += 0.01
+        return clock[0]
+    with mock.patch.object(cc.base, 'REQUIRE_MOUNT', None), mock.patch.object(cc.time, 'time', played if at is not None else time.time):
         code = cc.main([workload, '--dir', str(top / 'volume'), '--log', str(log), '--seed', RUN, '--interval', '0', *args], out)
     return code, out.getvalue()
 
 
-def build(top):
-    """A whole good run below top: the volume, the log outside it, and evidence/."""
+def kernel_log(more=None, zone='+0000', end='END\n'):
+    """The guest's kernel log as journalctl -k --utc -o short-iso writes it, with the driver's two marks."""
+    if more is None:
+        more = ((STEP_AT['F1'] + 30, 'nfs: server 172.31.254.1 not responding, still trying'), (STEP_AT['F1'] + 100, 'nfs: server 172.31.254.1 OK'))
+    rows = sorted([(STEP_AT['watch'], '%s %s watch' % (ce.MARK, RUN)), (STEP_AT['stop-workload'] + 10, '%s %s stop-workload' % (ce.MARK, RUN))] + list(more))
+    return ''.join('%s rocky kernel: %s\n' % (iso(at).replace('Z', zone), text) for at, text in rows) + end
+
+
+def build(top, played=True):
+    """A whole good run below top: the volume, the log outside it, and evidence/.
+    played=False: the workload runs by the real clock, at another time than the journal's."""
+    at = client_at() if played else dict.fromkeys(client_at())
     ev, log = top / 'evidence', top / 'outside' / 'acks.log'
     for d in (top / 'volume', log.parent, ev / 'reviewed', ev / 'smoke', ev / 'workload', ev / 'watcher', ev / 'failures', ev / 'client'):
         d.mkdir(parents=True)
@@ -76,19 +101,21 @@ def build(top):
     files = {'plan.json': plan, 'plan.sha256': '%s  plan.json\n' % hashlib.sha256(plan.encode()).hexdigest(),
              'nfs-status.json': dump({'serving': True, 'binary_sha256': 'ab' * 32, 'logical_bytes': ce.LOGICAL}),
              'journal': journal(), 'driver.log': 'RESULT DONE\n', 'state-before.json': state, 'state-after.json': state,
-             'smoke/use.json': dump({'before': 12, 'after': 700}), 'watcher/minutes.jsonl': minutes(),
-             'client/kernel.log': '%s nfs: server not responding, still trying\n%s nfs: server OK\nEND\n' % (iso(7230), iso(7300)),
-             'metrics.prom': 'homelabfs_history_use 2600\n', 'daemon.log': 'ready\n'}
+             'clocks.json': dump({'run': RUN, 'f3_seconds': 1, 'rocky_seconds': -2}),
+             'smoke/use.json': dump({'run': RUN, 'before': 12, 'after': 700}), 'watcher/minutes.jsonl': minutes(),
+             'client/kernel.log': kernel_log(),
+             'metrics.prom': 'homelabfs_history_use{limit="operations",volume="v"} 2600\n', 'daemon.log': 'ready\n'}
     for e in ce.smoke.entries():
         sha = {'basic': basic, 'verify-basic': basic, 'verify-mmap': ce.smoke.mmap_sha()}.get(e['name'])
         files['smoke/%s.out' % e['name']] = smoke_line(e['workload'], **({'sha256': sha} if sha else {}))
-    files['workload/paced-01.out'] = client(top, log, 'paced', '--first', '--rounds', str(ROUNDS[0]))[1]
-    files['workload/paced-02.out'] = client(top, log, 'paced', '--resume', '--rounds', str(ROUNDS[1]))[1]
+    files['workload/paced-01.out'] = client(top, log, 'paced', '--first', '--rounds', str(ROUNDS[0]), at=at['paced-01'])[1]
     for f in ce.PLANNED:
-        files['failures/%s.json' % f] = dump({'failure': f, 'ok': True, 'began': iso(STEP_AT[f]),
-                                              'ended': iso(STEP_AT[f] + STEP_TAKES[f]), 'facts': GOOD_FACTS[f]})
-        files['failures/%s-check.out' % f] = client(top, log, 'check')[1]
-    files['workload/check-final.out'] = client(top, log, 'check')[1]
+        if f == 'F2':  # the second lifetime runs between F1 and F2
+            files['workload/paced-02.out'] = client(top, log, 'paced', '--resume', '--rounds', str(ROUNDS[1]), at=at['paced-02'])[1]
+        files['failures/%s.json' % f] = dump({'run': RUN, 'failure': f, 'ok': True, 'began': iso(STEP_AT[f]),
+                                              'ended': iso(STEP_AT[f] + FAILURE_TAKES[f]), 'facts': GOOD_FACTS[f]})
+        files['failures/%s-check.out' % f] = client(top, log, 'check', at=at[f])[1]
+    files['workload/check-final.out'] = client(top, log, 'check', at=at['final'])[1]
     for name, text in files.items():
         (ev / name).write_text(text)
     (ev / 'reviewed' / 'canary-window.sh').write_bytes(artifact)
@@ -488,13 +515,40 @@ class Lost(Whole):
 
     def test_skipped_rounds_are_counted(self):
         self.change('workload/paced-01.out', lambda r: r.update(skipped_rounds=1))
-        self.assertVerdict(ce.INCONCLUSIVE, 'workload', '1 rounds were skipped and %d run' % sum(ROUNDS))
+        self.assertVerdict(ce.INCONCLUSIVE, 'workload', 'the outputs tell of 1 skipped rounds, the log of 0')
         for bad in (None, -1, '0', True, 0.0):
             self.change('workload/paced-01.out', lambda r: r.update(skipped_rounds=bad))
             self.assertVerdict(ce.INCONCLUSIVE, 'workload', 'does not say how many rounds it skipped')
         self.change('workload/paced-01.out', lambda r: r.pop('skipped_rounds'))
         self.assertVerdict(ce.INCONCLUSIVE, 'workload', 'does not say how many rounds it skipped')
-        self.assertEqual(ce.SKIPPED_PART, 10)
+        self.assertEqual((ce.SKIPPED_PART, ce.SKIPPED_ROW), (50, 3))
+
+    def skip(self, after, count):
+        """The log says that COUNT rounds were skipped after round AFTER, and the output of that lifetime too."""
+        lines = (self.ev / 'workload' / 'acks.log').read_text().splitlines(keepends=True)
+        at = next(i for i, line in enumerate(lines) if (cc.unseal(line.rstrip('\n')) or '').split()[:2] == ['END', str(after)])
+        self.put('workload/acks.log', ''.join(lines[:at + 1] + [cc.seal('SKIP %d' % count)] + lines[at + 1:]), seal=False)
+        self.change('workload/paced-01.out', lambda r: r.update(skipped_rounds=r['skipped_rounds'] + count))
+
+    def test_one_skipped_round_in_fifty_and_never_three_in_a_row(self):
+        """Paul, 2026-12-25. The run of the tests has 7 rounds: one skipped is more than one in fifty."""
+        self.skip(2, 1)
+        self.assertVerdict(ce.INCONCLUSIVE, 'workload', '1 rounds were skipped outside a planned failure and 7 run: more than one in 50')
+        with mock.patch.object(ce, 'SKIPPED_PART', 7):
+            self.assertVerdict(ce.PASS)
+            self.setUp()
+            self.skip(2, 3)
+            self.assertVerdict(ce.INCONCLUSIVE, 'workload', '3 rounds in a row were skipped outside a planned failure')
+
+    def test_rounds_skipped_behind_a_planned_failure_are_explained(self):
+        """A round that a failure held ends late: the rounds whose time passed meanwhile are not counted."""
+        self.round_took(170, STEP_AT['F1'] - 20)
+        self.skip(2, 5)
+        self.assertVerdict(ce.PASS)
+        self.setUp()
+        self.round_took(30, STEP_AT['F1'] - 40)
+        self.skip(2, 1)
+        self.assertVerdict(ce.INCONCLUSIVE, 'workload', '1 rounds were skipped outside a planned failure')
 
     def test_the_last_lifetime_saw_the_whole_log(self):
         self.change('workload/paced-02.out', lambda r: r.update(rounds=r['rounds'] - 1))
@@ -523,10 +577,10 @@ class Lost(Whole):
         self.assertVerdict(ce.FAIL, 'workload', 'round 2 took 61 s outside a planned failure')
         self.round_took(60, 3000)
         self.assertVerdict(ce.PASS)
-        self.round_took(170, STEP_AT['F1'] - 20)  # 20 s before the failure, 180 s in it
+        self.round_took(170, STEP_AT['F1'] - 20)  # 15 s before the failure's time (5 s for the clocks), the rest in it
         self.assertVerdict(ce.PASS)
-        self.round_took(260, STEP_AT['F1'] - 20)  # 20 s before it and 60 s after it
-        self.assertVerdict(ce.FAIL, 'workload', 'round 2 took 80 s')
+        self.round_took(260, STEP_AT['F1'] - 20)  # 15 s before it and 55 s after it
+        self.assertVerdict(ce.FAIL, 'workload', 'round 2 took 70 s')
 
 
 class Steps(Whole):
@@ -534,8 +588,8 @@ class Steps(Whole):
         for i, step in enumerate(ce.STEPS):
             with self.subTest(step=step):
                 self.put('journal', journal(ce.STEPS[:i] + ce.STEPS[i + 1:]))
-                v = self.verdict()  # without a planned failure's time the client's wait in it is not excused: FAIL
-                self.assertEqual(v['verdict'], ce.FAIL if step == 'F1' else ce.INCONCLUSIVE, v)
+                v = self.verdict()  # without a planned failure's time the client's wait in it is not known to be excused
+                self.assertEqual(v['verdict'], ce.INCONCLUSIVE, v)
                 self.assertIn('journal: step %s is missing' % step, v['parts']['journal']['inconclusive'])
                 self.put('journal', journal(rc=lambda s: 1 if s == step else 0))
                 self.assertVerdict(ce.INCONCLUSIVE, 'journal', 'step %s ended with rc=1' % step)
@@ -643,10 +697,10 @@ class Watcher(Whole):
     def test_the_pause_in_f3_is_no_gap_and_no_longer_than_f3(self):
         rows = self.rows()
         at = next(i for i, r in enumerate(rows) if r.get('at') == iso(STEP_AT['F3'] + 600))
-        self.put_rows(rows[:at] + rows[at + 3:])  # 180 s more, after F3
+        self.put_rows(rows[:at] + rows[at + 3:])  # 180 s more after F3, 5 s of them the clocks'
         self.assertVerdict(ce.PASS)
         self.put_rows(rows[:at] + rows[at + 4:])
-        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'a gap of 240 s outside a planned failure')
+        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'a gap of 235 s outside a planned failure')
 
     def test_cut_or_out_of_order(self):
         rows = self.rows()
@@ -686,7 +740,7 @@ class Watcher(Whole):
     def test_without_the_journal_s_times(self):
         for step in ('watch', 'stop-workload'):
             self.put('journal', journal([s for s in ce.STEPS if s != step]))
-            self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'does not say when the watching began')
+            self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'the journal does not say when %s began and ended' % step)
 
 
 class Failures(Whole):
@@ -730,34 +784,107 @@ class Failures(Whole):
                 self.put('failures/F1.json', good)
 
     def test_fifteen_minutes_between_two(self):
-        self.change('failures/F2.json', lambda r: r.update(began=iso(STEP_AT['F1'] + 180 + 899)))
-        self.assertVerdict(ce.INCONCLUSIVE, 'failures', 'F2 began 899 s after the failure before it')
-        self.change('failures/F2.json', lambda r: r.update(began=iso(STEP_AT['F1'] + 180 + 900)))
-        self.assertVerdict(ce.PASS)
+        """Counted from f3's records, and in the journal from one step's end to the next one's start."""
+        for pause, said in ((899, True), (900, False)):
+            began = STEP_AT['F1'] + FAILURE_TAKES['F1'] + pause
+            with mock.patch.dict(STEP_AT, F2=began):
+                self.put('journal', journal(), seal=False)
+            self.change('failures/F2.json', lambda r: r.update(began=iso(began), ended=iso(began + 180)))
+            v = self.verdict()
+            self.assertEqual(any('F2 began 899 s after the failure before it' in line for line in v['parts']['failures']['inconclusive']), said, v)
+        self.assertIn('journal: F2 began 840 s after F1 ended; 900 s of good watching are needed', v['parts']['journal']['inconclusive'])
+
+    def test_a_record_outside_its_step_of_the_journal(self):
+        """Review uk5, E2: began and ended of another day, or beside the step."""
+        for f in ce.PLANNED:
+            for began, ended in ((-ce.CLOCK - 1, FAILURE_TAKES[f]), (0, STEP_TAKES[f] + ce.CLOCK + 1), (-86400, -86400 + 60), (10, 5)):
+                with self.subTest(f=f, began=began):
+                    self.setUp()
+                    self.change('failures/%s.json' % f, lambda r: r.update(began=iso(STEP_AT[f] + began), ended=iso(STEP_AT[f] + ended)))
+                    self.assertVerdict(ce.INCONCLUSIVE, 'failures', 'is not inside the journal\'s step %s' % f)
+            self.setUp()
+            self.change('failures/%s.json' % f, lambda r: r.update(began=iso(STEP_AT[f] - ce.CLOCK), ended=iso(STEP_AT[f] + STEP_TAKES[f] + ce.CLOCK)))
+            self.assertNotIn('is not inside', str(self.verdict()))
+
+    def test_the_excuse_has_a_limit(self):
+        """Review uk5, E4: 5 min for F1 and F2, 30 min for F3, from f3's own record."""
+        self.assertEqual(ce.EXCUSE, {'F1': 300, 'F2': 300, 'F3': 1800})
+        with mock.patch.dict(STEP_TAKES, F1=400):
+            self.put('journal', journal(), seal=False)
+        self.put('client/kernel.log', kernel_log([(STEP_AT['F1'] + 300 + ce.CLOCK, 'nfs: server not responding')]), seal=False)
+        self.change('failures/F1.json', lambda r: r.update(ended=iso(STEP_AT['F1'] + 300)))
+        self.assertNotIn('excuses', str(self.verdict()))
+        self.change('failures/F1.json', lambda r: r.update(ended=iso(STEP_AT['F1'] + 301)))
+        self.assertVerdict(ce.INCONCLUSIVE, 'failures', 'F1 took 301 s; a planned failure excuses 300 s')
+        self.put('client/kernel.log', kernel_log([(STEP_AT['F1'] + 300 + ce.CLOCK + 1, 'nfs: server not responding')]))
+        self.assertVerdict(ce.FAIL, 'client', 'outside a planned failure')
+
+    def test_a_record_names_its_run(self):
+        for f in ce.PLANNED:
+            self.setUp()
+            self.change('failures/%s.json' % f, lambda r: r.update(run='canary-20250101-r1'))
+            self.assertVerdict(ce.INCONCLUSIVE, 'failures', 'failures/%s.json is of run "canary-20250101-r1"' % f)
+            self.change('failures/%s.json' % f, lambda r: r.pop('run'))
+            self.assertVerdict(ce.INCONCLUSIVE, 'failures', 'failures/%s.json is of run null' % f)
+
+    def test_the_check_after_a_failure_is_made_after_it(self):
+        """Review uk5, E2: inside the step, after f3's end of the failure, and it saw the rounds the log had then."""
+        for f in ce.PLANNED:
+            name = 'failures/%s-check.out' % f
+            for began, ended in ((STEP_AT[f] + FAILURE_TAKES[f] - ce.CLOCK - 1, STEP_AT[f] + FAILURE_TAKES[f]),
+                                 (STEP_AT[f] + STEP_TAKES[f], STEP_AT[f] + STEP_TAKES[f] + ce.CLOCK + 1)):
+                self.setUp()
+                self.change(name, lambda r: r.update(began=T0 + began, ended=T0 + ended))
+                self.assertVerdict(ce.INCONCLUSIVE, 'failures', '%s was made at another time than its step' % name)
+            self.setUp()
+            self.change(name, lambda r: r.update(rounds=r['rounds'] - 1))
+            self.assertVerdict(ce.INCONCLUSIVE, 'failures', '%s saw %d rounds; the log had' % (name, (4 if f == 'F1' else 7) - 1))
+            for key in ('began', 'ended'):
+                self.setUp()
+                self.change(name, lambda r: r.pop(key))
+                self.assertVerdict(ce.INCONCLUSIVE, 'failures', 'does not say when it began and ended')
 
 
 class Client(Whole):
     def test_not_responding_outside_a_planned_failure(self):
-        self.put('client/kernel.log', '%s nfs: server 192.0.2.1 not responding, still trying\nEND\n' % iso(3000))
+        self.put('client/kernel.log', kernel_log([(3000, 'nfs: server 192.0.2.1 not responding, still trying')]))
         self.assertVerdict(ce.FAIL, 'client', 'did not respond at %s' % iso(3000))
-        for step in ce.PLANNED:
-            self.put('client/kernel.log', '%s nfs: server not responding, timed out\nEND\n' % iso(STEP_AT[step] + STEP_TAKES[step]))
-            self.assertVerdict(ce.PASS)
-            self.put('client/kernel.log', '%s nfs: server not responding, timed out\nEND\n' % iso(STEP_AT[step] + STEP_TAKES[step] + 1))
+        for step in ce.PLANNED:  # f3's record of the failure, and the 5 s that the clocks may differ
+            for zone in ('+0000', '+00:00', 'Z', '.123456+00:00'):
+                self.put('client/kernel.log', kernel_log([(STEP_AT[step] + FAILURE_TAKES[step] + ce.CLOCK, 'nfs: server not responding, timed out')], zone))
+                self.assertVerdict(ce.PASS)
+            self.put('client/kernel.log', kernel_log([(STEP_AT[step] + FAILURE_TAKES[step] + ce.CLOCK + 1, 'nfs: server not responding, timed out')]))
+            self.assertVerdict(ce.FAIL, 'client')
+            self.put('client/kernel.log', kernel_log([(STEP_AT[step] - ce.CLOCK - 1, 'nfs: server not responding, timed out')]))
             self.assertVerdict(ce.FAIL, 'client')
 
+    def test_the_two_marks(self):
+        """Review uk5, E1: a log with only its END says nothing of what the client saw."""
+        mark = '%s %s' % (ce.MARK, RUN)
+        for text in ('END\n', kernel_log().replace(mark + ' watch', 'x'), kernel_log().replace(mark + ' stop-workload', 'x'),
+                     kernel_log([(1801, mark + ' watch')]), kernel_log().replace(RUN, 'canary-20250101-r1'),
+                     kernel_log().replace(iso(1800)[:-1], iso(1700)[:-1]), kernel_log().replace(iso(12610)[:-1], iso(12700)[:-1]),
+                     kernel_log(zone='+0100'), kernel_log(zone=''), kernel_log(zone='+0000').replace('2026-12-24T', '2026-12-24 ')):
+            self.put('client/kernel.log', text)
+            self.assertVerdict(ce.INCONCLUSIVE, 'client', 'is not there once, at the time of that step')
+
     def test_without_a_time_or_an_end(self):
-        self.put('client/kernel.log', 'nfs: server not responding\nEND\n')
+        self.put('client/kernel.log', kernel_log().replace('END\n', 'nfs: server not responding\nEND\n'))
         self.assertVerdict(ce.INCONCLUSIVE, 'client', 'without its time')
-        self.put('client/kernel.log', '%s nfs: server OK\n' % iso(3000))
+        self.put('client/kernel.log', kernel_log([(3000, 'nfs: server not responding')], '+0200'))
+        self.assertVerdict(ce.INCONCLUSIVE, 'client', 'without its time in UTC')
+        self.put('client/kernel.log', kernel_log(end=''))
         self.assertVerdict(ce.INCONCLUSIVE, 'client', 'does not end with END')
-        self.put('client/kernel.log', 'END\n')
+        self.put('client/kernel.log', kernel_log(()))
         self.assertVerdict(ce.PASS)
 
     def test_a_failure_without_its_result_excuses_nothing_after_its_start(self):
-        text = journal().replace('%s result F1 rc=0\n' % iso(STEP_AT['F1'] + 180), '')
+        """Review uk5, E3 and E4: the excuse is f3's record inside the journal's step. Without the
+        step's end the record cannot be placed, and what only it would excuse is not known: no PASS, and no FAIL either."""
+        text = journal().replace('%s result F1 rc=0\n' % iso(STEP_AT['F1'] + STEP_TAKES['F1']), '')
+        self.assertNotEqual(text, journal())
         self.put('journal', text)
-        v = self.assertVerdict(ce.FAIL, 'client', 'did not respond at %s' % iso(7230))
+        v = self.assertVerdict(ce.INCONCLUSIVE, 'client', 'did not respond at %s, outside a planned failure; the time of a planned failure is not known' % iso(7230))
         self.assertEqual(v['parts']['journal']['verdict'], ce.INCONCLUSIVE)
 
 

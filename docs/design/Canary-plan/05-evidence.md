@@ -19,7 +19,7 @@ bytes on any machine. Exit status: 0 `PASS`, 1 `FAIL`, 3 `INCONCLUSIVE`, 2 usage
 | | When |
 |---|---|
 | `FAIL` | A whole file shows it, whatever else is missing: an acknowledged entry or file lost or changed (in a lifetime's RESULT, in the check after a planned failure, in the last check, or as `FAILED` or `BAD` in the log); a smoke workload failed or the smoke used more than 2,000 operations; the daemon ran another binary than the plan's; a limit of the watcher was broken; a round took more than 60 s, or the client said "not responding", outside a planned failure; a planned failure was not survived or one of its facts is bad |
-| `INCONCLUSIVE` | Nothing of that kind, but a file is missing, cut, changed or not named in `SHA256SUMS`; a step has no result or another than `rc=0`; anything is `unknown`; a value was not recorded; the state after is not the state before |
+| `INCONCLUSIVE` | Nothing of that kind, but a file is missing, cut, changed or not named in `SHA256SUMS`; a record or output is of another run or another time; a step has no result or another than `rc=0`; anything is `unknown`; a value was not recorded; the state after is not the state before |
 | `PASS` | Every file is there and whole, and every value is good |
 
 - **A file that is not the one `SHA256SUMS` names is not read.** What it says is not known, so it is `INCONCLUSIVE`. Damage
@@ -36,7 +36,27 @@ bytes on any machine. Exit status: 0 `PASS`, 1 `FAIL`, 3 `INCONCLUSIVE`, 2 usage
 ## The files
 
 NN counts the workload's lifetimes from 01; `Fn` is F1, F2, F3. Times are `YYYY-MM-DDTHH:MM:SSZ`. Every text file ends
-with a line end, or it counts as cut. JSON files are one object.
+with a line end, or it counts as cut. JSON files are one object. **Every file of the table is required** (review uk5,
+E1): one that was never there is `INCONCLUSIVE`, although `SHA256SUMS` does not name it either.
+
+**Numbers and clocks** (review uk5, E2 and the forms):
+
+- Every number of seconds or bytes is a whole number. A time span is rounded up; `4.2` counts as not recorded.
+- Each time is written by the clock of the machine that writes the file:
+
+| Clock | Files |
+|---|---|
+| Workstation | `journal`, `clocks.json` |
+| f3 | `watcher/minutes.jsonl`, `failures/Fn.json` |
+| Rocky | `workload/acks.log`, `began` and `ended` in every RESULT of the workload, `client/kernel.log` |
+
+- `check` compares the three once and writes `clocks.json`: `{"run": RUN, "f3_seconds": N, "rocky_seconds": N}`, that
+  machine's clock less the workstation's. More than 5 s either way is `INCONCLUSIVE`. Every comparison across two clocks
+  allows these 5 s (`CLOCK`); the differences themselves are not applied.
+- **Every record names its run**: `run` in `clocks.json`, `smoke/use.json`, `failures/Fn.json` and the end line of the
+  watcher; `seed` (the plan's run) and `ident` (the identity in the first line of `acks.log`) in every RESULT of
+  `paced` and `check`, with `began` and `ended` in seconds since 1970. An output with another seed or identity is
+  not taken. The smoke outputs are the existing workloads' and stay as they are.
 
 | File | Written by | Form, and what is good |
 |---|---|---|
@@ -44,28 +64,47 @@ with a line end, or it counts as cut. JSON files are one object.
 | `plan.json`, `plan.sha256` | CN5 | `run` (`canary-YYYYMMDD-rN`), `binary_sha256`, `min_rounds` (1 to 300), `artifacts` (name to hash); `HASH  plan.json` |
 | `reviewed/NAME` | CN5 | The reviewed copy of every artifact, with the plan's hash |
 | `nfs-status.json` | CN5 | `serving` true, `binary_sha256` as the plan, `logical_bytes` 67108864 |
-| `journal` | CN5 | `TIME intent STEP`, then `TIME result STEP rc=N`, for `check prepare smoke-before restart smoke-after watch F1 F2 F3 stop-workload remount final-check cleanup`, in this order, each once, every `rc=0`. `watch` ends when the watcher was started |
-| `state-before.json`, `state-after.json` | CN5 | The lists `vms`, `datasets`, `listeners`, `pf_rules`: equal |
+| `journal` | CN5 | `TIME intent STEP`, then `TIME result STEP rc=N`, for `check prepare smoke-before restart smoke-after watch F1 F2 F3 stop-workload remount final-check cleanup`, in this order, each once, every `rc=0`. `watch` begins before the workload and the watcher are started and ends when both run; a step `Fn` holds the failure and the check after it; 900 s lie between the result of one and the intent of the next |
+| `clocks.json` | CN5 | See above |
+| `state-before.json`, `state-after.json` | CN5 | The lists `vms`, `datasets`, `listeners`, `pf_rules`: the same entries, in any order |
 | `smoke/NAME.out`, `smoke/use.json` | CN5 | The nine outputs of `canary_smoke.py`'s list; `before`, `after`: the history's operations around the smoke |
 | `workload/acks.log`, `acks.log.run` | CN4 | The log, begun with the plan's `run` as `--seed`; it ends with a `STOP`; the identity beside it |
-| `workload/paced-NN.out` | CN5 | The output of every lifetime, as many as the log has `START`s; each `pass`, `direct`, with `skipped_rounds`; the last one saw every round of the log; not more than one round skipped for ten that ran |
-| `workload/check-final.out` | CN5 | The last check, on a fresh mount: `pass`, `direct`, as many rounds as the log, none cut, at least `min_rounds` complete |
+| `workload/paced-NN.out` | CN5 | The output of every lifetime, as many as the log has `START`s; each `pass`, `direct`, with `skipped_rounds`, made between the intent of `watch` and the result of `stop-workload`, as every round of the log; the last one saw every round of the log. Skipped rounds: see below |
+| `workload/check-final.out` | CN5 | The last check, on a fresh mount, made inside the step `final-check`: `pass`, `direct`, as many rounds as the log, none cut, at least `min_rounds` complete |
 | `watcher/minutes.jsonl` | CN7 | See below |
 | `failures/Fn.json`, `failures/Fn-check.out` | CN8 | See below; the output of `check` after each failure: `pass`, `direct` |
-| `client/kernel.log` | CN5 | The guest's kernel log, each line begun with its time; the last line is `END`. "not responding" only inside a planned failure's time in the journal |
-| `driver.log`, `daemon.log`, `metrics.prom` | CN5, CN7 | Kept and summed; not judged |
+| `client/kernel.log` | CN5 | See below |
+| `driver.log`, `daemon.log`, `metrics.prom` | CN5, CN7 | Kept and summed. `driver.log` ends with a `RESULT` line; `daemon.log` has a line; `metrics.prom` holds `homelabfs_history_use` |
+
+**The guest's kernel log (CN5).** `journalctl -k --utc -o short-iso` (or `short-iso-precise`) from before the step
+`watch` to after `stop-workload`, then a line `END`. A line's time is read as `YYYY-MM-DDTHH:MM:SS`, an optional
+fraction, and `Z`, `+0000` or `+00:00`; any other offset counts as no time. The driver writes two marks into the
+guest's kernel log (`/dev/kmsg`): `hfs-canary-mark RUN watch` inside the step `watch` and `hfs-canary-mark RUN
+stop-workload` inside that step. Each must be there once, at its step's time: a log without them says nothing of what
+the client saw (`INCONCLUSIVE`). "not responding" outside a planned failure's time is `FAIL`.
+
+**Skipped rounds** (Paul, 2026-12-25). A round whose time has passed is not run late; the log notes `SKIP N`. Those
+after a round that a planned failure held are explained. Of the others at most one for fifty rounds that ran, and never
+three in a row; more is `INCONCLUSIVE`. The outputs' `skipped_rounds` must add up to the log's.
 
 **The watcher's minutes (CN7).** One JSON line a minute with exactly `at`, `rss_bytes`, `swap_bytes`,
-`history_operations`, `dataset_used_bytes` (whole numbers), `serving`, `heartbeat` (true or false). The last line is
-`{"end": TIME, "minutes": N}` with the number of lines before it; without it the file is cut. `FAIL`: memory at or over
+`history_operations`, `dataset_used_bytes` (whole numbers), `serving`, `heartbeat` (true or false). A value that the
+watcher could not read, also `serving` when `nfs-status` gave no answer, is `null`: outside a planned failure that is
+`INCONCLUSIVE`, never `FAIL`; `serving` false with numbers is the `FAIL`. More lines than one a minute are allowed (the
+watcher writes one whenever its heartbeat changes); the times go on. The last line is
+`{"end": TIME, "minutes": N, "run": RUN}` with the number of lines before it; without it the file is cut. `FAIL`: memory at or over
 512 MiB, any swap, history at or over 80% of 16,384, dataset over 2.5 GiB, or not serving or no heartbeat outside a
 planned failure. `INCONCLUSIVE`: more than 180 s without a line, counted without the seconds a planned failure covers
 (in F3 the watcher pauses), from the journal's `watch` to the result of `stop-workload`; or memory that rises: the mean
 of the last full hour more than 32 MiB over the mean of the second hour. Inside a planned failure the numbers may be
 `null`. The plan's "watch" at 256 MiB and 60% is the watcher's own business and not judged here.
 
-**A planned failure (CN8).** `{"failure": "F1", "ok": true, "began": TIME, "ended": TIME, "facts": {...}}`. A fact of
-the wrong type counts as not recorded. 900 s of watching lie between the end of one and the start of the next.
+**A planned failure (CN8).** `{"run": RUN, "failure": "F1", "ok": true, "began": TIME, "ended": TIME, "facts": {...}}`,
+written on f3 with f3's clock. `began` is taken right before the first disturbing command; `ended` when the first
+round after it was acknowledged (for F3: the first acknowledged write after the mount, not the mount). Both lie inside
+the journal's step `Fn`. A fact of the wrong type counts as not recorded. 900 s of watching lie between the end of one
+and the start of the next. The check after it, `Fn-check.out`, is made after `ended` and before the step's result,
+and it saw the rounds the log had then: at least those begun before the check began, never fewer than the check before it.
 
 | | Facts, and what is good |
 |---|---|
@@ -73,8 +112,12 @@ the wrong type counts as not recorded. 900 s of watching lie between the end of 
 | F2 | `link_down_seconds` 55 to 90, `link_up` true, `daemon_restarted` false, `io_errors` 0, `writes_resumed_seconds` at most 120 |
 | F3 | `pin_clear`, `same_kernel`, `mounted`: true |
 
-The time in which a round may wait and the client may say "not responding" is the step's time in the **journal**, from
-its intent to its result; a failure without a result excuses nothing after its start.
+**The excuse** (review uk5, E4). The time in which a round may wait, the watcher may see no daemon and the client may
+say "not responding" is `began` to `ended` of `Fn.json`, and at most **300 s for F1 and F2, 1,800 s for F3**. A record
+that is longer is `INCONCLUSIVE`, and the time after the limit is judged as any other. The journal's step excuses
+nothing: a workstation that sleeps in a step makes the step long, not the excuse. If a record cannot be used (missing,
+of another time, or its step has no result), what only it could excuse is `INCONCLUSIVE`, not `FAIL`; a limit of
+memory, swap, history or dataset is `FAIL` at any time.
 
 ## Not checked
 
