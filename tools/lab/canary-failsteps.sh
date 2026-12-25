@@ -34,7 +34,7 @@ VMS_S=180       # one call of vms.sh; it waits about 120 s for a clean stop
 ADMIT_S=${CANARY_ADMIT_S:-900} # how long F3 waits for 13 GiB with Rocky down
 BOOT_S=${CANARY_BOOT_S:-300}   # Rocky answers again after its start
 POLL_S=${CANARY_POLL_S:-3}
-FN='' F3_NOW='' BEFORE='' PACE='' BEGAN='' ROUND_END='' NOT_AFTER='' FACTS_SAID='' FAILED_BY='' IO_ERRORS=0
+FN='' F3_NOW='' BEFORE='' PACE='' BEGAN='' ROUND_END='' NOT_AFTER='' FACTS_SAID='' FAILED_BY='' LATE_BY='' IO_ERRORS=0
 NOT_MADE='' # set while what fails is the host's or the driver's, not HomelabFS's: no record then
 declare -A L=() # the workload as canary-load.sh status said it last
 
@@ -241,6 +241,10 @@ resumed() {
 # within WHAT VALUE LOW HIGH: the plan's limit, judged here as the evaluator does later.
 within() { [ "$2" -ge "$3" ] && [ "$2" -le "$4" ] || not_good "$1 is $2, the plan has $3 to $4"; }
 
+# by_clock WHAT VALUE LOW HIGH: the same for a time taken from f3's clock. It is a
+# failure only once the clocks were compared: one that was set makes any such time (X6).
+by_clock() { [ "$2" -ge "$3" ] && [ "$2" -le "$4" ] || { LATE_BY=${LATE_BY:-"$1 is $2, the plan has $3 to $4"}; say "$FN: $1 is $2, the plan has $3 to $4"; }; }
+
 # load_check: the check after a failure, on the volume as it is mounted. A
 # check beside a round that checks says `unknown`: it is made again (part 2).
 load_check() {
@@ -298,7 +302,14 @@ failure_made() {
 	jline "intent $FN" || { say "STOP $FN: $E/journal does not take its line; nothing was begun"; return 1; }
 	"body_$FN" || rc=$?
 	if [ "$rc" = 0 ] && [ -n "$FAILED_BY" ]; then rc=1; fi
-	[ "$rc" != 0 ] || clocks_same || rc=4
+	# Too late by f3's clock alone: known only if no clock was set. What failed without
+	# a clock (a lost entry, an I/O error) stays a failure either way.
+	if [ "$rc" = 0 ] || { [ -z "$FAILED_BY" ] && [ -n "$LATE_BY" ]; }; then
+		if ! clocks_same; then rc=4; elif [ -n "$LATE_BY" ]; then
+			FAILED_BY=$LATE_BY
+			[ "$rc" != 0 ] || rc=1
+		fi
+	fi
 	if [ "$rc" = 0 ]; then
 		recorded true || rc=$?
 	elif { [ "$rc" != 4 ] || [ -n "$FAILED_BY" ]; } && [ -n "$BEGAN" ] && [ -z "$NOT_MADE" ]; then
@@ -355,7 +366,7 @@ body_F1() {
 	[ -z "$met" ] || { RD_WHY=$met not_read 'which round is the first after the kill'; return 4; }
 	resumed "$rounds" 0 "$SHORT_S" || return
 	fact writes_resumed_seconds $((ROUND_END - BEGAN))
-	within "the time until writes went on" $((ROUND_END - BEGAN)) 0 "$RESUMED_S" || true
+	by_clock "the time until writes went on" $((ROUND_END - BEGAN)) 0 "$RESUMED_S"
 	daemon_read || { not_read "the daemon after F1"; return 4; }
 	fact daemons_ended $((D_LIFE - life))
 	[ "$D_LIFE" = $((life + 1)) ] && [ "$D_PID" != "$pid" ] || not_good "not exactly one daemon ended: lifetime $life then, $D_LIFE now" || true
@@ -406,14 +417,14 @@ body_F2() {
 	[ "$(link_field LINK)" = UP ] && fact link_up true || fact link_up false
 	[[ $down =~ ^[0-9]+$ && $UP_AT =~ ^[0-9]+$ ]] || { not_read "when the link was down and up"; return 4; }
 	fact link_down_seconds $((UP_AT - down + 1))
-	within "the time without the link" $((UP_AT - down + 1)) "$LINK_DOWN_S" "$LINK_UP_S" || true
+	by_clock "the time without the link" $((UP_AT - down + 1)) "$LINK_DOWN_S" "$LINK_UP_S"
 	resumed "$rounds" 0 "$SHORT_S" || { rc=$?; fact io_errors "$IO_ERRORS"; return "$rc"; }
 	fact io_errors 0
 	# A round that was acknowledged while the link was down did not use it: nothing was cut (W5).
 	[ "$ROUND_END" -ge $((UP_AT - UP_NOTED_S)) ] || { RD_WHY="round ${L[ENDED]} was acknowledged $((UP_AT - ROUND_END)) s before the link was up" not_read 'whether the cut cut anything'; return 4; }
 	[ "$ROUND_END" -ge "$UP_AT" ] || UP_AT=$ROUND_END # through before `up` was noted
 	fact writes_resumed_seconds $((ROUND_END - UP_AT))
-	within "the time until writes went on" $((ROUND_END - UP_AT)) 0 "$RESUMED_S" || true
+	by_clock "the time until writes went on" $((ROUND_END - UP_AT)) 0 "$RESUMED_S"
 	daemon_read || { not_read "the daemon after F2"; return 4; }
 	if [ "$D_LIFE" = "$life" ] && [ "$D_PID" = "$pid" ]; then fact daemon_restarted false; else fact daemon_restarted true; not_good "the daemon restarted" || true; fi
 	load_check || return
@@ -432,6 +443,11 @@ foreign_vms() { snap_section "$1" 'vm list' | awk 'NR > 1 && NF && $1 !~ /^(rock
 # f3 could take Rocky back: swap 0, no other VM, 13 GiB with what its bhyve holds (B10).
 rocky_may_stop() {
 	local bad=0 why f vm
+	# Said at once: such a VM does not go away while the replication is waited for.
+	if rd f3-early '^== end$' f3_first_read && vm=$(foreign_vms "$RD" | paste -sd, -) && [ -n "$vm" ]; then
+		say "NOT TRUE no VM that is not the lab's is on f3: $vm. Started while Rocky is down it would leave Rocky no way back (D80)"
+		return 1
+	fi
 	repl_idle || { say "NOT TRUE no replication runs"; bad=1; } # first: it may wait for minutes, and the rest must be new
 	boot_read rocky-before || { say "NOT TRUE Rocky was read: $RD_WHY"; return 1; }
 	KERNEL0=$(boot_field KERNEL) BOOT0=$(boot_field BOOT)
@@ -576,7 +592,7 @@ body_F3() {
 		RD_WHY="$whole s, of them $admit s for f3's memory" not_read "whether the volume alone keeps F3 within $LONG_S s"
 		return 4
 	fi
-	within "the whole of F3" "$whole" 0 "$LONG_S" || true
+	by_clock "the whole of F3" "$whole" 0 "$LONG_S"
 	good_again
 }
 

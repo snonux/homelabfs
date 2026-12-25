@@ -232,16 +232,18 @@ class Replication(unittest.TestCase):
         self.assertFalse(self.idle('Job: f3_to_f2\n   Status: planning'))
         self.assertFalse(self.idle('Job: f3_to_f2\n   Status: fan-out-filesystems\n   replicating'))
 
-    @open_finding
     def test_a_target_that_is_gone_is_no_replication_under_way(self):
         """X3: f2 is out, the push job ends each try with `planning-error`. `planning` matches it, so the drivers wait 600 s and refuse, for good."""
         self.assertTrue(self.idle('Job: f3_to_f2\n   Status: planning-error'))
+        self.assertTrue(self.idle('Job: f3_to_f2\n   Status: planning-error\n   Problem: planning failed: no route to host'))
+        for other in ('Status: planning', '  zroot/x replicating'):  # another job, or the next try, has one
+            self.assertFalse(self.idle('Job: f3_to_f2\n   Status: planning-error\nJob: other\n   ' + other), other)
+        self.assertFalse(self.idle('zrepl status failed'))
 
 
 class Cures(w1.Rig):
     """The cures of the other findings."""
 
-    @open_finding
     def test_a_clock_that_was_set_forward_is_no_failure_of_the_volume(self):
         """X6: the mirror of W6. f3's clock goes 130 s forward: `writes went on after 131 s`, FAILED_BY is set, and then the clocks are not compared: ok: false."""
         f = self.f3(fs.OUT + '/F1.began')

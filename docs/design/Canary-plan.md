@@ -363,6 +363,8 @@ Open points, each with the safest default taken. A review may change them.
 | D89 | The kernel's log in the evidence (CN5) | the lines about NFS, hung tasks and the marks, and how many others there were: they can hold addresses |
 | D90 | f3's ZFS cache (the operator, 2026-12-25) | its limit is read, never set: missing, 0 or over 1.5 GiB is "not true" in B10 and for F3. Swap 0 stays |
 | D91 | What the steps know of the hosts (CN5) | one file, `canary-hosts.sh`, copied and hashed by `plan`; a rehearsal replaces that file, no step |
+| D92 | A replication whose target is gone (review 2 of CN8, X3) | no reason to wait: the wait before a stop or start of Rocky is for a running transfer, and `planning-error` has none. It is said each time. W0 still wants the replication `done`, and a `zrepl` that does not answer still stops |
+| D93 | A time by f3's clock that is over its limit (review 2 of CN8, X6) | a failure only after the clocks were compared; one that was set gives "not known". A lost entry or an I/O error needs no clock and stays `ok: false` |
 | D18 | A read error in a round that only reads (CN4) | that lifetime is `unknown`; a later check that reads everything decides anew |
 
 ## Not checked
