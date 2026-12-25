@@ -30,8 +30,9 @@ import (
 //
 // Each command may use some of them and must leave the rest (diskLine). A remove may use all
 // but the first: if others filled the disk, it is the client's only way out, and there are no
-// more removes than names. What can be repeated without end and gives nothing back, such as
-// cutting a file byte by byte, never gets into the part for the start (review of el5, F1).
+// more removes than names. After a start with less space than its bound it may use the first
+// as well (Config.TightSpace), but not with Storage.Reuse. What can be repeated without end and gives nothing back, such as
+// cutting a file byte by byte or cutting holes, never gets into the part for the start (review of el5, F1).
 //
 // The bounds below are for a file system with blocks of 4 KiB, and for ZFS with records of
 // 128 KiB and no compression.
@@ -43,11 +44,6 @@ const (
 	freeSlack = 1 << 20
 	// startSlack: the directories and the format of a workspace, and the first frames.
 	startSlack = 256 << 10
-	// indexPerFrame bounds what the index takes for each frame of the journal at rest, and so
-	// also what writing all of its pages anew takes, once. The most that was measured is 1168
-	// bytes (files of 4 KiB with names of 250 bytes), 1185 on ZFS, and 1849 for
-	// symlinks with a text of 4 KiB, which the index holds.
-	indexPerFrame = 2 << 10
 	// objectDisk bounds the directory and the identity of an object. Both stay after its end.
 	objectDisk = 16 << 10
 	// asideDisk bounds one rename: its frames (two) and their index, twice. asideNames is for
@@ -72,6 +68,15 @@ type diskReserve struct {
 	// now is the least that must be free for growing commands, 0 while unknown.
 	now atomic.Uint64
 	low bool // the last growing command was refused
+	// index is of the whole journal, from the start on.
+	index   indexUse
+	payload payloadUse
+}
+
+// see counts one frame of the journal.
+func (r *diskReserve) see(payload any) {
+	r.index.see(payload)
+	r.payload.see(payload)
 }
 
 // diskLine is how much of the reserve a command must leave.
@@ -81,7 +86,7 @@ const (
 	growingLine  diskLine = iota // leaves all: more bytes, objects or names
 	standingLine                 // leaves all but free: setattr, pins, renames, writes in place, small cuts
 	asideLine                    // leaves stop, start and removes
-	removingLine                 // leaves stop: a name goes, or a cut gives back more than it takes
+	removingLine                 // leaves stop: a name goes (but see textAnew), or a cut gives back more than it takes
 )
 
 // lineOf judges the plan, as 5.3 does: only what raises the bytes or the names grows.
@@ -104,6 +109,8 @@ func lineOf(c fsapi.Command, p *plan, cost diskCost) diskLine {
 		}
 	}
 	switch {
+	case names < 0 && cost.texts > 0: // more than one remove may take; the unlink still works
+		return standingLine
 	case names < 0 || -cost.grows >= removeDisk:
 		return removingLine
 	case c.Operation == fsapi.RenameOp && setAside(c.NewName) && !setAside(c.Name):
@@ -122,6 +129,7 @@ type diskCost struct {
 	bytes   int64 // written in any case, now
 	objects int64 // made
 	grows   int64 // by which the payload grows
+	texts   int64 // of symlinks, that the index counts besides (textAnew)
 }
 
 // checkDiskReserve refuses a configuration whose roots cannot tell their space.
@@ -153,6 +161,12 @@ func (s *Service) diskFree(ctx context.Context) (uint64, error) {
 
 // diskNeed is what must stay free at line after a command of that cost.
 func (s *Service) diskNeed(ctx context.Context, line diskLine, cost diskCost) (int64, error) {
+	if line == removingLine && s.config.TightSpace && !s.config.Storage.Reuse {
+		// Not with a kept workspace: the next start goes on from it and asks for no room, but only
+		// after a stop or in one that is whole. A stop without room would end that (review of gl5, J3).
+		// If this is too little the volume or its stop fails, and the journal has it all.
+		return cost.bytes + removeDisk, nil
+	}
 	totals, err := s.applied.Store.Totals(ctx)
 	if err != nil {
 		return 0, err
@@ -162,19 +176,19 @@ func (s *Service) diskNeed(ctx context.Context, line diskLine, cost diskCost) (i
 		return 0, err
 	}
 	frames := s.writer.Usage().Frames + owed.frames
-	indexed := frames
+	indexed := s.disk.index.disk(frames)
 	if s.config.Storage.Reuse {
 		// A trimmed journal says nothing of what the index holds.
-		indexed = int64(totals.Objects + totals.Retired + totals.Entries + totals.Pins + totals.Receipts)
+		indexed = int64(totals.Objects+totals.Retired+totals.Entries+totals.Pins+totals.Receipts) * indexPerFrame
 	}
-	need := diskSlack + indexed*indexPerFrame + owed.bytes + cost.bytes + cost.objects*objectDisk + max(0, cost.grows)
+	need := diskSlack + indexed + owed.bytes + cost.bytes + cost.objects*objectDisk + max(0, cost.grows)
 	if line == removingLine {
 		return need, nil
 	}
 	if !s.config.Storage.Reuse {
-		use := s.applied.Store.PayloadUse()
+		use := &s.disk.payload
 		// The start replays the whole history, so it needs what the volume ever held at once.
-		need += startDisk(frames, int64(totals.Objects+totals.Retired)+cost.objects, max(use.Peak, use.Now+cost.grows))
+		need += startDisk(indexed, int64(totals.Objects+totals.Retired)+cost.objects, max(use.peak, use.now+cost.grows))
 	}
 	need += int64(totals.Names) * removeDisk
 	if line <= standingLine && totals.Names > 0 {
@@ -186,9 +200,9 @@ func (s *Service) diskNeed(ctx context.Context, line diskLine, cost diskCost) (i
 	return need, nil
 }
 
-// startDisk is what a start takes to build a workspace from a journal.
-func startDisk(frames, objects, payload int64) int64 {
-	return frames*indexPerFrame + objects*objectDisk + payload
+// startDisk is what a start takes to build a workspace from a journal whose index takes that much.
+func startDisk(index, objects, payload int64) int64 {
+	return index + objects*objectDisk + payload
 }
 
 // admitDisk refuses a command with NoSpace that would not leave what its line must leave.
@@ -221,16 +235,28 @@ func (s *Service) admitDisk(ctx context.Context, line diskLine, cost diskCost) e
 }
 
 // planCost is the cost of a planned mutation that writes data: a frame holds it, and the
-// payload takes it too, also in a hole or anew over what is there.
-func planCost(p *plan, data int) diskCost {
+// payload takes it too, also in a hole or anew over what is there. A cut counts by the data
+// that is stored behind the new end, and not by the size (gl5, G1): one in a hole frees nothing.
+func (s *Service) planCost(ctx context.Context, p *plan, data int) (diskCost, error) {
 	c := diskCost{bytes: 2*int64(data) + commandDisk + createDisk, objects: int64(len(p.created))}
 	for id, o := range p.objects {
-		c.grows += storage.PayloadOf(o.Attr)
-		if old, ok := p.original[id]; ok {
-			c.grows -= storage.PayloadOf(old.Attr)
+		if o.Attr.Kind == fsapi.Directory {
+			continue
 		}
+		by := storage.PayloadOf(o.Attr)
+		if old, ok := p.original[id]; ok {
+			by = s.disk.payload.grows(id, old.Attr.Size, o.Attr.Size)
+		}
+		if by < 0 {
+			back, err := s.applied.Store.GivesBack(ctx, id, o.Attr.Size, removeDisk)
+			if err != nil {
+				return c, err
+			}
+			by = max(by, -back)
+		}
+		c.grows += by
 	}
-	return c
+	return c, nil
 }
 
 // publishDisk copies the reserve for whoever asks. Only the worker calls it, and the start.
@@ -277,6 +303,9 @@ func StartDisk(ctx context.Context, c Config) (need int64, err error) {
 // JournalLook is what one reading of a whole journal tells, from its first frame to its end.
 type JournalLook struct {
 	StartDisk int64 // see the function
+	// What it is made of: the frames, and those of them that only change what is there; the
+	// bounds of the index and of all payload files, now and at their most; and the objects.
+	Frames, InPlace, Index, PayloadNow, PayloadPeak, Objects int64
 	// operations has the ID of every frame, objects the allocation of every object.
 	operations, objects map[fsapi.UUID]bool
 }
@@ -297,37 +326,28 @@ func ReadJournal(ctx context.Context, c Config) (l JournalLook, err error) {
 	}
 	defer func() { err = errors.Join(err, r.Close()) }()
 	l.operations, l.objects = map[fsapi.UUID]bool{}, map[fsapi.UUID]bool{}
-	sizes := map[fsapi.ObjectID]int64{} // what each payload takes
-	var frames, now, peak int64
-	resize := func(id fsapi.ObjectID, disk int64) {
-		now += disk - sizes[id]
-		sizes[id] = disk
-		l.objects[id.Allocation] = true
-		peak = max(peak, now)
-	}
-	resize(c.Storage.Root, 0)
+	ever := map[fsapi.ObjectID]bool{c.Storage.Root: true} // a removed one keeps its directory, and so counts
+	l.objects[c.Storage.Root.Allocation] = true
+	var use payloadUse
+	var index indexUse
 	for {
 		e, err := r.Next(ctx)
 		if errors.Is(err, io.EOF) {
-			l.StartDisk = StartBound(frames, int64(len(sizes)), peak)
+			l.InPlace, l.Index, l.PayloadNow, l.PayloadPeak, l.Objects = index.small, index.disk(l.Frames), use.now, use.peak, int64(len(ever))
+			l.StartDisk = startSlack + startDisk(l.Index, l.Objects, use.peak)
 			return l, nil
 		}
 		if err != nil {
 			return l, err
 		}
-		frames++
+		l.Frames++
+		index.see(e.Record.Payload)
+		use.see(e.Record.Payload)
 		l.operations[e.Record.Header.Operation] = true
-		switch p := e.Record.Payload.(type) {
-		case record.Mutation:
+		if p, ok := e.Record.Payload.(record.Mutation); ok {
 			for _, o := range p.Redo.Objects {
-				disk := int64(0)
-				if fsapi.Kind(o.After.Type) != fsapi.Directory {
-					disk = storage.PayloadDisk(int64(o.After.Size))
-				}
-				resize(o.Object, disk)
+				ever[o.Object], l.objects[o.Object.Allocation] = true, true
 			}
-		case record.Reclaim:
-			resize(p.Object, 0) // its directory stays, and so it still counts
 		}
 	}
 }
@@ -335,8 +355,10 @@ func ReadJournal(ctx context.Context, c Config) (l JournalLook, err error) {
 // RemoveBound is what the reserve holds for the remove of one name.
 const RemoveBound = removeDisk
 
-// StartBound bounds what a start takes for a volume of that many frames and objects, whose
-// payload files take payload at most (storage.PayloadDisk).
-func StartBound(frames, objects, payload int64) int64 {
-	return startSlack + startDisk(frames, objects, payload)
+// StartBound is the most that StartDisk says for a volume of that many frames and objects, whose
+// payload files take payload at most (storage.PayloadDisk): as if every frame made something. Of the
+// frames so many are mutations, with data together, and each writes in holes or changes a symlink.
+func StartBound(frames, objects, payload, mutations, data int64) int64 {
+	holes := (2*mutations + data/(storage.BlockSize*storage.GroupBlocks)) * indexGroup // each can cross a border
+	return startSlack + startDisk(frames*indexPerFrame+holes, objects, payload)
 }
