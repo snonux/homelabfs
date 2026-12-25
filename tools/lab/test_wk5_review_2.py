@@ -94,12 +94,10 @@ class F3(tv.HostRig):
     def test_an_inventory_that_fails_at_any_call(self):
         self.assertEqual(self.fails_at_each('start-rocky'), set())
 
-    @open_finding
     def test_start_guest0_when_its_look_for_others_fails(self):
         """X4: as start-lab below."""
         self.assertEqual(self.fails_at_each('start-guest0'), set())
 
-    @open_finding
     def test_start_lab_when_its_look_for_others_fails(self):
         """X4: `vm list | awk ... || ...`: a vm list that fails at that call prints no row, awk ends with 0, and that is taken for `no other VM`."""
         (self.tmp / 'vm-list').write_text(self.whole + R2 + 'Running (77)\n')
@@ -108,8 +106,8 @@ class F3(tv.HostRig):
 
     def test_r2_starts_between_the_first_look_and_the_last(self):
         """start-rocky looks once more after the memory: a start that vm list shows by then is seen."""
-        late = self.whole + R2 + 'Locked (f3)\n'
-        (self.tmp / 'vm-list').write_text(self.whole + R2 + 'Stopped\n')
+        late = self.whole + R2.replace('Yes [1]', 'No') + 'Locked (f3)\n'
+        (self.tmp / 'vm-list').write_text(self.whole + R2.replace('Yes [1]', 'No') + 'Stopped\n')
         seen = 0
         for shell, rc, calls, err in self.run_each('start-rocky'):
             self.assertEqual(calls, ['vm start rocky'])
@@ -119,7 +117,6 @@ class F3(tv.HostRig):
             self.nothing_starts('start-rocky')
             (self.tmp / ('vm-list.%d' % n)).unlink()
 
-    @open_finding
     def test_a_vm_that_is_starting_reads_as_stopped(self):
         """X1: after `vm start` vm list says Stopped until the loader runs (docs/spec/Fence-store.md, step 3); only the process shows it."""
         (self.tmp / 'vm-list').write_text(self.whole + R2 + 'Stopped\n')
@@ -128,13 +125,11 @@ class F3(tv.HostRig):
             with self.subTest(action):
                 self.nothing_starts(action)
 
-    @open_finding
     def test_a_vm_that_starts_by_itself_is_stopped_for_now(self):
         """X1: f3 has just booted, or r2's owner has stopped it for a moment: Stopped, all memory free, AUTO Yes. Rocky takes the 12 GiB, then r2 starts."""
         (self.tmp / 'vm-list').write_text(self.whole + R2 + 'Stopped\n')
         self.nothing_starts('start-rocky')
 
-    @open_finding
     def test_a_vm_that_the_inventory_does_not_have(self):
         """X2: a bhyve without a row (another datastore, started by hand, its configuration moved): the kernel's context shows it."""
         self.context('r2')
@@ -147,7 +142,6 @@ class F3(tv.HostRig):
         self.context('r2')
         self.nothing_starts('start-guest0')
 
-    @open_finding
     def test_a_list_without_its_header(self):
         """X4: the first line is skipped unread. Without the header it is a VM."""
         (self.tmp / 'vm-list').write_text(R2 + 'Running (77)\n' + self.whole.split('\n', 1)[1])
@@ -155,15 +149,13 @@ class F3(tv.HostRig):
             with self.subTest(action):
                 self.nothing_starts(action)
 
-    @open_finding
     def test_r2_starts_after_the_first_lab_guest(self):
         """X4: start-lab looks once, then starts three guests."""
-        (self.tmp / 'vm-list').write_text(self.whole + R2 + 'Stopped\n')
-        (self.tmp / 'vm-list.after').write_text(self.whole.replace('hfs-test0 default uefi 2 2G - No Stopped', 'hfs-test0 default uefi 2 2G - No Running (5)') + R2 + 'Running (77)\n')
+        (self.tmp / 'vm-list').write_text(self.whole + R2.replace('Yes [1]', 'No') + 'Stopped\n')
+        (self.tmp / 'vm-list.after').write_text(self.whole.replace('hfs-test0 default uefi 2 2G - No Stopped', 'hfs-test0 default uefi 2 2G - No Running (5)') + R2.replace('Yes [1]', 'No') + 'Running (77)\n')
         for shell, rc, calls, err in self.run_each('start-lab'):
             self.assertEqual(calls, ['vm start hfs-test0'], shell)
 
-    @open_finding
     def test_a_locked_rocky_is_not_passed_over_in_silence(self):
         """X5: f3 crashed with Rocky up: `Locked (f3)`. Nothing is started, nothing is said, and the exit status is 0."""
         (self.tmp / 'vm-list').write_text(self.whole.replace('rocky default uefi 2 2G - No Stopped', 'rocky default uefi 2 2G - No Locked (f3)'))

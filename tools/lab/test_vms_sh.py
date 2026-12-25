@@ -84,7 +84,7 @@ class HostRig(unittest.TestCase):
         self.assertEqual(source.count(TOOL), 1)
         self.script = source.replace('/dev/vmm', str(self.vmm)).replace(TOOL, 'guard')
         self.inventory()
-        self.processes('    1 /sbin/init', '  900 /usr/sbin/sshd', ' 1200 bhyve: rocky-old')
+        self.processes('    1 /sbin/init', '  900 /usr/sbin/sshd', ' 1200 tail -f /zroot/bhyve')
 
     def inventory(self, running=()):
         rows = [HEADER]
@@ -133,7 +133,6 @@ class HostRig(unittest.TestCase):
 
 class HostScript(HostRig):
     def test_start_rocky_without_zq3(self):
-        self.context('hfs-test0-stale-name-only')
         self.assert_started('start-rocky', ['vm start rocky'])
 
     def test_start_rocky_refuses_vmm_context(self):
@@ -153,10 +152,16 @@ class HostScript(HostRig):
         self.assert_refused('start-rocky', 'hfs-zq3-r3')
 
     def test_near_miss_tokens_do_not_refuse(self):
-        self.processes(' 10 tail -f /var/tmp/hfs-zq3-r1/log', ' 11 vi hfs-zq3x',
-                       ' 12 bhyve: hfs-test0')
-        self.context('hfs-zq3')
+        self.processes(' 10 tail -f /var/tmp/hfs-zq3-r1/log', ' 11 vi hfs-zq3x')
         self.assert_started('start-rocky', ['vm start rocky'])
+        # A context or a bhyve of another name is no zq3, but it is another VM (X2).
+        self.processes(' 12 bhyve: hfs-test0')
+        self.context('hfs-zq3')
+        for shell, proc, log in self.run_action('start-rocky'):
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn('not stopped: hfs-zq3 (vmm context) hfs-test0 (process 12)', proc.stderr)
+            self.assertNotIn('direct-launch', proc.stderr)
+            self.assertEqual([c for c in log if c.startswith('vm ')], [])
 
     def test_failing_ps_fails_closed(self):
         (self.tmp / 'ps-fails').touch()
@@ -194,8 +199,49 @@ class HostScript(HostRig):
 
     def test_a_vm_that_is_stopped_hinders_nothing(self):
         with (self.tmp / 'vm-list').open('a') as f:
-            f.write('r2 default uefi 4 12G - Yes [1] Stopped\n')
+            f.write('other default uefi 4 12G - No Stopped\n')
         self.assert_started('start-rocky', ['vm start rocky'])
+
+    def test_a_vm_that_starts_by_itself_is_never_only_stopped(self):
+        """X1: r2 has Yes under AUTO: stopped for a moment, it comes back and meets Rocky."""
+        for action in ('start-rocky', 'start-lab', 'start-guest0'):
+            self.beside(action, 'r2 (starts by itself)', 'r2 default uefi 4 12G - Yes [1] Stopped')
+
+    def test_a_vm_that_is_starting_counts(self):
+        """X1: `vm list` says Stopped until the loader runs; the processes know better."""
+        for line in ('/bin/sh /usr/local/sbin/vm start r2', '/bin/sh /usr/local/sbin/vm start rocky r2',
+                     '/bin/sh /usr/local/sbin/vm _run r2', 'sh vm restart r2', '/usr/sbin/bhyveload -m 12G -d /dev/zvol/x r2',
+                     '/usr/sbin/bhyve -c 4 -m 12G -H r2', 'bhyve: r2 (bhyve)', 'timeout 9 /usr/sbin/bhyve -c 4 r2'):
+            self.processes('    1 /sbin/init', ' 4711 ' + line)
+            for action in ('start-rocky', 'start-lab', 'start-guest0'):
+                self.beside(action, 'r2 (process 4711)')
+        self.processes(' 4711 /bin/sh /usr/local/sbin/vm startall')
+        self.beside('start-rocky', 'startall (process 4711)')
+
+    def test_other_words_are_no_vm(self):
+        self.processes(' 7 /bin/sh /usr/local/sbin/vm list', ' 8 tail -f /zroot/bhyve', ' 9 less /zroot/bhyve/r2/vm-bhyve.log',
+                       ' 10 /bin/sh -s -- start-rocky')
+        self.assert_started('start-rocky', ['vm start rocky'])
+
+    def test_stop_rocky_stay_down_asks_for_nothing(self):
+        """X7: beside r2 or with f3 swapping, Rocky's clean stop is the help: one `vm stop`, no other
+        verb, and it says that Rocky stays down. A stopped Rocky is left alone."""
+        (self.tmp / 'swap').write_text('4096\n')
+        self.inventory(running=('rocky',))
+        with (self.tmp / 'vm-list').open('a') as f:
+            f.write('r2 default uefi 4 12G - Yes [1] Running (77)\n')
+        for shell, proc, log in self.run_action('stop-rocky-stay-down'):
+            self.assertEqual([c for c in log if c.startswith('vm ')], ['vm stop rocky'])
+            self.assertIn('stays down', proc.stdout)
+            self.assertEqual(proc.returncode, 1)  # this list never says Stopped
+            self.assertIn('Timed out stopping rocky', proc.stderr)
+        self.inventory()
+        self.assert_started_nothing('stop-rocky-stay-down')
+
+    def test_no_tool_uses_the_stop_without_a_start(self):
+        users = [p.name for p in HERE.iterdir() if p.suffix in ('.sh', '.py') and not p.name.startswith('test_')
+                 and 'stop-rocky-stay-down' in p.read_text()]
+        self.assertEqual(users, ['vms.sh'])
 
     def test_no_rocky_without_a_whole_inventory(self):
         for rows in ('', HEADER + '\n', HEADER + '\nfreebsd default uefi 2 2G - No Stopped\n'):
@@ -327,7 +373,7 @@ class Guest0(HostRig):
 
     def test_refused_with_another_vmm_context(self):
         self.context('rocky')
-        self.assert_guest0_refused('other vmm contexts: rocky')
+        self.assert_guest0_refused('another VM runs or starts: rocky (vmm context)')
 
     def test_refused_with_zq3(self):
         self.context('hfs-zq3-r1')

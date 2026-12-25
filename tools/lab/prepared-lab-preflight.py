@@ -43,7 +43,7 @@ VMS = Path(__file__).resolve().with_name("vms.sh")
 # Re-pinned once more on 2026-12-25 (task wk5, W2 of its review): start-rocky wants swap 0 and
 # 13 GiB available in the moment of the start, stop-rocky refuses beside another VM and with swap
 # in use; start-lab, stop-lab and start-guest0 are unchanged. The pin before was d2673f1b.
-GUARDED_VMS_SHA256 = "0e70d1852a432ed3a36a2c0fe07da3d3cb00033e94065b2f6e2754e0faa038a3"
+GUARDED_VMS_SHA256 = "2f2af182dc9933c4d610c17a81dd2d24a3daf98689e61774396bdb5ccf89071f"
 
 
 class Blocked(Exception):
