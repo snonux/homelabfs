@@ -76,6 +76,8 @@ type serveOptions struct {
 	// checkpoints changes the producer of all_origin_checkpoints. Only tests set
 	// it.
 	checkpoints func(*normalnode.ClientCheckpoints)
+	// endSteps takes the place of the node's EndSteps. Only tests set it.
+	endSteps func(*normalnode.Node) error
 }
 
 var defaultServeOptions = serveOptions{timeout: 30 * time.Second, tick: time.Second, maxBackoff: 30 * time.Second, etcdTimeout: 5 * time.Second, etcdWatch: 10 * time.Second}
@@ -340,7 +342,11 @@ func (s *replicationServe) run(ctx context.Context) error {
 	dialed := make(chan struct{})
 	go func() { defer close(dialed); s.dialLoop(ctx) }()
 	<-ctx.Done()
-	if err := s.node.EndSteps(); err != nil {
+	endSteps := (*normalnode.Node).EndSteps
+	if s.opts.endSteps != nil {
+		endSteps = s.opts.endSteps
+	}
+	if err := endSteps(s.node); err != nil {
 		s.log.Error("takeover: a step is at a disk that does not return; this daemon ends without closing anything", "error", cutError(err))
 		cancel()
 		return err

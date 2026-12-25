@@ -1,11 +1,20 @@
 package daemoncli
 
 import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/emergency/gate"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // A daemon with the takeover key and the boot gate starts only if the gate's mode reaches the door
@@ -44,5 +53,82 @@ func TestTakeoverReadsAttemptsByTheGrantClient(t *testing.T) {
 	}
 	if got := serveReplication(Config{}, nil, g).Takeover; got != nil {
 		t.Fatal("without the key")
+	}
+}
+
+// hungGrants answers no read from hang on, not even at the end of its ctx.
+type hungGrants struct {
+	hang   atomic.Bool
+	inside chan struct{}
+	let    chan struct{}
+}
+
+func (g *hungGrants) GetGrant(context.Context, fsapi.UUID) (coord.Allocation, error) {
+	if g.hang.Load() {
+		g.inside <- struct{}{}
+		<-g.let
+	}
+	return coord.Allocation{}, coord.ErrUnavailable
+}
+
+// C68: a takeover step hangs at the disk at the end of the daemon. It ends all the same, also while its
+// dial loop waits for something, as it does behind such a step, and it closes nothing: all may be in use.
+func TestTheDaemonEndsBesideAStepThatHangs(t *testing.T) {
+	for _, hangs := range []bool{true, false} {
+		s := newServeCluster(t)
+		opts, grants := takeoverOptions(), &hungGrants{inside: make(chan struct{}, 1), let: make(chan struct{})}
+		opts.assemble = func(_ Config, _ *vfs.OS, r *normalnode.ReplicationConfig) { r.Promises.Grants = grants }
+		asked := 0
+		opts.endSteps = func(*normalnode.Node) error {
+			asked++
+			if hangs {
+				return participant.ErrHangs
+			}
+			return nil
+		}
+		takeoverKeys(t, newEtcdPKI(t), closedEndpoint(t))(&s.configs[0])
+		writeAllOrigin(t, configName(s.configs[0]), s.configs[0])
+		c, err := loadConfig(t.Context(), configName(s.configs[0]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		serve, err := startReplicationServe(ctx, c, slog.New(slog.DiscardHandler), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.serves[0] = serve; hangs {
+			grants.hang.Store(true)
+			soloAuthority(t, s, 0) // the dial loop finds it, and asks for its floor
+		}
+		done := make(chan error, 1)
+		go func() { done <- serve.run(ctx) }()
+		if hangs {
+			<-grants.inside
+		}
+		cancel()
+		select {
+		case err = <-done:
+		case <-time.After(time.Minute):
+			t.Fatal("the daemon does not end")
+		}
+		if errors.Is(err, participant.ErrHangs) != hangs || !hangs && err != nil || asked != 1 {
+			t.Fatalf("hangs %v: %v, asked %d times", hangs, err, asked)
+		}
+		if !hangs {
+			continue
+		}
+		if h := notInstalled(t, s.configs[0]); h == nil { // the socket answers, the node is there
+			t.Fatal("no status")
+		}
+		if _, err := serve.journal.Space(t.Context()); err != nil {
+			t.Fatalf("the journals are closed: %v", err)
+		}
+		grants.hang.Store(false)
+		close(grants.let)
+		if err := serve.closeJournal(errors.Join(serve.admin.close(), serve.node.Close())); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
