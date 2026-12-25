@@ -34,8 +34,9 @@ The first seven are proven by the reviewer's own tests there; `REVIEW-vk5.md` ("
 
 - **On the branches:** `vk5-alive`, `vk5-gaps` and `wk5-cures` do not change `canary_eval.py`. `canary-load-steps` changes 6 lines of it (below).
 - **Run here:** the four evaluator modules pass on main (136 tests) and on `canary-load-steps`.
-- **Carry over to `tk5`:** on main no run that keeps `canary_eval.py` among its reviewed copies can pass. The file has the words that it
-  looks for as a sign of a key, and the binary is asked for as a reviewed copy. That blocks a pass and never gives a wrong one. The cure is on `canary-load-steps` (8e16faf2b).
+- **Carry over to `tk5`** (by reading, not run): `canary_eval.py:401` takes any file with the words of a private key for a key, and the evaluator's own source has
+  these words. So a run that keeps the evaluator among its reviewed copies comes out INCONCLUSIVE. On main the driver does not copy it yet (`TOOLS`, `canary-window.sh:81`).
+  It can only block a pass, never give a wrong one. The cure is on `canary-load-steps` (8e16faf2b), marked there as work in progress.
 - **Local VMs:** not needed. The first real files come from CN9.
 
 ### tg5: CLOSE NOW
@@ -103,10 +104,10 @@ Conditions: its description, and section 3 of `REPORT-r15-g09.md`.
 | Bootstrap from baseline plus suffix ("Not done" 4) | OPEN: the same list, 4; no code in `internal/fsservice` |
 | Denials, archive with a limit, limit by size | MET: `docs/spec/Checkpoints-W3-daemon-wiring.md:176,224`; hb5-denials, hb5-archive, hb5-archive-2 on main |
 | Write floor | MET, by `8l5`: the same document, :374 |
-| Before the first trim: F2, F3, F4 of the archive's review, the dropping rule, S1's command | F3 MET (floor for copies and receiver checkpoints). The others: see "Before any lease holder" 1, 3 and 14 there, OPEN |
-| Before `AdvanceResync` is wired: `installRoot` syncs its directory | OPEN: the same document, "Before any lease holder" 16 |
+| Before the first trim: F2, F3, F4 of the archive's review, the dropping rule, S1's command | F3 MET (floor for copies and receiver checkpoints). F2, the append through a spool: OPEN, "Proposal, not built" (:317). S1's command: OPEN, "Not built" (:354-372). The dropping rule: OPEN, step 5 of the order at :354. F4 (a `statfs` that hangs): not checked, take it as OPEN |
+| Before `AdvanceResync` is wired: `installRoot` syncs its directory | MET in the code: `internal/replication/receiver/resync.go:594-598` syncs it for an artifact that is already there. The text ("Before any lease holder" 16) still says "not fixed", and I found no test that cuts the power there: OPEN as proof |
 
-- **Left:** three slices with a durability review each: `installRoot`, transport and driver, bootstrap. Several days. Its first piece (`installRoot`) is small, about an hour, but closes nothing.
+- **Left:** the resync's transport and driver, the bootstrap, and the points before the first trim, each with a durability review. Several days.
 - **Local VMs:** the lab run of the wiring (15 there: a real disk, a real crash) needs three FreeBSD guests, so a pair is not enough.
 
 ### 8l5: CLOSE NOW
@@ -127,3 +128,139 @@ Its text has a "Done when".
 - **Before you close it,** move these three into the task that turns on the first trim (`hb5`, "before the first trim"). They are conditions of trims, not of `8l5`.
 - **Run here:** `TestWriteFloor`, `TestWriteFloorWithoutAnAnswer`, `TestReviewThreeDisksAtTheFloor`, `TestTwoLowNodesFreeEachOther`, `TestReviewARestartBetweenTwoLowNodes`: pass.
 - **Local VMs:** ZFS's answers near its limit were measured in one (0.12 MiB late). A pair adds nothing.
+
+### 9d5: LARGER
+
+| Condition | State |
+|---|---|
+| Path A, B, C behind a key that is off | MET: `all_origin_client_io`; `TestClientIOOperations`, `TestClientIOWriteIsHeldByAllThree` |
+| A client of the daemon can use it | OPEN: `docs/spec/Configuration.md` (about :193) "Nothing in the daemon calls it yet: no mount, no NFS, no socket"; `internal/daemoncli/nfskeys.go:86` excludes the NFS keys with it |
+| The slices of `docs/design/Core-client-io.md:534` | OPEN: READDIR of 2b, 3 (O is A), 4 (`Sync`), 6c to 6e (6e with `ad5`), 5 (NFS), 7 (FUSE) |
+| "Still open" 1 to 9 there | OPEN: among them a client's own request ID and a write that waits for ever |
+| Ways to end a loss | way 1 MET; ways 2 to 4 only proposed (`docs/design/Core-client-release.md:373`). C1 of its review is `cl5`, not on main yet |
+
+- **Left:** six slices, weeks. READDIR is the only piece of about 2 h; it closes nothing.
+- **Local VMs:** a kernel client in front of slice 5, yes. The path itself needs three nodes.
+
+### cw3: LARGER
+
+| Condition | State |
+|---|---|
+| Adapter A1 to A5 | Built, off: `internal/smokeadapter`, `cmd/hfs-smoke-adapter`. Never used on a real host: OPEN as proof (`docs/Live-smoke-runner.md:553-575`) |
+| A6: `replicas-ready`, L07, L08 | OPEN, waits for `9d5`: a volume behind NFS has no replicas, and these checks are mandatory, so the baseline cannot pass |
+| `health-before` | OPEN: the same document, :250-256 |
+| Findings S1 to S5, N1, N2 | MET: 3a3c12a4 |
+| The baseline run on f3 | BLOCKED by f3 and by A6 |
+
+- **Local VMs:** a pair proves A1 to A5 over SSH on real FreeBSD and Rocky (preflight, create, L01 to L06, L09, L10). It does not prove A6, f3's free memory or bhyve. A useful rehearsal, not a small step.
+
+### rc5: BLOCKED (by f3)
+
+| Condition | State |
+|---|---|
+| Refusal together with replication | MET: `docs/spec/Configuration.md:338`; `TestTrimRefusesReplication` (`internal/daemoncli/trim_test.go:420`) |
+| Daemon key, off | MET: `docs/spec/Configuration.md:330` |
+| Runbook | MET: `docs/Trim-runbook.md`; its lines 22-27 are stale (they say that the window has not run) |
+| Tests of `4d5` | MET: `internal/storage/redo_identity_faults_test.go` |
+| D45-1 | OPEN: `docs/NFS-guest-path.md:125` |
+| The background pass compares `identity.json` with the index | OPEN: I found no such look in `internal/fsservice/background_pass.go` |
+| Mutants of `d55` | Not checked; take it as OPEN |
+| Power-cut window with trims | MET: `docs/lab/results/20261225-power-cut-r6`, reviewed (`REVIEW-rc5-r6.md` on `rc5-r6-review`) |
+
+Before the key is set on a canary (`docs/lab/Power-cut-trim-window.md`, "Not shown"):
+
+| # | Point | State |
+|---|---|---|
+| 1 | Undo of half a frame on a full dataset, 3 + 3 power-offs | OPEN. "A VM is enough": `power-cut-vm.sh ... zfsfull` |
+| 2 | The cuts again on the canary's build | BLOCKED by f3, unless the canary is built from `8853cefe` |
+| 3 | The 12 `daemon.log` of r6, read before the dataset is cleaned | BLOCKED by f3: they are in the guest. **Do not clean that dataset before** |
+| 4 | f3's disk honours a flush | BLOCKED by f3 (hardware) |
+| 5 | Plan, driver and evaluator of a canary with `trim` | OPEN, after the first canary |
+
+- `1m5` (PASS) is on main; its finding is `2m5`, on `next-stack-4`.
+- The judge gets no reason from the daemon's rounds: `internal/powercut/daemon.go` never fills `Reused`, `Fallback`, `Block` or `Unverified`; `verify.go:166` does for the others. OPEN, small.
+- **Local VMs:** one FreeBSD VM closes point 1 and rehearses 2. It says nothing about 3 and 4.
+
+### aw3: BLOCKED (by other tasks, then by f3)
+
+| Condition | State |
+|---|---|
+| Plan, driver and conformance suite | MET: `tools/lab/native-txn-plan.md`, `native-txn-plan.py`, `internal/txconformance` |
+| Transactions in the daemon | OPEN, `r15`: `NewTransactionService` is reached only through `internal/normalnode/run_service.go:125`, without a daemon behind it |
+| The core on three guests | BLOCKED by `205`, `ad5`, `jr3` |
+| The native run on hfs-test0 to 2 | BLOCKED by f3 |
+
+- **Local VMs:** no. It needs three FreeBSD guests with several mounts at once.
+
+### tr3: LARGER
+
+| Condition | State |
+|---|---|
+| Package of the daemon and its build target | OPEN: `docs/Packaging-and-rollout.md:78` "Packaging is planning only"; no target in `magefile.go`, no `+MANIFEST` |
+| rc.d script | Part: `deploy/nfs-supervise/homelabfs_supervise` is an example that nothing installs |
+| Boot order against ZFS, network and mounts | OPEN: never tested |
+| Publication | BLOCKED by the owner's word: the package repository lies on production infrastructure |
+| After `aw3` | BLOCKED by `aw3`, if the order in the task still holds |
+
+- **Local VMs:** a FreeBSD VM proves build, install, start, stop, removal and boot order. It does not prove publication or f3's own boot. About a day in all; the first piece closes nothing.
+
+### nv3: LARGER
+
+| Condition | State |
+|---|---|
+| Tool: snapshot, hold, transfer | OPEN: no such tool; `zfs snapshot` is only in `tools/lab/power-cut-guest.sh:140` and in tests |
+| Bundle of the artifacts with checksums | OPEN |
+| Restore into separate datasets, tested | OPEN: `docs/spec/Backup-policy/01-policy.md` "No canary restore has passed"; `restore.Validate` (`internal/snapshot`) has no production caller |
+| Negative tests with a false executor | OPEN |
+| Rollback with a real release | BLOCKED by `tr3` |
+
+- **Local VMs:** a pair proves snapshot, hold, send and restore with ZFS. It does not prove f3's zrepl, its keys or the received side. The tool with its fake tests can be written now, 1 to 2 days.
+
+### zb5: LARGER
+
+| Condition | State |
+|---|---|
+| Read-only views | MET: `docs/spec/CSI-views.md`, `TestK05ReadOnlyView` |
+| Several volumes | MET by `lc5`: `internal/csidriver/hosts.go` |
+| Subtree views | OPEN: refused, `internal/csidriver/controller.go:103` "not served yet (D8)" |
+| Several views of one volume in one daemon | OPEN: `docs/spec/CSI.md`, the list from about :245 |
+| Read-only on several workers | OPEN: needs a new form of the claim |
+| Certificates | OPEN: nothing checks that each daemon has its own CA (`docs/spec/CSI.md:263`); issue and renewal are not designed |
+
+- **Left:** four features, each with a design and a review. Better: one task each.
+- **Local VMs:** they prove the mounts. They do not prove kubelet or several workers.
+
+### 9b5: LARGER
+
+| Condition | State |
+|---|---|
+| Holder behind a key that is off | MET: `TestSnapshotHolderKey`, `TestSnapshotKeyAbsent` (`internal/daemoncli/snapshotserve_test.go`) |
+| Closure gate; R2, R3, R4; transition and new authority end the barrier | MET: `internal/normalnode/snapshot_gate.go`; `barrier/review_9b5_test.go:53-122`, `barrier/transition_test.go:19`; `TestSnapshotInstallEndsTheBarrier`, `TestSnapshotNextSequencerEndsTheSet` |
+| The producer is connected | Part: `TestCheckpointCapturerServesTheBarrier` |
+| A daemon can make a snapshot | OPEN: **no configuration gives it a producer**. `all_origin_checkpoints` needs `all_origin_client_io`, which excludes the holder (`internal/daemoncli/w1keys.go:86-89`). Every barrier is refused (`TestSnapshotRefusedWithoutAProducer`) |
+| Rest of the producer | OPEN: `docs/spec/Checkpoints-W3-producer.md`, "Not done" 2, 7, 10, 12, 14, 15, 16 |
+
+- **For the owner:** if the title means only the holder, move the last two rows to a new task and close this one. As it is written, it is not done.
+- **Local VMs:** no; `cb5` is its lab step and needs three nodes.
+
+### o15: BLOCKED (by 205, then f3)
+
+| Condition | State |
+|---|---|
+| Order | BLOCKED: `docs/Direction.md:77` lets e65, m15, n15 and o15 wait for `205` |
+| Events of a daemon with replication reach a sink | OPEN: `transport.Config.SecurityEvents` and `authz.SetEventHook` have no caller there (`docs/Security.md`, "EW4"); only the CSI host API has a sink |
+| A client for the recovery level | OPEN: `docs/spec/Administration.md:500-540` |
+| SEC01, 03, 09, 10 on the real topology | BLOCKED by f3: `docs/Security.md:243-252` |
+
+- **Local VMs:** they show SEC09 in part (key of the dataset absent, encrypted restore). They do not show WireGuard or the hosts' real topology.
+
+### ov3: BLOCKED (by cw3, nv3, ad5 and f3)
+
+| Condition | State |
+|---|---|
+| Baseline smoke first | BLOCKED by `cw3` |
+| Backup and restore exercise | BLOCKED by `nv3` |
+| Takeover and fencing exercise | BLOCKED by `ad5` and by fencing on real hosts |
+| Loss of a host or of power | BLOCKED by f3 and hardware |
+
+- CN1 to CN12 of the canary do not cover it. **Local VMs:** they rehearse the scripts and a restore; power, fencing and takeover stay unproven.
