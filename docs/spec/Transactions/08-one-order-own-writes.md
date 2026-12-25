@@ -155,6 +155,9 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
      open slot, as for every own slot whose origin is gated for good. The origin may still write a DECLINE; nothing
      takes it. The stop of the origin comes outside the stream lock, which the origin's steps take inside
      their own.
+     The sweep does not wait for a look by the clock, which only a node with the client path has (K2 of
+     the review of part 2f): the watcher of the service's rights runs it as soon as one of them is
+     stopped, at every A with runs.
    - *B's acceptances feed the Machine.* B's `PREPARED_ACCEPT`, `COMMIT_ACCEPT` and `RESULT_ACCEPT` go to
      A's origin first, as before. Then A keeps the frame as evidence, with the origin's own fragment, choice
      and result, which it reads from the origin and not from the wire. `COMMIT_ACCEPT` gives the Machine the

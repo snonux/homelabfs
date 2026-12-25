@@ -50,6 +50,7 @@ func (r *closureRuns) watchRights() {
 			case <-right.Stopped():
 				r.gate.Close()
 				r.service.Recheck()
+				r.sweep() // K2: a stopped A is swept here too, for not every node looks by the clock
 			case <-ctx.Done():
 			}
 		}()
