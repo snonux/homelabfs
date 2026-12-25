@@ -1,3 +1,5 @@
+**Part 5, cl5-l1 2cfe3723: PASS with conditions; it can be merged with P1 cured, and the repair stays for disposable data only** (fifth look, 2026-12-25; see [Part 5](#part-5-cl5-l1-2cfe3723))
+
 **Part 4, cl5-l1 acc4d0da: PASS with conditions; N1 and N1s with the merge, N2 and N3 before non-disposable data** (fourth look, 2026-12-25; see [Part 4](#part-4-cl5-l1-acc4d0da))
 
 **Part 3, cl5-l1 56af2482: PASS with conditions; M1a and M2 with the merge, M1b and M3 before non-disposable data** (third look, 2026-12-25; see [Part 3](#part-3-cl5-l1-56af2482))
@@ -10,7 +12,7 @@ Part 1, for c7116983: **PASS with conditions: K1 and K4 before the merge** (inde
 
 **What:** the mark of a short own journal (C7), the refusal of what the emergency tools leave (C8), the status, the text on zeros.
 **When to read:** before cl5 is merged, and before the repair is used on data that is not disposable.
-**Sections:** conditions, findings, what held, rule text against code, runs; then part 2 with the same for the cure, part 3 for the cure of L1, and part 4 for the cure of M1.
+**Sections:** conditions, findings, what held, rule text against code, runs; then part 2 with the same for the cure, part 3 for the cure of L1, part 4 for the cure of M1, and part 5 for the cures of N1 to N3.
 **Tests:** branch `cl5-review-1-tests`, 03662cff, `internal/daemoncli/cl5_review_test.go`. `TestRcl5K<N>_*` are findings and red until settled, the other `TestRcl5*` are guards. No product code changed.
 
 A is daemon 0, B 1, C 2. The *mark* is `--mark-lost JOURNAL --ends-at N`, a *note* is `replica-lost-v3/<stream>/lost`.
@@ -279,3 +281,42 @@ The spec has the case as "still open (four faults at once)", but not that it giv
 - Quick set against main, golangci-lint 2.15.0: every step passes but the three that hold my red tests (package `receiver` 236 s, its changed tests, changed tests of `daemoncli` 170 s). In them only `TestRcl5dN1` to `N3` and the histories, which find N1, are red. So `daemoncli` is back within its 280 s. `receiver` with my tests is near that limit.
 - `-race`, the receiver tests with both cures: no data race; only N3 is red.
 - Not run: btrfs, a user that is not root, the packages that use a changed package only in their tests, a real daemon with a store that cannot be read (N2 is shown in the receiver).
+
+# Part 5: cl5-l1, 2cfe3723
+
+**What:** fifth look, short, at the cures of N1 to N3: 26a25f53 to 2cfe3723, 2026-12-25. **Verdict: PASS with conditions.** N1, N1s, N2 and N3 are cured. **Does the repair keep every acknowledged write in every history? No**: not after a second loss that takes all the notes and leaves the list (P1), nor, as the spec says, after a loss that left no trace. P1 is no regression; it was there in acc4d0da and I missed it.
+**Tests:** branch `cl5-review-5-tests`, from 2cfe3723: `cl5_review_5_test.go` in `internal/replication/receiver`, `internal/daemoncli` and `internal/normalnode`. `TestRcl5eP<N>_*` are findings and red, the other `TestRcl5e*` are guards. No product code changed.
+
+## Conditions of part 5
+
+| | What | Due |
+|---|---|---|
+| P1 | The list alone, whole or not, counts for the scan as a noting: such a disk has to prove, and with its notes gone it cannot | with the merge of cl5-l1 |
+| P2 | A noting that cannot be written says what a person can do, at the doubt, at the copy and at the start | before the repair is used on data that is not disposable |
+| P3 | Only a frontier with a durable frame counts as naming a journal | before the repair is used on data that is not disposable |
+
+**The ban on `journal-repair-tail` for data that is not disposable stays after the merge.** It can go when P1 to P3 are cured and looked at, *and* the owner has accepted in writing that a loss without a trace can cost a secured frame: a disk that lost a whole copy and shows nothing of it, and a doubt that could not be noted at all. No file on the disks can close that. "OPEN" stays in the plan until then.
+
+## P1 (high): all notes are gone, the list is there, and the scan says that nothing was lost
+
+`TestRcl5eP1_*`. The list names journal 62. If the note of 62 alone is gone, the scan says that the noting is not whole. If *all* notes are gone it says nothing: `younger` returns at "no note" before it looks at the list, and `notedWitness` asks for a proof only if there is a note. So more loss makes a cleaner witness. B had synced frame 6 of A's journal; with the real commands the plan is made without a word of a loss, and after `--confirm` **the end of frame 6 is gone from A's journal**.
+It takes a loss that hits all notes and spares the list, before the next start; that start sees it and notes everything. *Cure, tried in a copy:* a list, whole or damaged, counts like a note, in `younger` and in `notedWitness`. The witness then needs a new format, since a silent one of format 7 would read as healthy.
+
+## P2 (low): a note that can never be written
+
+`TestRcl5eP2_*`, place 2. A plain file lies where the directory of a note belongs (a file system that is read-only below `replica-lost-v3` does the same, by reading). In a doubt no copy of any journal takes a frame, old or new. Since N2's cure new copies are blocked too, which is right. If anything of the noting is on the disk, every later start fails too (`ErrNotingUnfinished`) and the node opens no copy at all.
+The errors name the path, but only a damaged *list* says what to do. The spec promises it for both. The way out is to stop the node, to move that file out of the journal root and keep it, or to make room, and to start again. A failure that passes, such as a full disk, needs nothing: the next new copy or the next start repeats the noting.
+
+## P3 (low): a journal is named before its first frame
+
+`TestRcl5eP3_*`. The spec says "nobody can name it before it began". But a node that holds nothing of a journal confirms it up to 0 (`Need`), and that frontier names it. If B's disk then loses a copy while the daemon runs, and the *same* launch opens a new round in doubt, the noting passes B's present journal over, since it has no file, and the frontier 0 proves later. Across a restart it cannot happen: a journal without a file dies with its launch. *Cure, tried in a copy:* the scan passes over frontiers with `Durable` 0.
+
+With both cures all tests of cl5 in `daemoncli` and of `tornwitness` pass, and in the receiver only P2 stays red.
+
+## The four places
+
+1. **N1's order without a list.** Holds. With no list every own journal is unlisted, and until the new list is written, last, there is no proof by its absence. With half a list a start refuses and changes nothing; after the file is moved away, as the text says, cuts at 2898 places leave no false proof (`TestRcl5eTheListIsMissingOrHalf`).
+2. **N2.** Holds: 1026 places where the repeated noting is cut, no false proof, and no frame of the new copy before the note of the older journal. The state that lasts is P2. **A real daemon can come into N2's state**: with the code that it runs at the open of a round, an unreadable closure store and a quota that is full at the first note, it reports both and goes on, and a new copy comes later in the same round. With acc4d0da's `lostnote.go` that leaves the false state, with 2cfe3723's it does not (`TestRcl5eTheStateOfN2InADaemon`). The faults were injected; I did not run a whole daemon process into it.
+3. **N3.** Holds. 864 states of a stranger's journals (own tree, copy, notes, list; a node of the cluster or an unknown one), each with a start and with the mark: scan and receiver agree each time, and every own journal with a frame has a note after it.
+4. **The guards for older builds.** They still fail when they should. I built two false builds from 2cfe3723. One believes every witness: both guards fail. One hides notes and mark in its witness of today's format: `TestRcl5cOlderBuilds` fails. `TestRcl5bOlderBinaries` passes with it, rightly: there the short journal of B refuses the plan without B's word. A refusal that names the list gives no witness, so taking it is right. `TestRcl5K6_*` sees only the first binary of the list, so the oldest has to come first.
+
