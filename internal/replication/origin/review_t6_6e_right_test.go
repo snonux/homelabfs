@@ -219,8 +219,8 @@ func TestReviewT66eAHangingSendHoldsTheWaiter(t *testing.T) {
 	heard := make(chan error, 1)
 	go func() { _, err := w.o.Wait(ctx, uid(0xad)); heard <- err }()
 	select {
-	case <-heard:
-		t.Fatal("told while the step runs")
+	case err := <-heard:
+		t.Fatalf("told while the step runs: %v", err)
 	case <-time.After(30 * time.Millisecond):
 	}
 	c, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
