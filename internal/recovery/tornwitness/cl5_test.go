@@ -1,8 +1,12 @@
 package tornwitness
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 	"testing"
@@ -72,11 +76,32 @@ func TestCl5SetAsideWithoutAJournal(t *testing.T) {
 	}
 }
 
-// REVIEW-cl5.md, L1: a disk with the note of a loss says so, and its copy of the journal in
-// question proves to be younger only by a whole frame of the live copy, before the cut one, that
-// names an own journal of this disk's node which is on the disk and has no note.
+// cl5NotedOwn is the file replica-lost-v3/noted-own as the spec has it, written here by hand so
+// that the test says what the format is.
+func cl5NotedOwn(own ...record.OriginStream) []byte {
+	names := make([]string, 0, len(own))
+	for _, s := range own {
+		names = append(names, StreamText(s))
+	}
+	slices.Sort(names)
+	const format = "homelabfs.journal-noted-own/1"
+	sum := sha256.Sum256([]byte(format + "\n" + strings.Join(names, "\n") + "\n"))
+	raw, _ := json.MarshalIndent(struct {
+		Format string   `json:"format"`
+		Own    []string `json:"own"`
+		Check  string   `json:"check"`
+	}{format, names, hex.EncodeToString(sum[:])}, "", " ")
+	return append(raw, '\n')
+}
+
+// REVIEW-cl5.md, L1 and M1: a disk with the note of a loss says so, and its copy of the journal
+// in question proves to be younger only by a whole frame of the live copy, before the cut one,
+// that names an own journal of this disk's node which is on the disk and has no note; and only
+// if the file noted-own is whole, each name in it has its note, and each own journal with a
+// note is in it. M2: a disk without a note has nothing to prove and is given no proof.
 func TestCl5L1TheProofOfAYoungerCopy(t *testing.T) {
 	own, noted, gone, other := streamBy(11, 21), streamBy(11, 22), streamBy(11, 23), streamBy(12, 24)
+	list := "replica-lost-v3/noted-own"
 	base := func(t *testing.T) disk {
 		d := newDisk(t)
 		d.copyOf("origin-v3", own, 2)
@@ -84,26 +109,46 @@ func TestCl5L1TheProofOfAYoungerCopy(t *testing.T) {
 		d.copyOf("replica-v3", other, 2)
 		d.put(fileOf("replica-lost-v3", noted, "lost"), []byte("why\n"))
 		d.put(fileOf("replica-lost-v3", other, "lost"), []byte("why\n"))
+		d.put(list, cl5NotedOwn(noted))
 		d.copyOf("replica-v3", torn, 2)
 		return d
 	}
 	names := func(n uint64, stream record.OriginStream) []byte {
 		return encode(t, torn, n, record.NormalFrontier{Stream: stream, Received: 1, Durable: 1})
 	}
+	proof := func(d disk) { d.put(fileOf("replica-v3", torn, frameName(3)), names(3, own)) }
+	with := func(more func(d disk)) func(d disk) { return func(d disk) { proof(d); more(d) } }
+	half := cl5NotedOwn(noted)
 	for name, c := range map[string]struct {
 		put  func(d disk)
 		want *Younger
 	}{
 		"no frame names a journal of this node":       {func(disk) {}, nil},
-		"frame 3 names an own journal without a note": {func(d disk) { d.put(fileOf("replica-v3", torn, frameName(3)), names(3, own)) }, &Younger{Frame: 3, Journal: StreamText(own)}},
+		"frame 3 names an own journal without a note": {proof, &Younger{Frame: 3, Journal: StreamText(own)}},
 		"it names an own journal with a note":         {func(d disk) { d.put(fileOf("replica-v3", torn, frameName(3)), names(3, noted)) }, nil},
 		"it names an own journal that is not here":    {func(d disk) { d.put(fileOf("replica-v3", torn, frameName(3)), names(3, gone)) }, nil},
 		"it names a journal of another node":          {func(d disk) { d.put(fileOf("replica-v3", torn, frameName(3)), names(3, other)) }, nil},
 		"the frame is in another tree than the copy":  {func(d disk) { d.put(fileOf("replica-quarantine-v3", torn, frameName(1)), names(1, own)) }, nil},
-		"the own journal got its note later": {func(d disk) {
-			d.put(fileOf("replica-v3", torn, frameName(3)), names(3, own))
-			d.put(fileOf("replica-lost-v3", own, "tmp-1"), nil)
-		}, nil},
+		"the own journal got its note later":          {with(func(d disk) { d.put(fileOf("replica-lost-v3", own, "tmp-1"), nil) }), nil},
+		"M1: the list is not there, as with every build before it": {with(func(d disk) {
+			if err := d.Unlink(t.Context(), list); err != nil {
+				t.Fatal(err)
+			}
+		}), nil},
+		"M1: only the temporary file of the list":         {with(func(d disk) { _ = d.Unlink(t.Context(), list); d.put("replica-lost-v3/tmp-1", cl5NotedOwn(noted)) }), nil},
+		"M1: a temporary file beside the whole list":      {with(func(d disk) { d.put("replica-lost-v3/tmp-1", nil) }), &Younger{Frame: 3, Journal: StreamText(own)}},
+		"M1: the list is half":                            {with(func(d disk) { d.put(list, half[:len(half)/2]) }), nil},
+		"M1: the list is empty":                           {with(func(d disk) { d.put(list, nil) }), nil},
+		"M1: the list has another check":                  {with(func(d disk) { d.put(list, []byte(strings.Replace(string(half), "\"check\": \"", "\"check\": \"0", 1))) }), nil},
+		"M1: the list is of a later format":               {with(func(d disk) { d.put(list, []byte(strings.Replace(string(half), "noted-own/1", "noted-own/2", 1))) }), nil},
+		"M1: the list lacks an own journal with a note":   {with(func(d disk) { d.put(list, cl5NotedOwn()) }), nil},
+		"M1: the list names a journal whose note is gone": {with(func(d disk) { d.put(list, cl5NotedOwn(noted, gone)) }), nil},
+		"M1: the list names the journal that proves":      {with(func(d disk) { d.put(list, cl5NotedOwn(noted, own)) }), nil},
+		"M1: a note was begun for the journal that proves, and only its directory is there": {with(func(d disk) {
+			if err := d.Mkdir(t.Context(), path.Dir(fileOf("replica-lost-v3", own, "lost")), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}), nil},
 	} {
 		d := base(t)
 		c.put(d)
@@ -118,7 +163,8 @@ func TestCl5L1TheProofOfAYoungerCopy(t *testing.T) {
 	d := newDisk(t)
 	d.copyOf("origin-v3", own, 2)
 	d.copyOf("replica-v3", torn, 2)
-	if r, err := d.scan(nil); err != nil || r.Noted != 0 {
-		t.Fatalf("a disk without a note: %d noted, %v", r.Noted, err)
+	proof(d)
+	if r, err := d.scan(nil); err != nil || r.Noted != 0 || r.Younger != nil {
+		t.Fatalf("M2, a disk without a note: %d noted, proof %+v, %v", r.Noted, r.Younger, err)
 	}
 }
