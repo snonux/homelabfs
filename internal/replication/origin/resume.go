@@ -25,9 +25,11 @@ const (
 func (o *Origin) Resume(ctx context.Context) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.blocked != nil {
+	leave, err := o.enter()
+	if err != nil {
 		return nil
 	}
+	defer leave()
 	again := o.again
 	o.again = nil
 	for _, op := range again {
@@ -107,8 +109,8 @@ func (o *Origin) HandleCancelReply(c record.NormalControl) error {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.blocked != nil {
-		return o.blocked
+	if err := o.barsDecline(); err != nil {
+		return err
 	}
 	if c.Header != o.peerHeader() {
 		return refused("CANCEL_REPLY header is not the installed sequencer session")
@@ -132,10 +134,10 @@ func (o *Origin) HandleCancelReply(c record.NormalControl) error {
 func (o *Origin) Drain(ctx context.Context) (int, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.blocked != nil {
-		return o.open(), o.blocked
+	if err := o.barsDecline(); err != nil {
+		return o.open(), err
 	}
-	var errs []error
+	errs := []error{o.blocked} // a stopped origin declines, and can finish nothing else
 	for _, op := range o.ops {
 		if op.state == Submitted && !op.refused || op.state == Staged {
 			_, err := o.cancel(ctx, op)

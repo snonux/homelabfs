@@ -261,8 +261,15 @@ func (r *Replication) replaceLocked(authority record.NormalAuthority, hash recor
 	if r.hash != hash {
 		r.confirmed = nil // what a node showed holds for one authority only
 	}
-	r.resetRolesLocked(hash)                  // the previous install's roles are released first
-	reads, err := r.newReadsLocked(authority) // before the Authorizer sees it
+	r.resetRolesLocked(hash) // the previous install's roles are released first
+	var reads *sequencer.ReadServer
+	var err error
+	if r.roles != nil {
+		err = r.roles.takeRights(authority, hash)
+	}
+	if err == nil {
+		reads, err = r.newReadsLocked(authority) // before the Authorizer sees it
+	}
 	if err == nil {
 		err = r.auth.Install(authority)
 	}

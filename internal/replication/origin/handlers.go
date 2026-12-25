@@ -43,9 +43,11 @@ func (o *Origin) HandleGrant(ctx context.Context, frame []byte) error {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.blocked != nil {
-		return o.blocked
+	leave, err := o.enter()
+	if err != nil {
+		return err
 	}
+	defer leave()
 	op := o.ops[g.Operation]
 	switch {
 	case (op == nil || op.grant.Slot != g.Slot) && o.late(g.Slot):
@@ -115,9 +117,6 @@ func (o *Origin) checkGrant(op *operation, r record.NormalRecord, g record.Norma
 // lookup returns the staged op an A/M frame refers to, or nil without an error
 // for an unknown grant of a slot that is over (late).
 func (o *Origin) lookup(grant record.NormalRef, slot record.OrderedSlot) (*operation, error) {
-	if o.blocked != nil {
-		return nil, o.blocked
-	}
 	op := o.grants[grant]
 	if op == nil && o.late(slot) {
 		return nil, nil
@@ -139,6 +138,11 @@ func (o *Origin) HandleAcceptance(ctx context.Context, frame []byte) error {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	leave, err := o.enter()
+	if err != nil {
+		return err
+	}
+	defer leave()
 	op, err := o.lookup(p.Grant, p.Slot)
 	if err != nil {
 		return err
@@ -179,6 +183,11 @@ func (o *Origin) HandleSelection(ctx context.Context, frame []byte) error {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	leave, err := o.enter()
+	if err != nil {
+		return err
+	}
+	defer leave()
 	op, err := o.lookup(p.Grant, p.Slot)
 	if err != nil {
 		return err
@@ -246,9 +255,11 @@ func (o *Origin) HandlePublished(_ context.Context, c record.NormalControl) erro
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.blocked != nil {
-		return o.blocked
+	leave, err := o.enter()
+	if err != nil {
+		return err
 	}
+	defer leave()
 	if c.Header != o.peerHeader() {
 		return refused("PUBLISHED header is not the installed sequencer session")
 	}

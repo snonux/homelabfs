@@ -44,6 +44,7 @@ type Participant struct {
 	mu       sync.Mutex
 	inflight int
 	idle     chan struct{} // closed when inflight drops to zero; nil if idle
+	halt     chan struct{} // closed by Stop
 	stopped  bool
 }
 
@@ -56,7 +57,7 @@ func NewParticipant(cfg ParticipantConfig) (*Participant, error) {
 	if err != nil || h != cfg.Domain.Predecessor {
 		return nil, fmt.Errorf("%w: predecessor authority does not match the domain", ErrInvalid)
 	}
-	return &Participant{cfg: cfg}, nil
+	return &Participant{cfg: cfg, halt: make(chan struct{})}, nil
 }
 
 // Admit starts one append, sync or receipt under the predecessor. It is
@@ -85,8 +86,15 @@ func (p *Participant) Domain() Domain { return p.cfg.Domain }
 func (p *Participant) Stop() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.stopped = true
+	if !p.stopped {
+		p.stopped = true
+		close(p.halt)
+	}
 }
+
+// Stopped is closed once Stop was called. A floor that closes the predecessor does not
+// close it; Admit tells that.
+func (p *Participant) Stopped() <-chan struct{} { return p.halt }
 
 // Promise is the first half of Close: it stops admissions and hands pr to the
 // promise store. It closes nothing; its result is no CLOSED(P).
