@@ -132,8 +132,9 @@ type Replication struct {
 	confirmed map[fsapi.UUID]bool // nodes that said so of theirs, under hash (unconfirmed)
 	// earlier refuses an authority over data on this node's disk, whoever installs it.
 	// Set before the first install, and only with the client path (takeJournal); or nil.
-	earlier   func(context.Context, record.NormalAuthority) error
-	stopped   func(context.Context, record.NormalAuthority) error // refuseStoppedGates, or nil without a Node
+	earlier func(context.Context, record.NormalAuthority) error
+	// before is Node.beforeInstall, or nil without a Node.
+	before    func(context.Context, record.NormalAuthority) (done func(installed bool), err error)
 	onClose   []func(record.UUID)
 	onInstall []func()              // called after every change of the installed authority
 	source    ReadSource            // A's read source (AttachReads), or nil
@@ -211,10 +212,13 @@ func (r *Replication) installChanging(ctx context.Context, authority record.Norm
 			return 0, err
 		}
 	}
-	if r.stopped != nil {
-		if err := r.stopped(ctx, authority); err != nil {
+	installed := false
+	if r.before != nil {
+		done, err := r.before(ctx, authority)
+		if err != nil {
 			return 0, err
 		}
+		defer func() { done(installed) }()
 	}
 	r.mu.Lock()
 	if r.closed {
@@ -232,10 +236,11 @@ func (r *Replication) installChanging(ctx context.Context, authority record.Norm
 	hooks := r.hooksLocked()
 	r.forgetStatusLocked(authority.Closure, hash) // R22: before the authority changes
 	err = r.replaceLocked(authority, hash)
-	installed := r.onInstall
+	installed = err == nil
+	after := r.onInstall
 	r.mu.Unlock()
 	notify(hooks, dropped)
-	for _, hook := range installed {
+	for _, hook := range after {
 		hook()
 	}
 	return generation, err

@@ -30,7 +30,7 @@ func TestReviewT63DetailAlwaysEncodes(t *testing.T) {
 			t.Fatalf("%q: %v", r.Detail, err)
 		}
 	}
-	last := map[uint8]uint16{StepBusy: 0, StepNotYet: 4, StepNever: 10, StepPerson: 12, StepOtherLaunch: 0}
+	last := map[uint8]uint16{StepBusy: 0, StepNotYet: 4, StepNever: 10, StepPerson: 13, StepOtherLaunch: 0}
 	for verdict := range 256 {
 		for reason := range uint16(300) {
 			most, ours := last[uint8(verdict)]

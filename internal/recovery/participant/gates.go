@@ -15,9 +15,9 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// ErrGatesStopped: this node answered a step about the authority, so its rights under it are
-// stopped for good. Only a successor opens them.
-var ErrGatesStopped = errors.New("participant: a stored answer stopped the gates under this authority")
+// ErrGatesStopped: this node answered a step about the authority, or this launch began one, so
+// its rights under it are stopped for good. Only a successor opens them.
+var ErrGatesStopped = errors.New("participant: a takeover step stopped the gates under this authority")
 
 // Gates is what the stored answers say about the authorities of a node. The zero value holds
 // none.
@@ -38,13 +38,27 @@ func (g Gates) Held(authority record.Hash) error {
 // add notes an answer. Every step of it stopped the rights under its predecessors, whatever
 // its outcome.
 func (g *Gates) add(a Answer) {
+	for _, r := range a.Results {
+		g.stop(r.Predecessor, a.Key.Attempt)
+	}
+}
+
+func (g *Gates) stop(predecessor record.Hash, attempt record.UUID) {
 	if g.stopped == nil {
 		g.stopped = map[record.Hash]record.UUID{}
 	}
-	for _, r := range a.Results {
-		if _, ok := g.stopped[r.Predecessor]; !ok {
-			g.stopped[r.Predecessor] = a.Key.Attempt
-		}
+	if _, ok := g.stopped[predecessor]; !ok {
+		g.stopped[predecessor] = attempt
+	}
+}
+
+// stopping notes that r stops the rights under its predecessors now. This launch stays held
+// also if r gets no answer; the next one asks only what is stored.
+func (s *Store) stopping(r Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range r.Closes {
+		s.gates.stop(c.Predecessor, r.Key.Attempt)
 	}
 }
 

@@ -1,0 +1,280 @@
+package participant
+
+import (
+	"errors"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+func noEmergency() error { return nil }
+
+// behindDoor is a daemon whose steps are behind a door that asks barred.
+func behindDoor(t *testing.T, barred func() error) (*faultFS, daemon, *Door) {
+	t.Helper()
+	root := newDisk(t, 1, vfs.Lose)
+	d := start(t, root, launch(nodeA, life1))
+	door, err := NewDoor(barred)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := door.Ask(t.Context(), requestTo(t, StepGate, launch(nodeA, life1))); !errors.Is(err, ErrNoSteps) {
+		t.Fatalf("a door without steps: %v", err)
+	}
+	door.node = d.node
+	return root, d, door
+}
+
+func TestDoorNeedsAnEmergencyCheck(t *testing.T) {
+	if d, err := NewDoor(nil); d != nil || !errors.Is(err, ErrInvalid) {
+		t.Fatalf("%v, %v", d, err)
+	}
+	d, err := NewDoor(noEmergency)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Open(Config{Closures: []Closure{{}}}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("steps of nothing: %v", err)
+	}
+	if done, err := d.Shut(); err != nil {
+		t.Fatalf("a failed Open keeps the door: %v", err)
+	} else {
+		done(false)
+	}
+}
+
+// While it is shut the door answers nothing, also nothing that is stored. After an install the
+// steps are gone, after a failed one they are there again.
+func TestDoorShut(t *testing.T) {
+	_, d, door := behindDoor(t, noEmergency)
+	ask := requestTo(t, StepGate, launch(nodeA, life1))
+	first, err := door.Ask(t.Context(), ask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, installed := range []bool{false, true} {
+		done, err := door.Shut()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := door.Ask(t.Context(), ask); !errors.Is(err, ErrInstalling) {
+			t.Fatalf("through a shut door: %v", err)
+		}
+		if _, err := door.Shut(); !errors.Is(err, ErrAsked) {
+			t.Fatalf("shut twice: %v", err)
+		}
+		if err := door.Open(Config{}); !errors.Is(err, ErrAsked) || door.node != d.node {
+			t.Fatalf("new steps behind a shut door: %v", err)
+		}
+		done(installed)
+		again, err := door.Ask(t.Context(), ask)
+		if installed != errors.Is(err, ErrNoSteps) || !installed && (err != nil || string(again.Answer) != string(first.Answer)) {
+			t.Fatalf("installed %v: %v", installed, err)
+		}
+	}
+}
+
+// A running ask keeps the door from being shut and from other steps, and neither waits.
+func TestDoorWhileAsked(t *testing.T) {
+	calls := 0
+	var door *Door
+	var shut, open error
+	_, d, door := behindDoor(t, func() error {
+		if calls++; calls == 3 { // after the step, before its answer goes out
+			_, shut = door.Shut()
+			open = door.Open(Config{})
+		}
+		return nil
+	})
+	if _, err := door.Ask(t.Context(), requestTo(t, StepGate, launch(nodeA, life1))); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(shut, ErrAsked) || !errors.Is(open, ErrAsked) || door.node != d.node {
+		t.Fatalf("under a running ask: %v, %v", shut, open)
+	}
+}
+
+// In an emergency no step begins and nothing stored is given; one that is overtaken by it keeps
+// its answer, which goes out after the emergency.
+func TestDoorInAnEmergency(t *testing.T) {
+	why := errors.New("the gate denies all")
+	var barred error
+	calls, turns := 0, 0
+	root, d, door := behindDoor(t, func() error {
+		if calls++; calls == turns {
+			barred = why
+		}
+		return barred
+	})
+	self := launch(nodeA, life1)
+	refused := func(r Request) {
+		t.Helper()
+		if resp, err := door.Ask(t.Context(), r); !errors.Is(err, ErrEmergency) || !errors.Is(err, why) || resp.Answer != nil {
+			t.Fatalf("step %d: %+v, %v", r.Key.Code, resp, err)
+		}
+	}
+	root.set(func(int, string, string) error { return nil }) // it counts the writes
+	barred = why
+	for _, step := range []uint16{StepGate, StepPreserve, StepPromise, StepRights} {
+		refused(requestTo(t, step, self))
+	}
+	if root.n != 0 || len(d.node.store.gates.stopped) != 0 {
+		t.Fatal("a refused ask did something")
+	}
+	barred, turns = nil, calls+2
+	ask := requestTo(t, StepGate, self)
+	refused(ask)
+	if root.n == 0 || len(d.node.store.gates.stopped) == 0 {
+		t.Fatal("the step that was overtaken left no answer")
+	}
+	refused(ask) // stored now
+	barred = nil
+	if resp, err := door.Ask(t.Context(), ask); err != nil || len(resp.Answer) == 0 {
+		t.Fatalf("after the emergency: %v", err)
+	}
+}
+
+// The one door stays the one: this is the list of everybody who makes a door, opens or looks at
+// an answer store, uses the door of a node, or puts an authority in place. Whoever adds one has
+// to change it, and says in the review why it does not go round the emergency check, the look
+// for a stopped gate, or the shut door.
+func TestNobodyGoesRoundTheDoor(t *testing.T) {
+	const node, sim = "internal/normalnode/", "internal/replication/simtest/fence_steps.go askNode: "
+	want := []string{
+		node + "node.go installAtStart: Install of repl",
+		node + "node.go startReplication: before of r",
+		node + "replication.go Install: installChanging",
+		node + "replication.go installChanging: before of r",
+		node + "replication.go installChanging: replaceLocked",
+		node + "replication.go replaceLocked: Install of auth",
+		node + "serve.go InstallAuthority: Install of repl",
+		node + "stopped_gates.go beforeInstall: door.Shut",
+		node + "stopped_gates.go held: participant.Look",
+		node + "takeover_start.go installOrHold: Install of repl",
+		node + "takeover_start.go knowClosure: door.Open",
+		node + "takeover_start.go startTakeover: door",
+		node + "takeover_start.go startTakeover: participant.NewDoor",
+		node + "takeover_start.go startTakeover: participant.OpenStore",
+		node + "transition_participant.go Install: installChanging",
+		sim + "participant.NewDoor",
+		sim + "participant.OpenStore",
+	}
+	root := filepath.Join("..", "..", "..")
+	var got []string
+	for _, top := range []string{"cmd", "internal", "tools"} {
+		err := filepath.WalkDir(filepath.Join(root, top), func(path string, e fs.DirEntry, err error) error {
+			if err != nil || e.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			name, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
+			users, err := doorUsers(filepath.ToSlash(name), path)
+			got = append(got, users...)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	slices.Sort(got)
+	if got = slices.Compact(got); !slices.Equal(got, want) {
+		t.Fatalf("these are at the door\n%s\nand the list says\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// doorUsers finds, by name, what TestNobodyGoesRoundTheDoor lists.
+func doorUsers(name, path string) ([]string, error) {
+	const self = "git.buetow.org/homelabfs/internal/recovery/participant"
+	f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+	if err != nil {
+		return nil, err
+	}
+	own, inNode := strings.HasPrefix(name, "internal/recovery/participant/"), strings.HasPrefix(name, "internal/normalnode/")
+	pkg := ""
+	for _, i := range f.Imports {
+		if p, _ := strconv.Unquote(i.Path.Value); p == self {
+			if pkg = "participant"; i.Name != nil {
+				pkg = i.Name.Name
+			}
+		}
+	}
+	if pkg == "." || pkg == "" && !own && !inNode {
+		if pkg == "." {
+			return nil, fmt.Errorf("%s imports the steps without a name", name)
+		}
+		return nil, nil
+	}
+	var users []string
+	for _, d := range f.Decls {
+		in := "a declaration"
+		if fn, ok := d.(*ast.FuncDecl); ok {
+			in = fn.Name.Name
+			if own && fn.Name.IsExported() && mentionsNode(fn) {
+				users = append(users, name+" "+in+": gives a Node away")
+			}
+		}
+		if own {
+			continue
+		}
+		add := func(what string) { users = append(users, name+" "+in+": "+what) }
+		ast.Inspect(d, func(x ast.Node) bool {
+			s, ok := x.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			from := ""
+			switch x := s.X.(type) {
+			case *ast.Ident:
+				from = x.Name
+			case *ast.SelectorExpr:
+				from = x.Sel.Name
+			}
+			switch what := s.Sel.Name; {
+			case from == pkg && pkg != "" && slices.Contains([]string{"NewDoor", "Door", "OpenStore", "Look"}, what):
+				if what != "Door" || in != "a declaration" { // the field of a node
+					add("participant." + what)
+				}
+			case !inNode:
+			case from == "door":
+				add("door." + what)
+				return false
+			case what == "door", what == "installChanging", what == "replaceLocked":
+				add(what)
+			case what == "before" && (from == "r" || from == "repl") && !strings.HasSuffix(name, "/client_checkpoint_streams.go"): // where r is a reader
+				add("before of " + from)
+			case what == "Install" && (from == "auth" || from == "repl"):
+				add("Install of " + from)
+			}
+			return true
+		})
+	}
+	return users, nil
+}
+
+func mentionsNode(fn *ast.FuncDecl) (found bool) {
+	look := func(l *ast.FieldList) {
+		if l != nil {
+			ast.Inspect(l, func(x ast.Node) bool {
+				if i, ok := x.(*ast.Ident); ok && i.Name == "Node" {
+					found = true
+				}
+				_, selected := x.(*ast.SelectorExpr) // the Node of another package
+				return !selected
+			})
+		}
+	}
+	look(fn.Recv)
+	look(fn.Type.Results)
+	return found
+}

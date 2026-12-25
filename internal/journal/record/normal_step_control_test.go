@@ -488,7 +488,7 @@ func TestCheckStepReply(t *testing.T) {
 // A verdict of a later version is PERSON with an unknown reason, whatever its number, and a
 // later reason of a known verdict keeps its number and is not known.
 func TestStepRefusalOfALaterVersion(t *testing.T) {
-	reasons := map[uint8]uint16{StepBusy: 0, StepNotYet: 4, StepNever: 10, StepPerson: 12, StepOtherLaunch: 0}
+	reasons := map[uint8]uint16{StepBusy: 0, StepNotYet: 4, StepNever: 10, StepPerson: 13, StepOtherLaunch: 0}
 	for verdict := range 256 {
 		for reason := range uint16(20) {
 			r := StepRefusal{Verdict: uint8(verdict), Reason: reason}

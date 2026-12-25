@@ -384,7 +384,7 @@ func TestHeldNodeNamesItsFrames(t *testing.T) {
 			h.held(n, HeldClosed, FloorComplete)
 			result := func(step uint16) participant.Result {
 				t.Helper()
-				r, err := h.steps(n).Handle(t.Context(), h.ask(n, step))
+				r, err := h.steps(n).Ask(t.Context(), h.ask(n, step))
 				if err != nil {
 					t.Fatalf("step %d: %v", step, err)
 				}

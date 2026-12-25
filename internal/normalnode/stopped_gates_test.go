@@ -18,7 +18,7 @@ func answered(t *testing.T, step uint16) *heldNode {
 	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
 	h.grants.say(errAway)
 	n := h.start()
-	if _, err := h.steps(n).Handle(t.Context(), h.ask(n, step)); err != nil {
+	if _, err := h.steps(n).Ask(t.Context(), h.ask(n, step)); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := n.InstallAuthority(); ok || !errors.Is(err, participant.ErrGatesStopped) {
@@ -29,6 +29,16 @@ func answered(t *testing.T, step uint16) *heldNode {
 	}
 	h.grants.say(nil)
 	return h
+}
+
+// answers is the number of stored answers on the disk.
+func (h *heldNode) answers() int {
+	h.t.Helper()
+	files, err := filepath.Glob(filepath.Join(h.cfg.ControlDir, participant.Directory, "*", "*", "*"))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return len(files)
 }
 
 func (h *heldNode) answerFile(step string) string {

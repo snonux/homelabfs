@@ -66,6 +66,9 @@ type EmergencyBoot struct {
 	Authorizer func(normal transport.Authorizer) (transport.Authorizer, error)
 	// Install runs after the endpoint exists and before it listens.
 	Install func(sessions EmergencySessions) error
+	// Barred tells why the gate is not in normal mode now, or nil. It never waits. Needed
+	// with ReplicationConfig.Takeover, whose session asks no Authorizer.
+	Barred func() error
 }
 
 // ErrEmergencyActive refuses a normal authority while the emergency boot
@@ -100,6 +103,7 @@ type Node struct {
 	formationMu sync.Mutex // serializes the formation steps (W1)
 
 	emergencyActive bool                 // EmergencyBoot.Active: no normal authority
+	emergencyBarred func() error         // EmergencyBoot.Barred, or nil without the gate
 	authorizer      transport.Authorizer // what the endpoint was built with
 
 	installMu     sync.Mutex // serializes InstallAuthority
@@ -141,13 +145,13 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 	n := &Node{lifetime: lifetime}
 	var boot *EmergencyBoot
 	if cfg.Emergency != nil {
-		if boot, err = cfg.Emergency(ctx, lifetime.Identity()); err == nil && (boot == nil || boot.Authorizer == nil || boot.Install == nil || !cfg.Transport.Normal) {
+		if boot, err = cfg.Emergency(ctx, lifetime.Identity()); err == nil && (boot == nil || boot.Authorizer == nil || boot.Install == nil || !cfg.Transport.Normal || boot.Barred == nil && cfg.Replication.Takeover != nil) {
 			err = fmt.Errorf("the emergency boot gate needs a normal endpoint and a complete decision")
 		}
 		if err != nil {
 			return nil, errors.Join(err, n.Close())
 		}
-		n.emergencyActive = boot.Active
+		n.emergencyActive, n.emergencyBarred = boot.Active, boot.Barred
 	}
 	if err = n.startReplication(ctx, cfg.Replication, registry.Cluster(), cfg.ControlDir); err != nil {
 		return nil, errors.Join(err, n.Close())
@@ -230,7 +234,7 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 		return fmt.Errorf("replication enabled without an authority file")
 	}
 	n.authorityFile = c.AuthorityFile
-	n.answered.controlDir, r.stopped = controlDir, n.refuseStoppedGates
+	n.answered.controlDir, r.before = controlDir, n.beforeInstall
 	if err := n.takeJournal(c.Client); err != nil {
 		return err
 	}
