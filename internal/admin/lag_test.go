@@ -2,6 +2,8 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -109,4 +111,32 @@ func encodeResponse(t *testing.T, r Response) (string, error) {
 	var b strings.Builder
 	err := writeFrame(&b, r)
 	return b.String(), err
+}
+
+// The marked journals (task cl5) come through the socket as they are, and a reply without one
+// has none of their names.
+func TestReplicationLagMarkedJournals(t *testing.T) {
+	marked := []MarkedJournal{{StreamOrigin: "o", StreamJournal: "j", Mark: "short", When: "2026-12-25T00:00:00Z", Why: "w", EndsAt: 4}, {StreamOrigin: "o", StreamJournal: "k", Mark: "loss", When: "t", Why: "v"}}
+	for _, with := range []bool{false, true} {
+		c := testConfig(t)
+		c.ReplicationLag = func(context.Context) (ReplicationLag, error) {
+			l := ReplicationLag{Enabled: true, Disconnected: []string{}, Entries: []LagEntry{}}
+			if with {
+				l.Marked, l.MarkedOmitted, l.MarkedUnread = marked, 2, "u"
+			}
+			return l, nil
+		}
+		testServer(t, c)
+		response, err := call(t, c, Request{Operation: "replication-lag"})
+		if err != nil || response.ReplicationLag == nil {
+			t.Fatalf("%+v %v", response, err)
+		}
+		raw, err := json.Marshal(response)
+		if err != nil || strings.Contains(string(raw), "marked_journals") != with {
+			t.Fatalf("%s %v", raw, err)
+		}
+		if l := response.ReplicationLag; with && (!slices.Equal(l.Marked, marked) || l.MarkedOmitted != 2 || l.MarkedUnread != "u") {
+			t.Fatalf("%+v", l)
+		}
+	}
 }
