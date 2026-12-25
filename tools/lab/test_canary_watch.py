@@ -353,7 +353,7 @@ class NotKnown(Played):
                 self.assertHarmless()
 
     def test_the_hosts_memory_that_cannot_be_read(self):
-        """Read once a minute: the look at 60 s finds it unreadable, the one at 120 s readable again."""
+        """Read once a minute, at 60 s unreadable; asked again at every look, at 110 s readable again."""
         host = ('free_bytes', 'inactive_bytes', 'laundry_bytes', 'swap_out_pages')
         for what, breaks, cures, nulls in (
                 ('swapinfo fails', 'touch "$FAKE/swapinfo-fails"', '/bin/rm "$FAKE/swapinfo-fails"', ('swap_bytes', 'swap_total_bytes')),
@@ -369,8 +369,8 @@ class NotKnown(Played):
                 self.at(110, cures)
                 self.watch(150)
                 beats = self.beats()
-                self.assertEqual([b for b in beats if 60 <= b < 120], [], beats)
-                self.assertEqual(len([b for b in beats if b < 60 or b >= 120]), 10, beats)
+                # A hanging swapinfo takes its 30 s at the looks of 60 and 100 s: the next good look is at 140 s.
+                self.assertEqual(beats, [0, 10, 20, 30, 40, 50] + ([140, 150] if 'hangs' in what else [110, 120, 130, 140, 150]))
                 bad = [r for r in self.rows() if not r['heartbeat']]
                 self.assertEqual(sorted(k for k, v in bad[0].items() if v is None), sorted(nulls))
                 self.assertEqual((self.fails(), self.ended()), ([], ''))

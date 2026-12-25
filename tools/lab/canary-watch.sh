@@ -210,30 +210,38 @@ look_history() {
 	return 0
 }
 
-# look_host: f3's own memory, once a minute. SWAP and SWAP_TOTAL (bytes, all
-# devices), SWAP_OUT (pages swapped out since the last minute; 0 at the
+# look_host DUE: f3's own memory, once a minute (DUE 1); what could not be
+# read is asked again at the next look. SWAP and SWAP_TOTAL (bytes, all
+# devices), SWAP_OUT (pages swapped out since the last reading; 0 at the
 # first), FREE, INACTIVE and LAUNDRY (bytes); null what could not be read.
+look_host() {
+	if [ "$1" = 1 ] || [ "$SWAP" = null ] || [ "$SWAP_TOTAL" = null ]; then look_swap; fi
+	if [ "$1" = 1 ] || [ "$FREE" = null ]; then look_vm; fi
+}
 # swapinfo's answer must begin with its header line and hold numbers only: a
 # host without swap has the header alone (0 of 0), any other text is not known.
-# STEADY counts the minutes in a row with pages going out and little free.
-look_host() {
-	SWAP=null SWAP_TOTAL=null SWAP_OUT=null FREE=null INACTIVE=null LAUNDRY=null
-	if sw=$(timeout "$ASK_S" swapinfo -k 2>/dev/null); then
-		# shellcheck disable=SC2046
-		set -- $(printf '%s\n' "$sw" | awk 'NR == 1 && $2 != "1K-blocks" {bad = 1}
-			NR > 1 && $1 != "Total" {if ($2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+$/) bad = 1; t += $2; u += $3}
-			END {if (bad || NR < 1) print "- -"; else printf "%d %d\n", t, u}')
-		SWAP_TOTAL=$(kib "${1-}") SWAP=$(kib "${2-}")
-	fi
+look_swap() {
+	SWAP=null SWAP_TOTAL=null
+	sw=$(timeout "$ASK_S" swapinfo -k 2>/dev/null) || return 0
+	# shellcheck disable=SC2046
+	set -- $(printf '%s\n' "$sw" | awk 'NR == 1 && $2 != "1K-blocks" {bad = 1}
+		NR > 1 && $1 != "Total" {if ($2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+$/) bad = 1; t += $2; u += $3}
+		END {if (bad || NR < 1) print "- -"; else printf "%d %d\n", t, u}')
+	SWAP_TOTAL=$(kib "${1-}") SWAP=$(kib "${2-}")
+}
+# STEADY counts the readings in a row with pages going out and little free;
+# a reading that fails begins the count anew.
+look_vm() {
+	SWAP_OUT=null FREE=null INACTIVE=null LAUNDRY=null steady=$STEADY STEADY=0
 	vm=$(sysctl -n vm.stats.vm.v_swappgsout vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count vm.stats.vm.v_laundry_count hw.pagesize 2>/dev/null) || vm=''
 	# shellcheck disable=SC2086
 	set -- $vm
-	[ $# = 5 ] || { STEADY=0; return 0; }
-	for v; do number "$v" || { STEADY=0; return 0; }; done
+	[ $# = 5 ] || return 0
+	for v; do number "$v" || return 0; done
 	FREE=$(($2 * $5)) INACTIVE=$(($3 * $5)) LAUNDRY=$(($4 * $5)) SWAP_OUT=0
 	if [ -n "$OUT_LAST" ] && [ "$1" -ge "$OUT_LAST" ]; then SWAP_OUT=$(($1 - OUT_LAST)); fi
 	OUT_LAST=$1
-	if [ "$SWAP_OUT" -gt 0 ] && [ "$FREE" -lt "$LOW_FREE" ]; then STEADY=$((STEADY + 1)); else STEADY=0; fi
+	if [ "$SWAP_OUT" -gt 0 ] && [ "$FREE" -lt "$LOW_FREE" ]; then STEADY=$((steady + 1)); fi
 }
 
 look_dataset() {
@@ -370,7 +378,7 @@ tick() {
 	look_daemon
 	look_history
 	look_dataset
-	[ "$due" = 0 ] || look_host
+	look_host "$due"
 	judge "$t" "$m" "$jump"
 	# A line every minute, and at every look whose heartbeat is not the last look's.
 	if [ "$due" = 1 ] || [ "$good" != "$GOOD_LAST" ]; then
@@ -397,7 +405,7 @@ run() {
 	trap 'rm -f "$W/lock/owner"; rmdir "$W/lock" 2>/dev/null; exit 0' TERM INT
 	m=$(mono) t=$(now)
 	[ -n "$m" ] || note "the time since boot cannot be read: no heartbeat"
-	OUT_LAST='' STEADY=0
+	OUT_LAST='' STEADY=0 SWAP=null SWAP_TOTAL=null FREE=null
 	T_LAST=$t M_LAST=$m M_BEAT=${m:-0} GAP_SAID='' GOOD_LAST='' M_MINUTE=$((${m:-0} + MINUTE_S)) M_END=$((${m:-0} + END - t))
 	note "watcher $$ started: end $END, dataset $DATASET"
 	while tick; do sleep "$TICK_S"; done
