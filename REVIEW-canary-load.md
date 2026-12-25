@@ -46,7 +46,7 @@ then refuses for ever ("this run's smoke did not pass"), and `smoke` is made onc
 `RESULT FAIL AT smoke` after about half an hour, and the VMs must go back to their snapshots.
 It came with `f1416a2b`, which `yk5-run-sheet` at `63489c9d` holds. The author's own
 `test_canary_loadsteps.Smoke.test_the_list_then_watch` is red with it.
-**Already cured on `canary-load-steps` at `4171d580`** (`local rc=0 down=0`), but not on `yk5-run-sheet`.
+**Cured on `yk5-run-sheet` since `4a38de64`** (`local rc=0 down=0`); an older head must not be used.
 *Correction: the first version of this note said that `4171d580` still had it. That was wrong.*
 
 **A2, due before the rehearsal: install `socat` on the Rocky VM.** `prep-net` proves its own filter with `socat`
@@ -60,7 +60,9 @@ hosts and never remove it (it is the parent of every run's folder). `cleanup` co
 not there: `f3: > hfs-nfs7-keep`, `rocky: > hfs-nfs7-keep`, then `RESULT STOP cleanup: the hosts are not as before prepare`, status 1, and
 again so each time. **Seen in the real VMs.** So a rehearsal that goes well for two hours ends with `RESULT FAIL AT cleanup`, and
 so would the 24 hours. The played hosts of the tests have the folder already.
-Tonight, before the snapshots, as root on **both** VMs: `mkdir -m 700 /var/tmp/hfs-nfs7-keep` (f3's by `doas`). The cure: the page names it
-and `check` wants it, or the state leaves this one empty parent out.
-
-Due before the rehearsal, for A1: merge `canary-load-steps` at `4171d580` or later into `yk5-run-sheet`, and run it from there.
+*Correction: the first version of this point said to make the folder before the snapshots. That is wrong: `canary-rehearse.sh`
+itself refuses such VMs ("something of an earlier rehearsal is left").* So its look forbids what its good end needs, and a cure
+is due. Tonight without one: start the script, and as soon as it says `run canary-... in ...`, before its step `state`, in a
+second terminal, with the logins of the hosts file: `doas mkdir -m 700 /var/tmp/hfs-nfs7-keep` on the FreeBSD VM and `mkdir -m 700 /var/tmp/hfs-nfs7-keep` on Rocky.
+A run that does so is on its way here. The cure: the state leaves this one empty parent out, or `prepare` makes it before it reads `before`;
+and the look passes over it when it is empty.
