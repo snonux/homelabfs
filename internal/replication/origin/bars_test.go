@@ -64,3 +64,51 @@ func TestTheEndOfAnOldSessionBarsNothing(t *testing.T) {
 		t.Fatal(st.State, err)
 	}
 }
+
+// C74 (finding 73): the return takes the right as every step does, so either it is over before the
+// takeover step has drained the right, or it does not happen. An origin that keeps its operations
+// over a session has one in doubt then, and declines it no more.
+func TestASessionThatReturnsTakesTheRight(t *testing.T) {
+	w := newWorld(t)
+	w.o.cfg.Resume = true
+	right := &countedRight{stopped: make(chan struct{})}
+	w.o.cfg.Right = right
+	w.staged(0xad, 1)
+	w.o.Away(w.o.cfg.Session)
+	before := right.taken
+	if err := w.o.Return(uid(0xc1), w.cut()); err != nil || right.taken != before+1 || right.held != 0 {
+		t.Fatalf("%v, taken %d times, %d held", err, right.taken-before, right.held)
+	}
+	w.o.Away(uid(0xc1))
+	close(right.stopped)
+	right.gone = errStop
+	for range 2 {
+		if err := w.o.Return(uid(0xc2), w.cut()); !errors.Is(err, ErrStopped) || w.o.cfg.Session != uid(0xc1) || right.held != 0 {
+			t.Fatalf("%v, session %v, %d held", err, w.o.cfg.Session, right.held)
+		}
+		if _, err := w.o.Cancel(ctx, uid(0xad)); !errors.Is(err, ErrAway) || len(w.source.frames) != 1 {
+			t.Fatalf("%v, %d frames", err, len(w.source.frames))
+		}
+	}
+	if err := w.o.Blocked(); !errors.Is(err, ErrStopped) {
+		t.Fatal(err) // the status says the stop, not a session that could come back
+	}
+}
+
+// countedRight counts who has it.
+type countedRight struct {
+	stopped     chan struct{}
+	gone        error
+	taken, held int
+}
+
+func (r *countedRight) Admit() (func(), error) {
+	if r.gone != nil {
+		return nil, r.gone
+	}
+	r.taken++
+	r.held++
+	return func() { r.held-- }, nil
+}
+
+func (r *countedRight) Stopped() <-chan struct{} { return r.stopped }
