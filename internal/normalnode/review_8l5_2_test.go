@@ -69,8 +69,10 @@ func TestReview2AnEmptyCopyConfirmsNothing(t *testing.T) {
 	leftBefore := rc.JournalsLeft(s.Volume).Streams
 
 	free(1 << 40)
-	if !rc.roomAgain(t.Context(), rc.current(), s) || !rc.roomAgain(t.Context(), rc.current(), s) {
-		t.Fatal("with room the copy is not opened")
+	for range 2 { // the second time it is open already
+		if !rc.roomAgain(t.Context(), rc.current(), s) {
+			t.Fatal("with room the copy is not opened")
+		}
 	}
 	st := rcv.Status(s)
 	if st.State != receiver.StateOK || st.Through != 0 || st.CheckpointThrough != 0 || !st.Pending {
