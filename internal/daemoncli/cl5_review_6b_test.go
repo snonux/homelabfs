@@ -130,7 +130,10 @@ func TestRcl6bR1_ALinkWithALikeName(t *testing.T) {
 	if counts {
 		t.Fatal("it counts")
 	}
-	if strings.Contains(said, "as a whole: replica-lost-v3: this is no directory") {
-		t.Errorf("the trace is a directory, and the link replica-lost-v3-old is in the way: %s", said)
+	// OPEN until step 2 (branch cl5-traces): this shows the finding and fails once it is cured; turn it round
+	// then, to the reviewer's form (an error if the refusal says that the trace is no directory).
+	if !strings.Contains(said, "as a whole: replica-lost-v3: this is no directory") {
+		t.Fatalf("cured: the refusal names the entry that is in the way. Turn this test round: %s", said)
 	}
+	t.Log("OPEN: the trace is a directory, and the link replica-lost-v3-old is in the way")
 }

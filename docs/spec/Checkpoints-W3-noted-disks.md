@@ -23,7 +23,13 @@ means "I never had it".
 - **The trace.** Before a daemon takes a frame for a copy after a loss or in a doubt, and
   before `--mark-lost` writes anything else, `replica-lost-v3` is made and synced into the
   journal root. Nothing ever removes it. So it is there from the first durable change of
-  any noting, whatever a power cut or a later loss leaves of the notes below it.
+  any noting, whatever a power cut or a later loss leaves of the notes below it. That is
+  what the receiver does where it sees a loss. Three places see damage and do not come
+  there, and after one failed noting the other copies go on: case 2 of
+  [the loss without a trace](#the-loss-without-a-trace) is right, and it is open (Q1, Q2,
+  Q6; task `cl5-traces`). Also open (Q7): with a trace on the origin the plan refuses
+  before it prints the `journal-witness` line, so the operator is not told again to ask
+  the other nodes, of which one may have the frame.
 - **What goes out with this rule** (it was on `cl5-l1` only, never on `main`): the proof
   that a copy is younger than a noting, the list `noted-own`, the start that finished a
   noting, and the order of notes that the list needed. Each look of the review found one
@@ -48,12 +54,12 @@ origin or as a witness.
 
 | # | In the journal root | Scan | Start | Mark | Repair |
 |---|---|---|---|---|---|
-| 1 | no `replica-lost-v3` | no trace | nothing; a loss or doubt makes row 2 before a frame is taken | makes row 2, notes, then the mark | **counts** |
+| 1 | no `replica-lost-v3` | no trace | nothing; a loss or doubt that the receiver sees makes row 2 before a frame is taken (not every one is seen: case 2 below) | makes row 2, notes, then the mark | **counts** |
 | 2 | the directory, empty (a noting cut after its first step; every note lost later) | trace | nothing | notes, then the mark | refuses for good |
 | 3 | notes of some journals, whole, as a temporary file only, or as an empty directory | trace (and `lost` for the journal in question) | nothing; the next loss or doubt notes the rest | notes the rest, then the mark | refuses for good |
 | 4 | notes and a whole mark | trace, `marked` | nothing | says that it is marked | refuses for good |
 | 5 | a mark that cannot be read | the disk cannot be read | nothing | refuses | refuses, by the file's name: move it away, keep it, mark again; row 3 after that |
-| 6 | a file where a note's directory belongs, or any other file that is no note | the disk cannot be read | a noting fails, no copy takes a frame, and the error says what to do (P2) | refuses with the same words | refuses, by the file's name |
+| 6 | a file where a note's directory belongs, or any other file that is no note | the disk cannot be read | a noting fails, the copy that lost takes no frame (the others do after a failed noting of a loss: Q2, case 2 below), and the error says what to do (P2) | refuses with the same words | refuses, by the file's name |
 | 7 | `replica-lost-v3` is a file or anything else that is no directory | the disk cannot be read (Q4) | as 6, and the error says not to move it away alone | as 6 | refuses, by its name: move it away, keep it, and put an empty directory in its place, which is row 2 |
 
 What else lies on the disk (own journals, copies, whole, older, half or missing; one loss

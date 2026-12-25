@@ -328,9 +328,9 @@ as a witness (`TestRway1cShortForGood`). The mark records that (until 2026-12-25
   them again without a note. So a copy without a note on a marked disk need not be of a journal that began after the mark, and nothing on that disk tells the two apart.
   A disk with a mark, whatever its journals hold now (K5), is therefore **no witness for any journal of another node**, with or without a copy: those repairs
   refuse, and the refusal says that there is no way out. *Not built:* a mark that carries what every other disk held when it was made could prove which journals are younger.
-- **A journal that is shorter than its mark** lost more and refuses, until it is marked again. Every journal with a note stays as it is for good.
+- **A journal that is shorter than its mark** lost more and refuses, as every journal of a marked disk does; marking it again changes the record and opens nothing. Every journal with a note stays as it is for good.
 
-**Defaults taken** (2026-12-25): the mark is made by hand; a daemon that marks at its open is not built. Two marked nodes are no witnesses for each other, so then no journal of theirs is repaired. Tests: `TestCl5*`, `TestRcl5*`, and all orders of loss, mark, start, catching up, second mark and repair in `TestCl5K1AllOrders`.
+**Defaults taken** (2026-12-25): the mark is made by hand; a daemon that marks at its open is not built. One marked node is enough: it is no witness for any node, so no journal of the cluster is repaired. Tests: `TestCl5*`, `TestRcl5*`, and all orders of loss, mark, start, catching up, second mark and repair in `TestCl5K1AllOrders`.
 
 ### A disk with the trace of a loss is no witness
 
@@ -338,7 +338,7 @@ as a witness (`TestRway1cShortForGood`). The mark records that (until 2026-12-25
 
 - **The trace** is that directory. A daemon makes it durable before it notes anything and before a copy takes a frame after a loss or in a doubt; in a doubt each copy that is opened later repeats the noting first (N2). The mark makes it first too. `journal-witness` gives it as `trace` (format 8; a build before it refuses that witness, and its own witness is refused, since its silence would read as a disk that lost nothing).
 - **A disk with the trace** is refused, as the origin and as a witness, with a copy or without, marked or not, and for every journal: the proof by a younger copy, the list `noted-own` and the start that finished a noting are not built any more. The refusal says what a person does: nothing to the journal, the cut end stays; a way to make such a node count again (a new data directory) is not built. So the mark of [an own journal that is short](#an-own-journal-that-is-short) opens no repair any more, also not of that node's later journals; it is a record.
-- **A noting that cannot be written** (P2) says what a person does: make room, or stop the node, move what lies in the way out of the journal root, keep it, and start again.
+- **A noting that cannot be written** (P2) says what a person does: make room, or stop the node, move what lies in the way below `replica-lost-v3` out of the journal root, keep it, and start again. If `replica-lost-v3` itself is no directory, it is never only moved away, which would make a disk that looks as if it never lost anything: an empty directory of that name is put in its place (Q4).
 - **The price.** Also a doubt with nothing lost ends that node's part in every repair (`TestRway1bCostOfOneFailedRead`).
 - **Not covered:** a loss that left no trace, in the five cases that the part names for the owner.
 
