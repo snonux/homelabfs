@@ -91,46 +91,75 @@ func TestReviewT66i2bAnOpeningIsToldAsLongAsItLasts(t *testing.T) {
 	}
 }
 
-// Finding 76. The end of the daemon is bounded beside a step at a disk that hangs, but not beside the write
-// of the startup floor or an install at that very disk: those are the dial loop's, no step runs, and the end
-// waits for that loop without a limit. A read of etcd without an end stands for that write here.
-func TestReviewT66i2bShowsAnEndThatWaitsForTheDialLoop(t *testing.T) {
-	s := newServeCluster(t)
-	opts, grants := takeoverOptions(), &hungGrants{inside: make(chan struct{}, 1), let: make(chan struct{})}
-	opts.assemble = func(_ Config, _ *vfs.OS, r *normalnode.ReplicationConfig) { r.Promises.Grants = grants }
-	takeoverKeys(t, newEtcdPKI(t), closedEndpoint(t))(&s.configs[0])
-	writeAllOrigin(t, configName(s.configs[0]), s.configs[0])
-	c, err := loadConfig(t.Context(), configName(s.configs[0]))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	serve, err := startReplicationServe(ctx, c, slog.New(slog.DiscardHandler), opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.serves[0] = serve
-	grants.hang.Store(true)
-	soloAuthority(t, s, 0)
-	done := make(chan error, 1)
-	go func() { done <- serve.run(ctx) }()
-	<-grants.inside
-	cancel()
-	ask := opts.timeout * 2 / 3
-	select {
-	case err := <-done:
-		t.Fatalf("CURED? the daemon ended: %v; turn this test round", err)
-	case <-time.After(2 * ask):
-	}
-	grants.hang.Store(false)
-	close(grants.let)
-	select {
-	case err := <-done:
+// Finding 76, cured (C78). The end of the daemon is bounded beside a write of its own at a disk that hangs too:
+// that of the startup floor or an install, which are the dial loop's, or of the start. No step runs then. It
+// closes nothing, and the log names what hangs. A read of etcd without an end stands for that write here.
+func TestReviewT66i2bAnEndThatDoesNotWaitForTheDialLoop(t *testing.T) {
+	for _, atStart := range []bool{false, true} {
+		s := newServeCluster(t)
+		opts, grants := takeoverOptions(), &hungGrants{inside: make(chan struct{}, 1), let: make(chan struct{})}
+		opts.assemble = func(_ Config, _ *vfs.OS, r *normalnode.ReplicationConfig) { r.Promises.Grants = grants }
+		takeoverKeys(t, newEtcdPKI(t), closedEndpoint(t))(&s.configs[0])
+		writeAllOrigin(t, configName(s.configs[0]), s.configs[0])
+		c, err := loadConfig(t.Context(), configName(s.configs[0]))
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(time.Minute):
-		t.Fatal("the daemon does not end")
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var serve *replicationServe
+		start := func() {
+			if serve, err = startReplicationServe(t.Context(), c, slog.New(slog.DiscardHandler), opts); err != nil {
+				t.Fatal(err)
+			}
+			s.serves[0] = serve
+		}
+		if start(); atStart { // the next start finds the authority, and hangs before there is a node
+			soloAuthority(t, s, 0)
+			if err := serve.closeJournal(errors.Join(serve.admin.close(), serve.node.Close())); err != nil {
+				t.Fatal(err)
+			}
+			s.serves[0] = nil
+		}
+		grants.hang.Store(true)
+		var says syncBuffer
+		log := slog.New(slog.NewTextHandler(&says, nil))
+		done, names := make(chan error, 1), "the startup floor of authority"
+		if atStart {
+			names = "the start"
+			go func() { done <- serveUntil(ctx, c, log, opts) }()
+		} else {
+			serve.log = log
+			soloAuthority(t, s, 0)
+			go func() { done <- serve.run(ctx) }()
+		}
+		<-grants.inside
+		began := time.Now()
+		cancel()
+		select {
+		case err = <-done:
+		case <-time.After(time.Minute):
+			t.Fatal("the daemon does not end")
+		}
+		if took := time.Since(began); !errors.Is(err, normalnode.ErrOwnWork) || took < opts.timeout*2/3 {
+			t.Fatalf("after %v: %v", took, err)
+		}
+		if log := says.String(); !strings.Contains(log, names) || !strings.Contains(log, "without closing anything") {
+			t.Fatalf("%q is not named: %s", names, log)
+		}
+		if atStart {
+			if _, err := startReplicationServe(t.Context(), c, slog.New(slog.DiscardHandler), opts); err == nil {
+				t.Fatal("something was closed under the start")
+			}
+		} else if _, err := serve.journal.Space(t.Context()); err != nil || notInstalled(t, s.configs[0]) == nil {
+			t.Fatalf("the journals or the socket are closed: %v", err)
+		}
+		grants.hang.Store(false)
+		close(grants.let)
+		if !atStart {
+			if err := serve.closeJournal(errors.Join(serve.admin.close(), serve.node.Close())); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }

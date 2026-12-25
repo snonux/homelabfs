@@ -109,6 +109,7 @@ type takeoverStart struct {
 	held  Held
 	known record.Hash
 	about record.NormalAuthority   // the last one that this node tried to install
+	at    string                   // what installOrHold does now, for the end of the daemon
 	etcd  map[record.UUID]etcdSays // of the attempts that are shown (readAttempts)
 
 	started time.Time
@@ -169,6 +170,47 @@ func (n *Node) EndSteps() error {
 	return nil
 }
 
+// ErrOwnWork: this node was still at its startup floor or an install, a whole ask after its end began. As
+// beside a step that hangs, nothing may be closed.
+var ErrOwnWork = errors.New("normalnode: the node does not end what it does itself")
+
+// EndInstalls comes after EndSteps, and before anything is closed. It waits until over is closed, which says
+// that nobody calls InstallAuthority any more. With takeover it does so no longer than one ask after since,
+// the begin of the end: then it is an ErrOwnWork, and the caller ends the process as it is (C78).
+func (n *Node) EndInstalls(over <-chan struct{}, since time.Time) error {
+	if n.takeover == nil {
+		<-over
+		return nil
+	}
+	t := time.NewTimer(time.Until(since.Add(n.askTime)))
+	defer t.Stop()
+	select {
+	case <-over:
+		return nil
+	case <-t.C:
+	}
+	select {
+	case <-over:
+		return nil
+	default:
+	}
+	n.takeover.mu.Lock()
+	defer n.takeover.mu.Unlock()
+	at := n.takeover.at
+	if at == "" {
+		at = "its loop, at no install"
+	}
+	return fmt.Errorf("%w: %s. Nothing is closed", ErrOwnWork, at)
+}
+
+func (t *takeoverStart) isAt(what string, authority record.Hash) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.at = what; what != "" {
+		t.at = fmt.Sprintf("%s of authority %x", what, authority[:8])
+	}
+}
+
 // installOrHold installs authority or tells why not. held means that the node runs on
 // without it; the caller tries again. The disk is looked at first and etcd last, but a node
 // that the first two hold completes its startup floor too: only then can it take a promise.
@@ -179,9 +221,12 @@ func (n *Node) installOrHold(ctx context.Context, authority record.NormalAuthori
 		return false, err
 	}
 	t.trying(authority)
+	defer t.isAt("", by)
+	t.isAt("the look at the journals before an install", by)
 	data, shut, gates := n.refuseEarlierData(ctx, authority), n.promises.Shut(authority), n.refuseStoppedGates(ctx, authority)
 	installs := data == nil && gates == nil && shut == nil && t.floor == nil // then the grant has to be a fresh one
 	if installs || !time.Now().Before(t.next) {
+		t.isAt("the startup floor", by)
 		t.floor = n.completeFloor(ctx, authority)
 		shut = n.promises.Shut(authority)
 	}
@@ -203,6 +248,7 @@ func (n *Node) installOrHold(ctx context.Context, authority record.NormalAuthori
 		t.door.GiveUp(by) // refused before it came to the door (C69)
 	}
 	if err == nil {
+		t.isAt("the install", by)
 		if err = n.repl.Install(authority); err == nil {
 			return false, nil
 		}

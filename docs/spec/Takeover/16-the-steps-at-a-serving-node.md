@@ -28,6 +28,8 @@ A controller sends `D3`, `D4`, `C1` or `C2` ([kind 49](12-participant-messages.m
 4. **Until the step has ended it keeps the place and the door.** Others get `BUSY` and no install gets in, also when the asker was told `NOT_YET(work)` long ago. Two steps never run at once, and no install passes one that runs. If the answer is complete when the disk returns, it is stored, and the repeat gets it.
 5. **What was stopped stays stopped,** whatever the asker was told.
 6. **The end of the daemon** shuts the door first and for good. A step that runs is told that its time is over, and the daemon waits for it before it closes the roles, the journals and the stores that the step uses. **It waits no longer than the time of one ask** (C68). A step that still runs then is at a disk that hangs: the daemon says so in its log, with the attempt and the step, and ends the process without closing anything. It does not wait for its other loops first, as the one that installs may be behind that step. That is a crash, and each step is built for one. Else *restart this daemon*, which is what the status says of a bad disk, could not be done.
+   **The same limit holds for what the node writes itself** (C78): its startup floor and an install, at its start as well, of which the loop waited without an end before (finding 76). It counts from the same moment, so with a step before it both together have 20 s. The log then names the startup floor or the install and its authority, or the start. Nothing is closed under it. A floor is one file that is there or is not. The loop installs only at a node without an authority, and until that is through nobody was admitted or answered; a journal that it has begun is read by the next start as after any crash.
+   **What has no limit is the closing itself:** of sockets, roles, journals and stores, after all that has ended. A limit there would leave something half closed under a writer. If the last sync of a journal hangs in it, the log has no word of it, and a person has to kill **this daemon**, no guest and no host. That is safe for the same reason: it is a crash. A process whose call is stuck in the kernel goes only when the disk returns, whoever ends it.
 
 **The client of etcd** is shared by the startup floor, the status and the askers. Before slice 6i-2a a failed read waited until all others had ended before it got a new client, and held up everybody who came after it (finding 42). Now:
 
@@ -100,6 +102,7 @@ Two texts have to stand before 6i is merged, and they do: [no older build](12-pa
 | C75 | **Text:** part 14 also names the open after an uncertain rename of the pointer | [point 7](14-the-rights-of-a-serving-node.md#the-sequencers-gate) | text, now |
 | C76 | An opening of the client that hangs is told by each read that fails, as long as it lasts | [An ask and its time](#an-ask-and-its-time) | 6i-2b |
 | C77 | A step has its own copy of the request | [there](#an-ask-and-its-time), point 3 | 6i-3, a commit of its own |
+| C78 | The end of the daemon has a limit beside a hanging write of its own too | [there](#an-ask-and-its-time), point 6; [part 15](15-the-status-of-a-takeover.md#why-a-node-holds) | 6i-3, a commit of its own |
 
 ## The cut
 
