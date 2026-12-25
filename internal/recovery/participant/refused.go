@@ -110,7 +110,7 @@ func named(err error) (verdict uint8, reason uint16) {
 	switch {
 	case is(ErrEmergency):
 		return person(record.StepPersonEmergency)
-	case is(ErrNoSteps):
+	case is(ErrNoSteps, ErrServed):
 		return person(record.StepPersonOther)
 	case is(ErrUncertain):
 		return person(record.StepPersonUncertain)

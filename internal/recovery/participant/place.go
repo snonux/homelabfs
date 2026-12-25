@@ -78,6 +78,13 @@ func (p *place) leave() {
 	p.since, p.step = time.Time{}, nil
 }
 
+// installs tells whether an install, or a change of the steps, has the place.
+func (p *place) installs() bool {
+	p.Lock()
+	defer p.Unlock()
+	return !p.since.IsZero() && p.step == nil
+}
+
 func (p *place) forget() {
 	p.Lock()
 	defer p.Unlock()

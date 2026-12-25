@@ -64,7 +64,7 @@ func (h *heldNode) answersOn(n *Node) *hungRoot {
 		h.t.Fatal(err)
 	}
 	n.takeover.answers = store
-	n.takeover.installed()
+	n.takeover.installed(record.Hash{})
 	if err := n.knowClosure(h.auth); err != nil {
 		h.t.Fatal(err)
 	}

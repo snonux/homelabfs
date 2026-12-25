@@ -51,14 +51,17 @@ func (g *answeredGates) held(ctx context.Context, cluster, node record.UUID, aut
 
 // beforeInstall comes before every change of the authority, whoever makes it. It shuts the
 // door to the takeover steps first and looks for a stopped gate then, so no ask is answered
-// between the look and the install (C28). done opens the door again: without steps if an
-// authority was installed.
+// between the look and the install (C28). Then it makes the steps under a, which done puts behind the door
+// if a was installed: else those of before are there again. A node that cannot say what it wrote has
+// none (speaks). If they cannot be made nothing is installed.
 //
 // It waits for no step (C69). One that runs refuses the install, which then goes before the next
 // asks (C39), but not if it has no chance anyway: it keeps nobody out for that.
 func (n *Node) beforeInstall(ctx context.Context, a record.NormalAuthority) (done func(installed bool), err error) {
 	done = func(bool) {}
-	if t := n.takeover; t != nil {
+	t := n.takeover
+	var steps record.Hash // the authority that they are under, if there are any
+	if t != nil {
 		by, err := record.NormalAuthorityHash(a)
 		if err != nil {
 			return nil, err
@@ -81,7 +84,7 @@ func (n *Node) beforeInstall(ctx context.Context, a record.NormalAuthority) (don
 		}
 		done = func(installed bool) {
 			if installed {
-				t.installed()
+				t.installed(steps)
 			}
 			reopen(installed)
 		}
@@ -90,7 +93,30 @@ func (n *Node) beforeInstall(ctx context.Context, a record.NormalAuthority) (don
 		done(false)
 		return nil, err
 	}
+	if t != nil && n.speaks() {
+		if steps, err = n.bringSteps(a); err != nil {
+			done(false)
+			return nil, fmt.Errorf("normalnode: no takeover steps for the authority to install: %w", err)
+		}
+	}
 	return done, nil
+}
+
+// bringSteps makes the steps that the install of a brings along, and tells what they are under: nothing, if
+// a gives this node no right.
+func (n *Node) bringSteps(a record.NormalAuthority) (record.Hash, error) {
+	hash, err := record.NormalAuthorityHash(a)
+	if err != nil {
+		return record.Hash{}, err
+	}
+	cfg, err := n.stepsUnder(a, hash)
+	if err == nil {
+		err = n.takeover.door.Next(cfg)
+	}
+	if err != nil || len(cfg.Closures) == 0 {
+		return record.Hash{}, err
+	}
+	return hash, nil
 }
 
 // barred tells why this node answers no takeover step now (C31): an emergency was active at
