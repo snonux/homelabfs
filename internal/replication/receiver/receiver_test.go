@@ -109,6 +109,7 @@ type lab struct {
 	step      time.Duration
 	copyLimit segment.OriginLimits
 	room      func(int, CopyFrame) bool
+	pinned    func(record.OriginStream, *segment.OriginSource, int) bool
 	cuts      func(record.OriginStream) (*record.SelectedRef, *record.SelectedRef, *record.SelectedRef)
 	loan      bool
 }
@@ -154,7 +155,7 @@ func (l *lab) open() {
 	rcv, err := Open(ctx, Config{
 		Backend: l.sim, Self: l.self, Authority: authority(), Volume: id(2),
 		Own: own, OwnStream: ownStream(), OwnLimits: l.limit, CopyLimits: l.copyLimit,
-		Cuts: l.cuts, Interval: time.Second, Now: l.now, CheckpointLoan: l.loan, Room: l.room,
+		Cuts: l.cuts, Interval: time.Second, Now: l.now, CheckpointLoan: l.loan, Room: l.room, Pinned: l.pinned,
 	})
 	if err != nil {
 		l.t.Fatal(err)
