@@ -224,6 +224,7 @@ func TestStartWithLessSpace(t *testing.T) {
 	l := openVolumeWith(t, c, nfsDefault)
 	putTailFiles(t, l, 0, files)
 	closeTrimVolume(t, l)
+	closeTrimVolume(t, swept(t, c)) // so that no start below finds a workspace to remove
 	ballast := filepath.Join(c.VolumeDir, "ballast")
 	worked, failed := 0, 0
 	for free := uint64(100 << 10); free < 3<<20; free += 400 << 10 {
@@ -253,7 +254,7 @@ func TestStartWithLessSpace(t *testing.T) {
 		if err := os.Remove(ballast); err != nil {
 			t.Fatal(err)
 		}
-		l := openVolumeWith(t, c, nfsDefault)
+		l := swept(t, c)
 		checkTailFiles(t, l, files)
 		closeTrimVolume(t, l)
 	}

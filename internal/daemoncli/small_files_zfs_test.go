@@ -210,6 +210,56 @@ func fillSmallFiles(t *testing.T, dir string, tc smallCase, settle time.Duration
 		return
 	}
 	v.report(full, v.usage(frames), started, *low)
+	v.opensOnAndOn()
+}
+
+// workspacesOf is the names of the volume's workspaces.
+func workspacesOf(t *testing.T, c Config) (ids []string) {
+	t.Helper()
+	entries, err := os.ReadDir(workspacesDir(c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			ids = append(ids, e.Name())
+		}
+	}
+	return ids
+}
+
+// opensOnAndOn starts the full volume twice more, now with remove_old_workspaces (task fl5): the
+// start that was measured had it off, so that it gave no space back. The first of these finds
+// two workspaces and room for none, so it must remove the older one and wait for its space,
+// which a snapshot does not give back. The second needs the space of what the first removed
+// beside the commands, which may still be on its way.
+func (v *smallVolume) opensOnAndOn() {
+	v.t.Helper()
+	v.c.RemoveOldWorkspaces = true
+	defer func() { v.t.Logf("%d bytes are free in the end", v.free()) }()
+	for i := range 2 {
+		begin, before := time.Now(), v.free()
+		l, err := v.tryOpen()
+		if err != nil && (v.snapshot || v.uncovered) {
+			v.t.Logf("start %d more was refused with %d bytes free before it, as a snapshot or copies allow: %v", i+1, before, err)
+			return
+		}
+		if err != nil {
+			v.t.Fatalf("start %d more on the full dataset: %v", i+1, err)
+		}
+		took := time.Since(begin)
+		l.old.work.Wait()
+		removed, kept := l.old.counts()
+		if i == 1 {
+			v.readAll(l)
+		}
+		v.close(l)
+		v.t.Logf("start %d more: %d bytes are free after its stop", i+1, v.free())
+		if removed == nil || *removed == 0 || *kept != 0 || len(workspacesOf(v.t, v.c)) != 1 {
+			v.t.Fatalf("start %d more: %v removed, %q are there", i+1, removed, workspacesOf(v.t, v.c))
+		}
+		v.t.Logf("start %d more took %v with %d bytes free before it, and %d older workspaces were removed", i+1, took.Round(time.Millisecond), before, *removed)
+	}
 }
 
 // failed tells what had no room, and shows that all data is there once there is some.

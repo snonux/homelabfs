@@ -90,6 +90,7 @@ type ReplicationConfig struct {
 	SnapshotGate  bool
 	Checkpoints   *CheckpointOptions
 	Client        *ClientOptions
+	Takeover      *TakeoverOptions
 }
 
 // Dependencies reports this node's coverage for a session with peer: the

@@ -3,6 +3,7 @@ package record
 import (
 	"bytes"
 	"reflect"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 )
@@ -71,7 +72,7 @@ type StepRefusal struct {
 	Detail      string `wire:"max=1024"` // for a person
 }
 
-// Verdicts of a StepRefusal. A larger one is of a later version; see ReadVerdict.
+// Verdicts of a StepRefusal. A larger one is of a later version; see Read.
 const (
 	StepBusy uint8 = iota + 1
 	StepNotYet
@@ -118,13 +119,51 @@ const (
 	StepPersonOther
 )
 
-// ReadVerdict is the verdict as this version reads it: one that it does not know is
-// StepPerson, never anything milder.
-func (r StepRefusal) ReadVerdict() uint8 {
-	if r.Verdict > StepOtherLaunch {
-		return StepPerson
+// Read is the verdict and its reason as this version reads them. known is false if either
+// is of a later version. A verdict that it does not know is StepPerson, never anything
+// milder, with reason 0: reasons are counted per verdict, so its number means nothing here.
+// A reason that it does not know keeps its number, which names nothing. Whoever decides by a
+// refusal asks this and not the fields, which are for showing.
+func (r StepRefusal) Read() (verdict uint8, reason uint16, known bool) {
+	if r.Verdict < StepBusy || r.Verdict > StepOtherLaunch {
+		return StepPerson, 0, false
 	}
-	return r.Verdict
+	named, known := stepFields(r.Verdict, r.Reason)
+	return r.Verdict, r.Reason, known && (named&stepReason != 0) == (r.Reason != 0)
+}
+
+// StepDetail makes an error fit for StepRefusal.Detail, whatever is in it: a body that does
+// not encode would be silence. Joined errors have line ends, which become "; ".
+func StepDetail(err error) string {
+	if err == nil {
+		return ""
+	}
+	const cut = "..."
+	var out strings.Builder
+	gap := false
+	for _, r := range err.Error() { // a byte that is no UTF-8 comes as U+FFFD
+		if r == '\n' || r == '\r' {
+			gap = out.Len() > 0
+			continue
+		}
+		if unicode.IsControl(r) {
+			r = ' '
+		}
+		text := string(r)
+		if gap {
+			text, gap = "; "+text, false
+		}
+		if out.Len()+len(text) > MaxStepDetail {
+			whole := out.String()
+			for len(whole) > MaxStepDetail-len(cut) {
+				_, n := utf8.DecodeLastRuneInString(whole)
+				whole = whole[:len(whole)-n]
+			}
+			return whole + cut
+		}
+		out.WriteString(text)
+	}
+	return out.String()
 }
 
 // StepControl reports whether payload is one of kinds 49 to 51.
@@ -297,6 +336,10 @@ func validateStepRefusal(v StepRefusal) error {
 		if f.set && named&f.field == 0 {
 			return failure("StepRefusal." + f.name + ": not of this verdict and reason")
 		}
+		// Zero is no registry revision, and without the number nobody can act on the reason.
+		if !f.set && named&f.field&(stepKept|stepOwn) != 0 {
+			return failure("StepRefusal." + f.name + ": missing")
+		}
 	}
 	return nil
 }
@@ -321,7 +364,8 @@ func stepContext(h ControlHeader, payload any) error {
 // CheckStepReply checks a StepAnswer or StepRefusal against the exact StepAsk that it
 // replies to: the same Ask on the same session in the other direction, with the same
 // authority and closure; a refusal also names its attempt and step, and no predecessor
-// that was not asked for. What a stored answer says is participant.ReadResponse's to check.
+// that was not asked for, and is not OTHER_LAUNCH from the launch that was asked: the asker
+// would leave a living launch to its exclusion. What a stored answer says is participant.ReadResponse's to check.
 func CheckStepReply(ask, reply NormalControl) error {
 	q, ok := ask.Payload.(StepAsk)
 	if !ok {
@@ -354,6 +398,8 @@ func CheckStepReply(ask, reply NormalControl) error {
 			return failure("step reply: StepRefusal.Attempt differs")
 		case a.Step != q.Step:
 			return failure("step reply: StepRefusal.Step differs")
+		case a.Verdict == StepOtherLaunch && r.Sender == q.To:
+			return failure("step reply: StepRefusal.Verdict: OTHER_LAUNCH from the launch that was asked")
 		case a.Predecessor == Hash{}:
 			return nil
 		}
