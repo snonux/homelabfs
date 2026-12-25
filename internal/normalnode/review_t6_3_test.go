@@ -1,0 +1,201 @@
+package normalnode
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
+)
+
+// epochGrants says for each volume at which epoch its grant is, 0 for none, or that etcd is away.
+type epochGrants struct {
+	epoch map[fsapi.UUID]uint64
+	away  map[fsapi.UUID]bool
+}
+
+func (g *epochGrants) GetGrant(_ context.Context, v fsapi.UUID) (coord.Allocation, error) {
+	switch e := g.epoch[v]; {
+	case g.away[v]:
+		return coord.Allocation{}, errAway
+	case e == 0:
+		return coord.Allocation{}, coord.ErrNotFound
+	default:
+		return coord.Allocation{Revision: 7, Grant: coord.Grant{Format: 1, Cluster: id(1), Volume: v, PolicyRevision: 1,
+			History: cluster.History{Generation: id(11), Configuration: id(77), Epoch: e, CoordinatorTerm: e}}}, nil
+	}
+}
+
+// twoVolumes gives the node an authority over volumes 13 and 23.
+func twoVolumes(t *testing.T, g *epochGrants) *heldNode {
+	t.Helper()
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	h.cfg.Replication.Promises.Grants = g
+	second := h.auth.Volumes[0]
+	second.Volume, second.Generation, second.Configuration = id(23), id(24), id(25)
+	h.auth.Volumes = append(h.auth.Volumes, second)
+	raw, err := record.EncodeNormalAuthority(h.auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.cfg.Replication.AuthorityFile, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+// Finding 25. The floor of the first volume closes the authority. From then on completeFloor
+// asks for no other volume, calls the floor COMPLETE, and no repeat changes that: this launch
+// can never take a promise, which needs the floor of every volume.
+func TestReviewT63ShowsTheSecondVolumeIsNeverAsked(t *testing.T) {
+	for name, g := range map[string]*epochGrants{
+		"both grants are above the floor":  {epoch: map[fsapi.UUID]uint64{id(13): 4, id(23): 4}},
+		"etcd goes away between two reads": {epoch: map[fsapi.UUID]uint64{id(13): 4}, away: map[fsapi.UUID]bool{id(23): true}},
+		"only the first grant is above it": {epoch: map[fsapi.UUID]uint64{id(13): 4}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := twoVolumes(t, g)
+			n := h.start()
+			g.away = nil // etcd is there from now on
+			for range 20 {
+				if ok, err := n.InstallAuthority(); ok || err == nil {
+					t.Fatal(ok, err)
+				}
+			}
+			if got := h.held(n, HeldClosed, FloorComplete); !got.WaitingSince.IsZero() {
+				t.Fatalf("%+v", got)
+			}
+			p, err := record.DecodeTransitionPromise(h.promise(9))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := n.Promises().Promise(t.Context(), h.auth, p, g); !errors.Is(err, promise.ErrIncomplete) {
+				t.Fatalf("cured: %v", err)
+			}
+		})
+	}
+}
+
+// The same with one volume: complete is complete.
+func TestReviewT63OneVolumeIsComplete(t *testing.T) {
+	g := &epochGrants{epoch: map[fsapi.UUID]uint64{id(13): 4}}
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	h.cfg.Replication.Promises.Grants = g
+	n := h.start()
+	h.held(n, HeldClosed, FloorRecoveryOnly)
+	_, _ = n.InstallAuthority()
+	h.held(n, HeldClosed, FloorComplete)
+	p, err := record.DecodeTransitionPromise(h.promise(9))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := n.Promises().Promise(t.Context(), h.auth, p, g); err != nil || r.Outcome != promise.Accepted {
+		t.Fatal(r, err)
+	}
+}
+
+// Finding 26. A held node answers D3 while installOrHold is between its looks and the install:
+// the answer is stored, says that the rights are stopped, and the node installs and has them.
+// The steps of the held node are forgotten only after the install.
+func TestReviewT63ShowsAnInstallOverAnAnsweredGate(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	h.grants.say(errAway)
+	n := h.start()
+	h.grants.say(nil)
+	steps := h.steps(n) // what a session of step 6 would hold
+	n.repl.earlier = func(ctx context.Context, _ record.NormalAuthority) error {
+		_, err := steps.Handle(ctx, h.ask(n, participant.StepGate))
+		return err
+	}
+	ok, err := n.InstallAuthority()
+	if !ok || err != nil || !permitted(n) {
+		t.Fatalf("cured: installed %v, %v", ok, err)
+	}
+	// And after the install the same steps still answer.
+	if _, err := steps.Handle(t.Context(), h.ask(n, participant.StepGate)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The author's second open point: a node that stored D3 and restarts before C1 installs its old
+// authority again. Finding 27: so it does without the key, which no text says; there the store
+// of the answers is not even opened.
+func TestReviewT63ShowsAStoredGateHoldsNobody(t *testing.T) {
+	for name, key := range map[string]bool{"with the key": true, "the key taken away": false} {
+		t.Run(name, func(t *testing.T) {
+			h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+			h.grants.say(errAway)
+			n := h.start()
+			if _, err := h.steps(n).Handle(t.Context(), h.ask(n, participant.StepGate)); err != nil {
+				t.Fatal(err)
+			}
+			if err := n.Close(); err != nil {
+				t.Fatal(err)
+			}
+			h.grants.say(nil)
+			if !key {
+				h.cfg.Replication.Takeover = nil
+			}
+			if n = h.start(); !n.Replication().Installed() || !permitted(n) {
+				t.Fatal("cured: a stored D3 holds the node")
+			}
+		})
+	}
+}
+
+// Finding 28. An install that fails for a reason without a name is not told: the status goes on
+// with the old reason and the old error, here a wait for etcd that is over.
+func TestReviewT63ShowsAStaleReason(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	h.grants.say(errAway)
+	n := h.start()
+	h.held(n, HeldStartupFloor, FloorWaiting)
+	h.grants.say(nil)
+	broken := errors.New("the journal cannot be opened")
+	n.repl.earlier = func(context.Context, record.NormalAuthority) error { return broken }
+	if ok, err := n.InstallAuthority(); ok || !errors.Is(err, broken) {
+		t.Fatal(ok, err)
+	}
+	s := n.AdminNotInstalled()
+	if s == nil || s.Reason != HeldStartupFloor || s.Floor != FloorComplete || !strings.Contains(s.Error, FloorWaiting) || strings.Contains(s.Error, broken.Error()) {
+		t.Fatalf("cured: %+v", s)
+	}
+}
+
+// Leaving the hold: a floor that was once complete does not install by itself. If etcd goes away
+// again, or the authority file becomes one of another volume, a fresh read decides.
+func TestReviewT63NoInstallFromAnOldRead(t *testing.T) {
+	g := &epochGrants{epoch: map[fsapi.UUID]uint64{}, away: map[fsapi.UUID]bool{}}
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Hour})
+	h.cfg.Replication.Promises.Grants = g
+	other := h.auth
+	other.Volumes = []record.NormalVolume{h.auth.Volumes[0]}
+	other.Volumes[0].Volume = id(23)
+	n := h.start()
+	if !n.Replication().Installed() {
+		t.Fatal("not installed")
+	}
+	if err := n.Close(); err != nil {
+		t.Fatal(err)
+	}
+	n = h.start()
+	n.repl.auth.Uninstall()
+	n.repl.mu.Lock()
+	n.repl.authority = nil // as after a transition that failed
+	n.repl.mu.Unlock()
+	g.away[id(13)], g.away[id(23)] = true, true
+	for _, a := range []record.NormalAuthority{h.auth, other} {
+		n.takeover.floor = nil // complete, says the last read
+		if held, err := n.installOrHold(t.Context(), a); !held || !errors.Is(err, errAway) || permitted(n) {
+			t.Fatalf("held %v, %v", held, err)
+		}
+	}
+}
