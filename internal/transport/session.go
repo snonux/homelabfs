@@ -30,7 +30,7 @@ func (e *Endpoint) handshake(ctx context.Context, c *Conn, peer fsapi.UUID, clas
 		if err != nil {
 			return err
 		}
-		body, err := encodeHello(greeting{cfg.Registry.Revision(), cfg.Limits, cfg.Identity.Cluster}, c.normal.Load())
+		body, err := encodeHello(greeting{cfg.Registry.Revision(), c.offers(cfg.Limits), cfg.Identity.Cluster}, c.normal.Load())
 		if err != nil {
 			return err
 		}
@@ -46,7 +46,7 @@ func (e *Endpoint) handshake(ctx context.Context, c *Conn, peer fsapi.UUID, clas
 	if g.revision != cfg.Registry.Revision() || g.cluster != cfg.Identity.Cluster {
 		return fmt.Errorf("registry revision mismatch")
 	}
-	negotiated := cfg.Limits.lower(g.limits)
+	negotiated := c.offers(cfg.Limits).lower(g.limits)
 	if !dial {
 		if err = c.sendFrame(ctx, local); err != nil {
 			return err
@@ -148,7 +148,7 @@ func (e *Endpoint) initial(c *Conn, peer fsapi.UUID, class Class) (Frame, error)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	id := e.cfg.Identity
-	body, err := encodeHello(greeting{e.cfg.Registry.Revision(), e.cfg.Limits, e.cfg.Identity.Cluster}, c.normal.Load())
+	body, err := encodeHello(greeting{e.cfg.Registry.Revision(), c.offers(e.cfg.Limits), e.cfg.Identity.Cluster}, c.normal.Load())
 	if err != nil {
 		return Frame{}, err
 	}
@@ -181,6 +181,16 @@ func (e *Endpoint) checkHello(c *Conn, local, remote Frame) error {
 	if err := e.cfg.Registry.CheckPeer(e.cfg.Identity.Cluster, remote.Source, addr.Addr()); err != nil {
 		return err
 	}
+	if err := e.placeLocked(c); err != nil {
+		return err
+	}
+	if c.place == placeTakeover {
+		if local.Session.Valid() {
+			return fmt.Errorf("takeover greeting names a session")
+		}
+		c.peer, c.peerInc, c.connection, c.class = remote.Source, remote.SourceIncarnation, remote.Connection, remote.Class
+		return nil // no pin, no authority and no session of this peer is looked at
+	}
 	// Claimed host identity is checked independently of the cluster greeting.
 	if expected := e.incarnations[remote.Source]; expected.Valid() && expected != remote.SourceIncarnation {
 		return fmt.Errorf("unexpected peer incarnation")
@@ -207,6 +217,11 @@ func (e *Endpoint) install(c *Conn, remote Frame, id fsapi.UUID, limits Limits) 
 	defer e.mu.Unlock()
 	if e.closed || e.revoked[remote.Source] || c.stopped() {
 		return fmt.Errorf("session revoked during handshake")
+	}
+	if c.place == placeTakeover {
+		c.session, c.limits = id, limits
+		e.installTakeoverLocked(c)
+		return nil
 	}
 	if expected := e.incarnations[remote.Source]; expected.Valid() && expected != remote.SourceIncarnation {
 		return fmt.Errorf("peer incarnation expectation changed")

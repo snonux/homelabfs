@@ -14,7 +14,7 @@ import (
 // runtime greeting; features 7 adds the transaction kinds of CONTROL (r15) and
 // features 15 the two of the one order. Features 18 is a takeover session (ad5,
 // T6; docs/spec/Takeover/12-participant-messages.md): CONTROL with kinds 49 to 51
-// and nothing else, no records. No Endpoint offers or accepts it yet.
+// and nothing else, no records; only an Endpoint with Config.Takeover has it.
 // Only an Endpoint with Config.Normal set (off by default) negotiates 3, 7 or 15
 // in its control greeting. Emergency 2.0 is separate;
 // support for normal 3.0 does not imply emergency or mixed-version service.

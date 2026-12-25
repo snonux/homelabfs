@@ -62,6 +62,9 @@ type Config struct {
 	// Authorizer that is a Negotiator. Unset, the Endpoint speaks protocol 1.0
 	// only and offers no normal capability, whatever its Authorizer offers.
 	Normal bool
+	// Takeover adds the takeover session beside the normal one (takeover.go; ad5, T6; off by
+	// default). It needs Normal and messages of 1 MiB. Unset, the Endpoint refuses its greeting.
+	Takeover bool
 	// SecurityEvents optionally receives one bounded event per denied stream
 	// frame or refused normal negotiation (EM22). Nil discards them; the hook
 	// never changes a decision and is called outside the Endpoint lock.
@@ -72,9 +75,10 @@ type Config struct {
 // Its registry and identity are fixed except for explicit registry replacement.
 // Close drains all transport goroutines before returning.
 type dialAttempt struct {
-	peer   fsapi.UUID
-	class  Class
-	cancel context.CancelFunc
+	peer     fsapi.UUID
+	class    Class
+	takeover bool
+	cancel   context.CancelFunc
 }
 
 type Endpoint struct {
@@ -86,7 +90,9 @@ type Endpoint struct {
 	conns         map[*Conn]bool
 	sessions      map[fsapi.UUID]*session
 	revoked       map[fsapi.UUID]bool
+	takeovers     map[takeoverKey]*Conn // never in sessions, whose rules are others
 	accepted      chan *Conn
+	takeoversIn   chan *Conn
 	done          chan struct{}
 	closed        bool
 	workers       sync.WaitGroup
@@ -116,8 +122,11 @@ func New(cfg Config) (*Endpoint, error) {
 	if _, ok := cfg.Authorizer.(Negotiator); cfg.Normal && (!ok || cfg.Limits.Message < HeaderSize+normalGreetingSize) {
 		return nil, fmt.Errorf("normal endpoint needs a Negotiator and limits that carry the normal greeting")
 	}
+	if cfg.Takeover && (!cfg.Normal || cfg.Limits.Message < minTakeoverMessage) {
+		return nil, fmt.Errorf("takeover sessions need a normal endpoint and messages of 1 MiB")
+	}
 	networkCtx, cancelNetwork := context.WithCancel(context.Background())
-	return &Endpoint{dials: make(map[*dialAttempt]bool), incarnations: make(map[fsapi.UUID]fsapi.UUID), networkCtx: networkCtx, cancelNetwork: cancelNetwork, cfg: cfg, conns: make(map[*Conn]bool), sessions: make(map[fsapi.UUID]*session), revoked: make(map[fsapi.UUID]bool), pendingFrom: make(map[netip.Addr]int), accepted: make(chan *Conn, cfg.MaxConnections), done: make(chan struct{})}, nil
+	return &Endpoint{dials: make(map[*dialAttempt]bool), incarnations: make(map[fsapi.UUID]fsapi.UUID), networkCtx: networkCtx, cancelNetwork: cancelNetwork, cfg: cfg, conns: make(map[*Conn]bool), sessions: make(map[fsapi.UUID]*session), revoked: make(map[fsapi.UUID]bool), pendingFrom: make(map[netip.Addr]int), takeovers: make(map[takeoverKey]*Conn), accepted: make(chan *Conn, cfg.MaxConnections), takeoversIn: make(chan *Conn, cfg.MaxConnections), done: make(chan struct{})}, nil
 }
 
 // Listen binds only the configured address. Failed binds have no fallback.
@@ -156,14 +165,16 @@ func (e *Endpoint) Address() (netip.AddrPort, error) {
 
 // Accept returns the next fully authenticated connection. Stream traffic is
 // still denied until the caller's Authorizer approves its exact binding.
-func (e *Endpoint) Accept(ctx context.Context) (*Conn, error) {
+func (e *Endpoint) Accept(ctx context.Context) (*Conn, error) { return e.next(ctx, e.accepted) }
+
+func (e *Endpoint) next(ctx context.Context, from <-chan *Conn) (*Conn, error) {
 	for {
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-e.done:
 			return nil, net.ErrClosed
-		case c := <-e.accepted:
+		case c := <-from:
 			if e.current(c) {
 				return c, nil
 			}
@@ -174,6 +185,10 @@ func (e *Endpoint) Accept(ctx context.Context) (*Conn, error) {
 // Dial authenticates a fresh socket to an exact approved node address. A control
 // session must already exist for live/bulk connections; no data socket enrolls it.
 func (e *Endpoint) Dial(ctx context.Context, peer fsapi.UUID, remote netip.AddrPort, class Class) (*Conn, error) {
+	return e.dial(ctx, peer, remote, class, false)
+}
+
+func (e *Endpoint) dial(ctx context.Context, peer fsapi.UUID, remote netip.AddrPort, class Class, takeover bool) (*Conn, error) {
 	if class < Control || class > Bulk || !validAddress(remote, false) {
 		return nil, fmt.Errorf("invalid class or remote address")
 	}
@@ -186,18 +201,20 @@ func (e *Endpoint) Dial(ctx context.Context, peer fsapi.UUID, remote netip.AddrP
 		e.mu.Unlock()
 		return nil, err
 	}
-	if len(e.conns)+e.pendingDials >= e.cfg.MaxConnections {
+	if err := e.dialPlaceLocked(peer, takeover); err != nil {
 		e.mu.Unlock()
-		return nil, fmt.Errorf("connection capacity")
+		return nil, err
 	}
 	dialCtx, cancel := e.cfg.Clock.WithTimeout(ctx, e.cfg.Timeout)
-	attempt := &dialAttempt{peer, class, cancel}
+	attempt := &dialAttempt{peer, class, takeover, cancel}
 	e.dials[attempt] = true
-	e.pendingDials++
+	if !takeover {
+		e.pendingDials++
+	}
 	e.workers.Add(1)
 	local, network, networkCtx := e.cfg.Local, e.cfg.Network, e.networkCtx
 	e.mu.Unlock()
-	defer func() { e.mu.Lock(); delete(e.dials, attempt); e.pendingDials--; e.mu.Unlock(); e.workers.Done() }()
+	defer func() { e.mu.Lock(); e.endDialLocked(attempt); e.mu.Unlock(); e.workers.Done() }()
 	defer cancel()
 	stopCancel := context.AfterFunc(networkCtx, cancel)
 	defer stopCancel()
@@ -205,23 +222,29 @@ func (e *Endpoint) Dial(ctx context.Context, peer fsapi.UUID, remote netip.AddrP
 	if err != nil {
 		return nil, err
 	}
-	return e.authenticateDial(dialCtx, raw, peer, remote, class)
+	return e.authenticateDial(dialCtx, raw, peer, remote, class, takeover)
 }
 
 // authenticateDial checks the dialled socket's pinned destination, then
 // runs the dialer's handshake (offering the normal capability on a normal
 // Endpoint's control connection) and starts its reader.
-func (e *Endpoint) authenticateDial(ctx context.Context, raw net.Conn, peer fsapi.UUID, remote netip.AddrPort, class Class) (*Conn, error) {
+func (e *Endpoint) authenticateDial(ctx context.Context, raw net.Conn, peer fsapi.UUID, remote netip.AddrPort, class Class, takeover bool) (*Conn, error) {
 	actual, err := observed(raw.RemoteAddr())
 	if err != nil || actual != remote {
 		_ = raw.Close()
 		return nil, fmt.Errorf("network changed pinned destination")
 	}
-	c, err := e.attach(raw, true)
+	place := placeNormal
+	if takeover {
+		place = placeTakeover
+	}
+	c, err := e.attach(raw, true, place)
 	if err != nil {
 		return nil, err
 	}
-	if err := e.offerNormal(c, class); err != nil {
+	if takeover {
+		c.normal.Store(&takeoverSession)
+	} else if err := e.offerNormal(c, class); err != nil {
 		_ = c.Close()
 		return nil, err
 	}
@@ -239,7 +262,7 @@ func (e *Endpoint) Revoke(peer fsapi.UUID) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.revoked[peer] = true
-	e.closePeerLocked(peer)
+	e.closePeerLocked(peer, true)
 }
 
 // ExpectIncarnation installs an externally reconciled peer-lifetime expectation
@@ -252,7 +275,7 @@ func (e *Endpoint) ExpectIncarnation(peer, incarnation fsapi.UUID) error {
 	if e.closed || !ok || n.Admission != cluster.Admitted || !incarnation.Valid() {
 		return fmt.Errorf("invalid peer incarnation expectation")
 	}
-	e.closePeerLocked(peer)
+	e.closePeerLocked(peer, false)
 	e.incarnations[peer] = incarnation
 	return nil
 }
@@ -274,6 +297,7 @@ func (e *Endpoint) InstallRegistry(r *cluster.Registry) error {
 		c.stop()
 	}
 	e.sessions = make(map[fsapi.UUID]*session)
+	e.takeovers = make(map[takeoverKey]*Conn)
 	e.revoked = make(map[fsapi.UUID]bool)
 	e.cfg.Registry = r
 	return nil
@@ -294,13 +318,15 @@ func (e *Endpoint) Close() error {
 			c.stop()
 		}
 		e.sessions = make(map[fsapi.UUID]*session)
+		e.takeovers = make(map[takeoverKey]*Conn)
 		e.mu.Unlock()
 		e.workers.Wait()
 	})
 	return nil
 }
 
-func (e *Endpoint) attach(raw net.Conn, reserved bool) (*Conn, error) {
+// attach takes raw into the Endpoint. reserved is a dial, whose place was counted before.
+func (e *Endpoint) attach(raw net.Conn, reserved bool, place connPlace) (*Conn, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	local, err := observed(raw.LocalAddr())
@@ -308,11 +334,16 @@ func (e *Endpoint) attach(raw net.Conn, reserved bool) (*Conn, error) {
 	if reserved {
 		pending--
 	}
-	if e.closed || err != nil || local.Addr() != e.cfg.Local.Addr() || len(e.conns)+pending >= e.cfg.MaxConnections {
+	if e.closed || err != nil || local.Addr() != e.cfg.Local.Addr() || place == placeNormal && e.normalConnsLocked()+pending >= e.cfg.MaxConnections {
 		_ = raw.Close()
 		return nil, fmt.Errorf("closed, unpinned or full endpoint")
 	}
-	c := newConn(e, raw, e.cfg.Limits, e.cfg.Timeout)
+	limits := e.cfg.Limits
+	if place == placeTakeover {
+		limits = takeoverLimits
+	}
+	c := newConn(e, raw, limits, e.cfg.Timeout)
+	c.place, c.dialled = place, reserved
 	e.conns[c] = true
 	e.workers.Add(1)
 	go c.writeLoop()
@@ -336,7 +367,11 @@ func (e *Endpoint) acceptLoop(l net.Listener) {
 			_ = raw.Close()
 			continue
 		}
-		c, err := e.attach(raw, false)
+		place := placeNormal
+		if e.cfg.Takeover {
+			place = placeUnknown // its first frame tells; admitSource bounds these
+		}
+		c, err := e.attach(raw, false, place)
 		if err != nil {
 			e.releaseSource(src)
 			continue
@@ -366,7 +401,7 @@ func (e *Endpoint) admitSource(raw net.Conn) (netip.Addr, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	owner, ok := e.cfg.Registry.AdmittedAt(src)
-	if !ok || e.revoked[owner] || e.pendingFrom[src] >= maxPendingPerSource {
+	if !ok || e.revoked[owner] || e.pendingFrom[src] >= e.pendingPerSource() {
 		return netip.Addr{}, false
 	}
 	e.pendingFrom[src]++
@@ -388,6 +423,7 @@ func (e *Endpoint) acceptHandshake(c *Conn, src netip.Addr) {
 	if e.cfg.Normal {
 		c.offer, _ = e.normalCapability() // none offered: only 1.0 decodes
 	}
+	c.offerTakeover = e.cfg.Takeover
 	err := e.handshake(ctx, c, fsapi.UUID{}, 0, false)
 	e.releaseSource(src)
 	if err != nil {
@@ -395,8 +431,12 @@ func (e *Endpoint) acceptHandshake(c *Conn, src netip.Addr) {
 		return
 	}
 	e.startReader(c)
+	to := e.accepted
+	if c.place == placeTakeover {
+		to = e.takeoversIn
+	}
 	select {
-	case e.accepted <- c:
+	case to <- c:
 	case <-e.done:
 		_ = c.Close()
 	case <-c.done:
@@ -408,6 +448,9 @@ func (e *Endpoint) current(c *Conn) bool {
 	return e.currentLocked(c)
 }
 func (e *Endpoint) currentLocked(c *Conn) bool {
+	if c.place == placeTakeover {
+		return !e.closed && !e.revoked[c.peer] && e.conns[c] && e.takeovers[c.takeoverKey()] == c && !c.stopped()
+	}
 	s := e.sessions[c.peer]
 	return !e.closed && !e.revoked[c.peer] && e.conns[c] && s != nil && s.id == c.session && s.peerInc == c.peerInc && !c.stopped()
 }
@@ -415,6 +458,12 @@ func (e *Endpoint) detach(c *Conn) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	delete(e.conns, c)
+	if c.place == placeTakeover {
+		if e.takeovers[c.takeoverKey()] == c {
+			delete(e.takeovers, c.takeoverKey())
+		}
+		return
+	}
 	if s := e.sessions[c.peer]; s != nil && s.control == c {
 		e.endSessionLocked(c.peer, s)
 	}
@@ -446,16 +495,17 @@ func (e *Endpoint) endSessionLocked(peer fsapi.UUID, s *session) {
 	}
 }
 
-// closePeerLocked ends everything of peer, also what is being opened.
-func (e *Endpoint) closePeerLocked(peer fsapi.UUID) {
+// closePeerLocked ends everything of peer, also what is being opened; its takeover sessions
+// only if takeovers is set.
+func (e *Endpoint) closePeerLocked(peer fsapi.UUID, takeovers bool) {
 	delete(e.sessions, peer)
 	for attempt := range e.dials {
-		if attempt.peer == peer {
+		if attempt.peer == peer && (takeovers || !attempt.takeover) {
 			attempt.cancel()
 		}
 	}
 	for c := range e.conns {
-		if c.peer == peer {
+		if c.peer == peer && (takeovers || c.place != placeTakeover) {
 			c.stop()
 		}
 	}
@@ -471,7 +521,12 @@ func (e *Endpoint) authorize(c *Conn, f Frame, d Direction) error {
 	if f.Kind == Hello || f.Kind == HelloOK {
 		return fmt.Errorf("handshake on established connection")
 	}
-	if f.Kind >= OpenStream && f.Kind <= StatusReply || f.Kind == NormalControl {
+	if c.place == placeTakeover {
+		if err := c.checkStep(f, d); err != nil {
+			hook.Emit(e.securityEvent(secevent.TransportStreamDenied, c, f.Kind, d))
+			return err
+		}
+	} else if f.Kind >= OpenStream && f.Kind <= StatusReply || f.Kind == NormalControl {
 		if a == nil {
 			hook.Emit(e.securityEvent(secevent.TransportStreamDenied, c, f.Kind, d))
 			return fmt.Errorf("stream authorization unavailable")

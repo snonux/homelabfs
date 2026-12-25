@@ -41,6 +41,13 @@ type Conn struct {
 	// used only to read the first frame.
 	normal atomic.Pointer[NormalCapability]
 	offer  *NormalCapability
+
+	// Of takeover sessions (takeover.go). place is guarded by the Endpoint's lock until the
+	// handshake is over; dialled never changes; lastRead is when the last frame came.
+	place         connPlace
+	dialled       bool
+	offerTakeover bool
+	lastRead      atomic.Pointer[time.Time]
 }
 
 // Info is an immutable authenticated connection description.
@@ -222,6 +229,10 @@ func (c *Conn) readFrame(ctx context.Context, limit uint32) (Frame, error) {
 	}
 	if err != nil {
 		return Frame{}, err
+	}
+	if c.place == placeTakeover && c.dialled { // for the age that checkStep asks for
+		now := c.endpoint.cfg.Clock.Now()
+		c.lastRead.Store(&now)
 	}
 	return c.decode(b, limit)
 }
