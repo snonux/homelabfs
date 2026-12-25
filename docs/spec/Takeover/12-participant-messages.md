@@ -307,7 +307,7 @@ Slice 6b. Every ask goes to the steps through one door, `participant.Door`, whoe
   A slow open ends with the request, and the repeat goes on with the journals that are already open.
 - **The errors** are `PERSON(other)` with `Detail`, except the end of the request's time, which is `NOT_YET(work)`. Nothing of them is stored; what was stopped stays stopped.
 
-**Only a node without an authority has this ledger so far,** like its [rights](13-building-the-messages.md#open). What a serving node needs besides is in slices 6e to 6g.
+**A serving node has the same ledger** (slice 6g): [why it holds there](14-the-rights-of-a-serving-node.md#the-frames-of-a-serving-node), and [A's issued frontier](14-the-rights-of-a-serving-node.md#the-issued-frontier), which `C2` gives beside it. Nobody can ask one before 6i.
 
 ## Gates that stay stopped
 
