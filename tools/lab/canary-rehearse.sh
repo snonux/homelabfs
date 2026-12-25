@@ -15,7 +15,8 @@
 #
 #   --day         "24 hours on the laptop pair" (docs/design/Canary-plan/08-laptop-pair.md):
 #                 the plan's own times. NOT the canary on f3. Its owner agrees to a laptop that
-#                 stays on for 25 hours with --i-may-stay-on; without that word it does not run
+#                 stays on for 25 hours with --i-may-stay-on; without that word it does not run.
+#                 Without C6
 #   --suite       the full suite's record for the program's commit; without it one is planted
 #   --kill POINT  ends the driver with SIGKILL, with all that it started here, once
 #                 its journal has "intent POINT" (and SECONDS later); then the sheet's way back
@@ -78,6 +79,7 @@ arguments() {
 	if [ "$DAY" = 1 ]; then
 		[ "$STAY" = 1 ] || [ "$DRY" = 1 ] || refuse "--day: 25 hours, in which this laptop stays on, awake and at its power. Its owner says so with --i-may-stay-on"
 		[ -z "$POINT" ] && [ "$LOST" = 0 ] || refuse "--day: --kill and --lost-write belong to the rehearsal"
+		C6=0 # over its budget it would fail a whole day; it belongs to the rehearsal too
 	fi
 	if [ -n "$SUITE" ]; then [ -f "$SUITE" ] || usage; SUITE=$(realpath "$SUITE"); fi
 	HOSTS=$(realpath "$HOSTS") BIN=$(realpath "$BIN")

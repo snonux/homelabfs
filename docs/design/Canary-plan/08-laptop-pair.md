@@ -35,6 +35,7 @@ Nothing of it goes over the Wi-Fi: the laptop may change networks. How both are 
 | The end | after F3 | T0 + 24:02; the watcher would end it at 25:00 |
 | In between | - | the sheet's `look` every hour; "not known" is asked three times |
 | `--kill`, `--lost-write` | yes | refused |
+| C6 | yes | no: it is measured before, in the rehearsal |
 | Run | `canary-DAY-r901` | `canary-DAY-r924` |
 
 ## What changes in the plan

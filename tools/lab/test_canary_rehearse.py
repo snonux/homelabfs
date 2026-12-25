@@ -252,7 +252,8 @@ class Laptop(Rig):
         shutil.copy(REPO / 'docs/lab/canary-values.json', self.repo / 'docs/lab/canary-values.json')
         self.e = self.work / ('checkout/docs/lab/results/%s-canary-r924' % self.day)
         self.env['PLAYED_JOURNAL'] = str(self.e / 'journal')
-        p = self.rehearse('--day', '--i-may-stay-on', '--no-c6', code=4)
+        p = self.rehearse('--day', '--i-may-stay-on', code=4)
+        self.assertNotIn('c6', dict(self.rows()))
         for step, at in (('F1-dry', '21:00'), ('F2-dry', '21:30'), ('F3-dry', '22:00'), ('stop-dry', '24:02')):
             self.assertIn('%s waits for T0 + %s\n' % (step, at), p.stdout)
         self.assertIn('not the canary on f3; zk5 stays open', p.stdout)
