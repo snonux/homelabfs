@@ -21,9 +21,10 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
    is installed, and only if B has runs. Everything else is refused as before.
    - *A fragment of A's own stream* (DATA). B's ordinary role prepares it: it checks the grant in it against
      the one order, keeps a copy in RAM and answers `PREPARED_ACCEPT`.
-   - *A's choice and A's result* (DATA), each followed by A's `DURABLE` for it. B keeps the frame and waits for
-     the `DURABLE`: A sends both, in this order, on one session. With it B answers `COMMIT_ACCEPT` or
-     `RESULT_ACCEPT`. A `DURABLE` for a frame that B does not hold is refused: nothing overtakes on one session.
+   - *A's choice and A's result* (DATA), each with A's `DURABLE` for it. B keeps the frame until the `DURABLE`
+     has come, and then answers `COMMIT_ACCEPT` or `RESULT_ACCEPT`. The `DURABLE` goes on the control socket and
+     may overtake its frame: then B keeps the `DURABLE` until the frame has come. B keeps at most eight frames
+     and eight such `DURABLE`s of A, for A has one slot open at a time; more are refused.
    - *A's selection certificate of that slot* (DATA). B needs it for the result. It is kept, not answered.
    - A frame whose creator or stream is not A's, or a `DURABLE` that names such a frame, ends the session
      (`PERMISSION`, `INVALID`).
@@ -45,13 +46,18 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
      write for which there is no room is refused by name and ends the session; A's slot stays open, as for
      every refusal of M. *Part 2* makes A ask for the room before the grant, as the gate does for a run.
 5. **Power cuts: nothing of an own write counts yet.** B's ordinary role syncs nothing: all that it holds is
-   RAM. A's part is in A's journal: the grant, the fragment, the choice, the certificate, the result.
-   - After a power cut of A, of B or of both, at whichever sync or message of an own write, the successor is
-     installed only over what `Recover` proves. `Recover` does not read a chain with an ordinary write yet, so
-     the install is refused `UNSUPPORTED`, as earlier data that was not recovered, and says that no step of an
-     operator changes that. Nothing is written, no directory is touched, and nothing is taken as clean.
-   - This is so also if the cut came before A's grant was synced: then the disk has no ordinary write, and the
-     successor begins as after transactions alone.
+   RAM. A's part is in A's journal: the grant, the fragment, the choice, and with part 2 the certificate and
+   the result. After a power cut of A, alone or with B, the successor is installed only over what `Recover`
+   proves, and that depends on how far A's journal has the write.
+   - *Before A's choice is durable:* the slot is a grant that nobody chose. `Recover` gives it no effect, as
+     every such grant. The successor begins, the order goes on, and the write is not there. Nobody was
+     answered for it.
+   - *From A's durable choice on:* `Recover` does not read a chain with an ordinary write that was chosen.
+     The install is refused `UNSUPPORTED`, as earlier data that was not recovered, and says that no step of
+     an operator changes that. Nothing is written, no directory is touched, and nothing is taken as clean.
+     Part 3 lifts this. What B holds of the write is not asked for until then, and `Seal` does not give it.
+   - *B alone loses its power:* its next launch has no roles under this authority, which is a B that is lost
+     (item 4). A lives, and its own slot stays open until a new authority; then the two cases above hold.
    - What is lost by this rule is availability, never an answer: no client is answered for an own write of A
      before part 2, and none after it before part 3 reads the chain.
 6. **A's end (part 2, text only).** The Machine stays the only giver of serials, and all of this runs under
@@ -63,11 +69,16 @@ role: B refused A's own fragment as a frame for a closure that it does not have,
      A's coverage of its own stream is its own sync. A sends B its certificate before the result.
    - Before the grant A refuses an own write `UNAVAILABLE` by name while B lacks a slot or has no room
      (part 6, item 3).
-7. **Tests** (in `internal/normalnode`, of part 1).
-   - Items 2 and 3: `TestBTakesAsOwnWrite` (fragment, choice, `DURABLE`; the answers reach A's origin, and B
-     holds the slot), `TestAnOwnWriteOfABesideAJoinedOneInOneOrder`, `TestBAnswersARepeatOfAsOwnWriteAsBefore`,
-     `TestBRefusesWhatIsNotAsOwn`.
-   - Item 4: `TestBsOrdinaryRoleOutlivesAnInstall`, `TestALostBRefusesAsOwnWrite`.
-   - Item 5: `TestNothingOfAnOwnWriteCountsAfterAPowerCut`, of A, of B and of both, at each sync of A and at
-     each message between A and B.
-   - Not shown by a test: `RESULT_ACCEPT`, for the certificate is made by A's Machine, which part 2 feeds.
+7. **Tests** (in `internal/normalnode`, of part 1). A's end is carried by hand: the request goes into A's
+   Machine, and its grant is handed to A's own origin; from there on all goes over the carrier.
+   - Items 2 and 3: `TestBTakesAsOwnWrite` (fragment, choice, `DURABLE`; the answers reach A's origin, which
+     writes its COMMIT, and B holds the slot), `TestAnOwnWriteOfABesideAJoinedOneInOneOrder`,
+     `TestBAnswersARepeatOfAsOwnWriteAsBefore`, `TestBRefusesWhatIsNotAsOwn`, and
+     `TestCertificatesGoBeforeAnOwnGrantToB`, whose rule changed: it showed B's refusal before.
+   - Item 4: `TestBsOrdinaryRoleOutlivesAnInstall`, `TestALostBRefusesAsOwnWrite` (A hears that B is lost and
+     gives no grant; B's own refusal behind a grant is not shown).
+   - Item 5: `TestNothingOfAnOwnWriteCountsAfterAPowerCut`, of A and of both, at each sync of A and at each
+     message between A and B, and behind the whole of what part 1 does.
+   - Not shown by a test: `RESULT_ACCEPT` and the certificate at B, for the certificate is made by A's
+     Machine, which part 2 feeds; a `DURABLE` that overtakes its frame; the limit of eight; and a power cut
+     of B alone beside an A that lives.

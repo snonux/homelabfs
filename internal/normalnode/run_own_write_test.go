@@ -14,6 +14,7 @@ import (
 	"git.buetow.org/homelabfs/internal/replication/memory"
 	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
+	"git.buetow.org/homelabfs/internal/sim"
 	"git.buetow.org/homelabfs/internal/transport"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -296,16 +297,49 @@ func TestALostBRefusesAsOwnWrite(t *testing.T) {
 	}
 }
 
+// shows reports whether A's view has the entry name in the root.
+func (r *runWorld) shows(name string) bool {
+	r.t.Helper()
+	cl := r.closure()
+	o, err := cl.view.Begin(r.t.Context())
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	defer func() { _ = o.Close() }()
+	v := r.authority.Volumes[0].Volume
+	c := fsapi.Command{Operation: fsapi.Lookup, Mount: v, Parent: fsapi.ObjectID{Home: v, Allocation: sim.UUID(1, "root")}, Name: name}
+	_, err = cl.planner.Observe(r.t.Context(), o, roleOwner, c)
+	return err == nil
+}
+
+// refusedForAnOwnWrite reports how the install of the successor on A ended behind a power
+// cut: nil if it began, and else that it was refused by name for the ordinary write.
+func (w *powerWorld) refusedForAnOwnWrite() (refused bool) {
+	w.t.Helper()
+	w.lineage = append(w.lineage, w.authority)
+	err := w.nodes[roleA].r.Install(w.authority)
+	w.lineage = w.lineage[:len(w.lineage)-1]
+	if err == nil {
+		return false
+	}
+	if !errors.Is(err, fsapi.Unsupported) || !errors.Is(err, ErrEarlierData) || !strings.Contains(err.Error(), "ordinary operation") || !strings.Contains(err.Error(), "no step of an operator changes it") {
+		w.t.Fatalf("the successor: %v", err)
+	}
+	return true
+}
+
 // Nothing of an own write counts after a power cut of A, alone or with B, at each sync of A
-// and at each message between A and B: either the disk has nothing of it, and the successor
-// begins as after transactions alone, or the install is refused by name, since the recovery
-// does not read an ordinary write yet. Nothing is taken as clean.
+// and at each message between A and B, and after the whole of what part 1 does. Before A's
+// choice is durable the slot is a grant that nobody chose: it has no effect, the successor
+// begins, the order goes on with the transactions that were asked for, and the entry of
+// the own write is not there. From A's durable choice on the install is refused by name,
+// since the recovery does not read an ordinary write yet. Nothing is taken as clean.
 func TestNothingOfAnOwnWriteCountsAfterAPowerCut(t *testing.T) {
 	for _, both := range []bool{false, true} {
 		for _, bySync := range []bool{true, false} {
 			t.Run(fmt.Sprintf("B too %v, at a sync %v", both, bySync), func(t *testing.T) {
 				t.Parallel()
-				refused, began := 0, 0
+				began, refused := 0, 0
 				for at := 1; ; at++ {
 					w := newPowerWorld(t, 127, vfs.Lose)
 					if !w.begin() || !w.work(1) {
@@ -318,31 +352,32 @@ func TestNothingOfAnOwnWriteCountsAfterAPowerCut(t *testing.T) {
 					} else {
 						w.cutAtMessage(at)
 					}
-					w.own("own") // the power may go at any step of it
+					write, granted := w.own("own") // the power may go at any step of it
 					cut := w.dark()
+					if !cut {
+						if err := w.accepted(write); !granted || err != nil {
+							t.Fatalf("cut %d: with the power on B did not take the write: %v", at, err)
+						}
+					}
 					w.net.lose = nil
 					w.cut(both)
-					w.lineage = append(w.lineage, w.authority)
-					err := w.nodes[roleA].r.Install(w.authority)
-					w.lineage = w.lineage[:len(w.lineage)-1]
-					switch {
-					case err == nil:
-						began++
-					case errors.Is(err, fsapi.Unsupported) && errors.Is(err, ErrEarlierData) && strings.Contains(err.Error(), "no step of an operator changes it"):
+					whole := w.refusedForAnOwnWrite()
+					if whole {
 						refused++
-					default:
-						t.Fatalf("cut %d: the successor: %v", at, err)
+					} else {
+						began++
+						w.finish()
+						if w.shows("own") {
+							t.Fatalf("cut %d: the successor shows the own write, which nobody selected", at)
+						}
 					}
 					if !cut {
-						if err == nil {
-							t.Fatalf("cut %d: a whole own write is on the disk, and the successor began", at)
+						if began == 0 || !whole {
+							t.Fatalf("%d successors began and %d were refused; behind the whole write %v: the cuts do not go through an own write, or its choice does not count", began, refused, whole)
 						}
-						t.Logf("%d cuts: %d successors began, %d were refused", at-1, began, refused)
-						break
+						t.Logf("%d cuts: %d successors began, %d were refused, and the one behind the whole write", at-1, began, refused-1)
+						return
 					}
-				}
-				if refused < 2 {
-					t.Fatalf("%d successors were refused: the cuts do not go through an own write", refused)
 				}
 			})
 		}
