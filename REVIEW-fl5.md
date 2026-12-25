@@ -1,4 +1,4 @@
-PASS with conditions: the removal goes behind a key that is off. On by default, as it is now: BLOCK
+Second look, 849fa1c6: PASS with conditions (at the end). First look, 77c9d83b: PASS with conditions: the removal goes behind a key that is off. On by default, as it is now: BLOCK
 
 # Independent review of fl5-old-workspaces 77c9d83b
 
@@ -118,3 +118,96 @@ fail. F4 and F5 are by reading. No full suite.
 
 **What a reviewer should attack first:** the cure of F1 on FreeBSD, with a `nullfs` mount and with a child dataset; and with the
 note of a clean stop, whether a stop that failed can ever write it.
+
+---
+
+# Second look: 849fa1c6
+
+**Verdict: PASS with conditions.** F1 to F5 are cured, and with the key off nothing is removed. One thing should change before
+the merge, because everybody gets it. **Tests:** branch `fl5-review-2-tests`, 8bb97d30: `fl5_review_2_*_test.go` in `internal/oldspace`,
+`fl5_review_2_test.go` in `internal/daemoncli`. `TestReviewFl5bG<N>_*` are the findings and red. Linux only; no ZFS, no FreeBSD, no lab.
+
+## Conditions
+
+| | What | Due |
+|---|---|---|
+| D1 (G1) | A start whose marker cannot be renamed takes the marker away and serves | before the merge |
+| D2 (G3) | A damaged index in an old workspace does not end the daemon | before the key is on anywhere |
+| D3 | The FreeBSD test below has passed, with a dataset | before the key is on on FreeBSD |
+| D4 (G2) | What did not stop cleanly goes before a start only when what was free cannot have been enough, or the text says that ZFS takes longer than 2 s | before the key is on by default |
+| D5 | The text says how large the gap of rule 6 is (below) | before the key is on by default |
+| D6 | C7 of the first look: ZFS with a snapshot, and one lab window | before the key is on by default |
+
+## Findings
+
+**G1. With the key off, a full disk can refuse a start for a marker that nobody reads.** `Serves` renames `STARTING` to
+`WORKSPACE` as the last step of a start, when all is built and the disk is at its fullest. If that fails, the start
+fails. With the rename answered by "disk quota exceeded", three starts of three were refused, also with
+`--start-with-less-space`, which el5 offers as the way to the data. Each try left one more workspace without a marker: 1 before, 4 after. Before
+fl5 this start served. Whether ZFS refuses a rename at the quota I could not try; as I know it, ZFS favours unlinks there and not
+renames. The bound of the start makes it unlikely, but the flag is for the case where that bound does not hold.
+The cure: if the rename fails, `Unmark` and serve. Without a marker the workspace never goes, which is the safe side, and an
+unlink is what a full ZFS still does. Refuse only with the key on, if that fails too. `TestReviewFl5bG1_*`.
+
+**G2. The evidence of a kill can go although the free ones were enough.** After a fifth of the wait, 2 s, the killed ones go
+too. ZFS gives space back after a transaction group or two, 5 s and more, so on ZFS 2 s are mostly over before the
+space of the free ones can be seen; under a snapshot, always, and then for nothing. The harm is small: the workspace that `LAST` names
+stays, and beside the next daemon only the newest killed one would stay anyway. What is really lost is the evidence of a kill when the
+daemon after it failed. A cure: add up the bytes that went, and if they cover what is missing, wait the full time and refuse; the next start may take
+the rest. `TestReviewFl5bG2_*`.
+
+**G3. A damaged index ends the daemon, again and again.** Rule 6 opens the old index with bbolt, which maps the file. A wrong page
+number then points behind the map, and that is a fault, which `recover` does not catch. With 1 to 8 wrong bytes in up to four pages the
+process ended within 1,500 tries. With that index in an old workspace the daemon served, looked at it, and died: three starts of
+three. The volume is then down until a person removes that workspace. Pages of zeros, stale pages and files cut short did
+no harm (1,500 each), so an ordinary power cut is not enough. A block that cannot be read is, I think: a fault on a mapped file is a `SIGBUS`, also on ZFS
+with a wrong checksum. Only with the key on. `debug.SetPanicOnFault(true)` around `LastOperation` was enough in a trial: the same
+1,500 were refused or read. `TestReviewFl5bG3_*`.
+
+## The questions
+
+**Can a stop that failed write `STOPPED`?** I found no way. A full disk in the last commit, and in a commit that runs as the stop begins:
+the stop fails and the marker is gone, 4 of 4. A journal that fails while the stop begins: 10 of 10 without a marker. By reading: every failure
+of the store tells the service before the stop returns, and that takes the marker away first. A front end that fails (a lost listener) does write `STOPPED`; that is right, the volume
+did stop cleanly.
+
+**What changed with the key off?**
+
+- *The start:* G1. Writing the marker at the beginning can fail as well, but a start without room for that has none for its workspace.
+- *The stop:* one measurement with an index of 3 MiB on ext4: 18 ms, and 11 ms before fl5. If the marker cannot be renamed, or the index not
+  synced, it is a warning, the stop succeeds, and the next start has all data.
+- *The log:* one line for each old workspace at each start, without a limit.
+
+**Builds.** I ran main, 77c9d83b and 849fa1c6 in turn on one volume, eight starts. All of them started. The new build keeps
+workspaces with the old marker for good, and does not take the old `LAST` for one of its own, also without room. The one that main left has no marker and stays.
+77c9d83b keeps the new `STOPPED` ones. An older build should refuse a configuration that has the new key, as with every new key (by reading): take it out before a downgrade.
+
+**The rule after a second kill.** As the text says: after two kills only the second one's workspace stays beside the next daemon, and a start that never
+gets room leaves the one that `LAST` names. A daemon that is killed in a loop keeps the last evidence and not the first, which is often the better one.
+I would accept that, as each costs a whole workspace.
+
+**The gap in rule 6.** It is as the author says, and larger than it sounds. The index commits after a minute, or after 8 MiB or 16,384 keys *of index*, and data does not
+count. 400 acknowledged writes to one older file, 12 MiB, were unknown to it. So up to a minute of writes of a killed daemon can be missed. For a loss three things must come together: a kill, a journal that
+lost just that minute, and a clean stop or a second kill before anybody looks. That is acceptable for a key that is off; the text should
+say "up to a minute".
+
+**The mounts.** 41 cases on Linux: a bind mount and a tmpfs over `progress`, `journal`, `data`, `data/objects`, one object and the whole workspace;
+before the look, just after it, after the marker, and in the middle. Nothing behind a mount went. Two more have no case, because the place is gone by then.
+
+## FreeBSD
+
+The same cases with nullfs, tmpfs and a child dataset. Built and vetted for FreeBSD here, **not run**. Build it anywhere, then run it as root in the VM:
+
+```text
+GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go test -c -o oldspace.test ./internal/oldspace
+zfs create POOL/fl5
+HFS_ZFS_MOUNTS=POOL/fl5 ./oldspace.test -test.v -test.run '^TestReviewFl5bMounts$'
+```
+
+`POOL/fl5` must have a mount point. Without `HFS_ZFS_MOUNTS` the cases with a child dataset do not run, and the log says so; without root all are skipped. Expected: no `FAIL`, and
+`SKIP` only for `data_objects_3/middle`. A skip with "no nullfs here" or "no tmpfs here" means that nothing was tested. It destroys no dataset; the log names
+the one to destroy.
+
+## Runs
+
+Quick set on 8bb97d30 against 164e2ad9, 281 s: all passes but the changed tests, where exactly G1, G2 and G3 fail. No full suite.
