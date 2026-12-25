@@ -334,6 +334,33 @@ func TestAStoppedMemoryLeavesTheWritesOfOthers(t *testing.T) {
 	}
 }
 
+// Drain waits for a B that is sending an acceptance: what a D3 has answered for is out or never goes.
+func TestDrainWaitsForAnAcceptanceOfB(t *testing.T) {
+	r := newRunWorldWith(t, 9727, func(_ int, c *RoleConfig) { withRunRights(c) })
+	r.ready()
+	right, b := rightOf(t, r.nodes[roleB].r, fence.PartnerMemory), r.nodes[roleB].launch.Node
+	var once sync.Once
+	var early atomic.Bool
+	r.net.lose = func(f transport.Frame) bool {
+		if f.Source == b && f.Kind == transport.Data {
+			once.Do(func() {
+				right.Stop()
+				ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+				defer cancel()
+				early.Store(right.Drain(ctx) == nil)
+			})
+		}
+		return false
+	}
+	if out := answered(r, r.rename(1, "one", "two")); out.State != fsapi.Indeterminate {
+		t.Fatalf("%+v", out)
+	}
+	drained(t, right)
+	if early.Load() {
+		t.Fatal("B was drained while its acceptance was on its way")
+	}
+}
+
 // A stop at B outlives a second install of the authority: the role that is kept stays stopped, and
 // the new End says so.
 func TestAStoppedMemoryStaysStoppedOverAnInstall(t *testing.T) {
