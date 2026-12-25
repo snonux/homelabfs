@@ -111,7 +111,7 @@ driver's own `start` of the new lifetime must give the first heartbeat, as today
 
 ## What ran
 
-`tools/lab/test_canary_watch.py`, about 3 minutes, on ext4 and on btrfs. The script runs under `dash` there.
+`tools/lab/test_canary_watch.py`, about 4 minutes, on ext4 and on btrfs. The script runs under `dash` there.
 *Played*: every command a fake and the clock a file that only `sleep` moves: a good day, each value unreadable or
 hanging, each limit at and under its number, the end time by both clocks, the clock forward and back, a sleep that
 oversleeps, a PID used again by another process (the daemon's and the watcher's), a full disk for each of its files
@@ -133,6 +133,15 @@ lab's jail) and ends in one `RESULT` line. It changes nothing but a new director
 - `daemon -f -p FILE -o FILE` starts a process that lives after its starter's session is gone.
 - Not in the script, for f3 only: that `kern.boottime` moves with a step of the clock on that release; the real
   `homelabfs metrics` line; the 130 s with the real daemon; `daemon(8)` under an `ssh` that is cut.
+
+## Found on the way: the dead-man failed a healthy volume
+
+`nfs7-serve.sh` wrote the heartbeat in place (`date +%s >heartbeat`): between the shell's truncation and `date`'s write
+the file is empty, a tick of the dead-man that read it then took it for 0 and failed the volume. The watcher's
+real-time tests showed it on btrfs (one run in three, at a heartbeat a second). With a heartbeat every 10 s and a tick
+every 5 s for 24 hours it would have ended a real canary more often than not. Cured in `nfs7-serve.sh` itself, for its
+three writers: the heartbeat is written beside and renamed into place (`beat`). No output of it changed. Its own tests
+(`test_nfs7_tools.py`, 112) pass; that tool has an independent review, which this change needs too.
 
 ## Defaults taken
 

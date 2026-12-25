@@ -25,6 +25,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -1065,6 +1066,11 @@ class Real(unittest.TestCase):
         f = self.r.fake / 'homelabfs.log'
         return f.read_text() if f.exists() else ''
 
+    def why(self):
+        """The fake daemon's log and what the watcher wrote: for the message of a failed test."""
+        files = [self.r.fake / 'homelabfs.log'] + sorted(f for f in self.w.glob('*') if f.is_file() and f.name != 'minutes.jsonl')
+        return ''.join('--- %s\n%s\n' % (f.name, f.read_text()) for f in files if f.exists())
+
     def failed_within(self, seconds):
         """Seconds until SIGUSR1 reached the fake daemon, or None."""
         began = time.time()
@@ -1085,7 +1091,7 @@ class Real(unittest.TestCase):
     def test_the_watcher_alone_keeps_the_volume(self):
         """Three times the dead-man's time with no driver: no signal, and the heartbeat is fresh."""
         pid = self.started()
-        self.assertIsNone(self.failed_within(3 * DEADMAN), self.log())
+        self.assertIsNone(self.failed_within(3 * DEADMAN), self.why())
         self.assertTrue(alive(pid))
         self.assertLessEqual(time.time() - int((self.vol / 'heartbeat').read_text()), 2)
         self.assertNotEqual(os.getsid(pid), os.getsid(0), 'the watcher is in the session that started it')
@@ -1105,13 +1111,14 @@ class Real(unittest.TestCase):
         pid = self.started()
         time.sleep(1.5)
         os.kill(pid, signal.SIGSTOP)
-        self.assertIsNotNone(self.failed_within(DEADMAN + 3), 'no SIGUSR1 after the watcher was stopped')
+        self.assertIsNotNone(self.failed_within(DEADMAN + 3), 'no SIGUSR1 after the watcher was stopped: ' + self.why())
         beat = (self.vol / 'heartbeat').read_text()
         os.kill(pid, signal.SIGCONT)
-        deadline = time.time() + 10
+        deadline = time.time() + 30  # it ends at its first look that is late; on a slow disk a look takes seconds
         while alive(pid) and time.time() < deadline:
             time.sleep(0.05)
-        self.assertFalse(alive(pid), 'the watcher went on after the dead-man had acted')
+        self.assertFalse(alive(pid), 'the watcher went on after the dead-man had acted: %s\n%s' % (
+            (self.w / 'watcher.log').read_text(), subprocess.run(['ps', '-ef', '--forest'], capture_output=True, text=True).stdout[-3000:]))
         self.assertEqual((self.vol / 'heartbeat').read_text(), beat, 'a heartbeat after the volume was failed')
         self.assertTrue((self.w / 'ended').exists())
 
@@ -1122,12 +1129,13 @@ class Real(unittest.TestCase):
         self.assertIsNotNone(self.failed_within(DEADMAN + 4), 'no SIGUSR1 for a daemon without an answer')
 
     def test_the_end_time(self):
-        p = self.watcher(end=3)
+        end = int(time.time()) + 4
+        p = self.watcher('--end', str(end), end=None)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         pid = self.pid()
-        took = self.failed_within(6)
+        took = self.failed_within(end - time.time() + 4)
         self.assertIsNotNone(took, 'no SIGUSR1 at the end time')
-        self.assertGreater(took, 1.5)
+        self.assertGreaterEqual(time.time(), end, 'failed before the end time: ' + self.why())
         deadline = time.time() + 5
         while alive(pid) and time.time() < deadline:
             time.sleep(0.05)
@@ -1151,13 +1159,42 @@ class Real(unittest.TestCase):
         self.assertTrue(alive(pid))
         self.assertIsNone(self.failed_within(2))
 
+    def test_the_heartbeat_is_never_seen_half_written(self):
+        """Found by these tests on btrfs: nfs7-serve.sh wrote the heartbeat in place, so it was empty
+        between the truncation and date's write; the dead-man read that as 0 and failed a volume
+        whose watcher gave a heartbeat every second. Now it is renamed into place."""
+        stop, seen = threading.Event(), []
+
+        def read():
+            while not stop.is_set():
+                try:
+                    seen.append((self.vol / 'heartbeat').read_text())
+                except FileNotFoundError:
+                    seen.append(None)
+        self.assertEqual(self.r.run('heartbeat', '--run', RUN, '--name', NAME, '--apply').returncode, 0)
+        reader = threading.Thread(target=read)
+        reader.start()
+        try:
+            for _ in range(60):
+                self.assertEqual(self.r.run('heartbeat', '--run', RUN, '--name', NAME, '--apply').returncode, 0)
+        finally:
+            stop.set()
+            reader.join()
+        self.assertGreater(len(seen), 1000)
+        self.assertEqual({s for s in seen if s is None or not re.fullmatch(r'[0-9]{10}\n', s)}, set())
+
+    def test_every_writer_of_the_heartbeat_renames_it(self):
+        text = (HERE / 'nfs7-serve.sh').read_text()
+        self.assertEqual(re.findall(r'>\s*"\$VOL/heartbeat"', text), [])
+        self.assertEqual(text.count('now >"$VOL/heartbeat.new" && mv "$VOL/heartbeat.new" "$VOL/heartbeat"'), 1)
+
     def test_a_killed_watcher_can_be_started_again_in_time(self):
         pid = self.started()
         time.sleep(1)
         os.kill(pid, signal.SIGKILL)
         new = self.started(end=None)
         self.assertNotEqual(new, pid)
-        self.assertIsNone(self.failed_within(2 * DEADMAN), self.log())
+        self.assertIsNone(self.failed_within(2 * DEADMAN), self.why())
 
 
 

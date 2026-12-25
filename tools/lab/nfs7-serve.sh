@@ -138,6 +138,10 @@ fail() {
 	exit 1
 }
 now() { date +%s; }
+# beat: the heartbeat, whole or not at all (task vk5). Written in place it is
+# empty between the shell's truncation and date's write; a dead-man's tick
+# that read it then took it for 0 and failed a healthy volume.
+beat() { now >"$VOL/heartbeat.new" && mv "$VOL/heartbeat.new" "$VOL/heartbeat"; }
 stamp() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 journal() {
 	[ "$APPLY" = 1 ] || return 0
@@ -397,7 +401,7 @@ start() {
 	# runs, or the new one's first tick, must not read a missing heartbeat
 	# as 0 or an earlier lifetime's as stale, and then fail the new
 	# lifetime (SIGUSR1) or start refuse-all while this start runs.
-	[ "$APPLY" = 0 ] || now >"$VOL/heartbeat"
+	[ "$APPLY" = 0 ] || beat
 	# A new lifetime starts with no G8 window and no release of an old one.
 	cmd rm -f "$VOL/released" "$VOL/g8-deadline.start" "$VOL/deadman.stop"
 	launch "$MODE"
@@ -493,7 +497,7 @@ stop() {
 	restart)
 		# A fresh heartbeat first (task n65), as in start; if it cannot be
 		# written, or the launch fails, refuse-all at once.
-		if ! { now >"$VOL/heartbeat" && (launch run); }; then
+		if ! { beat && (launch run); }; then
 			watchdog "restart failed: refuse-all at once"
 			launch refuse-all
 			return 1
@@ -700,7 +704,7 @@ main() {
 	hung) lock; hung ;;
 	stop) lock; stop ;;
 	release) lock; cmd touch "$VOL/released" "$VOL/deadman.stop" ;;
-	heartbeat) if [ "$APPLY" = 1 ]; then now >"$VOL/heartbeat"; else say "+ heartbeat $VOL"; fi ;;
+	heartbeat) if [ "$APPLY" = 1 ]; then beat; else say "+ heartbeat $VOL"; fi ;;
 	deadman) deadman ;;
 	status) status ;;
 	mark)
