@@ -141,10 +141,11 @@ type Replication struct {
 	// generation counts Install calls (task 255 review round 1): a readiness
 	// report bound to one install (ReportReadinessAt) is refused after any
 	// later install, the same authority included (ABA).
-	generation uint64
-	snapshot   *snapshotGate // the snapshot barrier's gate (SnapshotGate), or nil
-	mesh       bool          // sessions with every admitted node (joinMesh)
-	clients    bool          // the client path runs (startClient)
+	generation   uint64
+	snapshot     *snapshotGate   // the snapshot barrier's gate (SnapshotGate), or nil
+	mesh         bool            // sessions with every admitted node (joinMesh)
+	clients      bool            // the client path runs (startClient)
+	certificates CertificateStop // what the trim of A's streams leaves for B: nothing, as no daemon has runs
 	// roomRefused is why this node's producer had no room for its last checkpoint, or nil
 	// (archive_room.go).
 	roomRefused atomic.Pointer[roomRefusal]

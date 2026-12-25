@@ -507,7 +507,7 @@ func TestRunsAreDisabled(t *testing.T) {
 // caller must give it. Alone, the order without a Machine, is the simulator's and the tests'.
 func TestNoProductionPathAllowsRuns(t *testing.T) {
 	root := filepath.Join("..", "..", "..")
-	uses := regexp.MustCompile(`\.allowRuns\(|\bOrder:\s|(cfg|[cC]onfig)\.Order\s*=[^=]|NewPlacedStreams\(|\.SubmitRun\(|\bOneOrder:\s|NewOneOrder\(|\.PartnerSays\(|\bPartners\b|\.phases\.Share\(|\bOrderKnown\{|NewAlone\(|\bnewJoined\(`)
+	uses := regexp.MustCompile(`\.allowRuns\(|\bOrder:\s|(cfg|[cC]onfig)\.Order\s*=[^=]|NewPlacedStreams\(|\.SubmitRun\(|\bOneOrder:\s|NewOneOrder\(|\.PartnerSays\(|\bPartners\b|\.phases\.Share\(|\bOrderKnown\{|NewAlone\(|\bnewJoined\(|\bNewRunGate\(|\bKeptPartners\b|\bJournalCertificates\b|ertificates\.Stop\(`)
 	files := 0
 	var found []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -540,9 +540,13 @@ func TestNoProductionPathAllowsRuns(t *testing.T) {
 		"internal/fsservice/transaction_service.go: streams := origintxn.NewPlacedStreams(c.Authority.Sequencer, c.Journals, c.Place)",
 		"internal/fsservice/transaction_service.go: seq, err := chain(origintxn.Config{Authority: c.Authority, Streams: streams, Journals: c.Journals, Baseline: c.Baseline, Planner: planner, Domains: domains, Order: c.Order, Gate: c.Room})",
 		"internal/journal/record/normal_order_control.go: return OrderKnown{}",                             // what B's word looks like
+		// The daemon's parts of slice 4d-4; nobody makes one.
+		"internal/normalnode/run_journal.go: type JournalCertificates struct {",
+		"internal/normalnode/run_partners.go: type KeptPartners struct {",
+		"internal/normalnode/run_partners.go: made origintxn.Partners",
 		"internal/origintxn/alone.go: order, err := memory.NewOneOrder(self, o.authority, baseline, head)", // of Alone.Share
 		"internal/origintxn/order.go: turn, err := s.cfg.Order.SubmitRun(r.request)",
-		"internal/origintxn/partner.go: type Partners struct {", // nobody has one, so nobody calls its New, where the rest is
+		"internal/origintxn/partner.go: type Partners struct {", // only KeptPartners has one, so nobody calls its New, where the rest is
 		"internal/origintxn/partner.go: p := &Partner{known: OrderKnown{Authority: hash, Launch: cfg.Self}}",
 		"internal/origintxn/partner.go: if p.order, err = memory.NewOneOrder(cfg.Self, cfg.Authority, cfg.Baseline, nil); err != nil {",
 		"internal/origintxn/partner.go: if err := p.phases.Share(p.order, cfg.Baseline); err != nil {",

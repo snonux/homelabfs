@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 	"testing"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/origintxn"
@@ -698,7 +700,7 @@ func (f forged) Certificate(ref record.NormalRef) ([]byte, error) {
 // first submits a successor's first run to a Machine without B's word.
 func (p *pair) first(decided bool) origintxn.Turn {
 	p.t.Helper()
-	turn, err := p.machine.SubmitRun(origintxn.RunRequest{Origin: launchA, Volume: volume, Operations: []record.UUID{uid(90)}, Slots: 1, First: true, Decided: decided})
+	turn, err := p.machine.SubmitRun(origintxn.RunRequest{Origin: launchA, Volume: volume, Operations: []record.UUID{uid(90)}, Slots: 1, First: true, Decided: decided, Committed: []record.TxnID{{Request: record.RequestID{Session: p.session, Number: 7}}}})
 	if err != nil {
 		p.t.Fatal(err)
 	}
@@ -753,7 +755,34 @@ func TestAFirstRunWithoutTheWordIsTakenBack(t *testing.T) {
 // back, and starts when the word comes, however late.
 func TestADecidedCommitWaitsForTheWord(t *testing.T) {
 	p := newPair(t)
+	unix, err := fsservice.NewUnixPermissions(uid(41))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads, err := sequencer.NewReadServer(sequencer.ReadConfig{Authority: p.authority, View: p.view, Observer: p.planner, PermissionView: uid(41), Permissions: unix, History: p.net, Unfinished: p.machine.Unfinished})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func() error {
+		_, err := reads.Serve(t.Context(), p.readRequest(record.ReadRequest{Kind: readGetattr, Object: file}))
+		return err
+	}
+	if err := read(); !errors.Is(err, sequencer.ErrNoPublishedCut) {
+		t.Fatalf("a read before it: %v", err)
+	}
 	turn := p.first(true)
+	refused := func(why string) {
+		t.Helper()
+		var u *sequencer.Unfinished
+		if err := p.machine.Unfinished(); !errors.As(err, &u) || !errors.Is(err, fsapi.Unavailable) || !strings.Contains(err.Error(), why) || !strings.Contains(err.Error(), launchB.Node.String()) ||
+			!strings.Contains(err.Error(), "since 1970-01-01T00:16:40Z") || !strings.Contains(err.Error(), "transaction 7 of session") || !strings.Contains(err.Error(), "an operator must install a new authority") {
+			t.Fatalf("the status: %v", err)
+		}
+		if err := read(); !errors.As(err, &u) {
+			t.Fatalf("a read: %v", err)
+		}
+	}
+	refused("WAITING(order-word)")
 	for round := range 3 {
 		p.write(launchO1)
 		p.write(launchA)
@@ -779,6 +808,16 @@ func TestADecidedCommitWaitsForTheWord(t *testing.T) {
 	p.step(sequencer.RunStarted)
 	if turn.State() != origintxn.TurnHeld {
 		t.Fatal("the first run did not begin")
+	}
+	refused("WAITING(resume)")
+	if err := turn.End(nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(p.machine.Unfinished()); err != nil {
+		t.Fatalf("after the run: %v", err)
+	}
+	if err := read(); !errors.Is(err, sequencer.ErrNoPublishedCut) {
+		t.Fatalf("a read after it: %v", err)
 	}
 }
 

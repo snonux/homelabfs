@@ -72,6 +72,8 @@ type ReadConfig struct {
 	Permissions    fsservice.PermissionPolicy
 	History        PublishedHistory
 	Base           uint64 // Machine.Base: a generation is it plus the serial
+	// Unfinished is Machine.Unfinished, or nil: while it is an error nobody may read.
+	Unfinished func() error
 }
 
 // PublishedHistory is A's own record of the certificates it published under
@@ -159,6 +161,11 @@ func (s *ReadServer) Serve(ctx context.Context, request record.NormalControl) (r
 	}
 	if err := s.verify(q.AtLeast); err != nil {
 		return record.NormalControl{}, err
+	}
+	if s.config.Unfinished != nil {
+		if err := s.config.Unfinished(); err != nil {
+			return record.NormalControl{}, err
+		}
 	}
 	o, err := s.config.View.Begin(ctx)
 	if err != nil {

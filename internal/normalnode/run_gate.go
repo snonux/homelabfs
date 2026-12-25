@@ -1,0 +1,120 @@
+package normalnode
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"sync/atomic"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/origintxn"
+	"git.buetow.org/homelabfs/internal/replication/sequencer"
+)
+
+// RunGate is the origintxn.Gate of a daemon (r15 slice 4d-4;
+// docs/spec/Transactions/06-one-order-joining.md, item 7): what a run of the phase engine
+// needs beside its turn and A's journals, for which the Machine asks itself. It is asked
+// on the turn and before the first grant, it never waits, and it refuses by name. While
+// the run has the closure nobody else takes what it found: no other write reaches the
+// view or B's phase role, and the disk's room is held back from all that can wait.
+//
+// It answers for runs of A's own only. O is then A, whose frames are in A's journals, and
+// M is B. A cannot see the stream of another origin, so a run with work of one is refused.
+//
+// No daemon makes one.
+type RunGate struct {
+	c       RunGateConfig
+	disk    *diskRoom
+	refused atomic.Pointer[error]
+}
+
+// RunGateConfig is what a RunGate asks. All of it is called under A's stream lock and
+// must not wait.
+type RunGateConfig struct {
+	View *logicalview.Store
+	// Machine has written all that B's phase role retains (sequencer.Machine).
+	Machine interface{ RunBytes() int64 }
+	// Domains has exactly one entry for each cache domain of the view.
+	Domains []RunDomain
+	// Space is the disk of A's journals, or nil if it has no floor, as without the client path.
+	Space SpaceSource
+	// Limits are the view's, which give the size of an ordinary write (write_floor.go).
+	Limits logicalview.Limits
+}
+
+// RunDomain is one cache domain's word before a transaction: Clean is nil only if the
+// domain has stopped new dirtying, and holds no dirty data, and stays so until the run
+// ends. It stopped and drained before the transaction was submitted.
+type RunDomain struct {
+	Domain logicalview.Domain
+	Clean  func() error
+}
+
+// phaseMemory bounds the frames that B's phase role may retain under one authority. It
+// drops none before a checkpoint can carry phase slots (slice 5), so a closure that
+// reaches this takes no transaction until a new authority.
+const phaseMemory = 64 << 20
+
+// NewRunGate checks that every cache domain of the view has its word.
+func NewRunGate(c RunGateConfig) (*RunGate, error) {
+	if c.View == nil || c.Machine == nil {
+		return nil, fmt.Errorf("normalnode: incomplete gate for runs: %w", fsapi.Invalid)
+	}
+	inventory := c.View.Domains()
+	for i, d := range c.Domains {
+		if d.Clean == nil || !slices.Contains(inventory, d.Domain) || slices.ContainsFunc(c.Domains[:i], func(x RunDomain) bool { return x.Domain == d.Domain }) {
+			return nil, fmt.Errorf("normalnode: a cache domain that the view does not have, twice, or without its word: %w", fsapi.Invalid)
+		}
+	}
+	if len(c.Domains) != len(inventory) {
+		return nil, fmt.Errorf("normalnode: a cache domain without its word before a transaction: %w", fsapi.Invalid)
+	}
+	c.Domains = slices.Clone(c.Domains)
+	return &RunGate{c: c, disk: newDiskRoom(c.Space, c.Limits)}, nil
+}
+
+// Enter implements origintxn.Gate. It never says false without an error.
+func (g *RunGate) Enter(r origintxn.RunRequest) (bool, error) {
+	if err := g.enter(r); err != nil {
+		err = fmt.Errorf("normalnode: WAITING(run-room): %w", err)
+		g.refused.Store(&err)
+		return false, err
+	}
+	g.refused.Store(nil)
+	return true, nil
+}
+
+func (g *RunGate) enter(r origintxn.RunRequest) error {
+	if r.Slots == 0 {
+		return nil // it writes nothing
+	}
+	if r.Remote {
+		return fmt.Errorf("a run with work of another node, whose room A does not see: %w", fsapi.Unsupported)
+	}
+	if held := g.c.Machine.RunBytes(); held+int64(r.Bytes) > phaseMemory {
+		return fmt.Errorf("B holds %d bytes of phases and the run needs %d more: %w", held, r.Bytes, fsapi.NoSpace)
+	}
+	if r.Transaction {
+		if err := g.c.View.RoomForTransaction(); err != nil {
+			return fmt.Errorf("the view: %w", err)
+		}
+		for _, d := range g.c.Domains {
+			if err := d.Clean(); err != nil {
+				return fmt.Errorf("cache domain %v: %w", d.Domain.ID, err)
+			}
+		}
+	}
+	return g.disk.holdRun(context.Background(), r.Slots*sequencer.FramesPerSlot, r.Bytes)
+}
+
+// Leave implements origintxn.Gate.
+func (g *RunGate) Leave(origintxn.RunRequest) { g.disk.dropRun() }
+
+// Refused says by name why the last run that asked was refused, or nil. It takes no lock.
+func (g *RunGate) Refused() error {
+	if err := g.refused.Load(); err != nil {
+		return *err
+	}
+	return nil
+}

@@ -65,7 +65,7 @@ func (n *crashNode) zeroTail(s record.OriginStream) bool {
 // other nodes. The error is that of the open if s has no cut end.
 func (n *crashNode) setAside(s record.OriginStream, refused error) error {
 	ctx := context.Background()
-	limits := segment.OriginLimits{Instance: crashLimits}
+	limits := n.w.limits
 	end, err := segment.FindOwnCutEnd(ctx, n.disk, s, limits)
 	if err != nil {
 		if n.zeroTail(s) {

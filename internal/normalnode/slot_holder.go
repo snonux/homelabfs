@@ -33,7 +33,8 @@ type slotHold struct {
 
 // checkHolder denies what waits behind a slot that has been open for limit. The
 // slot stays: no clock is a proof that its write did not happen. Without an open
-// slot it dispatches what a withdrawn or failed request ahead has left waiting.
+// slot it dispatches what a withdrawn or failed request ahead has left waiting, and with
+// runs it answers what waits at the head for longer than they allow.
 //
 // It reads clock only once it has the stream lock. A step of A may hold that lock for
 // as long as limit, and a slot may open meanwhile: with a time from before the wait
@@ -46,8 +47,9 @@ func (c *closure) checkHolder(clock func() time.Time, limit time.Duration) error
 		case !open:
 			c.hold.serial = 0
 			c.hold.late.Store(nil)
+			_, late := c.machine.AnswerOverdue(ctx) // nothing without runs
 			_, err := c.pump(ctx, record.UUID{})
-			return err
+			return errors.Join(late, err)
 		case h.Slot.Serial != c.hold.serial:
 			c.hold.serial, c.hold.since = h.Slot.Serial, now
 			c.hold.late.Store(nil)
@@ -144,12 +146,16 @@ func (r *Replication) checkSlotHolder(clock func() time.Time, limit time.Duratio
 }
 
 // SlotWait reports on A that one node has held the closure's slot for longer
-// than slotHolderWait, so that writes are refused, or nil. It takes no lock that
+// than slotHolderWait, so that writes are refused, or that a decided transaction of an
+// earlier authority is not finished yet, or nil. It takes no lock that
 // a step of A holds.
 func (r *Replication) SlotWait() error {
 	cl := r.clientClosure()
 	if cl == nil {
 		return nil
+	}
+	if err := cl.machine.Unfinished(); err != nil {
+		return err
 	}
 	h := cl.hold.late.Load()
 	if h == nil {

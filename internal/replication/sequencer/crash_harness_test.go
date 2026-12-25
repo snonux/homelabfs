@@ -63,6 +63,9 @@ type crashWorld struct {
 	told     map[uint64]origintxn.Reply
 	seen     []uint64 // what a reader saw, in order
 	highest  uint64   // generation
+	limits   segment.OriginLimits
+	gates    func() (origintxn.Gate, error) // nil: one that takes all
+	gate     origintxn.Gate
 }
 
 const (
@@ -150,16 +153,16 @@ type journalLog struct{}
 func (journalLog) Append([]byte) error { return nil }
 func (journalLog) Sync() error         { return nil }
 
-// roomyLedger is A's stream as the Machine wants it, over the segment journal. The real
-// room is slice 4d-4's.
-type roomyLedger struct{ *sequencer.StreamAllocator }
-
-func (roomyLedger) Reserve(int) (func(), error) { return func() {}, nil }
-
 func newCrashWorld(t *testing.T, disk func(at int) *crashDisk) *crashWorld {
 	t.Helper()
+	return newCrashWorldWith(t, disk, func(*crashWorld) {})
+}
+
+func newCrashWorldWith(t *testing.T, disk func(at int) *crashDisk, with func(*crashWorld)) *crashWorld {
+	t.Helper()
 	w := &crashWorld{t: t, baseline: sha256.Sum256([]byte("baseline")), requests: map[uint64]origintxn.Request{}, told: map[uint64]origintxn.Reply{},
-		session: fsapi.SessionID{Principal: fsapi.Principal{Realm: uid(60), Subject: "u"}, Anchor: volume, Nonce: uid(61)}}
+		session: fsapi.SessionID{Principal: fsapi.Principal{Realm: uid(60), Subject: "u"}, Anchor: volume, Nonce: uid(61)}, limits: segment.OriginLimits{Instance: crashLimits, Instances: 8}}
+	with(w)
 	for i := range w.nodes {
 		n := &crashNode{w: w, at: i, disk: disk(i), launch: record.Launch{Node: uid(byte(20 + i))}}
 		w.nodes[i] = n
@@ -238,17 +241,22 @@ func (n *crashNode) source(s record.OriginStream) (*segment.OriginSource, error)
 	if src := n.sources[s]; src != nil {
 		return src, nil
 	}
-	journals := normalnode.SegmentJournals{Backend: n.disk, Limits: crashLimits}
-	src, _, err := journals.Open(context.Background(), s)
+	open := func() (*normalnode.SharedJournal, error) {
+		return normalnode.NewSharedJournals(n.disk, n.w.limits).Journal(context.Background(), s)
+	}
+	j, err := open()
 	if err != nil {
 		if err = n.setAside(s, err); err == nil {
-			src, _, err = journals.Open(context.Background(), s)
+			j, err = open()
 		}
 	}
 	if err != nil {
 		return nil, err
 	}
-	n.sources[s] = src.(*segment.OriginSource)
+	n.sources[s] = j.OriginSource
+	if err := n.sources[s].ReserveRelease(context.Background(), []record.UUID{}); err != nil {
+		return nil, err
+	}
 	return n.sources[s], nil
 }
 
@@ -307,7 +315,7 @@ func (w *crashWorld) tryInstall(a record.NormalAuthority, r *origintxn.Recovered
 		if err != nil {
 			return err
 		}
-		ledgers[v] = roomyLedger{l}
+		ledgers[v] = l
 	}
 	_, err := sequencer.NewJoined(w.t, sequencer.Config{Authority: a, Closure: "closure", Stream: w.journal(n.launch.Node, volume), Baseline: w.baseline,
 		Planner: w.f.planner, View: headView{w.f.view}, Verifier: allow{}, Ledger: ledgers[volume], Frames: w.f.flaky, Network: w.f.net, Budget: w.f.budget}, sequencer.RunInputs{Ledgers: map[record.UUID]sequencer.Ledger{second: ledgers[second]}, Base: w.base, Certificates: n, Stop: func(map[record.UUID]uint64) {}, Now: time.Now},
@@ -353,8 +361,14 @@ func (w *crashWorld) over(a record.NormalAuthority, r *origintxn.Recovered, n, b
 		}
 	}
 	w.plans = &crashPlanner{renames: &renames{}}
+	w.gate = &gate{}
+	if w.gates != nil {
+		if w.gate, err = w.gates(); err != nil {
+			return err
+		}
+	}
 	cfg := origintxn.Config{Authority: a, Streams: n.streams, Journals: w.journal, Baseline: w.baseline, Planner: w.plans,
-		Domains: []origintxn.Domain{{ID: uid(81), Kind: record.TxnDomainReader}, {ID: uid(82), Kind: record.TxnDomainCache}}, Order: w.machine, Gate: &gate{}}
+		Domains: []origintxn.Domain{{ID: uid(81), Kind: record.TxnDomainReader}, {ID: uid(82), Kind: record.TxnDomainCache}}, Order: w.machine, Gate: w.gate}
 	if r == nil {
 		w.seq, err = origintxn.NewSequencer(cfg)
 	} else {

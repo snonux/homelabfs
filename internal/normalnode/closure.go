@@ -27,7 +27,7 @@ import (
 type closure struct {
 	hash           record.Hash
 	spent          bool        // its Machine gave out a slot, as far as release knows (errSpent)
-	gaveRun        func() bool // Machine.GaveRun
+	gaveRun        func() bool // Machine.GaveRun, or it has to finish one (Machine.Unfinished)
 	view           *logicalview.Store
 	planner        *fsservice.LogicalPlanner
 	permissions    fsservice.UnixPermissions
@@ -186,7 +186,7 @@ func (s *roleState) sequencer(a record.NormalAuthority, c *closure, baseline rec
 	if err != nil {
 		return err
 	}
-	c.published.base, c.gaveRun = c.machine.Base, c.machine.GaveRun
+	c.published.base, c.gaveRun = c.machine.Base, func() bool { return c.machine.GaveRun() || c.machine.Unfinished() != nil }
 	m := memory.Config{Self: s.local, Authority: a, Baseline: baseline, Limits: s.memoryLimits(), Stream: memoryStream{c.serial, s.local}}
 	if s.cfg.holds != nil {
 		c.copies = &ownCopies{self: s.local, holds: s.cfg.holds}
@@ -198,7 +198,7 @@ func (s *roleState) sequencer(a record.NormalAuthority, c *closure, baseline rec
 
 // readConfig serves reads from the same committed view the Machine feeds.
 func (c *closure) readConfig() sequencer.ReadConfig {
-	return sequencer.ReadConfig{View: c.view, Observer: c.planner, PermissionView: c.permissionView, Permissions: c.permissions, History: c.published, Base: c.machine.Base()}
+	return sequencer.ReadConfig{View: c.view, Observer: c.planner, PermissionView: c.permissionView, Permissions: c.permissions, History: c.published, Base: c.machine.Base(), Unfinished: c.machine.Unfinished}
 }
 
 func originStream(a record.NormalAuthority, node, journal fsapi.UUID) record.OriginStream {
@@ -316,6 +316,17 @@ func (f *fencedSource) Admits(frame []byte) error {
 		return a.Admits(frame)
 	}
 	return nil
+}
+
+// KeepRun forwards sequencer.Reserver.
+func (f *fencedSource) KeepRun(room segment.RunRoom) (func(), error) {
+	if f.fenced.Load() {
+		return nil, fmt.Errorf("%w: journal of a released role", ErrNotReady)
+	}
+	if r, ok := f.source.(sequencer.Reserver); ok {
+		return r.KeepRun(room)
+	}
+	return nil, fmt.Errorf("normalnode: a journal that keeps no room for runs: %w", segment.ErrNeverFits)
 }
 
 // ExpectGrants forwards origin.GrantRoom, unless one grant more is below the write floor of

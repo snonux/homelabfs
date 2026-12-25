@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -83,6 +84,8 @@ type Machine struct {
 	transfer *imported                                     // the imported placement transfer at A' (transfer_import.go)
 	gave     bool                                          // a grant went out: no second Machine under this authority (Spent)
 	runs     *runs                                         // nil: runs are disabled (run.go)
+
+	unfinished *atomic.Pointer[Unfinished] // read without the caller's lock
 }
 
 // New validates the configuration and installed authority.
@@ -106,7 +109,7 @@ func New(c Config) (*Machine, error) {
 	if c.Cost == (admission.Resources{}) {
 		c.Cost = admission.Resources{Operations: defaultCostOps, Workers: defaultCostWorkers}
 	}
-	return &Machine{config: c, hash: hash, queued: map[*admission.Lease]Request{}}, nil
+	return &Machine{config: c, hash: hash, queued: map[*admission.Lease]Request{}, unfinished: &atomic.Pointer[Unfinished]{}}, nil
 }
 
 // Submit queues one origin request fairly by origin peer. A duplicate

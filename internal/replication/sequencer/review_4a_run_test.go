@@ -10,6 +10,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/replication/memory"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
@@ -21,9 +22,9 @@ type roomSource struct {
 	kept int
 }
 
-func (s *roomSource) Reserve(frames int) (func(), error) {
-	s.kept += frames
-	return func() { s.kept -= frames }, nil
+func (s *roomSource) KeepRun(r segment.RunRoom) (func(), error) {
+	s.kept += r.Frames
+	return func() { s.kept -= r.Frames }, nil
 }
 
 // syncedLog knows which frames of an origin are on its disk.

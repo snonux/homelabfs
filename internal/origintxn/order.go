@@ -29,23 +29,27 @@ type Order interface {
 
 // RunRequest describes a run: works that hold the closure as one, in their
 // order. Slots bounds its grants, reissues included, and Bytes what all their frames
-// take in one stream of any role (room.go). Session is the connection that all of it
+// take in one stream of any role (room.go), none of them more than Largest. Session is the connection that all of it
 // came on, or zero: such a run belongs to the closure. First is a successor's
 // run: the first turn of a fresh Order, which waits for room and is refused only for
 // want of B's word. Decided is one with a COMMIT decision that has no protected result:
 // it is never refused. Transaction is false for setup records only, which change no image.
-// Partner is a run with work of A's own at any place, whose M is B.
+// Partner is a run with work of A's own at any place, whose M is B. Remote is one with work
+// of another node, whose stream and whose room A does not see.
 type RunRequest struct {
 	Origin      record.Launch
 	Volume      record.UUID
 	Operations  []record.UUID
 	Slots       int
 	Bytes       int
+	Largest     int
 	Session     record.UUID
 	First       bool
 	Decided     bool
+	Committed   []record.TxnID // the decided ones
 	Transaction bool
 	Partner     bool
+	Remote      bool
 }
 
 // TurnState is what became of a submitted run.
@@ -199,15 +203,19 @@ func (s *Sequencer) describe(r *RunRequest, w work) {
 		origin, volume, operation = w.req.Origin, w.id.Request.Session.Anchor, w.req.Operation
 		session = w.req.Session
 		r.Slots += s.phaseLimit()
-		r.Bytes += s.phaseLimit() * s.slotBytes(w.content())
+		slot := s.slotBytes(w.content())
+		r.Bytes, r.Largest = r.Bytes+s.phaseLimit()*slot, max(r.Largest, slot)
 		r.Transaction = true
-		r.Partner = r.Partner || w.req.Origin == s.cfg.Authority.Sequencer
-		r.Decided = r.Decided || w.adopted != nil && w.adopted.commit
+		r.from(w.req.Origin, s.cfg.Authority.Sequencer)
+		if w.adopted != nil && w.adopted.commit {
+			r.Decided, r.Committed = true, append(r.Committed, w.id)
+		}
 	case *single:
 		origin, volume, operation = w.ordinary.Origin, w.ordinary.Volume, w.ordinary.Operation
-		r.Partner = r.Partner || w.ordinary.Origin == s.cfg.Authority.Sequencer
+		r.from(w.ordinary.Origin, s.cfg.Authority.Sequencer)
 		r.Slots += maxReissue
-		r.Bytes += maxReissue * s.slotBytes(setupContent+w.content)
+		slot := s.slotBytes(setupContent + w.content)
+		r.Bytes, r.Largest = r.Bytes+maxReissue*slot, max(r.Largest, slot)
 	case *barrier:
 		operation = w.b.Operation
 	}
@@ -218,6 +226,10 @@ func (s *Sequencer) describe(r *RunRequest, w work) {
 		r.Session = record.UUID{}
 	}
 	r.Operations = append(r.Operations, operation)
+}
+
+func (r *RunRequest) from(origin, sequencer record.Launch) {
+	r.Partner, r.Remote = r.Partner || origin == sequencer, r.Remote || origin != sequencer
 }
 
 // phaseLimit bounds the slots of one transaction, reissues included.

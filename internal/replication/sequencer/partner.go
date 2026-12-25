@@ -175,6 +175,7 @@ func (m *Machine) lose() error {
 	} else {
 		m.giveUp(errLost)
 	}
+	m.waitsFor(errLost)
 	if t := m.runs.held; t != nil && t.granted == 0 && t.needsB() && !t.decided() {
 		return t.refuse()
 	}
