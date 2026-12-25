@@ -45,3 +45,16 @@ func (m *Machine) DenyQueued(ctx context.Context, code fsapi.Errno) error {
 	}
 	return errors.Join(errs...)
 }
+
+// DenyUngranted is DenyQueued for an A that grants nothing more. It answers the dispatched
+// request too, unless something of it is staged or it has its grant.
+func (m *Machine) DenyUngranted(ctx context.Context, code fsapi.Errno) error {
+	denied := m.DenyQueued(ctx, code)
+	s := m.slot
+	if s == nil || s.phase > planned || s.staged {
+		return denied
+	}
+	m.slot = nil
+	return errors.Join(denied, s.lease.Release(),
+		m.config.Network.Reply(ctx, s.request.Launch, record.RequestReply{Operation: s.request.Wire.Operation, State: replyDenied, Code: uint16(code)}))
+}

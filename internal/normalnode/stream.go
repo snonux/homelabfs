@@ -33,6 +33,7 @@ import (
 type SerialStream struct {
 	mu    *sync.Mutex // the stream lock; a SharedJournal's own, so its other writers wait too
 	alloc *sequencer.StreamAllocator
+	gate  gateRight // of A's closure, set before its first step (takeGate); nil: nobody is asked
 
 	installMu sync.Mutex   // orders token checks and installs with holder changes
 	holder    *holderToken // the running Sequence call's token, under installMu
@@ -71,14 +72,12 @@ func serialOver(stream record.OriginStream, next uint64, source *fencedSource) (
 }
 
 // Sequence runs one Machine call with the stream lock held. fn must pass the
-// ctx it receives to the Machine, which hands it to the Ledger's Install.
+// ctx it receives to the Machine, which hands it to the Ledger's Install. A step of A whose
+// right is stopped does not run (ErrGateStopped).
 func (s *SerialStream) Sequence(ctx context.Context, fn func(ctx context.Context) error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	token := new(holderToken)
-	s.setHolder(token)
-	defer s.setHolder(nil)
-	return fn(context.WithValue(ctx, holderKey{}, token))
+	leave, err := s.hold(ctx, fn)
+	leave()
+	return err
 }
 
 // setHolder waits for an in-flight token Install before changing the holder.
@@ -98,10 +97,16 @@ func (s *SerialStream) Stream() record.OriginStream { return s.alloc.Stream() }
 func (s *SerialStream) Next() uint64 { return s.alloc.Next() }
 
 // Place assigns and places one origin frame under the stream lock
-// (origin.SharedStream).
+// (origin.SharedStream). On A's stream it takes the right of A; A's own origin has another one
+// (ownerStream).
 func (s *SerialStream) Place(ctx context.Context, encode func(position uint64) ([]byte, error)) (record.NormalRef, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	leave, err := s.enter()
+	if err != nil {
+		return record.NormalRef{}, err
+	}
+	defer leave()
 	return s.alloc.Place(ctx, encode)
 }
 

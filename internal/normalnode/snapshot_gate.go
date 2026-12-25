@@ -147,12 +147,15 @@ func (r *Replication) SnapshotChanged() <-chan struct{} {
 }
 
 // SnapshotCurrent returns nil while generation is the last install and its
-// authority still permits this node: a promise that closes the authority
-// ends it before any install does.
+// authority still permits this node: a promise that closes the authority, or
+// a takeover that stops A's right, ends it before any install does.
 func (r *Replication) SnapshotCurrent(generation uint64) error {
-	_, _, now, ok := r.installedAt()
+	_, hash, now, ok := r.installedAt()
 	if !ok || now != generation || r.auth.Permitted(r.local) == 0 {
 		return ErrSnapshotAuthority
+	}
+	if err := r.gateStopped(hash); err != nil {
+		return fmt.Errorf("%w: %w", ErrSnapshotAuthority, err)
 	}
 	return nil
 }

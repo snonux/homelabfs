@@ -39,8 +39,10 @@ type slotHold struct {
 // It reads clock only once it has the stream lock. A step of A may hold that lock for
 // as long as limit, and a slot may open meanwhile: with a time from before the wait
 // the slot would count as that much older, and what is behind it would be denied early.
+//
+// On an A whose right is stopped it denies all that waits without a grant.
 func (c *closure) checkHolder(clock func() time.Time, limit time.Duration) error {
-	return c.sequence(context.Background(), func(ctx context.Context) error {
+	err := c.sequence(context.Background(), func(ctx context.Context) error {
 		now := clock()
 		h, open := c.machine.Holder()
 		switch {
@@ -59,6 +61,10 @@ func (c *closure) checkHolder(clock func() time.Time, limit time.Duration) error
 		}
 		return nil
 	})
+	if errors.Is(err, ErrGateStopped) {
+		return c.denyLeft()
+	}
+	return err
 }
 
 // refuseBehind denies a request that comes while the slot open now is one that
@@ -124,7 +130,7 @@ func (c *closure) repeat(ctx context.Context, to record.Launch, a memory.Accepta
 // cancel answers CANCEL. An origin that cancels after a lost session may never
 // have got its grant, so A sends the same one again; O declines it.
 func (c *closure) cancel(ctx context.Context, header record.ControlHeader, q record.Cancel) error {
-	return c.sequence(ctx, func(ctx context.Context) error {
+	err := c.sequence(ctx, func(ctx context.Context) error {
 		reply := c.machine.CancelFrom(header.Sender, q.Operation)
 		if err := c.carrier.Control(ctx, header.Sender, record.NormalControl{Header: reversed(header), Payload: reply}); err != nil {
 			return err
@@ -135,6 +141,10 @@ func (c *closure) cancel(ctx context.Context, header record.ControlHeader, q rec
 		_, err := c.pump(ctx, record.UUID{})
 		return err
 	})
+	if errors.Is(err, ErrGateStopped) {
+		return c.cancelStopped(ctx, header, q, err)
+	}
+	return err
 }
 
 // checkSlotHolder runs checkHolder on A, and nothing on any other node.
@@ -145,14 +155,17 @@ func (r *Replication) checkSlotHolder(clock func() time.Time, limit time.Duratio
 	return nil
 }
 
-// SlotWait reports on A that one node has held the closure's slot for longer
-// than slotHolderWait, so that writes are refused, or that a decided transaction of an
-// earlier authority is not finished yet, or nil. It takes no lock that
-// a step of A holds.
+// SlotWait reports on A that a takeover stopped it, or that one node has held the
+// closure's slot for longer than slotHolderWait, so that writes are refused, or that a
+// decided transaction of an earlier authority is not finished yet, or nil. It takes no lock
+// that a step of A holds for longer than a moment.
 func (r *Replication) SlotWait() error {
 	cl := r.clientClosure()
 	if cl == nil {
 		return nil
+	}
+	if err := cl.serial.stopped(); err != nil {
+		return fmt.Errorf("WAITING(sequencer-gate): every write and read is refused until a new authority: %w", err)
 	}
 	if err := cl.machine.Unfinished(); err != nil {
 		return err

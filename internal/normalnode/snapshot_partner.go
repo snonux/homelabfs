@@ -79,9 +79,17 @@ func (r *Replication) snapshotControl(ctx context.Context, s *SessionCarrier, l 
 	default:
 		return s.controlTo(ctx, l.launch, busy)
 	}
+	// Held until the store is done: a takeover that stopped B's right waits for the write.
+	done, err := r.partnerRight(c.Header.Authority)
+	if err != nil {
+		<-p.serving
+		s.note(fmt.Errorf("normalnode: snapshot ask %d: %w", ask.Op, err))
+		return s.controlTo(ctx, l.launch, busy)
+	}
 	go func() {
 		// The end of the carrier must not cut the store's write short.
 		a, err := answer(context.WithoutCancel(ctx), ask, func() (record.NormalAuthority, error) { return r.openAuthority(c.Header.Authority) })
+		done()
 		<-p.serving // before the reply: the next ask may follow it at once
 		if err != nil {
 			s.note(fmt.Errorf("normalnode: snapshot ask %d: %w", ask.Op, err))
@@ -189,7 +197,7 @@ func (k SnapshotLink) Ask(ctx context.Context, ask record.SnapshotAsk) (record.S
 // case the ask is still sent, for as long as the transport lets any message
 // wait (its write timeout): a context that ends while a frame is queued closes
 // the session with all that is queued on it. An install closes the session, so
-// no ask outlives its install.
+// no ask outlives its install. A's right is held until the ask is sent.
 func (k SnapshotLink) send(ctx context.Context, ask record.SnapshotAsk) error {
 	select {
 	case k.sending <- struct{}{}:
@@ -201,12 +209,20 @@ func (k SnapshotLink) send(ctx context.Context, ask record.SnapshotAsk) error {
 	if err == nil {
 		err = k.r.SnapshotCurrent(k.in.Generation) // the wait may have been long
 	}
+	leave := func() {}
+	if err == nil {
+		leave, err = k.enter()
+	}
 	if err == nil {
 		err = k.r.snapshot.partner.carrier.detached(func(ctx context.Context, s *SessionCarrier) {
 			err := s.controlTo(ctx, k.in.Authority.OwnerPartner, ask)
+			leave()
 			<-k.sending
 			sent <- err
 		})
+		if err != nil {
+			leave() // nothing is sent
+		}
 	}
 	if err != nil {
 		<-k.sending
@@ -218,6 +234,15 @@ func (k SnapshotLink) send(ctx context.Context, ask record.SnapshotAsk) error {
 	case <-ctx.Done():
 		return fmt.Errorf("normalnode: B does not read a snapshot ask: %w", ctx.Err())
 	}
+}
+
+// enter takes the right of A for one ask.
+func (k SnapshotLink) enter() (leave func(), err error) {
+	cl, err := k.r.snapshotClosure(k.in.Generation, k.in.Authority.Closure)
+	if err != nil {
+		return nil, err
+	}
+	return cl.serial.enter()
 }
 
 // detached runs send in its own goroutine, with a context that ends only when

@@ -1,0 +1,330 @@
+package normalnode
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The two lists are the tables "Who asks A's stream" and "Who shows A's cut" of
+// docs/spec/Takeover/14-the-rights-of-a-serving-node.md. Whoever adds a path changes list and table
+// in the same change, and says in the review what stops it at a takeover. A list is by class.
+
+// uses finds, in the product code of this package, every use of a watched field and what is done
+// with it, as "file function: field.Method", and "file function: field" where it is handed on. So a
+// name for it (m := c.machine) is seen too. what tells which ones count.
+func uses(t *testing.T, what func(x, name string) bool) (out []string) {
+	t.Helper()
+	files, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range files {
+		if !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), e.Name(), nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			in := "a declaration"
+			if fn, ok := d.(*ast.FuncDecl); ok {
+				in = fn.Name.Name
+				if fn.Recv != nil {
+					typ := fn.Recv.List[0].Type
+					if p, ok := typ.(*ast.StarExpr); ok {
+						typ = p.X
+					}
+					in = typ.(*ast.Ident).Name + "." + in
+				}
+			}
+			ast.Inspect(d, func(n ast.Node) bool {
+				s, ok := n.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				x := ""
+				switch in := s.X.(type) {
+				case *ast.SelectorExpr:
+					x = in.Sel.Name
+				case *ast.CallExpr:
+					if f, ok := in.Fun.(*ast.SelectorExpr); ok {
+						x = f.Sel.Name + "()"
+					}
+				case *ast.Ident:
+					x = in.Name
+				}
+				if !what(x, s.Sel.Name) {
+					return true
+				}
+				out = append(out, e.Name()+" "+in+": "+x+"."+s.Sel.Name)
+				_, plain := s.X.(*ast.SelectorExpr)
+				return !plain // the field itself is told already
+			})
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+func compareUses(t *testing.T, got []string, by map[string][]string) {
+	t.Helper()
+	want := map[string]string{}
+	for class, uses := range by {
+		for _, u := range uses {
+			want[u] = class
+		}
+	}
+	for _, g := range got {
+		if want[g] == "" {
+			t.Errorf("on no list: %s", g)
+		}
+		delete(want, g)
+	}
+	for w := range want {
+		t.Errorf("on the list, and gone: %s", w)
+	}
+}
+
+func TestWhoAsksTheStreamOfA(t *testing.T) {
+	compareUses(t, uses(t, func(x, name string) bool {
+		switch x {
+		case "serial":
+			return name != "Stream" && name != "Next" // these two only tell
+		case "machine", "recipient":
+			return true
+		case "carrier", "next", "PublishedLog", "published":
+			return slices.Contains([]string{"Data", "Control", "Grant", "Selected", "Published", "Reply"}, name)
+		case "alloc", "Ledger()":
+			return name == "Place" || name == "Install"
+		}
+		return slices.Contains([]string{"serial", "machine", "recipient", "sequence", "sequenceThen"}, name)
+	}), map[string][]string{
+		"a number, not the stream": {
+			"answers.go answer.acceptance: a.serial",
+			"answers.go answer.acceptance: accepted.sequence",
+			"answers.go answer.cut: a.serial",
+			"answers.go answer.published: a.serial",
+			"answers.go answers.finishAt: a.serial",
+			"answers.go answers.resultAt: a.serial",
+			"answers.go frameAt.ref: f.sequence",
+			"placement.go placementCounters.charge: o.serial",
+			"placement.go placementCounters.charge: p.serial",
+			"progress.go progressTable.take: old.sequence",
+			"retention_own.go ownEvidencePins: c.sequence",
+			"slot_holder.go closure.checkHolder: hold.serial",
+		},
+		"under the right": {
+			"answers.go closure.answerAgain: carrier.Data",
+			"answers.go closure.answerAgain: next.Published",
+			"answers.go closure.answerAgain: serial.hold",
+			"client_checkpoint.go checkpointer.awaitCut: serial.Sequence",
+			"client_checkpoint.go cutWish.take: c.serial",
+			"client_checkpoint.go cutWish.take: machine.Between",
+			"client_checkpoint.go cutWish.take: machine.Coverage",
+			"client_retire.go checkpointer.takeTurn: serial.Sequence",
+			"closure.go closure.pump: machine.Step",
+			"closure.go closure.readConfig: machine.Base",
+			"closure.go closure.readConfig: machine.Unfinished",
+			"closure.go closure.readConfig: serial.enter",
+			"earlier_report.go closure.refuseFirst: machine.InUse",
+			"inbound.go Replication.enqueue: cl.sequence",
+			"inbound.go closure.accept: Ledger().Install",
+			"inbound.go closure.accept: c.sequenceThen",
+			"inbound.go closure.accept: carrier.Data",
+			"inbound.go closure.accept: serial.Ledger",
+			"inbound.go closure.asserted: machine.Choose",
+			"inbound.go closure.asserted: machine.Protect",
+			"inbound.go closure.asserted: recipient.Choose",
+			"inbound.go closure.asserted: recipient.Result",
+			"inbound.go closure.data: recipient.Prepare",
+			"inbound.go closure.submit: machine.Submit",
+			"inbound.go closure.submit: published.Reply",
+			"published.go PublishedLog.Grant: next.Grant",
+			"published.go PublishedLog.Published: next.Published",
+			"published.go PublishedLog.Reply: next.Reply",
+			"published.go PublishedLog.Selected: next.Selected",
+			"published.go PublishedLog.again: next.Published",
+			"serving_gate.go closure.sequenceThen: serial.hold",
+			"slot_holder.go closure.cancel: c.sequence",
+			"slot_holder.go closure.cancel: carrier.Control",
+			"slot_holder.go closure.cancel: machine.CancelFrom",
+			"slot_holder.go closure.cancel: machine.Resend",
+			"slot_holder.go closure.checkHolder: c.sequence",
+			"slot_holder.go closure.checkHolder: machine.AnswerOverdue",
+			"slot_holder.go closure.checkHolder: machine.DenyQueued",
+			"slot_holder.go closure.checkHolder: machine.Holder",
+			"slot_holder.go closure.deny: published.Reply",
+			"slot_holder.go closure.refuseBehind: machine.Holder",
+			"slot_holder.go closure.refuseBehind: machine.InUse",
+			"slot_holder.go closure.repeat: machine.Holder",
+			"slot_holder.go closure.repeat: machine.Resend",
+			"snapshot_gate.go snapshotGate.drainStep: cl.sequence",
+			"snapshot_gate.go snapshotGate.drainStep: machine.DenyWaiting",
+			"snapshot_gate.go snapshotGate.drainStep: machine.Quiescent",
+			"snapshot_gate.go snapshotGate.refuse: machine.InUse",
+			"snapshot_gate.go snapshotGate.refuse: published.Reply",
+			"snapshot_partner.go SnapshotLink.Place: cl.serial",
+			"snapshot_partner.go SnapshotLink.Place: serial.Place",
+			"snapshot_partner.go SnapshotLink.enter: serial.enter",
+			"snapshot_view.go SnapshotGate.cut: cl.serial",
+			"snapshot_view.go SnapshotGate.cut: machine.Coverage",
+			"snapshot_view.go SnapshotGate.cut: machine.Quiescent",
+			"snapshot_view.go SnapshotGate.cut: serial.Sequence",
+			"stream.go SerialStream.Place: alloc.Place",
+			"stream.go serialLedger.Install: alloc.Install",
+		},
+		"builds it, or tells": {
+			"checkpoint.go checkpointer.gather: cl.serial",
+			"client_retire.go closure.recipientNode: c.serial",
+			"closure.go memoryStream.Next: m.serial",
+			"closure.go roleState.buildOrigin: closure.serial",
+			"closure.go roleState.sequencer: c.machine",
+			"closure.go roleState.sequencer: c.recipient",
+			"closure.go roleState.sequencer: c.serial",
+			"closure.go roleState.sequencer: machine.Base",
+			"closure.go roleState.sequencer: machine.GaveRun",
+			"closure.go roleState.sequencer: machine.Unfinished",
+			"closure.go roleState.sequencer: serial.Ledger",
+			"closure.go roleState.stream: c.serial",
+			"serving_gate.go Replication.gateStopped: serial.stopped",
+			"serving_gate.go roleState.takeGate: serial.gate",
+			"slot_holder.go Replication.SlotWait: machine.Unfinished",
+			"slot_holder.go Replication.SlotWait: serial.stopped",
+		},
+		"without the right": {
+			"client_release.go Replication.HeldResults: recipient.Settled",
+			"client_release.go closure.releasePublished: recipient.Release",
+			"client_release.go closure.releasePublished: recipient.Settled",
+			"client_replies.go remoteReads.Serve: carrier.Control",
+			"client_retire.go checkpointer.giveUp: recipient.Holding",
+			"closure.go closure.release: c.machine",
+			"closure.go closure.release: c.serial",
+			"closure.go closure.release: machine.Spent",
+			"closure.go closure.release: serial.mu",
+			"ended_sessions.go closure.withdraw: serial.quiet",
+			"ended_sessions.go closure.withdrawEnded: machine.Withdraw",
+			"serving_gate.go closure.cancelStopped: carrier.Control",
+			"serving_gate.go closure.cancelStopped: machine.CancelFrom",
+			"serving_gate.go closure.cancelStopped: serial.quiet",
+			"serving_gate.go closure.denyLeft: machine.DenyUngranted",
+			"serving_gate.go closure.denyLeft: serial.quiet",
+			"serving_gate.go closure.denyStopped: machine.InUse",
+			"serving_gate.go closure.denyStopped: serial.quiet",
+		},
+		"with runs, which exclude the rights": {
+			"run_roles.go closure.drive: serial.Sequence",
+			"run_roles.go closure.sequence: serial.Sequence",
+			"run_roles.go roleState.machineWithRuns: c.machine",
+			"run_roles.go roleState.machineWithRuns: c.serial",
+			"run_roles.go roleState.machineWithRuns: machine.HeldBy",
+			"run_roles.go roleState.machineWithRuns: machine.Last",
+			"run_roles.go roleState.machineWithRuns: machine.Stuck",
+			"run_roles.go roleState.machineWithRuns: serial.Sequence",
+			"run_roles.go roleState.reserve: serial.Sequence",
+			"run_roles.go runNetwork.Grant: PublishedLog.Grant",
+		},
+		"A's own origin, under OriginChoice": {
+			"serving_gate.go ownerStream.Place: alloc.Place",
+		},
+	})
+}
+
+func TestWhoShowsACut(t *testing.T) {
+	compareUses(t, uses(t, func(x, name string) bool {
+		return x == "view" || x == "published" || name == "view" || name == "published" || name == "Coverage" || name == "Begin"
+	}), map[string][]string{
+		"refused, or a denial: the origin of the write": {
+			"answers.go closure.answerAgain: a.published",
+			"answers.go closure.answerAgain: published.generations",
+			"answers.go closure.answerAgain: published.next",
+			"inbound.go closure.submit: published.Reply",
+			"published.go PublishedLog.Published: a.published",
+			"published.go PublishedLog.again: done.published",
+			"slot_holder.go closure.deny: published.Reply",
+			"slot_holder.go closure.repeat: published.again",
+			"snapshot_gate.go snapshotGate.refuse: published.Reply",
+		},
+		"nobody: A compares a message": {
+			"answers.go closure.repeated: published.complete",
+			"answers.go closure.repeated: published.resultAt",
+			"inbound.go closure.durable: published.resultAt",
+			"inbound.go closure.isEvidence: published.PublishedAt",
+			"inbound.go closure.isEvidence: view.Claims",
+			"slot_holder.go closure.refuseBehind: view.AskLedger",
+		},
+		"goes on, and the pointer does not move": {
+			"checkpoint.go checkpointEvidence.Meta: view.Cut",
+			"checkpoint.go checkpointEvidence.Meta: view.Streams",
+			"checkpoint.go checkpointEvidence.Streams: view.CheckpointState",
+		},
+		"nobody: a pass, and what it retires under the right": {
+			"checkpoint.go checkpointer.gated: published.Newest",
+			"client_checkpoint.go checkpointer.due: published.Newest",
+			"client_checkpoint_claims.go checkpointer.dueAfter: view.Ledger",
+			"client_checkpoint_heal.go checkpointer.heal: published.Newest",
+			"client_checkpoint_loop.go checkpointer.unproven: published.Newest",
+			"client_release.go closure.releasePublished: published.complete",
+			"client_retire.go checkpointer.compare: view.Retirable",
+			"client_retire.go checkpointer.giveUp: published.complete",
+			"client_retire.go checkpointer.giveUp: view.MarkBacking",
+			"client_retire.go checkpointer.giveUp: view.Retirable",
+			"client_retire.go checkpointer.giveUp: view.Retire",
+			"client_retire.go checkpointer.leaving: view.Retirable",
+			"client_retire.go closure.behind: published.complete",
+			"client_retire.go roleState.makesRoom: published.Newest",
+		},
+		"not A's view": {
+			"client_calls.go Client.claim: c.view",
+			"client_calls.go Client.plan: c.view",
+			"client_calls.go Client.readUntil: c.view",
+			"client_release.go ownCopies.VerifyCoverage: memory.Coverage",
+			"closure.go roleState.view: c.view",
+			"coverage.go Replication.coverageLocked: deps.Coverage",
+			"placement.go placementFrontend.demand: f.view",
+			"placement_admin.go Node.AdminPlacement: exchange.view",
+			"placement_admin.go placementRoundView: decision.view",
+			"run_partners.go KeptPartners.For: cfg.Coverage",
+		},
+		"refused: a snapshot, a checkpoint": {
+			"client_checkpoint.go cutWish.take: machine.Coverage",
+			"client_checkpoint.go cutWish.take: published.Newest",
+			"client_checkpoint.go cutWish.take: view.CheckpointState",
+			"snapshot_view.go SnapshotGate.cut: machine.Coverage",
+			"snapshot_view.go SnapshotGate.cut: published.Newest",
+		},
+		"the status, or nobody": {
+			"client_ledger.go Replication.Ledger: view.Generation",
+			"client_ledger.go Replication.Ledger: view.Ledger",
+			"client_ledger.go closure.reserveAnswers: view.Ledger",
+			"closure.go roleState.reset: published.Newest",
+			"slot_holder.go Replication.AnswersFault: published.unfinished",
+		},
+		"refused: clients": {
+			"closure.go closure.readConfig: c.published",
+			"closure.go closure.readConfig: c.view",
+		},
+		"builds it": {
+			"closure.go closure.release: c.view",
+			"closure.go closure.release: view.Close",
+			"closure.go roleState.build: s.view",
+			"closure.go roleState.sequencer: c.published",
+			"closure.go roleState.sequencer: c.view",
+			"closure.go roleState.sequencer: m.Coverage",
+			"closure.go roleState.sequencer: published.base",
+			"closure.go roleState.sequencer: view.later",
+			"closure.go roleState.stream: c.published",
+			"closure.go roleState.stream: published.frames",
+			"run_roles.go roleState.machineWithRuns: c.published",
+			"run_roles.go roleState.machineWithRuns: c.view",
+		},
+		"goes on: the manifest of a session": {
+			"coverage.go roleState.coverage: published.Newest",
+		},
+	})
+}

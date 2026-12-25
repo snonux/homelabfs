@@ -86,3 +86,49 @@ func TestCancelKeepsAStagedRequest(t *testing.T) {
 	f.step(sequencer.Granted)
 	f.origin(launchO1).complete(false)
 }
+
+// DenyUngranted also denies the dispatched request while it has no grant and nothing of it is
+// staged: one that waits for room. A staged one and a
+// granted one stay.
+func TestDenyUngranted(t *testing.T) {
+	denied := func(f *fixture, id fsapi.UUID, want bool) {
+		t.Helper()
+		behind := f.submitOn(uid(92), launchO2, 2)
+		replies := f.net.count("reply")
+		if err := f.machine.DenyUngranted(t.Context(), fsapi.Unavailable); err != nil {
+			t.Fatal(err)
+		}
+		n := 1
+		if want {
+			n++
+		}
+		if r := f.net.last(t, "reply"); f.net.count("reply") != replies+n || r.reply.State != 2 || r.reply.Code != uint16(fsapi.Unavailable) {
+			t.Fatalf("%d replies, the last %+v", f.net.count("reply")-replies, r)
+		}
+		if f.machine.InUse(behind) || f.machine.InUse(id) == want || f.machine.Quiescent() != want {
+			t.Fatal("the wrong request was denied")
+		}
+	}
+	f := newFixture(t)
+	source := &fullSource{full: true}
+	f.shared = newAllocator(t, f, source)
+	f.rebuildMachine(f.shared)
+	id := f.submitOn(uid(90), launchO1, 1)
+	f.step(sequencer.Waiting)
+	denied(f, id, true)
+
+	source.full = false
+	id = f.submitOn(uid(93), launchO1, 3)
+	f.step(sequencer.Granted)
+	denied(f, id, false)
+
+	f = newFixture(t)
+	blind := &blindSource{full: true}
+	f.shared = newAllocator(t, f, blind)
+	f.rebuildMachine(f.shared)
+	id = f.submitOn(uid(90), launchO1, 1)
+	if _, err := f.machine.Step(t.Context()); !errors.Is(err, segment.ErrNoRoom) {
+		t.Fatal(err)
+	}
+	denied(f, id, false)
+}
