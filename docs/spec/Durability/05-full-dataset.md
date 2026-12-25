@@ -19,15 +19,28 @@ file of a new identity included:
 | Command | It gets `NO_SPACE` (`NFS3ERR_NOSPC`) |
 |---|---|
 | Growing: create, mkdir, symlink, link, write and truncate to larger | below the whole reserve |
-| What neither grows nor frees: setattr, rename, a write in place, a truncate that gives back less than it takes (14 KiB); the pin of a file that is opened or looked up | about 1 MiB later, before the part for renames of open files. NFS reads then go on without a pin ([part 4](04-reads-of-a-full-history.md)) |
+| What neither grows nor frees: setattr, rename, a write in place, a truncate that [gives back](#what-a-cut-gives-back) less than it takes (14 KiB); the pin of a file that is opened or looked up | about 1 MiB later, before the part for renames of open files. NFS reads then go on without a pin ([part 4](04-reads-of-a-full-history.md)) |
 | An NFS client's rename of a file that it unlinks while it has it open (to a name that begins with `.nfs`) | later still: only the parts for the removes, the start and the stop are left |
-| What frees: unlink, rmdir, rename over an existing name, a truncate that gives back more | only when the commit and the stop have no room |
+| What frees: unlink, rmdir, rename over an existing name, a truncate that gives back more | only when the commit and the stop have no room; after a [forced start](#the-start) only when it has none itself |
 | release, reclaim, commit, stop | never by this rule |
 
 So nothing that a client can repeat without end uses the room of the next start (review of
-el5, F1; cuts in [holes](#snapshots) use some, and their number ends with the files' size). There are only as many removes as names, and each has its room. The limits of the
+el5, F1; under a [snapshot](#snapshots) cuts use some, and their number ends with the data). There are only as many removes as names, and each has its room. The limits of the
 journal's history are separate and older: there a rename still counts as growing, so on a
 volume whose *history* is full the unlink of an open file is refused.
+
+### What a cut gives back
+
+A cut counts by the data that is stored behind the new end, and not by the size of the file (review of el5, G1):
+
+- Only blocks with data count. A hole gives nothing back, and neither does a block of zeros, which the volume cannot tell from one.
+- Only whole records of 128 KiB behind the new end count, unless the file is cut to nothing: ZFS keeps the record that the new
+  end is in at its size.
+
+The sums of the blocks in the index tell this. The disk is not asked, because ZFS says late what became free. So a cut that
+the disk would have paid for can be refused about 1 MiB earlier than before, and never the other way round, but for snapshots.
+
+### Where the rule is on
 
 It is on for every volume with an NFS budget (`nfs-serve`, also under `nfs_csi`) and has no
 key. `serve` and `mount` are unchanged. If the free space cannot be read, such a command
@@ -41,11 +54,23 @@ volume has a small one. The parts, with the bounds they use:
 
 | Part | Size |
 |---|---|
-| Commit of both layers, the journal's end, a clean stop | 4 MiB, 2 KiB for each frame of the journal (with `trim`: for each record of the catalog), and the releases and reclaims owed |
-| **One** start with its new workspace; 0 with `trim`, which goes on from the kept one | 2 KiB for each frame, 16 KiB for each object that ever was, and the most that all payloads took at once |
+| Commit of both layers, the journal's end, a clean stop | 4 MiB, the index (below; with `trim`: 2 KiB for each record of the catalog), and the releases and reclaims owed |
+| **One** start with its new workspace; 0 with `trim`, which goes on from the kept one | the index once more, 16 KiB for each object that ever was, and the most that all payloads took at once |
 | One remove of every name | 14 KiB for each name |
 | Renames of open files | 272 KiB, and 12 KiB for each name, for at most 256 names |
 | For what neither grows nor frees | 1 MiB |
+
+**The index** counts by what each frame of the journal can leave in it (review of el5, G2):
+
+| Frame | Bytes |
+|---|---:|
+| A mutation that changes one object that is there and no name: a write, a truncate, a setattr; and its commit | 512 each, and 1/32 of the data of a write, but not over 2,048 |
+| Every other | 2,048 |
+
+A frame of the first kind puts new records in the place of old ones and leaves only its receipt. That is two records of 120 bytes
+together for two frames, so 60 for each. Pages that are half empty make 120 of it, and writing them anew without the old ones being free
+yet 240. About 130 were measured. The 1/32 is for the sums of new blocks, 32 bytes for each 4 KiB, with the same air. The start
+reads the same from the journal as the running volume counts, so both have one number, and nothing on the disk changed for it.
 
 **A payload** counts by its size, holes included: whole blocks of 4 KiB, or whole records of
 128 KiB once it is larger than one, and 4 KiB for what the file system keeps for the file. A
@@ -60,7 +85,7 @@ under 8 KiB, and RAID-Z with small blocks. Compression only takes less.
 
 Measured, in bytes:
 
-| | Object, of 16,384 | Frame, of 2,048 | Start at its most, of its bound |
+| | Object, of 16,384 | Frame of the second kind, of 2,048 | Start at its most, of its bound |
 |---|---:|---:|---:|
 | ZFS, sectors of 512 bytes (1) | up to 1,856 | up to 1,185 | empty files 10 %, 4 KiB 28 %, long names up to 31 %, 4 MiB 92 % |
 | ZFS, sectors of 4 KiB (1) | up to 10,176 | up to 1,102 | empty files 28 %, 4 KiB 45 %, long names up to 47 %, 4 MiB 93 % |
@@ -86,14 +111,9 @@ For 64 MiB of data on a dataset of 4 GiB the reserve is about 85 MB with 16 file
 stay free. On a small dataset it is most of it: of 96 MiB with empty files 1,559 fit on tmpfs,
 of 4 KiB 1,091, of 4 MiB 7.
 
-**A long history costs a small dataset its room, also when little is stored** (review of el5, G2).
-Without `trim` the reserve counts every frame of the journal twice, 2 KiB for the stop and 2 KiB
-for the start, and a small write is two frames. One file of 4 KiB on 48 MiB, written over in place
-one byte at a time, gets `NO_SPACE` at write 4,967 with 90 % of the disk free; on 96 MiB it was write
-10,320. So a small volume that worked before el5 can be refused at once: on 48 MiB its small writes from
-about 5,000 of them on, and its start from about 11,000 (by calculation). The bound is right for new
-names and far too high for overwrites. At 4 GiB it does not matter. Do not use a dataset under 1 GiB
-without `trim` until the bound follows what the index holds.
+**A long history still costs a small dataset its room, but far less than before** (review of el5, G2). Without `trim` the reserve
+counts the index twice, for the stop and for the start, so a small write in place takes 2 KiB of it, and 8 KiB before. The numbers are measured with the change.
+A history of creates, removes and opens counts as before, 2 KiB for each frame twice: it is right for new names. `trim` ends the matter.
 
 `homelabfs nfs-status` has the number as `reserve_bytes`: what must be free for a growing
 command, besides what the command itself takes. It is as of the last command, is answered
@@ -125,15 +145,17 @@ payload files any more.
 there is no more space to get, and stop first what restarts the daemon: the flag is for one start,
 and no configuration key does it. What may happen:
 
-- It works. The volume serves reads, so the data can be copied out. Growing commands get
-  `NO_SPACE`, and so, as a rule, do removes: a remove must leave the room for the commit and the
-  stop, 4 MiB and more, and in all four forced starts that the review tried the first one was
-  refused (G3). So the flag is a way to the data and not a way to make room; that takes space
-  from outside. The stop may have no room for its commit; it then fails, and loses nothing.
+- It works. The volume serves reads, so the data can be copied out. Growing commands get `NO_SPACE`.
+  **Removes work, so that room can be made** (review of el5, G3): unlink, rmdir, a rename over a name and a cut that gives back must leave only what
+  they take themselves, 286 KiB, and not the 4 MiB and more for the commit and the stop. This holds until the daemon
+  ends, and only when the start really had less than its bound. The price: the stop may have no room for its commit, or a remove may meet
+  the end of the disk and stop the volume. Either loses nothing that was acknowledged; the next start reads it from the
+  journal. Remove large files first: a file under 14 KiB gives back less than its remove takes. What a remove frees is the payload in the present
+  workspace. The bound of the next start stays, because it counts the most that was ever held.
 - It runs out of space in the middle and ends. All acknowledged data is still in the journal. The
   part of a workspace that it leaves takes space, so the next try has less.
 
-It takes away the question and nothing else: every write, sync and check is as in any start.
+It takes away the question and the stop's part for removes, and nothing else: every write, sync and check is as in any start.
 
 **Without `trim` a full volume opens again once, not twice** (review of el5, F2). Every start leaves
 its workspace behind, and the reserve has room for one. The second start on the same full
@@ -153,10 +175,8 @@ snapshots a remove gives nothing back at first, and itself takes up to 14 KiB. G
 commands get `NO_SPACE` until the snapshots that hold the blocks are gone; nothing here
 destroys one. The reserve has room for one remove of every name for that case. A truncate
 that would give back more than it takes goes on too, and under a snapshot it does not, so many
-cuts there can use the room of the next start. Cuts in the holes of sparse files are the same
-without a snapshot: a cut is judged by the file's size, not by what it has on the disk (review of el5,
-G1). After 3,368 such cuts on 88 MiB, with all files removed, the next start was refused, 82.9 MB free and
-85.7 MB asked; it took 4.2 MB, so `--start-with-less-space` lets it through. If others take the room, removes get `NO_SPACE` as well, the volume keeps serving reads, and it needs
+cuts there can use the room of the next start; there are at most as many as there is data in units of 14 KiB. Cuts in holes
+do not (they stand at the line of [what frees nothing](#what-a-cut-gives-back)). If others take the room, removes get `NO_SPACE` as well, the volume keeps serving reads, and it needs
 space from outside. Without `trim` the journal and the old workspaces keep their space too, so
 a remove frees only the payload in the present workspace.
 
@@ -167,7 +187,7 @@ a remove frees only the payload in the present workspace.
 - There is one threshold for the dataset, not one for each of a journal and a store dataset.
   If somebody mounts two file systems, each must hold the whole reserve.
 - Removes may use the part for the next start. If others fill the pool, a remove is all that a
-  client can do. By clients alone it is not used, but for cuts under a snapshot or in holes (above).
+  client can do. By clients alone it is not used, but for cuts under a snapshot (above).
 - What neither grows nor frees passes as in 5.3, but only until its own small part is used up. 5.3
   lets it use the whole reserve. The unlink of an open file has a part of its own.
 
@@ -197,6 +217,9 @@ the same on a small tmpfs.
   measured there yet: records other than 128 KiB, and files over 4 MiB. Near a quota's end
   `statfs` was at most about 0.12 MiB late with synced appends; far from it up to 39 MiB, which
   matters only if others fill the pool at once.
+- **A file of at most one record that was cut** counts by its new size, in whole blocks of 4 KiB. As ZFS is known to work it keeps the
+  record at its size and fills it with zeros, which take nothing with compression and everything without. So without compression many files
+  of 128 KiB that are cut to a few bytes take more than they count. Not measured. `compression` other than `off` avoids it.
 - `df` on the client shows the logical budget, not the reserve: it can show free space while
   writes get `NO_SPACE`. `nfs-status` has both numbers.
 - Others can take the space between the question and the write. Then the volume stops as
