@@ -63,11 +63,12 @@ It is told that it is refused, and no more. The right of an asker is **shown** o
 
 | Refusal | When |
 | --- | --- |
-| `NOT_YET(not-shown)`, reason 5 | Etcd does not answer, so nobody knows whose attempt it is |
+| `NOT_YET(not-shown)`, reason 5 | Etcd does not answer, or nobody looked, so nobody knows whose attempt it is |
 | `PERSON(refused)`, reason 14 | Etcd names another controller or has no such attempt, denies the read, or its record cannot be read |
 
 - **The right comes first** (slice 6d, C19): it is asked before anything of the node is looked at, so before an emergency, an install, `BUSY`, a stored answer and the names of the predecessors. Which of the two an asker gets, and on which way, depends on the request, the asker and etcd alone, **whatever the node's state is.**
   So nobody learns which attempt or launch a node is at, what it stored, promised, knows or has in its registry, or whether an attempt exists. A record that the node keeps in RAM serves its controller only; for anybody else etcd is read each time, else the reply would tell while etcd is away that this node had been asked for that attempt.
+- **Only the look at etcd decides which of the two it is** (C42), and no error of the door shows in it. So a true controller waits while etcd is away, also where the node would refuse it for good.
 - A request that no controller sends, whoever sends it, ends the session, as its bytes alone show that.
 - The node's log has the refusal by name in every case, for [status](13-building-the-messages.md#the-slices-of-step-6) too.
 - `NEVER(not-the-controller)` and `PERSON(attempt-unknown)` are not sent any more; their numbers stay taken. **At `PERSON(refused)` the asker reads etcd itself,** as it may: its attempt is gone, belongs to another node (it leaves it alone), or is its own from before a [restart](#gates-that-stay-stopped) (`NEEDS_OPERATOR(controller-restarted)`). If etcd names it as the controller, a person looks at the node.

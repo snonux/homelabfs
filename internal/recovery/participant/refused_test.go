@@ -49,16 +49,18 @@ func sent(t *testing.T, ask record.StepAsk, body record.StepRefusal, from record
 	return c.Payload.(record.StepRefusal)
 }
 
-// bareOf: the asker without the right is told one of two things, whatever err has in it.
-func bareOf(t *testing.T, ask record.StepAsk, err error, wait bool) {
+// bareOf: an asker without the right is told to ask again as long as etcd did not say that it has none,
+// whatever err has in it (C42).
+func bareOf(t *testing.T, ask record.StepAsk, err error) {
 	t.Helper()
-	want := record.StepRefusal{Ask: ask.Ask, Attempt: ask.Attempt, Step: ask.Step, Verdict: record.StepPerson, Reason: record.StepPersonRefused}
-	if wait {
-		want.Verdict, want.Reason = record.StepNotYet, record.StepNotShown
-	}
+	want := record.StepRefusal{Ask: ask.Ask, Attempt: ask.Attempt, Step: ask.Step, Verdict: record.StepNotYet, Reason: record.StepNotShown}
 	got, ok := Refused{Err: err, Waiting: time.Minute}.Reply(ask)
 	if !ok || !reflect.DeepEqual(sent(t, ask, got, ask.To), want) {
 		t.Fatalf("an asker without the right is told %+v for %v", got, err)
+	}
+	want.Verdict, want.Reason = record.StepPerson, record.StepPersonRefused
+	if got, ok := (Refused{Err: &noRightError{err}}).Reply(ask); !ok || !reflect.DeepEqual(got, want) {
+		t.Fatalf("an asker whom etcd refuses is told %+v for %v", got, err)
 	}
 }
 
@@ -85,7 +87,7 @@ func refusedAs(t *testing.T, r Request, err error, name string) record.StepRefus
 	if waits != (got.Waiting == 1500) || (got.Detail != "") != (waits || got.Verdict == record.StepPerson) {
 		t.Fatalf("%s: %+v", name, got)
 	}
-	bareOf(t, ask, err, waits)
+	bareOf(t, ask, err)
 	return got
 }
 
@@ -454,7 +456,7 @@ func TestRefusedOfManyErrors(t *testing.T) {
 		refusedAs(t, r, long, c.want)
 	}
 	// The zero value says least, and time does not run backwards.
-	if got, ok := (Refused{}).Reply(askOf(r)); !ok || got.Name() != "PERSON(refused)" {
+	if got, ok := (Refused{}).Reply(askOf(r)); !ok || got.Name() != "NOT_YET(not-shown)" {
 		t.Fatalf("%+v", got)
 	}
 	if got, _ := (Refused{Err: &shownError{ErrBusy}, Waiting: -time.Hour}).Reply(askOf(r)); got.Waiting != 0 {

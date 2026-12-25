@@ -18,7 +18,8 @@ import (
 // Refused is an ask that got no answer. The zero values tell the asker least.
 type Refused struct {
 	// Err is what the Door gave. It knows whether etcd named the asker as the controller of the
-	// attempt; without that the asker is told that it is refused, and no more.
+	// attempt; without that the asker is told that it is refused, and no more: to wait, unless
+	// etcd itself said that there is nothing to wait for. No other error shows in it (C42).
 	Err error
 	// Waiting is since when the node is at the other request, or waits for the same thing.
 	Waiting time.Duration
@@ -31,9 +32,9 @@ func (r Refused) Reply(ask record.StepAsk) (body record.StepRefusal, ok bool) {
 	if _, shown := errors.AsType[*shownError](r.Err); !ok || shown {
 		return body, ok
 	}
-	bare := record.StepRefusal{Ask: ask.Ask, Attempt: ask.Attempt, Step: ask.Step, Verdict: record.StepPerson, Reason: record.StepPersonRefused}
-	if body.Verdict == record.StepBusy || body.Verdict == record.StepNotYet {
-		bare.Verdict, bare.Reason = record.StepNotYet, record.StepNotShown
+	bare := record.StepRefusal{Ask: ask.Ask, Attempt: ask.Attempt, Step: ask.Step, Verdict: record.StepNotYet, Reason: record.StepNotShown}
+	if _, looked := errors.AsType[*noRightError](r.Err); looked {
+		bare.Verdict, bare.Reason = record.StepPerson, record.StepPersonRefused
 	}
 	return bare, true
 }

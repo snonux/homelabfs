@@ -36,6 +36,13 @@ type shownError struct{ error }
 
 func (e *shownError) Unwrap() error { return e.error }
 
+// noRightError is the word of etcd that this asker has no right, or that nobody can know it before
+// a person looked. Only askers.right makes one: what the asker is told follows from this look alone,
+// and from no other error (C42).
+type noRightError struct{ error }
+
+func (e *noRightError) Unwrap() error { return e.error }
+
 // askers knows whose the attempts are that this launch was asked for.
 type askers struct {
 	etcd Attempts
@@ -55,6 +62,14 @@ type known struct {
 // what is in RAM serves the controller only: anybody else is told what etcd says now, or he would
 // learn from it which attempts this node was asked for.
 func (s *askers) right(ctx context.Context, from record.Launch, attempt record.UUID) error {
+	err := s.look(ctx, from, attempt)
+	if err == nil || errors.Is(err, ErrNotYet) {
+		return err
+	}
+	return &noRightError{err}
+}
+
+func (s *askers) look(ctx context.Context, from record.Launch, attempt record.UUID) error {
 	owner := coord.Launch{Node: from.Node, Incarnation: from.Incarnation}
 	s.mu.Lock()
 	k := s.known[attempt]

@@ -12,52 +12,48 @@ import (
 	"strings"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// Finding 39: the refusal without the right follows the error of the door. The table says
-// NOT_YET(not-shown) while etcd does not answer. Whoever then hands the door's error on, as the
-// comment of Refused says ("of the Door"), tells an asker that nobody checked which launch lives
-// here and, by halving, the registry revision; and tells the true controller PERSON, not a wait.
-func TestReviewT66cShowsTheBareRefusalTellsMore(t *testing.T) {
+// Finding 39, cured in slice 6d (C42): the bare refusal follows the look at etcd alone. While etcd
+// is away everybody is told to wait, whatever the door would have found: a promise above or below
+// the registry, another launch, a predecessor that is not known, a key that is answered.
+func TestReviewT66cTheBareRefusalTellsNothing(t *testing.T) {
 	self, a := launch(nodeA, life1), authority(0x20)
-	grants := &etcd{down: true}
-	d, _ := startOver(t, newDisk(t, 1, vfs.Lose), self, grants, a)
+	d, _ := startOver(t, newDisk(t, 1, vfs.Lose), self, &etcd{down: true}, a)
 	const secret = 41_237
 	d.node.revision = func() uint64 { return secret }
-	door, err := NewDoor(noEmergency)
+	away := nine()
+	away.err = coord.ErrUnavailable
+	door, err := NewDoor(noEmergency, away)
 	if err != nil {
 		t.Fatal(err)
 	}
 	door.node = d.node
-	tells := func(r Request) uint8 {
-		_, err := door.Ask(t.Context(), r)
-		if err == nil {
-			t.Fatal("answered while etcd is away")
+	answered := requestTo(t, StepPreserve, self)
+	answered.Closes = []Close{{Predecessor: hashOf(t, a)}}
+	handle(t, d, answered)
+	unknown := requestTo(t, StepGate, self)
+	unknown.Closes = unknown.Closes[:1]
+	unknown.Closes[0].Predecessor[0] ^= 1
+	for name, r := range map[string]Request{
+		"below the registry": onePredecessor(t, StepPromise, self, a, 9, secret, 2, 1), "above it": onePredecessor(t, StepPromise, self, a, 9, secret+1, 2, 1),
+		"another launch": onePredecessor(t, StepPromise, launch(nodeA, life2), a, 9, 1, 2, 1), "an unknown predecessor": unknown,
+		"an answered key": answered, "a key answered otherwise": requestTo(t, StepPreserve, self),
+	} {
+		for _, from := range []record.Launch{controller, launch(nodeC, life1)} {
+			_, err := door.Ask(t.Context(), from, r)
+			if err == nil {
+				t.Fatalf("%s: answered while etcd is away", name)
+			}
+			if body, ok := (Refused{Err: err}).Reply(askOf(r)); !ok || body.Name() != "NOT_YET(not-shown)" {
+				t.Fatalf("%s: %s", name, body.Name())
+			}
 		}
-		body, ok := Refused{Err: err}.Reply(askOf(r))
-		if !ok {
-			t.Fatal(err)
-		}
-		return body.Verdict
 	}
-	low, high, asks := uint64(1), uint64(1<<20), 0
-	for low < high {
-		mid := (low + high + 1) / 2
-		if tells(onePredecessor(t, StepPromise, self, a, 9, mid, 2, 1)) == record.StepNotYet {
-			low = mid
-		} else {
-			high = mid - 1
-		}
-		asks++
-	}
-	other := onePredecessor(t, StepPromise, launch(nodeA, life2), a, 9, 1, 2, 1)
-	if low != secret || tells(other) != record.StepPerson {
-		t.Fatalf("CURED? found %d, another launch %d", low, tells(other))
-	}
-	t.Logf("%d bare refusals told the registry revision %d", asks, low)
 }
 
 // Finding 40: one predecessor refuses for the revision, and hides that no attempt can ever go on
@@ -129,7 +125,7 @@ func TestReviewT66cAheadOverSeveral(t *testing.T) {
 		d, _ := startOver(t, disk, self, &etcd{}, auths...)
 		own, open := uint64(5), d.open()
 		d.node.revision = func() uint64 { return own }
-		door, err := NewDoor(noEmergency)
+		door, err := NewDoor(noEmergency, &reservedAll{attempt: id(9), counter: 2})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -137,7 +133,7 @@ func TestReviewT66cAheadOverSeveral(t *testing.T) {
 		disk.set(func(int, string, string) error { return nil }) // it counts the writes
 		r := both(t, step, self, 9, 6, 2, auths...)
 		for range 3 {
-			_, err := door.Ask(t.Context(), r)
+			_, err := askDoor(t, door, r)
 			if got := refusedAs(t, r, err, "PERSON(revision-ahead)"); got.Own != 5 {
 				t.Fatalf("%+v", got)
 			}
@@ -152,7 +148,7 @@ func TestReviewT66cAheadOverSeveral(t *testing.T) {
 			t.Fatalf("%d writes, %d of %d open", disk.n, d.open(), open)
 		}
 		own = 6
-		if _, err := door.Ask(t.Context(), r); err != nil {
+		if _, err := askDoor(t, door, r); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -186,7 +182,7 @@ func TestReviewT66cOnlyBadRequestsEndTheSession(t *testing.T) {
 	bad := requestTo(t, StepGate, launch(nodeA, life1))
 	bad.Closes = nil
 	_, err := d.node.Handle(t.Context(), bad)
-	if _, ok := (Refused{Err: err, Shown: true}).Reply(askOf(bad)); ok || !errors.Is(err, ErrInvalid) {
+	if _, ok := (Refused{Err: &shownError{err}}).Reply(askOf(bad)); ok || !errors.Is(err, ErrInvalid) {
 		t.Fatal(err)
 	}
 	// A result that this node could not encode is its own fault.

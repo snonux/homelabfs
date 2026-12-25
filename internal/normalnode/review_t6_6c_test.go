@@ -57,7 +57,7 @@ func TestReviewT66cStepsOrAuthority(t *testing.T) {
 		wg.Wait()
 		r := h.ask(n, participant.StepGate)
 		r.To.Incarnation = id(99) // refused before any effect, but only by steps
-		_, err := n.takeover.door.Ask(t.Context(), r)
+		_, err := askDoor(t.Context(), n.takeover.door, r)
 		n.takeover.mu.Lock()
 		known := n.takeover.known != (record.Hash{})
 		n.takeover.mu.Unlock()

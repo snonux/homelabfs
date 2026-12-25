@@ -393,7 +393,7 @@ func TestInvalidBeforeEtcd(t *testing.T) {
 		t.Fatal(err)
 	}
 	r = requestTo(t, StepGate, launch(nodeA, life1))
-	if got, _ := (Refused{Err: promise.ErrQuarantined}).Reply(askOf(r)); got.Name() != "PERSON(refused)" {
+	if got, _ := (Refused{Err: promise.ErrQuarantined}).Reply(askOf(r)); got.Name() != "NOT_YET(not-shown)" {
 		t.Fatal(got.Name())
 	}
 }
