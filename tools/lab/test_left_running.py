@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -15,12 +16,12 @@ import left_running
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 # A child in a session of its own, as a killed driver leaves one: it writes into its
-# directory (from the environment, or the first argument) until its time ends.
+# directory (from the environment, or the first argument) until its time ends or it is told to.
 WRITER = '''import os, sys, time
 d, seconds = os.environ.get('HFS_TEST_DIR') or sys.argv[1], float(sys.argv[2])
 end = time.time() + seconds
 n = 0
-while time.time() < end:
+while time.time() < end and not os.path.exists(os.path.join(d, 'stop')):
     n += 1
     with open(os.path.join(d, 'sub', 'f%d' % n), 'w') as f:
         f.write('x')
@@ -66,11 +67,16 @@ class LeftRunning(Own):
     def test_it_waits_for_a_writer_that_ends_and_the_directory_goes(self):
         for how in ('cmdline', 'environ', 'cwd'):
             with self.subTest(how=how):
-                p = self.writer(0.5, how)
+                # It is told to end after the first two looks: a time of its own could pass before them.
+                p, stop = self.writer(900, how), os.path.join(self.t, 'stop')
                 self.assertEqual(left_running.pids(self.t), [p.pid])
                 self.assertEqual(left_running.wait(self.t, 0), [p.pid])
-                self.assertEqual(left_running.wait(self.t, 30), [])
-                p.wait()
+                teller = threading.Timer(0.3, lambda: open(stop, 'w').close())
+                teller.start()
+                self.assertEqual(left_running.wait(self.t, 60), [])
+                teller.join()
+                self.assertEqual(p.wait(), 0)
+                os.unlink(stop)
         shutil.rmtree(self.t)  # no error is ignored: nothing writes any more
 
     def test_the_cleanup_ends_a_writer_that_would_not_end(self):

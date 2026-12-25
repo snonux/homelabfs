@@ -92,7 +92,7 @@ class SmokeProbeTest(unittest.TestCase):
                 continue
             if not found:
                 os.kill(pid, signal.SIGKILL)
-                deadline = time.monotonic() + 2
+                deadline = time.monotonic() + 60
                 while not os.waitpid(pid, os.WNOHANG)[0]:
                     if time.monotonic() >= deadline:
                         self.fail("local regression child did not terminate")
@@ -169,15 +169,25 @@ class SmokeProbeTest(unittest.TestCase):
                     self.cleanup_owned([child.pid for child in self.probe.children])
 
     def test_entry_alarm_interrupts_child_wait_and_preserves_original_failure(self):
-        # Use the same raising handler as enter(), with a short real timer.
+        # Use the same raising handler as enter(), with a short real timer. It starts with the
+        # child: one that ran before could end before the probe waits, on a loaded machine.
+        real_fork = os.fork
+
+        def timed_fork():
+            pid = real_fork()
+            if pid:
+                signal.setitimer(signal.ITIMER_REAL, 0.05)
+            return pid
+
         previous_handler = signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(TimeoutError("probe deadline")))
-        previous_timer = signal.setitimer(signal.ITIMER_REAL, 0.05)
+        previous_timer = signal.setitimer(signal.ITIMER_REAL, 0)
         before = signal.pthread_sigmask(signal.SIG_BLOCK, set())
         started = time.monotonic()
         try:
-            with self.assertRaisesRegex(TimeoutError, "probe deadline"):
-                self.probe.child(lambda: time.sleep(5))
-            self.assertLess(time.monotonic() - started, 2)
+            with mock.patch.object(probe_module.os, "fork", timed_fork):
+                with self.assertRaisesRegex(TimeoutError, "probe deadline"):
+                    self.probe.child(lambda: time.sleep(120))
+            self.assertLess(time.monotonic() - started, 60)  # it did not wait for the child
             self.assertEqual(signal.pthread_sigmask(signal.SIG_BLOCK, set()), before)
             self.assert_children_reaped([self.probe.children[0].pid])
             self.assertTrue(any(item.get("kill_sent") for item in self.probe.child_cleanup))
@@ -199,14 +209,25 @@ class SmokeProbeTest(unittest.TestCase):
             return pid
 
         previous = signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(TimeoutError("original alarm")))
+        waits, real_reap = [], probe_module.Child.reap
+
+        def reap(child, deadline=None):
+            if deadline is not None:
+                waits.append(deadline - time.monotonic())
+            return real_reap(child, deadline)
+
         started = time.monotonic()
         try:
             with mock.patch.object(probe_module.os, "fork", queued_fork), \
                     mock.patch.object(probe_module.os, "waitpid", return_value=(0, 0)), \
+                    mock.patch.object(probe_module.Child, "reap", reap), \
                     mock.patch.object(probe_module, "CHILD_CLEANUP_SECONDS", 0.03):
                 with self.assertRaisesRegex(TimeoutError, "original alarm"):
-                    self.probe.child(lambda: time.sleep(5))
-            self.assertLess(time.monotonic() - started, 1)
+                    self.probe.child(lambda: time.sleep(120))
+            # The bound that the cleanup got, and not the time that a loaded machine took for it.
+            self.assertEqual(len(waits), 1)
+            self.assertLessEqual(waits[0], 0.03)
+            self.assertLess(time.monotonic() - started, 60)
             self.assertEqual(self.probe.child_evidence()["uncertain_children"], forked)
             self.assertFalse(any(item.get("reaped") for item in self.probe.child_cleanup))
         finally:
