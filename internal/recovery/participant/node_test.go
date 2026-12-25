@@ -834,6 +834,8 @@ func TestRefusalsHaveNames(t *testing.T) {
 		}{
 			"etcd":       {promise.Result{Outcome: promise.WaitingCoordination}, nil, ErrNotYet, 0},
 			"incomplete": {promise.Result{}, promise.ErrIncomplete, ErrNotYet, 0},
+			"denied":     {promise.Result{}, promise.ErrGrantDenied, promise.ErrGrantDenied, 0},
+			"bad grant":  {promise.Result{}, fmt.Errorf("%w: %w", promise.ErrIncomplete, promise.ErrGrantUnreadable), promise.ErrGrantUnreadable, 0},
 			"revision":   {promise.Result{Outcome: promise.LowRevision, Epoch: 1, Term: 1}, nil, ErrNever, ReasonRevision},
 			"exhausted":  {promise.Result{Outcome: promise.NeedsOperator}, nil, ErrNever, ReasonExhausted},
 			"retired":    {promise.Result{}, promise.ErrRetired, ErrNever, ReasonRetired},
