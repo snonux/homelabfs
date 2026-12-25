@@ -422,16 +422,19 @@ func TestRcl5cTornNotes(t *testing.T) {
 	s.rcl5Note(1, ofB, -1)
 	s.rcl5Copy(0, 1, ofA, 5)
 	note := filepath.Join(filepath.Dir(s.framePath(1, "replica-lost-v3", ofB, 1)), "lost")
-	for name, do := range map[string]func() error{
-		"empty":    func() error { return os.Truncate(note, 0) },
-		"zeros":    func() error { return os.WriteFile(note, make([]byte, 40), 0o600) },
-		"tmp only": func() error { return os.Rename(note, filepath.Join(filepath.Dir(note), "tmp-0123")) },
+	for _, c := range []struct { // in this order: the last one takes the file away
+		name string
+		do   func() error
+	}{
+		{"empty", func() error { return os.Truncate(note, 0) }},
+		{"zeros", func() error { return os.WriteFile(note, make([]byte, 40), 0o600) }},
+		{"tmp only", func() error { return os.Rename(note, filepath.Join(filepath.Dir(note), "tmp-0123")) }},
 	} {
-		if err := do(); err != nil {
+		if err := c.do(); err != nil {
 			t.Fatal(err)
 		}
 		if planned, said := s.cl5Repair(0, ofA, 6, false); planned {
-			t.Errorf("%s:\n%s", name, said)
+			t.Errorf("%s:\n%s", c.name, said)
 		}
 	}
 	dir := filepath.Join(s.configs[1].ControlDir, "normal-journal", "replica-lost-v3")

@@ -440,3 +440,50 @@ func TestCl5L3ADamagedMark(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// REVIEW-cl5.md, M1: a data directory whose notes a build of today wrote, and wrote only in
+// part: B's own old journal, which A's frame 2 names, has none, and nothing lists the noted
+// journals. The repair refuses B's word by name and says what to do. No flag takes that. The
+// next start of B's daemon finishes the noting; after it B's old journal has its note, the
+// list names it, and B proves nothing about A's journal.
+func TestCl5M1NotesOfABuildOfToday(t *testing.T) {
+	s, ofB, ofA := rcl5OldName(t)
+	root := filepath.Join(s.configs[1].ControlDir, "normal-journal")
+	copies, err := filepath.Glob(filepath.Join(root, "replica-v3", "*", "*", "*", "*", "*", "*", "*"))
+	if err != nil || len(copies) == 0 {
+		t.Fatal(copies, err)
+	}
+	for _, dir := range copies {
+		rel, err := filepath.Rel(filepath.Join(root, "replica-v3"), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		note := filepath.Join(root, "replica-lost-v3", rel)
+		if err := errors.Join(os.MkdirAll(note, 0o700), os.WriteFile(filepath.Join(note, "lost"), []byte("This disk lost confirmed frames.\n"), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.rcl5Copy(0, 1, ofA, 5)
+	planned, said := s.cl5Repair(0, ofA, 6, false)
+	cl5Refused(t, planned, said, "its notes are not whole", "replica-lost-v3/noted-own", "there is no such file", "start the daemon of this build on that node once", "No flag")
+	if _, w := s.witness(1, ofA, 6); w.Disk.Incomplete == "" || w.Disk.Younger != nil {
+		t.Fatalf("B's witness: %+v", w.Disk)
+	}
+
+	list := filepath.Join(root, "replica-lost-v3", "noted-own")
+	s.restart(retentionServeOptions)
+	s.await("the list of B's noted journals", func() bool { _, err := os.Stat(list); return err == nil })
+	s.stop()
+	raw, err := os.ReadFile(list)
+	if err != nil || !strings.Contains(string(raw), ofB.Journal.String()) {
+		t.Fatalf("the start did not note B's old journal: %v\n%s", err, raw)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(s.framePath(1, "replica-lost-v3", ofB, 1)), "lost")); err != nil {
+		t.Fatal(err)
+	}
+	planned, said = s.cl5Repair(0, ofA, 6, true)
+	cl5Refused(t, planned, said, "noted a loss", "none does", "There is no way out")
+	if _, w := s.witness(1, ofA, 6); w.Disk.Incomplete != "" || w.Disk.Younger != nil {
+		t.Fatalf("B's witness after the start: %+v", w.Disk)
+	}
+}

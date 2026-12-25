@@ -100,57 +100,9 @@ func cl5NotedOwn(own ...record.OriginStream) []byte {
 // if the file noted-own is whole, each name in it has its note, and each own journal with a
 // note is in it. M2: a disk without a note has nothing to prove and is given no proof.
 func TestCl5L1TheProofOfAYoungerCopy(t *testing.T) {
-	own, noted, gone, other := streamBy(11, 21), streamBy(11, 22), streamBy(11, 23), streamBy(12, 24)
-	list := "replica-lost-v3/noted-own"
-	base := func(t *testing.T) disk {
-		d := newDisk(t)
-		d.copyOf("origin-v3", own, 2)
-		d.copyOf("origin-v3", noted, 2)
-		d.copyOf("replica-v3", other, 2)
-		d.put(fileOf("replica-lost-v3", noted, "lost"), []byte("why\n"))
-		d.put(fileOf("replica-lost-v3", other, "lost"), []byte("why\n"))
-		d.put(list, cl5NotedOwn(noted))
-		d.copyOf("replica-v3", torn, 2)
-		return d
-	}
-	names := func(n uint64, stream record.OriginStream) []byte {
-		return encode(t, torn, n, record.NormalFrontier{Stream: stream, Received: 1, Durable: 1})
-	}
-	proof := func(d disk) { d.put(fileOf("replica-v3", torn, frameName(3)), names(3, own)) }
-	with := func(more func(d disk)) func(d disk) { return func(d disk) { proof(d); more(d) } }
-	half := cl5NotedOwn(noted)
-	for name, c := range map[string]struct {
-		put  func(d disk)
-		want *Younger
-	}{
-		"no frame names a journal of this node":       {func(disk) {}, nil},
-		"frame 3 names an own journal without a note": {proof, &Younger{Frame: 3, Journal: StreamText(own)}},
-		"it names an own journal with a note":         {func(d disk) { d.put(fileOf("replica-v3", torn, frameName(3)), names(3, noted)) }, nil},
-		"it names an own journal that is not here":    {func(d disk) { d.put(fileOf("replica-v3", torn, frameName(3)), names(3, gone)) }, nil},
-		"it names a journal of another node":          {func(d disk) { d.put(fileOf("replica-v3", torn, frameName(3)), names(3, other)) }, nil},
-		"the frame is in another tree than the copy":  {func(d disk) { d.put(fileOf("replica-quarantine-v3", torn, frameName(1)), names(1, own)) }, nil},
-		"the own journal got its note later":          {with(func(d disk) { d.put(fileOf("replica-lost-v3", own, "tmp-1"), nil) }), nil},
-		"M1: the list is not there, as with every build before it": {with(func(d disk) {
-			if err := d.Unlink(t.Context(), list); err != nil {
-				t.Fatal(err)
-			}
-		}), nil},
-		"M1: only the temporary file of the list":         {with(func(d disk) { _ = d.Unlink(t.Context(), list); d.put("replica-lost-v3/tmp-1", cl5NotedOwn(noted)) }), nil},
-		"M1: a temporary file beside the whole list":      {with(func(d disk) { d.put("replica-lost-v3/tmp-1", nil) }), &Younger{Frame: 3, Journal: StreamText(own)}},
-		"M1: the list is half":                            {with(func(d disk) { d.put(list, half[:len(half)/2]) }), nil},
-		"M1: the list is empty":                           {with(func(d disk) { d.put(list, nil) }), nil},
-		"M1: the list has another check":                  {with(func(d disk) { d.put(list, []byte(strings.Replace(string(half), "\"check\": \"", "\"check\": \"0", 1))) }), nil},
-		"M1: the list is of a later format":               {with(func(d disk) { d.put(list, []byte(strings.Replace(string(half), "noted-own/1", "noted-own/2", 1))) }), nil},
-		"M1: the list lacks an own journal with a note":   {with(func(d disk) { d.put(list, cl5NotedOwn()) }), nil},
-		"M1: the list names a journal whose note is gone": {with(func(d disk) { d.put(list, cl5NotedOwn(noted, gone)) }), nil},
-		"M1: the list names the journal that proves":      {with(func(d disk) { d.put(list, cl5NotedOwn(noted, own)) }), nil},
-		"M1: a note was begun for the journal that proves, and only its directory is there": {with(func(d disk) {
-			if err := d.Mkdir(t.Context(), path.Dir(fileOf("replica-lost-v3", own, "lost")), 0o700); err != nil {
-				t.Fatal(err)
-			}
-		}), nil},
-	} {
-		d := base(t)
+	j := cl5Proof{t: t, own: streamBy(11, 21), noted: streamBy(11, 22), gone: streamBy(11, 23), other: streamBy(12, 24)}
+	for name, c := range j.cases() {
+		d := j.base()
 		c.put(d)
 		r, err := d.scan(nil)
 		if err != nil || r.Noted < 2 {
@@ -159,12 +111,115 @@ func TestCl5L1TheProofOfAYoungerCopy(t *testing.T) {
 		if (r.Younger == nil) != (c.want == nil) || c.want != nil && *r.Younger != *c.want {
 			t.Errorf("%s: %+v, want %+v", name, r.Younger, c.want)
 		}
+		if (r.Incomplete != "") != strings.HasPrefix(name, "M1: ") {
+			t.Errorf("%s: the noting is said to be incomplete: %q", name, r.Incomplete)
+		}
 	}
 	d := newDisk(t)
-	d.copyOf("origin-v3", own, 2)
+	d.copyOf("origin-v3", j.own, 2)
 	d.copyOf("replica-v3", torn, 2)
-	proof(d)
-	if r, err := d.scan(nil); err != nil || r.Noted != 0 || r.Younger != nil {
-		t.Fatalf("M2, a disk without a note: %d noted, proof %+v, %v", r.Noted, r.Younger, err)
+	j.proof(d)
+	if r, err := d.scan(nil); err != nil || r.Noted != 0 || r.Younger != nil || r.Incomplete != "" {
+		t.Fatalf("M2, a disk without a note: %d noted, proof %+v, %q, %v", r.Noted, r.Younger, r.Incomplete, err)
+	}
+}
+
+// cl5Proof has the journals of TestCl5L1TheProofOfAYoungerCopy: three of this disk's node, one
+// without a note, one with a note and one that is not on the disk, and one of another node.
+type cl5Proof struct {
+	t                       *testing.T
+	own, noted, gone, other record.OriginStream
+}
+
+const cl5List = "replica-lost-v3/noted-own"
+
+// base is a disk whose noting is whole, with a copy of the journal in question.
+func (j cl5Proof) base() disk {
+	d := newDisk(j.t)
+	d.copyOf("origin-v3", j.own, 2)
+	d.copyOf("origin-v3", j.noted, 2)
+	d.copyOf("replica-v3", j.other, 2)
+	d.put(fileOf("replica-lost-v3", j.noted, "lost"), []byte("why\n"))
+	d.put(fileOf("replica-lost-v3", j.other, "lost"), []byte("why\n"))
+	d.put(cl5List, cl5NotedOwn(j.noted))
+	d.copyOf("replica-v3", torn, 2)
+	return d
+}
+
+// names puts frame n of the copy, or of another tree, which names stream.
+func (j cl5Proof) names(d disk, tree string, n uint64, stream record.OriginStream) {
+	d.put(fileOf(tree, torn, frameName(n)), encode(j.t, torn, n, record.NormalFrontier{Stream: stream, Received: 1, Durable: 1}))
+}
+
+func (j cl5Proof) proof(d disk) { j.names(d, "replica-v3", 3, j.own) }
+
+type cl5ProofCase struct {
+	put  func(d disk)
+	want *Younger
+}
+
+// cases: the names with "M1: " have the proving frame and a noting that is not whole.
+func (j cl5Proof) cases() map[string]cl5ProofCase {
+	yes := &Younger{Frame: 3, Journal: StreamText(j.own)}
+	with := func(more func(d disk)) func(d disk) { return func(d disk) { j.proof(d); more(d) } }
+	list := func(raw []byte) cl5ProofCase { return cl5ProofCase{with(func(d disk) { d.put(cl5List, raw) }), nil} }
+	whole := cl5NotedOwn(j.noted)
+	gone := func(d disk) {
+		if err := d.Unlink(j.t.Context(), cl5List); err != nil {
+			j.t.Fatal(err)
+		}
+	}
+	return map[string]cl5ProofCase{
+		"no frame names a journal of this node":                    {func(disk) {}, nil},
+		"frame 3 names an own journal without a note":              {j.proof, yes},
+		"it names an own journal with a note":                      {func(d disk) { j.names(d, "replica-v3", 3, j.noted) }, nil},
+		"it names an own journal that is not here":                 {func(d disk) { j.names(d, "replica-v3", 3, j.gone) }, nil},
+		"it names a journal of another node":                       {func(d disk) { j.names(d, "replica-v3", 3, j.other) }, nil},
+		"the frame is in another tree than the copy":               {func(d disk) { j.names(d, "replica-quarantine-v3", 1, j.own) }, nil},
+		"a temporary file beside the whole list":                   {with(func(d disk) { d.put("replica-lost-v3/tmp-1", nil) }), yes},
+		"M1: the list is not there, as with every build before it": {with(gone), nil},
+		"M1: only the temporary file of the list":                  {with(func(d disk) { gone(d); d.put("replica-lost-v3/tmp-1", whole) }), nil},
+		"M1: the list is half":                                     list(whole[:len(whole)/2]),
+		"M1: the list is empty":                                    list(nil),
+		"M1: the list has another check":                           list([]byte(strings.Replace(string(whole), "\"check\": \"", "\"check\": \"0", 1))),
+		"M1: the list is of a later format":                        list([]byte(strings.Replace(string(whole), "noted-own/1", "noted-own/2", 1))),
+		"M1: the list lacks an own journal with a note":            list(cl5NotedOwn()),
+		"M1: the list names a journal whose note is gone":          list(cl5NotedOwn(j.noted, j.gone)),
+		"M1: the list names the journal that proves":               list(cl5NotedOwn(j.noted, j.own)),
+		"M1: the own journal got its note later":                   {with(func(d disk) { d.put(fileOf("replica-lost-v3", j.own, "tmp-1"), nil) }), nil},
+		"M1: a note was begun for the journal that proves, and only its directory is there": {with(func(d disk) {
+			if err := d.Mkdir(j.t.Context(), path.Dir(fileOf("replica-lost-v3", j.own, "lost")), 0o700); err != nil {
+				j.t.Fatal(err)
+			}
+		}), nil},
+	}
+}
+
+// The list of the noted own journals: what the receiver writes is the format that the spec's
+// test writes by hand, in any order and with a name twice, and nothing else is read.
+func TestCl5M1TheListOfNotedOwnJournals(t *testing.T) {
+	x, y := streamBy(11, 21), streamBy(11, 22)
+	raw, err := EncodeNotedOwn([]record.OriginStream{y, x, y})
+	if err != nil || string(raw) != string(cl5NotedOwn(x, y)) {
+		t.Fatalf("%v\n%s", err, raw)
+	}
+	if got, err := DecodeNotedOwn(raw); err != nil || !slices.Equal(got, []record.OriginStream{x, y}) {
+		t.Fatalf("%v, %v", got, err)
+	}
+	if got, err := DecodeNotedOwn(cl5NotedOwn()); err != nil || len(got) != 0 {
+		t.Fatalf("an empty list: %v, %v", got, err)
+	}
+	for name, bad := range map[string]string{
+		"half":            string(raw[:len(raw)/2]),
+		"nothing":         "",
+		"more behind it":  string(raw) + "{}",
+		"another field":   strings.Replace(string(raw), `"own"`, `"more": 1, "own"`, 1),
+		"a name changed":  strings.Replace(string(raw), StreamText(x), StreamText(streamBy(11, 23)), 1),
+		"a later format":  strings.Replace(string(raw), "noted-own/1", "noted-own/2", 1),
+		"no journal name": strings.Replace(string(cl5NotedOwn()), `"own": []`, `"own": ["x"]`, 1),
+	} {
+		if got, err := DecodeNotedOwn([]byte(bad)); err == nil {
+			t.Errorf("%s is read: %v", name, got)
+		}
 	}
 }

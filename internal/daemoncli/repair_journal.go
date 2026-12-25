@@ -414,6 +414,9 @@ func notedWitness(w tornwitness.Witness) []error {
 	if w.Disk.Noted == 0 || w.Disk.Younger != nil || len(w.Disk.Marked) > 0 {
 		return nil
 	}
+	if w.Disk.Incomplete != "" {
+		return []error{fmt.Errorf("node %s noted a loss (%d journals on its disk have the note), and its notes are not whole: %s. So a journal of that node without a note can be older than the loss, and nothing on that disk proves anything about this journal. What to do: start the daemon of this build on that node once and stop it again, which finishes the noting, then ask it for its witness again. No flag takes this refusal away", w.Node, w.Disk.Noted, w.Disk.Incomplete)}
+	}
 	copy := "has a copy of this journal without a note, which can have been made again after the loss"
 	if w.Disk.Held == 0 {
 		copy = "has no copy of this journal, and cannot say whether it lost one"

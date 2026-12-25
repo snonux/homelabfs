@@ -79,8 +79,14 @@ type Result struct {
 	// node's journal only with Younger (docs/spec/Checkpoints-W3-daemon-retention.md, "A disk
 	// that noted a loss proves, or is no witness").
 	Noted int `json:"noted,omitempty"`
+	// Incomplete says, on a disk with a note, why its notes prove nothing: the list of the noted
+	// own journals (NotedOwnName) is not there or not whole, names a journal whose note is gone,
+	// or lacks an own journal that has a note. Then a journal without a note can be an old one.
+	// A start of the daemon finishes the noting. Empty if the noting is whole.
+	Incomplete string `json:"incomplete,omitempty"`
 	// Younger is the proof that this disk's copy of the journal in question, from Frame on, was
-	// written after every loss that the disk noted; nil without one.
+	// written after every loss that the disk noted; nil without one, with an incomplete noting,
+	// and on a disk without a note, which has nothing to prove.
 	Younger *Younger `json:"younger,omitempty"`
 }
 
@@ -139,9 +145,33 @@ func (s *scan) namesOf(n uint64, raw []byte) {
 	}
 }
 
-// younger sets Result.Noted and Result.Younger.
+// incomplete says what is wrong with the noting of a disk that has notes.
+func (s *scan) incomplete() string {
+	const list = lostTree + "/" + NotedOwnName
+	if s.listed == nil {
+		return "it has no whole " + list + ", the list of this node's own journals that have a note: " + cmp.Or(s.listBad, "there is no such file, as on every disk whose notes a build before this rule wrote")
+	}
+	for _, name := range s.listed {
+		if !s.noted[name] {
+			return list + " names journal " + name.Journal.String() + ", and the note of that journal is gone"
+		}
+	}
+	for _, name := range slices.SortedFunc(maps.Keys(s.noted), func(x, y record.OriginStream) int { return strings.Compare(StreamText(x), StreamText(y)) }) {
+		if s.here[name.Origin] && !slices.Contains(s.listed, name) {
+			return "this node's own journal " + name.Journal.String() + " has a note that " + list + " does not name: the noting was cut off"
+		}
+	}
+	return ""
+}
+
+// younger sets Result.Noted, Result.Incomplete and Result.Younger.
 func (s *scan) younger() {
-	s.out.Noted = len(s.noted)
+	if s.out.Noted = len(s.noted); s.out.Noted == 0 {
+		return // nothing to prove (REVIEW-cl5.md, M2)
+	}
+	if s.out.Incomplete = s.incomplete(); s.out.Incomplete != "" {
+		return
+	}
 	slices.SortFunc(s.naming, func(x, y naming) int {
 		return cmp.Or(cmp.Compare(x.frame, y.frame), strings.Compare(StreamText(x.stream), StreamText(y.stream)))
 	})
@@ -281,6 +311,8 @@ type scan struct {
 	noted    map[record.OriginStream]bool   // the journals with a note of a loss
 	ownHere  map[record.OriginStream]bool   // the own journals of this disk's node that are on it
 	naming   []naming                       // what the whole frames of the copy in question name
+	listed   []record.OriginStream          // NotedOwnName, if it is whole; not nil then
+	listBad  string                         // why NotedOwnName is not whole, if it is there
 }
 
 // has notes that frames of stream up to n are on this disk, or were until a trim.
@@ -334,6 +366,9 @@ func (s *scan) directory(ctx context.Context, dir string) error {
 	}
 	if dir != "." && slices.ContainsFunc(entries, isStreamFile) {
 		return s.stream(ctx, dir, entries)
+	}
+	if stream, ok := streamOf(dir); ok && len(entries) == 0 && strings.HasPrefix(dir, lostTree+"/") {
+		s.nodes[stream.Origin], s.noted[stream] = true, true // a note that was begun, like a file in it
 	}
 	if err := s.currentStore(ctx, dir); err != nil {
 		return err
@@ -407,6 +442,18 @@ func (s *scan) file(ctx context.Context, name string, info vfs.Info) error {
 // lostNote takes a file below lostTree. That it is there is enough: one that a power cut left
 // unfinished was begun because of a loss too.
 func (s *scan) lostNote(name string, raw []byte) error {
+	if name == lostTree+"/"+NotedOwnName {
+		listed, err := DecodeNotedOwn(raw)
+		if err != nil || len(raw) > MaxNotedOwn {
+			s.listBad = fmt.Sprintf("the file is there and cannot be read (%d bytes: %v)", len(raw), err)
+			return nil // the disk is read; its notes prove nothing
+		}
+		s.listed = append([]record.OriginStream{}, listed...)
+		return nil
+	}
+	if path.Dir(name) == lostTree && strings.HasPrefix(path.Base(name), "tmp-") {
+		return nil // a list that was begun; the one with the name counts
+	}
 	stream, ok := streamOf(path.Dir(name))
 	if !ok {
 		return unread(name, errors.New("a note of a loss outside of a stream's directory"))

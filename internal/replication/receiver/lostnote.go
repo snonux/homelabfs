@@ -1,14 +1,19 @@
 package receiver
 
 import (
+	"bytes"
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"slices"
 	"strings"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/recovery/tornwitness"
 )
 
 // The note of a loss (task 9d5, way 1 and condition P3 of docs/design/Core-client-release.md,
@@ -51,20 +56,121 @@ func (c *copyState) unnoted(err error) error {
 }
 
 // noteAll notes the journals that lie on this disk, and more. The present own journal is among
-// them if it has a frame. One that begins later has no note.
+// them if it has a frame. One that begins later has no note. The order is the spec's ("The
+// noting is whole"; REVIEW-cl5.md, M1): the own journals first, then the others, and last the
+// list of the own journals that have a note. Whoever finds that list whole, with each of its
+// names noted and no noted own journal beside it, knows that no own journal which was here
+// at a noting is without a note.
 func (r *Receiver) noteAll(ctx context.Context, text string, more ...record.OriginStream) error {
 	streams, err := r.journalsHere(ctx)
 	if err != nil {
 		return err
 	}
-	streams = slices.AppendSeq(append(streams, more...), maps.Keys(r.streams)) // also one whose directory is gone
-	for _, s := range slices.AppendSeq(streams, maps.Keys(r.departed)) {
+	listed, err := r.readNotedOwn(ctx)
+	if err != nil {
+		return err
+	}
+	streams = slices.AppendSeq(append(append(streams, more...), listed...), maps.Keys(r.streams)) // also one whose directory is gone
+	streams = slices.AppendSeq(streams, maps.Keys(r.departed))
+	slices.SortStableFunc(streams, func(x, y record.OriginStream) int { return cmp.Compare(btoi(!r.own(x)), btoi(!r.own(y))) })
+	for _, s := range streams {
 		if err := r.writeLossNote(ctx, s, text); err != nil {
 			return err
 		}
 	}
+	return r.writeNotedOwn(ctx, listed)
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// own: s is a journal of this node.
+func (r *Receiver) own(s record.OriginStream) bool {
+	return s.Origin == r.cfg.Self.Node || r.ownToo[s.Origin]
+}
+
+// ErrNotingUnfinished: the notes of a loss on this disk are not whole and could not be made
+// whole, so the receiver opens no copy.
+var ErrNotingUnfinished = errors.New("receiver: the notes of a loss on this disk are not whole, and this start could not finish them")
+
+const notedOwnFile = lostRoot + "/" + tornwitness.NotedOwnName
+
+// readNotedOwn returns the names in the list; nil if there is no list.
+func (r *Receiver) readNotedOwn(ctx context.Context) ([]record.OriginStream, error) {
+	raw, err := readBounded(ctx, r.cfg.Backend, notedOwnFile, tornwitness.MaxNotedOwn)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err == nil {
+		var listed []record.OriginStream
+		if listed, err = tornwitness.DecodeNotedOwn(raw); err == nil {
+			return listed, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: %s cannot be read: %w. What to do: stop this node, move that file out of the journal root, keep it, and start again; the start then notes every journal on the disk and writes the list anew", ErrNotingUnfinished, notedOwnFile, err)
+}
+
+// ownNoted lists this node's own journals that have a note on the disk, or the directory of one.
+func (r *Receiver) ownNoted(ctx context.Context) ([]record.OriginStream, error) {
+	noted, err := r.streamsBelow(ctx, lostRoot, nil)
+	return slices.DeleteFunc(noted, func(s record.OriginStream) bool { return !r.own(s) }), err
+}
+
+// writeNotedOwn makes the list durable: what it had, and every own journal with a note.
+func (r *Receiver) writeNotedOwn(ctx context.Context, listed []record.OriginStream) error {
+	own, err := r.ownNoted(ctx)
+	if err != nil {
+		return err
+	}
+	if noted, err := r.streamsBelow(ctx, lostRoot, nil); err != nil || len(noted) == 0 && listed == nil {
+		return err // nothing was noted: a disk without a note needs no list
+	}
+	raw, err := tornwitness.EncodeNotedOwn(append(own, listed...))
+	if err != nil {
+		return err
+	}
+	if old, err := readBounded(ctx, r.cfg.Backend, notedOwnFile, tornwitness.MaxNotedOwn); err == nil && bytes.Equal(old, raw) {
+		return r.cfg.Backend.SyncDir(ctx, lostRoot)
+	}
+	if err := mkdirAll(ctx, r.cfg.Backend, lostRoot); err != nil {
+		return err
+	}
+	return publish(ctx, r.cfg.Backend, lostRoot, tornwitness.NotedOwnName, raw, nil)
+}
+
+// finishNoting is the first thing that Open does to the disk: if it has notes of a loss and
+// they are not whole (a build before the list wrote them, a noting was cut off, or a note
+// that the list names is gone), every journal on the disk is noted and the list is written.
+func (r *Receiver) finishNoting(ctx context.Context) error {
+	noted, err := r.streamsBelow(ctx, lostRoot, nil)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrNotingUnfinished, err)
+	}
+	listed, err := r.readNotedOwn(ctx)
+	if err != nil {
+		return err
+	}
+	whole := listed != nil || len(noted) == 0
+	for _, s := range listed {
+		whole = whole && slices.Contains(noted, s)
+	}
+	for _, s := range noted {
+		whole = whole && (!r.own(s) || slices.Contains(listed, s))
+	}
+	if whole {
+		return nil
+	}
+	if err := r.noteAll(ctx, unfinishedText); err != nil {
+		return fmt.Errorf("%w: %w", ErrNotingUnfinished, err)
+	}
 	return nil
 }
+
+const unfinishedText = "The notes of an earlier loss on this disk were not whole: a build before the list of noted own journals wrote them, the noting was cut off, or a note was gone. So every journal that was on the disk at this start has the note.\n"
 
 func (r *Receiver) writeLossNote(ctx context.Context, s record.OriginStream, text string) error {
 	if r.noted[s] {
@@ -214,7 +320,18 @@ const shortMark = "short"
 // then, last, mark beside the note of s. So whoever finds the mark knows that all the notes
 // are durable. It returns the journals that have a note now.
 func MarkLost(ctx context.Context, backend segment.Backend, s record.OriginStream, text string, mark []byte) ([]record.OriginStream, error) {
-	r := &Receiver{cfg: Config{Backend: backend}, noted: map[record.OriginStream]bool{}}
+	r := &Receiver{cfg: Config{Backend: backend}, noted: map[record.OriginStream]bool{}, ownToo: map[record.UUID]bool{}}
+	// Whose disk this is: the node of the journals in the own tree, or of s if that tree is gone.
+	here, err := r.streamsBelow(ctx, originRoot, nil)
+	if err != nil {
+		return nil, err
+	}
+	for _, own := range here {
+		r.ownToo[own.Origin] = true
+	}
+	if len(here) == 0 {
+		r.ownToo[s.Origin] = true
+	}
 	if err := r.noteAll(ctx, text, s); err != nil {
 		return nil, err
 	}

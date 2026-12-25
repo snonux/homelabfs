@@ -165,26 +165,14 @@ func (o *cl5Orders) writeNaming(m int, journal record.UUID, names record.OriginS
 }
 
 // note: B's daemon sees a loss that its disk shows and notes every journal that the disk has, own
-// and copy, as receiver does before a frame comes back. Without such a loss it notes nothing.
+// and copy, with the daemon's own code, which ends with the list of the noted own journals.
+// Without such a loss it notes nothing.
 func (o *cl5Orders) note() {
 	if !o.pending {
 		return
 	}
-	for _, tree := range []string{"origin-v3", "replica-v3"} {
-		dirs, err := filepath.Glob(filepath.Join(o.root(1), tree, "*", "*", "*", "*", "*", "*", "*"))
-		if err != nil {
-			o.s.t.Fatal(err)
-		}
-		for _, dir := range dirs {
-			rel, err := filepath.Rel(filepath.Join(o.root(1), tree), dir)
-			if err != nil {
-				o.s.t.Fatal(err)
-			}
-			lost := filepath.Join(o.root(1), "replica-lost-v3", rel)
-			if err := errors.Join(os.MkdirAll(lost, 0o700), os.WriteFile(filepath.Join(lost, "lost"), []byte("This disk lost confirmed frames.\n"), 0o600)); err != nil {
-				o.s.t.Fatal(err)
-			}
-		}
+	if !o.s.rcl5Note(1, o.old[1], -1) {
+		o.s.t.Fatal("the notes are not whole")
 	}
 	o.pending = false
 }
