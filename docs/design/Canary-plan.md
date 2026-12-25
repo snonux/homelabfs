@@ -287,6 +287,8 @@ Open points, each with the safest default taken. A review may change them.
 | D16 | A failed check at the start of a lifetime (CN4) | nothing is written, also not `FAILED`: a wrong `--dir` must not spoil the log. A failed check in a lifetime is written and stays |
 | D17 | A log line that is damaged right before a `START`, or cut at the log's end (CN4) | taken as torn while written. In an open round: the round is cut, `unknown`. With no round open: the run is `unknown` for good, since the line may have been a `FAILED`. Anywhere else it is `fail` |
 | D19 | A log whose identity file is missing or of another run (CN4) | `unknown`, and nothing more is written: not a loss of the volume, and not shown to be this run |
+| D25 | The log cannot take the `CHECK` line before a check or a read-back (CN4) | nothing is checked or read; the lifetime ends as `unknown`. The review's test wanted `fail` for wrong bytes there; they are never seen |
+| D26 | "Gone" is proven (CN4) | by `check`, which opens the directory anew: its list lacks the name and the open says ESTALE. Other errors of the open stay `unknown` |
 | D18 | A read error in a round that only reads (CN4) | that lifetime is `unknown`; a later check that reads everything decides anew |
 
 ## Not checked
