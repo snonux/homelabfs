@@ -148,3 +148,6 @@ A mark that is half, empty, zeros, twice, of a later format or not readable make
 ## Runs of part 2
 
 ext4 as root, btrfs as a user that is not root, and `-race` (there one of the four parts of the histories): the same result, no data race. The merged tests of part 1 pass as that user on btrfs. golangci-lint 2.16.0.
+
+Quick set of 5e6b1cc8 against ba69f72f, 427 s: all pass but the two red tests L1 and L2.
+The changed tests of `internal/daemoncli` took 259 s of the 280 s that the set gives them, some 60 s of it `TestRcl5bRandomHistories`. Whoever merges these tests lowers its number of histories (`rcl5Histories(t, part, 8)`) if that gets too close; the old rule must still turn it red then.
