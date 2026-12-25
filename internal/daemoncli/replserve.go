@@ -189,7 +189,7 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	replication := s.replication(c)
 	s.node, err = normalnode.Start(ctx, normalnode.Config{ControlDir: c.ControlDir, Node: node, Loader: loader,
 		Transport: transport.Config{Local: local, Network: transport.TCP{}, Limits: transport.Limits{Message: 1 << 20, Queue: 64, Bytes: 4 << 20, Operations: 64},
-			MaxConnections: serveConnections(c), Timeout: opts.timeout, Normal: true},
+			MaxConnections: serveConnections(c), Timeout: opts.timeout, Normal: true, Takeover: c.AllOriginTakeover},
 		Replication: replication, Emergency: s.emergencyGate(c)})
 	if err != nil {
 		return nil, s.closeJournal(err)

@@ -38,7 +38,7 @@ controlled runtime still refuse `all_origin`). Code:
 | `all_origin_checkpoints` | `ClientOptions.Checkpoints` over the journal root through a second `vfs.OS`; needs client io |
 | `all_origin_retirement` | `ClientOptions.Retirement`: A's memory role releases ([design](../design/Core-client-release.md)); also `Limits.Ledger`, the permanent ledger ([design](../design/Core-client-ledger.md)); needs checkpoints |
 | `all_origin_nameless_end` | `RoleConfig.NamelessEnd`: `logicalview.Config.NamelessEnd` of A's view ([design](../design/Core-client-receipts.md#the-space-of-an-object-without-a-name-tg5)); needs retirement |
-| `all_origin_takeover` | `ReplicationConfig.Takeover`, and a grant client that is opened anew after a failed read (ad5, T6): [not installed](#not-installed-ad5-t6); needs retirement, readiness and the etcd keys |
+| `all_origin_takeover` | `ReplicationConfig.Takeover`, and a grant client that is opened anew after a failed read (ad5, T6): [not installed](#not-installed-ad5-t6); `transport.Config.Takeover`: the [takeover session](Takeover/12-participant-messages.md#the-takeover-session), which nothing reads yet; needs retirement, readiness and the etcd keys |
 
 ## Defaults
 
@@ -72,7 +72,7 @@ feature deferred):
 ## Not installed (ad5, T6)
 
 With `all_origin_takeover` (off by default) a node that may not install its authority runs
-on: it installs nothing, serves nothing and offers nothing, and `replication-lag` has
+on: it installs nothing, serves nothing and offers no normal session, and `replication-lag` has
 `not_installed`. Without the key a start whose promise floor closed the authority fails.
 - **`reason`**, the same from `since` on: `NO_AUTHORITY` (no file), `AUTHORITY_FILE` (not
   readable, or of another cluster), `CLOSED` (by the promise floor), `RETIRED`,
