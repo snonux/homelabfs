@@ -270,8 +270,9 @@ import json, sys
 arts = dict(l.split() for l in sys.stdin)
 ev = dict(l.split() for l in sys.argv[4].splitlines())
 h, p, m = map(int, sys.argv[5].split())
-json.dump({"run": sys.argv[1], "kind": "canary", "artifacts": arts, "evidence": ev, "placeholders": json.load(open(sys.argv[2]))["placeholders"],
-           "binary_sha256": arts["homelabfs"], "watch_hours": h, "pace_seconds": p, "min_rounds": m}, open(sys.argv[3], "w"), indent=1, sort_keys=True)' "$RUN" "$LIST" "$E/plan.json" "$ev" "$numbers" <<<"$text" ||
+text = json.dumps({"run": sys.argv[1], "kind": "canary", "artifacts": arts, "evidence": ev, "placeholders": json.load(open(sys.argv[2]))["placeholders"],
+           "binary_sha256": arts["homelabfs"], "watch_hours": h, "pace_seconds": p, "min_rounds": m}, indent=1, sort_keys=True)
+open(sys.argv[3], "w").write(text + "\n") # the evaluator takes a last line without its end for a cut file' "$RUN" "$LIST" "$E/plan.json" "$ev" "$numbers" <<<"$text" ||
 		die "plan.json could not be written"
 	sha_of "$E/plan.json" >"$E/plan.sha256"
 	REPO=$copy LAB=$copy/tools/lab # from here on the copy is what counts

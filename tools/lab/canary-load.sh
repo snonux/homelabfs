@@ -192,7 +192,7 @@ start() {
 check() {
 	local pid
 	pid=$(holder) || refuse "no live holder with $RUNDIR/mnt-a mounted from f3"
-	exec nsenter --target "$pid" --mount -- timeout 150 python3 -B "$PY" check --dir "$DIR" --log "$LOG" --seed "$RUN" </dev/null
+	exec nsenter --target "$pid" --mount -- timeout -k 10 150 python3 -B "$PY" check --dir "$DIR" --log "$LOG" --seed "$RUN" </dev/null
 }
 
 read_only() {

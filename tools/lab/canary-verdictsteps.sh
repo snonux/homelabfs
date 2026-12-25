@@ -92,7 +92,7 @@ SERVED_LINES=()
 served_files() {
 	local r=hfs-nfs7-$RUN d n
 	SERVED_LINES=()
-	FETCH_ODD=1 fetch f3 "$r/watcher/*" "$r/watcher/metrics/*" "$r/failures/*" "$r/failures/*/*" "$r/use/*" || return 1
+	FETCH_ODD=1 fetch f3 "$r/watcher/*" "$r/watcher/metrics/*" "$r/failures/*" "$r/failures/*/*" "$r/failures/*/*/*" "$r/use/*" || return 1
 	while IFS= read -r n; do SERVED_LINES+=("unlink $n $(home_sum f3 "$n")"); done < <(cd "$E/home/f3" && find "$r/watcher" "$r/failures" "$r/use" -type f 2>/dev/null | LC_ALL=C sort)
 	while IFS= read -r d; do SERVED_LINES+=("rmdir $d"); done < <(cd "$E/home/f3" && find "$r/failures" -mindepth 1 -type d 2>/dev/null | LC_ALL=C sort -r)
 	SERVED_LINES+=("rmdir $r/failures" "rmdir $r/watcher/metrics" "rmdir $r/watcher" "rmdir $r/use")

@@ -179,7 +179,8 @@ out_of() {
 }
 
 # rd NAME LAST CMD...: one read (look: bounded, a lost ssh tried three times). It
-# counts with status 0, a last line that matches LAST and no line FAILED. RD is
+# counts with status 0, a last line that matches LAST and no line FAILED (not asked
+# with RD_FILES set: the answer holds whole files). RD is
 # its file; else RD_WHY is the reason, and 1. Never in a subshell: RD is the caller's.
 rd() {
 	local name last=$2 D
@@ -188,7 +189,7 @@ rd() {
 	look "$name" "$@"
 	RD=$D/$name.txt
 	RD_WHY=$(got "$name") || return 1
-	if [[ $(tail -n 1 "$RD") =~ $last ]] && ! grep -q '^FAILED' "$RD"; then return 0; fi
+	if [[ $(tail -n 1 "$RD") =~ $last ]] && { [ -n "${RD_FILES-}" ] || ! grep -q '^FAILED' "$RD"; }; then return 0; fi
 	RD_WHY="the read '$name' did not come to its last line, or a command in it failed ($RD): not known"
 	return 1
 }
@@ -438,7 +439,8 @@ fetch() {
 	local host=$1 why
 	shift
 	mkdir -p "$E/home/$host" || return 1
-	rd "home-$host" '^== end$' "${host}_text" "$(text_of fetch "$T_FETCH" "$*")" || { say "$RD_WHY"; return 1; }
+	# The files' own lines may begin with FAILED: the workload's log of a lost write does. Lengths and sums decide here.
+	RD_FILES=1 rd "home-$host" '^== end$' "${host}_text" "$(text_of fetch "$T_FETCH" "$*")" || { say "$RD_WHY"; return 1; }
 	why=$(python3 -c "$HOME_PY" "$RD" "$E/home/$host" ${FETCH_ODD:+skip} 2>&1) || { say "the files of $host did not come home whole: ${why##*$'\n'}"; return 1; }
 	[ -z "$why" ] || say "no plain file on $host, left there: ${why//$'\n'/, }"
 }
