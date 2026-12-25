@@ -93,8 +93,6 @@ func TestReplaceAuthorityFileRefusals(t *testing.T) {
 		"the same B": func(old record.NormalAuthority, _ *record.Hash, next *record.NormalAuthority) {
 			next.OwnerPartner = old.OwnerPartner
 		},
-			next.OwnerPartner = record.Launch{Node: old.OwnerPartner.Node, Incarnation: id(78)}
-		},
 		"B is A": func(_ record.NormalAuthority, _ *record.Hash, next *record.NormalAuthority) {
 			next.OwnerPartner.Node = next.Sequencer.Node
 		},
