@@ -1,11 +1,11 @@
 # Review of ad5, T6, fourth file: the steps at a serving node
 
-> **What:** independent safety review of slice 6i of T6: its text before any code (4fb885cc), and its first three slices of code, 6i-1 (18fb7058), 6i-2a (f7c2db6b) and 6i-2b (936f3379), each with a verdict of its own. Conditions C67 to C78, findings 66 to 76.
+> **What:** independent safety review of slice 6i of T6: its text before any code (4fb885cc), and its first four slices of code, 6i-1 (18fb7058), 6i-2a (f7c2db6b), 6i-2b (936f3379) and 6i-3 (865110e5), each with a verdict of its own. Conditions C67 to C81, findings 66 to 79.
 > **When:** before a further slice of 6i is built or merged, or when a condition from C67 on is closed.
-> **Sections:** the two tables; Part 14 (4fb885cc): the attacks, the findings, the conditions of before, the cut, what may go first, the new conditions; What ran and Not checked for it; Part 15 (6i-1); Part 16 (6i-2a); The text after its review (08c0608a); What ran for parts 15 and 16; Not checked in them; Part 17 (6i-2b and C74), with what ran and what was not checked.
+> **Sections:** the two tables; Part 14 (4fb885cc): the attacks, the findings, the conditions of before, the cut, what may go first, the new conditions; What ran and Not checked for it; Part 15 (6i-1); Part 16 (6i-2a); The text after its review (08c0608a); What ran for parts 15 and 16; Not checked in them; Part 17 (6i-2b and C74) and Part 18 (6i-3), each with what ran and what was not checked.
 
 Independent safety review of 2026-12-25. It continues `REVIEW-ad5-t6-3.md`; parts, findings and conditions go on from there. Report only: no product code or text changed.
-Tests: branch `ad5-review-t6-6i-text-tests`, `review_t6_6i_test.go` in `internal/normalnode`. Each shows what the code does today where a rule of part 16 decides. For part 15 `ad5-review-t6-6i-1-tests` (`review_t6_6i1_test.go` in three packages), for part 16 `ad5-review-t6-6i-2a-tests` (`review_t6_6i2a_test.go` in `internal/daemoncli`), for part 17 `ad5-review-t6-6i-2b-tests` (`review_t6_6i2b*_test.go` in four packages).
+Tests: branch `ad5-review-t6-6i-text-tests`, `review_t6_6i_test.go` in `internal/normalnode`. Each shows what the code does today where a rule of part 16 decides. For part 15 `ad5-review-t6-6i-1-tests` (`review_t6_6i1_test.go` in three packages), for part 16 `ad5-review-t6-6i-2a-tests` (`review_t6_6i2a_test.go` in `internal/daemoncli`), for part 17 `ad5-review-t6-6i-2b-tests` (`review_t6_6i2b*_test.go` in four packages), for part 18 `ad5-review-t6-6i-3-tests` (`review_t6_6i3_test.go` in three packages).
 
 | Part | What | Verdict |
 |---|---|---|
@@ -13,6 +13,7 @@ Tests: branch `ad5-review-t6-6i-text-tests`, `review_t6_6i_test.go` in `internal
 | 15 | 6i-1, `ad5-t6-6i-1`, 18fb7058 against 08c0608a: C47 and C52 | **PASS with conditions**, C74 and C75 |
 | 16 | 6i-2a, `ad5-t6-6i-2a`, f7c2db6b against 08c0608a: the client of etcd | **PASS with a condition**, C76 |
 | 17 | 6i-2b and C74, `ad5-t6-6i-2b`, 936f3379 against af8560b3: an ask ends with its time | **PASS with conditions**, C77 and C78 |
+| 18 | 6i-3, `ad5-t6-6i-3`, 865110e5 against a33aed8a: an install that waits goes first; C69, C75, C77, C78 | **PASS with conditions**, C79 to C81 |
 
 The text 08c0608a meets C67 to C73 [as texts](#the-text-after-its-review-08c0608a). What is due as code stays due with the slices of its table, where 6i-2 is now 6i-2b, and 6i-5 is 6i-5a and 6i-5b.
 
@@ -20,16 +21,19 @@ The text 08c0608a meets C67 to C73 [as texts](#the-text-after-its-review-08c0608
 |---|---|
 | **C67**, no step begins after the end of its ask | **closed** by 6i-2b |
 | **C68**, the disk that hangs for ever: the end of the daemon, and the other locks of the status | **closed** by 6i-2a and 6i-2b, but see C78 |
-| **C69**, an install really does not wait, and leaves no mark if it is refused anyway | 6i-3 |
+| **C69**, an install really does not wait, and leaves no mark if it is refused anyway | **closed** by 6i-3 |
 | **C70**, `C1` and `C2` are refused wherever this launch served, not only where it serves now | 6i-5 |
 | **C71**, 6i-5 in two; its row names what a false `D4` costs | 6i-5 |
 | **C72**, a person at a stopped node that serves is told what ends it | 6i-5; for a kept promise 6i-6 |
 | **C73**, small contradictions in the texts | 6i-5 |
 | **C74**, no return of a session lifts a bar under a stopped right | **closed** by c02306b3 |
-| **C75**, part 14 names the open that makes a moved pointer durable | 6i-5b, text |
+| **C75**, part 14 names the open that makes a moved pointer durable | **closed** by 2149b4ac |
 | **C76**, a client that nobody can open is told as long as that lasts | **closed** by 6i-2b |
-| **C77**, a step has its own copy of the request | 6i-4 |
-| **C78**, the end of the daemon beside a hanging write of its own | 6i-5b, code or text |
+| **C77**, a step has its own copy of the request | **closed** by 4e7f6cee |
+| **C78**, the end of the daemon beside a hanging write of its own | **closed** by 50c4945a |
+| **C79**, the test helper `ended` waits for an ask that has not come to the place yet | the merge of 6i-3 |
+| **C80**, the mark of an `I3` is not taken back by the node's own try | a daemon that takes an `I3` |
+| **C81**, the text says how soon a controller repeats after `BUSY` | 6i-4, text |
 
 ## Part 14: 4fb885cc, the text of slice 6i
 
@@ -307,3 +311,76 @@ rule 6 of part 16 gives a limit for a step only. Test: `TestReviewT66i2bShowsAnE
 
 - The lab, FreeBSD, a real etcd, a real disk that hangs. A process whose thread is in such a call may not end before the disk returns, whatever the daemon does.
 - No suite and no quick set. `TestRetentionCompactsAnchors`, which failed once in the author's run and is said to be flaky on main: **I could not make it fail**, in 960 runs on this branch and 960 on main, with the race detector and partly under load. By a search, the retention files that it tests call none of the changed functions. So the reason is still open, and *flaky on main* is not confirmed here.
+
+## Part 18: 865110e5, slice 6i-3, with C69, C75, C77 and C78
+
+**PASS with conditions**, C79 to C81. It may be merged with C79, which changes a test only. An install and an ask never wait for each other, no mark stays for good, and I found no way in which `BUSY` becomes an answer or an end.
+
+| Point | Cured? |
+|---|---|
+| C69, an install waits for no step, and leaves no mark if it has no chance | **Yes**, but see finding 77 for an `I3` |
+| C75, the open that makes a moved pointer durable (text) | **Yes** |
+| C77, a step has its own copy of the request | **Yes** |
+| C78, the end of the daemon beside a write of its own | **Yes**, for the start, the startup floor and the install |
+
+### The attacks
+
+| Attack | Result |
+|---|---|
+| The place against a model of it: 400 lives of 200 moves in any order, with three installs and one without a chance | One has it at a time. An ask is refused if the place is taken or a mark is alive, and never else. No mark was lost, and none was there without a cause |
+| Two installs and eight askers without a pause, over a slow disk | All get 15 turns or answers each. After an install was refused, no other step went before it |
+| Can an install be kept waiting for ever? | Only by a step whose disk never returns. Else it has the place at its next try after that step |
+| Can an ask? | An ask comes in as soon as the place is free and no mark is alive. Only a step that runs makes marks, so each waiting install has one turn between two asks |
+| Can both wait for each other? | No. Neither waits: each is refused at once and comes again |
+| A mark left behind by a cancel, a refusal before the door, or an installer that is gone | It ends after the time of one ask from its last try. After a crash there is none, as it is in memory only |
+| The controller is told `BUSY` while its own first sending hangs, with eight repeats | Always `BUSY`, with the step that runs, never *never* or *a person*. When the disk returns all nine get the same bytes |
+| The copy: every byte of the request is used again as soon as `Ask` returns, 40 lives with asks that end at any time | The race detector is silent, and the answer is that of the request |
+| The bound of the copy | The count grows byte for byte as the message does. The largest that a message can carry is copied; one byte more is `NEVER(answer-too-large)`, only for an asker with the right |
+| The end comes while the startup floor hangs, at each of 14 changes of the disk, before and behind it | The error names the floor. A copy of the disk at that moment opens, and the floor is completed to the same counters |
+| The start hangs and comes back within the limit | It ends there, without another try, so there is no second limit |
+| An `I3` that hangs before the lock of the roles while the node closes | The end does not wait for it. It finds the node closed and changes nothing |
+
+**Nothing is closed under a writer** after an end by the limit: `run` returns the error, and the process ends.
+
+### With the default configuration
+
+**Nothing of the slice is on.** Without the key there is no door, no mark, no copy and no limit. What does change:
+
+1. The start has a goroutine of its own. An end in the middle of it waits for it without a limit, as before.
+2. The error of a refused `I3` keeps the names of its causes. No daemon takes an `I3`, and nobody in the product asks for these names.
+
+### Finding 77: the node's own try takes back the mark of an `I3`
+
+There is one mark for each authority, and two ways to install it. An `I3` that waits has its mark. If the node's own try for the same authority then fails before the door, for example only because etcd is away, it takes that mark back. The next ask goes first, though the `I3` would have got in. No harm today, as no daemon takes an `I3`, and the `I3` can come again. Test: `TestReviewT66i3ShowsATryThatTakesTheMarkOfAnI3`.
+
+### Finding 78: an ask can come to the place after its time
+
+The goroutine of a step may start late on a busy machine. The asker has gone, the place looks free, and then the late one takes it for a moment. It touches nothing. But whoever comes in that moment is told `BUSY`, where he waited before this slice. For a controller that is one repeat more. For the tests it is a red run now and then: the helper `ended` looks only for a free place, and the ask after it is told `BUSY`. That was 1 of 200 under load in `TestReviewT66i2bAnAskThatEndsAtAnyTime`. Test, with fixed steps: `TestReviewT66i3AnAskThatComesLateToThePlace`.
+
+### Finding 79: nothing says how soon a controller repeats
+
+Part 12 says that the controller *repeats* after `BUSY` and `NOT_YET`. Until now the node held it for a while; now `BUSY` comes at once. A controller without a pause would ask as fast as the network lets it, for as long as a disk hangs. It never closes and never gives up because of `BUSY`, which is right.
+
+### Conditions
+
+- **C79, with the merge:** `ended` also waits until no step is counted. The change is in my tests branch, in `ask_time_test.go`.
+- **C80, before a daemon takes an `I3`:** the two ways have marks of their own, or part 16 says that the own try may cost an `I3` its turn.
+- **C81, before 6i-4, text:** a pause between two repeats, for example a second.
+
+### The tests that were changed
+
+- **They still demand an answer.** `TestReviewT66dTogether` now ends with asks of the controller alone, which must have their answers. The branch asks all four steps there and 5506bc57 one: at the merge, keep the four. `TestAsksInstallsAndTheEnd` waits until an answer is stored and fails without one. `TestReviewT66bAskOrInstall` takes `BUSY` as one more way to be refused.
+- **9ad9bf42 is right, and one kind was left.** It makes *not begun* and *in time* certain. The test also counts *stored late*, and only the speed of the machine decided that. In my branch three asks end while their answer is being renamed, so all three counted kinds are certain: those nine asks alone gave 3, 3 and 3 in five of five runs. My branch has your change in it.
+
+### What ran for part 18
+
+- 200 times each with the race detector, six processes at a time: the turns, the mark of an install that is gone, `BUSY` for the holder, the bytes used again, the three tests of the node (finding 77, the `I3`, the disk after the end) and the two of the start. All pass. The asks that end at any time failed once in 200 (finding 78). With the new helper they ran 400 times, with `TestReviewT66dTogether`, `TestAsksInstallsAndTheEnd` and the test of finding 78, five processes at a time: all pass.
+- Once, without the race detector: `authz`, `origin` and `sequencer`, which use a changed package only in their tests; also `exit`, `fence`, `loss`, `placement`, `promotion`, `simtest`, `transition`, `promise` and `participant`. All pass.
+- Eleven changes that break the code on purpose. My tests see eight, the author's the other three.
+- golangci-lint 2.15.0 on my new lines: nothing.
+
+### Not checked in part 18
+
+- The lab, FreeBSD, a real etcd, a disk that really hangs.
+- `normalnode` and `daemoncli` as a whole; the author's runs of them were still going.
+- A journal that an install has begun when the end comes by its limit. I read only that it is as after any crash.
