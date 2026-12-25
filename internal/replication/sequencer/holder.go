@@ -13,14 +13,13 @@ import (
 type Holder struct {
 	Slot   record.OrderedSlot
 	Launch record.Launch
-	Run    bool // a phase slot of a run of A's own, which its service ends, and no origin
 }
 
 // Holder returns who holds the closure's one slot, or false while no grant is
 // outstanding.
 func (m *Machine) Holder() (Holder, bool) {
 	if m.runs.granted() {
-		return Holder{Slot: m.runs.held.slot, Launch: m.runs.held.request.Origin, Run: true}, true
+		return Holder{Slot: m.runs.held.slot, Launch: m.runs.held.request.Origin}, true
 	}
 	s := m.slot
 	if s == nil || s.phase < granted {
