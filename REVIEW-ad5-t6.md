@@ -1,7 +1,7 @@
 # Review of ad5, T6: the stopped session, the takeover session, what a node says of its frames
 
 > **What:** independent safety review of steps 3 (rest), 4 and 5 of T6, with verdicts, conditions and findings 31 to 34.
-> **When to read:** before step 6 or T9 is built, or when a condition from C26 on is closed.
+> **When:** before step 6 or T9 is built, or when a condition from C26 on is closed.
 > **Sections:** the two tables; Part 1 (94e5e859); Part 2 (1745852b); Part 3 (b0813386); Do the attacks notice anything?; What ran; Not checked.
 
 Independent safety review of 2026-12-25. It continues `REVIEW-ad5-t5-2.md`, which is full;
