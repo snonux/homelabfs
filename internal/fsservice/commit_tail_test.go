@@ -474,13 +474,19 @@ func TestCommitTailDamageFound(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			x := newTailFixture(t, PrefixCheck{Pass: pass, PieceBytes: 1024})
 			x.commits(1, 40)
-			damage[kind](x)
-			start := time.Now()
-			found := waitFor(func() bool { return x.service.State() == Blocked }, 2*pass+3*time.Second)
-			if !found {
-				t.Fatalf("background check did not find %s old segment", kind)
+			// Two passes are counted in pieces read, not in wall time: on a loaded
+			// machine the check may get no CPU for longer than any pass takes.
+			_, pieces := x.service.passSize()
+			from, err := watchReads(&x.service.tail)
+			if err != nil {
+				t.Fatal(err)
 			}
-			t.Logf("%s found by the background check after %v (pass %v)", kind, time.Since(start), pass)
+			damage[kind](x)
+			found, err := from.until(func() bool { return x.service.State() == Blocked }, func(read int64) bool { return read > 2*pieces+2 })
+			if err != nil {
+				t.Fatalf("background check did not find %s old segment: %v (a pass has %d pieces)", kind, err, pieces)
+			}
+			t.Logf("%s found by the background check after %v, %d pieces read (pass %v, %d pieces)", kind, found.took, found.read, pass, pieces)
 			if s := x.service.Status(); s.WaitReason != "journal-prefix-check-failed" || x.service.tail.failure.Load() == nil {
 				t.Fatalf("status %+v", s)
 			}
@@ -507,21 +513,42 @@ func TestPrefixCheckIdleAndUnderLoad(t *testing.T) {
 	journal := x.journalBytes()
 	tail := &x.service.tail
 	passes, before := tail.passes.Load(), x.src.bytes.Load()
-	if !waitFor(func() bool { return tail.passes.Load() >= passes+2 }, 2*pass+3*time.Second) {
+	if !waitFor(func() bool { return tail.passes.Load() >= passes+2 }, progressHang) {
 		t.Fatal("no complete background pass on an idle volume")
+	}
+	if took, _, err := passWithin(tail, func(int64) time.Duration { return 2*pass + 3*time.Second }); err != nil {
+		t.Fatalf("on an idle volume: %v (%v)", err, took)
 	}
 	if read := x.src.bytes.Load() - before; read < journal {
 		t.Fatalf("a full pass read %d bytes, journal is %d", read, journal)
 	}
 	tail.busy.Add(1)
-	pieces, passes, start := tail.pieces.Load(), tail.passes.Load(), time.Now()
+	passes = tail.passes.Load()
+	// A piece that was let go before the volume was busy may still be on its way
+	// to the counter. After the first share all are shares.
+	first := tail.shares.Load()
+	if !waitFor(func() bool { return tail.shares.Load() > first }, progressHang) {
+		t.Fatal("the check read nothing on a busy volume")
+	}
+	// The time spans both looks at the counters, so a pause of this goroutine
+	// between two of these lines only makes the limit larger, by what is read in
+	// it. Two shares of one pass are counted at least share apart, and a new pass
+	// may begin with one.
+	start := time.Now()
+	began, shares, pieces := tail.passes.Load(), tail.shares.Load(), tail.pieces.Load()
 	time.Sleep(3 * pass)
-	read, elapsed := tail.pieces.Load()-pieces, time.Since(start)
-	if limit := int64(elapsed/share) + 1; read > limit || read == 0 {
-		t.Fatalf("busy for %v: the check read %d pieces, want 1..%d", elapsed, read, limit)
+	if !waitFor(func() bool { return tail.shares.Load() > shares }, progressHang) {
+		t.Fatal("the check read no more on a busy volume")
+	}
+	read := tail.pieces.Load() - pieces // first: a share is counted before its piece
+	shared := tail.shares.Load() - shares
+	ended := tail.passes.Load() - began
+	elapsed := time.Since(start)
+	if limit := int64(elapsed/share) + 1 + int64(ended); shared > limit || read > shared+1 {
+		t.Fatalf("busy for %v and %d ends of a pass: the check read %d pieces, %d of them as shares; want 1..%d, and only shares", elapsed, ended, read, shared, limit)
 	}
 	tail.busy.Add(-1)
-	if !waitFor(func() bool { return tail.passes.Load() > passes }, 2*pass+3*time.Second) {
+	if !waitFor(func() bool { return tail.passes.Load() > passes }, progressHang) {
 		t.Fatal("background check did not pass on after load")
 	}
 	if x.service.State() != Serving {
@@ -593,10 +620,29 @@ func passBound(c PrefixCheck, pieces int64) time.Duration {
 	return max(c.Pass, time.Duration(pieces)*c.BusyInterval) + c.BusyInterval + time.Second
 }
 
-// rising waits up to a second for commits to grow past from: the load is
-// still running.
+// rising waits for commits to grow past from: the load is still running. A
+// load that has stopped commits nothing however long one waits.
 func rising(commits *atomic.Int64, from int64) bool {
-	return waitFor(func() bool { return commits.Load() > from }, time.Second)
+	return waitFor(func() bool { return commits.Load() > from }, progressHang)
+}
+
+// passWithin returns the time and the pieces of the latest pass, if it took at
+// most bound(pieces). If it took longer it looks at the next two: a check that is
+// too slow is so in every pass, a pause of the machine is in one.
+func passWithin(tail *commitTail, bound func(pieces int64) time.Duration) (took time.Duration, pieces int64, err error) {
+	for look := 1; ; look++ {
+		pass := tail.passes.Load()
+		took, pieces = time.Duration(tail.lastTook.Load()), tail.lastPieces.Load()
+		if took <= bound(pieces) {
+			return took, pieces, nil
+		}
+		if look == 3 {
+			return took, pieces, fmt.Errorf("three passes were too slow, the last took %v, bound %v (%d pieces at its start)", took, bound(pieces), pieces)
+		}
+		if !waitFor(func() bool { return tail.passes.Load() > pass }, progressHang) {
+			return took, pieces, fmt.Errorf("no further pass in %v", progressHang)
+		}
+	}
 }
 
 // readsSeen is what the background check read while a test waited on it.
@@ -708,20 +754,24 @@ func TestPrefixCheckUnderSteadyLoad(t *testing.T) {
 		if !waitFor(func() bool { return tail.passes.Load() > passes }, 30*time.Second) {
 			t.Fatal("no pass completed under steady load")
 		}
-		passes, start := tail.passes.Load(), time.Now()
-		shares, before := tail.shares.Load(), commits.Load()
+		// The time spans both looks at the counters: see TestPrefixCheckIdleAndUnderLoad.
+		start := time.Now()
+		passes, shares, before := tail.passes.Load(), tail.shares.Load(), commits.Load()
 		if !waitFor(func() bool { return tail.passes.Load() > passes }, 30*time.Second) {
 			t.Fatal("no second pass completed under steady load")
 		}
-		took, pieces := time.Duration(tail.lastTook.Load()), tail.lastPieces.Load()
-		window, shared, done := time.Since(start), tail.shares.Load()-shares, commits.Load()
+		shared, done := tail.shares.Load()-shares, commits.Load()
+		ended := tail.passes.Load() - passes
+		window := time.Since(start)
+		took, pieces, slow := passWithin(tail, func(pieces int64) time.Duration { return passBound(check, pieces) })
 		if !rising(commits, done) || x.service.State() != Serving {
 			t.Fatalf("the load had stopped when the pass ended (state %v, %+v)", x.service.State(), x.service.Status())
 		}
-		if bound := passBound(check, pieces); took > bound {
-			t.Fatalf("a full pass under load took %v, bound %v (%d pieces at its start)", took, bound, pieces)
+		if slow != nil {
+			t.Fatalf("full passes under load: %v", slow)
 		}
-		if limit := int64(window/share) + 2; shared > limit || shared == 0 {
+		// Each pass may begin with a share: 2 for the one pass that was waited for.
+		if limit := int64(window/share) + 1 + int64(ended); shared > limit || shared == 0 {
 			t.Fatalf("read %d pieces under load in %v, want 1..%d", shared, window, limit)
 		}
 		n := done - before
@@ -732,7 +782,7 @@ func TestPrefixCheckUnderSteadyLoad(t *testing.T) {
 		x := newLoadFixture(t, check)
 		x.commits(1, 40)
 		tail := &x.service.tail
-		if !waitFor(func() bool { return tail.passes.Load() > 0 }, 3*time.Second) {
+		if !waitFor(func() bool { return tail.passes.Load() > 0 }, progressHang) {
 			t.Fatal("no idle pass completed")
 		}
 		commits, stop := x.load(16)
