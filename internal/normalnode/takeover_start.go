@@ -53,7 +53,7 @@ const (
 	HeldFile         = "AUTHORITY_FILE"           // it cannot be read, or is of another cluster
 	HeldClosed       = "CLOSED"                   // the promise floor closed the authority
 	HeldGates        = "GATES_STOPPED"            // this node answered a takeover step about it: only a successor helps
-	HeldUnanswered   = "GATES_STOPPED_UNANSWERED" // a step of this launch stopped them and stored no answer: a restart helps
+	HeldUnanswered   = "GATES_STOPPED_UNANSWERED" // a step of this launch stopped them and stored no answer: a restart ends that
 	HeldAnswer       = "ANSWER_UNREADABLE"        // a stored answer cannot be read, so it may be about any
 	HeldAsked        = "BEING_ASKED"              // a takeover step runs, which keeps an install out; tried again
 	HeldInstalling   = "BEING_INSTALLED"          // another install is at the door; tried again

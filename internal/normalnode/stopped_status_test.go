@@ -166,6 +166,29 @@ func TestAHeldNodeHasNoStoppedAuthority(t *testing.T) {
 	}
 }
 
+// Every text that sends a person to a restart says at the node of A and B that it brings neither back (C87), also
+// the one of an attempt, which does not know what its node was. No other text says so.
+func TestEachTextWithARestartSaysWhatItDoesNotBringBack(t *testing.T) {
+	for _, reason := range []string{HeldNoAuthority, HeldFile, HeldClosed, HeldGates, HeldUnanswered, HeldAnswer, HeldAsked, HeldInstalling, HeldRetired, HeldQuarantined,
+		HeldStoreFailed, HeldGeneration, HeldEarlierData, HeldStartupFloor, HeldEmergency, HeldOther, HeldEarlierLaunch} {
+		plain := heldNeeds(reason, "")
+		names := strings.Contains(strings.ReplaceAll(plain, "no restart helps", ""), "restart")
+		for _, role := range []string{"A", "B"} {
+			if got := needsOf(reason, "", role, nil); names != strings.Contains(got, "no restart makes it "+role+" again") || !strings.HasPrefix(got, plain) {
+				t.Errorf("%s at %s: %q", reason, role, got)
+			}
+		}
+		if got := needsOf(reason, "", "", nil); got != plain {
+			t.Errorf("%s at C: %q", reason, got)
+		}
+	}
+	for _, reason := range []uint16{record.StepPersonUncertain, record.StepPersonStoreFailed} {
+		if got := participant.Needs(record.StepRefusal{Verdict: record.StepPerson, Reason: reason}); !strings.Contains(got, "restart this daemon") || !strings.Contains(got, "makes no node A or B again") {
+			t.Errorf("reason %d: %q", reason, got)
+		}
+	}
+}
+
 // The section of part 15 has every reason that these tests saw, and says that a restart helps where the status does.
 func TestTheReasonsOfAStoppedNodeAreInTheSpec(t *testing.T) {
 	doc, err := os.ReadFile("../../docs/spec/Takeover/15-the-status-of-a-takeover.md")

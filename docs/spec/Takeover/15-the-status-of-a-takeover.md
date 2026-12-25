@@ -108,7 +108,7 @@ C72. A step takes no authority away, so `not_installed` is not there, and `WAITI
 A write of a frame, or of an answer, can end without a result: an error of the disk in a sync, or an append that was cancelled. Then **this launch never answers** `D4` or `C2` again (a frame), or any new step (the answer store), whatever is repeated and whoever asks. Whoever only waits, waits for ever. The refusal has a reason of its own for a frame, `PERSON(write-uncertain)`, 15; for the answer store it is `store-failed`, 4. What ends both, in this order:
 
 1. See to the disk: a restart on one that fails helps nobody. **Keep the disk,** also if a new one takes its place: what was written is on it and nowhere else, and step 4 needs its report.
-2. **Restart this daemon.** Not at the node of B while A's disk cannot be read ([above](#why-a-node-holds)). If this node is the controller's, its attempt ends with it.
+2. **Restart this daemon.** Not at the node of B while A's disk cannot be read ([above](#why-a-node-holds)). If this node is the controller's, its attempt ends with it. At the node of A or B the volume needs a successor [all the same](#why-a-node-holds).
 3. The controller asks again. It gets the stored answer if there is one, and else `OTHER_LAUNCH`. Then the old launch is closed by its own [exclusion](08-rc01-close-and-notes.md#t2-close-per-launch) (`C3`), and the new one is asked for itself.
 4. What the write left is on the disk, or it is not: only the report of that disk says it (`S1`, T8). For a grant that is the issued frontier too.
 
