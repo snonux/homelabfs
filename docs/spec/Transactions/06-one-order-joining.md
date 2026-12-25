@@ -31,7 +31,9 @@ owner's delegation, and the owner may override.
      and without a gap. One is about 1 KiB. The encoder also ends a message at 1 MiB.
    - *With a grant:* A sends 48 on the same connection directly before the fragment or the
      phase grant whose M is B, and does not wait for the answer. Neither the engine's message
-     nor `Prepare` carries certificates. If the session ends, A sends both again.
+     nor `Prepare` carries certificates. After each READY A sends again all its messages of the run's open
+     slot, B's behind its word, but only while that run holds the slot: the grant of an ended run
+     would undo B's or O's work on the next slot.
    - *Both again although the grant came through* (C5): B has the slot open then. Certificates
      that end at or below the predecessor of that slot are known, and `Learn` changes nothing
      and gives no error. Any other row beside an open slot is refused. B's role answers the
@@ -115,14 +117,12 @@ owner's delegation, and the owner may override.
    - *A first run with a decided COMMIT* is not taken back: it is the exception of item 3.
 6. **Who answers a write that cannot be proved** (C1 of 4b): `checkHolder`, as part 5 says.
 7. **The joining.** The Machine is the only giver of serials.
-   - `ClaimTransactionOrder` no longer shuts out ordinary candidates. The view has one
-     pending thing: an ordinary candidate or a reserved transaction, else `BUSY`. Both need
-     the Machine's turn, so they never meet; the check stays as a second lock.
-   - `Config.Order` and `Memory.Share` are no longer optional. The engine's own serials, its
-     FIFO and `PhasesAlone` go in the same merge. The tests that drive the engine alone get
-     an order for tests; the red test of F1 stays green over it.
-   - A successor's service submits its first run before the Machine gets its first request:
-     the function that builds both returns the Machine only after that.
+   - The view has one pending thing: an ordinary candidate or a reserved transaction, else `BUSY`.
+     Both need the Machine's turn, so they never meet; the check stays as a second lock.
+   - `Config.Order` and `Memory.Share` are mandatory; tests and the simulator have `Alone`.
+   - A run that the order refuses is answered `UNAVAILABLE` and may come again. A recovered request stays
+     without an answer. A missing affinity waits for this chain's first protected slot.
+   - `newJoined` returns the Machine only after the service submitted a successor's first run.
    - All calls of the engine, of both roles and of `Machine.Last` run under A's one stream lock.
    - `Gate` and `Reserver` get real implementations for O, M, the view, the domains and A's
      journal. The service names the session of each request and uses `Together`.
@@ -136,8 +136,8 @@ owner's delegation, and the owner may override.
    - *4d-2, the wire:* bit 3, kinds 47 and 48, the Authorizer, and items 2 and 5 over a
      connection (`orderwire`); the service answers `Stuck` with `INDETERMINATE`. 4d-4 makes the
      `End`, and calls `Opened` with a grant for B, `CertificatesAhead` and `Recheck`.
-   - *4d-3, the joining:* the first four points of item 7, with the simulation of mixed
-     histories, crashes of A, B and O in a run included. Needs 4d-1, not the wire.
+   - *4d-3, the joining:* item 7 but its last point, and crashes, restarts and failed syncs of
+     A, B and O in a run over the real carrier.
    - *4d-4, the daemon's parts:* `Gate`, `Reserver`, both roles on B, kept by authority hash
      (item 5); the real reader of A's streams, and the trim that stops (item 4); `checkHolder`,
      which calls `AnswerOverdue`; no reads in the exception, and the status. Needs both.
