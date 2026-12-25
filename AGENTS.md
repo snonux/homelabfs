@@ -51,6 +51,10 @@ Before working on the lab, read `docs/Lab-operations.md` and
     of a disposable HomelabFS volume is allowed; Paul, 2026-12-17);
   - never force-kill Rocky;
   - never run the three guests with Rocky;
+  - no lab step on f3 while it carries production, until Paul has decided how lab
+    work goes on (since 2026-12-25); never stop, start or change `r2`. If a Rocky
+    that runs harms `r2`: tell Paul, and only with his word stop Rocky cleanly by
+    `vms.sh --approved-action stop-rocky-stay-down`;
   - never touch the received sink or iormesh resources;
   - never read release tokens or key material;
   - preserve failed resources;

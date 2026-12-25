@@ -259,8 +259,8 @@ try again. Never end a process that you do not know.
 `/dev/vmm/NAME` without a guest: `bhyveload` made it, and neither bhyve nor
 vm-bhyve destroyed it. The guard, the proof and vm-bhyve itself then refuse the
 guest. That is safe and does not end by itself. The context still holds the
-guest's memory. **Do not start Rocky beside it:** `vms.sh start-rocky` does not
-see it.
+guest's memory. **Do not start Rocky beside it:** `vms.sh start-rocky`
+refuses (since 2026-12-26), `vm start` by hand does not.
 
 `bhyvectl --destroy` on a context **in use kills that guest**. So look first, as
 root on f3, for one of hfs-test0 to hfs-test2 and never for another VM:
