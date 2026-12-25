@@ -281,3 +281,36 @@ func TestLook4d3NothingGrantedIsCalledRejected(t *testing.T) {
 	// that way is only open for an ordinary slot at a lost B. Noted, not a finding.
 	t.Logf("the service: %v", j.service.Err())
 }
+
+// Attack 4: the view has one pending thing, and a reservation beside an ordinary candidate
+// or a selected, unpublished write is BUSY, which the planner turns into a terminal
+// rejection. "Each needs the Machine's turn first, so they never meet." Here a transaction
+// is queued directly behind a write that is not yet published, several times in a row, for
+// a write of another origin and of A's own: it must wait for its turn and commit.
+func TestLook4d3ATransactionRightBehindAWrite(t *testing.T) {
+	for _, o := range []record.Launch{launchO1, launchA} {
+		j := newJoined(t)
+		if out := answerOf(j, j.service.RegisterSession(j.client)); out.State != fsapi.SessionReady {
+			t.Fatalf("%+v", out)
+		}
+		for n := byte(1); n <= 4; n++ {
+			from, to := here, there
+			if n%2 == 0 {
+				from, to = there, here
+			}
+			j.put(o, n)
+			request := j.move(uint64(n), from, to)
+			if n > 2 { // and a second write behind the transaction, before anything moved
+				j.put(o, n+10)
+			}
+			if out := answerOf(j, request); out.State != fsapi.Committed {
+				t.Fatalf("origin %x, transaction %d behind an unpublished write: %+v", o.Node[15], n, out)
+			}
+			last := n
+			if n > 2 {
+				last = n + 10
+			}
+			j.until(func() bool { return j.published(last) })
+		}
+	}
+}
