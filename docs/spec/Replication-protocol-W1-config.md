@@ -74,8 +74,13 @@ feature deferred):
 With `all_origin_takeover` (off by default) a node that may not install its authority runs
 on: it installs nothing, serves nothing and offers no normal session, and `replication-lag` has
 `not_installed`. Without the key a start whose promise floor closed the authority fails.
+A stored answer to a takeover step holds a node **without the key too**: it runs on unready, and the
+log says why.
 - **`reason`**, the same from `since` on: `NO_AUTHORITY` (no file), `AUTHORITY_FILE` (not
   readable, or of another cluster), `CLOSED` (by the promise floor), `RETIRED`,
+  `GATES_STOPPED` (the node [answered a takeover step](Takeover/12-participant-messages.md#a-stored-answer-holds-the-node) about it),
+  `ANSWER_UNREADABLE` (a stored answer cannot be read, so it may be about any authority),
+  `BEING_ASKED` (a takeover step [is being answered](Takeover/12-participant-messages.md#the-one-door), which keeps an install out; tried again),
   `QUARANTINED`, `STORE_FAILED`, `FOREIGN_GENERATION`, `EARLIER_DATA`, `STARTUP_FLOOR`,
   `EMERGENCY`, `OTHER`; `error` has the text. What the disk alone closes is told while etcd
   is away. If several hold, the log has all of them; `error` is cut at 120 bytes. `OTHER` is

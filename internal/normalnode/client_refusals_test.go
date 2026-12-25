@@ -3,6 +3,7 @@ package normalnode
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -225,7 +227,17 @@ func TestStartWithAReadErrorInTheSecondLook(t *testing.T) {
 		t.Fatal(err)
 	}
 	disk := &looks{Backend: diskWith(t, nil), bad: 2}
-	n := &Node{repl: r, authorityFile: filepath.Join(t.TempDir(), "authority")}
+	dir := t.TempDir()
+	if err := errors.Join(os.Chmod(dir, 0o700), os.WriteFile(filepath.Join(dir, "node.json"), fmt.Appendf(nil, `{"format_version":1,"node_id":%q}`, r.local.Node.String()), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	life, err := cluster.Start(t.Context(), dir, c.authority.Cluster, r.local.Node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = life.Close() }()
+	n := &Node{repl: r, lifetime: life, authorityFile: filepath.Join(dir, "authority")}
+	n.answered.controlDir = dir
 	if err := errors.Join(os.WriteFile(n.authorityFile, raw, 0o600), n.takeJournal(&ClientOptions{Journal: disk})); err != nil {
 		t.Fatal(err)
 	}

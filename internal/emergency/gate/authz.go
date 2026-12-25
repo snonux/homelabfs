@@ -113,6 +113,15 @@ func New(cfg Config) (*Authorizer, error) {
 // Mode reports the installed mode.
 func (a *Authorizer) Mode() Mode { return a.state.Load().mode }
 
+// Barred tells why this node takes no part in normal work now, or nil in normal mode: for what
+// comes with no frame that Check sees. It never waits.
+func (a *Authorizer) Barred() error {
+	if mode := a.Mode(); mode != NormalMode {
+		return fmt.Errorf("%w: the gate is in mode %s", ErrDenied, mode)
+	}
+	return nil
+}
+
 // Install replaces the policy and then closes established sessions. A
 // policy that does not compile installs DenyAll and bars every peer. A
 // Control older than the installed one is refused and changes nothing.

@@ -21,6 +21,8 @@ var (
 	// ErrOtherLaunch: the request is for another launch of this node, which
 	// left no answer. That launch needs its own exclusion.
 	ErrOtherLaunch = errors.New("participant: request for another launch")
+	// ErrBusy: another request is being answered. Nothing was looked at.
+	ErrBusy = errors.New("participant: at another request")
 	// ErrUnknownPredecessor is UNKNOWN_PREDECESSOR: nothing was stopped.
 	ErrUnknownPredecessor = errors.New("participant: unknown predecessor authority")
 	// ErrPromiseGone: the node answered CLOSED(P) or that it keeps P, and P is
@@ -42,8 +44,11 @@ type Ledger interface {
 	// names the same frames again: the answer to the first call may not have
 	// been stored.
 	Preserve(context.Context) ([]record.NormalRef, RAM, error)
-	// Last is the last durable frame of the node's own stream under the
-	// predecessor with HasLast, or nil with NoLast.
+	// Last is one durable frame of the node under the predecessor with HasLast: the
+	// last of one of its journals. It proves that this frame is there. It is no
+	// frontier and no upper bound, for no journal: another can have later frames.
+	// Nil with NoLast means that no journal in its place has or had a frame, which
+	// proves no absence. What the node has comes from S1.
 	Last(context.Context) (*record.NormalRef, LastState, error)
 }
 
@@ -69,19 +74,22 @@ type Config struct {
 	Self     record.Launch
 	Store    *Store
 	Promises Promises
+	// Revision is the registry revision that this node has now. No promise above it is kept.
+	Revision func() uint64
 	Closures []Closure
 }
 
-// Node answers the steps D3, D4, C1 and C2 for one launch.
+// Node answers the steps D3, D4, C1 and C2 for one launch. Only its Door asks it.
 type Node struct {
 	self     record.Launch
 	store    *Store
 	promises Promises
+	revision func() uint64
 	closures map[record.Hash]Closure
 	busy     chan struct{} // one request at a time
 }
 
-// NewNode checks that each closure has exactly the rights that its authority
+// newNode checks that each closure has exactly the rights that its authority
 // gives this launch, and stops those of every predecessor that a stored answer
 // names or that the promise floor closes: a gate that was closed stays closed
 // after a restart. So it must be called before the first right admits
@@ -91,11 +99,11 @@ type Node struct {
 // promise its gates are open again. What protects then is not in this package: a
 // restarted node serves nothing until a transition, and the controller closes
 // the rights of the later launch too before C4 is complete.
-func NewNode(cfg Config) (*Node, error) {
-	if !validLaunch(cfg.Self) || cfg.Store == nil || cfg.Promises == nil || cfg.Store.node != cfg.Self.Node || len(cfg.Closures) == 0 {
+func newNode(cfg Config) (*Node, error) {
+	if !validLaunch(cfg.Self) || cfg.Store == nil || cfg.Promises == nil || cfg.Revision == nil || cfg.Store.node != cfg.Self.Node || len(cfg.Closures) == 0 {
 		return nil, fmt.Errorf("%w: node configuration", ErrInvalid)
 	}
-	n := &Node{self: cfg.Self, store: cfg.Store, promises: cfg.Promises, closures: map[record.Hash]Closure{}, busy: make(chan struct{}, 1)}
+	n := &Node{self: cfg.Self, store: cfg.Store, promises: cfg.Promises, revision: cfg.Revision, closures: map[record.Hash]Closure{}, busy: make(chan struct{}, 1)}
 	for _, c := range cfg.Closures {
 		h, err := record.NormalAuthorityHash(c.Authority)
 		if err != nil || c.Authority.Cluster != cfg.Store.cluster || c.Ledger == nil || n.closures[h].Ledger != nil {
@@ -143,12 +151,8 @@ func (c Closure) stop() {
 	}
 }
 
-// Handle answers one request with the exact bytes of its answer. A key that
-// was answered gets the stored bytes, whichever launch made them, and has no
-// effect; By names this launch in any case. A stored answer counts only while
-// the promises that the attempt was given here are on disk. An error is no answer; what was stopped stays stopped, and the same
-// request may be sent again. Handle waits for admitted work, so ctx must end.
-func (n *Node) Handle(ctx context.Context, r Request) (Response, error) {
+// handle is Door.Ask behind the door.
+func (n *Node) handle(ctx context.Context, r Request) (Response, error) {
 	raw, err := n.answer(ctx, r)
 	if err != nil {
 		return Response{}, err
@@ -167,7 +171,7 @@ func (n *Node) answer(ctx context.Context, r Request) ([]byte, error) {
 	case n.busy <- struct{}{}:
 		defer func() { <-n.busy }()
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, fmt.Errorf("%w: %w", ErrBusy, ctx.Err())
 	}
 	if err := n.store.open(r.Key.Attempt); err != nil {
 		return nil, err
@@ -185,6 +189,7 @@ func (n *Node) answer(ctx context.Context, r Request) ([]byte, error) {
 	if err := n.admissible(r); err != nil {
 		return nil, err
 	}
+	n.store.stopping(r)
 	for _, c := range r.Closes {
 		n.closures[c.Predecessor].stop() // all of them before the first effect
 	}
@@ -192,7 +197,7 @@ func (n *Node) answer(ctx context.Context, r Request) ([]byte, error) {
 	for _, c := range r.Closes {
 		res := Result{Predecessor: c.Predecessor, Promise: c.Promise, Outcome: Done}
 		if err := n.apply(ctx, r.Key.Code, &res); err != nil {
-			return nil, err
+			return nil, n.withKept(r, err)
 		}
 		a.Results = append(a.Results, res)
 	}
@@ -259,7 +264,10 @@ func (n *Node) admissible(r Request) error {
 	if err := n.fits(r); err != nil {
 		return err
 	}
-	return n.store.writable()
+	if err := n.store.writable(); err != nil {
+		return err
+	}
+	return n.notAhead(r)
 }
 
 // apply runs one step for one predecessor, whose rights are stopped.

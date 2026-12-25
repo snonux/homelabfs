@@ -104,7 +104,7 @@ func (fw *FenceWorld) askNode(n Node, preds []record.NormalAuthority, r takeover
 	}
 	defer func() { _ = store.Close() }()
 	last := record.NormalRef{Stream: fw.Stream(n), Sequence: 1, Creator: self, Kind: record.NormalCloseKind, SHA256: sha256.Sum256([]byte("simtest last frame"))}
-	cfg := takeover.Config{Self: self, Store: store, Promises: fw.Stores[n]}
+	cfg := takeover.Config{Self: self, Store: store, Promises: fw.Stores[n], Revision: func() uint64 { return fw.Authority.RegistryRevision }}
 	for _, a := range preds {
 		kinds := []fence.Kind{fence.OriginChoice}
 		if a.Sequencer == self {
@@ -119,9 +119,12 @@ func (fw *FenceWorld) askNode(n Node, preds []record.NormalAuthority, r takeover
 		}
 		cfg.Closures = append(cfg.Closures, c)
 	}
-	node, err := takeover.NewNode(cfg)
+	door, err := takeover.NewDoor(func() error { return nil }) // this world has no emergency
+	if err == nil {
+		err = door.Open(cfg, func() error { return nil }) // nor an authority to install
+	}
 	if err != nil {
 		fw.fatal("steps of %s: %v", n, err)
 	}
-	return node.Handle(fw.Ctx, r)
+	return door.Ask(fw.Ctx, r)
 }

@@ -66,6 +66,9 @@ type EmergencyBoot struct {
 	Authorizer func(normal transport.Authorizer) (transport.Authorizer, error)
 	// Install runs after the endpoint exists and before it listens.
 	Install func(sessions EmergencySessions) error
+	// Barred tells why the gate is not in normal mode now, or nil. It never waits. Needed
+	// with ReplicationConfig.Takeover, whose session asks no Authorizer.
+	Barred func() error
 }
 
 // ErrEmergencyActive refuses a normal authority while the emergency boot
@@ -100,6 +103,7 @@ type Node struct {
 	formationMu sync.Mutex // serializes the formation steps (W1)
 
 	emergencyActive bool                 // EmergencyBoot.Active: no normal authority
+	emergencyBarred func() error         // EmergencyBoot.Barred, or nil without the gate
 	authorizer      transport.Authorizer // what the endpoint was built with
 
 	installMu     sync.Mutex // serializes InstallAuthority
@@ -107,7 +111,8 @@ type Node struct {
 	journal       segment.Backend // ClientOptions.Journal, or nil: no check for earlier data
 	earlierMu     sync.Mutex      // guards earlier; a transition looks without installMu
 	earlier       earlierFinding
-	closed        bool // guarded by mu
+	answered      answeredGates // without Takeover: the answers of an earlier launch with it
+	closed        bool          // guarded by mu
 	closeOnce     sync.Once
 	closeErr      error // written inside closeOnce
 }
@@ -140,13 +145,13 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 	n := &Node{lifetime: lifetime}
 	var boot *EmergencyBoot
 	if cfg.Emergency != nil {
-		if boot, err = cfg.Emergency(ctx, lifetime.Identity()); err == nil && (boot == nil || boot.Authorizer == nil || boot.Install == nil || !cfg.Transport.Normal) {
+		if boot, err = cfg.Emergency(ctx, lifetime.Identity()); err == nil && (boot == nil || boot.Authorizer == nil || boot.Install == nil || !cfg.Transport.Normal || boot.Barred == nil && cfg.Replication.Takeover != nil) {
 			err = fmt.Errorf("the emergency boot gate needs a normal endpoint and a complete decision")
 		}
 		if err != nil {
 			return nil, errors.Join(err, n.Close())
 		}
-		n.emergencyActive = boot.Active
+		n.emergencyActive, n.emergencyBarred = boot.Active, boot.Barred
 	}
 	if err = n.startReplication(ctx, cfg.Replication, registry.Cluster(), cfg.ControlDir); err != nil {
 		return nil, errors.Join(err, n.Close())
@@ -229,6 +234,7 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 		return fmt.Errorf("replication enabled without an authority file")
 	}
 	n.authorityFile = c.AuthorityFile
+	n.answered.controlDir, r.before = controlDir, n.beforeInstall
 	if err := n.takeJournal(c.Client); err != nil {
 		return err
 	}
@@ -281,14 +287,14 @@ func (n *Node) installAtStart(ctx context.Context, clusterID fsapi.UUID) error {
 			return err
 		}
 		return nil // the node runs on without it (Held)
-	case n.refuseEarlierData(ctx, authority) != nil:
+	case n.refuseStoppedGates(ctx, authority) != nil, n.refuseEarlierData(ctx, authority) != nil:
 		return nil // unready, serves nothing; InstallAuthority reports why
 	case n.promiseStartup(ctx, authority) != nil:
 		return nil // promise floor not ready: unready, serves nothing
 	}
 	// The install looks at the disk once more. What only that look meets, a read error,
 	// holds the node back as the first look does.
-	if err := n.repl.Install(authority); !errors.Is(err, ErrEarlierData) {
+	if err := n.repl.Install(authority); !errors.Is(err, ErrEarlierData) && !errors.Is(err, ErrStoppedGates) {
 		return err
 	}
 	return nil

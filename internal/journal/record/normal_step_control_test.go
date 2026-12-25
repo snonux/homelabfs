@@ -277,7 +277,7 @@ func TestStepControlRefusalsNameTheField(t *testing.T) {
 		switch {
 		case verdict == 1:
 			return []string{"Waiting", "Detail"}
-		case verdict == 2:
+		case verdict == 2 && reason != 5:
 			return []string{"Waiting", "Detail"}
 		case verdict == 3 && reason == 1:
 			return []string{"Predecessor", "Epoch", "Term", "Kept"}
@@ -287,12 +287,12 @@ func TestStepControlRefusalsNameTheField(t *testing.T) {
 			return []string{"Predecessor"}
 		case verdict == 4 && reason == 10:
 			return []string{"Detail", "Own"}
-		case verdict == 4:
+		case verdict == 4 && reason != 14:
 			return []string{"Detail"}
 		}
 		return nil
 	}
-	last := map[uint8]uint16{1: 0, 2: 4, 3: 10, 4: 12, 5: 0}
+	last := map[uint8]uint16{1: 0, 2: 5, 3: 10, 4: 14, 5: 0}
 	for verdict, reasons := range last {
 		for reason := min(reasons, 1); reason <= reasons; reason++ {
 			for _, field := range []string{"Predecessor", "Epoch", "Term", "Kept", "Own", "Waiting", "Detail"} {
@@ -485,20 +485,23 @@ func TestCheckStepReply(t *testing.T) {
 	}
 }
 
-// A verdict of a later version is PERSON with an unknown reason, whatever its number, and a
-// later reason of a known verdict keeps its number and is not known.
+// A verdict or a reason of a later version is a refusal that needs a person, whatever its number,
+// never an answer and never a wait. Only NEVER stays NEVER, with the number of its reason.
 func TestStepRefusalOfALaterVersion(t *testing.T) {
-	reasons := map[uint8]uint16{StepBusy: 0, StepNotYet: 4, StepNever: 10, StepPerson: 12, StepOtherLaunch: 0}
+	reasons := map[uint8]uint16{StepBusy: 0, StepNotYet: 5, StepNever: 10, StepPerson: 14, StepOtherLaunch: 0}
 	for verdict := range 256 {
 		for reason := range uint16(20) {
 			r := StepRefusal{Verdict: uint8(verdict), Reason: reason}
 			most, own := reasons[r.Verdict]
 			wantVerdict, wantReason, wantKnown := r.Verdict, reason, own && reason <= most && (reason > 0) == (most > 0)
-			if !own {
+			if !wantKnown && r.Verdict != StepNever {
 				wantVerdict, wantReason = StepPerson, 0
 			}
 			if v, n, known := r.Read(); v != wantVerdict || n != wantReason || known != wantKnown {
 				t.Fatalf("(%d,%d) is read as %d, %d, %v", verdict, reason, v, n, known)
+			}
+			if name := r.Name(); strings.Contains(name, "unknown ") == wantKnown || !strings.HasPrefix(name, stepVerdicts[wantVerdict]) {
+				t.Fatalf("(%d,%d) is shown as %s", verdict, reason, name)
 			}
 		}
 	}
@@ -583,3 +586,32 @@ func fuzzStep(f *testing.F, kind uint16) {
 func FuzzStepAsk(f *testing.F)     { fuzzStep(f, ControlStepAskKind) }
 func FuzzStepAnswer(f *testing.F)  { fuzzStep(f, ControlStepAnswerKind) }
 func FuzzStepRefusal(f *testing.F) { fuzzStep(f, ControlStepRefusalKind) }
+
+// The names are those of part 12, by number.
+func TestStepRefusalNames(t *testing.T) {
+	for verdict, want := range map[uint8]string{
+		1: "BUSY", 5: "OTHER_LAUNCH", 2: "NOT_YET coordination startup-floor work no-room not-shown",
+		3: "NEVER registry-revision counters-exhausted retired invalid-promise answer-too-large conflict-too-large two-predecessors-of-one-volume " +
+			"not-the-controller attempt-differs not-reserved",
+		4: "PERSON damage newer-format store-full store-failed promise-gone other-request unknown-predecessor coordination-denied " +
+			"coordination-unreadable revision-ahead attempt-unknown other emergency refused",
+	} {
+		names := strings.Fields(want)
+		if len(names) == 1 {
+			if got := (StepRefusal{Verdict: verdict}).Name(); got != want {
+				t.Errorf("%s, want %s", got, want)
+			}
+		}
+		for reason, name := range names[1:] {
+			r := StepRefusal{Verdict: verdict, Reason: uint16(reason + 1)}
+			if got := r.Name(); got != names[0]+"("+name+")" {
+				t.Errorf("%d.%d is %s, want %s", verdict, reason+1, got, name)
+			}
+		}
+	}
+	for want, r := range map[string]StepRefusal{"PERSON(unknown 2.6)": {Verdict: 2, Reason: 6}, "NEVER(unknown 3.11)": {Verdict: 3, Reason: 11}, "PERSON(unknown 9.1)": {Verdict: 9, Reason: 1}} {
+		if got := r.Name(); got != want {
+			t.Errorf("%s, want %s", got, want)
+		}
+	}
+}

@@ -180,6 +180,9 @@ func TestBootAuthorizerDeniesOutsideNormalMode(t *testing.T) {
 	self := cluster.Identity{Cluster: fsapi.UUID{1}, Node: fsapi.UUID{2}, Incarnation: fsapi.UUID{3}}
 	peer := cluster.Identity{Cluster: fsapi.UUID{1}, Node: fsapi.UUID{4}, Incarnation: fsapi.UUID{5}}
 	b := &Boot{self: self, peers: []fsapi.UUID{peer.Node}}
+	if err := b.Barred(); !errors.Is(err, gate.ErrDenied) {
+		t.Fatalf("no gate yet: %v", err)
+	}
 	if err := b.Install(nil); err == nil {
 		t.Fatal("installed before the authorizer exists")
 	}
@@ -190,6 +193,9 @@ func TestBootAuthorizerDeniesOutsideNormalMode(t *testing.T) {
 	a, err := b.Authorizer(normal)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if err := b.Barred(); !errors.Is(err, gate.ErrDenied) {
+		t.Fatalf("no policy yet: %v", err)
 	}
 	n := a.(transport.Negotiator)
 	if err := n.Negotiate(peer, fsapi.UUID{9}, []byte("cap")); !errors.Is(err, gate.ErrDenied) {
