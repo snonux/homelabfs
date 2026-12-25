@@ -271,7 +271,9 @@ func memoryHolder(a record.NormalAuthority, origin record.UUID) record.Launch {
 // copy its memory holder retained; without one an unseen COMMIT choice is
 // possible. A journal that lost its tail reads like a shorter one, and only
 // that copy can show the difference. So a journal counts alone only if the copy
-// is positively gone.
+// is positively gone. The refusal for a holder that lives asks for its seal and warns of
+// ending it (O2 of the review of r15 slice 4d-4e): what it holds is in RAM, and if the
+// journal ends in a frame that was cut off, nothing else shows whether A acted on it.
 func (c *lineage) covered(in RecoverInput) error {
 	for _, node := range c.authority.Admitted {
 		if slices.ContainsFunc(in.Equivalents, func(e Equivalent) bool { return e.Missing == node && e.Authority == c.hash }) {
@@ -281,7 +283,7 @@ func (c *lineage) covered(in RecoverInput) error {
 			return fmt.Errorf("%w: no journal of the admitted origin %x", ErrWaiting, node[:4])
 		}
 		if m := memoryHolder(c.authority, node); !slices.Contains(in.Gone, m) {
-			return fmt.Errorf("%w: launch %x of node %x may still hold choices that the journal of origin %x lost: seal it, or prove that it ended", ErrWaiting, m.Incarnation[:4], m.Node[:4], node[:4])
+			return fmt.Errorf("%w: launch %x of node %x may still hold choices that the journal of origin %x lost: seal it, do not stop it. Ending it can lose the only copy of an end of that journal that was cut off, and the volume then stays refused for good; only a launch that has ended already is handed in as ended", ErrWaiting, m.Incarnation[:4], m.Node[:4], node[:4])
 		}
 	}
 	return nil

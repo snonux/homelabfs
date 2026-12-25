@@ -73,8 +73,8 @@ A *cut* is a slot with the certificate that selected it. A reader learns one fro
    - Not shown by a test: a manifest that names a noted cut, for none is made with runs, and the row "before the
      COMMIT decision is durable" beyond this: no reader saw the effect, and each answer that was given stays.
 8. **Conditions of the review of 4d-4d** (PASS with conditions, 2026-12-25; `REVIEW-r15-4d4d-look.md` on the branch
-   `r15-review-4d4d-look`). The two that were open at 4d-4e, B2 and E2, are done with slice 4d-4f; what they are about stays
-   out of reach of a daemon all the same.
+   `r15-review-4d4d-look`). The two that were open at 4d-4e, B2 and E2, are done with slice 4d-4f; what they
+   are about stays out of reach of a daemon all the same.
    - *B2, done with 4d-4f: a cache domain that is silent in `Clean`.* `Clean` gets a context, and the gate does
      not trust the domain to keep it: it asks beside the stream lock and waits for the answer, for the end of the
      roles, or for `CleanLimit` (one second if none is given), whichever is first.
@@ -113,3 +113,17 @@ A *cut* is a slot with the certificate that selected it. A reader learns one fro
      that the node has no authority now; it no longer stands behind the advice of new, empty directories, and the
      look at the disk knows a phase fragment (`TestARefusalOfTheRecoverySaysWhatToDo`).
    - *M1, done.* The review's tests are on the branch of 4d-4e, and catch both mutants.
+9. **Conditions of the review of 4d-4e** (PASS with conditions, 2026-12-25; part 2 of the same review; its tests
+   are `review_4d4e_look_test.go`). Two are open, each with the time by which it is due.
+   - *O2, done with 4d-4f.* The refusal for a B that lives says: seal it, do not stop it. Ending B can lose the
+     only copy of an end of A's journal that was cut off, and the volume then stays refused for good. The refusal
+     behind a B that ended without a seal no longer asks for what B sealed of its RAM, and says what that means
+     (`TestLook4d4eEndingBInsteadOfSealingIt`, whose rule changed with the text: it asks for the new words).
+     A recovery from A's disk alone trusts each sync of A: only a copy on another disk shows a disk that lied.
+   - *N1, open. Due before anything trusts `Coverage.Visible` of A as a cut to read at.* A manifest that is made
+     between the note and the view names the noted cut as visible: the coverage reads the newest cut under the
+     lock of the Replication, not under A's stream lock. If the view then refuses, a peer was told a visible cut
+     that never was. A read that names it is `INVALID` and gates nothing.
+   - *V1, open. Due before a Replication with runs can be given a second volume.* The look of an install skips
+     the volumes of other closures. After transactions alone, an authority of this closure that names another
+     volume passes the look as a first one; only the committed store refuses it (`STALE`).
