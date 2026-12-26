@@ -27,7 +27,7 @@ func StartOrdered(ctx context.Context, dir string, cluster, node fsapi.UUID) (*L
 	}
 	disk, err := vfs.NewOS(ctx, dir)
 	if err == nil {
-		l.previous, err = recordOrder(ctx, disk, l.identity)
+		l.ordered, err = recordOrder(ctx, disk, l.identity)
 		err = errors.Join(err, disk.Close(), ctx.Err())
 	}
 	if err != nil {
@@ -39,7 +39,10 @@ func StartOrdered(ctx context.Context, dir string, cluster, node fsapi.UUID) (*L
 // Previous returns the immediately preceding recorded local lifetime, if
 // known. That lifetime need never have reached a peer or held any rights.
 func (l *Lifetime) Previous() (Identity, bool) {
-	return l.previous, l.previous.Incarnation.Valid()
+	if len(l.ordered) < 2 {
+		return Identity{}, false
+	}
+	return l.ordered[len(l.ordered)-2], true
 }
 
 type orderEntry struct {
@@ -50,76 +53,82 @@ type orderEntry struct {
 
 // recordOrder compares the complete set of incarnation manifests with
 // the chain, including the new incarnation that Start has already synced.
-func recordOrder(ctx context.Context, d lifetimeDisk, self Identity) (Identity, error) {
+func recordOrder(ctx context.Context, d lifetimeDisk, self Identity) ([]Identity, error) {
 	ids, err := listBounded(ctx, d, incarnationsDir, 4096)
 	if err != nil {
-		return Identity{}, err
+		return nil, err
 	}
 	if len(ids) == 0 {
-		return Identity{}, fmt.Errorf("require 1 to 4096 incarnations, got %d", len(ids))
+		return nil, fmt.Errorf("require 1 to 4096 incarnations, got %d", len(ids))
 	}
 	if len(ids) == 1 {
 		if err := d.Mkdir(ctx, orderDir, 0700); err != nil {
-			return Identity{}, err
+			return nil, err
 		}
 	}
 	st, err := d.Stat(ctx, orderDir)
 	if err != nil {
-		return Identity{}, err
+		return nil, err
 	}
 	if st.Mode != fs.ModeDir|0700 || st.UID != uint32(os.Geteuid()) {
-		return Identity{}, errors.New("launch order needs a private directory")
+		return nil, errors.New("launch order needs a private directory")
 	}
 	entries, err := listBounded(ctx, d, orderDir, 4096)
 	if err != nil {
-		return Identity{}, err
+		return nil, err
 	}
 	if len(entries) != len(ids)-1 {
-		return Identity{}, errors.New("unordered or missing launch")
+		return nil, errors.New("unordered or missing launch")
 	}
-	previous, err := verifyOrder(ctx, d, self, entries)
+	history, err := verifyOrder(ctx, d, self, entries)
 	if err != nil {
-		return Identity{}, err
+		return nil, err
+	}
+	var previous Identity
+	if len(history) > 0 {
+		previous = history[len(history)-1]
 	}
 	if err := appendOrder(ctx, d, self, previous, len(ids)); err != nil {
-		return Identity{}, err
+		return nil, err
 	}
-	return previous, nil
+	return append(history, self), nil
 }
 
-func verifyOrder(ctx context.Context, d lifetimeDisk, self Identity, entries []vfs.Entry) (Identity, error) {
+func verifyOrder(ctx context.Context, d lifetimeDisk, self Identity, entries []vfs.Entry) ([]Identity, error) {
 	slices.SortFunc(entries, func(a, b vfs.Entry) int { return strings.Compare(a.Name, b.Name) })
 	seen := map[fsapi.UUID]bool{self.Incarnation: true}
+	history := make([]Identity, 0, len(entries)+1)
 	var previous Identity
 	for i, e := range entries {
 		_, text, _ := strings.Cut(e.Name, "-")
 		id, err := fsapi.ParseUUID(text)
 		if err != nil || seen[id] || e.Name != orderName(i+1, id) {
-			return Identity{}, fmt.Errorf("invalid launch order at %q", e.Name)
+			return nil, fmt.Errorf("invalid launch order at %q", e.Name)
 		}
 		seen[id] = true
 		here := Identity{Cluster: self.Cluster, Node: self.Node, Incarnation: id}
 		entry, err := orderedEntry(ctx, d, here, previous, i+1)
 		if err != nil {
-			return Identity{}, err
+			return nil, err
 		}
 		if err := matchManifest(ctx, d, orderDir+"/"+e.Name, entry); err != nil {
-			return Identity{}, err
+			return nil, err
 		}
 		previous = here
+		history = append(history, here)
 	}
 	// The last attempt may have returned a sync error after writing the
 	// whole file. Make it durable before writing our reference to it.
 	if len(entries) > 0 {
 		f, err := d.Open(ctx, orderDir+"/"+entries[len(entries)-1].Name, os.O_RDONLY, 0)
 		if err != nil {
-			return Identity{}, err
+			return nil, err
 		}
 		if err := errors.Join(f.Sync(ctx), f.Close()); err != nil {
-			return Identity{}, err
+			return nil, err
 		}
 	}
-	return previous, nil
+	return history, nil
 }
 
 func orderName(number int, id fsapi.UUID) string { return fmt.Sprintf("%08d-%s", number, id) }

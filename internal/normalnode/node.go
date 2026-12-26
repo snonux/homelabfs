@@ -41,6 +41,9 @@ type Config struct {
 	Transport  transport.Config
 	// OrderLaunches requires a full history from the first lifetime (9d5).
 	OrderLaunches bool
+	// ReplicaOnlyBoot is the kernel boot ID on an ordered test deployment
+	// that cannot enroll clients or publish a frontend in this lifetime.
+	ReplicaOnlyBoot fsapi.UUID
 	// Replication is the all-origin wiring (R11). Its zero value is off: no
 	// replication service is built and startup is unchanged.
 	Replication ReplicationConfig
@@ -158,11 +161,7 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 	if err := registry.CheckPeer(registry.Cluster(), cfg.Node, cfg.Transport.Local.Addr()); err != nil {
 		return nil, err
 	}
-	start := cluster.Start
-	if cfg.OrderLaunches {
-		start = cluster.StartOrdered
-	}
-	lifetime, err := start(ctx, cfg.ControlDir, registry.Cluster(), cfg.Node)
+	lifetime, err := cfg.startLifetime(ctx, registry.Cluster())
 	if err != nil {
 		return nil, err
 	}
@@ -183,6 +182,20 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 		n.emergencyActive, n.emergencyBarred = boot.Active, boot.Barred
 	}
 	return n.startEndpoint(ctx, cfg, registry, boot)
+}
+
+func (cfg Config) startLifetime(ctx context.Context, id fsapi.UUID) (*cluster.Lifetime, error) {
+	if cfg.ReplicaOnlyBoot.Valid() {
+		r := cfg.Replication
+		if !cfg.OrderLaunches || !r.Enabled || r.Readiness == nil || r.Client != nil || cfg.Emergency != nil {
+			return nil, errors.New("replica-only boot requires ordered replication with readiness and no client or emergency service")
+		}
+		return cluster.StartReplicaOnly(ctx, cfg.ControlDir, id, cfg.Node, cfg.ReplicaOnlyBoot)
+	}
+	if cfg.OrderLaunches {
+		return cluster.StartOrdered(ctx, cfg.ControlDir, id, cfg.Node)
+	}
+	return cluster.Start(ctx, cfg.ControlDir, id, cfg.Node)
 }
 
 // startEndpoint opens replication and the listener under the held lifetime.

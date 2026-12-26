@@ -188,3 +188,14 @@ func (n *Node) PreviousLaunch(ctx context.Context) (record.Launch, bool, error) 
 	p, known := n.lifetime.Previous()
 	return record.Launch{Node: p.Node, Incarnation: p.Incarnation}, known, nil
 }
+
+// ReplicaBoot exposes only the local no-frontend evidence of ordered
+// replication-only launches. It says nothing about peer revocation.
+func (n *Node) ReplicaBoot(ctx context.Context) (record.UUID, bool, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.closed || n.lifetime == nil {
+		return record.UUID{}, false, ErrNotReady
+	}
+	return n.lifetime.ReplicaBoot(ctx)
+}
