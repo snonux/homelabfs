@@ -112,12 +112,12 @@ type RecoverInput struct {
 	Witnesses    []Witness
 	// OwnWrites lets the recovery read a chosen ordinary write of A's own (O is A, M is B):
 	// part 9 of the transactions. False, which every daemon has: such a chain is refused,
-	// ErrUnsupported. A chosen ordinary write of another origin is refused in both cases.
+	// ErrUnsupported. OthersWrites separately controls writes of other origins.
 	OwnWrites bool
 	// OthersWrites lets the recovery read a chosen ordinary write of another origin (O is
 	// not A, M is A): part 10 of the transactions, item 2. False, which every daemon has:
 	// such a chain is refused, ErrUnsupported. It is decided as every slot, by O's choice in
-	// the evidence. Nothing applies such a write to a successor's view yet (5b).
+	// the evidence. The successor replays it in order with the other effects.
 	OthersWrites bool
 	// Checkpoint, if set, is a 5c checkpoint of this history. A checkpoint of a
 	// build before 5c is refused by name. The recovery still reads the journals
@@ -263,20 +263,21 @@ func (s recoveredSession) floor() uint64 {
 // Recovered is the closure's transaction history over all its authorities. It
 // is evidence for exactly one successor.
 type Recovered struct {
-	started      atomic.Bool // by NewSuccessor
-	successor    record.Hash
-	predecessors []record.Hash
-	baseline     record.Hash
-	generation   uint64
-	sessions     []recoveredSession
-	affinity     []record.UUID // one operation per member, or none
-	transactions []*RecoveredTransaction
-	frames       map[record.NormalRef][]byte
-	volatile     []Equivalent // copies, and what readLineages handed on
-	places       []Equivalent // the places this recovery kept, see Volatile
-	unledgered   []record.Hash
-	own          []OwnWrite
-	others       []OwnWrite // of the other origins; no image has them yet
+	started           atomic.Bool // by NewSuccessor
+	successor         record.Hash
+	predecessors      []record.Hash
+	baseline          record.Hash
+	generation        uint64
+	sessions          []recoveredSession
+	affinity          []record.UUID // one operation per member, or none
+	transactions      []*RecoveredTransaction
+	frames            map[record.NormalRef][]byte
+	volatile          []Equivalent // copies, and what readLineages handed on
+	places            []Equivalent // the places this recovery kept, see Volatile
+	unledgered        []record.Hash
+	own               []OwnWrite
+	others            []OwnWrite // of the other origins; no image has them yet
+	checkpointEffects int        // number of effects through the verified first checkpoint
 }
 
 // Transactions lists every claimed transaction in the closure's order.
@@ -434,43 +435,56 @@ func Recover(in RecoverInput) (*Recovered, error) {
 		return nil, err
 	}
 	r := &Recovered{successor: successor, baseline: in.Baseline, frames: map[record.NormalRef][]byte{}, volatile: copies}
+	if in.Checkpoint != nil && len(chains) == 0 {
+		return nil, fmt.Errorf("%w: no recovered authority", ErrContradiction)
+	}
 	for i, c := range chains {
 		next := in.Successor
 		if i+1 < len(chains) {
 			next = chains[i+1].authority
 		}
-		if err := succeeds(c.authority, next); err != nil {
-			return nil, err
-		}
-		if err := c.covered(in); err != nil {
-			return nil, err
-		}
-		if err := c.certify(in); err != nil {
-			return nil, err
-		}
 		c.later = chains[i+1:]
-		if c.unledgered(in) {
-			r.unledgered = append(r.unledgered, c.hash)
-		}
-		if err := c.resolve(in, r.baseline); err != nil {
+		if err := r.addAuthority(in, c, next); err != nil {
 			return nil, err
 		}
-		if err := r.fold(c); err != nil {
-			return nil, err
+		if i == 0 && in.Checkpoint != nil {
+			if err := r.checkFirstCheckpoint(*in.Checkpoint, c); err != nil {
+				return nil, err
+			}
 		}
-		r.ownWrites(c)
-		if err := c.reaches(); err != nil {
-			return nil, err
-		}
-		copies, places := c.keeps(in)
-		r.volatile, r.places = append(r.volatile, copies...), append(r.places, places...)
-		r.baseline = c.digest(r.baseline)
-		r.predecessors = append(r.predecessors, c.hash)
 	}
-	if err := r.close(); err != nil {
-		return r, err
+	return r, r.close()
+}
+
+// addAuthority resolves one predecessor against the history up to its start.
+func (r *Recovered) addAuthority(in RecoverInput, c *lineage, next record.NormalAuthority) error {
+	if err := succeeds(c.authority, next); err != nil {
+		return err
 	}
-	return r, r.matchesCheckpoint(in.Checkpoint, chains)
+	if err := c.covered(in); err != nil {
+		return err
+	}
+	if err := c.certify(in); err != nil {
+		return err
+	}
+	if c.unledgered(in) {
+		r.unledgered = append(r.unledgered, c.hash)
+	}
+	if err := c.resolve(in, r.baseline); err != nil {
+		return err
+	}
+	if err := r.fold(c); err != nil {
+		return err
+	}
+	r.ownWrites(c)
+	if err := c.reaches(); err != nil {
+		return err
+	}
+	copies, places := c.keeps(in)
+	r.volatile, r.places = append(r.volatile, copies...), append(r.places, places...)
+	r.baseline = c.digest(r.baseline)
+	r.predecessors = append(r.predecessors, c.hash)
+	return nil
 }
 
 func (c *lineage) cover(ref record.NormalRef) {
