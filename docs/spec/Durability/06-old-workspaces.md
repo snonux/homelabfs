@@ -33,7 +33,7 @@ knows more than the journal.
 Since 2026-12-26 (task 6m5, point 4). **The replay with which a start without `Reuse` builds its workspace syncs no object**: not its directories,
 not `identity.json`, not the payload. Nothing relies on them before the workspace is given up: the journal, synced before it
 was read (J0), has every frame that made them. Before, that were 7 syncs for each file, the largest single part of
-[a start](#how-long-a-start-takes). All else is synced:
+[a start](#how-long-a-start-takes): on FreeBSD with ZFS 3500 small files took 16.5 s, and take 3.8 s now. All else is synced:
 
 - J0, the format markers, the root's own directory, the marker of the workspace before anything is in it, `LAST`, and what a command does after the replay.
 - **The index, once, before `LAST` names the workspace**, with the key or without it, as the key can be set later. It has committed the whole replay by
@@ -288,48 +288,53 @@ A build from before the key refuses a configuration that has it: take the key ou
 
 **An estimate, not a promise.** For a start of `nfs-serve` without `trim`, from its launch until it serves:
 
-> **T = 16 ms × J + 0.165 ms × F + I**, and up to 10 s more if the key is on and the start must wait for space
+> **T = 13 ms × J + 0.17 ms × F + I**, and up to 10 s more if the key is on and the start must wait for space
 
 - **J**, MB of journal, and **F**, its frames: `homelabfs_history_use` with `limit="bytes"` and `limit="frames"`. It counts what is still owed too, so it is a little high.
-- **I**, the one sync of the whole index before `LAST`, and about ten small ones. The index had 2.5 MB for 289 files and 4.9 MB for 578. On a Linux VM that sync took 2 and 4 ms. **On ZFS it
-  is not measured yet**, and neither is a whole start since the replay syncs no object.
+- **I**, the syncs that are left: one of the whole index before `LAST`, and 11 of the new workspace, however many files there are. Measured for 3500 files: 19 ms for the index and 29 ms for the 11.
 
-Until 2026-12-26 the last term was **7 × N × s**: 7 syncs for each of the N files and directories that were ever made in the volume, of s each. An older build still takes that.
+Until 2026-12-26 a start also made 7 syncs for each of the **N** files and directories that were ever made in the volume. An older build still does: **T = 16 ms × J +
+0.165 ms × F + 7 × N × s**, with **s** the mean time of one sync on the dataset.
 
-What was measured, all of it **with those syncs**: FreeBSD 15.1 with ZFS, 2 CPUs, a VM on a laptop, task 6m5, two runs each. The first two rows are the mix of files of the run sheet at commit `a835754e`, the third is 13 files of 4 MiB written
-4 KiB at a time, at `335990ad`, which has no other code in a start without replication:
+What was measured: FreeBSD 15.1 with ZFS, 2 CPUs, a VM on a quiet laptop, task 6m5.
 
-| Files | Journal | Frames | Whole start | Of it, in the second run: readings and the rest; workspace without syncs; syncs | s |
-| --- | --- | --- | --- | --- | --- |
-| 289 | 75 MB | 3832 | 3.7 and 4.3 s | 1.3; 0.6; 2.5 s (2034 syncs) | 1.2 ms |
-| 578 | 149 MB | 7630 | 5.7 and 6.0 s | 2.5; 1.1; 2.3 s (4057 syncs) | 0.6 ms |
-| 13 | 68 MB | 26,808 | 5.5 and 5.8 s | 3.9; 1.8; 0.2 s (102 syncs) | 1.8 ms |
+| Files | Journal | Frames | Before: whole start | Of it the syncs | Now, at `46aa78bf` | The formula for now |
+| --- | --- | --- | --- | --- | --- | --- |
+| 289, the mix of the run sheet | 75 MB | 3832 | 3.7 and 4.3 s (`a835754e`), 3.2 s (`85972d37`) | 2.5 s, 2034 of 1.2 ms (in the run of 4.3 s) | **1.65 s** | 1.7 s |
+| 578, the same mix | 149 MB | 7630 | 5.7 and 6.0 s (`a835754e`) | 2.3 s, 4057 of 0.6 ms | **3.1 s** | 3.3 s |
+| 3500 of 1 byte | 10.5 MB | 21,020 | 16.5 s (`335990ad`) | 12.2 s, 24,511 of 0.5 ms | **3.8 s** | 3.8 s |
+| 13 of 4 MiB, written 4 KiB at a time | 68 MB | 26,808 | 5.5 and 5.8 s (`335990ad`) | 0.2 s, 102 of 1.8 ms | not measured | 5.5 s |
+
+The frames of the third row were counted on Linux, for the same files.
 
 **How sure is it?**
 
-- *The first two terms* are fitted to these three shapes, and give each run whose phases were noted (one of each of the first two, both of the third), without its syncs, within 3 %. The third was a test of the formula: its first version, 15 ms and 0.18 ms with
-  a split that was scaled from Linux, said 5.9 to 6.0 s for it, 2 to 8 % too much. Now the split comes from FreeBSD.
-- *Many tiny files* were not measured on FreeBSD. On a Linux VM 3500 empty ones took, scaled, 10 % more without the syncs than the formula says. Next to their syncs that is little.
-- *With an older build* s changed by a factor of two between runs on the same disk, with the same calls. Reckon with 0.5 to 1.2 ms for that laptop (the 102 syncs of the third shape took 1.3 and 1.8 ms each, too few to
-  matter there) and **with nothing for another disk**: at
-  10 ms a sync, the 289 files take 22 s.
-- Above 149 MB nothing was measured on FreeBSD. On Linux the time per MB stayed the same up to 512 MB, the largest journal of the largest budget (13 s for 120 files).
-- The CPU counts in the first two terms: one that hashes SHA-256 at half of the 1.1 to 1.2 GB/s measured here takes up to twice as long. So does a busy host.
+- *The two factors* come from **two starts, one run each**: the 289 and the 3500 files. Two numbers for two unknowns, so that they fit says nothing. There are two tests. The 578 files were measured after
+  the formula was written: it said 3.3 s, they took 3.09 s, so it is 7 % too high there. And the last row, whose old start had next to no syncs, took 5.3 to 5.6 s without
+  them, and the formula says 5.5 s.
+- *The factors of before*, 16 and 0.165 ms, say 1.9 s for the first row and 3.7 s for the third: 14 % too much and 3 % too little. Leaving out a sync saves a little more than the time that the sync itself took. Of the third row's
+  workspace 1.8 s were no sync before, and 1.4 s are left.
+- *From run to run* the old starts differed by up to a third, mostly by their syncs. How much the new ones differ is not known.
+- *Another disk* now matters little for the number of files. At 10 ms a sync the 12 syncs of I take 0.12 s, where the 3500 files took about 250 s before. How long the one sync of a large index takes there is not known. J0 also syncs each segment
+  of the journal, about one for each MB; they are normally clean, and here they are in the two factors.
+- Above 149 MB nothing was measured on FreeBSD. On Linux the time per MB stayed the same up to 512 MB, the largest journal of the largest budget (13 s for 120 files, before).
+- The CPU is now nearly all of it: one that hashes SHA-256 at half of the 1.1 to 1.2 GB/s measured here takes up to twice as long. So does a busy host.
 
 **What fits into 15 s**, on that laptop, by the formula:
 
-| Volume | Start, with I left out | Before, with 7 syncs for each file |
+| Volume | Start now | Before |
 | --- | --- | --- |
-| The mix above (0.26 MB of journal for each file) | 15 s are reached at about 2400 files, 620 MB, which is above the largest budget. With a margin of two: 1200 files, 310 MB | 1000 to 1500 files, 265 to 400 MB |
-| The same, with the key's wait of 10 s | 800 files, 205 MB, without a margin | 340 files, 90 MB |
-| 13 files of 4 MiB, written 4 KiB at a time: 68 MB, 26,808 frames | 5.5 s | 5.5 and 5.8 s, **measured** |
+| The mix above (0.26 MB of journal for each file) | 11 s for 512 MB, about 1970 files: the largest budget fits. With a margin of two: 1300 files, 345 MB | 15 s were reached at 1000 to 1500 files, 265 to 400 MB |
+| The same, with the key's wait of 10 s | 880 files, 230 MB, without a margin | 340 files, 90 MB |
+| 3500 files of 1 byte, a journal of only 10.5 MB | 3.8 s, **measured** | 16.5 s, **measured** |
+| 13 files of 4 MiB, written 4 KiB at a time | 5.5 s | 5.5 and 5.8 s, **measured** |
 
-The same bytes in large writes take about 1.5 s.
+**A small journal is no short start**: the frames count, and the 10.5 MB of the many small files take more than twice as long as the 75 MB of the mix.
 
 **Which limit.** 15 s is `READY_S` in the lab's `nfs7-serve.sh`, not a limit of the product. For an operator `nfs_ready_timeout_ms` counts, 120 s by default. With an older build,
 on a disk with 10 ms for a sync, a volume that had 3500 files needs about 250 s, more than that. So use the formula to see whether a start comes near a limit, and **set the limit by a start that was measured on
 that host**, with the rule [above](#before-you-set-the-key): twice that, and 10 s more. `TestStartTime` measures one on a scratch dataset
-(its comment says how) and prints the syncs with their time, the one of the index by itself, which gives I.
+(its comment says how) and prints the syncs with their time, the one of the index by itself; those of the new workspace and this one are I.
 
 ## Not done
 
