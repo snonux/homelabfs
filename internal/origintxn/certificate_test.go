@@ -225,3 +225,19 @@ func TestCertifyTakesNothingWhileALives(t *testing.T) {
 		}
 	}
 }
+
+// Where certificates may not stand for a journal, a node without one makes the recovery
+// wait at once, by the name it had before, also with the reading on.
+func TestWithoutCertifiableEvidenceAMissingJournalWaits(t *testing.T) {
+	w := newCertWorld()
+	w.c.authority.Admitted = []record.UUID{w.o.Node}
+	w.c.disks = []selection.Disk{{Node: w.a.Node}}
+	in := RecoverInput{OthersWrites: true, Gone: []record.Launch{w.a}, Journals: []Journal{{Node: w.a.Node}}}
+	if err := w.c.covered(in); err != nil {
+		t.Fatalf("with A's journal, A's disk and A ended: %v", err)
+	}
+	in.Gone = nil
+	if err := w.c.covered(in); !errors.Is(err, ErrWaiting) || !strings.Contains(err.Error(), "no journal of the admitted origin 03000000") {
+		t.Fatalf("while A lives: %v", err)
+	}
+}
