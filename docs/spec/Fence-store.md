@@ -215,6 +215,8 @@ does not show which `hfs-fence` is installed on f3; the
 
 The scan covers all tracked kinds of files except tests, fakes and frozen
 records. It reads text: a command put together at run time can escape it.
+The client reboot and text-only exceptions each require the reviewed file
+and exact line. The inventory label alone cannot grant an exception.
 
 | Path | State |
 |---|---|
