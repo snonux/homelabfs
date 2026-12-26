@@ -1,4 +1,4 @@
-"""Independent review of vk5-gaps at f00adbc1: the cures of A1 to A6. No host.
+"""Independent review of vk5-gaps at f00adbc1 and vk5-gaps-look at 162acb8f: the cures of A1 to A6. No host.
 
     python3 -B -m unittest discover -s tools/lab -p 'test_vk5_gaps_review.py' -v
 
@@ -17,6 +17,7 @@ import unittest
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import test_canary_watch as tw  # noqa: E402
+import test_canary_watch_review5 as fifth  # noqa: E402
 
 gap = unittest.expectedFailure
 RUN, NAME = tw.RUN, tw.NAME
@@ -168,6 +169,37 @@ class Cures(tw.Real):
 
 for _name in [n for n in dir(tw.Real) if n.startswith('test_')]:
     setattr(Cures, _name, None)
+
+
+class Look(fifth.Look):
+    """A5: `ALIVE unknown` between other answers. y, n, u: what each status says, in turn; the last one stays."""
+
+    def answers(self, turns):
+        ssh = self.t / 'bin/ssh'
+        old = "print('ALIVE yes PID 419910\\nRSS 20000' if alive else 'ALIVE no\\nRSS -')"
+        text = ssh.read_text()
+        self.assertIn(old, text)
+        left = self.t / 'turns'
+        ssh.write_text(text.replace(old, '''turns = open(%r).read()
+        open(%r, 'w').write(turns[1:] or turns)
+        print({'y': 'ALIVE yes PID 419910\\nRSS 20000', 'n': 'ALIVE no\\nRSS -', 'u': 'ALIVE unknown (no reading)\\nRSS -'}[turns[0]])''' % (str(left), str(left))))
+        left.write_text(turns)
+
+    def test_a_silence_between_other_answers(self):
+        """A silence is no vote: it neither ends the canary nor makes one `no` two; two real `no` still count."""
+        self.watched()
+        self.answers('y')
+        for turns, last in (('uuy', '^RESULT GOOD look'), ('unu', '^RESULT NOT KNOWN look'), ('nuu', '^RESULT NOT KNOWN look'), ('unn', '^RESULT (?!GOOD|NOT KNOWN)')):
+            with self.subTest(turns=turns):
+                (self.t / 'turns').write_text(turns)
+                p = self.act('look', '--apply')
+                self.assertRegex(p.last, last, p.stdout)
+                if turns != 'unn':
+                    self.assertEqual(p.changing, [], p.stdout)
+
+
+for _name in [n for n in dir(fifth.Look) if n.startswith('test_')]:
+    setattr(Look, _name, None)
 
 
 class VmScript(unittest.TestCase):
