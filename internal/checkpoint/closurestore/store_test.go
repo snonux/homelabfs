@@ -960,3 +960,21 @@ func TestReadCurrentWithoutThePointer(t *testing.T) {
 		t.Fatalf("no pointer: %v", err)
 	}
 }
+
+func TestReadCurrentManifestLength(t *testing.T) {
+	ctx := t.Context()
+	f := newFixture(t, vfs.Config{}, 7)
+	if err := f.checkpoint(ctx); err != nil {
+		t.Fatal(err)
+	}
+	p := f.s.pointerTo(f.s.current)
+	for _, length := range []uint64{0, p.length - 1, p.length + 1} {
+		other := p
+		other.length = length
+		f.overwrite(pointerName, other.encode())
+		m, raw, err := ReadCurrent(ctx, f.w, f.s.cluster, f.s.closure)
+		if !errors.Is(err, ErrCorrupt) || raw != nil || m.Closure.Valid() {
+			t.Fatalf("length %d, closure %v, bytes %d, err %v", length, m.Closure, len(raw), err)
+		}
+	}
+}
