@@ -18,8 +18,9 @@ import (
 // of the very same artifacts when the holder reads the manifest for transfer.
 type changedManifest struct {
 	segment.Backend
-	replacement []byte
-	opens       int
+	replacement       []byte
+	opens             int
+	afterPointerCheck bool
 }
 
 func (d *changedManifest) Open(ctx context.Context, name string, flags int, mode fs.FileMode) (vfs.File, error) {
@@ -28,7 +29,11 @@ func (d *changedManifest) Open(ctx context.Context, name string, flags int, mode
 		return f, err
 	}
 	d.opens++
-	if d.opens != 2 {
+	target := 2
+	if d.afterPointerCheck {
+		target = 3 // readPointer and InstalledManifest each validate a replica manifest
+	}
+	if d.opens != target {
 		return f, nil
 	}
 	return rereadManifest{f, f.(vfs.Statter), bytes.NewReader(d.replacement)}, nil
@@ -80,4 +85,11 @@ func TestHolderServesOnlyPointedManifest(t *testing.T) {
 			}
 		})
 	}
+	t.Run("replica transfer", func(t *testing.T) {
+		d := &changedManifest{Backend: own, replacement: other, afterPointerCheck: true}
+		h, _, err := localHolder(ctx, d, a)
+		if err == nil || h != nil || d.opens != 3 {
+			t.Fatalf("changed checkpoint: opens %d, holder %T, err %v", d.opens, h, err)
+		}
+	})
 }
