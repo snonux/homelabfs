@@ -1720,6 +1720,28 @@ class Real(unittest.TestCase):
         self.assertNotRegex(self.log(), 'USR|QUIT|TERM')
         self.assertEqual((self.vol / 'current').read_text(), '1\n')
 
+    def test_a_ps_that_was_killed_with_its_tool_blinds_nobody(self):
+        """B2's other side: of one question one ps at a time, by a file. A status that is killed with its ps leaves
+        that file; the next asker waits the PS_GONE_S of a ps without a sign of life, not for ever, and reads."""
+        (self.vol / 'deadman.stop').write_text('the test acts alone\n')
+        time.sleep(1.5)
+        self.hang_ps()
+        e = {'PATH': '%s:/usr/bin:/bin:/usr/sbin:/sbin' % self.r.bin, 'FAKE': str(self.r.fake), 'LC_ALL': 'C'}
+        p = subprocess.Popen(self.r.shell() + ['status', '--run', RUN, '--name', NAME], stdin=subprocess.PIPE, text=True, env=e,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        p.stdin.write(self.r.text)
+        p.stdin.close()
+        time.sleep(3)
+        os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+        (self.r.fake / 'ps-hangs').unlink()
+        t0 = time.time()
+        q = self.r.run('status', '--run', RUN, '--name', NAME)
+        self.assertIn('\nALIVE yes PID ', q.stdout)
+        self.assertLess(time.time() - t0, 45)
+        q = self.r.run('status', '--run', RUN, '--name', NAME)
+        self.assertIn('\nALIVE yes PID ', q.stdout)
+
     def test_the_dead_man_says_that_ps_gives_no_answer(self):
         """A2: the last guard waits, says so after 5 s and once a minute at most, and sends nothing."""
         self.hang_ps()

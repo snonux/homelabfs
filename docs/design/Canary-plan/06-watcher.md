@@ -225,11 +225,12 @@ that came again, or a new lifetime, ends the dead-man's count of tries (Z5).
     (the same arguments for the same volume) **one `ps` at a time** (B2): while an earlier one has not ended, no
     other is started and the answer is "no reading" at once; a second asker of the same question waits for the
     first one's end. After a `ps` that had to be ended the question rests for `PS_S`. Nothing piles up.
-  - **A `ps` that never ends:** nothing more is asked of that question, so nothing is signalled and nothing is
-    started on it. That is the safe side, because no signal goes out without a proof, and a guard that cannot see
-    must not act; it is said once a minute, and a person has to look. After `PS_FORGET_S` = 10 minutes the old one is
-    forgotten and one more is tried (6 an hour at most for a question): the guard may get its sight back, and a
-    file left by a killed tool or a reboot does not blind it for good.
+  - **A `ps` that never ends** keeps its question for as long as it is there: nothing more is asked of it, so
+    nothing is signalled and nothing is started on it. That is the safe side, because no signal goes out without a
+    proof, a guard that cannot see must not act, and a second `ps` would hang as the first; it is said once a
+    minute, and a person has to look. A `ps` that was **killed with its tool** (a `status` ended by a key, a reboot)
+    must not blind the dead-man so: beside each `ps` a loop writes the time each second, and a question whose `ps`
+    gave no such sign for `PS_GONE_S` = 10 s is asked again. Not shown by a test: a `ps` that takes no SIGKILL.
   - An answer that came after its asker had gone is **not** taken later (the operator's proposal was to take it
     up to 30 s old): the proof and the written start time a `ps` by the clock before and after it, and an old
     answer would need its age in each of them. Waiting 30 s for the answer gives the slow host its readings with

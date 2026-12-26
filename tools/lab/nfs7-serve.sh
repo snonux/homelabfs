@@ -185,13 +185,13 @@ watchdog() {
 #   not ended no other is started, and the question is "no reading" at
 #   once. So nothing piles up. A second asker of the same question waits
 #   for the first one's end and then asks itself.
-# - A ps that never ends: nothing more is asked of that question, so
-#   nothing is signalled and nothing is started on it; that is the safe
-#   side, for no signal goes out without a proof. It is said once a minute,
-#   and a person has to look. After PS_FORGET_S the old one is forgotten and
-#   one more is tried (6 an hour at most): the guard may get its sight back,
-#   and a file left by a tool that was killed or by a reboot does not blind
-#   it for good.
+# - A ps that never ends keeps its question for as long as it is there:
+#   nothing more is asked of it, so nothing is signalled and nothing is
+#   started on it; that is the safe side, for no signal goes out without a
+#   proof, and a second ps would hang as the first. It is said once a
+#   minute, and a person has to look. A ps that was killed with its tool
+#   (a status ended by a key, a reboot) keeps nothing: PS_GONE_S after its
+#   loop's last time the question is asked again.
 # - Where no file takes the answer (a full disk) ps runs under timeout
 #   alone, for PS_SAY_S: the last guard still gets its reading, and a ps
 #   that hangs there holds its caller for 5 s, if it takes a signal. A ps
@@ -199,10 +199,15 @@ watchdog() {
 # --foreground: FreeBSD's timeout waits for all descendants without it.
 PS_SAY_S=5
 PS_S=30
-PS_FORGET_S=600
-# The small shell: ps under its own timeout, in the background, and the wait for it.
+PS_GONE_S=10
+# The small shell: ps under its own timeout, in the background, and the wait
+# for it. Beside it a loop that writes the time each second while the answer
+# is awaited: by that the next asker knows that the ps is still under way and
+# was not killed with its tool. /bin/date and /bin/sleep by their paths: it
+# is the life of a real process, not a time of the run.
 # shellcheck disable=SC2016 # the small shell expands them
-PS_ONE='k=$1 f=$2 s=$3; shift 3; (timeout -k 2 "$s" ps "$@" >"$f" 2>/dev/null; echo $? >"$k.new"; mv "$k.new" "$k.rc") </dev/null >/dev/null 2>&1 & wait $!'
+# One line, for those who take the PS_ lines out of this file.
+PS_ONE='k=$1 f=$2 s=$3; shift 3; exec </dev/null >/dev/null 2>&1; (while [ -e "$f" ] && [ ! -s "$k.rc" ]; do /bin/date +%s >"$k.beat"; /bin/sleep 1; done) & (timeout -k 2 "$s" ps "$@" >"$f" 2>/dev/null; echo $? >"$k.new"; mv "$k.new" "$k.rc") & wait $!'
 ps() {
 	ps_d=${TMPDIR:-/tmp}/hfs-ps-$(id -u 2>/dev/null)
 	mkdir -m 0700 "$ps_d" 2>/dev/null || true
@@ -213,7 +218,7 @@ ps() {
 		return 124
 	fi
 	ps_f=$(mktemp "${TMPDIR:-/tmp}/hfs-ps.XXXXXX" 2>/dev/null) || ps_f=''
-	if [ -z "$ps_f" ] || ! (echo >"$ps_f") 2>/dev/null || ! (echo "$ps_t $ps_f" >"$ps_k.at") 2>/dev/null; then
+	if [ -z "$ps_f" ] || ! (echo >"$ps_f") 2>/dev/null || ! (/bin/date +%s >"$ps_k.beat" && echo "$ps_t $ps_f" >"$ps_k.at") 2>/dev/null; then
 		[ -z "$ps_f" ] || rm -f "$ps_f"
 		rm -f "$ps_k.at"
 		timeout "$PS_SAY_S" ps "$@"
@@ -228,12 +233,13 @@ ps() {
 	[ -s "$ps_k.rc" ] || return 124
 	ps_rc=$(cat "$ps_k.rc" 2>/dev/null) || ps_rc=1
 	[ "$ps_rc" = 124 ] || cat "$ps_f" 2>/dev/null || ps_rc=1
-	rm -f "$ps_f" "$ps_k.rc" "$ps_k.at"
+	rm -f "$ps_f" "$ps_k.rc" "$ps_k.at" "$ps_k.beat"
 	return "$ps_rc"
 }
 # ps_free: no ps of this question is under way. One that started less than
 # PS_S ago is waited for; an answer that nobody took is dropped (its age is
-# not known to the caller's clock); one older than PS_FORGET_S is forgotten.
+# not known to the caller's clock); one whose loop has written no time for
+# PS_GONE_S was killed with its tool, or by a reboot, and is forgotten.
 # After a ps that its timeout had to end, the question rests for PS_S.
 ps_free() {
 	# shellcheck disable=SC2016
@@ -244,7 +250,13 @@ ps_free() {
 	case $pf_t in '' | *[!0-9]*) pf_t=0 ;; esac
 	case ${pf_f##*/} in hfs-ps.*) ;; *) pf_f='' ;; esac
 	ps_t=$(now)
-	if [ ! -s "$ps_k.rc" ] && [ $((ps_t - pf_t)) -ge 0 ] && [ $((ps_t - pf_t)) -lt "$PS_FORGET_S" ]; then return 1; fi
+	if [ ! -s "$ps_k.rc" ]; then
+		# Under way while its loop wrote the time less than PS_GONE_S ago.
+		pf_b=$(cat "$ps_k.beat" 2>/dev/null) || pf_b=''
+		case $pf_b in '' | *[!0-9]*) pf_b=0 ;; esac
+		pf_n=$(/bin/date +%s)
+		if [ $((pf_n - pf_b)) -ge 0 ] && [ $((pf_n - pf_b)) -lt "$PS_GONE_S" ]; then return 1; fi
+	fi
 	# One that had to be ended by its timeout (124): the same question is
 	# not asked again until PS_S after its end, or each caller would wait.
 	if [ "$(cat "$ps_k.rc" 2>/dev/null)" = 124 ] && [ $((ps_t - pf_t)) -ge 0 ] && [ $((ps_t - pf_t)) -lt $((PS_S * 2)) ]; then return 1; fi
