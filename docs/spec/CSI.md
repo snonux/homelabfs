@@ -252,13 +252,15 @@ certificates).
   port, records and server certificate, so the daemon needed no change.
 - **Built by `zb5`, off by default: the [read-only view](CSI-views.md#read-only-views)** of
   a whole volume, in place of its read-write view. Case `TestK05ReadOnlyView`.
+- **Built by `zb5`, off by default: [several whole-volume views](CSI-views.md#several-views-in-one-daemon)**
+  in one daemon, each with its own listener. The volume still has one exclusive stage.
 
 Left:
 
 - **Subtree views:** a [design only](CSI-views.md#subtree-views-design-only). The front end
   confines them, but nothing resolves the path at `Stage` or records which directory it was.
-- **Several views of one volume** in one daemon: a stage for each view, and a claim that
-  shows readers. The same claim is needed before several workers may read one volume.
+- **A claim that several readers share**, so ROX can run on several workers and a reader
+  can serve beside another reader. Several views in one daemon do not add that.
 - **Certificates.** All APIs of a host have one address, so a server certificate
   tells two volumes apart only if each daemon has a CA of its own. Nothing checks
   that, and issuing and renewing them is open.
@@ -541,8 +543,7 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 
 ## Open
 
-- Subtree views (D8), several views of one volume in one daemon, and a claim that several
-  readers share ([views](CSI-views.md#open)).
+- Subtree views (D8) and a claim that several readers share ([views](CSI-views.md#open)).
 - [Provisioning a claim](CSI-records.md#provisioning-a-claim-yb5) has a command;
   restoring a lost one has none. Certificates are files that a daemon restart rereads;
   who issues and renews them is open.

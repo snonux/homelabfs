@@ -286,11 +286,17 @@ func runNFSRefuseAll(ctx context.Context, c Config, output io.Writer, logger *sl
 	}
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()
+	extra, extraErr := refuseExtraViews(c, n, volume)
+	if extraErr != nil {
+		_ = server.Close()
+		_ = listener.Close()
+		return extraErr
+	}
 	defer func() {
 		if done != nil {
 			retErr = errors.Join(retErr, server.Close(), <-done)
 		}
-		retErr = errors.Join(retErr, auth.Revoke(context.Background()))
+		retErr = errors.Join(retErr, auth.Revoke(context.Background()), extra.close())
 	}()
 	logger.Warn("NFS refuse-all front end ready: no volume opened, every volume call answers NFS3ERR_IO", "listen", listener.Addr().String(), "client", n.client.String(), "volume", c.VolumeID)
 	if err := json.NewEncoder(output).Encode(nfsReady{Profile: validationName, Listen: listener.Addr().String(), Client: n.client.String(), VolumeID: c.VolumeID,
@@ -305,6 +311,8 @@ func runNFSRefuseAll(ctx context.Context, c Config, output io.Writer, logger *sl
 		case err := <-done:
 			done = nil
 			return fmt.Errorf("NFS listener: %w", err)
+		case err := <-extra.fail:
+			return err
 		case sig := <-sigs:
 			logger.Info("refuse-all already answers every volume call NFS3ERR_IO; signal ignored", "signal", sig.String())
 		}

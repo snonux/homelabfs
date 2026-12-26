@@ -13,7 +13,7 @@ import (
 )
 
 // provisionHook serves csi-claim-provision from the publication backend (yb5).
-func provisionHook(b *csihost.Backend) func(*admin.Config) {
+func provisionHook(b *csihost.Host) func(*admin.Config) {
 	return func(c *admin.Config) {
 		c.ProvisionClaim = func(ctx context.Context) (admin.CSIClaim, error) {
 			claim, created, err := b.Provision(ctx)

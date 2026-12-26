@@ -45,7 +45,10 @@ type Config struct {
 	// from that front end, not from what the front end was asked to be. A refuse-all server
 	// has no view, so there it is the configuration's.
 	ReadOnly bool
-	Worker   string // must be the worker of Records
+	// Peers are the other whole-volume views this daemon serves. Empty: this backend is
+	// the volume's only view, and a recorded stage of any other view refuses the start.
+	Peers  []Peer
+	Worker string // must be the worker of Records
 	// Closure names the installed closure authority (csirecord.Authority).
 	Closure string
 	Records *csirecord.Store
@@ -125,16 +128,8 @@ func New(c Config) (*Backend, error) {
 	if c.Records.Worker() != c.Worker {
 		return nil, fmt.Errorf("csihost: the records are of worker %q, not %q", c.Records.Worker(), c.Worker)
 	}
-	for _, s := range c.Records.Stages() {
-		if s.Volume != c.Volume || s.View != c.View {
-			// Serving on would leave that stage without an export.
-			return nil, fmt.Errorf("csihost: the records hold a stage of %s/%s, which this daemon does not serve", s.Volume, s.View)
-		}
-		if s.ReadOnly != c.ReadOnly {
-			// The guest has it mounted as what it was: served as a writer's, a mount that
-			// promised read-only could write; served read-only, a writer would lose its data.
-			return nil, fmt.Errorf("csihost: the view is configured with read-only %t, but its recorded stage %d has read-only %t; unstage it before that changes", c.ReadOnly, s.Generation, s.ReadOnly)
-		}
+	if err := c.checkStages(); err != nil {
+		return nil, err
 	}
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
@@ -225,7 +220,17 @@ func (b *Backend) next(adopted bool) {
 	b.adopted = adopted
 }
 
-func (b *Backend) current() (csirecord.Stage, bool) { return b.c.Records.Current(b.c.Volume) }
+func (b *Backend) current() (csirecord.Stage, bool) {
+	s, ok := b.volumeStage()
+	if !ok || s.View != b.c.View {
+		return csirecord.Stage{}, false
+	}
+	return s, true
+}
+
+func (b *Backend) volumeStage() (csirecord.Stage, bool) {
+	return b.c.Records.Current(b.c.Volume)
+}
 
 // reason says why the view is not ServingReady, or nothing.
 func (b *Backend) reason() csihostapi.Reason {
@@ -373,8 +378,8 @@ func (b *Backend) refused(cur csirecord.Stage) bool {
 // an earlier one (task 7c5), or waits because that cannot be recorded. A stage that is ending
 // counts too (task wc5): what is not recorded, a new daemon forgets. It waits for no step.
 func (b *Backend) ClaimIO() (stage uint64, io bool) {
-	cur, ok := b.current()
-	if !ok || !b.refused(cur) {
+	cur, ok := b.volumeStage()
+	if !ok || cur.View != b.c.View || !b.refused(cur) {
 		return 0, false
 	}
 	return cur.Generation, true
@@ -621,7 +626,7 @@ func (b *Backend) Claim(ctx context.Context, volume csirecord.ID) (c csirecord.C
 	}
 	r, err := csirecord.ReadClaim(ctx, b.c.Claims, volume)
 	_, denied := claimState(err)
-	if cur, ok := b.current(); ok && cur.WasComplete() && !cur.Refused && (denied || err == nil && (r.Claim.Worker != b.c.Worker || r.Claim.Stage != cur.Generation)) {
+	if cur, ok := b.volumeStage(); ok && cur.WasComplete() && !cur.Refused && (denied || err == nil && (r.Claim.Worker != b.c.Worker || r.Claim.Stage != cur.Generation)) {
 		err = b.step(func() (err error) {
 			r.Claim, err = b.c.Records.Look(ctx, volume)
 			b.doubt(ctx, err)

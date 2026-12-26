@@ -420,6 +420,11 @@ func readJSON(name string, dest any) error {
 		if bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
 			return fmt.Errorf("null JSON field %q", key)
 		}
+		if _, csi := dest.(*csiFile); csi && key == "views" {
+			if err := checkCSIViewsJSON(v); err != nil {
+				return err
+			}
+		}
 	}
 	d = json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()

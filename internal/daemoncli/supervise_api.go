@@ -29,10 +29,14 @@ import (
 type refusingAPI struct {
 	h       *csiHost
 	server  *csihostapi.Server
-	backend *csihost.Backend
-	sink    *secevent.Sink
-	cancel  context.CancelFunc
-	ended   chan struct{} // closed once nothing of it is left that could write a record
+	backend interface {
+		csihostapi.Backend
+		Run(context.Context)
+		ClaimIO() (uint64, bool)
+	}
+	sink   *secevent.Sink
+	cancel context.CancelFunc
+	ended  chan struct{} // closed once nothing of it is left that could write a record
 }
 
 var errNotListening = errors.New("the refuse-all server does not listen, so another one may serve the volume")
@@ -60,7 +64,7 @@ func (s *supervisor) openAPI(ctx context.Context, listening func() bool) (_ *ref
 	if err != nil {
 		return nil, err
 	}
-	if h.file.View, h.file.ReadOnly, err = s.endable(ctx, h.file.Dir); err != nil {
+	if err := s.endableFile(ctx, h); err != nil {
 		return nil, err
 	}
 	api, sink, err := h.apiConfig(s.n, volume, s.logger)
@@ -71,12 +75,55 @@ func (s *supervisor) openAPI(ctx context.Context, listening func() bool) (_ *ref
 		return nil, err
 	}
 	a := &refusingAPI{h: h, sink: sink, ended: make(chan struct{})}
-	if a.backend, err = csihost.New(s.refusingBackend(h, csirecord.ID(volume), listening)); err != nil {
+	if a.backend, err = s.refusingHost(h, csirecord.ID(volume), listening); err != nil {
 		return nil, err
 	}
 	api.Backend = a.backend
 	a.server, err = csihostapi.New(api)
 	return a, err
+}
+
+// endableFile makes the recorded view endable, whatever the nfs_csi file says now.
+func (s *supervisor) endableFile(ctx context.Context, h *csiHost) error {
+	view, readOnly, err := s.endable(ctx, h.file.Dir)
+	if err != nil {
+		return err
+	}
+	if len(h.file.Views) == 0 {
+		h.file.View, h.file.ReadOnly = view, readOnly
+		return nil
+	}
+	if view == h.file.View {
+		h.file.ReadOnly = readOnly
+		return nil
+	}
+	for i := range h.file.Views {
+		if h.file.Views[i].View == view {
+			h.file.Views[i].ReadOnly = readOnly
+			return nil
+		}
+	}
+	h.file.Views = append(h.file.Views, csiView{View: view, ReadOnly: readOnly})
+	return nil
+}
+
+func (s *supervisor) refusingHost(h *csiHost, volume csirecord.ID, listening func() bool) (*csihost.Host, error) {
+	var backends []*csihost.Backend
+	for _, v := range h.file.views() {
+		c := s.refusingBackend(h, volume, listening)
+		c.View, c.ReadOnly = v.View, v.ReadOnly
+		for _, p := range h.file.views() {
+			if p.View != v.View {
+				c.Peers = append(c.Peers, csihost.Peer{Name: p.View, ReadOnly: p.ReadOnly})
+			}
+		}
+		b, err := csihost.New(c)
+		if err != nil {
+			return nil, err
+		}
+		backends = append(backends, b)
+	}
+	return csihost.NewHost(backends...)
 }
 
 // endable is the view that this API lets the node end: the recorded stage's, whatever the

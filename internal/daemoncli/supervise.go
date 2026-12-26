@@ -550,17 +550,30 @@ func csiExport(f csiFile) [3]string { return [3]string{f.Dir, f.ClusterID, f.Wor
 // Without a stage a new supervisor has to be started for another view.
 func (s *supervisor) checkView(f csiFile, stages []csirecord.Stage) error {
 	for _, x := range stages {
-		if x.View != f.View {
+		ro, ok := f.kindOf(x.View)
+		if !ok {
 			return fmt.Errorf("view is %q in the nfs_csi file, but stage %d was taken as view %q: restore the key and send SIGHUP, or unstage first", f.View, x.Generation, x.View)
 		}
-		if x.ReadOnly != f.ReadOnly {
-			return fmt.Errorf("read_only is %t in the nfs_csi file, but stage %d was taken with read_only %t: restore the key and send SIGHUP, or unstage first", f.ReadOnly, x.Generation, x.ReadOnly)
+		if x.ReadOnly != ro {
+			return fmt.Errorf("read_only is %t in the nfs_csi file, but stage %d was taken with read_only %t: restore the key and send SIGHUP, or unstage first", ro, x.Generation, x.ReadOnly)
 		}
 	}
-	if was := s.rec.file; len(stages) == 0 && (f.View != was.View || f.ReadOnly != was.ReadOnly) {
+	if was := s.rec.file; len(stages) == 0 && (f.View != was.View || f.ReadOnly != was.ReadOnly || !sameCSIViews(f.Views, was.Views)) {
 		return fmt.Errorf("the nfs_csi file has view %q with read_only %t, but %q with %t is supervised: no stage is recorded, so stop the supervisor and start it again", f.View, f.ReadOnly, was.View, was.ReadOnly)
 	}
 	return nil
+}
+
+func sameCSIViews(a, b []csiView) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // checked is a configuration that passed check.
