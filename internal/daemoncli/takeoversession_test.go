@@ -1,9 +1,12 @@
 package daemoncli
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"net"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,6 +26,73 @@ func (nothingAuthorized) Check(cluster.Identity, transport.Frame, transport.Dire
 func (nothingAuthorized) Advertise() ([]byte, error) { return nil, errors.New("no authority") }
 func (nothingAuthorized) Negotiate(cluster.Identity, fsapi.UUID, []byte) error {
 	return errors.New("no authority")
+}
+
+// newAsker is a transport of node m of s, as the controller of a takeover on that node has it.
+func newAsker(t *testing.T, s *serveCluster, serve *replicationServe, m int, launch fsapi.UUID) *transport.Endpoint {
+	t.Helper()
+	return newAskerOn(t, s, serve, m, launch, transport.TCP{})
+}
+
+func newAskerOn(t *testing.T, s *serveCluster, serve *replicationServe, m int, launch fsapi.UUID, network transport.Network) *transport.Endpoint {
+	t.Helper()
+	node, err := fsapi.ParseUUID(s.configs[m].NodeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, err := transport.New(transport.Config{Registry: serve.registry, Identity: cluster.Identity{Cluster: serve.registry.Cluster(), Node: node, Incarnation: launch},
+		Local: netip.AddrPortFrom(netip.MustParseAddr(serveAddress(m)), 0), Network: network, Limits: transport.Limits{Message: 1 << 20, Queue: 64, Bytes: 4 << 20, Operations: 64},
+		MaxConnections: 4, Timeout: time.Minute, Authorizer: nothingAuthorized{}, Normal: true, Takeover: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = peer.Close() })
+	return peer
+}
+
+// openSession opens a takeover session of peer with serve.
+func openSession(ctx context.Context, t *testing.T, peer *transport.Endpoint, serve *replicationServe) (*transport.TakeoverSession, error) {
+	t.Helper()
+	addr, err := serve.node.Transport().Address()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return peer.DialTakeover(ctx, serve.node.Identity().Node, addr)
+}
+
+// wiretap keeps the last connection that was dialled, to write on it past every check of the sender.
+type wiretap struct {
+	transport.TCP
+	last net.Conn
+}
+
+func (w *wiretap) Dial(ctx context.Context, from, to netip.AddrPort) (net.Conn, error) {
+	c, err := w.TCP.Dial(ctx, from, to)
+	w.last = c
+	return c, err
+}
+
+// What the transport of a daemon with the key refuses is in the log of the daemon, by the name of the node that
+// sent it, at the latest when the daemon ends.
+func TestTheDaemonTellsWhatItRefuses(t *testing.T) {
+	s := newServeCluster(t)
+	s.logs[0] = &syncBuffer{}
+	serve, stop := runSolo(t, s, 0, takeoverOptions(), takeoverKeys(t, newEtcdPKI(t), closedEndpoint(t)))
+	wire := &wiretap{}
+	session, err := openSession(t.Context(), t, newAskerOn(t, s, serve, 1, uuidN(77), wire), serve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wire.last.Write(bytes.Repeat([]byte("junk"), 1024)); err != nil {
+		t.Fatal(err)
+	}
+	<-session.Done()
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if said := s.logs[0].String(); !strings.Contains(said, "reason=transport-stream-denied peer="+s.configs[1].NodeID+" new=1 total=1") {
+		t.Fatal(said)
+	}
 }
 
 // A held daemon takes the greeting of a takeover session with the key, and only with it. Nobody

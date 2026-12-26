@@ -109,10 +109,11 @@ type replicationServe struct {
 	// their keys). The registry is opened before the node starts.
 	emergency *hostreg.Installed
 	boot      *hostreg.Boot
-	ready     bool        // dial loop only
-	backoff   dialBackoff // dial loop only
-	ledger    ledgerLog   // dial loop only
-	faults    *faultLog   // what report logs
+	ready     bool         // dial loop only
+	backoff   dialBackoff  // dial loop only
+	ledger    ledgerLog    // dial loop only
+	faults    *faultLog    // what report logs
+	security  *securityLog // what the transport and the takeover sessions refuse; nil without all_origin_takeover
 }
 
 // runReplicationServe is "replication-serve --config FILE": it runs the
@@ -179,6 +180,9 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	}
 	s := &replicationServe{port: uint16(c.AllOriginPort), log: log, opts: opts}
 	s.faults = newFaultLog(time.Now, s.logFault)
+	if c.AllOriginTakeover {
+		s.security = newSecurityLog(log)
+	}
 	loader := cluster.JSONFile{Path: c.AllOriginCluster}
 	local, err := s.localAddress(ctx, loader, c.NodeID)
 	if err == nil && c.AllOriginTakeover {
@@ -218,7 +222,7 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	replication := s.replication(c)
 	s.node, err = normalnode.Start(ctx, normalnode.Config{ControlDir: c.ControlDir, Node: node, Loader: loader,
 		Transport: transport.Config{Local: local, Network: transport.TCP{}, Limits: transport.Limits{Message: 1 << 20, Queue: 64, Bytes: 4 << 20, Operations: 64},
-			MaxConnections: serveConnections(c), Timeout: opts.timeout, Normal: true, Takeover: c.AllOriginTakeover},
+			MaxConnections: serveConnections(c), Timeout: opts.timeout, Normal: true, Takeover: c.AllOriginTakeover, SecurityEvents: s.security.hook()},
 		Replication: replication, Emergency: s.emergencyGate(c)})
 	if err != nil {
 		return nil, s.closeJournal(err)
@@ -370,6 +374,7 @@ func (s *replicationServe) run(ctx context.Context) error {
 	var wg sync.WaitGroup
 	wg.Go(func() { s.acceptLoop(ctx) })
 	wg.Go(func() { s.watch.run(ctx) })
+	wg.Go(func() { s.security.run(ctx, securityLogEvery) })
 	dialed := make(chan struct{})
 	go func() { defer close(dialed); s.dialLoop(ctx) }()
 	<-ctx.Done()
@@ -384,6 +389,7 @@ func (s *replicationServe) run(ctx context.Context) error {
 	}
 	cancel()
 	if err != nil {
+		s.security.tell()
 		s.log.Error(endsAsItIs, "error", cutError(err))
 		return err
 	}
@@ -392,5 +398,6 @@ func (s *replicationServe) run(ctx context.Context) error {
 	}
 	err = errors.Join(err, s.node.Close())
 	wg.Wait()
+	s.security.tell() // the last of them, now that nothing is left that refuses
 	return s.closeJournal(err)
 }
