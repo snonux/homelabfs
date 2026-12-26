@@ -1,7 +1,7 @@
 // Package compat negotiates one wire family and version per transport session
 // under docs/spec/Versioning.md (EM07, rule G7): exact match only, no
 // highest-common choice, no downgrade, no unknown feature, no fallback. It is a
-// pre-zq3 helper: no live Endpoint calls it yet (EW2 wires it), and the live
+// dependency of the optional Endpoint version gate. The default
 // 1.0 greeting is unchanged.
 package compat
 
