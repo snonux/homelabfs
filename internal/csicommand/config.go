@@ -42,10 +42,11 @@ type nodesFile struct {
 
 // nodeEntry has either the one API of its host or one for each volume.
 type nodeEntry struct {
-	Node     string      `json:"node"`
-	Worker   string      `json:"worker"`
-	HostAPI  string      `json:"host_api,omitempty"`
-	HostAPIs []volumeAPI `json:"host_apis,omitempty"`
+	Node              string      `json:"node"`
+	Worker            string      `json:"worker"`
+	HostAPI           string      `json:"host_api,omitempty"`
+	HostAPIs          []volumeAPI `json:"host_apis,omitempty"`
+	DistinctServerCAs bool        `json:"distinct_server_cas,omitempty"`
 }
 
 type volumeAPI struct {
@@ -63,6 +64,9 @@ type hostAPI struct {
 func (n nodeEntry) host() (netip.Addr, error) {
 	if (n.HostAPI == "") == (len(n.HostAPIs) == 0) {
 		return netip.Addr{}, errors.New("it needs exactly one of host_api and host_apis")
+	}
+	if n.DistinctServerCAs && len(n.HostAPIs) < 2 {
+		return netip.Addr{}, errors.New("distinct_server_cas needs at least two host_apis")
 	}
 	if n.HostAPI != "" {
 		p, err := parseHost(n.HostAPI)
@@ -231,10 +235,12 @@ func parseHost(text string) (netip.AddrPort, error) {
 }
 
 // These arguments can be left out: then there are no metrics, and kubelet is in its
-// default place. Of the two for the host's API there is exactly one.
+// default place. Server CA separation is opt-in. Of the two arguments for
+// the host's API there is exactly one.
 const (
 	hostArg        = "host-api"
 	hostsArg       = "host-apis"
+	distinctArg    = "distinct-server-cas"
 	metricsArg     = "metrics-dir"
 	kubeletArg     = "kubelet-dir"
 	defaultKubelet = "/var/lib/kubelet"
@@ -255,7 +261,7 @@ func parseArgs(args []string, names ...string) (map[string]string, error) {
 		out[name] = value
 	}
 	for _, name := range names {
-		if out[name] == "" && !slices.Contains([]string{metricsArg, kubeletArg, hostArg, hostsArg}, name) {
+		if out[name] == "" && !slices.Contains([]string{metricsArg, kubeletArg, hostArg, hostsArg, distinctArg}, name) {
 			return nil, fmt.Errorf("--%s is missing", name)
 		}
 	}
@@ -315,15 +321,16 @@ func parseLaunch(args []string) (c launchConfig, err error) {
 }
 
 type nodeConfig struct {
-	socket      string
-	cluster     csirecord.ID
-	worker      string
-	host        netip.AddrPort // of the one API; not valid if there are several
-	apis        []hostAPI      // several, one for each volume
-	credentials string
-	state       string
-	kubelet     string // kubelet's root directory
-	metrics     string // empty: none
+	socket            string
+	cluster           csirecord.ID
+	worker            string
+	host              netip.AddrPort // of the one API; not valid if there are several
+	apis              []hostAPI      // several, one for each volume
+	distinctServerCAs bool
+	credentials       string
+	state             string
+	kubelet           string // kubelet's root directory
+	metrics           string // empty: none
 }
 
 // address is the host's, whose exports are mounted.
@@ -360,7 +367,7 @@ func (c *nodeConfig) parseHosts(one, several string) (err error) {
 }
 
 func parseNode(args []string) (c nodeConfig, err error) {
-	a, err := parseArgs(args, "endpoint", "cluster", "worker", hostArg, hostsArg, "credentials", "state", metricsArg, kubeletArg)
+	a, err := parseArgs(args, "endpoint", "cluster", "worker", hostArg, hostsArg, distinctArg, "credentials", "state", metricsArg, kubeletArg)
 	if err != nil {
 		return c, err
 	}
@@ -376,6 +383,12 @@ func parseNode(args []string) (c nodeConfig, err error) {
 	}
 	if err := c.parseHosts(a[hostArg], a[hostsArg]); err != nil {
 		return c, err
+	}
+	if v, ok := a[distinctArg]; ok {
+		if v != "true" || len(c.apis) < 2 {
+			return c, fmt.Errorf("--%s requires true and at least two host APIs", distinctArg)
+		}
+		c.distinctServerCAs = true
 	}
 	if err := errors.Join(checkPath("credentials", c.credentials), checkPath("state", c.state), checkPath(kubeletArg, c.kubelet)); err != nil {
 		return c, err

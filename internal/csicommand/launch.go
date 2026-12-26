@@ -93,6 +93,9 @@ func nodeArgv(binary string, cluster csirecord.ID, n nodeEntry, metrics, kubelet
 		"--endpoint=unix://" + cmp.Or(kubelet, defaultKubelet) + "/plugins/" + csidriver.DriverName + "/csi.sock",
 		"--cluster=" + cluster.String(), "--worker=" + n.Worker, hostArgument(n),
 		"--credentials=/etc/homelabfs-csi", "--state=/var/lib/homelabfs-csi"}
+	if n.DistinctServerCAs {
+		argv = append(argv, "--"+distinctArg+"=true")
+	}
 	if metrics != "" {
 		argv = append(argv, "--"+metricsArg+"="+metrics)
 	}
