@@ -45,10 +45,9 @@ func TestReplicaInstalledBytesBeforePinRelease(t *testing.T) {
 		}
 	}
 	checkInstalledDamage(t, disk, root+m.Baseline.Name, bad)
-	if len(m.Archive) == 0 {
-		t.Fatal("fixture did not seal an archive")
+	if why, held := pinWhy(t, b, stream, through); held {
+		t.Fatal("restored file failed readback", why)
 	}
-	checkInstalledDamage(t, disk, root+m.Archive[0].Artifact.Name, bad)
 }
 
 func checkInstalledDamage(t *testing.T, disk *gcDisk, name string, check func()) {

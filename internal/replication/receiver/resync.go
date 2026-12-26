@@ -520,8 +520,8 @@ func (r *Receiver) pointsTo(ctx context.Context, d record.Hash) (bool, error) {
 	return root != nil && root.d == d, err
 }
 
-// readPointer loads the root pointer and the manifest it names; nil when no
-// pointer was ever published. It makes the pointer durable first: an install
+// readPointer loads the root pointer and checks the files it names. It
+// returns nil when no pointer was ever published. It makes the pointer durable first: an install
 // that ended before the sync of the directory left one that a power cut takes
 // back to the older root, after this one was reported as installed.
 func (r *Receiver) readPointer(ctx context.Context) (*installedRoot, error) {
@@ -543,6 +543,9 @@ func (r *Receiver) readPointer(ctx context.Context) (*installedRoot, error) {
 	}
 	m, err := r.readManifest(ctx, d)
 	if err != nil {
+		return nil, err
+	}
+	if err := verifyInstalledFiles(ctx, r.cfg.Backend, r.installDir(d), m); err != nil {
 		return nil, err
 	}
 	root := &installedRoot{d: d, policy: policy, cuts: map[record.OriginStream]record.SourceCut{}}
@@ -568,7 +571,7 @@ func (r *Receiver) readManifest(ctx context.Context, d record.Hash) (record.Clos
 	return m, nil
 }
 
-// InstalledCheckpoint returns the D the root pointer names, if any. Nothing
+// InstalledCheckpoint returns D only after reading back its files. Nothing
 // of a stage is visible here before its pointer is published.
 func (r *Receiver) InstalledCheckpoint(ctx context.Context) (record.Hash, bool, error) {
 	root, err := r.readPointer(ctx)
@@ -688,6 +691,9 @@ func verifyWhole(ctx context.Context, b segment.Backend, name string, a record.A
 	var off int64
 	for {
 		n, err := f.ReadAt(ctx, buf, off)
+		if uint64(n) > a.Length-uint64(off) {
+			return fmt.Errorf("receiver: install root %s exceeds declared size: %w", name, ErrStagingBlocked)
+		}
 		h.Write(buf[:n])
 		off += int64(n)
 		if errors.Is(err, io.EOF) || (err == nil && n == 0) {

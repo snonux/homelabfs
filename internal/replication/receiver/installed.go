@@ -8,9 +8,25 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/segment"
 )
 
+// verifyInstalledFiles checks the assembled files in the root. A manifest
+// and even a whole stage do not prove that these copies are still readable.
+// This proves local byte identity only, not a contiguous archive chain.
+func verifyInstalledFiles(ctx context.Context, b segment.Backend, dir string, m record.ClosureCheckpoint) error {
+	refs, err := stageArtifacts(m)
+	if err != nil {
+		return err
+	}
+	for _, a := range refs {
+		if err := verifyWhole(ctx, b, dir+"/"+a.Name, a); err != nil {
+			return fmt.Errorf("receiver: installed artifact %q: %w", a.Name, err)
+		}
+	}
+	return nil
+}
+
 // InstalledCuts returns what the gated root pointer of a's volume covers of
 // each stream, as it is on the disk of b. Nothing if no pointer was published.
-// A pointer or manifest that cannot be read whole is an error.
+// An unreadable pointer, manifest, baseline or archive is an error.
 func InstalledCuts(ctx context.Context, b segment.Backend, a record.NormalAuthority) ([]record.SourceCut, error) {
 	if len(a.Volumes) != 1 {
 		return nil, fmt.Errorf("receiver: installed cuts of %d volumes, not one", len(a.Volumes))
