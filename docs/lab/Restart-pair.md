@@ -63,13 +63,17 @@ does not exist ("no such pool available"). Seen on 15.1 on 2026-12-26. That is t
 | M2 | A writer with `fsync` after each record and one without; `kill`; both go on for some seconds; new mount; read back with O_DIRECT |
 | M3 | The same with a loop of `O_EXCL`, `O_CREAT` and `mkdir` |
 | M4 | 20 times: `kill`, `umount` at once, SIGHUP, mount. Then once more, where the stage is given back **before** SIGHUP: the alarm must end there too |
-| M4a | `kill`, SIGUSR1 while `starting`; a new call; SIGHUP |
+| M4a | `kill`; the new daemon gets SIGSTOP, so that it cannot serve before the supervisor has SIGUSR1, then SIGCONT; a new call; SIGHUP |
 | M5 | `kill` twice without SIGHUP; a new call; SIGHUP |
 | M6 | `b` is written while `a` is killed and its new daemon held for 60 s with SIGSTOP; once with a small writer on `a`, once with 16 MiB of dirty pages |
 | M7 | `kill`, the new daemon held until the supervisor ends it; what the writer got; `umount`; SIGHUP; new mount; what was synced before is read back |
-| M8 | The same with a writer of dirty pages, and Rocky reboots inside the gap (`systemctl reboot`). Afterwards the new boot mounts and reads, and gives back the old boot's stage |
+| M8 | The same with a writer of dirty pages, and Rocky is told to reboot inside the gap (`systemctl reboot`). Afterwards the new boot mounts and reads, and gives back the old boot's stage |
 
-A held daemon stands in for one that hangs: it lives, and neither serves nor ends by SIGQUIT. The supervisor ends it by SIGKILL.
+A held daemon stands in for one that hangs: it lives, and neither serves nor ends by SIGQUIT. The supervisor ends it by SIGKILL. It is held before it
+can serve, however fast the machine is: the script looks for it without a pause. If it was too late all the same, the run stops and says so.
+
+**In M8 Rocky does not end before the export answers.** A process that waits for the pages of a hard mount cannot be killed, and systemd waits for it without a limit
+("A stop job is running for Session ..."). Up to about 190 s of that are right; do not help it. Then the calls get `EIO` and Rocky goes on.
 
 **No watchdog runs**, unlike in the sheet for f3: nothing else uses these VMs, and every turn has a limit of its own.
 
@@ -96,7 +100,7 @@ and that every byte is there. What is read back must be as many records as were 
 | M4a | It never served; no daemon; `refused` and SIGUSR1 in `killed.json`; a new call gets `EIO` |
 | M5 | The second kill gets no restart: no third daemon, `refused`; a new call gets `EIO` |
 | M6 | Two gaps of 60 s or more that end with a daemon that serves. No writer on `a` or `b` got an error; all records are right. No call on `b` took 60 s: it did not stand still with `a`. Its slowest `fsync` is recorded |
-| M7 | INCONCLUSIVE, if IO came within 190 s of the kill, the writer got `EIO` and nothing else, and ended. What it had synced is there. Else FAIL |
+| M7 | INCONCLUSIVE, if IO came within 190 s of the kill, the state names the deadline and `killed.json` says "it was never ready"; the writer got `EIO` and nothing else, and ended. What it had synced is there. Else FAIL |
 | M8 | Rocky was asked inside the gap and booted again by itself; IO came within 190 s; the writer wrote until the kill, and what it had synced is there. Whether Rocky was up again before the IO is recorded |
 
 ## Before the run
