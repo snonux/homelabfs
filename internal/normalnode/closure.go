@@ -41,6 +41,7 @@ type closure struct {
 	answers        *admission.Lease // the memory of published (client_ledger.go), or nil
 	verifier       *verify.Verifier
 	serial         *SerialStream
+	firstReceipt   *record.NormalRef // first seal after successful readback, under serial.Sequence
 	issued         *sequencer.Issued // where the right of A counts the grants, or nil (takeGate)
 	published      *PublishedLog
 	machine        *sequencer.Machine

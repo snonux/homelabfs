@@ -28,6 +28,16 @@ type serialExclusion struct {
 // and readback. A later failure may leave a durable seal. There is no
 // retry past such a seal here, and no installation or release.
 func (c *closure) firstSerialSeal(ctx context.Context, x serialExclusion, s recovery.Submission, at record.Time) (recovery.Sealed, error) {
+	return c.serialSeal(ctx, x, s, at, false)
+}
+
+// replayFirstSerialSeal answers a lost successful reply under the same
+// lifetime lock. It never writes a seal or recovers an uncertain append.
+func (c *closure) replayFirstSerialSeal(ctx context.Context, x serialExclusion, s recovery.Submission) (recovery.Sealed, error) {
+	return c.serialSeal(ctx, x, s, record.Time{}, true)
+}
+
+func (c *closure) serialSeal(ctx context.Context, x serialExclusion, s recovery.Submission, at record.Time, replay bool) (recovery.Sealed, error) {
 	wait := recovery.Sealed{Hold: recovery.Waiting, Reason: recovery.ReasonSequencer}
 	hash, err := record.NormalAuthorityHash(x.authority)
 	if err != nil || c.hash != hash || x.old != s.Old || x.successor != s.Successor || x.attempt != s.Attempt || x.exclusion != s.Exclusion {
@@ -44,6 +54,10 @@ func (c *closure) firstSerialSeal(ctx context.Context, x serialExclusion, s reco
 	err = c.serial.Sequence(ctx, func(ctx context.Context) error {
 		h, err := c.firstHistory(ctx, j, x)
 		if err != nil {
+			return err
+		}
+		if replay {
+			reply, err = c.replayTip(ctx, h, s)
 			return err
 		}
 		decision := h.Reconcile(s)
@@ -154,6 +168,45 @@ func (c *closure) writeFirstSeal(ctx context.Context, j *SharedJournal, h recove
 	}
 	if err := ctx.Err(); err != nil {
 		return empty, err
+	}
+	c.firstReceipt = &ref
+	return recovery.Sealed{Hold: recovery.Running, Seal: raw, Durable: true, Resend: d.Resend}, nil
+}
+
+// Only the synced tip previously read back by this closure is eligible.
+// Rebuild the decision from the prefix before it, using today's issued
+// and visible frontiers. The original observation time is part of the bytes.
+func (c *closure) replayTip(ctx context.Context, h recovery.SerialHistory, s recovery.Submission) (recovery.Sealed, error) {
+	wait := recovery.Sealed{Hold: recovery.Waiting, Reason: recovery.ReasonSequencer}
+	n := len(h.Frames)
+	if c.firstReceipt == nil || n == 0 || h.Frames[n-1].Ref != *c.firstReceipt {
+		return wait, nil
+	}
+	tip := h.Frames[n-1]
+	stored, err := record.DecodeNormal(tip.Raw)
+	if err != nil {
+		return wait, err
+	}
+	h.Frames = h.Frames[:n-1]
+	front := *h.Frontiers
+	front.Next--
+	h.Frontiers = &front
+	d := h.Reconcile(s)
+	if d.Hold != recovery.Running {
+		return recovery.Sealed{Hold: d.Hold, Reason: d.Reason}, nil
+	}
+	if !c.retainedHistory(h, s) {
+		return recovery.Sealed{Hold: recovery.Quarantined, Reason: "seal-retention"}, nil
+	}
+	raw, ref, err := recovery.SealFrame(d.Seal, h.Stream, front.Next, h.Authority.Sequencer, stored.Observed)
+	if err != nil {
+		return wait, err
+	}
+	if ref != tip.Ref || !bytes.Equal(raw, tip.Raw) {
+		return recovery.Sealed{Hold: recovery.Quarantined, Reason: "seal-replay"}, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return wait, err
 	}
 	return recovery.Sealed{Hold: recovery.Running, Seal: raw, Durable: true, Resend: d.Resend}, nil
 }

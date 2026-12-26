@@ -27,6 +27,7 @@ type sealPlanPeer struct {
 	a            *closure
 	proof        serialExclusion
 	synced       bool
+	loseReply    bool
 	report, seal []byte
 }
 
@@ -49,12 +50,18 @@ func (p *sealPlanPeer) confirm(ctx context.Context, want []recovery.ReportPrefix
 }
 
 func (p *sealPlanPeer) Reconcile(ctx context.Context, s recovery.Submission) (recovery.Sealed, error) {
+	if p.loseReply && p.report != nil && len(s.Reports) == 1 && bytes.Equal(s.Reports[0].Raw, p.report) {
+		return p.a.replayFirstSerialSeal(ctx, p.proof, s)
+	}
 	if !p.synced || len(s.Reports) != 1 || p.report != nil {
 		return recovery.Sealed{}, errors.New("unexpected submission")
 	}
 	p.report = bytes.Clone(s.Reports[0].Raw)
 	out, err := p.a.firstSerialSeal(ctx, p.proof, s, record.Time{})
 	p.seal = bytes.Clone(out.Seal)
+	if p.loseReply && out.Durable && err == nil {
+		return recovery.Sealed{}, errInjected
+	}
 	return out, err
 }
 
@@ -148,4 +155,24 @@ func (p *sealPlanPeer) checkPlan(t *testing.T, dir string) {
 			t.Errorf("%s = %s want %s", key, fields[key], want)
 		}
 	}
+}
+
+func TestSerialSealLostReply(t *testing.T) {
+	c, a, x, sub := firstSealInput(t, 9818)
+	n := sealPlanNode(t, &x)
+	p := &sealPlanPeer{disk: c.disks[roleC], stream: sub.Reports[0].Stream, a: a, proof: x, loseReply: true}
+	m := p.restart(t, n)
+	next := a.serial.Next()
+	run := func() (recovery.Status, error) {
+		return RunRecovery(t.Context(), func(record.Hash, recovery.Status) error { return nil }, a.hash, m)
+	}
+	status, err := run()
+	if !errors.Is(err, errInjected) || status.Phase != recovery.Reconciling || a.serial.Next() != next+1 {
+		t.Fatalf("first reply %+v %v", status, err)
+	}
+	status, err = run()
+	if err == nil || !strings.Contains(err.Error(), "unsupported restart intent") || status.Phase != recovery.Installing || status.Readiness().ServingReady || a.serial.Next() != next+1 {
+		t.Fatalf("replay %+v %v", status, err)
+	}
+	p.checkPlan(t, n.formation.control)
 }
