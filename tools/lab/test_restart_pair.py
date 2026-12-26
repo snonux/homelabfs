@@ -66,8 +66,8 @@ class World:
         return self.pid
 
     @staticmethod
-    def state(name, pid=0):
-        return 'STATE ' + json.dumps({'supervisor': name, **({'pid': pid} if pid else {})})
+    def state(name, pid=0, reason=''):
+        return 'STATE ' + json.dumps({'supervisor': name, **({'pid': pid} if pid else {}), **({'reason': reason} if reason else {})})
 
     def left(self, daemons):
         k = self.killed
@@ -90,11 +90,12 @@ class World:
             self.gap(self.held, settled)
             return ['READ settled ' + settled, self.state('serving', self.pid), *self.left(1)]
         if action == 'expire':
-            self.killed = {'verdict': 'refused', 'spent': True, 'reason': 'the restarted daemon did not serve within 2m0s of the kill'}
+            self.killed = {'verdict': 'refused', 'spent': True, 'reason': 'it was never ready'}
             settled = '%.3f' % (float(self.held) + 151)
             self.now = max(self.now, float(settled))
             self.gap(self.held, settled)
-            return ['READ settled ' + settled, self.state('refusing'), *self.left(0)]
+            why = 'the restarted daemon did not serve within 2m0s of the kill (ready: false); the daemon exited: signal: killed'
+            return ['READ settled ' + settled, self.state('refusing', reason=why), *self.left(0)]
         if action == 'fence':
             self.killed = {'verdict': 'refused', 'spent': True, 'reason': 'SIGUSR1 ended the automatic restart; the daemon exited'}
             return ['READ killed ' + self.after(1), self.state('starting', self.new_pid()), self.state('refusing'), *self.left(0)]
@@ -395,6 +396,8 @@ MUTATIONS += (
     ('m7', 'finish', 0, r'^SLOW 0 .*\n', '', 'no call of the writer waited'),
     ('m7', 'verify', 0, r'wrong 0', 'wrong 1', '1 are wrong'),
     ('m7', 'umount', 0, r'0\.30', '15.20', 'umount took'),
+    ('m7', 'expire', 0, r'did not serve within', 'x', 'did not serve in time'),
+    ('m7', 'expire', 0, r'it was never ready', 'x', 'killed.json is not'),
     ('m7', 'finish', 0, r'^ERROR EIO', 'ERROR ESTALE', 'not EIO'),
     ('m7', 'finish', 0, r'^ERROR .*\n', '', 'not EIO'),
     ('m8', 'back', 0, r'^READ next_boot \d+', 'READ next_boot 5', 'not booted'),

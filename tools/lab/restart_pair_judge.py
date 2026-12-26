@@ -502,7 +502,10 @@ def expired(s, facts):
     facts.append('nobody answered for %.0f s' % gap)
     if gap > ENDED_S or x.said('serving') or not x.said('refusing'):
         yield '%s: it did not end with IO within %d s' % (x.label, ENDED_S)
-    yield from left(x, 0, 'refused', 1, 'did not serve within')
+    # The deadline is named in the state; killed.json has the first condition that was not met.
+    if not any('did not serve within' in state.get('reason', '') for state in x.said('refusing')):
+        yield '%s: the supervisor does not say that the new daemon did not serve in time' % x.label
+    yield from left(x, 0, 'refused', 1, 'it was never ready')
 
 
 def judge_m7(s, facts):
