@@ -306,15 +306,66 @@ class Findings(Seam):
         self.assertTrue(tw.alive(self.daemon_pid()))
         self.assertTrue((self.f3(VOL) / 'deadman.pid').exists(), 'the daemon serves, and there is no dead-man that could end it')
 
-    def test_after_a_lost_start_look_and_cleanup_find_the_way(self):
+    def prepare_lock_sample(self):
+        """Put mkdir in place before the dead-man's shell caches its path."""
+        mkdir = self.t / 'realbin/mkdir'
+        self.assertFalse(mkdir.exists())
+        staged = self.fake / 'mkdir'
+        staged.write_text('''#!/bin/sh
+case "$1" in
+    */canary/lock)
+        if [ -e "$FAKE/sample" ] && [ "$PPID" = "$(cat "${1%/lock}/deadman.pid" 2>/dev/null)" ]; then
+            if [ -f "$FAKE/unsigned" ]; then /bin/mkdir "$@" || exit 1; fi
+            echo "$PPID" >"$FAKE/at-lock"
+            left=300
+            while [ -e "$FAKE/sample" ] && [ "$left" -gt 0 ]; do
+                /bin/sleep 0.05
+                left=$((left - 1))
+            done
+            if [ "$left" -eq 0 ]; then : >"$FAKE/expired"; fi
+            if [ -f "$FAKE/unsigned" ]; then exit 0; fi
+        fi ;;
+esac
+exec /bin/mkdir "$@"
+''')
+        staged.chmod(0o755)
+        staged.rename(mkdir)
+
+    def sample_lock(self, unsigned):
+        """Pause the played dead-man before or just after mkdir, before lock_sign."""
+        if unsigned:
+            (self.fake / 'unsigned').touch()
+        sample = self.fake / 'sample'
+        sample.touch()
+        try:
+            mark = self.fake / 'at-lock'
+            self.until(lambda: mark.exists() and mark.read_text().strip() == str(self.deadman_pid()), 5, 'dead-man at mkdir')
+            self.assertEqual((self.f3(VOL) / 'lock').exists(), unsigned)
+            self.assertFalse((self.f3(VOL) / 'lock/pid').exists())
+            last = self.act('look').last
+            self.assertFalse((self.fake / 'expired').exists())
+            return last
+        finally:
+            sample.unlink()
+
+    def look_after_lost_start(self, unsigned, expected):
+        self.prepare_lock_sample()
         p = self.lost_start()
         self.assertRegex(p.stdout, r'Its dead-man runs \(DEADMAN runs PID %d\)' % self.deadman_pid())  # read from the host, not assumed
         (self.t / 'net-gone').unlink()
-        # Since F4 the lost start has its dead-man: the watcher is what is missing.
-        self.assertRegex(self.act('look').last, '^RESULT END IT look: the watcher does not run')
+        self.assertRegex(self.sample_lock(unsigned), expected)
         p = self.act('cleanup', '--apply')
         self.assertEqual((p.returncode, p.last[:19]), (1, 'RESULT KEPT cleanup'), p.stdout + p.stderr)
         self.assertFalse(tw.alive(self.daemon_pid()))
+
+    def test_after_a_lost_start_look_and_cleanup_find_the_way(self):
+        # Since F4 the lost start has its dead-man: the watcher is what is missing.
+        self.look_after_lost_start(False, '^RESULT END IT look: the watcher does not run')
+
+    def test_look_while_the_deadman_has_not_signed_its_lock(self):
+        self.look_after_lost_start(True, r"^RESULT END IT look: nobody guards \(GUARD nobody if this stays: "
+                                         r"the watcher does not run, and while the volume's lock is held by PID none "
+                                         r"the dead-man cannot look\)")
 
     def test_F6_one_ps_that_fails_does_not_end_a_healthy_canary(self):
         self.begun()
