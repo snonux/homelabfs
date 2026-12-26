@@ -95,6 +95,10 @@ func TestCl5AStartThatIsNotTheFirstMakesNoBirthRecord(t *testing.T) {
 				cl5Must(s.t, os.Remove(c.AllOriginAuthority))
 			}
 			cl5Must(s.t, os.RemoveAll(cl5Root(s, 2)), os.Mkdir(cl5Root(s, 2), 0o700))
+			// The node was killed before, so no note of the ends tells the next start that the journals are gone:
+			// with one the disk gets the trace (TestCl5TheEndsOfAllJournalsAreNotedAndCompared), and here the
+			// birth record alone has to refuse.
+			s.killed(2)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

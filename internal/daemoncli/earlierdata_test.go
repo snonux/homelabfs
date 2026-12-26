@@ -196,6 +196,9 @@ func TestNewAuthorityOverDataOnOne(t *testing.T) {
 					emptied(t, journal, "origin-v3", "replica-v3")
 				}
 			})
+			// The journals were emptied by hand: as after a kill, with no note of the ends (task cl5-traces, S1). With
+			// one the start writes the trace into the journal root, which is another test's matter (cl5_ends_test.go).
+			s.killed(test.holder)
 			before := s.journalFiles(test.holder)
 			s.start(retentionServeOptions)
 			s.install(0, 1)

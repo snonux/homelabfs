@@ -260,7 +260,7 @@ set aside, for good. It only [sends](#what-is-whole-is-sent) what is whole. The 
 `segment/origin_source_cut_own.go`):
 
 1. Stop replication on **every** node, and leave it stopped until step 4 is done. Never copy files into
-   `normal-journal`, from a snapshot either: a frame that was put back by hand hides that the disk lost it.
+   `normal-journal`, from a snapshot either: a frame that was put back by hand hides that the disk lost it (not if the node was stopped cleanly and a start or this tool looked while the frame was away: the note of the ends in `Checkpoints-W3-noted-disks.md`).
 2. On the node with the torn journal: `homelabfs journal-repair-tail --config FILE
    --disposable-validation`. It names the cut end and prints the exact
    `journal-witness` command. Run that on each other node and bring its output back.

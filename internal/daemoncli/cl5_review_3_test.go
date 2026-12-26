@@ -458,6 +458,7 @@ func TestRcl5cOlderBuilds(t *testing.T) {
 		t.Skip("HFS_CL5_OLD names no binary")
 	}
 	s, ofB, ofA := rcl5OldName(t)
+	s.killed() // as an older build leaves a disk: it writes no note of the ends, and refuses a control directory with one
 	s.rcl5Note(1, ofB, -1)
 	s.rcl5Copy(0, 1, ofA, 5)
 	clean, _ := s.witness(2, ofA, 6)

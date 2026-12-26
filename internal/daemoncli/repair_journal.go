@@ -35,11 +35,13 @@ Check first:
   - replication was stopped on every node before the first witness was made, and
     has not run on any of them since. A start of this node shows, one of another
     node does not: compare the times and starts above;
-  - no node's journal was set back to a snapshot (zfs rollback), alone or
-    together with its control directory, none is a copy made with zfs send, and
+  - no node's disk was set back in time or copied: no journal was set back to
+    a snapshot (zfs rollback), alone or together with its control directory,
+    none is a clone or a copy made with zfs send, no pool was rewound at its
+    import, no virtual machine's disk was set back or copied by its host, and
     no node was set up again under its old name. Such a disk knows of nothing,
     and its witness looks clean: look at the snapshots and the history of every
-    pool;
+    pool, and of the host below it;
   - the datasets do not have sync=disabled, and zpool status shows no errors;
   - every layer below keeps a flush (bhyve virtual disks: not verified);
   - a kill, a power cut or a full dataset explains the half frame;
@@ -58,10 +60,14 @@ journal for good, and no check here sees it, if:
      a part of the program saw it that writes no record (a takeover, a start
      that installs no authority, this command and journal-witness); or the
      record could not be written;
-  3. a node's disk was set back in time: its journal alone to a snapshot made
-     after the node's last start, or its journal and its control directory
-     together to any snapshot, or both are a copy on another host that keeps
-     file numbers and times (zfs send);
+  3. a node's disk was set back in time or is a copy, by any means that keeps
+     file numbers and times: a snapshot, a clone, zfs send, a pool rewound at
+     its import, or the disk of a virtual machine set back or copied by its
+     host. Its journal alone, if that is from after the node's last start and
+     the node was killed or lost power before it was set back (a clean stop
+     notes where the journals end, and that tells it); its journal and
+     control directory together, from any time. Often another node's copies
+     show it; not always;
   4. a node was set up again under its old name, with a new control directory
      and a new journal;
   5. all nodes failed at the same moment and the write was acknowledged from

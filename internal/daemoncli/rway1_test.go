@@ -114,9 +114,21 @@ func TestRway1LossOnTheOriginsDisk(t *testing.T) {
 }
 
 // The limit that the spec names: frame 5 is put back by hand before a daemon saw the loss. Then
-// nothing on any disk shows it, and frame 6 is set aside.
+// nothing on any disk shows it, and frame 6 is set aside. Since the note of the ends (task cl5-traces, S1)
+// that is so only if the node was killed: behind a clean stop the tool that looks while the frame is away makes
+// the trace, and putting the frame back does not take it away.
 func TestRway1PutBackByHand(t *testing.T) {
+	t.Run("after a kill", func(t *testing.T) { rway1PutBack(t, false) })
+	t.Run("after a clean stop", func(t *testing.T) { rway1PutBack(t, true) })
+}
+
+func rway1PutBack(t *testing.T, clean bool) {
 	s, b, _ := rway1(t)
+	if clean {
+		cl5Must(t, noteEnds(s.configs[0].ControlDir)) // rway1 wrote frame 6 by hand; the daemon that took it was stopped
+	} else {
+		s.killed(0)
+	}
 	name := s.framePath(0, "replica-v3", b, 5)
 	raw, err := os.ReadFile(name)
 	if err != nil {
@@ -129,8 +141,11 @@ func TestRway1PutBackByHand(t *testing.T) {
 	if err := os.WriteFile(name, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if planned, said := s.repair(b); !planned {
-		t.Fatalf("the limit is gone; correct the spec: %s", said)
+	if planned, said := s.repair(b); planned == clean {
+		t.Fatalf("after a clean stop %v, planned %v; correct the spec: %s", clean, planned, said)
+	}
+	if s.rcl6Trace(0) != clean {
+		t.Fatalf("after a clean stop %v, trace %v", clean, s.rcl6Trace(0))
 	}
 }
 

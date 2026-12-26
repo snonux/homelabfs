@@ -529,6 +529,7 @@ func TestRcl5bOlderBinaries(t *testing.T) {
 		t.Skip("HFS_CL5_OLD names no binary")
 	}
 	s, _, young, _ := rcl5Refilled(t)
+	s.killed() // as an older build leaves a disk: it writes no note of the ends, and refuses a control directory with one
 	run := func(binary string, m int, name string, args ...string) (string, error) {
 		if binary == "" {
 			return s.command(m, name, args...)
