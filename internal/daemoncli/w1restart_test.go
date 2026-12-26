@@ -2,7 +2,9 @@ package daemoncli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -338,6 +340,7 @@ func TestServeRestartOrderedExclusion(t *testing.T) {
 		if err := serve.node.Replication().Ready(); !errors.Is(err, normalnode.ErrNotReady) {
 			t.Errorf("gate opened: %v", err)
 		}
+		checkExclusionRecord(t, c.ControlDir, a, prev.Incarnation, serve.node.Identity().Incarnation, prev.Node)
 		prev = serve.node.Identity()
 		closeSolo(t, serve)
 	}
@@ -369,5 +372,34 @@ func TestRestartInventoryWaitsForExclusion(t *testing.T) {
 	defer closeSolo(t, service)
 	if st, known := service.node.Readiness().Status(a.Closure); !known || st.Reason != recovery.ReasonExclusion || st.Hold != recovery.Waiting || st.RecoveryReady {
 		t.Fatalf("missing exclusion hold on a fresh journal: %+v", st)
+	}
+}
+
+func checkExclusionRecord(t *testing.T, dir string, a record.NormalAuthority, prev, current, node fsapi.UUID) {
+	t.Helper()
+	name := filepath.Join(dir, "restart-excluding-v1-"+current.String()+"-"+a.Closure.String()+".json")
+	raw, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]string
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := record.NormalAuthorityHash(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"cluster": a.Cluster.String(), "node": node.String(), "previous": prev.String(), "successor": current.String(), "closure": a.Closure.String(), "authority": fmt.Sprintf("%x", hash[:]), "phase": "EXCLUDING", "format": "1"}
+	for key, value := range want {
+		if got[key] != value {
+			t.Errorf("%s = %q, want %q", key, got[key], value)
+		}
+	}
+	if _, err := fsapi.ParseUUID(got["attempt"]); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(want)+1 {
+		t.Fatalf("unexpected intent %s", raw)
 	}
 }
