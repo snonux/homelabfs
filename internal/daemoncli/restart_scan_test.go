@@ -102,3 +102,72 @@ func TestOrderedRestartScanRefusals(t *testing.T) {
 		t.Fatal("scanned current journal")
 	}
 }
+
+func TestOrderedRestartBudgets(t *testing.T) {
+	journal, dir, a, stream := scanJournal(t)
+	ctx := t.Context()
+	prev := record.Launch{Node: stream.Origin, Incarnation: uuidN(99)}
+	cfg := orderedRestart(journal, uuidN(7), segment.OriginLimits{})
+	name := filepath.Join(dir, segment.FrameName(1))
+	if err := os.WriteFile(name, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(name, 64<<20+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.Streams(ctx, a, prev); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.Disk.Scan(ctx, stream); !errors.Is(err, segment.ErrLimit) {
+		t.Fatalf("oversized %v", err)
+	}
+	for i := range 64 {
+		if err := os.Mkdir(filepath.Join(filepath.Dir(dir), uuidN(byte(101+i)).String()), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := cfg.Streams(ctx, a, prev); !errors.Is(err, segment.ErrLimit) {
+		t.Fatalf("too many %v", err)
+	}
+	if _, err := cfg.Disk.Scan(ctx, stream); err == nil {
+		t.Fatal("failed listing left a stream")
+	}
+}
+
+func TestOrderedRestartDetectsChangedRead(t *testing.T) {
+	journal, dir, _, stream := scanJournal(t)
+	ctx := t.Context()
+	file := segment.FrameName(1)
+	name := filepath.Join(dir, file)
+	if err := os.WriteFile(name, []byte("before"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	b := restartBudget{Backend: segment.ReadOnly(journal), entries: 1, bytes: 6, listed: make(map[string]*restartEntry)}
+	directory, err := b.OpenDir(ctx, segment.OriginDirectory(stream))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := directory.ReadDir(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := directory.Close(); err != nil {
+		t.Fatal(err)
+	}
+	read := func() error {
+		f, err := b.Open(ctx, filepath.Join(segment.OriginDirectory(stream), file), os.O_RDONLY, 0)
+		if err != nil {
+			return err
+		}
+		_, err = f.ReadAt(ctx, make([]byte, 6), 0)
+		return errors.Join(err, f.Close())
+	}
+	if err := read(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(name, []byte("after!"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := read(); !errors.Is(err, segment.ErrCorrupt) {
+		t.Fatalf("changed read %v", err)
+	}
+}
