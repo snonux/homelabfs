@@ -42,6 +42,12 @@ All three lines are rightly no launch of a fence target: `PLAYED` is only printe
 - **G2, small:** "the script refuses a lab host" is not true of the names `hfs-test0` to `hfs-test2`, the fence targets themselves, nor of a bare `rocky`: `guards()` lets them in. A guest stops there all the same, for FreeBSD has no
   `systemd-detect-virt`, and the lab's Rocky by its k3s. The cure: the names in `guards()`, after the freeze.
 
+**`f78af16f`: the list of the socket sites. Met; the verdict is meant for this commit.** Since `d7c69cc6` five files changed: two lists in tests, `quickset.py`, two docs. No tool, no program. Z1 may be met by the rehearsal on `d7c69cc6`;
+Z2 is the full suite on `f78af16f`; the day is planned and built from `f78af16f`. All six packages in `FIXED` have the tests it names, and both new ones pass.
+
+- **K1, small, no date:** the reason in the list, "with a path too long QEMU does not start", holds from 109 bytes. Tried with the real script and small VMs: up to 107 all works; at exactly 108 QEMU starts, and `off` ends with
+  `OSError: AF_UNIX path too long`, status 1. It is loud, `state` still answers and nothing is forced, but that VM must be shut down from inside. The cure: `on` refuses a `NAME.mon` of over 107 bytes.
+
 **R2, small:** the second try of `load` writes over the first one's output, to which the line "the sheet tries again (FILE)" points, and `summary.json` has one `PASS`. The run's own `driver.log` and
 journal keep the stop. **U1:** what a boot makes anew under another name (a pod's `veth`) would still end a good canary on f3 as "not as before": too strict, never too mild.
 
