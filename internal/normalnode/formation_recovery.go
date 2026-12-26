@@ -109,15 +109,19 @@ type abandonedRecord struct {
 	Precondition string        `json:"precondition"`
 }
 
+func (n *Node) committedBytes(m FormationManifest) ([]byte, error) {
+	h, err := m.Hash()
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(committedRecord{Scheme: formationScheme, Formation: m.Formation, Manifest: h, Member: n.repl.local})
+}
+
 // recordCommitted records committed.json for m before SERVING is reported.
 // A repeated commit finds the identical record and goes on; any other
 // record refuses.
 func (n *Node) recordCommitted(ctx context.Context, m FormationManifest) error {
-	h, err := m.Hash()
-	if err != nil {
-		return err
-	}
-	raw, err := json.Marshal(committedRecord{Scheme: formationScheme, Formation: m.Formation, Manifest: h, Member: n.repl.local})
+	raw, err := n.committedBytes(m)
 	if err != nil {
 		return err
 	}

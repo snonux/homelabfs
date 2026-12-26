@@ -278,9 +278,12 @@ all three replicas of one volume and match the activation registration.
    replace a record. A foreign or incomplete record stops the exchange.
 3. B and C vote over their normal sessions. A commits with both votes and
    sends its own vote. Every member needs all receipts and its required
-   live votes. Before local commit a new session requires another PREPARED
-   vote. Loss of a COMMITTED vote after a successful send can leave a
-   member waiting. Preserve partial formations. No automatic reformation.
+   live votes. A new session requires another PREPARED vote. After local
+   commit the same launches can repeat delivery if a session changes
+   or A reports a failed send. Each sender rechecks activation, its own
+   records and readiness. A needs all current PREPARED votes again.
+   Delivery never rewrites the decision or reports readiness again.
+   Preserve partial formations. No automatic reformation.
 4. Keep the port on a later launch. Omit the formation directory and use
    `--restart` only for the single pass below. A same-boot restart waits.
 

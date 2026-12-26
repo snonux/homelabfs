@@ -26,7 +26,9 @@ type firstFormation struct {
 	local     normalnode.FormationAttestation
 	commit    normalnode.FormationCommit
 	finished  bool
-	announced record.UUID
+	committed bool
+	sent      normalnode.FormationLinks
+	announced normalnode.FormationLinks
 }
 
 func checkFormationDir(c Config, o serveOptions) error {
@@ -77,10 +79,18 @@ func (s *replicationServe) beginFormation(ctx context.Context, newRoot bool) err
 // The dial loop owns the state. Check the activation again on each
 // advancing step. No replay of an uncertain disk write in this lifetime.
 func (f *firstFormation) step(ctx context.Context, s *replicationServe) {
-	if f.finished {
-		return
-	}
 	sessions := normalnode.RestartSessions{Node: s.node}
+	var links normalnode.FormationLinks
+	if f.finished {
+		if !f.committed {
+			return
+		}
+		current, ok := sessions.FormationLinks(f.commit.Manifest)
+		if !ok || current == f.sent {
+			return
+		}
+		links = current
+	}
 	a, h, ok := sessions.Candidate()
 	if !ok {
 		return
@@ -92,6 +102,14 @@ func (f *firstFormation) step(ctx context.Context, s *replicationServe) {
 				return
 			}
 		}
+	}
+	if f.committed {
+		if err := sessions.RepeatFormation(ctx, f.commit, links); err != nil {
+			s.report("repeat formation vote", record.UUID{}, err)
+			return
+		}
+		f.sent = links
+		return
 	}
 	done, err := f.advance(ctx, s.node, a)
 	if err != nil {
@@ -124,17 +142,38 @@ func (f *firstFormation) advance(ctx context.Context, n *normalnode.Node, a reco
 		}
 		f.commit.Receipts = receipts
 	}
-	if f.local.Member != a.Sequencer {
-		sent, err := f.announce(ctx, n, a.Sequencer)
-		if !sent || err != nil {
+	sessions := normalnode.RestartSessions{Node: n}
+	links, ok := sessions.FormationLinks(f.commit.Manifest)
+	if !ok {
+		return false, nil
+	}
+	if f.local.Member != a.Sequencer && f.announced != links {
+		if err := n.FormationAnnounce(ctx); err != nil {
+			if current, ok := sessions.FormationLinks(f.commit.Manifest); !ok || current != links ||
+				errors.Is(err, normalnode.ErrNotReady) || errors.Is(err, net.ErrClosed) {
+				return false, nil
+			}
 			return false, err
 		}
+		f.announced = links
 	}
-	err := n.FormationCommit(ctx, f.commit)
-	if errors.Is(err, normalnode.ErrNotFormable) || errors.Is(err, normalnode.ErrCommittedNotSent) {
+	return f.finish(ctx, n, links)
+}
+
+func (f *firstFormation) finish(ctx context.Context, n *normalnode.Node, links normalnode.FormationLinks) (bool, error) {
+	err := (normalnode.RestartSessions{Node: n}).CommitFormation(ctx, f.commit, links)
+	switch {
+	case err == nil:
+		f.sent = links
+	case errors.Is(err, normalnode.ErrCommittedNotSent):
+		// Commit succeeded. Retry delivery without reporting SERVING again.
+	case errors.Is(err, normalnode.ErrNotFormable), errors.Is(err, normalnode.ErrNotReady):
 		return false, nil // votes can still be in flight
+	default:
+		return false, err
 	}
-	return err == nil, err
+	f.committed = true
+	return true, nil
 }
 
 func (f *firstFormation) prepare(ctx context.Context, n *normalnode.Node, a record.NormalAuthority) error {
@@ -246,25 +285,4 @@ func (f *firstFormation) read(ctx context.Context, name string) (_ []byte, retEr
 		return nil, errors.New("formation record changed during read")
 	}
 	return raw[:n], nil
-}
-
-// A changed control session loses its PREPARED vote. Before local commit,
-// send the same checked vote on that new session. Never rewrite a record.
-func (f *firstFormation) announce(ctx context.Context, n *normalnode.Node, a record.Launch) (bool, error) {
-	r := n.Replication()
-	id, ok := r.SessionWith(a.Node)
-	if !ok || !r.SessionReady(id) {
-		return false, nil
-	}
-	if f.announced == id {
-		return true, nil
-	}
-	if err := n.FormationAnnounce(ctx); err != nil {
-		if errors.Is(err, normalnode.ErrNotReady) || errors.Is(err, net.ErrClosed) || !r.SessionReady(id) {
-			return false, nil
-		}
-		return false, err
-	}
-	f.announced = id
-	return true, nil
 }

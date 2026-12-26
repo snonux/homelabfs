@@ -289,6 +289,10 @@ func (n *Node) FormationAnnounce(ctx context.Context) error {
 // never evidence of formation, only the proof that this member may have
 // served, which refuses a recovery (FormationAbandon).
 func (n *Node) FormationCommit(ctx context.Context, c FormationCommit) error {
+	return n.commitFormation(ctx, c, nil)
+}
+
+func (n *Node) commitFormation(ctx context.Context, c FormationCommit, links *FormationLinks) error {
 	n.formationMu.Lock()
 	defer n.formationMu.Unlock()
 	authority, hash, err := n.installedForFormation()
@@ -307,6 +311,11 @@ func (n *Node) FormationCommit(ctx context.Context, c FormationCommit) error {
 	if err == nil {
 		err = n.authenticated(authority, hash, c.Manifest)
 	}
+	if err == nil && links != nil {
+		if current, ok := (RestartSessions{Node: n}).FormationLinks(c.Manifest); !ok || current != *links {
+			return ErrNotReady
+		}
+	}
 	if err == nil {
 		err = n.recordCommitted(ctx, c.Manifest)
 	}
@@ -320,16 +329,25 @@ func (n *Node) FormationCommit(ctx context.Context, c FormationCommit) error {
 	if n.repl.local != authority.Sequencer {
 		return nil
 	}
-	var errs []error
-	for _, member := range c.Manifest.Members {
-		if member != n.repl.local {
-			errs = append(errs, n.sendVote(ctx, member, c.Manifest, record.FormationCommitted))
-		}
+	if links != nil {
+		err = links.deliver(ctx, n, c.Manifest, authority.Sequencer)
+	} else {
+		err = n.broadcastCommitted(ctx, c.Manifest)
 	}
-	if err := errors.Join(errs...); err != nil {
+	if err != nil {
 		return fmt.Errorf("%w: %w", ErrCommittedNotSent, err)
 	}
 	return nil
+}
+
+func (n *Node) broadcastCommitted(ctx context.Context, m FormationManifest) error {
+	var errs []error
+	for _, member := range m.Members {
+		if member != n.repl.local {
+			errs = append(errs, n.sendVote(ctx, member, m, record.FormationCommitted))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // authenticated checks the votes this lifetime holds on its bound sessions
