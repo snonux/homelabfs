@@ -143,6 +143,13 @@ is refused and the best verdict is `INCONCLUSIVE`; the sheet says so, only in se
    are INTERRUPTED; a run without its end line, and one of another boot, are INTERRUPTED. P1 and P2 are the exceptions.
 5. **Real hosts:** another address, `HostName`, a jump and the lab's names are refused at every call. B1, H1, H2 are the exceptions.
 
+6. **The sheet**, word by word and through F1 to F3 and section 12: S1 and R1 are what I found. The way back after a failed smoke was
+   gone through on the real VMs, with a driver killed in the middle: each refusal named the right next command.
+7. **Time and room of the 24 hours**, from the real runs. The history: smoke 956 operations; with 16 a round and 28 with a check a day comes to about 6,000 to
+   7,000 of 16,384, under the read-only limit of 13,107. The daemon's memory: 200 to 231 MB after 1,000 operations, limit 512 MiB; **how it grows
+   over a day I have not seen: read `rss_bytes` at T0 + 6 h.** The laptop: 120 MB for a run (43 MB is the program), under 5 MB more for a day's clocks and
+   looks; each VM's disk grew by less than 0.2 GB. Time: up to T0 about 15 to 60 min, then 24:02 h, then half an hour: 25 to 26 h, as the page says.
+
 ## The real run
 
 Two QEMU VMs in a container without KVM (loopback only), FreeBSD 15.1 and Rocky 9.9, set up by the page; a stand-in for
