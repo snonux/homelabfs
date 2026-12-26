@@ -482,7 +482,7 @@ Proof
     trim of a copy needs (F6; a stall, no loss). Going back to no key after a trim.
 15. A lab run with disposable volumes, a real disk and a real crash.
 
-16. **F7: done for copies.** A node that was killed between making a directory of a
+16. **F7: done for copies.** A node stopped between making a directory of a
     copy and syncing its name found the directory after the restart and did not
     sync it. A power cut could then take a confirmed copy away. `mkdirAll` of the
     receiver now syncs every parent (`TestConfirmedCopySurvivesKillBeforeDirectorySync`).
@@ -497,8 +497,8 @@ Proof
       `placement/handoff/store.go`: logs), `ensureObjectsDir`
       (`emergency/registry/vfsstore.go`), and `DirPreserver.Preserve`
       (`recovery/loss/preserve.go`), which takes a tree already moved as durable;
-    - used by formation today: `mkdirs` (`normalnode/formation_store.go`).
 
+    Formation now syncs both parents on reuse (`TestFormationSyncsExistingParents`).
     Own journals, the spool, the reclaim intents, the closure store's archives and
     the promises sync every time. `openJournalRoot` syncs nothing itself; the node's
     start syncs the control directory before the first frame.

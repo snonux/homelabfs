@@ -114,17 +114,14 @@ func (f *formationStore) write(ctx context.Context, name string, raw []byte) err
 }
 
 // mkdirs creates formation-v1 and formation-v1/<cluster> 0700 when absent
-// and syncs each parent.
+// and syncs each parent even if a previous attempt left the directory there
+// without making its name durable.
 func (f *formationStore) mkdirs(syncParent func(string) error) error {
 	for _, dir := range []string{filepath.Dir(f.dir), f.dir} {
-		err := os.Mkdir(dir, 0o700)
-		if errors.Is(err, os.ErrExist) {
-			continue
+		if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("formation record: %w", err)
 		}
-		if err == nil {
-			err = syncParent(filepath.Dir(dir))
-		}
-		if err != nil {
+		if err := syncParent(filepath.Dir(dir)); err != nil {
 			return fmt.Errorf("formation record: %w", err)
 		}
 	}
