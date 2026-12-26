@@ -55,6 +55,7 @@ column.
 | [7. Which cuts count](Transactions/07-one-order-visible-cuts.md) | A's published log, the marks of a cut, power cuts, a view that stays reserved, its tests, the conditions of the reviews of 4d-4d, 4d-4e and 4d-4f, of which N1, V1 and T1 are open (r15 slices 4d-4e and 4d-4f) | new |
 | [8. B's ordinary role for A's own writes](Transactions/08-one-order-own-writes.md) | what B takes of an own write of A and answers, one order with the phase role, what the role outlives, power cuts, the cut into three parts (r15 slice 4d-4g) | new |
 | [9. The recovery over a write of A's own](Transactions/09-one-order-own-writes-recovery.md) | text only: how a successor decides an own slot of A, a seal as one cut of B (Q1), who keeps B's copy of a released slot (P3) |
+| [10. The recovery of a mixed chain](Transactions/10-one-order-mixed-chain.md) | text only: how a successor decides an ordinary slot of another origin, the successor's view and one baseline, what a checkpoint of a chain with phase slots carries, and the steps of slice 5 |
 
 ## Section map
 

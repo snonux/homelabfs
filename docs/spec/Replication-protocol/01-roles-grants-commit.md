@@ -262,7 +262,17 @@ section).
 
 **Decision 2 (G-13): A creates and installs the grant before sending it, and
 makes it durable asynchronously.** Decided 2026-12-12 under the owner's
-delegation; the owner may override. The options were:
+delegation; the owner may override.
+
+**Overridden 2026-12-26 (owner, by the standing rule to take the safest
+default): option (a) stands.** A grant and its certificate are durable in A's
+stream before they are sent, as `sequencer.StreamAllocator` does it. The
+reason is H1 of the review of
+[Transactions, part 10](../Transactions/10-one-order-mixed-chain.md): a
+successor decides a slot whose origin's disk is gone by A's certificate, which
+is sound only if A's journal has every grant and certificate that led to an
+answer. What follows about (b) is kept as the record of the earlier decision
+and is not the rule. The options were:
 
 - *(a) A appends and syncs the grant frame in its own stream before sending it.*
   A's disk then holds a durable issued-grant frontier. But this adds an A fsync
