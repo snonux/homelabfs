@@ -120,3 +120,34 @@ func reviewArchivePair(t *testing.T, v closure.View, s closure.Stream) (reviewAr
 	}
 	return out[0], out[1]
 }
+
+// Both streams are listed. The archive is genuine and either source range
+// can accommodate it. Only the identity in the archive distinguishes them.
+func TestReviewMixedArchiveOtherListedStream(t *testing.T) {
+	w := mixedWorld(t)
+	v := mixedView(t, w)
+	r, in := mixedRecover(t, w)
+	var src, other closure.Stream
+	for _, s := range v.Streams {
+		switch {
+		case len(s.Frames) >= 5 && len(src.Frames) == 0:
+			src = s
+		case len(s.Frames) >= 2:
+			other = s
+		}
+	}
+	if len(src.Frames) < 5 || len(other.Frames) < 2 {
+		t.Fatal("need two nonempty streams")
+	}
+	src.Frames = src.Frames[:5]
+	first, _ := reviewArchivePair(t, v, src)
+	first.ref.Stream = other.Stream
+	in.Checkpoint = reviewArchiveCapture(t, v, r, first.ref)
+	if _, err := Recover(in); err != nil {
+		t.Fatalf("metadata only: %v", err)
+	}
+	in.Archives = map[record.ArtifactRef][]byte{first.ref.Artifact: first.data}
+	if _, err := Recover(in); !errors.Is(err, ErrContradiction) {
+		t.Fatalf("different stream at same range: %v", err)
+	}
+}
