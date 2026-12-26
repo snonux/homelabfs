@@ -186,7 +186,7 @@ func (c *lineage) stale() error {
 	for _, of := range c.certificates {
 		for _, x := range of {
 			if serial := x.selection.Slot.Serial; c.endsAt != nil && serial > *c.endsAt {
-				return fmt.Errorf("%w: A has a certificate for serial %d, behind the place where an earlier recovery ended this authority (serial %d), and its successor began without that slot", ErrContradiction, serial, *c.endsAt)
+				return fmt.Errorf("%w: A has a certificate for serial %d, behind the place where an earlier recovery ended this authority (serial %d), and its successor began without that slot. The way on is the evidence of that recovery: hand in the disks as they were then", ErrContradiction, serial, *c.endsAt)
 			}
 		}
 	}
@@ -202,7 +202,8 @@ func (c *lineage) stale() error {
 //   - A cut that goes on behind the place, with a session, a transaction, a write of A's
 //     own or any other chosen slot (P1 of the review of O1 to O3): the first recovery saw
 //     older disks, and its successor began without those slots. That is a contradiction,
-//     and no later disk mends it. An ordinary write of another origin behind the place
+//     and no later disk mends it; the refusal names the way on, the evidence of the
+//     first recovery (R1 of the review of 5b1). An ordinary write of another origin behind the place
 //     does not get here: its choice decides nothing, see ended.
 func (c *lineage) reaches() error {
 	switch {
@@ -211,7 +212,7 @@ func (c *lineage) reaches() error {
 	case c.last() < *c.endsAt:
 		return fmt.Errorf("%w: the journals reach serial %d, and an earlier recovery ended this authority at serial %d: a disk is in an older state than then, A's above all. Hand in the disks as they were then", ErrWaiting, c.last(), *c.endsAt)
 	case c.last() > *c.endsAt:
-		return fmt.Errorf("%w: the journals have chosen slots up to serial %d, behind the place where an earlier recovery ended this authority (serial %d): its successor began without them", ErrContradiction, c.last(), *c.endsAt)
+		return fmt.Errorf("%w: the journals have chosen slots up to serial %d, behind the place where an earlier recovery ended this authority (serial %d): its successor began without them. The way on is the evidence of that recovery: hand in the disks as they were then", ErrContradiction, c.last(), *c.endsAt)
 	}
 	return nil
 }
