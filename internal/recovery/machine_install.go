@@ -119,24 +119,27 @@ func (m *Machine) checkSeal(raw []byte, old record.Launch) (sealed, string) {
 	switch {
 	case !ok || rec.Creator != m.authority.Sequencer:
 		return sealed{}, "seal-creator"
+	// Discovery verified the canonical authority. Its first member
+	// has the lowest volume UUID and holds A's seal (G-10).
+	case len(m.authority.Volumes) == 0 || rec.Stream.Volume != m.authority.Volumes[0].Volume || !inventoryVolume(m.authority, rec.Stream):
+		return sealed{}, "seal-stream"
 	case p.Old != old || p.Successor != m.cfg.Successor || p.Attempt != m.cfg.Attempt || p.Authority != m.hash || p.Exclusion != m.exclusion:
 		return sealed{}, "seal-identity"
 	}
 	var want []record.NormalRef
-	torn := map[record.TornTail]bool{}
+	var torn []record.TornTail
 	for _, r := range m.reports[old] {
 		want = append(want, r.Ref)
 		if r.Payload.Torn != nil {
-			torn[*r.Payload.Torn] = true
+			torn = append(torn, *r.Payload.Torn)
 		}
 	}
 	if !slices.Equal(p.Reports, sortedRefs(want)) {
 		return sealed{}, "seal-reports"
 	}
-	for _, t := range p.Torn {
-		if !torn[t] {
-			return sealed{}, "seal-torn"
-		}
+	slices.SortFunc(torn, compareTorn)
+	if !slices.Equal(p.Torn, torn) {
+		return sealed{}, "seal-torn"
 	}
 	for _, g := range p.Unresolved {
 		if _, ok := m.fragment(g); !ok {

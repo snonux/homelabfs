@@ -399,6 +399,10 @@ Defaults (fail closed, smallest scope, feature deferred):
     The machine builds a complete report set before any submission.
     With ordered launches it submits newest launch first across streams.
     Journal positions on different streams cannot order two lifetimes.
+    Before INSTALLING the restart machine checks each returned seal
+    against A and the discovered history of the lowest volume UUID
+    (G-10). Every reported partial tail must be present exactly. The
+    daemon still has no source of durable seal replies.
     The scanner takes the listed streams once each in order. It requires
     immutable, private, complete histories from frame one, without anchors.
     It verifies seals and frame identities, checks repeat reads against
