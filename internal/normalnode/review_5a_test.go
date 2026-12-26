@@ -164,13 +164,20 @@ func TestLook5aAnOlderDiskOfAWithoutTheOriginsDisk(t *testing.T) {
 			t.Fatalf("%s: the recovery reads nothing although C's disk has the write", x.name)
 		case got == "nothing":
 			lost++
-			t.Logf("O1: %s: the recovery reads nothing of a write that C's client was answered for, and no error says so", x.name)
+			t.Errorf("O1: %s: the recovery reads nothing of a write that C's client was answered for, and no error says so", x.name)
+		case x.hideC && (got != "waits" || !strings.Contains(err.Error(), "A's certificates alone")):
+			// Turned round with the cure (5b0): without C's disk the recovery waits, by a name.
+			t.Errorf("%s: %s (%v), and not a wait that names why A's certificates are not enough", x.name, got, err)
 		default:
 			t.Logf("%s: %s (%v)", x.name, got, err)
 		}
 	}
 	if lost == 0 {
 		t.Log("O1 is cured: an older disk of A without C's disk is not read as a chain without the write")
+	}
+	// Certificates alone never let it go on: also with A's disk as it is.
+	if got, err := look5aRead(withoutC(in, c)); got != "waits" || !strings.Contains(err.Error(), "A's certificates alone") {
+		t.Fatalf("every disk as it is, C's disk not handed in: %s (%v)", got, err)
 	}
 }
 
@@ -294,11 +301,14 @@ func TestLook5aTheSealedDiskOfAJournalThatLostItsChoice(t *testing.T) {
 	t.Log(says)
 	switch lostChoice {
 	case "COMMIT":
-		t.Logf("O2: A older, C's journal without its choices, C's disk handed in: the recovery reads one COMMIT and no second write, with no error; what C's disk says of A was dropped with it")
+		t.Fatalf("O2: A older, C's journal without its choices, C's disk handed in: the recovery reads one COMMIT and no second write, with no error; what C's disk says of A was dropped with it")
 	case "COMMIT COMMIT":
 		t.Fatal("the second write is read from nowhere")
+	case "waits", "refused":
+		// Turned round with the cure (5b0): what C's disk says of A stays in force.
+		t.Logf("O2 is cured: A older, C's journal without its choices: %s (%v)", lostChoice, err)
 	default:
-		t.Logf("O2 does not occur here: A older, C's journal without its choices: %s (%v)", lostChoice, err)
+		t.Fatalf("A older, C's journal without its choices: %s (%v)", lostChoice, err)
 	}
 }
 
@@ -335,31 +345,24 @@ func TestLook5aTwoRecoveriesWithOtherDisks(t *testing.T) {
 		if older, ok := look5aBeforeFragment(t, w.othersInput(true), c); ok { // an input of its own: shortenDisk changes it
 			variants["C's disk before its fragment"] = older
 		}
-		if first, err := origintxn.Recover(in); err == nil {
-			kept := withoutC(in, c)
-			kept.Equivalents = append(slices.Clone(kept.Equivalents), first.Volatile()...)
-			variants["without C's disk, with what the first recovery kept"] = kept
-			if lost, ok := w.withoutCsChoice(); ok { // C's disk comes back older behind a first recovery
-				lost.Equivalents = append(slices.Clone(lost.Equivalents), first.Volatile()...)
-				variants["C's journal without its choice, with what the first recovery kept"] = lost
-			}
-		}
-		said := map[string]string{}
-		for name, v := range variants {
-			got, err := look5aRead(v)
-			if got == "refused" {
-				t.Logf("cut %d, %s: %v", at, name, err)
-			}
-			said[name] = got
-			seen[name+": "+got]++
+		// Turned round with the cure (5b0): the recoveries follow each other, in every order of
+		// two, and the second has what the first kept (Recovered.Volatile), as a successor
+		// keeps it before it serves. Then the second never says otherwise than the first.
+		for x, vx := range variants {
+			first, err := origintxn.Recover(vx)
+			got, _ := look5aRead(vx)
+			seen[x+": "+got]++
 			if answered && (got == "nothing" || got == "DECLINE") {
-				t.Fatalf("cut %d, %s: C's client was answered and the recovery reads %s", at, name, got)
+				t.Fatalf("cut %d, %s: C's client was answered and the recovery reads %s", at, x, got)
 			}
-		}
-		for x, gx := range said {
-			for y, gy := range said {
-				if gx == "COMMIT" && (gy == "nothing" || gy == "DECLINE") {
-					t.Logf("O3: cut %d (answered: %v): %q reads COMMIT and %q reads %s", at, answered, x, y, gy)
+			if err != nil {
+				continue
+			}
+			for y, vy := range variants {
+				vy.Equivalents = append(slices.Clone(vy.Equivalents), first.Volatile()...)
+				then, err := look5aRead(vy)
+				if then != got && then != "waits" && then != "refused" {
+					t.Errorf("O3: cut %d (answered: %v): %q reads %s, and behind it %q reads %s (%v)", at, answered, x, got, y, then, err)
 					seen["O3"]++
 				}
 			}
