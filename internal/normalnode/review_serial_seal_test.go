@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery"
 	"git.buetow.org/homelabfs/internal/recovery/fence"
@@ -33,7 +34,9 @@ func reviewUnseenChoice(t *testing.T) (*closure, serialExclusion, recovery.Submi
 	}
 	c.until("C sending the choice", dropped.Load)
 	c.away(roleC, c.ac)
-	c.code(req)
+	if code := c.code(req); code != fsapi.IO {
+		t.Fatalf("unseen COMMIT returned %v, want IO", code)
+	}
 	c.net.settle()
 	stopAll(t, c.nodes[roleC].r, fence.OriginChoice)
 	s := clientSerialSubmission(t, c)
