@@ -132,6 +132,15 @@ class Clocks(unittest.TestCase):
                           ('rocky-write.txt', 'cut', -17), return_shift=-17)
         self.assertRegex(' '.join(got), 'FreeBSD clock')
 
+    def test_room_moves_with_writes(self):
+        """A shifted room cannot vouch for the same shift of both writes endpoints."""
+        for shift in (6, 10):
+            with self.subTest(shift):
+                got = self.judged(('room.txt', 'step_ended', shift),
+                                  ('writes.txt', 'step_began|writes_seen|step_ended', shift),
+                                  ('rocky-write.txt', 'cut', -7 - shift), return_shift=-7 - shift)
+                self.assertRegex(' '.join(got), 'FreeBSD clock')
+
     def test_steady_clocks(self):
         for d in RUNS.values():
             self.assertEqual(verdict.judge(d)[0], [])

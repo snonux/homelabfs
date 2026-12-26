@@ -250,7 +250,8 @@ def when(e):
         yield 'the clocks of the two VMs are more than %d s apart, or were not read' % CLOCK_S
         return
     before = last = 0
-    room_end = rocky_start = None
+    rocky_start = None
+    freebsd = []
     for turn, name in zip(e.turns, turn_files(e.order)):
         began, ended = int(turn[4]), int(turn[5])
         if name == 'rocky-write.txt':
@@ -270,11 +271,13 @@ def when(e):
         if not times or times != sorted(times) or not low <= times[0] <= began + ahead[turn[1]] + SLIP_S or times[-1] > high:
             yield '%s: its times are not those of its turn' % name
         # A common offset at both ends need not hold at the kill or error.
-        # Cross-check with the adjacent independent reading on each VM.
-        if name == 'room.txt':
-            room_end = times[-1] - ended
-        if name == 'writes.txt' and (room_end is None or abs(times[0] - began - room_end) > MARGIN_S):
-            yield 'writes: FreeBSD clock disagrees with the end of room'
+        # Use a single margin across FreeBSD's initial and adjacent readings,
+        # never a fresh allowance for each successive pair. one_life checks
+        # that these steps still have the boot time recorded at begin.
+        if not e.old and name in ('begin.txt', 'room.txt', 'writes.txt'):
+            freebsd.extend((times[0] - began, times[-1] - ended))
+            if name == 'writes.txt' and max(freebsd) - min(freebsd) > MARGIN_S:
+                yield 'writes: FreeBSD clock disagrees with the end of room or the readings at begin'
         if name in ('rocky-write.txt', 'rocky-check-written.txt'):
             clocks = re.findall(r'^READ clock (\d{1,12})$', e.text(name), re.M)
             if len(clocks) != 1:
