@@ -80,8 +80,8 @@ func (s *Server) settle(ctx context.Context, cred fsapi.Cred, h fsapi.OpenHandle
 	return nfs3OK
 }
 
-// EXCLUSIVE CREATE is createExclusive in durability.go: it stores the
-// verifier and commits the directory before the reply (task 655).
+// EXCLUSIVE CREATE is createExclusive in durability.go: it creates the
+// file with its verifier and commits the directory before the reply (task 655).
 
 // dirop reads diropargs3. bad reports a malformed or foreign handle.
 func (s *Server) dirop(d *decoder) (dir fsapi.ObjectID, name string, bad bool) {

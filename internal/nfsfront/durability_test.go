@@ -14,25 +14,25 @@ import (
 // recorder wraps the real filesystem and records every dispatched command.
 // It can hold Sync dispatches of one durability and make them fail (all, or
 // only the Sync of one object), fail the next failN commands of one
-// operation with failErr, and drop the attributes from Setattr results.
+// operation with failErr, and change the attributes of Create results.
 type recorder struct {
-	inner        fsapi.Filesystem
-	mu           sync.Mutex
-	cmds         []fsapi.Command
-	holdOn       fsapi.DurabilityRequest
-	hold         chan struct{}
-	held         chan struct{}
-	failSync     bool
-	failSyncOn   fsapi.ObjectID
-	failOp       fsapi.Operation
-	failErr      fsapi.Errno
-	failN        int
-	stripSetattr bool
+	inner      fsapi.Filesystem
+	mu         sync.Mutex
+	cmds       []fsapi.Command
+	holdOn     fsapi.DurabilityRequest
+	hold       chan struct{}
+	held       chan struct{}
+	failSync   bool
+	failSyncOn fsapi.ObjectID
+	failOp     fsapi.Operation
+	failErr    fsapi.Errno
+	failN      int
+	created    func(*fsapi.Attr) *fsapi.Attr
 }
 
 func (g *recorder) Dispatch(ctx context.Context, r *fsapi.Request, c fsapi.Command) error {
 	g.mu.Lock()
-	hold, fail, strip := g.hold, g.failSync || (g.failSyncOn.Valid() && c.Object == g.failSyncOn), g.stripSetattr
+	hold, fail, strip := g.hold, g.failSync || (g.failSyncOn.Valid() && c.Object == g.failSyncOn), g.created
 	g.cmds = append(g.cmds, c)
 	injected := g.failN > 0 && c.Operation == g.failOp
 	if injected {
@@ -51,7 +51,7 @@ func (g *recorder) Dispatch(ctx context.Context, r *fsapi.Request, c fsapi.Comma
 			return fsapi.IO
 		}
 	}
-	if strip && c.Operation == fsapi.Setattr {
+	if strip != nil && c.Operation == fsapi.Create {
 		inner := fsapi.NewRequest(r.Credentials())
 		if err := g.inner.Dispatch(ctx, inner, c); err != nil {
 			return err
@@ -60,7 +60,7 @@ func (g *recorder) Dispatch(ctx context.Context, r *fsapi.Request, c fsapi.Comma
 		if err != nil {
 			return err
 		}
-		res.Attr = nil
+		res.Attr = strip(res.Attr)
 		return r.Completion().Complete(res)
 	}
 	return g.inner.Dispatch(ctx, r, c)
@@ -190,8 +190,8 @@ func TestExclusiveCreateVerifierIsDurable(t *testing.T) {
 	if st != nfs3OK {
 		t.Fatal("EXCLUSIVE CREATE", st)
 	}
-	if ops := g.changes(); !slices.Equal(ops[:4], []fsapi.Operation{fsapi.Create, fsapi.Setattr, fsapi.Sync, fsapi.Sync}) {
-		t.Fatal("the verifier must be stored before the commits", ops)
+	if ops := g.changes(); !slices.Equal(ops[:3], []fsapi.Operation{fsapi.Create, fsapi.Sync, fsapi.Sync}) {
+		t.Fatal("the verifier must come with the Create, and nothing between it and the commits", ops)
 	}
 	// The verifier is file metadata: a FileDurability Sync of the new file
 	// (fsapi contract), then the DirectoryDurability Sync of the parent.

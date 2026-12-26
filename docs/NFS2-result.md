@@ -30,7 +30,7 @@ default; `daemoncli` and `cmd/homelabfs` are unchanged.
 | RENAME | `RenameOp` | one atomic same-volume command; replacing a name works |
 | LINK | `LinkOp` | regular files only (the service refuses directories) |
 | READDIR, READDIRPLUS | `Readdir` (+ `Getattr` per entry) | see section 2 |
-| CREATE EXCLUSIVE | `Create` + `Setattr` | verifier kept in atime/mtime seconds, as knfsd does; a retry with the same verifier succeeds |
+| CREATE EXCLUSIVE | `Create` (with a `Setattr` after it until task 8m5) | verifier kept in atime/mtime seconds, as knfsd does; a retry with the same verifier succeeds |
 | FSSTAT, PATHCONF | (NFS1) | unchanged; covered by their own tests now |
 
 MKNOD stays `NOTSUPP` (devices, FIFOs and sockets are not in the service).

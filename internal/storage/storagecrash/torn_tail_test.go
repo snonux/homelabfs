@@ -334,7 +334,7 @@ func TestTornTailUndoFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 	src.set(true, false)
-	create := fsapi.Command{Operation: fsapi.Create, Parent: n.c.Storage.Root, Name: "full", Mode: 0o600, Flags: fsapi.OpenFlags{Access: fsapi.ReadWrite, Create: true, Exclusive: true}}
+	create := createCommand(n.c.Storage.Root, "full", 0o600)
 	if r, err := n.try(create); err != nil || r.Code == fsapi.OK {
 		t.Fatalf("create on the full dataset: %v, %v", r.Code, err)
 	}

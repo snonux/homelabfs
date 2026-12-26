@@ -54,7 +54,8 @@ OPERATIONS = 16384  # StorageOperations; never freed with Trim off, as nfs-serve
 SEGMENT = MIB       # SegmentBytes; the journal has 4 x the logical bytes
 IO = 64 * 1024      # IOBytes, the largest write
 # One empty file, as Linux makes it with O_EXCL: each of these is one operation.
-FILE_OPERATIONS = ('create', 'setattr of the verifier', 'setattr of the client', 'pin', 'release')
+# The create brings the verifier; before task 8m5 a setattr of its own did, and a file took five.
+FILE_OPERATIONS = ('create', 'setattr of the client', 'pin', 'release')
 
 
 def fill_windows():
@@ -65,7 +66,7 @@ def fill_windows():
     segments -= max(3, segments // 8)
     # A segment's own frames leave no room for its last write of 64 KiB.
     rounds = segments * (SEGMENT // IO - 1) * IO // MIB
-    return {'objects': (files - spare, files + spare),            # 2,867 +- 28
+    return {'objects': (files - spare, files + spare),            # 3,584 +- 35
             'payload': (LOGICAL // MIB - 1, LOGICAL // MIB),      # 64: a hard limit; one less for other files
             'journal': (rounds - 1, rounds + 1)}                  # 52 +- 1
 

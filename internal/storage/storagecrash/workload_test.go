@@ -158,9 +158,19 @@ func (n *node) run(o op, report func(string), beforeReap func()) error {
 // mutator sends one mutating command, bracketed by its reports.
 type mutator func(fsapi.Command) (fsapi.Result, error)
 
+// bornAt are the initial times of every file here, which its CREATE brings, as
+// the NFS front end does for an EXCLUSIVE CREATE's verifier (task 8m5). Nothing
+// changes an atime afterwards, so a file with another one was made by half.
+var bornAt = fsapi.Timestamp{Seconds: 0x6b32}
+
+func createCommand(root fsapi.ObjectID, name string, mode uint16) fsapi.Command {
+	at, mt := bornAt, fsapi.Timestamp{Seconds: 0x386d35}
+	return fsapi.Command{Operation: fsapi.Create, Parent: root, Name: name, Mode: mode, Flags: fsapi.OpenFlags{Access: fsapi.ReadWrite, Create: true, Exclusive: true}, Attributes: fsapi.Attributes{Atime: &at, Mtime: &mt}}
+}
+
 // create makes the file exclusively, then releases and forgets it.
 func (n *node) create(o op, mutate mutator) error {
-	r, err := mutate(fsapi.Command{Operation: fsapi.Create, Parent: n.c.Storage.Root, Name: o.Name, Mode: 0o666, Flags: fsapi.OpenFlags{Access: fsapi.ReadWrite, Create: true, Exclusive: true}})
+	r, err := mutate(createCommand(n.c.Storage.Root, o.Name, 0o666))
 	if err != nil {
 		return err
 	}

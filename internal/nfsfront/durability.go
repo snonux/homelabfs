@@ -49,9 +49,10 @@ func (s *Server) commitObject(ctx context.Context, cred fsapi.Cred, id fsapi.Obj
 }
 
 // EXCLUSIVE CREATE (RFC 1813 section 3.3.8) keeps the client's 8-byte
-// verifier in the new file's atime and mtime seconds, as knfsd does. The
-// times are file metadata, so a FileDurability Sync of the new file commits
-// them (fsapi contract: DirectoryDurability covers only namespace changes),
+// verifier in the new file's atime and mtime seconds, as knfsd does. They come
+// with the Create, in its own journal frame: no crash leaves the file without
+// them. The times are file metadata, so a FileDurability Sync of the new file
+// commits them (fsapi contract: DirectoryDurability covers only namespace changes),
 // then a DirectoryDurability Sync of the parent commits the name. So the
 // verifier survives a restart or a crash, and a retransmission finds the
 // file it created. The client's following SETATTR replaces both times.
@@ -68,12 +69,14 @@ func holdsVerifier(a *fsapi.Attr, v [8]byte) bool {
 // the same verifier is the result of an earlier execution of this call: it
 // is answered again, after a commit, instead of EXIST.
 //
-// Known gap: if the server crashes between the Create and the Setattr that
-// stores the verifier, the retransmission finds a file without it and gets
-// EXIST (fail closed; the client reports EEXIST for a file it created).
+// The verifier is part of the Create, never a Setattr after it: until task 8m5
+// it was one, and a kill between the two made the retransmission get EXIST for
+// the client's own file. A file that such a server left without its verifier
+// still gets EXIST: nothing tells whose it is.
 func (s *Server) createExclusive(ctx context.Context, cred fsapi.Cred, dir fsapi.ObjectID, name string, v [8]byte) (*fsapi.Attr, uint32) {
 	flags := fsapi.OpenFlags{Access: fsapi.ReadOnly, Create: true, Exclusive: true}
-	res, err := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Create, Parent: dir, Name: name, Mode: 0o600, Flags: flags})
+	at, mt := exclusiveTimes(v)
+	res, err := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Create, Parent: dir, Name: name, Mode: 0o600, Flags: flags, Attributes: fsapi.Attributes{Atime: &at, Mtime: &mt}})
 	if err == nil && res.Attr == nil {
 		err = fsapi.IO
 	}
@@ -84,19 +87,14 @@ func (s *Server) createExclusive(ctx context.Context, cred fsapi.Cred, dir fsapi
 		return nil, statusOf(err)
 	}
 	attr := res.Attr
-	at, mt := exclusiveTimes(v)
-	set, err := s.do(ctx, cred, fsapi.Command{Operation: fsapi.Setattr, Object: attr.Object, Attributes: fsapi.Attributes{Atime: &at, Mtime: &mt}})
-	switch {
-	case err != nil:
-	case set.Attr == nil:
-		// Never answer the pre-Setattr attributes as the result.
-		err = fsapi.IO
-	default:
-		attr = set.Attr
+	if holdsVerifier(attr, v) {
 		err = s.commitExclusive(ctx, cred, dir, attr.Object)
+	} else {
+		// A service that drops the times: never NFS3_OK for a file that the
+		// retransmission would not find to be its own.
+		err = fsapi.IO
 	}
-	// A failed drop does not fail the reply (settle); a failed Setattr or
-	// commit does.
+	// A failed drop does not fail the reply (settle); a failed commit does.
 	if st := s.settle(ctx, cred, res.Handle, res.Generation, attr.Object, dir, name); st != nfs3OK {
 		return nil, st
 	}

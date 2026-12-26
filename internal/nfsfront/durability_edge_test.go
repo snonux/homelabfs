@@ -38,18 +38,24 @@ func TestExclusiveRetryCommitsBeforeOK(t *testing.T) {
 	}
 }
 
-// TestExclusiveCreateWithoutAttributesIsIO: if the Setattr that stores the
-// verifier returns no attributes, the reply is NFS3ERR_IO, as for a Create
-// without attributes; the old attributes are never sent as the result.
+// TestExclusiveCreateWithoutAttributesIsIO: a Create that returns no
+// attributes, or a file without the verifier it was given, is answered
+// NFS3ERR_IO: the retransmission would not find that file to be its own.
 func TestExclusiveCreateWithoutAttributesIsIO(t *testing.T) {
 	r, g := newRecorderRig(t)
 	c := r.dial()
 	root := c.mnt("/")
-	g.mu.Lock()
-	g.stripSetattr = true
-	g.mu.Unlock()
-	if st, _, _ := c.createExclusive(root, "x", [8]byte{1}); st != nfs3ErrIO {
-		t.Fatal("EXCLUSIVE CREATE whose Setattr returned no attributes", st)
+	for name, change := range map[string]func(*fsapi.Attr) *fsapi.Attr{
+		"none":  func(*fsapi.Attr) *fsapi.Attr { return nil },
+		"atime": func(a *fsapi.Attr) *fsapi.Attr { b := *a; b.Atime = a.Ctime; return &b },
+		"mtime": func(a *fsapi.Attr) *fsapi.Attr { b := *a; b.Mtime = a.Ctime; return &b },
+	} {
+		g.mu.Lock()
+		g.created = change
+		g.mu.Unlock()
+		if st, _, _ := c.createExclusive(root, name, [8]byte{1}); st != nfs3ErrIO {
+			t.Error("EXCLUSIVE CREATE with other attributes:", name, st)
+		}
 	}
 }
 

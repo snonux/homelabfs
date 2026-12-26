@@ -115,8 +115,8 @@ def files_of(gate, case, n=1):
         return {'names.out': log('names', 3000, listings=steps, links_ok=True, data_ok=True), 'fresh.out': log('names-check', 1, listings=[listing('fresh', 1300)]),
                 'fresh.mountstats': mountstats(READDIRPLUS=5)}
     if gate == 'G4':
-        # The counts measured with 2c5's code; one file is then removed.
-        made = {'objects': 2867, 'payload': 64, 'journal': 52}[case]
+        # The counts measured with 2c5's code, but for the objects (8m5: four operations a file); one file is then removed.
+        made = {'objects': 3584, 'payload': 64, 'journal': 52}[case]
         kept = made if case == 'journal' else made - 1
         stats = {'objects': mountstats(READDIRPLUS=9), 'payload': mountstats(kept * 16, kept << 20), 'journal': mountstats(16, 1 << 20)}[case]
         return {'check.mountstats': stats, 'fill.mountstats': filled(case, made), 'fill.out': log('fill', made + 1, kind=case, made=made, error='ENOSPC', remove_ok=True),

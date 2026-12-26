@@ -53,23 +53,22 @@ replaced this task's `drop` helper. main's split versions of
 `TestProtocolRoundTrips` (five tests) and `TestAdmission` are taken
 unchanged: this task never edited them, so no assertion moved.
 
-**EXCLUSIVE CREATE.** The 8-byte verifier goes into the new file's atime and
-mtime seconds (as knfsd does), by a Setattr in the same call. Then a
-**FileDurability Sync of the new file** commits the verifier (file metadata;
-fsapi's DirectoryDurability covers only namespace changes, so the verifier
-rests on the fsapi contract, not on the current service flushing
-everything), and a DirectoryDurability Sync of the parent commits the name,
-both before the reply (review 1, item 2). So it survives a restart and a
-`kill -9`. If the Setattr returns no attributes the reply is
-`NFS3ERR_IO`, as for a Create without attributes; the pre-Setattr
-attributes are never answered (review 1, item 6). A retransmission that
-finds its own file commits both again before `NFS3_OK`: its first execution
-may have answered `NFS3ERR_IO` after a failed commit. A retransmission finds a regular file
-whose times hold the same verifier and gets that file again; any other file
-of that name gets `NFS3ERR_EXIST`. The client's following SETATTR replaces
-both times (SETATTR is NFS2). Gap, fail closed: a crash between Create and
-the Setattr leaves a file without the verifier, and the retransmission gets
-EXIST.
+**EXCLUSIVE CREATE.** Since task 8m5, Create records the file and the
+8-byte verifier in one journal frame. The verifier occupies the atime and
+mtime seconds. If Create returns no attributes or the times do not hold
+that verifier, the server replies with `NFS3ERR_IO`.
+
+Before the server replies with `NFS3_OK`, a **FileDurability Sync of the
+new file** commits the verifier and a DirectoryDurability Sync of the
+parent commits the name. The fsapi contract covers only namespace changes
+with the directory sync. If either sync fails, the call fails.
+
+A retransmission that finds a regular file with the same verifier commits
+both again before returning that file. The first call may have failed
+during either sync. Any other file of that name gets `NFS3ERR_EXIST`.
+This includes a file left without a verifier by an older server killed
+between Create and its separate Setattr. The client's subsequent SETATTR
+replaces both times.
 
 **Duplicate request cache** (`drc.go`). Key: client address (not port: a
 kernel client may reconnect from another port), xid, program, version,

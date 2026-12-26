@@ -499,7 +499,7 @@ class WhoseFault(TwoVerdicts):
     def test_a_remove_that_was_refused_is_not_back(self):
         f = json.loads(fx.files_of('G4', 'objects')['fill.out'].splitlines()[-1][7:])
         self.assertTrue(f['remove_ok'])
-        files = {'fill.out': fx.log('fill', 2868, ok=False, kind='objects', made=2867, error='ENOSPC', remove_ok=False),
+        files = {'fill.out': fx.log('fill', 3585, ok=False, kind='objects', made=3584, error='ENOSPC', remove_ok=False),
                  'check.out': fx.log('fill-check', 3, ok=False, kind='objects', found=2866, data_ok=True, gone_ok=False, remove_ok=True)}
         a, _ = self.both('G4', 'objects', files)
         self.assertVerdict(a, ev.FAIL, 'refused a remove before the restart')
@@ -648,18 +648,19 @@ class G1toG7(Case):
         return self.judge(d)
 
     def test_g4_the_rehearsal_of_2c5(self):
-        """Measured on Linux with the daemon of 1ec3769c: 2,868 CREATE, one of
-        them refused, and 2,867 SETATTR; 2,867 files: 5 of 14,336 operations each."""
-        self.assertEqual(self.refused_after('objects', 2867, fx.mountstats(CREATE=2868, SETATTR=2867)).verdict(), ev.PASS)
+        """Measured on Linux with the daemon of 1ec3769c: one CREATE more than files, refused, and a SETATTR a file. There a
+        file took 5 of 14,336 operations, 2,867 files; since 8m5 it takes 4, and the old number says that something else took room."""
+        self.assertEqual(self.refused_after('objects', 3584, fx.mountstats(CREATE=3585, SETATTR=3584)).verdict(), ev.PASS)
+        self.assertVerdict(self.refused_after('objects', 2867, fx.mountstats(CREATE=2868, SETATTR=2867)), ev.FAIL, 'too early or too late')
         for case, made in (('payload', 64), ('journal', 52)):
             self.assertEqual(self.refused_after(case, made).verdict(), ev.PASS)
 
     def test_g4_a_volume_that_stops_too_early_or_too_late(self):
-        for case, bad in (('objects', (1, 1500, 2600, 2838, 2896, 3400, 4095)), ('payload', (12, 62, 65, 79)), ('journal', (12, 50, 54, 79))):
+        for case, bad in (('objects', (1, 1500, 2895, 3548, 3620, 3800, 4095)), ('payload', (12, 62, 65, 79)), ('journal', (12, 50, 54, 79))):
             for made in bad:
                 with self.subTest(case=case, made=made):
                     self.assertVerdict(self.refused_after(case, made), ev.FAIL, 'too early or too late')
-        for case, good in (('objects', (2839, 2895)), ('payload', (63, 64)), ('journal', (51, 53))):
+        for case, good in (('objects', (3549, 3619)), ('payload', (63, 64)), ('journal', (51, 53))):
             for made in good:
                 with self.subTest(case=case, made=made):
                     self.assertEqual(self.refused_after(case, made).verdict(), ev.PASS)
@@ -704,7 +705,7 @@ class G1toG7(Case):
         for case, made in (('objects', 1500), ('payload', 30), ('journal', 20)):
             with self.subTest(case=case):
                 self.assertVerdict(self.ended_after_fill(case, made, 'ENOSPC', remove_ok=True), ev.FAIL, 'too early or too late')
-        for case, made in (('objects', 2867), ('payload', 64), ('journal', 52)):
+        for case, made in (('objects', 3584), ('payload', 64), ('journal', 52)):
             self.assertVerdict(self.ended_after_fill(case, made, 'ENOSPC', remove_ok=True), ev.INCONCLUSIVE, 'restart.txt is missing')
         self.assertVerdict(self.edit('G4', 'names', 'names.out', lambda t: t), ev.PASS)
         shutil.rmtree(self.root / 'G4', True)

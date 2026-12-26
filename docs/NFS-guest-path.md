@@ -131,8 +131,8 @@ off the lab first with the same settings.
 Known limit for G4 and every gate that creates many files (`2c5`): with Trim
 off (the default) the journal's history only grows, and a remove makes no room
 in it. The history holds 16,384 operations for every NFS budget, and an empty
-file created with `O_EXCL` uses 5 of them. The default volume therefore answers
-`NO_SPACE` after about 2,860 empty files, not at its 4,096 objects. On a volume
+file created with `O_EXCL` uses 4 of them (5 before task 8m5). The default volume therefore answers
+`NO_SPACE` after about 3,580 empty files, not at its 4,096 objects. On a volume
 filled that way **at least 256 removes still work**, also after a clean restart
 and whatever was read before; then every remove answers `NO_SPACE` for good.
 Every file stays readable, also after more restarts

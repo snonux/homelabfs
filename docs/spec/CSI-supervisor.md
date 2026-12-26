@@ -116,7 +116,7 @@ daemon that ended, except when it stopped cleanly for a SIGHUP or an accepted st
 - **What programs in the guest can notice:** a call that ran before the kill, but whose answer was
   lost, is sent again. So `mkdir`, `ln`, `rm`, `rmdir` and `mv` can report an error ("exists", "no such
   file") **although they worked**, and a repeated `rm` or `mv` can hit a name that was made anew
-  meanwhile. Files that are written and `O_EXCL` are safe. [Every call](../design/Restart-after-kill.md#a-call-that-is-sent-again).
+  meanwhile. Files that are written and `O_EXCL` are safe: a new file and what marks it as the caller's are one frame. [Every call](../design/Restart-after-kill.md#a-call-that-is-sent-again).
 - **To get IO instead,** also while the state is `starting`: SIGUSR1. `killed.json` then names it as the reason.
   If there is IO without it (the decision was a no, or the start failed), that reason stays, and only the log names SIGUSR1.
 - **What to do then:** find out who killed it, [look at the claim](CSI-records.md#lost-claim-answers), send

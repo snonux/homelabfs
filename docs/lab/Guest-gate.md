@@ -160,12 +160,14 @@ than it can hold. A volume that never refuses is too late.
 
 | Case | Limit that ends it | Computed | Window |
 |---|---|---|---|
-| objects | 16,384 operations, of which 14,336; Trim is off, so none comes back | an empty file made with `O_EXCL` takes 5: the create, the setattr that keeps the verifier of the exclusive CREATE, the client's SETATTR, the pin of its handle and the release of that pin. 14,336 / 5 = 2,867 | 2,839 to 2,895 (1 % for operations that are not a file's) |
+| objects | 16,384 operations, of which 14,336; Trim is off, so none comes back | an empty file made with `O_EXCL` takes 4: the create, which brings the verifier of the exclusive CREATE, the client's SETATTR, the pin of its handle and the release of that pin. 14,336 / 4 = 3,584 | 3,549 to 3,619 (1 % for operations that are not a file's) |
 | payload | 64 MiB of logical bytes | 64 files of 1 MiB. They use about 1,300 operations and 64 of 256 MiB of journal | 63 or 64 |
 | journal | 64 segments of 1 MiB, of which 56 | 15 writes of 64 KiB fit in a segment beside its own frames: 56 x 15 / 16 = 52 rounds of 1 MiB | 51 to 53 |
 
 Measured off the lab with 2c5's daemon and a real client (Linux 7.3), in the orchestrator's
-rehearsal: 2,867 files, 64 files and 52 rounds. That is not Rocky's 5.14. A change of
+rehearsal: 2,867 files, 64 files and 52 rounds. That is not Rocky's 5.14. Its create still took 5
+operations, with a setattr for the verifier; since task 8m5 it takes 4, and `TestRemoveOnVolumeFullOfEmptyFiles`
+at the daemon's own sizes made 3,584. **A daemon from before 8m5 fails this window.** A change of
 these limits, of the operations of a create, or Trim on moves the window: change the
 constants in `guestgate_eval.py` with it. The limit of 4,096 objects is not reached.
 

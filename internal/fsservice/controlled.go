@@ -198,6 +198,9 @@ func (c *ControlledCut) planControlled(ctx context.Context, cred fsapi.Cred, com
 		return cp, fsapi.Invalid
 	}
 	command = command.Clone()
+	if err := command.ValidateCreation(); err != nil {
+		return cp, err
+	}
 	if len(command.Data) > s.config.Limits.IOBytes || len(command.Name) > 255 || len(command.NewName) > 255 || command.Size < 0 {
 		return cp, fsapi.Invalid
 	}
