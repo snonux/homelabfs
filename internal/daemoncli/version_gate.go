@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/compat"
 	"git.buetow.org/homelabfs/internal/compat/inventory"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -49,6 +50,14 @@ func inventoryNormal(dir string, reader inventory.Reader) (retErr error) {
 		return err
 	}
 	defer func() { retErr = errors.Join(retErr, root.Close()) }()
+	// A closure CURRENT is not a legacy pointer. Refuse this tree
+	// explicitly before EM09 could mistake it for a damaged one.
+	if _, err := root.Lstat("normal-journal/" + closurestore.Root); !errors.Is(err, os.ErrNotExist) {
+		if err != nil {
+			return err
+		}
+		return errors.New("UNSUPPORTED_VERSION: closure checkpoint inventory unavailable")
+	}
 	report, err := inventory.Walk(root.FS(), reader)
 	if err != nil {
 		return err

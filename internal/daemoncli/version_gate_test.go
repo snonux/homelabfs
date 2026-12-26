@@ -1,9 +1,6 @@
 package daemoncli
 
 import (
-	"git.buetow.org/homelabfs/internal/compat/inventory"
-	"git.buetow.org/homelabfs/internal/journal/record"
-	"git.buetow.org/homelabfs/internal/journal/segment"
 	"io"
 	"log/slog"
 	"os"
@@ -12,7 +9,10 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"git.buetow.org/homelabfs/internal/compat/inventory"
 	"git.buetow.org/homelabfs/internal/compat/simtest"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 )
 
 func TestVersionGateStartup(t *testing.T) {
@@ -90,4 +90,14 @@ func TestVersionGateStreamPath(t *testing.T) {
 			t.Fatal(foreign, rep, err)
 		}
 	}
+}
+
+func TestVersionGateClosureTree(t *testing.T) {
+	s := newServeCluster(t)
+	closeSolo(t, startSolo(t, s, 0, defaultServeOptions, func(*Config) {}))
+	c := s.configs[0]
+	if err := os.Mkdir(filepath.Join(c.ControlDir, "normal-journal", "closure-v3"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	checkInventoryRefusal(t, c, "UNSUPPORTED_VERSION: closure checkpoint")
 }

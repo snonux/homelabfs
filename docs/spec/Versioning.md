@@ -369,7 +369,7 @@ ordered launches are refused with the flag.
    before writing any binding or incarnation. Both must pass. The reader
    compares the admitted cluster, configured node and volume. Only S27
    control bindings and S6/S7 normal journals (including replicas and
-   preserved evidence) are accepted. The daemon checks the journal path
+   preserved evidence) are accepted. A `closure-v3` tree is unsupported. The daemon checks the journal path
    prefix against the unit even for private markers. Each complete normal
    frame must match its full stream directory, including the origin node
    (local for originals, remote for replicas). Either refusal ends
