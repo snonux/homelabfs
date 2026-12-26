@@ -175,7 +175,7 @@ func smokeRequest(p Plan, id string) (SmokeRequest, error) {
 	req := SmokeRequest{Protocol: smokeProtocol, PlanHash: h, Plan: p, Step: step, Operation: parts[1], Volume: parts[2]}
 	if req.Operation == "L08" {
 		var oracle SmokeReceipt
-		if err := ReadJSON(smokeOraclePath(p, req.Volume), &oracle); err != nil {
+		if err := readSavedOracle(smokeOraclePath(p, req.Volume), &oracle); err != nil {
 			return SmokeRequest{}, fmt.Errorf("read external checkpoint oracle: %w", err)
 		}
 		if err := validateSavedOracle(req, oracle); err != nil {
@@ -307,6 +307,27 @@ func SmokeChecks(req SmokeRequest) []string {
 		checks["L10"] = []string{"clients-stopped", "normal-unpublish", "failed-data-preserved", "retained-inventory", "health-unchanged"}
 	}
 	return checks[req.Operation]
+}
+
+// Only WriteJSON creates these receipts. Require its encoding of the typed
+// fields so that duplicate keys, missing counters and nulls cannot turn into
+// apparently valid evidence through the JSON decoder's last value or zero.
+func readSavedOracle(path string, r *SmokeReceipt) error {
+	var raw json.RawMessage
+	if err := ReadJSON(path, &raw); err != nil {
+		return err
+	}
+	if err := decodeJSON(path, raw, r); err != nil {
+		return err
+	}
+	want, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(raw, want) {
+		return errors.New("saved checkpoint receipt differs from the controller encoding")
+	}
+	return nil
 }
 
 // Rebuild the required L07 request from the approved schedule. L08
