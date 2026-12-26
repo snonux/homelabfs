@@ -14,7 +14,7 @@ old-workspaces-pair-drive.py:
   fill RUN           mount, write files until the smallest gets ENOSPC, unmount
   check RUN          mount, read every acknowledged file, unmount
   write RUN          mount, write small files and over older bytes until the server ends it, unmount
-  reread RUN         mount, read what write had acknowledged, unmount
+  reread RUN         mount, read each place that write went to, unmount
   unstage RUN        give the stage back; refused while something is mounted
 
 A file counts as acknowledged once its fsync and its close have returned. Then its name,
@@ -28,7 +28,9 @@ size and SHA-256 go into DIR/acknowledged.txt, on Rocky's own disk. The lines of
 Those of write and reread, for N bytes at an offset of a file:
   WROTE n name offset size sha256       write n was acknowledged, in that order
   CUT n name offset size sha256 error   the one after the last: it was not. Nobody knows what is there of it
-  BACK name offset size sha256          as read back
+  BACK name offset size sha256          as read back, also where the one that failed went. In place of the hash
+                                        unread:ERROR, or unread:length=N for a new file of N bytes
+  READ first SECONDS                    when write 0 was acknowledged
   READ cut SECONDS                      when that error came
 
 The first lines are "READ run RUN" and "READ clock SECONDS". Every action refuses a machine that is
@@ -55,11 +57,11 @@ OPTIONS = ('vers=3,proto=tcp,port=%d,mountport=%d,mountproto=tcp,nolock,hard,tim
 SIZES = (1048576, 16384, 131072, 4096, 4096, 300001)
 MOST = 4000  # files; far more than fit, so a volume that never gets full ends the run
 PIECE = 65536
-# write: in place, over one file of 64 blocks, and each fourth write a new file. For the first minute with a
-# pause, so that the volume does not grow much until the index has some of it, and then without one, so that
-# the kill comes in the middle of a write.
+# write: in place, over one file of 64 blocks, and each fourth write a new file. At first with a pause, so that
+# the volume does not grow much until the index has some of it, and then without one, so that the kill, some 80 s
+# after the first write, comes in the middle of one.
 BLOCK, BLOCKS, NEW_SIZE = 4096, 64, 16384
-SLOW_S, PAUSE_S = 60, 0.2
+SLOW_S, PAUSE_S = 70, 0.2
 WRITE_S, WRITE_MOST = 300, 20000  # nothing ended the writes: the run stops
 
 
@@ -192,22 +194,31 @@ def write_on(p):
             kept.flush()
             os.fsync(kept.fileno())
             say('WROTE', line)
+            if n == 0:
+                say('READ first', int(time.time()))
             n += 1
             time.sleep(PAUSE_S if time.time() - began < SLOW_S else 0)
 
 
-def reread(p):
-    """Each place that a write was acknowledged for, once."""
+def written(p):
+    """The places of all writes, in their order: those of the acknowledged ones, and last that of the one that failed."""
     with open(p.wrote) as f:
-        places = dict.fromkeys(tuple(line.split()[1:4]) for line in f)
+        places = [line.split()[1:4] for line in f]
+    return [(name, int(offset), int(size)) for name, offset, size in places] + [place(len(places))]
+
+
+def reread(p):
+    """Each place that a write went to, once."""
+    places = dict.fromkeys(written(p))
     for name, offset, size in places:
         path = p.mnt + '/' + name
         try:
             if name == 'wblocks':
                 with open(path, 'rb', buffering=0) as f:
-                    said = hashlib.sha256(os.pread(f.fileno(), int(size), int(offset))).hexdigest()
+                    said = hashlib.sha256(os.pread(f.fileno(), size, offset)).hexdigest()
             else:
-                said = digest(path, int(size))
+                there = os.stat(path).st_size
+                said = digest(path, size) if there == size else 'unread:length=%d' % there
         except (OSError, Stop) as e:
             said = 'unread:' + (errno.errorcode.get(e.errno, str(e.errno)) if isinstance(e, OSError) else 'length')
         say('BACK', name, offset, size, said)
@@ -241,9 +252,9 @@ def check(p):
         except (OSError, Stop) as e:
             unread += 1
             say('UNREAD', name, errno.errorcode.get(e.errno, e.errno) if isinstance(e, OSError) else str(e))
-    ours = r'f[0-9]{5}-[0-9]+' + (r'|w[0-9]{5}|wblocks' if os.path.exists(p.wrote) else '')
+    ours = {name for name, _, _ in written(p)} if os.path.exists(p.wrote) else set()
     for name in sorted(os.listdir(p.mnt)):
-        if not re.fullmatch(ours, name):
+        if name not in ours and not re.fullmatch(r'f[0-9]{5}-[0-9]+', name):
             say('EXTRA', ascii(name))
     if unread:
         raise Stop('%d of %d files could not be read' % (unread, len(files)))

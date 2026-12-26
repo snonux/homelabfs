@@ -59,7 +59,7 @@ WAIT_S=150  # for a start; over nfs-supervise's own two minutes, so that its ver
 LOOK_S=60   # for the daemon's look at the old workspaces
 QUIET_S=8   # so long the free space must stay the same: more than a transaction group's 5 s
 SETTLE_S=90 # but no longer than this
-WRITES_S=70 # so long Rocky has written before the kill: the index is committed once a minute
+WRITES_S=80 # so long Rocky has written before the kill: the index is committed once a minute, and the clocks of the VMs differ
 MORE=402653184 # by so much room makes the quota larger, 384 MiB
 BAD=0 TICKED='' IOSTAT=''
 

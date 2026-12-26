@@ -51,7 +51,8 @@ FAULTS = {
     'cut-removal': 'after two kills the removal is cut by its time, gives room all the same, and ends beside the daemon',
     'late-space': 'the space of the older evidence comes too late, so the start after two kills is refused, and the next one serves',
     'lost-write': 'a write that was acknowledged before the kill under writes is gone',
-    'writes-stop': 'Rocky writes nothing any more, long before the kill',
+    'stray-write': 'after the kill under writes there is a file with a name like those of the writes, which none of them made',
+    'writes-stop':'Rocky writes nothing any more, long before the kill',
     'marker-refused': 'the daemon of clean-3 warns that its marker could not be written',
 }
 RESERVE, QUOTA, CAPACITY = 115355231, 268435456, 14 << 20
@@ -310,6 +311,8 @@ class World:
         if self.fault('lost-write', 11):
             with open(self.t / 'volume/wblocks', 'r+b') as f:
                 f.write(b'??')
+        if self.fault('stray-write', 11):
+            (self.t / 'volume/w00001').touch()
         self.w.update(last_stop='killed', removed=0)
         self.later(1, 'refuse', 'the daemon exited: signal: killed')
         first = sorted((self.t / 'volume').iterdir())[0]

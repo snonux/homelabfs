@@ -2,7 +2,7 @@
 """Attacks of the independent review of task 7m5 (E4, E5, question 6): docs/reviews/20261226-fl5-more.md.
 
 Evidence of two played runs, one of them with a refused start after two kills, is broken by hand. What the judge
-does not see at 75477c13 is in OPEN, marked expectedFailure: mend one, then take it to SEEN. Run with:
+did not see at 75477c13, eight gaps that were marked expectedFailure, is mended, and these tests hold it shut. Run with:
 
     python3 -B -m unittest discover -s tools/lab -p 'test_old_workspaces_pair_more_review.py' -v
 """
@@ -65,15 +65,14 @@ SEEN = {
     'the_kill_after_less_than_a_minute': ('plain', lambda d: sub('writes.txt', r'^READ writes_seen .*', 'READ writes_seen %d' % (number(d, 'writes.txt', 'killed') - 59))(d), 'before the index'),
     'the_refused_start_took_the_last_evidence': ('refused', sub('second-kill.txt', r'^LEFT .*\n', ''), 'touched the evidence'),
     'refused_for_another_reason': ('refused', sub('second-kill.txt', r'^LOG homelabfs: .*', 'LOG homelabfs: the volume was not opened: the journal has lost its end'), 'another reason than space'),
-}
-OPEN = {
-    'the_eio_came_before_the_kill': ('plain', from_the_kill('cut', -25), '.'),
-    'rocky_began_after_its_writes_were_seen': ('plain', from_the_kill('clock', -20), '.'),
-    'the_writes_were_seen_before_the_step': ('plain', sub('writes.txt', r'^READ writes_seen .*', 'READ writes_seen 1000'), '.'),
-    'a_block_that_was_read_goes_back': ('plain', the_block_goes_back, '.'),
-    'the_older_evidence_changed_before_the_second_kill': ('plain', sub('second-kill.txt', r'^(KILLED \S+-4009-.* bytes) \d+', r'\1 7'), '.'),
-    'the_refused_start_changed_last': ('refused', sub('second-kill.txt', r'^READ last_LEFT .*', 'READ last_LEFT x'), '.'),
-    'the_refused_start_has_no_time': ('refused', sub('second-kill.txt', r'^READ served_refused .*\n', ''), '.'),
+    # Not seen at 75477c13.
+    'the_eio_came_before_the_kill': ('plain', from_the_kill('cut', -25), 'by the clocks: the error came -25 s after it'),
+    'rocky_began_after_its_writes_were_seen': ('plain', from_the_kill('clock', -20), 'write.txt: its times are not those of its turn'),
+    'the_writes_were_seen_before_the_step': ('plain', sub('writes.txt', r'^READ writes_seen .*', 'READ writes_seen 1000'), 'writes.txt: its times are not'),
+    'a_block_that_was_read_goes_back': ('plain', the_block_goes_back, '^clean-5: WHAT WAS READ'),
+    'the_older_evidence_changed_before_the_second_kill': ('plain', sub('second-kill.txt', r'^(KILLED \S+-4009-.* bytes) \d+', r'\1 7'), 'older evidence changed after first-kill'),
+    'the_refused_start_changed_last': ('refused', sub('second-kill.txt', r'^READ last_LEFT .*', 'READ last_LEFT x'), r'LAST does not name .*\(LEFT\)'),
+    'the_refused_start_has_no_time': ('refused', sub('second-kill.txt', r'^READ served_refused .*\n', ''), 'no number served_refused'),
 }
 
 
@@ -100,8 +99,7 @@ class Evidence(unittest.TestCase):
             (d / 'rocky-reread-clean-5.txt').write_text(text)
         self.assertEqual(self.judged('plain', edit)[0], [])
 
-    @unittest.expectedFailure
-    def test_open_the_result_says_that_a_start_was_refused(self):
+    def test_the_result_says_that_a_start_was_refused(self):
         """The export did not come back by itself. "BUT over 15 s" is another thing."""
         self.assertIn('refused', verdict.but(verdict.judge(self.pairs['refused'].evidence)[1]).lower())
 
@@ -115,8 +113,6 @@ def broken(run, edit, says):
 
 for _name, _what in SEEN.items():
     setattr(Evidence, 'test_' + _name, broken(*_what))
-for _name, _what in OPEN.items():
-    setattr(Evidence, 'test_open_' + _name, unittest.expectedFailure(broken(*_what)))
 
 
 class AskedOfEachStart(unittest.TestCase):

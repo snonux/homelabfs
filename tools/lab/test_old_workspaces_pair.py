@@ -155,7 +155,99 @@ class Passes(unittest.TestCase):
                     self.assertTrue(verdict.judge(to)[0])
 
 
-OTHERS = ['plan.txt', 'config.json', 'turns.txt', 'state.log', 'supervise.log', 'etcd.log']
+class Writes(unittest.TestCase):
+    """The kill under writes, in a run where Rocky's clock is 40 s ahead since the facts, and what the judge makes of its times and bytes."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.pair = Pair(cls, rocky_ahead=40)
+        assert cls.pair.drive() == 0, cls.pair.said
+
+    def judged(self, *edits):
+        to = Path(tempfile.mkdtemp(prefix='hfs-pair-writes-')) / 'e'
+        self.addCleanup(shutil.rmtree, to.parent)
+        shutil.copytree(self.pair.evidence, to)
+        for edit in edits:
+            edit(to)
+        return verdict.judge(to)[0]
+
+    @staticmethod
+    def rocky(**times):
+        """Rocky's times of its writes, by seconds from the kill as an exact clock would have them, or moved: clock=(None, 20)."""
+        def edit(d):
+            read = lambda name, key: int(re.search(r'^READ %s (\d+)$' % key, (d / name).read_text(), re.M)[1])
+            text = (d / 'rocky-write.txt').read_text()
+            for key, (at, moved) in times.items():
+                was = read('rocky-write.txt', key) if at is None else read('writes.txt', 'killed') + 40 + at
+                text = re.sub(r'^READ %s \d+' % key, 'READ %s %d' % (key, was + moved), text, flags=re.M)
+            (d / 'rocky-write.txt').write_text(text)
+        return edit
+
+    def test_a_clock_that_slips_passes(self):
+        """Up to 25 s since the facts, and up to 5 s within the turn: the good run stays one."""
+        for name, times in (('since the facts, ahead', dict.fromkeys(('clock', 'first', 'cut'), (None, 25))), ('since the facts, behind', dict.fromkeys(('clock', 'first', 'cut'), (None, -25))),
+                            ('in the turn, behind', {'cut': (0, -5)}), ('in the turn, ahead', {'cut': (1, 5), 'first': (None, 5)}), ('the client waits', {'cut': (25, 0)})):
+            with self.subTest(name):
+                self.assertEqual(self.judged(self.rocky(**times)), [])
+
+    def test_the_limits_of_the_times(self):
+        for times, says in (({'cut': (-6, 0)}, 'by the clocks: the error came -6 s'), ({'cut': (31, 0)}, 'by the clocks: the error came 31 s'), ({'first': (-64, 0)}, 'came 64 s after the first write'),
+                            ({'clock': (None, 31), 'first': (None, 31), 'cut': (None, 31)}, 'write.txt: its times are not')):
+            with self.subTest(says):
+                got = self.judged(self.rocky(**times))
+                self.assertTrue(got and all(re.search(says, g) for g in got), got)
+        self.assertEqual(self.judged(self.rocky(first=(-65, 0))), [])
+        for key in ('clock', 'first', 'cut'):
+            with self.subTest(key):
+                got = self.judged(lambda d: replace(d / 'rocky-write.txt', r'^READ %s .*\n' % key, ''))
+                self.assertTrue(any('not known to be' in g for g in got), got)
+
+    def test_what_is_read_where_the_failed_write_went(self):
+        """Over an older block and into a new file: the first reading may be either, and the second must be the same."""
+        for new_file in (False, True):
+            cut = failed_write(self.pair.evidence, new_file)
+            olds = ['unread:ENOENT', 'unread:length=0'] if new_file else [cut.before]
+            for first in olds + [cut.new]:
+                for second in olds + [cut.new]:
+                    with self.subTest(new_file=new_file, first=first, second=second):
+                        got = self.judged(lambda d: cut.write(d, first, second))
+                        self.assertEqual([g[:30] for g in got], [] if first == second else ['clean-5: WHAT WAS READ WHERE T'], got)
+            for other in ('unread:length=100', 'unread:EIO', 'f' * 64, None):
+                with self.subTest(new_file=new_file, other=other):
+                    got = self.judged(lambda d: cut.write(d, other, other))
+                    self.assertEqual({g.split(':')[0] for g in got if 'neither whole' in g or 'ARE LOST' in g}, {'written', 'clean-5'}, got)
+
+
+class failed_write:
+    """A run whose last write, the one that failed, is another one: the last block or the last new file that the real one had acknowledged."""
+
+    def __init__(self, evidence, new_file):
+        lines = [x.split() for x in (evidence / 'rocky-write.txt').read_text().splitlines()]
+        wrote = [x for x in lines if x[0] == 'WROTE']
+        self.n = max(i for i, x in enumerate(wrote) if (x[2] != 'wblocks') == new_file)
+        self.cut, self.last = wrote[self.n], {tuple(x[2:5]): x[5] for x in wrote[:self.n]}
+        self.where, self.new = tuple(self.cut[2:5]), self.cut[5]
+        self.before = self.last.get(self.where)
+
+    def write(self, d, first, second):
+        """The evidence of that run, with these two readings of the place; None is no reading."""
+        path = d / 'rocky-write.txt'
+        kept = [x for x in path.read_text().splitlines() if not x.startswith(('CUT', 'RESULT')) and not (x.startswith('WROTE') and int(x.split()[1]) >= self.n)]
+        path.write_text('\n'.join(kept + ['CUT %s EIO' % ' '.join(self.cut[1:]), 'RESULT OK write: %d writes acknowledged' % self.n, '']))
+        for step, said in (('written', first), ('clean-5', second)):
+            path, back = d / ('rocky-reread-%s.txt' % step), {**self.last, self.where: said}
+            kept = [x for x in path.read_text().splitlines() if not x.startswith(('BACK', 'RESULT'))]
+            path.write_text('\n'.join(kept + ['BACK %s %s' % (' '.join(k), v) for k, v in back.items() if v] + ['RESULT OK reread: %d places read' % len(back), '']))
+
+
+def replace(path, pattern, new):
+    text = path.read_text()
+    changed = re.sub(pattern, new, text, flags=re.M)
+    assert changed != text, (path, pattern)
+    path.write_text(changed)
+
+
+OTHERS = ['plan.txt','config.json', 'turns.txt', 'state.log', 'supervise.log', 'etcd.log']
 # (file, what in it, what instead, what the judge says)
 MUTATIONS = (
     ('turns.txt', r'^12 .*\n', '', 'order of the sheet'),
@@ -293,7 +385,7 @@ class Faults(unittest.TestCase):
         self.ends(('late-look', None, 'clean-2: the start took up to 18'), ('serves-under-snapshot', None, 'held: the second start under a snapshot was not refused'),
                   ('marker-refused', None, 'WARN the workspace goes on without its marker'), ('slow-start', None, 'READS clean-2: 17 s'), ('slow-stop', None, 'clean-2: the stop took up to'),
                   ('changed', None, 'kill: 1 ACKNOWLEDGED FILES ARE LOST OR CHANGED'), ('lost-write', None, 'written: 1 ACKNOWLEDGED WRITES ARE LOST'), ('no-return', None, 'clean-2: the space of what it removed did not come back'), ('keeps-old', None, 'clean-1: 2 workspaces AFTER'),
-                  ('drops-evidence', None, 'the killed workspace is not there'))
+                  ('drops-evidence', None, 'the killed workspace is not there'), ('stray-write', None, 'written: names that do not belong there'))
 
     def test_measured(self):
         """The start after two kills is over the limit, or refused once: the data is right, and PASS says what was over."""
@@ -309,11 +401,15 @@ class Faults(unittest.TestCase):
                 self.assertEqual(status, 0, pair.said)
                 self.assertRegex(pair.said, text)
                 self.assertIn('DATA AND EVIDENCE right', pair.said)
-                over = '; BUT over 15 s, as measured: second-kill' * (fault != 'cut-removal')
+                over = {'cut-removal': '', 'late-space': '; BUT REFUSED once for want of space, and the export answered I/O errors until one more SIGHUP: second-kill'}.get(
+                    fault, '; BUT over 15 s, as measured: second-kill')
                 self.assertIn('not f3%s: ' % over, pair.said)
                 self.assertIn('PASS%s.' % over, (pair.evidence / 'README.md').read_text())
         path = pairs[1].evidence / 'second-kill.txt'
         text = path.read_text()
+        path.write_text(re.sub(r'^READ (looked|step_ended) (\d+)', lambda m: 'READ %s %d' % (m[1], int(m[2]) + 20), re.sub(
+            r'^READ served (\d+)', lambda m: 'READ served %d' % (int(m[1]) + 14), text, flags=re.M), flags=re.M))
+        self.assertRegex(verdict.but(verdict.judge(pairs[1].evidence)[1]), r'^; BUT REFUSED once .*: second-kill; BUT over 15 s, as measured: second-kill$')
         for pattern, new, wrong in ((r'^(LEFT .* progress) yes', r'\1 no', 'touched the evidence of the last kill'), (r'^LEFT .*\n', '', 'touched the evidence of the last kill'),
                                     (r'^LOG homelabfs: .*\n', '', 'another reason than space'), (r'^READ signal_supervisor_refused .*\n', '', 'not one refused start')):
             path.write_text(re.sub(pattern, new, text, count=1, flags=re.M))
