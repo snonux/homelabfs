@@ -30,16 +30,24 @@ type serialExclusion struct {
 // and readback. A later failure may leave a durable seal. There is no
 // retry past such a seal here, and no installation or release.
 func (c *closure) firstSerialSeal(ctx context.Context, x serialExclusion, s recovery.Submission, at record.Time) (recovery.Sealed, error) {
-	return c.serialSeal(ctx, x, s, at, false)
+	return c.serialSeal(ctx, x, s, at, sealFirst)
 }
 
 // replayFirstSerialSeal answers a lost successful reply under the same
 // lifetime lock. It never writes a seal or recovers an uncertain append.
 func (c *closure) replayFirstSerialSeal(ctx context.Context, x serialExclusion, s recovery.Submission) (recovery.Sealed, error) {
-	return c.serialSeal(ctx, x, s, record.Time{}, true)
+	return c.serialSeal(ctx, x, s, record.Time{}, sealReplay)
 }
 
-func (c *closure) serialSeal(ctx context.Context, x serialExclusion, s recovery.Submission, at record.Time, replay bool) (recovery.Sealed, error) {
+type sealMode uint8
+
+const (
+	sealFirst sealMode = iota
+	sealReplay
+	sealPublished
+)
+
+func (c *closure) serialSeal(ctx context.Context, x serialExclusion, s recovery.Submission, at record.Time, mode sealMode) (recovery.Sealed, error) {
 	wait := recovery.Sealed{Hold: recovery.Waiting, Reason: recovery.ReasonSequencer}
 	hash, err := record.NormalAuthorityHash(x.authority)
 	if err != nil || c.hash != hash || x.old != s.Old || x.successor != s.Successor || x.attempt != s.Attempt || x.exclusion != s.Exclusion {
@@ -58,16 +66,20 @@ func (c *closure) serialSeal(ctx context.Context, x serialExclusion, s recovery.
 		if err != nil {
 			return err
 		}
-		if replay {
+		if mode == sealReplay {
 			reply, err = c.replayTip(ctx, h, s)
 			return err
+		}
+		if mode == sealPublished && (len(s.Reports) != 1 || !c.retainedReport(h, &s.Reports[0])) {
+			reply = wait
+			return nil
 		}
 		decision := h.Reconcile(s)
 		if decision.Hold != recovery.Running {
 			reply = recovery.Sealed{Hold: decision.Hold, Reason: decision.Reason}
 			return nil
 		}
-		if !c.retainedHistory(h, s) {
+		if mode == sealPublished && !onlyPublished(decision) || !c.retainedHistory(h, s) {
 			reply = recovery.Sealed{Hold: recovery.Quarantined, Reason: "seal-retention"}
 			return nil
 		}
