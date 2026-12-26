@@ -136,12 +136,28 @@ func (m *Machine) localStreams(ctx context.Context) ([]record.OriginStream, erro
 	}
 	seen := make(map[record.OriginStream]bool, len(streams))
 	for _, s := range streams {
-		if s.Origin != m.cfg.Successor.Node || s.Cluster != m.cfg.Cluster || seen[s] || !s.Journal.Valid() || !s.Volume.Valid() || !s.Configuration.Valid() || !s.Generation.Valid() || s.Epoch == 0 {
+		if seen[s] || !m.localStream(s) {
 			return nil, errors.New("recovery: invalid, duplicate or foreign stream in inventory")
 		}
 		seen[s] = true
 	}
 	return slices.Clone(streams), nil
+}
+
+func (m *Machine) localStream(s record.OriginStream) bool {
+	if s.Origin != m.cfg.Successor.Node || s.Cluster != m.cfg.Cluster || !s.Journal.Valid() {
+		return false
+	}
+	if a := m.cfg.Hints.Candidate; a != nil {
+		return inventoryVolume(*a, s)
+	}
+	return s.Volume.Valid() && s.Generation.Valid() && s.Configuration.Valid() && s.Epoch != 0
+}
+
+func inventoryVolume(a record.NormalAuthority, s record.OriginStream) bool {
+	return a.Cluster == s.Cluster && slices.ContainsFunc(a.Volumes, func(v record.NormalVolume) bool {
+		return v.Volume == s.Volume && v.Configuration == s.Configuration && v.Generation == s.Generation && v.Epoch == s.Epoch
+	})
 }
 
 // verify scans every local stream read-only. Corrupt local evidence
@@ -205,6 +221,16 @@ func (m *Machine) discover(ctx context.Context) error {
 	}
 	if a := d.Authority.Sequencer; m.revoked[a.Node] != a {
 		return m.reexclude(ctx, a)
+	}
+	// Even a complete scan of the candidate cannot speak for a changed
+	// volume configuration discovered later.
+	if m.cfg.ListStreams != nil {
+		for _, scan := range m.scans {
+			if d.Authority.Closure != m.cfg.Closure || !inventoryVolume(d.Authority, scan.Stream) {
+				m.hold(Quarantined, "inventory-authority")
+				return nil
+			}
+		}
 	}
 	m.authority, m.hash = d.Authority, h
 	m.advance(Reconciling)

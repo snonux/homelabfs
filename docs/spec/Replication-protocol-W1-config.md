@@ -316,8 +316,14 @@ Defaults (fail closed, smallest scope, feature deferred):
   - **Streams** are the node's origin journals of the authority's volumes
     under `control_dir/normal-journal`, except this lifetime's journal.
     Every entry must be a directory named by a journal UUID; anything else
-    (a symlink or a plain file included) refuses, and no stream refuses
-    (`recovery.New`).
+    (a symlink or a plain file included) refuses. Recovery enumerates
+    them only at LOCAL_VERIFY after exclusion, again on every repeated
+    verification. An empty, duplicate or foreign inventory, an unreadable
+    directory or a scan for a different stream cannot advance. The listed
+    histories must fit the installed candidate and the discovered authority.
+    With the current daemon the pass stops at EXCLUDING, even when there are
+    no streams. The clean-stop check of the journal at daemon start supplies
+    no inventory or evidence to this pass.
   - **Hints:** the installed authority (candidate (a)); the etcd pointer
     (b) is not read.
   - **Collaborators.** The daemon has no recovery-only session, no local
