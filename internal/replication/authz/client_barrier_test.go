@@ -94,3 +94,49 @@ func TestClientBarrierDataIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestClientBarrierRoles(t *testing.T) {
+	sid := id(0xda)
+	a := installedFor(t, nodeA)
+	a.AdmitClientBarriers()
+	negotiate(t, a, nodeO, sid)
+	for _, roles := range [][2]Role{{Sequencer, Origin}, {Memory, Origin}, {Sequencer | Memory, Reader}} {
+		if err := a.Declare(sid, roles[0], roles[1]); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.MarkReady(sid); err != nil {
+			t.Fatal(err)
+		}
+		for i, m := range syncMessages(t, sid) {
+			dir := transport.Incoming
+			if m.Source == nodeA.Node {
+				dir = transport.Outgoing
+			}
+			if err := a.Check(ident(nodeO), m, dir); err == nil {
+				t.Errorf("roles %v allowed message %d", roles, i)
+			}
+		}
+	}
+}
+
+func TestClientBarrierStreamAndLaunch(t *testing.T) {
+	sid := id(0xda)
+	a := installedFor(t, nodeA)
+	a.AdmitClientBarriers()
+	ready(t, a, nodeO, sid)
+	older := ref(nodeO, 2, record.NormalBarrierKind)
+	older.Stream.Epoch--
+	request := record.BarrierRequest{Operation: id(0x71), Scope: 1, Origin: older.Stream}
+	answer := record.BarrierDone{Operation: request.Operation, Barrier: &older}
+	if a.Check(ident(nodeO), snapshotFrame(t, nodeO, nodeA, sid, request), transport.Incoming) == nil ||
+		a.Check(ident(nodeO), snapshotFrame(t, nodeA, nodeO, sid, answer), transport.Outgoing) == nil {
+		t.Fatal("request or DONE admitted for an earlier epoch")
+	}
+	stale := ref(nodeO, 2, record.NormalBarrierKind)
+	stale.Creator.Incarnation = id(0xa3)
+	d := snapshotFrame(t, nodeO, nodeA, sid, record.Durable{Stream: stale.Stream, Through: 2, Last: stale})
+	d.Class = transport.Control
+	if a.Check(ident(nodeO), d, transport.Incoming) == nil {
+		t.Fatal("DURABLE admitted for an earlier incarnation")
+	}
+}
