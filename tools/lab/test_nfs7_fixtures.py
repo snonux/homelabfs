@@ -536,6 +536,19 @@ class WholeWindowDryRun(unittest.TestCase):
 
 
 class FixtureHome(unittest.TestCase):
+    def test_cleanup_requires_creator_and_original_directory(self):
+        with tempfile.TemporaryDirectory() as root:
+            home = Path(root, 'nfs7-home-review')
+            home.mkdir(mode=0o700)
+            created = home.lstat()
+            fx._remove_home(home, os.getpid() + 1, created)
+            self.assertTrue(home.is_dir())
+            original = home.rename(Path(root, 'moved'))
+            home.mkdir(mode=0o700)
+            fx._remove_home(home, os.getpid(), created)
+            self.assertTrue(home.is_dir())
+            self.assertTrue(original.is_dir())
+
     def test_exit_removes_read_only_module_cache_only_in_own_home(self):
         with tempfile.TemporaryDirectory() as root:
             other = Path(root, 'nfs7-home-other')
