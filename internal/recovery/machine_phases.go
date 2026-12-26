@@ -13,10 +13,14 @@ import (
 // start checks the verified hints. Nothing of the old journal is read.
 func (m *Machine) start(context.Context) error {
 	if c := m.cfg.Hints.Candidate; c != nil {
-		if _, err := record.NormalAuthorityHash(*c); err != nil {
+		h, err := record.NormalAuthorityHash(*c)
+		if err != nil {
 			m.hold(Quarantined, "authority-candidate")
 			m.status.LocalEvidence = true
 			return nil
+		}
+		if m.cfg.ListStreams != nil {
+			m.inventoryHash = &h
 		}
 	}
 	m.advance(Excluding)
@@ -121,11 +125,54 @@ func (m *Machine) attest() error {
 	return nil
 }
 
+// localStreams never caches a directory listing. Discovery may establish
+// that the first inventory preceded revocation at the actual sequencer.
+func (m *Machine) localStreams(ctx context.Context) ([]record.OriginStream, error) {
+	if m.cfg.ListStreams == nil {
+		return m.cfg.Streams, nil
+	}
+	streams, err := m.cfg.ListStreams(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(streams) == 0 {
+		return nil, errors.New("recovery: no streams after exclusion")
+	}
+	seen := make(map[record.OriginStream]bool, len(streams))
+	for _, s := range streams {
+		if seen[s] || !m.localStream(s) {
+			return nil, errors.New("recovery: invalid, duplicate or foreign stream in inventory")
+		}
+		seen[s] = true
+	}
+	return slices.Clone(streams), nil
+}
+
+func (m *Machine) localStream(s record.OriginStream) bool {
+	if s.Origin != m.cfg.Successor.Node || s.Cluster != m.cfg.Cluster || !s.Journal.Valid() {
+		return false
+	}
+	if a := m.cfg.Hints.Candidate; a != nil {
+		return inventoryVolume(*a, s)
+	}
+	return s.Volume.Valid() && s.Generation.Valid() && s.Configuration.Valid() && s.Epoch != 0
+}
+
+func inventoryVolume(a record.NormalAuthority, s record.OriginStream) bool {
+	return a.Cluster == s.Cluster && slices.ContainsFunc(a.Volumes, func(v record.NormalVolume) bool {
+		return v.Volume == s.Volume && v.Configuration == s.Configuration && v.Generation == s.Generation && v.Epoch == s.Epoch
+	})
+}
+
 // verify scans every local stream read-only. Corrupt local evidence
 // quarantines; completion sets RecoveryReady.
 func (m *Machine) verify(ctx context.Context) error {
-	scans := make([]Scan, 0, len(m.cfg.Streams))
-	for _, s := range m.cfg.Streams {
+	streams, err := m.localStreams(ctx)
+	if err != nil {
+		return err
+	}
+	scans := make([]Scan, 0, len(streams))
+	for _, s := range streams {
 		scan, err := m.cfg.Disk.Scan(ctx, s)
 		if errors.Is(err, segment.ErrCorrupt) {
 			m.hold(Quarantined, "local-stream")
@@ -134,6 +181,9 @@ func (m *Machine) verify(ctx context.Context) error {
 		}
 		if err != nil {
 			return err
+		}
+		if scan.Stream != s {
+			return errors.New("recovery: scan does not match the listed stream")
 		}
 		scans = append(scans, scan)
 	}
@@ -176,9 +226,33 @@ func (m *Machine) discover(ctx context.Context) error {
 	if a := d.Authority.Sequencer; m.revoked[a.Node] != a {
 		return m.reexclude(ctx, a)
 	}
+	if m.cfg.ListStreams != nil && !m.inventoryFits(d.Authority, h) {
+		m.hold(Quarantined, "inventory-authority")
+		return nil
+	}
 	m.authority, m.hash = d.Authority, h
 	m.advance(Reconciling)
 	return nil
+}
+
+// A directory listing under the installed candidate says nothing about
+// a volume added later. Bind the entire candidate, even its empty volumes.
+// With no candidate only positive evidence covers a discovered volume.
+func (m *Machine) inventoryFits(a record.NormalAuthority, hash record.Hash) bool {
+	if a.Closure != m.cfg.Closure || a.Cluster != m.cfg.Cluster {
+		return false
+	}
+	if m.inventoryHash != nil && *m.inventoryHash != hash {
+		return false
+	}
+	seen := make(map[record.UUID]bool)
+	for _, scan := range m.scans {
+		if !inventoryVolume(a, scan.Stream) {
+			return false
+		}
+		seen[scan.Stream.Volume] = true
+	}
+	return m.inventoryHash != nil || len(seen) == len(a.Volumes)
 }
 
 // reexclude asks the verified A for revocation; on its confirmation the scans
