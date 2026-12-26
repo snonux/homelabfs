@@ -54,9 +54,17 @@ func (b *Book) openLetGoLocked(ctx context.Context, create bool) error {
 			return fmt.Errorf("snapshot book: records let go: %w", err)
 		}
 	}
-	log, err := barrier.OpenLog(ctx, b.streams, b.letGoName(), b.log.Stream())
+	log, err := barrier.OpenLogKeepingTail(ctx, b.streams, b.letGoName(), b.log.Stream())
 	if err != nil {
 		return fmt.Errorf("snapshot book: records let go: %w", err)
+	}
+	if log.Dropped() != 0 {
+		if err := b.markPinDoubtLocked(ctx); err != nil {
+			return errors.Join(err, log.Close())
+		}
+		if err := log.FinishReplay(ctx); err != nil {
+			return errors.Join(err, log.Close())
+		}
 	}
 	for _, e := range log.Entries() {
 		if e.Kind != letGoKind || len(e.Body) == 0 || len(e.Body)%len(record.Hash{}) != 0 {
@@ -126,8 +134,9 @@ func (b *Book) lackingLocked() map[record.Hash]bool {
 // and no stream does (streamed: what the scan found in them all). Only the note could
 // have let it go, so the note was lost or damaged. Writing is safe whatever the
 // reason: the book has the record durably, and the note asks for no more than that.
-// If the write fails the start goes on, and Durable lets nothing go until it succeeds.
-func (b *Book) mendNote(ctx context.Context, streamed map[record.Hash]bool, present record.UUID) {
+// If the note write fails the start goes on and Durable lets nothing go until
+// it succeeds. An opted-in warning must succeed before the repair begins.
+func (b *Book) mendNote(ctx context.Context, streamed map[record.Hash]bool, present record.UUID) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for at, ref := range b.at {
@@ -137,7 +146,10 @@ func (b *Book) mendNote(ctx context.Context, streamed map[record.Hash]bool, pres
 	}
 	n := len(b.renote)
 	if n == 0 {
-		return
+		return nil
+	}
+	if err := b.markPinDoubtLocked(ctx); err != nil {
+		return err
 	}
 	slices.SortFunc(b.renote, func(x, y record.NormalRef) int { return slices.Compare(x.SHA256[:], y.SHA256[:]) })
 	what := "they are noted again"
@@ -145,6 +157,7 @@ func (b *Book) mendNote(ctx context.Context, streamed map[record.Hash]bool, pres
 		what = fmt.Sprintf("%d could not be noted again, and until they are no trim takes a snapshot record", left)
 	}
 	b.noteErr = errors.Join(b.noteErr, fmt.Errorf("snapshot book: the note about records let go (%s) lacked %d that only the book holds; %s", b.letGoName(), n, what))
+	return nil
 }
 
 // renoteLocked writes what mendNote found and returns how many are left.

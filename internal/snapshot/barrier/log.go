@@ -60,6 +60,17 @@ type Log struct {
 // or whose writer died before it, may be read back complete from the page
 // cache, and nothing may act on it before it is durable.
 func OpenLog(ctx context.Context, fsys vfs.FS, name string, stream record.OriginStream) (*Log, error) {
+	return openLog(ctx, fsys, name, stream, false)
+}
+
+// OpenLogKeepingTail leaves an incomplete final entry on disk so the book
+// can record loss before repair. The valid prefix is synced as in OpenLog.
+// Call FinishReplay before the first append.
+func OpenLogKeepingTail(ctx context.Context, fsys vfs.FS, name string, stream record.OriginStream) (*Log, error) {
+	return openLog(ctx, fsys, name, stream, true)
+}
+
+func openLog(ctx context.Context, fsys vfs.FS, name string, stream record.OriginStream, keepTail bool) (*Log, error) {
 	f, err := fsys.Open(ctx, name, os.O_RDWR, 0)
 	if errors.Is(err, os.ErrNotExist) {
 		f, err = fsys.Open(ctx, name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
@@ -68,7 +79,7 @@ func OpenLog(ctx context.Context, fsys vfs.FS, name string, stream record.Origin
 		return nil, fmt.Errorf("barrier log: open: %w", err)
 	}
 	l := &Log{fs: fsys, name: name, stream: stream, f: f}
-	if err := l.replay(ctx); err != nil {
+	if err := l.replay(ctx, keepTail); err != nil {
 		_ = f.Close()
 		return nil, err
 	}
@@ -91,7 +102,7 @@ func readAll(ctx context.Context, f vfs.File) ([]byte, error) {
 	}
 }
 
-func (l *Log) replay(ctx context.Context) error {
+func (l *Log) replay(ctx context.Context, keepTail bool) error {
 	data, err := readAll(ctx, l.f)
 	if err != nil {
 		return fmt.Errorf("barrier log: read: %w", err)
@@ -110,7 +121,7 @@ func (l *Log) replay(ctx context.Context) error {
 		}
 		off += n
 	}
-	if off < len(data) {
+	if off < len(data) && !keepTail {
 		if err := l.f.Truncate(ctx, int64(off)); err != nil {
 			return fmt.Errorf("barrier log: drop torn tail: %w", err)
 		}
@@ -119,6 +130,7 @@ func (l *Log) replay(ctx context.Context) error {
 		return fmt.Errorf("barrier log: sync the replayed log: %w", err)
 	}
 	l.size, l.dropped = int64(off), int64(len(data)-off)
+	l.dirty = keepTail && l.dropped != 0
 	return nil
 }
 
@@ -197,19 +209,29 @@ func encodeEntry(frame []byte) []byte {
 	return append(b, frame...)
 }
 
+// FinishReplay removes any tail past the valid prefix, including a failed
+// append. A failed sync leaves the same work outstanding on retry.
+func (l *Log) FinishReplay(ctx context.Context) error {
+	if l.dirty {
+		if err := l.f.Truncate(ctx, l.size); err != nil {
+			return fmt.Errorf("barrier log: remove a failed append: %w", err)
+		}
+		if err := l.f.Sync(ctx); err != nil {
+			return fmt.Errorf("barrier log: remove a failed append: sync: %w", err)
+		}
+		l.dirty = false
+	}
+	return nil
+}
+
 // Append writes and syncs one record and returns its ref.
 func (l *Log) Append(ctx context.Context, creator record.Launch, kind uint16, body []byte) (record.NormalRef, error) {
 	frame := frameBytes(kind, creator, body)
 	if creator.Node != l.stream.Origin || len(frame) > maxFrame {
 		return record.NormalRef{}, errors.New("barrier log: creator is not the stream origin, or frame too large")
 	}
-	if l.dirty {
-		if err := l.f.Truncate(ctx, l.size); err != nil {
-			return record.NormalRef{}, fmt.Errorf("barrier log: remove a failed append: %w", err)
-		}
-		if err := l.f.Sync(ctx); err != nil {
-			return record.NormalRef{}, fmt.Errorf("barrier log: remove a failed append: sync: %w", err)
-		}
+	if err := l.FinishReplay(ctx); err != nil {
+		return record.NormalRef{}, err
 	}
 	entry := encodeEntry(frame)
 	l.dirty = true // until the entry is synced
@@ -230,7 +252,7 @@ func (l *Log) Append(ctx context.Context, creator record.Launch, kind uint16, bo
 // Entries returns the replayed and appended entries in order.
 func (l *Log) Entries() []Entry { return l.entries }
 
-// Dropped is the length of the last entry that OpenLog dropped as torn, or 0.
+// Dropped is the length of the tail excluded from replay, or 0.
 func (l *Log) Dropped() int64 { return l.dropped }
 
 // Stream is what the refs of the entries name.

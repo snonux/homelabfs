@@ -400,6 +400,22 @@ closed, smallest scope); the owner may override.*
   own earlier streams hold. A damaged book or stream, or a non-empty
   `snapshot-barrier.log` of 9b5, refuses the start. A torn last entry does not:
   its write never ended, so it was never confirmed, and it is dropped.
+- The optional `ScanWithPinHistory` records [local doubt about snapshot pins](../Checkpoints-W3-daemon-wiring.md#the-archive-and-its-limit)
+  before repair. Entry kind 5 holds eight zero bytes. It is local, adds no item
+  and changes no count. Older readers refuse a marked book. The daemon still
+  uses ordinary `Scan`. A mark survives exchange and reopen. It does not stop
+  admission when the pair has all known items.
+- Book replay leaves a damaged last entry in place until the scan. With the
+  optional scan a damaged book tail first leaves a synced empty file beside
+  the book, `snapshot-records.log.pin-doubt`. Its presence means doubt even
+  if writing kind 5 failed. A damaged or incomplete note is repaired only
+  after the book has its mark. Ordinary scans repair tails without marking.
+- Missing records, a dropped tail, a damaged note, an empty book with an earlier
+  own stream or recovery of an absent own record all warrant a mark. A marks
+  itself before repairing B on a LOST answer. `LocalPinHistoryError` reports
+  doubt without a completed opt-in scan or with a mark. It cannot grant a lease.
+  An earlier repair, loss of all local history or a different partner's doubt
+  may be invisible. Propagation and reconciliation across all replicas remain open.
 - **Damage or torn.** A torn append leaves one entry, short or with a wrong
   checksum, and nothing after it. So the start is refused when more bytes
   follow than the entry's length names or than any entry has, when a whole

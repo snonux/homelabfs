@@ -167,18 +167,22 @@ type Book struct {
 	lacks    map[record.Hash]bool // those of letGo that it does not hold
 	renote   []record.NormalRef   // to be noted as let go before anything else is
 	noteErr  error                // what Scan found wrong with the note
+	pins     pinHistory           // opt-in local loss detection, independent of admission
 }
 
 // Open opens (creating it if absent) the book of volume in the file name.
+// Scan before use. Replay ignores a torn tail but leaves it for the scan,
+// which may need to record pin doubt before repairing it.
 func Open(ctx context.Context, fsys vfs.FS, name string, self record.Launch, cluster, volume record.UUID) (*Book, error) {
 	// The entries' own positions mean nothing; the stream only names the file.
 	stream := record.OriginStream{Cluster: cluster, Volume: volume, Generation: volume, Configuration: volume, Epoch: 1, Origin: self.Node, Journal: volume}
-	log, err := barrier.OpenLog(ctx, fsys, name, stream)
+	log, err := barrier.OpenLogKeepingTail(ctx, fsys, name, stream)
 	if err != nil {
 		return nil, err
 	}
 	b := &Book{self: self, cluster: cluster, volume: volume, log: log, at: map[position]record.NormalRef{}, final: map[record.NormalRef]any{},
 		filled: map[place]bool{}, known: map[[32]byte]bool{}, decided: map[placeEpoch][]byte{}, last: map[place]latest{}, letGo: map[record.Hash]bool{}, lacks: map[record.Hash]bool{}}
+	b.pins.fs, b.pins.file = fsys, name+".pin-doubt"
 	for _, e := range log.Entries() {
 		if err := b.replay(e); err != nil {
 			return nil, errors.Join(fmt.Errorf("snapshot book: entry %d: %w", e.Ref.Sequence, err), log.Close())
@@ -188,6 +192,13 @@ func Open(ctx context.Context, fsys vfs.FS, name string, self record.Launch, clu
 }
 
 func (b *Book) replay(e barrier.Entry) error {
+	if e.Kind == uint16(itemPinDoubt) {
+		if len(e.Body) != 8 || binary.BigEndian.Uint64(e.Body) != 0 {
+			return errors.New("damaged pin history marker")
+		}
+		b.pins.marked = true
+		return nil
+	}
 	if len(e.Body) < 8 || e.Kind > uint16(itemPair) {
 		return errors.New("unknown entry")
 	}
@@ -221,11 +232,17 @@ func (b *Book) Close() error {
 // records were let go. One that the book lacks then is no error yet: B may have it
 // (Entries). A note that lacks records is mended (mendNote), and NoteFault tells.
 func (b *Book) Scan(ctx context.Context, backend segment.Backend, skip record.UUID) error {
+	if err := b.finishBookReplay(ctx); err != nil {
+		return err
+	}
 	if err := b.scanLetGo(ctx, backend); err != nil {
 		return err
 	}
 	streams, err := segment.OriginStreams(ctx, backend, b.cluster, b.volume, b.self.Node)
 	if err != nil {
+		return err
+	}
+	if err := b.checkBeforeRecovery(ctx, streams, skip); err != nil {
 		return err
 	}
 	streamed := map[record.Hash]bool{}
@@ -238,14 +255,13 @@ func (b *Book) Scan(ctx context.Context, backend segment.Backend, skip record.UU
 				return nil
 			}
 			streamed[ref.SHA256] = true
-			return b.put(ctx, item{record.SnapshotItemRecord, bytes.Clone(frame)}, 0)
+			return b.recoverRecord(ctx, ref, frame)
 		})
 		if err != nil {
 			return fmt.Errorf("snapshot book: scan journal %s: %w", s.Journal, err)
 		}
 	}
-	b.mendNote(ctx, streamed, skip)
-	return nil
+	return b.mendNote(ctx, streamed, skip)
 }
 
 // put makes i durable and remembers that want items exist. It does nothing
@@ -257,6 +273,11 @@ func (b *Book) put(ctx context.Context, i item, want uint64) error {
 }
 
 func (b *Book) putLocked(ctx context.Context, i item, want uint64) error {
+	if b.pins.pending {
+		if err := b.markPinDoubtLocked(ctx); err != nil {
+			return err
+		}
+	}
 	apply, err := b.check(i)
 	if err != nil {
 		return err
@@ -281,6 +302,8 @@ func (b *Book) putLocked(ctx context.Context, i item, want uint64) error {
 // check decodes i and returns what adds it, or nil for a known item.
 func (b *Book) check(i item) (apply func(), err error) {
 	switch i.kind {
+	case itemPinDoubt:
+		return nil, errors.New("pin history marker is local to the book")
 	case itemCount:
 		if len(i.body) != 0 {
 			return nil, errors.New("count entry with a body")

@@ -57,6 +57,9 @@ func (b *Book) Join(ctx context.Context, link Link, authority record.NormalAutho
 	}
 	err = r.fetch(ctx)
 	if errors.Is(err, errPartnerLost) {
+		if err := b.notePartnerLoss(ctx); err != nil {
+			return nil, err
+		}
 		// B takes our items all the same. Whether they made it whole, only it can say.
 		if err = r.heal(ctx); err == nil {
 			err = r.fetch(ctx)
