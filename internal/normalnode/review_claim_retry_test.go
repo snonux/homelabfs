@@ -91,3 +91,78 @@ func TestReviewClaimBytesChargedBeforeIntent(t *testing.T) {
 		t.Fatalf("preflight changed disk or missed the refusal: %d calls, %v", calls, err)
 	}
 }
+
+// Make a newer root with the same bytes. Only the superseded stage is
+// eligible for retirement, even though its chunks have identical names.
+func reviewClaimSupersede(t *testing.T, f roomCheckFixture) {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := f.r.AdvanceResync(ctx, f.rs); err != nil {
+		t.Fatal(err)
+	}
+	_, m, ok, err := receiver.InstalledManifest(ctx, f.own, *f.b.authority)
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	root := path.Dir(f.root)
+	files := diskFiles(t, f.own)
+	arts := make(map[string][]byte)
+	for name, data := range files {
+		if path.Dir(name) == root {
+			arts[path.Base(name)] = []byte(data)
+		}
+	}
+	m.Checkpoint[1] ^= 1
+	raw, err := record.EncodeClosureCheckpoint(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := receiver.NewStageHolder(raw, arts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := successorPolicyForClaimTest(t, f.rs.Policy, h.Checkpoint())
+	rs := receiver.Resync{Policy: p, Holders: []receiver.StageSource{h}}
+	if _, err := f.r.AdvanceResync(ctx, rs); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReviewClaimRetireKeepsUnverifiableStage(t *testing.T) {
+	ctx := t.Context()
+	f := reviewRoomSetup(t, 5983)
+	dir, image, claim := reviewClaimInfo(t, f)
+	reviewClaimSupersede(t, f)
+	for _, n := range []string{image.Name + "/00000000000000000000.chunk", claim.Name + ".chunks"} {
+		original := path.Join(dir, n)
+		aside := path.Join(path.Dir(dir), "saved")
+		if err := f.own.Rename(ctx, original, aside); err != nil {
+			t.Fatal(err)
+		}
+		before := diskFiles(t, f.own)
+		stats, err := f.r.RetireResync(ctx)
+		if err != nil || len(stats.Kept) != 1 || stats.Stages != 0 || !errors.Is(stats.Kept[0].Reason, receiver.ErrStagingBlocked) || !maps.Equal(before, diskFiles(t, f.own)) {
+			t.Fatalf("unverifiable %s: retirement %+v, %v", n, stats, err)
+		}
+		if err := f.own.Rename(ctx, aside, original); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fail := func(op string) error {
+		if op == "unlink "+path.Join(dir, claim.Name+".chunks") {
+			return errInjected
+		}
+		return nil
+	}
+	f.own.step.Store(&fail)
+	f.own.inTrim.Store(true)
+	_, err := f.r.RetireResync(ctx)
+	if !errors.Is(err, errInjected) || !exists(f.own, path.Join(dir, image.Name, "00000000000000000000.chunk")) {
+		t.Fatalf("lost baseline before retiring claims or missing refusal: %v", err)
+	}
+	f.own.inTrim.Store(false)
+	stats, err := f.r.RetireResync(ctx)
+	if err != nil || stats.Stages != 1 || len(stats.Kept) != 0 {
+		t.Fatalf("retry: %+v, %v", stats, err)
+	}
+}
