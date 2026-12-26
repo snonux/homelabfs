@@ -59,8 +59,8 @@ Rocky mounts only for its own turn and unmounts before the next step, so each re
 | `first-kill` | as `kill`: SIGKILL, refuse-all, SIGHUP. There is room for one more workspace, so the start is an ordinary one, and the killed one stays | reads all |
 | `second-kill` | the same again at once: two killed workspaces, and room for no third. **The slowest start there is**, see below. If it is refused for want of space, that is written down and SIGHUP goes out once more | reads all |
 | `room` | the quota grows by 384 MiB: a full volume takes no write | - |
-| `writes` | **both at once:** after 70 s of Rocky's writes, SIGKILL to the daemon. The supervisor refuses, and stays so | mounts and writes, each write with `fsync`: over 64 blocks of one file, and each fourth a new file. The first error ends it |
-| `written` | SIGHUP: the start after that. The older evidence goes, the workspace of the daemon that died in the writes stays | reads all, then each place that a write was acknowledged for |
+| `writes` | **both at once:** after 80 s of Rocky's writes, SIGKILL to the daemon. The supervisor refuses, and stays so | mounts and writes, each write with `fsync`: over 64 blocks of one file, and each fourth a new file. The first error ends it |
+| `written` | SIGHUP: the start after that. The older evidence goes, the workspace of the daemon that died in the writes stays | reads all, then each place that a write went to, also the one that failed |
 | `clean-5` | SIGHUP: that workspace goes too | the same, gives the stage back |
 | `end` | SIGTERM to the supervisor, which stops cleanly; claim store and jail go. The dataset stays | - |
 
@@ -92,8 +92,9 @@ Both `facts` have the VM's clock and its own address.
    workspace that served last; `freed`, without the snapshot, serves with every file.
    **The space of an old workspace comes back:** what a start removed after it served is free when ZFS has settled, no less than the files had.
    `LAST` names the workspace that served last, before each step. The refused start of `held` left the last workspace its `progress`, its files and their bytes.
-   **Nothing of the writes is lost:** `writes` has 100 acknowledged writes or more, in 60 s or more, and then one that got `EIO`. After `written` and `clean-5` each place has the
-   bytes of its last acknowledged write; only where the write that failed went may be its bytes instead. The dead daemon's workspace stays whole in `written` and goes in `clean-5`.
+   **Nothing of the writes is lost:** `writes` has 100 acknowledged writes or more, the first of them 60 s or more before the kill, and then one that got `EIO` from the kill
+   ([by which clock](#which-clock)). After `written` and `clean-5` each place has the bytes of its last acknowledged write. Where the write that failed went, `written` may read its bytes or what was there
+   before (for a new file: none, or an empty one), and **`clean-5` must read the same**. The dead daemon's workspace stays whole in `written` and goes in `clean-5`.
 7. **The log has nothing that nobody expected.** Every line of the supervisor's, the daemon's and the claim store's log must be one that
    `tools/lab/old_workspaces_log.py` names, in a step that may have it. An ERROR, a WARN, a panic or an unknown INFO is a FAIL. The only ERROR lines
    expected are those of the refusals in `kill` and `held`, and the claim store's own when it is told to end.
@@ -120,8 +121,9 @@ with the reading of the journal before it. So it reckons to 15 s before anything
 
 - **the step measures.** Its time makes no FAIL. The judge's `TIME second-kill, measured` line has the seconds, and how many of them had gone when the older evidence was gone.
   A PASS with such a red reads `RESULT PASS ...; BUT over 15 s, as measured: second-kill`;
-- **a start that is refused once is a red of the time as well**, not of the data: the spec allows it when the space comes later than 3 s. The export then
-  answers I/O errors until somebody sends SIGHUP; on f3 that is a person. If the second start is refused too, the run stops;
+- **a start that is refused once** makes no FAIL either, and no data is wrong: the spec allows it when the space comes later than 3 s. But it is no slow start: the export
+  answers I/O errors until somebody sends SIGHUP; on f3 that is a person. So the result line and the README name it: `RESULT PASS ...; BUT REFUSED once for want of space, and the export answered I/O errors
+  until one more SIGHUP: second-kill`. If the second start is refused too, the run stops;
 - what a red means for the key: **after two kills on a full volume the export is away for longer than the 15 s of `nfs7-serve.sh`**. No data is at risk. It says nothing against the product's own
   limit, `nfs_ready_timeout_ms` (120 s by default), which must hold the 10 s and the start. The owner reads the number before the key is on by default;
 - what is a FAIL all the same, however fast it was: a file lost, the last evidence touched, the older one still there, or a refusal for another reason than space.
@@ -134,8 +136,13 @@ A start of more than a minute has the supervisor's ERROR `nothing may answer the
 
 Before, each daemon that was killed had written nothing, so its index knew no more than the journal by construction. The rule's
 [question 6](../spec/Durability/06-old-workspaces.md#the-rule), whether the journal has all that a workspace knows, was asked and could not fail. Here the index
-has committed some of the writes: it does so once a minute, and Rocky has written for 70 s. `clean-5` then asks the question of that workspace. If the journal lacked its end, the log would
+has committed some of the writes: it does so once a minute, and Rocky has written for 80 s. `clean-5` then asks the question of that workspace. If the journal lacked its end, the log would
 have an ERROR, the workspace would stay, and the run would be a FAIL. **What it does not show:** a journal that really lost its end. A kill alone does not take it, only a power cut can.
+
+<a id="which-clock"></a>**By which clock.** The kill is read on FreeBSD, the first acknowledged write and the `EIO` on Rocky, and the two clocks may differ, up to 60 s. Both turns begin with a reading, beside the
+laptop's own, so the judge sets both against the laptop's clock again there: what they slipped since `facts` (up to 30 s) does not count. **The margin for the rest is 5 s:** whole
+seconds, the time of two connections, and a slip within this turn. So the `EIO` counts from 5 s before the kill to 30 s after it, and the first write must be 65 s before the kill, not 60. The
+script kills 80 s after it saw the dataset grow, which leaves a good run 15 s. **What stays open:** an `EIO` of a healthy daemon in the last 5 s before the kill passes.
 
 The journal is a little longer in `written` and `clean-5` than before. Their 15 s count all the same, and a red of them alone says that length.
 
@@ -197,7 +204,8 @@ A FAIL has a `README.md` too, with what is wrong. A STOP has none.
 ## If it stops
 
 **Nothing is removed or repaired, and no step is repeated.** The dataset, the jail, the processes and Rocky's files stay for a person.
-The evidence so far has the reason in its last file. If `writes` stops before its kill, Rocky writes on for at most 5 minutes; the driver waits for that, and it unmounts itself. The next try takes a new run name, after the ports are free again.
+The evidence so far has the reason in its last file. If `writes` stops before its kill, Rocky writes on for at most 5 minutes; the driver waits for that, and it unmounts itself. It looks at that time only between two writes: one that
+hangs on the hard mount has no end of its own. Then the driver gives up 15 minutes after it began, and the mount stays: see the next line but one. The next try takes a new run name, after the ports are free again.
 A mount that is left on Rocky answers `EIO` as long as the supervisor lives: unmount it before anything on FreeBSD is ended.
 
 When everything was read, a person removes it by hand, in this order. Rocky: `umount` of what is mounted from `10.99.0.1`, then the stage goes

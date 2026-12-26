@@ -63,7 +63,7 @@ What else ran, at the start and the end of each step. The VMs' own load does not
 snapshot the next one, `freed`, serves. **So with the key on, a dataset that a snapshot job covers needs room for what the snapshots hold.**
 
 `second-kill` is the slowest start there is: two killed workspaces, no room, and nothing free to go. The start waits 7 s before it takes the older one.
-Its time is measured and makes no FAIL, as the sheet says; for the key it counts all the same.
+Its time is measured and makes no FAIL, as the sheet says; for the key it counts all the same. If the verdict says REFUSED, the export did not come back by itself.
 
 `writes` is a kill while Rocky writes, on a larger quota, since a full volume takes no write: {writes} writes were acknowledged before it, and the next one was not.
 `clean-5` removed the workspace of that daemon, after the question whether the journal has all that it knows.
