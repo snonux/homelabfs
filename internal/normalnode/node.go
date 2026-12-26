@@ -39,6 +39,9 @@ type Config struct {
 	Node       fsapi.UUID
 	Loader     cluster.Loader
 	Transport  transport.Config
+	// Inventory is required with Transport.VersionGate. The check runs
+	// under node exclusion, before the first lifetime write.
+	Inventory func(cluster fsapi.UUID) error
 	// OrderLaunches requires a full history from the first lifetime (9d5).
 	OrderLaunches bool
 	// ReplicaOnlyBoot is the kernel boot ID on an ordered test deployment
@@ -186,6 +189,12 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 }
 
 func (cfg Config) startLifetime(ctx context.Context, id fsapi.UUID) (*cluster.Lifetime, error) {
+	if cfg.Transport.VersionGate || cfg.Inventory != nil {
+		if !cfg.Transport.VersionGate || cfg.Inventory == nil || cfg.OrderLaunches || cfg.ReplicaOnlyBoot.Valid() || cfg.Transport.Takeover {
+			return nil, errors.New("version gate requires inventory and an ordinary lifetime without takeover")
+		}
+		return cluster.StartChecked(ctx, cfg.ControlDir, id, cfg.Node, func() error { return cfg.Inventory(id) })
+	}
 	if cfg.ReplicaOnlyBoot.Valid() {
 		r := cfg.Replication
 		if !cfg.OrderLaunches || !r.Enabled || r.Readiness == nil || r.Client != nil || cfg.Emergency != nil {
