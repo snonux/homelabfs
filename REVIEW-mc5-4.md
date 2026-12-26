@@ -2,7 +2,7 @@
 
 > **What:** independent review, report only. Part 1 is `b8b70dfe`, the cures of C1 and C2 of review 3; part 2
 > is the run on two VMs, at `ad19bf3f`. **When:** before the merge, before the run, and before the key is set.
-> **Sections:** part 1, part 2, what ran.
+> **Sections:** part 1, part 2, what ran, the cures of D1 to D7 (at `3c080296`, which is the last word on them).
 
 ## Part 1: PASS
 
@@ -108,3 +108,44 @@ words there: FAIL, "its turns are not those of the plan, each with exit 0". Bett
 
 **Not shown:** nothing here ran on FreeBSD, on ZFS or with Rocky's kernel; the scripts met played commands only. How long Rocky 5.14 really takes to connect
 again (D2) is what M1 will say. No lab host was contacted. The files of fl5's pair were left out.
+
+## The cures of D1 to D7, at `3c080296`: PASS
+
+**All seven are met, and nothing makes the evidence of the run that has begun worthless.** Two small holes are left in D2;
+the evidence has the numbers for both, so they can be read afterwards. They are due before the verdict on this run is accepted.
+
+All 16 tests that were red are turned round and green, none is left. Their attacks are the same; one assertion that pinned the judge's old rule went.
+My new attacks are in `tools/lab/test_review_mc5_5.py` on `mc5-review-4-tests`.
+
+| | Met | Shown |
+|---|---|---|
+| D1 | Yes | Older runs, copies, and two rounds of M4 that change places: FAIL. After `evidence_scrub.py`, with a UUID and a home path that it did clean, every verdict and number is the same. It left 372 run names and times alone |
+| D2 | Yes, but for the two holes | A writer whose call never returns: `finish` stops after 300 s, also when asked again. Back 59 s after the gap is PASS, 61 s is FAIL |
+| D3 | Yes | Load at both ends of each step, also after a STOP; "unknown" breaks no rule |
+| D4 | Yes | No answer is no number, and stops the run |
+| D5 | Yes | `sync2` on `b` in the second round, and the time of `close` |
+| D6 | Yes | Errors before the kill, others than EIO, and holes in the log are a FAIL |
+| D7 | Yes, by reading and with played commands | `end` clears a `begin` that stopped and may be repeated; `finish` too; `rescue` has a way of its own; `tcpdump` ends with its turn. The real proof is the way back on the VM |
+
+### Two holes in the 60 s of D2 (`test_red_...` in the new file)
+
+- **E1: a second call that begins just before the supervisor says "serving".** It says so up to a second late. The call that waited comes back in that
+  second, the next begins in it and hangs for 200 s: PASS, because `waited` takes `min(late)`. `max` would see it.
+  **For this run:** no `slowest` of M2, M3, M6 or M7 may be over the gap plus 60 s.
+- **E2: `flood` in the second round of M6.** Only its `close` waits for the server, and its 60 s count from when it began, some 10 s after the gap.
+  So Rocky may be away for about 70 s. The end of the `close` should be compared with the end of the gap.
+  **For this run:** `last` + `close` of `m6-flood` must be at most 60 s after `settled` of the second `release`.
+
+One sentence of the sheet is not what the judge does: the 60 s for the call that waited are not asked in M1 (`math.inf`). There the first segment
+has the limit, and an answer that comes later is only in the SLOW lines. Read them, or change the sheet.
+
+### Small
+
+- `docs/Index.md` has 24568 bytes on `mc5-pair`, limit 24576. The line of this report does not fit there without a shorter one elsewhere, so this branch keeps its old base.
+- E1, E2 and M1's sentence change the judge only. Cured later, it can judge the same evidence again; the scripts on the VMs stay as they are.
+
+### What ran for this part
+
+The closing runs are not finished yet; their results come with the next commit.
+
+**Not shown:** still nothing on FreeBSD or Rocky by me; the emulated runs in the sheet are the author's. Not run on btrfs or without dash. No host was contacted.
