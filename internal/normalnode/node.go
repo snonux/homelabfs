@@ -39,6 +39,8 @@ type Config struct {
 	Node       fsapi.UUID
 	Loader     cluster.Loader
 	Transport  transport.Config
+	// OrderLaunches requires a full history from the first lifetime (9d5).
+	OrderLaunches bool
 	// Replication is the all-origin wiring (R11). Its zero value is off: no
 	// replication service is built and startup is unchanged.
 	Replication ReplicationConfig
@@ -156,7 +158,11 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 	if err := registry.CheckPeer(registry.Cluster(), cfg.Node, cfg.Transport.Local.Addr()); err != nil {
 		return nil, err
 	}
-	lifetime, err := cluster.Start(ctx, cfg.ControlDir, registry.Cluster(), cfg.Node)
+	start := cluster.Start
+	if cfg.OrderLaunches {
+		start = cluster.StartOrdered
+	}
+	lifetime, err := start(ctx, cfg.ControlDir, registry.Cluster(), cfg.Node)
 	if err != nil {
 		return nil, err
 	}
@@ -176,6 +182,12 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 		}
 		n.emergencyActive, n.emergencyBarred = boot.Active, boot.Barred
 	}
+	return n.startEndpoint(ctx, cfg, registry, boot)
+}
+
+// startEndpoint opens replication and the listener under the held lifetime.
+func (n *Node) startEndpoint(ctx context.Context, cfg Config, registry *cluster.Registry, boot *EmergencyBoot) (*Node, error) {
+	var err error
 	if err = n.startReplication(ctx, cfg.Replication, registry.Cluster(), cfg.ControlDir); err != nil {
 		return nil, errors.Join(err, n.Close())
 	}
@@ -191,7 +203,7 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 		}
 	}
 	n.authorizer = cfg.Transport.Authorizer
-	cfg.Transport.Registry, cfg.Transport.Identity = registry, lifetime.Identity()
+	cfg.Transport.Registry, cfg.Transport.Identity = registry, n.lifetime.Identity()
 	n.endpoint, err = transport.New(cfg.Transport)
 	if err != nil {
 		return nil, errors.Join(err, n.Close())

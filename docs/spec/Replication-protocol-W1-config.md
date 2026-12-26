@@ -275,7 +275,7 @@ node with `recovery.ScopeOf`
 | --- | --- |
 | A, named with an earlier incarnation | reports WAITING(sequencer-transition) at STARTING; no machine is built, no collaborator is asked |
 | B, named with an earlier incarnation | reports WAITING(partner-transition) at STARTING; likewise |
-| neither A nor B (an origin, a replica, or both) | the `7r3` `recovery.Machine` under `RunRecovery`, only with a known immediate predecessor launch; the daemon never knows it, so this path is deferred there (`ErrNoRestart`, logged) |
+| neither A nor B (an origin, a replica, or both) | the `7r3` `recovery.Machine` under `RunRecovery`, only with a known immediate predecessor launch; only the test option below supplies it, otherwise `ErrNoRestart` is logged |
 | A or B named with this lifetime (a first start), outside S, or no authority installed | nothing to restart (`ErrNoRestart`, logged) |
 
 Every status goes through `Replication.ReportReadinessAt`, bound to the
@@ -293,10 +293,26 @@ Defaults (fail closed, smallest scope, feature deferred):
   and a local proof alone would pass exclusion. ScopeOf now decides before
   anything is built.
 - **The `7r3` path** needs this node's immediate predecessor launch
-  (`RestartConfig.Previous`). The lifetime store keeps one unordered file
-  per incarnation, so the daemon answers "not known" and the path is
-  deferred; normalnode runs it when a caller supplies the launch (tests).
-  Its daemon wiring is ready and fails closed:
+  (`RestartConfig.Previous`). By default only an unordered set of
+  incarnations exists. The test option `serveOptions.orderLaunches` selects
+  `cluster.StartOrdered` from the first start. No flag sets it.
+  `TestServeRestartOrderedExclusion` shows two successive restarts under
+  the same A and B reaching WAITING(exclusion). Both stay closed.
+  - **Local order (9d5, 6d).** Under the lifetime lock each new start adds
+    one exclusive file named by its eight-digit number from 00000001,
+    a hyphen and the canonical incarnation UUID in `launch-order-v1` under
+    the control directory. The private file repeats the exact v1 incarnation
+    fields plus `number` and `previous` (the zero UUID at the start).
+    Each start checks every link and every incarnation byte for byte,
+    resyncs the last link, writes and syncs its own, syncs both directories
+    and reads the new link back before any service starts. A complete record
+    counts even if startup later failed. A mixed history, missing entry,
+    damaged file or more than 4096 starts refuses ordered startup and leaves
+    the evidence in place. There is no conversion from an unordered history.
+    Losing the same suffix from both directories can hide a newer start,
+    even without a rollback of the whole control directory. Order cannot
+    prove that a lifetime ran, held rights or was fenced. No peer can rely on
+    it alone. Public use requires inventory and upgrade support first.
   - **Streams** are the node's origin journals of the authority's volumes
     under `control_dir/normal-journal`, except this lifetime's journal.
     Every entry must be a directory named by a journal UUID; anything else
@@ -367,7 +383,7 @@ the full suite except those and simtest, 02:23:42-02:28:31Z, all pass.
 staticcheck 2026.1 on `normalnode` and `daemoncli` clean; golangci-lint not
 run (built with go1.25, refuses this go1.26 module).
 
-Not done: the `7r3` path in the daemon (the immediate predecessor launch,
+Not done: the `7r3` path in the daemon (ordered starts outside tests,
 then every collaborator past EXCLUDING: recovery-only sessions and
 revocation, the local cache and client proofs, discovery, the seal path,
 frontend registration, a durable intent store), er3/fr3 for a restarted A

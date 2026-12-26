@@ -11,9 +11,8 @@ package normalnode
 //     would pass EXCLUDING);
 //   - a node that is neither (an origin, a replica, or both) runs the 7r3
 //     recovery.Machine with RunRecovery, but only when the caller knows its
-//     immediate predecessor launch (RestartConfig.Previous); the lifetime
-//     store records no order of incarnations, so the daemon never knows it
-//     and that path is deferred there;
+//     immediate predecessor launch (RestartConfig.Previous); only a lifetime
+//     ordered since the first start can name it locally;
 //   - a node outside S, an authority naming this lifetime itself (a first
 //     start), or no installed authority has nothing to restart.
 //
@@ -131,4 +130,14 @@ func (r *Replication) installedAt() (record.NormalAuthority, record.Hash, uint64
 		return record.NormalAuthority{}, record.Hash{}, 0, false
 	}
 	return *r.authority, r.hash, r.generation, true
+}
+
+// PreviousLaunch supplies RestartConfig.Previous only with ordered lifetimes.
+// A recorded predecessor may have ended before it opened a session.
+func (n *Node) PreviousLaunch(ctx context.Context) (record.Launch, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return record.Launch{}, false, err
+	}
+	p, known := n.lifetime.Previous()
+	return record.Launch{Node: p.Node, Incarnation: p.Incarnation}, known, nil
 }
