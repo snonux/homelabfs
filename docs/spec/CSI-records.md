@@ -24,7 +24,7 @@ and hyphenated, counters are JSON integers up to 2^64-1.
 | Object | Fields in order |
 |---|---|
 | File | `Format` (1), `Cluster`, `Store` (random ID of this file, made once), `Worker`, `LastStage`, `LastPublication`, `Stages` (ascending by volume, at most one per volume: D7). Several configured views of that volume still share this one stage |
-| Stage | `Volume`, `View`, `Boot`, `Generation` (`s`), `State`, `End`, `Refused` ([the mark](#the-mark-fc5); only there if `true`), `ReadOnly` (only there if `true`), `Authority`, `Publications` (ascending by generation) |
+| Stage | `Volume`, `View`, `Boot`, `Generation` (`s`), `State`, `End`, `Refused` ([the mark](#the-mark-fc5); only there if `true`), `ReadOnly`, `SharedReaders` (each only there if `true`), `Authority`, `Publications` (ascending by generation) |
 | `Authority` | `Incarnation`, `Epoch`, `Closure` (hex SHA-256 naming the closure authority vector) |
 | Publication | `Generation` (`g`), `Pod`, `Target` (clean absolute path, unique in the file), `Mode` |
 

@@ -106,6 +106,9 @@ func (c Claim) validate() error {
 // names reports whether the claim holds exactly this stage. A claim with the
 // same holder and generation but another view or boot is a contradiction.
 func (c Claim) names(o owner, s Stage) (bool, error) {
+	if s.SharedReaders != (c.Format == readerFormat) {
+		return false, ErrClaimMismatch
+	}
 	if c.Format == readerFormat {
 		return c.readerNames(o, s)
 	}

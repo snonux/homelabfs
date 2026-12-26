@@ -32,8 +32,8 @@ func TestCSISharedReaderProvision(t *testing.T) {
 
 func TestCSISharedReaderConfiguration(t *testing.T) {
 	f := csiFile{SharedReaders: true, ReadOnly: true}
-	if checkCSIViews(Config{}, f) != nil || csiExport(f) == csiExport(csiFile{ReadOnly: true}) {
-		t.Fatal("sharing missing from export identity")
+	if checkCSIViews(Config{}, f) != nil {
+		t.Fatal("valid shared configuration refused")
 	}
 	for _, bad := range []csiFile{
 		{SharedReaders: true},

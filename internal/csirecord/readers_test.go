@@ -27,6 +27,8 @@ func TestSharedReaderLifecycle(t *testing.T) {
 	if u <= s || len(mustClaim(t, claims, volA).Readers) != 2 {
 		t.Fatal("reader retry lost a member or reused a generation")
 	}
+	_, err = Open(ctx, fs, m, tid(110))
+	want(t, err, ErrInvalid, "changed sharing under a stage")
 	x = reopen(t, fs, claims, 110)
 	a := auth(110, 1)
 	want(t, x.Readopt(ctx, volA, a), nil, "readopt older reader")

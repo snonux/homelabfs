@@ -69,6 +69,9 @@ func Open(ctx context.Context, fs vfs.FS, claims ClaimStore, incarnation ID) (*S
 		return nil, fmt.Errorf("%w: incarnation or claim store", ErrInvalid)
 	}
 	for _, s := range d.Stages {
+		if s.SharedReaders != (formatOf(claims) == readerFormat) {
+			return nil, fmt.Errorf("%w: shared_readers differs from stage %d", ErrInvalid, s.Generation)
+		}
 		if s.Authority.Incarnation == incarnation {
 			return nil, fmt.Errorf("%w: incarnation was used before", ErrStaleAuthority)
 		}
@@ -360,7 +363,7 @@ func (s *Store) takeClaim(ctx context.Context, cur *Stage, r StageRequest) (uint
 			if err != nil {
 				return 0, err
 			}
-			cur = &Stage{Volume: r.Volume, View: r.View, Boot: r.Boot, Generation: generation, State: Claiming, ReadOnly: r.Mode.ReadOnly(), Authority: r.Authority, Publications: []Publication{}}
+			cur = &Stage{Volume: r.Volume, View: r.View, Boot: r.Boot, Generation: generation, State: Claiming, ReadOnly: r.Mode.ReadOnly(), SharedReaders: c.Claim.Format == readerFormat, Authority: r.Authority, Publications: []Publication{}}
 			if err := s.put(ctx, *cur); err != nil {
 				return 0, err
 			}

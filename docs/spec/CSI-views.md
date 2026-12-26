@@ -58,7 +58,7 @@ read-only whole volume. Its listener is always open and answers IO without a sta
 - **The default claim is exclusive.** For a new disposable volume, set
   `shared_readers: true` in each worker's `nfs_csi` file before first provisioning.
   Every view must set `read_only: true`. Leave `guest_vm` unset. Keep this choice
-  for the life of the claim. The supervisor pins it on reload. A mismatched
+  for the life of the claim. A stage records the choice. Restore it on reload if it was changed. The supervisor checks the ready line and uses the recorded choice to unstage during refusal. A mismatched
   [claim format](Coordination.md#publication-claims-qa5) refuses admission.
   Up to eight workers can stage independently. A writer cannot join even an
   empty shared claim. This only coordinates publication. It supplies neither
