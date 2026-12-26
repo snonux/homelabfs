@@ -402,8 +402,8 @@ closed, smallest scope); the owner may override.*
   its write never ended, so it was never confirmed, and it is dropped.
 - The optional `ScanWithPinHistory` records [local doubt about snapshot pins](../Checkpoints-W3-daemon-wiring.md#the-archive-and-its-limit)
   before repair. Entry kind 5 holds eight zero bytes. It is local, adds no item
-  and changes no count. Older readers refuse a marked book. The daemon still
-  uses ordinary `Scan`. A mark survives exchange and reopen. It does not stop
+  and changes no count. Older readers refuse a marked book. Only daemon tests
+  can select this scan. A mark survives exchange and reopen. It does not stop
   admission when the pair has all known items.
 - Book replay leaves a damaged last entry in place until the scan. With the
   optional scan a damaged book tail first leaves a synced empty file beside
@@ -413,7 +413,10 @@ closed, smallest scope); the owner may override.*
 - Missing records, a dropped tail, a damaged note, an empty book with an earlier
   own stream or recovery of an absent own record all warrant a mark. A marks
   itself before repairing B on a LOST answer. `LocalPinHistoryError` reports
-  doubt without a completed opt-in scan or with a mark. It cannot grant a lease.
+  doubt without a completed opt-in scan or with a mark. With tracking enabled,
+  the daemon checks for doubt before and after reading pins from the active
+  service or the book. Doubt returns an error and no pins, even if the book
+  recovered every known record. A clean read cannot grant a lease.
   An earlier repair, loss of all local history or a different partner's doubt
   may be invisible. Propagation and reconciliation across all replicas remain open.
 - **Damage or torn.** A torn append leaves one entry, short or with a wrong
