@@ -45,6 +45,7 @@ func bootstrapFixture(t *testing.T, seed uint64) (*coveredWorld, *receiver.Recei
 	}
 	in := restoreSettings(t, roomCheckFixture{b: b, rs: rs})
 	in.Published = &tail
+	in.Frames = w.closureOfA().frames
 	return w, r, in
 }
 

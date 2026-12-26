@@ -1,13 +1,12 @@
 package logicalview
 
 import (
-	"cmp"
 	"context"
 	"io"
-	"slices"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/storage"
 )
 
 // PublishedSuffix contains ordinary single-volume writes from just after
@@ -18,13 +17,18 @@ type PublishedSuffix struct {
 	Claims  []Claim
 }
 
-// RangedReplay supplies the original checkpoint's retired claim reader
-// and a last check of its continued installation. Neither gets the store.
+// CheckPublication checks one retained claim against its predecessor
+// catalog. Both arguments are private copies.
+type CheckPublication func(context.Context, storage.Image, Claim) error
+
+// RangedReplay checks the retired ranges, each publication and finally
+// the continued installation. No callback gets the store.
 type RangedReplay struct {
 	Cut     record.SelectedRef
 	Retired func(context.Context, func(Claim) error) error
 	Suffix  PublishedSuffix
-	Confirm func(context.Context, []Claim) error
+	Check   CheckPublication
+	Confirm func(context.Context) error
 }
 
 // RestorePublished restores one settled ranged checkpoint, then checks
@@ -32,7 +36,7 @@ type RangedReplay struct {
 // discards only this private reconstruction. All original claims, decisions
 // and durable obligations remain with the caller.
 func RestorePublished(ctx context.Context, c Config, r io.Reader, proof []byte, replay RangedReplay) (*Store, error) {
-	if replay.Retired == nil || replay.Confirm == nil || len(c.Authority.Volumes) != 1 || c.Limits.Ledger == 0 {
+	if replay.Retired == nil || replay.Confirm == nil || replay.Check == nil || len(c.Authority.Volumes) != 1 || c.Limits.Ledger == 0 {
 		return nil, fsapi.Invalid
 	}
 	s, err := Restore(ctx, c, r, proof)
@@ -74,18 +78,20 @@ func (s *Store) rebuild(ctx context.Context, r RangedReplay) error {
 		return err
 	}
 	for _, claim := range r.Suffix.Claims {
+		before := s.visible.images[volume].Image
 		if err := s.replayPublished(ctx, claim); err != nil {
+			return err
+		}
+		// Inspect exactly what Select kept, even if a verifier reused
+		// the input buffers. No intermediate image escapes this restore.
+		if err := r.Check(ctx, storage.CopyImage(before), cloneClaim(s.claims[claim.Stage.Claim])); err != nil {
 			return err
 		}
 	}
 	if !sameCut(s.visible.cut, &r.Suffix.Through) {
 		return fsapi.Stale
 	}
-	// Check the evidence the store actually retained. A verifier may
-	// have reused the caller's input while opening the baseline.
-	claims := s.Claims()
-	slices.SortFunc(claims, func(a, b Claim) int { return cmp.Compare(a.Stage.Slot.Serial, b.Stage.Slot.Serial) })
-	if err := r.Confirm(ctx, claims); err != nil {
+	if err := r.Confirm(ctx); err != nil {
 		return err
 	}
 	return ctx.Err()
