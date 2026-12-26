@@ -332,8 +332,8 @@ Defaults (fail closed, smallest scope, feature deferred):
     cache or client proof, no discovery over EXCLUDING, no seal path to A
     and no intent store past EXCLUDING. So `Revoke` confirms no node and `Local`
     proves nothing (silence is never exclusion): such a pass would stop at
-    WAITING(exclusion). Discovery, the disk, the sequencer and the frontend
-    refuse. Only EXCLUDING can record an intent.
+    WAITING(exclusion). Discovery, journal changes, the sequencer and the
+    frontend refuse. Only EXCLUDING can record an intent.
   - **Intent before revocation.** Ordered daemon starts write one private
     `restart-excluding-v1-<successor>-<closure>.json` in the control root
     for the pass. It binds the cluster, node, both incarnations, attempt,
@@ -351,6 +351,16 @@ Defaults (fail closed, smallest scope, feature deferred):
     listing or scanning. Changed confirmations produce a separate file.
     Tests supply confirmations. The daemon still has no source for them.
     An old proof file cannot stand in for live confirmations.
+  - **Journal inspection.** Only the ordered test option supplies the
+    read-only LOCAL_VERIFY disk. Each pass accepts up to 64 journal
+    directories (including current ones), and 4096 files and 64 MiB total
+    across the earlier streams. Exceeding any limit stops the pass.
+    The scanner takes the listed streams once each in order. It requires
+    immutable, private, complete histories from frame one, without anchors.
+    It verifies seals and frame identities, checks repeat reads against
+    the inspected bytes and leaves any partial final frame in place.
+    It never repairs, releases, appends or treats a partial frame as a
+    decision. There is still no daemon path through EXCLUDING.
 - **One pass per lifetime**, visible over the admin `readiness` operation.
   A failure is logged and leaves the daemon running with the gate closed.
 
