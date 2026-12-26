@@ -603,6 +603,12 @@ func TestWhoRunsTheService(t *testing.T) {
 			"run_roles.go roleState.machineWithRuns: r.service",
 			"serving_runs.go roleState.stoppedWait: service.Left",
 		},
+		"Restart compares the partner launch in coordination records without opening a service": {
+			"restart_hint.go activationHint: Partner.Node",
+			"restart_hint.go activationHint: x.Partner",
+			"restart_hint.go sameVector: x.Partner",
+			"restart_hint.go sameVector: y.Partner",
+		},
 		"B's roles, which the End steps under PartnerMemory": {
 			"run_partners.go KeptPartners.For: p.Partner",
 			"run_partners.go a declaration: origintxn.Partner",
