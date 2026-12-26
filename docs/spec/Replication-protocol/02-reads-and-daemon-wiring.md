@@ -77,7 +77,10 @@ A queues one barrier at a time with the grants. While the cut is held,
 O syncs its own kind 8 frame. A checks its bytes against the captured cut,
 matches its DURABLE in either arrival order and retains the frame before DONE.
 Only the origin's matching successful DONE completes Sync. An empty cut needs
-no frame. GETATTR and the wait share the read deadline. A lost session or
+no frame in the sequencer. Before the first publication GETATTR cannot
+name a cut, so even Sync on the root fails with UNAVAILABLE. A failure to
+send the cut ends only that origin’s session. The previous publisher still
+gets its answer. GETATTR and Sync share the read deadline. A lost session or
 timeout without confirmation is a failure, even if the frame reached disk.
 
 A lost session withdraws a queued barrier. A dispatched cut stays held if
@@ -295,8 +298,8 @@ default": fail closed, smallest scope, feature deferred):
   refuses, which stays unanswered and keeps the session; a REQUEST is
   refused without a `Planner` (G-09); a message to the local launch is
   refused (an O = A loopback is no transport session); RequestReply and
-  ReadReply go to `Observe` (nil drops them); CANCEL and barriers close the
-  session (not routed; CANCEL is with `all_origin_client_io`); the inbox holds 1024 messages, and a full inbox
+  ReadReply go to `Observe` (nil drops them). CANCEL needs `all_origin_client_io`
+  and barriers need the test option above. The inbox holds 1024 messages, and a full inbox
   refuses the envelope (`BUSY`) and closes its session. A three-node test
   (4 seeds) carries every message of C's create to publication and C's read
   through the carrier. `daemoncli` constructed no carrier until task 435.

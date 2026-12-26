@@ -278,7 +278,8 @@ func (r *Replication) clientAuthority() (record.NormalAuthority, record.Hash, er
 // Dispatch admits CREATE (exclusive, without a handle), MKDIR, SYMLINK, LINK,
 // UNLINK, RMDIR, RENAME, WRITE, TRUNCATE, SETATTR (with explicit times), LOOKUP
 // (without a reference), GETATTR, READ, READDIR and READLINK by object ID. Everything
-// else is Unsupported, and so is every call on A. Cancelling ctx later changes nothing.
+// else except optional Sync is Unsupported, as is every call on A.
+// Cancelling ctx later changes nothing.
 func (c *Client) Dispatch(ctx context.Context, r *fsapi.Request, command fsapi.Command) error {
 	if err := errors.Join(r.Validate(), ctx.Err()); err != nil {
 		return err

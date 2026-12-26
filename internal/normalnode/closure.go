@@ -284,7 +284,7 @@ func (m memoryStream) Next(history record.OriginStream, creator record.Launch) (
 // pump lets the Machine dispatch until it is idle or holds an outstanding
 // slot; it runs inside serial.Sequence.
 //
-// A grant or a denial that could not be sent is an error only for own, the
+// A lost grant, denial or barrier cut is an error only for own, the
 // request whose step this is (zero: none). Any other step is that of another
 // node, whose published write must be answered whatever became of this one. The
 // carrier ends the session that lost the message; a grant's slot stays open, as
@@ -303,7 +303,8 @@ func (c *closure) pump(ctx context.Context, own record.UUID) (sequencer.Event, e
 				return waiting, nil
 			}
 		}
-		if unsent := e.Kind == sequencer.Granted || e.Kind == sequencer.Denied; err != nil && (!unsent || e.Operation == own) {
+		unsent := e.Kind == sequencer.Granted || e.Kind == sequencer.Denied || e.Kind == sequencer.BarrierIssued
+		if err != nil && (!unsent || e.Operation == own) {
 			return e, err
 		}
 		if e.Kind == sequencer.Idle || e.Kind == sequencer.Waiting {
@@ -325,19 +326,8 @@ func (s *roleState) buildOrigin(a record.NormalAuthority, hash record.Hash, sess
 	s.origin.release()
 	var source *fencedSource
 	cfg := origin.Config{Authority: a, Stream: originStream(a, s.local.Node, s.cfg.Journal), Launch: s.local, Session: session, Peer: s.carrier(), Resume: s.cfg.planner != nil}
-	if s.cfg.barriers && s.local != a.Sequencer {
-		link, ok := cfg.Peer.(*SessionCarrier)
-		if !ok {
-			return fmt.Errorf("client Sync needs the session carrier")
-		}
-		cfg.Peer = syncPeer{link}
-	}
-	if s.cfg.rights != nil { // else Right stays nil, and nobody is asked
-		right, err := s.rights[hash].of(fence.OriginChoice)
-		if err != nil {
-			return err
-		}
-		cfg.Right = right
+	if err := s.configureOrigin(&cfg, hash); err != nil {
+		return err
 	}
 	if s.local == a.Sequencer {
 		if s.closure == nil || s.closure.hash != hash {
@@ -366,6 +356,24 @@ func (s *roleState) buildOrigin(a record.NormalAuthority, hash record.Hash, sess
 		return err
 	}
 	s.origin = &boundOrigin{origin: o, hash: hash, session: session, source: source}
+	return nil
+}
+
+func (s *roleState) configureOrigin(cfg *origin.Config, hash record.Hash) error {
+	if s.cfg.barriers && s.local != cfg.Authority.Sequencer {
+		link, ok := cfg.Peer.(*SessionCarrier)
+		if !ok {
+			return fmt.Errorf("client Sync needs the session carrier")
+		}
+		cfg.Peer = syncPeer{link}
+	}
+	if s.cfg.rights != nil { // else Right stays nil, and nobody is asked
+		right, err := s.rights[hash].of(fence.OriginChoice)
+		if err != nil {
+			return err
+		}
+		cfg.Right = right
+	}
 	return nil
 }
 
