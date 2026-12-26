@@ -27,7 +27,10 @@ func reviewCopyHistory(t *testing.T, changeFirst bool) (reviewTwoJournals, strin
 	}
 	var size int64
 	for i := range 2 {
-		raw := restartCopyFrame(t, s, uint64(i+1), byte(i+90))
+		raw := restartCopyFrame(t, s, 1, 90)
+		if i == 1 {
+			raw = nextFrame(t, s, 2)
+		}
 		ck := restartCheckpointFrame(t, r.streams[i], r.prev, raw)
 		if err := os.WriteFile(r.paths[i], ck, 0600); err != nil {
 			t.Fatal(err)
