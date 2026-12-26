@@ -488,6 +488,12 @@ func controlPayload(kind uint16) any {
 		return SnapshotAnswer{}
 	case ControlEarlierCheckedKind:
 		return EarlierDataChecked{}
+	case ControlBarrierRequestKind:
+		return BarrierRequest{}
+	case ControlBarrierCutKind:
+		return BarrierCut{}
+	case ControlBarrierDoneKind:
+		return BarrierDone{}
 	case ControlStageRequestKind:
 		return StageRequest{}
 	case ControlStageChunkKind:
@@ -509,7 +515,7 @@ func controlPayload(kind uint16) any {
 }
 
 func controlKind(payload any) uint16 {
-	for kind := ControlManifestKind; kind <= ControlEarlierCheckedKind; kind++ {
+	for kind := ControlManifestKind; kind <= ControlBarrierDoneKind; kind++ {
 		if reflect.TypeOf(payload) == reflect.TypeOf(controlPayload(kind)) {
 			return kind
 		}
@@ -542,6 +548,12 @@ func controlContext(c NormalControl) error {
 	switch p := c.Payload.(type) {
 	case Request:
 		valid = p.Origin.Origin == h.Sender.Node
+	case BarrierRequest:
+		valid = p.Origin.Origin == h.Sender.Node
+	case BarrierCut:
+		valid = p.Body.Authority.Closure == h.Closure && p.Body.MatchesClientBarrier(h.Authority, h.Receiver, h.Sender)
+	case BarrierDone:
+		valid = p.Barrier == nil || p.Code == 0 && p.Barrier.Kind == NormalBarrierKind && p.Barrier.Creator == h.Receiver
 	case Durable:
 		valid = p.Stream.Origin == h.Sender.Node
 	case Published:
