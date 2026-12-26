@@ -40,6 +40,9 @@ type TransactionRecovery struct {
 	// position names the checkpoint authority. Its receipts cover the exact
 	// operations projected into that immediate successor's epoch (B1).
 	Offered []storage.Snapshot
+	// Captured holds the original images of the settled view instead of a
+	// base prepared for its successor. It is mutually exclusive with Offered.
+	Captured []storage.Snapshot
 }
 
 // TransactionHistory is the recovered history of a closure for one successor.
