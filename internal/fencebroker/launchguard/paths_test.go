@@ -507,9 +507,27 @@ func writeProgram(t *testing.T, path, text string) {
 	must(t, os.WriteFile(path, []byte(text), 0o700)) //nolint:gosec // a program
 }
 
+// Keep the exception rules independent of the inventory labels. Each
+// reviewed line is tied to its file and must match in full, so a change
+// in the command or its context requires another review.
 func validLaunchKind(line string, k kind) bool {
-	_, text, _ := strings.Cut(line, ": ")
-	return k != otherVM || strings.Contains(text, "vm start rocky;")
+	switch line {
+	case `tools/lab/restart-pair-rocky.py: done = subprocess.run(['systemd-run', '--on-active=2', '--timer-property=AccuracySec=100ms', 'systemctl', 'reboot'], capture_output=True, text=True)`:
+		return k == aClient
+	case `tools/lab/vms.sh: echo 'would run: vm start hfs-test0'`,
+		`tools/lab/guest-vm-host.sh: if [ "$APPLY" = 0 ]; then echo '+ admission as in vms.sh start-guest0, then vm start hfs-test1'; return 0; fi`,
+		`tools/lab/fence-host.sh: others=$(printf '%s\n' "$others" | grep -Ev '^([0-9]+ (bhyve: rocky \(bhyve\)|.*/vm _run rocky *))?$' || true)`,
+		`tools/lab/power-cut-host.sh: known=$(bhyve -s help) || refuse 'bhyve -s help failed'`,
+		"tools/lab/canary_rehearse.py: ('f3', '`vm list`, `vm switch list`, `vm stop rocky`, `vm start rocky`', 'a request in a file; the workstation switches the Rocky VM off and on'),",
+		`tools/lab/canary_rehearse.py: if host == 'f3' and re.search(r'\b(vm|zrepl|swapinfo|bhyvectl|shutdown|reboot)\b(?! *=)', re.sub(r'/\S+', '', cmd)):`:
+		return k == onlyText
+	default:
+		if k == aClient || k == onlyText {
+			return false
+		}
+		_, text, _ := strings.Cut(line, ": ")
+		return k != otherVM || strings.Contains(text, "vm start rocky;")
+	}
 }
 
 func TestInventoryExceptionsNeedTheirOwnPathAndLine(t *testing.T) {
