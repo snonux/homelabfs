@@ -92,18 +92,6 @@ func readFrame(ctx context.Context, backend segment.Backend, stream record.Origi
 // it reuses the torn sequence.
 func (s Scan) next() uint64 { return s.Inspection.VerifiedThrough + 1 }
 
-// fragmentFor returns the stream's fragment that stages grant.
-func (s Scan) fragmentFor(grant record.NormalRef) (Frame, bool) {
-	for _, f := range s.Frames {
-		if p, ok := f.Record.Payload.(record.OriginFragment); ok {
-			if ref, err := record.NormalReference(p.GrantBytes); err == nil && ref == grant {
-				return f, true
-			}
-		}
-	}
-	return Frame{}, false
-}
-
 // compareStream orders streams like their fixed-width wire encoding.
 func compareStream(a, b record.OriginStream) int {
 	return cmp.Or(bytes.Compare(a.Cluster[:], b.Cluster[:]), bytes.Compare(a.Volume[:], b.Volume[:]), bytes.Compare(a.Generation[:], b.Generation[:]),
