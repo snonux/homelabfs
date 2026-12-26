@@ -40,6 +40,7 @@ type restartDisk struct {
 
 func (d *restartDisk) list(ctx context.Context, a record.NormalAuthority, p record.Launch) ([]record.OriginStream, error) {
 	d.pending = nil
+	d.copies = restartCopies{}
 	if !d.current.Valid() || !p.Node.Valid() || !p.Incarnation.Valid() {
 		return nil, errRestartNotWired
 	}

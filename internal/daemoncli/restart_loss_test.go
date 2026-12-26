@@ -34,6 +34,7 @@ func (d *restartTraceDisk) SyncDir(ctx context.Context, path string) error {
 func restartLossFixture(t *testing.T, mode string) (*restartDisk, *restartTraceDisk, func()) {
 	t.Helper()
 	j, dir, a, s := scanJournal(t)
+	a.Closure = uuidN(21)
 	prev := record.Launch{Node: s.Origin, Incarnation: uuidN(99)}
 	other := s
 	other.Origin, other.Journal = uuidN(8), uuidN(9)
@@ -63,7 +64,7 @@ func restartLossFixture(t *testing.T, mode string) (*restartDisk, *restartTraceD
 }
 
 func TestOrderedRestartTracesOnlyRepeatedConfirmationLoss(t *testing.T) {
-	held := recovery.Status{Phase: recovery.LocalVerify, Hold: recovery.Quarantined, LocalEvidence: true}
+	held := recovery.Status{Closure: uuidN(21), Phase: recovery.LocalVerify, Hold: recovery.Quarantined, LocalEvidence: true}
 	for _, mode := range []string{"changed", "absent", "short", "unconfirmed damaged", "closure store", "wrong epoch"} {
 		t.Run(mode, func(t *testing.T) {
 			d, disk, _ := restartLossFixture(t, mode)
@@ -85,5 +86,26 @@ func TestOrderedRestartTracesOnlyRepeatedConfirmationLoss(t *testing.T) {
 	disk.fail = errors.New("cannot sync trace")
 	if err := d.traceLoss(t.Context(), disk, held); !errors.Is(err, disk.fail) {
 		t.Fatal("failed trace must reach caller", err)
+	}
+}
+
+func TestOrderedRestartNeedsTheSameConfirmation(t *testing.T) {
+	d, disk, _ := restartLossFixture(t, "absent")
+	held := recovery.Status{Closure: uuidN(21), Phase: recovery.LocalVerify, Hold: recovery.Quarantined, LocalEvidence: true}
+	foreign := held
+	foreign.Closure = uuidN(22)
+	if err := d.traceLoss(t.Context(), disk, foreign); err != nil || disk.synced {
+		t.Fatal("foreign quarantine", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := d.traceLoss(ctx, disk, held); err == nil || disk.synced {
+		t.Fatal("canceled second read", err)
+	}
+	// Change only the local checkpoint's identity. Both scans would
+	// otherwise name the same missing frame on the same origin.
+	d.copies.disputed.local.SHA256[0] ^= 1
+	if err := d.traceLoss(t.Context(), disk, held); err == nil || disk.synced {
+		t.Fatal("different local confirmation", err)
 	}
 }

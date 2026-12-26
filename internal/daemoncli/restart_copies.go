@@ -93,7 +93,8 @@ func (c *restartCopies) verify(ctx context.Context, b *restartBudget, limits seg
 // an unsupported layout or a failed read is no proof of a lost frame.
 func (d *restartDisk) traceLoss(ctx context.Context, journal segment.Backend, st recovery.Status) error {
 	first := d.copies.disputed
-	if first == nil || st.Phase != recovery.LocalVerify || st.Hold != recovery.Quarantined || !st.LocalEvidence {
+	if first == nil || st.Phase != recovery.LocalVerify || st.Hold != recovery.Quarantined || !st.LocalEvidence ||
+		!st.Closure.Valid() || st.Closure != d.copies.a.Closure || st.RecoveryReady {
 		return nil
 	}
 	again := restartDisk{journal: d.journal, limits: d.limits, current: d.current}
