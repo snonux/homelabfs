@@ -44,10 +44,24 @@ func (r restartIntent) saveReports(ctx context.Context, plan recovery.ReportInte
 	if plan.Attempt != r.attempt || plan.Closure != r.closure || plan.Authority != r.authority || plan.Count < 1 {
 		return errors.New("normalnode: inconsistent restart report intent")
 	}
-	return r.withProof(ctx, plan.Exclusion, plan.Attestation, &plan)
+	return r.withProof(ctx, plan.Exclusion, plan.Attestation, &restartPlan{reports: plan})
 }
 
-func (r restartIntent) withProof(ctx context.Context, hash record.Hash, raw []byte, plan *recovery.ReportIntent) error {
+type restartPlan struct {
+	reports recovery.ReportIntent
+	install *recovery.InstallPlan
+}
+
+func (r restartIntent) saveInstallPlan(ctx context.Context, plan recovery.InstallPlan) error {
+	p := plan.Reports
+	if p.Attempt != r.attempt || p.Closure != r.closure || p.Authority != r.authority ||
+		plan.Seals < 1 || plan.Seals > p.Count || plan.Resend < 0 || plan.Resend%2 != 0 || plan.Declines < 0 {
+		return errors.New("normalnode: inconsistent restart installation plan")
+	}
+	return r.withProof(ctx, p.Exclusion, p.Attestation, &restartPlan{reports: p, install: &plan})
+}
+
+func (r restartIntent) withProof(ctx context.Context, hash record.Hash, raw []byte, plan *restartPlan) error {
 	proof, err := segment.DecodeExclusionAttestation(raw)
 	if err != nil {
 		return err
@@ -63,7 +77,7 @@ func (r restartIntent) withProof(ctx context.Context, hash record.Hash, raw []by
 
 // Keep the lifetime lock through both file and parent sync. Saving proof
 // requires the original intent still present and unchanged.
-func (r restartIntent) record(ctx context.Context, proof []byte, proofName string, plan *recovery.ReportIntent) error {
+func (r restartIntent) record(ctx context.Context, proof []byte, proofName string, plan *restartPlan) error {
 	r.node.mu.Lock()
 	defer r.node.mu.Unlock()
 	if r.node.closed {
@@ -91,13 +105,14 @@ func (r restartIntent) record(ctx context.Context, proof []byte, proofName strin
 		if plan == nil {
 			err = saveIntent(ctx, disk, proofName, proof)
 		} else if err = verifyIntent(ctx, disk, proofName, proof); err == nil {
-			err = savePlan(ctx, disk, fields, *plan)
+			err = plan.save(ctx, disk, fields)
 		}
 	}
 	return errors.Join(err, disk.Close(), ctx.Err())
 }
 
-func savePlan(ctx context.Context, disk vfs.FS, fields map[string]string, plan recovery.ReportIntent) error {
+func (p restartPlan) save(ctx context.Context, disk vfs.FS, fields map[string]string) error {
+	plan := p.reports
 	fields["phase"] = recovery.Reconciling.String()
 	fields["proof"] = hex.EncodeToString(plan.Exclusion[:])
 	fields["reports"] = strconv.Itoa(plan.Count)
@@ -106,8 +121,28 @@ func savePlan(ctx context.Context, disk vfs.FS, fields map[string]string, plan r
 	if err != nil {
 		return err
 	}
-	name := "restart-reconciling-v1-" + plan.Attempt.String() + "-" + plan.Closure.String() + ".json"
-	return saveIntent(ctx, disk, name, append(data, '\n'))
+	suffix := plan.Attempt.String() + "-" + plan.Closure.String() + ".json"
+	name := "restart-reconciling-v1-" + suffix
+	data = append(data, '\n')
+	if p.install == nil {
+		return saveIntent(ctx, disk, name, data)
+	}
+	if err := verifyIntent(ctx, disk, name, data); err != nil {
+		return err
+	}
+	i := p.install
+	fields["phase"] = recovery.Installing.String()
+	fields["seals"] = strconv.Itoa(i.Seals)
+	fields["resend"] = strconv.Itoa(i.Resend)
+	fields["declines"] = strconv.Itoa(i.Declines)
+	fields["seal_digest"] = hex.EncodeToString(i.SealDigest[:])
+	fields["resend_digest"] = hex.EncodeToString(i.ResendDigest[:])
+	fields["decline_digest"] = hex.EncodeToString(i.DeclineDigest[:])
+	data, err = json.Marshal(fields)
+	if err != nil {
+		return err
+	}
+	return saveIntent(ctx, disk, "restart-install-plan-v1-"+suffix, append(data, '\n'))
 }
 
 // Use an exclusive file directly in the private control directory. A short

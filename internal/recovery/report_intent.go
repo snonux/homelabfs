@@ -36,26 +36,34 @@ func (m *Machine) prepareReports(ctx context.Context) ([]record.Launch, error) {
 	if save == nil {
 		return olds, nil
 	}
+	p, err := m.reportPlan(olds)
+	if err != nil {
+		return nil, err
+	}
+	if err := save(ctx, p); err != nil {
+		return nil, fmt.Errorf("recovery: persist RECONCILING intent: %w", err)
+	}
+	return olds, nil
+}
+
+func (m *Machine) reportPlan(olds []record.Launch) (ReportIntent, error) {
 	p := ReportIntent{Attempt: m.cfg.Attempt, Closure: m.cfg.Closure, Authority: m.hash,
 		Exclusion: m.exclusion, Attestation: slices.Clone(m.attestation)}
 	h := sha256.New()
 	for _, old := range olds {
 		for _, r := range m.reports[old] {
 			if sha256.Sum256(r.Raw) != r.Ref.SHA256 {
-				return nil, errors.New("recovery: report bytes changed")
+				return ReportIntent{}, errors.New("recovery: report bytes changed")
 			}
 			h.Write(r.Ref.SHA256[:])
 			p.Count++
 		}
 	}
 	if p.Count == 0 {
-		return nil, errors.New("recovery: empty submission plan")
+		return ReportIntent{}, errors.New("recovery: empty submission plan")
 	}
 	copy(p.Digest[:], h.Sum(nil))
-	if err := save(ctx, p); err != nil {
-		return nil, fmt.Errorf("recovery: persist RECONCILING intent: %w", err)
-	}
-	return olds, nil
+	return p, nil
 }
 
 // The sequencer gets a private copy even without a durable intent.

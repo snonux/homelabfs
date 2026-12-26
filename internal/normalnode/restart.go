@@ -75,7 +75,8 @@ type RestartConfig struct {
 	// RecordExclusion replaces Store for an ordered daemon start. It
 	// persists the attempt before asking for revocation, then any resulting
 	// proof before inventory. With Activations it also records the full
-	// report plan before submission. It excludes StartCatchUp for this
+	// report plan before submission and the proposed installation after
+	// the seals. Installation still refuses. It excludes StartCatchUp for this
 	// lifetime. No record grants serving rights.
 	RecordExclusion bool
 	// Activations supplies the G-06 pointer on ordered starts. Discovery
@@ -159,6 +160,7 @@ func (n *Node) restartMachine(ctx context.Context, c RestartConfig, a record.Nor
 		cfg.Store, cfg.SaveExclusion = intent, intent.saveExclusion
 		if c.Activations != nil {
 			cfg.SaveReportIntent = intent.saveReports
+			cfg.SaveInstallPlan = intent.saveInstallPlan
 		}
 		cfg.PriorOrder = n.priorLaunches()
 		if c.Disk != nil {
