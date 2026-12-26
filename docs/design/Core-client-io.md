@@ -561,11 +561,11 @@ WRITE and reads by object ID), 2a (the holder, with 1d5), 6a, 6b, 6c0 to 6c4 and
 6. *A holder that installs the same authority again* with its slot open: the same.
 7. *R2*: a passing planning or staging error of one node's request ends another's step;
    that node's session ends, and it resumes.
-8. *A request that waits for room in A's journal* holds no grant, so the bound above does
-   not apply: every write behind it waits without a limit, and no `WAITING` names it.
-   Reserves of retention can keep it so while another node is away
-   (`TestClientBehindARequestWithoutRoom`). With room again it gets its slot, and the bound
-   counts from then. It could be denied after `slotHolderWait` too: it was never granted.
+8. *Waiting for room in A's journal* is unbounded by default without runs
+   (`TestClientBehindARequestWithoutRoom`). With `ClientOptions.BoundRoomWait` on A,
+   after `HolderWait` from its first look at the same ungranted head, A drops any
+   unwritten candidate, answers that write BUSY and those behind it UNAVAILABLE.
+   A grant starts a separate holder wait. Runs keep their own rule. No daemon opts in.
 9. Slices 2b, 3, 4, 5 and 7.
 
 Limits without the key of 6c5: the view retires nothing, so an authority takes at most 63

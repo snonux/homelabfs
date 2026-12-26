@@ -45,7 +45,10 @@ import (
 // no authority over earlier data that it finds there (CheckEarlierData).
 type ClientOptions struct {
 	ReadTimeout, HolderWait time.Duration
-	Journal                 segment.Backend
+	// BoundRoomWait applies HolderWait to writes waiting for space in A's
+	// journal before a grant. Runs have their own rule.
+	BoundRoomWait bool
+	Journal       segment.Backend
 	// Space asks the disk of Journal for its free space, before this node sends a request,
 	// grants one or stores a copy (write_floor.go). nil, as in most tests, asks nothing.
 	Space SpaceSource
@@ -126,6 +129,7 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	k.ctx, k.cancel = context.WithCancel(context.Background())
 	k.halted, k.halt = context.WithCancel(k.ctx)
 	roles := *c.Roles
+	roles.boundRoomWait = c.Client.BoundRoomWait
 	roles.room = newDiskRoom(c.Client.Space, l)
 	roles.planner = func(p *fsservice.LogicalPlanner) sequencer.Planner { return clientWrites{p, roles.room} }
 	if c.Client.Retirement {
@@ -153,7 +157,8 @@ func (n *Node) startClient() {
 	k.done.Go(k.watchHolder)
 }
 
-// watchHolder looks at the age of the open slot, if this node is A. An error is
+// watchHolder checks the age of an open slot and, with BoundRoomWait,
+// of a request waiting for journal room on A. An error is
 // that of one message or one plan, which the next look or A's next step repeats;
 // the carrier has ended the session that lost a message. The time of a tick is not
 // used: it can be old by the time the look starts (checkHolder).

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"sync/atomic"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -59,8 +60,9 @@ type outstanding struct {
 	digest    record.Hash
 	staged    bool
 	plan      fsservice.Planned
-	waited    bool // no room for the grant, or no proof of its predecessor: encode it again
-	full      bool // it waits for room in A's stream
+	waited    bool       // no room for the grant, or no proof of its predecessor: encode it again
+	full      bool       // it waits for room in A's stream
+	roomSince *time.Time // first look at this request without room (AnswerRoomWait)
 	grantRaw  []byte
 	grant     record.NormalRef
 	choice    Choice

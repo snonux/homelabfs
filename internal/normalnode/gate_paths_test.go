@@ -165,6 +165,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"slot_holder.go closure.cancel: machine.Resend",
 			"slot_holder.go closure.checkHolder: c.sequence",
 			"slot_holder.go closure.checkHolder: machine.AnswerOverdue",
+			"slot_holder.go closure.checkHolder: machine.AnswerRoomWait",
 			"slot_holder.go closure.checkHolder: machine.DenyQueued",
 			"slot_holder.go closure.deny: published.Reply",
 			"slot_holder.go closure.refuseBehind: machine.Holder",

@@ -26,11 +26,12 @@ const slotHolderWait = 5 * time.Second
 // slotHold is what A knows about the age of the open slot. serial and since
 // belong to the stream lock, and since is a time that was read under it.
 type slotHold struct {
-	serial uint64 // of the slot seen last, 0: none was open
-	since  time.Time
-	late   atomic.Pointer[sequencer.Holder] // set once it was open for too long
-	open   atomic.Pointer[sequencer.Holder] // the slot of a write that was open at the last look, for ownWait
-	seen   atomic.Pointer[slotSeen]         // since when the looks see that slot open, for PartnerWait
+	boundRoomWait bool   // use the same limit before a grant when A lacks room
+	serial        uint64 // of the slot seen last, 0: none was open
+	since         time.Time
+	late          atomic.Pointer[sequencer.Holder] // set once it was open for too long
+	open          atomic.Pointer[sequencer.Holder] // the slot of a write that was open at the last look, for ownWait
+	seen          atomic.Pointer[slotSeen]         // since when the looks see that slot open, for PartnerWait
 }
 
 // slotSeen is when a look at the holder first saw the slot open, and when the
@@ -56,8 +57,8 @@ func (s *slotHold) noteSeen(h sequencer.Holder, open bool, now time.Time) {
 
 // checkHolder denies what waits behind a slot that has been open for limit. The
 // slot stays: no clock is a proof that its write did not happen. Without an open
-// slot it dispatches what a withdrawn or failed request ahead has left waiting, and with
-// runs it answers what waits at the head for longer than they allow.
+// slot it answers overdue requests under the rules of runs or BoundRoomWait,
+// then dispatches what a withdrawn or failed request has left waiting.
 //
 // It reads clock only once it has the stream lock. A step of A may hold that lock for
 // as long as limit, and a slot may open meanwhile: with a time from before the wait
@@ -73,6 +74,11 @@ func (c *closure) checkHolder(clock func() time.Time, limit time.Duration) error
 		case !open:
 			c.hold.serial = 0
 			c.hold.late.Store(nil)
+			if c.hold.boundRoomWait && c.runs == nil {
+				if err := c.machine.AnswerRoomWait(ctx, now, limit); err != nil {
+					return err
+				}
+			}
 			_, late := c.machine.AnswerOverdue(ctx) // nothing without runs
 			_, err := c.pump(ctx, record.UUID{})
 			return errors.Join(late, err)
