@@ -250,7 +250,18 @@ class OldPaths(unittest.TestCase):
     # ps_late, the word of a dead-man that waits (A2); in alive the supervisor's PID, the ps that ended with an error
     # and the awk program with `[name]` and the supervisor's row (A1, A4); in after_stop refuse-all and the dead-man's
     # going home only if `dead && port_free` (A1).
-    VK5_SERVE = '38b4d270c5236ce3035aba62cb630ccaa508398bee7182e341554bb333bf2f48'
+    # 347 since B1 and B2 (review vk5-gaps; that review read the 314 at f00adbc1, hash 38b4d270...): 42 new lines and 9
+    # of the 314 changed or gone. They are: the function `ps` again, with PS_SAY_S, PS_S = 30, PS_GONE_S, PS_ONE (ps
+    # under its own `timeout -k`, in the background of the small shell, and a loop that writes the time beside it)
+    # and ps_free (of one question one ps at a time; an answer that nobody took is dropped; a ps without a sign of
+    # life is forgotten; the rest after a ps that had to be ended); ps_late with its word as an argument; in alive
+    # the first question's exit status (124: no second question); in status one question.
+    # 373 since C1 to C4 (second review of vk5-gaps-look, which read the 347 at 437af3dd): 43 new lines, 18 of those
+    # changed or gone. They are: ps_dir (the directory of the questions: below /var/run for root, else checked by
+    # ls -ldn), ps_take (the question's file by noclobber, its fifo), ps_held (the fifo says whether an earlier ps
+    # lives); in ps, PS_ONE and ps_free the answer and exit status in the asker's own files, the fifo as 3, the rest
+    # after a ps that was ended, mv in place of rm; in wait_exit the seconds.
+    VK5_SERVE = '828acca9ee9728e057dbfacfea36d72ea474e735ee79cfe8d6a4f851ae7afa9b'
 
     def test_the_code_differs_only_there(self):
         def code(text):
@@ -258,7 +269,7 @@ class OldPaths(unittest.TestCase):
             return [l for l in text.splitlines() if l.strip() and not l.lstrip().startswith('#')]
         # nfs7-jail.sh: 12 more lines since tk5 (reviews of tk5, D1 and E5), all in rollback, each held below: it leaves
         # a jail whose path is another run's, and takes nothing after its own rollback came to its end.
-        for tool, lines in (('nfs7-jail.sh', 13), ('nfs7-client.sh', 1), ('nfs7-serve.sh', 314)):
+        for tool, lines in (('nfs7-jail.sh', 13), ('nfs7-client.sh', 1), ('nfs7-serve.sh', 373)):
             with self.subTest(tool):
                 p = subprocess.run(['git', '-C', str(ck.REPO), 'show', OldCheckout.BASE + ':tools/lab/' + tool], text=True, capture_output=True)
                 if p.returncode:
