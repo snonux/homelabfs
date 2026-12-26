@@ -46,17 +46,7 @@ func (s *replicationServe) serveRestart(ctx context.Context) {
 	if !s.opts.restart {
 		return
 	}
-	cfg := daemonRestart(s.journal, s.roles.Journal)
-	if s.opts.orderLaunches {
-		cfg = orderedRestart(s.journal, s.roles.Journal, s.opts.journals)
-		cfg.Previous = s.node.PreviousLaunch
-		if s.reopening != nil {
-			cfg.Activations = s.reopening
-		} else if s.grants != nil {
-			cfg.Activations = s.grants
-		}
-	}
-	st, err := s.node.RunRestart(ctx, cfg)
+	st, err := s.node.RunRestart(ctx, s.restartConfig())
 	switch {
 	case errors.Is(err, normalnode.ErrNoRestart):
 		s.log.Info("restart driver: nothing to restart", "reason", err.Error())
@@ -65,6 +55,20 @@ func (s *replicationServe) serveRestart(ctx context.Context) {
 	default:
 		s.log.Info("restart driver stopped", "phase", st.Phase.String(), "hold", int(st.Hold), "reason", st.Reason)
 	}
+}
+
+func (s *replicationServe) restartConfig() normalnode.RestartConfig {
+	if !s.opts.orderLaunches {
+		return daemonRestart(s.journal, s.roles.Journal)
+	}
+	cfg := orderedRestart(s.journal, s.roles.Journal, s.opts.journals)
+	cfg.Previous = s.node.PreviousLaunch
+	if s.reopening != nil {
+		cfg.Activations = s.reopening
+	} else if s.grants != nil {
+		cfg.Activations = s.grants
+	}
+	return cfg
 }
 
 // daemonRestart is the serve path's fail-closed restart configuration over

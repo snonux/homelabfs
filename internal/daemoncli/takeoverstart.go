@@ -82,9 +82,7 @@ func (g *reopeningGrants) GetGrant(ctx context.Context, volume fsapi.UUID) (coor
 // Only an ordered restart asks, once for each installed member.
 func (g *reopeningGrants) GetActivation(ctx context.Context, volume fsapi.UUID) (coord.ActivationRecord, error) {
 	return readReopening(ctx, g, func(c grantClient) (coord.ActivationRecord, error) {
-		reader, ok := c.(interface {
-			GetActivation(context.Context, fsapi.UUID) (coord.ActivationRecord, error)
-		})
+		reader, ok := c.(normalnode.ActivationReader)
 		if !ok {
 			return coord.ActivationRecord{}, coord.ErrDenied
 		}
