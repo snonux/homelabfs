@@ -409,3 +409,96 @@ func (c *cutsOfA) judge(at int, got []origintxn.OwnWrite, refused error, w cOf) 
 		c.read++
 	}
 }
+
+// withoutC is in with nothing of C's node: no journal and no sealed disk.
+func withoutC(in origintxn.RecoverInput, c record.UUID) origintxn.RecoverInput {
+	in.Journals = slices.DeleteFunc(slices.Clone(in.Journals), func(j origintxn.Journal) bool { return j.Node == c })
+	in.Witnesses = slices.DeleteFunc(slices.Clone(in.Witnesses), func(w origintxn.Witness) bool { return w.Disk.Node == c })
+	return in
+}
+
+// A choice in a copy of C's stream counts as in C's journal (part 10, item 2): with C's
+// disk gone and a copy of what C's journal had for the authority, under the name of C's
+// memory holder, which is A, the write is read with its result as from C's disk.
+func TestAChoiceInACopyOfTheOriginsStreamCounts(t *testing.T) {
+	w := answeredOfC(t, 507)
+	c := w.nodes[roleC].launch.Node
+	in := w.othersInput(true)
+	whole, err := origintxn.Recover(in)
+	if err != nil || len(whole.OthersWrites()) != 1 {
+		t.Fatalf("with C's disk: %v", err)
+	}
+	old := in.Predecessors[len(in.Predecessors)-1]
+	hash, err := record.NormalAuthorityHash(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(in.Journals, func(j origintxn.Journal) bool { return j.Node == c })
+	copied := withoutC(in, c)
+	copied.Equivalents = append(slices.Clone(in.Equivalents), origintxn.Equivalent{Authority: hash, Holder: old.Sequencer, Missing: c, Frames: in.Journals[i].Frames})
+	r, err := origintxn.Recover(copied)
+	if err != nil {
+		t.Fatalf("with the copy: %v", err)
+	}
+	got, with := r.OthersWrites(), whole.OthersWrites()[0]
+	if len(got) != 1 || !got[0].Commit || got[0].Result == nil || got[0].Grant != with.Grant || r.Baseline() != whole.Baseline() {
+		t.Fatalf("with the copy the recovery read %+v", got)
+	}
+}
+
+// H3 of the review of part 10's text: a slot that a recovery decided from C's journal
+// alone, with no certificate of A, is among what the successor keeps before it serves
+// (Recovered.Volatile): a copy of C's journal under the name of its memory holder. With
+// that copy a later recovery without C's disk decides the same; without it that recovery
+// waits for C's disk, by name. Where A's certificates have every chosen slot, nothing more
+// is kept.
+func TestWhatARecoveryDecidedFromOneDiskIsKept(t *testing.T) {
+	kept, certified := 0, 0
+	for at := 1; ; at++ {
+		w := newPowerWorld(t, 508, vfs.Lose)
+		if !w.begin() || !w.work(1) {
+			t.Fatal("dark")
+		}
+		p := w.power[roleA]
+		p.mu.Lock()
+		p.at = p.syncs + at
+		p.mu.Unlock()
+		w.asksOfC("three")
+		cut := w.dark()
+		w.net.lose.set(nil)
+		w.cut(true)
+		c := w.nodes[roleC].launch.Node
+		in := w.othersInput(true)
+		first, err := origintxn.Recover(in)
+		if err == nil && len(first.OthersWrites()) == 1 {
+			copies := slices.DeleteFunc(first.Volatile(), func(e origintxn.Equivalent) bool { return e.Missing != c })
+			later := withoutC(in, c)
+			if _, alone := origintxn.Recover(later); alone == nil {
+				certified++
+				if len(copies) != 0 {
+					t.Fatalf("cut %d: A's certificates decide alone, and a copy of C's journal is kept", at)
+				}
+			} else {
+				if !errors.Is(alone, origintxn.ErrWaiting) || !strings.Contains(alone.Error(), "has no certificate of A") {
+					t.Fatalf("cut %d: without C's disk and without a copy: %v", at, alone)
+				}
+				if len(copies) != 1 || copies[0].Holder != in.Predecessors[len(in.Predecessors)-1].Sequencer {
+					t.Fatalf("cut %d: the slot was decided from C's journal alone, and the recovery keeps %+v", at, copies)
+				}
+				later.Equivalents = append(slices.Clone(later.Equivalents), copies...)
+				again, err := origintxn.Recover(later)
+				if err != nil || len(again.OthersWrites()) != 1 || again.OthersWrites()[0].Grant != first.OthersWrites()[0].Grant || again.OthersWrites()[0].Commit != first.OthersWrites()[0].Commit || again.Baseline() != first.Baseline() {
+					t.Fatalf("cut %d: with the kept copy and without C's disk: %v", at, err)
+				}
+				kept++
+			}
+		}
+		if !cut {
+			break
+		}
+	}
+	t.Logf("%d cuts kept a copy, at %d A's certificates decided alone", kept, certified)
+	if kept == 0 || certified == 0 {
+		t.Fatal("no cut left a choice of C without a certificate, or none left one with it")
+	}
+}
