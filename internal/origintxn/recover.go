@@ -124,6 +124,9 @@ type RecoverInput struct {
 	// from the first baseline and proves that the checkpoint is that history at
 	// its place (part 10, items 4 and 5).
 	Checkpoint *record.MixedClosureCheckpoint
+	// Archives, when non-nil, supplies the exact set of archive artifacts of
+	// Checkpoint. Full journals are still required. Nil checks metadata only.
+	Archives map[record.ArtifactRef][]byte
 }
 
 // OwnWrite is one chosen ordinary write of A's own as the recovery read it: by its choice
@@ -429,6 +432,8 @@ func Recover(in RecoverInput) (*Recovered, error) {
 		if err := proveCheckpoint(*in.Checkpoint); err != nil {
 			return nil, err
 		}
+	} else if in.Archives != nil {
+		return nil, fmt.Errorf("%w: archives without a mixed checkpoint", ErrContradiction)
 	}
 	chains, copies, err := readLineages(in)
 	if err != nil {
@@ -448,7 +453,7 @@ func Recover(in RecoverInput) (*Recovered, error) {
 			return nil, err
 		}
 		if i == 0 && in.Checkpoint != nil {
-			if err := r.checkFirstCheckpoint(*in.Checkpoint, c); err != nil {
+			if err := r.checkFirstCheckpoint(*in.Checkpoint, c, in.Archives); err != nil {
 				return nil, err
 			}
 		}

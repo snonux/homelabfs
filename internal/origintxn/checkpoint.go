@@ -49,11 +49,11 @@ func (r *Recovered) CheckpointEffects() int { return r.checkpointEffects }
 // Verify the first authority before incorporating later answers, retirements
 // or closures of open transactions. A later result takes effect at its own
 // slot, even if the claim was already present at the checkpoint.
-func (r *Recovered) checkFirstCheckpoint(cp record.MixedClosureCheckpoint, c *lineage) error {
+func (r *Recovered) checkFirstCheckpoint(cp record.MixedClosureCheckpoint, c *lineage, archives map[record.ArtifactRef][]byte) error {
 	if err := r.close(); err != nil {
 		return err
 	}
-	if err := c.checkpointEnd(cp.Manifest); err != nil {
+	if err := c.checkpointEnd(cp.Manifest, archives); err != nil {
 		return err
 	}
 	want := r.CheckpointFacts(cp.Manifest.Cut)
@@ -72,7 +72,7 @@ func (r *Recovered) checkFirstCheckpoint(cp record.MixedClosureCheckpoint, c *li
 	return nil
 }
 
-func (c *lineage) checkpointEnd(m record.ClosureCheckpoint) error {
+func (c *lineage) checkpointEnd(m record.ClosureCheckpoint, archives map[record.ArtifactRef][]byte) error {
 	a := c.authority
 	n := len(c.cut)
 	if m.Authority != c.hash || m.Cluster != a.Cluster || m.Closure != a.Closure || n == 0 || len(m.Slots) != n || len(m.Volumes) != len(a.Volumes) {
@@ -93,6 +93,9 @@ func (c *lineage) checkpointEnd(m record.ClosureCheckpoint) error {
 	}
 	ends, err := c.checkpointSources(m)
 	if err != nil {
+		return err
+	}
+	if err := ends.checkArchives(m.Archive, archives); err != nil {
 		return err
 	}
 	return c.checkpointSlots(m, ends)
