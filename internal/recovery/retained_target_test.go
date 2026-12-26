@@ -7,6 +7,26 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery"
 )
 
+func TestLedgerWaitsForRetainedEvidence(t *testing.T) {
+	w := newWorld(t)
+	c := w.newClaim(0x31, false)
+	if err := w.runTo(c, phaseGrant); err != nil {
+		t.Fatal(err)
+	}
+	ref := w.accept(c, 1, c.grantRef, 0)
+	w.launches = append(w.launches, record.Launch{Node: nodeO, Incarnation: uid(0xc1)})
+	l, s := w.ledger(w.previous()), w.submission()
+	check := func(want string) {
+		t.Helper()
+		if got := recovery.Reconcile(l, s); got.Hold != recovery.Waiting || got.Reason != want || len(got.Seal.Reports) != 0 {
+			t.Fatalf("want waiting %s, got %v %s", want, got.Hold, got.Reason)
+		}
+	}
+	check(recovery.ReasonGrantNotDurable)
+	delete(l.RetainedFrames, ref)
+	check(recovery.ReasonUnknownBoundary)
+}
+
 // Every position still exists in the reported prefix. Only A's exact
 // acceptance frame contradicts the choice, result or grant there.
 func TestLedgerChecksRetainedTargets(t *testing.T) {

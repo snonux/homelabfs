@@ -33,7 +33,10 @@ type Ledger struct {
 	Grants        []LedgerGrant
 	Earlier       []record.NormalRef
 	Retained      []record.NormalRef
-	Assertions    []segment.DurableAssertion
+	// RetainedFrames holds A's exact bytes, one per retained acceptance.
+	// A count of durable frames cannot replace the target's identity.
+	RetainedFrames map[record.NormalRef][]byte
+	Assertions     []segment.DurableAssertion
 }
 
 // Submission is the successor's reports for one old launch, one per stream,
@@ -91,12 +94,16 @@ func Reconcile(l Ledger, s Submission) Reconciliation {
 	if reason != "" {
 		return stop(Quarantined, reason)
 	}
+	asserted, hold, reason := checkRetained(l, s, o, hash)
+	if hold != Running {
+		return stop(hold, reason)
+	}
 	for _, t := range o.torn {
-		if segment.ClassifyTornTail(t, l.Assertions) == segment.TornQuarantine {
+		if segment.ClassifyTornTail(t, asserted) == segment.TornQuarantine {
 			return stop(Quarantined, "torn-asserted-durable")
 		}
 	}
-	if reason := checkReportFloors(l.Assertions, s.Reports); reason != "" {
+	if reason := checkReportFloors(asserted, s.Reports); reason != "" {
 		return stop(Quarantined, reason)
 	}
 	return seal(l, s, hash, o)
