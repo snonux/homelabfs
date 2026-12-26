@@ -103,10 +103,14 @@ BASE = '/var/tmp'  # where the other canary tests work; btrfs on the test machin
 
 # Every fake counts itself, one byte appended to FAKE/n (the commands of a pipe run at
 # the same time). The first that sees FAKE/kill-at reached kills the watcher before it runs.
+# It does not run then, with one exception: the mv that hands over the answer of a ps. That is
+# done by a process of its own (PS_ONE), which a kill of the watcher does not reach. Left out, the
+# answer would never come and the loop beside it would say for good that the ps is under way:
+# no kill of a watcher can bring that about, and no later start would be let in.
 COUNT = '''printf x >>"$FAKE/n"
 if [ -e "$FAKE/kill-at" ] && [ "$(/usr/bin/wc -c <"$FAKE/n")" -ge "$(/bin/cat "$FAKE/kill-at")" ] && /bin/mkdir "$FAKE/killed" 2>/dev/null; then
 	kill -9 "$(/bin/cat "$FAKE/pid")"
-	exit 137
+	case "$0 $*" in *"/mv "*"/hfs-ps."*".new "*) ;; *) exit 137 ;; esac
 fi
 '''
 DATE = '''c=$(/bin/cat "$FAKE/clock")
