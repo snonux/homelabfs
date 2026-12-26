@@ -238,25 +238,29 @@ A build from before the key refuses a configuration that has it: take the key ou
 
 **An estimate, not a promise.** For a start of `nfs-serve` without `trim`, from its launch until it serves:
 
-> **T = 15 ms × J + 0.18 ms × F + 7 × N × s**, and up to 10 s more if the key is on and the start must wait for space
+> **T = 16 ms × J + 0.165 ms × F + 7 × N × s**, and up to 10 s more if the key is on and the start must wait for space
 
 - **J**, MB of journal, and **F**, its frames: `homelabfs_history_use` with `limit="bytes"` and `limit="frames"`. It counts what is still owed too, so it is a little high.
 - **N**, the files and directories **that were ever made** in the volume. A removed one counts too (8 syncs, not 7). No metric has this number; the inodes
   in use are its lower bound.
 - **s**, the mean time of one sync on the dataset. This is the part that differs most between disks.
 
-What was measured: FreeBSD 15.1 with ZFS, 2 CPUs, a VM on a laptop, task 6m5, commit `a835754e`, two runs each:
+What was measured: FreeBSD 15.1 with ZFS, 2 CPUs, a VM on a laptop, task 6m5, two runs each. The first two rows are the mix of files of the run sheet at commit `a835754e`, the third is 13 files of 4 MiB written
+4 KiB at a time, at `335990ad`, which has no other code in a start without replication:
 
-| Files | Journal | Frames | Whole start | Of it, in the second run: readings; workspace without syncs; syncs | s |
+| Files | Journal | Frames | Whole start | Of it, in the second run: readings and the rest; workspace without syncs; syncs | s |
 | --- | --- | --- | --- | --- | --- |
 | 289 | 75 MB | 3832 | 3.7 and 4.3 s | 1.3; 0.6; 2.5 s (2034 syncs) | 1.2 ms |
 | 578 | 149 MB | 7630 | 5.7 and 6.0 s | 2.5; 1.1; 2.3 s (4057 syncs) | 0.6 ms |
+| 13 | 68 MB | 26,808 | 5.5 and 5.8 s | 3.9; 1.8; 0.2 s (102 syncs) | 1.8 ms |
 
 **How sure is it?**
 
-- *The sum of the first two terms* fits both sizes within 1 %. *How it splits into J and F* does not come from FreeBSD: both runs had the same mix of files. It comes from
-  eight fills of other shapes on a Linux VM, scaled by the 0.75 that FreeBSD took of Linux's time for this mix. The fit there is within 10 %.
-- *s* changed by a factor of two between runs on the same disk, with the same calls. Reckon with 0.5 to 1.2 ms for that laptop and **with nothing for another disk**: at
+- *The first two terms* are fitted to these three shapes, and give each run whose phases were noted (one of each of the first two, both of the third), without its syncs, within 3 %. The third was a test of the formula: its first version, 15 ms and 0.18 ms with
+  a split that was scaled from Linux, said 5.9 to 6.0 s for it, 2 to 8 % too much. Now the split comes from FreeBSD.
+- *Many tiny files* were not measured on FreeBSD. On a Linux VM 3500 empty ones took, scaled, 10 % more without the syncs than the formula says. Next to their syncs that is little.
+- *s* changed by a factor of two between runs on the same disk, with the same calls. Reckon with 0.5 to 1.2 ms for that laptop (the 102 syncs of the third shape took 1.3 and 1.8 ms each, too few to
+  matter there) and **with nothing for another disk**: at
   10 ms a sync, the 289 files take 22 s.
 - Above 149 MB nothing was measured on FreeBSD. On Linux the time per MB stayed the same up to 512 MB, the largest journal of the largest budget (13 s for 120 files).
 - The CPU counts in the first two terms: one that hashes SHA-256 at half of the 1.1 to 1.2 GB/s measured here takes up to twice as long. So does a busy host.
@@ -268,7 +272,7 @@ What was measured: FreeBSD 15.1 with ZFS, 2 CPUs, a VM on a laptop, task 6m5, co
 | The mix above (0.26 MB of journal for each file) | 15 s are reached at 1000 to 1500 files, 265 to 400 MB. With a margin of two: 500 files, 130 MB |
 | The same, with the key's wait of 10 s | 340 files, 90 MB, without a margin |
 | 3500 empty files, a journal of only 10 MB | 16 to 33 s: **a small journal is no short start** |
-| 13 files of 4 MiB, written 4 KiB at a time: 68 MB, 26,808 frames | about 6 s, where the same bytes in large writes take about 1.5 s |
+| 13 files of 4 MiB, written 4 KiB at a time: 68 MB, 26,808 frames | 5.5 and 5.8 s, **measured**; the same bytes in large writes take about 1.5 s by the formula |
 
 **Which limit.** 15 s is `READY_S` in the lab's `nfs7-serve.sh`, not a limit of the product. For an operator `nfs_ready_timeout_ms` counts, 120 s by default. On a disk with
 10 ms for a sync, a volume that had 3500 files needs about 250 s, more than that. So use the formula to see whether a start comes near a limit, and **set the limit by a start that was measured on
