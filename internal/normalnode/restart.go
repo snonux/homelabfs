@@ -48,8 +48,12 @@ type RestartConfig struct {
 	Sequencer recovery.Sequencer
 	Frontend  recovery.Frontend
 	Store     recovery.Store
-	Observed  func() record.Time
-	Previous  func(ctx context.Context) (record.Launch, bool, error)
+	// RecordExclusion replaces Store for an ordered daemon start. It
+	// persists the attempt before asking for revocation and refuses later
+	// phase intents. It never grants any rights.
+	RecordExclusion bool
+	Observed        func() record.Time
+	Previous        func(ctx context.Context) (record.Launch, bool, error)
 	// ListAfterExclusion is required if Streams reads the old disk.
 	ListAfterExclusion bool
 	Streams            func(ctx context.Context, authority record.NormalAuthority, previous record.Launch) ([]record.OriginStream, error)
@@ -90,14 +94,14 @@ func (n *Node) RunRestart(ctx context.Context, c RestartConfig) (recovery.Status
 	if !known {
 		return recovery.Status{}, fmt.Errorf("%w: 7r3 restart of node %v deferred: its immediate predecessor launch is not known", ErrNoRestart, successor.Node)
 	}
-	m, err := c.machine(ctx, authority, previous, successor)
+	m, err := n.restartMachine(ctx, c, authority, previous, successor)
 	if err != nil {
 		return recovery.Status{}, err
 	}
 	return RunRecovery(ctx, report, hash, m)
 }
 
-func (c RestartConfig) machine(ctx context.Context, a record.NormalAuthority, previous, successor record.Launch) (*recovery.Machine, error) {
+func (n *Node) restartMachine(ctx context.Context, c RestartConfig, a record.NormalAuthority, previous, successor record.Launch) (*recovery.Machine, error) {
 	var attempt record.UUID
 	if _, err := rand.Read(attempt[:]); err != nil {
 		return nil, err
@@ -105,6 +109,20 @@ func (c RestartConfig) machine(ctx context.Context, a record.NormalAuthority, pr
 	cfg := recovery.Config{Cluster: a.Cluster, Closure: a.Closure, Previous: previous, Successor: successor,
 		Attempt: attempt, Admitted: a.Admitted, Hints: recovery.Hints{Candidate: &a},
 		Observed: c.Observed, Excluder: c.Excluder, Discovery: c.Discovery, Disk: c.Disk, Sequencer: c.Sequencer, Frontend: c.Frontend, Store: c.Store}
+	if c.RecordExclusion {
+		prior, known, err := n.PreviousLaunch(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if !known || previous != prior || n.formation == nil || !c.ListAfterExclusion || c.Store != nil {
+			return nil, errors.New("normalnode: recording exclusion requires ordered launches, deferred streams and no other intent store")
+		}
+		hash, err := record.NormalAuthorityHash(a)
+		if err != nil {
+			return nil, err
+		}
+		cfg.Store = restartIntent{node: n, prior: prior, successor: successor, authority: hash, closure: a.Closure, attempt: attempt}
+	}
 	if c.ListAfterExclusion {
 		cfg.ListStreams = func(ctx context.Context) ([]record.OriginStream, error) { return c.Streams(ctx, a, previous) }
 	} else {
