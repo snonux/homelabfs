@@ -54,9 +54,15 @@ echo "== jails"; jls name || echo "FAILED jls"
 #   transient unit must give it such a name.
 # - f3: sockets that are not TCP: an unconnected UDP socket gets a new port at
 #   each restart of its service. The run's own listener is TCP.
+# - Rocky: the UUID of a connection that NetworkManager holds in memory only (its
+#   file is below /run, or it has none), for F3 restarts Rocky: it finds lo, wg0
+#   (wg-quick) or a cluster's bridge there and gives each a new UUID at every
+#   boot (trial 3 on the pair: lo; the lab's Rocky in the evidence of nfs7: lo
+#   and wg0). Its name and type count, and every other connection by its UUID.
+#   The lists are sorted: their order is the boot's.
 # shellcheck disable=SC2016
-T_STATE_ROCKY='echo "== connections"; nmcli -t -f NAME,UUID connection show || echo "FAILED nmcli"
-echo "== tables"; nft list tables || echo "FAILED nft"
+T_STATE_ROCKY='echo "== connections"; c=$(nmcli -t -f NAME,UUID,TYPE,FILENAME connection show) || c="FAILED nmcli"; printf "%s\n" "$c" | sed -E "/^FAILED/b; s/\\\\:/%3A/g; s/:[^:]*:([^:]*):(\/run\/[^:]*)?\$/ (\1)/; t; s/:[^:]*:[^:]*\$//" | sort
+echo "== tables"; t=$(nft list tables) || t="FAILED nft"; printf "%s\n" "$t" | sort
 echo "== unit files"; u=$(systemctl list-unit-files --no-legend --no-pager) || u="FAILED systemctl"; printf "%s\n" "$u" | awk "\$2 != \"transient\" || \$1 ~ /hfs|homelabfs|canary/" | sort
 '
 # The folder hfs-nfs7-keep itself is not named, only what is in it: it is every

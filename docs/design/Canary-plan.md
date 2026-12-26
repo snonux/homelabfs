@@ -373,6 +373,7 @@ Open points, each with the safest default taken. A review may change them.
 | D96 | The folder `hfs-nfs7-keep` (same trial) | it is every run's: the comparison of `/var/tmp` leaves out its bare name and keeps every name in it. Removing it when empty would take it from a run of another driver that is just making its own |
 | D97 | A printed command (same trial) | begins with `bash` and the full path: the plan's copy is no executable file |
 | D98 | Reading the history's use in the jail (second trial, review A4) | `--textfile` gets the jail's own path, `/use` and `/watcher/metrics`: `/var/tmp/hfs-nfs7-RUN` is a link in there, and the program is right to refuse a path with a link. Its words are kept: in the read's `.err`, and in `watcher.log` once for each new reason. The smoke's way back undoes only what the journal says was begun |
+| D100 | Rocky after its restart in F3 (third trial) | `lo` and `wg0` get a new UUID from NetworkManager at every boot: the pair showed the first, the lab's evidence of nfs7 both. A connection that NetworkManager holds in memory only (its file is below `/run`, or it has none) counts by name and type, every other one by its UUID; connections and tables are compared sorted. A read that fails still counts as failed |
 | D18 | A read error in a round that only reads (CN4) | that lifetime is `unknown`; a later check that reads everything decides anew |
 
 ## Not checked

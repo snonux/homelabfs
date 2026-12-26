@@ -68,6 +68,38 @@ class Trial(cs.Steps):
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertRegex(p.stdout, r"the read '\d+-calls-f3' failed \(status 1; \S+-calls-f3\.txt; its stderr \S+-calls-f3\.err: sh: ps: no\)")
 
+    # --- after a restart of Rocky (trial 3) ---------------------------------------------------
+
+    def test_a_restart_of_rocky_is_no_difference(self):
+        """F3 restarts it: lo and wg0 then have new UUIDs, and the lists another order. No canary could pass its cleanup."""
+        self.prepared()
+        boot = self.t / 'rockyroot/proc/sys/kernel/random/boot_id'
+        boot.parent.mkdir(parents=True, exist_ok=True)
+        boot.write_text('boot-7\n')
+        self.cleaned()
+        text = (self.e / 'after/rocky.txt').read_text()
+        self.assertIn('== connections\ncni%3A0 (bridge)\nlan:9-9-9\nlo (loopback)\nwg0 (wireguard)\n== tables\n', text)
+
+    def test_other_connections_and_a_failed_read_still_count(self):
+        self.prepared()
+        self.save('prepared here')
+        f = self.t / 'hoststate/rocky/nmcli'
+        good = f.read_text()
+        for text, why in ((good.replace('9-9-9', '9-9-8'), r'(?m)^rocky: > lan:9-9-8$'), (''.join(l for l in good.splitlines(True) if not l.startswith('wg0')), r'(?m)^rocky: < wg0 \(wireguard\)$'),
+                          (good + 'lo2:UUID1:loopback:/run/x\n', r'(?m)^rocky: > lo2 \(loopback\)$'),
+                          (good + 'wg1:8-8-8:wireguard:/etc/NetworkManager/system-connections/wg1.nmconnection\n', r'(?m)^rocky: > wg1:8-8-8$')):
+            with self.subTest(why):
+                self.back('prepared here')
+                f.write_text(text)
+                p = self.act('cleanup', '--apply')
+                self.assertEqual((p.returncode, p.last[:19]), (1, 'RESULT STOP cleanup'), p.stdout + p.stderr)
+                self.assertRegex(p.stdout, why)
+        self.back('prepared here')
+        f.write_text('FAILED\n')
+        p = self.act('cleanup', '--apply')
+        self.assertEqual((p.returncode, p.last[:19]), (1, 'RESULT STOP cleanup'), p.stdout + p.stderr)
+        self.assertIn('the state after was not read', p.stdout)
+
     # --- 2. the commands that are printed -------------------------------------------------
 
     def run_it(self, command):

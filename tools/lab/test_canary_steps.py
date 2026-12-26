@@ -119,10 +119,10 @@ def net():
     if words[0] == 'prep-net':
         note(keep, 'rocky.journal', 'result prep-net-conn rc=0')
         open(keep + '/hfsnfs7.nft', 'w').write('table inet hfsnfs7 {}\n')  # as nfs7-rocky.sh prep_net_table
-        state('nmcli', add='hfs-nfs7:1-2-3')
+        state('nmcli', add='hfs-nfs7:1-2-3:802-3-ethernet:/etc/NetworkManager/system-connections/hfs-nfs7.nmconnection')
         state('nft', add='table inet hfs_nfs7')
         return print('PASS prep-net (played)')
-    state('nmcli', drop='hfs-nfs7:1-2-3')
+    state('nmcli', drop='hfs-nfs7:1-2-3:802-3-ethernet:/etc/NetworkManager/system-connections/hfs-nfs7.nmconnection')
     state('nft', drop='table inet hfs_nfs7')
     print('PASS rollback')
 
@@ -230,7 +230,7 @@ time.sleep(600)
 # The hosts' commands that the state texts of canary-steps.sh read: each prints
 # the file of its name; zfs prints the model's datasets.
 HOSTCMD = r'''#!/usr/bin/env python3
-import json, os, sys
+import json, os, re, sys
 T, host, name = os.environ['T'], os.environ['PLAYED_HOST'], os.path.basename(sys.argv[0])
 if name == 'zfs':
     for ds, d in sorted(json.load(open(T + '/fake/zfs.json'))['ds'].items()):
@@ -239,11 +239,23 @@ else:
     text = open('%s/hoststate/%s/%s' % (T, host, name)).read()
     if name == 'systemctl':  # each read is a login of its own: its session has a new number
         text = text.replace('session-102.scope', 'session-%d.scope' % (os.getpid() % 100000 + 103))
+    if host == 'rocky' and name in ('nmcli', 'nft'):
+        # What a boot makes anew (the real pair and the lab's Rocky): the UUIDs of lo and of wg0, which NetworkManager only
+        # finds there, and the order in which it and nft list things.
+        if text.startswith('FAILED'):
+            sys.exit(10)
+        boot = T + '/rockyroot/proc/sys/kernel/random/boot_id'
+        n = int(open(boot).read().split('-')[1]) if os.path.exists(boot) else 0
+        rows = [r.replace('UUID1', '%08d-1111-4111-8111-111111111111' % n).replace('UUID2', '%08d-2222-4222-8222-222222222222' % n) for r in text.splitlines()]
+        if name == 'nmcli':
+            fields = sys.argv[sys.argv.index('-f') + 1].split(',')
+            rows = [':'.join(dict(zip(('NAME', 'UUID', 'TYPE', 'FILENAME'), re.split(r'(?<!\\):', r)))[k] for k in fields) for r in rows]
+        text = ''.join(r + '\n' for r in (rows[::-1] if n % 2 else rows))
     sys.stdout.write(text)
 '''
 STATE = {'f3': {'vm': 'NAME STATE\nrocky Running (38514)\n', 'sockstat': 'USER COMMAND PID FD PROTO LOCAL FOREIGN\nroot sshd 1 3 tcp4 *:22 *:*\n',
                 'ifconfig': 're0 lo0 vm-public\n', 'pfctl': 'block drop all\n', 'jls': '', 'ps': ''},
-         'rocky': {'nmcli': 'lan:9-9-9\n', 'nft': 'table inet firewalld\n', 'systemctl': 'sshd.service enabled enabled\nsession-102.scope transient -\n', 'ps': ''}}  # the session: as the real Rocky listed the reader
+         'rocky': {'nmcli': 'lan:9-9-9:802-3-ethernet:/etc/NetworkManager/system-connections/lan.nmconnection\nlo:UUID1:loopback:/run/NetworkManager/system-connections/lo.nmconnection\nwg0:UUID2:wireguard:/run/NetworkManager/system-connections/wg0.nmconnection\ncni\\:0:UUID2:bridge:\n', 'nft': 'table inet firewalld\ntable ip nat\n', 'systemctl': 'sshd.service enabled enabled\nsession-102.scope transient -\n', 'ps': ''}}  # the session: as the real Rocky listed the reader
 PREPARE = ('ds-create', 'stage-homelabfs', 'stage-nfs7-serve.sh', 'jail-apply', 'prep-net', 'stage-nfs7-client.py', 'volume-init')
 # The changing calls of a cleanup after a whole prepare, in their order: (KEY, NTH).
 CLEANUP = (('mark', 1), ('vol-cleanup', 1), ('net-rollback', 1), ('remove-rocky', 1), ('jail-rollback', 1), ('remove-f3', 1),
