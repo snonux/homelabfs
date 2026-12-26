@@ -182,6 +182,20 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      successor's base is the first baseline with every effect applied, at a generation not below
      the highest serial of any predecessor. The refusal of a base below the recovered generation
      stays until 5c, which alone can offer another base.
+     Built so far (2026-12-26, off): `Recovered.Effects` has each COMMIT of another origin at
+     its place, `fsservice.RecoverTransactions` replays it as it replays an own write of A,
+     and S1's refusal is gone with its reason. The image that the successor begins with is
+     what the old A showed, bit by bit; only the epoch, and with it the digests of the
+     receipts, is the successor's. A repeat of such a write is refused by its operation,
+     which the image's receipt carries into the successor's ledger. V1 as item 3 says: a
+     write under a later authority behind a transaction without a COMMIT decision stands;
+     behind a COMMIT decision without a result, or under the authority of the claim, it is
+     refused by name. B1 holds as it did (`runStart.base`). No keeper is built: only tests
+     keep, a recovery with the reading and without a keeper is refused by name, and the
+     keeper that comes owes a test with a power cut between each two of its writes and a
+     reader in between (V1 of the review of slice 5b1), before any daemon sets `Retain`.
+     Open in 5b: V1's history on real disks (a successor's first run taken back, with
+     writes of the others behind it).
    - *5c, the checkpoint carries a mixed chain:* item 5 for the closure's checkpoint and the
      recovery from it, with the rest of item 4 (a base that a checkpoint offers, B1); then the
      trim below it.

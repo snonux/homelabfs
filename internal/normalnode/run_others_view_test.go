@@ -333,3 +333,25 @@ func refusedBehindAPlace(t *testing.T, at int, in origintxn.RecoverInput, kept [
 	}
 	return 1
 }
+
+// With the reading on every recovery keeps something (the place where it ended), so one
+// that has no keeper is refused by name before a successor begins, also over a history
+// without any write of another origin. No daemon has a keeper: slice 5b builds none, and
+// the one that comes owes V1 of the review of slice 5b1 (a power cut between each two of
+// its writes, a reader in between). Until then this refusal holds every daemon back.
+func TestWithoutAKeeperNoSuccessorBeginsWithTheReading(t *testing.T) {
+	w := newPowerWorld(t, 585, vfs.Lose)
+	if !w.begin() || !w.work(1) {
+		t.Fatal("dark")
+	}
+	w.cut(true)
+	w.hide = func(e *runEvidence) { e.Keep = nil }
+	_, err := w.recoverOthers()
+	if !errors.Is(err, fsapi.Unavailable) || !strings.Contains(err.Error(), "evidence that exists in RAM only must be kept first") {
+		t.Fatalf("without a keeper: %v", err)
+	}
+	w.hide = nil
+	if _, err := w.recoverOthers(); err != nil {
+		t.Fatalf("with a keeper: %v", err)
+	}
+}
