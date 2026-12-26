@@ -235,9 +235,9 @@ func TestCl5ThePlanAndTheSpecNameTheSameLosses(t *testing.T) {
 	for _, says := range []string{
 		"A file that a program was told is saved can be missing or old afterwards. All nodes agree on it, and no message says so.",
 		"Or the disk, or the host below it, reported data as written that it had only in a buffer. This is not checked for the lab's virtual disks.",
-		"After a clean stop the node or this command notices that its journal alone was set back. It does not if the node was killed or lost power before, or if the stop could not write its note (a full disk; that is only in the node's log).",
+		"After a clean stop the node or this command notices that its journal alone was set back. It does not if the node was killed, crashed, lost power or ended with an error before, or if the stop could not write its note (a full disk; that is only in the node's log).",
 		"A write was saved on one disk and otherwise only in the memory of another node. That memory is gone whenever that node's program ends, also at a normal stop, which this repair asks for first. If the one disk did not keep the write, it can be the one that is thrown out.",
-		"Somebody removed, moved or changed files in the journal by hand, above all replica-lost-v3.",
+		"Somebody removed, moved or changed files in the journal or in the control directory by hand, above all replica-lost-v3 and journal-ends-v1.",
 		"None of this was tried on FreeBSD's ZFS.",
 	} {
 		if !strings.Contains(plan, says) {

@@ -45,8 +45,9 @@ Check first:
   - the datasets do not have sync=disabled, and zpool status shows no errors;
   - every layer below keeps a flush (bhyve virtual disks: not verified);
   - a kill, a power cut or a full dataset explains the half frame;
-  - if all nodes failed at the same moment, a write that was acknowledged from
-    memory alone can be this frame. Compare its operation with your clients.
+  - a write that was saved on one disk and otherwise only in the memory of
+    another node can be this frame, also after a normal stop (case 5). Compare
+    its operation with your clients.
 
 OPEN, and why this command is for disposable data only (REVIEW-cl5-6.md). The plan
 is made because no disk has a record of a loss and every disk has the birth
@@ -70,8 +71,9 @@ All nodes agree on it, and no message says so. The cases:
      host. Its journal and control directory together, from any time. Or its
      journal alone, from after the node's last start. After a clean stop the
      node or this command notices that its journal alone was set back. It
-     does not if the node was killed or lost power before, or if the stop
-     could not write its note (a full disk; that is only in the node's log).
+     does not if the node was killed, crashed, lost power or ended with an
+     error before, or if the stop could not write its note (a full disk; that
+     is only in the node's log).
      Often another node's copies show it; not always;
   4. a node was set up again under its old name, with a new control directory
      and a new journal;
@@ -79,8 +81,8 @@ All nodes agree on it, and no message says so. The cases:
      node. That memory is gone whenever that node's program ends, also at a
      normal stop, which this repair asks for first. If the one disk did not
      keep the write, it can be the one that is thrown out.
-  6. Somebody removed, moved or changed files in the journal by hand, above
-     all replica-lost-v3.
+  6. Somebody removed, moved or changed files in the journal or in the control
+     directory by hand, above all replica-lost-v3 and journal-ends-v1.
 None of this was tried on FreeBSD's ZFS.
 Look at every node by hand before you confirm: its log, its mounts, its status.
 `

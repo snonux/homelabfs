@@ -145,8 +145,8 @@ same list):
    recovery works that way). Its journal and control directory together, from any
    time. Or its journal alone, from after the node's last start. After a clean stop
    the node or this command notices that its journal alone was set back. It does not
-   if the node was killed or lost power before, or if the stop could not write its
-   note (a full disk; that is only in the node's log). Often another node's copies
+   if the node was killed, crashed, lost power or ended with an error before, or if the
+   stop could not write its note (a full disk; that is only in the node's log). Often another node's copies
    show it, because the plan refuses a journal that is shorter than a copy of it; not
    always: the node can have confirmed a frame of which no other disk still has
    anything that came later. In each the birth record fits. The operator checks on every node by hand that
@@ -160,8 +160,8 @@ same list):
    which this repair asks for first. If the one disk did not keep the write, it can be
    the one that is thrown out. (By the contract a write counts with one disk and the
    memory of one other node; all nodes failing at once is only the plainest way.)
-6. **Somebody removed, moved or changed files in the journal by hand, above all**
-   **`replica-lost-v3`.** Without the trace, or without a frame while no note of the
+6. **Somebody removed, moved or changed files in the journal or in the control directory**
+   **by hand, above all `replica-lost-v3` and `journal-ends-v1`.** Without the trace, or without a frame while no note of the
    ends is there, the disk looks clean. A copy that stays closed with no command to
    help (a last file of other content, above) tempts a person to.
 
