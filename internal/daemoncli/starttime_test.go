@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
+	"runtime/metrics"
 	"runtime/pprof"
 	"strconv"
 	"strings"
@@ -37,6 +39,8 @@ import (
 //
 // HFS_START_OUT gets start-N.txt, start-N.json and cpu-N.pprof (labels: phase). HFS_START_DIR is where
 // the volume is made, so that the file system is the one in question; it goes at the end.
+//
+// TestStartReadings holds the counts to a limit.
 
 // startSizes is the order of the sizes in the fill of old-workspaces-pair-rocky.py: 72 MB in 289 files.
 var startSizes = []int{1048576, 16384, 131072, 4096, 4096, 300001}
@@ -256,21 +260,17 @@ func fillStart(t *testing.T, l *localService, files int) (total int64) {
 	return total
 }
 
-// readsBefore is startRoom. A dataset with a quota has no plenty of free space, so the room is always
-// asked for here, as it was on the pair.
-func (l *localService) readsBefore(ctx context.Context, c Config, fc fsservice.Config, trace *startTrace) error {
-	trace.phase("removal reads the journal")
-	if err := l.old.readJournal(ctx); err != nil {
-		return err
+// askRoom lets a start ask for its room on any disk: a dataset with a quota has no plenty of free space,
+// so the journal was read for the number on the pair.
+func askRoom(t *testing.T) {
+	t.Helper()
+	old := startSpace
+	t.Cleanup(func() { startSpace = old })
+	startSpace = func(ctx context.Context, root *vfs.OS) (vfs.Space, error) {
+		space, err := old(ctx, root)
+		space.Free = min(space.Free, plentyFree-1)
+		return space, err
 	}
-	trace.phase("room for the start")
-	source, err := vfs.NewOS(ctx, sourcePath(c))
-	if err != nil {
-		return err
-	}
-	fc.Source = source
-	_, err = fsservice.StartDisk(ctx, fc)
-	return errors.Join(err, source.Close())
 }
 
 // tracedStart is openLocalWith with roots that tell the trace.
@@ -295,7 +295,8 @@ func tracedStart(t *testing.T, c Config, trace *startTrace) (l *localService) {
 	must(err)
 	l.old, err = openOldWorkspaces(ctx, c, fc, l.start)
 	must(err)
-	must(l.readsBefore(ctx, c, fc, trace))
+	trace.phase("removal and room")
+	must(startRoom(ctx, c, fc, l.old))
 	trace.phase("directories")
 	id, err := freshID()
 	must(err)
@@ -342,6 +343,39 @@ func machineSpeed(t *testing.T, dir string) string {
 		}
 	}
 	return fmt.Sprintf("%s %s/%s, %d CPUs: SHA-256 %.0f MiB/s, create+write 4 KiB+fsync %.2f ms", runtime.Version(), runtime.GOOS, runtime.GOARCH, runtime.NumCPU(), sum, ms(time.Since(began))/n)
+}
+
+// peakMemory tells at its end the most that the process had since: what the collector found alive, and,
+// where Linux tells it, what was resident. The second has garbage in it.
+func peakMemory() func() string {
+	debug.FreeOSMemory()
+	_ = os.WriteFile("/proc/self/clear_refs", []byte("5"), 0) // the peak begins anew
+	stop, most := make(chan struct{}), make(chan uint64)
+	go func() {
+		live := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+		peak := uint64(0)
+		for {
+			metrics.Read(live)
+			peak = max(peak, live[0].Value.Uint64())
+			select {
+			case <-stop:
+				most <- peak
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+	}()
+	return func() string {
+		close(stop)
+		said := fmt.Sprintf("memory: at most %d MiB alive after a collection", <-most>>20)
+		status, _ := os.ReadFile("/proc/self/status")
+		for line := range strings.Lines(string(status)) {
+			if v, ok := strings.CutPrefix(line, "VmHWM:"); ok {
+				said += ", at most " + strings.TrimSpace(v) + " resident"
+			}
+		}
+		return said
+	}
 }
 
 func (s *startTrace) table() string {
@@ -432,7 +466,9 @@ func measureStart(t *testing.T, files int, out string) {
 	if err := l.close(); err != nil {
 		t.Fatal(err)
 	}
+	askRoom(t)
 	speed := machineSpeed(t, c.VolumeDir)
+	peak := peakMemory()
 	trace := &startTrace{ctx: t.Context()}
 	start := func() { l = tracedStart(t, c, trace) }
 	if out == "" {
@@ -440,12 +476,13 @@ func measureStart(t *testing.T, files int, out string) {
 	} else {
 		profiled(t, filepath.Join(out, fmt.Sprintf("cpu-%d.pprof", files)), start)
 	}
+	memory := peak()
 	defer func() {
 		if err := l.close(); err != nil {
 			t.Error(err)
 		}
 	}()
-	text := fmt.Sprintf("%d files, %d bytes, frames %d\n%s\n%s", files, total, l.old.journal.Frames, speed, trace.table())
+	text := fmt.Sprintf("%d files, %d bytes, frames %d\n%s\n%s\n%s", files, total, l.old.journal.Frames, speed, memory, trace.table())
 	t.Log("\n" + text)
 	if trace.passes == 0 || !trace.fresh {
 		t.Error("the trace saw no journal or no new workspace: its phases mean nothing")
