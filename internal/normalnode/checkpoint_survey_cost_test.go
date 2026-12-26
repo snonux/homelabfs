@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -50,7 +51,20 @@ func TestLeaseReadsEachOwnFrameUnderAuthority(t *testing.T) {
 func BenchmarkCheckpointSurveyOwn(b *testing.B) {
 	for _, n := range []int{64, 1024, 4096} {
 		b.Run(fmt.Sprintf("frames=%d", n), func(b *testing.B) {
-			s, src, bytes := surveyCostJournal(b, n)
+			var read atomic.Pointer[func(string)]
+			s, src, bytes := surveyCostJournal(b, n, &read)
+			names := make([]string, n)
+			for i := range names {
+				names[i] = fmt.Sprintf("%s/s%020d.hfsn", segment.OriginDirectory(s), i+1)
+			}
+			at := 0
+			count := func(path string) {
+				if at >= n || names[at] != path {
+					b.Fatalf("unexpected read %d of %q", at, path)
+				}
+				at++
+			}
+			read.Store(&count)
 			var lease authorityLease
 			b.ReportAllocs()
 			b.SetBytes(bytes)
@@ -59,10 +73,11 @@ func BenchmarkCheckpointSurveyOwn(b *testing.B) {
 				if err != nil {
 					b.Fatal(err)
 				}
+				at = 0
 				got, err := surveyOwn(ctx, s, src)
 				end()
-				if err != nil || !got.known || got.unfinished != nil {
-					b.Fatalf("survey %+v, %v", got, err)
+				if at != n || err != nil || !got.known || got.unfinished != nil {
+					b.Fatalf("survey %+v, %v, %d reads", got, err, at)
 				}
 			}
 			if lease.taken() || src.Next() != uint64(n+1) {
@@ -73,7 +88,7 @@ func BenchmarkCheckpointSurveyOwn(b *testing.B) {
 	}
 }
 
-func surveyCostJournal(b *testing.B, n int) (record.OriginStream, *segment.OriginSource, int64) {
+func surveyCostJournal(b *testing.B, n int, read *atomic.Pointer[func(string)]) (record.OriginStream, *segment.OriginSource, int64) {
 	ctx := b.Context()
 	disk, err := vfs.NewOS(ctx, b.TempDir())
 	if err != nil {
@@ -93,10 +108,15 @@ func surveyCostJournal(b *testing.B, n int) (record.OriginStream, *segment.Origi
 	if err := makeOriginDirectory(ctx, disk, s); err != nil {
 		b.Fatal(err)
 	}
-	src, err := segment.OpenRollingOriginSource(ctx, disk, s, segment.OriginLimits{Instance: segment.Limits{Segments: 256}, Instances: 32})
+	src, err := segment.OpenRollingOriginSource(ctx, readHook{disk, read}, s, segment.OriginLimits{Instance: segment.Limits{Segments: 256}, Instances: 32})
 	if err != nil {
 		b.Fatal(err)
 	}
+	return s, src, fillSurveyJournal(b, src, n, s, a, h)
+}
+
+func fillSurveyJournal(b *testing.B, src *segment.OriginSource, n int, s record.OriginStream, a record.NormalAuthority, h record.Hash) int64 {
+	ctx := b.Context()
 	p := record.ReplicaPolicy{Authority: h, Volume: s.Volume, Replica: a.OwnerPartner.Node, Policy: record.PolicyIncremental,
 		Reason: record.PolicyReasonOperator, Approval: record.Hash{2}}
 	var total int64
@@ -113,5 +133,5 @@ func surveyCostJournal(b *testing.B, n int) (record.OriginStream, *segment.Origi
 		p.Previous = &ref
 		total += int64(len(raw))
 	}
-	return s, src, total
+	return total
 }
