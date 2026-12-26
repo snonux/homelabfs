@@ -57,7 +57,7 @@ func verifyInstalledFiles(ctx context.Context, b segment.Backend, dir string, m 
 	if err != nil {
 		return err
 	}
-	for _, a := range refs {
+	for _, a := range refs[1:] { // installedRefs checked the baseline
 		if err := verifyWhole(ctx, b, dir+"/"+a.Name, a); err != nil {
 			return fmt.Errorf("receiver: installed artifact %q: %w", a.Name, err)
 		}

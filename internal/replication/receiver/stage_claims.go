@@ -5,8 +5,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 
 	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -82,24 +80,20 @@ func (r *Receiver) stagedRefs(ctx context.Context, p *stagePlan) ([]record.Artif
 	})
 }
 
-func installedRefs(ctx context.Context, b segment.Backend, dir string, m record.ClosureCheckpoint) (_ []record.ArtifactRef, retErr error) {
+func installedRefs(ctx context.Context, b segment.Backend, dir string, m record.ClosureCheckpoint) ([]record.ArtifactRef, error) {
 	a := m.Baseline
-	f, err := b.Open(ctx, dir+"/"+a.Name, os.O_RDONLY, 0)
-	if err != nil {
+	size := a.Length
+	if size > maxStagePart {
+		size = stagePiece // enough to recognize a ranged baseline
+	}
+	data := make([]byte, size)
+	if err := readVerified(ctx, b, dir+"/"+a.Name, a, data); err != nil {
 		return nil, err
 	}
-	defer func() { retErr = errors.Join(retErr, f.Close()) }()
-	return discoverClaims(m, func(i uint64) ([]byte, error) {
-		buf := make([]byte, min(stagePiece, a.Length-i*stagePiece))
-		n, err := f.ReadAt(ctx, buf, int64(i*stagePiece))
-		if err != nil && err != io.EOF {
-			return nil, err
-		}
-		if n != len(buf) {
-			return nil, fmt.Errorf("receiver: installed baseline truncated: %w", ErrStagingBlocked)
-		}
-		return buf, nil
-	})
+	if !baseline.IsBaseline(data) {
+		return stageArtifacts(m)
+	}
+	return StageArtifacts(m, data)
 }
 
 // Before INTENT there are no local chunks. Count the indirect files in
