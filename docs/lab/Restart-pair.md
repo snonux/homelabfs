@@ -1,9 +1,9 @@
-# One restart after a kill, on a local VM pair: run sheet (mc5, M1 to M8)
+# One restart after a kill, on a local VM pair: run sheet (mc5, M1 to M8; 8m5, K2)
 
 > **What:** the steps M1 to M8 of [one restart after a kill](Guest-gate-run.md#addition-mc5-one-restart-after-a-kill) for two VMs
 > on a laptop: a supervisor in a FreeBSD jail on ZFS, and Rocky's kernel as NFS client. **When:** before running or reviewing it.
-> **Sections:** what the pair answers and what only the lab can; where; a jail and its pool; the steps; PASS; before the run;
-> the run; after it; if it stops; the way back; what was tried. This summary is not normative; the text below decides.
+> **K2** is a run of its own: kills that land inside a call. **Sections:** what the pair answers and what only the lab can; where; a jail and its
+> pool; the steps; PASS; K2; before the run; the run; after it; if it stops; the way back; what was tried. This summary is not normative; the text below decides.
 
 **Run on a laptop on 2026-12-26:** [r1 FAIL by a fault of the script, r2 PASS](results/20261226-restart-pair-r2/README.md). It is a **local pair, not f3**: no lab host is contacted. The driver refuses a prefix that names `f0` to `f3`, `r0` to `r2`,
 `hfs-test*` or `rocky.lan`, or any jump host. Both scripts refuse a machine of such a name and one that is no VM guest; FreeBSD's also one with `vmm` loaded or with
@@ -18,12 +18,13 @@ What decides these steps is the client's kernel, FreeBSD's kernel and ZFS, and t
 |---|---|---|
 | M1 | **Yes.** When a client of kernel 5.14 connects again is its own timer | - |
 | M2 | **Yes**, also that no byte is lost when a process is killed | How long the gap is on f3: its disk, a pool that others use too, a volume with a long history. No limit of M2 depends on it |
-| M3 | **Yes.** What a repeated `OPEN` or `MKDIR` gets | - |
+| M3 | **Yes**, that no name is lost. No kill of r1 or r2 is known to have hit a call that the server was working on: that is K2 | - |
 | M4 | **Yes** | - |
 | M4a | **Yes.** `starting` lasts for as long as a start does, which is enough on both | - |
 | M5 | **Yes** | - |
 | M6 | **Yes**, that the second volume goes on, and what its slowest `fsync` was here | That number on f3, with its pool under other load |
 | M7 | **No: always INCONCLUSIVE.** There is no kubelet. The mount's half is shown: calls wait, get `EIO` when the 120 s are over, processes end, `umount` works | What kubelet does with the pod and its probe. It needs **k3s, not f3**: a Rocky VM with k3s would do, and has no sheet yet |
+| K2 | **Yes.** What a call gets that was under way at the kill and comes again, and what the program sees | - |
 | M8 | **Yes**, that Rocky ends by itself inside a gap. The pair reboots it instead of switching it off, because nobody could switch it on again | A shutdown with k3s and its pods, and how long f3's guest takes under `vm-bhyve` |
 
 Not shown by either step here, and no condition of M1 to M8: `pf`, a VNET jail, bhyve's network, a power cut, a kill of the supervisor.
@@ -67,6 +68,7 @@ does not exist ("no such pool available"). Seen on 15.1 on 2026-12-26. That is t
 | M5 | `kill` twice without SIGHUP; a new call; SIGHUP |
 | M6 | `b` is written, with `fsync` after each record, while `a` is killed and its new daemon held for 60 s with SIGSTOP; once with a small writer on `a`, once with 16 MiB of dirty pages |
 | M7 | `kill`, the new daemon held until the supervisor ends it; what the writer got; `umount`; SIGHUP; new mount; what was synced before is read back |
+| K2 | 30 times: writers of five kinds without a pause, and a kill in the middle of their calls. [Its own section](#k2-kills-that-land-inside-a-call) |
 | M8 | The same with a writer of dirty pages, and Rocky is told to reboot inside the gap (`systemctl reboot`). Afterwards the new boot mounts and reads, and gives back the old boot's stage |
 
 A held daemon stands in for one that hangs: it lives, and neither serves nor ends by SIGQUIT. The supervisor ends it by SIGKILL. It is held before it
@@ -112,6 +114,39 @@ no rule, and "unknown" is no fault. Read it before a broken limit (`umount`, 60 
 | M6 | Two gaps of 60 s or more that end with a daemon that serves. No writer on `a` or `b` got an error; all records are right. No call and no `close` on `b` took 60 s, in both rounds: it did not stand still with `a`. Its slowest `fsync` is recorded |
 | M7 | INCONCLUSIVE, if IO came within 190 s of the kill, the state names the deadline and `killed.json` says "it was never ready"; the writer got `EIO` and nothing else, and ended. What it had synced is there. Else FAIL |
 | M8 | Rocky was asked inside the gap and booted again by itself; IO came within 190 s; the writer wrote until the kill, got no error before it and no other than `EIO` after it, and what it had synced is there. Whether Rocky was up again before the IO is recorded |
+
+## K2: kills that land inside a call
+
+[The review of r2](../reviews/20261226-mc5-pair-evidence.md) (finding 1) asks for it before the key may be set, task `8m5`. **Not run on the pair yet.** 30 kills. At each one
+12 writers run without a pause, each in a folder of its own: 2 with `fsync` after each record, 3 with `O_EXCL`, 2 with `mkdir`, 3 that make a file with `O_EXCL` and
+`rm` it, 2 with `mv`. **So each kill is a kill under all five kinds**, which is why 30 are enough and the run is short.
+
+| Turn | |
+|---|---|
+| `arm` | `tcpdump` begins in the FreeBSD VM, then SIGHUP: every connection is in the capture from its first packet on, and the next restart is allowed |
+| `strike`, `burst` | **Both at once.** The writers begin; SIGKILL comes as soon as the capture has 30 to 60 KB, another number each time. So the moment does not depend on the machine's speed, and the history stays short. Rocky sees the connection break in its own table; then each writer ends the call that waits, makes one more, and stops |
+| `wire` | `tcpdump` ends; `killed.json`, the alarm. The driver reads the capture and keeps only what it says of the calls (`*.calls`). **The capture stays in the VM**, in the run's folder: it has hardware addresses and names |
+| `audit` | Once, after the last kill, a SIGHUP and a new mount: the whole volume against the writers' logs on Rocky's own disk |
+
+**A call counts only if** the server's VM had it as a whole before the time read just before SIGKILL, no answer to it is in the capture, and the same call came again with the same XID on a
+later connection. `CREATE` counts only in its exclusive form, for `fsync` a `WRITE` or a `COMMIT`. **Whether it had been carried out** is told by the server's second answer: "exists" for
+`MKDIR`, "no such file" for `REMOVE` and `RENAME`, and for `CREATE` a file whose change time is before the kill. For `fsync` nobody can tell. If the server says "later" (`JUKEBOX`), the client asks again with
+a new XID and the same arguments, and that answer counts.
+
+**The table has a line for K2 and one for each kind.** K2 is what every kill needs: one restart, one daemon, `restarted` and the alarm, a capture without a gap and without a dropped packet, no call that never came back,
+and writers that all wrote before and after it. If K2 is a FAIL, so is every kind. A kind is
+
+- **FAIL** if a program saw what the [table of repeated calls](../design/Restart-after-kill.md#a-call-that-is-sent-again) does not allow: any error for `fsync` or `O_EXCL`; "File exists" for `mkdir`, or "No such file" for `rm` or
+  `mv`, where the wire does not show that this very call had come before; any other error. Or if the volume differs from the logs: something acknowledged is not there, a name is there that should be gone,
+  or a file has another inode than the program was told, so it was made twice;
+- **NOT SHOWN**, never PASS, if no kill came inside a call of that kind, if fewer than 20 kills came while it was being written, or, but for `fsync`, if none of the calls had been carried out: then nothing says what a repeated one gets. The run
+  then ends with `RESULT NOT SHOWN` and exit 3. It is no fault. Run it once more, with a new name; the kinds that were shown stay shown;
+- **PASS** else. The line has how many kills came inside a call, how many calls that were, how many of them had been carried out, and what the programs saw.
+
+**Not shown by it:** another process that makes the name anew between the two calls, `ln`, `rmdir` and `symlink`; more than one kill without a SIGHUP (M5); a power cut.
+
+**It takes 12 to 20 minutes** on a pair with KVM, by estimate: 30 rounds of SIGHUP (3 to 6 s, and up to 10 s until the restart is allowed), a gap of 3 to 8 s and the short turns between them. The starts get
+slower with each round, as every start reads all that was ever done. The command is that of [the run](#the-run) with `--steps k2`; without `--steps` K2 does not run, since its names would make every later step slower.
 
 ## Before the run
 
@@ -204,7 +239,7 @@ N=restart-pair-20270101-r1
 
 | | Do | If it does not |
 |---|---|---|
-| 1 | `R finish $N m2-sync a`, for each writer of the step that still runs | It waits for an answer, and stops after 300 s: 2 first, then the same again |
+| 1 | `R finish $N m2-sync a`, for each writer of the step that still runs. **Not in K2:** its writers end by themselves once 2 is done | It waits for an answer, and stops after 300 s: 2 first, then the same again |
 | 2 | `F do $N x-hup hup a`: a daemon serves again, and calls that wait go on. M1 has no supervisor: if no daemon runs, `F do $N x-alone alone a` | [Nobody serves any more](#if-nobody-serves-any-more) |
 | 3 | `R umount $N a` | Never `-f` or `-l`: 2 again |
 | 4 | `R unstage $N a`; after a reboot of Rocky `R unstage-booted $N a` | A supervisor refuses SIGTERM as long as a stage is recorded |
@@ -217,7 +252,7 @@ Then the two commands above. The next try takes a new run name.
 **What may be repeated:** `end`, every label that begins with `x-`, and `finish`. Each gets a new file (`x-hup-2.txt`), so nothing is overwritten. A label
 of the run itself is `REFUSED` a second time ("ran already"): never use one of those.
 
-`tcpdump` of a gap of M1 ends with its turn, also if that stops. After a driver that was killed, wait until the turn in the VM is over (at most 10 minutes).
+`tcpdump` of K2 ends with the turn that stops, and at the latest with row 7. `tcpdump` of a gap of M1 ends with its turn, also if that stops. After a driver that was killed, wait until the turn in the VM is over (at most 10 minutes).
 
 ### If nobody serves any more
 

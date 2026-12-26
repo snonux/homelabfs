@@ -995,7 +995,7 @@ class Static(unittest.TestCase):
     def test_the_sheet_has_the_steps_and_the_limits(self):
         sheet = (REPO / 'docs/lab/Restart-pair.md').read_text()
         for step in verdict.STEPS:
-            self.assertRegex(sheet, r'(?m)^\| %s \|' % step.replace('m', 'M', 1))
+            self.assertRegex(sheet, r'(?m)^\| %s \|' % verdict.title(step))
         for number in (verdict.CALL_S, verdict.UMOUNT_S, verdict.HELD_S, verdict.ENDED_S, verdict.ROUNDS):
             self.assertRegex(sheet, r'\b%d\b' % number)
 

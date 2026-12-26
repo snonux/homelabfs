@@ -22,6 +22,7 @@ import evidence_scrub
 import restart_pair_inside as inside
 import restart_pair_judge as verdict
 import restart_pair_wire as wire
+import test_restart_pair as base  # not its classes by name: unittest would run them here once more
 from test_restart_pair import RUN, Run, World, rocky
 
 KILLED = 1000.0
@@ -402,7 +403,10 @@ class Writers(unittest.TestCase):
         """One writer in this process; the connection breaks before its last round."""
         flag = broken or Breaks(calls)
         self.path(1, writer).mkdir(parents=True)
-        rocky.Inside(self.p, 1, 'a', writer, flag).run()
+        one = rocky.Inside(self.p, 1, 'a', writer, flag)
+        self.addCleanup(lambda: [os.close(fd) for fd in [getattr(one, 'fd', None)] if fd])
+        with one.log:
+            one.run()
         return rocky.entries(self.p, 1, 'a', writer)
 
     def audit(self, writer):
@@ -504,3 +508,69 @@ class Breaks:
     def __getitem__(self, _):
         self.asked += 1
         return int(self.asked > self.rounds * 2 - 2)
+
+
+class Capturing(unittest.TestCase):
+    """arm, strike and wire in the script of the FreeBSD side: whose tcpdump is ended, and when the kill comes."""
+
+    setUp, script, made = base.FreeBSD.setUp, base.FreeBSD.script, base.FreeBSD.made
+
+    def armed(self, dump='tcpdump -i em1 -n -s 0 -U --immediate-mode -w %s/log/k2-004-arm.pcap tcp port 32049'):
+        """A supervisor, a daemon and a capture are there; the signals that are sent end nothing but the capture."""
+        d = self.made()
+        for folder in ('log', 'root/metrics', 'root/lab-a/csi'):
+            (d / folder).mkdir(parents=True)
+        for name, text in (('evidence/begin.txt', 'RESULT OK begin\n'), ('log/state-a.log', '{"supervisor":"serving","x":1,"pid":4100002}\n'), ('log/supervise-a.log', ''),
+                           ('supervise-a.pid', '4100001\n'), ('dump.pid', '4100009\n'), ('dump', 'k2-004-arm\n'), ('log/k2-004-arm.dump', '812 packets captured\n3 packets dropped by kernel\n'),
+                           ('root/lab-a/config.json', '"volume_id": "abc-1"\n'), ('root/metrics/x-abc-1.prom', 'homelabfs_supervisor_restart_spent{volume="abc-1"} 0\n')):
+            (d / name).write_text(text)
+        self.sent = self.t / 'signals'
+        ours = '1 7 0 /bin/homelabfs nfs-supervise --config /lab-a/config.json'
+        daemon = '4100001 7 0 /bin/homelabfs nfs-serve --config /lab-a/config.json'
+        self.plays.update(jls='case "$*" in *path) echo %s ;; *) echo 7 ;; esac' % (d / 'root'), sleep=':', pgrep='echo 4100002',
+                          ps='case "$*" in *4100001) echo 4100001 %s ;; *4100009) grep -q INT %s 2>/dev/null || echo "%s" ;; *) echo 4100002 %s ;; esac' % (
+                              ours, self.sent, dump.replace('%s', str(d)), daemon))
+        self.preamble = 'kill() { echo "$@" >>%s; [ "$1" != -KILL ] || echo \'{"supervisor":"serving","x":2,"pid":4100002}\' >>%s; }\n' % (self.sent, d / 'log/state-a.log')
+        return d
+
+    def signals(self):
+        return self.sent.read_text().splitlines() if self.sent.exists() else []
+
+    def test_the_kill_waits_for_the_calls(self):
+        """Not for a time: the size of the capture decides, and with one byte less nothing is killed."""
+        self.armed()
+        looks = self.t / 'looks'
+        stat = 'echo x >>%s; [ $(wc -l <%s) -ge 4 ] && echo 30000 || echo 29999' % (looks, looks)
+        self.assertEqual(self.script('do', RUN, 'k2-005-strike', 'strike', 'a', '30000', stat=stat), 0, self.said)
+        self.assertEqual((self.signals(), len(looks.read_text().split())), (['-KILL 4100002'], 4))
+
+    def test_a_strike_that_stops_leaves_no_capture(self):
+        self.armed()
+        clock = self.t / 'clock'
+        self.assertEqual(self.script('do', RUN, 'k2-005-strike', 'strike', 'a', '30000', stat='echo 29999', date='echo x >>%s; echo $((1000 + 60 * $(wc -l <%s)))' % (clock, clock)), 1, self.said)
+        self.assertIn('RESULT STOP k2-005-strike: Rocky sends nothing', self.said)
+        self.assertEqual(self.signals(), ['-INT 4100009'])
+
+    def test_wire_ends_it_and_says_what_was_dropped(self):
+        d = self.armed()
+        (d / 'killed-a').write_text('0 0\n')
+        self.assertEqual(self.script('do', RUN, 'k2-007-wire', 'wire', 'a'), 0, self.said)
+        self.assertIn('READ dropped 3\n', self.said)
+        self.assertEqual(self.signals(), ['-INT 4100009'])
+
+    def test_only_its_own_tcpdump(self):
+        for line in ('tcpdump -i em1 -n -s 0 -U --immediate-mode -w /var/tmp/other/log/k2-004-arm.pcap', '/usr/sbin/sshd'):
+            with self.subTest(line=line):
+                shutil.rmtree(self.t / 'var/tmp', ignore_errors=True)
+                self.armed(line)
+                for label, what, more in (('x-wire', 'wire', ()), ('k2-005-strike', 'strike', ('30000',))):
+                    self.assertEqual(self.script('do', RUN, label, what, 'a', *more), 1, self.said)
+                    self.assertIn('nothing captures', self.said)
+                self.assertEqual(self.signals(), [])
+
+    def test_arguments(self):
+        self.armed()
+        for args in (('do', RUN, 'x', 'strike', 'a'), ('do', RUN, 'x', 'arm', 'a', '5'), ('do', RUN, 'x', 'strike', 'c', '30000'), ('capture', RUN, '../run'), ('capture', RUN, 'k2-007-wire')):
+            with self.subTest(args=args):
+                self.assertEqual(self.script(*args), 2, self.said)
+        self.assertEqual(self.signals(), [])
