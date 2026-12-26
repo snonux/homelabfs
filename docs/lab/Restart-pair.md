@@ -124,7 +124,7 @@ no rule, and "unknown" is no fault. Read it before a broken limit (`umount`, 60 
 | Turn | |
 |---|---|
 | `arm` | `tcpdump` begins in the FreeBSD VM, then SIGHUP: every connection is in the capture from its first packet on, and the next restart is allowed |
-| `strike`, `burst` | **Both at once.** The writers begin; SIGKILL comes as soon as the capture has 30 to 60 KB, another number each time. So the moment does not depend on the machine's speed, and the history stays short. Rocky sees the connection break in its own table; then each writer ends the call that waits, makes one more, and stops |
+| `strike`, `burst` | **Both at once.** The writers begin; SIGKILL comes as soon as the capture has 20 to 45 KB, another number each time. So the moment does not depend on the machine's speed, and the history stays short. Rocky sees the connection break in its own table; then each writer ends the call that waits, makes one more, and stops |
 | `wire` | `tcpdump` ends; `killed.json`, the alarm. The driver reads the capture and keeps only what it says of the calls (`*.calls`). **The capture stays in the VM**, in the run's folder: it has hardware addresses and names |
 | `audit` | Once, after the last kill, a SIGHUP and a new mount: the whole volume against the writers' logs on Rocky's own disk |
 
@@ -240,13 +240,16 @@ N=restart-pair-20270101-r1
 
 | | Do | If it does not |
 |---|---|---|
-| 1 | `R finish $N m2-sync a`, for each writer of the step that still runs. **Not in K2:** its writers end by themselves once 2 is done | It waits for an answer, and stops after 300 s: 2 first, then the same again |
+| 1 | `R finish $N m2-sync a`, for each writer of the step that still runs. **Not in K2:** its writers end by themselves some seconds after 2 is done | It waits for an answer, and stops after 300 s: 2 first, then the same again |
 | 2 | `F do $N x-hup hup a`: a daemon serves again, and calls that wait go on. M1 has no supervisor: if no daemon runs, `F do $N x-alone alone a` | [Nobody serves any more](#if-nobody-serves-any-more) |
-| 3 | `R umount $N a` | Never `-f` or `-l`: 2 again |
+| 3 | `R umount $N a` | Never `-f` or `-l`: 2 again. "Device is busy" in K2: the writers still end; the same again after a minute |
 | 4 | `R unstage $N a`; after a reboot of Rocky `R unstage-booted $N a` | A supervisor refuses SIGTERM as long as a stage is recorded |
 | 5 | `F do $N x-down down a`; for M1 `F do $N x-down alone-end a` | |
 | 6 | The same for `b` if M6 had begun, with `b` instead of `a` | |
 | 7 | `F do $N end end -`: the claim stores, the jail and its `devfs` go. What is not there needs no end | It names what is left in the jail (`LEFT`): end that first, then the same again |
+
+One row after the other, each only when the one before said `RESULT OK`. Row 7 refuses as long as a supervisor or a daemon runs, because without the
+claim store no stage can be given back.
 
 Then the two commands above. The next try takes a new run name.
 

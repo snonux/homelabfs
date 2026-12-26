@@ -263,9 +263,11 @@ left() {
 alarm() { sed -n 's/^homelabfs_supervisor_restart_spent{.*} \([0-9]*\)$/\1/p' "$ROOT"/metrics/*"$(id_of)"*; }
 alarm_is() { [ "$(alarm)" = "$1" ]; }
 id_of() { sed -n 's/.*"volume_id": "\([0-9a-f-]*\)".*/\1/p' "$ROOT$CONFIG"; }
+# kill_daemon [COMMAND...]: what the kill waits for comes after the longer looks, so that little is written meanwhile.
 kill_daemon() {
 	both
 	mark
+	[ $# = 0 ] || "$@"
 	daemon_pid serving || stop 'the daemon is not there'
 	echo "READ killed $(fine)"
 	kill -KILL "$DAEMON"
@@ -405,7 +407,7 @@ expire() {
 }
 # again: it ends at once, so that Rocky can unmount directly after the restart.
 again() {
-	kill_daemon
+	kill_daemon "$@"
 	echo "$STATES_AT $LOG_AT" >"$DIR/killed-$V"
 	verdict
 	since
@@ -436,11 +438,11 @@ arm() {
 	hup
 }
 captured() { [ "$(stat -f %z "$DIR/log/$(cat "$DIR/dump").pcap")" -ge "$1" ]; }
+calls_come() { until_true 120 captured "$1" || stop 'Rocky sends nothing'; }
 strike() {
 	match "$1" '[1-9][0-9]{3,6}' || refuse "bytes $1"
 	is_dump || stop 'nothing captures'
-	until_true 120 captured "$1" || stop 'Rocky sends nothing'
-	again
+	again calls_come "$1"
 }
 wire() {
 	is_dump || stop 'nothing captures'
@@ -459,9 +461,18 @@ down() {
 }
 # finish: what is not there needs no end. So it also clears a begin that stopped half way, and
 # may be asked again after an end that stopped.
+# nothing_left [WHAT]: no process, or none that pgrep finds by WHAT, is in the run's jail.
+nothing_left() {
+	pgrep -j "$JAIL" "$@" >/dev/null || return 0
+	ps -ww -o pid= -o args= -J "$JAIL" | sed 's/^/LEFT /'
+	stop 'something is left in the jail'
+}
+# A claim store that ends too early leaves a stage that nobody can give back, and then no supervisor that
+# accepts its stop: so it stays as long as one of them runs.
 finish() {
 	end_dump
 	if our_jail; then
+		nothing_left -f '^/bin/homelabfs nfs-'
 		for v in a b; do
 			volume "$v"
 			etcd=$(cat "$DIR/etcd-$V.pid" 2>/dev/null) || continue
@@ -469,10 +480,7 @@ finish() {
 			kill -TERM "$etcd"
 			until_true 60 not_ours "$etcd" - hfs-lab || stop 'the claim store does not end'
 		done
-		if pgrep -j "$JAIL" >/dev/null; then
-			ps -ww -o pid= -o args= -J "$JAIL" | sed 's/^/LEFT /'
-			stop 'something is left in the jail'
-		fi
+		nothing_left
 		jail -r "$JAIL"
 	elif jls -j "$JAIL" jid >/dev/null 2>&1; then
 		stop "the jail is not this run's"

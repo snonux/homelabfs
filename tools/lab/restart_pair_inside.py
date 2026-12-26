@@ -22,7 +22,7 @@ SAYS = {'fsync': 'every fsync succeeded', 'excl': 'O_EXCL never failed for its o
 
 def bytes_before(n):
     """The kill comes when the capture has so many bytes: another moment each time, whatever the machine's speed."""
-    return 30000 + n * 7919 % 30000
+    return 20000 + n * 7919 % 25000
 
 
 def plan(s):

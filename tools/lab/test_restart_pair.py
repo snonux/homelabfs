@@ -919,6 +919,21 @@ class FreeBSD(unittest.TestCase):
         self.assertIn("the jail is not this run's", self.said)
         self.assertFalse(did.exists())
 
+    def test_the_end_leaves_the_claim_store_to_a_supervisor(self):
+        """Without it the stage could not be given back, and the supervisor would refuse its stop: seen on 2026-12-26."""
+        d = self.made()
+        (d / 'evidence/begin.txt').write_text('RESULT OK begin\n')
+        (d / 'etcd-a.pid').write_text('4100005\n')
+        sent = self.t / 'signals'
+        self.preamble = 'kill() { echo "$@" >>%s; }\n' % sent
+        plays = {'jls': 'case "$*" in *path) echo %s ;; *) echo 7 ;; esac' % (d / 'root'), 'pgrep': 'case "$*" in *homelabfs*) echo 4100001 ;; *) exit 1 ;; esac',
+                 'ps': 'case "$*" in *-J*) echo 4100001 /bin/homelabfs nfs-supervise ;; *) [ -e %s ] || echo 4100005 1 7 0 /bin/hfs-lab x ;; esac' % sent}
+        self.assertEqual(self.script('do', RUN, 'end', 'end', '-', **plays), 1, self.said)
+        self.assertIn('LEFT 4100001 /bin/homelabfs nfs-supervise\nRESULT STOP end: something is left', self.said)
+        self.assertFalse(sent.exists())
+        self.assertEqual(self.script('do', RUN, 'end', 'end', '-', **{**plays, 'pgrep': 'exit 1'}), 0, self.said)
+        self.assertEqual(sent.read_text(), '-TERM 4100005\n')
+
     def test_no_signal_to_a_process_that_is_not_ours(self):
         d = self.made()
         (d / 'evidence/begin.txt').write_text('RESULT OK begin\n')
