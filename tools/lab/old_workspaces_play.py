@@ -62,16 +62,20 @@ FIRST = 150  # writes of Rocky before the clock goes on
 # What the script on Rocky sees instead of a full volume. ENOSPC comes at the volume's CAPACITY, EIO once nothing serves.
 ROCKY = '''import errno, glob, json, os, time
 _real, _slept, _world, _alone = time.sleep, [0], %r, [0]
+def _said(text): return any(text in open(p).read() for p in glob.glob(_world + '/freebsd/var/tmp/*/evidence/writes.txt'))
 def _over():
     """FreeBSD's step has ended without a kill, or a test says that it is lost: nothing moves the clock then but a sleep of Rocky's."""
-    return os.path.exists(_world + '/lost-step') or any('\\nRESULT ' in open(p).read() for p in glob.glob(_world + '/freebsd/var/tmp/*/evidence/writes.txt'))
+    return os.path.exists(_world + '/lost-step') or _said('\\nRESULT ')
+def _stopped():
+    """The writes that stop (a fault) do so once FreeBSD has seen some: a fast machine has made the first ones before FreeBSD looks."""
+    return %r and _said('\\nREAD writes_seen ')
 def _tick(): return open(_world + '/now/clock').read()
 def _serving(): return json.load(open(_world + '/world.json'))['serving']
 def _sleep(_):
     _slept[0] += 1
     was = _tick()
     if _over(): _alone[0] += 100
-    while _slept[0] > %d and (%r or _tick() == was) and _serving() and not _over():
+    while _slept[0] > %d and (_stopped() or _tick() == was) and _serving() and not _over():
         _real(0.005)
 time.played = _sleep  # not time.sleep itself, with which subprocess waits
 time.time = lambda: float(open(%r).read()) + %d + _alone[0]
@@ -508,7 +512,7 @@ def prefix(t, who, command):
         text = text.replace(b'time.sleep(PAUSE_S', b'time.played(PAUSE_S')
         if World(t).fault('never-full'):
             text = text.replace(b'\nMOST = 4000', b'\nMOST = 70')
-        text = (ROCKY % (t, FIRST, World(t).fault('writes-stop'), t + '/now/clock', World(t).w['rocky_ahead'], room, volume, volume)).encode() + text
+        text = (ROCKY % (t, World(t).fault('writes-stop'), FIRST, t + '/now/clock', World(t).w['rocky_ahead'], room, volume, volume)).encode() + text
     return subprocess.run(['/bin/sh', '-c', command], input=text, env=env, check=False).returncode
 
 
