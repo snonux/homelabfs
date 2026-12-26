@@ -44,6 +44,21 @@ func (r *csiRig) statusOf(view string) (st csihostapi.StatusResult) {
 	return st
 }
 
+// The ready line announces bound listeners. Each view starts in JUKEBOX
+// until its own backend has settled, even if another view is ready.
+func (r *csiRig) readyView(view string) csihostapi.StatusResult {
+	r.t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		st := r.statusOf(view)
+		if st.Ready {
+			return st
+		}
+		if time.Now().After(deadline) {
+			r.t.Fatalf("view %s never ready: %+v", view, st)
+		}
+	}
+}
+
 func (r *csiRig) stageView(view string, mode csirecord.Mode) (st csihostapi.StageResult, e *csihostapi.Error) {
 	r.t.Helper()
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
@@ -91,7 +106,7 @@ func TestCSISeveralViews(t *testing.T) {
 	reader := net.JoinHostPort("127.0.0.2", itoa(port))
 	r.putViews([]map[string]any{{"view": "reader", "read_only": true, "port": port}})
 	_, stop := startNFSServe(t, r.config)
-	if st := r.statusOf("reader"); !st.ReadOnly || st.Stage != nil {
+	if st := r.readyView("reader"); !st.ReadOnly || st.Stage != nil || st.Answer != csihostapi.AnswerRefusing {
 		t.Fatalf("reader status %+v", st)
 	}
 	if got := nfsAt(t, reader); got != nfs3StatusIO {
@@ -140,7 +155,7 @@ func (r *csiRig) checkReaderTransition(reader string, stop func() error) {
 		t.Fatal(err)
 	}
 	_, stop = startNFSServe(t, r.config)
-	if st := r.statusOf("reader"); st.Stage == nil || st.Stage.Generation != readerStage.Stage || !st.ReadOnly {
+	if st := r.readyView("reader"); st.Stage == nil || st.Stage.Generation != readerStage.Stage || !st.ReadOnly || st.Answer != csihostapi.AnswerServing {
 		t.Fatalf("reader after restart %+v", st)
 	}
 	if got := mkdirAt(t, reader, "again"); got != nfs3StatusROFS {

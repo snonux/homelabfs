@@ -24,6 +24,9 @@ func TestReview2ObserveFollowsStagedListener(t *testing.T) {
 		{"view": "reader2", "read_only": true, "port": second},
 	})
 	_, stop := startNFSServe(t, r.config)
+	if st := r.readyView("reader"); st.Answer != csihostapi.AnswerRefusing || st.Stage != nil {
+		t.Fatalf("idle first extra: %+v", st)
+	}
 	if got := nfsAt(t, reader1); got != nfs3StatusIO {
 		t.Fatalf("idle first extra answered %d", got)
 	}
@@ -38,10 +41,20 @@ func TestReview2ObserveFollowsStagedListener(t *testing.T) {
 	if !n.Serving || n.DomainClosed || n.Listen != r.c.NFSListen || n.Calls == 0 {
 		t.Fatalf("writer staged with extras idle: %+v", n)
 	}
+	r.readyView("reader2")
 	if got := nfsAt(t, reader2); got != nfs3StatusIO {
 		t.Fatalf("second extra while writer staged answered %d", got)
 	}
 	r.unstage(writer.Stage)
+	r.checkSecondReader(reader2)
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (r *csiRig) checkSecondReader(reader2 string) {
+	t := r.t
+	t.Helper()
 	st, e := r.stageView("reader2", csirecord.MultiNodeReaderOnly)
 	if e != nil {
 		t.Fatal(e)
@@ -52,7 +65,7 @@ func TestReview2ObserveFollowsStagedListener(t *testing.T) {
 	if got := nfsAt(t, reader2); got != 0 {
 		t.Fatalf("FSSTAT through the second extra: %d", got)
 	}
-	n = readNFS(t, r.c)
+	n := readNFS(t, r.c)
 	if !n.Serving || n.DomainClosed || n.Listen != reader2 || n.Calls == 0 {
 		t.Fatalf("second extra staged: %+v", n)
 	}
@@ -63,9 +76,6 @@ func TestReview2ObserveFollowsStagedListener(t *testing.T) {
 	n = readNFS(t, r.c)
 	if n.Serving || n.Listen != r.c.NFSListen {
 		t.Fatalf("after extra unstage: %+v", n)
-	}
-	if err := stop(); err != nil {
-		t.Fatal(err)
 	}
 }
 
