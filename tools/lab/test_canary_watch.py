@@ -109,6 +109,7 @@ BASE = '/var/tmp'  # where the other canary tests work; btrfs on the test machin
 # no kill of a watcher can bring that about, and no later start would be let in.
 COUNT = '''printf x >>"$FAKE/n"
 if [ -e "$FAKE/kill-at" ] && [ "$(/usr/bin/wc -c <"$FAKE/n")" -ge "$(/bin/cat "$FAKE/kill-at")" ] && /bin/mkdir "$FAKE/killed" 2>/dev/null; then
+	echo "${0##*/}" >"$FAKE/killed/before"
 	kill -9 "$(/bin/cat "$FAKE/pid")"
 	case "$0 $*" in *"/mv "*"/hfs-ps."*".new "*) ;; *) exit 137 ;; esac
 fi
@@ -1242,6 +1243,7 @@ class Killed(Played):
             # Killed while it asked for the dead-man: a ps that was ended rests for twice PS_S (ps_free), and this
             # clock stands still. No start before that time is over, and one after it.
             self.assertEqual((again.returncode, (self.w / 'lock').exists()), (2, True), k)
+            self.assertIn((self.fake / 'killed/before').read_text().strip(), ('timeout', 'ps'), k)
             self.clock(int((self.fake / 'clock').read_text()) + 2 * PS_S + 1)
             self.rested.append(k)
             again = self.act(*start)
@@ -1271,7 +1273,9 @@ class Killed(Played):
             codes = list(pool.map(lambda kc: kc[1].killed_at(kc[0]), enumerate(cases, 1)))
         seen = {c: codes.count(c) for c in set(codes)}
         self.assertGreater(seen.get(1, 0), n * 3 // 4, seen)
-        self.assertLessEqual(len(self.rested), 3, self.rested)  # which step it is, and whether one is, is the timeout's and the machine's
+        # Each of the two looks asks once for the dead-man, and its ps can be cut off at two commands: the timeout
+        # and the ps. Whether a cut there leaves a rest is the timeout's and the machine's.
+        self.assertLessEqual(len(self.rested), 2 * 2, self.rested)
 
     def test_killed_while_it_ends_the_volume(self):
         """At each command of a look that finds a limit: at most one fail call, never a heartbeat."""
