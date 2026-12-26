@@ -173,7 +173,7 @@ func NewStageHolder(manifest []byte, artifacts map[string][]byte) (*StageHolder,
 	if err != nil {
 		return nil, err
 	}
-	refs, err := stageArtifacts(m)
+	refs, err := StageArtifacts(m, artifacts[m.Baseline.Name])
 	if err != nil {
 		return nil, err
 	}

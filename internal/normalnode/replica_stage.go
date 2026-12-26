@@ -31,7 +31,9 @@ func storeHolder(ctx context.Context, b segment.Backend, a record.NormalAuthorit
 	if err != nil {
 		return nil, m, err
 	}
-	arts, err := storeArtifacts(ctx, b, dir, m)
+	arts, err := readHolderFiles(ctx, b, m, raw, func(a record.ArtifactRef) string {
+		return dir + "/artifact-" + hex.EncodeToString(a.SHA256[:])
+	})
 	if err != nil {
 		return nil, m, err
 	}
@@ -39,14 +41,14 @@ func storeHolder(ctx context.Context, b segment.Backend, a record.NormalAuthorit
 	return h, m, err
 }
 
-func storeArtifacts(ctx context.Context, b segment.Backend, dir string, m record.ClosureCheckpoint) (map[string][]byte, error) {
-	out := map[string][]byte{}
-	refs := append([]record.ArtifactRef{m.Baseline}, archiveArts(m)...)
-	for _, ref := range refs {
-		if _, ok := out[ref.Name]; ok {
-			continue
-		}
-		data, err := readDiskFile(ctx, b, dir+"/artifact-"+hex.EncodeToString(ref.SHA256[:]), int64(ref.Length))
+func readHolderFiles(ctx context.Context, b segment.Backend, m record.ClosureCheckpoint, raw []byte, path func(record.ArtifactRef) string) (map[string][]byte, error) {
+	refs, err := receiver.StageArtifacts(m, raw)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]byte{m.Baseline.Name: raw}
+	for _, ref := range refs[1:] {
+		data, err := readDiskFile(ctx, b, path(ref), int64(ref.Length))
 		if err != nil {
 			return nil, err
 		}
@@ -74,28 +76,16 @@ func gatedHolder(ctx context.Context, b segment.Backend, a record.NormalAuthorit
 		return nil, m, err
 	}
 	root := fmt.Sprintf("%s/root-%x", receiver.GatedDirectory(a.Cluster, a.Volumes[0].Volume, a.Volumes[0].Generation), d)
-	arts, err := gatedArtifacts(ctx, b, root, m)
+	raw, err := readDiskFile(ctx, b, root+"/"+m.Baseline.Name, int64(m.Baseline.Length))
+	if err != nil {
+		return nil, m, err
+	}
+	arts, err := readHolderFiles(ctx, b, m, raw, func(a record.ArtifactRef) string { return root + "/" + a.Name })
 	if err != nil {
 		return nil, m, err
 	}
 	h, err := receiver.NewStageHolder(manifest, arts)
 	return h, m, err
-}
-
-func gatedArtifacts(ctx context.Context, b segment.Backend, dir string, m record.ClosureCheckpoint) (map[string][]byte, error) {
-	out := map[string][]byte{}
-	refs := append([]record.ArtifactRef{m.Baseline}, archiveArts(m)...)
-	for _, ref := range refs {
-		if _, ok := out[ref.Name]; ok {
-			continue
-		}
-		data, err := readDiskFile(ctx, b, dir+"/"+ref.Name, int64(ref.Length))
-		if err != nil {
-			return nil, err
-		}
-		out[ref.Name] = data
-	}
-	return out, nil
 }
 
 func localHolder(ctx context.Context, b segment.Backend, a record.NormalAuthority) (receiver.StageSource, record.ClosureCheckpoint, error) {

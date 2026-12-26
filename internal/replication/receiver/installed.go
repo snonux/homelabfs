@@ -53,7 +53,7 @@ func (r *Receiver) finishInstall(ctx context.Context, root *installedRoot) error
 // and even a whole stage do not prove that these copies are still readable.
 // This proves local byte identity only, not a contiguous archive chain.
 func verifyInstalledFiles(ctx context.Context, b segment.Backend, dir string, m record.ClosureCheckpoint) error {
-	refs, err := stageArtifacts(m)
+	refs, err := installedRefs(ctx, b, dir, m)
 	if err != nil {
 		return err
 	}

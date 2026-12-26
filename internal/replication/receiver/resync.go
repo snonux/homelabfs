@@ -253,12 +253,20 @@ func (r *Receiver) stage(ctx context.Context, p *stagePlan, rs Resync) error {
 	if err := r.ensureManifest(ctx, p, rs); err != nil {
 		return err
 	}
-	for _, a := range p.refs {
+	for i := 0; i < len(p.refs); i++ {
+		a := p.refs[i]
 		if err := r.ensureTable(ctx, p, rs.Holders, a); err != nil {
 			return err
 		}
 		if err := r.ensureChunks(ctx, p, rs.Holders, a); err != nil {
 			return err
+		}
+		if i == 0 {
+			refs, err := r.stagedRefs(ctx, p)
+			if err != nil {
+				return err
+			}
+			p.refs = refs
 		}
 	}
 	return r.ensureStaged(ctx, p, rs)
