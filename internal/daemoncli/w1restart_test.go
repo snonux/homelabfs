@@ -190,21 +190,7 @@ func TestServeRestartFlagPlainOriginDeferred(t *testing.T) {
 	s := newServeCluster(t)
 	first, _ := restartSolo(t, s, 0, true, restartKeys) // an earlier lifetime of daemon 0
 	closeSolo(t, first)
-	var ids []fsapi.UUID
-	for _, c := range s.configs {
-		id, err := fsapi.ParseUUID(c.NodeID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ids = append(ids, id)
-	}
-	sorted := sortedIDs(slices.Clone(ids)...) // sortedIDs sorts in place
-	auth := record.NormalAuthority{Cluster: uuidN(1), Registry: uuidN(10), RegistryRevision: 1, RecoveryGeneration: uuidN(11), Closure: uuidN(12), ManifestVersion: 1, Admitted: sorted,
-		Volumes:   []record.NormalVolume{{Volume: uuidN(7), Generation: uuidN(14), Configuration: uuidN(15), Epoch: 1, Replicas: sorted}},
-		Sequencer: record.Launch{Node: ids[1], Incarnation: uuidN(41)}, OwnerPartner: record.Launch{Node: ids[2], Incarnation: uuidN(42)}, FenceLineage: []record.Hash{{1}}}
-	if err := normalnode.InstallAuthorityFile(s.configs[0].AllOriginAuthority, auth); err != nil {
-		t.Fatal(err)
-	}
+	installPlainOrigin(t, s)
 	serve, log := restartSolo(t, s, 0, true, restartKeys)
 	if _, _, ok := serve.node.Replication().InstalledAuthority(); !ok {
 		t.Fatal("authority not installed")
@@ -288,5 +274,71 @@ func TestDaemonRestartCollaboratorsFailClosed(t *testing.T) {
 		if err := c.Store.Intent(ctx, uuidN(12), p); !errors.Is(err, errRestartNotWired) {
 			t.Fatalf("intent %v admitted: %v", p, err)
 		}
+	}
+}
+
+func installPlainOrigin(t *testing.T, s *serveCluster) record.NormalAuthority {
+	t.Helper()
+	var ids []fsapi.UUID
+	for _, c := range s.configs {
+		id, err := fsapi.ParseUUID(c.NodeID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	sorted := sortedIDs(slices.Clone(ids)...) // sortedIDs sorts in place
+	auth := record.NormalAuthority{Cluster: uuidN(1), Registry: uuidN(10), RegistryRevision: 1, RecoveryGeneration: uuidN(11), Closure: uuidN(12), ManifestVersion: 1, Admitted: sorted,
+		Volumes:   []record.NormalVolume{{Volume: uuidN(7), Generation: uuidN(14), Configuration: uuidN(15), Epoch: 1, Replicas: sorted}},
+		Sequencer: record.Launch{Node: ids[1], Incarnation: uuidN(41)}, OwnerPartner: record.Launch{Node: ids[2], Incarnation: uuidN(42)}, FenceLineage: []record.Hash{{1}}}
+	if err := normalnode.InstallAuthorityFile(s.configs[0].AllOriginAuthority, auth); err != nil {
+		t.Fatal(err)
+	}
+
+	return auth
+}
+
+func TestServeRestartOrderedExclusion(t *testing.T) {
+	s := newServeCluster(t)
+	c := s.configs[0]
+	restartKeys(&c)
+	writeAllOrigin(t, configName(c), c)
+	loaded, err := loadConfig(t.Context(), configName(c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := func() *replicationServe {
+		opts := defaultServeOptions
+		opts.restart, opts.orderLaunches = true, true
+		serve, err := startReplicationServe(t.Context(), loaded, slog.New(slog.NewJSONHandler(io.Discard, nil)), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return serve
+	}
+	first := start()
+	prev := first.node.Identity()
+	journal := first.roles.Journal
+	closeSolo(t, first)
+	a := installPlainOrigin(t, s)
+	v := a.Volumes[0]
+	stream := record.OriginStream{Cluster: a.Cluster, Volume: v.Volume, Generation: v.Generation, Configuration: v.Configuration, Epoch: v.Epoch, Origin: prev.Node, Journal: journal}
+	if err := os.MkdirAll(filepath.Join(c.ControlDir, "normal-journal", segment.OriginDirectory(stream)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		serve := start()
+		if p, known, err := serve.node.PreviousLaunch(t.Context()); err != nil || !known || p != (record.Launch{Node: prev.Node, Incarnation: prev.Incarnation}) {
+			t.Errorf("previous %v %v %v", p, known, err)
+		}
+		st, ok := serve.node.Readiness().Status(a.Closure)
+		if !ok || st.Hold != recovery.Waiting || st.Reason != recovery.ReasonExclusion || st.Phase != recovery.Excluding {
+			t.Errorf("restart failed to reach exclusion hold: %+v", st)
+		}
+		if err := serve.node.Replication().Ready(); !errors.Is(err, normalnode.ErrNotReady) {
+			t.Errorf("gate opened: %v", err)
+		}
+		prev = serve.node.Identity()
+		closeSolo(t, serve)
 	}
 }
