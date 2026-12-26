@@ -227,10 +227,17 @@ func (c *Client) activation(v value, volume fsapi.UUID) (ActivationRecord, error
 	if err := decodeBounded(v, maxClosureKeyBytes, &a); err != nil {
 		return ActivationRecord{}, err
 	}
-	if a.Format != 1 || a.Cluster != c.cluster || a.Volume != volume || !a.Attempt.Valid() || a.validateRoles() != nil || validHashes(a.Lineage) != nil {
+	if !a.ValidFor(c.cluster, volume) {
 		return ActivationRecord{}, fmt.Errorf("invalid stored closure activation")
 	}
 	return ActivationRecord{Activation: a, Revision: v.revision}, nil
+}
+
+// ValidFor checks a stored activation's shape and binding to its key.
+// Only its reader knows the revision. The activation is never authority.
+func (a Activation) ValidFor(cluster, volume fsapi.UUID) bool {
+	return a.Format == 1 && a.Cluster == cluster && cluster.Valid() && a.Volume == volume && volume.Valid() &&
+		a.Attempt.Valid() && a.validateRoles() == nil && validHashes(a.Lineage) == nil
 }
 
 // Reserve atomically reserves every member of a closure against its exact

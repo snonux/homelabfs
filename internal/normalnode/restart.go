@@ -21,7 +21,8 @@ package normalnode
 // unchanged. Every report is bound to the install generation
 // (ReportReadinessAt): a later install, the same authority included,
 // refuses the next report. The 7r3 machine's hint is the installed
-// authority (control-root candidate (a)); the etcd pointer (b) is not read.
+// authority (control-root candidate (a)). An ordered start can also read
+// the etcd activation (b) before asking for revocation.
 
 import (
 	"context"
@@ -52,8 +53,10 @@ type RestartConfig struct {
 	// persists the attempt before asking for revocation, then any resulting
 	// proof before inventory. It refuses later phase intents and grants no rights.
 	RecordExclusion bool
-	Observed        func() record.Time
-	Previous        func(ctx context.Context) (record.Launch, bool, error)
+	// Activations supplies the G-06 startup hint, only on ordered starts.
+	Activations ActivationReader
+	Observed    func() record.Time
+	Previous    func(ctx context.Context) (record.Launch, bool, error)
 	// ListAfterExclusion is required if Streams reads the old disk.
 	ListAfterExclusion bool
 	Streams            func(ctx context.Context, authority record.NormalAuthority, previous record.Launch) ([]record.OriginStream, error)
@@ -123,6 +126,16 @@ func (n *Node) restartMachine(ctx context.Context, c RestartConfig, a record.Nor
 		}
 		intent := restartIntent{node: n, prior: prior, successor: successor, authority: hash, closure: a.Closure, attempt: attempt}
 		cfg.Store, cfg.SaveExclusion = intent, intent.saveExclusion
+	}
+	if c.Activations != nil {
+		if !c.RecordExclusion {
+			return nil, errors.New("normalnode: activation hint needs ordered restart")
+		}
+		p, err := restartPointer(ctx, c.Activations, a, successor.Node)
+		if err != nil {
+			return nil, err
+		}
+		cfg.Hints.Pointer = p
 	}
 	if c.ListAfterExclusion {
 		cfg.ListStreams = func(ctx context.Context) ([]record.OriginStream, error) { return c.Streams(ctx, a, previous) }

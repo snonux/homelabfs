@@ -50,6 +50,11 @@ func (s *replicationServe) serveRestart(ctx context.Context) {
 	if s.opts.orderLaunches {
 		cfg = orderedRestart(s.journal, s.roles.Journal, s.opts.journals)
 		cfg.Previous = s.node.PreviousLaunch
+		if s.reopening != nil {
+			cfg.Activations = s.reopening
+		} else if s.grants != nil {
+			cfg.Activations = s.grants
+		}
 	}
 	st, err := s.node.RunRestart(ctx, cfg)
 	switch {
