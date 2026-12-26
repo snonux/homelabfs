@@ -75,3 +75,21 @@ func TestRestartInventoryInvalid(t *testing.T) {
 		t.Fatal("accepted both static and disk inventory")
 	}
 }
+
+func TestRestartInventoryOtherEpoch(t *testing.T) {
+	w := newWorld(t)
+	w.crash()
+	hints := recovery.Hints{Candidate: &w.authority, Pointer: w.pointer()}
+	h := w.harness(hints)
+	cfg := inventoryConfig(w, h, hints)
+	wrong := w.stream
+	wrong.Epoch++
+	cfg.ListStreams = func(context.Context) ([]record.OriginStream, error) { return []record.OriginStream{wrong}, nil }
+	m, err := recovery.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, err := m.Run(w.ctx); err == nil || s.Phase != recovery.LocalVerify || s.RecoveryReady || contains(w.log, "scan") {
+		t.Fatalf("foreign epoch accepted: %v %v %v", s, err, w.log)
+	}
+}
