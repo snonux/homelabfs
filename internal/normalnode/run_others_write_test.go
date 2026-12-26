@@ -156,6 +156,7 @@ type cutsOfA struct {
 	refusals             map[string]int
 	hideC                bool // C's disk is not handed in
 	tornC                bool // C's journal and disk end before its choice
+	ofC                  bool // the power that is cut at a sync is C's; A's is cut behind it
 }
 
 // cutAt runs one world whose A loses its power at its at-th sync behind C's request, and
@@ -167,12 +168,15 @@ func (c *cutsOfA) cutAt(at int) (cut bool) {
 		t.Fatal("dark")
 	}
 	p := w.power[roleA]
+	if c.ofC {
+		p = w.power[roleC]
+	}
 	p.mu.Lock()
 	p.at = p.syncs + at
 	p.mu.Unlock()
 	launch := w.nodes[roleC].launch
 	operation := w.asksOfC("three")
-	cut = w.dark()
+	cut = p.on(false) != nil
 	told, effect := w.toldC(operation)
 	w.net.lose.set(nil)
 	w.cut(c.both)
@@ -467,30 +471,12 @@ func TestWhatARecoveryDecidedFromOneDiskIsKept(t *testing.T) {
 		cut := w.dark()
 		w.net.lose.set(nil)
 		w.cut(true)
-		c := w.nodes[roleC].launch.Node
 		in := w.othersInput(true)
-		first, err := origintxn.Recover(in)
-		if err == nil && len(first.OthersWrites()) == 1 {
-			copies := slices.DeleteFunc(first.Volatile(), func(e origintxn.Equivalent) bool { return e.Missing != c })
-			later := withoutC(in, c)
-			if _, alone := origintxn.Recover(later); alone == nil {
-				certified++
-				if len(copies) != 0 {
-					t.Fatalf("cut %d: A's certificates decide alone, and a copy of C's journal is kept", at)
-				}
-			} else {
-				if !errors.Is(alone, origintxn.ErrWaiting) || !strings.Contains(alone.Error(), "has no certificate of A") {
-					t.Fatalf("cut %d: without C's disk and without a copy: %v", at, alone)
-				}
-				if len(copies) != 1 || copies[0].Holder != in.Predecessors[len(in.Predecessors)-1].Sequencer {
-					t.Fatalf("cut %d: the slot was decided from C's journal alone, and the recovery keeps %+v", at, copies)
-				}
-				later.Equivalents = append(slices.Clone(later.Equivalents), copies...)
-				again, err := origintxn.Recover(later)
-				if err != nil || len(again.OthersWrites()) != 1 || again.OthersWrites()[0].Grant != first.OthersWrites()[0].Grant || again.OthersWrites()[0].Commit != first.OthersWrites()[0].Commit || again.Baseline() != first.Baseline() {
-					t.Fatalf("cut %d: with the kept copy and without C's disk: %v", at, err)
-				}
+		if first, err := origintxn.Recover(in); err == nil && len(first.OthersWrites()) == 1 {
+			if keptOfC(t, at, in, first, w.nodes[roleC].launch.Node) {
 				kept++
+			} else {
+				certified++
 			}
 		}
 		if !cut {
@@ -500,5 +486,56 @@ func TestWhatARecoveryDecidedFromOneDiskIsKept(t *testing.T) {
 	t.Logf("%d cuts kept a copy, at %d A's certificates decided alone", kept, certified)
 	if kept == 0 || certified == 0 {
 		t.Fatal("no cut left a choice of C without a certificate, or none left one with it")
+	}
+}
+
+// keptOfC holds what the recovery first, over in, keeps of C's journal against what a later
+// recovery without C's disk needs. It reports whether a copy was needed.
+func keptOfC(t *testing.T, at int, in origintxn.RecoverInput, first *origintxn.Recovered, c record.UUID) (needed bool) {
+	t.Helper()
+	copies := slices.DeleteFunc(first.Volatile(), func(e origintxn.Equivalent) bool { return e.Missing != c })
+	later := withoutC(in, c)
+	_, alone := origintxn.Recover(later)
+	if alone == nil {
+		if len(copies) != 0 {
+			t.Fatalf("cut %d: A's certificates decide alone, and a copy of C's journal is kept", at)
+		}
+		return false
+	}
+	if !errors.Is(alone, origintxn.ErrWaiting) || !strings.Contains(alone.Error(), "has no certificate of A") {
+		t.Fatalf("cut %d: without C's disk and without a copy: %v", at, alone)
+	}
+	if len(copies) != 1 || copies[0].Holder != in.Predecessors[len(in.Predecessors)-1].Sequencer {
+		t.Fatalf("cut %d: the slot was decided from C's journal alone, and the recovery keeps %+v", at, copies)
+	}
+	later.Equivalents = append(slices.Clone(later.Equivalents), copies...)
+	again, err := origintxn.Recover(later)
+	if err != nil {
+		t.Fatalf("cut %d: with the kept copy and without C's disk: %v", at, err)
+	}
+	was, is := first.OthersWrites()[0], again.OthersWrites()
+	if len(is) != 1 || is[0].Grant != was.Grant || is[0].Commit != was.Commit || again.Baseline() != first.Baseline() {
+		t.Fatalf("cut %d: with the kept copy the recovery read %+v, at first %+v", at, is, was)
+	}
+	return true
+}
+
+// C's own power is cut at each sync of C behind its request, and then A's, alone or with
+// B: the recovery reads C's disk as the cut left it. An answered write is read or the
+// recovery is refused by a name, with C's disk and without it.
+func TestAnAnsweredWriteWithTheOriginsPowerCutOnEachDisk(t *testing.T) {
+	for _, mode := range []vfs.LossMode{vfs.Keep, vfs.Tear, vfs.Random} {
+		for _, hide := range []bool{false, true} {
+			t.Run(fmt.Sprintf("mode %d, without C's disk %v", mode, hide), func(t *testing.T) {
+				t.Parallel()
+				c := cutsOfA{t: t, mode: mode, both: hide, refusals: map[string]int{}, ofC: true, hideC: hide}
+				for at := 1; c.cutAt(at); at++ {
+				}
+				t.Logf("%d read nothing, %d read the write, %d answered, refused %v", c.none, c.read, c.answered, c.refusals)
+				if c.read == 0 && len(c.refusals) == 0 {
+					t.Fatal("no cut of C left a grant behind")
+				}
+			})
+		}
 	}
 }

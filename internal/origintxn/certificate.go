@@ -148,3 +148,28 @@ func (c *lineage) waitsForDisk(err error) error {
 	}
 	return err
 }
+
+// keeps returns what the successor must make durable of c before it serves (H3 of the
+// review of part 10's text): for each node with an ordinary write that was decided from its
+// own journal alone, with no certificate of A and no copy, a copy of what that journal has
+// of c, under the name of its memory holder. A's certificates cannot decide such a slot, so
+// without the copy a later recovery that lacks the node's disk would wait for it for ever,
+// over a closure that had served the write. The journal passed the selection, which held
+// it against the sealed disks, so it has what its memory holder retained. Nothing is kept
+// where the certificates have every chosen slot: the copy has every write of the node
+// under c, and that is paid only for a slot that needs it.
+func (c *lineage) keeps(in RecoverInput) []Equivalent {
+	var out []Equivalent
+	for _, node := range c.authority.Admitted {
+		alone := slices.ContainsFunc(c.cut, func(slot selection.Slot) bool {
+			g := c.grants[slot.Grant]
+			_, chosen := c.chosen[slot.Grant]
+			return chosen && g.header.OriginLaunch.Node == node && c.othersWrite(g) && len(c.certificates[slot.Grant]) == 0
+		})
+		if !alone || c.copied(in, node) || len(c.journals[node]) == 0 {
+			continue
+		}
+		out = append(out, Equivalent{Authority: c.hash, Holder: memoryHolder(c.authority, node), Missing: node, Frames: slices.Clone(c.journals[node])})
+	}
+	return out
+}

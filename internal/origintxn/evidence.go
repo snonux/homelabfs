@@ -111,6 +111,13 @@ func readLineages(in RecoverInput) (order []*lineage, copies []Equivalent, err e
 	if err := e.witnesses(in); err != nil {
 		return nil, nil, err
 	}
+	for p, frames := range e.journals {
+		c := e.chains[p.authority]
+		if c.journals == nil {
+			c.journals = map[record.UUID][][]byte{}
+		}
+		c.journals[p.node] = frames
+	}
 	for _, c := range order {
 		c.all = order
 		for stream := range e.places {

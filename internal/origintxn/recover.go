@@ -361,6 +361,7 @@ type lineage struct {
 	certified    map[record.UUID]bool
 	selections   []selection.Selection
 	uncertified  *grant
+	journals     map[record.UUID][][]byte // each node's own frames of this authority's slots
 }
 
 // Recover resolves every slot of every authority from the origins' durable
@@ -409,6 +410,7 @@ func Recover(in RecoverInput) (*Recovered, error) {
 			return nil, err
 		}
 		r.ownWrites(c)
+		r.volatile = append(r.volatile, c.keeps(in)...)
 		r.baseline = c.digest(r.baseline)
 		r.predecessors = append(r.predecessors, c.hash)
 	}

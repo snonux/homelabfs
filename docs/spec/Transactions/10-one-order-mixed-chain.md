@@ -133,13 +133,19 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      another origin, as slice 3a did for own writes (`fsservice.OwnWritesRead`), and 5b lifts
      that refusal with the code that applies them. No world, a test's included, begins over
      such a history and loses the write in silence.
-     Built of 5a so far (2026-12-26, off): a write of another origin is read where O's journal
-     is in the evidence, with A or A and B cut, and the refusal of S1. Open in 5a, each a
-     refusal today and held by a test: A's certificate where O's disk is not handed in (the
-     recovery waits for it) and where O's journal lost its choice (H4; refused, since A's
-     disk names O's journal further than it reads); a choice in a copy of O's stream; and H3.
-     Until 5b every ordinary write of another origin behind any open transaction is refused,
-     which is stricter than V1.
+     Built (2026-12-26, off, `origintxn/certificate.go`): a write of another origin is read
+     from O's journal, from a copy of O's stream, and from A's certificate where O's disk is
+     not handed in or O's journal lost the choice (H4), each with the same history's hash;
+     S1's refusal; and H3 as `Recovered.Volatile`. As built: A's certificates count only with
+     A's own journal and A's sealed disk in the evidence and A's launch ended (an A that lives
+     is asked to seal what it holds); a grant of such a node without a certificate, a phase
+     slot and a grant that another node holds wait, by a name that says the serial, the origin
+     and the disk; for H3 the successor keeps a copy of what O's journal has of the authority,
+     under the name of its memory holder, only if a slot was decided from O's journal with no
+     certificate (the copy has every write of O under that authority; 5c's trim ends it).
+     Left as it was: a journal of O that lost its end where A has no certificate is refused,
+     `STALE`, because A's disk names it further than it reads. Until 5b every ordinary write
+     of another origin behind any open transaction is refused, which is stricter than V1.
    - *5b, the successor's view:* item 3 in `fsservice.RecoverTransactions` and the node's
      `recoverRuns`: the effects, the answers table, the images compared bit by bit with what the
      old A showed, and the history of V1. Item 4 as far as it needs no checkpoint (B1): the
