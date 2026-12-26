@@ -15,11 +15,22 @@ type restartPeer struct {
 	hash      record.Hash
 }
 
-func (r *Replication) excluding(node record.UUID) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.excluded[node].next.Valid()
+// The single remote replica's immutable latch is written under r.mu,
+// shared with Open. Transport checks may hold role locks acquired after
+// r.mu in Manifest and therefore must never take r.mu themselves.
+type restartLatch struct {
+	node record.UUID
+	peer restartPeer
 }
+
+func (r *Replication) exclusion(node record.UUID) restartPeer {
+	if held := r.excluded.Load(); held != nil && held.node == node {
+		return held.peer
+	}
+	return restartPeer{}
+}
+
+func (r *Replication) excluding(node record.UUID) bool { return r.exclusion(node).next.Valid() }
 
 // RestartSessions is for a dedicated endpoint only. Its connections are
 // never handed to a carrier. The installed authority is immutable in this
@@ -89,13 +100,11 @@ func (r *Replication) excludeLocked(peer record.Launch) error {
 		}
 	}
 	x := restartPeer{old.Incarnation, peer.Incarnation, r.hash}
-	if prior, ok := r.excluded[peer.Node]; ok && prior != x {
+	held := restartLatch{node: peer.Node, peer: x}
+	if prior := r.excluded.Load(); prior != nil && *prior != held {
 		return ErrNotReady
 	}
-	if r.excluded == nil {
-		r.excluded = make(map[record.UUID]restartPeer)
-	}
-	r.excluded[peer.Node] = x
+	r.excluded.Store(&held)
 	return nil
 }
 
@@ -117,7 +126,7 @@ func (s RestartSessions) Check(peer cluster.Identity, f transport.Frame, d trans
 		}
 		x := restartPeer{f.Binding, peer.Incarnation, r.hash}
 		old := record.Launch{Node: peer.Node, Incarnation: f.Binding}
-		if r.excluded[peer.Node] == x && r.auth.Permitted(old) != 0 && reply == (d == transport.Outgoing) {
+		if r.exclusion(peer.Node) == x && r.auth.Permitted(old) != 0 && reply == (d == transport.Outgoing) {
 			return nil
 		}
 	} else if (record.Launch{Node: peer.Node, Incarnation: peer.Incarnation}) == r.authority.Sequencer && reply == (d == transport.Incoming) {
