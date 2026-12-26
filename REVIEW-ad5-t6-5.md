@@ -306,7 +306,7 @@ A controller that has all its answers can go on although this node is in an emer
 - **A first round of the end failed in some runs, and does not count.** My test wanted a clean exit after two signals. The second one can come when the daemon has closed everything and catches none any more. The test now takes that only if the admin socket, which goes before the node is closed, is gone.
 - The quick set of my tests branch against c8ffc9ff: PASS, 295 s. It ran before that one change of a test.
 - Without the race detector, once, whole: `daemoncli`, `hostreg`, `normalnode`, `participant`, `transition`, `sequencer`, `simtest` and `transport`. All pass, and all `TestWho...` with them.
-- Eight changes that break the code on purpose. All are seen: four of them by my tests, the others by the author's, among them an end that does not wait for the sessions and a door that never looks.
+- Eight changes that break the code on purpose. All are seen: three of them by my tests, the others by the author's, among them an end that does not wait for the sessions and a door that never looks.
 - golangci-lint 2.15.0 with both limits at 0 on `daemoncli` and `hostreg`: nothing in what 6j or I wrote. It names two older places, `supervise_refuse.go:134` and `launch.go:22`.
 - The documentation checks, on this branch, which is based on that of part 22, as `docs/Index.md` has little room.
 
