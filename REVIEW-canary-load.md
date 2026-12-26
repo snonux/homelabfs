@@ -14,6 +14,7 @@ without evidence. The one wrong pass is in the script around it (B2: nothing don
 |---|---|---|
 | A1 | The smoke that kills its own driver: use `4a38de64` or later | rehearsal; **cured** |
 | A2 | `socat` on the Rocky VM, and on the page | rehearsal |
+| A5 | KVM on the laptop: named on the page, looked at by the script | rehearsal |
 | A3 | The good `cleanup` on fresh VMs can pass | rehearsal |
 | A4 | The history's use can be read in the jail | rehearsal: **no way around it by hand** |
 | B1 | The steps can never reach the real `ssh` | rehearsal; by hand tonight, the cure before the 24 hours |
@@ -58,6 +59,11 @@ tried by hand in the same jail: `--textfile /use` gives the numbers, status 0. T
 program's error text; and one test of the real program over such a symlink.
 **So tonight's rehearsal cannot get past `smoke` without this cure.** With only these two paths changed, in a private copy that is not pushed, the real
 run goes on: `smoke`, `watch` and `load` pass.
+
+**A5: the VMs need KVM.** The daemon reads its whole history at each start. In my VMs without KVM that took 130 to 201 s with 1,000 operations, over the
+driver's 100 s and the dead-man's 120 s: F1 ended as `RESULT NOT KNOWN fail F1`. **That is my container, no fault of HomelabFS**: on the bare
+machine the same volume starts in 2.3 s, and the time grows evenly, about 1 ms an operation (1,010: 1.1 s; 6,005: 6.5 s; 10,006: 11.7 s), so F1 and F3
+at T0 + 21 h have room. The page only hints at KVM (`kvmclock`); nothing looks. On the laptop: `systemd-detect-virt` in Rocky must say `kvm`, not `qemu`.
 
 **B1: with some work directories the rehearsal talks to the REAL f3 and rocky.lan.** Everything rests on `$W/bin/ssh` being first on
 PATH (`environment`). An entry that cannot be used is passed over in silence, and the user's own `ssh` is next. Planted, with a
@@ -127,6 +133,13 @@ is refused and the best verdict is `INCONCLUSIVE`; the sheet says so, only in se
 
 ## The real run
 
-Two QEMU VMs in a container without KVM (slow, loopback only), FreeBSD 15.1 and Rocky 9.9, set up by the page; a stand-in for
-`systemd-inhibit`. `--dry-run` passes. Run 1 (`8431be6a`) ended at `prepare` by A2, and its `cleanup` by A3. Run 2 (`4a38de64`, with `socat`
-and the folder made by hand) is still going; its result follows here.
+Two QEMU VMs in a container without KVM (loopback only), FreeBSD 15.1 and Rocky 9.9, set up by the page; a stand-in for
+`systemd-inhibit`. Nothing of the lab was contacted.
+
+| Run | Tree | Came to |
+|---|---|---|
+| dry | `8431be6a` | `RESULT DRY-RUN`: good |
+| 1 | the same | `prepare`, A2; its `cleanup`, A3 |
+| 2 | `4a38de64`, `socat`, the folder made by hand | `smoke`, A4. The way back, with the driver killed in the middle of it: `RESULT KEPT cleanup`, `kept`, `RESULT VERDICT INCONCLUSIVE`, as the sheet says |
+| 3 | the same with A4's two paths changed (private) | `smoke`, `watch`, `load`, `look` pass; F1, A5 |
+
