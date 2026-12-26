@@ -320,7 +320,9 @@ Defaults (fail closed, smallest scope, feature deferred):
     them only at LOCAL_VERIFY after exclusion, again on every repeated
     verification. An empty, duplicate or foreign inventory, an unreadable
     directory or a scan for a different stream cannot advance. The listed
-    histories must fit the installed candidate and the discovered authority.
+    histories must fit the installed candidate. The discovered authority
+    must match its whole hash, including volumes with no streams. Without
+    a candidate the library requires a matching scan for each volume.
     With the current daemon the pass stops at EXCLUDING, even when there are
     no streams. The clean-stop check of the journal at daemon start supplies
     no inventory or evidence to this pass.

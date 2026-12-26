@@ -222,19 +222,34 @@ func (m *Machine) discover(ctx context.Context) error {
 	if a := d.Authority.Sequencer; m.revoked[a.Node] != a {
 		return m.reexclude(ctx, a)
 	}
-	// Even a complete scan of the candidate cannot speak for a changed
-	// volume configuration discovered later.
-	if m.cfg.ListStreams != nil {
-		for _, scan := range m.scans {
-			if d.Authority.Closure != m.cfg.Closure || !inventoryVolume(d.Authority, scan.Stream) {
-				m.hold(Quarantined, "inventory-authority")
-				return nil
-			}
-		}
+	if m.cfg.ListStreams != nil && !m.inventoryFits(d.Authority, h) {
+		m.hold(Quarantined, "inventory-authority")
+		return nil
 	}
 	m.authority, m.hash = d.Authority, h
 	m.advance(Reconciling)
 	return nil
+}
+
+// A directory listing under the installed candidate says nothing about
+// a volume added later. Bind the entire candidate, even its empty volumes.
+// With no candidate only positive evidence covers a discovered volume.
+func (m *Machine) inventoryFits(a record.NormalAuthority, hash record.Hash) bool {
+	if a.Closure != m.cfg.Closure || a.Cluster != m.cfg.Cluster {
+		return false
+	}
+	if candidate := m.cfg.Hints.Candidate; candidate != nil {
+		pinned, err := record.NormalAuthorityHash(*candidate)
+		return err == nil && pinned == hash
+	}
+	seen := make(map[record.UUID]bool)
+	for _, scan := range m.scans {
+		if !inventoryVolume(a, scan.Stream) {
+			return false
+		}
+		seen[scan.Stream.Volume] = true
+	}
+	return len(seen) == len(a.Volumes)
 }
 
 // reexclude asks the verified A for revocation; on its confirmation the scans
