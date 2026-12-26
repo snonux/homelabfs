@@ -427,12 +427,13 @@ Defaults (fail closed, smallest scope, feature deferred):
     the next journal position, issued frontier, visible cut or known empty
     view, and all other durable assertions. This library writes no seal.
     Prior seals, other origins' grants, transactions and trim are outside it.
-    The scanner takes the listed streams once each in order. It requires
-    immutable, private, complete histories from frame one, without anchors.
-    It verifies seals and frame identities, checks repeat reads against
-    the inspected bytes and leaves any partial final frame in place.
-    It never repairs, releases, appends or treats a partial frame as a
-    decision. There is still no daemon path through EXCLUDING.
+    Each pass verifies immutable private histories from frame one, seals
+    and repeated reads. No anchors, repairs, appends or releases. After
+    saving the report intent and before submission, sync the inspected
+    origin files, directories, spool if present and parents. Repeat the
+    bounded inspection and require the same files, bytes and streams. A
+    partial final frame stays as evidence only. Tests supply the peer
+    answers. The daemon still stops in EXCLUDING.
   - **Receiver inspection.** Before the final local scan returns, the
     ordered pass checks up to 64 current copies under `replica-v3` (up
     to 512 directory entries above the frame files). It uses the same
