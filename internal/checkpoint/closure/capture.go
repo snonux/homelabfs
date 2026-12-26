@@ -216,7 +216,7 @@ func verifyCaptured(m record.ClosureCheckpoint, v View, ix *index, pred *record.
 	if err := Verify(m, in); err != nil {
 		return err
 	}
-	return VerifyFrames(m, ix.frames)
+	return VerifyFrames(m, ix.frames, pred)
 }
 
 // chain walks the selection certificates from K back to the predecessor's

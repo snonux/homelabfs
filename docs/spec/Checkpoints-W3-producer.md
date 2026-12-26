@@ -491,7 +491,9 @@ new install. For the gated producer they stay as written.
 3. The way of a checkpoint to the other creators, which trim against it.
 4. Wiring the first checkpoint after a transition. `closure.Capture` now uses
    the verifier's first serial. A new authority or sequencer starts at 1 and
-   keeps the digest of the predecessor. The caller still owes the materialized
+   keeps the digest of the predecessor. Within a lineage, capture and restore
+   check the first new selection against the previous cut, including its
+   certificate. The caller still owes the materialized
    baseline and the transition promise before activation.
 5. Removing superseded checkpoints.
 6. The cost of `VerifyArchive` on a long chain: a retention pass that waits for
