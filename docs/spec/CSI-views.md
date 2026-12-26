@@ -55,11 +55,15 @@ read-only whole volume. Its listener is always open and answers IO without a sta
 | Records | The stage has `ReadOnly`. All its publications are read-only, and neither changes to the other kind |
 | Driver | Compares the PV's mode with `Status` before it asks for anything. Mounts and binds `ro`, also for a pod that did not ask for it |
 
-- **The claim is a writer's.** A read-only stage takes the volume's one exclusive claim. So
-  no writer stages beside a reader or the other way round, on any worker (D7), and a second
-  worker's stage waits with `claim-held`. **ROX on several workers is not built**, although
-  the mode's name says so. It needs a claim format in which several workers hold a volume
-  as readers, and a host that has the volume there.
+- **The default claim is exclusive.** For a new disposable volume, set
+  `shared_readers: true` in each worker's `nfs_csi` file before first provisioning.
+  Every view must set `read_only: true`. Leave `guest_vm` unset. Keep this choice
+  for the life of the claim. A stage records the choice. Restore it on reload if it was changed. The supervisor checks the ready line and uses the recorded choice to unstage during refusal. A mismatched
+  [claim format](Coordination.md#publication-claims-qa5) refuses admission.
+  Up to eight workers can stage independently. A writer cannot join even an
+  empty shared claim. This only coordinates publication. It supplies neither
+  replication nor proof of freshness between hosts. Use identical disposable
+  read-only fixtures. Multi-worker lab validation remains open.
 - **The kind never changes under a stage.** If the key was changed while a stage is
   recorded, the daemon refuses the start, in both directions: a mount that promised
   read-only would become writable, or a writer would lose its data to `ROFS`. The
@@ -142,7 +146,7 @@ search at a time for each view. **This does not hold yet: D1 to D3.**
 
 **Several views of one volume in one daemon** are built for whole volumes, off by
 default ([below](#several-views-in-one-daemon)). They still take one exclusive stage
-(D7): a reader beside a writer stays refused, and readers do not share a claim. The
+(D7): a reader beside a writer stays refused, each worker still takes only one stage. The
 subtree slice does not need them.
 
 ### What the review found
@@ -217,7 +221,7 @@ Keep the mapping unchanged until unstage and a supervisor stop. Reload refuses a
 remap. A cold start cannot detect a port change because stage records contain the
 name and kind only.
 
-Readers do not share a claim, and a reader does not serve beside a writer. Subtrees
+A reader never serves beside a writer. Subtrees
 and certificates are unchanged.
 
 ## Open
@@ -229,6 +233,6 @@ and certificates are unchanged.
   when quiet, and it grows with the subtree. While the subtree keeps changing the
   guest also repeats the call without end (JUKEBOX, see Subtree above). This must be
   bounded before the daemon serves a subtree; the proposal above [is not enough](#what-the-review-found).
-- Readers on several workers: the claim format.
+- Validate concurrent read-only publication from several workers in the lab.
 - A read-only view of a volume that somebody writes (D7): the staleness between two
   guests is not measured.

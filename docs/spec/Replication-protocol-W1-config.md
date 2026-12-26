@@ -418,22 +418,21 @@ Defaults (fail closed, smallest scope, feature deferred):
     A follows Last links through proposed reports to the actual prefix.
     Only reports on disk count. Even a clean end must cover all known
     durable lengths (T2). This cannot prove completeness of witnesses.
-    On first restart `SerialHistory.Reconcile` checks the ordinary journals
-    of continuous A and one remote origin together (4096 frames, 64 MiB).
-    Every position through Last needs its frame. No prior seals or trim.
-    Only tests supply exclusion and other durable assertions. Under A's
-    right and stream lock, `firstSerialSeal` checks the next position,
-    issued frontier, visible cut and unretired frames, then syncs and
-    reads back the seal. A later error can leave it on disk. No retry
-    past a seal, installation or release. The seal remains void until
-    the matching reports are durable.
-    Each pass verifies immutable private histories from frame one, seals
-    and repeated reads. No anchors, repairs, appends or releases. After
-    saving the report intent and before submission, sync the inspected
-    origin files, directories, spool if present and parents. Repeat the
-    bounded inspection and require the same files, bytes and streams. A
-    partial final frame stays as evidence only. Tests supply the peer
-    answers. The daemon still stops in EXCLUDING.
+    On first restart `SerialHistory.Reconcile` checks continuous A and one remote
+    origin together (4096 frames, 64 MiB). Require every frame through Last, no
+    previous seal or trim. Only tests supply exclusion and durable assertions.
+    Under A's right and stream lock, `firstSerialSeal` checks the next position,
+    issued frontier, visible cut and unretired frames, then syncs and reads back
+    the seal. A later error can leave it on disk. A lost reply requires continuous
+    A's volatile receipt from successful sync and readback at the exact tip.
+    Under the same right and lock recheck history and retention and reproduce
+    the seal bytes with the original time. No receipt after restart or uncertain
+    write. No second append, installation or release. Only durable matching reports make the seal effective.
+    Verify immutable private histories from frame one, seals and repeated reads.
+    No anchors, repairs, origin appends or releases. Between report intent and
+    submission sync inspected origin files, directories, spool if present and
+    parents. Repeat bounded inspection for identical files, bytes and streams.
+    Partial tails are evidence only. Tests supply peers. The daemon stops in EXCLUDING.
   - **Receiver inspection.** Before the final local scan returns, the
     ordered pass checks up to 64 current copies under `replica-v3` (up
     to 512 directory entries above the frame files). It uses the same

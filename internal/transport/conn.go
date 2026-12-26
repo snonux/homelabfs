@@ -207,6 +207,14 @@ func (c *Conn) writeLoop() {
 	}
 }
 func (c *Conn) readFrame(ctx context.Context, limit uint32) (Frame, error) {
+	return c.receive(ctx, limit, nil)
+}
+
+func (c *Conn) readGreeting(ctx context.Context, limit uint32, local Frame) (Frame, error) {
+	return c.receive(ctx, limit, &local)
+}
+
+func (c *Conn) receive(ctx context.Context, limit uint32, local *Frame) (Frame, error) {
 	if err := ctx.Err(); err != nil {
 		return Frame{}, err
 	}
@@ -234,6 +242,11 @@ func (c *Conn) readFrame(ctx context.Context, limit uint32) (Frame, error) {
 	if c.place == placeTakeover && c.dialled { // for the age that checkStep asks for
 		now := c.endpoint.cfg.Clock.Now()
 		c.lastRead.Store(&now)
+	}
+	if local != nil && c.endpoint.cfg.VersionGate {
+		if err := c.checkVersion(b, *local); err != nil {
+			return Frame{}, &frameError{err}
+		}
 	}
 	f, err := c.decode(b, limit)
 	if err != nil {

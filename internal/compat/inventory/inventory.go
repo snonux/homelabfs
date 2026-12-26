@@ -4,8 +4,8 @@
 // can only open files for reading. Each version marker it finds is reported
 // as exactly one Versioning "Refusal outcomes" class: SUPPORTED,
 // UNSUPPORTED_VERSION, FOREIGN or CORRUPT. A refusal never rewrites, formats,
-// skips, truncates, renames or deletes state. It is a pre-zq3 helper: no
-// daemon start calls it yet (EW2 wires it).
+// skips, truncates, renames or deletes state. The opt-in replication-serve version
+// gate uses this before opening a normal unit.
 package inventory
 
 import (
@@ -44,10 +44,13 @@ func (c Capabilities) Has(want Capabilities) bool { return c&want == want }
 // Reader describes the classifying reader: its capabilities and the identity
 // it was configured for. A zero UUID is not compared.
 type Reader struct {
-	Caps    Capabilities
-	Cluster fsapi.UUID
-	Node    fsapi.UUID
-	Volume  fsapi.UUID
+	// MatchNormalStream requires every decoded normal frame to belong
+	// to its complete stream path in the daemon's normal-journal tree.
+	MatchNormalStream bool
+	Caps              Capabilities
+	Cluster           fsapi.UUID
+	Node              fsapi.UUID
+	Volume            fsapi.UUID
 }
 
 // Surface numbers follow the Versioning surface table.
@@ -181,7 +184,7 @@ func Walk(root fs.FS, r Reader) (Report, error) {
 func classifyFile(root fs.FS, p string, r Reader) (Finding, bool, error) {
 	parts := strings.Split(p, "/")
 	base := parts[len(parts)-1]
-	if i := slices.Index(parts, "origin-v3"); i >= 0 {
+	if i := slices.IndexFunc(parts, func(s string) bool { return s == "origin-v3" || s == "replica-v3" }); i >= 0 {
 		f, err := classifyOriginFile(root, p, parts[i+1:], r)
 		return f, true, err
 	}

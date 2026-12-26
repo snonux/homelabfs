@@ -198,13 +198,14 @@ type StageResult struct {
 // PublishResult is the publication generation g.
 type PublishResult struct{ Publication uint64 }
 
-// ClaimResult is the volume's RWO claim, without the holder's view, guest boot
+// ClaimResult summarizes the oldest holder without its view, guest boot
 // or record store. An empty Worker means free. A holder with Stage zero still
 // blocks, because of Unproven stages.
 type ClaimResult struct {
 	Worker   string
 	Stage    uint64
 	Unproven int
+	Readers  int `json:",omitempty"`
 }
 
 // ExclusionResult is the state of a requested exclusion. State is always

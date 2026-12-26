@@ -32,7 +32,7 @@ type Binder struct {
 	current map[fsapi.UUID]fsapi.UUID // node -> last bound incarnation
 	// retired never shrinks and counts toward MaxBindings, so after about
 	// 4096 peer restarts in one process every new binding fails closed with
-	// ErrBindingLimit. EW2 prunes it against the registry's expected
+	// ErrBindingLimit. A future step may prune against the registry's expected
 	// incarnation (Versioning EM08 decision 7).
 	retired map[cluster.Identity]bool // replaced incarnations
 }

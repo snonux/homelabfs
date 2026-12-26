@@ -205,9 +205,11 @@ type Stage struct {
 	// ReadOnly says that every publication of the stage is read-only. It is written only if
 	// set, as Refused is, so a program from before it refuses a file with such a stage
 	// instead of taking the stage for a writer's.
-	ReadOnly     bool `json:",omitempty"`
-	Authority    Authority
-	Publications []Publication
+	ReadOnly bool `json:",omitempty"`
+	// SharedReaders binds this stage to the provisioned reader format.
+	SharedReaders bool `json:",omitempty"`
+	Authority     Authority
+	Publications  []Publication
 }
 
 // Publication is one pod target under a stage.

@@ -456,7 +456,7 @@ func jsonFields(dest any) ([]string, error) {
 			"nfs_listen", "nfs_client", "nfs_logical_bytes", "nfs_max_connections", "nfs_csi", "nfs_views", "nfs_ready_timeout_ms", "nfs_restart_after_kill", "nfs_unpinned_reads",
 			"metrics", "trim", "remove_old_workspaces"}, nil
 	case *csiFile:
-		return csiFileFields, nil
+		return append(csiFileFields, "shared_readers"), nil
 	case *killedRecord:
 		return killedRecordFields, nil
 	case *nodeIdentity:

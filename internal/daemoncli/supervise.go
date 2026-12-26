@@ -551,6 +551,9 @@ func csiExport(f csiFile) [3]string { return [3]string{f.Dir, f.ClusterID, f.Wor
 // Without a stage a new supervisor has to be started for another view.
 func (s *supervisor) checkView(f csiFile, stages []csirecord.Stage) error {
 	for _, x := range stages {
+		if x.SharedReaders != f.SharedReaders {
+			return fmt.Errorf("shared_readers differs from stage %d: restore it or unstage first", x.Generation)
+		}
 		ro, ok := f.kindOf(x.View)
 		if !ok {
 			if len(f.Views) != 0 {
@@ -565,6 +568,9 @@ func (s *supervisor) checkView(f csiFile, stages []csirecord.Stage) error {
 	was := s.rec.file
 	if !sameViewPorts(was, f) {
 		return errors.New("the supervised view ports changed: unstage and stop the supervisor first")
+	}
+	if len(stages) == 0 && f.SharedReaders != was.SharedReaders {
+		return errors.New("shared_readers changed without a stage: restart the supervisor")
 	}
 	if len(stages) == 0 && (f.View != was.View || f.ReadOnly != was.ReadOnly || !slices.Equal(f.Views, was.Views)) {
 		if !slices.Equal(f.Views, was.Views) {
@@ -707,6 +713,7 @@ func (s *supervisor) prepare(ctx context.Context) error {
 	s.begun = c
 	s.rec.file.View, s.rec.file.ReadOnly = c.csi.View, c.csi.ReadOnly // supervised from now on
 	s.rec.file.Views = c.csi.Views
+	s.rec.file.SharedReaders = c.csi.SharedReaders
 	judged := s.judges
 	switch s.judges = c.NFSRestartAfterKill; {
 	case !s.judges:
@@ -839,6 +846,9 @@ func (s *supervisor) checkReady(line []byte) error {
 	}
 	if s.elsewhere = r.CSIDir != s.rec.id; s.elsewhere {
 		return fmt.Errorf("the daemon uses another records directory than %s", s.rec.file.Dir)
+	}
+	if r.SharedReaders != s.rec.file.SharedReaders {
+		return errors.New("the daemon changed shared_readers after the supervisor checked it")
 	}
 	if r.ReadOnly != s.rec.file.ReadOnly {
 		return fmt.Errorf("the daemon serves the view with read_only %t, but %t is supervised: the nfs_csi file changed meanwhile", r.ReadOnly, s.rec.file.ReadOnly)

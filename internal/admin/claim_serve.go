@@ -30,13 +30,14 @@ const claimTimeout = ioTimeout - 500*time.Millisecond
 // ErrUncertain in a hook's error means that the effect may have happened.
 var ErrUncertain = errors.New("outcome unknown; ask again")
 
-// CSIClaim is the claim after the request, without the holder's view and boot.
+// CSIClaim reports the oldest holder and counts all shared reader slots.
 type CSIClaim struct {
 	State    string `json:"state"`
 	Worker   string `json:"worker"` // empty: free
 	Stage    uint64 `json:"stage"`
 	Highest  uint64 `json:"highest"`
 	Unproven int    `json:"unproven"`
+	Readers  int    `json:"readers,omitempty"`
 }
 
 // CSIClaimRequest needs every field. Without the confirmation or with another

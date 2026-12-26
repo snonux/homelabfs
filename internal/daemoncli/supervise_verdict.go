@@ -199,6 +199,9 @@ func claimNames(ctx context.Context, c Config, volume csirecord.ID) (err error) 
 		return err
 	}
 	defer func() { err = errors.Join(err, end()) }()
+	if f.SharedReaders {
+		claims = csirecord.SharedReaders(claims)
+	}
 	return csirecord.CheckClaim(ctx, fs, claims, volume)
 }
 

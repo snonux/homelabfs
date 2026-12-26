@@ -8,12 +8,14 @@ import (
 	"hash/crc32"
 	"io"
 	"io/fs"
+	"path"
 	"strings"
 
 	"git.buetow.org/homelabfs/internal/compat"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/emergency"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 )
 
 const (
@@ -35,6 +37,7 @@ var privateMagics = map[string]bool{
 // FrameResult classifies one complete journal frame. V1 is set only when the
 // frame was decoded, and then only by the v1 decoder record.Decode.
 type FrameResult struct {
+	Stream  record.OriginStream // decoded normal frame only
 	Family  compat.Family
 	Major   uint16
 	Minor   uint16
@@ -94,7 +97,10 @@ func ClassifyFrame(caps Capabilities, b []byte) FrameResult {
 			res.V1 = &rec
 		}
 	case res.Family == compat.FamilyNormal:
-		_, err := record.DecodeNormal(b)
+		rec, err := record.DecodeNormal(b)
+		if err == nil {
+			res.Stream = rec.Stream
+		}
 		res.Outcome, res.Detail = recordOutcome(err, "normal3 frame")
 	default:
 		res.Outcome, res.Detail = e2FrameEnvelope(b)
@@ -212,7 +218,7 @@ func classifySegmentFile(root fs.FS, p string, rel []string, r Reader) (Finding,
 	if rel[0] == "v2" {
 		f.Surface, want, rel = SurfaceE2Segment, compat.FamilyEmergency, rel[1:]
 	}
-	if err := classifyFrameFile(root, &f, want, r.Caps); err != nil {
+	if err := classifyFrameFile(root, &f, want, r); err != nil {
 		return f, err
 	}
 	if len(rel) > 1 {
@@ -239,7 +245,7 @@ func classifyOriginFile(root fs.FS, p string, rel []string, r Reader) (Finding, 
 		len(rel) > 0 && rel[0] == "divergent-evidence" && strings.HasSuffix(p, ".partial"):
 		classifyTornEvidence(&f, head, r.Caps)
 	case len(head) >= 8 && string(head[:8]) == normalMagic:
-		if err := classifyFrameFile(root, &f, compat.FamilyNormal, r.Caps); err != nil {
+		if err := classifyFrameFile(root, &f, compat.FamilyNormal, r); err != nil {
 			return f, err
 		}
 	case len(head) >= 8 && privateMagics[string(head[:8])]:
@@ -330,7 +336,7 @@ func pathIdentity(f *Finding, component string, want fsapi.UUID, what string) {
 // refused frame decides the finding; nothing after it is read (Journal-format
 // l.143-148: never scan past). A torn final frame is CORRUPT here: the
 // inventory is a version gate, and segment recovery owns torn tails.
-func classifyFrameFile(root fs.FS, f *Finding, want compat.Family, caps Capabilities) (err error) {
+func classifyFrameFile(root fs.FS, f *Finding, want compat.Family, reader Reader) (err error) {
 	file, err := root.Open(f.Path)
 	if err != nil {
 		return err
@@ -364,7 +370,7 @@ func classifyFrameFile(root fs.FS, f *Finding, want compat.Family, caps Capabili
 			corrupt(f, "segment larger than the format limit")
 			return nil
 		}
-		if !acceptFrame(f, frame, frames, want, caps) {
+		if !acceptFrame(f, frame, frames, want, reader) {
 			return nil
 		}
 		frames++
@@ -372,19 +378,23 @@ func classifyFrameFile(root fs.FS, f *Finding, want compat.Family, caps Capabili
 }
 
 // acceptFrame classifies one frame into f and reports whether to continue.
-func acceptFrame(f *Finding, frame []byte, index int, want compat.Family, caps Capabilities) bool {
+func acceptFrame(f *Finding, frame []byte, index int, want compat.Family, reader Reader) bool {
 	fam := frameFamily(frame)
 	if fam != 0 && fam != want {
 		f.Family, f.Major, f.Minor = fam, binary.BigEndian.Uint16(frame[8:]), binary.BigEndian.Uint16(frame[10:])
 		corrupt(f, fmt.Sprintf("frame %d of family %d under a family %d path", index, fam, want))
 		return false
 	}
-	res := ClassifyFrame(caps, frame)
+	res := ClassifyFrame(reader.Caps, frame)
 	if index == 0 || res.Outcome != compat.OutcomeSupported {
 		f.Family, f.Major, f.Minor = res.Family, res.Major, res.Minor
 	}
 	if res.Outcome != compat.OutcomeSupported {
 		f.Outcome, f.Detail = res.Outcome, fmt.Sprintf("frame %d: %s", index, res.Detail)
+		return false
+	}
+	if reader.MatchNormalStream && fam == compat.FamilyNormal && !reader.matches(f.Path, res.Stream) {
+		f.Outcome, f.Detail = compat.OutcomeForeign, fmt.Sprintf("frame %d belongs to another stream", index)
 		return false
 	}
 	if index > 0 && res.Major != f.Major {
@@ -438,4 +448,22 @@ func nextFrame(in io.Reader) ([]byte, error) {
 		return nil, err
 	}
 	return frame, nil
+}
+
+// The replica mirror retains the origin's identity and directory suffix.
+func (r Reader) matches(name string, s record.OriginStream) bool {
+	if s.Cluster != r.Cluster || s.Volume != r.Volume {
+		return false
+	}
+	tree := "origin-v3"
+	if s.Origin != r.Node {
+		tree = "replica-v3"
+	}
+	dir := path.Dir(name)
+	for _, candidate := range []string{segment.OriginDirectory(s), segment.SuffixEvidenceDirectory(s)} {
+		if dir == "normal-journal/"+tree+strings.TrimPrefix(candidate, "origin-v3") {
+			return true
+		}
+	}
+	return false
 }
