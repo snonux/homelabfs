@@ -1,6 +1,7 @@
 package fsservice
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -35,9 +36,9 @@ type TransactionRecovery struct {
 	Limits   storage.Limits
 	MaxBytes int64
 	Retain   func(context.Context, []origintxn.Equivalent) error
-	// Offered, if set, is the image a 5c checkpoint offers as the successor's
-	// base. It is taken only if the recovery proves it is the first baseline
-	// with every effect applied (part 10, item 4, B1). Empty: the first baseline.
+	// Offered contains the 5c base prepared for the first successor. Its
+	// position names the checkpoint authority. Its receipts cover the exact
+	// operations projected into that immediate successor's epoch (B1).
 	Offered []storage.Snapshot
 }
 
@@ -91,18 +92,15 @@ func RecoverTransactions(ctx context.Context, in TransactionRecovery) (*Transact
 	if h.images, err = successorImages(ctx, in); err != nil {
 		return nil, err
 	}
-	for _, e := range recovered.Effects() {
-		if w := cmp.Or(e.Own, e.Other); w != nil { // an ordinary write of any origin is replayed alike
-			if err := h.replayOwn(ctx, in, *w); err != nil {
-				return nil, fmt.Errorf("replay the ordinary write of slot %d of origin %x: %w", w.Serial, w.Origin.Node[:4], err)
-			}
-			continue
-		}
-		if err := h.replay(ctx, in, *e.Transaction); err != nil {
-			return nil, fmt.Errorf("replay request %d: %w", e.Transaction.ID.Request.Number, err)
-		}
+	effects := recovered.Effects()
+	at := recovered.CheckpointEffects()
+	if err := h.replayEffects(ctx, in, effects[:at]); err != nil {
+		return nil, err
 	}
-	if err := h.takeOffered(ctx, in); err != nil {
+	if err := h.takeOffered(ctx, in, effects[:at]); err != nil {
+		return nil, err
+	}
+	if err := h.replayEffects(ctx, in, effects[at:]); err != nil {
 		return nil, err
 	}
 	if kept := recovered.Volatile(); len(kept) > 0 {
@@ -114,6 +112,22 @@ func RecoverTransactions(ctx context.Context, in TransactionRecovery) (*Transact
 		}
 	}
 	return h, nil
+}
+
+// replayEffects applies one consecutive span of the closure's order.
+func (h *TransactionHistory) replayEffects(ctx context.Context, in TransactionRecovery, effects []origintxn.Effect) error {
+	for _, e := range effects {
+		if w := cmp.Or(e.Own, e.Other); w != nil { // an ordinary write of any origin is replayed alike
+			if err := h.replayOwn(ctx, in, *w); err != nil {
+				return fmt.Errorf("replay the ordinary write of slot %d of origin %x: %w", w.Serial, w.Origin.Node[:4], err)
+			}
+			continue
+		}
+		if err := h.replay(ctx, in, *e.Transaction); err != nil {
+			return fmt.Errorf("replay request %d: %w", e.Transaction.ID.Request.Number, err)
+		}
+	}
+	return nil
 }
 
 func recoveryError(err error) error {
@@ -157,8 +171,10 @@ func successorImages(ctx context.Context, in TransactionRecovery) ([]storage.Sna
 	return out, nil
 }
 
-// takeOffered takes a checkpoint's image only if it is the replayed state (B1).
-func (h *TransactionHistory) takeOffered(ctx context.Context, in TransactionRecovery) error {
+// takeOffered verifies the base in its original successor epoch. A receipt
+// binds the whole operation, including that epoch. For a later successor keep
+// the freshly replayed prefix with its new receipts and apply only the suffix.
+func (h *TransactionHistory) takeOffered(ctx context.Context, in TransactionRecovery, prefix []origintxn.Effect) error {
 	if len(in.Offered) == 0 {
 		return nil
 	}
@@ -168,28 +184,45 @@ func (h *TransactionHistory) takeOffered(ctx context.Context, in TransactionReco
 	if len(in.Offered) != len(h.images) {
 		return fmt.Errorf("%w: an offered base of another closure", fsapi.Stale)
 	}
-	last, next := in.Evidence.Predecessors[len(in.Evidence.Predecessors)-1], in.Evidence.Successor
-	for _, want := range h.images {
-		got, err := offeredMember(ctx, in, last, next, want)
+	if len(in.Evidence.Predecessors) > 1 {
+		in.Evidence.Successor = in.Evidence.Predecessors[1]
+		images, err := successorImages(ctx, in)
 		if err != nil {
 			return err
 		}
-		if !reflect.DeepEqual(got.Image, want.Image) {
+		original := TransactionHistory{images: images}
+		if err := original.replayEffects(ctx, in, prefix); err != nil {
+			return err
+		}
+		return original.compareOffered(ctx, in)
+	}
+	return h.compareOffered(ctx, in)
+}
+
+func (h *TransactionHistory) compareOffered(ctx context.Context, in TransactionRecovery) error {
+	first, next := in.Evidence.Predecessors[0], in.Evidence.Successor
+	for i, want := range h.images {
+		got, err := offeredMember(ctx, in, first, next, want)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(got.Image, want.Image) || !slices.EqualFunc(got.Data, want.Data, bytes.Equal) {
 			return fmt.Errorf("%w: the offered checkpoint image is not the recovered state", fsapi.Stale)
 		}
+		h.images[i] = got
 	}
 	return nil
 }
 
-func offeredMember(ctx context.Context, in TransactionRecovery, last, next record.NormalAuthority, want storage.Snapshot) (storage.Snapshot, error) {
+func offeredMember(ctx context.Context, in TransactionRecovery, first, next record.NormalAuthority, want storage.Snapshot) (storage.Snapshot, error) {
 	at := slices.IndexFunc(in.Offered, func(s storage.Snapshot) bool { return s.Image.Volume == want.Image.Volume })
-	i := slices.IndexFunc(last.Volumes, func(v record.NormalVolume) bool { return v.Volume == want.Image.Volume })
+	i := slices.IndexFunc(first.Volumes, func(v record.NormalVolume) bool { return v.Volume == want.Image.Volume })
 	if at < 0 || i < 0 {
 		return storage.Snapshot{}, fmt.Errorf("%w: the offered checkpoint image is not the recovered state", fsapi.Stale)
 	}
 	got, p := in.Offered[at], in.Offered[at].Image.Position
-	if p.Volume != last.Volumes[i].Volume || p.Epoch != last.Volumes[i].Epoch || p.Generation != last.Volumes[i].Generation || p.Configuration != last.Volumes[i].Configuration {
-		return storage.Snapshot{}, fmt.Errorf("%w: an offered image that the last authority was not over", fsapi.Stale)
+	if p.Volume != first.Volumes[i].Volume || p.Epoch != first.Volumes[i].Epoch || p.Generation != first.Volumes[i].Generation || p.Configuration != first.Volumes[i].Configuration {
+		return storage.Snapshot{}, fmt.Errorf("%w: an offered image that the first authority was not over", fsapi.Stale)
 	}
 	got.Image.Position.Generation, got.Image.Position.Configuration, got.Image.Position.Epoch = next.Volumes[i].Generation, next.Volumes[i].Configuration, next.Volumes[i].Epoch
 	return storage.Project(ctx, got, nil, in.Limits, in.MaxBytes)

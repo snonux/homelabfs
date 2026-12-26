@@ -42,20 +42,17 @@ func proveCheckpoint(c record.MixedClosureCheckpoint) error {
 	return nil
 }
 
-// The first implementation replays the whole history. Only a checkpoint
-// exactly at its end can replace that view. In particular its own digest
-// and self-consistent cut do not identify a place in the journals.
-func (r *Recovered) matchesCheckpoint(cp *record.MixedClosureCheckpoint, chains []*lineage) error {
-	if cp == nil {
-		return nil
+// CheckpointEffects is the length of the verified prefix of Effects. It is
+// zero without a checkpoint, or when no operation at the cut changed an image.
+func (r *Recovered) CheckpointEffects() int { return r.checkpointEffects }
+
+// Verify the first authority before incorporating later answers, retirements
+// or closures of open transactions. A later result takes effect at its own
+// slot, even if the claim was already present at the checkpoint.
+func (r *Recovered) checkFirstCheckpoint(cp record.MixedClosureCheckpoint, c *lineage) error {
+	if err := r.close(); err != nil {
+		return err
 	}
-	if len(chains) == 0 {
-		return fmt.Errorf("%w: no recovered authority", ErrContradiction)
-	}
-	if len(chains) != 1 {
-		return fmt.Errorf("%w: a mixed checkpoint spanning several authorities", ErrUnsupported)
-	}
-	c := chains[0]
 	if err := c.checkpointEnd(cp.Manifest); err != nil {
 		return err
 	}
@@ -63,7 +60,7 @@ func (r *Recovered) matchesCheckpoint(cp *record.MixedClosureCheckpoint, chains 
 	want.Highest = []record.AuthoritySerial{{Authority: c.hash, Serial: cp.Manifest.IssuedThrough}}
 	// Compare the canonical forms, including every answer, session, floor,
 	// identity and open transaction. Empty and nil slices encode alike.
-	a, err := record.MixedClosureCheckpointDigest(*cp)
+	a, err := record.MixedClosureCheckpointDigest(cp)
 	if err != nil {
 		return err
 	}
@@ -71,6 +68,7 @@ func (r *Recovered) matchesCheckpoint(cp *record.MixedClosureCheckpoint, chains 
 	if err != nil || a != b {
 		return fmt.Errorf("%w: mixed facts differ from recovered history", ErrContradiction)
 	}
+	r.checkpointEffects = len(r.Effects())
 	return nil
 }
 
