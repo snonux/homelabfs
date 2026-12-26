@@ -1,11 +1,41 @@
 # Review: the canary's workload, verdict, run sheet and rehearsal (3m5, yk5)
 
 > **What:** the independent review of tasks `3m5` and `yk5`: `yk5-run-sheet` at `63489c9d`, looked at again at `4a38de64`
-> (it holds `canary-load-steps` at `4171d580`), against `next-stack-4`. **When:** before the rehearsal is started, and
-> before the 24 hours. **Sections:** the verdict; the conditions; what spoils tonight's rehearsal; before the 24 hours;
+> (it holds `canary-load-steps` at `4171d580`), against `next-stack-4`;
+> then the cures on `next-stack-8` (`77b04cfe`). **When:** before the rehearsal is started, and
+> before the 24 hours. **Sections:** the second look; the verdict; the conditions; what spoils tonight's rehearsal; before the 24 hours;
 > smaller findings; what was attacked and held; the real run; what is not shown; for the next reviewer.
 
-## Verdict
+## The second look: the cures on `next-stack-8` (`77b04cfe`, 2026-12-26)
+
+**A2, A3, A4, B1, B2, P1, P2, H1, H2 and S1 are met. V1 is open** (due before a lab step on f3), as are V2 and R1 (found after the cures were
+made; before the 24 hours). New and small: P3, H3. My own attacks, on two real VMs in `canary-pair-net.sh`; the authors' runs were not repeated.
+
+| | Verdict | What was tried and seen |
+|---|---|---|
+| A2 | met | `socat` taken away on the real Rocky: `NOT READY Rocky: not installed: socat`. With it `prepare` passes |
+| A3 | @A3@ | Fresh VMs, nothing made by hand: `prepare` passes. The driver's own comparison in the `sh` of both systems: an empty `hfs-nfs7-keep` is not named; a name in it, a link or a file in its place is. The look says the same |
+| A4 | met | The real `smoke` at `77b04cfe` passes: `USE 0` before, `USE 956` after. The watcher asks with the path that gave it 985 operations in run 4; the cured watcher itself I have not seen write its number |
+| A5 | met | Without KVM: `NOT READY a VM without KVM` |
+| B1 | met | Refused: any second link (`veth`, `ifb`, bridge, `tun`), an open master to `root@rocky.lan`, no `ip`. From inside no link and no address can be made, no namespace; no capability is left. My four planted ways to the real `ssh` are refused before the step |
+| B2 | met | A sheet cut behind `smoke`, one cut behind the verdict, one without the step `verdict`: each `RESULT FAIL AT` |
+| P1 | met | 15 played files: a VM silent for over 10 minutes, all looks slow, a line cut in the middle or at the end, no end line, an empty file: none is `CLEAN`. Rocky down for F3 is, for up to an hour |
+| P2 | met | The real Rocky VM paused for 14 s through QEMU's monitor: `INTERRUPTED the VM rocky was stopped or restarted` |
+| H1 | met | 31 forms of the ssh words: nothing behind the host, no `-J`, `-W`, `-S`, no `ProxyCommand` in four spellings |
+| H2 | met | A hypervisor elsewhere, this machine's own `poweroff`, a lab name, any `ssh`: refused. The page says in bold what a wrong name does; afterwards `ANOTHER VM WENT DOWN` fails the run. I read that part and did not play it |
+| S1 | met | Both rows are there, and `kept` after `not as before prepare` |
+| V1 | **open** | Both tests are still expected failures. A step of f3's clock by +1 h is `FAIL`; one of -60 s in F3's pause is `PASS` |
+
+**P3, small: a pause of a VM in the very last look is still `CLEAN`.** The slow look rightly says nothing, but no other comes after it, and up to
+10 minutes at the end may have no reading. Seen with the real VM (14 s). By then the verdict is written, so no wrong PASS of the canary. The cure: at the end one more
+look in time of each VM, or `UNREAD`. Test: `test_a_pause_in_the_last_look`.
+**H3, small:** `timeout 9 poweroff`, `nohup shutdown now`, `env A=1 poweroff`, `setsid -w halt` and a `busctl` call of logind's `PowerOff` pass as power commands. Nobody types these by
+mistake; the list cannot be whole.
+
+My VMs have no KVM. For these runs two things were changed privately, never pushed: the look's KVM check, and the 2 s of a call (`PAIR_SLOW_S`). The run stopped at
+`watch` as `NOT KNOWN`: I had started a second pair beside it, and the daemon's start took over 180 s. That was my load.
+
+## Verdict of the first look
 
 **PASS WITH CONDITIONS.** I found no wrong `PASS` of the evaluator for a lost, reordered or changed write, and none for a run
 without evidence. The one wrong pass is in the script around it (B2: nothing done, "ALL STEPS PASS").
@@ -163,3 +193,15 @@ Two QEMU VMs in a container without KVM (loopback only), FreeBSD 15.1 and Rocky 
 | 2 | `4a38de64`, `socat`, the folder made by hand | `smoke`, A4. The way back, with the driver killed in the middle of it: `RESULT KEPT cleanup`, `kept`, `RESULT VERDICT INCONCLUSIVE`, as the sheet says |
 | 3 | the same with A4's two paths changed (private) | `smoke`, `watch`, `load`, `look` pass; F1, A5 |
 | 4 | as 3 | `load`: the dead-man had failed the volume during a slow start, V2 |
+| 5 | as 3, with longer limits | ended by me during `prepare`, for the second look |
+| 6 | `77b04cfe`, no KVM check, in `canary-pair-net.sh` | `smoke` passes; `watch`: my own load |
+| 7 | the same, a second pair | `prepare`, then `cleanup`: see A3 |
+
+## What is not shown
+
+On real systems I have seen no F1 to F3 come to their end, no `unload`, no `unwatch` and no `RESULT VERDICT PASS`: my machine is too slow for F1. Whoever has KVM
+shows these. No run was longer than an hour. Nothing was run on f3.
+
+## For the next reviewer
+
+First V1 and V2. Then the evidence of a whole good run on real VMs: change one thing in it and judge again. Then F3 with a Rocky that comes back slowly.
