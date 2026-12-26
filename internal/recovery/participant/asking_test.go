@@ -84,12 +84,27 @@ type askingWorld struct {
 	onDial func(*askPeer)
 }
 
+type askAttempts struct{ *reservedAll }
+
+func (e askAttempts) GetReservation(ctx context.Context, v record.UUID) (coord.ReservationRecord, error) {
+	r, err := e.reservedAll.GetReservation(ctx, v)
+	r.Reservation.Cluster = cluster
+	r.Reservation.Members = []record.UUID{id(0x20), id(0x30)}
+	return r, err
+}
+
+func (e askAttempts) GetAttempt(ctx context.Context, k record.UUID) (coord.AttemptRecord, error) {
+	r, err := e.reservedAll.GetAttempt(ctx, k)
+	r.Attempt.Cluster = cluster
+	return r, err
+}
+
 func asking(t *testing.T) *askingWorld {
 	t.Helper()
 	r := under(t, rightsRequest(t))
 	l := &askingLog{intent: AskIntent{Controller: controller, Request: r, Members: []record.UUID{id(0x20), id(0x30)}}}
 	w := &askingWorld{log: l, etcd: &reservedAll{attempt: r.Key.Attempt}}
-	w.config = AskConfig{Self: controller, Cluster: cluster, Log: l, Attempts: w.etcd, Revision: 1, Timeout: 30 * time.Second}
+	w.config = AskConfig{Self: controller, Cluster: cluster, Log: l, Attempts: askAttempts{w.etcd}, Revision: 1, Timeout: 30 * time.Second}
 	w.config.Dial = func(_ context.Context, node record.UUID) (Ends, Carrier, error) {
 		if node != r.To.Node {
 			t.Fatalf("dial %v", node)

@@ -136,6 +136,28 @@ func TestAskerChecksBeforeASecondRound(t *testing.T) {
 	}
 }
 
+func TestAskerDoesNotTrustAnIncompleteReservation(t *testing.T) {
+	w := asking(t)
+	w.log.intent.Members = w.log.intent.Members[:1]
+	if n, err := w.run(t); err != nil || n.Action != AskNeedsOperator || len(w.peers) != 0 {
+		t.Fatal(n, err)
+	}
+}
+
+func TestAskerCannotResumeAnotherControllersAttempt(t *testing.T) {
+	w := asking(t)
+	w.etcd.edit = func(a *coord.Attempt) { a.Controller.Incarnation = id(life2) }
+	w.onDial = func(p *askPeer) {
+		p.reply = func(q record.StepAsk) any {
+			return refusedAsk(q, record.StepPerson, record.StepPersonRefused)
+		}
+	}
+	n, err := w.run(t)
+	if err != nil || n.Action != AskNeedsOperator || n.Problem != "controller-restarted" || len(w.peers) != 1 {
+		t.Fatal(n, err)
+	}
+}
+
 func TestAskerSyncFailureGivesNothing(t *testing.T) {
 	for _, answer := range []bool{false, true} {
 		w := asking(t)

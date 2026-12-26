@@ -36,12 +36,14 @@ type RevisionFloor struct {
 }
 
 // AskLog is the sync boundary of the controller (disk format in T9).
-// Load refuses a stopped attempt and returns only a synced intent. Sync
+// Load refuses a stopped attempt and returns only a synced intent. It
+// binds Request and the complete ordered Members to the D2 record. Sync
 // commits the first NOT_YET once and the first answer once. It must refuse
 // to replace either, stop the entire attempt on a terminal refusal,
 // supersession or conflict, and raise the floor for all D2 members in
 // that same commit. A failed sync grants nothing. Highest reads the maximum
-// across earlier attempts on any of the supplied volumes.
+// across earlier attempts on any of the supplied volumes. An uncertain
+// write must block Load and Highest until the log has been reread.
 type AskLog interface {
 	Load(context.Context, transition.Key) (AskIntent, error)
 	Sync(context.Context, transition.Key, AskNote) error
@@ -109,6 +111,14 @@ var ErrRegistryBehind = errors.New("participant: registry behind kept revision")
 
 // BeforeReserve checks the proposed closure before D2. Ask checks it again.
 func (a *Asker) BeforeReserve(ctx context.Context, members []record.UUID) error {
+	if !a.mu.TryLock() {
+		return ErrBusy
+	}
+	defer a.mu.Unlock()
+	return a.checkFloor(ctx, members)
+}
+
+func (a *Asker) checkFloor(ctx context.Context, members []record.UUID) error {
 	if len(members) == 0 {
 		return fmt.Errorf("%w: no volumes", ErrInvalid)
 	}
@@ -152,11 +162,16 @@ func (a *Asker) Ask(ctx context.Context, k transition.Key) (AskNote, error) {
 		return AskNote{}, err
 	}
 	p.Members = slices.Clone(p.Members)
-	if err := a.BeforeReserve(ctx, p.Members); err != nil {
+	if err := a.checkFloor(ctx, p.Members); err != nil {
 		return AskNote{}, err
 	}
 	if p.Stored.Answer != nil || p.Stored.By != (record.Launch{}) {
-		return answerNote(r, p.Stored)
+		n, err := answerNote(p.Request, p.Stored)
+		if err != nil {
+			return AskNote{}, err
+		}
+		n.FirstNotYet = p.FirstNotYet
+		return n, nil
 	}
 	if (r.To.Node == a.cfg.Self.Node && a.cfg.AskSelf == nil) || (r.To.Node != a.cfg.Self.Node && a.cfg.Dial == nil) {
 		return AskNote{}, fmt.Errorf("%w: no route to participant", ErrInvalid)

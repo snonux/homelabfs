@@ -6,8 +6,8 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"slices"
 
-	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
@@ -17,27 +17,32 @@ func (a *Asker) once(ctx context.Context, p AskIntent) (AskNote, error) {
 	for _, v := range p.Members {
 		read, stop := context.WithTimeout(ctx, a.cfg.Timeout)
 		got, err := a.cfg.Attempts.GetReservation(read, v)
-		cause := read.Err()
+		var unavailable bool
+		if err != nil {
+			unavailable = errors.Is(unread(read, err), ErrNotYet)
+		}
 		stop()
 		if ctx.Err() != nil {
 			return AskNote{}, ctx.Err()
 		}
 		switch {
-		case errors.Is(err, coord.ErrUnavailable) || errors.Is(cause, context.DeadlineExceeded) && err != nil:
+		case unavailable:
 			continue
 		case err != nil:
 			return AskNote{Action: AskNeedsOperator, Problem: "reservation unreadable"}, nil
-		case got.Reservation.Volume != v || !got.Reservation.Attempt.Valid():
+		case got.Reservation.Cluster != a.cfg.Cluster || got.Reservation.Volume != v || !got.Reservation.Attempt.Valid():
 			return AskNote{Action: AskNeedsOperator, Problem: "wrong reservation"}, nil
 		case got.Reservation.Attempt != p.Request.Key.Attempt:
 			return AskNote{Action: AskSuperseded, Problem: "another attempt reserved the volume"}, nil
+		case !slices.Equal(got.Reservation.Members, p.Members):
+			return AskNote{Action: AskNeedsOperator, Problem: "reservation members differ"}, nil
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, a.cfg.Timeout)
-	defer cancel()
 	r := p.Request
 	q := newStepAsk(r)
 	if r.To.Node == a.cfg.Self.Node {
+		ctx, cancel := context.WithTimeout(ctx, a.cfg.Timeout)
+		defer cancel()
 		return a.local(ctx, r, q)
 	}
 	return a.remote(ctx, r, q)
@@ -84,9 +89,11 @@ func lost(err error) AskNote {
 // cannot reach the next ask. Transport refuses a session that already
 // aged while dialling (C18). That too needs a new one.
 func (a *Asker) remote(ctx context.Context, r Request, q record.StepAsk) (AskNote, error) {
-	e, c, err := a.cfg.Dial(ctx, r.To.Node)
+	dial, stop := context.WithTimeout(ctx, a.cfg.Timeout)
+	e, c, err := a.cfg.Dial(dial, r.To.Node)
+	stop()
 	if c != nil {
-		defer c.Close()
+		defer func() { _ = c.Close() }()
 	}
 	if err != nil {
 		return lost(err), nil
@@ -94,6 +101,8 @@ func (a *Asker) remote(ctx context.Context, r Request, q record.StepAsk) (AskNot
 	if c == nil || e.Cluster != r.Cluster || !e.Session.Valid() || e.Self != a.cfg.Self || !validLaunch(e.Peer) || e.Peer.Node != r.To.Node {
 		return AskNote{}, fmt.Errorf("%w: wrong takeover session", ErrInvalid)
 	}
+	ctx, cancel := context.WithTimeout(ctx, a.cfg.Timeout)
+	defer cancel()
 	h := record.ControlHeader{Authority: r.Closes[0].Predecessor, Closure: r.Closure, Sender: e.Self, Receiver: e.Peer, Session: e.Session}
 	if err := c.Send(ctx, h.Authority, h.Closure, q); err != nil {
 		return lost(err), nil
@@ -170,7 +179,7 @@ func (a *Asker) controller(ctx context.Context, r Request, n *AskNote) {
 	rec, err := a.cfg.Attempts.GetAttempt(ctx, r.Key.Attempt)
 	owner := rec.Attempt.Controller
 	switch {
-	case err != nil || rec.Attempt.Attempt != r.Key.Attempt || !owner.Node.Valid() || !owner.Incarnation.Valid():
+	case err != nil || rec.Attempt.Cluster != a.cfg.Cluster || rec.Attempt.Attempt != r.Key.Attempt || !owner.Node.Valid() || !owner.Incarnation.Valid():
 		n.Problem = "attempt missing or unreadable"
 	case owner.Node != a.cfg.Self.Node:
 		n.Action = AskLeave
