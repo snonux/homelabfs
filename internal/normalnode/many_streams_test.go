@@ -111,15 +111,16 @@ func TestPushIsPacedToTheInbox(t *testing.T) {
 	carrier, free, held := n.carriers[roleC], make(chan struct{}), make(chan struct{}, 1)
 	release := sync.OnceFunc(func() { close(free) })
 	defer release()
-	take := carrier.progress
-	carrier.progress = func(l record.Launch, session record.UUID, frame []byte) error {
+	take := *carrier.progress.Load()
+	slow := takeProgress(func(l record.Launch, session record.UUID, frame []byte) error {
 		select {
 		case held <- struct{}{}:
 		default:
 		}
 		<-free
 		return take(l, session, frame)
-	}
+	})
+	carrier.progress.Store(&slow)
 	cks := n.manyCheckpoints(maxInbox + 2*pushFrames)
 	n.await("a push", func() bool {
 		n.tr[roleB].push(t.Context(), cks)
