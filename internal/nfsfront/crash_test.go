@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -58,12 +59,19 @@ func TestCrashChild(t *testing.T) {
 	if dir == "" {
 		t.Skip("crash child: run only by the crash tests")
 	}
-	v, err := nfsdev.Open(context.Background(), dir)
+	mode := os.Getenv(crashModeEnv)
+	var v *nfsdev.Volume
+	var fs fsapi.Filesystem
+	var err error
+	if strings.HasPrefix(mode, stepMode) {
+		v, fs, err = openStepping(dir, mode)
+	} else if v, err = nfsdev.Open(context.Background(), dir); err == nil {
+		fs = v.Service
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	var fs fsapi.Filesystem = v.Service
-	switch os.Getenv(crashModeEnv) {
+	switch mode {
 	case "write":
 		fs = &killAfterCommit{inner: fs, on: fsapi.FileDurability}
 	case "create":
