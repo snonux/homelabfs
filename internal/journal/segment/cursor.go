@@ -16,8 +16,8 @@ import (
 )
 
 // Cursor is a reusable verified view of one stream for a long-lived reader
-// (task te4). The first Refresh runs the complete Recover verification and then
-// decodes every frame once; later calls decode only frames appended since.
+// (task te4). The first Refresh runs the complete verification and decodes every
+// frame; later calls decode only frames appended since.
 //
 // Integrity is not weakened by remembering the verified prefix: every Refresh
 // first proves that the already verified bytes are unchanged, by rediscovering
@@ -73,7 +73,8 @@ func NewCursor(backend Backend, stream Stream, options RecoveryOptions) *Cursor 
 // start over (first use or any change to verified bytes); the caller must
 // then forget every frame it was previously given. On error the cursor is
 // discarded, so the next call reverifies everything, and the caller must
-// likewise discard every frame already passed to visit: a failed rebuild may
+// likewise discard every frame already passed to visit (reset can come twice in
+// one call, when a rebuild finds a stream to repair): a failed rebuild may
 // have called reset and then visited some frames, or failed before reset, so
 // what the caller holds is not a verified stream (fsservice.journalIndex
 // clears its frames on any Refresh error).
@@ -89,14 +90,27 @@ func (c *Cursor) Refresh(ctx context.Context, reset func(), visit func(Entry) er
 	return c.rebuild(ctx, reset, visit)
 }
 
-// rebuild is the complete verification: Recover (with its repair and SEAL
-// publication side effects, exactly as OpenReader) and then a decode of every
-// frame from the first retained segment.
+// rebuild is the complete verification. A stream that needs neither repair nor a
+// publication is verified, visited and pinned in one reading (task 6m5): scan
+// applies to every frame and segment the checks that Recover applies. Whatever it
+// finds wrong is decided as before that: by Recover, with its repair and SEAL
+// publication side effects, exactly as OpenReader, and then a second reading of
+// every frame from the first retained segment.
 func (c *Cursor) rebuild(ctx context.Context, reset func(), visit func(Entry) error) error {
 	c.valid = false
+	if _, err := firstSequence(c.stream, c.options.PreviousSeal); err == nil {
+		if c.scanAll(ctx, reset, visit) == nil {
+			return nil
+		}
+	}
 	if _, err := Recover(ctx, c.fs, c.stream, c.options); err != nil {
 		return err
 	}
+	return c.scanAll(ctx, reset, visit)
+}
+
+// scanAll scans from the first retained segment.
+func (c *Cursor) scanAll(ctx context.Context, reset func(), visit func(Entry) error) error {
 	names, err := discoverRetained(ctx, c.fs, c.stream.Directory(), c.options)
 	if err != nil {
 		return err
@@ -107,10 +121,7 @@ func (c *Cursor) rebuild(ctx context.Context, reset func(), visit func(Entry) er
 		c.next = c.previous.Position.Sequence + 1
 	}
 	reset()
-	if err = c.scan(ctx, names, visit); err != nil {
-		return err
-	}
-	return nil
+	return c.scan(ctx, names, visit)
 }
 
 // prefixIntact proves the verified bytes are still exactly on disk. Only the

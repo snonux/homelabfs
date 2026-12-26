@@ -32,7 +32,7 @@ func NewWriter(ctx context.Context, backend Backend, stream Stream, options Opti
 		options.Recovery.Failpoint = options.Failpoint
 	}
 	options.Recovery.Limits = defaultLimits(options.Recovery.Limits)
-	r, state, err := recoverStream(ctx, backend, stream, options.Recovery)
+	r, state, err := recoverStream(ctx, backend, stream, options.Recovery, nil)
 	if err != nil {
 		return nil, err
 	}

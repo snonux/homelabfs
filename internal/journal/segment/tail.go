@@ -76,7 +76,7 @@ func InspectTail(ctx context.Context, backend Backend, stream Stream, owner reco
 	}
 	backend = ReadOnly(backend)
 	options.Repair, options.Failpoint = nil, nil
-	r, state, err := recoverStream(ctx, backend, stream, options)
+	r, state, err := recoverStream(ctx, backend, stream, options, nil)
 	var torn *TornTail
 	switch {
 	case err == nil, errors.Is(err, errReadOnly):

@@ -141,8 +141,9 @@ the per-commit encode time and the cumulative progress budget
 (`MaxProgressBytes`, 256 MiB) all grow with history. Fixing that changes the
 image or progress format and needs its own design. Also growing without a trim:
 the verified history kept in memory (every frame's bytes) and the restart time.
-A restart reads the journal twice: replay reads it, then the tail is rebuilt by
-a second complete read, so restart costs about twice the journal read.
+A restart reads the whole journal three or four times
+([Readings of a start](spec/Durability/02-journal-verification-and-limits.md#readings-of-a-start-task-6m5-2026-12-26)).
+On the test VM 289 files with 75 MB of journal start in 2.8 s, 3.0 s of CPU (task 6m5).
 
 ### Step S2 of the storage design: lazy plan (task `7z4`, `l55` part 1)
 

@@ -60,7 +60,7 @@ func TestSequenceExhaustedSuffixStaysReadableAndUnchanged(t *testing.T) {
 			if err := sim.SyncDir(ctx, s.Directory()); err != nil {
 				t.Fatal(err)
 			}
-			recovery, state, err := recoverStream(ctx, sim, s, opts.Recovery)
+			recovery, state, err := recoverStream(ctx, sim, s, opts.Recovery, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

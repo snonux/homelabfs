@@ -10,7 +10,6 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/index"
 	"git.buetow.org/homelabfs/internal/journal/record"
-	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/storage"
 )
 
@@ -39,7 +38,7 @@ import (
 // part 1: pre-image logs (R6, R7 c/d). Redo verifies every block it reads
 // against the checksum the index holds, so a block a lost interval
 // changed in part refuses the reuse instead of merging wrong bytes.
-func Recover(ctx context.Context, data, journal, progress storage.Filesystem, source *segment.Reader, selection Selection, config Config) (Result, error) {
+func Recover(ctx context.Context, data, journal, progress storage.Filesystem, source EntrySource, selection Selection, config Config) (Result, error) {
 	maxFrames, _ := historyLimits(config)
 	if !config.Storage.Reuse || maxFrames < 1 || len(selection.Effects) == 0 || len(selection.Effects) > maxFrames || config.MaxBytes < 0 || config.MaxProgressBytes < 0 {
 		return Result{}, fsapi.Invalid
@@ -74,7 +73,7 @@ func Recover(ctx context.Context, data, journal, progress storage.Filesystem, so
 	return result, nil
 }
 
-func recoverInto(ctx context.Context, s *storage.Store, rec index.Checkpoint, source *segment.Reader, progress storage.Filesystem, selection Selection, config Config, point func(failpoint.Name)) (Result, error) {
+func recoverInto(ctx context.Context, s *storage.Store, rec index.Checkpoint, source EntrySource, progress storage.Filesystem, selection Selection, config Config, point func(failpoint.Name)) (Result, error) {
 	h, err := readHistory(ctx, source, selection, config)
 	if err != nil {
 		return Result{}, err
