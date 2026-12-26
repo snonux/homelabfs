@@ -279,8 +279,14 @@ daemon PID, mount ID, device, source). The second is written before the mount's 
 5. `mount` with the [CSI options](spec/CSI.md#mount-options); the mount passes the
    [mount check](#the-nfs-mount-check).
 
-A failed step ends `create` and undoes nothing. L10 without the controller's record
-contacts nobody.
+A failed step ends `create` and undoes nothing. If a command was sent but the
+controller's mount record is missing or invalid, L10 contacts nobody. After a failed
+run, once every command has a recorded end and no removal was sent, this refusal
+includes the counts of recorded outcomes for `volume-init`, `serve` and `mount`
+under `normal-unpublish` → guest → `recorded`. Each command lists only observed
+outcomes (`not_sent`, `busy`, `done` or `failed`). An empty object means no end
+on record for that command. The current mount and daemon states remain unknown.
+A person checks both. An open command still leaves the entire operation uncertain.
 
 **L10 after a clean run** goes on only while all before it is proven. What it cannot prove
 stays as it is, and the runner, started once more with cleanup, asks for preservation: [slice A5](Live-smoke-tests.md#after-a-failed-run-slice-a5), off. For that the generated schedule gives L10 `max_attempts` 2, and a plan with `failed_run`, which `daemon_facts` needs too, must have at least that. The second attempt is never a clean one:
@@ -566,7 +572,7 @@ commit cannot answer; the adapter then fails the check and never fills it in.
 | A2 Host facts, `preflight`, L01 (built as far as the daemon answers) | `nfs-status`, `status`, `inspect` and `-version` on the owner, the probe's L01 in the guest; versions, headroom, readiness; the count of mounts at the guest mount, also for steps without the probe | `nfs-status` does not name the volume; root inode and running binary it names since this slice. The name `hfs-smoke-...` is not in the daemon: volumes have UUIDs |
 | A3 `create` and clean L10 (built as far as the daemon answers) | [Above](#create-and-l10-slice-a3) | No operation deletes a volume, and only `volume-init --disposable-validation` makes one: the adapter removes the directories. No mark of the owning run: the adapter writes `run.json`. `health-unchanged` needs `live.daemon_facts`; without it a real L10 keeps the volume |
 | A4 Probes L02-L06, L09 (built, off; L09 as far as the daemon answers) | Host facts read again before each probe; reaping certified by exit 0 or 10, everything else uncertain; an external record of each operation, written on the controller before it is sent | `bounded-resources` and the used bytes of the retained inventory need `live.daemon_facts` |
-| A5 [Failed run](Live-smoke-tests.md#after-a-failed-run-slice-a5) (built, off; as far as the daemon answers) | Stop clients, normal unmount of only the recorded mount by the [umount rule](spec/CSI.md#unmounting-bounded-retry-never-forced), keep the data, inventory | Used bytes as in A4. The protocol also needs an answer for "the volume exists but was never mounted": today such a receipt must name a mounted filesystem, so L10 names it and touches nothing |
+| A5 [Failed run](Live-smoke-tests.md#after-a-failed-run-slice-a5) (built, off; as far as the daemon answers) | Stop clients, normal unmount of only the recorded mount by the [umount rule](spec/CSI.md#unmounting-bounded-retry-never-forced), keep the data, inventory | Used bytes as in A4. A successful receipt for an existing volume still requires an observed mount. Without a usable mount record, L10 reports [command outcomes](#create-and-l10-slice-a3) and leaves the volume alone |
 | A6 Replicas: `replicas-ready`, L07, L08 | Positions of every replica; the expected digest computed from the external record and compared with every replica's | The largest gap. The NFS keys and `all_origin` exclude each other, so an NFS volume has **no replicas**. Its epoch says nothing about replicas: plain `nfs-serve` always grants 1, a daemon with `nfs_csi` a higher one with each new authority, so the adapter reads it and never assumes 1. `replication-serve` serves no filesystem. No durable and applied position per replica for a run's writes, and no inspection that returns a digest of content and metadata at a checkpoint. The digest's canonical form is not specified |
 
 Order: A1, A2, A3, A4, A5; A6 waits for the distributed core behind NFS. Until A6 the
