@@ -11,6 +11,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery"
+	"git.buetow.org/homelabfs/internal/transport"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -141,6 +142,8 @@ func TestReviewRestartIntentStopsAnotherPass(t *testing.T) {
 	if err := first.Close(); err != nil {
 		t.Fatal(err)
 	}
+	// The startup observer in setup requires exactly one lifetime.
+	cfg.Transport.Network = transport.TCP{}
 	n := start()
 	f := &fakeRestart{}
 	c := f.config()
