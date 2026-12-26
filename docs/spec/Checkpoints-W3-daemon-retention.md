@@ -568,22 +568,22 @@ busy machine). The loan stays as large as it was.
 
 ## Not done
 
-1. Checkpoint producer. The archive with `VerifyArchive`, the baseline artifact
-   and capture and publication at A exist, off by default:
-   [Checkpoints-W3-producer](Checkpoints-W3-producer.md), and so does a
-   `RetentionLeaser` for A's own stream ("The survey" there). Missing are real
-   sources for some categories, without which it releases nothing; see "Not
-   done" there, also for the limits on the snapshot barrier's pins.
+1. [Checkpoint producer](Checkpoints-W3-producer.md) covers `VerifyArchive`,
+   the baseline, capture and publication at A and its own-stream
+   `RetentionLeaser`, all off by default. See "The survey" and "Not done"
+   for missing sources that block release and the limits on snapshot pins.
 2. Done, except for the lease holder (task gb5): the `replication-serve`
    [wiring](Checkpoints-W3-daemon-wiring.md), with what must come before a lease
    holder and its limits.
 3. Only tests enable `RoleConfig.runs` with capacity policies on both sides
    for resync and `ReplicaPolicy`. Floors remain unwired. The daemon's 1 MiB
    message limit still blocks 4 MiB chunks.
-4. `receiver.RestoreInstalled` checks the adopted ROOT, original policy,
-   closure and separate claim ranges for a private view. The caller must hold the lifetime
-   and closure gates and prove policy currency. Suffix replay and `fsservice`
-   bootstrap remain unwired. No release follows from a restored view.
+4. `fsservice.BootstrapReplica` opens a private view over an adopted ROOT,
+   original policy, separate claim ranges and a complete suffix of ordinary
+   published writes. One volume, no grant open at the cut. Only tests supply
+   the claims, independent frontier and verifier under the lifetime and
+   closure gates. The daemon still needs those sources and proof of current
+   policy. No release follows from a restored view.
 5. A replica floor in the v1 local trim (`internal/fsservice/trim.go`).
 6. Retiring superseded stages, old reclaim intents and spool files: done
    ([W3 cleanup](Checkpoints-W3-cleanup.md)), but nothing in the daemon calls
