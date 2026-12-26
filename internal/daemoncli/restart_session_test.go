@@ -45,6 +45,9 @@ func orderedThree(t *testing.T) (*serveCluster, serveOptions, record.NormalAutho
 		}
 	}
 	s.await("three daemons ready", s.allReady)
+	// With readiness gating A can serve remote origins while B is down.
+	// Its own origin is built only when A also sees the A-B session READY.
+	s.await("owner origin ready", func() bool { return s.serves[0].node.Replication().OwnerOriginReady() == nil })
 	for _, serve := range s.serves {
 		if _, err := serve.node.Replication().Origin(); err != nil {
 			t.Fatal(err)
