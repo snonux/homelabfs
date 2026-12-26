@@ -36,23 +36,23 @@ func (n *Node) gatedInventory(ctx context.Context, a record.NormalAuthority) ([]
 	if !ok || err != nil || want != hash || a.Sequencer != c.self || len(a.Volumes) != 1 {
 		return nil, fmt.Errorf("%w: another checkpoint authority", ErrNotReady)
 	}
-	if err := c.checkGatedCopies(generation); err != nil {
+	r := c.current()
+	if err := c.checkGatedCopies(r, generation); err != nil {
 		return nil, err
 	}
 	out, err := c.inventory()
 	if err != nil {
 		return nil, err
 	}
-	for _, entry := range out {
-		s := entry.Stream
-		if !s.Journal.Valid() || s != originStream(a, s.Origin, s.Journal) {
-			return nil, errors.New("normalnode: checkpoint stream outside the installed history")
-		}
-		if s.Origin != c.self.Node {
-			if _, err := c.CopyExtent(ctx, s); err != nil {
-				return nil, err
-			}
-		}
+	cuts, err := closureCuts(ctx, c.journals.backend, a)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrCopyUnknown, err)
+	}
+	if err := c.checkCoveredCopies(ctx, r, a, out, cuts); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrCopyUnknown, err)
+	}
+	if err := c.checkGatedCopies(r, generation); err != nil {
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -60,13 +60,54 @@ func (n *Node) gatedInventory(ctx context.Context, a record.NormalAuthority) ([]
 	return out, nil
 }
 
-// Inventory must also fail for a refused stream with no open copy. It
-// would not appear among the receiver's open sources.
-func (c *CatchUp) checkGatedCopies(generation uint64) error {
+// checkCoveredCopies checks one reading of the published cuts, including
+// a resync root when there is no CURRENT. No trim runs. Holds checks the
+// durable extent and reads the exact frame again. Keep the receiver live
+// through that read, as CopyExtent does.
+func (c *CatchUp) checkCoveredCopies(ctx context.Context, r *catchUpRound, a record.NormalAuthority, out []CheckpointStream, cuts []record.SourceCut) error {
+	listed := make(map[record.OriginStream]CheckpointSource, len(out))
+	for _, entry := range out {
+		s := entry.Stream
+		if !s.Journal.Valid() || s != originStream(a, s.Origin, s.Journal) {
+			return errors.New("normalnode: checkpoint stream outside the installed history")
+		}
+		listed[s] = entry.Source
+	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	r := c.round
-	if r == nil || r.generation != generation || r.receiver == nil {
+	if c.round != r {
+		return ErrNotReady
+	}
+	for _, cut := range cuts {
+		s := cut.Stream
+		if s.Origin == a.Sequencer.Node {
+			continue // the producer reads its own journals separately
+		}
+		if listed[s] == nil {
+			return fmt.Errorf("no copy of covered origin %s, journal %s", s.Origin, s.Journal)
+		}
+		if cut.Last != nil {
+			if err := r.receiver.Holds(ctx, *cut.Last); err != nil {
+				return fmt.Errorf("covered origin %s, journal %s: %w", s.Origin, s.Journal, err)
+			}
+		}
+		src, err := r.receiver.Copy(s)
+		if err != nil {
+			return err
+		}
+		if src != listed[s] {
+			return fmt.Errorf("copy changed for origin %s, journal %s", s.Origin, s.Journal)
+		}
+	}
+	return nil
+}
+
+// Inventory must also fail for a refused stream with no open copy. It
+// would not appear among the receiver's open sources.
+func (c *CatchUp) checkGatedCopies(r *catchUpRound, generation uint64) error {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if r == nil || r != c.round || r.generation != generation || r.receiver == nil {
 		return fmt.Errorf("%w: no current receiver", ErrNotReady)
 	}
 	if r.damaged != nil {

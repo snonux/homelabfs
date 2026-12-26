@@ -419,6 +419,7 @@ its origin gated until the next install, when a `DURABLE` overtook its DATA or
 the first live message overtook READY ([Transport](Transport.md), "Ordering").
 
 **FromCatchUp** (code only) uses the single-volume sequencer's shared copies and earlier journals under the capture lease. Unknown history, refused or lost copies and any promise without its frame stop capture. No clients or trim.
+Its inventory reads the published cuts once, including the installed root when no checkpoint is current. Each covered remote stream must be present, with the exact last frame if nonempty.
 **Wiring this for real** needs the promise frame after transition, 7, 10, 12, 14 and 16, G-09 and RC21, then a key.
 
 ## Default path
