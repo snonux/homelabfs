@@ -274,6 +274,7 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 	if err != nil {
 		return err
 	}
+	r.ordered = c.OrderedReplica
 	n.repl = r
 	n.services = append(n.services, r)
 	if err := n.startPlacement(c.Placement); err != nil {
