@@ -121,15 +121,18 @@ type Config struct {
 	// SaveReportIntent replaces Store.Intent for RECONCILING on ordered
 	// starts. Check the entire original submission plan on every retry.
 	SaveReportIntent func(context.Context, ReportIntent) error
-	Admitted         []record.UUID
-	Hints            Hints
-	Observed         func() record.Time
-	Excluder         Excluder
-	Discovery        Discovery
-	Disk             Disk
-	Sequencer        Sequencer
-	Frontend         Frontend
-	Store            Store
+	// SaveInstallPlan checks and saves the planned frames on every
+	// INSTALLING pass. Store.Intent must still allow installation.
+	SaveInstallPlan func(context.Context, InstallPlan) error
+	Admitted        []record.UUID
+	Hints           Hints
+	Observed        func() record.Time
+	Excluder        Excluder
+	Discovery       Discovery
+	Disk            Disk
+	Sequencer       Sequencer
+	Frontend        Frontend
+	Store           Store
 }
 
 // Machine is the restart state machine of one closure. It is a pure,
@@ -172,6 +175,9 @@ func New(c Config) (*Machine, error) {
 	}
 	if c.Previous.Node != c.Successor.Node || c.Previous == c.Successor || !c.Previous.Incarnation.Valid() || !c.Successor.Incarnation.Valid() {
 		return nil, errors.New("recovery: successor must be a new incarnation of the previous lifetime's node")
+	}
+	if c.SaveInstallPlan != nil && c.SaveReportIntent == nil {
+		return nil, errors.New("recovery: installation plan requires report intent")
 	}
 	if c.SaveReportIntent != nil && (c.PriorOrder == nil || c.ListStreams == nil || c.SaveExclusion == nil || c.Hints.Candidate == nil) {
 		return nil, errors.New("recovery: report intent requires ordered launch, candidate, proof and deferred inventory")
