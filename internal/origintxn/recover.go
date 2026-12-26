@@ -132,6 +132,10 @@ type RecoverInput struct {
 	// needs at least one stream, Checkpoint and Archives. Nil leaves gaps
 	// allowed between the listed archives and makes no coverage claim.
 	ArchiveThrough map[record.OriginStream]uint64
+	// ReplayArchive takes one prefix from Archives instead of Journal.Frames.
+	// Requires one ArchiveThrough entry, the full original own-disk witness
+	// and every frame above the prefix through that end. No trim authority.
+	ReplayArchive bool
 }
 
 // OwnWrite is one chosen ordinary write of A's own as the recovery read it: by its choice
