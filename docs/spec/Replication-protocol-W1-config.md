@@ -375,6 +375,14 @@ Defaults (fail closed, smallest scope, feature deferred):
     SHA-256 of concatenated frame SHA-256s in submission order, including
     groups already sealed on retry. Any difference stops submission.
     This neither stores the frames nor permits installation or resume.
+  - **Plan after seals.** With the same test peers, each INSTALLING pass
+    verifies those three saved records again and syncs a private
+    `restart-install-plan-v1-<attempt>-<closure>.json`. It repeats the
+    report fields with phase INSTALLING and adds counts and separate
+    digests, computed as above, for seals in submission order, resend
+    frames in reply order and proposed DECLINEs in append order. Missing
+    evidence or changed bytes stop the pass. The separate installation
+    intent still refuses before any tail release, append or registration.
   - **Proof before inventory.** In that same ordered pass, if all facts
     are available, every LOCAL_VERIFY first checks the original intent
     again and stores the canonical G-12 exclusion attestation in the
