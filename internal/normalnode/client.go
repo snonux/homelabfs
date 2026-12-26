@@ -45,6 +45,9 @@ import (
 // no authority over earlier data that it finds there (CheckEarlierData).
 type ClientOptions struct {
 	ReadTimeout, HolderWait time.Duration
+	// ReplyTimeout bounds an origin's wait after submitting a mutation.
+	// Zero waits for the protocol or session to end.
+	ReplyTimeout time.Duration
 	// BoundRoomWait applies HolderWait to writes waiting for space in A's
 	// journal before a grant. Runs have their own rule.
 	BoundRoomWait bool
@@ -76,15 +79,16 @@ const (
 
 // Client is the client path of one lifetime. The node closes it.
 type Client struct {
-	repl    *Replication
-	carrier *SessionCarrier // set before the first call
-	view    fsapi.UUID      // the namespace view that every request names
-	limit   int             // the bytes of one WRITE that A's planner takes
-	timeout time.Duration
-	holder  time.Duration // ClientOptions.HolderWait
-	now     func() time.Time
-	forgets bool // ClientOptions.Retirement
-	replies clientReplies
+	repl         *Replication
+	carrier      *SessionCarrier // set before the first call
+	view         fsapi.UUID      // the namespace view that every request names
+	limit        int             // the bytes of one WRITE that A's planner takes
+	timeout      time.Duration
+	replyTimeout time.Duration // after Submit only
+	holder       time.Duration // ClientOptions.HolderWait
+	now          func() time.Time
+	forgets      bool // ClientOptions.Retirement
+	replies      clientReplies
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -117,12 +121,15 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	if c.Client == nil {
 		return c, nil
 	}
+	if c.Client.ReplyTimeout < 0 {
+		return c, fmt.Errorf("a mutation reply timeout must be nonnegative")
+	}
 	if c.Roles == nil || c.Carrier == nil || c.Carrier.Planner != nil || c.Carrier.Observe != nil || c.SnapshotGate || c.Client.ReadTimeout < 0 || c.Client.HolderWait < 0 {
 		return c, fmt.Errorf("the client path needs role state and a carrier without planner and observer, and no snapshot gate")
 	}
 	l := c.Roles.Limits
 	k := &Client{repl: n.repl, view: c.Roles.PermissionView, limit: int(min(l.MaxSnapshotBytes, l.MaxClaimBytes/4)), timeout: cmp.Or(c.Client.ReadTimeout, defaultReadTimeout), holder: cmp.Or(c.Client.HolderWait, slotHolderWait), forgets: c.Client.Retirement,
-		replies: clientReplies{waiting: map[fsapi.UUID]*waiter{}}, queue: make(chan clientCall, clientQueue), reads: make(chan struct{}, clientReads), idle: make(chan struct{})}
+		replyTimeout: c.Client.ReplyTimeout, replies: clientReplies{waiting: map[fsapi.UUID]*waiter{}}, queue: make(chan clientCall, clientQueue), reads: make(chan struct{}, clientReads), idle: make(chan struct{})}
 	if k.now = c.Client.now; k.now == nil {
 		k.now = time.Now
 	}
@@ -181,10 +188,7 @@ func (c *Client) watchHolder() {
 // committed; then it is let finish. After clientDrainWait, or without a session
 // with A, the node stops all the same, as if it were killed.
 func (c *Client) drain() {
-	c.mu.Lock()
-	c.closed = true
-	c.mu.Unlock()
-	c.halt()
+	c.stopAdmission()
 	for end := time.Now().Add(clientDrainWait); time.Now().Before(end); time.Sleep(drainPoll) {
 		o, err := c.repl.Origin()
 		if err != nil {
@@ -203,6 +207,15 @@ func (c *Client) drain() {
 		default:
 		}
 	}
+}
+
+// stopAdmission leaves the origin and carrier running. Only they can
+// resolve an outstanding operation after the caller has stopped waiting.
+func (c *Client) stopAdmission() {
+	c.mu.Lock()
+	c.closed = true
+	c.mu.Unlock()
+	c.halt()
 }
 
 // Close completes every call: a mutation that was sent and has no outcome with

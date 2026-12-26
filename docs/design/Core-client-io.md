@@ -81,9 +81,9 @@ operation was rolled back." So three answers must stay apart:
   the client may try again;
 - **denied by A**: never granted, no slot, no effect. The errno A gave, or the nearest the wire has: `TooManyLinks` arrives as `NoSpace`.
   `Unavailable` too if A's plan is not the mutation that O asked for: look again and ask again;
-- **in doubt**: sent, no reply. The call **waits**, and ends with `IO` once the
-  origin that holds it is gated or gone. Never success, never a retry by us: a
-  second CREATE would be a second operation.
+- **In doubt** means sent without a reply. The call waits until its origin
+  is gated or gone, or the optional `ReplyTimeout` expires. It then returns
+  `IO`. We never retry it. A second CREATE would be a second operation.
 
 | Event | New calls | Calls in flight |
 |---|---|---|
@@ -533,8 +533,7 @@ reached only with 6e. The seeded simulation with stop, kill and restart at each 
 
 ## Remaining slices
 
-In this order: the cures first, and slice 6 before 5. Slices 1 (O is not A; CREATE,
-WRITE and reads by object ID), 2a (the holder, with 1d5), 6a, 6b, 6c0 to 6c4 and 2b (`tg5` and READDIR) are built.
+Fixes come first and slice 6 precedes 5. Slices 1 (CREATE, WRITE and reads by object ID on O other than A), 2a (the holder, with 1d5), 6a, 6b, 6c0 to 6c4 and 2b (`tg5` and READDIR) are built.
 
 | # | Content | Proof |
 |---|---|---|
@@ -545,17 +544,20 @@ WRITE and reads by object ID), 2a (the holder, with 1d5), 6a, 6b, 6c0 to 6c4 and
 | 5 | Handles and references for the NFS front end; its domain closes before the authority goes | `nfs-serve` on loopback with a kernel client |
 | 7 | FUSE with the positive view barrier (G-08) | two mounts, no stale read |
 
-**Still open**, in this order:
+**Still open**, in this order
 
-1. *After a restart the data is kept but not served* (slice 6, before slice 5). In this
-   order: 6c, `ad5` with 6e; 6d can go beside them.
+1. *Serving data after restart* (slice 6 before 5). Start with 6c, then `ad5` with 6e. Work on 6d can proceed in parallel.
    **For 6c:** `internal/logicalview/store.go`, `Store.Retire`, keeps every ID and object for good (6c3); and `internal/daemoncli/clientio.go`, `clientTrust`, refuses `BackingInstalled`, `BackingDurable` and `Retirement`, which a retirement needs in that order.
    **For 6e:** first [conditions 2 to 6](Core-client-release.md#before-6e-before-a-recovery-that-asks-or-before-a-trim): what a copy may be said to hold. A transition asks 6a too (`installChanging`), so over data it is refused; a node that it installed does not tell A that it looked (`selfChecked`), so A would grant nothing. Bind the two.
    **For the replacement of a node:** `internal/normalnode/earlier_report.go`, `Replication.unconfirmed`, asks the nodes that the authority *names*, not the registry; a node that a new authority leaves out may hold the only copy and is not asked.
    **For slice 3 (O is A):** "the loss of one node does not hide it" above, and `newStart` in `internal/normalnode/earlier_report.go`, hold only while A takes no client calls (`internal/normalnode/client.go`); once it does, O's and A's disk are one, so look at the sentence and the steps again.
 2. *Request IDs*: a client's own ID reaches A, so that an NFS retry of a CREATE is known.
-3. *A write that waits for ever*: the holder's own call has no limit while its session with A
-   lives but A does not answer; it needs a limit or an operator's way out.
+3. *A write that waits for ever*: by default the holder waits while the session
+   with A lives. A positive `ClientOptions.ReplyTimeout` bounds the wait after
+   `Submit` returns. It excludes queue time, transport and local disk work.
+   The origin checks for a final answer even on timeout. In doubt the caller
+   gets IO, queued calls get Unavailable and this client takes no new calls.
+   The protocol can still finish the write. No daemon selects this option.
 4. *`IO` in doubt at an NFS client*: applications take it as failed, but it may be done.
 5. *A killed holder*: writes are refused until `ad5`; since 6a no new authority helps.
 6. *A holder that installs the same authority again* with its slot open: the same.
@@ -566,11 +568,9 @@ WRITE and reads by object ID), 2a (the holder, with 1d5), 6a, 6b, 6c0 to 6c4 and
    after `HolderWait` from its first look at the same ungranted head, A drops any
    unwritten candidate, answers that write BUSY and those behind it UNAVAILABLE.
    A grant starts a separate holder wait. Runs keep their own rule. No daemon opts in.
-9. Slices 2b, 3, 4, 5 and 7.
+9. Slices 3, 4, 5 and 7.
 
-Limits without the key of 6c5: the view retires nothing, so an authority takes at most 63
-mutations, 64 KiB of volume and 16 KiB per write; then `NoSpace`. A that has
-published stops with `Busy` in its exit: its view still holds claims.
+Without 6c5 the view retires nothing. Each authority takes at most 63 mutations, 64 KiB per volume and 16 KiB per write before `NoSpace`. After publishing, A exits with `Busy` because its view still holds claims.
 
 ## Refusals: which go, which stay
 
