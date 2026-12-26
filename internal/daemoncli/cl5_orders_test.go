@@ -316,8 +316,7 @@ func (o *cl5Orders) witnesses(m int, stream record.OriginStream, n uint64) ([]st
 }
 
 // keep copies the three disks and the book, and returns what puts them back.
-func (o *cl5Orders) keep() (back func()) {
-	dir := o.s.t.TempDir()
+func (o *cl5Orders) keep(dir string) (back func()) {
 	for m := range 3 {
 		if err := cl5CopyTree(o.root(m), filepath.Join(dir, fmt.Sprint(m))); err != nil {
 			o.s.t.Fatal(err)
@@ -440,7 +439,8 @@ func (o *cl5Orders) walk(done []string, left []string, orders *int) {
 		*orders++
 		return
 	}
-	back := o.keep()
+	dir := o.s.t.TempDir()
+	back := o.keep(dir)
 	for at, step := range left {
 		if slices.Contains(left[:at], step) {
 			continue // the two marks are one step taken twice
@@ -476,6 +476,13 @@ func (o *cl5Orders) walk(done []string, left []string, orders *int) {
 		}
 		o.walked++
 		o.walk(append(slices.Clone(done), step), rest, orders)
+	}
+	// No sibling can restore this snapshot now. Keep only the snapshots
+	// of the active recursion instead of thousands until test cleanup.
+	if !o.s.t.Failed() {
+		if err := os.RemoveAll(dir); err != nil {
+			o.s.t.Fatal(err)
+		}
 	}
 }
 
