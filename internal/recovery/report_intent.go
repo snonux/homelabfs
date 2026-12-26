@@ -58,14 +58,12 @@ func (m *Machine) prepareReports(ctx context.Context) ([]record.Launch, error) {
 	return olds, nil
 }
 
-// A sequencer given one group must not be able to change the recorded
-// plan or evidence reused by subsequent submissions.
+// The sequencer gets a private copy even without a durable intent.
+// The machine needs the original reports to verify this reply and
+// to retry later submissions.
 func (m *Machine) submission(old record.Launch) Submission {
 	s := Submission{Old: old, Successor: m.cfg.Successor, Attempt: m.cfg.Attempt,
 		Exclusion: m.exclusion, Attestation: m.attestation, Reports: m.reports[old]}
-	if m.cfg.SaveReportIntent == nil {
-		return s
-	}
 	s.Attestation = slices.Clone(s.Attestation)
 	s.Reports = slices.Clone(s.Reports)
 	for i := range s.Reports {
