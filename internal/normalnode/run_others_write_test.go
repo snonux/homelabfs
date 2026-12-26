@@ -155,6 +155,7 @@ type cutsOfA struct {
 	none, read, answered int
 	refusals             map[string]int
 	hideC                bool // C's disk is not handed in
+	tornC                bool // C's journal and disk end before its choice
 }
 
 // cutAt runs one world whose A loses its power at its at-th sync behind C's request, and
@@ -179,7 +180,11 @@ func (c *cutsOfA) cutAt(at int) (cut bool) {
 		w.hideC()
 	}
 	say := func() (string, []origintxn.OwnWrite, error) {
-		r, err := origintxn.Recover(w.othersInput(true))
+		in := w.othersInput(true)
+		if c.tornC {
+			in, _ = w.withoutCsChoice()
+		}
+		r, err := origintxn.Recover(in)
 		if err != nil {
 			return err.Error(), nil, err
 		}
@@ -270,38 +275,72 @@ func TestAnAnsweredWriteWithoutTheOriginsDiskOnEachDisk(t *testing.T) {
 	}
 }
 
-// Not built yet (H4 of the review of part 10's text): C's journal and C's sealed disk end
-// before the choice, as after a lost end, and A's journal has the certificate. The
-// certificate would decide. Until then the recovery is refused, because A's disk names C's
-// journal further than it reads. It never reads the slot as without effect.
-func TestAnOriginsJournalThatLostItsChoiceIsRefused(t *testing.T) {
-	w := answeredOfC(t, 506)
+// withoutCsChoice is the evidence with C's journal and C's sealed disk ending before C's
+// first choice, as after a lost end. cut is false if C's journal has no choice.
+func (w *powerWorld) withoutCsChoice() (in origintxn.RecoverInput, cut bool) {
+	w.t.Helper()
 	c := w.nodes[roleC].launch.Node
-	in := w.othersInput(true)
-	certificate := false
+	in = w.othersInput(true)
 	for i, j := range in.Journals {
 		for k, raw := range j.Frames {
 			r, err := record.DecodeNormal(raw)
 			if err != nil {
-				t.Fatal(err)
+				w.t.Fatal(err)
 			}
-			switch r.Payload.(type) {
-			case record.SlotSelection:
-				certificate = certificate || j.Node == w.nodes[roleA].launch.Node
-			case record.OriginChoice:
-				if j.Node == c {
-					in.Journals[i].Frames = j.Frames[:k]
-					shortenDisk(t, &in, c, uint64(k))
-				}
+			if _, choice := r.Payload.(record.OriginChoice); choice && j.Node == c && !cut {
+				in.Journals[i].Frames, cut = j.Frames[:k], true
+				shortenDisk(w.t, &in, c, uint64(k))
 			}
 		}
 	}
-	if !certificate {
-		t.Fatal("A's journal has no certificate")
+	return in, cut
+}
+
+// H4 of the review of part 10's text: C's journal and C's sealed disk end before the
+// choice, and A's journal has the certificate. The certificate decides, as with C's disk
+// not handed in: the same write, the same slot, the same history. The recovery does not
+// take the slot for one without effect, and it is not refused for the journal's lost end.
+func TestACertificateDecidesOverAJournalThatLostItsChoice(t *testing.T) {
+	w := answeredOfC(t, 506)
+	whole, err := origintxn.Recover(w.othersInput(true))
+	if err != nil || len(whole.OthersWrites()) != 1 {
+		t.Fatalf("with C's whole disk: %v", err)
+	}
+	in, cut := w.withoutCsChoice()
+	if !cut {
+		t.Fatal("C's journal has no choice")
 	}
 	r, err := origintxn.Recover(in)
-	if !errors.Is(err, origintxn.ErrContradiction) && !errors.Is(err, origintxn.ErrWaiting) {
-		t.Fatalf("C's journal without its choice: %v, read %+v", err, r)
+	if err != nil {
+		t.Fatalf("C's journal without its choice: %v", err)
+	}
+	got, with := r.OthersWrites(), whole.OthersWrites()[0]
+	if len(got) != 1 || !got[0].Commit || got[0].Grant != with.Grant || got[0].Serial != with.Serial || got[0].Origin != with.Origin || r.Baseline() != whole.Baseline() {
+		t.Fatalf("read %+v under history %x, from whole disks %+v under %x", got, r.Baseline(), with, whole.Baseline())
+	}
+	in.OthersWrites = false
+	if _, err := origintxn.Recover(in); err == nil {
+		t.Fatal("without the reading the recovery began")
+	}
+}
+
+// The same on every disk: A's power is cut at each sync behind C's request, and C's journal
+// and disk end before C's choice wherever it has one. An answered write is read or the
+// recovery is refused by a name.
+func TestAnAnsweredWriteOverAJournalThatLostItsChoiceOnEachDisk(t *testing.T) {
+	for _, mode := range []vfs.LossMode{vfs.Keep, vfs.Tear, vfs.Random} {
+		for _, both := range []bool{false, true} {
+			t.Run(fmt.Sprintf("mode %d, B too %v", mode, both), func(t *testing.T) {
+				t.Parallel()
+				c := cutsOfA{t: t, mode: mode, both: both, refusals: map[string]int{}, tornC: true}
+				for at := 1; c.cutAt(at); at++ {
+				}
+				t.Logf("%d read nothing, %d read the write, %d answered, refused %v", c.none, c.read, c.answered, c.refusals)
+				if c.answered == 0 || c.read == 0 {
+					t.Fatal("no cut is behind an answer, or no recovery read the write")
+				}
+			})
+		}
 	}
 }
 
