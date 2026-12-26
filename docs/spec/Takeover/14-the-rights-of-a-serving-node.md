@@ -109,7 +109,7 @@ Everybody in the daemon's code who moves A's Machine or its memory role, or writ
 | `closure.accept`, with `repeat`: acceptance, selection, publication, and all of them again | DATA and DURABLE | yes, to the end of the send |
 | `closure.answerAgain`: PUBLISHED and RESULT_ACCEPT of a published slot | DURABLE, again | yes, to the end of the send |
 | `closure.cancel`: the grant again, and the next step | CANCEL | yes; *withdrawn* or *unknown* after a stop, none |
-| `closure.checkHolder`: what waits is dispatched, or denied | the sweep | yes; the denial after a stop, none |
+| `closure.checkHolder` dispatches or denies waiting requests, including `AnswerRoomWait` before a grant | the sweep | yes, including the timeout. After a stop only `denyLeft` answers, without the right |
 | `snapshotGate.drainStep` | a snapshot, a checkpoint that closes the gate | yes |
 | `SnapshotGate.cut`, `checkpointer.awaitCut` | a snapshot, a checkpoint | yes: they show a cut |
 | `SnapshotLink.Place`, `SnapshotLink.send` | a snapshot | yes |

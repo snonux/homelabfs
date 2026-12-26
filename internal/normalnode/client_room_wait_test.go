@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/recovery/fence"
 )
 
 // Put the first periodic tick six minutes away and move only the clock read
@@ -73,5 +74,27 @@ func TestClientRoomWaitEndsAtGrant(t *testing.T) {
 	}
 	if names := c.slots(); !slices.Equal(names, []string{"before", "granted"}) {
 		t.Fatalf("slots %q", names)
+	}
+}
+
+// A stopped A answers UNAVAILABLE through denyLeft, even if the request
+// waiting for room would have received BUSY on this very look.
+func TestClientRoomWaitYieldsToGateStop(t *testing.T) {
+	opts := ClientOptions{HolderWait: time.Hour, BoundRoomWait: true}
+	c := newClientWorldLimited(t, 3490, opts, simLimits, withRights)
+	c.writes(roleC, "before")
+	c.fillLedger()
+	head := c.queue(roleC, "no room")
+	cl := c.closureOfA()
+	start := time.Unix(100, 0)
+	if err := cl.checkHolder(clockAt(start), time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	rightOf(t, c.nodes[roleA].r, fence.SequencerGate).Stop()
+	if err := cl.checkHolder(clockAt(start.Add(time.Hour)), time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if code := c.code(head); code != fsapi.Unavailable {
+		t.Fatalf("the stopped sequencer answered %v", code)
 	}
 }
