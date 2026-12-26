@@ -113,11 +113,40 @@ func TestBootstrapPublishedReplicaRefusesPartial(t *testing.T) {
 
 func rejectBootstrap(t *testing.T, r *receiver.Receiver, in receiver.RestoreInput) {
 	t.Helper()
+	// A leaked reservation in another case must not cause a refusal here.
+	in.View.Budget = viewBudget(t)
 	before := in.View.Budget.Usage()
 	s, err := fsservice.BootstrapReplica(t.Context(), r, in)
 	if err == nil || s != nil || before != in.View.Budget.Usage() {
 		t.Fatal("partial output or leaked reservation", err)
 	}
+}
+
+func TestBootstrapPublishedReplicaAtCut(t *testing.T) {
+	f := reviewRoomSetup(t, 6484)
+	ctx := t.Context()
+	if _, err := f.r.AdvanceResync(ctx, f.rs); err != nil {
+		t.Fatal(err)
+	}
+	_, m, ok, err := receiver.InstalledManifest(ctx, f.own, *f.b.authority)
+	if !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	in := restoreSettings(t, f)
+	in.Published = &logicalview.PublishedSuffix{Through: m.Cut}
+	before := in.View.Budget.Usage()
+	s, err := fsservice.BootstrapReplica(ctx, f.r, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if end := s.Frontiers().Visible; end == nil || *end != m.Cut || len(s.Claims()) != 0 {
+		t.Fatal("an empty suffix moved the view")
+	}
+	if err := s.Close(); err != nil || before != in.View.Budget.Usage() {
+		t.Fatal("checkpoint view did not close", err)
+	}
+	in.Published.Through.Certificate.SHA256[0] ^= 1
+	rejectBootstrap(t, f.r, in)
 }
 
 type rejectLastPublication struct{ called bool }
