@@ -60,8 +60,8 @@ FIRST = 150  # writes of Rocky before the clock goes on
 ROCKY = '''import errno, glob, json, os, time
 _real, _slept, _world, _alone = time.sleep, [0], %r, [0]
 def _over():
-    """FreeBSD's step has ended without a kill, so nothing moves the clock any more: then a sleep of Rocky's does."""
-    return any('\\nRESULT ' in open(p).read() for p in glob.glob(_world + '/freebsd/var/tmp/*/evidence/writes.txt'))
+    """FreeBSD's step has ended without a kill, or a test says that it is lost: nothing moves the clock then but a sleep of Rocky's."""
+    return os.path.exists(_world + '/lost-step') or any('\\nRESULT ' in open(p).read() for p in glob.glob(_world + '/freebsd/var/tmp/*/evidence/writes.txt'))
 def _tick(): return open(_world + '/now/clock').read()
 def _serving(): return json.load(open(_world + '/world.json'))['serving']
 def _sleep(_):

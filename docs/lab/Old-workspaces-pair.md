@@ -195,7 +195,7 @@ A FAIL has a `README.md` too, with what is wrong. A STOP has none.
 ## If it stops
 
 **Nothing is removed or repaired, and no step is repeated.** The dataset, the jail, the processes and Rocky's files stay for a person.
-The evidence so far has the reason in its last file. The next try takes a new run name, after the ports are free again.
+The evidence so far has the reason in its last file. If `writes` stops before its kill, Rocky writes on for at most 5 minutes; the driver waits for that, and it unmounts itself. The next try takes a new run name, after the ports are free again.
 A mount that is left on Rocky answers `EIO` as long as the supervisor lives: unmount it before anything on FreeBSD is ended.
 
 When everything was read, a person removes it by hand, in this order. Rocky: `umount` of what is mounted from `10.99.0.1`, then the stage goes

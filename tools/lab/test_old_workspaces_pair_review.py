@@ -171,7 +171,7 @@ class Stops(unittest.TestCase):
     def cut(self, at):
         pair = author.Pair(type(self))
         real = pair.prefix('freebsd')
-        play.program(pair.t / 'lost', 'case "$1" in *" %s "*) exit 255 ;; esac' % at, 'exec %s "$1"' % real)
+        play.program(pair.t / 'lost', 'case "$1" in *" %s "*) touch %s/lost-step; exit 255 ;; esac' % (at, pair.t), 'exec %s "$1"' % real)
         pair.prefix = lambda who, was=pair.prefix: str(pair.t / 'lost') if who == 'freebsd' else was(who)
         return pair
 
