@@ -33,7 +33,14 @@ func checkedDigest(c Config, f csiFile) (string, error) {
 		}
 		sums[i] = sha256.Sum256(raw)
 	}
-	raw, err := json.Marshal([]any{c, f, sums})
+	values := []any{c, f, sums}
+	// Views are copied from the main configuration. The CSI file's JSON
+	// deliberately omits them. Bind the effective list as well as the
+	// configured one, keeping the single-view digest byte-for-byte.
+	if len(f.Views) != 0 {
+		values = append(values, f.Views)
+	}
+	raw, err := json.Marshal(values)
 	if err != nil {
 		return "", err
 	}

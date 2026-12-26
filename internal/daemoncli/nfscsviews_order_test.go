@@ -44,6 +44,30 @@ func TestCSIViewNoNull(t *testing.T) {
 	}
 }
 
+func TestCSIViewDigestTracksEffectiveViews(t *testing.T) {
+	r := newCSIRig(t)
+	r.c.NFSViews = []csiView{{View: "reader", ReadOnly: true, Port: 24000}}
+	r.file.Views = append([]csiView(nil), r.c.NFSViews...)
+	sum := func() string {
+		t.Helper()
+		s, err := checkedDigest(r.c, r.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	first := sum()
+	r.file.Views[0].ReadOnly = false
+	if sum() == first {
+		t.Fatal("changing the effective kind left the digest unchanged")
+	}
+	r.file.Views[0] = r.c.NFSViews[0]
+	r.c.NFSViews[0].Port++
+	if sum() == first {
+		t.Fatal("changing the configured port left the digest unchanged")
+	}
+}
+
 func TestCSIViewNeedsCSI(t *testing.T) {
 	c := Config{NFSViews: []csiView{{View: "reader", Port: 24000}}}
 	if !hasNFSKey(c) || checkCSIKey(c) == nil {
