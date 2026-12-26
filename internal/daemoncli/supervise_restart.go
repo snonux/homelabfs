@@ -51,12 +51,13 @@ type killedRecord struct {
 	Verdict       string    `json:"verdict"`
 	Reason        string    `json:"reason"`
 	Stage         uint64    `json:"stage,omitempty"`
+	Spent         bool      `json:"spent,omitempty"` // of a refusal: the one restart was used before. For the alarm only
 	Time          time.Time `json:"time"`
 	PID           int       `json:"pid"`
 	Status        string    `json:"status"`
 }
 
-var killedRecordFields = []string{"format_version", "verdict", "reason", "stage", "time", "pid", "status"}
+var killedRecordFields = []string{"format_version", "verdict", "reason", "stage", "spent", "time", "pid", "status"}
 
 // readKilled gives fs.ErrNotExist without a file. What it cannot understand is an error.
 func readKilled(dir string) (k killedRecord, err error) {
@@ -87,7 +88,7 @@ func writeKilled(ctx context.Context, dir string, k killedRecord) error {
 }
 
 func (s *supervisor) record(verdict, reason string, stage uint64, e *ended) killedRecord {
-	return killedRecord{FormatVersion: formatVersion, Verdict: verdict, Reason: reason, Stage: stage, Time: e.at.UTC(), PID: e.pid, Status: statusText(e.status)}
+	return killedRecord{FormatVersion: formatVersion, Verdict: verdict, Reason: reason, Stage: stage, Spent: s.used, Time: e.at.UTC(), PID: e.pid, Status: statusText(e.status)}
 }
 
 // decide says what follows a daemon that ended unasked, and does so before this process
@@ -117,10 +118,28 @@ func (s *supervisor) decide(ctx context.Context) {
 	}
 }
 
+// setUsed tells the alarm whether a daemon was killed and its one automatic restart is used. No
+// decision rests on it: those read killedFile.
+func (s *supervisor) setUsed(used bool) {
+	s.used = used
+	s.report.setSpent(used)
+}
+
+// remember is for a new supervisor, before it does anything: an alarm that the last one gave must
+// not end because that one did. What cannot be read is no reason for this alarm; recall refuses
+// then, which has one of its own.
+func (s *supervisor) remember() {
+	if s.rec == nil || !s.c.NFSRestartAfterKill {
+		return
+	}
+	k, err := s.recorded()
+	s.setUsed(err == nil && (k.Spent || k.Verdict == verdictRestarted))
+}
+
 // notAfterAll takes the decision back because the start itself is not possible any more.
 func (s *supervisor) notAfterAll(err error) error {
 	k := s.spent
-	k.Verdict, k.Reason = verdictRefused, err.Error()
+	k.Verdict, k.Reason, k.Spent = verdictRefused, err.Error(), true
 	s.deadline, s.no, s.noFailed = time.Time{}, &k, false
 	s.logger.Error(noRestartNow, "because", err)
 	return fmt.Errorf("%s; %s: %w", s.reason, noRestartNow, err)
@@ -139,6 +158,7 @@ func (s *supervisor) spend(ctx context.Context, stage uint64, e *ended) error {
 		return fmt.Errorf("the restart cannot be recorded: %w", err)
 	}
 	s.spent = k
+	s.setUsed(true)
 	return nil
 }
 
@@ -209,10 +229,12 @@ func (s *supervisor) arm() {
 		}
 		return true, errors.Join(err, syncDir(dir))
 	}, nil)
-	switch {
-	case err != nil:
+	if err != nil {
 		s.logger.Error("the automatic restart stays spent; send SIGHUP again once this is repaired", "error", err)
-	case removed:
+		return
+	}
+	s.setUsed(false)
+	if removed {
 		s.logger.Info("one automatic restart after a kill is allowed again")
 	}
 }

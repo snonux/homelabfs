@@ -60,9 +60,20 @@ func (d *csiServe) asChecked() error {
 	return nil
 }
 
-// sameProgram requires the file that the last daemon was started from.
+// statProgram looks at the daemon's program. Tests replace it.
+var statProgram = os.Stat
+
+// lookAtProgram is sameProgram with a bound, for the supervisor's loop: signals and the
+// deadline wait at most superviseCheck for it. A look that hangs keeps the slot of the volume,
+// and every start needs that, so SIGHUP starts nothing until the disk answers.
+func (s *supervisor) lookAtProgram(name string) error {
+	_, err := within(&s.volume, "the look at the daemon's program", func() (struct{}, error) { return struct{}{}, s.sameProgram(name) }, nil)
+	return err
+}
+
+// sameProgram requires the file that the last daemon was started from. It can hang on a disk.
 func (s *supervisor) sameProgram(name string) error {
-	st, err := os.Stat(name)
+	st, err := statProgram(name)
 	if err != nil {
 		return err
 	}

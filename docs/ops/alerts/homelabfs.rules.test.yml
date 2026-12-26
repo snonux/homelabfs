@@ -629,6 +629,83 @@ tests:
               summary: "The NFS export of volume v6 on node n1 may have gone unanswered for 5m"
               description: "The daemon has been starting or ending, or another process has had the records or the volume, for so long that a guest may be waiting without an answer."
 
+  # mc5, a kill that the restart hides: every state but v3's and v5's is serving all the time.
+  # v1 was never killed. v2 was killed at 2m and serves again. v3 was never killed and is stopped
+  # at 3m. v4 was killed at 1m, and an operator sent SIGHUP at 5m. v5 was killed at 1m, stopped at
+  # 5m and started again at 8m without a SIGHUP: the new supervisor knows of the kill.
+  - interval: 1m
+    input_series:
+      - series: 'homelabfs_supervisor_restart_spent{volume="v1",node="n1"}'
+        values: '0x20'
+      - series: 'homelabfs_supervisor_state{state="serving",volume="v1",node="n1"}'
+        values: '1x20'
+      - series: 'homelabfs_supervisor_state{state="stopped",volume="v1",node="n1"}'
+        values: '0x20'
+      - series: 'homelabfs_supervisor_restart_spent{volume="v2",node="n1"}'
+        values: '0 0 1x18'
+      - series: 'homelabfs_supervisor_state{state="serving",volume="v2",node="n1"}'
+        values: '1x20'
+      - series: 'homelabfs_supervisor_state{state="stopped",volume="v2",node="n1"}'
+        values: '0x20'
+      - series: 'homelabfs_supervisor_restart_spent{volume="v3",node="n1"}'
+        values: '0x20'
+      - series: 'homelabfs_supervisor_state{state="serving",volume="v3",node="n1"}'
+        values: '1 1 1 0x17'
+      - series: 'homelabfs_supervisor_state{state="stopped",volume="v3",node="n1"}'
+        values: '0 0 0 1x17'
+      - series: 'homelabfs_supervisor_restart_spent{volume="v4",node="n1"}'
+        values: '0 1 1 1 1 0x15'
+      - series: 'homelabfs_supervisor_state{state="serving",volume="v4",node="n1"}'
+        values: '1x20'
+      - series: 'homelabfs_supervisor_state{state="stopped",volume="v4",node="n1"}'
+        values: '0x20'
+      - series: 'homelabfs_supervisor_restart_spent{volume="v5",node="n1"}'
+        values: '0 1x19'
+      - series: 'homelabfs_supervisor_state{state="serving",volume="v5",node="n1"}'
+        values: '1 1 1 1 1 0 0 0 1x12'
+      - series: 'homelabfs_supervisor_state{state="stopped",volume="v5",node="n1"}'
+        values: '0 0 0 0 0 1 1 1 0x12'
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: HomelabFSDaemonKilled
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: HomelabFSDaemonKilled
+        exp_alerts:
+          - exp_labels: {severity: page, volume: v2, node: n1}
+            exp_annotations:
+              summary: "The NFS daemon of volume v2 on node n1 was killed, and its one automatic restart is used"
+              description: "It may serve again, but the next kill gives NFS3ERR_IO. Find out who killed it: dmesg or journalctl -k for a lack of memory, /var/log/messages on FreeBSD. Then look at the claim (docs/spec/CSI-records.md) and send SIGHUP to the supervisor, which ends this alert once the daemon serves."
+          - exp_labels: {severity: page, volume: v4, node: n1}
+            exp_annotations:
+              summary: "The NFS daemon of volume v4 on node n1 was killed, and its one automatic restart is used"
+              description: "It may serve again, but the next kill gives NFS3ERR_IO. Find out who killed it: dmesg or journalctl -k for a lack of memory, /var/log/messages on FreeBSD. Then look at the claim (docs/spec/CSI-records.md) and send SIGHUP to the supervisor, which ends this alert once the daemon serves."
+          - exp_labels: {severity: page, volume: v5, node: n1}
+            exp_annotations:
+              summary: "The NFS daemon of volume v5 on node n1 was killed, and its one automatic restart is used"
+              description: "It may serve again, but the next kill gives NFS3ERR_IO. Find out who killed it: dmesg or journalctl -k for a lack of memory, /var/log/messages on FreeBSD. Then look at the claim (docs/spec/CSI-records.md) and send SIGHUP to the supervisor, which ends this alert once the daemon serves."
+      - eval_time: 6m
+        alertname: HomelabFSDaemonKilled
+        exp_alerts:
+          - exp_labels: {severity: page, volume: v2, node: n1}
+            exp_annotations:
+              summary: "The NFS daemon of volume v2 on node n1 was killed, and its one automatic restart is used"
+              description: "It may serve again, but the next kill gives NFS3ERR_IO. Find out who killed it: dmesg or journalctl -k for a lack of memory, /var/log/messages on FreeBSD. Then look at the claim (docs/spec/CSI-records.md) and send SIGHUP to the supervisor, which ends this alert once the daemon serves."
+      - eval_time: 10m
+        alertname: HomelabFSDaemonKilled
+        exp_alerts:
+          - exp_labels: {severity: page, volume: v2, node: n1}
+            exp_annotations:
+              summary: "The NFS daemon of volume v2 on node n1 was killed, and its one automatic restart is used"
+              description: "It may serve again, but the next kill gives NFS3ERR_IO. Find out who killed it: dmesg or journalctl -k for a lack of memory, /var/log/messages on FreeBSD. Then look at the claim (docs/spec/CSI-records.md) and send SIGHUP to the supervisor, which ends this alert once the daemon serves."
+          - exp_labels: {severity: page, volume: v5, node: n1}
+            exp_annotations:
+              summary: "The NFS daemon of volume v5 on node n1 was killed, and its one automatic restart is used"
+              description: "It may serve again, but the next kill gives NFS3ERR_IO. Find out who killed it: dmesg or journalctl -k for a lack of memory, /var/log/messages on FreeBSD. Then look at the claim (docs/spec/CSI-records.md) and send SIGHUP to the supervisor, which ends this alert once the daemon serves."
+      - eval_time: 4m
+        alertname: HomelabFSExportRefused
+        exp_alerts: []
+
   # 7c5, no news: the evaluation starts at Unix 0. v1 reports all the time. v2 is dead from 1m
   # on, and its file stays. v3 was stopped, and its file stays. The series of v4 and v5 are
   # gone from 6m on, those of v5 after a stop. v6 misses one scrape.
