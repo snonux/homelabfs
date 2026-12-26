@@ -89,9 +89,12 @@ type ReplicationConfig struct {
 	Promises       *PromiseOptions
 	Placement      *PlacementOptions
 	SnapshotGate   bool
-	Checkpoints    *CheckpointOptions
-	Client         *ClientOptions
-	Takeover       *TakeoverOptions
+	// PlanSnapshotRequests enables class 2 planning against the installed
+	// single-volume authority on a gated producer. No daemon selects it.
+	PlanSnapshotRequests bool
+	Checkpoints          *CheckpointOptions
+	Client               *ClientOptions
+	Takeover             *TakeoverOptions
 }
 
 // Dependencies reports this node's coverage for a session with peer: the
