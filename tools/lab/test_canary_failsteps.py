@@ -56,6 +56,8 @@ def load():
     elif words[0] == 'stop':
         rocky_model(unit='inactive')
         print('PASS stop: it ended')
+    elif words[0] == 'kernlog':
+        print('LEFT OUT 0 other lines\nEND')
     elif words[0] == 'start':
         if m['unit'] != 'inactive' or not m['mounted'] or '--resume' not in words:
             sys.exit(print('REFUSED start') or 2)
@@ -427,6 +429,21 @@ class Good(Rig):
             self.assertEqual((p.returncode, p.steps), (2, []))
             self.assertIn('passed already: each failure is made once', p.stderr)
         self.ended()
+
+    def test_a_ps_without_an_answer_is_asked_again(self):
+        """Every second status says ALIVE unknown, as while the watcher asks ps the same: F1 passes all the same."""
+        ssh = (self.t / 'bin/ssh').read_text()
+        old = "        print('ALIVE yes PID "
+        self.assertEqual(ssh.count(old), 1)
+        line = next(l for l in ssh.splitlines(True) if l.startswith(old))
+        (self.t / 'bin/ssh').write_text(ssh.replace(line, """        turn = T + '/asked'
+        n = int(open(turn).read()) + 1 if os.path.exists(turn) else 1
+        open(turn, 'w').write(str(n))
+        if n % 2:
+            print('ALIVE unknown (no reading)\\nRSS -')
+        else:
+    """ + line))
+        self.passed('F1')
 
     def test_a_dry_run_reads_and_changes_nothing(self):
         for f in ('F1', 'F2', 'F3'):

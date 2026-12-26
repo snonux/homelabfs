@@ -44,6 +44,18 @@ def setUpModule():
     cs.setUpModule()
 
 
+def in_call(action, what):
+    """Text for a played ps: WHAT is done if it is asked by the driver's own call ACTION, whose text comes on stdin (sh -s -- ACTION).
+    The tools ask ps through `timeout` and a small shell, so that call is one of the next above it, not always its parent."""
+    return '''p=$PPID
+for i in 1 2 3 4 5; do
+	case "$(tr "\\0" " " </proc/$p/cmdline)" in *"-s -- %s "*) %s; break ;; esac
+	p=$(sed "s/.*) . //; s/ .*//" /proc/$p/stat)
+	[ "$p" -gt 1 ] || break
+done
+''' % (action, what)
+
+
 class Seam(ws.Rig):
     def setUp(self):
         super().setUp()
@@ -307,8 +319,8 @@ class Findings(Seam):
     def test_F6_one_ps_that_fails_does_not_end_a_healthy_canary(self):
         self.begun()
         real = (self.t / 'realbin/ps').read_text()
-        # The first ps of look's own status call (its text comes on stdin: sh -s -- status) gives no answer; the watcher's own do.
-        quiet = '#!/bin/sh\ncase "$(tr "\\0" " " </proc/$PPID/cmdline)" in *"-s -- status "*) ! mkdir "%s/one" 2>/dev/null || exit 1 ;; esac\n' % self.t
+        # The first ps of look's own status call gives no answer; the watcher's own do.
+        quiet = '#!/bin/sh\n' + in_call('status', '! mkdir "%s/one" 2>/dev/null || exit 1' % self.t)
         (self.t / 'realbin/ps').write_text(real.replace('#!/bin/sh\n', quiet, 1))
         p = self.act('look', '--apply')
         self.assertTrue((self.t / 'one').is_dir())

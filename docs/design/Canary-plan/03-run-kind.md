@@ -31,7 +31,7 @@ written file of these tools is as before: recorded from `main` before the change
 
 From the first step in its journal (`intent NAME`, any name but `W0`) until its cleanup writes `undone`, it owes that
 cleanup, also between two steps and after a passed one. `owed` then says `OWES CLEANUP RUN` with the command
-`EVIDENCE/reviewed/tools/lab/canary-window.sh cleanup --run RUN --evidence EVIDENCE --apply`, and no other run starts.
+`bash EVIDENCE/reviewed/tools/lab/canary-window.sh cleanup --run RUN --evidence EVIDENCE --apply`, and no other run starts.
 So CN5 writes `undone` last, only after it saw everything gone, and journals nothing after it. A stop of Rocky (F3) is
 journaled as the window does (`intent rocky-stopped`, `intent rocky-started`), so `owed` says it.
 

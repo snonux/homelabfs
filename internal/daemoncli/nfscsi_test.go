@@ -350,8 +350,9 @@ func TestCSIServeSignals(t *testing.T) {
 			t.Fatal("never blocked")
 		}
 	}
-	if n := readNFS(t, r.c); !n.Serving || n.RootFileID == 0 {
-		t.Fatal("SIGUSR2 revoked the authority")
+	// serving is false after SIGUSR1 (review of 3m5, V2); an authority that SIGUSR2 had revoked would show a closed domain.
+	if n := readNFS(t, r.c); n.Serving || n.DomainClosed || n.RootFileID == 0 {
+		t.Fatalf("the volume failed for good and still serves, or SIGUSR2 revoked the authority: %+v", n)
 	}
 	for deadline := time.Now().Add(20 * time.Second); len(readNFS(t, r.c).BinarySHA256) != 64; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {

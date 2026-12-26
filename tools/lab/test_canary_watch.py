@@ -51,13 +51,30 @@ def small_sh():
     """The shell the tools run under here: dash; where it is missing another small POSIX sh; else none, and the
     tests that need one skip (f3's own is FreeBSD's sh; bash is not asked, it takes forms that sh does not)."""
     for argv in (['dash'], ['busybox', 'sh'], ['ash'], ['mksh'], ['yash']):
-        if shutil.which(argv[0]):
+        if shutil.which(argv[0]) and sh_fits(argv):
             return argv
     return None
 
 
+def sh_fits(argv):
+    """ARGV runs the tools as f3's sh does (review vk5, A6): it counts past 32 bits (mksh does not: 3 GiB was less
+    than the limit), and it takes `ps` and `sleep` from PATH (a busybox runs its own applets, past the fakes)."""
+    tmp = Path(tempfile.mkdtemp(prefix='canary-sh-', dir='/var/tmp'))
+    try:
+        for name in ('ps', 'sleep'):
+            (tmp / name).write_text('#!/bin/sh\necho fake-%s\n' % name)
+            (tmp / name).chmod(0o755)
+        p = subprocess.run([*argv, '-c', 'echo $((3221225472 > 1073741824)); ps; sleep 0'], capture_output=True, text=True, timeout=20,
+                           env={'PATH': '%s:/usr/bin:/bin' % tmp})
+        return (p.returncode, p.stdout) == (0, '1\nfake-ps\nfake-sleep\n')
+    except (OSError, subprocess.SubprocessError):
+        return False
+    finally:
+        shutil.rmtree(tmp, True)
+
+
 SH = small_sh()
-NO_SH = 'no dash and no other small sh (busybox, ash, mksh, yash) on this machine'
+NO_SH = 'no dash and no other small sh that runs the tools as f3 does (busybox, ash, mksh, yash) on this machine'
 
 
 def need_sh(test):
@@ -116,8 +133,17 @@ esac'''
 SWAPINFO = '''[ "$*" = "-k" ] || { echo "swapinfo $*" >>"$FAKE/forbidden"; exit 64; }
 [ ! -e "$FAKE/swapinfo-fails" ] || exit 1
 /bin/cat "$FAKE/swapinfo"'''
-TIMEOUT = '''n=$1; shift
-for a; do case $a in status | metrics | zfs | swapinfo) what=$a; break ;; esac; done
+TIMEOUT = '''case $1 in -k) exec /usr/bin/timeout "$@" ;; esac  # the tools' own ps (review vk5, A2): a real limit
+fg=''
+if [ "$1" = --foreground ]; then
+	case "$3 $4" in '/bin/sh -c') exec /usr/bin/timeout "$@" ;; esac  # the small shells of the tools' own ps
+	fg=1; shift
+fi
+n=$1; shift
+for a; do case $a in status | metrics | zfs | swapinfo | fail) what=$a; break ;; esac; done
+# FreeBSD's timeout without --foreground is the reaper of all its descendants and ends when none is left. A ps that no
+# signal ends, left behind by status or fail, is played by a file: such a timeout then never comes back (review vk5, C5).
+case $fg$what in status | fail) [ ! -e "$FAKE/a-ps-that-cannot-end" ] || exec /bin/sleep 100000 ;; esac
 if [ -e "$FAKE/hang-$what" ]; then
 	echo "$(($(/bin/cat "$FAKE/clock") + n))" >"$FAKE/clock"
 	exit 124
@@ -172,8 +198,11 @@ done'''
 KILL = '''echo "$* $(/bin/cat "$FAKE/clock")" >>"$FAKE/kills"
 [ ! -e "$FAKE/kill-fails" ]'''
 JEXEC = '''[ "$1 $3" = "hfsnfs7 metrics" ] || exit 64
-[ ! -e "$FAKE/metrics-fails" ] || exit 1
-/bin/cp "$FAKE/prom" "$ROOTDIR$7/node.prom"'''
+# The jail's root is the run's directory, and /var/tmp/hfs-nfs7-RUN is a link there: the program refuses it.
+case $7 in /var/tmp/hfs-nfs7-*) echo "path component is not a real directory: ${7%%/watcher*}" >&2; exit 1 ;; esac
+[ ! -e "$FAKE/metrics-fails" ] || { /bin/cat "$FAKE/metrics-fails" >&2; exit 1; }
+/bin/cp "$FAKE/prom" "$ROOTDIR/var/tmp/hfs-nfs7-%s$7/node.prom"'''
+JEXEC = JEXEC.replace('%s$7', RUN + '$7')
 ZFS = '''[ "$1 $2 $3 $4 $5" = "get -Hp -o value used" ] || { echo "zfs $*" >>"$FAKE/forbidden"; exit 64; }
 [ ! -e "$FAKE/zfs-fails" ] || exit 1
 /bin/cat "$FAKE/used"'''
@@ -430,6 +459,30 @@ class WholeRun(Good):
 
 Good.test_the_whole_evidence_passes_with_the_watchers_file = lambda self: self.skipTest('in WholeRun')
 Good.test_the_workstation_is_not_needed = lambda self: self.skipTest('in WholeRun, a look a minute: an hour of looks every 10 s takes half a minute')
+
+
+class MetricsSaid(Played):
+    """Why the history's use is not known stands in the watcher's log: once for each reason, not at every look."""
+
+    def test_the_reason_is_kept(self):
+        self.at(20, 'echo "** a first line" >"$FAKE/metrics-fails"; echo "path component is not a real directory: /x" >>"$FAKE/metrics-fails"')
+        self.at(50, 'echo "metrics of volume v: no answer" >"$FAKE/metrics-fails"')
+        self.at(80, '/bin/rm "$FAKE/metrics-fails"')
+        self.at(100, 'touch "$FAKE/hang-metrics"')
+        self.at(160, '/bin/rm "$FAKE/hang-metrics"')
+        self.at(230, 'echo "metrics of volume v: no answer" >"$FAKE/metrics-fails"')
+        self.watch(250)
+        said = [l.split(' ', 1)[1] for l in self.log().splitlines() if 'homelabfs metrics' in l]
+        self.assertEqual(said, ["the history's use is not known: homelabfs metrics, status %s" % s for s in (
+            '1: ** a first line path component is not a real directory: /x', '1: metrics of volume v: no answer', '124: no word', '1: metrics of volume v: no answer')])
+        self.assertIsNone(self.rows()[-1]['history_operations'])
+
+    def test_a_long_reason_is_cut(self):
+        (self.fake / 'metrics-fails').write_text('x' * 100000 + '\n')
+        self.watch(30)
+        said = [l for l in self.log().splitlines() if 'homelabfs metrics' in l]
+        self.assertEqual(len(said), 1)
+        self.assertLess(len(said[0]), 500)
 
 
 class NotKnown(Played):
@@ -1027,6 +1080,17 @@ class Clock(Played):
         self.assertEqual(self.beats()[:3], [0, 10, 120])
         self.assertEqual(self.fails(), [])
 
+    def test_a_ps_that_cannot_end_below_status_and_fail_does_not_hold_the_watcher(self):
+        """C5: played by the fake timeout, which without --foreground waits for ever while the file is there, as
+        FreeBSD's does for a descendant that cannot end. The watcher's looks go on, and its `fail` comes back."""
+        (self.fake / 'a-ps-that-cannot-end').touch()
+        (self.w / 'end').write_text('%d\n' % (START + 45))
+        p = self.watch(120)
+        self.assertEqual(self.beats()[:4], [0, 10, 20, 30], p.stderr)
+        self.assertEqual(len(self.fails()), 1, self.log())
+        text = TOOL.read_text()
+        self.assertEqual(re.findall(r'timeout (?!--foreground)\S+ /bin/sh "\$SERVE"', text), [])
+
     def test_no_time_since_boot_at_the_start_is_no_watcher(self):
         """When it began itself cannot be read in five tries: it does not run, and says so."""
         (self.fake / 'boot-fails').touch()
@@ -1437,6 +1501,68 @@ class Driver(Played):
         self.assertEqual(self.tree(), before)
 
 
+class AliveVm(unittest.TestCase):
+    """canary-alive-vm.sh, here behind a uname that says FreeBSD: the checks that ask the tools' own functions hold
+    on this machine too; what is FreeBSD's own (a zombie's name, the kernel's copy of the arguments) is red here,
+    and only that."""
+
+    ONLY_FREEBSD = ['a-zombie-is-defunct', 'the-kernel-keeps-the-daemons-arguments']
+
+    def run_it(self, fake_uname):
+        need_sh(self)
+        tmp = Path(tempfile.mkdtemp(prefix='canary-alive-vm-', dir='/var/tmp'))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        tmp.chmod(0o755)
+        (tmp / 'tmp').mkdir()
+        (tmp / 'tmp').chmod(0o1777)
+        if fake_uname:
+            (tmp / 'uname').write_text('#!/bin/sh\ncase "$*" in -s) echo FreeBSD ;; -r) echo fake ;; *) exec /usr/bin/uname "$@" ;; esac\n')
+            (tmp / 'uname').chmod(0o755)
+        return subprocess.run([*SH, str(HERE / 'canary-alive-vm.sh')], capture_output=True, text=True, timeout=500,
+                              env={'PATH': '%s:/usr/sbin:/usr/bin:/sbin:/bin' % tmp, 'TMPDIR': str(tmp / 'tmp'), 'SHELL': '/bin/sh'})  # SHELL: this system's `su -m` asks it
+
+    def test_it_refuses_another_system(self):
+        p = self.run_it(False)
+        self.assertEqual((p.returncode, p.stdout.splitlines()[-1][:14]), (2, 'RESULT REFUSED'), p.stdout + p.stderr)
+
+    def test_its_checks_of_the_tools_hold_here(self):
+        p = self.run_it(True)
+        lines = p.stdout.splitlines()
+        bad = [l.split()[2].rstrip(':') for l in lines if l.startswith('not ok ')]
+        self.assertEqual(sorted(bad), sorted(self.ONLY_FREEBSD), p.stdout + p.stderr)
+        self.assertGreaterEqual(sum(l.startswith('ok ') for l in lines), 35 if os.geteuid() == 0 else 30, p.stdout)
+        self.assertIn('ok alive-says-unknown-for-a-name-in-brackets\n', p.stdout)
+        self.assertRegex(lines[-1], r'^RESULT FAIL %d of \d+: ' % len(bad))
+        self.assertEqual('LEFT OUT: what ps shows to the user nobody (not root)' in lines[-1], os.geteuid() != 0, lines[-1])
+        for name in ('a-fifo-that-is-held-opens-at-once', 'a-fifo-that-nobody-holds-makes-the-open-wait', 'a-link-in-place-of-the-directory-is-not-followed',
+                     'alive-says-unknown-for-a-kernel-thread', 'a-ps-that-answers-after-7-s-is-taken', 'two-askers-start-one-ps',
+                     'the-ps-that-hangs-is-ended-by-its-own-timeout'):
+            self.assertIn('ok %s\n' % name, p.stdout)
+        left = re.search(r'files in (/var/tmp/canary-alive-vm\.\w+) ', lines[0])
+        self.assertIsNotNone(left, lines[0])
+        shutil.rmtree(left.group(1), True)  # the script leaves it for a person; here nobody looks
+
+
+class SmallSh(unittest.TestCase):
+    """A6: a shell is taken for the tests only if it runs the tools as f3's sh does."""
+
+    def shell(self, body):
+        tmp = Path(tempfile.mkdtemp(prefix='canary-sh-', dir='/var/tmp'))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / 'sh').write_text('#!/bin/sh\n' + body)
+        (tmp / 'sh').chmod(0o755)
+        return [str(tmp / 'sh')]
+
+    def test_a_shell_that_goes_past_the_fakes_or_counts_short_is_not_taken(self):
+        self.assertTrue(sh_fits(self.shell('exec /bin/sh "$@"\n')))
+        self.assertFalse(sh_fits(self.shell('PATH=/usr/bin:/bin exec /bin/sh "$@"\n')))  # its own ps and sleep, as busybox
+        self.assertFalse(sh_fits(self.shell('echo 0; exec /bin/sh -c "ps; sleep 0"\n')))  # 3 GiB is not more than 1 GiB, as mksh
+        self.assertFalse(sh_fits(['/bin/false']))
+        self.assertFalse(sh_fits(['/var/tmp/no-such-shell']))
+        if SH:
+            self.assertTrue(sh_fits(SH))
+
+
 class Static(unittest.TestCase):
     def test_freebsd_sh_only(self):
         """No bash, no python: dash reads it, and nothing in it is a bash form."""
@@ -1475,7 +1601,11 @@ class Static(unittest.TestCase):
 
 HOMELABFS = nt.HOMELABFS.replace("refuse = '--refuse-all' in a\n", '''if a[0] == 'metrics':
     if os.path.exists(fake + '/status-mute'): sys.exit(1)
-    open(os.environ.get('JAILROOT', '') + a[a.index('--textfile') + 1] + '/node.prom', 'w').write(
+    at = os.environ.get('JAILROOT', '')
+    for part in a[a.index('--textfile') + 1].strip('/').split('/'):
+        at += '/' + part
+        if os.path.islink(at) or not os.path.isdir(at): sys.exit('path component is not a real directory: ' + at[len(os.environ.get('JAILROOT', '')):])
+    open(at + '/node.prom', 'w').write(
         'homelabfs_history_use{limit="operations",volume="v"} %d\\n' % int(open(fake + '/history').read()))
     sys.exit(0)
 refuse = '--refuse-all' in a
@@ -1585,6 +1715,78 @@ class Real(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn('PASS watcher %d of %s runs' % (self.pid(), RUN), p.stdout)
         return self.pid()
+
+    def hang_ps(self):
+        ps = self.r.bin / 'ps'
+        ps.write_text(ps.read_text().replace('#!/bin/sh\n', '#!/bin/sh\nwhile [ -e "$FAKE/ps-hangs" ]; do /bin/sleep 0.1; done\n', 1))
+        self.addCleanup(lambda: (self.r.fake / 'ps-hangs').unlink(missing_ok=True))
+        (self.r.fake / 'ps-hangs').touch()
+
+    def test_a_ps_that_hangs_holds_no_action_and_is_no_reading(self):
+        """A2: each ps has 30 s, and of one question only one is under way: status ends after them and says "unknown";
+        fail, hung and stop then refuse at once; nothing is signalled or started."""
+        (self.vol / 'deadman.stop').write_text('the test acts alone\n')
+        time.sleep(1.5)
+        self.hang_ps()
+        t0 = time.time()
+        p = self.r.run('status', '--run', RUN, '--name', NAME)
+        self.assertIn('\nALIVE unknown (no reading)\n', p.stdout)
+        for args in (('fail',), ('hung',), ('stop', '--pin', 'clear'), ('stop', '--pin', 'held', '--then-refuse-all')):
+            with self.subTest(args=args):
+                q = self.r.run(args[0], '--run', RUN, '--name', NAME, '--apply', *args[1:])
+                self.assertNotEqual(q.returncode, 0)
+                self.assertIn('not known', q.stdout + q.stderr)
+        self.assertLess(time.time() - t0, 50)
+        self.assertNotRegex(self.log(), 'USR|QUIT|TERM')
+        self.assertEqual((self.vol / 'current').read_text(), '1\n')
+
+    def test_a_ps_that_was_killed_with_its_tool_blinds_nobody(self):
+        """B2's other side: of one question one ps at a time, by a file. A status that is killed with its ps leaves
+        that file; the next asker waits the PS_GONE_S of a ps without a sign of life, not for ever, and reads."""
+        (self.vol / 'deadman.stop').write_text('the test acts alone\n')
+        time.sleep(1.5)
+        self.hang_ps()
+        e = {'PATH': '%s:/usr/bin:/bin:/usr/sbin:/sbin' % self.r.bin, 'FAKE': str(self.r.fake), 'LC_ALL': 'C'}
+        p = subprocess.Popen(self.r.shell() + ['status', '--run', RUN, '--name', NAME], stdin=subprocess.PIPE, text=True, env=e,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        p.stdin.write(self.r.text)
+        p.stdin.close()
+        time.sleep(3)
+        os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+        (self.r.fake / 'ps-hangs').unlink()
+        t0 = time.time()
+        q = self.r.run('status', '--run', RUN, '--name', NAME)
+        self.assertIn('\nALIVE yes PID ', q.stdout)
+        self.assertLess(time.time() - t0, 45)
+        q = self.r.run('status', '--run', RUN, '--name', NAME)
+        self.assertIn('\nALIVE yes PID ', q.stdout)
+
+    def test_the_dead_man_says_that_ps_gives_no_answer(self):
+        """A2: the last guard waits, says so after 5 s and once a minute at most, and sends nothing."""
+        self.hang_ps()
+        (self.vol / 'heartbeat').write_text('0\n')
+        until = time.time() + 30
+        log = self.rundir / 'watchdog.log'
+        while time.time() < until and 'ps has given no answer for 5 s' not in (log.read_text() if log.is_file() else ''):
+            time.sleep(0.2)
+        time.sleep(8)
+        self.assertEqual(log.read_text().count('ps has given no answer for 5 s'), 1, log.read_text())
+        self.assertNotRegex(self.log(), 'USR|QUIT|TERM')
+        (self.r.fake / 'ps-hangs').unlink()
+        self.assertIsNotNone(self.failed_within(DEADMAN + 12), 'with ps back the dead-man did not fire')
+
+    def test_the_last_guard_outlives_a_journal_that_takes_no_line(self):
+        """A3, the journal's side: its intent line comes before the signal. In the dead-man it decides nothing.
+        This held before A3 too (the signal runs in a subshell whose status is asked); the test keeps it so."""
+        self.assertEqual(self.r.run('heartbeat', '--run', RUN, '--name', NAME, '--apply').returncode, 0)
+        journal = self.rundir / 'serve.journal'
+        journal.rename(self.rundir / 'serve.journal.kept')
+        journal.mkdir()
+        q = self.r.run('fail', '--run', RUN, '--name', NAME, '--apply')  # every other action still fails on it, before its signal
+        self.assertNotEqual(q.returncode, 0)
+        self.assertNotIn('USR1', self.log())
+        self.assertIsNotNone(self.failed_within(DEADMAN + 4), 'no signal')
 
     def test_the_watcher_alone_keeps_the_volume(self):
         """Three times the dead-man's time with no driver: no signal, and the heartbeat is fresh."""
@@ -1705,7 +1907,12 @@ if [ "$2" = hfsnfs7 ]; then exit "$(cat "$FAKE/jls")"; fi
 [ -e "$FAKE/jail-$2" ] || exit 1
 case "${3-}" in jid) echo 5 ;; path) echo / ;; esac''',
     'jail': '''case "$1" in
--c) [ "$*" = "-c $2 path=/ persist" ] || exit 64; : >"$FAKE/jail-${2#name=}" ;;
+-c) case "$*" in
+	"-c $2 path=/ persist") ;;
+	"-c $2 path=/"*" vnet persist") echo "${3#path=}" >"$FAKE/path-${2#name=}" ;;
+	*) exit 64 ;;
+	esac
+	: >"$FAKE/jail-${2#name=}" ;;
 -r) [ -e "$FAKE/jail-$2" ] || exit 1
 	for p in $(cat "$FAKE/jail-$2"); do kill "$p" 2>/dev/null; done
 	rm "$FAKE/jail-$2" ;;
@@ -1713,8 +1920,15 @@ case "${3-}" in jid) echo 5 ;; path) echo / ;; esac''',
 esac''',
     'jexec': '''[ -e "$FAKE/jail-$1" ] || exit 1
 echo $$ >>"$FAKE/jail-$1"
+# A jail with a root of its own: the program there by its path below that root.
+if [ -e "$FAKE/path-$1" ]; then JAILROOT=$(cat "$FAKE/path-$1"); export JAILROOT; fi
 shift
-JAILJID=5 exec "$@"''',
+JAILJID=5
+export JAILJID
+[ -z "${JAILROOT-}" ] || { p=$JAILROOT$1; shift; set -- "$p" "$@"; }
+exec "$@"''',
+    'ifconfig': '[ "$1 $3 $4 $5" = "-j lo0 inet 10.99.0.1/32" ] && [ -e "$FAKE/path-$2" ]',
+    'uuidgen': 'echo 0F0E0D0C-0B0A-4908-8706-050403020100',
     'su': '[ "$1 $2 $3" = "-m nobody -c" ] || exit 64\nexec /bin/sh -c "$4"',
     # FreeBSD's ps: `-o jid=` (a process that the fake jexec started is in jail 5, any other on the host), and no
     # answer at all when one PID is over kern.pid_max, 99999 (seen on the operator's FreeBSD 15.1).
@@ -1845,6 +2059,27 @@ class VmScript(unittest.TestCase):
         for d in re.findall(r'files in (\S+)', Path(env['FAKE'], 'out').read_text()):
             self.addCleanup(shutil.rmtree, d, True)
         self.assertEqual(sorted(Path(env['FAKE']).glob('jail-*')), [], 'the jail was left')
+
+    def test_the_real_daemon_s_part(self):
+        """--daemon, with a played program that refuses a link as the real one does: the smoke's own text and the
+        watcher read the use. With the path of before (D98) both are found. Not as another user, not without a file."""
+        env, old = self.rig(uid='0\n', history='2500\n'), self.rig(uid='0\n', history='2500\n')
+        for e in (env, old):
+            Played.program(Path(e['FAKE'], 'homelabfs'), HOMELABFS)
+        before = Path(old['FAKE'], 'canary-watch.sh')
+        text = TOOL.read_text()
+        self.assertEqual(text.count('--textfile /watcher/metrics'), 1)
+        before.write_text(text.replace('--textfile /watcher/metrics', '--textfile "$JRUN/watcher/metrics"'))
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            p, q = pool.map(lambda a: self.call(*a), ((env, '--daemon', env['FAKE'] + '/homelabfs'), (old, '--daemon', old['FAKE'] + '/homelabfs', str(before))))
+        self.assertEqual((p.returncode, p.stdout.splitlines()[-1]), (0, 'RESULT PASS 36 checks'), p.stdout + p.stderr)
+        self.assertEqual((q.returncode, q.stdout.splitlines()[-1]), (1, 'RESULT FAIL 3 of 36: heartbeats-in-8-s minutes-without-null real-use-in-every-line-of-the-watcher'), q.stdout + q.stderr)
+        self.assertRegex(q.stdout, r'(?s)not ok real-use-in-.*"history_operations":null,.*; .*path component is not a real directory')
+        self.assertEqual(sorted(Path(env['FAKE']).glob('jail-*')), [])
+        p = self.call(self.rig(), '--daemon', env['FAKE'] + '/homelabfs')
+        self.assertEqual((p.returncode, p.stdout), (2, 'RESULT REFUSED --daemon makes a jail: as root only\n'))
+        p = self.call(self.rig(uid='0\n'), '--daemon', env['FAKE'] + '/none')
+        self.assertEqual((p.returncode, p.stdout.count('\n')), (2, 1))
 
     def test_a_step_that_is_cut_off(self):
         """A script that is ended after the step forward steps back before it leaves, and leaves nothing running."""

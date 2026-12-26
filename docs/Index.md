@@ -20,8 +20,8 @@
 - [docs/Filesystem-semantics.md](Filesystem-semantics.md) (S): File operations, permissions and f3s workload compatibility.
 - [docs/Canary-patterns.md](Canary-patterns.md) (M): Five representative synthetic canary workload patterns.
 - [docs/Canary-volumes.md](Canary-volumes.md) (M): Synthetic canary volumes, their placement and isolation.
-- [docs/design/Canary-plan.md](design/Canary-plan.md) (M): Plan for the first canary on f3 (yr3): conditions, steps, limits, separation, tasks CN1 to CN12.
-  - [docs/design/Canary-plan/](design/Canary-plan/) (7 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
+- [docs/design/Canary-plan.md](design/Canary-plan.md) (M): First canary on f3 (yr3): the plan, tasks CN1 to CN12.
+  - [docs/design/Canary-plan/](design/Canary-plan/) (9 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/Capacity-plan.md](Capacity-plan.md) (M): Bounded canary capacity and resource budgets.
 - [docs/Deployment-readiness.md](Deployment-readiness.md) (M): Prerequisites before any canary deployment.
 - [docs/Deployment-tests.md](Deployment-tests.md) (S): Guest-path and Kubernetes lifecycle compatibility tests.
@@ -157,12 +157,14 @@
 - [docs/lab/results/20261226-old-workspaces-pair-r2/README.md](lab/results/20261226-old-workspaces-pair-r2/README.md) (S): Its run r2: PASS.
 - [docs/lab/Restart-pair.md](lab/Restart-pair.md) (M): Run sheet for one restart after a kill (mc5) on a local pair of VMs.
 - [docs/lab/Fence-exercise-sheet.md](lab/Fence-exercise-sheet.md) (M): Run sheet of the fence exercise (7b5, passed): steps, STOP rules, rollback, f3-only facts, store test on ZFS.
-- [docs/lab/Power-cut-trim-window.md](lab/Power-cut-trim-window.md) (M): Run sheet of the window before the trim key is set (rc5): cuts of the real daemon with it (not run on the lab).
+- [docs/lab/Power-cut-trim-window.md](lab/Power-cut-trim-window.md) (M): Run sheet of the window before the trim key is set (rc5): cuts of the real daemon with it (r6 passed).
 - [docs/lab/Power-cut-room.md](lab/Power-cut-room.md) (S): Power-cut runs: room on f3 and in the guest, and removing the datasets of older runs (`--clean`).
 - [docs/lab/Power-cut-verdict.md](lab/Power-cut-verdict.md) (M): Power-cut test: the rules for PASS, FAIL and INCONCLUSIVE, by which `judge` reads the evidence.
 - [docs/lab/Power-cut.md](lab/Power-cut.md) (M): Power-cut test of the storage core on ZFS (o55): cases, PASS rules, driver, full journal, record size; passed on 2026-12-24, and its limits.
 - [docs/lab/NFS7-r8-jail.md](lab/NFS7-r8-jail.md) (M): NFS7 fill r8 (B3): the server in a VNET jail on f3, unseen by pf; setup, isolation, self-test.
 - [docs/lab/Guest-gate.md](lab/Guest-gate.md) (M): NFS guest gate G1-G10 (b55, tb5): rules of the verdicts, workloads, limits, evidence files (r9 passed).
+- [docs/lab/Canary-run.md](lab/Canary-run.md) (M): The canary's run sheet.
+- [docs/lab/Canary-rehearsal.md](lab/Canary-rehearsal.md) (M): Its rehearsal in two VMs.
 - [docs/lab/Guest-gate-run.md](lab/Guest-gate-run.md) (M): NFS guest gate run sheet (b55, tb5): preconditions, steps and times, undo, state after every fault, rehearsal (r9 passed).
 - [docs/Lab-readiness.md](Lab-readiness.md) (S): Plan-bound boot and restoration readiness.
 - [docs/Lab-runner.md](Lab-runner.md) (M): Plan-bound lab runner (hfs-lab).

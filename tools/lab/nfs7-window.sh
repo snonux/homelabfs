@@ -474,12 +474,22 @@ rocky_start_projected() {
 
 # repl_idle: zrepl shows no transfer in progress; polled every 30 s for at
 # most REPL_WAIT s, then STOP before the step. Read-only.
+# What is waited for is the transfer: none may run while a VM stops or starts.
+# "planning-error" is a try that ended before it had one: the target is not
+# there. That is idle, and it is said: waiting for a target that is gone would
+# keep Rocky from its start for ever (X3 of the review of wk5). Whether the
+# replication is well is repl_done's question, and there it stays an error.
 repl_idle() {
-	local t0 out
+	local t0 out busy
 	t0=$(now)
 	while :; do
 		out=$("${F3[@]}" 'doas -n zrepl status --mode dump' </dev/null 2>&1) || out="zrepl status failed"
-		if ! grep -Eqi 'replicating|planning|status failed' <<<"$out"; then return 0; fi
+		busy=$(sed -E '/^[[:space:]]*Problem:/d; s/planning-error//g' <<<"$out")
+		if ! grep -Eqi 'replicating|planning|status failed' <<<"$busy"; then
+			! grep -q 'planning-error' <<<"$out" ||
+				say "NOTE the replication has NO TARGET (zrepl: planning-error): no transfer runs, so this step does not wait for one. The copies on the other host get old: a person looks at the target"
+			return 0
+		fi
 		[ $(($(now) - t0)) -lt "$REPL_WAIT" ] || { say "STOP: replication busy for $REPL_WAIT s"; return 1; }
 		sleep 30
 	done

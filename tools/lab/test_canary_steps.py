@@ -52,6 +52,11 @@ a = sys.argv[1:]
 while a and a[0].startswith('-'):
     a = a[2:] if a[0] == '-o' else a[1:]
 host = 'rocky' if 'rocky' in a[0] else a[0]
+if 'rocky' in host and 'PQ_SAID' not in os.environ:  # what OpenSSH 10 says of Rocky's sshd, at every call (the first trial on the pair)
+    os.environ['PQ_SAID'] = '1'
+    print('** WARNING: connection is not using a post-quantum key exchange algorithm.\n'
+          '** This session may be vulnerable to "store now, decrypt later" attacks.\n'
+          '** The server may need to be upgraded. See https://openssh.com/pq.html', file=sys.stderr, flush=True)
 cmd = ' '.join(a[1:])
 data = sys.stdin.buffer.read()
 text = data.decode('utf-8', 'replace')
@@ -114,10 +119,10 @@ def net():
     if words[0] == 'prep-net':
         note(keep, 'rocky.journal', 'result prep-net-conn rc=0')
         open(keep + '/hfsnfs7.nft', 'w').write('table inet hfsnfs7 {}\n')  # as nfs7-rocky.sh prep_net_table
-        state('nmcli', add='hfs-nfs7:1-2-3')
+        state('nmcli', add='hfs-nfs7:1-2-3:802-3-ethernet:/etc/NetworkManager/system-connections/hfs-nfs7.nmconnection')
         state('nft', add='table inet hfs_nfs7')
         return print('PASS prep-net (played)')
-    state('nmcli', drop='hfs-nfs7:1-2-3')
+    state('nmcli', drop='hfs-nfs7:1-2-3:802-3-ethernet:/etc/NetworkManager/system-connections/hfs-nfs7.nmconnection')
     state('nft', drop='table inet hfs_nfs7')
     print('PASS rollback')
 
@@ -225,7 +230,7 @@ time.sleep(600)
 # The hosts' commands that the state texts of canary-steps.sh read: each prints
 # the file of its name; zfs prints the model's datasets.
 HOSTCMD = r'''#!/usr/bin/env python3
-import json, os, sys
+import json, os, re, sys
 T, host, name = os.environ['T'], os.environ['PLAYED_HOST'], os.path.basename(sys.argv[0])
 if name == 'zfs':
     for ds, d in sorted(json.load(open(T + '/fake/zfs.json'))['ds'].items()):
@@ -234,11 +239,23 @@ else:
     text = open('%s/hoststate/%s/%s' % (T, host, name)).read()
     if name == 'systemctl':  # each read is a login of its own: its session has a new number
         text = text.replace('session-102.scope', 'session-%d.scope' % (os.getpid() % 100000 + 103))
+    if host == 'rocky' and name in ('nmcli', 'nft'):
+        # What a boot makes anew (the real pair and the lab's Rocky): the UUIDs of lo and of wg0, which NetworkManager only
+        # finds there, and the order in which it and nft list things.
+        if text.startswith('FAILED'):
+            sys.exit(10)
+        boot = T + '/rockyroot/proc/sys/kernel/random/boot_id'
+        n = int(open(boot).read().split('-')[1]) if os.path.exists(boot) else 0
+        rows = [r.replace('UUID1', '%08d-1111-4111-8111-111111111111' % n).replace('UUID2', '%08d-2222-4222-8222-222222222222' % n) for r in text.splitlines()]
+        if name == 'nmcli':
+            fields = sys.argv[sys.argv.index('-f') + 1].split(',')
+            rows = [':'.join(dict(zip(('NAME', 'UUID', 'TYPE', 'FILENAME'), re.split(r'(?<!\\):', r)))[k] for k in fields) for r in rows]
+        text = ''.join(r + '\n' for r in (rows[::-1] if n % 2 else rows))
     sys.stdout.write(text)
 '''
 STATE = {'f3': {'vm': 'NAME STATE\nrocky Running (38514)\n', 'sockstat': 'USER COMMAND PID FD PROTO LOCAL FOREIGN\nroot sshd 1 3 tcp4 *:22 *:*\n',
                 'ifconfig': 're0 lo0 vm-public\n', 'pfctl': 'block drop all\n', 'jls': '', 'ps': ''},
-         'rocky': {'nmcli': 'lan:9-9-9\n', 'nft': 'table inet firewalld\n', 'systemctl': 'sshd.service enabled enabled\nsession-102.scope transient -\n', 'ps': ''}}  # the session: as the real Rocky listed the reader
+         'rocky': {'nmcli': 'lan:9-9-9:802-3-ethernet:/etc/NetworkManager/system-connections/lan.nmconnection\nlo:UUID1:loopback:/run/NetworkManager/system-connections/lo.nmconnection\nwg0:UUID2:wireguard:/run/NetworkManager/system-connections/wg0.nmconnection\ncni\\:0:UUID2:bridge:\n', 'nft': 'table inet firewalld\ntable ip nat\n', 'systemctl': 'sshd.service enabled enabled\nsession-102.scope transient -\n', 'ps': ''}}  # the session: as the real Rocky listed the reader
 PREPARE = ('ds-create', 'stage-homelabfs', 'stage-nfs7-serve.sh', 'jail-apply', 'prep-net', 'stage-nfs7-client.py', 'volume-init')
 # The changing calls of a cleanup after a whole prepare, in their order: (KEY, NTH).
 CLEANUP = (('mark', 1), ('vol-cleanup', 1), ('net-rollback', 1), ('remove-rocky', 1), ('jail-rollback', 1), ('remove-f3', 1),
@@ -431,14 +448,14 @@ class Prepare(Steps):
         self.assertEqual((p.changing, self.hosts_now()), ([], now))
         p = self.act('prepare', '--apply')  # once only
         self.assertEqual(p.returncode, 2)
-        self.assertRegex(p.stderr, r'prepare runs once\. Go on with: \S+/reviewed/tools/lab/canary-window.sh cleanup --run %s' % RUN)
+        self.assertRegex(p.stderr, r'prepare runs once\. Go on with: bash \S+/reviewed/tools/lab/canary-window.sh cleanup --run %s' % RUN)
         self.assertEqual(p.steps, [])
         self.cleaned()
 
     def test_a_step_that_fails_stops_and_names_cleanup(self):
         p = self.act('prepare', '--apply', kill='volume-init 1 fail')
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
-        self.assertRegex(p.last, r'^RESULT STOP prepare: nothing more was started\. The one command: \S+canary-window.sh cleanup --run %s --evidence \S+ --apply$' % RUN)
+        self.assertRegex(p.last, r'^RESULT STOP prepare: nothing more was started\. The one command: bash \S+canary-window.sh cleanup --run %s --evidence \S+ --apply$' % RUN)
         self.assertEqual(self.journal()[-1], 'result vol canary rc=1')
         self.assertEqual(p.changing[-1], 'volume-init')
         self.cleaned()
@@ -563,10 +580,10 @@ class Kills(Steps):
         for mode in ('hang-before', 'hang-after', 'lost'):
             with self.subTest(mode):
                 self.back('planned')
-                p = self.act('prepare', '--apply', kill='jail-apply 1 ' + mode, CANARY_CALL_S='3')
+                p = self.act('prepare', '--apply', kill='jail-apply 1 ' + mode, CANARY_CALL_S='15')
                 self.assertEqual(p.returncode, 4, p.stdout + p.stderr)
-                self.assertRegex(p.last, r'^RESULT NOT KNOWN prepare at jail: nothing more was started\. The one command: \S+canary-window.sh cleanup --run %s --evidence \S+ --apply$' % RUN)
-                self.assertRegex(self.journal()[-1], r'^not-known jail rc=(124|255) limit=3$')
+                self.assertRegex(p.last, r'^RESULT NOT KNOWN prepare at jail: nothing more was started\. The one command: bash \S+canary-window.sh cleanup --run %s --evidence \S+ --apply$' % RUN)
+                self.assertRegex(self.journal()[-1], r'^not-known jail rc=(124|255) limit=15$')
                 self.assertNotIn('result jail', ' '.join(self.journal()))
                 self.assertEqual(p.changing.count('jail-apply'), 1)  # not tried again
                 self.assertEqual(p.changing[-1], 'jail-apply')  # and nothing after it
@@ -607,7 +624,7 @@ class Kills(Steps):
 
     def test_a_cut_call_of_cleanup(self):
         self.prepared()
-        p = self.act('cleanup', '--apply', kill='ds-destroy 1 hang-after', CANARY_CALL_S='3')
+        p = self.act('cleanup', '--apply', kill='ds-destroy 1 hang-after', CANARY_CALL_S='15')
         self.assertEqual(p.returncode, 4, p.stdout + p.stderr)
         self.assertRegex(p.last, r'^RESULT NOT KNOWN cleanup at undo-dataset: nothing more was started\. The one command, once that call has ended: ')
         self.assertEqual(p.changing[-1], 'ds-destroy')
@@ -717,6 +734,8 @@ class Cleanup(Steps):
         zfs.write_text(json.dumps(s))
         p, _ = self.stops('RESULT STOP cleanup')
         self.assertEqual(p.changing.count('ds-destroy'), 6)  # asked again for a minute, then it stops
+        # The real tool's refusal (status 2, on its stderr): only the last of the six is a STOP.
+        self.assertEqual((p.stdout.count('STOP undo-dataset (status 2'), p.stdout.count('WAIT undo-dataset: ')), (1, 5), p.stdout)
         s = json.loads(zfs.read_text())
         s['ds']['zroot/hfs-canary/' + RUN]['used'] = 98304
         zfs.write_text(json.dumps(s))

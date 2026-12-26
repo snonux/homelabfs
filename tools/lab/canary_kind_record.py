@@ -49,7 +49,7 @@ FIXED = [(re.compile(p), w) for p, w in (
     (r'\bps -ww -p \d+', 'ps -ww -p <N>'),
     (r'\bps -o etimes= -p \d+', 'ps -o etimes= -p <N>'),
     (r'(-o uid= -o command= -p) \d+(,\d+)*', r'\1 <N>'),
-    (r'\bps -ww -o pid= -o command= -p \d+,\d+', 'ps -ww -o pid= -o command= -p <N>'),  # alive's second question (Z1)
+    (r'\bps -ww -o pid= -o command= -p \d+(,\d+)+', 'ps -ww -o pid= -o command= -p <N>'),  # alive's second question (Z1)
     (r'(?m)^RSS \d+$', 'RSS <N>'),
     # The dead-man's tick may hold the volume lock for a moment: not the tool's answer.
     (r'(?m)^waiting for the lock .*\n', ''),
@@ -131,6 +131,9 @@ class Tool:
         calls = [fixed(c, tmp) for c in p.calls if c not in self.beside]
         # A look that a tool repeats until a process has ended comes once or more, by the machine's load: it counts once.
         calls = once(calls)
+        # The dead-man beside asks whether the daemon lives at each tick, with the tool's own two questions: where it
+        # runs, each of them counts once in a step, at its first place.
+        calls = [c for i, c in enumerate(calls) if not (self.beside and c in POLLS and c in calls[:i])]
         self.steps.append({'args': list(args), 'rc': p.returncode, 'stdout': fixed(p.stdout, tmp), 'stderr': fixed(p.stderr, tmp), 'calls': calls})
         return p
 
