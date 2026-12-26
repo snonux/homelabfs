@@ -1,7 +1,8 @@
 """The reviewer's attacks on the window on a local pair of VMs (task fl5, D6; docs/reviews/20261226-fl5-pair.md).
 
 Planted evidence, stops at each step and wrong variables. The review found 19 gaps and marked them
-expectedFailure; all are mended, and the tests now hold them shut (FOUND and the tests after it). Run with:
+expectedFailure; all are mended, and the tests now hold them shut (FOUND and the tests after it). The review of
+the evidence of 2026-12-26 found four more (STILL_OPEN), marked the same way: mend one, then take it to FOUND. Run with:
 
     python3 -B -m unittest discover -s tools/lab -p 'test_old_workspaces_pair_review.py' -v
 """
@@ -93,6 +94,15 @@ FOUND = {
     'the_workspace_that_serves_is_empty': sub('clean-1.txt', r'^(AFTER .* files) \d+ bytes \d+', r'\1 0 bytes 0'),
 }
 
+# What the judge does not see at ff4b0542. The evidence of r1 and r2 has none of it: read by the reviewer.
+STILL_OPEN = {
+    'the_space_of_the_old_workspace_does_not_come_back': lambda d: sub('clean-1.txt', r'^READ free_settled .*', 'READ free_settled ' + re.search(
+        r'^READ free_served (\d+)', (d / 'clean-1.txt').read_text(), re.M)[1])(d),
+    'a_removal_had_begun_in_the_refused_start': sub('held.txt', r'^(AFTER .* progress) yes', r'\1 no'),
+    'the_refused_start_took_files_away': sub('held.txt', r'^(AFTER .* files) \d+', r'\1 3'),
+    'LAST_names_another_workspace_before_a_start': sub('clean-3.txt', r'^READ last_BEFORE .*', 'READ last_BEFORE 99999999-0000-4004-8000-000000000000'),
+}
+
 
 class Evidence(unittest.TestCase):
     @classmethod
@@ -129,6 +139,21 @@ def found(edit):
 
 for _name, _edit in FOUND.items():
     setattr(Evidence, 'test_' + _name, found(_edit))
+for _name, _edit in STILL_OPEN.items():
+    setattr(Evidence, 'test_open_' + _name, unittest.expectedFailure(found(_edit)))
+
+
+class RealEvidence(unittest.TestCase):
+    """The two runs of 2026-12-26 in the repository: a change of the judge must not change what they say."""
+
+    RESULTS = HERE.parent.parent / 'docs/lab/results'
+
+    def test_r2_passes(self):
+        self.assertEqual(verdict.judge(self.RESULTS / '20261226-old-workspaces-pair-r2')[0], [])
+
+    def test_r1_fails_by_its_time_alone(self):
+        wrong = verdict.judge(self.RESULTS / '20261226-old-workspaces-pair-r1')[0]
+        self.assertEqual([re.sub(r'\d+ s', 'N s', w) for w in wrong], ['%s: the start took up to N s, over 15' % s for s in verdict.STARTS[1:]])
 
 
 class Stops(unittest.TestCase):
