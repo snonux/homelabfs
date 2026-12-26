@@ -188,7 +188,7 @@ func offeredMember(ctx context.Context, in TransactionRecovery, last, next recor
 		return storage.Snapshot{}, fmt.Errorf("%w: the offered checkpoint image is not the recovered state", fsapi.Stale)
 	}
 	got, p := in.Offered[at], in.Offered[at].Image.Position
-	if p.Volume != last.Volumes[i].Volume || p.Epoch != last.Volumes[i].Epoch {
+	if p.Volume != last.Volumes[i].Volume || p.Epoch != last.Volumes[i].Epoch || p.Generation != last.Volumes[i].Generation || p.Configuration != last.Volumes[i].Configuration {
 		return storage.Snapshot{}, fmt.Errorf("%w: an offered image that the last authority was not over", fsapi.Stale)
 	}
 	got.Image.Position.Generation, got.Image.Position.Configuration, got.Image.Position.Epoch = next.Volumes[i].Generation, next.Volumes[i].Configuration, next.Volumes[i].Epoch

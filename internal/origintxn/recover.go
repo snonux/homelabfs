@@ -469,7 +469,7 @@ func Recover(in RecoverInput) (*Recovered, error) {
 	if err := r.close(); err != nil {
 		return r, err
 	}
-	return r, r.matchesCheckpoint(in.Checkpoint)
+	return r, r.matchesCheckpoint(in.Checkpoint, chains)
 }
 
 func (c *lineage) cover(ref record.NormalRef) {
