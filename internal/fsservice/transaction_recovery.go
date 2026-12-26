@@ -128,7 +128,7 @@ const (
 func (h *TransactionHistory) replayEffects(ctx context.Context, in TransactionRecovery, effects []origintxn.Effect, mode replayMode) error {
 	for _, e := range effects {
 		if w := cmp.Or(e.Own, e.Other); w != nil { // an ordinary write of any origin is replayed alike
-			if err := h.replayOwn(ctx, in, *w); err != nil {
+			if err := h.replayOwn(ctx, in, *w, mode); err != nil {
 				return fmt.Errorf("replay the ordinary write of slot %d of origin %x: %w", w.Serial, w.Origin.Node[:4], err)
 			}
 			continue
@@ -275,15 +275,15 @@ func (h *TransactionHistory) replay(ctx context.Context, in TransactionRecovery,
 	return nil
 }
 
-// Link and rename preserve object text. The planner clones it from the prior
-// image. The wire encodes nil and empty alike, but the storage receipt binds
+// The planner copies existing text from the prior image and starts new
+// non-symlinks with nil. The wire encodes nil and empty alike, but the receipt binds
 // their distinct JSON encodings. Recover that distinction only for checking
 // the original publication. A successor projects the decoded redo as usual.
 func restorePublishedText(catalog closureCatalog, changes []storage.ObjectChange) {
 	for i := range changes {
 		after := &changes[i].After
 		before, ok := catalog.objects[after.Attr.Object]
-		if ok && before.Text == nil && len(after.Text) == 0 {
+		if len(after.Text) == 0 && (changes[i].Before == 0 || (ok && before.Text == nil)) {
 			after.Text = nil
 		}
 	}
@@ -294,7 +294,7 @@ func restorePublishedText(catalog closureCatalog, changes []storage.ObjectChange
 // granted (part 9 of the transactions, slice 3b). The image's receipt of that slot has the
 // operation, so a view over it knows the write as done. A redo that does not fit the
 // history before it is a contradiction, and nothing is built.
-func (h *TransactionHistory) replayOwn(ctx context.Context, in TransactionRecovery, w origintxn.OwnWrite) error {
+func (h *TransactionHistory) replayOwn(ctx context.Context, in TransactionRecovery, w origintxn.OwnWrite, mode replayMode) error {
 	i := slices.IndexFunc(h.images, func(s storage.Snapshot) bool { return s.Image.Volume == w.Volume })
 	if i < 0 {
 		return fmt.Errorf("%w: an own write of a volume that is no member", fsapi.Stale)
@@ -308,9 +308,13 @@ func (h *TransactionHistory) replayOwn(ctx context.Context, in TransactionRecove
 		return fsapi.NoSpace
 	}
 	position.Sequence++
-	op, err := apply.MutationOperation(ctx, newClosureCatalog(images), w.Operation, position, w.Mutation)
+	catalog := newClosureCatalog(images)
+	op, err := apply.MutationOperation(ctx, catalog, w.Operation, position, w.Mutation)
 	if err != nil {
 		return fmt.Errorf("%w: a committed own write does not fit its history: %w", fsapi.Stale, err)
+	}
+	if mode == publishedReplay {
+		restorePublishedText(catalog, op.Objects)
 	}
 	next, err := storage.Project(ctx, h.images[i], []storage.Operation{op}, in.Limits, in.MaxBytes)
 	if err != nil {

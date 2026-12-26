@@ -220,9 +220,10 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      against replay through that cut (B1). Its positions identify the checkpoint
      authority. With `Offered`, receipts bind operations projected into the
      immediate successor's epoch. With `Captured`, the settled view's receipts
-     bind the original publication. For a link or rename the live planner copied
-     absent symlink text from the previous object. The wire loses the distinction
-     between nil and empty text, so this check reconstructs it from that object.
+     bind the original publication. The live planner copies absent symlink text
+     from the previous object or starts a new file or directory with nil.
+     The wire loses the distinction between nil and empty text. This check
+     reconstructs it for transactions and ordinary writes at every origin.
      Both inputs together are refused. A later successor needs
      fresh receipts, so it also replays the prefix in its own epoch. It then
      applies the effects after the cut once, in order.
