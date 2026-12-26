@@ -1027,6 +1027,15 @@ class Watcher(Whole):
         moved(60, lambda t: dict(daemon_at(t), daemon_pid=daemon_at(t)['daemon_pid'] + 100 * (t > at)))
         self.assertVerdict(ce.FAIL, 'watcher', 'a new daemon (PID 4201')
 
+    def test_a_step_between_two_small_offsets_is_still_seen(self):
+        rows = [json.loads(x) for x in minutes().splitlines()]
+        for r in rows[40:80]:
+            r['boot_at'] += 4
+        for r in rows[80:-1]:
+            r['boot_at'] -= 3
+        self.put('watcher/minutes.jsonl', ''.join(dump(r) for r in rows))
+        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'it is -3 s from where it was at the first line')
+
     def test_lines_with_a_value_that_was_not_read_have_a_limit(self):
         """D40, as the operator set it on 2026-12-25 (review vk5, W15): null is "not read", and its line has no heartbeat.
         Such a line is excused at most once in fifty lines, all values together, and never twice in a row."""

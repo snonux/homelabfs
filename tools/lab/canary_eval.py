@@ -331,10 +331,13 @@ class Evidence:
                 boot = row.get('boot_at')
                 if not whole_number(boot):
                     continue
-                first, last = (boot, boot) if first is None else (first, last)
-                if abs(boot - last) > CLOCK:
+                # D99 detects a step between successive readings, but reports
+                # the offset from the first one for comparison with the journal.
+                if first is None:
+                    first = boot
+                elif abs(boot - last) > CLOCK:
                     self._stepped.append((str(row.get('at'))[:20], boot - first))
-                    last = boot
+                last = boot
         return self._stepped
 
     def excuse(self):
