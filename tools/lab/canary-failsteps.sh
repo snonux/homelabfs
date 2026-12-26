@@ -34,7 +34,7 @@ VMS_S=180       # one call of vms.sh; it waits about 120 s for a clean stop
 ADMIT_S=${CANARY_ADMIT_S:-900} # how long F3 waits for 13 GiB with Rocky down
 BOOT_S=${CANARY_BOOT_S:-300}   # Rocky answers again after its start
 POLL_S=${CANARY_POLL_S:-3}
-FN='' F3_NOW='' BEFORE='' PACE='' BEGAN='' ROUND_END='' NOT_AFTER='' FACTS_SAID='' FAILED_BY='' IO_ERRORS=0
+FN='' F3_NOW='' BEFORE='' PACE='' BEGAN='' ROUND_END='' NOT_AFTER='' FACTS_SAID='' FAILED_BY='' LATE_BY='' IO_ERRORS=0
 NOT_MADE='' # set while what fails is the host's or the driver's, not HomelabFS's: no record then
 declare -A L=() # the workload as canary-load.sh status said it last
 
@@ -241,6 +241,10 @@ resumed() {
 # within WHAT VALUE LOW HIGH: the plan's limit, judged here as the evaluator does later.
 within() { [ "$2" -ge "$3" ] && [ "$2" -le "$4" ] || not_good "$1 is $2, the plan has $3 to $4"; }
 
+# by_clock WHAT VALUE LOW HIGH: the same for a time taken from f3's clock. It is a
+# failure only once the clocks were compared: one that was set makes any such time (X6).
+by_clock() { [ "$2" -ge "$3" ] && [ "$2" -le "$4" ] || { LATE_BY=${LATE_BY:-"$1 is $2, the plan has $3 to $4"}; say "$FN: $1 is $2, the plan has $3 to $4"; }; }
+
 # load_check: the check after a failure, on the volume as it is mounted. A
 # check beside a round that checks says `unknown`: it is made again (part 2).
 load_check() {
@@ -294,15 +298,24 @@ clocks_same() {
 # known, or that the host kept from being made, gets none: INCONCLUSIVE, not FAIL.
 failure_made() {
 	local rc=0
+	ev_begin "$FN" || return 1
 	jline "intent $FN" || { say "STOP $FN: $E/journal does not take its line; nothing was begun"; return 1; }
 	"body_$FN" || rc=$?
 	if [ "$rc" = 0 ] && [ -n "$FAILED_BY" ]; then rc=1; fi
-	[ "$rc" != 0 ] || clocks_same || rc=4
+	# Too late by f3's clock alone: known only if no clock was set. What failed without
+	# a clock (a lost entry, an I/O error) stays a failure either way.
+	if [ "$rc" = 0 ] || { [ -z "$FAILED_BY" ] && [ -n "$LATE_BY" ]; }; then
+		if ! clocks_same; then rc=4; elif [ -n "$LATE_BY" ]; then
+			FAILED_BY=$LATE_BY
+			[ "$rc" != 0 ] || rc=1
+		fi
+	fi
 	if [ "$rc" = 0 ]; then
 		recorded true || rc=$?
 	elif { [ "$rc" != 4 ] || [ -n "$FAILED_BY" ]; } && [ -n "$BEGAN" ] && [ -z "$NOT_MADE" ]; then
 		recorded false || true
 	fi
+	ev_end "$FN" "$rc" || true
 	jline "result $FN rc=$rc" || { say "STOP $FN: $E/journal does not take its result"; return 1; }
 	return "$rc"
 }
@@ -353,7 +366,7 @@ body_F1() {
 	[ -z "$met" ] || { RD_WHY=$met not_read 'which round is the first after the kill'; return 4; }
 	resumed "$rounds" 0 "$SHORT_S" || return
 	fact writes_resumed_seconds $((ROUND_END - BEGAN))
-	within "the time until writes went on" $((ROUND_END - BEGAN)) 0 "$RESUMED_S" || true
+	by_clock "the time until writes went on" $((ROUND_END - BEGAN)) 0 "$RESUMED_S"
 	daemon_read || { not_read "the daemon after F1"; return 4; }
 	fact daemons_ended $((D_LIFE - life))
 	[ "$D_LIFE" = $((life + 1)) ] && [ "$D_PID" != "$pid" ] || not_good "not exactly one daemon ended: lifetime $life then, $D_LIFE now" || true
@@ -404,14 +417,14 @@ body_F2() {
 	[ "$(link_field LINK)" = UP ] && fact link_up true || fact link_up false
 	[[ $down =~ ^[0-9]+$ && $UP_AT =~ ^[0-9]+$ ]] || { not_read "when the link was down and up"; return 4; }
 	fact link_down_seconds $((UP_AT - down + 1))
-	within "the time without the link" $((UP_AT - down + 1)) "$LINK_DOWN_S" "$LINK_UP_S" || true
+	by_clock "the time without the link" $((UP_AT - down + 1)) "$LINK_DOWN_S" "$LINK_UP_S"
 	resumed "$rounds" 0 "$SHORT_S" || { rc=$?; fact io_errors "$IO_ERRORS"; return "$rc"; }
 	fact io_errors 0
 	# A round that was acknowledged while the link was down did not use it: nothing was cut (W5).
 	[ "$ROUND_END" -ge $((UP_AT - UP_NOTED_S)) ] || { RD_WHY="round ${L[ENDED]} was acknowledged $((UP_AT - ROUND_END)) s before the link was up" not_read 'whether the cut cut anything'; return 4; }
 	[ "$ROUND_END" -ge "$UP_AT" ] || UP_AT=$ROUND_END # through before `up` was noted
 	fact writes_resumed_seconds $((ROUND_END - UP_AT))
-	within "the time until writes went on" $((ROUND_END - UP_AT)) 0 "$RESUMED_S" || true
+	by_clock "the time until writes went on" $((ROUND_END - UP_AT)) 0 "$RESUMED_S"
 	daemon_read || { not_read "the daemon after F2"; return 4; }
 	if [ "$D_LIFE" = "$life" ] && [ "$D_PID" = "$pid" ]; then fact daemon_restarted false; else fact daemon_restarted true; not_good "the daemon restarted" || true; fi
 	load_check || return
@@ -430,7 +443,10 @@ foreign_vms() { snap_section "$1" 'vm list' | awk 'NR > 1 && NF && $1 !~ /^(rock
 # f3 could take Rocky back: swap 0, no other VM, 13 GiB with what its bhyve holds (B10).
 rocky_may_stop() {
 	local bad=0 why f vm
-	repl_idle || { say "NOT TRUE no replication runs"; bad=1; } # first: it may wait for minutes, and the rest must be new
+	# The replication first: it may wait for minutes, and the rest must be new. No wait
+	# beside a VM that is not the lab's: it does not go away meanwhile.
+	if rd f3-early '^== end$' f3_first_read && [ -n "$(foreign_vms "$RD")" ]; then :
+	elif ! repl_idle; then say "NOT TRUE no replication runs"; bad=1; fi
 	boot_read rocky-before || { say "NOT TRUE Rocky was read: $RD_WHY"; return 1; }
 	KERNEL0=$(boot_field KERNEL) BOOT0=$(boot_field BOOT)
 	[ -n "$KERNEL0" ] && [ -n "$BOOT0" ] || { say "NOT TRUE Rocky's kernel and boot were read ($RD)"; return 1; }
@@ -441,7 +457,7 @@ rocky_may_stop() {
 	only_rocky_runs "$f" || { say "NOT TRUE only Rocky runs on f3"; bad=1; }
 	vm=$(foreign_vms "$f" | paste -sd, -)
 	[ -z "$vm" ] || { say "NOT TRUE no VM that is not the lab's is on f3: $vm. Started while Rocky is down it would leave Rocky no way back (D80)"; bad=1; }
-	for why in b10_swap b10_room; do why=$("$why" "$f") || { say "NOT TRUE Rocky could be started again: $why"; bad=1; }; done
+	for why in b10_swap b10_arc b10_room; do why=$("$why" "$f") || { say "NOT TRUE Rocky could be started again: $why"; bad=1; }; done
 	return "$bad"
 }
 
@@ -517,6 +533,8 @@ rocky_leaves() {
 	cstep F3-daemon-stop '^DAEMON down$' daemon_down || return
 	# Minutes may have passed: everything is read once more right before the stop.
 	rocky_may_stop && unpinned || { not_good "Rocky may not be stopped now (above): it was NOT stopped"; return 1; }
+	# The kernel's log of this boot is the evidence's, and may be gone after the start.
+	kernel_take 1-before-F3 || { not_good "the kernel's log on Rocky was not read (above): it was NOT stopped"; return 1; }
 	jline "rocky-before boot=$BOOT0 kernel=$KERNEL0" || return 1
 	cstep rocky-stopped '^ROCKY stopped$' do_rocky_stop
 }
@@ -542,14 +560,10 @@ daemon_again() {
 }
 
 client_again() {
-	local end left
 	cstep F3-ns-up '^PASS ns-up' client ns-up --py-sha "${WANT[nfs7-client.py]}" --apply || return
 	cstep F3-mount '^PASS mount ' client mount --mnt a --profile p2 --apply || return
 	fact mounted true
-	end=$(sed -n 's/^[^ ]* watching end=\([0-9][0-9]*\)$/\1/p' "$E/journal" | tail -n 1)
-	left=$((end - 3600 - $(date +%s))) # an hour before the watcher's end is the clean end's
-	[ "$left" -ge "$PACE" ] || left=$PACE
-	cstep F3-load-start '^PASS start' load start --resume --pace "$PACE" --max-seconds "$left" --py-sha "${WANT[canary-client.py]}" --apply
+	cstep F3-load-start '^PASS start' load start --resume --pace "$PACE" --max-seconds "$(load_seconds)" --py-sha "${WANT[canary-client.py]}" --apply
 }
 
 body_F3() {
@@ -576,7 +590,7 @@ body_F3() {
 		RD_WHY="$whole s, of them $admit s for f3's memory" not_read "whether the volume alone keeps F3 within $LONG_S s"
 		return 4
 	fi
-	within "the whole of F3" "$whole" 0 "$LONG_S" || true
+	by_clock "the whole of F3" "$whole" 0 "$LONG_S"
 	good_again
 }
 
@@ -702,24 +716,25 @@ fail_end() {
 
 # --- cleanup's part on Rocky --------------------------------------------------------------------------
 
-# undo_client: a canary with a planned failure has a workload and a mount. They
-# end first: the workload after its round, one normal unmount, the namespace.
 # client_calls_ended: before the workload is stopped and unmounted, no call of this
 # run goes on on a host: a lost `mount` would mount beside it (W8 of the review).
 # Not counted: the workload itself and F2's guard, which undo_client looks for.
 client_calls_ended() {
-	named 'F[123]' || return 0
+	client_used || return 0
 	nothing_runs '/bin/canary-client\.py paced |/bin/canary-fail\.sh guard --run '
 }
 
+# undo_client: a canary with a smoke, a workload or a planned failure has mounts. They
+# end first: the workload after its round, one normal unmount, the namespace.
 undo_client() {
-	named 'F[123]' || return 0
+	client_used || return 0
 	rd link '^== end$' f3_fail link || { say "$RD_WHY"; return 1; }
 	[ "$(link_field GUARD)" = no ] || { say "the guard of F2's link still runs on f3 (at most some minutes): then cleanup again"; return 1; }
 	case $(link_field LINK) in UP | ABSENT) ;; *) cstep undo-link '^PASS up$' f3_fail up --apply || return ;; esac
 	cstep undo-load '^PASS stop' load stop --apply || return
-	rd client-status '' client status || { say "$RD_WHY"; return 1; }
-	! grep -q '^MOUNT ' "$RD" || cstep undo-umount '^PASS umount ' client umount --mnt a --apply || return
+	undo_mounts || return
+	# As far as it comes: a canary that ended early has marks and lines in it too.
+	! named load-mark || [ -f "$E/client/kernel.log" ] || kernel_home || say "the kernel's log did not come home (above)"
 	cstep undo-ns-down '^(PASS ns-down|no live holder)$' client ns-down --apply || return
 	records_home
 }
@@ -741,7 +756,7 @@ ROCKY_RUN_FILES=(client.journal client.log holder.pid holder.log)
 client_files() {
 	local r=hfs-nfs7-$RUN n names=()
 	CLIENT_LINES=()
-	named 'F[123]' || return 0
+	client_used || return 0
 	for n in "${ROCKY_RUN_FILES[@]}"; do names+=("$r/$n"); done
 	fetch rocky "${names[@]}" "$r/workload/*" || return 1
 	for n in "$E/home/rocky/$r/workload"/*; do
@@ -750,5 +765,5 @@ client_files() {
 		CLIENT_LINES+=("unlink $r/workload/${n##*/} $(home_sum rocky "$r/workload/${n##*/}")")
 	done
 	for n in "${ROCKY_RUN_FILES[@]}"; do CLIENT_LINES+=("unlink $r/$n $(home_sum rocky "$r/$n")"); done
-	CLIENT_LINES+=("rmdir $r/workload" "rmdir $r/mnt-a")
+	CLIENT_LINES+=("rmdir $r/workload" "rmdir $r/mnt-b" "rmdir $r/mnt-a")
 }

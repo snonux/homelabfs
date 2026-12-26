@@ -58,7 +58,7 @@ make() {
 	ifconfig "$PAIR" name hfsnfs7h >/dev/null && ifconfig "${PAIR%a}b" name hfsnfs7j >/dev/null || refuse 'no names'
 	PAIR=hfsnfs7h
 	jail -c name=hfsnfs7 path="$DIR" vnet persist && JAILED=1 || refuse 'no jail'
-	ifconfig vm-hfsnfs addm hfsnfs7h inet 192.0.2.1/30 up && ifconfig hfsnfs7h up && ifconfig hfsnfs7j vnet hfsnfs7 &&
+	ifconfig vm-hfsnfs addm hfsnfs7h && ifconfig vm-hfsnfs inet 192.0.2.1/30 up && ifconfig hfsnfs7h up && ifconfig hfsnfs7j vnet hfsnfs7 &&
 		ifconfig -j hfsnfs7 hfsnfs7j inet 192.0.2.2/30 up || refuse 'no network'
 }
 
