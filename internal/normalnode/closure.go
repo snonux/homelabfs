@@ -200,7 +200,7 @@ func (s *roleState) stream(ctx context.Context, a record.NormalAuthority, c *clo
 	if err = s.takeGate(c); err != nil {
 		return err
 	}
-	if c.runs != nil {
+	if c.runs != nil || s.cfg.reserveSnapshots {
 		if err = s.reserve(ctx, a, c); err != nil {
 			return err
 		}

@@ -82,6 +82,9 @@ type RoleConfig struct {
 	boundRoomWait  bool
 	isolateRetries bool // ClientOptions.IsolateDispatchRetries
 	barriers       bool // ClientOptions.Barriers
+	// reserveSnapshots counts room for a complete set in A's stream
+	// before the gated producer can receive a capture request.
+	reserveSnapshots bool
 	// room is the write floor of the client path, or nil.
 	room *diskRoom
 	// holds lets A's memory role release published slots (client_release.go); only
