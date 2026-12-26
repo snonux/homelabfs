@@ -22,7 +22,7 @@ func TestReviewMixedRetainedBoundaries(t *testing.T) {
 	}
 	var full, empty closure.Stream
 	for _, s := range v.Streams {
-		if s.Through() > full.Through() {
+		if full.Anchor == 0 || s.Through() > full.Through() {
 			full = s
 		}
 		if s.Through() == 0 {
