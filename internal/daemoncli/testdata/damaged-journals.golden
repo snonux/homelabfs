@@ -309,6 +309,11 @@ nfs-serve with the key: all segments are gone
     workspace: STOPPED(0) data(5) journal(3) progress(0)
     workspace: STOPPED(0) data(5) journal(3) progress(0)
     workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: the journal's root is gone
+  refused: lstat BASE/volume/source: no such file or directory
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
 nfs-serve with the key: closed segment is short
   refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: closed/interior truncation or interrupted OPEN in segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000001-00000000000000000151.hfj
   log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal stream corruption: closed/interior truncation or interrupted OPEN in segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000001-00000000000000000151.hfj"
@@ -976,6 +981,11 @@ nfs-serve: all segments are gone
     workspace: STOPPED(0) data(5) journal(3) progress(0)
     workspace: STOPPED(0) data(5) journal(3) progress(0)
     workspace: data(0) journal(0) progress(0)
+nfs-serve: the journal's root is gone
+  refused: lstat BASE/volume/source: no such file or directory
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
 nfs-serve: closed segment is short
   refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: closed/interior truncation or interrupted OPEN in segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000001-00000000000000000151.hfj
     00000000000000000001-00000000000000000151.hfj 1033787 bytes, as before
@@ -1371,6 +1381,10 @@ nfs-serve with trim: all segments are gone
   refused: recover genesis into retained workspace BASE/volume/workspaces/ID: INVALID
     REUSE
     workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: the journal's root is gone
+  refused: lstat BASE/volume/source: no such file or directory
+    REUSE
+    workspace: data(5) journal(3) progress(0)
 nfs-serve with trim: closed segment is short
   refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: closed/interior truncation or interrupted OPEN in segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000001-00000000000000000151.hfj
     00000000000000000001-00000000000000000151.hfj 1033787 bytes, as before
@@ -1750,6 +1764,10 @@ nfs-serve after a trim: second segment is gone
     workspace: data(5) journal(3) progress(0)
 nfs-serve after a trim: all segments are gone
   refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: storage: kept store not reused: the journal starts at 0, after neither the floor 109 nor the next floor 109 of the kept checkpoint: stale index
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: the journal's root is gone
+  refused: lstat BASE/volume/source: no such file or directory
     REUSE
     workspace: data(5) journal(3) progress(0)
 nfs-serve after a trim: closed segment is short

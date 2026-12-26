@@ -203,6 +203,10 @@ var orders = []damage{
 			j.must(os.Remove(name))
 		}
 	}),
+	harm("the journal's root is gone", func(j journalFiles) {
+		source, _, _ := strings.Cut(j.dir, "/source/")
+		j.must(os.Rename(source+"/source", source+"/aside"))
+	}),
 	harm("closed segment is short", func(j journalFiles) { j.cut(j.closed[0], 7) }),
 	harm("bytes after a SEAL", func(j journalFiles) { j.add(j.closed[0], []byte("x")) }),
 	harm("a frame after a SEAL", func(j journalFiles) { j.add(j.closed[0], j.frames(j.open)[1]) }),
@@ -313,6 +317,9 @@ func leftOnDisk(t *testing.T, c Config, before map[string][]byte) string {
 	t.Helper()
 	var b strings.Builder
 	err := filepath.WalkDir(sourcePath(c), func(name string, d fs.DirEntry, err error) error {
+		if name == sourcePath(c) && errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil || d.IsDir() {
 			return err
 		}
