@@ -191,7 +191,7 @@ class Laptop(Rig):
     """24 hours on the laptop pair, and a laptop that did not run through."""
 
     def test_the_day(self):
-        self.env['REHEARSE_HOUR_S'] = '150'  # so T0 + 24 h is the end of the played plan's one hour; F2 and F3 wait their 900 s
+        self.env['REHEARSE_HOUR_S'] = '40'  # F1 at 840 s: F2 and F3 wait their 900 s, and F3 needs 2700 s before the played plan's two hours end
         self.of_run('r924')
         f = self.repo / 'docs/lab/canary-values.json'
         f.write_text(json.dumps(dict(json.loads(f.read_text()), pace_seconds=300)))
