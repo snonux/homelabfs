@@ -316,6 +316,7 @@ func (p *originRestart) Intent(context.Context, record.UUID, recovery.Phase) err
 func (s *Sequencer) restartLedger(old record.Launch) recovery.Ledger {
 	f := s.ledgerFacts(old.Node)
 	l := recovery.Ledger{Authority: s.w.Authority, Old: old, Continuous: true}
+	l.RetainedFrames = make(map[record.NormalRef][]byte)
 	mine := map[record.NormalRef]bool{}
 	for _, ref := range f.order {
 		g := f.grants[ref]
@@ -333,6 +334,7 @@ func (s *Sequencer) restartLedger(old record.Launch) recovery.Ledger {
 		}
 		if mine[a.m.Grant] {
 			l.Retained = append(l.Retained, a.ref)
+			l.RetainedFrames[a.ref] = a.raw
 		}
 	}
 	return l
@@ -351,6 +353,7 @@ type ledgerFacts struct {
 type ledgerAcceptance struct {
 	ref record.NormalRef
 	m   record.MemoryAcceptance
+	raw []byte
 }
 
 func (s *Sequencer) ledgerFacts(node record.UUID) ledgerFacts {
@@ -363,7 +366,7 @@ func (s *Sequencer) ledgerFacts(node record.UUID) ledgerFacts {
 		ref := s.Ledger.refs[i]
 		switch p := r.Payload.(type) {
 		case record.MemoryAcceptance:
-			f.accs = append(f.accs, ledgerAcceptance{ref, p})
+			f.accs = append(f.accs, ledgerAcceptance{ref, p, raw})
 		case record.SlotSelection:
 			f.selected[p.Grant] = true
 		case record.NormalGrant:

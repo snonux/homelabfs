@@ -239,6 +239,7 @@ func (w *world) accept(c *claim, phase uint8, target record.NormalRef, through u
 // ledger is A's continuous ledger view of one old O lifetime.
 func (w *world) ledger(old record.Launch) recovery.Ledger {
 	l := recovery.Ledger{Authority: w.authority, Old: old, Continuous: true}
+	l.RetainedFrames = make(map[record.NormalRef][]byte)
 	for _, a := range w.accepted {
 		l.Assertions = append(l.Assertions, segment.AcceptanceAssertion(a.payload))
 	}
@@ -260,6 +261,7 @@ func (w *world) ledger(old record.Launch) recovery.Ledger {
 	for _, a := range w.accepted {
 		if a.to == old && mine[a.payload.Grant] {
 			l.Retained = append(l.Retained, a.ref)
+			l.RetainedFrames[a.ref] = w.aFrames[a.ref]
 		}
 	}
 	return l
