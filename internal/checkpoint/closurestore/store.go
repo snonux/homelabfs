@@ -224,10 +224,7 @@ func (s *Store) look(ctx context.Context) (m record.ClosureCheckpoint, raw []byt
 		if err = s.pointerLost(ctx); errors.Is(err, fs.ErrNotExist) {
 			err = nil // no directory either
 		}
-		if err != nil {
-			return m, nil, fmt.Errorf("CURRENT: %w", err)
-		}
-		return m, nil, err
+		p = pointer{}
 	}
 	if err != nil {
 		return m, nil, fmt.Errorf("CURRENT: %w", err)
