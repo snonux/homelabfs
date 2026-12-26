@@ -1,11 +1,13 @@
 package normalnode
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/origintxn"
+	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -142,4 +144,82 @@ func TestARetriedWriteOfAnotherOriginIsNotDoneASecondTimeByTheSuccessor(t *testi
 	if len(got) != 2 || got[0].Operation != q.Operation || got[1].Operation == q.Operation || got[0].Authority == got[1].Authority || !got[0].Commit || !got[1].Commit {
 		t.Fatalf("behind the retry the journals have %+v", got)
 	}
+}
+
+// shownByA is the image of the first volume that A's view shows now, settled.
+func (w *powerWorld) shownByA() storage.Image {
+	w.t.Helper()
+	view := w.closure().view
+	at := view.Frontiers().Visible
+	if at == nil {
+		w.t.Fatal("A's view shows nothing")
+	}
+	state, err := view.CheckpointState(w.t.Context(), *at)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return storage.CopyImage(state.Versions[0].Images[0].Image)
+}
+
+// The view that the successor begins with is, bit by bit, what the old A showed last:
+// objects, entries, pins, retired descriptors, payloads and every other field, and the
+// receipts with their sequences and operations, after writes of C before, between and
+// behind a transaction. Only the position's epoch and with it the receipts' digests are
+// the successor's own. A's power goes behind the last answer; B's too.
+func TestTheSuccessorsViewIsWhatTheOldAShowed(t *testing.T) {
+	w := newPowerWorld(t, 582, vfs.Lose)
+	if !w.begin() {
+		t.Fatal("dark")
+	}
+	for i, name := range []string{"three", "", "four", "five"} {
+		if name == "" {
+			if !w.work(1) {
+				t.Fatal("no transaction")
+			}
+			continue
+		}
+		if _, effect := w.toldC(w.asksOfC(name)); !effect {
+			t.Fatalf("C's client was not answered for write %d", i)
+		}
+	}
+	old := w.shownByA()
+	w.cut(true)
+	start, err := w.recoverOthers()
+	if err != nil {
+		t.Fatalf("the successor: %v", err)
+	}
+	sameImage(t, storage.CopyImage(start.history.Images()[0].Image), old, 4)
+}
+
+// sameImage holds got, the image a successor begins with, against old, what the old A
+// showed. A receipt's digest is that of its operation with its position, and the successor
+// replays each at its own epoch: sequence and operation are compared, the digest is the
+// successor's own. Everything else is the same bit by bit.
+func sameImage(t *testing.T, got, old storage.Image, receipts int) {
+	t.Helper()
+	if got.Position.Sequence != old.Position.Sequence || got.Position.Epoch <= old.Position.Epoch {
+		t.Fatalf("the successor's image is at %+v, the old A's at %+v", got.Position, old.Position)
+	}
+	if len(got.Receipts) != len(old.Receipts) || len(got.Receipts) != receipts {
+		t.Fatalf("%d receipts, the old A had %d", len(got.Receipts), len(old.Receipts))
+	}
+	for i := range got.Receipts {
+		if got.Receipts[i].Sequence != old.Receipts[i].Sequence || got.Receipts[i].ID != old.Receipts[i].ID {
+			t.Fatalf("receipt %d is %+v, the old A's %+v", i, got.Receipts[i], old.Receipts[i])
+		}
+	}
+	got.Position, got.Receipts = old.Position, old.Receipts
+	if reflect.DeepEqual(got, old) {
+		return
+	}
+	for name, same := range map[string]bool{
+		"objects": reflect.DeepEqual(got.Objects, old.Objects), "entries": reflect.DeepEqual(got.Entries, old.Entries),
+		"pins": reflect.DeepEqual(got.Pins, old.Pins), "retired": reflect.DeepEqual(got.Retired, old.Retired),
+		"payloads": reflect.DeepEqual(got.Payloads, old.Payloads),
+	} {
+		if !same {
+			t.Errorf("the %s differ", name)
+		}
+	}
+	t.Fatal("the successor's image is not what the old A showed")
 }
