@@ -45,7 +45,7 @@
 - [docs/design/Storage-core-S6b-plan.md](design/Storage-core-S6b-plan.md) (S): Plan for m65 (storage step S6b): torn-block exception with a durable per-epoch L0, kill points, crash cases, probes on paper.
   - [docs/design/Storage-core-S6b-plan/](design/Storage-core-S6b-plan/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/design/Storage-crash-harness.md](design/Storage-crash-harness.md) (M): Storage crash harness (a65): SIGKILL at named points, reopen oracle, hook x outcome table, findings F1/F2, inventory of files outside the journal (g65), storage reuse cases (k55 S5).
-- [docs/design/Restart-after-kill.md](design/Restart-after-kill.md) (M): Design (mc5, off by default, not run on the lab): when the guest waits, not gets IO, after its daemon was killed; one restart, exclusivity.
+- [docs/design/Restart-after-kill.md](design/Restart-after-kill.md) (M): Design (mc5, off by default): when the guest waits, not gets IO, after its daemon was killed; one restart.
 - [docs/design/Core-client-io.md](design/Core-client-io.md) (L): Design (9d5): client writes and reads through the distributed core in the daemon: the rule, missing glue, fail-closed answers, slices, refusals.
 - [docs/design/Core-client-ledger.md](design/Core-client-ledger.md) (S): 9d5 slice 6c3 (built, off by default): A's permanent ledger of operation IDs and objects, what it costs, and what the next authority must take over; last, a proposal on links and the largest write.
 - [docs/design/Core-client-release.md](design/Core-client-release.md) (M): 9d5 slice 6c2 (built, off by default): when A's memory role forgets a published slot, and what it still answers about it.
@@ -154,7 +154,7 @@
 - [docs/lab/Fence-exercise.md](lab/Fence-exercise.md) (S): Isolated fence exercise (s15): f3 helper, enrolment, dry run, bounded ACPI stop, negative cases.
 - [docs/lab/Guest-vm-window.md](lab/Guest-vm-window.md) (L): Run sheet of the guest_vm window (qc5, passed): the open conditions for guestVMReleased, STOP rules, by-hand checks.
 - [docs/lab/Old-workspaces-pair.md](lab/Old-workspaces-pair.md) (S): Run sheet for remove_old_workspaces on a local pair of VMs with ZFS (fl5, D6): order, PASS rules (not run).
-- [docs/lab/Restart-pair.md](lab/Restart-pair.md) (M): Run sheet for one restart after a kill (mc5, M1 to M8) on a local pair of VMs (not run).
+- [docs/lab/Restart-pair.md](lab/Restart-pair.md) (M): Run sheet for one restart after a kill (mc5) on a local pair of VMs.
 - [docs/lab/Fence-exercise-sheet.md](lab/Fence-exercise-sheet.md) (M): Run sheet of the fence exercise (7b5, passed): steps, STOP rules, rollback, f3-only facts, store test on ZFS.
 - [docs/lab/Power-cut-trim-window.md](lab/Power-cut-trim-window.md) (M): Run sheet of the window before the trim key is set (rc5): cuts of the real daemon with it (not run on the lab).
 - [docs/lab/Power-cut-room.md](lab/Power-cut-room.md) (S): Power-cut runs: room on f3 and in the guest, and removing the datasets of older runs (`--clean`).
