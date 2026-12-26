@@ -115,12 +115,21 @@ func (r remoteReads) Serve(ctx context.Context, request record.NormalControl) (r
 	}
 	q.AtLeast = c.newest(request.Header.Authority) // of every call of this node
 	request.Payload = q
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
-	defer cancel()
+	if ctx.Err() != nil {
+		return record.NormalControl{}, fsapi.Unavailable
+	}
 	ctx, call := c.replies.add(ctx, q.Read, request.Header)
 	err := c.current(request.Header)
 	if err == nil {
-		err = c.carrier.Control(sending(ctx), request.Header.Receiver, request)
+		// An early reply wakes this page's waiter. Keep its send alive,
+		// but never give a later page more time than the entire read.
+		send := sending(ctx)
+		if deadline, ok := ctx.Deadline(); ok {
+			var cancel context.CancelFunc
+			send, cancel = context.WithDeadline(send, deadline)
+			defer cancel()
+		}
+		err = c.carrier.Control(send, request.Header.Receiver, request)
 	}
 	if err == nil {
 		<-ctx.Done()

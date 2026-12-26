@@ -376,6 +376,11 @@ type ReadRequest struct {
 	AtLeast            *SelectedRef
 }
 
+// DirectoryPageFlag in a READDIR cookie requests directory attributes,
+// the serving generation and entry kinds. Older servers refuse any nonzero
+// cookie. Every entry cookie in a page carries the same flag.
+const DirectoryPageFlag uint64 = 1 << 63
+
 // ReadEntry is one directory entry of a READDIR reply.
 type ReadEntry struct {
 	Name          string `wire:"name"`

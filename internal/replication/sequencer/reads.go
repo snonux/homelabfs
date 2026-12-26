@@ -47,6 +47,7 @@ var (
 // ReadView captures A's committed visible cut. *logicalview.Store implements it.
 type ReadView interface {
 	Begin(context.Context) (*logicalview.Observation, error)
+	Generation() fsapi.UUID
 }
 
 // Observer authorizes and reads one committed observation with the
@@ -342,27 +343,98 @@ func (s *ReadServer) attr(ctx context.Context, o *logicalview.Observation, cred 
 }
 
 func metadata(o storage.Object) record.Metadata {
-	a := o.Attr
-	return record.Metadata{Revision: a.Revision, Type: uint8(a.Kind), UID: a.UID, GID: a.GID, Mode: a.Mode, Size: uint64(a.Size), Nlink: a.Nlink,
-		Atime: a.Atime, Mtime: a.Mtime, Ctime: a.Ctime, SymlinkText: slices.Clone(o.Text)}
+	return metadataOf(o.Attr, o.Text)
 }
 
-// readdir answers the first page only. Cookies are 1-based positions in raw
-// name order at this cut; a continuation cookie would need a cut-independent
-// cookie, which the protocol does not define yet, so it is Unsupported.
+func metadataOf(a fsapi.Attr, text []byte) record.Metadata {
+	return record.Metadata{Revision: a.Revision, Type: uint8(a.Kind), UID: a.UID, GID: a.GID, Mode: a.Mode, Size: uint64(a.Size), Nlink: a.Nlink,
+		Atime: a.Atime, Mtime: a.Mtime, Ctime: a.Ctime, SymlinkText: slices.Clone(text)}
+}
+
+// The original READDIR serves one page and refuses continuation. A client
+// that asks for a bound page sets the cookie flag even on the first request.
 func (s *ReadServer) readdir(ctx context.Context, o *logicalview.Observation, cred fsapi.Cred, q record.ReadRequest, p *record.ReadReply) error {
-	if q.Cookie != 0 {
+	page := q.Cookie&record.DirectoryPageFlag != 0
+	if !page && q.Cookie != 0 {
 		return fsapi.Unsupported
 	}
-	r, err := s.config.Observer.Observe(ctx, o, cred, fsapi.Command{Operation: fsapi.Readdir, Mount: q.Volume, Object: q.Object, Limit: maxReadEntries})
+	gen := s.config.View.Generation()
+	var after string
+	var rev uint64
+	if page {
+		var err error
+		after, rev, err = s.readdirStart(ctx, o, cred, q, gen)
+		if err != nil {
+			return err
+		}
+	}
+	r, err := s.observeDir(ctx, o, cred, q, after, maxReadEntries, rev, gen)
 	if err != nil {
 		return err
 	}
+	if page {
+		if r.Attr == nil || r.Attr.Kind != fsapi.Directory || r.DirectoryRevision != rev || r.Attr.Revision != rev {
+			return fsapi.IO
+		}
+		m := metadataOf(*r.Attr, nil)
+		p.Attr = &m
+		p.Data = append(p.Data, gen[:]...)
+	}
 	for i, e := range r.Entries {
-		p.Entries = append(p.Entries, record.ReadEntry{Name: e.Name, Object: e.Object, EntryRevision: e.Revision, Cookie: uint64(i + 1)})
+		if e.Revision == 0 || e.Kind < fsapi.Regular || e.Kind > fsapi.Symlink || e.Object.Home != q.Volume {
+			return fsapi.IO
+		}
+		p.Entries = append(p.Entries, record.ReadEntry{Name: e.Name, Object: e.Object, EntryRevision: e.Revision, Cookie: q.Cookie + uint64(i+1)})
+		if page {
+			p.Data = append(p.Data, uint8(e.Kind))
+		}
 	}
 	p.EOF = len(r.Entries) < maxReadEntries
 	return nil
+}
+
+// readdirStart finds the directory revision and exclusive name cursor at
+// this cut. A position past the last name is invalid.
+func (s *ReadServer) readdirStart(ctx context.Context, o *logicalview.Observation, cred fsapi.Cred, q record.ReadRequest, gen fsapi.UUID) (string, uint64, error) {
+	r, err := s.config.Observer.Observe(ctx, o, cred, fsapi.Command{Operation: fsapi.Getattr, Mount: q.Volume, Object: q.Object})
+	if err != nil {
+		return "", 0, err
+	}
+	if r.Attr == nil || r.Attr.Kind != fsapi.Directory || r.Attr.Revision == 0 {
+		return "", 0, fsapi.NotDirectory
+	}
+	rev := r.Attr.Revision
+	after, err := s.readdirAfter(ctx, o, cred, q, rev, gen)
+	return after, rev, err
+}
+
+func (s *ReadServer) observeDir(ctx context.Context, o *logicalview.Observation, cred fsapi.Cred, q record.ReadRequest, after string, limit int, rev uint64, gen fsapi.UUID) (fsapi.Result, error) {
+	c := fsapi.Command{Operation: fsapi.Readdir, Mount: q.Volume, Object: q.Object, After: after, Limit: limit}
+	if after != "" {
+		c.DirectoryRevision, c.Generation = rev, gen
+	}
+	return s.config.Observer.Observe(ctx, o, cred, c)
+}
+
+// readdirAfter maps a continuation cookie to the exclusive name cursor.
+func (s *ReadServer) readdirAfter(ctx context.Context, o *logicalview.Observation, cred fsapi.Cred, q record.ReadRequest, rev uint64, gen fsapi.UUID) (string, error) {
+	after, left := "", q.Cookie&^record.DirectoryPageFlag
+	for left > 0 {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		n := int(min(left, uint64(maxReadEntries)))
+		r, err := s.observeDir(ctx, o, cred, q, after, n, rev, gen)
+		if err != nil {
+			return "", err
+		}
+		if len(r.Entries) != n || r.Entries[n-1].Name <= after {
+			return "", fsapi.Invalid
+		}
+		left -= uint64(len(r.Entries))
+		after = r.Entries[len(r.Entries)-1].Name
+	}
+	return after, nil
 }
 
 // read authorizes a read-only open, reads and releases the handle inside the

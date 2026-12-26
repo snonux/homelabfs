@@ -26,9 +26,11 @@
 //     refused.
 //
 // Everything else fails closed: an unknown operation or document class, a
-// read outside the first cut (handles, READDIR continuation, a required
-// source cut, another mount), and a read on A itself (A reads locally). A
-// READ_REPLY code outside fsapi's Errno set fails Unavailable.
+// read outside the first cut (handles, a required source cut, another
+// mount), and a read on A itself (A reads locally). A READ_REPLY code
+// outside fsapi's Errno set fails Unavailable. READDIR returns kind and
+// revision of every entry and continues past A's page while the directory
+// revision is unchanged.
 //
 // Fidelity gaps to close before this serves a mounted frontend (README,
 // "Open for R11"). Task x25 carries them: the node wiring constructs the
@@ -38,9 +40,6 @@
 //   - fsapi.Read is a handle read, and fsservice answers Handle 0 with Stale.
 //     The adapter routes only handle-less reads, so a wired kernel READ (which
 //     always carries a handle) would be refused Unsupported.
-//   - READDIR results carry neither DirectoryRevision nor the listed
-//     directory's Attr, which the zp4 (R26-1) page contract requires
-//     (fsservice/observation.go).
 package allorigin
 
 import (
@@ -80,20 +79,21 @@ var (
 )
 
 // Config binds the adapter to the installed authority, this node's launch and
-// session, one closure volume and the namespace view its reads name. Domains
-// lists the mounted cache domains this node serves; it must be empty (G-08).
-// NewID returns a fresh READ_REQUEST identity.
+// session, one closure volume, the volume generation and the namespace view
+// its reads name. Domains lists the mounted cache domains this node serves;
+// it must be empty (G-08). NewID returns a fresh READ_REQUEST identity.
 type Config struct {
-	Enabled   bool
-	Authority record.NormalAuthority
-	Launch    record.Launch
-	Session   record.UUID
-	Volume    record.UUID
-	View      record.UUID
-	Domains   []logicalview.Domain
-	Origin    Origin
-	Reads     Reads
-	NewID     func() record.UUID
+	Enabled    bool
+	Authority  record.NormalAuthority
+	Launch     record.Launch
+	Session    record.UUID
+	Volume     record.UUID
+	Generation record.UUID
+	View       record.UUID
+	Domains    []logicalview.Domain
+	Origin     Origin
+	Reads      Reads
+	NewID      func() record.UUID
 }
 
 // Adapter routes one node's admitted commands and reads. It holds no
@@ -115,11 +115,11 @@ func New(c Config) (*Adapter, error) {
 		return nil, reject(fsapi.Unsupported, "mounted cache domains wait for G-08; only empty domains are supported")
 	case c.Origin == nil || c.Reads == nil || c.NewID == nil:
 		return nil, reject(fsapi.Invalid, "incomplete adapter configuration")
-	case !c.Volume.Valid() || !c.View.Valid() || !c.Session.Valid() || !c.Launch.Node.Valid() || !c.Launch.Incarnation.Valid():
+	case !c.Volume.Valid() || !c.Generation.Valid() || !c.View.Valid() || !c.Session.Valid() || !c.Launch.Node.Valid() || !c.Launch.Incarnation.Valid():
 		return nil, reject(fsapi.Invalid, "incomplete adapter configuration")
 	case !slices.Contains(c.Authority.Admitted, c.Launch.Node):
 		return nil, reject(fsapi.Permission, "launch is not an admitted origin")
-	case !slices.ContainsFunc(c.Authority.Volumes, func(v record.NormalVolume) bool { return v.Volume == c.Volume }):
+	case !slices.ContainsFunc(c.Authority.Volumes, func(v record.NormalVolume) bool { return v.Volume == c.Volume && v.Generation == c.Generation }):
 		return nil, reject(fsapi.Invalid, "volume outside the closure")
 	}
 	hash, err := record.NormalAuthorityHash(c.Authority)

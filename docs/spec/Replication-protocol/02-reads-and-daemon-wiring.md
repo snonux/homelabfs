@@ -69,7 +69,7 @@ yet submitted by a buffered guest require the verified frontend drain contract.
 is off by default (its `Config.Enabled` is false; only the client path of the
 off-by-default key `all_origin_client_io` builds one, for its reads). It
 routes admitted internal (class 2) requests to the origin state machine and a
-non-owner's LOOKUP, GETATTR, READDIR (first page), READ (by object, no handle)
+non-owner's LOOKUP, GETATTR, READDIR, READ (by object, no handle)
 and READLINK to A's READ_REQUEST server, passing the newest cut it has seen as
 `AtLeast` and refusing a reply that does not answer the request. Three open
 owner items were settled on 2026-12-15 under Paul's standing rule ("always
@@ -98,8 +98,11 @@ assume the default": the safest default, smallest scope, feature deferred):
 
 Everything else fails closed: unknown operations and document classes, a read
 on A itself (A reads locally), another mount, a handle, a required source cut,
-READDIR continuation, and a directory larger than A's first page or the
-caller's limit.
+and a READDIR whose directory revision or serving generation changes. The
+adapter asks for a page with bit 63 of the cookie set. It lists each entry's
+kind and revision, continuing past A's page of 1024 until it fills the caller's
+limit or reaches EOF. It discards the whole result on a refusal or a change
+of serving generation or directory revision between replies.
 
 ### Daemon wiring (R11, first slice)
 
@@ -379,8 +382,7 @@ BARRIER routing in the node (CANCEL is routed only with
 `all_origin_client_io`), an O = A loopback, replacing an
 installed authority (R17/R19), G-13 option (b), the G-09 request mapping
 (in part there with `all_origin_client_io`, see G-09 above),
-and the adapter's fidelity gaps (handle reads, READDIR
-`DirectoryRevision` and directory `Attr`), which are carried: the wiring
+and the adapter's fidelity gap of handle reads, which is carried: the wiring
 does not route a mounted frontend through the adapter yet.
 
 ### An origin after its session (1d5)

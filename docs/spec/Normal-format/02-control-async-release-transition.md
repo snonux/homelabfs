@@ -109,9 +109,17 @@ tag 11 `FormationVote` after them, bb5 tags 12 and 13, 9d5 tag 14; tags 1–10 a
   `EOF` empty. `Entries` cookies strictly increase. The reply carries no read
   kind, so `CheckReadReply(request, reply)` checks the rest against the exact
   request: the same `Read`, opposite headers, `Cut` no older than `AtLeast`, and
-  on success LOOKUP `Object`+`Attr`; GETATTR `Attr`; READDIR `Entries`/`EOF`
-  with every cookie after the request cookie; READ `Data` no longer than
-  `Length` and `EOF`; ACCESS nothing; READLINK nonempty `Data`.
+  on success LOOKUP returns `Object` and `Attr`, GETATTR returns `Attr`,
+  READ returns at most `Length` bytes of `Data` and `EOF`, ACCESS returns
+  nothing and READLINK returns nonempty `Data`.
+- Ordinary READDIR returns `Entries` and `EOF` with every cookie after the
+  request cookie. Setting bit 63 of the READDIR cookie explicitly requests
+  a page with directory `Attr`. The low 63 bits count names already passed
+  in raw name order, starting at zero. Each entry increments the cookie by
+  one, preserving bit 63. Only the last page may be empty. `Data` carries
+  the serving generation (16 UUID bytes) followed by one byte per entry in
+  order (regular 1, directory 2, symlink 3). The layout of tags 9 and 10
+  stays unchanged. Earlier servers refuse nonzero cookies with `Unsupported`.
 
 These checks are representation only. They prove no installed authority, no
 authenticated session, no READY state and no sync.

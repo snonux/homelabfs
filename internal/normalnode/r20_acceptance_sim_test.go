@@ -134,7 +134,7 @@ func (x *r20) adapt(i int, session fsapi.UUID) {
 	var ids atomic.Uint64
 	x.reads[i] = &cutReads{inner: w.nodes[roleA].r.Reads()}
 	x.origins[i] = o
-	x.adapters[i], err = allorigin.New(allorigin.Config{Enabled: true, Authority: w.authority, Launch: w.nodes[i].launch, Session: session, Volume: x.volume, View: w.view,
+	x.adapters[i], err = allorigin.New(allorigin.Config{Enabled: true, Authority: w.authority, Launch: w.nodes[i].launch, Session: session, Volume: x.volume, Generation: w.authority.Volumes[0].Generation, View: w.view,
 		Origin: o, Reads: x.reads[i], NewID: func() record.UUID { return sim.UUID(w.seed, fmt.Sprintf("read/%d/%d", i, ids.Add(1))) }})
 	if err != nil {
 		w.t.Fatal(err)

@@ -200,6 +200,9 @@ func (c *Client) claim(call clientCall, stream record.OriginStream, seen *namedO
 func (c *Client) read(call clientCall) fsapi.Result { return c.readUntil(c.ctx, call) }
 
 func (c *Client) readUntil(ctx context.Context, call clientCall) fsapi.Result {
+	// All pages of one directory call share one deadline.
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
 	a, _, err := c.repl.clientAuthority()
 	if err != nil {
 		return failed(err)
@@ -213,7 +216,7 @@ func (c *Client) readUntil(ctx context.Context, call clientCall) fsapi.Result {
 		return id
 	}
 	adapter, err := allorigin.New(allorigin.Config{Enabled: true, Authority: a, Launch: header.Sender, Session: header.Session,
-		Volume: a.Volumes[0].Volume, View: c.view, Origin: o, Reads: remoteReads{c}, NewID: newID})
+		Volume: a.Volumes[0].Volume, Generation: a.Volumes[0].Generation, View: c.view, Origin: o, Reads: remoteReads{c}, NewID: newID})
 	if err != nil {
 		return failed(err)
 	}
