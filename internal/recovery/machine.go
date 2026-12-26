@@ -110,15 +110,19 @@ type Config struct {
 	// ListStreams replaces Streams when inventory requires the old disk.
 	// Call it at each LOCAL_VERIFY, after exclusion, never at construction.
 	ListStreams func(context.Context) ([]record.OriginStream, error)
-	Admitted    []record.UUID
-	Hints       Hints
-	Observed    func() record.Time
-	Excluder    Excluder
-	Discovery   Discovery
-	Disk        Disk
-	Sequencer   Sequencer
-	Frontend    Frontend
-	Store       Store
+	// SaveExclusion, when set, durably records the current canonical
+	// attestation before each LOCAL_VERIFY inventory or scan. A retry
+	// supplies the same bytes. New confirmations can change the hash.
+	SaveExclusion func(context.Context, record.Hash, []byte) error
+	Admitted      []record.UUID
+	Hints         Hints
+	Observed      func() record.Time
+	Excluder      Excluder
+	Discovery     Discovery
+	Disk          Disk
+	Sequencer     Sequencer
+	Frontend      Frontend
+	Store         Store
 }
 
 // Machine is the restart state machine of one closure. It is a pure,
