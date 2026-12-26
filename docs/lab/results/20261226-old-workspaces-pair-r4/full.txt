@@ -1,0 +1,54 @@
+READ run old-pair-20261226-r4
+READ dataset hfsdata0/hfs-old-pair-20261226-r4
+READ step_began 1798274089
+READ boot 1798273971
+CPU 1798274090 pid 1570 age 25 time 0:03.22 ticks 559 0 1463 62 27910 free 113441792
+CPU 1798274091 pid 1570 age 26 time 0:03.22 ticks 559 0 1463 62 28166 free 113441792
+CPU 1798274092 pid 1570 age 28 time 0:03.22 ticks 560 0 1463 62 28421 free 113441792
+CPU 1798274094 pid 1570 age 29 time 0:03.22 ticks 561 0 1463 62 28676 free 113441792
+CPU 1798274095 pid 1570 age 30 time 0:03.22 ticks 562 0 1463 62 28931 free 113440768
+CPU 1798274096 pid 1570 age 31 time 0:03.22 ticks 564 0 1463 62 29187 free 113440768
+CPU 1798274097 pid 1570 age 32 time 0:03.22 ticks 564 0 1464 62 29442 free 113440768
+CPU 1798274098 pid 1570 age 33 time 0:03.22 ticks 565 0 1465 62 29696 free 113440768
+CPU 1798274099 pid 1570 age 34 time 0:03.22 ticks 567 0 1466 62 29950 free 113440768
+CPU 1798274100 pid 1570 age 35 time 0:03.22 ticks 569 0 1466 62 30205 free 113440768
+CPU 1798274101 pid 1570 age 36 time 0:03.22 ticks 569 0 1467 62 30460 free 113440768
+CPU 1798274102 pid 1570 age 37 time 0:03.22 ticks 569 0 1468 62 30715 free 113440768
+CPU 1798274103 pid 1570 age 38 time 0:03.22 ticks 570 0 1469 62 30969 free 113440768
+READ settle_seconds_settled 14
+READ free_settled 113440768
+READ used_settled 154994688
+READ held_by_snapshots_settled 0
+READ quota 268435456
+STATUS {"enabled":true,"listen":"ADDR-1:32049","client":"ADDR-2","max_connections":4,"logical_bytes":134217728,"epoch":1,"serving":true,"domain_closed":false,"open_connections":0,"accepted_connections":2,"refused_connections":4,"limited_connections":0,"calls":2136,"jukebox_replies":0,"dropped_replies":0,"leaked_references":0,"root_file_id":11871388269538772332,"binary_sha256":"885cad167e79a2cd9859e47fb4e7fa0abe2d491d973842ea895d5964d702b13c","csi":{"operation_ms":0},"used_bytes":72202800,"disk_bytes":9728,"history_disk_bytes":4096,"disk_age_seconds":37,"reserve_bytes":114122896,"old_workspaces_removed":0,"old_workspaces_kept":0,"host":{"boot_id":"UUID-12","daemon_uptime_seconds":37,"daemon_memory_bytes":333531480,"daemon_memory_peak_bytes":356016128,"fs_total_bytes":268435456,"fs_free_bytes":113440768,"fs_age_seconds":7}}
+AFTER UUID-1 marker WORKSPACE progress yes files 581 bytes 74002530
+READ last_AFTER UUID-1
+DISK 1798274089
+DISK 1798274090
+DISK hfsdata0	7476832256	13461133312	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274091
+DISK hfsdata0	7476832256	13461133312	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274092
+DISK hfsdata0	7476832256	13461133312	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274093
+DISK hfsdata0	7476832256	13461133312	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274094
+DISK hfsdata0	7474208256	13463757312	0	102	0	1424783	-	487463	-	172270	-	288	-	269529	-	-	-
+DISK 1798274095
+DISK hfsdata0	7474208256	13463757312	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274096
+DISK hfsdata0	7474208256	13463757312	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274097
+DISK hfsdata0	7474208256	13463757312	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274098
+DISK hfsdata0	7474208256	13463757312	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274099
+DISK hfsdata0	7469935104	13468030464	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274100
+DISK hfsdata0	7469935104	13468030464	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274101
+DISK hfsdata0	7469935104	13468030464	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274102
+DISK hfsdata0	7469935104	13468030464	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+READ step_ended 1798274103
+RESULT OK full

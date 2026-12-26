@@ -1,0 +1,93 @@
+READ run old-pair-20261226-r4
+READ dataset hfsdata0/hfs-old-pair-20261226-r4
+READ step_began 1798274213
+READ boot 1798273971
+READ old_pid 5201
+READ free_before 32505856
+READ used_before 235929600
+READ held_by_snapshots_before 79976960
+BEFORE UUID-7 marker WORKSPACE progress yes files 581 bytes 74887266
+READ last_BEFORE UUID-7
+READ signal_supervisor HUP
+CPU 1798274213 pid 5201 age 18 time 0:02.56 ticks 2223 0 2673 181 56163 free 32505856
+CPU 1798274214 pid 5831 age 0 time 0:00.13 ticks 2240 0 2676 181 56173 free 32505856
+CPU 1798274215 pid 5831 age 1 time 0:00.41 ticks 2273 0 2687 181 56369 free 32505856
+CPU 1798274216 pid 5831 age 2 time 0:00.41 ticks 2277 0 2688 181 56628 free 32505856
+CPU 1798274217 pid 5831 age 3 time 0:00.41 ticks 2282 0 2690 181 56859 free 32505856
+CPU 1798274218 pid 5831 age 4 time 0:00.41 ticks 2285 0 2695 181 57115 free 32505856
+CPU 1798274219 pid 5831 age 5 time 0:00.41 ticks 2290 0 2699 181 57345 free 32505856
+CPU 1798274220 pid 5831 age 6 time 0:00.41 ticks 2293 0 2703 181 57603 free 32505856
+CPU 1798274221 pid 5831 age 7 time 0:00.41 ticks 2297 0 2707 181 57859 free 32505856
+CPU 1798274222 pid 5831 age 8 time 0:00.41 ticks 2300 0 2709 181 58092 free 32505856
+CPU 1798274223 pid 5831 age 9 time 0:00.41 ticks 2303 0 2714 181 58350 free 32505856
+CPU 1798274224 pid 5831 age 10 time 0:00.41 ticks 2304 0 2718 181 58583 free 32505856
+READ asked 1798274213
+READ launched 1798274214
+READ served 1798274224
+READ daemon_served 
+READ outcome refusing
+CPU 1798274225 pid - age - time - ticks 2308 0 2720 181 58967 free 32505856
+CPU 1798274226 pid - age - time - ticks 2308 0 2721 181 59222 free 32505856
+CPU 1798274227 pid - age - time - ticks 2310 0 2723 181 59476 free 32505856
+CPU 1798274228 pid - age - time - ticks 2310 0 2725 181 59730 free 32505856
+CPU 1798274229 pid - age - time - ticks 2312 0 2725 181 59986 free 32505856
+CPU 1798274230 pid - age - time - ticks 2312 0 2726 181 60241 free 32505856
+CPU 1798274231 pid - age - time - ticks 2315 0 2727 181 60497 free 32505856
+CPU 1798274232 pid - age - time - ticks 2315 0 2729 181 60751 free 32505856
+READ settle_seconds_settled 8
+READ free_settled 32505856
+READ used_settled 235929600
+READ held_by_snapshots_settled 79976960
+AFTER UUID-7 marker STOPPED progress yes files 581 bytes 74887266
+READ last_AFTER UUID-7
+READ snapshots hfsdata0/hfs-old-pair-20261226-r4@pair
+STATE {"supervisor":"ending","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":5201,"reason":"restart"}
+STATE {"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13"}
+STATE {"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":5831}
+STATE {"supervisor":"refusing","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","reason":"the daemon exited: exit status 1"}
+LOG {"time":"2026-12-26T08:36:53.991586101Z","level":"INFO","msg":"restarting the daemon"}
+LOG {"time":"2026-12-26T08:36:53.991688838Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+LOG {"time":"2026-12-26T08:36:53.993920304Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+LOG homelabfs: not enough free space for a start: /vol/volume has 32505856 bytes free and a start needs up to 93986256 for a new workspace, so 61480400 more: raise the quota or free space in the pool, and start again; nothing was changed, and all acknowledged data is in the journal. If there is no more space to get: the number is a bound, and a start often takes less. nfs-serve with --start-with-less-space tries it once, to copy the data out or to remove files. It may run out of space in the middle; then the acknowledged data is still in the journal, but the part of a workspace that it leaves in /vol/volume/workspaces takes space too. If an older build filled this volume and still opens it: files that were cut count here by the largest size they had, as ZFS keeps them without compression, so this build can ask for more. Then more space helps, or the flag, or going on with the older build. With remove_old_workspaces 0 workspaces of earlier starts were removed before that, and nothing else, and the start waited 10s for space. It can still come: start again in a minute. It does not come while a snapshot holds what was removed, or while the workspaces that stay need it, which the log names
+LOG {"time":"2026-12-26T08:37:04.479043249Z","level":"WARN","msg":"NFS refuse-all front end ready: no volume opened, every volume call answers NFS3ERR_IO","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-13"}
+LOG {"time":"2026-12-26T08:37:04.479087172Z","level":"ERROR","msg":"the export is not served: every volume call answers NFS3ERR_IO until an operator repairs the cause and sends SIGHUP","reason":"the daemon exited: exit status 1"}
+LOG {"time":"2026-12-26T08:37:04.493903915Z","level":"INFO","msg":"the host API answers Status, Unpublish and Unstage while the export refuses"}
+DISK 1798274213
+DISK 1798274214
+DISK hfsdata0	7549223424	13388742144	0	80	0	935647	-	612276	-	297035	-	438	-	369358	-	-	-
+DISK 1798274215
+DISK hfsdata0	7549223424	13388742144	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274216
+DISK hfsdata0	7549223424	13388742144	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274217
+DISK hfsdata0	7549223424	13388742144	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274218
+DISK hfsdata0	7549223424	13388742144	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274219
+DISK hfsdata0	7549223424	13388742144	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274220
+DISK hfsdata0	7549223424	13388742144	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274221
+DISK hfsdata0	7549223424	13388742144	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274222
+DISK hfsdata0	7549223424	13388742144	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274223
+DISK hfsdata0	7549223424	13388742144	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274224
+DISK hfsdata0	7548588032	13389377536	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274225
+DISK hfsdata0	7548588032	13389377536	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274226
+DISK hfsdata0	7548588032	13389377536	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274227
+DISK hfsdata0	7548588032	13389377536	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274228
+DISK hfsdata0	7548588032	13389377536	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274229
+DISK hfsdata0	7548588032	13389377536	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274230
+DISK hfsdata0	7548588032	13389377536	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798274231
+DISK hfsdata0	7548588032	13389377536	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+READ step_ended 1798274232
+RESULT OK held
