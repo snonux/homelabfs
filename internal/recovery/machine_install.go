@@ -141,7 +141,11 @@ func (m *Machine) checkSeal(raw []byte, old record.Launch) (sealed, string) {
 	if !slices.Equal(p.Torn, torn) {
 		return sealed{}, "seal-torn"
 	}
-	return sealed{raw: slices.Clone(raw), payload: p}, ""
+	ref, err := record.NormalReference(raw)
+	if err != nil {
+		return sealed{}, "seal-bytes"
+	}
+	return sealed{ref: ref, raw: slices.Clone(raw), payload: p}, ""
 }
 
 // install releases sealed torn tails, appends the identical report bytes,

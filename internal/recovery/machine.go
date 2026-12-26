@@ -156,6 +156,7 @@ type Machine struct {
 }
 
 type sealed struct {
+	ref        record.NormalRef
 	unresolved map[record.NormalRef]Frame
 	raw        []byte
 	payload    record.LifetimeSeal

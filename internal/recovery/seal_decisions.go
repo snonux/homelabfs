@@ -6,6 +6,42 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
+// G-10 flushes A's grants and retained acceptances before appending
+// the seal. Sequence numbers are comparable only on the same stream.
+func (m *Machine) sealPositions(rec record.NormalRef, p record.LifetimeSeal) bool {
+	type place struct {
+		stream   record.OriginStream
+		sequence uint64
+	}
+	positions := map[place]record.NormalRef{}
+	for _, ref := range slices.Concat(p.Grants, p.Retained) {
+		pos := place{ref.Stream, ref.Sequence}
+		if ref.Creator != m.authority.Sequencer || !inventoryVolume(m.authority, ref.Stream) ||
+			positions[pos].Sequence != 0 || ref.Stream == rec.Stream && ref.Sequence >= rec.Sequence {
+			return false
+		}
+		positions[pos] = ref
+	}
+	for _, prev := range m.seals {
+		ref := prev.ref
+		if positions[place{ref.Stream, ref.Sequence}].Sequence != 0 ||
+			ref.Stream == rec.Stream && ref.Sequence == rec.Sequence {
+			return false
+		}
+		for _, deps := range [][]record.NormalRef{prev.payload.Grants, prev.payload.Retained} {
+			for _, dep := range deps {
+				if dep.Stream == rec.Stream && dep.Sequence == rec.Sequence {
+					return false
+				}
+				if got, ok := positions[place{dep.Stream, dep.Sequence}]; ok && got != dep {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
 // stagedGrant is the successor's view of one issued grant. A subsequent
 // launch may have finished it, even if Old itself never wrote a choice.
 type stagedGrant struct {
@@ -30,6 +66,9 @@ func (m *Machine) checkDecisions(seal *sealed, resend []record.NormalRef) string
 	}
 	if len(staged) != len(p.Grants) {
 		return "seal-grants"
+	}
+	if !m.sealPositions(seal.ref, p) {
+		return "seal-ledger"
 	}
 	for _, s := range m.scans {
 		for _, f := range s.Frames {
