@@ -131,15 +131,7 @@ func (r *Reader) next(ctx context.Context) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
-	if err := consume(r.recovery.Stream, &r.summary, &r.state, frame, data, r.previous); err != nil {
-		return Entry{}, err
-	}
-	var ref record.FrameRef
-	if r.summary.Seal != nil {
-		ref = *r.summary.Seal
-	} else {
-		ref, err = record.ReferenceTo(frame, data)
-	}
+	ref, err := consume(r.recovery.Stream, &r.summary, &r.state, frame, data, r.previous)
 	if err != nil {
 		return Entry{}, err
 	}

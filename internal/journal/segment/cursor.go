@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"hash"
 	"io"
 	"math"
 	"os"
@@ -43,7 +42,6 @@ type Cursor struct {
 	verified []verifiedSegment
 	state    scanState
 	summary  Summary
-	raw      hash.Hash
 	previous *record.FrameRef
 	next     uint64
 	ids      map[record.UUID]struct{}
@@ -103,7 +101,7 @@ func (c *Cursor) rebuild(ctx context.Context, reset func(), visit func(Entry) er
 	if err != nil {
 		return err
 	}
-	c.verified, c.ids, c.raw = nil, map[record.UUID]struct{}{}, nil
+	c.verified, c.ids = nil, map[record.UUID]struct{}{}
 	c.previous, c.next = cloneReference(c.options.PreviousSeal), 1
 	if c.previous != nil {
 		c.next = c.previous.Position.Sequence + 1
@@ -200,7 +198,7 @@ func (c *Cursor) scanSegment(ctx context.Context, n segmentName, i int, last boo
 		if n.first != c.next {
 			return corrupt("segment gap/overlap at %s", n.base)
 		}
-		c.summary, c.state, c.raw = Summary{}, scanState{digest: sha256.New()}, sha256.New()
+		c.summary, c.state = Summary{}, scanState{digest: sha256.New()}
 		c.verified = append(c.verified, verifiedSegment{})
 	}
 	c.summary.Name, c.summary.Size = c.stream.Directory()+"/"+n.base, n.size
@@ -235,7 +233,8 @@ func (c *Cursor) scanFrame(ctx context.Context, window *scanWindow, n segmentNam
 		return err
 	}
 	first := c.state.count == 0
-	if err = consume(c.stream, &c.summary, &c.state, frame, data, c.previous); err != nil {
+	ref, err := consume(c.stream, &c.summary, &c.state, frame, data, c.previous)
+	if err != nil {
 		return err
 	}
 	workstats.RecordRead(len(data))
@@ -251,16 +250,12 @@ func (c *Cursor) scanFrame(ctx context.Context, window *scanWindow, n segmentNam
 	if c.summary.Seal != nil && c.state.offset != n.size {
 		return corrupt("bytes after SEAL")
 	}
-	_, _ = c.raw.Write(data)
-	ref := c.summary.Seal
-	if ref == nil {
-		computed, err := record.ReferenceTo(frame, data)
-		if err != nil {
-			return err
-		}
-		ref = &computed
+	if c.summary.Seal != nil {
+		// consume hashed all before the SEAL for its content digest and needs that no
+		// more: with the SEAL it is the hash of the whole file, which finishSegment pins.
+		_, _ = c.state.digest.Write(data)
 	}
-	return visit(Entry{Bytes: data, Record: frame, Reference: *cloneReference(ref)})
+	return visit(Entry{Bytes: data, Record: frame, Reference: *cloneReference(&ref)})
 }
 
 // finishSegment applies Recover's whole-file checks and pins the segment's
@@ -279,7 +274,7 @@ func (c *Cursor) finishSegment(n segmentName, i int) error {
 	if c.summary.Last == math.MaxUint64 {
 		return fmt.Errorf("sequence exhausted: %w", ErrLimit)
 	}
-	c.verified[i] = verifiedSegment{name: n, size: n.size, raw: [32]byte(c.raw.Sum(nil)), sealed: c.summary.Seal != nil, id: c.summary.Open.Segment}
+	c.verified[i] = verifiedSegment{name: n, size: n.size, raw: [32]byte(c.state.digest.Sum(nil)), sealed: c.summary.Seal != nil, id: c.summary.Open.Segment}
 	c.next = c.summary.Last + 1
 	if c.summary.Seal != nil {
 		c.previous = cloneReference(c.summary.Seal)

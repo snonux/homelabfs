@@ -25,9 +25,9 @@ func TestStartReadings(t *testing.T) {
 		trim, key bool
 		most      startWork
 	}{
-		{"nfs-serve with the key", false, true, startWork{9, 25.5, 14.5}},
-		{"nfs-serve", false, false, startWork{9, 25.5, 14.5}},
-		{"nfs-serve with trim", true, false, startWork{7, 18.2, 10.2}},
+		{"nfs-serve with the key", false, true, startWork{9, 21.5, 10.5}},
+		{"nfs-serve", false, false, startWork{9, 21.5, 10.5}},
+		{"nfs-serve with trim", true, false, startWork{7, 15.2, 7.1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := stoppedVolume(t, startWay{trim: tc.trim, key: tc.key, config: smallSegments(nfsDefault)})

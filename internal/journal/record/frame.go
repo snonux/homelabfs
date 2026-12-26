@@ -102,10 +102,23 @@ func EncodeArguments(kind uint16, args any) ([]byte, error) {
 // ReferenceTo derives a stream-aware exact-byte reference. SEAL does not encode
 // its stream role, so callers must use SealReference with verified OPEN context.
 func ReferenceTo(r Record, data []byte) (FrameRef, error) {
+	if _, ok := r.Payload.(SegmentSeal); !ok {
+		if _, err := Decode(data); err != nil {
+			return FrameRef{}, err
+		}
+	}
+	return DecodedReference(r, data)
+}
+
+// DecodedReference is ReferenceTo for a record that Decode has just returned for
+// this data, both in memory and unchanged since (task 6m5): it does not decode the
+// same bytes again. It still requires that the record encodes to exactly these
+// bytes, so a record of other bytes, or one that was changed, is refused.
+func DecodedReference(r Record, data []byte) (FrameRef, error) {
 	if _, ok := r.Payload.(SegmentSeal); ok {
 		return FrameRef{}, failure("SEAL requires explicit stream context")
 	}
-	if err := checkReferenceBytes(r, data); err != nil {
+	if err := checkEncoding(r, data); err != nil {
 		return FrameRef{}, err
 	}
 	return referenceDecoded(r, data), nil
@@ -114,11 +127,21 @@ func ReferenceTo(r Record, data []byte) (FrameRef, error) {
 // SealReference derives a SEAL reference using the verified segment's OPEN
 // payload. The caller must separately verify OPEN and SEAL history continuity.
 func SealReference(r Record, data []byte, open SegmentOpen) (FrameRef, error) {
+	if _, ok := r.Payload.(SegmentSeal); ok {
+		if _, err := Decode(data); err != nil {
+			return FrameRef{}, err
+		}
+	}
+	return DecodedSealReference(r, data, open)
+}
+
+// DecodedSealReference is to SealReference what DecodedReference is to ReferenceTo.
+func DecodedSealReference(r Record, data []byte, open SegmentOpen) (FrameRef, error) {
 	seal, ok := r.Payload.(SegmentSeal)
 	if !ok {
 		return FrameRef{}, failure("expected SEAL")
 	}
-	if err := checkReferenceBytes(r, data); err != nil {
+	if err := checkEncoding(r, data); err != nil {
 		return FrameRef{}, err
 	}
 	if _, err := marshal(open); err != nil {
@@ -133,10 +156,9 @@ func SealReference(r Record, data []byte, open SegmentOpen) (FrameRef, error) {
 	ref.ReporterIncarnation = open.ReporterIncarnation
 	return ref, nil
 }
-func checkReferenceBytes(r Record, data []byte) error {
-	if _, err := Decode(data); err != nil {
-		return err
-	}
+
+// checkEncoding requires that the record encodes to exactly these bytes.
+func checkEncoding(r Record, data []byte) error {
 	encoded, err := Encode(r)
 	if err != nil {
 		return err

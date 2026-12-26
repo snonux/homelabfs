@@ -209,7 +209,7 @@ func scanFile(ctx context.Context, backend Backend, stream Stream, name segmentN
 			}
 			return summary, state, nil, fmt.Errorf("%s at %d: %w", full, state.offset, err)
 		}
-		if err := consume(stream, &summary, &state, r, data, previous); err != nil {
+		if _, err := consume(stream, &summary, &state, r, data, previous); err != nil {
 			return summary, state, nil, err
 		}
 		workstats.RecordRead(len(data))
@@ -232,64 +232,67 @@ func scanFile(ctx context.Context, backend Backend, stream Stream, name segmentN
 	return summary, state, nil, nil
 }
 
-func consume(stream Stream, summary *Summary, state *scanState, r record.Record, data []byte, previous *record.FrameRef) error {
+// consume checks the next frame of a segment and returns its reference. r must be
+// what record.Decode returned for this data, which readFrame has just read: neither
+// is decoded, encoded or hashed again by who takes the reference (task 6m5).
+func consume(stream Stream, summary *Summary, state *scanState, r record.Record, data []byte, previous *record.FrameRef) (ref record.FrameRef, err error) {
 	if summary.Seal != nil {
-		return corrupt("bytes after SEAL")
+		return ref, corrupt("bytes after SEAL")
 	}
 	if !stream.matches(r.Header) {
-		return corrupt("frame history differs from stream")
+		return ref, corrupt("frame history differs from stream")
 	}
 	if state.count == 0 {
 		open, ok := r.Payload.(record.SegmentOpen)
 		if !ok || open.First != r.Header.Sequence || !sameReference(open.PreviousSeal, previous) {
-			return corrupt("OPEN/predecessor mismatch")
+			return ref, corrupt("OPEN/predecessor mismatch")
 		}
-		ref, err := record.ReferenceTo(r, data)
+		ref, err = record.DecodedReference(r, data)
 		if err != nil {
-			return err
+			return ref, err
 		}
 		if !stream.referenceMatches(ref) {
-			return corrupt("OPEN stream role")
+			return ref, corrupt("OPEN stream role")
 		}
 		// The reader returns the decoded frame to its caller. Keep independent
 		// pointer fields for later SEAL validation and predecessor checks.
 		summary.Open = cloneOpen(open)
 	} else {
 		if state.last == math.MaxUint64 || r.Header.Sequence != state.last+1 {
-			return corrupt("noncontiguous sequence")
+			return ref, corrupt("noncontiguous sequence")
 		}
 		switch p := r.Payload.(type) {
 		case record.SegmentOpen:
-			return corrupt("interior OPEN")
+			return ref, corrupt("interior OPEN")
 		case record.SegmentSeal:
 			var digest record.Hash
 			copy(digest[:], state.digest.Sum(nil))
 			if p.Segment != summary.Open.Segment || p.First != summary.Open.First || p.LastBeforeSeal != state.last || p.FrameCount != state.count || p.ByteCount != uint64(state.offset) || p.ContentSHA256 != digest {
-				return corrupt("SEAL hash/count/identity")
+				return ref, corrupt("SEAL hash/count/identity")
 			}
-			ref, err := record.SealReference(r, data, summary.Open)
+			ref, err = record.DecodedSealReference(r, data, summary.Open)
 			if err != nil {
-				return err
+				return ref, err
 			}
 			if !stream.referenceMatches(ref) {
-				return corrupt("SEAL stream role")
+				return ref, corrupt("SEAL stream role")
 			}
-			summary.Seal = &ref
+			summary.Seal = cloneReference(&ref)
 		default:
-			ref, err := record.ReferenceTo(r, data)
+			ref, err = record.DecodedReference(r, data)
 			if err != nil {
-				return err
+				return ref, err
 			}
 			if !stream.referenceMatches(ref) {
-				return corrupt("record stream role")
+				return ref, corrupt("record stream role")
 			}
 		}
 	}
 	if uint64(state.offset)+uint64(len(data)) > summary.Open.MaximumBytes {
-		return corrupt("segment exceeds OPEN maximum")
+		return ref, corrupt("segment exceeds OPEN maximum")
 	}
 	if summary.Seal == nil && uint64(state.offset)+uint64(len(data))+sealBytes > summary.Open.MaximumBytes {
-		return corrupt("missing reserved SEAL space")
+		return ref, corrupt("missing reserved SEAL space")
 	}
 	if summary.Seal == nil {
 		_, _ = state.digest.Write(data)
@@ -299,7 +302,7 @@ func consume(stream Stream, summary *Summary, state *scanState, r record.Record,
 	state.last = r.Header.Sequence
 	state.offset += int64(len(data))
 	summary.Last = state.last
-	return nil
+	return ref, nil
 }
 
 // abandonedOpen reports whether the newest segment file, which follows a
