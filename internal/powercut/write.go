@@ -81,6 +81,8 @@ func Init(ctx context.Context, r Round) error {
 			err = os.Mkdir(j.Dir, 0o700)
 		case j.Kind == KindDaemon:
 			err = initDaemon(ctx, j.Dir)
+		case j.Kind == KindStart:
+			err = initStart(ctx, r.Number, j)
 		default:
 			err = nfsdev.Init(ctx, j.Dir, 0o700)
 		}
@@ -190,6 +192,8 @@ func (w *writer) job(ctx context.Context, j Job) error {
 		return w.frames(j)
 	case j.Kind == KindDaemon:
 		return w.daemon(ctx, j)
+	case j.Kind == KindStart:
+		return w.startCase(j)
 	case j.Resume:
 		return w.start(ctx, j)
 	case j.Restart:

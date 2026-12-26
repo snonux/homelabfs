@@ -9,6 +9,8 @@
 #   extra RUN NAME SHA256   the same for homelabfs or storagecrash.test
 #   round RUN NN         make the round's volumes from rNN.json
 #   verify RUN NN        snapshot the volumes, then open and compare them
+#   start RUN C NN       the same two for round NN of start case C (6 is the
+#   startverify RUN C NN counter-test), from rsC-NN.json
 #   left RUN NN          open and compare the volume that round NN left for a
 #                        next round, if there is none
 #   fill RUN K SIZE      one volume whose journal dataset (record size SIZE)
@@ -141,6 +143,24 @@ verify() {
 	fi
 	zfs snapshot -r "$SET/vol@r$1"
 	"$TOOL" verify -round "$ROOT/r$1.json" -acks "$ROOT/acks-$1.json" -drop-clean-frames
+}
+# start: the case's dataset comes with its first round. That of the counter-test has
+# sync=disabled: there the daemon's syncs do nothing, and a cut takes what it acknowledged.
+start() {
+	addresses
+	case $1 in 6) sync=disabled ;; *) sync=standard ;; esac
+	[ "$2" != 01 ] || zfs create -p -o sync="$sync" "$SET/starts/c$1"
+	"$TOOL" init -round "$ROOT/rs$1-$2.json"
+	sync
+	zpool sync "$POOL"
+}
+startverify() {
+	mounted
+	addresses
+	# A round of the removal may have left it full.
+	zfs set quota=none "$SET/starts/c$1"
+	zfs snapshot "$SET/starts/c$1@r$2"
+	"$TOOL" verify -round "$ROOT/rs$1-$2.json" -acks "$ROOT/acks-s$1-$2.json" -drop-clean-frames
 }
 left() {
 	mounted
@@ -285,6 +305,7 @@ main() {
 	'extra '*) match "$*" '(homelabfs|storagecrash\.test) [0-9a-f]{64}' || refuse 'extra binary' ;;
 	'bound '*) match "$*" '(redo|history)' || refuse 'bound arguments' ;;
 	'round '* | 'verify '* | 'left '*) match "$*" '[0-9]{2}' || refuse 'round' ;;
+	'start '* | 'startverify '*) match "$*" '[1-6] [0-9]{2}' || refuse 'start case and round' ;;
 	'fill '*) match "$*" '[1-9] (128K|16K)' || refuse 'fill arguments' ;;
 	'refill '*) match "$*" '[1-9]' || refuse 'attempt' ;;
 	'j0 '*) match "$*" '(64|1024)' || refuse 'segments' ;;

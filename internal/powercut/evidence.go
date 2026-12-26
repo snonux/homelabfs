@@ -48,6 +48,8 @@ type Acks struct {
 	// cut fell into a start. A round with such a job must have it (gaps); the runs from
 	// before it have none, so it is left out where there is nothing to say.
 	Daemon map[string]string `json:"daemon,omitempty"`
+	// Seen is what a start case saw its daemon do, with the recorder's time.
+	Seen []Seen `json:"seen,omitempty"`
 	// Open names the starts that were under way, without an answer, when a
 	// round ended that never asked for its cut: nobody knows how they went.
 	Open []string `json:"open"`
@@ -61,6 +63,13 @@ type Acks struct {
 	EndedMS int64  `json:"ended_ms"`
 	// Errors are the writer's own error lines.
 	Errors []string `json:"errors"`
+}
+
+// Seen is one thing that the daemon of a start case did, or the writer to it.
+type Seen struct {
+	AtMS int64  `json:"at_ms"`
+	What string `json:"what"`
+	Of   string `json:"of"` // the workspace, or what else there is to say
 }
 
 // Miss is a job that did not reach its point. Error is empty if a start went
@@ -166,6 +175,8 @@ type Result struct {
 	Journal    *End     `json:"journal"`
 	Unmeasured string   `json:"unmeasured"`
 	Streams    []Stream `json:"streams"`
+	// Start is what a start case found (start_verify.go).
+	Start *StartResult `json:"start,omitempty"`
 }
 
 // Clean reports a frames job with nothing left to look at.

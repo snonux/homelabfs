@@ -8,17 +8,20 @@
 # CASE  cuts     rounds 1 to N (12) and the last left volume
 #       full     the five attempts
 #       bound    the bounds of a start, measurements 1 and 2 of plan 6 (docs/Performance.md)
+#       start-1 to start-5   the start cases of docs/lab/Power-cut-starts.md, N rounds each
+#       start-counter        their counter-test: sync=disabled has to lose acknowledged bytes
+#       starts   all six, the most important first
 #       zfsfull  TestZFSFull of the journal, N power-offs at "undone" and N at "failed"
 # --vm  has run.sh (starts the VM; may stay in the foreground), vssh (runs its one argument
 #       in the guest as root, with stdin) and vm.pid (the pid of qemu, written by run.sh).
 #       The guest has a pool hfsdata0 with 11 GiB free. Nothing in it is ever removed.
 # --bin has hfs-powercut (Linux), hfs-powercut.freebsd and, for zfsfull, segment.test (FreeBSD);
-#       for --daemon homelabfs.freebsd, for bound storagecrash.test.freebsd.
+#       for --daemon and the start cases homelabfs.freebsd, for bound storagecrash.test.freebsd.
 # RUN   is power-cut-YYYYMMDD-rN, never used before in this VM. --evidence must be new.
 # Exit: 0 every case ran (the verdict is in verdict.txt), 1 STOP, 2 refused.
 set -u
 LAB=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-VM='' BIN='' RUN='' E='' LAST=12 OPT=() EXTRA=() CASES=() RECORDER=''
+VM='' BIN='' RUN='' E='' LAST=12 OPT=() EXTRA=() CASES=() START=() STARTS=() RECORDER=''
 # The longest wait for a boot or a full dataset, and for a round the longest time without a
 # new acknowledgement (until_cut).
 WAIT=${HFS_POWERCUT_VM_WAIT:-900}
@@ -73,13 +76,28 @@ until_cut() {
 	done
 }
 cut_round() { # NN
-	local n=$1 before=0 last boot at gone
+	local n=$1 before=0 last
 	D=$E/cut-$n
 	last=$(printf '%s/cut-%02d' "$E" $((10#$n - 1)))
 	mkdir "$D"
 	if [ -f "$last/acks.json" ]; then before=$("$TOOL" logged -round "$last/round.json" -acks "$last/acks.json") || stop "round $n: logged"; fi
 	"$TOOL" plan -run "$RUN" -root "$ROOT" -number $((10#$n)) -logged "$before" "${OPT[@]}" >"$D/round.json" || stop "round $n: plan"
-	put "$D/round.json" "r$n.json" && guest round "$n" || stop "round $n: its volumes"
+	run_round "$n" round verify "$n"
+}
+# start_round C NN: a round of start case C. It goes on from what the round before found.
+start_round() {
+	local c=$1 n=$2 from=()
+	D=$E/start-$c/cut-$n
+	mkdir -p "$E/start-$c" && mkdir "$D" || stop "round $n of start case $c: its folder"
+	[ "$n" = 01 ] || from=(-before "$(printf '%s/start-%d/cut-%02d' "$E" "$c" $((10#$n - 1)))")
+	"$TOOL" plan-start -run "$RUN" -root "$ROOT" -case "$c" -number $((10#$n)) "${from[@]}" >"$D/round.json" || stop "round $n of start case $c: plan"
+	run_round "s$c-$n" start startverify "$c" "$n"
+}
+# run_round NAME MAKE VERIFY ARGS: the planned round in $D. MAKE and VERIFY are actions of the guest.
+run_round() {
+	local n=$1 make=$2 verify=$3 boot at gone
+	shift 3
+	put "$D/round.json" "r$n.json" && guest "$make" "$@" || stop "round $n: its volumes"
 	boot=$(boot_of)
 	"$TOOL" record -round "$D/round.json" -out "$D" -- "$VM/vssh" "$ROOT/bin/hfs-powercut write -round $ROOT/r$n.json" >"$D/record.txt" 2>"$D/writer.err" &
 	RECORDER=$!
@@ -93,13 +111,21 @@ cut_round() { # NN
 	start_vm
 	printf '{"pid": %d, "start": "%s", "asked_ms": %d, "gone_ms": %d, "boot_before": "%s", "boot_after": "%s"}\n' \
 		"${boot%% *}" "${boot#* }" "$at" "$gone" "$boot" "$(boot_of)" >"$D/cut.json"
-	put "$D/acks.json" "acks-$n.json" && guest verify "$n" >"$D/verify.new" || stop "round $n: verify"
+	put "$D/acks.json" "acks-$n.json" && guest "$verify" "$@" >"$D/verify.new" || stop "round $n: verify"
 	mv "$D/verify.new" "$D/verify.json"
 }
 cuts() {
 	local n
 	for n in $(seq -f %02g "$LAST"); do cut_round "$n"; judged; done
 	guest left "$n" >"$E/left.new" && mv "$E/left.new" "$E/cut-$n/left.json" || stop 'the last left volume'
+}
+
+# start_case C: its rounds, each judged. The counter-test has one.
+start_case() {
+	local n last=$LAST
+	STARTS+=("$1")
+	[ "$1" != 6 ] || last=1
+	for n in $(seq -f %02g "$last"); do start_round "$1" "$n"; judged; done
 }
 
 bound() {
@@ -165,8 +191,10 @@ off_now() { grep -q '^POWER OFF NOW' "$1" || ! kill -0 "$RECORDER" 2>/dev/null; 
 
 # judged: a loss ends the run, so that nothing runs over it.
 judged() {
-	local rc=0
-	(cd "$E" && "$TOOL" judge "${OPT[@]}" .) >"$E/verdict.txt" 2>&1 || rc=$?
+	local rc=0 all=(judge "${OPT[@]}")
+	# The start cases answer for themselves: what else was not run is no matter of theirs.
+	if [ ${#STARTS[@]} -gt 0 ]; then all=(judge-start -cases "$(IFS=, && echo "${STARTS[*]}")"); fi
+	(cd "$E" && "$TOOL" "${all[@]}" .) >"$E/verdict.txt" 2>&1 || rc=$?
 	case $rc in 0 | 4) ;; *) stop "FAIL, or no verdict: $E/verdict.txt" ;; esac
 }
 ended() {
@@ -185,11 +213,20 @@ while [ $# -gt 0 ]; do
 	--daemon) OPT+=("$1") EXTRA+=(homelabfs) ;;
 	bound) CASES+=("$1") EXTRA+=(storagecrash.test) ;;
 	cuts | full | zfsfull) CASES+=("$1") ;;
+	start-[1-5]) START+=("${1#start-}") ;;
+	start-counter) START+=(6) ;;
+	starts) START+=(6 2 1 3 4 5) ;;
 	*) refuse "$1: see the head of this file" ;;
 	esac
 	shift
 done
-[[ $RUN =~ ^power-cut-[0-9]{8}-r[0-9]{1,2}$ && $LAST =~ ^[1-9][0-9]?$ && $VM == /* && $BIN == /* && $E == /* && ${#CASES[@]} -gt 0 ]] ||
+if [ ${#START[@]} -gt 0 ]; then
+	# Two judges, one verdict.txt: a run is of one kind.
+	[ ${#CASES[@]} = 0 ] && [ ${#OPT[@]} = 0 ] || refuse 'the start cases need a run of their own, without --trim and the like'
+	[ "$(printf '%s\n' "${START[@]}" | sort -u | wc -l)" = ${#START[@]} ] || refuse 'a start case is named twice'
+	EXTRA+=(homelabfs)
+fi
+[[ $RUN =~ ^power-cut-[0-9]{8}-r[0-9]{1,2}$ && $LAST =~ ^[1-9][0-9]?$ && $VM == /* && $BIN == /* && $E == /* && $((${#CASES[@]} + ${#START[@]})) -gt 0 ]] ||
 	refuse 'wants --vm, --bin and --evidence as absolute paths, --run and a case: see the head of this file'
 [ -x "$VM/run.sh" ] && [ -x "$VM/vssh" ] || refuse "$VM has no run.sh or vssh"
 TOOL=$BIN/hfs-powercut ROOT=/pc-$RUN FILES=(hfs-powercut hfs-powercut.freebsd "${EXTRA[@]/%/.freebsd}")
@@ -209,5 +246,6 @@ for f in "${EXTRA[@]}"; do
 	put "$BIN/$f.freebsd" "bin/$f.new" && guest extra "$f" "$(sha256sum <"$BIN/$f.freebsd" | cut -d ' ' -f 1)" || stop "$f in the guest"
 done
 for c in "${CASES[@]}"; do echo "== $c"; "$c"; judged; done
+for c in "${START[@]}"; do echo "== start case $c, $(date +%T)"; start_case "$c"; done
 echo "Every case ran. A VM, NOT the lab:"
-tail -n 12 "$E/verdict.txt"
+if [ ${#START[@]} -gt 0 ]; then cat "$E/verdict.txt"; else tail -n 12 "$E/verdict.txt"; fi

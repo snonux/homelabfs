@@ -85,6 +85,9 @@ type Job struct {
 
 	// MinAcks is how many acknowledgements each key needs before the cut.
 	MinAcks int `json:"min_acks"`
+
+	// Start is what a start case has beyond that (start_plan.go).
+	Start *StartPlan `json:"start,omitempty"`
 }
 
 // Round is the plan of one cut.
@@ -286,7 +289,7 @@ func (r Round) Supported() error {
 		if j.Case == CasePace {
 			point = reusePointer
 		}
-		if point == "" || strings.HasPrefix(point, "segment.") || j.Kind == KindDaemon {
+		if point == "" || strings.HasPrefix(point, "segment.") || j.Kind == KindDaemon || j.Kind == KindStart {
 			continue
 		}
 		if _, err := ctl.Enable(failpoint.Name(point), failpoint.Rule{Action: failpoint.Block}); errors.Is(err, failpoint.ErrUnknownName) {
@@ -312,6 +315,10 @@ func (r Round) Validate() error {
 		}
 		switch j.Kind {
 		case KindVolume, KindDaemon:
+		case KindStart:
+			if j.Start == nil || len(j.Start.Past) == 0 || j.Point == "" {
+				return fmt.Errorf("powercut: job %s: no plan of a start", j.Name)
+			}
 		case KindFrames:
 			if j.FrameBytes < 16 || j.Streams < 1 {
 				return fmt.Errorf("powercut: job %s: frame size or streams", j.Name)

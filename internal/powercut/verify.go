@@ -45,6 +45,10 @@ func Verify(ctx context.Context, r Round, a *Acks) ([]Result, error) {
 			continue
 		}
 		n := a.Count[j.Name]
+		if j.Kind == KindStart {
+			out = append(out, verifyStart(ctx, j, n))
+			continue
+		}
 		if j.Resume {
 			n = j.Logged
 		}

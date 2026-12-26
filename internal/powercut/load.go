@@ -20,6 +20,7 @@ type run struct {
 	// sums are those of every other file that `plan` listed, by its base name.
 	sums      map[string]string
 	rounds    []RoundEvidence
+	starts    []RoundEvidence // those of the start cases (start_plan.go), in start-C/cut-NN
 	unplanned []string
 	// missing are files that must be there and are not, or cannot be read; losses
 	// what a file says all the same that cannot be read whole.
@@ -86,8 +87,11 @@ func loadRun(dir string) (r run, err error) {
 		return r, err
 	}
 	for _, d := range dirs {
-		r.loadRound(filepath.Base(d))
+		if e, ok := r.loadRound(filepath.Base(d)); ok {
+			r.rounds = append(r.rounds, e)
+		}
 	}
+	r.loadStarts()
 	var f FlushEvidence
 	if r.file("flush/flush.json", &f) {
 		r.flush = &f
@@ -149,17 +153,17 @@ func windowEnd(state string) string {
 // loadRound reads DIR/cut-NN: round.json, acks.json, cut.json, verify.json and, for the
 // last round, left.json (the result of the volume that no later round opens). A round
 // whose folder is empty never got a plan, because the guest did not start.
-func (r *run) loadRound(d string) {
+func (r *run) loadRound(d string) (e RoundEvidence, ok bool) {
 	files, err := os.ReadDir(filepath.Join(r.dir, d))
 	if err != nil {
 		r.lacks("%s cannot be read: %v", d, err)
-		return
+		return e, false
 	}
 	if len(files) == 0 {
 		r.unplanned = append(r.unplanned, d)
-		return
+		return e, false
 	}
-	e := RoundEvidence{old: r.old}
+	e = RoundEvidence{old: r.old}
 	planned := r.file(d+"/round.json", &e.Round)
 	if planned {
 		err = e.Round.Validate()
@@ -168,9 +172,9 @@ func (r *run) loadRound(d string) {
 		r.lacks("%s has no readable plan, so nothing of it is judged", d)
 		r.lossIn(d + "/verify.json")
 		r.lossIn(d + "/left.json")
-		return
+		return e, false
 	}
-	if d != fmt.Sprintf("cut-%02d", e.Round.Number) {
+	if filepath.Base(d) != fmt.Sprintf("cut-%02d", e.Round.Number) {
 		r.lacks("%s holds round %d: copied or renamed", d, e.Round.Number)
 	}
 	if e.Round.Run != r.name {
@@ -192,7 +196,24 @@ func (r *run) loadRound(d string) {
 	if r.file(d+"/left.json", &left) {
 		e.Results = append(e.Results, left)
 	}
-	r.rounds = append(r.rounds, e)
+	return e, true
+}
+
+// loadStarts reads the rounds of the start cases. Each has to lie in the folder of its case.
+func (r *run) loadStarts() {
+	dirs, _ := filepath.Glob(filepath.Join(r.dir, "start-[0-9]", "cut-[0-9][0-9]"))
+	for _, d := range dirs {
+		d, _ = filepath.Rel(r.dir, d)
+		e, ok := r.loadRound(d)
+		if !ok {
+			continue
+		}
+		if j, is := e.start(); !is || startCase(j.Start.Case) != filepath.Dir(d) {
+			r.lacks("%s holds a round of something else: copied or renamed", d)
+			continue
+		}
+		r.starts = append(r.starts, e)
+	}
 }
 
 // loadFull reads the attempts 1, 2, ... of a run. A number that is left out, or a fill
@@ -257,12 +278,46 @@ func JudgeAll(dirs []string, o Options) ([]Verdict, error) {
 	read, named := judgeRuns(runs)
 	cuts := JudgeCuts(rounds, o)
 	all := cuts[len(cuts)-1]
+	cuts = append(cuts[:len(cuts)-1:len(cuts)-1], append(startsOf(runs), all)...)
 	out := append([]Verdict{read}, cuts[:len(cuts)-1]...)
 	rest := append([]Verdict{flush}, JudgeFull(attempts)...)
 	out = append(out, rest...)
 	all.Why = append(all.Why, named...)
-	for _, v := range append([]Verdict{read}, rest...) {
+	for _, v := range slices.Concat([]Verdict{read}, startsOf(runs), rest) {
 		if v.Verdict != Pass && v.Verdict != Counted {
+			all.Why = append(all.Why, v.Name+" is "+v.Verdict)
+		}
+		if worse(v.Verdict, all.Verdict) {
+			all.Verdict = v.Verdict
+		}
+	}
+	return append(out, all), nil
+}
+
+// startsOf judges the start cases of each run by itself: their volumes are the run's own.
+func startsOf(runs []run) (out []Verdict) {
+	for _, r := range runs {
+		out = append(out, JudgeStarts(r.starts, nil)...)
+	}
+	return out
+}
+
+// JudgeStartRun judges the start cases of the one run in dir, and nothing else of it: that no
+// other case was run says nothing against them. A case of asked that has no round is
+// INCONCLUSIVE. The last verdict is the one on all.
+func JudgeStartRun(dir string, asked []int) ([]Verdict, error) {
+	r, err := loadRun(dir)
+	if err != nil {
+		return nil, err
+	}
+	read, named := judgeRuns([]run{r})
+	out := append([]Verdict{read}, JudgeStarts(r.starts, asked)...)
+	all := Verdict{Name: "all start cases", Verdict: Pass, Why: named}
+	if len(out) == 1 {
+		all.Verdict, all.Why = Inconclusive, append(all.Why, "no round of a start case")
+	}
+	for _, v := range out {
+		if v.Verdict != Pass {
 			all.Why = append(all.Why, v.Name+" is "+v.Verdict)
 		}
 		if worse(v.Verdict, all.Verdict) {
