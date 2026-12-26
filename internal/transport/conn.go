@@ -263,7 +263,7 @@ func allowedClass(k Kind, c Class) bool {
 	case Error, Close, Ping, Pong:
 		return true
 	case NormalControl:
-		return c == Control || c == Live // the control kind fixes which
+		return c == Control || c == Live || c == Bulk // the control kind fixes which
 	default:
 		return c == Control
 	}

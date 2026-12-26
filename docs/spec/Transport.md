@@ -270,9 +270,16 @@ Ordering:
 - `OrderCertificates` for a grant whose memory is B, and the frame that opens that slot at B,
   go one after the other on the live connection; so do B's acceptances and an `OrderKnown`
   that B says after them. A `DURABLE` is not sent for a phase choice or result (r15).
-- Bulk carries only historical forwarding and catch-up: with
-  `all_origin_retention`, a creator's own frames
+- Bulk carries historical forwarding and catch-up. With
+  `all_origin_retention` it carries a creator's own frames
   ([W3 daemon wiring](Checkpoints-W3-daemon-wiring.md#transport)).
+  A READY replica of every volume may request a checkpoint from the
+  sequencer (`StageRequest`, kind 32). The sequencer returns `StageChunk`
+  (kind 33) on that bulk connection with the request correlation. Without
+  a configured holder it answers `NOT_HELD`. Only tests configure staging.
+  Full 4 MiB chunks need larger explicit transport budgets on both ends
+  (tests use 8 MiB messages and 16 MiB queued bytes). The daemon keeps its
+  1 MiB message limit and does not start resync.
 
 The future Authorizer checks each control kind against the roles that
 `SessionManifest` granted, and denies anything else:

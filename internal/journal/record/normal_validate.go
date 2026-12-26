@@ -317,6 +317,10 @@ func validateControl(value any) (valid, ok bool) {
 		return validSnapshotAnswer(v), true
 	case FormationVote:
 		return v.Formation.Valid() && v.Manifest != Hash{}, true
+	case StageRequest:
+		return validStageRequest(v), true
+	case StageChunk:
+		return validStageChunk(v), true
 	}
 	return validateTransactionControl(value)
 }

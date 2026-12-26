@@ -53,11 +53,13 @@ type ingestFunc func(ctx context.Context, from record.UUID, frame []byte) (recei
 
 type catchUpTransport struct {
 	carrier *SessionCarrier
+	catchUp *CatchUp
 	dialer  BulkDialer
 	ingest  ingestFunc
 	report  func(op string, peer record.UUID, err error)
 	table   *progressTable
 	pushed  map[record.UUID]*pushedSession // of push's goroutine
+	out     map[record.UUID]*bulkPeer      // dialled delivery connections, for staging
 	// last is, by peer node, the stream that a push cut by pushFrames sent last.
 	// The next one goes on behind it, also on a new session. The one that went first
 	// out of turn (pushOne) does not count. It is of push's goroutine too.
@@ -83,7 +85,7 @@ type catchUpTransport struct {
 // only after this service opened a bulk connection there (takes).
 func newCatchUpTransport(carrier *SessionCarrier, dialer BulkDialer, ingest ingestFunc, report func(string, record.UUID, error)) *catchUpTransport {
 	t := &catchUpTransport{carrier: carrier, dialer: dialer, ingest: ingest, report: report, table: newProgressTable(),
-		pushed: map[record.UUID]*pushedSession{}, last: map[record.UUID]record.OriginStream{}, served: map[record.UUID]*bulkReader{}, takes: map[record.UUID]record.Launch{}}
+		pushed: map[record.UUID]*pushedSession{}, last: map[record.UUID]record.OriginStream{}, served: map[record.UUID]*bulkReader{}, takes: map[record.UUID]record.Launch{}, out: map[record.UUID]*bulkPeer{}}
 	t.ctx, t.cancel = context.WithCancel(context.Background())
 	take := takeProgress(t.table.take)
 	carrier.progress.Store(&take)
@@ -121,6 +123,12 @@ func (t *catchUpTransport) dial(ctx context.Context, replica record.Launch) (del
 	p := &bulkPeer{conn: conn, replica: replica, session: l.header.Session, closure: l.header.Closure, table: t.table, ended: make(chan struct{})}
 	watch, cancel := context.WithCancel(context.Background())
 	p.cancel = cancel
+	t.mu.Lock()
+	if t.out == nil {
+		t.out = map[record.UUID]*bulkPeer{}
+	}
+	t.out[replica.Node] = p
+	t.mu.Unlock()
 	go p.watch(watch)
 	return p, nil
 }
@@ -133,14 +141,29 @@ type bulkPeer struct {
 	table            *progressTable
 	cancel           context.CancelFunc
 	ended            chan struct{}
+	stageMu          sync.Mutex
+	correlation      record.UUID
+	chunks           chan record.StageChunk
+	fetchMu          sync.Mutex
 }
 
 // watch notices the end of the connection, which the replica closes to make
-// the creator start again. Nothing may arrive on it.
+// the creator start again. A StageChunk is a staging reply and does not end it.
 func (p *bulkPeer) watch(ctx context.Context) {
 	defer close(p.ended)
-	_, _ = p.conn.Receive(ctx)
-	_ = p.conn.Close()
+	for {
+		f, err := p.conn.Receive(ctx)
+		if err != nil {
+			_ = p.conn.Close()
+			return
+		}
+		if chunk, ok := stageChunkOf(f); ok {
+			p.routeChunk(f.Correlation, chunk)
+			continue
+		}
+		_ = p.conn.Close()
+		return
+	}
 }
 
 // Deliver writes one frame. The PROGRESS it returns is the latest one here and
@@ -175,6 +198,15 @@ func (p *bulkPeer) Close() error {
 	p.cancel()
 	<-p.ended
 	return nil
+}
+
+func (t *catchUpTransport) peerTo(node record.UUID) *bulkPeer {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.out == nil {
+		return nil
+	}
+	return t.out[node]
 }
 
 // serve reads one accepted bulk connection on its own goroutine until it ends.
@@ -281,6 +313,12 @@ func (t *catchUpTransport) read(r *bulkReader, from record.UUID) error {
 		f, err := r.conn.Receive(t.ctx)
 		if err != nil {
 			return nil
+		}
+		if req, ok := stageRequestOf(f); ok {
+			if err := t.replyStage(r.conn, from, f.Correlation, req); err != nil {
+				return err
+			}
+			continue
 		}
 		ref, err := record.NormalReference(f.Body)
 		if err != nil {

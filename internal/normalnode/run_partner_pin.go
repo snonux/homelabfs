@@ -86,9 +86,10 @@ func under(a record.NormalAuthority, stream record.OriginStream) bool {
 //     node with runs: it cannot tell who was A and B then, nor what was released. That is
 //     more than the rule asks for, never less. It is free once the installed authority,
 //     its successor, serves.
-//   - A whole copy is kept up to the frame at which it ended when this launch first looked
-//     (latched): what a launch before released is below that. A checkpoint that covers that
-//     frame frees the copy for good.
+//   - A whole copy is kept up to the frame at which it ended when this launch first found
+//     frames in it (latched): what a launch before released is below that. A first look
+//     that finds the copy empty notes nothing, so a later look pins what the copy then
+//     has. A checkpoint that covers the latched frame frees the copy for good.
 func (r *Replication) partnerPins(ctx context.Context, stream record.OriginStream, last uint64) ([]retention.Pin, error) {
 	r.mu.Lock()
 	s, a, hash, local := r.roles, r.authority, r.hash, r.local
@@ -134,12 +135,17 @@ func (r *Replication) partnerPins(ctx context.Context, stream record.OriginStrea
 }
 
 // latched is the last frame that the copy of stream had when this launch first found that
-// it does not know what was released of it.
+// it does not know what was released of it. An empty copy is not that look: a disk that
+// is filled again, or a first look before catch-up copied a frame, would otherwise note
+// the end 0 and pin nothing of what arrives later (N1 of the review of part 2j).
 func (r *Replication) latched(stream record.OriginStream, last uint64) uint64 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if end, ok := r.pinEnd[stream]; ok {
 		return end
+	}
+	if last == 0 {
+		return 0
 	}
 	if r.pinEnd == nil {
 		r.pinEnd = map[record.OriginStream]uint64{}

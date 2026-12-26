@@ -64,6 +64,7 @@ type CatchUp struct {
 	roles     RoleConfig
 	journals  *SharedJournals
 	transport *catchUpTransport
+	holders   []receiver.StageSource // tests set in-process holders; production uses the transport
 	cancel    context.CancelFunc
 	done      chan struct{}
 	closeOnce sync.Once
@@ -165,6 +166,7 @@ func newCatchUp(repl *Replication, carrier *SessionCarrier, o CatchUpOptions) (*
 	}
 	c := &CatchUp{o: o, late: clientPassLimit, self: repl.local, repl: repl, roles: repl.roles.cfg, journals: journals, done: make(chan struct{}), trims: map[record.OriginStream]*RetentionObservation{}, releases: map[record.OriginStream]releaseState{}}
 	c.transport = newCatchUpTransport(carrier, o.Dial, c.ingest, o.Report)
+	c.transport.catchUp = c
 	repl.joinMesh()
 	if o.Retention != nil {
 		repl.onInstalled(c.syncPeers)
@@ -250,7 +252,7 @@ func (c *CatchUp) lookPin(ctx context.Context, rcv *receiver.Receiver) {
 // checkpoints and sends them, and lets A's memory role go through what the copies
 // have by now.
 func (c *CatchUp) step(ctx context.Context) {
-	a, _, generation, ok := c.repl.installedAt()
+	a, hash, generation, ok := c.repl.installedAt()
 	if r := c.current(); r != nil && (!ok || r.generation != generation) {
 		if err := c.end(); err != nil {
 			c.o.Report("end of a catch-up round", record.UUID{}, err)
@@ -270,6 +272,9 @@ func (c *CatchUp) step(ctx context.Context) {
 	}
 	r := c.current()
 	c.lookPin(ctx, r.receiver) // before the release, which a full pin refuses
+	if cfg := c.roles.runs; cfg != nil && cfg.capacity.permits(hash) {
+		c.o.Report("replica resync", record.UUID{}, driveReplicaResync(ctx, c))
+	}
 	c.releaseRoles()
 	if now := c.replicas(r.volume); !slices.Equal(now, r.replicas) {
 		r.replicas = now
