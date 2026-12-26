@@ -424,8 +424,13 @@ Defaults (fail closed, smallest scope, feature deferred):
     Only tests supply exclusion and other durable assertions. Under A's
     right and stream lock, `firstSerialSeal` checks the next position,
     issued frontier, visible cut and unretired frames, then syncs and
-    reads back the seal. A later error can leave it on disk. No retry
-    past a seal, installation or release. The seal remains void until
+    reads back the seal. A later error can leave it on disk. No second append,
+    installation or release. Only continuous A with a volatile receipt
+    from successful sync and readback may replay a lost reply. Under
+    the same right and lock, require that receipt at the exact tip,
+    recheck the full preceding history and retention, and reproduce
+    the same seal bytes using their original observation time. No
+    receipt survives restart or follows an uncertain write. The seal remains void until
     the matching reports are durable.
     Each pass verifies immutable private histories from frame one, seals
     and repeated reads. No anchors, repairs, appends or releases. After
