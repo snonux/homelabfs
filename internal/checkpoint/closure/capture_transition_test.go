@@ -34,6 +34,7 @@ func TestCaptureRestartsAfterATransition(t *testing.T) {
 				old.Cut.Slot.Authority = old.Authority
 			} else {
 				old.Cut.Slot.Sequencer.Incarnation = id(0x61)
+				old.Cut.Certificate.Creator = old.Cut.Slot.Sequencer
 			}
 			old.Volumes[0].Cut = old.Cut
 			checkTransition(t, v, meta, old)
