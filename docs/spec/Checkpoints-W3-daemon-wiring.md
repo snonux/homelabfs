@@ -489,12 +489,10 @@ Proof
     creator never synced the name. The receiver's `mkdirAll` and the journal's
     `mkdirPrivate` for torn and quarantined tails sync every parent even on reuse
     (`TestConfirmedCopySurvivesKillBeforeDirectorySync`, `TestExistingEvidenceParents`).
-    The following paths still need the same check:
-    - before their own feature is wired: `mkdirAll` (`emergency/admit/suffix.go`:
-      suffix copies), `ensureDir` (`recovery/transition/store.go` and
-      `placement/handoff/store.go`: logs), `ensureObjectsDir`
-      (`emergency/registry/vfsstore.go`);
-
+    Suffix copies, placement logs and registry objects also sync every parent on
+    reuse. They sync the directory before counting an existing frame, record
+    or matching object. Registry objects written in place need a successful
+    file sync and close first. Transition logs sync parents since `fa666966`.
     Formation now syncs both parents on reuse (`TestFormationSyncsExistingParents`).
     `installRoot` and `DirPreserver.Preserve` sync existing names since `0641e34d`.
     Own journals, the spool, the reclaim intents, the closure store's archives and

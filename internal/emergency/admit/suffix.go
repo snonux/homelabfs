@@ -82,6 +82,13 @@ func (p *Peer) OpenSuffix(ctx context.Context, backend segment.Backend, want []e
 		}
 		s.coverage++
 	}
+	// A previous publish may have renamed the last frame but failed
+	// to sync its name. Recheck before reporting any recovered coverage.
+	if s.coverage != 0 {
+		if err := backend.SyncDir(ctx, s.dir); err != nil {
+			return nil, err
+		}
+	}
 	return s, nil
 }
 
@@ -167,7 +174,7 @@ func readFrame(ctx context.Context, b segment.Backend, name string) (_ []byte, r
 }
 
 // mkdirAll creates every missing private component of dir and syncs each
-// parent, so a created directory is durable before anything is written in it.
+// parent, including names left by a previous attempt before its sync.
 func mkdirAll(ctx context.Context, b segment.Backend, dir string) error {
 	cur := "."
 	for _, part := range strings.Split(dir, "/") {
@@ -176,10 +183,8 @@ func mkdirAll(ctx context.Context, b segment.Backend, dir string) error {
 		if err != nil && !errors.Is(err, fs.ErrExist) {
 			return err
 		}
-		if err == nil {
-			if err := b.SyncDir(ctx, cur); err != nil {
-				return err
-			}
+		if err := b.SyncDir(ctx, cur); err != nil {
+			return err
 		}
 		cur = next
 	}

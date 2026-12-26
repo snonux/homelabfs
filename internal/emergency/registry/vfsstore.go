@@ -62,6 +62,11 @@ func (s *VFSStore) CreateObject(ctx context.Context, ref em.ObjectRef, b []byte)
 			return rerr // never unlink what could not be read: it may be durable
 		}
 		if matches(ref, got) {
+			// Exclusive creation writes the final name directly. A previous
+			// attempt can leave complete bytes after a failed file sync.
+			if err := s.syncExisting(ctx, name); err != nil {
+				return err
+			}
 			return s.fs.SyncDir(ctx, objectsDir)
 		}
 		if err := s.fs.Unlink(ctx, name); err != nil {
@@ -74,14 +79,20 @@ func (s *VFSStore) CreateObject(ctx context.Context, ref em.ObjectRef, b []byte)
 	return fmt.Errorf("%w: cannot create %s", ErrCorrupt, name)
 }
 
-func (s *VFSStore) ensureObjectsDir(ctx context.Context) error {
-	err := s.fs.Mkdir(ctx, objectsDir, 0o700)
-	if errors.Is(err, fs.ErrExist) {
-		return nil
-	}
+func (s *VFSStore) syncExisting(ctx context.Context, name string) error {
+	f, err := s.fs.Open(ctx, name, os.O_WRONLY, 0)
 	if err != nil {
 		return err
 	}
+	return errors.Join(f.Sync(ctx), f.Close())
+}
+
+func (s *VFSStore) ensureObjectsDir(ctx context.Context) error {
+	err := s.fs.Mkdir(ctx, objectsDir, 0o700)
+	if err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	// A previous attempt may have made the directory but failed its sync.
 	return s.fs.SyncDir(ctx, ".")
 }
 

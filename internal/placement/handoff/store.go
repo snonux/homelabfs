@@ -126,6 +126,11 @@ func (s *Store) Load(ctx context.Context, attempt, closure UUID, ctrl Launch) (*
 			return nil, err
 		}
 	}
+	// A failed append can leave a verified record under its final name.
+	// Finish the name sync before a controller can rely on the record.
+	if err := s.backend.SyncDir(ctx, dir); err != nil {
+		return nil, err
+	}
 	return l, nil
 }
 
@@ -190,7 +195,8 @@ func (l *Log) putEvidence(ctx context.Context, body []byte) (Hash, error) {
 	}
 	name := hex.EncodeToString(h[:]) + ".bin"
 	if old, err := l.store.readFile(ctx, dir+"/"+name, maxEvidenceBytes); err == nil && bytes.Equal(old, body) {
-		return h, nil
+		// The bytes precede the rename. Its directory sync may still be due.
+		return h, l.store.backend.SyncDir(ctx, dir)
 	} else if err == nil || !errors.Is(err, fs.ErrNotExist) {
 		if err := l.store.backend.Unlink(ctx, dir+"/"+name); err != nil {
 			return h, err
@@ -241,16 +247,14 @@ func (s *Store) ensureDir(ctx context.Context, dir string) error {
 			if err := s.backend.Mkdir(ctx, p, 0o700); err != nil {
 				return err
 			}
-			if err := s.backend.SyncDir(ctx, parent); err != nil {
-				return err
-			}
-			continue
-		}
-		if err != nil {
+		} else if err != nil {
 			return err
-		}
-		if !info.Mode.IsDir() || info.Mode.Perm() != 0o700 {
+		} else if !info.Mode.IsDir() || info.Mode.Perm() != 0o700 {
 			return fmt.Errorf("%w: %s is not a private directory", ErrCorrupt, p)
+		}
+		// Directory existence alone does not establish a successful sync.
+		if err := s.backend.SyncDir(ctx, parent); err != nil {
+			return err
 		}
 	}
 	return nil
