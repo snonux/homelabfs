@@ -79,6 +79,7 @@ func (r *removal) workspace(ctx context.Context, root vfs.Place, volume, id stri
 	if err := begin(ctx, top); err != nil {
 		return err
 	}
+	r.gone.Begun = true
 	if err := r.tree(ctx, top, sign); err != nil {
 		return err
 	}

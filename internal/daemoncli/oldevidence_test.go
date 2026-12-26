@@ -214,6 +214,68 @@ func TestARemovalThatTheTimeCutsGoesOnAtTheNextStart(t *testing.T) {
 	wantWorkspaces(t, c, last)
 }
 
+// placeCut is a disk on which the time of the removal is over when it is asked for the place of a
+// workspace: after the comparison with the journal, and before the first name of it changes.
+type placeCut struct {
+	oldspace.FS
+	over *context.CancelFunc
+}
+
+func (f placeCut) Place(ctx context.Context) (vfs.Place, error) {
+	(*f.over)()
+	return f.FS.Place(ctx)
+}
+
+// The refusal speaks of a removal that the time cut only if there was one (E1 of the review of
+// fl5's pair). Under a snapshot nothing may go and the whole wait is over, or the time ends in the
+// look before the first name goes: then nothing began, and no start goes on with it.
+func TestARefusalSpeaksOnlyOfARemovalThatBegan(t *testing.T) {
+	c := removingVolume(t)
+	older := killedDaemon(t, c)
+	last := killedDaemon(t, c)
+	noRoomFor(t, 1<<30, freedWait)
+	var over context.CancelFunc
+	roomLimit = func(ctx context.Context, _ time.Time) (context.Context, context.CancelFunc) {
+		limited, cancel := context.WithCancel(ctx)
+		over = cancel
+		return limited, cancel
+	}
+	defer func() {
+		oldSpaceFS = func(f oldspace.FS) oldspace.FS { return f }
+		roomLimit = context.WithDeadline
+	}()
+	refused := func(removed string) {
+		t.Helper()
+		_, err := openLocalWith(t.Context(), c, nfsDefault)
+		if !errors.Is(err, errStartRoom) || !strings.Contains(err.Error(), "With remove_old_workspaces "+removed+" workspaces") || strings.Contains(err.Error(), "The time ended a removal") {
+			t.Fatal(err)
+		}
+	}
+	leapingClock(t)
+	oldSpaceFS = func(f oldspace.FS) oldspace.FS { return placeCut{f, &over} }
+	refused("0")
+	wantWorkspaces(t, c, older, last)
+	if have := markerOf(t, c, older); have != oldspace.Marker {
+		t.Fatalf("the look alone left %q", have)
+	}
+	oldSpaceFS = func(f oldspace.FS) oldspace.FS { return f }
+	leapingClock(t)
+	refused("1")
+	wantWorkspaces(t, c, last)
+	// Now only the workspace of LAST is there, and the limit is over before the wait ends.
+	leapingClock(t)
+	over = nil
+	leap := roomNow
+	roomNow = func() time.Time {
+		if over != nil {
+			over()
+		}
+		return leap()
+	}
+	refused("0")
+	wantWorkspaces(t, c, last)
+}
+
 // Only a stop without any failure frees a workspace. One of a volume that was blocked does not,
 // also when the reason is none of the workspace.
 func TestOnlyACleanStopIsWrittenDown(t *testing.T) {

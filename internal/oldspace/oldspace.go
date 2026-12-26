@@ -99,7 +99,10 @@ type Workspace struct {
 type Kept struct{ Name, Why string }
 
 // Gone is what a removal gave back.
-type Gone struct{ Files, Bytes uint64 }
+type Gone struct {
+	Files, Bytes uint64
+	Begun        bool // begin was durable, so the next removal goes on with it
+}
 
 // Plan says what may go, oldest first, and what stays.
 type Plan struct {
