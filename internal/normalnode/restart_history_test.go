@@ -83,8 +83,9 @@ func TestRestartHistoryReports(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	check("continuation", true, report, earlierFrame(t, s, next, 3, open))
-	check("old again", false, report, earlierFrame(t, s, old, 3, open))
+	policy := record.ReplicaPolicy{Authority: report.Authority, Volume: s.Volume, Replica: id(4), Serial: 1, Policy: record.PolicyIncremental, Reason: record.PolicyReasonOperator, Approval: record.Hash{1}}
+	check("continuation", true, report, earlierFrame(t, s, next, 3, policy))
+	check("old again", false, report, earlierFrame(t, s, old, 3, policy))
 	wrong := report
 	last := first.Ref
 	last.SHA256[0] ^= 1
