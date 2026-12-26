@@ -43,11 +43,18 @@ func TestLook5cCheckpointFactsMatchTheRecoveredHistory(t *testing.T) {
 func TestLook5cAnOwnWriteMixedWithCsBehindAnOpenTransaction(t *testing.T) {
 	own := fmt.Sprintf("%v: an own write of A behind the open transaction of request 7", ErrUnsupported)
 	txn := txnAt(7, place{1, 4}, place{}, 0)
+	// Same authority as the claim: still refused, as a run holds the closure.
 	r := &Recovered{sessions: []recoveredSession{{}}, transactions: []*RecoveredTransaction{txn},
-		own: []OwnWrite{ownAt(2, 1, true)}, others: []OwnWrite{ownAt(2, 2, true)}}
+		own: []OwnWrite{ownAt(1, 5, true)}, others: []OwnWrite{ownAt(1, 6, true)}}
 	err := r.close()
 	if err == nil || !errors.Is(err, ErrUnsupported) || err.Error() != own {
-		t.Fatalf("own write of A under a later authority behind an open transaction: %v", err)
+		t.Fatalf("own write of A under the claim's authority behind an open transaction: %v", err)
+	}
+	// Later authority after a take-back: A's own write mixed with C's stands (V1).
+	r.own = []OwnWrite{ownAt(2, 1, true)}
+	r.others = []OwnWrite{ownAt(2, 2, true)}
+	if err := r.close(); err != nil {
+		t.Fatalf("own write of A mixed with C's under a later authority behind an open transaction: %v", err)
 	}
 	r.own = nil
 	if err := r.close(); err != nil {

@@ -108,14 +108,16 @@ stays behind `RoleConfig.runs`, which no daemon sets.
    identity and done no second time, as part 9 decided for own writes.
    - *An ordinary write behind an open transaction (V1).* Within one authority a run holds the
      closure, so there is none. Across authorities there is, on purpose: a successor's first run
-     that got no word from B is taken back, and the writes of the others go on under that
-     successor ([part 6](06-one-order-joining.md), item 3). The next recovery has that evidence.
-     It first aborts each adopted transaction without a COMMIT decision whose run was taken back,
-     as part 6 says, which has no effect; such a transaction is then not open, and the writes
-     behind it stand. What stays refused by name is an ordinary write behind a transaction that
-     is still open after that: one with a COMMIT decision and no protected RESULT. Under it A
+     that got no word from B is taken back, and the ordinary writes of every origin, A's own
+     among them, go on under that successor ([part 6](06-one-order-joining.md), item 3). The next
+     recovery has that evidence, including A's own write mixed with C's behind the still-open
+     transaction. It first aborts each adopted transaction without a COMMIT decision whose run
+     was taken back, as part 6 says, which has no effect; such a transaction is then not open,
+     and the writes behind it stand. What stays refused by name is an ordinary write behind a
+     transaction that is still open after that: one with a COMMIT decision and no protected
+     RESULT, or one under the authority of the claim. Under a decided COMMIT without a result A
      answers every write `UNAVAILABLE`, so evidence that shows one is not built over. 5b brings
-     the test of that history.
+     the test of that history for another origin; the mix with A's own write is the same rule.
 4. **The one baseline.** The successor's base is the first baseline with every effect of item 3
    applied, and its generation is not below the highest serial that any frame of any predecessor
    speaks of (`runStart.base`, as today). A base that is offered from elsewhere (a checkpoint of
@@ -189,7 +191,8 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      what the old A showed, bit by bit; only the epoch, and with it the digests of the
      receipts, is the successor's. A repeat of such a write is refused by its operation,
      which the image's receipt carries into the successor's ledger. V1 as item 3 says: a
-     write under a later authority behind a transaction without a COMMIT decision stands;
+     write of any origin under a later authority behind a transaction without a COMMIT
+     decision stands, including A's own write mixed with C's after a take-back;
      behind a COMMIT decision without a result, or under the authority of the claim, it is
      refused by name. B1 holds as it did (`runStart.base`). No keeper is built: only tests
      keep, a recovery with the reading and without a keeper is refused by name, and the
