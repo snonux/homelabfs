@@ -20,7 +20,9 @@ var errClient = &csihostapi.Error{Code: csihostapi.CodeUnavailable, Reason: "gue
 // launchOf is the launch that boot is tied to. After guest_vm was changed, a tie to
 // the VM named before does not count, exactly like a lost file.
 func (b *Backend) launchOf(boot csirecord.ID) (launch string, known bool) {
+	b.c.Boots.mu.Lock()
 	launch, known = b.c.Boots.known[boot]
+	b.c.Boots.mu.Unlock()
 	return launch, known && b.c.Launches.Mine(launch)
 }
 

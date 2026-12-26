@@ -73,7 +73,7 @@ type nfsSettings struct {
 
 // hasNFSKey reports whether any NFS key is set.
 func hasNFSKey(c Config) bool {
-	return c.NFSListen != "" || c.NFSClient != "" || c.NFSLogicalBytes != 0 || c.NFSMaxConnections != 0 || c.NFSCSI != "" || c.NFSReadyTimeoutMS != 0 || c.NFSRestartAfterKill || c.NFSUnpinnedReads || c.RemoveOldWorkspaces
+	return c.NFSListen != "" || c.NFSClient != "" || c.NFSLogicalBytes != 0 || c.NFSMaxConnections != 0 || c.NFSCSI != "" || len(c.NFSViews) != 0 || c.NFSReadyTimeoutMS != 0 || c.NFSRestartAfterKill || c.NFSUnpinnedReads || c.RemoveOldWorkspaces
 }
 
 // nfsSettingsOf validates the NFS keys: nil without any of them, an error

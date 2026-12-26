@@ -10,9 +10,11 @@ package daemoncli
 //
 // Defaults (Paul's standing rule: fail closed, smallest scope):
 //
-//   - one daemon serves one volume and one view of it, the whole volume, read-write
-//     unless read_only is set. While a stage is recorded that does not change: the
-//     backend refuses the start. There is no key for a subtree view (D8);
+//   - one daemon serves one volume. Without nfs_views it serves one view of it, the
+//     whole volume, read-write unless read_only is set. With nfs_views it serves those
+//     extra whole-volume views too, each on its own port, still with one exclusive
+//     stage of the volume (D7). While a stage is recorded that view's kind does not
+//     change: the backend refuses the start. There is no key for a subtree view (D8);
 //   - broken or missing records, files or keys refuse the start. An
 //     unreachable claim store does not: the export answers JUKEBOX;
 //   - a host API that cannot listen is retried and logged; the export goes on;
@@ -77,6 +79,8 @@ type csiFile struct {
 	// GuestVM is bhyve's name of the VM that is this worker. It turns the observer of
 	// the VM's process on. Refused for now (errGuestVM).
 	GuestVM string `json:"guest_vm,omitempty"`
+	// Views come from the main configuration, never the CSI file.
+	Views []csiView `json:"-"`
 }
 
 var csiFileFields = []string{"format_version", "cluster_id", "worker", "view", "read_only", "dir", "api_port", "api_cert", "api_key", "api_client_ca", "etcd_endpoints", "etcd_ca", "etcd_cert", "etcd_key", "guest_vm"}
@@ -140,6 +144,14 @@ var csiServiceConfig = nfsServiceConfig
 
 // checkCSIKey checks nfs_csi's form without reading the file.
 func checkCSIKey(c Config) error {
+	if len(c.NFSViews) != 0 {
+		if c.NFSCSI == "" {
+			return errors.New("nfs_views needs nfs_csi")
+		}
+		if err := checkCSIViews(c, csiFile{Views: c.NFSViews}); err != nil {
+			return err
+		}
+	}
 	if c.NFSCSI == "" {
 		if c.NFSRestartAfterKill {
 			return errors.New("nfs_restart_after_kill needs nfs_csi")
@@ -183,6 +195,10 @@ func loadCSI(c Config) (f csiFile, cluster csirecord.ID, err error) {
 	}
 	if export, err := netip.ParseAddrPort(c.NFSListen); err == nil && int(export.Port()) == f.APIPort {
 		return f, cluster, fmt.Errorf("nfs_csi: api_port %d is nfs_listen's port", f.APIPort)
+	}
+	f.Views = c.NFSViews
+	if err := checkCSIViews(c, f); err != nil {
+		return f, cluster, err
 	}
 	if err := outside(c, "nfs_csi: dir", f.Dir, true); err != nil {
 		return f, cluster, err
@@ -388,8 +404,12 @@ func (h *csiHost) apiConfig(n *nfsSettings, volume fsapi.UUID, logger *slog.Logg
 	if err != nil {
 		return none, nil, err
 	}
+	var views []csihostapi.View
+	for _, v := range h.file.views() {
+		views = append(views, csihostapi.View{Volume: csirecord.ID(volume), Name: v.View, ReadOnly: v.ReadOnly})
+	}
 	return csihostapi.Config{Cluster: h.cluster, Worker: h.file.Worker, Listen: netip.AddrPortFrom(n.listen.Addr(), uint16(h.file.APIPort)), Client: n.client,
-		Certificate: cert, ClientCA: ca, Views: []csihostapi.View{{Volume: csirecord.ID(volume), Name: h.file.View, ReadOnly: h.file.ReadOnly}},
+		Certificate: cert, ClientCA: ca, Views: views,
 		SecurityEvents: sink.Record, Log: slog.New(limitLog(logger.Handler(), 10, time.Minute))}, sink, nil
 }
 
@@ -424,6 +444,8 @@ type csiReady struct {
 	Checked string `json:"checked,omitempty"`
 	// ReadOnly says that the front end refuses every mutation.
 	ReadOnly bool `json:"read_only,omitempty"`
+	// Views lists the primary and extra listeners only in multi-view mode.
+	Views []csiView `json:"views,omitempty"`
 }
 
 // csiDirID tells one directory from another behind the same name.
@@ -458,8 +480,10 @@ func runNFSCSIServe(ctx context.Context, c Config, n *nfsSettings, output io.Wri
 		return err
 	}
 	defer func() {
-		err := d.l.close()
-		retErr = errors.Join(retErr, h.stopped(err, d.l.auth.Quiesced(), d.served))
+		err := d.closeExtras()
+		closed := d.extrasQuiesced()
+		err = errors.Join(err, d.l.closeDomains(closed))
+		retErr = errors.Join(retErr, h.stopped(err, d.l.auth.Quiesced() && closed, d.served))
 	}()
 	if err := errors.Join(d.build(ctx), d.asChecked()); err != nil {
 		return err
@@ -498,12 +522,14 @@ type csiServe struct {
 	info     fsservice.FrontendInfo
 
 	// build
-	records csiDirID
-	api     csihostapi.Config
-	sink    *secevent.Sink
-	gate    *csihost.Gate
-	backend *csihost.Backend
-	hostAPI *csihostapi.Server
+	records   csiDirID
+	api       csihostapi.Config
+	sink      *secevent.Sink
+	gate      *csihost.Gate
+	backend   *csihost.Host
+	hostAPI   *csihostapi.Server
+	extras    []extraView
+	extraDone chan error
 
 	// listen
 	listener net.Listener
@@ -544,14 +570,18 @@ func (d *csiServe) build(ctx context.Context) (err error) {
 	if d.records, err = dirID(h.dir); err != nil {
 		return err
 	}
-	views, err := nfsfront.NewViewSet(front)
+	extra, err := d.extraFronts()
+	if err != nil {
+		return err
+	}
+	views, err := nfsfront.NewViewSet(append([]nfsfront.Config{front}, extra...)...)
 	if err != nil {
 		return err
 	}
 	if d.policy != nil {
 		d.policy.SetReferences(views.Holds)
 	}
-	l.server = views.Servers()[0]
+	d.bindServers(views.Servers())
 	if err := d.newBackend(ctx); err != nil {
 		return err
 	}
@@ -561,11 +591,11 @@ func (d *csiServe) build(ctx context.Context) (err error) {
 	}
 	// The export admits a call only for a current claim (nfsfront.ClaimSource),
 	// so the metrics (p15) must not call the volume serving without one.
-	l.local.frontend = func() bool { return l.serving() && d.gate.ClaimState() == nfsfront.ClaimCurrent }
+	l.local.frontend = d.anyServing
 	if h.launches != nil {
 		l.local.guestRefused = d.backend.GuestRefused
 	}
-	l.admin, err = startAdmin(ctx, d.c, l.local, csiObservation(nfsObservation(d.n, l.server, l.auth, l.local), l.local.service, d.backend, d.tell != nil), provisionHook(d.backend), endRefusedHook(d.backend))
+	l.admin, err = startAdmin(ctx, d.c, l.local, csiObservation(d.observe, l.local.service, d.backend, d.tell != nil), provisionHook(d.backend), endRefusedHook(d.backend))
 	return err
 }
 
@@ -578,13 +608,20 @@ func (d *csiServe) newBackend(ctx context.Context) (err error) {
 			d.logger.Error("the guest boots of earlier lifetimes are unknown; after a guest reboot their stage blocks until an operator acts", "error", err)
 		}
 	}
-	b := csihost.Config{Volume: csirecord.ID(d.info.Volume), View: h.file.View, ReadOnly: server.ReadOnly(), Worker: h.file.Worker, Closure: closureDigest(d.identity),
-		Records: h.records, Claims: h.claims, Gate: d.gate, Authority: d.l.auth, Drop: server.DropReferences, Export: d.n.listen, RootFileID: server.RootFileID(),
-		Health: serviceHealth(d.l.local.service), Stop: h.stop, Launches: h.launches, Boots: h.boots, Retry: csiRetry, Log: d.logger}
-	if d.tell != nil {
-		b.Refusing = d.tell.no
+	primary, err := d.viewBackend(h.file.View, server.ReadOnly(), d.gate, d.l.auth, server, d.n.listen)
+	if err != nil {
+		return err
 	}
-	d.backend, err = csihost.New(b)
+	backends := []*csihost.Backend{primary}
+	for i := range d.extras {
+		x := d.extras[i]
+		b, err := d.viewBackend(x.file.View, x.server.ReadOnly(), x.gate, x.auth, x.server, x.listen)
+		if err != nil {
+			return err
+		}
+		backends = append(backends, b)
+	}
+	d.backend, err = csihost.NewHost(backends...)
 	return err
 }
 
@@ -607,7 +644,10 @@ func (d *csiServe) listen() (err error) {
 		l.listening.Store(false)
 		l.done <- err
 	}()
-	return nil
+	if len(d.extras) > 0 {
+		d.extraDone = make(chan error, len(d.extras))
+	}
+	return d.listenExtra()
 }
 
 // announce writes the ready line, which the supervisor waits for.
@@ -617,7 +657,8 @@ func (d *csiServe) announce(output io.Writer) error {
 	d.l.local.logTrim(d.logger)
 	d.logger.Info("disposable NFS front end ready under CSI publication", "listen", listen, "client", client, "volume", d.c.VolumeID, "view", d.h.file.View, "read_only", d.l.server.ReadOnly(), "csi_listen", api, "last_stop", string(d.h.stop), "guest_vm", d.h.file.GuestVM)
 	return d.tell.ready(output, csiReady{nfsReady: nfsReady{Profile: validationName, Listen: listen, Client: client, VolumeID: d.info.Volume.String(),
-		Generation: d.info.Generation.String(), LogicalBytes: d.n.budget.LogicalBytes, FailForGood: true, UnpinnedReads: d.n.unpinnedReads, Trim: d.c.Trim}, CSIListen: api, CSIDir: d.records, Checked: d.checked, ReadOnly: d.l.server.ReadOnly()})
+		Generation: d.info.Generation.String(), LogicalBytes: d.n.budget.LogicalBytes, FailForGood: true, UnpinnedReads: d.n.unpinnedReads, Trim: d.c.Trim},
+		CSIListen: api, CSIDir: d.records, Checked: d.checked, ReadOnly: d.l.server.ReadOnly(), Views: d.h.file.readyViews()})
 }
 
 // wait serves until ctx ends or the listener does.
@@ -632,6 +673,8 @@ func (d *csiServe) wait(ctx context.Context, sigs <-chan os.Signal) error {
 		case err := <-d.l.done:
 			d.l.done = nil
 			return fmt.Errorf("NFS listener: %w", err)
+		case err := <-d.extraDone:
+			return fmt.Errorf("NFS listener: %w", err)
 		case sig := <-sigs:
 			if sig == syscall.SIGUSR2 {
 				d.logger.Warn("the drill hold does not exist under CSI publication; signal ignored", "signal", sig.String())
@@ -644,7 +687,7 @@ func (d *csiServe) wait(ctx context.Context, sigs <-chan os.Signal) error {
 
 // csiObservation adds what the supervisor asks to the "nfs" observation. What the export
 // answers is there only with nfs_restart_after_kill.
-func csiObservation(nfs func(context.Context) (admin.NFS, error), service *fsservice.Service, backend *csihost.Backend, answer bool) func(context.Context) (admin.NFS, error) {
+func csiObservation(nfs func(context.Context) (admin.NFS, error), service *fsservice.Service, backend *csihost.Host, answer bool) func(context.Context) (admin.NFS, error) {
 	return func(ctx context.Context) (admin.NFS, error) {
 		n, err := nfs(ctx)
 		stage, _ := backend.ClaimIO()

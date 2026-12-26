@@ -49,6 +49,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -517,7 +518,7 @@ func (s *supervisor) attach(ctx context.Context) error {
 		if err != nil {
 			return nil, err
 		}
-		if mainExport(c) != mainExport(s.c) {
+		if mainExport(c) != mainExport(s.c) || !slices.Equal(c.NFSViews, s.c.NFSViews) {
 			return nil, errOtherExport
 		}
 		return openCSIDir(c)
@@ -550,17 +551,43 @@ func csiExport(f csiFile) [3]string { return [3]string{f.Dir, f.ClusterID, f.Wor
 // Without a stage a new supervisor has to be started for another view.
 func (s *supervisor) checkView(f csiFile, stages []csirecord.Stage) error {
 	for _, x := range stages {
-		if x.View != f.View {
+		ro, ok := f.kindOf(x.View)
+		if !ok {
+			if len(f.Views) != 0 {
+				return fmt.Errorf("the configuration lacks view %q of stage %d: restore it or unstage first", x.View, x.Generation)
+			}
 			return fmt.Errorf("view is %q in the nfs_csi file, but stage %d was taken as view %q: restore the key and send SIGHUP, or unstage first", f.View, x.Generation, x.View)
 		}
-		if x.ReadOnly != f.ReadOnly {
-			return fmt.Errorf("read_only is %t in the nfs_csi file, but stage %d was taken with read_only %t: restore the key and send SIGHUP, or unstage first", f.ReadOnly, x.Generation, x.ReadOnly)
+		if x.ReadOnly != ro {
+			return fmt.Errorf("read_only is %t in the configuration, but stage %d was taken with read_only %t: restore the key and send SIGHUP, or unstage first", ro, x.Generation, x.ReadOnly)
 		}
 	}
-	if was := s.rec.file; len(stages) == 0 && (f.View != was.View || f.ReadOnly != was.ReadOnly) {
+	was := s.rec.file
+	if !sameViewPorts(was, f) {
+		return errors.New("the supervised view ports changed: unstage and stop the supervisor first")
+	}
+	if len(stages) == 0 && (f.View != was.View || f.ReadOnly != was.ReadOnly || !slices.Equal(f.Views, was.Views)) {
+		if !slices.Equal(f.Views, was.Views) {
+			return errors.New("nfs_views changed without a stage: stop the supervisor and start it again")
+		}
 		return fmt.Errorf("the nfs_csi file has view %q with read_only %t, but %q with %t is supervised: no stage is recorded, so stop the supervisor and start it again", f.View, f.ReadOnly, was.View, was.ReadOnly)
 	}
 	return nil
+}
+
+// A corrected read_only may restore a stage. Moving its NFS endpoint would
+// strand the guest on its old port. Keep the supervised mapping until stop.
+func sameViewPorts(old, next csiFile) bool {
+	a, b := old.readyViews(), next.readyViews()
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].View != b[i].View || a[i].Port != b[i].Port {
+			return false
+		}
+	}
+	return true
 }
 
 // checked is a configuration that passed check.
@@ -679,6 +706,7 @@ func (s *supervisor) prepare(ctx context.Context) error {
 	}
 	s.begun = c
 	s.rec.file.View, s.rec.file.ReadOnly = c.csi.View, c.csi.ReadOnly // supervised from now on
+	s.rec.file.Views = c.csi.Views
 	judged := s.judges
 	switch s.judges = c.NFSRestartAfterKill; {
 	case !s.judges:
@@ -814,6 +842,9 @@ func (s *supervisor) checkReady(line []byte) error {
 	}
 	if r.ReadOnly != s.rec.file.ReadOnly {
 		return fmt.Errorf("the daemon serves the view with read_only %t, but %t is supervised: the nfs_csi file changed meanwhile", r.ReadOnly, s.rec.file.ReadOnly)
+	}
+	if !slices.Equal(r.Views, s.rec.file.readyViews()) {
+		return errors.New("the daemon serves different CSI views than the supervisor checked")
 	}
 	s.tells = r.TellsNoRestart
 	if s.judges && r.Checked != s.begun.digest {

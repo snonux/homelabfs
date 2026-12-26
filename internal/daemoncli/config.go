@@ -160,6 +160,9 @@ type Config struct {
 	// default; it needs the NFS keys. Set, nfs-serve serves the volume only
 	// while the host's stage records and claim allow it.
 	NFSCSI string `json:"nfs_csi,omitempty"`
+	// Extra whole-volume views live beside nfs_listen. Even when the CSI
+	// file is unreadable, refuse-all must know every mounted port.
+	NFSViews []csiView `json:"nfs_views,omitempty"`
 	// NFSReadyTimeoutMS bounds the time that nfs-supervise gives nfs-serve to
 	// become ready (task ta5); zero takes the default of 2 min.
 	NFSReadyTimeoutMS int64 `json:"nfs_ready_timeout_ms,omitempty"`
@@ -391,9 +394,23 @@ func readJSON(name string, dest any) error {
 	if len(raw) > 64<<10 || !utf8.Valid(raw) {
 		return fmt.Errorf("JSON must be valid UTF-8 and at most 64 KiB")
 	}
-	// All local configuration/identity records are flat objects. Check exact
-	// schema names before decoding: encoding/json otherwise matches tags without
-	// regard to case, permitting a later differently cased identity/path override.
+	if err := checkJSONFields(raw, fields); err != nil {
+		return err
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if err := d.Decode(dest); err != nil {
+		return err
+	}
+	if err := d.Decode(new(any)); err != io.EOF {
+		return fmt.Errorf("trailing JSON data")
+	}
+	return nil
+}
+
+// Check exact names before decoding. encoding/json matches tags without
+// regard to case, permitting a later differently cased identity/path override.
+func checkJSONFields(raw []byte, fields []string) error {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	t, err := d.Token()
 	if err != nil || t != json.Delim('{') {
@@ -420,14 +437,11 @@ func readJSON(name string, dest any) error {
 		if bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
 			return fmt.Errorf("null JSON field %q", key)
 		}
-	}
-	d = json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if err := d.Decode(dest); err != nil {
-		return err
-	}
-	if err := d.Decode(new(any)); err != io.EOF {
-		return fmt.Errorf("trailing JSON data")
+		if key == "nfs_views" {
+			if err := checkCSIViewsJSON(v); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -439,7 +453,7 @@ func jsonFields(dest any) ([]string, error) {
 	case *Config:
 		return []string{"format_version", "node_id", "volume_id", "control_dir", "volume_dir", "mountpoint", "enable_test_hooks", "all_origin", "all_origin_authority", "all_origin_cluster", "all_origin_port",
 			"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints", "all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss", "all_origin_admin_policy", "all_origin_emergency", "all_origin_emergency_control", "all_origin_emergency_boot_gate", "all_origin_emergency_launch_id", "all_origin_emergency_apply", "all_origin_placement", "all_origin_snapshot_holder", "all_origin_snapshot_signer", "all_origin_retention", "all_origin_client_io", "all_origin_checkpoints", "all_origin_retirement", "all_origin_nameless_end", "all_origin_etcd_watch", "all_origin_takeover", "pass_period_ms",
-			"nfs_listen", "nfs_client", "nfs_logical_bytes", "nfs_max_connections", "nfs_csi", "nfs_ready_timeout_ms", "nfs_restart_after_kill", "nfs_unpinned_reads",
+			"nfs_listen", "nfs_client", "nfs_logical_bytes", "nfs_max_connections", "nfs_csi", "nfs_views", "nfs_ready_timeout_ms", "nfs_restart_after_kill", "nfs_unpinned_reads",
 			"metrics", "trim", "remove_old_workspaces"}, nil
 	case *csiFile:
 		return csiFileFields, nil

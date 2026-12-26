@@ -13,7 +13,7 @@ import (
 )
 
 // endRefusedHook serves csi-refused-end from the publication backend (task fc5).
-func endRefusedHook(b *csihost.Backend) func(*admin.Config) {
+func endRefusedHook(b *csihost.Host) func(*admin.Config) {
 	return func(c *admin.Config) {
 		c.EndRefused = func(ctx context.Context, stage uint64, alone bool) error {
 			err := b.EndRefused(ctx, stage, alone)
