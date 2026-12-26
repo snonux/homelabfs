@@ -414,6 +414,9 @@ const (
 	ControlSnapshotAnswerKind // B's answer
 	ControlEarlierCheckedKind // a node tells A that it looked for earlier data (9d5, 6a)
 
+	// Kinds 32 and 33 are ControlStageRequestKind and ControlStageChunkKind
+	// (normal_stage_control.go).
+
 	ControlPlacementSummaryKind uint16 = 20 // W6 placement counters (q15)
 	ControlPlacementAckKind     uint16 = 23 // W6; 21 and 22 are the transfer messages
 

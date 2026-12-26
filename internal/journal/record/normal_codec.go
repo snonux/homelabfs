@@ -488,6 +488,10 @@ func controlPayload(kind uint16) any {
 		return SnapshotAnswer{}
 	case ControlEarlierCheckedKind:
 		return EarlierDataChecked{}
+	case ControlStageRequestKind:
+		return StageRequest{}
+	case ControlStageChunkKind:
+		return StageChunk{}
 	case ControlFormationVoteKind:
 		return FormationVote{}
 	case ControlPlacementSummaryKind:
@@ -520,6 +524,10 @@ func controlKind(payload any) uint16 {
 		return ControlPlacementSummaryKind
 	case PlacementAck:
 		return ControlPlacementAckKind
+	case StageRequest:
+		return ControlStageRequestKind
+	case StageChunk:
+		return ControlStageChunkKind
 	}
 	if kind := stepControlKind(payload); kind != 0 {
 		return kind

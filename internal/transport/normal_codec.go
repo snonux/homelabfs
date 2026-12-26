@@ -242,6 +242,8 @@ func validateControlBody(f Frame, n NormalCapability) error {
 	case record.SessionManifest, record.SessionReady, record.Durable, record.Published, record.FormationVote, record.EarlierDataChecked,
 		record.StepAsk, record.StepAnswer, record.StepRefusal:
 		class = Control
+	case record.StageRequest, record.StageChunk:
+		class = Bulk
 	}
 	if f.Class != class {
 		return fmt.Errorf("normal control class")

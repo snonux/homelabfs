@@ -99,10 +99,14 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      journal no longer has the frames, so B's copy may then be the only journal that does (C copies
      A's stream too, and has them until its own trim, which no pin holds). From such a
      frame B may take one thing, which digest to fetch; the bytes of that digest on B's own disk are
-     what B can prove. The transfer that would bring them is the resync of a replica (Checkpoints E5,
-     `receiver.AdvanceResync`), which no node drives.
-     So on a B that is not A the pin under an authority ends with that authority only: with a
-     takeover, behind which the successor serves. Until then it grows to its bound.
+     what B can prove. The transfer that brings them is the resync of a replica (Checkpoints E5,
+     `receiver.AdvanceResync`). It needs `RoleConfig.runs` and a matching capacity policy for this
+     authority on A and B. Only tests set them. `TestReplicaCheckpointAcrossBulk` shows
+     the transfer with explicit bulk budgets (Transport). A writes a
+     `BASELINE_REQUIRED` policy, B fetches the checkpoint onto its gated root, and the pin reads
+     that installed cut (`TestTheResyncDriverPutsAsCheckpointOnBsDiskAndEndsThePin`). Until a
+     daemon sets `runs`, on a B that is not A the pin under an authority still ends with that
+     authority only: with a takeover, behind which the successor serves.
      `TestOnlyACheckpointOnBsOwnDiskEndsBsPin` shows both sides with a checkpoint that A's producer
      wrote: on A's disk alone it frees nothing at B; the same bytes on B's disk end the pin.
    - *What a full pin ends in, and what the operator sees.* B takes no further frame of A's stream, so
@@ -131,7 +135,10 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      and is durable on B's disk, or a successor that serves). That is more than the pin of the launch
      before, never less. The copy's end is the frame at which the copy ended when that launch first
      found that it does not know: what a launch before released is below it, so a checkpoint that
-     covers that frame frees the copy for good, also if the copy has grown since.
+     covers that frame frees the copy for good, also if the copy has grown since. A first look that
+     finds the copy empty notes nothing: a disk that is filled again, or a look before catch-up
+     copied a frame, then pins what the copy has (N1,
+     `TestALaunchThatFoundAsStreamEmptyStillPinsWhatItCopiesLater`).
      The pin asks for B's node and not for B's launch (P5 of the review of slice 3c): another launch
      of that node that takes the old authority again has the same disk, and is such a launch that
      does not know. It has no role under that authority, since the authority names the launch

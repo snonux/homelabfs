@@ -577,8 +577,11 @@ busy machine). The loan stays as large as it was.
 2. Done, except for the lease holder (task gb5): the `replication-serve`
    [wiring](Checkpoints-W3-daemon-wiring.md), with what must come before a lease
    holder and its limits.
-3. Resync: a StageRequest/StageChunk transport,
-   the `AdvanceResync` driver and the `ReplicaPolicy` chain with its floors.
+3. Resync: task 4m5 drives `AdvanceResync` and writes the `ReplicaPolicy`
+   chain only with `RoleConfig.runs` and an explicit capacity policy for the
+   installed authority on both nodes. Only tests supply these. Floors of that
+   chain are not wired. A 4 MiB chunk does not fit the daemon's 1 MiB message
+   limit, so a send on that path fails closed.
 4. `fsservice` bootstrap from an installed baseline plus suffix.
 5. A replica floor in the v1 local trim (`internal/fsservice/trim.go`).
 6. Retiring superseded stages, old reclaim intents and spool files: done

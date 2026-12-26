@@ -428,6 +428,19 @@ func (r *Receiver) ensureStaged(ctx context.Context, p *stagePlan, rs Resync) er
 	return p.fail.at("staged")
 }
 
+// FetchManifest returns a bounded manifest for predecessor selection.
+// AdvanceResync still verifies the complete graph before installation.
+func FetchManifest(ctx context.Context, h StageSource, d record.Hash) ([]byte, error) {
+	return fetchPart(ctx, []StageSource{h}, StageRequest{Checkpoint: d, Part: PartManifest}, -1, func(raw []byte) bool {
+		m, err := record.DecodeClosureCheckpoint(raw)
+		if err != nil {
+			return false
+		}
+		got, err := record.ClosureCheckpointDigest(m)
+		return err == nil && got == d
+	})
+}
+
 // fetchPart assembles a MANIFEST or TABLE part from the first holder whose
 // complete reply passes verify. want < 0 means the length is learned from
 // the first piece.
@@ -453,7 +466,7 @@ func fetchFrom(ctx context.Context, h StageSource, req StageRequest, want int64)
 		if length < 0 {
 			length = int64(c.Length)
 		}
-		if c.Length != uint64(length) || length > maxStagePart || uint64(len(c.Data)) != min(stagePiece, uint64(length)-i*stagePiece) {
+		if c.Length > maxStagePart || c.Length != uint64(length) || uint64(len(c.Data)) != min(stagePiece, uint64(length)-i*stagePiece) {
 			return nil, fmt.Errorf("receiver: stage piece length mismatch")
 		}
 		out = append(out, c.Data...)

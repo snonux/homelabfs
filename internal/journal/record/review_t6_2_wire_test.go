@@ -14,6 +14,11 @@ import (
 	"testing"
 )
 
+type t62WireSample struct {
+	of   reflect.Type
+	data []byte
+}
+
 // The walk over every record type of before says and leaves exactly what it did: the
 // transcript of about 100,000 damaged payloads has the hash that bfc46988 gives, the last
 // commit before the change of wire.go. In it, for each payload: the error text, what was
@@ -21,11 +26,7 @@ import (
 // The file compiles at bfc46988 too; that is how the hash was made.
 func TestReviewT62WireSaysWhatItSaid(t *testing.T) {
 	const want = "00b400c00e864b2acbdfbb1117eeaf6efb6a8f1675c13bef52244711c3b013f9"
-	type sample struct {
-		of   reflect.Type
-		data []byte
-	}
-	var samples []sample
+	var samples []t62WireSample
 	seen := map[reflect.Type]bool{}
 	add := func(v any) {
 		b, err := marshal(v)
@@ -33,7 +34,7 @@ func TestReviewT62WireSaysWhatItSaid(t *testing.T) {
 			b = make([]byte, 400) // no fixture: begin with zeros
 		}
 		seen[reflect.TypeOf(v)] = true
-		samples = append(samples, sample{reflect.TypeOf(v), b})
+		samples = append(samples, t62WireSample{reflect.TypeOf(v), b})
 	}
 	f := newControlFixture(t)
 	for _, c := range append(f.all(), f.transactions()...) {
@@ -43,6 +44,33 @@ func TestReviewT62WireSaysWhatItSaid(t *testing.T) {
 	for _, r := range recordFixtures(t) {
 		add(r.Payload)
 	}
+	addT62Golden(t, add)
+	for _, p := range NormalPayloads() {
+		if !seen[reflect.TypeOf(p)] {
+			add(p)
+		}
+	}
+	for kind := uint16(1); kind <= 48; kind++ {
+		// Preserve the original sequence of random edits. The two new
+		// controls have their own transcript below.
+		if kind == ControlStageRequestKind || kind == ControlStageChunkKind {
+			continue
+		}
+		if p := controlPayload(kind); p != nil && !seen[reflect.TypeOf(p)] {
+			add(p)
+		}
+	}
+	add(NormalAuthority{})
+	add(InternalRequest{})
+
+	if len(seen) < 103 {
+		t.Fatal("too few types", len(seen))
+	}
+	checkT62Transcript(t, samples, want, 10000, 60)
+}
+
+func addT62Golden(t *testing.T, add func(any)) {
+	t.Helper()
 	names, err := filepath.Glob("testdata/normal3_*.hex")
 	if err != nil || len(names) < 10 {
 		t.Fatal(names, err)
@@ -61,19 +89,33 @@ func TestReviewT62WireSaysWhatItSaid(t *testing.T) {
 			add(r.Payload)
 		}
 	}
-	for _, p := range NormalPayloads() {
-		if !seen[reflect.TypeOf(p)] {
-			add(p)
-		}
-	}
-	for kind := uint16(1); kind <= 48; kind++ {
-		if p := controlPayload(kind); p != nil && !seen[reflect.TypeOf(p)] {
-			add(p)
-		}
-	}
-	add(NormalAuthority{})
-	add(InternalRequest{})
+}
 
+func TestStageControlWireTranscript(t *testing.T) {
+	const want = "8b6cdaa81d5cf65ab17301a6403bb9da151696c9d861654d431a5d76714729cd"
+	if _, ok := controlPayload(32).(StageRequest); !ok {
+		t.Fatal("control 32 must be StageRequest")
+	}
+	if _, ok := controlPayload(33).(StageChunk); !ok {
+		t.Fatal("control 33 must be StageChunk")
+	}
+	var samples []t62WireSample
+	for _, v := range []any{
+		StageRequest{}, StageChunk{},
+		StageRequest{Checkpoint: Hash{1}, Part: 2, Artifact: "base", Count: 1},
+		StageChunk{Checkpoint: Hash{1}, Part: 2, Artifact: "base", Length: 3, Data: []byte("abc")},
+	} {
+		b, err := marshal(v)
+		if err != nil {
+			b = make([]byte, 400) // same fallback as the original walk
+		}
+		samples = append(samples, t62WireSample{reflect.TypeOf(v), b})
+	}
+	checkT62Transcript(t, samples, want, 600, 7)
+}
+
+func checkT62Transcript(t *testing.T, samples []t62WireSample, want string, minPartial, minTexts int) {
+	t.Helper()
 	h, random := sha256.New(), rand.New(rand.NewPCG(6, 2))
 	texts, cases, partial := map[string]bool{}, 0, 0
 	for _, s := range samples {
@@ -113,8 +155,8 @@ func TestReviewT62WireSaysWhatItSaid(t *testing.T) {
 		}
 	}
 	got := hex.EncodeToString(h.Sum(nil))
-	t.Logf("%d types, %d payloads, %d half decoded, %d error texts, %s", len(seen), cases, partial, len(texts), got)
-	if len(seen) < 60 || partial < 10000 || len(texts) < 60 {
+	t.Logf("%d payloads, %d half decoded, %d error texts, %s", cases, partial, len(texts), got)
+	if partial < minPartial || len(texts) < minTexts {
 		t.Fatal("the attack is too thin")
 	}
 	if got != want {

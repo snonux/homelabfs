@@ -266,8 +266,8 @@ override**):
   The receiver does not add a RESYNC lag state to `delivery`; any phase other
   than `CURRENT` reads as `RESYNC`.
 - **Control bodies.** `StageRequest`/`StageChunk` are Go values
-  (`receiver.StageSource`, `receiver.StageHolder`). Their `HFSNCTL` codec
-  comes with the transport. r asks for one piece per request.
+  (`receiver.StageSource`, `receiver.StageHolder`). Task 4m5 implements their
+  `HFSNCTL` codec and sends them on bulk. r asks for one piece per request.
 - **Retirement** (task ib5): `Receiver.RetireResync`, only when called. The
   newer stage must be installed, not just `INSTALLING`:
   [what is removed](../Checkpoints-W3-cleanup.md#superseded-resync-stages).

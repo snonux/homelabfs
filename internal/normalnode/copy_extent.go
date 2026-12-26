@@ -107,16 +107,21 @@ func coveredBy(ctx context.Context, root segment.Backend, a record.NormalAuthori
 }
 
 // closureCuts returns what the current checkpoint of a's closure covers of each stream, as
-// it is on the disk of root, a journal root: nothing if there is no store or nothing is
-// published in it. A store that cannot be read whole is an error. A store may be open beside
-// it: its checkpoints only advance, and only over synced frames.
+// it is on the disk of root, a journal root: the store if it has one, else the gated root
+// that a replica resync installed. Nothing if neither is published. A store or gated root
+// that cannot be read whole is an error. A store may be open beside it: its checkpoints
+// only advance, and only over synced frames.
 func closureCuts(ctx context.Context, root segment.Backend, a record.NormalAuthority) ([]record.SourceCut, error) {
 	m, raw, err := closurestore.ReadCurrent(ctx, root, a.Cluster, a.Closure)
 	if err != nil {
 		return nil, fmt.Errorf("this node's closure checkpoint cannot be read: %w", err)
 	}
 	if raw == nil {
-		return nil, nil
+		cuts, err := receiver.InstalledCuts(ctx, root, a)
+		if err != nil {
+			return nil, fmt.Errorf("this node's installed checkpoint cannot be read: %w", err)
+		}
+		return cuts, nil
 	}
 	return m.Sources, nil
 }

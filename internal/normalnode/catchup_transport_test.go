@@ -60,7 +60,12 @@ type catchUpNet struct {
 
 func newCatchUpNet(t *testing.T, seed uint64) *catchUpNet {
 	t.Helper()
-	n := &catchUpNet{socketNet: newSocketNet(t, seed, true), through: map[record.OriginStream]uint64{}}
+	return catchUpOver(t, newSocketNet(t, seed, true))
+}
+
+func catchUpOver(t *testing.T, s *socketNet) *catchUpNet {
+	t.Helper()
+	n := &catchUpNet{socketNet: s, through: map[record.OriginStream]uint64{}}
 	for m := range n.tr {
 		n.tr[m] = newCatchUpTransport(n.carriers[m], func(ctx context.Context, peer fsapi.UUID) (*transport.Conn, error) {
 			return n.bulk(ctx, m, peer)

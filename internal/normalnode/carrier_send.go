@@ -231,6 +231,8 @@ func controlClass(payload any) transport.Class {
 	switch payload.(type) {
 	case record.SessionManifest, record.SessionReady, record.Durable, record.Published, record.FormationVote, record.EarlierDataChecked:
 		return transport.Control
+	case record.StageRequest, record.StageChunk:
+		return transport.Bulk
 	}
 	return transport.Live
 }
