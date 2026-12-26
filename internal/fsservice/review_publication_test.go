@@ -17,23 +17,23 @@ import (
 // mutation after it has passed through the journal codec.
 func TestReviewPublishedCreate(t *testing.T) {
 	f := newLogicalFixture(t)
-	p := f.plan(logicalCred(), fsapi.Command{Operation: fsapi.Create, Parent: f.local.c.Storage.Root, Name: "review", Mode: 0640, Flags: fsapi.OpenFlags{Access: fsapi.ReadWrite, Create: true, Exclusive: true}})
-	f.commit(p, uid(11))
+	p := f.plan(logicalCred(), fsapi.Command{Operation: fsapi.Create, Parent: f.local.c.Storage.Root, Name: "review", Mode: 0o640, Flags: fsapi.OpenFlags{Access: fsapi.ReadWrite, Create: true, Exclusive: true}})
+	evidence := f.commit(p, uid(11))
 	state, err := f.view.CheckpointState(t.Context(), *f.view.Frontiers().Visible)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pos := p.Operation.Position
-	hdr := record.Header{Volume: pos.Volume, Generation: pos.Generation, Configuration: pos.Configuration, Epoch: pos.Epoch, Sequence: pos.Sequence, Operation: p.Claim, Incarnation: uid(7)}
-	raw, err := record.Encode(record.Record{Header: hdr, Payload: p.Mutation})
+	result, err := record.DecodeNormal(evidence.Result)
 	if err != nil {
 		t.Fatal(err)
 	}
-	decoded, err := record.Decode(raw)
+	ref := result.Payload.(record.NormalResult).Grant
+	decoded, err := record.DecodeNormal(f.verifier.retained[ref])
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &origintxn.OwnWrite{Operation: p.Claim, Volume: pos.Volume, Commit: true, Mutation: decoded.Payload.(record.Mutation), Serial: 1}
+	grant := decoded.Payload.(record.NormalGrant)
+	w := &origintxn.OwnWrite{Operation: grant.Operation, Volume: grant.Origin.Volume, Commit: true, Mutation: grant.Mutation, Serial: grant.Slot.Serial, Grant: ref, Origin: grant.OriginLaunch}
 	h := TransactionHistory{images: slices.Clone(f.config.Baseline)}
 	in := TransactionRecovery{MaxBytes: f.config.Limits.MaxSnapshotBytes}
 	if err := h.replayEffects(t.Context(), in, []origintxn.Effect{{Other: w}}, publishedReplay); err != nil {
