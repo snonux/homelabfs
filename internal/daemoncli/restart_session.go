@@ -15,7 +15,8 @@ import (
 
 func checkRestartPort(c Config, o serveOptions) error {
 	if o.restartPort < 1 || o.restartPort > 65535 || o.restartPort == c.AllOriginPort || !c.AllOriginReadiness ||
-		o.versionGate || c.AllOriginTakeover || c.AllOriginClientIO || c.AllOriginSnapshotHolder != "" ||
+		o.versionGate || c.AllOriginTakeover || c.AllOriginTransition || c.AllOriginAcceptLoss ||
+		c.AllOriginClientIO || c.AllOriginSnapshotHolder != "" ||
 		c.AllOriginRetention || c.AllOriginEmergency || c.AllOriginEmergencyBootGate || o.assemble != nil || o.retention != nil {
 		return errors.New("ordered restart requires a distinct port, readiness and a plain replica-only deployment")
 	}
