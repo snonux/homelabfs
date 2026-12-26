@@ -5,7 +5,7 @@
 > starts the watcher and before the rehearsal (CN9). **Sections:** verdict, conditions, details, the author's list, E8 to E15, what ran;
 > then the **second look** at `d7a67067`, X1 to X10; then the **last look** at `19cc6415`,
 > Y1 to Y7; then **one more look** at `70cd6a65`, Z1 to Z5; then **vk5-alive** at `082d7d90`,
-> A1 to A6; then **vk5-gaps** at `f00adbc1` and `162acb8f`, which has the conditions that are open: B1 to B4, and corrects A1.
+> A1 to A6; then **vk5-gaps** at `f00adbc1` and `162acb8f`, B1 to B4, and corrects A1; then its **second look** at `437af3dd`, which has the conditions that are open: B3 and C1 to C5.
 
 ## Verdict: PASS with conditions
 
@@ -583,3 +583,76 @@ Three tools with one cure taken out each fail the check that is meant for it.
   and passed alone). With `162acb8f` in the merge: only the tests of `look` for A5, green.
 - FreeBSD's `ps`, `timeout`, `daemon` and `kern_proc.c` were read in their source; I ran none of them. No lab host, no VM of my own.
 - Not run: the author's own runs, the quick set, the full suite.
+
+# vk5-gaps, second look: `437af3dd`
+
+## Verdict: PASS with conditions. C1 before the freeze, C2 to C5 before the run of 24 hours
+
+Read and attacked: only what changed since `609cadcc`. **B1, B2 and B4 are met** in the normal case; B3 was left out as asked. No gap here sends a wrong signal or calls a dead daemon alive from an old answer; they make a guard silent or late, or start one `ps` too many.
+C2 to C5 lie in the two scripts that the freeze will fix, C1 to C3 in the same function. I would cure all five in one change before it.
+
+| # | What | Due |
+|---|---|---|
+| C1 | The directory of the questions, `/tmp/hfs-ps-UID`, has a name that everybody can know and is taken as it is: a link, or a directory of another user | **before the freeze** (and so before a lab step on f3) |
+| C2 | Two askers at the same moment start two `ps` and share one file for the exit status | before the 24 hours |
+| C3 | A `ps` that no signal ends is asked again when its loop writes no time for 10 s: they pile up again | before the 24 hours |
+| C4 | `wait_exit` counts turns, not seconds: with a slow `ps` a stop, and the wait after SIGQUIT, last far beyond their limit, with the volume's lock held | before the 24 hours |
+| C5 | On FreeBSD the watcher's `timeout 30 ... status` and `timeout 60 ... fail` wait for every descendant: a `ps` that cannot be ended holds the watcher (by reading) | before the 24 hours |
+
+## B1, B2 and B4
+
+| # | Met | |
+|---|---|---|
+| B1 | yes, otherwise than you wrote | the caller waits 30 s. "Late answers count with their age" is **not** built: a late answer is dropped, and the document says so. I agree: an old answer would need its age in each proof |
+| B2 | yes, but for C2 and C3 | an asker waits for an earlier one of the same question. A `ps` that takes a signal is ended by its own limit; also with the loop standing still there were never more than two |
+| B4 | yes | `kern.vm_guest`, a kernel thread for `[name]`, and what was left out is in the last line. By reading: I did not run it, and by the document this form has not run on FreeBSD |
+
+## Your questions
+
+**The file of a question**
+
+| Attack | Result |
+|---|---|
+| Two askers, one a little later | the second waits, then asks itself. Good |
+| Two askers in the same moment | two `ps` (C2) |
+| The asker is killed | its `ps` ends by its own limit; the question is free again after that. Good, but not after 10 s as the document says: `ps_free` first waits until 30 s after that question began |
+| A file from an earlier run, from the future (clock set back), cut short, of rubbish | asked again, and a strange file named in it is not removed. Good |
+| A step of the clock while a `ps` runs | the loop writes the new time within a second. Good (by reading) |
+| A full `/tmp` | `ps` alone, 5 s. If it fills up between the question and the exit status, one reading is lost. Safe (by reading) |
+| A link in place of the directory, or another user's directory | **C1** |
+
+**Too late for their own limits?**
+- **The dead-man:** three questions before its signal (its look, `fail`'s look, the proof; counted in the test for `fail`), so under 90 s at 30 s each. It shares its first question with every `status`, also the watcher's, and may wait for that one first: up to 30 s more for each of the two looks.
+  So on such a host the signal comes some 4 minutes after the last heartbeat, in the worst case 5 to 6, and not after the plan's 130 s. The document's "under the 120 s" leaves out the waiting for another asker. The end is late, not wrong; the numbers belong into the document.
+- **The watcher:** `status` has 30 s and asks two questions. From about 15 s for each `ps` on it has no answer in time, gives no heartbeat, and a healthy canary ends `INCONCLUSIVE`. That is the plan's rule (D36) and was so at `082d7d90` too. Know it when a run ends that way.
+
+**A dead daemon that looks alive?** An answer is never used twice. What `ps` prints is at most as old as that `ps`, 30 s. The proof's own bound of 30 s around `ps` is unchanged.
+
+**Can "asked again after 10 s" pile up on a host that swaps?** Not for a `ps` that can be ended. For one in the kernel that takes no SIGKILL, yes: C3.
+
+## The conditions
+
+**C1.** The tool runs `mkdir ... || true` and goes on whatever is there. In the test a link in its place was followed and two files were written through it; as root that is a file of root's choice for whoever made the link (I know of no protection against it on FreeBSD as there is on Linux). A directory that belonged to another user, with one old
+question and a fresh time in it, kept the tool at "no reading": the owner can blind the last guard for as long as they like. It needs a local user or a broken-into service on f3, but f3 is production now and the tool runs there as root. Cure: after `mkdir` go on only if it is a directory, no link, one's own (`[ -O ]`)
+and closed to others; else the way without a file. Or put it below a directory that only root can write.
+
+**C2.** `mktemp` lies between "no file" and the file. In the test both askers started a `ps`. They share `.rc`: one takes the other's status, or removes it, and then waits 30 s for nothing. A status 0 that is not one's own gives an **empty answer with status 0** (shown with a status that the test puts there). Every caller that I read
+wants to see its own row or some text, so that is no reading and never "gone"; the next one written may not. Cure: `mkdir KEY` as the lock of the question, and the status in a file of each asker's own.
+
+**C3.** The sign of life is a loop that forks `date` and `sleep` each second. On a host that swaps that can stand still for 10 s; then the question counts as free. With a `ps` that no signal ends and the loop stopped, three rounds left three `ps`. That is the case for which B2 was made, only slower: at most one in 30 s for each question.
+Cure: write down the PID of the `ps` too; as long as that process is there and is a `ps`, the question is not free.
+
+**C4.** Older than this range, but 30 s for each `ps` make it six times worse. `STOP_S` = 15 is 150 turns with at least one `ps` each; in the test 2 s became over 20 questions. At 29 s each a stop of a daemon that does not end would take over an hour, and the lock is held for all of it (the watcher ends the volume after 300 s of that). Cure: compare `now` or
+the time since boot with the start.
+
+**C5.** Without `--foreground` FreeBSD's `timeout` becomes the reaper of all its descendants and ends only when none is left (its source: `PROC_REAP_STATUS`, `rs_children == 0`). A `status` that leaves a `ps` in the kernel therefore holds the watcher for good: no heartbeat, no word, no signal of its own. "So the caller always goes on" is true for the
+function `ps` and not for these two callers. Linux does not show it, so there is no test. Cure: `timeout --foreground` for both; the `ps` below has its own limit.
+
+## What ran
+
+- `vk5-gaps-review-2-tests` at `827be70e5`, on top of `437af3dd`: `tools/lab/test_vk5_gaps_review2.py`, nine attacks on the function `ps` of each of the two tools and two on the whole tool; marked: C1 (two), C2 (two), C3, C4. The limits of the function are 1, 3 and 2 s there. With the marks off each fails for its reason.
+- On btrfs, as nobody, with PIDs over 150 000 and dash: green; the test with another user's directory needs root and was skipped there. With only busybox or mksh: skipped (A6).
+- The quick set against `origin/main` on that commit: PASS. All `TestWho...` green. No Go file was changed, so no package had to run again.
+- Not run: the author's runs, `canary-alive-vm.sh`, the full suite. No host was contacted.
+
+**Attack first at the next look:** the lock of a question that is left behind by a killed asker or a reboot (the cure of C2 and C3 must not blind the guard), and C1's check with `/bin/sh` of FreeBSD.
