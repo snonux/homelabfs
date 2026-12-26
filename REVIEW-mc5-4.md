@@ -151,3 +151,20 @@ Python tests. `test_review_mc5_4.py` 20 of 20 and `test_review_mc5_5.py` 5 of 7,
 the old errcheck at `supervise_refuse.go:134`. No new test has a goroutine.
 
 **Not shown:** still nothing on FreeBSD or Rocky by me; the emulated runs in the sheet are the author's. Not run on btrfs or without dash. No host was contacted.
+
+## The gap of M1 in milliseconds, `051b3bb2`: PASS, and r2 counts with it
+
+`gone` is written before the count begins and `listens` after it ends, so what the judge computes cannot be less than was asked for. The real `gap()`
+with the real clock, in dash and bash, 40 times 5 s begun at different parts of a second: 5.081 to 5.093 s. E1 and E2 are cured too: all 27 of my tests are green.
+**Not tried by me:** FreeBSD's `date +%s%3N`. If it gave no plain number, M1 would stop at its first gap; it could not pass falsely.
+
+No other wait has that fault (by reading):
+
+| Wait | Counted | What the judge asks |
+|---|---|---|
+| M6, 60 s | By the driver, with fractions, and only after `hold` has ended, which itself sleeps 3 s after the kill | At least 60 s from the kill: some 3 s to spare |
+| M7 and M8, 150 s | By the supervisor; the script only waits for its word | At most 190 s, and no least time |
+| `until_true` and the 60 s for a new daemon | Whole seconds, so up to 1 s less than the number | Nothing. Each is a limit that stops the run, and is well above the judge's: 90 for 60, 260 for 190 |
+| Pauses of 5 s | By the driver, with fractions | More than 2 s before and after a gap |
+
+r1 stays a FAIL for M1. Its other steps do not use `gap()`.
