@@ -380,15 +380,12 @@ ends with the daemon and the watcher gone, or says what it does not know.
 
 | Open | Whose | The hook |
 |---|---|---|
-| F1: `guestgate-f3.sh kill9`, then `nfs7-serve.sh start` | CN8 (`wk5`) | journal step `F1`; `start` gives the first heartbeat of the new lifetime, the watcher takes it as new; no call to the watcher |
-| F2: the run's epair down for 60 s | CN8 | journal step `F2`; no call to the watcher |
-| F3: Rocky restarted | CN8 | journal step `F3`: `canary-watch.sh stop --apply`, the daemon's clean stop and `release` within 120 s; afterwards `nfs7-serve.sh heartbeat --apply`, then `canary-watch.sh start --dataset DS --apply` with no `--end` |
-| `failures/Fn.json`, `Fn-check.out` | CN8 | written on f3, taken with `take` |
+| F1 to F3 and their records | CN8, built | [part 7](07-failures.md) |
 | The smoke, the mount, the paced workload's unit, `READONLY` passed on to it, the kernel log | a step of CN5 after CN8 | journal steps `smoke-before`, `restart`, `smoke-after`, `stop-workload`, `remount`, `final-check`; `restart` uses `unwatch`'s steps 1 and 2 and `watch`'s step 2 without `--end` |
 | The journal in the form of part 5 (`check`, `prepare`, ... each once), `clocks.json`, `state-before.json`, `state-after.json` | the same step | `take` is there for the two states |
 | A verdict that lets a served volume go (`mark --passed` after `canary_eval.py` says `PASS`) | the same step | until then: kept |
 
-`cleanup` undoes none of `F1` to `F3` or of the workload's steps: a journal that names one stops it, as before.
+`cleanup` ends what `F1` to `F3` need (part 7); a journal that names one of the workload's other steps stops it.
 
 ## Before the first prepare
 

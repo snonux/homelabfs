@@ -88,6 +88,9 @@ type RoleConfig struct {
 	rights func(record.NormalAuthority, record.Hash) ([]*fence.Participant, error)
 	// runs joins phase slots and ordinary writes in one order (run_roles.go). Nil, always
 	// but in tests: none of that is built, and every byte and its order are as without it.
+	// No daemon may set it before the conditions of the key are met
+	// (docs/spec/Transactions/06-one-order-joining.md, item 8, 4d-6), among them the transfer
+	// of A's checkpoint to B's disk, without which B's pin ends with its authority only.
 	runs *runsConfig
 }
 

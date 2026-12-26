@@ -92,7 +92,8 @@ job of a later round of the same run, or the case `left`
   the broken file itself still names. A round without a readable plan is not judged. A count or
   a measurement that is missing is INCONCLUSIVE too (`TestNothingMissingPasses` takes away each
   field and file in turn). Only r2, r3 and r4 may lack the newer fields: their rebuilds stay
-  "assumed", and the last verdict counts them as `not explained`. `j0` and `bench` have no
+  "assumed", and the last verdict counts them as `not explained`. Only r6 may lack how its daemon took the
+  kept store, and its verdict says so. `j0` and `bench` have no
   verdict, so `judge` does not read them.
 - **The same evidence counts once.** A cut has its own boot and an attempt of `full` its own
   name (run and number) and filler. A second round with the same cut, and an attempt that is

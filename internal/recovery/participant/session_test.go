@@ -730,7 +730,7 @@ func TestARefusalIsLoggedOnceAMinute(t *testing.T) {
 		say(record.Launch{Node: controller.Node, Incarnation: record.UUID{1: byte(n >> 8), 2: byte(n), 6: 0x40, 8: 0x80}}, ErrBusy)
 	}
 	l := w.lines()
-	if len(l) != 3+maxSaid+1 || len(said.said) != maxSaid || !strings.Contains(l[len(l)-1], "\"left out\"=1") {
+	if len(l) != 3+maxSaid+1 || len(said.said) != maxSaid || !strings.Contains(l[len(l)-1], "\"left out so far\"=1") {
 		t.Fatalf("%d lines, %d kept, %q", len(l), len(said.said), l[len(l)-1])
 	}
 	if say(launch(nodeC, life1), ErrBusy); len(w.lines()) != len(l)+1 { // the lines of another node are its own
@@ -741,7 +741,7 @@ func TestARefusalIsLoggedOnceAMinute(t *testing.T) {
 		t.Fatalf("%q", w.lines()[len(l)+1:])
 	}
 	said.saidOut = time.Now().Add(-sayAgain)
-	if say(controller, ErrBusy); len(w.lines()) != len(l)+4 || !strings.Contains(w.lines()[len(l)+3], fmt.Sprintf("\"left out\"=%d", maxSaid)) {
+	if say(controller, ErrBusy); len(w.lines()) != len(l)+4 || !strings.Contains(w.lines()[len(l)+3], fmt.Sprintf("\"left out so far\"=%d", maxSaid)) {
 		t.Fatalf("%q", w.lines()[len(l)+2:])
 	}
 }

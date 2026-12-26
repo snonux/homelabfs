@@ -28,7 +28,7 @@ func copyIndex(from, to string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(to, raw, 0o600)
+	return writeSparse(to, raw)
 }
 
 // trimOnce runs save while commit is held, lets the commit go and waits until its

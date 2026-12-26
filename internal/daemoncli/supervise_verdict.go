@@ -38,8 +38,9 @@ var supervisePool = poolFailmode
 // ended is what the supervisor knows by itself of a daemon that was reaped.
 type ended struct {
 	status        syscall.WaitStatus
-	ready, ending bool // it was ready; this supervisor was ending it
-	failed        bool // SIGUSR1 was passed on to it
+	ready, ending bool   // it was ready; this supervisor was ending it
+	fence         string // what SIGUSR1 did to it, if anything
+	tooLate       bool   // SIGUSR1 came while it was starting or ending
 	hung          string
 	tells         bool // it says what speaks against a restart
 	output        *firstLine
@@ -66,17 +67,22 @@ func (s *supervisor) conclude(against string) {
 	s.no, s.noFailed = &k, false
 }
 
-// against is what the end itself and the daemon's own words say.
+// against is what the end itself and the daemon's own words say. An operator's SIGUSR1 comes
+// first: whoever reads killed.json must find out that a person wanted the IO.
 func (e *ended) against() string {
+	late := ""
+	if e.tooLate {
+		late = "; SIGUSR1 came meanwhile"
+	}
 	switch {
+	case e.fence != "":
+		return e.fence
 	case !e.ready:
-		return "it was never ready"
+		return "it was never ready" + late
 	case e.ending:
-		return "this supervisor was ending it"
+		return "this supervisor was ending it" + late
 	case !e.status.Signaled() || e.status.Signal() != syscall.SIGKILL:
 		return "it was not killed from outside: " + statusText(e.status)
-	case e.failed:
-		return "SIGUSR1 had failed the volume for good"
 	case e.hung != "":
 		return "it may have hung before: " + e.hung
 	case !e.tells:

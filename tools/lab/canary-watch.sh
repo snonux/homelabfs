@@ -161,7 +161,8 @@ near() { [ $(($1 - $2)) -le "$SAME_S" ] && [ $(($2 - $1)) -le "$SAME_S" ]; }
 # one written down did: by the seconds since boot (which a step of the clock
 # leaves where it moves lstart), or by ps's lstart to the second (on a system
 # whose step leaves lstart and moves the other). SINCE must be a number.
-same_start() { number "$1" && { near "$1" "$P_SINCE" || [ "$2" = "$P_LSTART" ]; }; }
+# ps's age is of some moment in the P_SLOW seconds that ps took (review vk5, Z3).
+same_start() { number "$1" && { { [ $(($1 - P_SINCE)) -le "$SAME_S" ] && [ $((P_SINCE - P_SLOW - $1)) -le "$SAME_S" ]; } || [ "$2" = "$P_LSTART" ]; }; }
 # shows OUT PID: ps's answer OUT has a line of PID.
 shows() { printf '%s\n' "$1" | awk -v p="$2" '$1 == p {f = 1} END {exit !f}'; }
 
@@ -170,7 +171,8 @@ shows() { printf '%s\n' "$1" | awk -v p="$2" '$1 == p {f = 1} END {exit !f}'; }
 # "gone". P_SINCE: when it began, in seconds since boot; P_LSTART: as ps
 # prints it. A step of the clock changes P_LSTART and not P_SINCE.
 proc() {
-	P=unknown P_SINCE='' P_LSTART=''
+	P=unknown P_SINCE='' P_LSTART='' P_SLOW=0
+	pa=$(mono)
 	out=$(ps -o pid= -o state= -o etimes= -o lstart= -p "$1,$$" 2>/dev/null) || true
 	pm=$(mono)
 	shows "$out" "$$" || return 0
@@ -181,8 +183,8 @@ proc() {
 	case $2 in Z*) P=gone; return 0 ;; esac
 	e=$3
 	shift 3
-	number "${e#-}" && [ -n "$pm" ] || return 0
-	P=lives P_SINCE=$((pm - e)) P_LSTART=$*
+	number "${e#-}" && [ -n "$pm" ] && [ -n "$pa" ] && [ "$pm" -ge "$pa" ] || return 0
+	P=lives P_SINCE=$((pm - e)) P_LSTART=$* P_SLOW=$((pm - pa))
 }
 
 # --- one watcher at a time ---------------------------------------------------
@@ -232,10 +234,10 @@ take_lock() {
 		sleep 1
 		i=$((i + 1))
 	done
-	[ "$P" = lives ] && put "$W/lock/owner" "$$|$P_SINCE|$P_LSTART" || {
+	if [ "$P" != lives ] || ! put "$W/lock/owner" "$$|$P_SINCE|$P_LSTART"; then
 		rmdir "$W/lock" 2>/dev/null || true
 		refuse "$W/lock/owner cannot be written, or when this watcher began cannot be read"
-	}
+	fi
 }
 
 # --- a look -------------------------------------------------------------------
@@ -273,7 +275,8 @@ look_history() {
 	HISTORY=null
 	rm -f "$W/metrics"/*.prom 2>/dev/null || true
 	timeout "$ASK_S" jexec "$JAIL" "$JBIN" metrics --config "$JCONFIG" --textfile "$JRUN/watcher/metrics" >/dev/null 2>&1 || return 0
-	h=$(cat "$W/metrics"/*.prom 2>/dev/null | sed -n 's/^homelabfs_history_use{[^}]*limit="operations"[^}]*} \([0-9]*\)$/\1/p') || return 0
+	# The daemon wrote them: regular files only, and a megabyte of each at most.
+	h=$(for f in "$W/metrics"/*.prom; do if [ -f "$f" ]; then head -c 1048576 "$f"; fi; done 2>/dev/null | sed -n 's/^homelabfs_history_use{[^}]*limit="operations"[^}]*} \([0-9]*\)$/\1/p') || return 0
 	number "$h" && HISTORY=$h
 	return 0
 }
@@ -341,7 +344,14 @@ identity() {
 		spid=${rest%%|*} rest=${rest#*|}
 		if [ "$spid" = "$PID" ] && same_start "${rest%%|*}" "${rest#*|}"; then SAME=yes BEGAN=${rest#*|}; fi
 		;;
-	*) if put "$W/daemon.seen" "$LIFE|$PID|$P_SINCE|$P_LSTART"; then SAME=yes; else SAME=unwritten; fi ;;
+	*)
+		# Written down only from a reading with the time since boot before
+		# and after ps at most 1 s apart (review vk5, Z3): else the start is
+		# late, and no proof before the watcher's own signal would pass.
+		if [ "$P_SLOW" -gt 1 ]; then
+			SAME=unknown
+		elif put "$W/daemon.seen" "$LIFE|$PID|$P_SINCE|$P_LSTART"; then SAME=yes; else SAME=unwritten; fi
+		;;
 	esac
 }
 
@@ -646,7 +656,8 @@ last_minute() { [ -f "$MINUTES" ] && tail -n 1 "$MINUTES" 2>/dev/null; }
 
 run() {
 	[ "$APPLY" = 1 ] || refuse "run is the watcher itself, under daemon(8) with --apply"
-	END=$(cat "$W/end" 2>/dev/null) && number "$END" || refuse "$W/end is missing: start sets it"
+	END=$(cat "$W/end" 2>/dev/null) || END=''
+	number "$END" || refuse "$W/end is missing: start sets it"
 	DATASET=$(cat "$W/dataset" 2>/dev/null) && [ -n "$DATASET" ] || refuse "$W/dataset is missing: start sets it"
 	[ ! -f "$W/ended" ] || refuse "the volume of $RUN was ended ($(cat "$W/ended")): no second try"
 	! last_minute | grep -q '^{"end":' || refuse "$MINUTES has its end line (finish): no watcher after it"
@@ -686,10 +697,11 @@ start() {
 	DM_MISSED=0
 	look_deadman
 	[ "$DEADMAN" = yes ] || refuse "no dead-man of $VOL is seen (nfs7-serve.sh start starts it): nobody would read the watcher's heartbeat"
+	# shellcheck disable=SC2174 # the run's directory is there already: only these two are made
 	mkdir -p -m 0700 "$W" "$W/metrics"
 	clear_lock
 	rm -f "$W/stop"
-	put "$W/end" "$END" && put "$W/dataset" "$DATASET" || refuse "$W cannot be written"
+	if ! put "$W/end" "$END" || ! put "$W/dataset" "$DATASET"; then refuse "$W cannot be written"; fi
 	daemon -f -p "$W/daemon.pid" -o "$W/watcher.out" /bin/sh "$SELF" run --run "$RUN" --name "$NAME" --apply
 	i=0
 	while owner_state && [ "$O" != lives ] && [ "$i" -lt 50 ]; do
@@ -743,7 +755,10 @@ guard() {
 	say "DEADMAN $(if [ "$DEADMAN" = yes ]; then echo "runs PID $DM"; elif [ "$DM_MISSED" = 0 ]; then echo "not read (ps gave no answer; deadman.pid: ${DM:-none})"; else echo "not seen (deadman.pid: ${DM:-none})"; fi)"
 	say "LOCK $(if [ -z "$holder" ]; then echo free; else echo "the volume's lock is held by PID $holder"; fi)"
 	say "HEARTBEAT $(if number "$hb"; then echo "$(($(now) - hb)) s old; the dead-man's time is $LATE_S s"; else echo "not readable"; fi)"
-	fired=$(ls "$VOL"/life-*/deadman.fired 2>/dev/null | head -1) || fired=''
+	fired=''
+	for f in "$VOL"/life-*/deadman.fired; do
+		if [ -e "$f" ]; then fired=$f; fi
+	done
 	if [ -f "$W/not-ended" ]; then
 		# First (review vk5, Y6): `ended` is written before the first try.
 		say "GUARD nobody: the watcher could not end the volume (watcher/not-ended): end the canary by hand"

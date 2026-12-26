@@ -24,8 +24,8 @@ var (
 	// ErrNoSteps: this node has no steps to ask: it knows no authority, or cannot say what it wrote
 	// under the one that it has.
 	ErrNoSteps = errors.New("participant: this node has no takeover steps")
-	// ErrServed: this launch serves under that authority, or did. It answers no step about it before
-	// slices 6i-5b and 6i-6.
+	// ErrServed: this launch serves under that authority, or did. It keeps no promise about it, so it
+	// answers neither C1 nor C2, before slice 6i-6.
 	ErrServed = errors.New("participant: this launch serves under the predecessor, or did")
 	// ErrHangs: a step still ran a whole ask after it was told that its time is over, so it is at
 	// a disk that does not return. Nothing that the step uses may be closed.
@@ -253,9 +253,13 @@ func (d *Door) askShown(ctx context.Context, r Request) (Response, error) {
 	return resp, err
 }
 
-// mayAnswer refuses each step about an authority that this launch served under (C70). One that the
-// steps do not know is theirs to refuse.
+// mayAnswer refuses C1 and C2 about an authority that this launch served under (C70): a promise closes the
+// node for good, and only C2 closes a right that granted. D3 and D4 stop the very rights that the roles have,
+// so they say the same there as at a held node. An authority that the steps do not know is theirs to refuse.
 func (d *Door) mayAnswer(r Request) error {
+	if !hasPromise(r.Key.Code) {
+		return nil
+	}
 	for _, c := range r.Closes {
 		if _, knows := d.node.closures[c.Predecessor]; knows && d.served[c.Predecessor] {
 			return fmt.Errorf("%w: %x", ErrServed, c.Predecessor[:8])
@@ -315,7 +319,7 @@ func (d *Door) Next(cfg Config) error {
 }
 
 // Served says that a role of this launch was built on authority. Only the install that has the door shut
-// calls it. From then on no step about it is answered in this launch, also if that install fails.
+// calls it. From then on this launch answers no C1 and no C2 about it, also if that install fails.
 func (d *Door) Served(authority record.Hash) { d.served[authority] = true }
 
 // Shut keeps every ask out until done is called, once. If an authority was installed, the door then has the

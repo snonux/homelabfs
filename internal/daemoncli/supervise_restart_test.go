@@ -610,7 +610,14 @@ func TestRestartKnowsWhatRuns(t *testing.T) {
 	if err := s.asStarted(c); err == nil || !strings.Contains(log.String(), "read another configuration") {
 		t.Errorf("%v: %s", err, log)
 	}
+	s.startedAs(t)
 	d := sleeping(t, s)
+	d.ready, d.tooLate = false, true
+	if d.isReady(t.Context(), line(c.digest)); !d.ready || d.tooLate {
+		t.Error("a SIGUSR1 that was ignored during the start is a reason for a later end")
+	}
+	d.watch.stop()
+	d = sleeping(t, s)
 	d.ready = false
 	if d.isReady(t.Context(), line("another")); !d.ending || d.ready {
 		t.Error("an automatic restart goes on with a configuration that nobody checked")
@@ -661,7 +668,7 @@ func TestRestartEndedByOperator(t *testing.T) {
 	s.signal(syscall.SIGUSR1)
 	s.want("refusing", "SIGUSR1 ended the automatic restart")
 	r.wantNFS("ended", nfs3StatusIO)
-	s.refusedOnDisk("this supervisor was ending it")
+	s.refusedOnDisk("SIGUSR1 ended the automatic restart")
 }
 
 // TestRestartKeepsTrying: a refusal that cannot be written is written later, and the log says

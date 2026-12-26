@@ -113,6 +113,9 @@ type testReplica struct {
 	disk    *vfs.Simulator
 	rcv     *receiver.Receiver
 	offline atomic.Bool
+	// inside, when set, runs in every Deliver that got past offline, with the sender's
+	// context: a test holds a send inside the replica with it.
+	inside atomic.Pointer[func(context.Context)]
 }
 
 func newTestReplica(t *testing.T, node record.UUID) *testReplica {
@@ -140,19 +143,31 @@ var errOffline = errors.New("replica offline")
 
 // testPeer is one in-process session; the replica's mutex serializes its
 // receiver, whose clock is not safe for concurrent use.
+//
+// The receiver works under a context of its own, as a real one does: the product ingests under
+// the context of the receiving service (catchUpTransport.read), and the cancellation of a
+// sender ends at the wire. A receiver that is cancelled in the middle of an append fails that
+// copy until its next open (receiver.apply), which for a real node comes with its restart;
+// this replica outlives the origin's restarts, so with the sender's context one cut send left
+// it without a copy for good (TestRetentionCloseAtAnyStep stuck that way). The sender whose
+// context ended gets no answer, as on a connection that it gave up.
 type testPeer struct{ r *testReplica }
 
 func (p testPeer) Deliver(ctx context.Context, frame []byte) (delivery.Progress, error) {
 	if p.r.offline.Load() {
 		return delivery.Progress{}, errOffline
 	}
+	if hold := p.r.inside.Load(); hold != nil {
+		(*hold)(ctx)
+	}
 	p.r.mu.Lock()
 	defer p.r.mu.Unlock()
-	rep, err := p.r.rcv.Ingest(ctx, id(2), frame)
+	own := context.WithoutCancel(ctx)
+	rep, err := p.r.rcv.Ingest(own, id(2), frame)
 	if err != nil {
 		return delivery.Progress{}, err
 	}
-	return p.progressLocked(ctx, rep.Stream, rep.Through, rep.HoleAt)
+	return p.answer(ctx)(p.progressLocked(own, rep.Stream, rep.Through, rep.HoleAt))
 }
 
 func (p testPeer) Need(ctx context.Context, s record.OriginStream) (delivery.Progress, error) {
@@ -161,11 +176,22 @@ func (p testPeer) Need(ctx context.Context, s record.OriginStream) (delivery.Pro
 	}
 	p.r.mu.Lock()
 	defer p.r.mu.Unlock()
-	rep, err := p.r.rcv.Need(ctx, s)
+	own := context.WithoutCancel(ctx)
+	rep, err := p.r.rcv.Need(own, s)
 	if err != nil {
 		return delivery.Progress{}, err
 	}
-	return p.progressLocked(ctx, s, rep.Through, 0)
+	return p.answer(ctx)(p.progressLocked(own, s, rep.Through, 0))
+}
+
+// answer hands the replica's answer to a sender that still waits for it.
+func (testPeer) answer(ctx context.Context) func(delivery.Progress, error) (delivery.Progress, error) {
+	return func(p delivery.Progress, err error) (delivery.Progress, error) {
+		if cut := ctx.Err(); cut != nil {
+			return delivery.Progress{}, cut
+		}
+		return p, err
+	}
 }
 
 // progressLocked flushes the receiver's checkpoints and reports PROGRESS.
