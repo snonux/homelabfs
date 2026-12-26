@@ -5,7 +5,7 @@
 > starts the watcher and before the rehearsal (CN9). **Sections:** verdict, conditions, details, the author's list, E8 to E15, what ran;
 > then the **second look** at `d7a67067`, X1 to X10; then the **last look** at `19cc6415`,
 > Y1 to Y7; then **one more look** at `70cd6a65`, Z1 to Z5; then **vk5-alive** at `082d7d90`,
-> which has the conditions that are open: A1 to A6.
+> A1 to A6; then **vk5-gaps** at `f00adbc1` and `162acb8f`, which has the conditions that are open: B1 to B4, and corrects A1.
 
 ## Verdict: PASS with conditions
 
@@ -488,20 +488,20 @@ mksh for that reason (checked), two with busybox (its applets are the likely cau
 - FreeBSD's `ps` was read in its source, not run. No lab host.
 - Not run: the author's other tests, the quick set, the full suite.
 
-# vk5-gaps: `f00adbc1`
+# vk5-gaps: `f00adbc1`, and vk5-gaps-look: `162acb8f`
 
 ## Verdict: PASS with conditions. None before the merge
 
-A1, A3, A4 and A6 are met. A2 is met as asked, also on a full disk, but its cure has two costs of its own (B1, B2). **A5 is not met:** the branch does not touch `canary-watchsteps.sh`.
+**A1 to A6 are met** (A5 in the one commit of `vk5-gaps-look`). A2's cure has two costs of its own: B1 and B2. `canary-alive-vm.sh` ran on a real FreeBSD 15.1 meanwhile: 27 of 29 green, and the two red ones
+are a fault of the script, not of the tool (see A1).
 I found no new way for a signal to reach a process that is not the run's own; the proof itself is unchanged.
 
 | # | What | Due |
 |---|---|---|
-| A5 | One `ALIVE unknown` still ends `look` with NOT KNOWN (exit 4), here and in the merged tree | before the rehearsal, as before |
 | B1 | A `ps` that needs over 5 s is no reading any more: on a host that swaps the dead-man never fires. At `082d7d90` it did | before the run of 24 hours |
 | B2 | A `ps` that hangs never gets a signal and stays: one or two more at each look, without a limit | before the run of 24 hours |
 | B3 | `alive` has not been shown with the real daemon in the real jail; the VM script does not do that | before the first run on f3 |
-| B4 | The VM script would run on f3 itself when no guest and no jail is up there, and says PASS without root | when the script is next changed |
+| B4 | The VM script asks for `[name]` in a way that FreeBSD never shows; it would run on f3 itself when no guest and no jail is up there; and it says PASS without root | before its result is counted as a PASS |
 
 ## A1 to A6
 
@@ -511,12 +511,32 @@ I found no new way for a signal to reach a process that is not the run's own; th
 | A2 | yes, with B1 and B2 | each `ps` ends for its caller. Full disk (the file is made and takes no byte): a true reading, and with both logs unwritable at the same time the signal is sent. A `ps` that hangs there ends in time if it takes SIGTERM |
 | A3 | yes | `journal` and `watchdog` decide nothing in the dead-man, and still end every other action |
 | A4 | yes | with a supervisor nothing is launched; when it has gone, exactly one |
-| A5 | **no** | the test is still marked, and still fails with the mark off |
+| A5 | yes | at `162acb8f`. My attack mixes the answers: a silence is no vote. One `no` between two silences changes nothing, two real `no` still count. Also green merged with `next-stack-7` |
 | A6 | yes | with only mksh or only busybox (both real) no shell is taken, and the tests that need one skip |
 
 **What stays of A2.** A full disk and a `ps` that takes no signal, both at once: the caller waits (by reading). Two faults at once, and nothing in a shell cures it; no condition.
 **The price of A4.** Any process that has the supervisor's old PID keeps the lifetime from "gone": `start`, `stop`, `fail` and `hung` refuse, and nothing is signalled. That is the safe side; a person has to look. My own earlier test used a `sleep` as the supervisor, so it asked for
 no more than that.
+
+## A1 after the run on a real FreeBSD
+
+**The cure is right. The danger was smaller than I wrote.** I read FreeBSD 15.1's kernel, `libkvm` and `ps` once more. `ps` first takes the list of processes and then asks for each one's arguments; it prints `[name]` when that second question fails or gives nothing. For a command
+line up to `kern.ps_arg_cache_limit` (256 bytes; the daemon's has 162) the kernel keeps a copy, from exec until the process is reaped:
+
+| Case | What `ps` shows for the daemon |
+|---|---|
+| It has no memory to spare, is swapped out, or hangs | its arguments: the copy is in the kernel |
+| It is ending (`P_WEXIT`), however long that takes | its arguments: the copy goes only with the reaping. "lives" is the right answer |
+| Zombie | `<defunct>` |
+| Reaped between the two questions of one `ps` | **`[homelabfs]`**: it is gone at that moment. "unknown" now, "gone" at the next look |
+| Starting | the arguments of `jexec`, which hold the same words, then its own: they are changed in one step |
+| Another user asks | the arguments: the right to see the process is enough, also past the limit. That is why the two checks are red |
+| A command line **past** the limit | read from its memory: `[name]` while it is ending, or if that memory cannot be read |
+| A kernel thread | always `[name]`: it has no arguments. It cannot be the daemon; its PID in `server.pid` would be "unknown" for good, and gets no signal |
+
+So for this daemon as it is started today I found no way in which a **living** one is shown as `[homelabfs]`; the SIGQUIT to a healthy daemon that I showed in A1 needed a `ps` that FreeBSD does not have. The cure costs one look and covers a longer command line or a lowered limit, so it should stay. The other half of A1 (a `ps`
+that ends with an error, `stop` over a port in use) does not depend on this.
+In `06-watcher.md` the "other side" of A1 (a dead daemon shown as `[name]` for ever) cannot happen for the same reason: once it is reaped it has no row.
 
 ## The conditions
 
@@ -528,17 +548,17 @@ other people's VMs that is a danger of its own. Cure: the small shell writes dow
 
 **B3.** See below.
 
-**B4.** Refuse if `sysctl -n kern.vm_guest` is `none`, as `canary-dataset-vm.sh` does; without root the last line should say what was left out.
+**B4.** For `[name]` ask about a kernel thread: a row of `ps -ax -o pid= -o command=` whose command is in brackets. `alive` must say "unknown" of it, and that needs no other user. The two checks as `nobody` go, or turn round: a command line past the limit is readable, and "lives" is right. Also: refuse if `sysctl -n kern.vm_guest` is `none`, as `canary-dataset-vm.sh` does; without root the last line should say what was left out.
 
 ## The merge with `next-stack-7` (`dfbee4f1`)
 
 **The two scripts were not changed there.** `nfs7-serve.sh` and `canary-watch.sh` are the same files at `082d7d90`, `origin/main` and `dfbee4f1`; only `vk5-gaps` changes them, and the merge has them as they are here. What changed there is what calls them, or is joined to them
-(`guestgate-f3.sh`, `canary-watchsteps.sh`, the steps for failures and load). The text merges without a conflict, with `origin/main` too.
+(`guestgate-f3.sh`, `canary-watchsteps.sh`, the steps for failures and load). The text of both heads merges without a conflict, with `origin/main` too.
 
-In meaning they fit, but for A5:
+In meaning they fit:
 - `kill9` reads the clock after the proof, so a slow `ps` cannot make its SIGKILL late.
 - `others` in `guestgate-f3.sh` now goes through the new `ps`. The small shell's own command line has none of the words it looks for, and a list that was cut off ends with an error, which it takes for no reading.
-- `end_volume` there knows the new refusal ("is not known at this moment") and says to ask again at once. That closes the second half of what I had seen beside A5.
+- `end_volume` there knows the new refusal ("is not known at this moment") and says to ask again at once.
 - The rehearsal plays `ps` for the VM steps as a shell function. The two tools define their own after it and ask nothing that is played.
 - A status with a `ps` that hangs takes some 20 s. The watcher's 60 s for `fail` hold that.
 
@@ -546,21 +566,20 @@ In meaning they fit, but for A5:
 
 ## The VM script
 
-**Safe on a disposable FreeBSD VM: yes. It can be run, as root.** It writes in its own new directory (and short files in `/tmp`), changes no setting, makes no jail, and signals only PIDs that it wrote down itself. One small rest: at its end it sends SIGKILL to all of them,
+**Safe on a disposable FreeBSD VM: yes, as root.** It writes in its own new directory (and short files in `/tmp`), changes no setting, makes no jail, and signals only PIDs that it wrote down itself. One small rest: at its end it sends SIGKILL to all of them,
 also to those that ended before; a PID used again within that minute would be hit. FreeBSD gives PIDs in turn, so on a VM of one's own that does not matter.
 
 **Does it prove `alive` with the real daemon in the real jail? No.** Its "daemon" is a `/bin/sh` loop with the daemon's words as arguments, there is no jail (`jail_up` and `port_free` are stubs), the supervisor is a `sleep`, and `proved` is not called. What it does prove is worth the run:
-FreeBSD's exit status, `<defunct>`, `[name]`, the limit with FreeBSD's own `timeout` and `sh`. Its check of `[name]` as the user nobody is right: past the limit of the kernel's copy the arguments are read from the process's memory, which needs the right to debug it (read in the kernel's source).
+FreeBSD's exit status, `<defunct>`, and the limit with FreeBSD's own `timeout` and `sh`: all green in the run of today (its lines came to me as a summary; I did not see the output).
 Three tools with one cure taken out each fail the check that is meant for it.
-
-Use the same release as f3 (15.1). A red `ps-of-a-gone-pid...` would mean that "gone" is never reached; any other red: send me the lines.
 
 **For B3** the laptop pair is the place, with the merged tools: `status` says `ALIVE yes`; after `stop`, `ALIVE no`; then a refuse-all lifetime whose server gets a SIGTERM: `current` stays, and `stop` ends server and supervisor. `canary-watch-vm.sh --jail` shows the proof in a jail, but with a played daemon too.
 
 ## What ran
 
-- `vk5-gaps-review-tests` at `512594942`, on top of `f00adbc1`: `tools/lab/test_vk5_gaps_review.py`, 8 tests, 2 marked (B1, B2). On btrfs, as nobody, PIDs over 150 000, with dash: green. With mksh or busybox in its place: skipped (A6).
+- `vk5-gaps-review-tests` at `1ab53778d`, on top of `162acb8f`: `tools/lab/test_vk5_gaps_review.py`, 9 tests, 2 marked (B1, B2). On btrfs, as nobody, PIDs over 150 000, with dash: green. With mksh or busybox in its place: skipped (A6).
 - B1's test with the tools of `082d7d90`: green.
-@@MERGED@@
-- FreeBSD's `ps`, `timeout`, `daemon` and `kern_proc.c` were read in their source, not run. No lab host, no VM.
+- `next-stack-7` merged with `f00adbc1`, as root: `test_canary_failsteps`, `_loadsteps`, `_load`, `_rehearse`, `_run_sheet`, `_whole`, `_watchsteps`, `test_wk5_review_1` to `_3`, `test_rk5_review`, `test_nfs7_tools`: green (in parts; one test of the rehearsal ran out of my time first
+  and passed alone). With `162acb8f` in the merge: only the tests of `look` for A5, green.
+- FreeBSD's `ps`, `timeout`, `daemon` and `kern_proc.c` were read in their source; I ran none of them. No lab host, no VM of my own.
 - Not run: the author's own runs, the quick set, the full suite.
