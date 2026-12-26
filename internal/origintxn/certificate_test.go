@@ -202,3 +202,26 @@ func TestAJournalAgainstItsCertificate(t *testing.T) {
 		}
 	}
 }
+
+// certify takes a certificate's choice only where certificates may stand for the journal:
+// with A's launch not ended, a journal that lacks a certified choice stays as it is, and
+// the selection holds it against the sealed disks as before.
+func TestCertifyTakesNothingWhileALives(t *testing.T) {
+	for _, ended := range []bool{true, false} {
+		w := newCertWorld()
+		w.c.authority.Admitted = []record.UUID{w.a.Node, w.o.Node}
+		w.c.disks = []selection.Disk{{Node: w.a.Node}, {Node: w.o.Node}}
+		w.c.ledger = []grant{w.g}
+		w.c.certificates[w.g.ref] = []certificate{w.cert(1)}
+		in := RecoverInput{OthersWrites: true, Journals: []Journal{{Node: w.a.Node}, {Node: w.o.Node}}}
+		if ended {
+			in.Gone = []record.Launch{w.a}
+		}
+		if err := w.c.certify(in); err != nil {
+			t.Fatal(err)
+		}
+		if taken := w.c.chosen[w.g.ref] == w.choice; taken != ended || w.c.certified[w.o.Node] != ended {
+			t.Fatalf("A ended %v: chosen %v, certified %v", ended, w.c.chosen, w.c.certified)
+		}
+	}
+}
