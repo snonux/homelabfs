@@ -8,6 +8,7 @@ decorator goes and the test stays.
 from pathlib import Path
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -330,6 +331,26 @@ class TheHostsFile(unittest.TestCase):
     @unittest.expectedFailure
     def test_a_stop_of_this_machine(self):
         self.assertTrue(self.refused(ROCKY_STOP='systemctl poweroff'))
+
+
+class TheUseInTheJail(unittest.TestCase):
+    """A4. In the jail /var/tmp/hfs-nfs7-RUN is a symlink to the jail's root, and `homelabfs metrics` takes no
+    --textfile over a symlink (checkPath in internal/daemoncli/config.go): seen on a real FreeBSD, with the text
+    "path component is not a real directory". So the path given must be the jail's own: /use, /watcher/metrics."""
+
+    def textfile(self, name):
+        text = (HERE / name).read_text()
+        got = re.findall(r'jexec .*homelabfs" metrics .*--textfile (\S+)|jexec .*"\$JBIN" metrics .*--textfile (\S+)', text)
+        self.assertEqual(len(got), 1, name)
+        return ''.join(got[0]).strip('"')
+
+    @unittest.expectedFailure
+    def test_smoke(self):
+        self.assertRegex(self.textfile('canary-loadsteps.sh'), r'^/use$')
+
+    @unittest.expectedFailure
+    def test_the_watcher(self):
+        self.assertRegex(self.textfile('canary-watch.sh'), r'^/watcher/metrics$')
 
 
 class FreshHosts(ts.Steps):
