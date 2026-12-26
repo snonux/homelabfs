@@ -8,6 +8,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/checkpoint/closure"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/selection"
 )
 
 // Slice 5c of r15 (part 10 of the transactions, items 4 and 5): a checkpoint of a
@@ -85,9 +86,11 @@ func mixedWorld(t *testing.T) *world {
 
 func mixedRecover(t *testing.T, w *world) (*Recovered, RecoverInput) {
 	t.Helper()
+	v := mixedView(t, w)
 	w.crash(w.la)
 	in := w.input(w.next(w.la, w.lb))
 	in.OwnWrites, in.OthersWrites = true, true
+	sealMixedView(t, v, in.Witnesses)
 	r, err := Recover(in)
 	if err != nil {
 		t.Fatalf("recover the mixed chain: %v", err)
@@ -223,5 +226,37 @@ func TestAMixedCheckpointOfAnotherHistoryIsRefused(t *testing.T) {
 	in.Checkpoint = &mixed
 	if _, err := Recover(in); !errors.Is(err, ErrContradiction) {
 		t.Fatalf("another history: %v", err)
+	}
+}
+
+// The usual simulator witnesses contain only slot evidence. For a checkpoint
+// the holder has synced its acceptance frames too. Include the whole durable
+// stream and check every frame in the original witness against it.
+func sealMixedView(t *testing.T, v closure.View, witnesses []Witness) {
+	t.Helper()
+	for i := range witnesses {
+		disk := &witnesses[i].Disk
+		for _, s := range v.Streams {
+			if s.Stream.Origin != disk.Node || len(s.Frames) == 0 {
+				continue
+			}
+			idx := slices.IndexFunc(disk.Ends, func(e selection.End) bool { return e.Stream == s.Stream })
+			if idx < 0 {
+				idx = len(disk.Ends)
+				disk.Ends = append(disk.Ends, selection.End{Stream: s.Stream, First: 1, Frames: map[uint64]record.NormalRef{}})
+			}
+			e := &disk.Ends[idx]
+			for _, raw := range s.Frames {
+				ref, err := record.NormalReference(raw)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, ok := e.Frames[ref.Sequence]; ok && got != ref {
+					t.Fatal("capture differs from sealed journal")
+				}
+				e.Frames[ref.Sequence] = ref
+				e.Through = max(e.Through, ref.Sequence)
+			}
+		}
 	}
 }

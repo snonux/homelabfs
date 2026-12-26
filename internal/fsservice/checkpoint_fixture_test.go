@@ -2,6 +2,7 @@ package fsservice
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 	"testing"
 
@@ -19,6 +20,7 @@ func checkpointEvidence(t *testing.T, f *txFixture, in *TransactionRecovery) clo
 	if err != nil || g.Selected == nil {
 		t.Fatal(err, g.Selected)
 	}
+	raw = maps.Clone(raw)
 	v := closure.View{Authority: in.Evidence.Predecessors[0], Cut: *g.Selected}
 	for _, j := range in.Evidence.Journals {
 		for _, frame := range j.Frames {
@@ -79,10 +81,18 @@ func checkpointWitness(t *testing.T, v closure.View, in *origintxn.RecoverInput)
 	for i := range in.Witnesses {
 		if in.Witnesses[i].Disk.Node == j.Node {
 			in.Witnesses[i] = w
-			return
+			continue
 		}
+		// The checkpoint also requires each memory holder to have synced its
+		// acceptance frames beside the origin frames in its sealed streams.
+		holder := origintxn.Journal{Node: in.Witnesses[i].Disk.Node}
+		for _, s := range v.Streams {
+			if s.Stream.Origin == holder.Node {
+				holder.Frames = append(holder.Frames, s.Frames...)
+			}
+		}
+		in.Witnesses[i] = witness(a, holder)
 	}
-	t.Fatal("no disk of A")
 }
 
 func TestCheckpointProofRequiresExactJournalFacts(t *testing.T) {
