@@ -216,10 +216,15 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      through its last selection with a sealed ledger and the final result.
      At that cut recovery checks the sources, slot mappings, selections,
      volume cuts, open decisions and mixed facts. The result must name the
-     exact last certificate. Recovery compares the offered image and payloads
-     with replay through that cut in the immediate successor's epoch (B1).
-     The position identifies the checkpoint authority. Receipts bind operations
-     projected into the immediate successor's epoch. A later successor needs
+     exact last certificate. Recovery can check one set of images and payloads
+     against replay through that cut (B1). Its positions identify the checkpoint
+     authority. With `Offered`, receipts bind operations projected into the
+     immediate successor's epoch. With `Captured`, the settled view's receipts
+     bind the original publication. The live planner copies absent symlink text
+     from the previous object or starts a new file or directory with nil.
+     The wire loses the distinction between nil and empty text. This check
+     reconstructs it for transactions and ordinary writes at every origin.
+     Both inputs together are refused. A later successor needs
      fresh receipts, so it also replays the prefix in its own epoch. It then
      applies the effects after the cut once, in order.
      A claim at the cut whose result comes later takes effect at that result.
