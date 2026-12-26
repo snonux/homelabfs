@@ -29,6 +29,7 @@ type Identity struct {
 type Lifetime struct {
 	mu       sync.Mutex
 	identity Identity
+	previous Identity // only StartOrdered, never an exclusion proof
 	lock     *os.File
 }
 

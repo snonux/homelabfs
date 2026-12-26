@@ -33,7 +33,7 @@ func bindCluster(ctx context.Context, disk lifetimeDisk, cluster, node fsapi.UUI
 		return err
 	}
 	want = append(want, '\n')
-	raw, err := readBinding(ctx, disk)
+	raw, err := readManifest(ctx, disk, bindingName)
 	if errors.Is(err, fs.ErrNotExist) {
 		if _, err := disk.Stat(ctx, incarnationsDir); err == nil {
 			return damagedBinding("is missing", incarnationsDir)
@@ -64,9 +64,9 @@ func bindCluster(ctx context.Context, disk lifetimeDisk, cluster, node fsapi.UUI
 	return disk.SyncDir(ctx, ".")
 }
 
-// readBinding returns the bytes of a private cluster.json.
-func readBinding(ctx context.Context, disk vfs.FS) (_ []byte, retErr error) {
-	f, err := disk.Open(ctx, bindingName, os.O_RDONLY, 0)
+// readManifest returns the bytes of a private control manifest.
+func readManifest(ctx context.Context, disk vfs.FS, name string) (_ []byte, retErr error) {
+	f, err := disk.Open(ctx, name, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, err
 	}
