@@ -99,12 +99,28 @@ func (c *Client) send(call clientCall, seen *namedObjects) fsapi.Result {
 		c.replies.take(request.Operation, wait)
 		return failed(err)
 	}
+	var expired bool
 	if _, err = o.Submit(sending(ctx), request); err == nil {
-		// Ends with Replied, Withdrawn, a failed sync, A's denial or the session.
-		_, _ = o.Wait(ctx, request.Operation)
+		expired = c.waitForMutation(ctx, o, request.Operation)
 	}
 	reply := c.replies.take(request.Operation, wait)
-	return c.settle(call.command, object, request.Operation, o, reply, err)
+	result := c.settle(call.command, object, request.Operation, o, reply, err)
+	if expired && result.Code == fsapi.IO {
+		c.stopAdmission()
+	}
+	return result
+}
+
+// A timeout only ends this wait. Settle still checks the origin and any
+// denial that raced the timer before answering the caller.
+func (c *Client) waitForMutation(ctx context.Context, o *origin.Origin, id fsapi.UUID) bool {
+	if c.replyTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.replyTimeout)
+		defer cancel()
+	}
+	_, err := o.Wait(ctx, id)
+	return errors.Is(err, context.DeadlineExceeded)
 }
 
 // settle turns what the origin and A said about an operation into its result.
