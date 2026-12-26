@@ -1,7 +1,7 @@
 # Review of mc5, slice 3: the alarm for a killed daemon, N1 and N3
 
-> **What:** independent review, report only, of `c6e26922` against `origin/main` `15e5d582`. **Read it**
-> before the merge, and before `nfs_restart_after_kill` is set anywhere. **Sections:** verdict,
+> **What:** independent review, report only, of `c6e26922` against `origin/main` `15e5d582`.
+> **When:** before the merge, and before `nfs_restart_after_kill` is set anywhere. **Sections:** verdict,
 > conditions, the six questions, non-blocking, what ran.
 
 ## Verdict: PASS with conditions
