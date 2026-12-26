@@ -39,6 +39,13 @@ func TestSealReplyLocationAndCoverage(t *testing.T) {
 		}
 	}
 	check(stream, seal, "")
+	raw, err := record.EncodeNormal(record.NormalRecord{Stream: stream, Sequence: 2, Creator: m.authority.Sequencer, Operation: record.UUID{88}, Payload: seal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, reason := m.checkSeal(raw, m.cfg.Previous); reason != "seal-identity" {
+		t.Errorf("different operation: %q", reason)
+	}
 	for _, change := range []func(*record.OriginStream){
 		func(s *record.OriginStream) { s.Cluster[0]++ },
 		func(s *record.OriginStream) { s.Volume = m.authority.Volumes[1].Volume },

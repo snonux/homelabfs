@@ -1,6 +1,7 @@
 package recovery
 
 import (
+	"bytes"
 	"fmt"
 	"slices"
 
@@ -169,11 +170,14 @@ func evidence(g LedgerGrant, o observed) SlotEvidence {
 // observe verifies every report and its frames and collects what they prove.
 // It returns a quarantine reason on any mismatch.
 func observe(l Ledger, s Submission, hash record.Hash) (observed, string) {
+	if len(s.Reports) == 0 {
+		return observed{}, "missing-report"
+	}
 	o := observed{streams: map[record.OriginStream]bool{}, staged: map[record.NormalRef]record.NormalRef{},
 		choices: map[record.NormalRef]record.NormalRef{}, decision: map[record.NormalRef]uint8{}}
-	grants := map[record.NormalRef]bool{}
+	grants := map[record.NormalRef]record.OriginStream{}
 	for _, g := range l.Grants {
-		grants[g.Ref] = true
+		grants[g.Ref] = g.Origin
 	}
 	for _, r := range s.Reports {
 		if reason := checkReport(l, s, hash, r); reason != "" {
@@ -201,10 +205,17 @@ func checkReport(l Ledger, s Submission, hash record.Hash, r Report) string {
 	switch {
 	case err != nil || rerr != nil || !ok || ref != r.Ref || rec.Stream != r.Stream:
 		return "report-bytes"
-	case p.Old != l.Old || p.Successor != s.Successor || p.Attempt != s.Attempt || p.Authority != hash || p.Exclusion != s.Exclusion:
+	case p.Old != l.Old || p.Successor != s.Successor || p.Attempt != s.Attempt || rec.Operation != s.Attempt || p.Authority != hash || p.Exclusion != s.Exclusion:
 		return "report-identity"
-	case r.Stream.Origin != l.Old.Node || rec.Creator != s.Successor:
+	case r.Stream.Origin != l.Old.Node || rec.Creator != s.Successor || !inventoryVolume(l.Authority, r.Stream):
 		return "report-stream"
+	}
+	// observe uses the supplied payload to decide which frames to ask
+	// for and which tail to seal. Require it to encode to this very
+	// report, including absent fields and every listed reference.
+	rec.Payload = r.Payload
+	if raw, err := record.EncodeNormal(rec); err != nil || !bytes.Equal(raw, r.Raw) {
+		return "report-bytes"
 	}
 	return ""
 }
@@ -212,18 +223,29 @@ func checkReport(l Ledger, s Submission, hash record.Hash, r Report) string {
 // frames verifies the listed frames' bytes and matches them to grants. A
 // fragment or COMMIT must stage or choose a grant this launch was issued; a
 // DECLINE or result may also complete an earlier launch's grant.
-func (o *observed) frames(r Report, grants map[record.NormalRef]bool, earlier []record.NormalRef) string {
+func (o *observed) frames(r Report, grants map[record.NormalRef]record.OriginStream, earlier []record.NormalRef) string {
 	listed := slices.Concat(r.Payload.Fragments, r.Payload.Choices, r.Payload.Results)
+	seen := map[uint64]record.NormalRef{}
 	for _, ref := range listed {
-		if _, ok := r.Frames[ref]; !ok {
+		raw, ok := r.Frames[ref]
+		if !ok {
 			return "missing-frame"
+		}
+		rec, valid := r.checkedFrame(ref, raw, seen)
+		if !valid {
+			return "frame-bytes"
+		}
+		if reason := o.frame(ref, rec, grants, earlier); reason != "" {
+			return reason
 		}
 	}
 	for ref, raw := range r.Frames {
-		got, err := record.NormalReference(raw)
-		rec, derr := record.DecodeNormal(raw)
-		if err != nil || derr != nil || got != ref || ref.Stream != r.Stream {
-			return "frame-bytes"
+		if seen[ref.Sequence] == ref {
+			continue
+		}
+		rec, valid := r.checkedFrame(ref, raw, seen)
+		if !valid || !o.contextFrame(ref, rec, r.Payload) {
+			return "frame-context"
 		}
 		if reason := o.frame(ref, rec, grants, earlier); reason != "" {
 			return reason
@@ -232,16 +254,55 @@ func (o *observed) frames(r Report, grants map[record.NormalRef]bool, earlier []
 	return ""
 }
 
-func (o *observed) frame(ref record.NormalRef, rec record.NormalRecord, grants map[record.NormalRef]bool, earlier []record.NormalRef) string {
+func (r Report) checkedFrame(ref record.NormalRef, raw []byte, seen map[uint64]record.NormalRef) (record.NormalRecord, bool) {
+	if _, exists := seen[ref.Sequence]; exists || ref.Stream != r.Stream || ref.Sequence > r.Payload.VerifiedThrough ||
+		ref.Sequence == r.Payload.VerifiedThrough && (r.Payload.Last == nil || *r.Payload.Last != ref) {
+		return record.NormalRecord{}, false
+	}
+	seen[ref.Sequence] = ref
+	got, err := record.NormalReference(raw)
+	rec, derr := record.DecodeNormal(raw)
+	return rec, err == nil && derr == nil && got == ref
+}
+
+// Only a subsequent launch can finish a listed fragment without its
+// choice or result appearing in Old's lists. It cannot COMMIT for Old.
+func (o *observed) contextFrame(ref record.NormalRef, rec record.NormalRecord, report record.LifetimeReport) bool {
+	if ref.Creator == report.Old || ref.Creator == report.Successor {
+		return false
+	}
+	var fragment record.NormalRef
+	switch p := rec.Payload.(type) {
+	case record.OriginChoice:
+		fragment = o.staged[p.Grant]
+		if p.Choice != choiceDecline || !slices.Equal(p.Fragment, []record.NormalRef{fragment}) {
+			return false
+		}
+	case record.NormalResult:
+		fragment = o.staged[p.Grant]
+	default:
+		return false
+	}
+	return fragment.Stream == ref.Stream && fragment.Creator == report.Old && fragment.Sequence < ref.Sequence
+}
+
+func (o *observed) frame(ref record.NormalRef, rec record.NormalRecord, grants map[record.NormalRef]record.OriginStream, earlier []record.NormalRef) string {
 	switch p := rec.Payload.(type) {
 	case record.OriginFragment:
 		g, err := record.NormalReference(p.GrantBytes)
-		if err != nil || !grants[g] {
+		if err != nil || grants[g] != ref.Stream {
 			return "unknown-grant"
+		}
+		if _, ok := o.staged[g]; ok {
+			return "fragment-twice"
 		}
 		o.staged[g] = ref
 	case record.OriginChoice:
-		own := grants[p.Grant]
+		own := grants[p.Grant] == ref.Stream
+		fragment := o.staged[p.Grant]
+		if own && (fragment.Sequence >= ref.Sequence || !slices.Equal(p.Fragment, []record.NormalRef{fragment})) {
+			return "choice-fragment"
+		}
 		if !own && (p.Choice != choiceDecline || !slices.Contains(earlier, p.Grant)) {
 			return "unknown-grant"
 		}
@@ -250,7 +311,7 @@ func (o *observed) frame(ref record.NormalRef, rec record.NormalRecord, grants m
 		}
 		o.choices[p.Grant], o.decision[p.Grant] = ref, p.Choice
 	case record.NormalResult:
-		if !grants[p.Grant] && !slices.Contains(earlier, p.Grant) {
+		if grants[p.Grant] != ref.Stream && !slices.Contains(earlier, p.Grant) {
 			return "unknown-grant"
 		}
 	default:

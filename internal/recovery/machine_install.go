@@ -123,7 +123,7 @@ func (m *Machine) checkSeal(raw []byte, old record.Launch) (sealed, string) {
 	// has the lowest volume UUID and holds A's seal (G-10).
 	case len(m.authority.Volumes) == 0 || rec.Stream.Volume != m.authority.Volumes[0].Volume || !inventoryVolume(m.authority, rec.Stream):
 		return sealed{}, "seal-stream"
-	case p.Old != old || p.Successor != m.cfg.Successor || p.Attempt != m.cfg.Attempt || p.Authority != m.hash || p.Exclusion != m.exclusion:
+	case p.Old != old || p.Successor != m.cfg.Successor || p.Attempt != m.cfg.Attempt || rec.Operation != m.cfg.Attempt || p.Authority != m.hash || p.Exclusion != m.exclusion:
 		return sealed{}, "seal-identity"
 	}
 	var want []record.NormalRef
