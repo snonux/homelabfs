@@ -35,7 +35,8 @@ var (
 
 // Journal is one node's complete durable origin journal: its streams of every
 // epoch, in stream order. The caller vouches for three things: the frames are
-// synced, none is left out, and the node writes no more under any authority
+// synced, none is left out (ReplayArchive supplies one verified prefix
+// separately), and the node writes no more under any authority
 // they name (Origin.Seal, or a fenced and ended launch). A hole inside is found
 // here; a lost end is not, see RecoverInput.Gone.
 type Journal struct {
@@ -125,13 +126,17 @@ type RecoverInput struct {
 	// its place (part 10, items 4 and 5).
 	Checkpoint *record.MixedClosureCheckpoint
 	// Archives, when non-nil, supplies the exact set of archive artifacts of
-	// Checkpoint. Full journals are still required. Nil checks metadata only.
+	// Checkpoint. Full history is still required. Nil checks metadata only.
 	Archives map[record.ArtifactRef][]byte
 	// ArchiveThrough requests a proof of each named stream's archived prefix
 	// from frame one through an inclusive sealed instance end. A request
 	// needs at least one stream, Checkpoint and Archives. Nil leaves gaps
 	// allowed between the listed archives and makes no coverage claim.
 	ArchiveThrough map[record.OriginStream]uint64
+	// ReplayArchive takes one prefix from Archives instead of Journal.Frames.
+	// Requires one ArchiveThrough entry, the full original own-disk witness
+	// and every frame above the prefix through that end. No trim authority.
+	ReplayArchive bool
 }
 
 // OwnWrite is one chosen ordinary write of A's own as the recovery read it: by its choice
@@ -439,6 +444,12 @@ func Recover(in RecoverInput) (*Recovered, error) {
 		}
 	} else if in.Archives != nil || in.ArchiveThrough != nil {
 		return nil, fmt.Errorf("%w: archives without a mixed checkpoint", ErrContradiction)
+	}
+	if in.ReplayArchive {
+		in.Journals, err = in.replayArchive()
+		if err != nil {
+			return nil, err
+		}
 	}
 	chains, copies, err := readLineages(in)
 	if err != nil {
