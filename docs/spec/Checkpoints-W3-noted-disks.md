@@ -10,7 +10,8 @@ reviewed**, and the repair stays for disposable data only.
 > `journal-repair-tail` cuts a half frame, and why every other disk is refused.
 > When: before a change to the scan, the notes of a loss, the birth record or the plan.
 > Sections: the rule; the table of what a disk can hold; the loss without a trace (five
-> cases for the owner); the birth record; the places that learn of a loss or of damage
+> cases for the owner, the note of the ends, the price); the birth record; the places
+> that learn of a loss or of damage
 > (one table, checked against the program text); the checks.
 
 ## The rule
@@ -52,7 +53,10 @@ means "I never had it".
     the node's checkpoints name: a cut end behind a loss is damage
     (`TestCl5ACutEndAndALossBeforeItIsStillMarked`). It does not matter why the start
     left the end in place: it repairs none (an own journal is cut too), there was no
-    room to set it aside, or the closure checkpoint failed one read.
+    room to set it aside, or the closure checkpoint failed one read. A later start
+    sets a cut write aside and opens the copy. A last file of other content it does
+    not: only the trace is spared, and that copy stays closed, since no command that
+    sets such a file aside is built.
   - *Not the disk's.* An earlier start that wrote no frame. A limit that the journal
     exceeds. A stop of the daemon. No file, no memory or no room left, and no right to
     read (`segment.NotTheDisk`): nothing is recorded, the copy or journal stays closed
@@ -354,9 +358,19 @@ text at all, so in no row: a loss that leaves whole files (case 1 above).
 - The seventh review (`TestRcl7*` in `daemoncli`, `normalnode` and `receiver`): S2 (a
   changed byte and a read that fails, every file of a copy in turn), S3 (`cp -a` onto a
   new file system; it needs the right to mount and is skipped without), S4, S5, S6, S7,
-  and a first start that died. `TestRcl7S1_*` is turned round: it shows that the journal
-  alone set back within the last start is repaired, and asks that the plan names it
-  (case 3).
+  and a first start that died. `TestRcl7S1_*`: the journal alone set back within the last
+  start is refused after a clean stop (the note of the ends), and after a kill it is
+  repaired, where the test asks that the plan names it (case 3).
+- The eighth review (`TestRcl8*`): U1 to U6 in the reviewer's form; and
+  `TestCl5ACutEndAndALossBeforeItIsStillMarked` (`receiver`): eight losses before a cut
+  end, each with an own journal cut, without room, with one failed read of the closure
+  checkpoint, and with an end of zeros. `TestRcl8Z1_*` is turned round: the rename done
+  again refuses a healthy disk, which is a price, and the refusal names the cause.
+- The note of the ends: `TestCl5TheEndsOfAllJournalsAreNotedAndCompared`,
+  `TestCl5TheEndsAndAnErrorThatIsNotTheDisks`, `TestCl5TheNoteOfTheEndsIsOneFile`
+  (`daemoncli`), `TestRcl7S1_*`, `TestRcl8S1_*` both ways and `TestRway1PutBackByHand`
+  with the real daemons. Not tested: a real `zfs rollback`, and a real kill of the
+  process between the look and the first frame.
 - An honest power cut is no damage: `TestCl5APowerCutAtEveryByteOfACopyIsNoDamage`
   (`receiver`: every byte of a cut frame and of a cut seal, with the node's own journals
   known and not, two starts), `TestRcl7EveryCutOfAnOwnJournalIsNoDamage` (`normalnode`),
