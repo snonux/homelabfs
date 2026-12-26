@@ -65,10 +65,13 @@ func TestOrderedRequestsHold(t *testing.T) {
 }
 
 func TestOrderedRequestsScope(t *testing.T) {
-	c, _ := fixtureConfig(t)
+	c := newServeCluster(t).configs[0]
 	restartKeys(&c)
 	c.AllOriginPromises = true
-	o := serveOptions{orderedRequests: true, activations: new(orderedPointer), grants: noGrants{}, restartPort: 13, formationDir: freshFormationDir(t)}
+	o := serveOptions{orderedRequests: true, activations: new(orderedPointer), grants: noGrants{}, restartPort: freePort(t), formationDir: freshFormationDir(t)}
+	if err := o.checkStart(c); err != nil {
+		t.Fatal(err)
+	}
 	for _, bad := range []func(*serveOptions){
 		func(o *serveOptions) { o.formationDir = "" },
 		func(o *serveOptions) { o.activations = nil },
