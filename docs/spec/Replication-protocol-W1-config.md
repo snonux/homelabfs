@@ -339,10 +339,24 @@ Defaults (fail closed, smallest scope, feature deferred):
     When the two hints name different sequencers both must confirm.
     A pointer naming this node in either role or a role outside S stops
     plain restart. Neither hint proves authority or revocation.
-  - **Collaborators.** The daemon has no recovery-only session, no local
-    cache or client proof, no discovery over EXCLUDING, no seal path to A
-    and no intent store past EXCLUDING. So `Revoke` confirms no node and `Local`
-    proves nothing (silence is never exclusion): such a pass would stop at
+  - **Local exclusion.** Only ordered tests of a fresh replication-only
+    deployment with readiness, no client path, emergency service or custom
+    assembly can record the no-frontend contract. Each start before the
+    first listener writes a private `replica-only-v1-<incarnation>.json`
+    under the lifetime lock. It syncs the file and control directory and
+    checks the bytes again. A checksum binds the kernel boot ID to the
+    cluster, node, incarnation and launch number. The same private root
+    and no rollback are assumed as for the launch order. There must be no
+    inherited client domains, including from another installation.
+    `Local` can report `CacheBootChanged` and `ClientsNone` only with the
+    whole history from the first launch, all previous boots different
+    from this one. A missing boot ID, damaged record or launch outside
+    this contract leaves no proof. A same-boot restart needs mount evidence
+    instead, still absent. A deployment that can enroll a guest cannot
+    use this path even when no guest is connected.
+  - **Collaborators.** The daemon has no recovery-only session, no
+    discovery over EXCLUDING, no seal path to A and no intent store
+    past EXCLUDING. `Revoke` confirms no node. A pass still stops at
     WAITING(exclusion). Discovery, journal changes, the sequencer and the
     frontend refuse. Only EXCLUDING can record an intent.
   - **Intent before revocation.** Ordered daemon starts write one private
