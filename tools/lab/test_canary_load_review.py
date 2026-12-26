@@ -63,16 +63,13 @@ class NeverTheRealSsh(unittest.TestCase):
     def test_a_plain_directory(self):
         self.assertOnlyTheVms(self.step('work'))
 
-    @unittest.expectedFailure
     def test_a_colon_in_the_name_of_the_work_directory(self):
         self.assertOnlyTheVms(self.step('run-23:10'))
 
-    @unittest.expectedFailure
     def test_a_file_system_without_programs(self):
         """noexec: the kernel and bash say of each file there what they say of one without the x."""
         self.assertOnlyTheVms(self.step('work', STEP.replace('make_work\n', 'make_work\nchmod 644 "$W/bin/ssh"\n')))
 
-    @unittest.expectedFailure
     def test_a_startup_file_of_the_user(self):
         """BASH_ENV is read by each bash that runs a script, after the rehearsal has set PATH."""
         f = self.t / 'bashenv'
@@ -106,11 +103,9 @@ class NothingDoneIsNoPass(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertNotIn('PASS', p.stdout)
 
-    @unittest.expectedFailure
     def test_a_sheet_that_is_not_understood(self):
         self.run_it(lambda text: text.replace(' step=owed on=both ', ' step=owed on=both x '))
 
-    @unittest.expectedFailure
     def test_an_empty_sheet(self):
         self.run_it(lambda text: '')
 
@@ -259,7 +254,7 @@ class ThePairsClocks(unittest.TestCase):
             if not any(t is not threading.current_thread() and t.daemon and t.is_alive() for t in threading.enumerate()):
                 (d / 'pair/stop').write_text('')
             os.sched_yield()
-        with mock.patch.dict(os.environ, REHEARSE_WORK=str(d)), mock.patch.object(cr, 'hosts_ok', dict), mock.patch.object(cp, 'GUESTS_S', 0), \
+        with mock.patch.dict(os.environ, REHEARSE_WORK=str(d)), mock.patch.object(cr, 'hosts_ok', dict), mock.patch.object(cp, 'GUESTS_S', 0), mock.patch.object(cp, 'read_guest', look), \
                 mock.patch.object(cp.time, 'sleep', main_sleeps), mock.patch.object(threading, 'excepthook', lambda _: None):
             self.assertEqual(cp.Watch(d / 'journal').run(), 0)
             return cp.judge()
@@ -271,7 +266,6 @@ class ThePairsClocks(unittest.TestCase):
     def test_both_answer(self):
         self.assertEqual(self.watched(self.good), 'CLEAN')
 
-    @unittest.expectedFailure
     def test_the_thread_dies(self):
         def full(n):
             if n == 5:
@@ -279,7 +273,6 @@ class ThePairsClocks(unittest.TestCase):
             return self.good(n)
         self.assertNotEqual(self.watched(full), 'CLEAN')
 
-    @unittest.expectedFailure
     def test_a_look_that_waits_through_a_pause(self):
         """P2. The VM stands for 12 s while its look waits: that look says "between 0 and 12 s", it becomes
         the last one, and the next look fits. Seen with a real VM. A look that wide says nothing."""
@@ -290,7 +283,6 @@ class ThePairsClocks(unittest.TestCase):
         looks = [a, waits, after]
         self.assertNotEqual(self.watched(lambda n: dict(looks[min((n - 1) // 2, 2)], at=0, boot=n)), 'CLEAN')
 
-    @unittest.expectedFailure
     def test_no_vm_ever_answers(self):
         self.assertNotEqual(self.watched(lambda n: None), 'CLEAN')
 
@@ -319,16 +311,13 @@ class TheHostsFile(unittest.TestCase):
         for text in ('ssh lab@198.51.100.7', 'ssh -o HostName=198.51.100.7 127.0.0.1', 'ssh -J 198.51.100.7 127.0.0.1'):
             self.assertTrue(self.refused(F3_SSH=text), text)
 
-    @unittest.expectedFailure
     def test_words_behind_the_host(self):
         """They are the head of every command there: from the VM on to anywhere."""
         self.assertTrue(self.refused(F3_SSH='ssh -p 2201 lab@127.0.0.1 ssh lab@198.51.100.7'))
 
-    @unittest.expectedFailure
     def test_a_stop_on_another_host_by_its_address(self):
         self.assertTrue(self.refused(ROCKY_STOP='virsh -c qemu+tcp://198.51.100.7/system shutdown rocky'))
 
-    @unittest.expectedFailure
     def test_a_stop_of_this_machine(self):
         self.assertTrue(self.refused(ROCKY_STOP='systemctl poweroff'))
 
@@ -369,7 +358,6 @@ class FreshHosts(ts.Steps):
 class WhatThePageInstalls(unittest.TestCase):
     """A2. prep-net proves its filter with socat; a stock Rocky has none, and prepare then fails."""
 
-    @unittest.expectedFailure
     def test_socat_is_named(self):
         self.assertIn('socat', (HERE / 'nfs7-rocky.sh').read_text())
         self.assertIn('socat', (HERE.parents[1] / 'docs/lab/Canary-rehearsal.md').read_text())
