@@ -1,0 +1,103 @@
+package normalnode
+
+import (
+	"errors"
+	"reflect"
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+)
+
+func numberedCreate(w *clientWorld, name string) fsapi.Command {
+	root := w.rootOf(roleC)
+	return fsapi.Command{Operation: fsapi.Create, Mount: root.Home, Parent: root, Name: name, Mode: 0644, Flags: clientFlags}
+}
+
+func numberedRequest(t *testing.T, c *Client, id record.RequestID, cred fsapi.Cred, q fsapi.Command) *fsapi.Request {
+	t.Helper()
+	r := fsapi.NewRequest(cred)
+	if err := c.DispatchNumbered(t.Context(), r, id, q); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestClientNumberedCreate(t *testing.T) {
+	w := newClientWorldWith(t, 3920, ClientOptions{Numbered: true})
+	c := w.clients[roleC]
+	session, err := c.MutationSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := record.RequestID{Session: session, Number: 1}
+	q := numberedCreate(w, "once")
+	a := numberedRequest(t, c, id, fsapi.Cred{}, q)
+	b := numberedRequest(t, c, id, fsapi.Cred{}, q)
+	if w.code(a) != fsapi.OK || w.code(b) != fsapi.OK {
+		t.Fatal("failed create or replay")
+	}
+	first, _ := a.Completion().Wait(t.Context())
+	second, _ := b.Completion().Wait(t.Context())
+	if first.Attr == nil || !reflect.DeepEqual(first, second) || w.net.requestsSent() != 1 || w.published() != 1 {
+		t.Fatalf("first %v second %v sent %d published %d", first, second, w.net.requestsSent(), w.published())
+	}
+	w.net.mu.Lock()
+	defer w.net.mu.Unlock()
+	for _, frame := range w.net.sent {
+		ctrl, err := record.DecodeControl(frame.Body)
+		if err != nil {
+			continue
+		}
+		if req, ok := ctrl.Payload.(record.Request); ok {
+			if got := req.Document.Internal.ID; got != id {
+				t.Fatalf("wire ID %v want %v", got, id)
+			}
+			return
+		}
+	}
+	t.Fatal("no REQUEST")
+}
+
+func TestClientNumberedDenial(t *testing.T) {
+	w := newClientWorldWith(t, 3921, ClientOptions{Numbered: true})
+	c := w.clients[roleC]
+	s, err := c.MutationSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := numberedCreate(w, "reserved")
+	run := func(n uint64, cred fsapi.Cred, q fsapi.Command) fsapi.Errno {
+		return w.code(numberedRequest(t, c, record.RequestID{Session: s, Number: n}, cred, q))
+	}
+	if run(1, fsapi.Cred{}, q) != fsapi.OK || run(2, fsapi.Cred{}, q) != fsapi.Exists {
+		t.Fatal("expected second create to be denied")
+	}
+	if run(1, fsapi.Cred{}, numberedCreate(w, "another")) != fsapi.Invalid || run(2, fsapi.Cred{UID: 12}, q) != fsapi.Invalid {
+		t.Fatal("changed claim")
+	}
+	if run(2, fsapi.Cred{}, q) != fsapi.Exists || run(1, fsapi.Cred{}, q) != fsapi.OK || w.net.requestsSent() != 2 {
+		t.Fatal("lost prior response")
+	}
+}
+
+func TestClientNumberedForeignAndOff(t *testing.T) {
+	w := newClientWorldWith(t, 3922, ClientOptions{Numbered: true})
+	s, err := w.clients[roleC].MutationSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	off := newClientWorldWith(t, 3923, ClientOptions{})
+	if _, err := off.clients[roleC].MutationSession(); !errors.Is(err, fsapi.Unsupported) {
+		t.Fatal(err)
+	}
+	for _, c := range []*Client{w.clients[roleB], off.clients[roleC]} {
+		err := c.DispatchNumbered(t.Context(), fsapi.NewRequest(fsapi.Cred{}), record.RequestID{Session: s, Number: 1}, numberedCreate(w, "other"))
+		if !errors.Is(err, fsapi.Stale) && !errors.Is(err, fsapi.Unsupported) {
+			t.Fatalf("foreign session %v", err)
+		}
+	}
+	if w.net.requestsSent()+off.net.requestsSent() != 0 {
+		t.Fatal("sent outside its session")
+	}
+}
