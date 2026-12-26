@@ -3,7 +3,7 @@
 > **What:** the manifests in `deploy/csi/`, never applied, and the command that they start.
 > **When:** before you change either.
 > **Sections:** state of the command, decisions, the node service, what the command
-> must provide, the guest's filter rules, the canary PVs, checks.
+> must provide, several volumes and certificate renewal, the guest's filter rules, the canary PVs, checks.
 
 Part of [CSI](CSI.md) (task `wa5`). The manifests are in `deploy/csi/`.
 **Never applied, and they cannot work yet**: see [the command](#state-of-the-command);
@@ -50,7 +50,7 @@ Defaults taken under Paul's standing rule, each the narrowest that works:
 - **No Secret.** Each worker has its own certificate, and all pods of a DaemonSet
   mount the same Secret: every worker would hold every worker's key. So key and
   certificate are files on the guest that only root can read, placed there by the
-  administrator. How they are renewed is open.
+  administrator. See [renewal](#renewing-certificates).
 - **Opt-in nodes.** Pods run only on nodes that an administrator labelled
   `homelabfs.buetow.org/canary=true`. `OnDelete` lets them decide when a node
   gets a new version.
@@ -154,8 +154,8 @@ round, fails.
   **`views.json`** is `{"views": [{"volume", "view", "read_only", "subtree"}]}`: exactly
   these fields, in this order; `read_only` as in the daemon's file. A node, worker, host address or view that is there twice is
   an error, in every line and not only in this node's.
-- **Arguments** are `--name=value`, each once, and all required but two, which `node-launch`
-  hands on to `node`. With `--metrics-dir=DIR` the driver writes its
+- **Arguments** use `--name=value`, each once. The metrics and kubelet paths are
+  optional. For several volumes the launcher can also request distinct server CAs. With `--metrics-dir=DIR` the driver writes its
   [metrics](CSI-driver.md#metrics) there. `--kubelet-dir=DIR`, which no manifest has, names
   kubelet's root directory if it is not `/var/lib/kubelet`; the manifests' host paths then
   have to change too. An error never repeats an argument that it does not know.
@@ -190,7 +190,16 @@ twice, more than 16 APIs, and APIs at two addresses.
 - **Credentials.** Each API has its own directory below `--credentials`, named by the volume's UUID,
   with the three files and the rules above. A file in `--credentials` itself is not used: one that is
   missing stops the start. `node.crt` is the same worker's everywhere. All APIs have the same address,
-  so a certificate does not tell one from another; give each daemon its own CA if it should.
+  so address checks alone cannot tell their certificates apart. Give each daemon its own
+  server CA dedicated to that volume.
+- **Optional check.** Append `"distinct_server_cas": true` after `host_apis` in the
+  node entry. The launcher passes `--distinct-server-cas=true`. Both require at
+  least two volume entries. Omit the setting for the default behavior. During
+  startup the driver compares the public identities of the loaded server CAs.
+  It refuses an unknown identity or reuse on that worker, including a reissued
+  CA certificate with the same public key. It checks neither other workers nor
+  how the CAs issue certificates. Distinct roots alone cannot rule out overlapping
+  chains or a server certificate assigned to the wrong volume.
 - **The end of the credentials** is logged for each volume. The metric has the first one;
   only the log says whose directory to renew.
 - **State.** The directory stays the same, also from one API to several. End a volume's stage before
@@ -199,6 +208,26 @@ twice, more than 16 APIs, and APIs at two addresses.
   volume without an entry that is mounted, or was asked for and never mounted. It does **not** warn of
   one that is unmounted but whose unstage failed, which only the host can tell from an ended one, nor
   with a single `--host-api`, which names no volume.
+
+### Renewing certificates
+
+The administrator arranges issuance and renewal for disposable volumes. The
+driver reads files only at startup. Its expiry warnings cover the worker leaf
+and configured server CA. Track server leaves and client CAs separately.
+
+1. Before expiry, prepare complete replacement sets with the same worker and
+   cluster identity, host address and volume assignments. Keep each server CA
+   dedicated to its volume. Preserve the file ownership and modes above.
+2. Pause new publications. Unpublish and unstage normally on every affected
+   worker while the old credentials still work. If that fails, preserve the
+   records and claims and resolve the failure before proceeding.
+3. Stop the affected services cleanly. Replace each complete set while stopped,
+   retaining the previous sets for rollback. Restart the affected daemons and
+   node services. Check each API's authenticated `Status` for its expected
+   volume and view, and verify the new expiry dates before resuming.
+4. If checks fail, keep publications paused. Restore the complete prior sets
+   and restart only if they are still valid and trusted. Otherwise obtain
+   corrected replacements. Never recreate a claim to fix a certificate error.
 
 ## The guest's filter rules
 

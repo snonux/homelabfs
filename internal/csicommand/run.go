@@ -4,6 +4,7 @@ package csicommand
 
 import (
 	"context"
+	"crypto"
 	"errors"
 	"fmt"
 	"io"
@@ -115,6 +116,33 @@ func runNode(ctx context.Context, args []string, log *slog.Logger) error {
 
 type newClient func(csihostapi.ClientConfig) (*csihostapi.Client, error)
 
+// Only compare the public identities already parsed for the client's trust
+// roots. A new certificate or subject for the same CA must still collide.
+// The wrapper is local to one sequential pass over the configured volumes.
+func (c nodeConfig) checkedClient(next newClient) newClient {
+	if !c.distinctServerCAs {
+		return next
+	}
+	type identity interface{ Equal(crypto.PublicKey) bool }
+	var previous []identity
+	return func(cfg csihostapi.ClientConfig) (*csihostapi.Client, error) {
+		if cfg.ServerCA == nil || !cfg.ServerCA.IsCA {
+			return nil, errors.New("missing server CA")
+		}
+		id, ok := cfg.ServerCA.PublicKey.(identity)
+		if !ok {
+			return nil, errors.New("unsupported server CA identity")
+		}
+		for _, prior := range previous {
+			if prior.Equal(cfg.ServerCA.PublicKey) {
+				return nil, errors.New("server CA already used by another volume")
+			}
+		}
+		previous = append(previous, id)
+		return next(cfg)
+	}
+}
+
 // openHosts makes the client of each API with that one's own credentials, and says
 // when those end, by volume. A single API has no volume's name.
 func openHosts(c nodeConfig, client newClient) (csidriver.Host, map[string]time.Time, error) {
@@ -122,6 +150,7 @@ func openHosts(c nodeConfig, client newClient) (csidriver.Host, map[string]time.
 		host, end, err := openHost(c, client, c.host, c.credentials)
 		return host, map[string]time.Time{"": end}, err
 	}
+	client = c.checkedClient(client)
 	by, ends := map[csirecord.ID]csidriver.Host{}, map[string]time.Time{}
 	for _, x := range c.apis {
 		name := x.volume.String()
