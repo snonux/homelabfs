@@ -5,7 +5,6 @@ import (
 	"slices"
 	"testing"
 
-	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
@@ -50,7 +49,7 @@ func bootstrapFixture(t *testing.T, seed uint64) (*coveredWorld, *receiver.Recei
 
 func TestBootstrapPublishedReplica(t *testing.T) {
 	w, r, in := bootstrapFixture(t, 6481)
-	s, err := fsservice.BootstrapReplica(t.Context(), r, in)
+	s, err := BootstrapReplica(t.Context(), r, in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +115,7 @@ func rejectBootstrap(t *testing.T, r *receiver.Receiver, in receiver.RestoreInpu
 	// A leaked reservation in another case must not cause a refusal here.
 	in.View.Budget = viewBudget(t)
 	before := in.View.Budget.Usage()
-	s, err := fsservice.BootstrapReplica(t.Context(), r, in)
+	s, err := BootstrapReplica(t.Context(), r, in)
 	if err == nil || s != nil || before != in.View.Budget.Usage() {
 		t.Fatal("partial output or leaked reservation", err)
 	}
@@ -135,7 +134,7 @@ func TestBootstrapPublishedReplicaAtCut(t *testing.T) {
 	in := restoreSettings(t, f)
 	in.Published = &logicalview.PublishedSuffix{Through: m.Cut}
 	before := in.View.Budget.Usage()
-	s, err := fsservice.BootstrapReplica(ctx, f.r, in)
+	s, err := BootstrapReplica(ctx, f.r, in)
 	if err != nil {
 		t.Fatal(err)
 	}

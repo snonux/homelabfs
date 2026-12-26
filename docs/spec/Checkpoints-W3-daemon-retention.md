@@ -578,7 +578,7 @@ busy machine). The loan stays as large as it was.
 3. Only tests enable `RoleConfig.runs` with capacity policies on both sides
    for resync and `ReplicaPolicy`. Floors remain unwired. The daemon's 1 MiB
    message limit still blocks 4 MiB chunks.
-4. `fsservice.BootstrapReplica` opens a private view over an adopted ROOT,
+4. `normalnode.BootstrapReplica` opens a private view over an adopted ROOT,
    original policy, separate claim ranges and a complete suffix of ordinary
    published writes. One volume, no grant open at the cut. Only tests supply
    the claims, independent frontier and verifier under the lifetime and
