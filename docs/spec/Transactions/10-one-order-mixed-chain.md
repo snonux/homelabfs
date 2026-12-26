@@ -70,16 +70,18 @@ stays behind `RoleConfig.runs`, which no daemon sets.
    - A client that waited at O hears a doubt, never an answer that the recovery did not prove.
    - *What a recovery decided is durable before the successor serves (H3, O3).* Two recoveries
      over other disks never say otherwise. So each recovery, before its successor serves, keeps
-     for every other origin (`Recovered.Volatile`, an `Equivalent` under the name of its memory
-     holder): the serial at which its cut of the authority ends (`EndsAt`), and, if a write of
-     that origin was decided from its journal with no certificate of A, a copy of what that
-     journal has of the authority. A later recovery takes every ordinary grant to that origin
-     behind that serial as without effect, whatever a disk shows then; the first such place
-     stands and is handed on. A certificate of A behind it is a contradiction, `STALE`: then A's
-     journal was in an older state at the first recovery, and an answered write is at stake.
-     What is kept is on A's disk; a disk of A that comes back behind what a successor wrote on
-     it is not covered, and neither is evidence in which every disk that knows of a write is in
-     an older state, which reads like the closure at an earlier moment.
+     for every other origin, under the name of its memory holder (`Recovered.Volatile`): a
+     record of the serial at which its cut of the authority ends (`Equivalent.EndsAt`); and, if
+     a write of that origin was decided from its journal with no certificate of A, a copy of
+     what that journal has of the authority. A later recovery takes every ordinary grant to
+     another origin behind that serial as without effect, whatever a disk shows then; the first
+     such place stands and is handed on. A certificate of A behind it is a contradiction,
+     `STALE`: then A's journal was in an older state at the first recovery, and an answered
+     write is at stake. A cut that ends before that serial waits: a disk is older than then.
+     The record of the place is no copy and stands for no disk: without O's disk and without a
+     copy of its frames the later recovery waits, as above. Not covered: evidence in which
+     every disk that knows of a write is in an older state and nothing was kept yet, which
+     reads like the closure at an earlier moment.
 3. **The successor's view.** `Recovered.Effects` already puts transactions and A's own writes into
    the one order of the closure, and the successor applies them over the first baseline. The
    writes of the other origins join that list by their place, with nothing else changed. The table

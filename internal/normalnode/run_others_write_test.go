@@ -486,12 +486,12 @@ func keptOfC(t *testing.T, at int, in origintxn.RecoverInput, first *origintxn.R
 	if _, alone := origintxn.Recover(later); !errors.Is(alone, origintxn.ErrWaiting) || !strings.Contains(alone.Error(), "A's certificates alone") {
 		t.Fatalf("cut %d: without C's disk and without a copy: %v", at, alone)
 	}
-	// One record for C each time: the place where the cut ended (O3), and C's frames only
-	// where a slot needs them.
-	if len(copies) != 1 || copies[0].Holder != in.Predecessors[len(in.Predecessors)-1].Sequencer || copies[0].EndsAt == nil || *copies[0].EndsAt != first.OthersWrites()[0].Serial {
+	// For C each time the place where the cut ended (O3), and a copy of C's frames beside
+	// it only where a slot needs them.
+	if len(copies) == 0 || len(copies) > 2 || copies[0].Holder != in.Predecessors[len(in.Predecessors)-1].Sequencer || copies[0].EndsAt == nil || *copies[0].EndsAt != first.OthersWrites()[0].Serial {
 		t.Fatalf("cut %d: the recovery keeps %+v", at, copies)
 	}
-	needed = len(copies[0].Frames) > 0
+	needed = len(copies) == 2 && len(copies[1].Frames) > 0 && copies[1].EndsAt == nil
 	if !needed {
 		later = lost
 	}

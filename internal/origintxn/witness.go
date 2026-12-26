@@ -123,9 +123,12 @@ func (c *lineage) has(s record.OriginStream) bool {
 	})
 }
 
-// copied reports whether the memory holder of node sealed a copy for c.
+// copied reports whether the memory holder of node sealed a copy for c. A record of a place
+// (Equivalent.EndsAt) is none.
 func (c *lineage) copied(in RecoverInput, node record.UUID) bool {
-	return slices.ContainsFunc(in.Equivalents, func(e Equivalent) bool { return e.Missing == node && e.Authority == c.hash })
+	return slices.ContainsFunc(in.Equivalents, func(e Equivalent) bool {
+		return e.Missing == node && e.Authority == c.hash && e.EndsAt == nil
+	})
 }
 
 // unledgered reports whether the ledger is missing and not all copies are there instead.

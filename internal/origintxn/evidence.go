@@ -92,9 +92,10 @@ func readLineages(in RecoverInput) (order []*lineage, copies []Equivalent, err e
 	}
 	e.index(order)
 	for i, x := range in.Equivalents {
-		x, err := e.complete(x, held[i])
-		if err != nil {
-			return nil, nil, err
+		if x.EndsAt == nil { // a place is handed on as it is
+			if x, err = e.complete(x, held[i]); err != nil {
+				return nil, nil, err
+			}
 		}
 		copies = append(copies, x)
 	}
@@ -120,12 +121,15 @@ func (e *evidence) sources(in RecoverInput) (held []map[record.Hash]bool, err er
 		if c == nil {
 			return nil, fmt.Errorf("%w: a copy for an authority that was never installed before", ErrContradiction)
 		}
-		sums, err := e.read(x.Missing, &x.Authority, x.Frames)
-		if err != nil {
-			return nil, err
+		if x.EndsAt != nil && (len(x.Frames) > 0 || x.Fence != (record.Hash{})) {
+			return nil, fmt.Errorf("%w: a record of the place where a recovery ended has frames or a fence", ErrContradiction)
 		}
 		if x.EndsAt != nil && (c.endsAt == nil || *x.EndsAt < *c.endsAt) {
 			c.endsAt = x.EndsAt
+		}
+		sums, err := e.read(x.Missing, &x.Authority, x.Frames)
+		if err != nil {
+			return nil, err
 		}
 		if m := memoryHolder(c.authority, x.Missing); x.Holder != m {
 			return nil, fmt.Errorf("%w: a copy for origin %x from launch %x, which was not its memory holder: that was launch %x of node %x", ErrWaiting, x.Missing[:4], x.Holder.Incarnation[:4], m.Incarnation[:4], m.Node[:4])
@@ -325,7 +329,7 @@ func memoryHolder(a record.NormalAuthority, origin record.UUID) record.Launch {
 // journal ends in a frame that was cut off, nothing else shows whether A acted on it.
 func (c *lineage) covered(in RecoverInput) error {
 	for _, node := range c.authority.Admitted {
-		if slices.ContainsFunc(in.Equivalents, func(e Equivalent) bool { return e.Missing == node && e.Authority == c.hash }) {
+		if c.copied(in, node) {
 			continue
 		}
 		if !slices.ContainsFunc(in.Journals, func(j Journal) bool { return j.Node == node }) {

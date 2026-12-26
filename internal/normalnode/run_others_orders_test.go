@@ -295,3 +295,87 @@ func TestRecoveriesInEveryOrderOverEverySubsetOfDisksSayTheSame(t *testing.T) {
 		t.Fatal("the worlds did not reach an answer, a COMMIT, no write, a wait, or a pair to compare")
 	}
 }
+
+// Behind a first recovery that decided, a later one with A's and B's disks as they are
+// decides the same without a wait, whatever state C's disk is in then: as it is, older or
+// oldest. With C's disk not handed in it decides the same if the first kept a copy of C's
+// frames (H3), and else it waits (O1): the record of the place stands for no disk. Asked
+// where the first read no write over a disk of C without its choice (O3) and where it read
+// a COMMIT, at every cut that has such a state.
+func TestALaterRecoveryDecidesAsTheFirstWhateverCsDiskIs(t *testing.T) {
+	counts := map[string]int{}
+	for at := 1; ; at++ {
+		w := newPowerWorld(t, 561, vfs.Lose)
+		if !w.begin() || !w.work(1) {
+			t.Fatal("dark")
+		}
+		p := w.power[roleA]
+		p.mu.Lock()
+		p.at = p.syncs + at
+		p.mu.Unlock()
+		operation := w.asksOfC("three")
+		cut := w.dark()
+		_, answered := w.toldC(operation)
+		w.net.lose.set(nil)
+		w.cut(true)
+		o := newDiskOrders(t, w, at, answered)
+		for _, c1 := range []diskState{asItIs, older, oldest} {
+			first, ok := o.recoverOver(orderEvidence{c: c1}, nil)
+			if !ok || !decided(first.read) {
+				continue
+			}
+			for _, c2 := range []diskState{asItIs, notHanded, older, oldest} {
+				later, ok := o.recoverOver(orderEvidence{c: c2}, &first)
+				if !ok {
+					continue
+				}
+				copied := slices.ContainsFunc(first.kept, func(e origintxn.Equivalent) bool { return e.Missing == o.c && e.EndsAt == nil })
+				if c2 == notHanded && !copied && later.read == "waits" {
+					counts["waits for C's disk"]++
+					continue
+				}
+				if later.read != first.read {
+					t.Fatalf("cut %d: over %v the recovery reads %s, and behind it over %v it reads %s", at, first.e, first.read, later.e, later.read)
+				}
+				counts[first.read+" then the same"]++
+			}
+		}
+		if !cut {
+			break
+		}
+	}
+	t.Logf("%v", counts)
+	if counts["COMMIT then the same"] == 0 || counts["nothing then the same"] == 0 || counts["waits for C's disk"] == 0 {
+		t.Fatal("no first recovery read a COMMIT, or none read no write, or no later one waited for C's disk")
+	}
+}
+
+// O3 with a disk of A that is older than at the first recovery: the first read a COMMIT
+// with every disk as it is, and behind it A's disk comes back before its certificate or
+// before its grant. With what the first kept, the later recovery never reads no write: it
+// reads the COMMIT from C's journal, or waits, or is refused. (lineage.reaches is the last
+// guard behind these and has its own test: on these disks an earlier check answers first.)
+func TestBehindARecoveryAnOlderDiskOfANeverReadsNoWrite(t *testing.T) {
+	w := answeredOfC(t, 562)
+	o := newDiskOrders(t, w, 0, true)
+	first, ok := o.recoverOver(orderEvidence{}, nil)
+	if !ok || first.read != "COMMIT" {
+		t.Fatalf("the first recovery reads %s", first.read)
+	}
+	reads := map[string]int{}
+	for _, a := range []diskState{older, oldest} {
+		for _, c := range []diskState{asItIs, notHanded, older, oldest} {
+			later, ok := o.recoverOver(orderEvidence{a: a, c: c}, &first)
+			if !ok {
+				t.Fatalf("no such state: %v", orderEvidence{a: a, c: c})
+			}
+			if decided(later.read) && later.read != "COMMIT" {
+				t.Fatalf("behind a COMMIT, over %v the recovery reads %s", later.e, later.read)
+			}
+			reads[later.read]++
+		}
+	}
+	if reads["COMMIT"] == 0 || reads["waits"] == 0 || reads["refused"] == 0 {
+		t.Fatalf("the states did not reach a COMMIT, a wait and a refusal: %v", reads)
+	}
+}

@@ -70,12 +70,15 @@ type Equivalent struct {
 	Missing   record.UUID
 	Frames    [][]byte
 	Fence     record.Hash
-	// EndsAt, if set, is the serial of the last slot in the cut of the recovery that kept this
-	// copy, zero for none (O3 of the review of slice 5a). Its successor began from that cut.
-	// So a later recovery takes every ordinary grant to Missing as another origin behind that
-	// serial as without effect, whatever a disk shows then: a choice for one decides nothing.
-	// Nobody was answered for it unless A's journal was in an older state then; a certificate
-	// of A for one is therefore a contradiction. See lineage.keeps.
+	// EndsAt, if set, makes this a record of a place and not a copy (O3 of the review of
+	// slice 5a): the serial of the last slot in the cut of the recovery that kept it, zero
+	// for none. Its successor began from that cut. So a later recovery takes every ordinary
+	// grant to another origin behind that serial as without effect, whatever a disk shows
+	// then: a choice for one decides nothing. Nobody was answered for it unless A's journal
+	// was in an older state then; a certificate of A for one is therefore a contradiction.
+	// Such a record has no frames and no fence and stands for no disk and no journal: an
+	// empty copy says that its holder held nothing, and this says nothing of the kind.
+	// See lineage.keeps.
 	EndsAt *uint64
 }
 
@@ -418,6 +421,9 @@ func Recover(in RecoverInput) (*Recovered, error) {
 			return nil, err
 		}
 		r.ownWrites(c)
+		if err := c.reaches(); err != nil {
+			return nil, err
+		}
 		r.volatile = c.keeps(in, r.volatile)
 		r.baseline = c.digest(r.baseline)
 		r.predecessors = append(r.predecessors, c.hash)

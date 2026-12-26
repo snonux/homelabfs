@@ -172,49 +172,61 @@ func (c *lineage) ended(g grant) bool {
 	return c.endsAt != nil && g.header.Slot.Serial > *c.endsAt && c.othersWrite(g)
 }
 
+// last is the serial of the last slot in c's cut, zero for none.
+func (c *lineage) last() uint64 {
+	last := uint64(0)
+	for _, slot := range c.cut {
+		last = max(last, slot.Serial)
+	}
+	return last
+}
+
+// reaches refuses a cut that ends before the place where an earlier recovery ended c: that
+// recovery's successor began with every slot up to there, so journals that show fewer are
+// in an older state, A's above all, and a write that was served would be read as nothing.
+// The recovery waits for the newer disks, by name.
+func (c *lineage) reaches() error {
+	if c.endsAt != nil && c.last() < *c.endsAt {
+		return fmt.Errorf("%w: the journals reach serial %d, and an earlier recovery ended this authority at serial %d: a disk is in an older state than then, A's above all. Hand in the disks as they were then", ErrWaiting, c.last(), *c.endsAt)
+	}
+	return nil
+}
+
 // keeps adds to volatile what the successor must make durable of c before it serves, so
 // that a later recovery over other disks decides as this one did. Only with the reading of
-// the others' writes. For each admitted node but A's:
-//   - O3 of the review of slice 5a: the serial at which this recovery's cut of c ends
-//     (Equivalent.EndsAt). An ordinary grant behind it was taken as without effect, or no
-//     disk showed it. Only the journals said so, and a later recovery that gets a disk with
-//     more would read a write that this one's successor began without. The first such
-//     place stands: a recovery that has one hands it on unchanged.
+// the others' writes. For each admitted node but A's, under the name of its memory holder:
+//   - O3 of the review of slice 5a: a record of the serial at which this recovery's cut of
+//     c ends (Equivalent.EndsAt). An ordinary grant behind it was taken as without effect,
+//     or no disk showed it. Only the journals said so, and a later recovery that gets a
+//     disk with more would read a write that this one's successor began without. The first
+//     such place stands: a recovery that got one keeps no other, and readLineages hands
+//     on what it got.
 //   - H3 of the review of part 10's text: if an ordinary write of the node was decided from
 //     its own journal alone, with no certificate of A, a copy of what that journal has of
 //     c. A's certificates cannot decide such a slot, so a later recovery that lacks the
 //     node's disk, or gets it in an older state, would wait or read no write. The journal
 //     passed the selection, which held it against the sealed disks, so it has what its
 //     memory holder retained. The copy has every write of the node under c, so it is kept
-//     only for such a slot.
-//
-// Both go into one Equivalent under the name of the node's memory holder; one that is there
-// already is completed.
+//     only for such a slot, and only if no copy for the node came in.
 func (c *lineage) keeps(in RecoverInput, volatile []Equivalent) []Equivalent {
 	if !in.OthersWrites {
 		return volatile
 	}
-	end := c.endsAt
-	if end == nil {
-		last := uint64(0)
-		for _, slot := range c.cut {
-			last = max(last, slot.Serial)
-		}
-		end = &last
-	}
+	last := c.last()
 	for _, node := range c.authority.Admitted {
 		if node == c.authority.Sequencer.Node {
 			continue
 		}
-		i := slices.IndexFunc(volatile, func(e Equivalent) bool { return e.Authority == c.hash && e.Missing == node })
-		if i < 0 {
-			i = len(volatile)
-			volatile = append(volatile, Equivalent{Authority: c.hash, Holder: memoryHolder(c.authority, node), Missing: node})
-			if c.decidedAlone(node) {
-				volatile[i].Frames = slices.Clone(c.journals[node])
-			}
+		kept := Equivalent{Authority: c.hash, Holder: memoryHolder(c.authority, node), Missing: node}
+		if c.endsAt == nil {
+			place := kept
+			place.EndsAt = &last
+			volatile = append(volatile, place)
 		}
-		volatile[i].EndsAt = end
+		if !c.copied(in, node) && c.decidedAlone(node) {
+			kept.Frames = slices.Clone(c.journals[node])
+			volatile = append(volatile, kept)
+		}
 	}
 	return volatile
 }
