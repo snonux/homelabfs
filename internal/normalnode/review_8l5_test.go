@@ -17,8 +17,8 @@ import (
 )
 
 // Review of task 8l5 (8l5-low-nodes c243bab3; REVIEW-8l5-1.md): releases that wait hold their room,
-// two low nodes free each other, a restart while low. The tests named ...Shows... pass today and
-// describe a gap.
+// two low nodes free each other, a restart while low. A test named ...Shows... that still
+// describes a gap says so; one that was closed is turned round.
 
 // With trims off nothing changes. Every question that such a node can ask (an ordinary copy, a
 // copied release in a mix, its own checkpoint, a new write) gets the answer of the code before
@@ -208,7 +208,7 @@ func lowNodesInEveryOrder(t *testing.T, middle string) {
 				case "restart":
 					w.relaunch(true)
 					setRoom(w.svc[roleB], disks[roleB].room)
-					w.svc[roleB].trimAll(t.Context()) // its first round, which says that it looked
+					w.lookAfterRestart() // the first round ends as blocked and does not count
 				}
 				if middle == "restart" {
 					trimmed = func(m int) bool { // B's stream of before is an earlier one now
@@ -225,6 +225,9 @@ func lowNodesInEveryOrder(t *testing.T, middle string) {
 					}
 					if all {
 						break
+					}
+					if middle == "restart" {
+						w.svc[roleB].trimAll(t.Context())
 					}
 					if middle == "restart" && !trimmed(roleB) {
 						w.pass(before)
@@ -269,11 +272,14 @@ func lowNodesInEveryOrder(t *testing.T, middle string) {
 
 // B has a release that waits and is restarted. Its first round of passes comes before the other
 // nodes have told this lifetime how far they are, so each pass ends as blocked, before it gets
-// to the release in its stream. The round ends and says that it looked at every stream.
+// to the release in its stream.
 //
-// Shows that B then holds nothing for the release that waits, and below what is kept begins a
-// second one beside it: L3 again, by the door that "unknown" was to shut. A round counts as a
-// look although no pass got as far as its stream.
+// Showed that the round counted as a look all the same: B held nothing for the release that
+// waited, and below what is kept began a second one beside it.
+//
+// Closed by hb5 (R2 of REVIEW-8l5-1.md), and so turned round: a round counts only if no pass
+// ended as blocked. The first round leaves B unknown, a later one finds the release that waits,
+// and no second release is begun beside it.
 func TestReviewShowsAFailedFirstRoundCountsAsALook(t *testing.T) {
 	w := newTrimWorld(t, 8420)
 	free, room := w.lowNode(roleB)
@@ -309,7 +315,14 @@ func TestReviewShowsAFailedFirstRoundCountsAsALook(t *testing.T) {
 	}
 	h := b.hold()
 	t.Logf("after the first round: %+v", h)
+	if !h.unknown {
+		t.Fatalf("a blocked first round counted as a look: %+v", h)
+	}
 	var p, again gcPass
+	for n := 0; n < 100 && b.hold().unknown; n++ {
+		w.tick()
+		b.trimAll(t.Context())
+	}
 	for n := 0; n < 100; n++ {
 		w.tick()
 		if p = w.pass(w.earlier); p.err != nil {
@@ -326,9 +339,14 @@ func TestReviewShowsAFailedFirstRoundCountsAsALook(t *testing.T) {
 	if !errors.Is(again.err, retention.ErrNotDischarged) || !again.trim.Reused {
 		t.Fatalf("the release of before no longer waits: err %v, blocked %d", again.err, len(again.blocked))
 	}
-	second := errors.Is(p.err, retention.ErrNotDischarged) && p.trim.Release != (record.NormalRef{}) && !p.trim.Reused
-	if h.unknown || h.owed != 0 || !second {
-		t.Errorf("closed: turn this test round (held %+v, a second release %v: %v)", h, second, p.err)
+	if h := b.hold(); h.unknown || h.owed == 0 {
+		t.Errorf("after a look: %+v", h)
+	}
+	if errors.Is(p.err, retention.ErrNotDischarged) && p.trim.Release != (record.NormalRef{}) && !p.trim.Reused {
+		t.Errorf("a second release beside the one that waits: %v", p.err)
+	}
+	if !errors.Is(p.err, ErrWriteFloor) {
+		t.Errorf("the earlier stream: %v, want the write floor", p.err)
 	}
 }
 
@@ -435,12 +453,13 @@ func TestReviewARestartBetweenTwoLowNodes(t *testing.T) {
 	}
 	w.relaunch(true)
 	setRoom(w.svc[roleB], disks[roleB].room)
-	w.svc[roleB].trimAll(t.Context())
+	w.lookAfterRestart()
 	var p gcPass
 	for n := 0; n < 300 && !w.trimmed(before); n++ {
 		if !w.trimmedAt(roleC) {
 			w.passAt(roleC)
 		}
+		w.svc[roleB].trimAll(t.Context())
 		p = w.pass(before)
 		w.tick()
 	}

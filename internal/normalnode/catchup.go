@@ -85,7 +85,8 @@ type CatchUp struct {
 	trims    map[record.OriginStream]*RetentionObservation
 	stopped  error // the failure of an own stream that ended the trims
 	// What the releases of this node hold (trim_hold.go): those that wait by their stream,
-	// whether trims are on, and whether a pass has looked at every stream of this lifetime.
+	// whether trims are on, and whether a round has looked at every stream of this lifetime
+	// without a pass that ended as blocked.
 	releases    map[record.OriginStream]releaseState
 	trimsOn     bool
 	lookedAtAll bool
