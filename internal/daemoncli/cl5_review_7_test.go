@@ -84,6 +84,31 @@ func TestRcl7S1_TheJournalAloneSetBackWithinTheLastStart(t *testing.T) {
 	}
 }
 
+// S2, to its end, as Q1 was with an own journal. B lost frame 6 of A's journal, and a byte of its copy of C's journal
+// changed. B's daemon closes that copy and says so; its other copies take frames, and there is no trace. A second loss
+// takes the damaged copy whole. Every disk has a full birth record.
+func TestRcl7S2_AChangedByteAndASecondLoss(t *testing.T) {
+	s := newCatchUpCluster(t)
+	ofA, ofC := s.writeEarlier(0, uuidN(207), 5), s.writeEarlier(2, uuidN(208), 3)
+	s.rcl5Copy(2, 1, ofC, 3)
+	s.tear(0, ofA, 6, nextFrame(t, ofA, 6), 150)
+	name := s.framePath(1, "replica-v3", ofC, 2)
+	raw, err := os.ReadFile(name)
+	cl5Must(t, err)
+	raw[len(raw)/2] ^= 1
+	cl5Must(t, os.WriteFile(name, raw, 0o600))
+	s.run(retentionServeOptions)
+	s.await("A's journal on B", func() bool { return s.hasFrame(1, ofA, 5) })
+	s.stop()
+	if noted := s.rcl6Trace(1); noted {
+		return
+	}
+	cl5Must(t, os.RemoveAll(filepath.Dir(name)))
+	if cut, said := s.rcl6Cut(ofA); cut {
+		t.Errorf("B's daemon closed its copy of C's journal for damage, took frames, made no trace, and frame 6 is set aside:\n%.300s", said)
+	}
+}
+
 // S3. B's journal root is a file system of its own, as in the lab. It is copied file by file (cp -a) onto a new and
 // empty one, which takes its place. The new file system gives the same numbers in the same order, so born has its
 // number again.
