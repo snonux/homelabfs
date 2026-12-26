@@ -36,9 +36,9 @@ type TransactionRecovery struct {
 	Limits   storage.Limits
 	MaxBytes int64
 	Retain   func(context.Context, []origintxn.Equivalent) error
-	// Offered, if set, is the image a 5c checkpoint offers as the successor's
-	// base. It is taken only if the recovery proves it is the first baseline
-	// with every effect through the checkpoint applied (part 10, item 4, B1).
+	// Offered contains the 5c base prepared for the first successor. Its
+	// position names the checkpoint authority. Its receipts cover the exact
+	// operations projected into that immediate successor's epoch (B1).
 	Offered []storage.Snapshot
 }
 
@@ -97,7 +97,7 @@ func RecoverTransactions(ctx context.Context, in TransactionRecovery) (*Transact
 	if err := h.replayEffects(ctx, in, effects[:at]); err != nil {
 		return nil, err
 	}
-	if err := h.takeOffered(ctx, in); err != nil {
+	if err := h.takeOffered(ctx, in, effects[:at]); err != nil {
 		return nil, err
 	}
 	if err := h.replayEffects(ctx, in, effects[at:]); err != nil {
@@ -171,8 +171,10 @@ func successorImages(ctx context.Context, in TransactionRecovery) ([]storage.Sna
 	return out, nil
 }
 
-// takeOffered takes a checkpoint's image only if it is the replayed state (B1).
-func (h *TransactionHistory) takeOffered(ctx context.Context, in TransactionRecovery) error {
+// takeOffered verifies the base in its original successor epoch. A receipt
+// binds the whole operation, including that epoch. For a later successor keep
+// the freshly replayed prefix with its new receipts and apply only the suffix.
+func (h *TransactionHistory) takeOffered(ctx context.Context, in TransactionRecovery, prefix []origintxn.Effect) error {
 	if len(in.Offered) == 0 {
 		return nil
 	}
@@ -182,6 +184,22 @@ func (h *TransactionHistory) takeOffered(ctx context.Context, in TransactionReco
 	if len(in.Offered) != len(h.images) {
 		return fmt.Errorf("%w: an offered base of another closure", fsapi.Stale)
 	}
+	if len(in.Evidence.Predecessors) > 1 {
+		in.Evidence.Successor = in.Evidence.Predecessors[1]
+		images, err := successorImages(ctx, in)
+		if err != nil {
+			return err
+		}
+		original := TransactionHistory{images: images}
+		if err := original.replayEffects(ctx, in, prefix); err != nil {
+			return err
+		}
+		return original.compareOffered(ctx, in)
+	}
+	return h.compareOffered(ctx, in)
+}
+
+func (h *TransactionHistory) compareOffered(ctx context.Context, in TransactionRecovery) error {
 	first, next := in.Evidence.Predecessors[0], in.Evidence.Successor
 	for i, want := range h.images {
 		got, err := offeredMember(ctx, in, first, next, want)

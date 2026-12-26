@@ -217,8 +217,11 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      At that cut recovery checks the sources, slot mappings, selections,
      volume cuts, open decisions and mixed facts. The result must name the
      exact last certificate. Recovery compares the offered image and payloads
-     with replay through that cut in the successor epoch (B1). It then applies
-     the later authorities' effects once, in order, over the verified images.
+     with replay through that cut in the immediate successor's epoch (B1).
+     The position identifies the checkpoint authority. Receipts bind operations
+     projected into the immediate successor's epoch. A later successor needs
+     fresh receipts, so it also replays the prefix in its own epoch. It then
+     applies the effects after the cut once, in order.
      A claim at the cut whose result comes later takes effect at that result.
      No checkpoint archive or artifact is used for bootstrap. A trim below the
      checkpoint stays refused: it is not proven safe, and no opt-in is wired. Snapshot
