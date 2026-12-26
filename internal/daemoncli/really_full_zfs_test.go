@@ -90,26 +90,48 @@ func (v *smallVolume) startsUntilRoom() (l *localService, err error) {
 	return l, err
 }
 
-// names is how many files and directories the workspace id has.
-func (v *smallVolume) names(id string) (n int) {
+// names is how many files and directories the workspace id has, while nothing removes it.
+func (v *smallVolume) names(id string) int {
 	v.t.Helper()
-	if err := filepath.WalkDir(filepath.Join(workspacesDir(v.c), id), func(_ string, _ os.DirEntry, err error) error {
-		n++
-		return err
-	}); err != nil {
-		v.t.Fatal(err)
+	n, gone := v.namesNow(id)
+	if gone != nil {
+		v.t.Fatal(gone)
 	}
 	return n
 }
 
+// namesNow is names beside a removal, which goes on after the start that serves: a directory may
+// go between its name and the look into it. Such a one does not count, so that the workspace has
+// fewer names than before, and the walk goes on; a workspace that is gone as a whole has -1. gone
+// is the last error of that kind.
+func (v *smallVolume) namesNow(id string) (n int, gone error) {
+	v.t.Helper()
+	if err := filepath.WalkDir(filepath.Join(workspacesDir(v.c), id), func(_ string, _ os.DirEntry, err error) error {
+		switch {
+		case err == nil:
+			n++
+			return nil
+		case errors.Is(err, os.ErrNotExist):
+			n-- // WalkDir named the directory once before it looked into it
+			gone = err
+			return nil
+		}
+		return err
+	}); err != nil {
+		v.t.Fatal(err)
+	}
+	return n, gone
+}
+
 // begunOrWhole requires that each workspace that is there and was before has all its names, or says
-// that its removal began.
+// that its removal began. The names are counted before the look for the mark: a removal that
+// begins in between has its mark by then, and one without a mark is found.
 func (v *smallVolume) begunOrWhole(whole map[string]int) {
 	v.t.Helper()
 	for _, id := range workspacesOf(v.t, v.c) {
 		dir := filepath.Join(workspacesDir(v.c), id)
 		had, old := whole[id]
-		have := v.names(id)
+		have, _ := v.namesNow(id)
 		begun := present(filepath.Join(dir, oldspace.Removing)) || !present(filepath.Join(dir, "progress"))
 		if old {
 			v.t.Logf("workspace %s has %d of %d names, its removal began: %v", id, have, had, begun)

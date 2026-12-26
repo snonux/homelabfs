@@ -6,6 +6,7 @@ package normalnode
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,13 +19,35 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // inRole is a daemon's node with roles and shared journals. It waits for etcd, and its authority, which it has
 // found on its disk, gives this very launch the role.
 func inRole(t *testing.T, role int) (*heldNode, *Node) {
 	t.Helper()
+	return inRoleOn(t, role, nil)
+}
+
+// servesOn is inRole with the authority installed, and with its promises and its answers on one disk that a test
+// commands and that loses at a crash what is not synced.
+func servesOn(t *testing.T, role int) (*heldNode, *Node, *gcDisk) {
+	t.Helper()
+	disk := newStoreDisk(t, vfs.Config{})
+	h, n := inRoleOn(t, role, disk)
+	alone(t, n)
+	h.answersAt(n, disk)
+	h.grants.say(nil)
+	if ok, err := n.InstallAuthority(); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	return h, n, disk
+}
+
+func inRoleOn(t *testing.T, role int, promises promise.Root) (*heldNode, *Node) {
+	t.Helper()
 	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	h.cfg.Replication.Promises.root = promises
 	h.cfg.Replication.AuthorityFile = filepath.Join(t.TempDir(), "authority")
 	h.cfg.Replication.Roles = &RoleConfig{Committed: StoreBaseline{Store: roleStore(t, h.auth), Exclusive: new(sync.Mutex), Limits: storeLimits, MaxBytes: 1 << 20},
 		Trust: allowChecks{}, Journals: NewSharedJournals(newSyncDisk(t), sharedLimits), Carrier: carrier{}, Journal: id(60), PermissionView: id(77), Budget: viewBudget(t), Limits: simLimits}
@@ -66,17 +89,33 @@ func (h *heldNode) hash() record.Hash {
 	return hash
 }
 
-// refusesAll: every step about the authority of h is refused with want, and leaves nothing.
+// errAhead stands for a participant.RevisionAhead in refusesAll.
+var errAhead = errors.New("a promise above the registry")
+
+// refusesAll: every step about the authority of h is refused with want, and leaves nothing. With errAhead the steps
+// know that authority, and would answer: the ask is for the two that keep a promise, with one above the registry of
+// the node. That is the last thing that a step looks at before it stops anything.
 func (h *heldNode) refusesAll(n *Node, when string, want error) {
 	h.t.Helper()
-	answers := h.answers()
-	for _, step := range everyStep {
-		if r, err := askDoor(h.t.Context(), n.takeover.door, h.ask(n, step)); !errors.Is(err, want) || r.Answer != nil {
+	answers, steps, held := h.answers(), everyStep, fmt.Sprint(n.takeover.answers.Held(h.hash()))
+	if want == errAhead {
+		steps = promiseSteps
+	}
+	for _, step := range steps {
+		ask := h.ask(n, step)
+		if want == errAhead {
+			ask.Closes[0].Promise = h.promiseAt(5, h.auth.RegistryRevision+100)
+		}
+		r, err := askDoor(h.t.Context(), n.takeover.door, ask)
+		if _, ahead := errors.AsType[*participant.RevisionAhead](err); ahead {
+			err = fmt.Errorf("%w: %w", errAhead, err)
+		}
+		if !errors.Is(err, want) || r.Answer != nil {
 			h.t.Fatalf("%s, step %d: %v, want %v", when, step, err, want)
 		}
 	}
-	if h.answers() != answers || n.takeover.answers.Held(h.hash()) != nil && want == participant.ErrServed {
-		h.t.Fatalf("%s: a refused step did something", when)
+	if now := fmt.Sprint(n.takeover.answers.Held(h.hash())); h.answers() != answers || now != held {
+		h.t.Fatalf("%s: a refused step did something: %s, and before %s", when, now, held)
 	}
 }
 
@@ -119,30 +158,8 @@ func TestTheRolesAndTheStepsHaveOneSetOfRights(t *testing.T) {
 			if n.takeover.known != h.hash() {
 				t.Fatalf("role %d, %s: the steps are not those of the installed authority", role, name)
 			}
-			h.refusesAll(n, name, participant.ErrServed)
-			// Once slice 6i-5b lets them, this is what they do.
-			door, err := participant.NewDoor(func() error { return nil }, &attemptsOver{h}, time.Minute)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := door.Open(now, func() error { return nil }); err != nil {
-				t.Fatal(err)
-			}
-			right, err := roles.of(kind)
-			if err != nil {
-				t.Fatal(err)
-			}
-			leave, err := right.Admit()
-			if err != nil {
-				t.Fatalf("role %d, %s: stopped by its own install: %v", role, name, err)
-			}
-			leave()
-			if _, err := askDoor(t.Context(), door, h.ask(n, participant.StepGate)); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := right.Admit(); err == nil {
-				t.Fatalf("role %d, %s: a step stopped other rights than those of the role", role, name)
-			}
+			h.refusesAll(n, name, errAhead)
+			h.stopsItsRole(n, kind)
 			if _, err := n.repl.gateRight(h.hash()); (err != nil) != (role == roleA) {
 				t.Fatalf("role %d, %s: the gate of A: %v", role, name, err)
 			}
@@ -150,8 +167,28 @@ func TestTheRolesAndTheStepsHaveOneSetOfRights(t *testing.T) {
 	}
 }
 
+// stopsItsRole: the right that the role of n hangs on admits until a step stops it, and no more then.
+func (h *heldNode) stopsItsRole(n *Node, kind fence.Kind) {
+	h.t.Helper()
+	right, err := n.repl.roles.rights[h.hash()].of(kind)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	leave, err := right.Admit()
+	if err != nil {
+		h.t.Fatalf("%s: stopped by its own install: %v", kind, err)
+	}
+	leave()
+	if _, err := askDoor(h.t.Context(), n.takeover.door, h.ask(n, participant.StepGate)); err != nil {
+		h.t.Fatal(err)
+	}
+	if _, err := right.Admit(); err == nil {
+		h.t.Fatalf("%s: a step stopped other rights than those of the role", kind)
+	}
+}
+
 // What an install does at the door, at each point of it: nobody is answered while it runs, and behind it only
-// the installed authority is known, which refuses.
+// the installed authority is known.
 func TestAnAskAtEachPointOfAnInstall(t *testing.T) {
 	h, n := inRole(t, roleC)
 	h.grants.say(nil)
@@ -164,7 +201,7 @@ func TestAnAskAtEachPointOfAnInstall(t *testing.T) {
 			}
 		}
 	}
-	before, served := n.repl.before, n.repl.served
+	before, rights := n.repl.before, n.repl.roles.cfg.rights
 	n.repl.before = func(ctx context.Context, a record.NormalAuthority) (func(bool), error) {
 		done, err := before(ctx, a)
 		if err != nil {
@@ -176,15 +213,15 @@ func TestAnAskAtEachPointOfAnInstall(t *testing.T) {
 			done(installed)
 		}, nil
 	}
-	n.repl.served = func(hash record.Hash) {
-		shut("the transport lets it in")
-		served(hash)
+	n.repl.roles.cfg.rights = func(a record.NormalAuthority, hash record.Hash) ([]*fence.Participant, error) {
+		shut("the roles take their rights")
+		return rights(a, hash)
 	}
 	n.repl.onInstalled(func() { shut("everybody hears of it") })
 	if ok, err := n.InstallAuthority(); !ok || err != nil || points != 4 {
 		t.Fatalf("%v, %v, %d points", ok, err, points)
 	}
-	h.refusesAll(n, "installed", participant.ErrServed)
+	h.refusesAll(n, "installed", errAhead)
 	old := h.auth
 	successor := successorOf(h)
 	if err := n.repl.Install(successor); err != nil || points != 8 {
@@ -192,7 +229,7 @@ func TestAnAskAtEachPointOfAnInstall(t *testing.T) {
 	}
 	h.refusesAll(n, "about its predecessor", participant.ErrUnknownPredecessor)
 	h.auth = successor
-	h.refusesAll(n, "about the successor", participant.ErrServed)
+	h.refusesAll(n, "about the successor", errAhead)
 	h.auth = old
 }
 
@@ -230,13 +267,13 @@ func TestAnI3BringsItsSteps(t *testing.T) {
 		t.Fatalf("beside another install: %v", err)
 	}
 	done(false)
-	h.refusesAll(n, "a refused I3", participant.ErrServed)
+	h.refusesAll(n, "a refused I3", errAhead)
 	if err := send(); err != nil {
 		t.Fatal(err)
 	}
 	h.refusesAll(n, "about the predecessor", participant.ErrUnknownPredecessor)
 	h.auth = succ
-	h.refusesAll(n, "about the successor", participant.ErrServed)
+	h.refusesAll(n, "about the successor", errAhead)
 	steps, err := n.stepsUnder(succ, h.hash())
 	if err != nil || !slices.Equal(steps.Closures[0].Rights, n.repl.roles.rights[h.hash()]) {
 		t.Fatalf("another set of rights: %v", err)
@@ -271,25 +308,61 @@ func TestAnInstallWithoutItsSteps(t *testing.T) {
 		t.Fatalf("a successor: %v", err)
 	}
 	n.takeover.answers = good
-	h.refusesAll(n, "after it", participant.ErrServed)
+	h.refusesAll(n, "after it", errAhead)
 }
 
-// An install that fails behind the look. At C nothing was built, so the held node goes on answering. At A its
-// closure was, so this launch answers nothing about that authority any more.
+// An install that fails behind the look: the held node goes on answering, at C, where nothing was built, and at A,
+// where its closure was.
 func TestAFailedInstallAndTheStepsOfBefore(t *testing.T) {
 	for _, role := range []int{roleC, roleA} {
 		h, n := inRole(t, role)
 		if err := n.repl.Install(h.auth); !errors.Is(err, promise.ErrIncomplete) || n.repl.Installed() {
 			t.Fatalf("over an incomplete floor: %v", err)
 		}
-		if role == roleA {
-			h.refusesAll(n, "A was built", participant.ErrServed)
-			continue
-		}
 		if _, err := askDoor(t.Context(), h.steps(n), h.ask(n, participant.StepGate)); err != nil {
 			t.Fatal(err)
 		}
+		h.grants.say(nil)
+		if err := n.completeFloor(t.Context(), h.auth); err != nil {
+			t.Fatal(err)
+		}
+		h.closes(n, 0)
 	}
+}
+
+// closes asks n for a C2, and finds each right that its launch has there closed, that of A with frontier, and no
+// more of it given. It returns the ask and its answer.
+func (h *heldNode) closes(n *Node, frontier uint64) (participant.Request, []byte) {
+	h.t.Helper()
+	ask := h.ask(n, participant.StepRights)
+	got, err := askDoor(h.t.Context(), n.takeover.door, ask)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	a, err := participant.DecodeAnswer(got.Answer)
+	if err != nil || len(a.Results) != 1 || a.Results[0].Outcome != participant.Done {
+		h.t.Fatalf("C2 says %+v, %v", a, err)
+	}
+	var want []participant.Right
+	for _, key := range participant.Rights(h.auth, h.hash(), n.repl.local) {
+		r := participant.Right{Kind: key.Kind}
+		if key.Kind == fence.SequencerGate {
+			r.Frontier = frontier
+		}
+		want = append(want, r)
+	}
+	if !slices.Equal(a.Results[0].Rights, want) {
+		h.t.Fatalf("closed is %+v, want %+v", a.Results[0].Rights, want)
+	}
+	for _, r := range n.rights[h.hash()] {
+		if _, err := r.Admit(); err == nil {
+			h.t.Fatalf("%s is given behind C2", r.Domain().Kind)
+		}
+	}
+	if err := n.promises.Shut(h.auth); !errors.Is(err, promise.ErrClosed) {
+		h.t.Fatal("no promise is kept: ", err)
+	}
+	return ask, got.Answer
 }
 
 // A node that served and lost its authority answers about another one that is on its disk now, and that it
@@ -306,11 +379,11 @@ func TestANodeThatServedAnotherAuthority(t *testing.T) {
 	if err := n.repl.Install(bad); !errors.Is(err, promise.ErrIncomplete) || n.repl.Installed() {
 		t.Fatal(err)
 	}
-	h.refusesAll(n, "it lost it", participant.ErrServed) // the steps of before are there again
+	h.refusesAll(n, "it lost it", errAhead) // the steps of before are there again
 	if err := n.knowClosure(h.auth); err != nil {
 		t.Fatal(err)
 	}
-	h.refusesAll(n, "it is on the disk", participant.ErrServed)
+	h.refusesAll(n, "it is on the disk", errAhead)
 	served := h.auth
 	h.auth = successorOf(h)
 	if err := n.knowClosure(h.auth); err != nil {
@@ -344,7 +417,7 @@ func TestTheLookAtTheDiskTakesNoStepsOfAnInstall(t *testing.T) {
 	}
 	h.refusesAll(n, "the one on the disk", participant.ErrUnknownPredecessor)
 	h.auth = successor
-	h.refusesAll(n, "the one that is installed", participant.ErrServed)
+	h.refusesAll(n, "the one that is installed", errAhead)
 }
 
 // Rule 4 of the door: beside an authority there are no steps that could not say what the node wrote, or that
@@ -374,7 +447,7 @@ func TestWithoutAWordOfItsOwnANodeHasNoSteps(t *testing.T) {
 }
 
 // Every way to other steps at the same moment, beside asks: whatever comes of it, what is behind the door is of
-// the installed authority, and no launch both answers about an authority and serves under it.
+// the installed authority, and nobody begins to serve under one whose rights a step has stopped.
 func TestTheStepsFollowTheAuthority(t *testing.T) {
 	served, held := 0, 0
 	for round := range 6 {
@@ -388,45 +461,17 @@ func TestTheStepsFollowTheAuthority(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		bad := successor
-		bad.Volumes = slices.Clone(bad.Volumes)
-		bad.Volumes[0].Volume = id(77) // without a floor, so it leaves no authority
-		was := map[record.Hash]bool{}  // written by whoever has the door shut
-		tell := n.repl.served
-		n.repl.served = func(hash record.Hash) { was[hash] = true; tell(hash) }
-		asks := []participant.Request{h.ask(n, participant.StepGate), h.ask(n, participant.StepPreserve)}
-		var answered [2]bool
-		begin := make(chan struct{})
-		var wg sync.WaitGroup
-		run := func(times int, f func()) {
-			wg.Go(func() {
-				<-begin
-				for range times {
-					f()
-				}
-			})
-		}
-		run(10, func() { _ = n.knowClosure(h.auth) })
-		run(10, func() { _ = n.knowClosure(successor); _ = n.knowClosure(h.auth) })
-		run(10, func() { _ = n.repl.Install(successor) })
-		if round%2 == 0 {
-			run(10, func() { _ = n.repl.Install(bad) })
-		}
-		run(10, func() { _, _ = n.InstallAuthority() })
-		if round%3 != 0 {
-			for i := range asks {
-				run(3, func() {
-					if _, err := askDoor(t.Context(), n.takeover.door, asks[i]); err == nil {
-						answered[i] = true
-					}
-				})
+		was := map[record.Hash]bool{} // written by whoever has the door shut
+		rights := n.repl.roles.cfg.rights
+		n.repl.roles.cfg.rights = func(a record.NormalAuthority, hash record.Hash) ([]*fence.Participant, error) {
+			if err := n.takeover.answers.Held(hash); err != nil {
+				t.Errorf("round %d: it begins to serve, and is stopped: %v", round, err)
 			}
+			was[hash] = true
+			return rights(a, hash)
 		}
-		close(begin)
-		wg.Wait()
-		if (answered[0] || answered[1]) && was[own] {
-			t.Fatalf("round %d: answered %v, and served", round, answered)
-		}
+		asks := []participant.Request{h.ask(n, participant.StepGate), h.ask(n, participant.StepPreserve)}
+		h.allAtOnce(n, round, successor, asks)
 		installed, ok := n.repl.installedHash()
 		if !ok {
 			held++
@@ -436,7 +481,7 @@ func TestTheStepsFollowTheAuthority(t *testing.T) {
 		if n.takeover.known != installed || !was[installed] {
 			t.Fatalf("round %d: the steps are under %x, and %x is installed", round, n.takeover.known[:4], installed[:4])
 		}
-		want := participant.ErrServed
+		var want error // the installed one stops
 		if installed == next {
 			want = participant.ErrUnknownPredecessor
 		}
@@ -450,4 +495,35 @@ func TestTheStepsFollowTheAuthority(t *testing.T) {
 		}
 	}
 	t.Logf("%d with an authority, %d without", served, held)
+}
+
+// allAtOnce runs each way to an authority beside the others and, in two rounds of three, beside asks.
+func (h *heldNode) allAtOnce(n *Node, round int, successor record.NormalAuthority, asks []participant.Request) {
+	bad := successor
+	bad.Volumes = slices.Clone(bad.Volumes)
+	bad.Volumes[0].Volume = id(77) // without a floor, so it leaves no authority
+	begin := make(chan struct{})
+	var wg sync.WaitGroup
+	run := func(times int, f func()) {
+		wg.Go(func() {
+			<-begin
+			for range times {
+				f()
+			}
+		})
+	}
+	run(10, func() { _ = n.knowClosure(h.auth) })
+	run(10, func() { _ = n.knowClosure(successor); _ = n.knowClosure(h.auth) })
+	run(10, func() { _ = n.repl.Install(successor) })
+	if round%2 == 0 {
+		run(10, func() { _ = n.repl.Install(bad) })
+	}
+	run(10, func() { _, _ = n.InstallAuthority() })
+	if round%3 != 0 {
+		for i := range asks {
+			run(3, func() { _, _ = askDoor(h.t.Context(), n.takeover.door, asks[i]) })
+		}
+	}
+	close(begin)
+	wg.Wait()
 }

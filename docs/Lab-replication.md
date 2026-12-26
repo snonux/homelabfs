@@ -1,5 +1,8 @@
 # Lab replication copy: f3 → f2
 
+> **Out of use since 2026-12-25:** f2 went out with a hardware defect, so nothing is
+> replicated and the last copy is as old as that. Do not start, wake or change f2 for it.
+
 The complete `zroot/bhyve/homelabfs-lab` subtree is included in f3's existing `f3_to_f2_freebsd` zrepl push job. The destination is `zdata/sink/f3/zroot/bhyve/homelabfs-lab` on f2's data pool, alongside the existing development FreeBSD and Rocky copies.
 
 ## Policy and contents

@@ -11,6 +11,7 @@
 #   canary-window.sh kept    --run RUN --apply     a person closes a canary that keeps something
 #   canary-window.sh state|texts|dry-dataset|dry-net --run RUN   read-only, before the first prepare
 #   canary-window.sh watch|look|unwatch --run RUN [--apply]      the daemon with its watcher; the look at both; their clean end
+#   canary-window.sh fail F1|F2|F3 --run RUN [--apply]           one planned failure: daemon killed, link cut, Rocky restarted
 #
 # RUN is canary-YYYYMMDD-rN. plan writes the evidence directory on this machine
 # and only with --apply; check and status only read. prepare, cleanup and kept
@@ -20,7 +21,7 @@
 # It sources guestgate.sh and uses its functions: the bounded remote calls, the
 # reviewed copy of every tool that is sent, the plan check, the reads of f3 and
 # Rocky. guestgate.sh sources nfs7-window.sh and that fence-owed.sh (the lock).
-# So, as in the gate: no step stops or starts a VM; every action but plan runs
+# So, as in the gate: no step but `fail F3` stops or starts a VM; every action but plan runs
 # from the copy that plan made; what is sent is compared with the plan first.
 #
 # What is its own:
@@ -48,7 +49,7 @@ NAME_RE='^canary-([0-9]{8})-(r[0-9]{1,3})$'
 # made, before anything else of this checkout is read (as guestgate.sh's).
 canary_handoff() {
 	local args=("$@") run='' e='' copy
-	case ${1-} in check | status | prepare | cleanup | kept | state | texts | dry-dataset | dry-net | watch | look | unwatch) ;; *) return 0 ;; esac
+	case ${1-} in check | status | prepare | cleanup | kept | state | texts | dry-dataset | dry-net | watch | look | unwatch | fail) ;; *) return 0 ;; esac
 	while [ $# -gt 0 ]; do
 		case $1 in --run) run=${2-} ;; --evidence) e=${2-} ;; esac
 		shift
@@ -80,9 +81,9 @@ READS_S=${CANARY_READS_S:-600} # from the first read of the hosts to the verdict
 LIST=${CANARY_VALUES:-$REPO/docs/lab/canary-values.json}
 TOOLS=(nfs7-net.sh nfs7-jail.sh nfs7-rocky.sh nfs7-serve.sh nfs7-client.sh nfs7-client.py nfs7-window.sh fence-owed.sh
 	guestgate.sh guestgate_eval.py guestgate-f3.sh guestgate-rocky.sh rocky-iormesh-check.sh canary-dataset.sh canary-window.sh canary-steps.sh
-	canary-watchsteps.sh canary-watch.sh)
+	canary-watchsteps.sh canary-watch.sh canary-failsteps.sh)
 POINTS=(B1 B2 B3 B4 B5 B6 B7 B8 B9 B10 B11 B12 B13)
-SUITE='' RESULTS='' D=''
+SUITE='' RESULTS='' D='' FAIL_WORD=''
 declare -A VAL=() # the plan's values, read once (canary_plan_ok)
 declare -A EV=()  # the plan's hashes of the evidence that B1 to B3, B6 and B7 read
 # The evidence that B1 to B3 and B7 name, below docs/lab/results of the checkout
@@ -152,7 +153,7 @@ echo "== zfs calls"; p=$(ps -ax -ww -o pid= -o args=) || p="FAILED ps"; printf "
 # --- arguments, plan ---------------------------------------------------------------------
 
 usage() {
-	sed -n '6,13p' "$CANARY_SELF" >&2
+	sed -n '6,14p' "$CANARY_SELF" >&2
 	exit 2
 }
 
@@ -168,6 +169,7 @@ parse() {
 			case $1 in --run) RUN=$2 ;; --evidence) E=$2 ;; --bin) BIN=$2 ;; --suite) SUITE=$2 ;; esac
 			shift
 			;;
+		F1 | F2 | F3) [ "$ACTION" = fail ] && [ -z "$FAIL_WORD" ] && FAIL_WORD=$1 || usage ;;
 		*) usage ;;
 		esac
 		shift
@@ -709,17 +711,22 @@ b10_age() {
 # the review of tk5). All three are told, not only the first. It says nothing
 # about a day later: prepare reads again, and F3 before it stops Rocky.
 point_B10() {
-	local f=$D/f3.txt m0 held phys after bad=0 ps
+	local f=$D/f3.txt bad=0
 	f3_first || return 1
 	b10_swap "$f" || bad=1
 	b10_age "$f" || bad=1
+	b10_room "$f" || bad=1
+	return "$bad"
+}
+b10_room() {
+	local f=$1 m0 held phys after ps
 	m0=$(mem_available "$f") || { echo "f3's memory was not read"; return 1; }
 	held=$(rocky_holds "$f") || { echo "what Rocky's bhyve holds was not read (its one line of ps, by the PID of vm list)"; return 1; }
 	phys=$(sysctl_of "$f" hw.physmem) ps=$(sysctl_of "$f" hw.pagesize)
 	[[ $phys =~ ^[0-9]+$ ]] || { echo "f3's memory was not read (hw.physmem)"; return 1; }
 	after=$((m0 + held * 1024))
 	[ "$after" -le "$phys" ] || after=$phys
-	[ "$after" -ge $((13 * GIB)) ] && return "$bad"
+	[ "$after" -ge $((13 * GIB)) ] && return 0
 	echo "f3 has $m0 bytes available ($(sysctl_of "$f" vm.stats.vm.v_free_count) pages free + $(sysctl_of "$f" vm.stats.vm.v_inactive_count) inactive of $ps bytes, + what the ARC can give back: $(sysctl_of "$f" kstat.zfs.misc.arcstats.size) - $(sysctl_of "$f" kstat.zfs.misc.arcstats.c_min)); with the $((held * 1024)) that Rocky's bhyve holds, at most the $phys of f3, that is under 13 GiB: a restart of Rocky (F3) could not be admitted"
 	return 1
 }
@@ -900,6 +907,8 @@ status() {
 . "$(dirname "$CANARY_SELF")/canary-steps.sh" # prepare, cleanup, kept
 # shellcheck source=canary-watchsteps.sh
 . "$(dirname "$CANARY_SELF")/canary-watchsteps.sh" # watch, look, unwatch, driver.log, taken.list
+# shellcheck source=canary-failsteps.sh
+. "$(dirname "$CANARY_SELF")/canary-failsteps.sh" # fail F1, F2, F3
 
 # limits_ok: the limits that the environment may set are numbers in their
 # range. READS_S can only be lowered.
@@ -930,7 +939,7 @@ canary_main() {
 		canary_plan_ok
 		"canary_${ACTION//-/_}"
 		;;
-	prepare | cleanup | kept | watch | look | unwatch)
+	prepare | cleanup | kept | watch | look | unwatch | fail)
 		canary_plan_ok
 		"canary_$ACTION" # guestgate.sh has a prepare and a cleanup of its own
 		;;

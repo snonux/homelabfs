@@ -597,7 +597,8 @@ func TestASessionBesideEveryFault(t *testing.T) {
 }
 
 // Two controllers on two sessions, whose attempts supersede each other, and one without a right. Each gets the
-// replies to its own asks only.
+// replies to its own asks only. Beside the others every ask can be BUSY; when they are silent, the last attempt gets
+// an answer to each step.
 func TestTwoAskersOnTheirSessions(t *testing.T) {
 	etcd, _, _, door := contested(t)
 	s, w := sessionsOf(t, door)
@@ -605,6 +606,7 @@ func TestTwoAskersOnTheirSessions(t *testing.T) {
 	owners := []record.Launch{launch(nodeB, life1), launch(nodeC, life1)}
 	counters := []uint64{etcd.reserve(t, id(40), owners[0]), etcd.reserve(t, id(41), owners[1])}
 	var all sync.WaitGroup
+	var alone func()
 	for i, from := range append(owners, launch(nodeC, life2)) {
 		n := min(i, 1)
 		requests := map[uint16]Request{}
@@ -613,7 +615,6 @@ func TestTwoAskersOnTheirSessions(t *testing.T) {
 		}
 		c := dialled(t, s, from)
 		all.Go(func() {
-			answered := 0
 			for range 60 {
 				for _, step := range fourSteps {
 					m := c.message(requests[step])
@@ -624,7 +625,6 @@ func TestTwoAskersOnTheirSessions(t *testing.T) {
 					}
 					switch p := back.Payload.(type) {
 					case record.StepAnswer:
-						answered++
 						if _, _, err := ReadResponse(requests[step], Response{By: self, Answer: p.Answer}); err != nil || i == 2 {
 							t.Errorf("asker %d gets an answer: %v", i, err)
 						}
@@ -636,14 +636,27 @@ func TestTwoAskersOnTheirSessions(t *testing.T) {
 					}
 				}
 			}
-			if i == 1 && answered == 0 {
-				t.Error("the last attempt got no answer")
-			}
 		})
+		if i == 1 {
+			alone = func() { isAnswered(t, c, requests) }
+		}
 	}
 	all.Wait()
+	alone()
 	if w.count() != 0 {
 		t.Fatal(w.events)
+	}
+}
+
+// isAnswered asks each step once, when nobody else does.
+func isAnswered(t *testing.T, c *fakeCarrier, requests map[uint16]Request) {
+	t.Helper()
+	for _, step := range fourSteps {
+		c.in <- c.message(requests[step])
+		back := <-c.out
+		if _, ok := back.Payload.(record.StepAnswer); !ok {
+			t.Errorf("the last attempt got no answer to step %#x: %+v", step, back.Payload)
+		}
 	}
 }
 
@@ -730,7 +743,7 @@ func TestARefusalIsLoggedOnceAMinute(t *testing.T) {
 		say(record.Launch{Node: controller.Node, Incarnation: record.UUID{1: byte(n >> 8), 2: byte(n), 6: 0x40, 8: 0x80}}, ErrBusy)
 	}
 	l := w.lines()
-	if len(l) != 3+maxSaid+1 || len(said.said) != maxSaid || !strings.Contains(l[len(l)-1], "\"left out\"=1") {
+	if len(l) != 3+maxSaid+1 || len(said.said) != maxSaid || !strings.Contains(l[len(l)-1], "\"left out so far\"=1") {
 		t.Fatalf("%d lines, %d kept, %q", len(l), len(said.said), l[len(l)-1])
 	}
 	if say(launch(nodeC, life1), ErrBusy); len(w.lines()) != len(l)+1 { // the lines of another node are its own
@@ -741,7 +754,7 @@ func TestARefusalIsLoggedOnceAMinute(t *testing.T) {
 		t.Fatalf("%q", w.lines()[len(l)+1:])
 	}
 	said.saidOut = time.Now().Add(-sayAgain)
-	if say(controller, ErrBusy); len(w.lines()) != len(l)+4 || !strings.Contains(w.lines()[len(l)+3], fmt.Sprintf("\"left out\"=%d", maxSaid)) {
+	if say(controller, ErrBusy); len(w.lines()) != len(l)+4 || !strings.Contains(w.lines()[len(l)+3], fmt.Sprintf("\"left out so far\"=%d", maxSaid)) {
 		t.Fatalf("%q", w.lines()[len(l)+2:])
 	}
 }

@@ -16,7 +16,7 @@ import (
 )
 
 // servingRights are what one authority gives this launch. The takeover steps have the same ones
-// (Node.rightsUnder), and refuse every ask under an authority that serves before slice 6i-5b.
+// (Node.rightsUnder), so a D3 or D4 stops the roles that serve.
 type servingRights []*fence.Participant
 
 // of returns the right of one kind.

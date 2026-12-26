@@ -96,13 +96,14 @@ func (h *heldNode) answersStored(n *Node) int {
 	return stored
 }
 
-// Finding 68, cured with C70 and turned round: a node that served this very authority in this launch and then
-// lost it to an install that failed is a held one, but it granted and wrote. It answers no step about it.
-func TestReviewT66iNoPromiseAtANodeThatServed(t *testing.T) {
-	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
-	n := h.start()
-	if !n.repl.Installed() {
-		t.Fatal("does not serve")
+// Finding 68, cured with C70 and turned round twice: a node that served this very authority in this launch and then
+// lost it to an install that failed is a held one, but it granted and wrote. Until its roles had the rights of its
+// steps it kept no promise about it. Since slice 6i-6 it does, and closes what it had (TestANodeThatServedStops).
+func TestReviewT66iAPromiseAtANodeThatServed(t *testing.T) {
+	h, n := inRole(t, roleC) // with journals: without them no node closes a right
+	h.grants.say(nil)
+	if ok, err := n.InstallAuthority(); !ok || err != nil {
+		t.Fatal(ok, err)
 	}
 	other := successorOf(h)
 	other.Volumes = slices.Clone(other.Volumes)
@@ -113,9 +114,8 @@ func TestReviewT66iNoPromiseAtANodeThatServed(t *testing.T) {
 	if err := n.knowClosure(h.auth); err != nil { // as the next try of the daemon does, if anything holds it
 		t.Fatal(err)
 	}
-	for _, step := range everyStep {
-		if _, err := askDoor(t.Context(), n.takeover.door, h.ask(n, step)); !errors.Is(err, participant.ErrServed) || h.answers() != 0 {
-			t.Fatalf("step %d: %v", step, err)
-		}
+	if _, err := askDoor(t.Context(), n.takeover.door, h.ask(n, participant.StepPromise)); err != nil {
+		t.Fatal(err)
 	}
+	h.closes(n, 0)
 }

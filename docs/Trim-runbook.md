@@ -20,10 +20,10 @@ directory and `SEGMENT` for a journal file.
 
 Only on disposable lab and canary volumes, and only when every gate in
 [When Trim may go on](spec/Durability/03-reuse-trim-performance.md#redo-of-a-torn-block-storage-step-s6b-task-m65-2026-12-19)
-is met. **On 2026-12-24 not every gate is met, so do not set the key yet:** open are the
-undo of half a frame on a full dataset, and a power-cut
-window with this key through the daemon (task o55 cut the mechanism 20 times, not this key;
-[the run sheet](lab/Power-cut-trim-window.md) is prepared and has not run).
+is met. **On 2026-12-26 not every gate is met, so do not set the key yet.** The power-cut window
+with this key through the daemon has passed on the lab, and the undo of half a frame on a full
+dataset in a VM; open are the other conditions of that window's review
+([section 9 of the run sheet](lab/Power-cut-trim-window.md#9-result-r6-of-2026-12-25)).
 Know these three things first:
 
 - **The disk must honour flushes.** bhyve's NVMe disk does not; `virtio-blk` does

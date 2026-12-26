@@ -40,12 +40,46 @@ const (
 	notAtB = "; not at the node of B while A's disk cannot be read"
 )
 
-// needsOf is heldNeeds for one cause. An answer of a newer build is whole.
-func needsOf(reason, floor string, err error) string {
+// needsOf is heldNeeds for one cause at a node that has role under the authority in question, "A", "B" or
+// neither. An answer of a newer build is whole. An authority names the very launches of A and B, so where a restart
+// is named, it is also said what no restart brings back (C87).
+func needsOf(reason, floor, role string, err error) string {
+	needs := heldNeeds(reason, floor)
 	if reason == HeldAnswer && errors.Is(err, participant.ErrNewer) {
-		return "start the newer build again, which wrote the answer: nothing is broken, so put no copy back; never remove the file, as that can open gates that a takeover stopped"
+		needs = "start the newer build again, which wrote the answer: nothing is broken, so put no copy back; never remove the file, as that can open gates that a takeover stopped"
+	} else if !slices.Contains(restartHelps, reason) {
+		return needs
 	}
-	return heldNeeds(reason, floor)
+	if role == "" {
+		return needs
+	}
+	return fmt.Sprintf("%s; this is the node of %s: no restart makes it %[2]s again, so the volume needs a successor in any case", needs, role)
+}
+
+// restartHelps are the reasons whose heldNeeds names a restart.
+var restartHelps = []string{HeldUnanswered, HeldAnswer, HeldQuarantined, HeldStoreFailed, HeldEmergency}
+
+// roleOf is the role that authority gives node by its name, whichever launch of it is meant.
+func roleOf(authority record.NormalAuthority, node record.UUID) string {
+	switch node {
+	case authority.Sequencer.Node:
+		return "A"
+	case authority.OwnerPartner.Node:
+		return "B"
+	}
+	return ""
+}
+
+// errEarlierLaunch: the authority names a launch of this node that is over. This one has the choice right only.
+var errEarlierLaunch = errors.New("normalnode: the authority names an earlier launch of this node")
+
+// earlierLaunch is an errEarlierLaunch if authority names another launch of self's node as A or B.
+func earlierLaunch(authority record.NormalAuthority, self record.Launch) error {
+	role := roleOf(authority, self.Node)
+	if role == "" || self == authority.Sequencer || self == authority.OwnerPartner {
+		return nil
+	}
+	return fmt.Errorf("%w as %s", errEarlierLaunch, role)
 }
 
 // heldNeeds is what ends a reason, for a person. A restart is named only where it helps.
@@ -61,6 +95,8 @@ func heldNeeds(reason, floor string) string {
 		return "only the authority that the loss record made way for"
 	case HeldGates:
 		return onlySuccessor + ", as the answer to the takeover is on the disk"
+	case HeldEarlierLaunch:
+		return onlySuccessor + ", as the launch that it names is over"
 	case HeldUnanswered:
 		return "wait while the attempt goes on; once it is given up, restart this daemon: no answer is stored, so the next start does not know of it" + notAtB
 	case HeldAnswer:
@@ -248,7 +284,7 @@ func (n *Node) AdminTakeover() *admin.Takeover {
 	}
 	t := n.takeover
 	shown, omitted := n.shownAttempts()
-	out := &admin.Takeover{Attempts: []admin.TakeoverAttempt{}, AttemptsOmitted: omitted}
+	out := &admin.Takeover{Stopped: n.adminStopped(), Attempts: []admin.TakeoverAttempt{}, AttemptsOmitted: omitted}
 	if err := n.repl.RestartWait(); err != nil {
 		out.Restart = err.Error() // a text of ours, whose end says what to do
 	}
@@ -261,6 +297,31 @@ func (n *Node) AdminTakeover() *admin.Takeover {
 		out.Attempts = append(out.Attempts, a.line(s, self, t.started))
 	}
 	return out
+}
+
+// adminStopped is why this node may not act under the authority that is installed, or nil (C72). What the
+// control root closes counts as well as a step: a kept promise says that no restart helps, whatever its answer
+// is. A store of answers that failed stops nothing by itself, and is no reason alone. Behind all that, a node
+// whose earlier launch was A or B says so (C87): it was restarted, by whatever, and the volume waits for a successor.
+func (n *Node) adminStopped() *admin.HeldAlso {
+	authority, hash, _, ok := n.repl.installedAt()
+	if !ok {
+		return nil // not_installed says it
+	}
+	shut, gates := n.promises.Shut(authority), n.takeover.answers.Held(hash)
+	if !errors.Is(gates, participant.ErrGatesStopped) {
+		gates = nil
+	}
+	if shut == nil && gates == nil {
+		if gates = earlierLaunch(authority, n.repl.local); gates == nil {
+			return nil
+		}
+	}
+	reason, err := heldReason(errors.Join(shut, gates)), gates
+	if shut != nil && heldReason(shut) == reason {
+		err = shut
+	}
+	return &admin.HeldAlso{Reason: reason, Error: cutText(err.Error()), Needs: needsOf(reason, "", roleOf(authority, n.repl.local.Node), err)}
 }
 
 func (a shownAttempt) line(s etcdSays, self coord.Launch, started time.Time) admin.TakeoverAttempt {

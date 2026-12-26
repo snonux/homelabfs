@@ -55,6 +55,12 @@ func (h *TransactionHistory) OwnWrites() []origintxn.OwnWrite { return h.recover
 // origintxn.Recovered.Unledgered: the operator must hear of each.
 func (h *TransactionHistory) Unledgered() []record.Hash { return h.recovered.Unledgered() }
 
+// ErrOthersWritesRead refuses a history that holds a chosen ordinary write of another
+// origin (origintxn.Recovered.OthersWrites). The recovery reads such writes since slice 5a,
+// and nothing applies them to the images before slice 5b: a successor over this history
+// would begin without writes that clients were answered for, and no error would say so.
+var ErrOthersWritesRead = fmt.Errorf("%w: the history holds ordinary writes of other origins, which no successor's view applies yet", fsapi.Unsupported)
+
 // RecoverTransactions reads the closure's whole transaction history and builds
 // the images its successor serves: the first baseline with every finished
 // commit replayed in the closure's order. It decides nothing. fsapi.Unavailable
@@ -67,6 +73,9 @@ func RecoverTransactions(ctx context.Context, in TransactionRecovery) (*Transact
 	recovered, err := origintxn.Recover(in.Evidence)
 	if err != nil {
 		return nil, recoveryError(err)
+	}
+	if others := recovered.OthersWrites(); len(others) > 0 {
+		return nil, fmt.Errorf("%w: %d of them, the first in slot %d of authority %x", ErrOthersWritesRead, len(others), others[0].Serial, others[0].Authority[:6])
 	}
 	h := &TransactionHistory{recovered: recovered, authorities: map[record.Hash]record.NormalAuthority{}}
 	for _, a := range append(slices.Clone(in.Evidence.Predecessors), in.Evidence.Successor) {

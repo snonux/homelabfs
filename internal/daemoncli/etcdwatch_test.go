@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -315,5 +316,83 @@ func TestEtcdWatchLeavesNothingBehind(t *testing.T) {
 	}
 	if left := newGoroutines(before, 0); len(left) != 0 {
 		t.Fatalf("%d goroutines left:\n%s", len(left), strings.Join(left, "\n\n"))
+	}
+}
+
+// namedOf is a watch over scripted members, each read of which is noted by member.
+func namedOf(members ...*scriptedEtcd) (*etcdWatch, *syncBuffer, *[]int) {
+	asked, readers := &[]int{}, make([]etcdReader, len(members))
+	for i, m := range members {
+		observe, local := m.observe, m.local
+		m.observe = func(call int) error { *asked = append(*asked, i); return observe(call) }
+		m.local = func(call int) error { *asked = append(*asked, i); return local(call) }
+		readers[i] = m
+	}
+	w, log := watchOf(members[0], len(members))
+	w.client = memberReaders(readers)
+	return w, log, asked
+}
+
+func memberGone() *scriptedEtcd {
+	return &scriptedEtcd{observe: always(coord.ErrUnavailable), local: always(coord.ErrUnavailable)}
+}
+
+func memberAnswers() *scriptedEtcd { return &scriptedEtcd{observe: always(nil), local: always(nil)} }
+
+// One member of three hangs, and it is the one that is asked first: every round finds
+// another one, no member is asked twice in a round, the one that answered is asked again,
+// and nothing is logged. With one client of all three the library chose, and after an open
+// it sent both reads of a round to the only member it was connected to, the one that hung:
+// "NO_QUORUM" with two members that answered (TestEtcdWatchQuorumLost under load).
+func TestEtcdWatchNamesTheMemberOfEachRead(t *testing.T) {
+	hangs := memberGone()
+	w, log, asked := namedOf(hangs, memberAnswers(), memberAnswers())
+	for round := range 50 {
+		before := len(*asked)
+		w.round(t.Context())
+		if in := (*asked)[before:]; len(in) > 2 || len(in) == 2 && in[0] == in[1] {
+			t.Fatalf("round %d asked %v", round, in)
+		}
+		if st := w.observed(); st.State != etcdAnswers {
+			t.Fatalf("round %d: %+v", round, st)
+		}
+	}
+	if hangs.quorum != 1 || hangs.single != 0 || len(*asked) != 51 || lines(log) != 0 {
+		t.Fatalf("the one that hangs was asked %d and %d times, all %v, %d lines", hangs.quorum, hangs.single, *asked, lines(log))
+	}
+}
+
+// Without a quorum and without any answer the calls are as many as with one client of
+// all members, two with a quorum and at most one without for each member, and each kind
+// goes to members that differ.
+func TestEtcdWatchNamedReadsAreNoMoreThanBefore(t *testing.T) {
+	noQuorum := func() *scriptedEtcd { return &scriptedEtcd{observe: always(coord.ErrUnavailable), local: always(nil)} }
+	for name, c := range map[string]struct {
+		members []*scriptedEtcd
+		state   string
+		asked   []int
+	}{
+		"no quorum, the third one answers": {[]*scriptedEtcd{memberGone(), memberGone(), noQuorum()}, etcdNoQuorum, []int{0, 1, 2}},
+		"no quorum, every one answers":     {[]*scriptedEtcd{noQuorum(), noQuorum(), noQuorum()}, etcdNoQuorum, []int{0, 1, 2}},
+		"no answer":                        {[]*scriptedEtcd{memberGone(), memberGone(), memberGone()}, etcdNoAnswer, []int{0, 1, 2, 0, 1}},
+		"five, no answer":                  {[]*scriptedEtcd{memberGone(), memberGone(), memberGone(), memberGone(), memberGone()}, etcdNoAnswer, []int{0, 1, 2, 3, 4, 0, 1, 2}},
+	} {
+		w, _, asked := namedOf(c.members...)
+		_, state, _ := w.look(t.Context())
+		if state != c.state || !slices.Equal(*asked, c.asked) {
+			t.Errorf("%s: %s, asked %v", name, state, *asked)
+		}
+	}
+}
+
+// One member is its own reader, as before, and Close closes every member.
+func TestEtcdWatchMemberReaders(t *testing.T) {
+	one := memberAnswers()
+	if memberReaders([]etcdReader{one}) != etcdReader(one) {
+		t.Fatal("one member is wrapped")
+	}
+	a, b := memberAnswers(), memberAnswers()
+	if err := memberReaders([]etcdReader{a, b}).Close(); err != nil || !a.closed.Load() || !b.closed.Load() {
+		t.Fatalf("closed %v %v: %v", a.closed.Load(), b.closed.Load(), err)
 	}
 }

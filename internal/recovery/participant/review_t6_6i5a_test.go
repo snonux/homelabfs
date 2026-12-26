@@ -14,27 +14,23 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
-// One without the right hears the same whether this launch served under the predecessor, holds it, has another or
-// has no steps. The controller hears PERSON(other) of a served one, and what is unknown is named before that.
-func TestReviewT66i5aServedIsToldToTheControllerOnly(t *testing.T) {
+// One without the right hears the same whether this launch holds the predecessor, has another or has no steps. The
+// controller hears PERSON(other) where there are none. Until slice 6i-6 the door also knew whether this launch had
+// served, and told the controller so; now it asks nobody that, so there is nothing that it could tell anyone.
+func TestReviewT66i5aTheStateIsToldToTheControllerOnly(t *testing.T) {
 	_, d, door := behindDoor(t, noEmergency)
 	s, _ := sessionsOf(t, door)
-	r := under(t, requestTo(t, StepGate, launch(nodeA, life1)))
+	r := under(t, requestTo(t, StepPromise, launch(nodeA, life1)))
 	stranger, owner := dialled(t, s, launch(nodeC, life1)), dialled(t, s, controller)
-	hash := r.Closes[0].Predecessor
 	for _, state := range []struct {
 		name, told string
 		node       *Node
-		served     bool
-	}{{"held", "", d.node, false}, {"served", "PERSON(other)", d.node, true}, {"no steps", "PERSON(other)", nil, true}} {
+	}{{"held", "", d.node}, {"no steps", "PERSON(other)", nil}} {
 		done, err := door.Shut(record.Hash{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		door.node = state.node
-		if state.served {
-			door.Served(hash)
-		}
 		done(false)
 		if body := stranger.refused(t, r); body.Name() != "PERSON(refused)" || body.Detail != "" {
 			t.Fatalf("%s: %+v", state.name, body)
@@ -46,15 +42,16 @@ func TestReviewT66i5aServedIsToldToTheControllerOnly(t *testing.T) {
 			t.Fatalf("%s: %+v", state.name, body)
 		}
 	}
-	if kept(d, StepGate) != nil {
+	if kept(d, StepPromise) != nil {
 		t.Fatal("it was answered")
 	}
 }
 
-// Finding 84. The log says that lines were left out, and with their number: but at the first of them, so it says
-// one. The others are told only if the same node is refused again after the minute. One that asks 200 times under
-// other names and goes away leaves "left out=1" for good.
-func TestReviewT66i5aShowsTheNumberThatIsLeftOut(t *testing.T) {
+// Finding 84, cured with C86 and turned round. The log says that lines were left out at the first of them, so its
+// number is one. The others are told only if the same node is refused again after the minute. One that asks 200
+// times under other names and goes away leaves that one line for good: so the line says that the number is what
+// was left out so far, that there may be more, and when they are told.
+func TestReviewT66i5aTheNumberIsWhatWasLeftOutSoFar(t *testing.T) {
 	_, _, door := behindDoor(t, noEmergency)
 	s, w := sessionsOf(t, door)
 	r := under(t, requestTo(t, StepGate, launch(nodeA, life1)))
@@ -66,7 +63,10 @@ func TestReviewT66i5aShowsTheNumberThatIsLeftOut(t *testing.T) {
 	}
 	told := 0
 	for _, l := range w.lines() {
-		if _, n, is := strings.Cut(l, `"left out"=`); is {
+		if _, n, is := strings.Cut(l, `"left out so far"=`); is {
+			if !strings.Contains(l, "there may be more than this number, and they are told only if it is refused again after a minute") {
+				t.Fatalf("it reads as if that were all: %s", l)
+			}
 			left, err := strconv.Atoi(strings.TrimSpace(n))
 			if err != nil {
 				t.Fatal(err)
@@ -75,7 +75,7 @@ func TestReviewT66i5aShowsTheNumberThatIsLeftOut(t *testing.T) {
 		}
 	}
 	if told != 1 {
-		t.Fatalf("CURED? %d of %d are told: turn this test round", told, asks-maxSaid)
+		t.Fatalf("%d of %d are told at once", told, asks-maxSaid)
 	}
 	// What brings the rest out: a refusal of the same node a minute later.
 	_, left := s.saysNow(record.Launch{Node: id(nodeC)}, "x", time.Now().Add(2*sayAgain))

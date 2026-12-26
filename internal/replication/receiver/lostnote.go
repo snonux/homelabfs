@@ -50,9 +50,28 @@ func (c *copyState) unnoted(err error) error {
 	return c.err
 }
 
-// noteAll notes the journals that lie on this disk, and more. The present own journal is among
-// them if it has a frame. One that begins later has no note.
+// whatToDo is for a noting that cannot be written (REVIEW-cl5.md, P2).
+const whatToDo = "What to do: if the disk is full, make room; the next new copy or the next doubt repeats the noting. If a file, or a directory that cannot be written, lies in the way below " + lostRoot + ", stop this node, move it out of the journal root, keep it, and start again. If " + lostRoot + " itself is no directory, never only move it away, since the disk would then look as if it never lost anything: move it away, keep it, and make an empty directory of that name in its place (REVIEW-cl5-6.md, Q4). Until then this node takes no frame for a copy that needs the note"
+
+// noteAll makes the trace of a loss durable, the directory lostRoot itself, also on a disk
+// without a journal, and then notes the journals that lie on this disk, and more. The trace
+// is what the repair asks for (docs/spec/Checkpoints-W3-noted-disks.md): a disk that has it is
+// in no repair, whatever is left of the notes. An error says what a person does.
 func (r *Receiver) noteAll(ctx context.Context, text string, more ...record.OriginStream) error {
+	err := r.noteAllNow(ctx, text, more...)
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("the noting of a loss could not be written: %w. %s", err, whatToDo)
+}
+
+func (r *Receiver) noteAllNow(ctx context.Context, text string, more ...record.OriginStream) error {
+	if err := mkdirAll(ctx, r.cfg.Backend, lostRoot); err != nil {
+		return err
+	}
+	if err := r.cfg.Backend.SyncDir(ctx, lostRoot); err != nil {
+		return err
+	}
 	streams, err := r.journalsHere(ctx)
 	if err != nil {
 		return err
@@ -196,8 +215,8 @@ func (r *Receiver) noteOpened(ctx context.Context, c *copyState) error {
 	if last := c.lostBehind(); last > 0 {
 		return r.noteLoss(ctx, c, last)
 	}
-	if r.doubt {
-		if err := r.writeLossNote(ctx, c.stream, doubtText); err != nil {
+	if r.doubt { // the whole noting again: an earlier one can have failed at its first write (REVIEW-cl5.md, N2)
+		if err := r.noteAll(ctx, doubtText, c.stream); err != nil {
 			return c.unnoted(err)
 		}
 	}
