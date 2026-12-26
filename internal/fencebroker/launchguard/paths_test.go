@@ -140,14 +140,13 @@ func TestEveryLaunchPathIsKnown(t *testing.T) {
 	}
 	for _, line := range slices.Sorted(maps.Keys(found)) {
 		k, known := inventory[line]
-		_, text, _ := strings.Cut(line, ": ")
 		switch {
 		case !known:
 			t.Errorf("a launch outside the guard, or a new one that inventory does not have:\n%s", line)
 		case found[line] != 1:
 			t.Errorf("%d times:\n%s", found[line], line)
-		case k == otherVM && !strings.Contains(text, "vm start rocky;"):
-			t.Errorf("not the literal name of another VM:\n%s", line)
+		case !validLaunchKind(line, k):
+			t.Errorf("wrong inventory classification:\n%s", line)
 		}
 	}
 	for _, line := range slices.Sorted(maps.Keys(inventory)) {
@@ -506,4 +505,28 @@ func writeProgram(t *testing.T, path, text string) {
 	syscall.ForkLock.RLock()
 	defer syscall.ForkLock.RUnlock()
 	must(t, os.WriteFile(path, []byte(text), 0o700)) //nolint:gosec // a program
+}
+
+func validLaunchKind(line string, k kind) bool {
+	_, text, _ := strings.Cut(line, ": ")
+	return k != otherVM || strings.Contains(text, "vm start rocky;")
+}
+
+func TestInventoryExceptionsNeedTheirOwnPathAndLine(t *testing.T) {
+	for line, k := range inventory {
+		if !validLaunchKind(line, k) {
+			t.Errorf("rejected registered kind %d: %s", k, line)
+		}
+		for _, exception := range []kind{aClient, onlyText} {
+			if k != exception && validLaunchKind(line, exception) {
+				t.Errorf("kind %d relabelled as exception %d: %s", k, exception, line)
+			}
+		}
+		if k == aClient || k == onlyText {
+			_, text, _ := strings.Cut(line, ": ")
+			if validLaunchKind("elsewhere: "+text, k) || validLaunchKind(line+"; other operation", k) {
+				t.Errorf("exception %d covers a different file or line", k)
+			}
+		}
+	}
 }
