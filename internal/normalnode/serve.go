@@ -202,5 +202,6 @@ func (n *Node) InstallAuthority() (bool, error) {
 	if err := n.promiseStartup(context.Background(), authority); err != nil {
 		return false, err
 	}
-	return true, n.repl.Install(authority)
+	err = n.repl.Install(authority)
+	return err == nil, err
 }
