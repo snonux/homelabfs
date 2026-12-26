@@ -153,6 +153,11 @@ func (m *Machine) checkSeal(raw []byte, old record.Launch) (sealed, string) {
 // frontend domain and serves. Every step is idempotent, so a failed step is
 // retried by the next Step.
 func (m *Machine) install(ctx context.Context) error {
+	if m.cfg.SaveInstallPlan != nil {
+		if err := m.planInstall(ctx); err != nil {
+			return fmt.Errorf("recovery: persist install plan: %w", err)
+		}
+	}
 	if err := m.intent(ctx, Installing); err != nil {
 		return err
 	}
