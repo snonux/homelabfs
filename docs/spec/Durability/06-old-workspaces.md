@@ -7,7 +7,7 @@
 > `LAST`, and when old workspaces fill a dataset. **Sections:** What a volume opens from; The marker;
 > The rule, with the gap of question 6; How a removal begins, also on a full dataset; After a kill,
 > a panic or a hang, with how to copy evidence; When, and how; Tests; Run on ZFS; An older build after
-> this one; Not done. This summary is not normative; the text below decides.
+> this one; Not done; Proposed, **not in force**: a start without `trim` syncs less. This summary is not normative; the text below decides.
 
 Nothing else removes a workspace: not `serve`, `mount`, the controlled runtime, or a start with `trim`.
 
@@ -247,3 +247,52 @@ A build from before the key refuses a configuration that has it: take the key ou
 - **Workspaces from before this change stay**, because nothing says what they are. A volume that is
   full of them still needs more quota.
 - The pause is counted in names, not in time: one large file on ZFS can take longer than its share.
+
+## Proposed, not in force: a start without trim syncs less
+
+Task 6m5, point 4. Nothing here is implemented, and no text above or elsewhere changes until it is accepted.
+
+**Why.** The replay that builds the workspace makes 7 syncs for each file: 2 of files (`identity.json`, and the payload while it is
+still empty) and 5 of directories. The bytes of the payloads and the index are not synced. On FreeBSD 15.1 with ZFS these syncs took 1.2 of the 1.6 s in
+which the workspace of 289 files is written, and 4.5 of 5.4 s for 578 files.
+
+**Why it needs a text.** The spec says both. For it: "Applying or replaying an effect has no durability barrier"
+([Backing store](../Backing-store.md), since S4a, and [Apply engine](../Apply-engine.md#effects-and-applied-progress)), and
+[above](#what-a-volume-opens-from), that the journal alone is what a volume opens from. Against it: `identity.json` is to be created
+"exclusively, sync it, and persist its name before relying on it" (Backing store), "the exclusive, synced write of immutable identity
+files" ([Storage](../Storage-implementation.md#immutable-publication-primitives)), and P11 of the
+[S4 plan](../../design/Storage-core-S4-plan.md), which kept these syncs until S5.
+
+**The text**, for "What a volume opens from":
+
+> The replay with which a start without `Reuse` builds its workspace syncs no object: not its directories, not `identity.json`, not the
+> payload. Nothing relies on them before the workspace is given up: the journal, synced before it was read (J0), has every frame that made
+> them. All else stays: J0, the format markers, the marker of the workspace before anything is in it, `LAST`, what a
+> command does after the replay, and what `Export` syncs. A start with `Reuse`, so each one with `trim`, syncs all that it does today, also
+> when it builds a new workspace.
+
+Backing store and Storage then say of `identity.json`: "synced, but in the replay of a start without `Reuse`".
+
+**A half-written workspace is never taken for a whole one.** This is decided in three places, and none of them asks what was synced:
+
+| Where the power goes | What the next start finds | Where it is decided |
+| --- | --- | --- |
+| In the replay, or before `LAST` | `STARTING`; any part of the objects | `chooseStart` (`trim.go`): without `REUSE` there is no kept workspace. `openLocalWith` (`lifecycle.go`) then takes a fresh ID, and `Format` refuses a directory that is not empty |
+| After `LAST`, before or after `WORKSPACE` | The same, named by `LAST` | The same. `LAST` is read only to say what may be **removed**, never to open anything |
+| With `trim` | `REUSE` names a whole one, or none | `keepWorkspace` (`trim.go`) writes `REUSE` only for a store with `Reuse`, whose syncs stay, and only once the start can serve |
+
+`TestNoStartTakesAHalfWrittenWorkspace` holds the first two: old workspaces whose files are empty, half, of other bytes or gone, under
+each marker, with and without `LAST` and the key.
+
+**What it costs.**
+
+- *Evidence.* After a power cut soon after a start, files of the workspace can be empty or missing that are there today. Their
+  bytes and the index can be missing today too, so such a workspace was never a copy to count on. After a kill without a power cut nothing changes.
+- *Question 6* sees an object by its directory. One that the replay made can then be missing after a power cut. The journal had it, synced, when the
+  start read it. So a loss needs a power cut, and a journal that lost frames which were synced before, and an index that does not know them
+  either. New files of commands are synced as today.
+- *A failed sync.* Today a disk that refuses these syncs ends the start. Then it would be seen later: by a read, which checks each block, by the
+  background pass, or by the next sync of the journal.
+
+**Before it is code:** the crash tests of the replay (`internal/apply`, `internal/storage/storagecrash`) with `Reuse` off run with
+the syncs left out, a test counts that a start with `Reuse` makes each sync of today, and the power cut runs of `internal/powercut` are repeated.
