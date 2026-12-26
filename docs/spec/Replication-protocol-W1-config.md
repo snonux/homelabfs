@@ -333,8 +333,15 @@ Defaults (fail closed, smallest scope, feature deferred):
     and no intent store past EXCLUDING. So `Revoke` confirms no node and `Local`
     proves nothing (silence is never exclusion): such a pass would stop at
     WAITING(exclusion). Discovery, the disk, the sequencer and the frontend
-    refuse; the intent store admits only EXCLUDING, whose collaborators
-    have no side effect, and refuses every later phase.
+    refuse. Only EXCLUDING can record an intent.
+  - **Intent before revocation.** Ordered daemon starts write one private
+    `restart-excluding-v1-<successor>-<closure>.json` in the control root
+    for the pass. It binds the cluster, node, both incarnations, attempt,
+    closure, installed authority hash and phase. A whole matching file
+    on retry needs the same readback and sync of file and parent. A
+    different attempt or damaged record refuses and preserves the file.
+    This is no completion or proof of exclusion. Another lifetime uses its
+    own file. No pass resumes automatically or opens serving.
 - **One pass per lifetime**, visible over the admin `readiness` operation.
   A failure is logged and leaves the daemon running with the gate closed.
 
