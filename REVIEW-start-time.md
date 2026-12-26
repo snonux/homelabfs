@@ -2,8 +2,31 @@
 
 > **What:** independent review, storage-critical, of branch `start-time` at `a835754e` against `87ad30d6`; and, as a second part, of
 > the proposal in words on `start-syncs` at `335990ad`. **When:** before the merge of 6m5, and before anybody takes the proposal.
-> **Sections:** verdict and conditions; findings; the eight questions; the golden file; the proposal; what was run; what is not shown.
+> **Sections:** second look at `85972d37`; verdict and conditions; findings; the eight questions; the golden file; the proposal; what was run; what is not shown.
 > Tests: branch `start-time-review-tests`. No product code was changed.
+
+## Second look, at `85972d37`: it may be merged, yes
+
+C1 and C2 are met. `main` (`4d5fc38d`) is contained in it.
+
+- **The cure is better than the one proposed below.** It does not compare names and sizes: what the first scan found is forgotten only if `Recover`
+  repaired something in exactly the segment and at exactly the offset where the scan had found something unfinished.
+- **A repair that leaves names and sizes unchanged:** each end that a writer can leave (972: the last segment cut at each byte, a torn or
+  missing OPEN, a SEAL whose name is not published) gives the result, the error and the frames of `Recover` and a Reader. No journal is refused that was taken before.
+- **One wrong answer of the disk at each single call** of a verification, over 28 such ends: 1,104 I/O errors and 1,723 wrong bytes. None is
+  forgotten by the rebuild.
+- **Whole starts and the commit path:** one I/O error at each look at the journal, in all four kinds of start and in a commit that verifies everything
+  anew. Nothing that a complete verification finds is forgotten. `87ad30d6` forgets no fewer.
+- **A frame that differs from the applied history** is refused by the last reading in each kind of start and in a commit; the
+  author's `TestTheLastCheckOfAStartComparesWithTheHistory` and `TestTheLastCheckOfACommit` show that, read and run here.
+- **The sentence of a removal** is right at each cut, before its first step and after its last.
+
+**One thing found that is older than 6m5, no condition:** `abandonedOpen` (`recovery.go`) takes an I/O error for "this segment is not abandoned" and the segment
+is read again. If that reading is good, the error is gone. The cure is to return each error that is not a `record.Error`; tried, the
+package passes with it. Worth a task.
+
+Tests: `review_once_everywhere_test.go` in `internal/journal/segment` and `internal/fsservice`, on `start-syncs-review-tests`; both pass at `85972d37`. The quick set of that commit was not
+repeated here. The rest of this report is about `a835754e`, as it was.
 
 ## Verdict on `a835754e`: PASS with conditions
 
