@@ -1,0 +1,25 @@
+READ run restart-pair-20261226-r1
+READ at 1798258010.252
+READ boot 1798255727
+READ supervisor 48264
+READ old_pid 48272
+READ killed 1798258010.275
+READ new_pid 48646
+READ stopped 1798258010.304
+READ signal_supervisor USR1
+READ settled 1798258014.316
+READ daemons 0
+KILLED {  "format_version": 1,  "verdict": "refused",  "reason": "SIGUSR1 ended the automatic restart",  "spent": true,  "time": "2026-12-26T04:06:54.31416914Z",  "pid": 48646,  "status": "exit status 1"}
+READ spent 1
+STATE {"supervisor":"ending","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","reason":"the daemon exited: signal: killed; looking whether it can be started again"}
+STATE {"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","reason":"the only automatic restart: the daemon exited: signal: killed"}
+STATE {"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","pid":48646}
+STATE {"supervisor":"ending","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","pid":48646,"reason":"SIGUSR1 ended the automatic restart"}
+STATE {"supervisor":"refusing","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","reason":"SIGUSR1 ended the automatic restart; the daemon exited: exit status 1; not restarting the daemon by itself: SIGUSR1 ended the automatic restart"}
+LOG {"time":"2026-12-26T04:06:50.294836515Z","level":"WARN","msg":"restarting the daemon by itself, once: it was killed from outside, and nothing speaks against it. Find out who killed it (out of memory: dmesg or journalctl -k on Linux, /var/log/messages on FreeBSD), then send SIGHUP: until then no other kill is followed by a restart","pid":48272}
+LOG homelabfs: context canceled
+LOG {"time":"2026-12-26T04:06:54.31419437Z","level":"WARN","msg":"not restarting the daemon by itself","because":"SIGUSR1 ended the automatic restart"}
+LOG {"time":"2026-12-26T04:06:54.314310794Z","level":"WARN","msg":"NFS refuse-all front end ready: no volume opened, every volume call answers NFS3ERR_IO","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-1"}
+LOG {"time":"2026-12-26T04:06:54.314400296Z","level":"ERROR","msg":"the export is not served: every volume call answers NFS3ERR_IO until an operator repairs the cause and sends SIGHUP","reason":"SIGUSR1 ended the automatic restart; the daemon exited: exit status 1; not restarting the daemon by itself: SIGUSR1 ended the automatic restart"}
+LOG {"time":"2026-12-26T04:06:54.330398522Z","level":"INFO","msg":"the host API answers Status, Unpublish and Unstage while the export refuses"}
+RESULT OK m4a-004-fence

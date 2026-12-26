@@ -1,0 +1,9 @@
+READ run restart-pair-20261226-r2
+READ at 1798260333.543
+READ errors 0
+READ holes 0
+READ records 427
+READ missing 0
+READ twice 0
+READ wrong 0
+RESULT OK verify m3-names a

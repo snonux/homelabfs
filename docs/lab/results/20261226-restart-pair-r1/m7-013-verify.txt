@@ -1,0 +1,13 @@
+READ run restart-pair-20261226-r1
+READ at 1798258452.348
+READ errors 7
+READ first_error 1798258429.386
+ERROR EIO 7 from 1798258278.975 to 1798258435.396
+READ holes 0
+READ first 1798258270.899
+READ last 1798258435.396
+READ records 8
+READ bytes 32768
+READ wrong 0
+READ missing 0
+RESULT OK verify m7-pulse a

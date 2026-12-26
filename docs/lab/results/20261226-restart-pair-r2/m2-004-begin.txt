@@ -1,0 +1,4 @@
+READ run restart-pair-20261226-r2
+READ at 1798260292.907
+READ writer 2946
+RESULT OK begin m2-sync a

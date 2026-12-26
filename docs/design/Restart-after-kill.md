@@ -264,9 +264,10 @@ supervisor that cannot read the file refuses, which has its own alarm. Default t
 stop, but again once a supervisor runs. Tests: real daemons and supervisors killed in turn, `promtool`
 for the rule, and the metrics bridge rejects a daemon's reply with the series.
 
-**Still open: real mounts. What Rocky must prove**, with `hard,timeo=600,retrans=2`, on lab volumes only. The steps are in the
-[gate's run sheet](../lab/Guest-gate-run.md#addition-mc5-one-restart-after-a-kill), not run. The key stays off
-until then. The tests here use a client of their own, not a kernel mount.
+**Real mounts: what Rocky must prove**, with `hard,timeo=600,retrans=2`. The steps are in the
+[gate's run sheet](../lab/Guest-gate-run.md#addition-mc5-one-restart-after-a-kill), not run on the lab. On a local pair of
+VMs with the real kernels [M1 to M6, M4a and M8 passed](../lab/results/20261226-restart-pair-r2/README.md) on 2026-12-26; M7 needs a kubelet. The key stays
+off. The tests here use a client of their own, not a kernel mount.
 
 1. The time from "listens again" to the first call, with the daemon away for 5, 30, 120 and 300 s.
 2. A writer without `fsync` keeps every byte through a kill; one with `fsync` gets success, no error.

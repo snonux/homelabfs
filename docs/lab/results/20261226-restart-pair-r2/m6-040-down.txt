@@ -1,0 +1,11 @@
+READ run restart-pair-20261226-r2
+READ at 1798260948.312
+READ boot 1798255727
+READ supervisor 15192
+READ old_pid 15200
+READ daemons 0
+STATE {"supervisor":"ending","listen":"ADDR-1:32149","client":"ADDR-2","volume_id":"UUID-17","pid":15200,"reason":"stop"}
+LOG {"time":"2026-12-26T04:55:48.322532364Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+LOG {"time":"2026-12-26T04:55:48.322599295Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+LOG {"time":"2026-12-26T04:55:48.33402124Z","level":"INFO","msg":"export supervisor stopped; no stage is recorded and nothing answers now"}
+RESULT OK m6-040-down
