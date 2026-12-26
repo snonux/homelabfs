@@ -21,6 +21,8 @@ without evidence. The one wrong pass is in the script around it (B2: nothing don
 | B2 | No step is no pass | 24 hours |
 | P1 | A pair whose VMs' clocks nobody read is not `CLEAN` | 24 hours |
 | P2 | A look at a VM that waited says nothing of its clock | 24 hours |
+| V2 | A volume that failed for good is not `GOOD` | 24 hours |
+| R1 | `load` again in the script, as the sheet has it | 24 hours |
 | H1, H2 | The hosts file: no words behind the host; the power commands | 24 hours |
 | V1 | A step of f3's clock is `INCONCLUSIVE` | lab step on f3 |
 | S1 | The sheet's rows for two last lines | lab step on f3 |
@@ -91,6 +93,16 @@ becomes the last one, and the next fits into it. Seen with the real Rocky VM: 12
 is more than 5 s off. At a look a minute, a pause of up to 30 s has that chance each time. The evaluator then says `INCONCLUSIVE` (from 10 s
 on), so no wrong PASS, but not the word INTERRUPTED that was promised. The cure: a look that took over 2 s changes nothing.
 
+**V2: a volume that is dead for good is `RESULT PASS watch` and `RESULT GOOD look`.** Seen in the real run: the dead-man sent SIGUSR1 (`NFS volume
+failed for good: every volume call answers NFS3ERR_IO`, `deadman.fired` in the lifetime's folder). A second later `watch` passed; then `look` said
+`GOOD ... the daemon serves`, and the watcher gave heartbeats and wrote `"serving":true` each minute. Only `load`'s mount showed it. `nfs-status`
+has no word for that state (`nfsserve.go`, `nfsObservation`), and no tool looks at `deadman.fired` while the daemon lives. No wrong verdict that I can see, for the
+workload gets I/O errors; but `minutes.jsonl` and `look` then say what is not true. The cure: `nfs-status` says it, the three ask it; until then
+`deadman.fired` of the present lifetime is never `GOOD`. How it came to it needs a start of over 120 s: the dead-man begins after the ready line and reads the
+heartbeat from before the start. On real hardware the start takes seconds.
+
+**R1:** the sheet says of `RESULT STOP load` "`load` again, as often as its time allows"; the script takes the first one as the end of the day.
+
 **H1: words behind the host** (`F3_SSH=ssh -p 2201 lab@127.0.0.1 ssh other`) are taken, and stand before every command; so is `LocalCommand`.
 **H2: the power commands** are judged by names only: `virsh -c qemu+tcp://ADDRESS/system shutdown rocky`, a script of any name and `systemctl
 poweroff` (this very laptop) are taken. Nothing compares the VM of `ROCKY_STATE` and `ROCKY_STOP` with the one behind `ROCKY_SSH`: a wrong
@@ -142,4 +154,4 @@ Two QEMU VMs in a container without KVM (loopback only), FreeBSD 15.1 and Rocky 
 | 1 | the same | `prepare`, A2; its `cleanup`, A3 |
 | 2 | `4a38de64`, `socat`, the folder made by hand | `smoke`, A4. The way back, with the driver killed in the middle of it: `RESULT KEPT cleanup`, `kept`, `RESULT VERDICT INCONCLUSIVE`, as the sheet says |
 | 3 | the same with A4's two paths changed (private) | `smoke`, `watch`, `load`, `look` pass; F1, A5 |
-
+| 4 | as 3 | `load`: the dead-man had failed the volume during a slow start, V2 |
