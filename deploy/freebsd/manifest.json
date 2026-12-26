@@ -1,0 +1,27 @@
+{
+  "name": "homelabfs-lab",
+  "origin": "sysutils/homelabfs-lab",
+  "version": "0.0.0",
+  "comment": "HomelabFS disposable validation daemon",
+  "desc": "Local NFS export supervisor and disabled FreeBSD service. No normal serving or deployment admission.",
+  "maintainer": "ports@localhost.invalid",
+  "www": "https://github.com/snonux/homelabfs",
+  "prefix": "/usr/local",
+  "abi": "FreeBSD:15:amd64",
+  "licenses": ["BSD3CLAUSE"],
+  "licenselogic": "single",
+  "annotations": {
+    "normal_serving": "unvalidated",
+    "all_origin_commit": "experimental-off",
+    "owner_ram_bootstrap": "unvalidated",
+    "guest_publication": "disabled"
+  },
+  "files": {
+    "/usr/local/bin/homelabfs": {"uname":"root", "gname":"wheel", "perm":"0555"},
+    "/usr/local/etc/rc.d/homelabfs": {"uname":"root", "gname":"wheel", "perm":"0555"},
+    "/usr/local/libexec/homelabfs_supervise": {"uname":"root", "gname":"wheel", "perm":"0555"},
+    "/usr/local/share/doc/homelabfs/LICENSE": {"uname":"root", "gname":"wheel", "perm":"0444"},
+    "/usr/local/share/doc/homelabfs/NOTICES": {"uname":"root", "gname":"wheel", "perm":"0444"},
+    "/usr/local/share/doc/homelabfs/BUILD": {"uname":"root", "gname":"wheel", "perm":"0444"}
+  }
+}

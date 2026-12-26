@@ -17,6 +17,47 @@ front end (`nfs-serve`, off by default). Kernel and 9p module packaging below is
 pkgrepo carries anything for Rocky on the NFS path, and how the stock kernel and
 `nfs-utils` versions are pinned, is open, see [NFS-guest-path.md](NFS-guest-path.md).
 
+## FreeBSD daemon build
+
+From a clean checkout, run `mage freeBSDPackage` with Python 3, Go and an
+already built pkg 2.10. The builder uses `/usr/local/sbin/pkg` or the absolute path
+in `HFS_PKG`. It never invokes a bootstrap or install step. The only target is
+`FreeBSD:15:amd64`. The target builds the daemon once, stages a lab package with
+`pkg create` and prints its SHA-256 and path under `bin/freebsd-amd64/`. An
+existing candidate is never replaced. Pin the Go and pkg toolchains for repeats.
+
+The [manifest](../deploy/freebsd/manifest.json) records the ABI and capability
+limits. The version suffix identifies the commit time and revision. The package
+includes the full revision, Go build settings, linked dependencies and module
+licenses and notices in `share/doc/homelabfs`. Keep the archive, checksum, build
+log and source with its dependency locks offline. This unsigned build has no
+installation scripts, configuration, keys or repository step. It makes no
+claim of normal serving, all-origin readiness or owner RAM bootstrap.
+
+### Boot order and refusal
+
+The [rc service](../deploy/freebsd/homelabfs) defaults to `homelabfs_enable=NO`.
+It calls the existing [export supervisor](spec/CSI-supervisor.md) as a helper,
+using its `homelabfs_supervise_*` settings and disposable-validation mode.
+It requires a separate site program at `/usr/local/libexec/homelabfs-boot-check`.
+None is supplied. Missing checks or nonzero exits refuse readiness.
+
+1. `zfs-unlocked` must verify the intended local pool and mounted datasets.
+2. `identity-policy` must verify durable identity, promises and emergency policy.
+3. `authority` must confirm reconciled authority and complete source coverage.
+4. Start the supervisor, or check its process for `status`.
+5. `mount-session-volume` must verify the live mount, session and volume for
+   this supervisor and configuration. Failure leaves the supervisor for
+   inspection. Stop still goes through its staged-volume protection.
+
+Keep bhyve autostart and publication disabled. RC ordering alone cannot inhibit
+a guest after a failed check. A future launcher must independently enforce
+[the recovery rules](Recovery.md#bootstrap-checkpoints-and-safe-publication)
+at publication time. A PID, directory or previous successful check cannot
+release a guest. Test the service with `python3 -B deploy/freebsd/test_package.py`
+and `shellcheck deploy/freebsd/homelabfs`. The unit tests substitute rc.subr and
+the helpers. Native boot and guest publication remain unvalidated.
+
 ## Agreed direction
 
 *Historical (9p)* for kernels and modules.
@@ -75,6 +116,8 @@ The package service stays on its existing Kubernetes/NFS storage in this project
 
 ## Status
 
-Packaging is planning only: no package of the daemon exists. On the NFS path the daemon's `nfs-serve` passed its first lab window and the guest gate on f3 (2026-12-23). No kernel/module RPMs were published to pkgrepo, no repository metadata or signing configuration was changed, and no r0/r1/r2 kernel rollout was performed. f3/rocky remains the validation environment.
+The FreeBSD lab package is build-only. Nothing has been installed or published.
+The daemon's `nfs-serve` passed the guest gate on 2026-12-23. That run did
+not validate the package. Lab work on f3 is suspended while it carries production.
 
 Both test stages follow the [approval and automation contract](Test-automation.md): since 2026-12-13 a run needs no per-run approval; reviewed fills and the hard rules of [AGENTS.md](../AGENTS.md) stay. CI builds and plans only.
