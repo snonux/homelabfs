@@ -200,6 +200,9 @@ func TestHungCommitStopsWrites(t *testing.T) {
 type failingSync struct {
 	storage.Filesystem
 	fail atomic.Pointer[error]
+	// When set, deliver the error only after the worker has answered.
+	afterReply   atomic.Pointer[chan struct{}]
+	replyTimeout atomic.Bool
 }
 
 func (s *failingSync) HostPath() string {
@@ -221,6 +224,13 @@ type failingSyncFile struct {
 
 func (f *failingSyncFile) Sync(ctx context.Context) error {
 	if err := f.s.fail.Load(); err != nil {
+		if ch := f.s.afterReply.Load(); ch != nil {
+			select {
+			case <-*ch:
+			case <-time.After(30 * time.Second):
+				f.s.replyTimeout.Store(true)
+			}
+		}
 		return *err
 	}
 	return f.File.Sync(ctx)
