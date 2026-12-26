@@ -32,7 +32,8 @@ type child struct {
 	watch                   watch       // from ready until it is told to end
 	hung                    string      // why it seems to hang
 	sick                    error       // what was bad in the last answer that the daemon itself gave
-	failed                  bool        // SIGUSR1 was passed on
+	fence                   string      // what SIGUSR1 did, if it came
+	tooLate                 bool        // SIGUSR1 came while it was starting or ending, and did nothing
 	output                  *firstLine
 	deadline                time.Time // until when it must serve, after an automatic restart; zero once it does
 	arms                    bool      // once it serves, one automatic restart is allowed again
@@ -88,9 +89,10 @@ func (s *supervisor) serve(ctx context.Context) {
 }
 
 // sameProgram looks again once the program runs. launch looked before: the same file at both
-// moments is the one that was started.
+// moments is the one that was started. If the look hangs, it is not known what runs, so that is
+// ended too.
 func (d *child) sameProgram() {
-	if err := d.s.sameProgram(d.cmd.Path); err != nil {
+	if err := d.s.lookAtProgram(d.cmd.Path); err != nil {
 		d.why = err.Error()
 		d.end(d.why, syscall.SIGKILL)
 	}
@@ -122,7 +124,7 @@ func (d *child) isReady(ctx context.Context, line []byte) {
 		d.end(d.why, syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGKILL)
 		return
 	}
-	d.ready = true
+	d.ready, d.tooLate = true, false // the start went on: what was ignored in it says nothing of a later end
 	if !d.deadline.IsZero() {
 		d.timer.Reset(time.Until(d.deadline))
 		d.watch = d.s.watchDaemon(ctx, d.pid, superviseRetry)
@@ -224,9 +226,11 @@ func (d *child) signal(ctx context.Context, sig os.Signal) {
 		}
 	case sig == syscall.SIGUSR1 && !d.deadline.IsZero() && !d.ending:
 		// The operator wants IO. Without the key the export would refuse by now.
-		d.why = "SIGUSR1 ended the automatic restart"
+		d.fence = "SIGUSR1 ended the automatic restart"
+		d.why = d.fence
 		d.end(d.why, syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGKILL)
 	case !d.ready || d.ending || !d.deadline.IsZero():
+		d.tooLate = d.tooLate || sig == syscall.SIGUSR1
 		s.logger.Warn("signal ignored: the daemon is starting or ending", "signal", sig.String())
 	case sig == syscall.SIGHUP:
 		if _, err := within(&s.volume, "the check of the configuration", func() (checked, error) { return s.check(ctx) }, nil); err != nil {
@@ -238,7 +242,7 @@ func (d *child) signal(ctx context.Context, sig os.Signal) {
 		d.restart, s.asked = true, true
 		d.end("restart", syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGKILL)
 	case sig == syscall.SIGUSR1: // fail for good (task 865)
-		d.failed = true
+		d.fence = "SIGUSR1 had failed the volume for good"
 		_ = d.cmd.Process.Signal(sig)
 	}
 }
@@ -268,7 +272,7 @@ func (d *child) reaped(err error) {
 // asEnded is what the verdict needs. A question that got no answer may have met the end
 // itself, so only an interval without a good answer counts as a sign of a hang, or a bad answer.
 func (d *child) asEnded() *ended {
-	e := &ended{ready: d.ready, ending: d.ending, failed: d.failed, hung: d.hung, tells: d.s.tells, output: d.output, pid: d.pid, at: time.Now()}
+	e := &ended{ready: d.ready, ending: d.ending, fence: d.fence, tooLate: d.tooLate, hung: d.hung, tells: d.s.tells, output: d.output, pid: d.pid, at: time.Now()}
 	e.status, _ = d.cmd.ProcessState.Sys().(syscall.WaitStatus)
 	switch {
 	case e.hung != "":
@@ -296,7 +300,7 @@ func (s *supervisor) launch(itself bool) (*exec.Cmd, *firstLine, error) {
 			return nil, nil, errNotChecked
 		}
 		cmd.Env = append(cmd.Environ(), checkedEnv+"="+s.begun.digest)
-		if err := s.sameProgram(cmd.Path); err != nil {
+		if err := s.lookAtProgram(cmd.Path); err != nil {
 			return nil, nil, err
 		}
 	} else {

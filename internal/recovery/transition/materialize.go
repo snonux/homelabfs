@@ -235,23 +235,31 @@ func (m *Materialize) choosePair(ctx context.Context) (Outcome, error) {
 	return Outcome{Evidence: pairEvidence(Pair{A: ready[a].Launch, B: ready[b].Launch})}, nil
 }
 
-// orderPair keeps the first of at least two eligible launches as A if another one builds
-// the one order, and that one is B. If only the first does, it is B and the second is A.
-// b is -1 if none does.
+// orderPair chooses among at least two eligible launches. If two build the one order, the
+// first of them is A and the second B: an A that does not build it leaves runs off, and
+// must refuse a chain with phase slots (C1 of the review of 4d-5). If only one does, it is
+// B, and A is the first of the others. b is -1 if none does.
 func orderPair(ready []NodeStatus) (a, b int) {
-	for i, st := range ready[1:] {
+	var can []int
+	for i, st := range ready {
 		if st.OneOrder {
-			return 0, i + 1
+			can = append(can, i)
 		}
 	}
-	if ready[0].OneOrder {
+	switch {
+	case len(can) >= 2:
+		return can[0], can[1]
+	case len(can) == 0:
+		return 0, -1
+	case can[0] == 0:
 		return 1, 0
 	}
-	return 0, -1
+	return 0, can[0]
 }
 
-// verifyPair reads a recorded pair again: distinct nodes, and with cfg.OneOrder a B that
-// is the launch that answers now and still says that it builds the one order.
+// verifyPair reads a recorded pair again: distinct nodes, and with cfg.OneOrder each of
+// the two is the launch that answers now and still eligible, and B still says that it
+// builds the one order (V1 of the review of 4d-5). Without the option no node is asked.
 func (m *Materialize) verifyPair(ctx context.Context, ev []Evidence) (bool, error) {
 	p, ok := decodePair(ev)
 	if !ok || p.A.Node == p.B.Node {
@@ -260,8 +268,16 @@ func (m *Materialize) verifyPair(ctx context.Context, ev []Evidence) (bool, erro
 	if !m.cfg.OneOrder {
 		return true, nil
 	}
-	st, err := m.cfg.Nodes.Status(ctx, p.B.Node)
-	return err == nil && st.Launch == p.B && st.OneOrder, err
+	for _, l := range []record.Launch{p.A, p.B} {
+		st, err := m.cfg.Nodes.Status(ctx, l.Node)
+		if err != nil {
+			return false, err
+		}
+		if st.Launch != l || !m.eligible(l.Node, st) || l == p.B && !st.OneOrder {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // eligible applies the M1 rule: an actual incarnation of the candidate node,
