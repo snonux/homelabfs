@@ -146,6 +146,8 @@ has the limit, and an answer that comes later is only in the SLOW lines. Read th
 
 ### What ran for this part
 
-The closing runs are not finished yet; their results come with the next commit.
+Quick set on both branches, the packages that use a changed one, `daemoncli` whole (1129 s), all `TestWho...`: PASS at `3c080296` plus my
+Python tests. `test_review_mc5_4.py` 20 of 20 and `test_review_mc5_5.py` 5 of 7, as meant, also as `nobody`. shellcheck: clean. golangci-lint: only
+the old errcheck at `supervise_refuse.go:134`. No new test has a goroutine.
 
 **Not shown:** still nothing on FreeBSD or Rocky by me; the emulated runs in the sheet are the author's. Not run on btrfs or without dash. No host was contacted.
