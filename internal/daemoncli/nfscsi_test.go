@@ -39,15 +39,17 @@ var (
 
 // csiRig is a volume under CSI publication with a claim store in memory.
 type csiRig struct {
-	pki    *etcdPKI
-	t      *testing.T
-	c      Config
-	config string
-	file   csiFile
-	claims *csirecord.MemoryClaims
-	client tls.Certificate
-	roots  *x509.CertPool
-	volume csirecord.ID
+	// Input paths in the original single-view digest order, before encoding.
+	digestInputs []string
+	pki          *etcdPKI
+	t            *testing.T
+	c            Config
+	config       string
+	file         csiFile
+	claims       *csirecord.MemoryClaims
+	client       tls.Certificate
+	roots        *x509.CertPool
+	volume       csirecord.ID
 }
 
 func newCSIRig(t *testing.T) *csiRig {
@@ -86,6 +88,7 @@ func newCSIRig(t *testing.T) *csiRig {
 	})
 	etcdCA, etcdCert, etcdKey := p.client(t)
 	r := &csiRig{t: t, pki: p, roots: x509.NewCertPool(), claims: csirecord.NewMemoryClaims(csiTestCluster)}
+	r.digestInputs = []string{serverCert, serverKey, p.ca, etcdCA, etcdCert, etcdKey}
 	ca, err := os.ReadFile(p.ca)
 	if err != nil || !r.roots.AppendCertsFromPEM(ca) {
 		t.Fatal(err)

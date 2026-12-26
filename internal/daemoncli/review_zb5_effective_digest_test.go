@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -14,16 +13,8 @@ import (
 
 func reviewZB5DigestPair(t *testing.T) (Config, csiFile) {
 	t.Helper()
-	cert := filepath.Join(t.TempDir(), "synth")
-	if err := os.WriteFile(cert, []byte("synth-cert"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f := csiFile{
-		View: "root", APICert: cert, APIKey: cert, APIClientCA: cert,
-		EtcdCA: cert, EtcdCert: cert, EtcdKey: cert,
-	}
-	c := Config{NFSListen: "127.0.0.1:12049", NFSCSI: "/synthetic/csi.json"}
-	return c, f
+	r := newCSIRig(t)
+	return r.c, r.file
 }
 
 func reviewZB5Digest(t *testing.T, c Config, f csiFile) string {
@@ -35,9 +26,8 @@ func reviewZB5Digest(t *testing.T, c Config, f csiFile) string {
 	return sum
 }
 
-func reviewZB5LegacyDigest(t *testing.T, c Config, f csiFile) string {
+func reviewZB5LegacyDigest(t *testing.T, c Config, f csiFile, names []string) string {
 	t.Helper()
-	names := []string{f.APICert, f.APIKey, f.APIClientCA, f.EtcdCA, f.EtcdCert, f.EtcdKey}
 	sums := make([][sha256.Size]byte, len(names))
 	for i, name := range names {
 		raw, err := os.ReadFile(name)
@@ -55,8 +45,9 @@ func reviewZB5LegacyDigest(t *testing.T, c Config, f csiFile) string {
 }
 
 func TestReviewZB5SingleViewDigestBytes(t *testing.T) {
-	c, f := reviewZB5DigestPair(t)
-	want := reviewZB5LegacyDigest(t, c, f)
+	r := newCSIRig(t)
+	c, f := r.c, r.file
+	want := reviewZB5LegacyDigest(t, c, f, r.digestInputs)
 	if got := reviewZB5Digest(t, c, f); got != want {
 		t.Fatalf("nil Views digest %s, want legacy %s", got, want)
 	}
