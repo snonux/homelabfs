@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 
+	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
 )
 
 // RestartSeal stays on the accepting connection. A lost session never
@@ -170,7 +172,14 @@ func (s RestartSessions) CheckActivation(ctx context.Context, reader ActivationR
 	if !ok || h != hash || reader == nil || recovery.ScopeOf(a, origin).Path != recovery.Restart {
 		return ErrNotReady
 	}
-	p, err := restartPointer(ctx, reader, a, origin)
+	var p *recovery.Pointer
+	var err error
+	if live, ok := reader.(orderedObserver); ok {
+		p, err = s.observedPointer(ctx, live, a, origin)
+	} else {
+		// Isolated simulations also supply activation-only readers.
+		p, err = restartPointer(ctx, reader, a, origin)
+	}
 	if err != nil {
 		return err
 	}
@@ -178,4 +187,46 @@ func (s RestartSessions) CheckActivation(ctx context.Context, reader ActivationR
 		return ErrNotReady
 	}
 	return ctx.Err()
+}
+
+// The daemon's coord.Client reads both values atomically. Use that
+// observation only as a refusal check. It neither fences nor admits.
+type orderedObserver interface {
+	Observe(context.Context, record.UUID) (coord.Observation, error)
+}
+
+var _ orderedObserver = (*coord.Client)(nil)
+
+func (s RestartSessions) observedPointer(ctx context.Context, reader orderedObserver, a record.NormalAuthority, origin record.UUID) (*recovery.Pointer, error) {
+	store := s.Node.Promises()
+	if store == nil || len(a.Volumes) != 1 {
+		return nil, ErrNotReady
+	}
+	v := a.Volumes[0]
+	o, err := reader.Observe(ctx, v.Volume)
+	if err != nil {
+		return nil, err
+	}
+	if o.Activation == nil || o.Grant == nil || o.Activation.Revision <= 0 || o.Grant.Revision != o.Activation.Revision ||
+		!o.Activation.Activation.ValidFor(a.Cluster, v.Volume) {
+		return nil, ErrNotReady
+	}
+	g := o.Grant.Grant
+	h := g.History
+	if g.Format != 1 || g.Volume != v.Volume || g.Cluster != a.Cluster || g.Owner != a.Sequencer.Node ||
+		g.Incarnation != a.Sequencer.Incarnation || h.Generation != a.RecoveryGeneration || h.Configuration != v.Configuration ||
+		h.Epoch != v.Epoch || h.CoordinatorTerm == 0 || g.PolicyRevision <= 0 {
+		return nil, ErrNotReady
+	}
+	l := promise.Lineage{Cluster: a.Cluster, Generation: a.RecoveryGeneration, Volume: v.Volume}
+	floor, err := store.Floor(l)
+	if err != nil {
+		return nil, err
+	}
+	want := promise.Counter{Lineage: l, Configuration: h.Configuration, Epoch: h.Epoch, Term: h.CoordinatorTerm,
+		GrantRevision: uint64(o.Grant.Revision), PolicyRevision: uint64(g.PolicyRevision)}
+	if floor.Promise != nil || floor.Counter == nil || *floor.Counter != want {
+		return nil, ErrNotReady
+	}
+	return activationHint(o.Activation.Activation, a, origin)
 }
