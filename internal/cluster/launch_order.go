@@ -51,11 +51,11 @@ type orderEntry struct {
 // recordOrder compares the complete set of incarnation manifests with
 // the chain, including the new incarnation that Start has already synced.
 func recordOrder(ctx context.Context, d lifetimeDisk, self Identity) (Identity, error) {
-	ids, err := listDir(ctx, d, incarnationsDir)
+	ids, err := listBounded(ctx, d, incarnationsDir, 4096)
 	if err != nil {
 		return Identity{}, err
 	}
-	if len(ids) == 0 || len(ids) > 4096 {
+	if len(ids) == 0 {
 		return Identity{}, fmt.Errorf("require 1 to 4096 incarnations, got %d", len(ids))
 	}
 	if len(ids) == 1 {
@@ -70,7 +70,7 @@ func recordOrder(ctx context.Context, d lifetimeDisk, self Identity) (Identity, 
 	if st.Mode != fs.ModeDir|0700 || st.UID != uint32(os.Geteuid()) {
 		return Identity{}, errors.New("launch order needs a private directory")
 	}
-	entries, err := listDir(ctx, d, orderDir)
+	entries, err := listBounded(ctx, d, orderDir, 4096)
 	if err != nil {
 		return Identity{}, err
 	}
@@ -107,6 +107,17 @@ func verifyOrder(ctx context.Context, d lifetimeDisk, self Identity, entries []v
 			return Identity{}, err
 		}
 		previous = here
+	}
+	// The last attempt may have returned a sync error after writing the
+	// whole file. Make it durable before writing our reference to it.
+	if len(entries) > 0 {
+		f, err := d.Open(ctx, orderDir+"/"+entries[len(entries)-1].Name, os.O_RDONLY, 0)
+		if err != nil {
+			return Identity{}, err
+		}
+		if err := errors.Join(f.Sync(ctx), f.Close()); err != nil {
+			return Identity{}, err
+		}
 	}
 	return previous, nil
 }

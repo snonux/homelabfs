@@ -146,7 +146,11 @@ func usedDirectory(ctx context.Context, disk lifetimeDisk) (string, error) {
 	return "", nil
 }
 
-func listDir(ctx context.Context, disk vfs.Discovery, name string) (all []vfs.Entry, retErr error) {
+func listDir(ctx context.Context, disk vfs.Discovery, name string) ([]vfs.Entry, error) {
+	return listBounded(ctx, disk, name, 0)
+}
+
+func listBounded(ctx context.Context, disk vfs.Discovery, name string, limit int) (all []vfs.Entry, retErr error) {
 	d, err := disk.OpenDir(ctx, name)
 	if err != nil {
 		return nil, err
@@ -155,6 +159,9 @@ func listDir(ctx context.Context, disk vfs.Discovery, name string) (all []vfs.En
 	for {
 		page, err := d.ReadDir(ctx, vfs.MaxReadDir)
 		all = append(all, page...)
+		if limit > 0 && len(all) > limit {
+			return nil, fmt.Errorf("%s exceeds %d entries", name, limit)
+		}
 		if errors.Is(err, io.EOF) {
 			return all, nil
 		}
