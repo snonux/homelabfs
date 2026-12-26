@@ -101,7 +101,7 @@ func (a adapter) preserve(ctx context.Context, req labrunner.SmokeRequest, f fin
 	sent := slices.ContainsFunc(slices.Collect(maps.Values(ended)), wasSent)
 	if err != nil && (sent || !errors.Is(err, os.ErrNotExist)) {
 		return f.note("normal-unpublish", v.Guest, commands.incompleteCreate(),
-			refused("create did not end with a usable mount record. A person must check the mount and daemon: %w", err))
+			refused("create did not end or its mount record is missing or invalid. A person must check the mount and daemon: %w", err))
 	}
 	t, cerr := a.connect(ctx, req, v, "connection", f)
 	if t == nil {

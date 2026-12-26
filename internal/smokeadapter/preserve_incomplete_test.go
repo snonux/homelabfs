@@ -77,3 +77,28 @@ func TestPreserveIncompleteCreateOpenEnd(t *testing.T) {
 		t.Fatalf("L10: %+v, %v", r, err)
 	}
 }
+
+// An invalid controller record cannot tell L10 anything about the guest.
+// The summary must include every attempt and stay within the three commands.
+func TestPreserveIncompleteCreateRetries(t *testing.T) {
+	m := fakeMachinesWithAgent(t)
+	m.recordOf(t, m.req.Volume, "create-0.mount", itDidNot)
+	m.recordOf(t, m.req.Volume, "create-0.mount.2", endIs(`"busy": false`, `"busy": true`))
+	m.recordOf(t, m.req.Volume, "create-0.mount.3", itDid)
+	m.recordOf(t, m.req.Volume, "create-0.config", itDid)
+	m.stateFile(t, "smoke-made."+m.req.Volume+".json", `{"volume":"foreign"}`)
+	m.preserves(t)
+	n := len(m.calls(t))
+	r, err := m.step(t, "L10")
+	if err != nil || r.Success || !r.Terminal || len(m.calls(t)) != n || len(r.RetainedVolumes) != 0 {
+		t.Fatalf("L10: %+v, %v", r, err)
+	}
+	var seen map[string]struct {
+		Recorded map[string]map[string]int
+	}
+	must(t, json.Unmarshal(r.Evidence["normal-unpublish"], &seen))
+	counts := seen[m.req.Plan.Live.Volumes[0].Guest].Recorded
+	if len(counts) != 3 || !maps.Equal(counts["mount"], map[string]int{"not_sent": 1, "busy": 1, "done": 1}) {
+		t.Fatalf("recorded outcomes: %v", counts)
+	}
+}
