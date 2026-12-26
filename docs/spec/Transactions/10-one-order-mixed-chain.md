@@ -227,8 +227,15 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      cover frames from one through the requested end, inclusive. The end
      must be the last frame of an instance within the source cut. A gap
      after it or an open tail can remain. Recovery still needs the full
-     journals. This proof says nothing about durable storage of the supplied
+     history. This proof says nothing about durable storage of the supplied
      bytes and permits no release.
+     With the separate `ReplayArchive` option, exactly one such prefix
+     (at most 4096 frames in 64 MiB of artifacts) replaces the corresponding
+     journal input bytes. The original sealed disk must still name every
+     frame from one through its end. Check both the archive and the
+     nonempty journal suffix against those references before replay.
+     Overlap, gaps or an ambiguous witness refuse recovery. No daemon
+     selects this option.
      Recovery also checks the sources, slot mappings, selections,
      volume cuts, open decisions and mixed facts. The result must name the
      exact last certificate. Recovery can check one set of images and payloads
@@ -243,7 +250,7 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      fresh receipts, so it also replays the prefix in its own epoch. It then
      applies the effects after the cut once, in order.
      A claim at the cut whose result comes later takes effect at that result.
-     No checkpoint archive or artifact is used for bootstrap. A trim below the
+     No checkpoint image replaces replay from the first baseline. A trim below the
      checkpoint stays refused: it is not proven safe, and no opt-in is wired. Snapshot
      cuts, `ExportTransfer` (5d) and the client producer stay as they were.
    - *5d, the handoff:* item 5 for `ExportTransfer`.

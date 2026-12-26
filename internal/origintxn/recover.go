@@ -125,7 +125,7 @@ type RecoverInput struct {
 	// its place (part 10, items 4 and 5).
 	Checkpoint *record.MixedClosureCheckpoint
 	// Archives, when non-nil, supplies the exact set of archive artifacts of
-	// Checkpoint. Full journals are still required. Nil checks metadata only.
+	// Checkpoint. Full history is still required. Nil checks metadata only.
 	Archives map[record.ArtifactRef][]byte
 	// ArchiveThrough requests a proof of each named stream's archived prefix
 	// from frame one through an inclusive sealed instance end. A request
@@ -443,6 +443,12 @@ func Recover(in RecoverInput) (*Recovered, error) {
 		}
 	} else if in.Archives != nil || in.ArchiveThrough != nil {
 		return nil, fmt.Errorf("%w: archives without a mixed checkpoint", ErrContradiction)
+	}
+	if in.ReplayArchive {
+		in.Journals, err = in.replayArchive()
+		if err != nil {
+			return nil, err
+		}
 	}
 	chains, copies, err := readLineages(in)
 	if err != nil {
