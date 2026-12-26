@@ -5,6 +5,7 @@ docs/lab/Restart-pair.md binds; read it first. It runs on the laptop:
 
     restart-pair-drive.py --run restart-pair-YYYYMMDD-rN --bin DIR --pool POOL
         --freebsd PREFIX --rocky PREFIX [--steps m1,m2,...] [--evidence DIR] [--facts]
+    restart-pair-drive.py --run restart-pair-YYYYMMDD-rN --freebsd PREFIX --read-again OLD --evidence NEW
 
 Each PREFIX is a command that runs one more argument as root in that VM, with stdin, such as
 'ssh -o BatchMode=yes root@VM'. DIR has homelabfs.freebsd, hfs-lab.freebsd and hfs-lab.linux.
@@ -16,7 +17,9 @@ the times of both, and writes down the load of this machine and of both VMs. The
 removed. The scripts go to the VMs on stdin; the client's keys go from one VM to the other
 through this program's memory and into no file here. A prefix that names a lab host or a jump host is refused.
 Beyond the two prefixes nothing here needs a network: this machine may have the loopback only. What ssh says on its standard error is shown
-and not kept, since it can name hosts. --facts looks at both VMs and changes nothing.
+and not kept, since it can name hosts. --facts looks at both VMs and changes nothing. --read-again judges a run of K2
+once more with the rules of this checkout: it copies the evidence OLD to NEW and reads the captures again that the FreeBSD VM
+still has. It changes nothing there, and nothing in OLD.
 
 Exit: 0 every step PASS (M7 is always INCONCLUSIVE) or facts without a BAD, 1 STOP or FAIL,
 2 refused before anything was changed, 3 no FAIL and no PASS: M7 alone, or a kind of call of K2 is NOT SHOWN.
@@ -29,11 +32,13 @@ import math
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+import restart_pair_inside as inside
 import restart_pair_judge as verdict
 import restart_pair_wire as wire
 
@@ -61,7 +66,7 @@ Verdicts of `restart_pair_judge.py`:
 
 {table}
 
-K2, if it ran: a call counts as hit only if the server had it before the kill, sent no answer, and got it again with the same XID. M7 needs a kubelet, so its verdict is always INCONCLUSIVE; what is measured is the mount's half. The key stays off by
+K2, if it ran: a call counts as hit only if the server had begun it before the kill, sent no answer, and got it again with the same XID. M7 needs a kubelet, so its verdict is always INCONCLUSIVE; what is measured is the mount's half. The key stays off by
 default. Whether this counts is for the independent review to say.
 """
 
@@ -139,7 +144,7 @@ def vms_waited():
 class Drive:
     def __init__(self, a):
         self.a, self.loads = a, {}
-        self.prefix = {'freebsd': shlex.split(a.freebsd), 'rocky': shlex.split(a.rocky)}
+        self.prefix = {'freebsd': shlex.split(a.freebsd), 'rocky': shlex.split(a.rocky or '')}
         for check in (no_lab_host, no_jump):
             for prefix in self.prefix.values():
                 check(prefix)
@@ -304,12 +309,23 @@ class Drive:
 
     def step(self, name):
         """Turn after turn; only a strike waits for the writers of the turn after it, so these two run at once."""
-        turns = iter(verdict.plan([name]))
-        for t in turns:
+        turns, at, kills = verdict.plan([name]), 0, 0
+        while at < len(turns):
+            t = turns[at]
+            at += 1
             if t.action == 'strike':
-                self.struck(t, next(turns))
+                self.struck(t, turns[at])
+                at, kills = at + 1, kills + 1
             else:
                 self.turn(t)
+            if t.action == 'wire' and kills < inside.KILLS and self.slow(turns[at - 4:at]):
+                print('   a start took %d s or more: no more kills, and the run ends by plan' % inside.SLOW_S, flush=True)
+                turns = verdict.plan([name], kills)
+
+    def slow(self, turns):
+        """Whether the SIGHUP or the restart of this kill came near the time after which the supervisor gives up."""
+        parts = {t.action: verdict.Part(t, (self.evidence / (t.label + '.txt')).read_text(errors='replace')) for t in turns}
+        return verdict.slow_at(parts['arm'], parts['strike'])
 
     def struck(self, strike, burst):
         self.say(strike)
@@ -318,7 +334,7 @@ class Drive:
             waits = pool.submit(self.script, 'freebsd', 'do', strike.label, strike.action, *strike.args)
             wrote = self.script('rocky', burst.action, *burst.args)
             status, out = waits.result()
-        # Both are kept before either ends the run.
+        # Both are kept before either ends the run. Ctrl-C while they run keeps neither; the VMs have them.
         try:
             self.keep(strike.label, 'freebsd', status, out)
         finally:
@@ -327,12 +343,43 @@ class Drive:
 
     def read_wire(self, t):
         """The capture goes through this program's memory; only what it says of the calls is kept."""
-        data = self.fetch('freebsd', 'capture', self.armed)
+        self.write(t.label + '.calls', self.told(t.label, self.armed, self.killed).encode())
+
+    def told(self, label, armed, killed):
+        data = self.fetch('freebsd', 'capture', armed)
         try:
-            text = wire.told(data, PORT, float(self.killed[1]))
+            return wire.told(data, PORT, float(killed[1]))
         except (wire.Unreadable, TypeError) as e:
-            raise Stop('%s: the capture cannot be read: %s' % (t.label, e)) from None
-        self.write(t.label + '.calls', text.encode())
+            raise Stop('%s: the capture cannot be read: %s' % (label, e)) from None
+
+    def read_again(self):
+        """The evidence of an earlier run of K2, with the captures read by the reader of this checkout. A turn that
+        has no count of dropped packets gets it from what tcpdump said, in a file of its own."""
+        old = Path(self.a.read_again)
+        try:
+            e = verdict.Evidence(old)
+        except (verdict.Missing, ValueError) as err:
+            raise Refused('%s: %s' % (old, err)) from None
+        if e.plan.get('run') != self.a.run:
+            raise Refused('%s is of %s' % (old, e.plan.get('run')))
+        if self.evidence.exists():
+            raise Refused('%s exists' % self.evidence)
+        shutil.copytree(old, self.evidence, ignore=shutil.ignore_patterns('*.calls', 'verdict.txt', 'README.md', 'read-again.txt'))
+        self.write('read-again.txt', ''.join('%s %s\n' % (x.name, sha256(x)) for x in TOOLS).encode())
+        armed = killed = None
+        for label, _, status in e.turns:
+            text = e.text(label + '.txt')
+            if label.endswith('-arm'):
+                armed = label
+            elif re.fullmatch('k2-[0-9]+-strike', label):
+                killed = re.search(r'(?m)^READ killed (\d+\.\d+)$', text)
+            elif re.fullmatch('k2-[0-9]+-wire', label) and status == '0':
+                self.say(label)
+                self.write(label + '.calls', self.told(label, armed, killed).encode())
+                if re.search('(?m)^READ dropped *$', text):
+                    self.write(label + '.dropped', self.fetch('freebsd', 'dropped', armed))
+        found = self.judged()
+        return 1 if verdict.failed(found) else 0 if verdict.passed(found) else 3
 
     def turn(self, t):
         if t.who == 'driver':
@@ -374,6 +421,8 @@ class Drive:
     def run(self):
         if self.a.facts:
             return int(self.look()[0])
+        if self.a.read_again:
+            return self.read_again()
         try:
             self.install()
             for name in self.a.steps:
@@ -407,8 +456,11 @@ class Drive:
 
 def main(argv):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for name in ('--run', '--bin', '--pool', '--freebsd', '--rocky'):
+    for name in ('--run', '--freebsd'):
         p.add_argument(name, required=True)
+    for name in ('--bin', '--pool', '--rocky'):
+        p.add_argument(name, help='needed for a run and for --facts')
+    p.add_argument('--read-again', metavar='OLD', help='the evidence of a run of K2, to be judged once more')
     p.add_argument('--steps', default=','.join(verdict.USUAL), help='default: all but k2, which has a run of its own')
     p.add_argument('--evidence')
     p.add_argument('--facts', action='store_true')
@@ -416,6 +468,8 @@ def main(argv):
     try:
         if not re.fullmatch(r'restart-pair-[0-9]{8}-r[0-9]{1,2}', a.run):
             raise Refused('--run is restart-pair-YYYYMMDD-rN')
+        if a.read_again and not a.evidence or not a.read_again and not (a.bin and a.pool and a.rocky):
+            raise Refused('a run needs --bin, --pool and --rocky; --read-again needs --evidence')
         asked = a.steps.lower().split(',')
         if set(asked) - set(verdict.STEPS):
             raise Refused('--steps has some of ' + ','.join(verdict.STEPS))

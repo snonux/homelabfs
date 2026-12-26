@@ -1,15 +1,18 @@
 """restart_pair_inside.py (task 8m5): the plan and the rules of K2, kills that land inside a call.
 
 docs/lab/Restart-pair.md, "K2", has them in words. restart_pair_judge.py asks for both. Writers of all five
-kinds run at every kill, so one kill is a kill under each of them. A kind is NOT SHOWN, and never PASS, if no
-call of it was under way at any kill: got no answer, and was sent again with the same XID. But for fsync, where
-nobody can tell, it is NOT SHOWN also if none of these had been carried out: then nothing says what a repeated one gets.
+kinds run at every kill, so one kill is a kill under each of them. A kind is NOT SHOWN, and never PASS, if the server
+was at work on no call of it at any kill: one that it had begun, that got no answer, and was sent again with the same XID.
+But for fsync, where nobody can tell, it is NOT SHOWN also if none of these had been carried out: then nothing says what a
+repeated one gets.
 """
 import re
+from collections import Counter
 
 from restart_pair_wire import KINDS
 
 KILLS, WANT = 40, 20           # so many kills; so many must have come while a kind was being written
+SLOW_S = 60                    # no more kills after a start as long as this: at 120 s the supervisor gives up, and refuses
 SLACK_S = 2                    # by so much later than SIGKILL the connection may end
 WRITERS = {'sync': 2, 'excl': 2, 'mkdir': 2, 'rm': 3, 'mv': 3}  # restart-pair-rocky.py: INSIDE
 MAKES = {'sync': ('fsync',), 'excl': ('excl',), 'mkdir': ('mkdir',), 'rm': ('excl', 'rm'), 'mv': ('mv',)}
@@ -25,9 +28,10 @@ def bytes_before(n):
     return 50000 + n * 7919 % 30000
 
 
-def plan(s):
+def plan(s, kills=None):
+    """All turns; with kills those of a run that ended by plan after so many, because the starts took too long."""
     s.enter()
-    for n in range(1, KILLS + 1):
+    for n in range(1, (kills or KILLS) + 1):
         s.f('arm')
         s.f('strike', 'a', bytes_before(n))
         s.r('burst', n, 'a')
@@ -43,13 +47,15 @@ class Wire:
 
     def __init__(self, label, text):
         self.label, self.calls, self.made, self.again, self.lost, self.read = label, {}, {}, [], [], {}
+        if re.search(r'(?m)^AGAIN .* (un)?answered \S+ \S+$|^CALLS .* later \d+$', text):
+            raise ValueError('%s: an older reader made this. Read the captures again: docs/lab/Restart-pair.md, "To judge a run again"' % label)
         for line in text.splitlines():
             kind, *words = line.split()
             if kind == 'CALLS':
-                self.once(self.calls, words[0], int(words[2]))
+                self.once(self.calls, words[0], int(words[8]))
                 self.made[words[0]] = int(words[2]) + int(words[4]) - int(words[6])
             elif kind == 'AGAIN':
-                self.again.append(dict(zip(('kind', 'proc', 'name', 'xid', 'at', 'was', 'status', 'done'), words, strict=True)))
+                self.again.append(dict(zip(('kind', 'proc', 'name', 'xid', 'at', 'was', 'status', 'done', 'later'), words, strict=True)))
             elif kind == 'LOST':
                 self.lost.append(words)
             else:
@@ -66,15 +72,19 @@ class Wire:
         where[key] = value
 
     def inside(self, kind):
-        """The calls that count: no answer before the kill, and sent again with the same XID."""
-        return [a for a in self.again if a['kind'] == kind and a['was'] == 'unanswered']
+        """The calls that count: begun by the server, no answer before the kill, and sent again with the same XID. One that
+        waited behind another counts only if it had been carried out all the same: its answer was written and never sent."""
+        return [a for a in self.again if a['kind'] == kind and (a['was'] == 'begun' or a['was'] == 'behind' and a['done'] in ('yes', 'half'))]
+
+    def waited(self, kind):
+        return sum(a['kind'] == kind and a['was'] == 'behind' for a in self.again) - sum(a['was'] == 'behind' for a in self.inside(kind))
 
 
 class Burst:
     """What the writers said of one kill: {writer: (calls, those that returned well, those begun after it)}, and each other word."""
 
     def __init__(self, part):
-        self.label, self.wrote, self.odd = part.label, {}, []
+        self.label, self.wrote, self.odd, self.first, self.made = part.label, {}, [], [], None
         for line in part.lines:
             kind, *words = line.split()
             if kind == 'WROTE':
@@ -84,6 +94,10 @@ class Burst:
                 self.wrote[name] = tuple(map(int, numbers))
             elif kind == 'ODD':
                 self.odd.append(tuple(words))
+            elif kind == 'FIRST':  # what a writer with fsync got for its own first file, if it was not "ok"
+                self.first.append(('excl', *words))
+            elif kind == 'MADE':
+                self.made = {k: int(n) for k, n in zip(words[::2], words[1::2], strict=True)}
         self.ended = part.word('ended') == 'yes'
 
 
@@ -108,7 +122,10 @@ def writers_ran(burst):
 
 
 def made(burst):
-    """{kind: how many calls the writers' programs made}, those of the writers' own folders and first files among them."""
+    """{kind: how many calls the writers' programs made}, those of the writers' own folders and first files among them.
+    Rocky says it itself; before 2026-12-26 it did not, and each file that was removed was then made just before."""
+    if burst.made is not None:
+        return burst.made
     n = dict.fromkeys(KINDS, 0)
     n['mkdir'] = 1 + len(burst.wrote)
     for name, (calls, _, _) in burst.wrote.items():
@@ -124,25 +141,25 @@ def both_say_the_same(burst, wire):
     """As many calls on the wire as the programs made. A WRITE or COMMIT may stand for several, so fsync is left out."""
     want = made(burst)
     for kind in KINDS[1:]:
-        if wire.made[kind] != want[kind]:
-            yield '%s: %d calls %s on the wire, and the writers made %d' % (wire.label, wire.made[kind], kind, want[kind])
+        if wire.made[kind] != want.get(kind):
+            yield '%s: %d calls %s on the wire, and the writers made %s' % (wire.label, wire.made[kind], kind, want.get(kind))
 
 
 def as_the_spec_says(kind, burst, wire):
     """The program's words against the answers on the wire: "exists" or "no such file" only where the same call
     had come before, and wherever the server answered so; nothing else, and O_EXCL and fsync never."""
-    want = set()
+    want = Counter()
     for a in wire.again:
         if a['kind'] != kind:
             continue
         if a['done'] == 'half':
-            want.add((a['name'], 'EEXIST'))
+            want[a['name'], 'EEXIST'] += 1
             yield '%s: %s got "exists" for its own O_EXCL file: made before the kill, but without its verifier' % (wire.label, a['name'])
         elif a['status'] not in ANSWERS[kind]:
             yield '%s: %s %s, sent again, was answered with %s' % (wire.label, kind, a['name'], a['status'])
         elif ANSWERS[kind][a['status']]:
-            want.add((a['name'], ANSWERS[kind][a['status']]))
-    said = {o[1:] for o in burst.odd if o[0] == kind}
+            want[a['name'], ANSWERS[kind][a['status']]] += 1
+    said = Counter(o[1:] for o in burst.odd + burst.first if o[0] == kind)
     for name, word in sorted(said - want):
         yield '%s: %s of %s got %s, and the wire does not say why' % (burst.label, kind, name, word)
     for name, word in sorted(want - said):
@@ -168,6 +185,11 @@ def audited(part, bursts):
     return wrong
 
 
+def slow(arm, gap):
+    """Whether this kill is the last: its SIGHUP or its restart came near the time after which the supervisor refuses."""
+    return max(arm, gap) >= SLOW_S
+
+
 def verdict_of(kind, wires, wrong):
     """(verdict, what is wrong, the numbers) of one kind."""
     under = sum(w.calls[kind] > 0 for w in wires)
@@ -175,7 +197,10 @@ def verdict_of(kind, wires, wrong):
     calls = [a for some in inside for a in some]
     done = sum(a['done'] == 'yes' for a in calls)
     facts = ['%d kills under it, %d inside a call' % (under, sum(map(bool, inside))),
-             '%d calls without an answer, sent again with the same XID' % len(calls)]
+             '%d calls that the server had begun, without an answer, sent again with the same XID' % len(calls)]
+    waited = sum(w.waited(kind) for w in wires)
+    if waited:
+        facts.append('%d more waited unread behind another call and do not count' % waited)
     if kind != 'fsync':
         facts.append('%d of them had been carried out' % done + ('' if done else ': WHAT A REPEATED ONE GETS IS NOT SHOWN'))
     half = sum(a['done'] == 'half' for a in calls)
@@ -186,6 +211,9 @@ def verdict_of(kind, wires, wrong):
         facts.append('%s %d times' % (SAYS[kind], seen))
     elif not wrong:
         facts.append(SAYS[kind])
+    later = sum(a['later'] == 'later' for a in calls)
+    if later:
+        facts.append('to %d of the repeated ones the server first said "later"' % later)
     answered = sum(a['kind'] == kind and a['was'] == 'answered' for w in wires for a in w.again)
     if answered:
         facts.append('%d more came again although the answer had left the server' % answered)
@@ -197,9 +225,13 @@ def verdict_of(kind, wires, wrong):
 
 
 def judge(bursts, wires, audit):
-    """{kind: (verdict, wrong, facts)}, from the parts of all kills in their order."""
-    wrong = audited(audit, bursts)
+    """{kind: (verdict, wrong, facts)}, from the parts of all kills in their order. Without an audit, after a run that
+    stopped, nobody read back what the volume has: then a kind can be a FAIL, but no PASS."""
+    wrong = audited(audit, bursts) if audit else {kind: [] for kind in KINDS}
     for kind in KINDS:
         for b, w in zip(bursts, wires, strict=True):
             wrong[kind] += as_the_spec_says(kind, b, w)
-    return {kind: verdict_of(kind, wires, wrong[kind]) for kind in KINDS}
+    found = {kind: verdict_of(kind, wires, wrong[kind]) for kind in KINDS}
+    if audit:
+        return found
+    return {kind: ('NOT SHOWN' if v == 'PASS' else v, w, [*f, 'THE RUN STOPPED, SO THE VOLUME WAS NOT READ BACK']) for kind, (v, w, f) in found.items()}

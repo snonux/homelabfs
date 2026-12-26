@@ -13,6 +13,7 @@
 #   config RUN V           the daemon's configuration
 #   clock RUN              what time it is here, and the load; FreeBSD does not count stolen CPU time
 #   log RUN NAME           a whole log: state-V, supervise-V, alone-V
+#   dropped RUN LABEL      how many packets of that capture were lost: tcpdump's own count
 #   capture RUN LABEL      what tcpdump kept from the part "arm" with that label on, for the driver's eyes only:
 #                          it has the machines' names and hardware addresses
 #   rescue RUN V           BY HAND ONLY, if nobody answers and Rocky has a mount: IO for all calls
@@ -424,10 +425,17 @@ is_dump() {
 		ps -ww -o args= -p "$DUMP" 2>/dev/null | grep -Fq "tcpdump -i $(interface) -n -s 0 -U --immediate-mode -w $DIR/log/"
 }
 no_dump() { ! is_dump; }
+# dropped [LABEL]: how many packets the kernel did not give to tcpdump, of the last capture or of this arm's.
+dropped() {
+	sed -n 's/^\([0-9]*\) packets\{0,1\} dropped by kernel$/\1/p' "$DIR/log/${1:-$(cat "$DIR/dump")}.dump" | grep .
+}
+counted() { dropped >/dev/null; }
 end_dump() {
 	is_dump || return 0
 	kill -INT "$DUMP"
 	until_true 30 no_dump || stop 'tcpdump does not end'
+	# Its last words come through daemon(8), so they can be later than its end.
+	until_true 30 counted || stop 'tcpdump does not say what was dropped'
 }
 arm() {
 	no_dump || stop 'an earlier capture still runs'
@@ -447,12 +455,15 @@ strike() {
 wire() {
 	is_dump || stop 'nothing captures'
 	end_dump
-	echo "READ dropped $(sed -n 's/^\([0-9]*\) packets\{0,1\} dropped by kernel$/\1/p' "$DIR/log/$(cat "$DIR/dump").dump")"
+	echo "READ dropped $(dropped)"
 	look
 }
-# down: only a supervisor without a stage accepts it. Nothing is killed.
+# refuses: the last that the supervisor said is that it answers every call with IO. It has no daemon then.
+refuses() { tail -n 1 "$STATES" | grep -q '^{"supervisor":"refusing"'; }
+# down: only a supervisor without a stage accepts it, also one that refuses. Nothing is killed.
 down() {
-	both
+	supervisor || stop 'the supervisor is not there'
+	refuses || both
 	mark
 	kill -TERM "$SUP"
 	until_true 120 not_ours "$SUP" - homelabfs nfs-supervise || fails 'the supervisor does not end: is a stage recorded?'
@@ -546,7 +557,7 @@ once() {
 	rc=$?
 	set -e
 	[ "$rc" = 0 ] || tail -n 1 "$file" | grep -q '^RESULT STOP ' || echo "RESULT STOP $LABEL: a command failed with $rc; the line before is its message" >>"$file"
-	cat "$file"
+	cat "$file" || rc=1 # the driver is gone: this turn is the last
 	[ "$rc" = 0 ] && return
 	end_dump # nobody else ends it once the run has stopped
 	exit 1
@@ -577,7 +588,7 @@ main() {
 	DIR=$P/var/tmp/hfs-$RUN
 	ROOT=$DIR/root
 	case $action in
-	facts | setup | guest-files | config | log | capture | rescue | rescue-end) want=1 ;;
+	facts | setup | guest-files | config | log | capture | dropped | rescue | rescue-end) want=1 ;;
 	install) want=2 ;;
 	begin | clock) want=0 ;;
 	do) want=$# ;;
@@ -598,6 +609,7 @@ main() {
 	config) ours; volume "$1"; cat "$ROOT$CONFIG" ;;
 	log) match "$1" '(state|supervise|alone)-[ab]' || refuse "log $1"; ours; cat "$DIR/log/$1.log" ;;
 	capture) match "$1" 'k2-[0-9]{3}-arm' || refuse "capture $1"; ours; cat "$DIR/log/$1.pcap" ;;
+	dropped) match "$1" 'k2-[0-9]{3}-arm' || refuse "dropped $1"; ours; dropped "$1" ;;
 	rescue) ours; volume "$1"; rescue ;;
 	rescue-end) ours; volume "$1"; LABEL=rescue-end; rescue_end ;;
 	do) ours; steps "$@" ;;

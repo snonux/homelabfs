@@ -10,6 +10,7 @@ kind of call too, which is NOT SHOWN if no kill came inside such a call.
 Exit: 0 every step is PASS (M7: INCONCLUSIVE, always), 1 a FAIL or a step that did not run, 2 usage,
 3 no FAIL and no PASS either: M7 alone, or a kind of K2 is NOT SHOWN.
 """
+import contextlib
 import json
 import math
 import re
@@ -199,13 +200,13 @@ STEPS = {'m1': m1, 'm2': lambda s: killed_while(s, 'sync', 'plain'), 'm3': lambd
 USUAL = tuple(s for s in STEPS if s != 'k2')  # K2 has a run of its own: its many names make every later start slower
 
 
-def plan(names):
-    """The turns of these steps, in the order of the sheet: M8 is the last."""
+def plan(names, kills=None):
+    """The turns of these steps, in the order of the sheet: M8 is the last. kills: K2 ended by plan after so many."""
     turns = []
     for name, build in STEPS.items():
         if name in names:
             s = Steps(name)
-            build(s)
+            build(s, kills) if name == 'k2' else build(s)
             turns += s.turns
     return turns
 
@@ -322,11 +323,15 @@ class Evidence:
 class Step:
     """The parts of one step. Every turn must have run once, in the plan's order, and ended well."""
 
-    def __init__(self, e, name):
+    def __init__(self, e, name, upto=None):
+        """upto: only so many turns, of a run that stopped later."""
         want = [t for t in plan([name]) if t.who != 'driver']
         ran = [t for t in e.turns if len(t) == 3 and t[0].split('-')[0] == name]
         if not ran:
             raise NotRun
+        if name == 'k2':
+            want = self.ended_by_plan(want, ran)
+        want, ran = want[:upto], ran[:upto]
         labels, wanted, good = [t[0] for t in ran], [t.label for t in want], all(t[2] == '0' for t in ran[:-1])
         if labels == wanted[:len(ran)] and good and (ran[-1][2] != '0' or len(ran) < len(want)):
             raise Missing(self.stopped(e, *ran[-1]))
@@ -342,6 +347,16 @@ class Step:
                     raise Missing('%s: the FreeBSD VM has booted since the run began' % p.label)
         self.of_this_run(e, want)
         self.wires = {p.label: inside.Wire(p.label, e.text(p.label + '.calls')) for p in self.all('wire')}
+        for p in self.all('wire'):
+            if not p.read.get('dropped') and (e.dir / (p.label + '.dropped')).exists():  # it was asked for once more
+                p.read['dropped'] = e.text(p.label + '.dropped').split()
+
+    @staticmethod
+    def ended_by_plan(want, ran):
+        """The turns of K2 if the driver made no more kills after a slow start; judge_k2 asks whether there was one."""
+        short = [t for t in plan(['k2'], max(1, sum(t[0].endswith('-strike') for t in ran))) if t.who != 'driver']
+        labels = [t[0] for t in ran]
+        return want if labels == [t.label for t in want[:len(ran)]] else short if labels == [t.label for t in short[:len(ran)]] else want
 
     @staticmethod
     def stopped(e, label, _who, status):
@@ -641,10 +656,21 @@ def judge_m8(s, facts):
     yield from allowed(s)
 
 
+def slow_at(arm, strike):
+    return inside.slow(arm.number('settled') - arm.number('asked'), gap_of(strike))
+
+
 def judge_k2(s, facts):
     """What is asked of every kill, whatever it hit. The kinds have verdicts of their own: inside.judge."""
     arms, strikes, wires = s.all('arm'), s.all('strike'), s.all('wire')
     facts.append('%d kills, longest gap %.1f s' % (len(strikes), max(map(gap_of, strikes))))
+    if s.all('audit') and len(strikes) < inside.KILLS:
+        facts.append('ended by plan: a start took %d s or more' % inside.SLOW_S)
+        if not slow_at(arms[-1], strikes[-1]):
+            yield 'only %d kills, and the last start was not slow' % len(strikes)
+    for arm, strike in zip(arms[:-1], strikes[:-1]):
+        if slow_at(arm, strike):
+            yield '%s: a slow start, and more kills came after it' % strike.label
     for arm, strike, burst, part in zip(arms, strikes, s.all('burst'), wires, strict=True):
         yield from restarted(strike)
         if strike.word('old_pid') != arm.word('old_pid'):
@@ -661,9 +687,19 @@ def judge_k2(s, facts):
     yield from allowed(s)
 
 
-def kinds_of_k2(s, wrong):
+def before_the_stop(e):
+    """The kinds of call over the kills that are whole, from a run of K2 that stopped later. K2 itself is a FAIL then."""
+    ran = [t for t in e.turns if len(t) == 3 and t[0].startswith('k2-')]
+    wires = [i for i, t in enumerate(ran, 1) if t[0].endswith('-wire') and t[2] == '0']
+    if not wires or ran[-1][0].endswith('-down') and ran[-1][2] == '0':
+        return {}  # it stopped before the first whole kill, or not at all: then something else is wrong
+    s = Step(e, 'k2', wires[-1])
+    return kinds_of_k2(s, list(judge_k2(s, [])), None)
+
+
+def kinds_of_k2(s, wrong, audit):
     """The lines of the table for each kind of call. None is a PASS if the run's own evidence is not right."""
-    found = inside.judge([inside.Burst(p) for p in s.all('burst')], list(s.wires.values()), s.one('audit'))
+    found = inside.judge([inside.Burst(p) for p in s.all('burst')], list(s.wires.values()), audit)
     return {'k2 ' + kind: ('FAIL', ['see K2', *w], f) if wrong else (v, w, f) for kind, (v, w, f) in found.items()}
 
 
@@ -685,12 +721,15 @@ def judge(directory):
         try:
             s = e.step(name)
             wrong = [*RULES[name](s, facts), *umounts(s), *e.clocks_agree(name)]
-            kinds = kinds_of_k2(s, wrong) if name == 'k2' else {}
+            kinds = kinds_of_k2(s, wrong, s.one('audit')) if name == 'k2' else {}
         except NotRun:
             found[name] = ('not run', [], [])
             continue
         except (Missing, ValueError, KeyError, TypeError, IndexError) as err:
             wrong = [*wrong, str(err) or repr(err)]
+            if name == 'k2':
+                with contextlib.suppress(Missing, ValueError, KeyError, TypeError, IndexError):
+                    kinds = before_the_stop(e)
         found[name] = ('FAIL' if wrong else 'INCONCLUSIVE' if name == 'm7' else 'PASS', wrong, [*facts, *e.load_of(name)])
         found.update(kinds)
     return found

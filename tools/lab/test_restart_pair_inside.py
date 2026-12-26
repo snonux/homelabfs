@@ -112,29 +112,29 @@ class Captures(unittest.TestCase):
     def test_a_call_inside(self):
         self.net.call(999.5, 0xabc, 'mkdir', 'mkdir-1-000004')
         self.again((1003.2, 17))
-        self.assertEqual(self.net.told(), ['CAPTURE packets 8 connections 2 unread 0', 'KILL at 1000.000 closed 0.010000', 'CALLS fsync before 0 after 0 later 0',
-                                           'CALLS excl before 0 after 0 later 0', 'CALLS mkdir before 1 after 0 later 0', 'CALLS rm before 0 after 0 later 0', 'CALLS mv before 0 after 0 later 0',
-                                           'AGAIN mkdir MKDIR mkdir-1-000004 00000abc -0.500000 unanswered 17 yes'])
+        self.assertEqual(self.net.told(), ['CAPTURE packets 8 connections 2 unread 0', 'KILL at 1000.000 closed 0.010000', 'CALLS fsync before 0 after 0 later 0 own 0',
+                                           'CALLS excl before 0 after 0 later 0 own 0', 'CALLS mkdir before 1 after 0 later 0 own 1', 'CALLS rm before 0 after 0 later 0 own 0', 'CALLS mv before 0 after 0 later 0 own 0',
+                                           'AGAIN mkdir MKDIR mkdir-1-000004 00000abc -0.500000 begun 17 yes -'])
 
     def test_what_had_been_carried_out(self):
-        for kind, name, answer, want in (('mkdir', 'mkdir-1-000004', (0,), 'unanswered 0 no'), ('rm', 'rm-1-000004', (2,), 'unanswered 2 yes'),
-                                         ('mv', 'mv-1-000004', (2,), 'unanswered 2 yes'), ('mv', 'mv-1-000004', (0,), 'unanswered 0 no'),
-                                         ('excl', 'excl-1-000004', (0, 999), 'unanswered 0 yes'), ('excl', 'excl-1-000004', (0, 1003), 'unanswered 0 no'),
-                                         ('excl', 'excl-1-000004', (17,), 'unanswered 17 half'), ('fsync', 'sync-1-000004', (0,), 'unanswered 0 unknown'),
-                                         ('mkdir', 'mkdir-1-000004', (13,), 'unanswered 13 unknown')):
+        for kind, name, answer, want in (('mkdir', 'mkdir-1-000004', (0,), 'begun 0 no'), ('rm', 'rm-1-000004', (2,), 'begun 2 yes'),
+                                         ('mv', 'mv-1-000004', (2,), 'begun 2 yes'), ('mv', 'mv-1-000004', (0,), 'begun 0 no'),
+                                         ('excl', 'excl-1-000004', (0, 999), 'begun 0 yes'), ('excl', 'excl-1-000004', (0, 1003), 'begun 0 no'),
+                                         ('excl', 'excl-1-000004', (17,), 'begun 17 half'), ('fsync', 'sync-1-000004', (0,), 'begun 0 unknown'),
+                                         ('mkdir', 'mkdir-1-000004', (13,), 'begun 13 unknown')):
             with self.subTest(kind=kind, answer=answer):
                 self.setUp()
                 self.net.call(999.5, 0xabc, kind, name)
                 self.again((1003.2, *answer), kind=kind, name=name)
                 line = self.line('AGAIN')
                 self.assertIn(' %s ' % name, line)
-                self.assertTrue(line.startswith('AGAIN %s ' % kind) and line.endswith(want), line)
+                self.assertTrue(line.startswith('AGAIN %s ' % kind) and line.endswith(want + ' -'), line)
 
     def test_what_is_no_call_inside(self):
         self.net.call(999.5, 0xabc, 'mkdir', 'mkdir-1-000004')
         self.net.answer(999.6, 0xabc, 0)
         self.again((1003.2, 17))
-        self.assertIn(' answered 17 yes', self.line('AGAIN'), 'the answer had left the server')
+        self.assertIn(' answered 17 yes -', self.line('AGAIN'), 'the answer had left the server')
         for t, xid, name in ((1000.0, 0xabc, 'mkdir-1-000004'), (999.5, 0xabd, 'mkdir-1-000004'), (999.5, 0xabc, 'mkdir-1-000005')):
             with self.subTest(t=t, xid=xid, name=name):
                 self.setUp()
@@ -147,17 +147,17 @@ class Captures(unittest.TestCase):
         self.net.call(999.5, 0xabc, 'excl', 'excl-1-000004', mode=0)
         self.again((1003.2, 0), kind='excl', name='excl-1-000004', mode=0)
         self.assertEqual(self.line('AGAIN'), [])
-        self.assertEqual(self.line('CALLS excl'), 'CALLS excl before 0 after 0 later 0')
+        self.assertEqual(self.line('CALLS excl'), 'CALLS excl before 0 after 0 later 0 own 0')
 
     def test_a_server_that_says_later(self):
         """JUKEBOX: the client sends the call with a new XID, and that one's answer is the answer."""
         self.net.call(999.5, 0xabc, 'mkdir', 'mkdir-1-000004')
         self.again((1003.2, wire.JUKEBOX))
-        self.assertTrue(self.line('AGAIN').endswith('unanswered none unknown'))
+        self.assertTrue(self.line('AGAIN').endswith('begun none unknown later'))
         self.net.call(1008, 0xfff, 'mkdir', 'mkdir-1-000004')
         self.net.answer(1008.1, 0xfff, 17)
-        self.assertTrue(self.line('AGAIN').endswith('unanswered 17 yes'))
-        self.assertEqual(self.line('CALLS mkdir'), 'CALLS mkdir before 1 after 1 later 1')
+        self.assertTrue(self.line('AGAIN').endswith('begun 17 unknown later'), 'made after the kill, or before')
+        self.assertEqual(self.line('CALLS mkdir'), 'CALLS mkdir before 1 after 1 later 1 own 1')
 
     def test_a_commit_is_part_of_fsync(self):
         self.net.call(999.5, 0xabc, 'commit', '-')
@@ -176,7 +176,7 @@ class Captures(unittest.TestCase):
         self.net.packet(999.6, True, 16, b'x', seq=first - 1)  # is the connection still there?
         self.net.at[True] = first + len(data)
         self.again((1003.2, 17))
-        self.assertIn(' -0.500000 unanswered', self.line('AGAIN'), 'it was there as a whole with its last piece')
+        self.assertIn(' -0.500000 begun', self.line('AGAIN'), 'it was there as a whole with its last piece')
 
     def test_what_cannot_be_read_is_told(self):
         self.net.call(999.5, 0xabc, 'mkdir', 'mkdir-1-000004')
@@ -196,12 +196,68 @@ class Captures(unittest.TestCase):
         with self.assertRaises(wire.Unreadable):
             self.net.told()
 
+    def was(self):
+        return [x.split()[3:7:3] for x in self.net.told() if x.startswith('AGAIN')]
+
+    def test_only_the_oldest_had_been_begun(self):
+        """Whatever it was: here a GETATTR, which is none of the five kinds, and a call of another program."""
+        self.net.call(999.5, 0xabc, 'mkdir', 'mkdir-1-000004')
+        self.net.call(999.6, 0xabd, 'rm', 'rm-1-000004')
+        self.net.packet(1000.01, False, 4)
+        self.net.connect(1003, (55, 66))
+        self.net.call(1003.1, 0xabc, 'mkdir', 'mkdir-1-000004')
+        self.net.call(1003.1, 0xabd, 'rm', 'rm-1-000004')
+        self.assertEqual(self.was(), [['mkdir-1-000004', 'begun'], ['rm-1-000004', 'behind']])
+        for program, proc in ((wire.NFS, 1), (100005, 0)):
+            self.setUp()
+            self.net.packet(999.4, True, 24, self.net.record(number(5, 0, 2, program, 3, proc, 0, 0, 0, 0)))
+            self.net.call(999.5, 0xabc, 'mkdir', 'mkdir-1-000004')
+            self.again((1003.2, 0))
+            self.assertEqual(self.was(), [['mkdir-1-000004', 'behind']])
+            found = inside.Wire('x', '\n'.join(self.net.told()))
+            self.assertEqual((found.inside('mkdir'), found.waited('mkdir')), ([], 1))
+
+    def test_behind_and_carried_out(self):
+        """Its answer was written and never sent, so the server had begun it."""
+        self.net.call(999.4, 5, 'mkdir', 'mkdir-1-000001')
+        self.net.call(999.5, 0xabc, 'mkdir', 'mkdir-1-000004')
+        self.again((1003.2, 17))
+        found = inside.Wire('x', '\n'.join(x for x in self.net.told() if not x.startswith('LOST')))
+        self.assertEqual(([a['was'] for a in found.inside('mkdir')], found.waited('mkdir')), (['behind'], 0))
+
+    def test_the_answer_before_it_came_after_the_reading(self):
+        """Then nobody can tell whether the server got to the next one before SIGKILL."""
+        self.net.call(999.4, 5, 'mkdir', 'mkdir-1-000001')
+        self.net.call(999.5, 0xabc, 'mkdir', 'mkdir-1-000004')
+        self.net.answer(1000.001, 5, 0)
+        self.again((1003.2, 0))
+        self.assertEqual(self.was(), [['mkdir-1-000004', 'behind']])
+
+    def test_lost_twice(self):
+        """With an earlier connection and with this one: it is one call, and this kill's."""
+        self.net.call(994, 0xabc, 'mkdir', 'mkdir-1-000004')
+        self.net.packet(995, False, 4)
+        self.net.connect(996, (155, 66))
+        self.net.call(996.1, 0xabc, 'mkdir', 'mkdir-1-000004')
+        self.again((1003.2, 17))
+        self.assertEqual(self.was(), [['mkdir-1-000004', 'begun']])
+
+    def test_the_end_that_is_told_and_what_is_there(self):
+        """A FIN or RST after the last byte is right, one before it is a RST for what had arrived; one behind it shows a gap."""
+        for more, unread in ((0, 0), (-3, 0), (1, 1), (100, 1)):
+            for flags in (17, 4):
+                self.setUp()
+                self.net.call(999.5, 0xabc, 'mkdir', 'mkdir-1-000004')
+                self.net.answer(999.6, 0xabc, 0)
+                self.net.packet(1000.01, False, flags, seq=self.net.at[False] + more)
+                self.assertTrue(self.line('CAPTURE').endswith('unread %d' % unread), (more, flags))
+
     def test_other_traffic_is_passed_over(self):
         self.net.out.append(struct.pack('<IIII', 999, 0, 60, 60) + b'm' * 12 + b'\x08\x06' + bytes(46))
         self.net.call(999.5, 0xabc, 'mkdir', 'mkdir-1-000004')
         data = self.net.out.pop().replace(number(wire.NFS, 3), number(100227, 3))
         self.net.out.append(data)
-        self.assertEqual(self.line('CALLS mkdir'), 'CALLS mkdir before 0 after 0 later 0')
+        self.assertEqual(self.line('CALLS mkdir'), 'CALLS mkdir before 0 after 0 later 0 own 0')
 
 
 class Played(World):
@@ -209,10 +265,10 @@ class Played(World):
 
     MADE = {'fsync': 8, 'excl': 19, 'mkdir': 21, 'rm': 6, 'mv': 9}  # by twelve writers with four calls each
 
-    def __init__(self, fault=None, hit=inside.KINDS, carried=('excl', 'mkdir', 'rm', 'mv')):
+    def __init__(self, fault=None, hit=inside.KINDS, carried=('excl', 'mkdir', 'rm', 'mv'), says=True, starts=lambda n: 3):
         super().__init__(fault)
         self.hit, self.carried, self.wrote, self.lock = hit, carried, threading.Event(), threading.Lock()
-        self.odd, self.n = [], 0
+        self.odd, self.n, self.says, self.starts, self.arms = [], 0, says, starts, 0
 
     def answer(self, who, command, stdin, limit=0):
         if ' strike ' in command:
@@ -228,7 +284,10 @@ class Played(World):
 
     def freebsd(self, action, args):
         if action == 'arm':
-            return super().freebsd('hup', args)
+            self.arms += 1
+            return ['READ asked ' + self.after(1), *super().freebsd('hup', args), 'READ settled ' + self.after(self.starts(self.arms))]
+        if action == 'dropped':
+            return ['0']
         if action == 'strike':
             return self.kill()
         if action == 'wire':
@@ -237,16 +296,17 @@ class Played(World):
 
     def rocky(self, action, args):
         if action == 'burst':
-            self.n = args[0]
+            self.n = int(args[0])
             return self.burst()
         if action == 'audit':
-            return ['AUDIT %d %s 4 0 0 0' % (n, w) for n in range(1, inside.KILLS + 1) for w in rocky.inside_writers()]
+            return ['AUDIT %d %s 4 0 0 0' % (n, w) for n in range(1, self.n + 1) for w in rocky.inside_writers()]
         return super().rocky(action, args)
 
     def burst(self):
         self.odd = [(k, '%s-1-000001' % k, s) for k, s in (('mkdir', 'EEXIST'), ('rm', 'ENOENT'), ('mv', 'ENOENT')) if k in self.hit and k in self.carried]
         odd = {name[:-7] for _, name, _ in self.odd}
-        return ['READ broken %.3f' % (self.now + 10), 'READ ended yes', *('WROTE %s 4 %d 1' % (w, 4 - (w in odd)) for w in rocky.inside_writers()), *(' '.join(['ODD', *o]) for o in self.odd)]
+        made = ['MADE ' + ' '.join('%s %d' % (k, 0 if k == 'fsync' else n) for k, n in self.MADE.items())] if self.says else []
+        return ['READ broken %.3f' % (self.now + 10), 'READ ended yes', *made, *('WROTE %s 4 %d 1' % (w, 4 - (w in odd)) for w in rocky.inside_writers()), *(' '.join(['ODD', *o]) for o in self.odd)]
 
     def net(self):
         net, killed = Net(), self.gaps[-1][0]
@@ -254,7 +314,7 @@ class Played(World):
         for i, kind in enumerate(inside.KINDS):
             name = ('sync' if kind == 'fsync' else kind) + '-1-000001'
             for n in range(self.MADE[kind] - (kind in self.hit)):
-                net.call(killed - 1, 1000 * i + n, kind, 'other-%d' % n)
+                net.call(killed - 1, 1000 * i + n, kind, '%s-9-%06d' % (kind, n))
                 net.answer(killed - 0.9, 1000 * i + n, 0, *([killed - 1] if kind == 'excl' else []))
             if kind in self.hit:
                 net.call(killed - 0.5, 90000 + i, kind, name)
@@ -287,7 +347,7 @@ class Judged(unittest.TestCase):
         self.assertEqual(self.status, 0, self.run_.said)
         found = verdict.judge(self.run_.evidence)
         self.assertEqual({k: v for k, (v, _, _) in found.items()}, dict.fromkeys(['k2', *('k2 ' + k for k in inside.KINDS)], 'PASS'))
-        self.assertIn('40 kills under it, 40 inside a call; 40 calls without an answer, sent again with the same XID; 40 of them had been carried out; EEXIST for its own directory 40 times',
+        self.assertIn('40 kills under it, 40 inside a call; 40 calls that the server had begun, without an answer, sent again with the same XID; 40 of them had been carried out; EEXIST for its own directory 40 times',
                       '; '.join(found['k2 mkdir'][2]))
         self.assertIn('| K2 mkdir | PASS |', (self.run_.evidence / 'README.md').read_text())
 
@@ -335,20 +395,98 @@ class Judged(unittest.TestCase):
         self.assertFalse(verdict.passed(found))
         to = self.copy()
         for path in sorted(to.glob('*.calls'))[:21]:
-            path.write_text(re.sub('CALLS mv before 9 after 0', 'CALLS mv before 0 after 9', path.read_text()))
+            path.write_text(re.sub('(CALLS mv .* own) .*', r'\1 0', path.read_text()))
         self.assertEqual(verdict.judge(to)['k2 mv'][0], 'NOT SHOWN')
+
+    def test_the_starts_take_too_long(self):
+        """The 25th SIGHUP takes a minute: its kill is the last, all is read back, and the verdict is of 25 kills."""
+        run = run_of(type(self), starts=lambda n: 61 if n == 25 else 3)
+        self.assertEqual(run.go(), 0, run.said)
+        self.assertIn('no more kills, and the run ends by plan', run.said)
+        found = verdict.judge(run.evidence)
+        self.assertIn('25 kills, longest gap', found['k2'][2][0])
+        self.assertIn('25 kills under it', found['k2 rm'][2][0])
+        self.assertIn('ended by plan', ' '.join(found['k2'][2]))
+        path = run.evidence / ([t.label for t in verdict.plan(['k2']) if t.action == 'arm'][24] + '.txt')
+        text = path.read_text()
+        asked = re.search(r'READ asked (\S+)', text)[1]
+        path.write_text(re.sub(r'READ settled \S+', 'READ settled %.3f' % (float(asked) + 5), text))
+        self.assertIn('only 25 kills, and the last start was not slow', verdict.judge(run.evidence)['k2'][1])
+
+    def test_too_few_kills_before_it(self):
+        run = run_of(type(self), starts=lambda n: 61 if n == 19 else 3)
+        self.assertEqual(run.go(), 3, run.said)
+        self.assertEqual({v for k, (v, _, _) in verdict.judge(run.evidence).items() if k != 'k2'}, {'NOT SHOWN'})
+
+    def test_more_kills_after_a_slow_start(self):
+        to = self.copy()
+        path = to / ([t.label for t in verdict.plan(['k2']) if t.action == 'arm'][9] + '.txt')
+        path.write_text(re.sub(r'READ asked \S+', 'READ asked 5', path.read_text()))
+        self.assertIn('a slow start, and more kills came after it', ' '.join(verdict.judge(to)['k2'][1]))
+
+    def test_what_a_run_that_stopped_says_of_the_kills_before(self):
+        """No PASS, because nobody read the volume back; what is wrong is told all the same."""
+        label = [t.label for t in verdict.plan(['k2']) if t.action == 'arm'][30]
+        run = run_of(type(self), fault={label: lambda lines: (1, [*lines, 'RESULT STOP %s: x' % label])})
+        self.assertEqual(run.go(), 1)
+        found = verdict.judge(run.evidence)
+        self.assertEqual({k: v for k, (v, _, _) in found.items()}, {'k2': 'FAIL', **{'k2 ' + k: 'NOT SHOWN' for k in inside.KINDS}})
+        self.assertIn('30 kills under it, 30 inside a call', found['k2 mv'][2][0])
+        path = run.evidence / ([t.label for t in verdict.plan(['k2']) if t.action == 'wire'][3] + '.calls')
+        path.write_text(re.sub(r'(?m)^(AGAIN excl .*) 0 yes', r'\1 17 half', path.read_text()))
+        self.assertEqual({k: v for k, (v, _, _) in verdict.judge(run.evidence).items() if v == 'FAIL'}, {'k2': 'FAIL', 'k2 excl': 'FAIL'})
+
+    def test_evidence_of_before_the_count_of_all_calls(self):
+        """r3: Rocky did not say what it had made in all, and each file that was removed was made just before."""
+        run = run_of(type(self), says=False)
+        self.assertEqual(run.go(), 0, run.said)
+
+    def test_read_again(self):
+        """The old evidence has the lines of the first reader, and one turn without a count of dropped packets."""
+        old, new = self.copy(), self.run_.t / 'again'
+        waits = sorted(old.glob('*-wire.txt'))
+        waits[-1].write_text(waits[-1].read_text().replace('READ dropped 0', 'READ dropped '))
+        for path in old.glob('*.calls'):
+            path.write_text(re.sub(r'(?m) own \d+$| -$', '', path.read_text().replace(' begun ', ' unanswered ').replace(' behind ', ' unanswered ')))
+        self.assertIn('Read the captures again', ' '.join(verdict.judge(old)['k2'][1]))
+        nets = {}
+        for arm, strike, calls in zip(sorted(old.glob('*-arm.txt')), sorted(old.glob('*-strike.txt')), sorted(self.run_.evidence.glob('*.calls'))):
+            nets[arm.stem] = (float(re.search(r'READ killed (\S+)', strike.read_text())[1]), calls.read_bytes())
+        before = {p.name: p.read_bytes() for p in old.iterdir()}
+        again = drive_again(self, old, new, nets)
+        self.assertEqual(again, 0)
+        self.assertEqual({p.name: p.read_bytes() for p in old.iterdir()}, before)
+        self.assertEqual({k: v for k, (v, _, _) in verdict.judge(new).items()}, {k: v for k, (v, _, _) in verdict.judge(self.run_.evidence).items()})
+        self.assertEqual([p.name for p in new.glob('*.dropped')], [waits[-1].name.replace('.txt', '.dropped')])
+        self.assertEqual(drive_again(self, old, new, nets), 2, 'the new folder is there')
 
     def test_a_run_that_stops(self):
         run = run_of(type(self), fault={'k2-017-strike': lambda lines: (1, lines)})
         self.assertEqual(run.go(), 1)
         self.assertIn('k2-017-strike', run.said)
-        self.assertEqual({k: v for k, (v, _, _) in verdict.judge(run.evidence).items()}, {'k2': 'FAIL'})
+        self.assertEqual(verdict.judge(run.evidence)['k2'][0], 'FAIL')
         self.assertTrue((run.evidence / 'k2-018-burst.txt').exists(), 'what the writers said is kept too')
+
+
+def drive_again(test, old, new, nets):
+    """--read-again over a VM that has the captures; the reader's own words are those of the first run."""
+    def answer(_, who, command, stdin, limit=0):
+        action, run, label = command.split(' -- ')[1].split()
+        test.assertEqual((who, run), ('freebsd', RUN))
+        return 0, b'0\n' if action == 'dropped' else label.encode()
+
+    def told(data, port, killed):
+        when, words = nets[data.decode()]
+        test.assertEqual((port, killed), (PORT, when))
+        return words.decode()
+    with mock.patch.object(base.drive.Drive, 'send', answer), mock.patch.object(base.drive.wire, 'told', told), \
+            contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        return base.drive.main(['--run', RUN, '--freebsd', 'x', '--read-again', str(old), '--evidence', str(new)])
 
 
 # (action, which file, what in it, what instead, the kind that fails or None for all, what the judge says)
 FAULTS = (
-    ('wire', '.calls', r'unanswered 17 yes', 'unanswered 0 no', 'mkdir', 'got EEXIST, and the wire does not say why'),
+    ('wire', '.calls', r'17 yes', '0 no', 'mkdir', 'got EEXIST, and the wire does not say why'),
     ('wire', '.calls', r'^AGAIN rm .*\n', '', 'rm', 'got ENOENT, and the wire does not say why'),
     ('wire', '.calls', r'^(AGAIN mv .*) 2 yes', r'\1 13 unknown', 'mv', 'was answered with 13'),
     ('wire', '.calls', r'^(AGAIN excl .*) 0 yes', r'\1 17 half', 'excl', 'got "exists" for its own O_EXCL file'),
@@ -368,7 +506,9 @@ FAULTS = (
     ('burst', '.txt', r'^WROTE mv-2 4 4 1', 'WROTE mv-2 4 4 0', None, 'did not write after the kill'),
     ('burst', '.txt', r'^WROTE mv-2 4 4 1', 'WROTE mv-2 4 4 5', None, 'did not write after the kill'),
     ('burst', '.txt', r'^(WROTE mv-2 .*\n)', r'\1\1', None, 'is there twice'),
-    ('burst', '.txt', r'^WROTE mv-2 4 4', 'WROTE mv-2 5 5', None, '9 calls mv on the wire, and the writers made 10'),
+    ('burst', '.txt', r'^(MADE .* mv) 9', r'\1 10', None, '9 calls mv on the wire, and the writers made 10'),
+    ('burst', '.txt', r'^(MADE .*) mv 9', r'\1', None, '9 calls mv on the wire, and the writers made None'),
+    ('burst', '.txt', r'^READ ended yes', 'READ ended yes\nFIRST data EEXIST', 'excl', 'excl of data got EEXIST, and the wire does not say why'),
     ('burst', '.txt', r'^READ broken \S+', 'READ broken 5', None, 'at another time than that of the kill'),
     ('wire', '.calls', r'^(CALLS rm before) 6', r'\1 7', None, '7 calls rm on the wire'),
     ('wire', '.calls', r'^(AGAIN fsync .*\n)', r'\1\1', None, 'a call is there twice'),
@@ -497,6 +637,63 @@ class Writers(unittest.TestCase):
             rocky.audit(self.p, 'a')
         self.assertEqual({x.split(maxsplit=4)[4] for x in out.getvalue().splitlines()}, {'0 0 0'})
 
+    def two_bursts(self, *patches):
+        """What they said; between them the files are there that the second one removes."""
+        parts = []
+        for n in (1, 2):
+            logs = [Path(self.p.file('k2-%02d-%s' % (n, w), 'a', 'log')) for w in rocky.inside_writers()]
+            had = 1 + (n > 1) * rocky.STOCK
+
+            def connected(_, logs=logs, had=had):
+                return not all(p.exists() and p.read_text().count('\n') > had for p in logs)
+            with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()) as out:
+                for patch in (mock.patch.object(rocky, 'connected', connected), mock.patch.object(rocky, 'OPS', 10 ** 9), *patches):
+                    stack.enter_context(patch)
+                rocky.burst(self.p, str(n), 'a')
+            parts.append(inside.Burst(verdict.Part(verdict.Turn('k2-b%d' % n, 'rocky', 'burst', (n, 'a')), out.getvalue())))
+        return parts
+
+    def test_what_a_burst_made(self):
+        """Counted here once more from the logs: folders, first files, the files for the next kill, and each call."""
+        first, second = self.two_bursts()
+        stock = rocky.INSIDE['rm'] * rocky.STOCK
+        for n, burst, folders, had in ((1, first, 13 + 4, 0), (2, second, 9 + 4, stock)):
+            said = [x for w in rocky.inside_writers() for x in rocky.lines_of(self.p, n, 'a', w)]
+            want = {k: sum(x[0] == k for x in said) for k in inside.KINDS}
+            want['excl'] += rocky.INSIDE['sync'] + stock - had
+            want['mkdir'] += folders
+            self.assertEqual(burst.made, want)
+            self.assertEqual(list(inside.writers_ran(burst)), [])
+        for name in ('rm-1', 'rm-2', 'rm-3'):
+            all_ = rocky.entries(self.p, 2, 'a', name)
+            self.assertEqual([x[0] for x in all_[:rocky.STOCK + 1]], ['excl'] * rocky.STOCK + ['rm'])
+            self.assertEqual({x[2] for x in all_}, {'ok'})
+            self.assertEqual(rocky.audit_one(self.p, 2, 'a', name)[1:], (0, 0, 0))
+
+    def test_the_writer_whose_first_file_exists(self):
+        """It says so, goes on, and is read back; the wire's "half" explains it, and only O_EXCL is a FAIL for it."""
+        real = os.open
+
+        def by_half(path, flags, *more, **words):
+            fd = real(path, flags, *more, **words)
+            if str(path).endswith('k2-01/sync-1/data') and flags & os.O_EXCL:
+                os.close(fd)
+                raise FileExistsError(17, 'File exists')
+            return fd
+        burst, _ = self.two_bursts(mock.patch.object(rocky.os, 'open', by_half))
+        self.assertEqual((list(inside.writers_ran(burst)), burst.first), ([], [('excl', 'data', 'EEXIST')]))
+        self.assertEqual(rocky.audit_one(self.p, 1, 'a', 'sync-1')[1:], (0, 0, 0))
+        net = Net()
+        net.connect(990)
+        net.call(999.5, 1, 'excl', 'data')
+        net.packet(1000.01, False, 4)
+        net.connect(1003, (55, 66))
+        net.call(1003.1, 1, 'excl', 'data')
+        net.answer(1003.2, 1, 17)
+        said = list(inside.as_the_spec_says('excl', burst, inside.Wire('x', '\n'.join(net.told()))))
+        self.assertEqual(len(said), 1, said)
+        self.assertIn('without its verifier', said[0])
+
     def test_burst_without_a_kill_stops(self):
         with mock.patch.object(rocky, 'connected', lambda _: True), mock.patch.object(rocky, 'OPS', 3), self.assertRaisesRegex(rocky.Stop, 'no kill came'):
             rocky.burst(self.p, '1', 'a')
@@ -568,6 +765,35 @@ class Capturing(unittest.TestCase):
         self.assertEqual(self.script('do', RUN, 'k2-007-wire', 'wire', 'a'), 0, self.said)
         self.assertIn('READ dropped 3\n', self.said)
         self.assertEqual(self.signals(), ['-INT 4100009'])
+
+    def test_the_count_comes_later_than_the_end_of_tcpdump(self):
+        """r3: daemon(8) wrote tcpdump's last words after tcpdump was gone, and the turn had no number."""
+        d = self.armed()
+        (d / 'killed-a').write_text('0 0\n')
+        dump = d / 'log/k2-004-arm.dump'
+        dump.write_text('tcpdump: listening on em1\n')
+        sleep = 'grep -q INT %s 2>/dev/null && echo "7 packets dropped by kernel" >>%s; :' % (self.sent, dump)
+        self.assertEqual(self.script('do', RUN, 'k2-007-wire', 'wire', 'a', sleep=sleep), 0, self.said)
+        self.assertIn('READ dropped 7\n', self.said)
+        self.assertEqual(self.script('dropped', RUN, 'k2-004-arm'), 0, self.said)
+        self.assertEqual(self.said, '7\n')
+
+    def test_tcpdump_that_never_says_what_was_dropped(self):
+        d, clock = self.armed(), self.t / 'clock'
+        (d / 'log/k2-004-arm.dump').write_text('tcpdump: listening on em1\n')
+        date = 'echo x >>%s; echo $((1000 + 20 * $(wc -l <%s)))' % (clock, clock)
+        self.assertEqual(self.script('do', RUN, 'k2-007-wire', 'wire', 'a', date=date), 1, self.said)
+        self.assertIn('RESULT STOP k2-007-wire: tcpdump does not say what was dropped', self.said)
+
+    def test_down_wants_a_daemon_or_a_refusal(self):
+        """The state before the last does not count, and one that is starting is neither."""
+        for last in ('{"supervisor":"starting","x":1,"pid":4100003}', '{"supervisor":"unanswered","reason":"x"}'):
+            shutil.rmtree(self.t / 'var/tmp', ignore_errors=True)
+            d = self.armed()
+            (d / 'log/state-a.log').write_text('{"supervisor":"refusing","reason":"x"}\n%s\n' % last)
+            self.assertEqual(self.script('do', RUN, 'x-down', 'down', 'a'), 1, self.said)
+            self.assertIn('the daemon is not there', self.said)
+            self.assertEqual(self.signals(), ['-INT 4100009'], 'only the capture ends with a turn that stops')
 
     def test_only_its_own_tcpdump(self):
         for line in ('tcpdump -i em1 -n -s 0 -U --immediate-mode -w /var/tmp/other/log/k2-004-arm.pcap', '/usr/sbin/sshd'):

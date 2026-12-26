@@ -1,11 +1,11 @@
 """Attacks of the review of 8m5 (K2, kills that land inside a call) on ff6c6e8e.
 
-A test with expectedFailure shows an open finding of docs/reviews/20261226-8m5-kill-inside.md; its name begins with
-the finding. Once that is cured it is an "unexpected success": then the decorator goes. The others are attacks that failed.
+A test whose name begins with c1 to c4 showed that finding of docs/reviews/20261226-8m5-kill-inside.md; all are cured,
+so it passes now. The others are attacks that failed.
 
     python3 -B -m unittest discover -s tools/lab -p 'test_review_8m5.py' -v
 """
-from unittest import expectedFailure, mock
+from unittest import mock
 import contextlib
 import io
 import os
@@ -39,7 +39,6 @@ def queue(*kinds):
 
 
 class Counting(unittest.TestCase):
-    @expectedFailure
     def test_c1_fsync_passes_although_the_server_never_began_one(self):
         """At every kill the server worked on a mkdir; the WRITEs behind it waited in the socket, unread."""
         wires = [told_of(queue('mkdir', 'fsync', 'fsync'))] * inside.KILLS
@@ -51,7 +50,6 @@ class Counting(unittest.TestCase):
         for kind in ('rm', 'mv'):
             self.assertEqual(inside.verdict_of(kind, wires, [])[0], 'NOT SHOWN')
 
-    @expectedFailure
     def test_c3_a_connection_that_was_lost_before_the_kill(self):
         """The call was sent again and answered before the kill: it is no call of this kill."""
         net = Net()
@@ -64,7 +62,6 @@ class Counting(unittest.TestCase):
         net.packet(1000.01, False, 4)
         self.assertEqual(told_of(net).inside('mkdir'), [])
 
-    @expectedFailure
     def test_c3_the_last_answer_is_missing_in_the_capture(self):
         """The FIN's sequence number says that the server had sent more than is there; no stream is called unread."""
         net = Net()
@@ -76,7 +73,6 @@ class Counting(unittest.TestCase):
         net.packet(1000.01, False, 17)
         self.assertEqual(int(told_of(net).read['unread']), 1)
 
-    @expectedFailure
     def test_c3_folders_are_no_kill_under_mkdir(self):
         """Every burst makes its 13 folders first, so "kills under it" is all kills, also if no writer had begun."""
         net = Net()
@@ -122,7 +118,6 @@ class Counting(unittest.TestCase):
 
 
 class Bursts(unittest.TestCase):
-    @expectedFailure
     def test_c4_exists_for_the_file_of_the_fsync_writer(self):
         """The known gap of O_EXCL can hit this file too. The writer dies of it, and then all of K2 is a FAIL."""
         p, real = author.Folder(self), os.open
@@ -142,7 +137,6 @@ class Bursts(unittest.TestCase):
         part = verdict.Part(verdict.Turn('k2-004-burst', 'rocky', 'burst', (1, 'a')), out.getvalue())
         self.assertEqual(list(inside.writers_ran(inside.Burst(part))), [])
 
-    @expectedFailure
     def test_c2_a_start_that_takes_too_long_takes_the_verdict_of_all_kills_before(self):
         """The 31st SIGHUP finds no daemon within the limit: 30 kills were good, 20 are asked for, and no kind has a word."""
         label = [t.label for t in verdict.plan(['k2']) if t.action == 'arm'][30]
@@ -184,7 +178,6 @@ class Script(author.Capturing):
         self.assertIn('something is left in the jail', self.said)
         self.assertEqual(self.signals(), ['-INT 4100009'])
 
-    @expectedFailure
     def test_c2_down_while_the_export_refuses(self):
         """No start fits into the limit any more: SIGHUP never helps, the supervisor lives and refuses, and "down" wants a daemon."""
         d = self.armed()

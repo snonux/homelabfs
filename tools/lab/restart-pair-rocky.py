@@ -64,6 +64,7 @@ KINDS = {
 }
 INSIDE = {'sync': 2, 'excl': 2, 'mkdir': 2, 'rm': 3, 'mv': 3}  # K2: so many writers of each kind at every kill
 SIZE = 512    # K2: a record of "sync"
+STOCK = 6     # K2: so many files a writer of rm finds, made after the kill before: else it mostly waits in its own CREATE
 OPS = 400     # K2: a writer that sees no kill ends after so many: each start reads all that was ever done
 FINISH_S, CALL_S = 300, 120
 AFTER = 3  # so many calls a writer begins after it was asked to stop
@@ -439,12 +440,15 @@ def content(p, n, v, name):
 
 class Inside:
     """One writer of kill n, in a directory of its own. Each call has a name of its own, which is on the wire too, and
-    a line in the log on Rocky's own disk: KIND NAME, when it began, how long it took, what came, the inode."""
+    a line in the log on Rocky's own disk: KIND NAME, when it began, how long it took, what came, the inode. The first
+    file of a writer with fsync has no name of its own; its line begins with "first", and it is no call of the writer."""
 
     def __init__(self, p, n, v, writer, broken):
         self.p, self.n, self.v, self.writer, self.broken = p, n, v, writer, broken
         self.dir = '%s/k2-%02d/%s' % (p.mnt(v), n, writer)
-        self.log = open(p.file('k2-%02d-%s' % (n, writer), v, 'log'), 'x', buffering=1)
+        path, self.fd = p.file('k2-%02d-%s' % (n, writer), v, 'log'), None
+        self.stock = len(entries(p, n, v, writer)) if os.path.exists(path) else 0
+        self.log = open(path, 'a' if self.stock else 'x', buffering=1)
 
     def name(self, i):
         return '%s-%06d' % (self.writer, i)
@@ -463,6 +467,9 @@ class Inside:
                 inode = name_of(e)
         self.log.write('%s %s %.6f %.6f %s %s %d\n' % (kind, name, begun, took, said, inode, after))
 
+    def first(self):
+        self.fd = os.open(self.dir + '/data', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+
     def make(self, i):
         path = self.dir + '/' + self.name(i)
         self.note('excl', self.name(i), lambda: os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)), path)
@@ -476,7 +483,8 @@ class Inside:
         elif kind == 'mv':
             self.note('mv', name, lambda: os.rename(path, self.dir + '/' + self.name(i + 1)), self.dir + '/' + self.name(i + 1))
         else:
-            self.make(i)
+            if i >= self.stock:
+                self.make(i)
             if kind == 'rm':
                 self.note('rm', name, lambda: os.unlink(path))
 
@@ -493,7 +501,10 @@ class Inside:
     def rounds(self):
         kind = self.writer.split('-')[0]
         if kind == 'sync':
-            self.fd = os.open(self.dir + '/data', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            self.note('first', 'data', self.first)
+            if self.fd is None:  # "exists": it is this writer's own all the same. What that means is for the judge
+                self.again = open(self.dir + '/data', 'wb', buffering=0)
+                self.fd = self.again.fileno()
         if kind == 'mv':
             self.make(0)
         for i in range(OPS):
@@ -504,7 +515,11 @@ class Inside:
 
 
 def entries(p, n, v, writer):
-    """[(kind, name, what came, inode, whether it began after the kill)] of a writer's log."""
+    """[(kind, name, what came, inode, whether it began after the kill)] of a writer's log, without its first file."""
+    return [x for x in lines_of(p, n, v, writer) if x[0] != 'first']
+
+
+def lines_of(p, n, v, writer):
     with open(p.file('k2-%02d-%s' % (n, writer), v, 'log')) as f:
         return [(x[0], x[1], x[4], x[5], x[6] == '1') for x in map(str.split, f)]
 
@@ -529,11 +544,40 @@ def start_writers(p, n, v, broken):
     return pids
 
 
+def folders(p, n, v, writers):
+    """How many it made: of kill n, those that are not there yet."""
+    want = ['%s/k2-%02d' % (p.mnt(v), n), *('%s/k2-%02d/%s' % (p.mnt(v), n, w) for w in writers)]
+    new = [path for path in want if not os.path.isdir(path)]
+    for path in new:
+        os.mkdir(path)
+    return len(new)
+
+
+def stock(p, n, v):
+    """Files that the writers of rm find at kill n: made while no kill comes, in their own folders and logs."""
+    writers = [w for w in inside_writers() if w.startswith('rm-')]
+    new = folders(p, n, v, writers)
+    for writer in writers:
+        one = Inside(p, n, v, writer, b'\0')
+        with one.log:
+            for i in range(STOCK):
+                one.make(i)
+    return new, len(writers) * STOCK
+
+
+def made(p, n, v, had, new):
+    """Every call of this turn, by its kind, for the comparison with the wire. had: the lines that were there before."""
+    count = {'fsync': 0, 'excl': 0, 'mkdir': new, 'rm': 0, 'mv': 0}
+    for writer in inside_writers():
+        for kind, *_ in lines_of(p, n, v, writer)[had.get(writer, 0):]:
+            count['excl' if kind == 'first' else kind] += 1
+    return count
+
+
 def burst(p, n, v):
     n = int(n)
-    os.mkdir('%s/k2-%02d' % (p.mnt(v), n))
-    for writer in inside_writers():
-        os.mkdir('%s/k2-%02d/%s' % (p.mnt(v), n, writer))
+    had = {w: len(entries(p, n, v, w)) for w in inside_writers() if os.path.exists(p.file('k2-%02d-%s' % (n, w), v, 'log'))}
+    new = folders(p, n, v, inside_writers())
     if not connected(v):
         raise Stop('no connection to the server is seen')
     broken = mmap.mmap(-1, 1)  # shared with the writers: 1 once the connection was lost
@@ -555,10 +599,17 @@ def burst(p, n, v):
     say('READ ended', 'no' if bad else 'yes')
     for writer in inside_writers():
         all_ = entries(p, n, v, writer)
+        for kind, name, said, *_ in lines_of(p, n, v, writer):
+            if kind == 'first' and said != 'ok':
+                say('FIRST', name, said)
         say('WROTE %s %d %d %d' % (writer, len(all_), sum(x[2] == 'ok' for x in all_), sum(x[4] for x in all_)))
         for kind, name, said, _, _ in all_:
             if said != 'ok':
                 say('ODD', kind, name, said)
+    count = made(p, n, v, had, new)
+    more, files = stock(p, n + 1, v)
+    count['mkdir'], count['excl'] = count['mkdir'] + more, count['excl'] + files
+    say('MADE', *('%s %d' % x for x in count.items()))
 
 
 def listing(path):
