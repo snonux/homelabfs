@@ -248,6 +248,12 @@ look_judge() {
 	# ALIVE no is also what the tool says when its own ps gave no answer (S3):
 	# it needs a second reading, and beside a watcher's status that says in
 	# writing that ps gave no answer it is not believed at all (U1).
+	# ALIVE unknown is the tool's word for a ps that gave no answer (review
+	# vk5, A5): nothing was read, so it is read again, as every silence.
+	if grep -q '^ALIVE unknown' "$d"; then
+		KIND=unread WHY="whether the daemon lives was not read on f3 ($(grep '^ALIVE ' "$d")): read again"
+		return 0
+	fi
 	if grep -qx 'ALIVE no' "$d"; then
 		if grep -Eq "$PS_UNREAD" "$w"; then
 			KIND=unread WHY="a ps on f3 gave no answer ($(grep -E "$PS_UNREAD" "$w" | paste -sd';' -)): its ALIVE no is not believed"
