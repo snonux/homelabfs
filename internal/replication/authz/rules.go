@@ -159,6 +159,12 @@ func (v view) controlRoles(payload any) error {
 		return v.snapshotPair(v.sender, v.receiver)
 	case record.SnapshotAnswer:
 		return v.snapshotPair(v.receiver, v.sender)
+	}
+	return v.placementOrTransaction(payload)
+}
+
+func (v view) placementOrTransaction(payload any) error {
+	switch payload.(type) {
 	case record.PlacementSummary:
 		if !v.placement && !v.incoming {
 			return fmt.Errorf("placement summaries not admitted on this lifetime")

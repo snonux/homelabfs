@@ -59,6 +59,9 @@ destination and session; any mismatch fails before dispatch.
 | 12 `SnapshotAsk` | `Nonce uuid` (valid); `Op u8 enum=1:4` (FETCH=1, STORE=2, DECIDE=3, DECIDE_RELEASE=4); `Index u64` (FETCH: item number; STORE: how many items B must hold); `Item u8 max=3` (RECORD=1: an exact kind 24–26 frame, DECISION=2: `Epoch u64 min=1; Authority Hash; End SnapshotBarrier` with a terminal phase, RELEASE_DECISION=3: `Epoch u64 min=1; Authority Hash; Release BackupRelease`; STORE only); `Body bytes max=983040` (STORE; DECIDE: a DECISION; DECIDE_RELEASE: a RELEASE_DECISION). A to B, tasks bb5 and ab5 ([Backup policy](../Backup-policy.md#records-in-as-stream-and-on-b-bb5)) |
 | 13 `SnapshotAnswer` | `Nonce uuid` (the ask's); `State u8 enum=1:4` (OK=1, END=2: no such item, BUSY=3: not done, for any reason, LOST=4: B's book lacks records that B's streams let go; only a STORE was done, and B confirms nothing); `Count u64` (items B holds or was told of); `Item u8 max=3` and `Body bytes max=983040` (the fetched item). B to A |
 | 14 `EarlierDataChecked` | `Rule u8 min=1 max=1`. A node to A, after its READY: before it installed the header's authority it read its own journal root, and found nothing of the authority's volumes that is of another authority. Rule 1 is the scan of task 9d5, slice 6a ([design](../../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)). A node that did not look sends nothing, and A counts it as not checked |
+| 15 `BarrierRequest` | `Operation uuid`, `Origin OriginStream`, `Scope u8 enum=1:4` (file, data, directory or volume). O to A |
+| 16 `BarrierCut` | `Operation uuid`, `Body NormalBarrier` (kind 8 payload). A to O |
+| 17 `BarrierDone` | `Operation uuid`, `Barrier *NormalRef`, `Code u16 max=20` (fsapi result). A to O |
 
 The per-kind field rules:
 
@@ -68,11 +71,25 @@ The per-kind field rules:
   exist after an unknown crash.
 - `NormalFrontier` progress reports stay observations; they never stand in for
   `Durable`.
+- Client barriers (9d5) require both peers to enable them, a READY session,
+  a remote O with ORIGIN and A with both SEQUENCER and MEMORY. The three
+  controls use Live. Older builds refuse these controls. The request names
+  the sender's stream in the installed authority.
+- Each scope covers all volumes at one selected cut of the installed
+  sequencer. Kind 16 carries that authority, O's stream and A as recipient.
+  Its result fields are zero or empty. The certificate and sources name
+  installed histories. Each source names its last frame's creator as holder.
+  The same rules apply to the live kind 8 DATA that O sends A, where
+  the body must also name the frame's exact stream. O sends the matching
+  `Durable` on Control. The historical kind 8 encoding is unchanged.
+- Success names O's kind 8 frame, except that an empty cut succeeds with
+  no frame. A refusal has a nonzero code and no frame. O checks the
+  operation and the ref against its own pending barrier.
 
 **Encoding details fixed by R02** (narrowest canonical choice where the table
 left one open; decided 2026-12-12 under the owner's delegation, the owner may
 override). The header is 128 bytes and the kind tags are 1–10 in table order (z45 added
-tag 11 `FormationVote` after them, bb5 tags 12 and 13, 9d5 tag 14; tags 1–10 and their bytes are unchanged).
+tag 11 `FormationVote` after them, bb5 tags 12 and 13, 9d5 tags 14–17; tags 1–10 and their bytes are unchanged).
 
 - `ControlHeader`: `Sender.Node` differs from `Receiver.Node`.
 - `SessionManifest`: `Capability` is exactly a runtime descriptor (`features`
