@@ -98,8 +98,11 @@ assume the default": the safest default, smallest scope, feature deferred):
 
 Everything else fails closed: unknown operations and document classes, a read
 on A itself (A reads locally), another mount, a handle, a required source cut,
-and a READDIR whose directory revision or generation does not match. A listing
-carries each entry's kind and revision and continues past A's page of 1024.
+and a READDIR whose directory revision or serving generation changes. The
+adapter asks for a page with bit 63 of the cookie set. It lists each entry's
+kind and revision, continuing past A's page of 1024 until it fills the caller's
+limit or reaches EOF. It discards the whole result on a refusal or a change
+of serving generation or directory revision between replies.
 
 ### Daemon wiring (R11, first slice)
 

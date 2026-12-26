@@ -93,7 +93,11 @@ func TestClientReaddir(t *testing.T) {
 	page := listedDir(t, c, roleC, root, want)
 	listedDir(t, c, roleB, root, want)
 	listedDir(t, c, roleC, dir, []fsapi.DirEntry{entryOf(c, roleC, dir, "inside", fsapi.Regular)})
+	checkDirectoryPages(t, c, root, page)
+}
 
+func checkDirectoryPages(t *testing.T, c *clientWorld, root fsapi.ObjectID, page fsapi.Result) {
+	t.Helper()
 	var got []string
 	after, revision, gen := "", uint64(0), page.Generation
 	for {
@@ -166,16 +170,7 @@ func TestClientReaddirRefusals(t *testing.T) {
 		{"readdir on another volume", fsapi.Cred{}, readdirOf(foreign, 1), fsapi.Unsupported},
 		{"readdir by handle", fsapi.Cred{}, fsapi.Command{Operation: fsapi.Readdir, Object: root, Handle: 1, Limit: 1}, fsapi.Unsupported},
 	} {
-		before := c.net.requestsSent()
-		if got := c.callsAs(roleC, x.cred, x.command).Code; got != x.want {
-			t.Errorf("%s: %v, want %v", x.what, got, x.want)
-		}
-		if c.net.requestsSent() != before {
-			t.Errorf("%s: a mutation was sent", x.what)
-		}
-		if !c.quiescent() {
-			t.Fatalf("%s: A holds it", x.what)
-		}
+		checkDirectoryRefusal(t, c, x.what, x.cred, x.command, x.want)
 	}
 	if r := c.callsAs(roleA, fsapi.Cred{}, readdirOf(root, 1)); r.Code != fsapi.Unsupported {
 		t.Fatalf("readdir on A: %v", r.Code)
@@ -183,5 +178,19 @@ func TestClientReaddirRefusals(t *testing.T) {
 	c.net.settle()
 	if n := c.published(); n != slots {
 		t.Fatalf("slot %d, not %d", n, slots)
+	}
+}
+
+func checkDirectoryRefusal(t *testing.T, c *clientWorld, what string, cred fsapi.Cred, command fsapi.Command, want fsapi.Errno) {
+	t.Helper()
+	before := c.net.requestsSent()
+	if got := c.callsAs(roleC, cred, command).Code; got != want {
+		t.Errorf("%s: %v, want %v", what, got, want)
+	}
+	if c.net.requestsSent() != before {
+		t.Errorf("%s: a mutation was sent", what)
+	}
+	if !c.quiescent() {
+		t.Fatalf("%s: A holds it", what)
 	}
 }

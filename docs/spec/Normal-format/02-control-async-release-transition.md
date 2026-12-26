@@ -54,7 +54,7 @@ destination and session; any mismatch fails before dispatch.
 | 7 `Durable` | `Stream OriginStream`; `Through u64 min=1`; `Last NormalRef` (exact ref at `Through`). Sent only after the sync completes; nondecreasing per stream and session |
 | 8 `Published` | `Grant NormalRef`; `Selected SelectedRef`; `Result NormalRef` (the result that M retained at RESULT_ACCEPT); `Visible SelectedRef` (no older than `Selected`); `Generation u64 min=1` |
 | 9 `ReadRequest` | `Read uuid` (fresh per observation, not a correlation ID); `Volume, View uuid`; `Credentials Credentials`; `Kind u16 enum=1:6` (LOOKUP, GETATTR, READDIR, READ, ACCESS, READLINK); `Object ObjectID`; `Name *string` (`name` rule, LOOKUP only); `Offset u64`; `Length u32 max=1048576`; `Cookie u64`; `Mask u8 max=7`; `AtLeast *SelectedRef` |
-| 10 `ReadReply` | `Read uuid`; `Cut SelectedRef`; `Generation u64 min=1`; `Code u16 max=15`; `Object *ObjectID`; `Attr *Metadata`; `Entries []ReadEntry` (max 1024, sorted by `Cookie`; `ReadEntry = Name string name, Object ObjectID, EntryRevision u64 min=1, Kind u8 enum=1:3, Cookie u64`); `Data bytes max=1048576`; `EOF bool` |
+| 10 `ReadReply` | `Read uuid`; `Cut SelectedRef`; `Generation u64 min=1`; `Code u16 max=15`; `Object *ObjectID`; `Attr *Metadata`; `Entries []ReadEntry` (max 1024, sorted by `Cookie`; `ReadEntry = Name string name, Object ObjectID, EntryRevision u64 min=1, Cookie u64`); `Data bytes max=1048576`; `EOF bool` |
 | 11 `FormationVote` | `Formation uuid` (valid); `Manifest Hash` (SHA-256 of the formation manifest's JSON, nonzero); `Phase u8 min=1 max=2` (PREPARED=1: a member other than A to A; COMMITTED=2: A to a member). Added by task z45 (W1); its origin is the header's `Sender`, which the transport binds to the authenticated session; it names no member ([Replication protocol](../Replication-protocol.md#authenticated-formation-w1-z45)) |
 | 12 `SnapshotAsk` | `Nonce uuid` (valid); `Op u8 enum=1:4` (FETCH=1, STORE=2, DECIDE=3, DECIDE_RELEASE=4); `Index u64` (FETCH: item number; STORE: how many items B must hold); `Item u8 max=3` (RECORD=1: an exact kind 24–26 frame, DECISION=2: `Epoch u64 min=1; Authority Hash; End SnapshotBarrier` with a terminal phase, RELEASE_DECISION=3: `Epoch u64 min=1; Authority Hash; Release BackupRelease`; STORE only); `Body bytes max=983040` (STORE; DECIDE: a DECISION; DECIDE_RELEASE: a RELEASE_DECISION). A to B, tasks bb5 and ab5 ([Backup policy](../Backup-policy.md#records-in-as-stream-and-on-b-bb5)) |
 | 13 `SnapshotAnswer` | `Nonce uuid` (the ask's); `State u8 enum=1:4` (OK=1, END=2: no such item, BUSY=3: not done, for any reason, LOST=4: B's book lacks records that B's streams let go; only a STORE was done, and B confirms nothing); `Count u64` (items B holds or was told of); `Item u8 max=3` and `Body bytes max=983040` (the fetched item). B to A |
@@ -109,9 +109,17 @@ tag 11 `FormationVote` after them, bb5 tags 12 and 13, 9d5 tag 14; tags 1–10 a
   `EOF` empty. `Entries` cookies strictly increase. The reply carries no read
   kind, so `CheckReadReply(request, reply)` checks the rest against the exact
   request: the same `Read`, opposite headers, `Cut` no older than `AtLeast`, and
-  on success LOOKUP `Object`+`Attr`; GETATTR `Attr`; READDIR `Attr` of the
-  directory and `Entries`/`EOF` with every cookie after the request cookie; READ `Data` no longer than
-  `Length` and `EOF`; ACCESS nothing; READLINK nonempty `Data`.
+  on success LOOKUP returns `Object` and `Attr`, GETATTR returns `Attr`,
+  READ returns at most `Length` bytes of `Data` and `EOF`, ACCESS returns
+  nothing and READLINK returns nonempty `Data`.
+- Ordinary READDIR returns `Entries` and `EOF` with every cookie after the
+  request cookie. Setting bit 63 of the READDIR cookie explicitly requests
+  a page with directory `Attr`. The low 63 bits count names already passed
+  in raw name order, starting at zero. Each entry increments the cookie by
+  one, preserving bit 63. Only the last page may be empty. `Data` carries
+  the serving generation (16 UUID bytes) followed by one byte per entry in
+  order (regular 1, directory 2, symlink 3). The layout of tags 9 and 10
+  stays unchanged. Earlier servers refuse nonzero cookies with `Unsupported`.
 
 These checks are representation only. They prove no installed authority, no
 authenticated session, no READY state and no sync.

@@ -10,7 +10,7 @@
 > what is still open); Refusals; Defaults taken. This summary is not normative; the text below, and above it the quoted
 > specs, decide.
 
-2026-12-24. **Slices 1, 2a, 6a, 6b and 2b are built**, off by default, and have run on loopback
+2026-12-26. **Slices 1, 2a, 6a, 6b and 2b are built**, off by default, and have run on loopback
 only; the other slices are design. "Today" below means main before slice 1, and from
 "What is lost when" on the state with 6a; "Who does each step today" is of
 2026-12-24, and "key" there is `all_origin_client_io`.
@@ -590,8 +590,8 @@ published stops with `Busy` in its exit: its view still holds claims.
 - Slice 1 leaves out O = A: A's node refuses client calls by name.
 - One mutation at a time per node; more wait in a bounded queue, then `Busy`. Each WRITE is checked against the file's mode: there is no handle.
 - UNLINK, RMDIR, RENAME (`tg5`): O asks again only if a name has another object by then, at most 8 times, then `Unavailable`. An object without a name is still read and written by its ID and **keeps its space**: nobody tells A who has it open (slice 5). A TRUNCATE to 0 first frees its bytes, not its record of almost 1 KiB; a removed name keeps its trace too. So 29 saves by rename of a 1 KiB file fill 64 KiB for good. One call can take 8 times the waits below. A repeat after `IO` is a new operation: it can hit a new object of that name (open item 2). Others' links shrink a file's largest WRITE ([proposal](Core-client-ledger.md#proposal-other-users-links-shrink-a-files-largest-write-tg5-finding-1)).
-- READDIR lists kind and revision of every entry and continues past one page while the directory revision holds. Handles, `Sync`, locks, an append, a CREATE that is not exclusive, SETATTR with "now", times in a TRUNCATE and objects of another volume answer `Unsupported` before anything is sent, never a false success.
-- A read waits at most 5 s for A. A write waits at most about 5.5 s behind another node's
+- READDIR lists kind and revision of every entry and continues past one page while the directory revision and serving generation hold. Handles, `Sync`, locks, an append, a CREATE that is not exclusive, SETATTR with "now", times in a TRUNCATE and objects of another volume answer `Unsupported` before anything is sent, never a false success.
+- A read waits at most 5 s for A across all its pages. A write waits at most about 5.5 s behind another node's
   slot, or 10.5 s if A's grant to that node hangs (above); beyond that it has no time limit, and its session's end ends it.
 - `slotHolderWait` and `clientDrainWait` are constants, not keys: 5 s each.
 - 6a acts only with this key: without it a new authority over old journals goes on as before.

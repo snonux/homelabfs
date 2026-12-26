@@ -591,6 +591,33 @@ func TestReaddirRefusesMoreThanOnePage(t *testing.T) {
 	}
 }
 
+func TestReaddirStopsAtCancellationOrGenerationChange(t *testing.T) {
+	for _, stop := range []bool{false, true} {
+		a, h := newAdapter(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		h.reads.answer = func(q record.ReadRequest, p *record.ReadReply) {
+			p.Attr, p.Data = dirMeta(), directoryData(1)
+			e := record.ReadEntry{Name: "a", Object: file, EntryRevision: 1, Cookie: q.Cookie + 1}
+			if q.Cookie != record.DirectoryPageFlag {
+				e.Name, p.EOF = "b", true
+				p.Data[0] ^= 1
+			} else if stop {
+				cancel()
+			}
+			p.Entries = []record.ReadEntry{e}
+		}
+		got, err := a.Dispatch(ctx, reader, fsapi.Command{Operation: fsapi.Readdir, Mount: volume, Object: file, Limit: 2})
+		cancel()
+		want, calls := fsapi.Stale, 2
+		if stop {
+			want, calls = fsapi.Unavailable, 1
+		}
+		if !errors.Is(err, want) || len(got.Entries) != 0 || len(h.reads.requests) != calls {
+			t.Fatalf("cancel %t: %+v, %v in %d calls", stop, got, err, len(h.reads.requests))
+		}
+	}
+}
+
 func TestShortReadCountsReturnedBytes(t *testing.T) {
 	a, h := newAdapter(t)
 	h.reads.answer = func(_ record.ReadRequest, p *record.ReadReply) { p.Data, p.EOF = []byte("he"), true }
