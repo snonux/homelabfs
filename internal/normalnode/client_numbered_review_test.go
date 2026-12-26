@@ -144,7 +144,7 @@ func TestReviewNumberedRejectBeforeDispatch(t *testing.T) {
 	for _, q := range []fsapi.Command{
 		{Operation: fsapi.Getattr, Mount: root.Home, Object: root},
 		{Operation: fsapi.Unlink, Mount: root.Home, Parent: root, Name: "never"},
-		{Operation: fsapi.Sync, Mount: root.Home},
+		{Operation: fsapi.Sync, Mount: root.Home, Object: root, Durability: fsapi.DirectoryDurability},
 	} {
 		r := fsapi.NewRequest(fsapi.Cred{})
 		if err := c.DispatchNumbered(t.Context(), r, id, q); !errors.Is(err, fsapi.Unsupported) || completed(r) {
@@ -153,5 +153,30 @@ func TestReviewNumberedRejectBeforeDispatch(t *testing.T) {
 	}
 	if w.code(reviewNumbered(t, w)(1, numberedCreate(w, "first"))) != fsapi.OK || w.net.requestsSent() != 1 {
 		t.Fatal("refusal took a number or sent a request")
+	}
+}
+
+// Reinstallation drops the old origin with an outstanding grant. Neither
+// an already queued replay nor the next number may use the new origin.
+func TestReviewNumberedQueuedAcrossInstall(t *testing.T) {
+	w := newClientWorldWith(t, 3985, ClientOptions{Numbered: true})
+	try := reviewNumbered(t, w)
+	q := numberedCreate(w, "pending")
+	held, _ := w.keepGrant(roleC)
+	pending := try(1, q)
+	select {
+	case <-held:
+	case <-time.After(gcWait):
+		t.Fatal("no grant")
+	}
+	replay, next := try(1, q), try(2, q)
+	if err := w.clients[roleC].repl.Install(w.authority); err != nil {
+		t.Fatal(err)
+	}
+	if code := w.code(pending); code != fsapi.IO {
+		t.Fatalf("pending grant: %v", code)
+	}
+	if w.code(replay) != fsapi.Stale || w.code(next) != fsapi.Stale || w.net.requestsSent() != 1 {
+		t.Fatalf("replay %v next %v requests %d", w.code(replay), w.code(next), w.net.requestsSent())
 	}
 }
