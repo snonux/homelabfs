@@ -22,7 +22,9 @@ It needs the NFS keys with [`nfs_csi`](Configuration.md#nfs-csi) and the directo
 It runs `nfs-serve` with the same configuration as its child. When that process is
 gone, for whatever reason, or was never able to start, the supervisor itself answers on
 the same address and port like `nfs-serve --refuse-all`: every volume call gets
-`NFS3ERR_IO`. With [`views`](Configuration.md#nfs-csi) it answers on every view's port. That is the dead-man's rule of the
+`NFS3ERR_IO`. With [`nfs_views`](CSI-views.md#several-views-in-one-daemon) the main file
+names every port to answer on. Keep their mapping until unstage and a supervisor stop.
+That is the dead-man's rule of the
 [NFS7 window plan, §5.3](../lab/NFS7-window-plan.md#5-665s-guard-adapted-to-hard-mounts-on-rocky).
 
 | Event | Result |
@@ -30,9 +32,9 @@ the same address and port like `nfs-serve --refuse-all`: every volume call gets
 | The daemon exits or is killed, also cleanly but unasked | Refuse-all at once. It is **not** restarted by itself, but for [one case](#one-restart-after-a-kill) that is off by default |
 | The daemon does not start, the volume cannot be opened, or a parent directory is missing (a pool that is not mounted) | Refuse-all |
 | The `nfs_csi` file or its directory is missing or broken | Refuse-all: the main file names the address and client. No daemon can be started and a stop is refused until SIGHUP finds it repaired |
-| `view`, `read_only` or `views` is not the recorded stage's | Refuse-all, with a reason that names the key; no daemon is started. The node can still [unstage](CSI-views.md#read-only-views). Restore the key and send SIGHUP, also if this supervisor was started with the wrong one |
+| `view`, `read_only` or `nfs_views` disagrees with a recorded stage | Refuse-all. The node can still [unstage](CSI-views.md#read-only-views). Restore the kind and send SIGHUP. A change to the supervised list of names or ports requires unstage and a supervisor stop |
 | The main file is missing, broken, not readable within 10 s or names no export, or another supervisor runs | Exit status 1; nothing answers. Repair it, or run `nfs-serve --refuse-all` with a file that names the export |
-| The daemon is not ready in time, or its ready line names another export, records directory or `read_only` | It is ended and reaped, then refuse-all. After another directory a stop is refused, since a stage may be recorded there, until a daemon with the supervised one serves |
+| The daemon is not ready in time, or its ready line names another export, records directory, `read_only` or view list | It is ended and reaped, then refuse-all. After another directory a stop is refused, since a stage may be recorded there, until a daemon with the supervised one serves |
 | SIGHUP while refusing | The checks below. If one fails, refuse-all goes on without a pause; else the daemon is started. **First [look at the claim](CSI-records.md#lost-claim-answers)**, as below |
 | SIGHUP while the daemon serves | The checks come first; if one fails, that is logged and the daemon goes on. Else a planned restart: SIGTERM, the checks again, a new daemon. The guest waits and gets no `NFS3ERR_IO`. If the old one does not end cleanly, or the configuration became bad meanwhile: refuse-all. **First [look at the claim](CSI-records.md#lost-claim-answers)**, as below |
 | SIGTERM or SIGINT | Refused while any stage is recorded, in whatever state, or the records cannot be read. Else it ends the daemon, looks again, and exits 0. A stage that was recorded meanwhile brings the daemon back |

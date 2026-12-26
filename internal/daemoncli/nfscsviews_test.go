@@ -14,11 +14,11 @@ import (
 	"git.buetow.org/homelabfs/internal/csirecord"
 )
 
-// putViews writes extra whole-volume views into the nfs_csi file. The primary
+// putViews writes extra whole-volume views into the daemon config. The primary
 // view stays view and read_only on nfs_listen.
 func (r *csiRig) putViews(views []map[string]any) {
 	r.t.Helper()
-	raw, err := os.ReadFile(r.c.NFSCSI)
+	raw, err := os.ReadFile(r.config)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -26,12 +26,12 @@ func (r *csiRig) putViews(views []map[string]any) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		r.t.Fatal(err)
 	}
-	m["views"] = views
+	m["nfs_views"] = views
 	out, err := json.Marshal(m)
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	if err := os.WriteFile(r.c.NFSCSI, out, 0o600); err != nil {
+	if err := os.WriteFile(r.config, out, 0o600); err != nil {
 		r.t.Fatal(err)
 	}
 }
@@ -81,7 +81,7 @@ func mkdirAt(t *testing.T, addr, name string) uint32 {
 	return binary.BigEndian.Uint32(body)
 }
 
-// TestCSISeveralViews: two configured whole-volume views, off unless views is set.
+// TestCSISeveralViews: two configured whole-volume views, off unless nfs_views is set.
 // Each has its own listener and enforcement. Only one stage of the volume exists.
 // A restart serves the recorded view on its own port.
 func TestCSISeveralViews(t *testing.T) {
@@ -114,12 +114,21 @@ func TestCSISeveralViews(t *testing.T) {
 		t.Fatalf("reader while the writer is staged answers %d", got)
 	}
 	r.unstage(writer.Stage)
+	r.checkReaderTransition(reader, stop)
+}
+
+func (r *csiRig) checkReaderTransition(reader string, stop func() error) {
+	t := r.t
+	t.Helper()
 	readerStage, e := r.stageView("reader", csirecord.MultiNodeReaderOnly)
 	if e != nil {
 		t.Fatal(e)
 	}
 	if readerStage.Export.String() != reader {
 		t.Fatalf("reader export %s, want %s", readerStage.Export, reader)
+	}
+	if n := readNFS(t, r.c); !n.Serving || n.DomainClosed || n.Epoch == 0 || n.Listen != reader {
+		t.Fatalf("wrong observation for staged reader: %+v", n)
 	}
 	if got := mkdirAt(t, reader, "no"); got != nfs3StatusROFS {
 		t.Fatal("MKDIR through the reader:", got)
@@ -170,13 +179,13 @@ func TestCSISeveralViewsRefused(t *testing.T) {
 	}
 }
 
-// TestCSISeveralViewsOff: without views the second name is not a view of this daemon.
+// TestCSISeveralViewsOff: without nfs_views the second name is not a view of this daemon.
 func TestCSISeveralViewsOff(t *testing.T) {
 	r := newCSIRig(t)
 	r.init()
 	_, stop := startNFSServe(t, r.config)
 	if e := r.call(csihostapi.OpStatus, csihostapi.ViewRequest{Volume: r.volume, View: "reader"}, &csihostapi.StatusResult{}); e == nil || e.Reason != "view-not-allowed" {
-		t.Fatal("reader without views:", e)
+		t.Fatal("reader without nfs_views:", e)
 	}
 	if err := stop(); err != nil {
 		t.Fatal(err)

@@ -14,8 +14,8 @@ import (
 // view, the lock that keeps moves out of its calls (confine.go): each has
 // its own listener, authority, connections, duplicate request cache, READDIR
 // cookies and references, so revoking or closing one leaves the others
-// serving. Nothing outside tests uses it yet; the daemon still runs its one
-// Server.
+// serving. Under CSI the daemon runs one Server per configured whole-volume
+// view. It never configures a subtree.
 //
 // The lock is the one exception to that independence. A call that waits for
 // it is already admitted, so a call of one view that is stuck in the service

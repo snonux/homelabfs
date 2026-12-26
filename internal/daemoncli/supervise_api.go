@@ -45,7 +45,7 @@ var errNotListening = errors.New("the refuse-all server does not listen, so anot
 // listening says whether this process's refuse-all server has the export's port.
 func (s *supervisor) openAPI(ctx context.Context, listening func() bool) (_ *refusingAPI, err error) {
 	h := &csiHost{file: s.rec.file, cluster: s.rec.cluster}
-	if f, cluster, err := loadCSI(s.c); err == nil && csiExport(f) == csiExport(h.file) {
+	if f, cluster, err := loadCSI(s.c); err == nil && csiExport(f) == csiExport(h.file) && sameViewPorts(h.file, f) {
 		h.file, h.cluster = f, cluster // with repaired certificate paths, if any
 	}
 	defer func() {
@@ -97,6 +97,8 @@ func (s *supervisor) endableFile(ctx context.Context, h *csiHost) error {
 		h.file.ReadOnly = readOnly
 		return nil
 	}
+	// Recovery may have borrowed the supervisor's last known configuration.
+	h.file.Views = append([]csiView(nil), h.file.Views...)
 	for i := range h.file.Views {
 		if h.file.Views[i].View == view {
 			h.file.Views[i].ReadOnly = readOnly

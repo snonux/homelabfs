@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/csihost"
 	"git.buetow.org/homelabfs/internal/csirecord"
 	"git.buetow.org/homelabfs/internal/nfsfront"
@@ -100,7 +101,7 @@ func (d *csiServe) closeExtras() error {
 		}
 		if x.auth != nil {
 			if rerr := x.auth.Revoke(context.Background()); rerr != nil {
-				return errors.Join(err, fmt.Errorf("NFS cache domain not closed for view %s: %w", x.file.View, rerr))
+				err = errors.Join(err, fmt.Errorf("NFS cache domain not closed for view %s: %w", x.file.View, rerr))
 			}
 		}
 	}
@@ -116,14 +117,29 @@ func (d *csiServe) extrasQuiesced() bool {
 	return true
 }
 
+// observe follows the one active domain, including while it drains. With
+// no active domain it reports the primary, as for a single-view daemon.
+func (d *csiServe) observe(ctx context.Context) (admin.NFS, error) {
+	for i := range d.extras {
+		x := &d.extras[i]
+		if !x.auth.Quiesced() {
+			n, err := nfsObservation(d.n, x.server, x.auth, d.l.local)(ctx)
+			n.Listen = x.listen.String()
+			n.DomainClosed = n.DomainClosed && d.l.auth.Quiesced() && d.extrasQuiesced()
+			return n, err
+		}
+	}
+	return nfsObservation(d.n, d.l.server, d.l.auth, d.l.local)(ctx)
+}
+
 func (d *csiServe) anyServing() bool {
 	if d.l.serving() && d.gate.ClaimState() == nfsfront.ClaimCurrent {
 		return true
 	}
 	for i := range d.extras {
-		x := d.extras[i]
+		x := &d.extras[i]
 		_, serving := x.auth.Serving()
-		if serving && x.gate.ClaimState() == nfsfront.ClaimCurrent {
+		if serving && !x.auth.ListenerLost() && x.gate.ClaimState() == nfsfront.ClaimCurrent {
 			return true
 		}
 	}

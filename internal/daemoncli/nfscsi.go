@@ -10,8 +10,8 @@ package daemoncli
 //
 // Defaults (Paul's standing rule: fail closed, smallest scope):
 //
-//   - one daemon serves one volume. Without views it serves one view of it, the
-//     whole volume, read-write unless read_only is set. With views it serves those
+//   - one daemon serves one volume. Without nfs_views it serves one view of it, the
+//     whole volume, read-write unless read_only is set. With nfs_views it serves those
 //     extra whole-volume views too, each on its own port, still with one exclusive
 //     stage of the volume (D7). While a stage is recorded that view's kind does not
 //     change: the backend refuses the start. There is no key for a subtree view (D8);
@@ -79,11 +79,11 @@ type csiFile struct {
 	// GuestVM is bhyve's name of the VM that is this worker. It turns the observer of
 	// the VM's process on. Refused for now (errGuestVM).
 	GuestVM string `json:"guest_vm,omitempty"`
-	// Views are extra whole-volume views, each with its own port. Off by default.
-	Views []csiView `json:"views,omitempty"`
+	// Views come from the main configuration, never the CSI file.
+	Views []csiView `json:"-"`
 }
 
-var csiFileFields = []string{"format_version", "cluster_id", "worker", "view", "read_only", "dir", "api_port", "api_cert", "api_key", "api_client_ca", "etcd_endpoints", "etcd_ca", "etcd_cert", "etcd_key", "guest_vm", "views"}
+var csiFileFields = []string{"format_version", "cluster_id", "worker", "view", "read_only", "dir", "api_port", "api_cert", "api_key", "api_client_ca", "etcd_endpoints", "etcd_ca", "etcd_cert", "etcd_key", "guest_vm"}
 
 const (
 	csiRetry       = time.Second     // between two tries to settle or to listen
@@ -144,6 +144,14 @@ var csiServiceConfig = nfsServiceConfig
 
 // checkCSIKey checks nfs_csi's form without reading the file.
 func checkCSIKey(c Config) error {
+	if len(c.NFSViews) != 0 {
+		if c.NFSCSI == "" {
+			return errors.New("nfs_views needs nfs_csi")
+		}
+		if err := checkCSIViews(c, csiFile{Views: c.NFSViews}); err != nil {
+			return err
+		}
+	}
 	if c.NFSCSI == "" {
 		if c.NFSRestartAfterKill {
 			return errors.New("nfs_restart_after_kill needs nfs_csi")
@@ -188,6 +196,7 @@ func loadCSI(c Config) (f csiFile, cluster csirecord.ID, err error) {
 	if export, err := netip.ParseAddrPort(c.NFSListen); err == nil && int(export.Port()) == f.APIPort {
 		return f, cluster, fmt.Errorf("nfs_csi: api_port %d is nfs_listen's port", f.APIPort)
 	}
+	f.Views = c.NFSViews
 	if err := checkCSIViews(c, f); err != nil {
 		return f, cluster, err
 	}
@@ -435,6 +444,8 @@ type csiReady struct {
 	Checked string `json:"checked,omitempty"`
 	// ReadOnly says that the front end refuses every mutation.
 	ReadOnly bool `json:"read_only,omitempty"`
+	// Views lists the primary and extra listeners only in multi-view mode.
+	Views []csiView `json:"views,omitempty"`
 }
 
 // csiDirID tells one directory from another behind the same name.
@@ -469,8 +480,10 @@ func runNFSCSIServe(ctx context.Context, c Config, n *nfsSettings, output io.Wri
 		return err
 	}
 	defer func() {
-		err := errors.Join(d.closeExtras(), d.l.close())
-		retErr = errors.Join(retErr, h.stopped(err, d.l.auth.Quiesced() && d.extrasQuiesced(), d.served))
+		err := d.closeExtras()
+		closed := d.extrasQuiesced()
+		err = errors.Join(err, d.l.closeDomains(closed))
+		retErr = errors.Join(retErr, h.stopped(err, d.l.auth.Quiesced() && closed, d.served))
 	}()
 	if err := errors.Join(d.build(ctx), d.asChecked()); err != nil {
 		return err
@@ -582,7 +595,7 @@ func (d *csiServe) build(ctx context.Context) (err error) {
 	if h.launches != nil {
 		l.local.guestRefused = d.backend.GuestRefused
 	}
-	l.admin, err = startAdmin(ctx, d.c, l.local, csiObservation(nfsObservation(d.n, l.server, l.auth, l.local), l.local.service, d.backend, d.tell != nil), provisionHook(d.backend), endRefusedHook(d.backend))
+	l.admin, err = startAdmin(ctx, d.c, l.local, csiObservation(d.observe, l.local.service, d.backend, d.tell != nil), provisionHook(d.backend), endRefusedHook(d.backend))
 	return err
 }
 
@@ -644,7 +657,8 @@ func (d *csiServe) announce(output io.Writer) error {
 	d.l.local.logTrim(d.logger)
 	d.logger.Info("disposable NFS front end ready under CSI publication", "listen", listen, "client", client, "volume", d.c.VolumeID, "view", d.h.file.View, "read_only", d.l.server.ReadOnly(), "csi_listen", api, "last_stop", string(d.h.stop), "guest_vm", d.h.file.GuestVM)
 	return d.tell.ready(output, csiReady{nfsReady: nfsReady{Profile: validationName, Listen: listen, Client: client, VolumeID: d.info.Volume.String(),
-		Generation: d.info.Generation.String(), LogicalBytes: d.n.budget.LogicalBytes, FailForGood: true, UnpinnedReads: d.n.unpinnedReads, Trim: d.c.Trim}, CSIListen: api, CSIDir: d.records, Checked: d.checked, ReadOnly: d.l.server.ReadOnly()})
+		Generation: d.info.Generation.String(), LogicalBytes: d.n.budget.LogicalBytes, FailForGood: true, UnpinnedReads: d.n.unpinnedReads, Trim: d.c.Trim},
+		CSIListen: api, CSIDir: d.records, Checked: d.checked, ReadOnly: d.l.server.ReadOnly(), Views: d.h.file.readyViews()})
 }
 
 // wait serves until ctx ends or the listener does.

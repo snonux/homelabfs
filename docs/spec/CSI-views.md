@@ -42,7 +42,7 @@ Built by `zb5`, off by default: only [`read_only`](Configuration.md#nfs-csi) in 
 `nfs_csi` file turns it on. Without the key the daemon serves the read-write whole volume,
 and every byte of the records and of the host API is as before.
 
-**One view at a time, unless `views` is set.** Without that key the daemon still serves
+**One listener unless `nfs_views` is set.** Without that key the daemon still serves
 one view of its volume, as a `ViewSet` of one, and with `read_only` that is the
 read-only whole volume. Its listener is always open and answers IO without a stage.
 [Several views in one daemon](#several-views-in-one-daemon) keep that exclusive stage.
@@ -184,9 +184,15 @@ stage; the worst RENAME while four callers send bad handles. And from the review
 
 ## Several views in one daemon
 
-Built by `zb5`, off by default: only [`views`](Configuration.md#nfs-csi) in the `nfs_csi`
-file turns it on. Without the key the daemon serves the one view named by `view`, and
-every byte of the records and of the host API is as before.
+`zb5` adds an optional [`nfs_views`](Configuration.md#nfs-csi) list to the main daemon
+configuration beside `nfs_listen`. Without it the daemon serves just the view named
+by `view` in the CSI file. The record format and host API are unchanged.
+
+For example, `"nfs_views": [{"view":"reader","port":24000,"read_only":true}]`
+adds one reader. At most seven extra views are allowed. Each needs a unique DNS
+label and a distinct port from 1024 through 65535, excluding 2049, the primary port
+and the host API port. Omitting `read_only` gives a writer. Null values, duplicate
+fields, unknown fields and `guest_vm` with multiple views are refused.
 
 The primary view stays `view` and `read_only` on `nfs_listen`. Each extra view is a
 whole volume, with its own port on that address, its own front-end authority and its
@@ -199,6 +205,17 @@ the stage ends, another configured view may stage. A restart readopts the record
 view on that view's port only. A recorded view that is not configured, or whose
 `read_only` changed, refuses the start, as for one view. The host API beside
 refuse-all still has the recorded view, so the node can unstage.
+
+The multi-view ready line lists `views` in configuration order, primary first
+(port zero stands for `listen`). The supervisor checks all names, kinds and ports.
+The `nfs` observation reports the active listener's address, epoch and counters,
+or the primary listener when all domains are closed. The connection limit applies
+to each port. Refuse-all gets every port from the main configuration even if the
+CSI file is lost.
+
+Keep the mapping unchanged until unstage and a supervisor stop. Reload refuses a
+remap. A cold start cannot detect a port change because stage records contain the
+name and kind only.
 
 Readers do not share a claim, and a reader does not serve beside a writer. Subtrees
 and certificates are unchanged.

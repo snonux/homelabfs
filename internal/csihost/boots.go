@@ -15,6 +15,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 
 	"git.buetow.org/homelabfs/internal/csirecord"
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -36,8 +37,10 @@ const (
 // client then (Launches.Client). A tie to another VM than the one that guest_vm names now
 // is not used (Launches.Mine). So a file that is lost or older only knows less, and an
 // unknown boot blocks.
-// Only the Backend's step uses it.
+// View backends have independent steps. Serialize access to the shared
+// map and the whole read-modify-write of the single boots file.
 type Boots struct {
+	mu    sync.Mutex
 	fs    vfs.FS
 	known map[csirecord.ID]string
 }
@@ -70,6 +73,8 @@ func OpenBoots(ctx context.Context, fs vfs.FS) (*Boots, error) {
 // put makes boot durable as one of launch, before it counts. It forgets others than
 // keep if there are too many. After an error nothing changed here; the file may have.
 func (b *Boots) put(ctx context.Context, boot csirecord.ID, launch string, keep csirecord.ID) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	next := maps.Clone(b.known)
 	for old := range b.known {
 		if len(next) < maxBoots {

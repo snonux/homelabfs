@@ -10,7 +10,7 @@ import (
 	"git.buetow.org/homelabfs/internal/csirecord"
 )
 
-// TestSuperviseSeveralViewsUnstageUnderWrongKind: with views set, a recorded extra
+// TestSuperviseSeveralViewsUnstageUnderWrongKind: with nfs_views set, a recorded extra
 // view whose read_only changed still lets the node unstage, as the single view does.
 func TestSuperviseSeveralViewsUnstageUnderWrongKind(t *testing.T) {
 	r := etcdRig(t)

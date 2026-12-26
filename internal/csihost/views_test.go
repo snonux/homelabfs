@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/netip"
 	"strings"
+	"sync"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/csihostapi"
@@ -12,6 +13,28 @@ import (
 )
 
 const readerView = "reader"
+
+func TestSeveralViewsSharedBoots(t *testing.T) {
+	b := newHost(t).c.Boots
+	var pending sync.WaitGroup
+	for _, boot := range []csirecord.ID{boot1, boot2} {
+		pending.Go(func() {
+			if err := b.put(t.Context(), boot, "guest", csirecord.ID{}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	pending.Wait()
+	reopened, err := OpenBoots(t.Context(), b.fs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, boot := range []csirecord.ID{boot1, boot2} {
+		if b.known[boot] != "guest" || reopened.known[boot] != "guest" {
+			t.Fatalf("shared boot lost %s", boot)
+		}
+	}
+}
 
 // peer is a second view of the same volume, sharing the writer's records.
 type peer struct {
@@ -25,7 +48,7 @@ func (h *host) startPeer(records *csirecord.Store) *peer {
 	p := &peer{auth: nfsfront.NewAuthority(), gate: &Gate{}}
 	c := Config{Volume: volA, View: readerView, ReadOnly: true, Worker: "r0", Closure: strings.Repeat("ab", 32),
 		Records: records, Claims: h.claims, Gate: p.gate, Authority: p.auth, Drop: func(context.Context) error { return nil },
-		Export: netip.MustParseAddrPort("192.168.250.1:20491"), RootFileID: 77, Health: func() Health { return h.health },
+		Export: netip.MustParseAddrPort("127.0.0.2:20491"), RootFileID: 77, Health: func() Health { return h.health },
 		Stop: csihostapi.StopKilled, Retry: h.c.Retry, Log: h.log,
 		Peers: []Peer{{Name: testView, ReadOnly: false}}}
 	b, err := New(c)
@@ -98,7 +121,13 @@ func TestSeveralViewsExclusiveStage(t *testing.T) {
 		t.Fatal("the writer served beside the reader")
 	}
 
-	// A new lifetime of both views: only the recorded reader is served.
+	h.checkReaderRestart(rst.Stage)
+}
+
+// A new lifetime of both views: only the recorded reader is served.
+func (h *host) checkReaderRestart(generation uint64) {
+	t := h.t
+	t.Helper()
 	h.lives++
 	opened, err := csirecord.Open(t.Context(), h.disk, h.claims, tid(100+h.lives))
 	if err != nil {
@@ -112,10 +141,10 @@ func TestSeveralViewsExclusiveStage(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.Backend = wb
-	reader = h.startPeer(opened)
+	reader := h.startPeer(opened)
 	h.mustSettle()
 	reader.settle(t)
-	if st := reader.status(t); st.Stage == nil || st.Stage.Generation != rst.Stage || st.Answer != csihostapi.AnswerServing {
+	if st := reader.status(t); st.Stage == nil || st.Stage.Generation != generation || st.Answer != csihostapi.AnswerServing {
 		t.Fatalf("reader after restart: %+v", st)
 	}
 	if st := h.status(); st.Stage != nil || st.Answer != csihostapi.AnswerRefusing {

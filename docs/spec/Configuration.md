@@ -280,15 +280,15 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
   a repeated `rm` or `mv` can hit a name made anew: [calls that are sent again](../design/Restart-after-kill.md#a-call-that-is-sent-again).
 - <a id="remove-old-workspaces"></a>`remove_old_workspaces` (optional, default `false`; refused with `trim`): `nfs-serve` [removes the workspaces](Durability/06-old-workspaces.md) that earlier starts left. **It deletes, and nothing undoes that: [read this first](Durability/06-old-workspaces.md#before-you-set-the-key)** (snapshots, time, evidence). Off, the log says what would go.
 - `nfs_csi` (absolute path, optional; needs the keys above): CSI publication, below.
-
+- `nfs_views` needs `nfs_csi`. Optional [extra views](CSI-views.md#several-views-in-one-daemon) have `view`, `port` and optional `read_only`.
 <a id="nfs-csi"></a>**CSI publication (`sa5`), off by default.** `nfs_csi` names a
 second private JSON file (mode 0600). With it, `nfs-serve` serves the volume only
 while a [CSI stage](CSI.md) allows it, and serves the
 [host API](CSI-host-api.md); without it, it opens, writes and starts nothing new.
-All fields but `read_only`, `guest_vm` and `views` are required:
+All fields but `read_only` and `guest_vm` are required:
 
 - `format_version` (1), `cluster_id` (UUID), `worker` and `view` (DNS labels). The
-  view is the whole volume; there is no key for a subtree (D8). Optional `views` (off by default) adds whole-volume views ([several views](CSI-views.md#several-views-in-one-daemon)).
+  view is the whole volume; there is no key for a subtree (D8).
 - `read_only` (optional, default false): the view is read-only, and the front end refuses
   every mutation. It never changes while a stage is recorded: the start is refused
   ([how to switch](CSI-views.md#read-only-views)).

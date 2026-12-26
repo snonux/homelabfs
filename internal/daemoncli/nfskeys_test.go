@@ -23,7 +23,7 @@ import (
 )
 
 // nfsKeyNames are the task 855 (NFS5) configuration keys.
-var nfsKeyNames = []string{"nfs_listen", "nfs_client", "nfs_logical_bytes", "nfs_max_connections", "nfs_csi", "nfs_ready_timeout_ms", "nfs_restart_after_kill", "nfs_unpinned_reads"}
+var nfsKeyNames = []string{"nfs_listen", "nfs_client", "nfs_logical_bytes", "nfs_max_connections", "nfs_csi", "nfs_views", "nfs_ready_timeout_ms", "nfs_restart_after_kill", "nfs_unpinned_reads"}
 
 // shortBase is a private directory with a short path: the admin socket in
 // the control directory must fit a Unix socket address.

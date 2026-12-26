@@ -55,6 +55,11 @@ func (l *nfsLifetime) serving() bool {
 }
 
 func (l *nfsLifetime) close() error {
+	return l.closeDomains(true)
+}
+
+// Retain the shared volume if any view still has an open cache domain.
+func (l *nfsLifetime) closeDomains(extrasClosed bool) error {
 	l.listening.Store(false)
 	var err error
 	if l.server != nil {
@@ -69,6 +74,10 @@ func (l *nfsLifetime) close() error {
 			l.local.service.BlockAdmission("nfs-domain-not-closed")
 			return errors.Join(err, fmt.Errorf("NFS cache domain not closed; volume and admin socket retained at %s until process exit: %w", l.local.paths, rerr))
 		}
+	}
+	if !extrasClosed {
+		l.local.service.BlockAdmission("nfs-domain-not-closed")
+		return errors.Join(err, errors.New("extra NFS cache domain not closed; volume and admin socket retained until process exit"))
 	}
 	if l.admin != nil {
 		err = errors.Join(err, l.admin.close())
@@ -274,32 +283,18 @@ func runNFSRefuseAll(ctx context.Context, c Config, output io.Writer, logger *sl
 	if err != nil {
 		return err
 	}
-	auth := nfsfront.NewAuthority() // never granted
-	server, err := newNFSFront(nfsfront.Config{Enabled: true, Service: refusedVolume{}, FinalRefusal: refusedVolume{}, Volume: volume, Root: fsapi.ObjectID{Home: volume, Allocation: volume}, IOBytes: 1 << 20,
-		Clients: []netip.Addr{n.client}, AllowUnreservedPorts: n.unreservedPorts, MaxConnections: n.maxConnections, Authority: auth})
-	if err != nil {
+	r := &refuseSet{fail: make(chan error, maxCSIViews)}
+	defer func() { retErr = errors.Join(retErr, r.close()) }()
+	if err := r.listen(n, volume, n.listen); err != nil {
 		return err
 	}
-	listener, err := net.Listen("tcp", n.listen.String())
-	if err != nil {
-		return err
-	}
-	done := make(chan error, 1)
-	go func() { done <- server.Serve(listener) }()
-	extra, extraErr := refuseExtraViews(c, n, volume)
-	if extraErr != nil {
-		_ = server.Close()
-		_ = listener.Close()
-		return extraErr
-	}
-	defer func() {
-		if done != nil {
-			retErr = errors.Join(retErr, server.Close(), <-done)
+	for _, v := range c.NFSViews {
+		if err := r.listen(n, volume, netip.AddrPortFrom(n.listen.Addr(), uint16(v.Port))); err != nil {
+			return err
 		}
-		retErr = errors.Join(retErr, auth.Revoke(context.Background()), extra.close())
-	}()
-	logger.Warn("NFS refuse-all front end ready: no volume opened, every volume call answers NFS3ERR_IO", "listen", listener.Addr().String(), "client", n.client.String(), "volume", c.VolumeID)
-	if err := json.NewEncoder(output).Encode(nfsReady{Profile: validationName, Listen: listener.Addr().String(), Client: n.client.String(), VolumeID: c.VolumeID,
+	}
+	logger.Warn("NFS refuse-all front end ready: no volume opened, every volume call answers NFS3ERR_IO", "listen", n.listen.String(), "client", n.client.String(), "volume", c.VolumeID)
+	if err := json.NewEncoder(output).Encode(nfsReady{Profile: validationName, Listen: n.listen.String(), Client: n.client.String(), VolumeID: c.VolumeID,
 		LogicalBytes: n.budget.LogicalBytes, FailForGood: true, RefuseAll: true}); err != nil {
 		return err
 	}
@@ -308,10 +303,7 @@ func runNFSRefuseAll(ctx context.Context, c Config, output io.Writer, logger *sl
 		case <-ctx.Done():
 			logger.Info("stopping NFS refuse-all front end", "reason", ctx.Err())
 			return nil
-		case err := <-done:
-			done = nil
-			return fmt.Errorf("NFS listener: %w", err)
-		case err := <-extra.fail:
+		case err := <-r.fail:
 			return err
 		case sig := <-sigs:
 			logger.Info("refuse-all already answers every volume call NFS3ERR_IO; signal ignored", "signal", sig.String())
