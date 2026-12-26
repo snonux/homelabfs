@@ -81,9 +81,9 @@ operation was rolled back." So three answers must stay apart:
   the client may try again;
 - **denied by A**: never granted, no slot, no effect. The errno A gave, or the nearest the wire has: `TooManyLinks` arrives as `NoSpace`.
   `Unavailable` too if A's plan is not the mutation that O asked for: look again and ask again;
-- **in doubt**: sent, no reply. The call **waits**, and ends with `IO` once the
-  origin that holds it is gated or gone. Never success, never a retry by us: a
-  second CREATE would be a second operation.
+- **In doubt** means sent without a reply. The call waits until its origin
+  is gated or gone, or the optional `ReplyTimeout` expires. It then returns
+  `IO`. We never retry it. A second CREATE would be a second operation.
 
 | Event | New calls | Calls in flight |
 |---|---|---|
