@@ -34,6 +34,7 @@ type restartDisk struct {
 	current        record.UUID
 	limits         segment.OriginLimits
 	pending        []record.OriginStream
+	copies         restartCopies
 	files          restartBudget
 }
 
@@ -48,6 +49,7 @@ func (d *restartDisk) list(ctx context.Context, a record.NormalAuthority, p reco
 		return nil, err
 	}
 	d.pending = slices.Clone(streams)
+	d.copies = restartCopies{a: a, self: p.Node, claims: make(map[record.OriginStream][]record.NormalRef)}
 	d.files = restartBudget{Backend: d.journal, entries: 4096, bytes: 64 << 20, listed: make(map[string]*restartEntry)}
 	return streams, nil
 }
@@ -58,6 +60,12 @@ func (d *restartDisk) Scan(ctx context.Context, s record.OriginStream) (recovery
 		return recovery.Scan{}, errors.New("restart: stream outside the current inventory")
 	}
 	scan, err := recovery.ScanStream(ctx, &d.files, s, d.limits)
+	if err == nil {
+		err = d.copies.remember(scan)
+	}
+	if err == nil && len(d.pending) == 1 {
+		err = d.copies.verify(ctx, &d.files, d.limits)
+	}
 	if err != nil {
 		d.pending = nil
 		return recovery.Scan{}, err
