@@ -1,6 +1,6 @@
 """Attacks of the review of 8m5 (K2, kills that land inside a call) on ff6c6e8e.
 
-A test with expectedFailure shows an open finding of docs/reviews/20261227-8m5-kill-inside.md; its name begins with
+A test with expectedFailure shows an open finding of docs/reviews/20261226-8m5-kill-inside.md; its name begins with
 the finding. Once that is cured it is an "unexpected success": then the decorator goes. The others are attacks that failed.
 
     python3 -B -m unittest discover -s tools/lab -p 'test_review_8m5.py' -v
@@ -14,7 +14,6 @@ import unittest
 
 import restart_pair_inside as inside
 import restart_pair_judge as verdict
-import restart_pair_wire as wire
 import test_restart_pair_inside as author  # not its classes by name: unittest would run them here once more
 from test_restart_pair import RUN, rocky
 from test_restart_pair_inside import Net
