@@ -21,22 +21,28 @@ func reviewRootSync(c *clientWorld, i int) *fsapi.Request {
 	return r
 }
 
-// A held grant on B leaves room for C's Sync to enter A's queue but
-// prevents a cut. Withdrawing C at this point must leave B free to proceed.
-func TestReviewClientSyncQueuedOriginLeaves(t *testing.T) {
-	c := newClientWorldWith(t, 4231, ClientOptions{Barriers: true, HolderWait: time.Hour})
-	c.writes(roleB, "before")
-	first, resume := c.pausedWrite(roleB)
+func reviewQueuedSync(c *clientWorld) *fsapi.Request {
+	c.t.Helper()
 	q := reviewRootSync(c, roleC)
 	c.until("C queued behind B", func() (ok bool) {
 		c.machine(func(cl *closure) {
 			ok = cl.syncRoute.request.Operation.Valid() && !cl.syncRoute.issued
 		})
 		if !ok && completed(q) {
-			t.Fatalf("Sync completed before B resumed: %v, A: %v", c.code(q), c.net.carriers[roleA].LastError())
+			c.t.Fatalf("Sync completed before B resumed: %v, A: %v", c.code(q), c.net.carriers[roleA].LastError())
 		}
 		return ok
 	})
+	return q
+}
+
+// A held grant on B leaves room for C's Sync to enter A's queue but
+// prevents a cut. Withdrawing C at this point must leave B free to proceed.
+func TestReviewClientSyncQueuedOriginLeaves(t *testing.T) {
+	c := newClientWorldWith(t, 4231, ClientOptions{Barriers: true, HolderWait: time.Hour})
+	c.writes(roleB, "before")
+	first, resume := c.pausedWrite(roleB)
+	q := reviewQueuedSync(c)
 	c.away(roleC, c.ac)
 	if code := c.code(q); code == fsapi.OK {
 		t.Fatal("disconnected while queued but Sync succeeded")
@@ -151,27 +157,25 @@ func TestReviewClientSyncStoppedBeforeDone(t *testing.T) {
 	c.writes(roleB, "after")
 }
 
+// Read requests before the first publication have no cut (TestClientReadTimeout).
+// A failed GETATTR must not be interpreted as a successful empty barrier.
 func TestReviewClientSyncEmpty(t *testing.T) {
-	c := newClientWorldWith(t, 4235, ClientOptions{Barriers: true})
-	if code := c.code(reviewRootSync(c, roleC)); code != fsapi.OK || c.frames(roleC) != 0 {
+	c := newClientWorldWith(t, 4235, ClientOptions{Barriers: true, ReadTimeout: 50 * time.Millisecond})
+	if code := c.code(reviewRootSync(c, roleC)); code != fsapi.Unavailable || c.frames(roleC) != 0 {
 		t.Fatalf("empty root Sync: %v, A: %v, C: %v", code, c.net.carriers[roleA].LastError(), c.net.carriers[roleC].LastError())
 	}
+	c.machine(func(cl *closure) {
+		if cl.syncRoute.count != 0 {
+			t.Error("Sync was submitted without validating the directory")
+		}
+	})
 }
 
 func TestReviewClientSyncSendFailureAfterPublish(t *testing.T) {
 	c := newClientWorldWith(t, 4236, ClientOptions{Barriers: true, HolderWait: time.Hour})
 	c.writes(roleB, "before")
 	first, resume := c.pausedWrite(roleB)
-	q := reviewRootSync(c, roleC)
-	c.until("C queued behind B", func() (ok bool) {
-		c.machine(func(cl *closure) {
-			ok = cl.syncRoute.request.Operation.Valid() && !cl.syncRoute.issued
-		})
-		if !ok && completed(q) {
-			t.Fatalf("Sync completed before B resumed: %v, A: %v", c.code(q), c.net.carriers[roleA].LastError())
-		}
-		return ok
-	})
+	q := reviewQueuedSync(c)
 	c.net.refuse.set(func(f transport.Frame) error {
 		msg, _ := record.DecodeControl(f.Body)
 		if _, ok := msg.Payload.(record.BarrierCut); ok {
@@ -182,10 +186,31 @@ func TestReviewClientSyncSendFailureAfterPublish(t *testing.T) {
 	resume()
 	c.until("C's link was closed", func() bool { return !c.nodes[roleA].r.SessionReady(c.ac) })
 	c.net.settle()
+	c.nodes[roleC].r.CloseSession(c.ac)
+	if c.code(q) == fsapi.OK || c.quiescent() {
+		t.Fatal("C succeeded or released the cut after send failure")
+	}
 	if !c.nodes[roleA].r.SessionReady(c.sessionOf(roleB)) {
 		t.Fatalf("B lost its session on C's failed send, published %d, A: %v", c.published(), c.net.carriers[roleA].LastError())
 	}
 	if code := c.code(first); code != fsapi.OK {
 		t.Fatal(code)
+	}
+}
+
+func TestReviewClientSyncUnsupportedFields(t *testing.T) {
+	cli := &Client{barriers: true}
+	for _, q := range []fsapi.Command{{Handle: 1}, {Name: "extra"}, {Data: []byte{}}, {Offset: 1}, {Unreferenced: true}} {
+		q.Operation = fsapi.Sync
+		q.Durability = fsapi.DirectoryDurability
+		q.Mount[0] = 1
+		q.Object.Home = q.Mount
+		q.Object.Allocation[0] = 1
+		if err := checkSync(q); !errors.Is(err, fsapi.Unsupported) {
+			t.Fatalf("checkSync(%+v): %v", q, err)
+		}
+		if _, err := cli.admits(q); !errors.Is(err, fsapi.Unsupported) {
+			t.Fatalf("admits(%+v): %v", q, err)
+		}
 	}
 }
