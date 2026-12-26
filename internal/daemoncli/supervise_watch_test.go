@@ -120,7 +120,8 @@ func TestAskExport(t *testing.T) {
 			go (<-how)(conn)
 		}
 	}()
-	how <- func(net.Conn) {} // the connection of the first question, which nobody accepted
+	superviseAnswer = time.Minute // these answers come, however late: a loaded machine needs more than 200 ms for some
+	how <- func(net.Conn) {}      // the connection of the first question, which nobody accepted
 	reset := func(c net.Conn) { _ = c.(*net.TCPConn).SetLinger(0); _ = c.Close() }
 	for range 2000 { // a reset can come before connect has returned (review 1, N6)
 		how <- reset
@@ -137,6 +138,7 @@ func TestAskExport(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	superviseAnswer = 200 * time.Millisecond // nobody says anything any more
 	how <- func(net.Conn) {}
 	if err := askExport(t.Context(), addr); err == nil {
 		t.Error("accepted, but no answer")

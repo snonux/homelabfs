@@ -2,6 +2,7 @@ package segment
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
@@ -112,8 +114,11 @@ func (c *Cursor) prefixShape(names []segmentName) bool {
 }
 
 // VerifiedSegment is one segment's verified byte range as the cursor pinned
-// it: the file name, the verified length and the SHA-256 of those bytes.
+// it: the first sequence, which no other segment has and which stays when a
+// SEAL renames the file, the file name, the verified length and the SHA-256
+// of those bytes.
 type VerifiedSegment struct {
+	First  uint64
 	Name   string
 	Size   int64
 	SHA256 [32]byte
@@ -121,13 +126,28 @@ type VerifiedSegment struct {
 }
 
 // Verified returns the cursor's pin of verified segment i, for the
-// background check. Like every Cursor method it needs the caller's lock.
+// background check. DropThrough moves the segments to lower numbers, so a
+// number names the same segment only under one hold of the caller's lock,
+// which this needs like every Cursor method. VerifiedFrom has no such limit.
 func (c *Cursor) Verified(i int) (VerifiedSegment, bool) {
 	if !c.valid || i < 0 || i >= len(c.verified) {
 		return VerifiedSegment{}, false
 	}
 	v := c.verified[i]
-	return VerifiedSegment{Name: c.stream.Directory() + "/" + v.name.base, Size: v.size, SHA256: v.raw, Sealed: v.sealed}, true
+	return VerifiedSegment{First: v.name.first, Name: c.stream.Directory() + "/" + v.name.base, Size: v.size, SHA256: v.raw, Sealed: v.sealed}, true
+}
+
+// VerifiedFrom returns the cursor's pin of the verified segment whose first
+// sequence is first; false when a trim dropped it (DropThrough) or the cursor
+// is not valid. Like every Cursor method it needs the caller's lock.
+func (c *Cursor) VerifiedFrom(first uint64) (VerifiedSegment, bool) {
+	i, ok := slices.BinarySearchFunc(c.verified, first, func(v verifiedSegment, at uint64) int {
+		return cmp.Compare(v.name.first, at)
+	})
+	if !ok {
+		return VerifiedSegment{}, false
+	}
+	return c.Verified(i)
 }
 
 // DropThrough forgets the verified segments a trim (T2, storage step S6)
@@ -166,7 +186,7 @@ func (c *Cursor) VerifiedSegments() int {
 // keep exactly its size; an unsealed one may only have grown. It needs no
 // lock: verified bytes are never rewritten by the writer. A missing file is
 // reported as fs.ErrNotExist (the caller decides whether a SEAL publication
-// renamed it); any other difference is ErrPrefixChanged.
+// renamed it or a trim removed it); any other difference is ErrPrefixChanged.
 func CheckVerified(ctx context.Context, backend Backend, v VerifiedSegment, piece int, before func(context.Context) error) error {
 	if piece < 1 {
 		return fmt.Errorf("invalid piece size")

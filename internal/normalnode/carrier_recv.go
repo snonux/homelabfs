@@ -143,8 +143,8 @@ func (s *SessionCarrier) dispatch(ctx context.Context, m inbound) error {
 	if m.frame.Kind == transport.NormalControl {
 		return s.control(ctx, *l, m.frame.Body)
 	}
-	if m.frame.Kind == transport.Progress && s.progress != nil {
-		return s.progress(l.launch, l.header.Session, m.frame.Body)
+	if take := s.progress.Load(); m.frame.Kind == transport.Progress && take != nil {
+		return (*take)(l.launch, l.header.Session, m.frame.Body)
 	}
 	return s.data(ctx, *l, m.frame.Body)
 }

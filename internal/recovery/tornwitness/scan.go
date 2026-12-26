@@ -61,12 +61,16 @@ type Result struct {
 	// had the journal in question (receiver, lostnote.go). It stays when they are back: what else
 	// was lost with them nobody can say, so the disk is no witness for a later frame.
 	Lost string `json:"lost,omitempty"`
+	// Trace says that the disk has the directory replica-lost-v3, and what is in it first: a
+	// daemon or the mark made it at a loss or a doubt, and nothing removes it. Such a disk is in
+	// no repair (docs/spec/Checkpoints-W3-noted-disks.md). Empty on a disk without it.
+	Trace string `json:"trace,omitempty"`
 	// Short are the journals of which this disk has less than its own node confirmed: such a
 	// loss, whether a daemon has seen it or not.
 	Short []ShortCopy `json:"short,omitempty"`
 	// Marked are the own journals of this disk's node of which an operator marked the loss, each
-	// with the frame at which it ended then (ShortMark). The plan leaves such a journal out while
-	// it still ends there.
+	// with the frame at which it ended then (ShortMark). A mark is a trace: the plan refuses a
+	// disk that has one, for every journal (Unproved).
 	Marked map[string]ShortMark `json:"marked,omitempty"`
 	// Emergency is what the emergency tools left on this disk, for any journal: a copy that
 	// begins at a resync anchor, and whole frames that were set aside
@@ -126,6 +130,26 @@ type CutRecord struct {
 	Journal  string `json:"journal"`
 	Sequence uint64 `json:"sequence"`
 	Kind     string `json:"kind"`
+}
+
+// NoTraceDirectory is what the scan says of a journal root in which the name of the trace is
+// taken by something that is no directory. A daemon cannot note a loss there. Whoever only
+// moves that thing away makes a disk that looks as if it never noted anything, so the text
+// asks for an empty directory in its place: that is a trace, and the disk is in no repair.
+const NoTraceDirectory = "this is no directory, so no loss could be noted on this disk and nobody can say what it lost. What to do: stop this node, move it out of the journal root, keep it, and make an empty directory " + lostTree + " in its place before anything is started; never leave the name free. The disk is in no repair after that"
+
+// Unproved says why this disk is in no repair, as the origin's or as a witness; empty if it
+// counts. It is the rule of docs/spec/Checkpoints-W3-noted-disks.md: the repair does not ask
+// what a disk lost and what it still proves. A disk with the trace of a loss, a doubt or a
+// mark cannot say what it once had, whatever it holds now.
+func (r Result) Unproved() string {
+	switch {
+	case r.Trace != "":
+		return "its disk has " + LossTree + ", the trace of a loss, a doubt or a mark (" + r.Trace + ")"
+	case r.Lost != "" || len(r.Marked) > 0:
+		return "its disk has the note of a loss (" + r.Lost + ")" // not reached while Scan sets Trace
+	}
+	return ""
 }
 
 // Clear reports whether nothing names the frame.
@@ -247,11 +271,17 @@ var trees = []string{"origin-v3", "replica-v3", "replica-quarantine-v3", "replic
 
 func (s *scan) directory(ctx context.Context, dir string) error {
 	entries, err := readEntries(ctx, s.root, dir)
+	if err != nil && dir == "." && strings.Contains(err.Error(), lostTree) { // a link in the place of the trace
+		return unread(lostTree, errors.Join(errors.New(NoTraceDirectory), err))
+	}
 	if err != nil {
 		return unread(dir, err)
 	}
 	if dir != "." && slices.ContainsFunc(entries, isStreamFile) {
 		return s.stream(ctx, dir, entries)
+	}
+	if dir == lostTree && s.out.Trace == "" {
+		s.out.Trace = "the directory " + dir
 	}
 	if err := s.currentStore(ctx, dir); err != nil {
 		return err
@@ -261,6 +291,10 @@ func (s *scan) directory(ctx context.Context, dir string) error {
 		switch {
 		case dir == "." && e.Info.Mode.IsDir() && !slices.Contains(trees, e.Name):
 			return unread(name, errors.New("a directory that this version does not know"))
+		case dir == "." && e.Name == lostTree && !e.Info.Mode.IsDir():
+			return unread(name, errors.New(NoTraceDirectory)) // row 7 of the table (REVIEW-cl5-6.md, Q4)
+		case dir == "." && slices.Contains(trees, e.Name) && !e.Info.Mode.IsDir():
+			return unread(name, errors.New("this is no directory, and a tree of the journal root has this name"))
 		case e.Info.Mode.IsDir():
 			err = s.directory(ctx, name)
 		default:
@@ -300,6 +334,9 @@ func (s *scan) file(ctx context.Context, name string, info vfs.Info) error {
 	}
 	s.count(raw)
 	if strings.HasPrefix(name, lostTree+"/") {
+		if strings.HasPrefix(s.out.Trace, "the directory") {
+			s.out.Trace = "the file " + name
+		}
 		return s.lostNote(name, raw)
 	}
 	if s.note(name, raw) {
@@ -338,7 +375,7 @@ func (s *scan) lostNote(name string, raw []byte) error {
 	}
 	mark, err := DecodeShortMark(raw)
 	if err != nil || len(raw) > maxShortMark || mark.Journal != StreamText(stream) {
-		return unread(name, errors.Join(errors.New("no whole mark of this journal"), err))
+		return unread(name, errors.Join(fmt.Errorf("no whole mark of this journal. What to do: move that file out of the journal root, keep it, and make the mark again (homelabfs journal-repair-tail --config FILE --disposable-validation --mark-lost %s --ends-at N --stream %s, with the journal's last whole frame, 0 if it has none); the notes beside it stay, and with or without the mark this disk is in no repair", stream.Journal, StreamText(stream)), err))
 	}
 	if s.out.Marked == nil {
 		s.out.Marked = map[string]ShortMark{}

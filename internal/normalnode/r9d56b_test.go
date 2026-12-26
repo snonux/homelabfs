@@ -418,15 +418,18 @@ func TestR9d56bLargeClaims(t *testing.T) {
 			t.Fatalf("write %d: %v", n, code)
 		}
 	}
-	w := &cutWish{authority: c.authority, taken: make(chan clientCut, 1)}
-	var look time.Duration
-	c.machine(func(cl *closure) {
-		start := time.Now()
-		if err := w.take(t.Context(), cl); err != nil {
-			t.Error(err)
-		}
-		look = time.Since(start)
-	})
+	// The quickest of five: what the look costs is in each of them, what else the machine did is not.
+	look := time.Hour
+	for range 5 {
+		w := &cutWish{authority: c.authority, taken: make(chan clientCut, 1)}
+		c.machine(func(cl *closure) {
+			start := time.Now()
+			if err := w.take(t.Context(), cl); err != nil {
+				t.Error(err)
+			}
+			look = min(look, time.Since(start))
+		})
+	}
 	start := time.Now()
 	c.mustPass(p)
 	size := 0

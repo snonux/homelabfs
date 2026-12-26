@@ -198,7 +198,8 @@ func TestReviewT6ARefusedCertificateHasItsName(t *testing.T) {
 		})
 	}
 	// One member refuses and another answers: the read works, whatever is remembered of the first.
-	c := reader(t, own, true, refusing, serve(t, own, own, &member{}))
+	// It waits for the good member as long as a daemon: a handshake may last longer than 700 ms.
+	c := readerWithin(t, own, true, daemonRead, refusing, serve(t, own, own, &member{}))
 	if st, err := startupError(t, c); st != StartupReady || err != nil {
 		t.Errorf("one good member: %d, %v", st, err)
 	}

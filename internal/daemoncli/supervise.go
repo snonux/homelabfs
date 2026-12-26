@@ -135,6 +135,7 @@ type supervisor struct {
 	spent    killedRecord  // the restart that this supervisor recorded last
 	no       *killedRecord // a refusal that is not in killedFile yet
 	noFailed bool          // the log says that it could not be written
+	used     bool          // for the alarm: a restart was recorded and no operator has looked since
 }
 
 // csiDir is the nfs_csi file and its directory, with this supervisor's own lock.
@@ -348,6 +349,7 @@ func runNFSSupervise(ctx context.Context, config, textfile string, output, stder
 		return err
 	}
 	s.report = newReporter(textfile, c, s.rec, s.logger)
+	s.remember()
 	s.run(context.WithoutCancel(ctx))
 	s.report.stopped()
 	return nil
@@ -675,7 +677,9 @@ func (s *supervisor) prepare(ctx context.Context) error {
 	}
 	s.begun = c
 	s.rec.file.View, s.rec.file.ReadOnly = c.csi.View, c.csi.ReadOnly // supervised from now on
-	s.judges = c.NFSRestartAfterKill
+	if s.judges = c.NFSRestartAfterKill; !s.judges {
+		s.setUsed(false) // an operator switched it off, so there is no restart to be used
+	}
 	s.ready = superviseReadyTimeout
 	if c.NFSReadyTimeoutMS != 0 {
 		s.ready = time.Duration(c.NFSReadyTimeoutMS) * time.Millisecond

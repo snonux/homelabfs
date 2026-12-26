@@ -38,7 +38,7 @@ func prompt(t *testing.T, what string, got <-chan error, want error) {
 		if !errors.Is(err, want) {
 			t.Errorf("%s: %v, want %v", what, err, want)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(gcWait): // what is at fault here never ends, so only a loaded machine felt a shorter wait
 		t.Errorf("%s still waits for the pass", what)
 	}
 }
@@ -118,7 +118,7 @@ func TestRetentionObservesWaitingChange(t *testing.T) {
 	installed := make(chan error, 1)
 	go func() { installed <- n.repl.Install(testAuthorityValue()) }()
 	seen := false
-	for end := time.Now().Add(2 * time.Second); !seen && time.Now().Before(end); time.Sleep(time.Millisecond) {
+	for end := time.Now().Add(gcWait); !seen && time.Now().Before(end); time.Sleep(time.Millisecond) { // what is at fault here never ends, so only a loaded machine felt a shorter wait
 		o, _ := n.RetentionObservation()
 		seen = o.ChangesWaiting == 1
 	}

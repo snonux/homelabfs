@@ -26,6 +26,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/transport"
@@ -108,8 +109,10 @@ type Node struct {
 	emergencyBarred func() error         // EmergencyBoot.Barred, or nil without the gate
 	authorizer      transport.Authorizer // what the endpoint was built with
 
-	issuedMu sync.Mutex                        // guards issued
-	issued   map[record.Hash]*sequencer.Issued // A's grants per authority (issuedUnder)
+	issuedMu sync.Mutex                           // guards issued
+	rightsMu sync.Mutex                           // guards rights
+	rights   map[record.Hash][]*fence.Participant // per authority, for the life of this launch (rightsUnder)
+	issued   map[record.Hash]*sequencer.Issued    // A's grants per authority (issuedUnder)
 
 	installMu     sync.Mutex // serializes InstallAuthority
 	authorityFile string
@@ -246,6 +249,9 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 	}
 	n.authorityFile = c.AuthorityFile
 	n.answered.controlDir, r.before = controlDir, n.beforeInstall
+	if n.takeover != nil {
+		r.served = n.takeover.door.Served
+	}
 	if err := n.takeJournal(c.Client); err != nil {
 		return err
 	}

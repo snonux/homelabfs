@@ -75,7 +75,7 @@ exec /usr/bin/grep "$@"`,
 	"sysctl":   `cat "$FAKE/boot"`,
 	"procstat": `printf 'PID COMM OSREL PATH\n%s bhyve 1500000 %s\n' "$2" "$(cat "$FAKE/binary")"`,
 	"zfs":      `echo 9001; echo 8001`,
-	"sync":     `[ ! -e "$FAKE/slow-sync" ] || sleep 0.3`,
+	"sync":     `while [ -e "$FAKE/hold-sync" ]; do sleep 0.05; done; [ ! -e "$FAKE/slow-sync" ] || sleep 0.3`,
 }
 
 const (
@@ -127,6 +127,7 @@ func newHost(t *testing.T) *host {
 	// a process that is just starting its program shows no environment.
 	t.Cleanup(func() {
 		h.put("exit", "9")
+		_ = os.Remove(filepath.Join(h.dir, "hold-sync")) // of a test that failed before
 		deadline := time.Now().Add(20 * time.Second)
 		for quiet := 0; quiet < 2; time.Sleep(10 * time.Millisecond) {
 			if quiet++; h.processes() != 0 {

@@ -248,7 +248,7 @@ func (n *Node) AdminTakeover() *admin.Takeover {
 	}
 	t := n.takeover
 	shown, omitted := n.shownAttempts()
-	out := &admin.Takeover{Attempts: []admin.TakeoverAttempt{}, AttemptsOmitted: omitted}
+	out := &admin.Takeover{Stopped: n.adminStopped(), Attempts: []admin.TakeoverAttempt{}, AttemptsOmitted: omitted}
 	if err := n.repl.RestartWait(); err != nil {
 		out.Restart = err.Error() // a text of ours, whose end says what to do
 	}
@@ -261,6 +261,28 @@ func (n *Node) AdminTakeover() *admin.Takeover {
 		out.Attempts = append(out.Attempts, a.line(s, self, t.started))
 	}
 	return out
+}
+
+// adminStopped is why this node may not act under the authority that is installed, or nil (C72). What the
+// control root closes counts as well as a step: a kept promise says that no restart helps, whatever its answer
+// is. A store of answers that failed stops nothing by itself, and is no reason alone.
+func (n *Node) adminStopped() *admin.HeldAlso {
+	authority, hash, _, ok := n.repl.installedAt()
+	if !ok {
+		return nil // not_installed says it
+	}
+	shut, gates := n.promises.Shut(authority), n.takeover.answers.Held(hash)
+	if !errors.Is(gates, participant.ErrGatesStopped) {
+		gates = nil
+	}
+	if shut == nil && gates == nil {
+		return nil
+	}
+	reason, err := heldReason(errors.Join(shut, gates)), gates
+	if shut != nil && heldReason(shut) == reason {
+		err = shut
+	}
+	return &admin.HeldAlso{Reason: reason, Error: cutText(err.Error()), Needs: needsOf(reason, "", err)}
 }
 
 func (a shownAttempt) line(s etcdSays, self coord.Launch, started time.Time) admin.TakeoverAttempt {

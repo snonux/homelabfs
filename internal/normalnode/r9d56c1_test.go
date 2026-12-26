@@ -2,7 +2,10 @@ package normalnode
 
 import (
 	"bytes"
+	"os"
+	"os/exec"
 	"runtime"
+	"slices"
 	"sync"
 	"testing"
 
@@ -74,11 +77,40 @@ func TestR9d56c1TheSameAuthorityAgain(t *testing.T) {
 	c.writes(roleC, "four")
 }
 
-// What one complete entry costs, with the maps, at the design's bound.
+// What one complete entry costs, with the maps, at the design's bound. It measures in a process of
+// its own and takes the median of five: the heap belongs to the whole process, and what earlier
+// tests leave behind can go, or grow, between the two looks.
 func TestR9d56c1EntryCost(t *testing.T) {
+	const own = "HFS_TEST_ENTRY_COST"
+	if os.Getenv(own) == "" {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestR9d56c1EntryCost$", "-test.v", "-test.count=1")
+		cmd.Env = append(os.Environ(), own+"=1")
+		out, err := cmd.CombinedOutput()
+		t.Logf("%s", out)
+		if err != nil || !bytes.Contains(out, []byte("--- PASS: TestR9d56c1EntryCost")) {
+			t.Fatalf("the measuring process: %v", err)
+		}
+		return
+	}
+	var each []int64
+	for range 5 {
+		each = append(each, entryCost(t))
+	}
+	slices.Sort(each)
+	if each[2] > 600 {
+		t.Errorf("more than twice what the text says: %d", each)
+	}
+	if each[2] < 100 { // the answer alone is larger
+		t.Errorf("nothing was measured: %d", each)
+	}
+}
+
+func entryCost(t *testing.T) int64 {
+	t.Helper()
 	const n = 32_768
 	var before, after runtime.MemStats
 	table := new(answers)
+	runtime.GC()
 	runtime.GC()
 	runtime.ReadMemStats(&before)
 	for serial := uint64(1); serial <= n; serial++ {
@@ -91,13 +123,12 @@ func TestR9d56c1EntryCost(t *testing.T) {
 		table.serials[serial], table.results[a.result.position] = &a, &a
 	}
 	runtime.GC()
+	runtime.GC()
 	runtime.ReadMemStats(&after)
-	per := (after.HeapAlloc - before.HeapAlloc) / n
+	per := (int64(after.HeapAlloc) - int64(before.HeapAlloc)) / n
 	t.Logf("%d bytes for each entry, %d KiB for %d; %d writers, %d slots shared", per, per*n>>10, n, len(table.writers), len(table.slots))
 	runtime.KeepAlive(table)
-	if per > 600 {
-		t.Error("more than twice what the text says")
-	}
+	return per
 }
 
 // A fragment around a grant for a slot that A never opened: the memory role refuses its

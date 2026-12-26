@@ -529,9 +529,15 @@ func TestReviewT66f2ASendOfBThatHangs(t *testing.T) {
 		right.Stop()
 		for range 2 {
 			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-			began := time.Now()
-			if err := right.Drain(ctx); !errors.Is(err, context.DeadlineExceeded) || time.Since(began) > time.Second {
-				t.Fatalf("own %v: Drain beside a send that hangs: %v after %v", own, err, time.Since(began))
+			drained := make(chan error, 1)
+			go func() { drained <- right.Drain(ctx) }()
+			select { // a Drain that waits for the send never ends
+			case err := <-drained:
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("own %v: Drain beside a send that hangs: %v", own, err)
+				}
+			case <-time.After(gcWait):
+				t.Fatalf("own %v: Drain waits for a send that hangs", own)
 			}
 			cancel()
 		}

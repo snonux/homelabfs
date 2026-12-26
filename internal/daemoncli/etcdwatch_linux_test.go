@@ -6,10 +6,12 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -246,11 +248,32 @@ func (s *catchUpCluster) watchLines(m int) (out []string) {
 	return out
 }
 
+// saidOnly requires that daemon m's watch logged want, in this order, and nothing else.
+//
+// The watch sets its state under its lock and logs the line after it (etcdWatch.setState and
+// setAuthority), so a test that has just seen a state over the admin socket may be a moment
+// ahead of the line. So the lines that are there must be the first of want at any time, a
+// line too many or another one fails at once, and the rest is waited for.
 func (s *catchUpCluster) saidOnly(m int, want ...string) {
 	s.t.Helper()
-	if got := s.watchLines(m); strings.Join(got, " ") != strings.Join(want, " ") {
-		s.t.Fatalf("daemon %d logged %v, want %v:\n%s", m, got, want, s.logs[m].String())
-	}
+	s.await(fmt.Sprintf("the lines %v of daemon %d's watch", want, m), func() bool {
+		got := s.watchLines(m)
+		if len(got) > len(want) || !slices.Equal(got, want[:len(got)]) {
+			s.t.Fatalf("daemon %d logged %v, want %v:\n%s", m, got, want, s.logs[m].String())
+		}
+		return len(got) == len(want)
+	})
+}
+
+// awaitLastLine waits until the last line of daemon m's watch is the one of state, which the
+// test has seen over the admin socket: the line comes after the state. The test then looks at
+// all the lines as before.
+func (s *catchUpCluster) awaitLastLine(m int, state string) {
+	s.t.Helper()
+	s.await("the line "+state+" of the watch", func() bool {
+		got := s.watchLines(m)
+		return len(got) > 0 && got[len(got)-1] == state
+	})
 }
 
 // A real etcd that is stopped and started again over its data.
@@ -268,6 +291,7 @@ func TestEtcdWatchStoppedAndBack(t *testing.T) {
 	s.saidOnly(0, etcdNoAnswer)
 	e.start(0)
 	s.awaitEtcd(0, etcdAnswers)
+	s.awaitLastLine(0, etcdAnswers)
 	// A member that starts may answer for itself before there is a leader.
 	if got := strings.Join(s.watchLines(0), " "); got != "NO_ANSWER ANSWERS" && got != "NO_ANSWER NO_QUORUM ANSWERS" {
 		t.Fatalf("logged %s", got)
@@ -293,17 +317,95 @@ func TestEtcdWatchQuorumLost(t *testing.T) {
 	p := newIcyProxy(t, e.endpoints[0])
 	s := watchedDaemon(t, e, watchedOptions(), p.endpoint, e.endpoints[1], e.endpoints[2])
 	s.awaitEtcd(0, etcdAnswers)
+	slow := e.witness(watchedOptions().etcdTimeout, e.endpoints[1], e.endpoints[2])
 	p.freeze()
 	time.Sleep(3 * time.Second)
-	s.saidOnly(0)
+	if late := slow(); late == 0 {
+		s.saidOnly(0)
+	} else {
+		// The two members that nothing holds did not answer a read with a quorum in the
+		// watch's time either: the machine, not the frozen one.
+		t.Logf("%d reads of the members that are not frozen ended without an answer", late)
+		s.awaitLastLine(0, etcdAnswers)
+		if err := onlyTrueLosses(s.watchLines(0), late); err != nil {
+			t.Fatalf("daemon 0: %v:\n%s", err, s.logs[0].String())
+		}
+	}
 	p.melt()
 	e.stop(1)
 	e.stop(2)
 	s.awaitEtcd(0, etcdNoQuorum)
 	e.start(1)
 	s.awaitEtcd(0, etcdAnswers)
+	s.awaitLastLine(0, etcdAnswers)
 	if got := s.watchLines(0); got[len(got)-1] != etcdAnswers {
 		t.Fatalf("logged %v", got)
+	}
+}
+
+// witness reads with a quorum from endpoints, with the watch's time for a call and one read
+// after another, until the returned function is called; that returns how many reads ended
+// without an answer. With members that nothing holds it is the test's own proof that etcd
+// could not be read in that time on this machine.
+func (e *etcdMembers) witness(timeout time.Duration, endpoints ...string) (late func() int) {
+	e.t.Helper()
+	ca, cert, key := e.pki.client(e.t)
+	c, err := coord.NewEtcd(e.t.Context(), coord.EtcdConfig{Cluster: uuidN(1), Capability: coord.Daemon, Endpoints: endpoints, CAFile: ca, CertFile: cert, KeyFile: key,
+		DialTimeout: timeout, RequestTimeout: timeout})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(e.t.Context())
+	done, lost := make(chan struct{}), 0
+	go func() {
+		defer close(done)
+		for ctx.Err() == nil {
+			if _, err := c.Observe(ctx, uuidN(7)); err != nil && ctx.Err() == nil {
+				lost++
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+	}()
+	stop := sync.OnceFunc(func() { cancel(); <-done; _ = c.Close() })
+	e.t.Cleanup(stop)
+	return func() int { stop(); return lost }
+}
+
+// onlyTrueLosses requires of the lines of a watch whose etcd lost one member of three that
+// they are whole pairs of NO_QUORUM and ANSWERS and not more pairs than late, the reads of
+// the test's witness that had no answer. No NO_ANSWER and no other line passes, and without
+// a late read no line at all.
+func onlyTrueLosses(lines []string, late int) error {
+	if len(lines)%2 != 0 || len(lines)/2 > late {
+		return fmt.Errorf("logged %v with %d late reads of the witness", lines, late)
+	}
+	for i, l := range lines {
+		if want := []string{etcdNoQuorum, etcdAnswers}[i%2]; l != want {
+			return fmt.Errorf("logged %v, line %d is not %s", lines, i, want)
+		}
+	}
+	return nil
+}
+
+// What onlyTrueLosses lets pass and what not.
+func TestOnlyTrueLosses(t *testing.T) {
+	pair := []string{etcdNoQuorum, etcdAnswers}
+	for _, c := range []struct {
+		lines []string
+		late  int
+		ok    bool
+	}{
+		{nil, 0, true}, {nil, 3, true}, {pair, 1, true}, {slices.Concat(pair, pair), 2, true},
+		{pair, 0, false}, {slices.Concat(pair, pair), 1, false}, {[]string{etcdNoQuorum}, 1, false},
+		{[]string{etcdNoAnswer, etcdAnswers}, 5, false}, {[]string{etcdAnswers, etcdNoQuorum}, 5, false},
+		{[]string{etcdNoQuorum, etcdNoAnswer}, 5, false}, {slices.Concat(pair, []string{authorityOther, etcdAnswers}), 5, false},
+	} {
+		if err := onlyTrueLosses(c.lines, c.late); (err == nil) != c.ok {
+			t.Errorf("%v with %d late reads: %v", c.lines, c.late, err)
+		}
 	}
 }
 
@@ -412,11 +514,16 @@ func TestEtcdWatchEndDuringACall(t *testing.T) {
 	s := watchedDaemon(t, e, opts, p.endpoint)
 	s.awaitEtcd(0, etcdAnswers)
 	p.freeze()
-	time.Sleep(200 * time.Millisecond) // ten pauses: a call hangs now
-	checked := s.etcd(0).Checked
-	time.Sleep(1200 * time.Millisecond)
-	if now := s.etcd(0); now.Checked != checked || now.State != etcdAnswers {
-		t.Fatalf("no call hangs: checked %s, then %+v", checked, now)
+	// A call hangs once Checked stands still. An answer from before the freeze can be noted late.
+	checked, since := s.etcd(0).Checked, time.Now()
+	for end := since.Add(30 * time.Second); time.Since(since) < 1400*time.Millisecond; time.Sleep(20 * time.Millisecond) {
+		now := s.etcd(0)
+		if now.State != etcdAnswers || time.Now().After(end) {
+			t.Fatalf("no call hangs: checked %s, then %+v", checked, now)
+		}
+		if now.Checked != checked {
+			checked, since = now.Checked, time.Now()
+		}
 	}
 	began := time.Now()
 	s.stopOne(0)

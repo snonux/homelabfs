@@ -97,6 +97,7 @@ type rcl5World struct {
 	log                             []string
 	planned                         [3]int
 	marked                          [3]bool
+	proved                          int // plans that count a disk which noted a loss (cl5_review_3_test.go)
 	afterMark, cutMarks, cutRepairs int
 }
 
@@ -229,7 +230,7 @@ func (w *rcl5World) mark(m int, cut bool) {
 
 func (w *rcl5World) markOne(m int, stream record.OriginStream, cut bool) {
 	whole, _ := w.ends(m, stream)
-	args := []string{"--mark-lost", stream.Journal.String(), "--ends-at", fmt.Sprint(whole)}
+	args := []string{"--mark-lost", stream.Journal.String(), "--ends-at", fmt.Sprint(whole), "--no-longer-a-witness"}
 	if whole == 0 {
 		args = append(args, "--stream", tornwitness.StreamText(stream))
 	}
@@ -296,6 +297,9 @@ func (w *rcl5World) ask(take int) {
 			w.planned[m]++
 			if w.marked[m] {
 				w.afterMark++
+			}
+			if strings.Contains(strings.ReplaceAll(out, "it noted a loss (0 journals)", ""), "it noted a loss") {
+				w.proved++
 			}
 			for x := range 3 {
 				if x != m && w.synced[x][stream.Journal] > whole {
@@ -439,7 +443,12 @@ func rcl5Histories(t *testing.T, part, seeds uint64) {
 		afterMark, cutMarks, cutRepairs = afterMark+w.afterMark, cutMarks+w.cutMarks, cutRepairs+w.cutRepairs
 	}
 	t.Logf("%d steps; plans by node %v, %d of them on a marked node; %d marks and %d repairs were cut off", steps, planned, afterMark, cutMarks, cutRepairs)
-	if afterMark == 0 || cutMarks == 0 || planned[0]+planned[1]+planned[2] == afterMark {
+	// Turned round on 2026-12-25 (docs/spec/Checkpoints-W3-noted-disks.md): plans on a marked node had to be among
+	// them; now a marked disk is in no repair.
+	if afterMark != 0 {
+		t.Errorf("%d plans were made on a marked node", afterMark)
+	}
+	if cutMarks == 0 || planned[0]+planned[1]+planned[2] == 0 {
 		t.Error("this shows little")
 	}
 }
@@ -509,7 +518,7 @@ func TestRcl5bDamagedMarks(t *testing.T) {
 		put(whole)
 	}
 	planned, said := s.cl5Repair(0, young, 6, false)
-	cl5Refused(t, planned, said, "A marked disk is no witness")
+	cl5Refused(t, planned, said, "once noted a loss, a doubt or a mark" /* turned round on 2026-12-25: it said "A marked disk is no witness" */)
 }
 
 // Older binaries on the disks of K1, on A, on B and on both. HFS_CL5_OLD names homelabfs binaries, with a
@@ -532,17 +541,26 @@ func TestRcl5bOlderBinaries(t *testing.T) {
 			if i == 1 && on == "A and B" {
 				continue
 			}
-			args := []string{"--journal", young.Journal.String()}
+			args, unread := []string{"--journal", young.Journal.String()}, ""
 			for _, m := range []int{1, 2} {
 				by := ""
 				if strings.Contains(on, "B") {
 					by = binary
 				}
 				out, err := run(by, m, "journal-witness", s.ask(young, 6)...)
+				// Since the cure of M1 a marked disk has the list noted-own, which a build before it does not know: it gives no witness, by that name.
+				if err != nil && by != "" && strings.Contains(out, "replica-lost-v3/noted-own") {
+					unread = out
+					break
+				}
 				if err != nil {
 					t.Fatalf("%v %s", err, out)
 				}
 				args = append(args, "--witness", s.file(out))
+			}
+			if unread != "" {
+				t.Logf("binary %d on %s gives no witness: %.300s", i, on, strings.TrimSpace(unread))
+				continue
 			}
 			by := ""
 			if strings.Contains(on, "A") {
@@ -557,12 +575,12 @@ func TestRcl5bOlderBinaries(t *testing.T) {
 	}
 }
 
-// Finding L1, which is open (docs/spec/Checkpoints-W3-daemon-retention.md, "What is whole is sent", Limits): this
-// test shows it as it is. It is green while the repair cuts the frame, and red once that is cured, so that the cure
-// turns it round. The same loss as in K1 with another trace, and no mark: B's disk lost frame 5 of its copy of C's
-// journal, which it had confirmed, and with its directory the copy of A's young journal, whose frame 6 it had
-// synced. B's daemon sees the first and notes the journals that it has. A's journal is not among them; it comes
-// again without a note, and the repair sets frame 6 aside.
+// Finding L1, turned round by its cure (docs/spec/Checkpoints-W3-daemon-retention.md, "A disk that noted a loss
+// proves, or is no witness"). The same loss as in K1 with another trace, and no mark: B's disk lost frame 5 of its
+// copy of C's journal, which it had confirmed, and with its directory the copy of A's young journal, whose frame 6
+// it had synced. B's daemon sees the first and notes the journals that it has. A's journal is not among them; it comes
+// again without a note. Before the cure the repair set frame 6 aside; now B, which noted a loss, has to prove that
+// A's frames are younger than that, and cannot.
 func TestRcl5bL1_ANotedLossThatTookAWholeCopy(t *testing.T) {
 	s := newCatchUpCluster(t)
 	ofC := s.writeEarlier(2, uuidN(202), 5)
@@ -582,13 +600,10 @@ func TestRcl5bL1_ANotedLossThatTookAWholeCopy(t *testing.T) {
 		t.Fatal("B's daemon did not note the loss:", err)
 	}
 	planned, said = s.cl5Repair(0, young, 6, true)
-	if !planned {
-		t.Fatalf("L1 is cured; turn this test round: the repair refuses now:\n%.700s", said)
+	cl5Refused(t, planned, said, "noted a loss", "There is no way out")
+	if _, err := os.Stat(s.framePath(0, "origin-v3", young, 6)); err != nil {
+		t.Errorf("frame 6, which B had synced, was set aside: %v", err)
 	}
-	if _, err := os.Stat(s.framePath(0, "origin-v3", young, 6)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("the plan was taken and frame 6 is still there: %v", err)
-	}
-	t.Logf("Shows L1: frame 6, which B had synced, was set aside:\n%.300s", said)
 }
 
 // The ways out to their end, letter for letter: the journal that B begins after the printed mark is repaired. Of the
@@ -630,16 +645,16 @@ func TestRcl5bTheWaysOutLeadOut(t *testing.T) {
 			planned, said = s.cl5Repair(1, later, n, false)
 			cl5Refused(t, planned, said, "once lost frames")
 			next, n := s.cl5Next(1, 0)
-			if planned, said := s.cl5Repair(1, next, n, true); !planned {
-				t.Errorf("the journal that began after the mark:\n%s", said)
-			}
+			// Turned round on 2026-12-25: this journal was repaired. The mark opens no repair any more.
+			planned, said = s.cl5Repair(1, next, n, true)
+			cl5Refused(t, planned, said, "once noted a loss, a doubt or a mark", "There is no way out")
 		})
 	}
 }
 
-// Finding L2, which is open: this test shows it as it is, green while one command does it, and red once the mark
-// asks first, so that the cure turns it round. The mark is taken of a journal that is whole, without a question: no other disk was asked whether it has
-// more. Since the cure of K1 that costs the node its word for all others, for good.
+// Finding L2, turned round by its cure. The mark was taken of a journal that is whole, without a question: no other
+// disk was asked whether it has more, and since the cure of K1 that costs the node its word for all others, for good.
+// Now the command asks first: without the flag that says so it writes nothing, and B's right repair is still planned.
 func TestRcl5bL2_AMarkOfAWholeJournal(t *testing.T) {
 	s, stream := rcl5Torn(t)
 	whole := s.writeEarlier(0, uuidN(204), 3)
@@ -647,14 +662,15 @@ func TestRcl5bL2_AMarkOfAWholeJournal(t *testing.T) {
 		t.Fatal(said)
 	}
 	out, err := s.command(0, "journal-repair-tail", "--mark-lost", whole.Journal.String(), "--ends-at", "3")
-	if err != nil {
-		t.Fatalf("L2 is cured; turn this test round: the mark asked for more: %v", err)
+	if !errors.Is(err, ErrJournalRefused) || !strings.Contains(err.Error(), "--no-longer-a-witness") || !strings.Contains(err.Error(), "for good") {
+		t.Fatalf("one command, without a question: %v\n%s", err, out)
 	}
-	planned, said := s.cl5Repair(1, stream, 6, false)
-	if planned {
-		t.Fatalf("L2 is cured; turn this test round: B's right repair is still planned:\n%s", said)
+	if _, err := os.Stat(filepath.Join(s.configs[0].ControlDir, "normal-journal", "replica-lost-v3")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the question wrote a note:", err)
 	}
-	t.Logf("Shows L2: one command:\n%s\nand B's right repair is refused for good:\n%.300s", out, said)
+	if planned, said := s.cl5Repair(1, stream, 6, false); !planned {
+		t.Errorf("B's right repair is refused after a mark that only asked:\n%s", said)
+	}
 }
 
 // The status of a node in trouble: lists that fill the frame, and marks. Everything that is left out is counted, and the

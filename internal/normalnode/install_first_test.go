@@ -61,7 +61,10 @@ func (h *heldNode) promisesOn(n *Node) *hungRoot {
 	if err := n.completeFloor(h.t.Context(), h.auth); err != nil {
 		h.t.Fatal(err)
 	}
-	n.takeover.installed()
+	n.takeover.installed(record.Hash{})
+	n.rightsMu.Lock()
+	n.rights = nil // those of before promise to the store of before
+	n.rightsMu.Unlock()
 	if err := n.knowClosure(h.auth); err != nil {
 		h.t.Fatal(err)
 	}
@@ -169,7 +172,7 @@ func TestAnInstallMeetsAnother(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n.takeover.installed() // so it wants to put its steps behind the door as well
+	n.takeover.installed(record.Hash{}) // so it wants to put its steps behind the door as well
 	if err := h.triedAtOnce(n); !errors.Is(err, participant.ErrOtherInstall) || errors.Is(err, participant.ErrAsked) {
 		t.Fatal(err)
 	}

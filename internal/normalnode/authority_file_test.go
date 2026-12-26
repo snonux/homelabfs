@@ -22,7 +22,7 @@ func loadWithin(t *testing.T, name string) (bool, error) {
 	select {
 	case r := <-done:
 		return r.ok, r.err
-	case <-time.After(5 * time.Second):
+	case <-time.After(gcWait): // what is at fault here never ends, so only a loaded machine felt a shorter wait
 		t.Fatalf("LoadAuthorityFile(%s) blocked", name)
 		return false, nil
 	}

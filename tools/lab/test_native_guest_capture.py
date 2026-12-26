@@ -26,19 +26,28 @@ class CaptureTests(unittest.TestCase):
         source = GUEST.read_text().split("<<'SUPERVISOR' || status=$?\n", 1)[1].split("\nSUPERVISOR\n", 1)[0]
         self.assertEqual(source.count("child.wait(timeout=95)"), 1)
         self.assertEqual(source.count("child.wait(timeout=10)"), 1)
-        self.source = source.replace("child.wait(timeout=95)", "child.wait(timeout=0.5)").replace("child.wait(timeout=10)", "child.wait(timeout=0.2)")
+        self.source = source
 
-    def run_child(self, body):
+    def run_child(self, body, first=60, second=60, after=None):
+        """FIRST and SECOND stand for the supervisor's 95 s before its TERM and 10 s after it.
+        They are short only where the test wants them to end. With AFTER, FIRST begins when the
+        child has written that file: a loaded machine may need longer than FIRST to start it."""
+        wait = f"child.wait(timeout={first})"
+        if after:
+            seen = (f"any(os.path.exists(work + '/{after}') and os.path.getsize(work + '/{after}') "
+                    "or time.sleep(0.01) for _ in range(6000))")
+            wait = f"({seen}, {wait})[1]"
+        source = self.source.replace("child.wait(timeout=95)", wait).replace("child.wait(timeout=10)", f"child.wait(timeout={second})")
         binary = self.work / "bin/homelabfs"
         if body is not None:
             binary.write_text(f"#!{sys.executable}\nimport os, signal, time, resource\nfrom pathlib import Path\nwork = Path({str(self.work)!r})\n" + body)
             binary.chmod(0o700)
         supervisor = self.work / "supervisor.py"
-        supervisor.write_text(self.source)
+        supervisor.write_text(source)
         def shell_soft_limit():
             _, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
             resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 20, hard))
-        result = subprocess.run([sys.executable, str(supervisor), str(self.work), "root", "hfs-direct", "no", "a" * 64], capture_output=True, timeout=4, preexec_fn=shell_soft_limit)
+        result = subprocess.run([sys.executable, str(supervisor), str(self.work), "root", "hfs-direct", "no", "a" * 64], capture_output=True, timeout=200, preexec_fn=shell_soft_limit)
         prefix = self.work / "evidence/root-hfs-direct"
         receipt = json.loads(Path(str(prefix) + ".exit.json").read_text())
         if receipt["preserved_live_process"]:
@@ -65,7 +74,7 @@ class CaptureTests(unittest.TestCase):
         def restrictive_limit():
             resource.setrlimit(resource.RLIMIT_FSIZE, (262144, 262144))
         result = subprocess.run([sys.executable, str(supervisor), str(self.work), "root", "hfs-direct", "no", "a" * 64],
-                                capture_output=True, timeout=4, preexec_fn=restrictive_limit)
+                                capture_output=True, timeout=200, preexec_fn=restrictive_limit)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(b"inherited hard file limit below disposable dataset budget", result.stderr)
         self.assertFalse((self.work / "evidence/root-hfs-direct.process.json").exists())
@@ -105,7 +114,7 @@ def terminated(signum, frame):
 signal.signal(signal.SIGTERM, terminated)
 while True:
     os.write(1, b'x' * 65536)
-""")
+""", 0.5, 0.2, after="terms")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertTrue(receipt["preserved_live_process"])
         self.assertTrue(receipt["timed_out"])
@@ -117,10 +126,14 @@ while True:
         self.wait_second_term()
 
     def wait_second_term(self):
-        deadline = time.monotonic() + 2
-        while (self.work / "terms").read_text() != "2" and time.monotonic() < deadline:
+        self.wait_text("terms", "2")
+
+    def wait_text(self, name, want):
+        """The minute is a guard against a hang, no bound that the test asks for."""
+        deadline, file = time.monotonic() + 60, self.work / name
+        while not (file.exists() and file.read_text() == want) and time.monotonic() < deadline:
             time.sleep(0.01)
-        self.assertEqual((self.work / "terms").read_text(), "2")
+        self.assertEqual(file.read_text(), want)
 
     def test_stdout_flood_is_capped(self):
         self.check_flood(1)
@@ -149,7 +162,7 @@ while True:
         self.assertFalse(receipt["preserved_live_process"])
 
     def test_deadline_sends_one_term_and_reaps(self):
-        result, receipt, _ = self.run_child("time.sleep(5)\n")
+        result, receipt, _ = self.run_child("time.sleep(600)\n", 0.5)
         self.assertEqual(result.returncode, 30, result.stderr)
         self.assertTrue(receipt["term_sent"])
         self.assertTrue(receipt["timed_out"])
@@ -162,17 +175,14 @@ while True:
         env = dict(os.environ, GOMAXPROCS="2", GOFLAGS="-p=1", TMPDIR=str(build_tmp))
         subprocess.run(["go", "build", "-o", str(self.work / "bin/homelabfs"),
                         str(GUEST.with_name("testdata") / "capture-child.go")],
-                       check=True, env=env, capture_output=True, timeout=30)
-        result, receipt, _ = self.run_child(None)
+                       check=True, env=env, capture_output=True, timeout=300)
+        result, receipt, _ = self.run_child(None, 0.5, 0.2, after="ready")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertTrue(receipt["preserved_live_process"])
         self.assertEqual(len(receipt["retained_pipe_read_fds"]), 2)
-        deadline = time.monotonic() + 2
-        while not (self.work / "survived").exists() and time.monotonic() < deadline:
-            time.sleep(0.01)
-        self.assertEqual((self.work / "survived").read_text(), "yes")
+        self.wait_text("survived", "yes")
         os.kill(receipt["pid"], 0)
-        self.assertEqual((self.work / "terms").read_text(), "1")
+        self.wait_text("terms", "1")
         self.stop_owned_child()
         self.wait_second_term()
 

@@ -112,7 +112,8 @@ func trimmedVolume(t *testing.T, seed uint64, ops int) (volume, map[string][]byt
 	want := map[string][]byte{}
 	for i, o := range script(seed, ops) {
 		if err := n.run(o, func(string) {}, func() {}); err != nil {
-			t.Fatalf("op %d (%v): %v", i, o, err)
+			// A write that fails alone says IO; the service knows why it stopped.
+			t.Fatalf("op %d (%v): %v; the service: %+v", i, o, err, n.service.Status())
 		}
 		o.applyTo(want)
 	}

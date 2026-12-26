@@ -143,7 +143,10 @@ type Replication struct {
 	// Set before the first install, and only with the client path (takeJournal); or nil.
 	earlier func(context.Context, record.NormalAuthority) error
 	// before is Node.beforeInstall, or nil without a Node.
-	before    func(context.Context, record.NormalAuthority) (done func(installed bool), err error)
+	before func(context.Context, record.NormalAuthority) (done func(installed bool), err error)
+	// served is told, under before, of each authority that a role was built on; or nil. It is
+	// participant.Door.Served.
+	served    func(record.Hash)
 	onClose   []func(record.UUID)
 	onInstall []func()              // called after every change of the installed authority
 	source    ReadSource            // A's read source (AttachReads), or nil
@@ -313,9 +316,16 @@ func (r *Replication) replaceLocked(authority record.NormalAuthority, hash recor
 	}
 	if err == nil {
 		reads, err = r.newReadsLocked(authority) // before the Authorizer sees it
+		if r.roles != nil {
+			if _, none := r.roles.closureFor(hash); none == nil {
+				r.servedLocked(hash) // A's closure is there, whatever becomes of this install
+			}
+		}
 	}
 	if err == nil {
-		err = r.auth.Install(authority)
+		if err = r.auth.Install(authority); err == nil {
+			r.servedLocked(hash)
+		}
 	}
 	if err == nil && r.roles != nil {
 		err = r.roles.joinOrder(context.Background(), authority, hash)
@@ -327,6 +337,12 @@ func (r *Replication) replaceLocked(authority record.NormalAuthority, hash recor
 	}
 	r.authority, r.hash, r.reads = &authority, hash, reads
 	return nil
+}
+
+func (r *Replication) servedLocked(hash record.Hash) {
+	if r.served != nil {
+		r.served(hash)
+	}
 }
 
 // onInstalled registers a hook that runs after every change of the installed

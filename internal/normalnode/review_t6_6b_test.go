@@ -55,7 +55,7 @@ func TestReviewT66bNoStepsBesideAnAuthority(t *testing.T) {
 	n := h.start()
 	h.grants.say(nil)
 	successor := successorOf(h)
-	n.takeover.installed() // as at a node whose steps were for another file
+	n.takeover.installed(record.Hash{}) // as at a node whose steps were for another file
 	grants.then = func() {
 		for _, v := range h.auth.Volumes {
 			l := promise.Lineage{Cluster: h.auth.Cluster, Generation: h.auth.RecoveryGeneration, Volume: v.Volume}

@@ -22,7 +22,7 @@ const (
 var externalSeries = map[string]bool{
 	"zfs_pool_size_bytes": true, "zfs_pool_free_bytes": true, "zfs_dataset_used_by_snapshots_bytes": true,
 	"homelabfs_csi_credentials_expiry_timestamp_seconds": true,
-	famSupervisorState: true, famSupervisorUpdate: true,
+	famSupervisorState: true, famSupervisorUpdate: true, famSupervisorSpent: true,
 }
 
 // requiredAlerts are the rules named by Observability.md "Alert rules".
@@ -38,6 +38,7 @@ var requiredAlerts = []string{
 	"HomelabFSSnapshotStale", "HomelabFSVolumeBlocked", "HomelabFSCSICredentialsExpire",
 	"HomelabFSCSIGuestRefused", "HomelabFSHistoryFilling", "HomelabFSOrphansUnreclaimable",
 	"HomelabFSExportRefused", "HomelabFSExportUnanswered", "HomelabFSExportHung", "HomelabFSExportWaiting", "HomelabFSSupervisorSilent",
+	"HomelabFSDaemonKilled",
 }
 
 func readRules(t *testing.T) string {

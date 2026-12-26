@@ -431,7 +431,7 @@ func TestProgressTableRefusals(t *testing.T) {
 // so it gets none: only a node that opened a bulk connection does.
 func TestNoProgressWithoutBulkConnection(t *testing.T) {
 	n := newCatchUpNet(t, 55)
-	n.carriers[roleC].progress = nil
+	n.carriers[roleC].progress.Store(nil)
 	id, _ := n.open(roleC, roleB)
 	s := n.stream(roleC, "c")
 	ref, err := record.NormalReference(n.frame(s, roleC, 1))
@@ -451,4 +451,28 @@ func TestNoProgressWithoutBulkConnection(t *testing.T) {
 		n.tr[roleB].push(t.Context(), ck)
 		return !n.w.nodes[roleC].r.SessionReady(id)
 	})
+}
+
+// A catch-up service is attached to a carrier that already runs: the daemon starts the
+// node, which accepts sessions, and the service after it (replicationServe.startServices),
+// and a restart in these tests builds a new service on the carrier of the one before. The
+// carrier's worker reads who takes a PROGRESS while that is set; under -race this is the
+// test of it. The new service takes what comes after it.
+func TestCatchUpServiceOnACarrierThatReceives(t *testing.T) {
+	n, _ := pushingPair(t, 8931)
+	cks := n.manyCheckpoints(pushFrames)
+	move := func() {
+		for i := range cks {
+			cks[i].Ref.Sequence += 1000 // only the frame's place decides what is due
+		}
+		n.tr[roleB].push(t.Context(), cks)
+	}
+	n.await("a PROGRESS that C takes", func() bool { move(); return n.tr[roleC].table.most() > 0 })
+	var next *catchUpTransport
+	for range 20 {
+		move() // C's worker is at these while the service is set
+		next = newCatchUpTransport(n.carriers[roleC], nil, n.ingest, func(string, record.UUID, error) {})
+		t.Cleanup(next.close)
+	}
+	n.await("a PROGRESS that the new service takes", func() bool { move(); return next.table.most() > 0 })
 }

@@ -1,8 +1,8 @@
 # Restart after a kill of the storage daemon (task mc5)
 
 > **What:** facts and a design: when the guest may wait instead of getting `NFS3ERR_IO`
-> after the daemon of `nfs-supervise` was killed. Slices 1 (the verdict) and 2 (the restart) are
-> built, off by default and never run on the lab (summary; the text below decides). **When:**
+> after the daemon of `nfs-supervise` was killed. Slices 1 (the verdict), 2 (the restart) and 3 (the
+> alarm) are built, off by default and never run on the lab (summary; the text below decides). **When:**
 > before changing or reviewing it. **Sections:** recommendation, what the documents say, what the
 > supervisor knows, reasons the daemon tells, wait or IO, a failed sync, out of memory, the Linux
 > client, a call that is sent again, needs, exclusivity, operator, slices and red tests, what
@@ -199,10 +199,15 @@ If the kill came before the call was durable, the second one is simply the first
    opens the volume** if what it read differs. The ready line of every daemon under the key says
    what it read: if a file changed during an operator's start, that start goes on, but no kill is followed
    by a restart. The program is compared directly before and directly after the start; if it is
-   another one then, it gets SIGKILL at once. **Left over:** in that moment a replaced program could have
-   run, for less than its own start takes; and a file that is replaced and put back between the two looks.
+   another one then, it gets SIGKILL at once. Each look has 10 s: if the disk hangs, signals and the
+   deadline wait no longer than that, it is not known what runs, and that is ended too. **Left over:** in that
+   moment a replaced program could have run, usually for less than its own start takes, but up to those
+   10 s; and a file that is replaced and put back between the two looks. The start itself (`exec`)
+   reads the same disk and has no bound, as in every start.
 7. **SIGUSR1 ends it.** Until the new daemon serves, an operator's SIGUSR1 ends it, and the export
    answers IO. One that comes during the decision does the same as soon as the daemon was started.
+   `killed.json` names SIGUSR1, whatever the daemon was doing. If it was being ended already, or an
+   operator's start failed after an ignored one, the reason says that SIGUSR1 came meanwhile.
 8. A daemon that is not its own child and ends gives IO, as today (`takeRecords`). `Restart=no` stays.
 
 ## Exclusivity
@@ -224,8 +229,9 @@ served stage `s`, or has told that it did not. The new one serves `s` only if th
 ## What an operator sees
 
 One log line at the kill, state `starting` with the reason, then `serving`; IO names why there was no
-restart. Still to come (slice 3): one rule `HomelabFSDaemonKilled`, `page`, because a restart that works
-must not hide the crash. **Until then only the log and `killed.json` show it.**
+restart. The rule [`HomelabFSDaemonKilled`](../spec/CSI-supervisor.md#alarms), `page`, fires because a restart
+that works must not hide the crash. It needs `--textfile` and is installed nowhere; the log and
+`killed.json` show the kill in any case.
 Then: find the cause, look at `killed.json`, SIGHUP. To make the export answer IO by hand, use SIGUSR1.
 
 ## Slices and red tests
@@ -243,9 +249,15 @@ IO; killed again, also under a new supervisor, IO and no third daemon, until SIG
 or IO" gives IO and no start; `killed.json` cannot be written, damaged volume, ready too late, ready but
 never serving: IO within the deadline; another process takes the volume in the gap.
 
-**Slice 3: the alarm rule, its test, and real mounts.** No series of its own if the state can carry "spent".
+**Slice 3, built: the alarm.** A series of its own, `homelabfs_supervisor_restart_spent`, because the state
+cannot carry it: it is `serving` again. It is 1 from the moment the restart is on disk until a daemon
+that was started by SIGHUP serves, the same moment that allows the next restart. `killed.json` carries it
+over a new supervisor, behind a later refusal by the field `spent`; no decision reads that field. A
+supervisor that cannot read the file refuses, which has its own alarm. Default taken: no page after an accepted
+stop, but again once a supervisor runs. Tests: real daemons and supervisors killed in turn, `promtool`
+for the rule, and the metrics bridge rejects a daemon's reply with the series.
 
-**What Rocky must prove**, with `hard,timeo=600,retrans=2`, on lab volumes only. The steps are in the
+**Still open: real mounts. What Rocky must prove**, with `hard,timeo=600,retrans=2`, on lab volumes only. The steps are in the
 [gate's run sheet](../lab/Guest-gate-run.md#addition-mc5-one-restart-after-a-kill), not run. The key stays off
 until then. The tests here use a client of their own, not a kernel mount.
 

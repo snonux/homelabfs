@@ -19,7 +19,7 @@ func inTime(t *testing.T, what string, f func()) {
 	go func() { defer close(done); f() }()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Minute): // for ever, if it waits: a loaded machine can need seconds
 		t.Fatal(what, "waits")
 	}
 }
@@ -74,7 +74,7 @@ func TestAnOpeningThatHangs(t *testing.T) {
 			client = old
 		}
 		for start := time.Now(); !client.closed.Load(); time.Sleep(time.Millisecond) {
-			if time.Since(start) > 5*time.Second {
+			if time.Since(start) > time.Minute {
 				t.Fatalf("ended %v: the client that nobody needs stays open", ended)
 			}
 		}
