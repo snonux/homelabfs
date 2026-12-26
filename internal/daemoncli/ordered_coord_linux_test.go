@@ -124,5 +124,11 @@ func TestOrderedFormationCoordinator(t *testing.T) {
 		t.Fatalf("restart %+v: %s", st, s.logs[2].String())
 	}
 	s.await("coordinated rejoin", s.allReady)
+	next := s.serves[2].node.Identity()
+	pin, ok := r.Authorizer().Expected(old.Node)
+	_, connected := r.SessionWith(old.Node)
+	if !ok || !connected || next.Node != old.Node || old.Incarnation == next.Incarnation || pin.Incarnation != next.Incarnation {
+		t.Fatalf("C did not rejoin A under the successor pin: old %+v, next %+v, pin %+v", old, next, pin)
+	}
 	checkOrderedFloors(t, s, d)
 }
