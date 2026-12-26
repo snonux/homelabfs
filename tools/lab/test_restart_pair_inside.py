@@ -322,9 +322,9 @@ class Judged(unittest.TestCase):
         """Never PASS, whatever else was right; and too few kills under a kind are not enough either."""
         run = run_of(type(self), hit=('fsync', 'excl', 'rm', 'mv'), carried=('excl', 'mv'))
         self.assertEqual(run.go(), 3, run.said)
-        self.assertIn('RESULT NOT SHOWN %s: K2 mkdir; no FAIL' % RUN, run.said)
+        self.assertIn('RESULT NOT SHOWN %s: K2 mkdir, K2 rm; no FAIL' % RUN, run.said)
         found = verdict.judge(run.evidence)
-        self.assertEqual(found['k2 mkdir'][0], 'NOT SHOWN')
+        self.assertEqual({k: v for k, (v, _, _) in found.items()}, {'k2': 'PASS', 'k2 fsync': 'PASS', 'k2 excl': 'PASS', 'k2 mkdir': 'NOT SHOWN', 'k2 rm': 'NOT SHOWN', 'k2 mv': 'PASS'})
         self.assertIn('0 of them had been carried out: WHAT A REPEATED ONE GETS IS NOT SHOWN', found['k2 rm'][2])
         self.assertFalse(verdict.passed(found))
         to = self.copy()

@@ -982,7 +982,7 @@ class Static(unittest.TestCase):
                 self.assertRegex(t.label, r'^[a-z][a-z0-9-]{0,30}$')
             elif t.who == 'rocky':
                 want = rocky.ACTIONS[t.action][1:]
-                self.assertTrue(len(want) == len(t.args) and all(map(re.fullmatch, want, t.args)) if t.args != ('a',) or want else True, t)
+                self.assertTrue(len(want) == len(t.args) and all(map(re.fullmatch, want, map(str, t.args))) if t.args != ('a',) or want else True, t)
         labels = [t.label for t in verdict.plan(verdict.STEPS)]
         self.assertEqual(len(labels), len(set(labels)))
 

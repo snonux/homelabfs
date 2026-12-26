@@ -2,7 +2,8 @@
 
 docs/lab/Restart-pair.md, "K2", has them in words. restart_pair_judge.py asks for both. Writers of all five
 kinds run at every kill, so one kill is a kill under each of them. A kind is NOT SHOWN, and never PASS, if no
-call of it was under way at any kill: got no answer, and was sent again with the same XID.
+call of it was under way at any kill: got no answer, and was sent again with the same XID. But for fsync, where
+nobody can tell, it is NOT SHOWN also if none of these had been carried out: then nothing says what a repeated one gets.
 """
 import re
 
@@ -21,7 +22,7 @@ SAYS = {'fsync': 'every fsync succeeded', 'excl': 'O_EXCL never failed for its o
 
 def bytes_before(n):
     """The kill comes when the capture has so many bytes: another moment each time, whatever the machine's speed."""
-    return 40000 + n * 7919 % 50000
+    return 30000 + n * 7919 % 30000
 
 
 def plan(s):
@@ -143,13 +144,16 @@ def verdict_of(kind, wires, wrong):
     if kind != 'fsync':
         facts.append('%d of them had been carried out' % done + ('' if done else ': WHAT A REPEATED ONE GETS IS NOT SHOWN'))
     seen = sum(bool(ANSWERS[kind].get(a['status'])) for w in wires for a in w.again if a['kind'] == kind)
-    facts.append(SAYS[kind] if kind in ('fsync', 'excl') else '%s %d times' % (SAYS[kind], seen))
+    if kind not in ('fsync', 'excl'):
+        facts.append('%s %d times' % (SAYS[kind], seen))
+    elif not wrong:
+        facts.append(SAYS[kind])
     answered = sum(a['kind'] == kind and a['was'] == 'answered' for w in wires for a in w.again)
     if answered:
         facts.append('%d more came again although the answer had left the server' % answered)
     if wrong:
         return 'FAIL', wrong, facts
-    if not calls or under < WANT:
+    if not calls or under < WANT or not done and kind != 'fsync':
         return 'NOT SHOWN', [], facts
     return 'PASS', [], facts
 
