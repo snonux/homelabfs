@@ -3,6 +3,7 @@ package normalnode
 import (
 	"context"
 	"reflect"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -127,6 +128,9 @@ func (c *Client) numbered(job clientJob) fsapi.Result {
 		return failed(fsapi.NoSpace)
 	}
 	result := c.sendID(job.clientCall, nil, job.id)
+	// Do not retain a caller’s long backing string for a short path.
+	job.command.Name = strings.Clone(job.command.Name)
+	job.command.NewName = strings.Clone(job.command.NewName)
 	s.history = append(s.history, numberedAnswer{job.command, cred, result})
 	s.uncertain = result.Code == fsapi.IO
 	return result

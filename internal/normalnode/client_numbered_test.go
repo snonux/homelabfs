@@ -171,3 +171,12 @@ func TestClientNumberedNoEviction(t *testing.T) {
 		t.Fatal("forgot an old ID or allowed another request")
 	}
 }
+
+func TestClientNumberedSingleInstallOnly(t *testing.T) {
+	for _, opts := range []ClientOptions{{Numbered: true, Retirement: true}, {Numbered: true, Checkpoints: &ClientCheckpoints{}}} {
+		cfg := ReplicationConfig{Client: &opts, Roles: &RoleConfig{}, Carrier: &CarrierOptions{}}
+		if _, err := new(Node).prepareClient(cfg); err == nil {
+			t.Fatal("numbered history with retirement or checkpoints")
+		}
+	}
+}

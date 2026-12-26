@@ -138,8 +138,8 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	if c.Client.ReplyTimeout < 0 {
 		return c, fmt.Errorf("a mutation reply timeout must be nonnegative")
 	}
-	if c.Client.Barriers && (c.Client.Retirement || c.Client.Checkpoints != nil || c.Roles != nil && c.Roles.runs != nil) {
-		return c, fmt.Errorf("client Sync needs a single install without runs, retirement or checkpoints")
+	if (c.Client.Barriers || c.Client.Numbered) && (c.Client.Retirement || c.Client.Checkpoints != nil || c.Roles != nil && c.Roles.runs != nil) {
+		return c, fmt.Errorf("client Sync and numbered requests need a single install without runs, retirement or checkpoints")
 	}
 	if c.Roles == nil || c.Carrier == nil || c.Carrier.Planner != nil || c.Carrier.Observe != nil || c.SnapshotGate || c.Client.ReadTimeout < 0 || c.Client.HolderWait < 0 {
 		return c, fmt.Errorf("the client path needs role state and a carrier without planner and observer, and no snapshot gate")

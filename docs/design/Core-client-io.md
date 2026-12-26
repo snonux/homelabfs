@@ -163,7 +163,7 @@ later write of the same client.
 A reports `WAITING(slot-holder)` with the node and the slot, in the daemon's log, from
 `slotHolderWait` until the slot ends. It is the condition for which a transition has
 `WAITING(origin-close)`, seen without a transition. The way out is the transition of `ad5`
-(a new authority over this data is refused, 6a); the holder's own restart (`7r3`) needs its predecessor's launch, which no daemon knows yet.
+(6a refuses a new authority over this data); the holder's own restart (`7r3`) needs its predecessor's launch, which only ordered test starts know.
 Also blocked: an origin with an uncertain sync, or whose A lost a cut it acknowledged
 (`origin: gated`), and a holder that installs the authority again while its slot is open,
 because the new origin object does not know the old one's operations.
@@ -551,7 +551,7 @@ Fixes come first and slice 6 precedes 5. Slices 1 (CREATE, WRITE and reads by ob
    **For 6e:** first [conditions 2 to 6](Core-client-release.md#before-6e-before-a-recovery-that-asks-or-before-a-trim): what a copy may be said to hold. A transition asks 6a too (`installChanging`), so over data it is refused; a node that it installed does not tell A that it looked (`selfChecked`), so A would grant nothing. Bind the two.
    **For the replacement of a node:** `internal/normalnode/earlier_report.go`, `Replication.unconfirmed`, asks the nodes that the authority *names*, not the registry; a node that a new authority leaves out may hold the only copy and is not asked.
    **For slice 3 (O is A):** "the loss of one node does not hide it" above, and `newStart` in `internal/normalnode/earlier_report.go`, hold only while A takes no client calls (`internal/normalnode/client.go`); once it does, O's and A's disk are one, so look at the sentence and the steps again.
-2. *Request IDs*: a client's own ID reaches A, so that an NFS retry of a CREATE is known.
+2. [Request IDs](Core-client-ledger.md#numbered-mutations): opt-in retries at one origin are built. NFS, retries through other nodes and recovery still need a durable anchor.
 3. *A write that waits for ever*: by default the holder waits while the session
    with A lives. A positive `ClientOptions.ReplyTimeout` bounds the wait after
    `Submit` returns. It excludes queue time, transport and local disk work.

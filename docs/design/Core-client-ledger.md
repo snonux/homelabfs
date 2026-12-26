@@ -30,7 +30,32 @@ counted (`without_effect`, since the view was made). Without the key the plan re
 use the 128 up.
 
 *Its price:* the ID of a refused request is not known afterwards. The same frame a second time is a new
-request. No origin sends a REQUEST twice today; who gives clients request IDs of their own must close this.
+request. No origin sends a REQUEST twice. The optional local retry path below also keeps denials.
+
+## Numbered mutations
+
+Only tests set `ClientOptions.Numbered`. It excludes runs, checkpoints and retirement.
+One trusted adapter on an origin other than A gets one session from `MutationSession`.
+The adapter uses consecutive numbers from one and supplies the same ID on retries to
+`DispatchNumbered`. It uses a fresh completion each time. The REQUEST carries the
+session and number to A. The operation and any allocation still get their own IDs.
+
+- The mutation worker checks the ID before any name lookup or submission. It accepts
+  one-step mutations including exclusive CREATE and WRITE. Reads, Sync and changes
+  requiring name resolution at the origin are unsupported here.
+- It keeps at most 32 original commands, credentials and answers for the installation.
+  Exact repeats get the same answer even after a later mutation. Changing the command
+  or credentials under the same ID, or skipping a number, gives Invalid. At the limit
+  new numbers get NoSpace. Nothing is evicted. A refusal by DispatchNumbered itself
+  speaks only for that dispatch. The caller must keep the original ID.
+- A submitted operation in doubt answers IO, also to duplicates already queued at
+  shutdown. It blocks later numbered submissions. Its protocol may finish later.
+  The cached IO does not resolve that uncertainty.
+- Another origin or installation refuses the session. Even reinstalling the same
+  authority invalidates it. The history is local to this process. There is no
+  cross-origin lookup, durable result recovery, session retirement, NFS mapping or
+  public key for this path. Ordinary Dispatch still makes every call a new operation.
+
 
 **What the operator sees.** A's log has one line at 50, 75, 90, 95 and 100 %, each once for a view; a jump over
 several is one line. `replication-lag` of the admin socket has `ledger`: IDs, objects, limit, percentage of the
