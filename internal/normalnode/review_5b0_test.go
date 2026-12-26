@@ -372,3 +372,31 @@ func TestAPlaceTakesNoMarkOfACutEndAway(t *testing.T) {
 		}
 	}
 }
+
+// M1, the completing of B's copy of A's stream from B's disk: a record of a place for A's
+// node under B's name is no copy and is handed on as it is. B's disk is not read for it:
+// here it holds a frame that cannot be read, which a copy would stumble over.
+func TestAPlaceIsNotCompletedFromBsDisk(t *testing.T) {
+	w := newPowerWorld(t, 577, vfs.Lose)
+	if !w.begin() {
+		t.Fatal("dark")
+	}
+	w.cut(true)
+	a := w.lineage[len(w.lineage)-1]
+	hash, err := record.NormalAuthorityHash(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zero := uint64(0)
+	place := origintxn.Equivalent{Authority: hash, Holder: a.OwnerPartner, Missing: a.Sequencer.Node, EndsAt: &zero}
+	onB := diskCopies{a.OwnerPartner.Node: {record.OriginStream{Origin: a.Sequencer.Node}: {{0xff}}}}
+	got, err := onB.released([]record.NormalAuthority{a}, []origintxn.Equivalent{place})
+	if err != nil || len(got) != 1 || len(got[0].Frames) != 0 || got[0].EndsAt == nil {
+		t.Fatalf("a place: %+v, %v", got, err)
+	}
+	copied := place
+	copied.EndsAt = nil
+	if _, err := onB.released([]record.NormalAuthority{a}, []origintxn.Equivalent{copied}); err == nil {
+		t.Fatal("a copy is not completed from B's disk")
+	}
+}
