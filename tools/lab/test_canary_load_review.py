@@ -126,6 +126,8 @@ class TheClocks(te.Whole):
             if i >= line:
                 key = 'at' if 'at' in row else 'end'
                 row[key] = moved(row[key])
+                if 'boot_at' in row:
+                    row['boot_at'] += seconds  # kern.boottime moves with the clock
         self.put(name, ''.join(te.dump(r) for r in rows), seal=False)
         for f in ce.PLANNED:
             name = 'failures/%s.json' % f
@@ -139,12 +141,10 @@ class TheClocks(te.Whole):
             self.setUp()
             self.assertNotEqual(self.f3_set(seconds, 30), ce.PASS, seconds)
 
-    @unittest.expectedFailure
     def test_a_step_forward_is_no_failure_of_homelabfs(self):
         """The planned new daemon of F3 is then "outside a planned failure": FAIL."""
         self.assertEqual(self.f3_set(3600, 30), ce.INCONCLUSIVE)
 
-    @unittest.expectedFailure
     def test_a_step_back_after_the_last_failure(self):
         """While the watcher pauses in F3 nothing shows a clock of f3 that goes back a minute: PASS."""
         self.assertNotEqual(self.f3_set(-60, 150), ce.PASS)

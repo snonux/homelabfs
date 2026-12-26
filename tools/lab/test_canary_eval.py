@@ -65,7 +65,7 @@ def minutes(rss=lambda at: 100 << 20, serving=lambda at: True, daemon=daemon_at)
     begin, end, f3 = STEP_AT['watch'], STEP_AT['stop-workload'], STEP_AT['F3']
     rows = [{**daemon(at), 'at': iso(at), 'rss_bytes': rss(at), 'swap_bytes': 0, 'history_operations': 2000 + min(at, 12600) // 20,
              'dataset_used_bytes': 1 << 30, 'serving': serving(at), 'heartbeat': True, 'guard': True,
-             'swap_total_bytes': 2 << 30, 'swap_out_pages': 0, 'free_bytes': 3 << 30, 'inactive_bytes': 1 << 30, 'laundry_bytes': 0}
+             'swap_total_bytes': 2 << 30, 'swap_out_pages': 0, 'free_bytes': 3 << 30, 'inactive_bytes': 1 << 30, 'laundry_bytes': 0, 'boot_at': T0 - 90000}
             for at in range(begin + 60, end + 1, 60) if not f3 < at < f3 + FAILURE_TAKES['F3']]  # the watcher pauses in F3
     return ''.join(dump(r) for r in rows) + dump({'end': iso(end), 'minutes': len(rows), 'run': RUN})
 
@@ -965,10 +965,28 @@ class Watcher(Whole):
             self.put('metrics.prom', text + '\n')
             self.assertVerdict(ce.INCONCLUSIVE, None, 'metrics.prom has no homelabfs_history_use of the operations')
 
+    def test_a_step_of_f3s_clock_is_a_gap_and_hides_no_failure_far_from_one(self):
+        """D99 (review of 3m5, V1): boot_at moves with the clock. 5 s are allowed, as everywhere; a daemon that began anew
+        two hours from every planned failure stays a FAIL though the clock was set by a minute."""
+        def moved(by, daemon=daemon_at):
+            rows = [json.loads(x) for x in minutes(daemon=daemon).splitlines()]
+            for r in rows[60:-1]:
+                r['boot_at'] += by
+            self.put('watcher/minutes.jsonl', ''.join(dump(r) for r in rows))
+        for by in (5, -5):
+            moved(by)
+            self.assertVerdict(ce.PASS)
+        for by in (6, -6, 90):
+            moved(by)
+            self.assertVerdict(ce.INCONCLUSIVE, 'watcher', "f3's clock was set, or f3 began anew: it is %+d s from where it was at the first line" % by)
+        at = (STEP_AT['F1'] + FAILURE_TAKES['F1'] + STEP_AT['F2']) // 2
+        moved(60, lambda t: dict(daemon_at(t), daemon_pid=daemon_at(t)['daemon_pid'] + 100 * (t > at)))
+        self.assertVerdict(ce.FAIL, 'watcher', 'a new daemon (PID 4201')
+
     def test_lines_with_a_value_that_was_not_read_have_a_limit(self):
         """D40, as the operator set it on 2026-12-25 (review vk5, W15): null is "not read", and its line has no heartbeat.
         Such a line is excused at most once in fifty lines, all values together, and never twice in a row."""
-        keys = ('swap_bytes', 'swap_total_bytes', 'swap_out_pages', 'free_bytes', 'inactive_bytes', 'laundry_bytes', 'rss_bytes', 'serving',
+        keys = ('boot_at', 'swap_bytes', 'swap_total_bytes', 'swap_out_pages', 'free_bytes', 'inactive_bytes', 'laundry_bytes', 'rss_bytes', 'serving',
                 'history_operations', 'dataset_used_bytes', 'daemon_pid', 'daemon_started')
         for key in keys:
             with self.subTest(key=key):

@@ -712,8 +712,12 @@ minute() {
 	pid=null began=null
 	if number "$PID"; then pid=$PID; fi
 	case $BEGAN in '' | *[!A-Za-z0-9\ :]*) ;; *) began="\"$BEGAN\"" ;; esac
-	printf '{"at":"%s","daemon_pid":%s,"daemon_started":%s,"dataset_used_bytes":%s,"free_bytes":%s,"guard":%s,"heartbeat":%s,"history_operations":%s,"inactive_bytes":%s,"laundry_bytes":%s,"rss_bytes":%s,"serving":%s,"swap_bytes":%s,"swap_out_pages":%s,"swap_total_bytes":%s}\n' \
-		"$(stamp)" "$pid" "$began" "$USED" "$FREE" "$GUARD" "$1" "$HISTORY" "$INACTIVE" "$LAUNDRY" "$RSS" "$SERVING" "$SWAP" "$SWAP_OUT" "$SWAP_TOTAL" >>"$MINUTES" 2>/dev/null
+	# The second at which f3 began, by its clock now: FreeBSD moves it with every
+	# step of the clock, so the evaluator sees a step also between two lines (D99).
+	bt=$(sysctl -n kern.boottime 2>/dev/null | sed -n 's/^{ sec = \([0-9]*\),.*/\1/p') || bt=''
+	number "$bt" || bt=null
+	printf '{"at":"%s","boot_at":%s,"daemon_pid":%s,"daemon_started":%s,"dataset_used_bytes":%s,"free_bytes":%s,"guard":%s,"heartbeat":%s,"history_operations":%s,"inactive_bytes":%s,"laundry_bytes":%s,"rss_bytes":%s,"serving":%s,"swap_bytes":%s,"swap_out_pages":%s,"swap_total_bytes":%s}\n' \
+		"$(stamp)" "$bt" "$pid" "$began" "$USED" "$FREE" "$GUARD" "$1" "$HISTORY" "$INACTIVE" "$LAUNDRY" "$RSS" "$SERVING" "$SWAP" "$SWAP_OUT" "$SWAP_TOTAL" >>"$MINUTES" 2>/dev/null
 }
 
 # over T M JUMP: why the time is over, or nothing. The wall clock and the time

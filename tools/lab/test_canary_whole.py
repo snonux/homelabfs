@@ -150,7 +150,7 @@ def minutes_run():
         n = sum(1 for _ in open(w + '/minutes.jsonl'))
         row = {'at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'daemon_pid': 419909 + lives, 'daemon_started': 'Fri Dec 25 1%d:00:00 2026' % lives,
                'rss_bytes': 100 << 20, 'swap_bytes': 0, 'history_operations': 700 + n, 'dataset_used_bytes': 1 << 30, 'serving': True, 'heartbeat': True, 'guard': True,
-               'swap_total_bytes': 2 << 30, 'swap_out_pages': 0, 'free_bytes': 3 << 30, 'inactive_bytes': 1 << 30, 'laundry_bytes': 0}
+               'swap_total_bytes': 2 << 30, 'swap_out_pages': 0, 'free_bytes': 3 << 30, 'inactive_bytes': 1 << 30, 'laundry_bytes': 0, 'boot_at': 1700000000}
         if there():
             with open(w + '/minutes.jsonl', 'a') as f:
                 f.write(json.dumps(row, sort_keys=True) + '\n')

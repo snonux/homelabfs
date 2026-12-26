@@ -120,7 +120,7 @@ Between two lifetimes nothing counts as skipped, so the time itself is judged: f
 result of `stop-workload` no stretch without the begin of a round, outside the planned failures, is as long as three
 rounds at that pace.
 
-**The watcher's minutes ([CN7](06-watcher.md)).** One JSON line a minute with exactly `at`; of the daemon `daemon_pid`,
+**The watcher's minutes ([CN7](06-watcher.md)).** One JSON line a minute with exactly `at` and `boot_at` (below); of the daemon `daemon_pid`,
 `daemon_started` (its start time as `ps` prints it, a text), `rss_bytes`, `history_operations`, `dataset_used_bytes`,
 `serving`; of f3 itself `swap_bytes`, `swap_total_bytes`, `swap_out_pages` (since the last reading), `free_bytes`,
 `inactive_bytes`, `laundry_bytes`; `heartbeat`; and `guard`: true when the watcher's own readings were there (the
@@ -128,6 +128,12 @@ time since boot, the process behind the PID, the dead-man), `null` when one was 
 failed reading is "not read" and no `FAIL` (review vk5, X5). Whole numbers, but `serving` and `heartbeat` true or false. More
 lines than one a minute are allowed (the watcher writes one whenever its heartbeat changes); the times go on. The last
 line is `{"end": TIME, "minutes": N, "run": RUN}` with the number of lines before it; without it the file is cut.
+
+**f3's clock** (D99; review of 3m5, V1). `boot_at` is `kern.boottime` in seconds since 1970, which FreeBSD moves with every
+step of the clock and only then, so a step shows in the next line, also after the watcher's pause in F3. From one line to
+the next over 5 s is `INCONCLUSIVE`. The planned failures' records then lie at another time than the journal's steps, so
+where a record cannot be used, its step may excuse as many seconds more, both ways: what happened near a failure is
+`INCONCLUSIVE`, far from each it stays `FAIL`.
 
 **Each value is judged by itself** (review uk5, E11); nothing in a line hides another value of it.
 
