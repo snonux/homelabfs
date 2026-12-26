@@ -68,7 +68,8 @@ func orderedStartFixture(t *testing.T, c Config, value byte) *replicationServe {
 	return service
 }
 
-func TestOrderedRestartPassToSealWait(t *testing.T) {
+func reportService(t *testing.T) (*replicationServe, Config, record.Launch, string, []byte, *passPeer, normalnode.RestartConfig) {
+	t.Helper()
 	s := newServeCluster(t)
 	c := s.configs[0]
 	restartKeys(&c)
@@ -93,10 +94,16 @@ func TestOrderedRestartPassToSealWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	service := orderedStartFixture(t, c, 8)
-	defer closeSolo(t, service)
+	t.Cleanup(func() { closeSolo(t, service) })
 	cfg := service.restartConfig()
 	p := &passPeer{Excluder: cfg.Excluder, a: a}
 	cfg.Activations, cfg.Excluder, cfg.Discovery, cfg.Sequencer = p, p, p, p
+	return service, c, old, name, raw, p, cfg
+}
+
+func TestOrderedRestartPassToSealWait(t *testing.T) {
+	service, c, old, name, raw, p, cfg := reportService(t)
+	dir := filepath.Dir(name)
 	st, err := service.node.RunRestart(t.Context(), cfg)
 	if err != nil || st.Phase != recovery.Reconciling || st.Hold != recovery.Waiting || st.Reason != "seal" || !st.RecoveryReady {
 		t.Fatalf("status %+v err %v", st, err)

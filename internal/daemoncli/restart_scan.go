@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"slices"
@@ -25,6 +26,9 @@ func orderedRestart(journal segment.Backend, current record.UUID, limits segment
 	disk := &restartDisk{journal: segment.ReadOnly(journal), current: current, limits: limits}
 	cfg.Store, cfg.RecordExclusion = nil, true
 	cfg.Disk, cfg.Streams = disk, disk.list
+	cfg.SyncReports = func(ctx context.Context, expected []recovery.ReportPrefix) error {
+		return disk.syncReports(ctx, journal, expected)
+	}
 	return cfg
 }
 
@@ -36,10 +40,13 @@ type restartDisk struct {
 	pending        []record.OriginStream
 	copies         restartCopies
 	files          restartBudget
+	origins        []recovery.ReportPrefix
+	local          map[string]*restartEntry
 }
 
 func (d *restartDisk) list(ctx context.Context, a record.NormalAuthority, p record.Launch) ([]record.OriginStream, error) {
 	d.pending = nil
+	d.origins, d.local = nil, nil
 	d.copies = restartCopies{}
 	if !d.current.Valid() || !p.Node.Valid() || !p.Incarnation.Valid() {
 		return nil, errRestartNotWired
@@ -58,6 +65,7 @@ func (d *restartDisk) list(ctx context.Context, a record.NormalAuthority, p reco
 func (d *restartDisk) Scan(ctx context.Context, s record.OriginStream) (recovery.Scan, error) {
 	if len(d.pending) == 0 || d.pending[0] != s {
 		d.pending = nil
+		d.local = nil
 		return recovery.Scan{}, errors.New("restart: stream outside the current inventory")
 	}
 	scan, err := recovery.ScanStream(ctx, &d.files, s, d.limits)
@@ -65,12 +73,15 @@ func (d *restartDisk) Scan(ctx context.Context, s record.OriginStream) (recovery
 		err = d.copies.remember(scan)
 	}
 	if err == nil && len(d.pending) == 1 {
+		d.local = maps.Clone(d.files.listed)
 		err = d.copies.verify(ctx, &d.files, d.limits)
 	}
 	if err != nil {
 		d.pending = nil
+		d.local = nil
 		return recovery.Scan{}, err
 	}
+	d.origins = append(d.origins, scan.Prefix())
 	d.pending = d.pending[1:]
 	return scan, nil
 }
@@ -83,6 +94,7 @@ type restartBudget struct {
 	entries     int
 	bytes       int64
 	listed      map[string]*restartEntry
+	opened      map[string]vfs.Info
 }
 
 type restartDir struct {
@@ -95,6 +107,16 @@ func (b *restartBudget) OpenDir(ctx context.Context, path string) (vfs.Dir, erro
 	dir, err := b.Backend.OpenDir(ctx, path)
 	if err != nil {
 		return nil, err
+	}
+	if !b.directories {
+		info, err := dir.Stat(ctx)
+		if err != nil {
+			return nil, errors.Join(err, dir.Close())
+		}
+		if b.opened == nil {
+			b.opened = make(map[string]vfs.Info)
+		}
+		b.opened[path] = info
 	}
 	return restartDir{dir, b, path}, nil
 }
