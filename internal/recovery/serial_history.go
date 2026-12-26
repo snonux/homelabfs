@@ -51,10 +51,17 @@ func (h SerialHistory) Reconcile(s Submission) Reconciliation {
 	if h.Frontiers.Next != uint64(len(h.Frames))+1 {
 		return stop(Quarantined, "ledger-end")
 	}
+	att, err := segment.DecodeExclusionAttestation(s.Attestation)
+	if err != nil || att.Old != h.Origin {
+		return stop(Quarantined, "ledger-exclusion")
+	}
 	l := Ledger{Authority: a, Old: h.Origin, Continuous: true, Assertions: slices.Clone(h.Assertions),
 		RetainedFrames: make(map[record.NormalRef][]byte)}
 	b := serialBuilder{l: &l, hash: hash, front: *h.Frontiers, claims: make(map[record.NormalRef]*serialClaim)}
 	if reason := b.read(h.Stream, h.Frames); reason != "" {
+		if reason == "ledger-scope" || reason == "ledger-limit" {
+			return stop(Waiting, reason)
+		}
 		return stop(Quarantined, reason)
 	}
 	if l.IssuedThrough != b.front.Issued || !sameSelected(b.published, b.front.Published) {
@@ -104,6 +111,9 @@ func (b *serialBuilder) read(stream record.OriginStream, frames []Frame) string 
 		}
 		switch p := r.Payload.(type) {
 		case record.NormalGrant:
+			if p.OriginLaunch != b.l.Old {
+				return "ledger-scope"
+			}
 			if !b.grant(ref, r.Operation, p) {
 				return "ledger-grant"
 			}
@@ -124,7 +134,7 @@ func (b *serialBuilder) read(stream record.OriginStream, frames []Frame) string 
 
 func (b *serialBuilder) grant(ref record.NormalRef, op record.UUID, p record.NormalGrant) bool {
 	l := b.l
-	if p.OriginLaunch != l.Old || p.Recipient != l.Authority.Sequencer || p.Operation != op ||
+	if p.Recipient != l.Authority.Sequencer || p.Operation != op ||
 		p.Slot.Authority != b.hash || p.Slot.Serial != l.IssuedThrough+1 || !sameSelected(p.Predecessor, b.published) ||
 		b.current != nil && l.Grants[len(l.Grants)-1].Published != Yes {
 		return false
@@ -190,13 +200,22 @@ func (b *serialBuilder) selectSlot(ref record.NormalRef, op record.UUID, p recor
 // Reconcile checked the reported frame identities and grant references.
 // Compare the prepared reference, selected outcome and returned bytes too.
 func (b *serialBuilder) matches(s Submission) bool {
+	results := make(map[record.NormalRef]bool)
 	for _, r := range s.Reports {
-		for _, raw := range r.Frames {
+		if len(r.Prior) != 0 {
+			return false
+		}
+		for ref, raw := range r.Frames {
 			f, err := record.DecodeNormal(raw)
-			if err != nil {
+			if err != nil || ref.Creator != s.Old {
 				return false
 			}
 			switch p := f.Payload.(type) {
+			case record.OriginFragment:
+				grant, err := record.NormalReference(p.GrantBytes)
+				if err != nil || b.claims[grant] == nil || b.claims[grant].grant.Operation != f.Operation {
+					return false
+				}
 			case record.OriginChoice:
 				c := b.claims[p.Grant]
 				if c == nil || p.Slot != c.grant.Slot || f.Operation != c.grant.Operation ||
@@ -205,9 +224,10 @@ func (b *serialBuilder) matches(s Submission) bool {
 				}
 			case record.NormalResult:
 				c := b.claims[p.Grant]
-				if c == nil || c.selection == nil || p.Selected != *c.selection || f.Operation != c.grant.Operation {
+				if results[p.Grant] || c == nil || c.selection == nil || p.Selected != *c.selection || f.Operation != c.grant.Operation {
 					return false
 				}
+				results[p.Grant] = true
 				p.Value = c.grant.Result
 				if c.outcome == choiceDecline {
 					p.Value = c.grant.NoEffectResult
