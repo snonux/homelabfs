@@ -88,7 +88,10 @@ life() {
 prepare() {
 	mkdir -p "$D/life-1" "$D/late" "$D/slow" "$D/hangs" "$D/fails" "$D/brackets"
 	chmod 755 "$D"
-	ls "${TMPDIR:-/tmp}"/hfs-ps.* >"$D/before" 2>/dev/null
+	# The questions of ps lie below a directory of this run, but for ask_question.
+	mkdir -m 0700 "$D/tmp"
+	TMPDIR=$D/tmp
+	export TMPDIR
 	GONE=99999
 	while [ -n "$(ps -o pid= -p "$GONE" 2>/dev/null)" ]; do GONE=$((GONE - 1)); done
 	{
@@ -99,7 +102,7 @@ prepare() {
 		echo 'watchdog() { echo "$*" >>"$VOL/watchdog.log"; }'
 		echo 'jail_up() { :; }'
 		echo 'port_free() { :; }'
-		functions "$TOOL" 'ps|ps_late|ps_free|alive'
+		functions "$TOOL" 'ps|ps_dir|ps_take|ps_free|ps_held|ps_late|alive'
 	} >"$D/tool.sh"
 	{
 		echo ". $D/tool.sh"
@@ -195,7 +198,7 @@ ask_alive() {
 	is a-ps-that-answers-after-2-s-is-taken "$out" [ "$out" = lives ]
 	out=$(asked "$D/slow")
 	is a-ps-that-answers-after-7-s-is-taken "$out" [ "$out" = lives ]
-	ask_hang
+	ask_question
 	kill -9 "$p"
 	sleep 1
 	out=$(asked)
@@ -215,6 +218,9 @@ ask_alive() {
 	sleep 1
 	out=$(asked)
 	is without-its-supervisor-gone "$out" [ "$out" = gone ]
+	# Last: after a ps that had to be ended its question rests for a minute.
+	life 1
+	ask_hang
 }
 
 # ask_hang: a ps that hangs and takes no SIGTERM. Two ask at once: both go
@@ -234,6 +240,39 @@ ask_hang() {
 	is the-ps-that-hangs-is-ended-by-its-own-timeout "$(cat "$D/hung")" [ -z "$(ps -o pid= -p "$(tail -n 1 "$D/hung")" 2>/dev/null)" ]
 }
 
+# ask_question: what the file of a question rests on (review vk5, C1 to C3).
+# A fifo that a process holds open is opened for reading at once, and one
+# that nobody holds makes the open wait: by that an asker knows a ps that
+# is under way from one that was killed. A link in place of the directory
+# of the questions is not followed. As root with no TMPDIR the directory
+# lies below /var/run. Called by ask_alive, whose daemon lives.
+ask_question() {
+	mkfifo "$D/fifo"
+	/bin/sh -c 'exec 3<>"$1"; exec sleep 40' x "$D/fifo" &
+	fp=$!
+	started "$fp"
+	sleep 1
+	# shellcheck disable=SC2016
+	out=$(timeout --foreground 3 /bin/sh -c 'echo s; : <"$1"; echo y' x "$D/fifo" | tr '\n' ' ')
+	is a-fifo-that-is-held-opens-at-once "$out" [ "$out" = 's y ' ]
+	kill -9 "$fp"
+	sleep 1
+	# shellcheck disable=SC2016
+	out=$(timeout --foreground 3 /bin/sh -c 'echo s; : <"$1"; echo y' x "$D/fifo" | tr '\n' ' ')
+	is a-fifo-that-nobody-holds-makes-the-open-wait "$out" [ "$out" = 's ' ]
+	mkdir "$D/t1" "$D/victim"
+	ln -s "$D/victim" "$D/t1/hfs-ps-$(id -u)"
+	out=$(TMPDIR=$D/t1 asked)
+	is a-link-in-place-of-the-directory-is-not-followed "$out, in it: $(find "$D/victim" | tr '\n' ' ')" [ "$out$(find "$D/victim" | wc -l | tr -d ' ')" = lives1 ]
+	if [ "$(id -u)" != 0 ]; then
+		LEFT="$LEFT the directory of the questions below /var/run (not root);"
+		return 0
+	fi
+	out=$(unset TMPDIR; asked)
+	# shellcheck disable=SC2012
+	is as-root-the-questions-lie-below-var-run "$out $(ls -ldn /var/run/hfs-ps 2>&1)" [ "$out $(ls -ldn /var/run/hfs-ps | cut -c1-10)" = 'lives drwx------' ]
+}
+
 # ask_words: the dead-man's word for a ps that hangs, once a minute; and a
 # log that takes no line, which ends every action but the dead-man.
 ask_words() {
@@ -243,9 +282,8 @@ ask_words() {
 	done
 	is the-dead-man-says-once-that-ps-gives-no-answer "$(cat "$D/rc.1" "$D/rc.2" "$D/watchdog.log" 2>&1)" [ "$(cat "$D/rc.1" "$D/rc.2" | tr '\n' ' ')$(grep -c 'no answer' "$D/watchdog.log" 2>/dev/null)" = '124 124 1' ]
 	# An answer that nobody took stays until the same question is asked again: here those of the ps that hung.
-	ls "${TMPDIR:-/tmp}"/hfs-ps.* >"$D/after" 2>/dev/null
-	n=$(($(wc -l <"$D/after") - $(wc -l <"$D/before")))
-	is only-the-answers-of-the-ps-that-hung-are-left "$n more than before" [ "$n" -le 3 ]
+	n=$(find "$TMPDIR" -name 'hfs-ps.*' | wc -l | tr -d ' ')
+	is only-the-answers-of-the-ps-that-hung-are-left "$n files: $(find "$TMPDIR" | tr '\n' ' ')" [ "$n" -le 6 ]
 	{
 		echo "NAME=$NAME RUNDIR=$D/rundir JOURNAL=$D/rundir/journal APPLY=1"
 		echo 'say() { :; }'
@@ -268,7 +306,7 @@ ask_watcher() {
 		echo 'now() { date +%s; }'
 		# shellcheck disable=SC2016
 		echo 'note() { echo "$*" >>"$W/watcher.log"; }'
-		functions "$WATCH" 'ps|ps_late|ps_free'
+		functions "$WATCH" 'ps|ps_dir|ps_take|ps_free|ps_held|ps_late'
 		echo 'ps -o pid= -p $$; echo "rc $?"'
 	} >"$D/watch.sh"
 	mkdir -p "$D/w"

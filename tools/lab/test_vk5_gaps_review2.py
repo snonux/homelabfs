@@ -4,6 +4,9 @@
 
 A test marked expectedFailure is a gap; its number (C1, C2, ...) is the condition's in REVIEW-vk5.md. The tools' own `ps`,
 taken from their text, against a ps of the test, with 1, 3 and 2 s in place of 5, 30 and 10. The author's runs are not repeated.
+
+Changed by the author with the cure of C1 to C4: the six marks are off, and the tool of the test takes the cure's three new
+functions (ps_dir, ps_take, ps_held) with the three it took. No attack is changed.
 """
 from pathlib import Path
 import os
@@ -45,7 +48,7 @@ class Question(unittest.TestCase):
         one = next(line for line in text.splitlines() if line.startswith('PS_ONE='))
         self.tool = self.tmp / 'tool.sh'
         self.tool.write_text('APPLY=0 ACTION=status %s=$T/vol\nPS_SAY_S=%d PS_S=%d PS_GONE_S=%d\n%s\nnow() { date +%%s; }\nnote() { :; }\nwatchdog() { :; }\n%s'
-                             % (TOOLS[self.TOOL], SAY, LIMIT, GONE, one, ''.join(third.function(text, f) for f in ('ps', 'ps_free', 'ps_late'))))
+                             % (TOOLS[self.TOOL], SAY, LIMIT, GONE, one, ''.join(third.function(text, f) for f in ('ps', 'ps_dir', 'ps_take', 'ps_free', 'ps_held', 'ps_late'))))
         self.env = {'PATH': '%s:/usr/bin:/bin' % self.bin, 'T': str(self.tmp), 'TMPDIR': str(self.dir), 'LC_ALL': 'C'}
         self.addCleanup(self.end)
 
@@ -167,7 +170,6 @@ class Question(unittest.TestCase):
 
     # gaps
 
-    @gap
     def test_a_link_in_place_of_the_directory(self):
         """C1: the directory has a name that everybody can know, in /tmp, and is taken as it is. Root writes through a link of another user."""
         victim = self.tmp / 'victim'
@@ -181,7 +183,6 @@ class Question(unittest.TestCase):
         self.assertEqual(self.said(a), self.ROW)
         self.assertEqual(wrote, [])
 
-    @gap
     @unittest.skipIf(os.getuid(), 'only root can give the directory to another user')
     def test_a_directory_of_another_user_blinds_the_tool(self):
         """C1: who owns the directory can keep every question "under way" (a file and a fresh time): the last guard reads nothing."""
@@ -200,7 +201,6 @@ class Question(unittest.TestCase):
             os.chown(f, 65534, 65534)
         self.assertEqual(self.said(self.ask()), self.ROW)
 
-    @gap
     def test_two_askers_at_the_same_moment(self):
         """C2: between "no file" and the file lies mktemp: both start a ps, and share the file with the exit status."""
         self.program('mktemp', 'echo x >>"$T/there"; while [ "$(/usr/bin/wc -l <"$T/there")" -lt 2 ]; do /bin/sleep 0.05; done; exec /usr/bin/mktemp "$@"\n')
@@ -213,7 +213,6 @@ class Question(unittest.TestCase):
         self.said(a), self.said(b)
         self.assertEqual(n, 1)
 
-    @gap
     def test_the_exit_status_of_an_earlier_ps(self):
         """C2: a ps that was forgotten ends while its successor is under way: its status 0 is taken for the successor's, with an empty answer."""
         (self.tmp / 'hold').touch()
@@ -233,7 +232,6 @@ class Question(unittest.TestCase):
         out = self.said(b)
         self.assertNotEqual(out, 'rc 0\n')
 
-    @gap
     def test_a_ps_that_no_signal_ends_and_a_loop_that_stands_still(self):
         """C3: only a time that is written each second says that the ps lives. Where forks take over PS_GONE_S (swap) it is asked again: one more each time."""
         self.program('timeout', 'if [ "$1" = -k ]; then shift 3; exec "$@"; fi; exec /usr/bin/timeout "$@"\n')  # as a ps in the kernel: not even SIGKILL
@@ -270,7 +268,6 @@ class Late(tw.Real):
         f = self.r.fake / 'asked'
         return len(f.read_text().split()) if f.exists() else 0
 
-    @gap
     def test_a_stop_of_a_daemon_that_does_not_end(self):
         """C4: wait_exit counts turns and not seconds. STOP_S = 2 s is 20 turns with a ps each: at 30 s for each ps, 15 s are over an hour, with the volume's lock held."""
         (self.vol / 'deadman.stop').write_text('the test\n')
