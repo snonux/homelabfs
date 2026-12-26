@@ -15,6 +15,7 @@ import (
 func TestReviewInventoryMissingHistory(t *testing.T) {
 	c := newCatchUpWorld(t, 18712)
 	s := c.svc[roleA]
+	s.step(t.Context()) // the fixture cancels its service before the first round can open
 	n := &Node{repl: s.repl}
 	n.catchUp.Store(s)
 	ctx, release, err := s.repl.lease.take(t.Context())
@@ -54,6 +55,7 @@ func TestReviewInventoryMissingHistory(t *testing.T) {
 func TestReviewInventoryLeaseScope(t *testing.T) {
 	c := newCatchUpWorld(t, 17365)
 	s := c.svc[roleA]
+	s.step(t.Context()) // the fixture cancels its service before the first round can open
 	a := c.w.authority
 	n := &Node{repl: s.repl}
 	n.catchUp.Store(s)
