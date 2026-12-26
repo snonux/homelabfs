@@ -492,12 +492,8 @@ Proof
     - before `AdvanceResync` is wired: `installRoot` (`receiver/resync.go`), which
       takes an artifact already renamed without syncing its directory; a power cut
       then leaves ROOT naming a baseline that is gone;
-    - before their own feature is wired: `mkdirAll` (`emergency/admit/suffix.go`:
-      suffix copies), `ensureDir` (`recovery/transition/store.go` and
-      `placement/handoff/store.go`: logs), `ensureObjectsDir`
-      (`emergency/registry/vfsstore.go`), and `DirPreserver.Preserve`
-      (`recovery/loss/preserve.go`), which takes a tree already moved as durable;
-
+    The suffix, placement log and registry object directory also sync every
+    parent on reuse. Transition logs have done so since `fa666966`.
     Formation now syncs both parents on reuse (`TestFormationSyncsExistingParents`).
     Own journals, the spool, the reclaim intents, the closure store's archives and
     the promises sync every time. `openJournalRoot` syncs nothing itself; the node's

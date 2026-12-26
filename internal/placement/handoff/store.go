@@ -241,16 +241,14 @@ func (s *Store) ensureDir(ctx context.Context, dir string) error {
 			if err := s.backend.Mkdir(ctx, p, 0o700); err != nil {
 				return err
 			}
-			if err := s.backend.SyncDir(ctx, parent); err != nil {
-				return err
-			}
-			continue
-		}
-		if err != nil {
+		} else if err != nil {
 			return err
-		}
-		if !info.Mode.IsDir() || info.Mode.Perm() != 0o700 {
+		} else if !info.Mode.IsDir() || info.Mode.Perm() != 0o700 {
 			return fmt.Errorf("%w: %s is not a private directory", ErrCorrupt, p)
+		}
+		// Directory existence alone does not establish a successful sync.
+		if err := s.backend.SyncDir(ctx, parent); err != nil {
+			return err
 		}
 	}
 	return nil

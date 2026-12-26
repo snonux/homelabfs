@@ -167,7 +167,7 @@ func readFrame(ctx context.Context, b segment.Backend, name string) (_ []byte, r
 }
 
 // mkdirAll creates every missing private component of dir and syncs each
-// parent, so a created directory is durable before anything is written in it.
+// parent, including names left by a previous attempt before its sync.
 func mkdirAll(ctx context.Context, b segment.Backend, dir string) error {
 	cur := "."
 	for _, part := range strings.Split(dir, "/") {
@@ -176,10 +176,8 @@ func mkdirAll(ctx context.Context, b segment.Backend, dir string) error {
 		if err != nil && !errors.Is(err, fs.ErrExist) {
 			return err
 		}
-		if err == nil {
-			if err := b.SyncDir(ctx, cur); err != nil {
-				return err
-			}
+		if err := b.SyncDir(ctx, cur); err != nil {
+			return err
 		}
 		cur = next
 	}

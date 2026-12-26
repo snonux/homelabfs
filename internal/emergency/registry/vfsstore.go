@@ -76,12 +76,10 @@ func (s *VFSStore) CreateObject(ctx context.Context, ref em.ObjectRef, b []byte)
 
 func (s *VFSStore) ensureObjectsDir(ctx context.Context) error {
 	err := s.fs.Mkdir(ctx, objectsDir, 0o700)
-	if errors.Is(err, fs.ErrExist) {
-		return nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
+	// A previous attempt may have made the directory but failed its sync.
 	return s.fs.SyncDir(ctx, ".")
 }
 
