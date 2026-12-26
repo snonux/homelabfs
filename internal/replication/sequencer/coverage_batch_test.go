@@ -69,3 +69,29 @@ func TestSeedReplacedAConflictBelowMaximum(t *testing.T) {
 		}
 	}
 }
+
+func TestEmptyRecoveryAndTransferAreExclusive(t *testing.T) {
+	h := newHandoff(t, "granted")
+	x := h.export(t)
+	x.Holders = nil
+	in := h.input(t, x)
+	for _, firstRecovery := range []bool{false, true} {
+		ap, frames := h.successor(t)
+		h.fetch(t, frames, x, nil)
+		recoverA := func() error { return ap.SeedReplacedA([]record.NormalAuthority{in.Predecessor}, nil) }
+		transfer := func() error { return ap.ImportTransfer(in) }
+		first, other := transfer, recoverA
+		if firstRecovery {
+			first, other = recoverA, transfer
+		}
+		if err := first(); err != nil {
+			t.Fatal(err)
+		}
+		if err := other(); !errors.Is(err, fsapi.Stale) {
+			t.Errorf("recovery first %v: mixed two histories on a fresh machine: %v", firstRecovery, err)
+		}
+		if err := first(); err != nil {
+			t.Fatalf("legitimate retry: %v", err)
+		}
+	}
+}
