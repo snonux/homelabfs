@@ -9,10 +9,9 @@ package daemoncli
 // client, no admin socket. Defaults recorded under Paul's standing rule
 // (fail closed, smallest scope, feature deferred):
 //
-//   - formation has no key of its own: normalnode makes the first-start
-//     formation steps available exactly when readiness gating is on, and no
-//     daemon command or admin control exposes them (deferred), so a gated
-//     first launch cannot report SERVING by itself;
+//   - readiness makes the formation library available. Only an explicit
+//     first launch with --ordered-formation-dir and the ordered port runs
+//     it in the daemon. The admin socket exposes no formation operation.
 //   - the admin socket is a fixed name in the control directory, one per
 //     lifetime (the lifetime lock admits one replication-serve per control
 //     directory), distinct from the single-node daemon's per-volume socket;

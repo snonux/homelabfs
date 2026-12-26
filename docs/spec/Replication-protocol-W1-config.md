@@ -9,7 +9,7 @@
 > path's wiring or these keys; before changing the transition participant
 > (task 255), the restart driver (task 355) or the accept-loss key (task
 > 005). Sections: keys, defaults, default-path proof, tests, race run, not
-> done, transition participant (255), restart driver (355), accept-loss key
+> done, transition participant (255), ordered first launch, restart driver (355), accept-loss key
 > (W2). [Not installed](#not-installed-ad5-t6) and
 > [Etcd watch](#etcd-watch-ad5-t1) (ad5) follow the defaults.
 
@@ -44,11 +44,10 @@ controlled runtime still refuse `all_origin`). Code:
 
 Defaults taken under Paul's standing rule (fail closed, smallest scope,
 feature deferred):
-- **Formation has no key.** normalnode already makes the formation steps
-  available exactly when readiness gating is on. No daemon command or admin
-  control exposes them (they take operator-carried manifests and receipts;
-  a control operation for them is deferred). A gated first launch
-  therefore stays RECOVERING until an explicit formation commit.
+- **Formation has no configuration key.** Readiness enables the library.
+  A gated first launch stays RECOVERING until an explicit formation commit.
+  The ordered replica option below can carry out that commit without an
+  admin operation. It never forms from silence or local receipts alone.
 - **Promises without the etcd keys** get no `GrantReader`: coordination is
   unreachable, no startup floor completes and no authority is installed
   (`ErrPromiseStartup`). The etcd keys are allowed only with promises.
@@ -259,6 +258,31 @@ Race and suite records: the task's commit messages.
 Not done: a daemon path that runs a controller and builds the participant;
 durable answers; V1 for members outside A and B; the replaced A's
 sequencer and verifier from the node's role state.
+
+## Ordered first launch
+
+On each of the three disposable nodes prepare a separate empty directory
+owned by the daemon uid with mode 0700. Use the same fresh canonical UUID
+as its basename on each node. Keep it outside the volume, mount and control
+paths. Only on the first launch give `replication-serve` its absolute path
+with `--ordered-formation-dir DIR` and select `--ordered-restart-port PORT`.
+Use readiness, promises and coordination on all three nodes. Keep client
+service, retention, takeover and snapshots off. The authority must admit
+all three replicas of one volume and match the activation registration.
+
+1. Once installed, each member attests its first lifetime. Copy each
+   `<node>.attestation.json` unchanged into the other two directories.
+2. Each member builds the same manifest, records preparation and emits
+   `<node>.receipt.json`. Distribute the receipts the same way. Publish
+   each complete file atomically, mode 0600, one link, daemon uid. Never
+   replace a record. A foreign or incomplete record stops the exchange.
+3. B and C vote over their normal sessions. A commits with both votes and
+   sends its own vote. Every member needs all receipts and its required
+   live votes. Before local commit a new session requires another PREPARED
+   vote. Loss of a COMMITTED vote after a successful send can leave a
+   member waiting. Preserve partial formations. No automatic reformation.
+4. Keep the port on a later launch. Omit the formation directory and use
+   `--restart` only for the single pass below. A same-boot restart waits.
 
 ## Restart driver (355)
 

@@ -51,6 +51,7 @@ type serveOptions struct {
 	versionGate bool
 	// orderLaunches enables local restart ordering from the first launch.
 	// restartPort selects the separate recovery listener on ordered launches.
+	formationDir  string // explicit first-start exchange only
 	orderLaunches bool
 	restartPort   int
 	activations   normalnode.ActivationReader // in-process coordination fixture only
@@ -114,6 +115,7 @@ type replicationServe struct {
 	roles            *normalnode.RoleConfig // the role state handed to Start
 	grants           *coord.Client          // all_origin_etcd grant client, or nil
 	reopening        *reopeningGrants       // in its place with all_origin_takeover, or nil
+	formation        *firstFormation
 	recoveryEndpoint *transport.Endpoint
 	admin            *adminService       // all_origin_admin socket, or nil
 	snapshot         *snapshotServe      // all_origin_snapshot_holder, or nil; the node closes it
@@ -138,6 +140,7 @@ func runReplicationServe(ctx context.Context, args []string, stderr io.Writer) e
 	f.SetOutput(stderr)
 	config := f.String("config", "", "private version 1 JSON configuration file with all_origin, all_origin_cluster and all_origin_port set")
 	versionGate := f.Bool("version-gate", false, "require a compatible existing normal control tree and exact session versions")
+	formation := f.String("ordered-formation-dir", "", "private, empty exchange directory named by a fresh formation UUID (first launch only)")
 	restartPort := f.Int("ordered-restart-port", 0, "enable ordered replica recovery on a separate port from first launch")
 	restart := f.Bool("restart", false, "run one restart driver pass at start (needs all_origin_readiness; off by default)")
 	if err := f.Parse(args); err != nil {
@@ -154,6 +157,7 @@ func runReplicationServe(ctx context.Context, args []string, stderr io.Writer) e
 	opts.versionGate = *versionGate
 	opts.restart = *restart
 	opts.restartPort = *restartPort
+	opts.formationDir = *formation
 	return serveUntil(ctx, c, slog.New(slog.NewJSONHandler(stderr, nil)), opts)
 }
 
@@ -215,6 +219,11 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	if opts.restart && opts.orderLaunches && (c.AllOriginClientIO || c.AllOriginSnapshotHolder != "" || opts.retention != nil || opts.assemble != nil) {
 		return nil, errors.New("ordered restart requires a replica without clients, snapshots, trim or a custom assembly")
 	}
+	if opts.formationDir != "" {
+		if err := checkFormationDir(c, opts); err != nil {
+			return nil, err
+		}
+	}
 	s := newReplicationServe(c, log, opts)
 	loader := cluster.JSONFile{Path: c.AllOriginCluster}
 	local, err := s.localAddress(ctx, loader, c.NodeID)
@@ -225,6 +234,9 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	var newRoot bool
 	if err == nil {
 		newRoot, err = s.prepareReplication(ctx, c)
+	}
+	if err == nil && opts.formationDir != "" {
+		err = s.beginFormation(ctx, newRoot)
 	}
 	if err != nil {
 		return nil, s.closeJournal(err)
@@ -373,6 +385,9 @@ func openJournalRoot(ctx context.Context, dir string) (*vfs.OS, error) {
 // closeJournal closes the journal root, the etcd watch and the grant client, the
 // resources a start opens around the node.
 func (s *replicationServe) closeJournal(err error) error {
+	if s.formation != nil {
+		err = errors.Join(err, s.formation.dir.Close())
+	}
 	if s.recoveryEndpoint != nil {
 		err = errors.Join(err, s.recoveryEndpoint.Close())
 	}

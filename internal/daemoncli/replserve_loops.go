@@ -173,6 +173,9 @@ func (s *replicationServe) step(ctx context.Context) {
 			s.report("dial", peer.Node, err)
 		}
 	}
+	if s.formation != nil {
+		s.formation.step(ctx, s)
+	}
 	ready := r.Ready() == nil
 	if ready { // a gate without a session is no news; one beside it stays
 		s.report("origin", fsapi.UUID{}, r.OriginGate())
