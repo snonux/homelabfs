@@ -48,7 +48,8 @@ func (s *replicationServe) startRestartEndpoint(ctx context.Context) error {
 	return e.Listen(ctx)
 }
 
-// No grant, receipt, step or stream dispatch on this endpoint.
+// Only restart confirmation, sealing and installation run here.
+// No normal carrier or takeover dispatch.
 func (s *replicationServe) acceptRestart(ctx context.Context) {
 	for {
 		c, err := s.recoveryEndpoint.Accept(ctx)

@@ -12,7 +12,7 @@ package daemoncli
 //   - formation has no key of its own: normalnode makes the first-start
 //     formation steps available exactly when readiness gating is on, and no
 //     daemon command or admin control exposes them (deferred), so a gated
-//     replication-serve never reports SERVING by itself;
+//     first launch cannot report SERVING by itself;
 //   - the admin socket is a fixed name in the control directory, one per
 //     lifetime (the lifetime lock admits one replication-serve per control
 //     directory), distinct from the single-node daemon's per-volume socket;
