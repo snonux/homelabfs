@@ -3,11 +3,14 @@ package normalnode
 import (
 	"bytes"
 	"errors"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/transport"
 )
 
 func TestClientSyncForeignPublication(t *testing.T) {
@@ -56,4 +59,63 @@ func TestClientSyncOffByDefault(t *testing.T) {
 	if _, err := c.dispatch(roleC, cmd); !errors.Is(err, fsapi.Unsupported) {
 		t.Fatalf("Sync without option: %v", err)
 	}
+}
+
+func TestClientSyncLostCut(t *testing.T) {
+	c := newClientWorldWith(t, 3712, ClientOptions{Barriers: true, HolderWait: time.Hour})
+	c.writes(roleB, "foreign")
+	var held atomic.Bool
+	c.net.lose.set(func(f transport.Frame) bool {
+		msg, _ := record.DecodeControl(f.Body)
+		if _, ok := msg.Payload.(record.BarrierCut); ok {
+			held.Store(true)
+			return true
+		}
+		return false
+	})
+	q, err := c.dispatch(roleC, fsapi.Command{Operation: fsapi.Sync, Object: c.rootOf(roleC), Durability: fsapi.DirectoryDurability})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.until("BARRIER cut", held.Load)
+	c.away(roleC, c.ac)
+	if c.code(q) == fsapi.OK {
+		t.Fatal("Sync succeeded without a cut")
+	}
+	next := c.queue(roleB, "after")
+	now := time.Now()
+	for range 2 {
+		if err := c.closureOfA().checkHolder(func() time.Time { return now }, time.Second); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(2 * time.Hour)
+	}
+	c.net.settle()
+	c.until("refusal behind the lost cut", func() bool { return completed(next) })
+	if code := c.code(next); code != fsapi.Unavailable || c.published() != 1 || c.quiescent() {
+		t.Fatalf("after lost cut: code %v, slot %d, quiescent %t", code, c.published(), c.quiescent())
+	}
+}
+
+func TestClientSyncScope(t *testing.T) {
+	c := newClientWorldWith(t, 3713, ClientOptions{Barriers: true})
+	c.writes(roleB, "foreign")
+	obj, code := c.looksUp(roleC, "foreign")
+	if code != fsapi.OK {
+		t.Fatal(code)
+	}
+	for _, mode := range []fsapi.DurabilityRequest{fsapi.DirectoryDurability, fsapi.FileDurability, fsapi.DataDurability} {
+		want := fsapi.OK
+		if mode == fsapi.DirectoryDurability {
+			want = fsapi.Invalid
+		}
+		got := c.callsAs(roleC, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Sync, Object: obj, Durability: mode})
+		if got.Code != want {
+			t.Fatalf("mode %d: %v", mode, got.Code)
+		}
+	}
+	if n := c.frames(roleC); n != 2 {
+		t.Fatalf("frames: %d", n)
+	}
+	c.writes(roleB, "after")
 }
