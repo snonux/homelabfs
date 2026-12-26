@@ -14,10 +14,9 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// The crash tests that the proposal "a start without trim syncs less" asks for
-// (docs/spec/Durability/06-old-workspaces.md, task 6m5). They hold with the replay as it is, which
-// syncs each object, and with the one that is proposed: there powerFS leaves out the syncs of the
-// objects, as the replay would. They change nothing in the product.
+// The crash tests of a replay that syncs no object (docs/spec/Durability/06-old-workspaces.md, "What a
+// volume opens from"; task 6m5, point 4). The replay leaves out those syncs itself; with lazy powerFS leaves
+// out those of the root as well, which Format makes.
 
 var errPower = errors.New("the power is off")
 
@@ -234,10 +233,7 @@ func reopens(t *testing.T, f *fixture, d, j, p storage.Filesystem) (bool, error)
 // of its changes, and right after it, a workspace with an APPLIED opens again and has everything, also
 // if the replay before left out the syncs of the objects.
 //
-// One case does not hold with the syncs left out, and the proposal needs it: Open asks for the
-// descriptor of each retired object, and Export syncs only those that live. Today the replay has synced
-// it. Without that the workspace is refused, never opened with something missing. When Export syncs
-// the retired ones too, the last condition here turns round.
+// That is so for a retired object too: Open asks for the descriptor of each, and only Export syncs it.
 func TestPowerCutAtEachChangeOfASuspend(t *testing.T) {
 	for _, tc := range []struct{ lazy, retired bool }{{false, false}, {false, true}, {true, false}, {true, true}} {
 		t.Run(fmt.Sprintf("syncs left out %v, a retired object %v", tc.lazy, tc.retired), func(t *testing.T) {
@@ -247,7 +243,7 @@ func TestPowerCutAtEachChangeOfASuspend(t *testing.T) {
 			if tc.retired {
 				f.retire(oid(40), "retired")
 			}
-			opened, refused := 0, 0
+			opened := 0
 			for _, mode := range lossModes() {
 				for n, over := 1, false; !over; n++ {
 					mode.Seed++
@@ -269,8 +265,6 @@ func TestPowerCutAtEachChangeOfASuspend(t *testing.T) {
 					switch {
 					case over && !named:
 						t.Fatalf("%+v: a suspend that ended left no APPLIED", mode)
-					case named && err != nil && tc.lazy && tc.retired:
-						refused++
 					case err != nil:
 						t.Fatalf("%+v, cut %d: APPLIED names a workspace that does not open: %v", mode, n, err)
 					case named:
@@ -278,9 +272,9 @@ func TestPowerCutAtEachChangeOfASuspend(t *testing.T) {
 					}
 				}
 			}
-			t.Logf("%d opened, %d refused", opened, refused)
-			if opened == 0 || (refused > 0) != (tc.lazy && tc.retired) {
-				t.Fatalf("%d opened, %d refused", opened, refused)
+			t.Logf("%d opened", opened)
+			if opened == 0 {
+				t.Fatal("no cut left an APPLIED")
 			}
 		})
 	}

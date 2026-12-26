@@ -57,7 +57,18 @@ func TestReviewQuestionSixNeedsTheSyncsOfTheReplay(t *testing.T) {
 // is then again the one that had the first file only. index is that of a workspace with that file.
 func replayedAndKilled(t *testing.T) (c Config, killed string, index []byte) {
 	t.Helper()
-	c = removingVolume(t)
+	c, older, index := volumeWithOlderJournal(t, removingVolume(t))
+	killed = killedDaemon(t, c)
+	if err := errors.Join(os.Rename(sourcePath(c), sourcePath(c)+".lost"), os.Rename(older, sourcePath(c))); err != nil {
+		t.Fatal(err)
+	}
+	return c, killed, index
+}
+
+// volumeWithOlderJournal is a volume with four files. older is a copy of its journal that has the first one only,
+// and index that of a workspace with that file.
+func volumeWithOlderJournal(t *testing.T, c Config) (_ Config, older string, index []byte) {
+	t.Helper()
 	l := swept(t, c)
 	putTailFiles(t, l, 0, 1)
 	first := currentOf(l)
@@ -66,18 +77,14 @@ func replayedAndKilled(t *testing.T) (c Config, killed string, index []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	older := filepath.Join(t.TempDir(), "source")
+	older = filepath.Join(t.TempDir(), "source")
 	if out, err := exec.Command("cp", "-a", sourcePath(c), older).CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
 	l = swept(t, c)
 	putTailFiles(t, l, 1, 4)
 	closeTrimVolume(t, l)
-	killed = killedDaemon(t, c)
-	if err := errors.Join(os.Rename(sourcePath(c), sourcePath(c)+".lost"), os.Rename(older, sourcePath(c))); err != nil {
-		t.Fatal(err)
-	}
-	return c, killed, index
+	return c, older, index
 }
 
 // dropFileObjects removes the directories of the regular files, which only the replay made.

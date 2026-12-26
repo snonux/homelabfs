@@ -91,7 +91,8 @@ type imageWire struct {
 	Payloads []payloadWire    `json:"payloads"`
 }
 
-// Export syncs all current payloads and identity/name dependencies and captures a
+// Export syncs all current payloads and identity/name dependencies, also the identity
+// of each retired object, which Open asks for and a replay does not sync, and captures a
 // clean image at the installed boundary. The caller must hold closure gates and
 // preserve an exact matching payload baseline before applying later operations.
 // Export alone does not publish a checkpoint or authorize retention advancement.
@@ -114,7 +115,7 @@ func (s *Store) Export(ctx context.Context) (Image, error) {
 	}
 	var payloads []Payload
 	image, err := s.catalogImage(func(o Object) error {
-		if err := s.syncObject(ctx, o); err != nil {
+		if err := s.syncObject(ctx, o.Descriptor, o.Attr.Kind == fsapi.Regular); err != nil {
 			return err
 		}
 		if o.Attr.Kind == fsapi.Regular {
@@ -124,6 +125,11 @@ func (s *Store) Export(ctx context.Context) (Image, error) {
 		}
 		return nil
 	})
+	for _, d := range image.Retired {
+		if err == nil {
+			err = s.syncObject(ctx, d, false) // its payload is gone
+		}
+	}
 	if err != nil {
 		s.cat.stops(err)
 		s.ready = false
@@ -462,10 +468,12 @@ func (s *Store) verifyDescriptor(ctx context.Context, d Descriptor) error {
 	}
 	return nil
 }
-func (s *Store) syncObject(ctx context.Context, o Object) error {
-	dir := objectPath(o.Attr.Object)
+
+// syncObject makes the names and files of an object durable.
+func (s *Store) syncObject(ctx context.Context, d Descriptor, payload bool) error {
+	dir := objectPath(d.Object)
 	files := []string{"identity.json"}
-	if o.Attr.Kind == fsapi.Regular {
+	if payload {
 		files = append(files, "payload")
 	}
 	for _, name := range files {
@@ -485,7 +493,7 @@ func (s *Store) syncObject(ctx context.Context, o Object) error {
 			return closeErr
 		}
 	}
-	for _, p := range []string{dir, "objects/" + o.Attr.Object.Allocation.String()[:2], "objects", "."} {
+	for _, p := range []string{dir, "objects/" + d.Object.Allocation.String()[:2], "objects", "."} {
 		if err := s.data.SyncDir(ctx, p); err != nil {
 			return err
 		}

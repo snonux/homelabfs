@@ -18,9 +18,9 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// The tests that the proposal "a start without trim syncs less" asks for, for a whole start
-// (docs/spec/Durability/06-old-workspaces.md, task 6m5). They hold with the start as it is, and with
-// the proposed one: there the roots of the workspace leave out the syncs of objects until it serves.
+// The crash tests of a whole start whose replay syncs no object (docs/spec/Durability/06-old-workspaces.md,
+// "What a volume opens from"; task 6m5, point 4). With lazy the roots of the workspace leave out every
+// sync of an object until it serves, those of the root of the volume too.
 
 var errPower = errors.New("the power is off")
 
@@ -190,7 +190,8 @@ func directories(t *testing.T, data storage.Filesystem) (have []fsapi.UUID) {
 // the commands after it, in the journal, the reservations and the workspace. What was not synced is
 // lost, kept, torn or mixed. The next start has every acknowledged byte, and each file that a command
 // made is still seen in the workspace that was cut, so a removal could not take it for one that knows
-// nothing new. That those of the replay are seen too holds only if their syncs are made.
+// nothing new. Those of the replay need not be seen: the index says them, which the daemon syncs before
+// LAST (internal/daemoncli, TestAPowerCutAfterLASTLeavesTheIndex).
 func TestPowerCutAtEachChangeOfAStart(t *testing.T) {
 	var modes []vfs.Config
 	for _, data := range []vfs.LossMode{vfs.Lose, vfs.Keep, vfs.Tear, vfs.Random} {
@@ -214,7 +215,7 @@ func TestPowerCutAtEachChangeOfAStart(t *testing.T) {
 					unseen += c.unseen
 				}
 				t.Logf("%d cuts in the start, %d after it; %d old files not seen", starts, serving, unseen)
-				if starts < 20/powerStep || serving < 10/powerStep || (unseen > 0) != (lazy && mode.NamespaceLoss == vfs.Lose) {
+				if starts < 20/powerStep || serving < 10/powerStep || (unseen > 0) != (mode.NamespaceLoss == vfs.Lose) {
 					t.Fatal("not what this test is for")
 				}
 			})

@@ -82,8 +82,8 @@ func syncsOf(files []fsapi.ObjectID, root ...fsapi.ObjectID) map[string]int {
 
 // TestAStartWithReuseSyncsEachObject: what a start with Reuse writes is what the next one opens, so it
 // makes each sync of each object: in a new workspace, in one that replaces a refused one, and for
-// the objects that the redo of a kept one makes. That is so with Trim and without. The proposal "a
-// start without trim syncs less" (docs/spec/Durability/06-old-workspaces.md) leaves these as they are.
+// the objects that the redo of a kept one makes. That is so with Trim and without. A
+// start without Reuse makes none but for the root (TestAStartWithoutReuseSyncsNoObject).
 func TestAStartWithReuseSyncsEachObject(t *testing.T) {
 	for _, trim := range []bool{false, true} {
 		for _, kind := range []string{"new", "redo", "refused"} {
@@ -117,6 +117,40 @@ func TestAStartWithReuseSyncsEachObject(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestAStartWithoutReuseSyncsNoObject: its workspace is built from the journal, which is durable, and no
+// start opens it again. What a command makes after that is synced as ever, with all above it.
+func TestAStartWithoutReuseSyncsNoObject(t *testing.T) {
+	f := setup(t, "os")
+	s := said{map[string][]byte{}, map[string]fsapi.ObjectID{}}
+	f.start()
+	for _, name := range []string{"a", "b"} {
+		if !f.put(s, name, bytes.Repeat([]byte{7}, 1000)) {
+			t.Fatal(name)
+		}
+	}
+	f.closed()
+	f.workspace()
+	count := &syncsSeen{seen: map[string]int{}}
+	f.c.Workspace.Data = syncCountedRoot{f.c.Workspace.Data.(*vfs.OS), count}
+	seen := func(want map[string]int) {
+		t.Helper()
+		count.mu.Lock()
+		defer count.mu.Unlock()
+		if !maps.Equal(count.seen, want) {
+			t.Errorf("synced\n%v, want\n%v", count.seen, want)
+		}
+		clear(count.seen)
+	}
+	f.start()
+	seen(syncsOf(nil, f.c.Storage.Root))
+	f.has(s)
+	if !f.put(s, "c", []byte("one")) {
+		t.Fatal("c")
+	}
+	seen(syncsOf([]fsapi.ObjectID{s.objects["c"]}))
+	f.closed()
 }
 
 // beforeReuse makes the volume whose next start is of this kind, and says what that one is to sync.

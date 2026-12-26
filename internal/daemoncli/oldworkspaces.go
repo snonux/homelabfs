@@ -4,8 +4,8 @@ package daemoncli
 // starts left behind (task fl5; docs/spec/Durability/06-old-workspaces.md). internal/oldspace
 // says which may go and removes them; this file and oldremoval.go say when:
 //
-//   - A start marks its new workspace before anything is in it, makes LAST name it once it can
-//     serve from it, and marks that it serves. A clean stop marks that too.
+//   - A start marks its new workspace before anything is in it, syncs its index once it can
+//     serve from it, makes LAST name it, and marks that it serves. A clean stop marks that too.
 //   - A start that fails, and a volume that stops serving for a failure of its own, take the
 //     marker of their workspace back: it stays as evidence.
 //   - With the key remove_old_workspaces the older ones go: beside the commands those that are
@@ -18,6 +18,7 @@ package daemoncli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"slices"
@@ -104,7 +105,7 @@ func (o *oldWorkspaces) mark(ctx context.Context, id string) error {
 }
 
 // withoutMarker takes the marker of id away after the disk refused a change of it: one that says
-// too little about a workspace that serves could cost it later. No start is refused for that
+// too little about a workspace that serves could cost it later, and so could an index that is not durable. No start is refused for that
 // (second look at fl5, G1). The error is only that the start was told to stop.
 func (o *oldWorkspaces) withoutMarker(ctx context.Context, id string, cause error) error {
 	if ctx.Err() != nil {
@@ -147,10 +148,11 @@ func (o *oldWorkspaces) watch(fc *fsservice.Config, id string) {
 				return err
 			}
 		}
-		if err := oldspace.Proven(ctx, o.fs, o.c.VolumeID, id); err != nil {
-			slog.Default().Warn("the workspaces of earlier starts stay: LAST cannot name the present one", "volume", o.c.VolumeID, "error", err)
-		} else {
-			o.serves = id
+		// Question 6 of a later removal asks the index what this workspace knows, and the replay
+		// has synced nothing else that says it. So LAST and WORKSPACE only follow the index.
+		synced := o.syncIndex(ctx, id)
+		if synced == nil {
+			o.point(ctx, id)
 		}
 		o.mu.Lock()
 		o.served = true
@@ -159,8 +161,11 @@ func (o *oldWorkspaces) watch(fc *fsservice.Config, id string) {
 		if bare {
 			return nil
 		}
-		if err := oldspace.Serves(ctx, o.fs, id); err != nil {
-			return o.withoutMarker(ctx, id, err)
+		if synced == nil {
+			synced = oldspace.Serves(ctx, o.fs, id)
+		}
+		if synced != nil {
+			return o.withoutMarker(ctx, id, synced)
 		}
 		return nil
 	}
@@ -173,6 +178,15 @@ func (o *oldWorkspaces) watch(fc *fsservice.Config, id string) {
 			o.failed()
 		}
 	}
+}
+
+// point makes LAST name id, which has proven that it can serve.
+func (o *oldWorkspaces) point(ctx context.Context, id string) {
+	if err := oldspace.Proven(ctx, o.fs, o.c.VolumeID, id); err != nil {
+		slog.Default().Warn("the workspaces of earlier starts stay: LAST cannot name the present one", "volume", o.c.VolumeID, "error", err)
+		return
+	}
+	o.serves = id
 }
 
 // failed ends the removal and keeps this start's workspace for good. It does not wait for
@@ -232,11 +246,7 @@ func (o *oldWorkspaces) close(cause error, cleanly bool) error {
 // stopped writes down that the workspace id is free. Its index is durable first, because the
 // start that removes it asks the index what it knows. bare says that it has no marker.
 func (o *oldWorkspaces) stopped(ctx context.Context, id string, bare bool) error {
-	data, err := o.dataOf(ctx, id)
-	if err != nil {
-		return err
-	}
-	if err := errors.Join(storage.SyncIndex(ctx, data), data.Close()); err != nil {
+	if err := o.syncIndex(ctx, id); err != nil {
 		return err
 	}
 	if !bare {
@@ -247,6 +257,20 @@ func (o *oldWorkspaces) stopped(ctx context.Context, id string, bare bool) error
 	}
 	return oldspace.Proven(ctx, o.fs, o.c.VolumeID, id) // LAST could not name it without a marker
 }
+
+func (o *oldWorkspaces) syncIndex(ctx context.Context, id string) error {
+	data, err := o.dataOf(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(syncIndex(ctx, data), data.Close()); err != nil {
+		return fmt.Errorf("sync of its index: %w", err)
+	}
+	return nil
+}
+
+// syncIndex is a seam for tests.
+var syncIndex = storage.SyncIndex
 
 func (o *oldWorkspaces) dataOf(ctx context.Context, id string) (*vfs.OS, error) {
 	return vfs.NewOS(ctx, filepath.Join(workspacesDir(o.c), id, "data"))
