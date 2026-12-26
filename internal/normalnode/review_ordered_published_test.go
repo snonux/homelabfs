@@ -14,7 +14,7 @@ func TestReviewOrderedPublishedAcknowledgement(t *testing.T) {
 	c, p := reviewPublishedPending(t, 9981)
 	r := c.nodes[roleA].r
 	ticket := *p.ticket
-	ticket.published, ticket.proposal = &p.proof, p.report
+	ticket.exclusion, ticket.proposal = &p.proof, p.report
 	next := p.a.serial.Next()
 	report := sha256.Sum256(p.readback)
 	if report != ticket.report.SHA256 {
