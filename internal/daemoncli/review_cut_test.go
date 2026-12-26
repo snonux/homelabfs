@@ -149,12 +149,13 @@ func TestReviewTheSentenceOfACutAgainstTheDisk(t *testing.T) {
 			}
 			says, state := strings.Contains(err.Error(), "The time ended a removal"), cutState(t, c, older)
 			seen[state]++
-			beginning := n == 1 || n == 2 && !after // the rename, or before its sync has ended: not durable yet
+			// After its last step the removal had ended, and it counts as one.
+			done := state == "gone" && strings.Contains(err.Error(), "With remove_old_workspaces 1 workspaces")
 			switch {
-			case state == "whole" && says, state == "begun" && !says && !beginning:
+			case says == (state == "whole" || done):
 				t.Errorf("cut at change %d (%s, after it: %v): the disk says %s, the sentence is there: %v", n, cut.did, after, state, says)
-			case (state == "bare" || state == "gone") && says:
-				seen["promised too much"]++ // F2: the marker is gone, so no start goes on with what is left
+			case says && !strings.Contains(err.Error(), saysCut): // it promises only what has its marker (F2)
+				t.Errorf("cut at change %d (%s, after it: %v), the disk says %s: %v", n, cut.did, after, state, err)
 			}
 		}
 	}

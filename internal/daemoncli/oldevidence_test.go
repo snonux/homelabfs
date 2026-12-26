@@ -195,7 +195,7 @@ func TestARemovalThatTheTimeCutsGoesOnAtTheNextStart(t *testing.T) {
 	slow.Store(true)
 	noRoomFor(t, 1<<30, freedWait)
 	leapingClock(t)
-	if _, err := openLocalWith(t.Context(), c, nfsDefault); !errors.Is(err, errStartRoom) || !strings.Contains(err.Error(), "The time ended a removal that had begun; the next start goes on with it") {
+	if _, err := openLocalWith(t.Context(), c, nfsDefault); !errors.Is(err, errStartRoom) || !strings.Contains(err.Error(), saysCut) {
 		t.Fatal(err)
 	}
 	wantWorkspaces(t, c, older, last)

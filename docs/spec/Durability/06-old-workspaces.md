@@ -163,7 +163,8 @@ A copy that is put back with its marker is a workspace like any other and may go
   when it found nothing to remove: the daemon before may have removed something just before its stop.
   Removal and wait together take **10 s at most**, for `READY_S=15` in `tools/lab/nfs7-serve.sh`; the start itself
   must fit into the rest, and `nfs_ready_timeout_ms` must not be shorter than both. If the space
-  did not come, the refusal says how many were removed, and that a start a minute later can succeed.
+  did not come, the refusal says how many were removed, and that a start a minute later can succeed. If the
+  time ended a removal after its first step it says that too, and that the next start goes on with what still has its marker.
 - The marker goes last, after all else is durably gone. A cut before that leaves a workspace that the next start
   goes on with, if the key is still on. A cut after it leaves an empty directory, which stays.
 
