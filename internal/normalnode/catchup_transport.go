@@ -120,7 +120,7 @@ func (t *catchUpTransport) dial(ctx context.Context, replica record.Launch) (del
 	if i.Class != transport.Bulk || i.Session != l.header.Session || i.Peer != replica.Node || i.Incarnation != replica.Incarnation {
 		return nil, errors.Join(fmt.Errorf("%w: bulk connection of another session", ErrNotReady), conn.Close())
 	}
-	p := &bulkPeer{conn: conn, replica: replica, session: l.header.Session, closure: l.header.Closure, table: t.table, ended: make(chan struct{}), chunks: make(chan record.StageChunk, 16)}
+	p := &bulkPeer{conn: conn, replica: replica, session: l.header.Session, closure: l.header.Closure, table: t.table, ended: make(chan struct{})}
 	watch, cancel := context.WithCancel(context.Background())
 	p.cancel = cancel
 	t.mu.Lock()
@@ -141,6 +141,8 @@ type bulkPeer struct {
 	table            *progressTable
 	cancel           context.CancelFunc
 	ended            chan struct{}
+	stageMu          sync.Mutex
+	correlation      record.UUID
 	chunks           chan record.StageChunk
 	fetchMu          sync.Mutex
 }
@@ -156,12 +158,7 @@ func (p *bulkPeer) watch(ctx context.Context) {
 			return
 		}
 		if chunk, ok := stageChunkOf(f); ok {
-			select {
-			case p.chunks <- chunk:
-			case <-ctx.Done():
-				_ = p.conn.Close()
-				return
-			}
+			p.routeChunk(f.Correlation, chunk)
 			continue
 		}
 		_ = p.conn.Close()
@@ -318,7 +315,7 @@ func (t *catchUpTransport) read(r *bulkReader, from record.UUID) error {
 			return nil
 		}
 		if req, ok := stageRequestOf(f); ok {
-			if err := t.replyStage(r.conn, from, req); err != nil {
+			if err := t.replyStage(r.conn, from, f.Correlation, req); err != nil {
 				return err
 			}
 			continue

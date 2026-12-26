@@ -35,11 +35,15 @@ func (h *bulkHolder) Fetch(ctx context.Context, req receiver.StageRequest) ([]re
 }
 
 func sendStage(ctx context.Context, conn *transport.Conn, header record.ControlHeader, payload any) error {
-	raw, err := record.EncodeControl(record.NormalControl{Header: header, Payload: payload})
+	corr, err := newCorrelation()
 	if err != nil {
 		return err
 	}
-	corr, err := newCorrelation()
+	return sendStageFrame(ctx, conn, header, corr, payload)
+}
+
+func sendStageFrame(ctx context.Context, conn *transport.Conn, header record.ControlHeader, corr record.UUID, payload any) error {
+	raw, err := record.EncodeControl(record.NormalControl{Header: header, Payload: payload})
 	if err != nil {
 		return err
 	}
@@ -69,7 +73,17 @@ func (p *bulkPeer) fetch(ctx context.Context, c *CatchUp, req receiver.StageRequ
 	if err != nil {
 		return nil, err
 	}
-	if err := sendStage(ctx, p.conn, l.header, toRecordRequest(req)); err != nil {
+	if l.header.Session != p.session || req.Count < 1 || req.Count > 16 || req.Index > ^uint64(0)-uint64(req.Count-1) {
+		return nil, fmt.Errorf("%w: invalid stage request or stale session", ErrNotReady)
+	}
+	corr, err := newCorrelation()
+	if err != nil {
+		return nil, err
+	}
+	ch := make(chan record.StageChunk, req.Count)
+	p.setStage(corr, ch)
+	defer p.setStage(record.UUID{}, nil)
+	if err := sendStageFrame(ctx, p.conn, l.header, corr, toRecordRequest(req)); err != nil {
 		return nil, err
 	}
 	out := make([]receiver.StageChunk, 0, req.Count)
@@ -79,11 +93,33 @@ func (p *bulkPeer) fetch(ctx context.Context, c *CatchUp, req receiver.StageRequ
 			return nil, ctx.Err()
 		case <-p.ended:
 			return nil, fmt.Errorf("%w: the holder closed the bulk connection", ErrNotReady)
-		case chunk := <-p.chunks:
+		case chunk := <-ch:
+			if chunk.Checkpoint != req.Checkpoint || chunk.Artifact != req.Artifact || chunk.Part != uint8(req.Part) || chunk.Index != req.Index+uint64(len(out)) {
+				return nil, receiver.ErrNoHolder
+			}
 			out = append(out, fromRecordChunk(chunk))
 		}
 	}
 	return out, nil
+}
+
+func (p *bulkPeer) setStage(id record.UUID, ch chan record.StageChunk) {
+	p.stageMu.Lock()
+	defer p.stageMu.Unlock()
+	p.correlation, p.chunks = id, ch
+}
+
+// Late replies from a cancelled fetch must never fill the delivery reader
+// or be mistaken for replies to a later request.
+func (p *bulkPeer) routeChunk(id record.UUID, c record.StageChunk) {
+	p.stageMu.Lock()
+	defer p.stageMu.Unlock()
+	if p.correlation == id {
+		select {
+		case p.chunks <- c:
+		default:
+		}
+	}
 }
 
 func stageChunkOf(f transport.Frame) (record.StageChunk, bool) {
@@ -110,7 +146,7 @@ func stageRequestOf(f transport.Frame) (record.StageRequest, bool) {
 	return req, ok
 }
 
-func (t *catchUpTransport) replyStage(conn *transport.Conn, from record.UUID, req record.StageRequest) error {
+func (t *catchUpTransport) replyStage(conn *transport.Conn, from, corr record.UUID, req record.StageRequest) error {
 	chunks := t.holdStage(req)
 	l, err := t.carrier.link(record.Launch{Node: from, Incarnation: conn.Info().Incarnation})
 	if err != nil {
@@ -118,7 +154,7 @@ func (t *catchUpTransport) replyStage(conn *transport.Conn, from record.UUID, re
 	}
 	header := l.header
 	for _, c := range chunks {
-		if err := sendStage(t.ctx, conn, header, toRecordChunk(c)); err != nil {
+		if err := sendStageFrame(t.ctx, conn, header, corr, toRecordChunk(c)); err != nil {
 			return err
 		}
 	}
@@ -127,7 +163,13 @@ func (t *catchUpTransport) replyStage(conn *transport.Conn, from record.UUID, re
 
 func (t *catchUpTransport) holdStage(req record.StageRequest) []receiver.StageChunk {
 	held := fromRecordRequest(req)
-	none := []receiver.StageChunk{{Checkpoint: req.Checkpoint, Part: receiver.StagePart(req.Part), Artifact: req.Artifact, Index: req.Index, Code: receiver.StageNotHeld}}
+	if req.Count < 1 || req.Count > 16 || req.Index > ^uint64(0)-uint64(req.Count-1) {
+		return nil
+	}
+	none := make([]receiver.StageChunk, req.Count)
+	for i := range none {
+		none[i] = receiver.StageChunk{Checkpoint: req.Checkpoint, Part: held.Part, Artifact: req.Artifact, Index: req.Index + uint64(i), Code: receiver.StageNotHeld}
+	}
 	c := t.catchUp
 	if c == nil || c.roles.runs == nil || c.journals == nil {
 		return none

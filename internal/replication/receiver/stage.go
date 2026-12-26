@@ -200,10 +200,14 @@ func (h *StageHolder) Fetch(_ context.Context, req StageRequest) ([]StageChunk, 
 	}
 	part, ok := h.part(req)
 	out := make([]StageChunk, 0, req.Count)
-	for i := req.Index; i < req.Index+uint64(req.Count); i++ {
+	if req.Index > ^uint64(0)-uint64(req.Count-1) {
+		return nil, fmt.Errorf("receiver: stage index overflows")
+	}
+	for k := range req.Count {
+		i := req.Index + uint64(k)
 		c := StageChunk{Checkpoint: req.Checkpoint, Part: req.Part, Artifact: req.Artifact, Index: i, Length: uint64(len(part)), Code: StageNotHeld}
 		start := i * stagePiece
-		if ok && (start < uint64(len(part)) || i == 0) {
+		if ok && (i == 0 || i <= ^uint64(0)/stagePiece && start < uint64(len(part))) {
 			c.Code, c.Data = StageOK, bytes.Clone(part[min(start, uint64(len(part))):min(start+stagePiece, uint64(len(part)))])
 		}
 		out = append(out, c)

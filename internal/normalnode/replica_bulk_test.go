@@ -1,0 +1,80 @@
+package normalnode
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
+	"git.buetow.org/homelabfs/internal/transport"
+)
+
+func TestReplicaCheckpointAcrossBulk(t *testing.T) {
+	const seed = 4520
+	w, b, own, stream, covered := review4m5PinWorld(t, seed)
+	if err := writePoliciesOnA(t, w); err != nil {
+		t.Fatal(err)
+	}
+	c := readyB(t, w, b, own)
+	copyJournalsTo(t, w, c.round.receiver)
+	requireResyncPolicy(t, c, stream, covered)
+	s := newSocketNetWith(t, seed, true, func(_ int, cfg *transport.Config) {
+		cfg.Limits.Message = 8 << 20
+		cfg.Limits.Bytes = 16 << 20
+	})
+	n := catchUpOver(t, s)
+	n.open(roleB, roleA)
+	attachCatchUp(n, roleA, true)
+	a := n.tr[roleA].catchUp
+	a.journals = NewSharedJournals(w.disk, trimLimits)
+	a.roles.runs.capacity = c.roles.runs.capacity
+	c.transport = n.tr[roleB]
+	dialRole(t, n, roleB, roleA)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := driveReplicaResync(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	if cuts, err := closureCuts(ctx, own, w.authority); err != nil || len(cuts) == 0 {
+		t.Fatal(cuts, err)
+	}
+	if why, held := pinWhy(t, b, stream, covered+9); held {
+		t.Fatal(why)
+	}
+}
+
+func TestRefusedBatchOnBulkTerminates(t *testing.T) {
+	n := newCatchUpNet(t, 4521)
+	n.open(roleB, roleA)
+	attachCatchUp(n, roleB, false)
+	dialRole(t, n, roleB, roleA)
+	h := &bulkHolder{c: n.tr[roleB].catchUp, peer: n.w.nodes[roleA].launch}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	got, err := h.Fetch(ctx, receiver.StageRequest{Checkpoint: record.Hash{1}, Part: receiver.PartManifest, Count: 3})
+	if err != nil || len(got) != 3 {
+		t.Fatal(got, err)
+	}
+	for i, c := range got {
+		if c.Index != uint64(i) || c.Code != receiver.StageNotHeld {
+			t.Fatal(c)
+		}
+	}
+}
+
+func TestLateStageReplyDoesNotConsumeTheNextFetch(t *testing.T) {
+	p := new(bulkPeer)
+	ch := make(chan record.StageChunk, 1)
+	p.setStage(record.UUID{2}, ch)
+	p.routeChunk(record.UUID{1}, record.StageChunk{Index: 1})
+	p.routeChunk(record.UUID{2}, record.StageChunk{Index: 2})
+	select {
+	case got := <-ch:
+		if got.Index != 2 {
+			t.Fatal(got)
+		}
+	default:
+		t.Fatal("no reply to second request")
+	}
+}

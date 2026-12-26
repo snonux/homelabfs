@@ -2,6 +2,7 @@ package authz
 
 import (
 	"fmt"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -125,6 +126,10 @@ func (v view) control(f transport.Frame) error {
 		return nil
 	case record.SessionReady:
 		return nil
+	case record.StageRequest:
+		return v.stage(v.sender, Origin, Sequencer)
+	case record.StageChunk:
+		return v.stage(v.receiver, Sequencer, Origin)
 	case record.Request, record.Cancel:
 		return v.need(Origin, Sequencer)
 	case record.RequestReply, record.CancelReply, record.Published:
@@ -176,6 +181,21 @@ func (v view) transaction(sender, receiver Role) error {
 		return fmt.Errorf("transaction requests not negotiated on this session")
 	}
 	return v.need(sender, receiver)
+}
+
+// A closure checkpoint contains every volume. Only a replica of all of
+// them may fetch it, and only from this authority's sequencer.
+func (v view) stage(replica record.Launch, from, to Role) error {
+	a := v.auth.authority
+	if replica.Node == a.Sequencer.Node || len(a.Volumes) == 0 {
+		return fmt.Errorf("staging needs a distinct replica")
+	}
+	for _, volume := range a.Volumes {
+		if !slices.Contains(volume.Replicas, replica.Node) {
+			return fmt.Errorf("not a replica of the closure")
+		}
+	}
+	return v.need(from, to)
 }
 
 // partners (r15 4d-2) admits what A and B tell each other about their one order:
@@ -392,6 +412,8 @@ func (v view) acceptance(r record.NormalRecord) error {
 // The transport codec enforces it too; Check does not rely on the caller.
 func controlClass(p any) transport.Class {
 	switch p.(type) {
+	case record.StageRequest, record.StageChunk:
+		return transport.Bulk
 	case record.SessionManifest, record.SessionReady, record.Durable, record.Published, record.FormationVote, record.EarlierDataChecked:
 		return transport.Control
 	}

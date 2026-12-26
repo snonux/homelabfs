@@ -101,7 +101,8 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      frame B may take one thing, which digest to fetch; the bytes of that digest on B's own disk are
      what B can prove. The transfer that brings them is the resync of a replica (Checkpoints E5,
      `receiver.AdvanceResync`). It needs `RoleConfig.runs` and a matching capacity policy for this
-     authority on A and B. Only tests set them. A writes a
+     authority on A and B. Only tests set them. `TestReplicaCheckpointAcrossBulk` shows
+     the transfer with explicit bulk budgets (Transport). A writes a
      `BASELINE_REQUIRED` policy, B fetches the checkpoint onto its gated root, and the pin reads
      that installed cut (`TestTheResyncDriverPutsAsCheckpointOnBsDiskAndEndsThePin`). Until a
      daemon sets `runs`, on a B that is not A the pin under an authority still ends with that

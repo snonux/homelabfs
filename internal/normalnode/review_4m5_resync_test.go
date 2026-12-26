@@ -22,6 +22,7 @@ func TestReview4m5PinStaysUntilTheCheckpointIsOnBsDisk(t *testing.T) {
 	}
 	c := readyB(t, w, b, own)
 	copyJournalsTo(t, w, c.round.receiver)
+	requireResyncPolicy(t, c, stream, covered)
 	if err := driveReplicaResync(t.Context(), c); err == nil {
 		cuts, _ := closureCuts(t.Context(), own, w.authority)
 		if len(cuts) != 0 {
@@ -42,6 +43,7 @@ func TestReview4m5PinStaysWhenStagingStopsBeforeInstall(t *testing.T) {
 	}
 	c := readyB(t, w, b, own)
 	copyJournalsTo(t, w, c.round.receiver)
+	requireResyncPolicy(t, c, stream, covered)
 	h, _, err := storeHolder(t.Context(), w.disk, w.authority)
 	if err != nil || h == nil {
 		t.Fatal(err, h)

@@ -2,10 +2,7 @@ package record
 
 import "testing"
 
-// Task 4m5 added control kinds 32 and 33. The transcript walk of
-// TestReviewT62WireSaysWhatItSaid includes every controlPayload(kind) for
-// kind 1..48, so those two types enter the walk and the pinned hash must
-// change. The old hash of bfc46988 is then the wrong pin.
+// The stage kinds have their own transcript alongside the original wire walk.
 func TestReview4m5WireWalkIncludesStageKinds(t *testing.T) {
 	if controlPayload(ControlStageRequestKind) == nil || controlPayload(ControlStageChunkKind) == nil {
 		t.Fatal("kinds 32 and 33 are missing from controlPayload, so a hash change would not be justified")

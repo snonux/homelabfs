@@ -45,3 +45,24 @@ func stageFrame(t *testing.T, sender, receiver record.Launch, session record.UUI
 	}
 	return frame(sender, receiver, session, transport.NormalControl, transport.Bulk, b)
 }
+
+func TestStageNeedsAReadyReplicaAndTheSequencer(t *testing.T) {
+	session := id(0xd7)
+	for _, p := range []struct {
+		from, to record.Launch
+		isReady  bool
+	}{
+		{nodeO, nodeA, true}, {nodeB, nodeC, true}, {nodeB, nodeA, false},
+	} {
+		a := installedFor(t, p.to)
+		if p.isReady {
+			ready(t, a, p.from, session)
+		} else {
+			negotiate(t, a, p.from, session)
+		}
+		req := stageFrame(t, p.from, p.to, session, record.StageRequest{Checkpoint: record.Hash{1}, Part: 1, Count: 1})
+		if err := a.Check(ident(p.from), req, transport.Incoming); err == nil {
+			t.Fatalf("accepted %+v", p)
+		}
+	}
+}

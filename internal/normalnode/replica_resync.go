@@ -271,20 +271,5 @@ func fetchManifest(ctx context.Context, holders []receiver.StageSource, d record
 }
 
 func fetchPart(ctx context.Context, h receiver.StageSource, d record.Hash) ([]byte, error) {
-	var out []byte
-	var length uint64
-	for i := uint64(0); i == 0 || uint64(len(out)) < length; i++ {
-		replies, err := h.Fetch(ctx, receiver.StageRequest{Checkpoint: d, Part: receiver.PartManifest, Index: i, Count: 1})
-		if err != nil || len(replies) != 1 || replies[0].Code != receiver.StageOK {
-			return nil, receiver.ErrNoHolder
-		}
-		if i == 0 {
-			length = replies[0].Length
-		}
-		if replies[0].Length != length || len(replies[0].Data) == 0 && length > 0 {
-			return nil, receiver.ErrNoHolder
-		}
-		out = append(out, replies[0].Data...)
-	}
-	return out, nil
+	return receiver.FetchManifest(ctx, h, d)
 }
