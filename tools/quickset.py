@@ -244,7 +244,11 @@ def steps(base):
     checks = [("build", ["go", "build", "./..."], {}), ("build freebsd", ["go", "build", "./..."], {"GOOS": "freebsd"}),
               ("vet", ["go", "vet", "./..."], {}),
               ("vet freebsd", ["go", "vet", "./internal/...", "./cmd/..."], {"GOOS": "freebsd"}),
-              ("lint", base, {})]
+              ("lint", base, {}),
+              # Canary B2 rejudges these saved attempts. Run its offline dependency even
+              # for a Go change, since the daemon's accounting sets G4's window.
+              ("canary B2 guest gate", ["python3", "-B", "tools/lab/guestgate_eval.py", "evaluate",
+                                        "docs/lab/results/20261223-guest-gate-r9"], {})]
     if docs:
         for tool in ("doc_index.py check", "check_doc_size.py", "check_links.py --live", "check_readme_size.py"):
             checks.append((tool, ["python3", *("tools/docs/" + tool).split()], {}))

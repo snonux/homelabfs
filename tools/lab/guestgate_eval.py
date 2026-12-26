@@ -56,22 +56,36 @@ IO = 64 * 1024      # IOBytes, the largest write
 # One empty file, as Linux makes it with O_EXCL: each of these is one operation.
 # The create brings the verifier; before task 8m5 a setattr of its own did, and a file took five.
 FILE_OPERATIONS = ('create', 'setattr of the client', 'pin', 'release')
+# The only reviewed five-operation build in the saved guest gates. Neither the
+# directory name nor the measured number of files identifies the program.
+OLD_CREATE_COMMIT = '772ac14a1819bf91ffd180a3b3bd5eebd40eac49'
+OLD_CREATE_BINARY = '5504a9f2da0be5521f323f07943ec3149ca8fcf3921ddd8e0aecf59571634e23'
 
 
-def fill_windows():
+def file_operations(limits):
+    commit, binary = limits.get('HOMELABFS_COMMIT'), limits.get('HOMELABFS_SHA256')
+    if not (isinstance(commit, str) and re.fullmatch(r'[0-9a-f]{40}', commit)
+            and isinstance(binary, str) and re.fullmatch(HEX64, binary)):
+        raise Gap('objects: missing or invalid homelabfs build identity')
+    if (commit == OLD_CREATE_COMMIT) != (binary == OLD_CREATE_BINARY):
+        raise Gap('objects: the commit and binary disagree about the historical homelabfs build')
+    if binary == OLD_CREATE_BINARY:
+        return 5  # included a separate SETATTR of the verifier
+    return len(FILE_OPERATIONS)
+
+
+def fill_windows(operations):
     """{case: (fewest, most)} acknowledged before ENOSPC."""
-    files = OPERATIONS * 7 // 8 // len(FILE_OPERATIONS)
+    files = OPERATIONS * 7 // 8 // operations
     spare = files // 100  # for operations that are not a file's: the mount, a lookup
     segments = 4 * JOURNAL_LOGICAL // SEGMENT
     segments -= max(3, segments // 8)
     # A segment's own frames leave no room for its last write of 64 KiB.
     rounds = segments * (SEGMENT // IO - 1) * IO // MIB
-    return {'objects': (files - spare, files + spare),            # 3,584 +- 35
+    return {'objects': (files - spare, files + spare),            # 3,584 +- 35 or 2,867 +- 28
             'payload': (LOGICAL // MIB - 1, LOGICAL // MIB),      # 64: a hard limit; one less for other files
             'journal': (rounds - 1, rounds + 1)}                  # 52 +- 1
 
-
-FILL_WINDOWS = fill_windows()
 
 # gate -> [(case, passing attempts needed, inconclusive attempts repeated)]
 TABLE = {
@@ -631,11 +645,13 @@ def fill_stopped(a, made, full):
     calls and the settings it is computed from; else it shows nothing."""
     calls, _, sent = op_calls(a, 'fill')
     a.facts['fill_calls'] = {k: calls.get(k, 0) for k in ('CREATE', 'SETATTR', 'WRITE', 'REMOVE')}
+    operations = len(FILE_OPERATIONS)
     if a.case == 'objects':
+        operations = a.facts['file_operations'] = file_operations(a.limits)
         # The refused call is the CREATE or the SETATTR of one file more.
         usual = calls.get('CREATE') == made + full and calls.get('SETATTR') in (made, made + full)
         a.need(usual, '%s CREATE and %s SETATTR for %d files: a file did not take the %d operations of the window' % (
-            calls.get('CREATE'), calls.get('SETATTR'), made, len(FILE_OPERATIONS)))
+            calls.get('CREATE'), calls.get('SETATTR'), made, operations))
     else:
         few, all_sent = calls['WRITE'] <= (made + 2) * MIB // IO, sent >= made * MIB
         usual = few and all_sent
@@ -645,7 +661,7 @@ def fill_stopped(a, made, full):
     sizes = re.findall(r'^ready: .*"logical_bytes": ?(\d+)', a.text('server.txt'), re.M)
     a.need(sizes == [str(volume_bytes(a))], 'server.txt: the filled volume was of %s bytes, not %d' % (sizes, volume_bytes(a)))
     if usual and sizes == [str(volume_bytes(a))]:
-        low, high = FILL_WINDOWS[a.case]
+        low, high = fill_windows(operations)[a.case]
         a.rule(made <= high and (made >= low or not full), '%s: %d fit, not %d to %d: the volume stopped too early or too late' % (a.case, made, low, high))
 
 
@@ -1000,7 +1016,7 @@ def judge_case(root, gate, case, runs, repeats, limits, run):
     return out
 
 
-def load_plan(root):
+def load_plan(root, gate=None):
     """The run and its values, from the plan whose hash was reviewed."""
     try:
         data = (Path(root) / 'plan.json').read_bytes()
@@ -1016,6 +1032,10 @@ def load_plan(root):
     problems, limits = check_placeholders(plan.get('placeholders'))
     if problems or not isinstance(plan.get('run'), str):
         raise Gap('plan.json does not hold the run and its values: %s' % '; '.join(problems))
+    if gate in (None, 'G4'):
+        artifacts = plan.get('artifacts')
+        if not isinstance(artifacts, dict) or artifacts.get('homelabfs') != limits['HOMELABFS_SHA256']:
+            raise Gap('plan.json: missing homelabfs artifact or digest differs from the reviewed build')
     return plan['run'], limits
 
 
@@ -1112,7 +1132,7 @@ def show(g, out):
 
 def c_evaluate(a, out):
     try:
-        run, limits = load_plan(a.evidence)
+        run, limits = load_plan(a.evidence, a.gate)
     except Gap as e:
         out.write('INCONCLUSIVE: %s\n' % e)
         return EXIT[INCONCLUSIVE]
@@ -1128,7 +1148,7 @@ def c_evaluate(a, out):
 
 def c_next(a, out):
     try:
-        run, limits = load_plan(a.evidence)
+        run, limits = load_plan(a.evidence, a.gate)
     except Gap as e:
         out.write('INCONCLUSIVE: %s\n' % e)
         return EXIT[INCONCLUSIVE]
@@ -1138,7 +1158,7 @@ def c_next(a, out):
 
 def c_attempt(a, out):
     try:
-        run, limits = load_plan(a.evidence)
+        run, limits = load_plan(a.evidence, a.gate)
     except Gap as e:
         out.write('INCONCLUSIVE: %s\n' % e)
         return EXIT[INCONCLUSIVE]

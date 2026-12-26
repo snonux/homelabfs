@@ -647,6 +647,39 @@ class G1toG7(Case):
         fx.seal(d)
         return self.judge(d)
 
+    def test_g4_historical_build(self):
+        stored = REPO / 'docs/lab/results/20261223-guest-gate-r9'
+        out = io.StringIO()
+        self.assertEqual(ev.main(['evaluate', str(stored)], out), 0, out.getvalue())
+        _, old = ev.load_plan(stored)
+        # A different run of that build has the same narrow window.
+        for made, want in ((2838, ev.FAIL), (2839, ev.PASS), (2895, ev.PASS),
+                           (2896, ev.FAIL), (3584, ev.FAIL)):
+            with self.subTest(made=made):
+                self.refused_after('objects', made)
+                a = ev.judge(self.root, 'G4', 'objects-01', old, fx.RUN)
+                self.assertEqual(a.verdict(), want, a.as_dict())
+
+    def test_g4_partial_historical_identity(self):
+        stored = REPO / 'docs/lab/results/20261223-guest-gate-r9'
+        _, old = ev.load_plan(stored)
+        for field in ('HOMELABFS_COMMIT', 'HOMELABFS_SHA256'):
+            for value in (None, '', old[field]):
+                with self.subTest(field=field, value=value), self.assertRaises(ev.Gap):
+                    ev.file_operations(dict(fx.VALUES, **{field: value}))
+
+    def test_g4_program_must_be_identified(self):
+        self.refused_after('objects', 3584)
+        plan = json.loads((self.root / 'plan.json').read_text())
+        for artifacts in (None, {}, [], {'homelabfs': 'cd' * 32}):
+            with self.subTest(artifacts=artifacts):
+                text = json.dumps(dict(plan, artifacts=artifacts))
+                (self.root / 'plan.json').write_text(text)
+                (self.root / 'plan.sha256').write_text(fx.sha(text))
+                out = io.StringIO()
+                self.assertEqual(ev.main(['attempt', str(self.root), 'G4', 'objects-01'], out), 3, out.getvalue())
+                self.assertIn('homelabfs', out.getvalue())
+
     def test_g4_the_rehearsal_of_2c5(self):
         """Measured on Linux with the daemon of 1ec3769c: one CREATE more than files, refused, and a SETATTR a file. There a
         file took 5 of 14,336 operations, 2,867 files; since 8m5 it takes 4, and the old number says that something else took room."""

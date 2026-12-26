@@ -7,6 +7,7 @@ import re
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import quickset
 
@@ -27,6 +28,14 @@ func TestTwo(t *testing.T) {
 \tthree()
 }
 """
+
+
+class Canary(unittest.TestCase):
+    def test_b2_even_without_go_changes(self):
+        with patch.object(quickset, 'plan', return_value=({}, set(), [], False)):
+            checks, _, _ = quickset.steps('base')
+        self.assertIn(['python3', '-B', 'tools/lab/guestgate_eval.py', 'evaluate',
+                       'docs/lab/results/20261223-guest-gate-r9'], [command for _, command, _ in checks])
 
 
 class TestsOf(unittest.TestCase):

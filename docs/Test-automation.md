@@ -130,6 +130,8 @@ change gets a quick set, and the full suite runs once per ten merges:
   committed worktree. Packages that take minutes by themselves are listed in it as
   `SLOW`: of those only the tests that the change adds or edits run. Its `NOTE`
   lines (code without a test, a removed test) are for the reviewer.
+  The quick set also runs the offline guest gate judge on [r9](lab/results/20261223-guest-gate-r9/README.md),
+  the evidence that canary B2 requires to pass before preparation.
   Of a failed step it prints the cause and the path of the whole output in `$TMPDIR`:
   keep that file and name it in the report, since a rare failure may not come again.
   With `-short`, five sweeps over crash points in `internal/replication/sequencer` take every
