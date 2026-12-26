@@ -268,6 +268,9 @@ type Store struct {
 	// redo is set while a reused store redoes its journal suffix (S5,
 	// R7): no cut, so the suffix is committed once, at its end (R8).
 	redo bool
+	// unsynced is set while a replay from the journal makes objects that
+	// nothing relies on yet (ReplayObjects): ensureObject syncs none.
+	unsynced bool
 	// redoCommit marks the next cut as the recovery's one commit (R8):
 	// C3 raises no floor for it and T2 skips it (S6, I7).
 	redoCommit bool

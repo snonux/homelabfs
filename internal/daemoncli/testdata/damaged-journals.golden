@@ -1554,7 +1554,7 @@ nfs-serve after a trim: last frame cut in its header
     REUSE
     workspace: data(5) journal(3) progress(0)
 nfs-serve after a trim: last frame gone
-  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: storage: kept store not reused: checkpoint 22 names frame 241, not a selected frame of this journal (131 frames after 109)
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: storage: kept store not reused: checkpoint N names frame 241, not a selected frame of this journal (131 frames after 109)
     00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
     00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
     00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
@@ -1594,35 +1594,35 @@ nfs-serve after a trim: another OPEN at the end
     REUSE
     workspace: data(5) journal(3) progress(0)
 nfs-serve after a trim: open segment is empty
-  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: storage: kept store not reused: checkpoint 22 names frame 241, not a selected frame of this journal (114 frames after 109)
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: storage: kept store not reused: checkpoint N names frame 241, not a selected frame of this journal (114 frames after 109)
     00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
     00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
     00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
     REUSE
     workspace: data(5) journal(3) progress(0)
 nfs-serve after a trim: open segment is a part of its OPEN
-  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: storage: kept store not reused: checkpoint 22 names frame 241, not a selected frame of this journal (114 frames after 109)
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: storage: kept store not reused: checkpoint N names frame 241, not a selected frame of this journal (114 frames after 109)
     00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
     00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
     00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
     REUSE
     workspace: data(5) journal(3) progress(0)
 nfs-serve after a trim: open segment is a long part of its OPEN
-  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: storage: kept store not reused: checkpoint 22 names frame 241, not a selected frame of this journal (114 frames after 109)
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: storage: kept store not reused: checkpoint N names frame 241, not a selected frame of this journal (114 frames after 109)
     00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
     00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
     00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
     REUSE
     workspace: data(5) journal(3) progress(0)
 nfs-serve after a trim: open segment is gone
-  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: storage: kept store not reused: checkpoint 22 names frame 241, not a selected frame of this journal (114 frames after 109)
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: storage: kept store not reused: checkpoint N names frame 241, not a selected frame of this journal (114 frames after 109)
     00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
     00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
     00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
     REUSE
     workspace: data(5) journal(3) progress(0)
 nfs-serve after a trim: last SEAL is not published
-  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: storage: kept store not reused: checkpoint 22 names frame 241, not a selected frame of this journal (114 frames after 109)
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: storage: kept store not reused: checkpoint N names frame 241, not a selected frame of this journal (114 frames after 109)
     00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
     00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
     00000000000000000187-00000000000000000223.hfj 249375 bytes, new
@@ -1701,7 +1701,7 @@ nfs-serve after a trim: bit under a mended sum
     REUSE
     workspace: data(5) journal(3) progress(0)
 nfs-serve after a trim: bit in the last frame under a mended sum
-  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: storage: kept store not reused: checkpoint 22 names a different frame at sequence 241
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: storage: kept store not reused: checkpoint N names a different frame at sequence 241
     00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
     00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
     00000000000000000187-00000000000000000223.hfj 249375 bytes, as before

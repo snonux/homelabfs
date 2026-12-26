@@ -213,6 +213,28 @@ func (s *Store) validateRoots(ctx context.Context, empty bool) error {
 	return nil
 }
 
+// ReplayObjects begins a replay that builds this store from the journal, which is durable and
+// has every frame that makes an object (docs/spec/Durability/06-old-workspaces.md, "What a
+// volume opens from"). Until end is called no object that it makes is synced: not its
+// directories, not identity.json, not the empty payload. A store with Reuse syncs them all, for
+// the next start opens it. Export syncs what its image names, whoever made it.
+func (s *Store) ReplayObjects() (end func()) {
+	set := func(on bool) {
+		s.mu.Lock()
+		s.unsynced = on
+		s.mu.Unlock()
+	}
+	set(!s.config.Reuse)
+	return func() { set(false) }
+}
+
+func (s *Store) syncMade(ctx context.Context, dir string) error {
+	if s.unsynced {
+		return nil
+	}
+	return s.data.SyncDir(ctx, dir)
+}
+
 func (s *Store) ensureObject(ctx context.Context, d Descriptor, reset bool) error {
 	dir := objectPath(d.Object)
 	for _, p := range []string{path.Dir(dir), dir} {
@@ -222,7 +244,7 @@ func (s *Store) ensureObject(ctx context.Context, d Descriptor, reset bool) erro
 		if err := s.checkPrivate(ctx, p, true); err != nil {
 			return err
 		}
-		if err := s.data.SyncDir(ctx, path.Dir(p)); err != nil {
+		if err := s.syncMade(ctx, path.Dir(p)); err != nil {
 			return err
 		}
 	}
@@ -239,7 +261,7 @@ func (s *Store) ensureObject(ctx context.Context, d Descriptor, reset bool) erro
 	if err = s.immutable(ctx, dir+"/identity.json", raw); err != nil {
 		return err
 	}
-	if err = s.data.SyncDir(ctx, dir); err != nil {
+	if err = s.syncMade(ctx, dir); err != nil {
 		return err
 	}
 	_ = s.point(ctx, failpoint.StorageObjectIdentity)
@@ -272,6 +294,9 @@ func (s *Store) ensureObject(ctx context.Context, d Descriptor, reset bool) erro
 		}
 	}
 	_ = s.point(ctx, failpoint.StorageObjectPayload)
+	if s.unsynced {
+		return nil
+	}
 	if err = f.Sync(ctx); err != nil {
 		return err
 	}
@@ -333,6 +358,10 @@ func (s *Store) checkPrivate(ctx context.Context, p string, dir bool) error {
 }
 
 func writeExclusive(ctx context.Context, f Filesystem, p string, raw []byte) error {
+	return writeNew(ctx, f, p, raw, true)
+}
+
+func writeNew(ctx context.Context, f Filesystem, p string, raw []byte, durable bool) error {
 	file, err := f.Open(ctx, p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
@@ -344,6 +373,9 @@ func writeExclusive(ctx context.Context, f Filesystem, p string, raw []byte) err
 	}
 	if n != len(raw) {
 		return io.ErrShortWrite
+	}
+	if !durable {
+		return nil
 	}
 	if err = file.Sync(ctx); err != nil {
 		return err

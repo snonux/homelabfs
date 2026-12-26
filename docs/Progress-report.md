@@ -10,7 +10,7 @@
 Kept by the observer session; driven by worker/reviewer completion events, checked
 every 30 minutes during an active lab window and less often otherwise; committed
 when it changes.
-Last update: 2026-12-25 18:25Z (about six lines of work in parallel). Sources:
+Last update: 2026-12-26 08:15Z (about six lines of work in parallel). Sources:
 README, `docs/Direction.md`, the run records, task notes and git. Run results
 are as recorded there, not re-verified by the observer. For r8 the observer also
 read the step results in the operator's logs, and for the gate r9 it counted the verdicts. Parts not named in the newest Check
@@ -39,6 +39,13 @@ This gives up finished 9p work to avoid more of it.**
   12 of 12, also on volumes trimmed before, in a first trim and 4 in a daemon's start.
 - **The `guest_vm` lab run passed** (12-25, `qc5` r1): six of six cases; a wrongly named VM
   is refused (one with a copied address is not), the end of a VM is noticed. Stays off.
+- **The canary's one-hour rehearsal passed** (12-26, `xk5`, on the final version `a80ac077`) in a
+  FreeBSD and a Rocky VM on the laptop: daemon killed, network cut 60 s, client restarted; nothing
+  acknowledged was lost. With a write lost on purpose the verdict was FAIL, as it must be.
+  Next: 24 hours on the same pair, on Paul's start. That is not the canary on f3 (`zk5`).
+- **f3 is no longer a lab-only host** (since the evening of 12-25): f2 is out with a hardware
+  defect and the production node r2 runs on f3. No lab work there until Paul decides; no
+  replication of the lab data while f2 is off.
 - The frozen 9p path, its custom kernel patches and zq3 are removed from main (`d55`,
   tag `last-9p`).
 - HomelabFS is not yet a distributed filesystem in practice: nothing is
@@ -58,21 +65,21 @@ This gives up finished 9p work to avoid more of it.**
 | zq3 never reached | T5; stronger proof for T11 |
 | Distributed parts in the default daemon | None |
 | Distributed parts behind the off-by-default switch | Sessions, READY, session carrier, role constructors; three nodes writing together work in simulation (R20), asynchronous delivery (R21), readiness and restart (R22); never on the lab |
-| Open tasks | 56 on 12-25 at 18:20Z, 57 at 12:55Z. Counts are not a progress measure |
+| Open tasks | 48 on 12-26 at 08:10Z, 56 on 12-25 at 18:20Z; 14 closed in the night. Counts are not a progress measure |
 
 ## Overall estimate
 
-About **45%** of the whole project, give or take 10 points. This is the
+About **47%** of the whole project, give or take 10 points. This is the
 observer's judgement, not a measurement. Raised to 43% on 2026-12-23 (guest gate), to 44%
-on 12-24 and to 45% on 12-25 (power-cut tests, canary tools).
+on 12-24, to 45% on 12-25 (power-cut tests, canary tools) and to 47% on 12-26 (rehearsal).
 
 | Part | Done, roughly | Why |
 |---|---|---|
-| 1. One machine, used from a VM | 79% | Correct in zq3's tests; NFS is connected to the real daemon, off by default; the storage core is being reworked to scale (4 of 6 steps merged, the fifth merged but switched off: its lab run through the daemon's own switch passed, five conditions remain; saves and reads are flat with a real NFS mount on the laptop); the NFS guest gate passed on the lab (r9); power cuts lost nothing, confirmed by review; the fix for a cut on a full disk is merged but its rare case did not come up on the lab |
+| 1. One machine, used from a VM | 81% | Correct in zq3's tests; NFS is connected to the real daemon, off by default; the storage core is being reworked to scale (4 of 6 steps merged, the fifth merged but switched off: its lab run through the daemon's own switch passed, three of five conditions remain; saves and reads are flat with a real NFS mount on the laptop); the NFS guest gate passed on the lab (r9); power cuts lost nothing, confirmed by review; the fix for a cut on a full disk is merged but its rare case did not come up on the lab; 12-26 in a VM: six cuts on a full dataset without loss, and a start reads the journal four times instead of eleven |
 | 2. Replication between machines | 35-40% | Most parts exist and work together in simulation; the real daemon delivers and keeps copies, client reads and writes through it are merged in part, off by default (`9d5`): since 12-24 three server processes write past the old limit of 63 changes, and old records are freed from memory only after a verified checkpoint; a server can now say that it does not know how complete its copy is; the limit of about 460 changes per volume is raised to about 32,000 small writes to few files, 7,000 of the largest (by design, 12-24); nothing on real machines |
-| 3. Recovery when a machine fails | 25% | Much designed and simulated; a guard against starting a VM twice is merged, off, never used on f3 (`mb5`, 12-24); the check that a VM has really stopped passed its lab runs (`7b5`, `qc5`); nothing in the daemon takes over from a failed node: the steps by which a server gives up its rights are being merged, off (`ad5`); first start, half-formed groups and their settings are wired in, off by default |
+| 3. Recovery when a machine fails | 27% | Much designed and simulated; a guard against starting a VM twice is merged, off, never used on f3 (`mb5`, 12-24); the check that a VM has really stopped passed its lab runs (`7b5`, `qc5`); nothing in the daemon takes over from a failed node: the steps by which a server gives up its rights and another takes the lead are merged, off, never run on real machines (`ad5`); first start, half-formed groups and their settings are wired in, off by default |
 | 4. Emergency mode, security, operations | 20% | Mostly designs and separate pieces |
-| 5. Packaging, Kubernetes, canary | 17% | Driver, node command and supervisor are merged, with one automatic restart after a crash (`mc5`, off, not yet tested on Rocky), and pass off-lab tests with a real NFS mount on the laptop; never on a Kubernetes node; the canary's driver ran read-only on the real hosts (12-25), no canary yet |
+| 5. Packaging, Kubernetes, canary | 22% | Driver, node command and supervisor are merged, with one automatic restart after a crash (`mc5`, off), and pass off-lab tests with a real NFS mount on the laptop; never on a Kubernetes node; the restart after a crash passed on a local VM pair (12-26; a kill during a create can say "File exists", cure in work); the canary's rehearsal passed off the lab, no canary yet |
 
 ## Recent zq3 runs
 
@@ -113,9 +120,9 @@ come back in two, its fix was never exercised.
   command for volumes already hit (`9c5`) are merged (12-23). The lab run of `o55` hit a
   full disk 5 times without harm, but never inside a frame: that case rests on local tests.
 - **Journal trimming stays off.** It is needed for long use. The lab run through its switch
-  passed (`rc5` r6); the review names five things still missing, among them the same test on
-  a full disk and proof that f3's own disk honours its flushes. The first canary runs without it.
-- **The first canary waits**: its watcher (`vk5`, merged) may not run on f3 before its last fixes.
+  passed (`rc5` r6); of the things its review names, proof that f3's own disk
+  honours its flushes is among those still missing; the full disk passed in a VM (12-26). The first canary runs without it.
+- **The canary on f3 waits** for Paul: r2 runs there, and f3 has no room for it and Rocky together.
   f3's zrepl leaves its datasets out since 12-25 (through Paul's gonf recipes).
 - The limit of about 4,095 creates per volume is fixed (`vb5`, merged 12-23). A full
   volume can still delete files (`2c5`, merged).
@@ -322,28 +329,7 @@ working mount.
 | 12-18 01:01 | second S4a part merged: a save now checks only what it touches; S4b started; 255 in its second review | none | estimate 37% to 39% |
 | 12-18 01:05 | no new merge; S4b part 1, 255's second review, lab window tools and the full test run on main in work | an old, replaced S4a worker became active again and redoes merged work | asked to stop it; asked to start 265 (deleted files free space) beside S4b |
 | 12-18 01:35 | 255 merged (off by default); 265 (deleted files free space) written; lab window tools written, in safety review; 355, j55, 365 started; S4b part 1 in work | none | nothing to steer |
-| 12-18 02:05 | no merge in this half hour; full test run on merged S4a green; 265 and j55 in review; S4b part 1 sent back with one point; lab window tools sent back with three safety bugs (found against stand-ins, no real machine touched) | none | nothing to steer; the old replaced workers were told to stop |
-| 12-18 02:35 | j55 merged (ordering bug in the service); 265 sent back with one point; 365 written (slow simulation test 1,379 s to 476 s, agent's figure); 355 written; S4b part 1 and lab tools being fixed | none | nothing to steer |
-| 12-18 03:35 | S4b part 1 merged; 265 passed its second review; S4b part 2 in work | lab window tools failed their second review too (two tests deleted, three planted bugs not caught); 355 sent back (conflict with a takeover rule) | none yet; the lab tools get one more round, then I look at the approach |
-| 12-18 04:05 | 265 merged (deleted files free their space); S4b part 2 well advanced; h55 and q55 written; lab window tools in a third, test-only review | none | nothing to steer |
-| 12-18 06:05 | merged since 04:05Z: 365 (slow test 23 to 8 min), lab window tools (nothing run on the lab), q55, h55, 355, 965; S4b part 2 in its second review; rehearsal script for the lab window passed, three additions required before it runs on the laptop | none | nothing to steer; three report updates skipped because merges were in progress |
-| 12-18 06:39 | storage step S4 complete (S4b part 2 merged); new measurement: no save or read gets slower with stored data; rehearsal script in final review | none | lab gate b55 does not wait for S5/S6; S5's plan gets its own safety review; estimate 39% to 41% |
-| 12-18 07:09 | lab window rehearsal on the laptop: first run found a bug (the refuse-everything test server did not start), second run with the fix passed all steps; nothing left mounted; 005 sent back (permissions) | none | the fix gets a test and a review before it merges; the lab window waits for it |
-| 12-18 07:35 | first NFS lab window started: step W0 (read only); rehearsal fix reviewed and merged; crash tests a65 written, found two real bugs at journal file change (b65) | none | b65 comes before the lab gate and before S5 coding |
-| 12-18 08:35 | lab window stopped after W0 as designed, nothing changed on the lab: W0 found three faults in tools and plan (adding a network card would have cut Rocky off the network); fixes written. Merged: 005, S5 plan (two review rounds), a65. b65 fix written | none | accepted the network fix with conditions (console access tried first, never force Rocky, iormesh VMs never touched) |
-| 12-18 09:05 | c65 merged; b65 fix written; l15 part 1 in review; lab window tool fixes sent back (the preview of one step could not pass while Rocky runs) | lab tools: fourth failed review round; three findings share one cause, tests against hand-made stand-ins that do not match the real hosts | asked to build the stand-ins from what W0 really recorded on the lab |
-| 12-18 09:35 | no merge in this half hour; b65 in its safety review; lab tool tests being moved to the real W0 recordings; l15 cut to a smaller first part after its review | none | nothing to steer |
-| 12-18 10:05 | no merge; b65 passed its safety review, merge held for missing tests of one guard; lab tool tests now use the real W0 recordings, second review running; l15 sent back for one wrong error text | none | nothing to steer |
-| 12-18 10:35 | b65 merged (crash at journal file change: volume opens again); l15 merged as a smaller first part of emergency mode; lab tools: second review found hand-made stand-ins still left | lab tools: fifth review round coming | S5 coding released; if the lab tools fail once more I read the review before another round |
-| 12-18 11:05 | no merge; S5 part 1 written, in its tests (off by default); d65 (more crash tests) in review, it reports a new finding F3; lab tools in their third review of the fixes | none | nothing to steer |
-| 12-18 11:35 | no merge; new crash finding (kill while a file is created: volume does not open), fix f65 written, inventory g65 written; S5 part 1 in tests; lab tools in review round 4 | lab tools: my requirement for a detector of hand-made test data had become a loop of its own (reviewer and worker trading test strings) | cut it back: fixtures checked against the recordings stay required, the detector becomes a follow-up (h65); after round 4 merge and fresh W0 |
-| 12-18 12:05 | lab tool fixes merged after review round 4; fresh read-only W0 running on the lab; f65, g65, d65 and S5 part 1 in review or waiting; the failure seen once under load (i65) is the same bug as f65, by its branch title | none | nothing to steer |
-| 12-18 12:35 | second read-only W0 stopped, nothing changed: the three earlier tool faults pass on the real hosts; one new tool fault and three smaller points, being fixed; S5 part 1 sent back (five safety checks untested); f65, g65 in review | **blocker for the lab window, needs Paul: f2 does not answer (f0 and f1 neither, by ping from the laptop), so the lab cannot be replicated** | told Paul; the window waits for f2; nothing done on those hosts |
-| 12-18 13:05 | f65 merged (kill while a file is created: volume opens again); g65 passed its review; S5 part 1 in its second review; lab tools in review round 5 | lab window still waits for f2 (f0, f1, f2 give no ping from the laptop since at least 12:16Z) | nothing to steer |
-| 12-18 13:35 | no merge; S5 part 1 passed its second safety review; d65, g65 and S5 part 1 wait for the long test run after f65 (crash tests 50 times under load) | lab window still waits for f2 | nothing to steer |
-| 12-18 14:07 | lab tool fixes from the second W0 merged (review round 5 passed); test run after f65 green, crash tests 50 times under load without a failure; d65 and g65 being brought up to date with main, then S5 part 1 | lab window: tools ready, waits only for f2 | nothing to steer |
-| 12-18 15:05 | d65 merged (more crash tests); g65 brought up to date; S5 part 1 waits behind both | my rule of one long test run after every storage merge made test-only merges queue for hours; lab window still waits for f2 | rule relaxed: test-only merges need no long run of their own; asked to use the idle capacity if the weekly usage allows |
-| 12-18 15:35 | g65 merged (every file outside the journal has a crash test or a stated gap; nothing new found); f2 answers again (Paul had switched f0, f1, f2 off on purpose; f2 woken on his word) | weekly Claude usage at 71% with four days to the reset | budget set: about 7 points a day, at most three cloud sessions, storage merges and the lab window first |
+| 12-18 02:05 to 15:35 | 22 half-hourly rows, condensed 12-26 (whole in git, `4d5fc38d`): storage steps S4 complete, S5 part 1 reviewed; `265`, `b65`, `d65`, `f65`, `g65` merged; lab tools through five review rounds; W0 stopped twice, nothing changed on the lab | - | - |
 | 12-18 15:55 | **first NFS lab window on the real machines** (agent's report): W0 to W3 passed (NFS client software on Rocky, network name pinned and proven by a clean restart, clean stop, private network prepared); stopped at W4's preview with nothing applied; rollback passed, Rocky runs again as before | W4: tool fault, its preview needs a file that only the real step creates | fix and a check of W4 to W9 for the same pattern in work; then the window runs again |
 | 12-18 16:35 | no merge; test run after d65 and g65 green; S5 part 1 being brought up to date with main (five files clash), then it merges; S6 written, in final tests; lab tool fix for W4 in work | none | nothing to steer; three cloud sessions, as budgeted |
 | 12-18 17:35 | S5 part 1 merged (a restart can reuse the store; switched off by default); S6 written, its safety review sent it back; lab tool fix in review round 6 | one cloud reviewer hung at a permission prompt; found by the sweep and replaced | nothing to steer |
@@ -370,3 +356,4 @@ working mount.
 | 12-24 19:30 | Full suites on `707c01bb` and `8853cefe` green (agent's report): build for `rc5` frozen. Merged: `tg5` first slice, `r15` parts, `ad5` design, `mb5`, `hb5` | none | estimate stays 44% |
 | 12-25 12:55 | **`rc5` r6 passed** (12 of 12 cuts), Rocky off 17 minutes; merged since 03:20Z: `ad5` step 5, most of 6, `r15`, `8l5`, the canary's driver (`tk5`); `gl5`, `il5`, `kl5` closed. Full suite green on `ba69f72f` (agent's report) | `r15` part 2 held back: B drops a slot without asking its right | f3 gets no second device (Paul), so that part of `mb5` is parked; estimate 44% to 45% |
 | 12-25 18:25 | **`qc5` r1 passed** (6 of 6), Rocky off 2.5 minutes. Full suite green on `126eeaf8`, `storagecrash` with `-race` for the first time (agent's report) | main red in `sequencer` 13:43Z to about 14:36Z | rare reds of the day were test faults (`zl5`, `0m5`); `journal-repair-tail` can still cut a secured frame (`cl5`), not for real data; estimate stays 45% |
+| 12-26 08:15 | Night on Paul's word: 14 tasks closed (`8l5`, `uk5`, `fl5`, `tg5`, `mc5`, `vk5`, `wk5`, `yk5`, `xk5`, `3m5`, `0m5`, `1m5`, `2m5`, `5m5`). Full suite green on `a80ac077` (agent's report); main `658db510` | two product faults found: with trim on, the journal check could stop a volume (cured); "File exists" after a kill (in work) | `journal-repair-tail` in its ninth review, not for real data; allowance at 90%, reset 12-29 18:00Z; estimate 45% to 47% |

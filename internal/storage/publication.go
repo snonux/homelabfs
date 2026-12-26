@@ -157,7 +157,7 @@ func (s *Store) mkdirPrivate(ctx context.Context, p string) error {
 	return s.data.SyncDir(ctx, path.Dir(p))
 }
 func (s *Store) immutable(ctx context.Context, p string, raw []byte) error {
-	err := writeExclusive(ctx, s.data, p, raw)
+	err := writeNew(ctx, s.data, p, raw, !s.unsynced)
 	if !errors.Is(err, fs.ErrExist) {
 		return err
 	}
