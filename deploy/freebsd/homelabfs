@@ -1,0 +1,64 @@
+#!/bin/sh
+# rc.subr reads rcvar and the *_cmd variables.
+# shellcheck disable=SC2034
+#
+# PROVIDE: homelabfs
+# REQUIRE: FILESYSTEMS NETWORKING zfs
+# BEFORE: vm
+# KEYWORD: shutdown
+#
+# Ordering alone does not inhibit another rc service on failure. Keep guest
+# autostart disabled. See docs/Packaging-and-rollout.md for the gate contract.
+
+# shellcheck disable=SC1091
+. /etc/rc.subr
+
+name=homelabfs
+rcvar=homelabfs_enable
+load_rc_config "$name"
+: "${homelabfs_enable:=NO}"
+
+gate=/usr/local/libexec/homelabfs-boot-check
+supervisor=/usr/local/libexec/homelabfs_supervise
+start_cmd=homelabfs_start
+status_cmd=homelabfs_status
+stop_cmd=homelabfs_stop
+restart_cmd=homelabfs_restart
+
+homelabfs_check()
+{
+    for step in zfs-unlocked identity-policy authority; do
+        "$gate" "$step" || {
+            warn "HomelabFS refused at $step"
+            return 1
+        }
+    done
+    "$supervisor" "$1" || return 1
+    "$gate" mount-session-volume || {
+        warn "HomelabFS mount unverified. Keep guests inhibited and inspect the supervisor."
+        return 1
+    }
+}
+
+homelabfs_start()
+{
+    homelabfs_check onestart
+}
+
+homelabfs_status()
+{
+    homelabfs_check onestatus
+}
+
+homelabfs_stop()
+{
+    "$supervisor" onestop
+}
+
+homelabfs_restart()
+{
+    warn "Refusing restart. Unstage and stop before starting again."
+    return 1
+}
+
+run_rc_command "$1"

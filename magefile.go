@@ -20,6 +20,11 @@ const binaryName = "homelabfs"
 // Default builds both supported daemon targets.
 func Default() { mg.Deps(Build) }
 
+// FreeBSDPackage builds one disabled, disposable FreeBSD 15 amd64 package.
+func FreeBSDPackage() error {
+	return sh.RunV("python3", "-B", "deploy/freebsd/build.py")
+}
+
 // Build cross-compiles static Linux and FreeBSD amd64 binaries into bin/.
 func Build() error {
 	for _, target := range []string{"linux", "freebsd"} {

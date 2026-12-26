@@ -1,0 +1,91 @@
+"""Build a single disposable FreeBSD package from a clean checkout."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+
+HERE = Path(__file__).resolve().parent
+OUT = Path('bin/freebsd-amd64')
+PKG = os.environ.get('HFS_PKG', '/usr/local/sbin/pkg')
+TARGET = dict(os.environ, GOOS='freebsd', GOARCH='amd64', GOAMD64='v1',
+              CGO_ENABLED='0', GOFLAGS='', GOWORK='off')
+
+
+def output(*args):
+    return subprocess.check_output(args, text=True, env=TARGET).strip()
+
+
+def notices():
+    """Include the Go license and the notices of the target daemon's module graph."""
+    root = Path(output('go', 'env', 'GOROOT'))
+    yield output('go', 'version'), root / 'LICENSE'
+    template = '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}\t{{.Dir}}{{end}}{{end}}'
+    deps = output('go', 'list', '-mod=readonly', '-deps', '-f', template, './cmd/homelabfs')
+    for line in sorted(set(deps.splitlines())):
+        module, directory = line.split('\t')
+        files = sorted(Path(directory).iterdir())
+        if not any(f.name in ('LICENSE', 'LICENSE.txt') for f in files):
+            raise SystemExit('Missing license for ' + module)
+        for path in files:
+            if path.name in ('LICENSE', 'LICENSE.txt', 'NOTICE', 'NOTICE.txt'):
+                yield module, path
+
+
+def stage(root, revision):
+    prefix = root / 'usr/local'
+    docs = prefix / 'share/doc/homelabfs'
+    for directory in (docs, prefix / 'bin', prefix / 'etc/rc.d', prefix / 'libexec'):
+        directory.mkdir(parents=True)
+    shutil.copyfile('LICENSE', docs / 'LICENSE')
+    shutil.copyfile(HERE / 'homelabfs', prefix / 'etc/rc.d/homelabfs')
+    shutil.copyfile(HERE.parent / 'nfs-supervise/homelabfs_supervise', prefix / 'libexec/homelabfs_supervise')
+    daemon = prefix / 'bin/homelabfs'
+    subprocess.run(['go', 'build', '-mod=readonly', '-trimpath', '-buildvcs=true',
+                    '-o', daemon, './cmd/homelabfs'], check=True, env=TARGET)
+    info = output('go', 'version', '-m', daemon)
+    if 'vcs.revision=' + revision not in info or 'vcs.modified=false' not in info:
+        raise SystemExit('Unexpected or dirty daemon revision')
+    (docs / 'BUILD').write_text('homelabfs' + info[info.index(':'):] + '\npkg ' + output(PKG, '-v') + '\n')
+    with (docs / 'NOTICES').open('wb') as f:
+        for module, path in notices():
+            f.write(('\n' + module + ' ' + path.name + '\n').encode())
+            f.write(path.read_bytes())
+
+
+def create(tmp, revision, timestamp):
+    manifest = json.loads((HERE / 'manifest.json').read_text())
+    manifest['version'] += '.d' + timestamp + '.g' + revision[:12]
+    manifest['annotations']['source_revision'] = revision
+    root = tmp / 'root'
+    stage(root, revision)
+    for name, metadata in manifest['files'].items():
+        file = root / name.lstrip('/')
+        file.chmod(int(metadata['perm'], 8))
+        metadata['sum'] = hashlib.sha256(file.read_bytes()).hexdigest()
+    spec = tmp / '+MANIFEST'
+    spec.write_text(json.dumps(manifest))
+    subprocess.run([PKG, '-o', 'ABI=' + manifest['abi'], '-o', 'OSVERSION=1500000',
+                    'create', '-t', timestamp, '-T', '1', '-M', spec,
+                    '-r', root, '-o', tmp], check=True)
+    return tmp / (manifest['name'] + '-' + manifest['version'] + '.pkg')
+
+
+def main():
+    if output('git', 'status', '--porcelain'):
+        raise SystemExit('Build from a clean checkout')
+    revision, timestamp = output('git', 'show', '-s', '--format=%H %ct', 'HEAD').split()
+    OUT.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=OUT) as directory:
+        package = create(Path(directory).resolve(), revision, timestamp)
+        digest = hashlib.sha256(package.read_bytes()).hexdigest()
+        destination = OUT / package.name
+        os.link(package, destination)  # never replace an earlier candidate
+        print(digest, destination)
+
+
+if __name__ == '__main__':
+    main()
