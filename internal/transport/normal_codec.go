@@ -15,8 +15,8 @@ import (
 // features 15 the two of the one order. Features 18 is a takeover session (ad5,
 // T6; docs/spec/Takeover/12-participant-messages.md): CONTROL with kinds 49 to 51
 // and nothing else, no records; only an Endpoint with Config.Takeover has it.
-// Only an Endpoint with Config.Normal set (off by default) negotiates 3, 7 or 15
-// in its control greeting. Emergency 2.0 is separate;
+// Only an Endpoint with Config.Normal set (off by default) negotiates 3, 7, 15
+// or the isolated restart descriptor 34. Emergency 2.0 is separate.
 // support for normal 3.0 does not imply emergency or mixed-version service.
 type NormalCapability struct {
 	Journal, Protocol, Control, Recovery uint16
@@ -187,7 +187,7 @@ func DecodeNormalFrame(b []byte, limit uint32, c NormalCapability) (Frame, error
 // validateNormalCapability accepts the representation-only descriptor
 // (features 1) and the runtime descriptors (features 3, records and control;
 // features 7, the transaction kinds too; features 15, the one order too) and that
-// of a takeover session (features 18).
+// of a takeover (18) or ordered restart (34) session.
 func validateNormalCapability(c NormalCapability) error {
 	if c.Journal != 3 || c.Protocol != 3 || c.Control != 3 || c.Recovery != 3 || c.Features != 1 && c.Features != 3 && c.Features != 7 && c.Features != 15 && c.Features != takeoverFeatures && c.Features != RestartFeatures {
 		return fmt.Errorf("unsupported normal component version/features")

@@ -312,7 +312,7 @@ Defaults (fail closed, smallest scope, feature deferred):
     Losing the same suffix from both directories can hide a newer start,
     even without a rollback of the whole control directory. Order cannot
     prove that a lifetime ran, held rights or was fenced. No peer can rely on
-    it alone. Public use requires inventory and upgrade support first.
+    it alone. Upgrades and existing installations remain out of scope.
   - **Streams** are the node's origin journals of the authority's volumes
     under `control_dir/normal-journal`, except this lifetime's journal.
     Every entry must be a directory named by a journal UUID; anything else
@@ -390,7 +390,7 @@ Defaults (fail closed, smallest scope, feature deferred):
     The digest covers exactly the bytes reported to A. File creation,
     readback and sync follow the intent rule above. Failure stops before
     listing or scanning. Changed confirmations produce a separate file.
-    Tests supply confirmations. The daemon still has no source for them.
+    Only the recovery session can confirm the peer in this deployment.
     An old proof file cannot stand in for live confirmations.
   - **Journal inspection.** Only ordered startup supplies the
     read-only LOCAL_VERIFY disk. Each pass accepts up to 64 journal
