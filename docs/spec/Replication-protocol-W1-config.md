@@ -426,7 +426,10 @@ Defaults (fail closed, smallest scope, feature deferred):
     short or different copy the daemon repeats the bounded read-only
     inventory. If the identical local confirmation again lacks its exact
     frame, the daemon writes a synced `replica-lost-v3` trace and loss
-    notes. A partial tail alone does not require this trace. A failed
+    notes. Copies are checked in stable stream order on both passes.
+    This records doubt about the disk. The last local stream can still
+    lack its author history check, so the trace alone cannot prove
+    historical loss. A partial tail alone needs no trace. A failed
     second read or trace is logged. Even a clean second pass cannot clear
     quarantine. The live path still lacks peer exclusion. Before live
     use, cover other repeated damage, including unreadable journals and
