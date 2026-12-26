@@ -243,6 +243,22 @@ func refreshOutcome(t *testing.T, b Backend, s Stream, o RecoveryOptions) string
 	return outcome(t, b, s, err, entries)
 }
 
+// prefixOutcome is what VerifyFrames says of all but the open segment: a partner, a checkpoint and a
+// takeover give it frames that no journal reader has seen.
+func prefixOutcome(c *reviewStream, s Stream) string {
+	var frames [][]byte
+	for _, raw := range c.raws[:len(c.raws)-1] {
+		frames = append(frames, reviewFrames(raw)...)
+	}
+	entries, err := VerifyFrames(context.Background(), s, frames)
+	h := sha256.New()
+	for _, e := range entries {
+		_, _ = fmt.Fprintf(h, "%x %v", e.Bytes, e.Reference.Position)
+		_, _ = h.Write(e.Reference.SHA256[:])
+	}
+	return fmt.Sprintf("%d %x %v", len(entries), h.Sum(nil)[:8], err)
+}
+
 const reviewCases = 6000
 
 func TestReviewRandomDamagesAsBefore(t *testing.T) {
@@ -286,7 +302,7 @@ func TestReviewRandomDamagesAsBefore(t *testing.T) {
 			} else {
 				bad++
 			}
-			line := fmt.Sprintf("%d %d: %s; pinned %s", kind, i, two, refreshOutcome(t, c.put(t, s), s, o))
+			line := fmt.Sprintf("%d %d: %s; pinned %s; prefix %s", kind, i, two, refreshOutcome(t, c.put(t, s), s, o), prefixOutcome(c, s))
 			fmt.Fprintln(&said, strings.ReplaceAll(line, "\n", " "))
 			reviewOneReading(t, line, c, s, o, two)
 		}
