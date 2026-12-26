@@ -100,3 +100,27 @@ func TestRestartHistoryReports(t *testing.T) {
 	wrong.Choices = []record.NormalRef{fake}
 	check("invented choice", false, wrong)
 }
+
+func TestRestartHistoryOneBatch(t *testing.T) {
+	s := restartStreams(restartAuthority())[0]
+	launch := func(b byte) record.Launch { return record.Launch{Node: s.Origin, Incarnation: id(b)} }
+	first, middle, last := launch(14), launch(15), launch(16)
+	d := orderedLocalDisk{order: map[record.Launch]int{first: 1, middle: 2, last: 3}}
+	f := earlierFrame(t, s, first, 1, record.OriginOpen{Segment: id(76), MaximumBytes: 2048})
+	p := record.LifetimeReport{Authority: record.Hash{1}, Old: middle, Successor: last, Attempt: id(74), VerifiedThrough: 1, Last: &f.Ref, Exclusion: record.Hash{2}}
+	g := earlierFrame(t, s, last, 2, p)
+	p.Old, p.VerifiedThrough, p.Last = first, 2, &g.Ref
+	for name, change := range map[string]func(*record.LifetimeReport){
+		"old twice":         func(r *record.LifetimeReport) { r.Old = middle },
+		"changed attempt":   func(r *record.LifetimeReport) { r.Attempt = id(99) },
+		"changed proof":     func(r *record.LifetimeReport) { r.Exclusion = record.Hash{3} },
+		"changed authority": func(r *record.LifetimeReport) { r.Authority = record.Hash{4} },
+	} {
+		r := p
+		change(&r)
+		h := earlierFrame(t, s, last, 3, r)
+		if err := d.checkAuthors(recovery.Scan{Stream: s, Frames: []recovery.Frame{f, g, h}}); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}

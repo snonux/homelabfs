@@ -41,20 +41,33 @@ func (d orderedLocalDisk) Scan(ctx context.Context, s record.OriginStream) (reco
 // of that author's fragments, choices and results in this stream.
 func (d orderedLocalDisk) checkAuthors(scan recovery.Scan) error {
 	seen := map[record.Launch]record.LifetimeReport{}
-	previous := 0
+	var previous, lastOld int
+	var batch record.LifetimeReport
 	for i, f := range scan.Frames {
 		author := f.Ref.Creator
 		pos := d.order[author]
 		if pos == 0 || pos < previous || author != f.Record.Creator || author.Node != scan.Stream.Origin {
 			return fmt.Errorf("restart: impossible author at frame %d: %w", i+1, segment.ErrCorrupt)
 		}
-		previous = pos
-		if p, ok := f.Record.Payload.(record.LifetimeReport); ok {
+		p, report := f.Record.Payload.(record.LifetimeReport)
+		if pos != previous {
+			if i != 0 && !report {
+				return fmt.Errorf("restart: no report before frame %d of a continuation: %w", i+1, segment.ErrCorrupt)
+			}
+			lastOld, batch = pos, p
+		}
+		if report {
 			old := d.order[p.Old]
-			if old == 0 || old >= pos || p.Successor != author || p.Torn != nil && old != pos-1 || !reportFits(p, seen[p.Old], scan.Frames[:i]) {
+			if old == 0 || old >= lastOld || p.Successor != author || p.Torn != nil && (pos == previous || old != pos-1) ||
+				p.Attempt != batch.Attempt || p.Authority != batch.Authority || p.Exclusion != batch.Exclusion ||
+				!reportFits(p, seen[p.Old], scan.Frames[:i]) {
 				return fmt.Errorf("restart: inconsistent lifetime report at frame %d: %w", i+1, segment.ErrCorrupt)
 			}
+			lastOld = old
+		} else {
+			lastOld = 0 // no more reports after this author's first non-report
 		}
+		previous = pos
 		r := seen[author]
 		switch f.Ref.Kind {
 		case record.NormalFragmentKind:

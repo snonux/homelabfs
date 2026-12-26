@@ -384,7 +384,9 @@ Defaults (fail closed, smallest scope, feature deferred):
     launch order within each stream. A prior lifetime report must name
     a still earlier launch (its immediate predecessor for a torn tail),
     the exact preceding frame when present and all fragments, choices
-    and results of that launch in this prefix. Contradictions quarantine
+    and results of that launch in this prefix. A new author starts a
+    continuation with its reports in one batch, newest earlier launch
+    first. Only the first may name a torn tail. Contradictions quarantine
     local evidence before discovery. This check grants no authority.
     The scanner takes the listed streams once each in order. It requires
     immutable, private, complete histories from frame one, without anchors.
