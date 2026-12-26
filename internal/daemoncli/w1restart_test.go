@@ -342,3 +342,32 @@ func TestServeRestartOrderedExclusion(t *testing.T) {
 		closeSolo(t, serve)
 	}
 }
+
+func TestRestartInventoryWaitsForExclusion(t *testing.T) {
+	// No journal was ever opened. Even without stream directories, C must
+	// ask for exclusion before trying to list the previous lifetime's disk.
+	s := newServeCluster(t)
+	c := s.configs[0]
+	restartKeys(&c)
+	writeAllOrigin(t, configName(c), c)
+	loaded, err := loadConfig(t.Context(), configName(c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := defaultServeOptions
+	opts.restart, opts.orderLaunches = true, true
+	start := func() *replicationServe {
+		service, err := startReplicationServe(t.Context(), loaded, slog.New(slog.NewJSONHandler(io.Discard, nil)), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return service
+	}
+	closeSolo(t, start())
+	a := installPlainOrigin(t, s)
+	service := start()
+	defer closeSolo(t, service)
+	if st, known := service.node.Readiness().Status(a.Closure); !known || st.Reason != recovery.ReasonExclusion || st.Hold != recovery.Waiting || st.RecoveryReady {
+		t.Fatalf("missing exclusion hold on a fresh journal: %+v", st)
+	}
+}
