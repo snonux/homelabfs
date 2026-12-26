@@ -31,9 +31,10 @@ def times(eio, first=-85.0, lag=(0.3, 0.3), ahead=(0.0, 0.0), drift=(0.0, 0.0), 
     (FreeBSD, Rocky): how long its connection took, how far its clock is ahead, and how much of that it gains until the kill."""
     kill = at + 95
     said = lambda who, t: int(t + ahead[who] + drift[who] * (t - at) / 95)
-    step = verdict.Step('writes', 'READ step_began %d\nREAD writes_seen %d\nREAD killed %d\n' % (said(0, at + lag[0]), said(0, kill + first + looked), said(0, kill)))
+    step = verdict.Step('writes', 'READ step_began %d\nREAD writes_seen %d\nREAD killed %d\nREAD step_ended %d\n' %
+                        (said(0, at + lag[0]), said(0, kill + first + looked), said(0, kill), said(0, kill + 3)))
     text = 'READ clock %d\nREAD first %d\nREAD cut %d\n' % (said(1, at + lag[1]), said(1, kill + first), said(1, kill + eio))
-    turns = [['32', 'freebsd', 'writes', '0', str(int(at)), str(int(kill + 3))], ['33', 'rocky', 'write', '0', str(int(at)), str(int(kill + 3))]]
+    turns = [['32', 'freebsd', 'writes', '0', str(int(at)), str(int(kill + 3))], ['33', 'rocky', 'write', '0', str(int(at)), str(int(kill + eio))]]
     return list(verdict.writes_time(SimpleNamespace(old=False, steps={'writes': step}, turns=turns, text=lambda name: text)))
 
 
@@ -69,7 +70,6 @@ class Clocks(unittest.TestCase):
         """The safe side: a FAIL for a person to read, never a PASS."""
         self.assertRegex(' '.join(times(0.5, lag=(0.3, 9))), 'by the clocks')
 
-    @unittest.expectedFailure
     def test_open_a_slow_connection_to_freebsd_hides_an_early_error(self):
         """Its first reading comes 10 s after the turn began, so the kill counts as 10 s earlier than it was. The end of the turn shows it."""
         self.assertNotEqual(times(-14, lag=(10.3, 0.3)), [])

@@ -250,6 +250,8 @@ def when(e):
         yield 'the clocks of the two VMs are more than %d s apart, or were not read' % CLOCK_S
         return
     before = last = 0
+    rocky_start = None
+    freebsd = []
     for turn, name in zip(e.turns, turn_files(e.order)):
         began, ended = int(turn[4]), int(turn[5])
         if name == 'rocky-write.txt':
@@ -268,6 +270,37 @@ def when(e):
         low, high = began + ahead[turn[1]] - SLIP_S, ended + ahead[turn[1]] + SLIP_S
         if not times or times != sorted(times) or not low <= times[0] <= began + ahead[turn[1]] + SLIP_S or times[-1] > high:
             yield '%s: its times are not those of its turn' % name
+        # A common offset at both ends need not hold at the kill or error.
+        # Use a single margin across FreeBSD's initial and adjacent readings,
+        # never a fresh allowance for each successive pair. one_life checks
+        # that these steps still have the boot time recorded at begin.
+        if not e.old and name in ('begin.txt', 'room.txt', 'writes.txt'):
+            freebsd.extend((times[0] - began, times[-1] - ended))
+            if name == 'writes.txt':
+                yield from freebsd_write_clock(e.steps['writes'], freebsd, began, ended)
+        if name in ('rocky-write.txt', 'rocky-check-written.txt'):
+            clocks = re.findall(r'^READ clock (\d{1,12})$', e.text(name), re.M)
+            if len(clocks) != 1:
+                yield '%s: expected one Rocky clock reading' % name
+            elif name == 'rocky-write.txt':
+                rocky_start = int(clocks[0]) - began
+            elif rocky_start is None or abs(int(clocks[0]) - began - rocky_start) > MARGIN_S:
+                yield 'rocky-write.txt: its times are not consistent with the next Rocky clock'
+
+
+def freebsd_write_clock(step, offsets, began, ended):
+    """The signal precedes the turn's return. Charge that delay to the same
+    five seconds as the connections. The live daemon samples bound both ends
+    independently of the step timestamps."""
+    pid = step.number('old_pid')
+    live = [int(m[1]) for line in step.cpu if (m := re.match(r'^(\d{1,12}) pid %d age \d+ ' % pid, line))]
+    if not live or live != sorted(live):
+        yield 'writes: FreeBSD clock has no ordered CPU readings of the live daemon'
+        return
+    signal = step.number('killed')
+    readings = [*offsets, signal - ended, live[0] - began, live[-1] - ended]
+    if max(readings) - min(readings) > MARGIN_S:
+        yield 'writes: FreeBSD clock disagrees with the end of room, begin, the signal or the live daemon readings'
 
 
 def times_of(step):
@@ -593,20 +626,28 @@ def written_files(e):
 
 def writes_time(e):
     """An I/O error counts only from the kill on, and the minute of writes only from the first one that was acknowledged.
-    Both clocks are set against the laptop's as this turn begins, so what they slipped since the facts is out of it."""
+    Compare offsets at both ends of each VM's own turn. An unexplained delay
+    in setup or teardown costs a verdict just like a clock correction."""
     if e.old:
         return
     step = e.steps['writes']
-    began = {t[1]: int(t[4]) for t in e.turns if t[2] in ('write', 'writes')}
+    turns = {t[1]: (int(t[4]), int(t[5])) for t in e.turns if t[2] in ('write', 'writes')}
     said = {k: re.findall(r'^READ %s (\d{1,12})$' % k, e.text('rocky-write.txt'), re.M) for k in ('clock', 'first', 'cut')}
     if any(len(x) != 1 for x in said.values()):
         yield 'writes: the kill is not what ended the writes, or not known to be: Rocky says not once when it began, had its first write acknowledged and got the error'
         return
     clock, first, cut = (int(said[k][0]) for k in ('clock', 'first', 'cut'))
-    killed = step.number('killed') - step.number('step_began') + began['freebsd']  # the laptop's seconds, as the next two
-    first, cut = first - clock + began['rocky'], cut - clock + began['rocky']
-    if not -MARGIN_S <= cut - killed <= EIO_S:
-        yield 'writes: the kill is not what ended the writes, by the clocks: the error came %d s after it, want %d to %d' % (cut - killed, -MARGIN_S, EIO_S)
+    start = step.number('step_began')
+    killed = step.number('killed') - start + turns['freebsd'][0]
+    first, failed = first - clock + turns['rocky'][0], cut - clock + turns['rocky'][0]
+    if not -MARGIN_S <= failed - killed <= EIO_S:
+        yield 'writes: the kill is not what ended the writes, by the clocks: the error came %d s after it, want %d to %d' % (failed - killed, -MARGIN_S, EIO_S)
+    else:
+        for who, opened, closed in (('freebsd', start, step.number('step_ended')), ('rocky', clock, cut)):
+            began, ended = turns[who]
+            change = (closed - ended) - (opened - began)
+            if abs(change) > MARGIN_S:
+                yield 'writes: %s clock offset changed by %d s across its turn, at most %d allowed' % (who, change, MARGIN_S)
     if step.number('killed') - step.number('writes_seen') < WRITES_S:
         yield 'writes: the kill came before the index had to commit a write'
     if killed - first < WRITES_S + MARGIN_S:
