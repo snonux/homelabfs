@@ -106,7 +106,7 @@ func TestCheckpointProofRequiresExactJournalFacts(t *testing.T) {
 			}
 		},
 		"highest":  func(c *record.MixedClosureCheckpoint) { c.Mixed.Highest[0].Serial++ },
-		"session":  func(c *record.MixedClosureCheckpoint) { c.Mixed.Sessions[0].Closed = !c.Mixed.Sessions[0].Closed },
+		"session":  func(c *record.MixedClosureCheckpoint) { c.Mixed.Sessions[0].Nonce[0] ^= 1 },
 		"answer":   func(c *record.MixedClosureCheckpoint) { c.Mixed.Answers = nil },
 		"identity": func(c *record.MixedClosureCheckpoint) { c.Mixed.Identities = nil },
 		"volume":   func(c *record.MixedClosureCheckpoint) { c.Manifest.Volumes[0].Cut.Certificate.SHA256[0] ^= 1 },
