@@ -460,19 +460,28 @@ func TestNoProgressWithoutBulkConnection(t *testing.T) {
 // test of it. The new service takes what comes after it.
 func TestCatchUpServiceOnACarrierThatReceives(t *testing.T) {
 	n, _ := pushingPair(t, 8931)
-	cks := n.manyCheckpoints(pushFrames)
+	carrier := n.carriers[roleC]
+	cks := n.manyCheckpoints(4)
+	// move pushes a new frame for each stream, but only to a worker that has nothing to do:
+	// nothing acknowledges a PROGRESS, and an inbox that is full closes the session, so how
+	// often it is called must not depend on how fast C's worker is.
 	move := func() {
+		carrier.mu.Lock()
+		waiting := len(carrier.inbox)
+		carrier.mu.Unlock()
+		if waiting > 0 {
+			return
+		}
 		for i := range cks {
 			cks[i].Ref.Sequence += 1000 // only the frame's place decides what is due
 		}
 		n.tr[roleB].push(t.Context(), cks)
 	}
 	n.await("a PROGRESS that C takes", func() bool { move(); return n.tr[roleC].table.most() > 0 })
-	var next *catchUpTransport
 	for range 20 {
 		move() // C's worker is at these while the service is set
-		next = newCatchUpTransport(n.carriers[roleC], nil, n.ingest, func(string, record.UUID, error) {})
+		next := newCatchUpTransport(carrier, nil, n.ingest, func(string, record.UUID, error) {})
 		t.Cleanup(next.close)
+		n.await("a PROGRESS that the new service takes", func() bool { move(); return next.table.most() > 0 })
 	}
-	n.await("a PROGRESS that the new service takes", func() bool { move(); return next.table.most() > 0 })
 }
