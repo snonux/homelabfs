@@ -25,12 +25,16 @@ func reviewRootSync(c *clientWorld, i int) *fsapi.Request {
 // prevents a cut. Withdrawing C at this point must leave B free to proceed.
 func TestReviewClientSyncQueuedOriginLeaves(t *testing.T) {
 	c := newClientWorldWith(t, 4231, ClientOptions{Barriers: true, HolderWait: time.Hour})
+	c.writes(roleB, "before")
 	first, resume := c.pausedWrite(roleB)
 	q := reviewRootSync(c, roleC)
 	c.until("C queued behind B", func() (ok bool) {
 		c.machine(func(cl *closure) {
 			ok = cl.syncRoute.request.Operation.Valid() && !cl.syncRoute.issued
 		})
+		if !ok && completed(q) {
+			t.Fatalf("Sync completed before B resumed: %v, A: %v", c.code(q), c.net.carriers[roleA].LastError())
+		}
 		return ok
 	})
 	c.away(roleC, c.ac)
@@ -38,7 +42,13 @@ func TestReviewClientSyncQueuedOriginLeaves(t *testing.T) {
 		t.Fatal("disconnected while queued but Sync succeeded")
 	}
 	resume()
-	c.goesOn(first)
+	if code := c.code(first); code != fsapi.OK {
+		t.Fatal(code)
+	}
+	c.writes(roleB, "after")
+	if !c.quiescent() || c.published() != 3 {
+		t.Fatal("B did not advance")
+	}
 	if c.frames(roleC) != 0 {
 		t.Fatal("C wrote a barrier without receiving a cut")
 	}
@@ -139,4 +149,43 @@ func TestReviewClientSyncStoppedBeforeDone(t *testing.T) {
 		t.Fatal("Sync completed without observing DONE")
 	}
 	c.writes(roleB, "after")
+}
+
+func TestReviewClientSyncEmpty(t *testing.T) {
+	c := newClientWorldWith(t, 4235, ClientOptions{Barriers: true})
+	if code := c.code(reviewRootSync(c, roleC)); code != fsapi.OK || c.frames(roleC) != 0 {
+		t.Fatalf("empty root Sync: %v, A: %v, C: %v", code, c.net.carriers[roleA].LastError(), c.net.carriers[roleC].LastError())
+	}
+}
+
+func TestReviewClientSyncSendFailureAfterPublish(t *testing.T) {
+	c := newClientWorldWith(t, 4236, ClientOptions{Barriers: true, HolderWait: time.Hour})
+	c.writes(roleB, "before")
+	first, resume := c.pausedWrite(roleB)
+	q := reviewRootSync(c, roleC)
+	c.until("C queued behind B", func() (ok bool) {
+		c.machine(func(cl *closure) {
+			ok = cl.syncRoute.request.Operation.Valid() && !cl.syncRoute.issued
+		})
+		if !ok && completed(q) {
+			t.Fatalf("Sync completed before B resumed: %v, A: %v", c.code(q), c.net.carriers[roleA].LastError())
+		}
+		return ok
+	})
+	c.net.refuse.set(func(f transport.Frame) error {
+		msg, _ := record.DecodeControl(f.Body)
+		if _, ok := msg.Payload.(record.BarrierCut); ok {
+			return errors.New("C lost during cut delivery")
+		}
+		return nil
+	})
+	resume()
+	c.until("C's link was closed", func() bool { return !c.nodes[roleA].r.SessionReady(c.ac) })
+	c.net.settle()
+	if !c.nodes[roleA].r.SessionReady(c.sessionOf(roleB)) {
+		t.Fatalf("B lost its session on C's failed send, published %d, A: %v", c.published(), c.net.carriers[roleA].LastError())
+	}
+	if code := c.code(first); code != fsapi.OK {
+		t.Fatal(code)
+	}
 }
