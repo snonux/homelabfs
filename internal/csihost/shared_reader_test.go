@@ -25,6 +25,7 @@ func sharedHost(t *testing.T, store csirecord.ClaimStore, worker string, id byte
 	}
 	h := &host{t: t, disk: disk, health: Serving}
 	c := h.config(records)
+	c.Launches = nil // h.config otherwise wraps a nil *fakeLaunches in the interface.
 	c.Claims, c.Worker, c.ReadOnly = store, worker, true
 	h.Backend, err = New(c)
 	if err != nil {
