@@ -59,6 +59,9 @@ func TestBootstrapPublishedReplica(t *testing.T) {
 	if end := s.Frontiers().Visible; end == nil || *end != want || len(s.Claims()) != 2 {
 		t.Fatal("lost published claims")
 	}
+	if err := s.MarkBacking(t.Context(), want, false, []byte("installed")); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.MarkBacking(t.Context(), want, true, []byte("durable")); err != nil {
 		t.Fatal(err)
 	}
@@ -117,16 +120,21 @@ func rejectBootstrap(t *testing.T, r *receiver.Receiver, in receiver.RestoreInpu
 	}
 }
 
-type rejectLastPublication struct{}
+type rejectLastPublication struct{ called bool }
 
-func (rejectLastPublication) Check(ctx context.Context, c logicalview.Check) error {
+func (v *rejectLastPublication) Check(ctx context.Context, c logicalview.Check) error {
 	if c.Phase == logicalview.Publication && c.Stage.Slot.Serial == 5 {
+		v.called = true
 		return context.Canceled
 	}
 	return ctx.Err()
 }
 func TestBootstrapPublishedReplicaAborted(t *testing.T) {
 	_, r, in := bootstrapFixture(t, 6483)
-	in.View.Verifier = rejectLastPublication{}
+	v := &rejectLastPublication{}
+	in.View.Verifier = v
 	rejectBootstrap(t, r, in)
+	if !v.called {
+		t.Fatal("stopped before the last publication")
+	}
 }
