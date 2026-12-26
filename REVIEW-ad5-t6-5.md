@@ -1,17 +1,18 @@
 # Review of ad5, T6, fifth file: the session at the node, and the door of a serving node
 
-> **What:** independent safety reviews of slices 6i-4 (be944be7), 6i-5a (e47d4a66) and 6i-5b (b23b29d9) of T6. Conditions C82 to C87, findings 80 to 85.
-> **When:** before slice 6i-6 lets a serving node promise, before 6j gives a daemon the session, or when a condition from C82 on is closed.
-> **Sections:** the two tables; Part 19: the session at the node; Part 20: one set of rights and the exchange at an install; Part 21: the steps at a serving node. Each part: the attacks, the default configuration, the findings, the conditions, what ran, what was not checked.
+> **What:** independent safety reviews of slices 6i-4 (be944be7), 6i-5a (e47d4a66), 6i-5b (b23b29d9) and 6i-6 (777a4bba) of T6. Conditions C82 to C88, findings 80 to 86.
+> **When:** before 6j gives a daemon the session, or when a condition from C82 on is closed.
+> **Sections:** the two tables; Part 19: the session at the node; Part 20: one set of rights and the exchange at an install; Part 21: the steps at a serving node; Part 22: a promise and the close there. Each part: the attacks, the default configuration, the findings, the conditions, what ran, what was not checked.
 
-Independent safety reviews of 2026-12-25. They continue `REVIEW-ad5-t6-4.md`, which is on the branch of part 19; parts, findings and conditions go on from there. Report only: no product code or text changed.
-Tests: branch `ad5-review-t6-6i-4-tests` for part 19, `ad5-review-t6-6i-5a-tests` for part 20 (`review_t6_6i5a_test.go` in `internal/normalnode` and in `internal/recovery/participant`), `ad5-review-t6-6i-5b-tests` for part 21 (`internal/normalnode/review_t6_6i5b_test.go`).
+Independent safety reviews of 2026-12-25 and 2026-12-26. They continue `REVIEW-ad5-t6-4.md`, which is on the branch of part 19; parts, findings and conditions go on from there. Report only: no product code or text changed.
+Tests: branch `ad5-review-t6-6i-4-tests` for part 19, `ad5-review-t6-6i-5a-tests` for part 20 (`review_t6_6i5a_test.go` in `internal/normalnode` and in `internal/recovery/participant`), `ad5-review-t6-6i-5b-tests` for part 21 (`internal/normalnode/review_t6_6i5b_test.go`), `ad5-review-t6-6i-6-tests` for part 22 (`review_t6_6i6_test.go` in `internal/normalnode` and in `internal/recovery/participant`).
 
 | Part | What | Verdict |
 |---|---|---|
 | 19 | 6i-4, `ad5-t6-6i-4`, be944be7 against c2cf313a: the session at the node; C80, C81 | **PASS with conditions**, C82 to C85 |
 | 20 | 6i-5a, `ad5-t6-6i-5a`, e47d4a66 against 2da51b03: one set of rights, and the exchange at the install; C82 to C85 | **PASS with one condition**, C86 |
 | 21 | 6i-5b, `ad5-t6-6i-5b`, b23b29d9 against e47d4a66: `D3` and `D4` at a node that serves; C86 | **PASS with one condition**, C87 |
+| 22 | 6i-6, `claude/ad5-takeover-daemon-6i-6-1im076`, 777a4bba against 95669e71: `C1` and `C2` at a node that serves or served; C87 | **PASS with one condition**, C88 |
 
 | Condition | Due before |
 |---|---|
@@ -21,9 +22,10 @@ Tests: branch `ad5-review-t6-6i-4-tests` for part 19, `ad5-review-t6-6i-5a-tests
 | **C83**, one node cannot take the log of refusals away from all others | **closed** by 7d5bc711 and 8cae338a |
 | **C84**, an ask with a wrong closure does not look like an answered one | **closed** by 7d5bc711 and 8cae338a |
 | **C85**, 6j says what bounds the number of sessions, and ends them before what they use | the text **closed**; the code 6j |
-| **C70**, for slice 6i-5a; **C73** | **closed** by 82cc35a9 (C70: `C1` and `C2` stay refused until 6i-6) |
+| **C70**, for slice 6i-5a; **C73** | **closed** by 82cc35a9; the refusal of C70 is gone with 6i-6, as planned |
 | **C86**, the log tells how many refusals it left out, also if nobody asks again | **closed** by b23b29d9, by its text |
-| **C87**, the status does not promise that a restart helps the volume at A or B | 6j |
+| **C87**, the status does not promise that a restart helps the volume at A or B | **closed** in 777a4bba |
+| **C88**, a test says again that an asker is answered while others ask | 6j |
 
 ## Part 19: be944be7, slice 6i-4, with C80 and C81
 
@@ -195,3 +197,57 @@ A step at A stops the rights, and its answer cannot be stored. The status says *
 - A step at A in the middle of a transaction: the author's tests of 6i-5a and before have it, and no daemon has transactions.
 - An attempt whose reservation goes away after the node saw it: the node keeps what it saw for its launch, as part 12 says, and I found nothing in the code that takes a reservation away without another attempt.
 - The author's long runs were not repeated, no full suite was run, and I did not look at `TestWriteFloor`.
+
+## Part 22: 777a4bba, slice 6i-6, with C87
+
+**PASS with one condition**, C88, a test only, due with 6j. It may be merged now. I found no write that a client was told is done and that a successor would not have, no grant past the count or behind the frontier, and no answer without its promise. C87 is closed.
+
+### The attacks, in the order asked
+
+| Attack | Result |
+|---|---|
+| 1. A grant without the count | None. Both writers of a grant, that of a write and that of a phase of a transaction, go through the one count; A is not built if its right has none. Over installs that fail, and one of the same authority again, the count, the right and the steps stay the same objects |
+| 1. A grant behind the frontier | None. Two writers at once, at B and at C, and `C2` at all three nodes at each point of that life of A, about 235 points. The cut that a successor selects from the disks ends at the frontier and has every write that was told as done |
+| 1. The same with transactions, which no daemon has | A rename, and the close at each of 180 steps of A's journal. The frontier is each time the highest slot that a grant has on the disk behind a power cut, a phase grant too |
+| 2. Between the promise and the answer | The same lives: whenever an `OK` reached a client, before, during or behind the close, its slot is in the cut. With work that hangs, `C1` is answered beside it and `C2` is not, also when its time ends; nothing is stored, and the status says `CLOSED`. When the work ends, the repeat is answered |
+| 3. It served, and lost its authority to an install that failed | Its rights and journals are still those that its roles used. The author's tests of this have no grant and a frontier of 0. Mine loses the authority in the middle of a life with writes, at each point, about 160 at A and 58 each at B and C, and `C2` comes just then. Frontier, last frame and every told write are right, and nothing that needs a right was written or sent behind the answer |
+| 4. The end at each sync, then a second attempt | At A, B and C, `C1` and `C2`, a power cut or only the end of the process: 216 ends. If the promise was kept, a lower attempt is *superseded* and a higher one *done*; if not, either is *done*. A stored answer comes back byte for byte. The next launch of A names no right of a sequencer and no frontier, so the successor needs the first answer or the survey, as parts 7 and 8 say |
+| 4. Two at once | The higher one always ends *done*. The lower one is *done* if it was first, else *superseded*. Two that are done have the same frontier |
+| 5. The refusal that is gone, and its marker | Nobody else used it: no code, no text of the present and no message on the wire. It was in RAM only, and answers and promises have the same form as before. So by reading, an older build on the same disk is held by the promise, and gives the stored answers again |
+| 6. With the key off | See below |
+| 7. `TestTwoAskersOnTheirSessions` | It holds more at the end and less in the middle: finding 86 |
+
+My older tests that this slice changed hold what they held, or were turned round because the refusal is gone.
+
+**C87 is closed.** Each text that names a restart, and no other, says at A and at B that it brings neither back. After such a restart the status says `EARLIER_LAUNCH` and that only a successor helps, also without `--restart`. The gap that part 15 names, a promise that is being written at a disk that hangs, is safe: the next start says `CLOSED`.
+
+**To know, no fault:** all rights stop before the promise is tried. An attempt that has the reservation and whose promise is then refused, or waits for etcd, has stopped a healthy node all the same, and the status says so. `D3` does that too, and comes first.
+
+### With the default configuration
+
+**Nothing changes.** By reading: without `all_origin_takeover` there is no door, no right, no count of the node and no status of a takeover. The field that is gone was empty there, and the new one for the place of the promises is for tests only. With the key a daemon still reads no ask before 6j; what one can see today is the new text, and `EARLIER_LAUNCH` after any restart of A or B.
+
+### Finding 86: nothing says any more that somebody is answered while others ask
+
+The test demanded one answer to the first attempt while three asked. That depended on the speed of the machine, so it was right to change it. Now each step is asked once when all others are silent, which is stronger for the end. But a door that says `BUSY` to everybody as long as two ask would pass. **The code does not do that:** in my test the attempt with the reservation got all four answers beside two others that asked without a pause, after a few repeats. That test ends when it is answered and not after a time, so it does not depend on the machine.
+
+### Condition
+
+- **C88, before 6j:** `TestReviewT66i6AnAskerIsAnsweredBesideTheOthers`, or one like it, is in the tree.
+
+### What ran
+
+- With the race detector, on four cores: the three tests over a life (lost authority, all three nodes at once, transactions) 200 times each, four processes at once, each run with a tenth of the points, so 14283 single points. Two attempts at once, work that hangs, the one set of rights, and the asker beside the others: 200 times each, beside other load. All pass, no race.
+- **A first round of the three did not pass, and does not count.** Ten processes ran at once, and my test with transactions left what watches a right behind in each run, so the container had no memory left: five processes were killed, and 189 lines of failure came, each for a time limit of two minutes or for sessions that did not settle in time. None was a lost write or a wrong frontier. The test now ends that watcher, which in a node ends with the next install. With that, and four processes at once, no time limit was reached.
+- The quick set, of my tests branch against f377421c, where the branch left main: PASS, no failure. My tests of all parts and four of the author's also pass on the state merged with main at 95669e71, which merges without a conflict.
+- **One of my checks was wrong, and the code was not:** it looked for the writes in the view of A, which goes with the authority. It now looks at the grants on the disk and at the selected cut.
+- Eleven changes that break the code on purpose, against my tests only. Nine are seen, one of them by a test that hangs until its limit. Two change nothing by themselves, a new count at each asking and new rights at each install, as the node and its roles each keep the same objects.
+- golangci-lint 2.15.0 on both packages with their tests, with both limits at 0: nothing.
+- The documentation checks, on this branch. **It is based on the branch of part 21, not on 777a4bba:** there `docs/Index.md` has 6 bytes left, and the line of this file does not fit. Whoever merges this file must first make room for about 125 bytes.
+
+### Not checked in part 22
+
+- The lab, FreeBSD, a real etcd, a disk that really hangs, and the real daemon with the key on.
+- An older build was not run on such a disk; that row is by reading.
+- What a controller does with these answers: there is none before T9.
+- The author's long runs were not repeated, and no full suite was run.
