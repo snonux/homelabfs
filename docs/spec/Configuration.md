@@ -254,10 +254,8 @@ starts again, the store does not open any more. While A ran it had the right byt
 - `damaged-...` files beside it are kept evidence, four at most, and read by nobody. They may be moved away.
 - *A pointer of another closure* in the log means that somebody copied a directory. A never writes over it.
 
-The NFS front-end keys (task `855`, NFS5) are off by default, read only by
-`nfs-serve` and refused together with `all_origin`; `serve` and `mount`
-refuse a configuration that sets any of them. The defaults and their reasons
-are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
+Only `nfs-serve` reads the [NFS front-end keys](../NFS-guest-path.md#nfs5-daemon-configuration) (task `855`, NFS5).
+They default off. Setting any excludes `all_origin`, `serve` and `mount`.
 
 - `nfs_listen` (`ADDR:PORT`, required): one private address (RFC 1918 or
   IPv6 unique local, no zone); never the wildcard, loopback, link-local,
@@ -267,18 +265,20 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
   family, not the listen address. Its source ports must be below 1024.
 - `nfs_logical_bytes` (required): the volume budget, 4-128 MiB in whole MiB (`nfsbudget.New`).
 - `nfs_max_connections` (optional, 1-16, default 4).
-- `nfs_unpinned_reads` (optional, default false; task `3d5`): LOOKUP and READ
-  journal no pin, so reading uses up no history
-  ([limits](Durability/04-reads-of-a-full-history.md#step-b-nfs-reads-without-a-pin)).
-- `nfs_ready_timeout_ms` (optional, 1000-86400000, default 120000): how long
-  `nfs-supervise` waits for `nfs-serve` to become ready; nothing else uses it.
-  [How long a start takes](Durability/06-old-workspaces.md#how-long-a-start-takes).
-- `nfs_restart_after_kill` (optional, default `false`; needs `nfs_csi`): after a kill of
-  `nfs-serve` from outside, `nfs-supervise`
-  [starts it again, once](CSI-supervisor.md#one-restart-after-a-kill). Leave it off: that part says what is due first.
+- `nfs_unpinned_reads` (optional, default false, task `3d5`) lets LOOKUP and READ skip journaling a pin.
+  Reads consume no history ([limits](Durability/04-reads-of-a-full-history.md#step-b-nfs-reads-without-a-pin)).
+- Only `nfs-supervise` uses `nfs_ready_timeout_ms` (optional, 1000-86400000, default 120000).
+  It sets how long to wait for `nfs-serve` [to be ready](Durability/06-old-workspaces.md#how-long-a-start-takes).
+- `nfs_restart_after_kill` (optional, default `false`, needs `nfs_csi`) lets `nfs-supervise` [restart `nfs-serve` once](CSI-supervisor.md#one-restart-after-a-kill)
+  after an external kill. Leave it off until the linked prerequisites are met.
   `mkdir`, `ln`, `rm`, `rmdir` and `mv` in the guest can then report an error although they worked, and
   a repeated `rm` or `mv` can hit a name made anew: [calls that are sent again](../design/Restart-after-kill.md#a-call-that-is-sent-again).
-- <a id="remove-old-workspaces"></a>`remove_old_workspaces` (optional, default `false`; refused with `trim`): `nfs-serve` [removes the workspaces](Durability/06-old-workspaces.md) that earlier starts left. **It deletes, and nothing undoes that: [read this first](Durability/06-old-workspaces.md#before-you-set-the-key)** (snapshots, time, evidence). Off, the log says what would go.
+- <a id="remove-old-workspaces"></a>`remove_old_workspaces` (optional, default `false`) lets `nfs-serve` [permanently delete earlier workspaces](Durability/06-old-workspaces.md#before-you-set-the-key). Off, it logs what would go.
+  - Snapshots retain deleted space. Avoid scheduled snapshots or reserve another workspace per start while any snapshot remains.
+    A full dataset can refuse the second start after a snapshot, or the first after both a kill and a snapshot. Even a failed start can erase evidence. The export then returns errors.
+  - The key excludes `trim`. The journal grows. Set `nfs_ready_timeout_ms` to at least twice the measured start time with the longest journal plus 10 seconds.
+  - After a kill, [copy the workspace including empty directories](Durability/06-old-workspaces.md#after-a-kill-a-panic-or-a-hang) before the next clean restart.
+  - Watch `old_workspaces_removed` and `old_workspaces_kept` in `nfs-status`. If the log says “the journal has lost its end”, copy the workspace before any restart.
 - `nfs_csi` (absolute path, optional; needs the keys above): CSI publication, below.
 - `nfs_views` needs `nfs_csi`. Optional [extra views](CSI-views.md#several-views-in-one-daemon) have `view`, `port` and optional `read_only`.
 <a id="nfs-csi"></a>**CSI publication (`sa5`), off by default.** `nfs_csi` names a
