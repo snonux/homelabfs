@@ -51,9 +51,10 @@ func TestReviewT62WireSaysWhatItSaid(t *testing.T) {
 		}
 	}
 	for kind := uint16(1); kind <= 48; kind++ {
-		// Preserve the original sequence of random edits. The two new
-		// controls have their own transcript below.
-		if kind == ControlStageRequestKind || kind == ControlStageChunkKind {
+		// Preserve the original sequence of edits. Later controls
+		// each have coverage in their own transcripts below.
+		switch kind {
+		case ControlStageRequestKind, ControlStageChunkKind, ControlBarrierRequestKind, ControlBarrierCutKind, ControlBarrierDoneKind:
 			continue
 		}
 		if p := controlPayload(kind); p != nil && !seen[reflect.TypeOf(p)] {
@@ -89,6 +90,33 @@ func addT62Golden(t *testing.T, add func(any)) {
 			add(r.Payload)
 		}
 	}
+}
+
+func TestBarrierControlWireTranscript(t *testing.T) {
+	const want = ""
+	f := newControlFixture(t)
+	ref := f.result
+	ref.Kind = NormalBarrierKind
+	var samples []t62WireSample
+	for i, v := range []any{
+		BarrierRequest{}, BarrierCut{}, BarrierDone{},
+		BarrierRequest{Operation: f.g.Operation, Origin: f.g.Origin, Scope: 4},
+		f.syncCut(), BarrierDone{Operation: f.g.Operation, Barrier: &ref},
+		BarrierDone{Operation: f.g.Operation}, BarrierDone{Operation: f.g.Operation, Code: 17},
+	} {
+		if i < 3 && reflect.TypeOf(controlPayload(uint16(15+i))) != reflect.TypeOf(v) {
+			t.Fatalf("control %d must be %T", 15+i, v)
+		}
+		b, err := marshal(v)
+		if err != nil {
+			if i >= 3 {
+				t.Fatal(err)
+			}
+			b = make([]byte, 400)
+		}
+		samples = append(samples, t62WireSample{reflect.TypeOf(v), b})
+	}
+	checkT62Transcript(t, samples, want, 600, 7)
 }
 
 func TestStageControlWireTranscript(t *testing.T) {

@@ -70,9 +70,11 @@ func TestWhoChoosesAndWhoTells(t *testing.T) {
 	want := []string{
 		"internal/checkpoint/closure/capture.go newIndex: OriginChoice",                // a map of those that it reads
 		"internal/fsservice/transaction_service.go buildTransactionService: NewOrigin", // not joined, and refused beside the rights (C36)
-		"internal/normalnode/client_calls.go send: Submit",                             // the answer is made in settle
+		"internal/normalnode/client_calls.go sendID: Submit",                           // the answer is made in settle
 		"internal/normalnode/client_calls.go settle: Outcome",
-		"internal/normalnode/client_calls.go settle: Status",            // whether it was admitted, and is in doubt
+		"internal/normalnode/client_calls.go settle: Status", // whether it was admitted, and is in doubt
+		"internal/normalnode/client_sync.go syncBarrier: SubmitBarrier",
+		"internal/normalnode/client_sync.go syncBarrier: WaitBarrier",
 		"internal/normalnode/closure.go buildOrigin: New",               // the one origin of a daemon, with its right
 		"internal/normalnode/readiness.go Submit: Submit",               // LocalGate: hands the Status on; nobody calls it for a write
 		"internal/normalnode/readiness_admin.go AdminReadiness: Status", // of the readiness gate, no origin
@@ -161,7 +163,7 @@ var watched = map[string][]string{
 
 // telling are the calls of an origin that give the result of a write once it is done (C48). Outcome
 // gives it to be told; the others have it in their Status.
-var telling = []string{"Outcome", "Status", "Submit", "Resume"}
+var telling = []string{"Outcome", "Status", "Submit", "Resume", "SubmitBarrier", "WaitBarrier"}
 
 // another tells that x is no origin, by the name that the thing has everywhere in normalnode: the
 // copies' receiver, the source of a transition, and A's Machine. Any other name is listed.
