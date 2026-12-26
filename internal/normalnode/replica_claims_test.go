@@ -2,6 +2,7 @@ package normalnode
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"testing"
@@ -143,5 +144,39 @@ func checkReplicaClaimSource(t *testing.T, f roomCheckFixture, d record.Hash) {
 	}
 	if err := base.ClaimsFrom(read).CheckClaims(ctx, &baseline.Decoded{}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type directImageOnly struct {
+	receiver.StageSource
+	image    string
+	withheld string
+}
+
+func (h *directImageOnly) Fetch(ctx context.Context, req receiver.StageRequest) ([]receiver.StageChunk, error) {
+	if req.Part == receiver.PartChunk && req.Artifact != h.image {
+		h.withheld = req.Artifact
+		return nil, receiver.ErrNoHolder
+	}
+	return h.StageSource.Fetch(ctx, req)
+}
+
+func TestReplicaWaitsForIndirectClaimBytes(t *testing.T) {
+	f := reviewRoomSetup(t, 5742)
+	ctx := t.Context()
+	filter := &directImageOnly{StageSource: f.rs.Holders[0], image: path.Base(f.root)}
+	rs := f.rs
+	rs.Holders = []receiver.StageSource{filter}
+	if _, err := f.r.AdvanceResync(ctx, rs); !errors.Is(err, receiver.ErrNoHolder) || filter.withheld == "" {
+		t.Fatalf("withheld %q: %v", filter.withheld, err)
+	}
+	if _, held := pinWhy(t, f.b, f.stream, f.through); !held || exists(f.own, f.pointer) || exists(f.own, f.root) {
+		t.Fatal("gave credit before receiving all claims")
+	}
+	if _, err := f.r.AdvanceResync(ctx, f.rs); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(f.own, path.Join(path.Dir(f.root), filter.withheld)) || !exists(f.own, f.pointer) {
+		t.Fatal("failed to resume with a complete holder")
 	}
 }
