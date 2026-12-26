@@ -2,7 +2,7 @@
 """The review of the runs r3 and r4 of the local pair (task 7m5, E3): docs/reviews/20261226-fl5-pair-r4.md.
 
 It reads their raw files without the judge's rules, and then breaks r4 where a clock that steps would hide something.
-What the judge does not see is marked expectedFailure. No run is played. Run with:
+No run is played. Run with:
 
     python3 -B -m unittest discover -s tools/lab -p 'test_old_workspaces_pair_r4_review.py' -v
 """
@@ -90,10 +90,13 @@ class RawFiles(unittest.TestCase):
 class Clocks(unittest.TestCase):
     """r4 with an error from before the kill, and a clock that stepped in between, so that it looks like one from the kill."""
 
-    def judged(self, *edits):
+    def judged(self, *edits, return_shift=0):
         to = Path(tempfile.mkdtemp(prefix='hfs-r4-')) / 'e'
         self.addCleanup(shutil.rmtree, to.parent, ignore_errors=True)
         shutil.copytree(RUNS['r4'], to)
+        if return_shift:
+            path = to / 'turns.txt'
+            path.write_text(re.sub(r'^(\d+ rocky write 0 \d+ )(\d+)$', lambda m: m[1] + str(int(m[2]) + return_shift), path.read_text(), flags=re.M))
         for names, keys, move in edits:
             for path in sorted(to.glob(names)):
                 text = path.read_text()
@@ -102,8 +105,9 @@ class Clocks(unittest.TestCase):
 
     def test_the_window(self):
         """The error came 3 s after the kill. The judge would take it from 5 s before the kill on."""
-        self.assertEqual(self.judged(('rocky-write.txt', 'cut', -8)), [])
-        self.assertRegex(' '.join(self.judged(('rocky-write.txt', 'cut', -9))), 'not what ended the writes')
+        self.assertEqual(self.judged(('rocky-write.txt', 'cut', -8), return_shift=-8), [])
+        self.assertRegex(' '.join(self.judged(('rocky-write.txt', 'cut', -9), return_shift=-9)), 'not what ended the writes')
+        self.assertRegex(' '.join(self.judged(('rocky-write.txt', 'cut', -8))), 'clock')
 
     def test_freebsd_steps_back(self):
         """20 s before the kill is read. The boot time, which moves with the clock, tells it at the next step."""
@@ -111,11 +115,20 @@ class Clocks(unittest.TestCase):
         got = self.judged(('writes.txt', 'killed|step_ended', -20), ('rocky-write.txt', 'cut', -25), *later)
         self.assertRegex(' '.join(got), 'has booted since begin')
 
-    @unittest.expectedFailure
     def test_open_rocky_steps_forward(self):
-        """The error came 22 s before the kill, and Rocky's clock had just gone 20 s ahead. It stays so in each later turn, and nobody asks."""
+        """A 20 s jump hides an early error at cut, but is visible at the next check."""
         later = [('rocky-%s.txt' % s, 'clock', 20) for s in ('check-written', 'reread-written', 'check-clean-5', 'reread-clean-5', 'unstage')]
         self.assertNotEqual(self.judged(('rocky-write.txt', 'cut', -5), *later), [])
+
+    def test_write_turn_ends(self):
+        for name, key in [('writes.txt', 'step_ended'), ('rocky-write.txt', 'cut')]:
+            with self.subTest(name):
+                self.assertEqual(self.judged((name, key, 5)), [])
+                self.assertRegex(' '.join(self.judged((name, key, 6))), 'clock')
+
+    def test_steady_clocks(self):
+        for d in RUNS.values():
+            self.assertEqual(verdict.judge(d)[0], [])
 
 
 if __name__ == '__main__':

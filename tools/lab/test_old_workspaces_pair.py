@@ -188,7 +188,29 @@ class Writes(unittest.TestCase):
         for name, times in (('since the facts, ahead', dict.fromkeys(('clock', 'first', 'cut'), (None, 25))), ('since the facts, behind', dict.fromkeys(('clock', 'first', 'cut'), (None, -25))),
                             ('in the turn, behind', {'cut': (0, -5)}), ('in the turn, ahead', {'cut': (1, 5), 'first': (None, 5)}), ('the client waits', {'cut': (25, 0)})):
             with self.subTest(name):
-                self.assertEqual(self.judged(self.rocky(**times)), [])
+                self.assertEqual(self.judged(self.rocky(**times), self.elapsed(**times)), [])
+
+    @staticmethod
+    def elapsed(**times):
+        """A client wait also delays the laptop. A steady offset persists into the next check."""
+        def edit(d):
+            at, shift = times['cut']
+            turns = (d / 'turns.txt').read_text().splitlines()
+            i = next(i for i, t in enumerate(turns) if ' rocky write ' in t)
+            if at is not None:
+                killed = int(re.search(r'^READ killed (\d+)$', (d / 'writes.txt').read_text(), re.M)[1])
+                fields = turns[i].split()
+                delay = max(0, killed + at - int(fields[5]))
+                fields[5] = str(killed + at)
+                turns[i] = ' '.join(fields)
+                for j in range(i + 1, len(turns)):
+                    fields = turns[j].split()
+                    turns[j] = ' '.join(fields[:4] + [str(int(t) + delay) for t in fields[4:]])
+                (d / 'turns.txt').write_text('\n'.join(turns) + '\n')
+                shift += delay
+            if shift:
+                replace(d / 'rocky-check-written.txt', r'^READ clock (\d+)$', lambda m: 'READ clock %d' % (int(m[1]) + shift))
+        return edit
 
     def test_the_limits_of_the_times(self):
         for times, says in (({'cut': (-6, 0)}, 'by the clocks: the error came -6 s'), ({'cut': (31, 0)}, 'by the clocks: the error came 31 s'), ({'first': (-64, 0)}, 'came 64 s after the first write'),
