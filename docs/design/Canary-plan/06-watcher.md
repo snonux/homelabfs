@@ -326,13 +326,20 @@ proof's `ps` call with `jid` and `uid`, `ps -ww`, the watcher without a jail, an
 --step-clock`.
 
 `tools/lab/canary-alive-vm.sh` (as root, about a minute; the same refusals) asks what A1 to A4 assume:
-`ps -p GONE,SELF` ends with 0 and one row; a zombie is `<defunct>`; a process with more arguments than
-`kern.ps_arg_cache_limit` is `[name]` to the user nobody, and `alive` says `unknown` of it; the daemon's own command
-line is shorter than that limit; `timeout --foreground` and the `mktemp` form exist; `alive` against real processes
+`ps -p GONE,SELF` ends with 0 and one row; a zombie is `<defunct>`; what `ps` shows the user nobody of root's
+process with more arguments than `kern.ps_arg_cache_limit` (the whole line or `[name]`), and that `alive` goes by
+it; `alive` says `unknown` of a `[name]` that a `ps` of the script's own prints; the daemon's own command line is
+shorter than that limit; `timeout --foreground` and the `mktemp` form exist; `alive` against real processes
 (lives, gone, a zombie, a supervisor that lives); a `ps` of its own that answers after 2 s is taken, and one that
 hangs and takes no SIGTERM is no reading after 5 s, is left behind, and leaves no file; the dead-man's word comes
-once; a log that takes no line ends every action but the dead-man. **Not yet run on FreeBSD.** Not in it, for f3
-only: a `ps` that really hangs in the kernel, and the real `daemon -r` between two starts.
+once; a log that takes no line ends every action but the dead-man.
+
+**Run on FreeBSD 15.1-RELEASE-p8** (ZFS, root) at `162acb8f` (the operator, 2026-12-26): 27 of 29. All of the
+above held but one assumption of the script, not of the tool: with the default settings `ps` shows nobody the
+whole long command line of root's process, so "lives" was the right answer there. **No way to make a real `[name]`
+was found**; the script now asks what `ps` shows and makes `[name]` itself (30 checks; that form not yet run there).
+Not tried: a process that is just ending, and the `security.bsd` settings. Not in it, for f3 only: a `ps` that
+really hangs in the kernel, and the real `daemon -r` between two starts.
 
 ## Found on the way: the dead-man failed a healthy volume
 

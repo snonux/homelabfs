@@ -6,11 +6,12 @@
 # One call, as root, about a minute:
 #     sh canary-alive-vm.sh [path/to/nfs7-serve.sh [path/to/canary-watch.sh]]
 # It asks the system's own ps what the tests could only assume: its exit
-# status when one of two PIDs is gone, `<defunct>` for a zombie, and `[name]`
-# for a process whose arguments it cannot read (as the user nobody, of a
-# process with more arguments than the kernel keeps). Then it runs the tools'
+# status when one of two PIDs is gone, `<defunct>` for a zombie, and what it
+# shows the user nobody of a process with more arguments than the kernel
+# keeps (the whole line on a default 15.1, or `[name]`). Then it runs the tools'
 # own functions, taken from their text, against real processes and against a
-# ps of its own that answers late or hangs and takes no SIGTERM.
+# ps of its own that answers late, hangs and takes no SIGTERM, or prints
+# `[name]` for arguments it could not read.
 # It writes only into a new directory below /var/tmp, which it leaves there
 # (and the tools' own files for ps's answers below /tmp, which they remove),
 # changes no setting, makes no jail, and sends no signal but to processes it
@@ -82,7 +83,7 @@ life() {
 }
 
 prepare() {
-	mkdir -p "$D/life-1" "$D/late" "$D/hangs" "$D/fails"
+	mkdir -p "$D/life-1" "$D/late" "$D/hangs" "$D/fails" "$D/brackets"
 	chmod 755 "$D"
 	ls "${TMPDIR:-/tmp}"/hfs-ps.* >"$D/before" 2>/dev/null
 	GONE=99999
@@ -107,7 +108,10 @@ prepare() {
 	printf '#!/bin/sh\nsleep 2\nexec /bin/ps "$@"\n' >"$D/late/ps"
 	printf '#!/bin/sh\ntrap "" TERM HUP INT\necho $$ >>%s/pids\necho $$ >>%s/hung\nwhile :; do sleep 1; done\n' "$D" "$D" >"$D/hangs/ps"
 	printf '#!/bin/sh\n/bin/ps "$@"\nexit 1\n' >"$D/fails/ps"
-	chmod 755 "$D/late/ps" "$D/hangs/ps" "$D/fails/ps"
+	# One that could not read the arguments of any PID but the asking shell's.
+	# shellcheck disable=SC2016 # the ps of this script expands them
+	printf '#!/bin/sh\nfor a; do l=$a; done\ncase "$*" in *pid=*) echo "${l#*,} sh"; echo "${l%%%%,*} [homelabfs]" ;; *) echo "[homelabfs]" ;; esac\n' >"$D/brackets/ps"
+	chmod 755 "$D/late/ps" "$D/hangs/ps" "$D/fails/ps" "$D/brackets/ps"
 }
 
 # ask_ps: the system's ps alone.
@@ -129,28 +133,39 @@ ask_ps() {
 	is mktemp-takes-the-form "$f" rm "$f"
 }
 
-# ask_unread: a process whose arguments ps cannot read. The kernel keeps a
-# copy of the arguments up to kern.ps_arg_cache_limit; beyond it ps reads the
-# process's memory, which another user may not.
+# ask_unread: a process whose arguments ps does not show. On FreeBSD
+# 15.1-RELEASE-p8 with its default settings ps shows the user nobody the
+# whole command line of root's process, also beyond kern.ps_arg_cache_limit
+# (seen by the operator, 2026-12-26): so this asks what ps shows to nobody,
+# either answer, and that alive goes by it. `[name]` itself comes from a ps
+# of this script's own. Not tried: a process that is just ending, and the
+# security.bsd settings; no setting is changed here.
 ask_unread() {
 	limit=$(sysctl -n kern.ps_arg_cache_limit 2>/dev/null) || limit=''
 	is the-kernel-keeps-the-daemons-arguments "kern.ps_arg_cache_limit is '$limit', the words have ${#WORDS} bytes" [ "${#WORDS}" -lt $((${limit:-0} - 80)) ]
+	p=$(daemon_like)
+	sleep 1
+	life "$p"
+	out=$(asked "$D/brackets")
+	is alive-says-unknown-for-a-name-in-brackets "$out" [ "$out" = unknown ]
+	kill -9 "$p"
 	if [ "$(id -u)" != 0 ]; then
-		echo "left out, not root: a process whose arguments cannot be read"
+		echo "left out, not root: what ps shows to the user nobody"
 		return 0
 	fi
 	long=$(awk -v n="$((${limit:-256} + 64))" 'BEGIN {while (n-- > 0) printf "x"}')
 	p=$(daemon_like "$long")
 	sleep 1
+	life "$p"
 	out=$(ps -ww -o command= -p "$p" 2>/dev/null)
 	case $out in *"$WORDS"*) rc=0 ;; *) rc=1 ;; esac
 	check root-reads-long-arguments $rc "$out"
 	out=$(su -m nobody -c "ps -ww -o command= -p $p" 2>/dev/null)
-	case $out in '['*']') rc=0 ;; *) rc=1 ;; esac
-	check unread-arguments-are-a-name-in-brackets $rc "$out"
-	life "$p"
+	case $out in *"$WORDS"*) want=lives ;; '['*']') want=unknown ;; *) want='neither the arguments nor a name in brackets' ;; esac
+	echo "to the user nobody ps shows of root's long command line: $(printf '%s' "$out" | cut -c1-60) ($want)"
+	is ps-shows-nobody-the-arguments-or-a-name-in-brackets "$out" [ "${#want}" -lt 9 ]
 	out=$(su -m nobody -c "/bin/sh $D/ask.sh" 2>/dev/null)
-	is alive-says-unknown-for-unread-arguments "$out" [ "$out" = unknown ]
+	is alive-as-nobody-goes-by-what-ps-shows "$out, wanted $want" [ "$out" = "$want" ]
 	out=$(asked)
 	is alive-says-lives-for-the-same-as-root "$out" [ "$out" = lives ]
 	kill -9 "$p"

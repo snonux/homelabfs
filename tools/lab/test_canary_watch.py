@@ -1457,11 +1457,10 @@ class Driver(Played):
 
 class AliveVm(unittest.TestCase):
     """canary-alive-vm.sh, here behind a uname that says FreeBSD: the checks that ask the tools' own functions hold
-    on this machine too; what is FreeBSD's own (a zombie's name, the kernel's copy of the arguments, unread
-    arguments as `[name]`) is red here, and only that."""
+    on this machine too; what is FreeBSD's own (a zombie's name, the kernel's copy of the arguments) is red here,
+    and only that."""
 
     ONLY_FREEBSD = ['a-zombie-is-defunct', 'the-kernel-keeps-the-daemons-arguments']
-    AS_ROOT = ['unread-arguments-are-a-name-in-brackets', 'alive-says-unknown-for-unread-arguments']
 
     def run_it(self, fake_uname):
         need_sh(self)
@@ -1474,7 +1473,7 @@ class AliveVm(unittest.TestCase):
             (tmp / 'uname').write_text('#!/bin/sh\ncase "$*" in -s) echo FreeBSD ;; -r) echo fake ;; *) exec /usr/bin/uname "$@" ;; esac\n')
             (tmp / 'uname').chmod(0o755)
         return subprocess.run([*SH, str(HERE / 'canary-alive-vm.sh')], capture_output=True, text=True, timeout=240,
-                              env={'PATH': '%s:/usr/sbin:/usr/bin:/sbin:/bin' % tmp, 'TMPDIR': str(tmp / 'tmp')})
+                              env={'PATH': '%s:/usr/sbin:/usr/bin:/sbin:/bin' % tmp, 'TMPDIR': str(tmp / 'tmp'), 'SHELL': '/bin/sh'})  # SHELL: this system's `su -m` asks it
 
     def test_it_refuses_another_system(self):
         p = self.run_it(False)
@@ -1484,8 +1483,9 @@ class AliveVm(unittest.TestCase):
         p = self.run_it(True)
         lines = p.stdout.splitlines()
         bad = [l.split()[2].rstrip(':') for l in lines if l.startswith('not ok ')]
-        self.assertEqual(sorted(bad), sorted(self.ONLY_FREEBSD + (self.AS_ROOT if os.geteuid() == 0 else [])), p.stdout + p.stderr)
-        self.assertGreaterEqual(sum(l.startswith('ok ') for l in lines), 22 if os.geteuid() == 0 else 20, p.stdout)
+        self.assertEqual(sorted(bad), sorted(self.ONLY_FREEBSD), p.stdout + p.stderr)
+        self.assertGreaterEqual(sum(l.startswith('ok ') for l in lines), 28 if os.geteuid() == 0 else 24, p.stdout)
+        self.assertIn('ok alive-says-unknown-for-a-name-in-brackets\n', p.stdout)
         self.assertRegex(lines[-1], r'^RESULT FAIL %d of \d+: ' % len(bad))
         left = re.search(r'files in (/var/tmp/canary-alive-vm\.\w+) ', lines[0])
         self.assertIsNotNone(left, lines[0])
