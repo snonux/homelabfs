@@ -105,7 +105,8 @@ Everybody in the daemon's code who moves A's Machine or its memory role, or writ
 
 | Path | Begun by | Right |
 | --- | --- | --- |
-| `closure.serialSeal` checks the shared lock and gate | first restart in tests only | yes, `Sequence` holds the sequencer right and stream lock through `firstHistory`, `writeFirstSeal`, sync and readback. A stopped gate refuses both new seals and read-only reply replay. Replay checks the tip and never calls `writeFirstSeal` |
+| `closure.serialSeal` checks the shared lock and gate | first restart, live only with an empty ledger | yes, `Sequence` holds the sequencer right and stream lock through `firstHistory`, `writeFirstSeal`, sync and readback. A stopped gate refuses both new seals and read-only reply replay. Replay checks the tip and never calls `writeFirstSeal` |
+| `RestartSeal.install` verifies the tip and seeds coverage of C | continuous A with the empty first seal and C’s synced report | `Sequence` holds the same gate through readback, `SeedCoverage` and incarnation installation. The ordinary session remains blocked until both expectations agree |
 | `Replication.enqueue`: plan, reservation, grant | REQUEST | yes; a denial instead of it, none |
 | `closure.accept`, with `repeat`: acceptance, selection, publication, and all of them again | DATA and DURABLE | yes, to the end of the send |
 | `closure.answerAgain`: PUBLISHED and RESULT_ACCEPT of a published slot | DURABLE, again | yes, to the end of the send |

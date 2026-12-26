@@ -44,8 +44,15 @@ func (s *replicationServe) serveRestart(ctx context.Context) {
 		return
 	}
 	cfg := s.restartConfig()
+	if peer, ok := cfg.Excluder.(*restartExchange); ok {
+		defer peer.close()
+	}
 	st, err := s.node.RunRestart(ctx, cfg)
-	if disk, ok := cfg.Disk.(*restartDisk); ok {
+	disk, ok := cfg.Disk.(*restartDisk)
+	if installed, live := cfg.Disk.(*installReplica); live {
+		disk, ok = installed.restartDisk, true
+	}
+	if ok {
 		err = errors.Join(err, disk.traceLoss(ctx, s.journal, st))
 	}
 	switch {
@@ -75,6 +82,10 @@ func (s *replicationServe) restartConfig() normalnode.RestartConfig {
 		cfg.Activations = s.reopening
 	} else if s.grants != nil {
 		cfg.Activations = s.grants
+	}
+	if peer, ok := cfg.Excluder.(*restartExchange); ok && cfg.Activations != nil && s.node.Promises() != nil {
+		d := &installReplica{restartDisk: cfg.Disk.(*restartDisk), exchange: peer, reader: cfg.Activations}
+		cfg.Sequencer, cfg.Frontend, cfg.Disk, cfg.InstallReplica = d, d, d, true
 	}
 	return cfg
 }

@@ -9,15 +9,21 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery"
 )
 
-func orderedThree(t *testing.T) (*serveCluster, serveOptions, record.NormalAuthority) {
+func orderedThree(t *testing.T, promises bool) (*serveCluster, serveOptions, record.NormalAuthority) {
 	t.Helper()
 	s := newServeCluster(t)
 	for i, c := range s.configs {
 		restartKeys(&c)
+		if promises {
+			c.AllOriginPromises, c.AllOriginPromiseGeneration = true, uuidN(11).String()
+		}
 		s.configs[i] = c
 		writeAllOrigin(t, configName(c), c)
 	}
 	opts := defaultServeOptions
+	if promises {
+		opts.grants = noGrants{}
+	}
 	opts.tick, opts.timeout = 20*time.Millisecond, 3*time.Second
 	opts.restartPort = freePort(t)
 	for opts.restartPort == s.configs[0].AllOriginPort {
@@ -54,7 +60,7 @@ func orderedThree(t *testing.T) (*serveCluster, serveOptions, record.NormalAutho
 }
 
 func TestOrderedSessionThreeDaemons(t *testing.T) {
-	s, opts, a := orderedThree(t)
+	s, opts, a := orderedThree(t, false)
 	old := s.serves[2].node.Identity()
 	s.stopOne(2)
 	r := s.serves[0].node.Replication()

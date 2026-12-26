@@ -194,3 +194,34 @@ func verifyIntent(ctx context.Context, d vfs.FS, name string, want []byte) (retE
 	}
 	return f.Sync(ctx)
 }
+
+// replicaPlan consumes a single successful plan write. Verify every
+// predecessor record and resync the identical plan at the intent boundary.
+type replicaPlan struct {
+	restartIntent
+	pending *recovery.InstallPlan
+}
+
+func (p *replicaPlan) save(ctx context.Context, plan recovery.InstallPlan) error {
+	p.pending = nil
+	if plan.Reports.Count != 1 || plan.Seals != 1 || plan.Resend != 0 || plan.Declines != 0 {
+		return ErrNotReady
+	}
+	if err := p.saveInstallPlan(ctx, plan); err != nil {
+		return err
+	}
+	p.pending = &plan
+	return nil
+}
+
+func (p *replicaPlan) Intent(ctx context.Context, closure record.UUID, phase recovery.Phase) error {
+	if phase != recovery.Installing {
+		return p.restartIntent.Intent(ctx, closure, phase)
+	}
+	plan := p.pending
+	p.pending = nil
+	if plan == nil || closure != p.closure {
+		return ErrNotReady
+	}
+	return p.saveInstallPlan(ctx, *plan)
+}

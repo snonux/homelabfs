@@ -276,7 +276,7 @@ func (s *replicationServe) prepareReplication(ctx context.Context, c Config) (bo
 		err = retirementRoles(s.roles)
 		s.roles.NamelessEnd = c.AllOriginNamelessEnd
 	}
-	if err == nil && c.AllOriginRetention {
+	if err == nil && (c.AllOriginRetention || opts.restartPort != 0 && c.AllOriginPromises) {
 		s.roles.Journals = normalnode.NewSharedJournals(s.journal, opts.journals)
 	}
 	if err == nil {
@@ -289,6 +289,7 @@ func (s *replicationServe) prepareReplication(ctx context.Context, c Config) (bo
 // daemon has: the journal root, which the client path checks for earlier data.
 func (s *replicationServe) replication(c Config) normalnode.ReplicationConfig {
 	r := serveReplication(c, s.roles, s.grantSource())
+	r.OrderedReplica = s.opts.restartPort != 0 && r.Promises != nil
 	if r.Client != nil {
 		r.Client.Journal, r.Client.Space = s.journal, s.journal.Space
 		s.clientCheckpoints(r.Client.Checkpoints)

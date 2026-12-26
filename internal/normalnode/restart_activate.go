@@ -1,0 +1,181 @@
+package normalnode
+
+import (
+	"bytes"
+	"context"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/recovery"
+)
+
+// RestartSeal stays on the accepting connection. A lost session never
+// converts a persisted seal into permission to rejoin.
+type RestartSeal struct {
+	sessions         RestartSessions
+	prior            restartPeer
+	report           record.NormalRef
+	attestation, raw []byte
+}
+
+// SealReplica handles only an empty first report. The witness set is empty
+// by construction: no clients, no delivery or trim, no earlier A frames.
+// The proposal names both launches. Check them against A's handshake.
+func (s RestartSessions) SealReplica(ctx context.Context, peer record.Launch, prior record.UUID, attestation, raw []byte) (*RestartSeal, error) {
+	a, h, ok := s.Candidate()
+	if !ok || s.Node.Promises() == nil {
+		return nil, ErrNotReady
+	}
+	old := record.Launch{Node: peer.Node, Incarnation: prior}
+	sub, err := emptySubmission(old, peer, h, attestation, raw)
+	if err != nil {
+		return nil, err
+	}
+	t := &RestartSeal{sessions: s, prior: restartPeer{prior, peer.Incarnation, h}, report: sub.Reports[0].Ref, attestation: bytes.Clone(attestation)}
+	r := s.Node.repl
+	ctx, release, err := r.lease.take(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	cl, err := t.closure()
+	if err != nil {
+		return nil, err
+	}
+	x := serialExclusion{authority: a, old: old, successor: peer, attempt: sub.Attempt, exclusion: sub.Exclusion, continuous: true, emptyOnly: true}
+	sealed, err := cl.firstSerialSeal(ctx, x, sub, fsapi.WallClock{}.Now())
+	if err != nil {
+		return nil, err
+	}
+	if !sealed.Durable || sealed.Hold != recovery.Running || len(sealed.Resend) != 0 {
+		return nil, ErrNotReady
+	}
+	t.raw = sealed.Seal
+	return t, nil
+}
+
+func emptySubmission(old, next record.Launch, h record.Hash, proof, raw []byte) (recovery.Submission, error) {
+	var empty recovery.Submission
+	att, err := segment.DecodeExclusionAttestation(proof)
+	if err != nil || att.Old != old || att.Successor != next || att.Clients != segment.ClientsNone ||
+		att.LocalCache != segment.CacheBootChanged || len(att.Revocations) != 1 {
+		return empty, ErrNotReady
+	}
+	f, err := record.DecodeNormal(raw)
+	if err != nil {
+		return empty, err
+	}
+	p, ok := f.Payload.(record.LifetimeReport)
+	if !ok || p.Old != old || p.Successor != next || p.Authority != h || f.Creator != next || f.Sequence != 1 ||
+		p.Torn != nil || p.Last != nil || p.VerifiedThrough != 0 || len(p.Fragments)+len(p.Choices)+len(p.Results) != 0 {
+		return empty, ErrNotReady
+	}
+	ref, err := record.NormalReference(raw)
+	if err != nil {
+		return empty, err
+	}
+	report := recovery.Report{Stream: f.Stream, Ref: ref, Raw: raw, Payload: p}
+	return recovery.Submission{Old: old, Successor: next, Attempt: p.Attempt, Exclusion: p.Exclusion, Attestation: proof, Reports: []recovery.Report{report}}, nil
+}
+
+func (t *RestartSeal) closure() (*closure, error) {
+	r := t.sessions.Node.repl
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	node := t.report.Stream.Origin
+	old := record.Launch{Node: node, Incarnation: t.prior.old}
+	if !r.restartScopeLocked() || r.local != r.authority.Sequencer || r.roles == nil || r.hash != t.prior.hash ||
+		r.excluded[node] != t.prior || r.auth.Permitted(old) == 0 || r.readyLocked() != nil {
+		return nil, ErrNotReady
+	}
+	return r.roles.closureFor(r.hash)
+}
+
+func (t *RestartSeal) Bytes() []byte { return bytes.Clone(t.raw) }
+
+// Activate receives C's readback of its synced report on the session that
+// delivered the seal. Seed coverage and install both incarnation expectations
+// before allowing an ordinary connection. A partial failure keeps the latch.
+func (t *RestartSeal) Activate(ctx context.Context, report record.Hash) error {
+	if t.report.SHA256 != report {
+		return ErrNotReady
+	}
+	n := t.sessions.Node
+	r := n.repl
+	ctx, release, err := r.lease.take(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	cl, err := t.closure()
+	if err != nil {
+		return err
+	}
+	seal, err := record.DecodeNormal(t.raw)
+	if err != nil {
+		return err
+	}
+	payload, ok := seal.Payload.(record.LifetimeSeal)
+	if !ok || payload.State != 1 || len(payload.Reports) != 1 || payload.Reports[0] != t.report {
+		return ErrNotReady
+	}
+	if err := t.install(ctx, cl, payload); err != nil {
+		return err
+	}
+	next := payload.Successor
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if ctx.Err() != nil || !r.restartScopeLocked() || r.excluded[next.Node] != t.prior || r.auth.Permitted(next) == 0 ||
+		r.readyLocked() != nil {
+		return ErrNotReady
+	}
+	if err := n.Transport().ExpectIncarnation(next.Node, next.Incarnation); err != nil {
+		return err
+	}
+	delete(r.excluded, next.Node)
+	return nil
+}
+
+func (t *RestartSeal) install(ctx context.Context, cl *closure, p record.LifetimeSeal) error {
+	ref, err := record.NormalReference(t.raw)
+	if err != nil {
+		return err
+	}
+	return cl.serial.Sequence(ctx, func(ctx context.Context) error {
+		if ctx.Err() != nil || cl.source.fenced.Load() || cl.firstReceipt == nil || *cl.firstReceipt != ref || cl.serial.Next() != 2 {
+			return ErrNotReady
+		}
+		j, ok := cl.source.source.(*SharedJournal)
+		if !ok {
+			return ErrNotReady
+		}
+		got, err := j.Read(ctx, ref)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(got, t.raw) {
+			return ErrNotReady
+		}
+		if err := cl.machine.SeedCoverage([]record.SourceCoverage{recovery.Coverage(p.Successor, t.report)}); err != nil {
+			return err
+		}
+		return recovery.Install(t.sessions.Node.repl.auth, []record.LifetimeSeal{p}, t.attestation, true)
+	})
+}
+
+// CheckActivation refuses a moved or unavailable pointer at each boundary.
+func (s RestartSessions) CheckActivation(ctx context.Context, reader ActivationReader, hash record.Hash) error {
+	a, h, ok := s.Candidate()
+	if !ok || h != hash || reader == nil {
+		return ErrNotReady
+	}
+	p, err := restartPointer(ctx, reader, a, s.Node.Identity().Node)
+	if err != nil {
+		return err
+	}
+	if p == nil || p.Authority != h {
+		return ErrNotReady
+	}
+	return ctx.Err()
+}

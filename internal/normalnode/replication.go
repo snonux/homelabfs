@@ -76,21 +76,22 @@ import (
 // node takes writes and reads for A, and A plans and answers them. It needs
 // Roles and a Carrier without Planner and Observe, which it supplies.
 type ReplicationConfig struct {
-	Enabled       bool
-	AuthorityFile string
-	Dependencies  Dependencies
-	Reads         ReadSource
-	Roles         *RoleConfig
-	Carrier       *CarrierOptions
-	Delivery      *DeliveryOptions
-	Retention     *RetentionOptions
-	Readiness     *ReadinessOptions
-	Promises      *PromiseOptions
-	Placement     *PlacementOptions
-	SnapshotGate  bool
-	Checkpoints   *CheckpointOptions
-	Client        *ClientOptions
-	Takeover      *TakeoverOptions
+	Enabled        bool
+	OrderedReplica bool // take serving rights for ordered replica restart with a promise floor
+	AuthorityFile  string
+	Dependencies   Dependencies
+	Reads          ReadSource
+	Roles          *RoleConfig
+	Carrier        *CarrierOptions
+	Delivery       *DeliveryOptions
+	Retention      *RetentionOptions
+	Readiness      *ReadinessOptions
+	Promises       *PromiseOptions
+	Placement      *PlacementOptions
+	SnapshotGate   bool
+	Checkpoints    *CheckpointOptions
+	Client         *ClientOptions
+	Takeover       *TakeoverOptions
 }
 
 // Dependencies reports this node's coverage for a session with peer: the

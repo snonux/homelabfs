@@ -303,7 +303,10 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 		return err
 	}
 	n.startClient()
-	if n.takeover != nil && c.Roles != nil {
+	if c.OrderedReplica && (n.promises == nil || c.Readiness == nil || c.Client != nil || c.Takeover != nil || c.Delivery != nil) {
+		return errors.New("normalnode: ordered installation needs replica-only roles, readiness and promises")
+	}
+	if (n.takeover != nil || c.OrderedReplica) && c.Roles != nil {
 		roles := *c.Roles
 		roles.rights = n.rightsUnder
 		c.Roles = &roles
