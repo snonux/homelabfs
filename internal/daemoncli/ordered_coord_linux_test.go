@@ -84,16 +84,16 @@ func checkOrderedFloors(t *testing.T, s *serveCluster, reader *coord.Client) {
 	}
 }
 
-// No separate activation or missing-grant fixture. C reconnects to the
-// coordinator through a fresh daemon connection after its modeled reboot.
-func TestOrderedFormationCoordinator(t *testing.T) {
+func coordinatedMembers(t *testing.T, requests bool) (*serveCluster, *coord.Memory, serveOptions, record.NormalAuthority) {
+	t.Helper()
 	s := newServeCluster(t)
 	m, err := coord.NewMemory(uuidN(1))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.stop()
+	t.Cleanup(s.stop)
 	o := defaultServeOptions
+	o.orderedRequests = requests
 	o.tick, o.timeout = 20*time.Millisecond, 4*time.Second
 	o.restartPort = freePort(t)
 	o.replicaBoot = func() string { return fmt.Sprintf("%032x", 7) }
@@ -110,6 +110,14 @@ func TestOrderedFormationCoordinator(t *testing.T) {
 	carryOrderedRecords(t, s, "attestation")
 	carryOrderedRecords(t, s, "receipt")
 	s.await("coordinated formation", s.allReady)
+	o.orderedRequests, o.formationDir = false, ""
+	return s, m, o, a
+}
+
+// No separate activation or missing-grant fixture. C reconnects to the
+// coordinator through a fresh daemon connection after its modeled reboot.
+func TestOrderedFormationCoordinator(t *testing.T) {
+	s, m, o, a := coordinatedMembers(t, false)
 	checkOrderedGrant(t, s, orderedConnection(t, m, coord.Daemon), a)
 	d := orderedConnection(t, m, coord.Daemon)
 	checkOrderedFloors(t, s, d)
