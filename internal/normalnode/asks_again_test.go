@@ -83,12 +83,13 @@ func TestARestartBetweenTwoLowNodesEnds(t *testing.T) {
 	}
 	w.relaunch(true)
 	setRoom(w.svc[roleB], disks[roleB].room)
-	w.svc[roleB].trimAll(t.Context())
+	w.lookAfterRestart()
 	var p gcPass
 	for n := 0; n < 400 && !w.trimmed(before); n++ {
 		if !w.trimmedAt(roleC) {
 			w.passAt(roleC)
 		}
+		w.svc[roleB].trimAll(t.Context())
 		p = w.pass(before)
 		w.tick()
 	}

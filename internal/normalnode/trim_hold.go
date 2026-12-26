@@ -25,8 +25,9 @@ type trimHold struct {
 	// not end before it, so nothing is kept for one, and what the trims of the others wait for
 	// goes down to what is held: two low nodes free each other so.
 	helps bool
-	// unknown: this node trims, and no pass has looked at each of its streams since the start.
-	// It does not know which releases wait, so nothing goes below what is kept.
+	// unknown: this node trims, and no round has looked at each of its streams since the start
+	// without a pass that ended as blocked. It does not know which releases wait, so nothing
+	// goes below what is kept.
 	unknown bool
 }
 
@@ -162,10 +163,17 @@ func (c *CatchUp) heldBy(s record.OriginStream) string {
 // looked says that trims begin, or with targets that a round of passes has looked at each of
 // them. A release of a stream that is no target any more is forgotten then: no pass will ever
 // end it, and its room would be held until a restart.
-func (c *CatchUp) looked(targets []gcTarget) {
+func (c *CatchUp) looked(targets []gcTarget) { c.lookedRound(targets, true) }
+
+// lookedRound is looked for one round of trimAll. counted is false when a pass of that round
+// ended as blocked: the node stays unknown, and a stream that is no target is still forgotten.
+func (c *CatchUp) lookedRound(targets []gcTarget, counted bool) {
 	c.trimMu.Lock()
 	defer c.trimMu.Unlock()
-	c.trimsOn, c.lookedAtAll = true, c.lookedAtAll || targets != nil
+	c.trimsOn = true
+	if counted {
+		c.lookedAtAll = c.lookedAtAll || targets != nil
+	}
 	if targets == nil {
 		return
 	}
@@ -174,4 +182,25 @@ func (c *CatchUp) looked(targets []gcTarget) {
 			delete(c.releases, of)
 		}
 	}
+}
+
+// A known floor alone says nothing about an earlier release. Even Trim
+// can return success before looking when it chooses no instance.
+// The write floor is checked only after the release search.
+func (p gcPass) lookedAtStream() bool {
+	return errors.Is(p.err, ErrWriteFloor) || errors.Is(p.err, retention.ErrNotDischarged) ||
+		p.trim.Through > 0 || p.trim.Release != (record.NormalRef{})
+}
+
+// blockedUnknown reports that the pass ended as blocked with an unknown floor.
+func (p gcPass) blockedUnknown() bool {
+	if p.err != nil {
+		return false
+	}
+	for _, r := range p.blocked {
+		if r.Unknown {
+			return true
+		}
+	}
+	return false
 }

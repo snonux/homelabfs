@@ -140,7 +140,8 @@ func (r *catchUpRound) targets() []gcTarget {
 
 // trimAll runs one pass on every stream of the round. The round cannot end
 // meanwhile, but an install cancels the pass in flight and the passes that
-// follow refuse to run.
+// follow refuse to run. A blocked pass cannot rule out a waiting release.
+// Before counting a round, check the releases it could have missed.
 func (c *CatchUp) trimAll(ctx context.Context) {
 	c.trimming.Lock()
 	defer c.trimming.Unlock()
@@ -155,13 +156,62 @@ func (c *CatchUp) trimAll(ctx context.Context) {
 		return
 	}
 	targets := r.targets()
+	counted := true
+	unchecked := make(map[record.OriginStream]bool)
 	for _, target := range targets {
 		if ctx.Err() != nil || c.trimsStopped() {
 			return
 		}
-		c.recordTrim(target.stream, r.trims.passOn(ctx, target))
+		p := r.trims.passOn(ctx, target)
+		c.recordTrim(target.stream, p)
+		if p.lookedAtStream() {
+			continue
+		}
+		if p.err == nil && (!p.blockedUnknown() || target.copies != nil || target.stream == r.own.Stream()) {
+			unchecked[target.stream] = true
+		} else {
+			counted = false
+		}
 	}
-	c.looked(targets)
+	if counted && len(unchecked) != 0 && c.hold().unknown {
+		counted = !r.own.hasUnseenRelease(ctx, unchecked)
+	}
+	c.lookedRound(targets, counted && ctx.Err() == nil)
+}
+
+// Releases for every target stand in the current own journal. Known pins
+// and an empty trim decision can skip the release check too. When the
+// current own pass is blocked, any release keeps the round uncounted.
+// trimAll serializes releases and trims. Bound the cursor at the last verified
+// frame so that unrelated appends cannot keep the look running.
+func (j *SharedJournal) hasUnseenRelease(ctx context.Context, unchecked map[record.OriginStream]bool) bool {
+	if broken, err := j.ErrWithin(ctx); broken != nil || err != nil {
+		return true
+	}
+	last, err := j.LastFrame(ctx)
+	if err != nil || last == nil {
+		return err != nil
+	}
+	cursor, err := j.Cursor(ctx, nil)
+	if err != nil {
+		return true
+	}
+	for {
+		raw, ref, err := cursor.Next(ctx)
+		if err != nil {
+			return true
+		}
+		if ref.Kind == record.NormalSourceReleaseKind {
+			frame, err := record.DecodeNormal(raw)
+			release, ok := frame.Payload.(record.SourceRelease)
+			if err != nil || !ok || unchecked[j.Stream()] || unchecked[release.Stream] {
+				return true
+			}
+		}
+		if ref.Sequence >= last.Sequence {
+			return ref != *last
+		}
+	}
 }
 
 func (c *CatchUp) runTrims(ctx context.Context) {

@@ -82,6 +82,13 @@ func newTrimWorldWith(t *testing.T, seed uint64, replicas segment.OriginLimits) 
 // restarts a node says it again, if it is not about the time before that.
 func (w *trimWorld) lookedAtAll(m int) { w.svc[m].looked(w.svc[m].current().targets()) }
 
+// lookAfterRestart runs one round of B after a restart. The first round ends as blocked and
+// does not count; later rounds in the caller count once the others have told this lifetime
+// how far they are.
+func (w *trimWorld) lookAfterRestart() {
+	w.svc[roleB].trimAll(w.w.t.Context())
+}
+
 func (w *trimWorld) writeEarlier(c *catchUpWorld) {
 	t := c.w.t
 	if err := makeOriginDirectory(t.Context(), c.disks[roleB], w.earlier); err != nil {
