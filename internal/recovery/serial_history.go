@@ -229,6 +229,13 @@ func (b *serialBuilder) matches(own []Frame, s Submission) bool {
 		frames[f.Ref] = f.Raw
 	}
 	for _, r := range s.Reports {
+		// First restart supports only ordinary fragment, choice and
+		// result frames. Reconcile already proved distinct positions
+		// within 1..VerifiedThrough and exact equality at the end.
+		// Even a single unlisted position needs a wider recovery path.
+		if uint64(len(r.Frames)) != r.Payload.VerifiedThrough {
+			return false
+		}
 		for ref, raw := range r.Frames {
 			if ref.Creator != s.Old || !b.originOrder(ref, raw) {
 				return false

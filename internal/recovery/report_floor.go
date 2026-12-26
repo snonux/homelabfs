@@ -21,6 +21,17 @@ func checkReportFloors(assertions []segment.DurableAssertion, reports []Report) 
 		var through uint64
 		if end != nil {
 			through = end.Sequence
+			// A report cannot identify the launch's own last decision
+			// and omit it from the lists. Context frames from Old are
+			// forbidden, so membership here proves it was listed.
+			if end.Creator == r.Payload.Old {
+				switch end.Kind {
+				case record.NormalFragmentKind, record.NormalChoiceKind, record.NormalResultKind:
+					if _, present := r.Frames[*end]; !present {
+						return "unlisted-end"
+					}
+				}
+			}
 		}
 		if through < floor[r.Stream] {
 			return "short-asserted-durable"
