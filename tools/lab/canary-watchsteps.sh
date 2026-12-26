@@ -66,15 +66,15 @@ put_ev() {
 # take_said: what the dead-man said (watchdog.log of the run). A file that is
 # not on f3 is an empty one here, for it is made with the first line; that it is absent was read, not guessed.
 take_said() {
-	local f=hfs-nfs7-$RUN/watchdog.log
-	FETCH_ODD=1 fetch f3 "$f" || return 1
+	local host=f3 f=hfs-nfs7-$RUN/watchdog.log
+	FETCH_ODD=1 fetch "$host" "$f" || return 1
 	if grep -qxF "== absent $f" "$RD"; then
 		: >"$STEPS/watchdog-none"
 		put_ev watchdog.log "$STEPS/watchdog-none" 1
 	elif grep -qF "== file $f " "$RD"; then
-		put_ev watchdog.log "$E/home/f3/$f" 1
+		put_ev watchdog.log "$E/home/$host/$f" 1
 	else
-		say "not taken: watchdog.log is no plain file on f3"
+		say "not taken: watchdog.log is no plain file on $host"
 		return 1
 	fi
 }
