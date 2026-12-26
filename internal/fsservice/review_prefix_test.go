@@ -1,6 +1,7 @@
 package fsservice
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"slices"
@@ -8,6 +9,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/txconformance"
 )
@@ -16,6 +18,10 @@ import (
 // same sequence is stale at the checkpoint. Do not retain anything first.
 func TestReviewPrefixRejectsFinalReceipt(t *testing.T) {
 	in, final := checkpointAndSuffix(t)
+	in.Retain = func(context.Context, []origintxn.Equivalent) error {
+		t.Fatal("retained evidence before proving the offered image")
+		return nil
+	}
 	for i, offered := range in.Offered {
 		for j, r := range offered.Image.Receipts {
 			later := final.Images()[i].Image.Receipts[j]
@@ -94,5 +100,36 @@ func reviewPrefixLaterFloor(t *testing.T, in TransactionRecovery, final *Transac
 	in.Evidence.Checkpoint = &c
 	if _, err := RecoverTransactions(t.Context(), in); !errors.Is(err, fsapi.Stale) {
 		t.Fatalf("copied in a later floor: %v", err)
+	}
+}
+
+// A terminal refusal adds an answer and no change of the image. An effect
+// count of zero does not mean that no prefix needs verification.
+func TestReviewPrefixZeroEffects(t *testing.T) {
+	f := openTx(t, nil, nil)
+	denied := f.request(1, fsapi.Link, one("d/f"), two("t/existing"), txconformance.User, nil)
+	if wait(t, f.Execute(denied)).State == fsapi.Committed {
+		t.Fatal("unexpected success")
+	}
+	first := firstCheckpoint(t, f)
+	allowed := f.request(2, fsapi.Link, one("d/f"), two("after"), txconformance.User, nil)
+	if wait(t, f.Execute(allowed)).State != fsapi.Committed {
+		t.Fatal("missing suffix")
+	}
+	f.idle()
+	f.down()
+	_, in := f.recovery(uid(6), uid(8))
+	copy(in.Evidence.Witnesses, first.Evidence.Witnesses)
+	in.Offered, in.Evidence.Checkpoint = first.Offered, first.Evidence.Checkpoint
+	got, err := RecoverTransactions(t.Context(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(in.Evidence.Checkpoint.Mixed.Answers) != 1 || got.recovered.CheckpointEffects() != 0 || len(got.recovered.Effects()) != 1 {
+		t.Fatal("refusal must not take the place of the first later effect")
+	}
+	in.Evidence.Checkpoint.Mixed.Answers = nil
+	if _, err := RecoverTransactions(t.Context(), in); !errors.Is(err, fsapi.Stale) {
+		t.Fatalf("omitted earlier refusal: %v", err)
 	}
 }
