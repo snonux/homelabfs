@@ -15,41 +15,79 @@ func checkRetained(l Ledger, s Submission, o observed, hash record.Hash) ([]segm
 	for _, r := range s.Reports {
 		byStream[r.Stream] = r
 	}
-	seen := make(map[record.NormalRef]bool)
+	if !retainedList(l) {
+		return nil, Quarantined, "acceptance-list"
+	}
+	issued := make(map[record.NormalRef]record.OriginStream, len(l.Grants))
+	for _, g := range l.Grants {
+		issued[g.Ref] = g.Origin
+	}
 	asserted := slices.Clip(l.Assertions)
+	// Missing evidence waits, but cannot hide a known contradiction.
+	wait := ""
 	for _, ref := range l.Retained {
 		raw, ok := l.RetainedFrames[ref]
 		if !ok {
-			return nil, Waiting, ReasonUnknownBoundary
+			wait = ReasonUnknownBoundary
+			continue
 		}
-		got, err := record.NormalReference(raw)
-		frame, derr := record.DecodeNormal(raw)
-		a, ok := frame.Payload.(record.MemoryAcceptance)
-		if err != nil || derr != nil || !ok || seen[ref] || ref != got || ref.Creator != l.Authority.Sequencer ||
-			a.Recipient != ref.Creator || !inventoryVolume(l.Authority, ref.Stream) {
+		frame, a, ok := retainedFrame(raw, ref, l.Authority)
+		if !ok {
 			return nil, Quarantined, "acceptance-bytes"
 		}
-		seen[ref] = true
-		if !slices.ContainsFunc(l.Grants, func(g LedgerGrant) bool { return g.Ref == a.Grant && g.Origin == a.Origin }) {
+		if issued[a.Grant] != a.Origin {
 			return nil, Quarantined, "acceptance-grant"
 		}
+		asserted = append(asserted, segment.AcceptanceAssertion(a))
 		r, ok := byStream[a.Origin]
 		if !ok {
-			return nil, Waiting, ReasonUnknownBoundary
+			wait = ReasonUnknownBoundary
+			continue
 		}
 		// PREPARED can be emitted before the fragment reaches disk.
 		if _, staged := o.staged[a.Grant]; !staged && a.Phase == 1 {
-			return nil, Waiting, ReasonGrantNotDurable
+			wait = ReasonGrantNotDurable
+			continue
 		}
 		if !matchesAcceptance(r, o.staged[a.Grant], frame, a, hash) {
 			return nil, Quarantined, "acceptance-target"
 		}
-		asserted = append(asserted, segment.AcceptanceAssertion(a))
 	}
-	if len(seen) != len(l.RetainedFrames) {
-		return nil, Quarantined, "acceptance-list"
+	if wait != "" {
+		return asserted, Waiting, wait
 	}
 	return asserted, Running, ""
+}
+
+// Missing bytes in the list can still arrive. Surplus bytes or a
+// duplicate reference disagree with the ledger.
+func retainedList(l Ledger) bool {
+	seen := make(map[record.NormalRef]bool, len(l.Retained))
+	for _, ref := range l.Retained {
+		if seen[ref] {
+			return false
+		}
+		seen[ref] = true
+	}
+	for ref := range l.RetainedFrames {
+		if !seen[ref] {
+			return false
+		}
+	}
+	return true
+}
+
+// An acceptance is on A's stream for the grant's own volume history.
+// Only the origin node and journal identities differ.
+func retainedFrame(raw []byte, ref record.NormalRef, authority record.NormalAuthority) (record.NormalRecord, record.MemoryAcceptance, bool) {
+	got, err := record.NormalReference(raw)
+	frame, derr := record.DecodeNormal(raw)
+	a, ok := frame.Payload.(record.MemoryAcceptance)
+	stream := a.Origin
+	stream.Origin, stream.Journal = ref.Stream.Origin, ref.Stream.Journal
+	valid := err == nil && derr == nil && ok && got == ref && ref.Creator == authority.Sequencer &&
+		a.Recipient == ref.Creator && stream == ref.Stream && inventoryVolume(authority, ref.Stream)
+	return frame, a, valid
 }
 
 func matchesAcceptance(r Report, fragment record.NormalRef, frame record.NormalRecord, a record.MemoryAcceptance, hash record.Hash) bool {

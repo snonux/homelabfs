@@ -95,7 +95,7 @@ func Reconcile(l Ledger, s Submission) Reconciliation {
 		return stop(Quarantined, reason)
 	}
 	asserted, hold, reason := checkRetained(l, s, o, hash)
-	if hold != Running {
+	if hold == Quarantined {
 		return stop(hold, reason)
 	}
 	for _, t := range o.torn {
@@ -106,7 +106,11 @@ func Reconcile(l Ledger, s Submission) Reconciliation {
 	if reason := checkReportFloors(asserted, s.Reports); reason != "" {
 		return stop(Quarantined, reason)
 	}
-	return seal(l, s, hash, o)
+	out := seal(l, s, hash, o)
+	if hold == Waiting && out.Hold != Quarantined {
+		return stop(hold, reason)
+	}
+	return out
 }
 
 // checkAttestation verifies the exclusion attestation: exact bytes for the
