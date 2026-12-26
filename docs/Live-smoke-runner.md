@@ -469,8 +469,12 @@ canonical content **and metadata** at the common checkpoint. Missing inspection
 support fails the selected baseline; it never silently reduces the profile.
 The adapter derives the expected digest from its controller-side oracle for the
 run's known operations. The driver persists the L07 receipt under controller
-state, passes that checkpoint/digest in the L08 request, and rejects inspection
-of a different checkpoint or digest. Agreement between replicas alone cannot
+state. The saved JSON object must match the controller's encoding, including
+explicit zero counters and a single value for each typed field.
+Before invoking L08 the driver checks the saved receipt again against the planned
+L07 step for this volume, including the terminal status, mount, checks, budget
+and replica positions. It passes that checkpoint and digest in the L08 request
+and rejects inspection of a different pair. Agreement between replicas alone cannot
 replace the expected oracle.
 
 I/O counters count reserved logical workload bytes and high-level operations.
@@ -485,7 +489,7 @@ afterward is only an additional guard.
 `max_operations` reserves high-level probe calls including reads, opens, fsync,
 permission/lock checks and SQLite work; it is **not** a workload-mutation
 counter. The minimum of 700 reservations per volume admits seven slices of 100,
-including the probe's conservative 96-operation SQLite reservation. Likewise,
+including the probe's conservative 100-operation SQLite reservation. Likewise,
 `io_bytes` reserves logical read/write traffic rather than live file payload.
 This functional `live-smoke` profile is separate from the calibrated acceptance
 profiles' 256 workload mutations and 4 MiB live payload. The runner does not
