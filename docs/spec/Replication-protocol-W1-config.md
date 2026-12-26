@@ -47,9 +47,8 @@ feature deferred):
 - **Formation has no key.** normalnode already makes the formation steps
   available exactly when readiness gating is on. No daemon command or admin
   control exposes them (they take operator-carried manifests and receipts;
-  a control operation for them is new admin protocol, deferred). A gated
-  `replication-serve` therefore installs the authority and stays RECOVERING
-  (`ErrNotServingReady`): nothing reports a status yet.
+  a control operation for them is deferred). A gated first launch
+  therefore stays RECOVERING until an explicit formation commit.
 - **Promises without the etcd keys** get no `GrantReader`: coordination is
   unreachable, no startup floor completes and no authority is installed
   (`ErrPromiseStartup`). The etcd keys are allowed only with promises.
@@ -280,7 +279,7 @@ node with `recovery.ScopeOf`
 
 Every status goes through `Replication.ReportReadinessAt`, bound to the
 install the pass was built for, so a later install (the same authority
-included) refuses its next report and stops it. The gate is never opened.
+included) refuses its next report and stops it. Only SERVING opens the gate.
 
 Defaults (fail closed, smallest scope, feature deferred):
 - **A flag, not a key.** The pass is an operator's per-start request; the
@@ -366,7 +365,7 @@ Defaults (fail closed, smallest scope, feature deferred):
     on retry needs the same readback and sync of file and parent. A
     different attempt or damaged record refuses and preserves the file.
     This is no completion or proof of exclusion. Another lifetime uses its
-    own file. No pass resumes automatically or opens serving.
+    own file. No pass resumes automatically.
   - **Intent before submission.** With the coordination reader and
     peers that confirm discovery, ordered starts recheck the original
     intent and current saved proof before each RECONCILING pass. They
@@ -375,14 +374,14 @@ Defaults (fail closed, smallest scope, feature deferred):
     SHA-256 of concatenated frame SHA-256s in submission order, including
     groups already sealed on retry. Any difference stops submission.
     This neither stores the frames nor permits installation or resume.
-  - **Plan after seals.** With the same test peers, each INSTALLING pass
+  - **Plan after seals.** Each INSTALLING pass
     verifies those three saved records again and syncs a private
     `restart-install-plan-v1-<attempt>-<closure>.json`. It repeats the
     report fields with phase INSTALLING and adds counts and separate
     digests, computed as above, for seals in submission order, resend
     frames in reply order and proposed DECLINEs in append order. Missing
-    evidence or changed bytes stop the pass. The separate installation
-    intent still refuses before any tail release, append or registration.
+    evidence or changed bytes stop the pass. Only the single empty case
+    below can resync and consume this exact plan as its installation intent.
   - **Proof before inventory.** In that same ordered pass, if all facts
     are available, every LOCAL_VERIFY first checks the original intent
     again and stores the canonical G-12 exclusion attestation in the
@@ -409,8 +408,7 @@ Defaults (fail closed, smallest scope, feature deferred):
     Journal positions on different streams cannot order two lifetimes.
     Before INSTALLING the restart machine checks each returned seal
     against A and the discovered history of the lowest volume UUID
-    (G-10). Every reported partial tail must be present exactly. The
-    daemon still has no source of durable seal replies. Both directions
+    (G-10). Every reported partial tail must be present exactly. Both directions
     require the frame operation to name the attempt, as the builders
     write it. A requires at least one report, even for an empty stream.
     Each stream must fit the authority and the supplied payload must
@@ -420,19 +418,28 @@ Defaults (fail closed, smallest scope, feature deferred):
     durable lengths (T2). This cannot prove completeness of witnesses.
     On first restart `SerialHistory.Reconcile` checks continuous A and one remote
     origin together (4096 frames, 64 MiB). Require every frame through Last, no
-    previous seal or trim. Only tests supply exclusion and durable assertions.
+    previous seal or trim. Only tests supply nonempty durable assertions.
     Under A's right and stream lock, `firstSerialSeal` checks the next position,
     issued frontier, visible cut and unretired frames, then syncs and reads back
     the seal. A later error can leave it on disk. A lost reply requires continuous
     A's volatile receipt from successful sync and readback at the exact tip.
     Under the same right and lock recheck history and retention and reproduce
     the seal bytes with the original time. No receipt after restart or uncertain
-    write. No second append, installation or release. Only durable matching reports make the seal effective.
+    write. No second append on replay. Only durable matching reports make the seal effective.
     Verify immutable private histories from frame one, seals and repeated reads.
-    No anchors, repairs, origin appends or releases. Between report intent and
+    No anchors, repairs or releases. Between report intent and
     submission sync inspected origin files, directories, spool if present and
     parents. Repeat bounded inspection for identical files, bytes and streams.
-    Partial tails are evidence only. Without a seal the daemon stops in RECONCILING.
+    Partial tails are evidence only.
+  - **Installation.** Use the same port with promises and coordination from
+    first launch. A must already be serving. Only C’s first restart with one
+    empty stream, no copies and an empty ledger at A can finish. On the same
+    session, status tag 1 carries proof and report, then the synced seal.
+    C appends and reads back the planned report. Tag 2 carries its digest.
+    A checks its seal again, seeds coverage and installs both expectations.
+    Only the matching seal digest in reply and a final activation check let C
+    report SERVING. Both sides recheck coordination before writes and activation.
+    No frontend exists to register. Disconnects leave evidence and stop the pass.
   - **Receiver inspection.** Before the final local scan returns, the
     ordered pass checks up to 64 current copies under `replica-v3` (up
     to 512 directory entries above the frame files). It uses the same
@@ -459,9 +466,7 @@ Defaults (fail closed, smallest scope, feature deferred):
     lack its author history check, so the trace alone cannot prove
     historical loss. A partial tail alone needs no trace. A failed
     second read or trace is logged. Even a clean second pass cannot clear
-    quarantine. The live path still lacks peer exclusion. Before live
-    use, cover other repeated damage, including unreadable journals and
-    copies, as required by
+    quarantine. Before any copy advances, cover other repeated damage under
     [the damage table](Checkpoints-W3-noted-disks.md#the-places-that-learn-of-a-loss-or-of-damage).
 - **One pass per lifetime**, visible over the admin `readiness` operation.
   A failure is logged and leaves the daemon running with the gate closed.
@@ -473,57 +478,23 @@ a restarted A or B only waits for its transition here, the `7r3` path is a
 restart under a continuous A (never a rejoin), and the serve path has no
 successor writes to catch up from.
 
-Tests: `internal/normalnode/restart_test.go`
-(`TestRunRestartReportsTransitionHold` for A and B,
-`TestRunRestartAOrBNeverExcludes` (review trap (c): an Excluder that
-proves everything is never asked), `TestRunRestartReportsExclusionWaiting`
-(a plain origin with a known predecessor: revocation asked of A),
-`...Refusals`, `...StopsAfterReinstall`, `...AbsentChangesNothing`) and
-`internal/daemoncli/w1restart_test.go`
-(`TestServeRestartFlagReportsTransitionHold` over a real earlier lifetime
-and the admin socket, `...PlainOriginDeferred`, `...Refusals`,
-`...AbsentRunsNothing`, `TestDaemonRestartCollaboratorsFailClosed`). Red
-first (round 1): the transition-hold test failed with "EXCLUDING ...
-exclusion, want STARTING ... sequencer-transition" and the trap test with
-"restarted A: 1 exclusion calls".
+Tests cover transition holds, exclusion, reinstallation and disabled
+defaults in `normalnode/restart_test.go` and `daemoncli/w1restart_test.go`.
+`TestOrderedActivateFirstReplica` checks the report, seal and ordinary
+reconnection across three in-process daemons. `TestReviewOrderedReplicaActivation`
+and `TestReviewOrderedReplicaSequencerCoordination` withdraw coordination
+at each installation boundary. Boot identities and coordination are fixtures.
 
-Mutants killed, with the test that fails: no scope check
-(`TestRunRestartReportsTransitionHold`, `TestRunRestartAOrBNeverExcludes`);
-B given A's reason (`TestRunRestartReportsTransitionHold`); this lifetime
-taken as a restarted A or B, an unknown predecessor driven
-(`TestRunRestartRefusals`); reporting without the install generation
-(`TestRunRestartStopsAfterReinstall`); the flag ignored
-(`TestServeRestartFlagAbsentRunsNothing`); this lifetime's journal listed,
-a non-directory entry listed (`TestServeRestartFlagReportsTransitionHold`);
-every intent admitted, `Local` proving exclusion
-(`TestDaemonRestartCollaboratorsFailClosed`). Not killable without a hook:
-the A/B hold reported without the generation, since nothing can install
-between the authority read and that single report.
+Tests: `internal/normalnode/restart_test.go` (`TestRunRestartReportsTransitionHold` for A and B, `TestRunRestartAOrBNeverExcludes` (review trap (c): an Excluder that proves everything is never asked), `TestRunRestartReportsExclusionWaiting` (a plain origin with a known predecessor: revocation asked of A), `...Refusals`, `...StopsAfterReinstall`, `...AbsentChangesNothing`) and `internal/daemoncli/w1restart_test.go` (`TestServeRestartFlagReportsTransitionHold` over a real earlier lifetime and the admin socket, `...PlainOriginDeferred`, `...Refusals`, `...AbsentRunsNothing`, `TestDaemonRestartCollaboratorsFailClosed`). Red first (round 1): the transition-hold test failed with "EXCLUDING ... exclusion, want STARTING ... sequencer-transition" and the trap test with "restarted A: 1 exclusion calls".
 
-Review round 1 run, commit `e6a304e` (the fix merged with main `ed7a194`),
-`GOMEMLIMIT=3GiB GOMAXPROCS=4`, cloud container `vm`, 2026-12-18:
-`-race` over the same changed packages and importers 03:42:27-03:55:57Z,
-all pass; `replication/simtest` with `-race` until 04:22:04Z, pass
-(1561 s); the 9p packages and then the full suite without `-race` until
-04:27:40Z, all pass. staticcheck 2026.1 on `normalnode` and `daemoncli`
-clean.
+Mutants killed, with the test that fails: no scope check (`TestRunRestartReportsTransitionHold`, `TestRunRestartAOrBNeverExcludes`); B given A's reason (`TestRunRestartReportsTransitionHold`); this lifetime taken as a restarted A or B, an unknown predecessor driven (`TestRunRestartRefusals`); reporting without the install generation (`TestRunRestartStopsAfterReinstall`); the flag ignored (`TestServeRestartFlagAbsentRunsNothing`); this lifetime's journal listed, a non-directory entry listed (`TestServeRestartFlagReportsTransitionHold`); every intent admitted, `Local` proving exclusion (`TestDaemonRestartCollaboratorsFailClosed`). Not killable without a hook: the A/B hold reported without the generation, since nothing can install between the authority read and that single report.
 
-First submission's race run (task 445 rule), commit `08c6d18`,
-`GOMEMLIMIT=3GiB GOMAXPROCS=4 go test -race -count=1`, cloud container `vm`
-(4 CPUs), 2026-12-18: the changed packages and every importer
-(`normalnode`, `daemoncli`, `recovery/transition`, `controlledruntime`,
-`runtimeprep`, three `cmd/` packages without tests), 01:33:31-01:48:03Z,
-all pass; `replication/simtest` alone, 01:53:49-02:18:17Z, pass (1460 s).
-Without `-race`: `retained9plab` and `cmd/hfs-retained9p-operator`, then
-the full suite except those and simtest, 02:23:42-02:28:31Z, all pass.
-staticcheck 2026.1 on `normalnode` and `daemoncli` clean; golangci-lint not
-run (built with go1.25, refuses this go1.26 module).
+Review round 1 run, commit `e6a304e` (the fix merged with main `ed7a194`), `GOMEMLIMIT=3GiB GOMAXPROCS=4`, cloud container `vm`, 2026-12-18: `-race` over the same changed packages and importers 03:42:27-03:55:57Z, all pass; `replication/simtest` with `-race` until 04:22:04Z, pass (1561 s); the 9p packages and then the full suite without `-race` until 04:27:40Z, all pass. staticcheck 2026.1 on `normalnode` and `daemoncli` clean.
 
-Not done: the `7r3` path in the daemon (ordered starts outside tests,
-then every collaborator past EXCLUDING: recovery-only sessions and
-revocation, the local cache and client proofs, discovery, the seal path,
-frontend registration, remaining durable intents), er3/fr3 for a restarted A
-or B, and a periodic driver.
+First submission's race run (task 445 rule), commit `08c6d18`, `GOMEMLIMIT=3GiB GOMAXPROCS=4 go test -race -count=1`, cloud container `vm` (4 CPUs), 2026-12-18: the changed packages and every importer (`normalnode`, `daemoncli`, `recovery/transition`, `controlledruntime`, `runtimeprep`, three `cmd/` packages without tests), 01:33:31-01:48:03Z, all pass; `replication/simtest` alone, 01:53:49-02:18:17Z, pass (1460 s). Without `-race`: `retained9plab` and `cmd/hfs-retained9p-operator`, then the full suite except those and simtest, 02:23:42-02:28:31Z, all pass. staticcheck 2026.1 on `normalnode` and `daemoncli` clean; golangci-lint not run (built with go1.25, refuses this go1.26 module).
+
+Still open are nonempty histories, repeated restart, frontend registration,
+transitions for A or B and periodic recovery.
 
 ## Accept-loss key (W2)
 

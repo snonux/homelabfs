@@ -114,12 +114,16 @@ func (s RestartSessions) Check(peer cluster.Identity, f transport.Frame, d trans
 	r := s.Node.repl
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.restartScopeLocked() || peer.Cluster != r.authority.Cluster || !f.Session.Valid() || !bytes.Equal(r.hash[:], f.Body) || f.Class != transport.Control || !f.Binding.Valid() ||
+	if !r.restartScopeLocked() || peer.Cluster != r.authority.Cluster || !f.Session.Valid() || len(f.Body) < 32 || !bytes.Equal(r.hash[:], f.Body[:32]) || f.Class != transport.Control || !f.Binding.Valid() ||
 		f.Correlation != f.Session || f.Kind != transport.Status && f.Kind != transport.StatusReply {
 		return ErrNotReady
 	}
 	reply := f.Kind == transport.StatusReply
 	if r.local == r.authority.Sequencer {
+		if reply && d == transport.Outgoing && len(f.Body) == 65 && f.Body[32] == transport.RestartActivate &&
+			!r.excluding(peer.Node) && r.auth.Permitted(record.Launch{Node: peer.Node, Incarnation: peer.Incarnation}) != 0 {
+			return nil
+		}
 		x := restartPeer{f.Binding, peer.Incarnation, r.hash}
 		old := record.Launch{Node: peer.Node, Incarnation: f.Binding}
 		if r.exclusion(peer.Node) == x && r.auth.Permitted(old) != 0 && reply == (d == transport.Outgoing) {

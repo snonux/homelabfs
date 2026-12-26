@@ -1,7 +1,10 @@
 package daemoncli
 
 import (
+	"context"
 	"fmt"
+	"git.buetow.org/homelabfs/internal/coord"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -9,15 +12,32 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery"
 )
 
-func orderedThree(t *testing.T) (*serveCluster, serveOptions, record.NormalAuthority) {
+type orderedPointer struct{ value atomic.Pointer[passPeer] }
+
+func (p *orderedPointer) GetActivation(ctx context.Context, v record.UUID) (coord.ActivationRecord, error) {
+	if peer := p.value.Load(); peer != nil {
+		return peer.GetActivation(ctx, v)
+	}
+	return coord.ActivationRecord{}, coord.ErrUnavailable
+}
+
+func orderedThree(t *testing.T, promises bool) (*serveCluster, serveOptions, record.NormalAuthority) {
 	t.Helper()
 	s := newServeCluster(t)
 	for i, c := range s.configs {
 		restartKeys(&c)
+		if promises {
+			c.AllOriginPromises, c.AllOriginPromiseGeneration = true, uuidN(11).String()
+		}
 		s.configs[i] = c
 		writeAllOrigin(t, configName(c), c)
 	}
 	opts := defaultServeOptions
+	pointer := new(orderedPointer)
+	if promises {
+		opts.grants = noGrants{}
+		opts.activations = pointer
+	}
 	opts.tick, opts.timeout = 20*time.Millisecond, 3*time.Second
 	opts.restartPort = freePort(t)
 	for opts.restartPort == s.configs[0].AllOriginPort {
@@ -26,6 +46,7 @@ func orderedThree(t *testing.T) (*serveCluster, serveOptions, record.NormalAutho
 	opts.replicaBoot = func() string { return fmt.Sprintf("%032x", 7) }
 	s.start(opts)
 	a := s.install(0, 1)
+	pointer.value.Store(&passPeer{a: a})
 	s.await("authority on all three", func() bool {
 		for _, serve := range s.serves {
 			if !serve.node.Replication().Installed() {
@@ -45,6 +66,9 @@ func orderedThree(t *testing.T) (*serveCluster, serveOptions, record.NormalAutho
 		}
 	}
 	s.await("three daemons ready", s.allReady)
+	// With readiness gating A can serve remote origins while B is down.
+	// Its own origin is built only when A also sees the A-B session READY.
+	s.await("owner origin ready", func() bool { return s.serves[0].node.Replication().OwnerOriginReady() == nil })
 	for _, serve := range s.serves {
 		if _, err := serve.node.Replication().Origin(); err != nil {
 			t.Fatal(err)
@@ -54,7 +78,7 @@ func orderedThree(t *testing.T) (*serveCluster, serveOptions, record.NormalAutho
 }
 
 func TestOrderedSessionThreeDaemons(t *testing.T) {
-	s, opts, a := orderedThree(t)
+	s, opts, a := orderedThree(t, false)
 	old := s.serves[2].node.Identity()
 	s.stopOne(2)
 	r := s.serves[0].node.Replication()

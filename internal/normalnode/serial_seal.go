@@ -13,7 +13,8 @@ import (
 // serialExclusion must come from continuous A, independently of the
 // submission. The caller has stopped and drained the previous origin,
 // excluded further work for it, verified the successor and attestation,
-// and supplied all other durable assertions. No live caller yet.
+// and supplied all other durable assertions. Live restart requires
+// the empty ledger and a single empty origin.
 type serialExclusion struct {
 	authority      record.NormalAuthority
 	old, successor record.Launch
@@ -21,6 +22,7 @@ type serialExclusion struct {
 	exclusion      record.Hash
 	assertions     []segment.DurableAssertion
 	continuous     bool
+	emptyOnly      bool // the live path has no witness for other durable lengths
 }
 
 // firstSerialSeal runs under the closure lifetime lock with the input
@@ -89,7 +91,7 @@ func (c *closure) firstHistory(ctx context.Context, j *SharedJournal, x serialEx
 		return empty, err
 	}
 	next := c.serial.Next()
-	if next == 0 || next > 4097 || len(j.Anchors()) != 0 {
+	if x.emptyOnly && next != 1 || next == 0 || next > 4097 || len(j.Anchors()) != 0 {
 		return empty, ErrNotReady
 	}
 	issued, err := c.issued.Flush(ctx)

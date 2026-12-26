@@ -116,7 +116,7 @@ func (d *restartDisk) confirmReports(ctx context.Context, expected []recovery.Re
 		}
 	}
 	same := func(a, b *restartEntry) bool { return *a == *b }
-	if !slices.Equal(check.origins, expected) || !maps.Equal(d.files.opened, check.files.opened) || !maps.EqualFunc(d.files.listed, check.files.listed, same) {
+	if d.copies.present != check.copies.present || !slices.Equal(check.origins, expected) || !maps.Equal(d.files.opened, check.files.opened) || !maps.EqualFunc(d.files.listed, check.files.listed, same) {
 		return errRestartInventory
 	}
 	return ctx.Err()

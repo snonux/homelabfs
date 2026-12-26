@@ -197,7 +197,7 @@ func validateNormalCapability(c NormalCapability) error {
 
 func validateNormalMessage(f Frame, c NormalCapability) error {
 	if c.Features == RestartFeatures && f.Kind != Hello && f.Kind != HelloOK {
-		if f.Class != Control || f.Kind != Status && f.Kind != StatusReply || len(f.Body) != 32 || f.Correlation != f.Session {
+		if f.Class != Control || f.Kind != Status && f.Kind != StatusReply || !restartBody(f) || f.Correlation != f.Session {
 			return fmt.Errorf("invalid restart control")
 		}
 		return nil
@@ -284,4 +284,32 @@ func validateNormalBody(f Frame) error {
 		return fmt.Errorf("normal message/body kind mismatch")
 	}
 	return nil
+}
+
+// The first status is just the installed hash. Two more round trips on
+// that connection bind the seal and activation to the same authority.
+const (
+	RestartSeal     byte = 1
+	RestartActivate byte = 2
+)
+
+func restartBody(f Frame) bool {
+	n := len(f.Body)
+	if n <= 32 {
+		return n == 32
+	}
+	switch f.Body[32] {
+	case RestartSeal:
+		if n > 64<<10 || n <= 37 {
+			return false
+		}
+		if f.Kind == StatusReply {
+			return true
+		}
+		size := binary.BigEndian.Uint32(f.Body[33:])
+		return size > 0 && int64(size) < int64(n-37)
+	case RestartActivate:
+		return n == 65
+	}
+	return false
 }

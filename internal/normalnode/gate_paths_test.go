@@ -106,6 +106,9 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 		return slices.Contains([]string{"Exclusive", "serial", "machine", "recipient", "sequence", "sequenceThen"}, name)
 	}), map[string][]string{
 		"first seal and reply only: verify the shared lock and gate, then read and install inside Sequence": {
+			"restart_activate.go RestartSeal.install: cl.serial",
+			"restart_activate.go RestartSeal.install: serial.Sequence",
+			"restart_activate.go RestartSeal.install: machine.SeedCoverage",
 			"serial_seal.go closure.firstHistory: c.serial",
 			"serial_seal.go closure.serialSeal: c.serial",
 			"serial_seal.go closure.serialSeal: serial.Sequence",
@@ -296,6 +299,9 @@ func TestWhoShowsACut(t *testing.T) {
 		},
 		"nobody: A checks publication under Sequence before sealing": {
 			"serial_seal.go closure.firstHistory: view.Frontiers",
+		},
+		"nobody: seed the successor report under Sequence": {
+			"restart_activate.go RestartSeal.install: recovery.Coverage",
 		},
 		"nobody: A compares a message": {
 			"answers.go closure.repeated: published.complete",

@@ -48,7 +48,8 @@ func (s *replicationServe) startRestartEndpoint(ctx context.Context) error {
 	return e.Listen(ctx)
 }
 
-// No grant, receipt, step or stream dispatch on this endpoint.
+// Only restart confirmation, sealing and installation run here.
+// No normal carrier or takeover dispatch.
 func (s *replicationServe) acceptRestart(ctx context.Context) {
 	for {
 		c, err := s.recoveryEndpoint.Accept(ctx)
@@ -70,21 +71,22 @@ func (s *replicationServe) confirmRestart(ctx context.Context, c *transport.Conn
 	if err != nil {
 		return err
 	}
-	if f.Kind != transport.Status {
+	if f.Kind != transport.Status || len(f.Body) != 32 {
 		return normalnode.ErrNotReady
 	}
 	if err := c.Send(ctx, transport.StatusReply, f.Binding, f.Session, f.Body); err != nil {
 		return err
 	}
-	// Keep the session current while the dialler verifies the answer.
-	_, _ = c.Receive(ctx)
-	return nil
+	return s.sealRestart(ctx, c, f)
 }
 
 type restartExchange struct {
 	replicaExclusion
 	service *replicationServe
 	found   recovery.Discovered
+	control *transport.Conn
+	old     record.UUID
+	hash    record.Hash
 }
 
 func (x *restartExchange) Revoke(ctx context.Context, nodes []record.UUID) ([]record.Launch, error) {
@@ -130,7 +132,11 @@ func (x *restartExchange) confirm(ctx context.Context, a record.Launch, old reco
 	if err != nil {
 		return err
 	}
-	defer func() { _ = c.Close() }()
+	defer func() {
+		if x.control != c {
+			_ = c.Close()
+		}
+	}()
 	info := c.Info()
 	if info.Peer != a.Node || info.Incarnation != a.Incarnation {
 		return normalnode.ErrNotReady
@@ -147,7 +153,15 @@ func (x *restartExchange) confirm(ctx context.Context, a record.Launch, old reco
 	if f.Kind != transport.StatusReply || f.Binding != old || f.Correlation != info.Session || !bytes.Equal(f.Body, h[:]) {
 		return normalnode.ErrNotReady
 	}
+	x.control, x.old, x.hash = c, old, h
 	return nil
+}
+
+func (x *restartExchange) close() {
+	if x.control != nil {
+		_ = x.control.Close()
+		x.control = nil
+	}
 }
 
 func (x *restartExchange) Discover(ctx context.Context) (recovery.Discovered, error) {

@@ -76,9 +76,12 @@ type RestartConfig struct {
 	// persists the attempt before asking for revocation, then any resulting
 	// proof before inventory. With Activations it also records the full
 	// report plan before submission and the proposed installation after
-	// the seals. Installation still refuses. It excludes StartCatchUp for this
+	// the seals. It excludes StartCatchUp for this
 	// lifetime. No record grants serving rights.
 	RecordExclusion bool
+	// InstallReplica permits one clean first restart under the promise floor.
+	// The durable plan is the intent. Every other shape still refuses.
+	InstallReplica bool
 	// SyncReports confirms the immutable origin prefixes before the
 	// ordered driver hands any reports to the sequencer.
 	SyncReports func(context.Context, []recovery.ReportPrefix) error
@@ -165,6 +168,13 @@ func (n *Node) restartMachine(ctx context.Context, c RestartConfig, a record.Nor
 			cfg.SaveReportIntent = intent.saveReports
 			cfg.SyncReports = c.syncReports
 			cfg.SaveInstallPlan = intent.saveInstallPlan
+			if c.InstallReplica {
+				if n.promises == nil || len(n.priorLaunches()) != 1 {
+					return nil, ErrNotReady
+				}
+				plan := &replicaPlan{restartIntent: intent}
+				cfg.Store, cfg.SaveInstallPlan = plan, plan.save
+			}
 		}
 		cfg.PriorOrder = n.priorLaunches()
 		if c.Disk != nil {

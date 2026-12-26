@@ -23,6 +23,7 @@ type restartCopies struct {
 	order    []record.OriginStream
 	claims   map[record.OriginStream][]restartClaim
 	disputed *restartClaim
+	present  bool
 }
 
 // Require the same local confirmation, including the identity of the
@@ -63,6 +64,7 @@ func (c *restartCopies) verify(ctx context.Context, b *restartBudget, limits seg
 	if err != nil {
 		return err
 	}
+	c.present = len(streams) != 0
 	b.Backend = disk
 	// Directory enumeration can change between looks. Choose the same
 	// first dispute even if several copies are short or disagree.

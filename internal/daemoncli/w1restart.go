@@ -4,9 +4,8 @@ package daemoncli
 // split's Y5; Replication-protocol-W1-config.md, "Restart driver (355)").
 // The --restart flag of replication-serve, off by default and only with
 // all_origin_readiness, runs one normalnode.RunRestart pass after the node
-// and its admin socket start. Without the flag nothing here runs and the
-// serve path is unchanged. A flag, not a configuration key: the pass is an
-// operator's per-start request, and the configuration schema stays as it is.
+// and its admin socket start. The separate ordered port must be selected
+// from first launch. Only --restart requests the pass itself.
 //
 // What a pass does (normalnode.RunRestart, Takeover G-12): a restarted A
 // reports WAITING(sequencer-transition) and a restarted B
@@ -18,7 +17,8 @@ package daemoncli
 //
 // A separate opt-in control session confirms exclusion and verifies the
 // installed authority against continuous A. Without it the driver waits at
-// EXCLUDING. A report still requires a matching activation vector.
+// EXCLUDING. With promises and matching coordination, a first empty
+// replica can install its report and rejoin after A acknowledges coverage.
 
 import (
 	"context"
@@ -38,14 +38,21 @@ var errRestartNotWired = errors.New("replication-serve: restart step not wired i
 
 // serveRestart runs one restart pass with --restart. A node
 // with nothing to restart, and every failure, is logged; neither stops the
-// daemon, and the gate stays closed.
+// daemon. Only a completed pass may open the gate.
 func (s *replicationServe) serveRestart(ctx context.Context) {
 	if !s.opts.restart {
 		return
 	}
 	cfg := s.restartConfig()
+	if peer, ok := cfg.Excluder.(*restartExchange); ok {
+		defer peer.close()
+	}
 	st, err := s.node.RunRestart(ctx, cfg)
-	if disk, ok := cfg.Disk.(*restartDisk); ok {
+	disk, ok := cfg.Disk.(*restartDisk)
+	if installed, live := cfg.Disk.(*installReplica); live {
+		disk, ok = installed.restartDisk, true
+	}
+	if ok {
 		err = errors.Join(err, disk.traceLoss(ctx, s.journal, st))
 	}
 	switch {
@@ -69,12 +76,10 @@ func (s *replicationServe) restartConfig() normalnode.RestartConfig {
 		peer := &restartExchange{replicaExclusion: replicaExclusion{node: s.node}, service: s}
 		cfg.Excluder, cfg.Discovery = peer, peer
 	}
-	if s.opts.activations != nil {
-		cfg.Activations = s.opts.activations
-	} else if s.reopening != nil {
-		cfg.Activations = s.reopening
-	} else if s.grants != nil {
-		cfg.Activations = s.grants
+	cfg.Activations = s.restartReader()
+	if peer, ok := cfg.Excluder.(*restartExchange); ok && cfg.Activations != nil && s.node.Promises() != nil {
+		d := &installReplica{restartDisk: cfg.Disk.(*restartDisk), exchange: peer, reader: cfg.Activations}
+		cfg.Sequencer, cfg.Frontend, cfg.Disk, cfg.InstallReplica = d, d, d, true
 	}
 	return cfg
 }
@@ -181,4 +186,17 @@ func (exclusionIntents) Intent(ctx context.Context, _ record.UUID, phase recover
 		return fmt.Errorf("%w: no durable intent store for %v", errRestartNotWired, phase)
 	}
 	return ctx.Err()
+}
+
+func (s *replicationServe) restartReader() normalnode.ActivationReader {
+	if s.opts.activations != nil {
+		return s.opts.activations
+	}
+	if s.reopening != nil {
+		return s.reopening
+	}
+	if s.grants != nil {
+		return s.grants
+	}
+	return nil
 }
