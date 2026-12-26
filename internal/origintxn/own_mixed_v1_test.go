@@ -48,10 +48,10 @@ func TestAnOwnWriteMixedWithCsBehindAnOpenTransactionKeepsTheNegatives(t *testin
 	ownDecided := fmt.Sprintf("%v: an own write of A behind the transaction of request 7, which has a COMMIT decision and no result", ErrUnsupported)
 	otherDecided := fmt.Sprintf("%v: an ordinary write of another origin behind the transaction of request 7, which has a COMMIT decision and no result", ErrUnsupported)
 	for _, c := range []struct {
-		name          string
-		own, others   []OwnWrite
-		commit        bool
-		want          string
+		name        string
+		own, others []OwnWrite
+		commit      bool
+		want        string
 	}{
 		{"own under the claim's authority, mixed", []OwnWrite{ownAt(1, 5, true)}, []OwnWrite{ownAt(1, 6, true)}, false, ownSame},
 		{"C under the claim's authority, mixed", []OwnWrite{ownAt(2, 1, true)}, []OwnWrite{ownAt(1, 5, true)}, false, otherSame},
