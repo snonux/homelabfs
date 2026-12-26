@@ -2,18 +2,14 @@ package powercut
 
 import (
 	"bytes"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"git.buetow.org/homelabfs/internal/failpoint"
-	"git.buetow.org/homelabfs/internal/nfsfront/nfsdev"
 	"git.buetow.org/homelabfs/internal/storage"
 )
 
@@ -72,57 +68,10 @@ func TestCompareBlock(t *testing.T) {
 	}
 }
 
-// heldVolume runs a reuse job until a commit stands before its index is written, and
-// returns a copy of the volume as a kill leaves it, with the commands that ran and the
-// one in which that commit had cut.
+// heldVolume is heldFor with the interval of the lab's jobs.
 func heldVolume(t *testing.T, seed uint64, armAt int) (j Job, ran, synced int) {
 	t.Helper()
-	j = Job{Name: "reuse", Case: CaseCheckpoint, Kind: KindVolume, Dir: filepath.Join(t.TempDir(), "v"), Seed: seed, Reuse: true,
-		SegmentBytes: segmentBytes, IntervalBytes: intervalBytes, Point: string(failpoint.StorageCommitFlushed)}
-	if err := nfsdev.Init(t.Context(), j.Dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	var said linesSaid
-	w := &writer{out: &said}
-	w.cond = sync.NewCond(&w.mu)
-	o, arm, y, err := w.hold(j)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c, err := openVolume(t.Context(), j, o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// With a commit held the store takes a few more commands, then one waits for
-	// ever: the volume stands still.
-	s := j.script()
-	done := make(chan error)
-	go runs(done, armAt, arm, func() error {
-		defer y.done()
-		return c.run(s.Next())
-	})
-	n := 0
-	for ; n < armAt+200; n++ {
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Fatal(err)
-			}
-			continue
-		case <-time.After(3 * time.Second):
-		}
-		said.mu.Lock()
-		defer said.mu.Unlock()
-		if len(said.all) == 0 {
-			t.Fatalf("command %d waits, but no commit is held", n+1)
-		}
-		if _, err := fmt.Sscanf(said.all[0], "S reuse %d", &synced); err != nil || synced < 1 || synced > n+1 {
-			t.Fatalf("%q after %d commands: %v", said.all, n, err)
-		}
-		return copied(t, j), n, synced
-	}
-	t.Fatal("no commit was held")
-	return j, 0, 0
+	return heldFor(t, seed, armAt, intervalBytes)
 }
 
 // runs runs commands for ever and arms the point before command armAt+1.

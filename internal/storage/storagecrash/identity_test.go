@@ -67,6 +67,7 @@ func TestCutIdentityReopens(t *testing.T) {
 		for state, change := range identityCuts {
 			t.Run(at+"/"+state, func(t *testing.T) {
 				t.Parallel()
+				c := c // the states of one case run beside each other, each with its own Expect
 				c.Expect = func(v volume) error {
 					p, err := cutIdentity(v)
 					if err != nil {

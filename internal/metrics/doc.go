@@ -13,8 +13,8 @@
 // homelabfs_metrics_dropped_series_total.
 //
 // Merge is the textfile bridge's pure merge: it parses each volume reply
-// strictly, rejects foreign, label-less, node-labelled, bridge-owned or
-// conflicting replies, adds the node label and writes each family once.
+// strictly, rejects foreign, label-less, node-labelled, bridge-owned,
+// supervisor-owned or conflicting replies, adds the node label and writes each family once.
 // WriteTextfile replaces the node's file atomically.
 //
 // Probe derives the local health probe's answer from an exposition.

@@ -11,6 +11,10 @@
 #   canary-window.sh kept    --run RUN --apply     a person closes a canary that keeps something
 #   canary-window.sh state|texts|dry-dataset|dry-net --run RUN   read-only, before the first prepare
 #   canary-window.sh watch|look|unwatch --run RUN [--apply]      the daemon with its watcher; the look at both; their clean end
+#   canary-window.sh fail F1|F2|F3 --run RUN [--apply]           one planned failure: daemon killed, link cut, Rocky restarted
+#   canary-window.sh smoke|load|unload --run RUN [--apply]       the smoke list; mount and workload; their end with the last check
+#   canary-window.sh verdict --run RUN [--apply]                 the evidence directory and its verdict; no call to a host
+# The order: plan, check, prepare, smoke, watch, load, fail F1, F2, F3, unload, unwatch, cleanup, verdict; look at any time.
 #
 # RUN is canary-YYYYMMDD-rN. plan writes the evidence directory on this machine
 # and only with --apply; check and status only read. prepare, cleanup and kept
@@ -20,7 +24,7 @@
 # It sources guestgate.sh and uses its functions: the bounded remote calls, the
 # reviewed copy of every tool that is sent, the plan check, the reads of f3 and
 # Rocky. guestgate.sh sources nfs7-window.sh and that fence-owed.sh (the lock).
-# So, as in the gate: no step stops or starts a VM; every action but plan runs
+# So, as in the gate: no step but `fail F3` stops or starts a VM; every action but plan runs
 # from the copy that plan made; what is sent is compared with the plan first.
 #
 # What is its own:
@@ -48,7 +52,7 @@ NAME_RE='^canary-([0-9]{8})-(r[0-9]{1,3})$'
 # made, before anything else of this checkout is read (as guestgate.sh's).
 canary_handoff() {
 	local args=("$@") run='' e='' copy
-	case ${1-} in check | status | prepare | cleanup | kept | state | texts | dry-dataset | dry-net | watch | look | unwatch) ;; *) return 0 ;; esac
+	case ${1-} in check | status | prepare | cleanup | kept | state | texts | dry-dataset | dry-net | watch | look | unwatch | fail | smoke | load | unload | verdict) ;; *) return 0 ;; esac
 	while [ $# -gt 0 ]; do
 		case $1 in --run) run=${2-} ;; --evidence) e=${2-} ;; esac
 		shift
@@ -80,9 +84,9 @@ READS_S=${CANARY_READS_S:-600} # from the first read of the hosts to the verdict
 LIST=${CANARY_VALUES:-$REPO/docs/lab/canary-values.json}
 TOOLS=(nfs7-net.sh nfs7-jail.sh nfs7-rocky.sh nfs7-serve.sh nfs7-client.sh nfs7-client.py nfs7-window.sh fence-owed.sh
 	guestgate.sh guestgate_eval.py guestgate-f3.sh guestgate-rocky.sh rocky-iormesh-check.sh canary-dataset.sh canary-window.sh canary-steps.sh
-	canary-watchsteps.sh canary-watch.sh)
+	canary-watchsteps.sh canary-watch.sh canary-failsteps.sh)
 POINTS=(B1 B2 B3 B4 B5 B6 B7 B8 B9 B10 B11 B12 B13)
-SUITE='' RESULTS='' D=''
+SUITE='' RESULTS='' D='' FAIL_WORD=''
 declare -A VAL=() # the plan's values, read once (canary_plan_ok)
 declare -A EV=()  # the plan's hashes of the evidence that B1 to B3, B6 and B7 read
 # The evidence that B1 to B3 and B7 name, below docs/lab/results of the checkout
@@ -136,7 +140,7 @@ echo "== end"'
 F3_FIRST='echo "== vm list"; vm list || echo "FAILED vm list"
 echo "== vmm"; ls /dev/vmm 2>/dev/null || true
 echo "== swap"; swapinfo -k || echo "FAILED swapinfo"
-echo "== sysctl"; sysctl hw.physmem hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count kstat.zfs.misc.arcstats.size kstat.zfs.misc.arcstats.c_min net.inet.ip.forwarding || echo "FAILED sysctl"
+echo "== sysctl"; sysctl hw.physmem hw.pagesize vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count kstat.zfs.misc.arcstats.size kstat.zfs.misc.arcstats.c_min vfs.zfs.arc.max net.inet.ip.forwarding || echo "FAILED sysctl"
 p=$(ps -ax -ww -o pid= -o rss= -o args=) || p="FAILED ps"
 echo "== daemons"; printf "%s\n" "$p" | grep -E "^FAILED|nfs-serve --config /var/tmp/hfs-nfs7-|hfs-zq3-" || true
 echo "== bhyve"; printf "%s\n" "$p" | grep -E "^FAILED|bhyve" || true
@@ -149,10 +153,24 @@ echo "== interfaces"; i=$(ifconfig -l 2>&1) || i="FAILED $i"; echo "interfaces:"
 echo "== zfs calls"; p=$(ps -ax -ww -o pid= -o args=) || p="FAILED ps"; printf "%s\n" "$p" | grep -E "^FAILED|(^|[ /])zfs (create|destroy|mount|unmount|set|rename) " || true
 '$KEEP_READ
 
+# Every tool that a step of a canary uses on each host. check asks for all of them
+# before anything is made (B12): in the first trial on a pair of VMs a missing
+# socat was found only after the connection and the table were there. Only what
+# a canary's own actions call: test_canary_trial.py reads the texts.
+NEEDS_F3='awk cat chmod cut daemon date fstat grep head id ifconfig jail jexec jls kill kldload kldstat ln ls mkdir mount mv netstat od pfctl pgrep ps readlink rm rmdir sed sh sha256 sleep sockstat sort swapinfo sysctl sysrc tail timeout touch tr uniq unlink uuidgen vm wc zfs zpool zrepl'
+NEEDS_ROCKY='awk cat chmod cut date find findmnt grep id ip journalctl kill ls mkdir mktemp mount mv nft nmcli nsenter pgrep ping ps python3 readlink realpath rm rmdir rpm sed setsid sh sha256sum sleep socat sort stat systemctl systemd-inhibit systemd-run tail tee timeout tr udevadm umount uname uniq unlink unshare wc who'
+# tools_text HOST LIST: asks for each, and Rocky's python for the modules of the client's tools.
+tools_text() {
+	# shellcheck disable=SC2016 # the host's sh expands it
+	printf 'echo "== tools"; for c in %s; do if command -v "$c" >/dev/null 2>&1; then echo "ok $c"; else echo "MISSING $c"; fi; done\n' "$2"
+	[ "$1" = f3 ] || echo 'if python3 -c "import argparse, errno, fcntl, hashlib, importlib.util, json, math, mmap, os, re, signal, sqlite3, stat, sys, time" 2>/dev/null; then echo "ok modules-of-python3"; else echo "MISSING modules-of-python3"; fi'
+	echo 'echo "== end"'
+}
+
 # --- arguments, plan ---------------------------------------------------------------------
 
 usage() {
-	sed -n '6,13p' "$CANARY_SELF" >&2
+	sed -n '6,17p' "$CANARY_SELF" >&2
 	exit 2
 }
 
@@ -168,6 +186,7 @@ parse() {
 			case $1 in --run) RUN=$2 ;; --evidence) E=$2 ;; --bin) BIN=$2 ;; --suite) SUITE=$2 ;; esac
 			shift
 			;;
+		F1 | F2 | F3) [ "$ACTION" = fail ] && [ -z "$FAIL_WORD" ] && FAIL_WORD=$1 || usage ;;
 		*) usage ;;
 		esac
 		shift
@@ -265,14 +284,16 @@ import json, sys
 arts = dict(l.split() for l in sys.stdin)
 ev = dict(l.split() for l in sys.argv[4].splitlines())
 h, p, m = map(int, sys.argv[5].split())
-json.dump({"run": sys.argv[1], "kind": "canary", "artifacts": arts, "evidence": ev, "placeholders": json.load(open(sys.argv[2]))["placeholders"],
-           "binary_sha256": arts["homelabfs"], "watch_hours": h, "pace_seconds": p, "min_rounds": m}, open(sys.argv[3], "w"), indent=1, sort_keys=True)' "$RUN" "$LIST" "$E/plan.json" "$ev" "$numbers" <<<"$text" ||
+text = json.dumps({"run": sys.argv[1], "kind": "canary", "artifacts": arts, "evidence": ev, "placeholders": json.load(open(sys.argv[2]))["placeholders"],
+           "binary_sha256": arts["homelabfs"], "watch_hours": h, "pace_seconds": p, "min_rounds": m}, indent=1, sort_keys=True)
+open(sys.argv[3], "w").write(text + "\n") # the evaluator takes a last line without its end for a cut file' "$RUN" "$LIST" "$E/plan.json" "$ev" "$numbers" <<<"$text" ||
 		die "plan.json could not be written"
 	sha_of "$E/plan.json" >"$E/plan.sha256"
 	REPO=$copy LAB=$copy/tools/lab # from here on the copy is what counts
 	canary_plan_ok
 	say "plan $E/plan.json sha256 $(cat "$E/plan.sha256")"
-	say "every later action runs from $LAB/canary-window.sh"
+	CANARY_SELF=$LAB/canary-window.sh
+	say "every later action runs from that copy. The next: $(cmd_of check)"
 }
 
 # canary_plan_ok: only the planned fill runs (as the window's plan_ok and the
@@ -313,12 +334,19 @@ for name, v in sorted(plan.get("evidence", {}).items()):
 # val NAME: a value of the plan, empty if it is not set (null).
 val() { printf '%s\n' "${VAL[$1]-}"; }
 
+# cmd_of ACTION [--apply]: this run's ACTION as a command that a person can paste
+# anywhere: with bash, for the copy that plan made is no executable file.
+cmd_of() { printf 'bash %q %s --run %s --evidence %q%s' "$CANARY_SELF" "$1" "$RUN" "$E" "${2:+ $2}"; }
+
 # --- the reads of check: bounded, and a cut call is not known --------------------------
 
 # look NAME CMD...: one read of a host into $D/NAME.txt. A call that ssh itself
 # could not make or lost (255) is tried up to three times; what a tool answered
 # stands. A call that the time limit ended (timeout's 124, or 137 after its
 # KILL) is not tried again: $D/NAME.cut says so, and got says "not known".
+# What the call wrote on stderr is no answer and lies beside it, in NAME.err: ssh
+# itself warns there (three lines of OpenSSH 10 for Rocky's sshd, at every call),
+# and a reader would take them for what the host said (told, err_note).
 look() {
 	local name=$1 i rc=0 t0
 	t0=$(now)
@@ -326,7 +354,7 @@ look() {
 	: >"$D/$name.txt"
 	for i in 1 2 3; do
 		rc=0
-		"$@" >"$D/$name.txt" 2>&1 </dev/null || rc=$?
+		"$@" >"$D/$name.txt" 2>"$D/$name.err" </dev/null || rc=$?
 		case $rc in
 		255) [ "$i" = 3 ] || sleep "$RETRY_S" ;;
 		124 | 137)
@@ -340,6 +368,19 @@ look() {
 	echo "$name $t0 $(now) $rc" >>"$D/reads.log"
 }
 
+# err_of FILE: what the call of the answer FILE (NAME.txt) wrote on stderr, less
+# ssh's own lines ("** ..."). told FILE: the answer and then that: for a tool's
+# own FAIL and REFUSED lines, never for "nothing was found".
+err_of() { grep -v '^\*\* ' "${1%.txt}.err" 2>/dev/null || true; }
+told() { cat "$1" 2>/dev/null; err_of "$1"; }
+# err_note FILE: for a sentence about a failed call: where its stderr is, and its last own line.
+err_note() {
+	local l
+	[ -s "${1%.txt}.err" ] || return 0
+	l=$(err_of "$1" | tail -n 1)
+	printf '; its stderr %s%s' "${1%.txt}.err" "${l:+: ${l:0:300}}"
+}
+
 # Each read notes its name, begin, end and status in $D/reads.log (reads_fresh).
 # got NAME: the read ended with 0. Else the reason on stdout, and 1.
 got() {
@@ -349,7 +390,7 @@ got() {
 		return 1
 	fi
 	[ ! -f "$D/$1.rc" ] || IFS= read -r rc <"$D/$1.rc"
-	[ "$rc" = 0 ] || { echo "the read '$1' failed (status ${rc:-none}; $D/$1.txt): it counts as not true"; return 1; }
+	[ "$rc" = 0 ] || { echo "the read '$1' failed (status ${rc:-none}; $D/$1.txt$(err_note "$D/$1.txt")): it counts as not true"; return 1; }
 }
 
 # whole NAME LINE: the read ended with 0 and with LINE as its last line. Without
@@ -357,7 +398,7 @@ got() {
 whole() {
 	got "$1" || return 1
 	[ "$(tail -n 1 "$D/$1.txt")" = "$2" ] && return 0
-	echo "the read '$1' did not come to its last line '$2' ($D/$1.txt): not known what it would have found; it counts as not true"
+	echo "the read '$1' did not come to its last line '$2' ($D/$1.txt$(err_note "$D/$1.txt")): not known what it would have found; it counts as not true"
 	return 1
 }
 
@@ -390,6 +431,8 @@ read_hosts() {
 	look rocky-left gate_rocky left
 	look rocky-iormesh rocky_iormesh
 	look rocky-keep rocky_keep
+	look f3-tools f3_sh "$(tools_text f3 "$NEEDS_F3")"
+	look rocky-tools rocky_text "$(tools_text rocky "$NEEDS_ROCKY")"
 }
 
 # --- B1 to B7: what earlier runs and the review of the build showed ------------------
@@ -654,7 +697,7 @@ point_B9() {
 		got rocky-iormesh
 		rc=1
 	elif [ "$(cat "$D/rocky-iormesh.rc" 2>/dev/null)" != 0 ] || [ "$(tail -n 1 "$D/rocky-iormesh.txt")" != 'iormesh-check: clean' ]; then
-		echo "rocky-iormesh-check.sh is not clean, or was not read ($D/rocky-iormesh.txt): $(tail -n 1 "$D/rocky-iormesh.txt")"
+		echo "rocky-iormesh-check.sh is not clean, or was not read ($D/rocky-iormesh.txt$(err_note "$D/rocky-iormesh.txt")): $(tail -n 1 "$D/rocky-iormesh.txt")"
 		rc=1
 	fi
 	return "$rc"
@@ -709,45 +752,77 @@ b10_age() {
 # the review of tk5). All three are told, not only the first. It says nothing
 # about a day later: prepare reads again, and F3 before it stops Rocky.
 point_B10() {
-	local f=$D/f3.txt m0 held phys after bad=0 ps
+	local f=$D/f3.txt bad=0
 	f3_first || return 1
 	b10_swap "$f" || bad=1
 	b10_age "$f" || bad=1
+	b10_arc "$f" || bad=1
+	b10_room "$f" || bad=1
+	return "$bad"
+}
+# b10_arc: f3's ZFS cache has its limit. It is set at runtime, so a start of f3
+# takes it away, and then the cache and Rocky's memory push each other into swap.
+b10_arc() {
+	local max set
+	max=$(sysctl_of "$1" vfs.zfs.arc.max)
+	set="$H_ARC_WHY. A person sets it on the host again: sysctl vfs.zfs.arc.max=$H_ARC_MAX; then check again"
+	[[ $max =~ ^[0-9]+$ ]] || { echo "the limit of f3's ZFS cache was not read (vfs.zfs.arc.max): not known; it counts as not true"; return 1; }
+	[ "$max" != 0 ] || { echo "f3's ZFS cache has no limit (vfs.zfs.arc.max is 0): $set"; return 1; }
+	[ "$max" -le "$H_ARC_MAX" ] || { echo "the limit of f3's ZFS cache is $max bytes (vfs.zfs.arc.max), and B10 wants at most $H_ARC_MAX: $set"; return 1; }
+}
+b10_room() {
+	local f=$1 m0 held phys after ps
 	m0=$(mem_available "$f") || { echo "f3's memory was not read"; return 1; }
 	held=$(rocky_holds "$f") || { echo "what Rocky's bhyve holds was not read (its one line of ps, by the PID of vm list)"; return 1; }
 	phys=$(sysctl_of "$f" hw.physmem) ps=$(sysctl_of "$f" hw.pagesize)
 	[[ $phys =~ ^[0-9]+$ ]] || { echo "f3's memory was not read (hw.physmem)"; return 1; }
 	after=$((m0 + held * 1024))
 	[ "$after" -le "$phys" ] || after=$phys
-	[ "$after" -ge $((13 * GIB)) ] && return "$bad"
+	[ "$after" -ge $((13 * GIB)) ] && return 0
 	echo "f3 has $m0 bytes available ($(sysctl_of "$f" vm.stats.vm.v_free_count) pages free + $(sysctl_of "$f" vm.stats.vm.v_inactive_count) inactive of $ps bytes, + what the ARC can give back: $(sysctl_of "$f" kstat.zfs.misc.arcstats.size) - $(sysctl_of "$f" kstat.zfs.misc.arcstats.c_min)); with the $((held * 1024)) that Rocky's bhyve holds, at most the $phys of f3, that is under 13 GiB: a restart of Rocky (F3) could not be admitted"
 	return 1
 }
 
 # B11: the dataset tool's dry run of create reads the pool, its room and every
-# job that could take the dataset. Its FAIL and REFUSED lines are the reasons.
+# job that could take the dataset. Its FAIL and REFUSED lines are the reasons;
+# they are on its stderr.
 point_B11() {
-	local f=$D/f3-dataset.txt
+	local f=$D/f3-dataset.txt said
+	said=$(told "$f")
 	if [ -e "$D/f3-dataset.cut" ]; then
 		got f3-dataset
 		return 1
 	fi
-	if grep -Eq 'a zrepl job selects the dataset|cannot be read with certainty' "$f"; then
+	if grep -Eq 'a zrepl job selects the dataset|cannot be read with certainty' <<<"$said"; then
 		echo "a zrepl job on f3 covers the canary's dataset. This line belongs under 'filesystems:' of every job that covers zroot in f3's /usr/local/etc/zrepl/zrepl.yml. Change it where the file is made: in the configuration tool's source if one renders the file, else in the file; then 'zrepl configcheck' and one 'service zrepl restart' (docs/design/Canary-plan/01-dataset-tool.md, the exclusion on f3):"
 		echo "    $ZREPL_LINE"
 	fi
-	[ "$(cat "$D/f3-dataset.rc" 2>/dev/null)" = 0 ] && [ "$(tail -n 1 "$f")" = 'RESULT DRY RUN create: nothing was done' ] && ! grep -Eq '^(FAIL|REFUSED) ' "$f" && return 0
-	grep -E '^(FAIL|REFUSED) ' "$f" | sed 's/^/canary-dataset.sh create (dry run): /'
+	[ "$(cat "$D/f3-dataset.rc" 2>/dev/null)" = 0 ] && [ "$(tail -n 1 "$f")" = 'RESULT DRY RUN create: nothing was done' ] && ! grep -Eq '^(FAIL|REFUSED) ' <<<"$said" && return 0
+	grep -E '^(FAIL|REFUSED) ' <<<"$said" | sed 's/^/canary-dataset.sh create (dry run): /'
 	echo "the dry run of canary-dataset.sh create did not pass ($f)"
 	return 1
 }
 
+# tools_there HOST: the read HOST-tools came to its end and says "ok" for every
+# tool of the list. One that it does not name is not known: not there.
+tools_there() {
+	local t list=$NEEDS_F3 bad=''
+	[ "$1" = f3 ] || list="$NEEDS_ROCKY modules-of-python3"
+	whole "$1-tools" '== end' || return 1
+	for t in $list; do grep -qxF "ok $t" "$D/$1-tools.txt" || bad+=", $t"; done
+	[ -z "$bad" ] && return 0
+	echo "${1/rocky/Rocky} does not have every tool that a step of the canary uses there (command -v): ${bad#, } ($D/$1-tools.txt). A person installs what is missing, then check again"
+	return 1
+}
+
+# B12: what the canary needs on the hosts: the switch, the card, nfs-utils and every tool.
 point_B12() {
-	local rc=0
+	local rc=0 h
 	got f3-net && grep -qx 'switch hfsnfs: present' "$D/f3-net.txt" || { echo "f3 has no switch hfsnfs (nfs7-net.sh status), or it was not read"; rc=1; }
 	got rocky-lan && grep -q '^PASS lan-check' "$D/rocky-lan.txt" && grep -q '^network1: ' "$D/rocky-lan.txt" ||
 		{ echo "Rocky's second network card is not there (nfs7-rocky.sh lan-check --with-nic), or it was not read"; rc=1; }
 	got rocky-status && grep -Eq '^nfs-utils-[0-9]' "$D/rocky-status.txt" || { echo "nfs-utils is not installed on Rocky (nfs7-rocky.sh status), or it was not read"; rc=1; }
+	for h in f3 rocky; do tools_there "$h" || rc=1; done
 	return "$rc"
 }
 
@@ -877,20 +952,20 @@ status() {
 	elif [ "$(cat "$D/status-pins.rc")" = 0 ]; then
 		say "mounts from the server on Rocky: $(whole status-pins 'RESULT NOT PINNED' >/dev/null && echo none || echo "not known: pin-check did not come to its last line ($D/status-pins.txt)")"
 	else
-		say "mounts from the server on Rocky: left, or not read ($D/status-pins.txt)"
+		say "mounts from the server on Rocky: left, or not read ($D/status-pins.txt$(err_note "$D/status-pins.txt"))"
 	fi
 	look status-dataset f3_tool canary-dataset.sh verify --run "$RUN"
 	if [ -e "$D/status-dataset.cut" ]; then
 		say "dataset: $(got status-dataset)"
 	else
-		say "dataset: $(grep -E '^(PASS|FAIL|REFUSED) ' "$D/status-dataset.txt" | head -n 3 | paste -sd';' - | sed 's/;/; /g; s/^$/not read/')"
+		say "dataset: $(told "$D/status-dataset.txt" | grep -E '^(PASS|FAIL|REFUSED) ' | head -n 3 | paste -sd';' - | sed 's/;/; /g; s/^$/not read/')"
 	fi
 	# The daemon and its watcher, as look says them; nothing is changed here.
 	if named daemon; then
 		STEPS=$D
 		look_judge
 		[ "$KIND" = firm ] || say "one reading only: look reads again before it says or does this"
-		[ "$VERDICT" != end ] || say "RESULT END IT look: $WHY. With: $CANARY_SELF look --run $RUN --evidence $E --apply"
+		[ "$VERDICT" != end ] || say "RESULT END IT look: $WHY. With: $(cmd_of look --apply)"
 		look_end || true
 	fi
 	return 0
@@ -900,6 +975,14 @@ status() {
 . "$(dirname "$CANARY_SELF")/canary-steps.sh" # prepare, cleanup, kept
 # shellcheck source=canary-watchsteps.sh
 . "$(dirname "$CANARY_SELF")/canary-watchsteps.sh" # watch, look, unwatch, driver.log, taken.list
+# shellcheck source=canary-failsteps.sh
+. "$(dirname "$CANARY_SELF")/canary-failsteps.sh" # fail F1, F2, F3
+# shellcheck source=canary-hosts.sh
+. "$(dirname "$CANARY_SELF")/canary-hosts.sh" # names, addresses and sizes of the two hosts
+# shellcheck source=canary-loadsteps.sh
+. "$(dirname "$CANARY_SELF")/canary-loadsteps.sh" # smoke, load, unload
+# shellcheck source=canary-verdictsteps.sh
+. "$(dirname "$CANARY_SELF")/canary-verdictsteps.sh" # the evidence's journal, verdict
 
 # limits_ok: the limits that the environment may set are numbers in their
 # range. READS_S can only be lowered.
@@ -930,7 +1013,7 @@ canary_main() {
 		canary_plan_ok
 		"canary_${ACTION//-/_}"
 		;;
-	prepare | cleanup | kept | watch | look | unwatch)
+	prepare | cleanup | kept | watch | look | unwatch | fail | smoke | load | unload | verdict)
 		canary_plan_ok
 		"canary_$ACTION" # guestgate.sh has a prepare and a cleanup of its own
 		;;

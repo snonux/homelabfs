@@ -27,21 +27,58 @@ func stopAndDrain(t *testing.T, p *fence.Participant) {
 	}
 }
 
+// gates says of each right of A's node whether it is stopped and still held, and whether A's stream
+// is locked, with the stacks of all goroutines. It waits for nothing.
+func (g *gateLife) gates(cl *closure) string {
+	var b strings.Builder
+	now, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, kind := range []fence.Kind{fence.SequencerGate, fence.OriginChoice} {
+		p, stopped := rightOf(g.t, g.nodes[roleA].r, kind), false
+		select {
+		case <-p.Stopped():
+			stopped = true
+		default:
+		}
+		held := false
+		for range 100 { // with nobody inside, Drain ends whatever its context says
+			if held = p.Drain(now) != nil; !held {
+				break
+			}
+		}
+		fmt.Fprintf(&b, "%v: stopped %v, held %v\n", kind, stopped, held)
+	}
+	mu := cl.serial.mu
+	free := mu.TryLock()
+	if free {
+		mu.Unlock()
+	}
+	fmt.Fprintf(&b, "A's stream is locked: %v\n", !free)
+	for _, stack := range goroutines() {
+		b.WriteString("\n" + stack + "\n")
+	}
+	return b.String()
+}
+
 // B and C write, read and look names up all at once, while A sweeps and makes checkpoints. The
 // right of A is stopped somewhere in it. After Drain the stream of A does not grow and A sends nothing but denials, no call ends
 // with OK that began later, every call ends, a write is OK only with a published slot, and one that
 // was told Unavailable has none.
+//
+// On a slow machine most calls give up before A has sent much, and 20 of them may be over before the
+// frame of the stop. So each writer goes on until it had a round that began after Drain, and more
+// seeds follow if too few writes came before the stops.
 func TestReviewT66fAStopAmongMany(t *testing.T) {
 	const writers, each = 4, 5
 	denied, done := 0, 0
-	for seed := uint64(1); seed <= 10; seed++ {
+	for seed := uint64(1); seed <= 10 || done < 10 && seed <= 40; seed++ {
 		g := newGateLife(t, 7100+seed, withRights)
 		g.writes(roleC, "one")
 		g.clients[roleB].timeout, g.clients[roleC].timeout = 50*time.Millisecond, 50*time.Millisecond // nobody answers after the stop
 		cl, right := g.closureOfA(), rightOf(t, g.nodes[roleA].r, fence.SequencerGate)
 		at, frames := int64(2+seed*9), atomic.Int64{}
 		drained := make(chan struct{})
-		var over atomic.Bool
+		var over, giveUp atomic.Bool
 		var end atomic.Uint64
 		var line atomic.Int64
 		g.mu.Lock()
@@ -69,8 +106,13 @@ func TestReviewT66fAStopAmongMany(t *testing.T) {
 			go func() {
 				defer calls.Done()
 				node := []int{roleB, roleC}[w%2]
-				for i := range each {
+				after := false // a round began after Drain
+				for i := 0; (i < each || !after) && !giveUp.Load(); i++ {
+					if i >= each {
+						time.Sleep(time.Millisecond) // a call that is not taken ends at once
+					}
 					name, late := fmt.Sprintf("w%d-%d", w, i), over.Load()
+					after = late
 					code := fsapi.Unavailable // no session with A: the call is not taken
 					if r, err := g.create(node, name); err == nil {
 						code = g.code(r)
@@ -106,14 +148,31 @@ func TestReviewT66fAStopAmongMany(t *testing.T) {
 				}
 			}()
 		}
-		calls.Wait()
-		close(quit)
-		helpers.Wait()
 		select {
 		case <-drained:
 		case <-time.After(gcWait):
-			t.Fatalf("seed %d: no stop after %d frames, or no end of Drain", seed, frames.Load())
+			state, said := g.gates(cl), "Drain has not ended"
+			giveUp.Store(true)
+			select {
+			case <-drained:
+				said = "Drain ended after the limit: it is slow, not stuck"
+			case <-right.Stopped():
+				select {
+				case <-drained:
+					said = "Drain ended after the limit: it is slow, not stuck"
+				case <-time.After(gcWait):
+				}
+			default:
+				said = "the right was never stopped, so nobody called Drain"
+			}
+			t.Errorf("seed %d: %d frames, the stop is at %d: %s\n%s", seed, frames.Load(), at, said, state)
+			close(quit)
+			calls.Wait() // each call has a limit of its own
+			t.FailNow()
 		}
+		calls.Wait()
+		close(quit)
+		helpers.Wait()
 		g.net.settle()
 		if next := cl.serial.Next(); next != end.Load() {
 			t.Errorf("seed %d: A's stream went from %d to %d after Drain", seed, end.Load(), next)

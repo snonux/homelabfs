@@ -185,7 +185,7 @@ func TestRunStopsOnLocalJournalError(t *testing.T) {
 		if err == nil || errors.Is(err, context.Canceled) {
 			t.Fatalf("Run returned %v, want the journal read error", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second): // for ever, if it is ignored: no other tick comes
 		t.Fatal("Run ignored a local journal read failure")
 	}
 }

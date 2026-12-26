@@ -58,9 +58,10 @@ func TestRway1bAPowerCutIsNoLoss(t *testing.T) {
 }
 
 // If the notes of a doubt cannot be written, the open copies take no frame. A copy that is made
-// after that, because its directory was what the disk lost, writes its own note alone and takes
-// its frames. The next start can read the store, finds nothing missing, and the other journals
-// have no note. This states what the code does today (note 7 of the second look).
+// after that, because its directory was what the disk lost, wrote its own note alone and took
+// its frames, and the next start, which can read the store, found nothing missing (note 7 of the
+// second look of way 1). Turned round by the cure of REVIEW-cl5.md, N2: the new copy repeats
+// the whole noting, so the other journals have their note too.
 func TestRway1bFailedDoubtAndANewCopy(t *testing.T) {
 	l, f := lostLab(t, 5, 5, 0)
 	c := &vfstest.Cut{Simulator: l.sim, Left: 0}
@@ -74,7 +75,11 @@ func TestRway1bFailedDoubtAndANewCopy(t *testing.T) {
 	if notes(t, l.sim, later.stream) != 1 {
 		t.Fatal("the new copy has no note")
 	}
-	if notes(t, l.sim, f.stream) != 0 {
-		t.Fatal("note 7 is cured; turn this test round")
+	if notes(t, l.sim, f.stream) != 1 {
+		t.Fatal("the copy that was open at the doubt has no note")
+	}
+	l.sim.Crash() // the list of noted journals went out on 2026-12-25; what counts is that the trace is durable
+	if notes(t, l.sim, later.stream) != 1 || notes(t, l.sim, f.stream) != 1 {
+		t.Fatal("the notes are not durable")
 	}
 }

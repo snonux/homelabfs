@@ -157,18 +157,24 @@ func TestNobodyGoesRoundTheDoor(t *testing.T) {
 		"internal/emergency/hostreg/boot.go Install: Install of auth",
 		node + "node.go installAtStart: Install of repl",
 		node + "node.go startReplication: before of r",
-		node + "replication.go Install: installChanging",
+		node + "node.go startReplication: door.Served", // it only refuses
+		node + "replication.go Install: install of r",
+		node + "replication.go install: installChanging",
 		node + "replication.go installChanging: before of r",
 		node + "replication.go installChanging: replaceLocked",
+		node + "replication.go installOwn: install of r",
 		node + "replication.go replaceLocked: Install of auth",
 		node + "serve.go InstallAuthority: Install of repl",
 		node + "stopped_gates.go beforeInstall: door.GiveUp",
+		node + "stopped_gates.go beforeInstall: door.GiveUpOwn",
 		node + "stopped_gates.go beforeInstall: door.Shut",
+		node + "stopped_gates.go beforeInstall: door.ShutOwn",
+		node + "stopped_gates.go bringSteps: door.Next",
 		node + "stopped_gates.go held: participant.Look",
 		node + "takeover_start.go EndSteps: door.End",
-		node + "takeover_start.go installOrHold: Install of repl",
-		node + "takeover_start.go installOrHold: door.GiveUp", // its own mark only
-		node + "takeover_start.go installOrHold: door.Shut",   // to leave a mark; it opens again at once
+		node + "takeover_start.go installOrHold: door.GiveUpOwn", // its own mark only
+		node + "takeover_start.go installOrHold: door.ShutOwn",   // to leave a mark; it opens again at once
+		node + "takeover_start.go installOrHold: installOwn of repl",
 		node + "takeover_start.go knowClosure: door.Open",
 		node + "takeover_start.go startTakeover: door",
 		node + "takeover_start.go startTakeover: door.KeepMarks",
@@ -176,6 +182,7 @@ func TestNobodyGoesRoundTheDoor(t *testing.T) {
 		node + "takeover_start.go startTakeover: participant.OpenStore",
 		node + "takeover_status.go shownAttempts: door.Asked", // for a person only
 		node + "transition_participant.go Install: installChanging",
+		"internal/recovery/participant/session.go reply: Ask", // for a session, which nobody serves before 6j
 		"internal/recovery/transition/install_local.go InstallLocal: Install of Authz",
 		"internal/replication/simtest/fence.go ReplayAuthority: Install of auth",
 		sim + "participant.NewDoor",
@@ -239,6 +246,21 @@ func doorUsers(name, path string) ([]string, error) {
 			}
 		}
 		if own {
+			ast.Inspect(d, func(x ast.Node) bool { // who asks, and who makes what asks
+				if c, ok := x.(*ast.CallExpr); ok {
+					switch f := c.Fun.(type) {
+					case *ast.SelectorExpr:
+						if f.Sel.Name == "Ask" || f.Sel.Name == "Serve" {
+							users = append(users, name+" "+in+": "+f.Sel.Name)
+						}
+					case *ast.Ident:
+						if f.Name == "NewSessions" {
+							users = append(users, name+" "+in+": "+f.Name)
+						}
+					}
+				}
+				return true
+			})
 			continue
 		}
 		add := func(what string) { users = append(users, name+" "+in+": "+what) }
@@ -259,7 +281,7 @@ func doorUsers(name, path string) ([]string, error) {
 				}
 			}
 			switch what := s.Sel.Name; {
-			case from == pkg && pkg != "" && slices.Contains([]string{"NewDoor", "Door", "OpenStore", "Look", "Refused"}, what):
+			case from == pkg && pkg != "" && slices.Contains([]string{"NewDoor", "Door", "OpenStore", "Look", "Refused", "NewSessions", "Sessions"}, what):
 				if what != "Door" || in != "a declaration" { // the field of a node
 					add("participant." + what)
 				}
@@ -273,8 +295,8 @@ func doorUsers(name, path string) ([]string, error) {
 				add(what)
 			case what == "before" && (from == "r" || from == "repl") && !strings.HasSuffix(name, "/client_checkpoint_streams.go"): // where r is a reader
 				add("before of " + from)
-			case what == "Install" && from == "repl":
-				add("Install of " + from)
+			case (what == "Install" || what == "install" || what == "installOwn") && (from == "repl" || from == "r"):
+				add(what + " of " + from)
 			}
 			return true
 		})
@@ -299,8 +321,8 @@ func mentionsNode(fn *ast.FuncDecl) (found bool) {
 	return found
 }
 
-// C38. The word that lets steps in is asked under the lock of the door, and without it there are none,
-// also not those of before.
+// C38. The word that lets steps in is asked under the lock of the door, and without it the door keeps those that
+// it had: they can be the ones of an install that came in meanwhile.
 func TestDoorAsksBeforeItGetsSteps(t *testing.T) {
 	_, d, door := behindDoor(t, noEmergency)
 	ask, why := requestTo(t, StepGate, launch(nodeA, life1)), errors.New("an authority is installed")
@@ -313,10 +335,10 @@ func TestDoorAsksBeforeItGetsSteps(t *testing.T) {
 		}
 		return why
 	})
-	if !errors.Is(err, why) || door.node != nil {
+	if !errors.Is(err, why) || door.node != d.node {
 		t.Fatalf("%v", err)
 	}
-	if _, err := askDoor(t, door, ask); !errors.Is(err, ErrNoSteps) {
+	if _, err := askDoor(t, door, ask); err != nil {
 		t.Fatalf("asked: %v", err)
 	}
 }

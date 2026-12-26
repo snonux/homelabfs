@@ -286,6 +286,55 @@ memory_left() {
 	[ "$above" -gt 0 ] || above=0
 	echo "$((free * page)) $((free * page + above))"
 }
+# vm_processes as vms.sh has it, byte for byte (a test compares them).
+# vm_processes: "NAME PID" of every process on stdin (ps -o pid=,args=) that is a
+# VM or makes one: `vm start|_run|restart|install NAME`, also with vm-bhyve's own
+# options before the verb; a loader or bhyve of NAME; the launch guard that waits
+# for NAME (Go takes -name N, -name=N and both with two dashes).
+# `bhyve: system.pwd` and the like are bhyve's own helpers beside each guest, the
+# names of helperName in internal/vmproc: no VM (Y1).
+vm_processes() {
+    awk '
+        function say(name) {if (name!="") print name, $1}
+        {for (i=2; i<=NF; i++) {
+            word=$i; sub(/^.*\//, "", word)
+            if (word=="vm") {
+                v=i+1; while (v<=NF && $v ~ /^-/) v++
+                if ($v=="startall") {say("startall"); next}
+                if ($v ~ /^(start|_run|restart|install)$/) {
+                    for (k=v+1; k<=NF; k++) if ($k !~ /^-/) say($k)
+                    next
+                }
+            }
+            if (word=="hfs-fence" && $(i+1)=="launch") {
+                for (k=i+2; k<=NF; k++) {
+                    if ($k ~ /^--?name$/) say($(k+1))
+                    if ($k ~ /^--?name=/) {name=$k; sub(/^[^=]*=/, "", name); say(name)}
+                }
+                next
+            }
+            if (word=="bhyve:") {if ($(i+1) !~ /^(system\..*|zygote|casper)$/) say($(i+1)); next}
+            if (word ~ /^bhyve(load)?$/ && (i==2 || $i ~ /^\/usr\/sbin\//)) {say($NF); next}
+        }}'
+}
+# beside_first: refuses beside any VM but hfs-test0, by the three readings of
+# find_beside in vms.sh (Y2 of the review of wk5): the inventory, also a VM that is
+# not the lab's and starts by itself; the kernel's contexts; the processes, for vm
+# list says Stopped until the loader runs. A reading that fails refuses.
+beside_first() {
+	inventory=$(vm list) || refuse 'vm list failed'
+	contexts=$(ls "$P/dev/vmm") || refuse 'no list of vmm contexts'
+	table=$(ps -ax -ww -o pid= -o args=) || refuse 'ps failed'
+	beside=$(printf '%s\n' "$inventory" | awk '
+		NR == 1 {if ($1 != "NAME") printf "(vm list has no header) "; next}
+		!NF || $1 == "hfs-test0" {next}
+		$NF != "Stopped" {printf "%s ", $1; next}
+		$1 !~ /^(rocky|hfs-test[012])$/ {for (i = 2; i < NF; i++) if ($i == "Yes") {printf "%s (starts by itself) ", $1; next}}')
+	[ -z "$beside" ] || refuse "another VM runs or will: $beside"
+	[ "$contexts" = hfs-test0 ] || refuse "vmm contexts: $contexts"
+	beside=$(printf '%s\n' "$table" | vm_processes | awk '$1 != "hfs-test0" {printf "%s (process %s) ", $1, $2}')
+	[ -z "$beside" ] || refuse "another VM runs or starts: $beside"
+}
 # admit_second: vms.sh's rules for one more 2 GiB guest: hfs-test0 and nothing
 # else runs, no other vmm context, swap 0, 6 GiB available. Its own 2 GiB must be
 # free pages: ZFS may give memory back too late, and swap in use keeps Rocky down.
@@ -293,9 +342,7 @@ admit_second() {
 	for other in rocky freebsd hfs-test2; do stopped "$other" || refuse "$other is not stopped"; done
 	match "$(state_of hfs-test0)" '\([0-9]+\)' || refuse 'hfs-test0 does not run'
 	stopped hfs-test1 || refuse 'hfs-test1 is not stopped'
-	vm list | awk 'NR > 1 && $1 != "hfs-test0" && $NF != "Stopped" {exit 1}' || refuse 'another VM runs'
-	contexts=$(ls "$P/dev/vmm") || refuse 'no list of vmm contexts'
-	[ "$contexts" = hfs-test0 ] || refuse "vmm contexts: $contexts"
+	beside_first
 	[ "$(swapinfo -k | awk 'NR > 1 {used += $3} END {print used + 0}')" = 0 ] || refuse 'swap is in use'
 	[ "$(sysrc -f "$LAB/hfs-test1/hfs-test1.conf" -n memory)" = 2G ] || refuse 'hfs-test1: memory is not 2G'
 	left=$(memory_left) || refuse 'memory was not read'
@@ -318,6 +365,7 @@ esac
 start_second() {
 	if [ "$APPLY" = 0 ]; then echo '+ admission as in vms.sh start-guest0, then vm start hfs-test1'; return 0; fi
 	admit_second
+	beside_first # again, last: the admission took its time
 	start_guest hfs-test1
 }
 # stop_one N: vms.sh stop-lab would stop all three, also a guest that somebody else

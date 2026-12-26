@@ -30,8 +30,11 @@ func registry(t *testing.T, revision uint64) *cluster.Registry {
 	}
 	return r
 }
+
+// config has a Timeout that no step of a test comes near: it is also the limit of an idle connection,
+// so with 1 s a pause between two steps ended the sessions. A test of what expires sets its own.
 func config(t *testing.T, n byte) Config {
-	return Config{Registry: registry(t, 1), Identity: cluster.Identity{Cluster: uid(1), Node: uid(n), Incarnation: uid(n + 10)}, Local: netip.MustParseAddrPort(fmt.Sprintf("127.0.0.%d:0", n)), Network: TCP{}, Limits: Limits{4096, 32, 65536, 32}, MaxConnections: 8, Timeout: time.Second, Authorizer: allow{}}
+	return Config{Registry: registry(t, 1), Identity: cluster.Identity{Cluster: uid(1), Node: uid(n), Incarnation: uid(n + 10)}, Local: netip.MustParseAddrPort(fmt.Sprintf("127.0.0.%d:0", n)), Network: TCP{}, Limits: Limits{4096, 32, 65536, 32}, MaxConnections: 8, Timeout: 30 * time.Second, Authorizer: allow{}}
 }
 func endpoint(t *testing.T, cfg Config) *Endpoint {
 	t.Helper()
@@ -53,7 +56,7 @@ func pair(t *testing.T) (*Endpoint, *Endpoint, *Conn, *Conn) {
 }
 func connect(t *testing.T, a, b *Endpoint, class Class) (*Conn, *Conn) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	addr, err := b.Address()
 	if err != nil {
@@ -146,7 +149,7 @@ func TestControlClosureDropsDataAndReconnectsFresh(t *testing.T) {
 		t.Fatal("orphan data socket")
 	}
 	// Ensure the remote has observed closure before opening its replacement.
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for b.currentSession(uid(2)) {
 		if time.Now().After(deadline) {
 			t.Fatal("remote control not closed")

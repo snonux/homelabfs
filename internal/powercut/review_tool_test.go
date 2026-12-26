@@ -3,10 +3,12 @@ package powercut
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -123,9 +125,12 @@ func syncedVersionsLost(t *testing.T, seed uint64) (lost, passed int) {
 	return lost, passed
 }
 
-// heldFor is heldVolume with an interval of its own: it runs a reuse job until a commit stands before its index is written, and
+// heldFor runs a reuse job until a commit stands before its index is written, and
 // returns a copy of the volume as a kill leaves it, with the commands that ran and the
-// one in which that commit had cut.
+// one in which that commit had cut. With a commit held the store takes a few more
+// commands, then one waits for ever at the hard limit: the volume stands still, and only
+// then may it be copied. That is asked of the store. A silence of some seconds says
+// nothing: on a loaded machine a command, or a commit that is not held yet, takes as long.
 func heldFor(t *testing.T, seed uint64, armAt int, interval int64) (j Job, ran, synced int) {
 	t.Helper()
 	j = Job{Name: "reuse", Case: CaseCheckpoint, Kind: KindVolume, Dir: filepath.Join(t.TempDir(), "v"), Seed: seed, Reuse: true,
@@ -140,37 +145,57 @@ func heldFor(t *testing.T, seed uint64, armAt int, interval int64) (j Job, ran, 
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The rule never fires; it counts the waits at the hard limit.
+	waits, err := y.enable(failpoint.StorageHardLimitWait, failpoint.Rule{Action: failpoint.Block, Nth: math.MaxUint64})
+	if err != nil {
+		t.Fatal(err)
+	}
 	c, err := openVolume(t.Context(), j, o)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// With a commit held the store takes a few more commands, then one waits for
-	// ever: the volume stands still.
 	s := j.script()
 	done := make(chan error)
+	var began atomic.Int64   // commands begun
+	var before atomic.Uint64 // the waits before the last of them
 	go runs(done, armAt, arm, func() error {
 		defer y.done()
+		before.Store(waits.Hits())
+		began.Add(1)
 		return c.run(s.Next())
 	})
-	n := 0
-	for ; n < armAt+200; n++ {
+	// held is the command in which the held commit had cut, 0 before one is held.
+	held := func(n int) (at int) {
+		said.mu.Lock()
+		defer said.mu.Unlock()
+		if len(said.all) == 0 {
+			return 0
+		}
+		if _, err := fmt.Sscanf(said.all[0], "S reuse %d", &at); err != nil || at < 1 || at > n+1 {
+			t.Fatalf("%q after %d commands: %v", said.all, n, err)
+		}
+		return at
+	}
+	look := time.NewTicker(5 * time.Millisecond)
+	defer look.Stop()
+	for n, answered := 0, time.Now(); n < armAt+200; {
 		select {
 		case err := <-done:
 			if err != nil {
 				t.Fatal(err)
 			}
+			n, answered = n+1, time.Now()
 			continue
-		case <-time.After(3 * time.Second):
+		case <-look.C:
 		}
-		said.mu.Lock()
-		defer said.mu.Unlock()
-		if len(said.all) == 0 {
-			t.Fatalf("command %d waits, but no commit is held", n+1)
+		// Command n+1 has no answer. It stands if it came to the hard limit while the
+		// commit of an earlier command is held: no other commit can be what it waits for.
+		if synced = held(n); synced > 0 && synced <= n && began.Load() == int64(n)+1 && waits.Hits() > before.Load() {
+			return copied(t, j), n, synced
 		}
-		if _, err := fmt.Sscanf(said.all[0], "S reuse %d", &synced); err != nil || synced < 1 || synced > n+1 {
-			t.Fatalf("%q after %d commands: %v", said.all, n, err)
+		if time.Since(answered) > time.Minute {
+			t.Fatalf("command %d waits for a minute; held commit of command %d, %d waits at the hard limit", n+1, synced, waits.Hits())
 		}
-		return copied(t, j), n, synced
 	}
 	t.Fatal("no commit was held")
 	return j, 0, 0

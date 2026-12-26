@@ -25,12 +25,21 @@ import (
 // Review of cl5, journal-repair-rest c7116983 (REVIEW-cl5.md on cl5-review-1). TestRcl5K<N>_* are
 // findings and red until settled; the others are guards. A is daemon 0, B 1 and C 2.
 
-// rcl5Way runs the command that a refusal prints for the journal, letter for letter, on daemon m.
+// rcl5Way runs the command that a refusal prints for the journal, letter for letter, on daemon m. Since the
+// cure of L2 that command asks first: it must refuse and name the flag that says so, and then it is run with it.
 func (s *catchUpCluster) rcl5Way(m int, journal, said string) (string, error) {
 	s.t.Helper()
 	for line := range strings.Lines(said) {
 		if at := strings.Index(line, "--mark-lost "+journal+" "); at >= 0 {
-			return s.command(m, "journal-repair-tail", strings.Fields(line[at:])...)
+			args := strings.Fields(line[at:])
+			out, err := s.command(m, "journal-repair-tail", args...)
+			if err == nil {
+				s.t.Fatalf("the printed mark did not ask first:\n%s", out)
+			}
+			if !strings.Contains(err.Error(), "--no-longer-a-witness") {
+				return out, err // refused for another reason
+			}
+			return s.command(m, "journal-repair-tail", append(args, "--no-longer-a-witness")...)
 		}
 	}
 	s.t.Fatalf("the refusal prints no way out for %s:\n%s", journal, said)
@@ -39,7 +48,7 @@ func (s *catchUpCluster) rcl5Way(m int, journal, said string) (string, error) {
 
 func (s *catchUpCluster) rcl5Mark(m int, stream record.OriginStream, n int) {
 	s.t.Helper()
-	if out, err := s.command(m, "journal-repair-tail", "--mark-lost", stream.Journal.String(), "--ends-at", fmt.Sprint(n)); err != nil {
+	if out, err := s.command(m, "journal-repair-tail", "--mark-lost", stream.Journal.String(), "--ends-at", fmt.Sprint(n), "--no-longer-a-witness"); err != nil {
 		s.t.Fatalf("%v\n%s", err, out)
 	}
 }
@@ -136,7 +145,7 @@ func TestRcl5K5_TheFrameIsPutBackBehindTheMark(t *testing.T) {
 	young := s.writeEarlier(0, uuidN(207), 5)
 	s.tear(0, young, 6, nextFrame(t, young, 6), 150)
 	planned, said := s.cl5Repair(0, young, 6, false)
-	cl5Refused(t, planned, said, "has no copy of this journal")
+	cl5Refused(t, planned, said, "once noted a loss, a doubt or a mark" /* turned round on 2026-12-25: it said "has no copy of this journal" */)
 	five, err := os.ReadFile(s.framePath(0, "replica-v3", old, 5))
 	if err != nil {
 		t.Fatal(err)
@@ -158,7 +167,7 @@ func TestRcl5K6_AWitnessOfAnOlderBinary(t *testing.T) {
 
 	clean, _ := s.witness(0, stream, 6)
 	var raw []byte
-	if old := os.Getenv("HFS_CL5_OLD"); old != "" {
+	if old, _, _ := strings.Cut(os.Getenv("HFS_CL5_OLD"), ":"); old != "" { // the first, where other tests take a list
 		out, err := exec.Command(old, append([]string{"journal-witness", "--config", configName(s.configs[2]), "--disposable-validation"}, s.ask(stream, 6)...)...).Output()
 		if err != nil {
 			t.Fatalf("%v %s", err, out)
@@ -371,7 +380,7 @@ func TestRcl5TwoShortNodes(t *testing.T) {
 	for _, m := range []int{1, 0, 2} {
 		stream, n := s.cl5Next(m, (m+1)%3)
 		planned, said := s.cl5Repair(m, stream, n, false)
-		cl5Refused(t, planned, said, "A marked disk is no witness for a journal of another node", "There is no way out")
+		cl5Refused(t, planned, said, "once noted a loss, a doubt or a mark", "There is no way out" /* turned round on 2026-12-25: it said "A marked disk is no witness for a journal of another node" */)
 	}
 }
 

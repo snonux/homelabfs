@@ -261,7 +261,7 @@ class Plan(Rig):
         self.assertEqual(self.log()[-1], p.last)
         self.assertIn(RUN, p.last.split())  # the run as a word of its own, as canary_eval.py reads the last line
         self.assertEqual({m for line in self.log() for m in ev.RUN.findall(line)}, {RUN})
-        self.assertFalse((self.e / 'taken.list').exists())  # no daemon ran: nothing to take
+        self.assertEqual(sorted(self.taken()), ['state-after.json', 'state-before.json'])  # the hosts before and after; no daemon ran: nothing else to take
 
     def test_a_cut_staging_of_the_watcher(self):
         p = self.act('prepare', '--apply', kill='stage-canary-watch.sh 1 cut')
@@ -305,7 +305,7 @@ class Watch(Rig):
         self.assertEqual(self.f3(W + '/dataset').read_text().strip(), DS)
         status = json.loads((self.e / 'nfs-status.json').read_text())
         self.assertEqual((status['serving'], status['logical_bytes'], status['binary_sha256']), (True, 67108864, cs.sha(self.bin)))
-        self.assertEqual(sorted(self.taken()), ['nfs-status.json'])
+        self.assertEqual(sorted(self.taken()), ['nfs-status.json', 'state-before.json'])
         self.assertEqual(self.log()[-1], p.last)
         p = self.act('look')
         self.assertEqual((p.returncode, p.last[:16], p.changing), (0, 'RESULT GOOD look', []), p.stdout + p.stderr)
@@ -392,7 +392,7 @@ class Cuts(Rig):
             for mode in ('before', 'after', 'lost', 'hang-after'):
                 with self.subTest(action + ' ' + key + ' ' + mode):
                     self.back('ready')
-                    p = self.act(action, '--apply', kill='%s 1 %s' % (key, mode), CANARY_CALL_S='3')
+                    p = self.act(action, '--apply', kill='%s 1 %s' % (key, mode), CANARY_CALL_S='15')
                     self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)
                     j = self.journal()
                     self.assertTrue(any(l.startswith('intent ') for l in j[-3:]) or j[-1].startswith(('not-known', 'result')), j[-3:])  # the intent is on the disk first
@@ -587,7 +587,7 @@ class Look(Rig):
         self.save('watched')
         nobody = dict(GUARD='nobody: the watcher does not run and no dead-man is seen: end the canary by hand', WATCHER='no')
         self.f3(VOL + '/fail-blind').write_text('')
-        p = self.looks(1, r'^RESULT NOT ENDED look: nobody guards .* fail found no live daemon, which the status does not confirm: no signal was sent .*At once again: \S+ look .* --apply$',
+        p = self.looks(1, r'^RESULT NOT ENDED look: nobody guards .* fail found no live daemon or had no answer about it, and the status does not say that none lives: no signal was sent .*At once again: \S+ look .* --apply$',
                        ['fail'], apply=True, **nobody)
         self.assertEqual((self.journal()[-1], self.f3(VOL + '/failed').exists()), ('result end-volume rc=3', False))
         self.assertNotIn('was ended', p.stdout)
@@ -657,7 +657,7 @@ class Unwatch(Rig):
         steps = [l for l in self.journal() if l.startswith(('intent', 'result'))][-8:]
         self.assertEqual(steps, ['intent watcher-stop', 'result watcher-stop rc=0', 'intent daemon-stop', 'result daemon-stop rc=0',
                                  'intent watcher-finish', 'result watcher-finish rc=0', 'intent take', 'result take rc=0'])
-        self.assertEqual(sorted(self.taken()), ['daemon.log', 'metrics.prom', 'nfs-status.json'])
+        self.assertEqual(sorted(self.taken()), ['daemon.log', 'metrics.prom', 'nfs-status.json', 'state-before.json'])
         minutes = (self.e / 'watcher/minutes.jsonl').read_text()
         self.assertEqual(minutes, self.f3(W + '/minutes.jsonl').read_text())
         self.assertEqual(json.loads(minutes.splitlines()[-1]), {'end': '2026-12-25T11:00:00Z', 'minutes': 1, 'run': RUN})
@@ -668,7 +668,7 @@ class Unwatch(Rig):
         self.assertFalse([n for n in names if '.later-' in n or n.endswith('.new')])
         p = self.act('unwatch', '--apply')  # again: every call is good a second time
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertEqual(sorted(self.taken()), ['daemon.log', 'metrics.prom', 'nfs-status.json'])
+        self.assertEqual(sorted(self.taken()), ['daemon.log', 'metrics.prom', 'nfs-status.json', 'state-before.json'])
         p = self.kept()
         self.assertRegex(self.log()[-1], '^RESULT KEPT cleanup')  # no RESULT PASS: the evidence says so
 
@@ -689,7 +689,7 @@ class Unwatch(Rig):
         self.assertEqual(self.serving(), (False, False))
         self.assertEqual((self.e / 'watcher/ended').read_text(), '2026-12-25T10:30:00Z memory 600 MiB\n')
         self.assertNotIn('"end"', (self.e / 'watcher/minutes.jsonl').read_text())  # no finish: the file stays cut, and the evidence says so
-        self.assertEqual(sorted(self.taken()), ['daemon.log', 'metrics.prom', 'nfs-status.json'])
+        self.assertEqual(sorted(self.taken()), ['daemon.log', 'metrics.prom', 'nfs-status.json', 'state-before.json'])
         self.assertTrue(self.f3(RUNDIR + '/bin/canary-watch.sh').exists())  # kept with the volume
 
     def test_a_file_taken_twice_with_other_bytes(self):
@@ -726,7 +726,7 @@ class Static(unittest.TestCase):
     # A file that is sourced later sets a name of a file it sources: its value there is gone for every function
     # of the earlier file too (review 7 of tk5, V1: LOOK_S, the pause of look, was guestgate.sh's limit of status,
     # heartbeat and fail). Each such name is here with its reason; any other is red.
-    CHAIN = {'canary': ('canary-window.sh', 'canary-steps.sh', 'canary-watchsteps.sh'), 'guestgate.sh': ('guestgate.sh',),
+    CHAIN = {'canary': ('canary-window.sh', 'canary-steps.sh', 'canary-watchsteps.sh', 'canary-failsteps.sh'), 'guestgate.sh': ('guestgate.sh',),
              'nfs7-window.sh': ('nfs7-window.sh',), 'fence-owed.sh': ('fence-owed.sh',)}
     SOURCES = (('canary', 'guestgate.sh'), ('canary', 'nfs7-window.sh'), ('canary', 'fence-owed.sh'), ('guestgate.sh', 'nfs7-window.sh'),
                ('guestgate.sh', 'fence-owed.sh'), ('nfs7-window.sh', 'fence-owed.sh'))
@@ -778,12 +778,16 @@ class Static(unittest.TestCase):
         self.assertNotRegex(self.TOOL.read_text(), r'(?m)^\s*LOOK_S=')
 
     def test_the_parts_of_the_canary_do_not_set_each_others_settings(self):
-        """canary-steps.sh and canary-watchsteps.sh are read after canary-window.sh's settings, and one after the other."""
-        w, s, ws_ = (self.names((f,), True) for f in self.CHAIN['canary'])
+        """canary-steps.sh, canary-watchsteps.sh and canary-failsteps.sh are read after canary-window.sh's settings, and one after the other."""
+        w, s, ws_, fs = (self.names((f,), True) for f in self.CHAIN['canary'])
         later = self.names(('canary-steps.sh', 'canary-watchsteps.sh'), False)
         self.assertEqual(later & w, {'D'})  # the folder of one action's reads: reads_dir sets it, the steps use it
         self.assertEqual(self.names(('canary-watchsteps.sh',), False) & s, {'STEPS'})  # the folder of one action's steps
         self.assertEqual(ws_ & (w | s), set())
+        # canary-failsteps.sh: its folder, the call that is not known with its reason, Rocky's lines for the removal, and BACK,
+        # which canary_lock reads; it adds its tools to the list.
+        self.assertEqual(self.names(('canary-failsteps.sh',), False) & (w | s | ws_), {'STEPS', 'NOT_KNOWN', 'RD_WHY', 'CLIENT_LINES', 'BACK', 'TOOLS'})
+        self.assertEqual(fs & (w | s | ws_), set())
 
     def test_functions_are_short(self):
         text = self.TOOL.read_text()

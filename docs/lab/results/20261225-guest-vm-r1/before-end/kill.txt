@@ -1,0 +1,2 @@
++ as_daemon kill -KILL 77183
+OK killed 77183

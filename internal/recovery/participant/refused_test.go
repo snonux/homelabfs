@@ -74,7 +74,7 @@ func refusedAs(t *testing.T, r Request, err error, name string) record.StepRefus
 		err = shown.error // as if this asker had not been shown
 	}
 	ask := askOf(r)
-	body, ok := Refused{Err: &shownError{err}, Waiting: 1500 * time.Millisecond}.Reply(ask)
+	body, ok := Refused{Err: &shownError{error: err}, Waiting: 1500 * time.Millisecond}.Reply(ask)
 	if !ok || body.Name() != name {
 		t.Fatalf("%s (%v), want %s, for: %v", body.Name(), ok, name, err)
 	}
@@ -156,7 +156,7 @@ func TestRefusedFromTheRealError(t *testing.T) {
 		_, d := fresh(t)
 		r := requestTo(t, StepGate, launch(nodeB, life1))
 		_, err := d.node.Handle(t.Context(), r)
-		for _, err := range []error{err, &shownError{err}} {
+		for _, err := range []error{err, &shownError{error: err}} {
 			if body, ok := (Refused{Err: err}).Reply(askOf(r)); ok || !reflect.DeepEqual(body, record.StepRefusal{}) {
 				t.Fatalf("a request that no controller sends got %+v", body)
 			}
@@ -468,7 +468,7 @@ func TestRefusedOfManyErrors(t *testing.T) {
 	if got, ok := (Refused{}).Reply(askOf(r)); !ok || got.Name() != "NOT_YET(not-shown)" {
 		t.Fatalf("%+v", got)
 	}
-	if got, _ := (Refused{Err: &shownError{ErrBusy}, Waiting: -time.Hour}).Reply(askOf(r)); got.Waiting != 0 {
+	if got, _ := (Refused{Err: &shownError{error: ErrBusy}, Waiting: -time.Hour}).Reply(askOf(r)); got.Waiting != 0 {
 		t.Fatalf("%+v", got)
 	}
 	for _, other := range []record.StepRefusal{{Verdict: record.StepBusy}, {Verdict: record.StepNever, Reason: 2}, {Verdict: record.StepNotYet, Reason: 1}, {Verdict: record.StepNotYet, Reason: 10}, {Verdict: 9, Reason: 1}} {

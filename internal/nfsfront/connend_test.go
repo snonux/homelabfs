@@ -52,7 +52,9 @@ func stalledEnv(t *testing.T, size int, writeTimeout time.Duration) *endEnv {
 func stalledEnvWith(t *testing.T, size int, set func(*rig)) *endEnv {
 	t.Helper()
 	e := &endEnv{g: &opHold{}, auth: NewAuthority(), cred: fsapi.Cred{UID: uint32(os.Geteuid()), GID: uint32(os.Getegid())}}
-	e.auth.drain = 300 * time.Millisecond
+	// Room for a slow owner, yet less than closeLinger: a Revoke that waits
+	// for a clean close to run out does not report closed in time.
+	e.auth.drain = closeLinger * 3 / 4
 	if err := e.auth.Grant(1); err != nil {
 		t.Fatal(err)
 	}
@@ -84,8 +86,58 @@ func stalledEnvWith(t *testing.T, size int, set func(*rig)) *endEnv {
 			t.Fatal(err)
 		}
 	}
-	time.Sleep(300 * time.Millisecond) // the reply is written as far as it fits
+	e.waitStalled(t)
 	return e
+}
+
+// served returns the server's side of the stalled connection, or nil while it
+// is not bound to the authority.
+func (e *endEnv) served() *served {
+	e.auth.mu.Lock()
+	defer e.auth.mu.Unlock()
+	for c := range e.auth.bound {
+		if c.conn.RemoteAddr().String() == e.conn.LocalAddr().String() {
+			return c
+		}
+	}
+	return nil
+}
+
+// stalled is served for a connection that must still be there.
+func (e *endEnv) stalled(t *testing.T) *served {
+	t.Helper()
+	c := e.served()
+	if c == nil {
+		t.Fatal("the stalled connection has ended already")
+	}
+	return c
+}
+
+// waitStalled waits until the reply is written as far as it fits: the client's
+// receive queue holds a part of it and has not grown for 300 ms, while the rest
+// waits on the server's side. A fixed wait alone took a server that had not
+// answered yet for a full queue, and what it then sent for leaked bytes. A
+// connection that has ended by its own deadline meanwhile sends no more either.
+func (e *endEnv) waitStalled(t *testing.T) {
+	t.Helper()
+	bound, queued, since := false, 0, time.Now()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		n, c := receiveQueue(t, e.conn), e.served()
+		bound = bound || c != nil
+		full := bound && n > 0
+		if c != nil {
+			rest, ok := unsent(c.conn)
+			full = full && ok && rest > 0
+		}
+		if !full || n != queued {
+			queued, since = n, time.Now()
+		} else if time.Since(since) >= 300*time.Millisecond {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the reply does not stall: bound %v, %d bytes in the client's queue", bound, n)
+		}
+	}
 }
 
 // smallRecvDial connects with a 4 KiB receive buffer set before the
@@ -126,7 +178,7 @@ func (a *Authority) attached() int {
 // waitDetached waits until the server has ended the stalled connection.
 func (e *endEnv) waitDetached(t *testing.T, why string) {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); e.auth.attached() > e.base; time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); e.auth.attached() > e.base; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the server did not end the connection:", why)
 		}
@@ -166,11 +218,12 @@ func TestConnEndReadError(t *testing.T) {
 	e.revokeAndCheck(t, queued)
 }
 
-// Path: the reply write passes its write deadline (here 300 ms) on a client
-// that stopped reading; the write fails and the server ends the connection
-// before any Revoke (R7: without the deadline it stays attached).
+// Path: the reply write passes its write deadline (here 2 s: the limit also
+// holds for the client that sets the volume up) on a client that stopped
+// reading; the write fails and the server ends the connection before any
+// Revoke (R7: without the deadline it stays attached).
 func TestConnEndWriteDeadline(t *testing.T) {
-	e := stalledEnv(t, 64<<10, 300*time.Millisecond)
+	e := stalledEnv(t, 64<<10, 2*time.Second)
 	queued := receiveQueue(t, e.conn)
 	e.waitDetached(t, "write deadline")
 	e.revokeAndCheck(t, queued)
@@ -192,7 +245,7 @@ func TestConnEndPipelinedDrop(t *testing.T) {
 	queued := receiveQueue(t, e.conn)
 	revoked := make(chan error, 1)
 	go func() { revoked <- e.auth.Revoke(context.Background()) }()
-	time.Sleep(100 * time.Millisecond)
+	waitAdmissionStopped(e.auth) // else the reply may rightly be sent
 	release()
 	if err := <-revoked; err != nil {
 		t.Fatal(err)

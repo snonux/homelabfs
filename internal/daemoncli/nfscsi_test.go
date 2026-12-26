@@ -588,7 +588,7 @@ func TestCSIKeyAbsentChangesNothing(t *testing.T) {
 		return len(slices.DeleteFunc(slices.Clone(fds), func(s string) bool { return !strings.Contains(s, "socket:") }))
 	}
 	if f := stableFDs(t); len(f) != len(fParts)+1 || sockets(f) != sockets(fParts)+1 {
-		t.Errorf("files %d (sockets %d), want %d (%d): one listener more", len(f), sockets(f), len(fParts)+1, sockets(fParts)+1)
+		t.Errorf("files %d (sockets %d), want %d (%d): one listener more\nnow    %v\nbefore %v", len(f), sockets(f), len(fParts)+1, sockets(fParts)+1, f, fParts)
 	}
 	if _, ok := ready["csi_listen"]; ok || ready["drill_hold"] != true || len(ready) != 9 {
 		t.Errorf("ready line %v", ready)

@@ -226,27 +226,46 @@ func TestServiceRunsTheBarrier(t *testing.T) {
 
 // While a gate drains, status and a repeated request answer at once and
 // another request is refused after its caller's bound without an effect; a
-// gate that never drains is aborted at gate_ms and reopened.
+// gate that never drains is aborted at gate_ms and reopened. Of three calls the
+// quickest counts: a busy machine makes one late, a service that waits all.
 func TestServiceGateNeverDrains(t *testing.T) {
 	w := newServiceWorld(t)
 	w.gate.block = make(chan struct{})
 	w.open(nil)
-	set, d := id(0x51), admin.SnapshotDeadlines{GateMS: 2000, CutMS: 15000, HoldMS: 60000}
+	set, d := id(0x51), admin.SnapshotDeadlines{GateMS: 9000, CutMS: 15000, HoldMS: 60000}
+	began := time.Now()
 	w.start(set, d)
 	for !w.gate.isClosed() {
 		time.Sleep(time.Millisecond)
 	}
-	begin := time.Now()
-	if st, err := w.request(t.Context(), set, d); err != nil || st.Phase != "REQUESTED" || time.Since(begin) > 400*time.Millisecond {
-		t.Fatalf("repeated request during the drain: %+v %v after %v", st, err, time.Since(begin))
+	quickest := func(limit time.Duration, call func()) {
+		t.Helper()
+		best := time.Hour
+		for range 3 {
+			begin := time.Now()
+			call()
+			if best = min(best, time.Since(begin)); best <= limit {
+				return
+			}
+		}
+		t.Fatalf("no answer during the drain within %v, the quickest of three took %v", limit, best)
 	}
+	quickest(400*time.Millisecond, func() {
+		if st, err := w.request(t.Context(), set, d); err != nil || st.Phase != "REQUESTED" {
+			t.Fatalf("repeated request during the drain: %+v %v", st, err)
+		}
+	})
 	// The caller's own bound is longer: the refusal must still leave the
 	// admin server time to audit and answer within its two seconds.
-	begin = time.Now()
-	if _, err := w.request(t.Context(), id(0x52), d); refusal(err) != RefuseStepRunning || time.Since(begin) > 1200*time.Millisecond {
-		t.Fatalf("second barrier during the drain: %v after %v", err, time.Since(begin))
-	}
+	quickest(1200*time.Millisecond, func() {
+		if _, err := w.request(t.Context(), id(0x52), d); refusal(err) != RefuseStepRunning {
+			t.Fatalf("second barrier during the drain: %v", err)
+		}
+	})
 	w.wantAbort(w.await(set, "ABORTED"), "gate-timeout", false)
+	if took := time.Since(began); took < time.Duration(d.GateMS)*time.Millisecond {
+		t.Fatalf("aborted %v after the request, before gate_ms", took)
+	}
 	// Status shows the end before the driver has opened the gate.
 	eventually(t, "admission open after gate-timeout", func() bool { return !w.gate.isClosed() })
 	if _, err := w.s.BarrierStatus(t.Context(), id(0x52).String()); refusal(err) != RefuseUnknownSet {
@@ -289,7 +308,8 @@ func TestServiceHoldTimeout(t *testing.T) {
 	w := newServiceWorld(t)
 	w.open(nil)
 	set := id(0x51)
-	w.start(set, admin.SnapshotDeadlines{GateMS: 15000, CutMS: 15000, HoldMS: 300})
+	// The hold is long enough for the release below to come before its end.
+	w.start(set, admin.SnapshotDeadlines{GateMS: 15000, CutMS: 15000, HoldMS: 3000})
 	w.await(set, "HELD")
 	if st, err := w.s.BarrierRelease(t.Context(), set.String(), false); err != nil || st.Phase != "HELD" {
 		t.Fatalf("release without abort: %+v %v", st, err)

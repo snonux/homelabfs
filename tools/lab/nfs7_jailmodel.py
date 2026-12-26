@@ -344,12 +344,24 @@ def nc(s, name, a):
     sys.exit(1)
 
 
+def listens():
+    """The played daemon writes its PID to `port` and takes the file away at its end. After a SIGKILL it cannot, but a
+    kernel frees the port with the process; the file that stayed was taken for a listener for ever (dead-man, hung)."""
+    try:
+        with open(FAKE + '/port') as f:
+            pid = f.read().strip()
+        with open('/proc/%s/stat' % pid) as f:
+            return f.read().rpartition(')')[2].split()[0] != 'Z'
+    except OSError:
+        return False
+
+
 def netstat(s, a):
     if a[:1] != ['-j'] or a[1] not in s['jails'] or fault('netstat-j'):
         die('netstat: jail not found')
     print('Active Internet connections (including servers)')
     print('Proto Recv-Q Send-Q Local Address          Foreign Address        (state)')
-    if os.path.exists(FAKE + '/port'):
+    if listens():
         print('tcp4       0      0 172.31.254.1.32049     *.*                    LISTEN     ')
 
 

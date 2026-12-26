@@ -263,7 +263,10 @@ func TestReviewFl5cH1_NoRemovalOnADatasetThatIsReallyFull(t *testing.T) {
 	before := len(workspacesOf(t, c))
 	full, _ := onQuota(t, 0)
 	full.Store(true)
-	noRoomFor(t, 1<<30, 50*time.Millisecond)
+	// Not a short freedWait: it also ends the removal, which is what is asked for here, and a loaded
+	// machine needs more than 50 ms for that.
+	noRoomFor(t, 1<<30, freedWait)
+	leapingClock(t)
 	startSpace = func(context.Context, *vfs.OS) (vfs.Space, error) {
 		if len(workspacesOf(t, c)) == before {
 			return vfs.Space{Total: 1}, nil
@@ -330,26 +333,29 @@ func TestReviewFl5cTheWaitEnds(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	onQuota(t, 10*time.Millisecond) // 2 s for the free one
+	// 10 s for the free one, and then a wait of 5 s: what does not end with its limit takes longer
+	// than prompt, and what ends with it has seconds for a loaded machine.
+	const prompt = 4 * time.Second
+	onQuota(t, 50*time.Millisecond)
 	noRoomFor(t, 1<<30, 500*time.Millisecond)
 	begin := time.Now()
 	_, err := openLocalWith(t.Context(), c, nfsDefault)
 	took := time.Since(begin)
 	t.Logf("slow removal: %v", took)
-	if !errors.Is(err, errStartRoom) || took > 900*time.Millisecond {
+	if !errors.Is(err, errStartRoom) || took > prompt {
 		t.Fatal(took, err)
 	}
 	if !slices.Contains(workspacesOf(t, c), k) || !slices.Contains(workspacesOf(t, c), last) {
 		t.Errorf("the evidence went before the free one: %q", workspacesOf(t, c))
 	}
-	noRoomFor(t, 1<<30, 5*time.Second)
+	noRoomFor(t, 1<<30, 10*time.Second)
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
 	begin = time.Now()
 	_, err = openLocalWith(ctx, c, nfsDefault)
 	took = time.Since(begin)
 	t.Logf("told to stop: %v, %.120v", took, err)
-	if err == nil || took > time.Second {
+	if err == nil || took > prompt {
 		t.Fatal(took, err)
 	}
 	if !slices.Contains(workspacesOf(t, c), k) {

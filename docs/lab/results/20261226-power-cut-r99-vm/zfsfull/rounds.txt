@@ -1,0 +1,6 @@
+undone-1 acknowledged 48 boot_before 2138075 Sat_Dec_26_00:46:39_2026 boot_after 2186468 Sat_Dec_26_00:57:56_2026 exit 0
+failed-1 acknowledged 48 boot_before 2186468 Sat_Dec_26_00:57:56_2026 boot_after 2187095 Sat_Dec_26_00:58:16_2026 exit 1 half a frame, every acknowledged record in front of it
+undone-2 acknowledged 48 boot_before 2187095 Sat_Dec_26_00:58:16_2026 boot_after 2187784 Sat_Dec_26_00:58:40_2026 exit 0
+failed-2 acknowledged 48 boot_before 2187784 Sat_Dec_26_00:58:40_2026 boot_after 2188730 Sat_Dec_26_00:58:58_2026 exit 1 half a frame, every acknowledged record in front of it
+undone-3 acknowledged 48 boot_before 2188730 Sat_Dec_26_00:58:58_2026 boot_after 2189888 Sat_Dec_26_00:59:21_2026 exit 0
+failed-3 acknowledged 48 boot_before 2189888 Sat_Dec_26_00:59:21_2026 boot_after 2190270 Sat_Dec_26_00:59:40_2026 exit 1 half a frame, every acknowledged record in front of it

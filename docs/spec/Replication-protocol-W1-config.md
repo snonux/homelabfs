@@ -73,7 +73,7 @@ feature deferred):
 
 With `all_origin_takeover` (off by default) a node that may not install its authority runs
 on: it installs nothing, serves nothing and offers no normal session, and `replication-lag` has
-`not_installed`. Without the key a start whose promise floor closed the authority fails.
+`not_installed`; one that has it and may not act under it any more has [`stopped`](Takeover/15-the-status-of-a-takeover.md#a-stopped-node-that-serves). Without the key a start whose promise floor closed the authority fails.
 A stored answer to a takeover step holds a node **without the key too**: it runs on unready, and the
 log says why.
 - **`reason`**, the same from `since` on: `NO_AUTHORITY` (no file), `AUTHORITY_FILE` (not

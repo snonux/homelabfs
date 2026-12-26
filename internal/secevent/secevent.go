@@ -49,6 +49,8 @@ const (
 	HostAPIViewRefused
 	// HostAPIOperationRefused: an unknown operation, or one this host refuses.
 	HostAPIOperationRefused
+	// TakeoverAskRefused: a takeover session carried what no controller sends, and was ended.
+	TakeoverAskRefused
 	reasonEnd
 )
 
@@ -65,6 +67,7 @@ var reasonNames = [...]string{
 	HostAPIRequestExpired:       "hostapi-request-expired",
 	HostAPIViewRefused:          "hostapi-view-refused",
 	HostAPIOperationRefused:     "hostapi-operation-refused",
+	TakeoverAskRefused:          "takeover-ask-refused",
 }
 
 // Valid reports whether r is a defined reason.

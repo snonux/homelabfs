@@ -451,27 +451,45 @@ func repairTail(ctx context.Context, dir string) error {
 	return err
 }
 
+// checkDaemon fills in what verifyVolume's check does. The volume is the daemon's, so how
+// its two starts took the kept store is read from what each of them logged.
 func (r *Result) checkDaemon(j Job) error {
+	r.Reused, r.Fallback, r.Block, r.Unverified, r.Unmeasured = false, "", nil, 0, ""
 	first, err := firstFrame(daemonVolume(j.Dir))
 	if err != nil {
 		return err
 	}
 	if first <= 1 {
-		r.Unmeasured = neverTrimmed
+		r.unmeasured(neverTrimmed)
 	}
+	from, sized := logEnd(j.Dir)
+	want, err := r.recovered(j)
+	r.took(startSaid(j.Dir, from, sized))
+	if err != nil || r.Outcome != OutcomeOK {
+		return err
+	}
+	from, sized = logEnd(j.Dir)
+	err = startedAgain(j, want)
+	r.tookAgain(startSaid(j.Dir, from, sized))
+	return err
+}
+
+// recovered starts the daemon on what the cut left, finds the volume's state, runs further
+// commands and stops it. It returns what the volume has to hold then.
+func (r *Result) recovered(j Job) (map[string][]byte, error) {
 	d, err := serveDaemon(j.Dir, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	got, err := d.client.snapshot()
 	if err != nil {
 		d.kill()
-		return err
+		return nil, err
 	}
 	r.At, r.Outcome, r.Error = FindState(j.script(), r.Logged, got)
 	if r.Outcome != OutcomeOK {
 		_ = d.stop()
-		return nil
+		return nil, nil
 	}
 	s := j.script()
 	for range r.At {
@@ -480,19 +498,146 @@ func (r *Result) checkDaemon(j Job) error {
 	for i := range after {
 		if err := d.client.run(s.Next()); err != nil {
 			d.kill()
-			return fmt.Errorf("command %d after the recovery: %w", i+1, err)
+			return nil, fmt.Errorf("command %d after the recovery: %w", i+1, err)
 		}
 	}
 	if err := d.stop(); err != nil {
-		return fmt.Errorf("stop after the recovery: %w", err)
+		return nil, fmt.Errorf("stop after the recovery: %w", err)
 	}
-	if d, err = serveDaemon(j.Dir, nil); err != nil {
+	return s.Model(), nil
+}
+
+// startedAgain starts the recovered and cleanly stopped volume once more.
+func startedAgain(j Job, want map[string][]byte) error {
+	d, err := serveDaemon(j.Dir, nil)
+	if err != nil {
 		return fmt.Errorf("second start: %w", err)
 	}
-	if got, err = d.client.snapshot(); err == nil {
-		if x := diff(got, s.Model()); x != "" {
+	got, err := d.client.snapshot()
+	if err == nil {
+		if x := diff(got, want); x != "" {
 			err = fmt.Errorf("second start: %s", x)
 		}
 	}
 	return errors.Join(err, d.stop())
+}
+
+// startLine is what the daemon logs once per start about its kept store
+// (Service.logStart in internal/fsservice/reuse.go), whole, behind the time of Go's log. A
+// line of another form is not read: it says nothing then.
+var startLine = regexp.MustCompile(`^(?:\d{4}/\d\d/\d\d \d\d:\d\d:\d\d )?fsservice: start: reuse reused=(true|false) refused=("(?:[^"\\]|\\.)*") ` +
+	`fallbacks=\d+ redo_unverified=(\d+) last_redo_unverified=\d+ records=\[.*\]$`)
+
+const (
+	// maxStartLog is far more than one start and a few commands log.
+	maxStartLog = 16 << 20
+	// silentStart: the volume is no sample then, and a finding (daemonSilent).
+	silentStart = "unmeasured: the daemon's log does not say how it took the kept store"
+	// notReused goes into Fallback, which has no harmless reason of these words. The volume
+	// had served before its cut, so it had a store to keep.
+	notReused = "the start did not reuse the store and did not say why"
+	// unseenBlock: the log names the block of a refusal, not what stood in it.
+	unseenBlock = "the daemon's log does not say what stood in it"
+)
+
+// storeTaken is what one start said about its kept store.
+type storeTaken struct {
+	reused     bool
+	refused    string
+	unverified uint64
+}
+
+// fallback is why the start did not reuse its store ("" if it did).
+func (s storeTaken) fallback() string {
+	if s.refused == "" && !s.reused {
+		return notReused
+	}
+	return s.refused
+}
+
+// logEnd is where the log of the next start begins: the writer's starts from before the cut
+// are in the same file.
+func logEnd(dir string) (int64, error) {
+	info, err := os.Stat(filepath.Join(dir, "daemon.log"))
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return info.Size(), nil
+}
+
+// startSaid reads what the one start said whose log begins at from; sized is the error of
+// logEnd. The daemon must have ended: until then its last lines may be on their way.
+func startSaid(dir string, from int64, sized error) (storeTaken, error) {
+	if sized != nil {
+		return storeTaken{}, sized
+	}
+	f, err := os.Open(filepath.Join(dir, "daemon.log"))
+	if err != nil {
+		return storeTaken{}, err
+	}
+	defer func() { _ = f.Close() }()
+	raw, err := io.ReadAll(io.NewSectionReader(f, from, maxStartLog+1))
+	if err != nil {
+		return storeTaken{}, err
+	}
+	if len(raw) > maxStartLog {
+		return storeTaken{}, fmt.Errorf("more than %d bytes", maxStartLog)
+	}
+	return parseStart(string(raw))
+}
+
+// parseStart finds the one start line. None, two, or one with a number that is none is an
+// error.
+func parseStart(log string) (s storeTaken, err error) {
+	var found [][]string
+	for line := range strings.Lines(log) {
+		if m := startLine.FindStringSubmatch(strings.TrimSuffix(line, "\n")); m != nil {
+			found = append(found, m)
+		}
+	}
+	if len(found) != 1 {
+		return s, fmt.Errorf("%d start lines", len(found))
+	}
+	s.reused = found[0][1] == "true"
+	if s.refused, err = strconv.Unquote(found[0][2]); err != nil {
+		return storeTaken{}, fmt.Errorf("its reason: %w", err)
+	}
+	if s.unverified, err = strconv.ParseUint(found[0][3], 10, 64); err != nil {
+		return storeTaken{}, err
+	}
+	return s, nil
+}
+
+// unmeasured adds a reason why the volume is no sample.
+func (r *Result) unmeasured(why string) {
+	r.Unmeasured = strings.TrimPrefix(r.Unmeasured+"; "+why, "; ")
+}
+
+// took notes how the first start after the cut took the store. A block that it refused is
+// named but not looked at: that would open the volume's store beside the daemon. So
+// Block says that it is not decided, which excuses nothing.
+func (r *Result) took(s storeTaken, err error) {
+	if err != nil {
+		r.unmeasured(fmt.Sprintf("%s: %v", silentStart, err))
+		return
+	}
+	r.Reused, r.Fallback, r.Unverified = s.reused, s.fallback(), s.unverified
+	// Without a workspace examine reads the numbers of the reason and no file.
+	if r.Block = examine(Job{}, "", s.refused, false); r.Block != nil {
+		r.Block.Error = unseenBlock
+	}
+}
+
+// tookAgain notes the start after the clean stop, as again does: nothing excuses a rebuild.
+func (r *Result) tookAgain(s storeTaken, err error) {
+	if err != nil {
+		r.unmeasured(fmt.Sprintf("after a clean stop: %s: %v", silentStart, err))
+		return
+	}
+	if why := s.fallback(); why != "" {
+		r.Fallback = strings.TrimPrefix(r.Fallback+"; after a clean stop: "+why, "; ")
+	}
 }

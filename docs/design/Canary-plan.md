@@ -85,7 +85,7 @@ as today's tools do. "The way back" can be repeated and works from a half-done s
 |---|---|
 | Done | R, on the canary's own volume, at most 15 min: `nfs7-client.py` `basic`, `rename`, `locks`, `mmap`; `guestgate-client.py` `ids`, `sqlite-paced`, `sqlite-check`; then a clean stop and start of the daemon on f3 and all data read again with O_DIRECT |
 | Exists | Every workload, used in r8 and r9. The [Stage 2 adapter](../Live-smoke-runner.md) is **not** usable here, see below |
-| Missing | Its call from the driver (CN5) and its place in the evidence (CN6). The fixed list with its budget and its verdict are `tools/lab/canary_smoke.py` (CN4, built) |
+| Missing | A run on a real host. Built, off the lab: `canary-window.sh smoke` ([part 8](Canary-plan/08-load.md)); the fixed list with its budget and its verdict are `tools/lab/canary_smoke.py` (CN4) |
 | Good | Every workload ends with its one RESULT line that passes; what was written is read back with the same hashes after the restart; at most 2,000 history operations used |
 | Stops it | Any failed workload: no watching begins. A workload over its time: the watchdog ends the volume (SIGUSR1), I/O gets an error and Rocky can unmount |
 | Way back | Unmount, stop the daemon, keep the volume, cleanup of the rest, a new run name |
@@ -102,7 +102,7 @@ f3 there. These are gaps of `cw3` (A4 to A6), and of its use on f3; this plan do
 |---|---|
 | Done | R: a paced workload in a systemd unit with a time limit. Every 5 min it appends to a ledger file, writes a file of 4 KiB to a new name, fsyncs, renames it, removes the oldest, and reads one older file back with O_DIRECT. It notes each acknowledged write in a log **outside** the volume. f3: a watcher in the background looks every 10 s and records every minute |
 | Exists | `nfs7-serve.sh heartbeat` and `deadman`: with no heartbeat for 120 s f3 itself fails the volume. `homelabfs health`, `metrics --textfile`, `nfs-status`, `status` (memory, swap) |
-| Missing | The unit and its start (CN5). The paced workload is `tools/lab/canary-client.py` (CN4, built). The watcher is `tools/lab/canary-watch.sh` ([CN7, built](Canary-plan/06-watcher.md)); the driver starts it with the daemon, looks at both and ends both ([part 4](Canary-plan/04-driver.md#the-daemon-and-its-watcher), off the lab only) |
+| Missing | A run on a real host. Built, off the lab: the unit, its start and its end, `canary-window.sh load` and `unload` ([part 8](Canary-plan/08-load.md)). The paced workload is `tools/lab/canary-client.py` (CN4, built). The watcher is `tools/lab/canary-watch.sh` ([CN7, built](Canary-plan/06-watcher.md)); the driver starts it with the daemon, looks at both and ends both ([part 4](Canary-plan/04-driver.md#the-daemon-and-its-watcher), off the lab only) |
 | Good | No ledger entry missing or changed; memory under 512 MiB and not rising from hour to hour after the first; f3's swap under 75%; history under 80%; the longest wait of one operation under 60 s outside planned failures; no line in the guest's log that the server does not respond |
 | Stops it | A limit below. The watcher then stops giving the heartbeat, or ends the volume at once |
 | Way back | As in step 2. The driver on the workstation can come back at any time and read `status` |
@@ -138,8 +138,8 @@ watching between two. The first one that fails ends the canary; the others are n
 | | F1: daemon killed | F2: network gone | F3: client host restarted |
 |---|---|---|---|
 | Done | f3: `kill9` of the run's daemon, then `start` | f3: the host end of the run's own epair is taken down for 60 s, then up | R: workload stopped, unmount, `pin-check`. f3: daemon stopped cleanly, `release` (ends the dead-man), `vms.sh stop-rocky`, `start-rocky`. R: `prep-net` again. f3: `start`. R: mount |
-| Exists | `guestgate-f3.sh` `kill9`, passed in G3, G8 and G9 | Nothing: no tool in `tools/lab` cuts a link | `vms.sh`; the driver's 13 GiB admission; `boot-check` |
-| Missing | Its call from the canary driver (CN8) | The step, with the way back armed on f3 **before** the cut (CN8) | The order as one step (CN8). `prep-net` keeps nothing over a boot, and a second one in the same run was not tried |
+| Exists | `guestgate-f3.sh` `kill9`, passed in G3, G8 and G9 | `canary-fail.sh` (CN8) | `vms.sh`; the driver's 13 GiB admission; `boot-check` |
+| Built | All three by CN8, off the lab only ([part 7](Canary-plan/07-failures.md)) | The way back is armed on f3 **before** the cut | `prep-net` keeps nothing over a boot, and a second one in the same run was not tried |
 | Good | Exactly one daemon ended with status 137; the open files go on; every acknowledged entry is there; writes again within 2 min | No error in the workload; writes wait and go on within 2 min after the link is up; the daemon did not restart | Rocky is back with the same kernel; the volume mounts; every acknowledged entry is there |
 | Stops it | A second daemon, no ready line in 100 s, a lost entry | The link is not up again after 90 s; an I/O error | `pin-check` is not clear: then Rocky is **not** stopped. Less than 13 GiB: wait, as after power cut r5 |
 | Way back | `start`; else the dead-man answers with refuse-all | The armed step puts the link up without the workstation; else the jail's rollback after the unmount | Rocky's console; `vms.sh start-rocky`. Never by force |
@@ -158,7 +158,7 @@ watching between two. The first one that fails ends the canary; the others are n
 |---|---|
 | Done | R: the workload ends, last full check, unmount, `pin-check`; `nfs7-rocky.sh rollback`. f3: daemon stopped cleanly; logs, metrics and the watcher's record are copied to W **first**; `mark` passed, `nfs7-serve.sh cleanup`; `nfs7-jail.sh rollback`; the dataset is destroyed only if it is the run's own and empty. W: a new read of everything |
 | Exists | All rollbacks, and the order of `guestgate.sh cleanup` |
-| Missing | The dataset's removal is written (CN2), and wants the run directory empty first; cleanup by the canary driver and its comparison with the state before (CN5) |
+| Missing | The dataset's removal is written (CN2), and wants the run directory empty first; a run on a real host. Built, off the lab: cleanup by the driver, its comparison with the state before, and the verdict that lets a served volume go ([part 8](Canary-plan/08-load.md#cleanup-and-the-served-volume)) |
 | Good | No jail, epair, table, connection, mount, pin, process, unit or dataset of the run; the lists of VMs, datasets, listeners and pf rules are as in `check`; `fence-window.sh owed` names no run |
 | Stops it | A mount that is left or cannot be read: nothing on f3 is changed, exit 3. A volume without the mark "passed" is never removed |
 | Way back | Run it again. By hand: [Guest-gate-run](../lab/Guest-gate-run.md#unmount-by-hand) |
@@ -172,7 +172,7 @@ volume, read-only, until a person has looked at it. A new run takes a new name a
 |---|---|
 | Done | W: `docs/lab/results/YYYYMMDD-canary-rN/` with `plan.json` and hashes, the reviewed copies, journal, driver log, state before and after, the outputs of the workloads, the log of acknowledged writes, the watcher's minutes, metrics, daemon logs, `SHA256SUMS`, `README.md` |
 | Exists | The form of the gate's evidence, `guestgate_eval.py` for gate attempts |
-| Missing | The writers of the files (CN5, CN7, CN8). The evaluator, the list of files and their forms are `tools/lab/canary_eval.py` ([CN6, built](Canary-plan/05-evidence.md)) |
+| Missing | A run on a real host. The writers of the files are built (CN5, CN7, CN8), and `canary-window.sh verdict` puts them together ([part 8](Canary-plan/08-load.md#the-evidence)). The evaluator, the list of files and their forms are `tools/lab/canary_eval.py` ([CN6, built](Canary-plan/05-evidence.md)) |
 | Good | `PASS` computed from the files alone: every step has its result, the minutes have no gap over 3 min, every acknowledged write was read back at the end. The same answer on a second machine |
 | Stops it | A missing, cut or changed file, or a gap: `INCONCLUSIVE`, never `PASS`. A lost or changed entry is `FAIL`, whatever else is missing |
 | Way back | Nothing to undo. Binaries (`*.bin`) and anything that looks like a key are not committed |
@@ -183,7 +183,7 @@ volume, read-only, until a person has looked at it. A new run takes a new name a
 |---|---|
 | Chooses the day, and that no other lab run is wanted | Refuse when another run holds or owes the lab |
 | Reviews the tools, `plan.json` and its hash before the run | Run only what the plan names, and compare each script before it is sent |
-| Starts `prepare`, `smoke`, `watch`, `fail`, `cleanup` | Do every step inside them, with time limits; no blind repeat |
+| Starts `prepare`, `smoke`, `watch`, `load`, `fail`, `unload`, `unwatch`, `cleanup`, `verdict` | Do every step inside them, with time limits; no blind repeat |
 | Looks at a failed volume and decides when it may go | Keep it; never remove it |
 | Reads the report and decides on the next canary | Compute the verdict; nobody may change a FAIL to a PASS |
 
@@ -229,10 +229,10 @@ can go side by side.
 | **CN2** Dataset with quota | `canary-dataset.sh` `create`, `verify`, `destroy`, mounted where the jail tool wants its run directory; refuses a dataset it did not make or that a snapshot job covers | Tests with fake commands; a real run in a FreeBSD VM: a full quota gives ENOSPC to the client, and the volume opens again | - | S | no |
 | **CN3** Run kind `canary` (built, `rk5`) | Jail, serve, Rocky and lock tools accept `canary-YYYYMMDD-rN`; `metrics` on in the written configuration; `owed` knows a canary | Their existing tests plus: two runs keep each other out both ways, an unfinished canary is owed, old names give the same bytes as before | - | M | no |
 | **CN4** Smoke list and paced workload | The fixed smoke list; the 5-minute round with ledger, outside log and check | Tests that remove, change and swap an entry and are caught; operations per round measured against a real `nfs-serve` | - | M | no |
-| **CN5** Driver, installation and cleanup (built, `tk5`; `prepare` and `cleanup` not yet run on the lab) | `canary-window.sh` `plan`, `check`, `prepare`, `status`, `cleanup`, with dry runs, on the functions of `guestgate.sh` | Cut off after each step, `cleanup` ends in the state before; every point B1 to B13 refused once | CN2, CN3 | M | no |
+| **CN5** Driver, installation and cleanup (built, `tk5`, [part 8](Canary-plan/08-load.md); only `plan` and `check` ran on the lab) | `canary-window.sh` `plan`, `check`, `prepare`, `status`, `smoke`, `load`, `unload`, `cleanup`, `verdict`, with dry runs, on the functions of `guestgate.sh` | Cut off after each step, `cleanup` ends in the state before; every point B1 to B13 refused once | CN2, CN3 | M | no |
 | **CN6** Evidence and verdict | The evaluator, the list of files, `SHA256SUMS` | Each file missing, cut or changed is INCONCLUSIVE; a lost entry is FAIL; the same result twice | CN4 | S | no |
 | **CN7** Watcher on f3 | The background watcher: checks, limits, minutes, heartbeat with an end time; `watch` in the driver | Watcher killed, stopped (SIGSTOP), daemon hung, end time over: the volume is failed in 130 s each time; the workstation is gone for an hour and nothing ends | CN5 | M | no |
-| **CN8** Planned failures | `fail F1`, `F2`, `F3`; F2 with its way back armed on f3 first | F2 in a FreeBSD VM: the driver is killed during the cut and the link comes back; F3 refuses with a pin, with too little memory, and a second `prep-net` after a boot works | CN5, CN7 | M | no |
+| **CN8** Planned failures ([built](Canary-plan/07-failures.md), not run) | `fail F1`, `F2`, `F3`; F2 with its way back armed on f3 first | F2 in a FreeBSD VM: the driver is killed during the cut and the link comes back; F3 refuses with a pin, with too little memory, and a second `prep-net` after a boot works | CN5, CN7 | M | no |
 | **CN9** Rehearsal | The whole canary, shortened to 1 h, with a FreeBSD VM and a stock Rocky VM off the lab, in the manner of `guestgate-rehearse.sh` | One passed run, and one with a planted lost write that is FAIL; F3's order included | CN1, CN6, CN8 | M | no |
 | **CN10** Run sheet | `docs/lab/Canary-run.md`: commands, last lines, faults, by hand | A reviewer who did not write it follows it on the rehearsal | CN9 | S | no |
 | **CN11** The canary run | The run on f3 and Rocky, its evidence and report | `PASS` from the evaluator, cleanup with nothing left; or a kept volume and a finding | CN10, B1 to B14 | M | **yes** |
@@ -260,6 +260,9 @@ Covered by open tasks, so no new one:
 | [4](Canary-plan/04-driver.md) | CN5, `canary-window.sh`: `plan`, `check` and `status`; how each point B1 to B13 is read; calls that were cut off; `prepare`, `cleanup` and a cut call; the canary that is kept and its end by a person (`kept`); **who removes a canary's keep directories** |
 | [5](Canary-plan/05-evidence.md) | CN6, `canary_eval.py`: what a run's evidence holds, **the form of every file that CN5, CN7 and CN8 write**, and how the verdict is computed |
 | [6](Canary-plan/06-watcher.md) | CN7, `canary-watch.sh`: the looks, the limits, f3's swap and memory, not known, time, who gets the signal, **the calls the driver must make**, what only a real FreeBSD can show |
+| [7](Canary-plan/07-failures.md) | CN8, `fail F1`, `F2`, `F3`: what each step does in order, what it refuses, **the way back from every point**, the workload's names, what only a real host can show |
+| [8](Canary-plan/08-load.md) | CN5, `smoke`, `load`, `unload`, `verdict`: **the whole run in commands**, what each step does and refuses, the way back from every point, the served volume that may go, what only a stock Rocky can show |
+| [9](Canary-plan/09-laptop-pair.md) | 24 hours on the laptop pair, while f3 carries production: what changes, INTERRUPTED, **what stays unproved** |
 
 ## Where older documents disagree
 
@@ -342,6 +345,34 @@ Open points, each with the safest default taken. A review may change them.
 | D68 | `guestgate-f3.sh kill9` (Y1) | SIGKILL only through `send` and its proof |
 | D69 | `alive` (`nfs7-serve.sh`, Z1) | three answers; "no reading" refuses an action and is asked again by the dead-man; without a PID, gone needs an exit status or a free port in a jail that is up |
 | D70 | The start that is written down (Z3) | only from readings of the time since boot at most 1 s apart around `ps`; else nothing is written and the launch's window decides |
+| D71 | The order of the failures (CN8) | F1, F2, F3, each once; the first that is open or did not pass ends them. A free order would need rules for every pair |
+| D72 | The 900 s between two (CN8) | from the later of the record's `ended` and the journal's result, as part 5 has both |
+| D73 | A failure near the watcher's end (CN8) | refused with less than 900 s (F1, F2) or 2,700 s (F3) left: its limit, and time to end the canary |
+| D74 | The last 15 s before a round (CN8, to D45) | not used: 60 to 15 s before; f3 itself refuses a call that comes later |
+| D75 | F2's way back (CN8) | a process on f3 that counts 60 s itself; it and the cut take one directory, so no cut begins without it. No `at` or cron: they are f3's own configuration |
+| D76 | The workload's unit, log and directory (CN8) | the names in part 7; transient, so that nothing of it is left after a boot |
+| D77 | f3's swap in F3 (CN8) | must be 0 before Rocky is stopped and before it is started, as in every window. If f3 always swaps, F3 is refused and the canary is `INCONCLUSIVE`: the rule is not weakened here; CN9 decides |
+| D78 | F3 cut with Rocky down (CN8) | `fail F3 --apply` again only starts Rocky, by the same memory rule; `cleanup` starts no VM. That canary is over |
+| D79 | What gets no record (CN8) | what is not known, and what the host kept from being made. `ok: false` is only for a volume that did not survive |
+| D80 | A VM that is not the lab's on f3 (review of CN8) | no F3 as long as one is configured there, running or stopped: started while Rocky is down it leaves Rocky no way back. F1 and F2 do not ask. If B9 is ever relaxed for such a VM, this is not |
+| D81 | A round that meets the kill of F1 (review of CN8) | "not known", no record: which round is the first after the kill cannot be said, and a later one would come too late for the limit |
+| D82 | Who sets the link down in F2 (review of CN8) | the guard itself, on request, then up again: one process, so no cut comes after its way back ended |
+| D83 | The smoke's restart (CN5) | `stop --pin held --restart` with both mounts kept: a client that lives through a clean restart is what the smoke asks, and the tool starts refuse-all itself if no daemon comes |
+| D84 | Who gives the heartbeat in the smoke (CN5) | the driver, from its own process: the watcher begins with `watch`. A driver that dies leaves the volume to the dead-man after 120 s |
+| D85 | How late `load` may come (CN5) | three paces less 120 s after `watch`: later the evaluator cannot say `PASS`, so the hours are not spent. `watch` itself does not ask for a smoke, but no workload starts without one |
+| D86 | The workload's end without a driver (CN5) | 1,800 s before the watcher's end: room for its last round, systemd's own limits, `unload` and `unwatch` |
+| D87 | A served volume may go (CN5) | only if `canary_eval.py` says `PASS` on the evidence as it would be after this cleanup. Else it stays, and only `kept` ends the run |
+| D88 | The program in the evidence (CN5) | its hash, not its bytes: binaries are not committed |
+| D89 | The kernel's log in the evidence (CN5) | the lines about NFS, hung tasks and the marks, and how many others there were: they can hold addresses |
+| D90 | f3's ZFS cache (the operator, 2026-12-25) | its limit is read, never set: missing, 0 or over 1.5 GiB is "not true" in B10 and for F3. Swap 0 stays |
+| D91 | What the steps know of the hosts (CN5) | one file, `canary-hosts.sh`, copied and hashed by `plan`; a rehearsal replaces that file, no step |
+| D92 | A replication whose target is gone (review 2 of CN8, X3) | no reason to wait: the wait before a stop or start of Rocky is for a running transfer, and `planning-error` has none. It is said each time. W0 still wants the replication `done`, and a `zrepl` that does not answer still stops |
+| D93 | A time by f3's clock that is over its limit (review 2 of CN8, X6) | a failure only after the clocks were compared; one that was set gives "not known". A lost entry or an I/O error needs no clock and stays `ok: false` |
+| D94 | What a call writes on stderr (first trial on the pair) | is no answer: it lies in `NAME.err` beside `NAME.txt` and is named when the call fails. OpenSSH 10 warns there at every call to Rocky, and readers took it for findings. A tool's own `FAIL` and `REFUSED` lines are read from both files |
+| D95 | The hosts' tools (same trial) | `check` asks with `command -v` for every tool that a canary's own steps use (B12), before anything is made. A tool that the answer does not name counts as missing. The driver installs nothing |
+| D96 | The folder `hfs-nfs7-keep` (same trial) | it is every run's: the comparison of `/var/tmp` leaves out its bare name and keeps every name in it. Removing it when empty would take it from a run of another driver that is just making its own |
+| D97 | A printed command (same trial) | begins with `bash` and the full path: the plan's copy is no executable file |
+| D98 | Reading the history's use in the jail (second trial, review A4) | `--textfile` gets the jail's own path, `/use` and `/watcher/metrics`: `/var/tmp/hfs-nfs7-RUN` is a link in there, and the program is right to refuse a path with a link. Its words are kept: in the read's `.err`, and in `watcher.log` once for each new reason. The smoke's way back undoes only what the journal says was begun |
 | D18 | A read error in a round that only reads (CN4) | that lifetime is `unknown`; a later check that reads everything decides anew |
 
 ## Not checked

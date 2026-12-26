@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -66,80 +67,98 @@ func (c *clientWorld) replays(config logicalview.Config, claims []logicalview.Cl
 // writes to files that somebody else takes, from two nodes. A view that does the claims again
 // from the first slot on, and is handed over twice in every slot, has A's files exactly. An
 // object is in them if and only if the claims leave it a name.
+//
+// How many objects end depends on how the two nodes' calls fall together: twelve histories end
+// 25 to 33, and once in some hundred runs only 23. So more histories follow, up to three times
+// as many, until 24 have ended: fewer would ask too little of the ends.
 func TestAttackNamelessHandedOverInEverySlot(t *testing.T) {
-	ended := 0
-	var mu sync.Mutex
-	t.Run("seeds", func(t *testing.T) {
-		for seed := range uint64(12) {
-			t.Run(fmt.Sprint(seed), func(t *testing.T) {
-				t.Parallel()
-				c := newNamesWorld(t, 23000+seed, 200, namelessEnd)
-				w := &claimWorld{clientWorld: c}
-				volume, root := c.authority.Volumes[0].Volume, c.rootOf(roleC)
-				dir, file := c.mkdir(roleC, root, "a"), c.file(roleB, "b")
-				var both sync.WaitGroup
-				for _, i := range []int{roleB, roleC} {
-					both.Go(func() {
-						rng := rand.New(rand.NewPCG(seed, uint64(i)))
-						names, parents, known := []string{"a", "b", "c"}, []fsapi.ObjectID{root, root, dir}, []fsapi.ObjectID{file}
-						for range 22 {
-							p, q, name, other := parents[rng.IntN(3)], parents[rng.IntN(3)], names[rng.IntN(3)], names[rng.IntN(3)]
-							object := known[rng.IntN(len(known))]
-							var command fsapi.Command
-							switch rng.IntN(8) {
-							case 0:
-								command = unlinkOf(p, name)
-							case 1:
-								command = rmdirOf(p, name)
-							case 2, 3:
-								command = c.renameOf(p, name, q, other)
-							case 4:
-								command = fsapi.Command{Operation: fsapi.Mkdir, Parent: p, Name: name, Mode: 0o755}
-							case 5:
-								command = fsapi.Command{Operation: fsapi.LinkOp, Object: object, Destination: p, DestinationMount: volume, NewName: name}
-							case 6:
-								command = fsapi.Command{Operation: fsapi.Create, Parent: p, Name: name, Mode: 0o644, Flags: clientFlags}
-							default:
-								command = fsapi.Command{Operation: fsapi.Write, Object: object, Offset: int64(rng.IntN(9)), Data: []byte(fmt.Sprint(i, name))}
-							}
-							if r := c.callsAs(i, fsapi.Cred{}, command); r.Code == fsapi.OK && command.Operation == fsapi.Create {
-								known = append(known, r.Attr.Object)
-							}
-						}
-					})
-				}
-				both.Wait()
-				c.until("A has nothing open", c.quiescent)
-				c.net.settle()
-				view, slot, err := c.replays(c.begins(true), c.everyClaim(), true)
-				if err != nil {
-					t.Fatalf("slot %d: %v", slot, err)
-				}
-				w.sameAsA(view)
-				m := c.endingModel()
-				named := map[fsapi.ObjectID]bool{root: true}
-				for _, object := range m.names {
-					named[object] = true
-				}
-				image, _ := w.image()
-				for _, o := range image.Objects {
-					if !named[o.Attr.Object] {
-						t.Errorf("an object without a name is there: %+v", o.Attr)
-					}
-					delete(named, o.Attr.Object)
-				}
-				if len(named) > 0 || m.late != 0 {
-					t.Errorf("%d objects with a name are gone, %d changes after an end", len(named), m.late)
-				}
-				mu.Lock()
-				ended += len(m.ended)
-				mu.Unlock()
-			})
-		}
-	})
-	if t.Logf("%d objects ended", ended); ended < 24 {
+	var ended atomic.Int64
+	seeds := func(from, to uint64) {
+		t.Run("seeds", func(t *testing.T) {
+			for seed := from; seed < to; seed++ {
+				t.Run(fmt.Sprint(seed), func(t *testing.T) {
+					t.Parallel()
+					ended.Add(int64(namelessHandedOver(t, seed)))
+				})
+			}
+		})
+	}
+	seeds(0, 12)
+	for from := uint64(12); ended.Load() < 24 && from < 36 && !t.Failed(); from += 4 {
+		seeds(from, from+4)
+	}
+	if t.Logf("%d objects ended", ended.Load()); ended.Load() < 24 {
 		t.Error("too few objects ended")
 	}
+}
+
+// namelessHandedOver is one history of TestAttackNamelessHandedOverInEverySlot. It says how many objects ended.
+func namelessHandedOver(t *testing.T, seed uint64) int {
+	c := newNamesWorld(t, 23000+seed, 200, namelessEnd)
+	w := &claimWorld{clientWorld: c}
+	root := c.rootOf(roleC)
+	dir, file := c.mkdir(roleC, root, "a"), c.file(roleB, "b")
+	c.twoNodesAtWork(seed, dir, file)
+	c.until("A has nothing open", c.quiescent)
+	c.net.settle()
+	view, slot, err := c.replays(c.begins(true), c.everyClaim(), true)
+	if err != nil {
+		t.Fatalf("slot %d: %v", slot, err)
+	}
+	w.sameAsA(view)
+	m := c.endingModel()
+	named := map[fsapi.ObjectID]bool{root: true}
+	for _, object := range m.names {
+		named[object] = true
+	}
+	image, _ := w.image()
+	for _, o := range image.Objects {
+		if !named[o.Attr.Object] {
+			t.Errorf("an object without a name is there: %+v", o.Attr)
+		}
+		delete(named, o.Attr.Object)
+	}
+	if len(named) > 0 || m.late != 0 {
+		t.Errorf("%d objects with a name are gone, %d changes after an end", len(named), m.late)
+	}
+	return len(m.ended)
+}
+
+// twoNodesAtWork lets B and C change names and write, 22 calls each at the same time, and returns when both are through.
+func (c *clientWorld) twoNodesAtWork(seed uint64, dir, file fsapi.ObjectID) {
+	volume, root := c.authority.Volumes[0].Volume, c.rootOf(roleC)
+	var both sync.WaitGroup
+	for _, i := range []int{roleB, roleC} {
+		both.Go(func() {
+			rng := rand.New(rand.NewPCG(seed, uint64(i)))
+			names, parents, known := []string{"a", "b", "c"}, []fsapi.ObjectID{root, root, dir}, []fsapi.ObjectID{file}
+			for range 22 {
+				p, q, name, other := parents[rng.IntN(3)], parents[rng.IntN(3)], names[rng.IntN(3)], names[rng.IntN(3)]
+				object := known[rng.IntN(len(known))]
+				var command fsapi.Command
+				switch rng.IntN(8) {
+				case 0:
+					command = unlinkOf(p, name)
+				case 1:
+					command = rmdirOf(p, name)
+				case 2, 3:
+					command = c.renameOf(p, name, q, other)
+				case 4:
+					command = fsapi.Command{Operation: fsapi.Mkdir, Parent: p, Name: name, Mode: 0o755}
+				case 5:
+					command = fsapi.Command{Operation: fsapi.LinkOp, Object: object, Destination: p, DestinationMount: volume, NewName: name}
+				case 6:
+					command = fsapi.Command{Operation: fsapi.Create, Parent: p, Name: name, Mode: 0o644, Flags: clientFlags}
+				default:
+					command = fsapi.Command{Operation: fsapi.Write, Object: object, Offset: int64(rng.IntN(9)), Data: []byte(fmt.Sprint(i, name))}
+				}
+				if r := c.callsAs(i, fsapi.Cred{}, command); r.Code == fsapi.OK && command.Operation == fsapi.Create {
+					known = append(known, r.Attr.Object)
+				}
+			}
+		})
+	}
+	both.Wait()
 }
 
 // Only a checkpoint and a view's own state say which setting they are of. The claims do not,

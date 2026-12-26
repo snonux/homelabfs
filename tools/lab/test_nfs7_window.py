@@ -328,7 +328,9 @@ class Memory(unittest.TestCase):
         self.assertIn('rc=1', p.stdout)
         self.assertIn('Rocky stays stopped', p.stdout)
         self.assertNotIn('ssh', ''.join(p.calls))
-        self.assertFalse((self.b.t / 'ssh').exists(), 'vms.sh start-rocky must not run')
+        # The one call is the wait for the replication, which only reads and comes before the memory.
+        self.assertEqual([l.rstrip(' :') for l in (self.b.t / 'ssh').read_text().splitlines()], ['ssh doas -n zrepl status --mode dump'],
+                         'vms.sh start-rocky must not run')
 
     def test_rocky_start_calls_vms_after_admission(self):
         (self.b.t / 'low').write_text(snap(sysctl=LOW))

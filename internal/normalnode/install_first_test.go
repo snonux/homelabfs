@@ -61,7 +61,10 @@ func (h *heldNode) promisesOn(n *Node) *hungRoot {
 	if err := n.completeFloor(h.t.Context(), h.auth); err != nil {
 		h.t.Fatal(err)
 	}
-	n.takeover.installed()
+	n.takeover.installed(record.Hash{})
+	n.rightsMu.Lock()
+	n.rights = nil // those of before promise to the store of before
+	n.rightsMu.Unlock()
 	if err := n.knowClosure(h.auth); err != nil {
 		h.t.Fatal(err)
 	}
@@ -169,7 +172,7 @@ func TestAnInstallMeetsAnother(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n.takeover.installed() // so it wants to put its steps behind the door as well
+	n.takeover.installed(record.Hash{}) // so it wants to put its steps behind the door as well
 	if err := h.triedAtOnce(n); !errors.Is(err, participant.ErrOtherInstall) || errors.Is(err, participant.ErrAsked) {
 		t.Fatal(err)
 	}
@@ -237,5 +240,34 @@ func TestAnI3TakesItsMarkBack(t *testing.T) {
 	}
 	if _, err := askDoor(t.Context(), door, ask); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The own try of a node that meets a step only at the door leaves the mark of the own try (C80): an I3 of the
+// same authority that is given up does not take it back, and the node's next try that is refused does.
+func TestTheOwnTryHasItsOwnMarkAtTheDoor(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	n := h.promisable()
+	other := h.ask(n, participant.StepGate)
+	other.To.Incarnation = id(99) // refused, so it stops nothing
+	by, err := record.NormalAuthorityHash(h.auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = h.besideTheGate(n, other, func() {
+		if held, err := n.installOrHold(t.Context(), h.auth); !held || !errors.Is(err, participant.ErrAsked) {
+			t.Errorf("beside a step: held %v, %v", held, err)
+		}
+	})
+	n.takeover.door.GiveUp(by)
+	if _, err := askDoor(t.Context(), h.steps(n), other); !errors.Is(err, participant.ErrInstalling) {
+		t.Fatalf("the I3 took the mark back: %v", err)
+	}
+	h.grants.say(errAway)
+	if _, err := n.InstallAuthority(); err == nil || errors.Is(err, participant.ErrAsked) {
+		t.Fatal(err)
+	}
+	if _, err := askDoor(t.Context(), h.steps(n), other); err == nil || errors.Is(err, participant.ErrInstalling) {
+		t.Fatalf("a try without a chance keeps it out: %v", err)
 	}
 }

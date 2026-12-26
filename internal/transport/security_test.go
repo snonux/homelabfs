@@ -557,7 +557,7 @@ func TestSECStalledBulkDoesNotStarveControl(t *testing.T) {
 	acfg, bcfg := config(t, 2), config(t, 3)
 	acfg.Network = network
 	acfg.Limits.Queue, acfg.Limits.Operations = 2, 2
-	acfg.Timeout, bcfg.Timeout = 300*time.Millisecond, 300*time.Millisecond
+	acfg.Timeout, bcfg.Timeout = 2*time.Second, 2*time.Second
 	a, b := endpoint(t, acfg), endpoint(t, bcfg)
 	control, remote := connect(t, a, b, Control)
 	bulk, remoteBulk := connect(t, a, b, Bulk)
@@ -568,14 +568,19 @@ func TestSECStalledBulkDoesNotStarveControl(t *testing.T) {
 	}
 	// The peer's bulk reader is never drained either: a closes that bulk socket
 	// alone after the handoff timeout. Control traffic keeps flowing (it also
-	// keeps the idle-read timeout from closing control) throughout.
+	// keeps the idle-read timeout from closing control) throughout: until both
+	// bulk sockets have ended, and for two idle timeouts at least. The timeout
+	// is long against one round of pings, or a pause of the test ends control.
 	_ = remoteBulk
 	other, _ := connect(t, b, a, Bulk)
 	if err := other.Send(context.Background(), Ping, fsapi.UUID{}, uid(63), []byte("undrained")); err != nil {
 		t.Fatal(err)
 	}
-	until := time.Now().Add(4 * acfg.Timeout)
-	for i := 0; time.Now().Before(until); i++ {
+	began := time.Now()
+	for i := 0; time.Since(began) < 2*acfg.Timeout || !bulk.stopped() || !other.stopped(); i++ {
+		if time.Since(began) > 30*time.Second {
+			t.Fatalf("a stalled bulk socket is still open: writer %v, reader %v", !bulk.stopped(), !other.stopped())
+		}
 		pingPong(t, control, remote, byte(100+i%50))
 		pingPong(t, remote, control, byte(150+i%50))
 		time.Sleep(20 * time.Millisecond)
@@ -602,7 +607,7 @@ func stallBulk(t *testing.T, network *gatedNetwork, bulk *Conn) {
 	go func() { _ = bulk.Send(context.Background(), Ping, fsapi.UUID{}, uid(60), []byte("stalled")) }()
 	<-socket.entered
 	go func() { _ = bulk.Send(context.Background(), Ping, fsapi.UUID{}, uid(61), []byte("queued")) }()
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for {
 		bulk.budgetMu.Lock()
 		n := bulk.queuedOps

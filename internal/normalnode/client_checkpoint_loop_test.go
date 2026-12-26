@@ -364,8 +364,12 @@ func TestClientCheckpointRetryWhileTheRoomIsLow(t *testing.T) {
 	if !p.roomLow() {
 		t.Fatal("the room is not low")
 	}
-	const pause = roomRetry + 2*roomPoll
 	for _, failed := range []bool{true, false} {
+		// After a failed disk only the retry can end the rest in time, however late it comes.
+		pause := roomRetry + 2*roomPoll
+		if failed {
+			pause = time.Hour
+		}
 		p.diskFailed = failed
 		start := time.Now()
 		if !p.rest(t.Context(), pause) {

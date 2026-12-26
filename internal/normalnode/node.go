@@ -26,6 +26,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/transport"
@@ -108,19 +109,26 @@ type Node struct {
 	emergencyBarred func() error         // EmergencyBoot.Barred, or nil without the gate
 	authorizer      transport.Authorizer // what the endpoint was built with
 
-	issuedMu sync.Mutex                        // guards issued
-	issued   map[record.Hash]*sequencer.Issued // A's grants per authority (issuedUnder)
+	issuedMu sync.Mutex                           // guards issued
+	rightsMu sync.Mutex                           // guards rights
+	rights   map[record.Hash][]*fence.Participant // per authority, for the life of this launch (rightsUnder)
+	issued   map[record.Hash]*sequencer.Issued    // A's grants per authority (issuedUnder)
 
 	installMu     sync.Mutex // serializes InstallAuthority
 	authorityFile string
 	journal       segment.Backend // ClientOptions.Journal, or nil: no check for earlier data
 	earlierMu     sync.Mutex      // guards earlier; a transition looks without installMu
 	earlier       earlierFinding
-	askTime       time.Duration // of one ask of a takeover step
-	answered      answeredGates // without Takeover: the answers of an earlier launch with it
-	closed        bool          // guarded by mu
-	closeOnce     sync.Once
-	closeErr      error // written inside closeOnce
+	// phaseLook lets the look for earlier data read the whole disk for phase slots, and
+	// refuse this node's own chain if it holds one (lookAtEarlierData). The key for runs
+	// must set it on every node that has no runs; nothing sets it today, as no daemon can
+	// write a phase slot.
+	phaseLook bool
+	askTime   time.Duration // of one ask of a takeover step
+	answered  answeredGates // without Takeover: the answers of an earlier launch with it
+	closed    bool          // guarded by mu
+	closeOnce sync.Once
+	closeErr  error // written inside closeOnce
 }
 
 // An uncertain closer cannot safely release its local exclusion even if its
@@ -241,6 +249,9 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 	}
 	n.authorityFile = c.AuthorityFile
 	n.answered.controlDir, r.before = controlDir, n.beforeInstall
+	if n.takeover != nil {
+		r.served = n.takeover.door.Served
+	}
 	if err := n.takeJournal(c.Client); err != nil {
 		return err
 	}

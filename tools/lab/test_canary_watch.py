@@ -190,8 +190,11 @@ done'''
 KILL = '''echo "$* $(/bin/cat "$FAKE/clock")" >>"$FAKE/kills"
 [ ! -e "$FAKE/kill-fails" ]'''
 JEXEC = '''[ "$1 $3" = "hfsnfs7 metrics" ] || exit 64
-[ ! -e "$FAKE/metrics-fails" ] || exit 1
-/bin/cp "$FAKE/prom" "$ROOTDIR$7/node.prom"'''
+# The jail's root is the run's directory, and /var/tmp/hfs-nfs7-RUN is a link there: the program refuses it.
+case $7 in /var/tmp/hfs-nfs7-*) echo "path component is not a real directory: ${7%%/watcher*}" >&2; exit 1 ;; esac
+[ ! -e "$FAKE/metrics-fails" ] || { /bin/cat "$FAKE/metrics-fails" >&2; exit 1; }
+/bin/cp "$FAKE/prom" "$ROOTDIR/var/tmp/hfs-nfs7-%s$7/node.prom"'''
+JEXEC = JEXEC.replace('%s$7', RUN + '$7')
 ZFS = '''[ "$1 $2 $3 $4 $5" = "get -Hp -o value used" ] || { echo "zfs $*" >>"$FAKE/forbidden"; exit 64; }
 [ ! -e "$FAKE/zfs-fails" ] || exit 1
 /bin/cat "$FAKE/used"'''
@@ -448,6 +451,30 @@ class WholeRun(Good):
 
 Good.test_the_whole_evidence_passes_with_the_watchers_file = lambda self: self.skipTest('in WholeRun')
 Good.test_the_workstation_is_not_needed = lambda self: self.skipTest('in WholeRun, a look a minute: an hour of looks every 10 s takes half a minute')
+
+
+class MetricsSaid(Played):
+    """Why the history's use is not known stands in the watcher's log: once for each reason, not at every look."""
+
+    def test_the_reason_is_kept(self):
+        self.at(20, 'echo "** a first line" >"$FAKE/metrics-fails"; echo "path component is not a real directory: /x" >>"$FAKE/metrics-fails"')
+        self.at(50, 'echo "metrics of volume v: no answer" >"$FAKE/metrics-fails"')
+        self.at(80, '/bin/rm "$FAKE/metrics-fails"')
+        self.at(100, 'touch "$FAKE/hang-metrics"')
+        self.at(160, '/bin/rm "$FAKE/hang-metrics"')
+        self.at(230, 'echo "metrics of volume v: no answer" >"$FAKE/metrics-fails"')
+        self.watch(250)
+        said = [l.split(' ', 1)[1] for l in self.log().splitlines() if 'homelabfs metrics' in l]
+        self.assertEqual(said, ["the history's use is not known: homelabfs metrics, status %s" % s for s in (
+            '1: ** a first line path component is not a real directory: /x', '1: metrics of volume v: no answer', '124: no word', '1: metrics of volume v: no answer')])
+        self.assertIsNone(self.rows()[-1]['history_operations'])
+
+    def test_a_long_reason_is_cut(self):
+        (self.fake / 'metrics-fails').write_text('x' * 100000 + '\n')
+        self.watch(30)
+        said = [l for l in self.log().splitlines() if 'homelabfs metrics' in l]
+        self.assertEqual(len(said), 1)
+        self.assertLess(len(said[0]), 500)
 
 
 class NotKnown(Played):
@@ -1550,7 +1577,11 @@ class Static(unittest.TestCase):
 
 HOMELABFS = nt.HOMELABFS.replace("refuse = '--refuse-all' in a\n", '''if a[0] == 'metrics':
     if os.path.exists(fake + '/status-mute'): sys.exit(1)
-    open(os.environ.get('JAILROOT', '') + a[a.index('--textfile') + 1] + '/node.prom', 'w').write(
+    at = os.environ.get('JAILROOT', '')
+    for part in a[a.index('--textfile') + 1].strip('/').split('/'):
+        at += '/' + part
+        if os.path.islink(at) or not os.path.isdir(at): sys.exit('path component is not a real directory: ' + at)
+    open(at + '/node.prom', 'w').write(
         'homelabfs_history_use{limit="operations",volume="v"} %d\\n' % int(open(fake + '/history').read()))
     sys.exit(0)
 refuse = '--refuse-all' in a
@@ -1571,8 +1602,11 @@ def alive(pid):
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    with open('/proc/%d/stat' % pid) as f:
-        return f.read().rsplit(')', 1)[1].split()[0] != 'Z'
+    try:
+        with open('/proc/%d/stat' % pid) as f:
+            return f.read().rsplit(')', 1)[1].split()[0] != 'Z'
+    except (FileNotFoundError, ProcessLookupError):  # it ended between the two questions
+        return False
 
 
 class Real(unittest.TestCase):

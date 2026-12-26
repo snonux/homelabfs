@@ -78,13 +78,15 @@ type catchUpTransport struct {
 	reads sync.WaitGroup
 }
 
-// newCatchUpTransport takes the carrier's PROGRESS from here on. It must run
-// before the carrier's first session.
+// newCatchUpTransport takes the carrier's PROGRESS from here on. The carrier
+// may run and have sessions by then; a peer pushes a PROGRESS to this lifetime
+// only after this service opened a bulk connection there (takes).
 func newCatchUpTransport(carrier *SessionCarrier, dialer BulkDialer, ingest ingestFunc, report func(string, record.UUID, error)) *catchUpTransport {
 	t := &catchUpTransport{carrier: carrier, dialer: dialer, ingest: ingest, report: report, table: newProgressTable(),
 		pushed: map[record.UUID]*pushedSession{}, last: map[record.UUID]record.OriginStream{}, served: map[record.UUID]*bulkReader{}, takes: map[record.UUID]record.Launch{}}
 	t.ctx, t.cancel = context.WithCancel(context.Background())
-	carrier.progress = t.table.take
+	take := takeProgress(t.table.take)
+	carrier.progress.Store(&take)
 	return t
 }
 

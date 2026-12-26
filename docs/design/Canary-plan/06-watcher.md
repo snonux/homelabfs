@@ -25,7 +25,7 @@ planned or not.
 | Read | With | Limit of 30 s |
 |---|---|---|
 | alive, PID, lifetime, memory, `nfs-status` | `nfs7-serve.sh status` | yes |
-| history operations | `jexec hfsnfs7 homelabfs metrics --textfile` into `watcher/metrics`, limit `operations` | yes |
+| history operations | `jexec hfsnfs7 homelabfs metrics --textfile /watcher/metrics` (the jail's own path, D98), limit `operations` | yes |
 | dataset used | `zfs get -Hp -o value used DATASET` | yes |
 | f3's swap in use and in all | `swapinfo -k`, all devices added; once a minute | yes |
 | pages swapped out, free, inactive, laundry | `sysctl -n vm.stats.vm.v_swappgsout v_free_count v_inactive_count v_laundry_count hw.pagesize`; once a minute | - |
@@ -263,7 +263,7 @@ without an owner, or a left `lock.break`, is never removed by the tool: it names
 ## The calls the driver must make
 
 The driver makes the calls of `prepare`, of the step `watch`, of `status`, of the clean end and of the copy since
-`tk5-watcher` ([part 4](04-driver.md#the-daemon-and-its-watcher)); F3's two rows wait for CN8. On f3, as the other
+`tk5-watcher` ([part 4](04-driver.md#the-daemon-and-its-watcher)); F3's two rows are in `fail F3` ([part 7](07-failures.md)). On f3, as the other
 staged tools: `doas -n /bin/sh /var/tmp/hfs-nfs7-RUN/bin/canary-watch.sh ACTION --run RUN --name NAME [--apply]`.
 
 | When | Call | Note |

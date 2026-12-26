@@ -1,5 +1,11 @@
 # Cross-volume transactions, part 6: the joining of the one order (r15 slice 4d)
 
+> **What:** how runs of phase slots and ordinary writes join in A's one order, and what B must say
+> first. **When:** before changing B's word, the joining, or the key that turns runs on.
+> **Sections:** 1 B's word; 2 the messages; 3 no word; 4 B does not answer; 5 B is lost; 6 who
+> answers a write that cannot be proved; 7 the joining; 8 the parts, with the key's conditions;
+> 9 not solved here.
+
 Status: text of 2026-12-24, corrected after its review and that of 4d-1 the same day. It fills in 4d of
 [part 5](05-one-order.md), whose words it uses. *Owner* marks what the owner decided; the rest is decided under the
 owner's delegation, and the owner may override.
@@ -143,8 +149,96 @@ owner's delegation, and the owner may override.
      *4d-4d:* each install looks at the whole disk, and A and B begin from what `Recover` proves of the evidence that the caller hands in; all else stays refused. *4d-4e:* the cuts of transactions in `PublishedLog` ([part 7](07-one-order-visible-cuts.md)). *4d-4f:* the conditions of the reviews ([part 7](07-one-order-visible-cuts.md), items 8 to 10). *4d-4g:* B's ordinary role for A's own writes ([part 8](08-one-order-own-writes.md)). *Open:* who asks the service, and who hands in the evidence.
    - *4d-5, the choice of B:* the property of item 1 at each launch, the transition that reads
      it, the operator's command of item 3, and the refusal of a chain with phase slots by a node without the key. Needs 4d-4f.
+     *First step, built, in the library:* the property is `Replication.BuildsOneOrder`, true exactly
+     where the roles would build the order (`RoleConfig.runs`), so every launch of a daemon says no.
+     The transition's choice of the pair (M1) reads it as `NodeStatus.OneOrder`, only with
+     `MaterializeConfig.OneOrder`, which no daemon sets: B is then an eligible launch that has it. A
+     pair of two that have it is taken first (C1 below); if only one has it, it is B, and A is the first
+     of the others. Without the option the choice ends at the second eligible launch and asks no
+     candidate behind it, as before (D2 of the review). If none has it, nobody is chosen (`order-partner-unavailable`), and a recorded pair
+     is verified again against the launch that answers now. Default taken: only B needs the property,
+     as item 1 says; A builds its own order as M in any case. Nothing carries the property from a
+     launch to the transition yet: no daemon runs a transition.
+     *Second step, built: the refusal.* The look for earlier data (`lookAtEarlierData`) names phase
+     slots. Over another authority's chain it read the whole disk already; its refusal now adds
+     `ErrPhaseSlots` with the first such file and slot, by default. Over the node's own chain the
+     look ends at the first frame of that authority, so it sees no phase slot behind it; with
+     `Node.phaseLook` it reads the whole disk and refuses the own chain too
+     (`UNSUPPORTED(phase-slots)`, kept like every finding; nothing is installed, so nothing is
+     written). Defaults taken: `phaseLook` is off, as it costs a read of every frame at each install
+     and no daemon can write a phase slot today; the key (4d-6) must set it on every node without
+     runs, which is one more of its conditions. A frame of the own chain that cannot be decoded is
+     no phase slot to the look, as it is no refusal without it: a power cut leaves such a frame, and
+     the journal's readers decide on it.
+     *Third step, built: the operator's command,* `authority-replace --config FILE --authority SRC
+     --cluster UUID --replaces HASH`, switched off (`authorityReplaceOn`, which only tests set; the
+     key turns it on). It replaces the installed authority file by a successor that the operator
+     hands in (`normalnode.ReplaceAuthorityFile`) and keeps the replaced one beside it. It changes
+     that file and nothing else, offline: the node's next start installs the successor over the
+     disks, or refuses. Defaults taken: the operator states the hash of the authority to replace,
+     and another one in the file is refused; the successor has the same cluster, registry and
+     closure, the next manifest version, no older registry revision, the same volumes each in a
+     later epoch, every node of before, and a B that is another launch than the B of before
+     (another launch of the same node counts: B is a launch) and not on A's node. A file cannot
+     show that the old launches are fenced; that stays with the install's recovery. Why off: a
+     daemon of today refuses every authority over another one's data, so a replaced file would
+     only keep the node from starting. *Open:* nothing in a daemon builds the successor for the
+     operator, and the status of item 3 (`WAITING(order-word)` with the operator's hint) is not
+     at the admin socket.
    - *4d-6, the key:* off by default. It offers bits 2 and 3 and calls `allowRuns`. Not before
-     slice 5 reads a mixed chain and a checkpoint carries phase slots, as part 5 demands.
+     slice 5 reads a mixed chain and a checkpoint carries phase slots, as part 5 demands. And not
+     before the resync of a replica (Checkpoints E5) brings A's checkpoint to B's disk: without it
+     nothing ends B's pin of its copy of A's stream but a takeover, and every B with runs reaches
+     `PIN_FULL` (part 9, item 4, P4). That transfer is a task of its own.
+     Two more from the review of that pin, before the key:
+     *N1:* a launch of B's node that finds its copy of A's stream empty at its first look (a lost
+     disk) notes the end 0 and pins nothing of what it copies afterwards, under the old authority
+     and under the successor; the rule's reason does not hold for a disk that is filled again. Due
+     with the task that lets such a launch take a round.
+     *W1:* `PartnerWait` speaks only from looks at the holder, so it is silent on an A without the
+     client path however long a writer hangs; at a stopped A no look goes through, so it goes on
+     saying that a B with room ends the wait, beside `RestartWait`, which says that only a restart
+     does; and it compares with the constant `slotHolderWait`, not with `ClientOptions.HolderWait`.
+     Nothing in a daemon shows it. Due when the status goes to the admin socket.
+     From the review of 4d-5, before the key sets `MaterializeConfig.OneOrder`:
+     *C1, cured (4d-6, first step):* if two eligible launches build the one order, they are the
+     pair, the first of them A. If only one does, it is B and A is the first of the others; under
+     such an A runs stay off, and over a chain with phase slots it must refuse that chain.
+     *V1, cured (4d-6, first step):* with the option a recorded pair is read again whole: each of
+     A and B must be the launch that answers now and still eligible, and B must build the one
+     order.
+     *D1:* by default a disk with phase slots is taken in silence whenever it holds a frame of the
+     authority that is asked for: A's disk under the old authority and under the successor, and
+     B's disk with a copy of A's journal under the old one. `phaseLook` cures that only in a build
+     that has it and sets it. So the key needs `phaseLook` on in every build that can meet such a
+     disk, and it needs something that a build before it already refuses, for an older build
+     cannot have the look.
+     From the review of 4d-6, with the whole look (`phaseLook`), which the key sets on every node
+     without runs; the look was the default for one commit and went behind its switch again:
+     *K1:* with the whole look every start of a healthy node reads every frame of its journal root
+     twice (the node's own check, then the install's look), where one frame was opened before. A
+     pass is not kept, so a node that is held by something else reads the whole root again at
+     every try of its install, which the dial loop makes each second.
+     *S1:* a stop does not end the look. `InstallAuthority` and `Replication.Install` look with
+     `context.Background()`, the first under the install's lock; only the first look of a start
+     has the start's context. Neither takes a context today, so handing one through changes both
+     and their callers.
+     *U1:* what the look cannot read it does not know, and it does not say so: with every frame of
+     a phase slot cut to half, or a directory unreadable, a disk with phase slots passes as long
+     as one frame names the authority. The look must say what it could not read.
+     Before `authorityReplaceOn` is set outside tests:
+     *R1:* the file's rule takes more than the same closure with another B: a replica less in a
+     volume, another generation or configuration of a volume, a fence less or another lineage,
+     another recovery generation, another A on a third node, A and B changing places, an epoch far
+     ahead.
+     *R2:* a power cut between the two renames leaves the old file and the kept copy. The file
+     loads as the old authority, which is right, but the same command again says that the copy is
+     there already and does nothing until the operator removes it by hand, which nothing tells
+     them. A copy with the same bytes could be taken.
+     *R3:* the command has no lock and does not look whether a daemon runs. Of two operators at
+     once both can be told that their successor is installed, and the second replaces a file that
+     is no longer the one whose hash it named. The install at the next start still decides from
+     the disks.
 9. **Not solved here:** the six points before a key offers bit 2 (who checks the asker of
    Cancel and Status first), and a closure of more than one volume in the daemon, without
    which no rename crosses volumes there.

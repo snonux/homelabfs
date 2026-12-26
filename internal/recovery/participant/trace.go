@@ -114,30 +114,35 @@ func (d *Door) Asked() map[record.UUID]Asked {
 	defer d.asked.Unlock()
 	out := map[record.UUID]Asked{}
 	for id, a := range d.asked.by {
-		if a.running > 0 {
+		if len(a.running) > 0 {
 			a.Refused, a.Since = nil, time.Time{}
+			a.Last = slices.MaxFunc(append(slices.Clone(a.running), a.Last), time.Time.Compare) // they begin in any order
 		}
 		out[id] = a.Asked
 	}
 	return out
 }
 
+// askNote is an attempt that was asked. Last is that of the requests which have ended.
 type askNote struct {
 	Asked
-	running int
+	running []time.Time // when each that runs began
 }
 
-// ask notes a request of the controller. The caller calls done with what became of it.
-func (d *Door) ask(r Request) (done func(error)) {
+// ask notes a request of the controller. The caller calls done with what became of it, and learns since when
+// the attempt has been told the same refusal. A request that no controller sends (ErrInvalid) leaves no
+// trace, as it was neither answered nor refused (C84).
+func (d *Door) ask(r Request) (done func(error) (since time.Time)) {
 	d.asked.Lock()
 	defer d.asked.Unlock()
 	if d.asked.by == nil {
 		d.asked.by = map[record.UUID]askNote{}
 	}
 	a := d.asked.by[r.Key.Attempt]
-	a.Last, a.running = time.Now(), a.running+1
+	began := time.Now()
+	a.running = append(a.running, began)
 	d.asked.by[r.Key.Attempt] = a
-	return func(err error) {
+	return func(err error) time.Time {
 		var refused *record.StepRefusal
 		if err != nil {
 			ask := record.StepAsk{Attempt: r.Key.Attempt, Step: r.Key.Code}
@@ -151,13 +156,25 @@ func (d *Door) ask(r Request) (done func(error)) {
 		d.asked.Lock()
 		defer d.asked.Unlock()
 		a := d.asked.by[r.Key.Attempt]
-		if a.running--; refused == nil {
+		i := slices.Index(a.running, began)
+		a.running = slices.Delete(a.running, i, i+1)
+		if err != nil && refused == nil {
+			if d.asked.by[r.Key.Attempt] = a; len(a.running) == 0 && a.Last.IsZero() {
+				delete(d.asked.by, r.Key.Attempt)
+			}
+			return time.Time{}
+		}
+		if began.After(a.Last) {
+			a.Last = began
+		}
+		if refused == nil {
 			a.Since = time.Time{}
 		} else if a.Refused == nil || a.Refused.Verdict != refused.Verdict || a.Refused.Reason != refused.Reason {
 			a.Since = time.Now()
 		}
 		a.Refused = refused
 		d.asked.by[r.Key.Attempt] = a
+		return a.Since
 	}
 }
 

@@ -64,7 +64,7 @@ func goodCount(j Job) int {
 }
 
 func goodResult(j Job) Result {
-	r := Result{Job: j.Name, Outcome: OutcomeOK, Logged: 500, At: 501, Reused: j.Reuse}
+	r := Result{Job: j.Name, Outcome: OutcomeOK, Logged: 500, At: 501, Reused: j.Reuse || j.Kind == KindDaemon}
 	if j.Fill {
 		r.Journal = &End{"s", 1000, 1000}
 	}

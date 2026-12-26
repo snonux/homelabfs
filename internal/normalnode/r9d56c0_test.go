@@ -116,9 +116,14 @@ func TestR9d56c0FullViewWaitsForThePause(t *testing.T) {
 	})
 	before := p.observed()
 	disk.step.Store(nil)
-	time.Sleep(5 * time.Second)
+	// The try comes roomRetry after the last one and not at the end of the pause, which is at
+	// least the interval. How long the pass then takes is the machine's affair.
+	healed := time.Now()
+	for time.Since(healed) < p.o.Interval*3/4 && p.observed().ProvenCut != last {
+		time.Sleep(10 * time.Millisecond)
+	}
 	after := p.observed()
-	t.Logf("full at %d after %d passes; 5 s after the disk healed: %d passes, proven at %d", last, before.Passes, after.Passes, after.ProvenCut)
+	t.Logf("full at %d after %d passes; %v after the disk healed: %d passes, proven at %d", last, before.Passes, time.Since(healed), after.Passes, after.ProvenCut)
 	if err := p.Close(); err != nil {
 		t.Fatal(err)
 	}

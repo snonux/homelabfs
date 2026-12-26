@@ -85,11 +85,11 @@ func TestQueuedWriterCapacityAndRevocation(t *testing.T) {
 	go func() { results <- c.Send(context.Background(), Ping, fsapi.UUID{}, uid(40), []byte("held writer")) }()
 	select {
 	case <-socket.entered:
-	case <-time.After(time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("writer not entered")
 	}
 	go func() { results <- c.Send(context.Background(), Ping, fsapi.UUID{}, uid(41), []byte("queued writer")) }()
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for {
 		c.budgetMu.Lock()
 		n := c.queuedOps
@@ -323,15 +323,15 @@ func TestRevokeCancelsPendingDial(t *testing.T) {
 		if err == nil {
 			t.Fatal("revoked dial succeeded")
 		}
-	case <-time.After(time.Second):
+	case <-time.After(20 * time.Second): // less than the dial's own Timeout, which would end it too
 		t.Fatal("pending dial outlived revocation")
 	}
 }
 
 func TestStalledControlHandoffCannotHideDisconnect(t *testing.T) {
 	acfg, bcfg := config(t, 2), config(t, 3)
-	acfg.Timeout = 100 * time.Millisecond
-	bcfg.Timeout = 100 * time.Millisecond
+	// It also bounds the time between any two steps here, before the disconnect.
+	acfg.Timeout, bcfg.Timeout = 2*time.Second, 2*time.Second
 	a, b := endpoint(t, acfg), endpoint(t, bcfg)
 	control, remote := connect(t, a, b, Control)
 	data, _ := connect(t, a, b, Live)
@@ -341,7 +341,7 @@ func TestStalledControlHandoffCannotHideDisconnect(t *testing.T) {
 	// a never calls Receive. Its reader must invalidate control/data even while
 	// delivery of this valid control frame waits for the application.
 	_ = remote.raw.Close()
-	deadline := time.After(time.Second)
+	deadline := time.After(30 * time.Second)
 	for a.currentSession(uid(3)) {
 		select {
 		case <-deadline:

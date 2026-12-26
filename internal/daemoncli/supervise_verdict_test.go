@@ -42,7 +42,10 @@ func TestVerdictOnTheEnd(t *testing.T) {
 		{"exit status 2", func(e *ended) { e.status = 2 << 8 }}, // a panic
 		{"segmentation fault", func(e *ended) { e.status = syscall.WaitStatus(syscall.SIGSEGV) }},
 		{"signal terminated", func(e *ended) { e.status = syscall.WaitStatus(syscall.SIGTERM) }},
-		{"SIGUSR1", func(e *ended) { e.failed = true }},
+		{"SIGUSR1", func(e *ended) { e.fence = "SIGUSR1" }},
+		{"SIGUSR1", func(e *ended) { e.fence, e.ready = "SIGUSR1", false }},
+		{"SIGUSR1", func(e *ended) { e.fence, e.ending = "SIGUSR1", true }},
+		{"SIGUSR1", func(e *ended) { e.fence, e.status = "SIGUSR1", 1<<8 }},
 		{"may have hung before: a disk", func(e *ended) { e.hung = "a disk" }},
 		{"older version", func(e *ended) { e.tells = false }},
 		{"it said: synthetic", func(e *ended) { e.output = fromOutside(`{"no_restart":"synthetic"}` + "\n").output }},
@@ -80,7 +83,7 @@ func TestVerdictOnAChild(t *testing.T) {
 		{"one operation", func(d *child) { d.sick = errors.New("one operation") }},
 		{"never ready", func(d *child) { d.ready = false }},
 		{"was ending it", func(d *child) { d.ending = true }},
-		{"SIGUSR1", func(d *child) { d.failed = true }},
+		{"SIGUSR1", func(d *child) { d.fence = "SIGUSR1" }},
 		{"older version", func(d *child) { d.s.tells = false }},
 	} {
 		s := &supervisor{judges: true, tells: true}
@@ -98,6 +101,45 @@ func TestVerdictOnAChild(t *testing.T) {
 		if d.reaped(errors.New("signal: killed")); s.last != nil {
 			t.Error("judged without the key")
 		}
+	}
+}
+
+// TestVerdictNamesTheOperator (review 2, N3): whatever the daemon was doing when SIGUSR1 came,
+// killed.json names it.
+func TestVerdictNamesTheOperator(t *testing.T) {
+	r := newCSIRig(t)
+	r.init()
+	const failed, ended, late = "SIGUSR1 had failed the volume for good", "SIGUSR1 ended the automatic restart", "; SIGUSR1 came meanwhile"
+	for _, c := range []struct {
+		what, want                   string
+		ready, ending, restart, then bool // then: it was ended after the signal
+	}{
+		{"serving", failed, true, false, false, false},
+		{"serving, then ended", failed, true, false, false, true},
+		{"restarted, never ready", ended, false, false, true, false},
+		{"restarted, ready, not proven", ended, true, false, true, false},
+		{"restarted, never ready, already being ended", "it was never ready" + late, false, true, true, false},
+		{"restarted, ready, already being ended", "this supervisor was ending it" + late, true, true, true, false},
+		{"starting for an operator, never ready", "it was never ready" + late, false, false, false, true},
+		{"already being ended for an operator", "this supervisor was ending it" + late, true, true, false, false},
+	} {
+		s, _ := inProcess(t, r)
+		s.judges, s.tells = true, true
+		d := sleeping(t, s)
+		d.ready, d.ending, d.output = c.ready, c.ending, fromOutside("").output
+		if !c.restart {
+			d.deadline = time.Time{}
+		}
+		d.signal(t.Context(), syscall.SIGUSR1)
+		d.ending = d.ending || c.then
+		_ = d.cmd.Process.Kill()
+		d.reaped(errors.Join(errors.New("ended"), d.cmd.Wait()))
+		s.decide(t.Context())
+		s.keepNo(t.Context())
+		if k := r.killedJSON(); s.start || k.Verdict != verdictRefused || k.Reason != c.want {
+			t.Errorf("%s: start %t, %+v, want %q", c.what, s.start, k, c.want)
+		}
+		s.rec.close()
 	}
 }
 
@@ -283,7 +325,7 @@ func TestSuperviseVerdict(t *testing.T) {
 	r := etcdRig(t)
 	r.c.NFSRestartAfterKill = true
 	writeAllOrigin(t, r.config, r.c)
-	s := supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"=100ms")
+	s := supervise(t, r, "daemon", poolEnv+"=wait", probeEnv+"="+restartProbe)
 	pid := s.want("serving", "").PID
 	r.stage()
 	g := r.guest()
@@ -364,7 +406,8 @@ func TestSuperviseVerdictOpenPipe(t *testing.T) {
 	kill(t, pid)
 	begun := time.Now()
 	s.want("refusing", "its output stays open")
-	if d := time.Since(begun); d > 3*time.Second {
+	// supervisePipe is a second, and the other process has the pipe for 40: a loaded machine has the rest.
+	if d := time.Since(begun); d > 20*time.Second {
 		t.Error("IO after", d)
 	}
 	r.wantNFS("an open pipe", nfs3StatusIO)

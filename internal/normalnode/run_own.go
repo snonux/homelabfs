@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -306,4 +307,75 @@ func (s *roleState) ownWait(authority record.Hash) *ownWait {
 		return &ownWait{authority: authority, slot: h.Slot, why: why}
 	}
 	return nil
+}
+
+// stopOwnOrigin stops A's own origin for good once A's right as the sequencer is stopped
+// (K1 of the review of part 2d; part 8 of the transactions, item 6). A right does not come
+// back, so nothing of this origin ends any more under the authority, and who waits there
+// must hear it and not wait on. The sweep of a stopped A calls it (closure.checkHolder), only
+// with runs. It holds no lock while it calls
+// the origin, and does nothing a second time that matters: the origin stays stopped.
+func (s *roleState) stopOwnOrigin(c *closure) {
+	why := c.serial.stopped()
+	if why == nil {
+		return
+	}
+	s.mu.Lock()
+	o := s.origin
+	s.mu.Unlock()
+	if o != nil && o.hash == c.hash {
+		o.origin.Stop(why)
+	}
+}
+
+// partnerWait is A's wait for its partner: a slot of A's own has been open for longer than
+// the others wait behind a slot, so B has not accepted what would end it.
+type partnerWait struct {
+	authority record.Hash
+	slot      record.OrderedSlot
+	since     time.Time
+	partner   record.Launch
+	why       error // what holds A's origin up, or nil: it waits for B's acceptance
+}
+
+func (w *partnerWait) Error() string {
+	why := "A's origin has sent what it has and waits for B's acceptance"
+	if w.why != nil {
+		why = fmt.Sprintf("A's origin is held up: %v", w.why)
+	}
+	return fmt.Sprintf("WAITING(owner-partner): slot %d of authority %x is open for a write of A's own since %s, and B, node %s, has not accepted what ends it. %s. "+
+		"Every other write waits behind it. Look at that node: if its status says PIN_FULL, or its carrier names the room of its role, its pin of its copy of A's stream is full",
+		w.slot.Serial, w.authority[:6], w.since.UTC().Format(time.RFC3339), w.partner.Node, why)
+}
+
+func (w *partnerWait) Unwrap() error { return fsapi.Unavailable }
+
+// PartnerWait reports on an A with runs that a slot of its own has stayed open for
+// slotHolderWait between two looks at the holder: which slot, since when the looks see it
+// open, and which node B is, whose acceptance ends it. Nil on every other node, without
+// runs, and for a slot that is younger. It is one look old (closure.checkHolder), and it
+// is no RestartWait: a B that has room again ends it. A full pin of B ends in it (part 9
+// of the transactions, item 4).
+func (r *Replication) PartnerWait() error {
+	r.mu.Lock()
+	s, a, hash := r.roles, r.authority, r.hash
+	r.mu.Unlock()
+	if s == nil || s.cfg.runs == nil || a == nil || s.local != a.Sequencer {
+		return nil
+	}
+	s.mu.Lock()
+	c, o := s.closure, s.origin
+	s.mu.Unlock()
+	if c == nil || c.hash != hash {
+		return nil
+	}
+	h, at := c.hold.open.Load(), c.hold.seen.Load()
+	if h == nil || h.Launch != s.local || at == nil || at.slot != h.Slot.Serial || at.last.Sub(at.since) < slotHolderWait {
+		return nil
+	}
+	w := &partnerWait{authority: hash, slot: h.Slot, since: at.since, partner: a.OwnerPartner}
+	if o != nil && o.hash == hash {
+		w.why = o.origin.Blocked()
+	}
+	return w
 }

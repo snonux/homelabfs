@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 
@@ -86,21 +87,7 @@ func (r repairer) repair(t *testing.T, confirm string) error {
 func copyVolume(t *testing.T, v volume) volume {
 	t.Helper()
 	to := t.TempDir()
-	err := filepath.WalkDir(v.Base, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || p == v.Base {
-			return err
-		}
-		rel, _ := filepath.Rel(v.Base, p)
-		if d.IsDir() {
-			return os.Mkdir(filepath.Join(to, rel), 0o700)
-		}
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(filepath.Join(to, rel), raw, 0o600)
-	})
-	if err != nil {
+	if err := copyTree(v.Base, to); err != nil {
 		t.Fatal(err)
 	}
 	v.Base = to
@@ -131,6 +118,24 @@ func startTorn(t *testing.T, v volume, src storage.Filesystem) segment.Tail {
 	return torn.Tail
 }
 
+// logLines keeps what a service logs.
+type logLines struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (l *logLines) logf(format string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lines = append(l.lines, fmt.Sprintf(format, args...))
+}
+
+func (l *logLines) all() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Join(l.lines, "\n")
+}
+
 // requireServes starts v twice, with a clean stop between, and compares it.
 func requireServes(t *testing.T, v volume, src storage.Filesystem, want map[string][]byte) {
 	t.Helper()
@@ -139,9 +144,11 @@ func requireServes(t *testing.T, v volume, src storage.Filesystem, want map[stri
 		if src != nil {
 			n.c.Source = src
 		}
+		var log logLines
+		n.c.Logf = log.logf
 		if err := n.start(latestWorkspace(v.Base) + 1); err != nil {
 			n.close()
-			t.Fatalf("start %d after the cut: %v", i+1, err)
+			t.Fatalf("start %d of 2 after the cut: %v\nlog:\n%s", i+1, err, log.all())
 		}
 		if s := n.service.Reuse(); v.Reuse && !s.Reused {
 			n.close()
@@ -153,9 +160,12 @@ func requireServes(t *testing.T, v volume, src storage.Filesystem, want map[stri
 				err = errors.New(d)
 			}
 		}
+		// A client sees only a code. Why the volume gave it is in its state and its log.
+		state := n.service.Status()
 		if err = errors.Join(err, n.stop()); err != nil {
 			n.close()
-			t.Fatalf("start %d after the cut: %v", i+1, err)
+			t.Fatalf("start %d of 2 after the cut: %v\nstate %d %q, writes refused %q, pass %+v\nlog:\n%s",
+				i+1, err, state.State, state.WaitReason, state.WritesRefused, state.Pass, log.all())
 		}
 		n.close()
 	}
@@ -239,6 +249,7 @@ func TestTornTailCut(t *testing.T) {
 					c.CutAt = 4 // after the first floor
 				}
 			}
+			c := c // the kinds of one mode run beside each other, after the loop: one case for all was the last kind's
 			t.Run(mode+"/"+kind, func(t *testing.T) {
 				t.Parallel()
 				v, want := killedInFrame(t, c)

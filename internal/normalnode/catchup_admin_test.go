@@ -105,7 +105,8 @@ func TestAdminReplyFitsWithAnyContent(t *testing.T) {
 			lag := admin.ReplicationLag{Stopped: x, Disconnected: most(), Ledger: &admin.Ledger{State: x}, Retention: &admin.Retention{Refused: most()},
 				Retirement:   &admin.Retirement{State: x, CopiesRead: x, Refused: most(), LastPass: x, Kept: x},
 				NotInstalled: &admin.NotInstalled{Reason: HeldGeneration, Error: x, LastError: x, Needs: heldNeeds(HeldGeneration, "")},
-				Takeover:     &admin.Takeover{Restart: (&restartWait{id: record.TxnID{}}).Error()}}
+				Takeover: &admin.Takeover{Restart: (&restartWait{id: record.TxnID{}}).Error(),
+					Stopped: &admin.HeldAlso{Reason: HeldUnanswered, Error: x, Needs: heldNeeds(HeldUnanswered, "")}}}
 			for range n {
 				lag.NotInstalled.Also = append(lag.NotInstalled.Also, admin.HeldAlso{Reason: HeldUnanswered, Error: x, Needs: heldNeeds(HeldUnanswered, "")})
 				lag.Takeover.Attempts = append(lag.Takeover.Attempts, admin.TakeoverAttempt{Attempt: x, Unreadable: x, EtcdError: x, Detail: x, Predecessors: []string{x, x, x, x, x}})

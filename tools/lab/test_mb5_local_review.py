@@ -10,14 +10,14 @@ GUESTS = ['hfs-test0', 'hfs-test1', 'hfs-test2']
 
 
 class TheWindow(HostRig):
-    def test_known_gap_start_rocky_after_the_way_back_says_nothing(self):
+    def test_start_rocky_after_the_way_back_says_why_not(self):
         """Finding W1: "The whole way back" ends with three running guests. Then
-        start-rocky does not start Rocky and gives no reason at all."""
+        start-rocky does not start Rocky. It gave no reason until 2026-12-25; now it names them."""
         self.inventory(running=GUESTS)
         for shell, proc, log in self.run_action('start-rocky'):
             with self.subTest(shell=shell):
                 self.assertEqual(proc.returncode, 1)
-                self.assertEqual(proc.stderr, '')
+                self.assertIn('not stopped: ' + ' '.join(GUESTS), proc.stderr)
                 self.assertEqual([c for c in log if c.startswith('vm ')], [])
 
     def test_known_gap_off_looks_successful_with_closed_guests(self):

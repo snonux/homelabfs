@@ -1,0 +1,2 @@
++ as_daemon kill -TERM 77151
+OK etcd ended

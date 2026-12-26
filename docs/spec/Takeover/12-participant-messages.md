@@ -216,7 +216,7 @@ A node works on one request at a time, over all attempts and sessions. The place
 - **At the limit,** or when the session ends, the node stops waiting for etcd and for admitted work ([part 16](16-the-steps-at-a-serving-node.md#an-ask-and-its-time); built with 6i-2b). If the session is there it says `NOT_YET(work)` or `NOT_YET(coordination)`. A **sync** that has begun is never abandoned: it ends, and if the
   answer is then complete it is stored for the repeat. Until that sync has ended the place is not free, and others get `BUSY`. Admitted work does not hold the place: one write that is stuck must not keep the node from every other attempt. The real `Ledger` keeps the same rule for its syncs. What was stopped stays stopped.
 - **`BUSY`** is said at once; nothing queues. The connection is read while a request runs, so a second ask gets its `BUSY`. One asker has one ask open per node.
-- **Repeats** wait from 1 s, doubling to 30 s, each with some chance in it, so that two askers do not keep step. The asker takes no reply within the full read timeout as uncertainty, closes the session and repeats on a new one.
+- **Repeats wait** (C81): from 1 s after the reply or the lost session, doubling to 30 s, each with some chance in it, so that two askers do not keep step. **That holds after `BUSY` above all:** it comes at once, so an asker without a pause would ask as fast as the network lets it for as long as a disk hangs. It also gives an install that waits its turn. `BUSY` never ends an attempt, however often it comes. The asker takes no reply within the full read timeout as uncertainty, closes the session and repeats on a new one.
 - **Two attempts at once** thus come in turn. Which one wins is decided by etcd (`D2`) and by the order of the promises, never by who got the place.
 
 ## The takeover session
@@ -288,8 +288,8 @@ Slice 6b. Every ask goes to the steps through one door, `participant.Door`, whoe
    **An emergency that begins while the daemon runs is not seen yet (C40):** the gate of the daemon gets its policy once, at the start, so the door stays open until the next start, as the gate does for normal frames. [Slice 6j](13-building-the-messages.md#the-slices-of-step-6) ends that before a daemon answers any ask.
 2. **An install shuts the door** (C28). Every way to an authority shuts it first, a transition too, then looks for a [stored answer](#a-stored-answer-holds-the-node), and only then installs. An ask in that time is refused before any look at the node: `BUSY`, with the install in `Detail`.
    The other way round, an ask that runs keeps the install out. Neither waits for the other: the node says `BEING_ASKED`, the install is tried again, and until then it [goes before every new ask](16-the-steps-at-a-serving-node.md#the-place-and-who-goes-first) (C39).
-3. **A node with an authority has no steps** until [slices 6i-5b and 6i-6](16-the-steps-at-a-serving-node.md#the-door-of-a-serving-node): `PERSON(other)`. After an install the steps are gone; after one that failed they are there again.
-   The door gets steps only if no authority is installed, and that is looked at under the lock that every install holds (C38): an install that failed may end after a transition put another authority in place.
+3. **A node with an authority answers no `C1` and no `C2`** until [slice 6i-6](16-the-steps-at-a-serving-node.md#the-door-of-a-serving-node): `PERSON(other)`. An install [brings its steps along](16-the-steps-at-a-serving-node.md#the-door-of-a-serving-node); after one that failed those of before are there again.
+   From the look at its disk the node puts steps behind the door only if no authority is installed, and that is looked at under the lock that every install holds (C38): an install that failed may end after a transition put another authority in place.
 
 **An ask that stopped rights holds its launch, also without a stored answer.** What was stopped stays stopped, so this launch does not install that authority again (`GATES_STOPPED_UNANSWERED`). The next launch asks the disk only: nothing was answered.
 
@@ -336,7 +336,7 @@ How the next attempt is started, and that the command names these costs, is T9.
 | --- | --- |
 | an answer | checks it against its own request (`ReadResponse`), syncs it in its log, and never replaces the first one |
 | no reply, a lost session | knows nothing. Repeats the identical request. **Never** a close, never a no |
-| `BUSY`, `NOT_YET` | repeats, shows since when, and with which last error |
+| `BUSY`, `NOT_YET` | repeats [after a pause of 1 s or more](#one-request-at-a-time), shows since when, and with which last error |
 | `NEVER`, `SUPERSEDED`, `CONFLICT` | ends or holds the attempt as above. From then on the attempt **closes nothing more**, not by an answer and not by exclusion, and never completes `C4` |
 | `PERSON` | holds. Asks for no stop of the guest because of it |
 | `OTHER_LAUNCH` | leaves the old launch to `C3` |

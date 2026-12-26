@@ -46,6 +46,15 @@ func (f *gcFixture) putSpooled(name string) {
 	}
 }
 
+// reached: all that the checkpoint covers is gone, that is every whole
+// instance of three frames. Nothing more can go until more is covered.
+func (f *gcFixture) reached(o RetentionObservation) bool {
+	var cover uint64
+	f.leases.set(func(l *gcLeases) { cover = l.cover })
+	whole := uint64(gcLimits.Instance.Segments)
+	return o.Through == cover/whole*whole
+}
+
 // Finished trims do not pile up intents, and the spool files of an earlier
 // lifetime's crashed trims go, but not those of a resync install (task ib5).
 func TestRetentionRetiresOldIntentsAndSpoolFiles(t *testing.T) {
@@ -54,13 +63,21 @@ func TestRetentionRetiresOldIntentsAndSpoolFiles(t *testing.T) {
 	f.putSpooled(lease)
 	f.putSpooled(install)
 	n := f.start(t)
-	waitGC(t, n, func(o RetentionObservation) bool { return o.Trims == 1 && o.Cleanup.Spooled == 1 })
-	for i := 2; i <= 4; i++ {
+	// Every step waits until no trim can follow and all intents but the newest are retired. A
+	// number of trims is no such state: a pass that runs before a replica has the newest frames
+	// stops one instance earlier, the next one takes the rest, and one that began after the last
+	// look left a second intent in the list below.
+	settled := func(o RetentionObservation) bool {
+		return f.reached(o) && o.Cleanup.Err == nil && o.Cleanup.Intents == o.Trims-1
+	}
+	waitGC(t, n, func(o RetentionObservation) bool { return settled(o) && o.Cleanup.Spooled == 1 })
+	const steps = 3
+	for range steps {
 		f.write(3)
 		f.leases.set(func(l *gcLeases) { l.cover = nextSeq(f.src) - 2 })
-		waitGC(t, n, func(o RetentionObservation) bool { return o.Trims == i && o.Cleanup.Intents == i-1 })
+		waitGC(t, n, settled)
 	}
-	if o := morePasses(t, n, 2); o.Err != nil || o.Cleanup.Err != nil {
+	if o := morePasses(t, n, 2); o.Err != nil || !settled(o) || o.Trims < steps+1 || o.Cleanup.Intents < steps {
 		t.Fatalf("%+v", o)
 	}
 	if got := f.list(gcIntents); len(got) != 1 {
@@ -214,13 +231,6 @@ func TestRetentionCompactsAnchors(t *testing.T) {
 	f := newGCFixtureLimits(t, 8, 7, limit)
 	f.disk.failAnchorUnlink.Store(true)
 	n := f.start(t)
-	// reached: all that the checkpoint covers is gone, that is every whole
-	// instance of three frames. Nothing more can go until more is covered.
-	reached := func(o RetentionObservation) bool {
-		var cover uint64
-		f.leases.set(func(l *gcLeases) { cover = l.cover })
-		return o.Through == cover/uint64(limit.Instance.Segments)*uint64(limit.Instance.Segments)
-	}
 	atBound := func(o RetentionObservation) bool {
 		return errors.Is(o.Err, retention.ErrAnchors) && errors.Is(o.Cleanup.Err, errInjected)
 	}
@@ -235,8 +245,8 @@ func TestRetentionCompactsAnchors(t *testing.T) {
 	// the trims below the bound go on all the same.
 	var o RetentionObservation
 	for {
-		o = waitGC(t, n, func(o RetentionObservation) bool { return reached(o) || atBound(o) })
-		if !reached(o) {
+		o = waitGC(t, n, func(o RetentionObservation) bool { return f.reached(o) || atBound(o) })
+		if !f.reached(o) {
 			break
 		}
 		if step == steps {
@@ -250,7 +260,7 @@ func TestRetentionCompactsAnchors(t *testing.T) {
 	f.disk.failAnchorUnlink.Store(false)
 	// Past it: every step ends with all anchors but the newest compacted.
 	compacted := func(o RetentionObservation) bool {
-		return reached(o) && o.Cleanup.Err == nil && o.Cleanup.Anchors == o.Trims-1
+		return f.reached(o) && o.Cleanup.Err == nil && o.Cleanup.Anchors == o.Trims-1
 	}
 	for o = waitGC(t, n, compacted); step < steps; o = waitGC(t, n, compacted) {
 		more()

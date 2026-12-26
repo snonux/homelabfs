@@ -18,6 +18,11 @@ import (
 // one by one, so that no later evidence passes for one of them.
 var oldRuns = []string{"power-cut-20261223-r2", "power-cut-20261223-r3", "power-cut-20261223-r4"}
 
+// neverAsked are the runs from before the tool read the daemon's log, that pass all the same:
+// their review shows another way that each daemon volume went on from its kept store. The
+// verdict says that nobody asked. They are named one by one, as oldRuns.
+var neverAsked = []string{"power-cut-20261225-r6"}
+
 // harmless is the rule for the start of a job; in an old run the reason alone counts.
 func (e RoundEvidence) harmless(j Job, why string, b *BlockReport, synced int) bool {
 	return harmless(j, why, b, synced) || e.old && rewritten.MatchString(why)

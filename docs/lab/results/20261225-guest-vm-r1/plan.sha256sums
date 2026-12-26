@@ -1,0 +1,15 @@
+3183f6e2775012cf910868b98bd9360f45fa0b75d98bc6b969c3c6b13eba942b  tools/lab/guest-vm-window.sh
+00cf16de593c6083c44e607343b48f26a9efd4f604d91bee4f393634ec3294f2  tools/lab/guest-vm-host.sh
+5cdd1b99fab8988fdb2e63a83363c4ed58eece2eb94ada1a9271957e2ba1fe47  tools/lab/guest-vm-rocky.sh
+7dbb017121dd0ee2193de90e254f825dbbcefa8bbcc2417a8acb1482fe4f40a0  tools/lab/fence-window.sh
+bef36c92f209582684dbd3192961cc2e72e92873282bb269e6a9ed6451c2d060  tools/lab/fence-owed.sh
+f9e56e2206af14094f2aaf38c8f521e9860516aada3f31b03abdbcd800a91fcc  tools/lab/fence-host.sh
+b9abc8aa6b4c0783c0059a096443ed6d9958b245fcf4e880ea296b1dcde84235  tools/lab/nfs7-window.sh
+99c5d0ccf9e6bc95c3f8262229a273a59f4df6745c041fe57e6a20d007ed58c7  tools/lab/nfs7-rocky.sh
+47ca4a3e9ce0152b54f99ba8347261f43e2a7f3c4aeffb617a8d64abc3affc56  tools/lab/vms.sh
+bdf7f0c132a420423829eec16ad0d28b985a5e19ee041b34827292ee4e8d24ac  tools/lab/rocky-iormesh-check.sh
+d2d831e861d6969dd79d3a61b0c0e3af74d4d5282f660d791f210cada4d4ab6f  docs/lab/f3-known_hosts
+d7b158e84b5778bde292b1764c77cde8ae841b1f442a9557148c02c943c50ba5  docs/lab/rocky-known_hosts
+cda39b8e45c0d53d3b38d89ed6477c04d6758e1079186ca44228df440bb6353d  ~/hfs-guest-vm-20261225-r1/hfs-lab.linux
+faf189f6c2e7fa374c33f2dc43bb58d4963cf8b293d7f17d53e7b4cb04353dfc  ~/hfs-guest-vm-20261225-r1/hfs-lab.freebsd
+61c56c5ac2ff4aed416c552310845e93360942d7ba1cd7be58b1d4726bd41885  ~/hfs-guest-vm-20261225-r1/hfs-vmproc.freebsd

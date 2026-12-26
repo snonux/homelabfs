@@ -30,6 +30,28 @@ type slotHold struct {
 	since  time.Time
 	late   atomic.Pointer[sequencer.Holder] // set once it was open for too long
 	open   atomic.Pointer[sequencer.Holder] // the slot of a write that was open at the last look, for ownWait
+	seen   atomic.Pointer[slotSeen]         // since when the looks see that slot open, for PartnerWait
+}
+
+// slotSeen is when a look at the holder first saw the slot open, and when the
+// last one did.
+type slotSeen struct {
+	slot        uint64 // its serial number
+	since, last time.Time
+}
+
+// noteSeen keeps for the status since when the open slot h is seen; none is open: nothing.
+// Every look calls it, with runs or without: it is one value in RAM, and only PartnerWait
+// reads it, which answers only with runs.
+func (s *slotHold) noteSeen(h sequencer.Holder, open bool, now time.Time) {
+	switch at := s.seen.Load(); {
+	case !open:
+		s.seen.Store(nil)
+	case at == nil || at.slot != h.Slot.Serial:
+		s.seen.Store(&slotSeen{slot: h.Slot.Serial, since: now, last: now})
+	default:
+		s.seen.Store(&slotSeen{slot: at.slot, since: at.since, last: now})
+	}
 }
 
 // checkHolder denies what waits behind a slot that has been open for limit. The
@@ -46,6 +68,7 @@ func (c *closure) checkHolder(clock func() time.Time, limit time.Duration) error
 	err := c.sequence(context.Background(), func(ctx context.Context) error {
 		now := clock()
 		h, open := c.noteHolder()
+		c.hold.noteSeen(h, open, now)
 		switch {
 		case !open:
 			c.hold.serial = 0
@@ -62,8 +85,12 @@ func (c *closure) checkHolder(clock func() time.Time, limit time.Duration) error
 		}
 		return nil
 	})
-	if errors.Is(err, ErrGateStopped) {
-		return c.denyLeft()
+	if !errors.Is(err, ErrGateStopped) {
+		return err
+	}
+	err = c.denyLeft()
+	if c.runs != nil {
+		c.runs.stopOwn() // K1; outside the stream lock, which the origin's steps take inside their own
 	}
 	return err
 }
