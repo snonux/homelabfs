@@ -279,6 +279,11 @@ stop_new_daemon() {
 # --- the parts of the steps -----------------------------------------------------------
 
 boot() { echo "READ boot $(sysctl -n kern.boottime | sed -n 's/^{ sec = \([0-9]*\),.*/\1/p')"; }
+# claimed: the volume has a claim, without which nobody can stage it. Whatever step comes first makes it.
+claimed() {
+	[ -e "$DIR/claimed-$V" ] || role claim
+	: >"$DIR/claimed-$V"
+}
 start_alone() {
 	READY_AT=$(lines "$ALONE")
 	# shellcheck disable=SC2016 # expanded by the inner shell
@@ -292,6 +297,7 @@ alone() {
 	until_true 150 is_ready || stop 'the daemon is not ready'
 	alone_pid || stop 'the daemon is not there'
 	echo "READ pid $ONE"
+	claimed
 }
 stop_alone() {
 	alone_pid || stop 'the daemon is not there'
@@ -329,8 +335,7 @@ up() {
 		sh "$JAIL" "$CONFIG" "$STATES" "$LOGS"
 	until_true "$WAIT_S" said '"supervisor":"(serving|refusing|unanswered|waiting)"' || fails 'the supervisor says nothing'
 	both
-	[ -e "$DIR/claimed-$V" ] || role claim # nobody has ever staged the new volume
-	: >"$DIR/claimed-$V"
+	claimed
 	left
 }
 hup() {

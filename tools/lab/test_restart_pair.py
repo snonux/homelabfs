@@ -744,6 +744,19 @@ class FreeBSD(unittest.TestCase):
         self.assertIn('READ new_pid 4100003', self.said)
         self.assertEqual((d / 'held-a').read_text().split()[-1], '4100003')
 
+    def test_the_first_daemon_of_a_volume_gets_its_claim_once(self):
+        """M1 begins without a supervisor: a real run stopped there, because only "up" made the claim."""
+        d = self.made()
+        (d / 'evidence/begin.txt').write_text('RESULT OK begin\n')
+        (d / 'log').mkdir()
+        (d / 'log/alone-a.log').write_text('')
+        roles = self.t / 'roles'
+        plays = {'daemon': 'echo 4100001 >"$3"; echo \'{"listen":1}\' >>%s' % (d / 'log/alone-a.log'), 'jexec': 'echo "$HOMELABFS_LAB_ROLE" >>%s' % roles,
+                 'ps': 'echo 4100001 1 7 0 /bin/homelabfs nfs-serve --config /lab-a/config.json', 'jls': 'case "$*" in *path) echo %s ;; *) echo 7 ;; esac' % (d / 'root')}
+        for label in ('x', 'y'):
+            self.assertEqual(self.script('do', RUN, label, 'alone', 'a', **plays), 0, self.said)
+        self.assertEqual(roles.read_text(), 'claim\n')
+
     def test_the_end_touches_no_other_jail(self):
         d = self.made()
         (d / 'evidence/begin.txt').write_text('RESULT OK begin\n')
