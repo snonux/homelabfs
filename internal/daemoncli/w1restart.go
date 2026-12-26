@@ -18,10 +18,10 @@ package daemoncli
 //
 // Even with a known predecessor the daemon has no recovery-only
 // sessions, no local cache or client proof, no discovery over EXCLUDING, no
-// seal path to A and no durable intent store yet: Revoke confirms no node
+// seal path to A and no store beyond EXCLUDING. Revoke confirms no node
 // and Local proves nothing, which is WAITING(exclusion); every later
-// collaborator refuses (errRestartNotWired) and the intent store admits
-// only EXCLUDING, whose collaborators have no side effect. The gate is never
+// collaborator refuses (errRestartNotWired) and only the test option
+// records an EXCLUDING intent on disk. The gate is never
 // opened; a pass runs once per lifetime.
 
 import (
@@ -49,6 +49,7 @@ func (s *replicationServe) serveRestart(ctx context.Context) {
 	cfg := daemonRestart(s.journal, s.roles.Journal)
 	if s.opts.orderLaunches {
 		cfg.Previous = s.node.PreviousLaunch
+		cfg.Store, cfg.RecordExclusion = nil, true
 	}
 	st, err := s.node.RunRestart(ctx, cfg)
 	switch {
