@@ -16,6 +16,7 @@ type view struct {
 	session          binding
 	formation        bool // FormationVote admitted (AdmitFormationVotes)
 	snapshots        bool // SnapshotAsk and SnapshotAnswer admitted (AdmitSnapshotRecords)
+	barriers         bool // client sync admitted (AdmitClientBarriers)
 	placement        bool // placement exchange admitted (AdmitPlacementSummaries)
 	incoming         bool
 	sender, receiver record.Launch
@@ -95,7 +96,7 @@ func (a *Authorizer) snapshot(peer cluster.Identity, f transport.Frame, d transp
 	if b == nil || b.peer != p {
 		return view{}, fmt.Errorf("session not negotiated for this incarnation")
 	}
-	v := view{auth: a.auth, session: *b, sender: src, receiver: dst, formation: a.formation, snapshots: a.snapshots, placement: a.placement, incoming: d == transport.Incoming}
+	v := view{auth: a.auth, session: *b, sender: src, receiver: dst, formation: a.formation, snapshots: a.snapshots, barriers: a.barriers, placement: a.placement, incoming: d == transport.Incoming}
 	if b.ready {
 		v.senderRoles, v.receiverRoles = b.peerRoles, b.localRoles
 		if d == transport.Outgoing {
@@ -118,7 +119,11 @@ func (v view) control(f transport.Frame) error {
 	if h.Authority != v.auth.hash || h.Closure != v.auth.authority.Closure || h.Sender != v.sender || h.Receiver != v.receiver || h.Session != f.Session {
 		return fmt.Errorf("control header differs from installed authority or session")
 	}
-	switch p := c.Payload.(type) {
+	return v.controlRoles(c.Payload)
+}
+
+func (v view) controlRoles(payload any) error {
+	switch p := payload.(type) {
 	case record.SessionManifest:
 		if Role(p.Roles)&^permitted(v.auth, v.sender) != 0 {
 			return fmt.Errorf("manifest claims unpermitted roles")
@@ -134,12 +139,14 @@ func (v view) control(f transport.Frame) error {
 		return v.need(Origin, Sequencer)
 	case record.RequestReply, record.CancelReply, record.Published:
 		return v.need(Sequencer, Origin)
+	case record.BarrierRequest:
+		return v.barrierOrigin(p.Origin)
+	case record.BarrierCut:
+		return v.barrierAnswer(nil)
+	case record.BarrierDone:
+		return v.barrierAnswer(p.Barrier)
 	case record.Durable:
-		// The codec binds Stream.Origin to the header sender, checked above.
-		if err := v.installedStream(p.Stream); err != nil {
-			return err
-		}
-		return v.toMemory()
+		return v.durable(p)
 	case record.ReadRequest:
 		return v.need(Reader, Sequencer)
 	case record.ReadReply:
@@ -364,6 +371,11 @@ func (v view) data(f transport.Frame) error {
 		return v.need(Sequencer, Origin)
 	case record.MemoryAcceptance:
 		return v.acceptance(r)
+	case record.NormalBarrier:
+		if p.Origin != r.Stream || !p.MatchesClientBarrier(v.auth.hash, v.sender, v.receiver) {
+			return fmt.Errorf("client barrier differs from stream, cut or installed authority")
+		}
+		return v.barrierOrigin(r.Stream)
 	case record.OriginOpen, record.OriginSeal, record.OriginChoice, record.OriginFragment, record.NormalResult:
 		return v.toMemory()
 	}
