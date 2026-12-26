@@ -133,8 +133,12 @@ func (o *oldWorkspaces) remove(ctx context.Context, old []oldspace.Workspace, pa
 	return stay, bytes, nil
 }
 
-// errCut says that a removal had begun and did not end: its workspace is free for the next start.
+// errCut says that a removal had begun and did not end. Its workspace is free for the next start as
+// long as it has its marker, which goes last; an empty directory without one stays, or nothing is left.
 var errCut = errors.New("a removal that had begun was cut")
+
+// saysCut is true at each place where the time can end a removal that had begun.
+const saysCut = "The time ended a removal that had begun. The next start goes on with what still has its marker; an empty directory without one stays."
 
 // cutBy is the error of ctx, which ended a removal that had begun or did not let one begin.
 func cutBy(ctx context.Context, begun bool) error {
@@ -263,7 +267,7 @@ func (o *oldWorkspaces) makeRoom(ctx context.Context, refused error) error {
 	}
 	goesOn := ""
 	if errors.Is(cut, errCut) && ctx.Err() == nil {
-		goesOn = " The time ended a removal that had begun; the next start goes on with it."
+		goesOn = " " + saysCut
 	}
 	return fmt.Errorf("%w. With remove_old_workspaces %d workspaces of earlier starts were removed before that, and nothing else, and the start waited %v for space.%s It can still come: start again in a minute. It does not come while a snapshot holds what was removed, or while the workspaces that stay need it, which the log names", refused, o.removed.Load(), roomNow().Sub(begin).Round(time.Second), goesOn)
 }

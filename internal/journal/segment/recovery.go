@@ -96,6 +96,7 @@ func recoverStream(ctx context.Context, backend Backend, stream Stream, options 
 				if err := removeAbandoned(ctx, backend, stream.Directory(), name.base, options.Failpoint); err != nil {
 					return r, state, err
 				}
+				r.repaired = place{first: name.first}
 				break
 			}
 		}
@@ -137,7 +138,9 @@ func recoverStream(ctx context.Context, backend Backend, stream Stream, options 
 		if err := truncateTail(ctx, backend, *tail, options.Failpoint); err != nil {
 			return r, state, err
 		}
-		r.Segments[len(r.Segments)-1].Size = tail.Boundary
+		last := &r.Segments[len(r.Segments)-1]
+		last.Size = tail.Boundary
+		r.repaired = place{first: last.Open.First, offset: tail.Boundary}
 	}
 	for i := range r.Segments {
 		s := &r.Segments[i]
@@ -150,6 +153,7 @@ func recoverStream(ctx context.Context, backend Backend, stream Stream, options 
 				return r, state, err
 			}
 			s.Name = closed
+			r.repaired = place{first: s.Open.First, offset: s.Size}
 		}
 	}
 	return r, state, nil
