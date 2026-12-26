@@ -56,3 +56,8 @@ FAIL (test). With 50 KB before the kill it should be rare.
 5. **Stopped by hand, it finds its way back** by the sheet if the daemon can start: wait for the turn in the VM to end (a strike waits up to 120 s), then rows 2 to 7. By reading and by single parts in a played VM, not on a pair. If starts take over 120 s, it does not (C2).
 6. **The capture stays in the VM**, in all paths that I found: the driver has it in memory only, an error message has none of its bytes, `log` cannot fetch it, and `*.calls` has only times, XIDs and names of files that look like one (test). It lies in `/var/tmp/hfs-RUN/log`, beside the
    dataset, and goes with the `rm -r` of the way back. A copy of that whole folder would take it along: the sheet should say so.
+
+## What ran
+
+My 14 tests as root, as a user that is not root, and with bash in the place of dash; not on btrfs, which could not be made here. The author's tests of the pair and shellcheck: clean. Quick set
+against 4d5fc38d, all packages with `TestWho...`, and the two packages whose tests differ from the stack that ran for mc5's evidence today: PASS. No host was contacted.
