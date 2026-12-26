@@ -84,6 +84,7 @@ func (r *Receiver) Holds(ctx context.Context, frames ...record.NormalRef) error 
 	}
 	for _, ref := range frames { // no lock: a slow disk holds up no ingest
 		if _, err := src.Read(ctx, ref); err != nil {
+			r.noteReadAgain(ctx, src, ref, err)
 			return fmt.Errorf("receiver: frame %d of the copy of origin %s: %w", ref.Sequence, ref.Stream.Origin, err)
 		}
 	}

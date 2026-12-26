@@ -40,9 +40,79 @@ func (c *copyState) lostBehind() (last uint64) {
 func (r *Receiver) noteLoss(ctx context.Context, c *copyState, confirmed uint64) error {
 	text := fmt.Sprintf("This disk lost confirmed frames. Its copy of journal %s ended at frame %d, and this node had confirmed frame %d.\n", c.stream.Journal, c.through, confirmed)
 	if err := r.noteAll(ctx, text, c.stream); err != nil {
+		r.unnotedAll(err)
 		return c.unnoted(err)
 	}
 	return nil
+}
+
+// unnotedAll is for a loss or a doubt that could not be noted: no copy takes a frame until the
+// next Open, also not the others, and a copy that is opened later repeats the noting before
+// it takes one (REVIEW-cl5-6.md, Q2). Otherwise another copy would go on without a trace, on
+// a disk that is known to have lost.
+func (r *Receiver) unnotedAll(err error) {
+	r.doubt = true
+	for _, c := range r.streams {
+		if c.err == nil {
+			_ = c.unnoted(err)
+		}
+	}
+}
+
+// noteDamaged is for a copy that does not open: it is damaged within, which a cut write does
+// not do, so the disk lost something and nobody can say what else (REVIEW-cl5-6.md, Q6). The
+// trace is made before any copy takes a frame; the damaged copy stays closed either way. What
+// is no damage, and makes none, is decided by a second look (secondlook.go).
+func (r *Receiver) noteDamaged(ctx context.Context, c *copyState, damage error) {
+	if r.spared(ctx, c, damage) {
+		return
+	}
+	r.doubt = true
+	text := fmt.Sprintf("The copy of journal %s on this disk does not open, so the disk lost or changed bytes that were synced: %v\n", c.stream.Journal, damage)
+	if err := r.noteAll(ctx, text, c.stream); err != nil {
+		r.unnotedAll(err)
+	}
+}
+
+// noteReadAgain is for a frame that an open copy had and that does not read any more (Holds):
+// it is gone or changed, so the disk lost bytes that were synced (REVIEW-cl5-7.md, S7). The
+// frame is read once more, since one read that fails is no damage; if that fails too, the
+// trace is made before the next frame of any copy, as for a copy that does not open.
+func (r *Receiver) noteReadAgain(ctx context.Context, src *segment.OriginSource, ref record.NormalRef, damage error) {
+	// A frame below the copy's first one was trimmed on purpose, and a whole other frame in
+	// its place says that the asker names another one: neither is damage (REVIEW-cl5-8.md, U6).
+	_, again := src.Read(ctx, ref)
+	if again == nil || ctx.Err() != nil || segment.NotTheDisk(again) || src.Lacks(ref, again) {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if c := r.streams[ref.Stream]; c == nil || c.src != src {
+		return // not the copy that is open now
+	}
+	r.doubt = true
+	text := fmt.Sprintf("Frame %d of the copy of journal %s on this disk was read when it came and does not read any more, so the disk lost or changed bytes that were synced: %v\n", ref.Sequence, ref.Stream.Journal, damage)
+	if err := r.noteAll(ctx, text, ref.Stream); err != nil {
+		r.unnotedAll(err)
+	}
+}
+
+// copiesUnlisted is for a directory of copies that discover could not list, so its copies are not
+// opened and nobody sees whether they lost. A file in that place is a stray name and no more.
+// A directory is listed once more; if that fails too, it is a doubt about the disk, with the
+// trace before any copy takes a frame (REVIEW-cl5-7.md, the questions, 7).
+func (r *Receiver) copiesUnlisted(ctx context.Context, dir string) {
+	info, err := r.cfg.Backend.Stat(ctx, dir)
+	if err == nil && !info.Mode.IsDir() || ctx.Err() != nil {
+		return
+	}
+	if _, err = listNames(ctx, r.cfg.Backend, dir); err == nil || ctx.Err() != nil || segment.NotTheDisk(err) {
+		return
+	}
+	r.doubt = true
+	if err := r.noteAll(ctx, fmt.Sprintf("The directory %s of copies on this disk cannot be listed, so whether its copies lost frames is not known: %v\n", dir, err)); err != nil {
+		r.unnotedAll(err)
+	}
 }
 
 func (c *copyState) unnoted(err error) error {
@@ -197,13 +267,8 @@ func (r *Receiver) NoteDoubt(ctx context.Context) error {
 	defer r.mu.Unlock()
 	r.doubt = true
 	err := r.noteAll(ctx, doubtText)
-	if err == nil {
-		return nil
-	}
-	for _, c := range r.streams {
-		if c.err == nil {
-			_ = c.unnoted(err)
-		}
+	if err != nil {
+		r.unnotedAll(err)
 	}
 	return err
 }

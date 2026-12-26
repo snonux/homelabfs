@@ -102,6 +102,12 @@ const (
 	originAnchorFile
 )
 
+// FrameNumber reads the name of a frame file in a stream's directory.
+func FrameNumber(name string) (uint64, bool) {
+	kind, n, err := parseOriginName(name)
+	return n, err == nil && kind == originFrameFile
+}
+
 // parseOriginName classifies one directory entry as a frame, a seal or an
 // anchor. Seal and anchor indexes are absolute instance indexes: after a
 // release they may exceed MaxOriginInstances, which bounds the retained

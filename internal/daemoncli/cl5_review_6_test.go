@@ -55,13 +55,14 @@ func TestRcl6Q1_ADoubtAboutAnOwnJournal(t *testing.T) {
 	if err := os.RemoveAll(filepath.Dir(s.framePath(1, "origin-v3", own, 1))); err != nil {
 		t.Fatal(err)
 	}
-	// OPEN until step 2 (branch cl5-traces): this shows the finding and fails once it is cured; turn it round
-	// then, to the reviewer's form (an error if the frame is cut). The spec names it to the owner (case 2).
-	cut, said := s.rcl6Cut(ofA)
-	if !cut {
-		t.Fatalf("cured: frame 6 stays. Turn this test round:\n%.300s", said)
+	// Cured on cl5-traces (SharedJournals.Damaged: a doubt before a copy takes a frame). The reviewer's form
+	// again, and the trace is asked for itself.
+	if !noted {
+		t.Error("B's daemon saw the damage of its own journal and made no trace")
 	}
-	t.Logf("OPEN: B's daemon said that it does not know what it confirmed, its copies took frames, trace: %v; frame 6 is set aside", noted)
+	if cut, said := s.rcl6Cut(ofA); cut {
+		t.Errorf("B's daemon said that it does not know what it confirmed, its copies took frames, trace: %v; frame 6 is set aside:\n%.300s", noted, said)
+	}
 }
 
 // Guard for Q3: the dataset of B's normal-journal is not mounted when the operator asks, and its empty
@@ -117,13 +118,14 @@ func TestRcl6Q3_AnEmptyJournalDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, w := s.witness(1, ofA, 6)
-	// OPEN until step 2 (branch cl5-traces): this shows the finding and fails once it is cured; turn it round
-	// then, to the reviewer's form (an error if the frame is cut). The spec names it to the owner (case 4).
+	// Cured on cl5-traces by the birth record: the empty directory has none. The reviewer's form again.
 	cut, said := s.rcl6Cut(ofA)
-	if !cut {
-		t.Fatalf("cured: refused. Turn this test round:\n%.300s", said)
+	if cut {
+		t.Errorf("B has starts %q and %d files, no journal of its own; frame 6 is on its disk, which is not mounted, and is set aside:\n%.300s", w.Starts, w.Disk.Files, said)
 	}
-	t.Logf("OPEN: B has starts %q and %d files, no journal of its own; frame 6 is on its disk, which is not mounted, and is set aside", w.Starts, w.Disk.Files)
+	if !strings.Contains(said, "has no birth record") || !strings.Contains(said, "its dataset not mounted") || !strings.Contains(said, "What to do") {
+		t.Errorf("the refusal does not say why, or what to do:\n%s", said)
+	}
 }
 
 // Place 6. What the mark says when it was made must be what the rule does: it opens nothing.
@@ -193,12 +195,13 @@ func TestRcl6Q7_NobodyIsAskedForTheOriginsFrame(t *testing.T) {
 	if !errors.Is(err, ErrJournalRefused) {
 		t.Fatal(err, out)
 	}
-	// OPEN until step 2 (branch cl5-traces): this shows the finding and fails once it is cured; turn it round
-	// then, to the reviewer's form (an error if the line is missing).
-	if strings.Contains(out+err.Error(), "journal-witness") {
-		t.Fatalf("cured: the refusal says how to ask the others. Turn this test round:\n%s%v", out, err)
+	// Cured on cl5-traces (askRefused); the reviewer's form again, with the values that the line needs.
+	if !strings.Contains(out+err.Error(), "journal-witness") || !strings.Contains(out, "--end ") || !strings.Contains(out, "--origin-starts ") || !strings.Contains(out, "missing: node ") {
+		t.Errorf("the refusal does not say how to ask the others, of which one has the frame:\n%s%v", out, err)
 	}
-	t.Log("OPEN: the refusal does not say how to ask the others, of which one has the frame")
+	if !strings.Contains(out, "is not repaired, whatever the other nodes say") || strings.Contains(out, "Nothing on this node's disk names it") {
+		t.Errorf("the text promises a repair, or does not say that there is none:\n%s", out)
+	}
 	planned, said := s.cl5Repair(1, stream, 6, false)
 	cl5Refused(t, planned, said, "the file of frame 6 itself", "once noted a loss, a doubt or a mark") // asked with the test's own values both are said
 }

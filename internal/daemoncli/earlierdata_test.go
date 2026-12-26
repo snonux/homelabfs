@@ -12,6 +12,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/recovery/tornwitness"
 )
 
 // Task 9d5, slice 6a, over loopback and real journals: three daemons take an
@@ -24,6 +25,12 @@ func (s *catchUpCluster) journalFiles(m int) map[string]string {
 	err := filepath.WalkDir(root, func(name string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
+		}
+		// The birth record is no journal: every start notes itself there, before an authority and
+		// whether one is installed or not (birth.go). What these tests ask is that no frame, copy or
+		// note is written.
+		if strings.HasPrefix(name, filepath.Join(root, tornwitness.BirthTree)+"/") {
+			return nil
 		}
 		raw, err := os.ReadFile(name)
 		files[strings.TrimPrefix(name, root+"/")] = string(raw)

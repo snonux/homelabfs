@@ -525,22 +525,41 @@ func TestCl5Format8AndOlderBuilds(t *testing.T) {
 	}
 	of0, w := s.witness(0, stream, 6)
 	of2, _ := s.witness(2, stream, 6)
-	if w.Format != "homelabfs.journal-witness/8" {
+	if w.Format != "homelabfs.journal-witness/10" {
 		t.Fatalf("this build's witness is of %s", w.Format)
 	}
-	for _, old := range strings.Split(os.Getenv("HFS_CL5_OLD"), ":") {
+	olds := strings.Split(os.Getenv("HFS_CL5_OLD"), ":")
+	// On disks with a birth record (task cl5-traces) an older build reads nothing: no plan and no witness, by the record's name.
+	const unknown = "birth-v1: a directory that this version does not know"
+	for _, old := range olds {
+		for _, m := range []int{1, 2} {
+			args := append([]string{"journal-witness", "--config", configName(s.configs[m]), "--disposable-validation"}, s.ask(stream, 6)...)
+			if m == 1 {
+				args = []string{"journal-repair-tail", "--config", configName(s.configs[m]), "--disposable-validation", "--journal", stream.Journal.String(), "--witness", of0, "--witness", of2}
+			}
+			if out, err := exec.Command(old, args...).CombinedOutput(); err == nil || !strings.Contains(string(out), unknown) {
+				t.Errorf("%s reads node %d's disk with a birth record: %v\n%s", filepath.Base(old), m, err, out)
+			}
+		}
+	}
+	// On disks as an older version leaves them, without the record, the formats decide as before.
+	for _, m := range []int{1, 2} {
+		cl5Must(t, os.RemoveAll(filepath.Join(cl5Root(s, m), tornwitness.BirthTree)))
+	}
+	for _, old := range olds {
 		base := []string{"--config", configName(s.configs[1]), "--disposable-validation"}
 		out, err := exec.Command(old, append(append([]string{"journal-repair-tail"}, base...), "--journal", stream.Journal.String(), "--witness", of0, "--witness", of2)...).CombinedOutput()
-		if err == nil || !strings.Contains(string(out), "format") {
-			t.Errorf("%s takes witnesses of format 8: %v\n%s", filepath.Base(old), err, out)
+		// The file is refused, for its format or, by a build that reads the fields first, for the field "birth".
+		if err == nil || !strings.Contains(string(out), "format") && !strings.Contains(string(out), "no whole witness") {
+			t.Errorf("%s takes witnesses of format 10: %v\n%s", filepath.Base(old), err, out)
 		}
 		base[1] = configName(s.configs[2])
 		raw, err := exec.Command(old, append(append([]string{"journal-witness"}, base...), s.ask(stream, 6)...)...).Output()
 		if err != nil {
 			t.Fatalf("%s: %v %s", filepath.Base(old), err, raw)
 		}
-		if out, err := s.command(1, "journal-repair-tail", "--journal", stream.Journal.String(), "--witness", of0, "--witness", s.file(string(raw))); err == nil {
-			t.Errorf("the witness of %s counts:\n%s", filepath.Base(old), out)
+		if out, err := s.command(1, "journal-repair-tail", "--journal", stream.Journal.String(), "--witness", of0, "--witness", s.file(string(raw))); err == nil || !strings.Contains(err.Error(), "another format") {
+			t.Errorf("the witness of %s counts, or is refused for something else: %v\n%s", filepath.Base(old), err, out)
 		}
 	}
 	if _, err := os.Stat(s.framePath(1, "origin-v3", stream, 6)); err != nil {

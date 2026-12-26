@@ -81,8 +81,14 @@ func TestCutEndAndAClosureCheckpoint(t *testing.T) {
 			l, f := c.cut(t)
 			before := treeOf(t, l.sim, "replica-v3")
 			_, today := segment.OpenRollingOriginSource(t.Context(), l.rcv.copies, f.stream, twoEach)
-			if asked := l.covers(c.covers(f), c.fails); asked != 1 {
-				t.Errorf("asked %d times", asked)
+			// One question to the store for each open. A store that failed is asked once more, by the second
+			// look that decides whether a trace is due: one failed read is no damage (REVIEW-cl5-8.md, U2).
+			want := 1
+			if c.fails != nil {
+				want = 2
+			}
+			if asked := l.covers(c.covers(f), c.fails); asked != want {
+				t.Errorf("asked %d times, want %d", asked, want)
 			}
 			if c.reason == "lost" {
 				l.lostAsItIs(f, LostCopy{Stream: f.stream, Through: 3, Confirmed: 4, Cut: true}, before)
@@ -161,7 +167,13 @@ func TestOnlyACutEndAsksForTheClosureCheckpoint(t *testing.T) {
 		t.Fatalf("a whole copy: asked %d times, %+v", asked, l.rcv.Status(f.stream))
 	}
 	put(t, l.sim, copyFile(f.stream, 4), f.frames[1][:150], true) // the beginning of another frame
-	if asked := l.covers(nil, errNoStore); asked != 0 || l.rcv.Status(f.stream).State != StateFailed {
+	// The open still does not ask. The one question is the second look's, which decides whether the disk gets
+	// a trace: a last file that is no cut write, behind whole frames, is spared only if nothing confirms it
+	// (REVIEW-cl5-8.md, U5). Here the store fails, so the trace is made.
+	if asked := l.covers(nil, errNoStore); asked != 1 || l.rcv.Status(f.stream).State != StateFailed {
 		t.Fatalf("other damage: asked %d times, %+v", asked, l.rcv.Status(f.stream))
+	}
+	if _, err := l.sim.Stat(t.Context(), lostRoot); err != nil {
+		t.Fatalf("the store cannot say that nobody confirmed the last file, and there is no trace: %v", err)
 	}
 }

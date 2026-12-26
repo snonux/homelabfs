@@ -24,6 +24,7 @@ import (
 	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/recovery/tornwitness"
 )
 
 // scriptedGrants is a grant client that answers with err, and fails the test if it is used
@@ -321,8 +322,12 @@ func TestTakeoverStartWritesOnlyItsDirectory(t *testing.T) {
 		}
 		for _, name := range listing(t, s.configs[0].ControlDir) {
 			for part := range strings.SplitSeq(name, "/") { // each start has an ID of its own
-				if id, err := fsapi.ParseUUID(strings.TrimSuffix(part, filepath.Ext(part))); err == nil {
+				// also the start's file in the birth record of the journal (birth.go)
+				if id, err := fsapi.ParseUUID(strings.TrimPrefix(strings.TrimSuffix(part, filepath.Ext(part)), tornwitness.BirthLaunch)); err == nil {
 					name = strings.ReplaceAll(name, id.String(), "ID")
+				}
+				if strings.HasPrefix(part, tornwitness.BirthSince) { // and the time of each record's file
+					name = strings.ReplaceAll(name, part, tornwitness.BirthSince+"TIME")
 				}
 			}
 			left[on] = append(left[on], name)

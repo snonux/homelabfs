@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/tornwitness"
 )
@@ -53,7 +55,9 @@ func TestJournalScanKnowsTheControlDirectory(t *testing.T) {
 			var out string
 			var err error
 			if m == 1 {
-				if out, err = s.command(1, "journal-repair-tail"); err != nil && strings.Contains(out, "missing: node ") {
+				// Since Q7 a plan that is refused for the node's own disk names the nodes to ask too; only this
+				// sentence says that nothing was found here.
+				if out, err = s.command(1, "journal-repair-tail"); err != nil && strings.Contains(out, "missing: node ") && strings.Contains(out, "Nothing on this node's disk names it") {
 					err = nil // it came past its own disk
 				}
 			} else if out, err = s.command(0, "journal-witness", s.ask(stream, 6)...); err == nil && strings.Contains(out, find) {
@@ -90,6 +94,11 @@ func TestJournalRepairRefusesOldWitnesses(t *testing.T) {
 	s.dryRun(args)
 	dir := filepath.Join(s.configs[1].ControlDir, incarnationsName)
 	if err := errors.Join(os.MkdirAll(dir, 0o700), os.WriteFile(filepath.Join(dir, uuidN(77).String()+".json"), nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	// A start notes itself in the birth record too; without that the disk is refused for the start alone.
+	node, err := fsapi.ParseUUID(s.configs[1].NodeID)
+	if err = errors.Join(err, noteLaunch(filepath.Join(s.configs[1].ControlDir, "normal-journal"), cluster.Identity{Cluster: uuidN(1), Node: node, Incarnation: uuidN(77)})); err != nil {
 		t.Fatal(err)
 	}
 	old("a start of the origin")
