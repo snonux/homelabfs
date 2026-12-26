@@ -43,6 +43,9 @@ class Question(second.Question):
 
     def test_a_ps_that_has_lost_its_timeout_and_its_shell(self):
         """The ps alone still holds the fifo: whoever else of its family was killed, and with no time written, the question is not free."""
+        # A newer timeout (coreutils 9.11, Linux) has its command sent a SIGTERM when it is killed itself. FreeBSD's
+        # does not, and there a ps can lose its timeout: so the ps of this test does not heed that signal.
+        self.program('ps', "trap '' TERM\n" + second.PS)
         self.hold()
         a = self.ask()
         self.wait(self.began, 'no ps')

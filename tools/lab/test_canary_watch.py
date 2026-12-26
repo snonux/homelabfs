@@ -74,6 +74,7 @@ def sh_fits(argv):
 
 
 SH = small_sh()
+PS_S = int(re.search(r'^PS_S=(\d+)', TOOL.read_text(), re.M)[1])  # how long the watcher waits for an answer of ps
 NO_SH = 'no dash and no other small sh that runs the tools as f3 does (busybox, ash, mksh, yash) on this machine'
 
 
@@ -1209,6 +1210,8 @@ class FullDisk(Played):
 class Killed(Played):
     """The watcher killed before each command of two looks."""
 
+    rested = []  # the steps after which a new start had to wait for a question of ps; of all rigs of a test
+
     def steps(self):
         self.watch(10, pid=True)
         return (self.fake / 'n').stat().st_size
@@ -1229,7 +1232,15 @@ class Killed(Played):
             fin = self.act('finish')
             self.assertEqual((fin.returncode, 'a watcher died' in fin.stderr), (2, True), (k, fin.stderr))
         # A new start: it clears the dead watcher's lock, or names what a person must look at.
-        again = self.act('start', '--apply', '--dataset', 'zroot/hfs-canary/' + RUN)
+        start = ('start', '--apply', '--dataset', 'zroot/hfs-canary/' + RUN)
+        again = self.act(*start)
+        if 'no dead-man of' in again.stderr:
+            # Killed while it asked for the dead-man: a ps that was ended rests for twice PS_S (ps_free), and this
+            # clock stands still. No start before that time is over, and one after it.
+            self.assertEqual((again.returncode, (self.w / 'lock').exists()), (2, True), k)
+            self.clock(int((self.fake / 'clock').read_text()) + 2 * PS_S + 1)
+            self.rested.append(k)
+            again = self.act(*start)
         if again.returncode == 2:
             self.assertRegex(again.stderr, r'lock has no owner|lock\.break exists', k)
         else:
@@ -1243,6 +1254,7 @@ class Killed(Played):
         """A rig for each step, all written first: no program file is written while a watcher is started."""
         n = self.steps()
         self.assertGreater(n, 100)
+        self.rested.clear()
         cases = []
         for k in range(1, n + 1):
             case = Killed('killed_at')
@@ -1255,6 +1267,7 @@ class Killed(Played):
             codes = list(pool.map(lambda kc: kc[1].killed_at(kc[0]), enumerate(cases, 1)))
         seen = {c: codes.count(c) for c in set(codes)}
         self.assertGreater(seen.get(1, 0), n * 3 // 4, seen)
+        self.assertLessEqual(len(self.rested), 3, self.rested)  # which step it is, and whether one is, is the timeout's and the machine's
 
     def test_killed_while_it_ends_the_volume(self):
         """At each command of a look that finds a limit: at most one fail call, never a heartbeat."""
@@ -2118,11 +2131,13 @@ class VmScript(unittest.TestCase):
 
     def test_it_refuses_another_system_and_the_lab_host(self):
         for files, why in (({'uname': 'Linux\n'}, 'here is Linux'), ({'jls': '0\n'}, 'never f3')):
-            before = sorted(Path(BASE).glob('canary-watch-vm.*'))
-            p = self.call(self.rig(**files))
+            env = self.rig(**files)
+            # Seen by its own mktemp: other tests make and remove such directories in BASE at the same time.
+            Played.program(Path(env['FAKE'], 'bin', 'mktemp'), '#!/bin/sh\n: >"$FAKE/made"\nexec /usr/bin/mktemp "$@"\n')
+            p = self.call(env)
             self.assertEqual((p.returncode, p.stdout.count('\n')), (2, 1), p.stdout)
             self.assertRegex(p.stdout, r'^RESULT REFUSED .*%s' % why)
-            self.assertEqual(sorted(Path(BASE).glob('canary-watch-vm.*')), before)
+            self.assertFalse(Path(env['FAKE'], 'made').exists(), 'a refused script made a directory')
 
     def test_it_holds_what_the_watcher_holds(self):
         """The lines it copied from the watcher are the watcher's; the reading of ps and of the time since boot

@@ -223,7 +223,8 @@ that came again, or a new lifetime, ends the dead-man's count of tries (Z5).
     last heartbeat, not after the plan's 130 s**. The end is late, not wrong. That is for a `ps` just under 30 s. **While
     every `ps` takes over 30 s the dead-man gets no reading at all**, so neither the 130 s nor the 4 to 6 minutes hold
     then and there is no upper limit in time: no signal without a proof. Once the host is well again, each `ps` that
-    ran into its limit costs about 30 s more (its question rests). The watcher's own `fail` comes back up to about
+    ran into its limit costs about 30 s more (its question rests). For the same reason a new `start` just after a
+    watcher was killed may say that no dead-man is seen, for up to a minute: wait, then start it again. The watcher's own `fail` comes back up to about
     a minute after `FAIL_S`, when the `ps` under way has come back; in exchange it always comes. The watcher's own `status` has 30 s for
     two questions: from about 15 s for each `ps` it gives no heartbeat, and a healthy canary ends `INCONCLUSIVE`
     (D36; so at `082d7d90` too).
