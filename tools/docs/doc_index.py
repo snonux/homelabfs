@@ -175,6 +175,7 @@ LIVE = [
         ("docs/lab/Fence-exercise.md", "Isolated fence exercise (s15): f3 helper, enrolment, dry run, bounded ACPI stop, negative cases."),
         ("docs/lab/Guest-vm-window.md", "Run sheet of the guest_vm window (qc5, passed): the open conditions for guestVMReleased, STOP rules, by-hand checks."),
         ("docs/lab/Old-workspaces-pair.md", "Run sheet for remove_old_workspaces on a local pair of VMs with ZFS (fl5, D6): order, PASS rules (not run)."),
+        ("REVIEW-fl5-pair.md", "Review of that run sheet: conditions, FreeBSD facts seen."),
         ("docs/lab/Fence-exercise-sheet.md", "Run sheet of the fence exercise (7b5, passed): steps, STOP rules, rollback, f3-only facts, store test on ZFS."),
         ("docs/lab/Power-cut-trim-window.md", "Run sheet of the window before the trim key is set (rc5): cuts of the real daemon with it (not run on the lab)."),
         ("docs/lab/Power-cut-room.md", "Power-cut runs: room on f3 and in the guest, and removing the datasets of older runs (`--clean`)."),
