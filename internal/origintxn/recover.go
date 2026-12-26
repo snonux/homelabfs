@@ -127,6 +127,9 @@ type RecoverInput struct {
 	// Archives, when non-nil, supplies the exact set of archive artifacts of
 	// Checkpoint. Full journals are still required. Nil checks metadata only.
 	Archives map[record.ArtifactRef][]byte
+	// ArchiveThrough requests a proof of each named stream's archived prefix
+	// through an inclusive instance end. Nil requests no coverage proof.
+	ArchiveThrough map[record.OriginStream]uint64
 }
 
 // OwnWrite is one chosen ordinary write of A's own as the recovery read it: by its choice

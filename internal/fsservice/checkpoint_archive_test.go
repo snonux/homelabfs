@@ -16,6 +16,16 @@ import (
 
 func mixedArchive(t *testing.T, v closure.View, s closure.Stream) (record.ArchiveRef, []byte) {
 	t.Helper()
+	s.Frames = s.Frames[:2]
+	refs, data := mixedArchiveInstances(t, v, s, 1)
+	if len(refs) != 1 {
+		t.Fatalf("archive: %v", refs)
+	}
+	return refs[0], data[refs[0].Artifact]
+}
+
+func mixedArchiveInstances(t *testing.T, v closure.View, s closure.Stream, size int) ([]record.ArchiveRef, map[record.ArtifactRef][]byte) {
+	t.Helper()
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, segment.OriginDirectory(s.Stream)), 0700); err != nil {
 		t.Fatal(err)
@@ -30,15 +40,20 @@ func mixedArchive(t *testing.T, v closure.View, s closure.Stream) (record.Archiv
 		}
 	}()
 	src, err := segment.OpenRollingOriginSource(t.Context(), disk, s.Stream, segment.OriginLimits{
-		Instance: segment.Limits{Segments: 1, Bytes: 1 << 20}, Instances: 3})
+		Instance: segment.Limits{Segments: size, Bytes: 1 << 20}, Instances: len(s.Frames) + 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, raw := range s.Frames[:2] {
+	for _, raw := range s.Frames {
 		if _, err := src.Append(t.Context(), raw); err != nil {
 			t.Fatal(err)
 		}
 	}
+	return readMixedArchives(t, v, s.Stream, disk, src)
+}
+
+func readMixedArchives(t *testing.T, v closure.View, stream record.OriginStream, disk *vfs.OS, src *segment.OriginSource) ([]record.ArchiveRef, map[record.ArtifactRef][]byte) {
+	t.Helper()
 	store, err := closurestore.Open(t.Context(), disk, v.Authority.Cluster, v.Authority.Closure)
 	if err != nil {
 		t.Fatal(err)
@@ -48,18 +63,21 @@ func mixedArchive(t *testing.T, v closure.View, s closure.Stream) (record.Archiv
 			t.Error(err)
 		}
 	}()
-	refs, err := store.Archive(t.Context(), s.Stream, src)
-	if err != nil || len(refs) != 1 {
-		t.Fatalf("archive: %v %v", refs, err)
-	}
-	data, err := store.Get(t.Context(), refs[0].Artifact)
+	refs, err := store.Archive(t.Context(), stream, src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return refs[0], data
+	data := make(map[record.ArtifactRef][]byte)
+	for _, a := range refs {
+		data[a.Artifact], err = store.Get(t.Context(), a.Artifact)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return refs, data
 }
 
-func archivedRecovery(t *testing.T) (TransactionRecovery, record.ArchiveRef, []byte) {
+func archiveView(t *testing.T) (TransactionRecovery, closure.View, *TransactionHistory) {
 	t.Helper()
 	f := openTx(t, nil, nil)
 	if out := wait(t, f.Execute(f.move())); out.State != fsapi.Committed {
@@ -73,6 +91,12 @@ func archivedRecovery(t *testing.T) (TransactionRecovery, record.ArchiveRef, []b
 	if err != nil {
 		t.Fatal(err)
 	}
+	return in, v, h
+}
+
+func archivedRecovery(t *testing.T) (TransactionRecovery, record.ArchiveRef, []byte) {
+	t.Helper()
+	in, v, h := archiveView(t)
 	for _, s := range v.Streams {
 		if len(s.Frames) < 2 {
 			continue
