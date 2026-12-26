@@ -229,9 +229,9 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      after it or an open tail can remain. Recovery still needs the full
      history. This proof says nothing about durable storage of the supplied
      bytes and permits no release.
-     With the separate `ReplayArchive` option, exactly one such prefix
-     (at most 4096 frames in 64 MiB of artifacts) replaces the corresponding
-     journal input bytes. The original sealed disk must still name every
+     With `ReplayArchive`, one prefix per requested origin (up to 32)
+     replaces those journal input bytes, at most 4096 frames and 64 MiB
+     of artifacts in total. Each original sealed disk must still name every
      frame from one through its end. Check both the archive and the
      nonempty journal suffix against those references before replay.
      Overlap, gaps or an ambiguous witness refuse recovery. No daemon
