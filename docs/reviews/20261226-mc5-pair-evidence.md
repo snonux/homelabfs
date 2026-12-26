@@ -78,3 +78,9 @@ killed the writers after 90 s, and the reboot went on only when the refuse-all a
 
 The judge on both cleaned runs; the hashes of the four scripts against 051b3bb2; own scripts over all finish, verify, state and log files.
 No host was contacted, and no product code changed.
+
+Quick set against 4d5fc38d: PASS. The 7 packages with `TestWho...`: green. Packages that use a changed one, once without `-race`: 50 pass, **one test failed once**, in
+`internal/normalnode`: `TestLookShowsTwoLowNodesWaitForEachOther/the_room_of_a_copied_release`, "B false, C true, want true" (B: "release frame not discharged
+by every INCREMENTAL replica"). It is the distributed core (off), not mc5's. It then passed 15 times on the idle machine and 72 times under load, and 72 times on `main`:
+the cause is not found, and it is not shown that the stack is innocent (it changes that package). Look at it before next-stack-10 is merged.
+Lint: two issues, neither from the evidence commit (`supervise_refuse.go:134` errcheck, `reopen_budget_test.go:488` S1040).
