@@ -15,17 +15,7 @@ import (
 // A late delivery must complete the original operation, without reopening O.
 func TestReviewWaitAfterPublication(t *testing.T) {
 	c := newClientWorldWith(t, 7212, ClientOptions{ReplyTimeout: 500 * time.Millisecond})
-	held := make(chan transport.Frame, 1)
-	c.net.lose.set(func(f transport.Frame) bool {
-		if f.Session != c.ac || f.Destination != c.nodes[roleC].launch.Node || !isPublished(f) {
-			return false
-		}
-		select {
-		case held <- f:
-		default:
-		}
-		return true
-	})
+	held := holdReviewPublication(c)
 	first, err := c.create(roleC, "visible")
 	if err != nil {
 		t.Fatal(err)
@@ -67,16 +57,31 @@ func TestReviewWaitAfterPublication(t *testing.T) {
 	}
 }
 
-// The timer starts only after Submit. A completed BUSY that reached the
-// sender before it returned is still authoritative and keeps admission open.
+func holdReviewPublication(c *clientWorld) <-chan transport.Frame {
+	held := make(chan transport.Frame, 1)
+	c.net.lose.set(func(f transport.Frame) bool {
+		if f.Session != c.ac || f.Destination != c.nodes[roleC].launch.Node || !isPublished(f) {
+			return false
+		}
+		select {
+		case held <- f:
+		default:
+		}
+		return true
+	})
+	return held
+}
+
+// Submit outlives the reply timeout. A denial still gives BUSY and
+// leaves admission open for the next operation.
 func TestReviewWaitBusyDuringSlowSend(t *testing.T) {
-	c := newClientWorldWith(t, 7213, ClientOptions{ReplyTimeout: 100 * time.Millisecond})
+	c := newClientWorldWith(t, 7213, ClientOptions{ReplyTimeout: time.Second})
 	free := c.fill()
 	c.net.sending.set(func(ctx context.Context, f transport.Frame) {
 		m, err := record.DecodeControl(f.Body)
 		if _, ok := m.Payload.(record.Request); err == nil && ok && f.Session == c.ac {
 			select {
-			case <-time.After(250 * time.Millisecond):
+			case <-time.After(1250 * time.Millisecond):
 			case <-ctx.Done():
 				t.Errorf("send interrupted: %v", ctx.Err())
 			}
