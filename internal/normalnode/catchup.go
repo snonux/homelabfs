@@ -252,7 +252,7 @@ func (c *CatchUp) lookPin(ctx context.Context, rcv *receiver.Receiver) {
 // checkpoints and sends them, and lets A's memory role go through what the copies
 // have by now.
 func (c *CatchUp) step(ctx context.Context) {
-	a, _, generation, ok := c.repl.installedAt()
+	a, hash, generation, ok := c.repl.installedAt()
 	if r := c.current(); r != nil && (!ok || r.generation != generation) {
 		if err := c.end(); err != nil {
 			c.o.Report("end of a catch-up round", record.UUID{}, err)
@@ -272,7 +272,9 @@ func (c *CatchUp) step(ctx context.Context) {
 	}
 	r := c.current()
 	c.lookPin(ctx, r.receiver) // before the release, which a full pin refuses
-	c.o.Report("replica resync", record.UUID{}, driveReplicaResync(ctx, c))
+	if cfg := c.roles.runs; cfg != nil && cfg.capacity.permits(hash) {
+		c.o.Report("replica resync", record.UUID{}, driveReplicaResync(ctx, c))
+	}
 	c.releaseRoles()
 	if now := c.replicas(r.volume); !slices.Equal(now, r.replicas) {
 		r.replicas = now
