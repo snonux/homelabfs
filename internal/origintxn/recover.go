@@ -124,6 +124,9 @@ type RecoverInput struct {
 	// from the first baseline and proves that the checkpoint is that history at
 	// its place (part 10, items 4 and 5).
 	Checkpoint *record.MixedClosureCheckpoint
+	// Archives, when non-nil, supplies the exact set of archive artifacts of
+	// Checkpoint. Full journals are still required. Nil checks metadata only.
+	Archives map[record.ArtifactRef][]byte
 }
 
 // OwnWrite is one chosen ordinary write of A's own as the recovery read it: by its choice
