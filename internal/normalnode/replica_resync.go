@@ -182,7 +182,15 @@ func fetchAndInstall(ctx context.Context, c *CatchUp, a record.NormalAuthority) 
 	if err != nil || len(holders) == 0 {
 		return err
 	}
-	phase, err := r.receiver.AdvanceResync(ctx, receiver.Resync{Policy: policy, Inputs: ckpt.Inputs{Authority: a, Predecessor: pred}, Holders: holders})
+	if c.o.Space == nil {
+		return errors.New("normalnode: replica resync needs free space on the receiving disk")
+	}
+	phase, err := r.receiver.AdvanceResync(ctx, receiver.Resync{
+		Policy: policy, Inputs: ckpt.Inputs{Authority: a, Predecessor: pred}, Holders: holders,
+		Room: func(ctx context.Context, need uint64) error {
+			return archiveRoom(ctx, c.o.Space, c.repl.largestCheckpoint(), need)
+		},
+	})
 	if err != nil {
 		return err
 	}

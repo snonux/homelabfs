@@ -223,8 +223,11 @@ path does not need it. An older A ends the session when its budget is full, whic
 
 ## The archive and its limit
 
-Trimmed frames live on only in the archive. Built: the limit at both checkpoint producers and its line
-in `replication-lag`. **No daemon writes an archive yet**, and nothing is trimmed.
+Trimmed frames live on only in the archive. Both producers check the limit and `replication-lag` reports it.
+**No daemon writes an archive yet**, and nothing is trimmed. The disabled replica driver checks the receiving
+disk before INTENT for staged chunks, tables, assembled files and control records. It checks again before each
+missing file and before changing any copy. This counts logical bytes. File system overhead, concurrent growth
+and journal anchors still need room. A refusal keeps the partial stage for retry and the journal pinned.
 
 **What goes in, and when.** Every sealed instance of every stream in A's inventory, before each capture, with
 admission open ([format](Checkpoints-W3-producer.md#archive-artifact)). Never the open instance. It is a copy:
@@ -489,16 +492,13 @@ Proof
     The same pattern, by reading and not fixed here:
     - before a trim, since it holds evidence of a journal: `mkdirPrivate`
       (`segment/origin_source_torn.go`: torn and quarantined tails);
-    - before `AdvanceResync` is wired: `installRoot` (`receiver/resync.go`), which
-      takes an artifact already renamed without syncing its directory; a power cut
-      then leaves ROOT naming a baseline that is gone;
     - before their own feature is wired: `mkdirAll` (`emergency/admit/suffix.go`:
       suffix copies), `ensureDir` (`recovery/transition/store.go` and
       `placement/handoff/store.go`: logs), `ensureObjectsDir`
-      (`emergency/registry/vfsstore.go`), and `DirPreserver.Preserve`
-      (`recovery/loss/preserve.go`), which takes a tree already moved as durable;
+      (`emergency/registry/vfsstore.go`);
     - used by formation today: `mkdirs` (`normalnode/formation_store.go`).
 
+    `installRoot` and `DirPreserver.Preserve` sync existing names since `0641e34d`.
     Own journals, the spool, the reclaim intents, the closure store's archives and
     the promises sync every time. `openJournalRoot` syncs nothing itself; the node's
     start syncs the control directory before the first frame.
