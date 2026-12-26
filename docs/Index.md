@@ -91,7 +91,7 @@
 - [docs/spec/Checkpoints-W3-daemon-retention.md](spec/Checkpoints-W3-daemon-retention.md) (M): W3 daemon retention GC of the own origin stream (off by default).
 - [docs/spec/Checkpoints-W3-noted-disks.md](spec/Checkpoints-W3-noted-disks.md) (M): Part: what a disk holds after a loss; what scan, start, mark and repair say (cl5).
 - [docs/spec/Checkpoints-W3-daemon-wiring.md](spec/Checkpoints-W3-daemon-wiring.md) (M): W3 delivery, copies and trims in replication-serve: all_origin_retention (off by default), what it refuses, limits.
-- [docs/spec/Checkpoints-W3-producer.md](spec/Checkpoints-W3-producer.md) (M): W3 checkpoint producer: store, publication, archive and baseline formats (off by default).
+- [docs/spec/Checkpoints-W3-producer.md](spec/Checkpoints-W3-producer.md) (L): W3 checkpoint producer: store, publication, archive and baseline formats (off by default).
 - [docs/spec/Versioning.md](spec/Versioning.md) (M): Versioning and rolling-upgrade compatibility.
 - [docs/spec/Power-lifecycle.md](spec/Power-lifecycle.md) (M): Isolated cluster shutdown, maintenance and cold start.
 - [docs/spec/Backup-policy.md](spec/Backup-policy.md) (S): Disposable canary backup and restore policy.

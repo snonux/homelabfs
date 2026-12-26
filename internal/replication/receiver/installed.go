@@ -67,7 +67,7 @@ func verifyInstalledFiles(ctx context.Context, b segment.Backend, dir string, m 
 
 // InstalledCuts returns what the gated root pointer of a's volume covers of
 // each stream, as it is on the disk of b. Nothing if no pointer was published.
-// An unreadable pointer, manifest, baseline or archive is an error.
+// An unreadable pointer, manifest, baseline, claim or archive is an error.
 func InstalledCuts(ctx context.Context, b segment.Backend, a record.NormalAuthority) ([]record.SourceCut, error) {
 	if len(a.Volumes) != 1 {
 		return nil, fmt.Errorf("receiver: installed cuts of %d volumes, not one", len(a.Volumes))

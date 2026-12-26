@@ -66,7 +66,7 @@ func TestReplicaRetiresClaimArtifacts(t *testing.T) {
 		t.Fatal(ok, err)
 	}
 	files := diskFiles(t, f.own)
-	data := files[f.root]
+	data := []byte(files[f.root])
 	arts, err := readHolderFiles(ctx, f.own, m, data, func(ref record.ArtifactRef) string {
 		return path.Join(path.Dir(f.root), ref.Name)
 	})
