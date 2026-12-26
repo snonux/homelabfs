@@ -4,7 +4,7 @@ package daemoncli
 // optional nfs_views list in the daemon config turns them on. Without it the daemon
 // serves one view, as before. Each extra view has its own port on nfs_listen's
 // address, its own front end and its own enforcement. The volume still has one
-// exclusive stage (D7): staging another view is refused. No sharing, no subtree.
+// stage per worker (D7): staging another local view is refused. No subtree.
 
 import (
 	"bytes"
@@ -76,6 +76,13 @@ func checkCSIViewsJSON(raw json.RawMessage) error {
 }
 
 func checkCSIViews(c Config, f csiFile) error {
+	if f.SharedReaders {
+		for _, v := range f.views() {
+			if !v.ReadOnly || f.GuestVM != "" {
+				return fmt.Errorf("shared_readers requires only read-only views and no guest_vm")
+			}
+		}
+	}
 	if len(f.Views) == 0 {
 		return nil
 	}

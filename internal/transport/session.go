@@ -21,12 +21,12 @@ func (e *Endpoint) handshake(ctx context.Context, c *Conn, peer fsapi.UUID, clas
 		if err = c.sendFrame(ctx, local); err != nil {
 			return err
 		}
-		remote, err = c.readFrame(ctx, cfg.Limits.Message)
+		remote, err = c.readGreeting(ctx, cfg.Limits.Message, local)
 		if err != nil {
 			return err
 		}
 	} else {
-		remote, err = c.readFrame(ctx, cfg.Limits.Message)
+		remote, err = c.readGreeting(ctx, cfg.Limits.Message, local)
 		if err != nil {
 			return err
 		}
@@ -54,7 +54,7 @@ func (e *Endpoint) handshake(ctx context.Context, c *Conn, peer fsapi.UUID, clas
 	}
 	var ok Frame
 	if dial {
-		ok, err = c.readFrame(ctx, cfg.Limits.Message)
+		ok, err = c.readGreeting(ctx, cfg.Limits.Message, local)
 		if err != nil {
 			return err
 		}
@@ -85,7 +85,7 @@ func (e *Endpoint) handshake(ctx context.Context, c *Conn, peer fsapi.UUID, clas
 		if err = c.sendFrame(ctx, confirm); err != nil {
 			return err
 		}
-		final, err := c.readFrame(ctx, cfg.Limits.Message)
+		final, err := c.readGreeting(ctx, cfg.Limits.Message, local)
 		if err != nil {
 			return err
 		}
@@ -93,7 +93,7 @@ func (e *Endpoint) handshake(ctx context.Context, c *Conn, peer fsapi.UUID, clas
 			return fmt.Errorf("session confirmation mismatch")
 		}
 	} else {
-		ack, err := c.readFrame(ctx, cfg.Limits.Message)
+		ack, err := c.readGreeting(ctx, cfg.Limits.Message, local)
 		if err != nil {
 			return err
 		}
@@ -232,6 +232,11 @@ func (e *Endpoint) install(c *Conn, remote Frame, id fsapi.UUID, limits Limits) 
 		e.endStoppedLocked(c.peer)
 		if e.sessions[c.peer] != nil {
 			return fmt.Errorf("duplicate control session")
+		}
+		if e.cfg.VersionGate {
+			if err := e.bindVersionLocked(c, remote, id); err != nil {
+				return err
+			}
 		}
 		e.sessions[c.peer] = &session{id, c.peerInc, c, c.normal.Load()}
 	} else {

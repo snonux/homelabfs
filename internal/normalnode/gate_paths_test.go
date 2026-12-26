@@ -105,12 +105,12 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 		}
 		return slices.Contains([]string{"Exclusive", "serial", "machine", "recipient", "sequence", "sequenceThen"}, name)
 	}), map[string][]string{
-		"first seal only: verify the shared lock and gate, then read and install inside Sequence": {
+		"first seal and reply only: verify the shared lock and gate, then read and install inside Sequence": {
 			"serial_seal.go closure.firstHistory: c.serial",
-			"serial_seal.go closure.firstSerialSeal: c.serial",
-			"serial_seal.go closure.firstSerialSeal: serial.Sequence",
-			"serial_seal.go closure.firstSerialSeal: serial.gate",
-			"serial_seal.go closure.firstSerialSeal: serial.mu",
+			"serial_seal.go closure.serialSeal: c.serial",
+			"serial_seal.go closure.serialSeal: serial.Sequence",
+			"serial_seal.go closure.serialSeal: serial.gate",
+			"serial_seal.go closure.serialSeal: serial.mu",
 			"serial_seal.go closure.writeFirstSeal: Ledger().Install",
 			"serial_seal.go closure.writeFirstSeal: serial.Ledger",
 		},

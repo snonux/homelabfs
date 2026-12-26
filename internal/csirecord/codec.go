@@ -79,6 +79,9 @@ func (s Stage) validate() error {
 	if !s.Volume.Valid() || !s.Boot.Valid() || !validName(s.View) || s.Generation == 0 || s.Publications == nil {
 		return bad("identity")
 	}
+	if s.SharedReaders && !s.ReadOnly {
+		return bad("shared writer")
+	}
 	if s.Authority.Check() != nil {
 		return bad("authority")
 	}

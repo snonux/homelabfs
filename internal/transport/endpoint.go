@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/compat"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/secevent"
 )
@@ -62,6 +64,12 @@ type Config struct {
 	// Authorizer that is a Negotiator. Unset, the Endpoint speaks protocol 1.0
 	// only and offers no normal capability, whatever its Authorizer offers.
 	Normal bool
+	// VersionGate adds exact EM08 negotiation for legacy and normal sessions.
+	// Reserved E2 and takeover sessions cannot use this gate.
+	VersionGate bool
+	// VersionRefused receives classified greeting refusals outside the
+	// Endpoint lock. It must not block or call back into the Endpoint.
+	VersionRefused func(compat.Refusal)
 	// Takeover adds the takeover session beside the normal one (takeover.go; ad5, T6; off by
 	// default). It needs Normal and messages of 1 MiB. Unset, the Endpoint refuses its greeting.
 	Takeover bool
@@ -82,6 +90,7 @@ type dialAttempt struct {
 }
 
 type Endpoint struct {
+	versions      *compat.Binder // one fixed protocol per endpoint, under mu
 	dials         map[*dialAttempt]bool
 	incarnations  map[fsapi.UUID]fsapi.UUID
 	mu            sync.Mutex
@@ -121,6 +130,9 @@ func New(cfg Config) (*Endpoint, error) {
 	}
 	if _, ok := cfg.Authorizer.(Negotiator); cfg.Normal && (!ok || cfg.Limits.Message < HeaderSize+normalGreetingSize) {
 		return nil, fmt.Errorf("normal endpoint needs a Negotiator and limits that carry the normal greeting")
+	}
+	if cfg.VersionGate && cfg.Takeover {
+		return nil, fmt.Errorf("version gate does not support takeover sessions")
 	}
 	if cfg.Takeover && (!cfg.Normal || cfg.Limits.Message < minTakeoverMessage) {
 		return nil, fmt.Errorf("takeover sessions need a normal endpoint and messages of 1 MiB")
@@ -296,7 +308,7 @@ func (e *Endpoint) InstallRegistry(r *cluster.Registry) error {
 	for c := range e.conns {
 		c.stop()
 	}
-	e.sessions = make(map[fsapi.UUID]*session)
+	e.clearSessionsLocked()
 	e.takeovers = make(map[takeoverKey]*Conn)
 	e.revoked = make(map[fsapi.UUID]bool)
 	e.cfg.Registry = r
@@ -324,7 +336,7 @@ func (e *Endpoint) Close() error {
 		for c := range e.conns {
 			c.stop()
 		}
-		e.sessions = make(map[fsapi.UUID]*session)
+		e.clearSessionsLocked()
 		e.takeovers = make(map[takeoverKey]*Conn)
 		e.mu.Unlock()
 		e.workers.Wait()
@@ -489,7 +501,7 @@ func (e *Endpoint) endStoppedLocked(peer fsapi.UUID) {
 // bulk ones. A control connection that is being opened is of the session after it, and goes
 // on; a live or bulk one in its handshake finds its session gone at its install.
 func (e *Endpoint) endSessionLocked(peer fsapi.UUID, s *session) {
-	delete(e.sessions, peer)
+	e.removeSessionLocked(peer)
 	for attempt := range e.dials {
 		if attempt.peer == peer && attempt.class != Control {
 			attempt.cancel()
@@ -505,7 +517,7 @@ func (e *Endpoint) endSessionLocked(peer fsapi.UUID, s *session) {
 // closePeerLocked ends everything of peer, also what is being opened; its takeover sessions
 // only if takeovers is set.
 func (e *Endpoint) closePeerLocked(peer fsapi.UUID, takeovers bool) {
-	delete(e.sessions, peer)
+	e.removeSessionLocked(peer)
 	for attempt := range e.dials {
 		if attempt.peer == peer && (takeovers || !attempt.takeover) {
 			attempt.cancel()
@@ -574,6 +586,9 @@ func (e *Endpoint) NegotiateNormal(c *Conn, descriptor []byte) error {
 	e.mu.Unlock()
 	if !valid {
 		return net.ErrClosed
+	}
+	if e.cfg.VersionGate && (!e.cfg.Normal || !bytes.Equal(c.NormalDescriptor(), descriptor)) {
+		return compat.ErrRebind
 	}
 	if !ok {
 		return fmt.Errorf("normal capability unavailable")

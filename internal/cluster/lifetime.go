@@ -64,6 +64,12 @@ type lifetimeDisk interface {
 // daemon in RECOVERING. Failed attempts preserve files and never reuse an ID.
 // No volume, mount, socket, protocol or serving authority is created here.
 func Start(ctx context.Context, controlDir string, cluster, node fsapi.UUID) (_ *Lifetime, retErr error) {
+	return StartChecked(ctx, controlDir, cluster, node, nil)
+}
+
+// StartChecked runs an optional read-only check with the same node lock
+// held through lifetime persistence. A refusal precedes even bindCluster.
+func StartChecked(ctx context.Context, controlDir string, cluster, node fsapi.UUID, check func() error) (_ *Lifetime, retErr error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -90,6 +96,15 @@ func Start(ctx context.Context, controlDir string, cluster, node fsapi.UUID) (_ 
 	if err := checkIdentity(lock, node); err != nil {
 		return nil, err
 	}
+	if check != nil {
+		if err := check(); err != nil {
+			return nil, err
+		}
+	}
+	return l.persist(ctx, controlDir, cluster, node)
+}
+
+func (l *Lifetime) persist(ctx context.Context, controlDir string, cluster, node fsapi.UUID) (_ *Lifetime, retErr error) {
 	disk, err := vfs.NewOS(ctx, controlDir)
 	if err != nil {
 		return nil, err

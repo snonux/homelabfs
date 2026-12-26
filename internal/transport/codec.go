@@ -92,12 +92,7 @@ func Decode(b []byte, limit uint32) (Frame, error) {
 	if binary.BigEndian.Uint32(b) != uint32(len(b)) || string(b[4:8]) != "HFST" || binary.BigEndian.Uint16(b[8:10]) != 1 || binary.BigEndian.Uint16(b[10:12]) != 0 || b[15] != 0 {
 		return f, fmt.Errorf("transport version, flags, magic or length")
 	}
-	f.Kind, f.Class = Kind(binary.BigEndian.Uint16(b[12:14])), Class(b[14])
-	ids := []*fsapi.UUID{&f.Session, &f.Connection, &f.Source, &f.SourceIncarnation, &f.Destination, &f.DestinationIncarnation, &f.Correlation, &f.Binding}
-	for i, id := range ids {
-		copy(id[:], b[16+i*16:32+i*16])
-	}
-	f.Body = b[HeaderSize:]
+	f = extractEnvelope(b)
 	if err := validateFrame(f, limit); err != nil {
 		return Frame{}, err
 	}
@@ -154,4 +149,15 @@ func validateFrame(f Frame, limit uint32) error {
 		return fmt.Errorf("missing stream binding")
 	}
 	return nil
+}
+
+// extractEnvelope extracts the common fields of an already length-checked HFST frame.
+func extractEnvelope(b []byte) (f Frame) {
+	f.Kind, f.Class = Kind(binary.BigEndian.Uint16(b[12:14])), Class(b[14])
+	ids := []*fsapi.UUID{&f.Session, &f.Connection, &f.Source, &f.SourceIncarnation, &f.Destination, &f.DestinationIncarnation, &f.Correlation, &f.Binding}
+	for i, id := range ids {
+		copy(id[:], b[16+i*16:32+i*16])
+	}
+	f.Body = b[HeaderSize:]
+	return f
 }

@@ -47,6 +47,8 @@ import (
 type serveOptions struct {
 	timeout, tick, maxBackoff, etcdTimeout time.Duration
 	restart                                bool
+	// versionGate checks an existing normal unit at start and each session.
+	versionGate bool
 	// orderLaunches enables local restart ordering from the first launch.
 	// Only daemon tests select it. No flag changes the lifetime store.
 	orderLaunches bool
@@ -132,6 +134,7 @@ func runReplicationServe(ctx context.Context, args []string, stderr io.Writer) e
 	f := flag.NewFlagSet("replication-serve", flag.ContinueOnError)
 	f.SetOutput(stderr)
 	config := f.String("config", "", "private version 1 JSON configuration file with all_origin, all_origin_cluster and all_origin_port set")
+	versionGate := f.Bool("version-gate", false, "require a compatible existing normal control tree and exact session versions")
 	restart := f.Bool("restart", false, "run one restart driver pass at start (needs all_origin_readiness; off by default)")
 	if err := f.Parse(args); err != nil {
 		return err
@@ -144,6 +147,7 @@ func runReplicationServe(ctx context.Context, args []string, stderr io.Writer) e
 		return err
 	}
 	opts := defaultServeOptions
+	opts.versionGate = *versionGate
 	opts.restart = *restart
 	return serveUntil(ctx, c, slog.New(slog.NewJSONHandler(stderr, nil)), opts)
 }
@@ -203,9 +207,42 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	s := newReplicationServe(c, log, opts)
 	loader := cluster.JSONFile{Path: c.AllOriginCluster}
 	local, err := s.localAddress(ctx, loader, c.NodeID)
-	if err == nil && c.AllOriginTakeover {
+	inventory := s.versionInventory(c)
+	if err == nil && inventory != nil {
+		err = inventory(s.registry.Cluster())
+	}
+	var newRoot bool
+	if err == nil {
+		newRoot, err = s.prepareReplication(ctx, c)
+	}
+	if err != nil {
+		return nil, s.closeJournal(err)
+	}
+	node, _ := fsapi.ParseUUID(c.NodeID) // checked by loadConfig and localAddress
+	replication := s.replication(c)
+	s.node, err = normalnode.Start(ctx, normalnode.Config{ControlDir: c.ControlDir, Node: node, Loader: loader, OrderLaunches: opts.orderLaunches,
+		Inventory: inventory,
+		Transport: transport.Config{VersionGate: opts.versionGate, VersionRefused: s.versionRefused(), Local: local, Network: transport.TCP{}, Limits: transport.Limits{Message: 1 << 20, Queue: 64, Bytes: 4 << 20, Operations: 64},
+			MaxConnections: serveConnections(c), Timeout: opts.timeout, Normal: true, Takeover: c.AllOriginTakeover, SecurityEvents: s.security.hook()},
+		ReplicaOnlyBoot: s.orderedBoot(replication), Replication: replication, Emergency: s.emergencyGate(c), Launched: s.launched(c, newRoot)})
+	if err != nil {
+		return nil, s.closeJournal(err)
+	}
+	if err := s.startServices(ctx, c); err != nil {
+		return nil, s.closeJournal(errors.Join(err, s.node.Close()))
+	}
+	s.logBlockedAttempts()
+	s.serveRestart(ctx) // --restart only (task 355)
+	return s, nil
+}
+
+// prepareReplication opens the resources that must precede the lifetime.
+func (s *replicationServe) prepareReplication(ctx context.Context, c Config) (bool, error) {
+	var err error
+	opts := s.opts
+	if c.AllOriginTakeover {
 		s.reopening, err = openTakeoverGrants(ctx, c, s.registry.Cluster(), opts)
-	} else if err == nil {
+	} else {
 		s.grants, err = openGrants(ctx, c, s.registry.Cluster(), opts.etcdTimeout)
 	}
 	var newRoot bool // nothing was ever written into the journal root (birth.go)
@@ -234,24 +271,7 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	if err == nil {
 		s.emergency, err = installEmergencyControl(ctx, c)
 	}
-	if err != nil {
-		return nil, s.closeJournal(err)
-	}
-	node, _ := fsapi.ParseUUID(c.NodeID) // checked by loadConfig and localAddress
-	replication := s.replication(c)
-	s.node, err = normalnode.Start(ctx, normalnode.Config{ControlDir: c.ControlDir, Node: node, Loader: loader, OrderLaunches: opts.orderLaunches,
-		Transport: transport.Config{Local: local, Network: transport.TCP{}, Limits: transport.Limits{Message: 1 << 20, Queue: 64, Bytes: 4 << 20, Operations: 64},
-			MaxConnections: serveConnections(c), Timeout: opts.timeout, Normal: true, Takeover: c.AllOriginTakeover, SecurityEvents: s.security.hook()},
-		ReplicaOnlyBoot: s.orderedBoot(replication), Replication: replication, Emergency: s.emergencyGate(c), Launched: s.launched(c, newRoot)})
-	if err != nil {
-		return nil, s.closeJournal(err)
-	}
-	if err := s.startServices(ctx, c); err != nil {
-		return nil, s.closeJournal(errors.Join(err, s.node.Close()))
-	}
-	s.logBlockedAttempts()
-	s.serveRestart(ctx) // --restart only (task 355)
-	return s, nil
+	return newRoot, err
 }
 
 // replication is the node's replication configuration, with what only a running
