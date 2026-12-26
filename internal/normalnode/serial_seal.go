@@ -1,0 +1,159 @@
+package normalnode
+
+import (
+	"bytes"
+	"context"
+	"io"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/recovery"
+)
+
+// serialExclusion must come from continuous A, independently of the
+// submission. The caller has stopped and drained the previous origin,
+// excluded further work for it, verified the successor and attestation,
+// and supplied all other durable assertions. No live caller yet.
+type serialExclusion struct {
+	authority      record.NormalAuthority
+	old, successor record.Launch
+	attempt        record.UUID
+	exclusion      record.Hash
+	assertions     []segment.DurableAssertion
+	continuous     bool
+}
+
+// firstSerialSeal runs under the closure lifetime lock with the input
+// immutable. Keep the stream and A's right through verification, append
+// and readback. A later failure may leave a durable seal. There is no
+// retry past such a seal here, and no installation or release.
+func (c *closure) firstSerialSeal(ctx context.Context, x serialExclusion, s recovery.Submission, at record.Time) (recovery.Sealed, error) {
+	wait := recovery.Sealed{Hold: recovery.Waiting, Reason: recovery.ReasonSequencer}
+	hash, err := record.NormalAuthorityHash(x.authority)
+	if err != nil || c.hash != hash || x.old != s.Old || x.successor != s.Successor || x.attempt != s.Attempt || x.exclusion != s.Exclusion {
+		return recovery.Sealed{Hold: recovery.Quarantined, Reason: "seal-identity"}, nil
+	}
+	if !x.continuous || c.issued == nil || c.serial.gate == nil || c.runs != nil || c.source.fenced.Load() {
+		return wait, nil
+	}
+	j, ok := c.source.source.(*SharedJournal)
+	if !ok || c.serial.mu != &j.lock || c.serial.Stream() != j.Stream() {
+		return wait, nil
+	}
+	var reply recovery.Sealed
+	err = c.serial.Sequence(ctx, func(ctx context.Context) error {
+		h, err := c.firstHistory(ctx, j, x)
+		if err != nil {
+			return err
+		}
+		decision := h.Reconcile(s)
+		if decision.Hold != recovery.Running {
+			reply = recovery.Sealed{Hold: decision.Hold, Reason: decision.Reason}
+			return nil
+		}
+		if !c.retainedHistory(h, s) {
+			reply = recovery.Sealed{Hold: recovery.Quarantined, Reason: "seal-retention"}
+			return nil
+		}
+		reply, err = c.writeFirstSeal(ctx, j, h, decision, at)
+		return err
+	})
+	if err != nil {
+		return wait, err
+	}
+	return reply, nil
+}
+
+// OriginSource.Append syncs every grant and acceptance. Walk the
+// verified prefix of that very source, bounded before retaining bytes.
+func (c *closure) firstHistory(ctx context.Context, j *SharedJournal, x serialExclusion) (recovery.SerialHistory, error) {
+	var empty recovery.SerialHistory
+	if err := ctx.Err(); err != nil {
+		return empty, err
+	}
+	if err := j.Err(); err != nil {
+		return empty, err
+	}
+	next := c.serial.Next()
+	if next == 0 || next > 4097 || len(j.Anchors()) != 0 {
+		return empty, ErrNotReady
+	}
+	issued, err := c.issued.Flush(ctx)
+	if err != nil {
+		return empty, err
+	}
+	front := &recovery.SerialFrontiers{Next: next, Issued: issued, Published: c.view.Frontiers().Visible}
+	h := recovery.SerialHistory{Authority: x.authority, Stream: j.Stream(), Origin: x.old, Continuous: x.continuous, Frontiers: front, Assertions: x.assertions}
+	cursor, err := j.Cursor(ctx, nil)
+	if err != nil {
+		return empty, err
+	}
+	room := 64 << 20
+	for n := uint64(1); n < next; n++ {
+		raw, ref, err := cursor.Next(ctx)
+		if err != nil {
+			return empty, err
+		}
+		if ref.Sequence != n || len(raw) > room {
+			return empty, ErrNotReady
+		}
+		h.Frames = append(h.Frames, recovery.Frame{Raw: raw, Ref: ref})
+		room -= len(raw)
+	}
+	if _, _, err := cursor.Next(ctx); err != io.EOF {
+		return empty, ErrNotReady
+	}
+	return h, nil
+}
+
+// A self-consistent set of disk frames must still agree with continuous
+// A's memory. This path requires the full unretired local ledger.
+func (c *closure) retainedHistory(h recovery.SerialHistory, s recovery.Submission) bool {
+	seen := make(map[record.NormalRef]bool)
+	for _, f := range h.Frames {
+		held, ok := c.frames.Frame(f.Ref)
+		if !ok || !bytes.Equal(held, f.Raw) {
+			return false
+		}
+		seen[f.Ref] = true
+	}
+	for _, r := range s.Reports {
+		for ref, raw := range r.Frames {
+			if held, ok := c.frames.Frame(ref); ok && !bytes.Equal(held, raw) {
+				return false
+			}
+			seen[ref] = true
+		}
+	}
+	for _, ref := range c.frames.Refs() {
+		if !seen[ref] {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *closure) writeFirstSeal(ctx context.Context, j *SharedJournal, h recovery.SerialHistory, d recovery.Reconciliation, at record.Time) (recovery.Sealed, error) {
+	var empty recovery.Sealed
+	raw, ref, err := recovery.SealFrame(d.Seal, h.Stream, h.Frontiers.Next, h.Authority.Sequencer, at)
+	if err != nil {
+		return empty, err
+	}
+	if err := ctx.Err(); err != nil {
+		return empty, err
+	}
+	if err := c.serial.Ledger().Install(ctx, ref, raw); err != nil {
+		return empty, err
+	}
+	back, err := j.Read(ctx, ref)
+	if err != nil {
+		return empty, err
+	}
+	if !bytes.Equal(raw, back) {
+		return empty, segment.ErrCorrupt
+	}
+	if err := ctx.Err(); err != nil {
+		return empty, err
+	}
+	return recovery.Sealed{Hold: recovery.Running, Seal: raw, Durable: true, Resend: d.Resend}, nil
+}
