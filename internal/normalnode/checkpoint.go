@@ -61,12 +61,16 @@ const (
 // bounds how long one pass of the loop keeps admission closed (zero: 2 s). Space asks for the
 // free space of the file system that holds the journals and Backend.
 type CheckpointOptions struct {
-	Backend  closurestore.Backend
-	Streams  func(context.Context, record.NormalAuthority) ([]CheckpointStream, error)
-	Promise  func(context.Context, record.NormalAuthority) (*record.NormalRef, error)
-	Space    SpaceSource
-	Interval time.Duration
-	Drain    time.Duration
+	// FromCatchUp binds Streams and Promise to this node on startup.
+	// No daemon key selects it. It excludes caller-supplied evidence,
+	// clients and retention leases.
+	FromCatchUp bool
+	Backend     closurestore.Backend
+	Streams     func(context.Context, record.NormalAuthority) ([]CheckpointStream, error)
+	Promise     func(context.Context, record.NormalAuthority) (*record.NormalRef, error)
+	Space       SpaceSource
+	Interval    time.Duration
+	Drain       time.Duration
 	// Leaser, if set, gives out this producer's checkpoints as retention leases.
 	Leaser *CheckpointLeaser
 }
@@ -172,7 +176,11 @@ func (n *Node) startCheckpoints(c ReplicationConfig) error {
 	if c.Checkpoints == nil {
 		return nil
 	}
-	p, err := newCheckpointer(n.repl, *c.Checkpoints)
+	o, err := n.bindGatedInventory(c)
+	if err != nil {
+		return err
+	}
+	p, err := newCheckpointer(n.repl, o)
 	if err != nil {
 		return err
 	}

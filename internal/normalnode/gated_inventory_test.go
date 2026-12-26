@@ -27,6 +27,9 @@ func TestGatedCatchUpInventory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
+	if _, err := n.gatedInventory(t.Context(), a); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("borrowed another holder's lease: %v", err)
+	}
 	out, err := n.gatedInventory(ctx, a)
 	if err != nil {
 		t.Fatal(err)
