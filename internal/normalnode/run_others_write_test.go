@@ -2,12 +2,16 @@ package normalnode
 
 import (
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn"
+	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -91,5 +95,216 @@ func TestNoSuccessorBeginsOverAnothersWriteYet(t *testing.T) {
 	}
 	if w.nodes[roleA].r.Installed() {
 		t.Fatal("A has an authority")
+	}
+}
+
+// asksOfC sends a create of C to A and returns its operation. Unlike create it does not
+// end the test if A is dark.
+func (w *powerWorld) asksOfC(name string) record.UUID {
+	w.t.Helper()
+	q, p := w.net.b.claim(roleC, name)
+	w.net.mu.Lock()
+	w.net.plans[q.Operation] = p
+	w.net.mu.Unlock()
+	q.Document.Internal.Intent = createIntent(p)
+	if err := w.net.send(roleC, roleA, q); err != nil {
+		w.t.Logf("C's request: %v", err)
+	}
+	w.net.settle()
+	return q.Operation
+}
+
+// toldC is what C's client was answered for operation, and whether that is an effect.
+func (w *powerWorld) toldC(operation record.UUID) (s origin.Status, effect bool) {
+	w.t.Helper()
+	o, err := w.nodes[roleC].r.Origin()
+	if err != nil {
+		return s, false
+	}
+	s, _ = o.Status(operation)
+	return s, s.State == origin.Replied && !s.NoEffect && s.Denied == nil
+}
+
+// A write of C with A's power cut at each sync of A, alone or with B, on disks that keep,
+// tear or lose at random what was not synced. Held against what C's client was answered:
+// an answered write is read, once, as a COMMIT of C under its operation, or the recovery is
+// refused by a name; it never reads nothing. What is read is this write and no other, and
+// a second recovery from the same evidence says the same.
+func TestAnAnsweredWriteOfAnotherOriginOnEachDisk(t *testing.T) {
+	for _, mode := range []vfs.LossMode{vfs.Keep, vfs.Tear, vfs.Random} {
+		for _, both := range []bool{false, true} {
+			t.Run(fmt.Sprintf("mode %d, B too %v", mode, both), func(t *testing.T) {
+				t.Parallel()
+				c := cutsOfA{t: t, mode: mode, both: both, refusals: map[string]int{}}
+				for at := 1; c.cutAt(at); at++ {
+				}
+				t.Logf("%d read nothing, %d read the write, %d answered, refused %v", c.none, c.read, c.answered, c.refusals)
+				if c.answered == 0 || c.read == 0 {
+					t.Fatal("no cut is behind an answer, or no recovery read the write")
+				}
+			})
+		}
+	}
+}
+
+// cutsOfA counts what the recoveries behind the cuts of one test said.
+type cutsOfA struct {
+	t                    *testing.T
+	mode                 vfs.LossMode
+	both                 bool
+	none, read, answered int
+	refusals             map[string]int
+}
+
+// cutAt runs one world whose A loses its power at its at-th sync behind C's request, and
+// judges the recovery. It reports false once the write went through without a cut.
+func (c *cutsOfA) cutAt(at int) (cut bool) {
+	t := c.t
+	w := newPowerWorld(t, 504, c.mode)
+	if !w.begin() || !w.work(1) {
+		t.Fatal("dark")
+	}
+	p := w.power[roleA]
+	p.mu.Lock()
+	p.at = p.syncs + at
+	p.mu.Unlock()
+	launch := w.nodes[roleC].launch
+	operation := w.asksOfC("three")
+	cut = w.dark()
+	told, effect := w.toldC(operation)
+	w.net.lose.set(nil)
+	w.cut(c.both)
+	say := func() (string, []origintxn.OwnWrite, error) {
+		r, err := origintxn.Recover(w.othersInput(true))
+		if err != nil {
+			return err.Error(), nil, err
+		}
+		return fmt.Sprint(len(r.OthersWrites()), len(r.OwnWrites())), r.OthersWrites(), nil
+	}
+	first, got, refused := say()
+	if again, _, _ := say(); again != first {
+		t.Fatalf("cut %d: two recoveries from the same evidence: %s, then %s", at, first, again)
+	}
+	switch {
+	case refused != nil:
+		name := ""
+		for n, e := range map[string]error{"waiting": origintxn.ErrWaiting, "unsupported": origintxn.ErrUnsupported, "contradiction": origintxn.ErrContradiction, "own undecided": origintxn.ErrOwnUndecided} {
+			if errors.Is(refused, e) {
+				name = n
+			}
+		}
+		if name == "" || name == "unsupported" {
+			t.Fatalf("cut %d: a refusal without a name, or of a write that is read now: %v", at, refused)
+		}
+		c.refusals[name]++
+	case len(got) == 0 && effect:
+		t.Fatalf("cut %d: C's client was answered %+v, and the recovery reads no write", at, told)
+	case len(got) == 0:
+		c.none++
+	case len(got) != 1 || got[0].Operation != operation || got[0].Origin != launch:
+		t.Fatalf("cut %d: the recovery reads %+v for operation %v of %v", at, got, operation, launch)
+	case effect && !got[0].Commit:
+		t.Fatalf("cut %d: C's client was answered %+v, and the recovery reads %+v", at, told, got[0])
+	case told.State == origin.Replied && told.NoEffect && got[0].Commit:
+		t.Fatalf("cut %d: C's client was answered no effect, and the recovery reads a COMMIT", at)
+	default:
+		c.read++
+	}
+	if effect {
+		c.answered++
+	}
+	return cut
+}
+
+// answeredOfC is a world in which a write of C went its whole way and was answered, and
+// then A and B lost their power.
+func answeredOfC(t *testing.T, seed uint64) *powerWorld {
+	t.Helper()
+	w := newPowerWorld(t, seed, vfs.Lose)
+	if !w.begin() {
+		t.Fatal("dark")
+	}
+	if _, effect := w.toldC(w.asksOfC("three")); !effect {
+		t.Fatal("C's client was not answered")
+	}
+	w.cut(true)
+	return w
+}
+
+// Not built yet (part 10, item 2, "O is gone too"): with C's disk not handed in, A's
+// certificate in A's journal would decide the slot. Until then the recovery waits for C's
+// disk by name. It never begins without the write.
+func TestWithoutTheOriginsDiskTheRecoveryWaits(t *testing.T) {
+	w := answeredOfC(t, 505)
+	c := w.nodes[roleC].launch.Node
+	w.hide = func(e *runEvidence) {
+		e.Disks = slices.DeleteFunc(e.Disks, func(d sealedDisk) bool { return d.Reporter.Node == c })
+	}
+	_, err := origintxn.Recover(w.othersInput(true))
+	if !errors.Is(err, origintxn.ErrWaiting) || !strings.Contains(err.Error(), "no journal of the admitted origin") {
+		t.Fatalf("without C's disk: %v", err)
+	}
+}
+
+// Not built yet (H4 of the review of part 10's text): C's journal and C's sealed disk end
+// before the choice, as after a lost end, and A's journal has the certificate. The
+// certificate would decide. Until then the recovery is refused, because A's disk names C's
+// journal further than it reads. It never reads the slot as without effect.
+func TestAnOriginsJournalThatLostItsChoiceIsRefused(t *testing.T) {
+	w := answeredOfC(t, 506)
+	c := w.nodes[roleC].launch.Node
+	in := w.othersInput(true)
+	certificate := false
+	for i, j := range in.Journals {
+		for k, raw := range j.Frames {
+			r, err := record.DecodeNormal(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch r.Payload.(type) {
+			case record.SlotSelection:
+				certificate = certificate || j.Node == w.nodes[roleA].launch.Node
+			case record.OriginChoice:
+				if j.Node == c {
+					in.Journals[i].Frames = j.Frames[:k]
+					shortenDisk(t, &in, c, uint64(k))
+				}
+			}
+		}
+	}
+	if !certificate {
+		t.Fatal("A's journal has no certificate")
+	}
+	r, err := origintxn.Recover(in)
+	if !errors.Is(err, origintxn.ErrContradiction) && !errors.Is(err, origintxn.ErrWaiting) {
+		t.Fatalf("C's journal without its choice: %v, read %+v", err, r)
+	}
+}
+
+// shortenDisk makes the sealed disk of node say that its own journal ends at through, and
+// nothing of other journals.
+func shortenDisk(t *testing.T, in *origintxn.RecoverInput, node record.UUID, through uint64) {
+	t.Helper()
+	found := false
+	for i, wt := range in.Witnesses {
+		if wt.Disk.Node != node {
+			continue
+		}
+		for k, e := range wt.Disk.Ends {
+			if e.Stream.Origin != node {
+				continue
+			}
+			for q := range e.Frames {
+				if q > through {
+					delete(e.Frames, q)
+				}
+			}
+			e.Through, found = through, true
+			in.Witnesses[i].Disk.Ends[k] = e
+		}
+		in.Witnesses[i].Disk.Statements = nil
+	}
+	if !found {
+		t.Fatal("no sealed disk of the node with its own journal")
 	}
 }
