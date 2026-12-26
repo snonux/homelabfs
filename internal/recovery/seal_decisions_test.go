@@ -70,6 +70,8 @@ func TestSealDecisionBoundary(t *testing.T) {
 		{"commit reopened", phaseChoice, false, reopen, -1},
 		{"decline reopened", phaseChoice, true, reopen, -1},
 		{"missing grant", phaseChoice, false, func(r *recovery.Reconciliation) { r.Seal.Grants = nil }, -1},
+		{"missing unresolved", phaseStage, false, func(r *recovery.Reconciliation) { r.Seal.Unresolved = nil }, -1},
+		{"short frontier", phaseChoice, false, func(r *recovery.Reconciliation) { r.Seal.IssuedThrough = 0 }, -1},
 		{"extra fragment", phaseChoice, false, func(r *recovery.Reconciliation) { r.Resend = append(r.Resend, r.Resend[0]) }, -1},
 		{"duplicate pair", phaseChoice, false, func(r *recovery.Reconciliation) { r.Resend = append(r.Resend, r.Resend...) }, -1},
 		{"wrong order", phaseChoice, false, func(r *recovery.Reconciliation) { r.Resend[0], r.Resend[1] = r.Resend[1], r.Resend[0] }, -1},
