@@ -1,12 +1,16 @@
 package daemoncli
 
 import (
+	"git.buetow.org/homelabfs/internal/compat/inventory"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"git.buetow.org/homelabfs/internal/compat/simtest"
 )
@@ -68,5 +72,22 @@ func checkInventoryRefusal(t *testing.T, c Config, reason string) {
 	}
 	if diff := simtest.DiffHashes(before, after); len(diff) != 0 {
 		t.Fatalf("changed on refusal: %v", diff)
+	}
+}
+
+func TestVersionGateStreamPath(t *testing.T) {
+	s := record.OriginStream{Cluster: uuidN(1), Volume: uuidN(7), Generation: uuidN(31), Configuration: uuidN(32), Epoch: 1, Origin: uuidN(3), Journal: uuidN(4)}
+	r := inventory.Reader{MatchNormalStream: true, Cluster: s.Cluster, Volume: s.Volume, Node: s.Origin, Caps: inventory.Normal3}
+	path := "normal-journal/" + segment.OriginDirectory(s) + "/" + segment.FrameName(1)
+	for _, foreign := range []bool{false, true} {
+		other := s
+		if foreign {
+			other.Epoch++
+		}
+		raw := append(restartCopyFrame(t, s, 1, 71), restartCopyFrame(t, other, 2, 72)...)
+		rep, err := inventory.Walk(fstest.MapFS{path: &fstest.MapFile{Data: raw}}, r)
+		if err != nil || len(rep.Findings) != 1 || rep.Supported() == foreign {
+			t.Fatal(foreign, rep, err)
+		}
 	}
 }

@@ -370,7 +370,9 @@ ordered launches are refused with the flag.
    compares the admitted cluster, configured node and volume. Only S27
    control bindings and S6/S7 normal journals (including replicas and
    preserved evidence) are accepted. The daemon checks the journal path
-   prefix against the unit even for private markers. Either refusal ends
+   prefix against the unit even for private markers. Each complete normal
+   frame must match its full stream directory, including the origin node
+   (local for originals, remote for replicas). Either refusal ends
    startup before listening. Neither pass repairs data. An unrecovered
    torn stream, unreadable entry or unsupported marker stops this start.
 2. EM09 examines version markers only. Unknown names outside its journal

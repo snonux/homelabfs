@@ -21,7 +21,7 @@ func (s *replicationServe) versionInventory(c Config) func(fsapi.UUID) error {
 		return nil
 	}
 	return func(cluster fsapi.UUID) error {
-		if c.AllOriginTakeover || s.opts.orderLaunches || c.AllOriginEmergency {
+		if c.AllOriginTakeover || s.opts.orderLaunches || c.AllOriginEmergency || c.AllOriginEmergencyBootGate {
 			return errors.New("version gate requires an ordinary normal unit without emergency or takeover")
 		}
 		node, err := fsapi.ParseUUID(c.NodeID)
@@ -35,7 +35,7 @@ func (s *replicationServe) versionInventory(c Config) func(fsapi.UUID) error {
 		if err := privateDir(c.ControlDir); err != nil {
 			return err
 		}
-		reader := inventory.Reader{Cluster: cluster, Node: node, Volume: volume, Caps: inventory.V1 | inventory.Normal3}
+		reader := inventory.Reader{MatchNormalStream: true, Cluster: cluster, Node: node, Volume: volume, Caps: inventory.V1 | inventory.Normal3}
 		if err := inventoryNormal(c.ControlDir, reader); err != nil {
 			return fmt.Errorf("version inventory: %w", err)
 		}

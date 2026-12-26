@@ -44,10 +44,13 @@ func (c Capabilities) Has(want Capabilities) bool { return c&want == want }
 // Reader describes the classifying reader: its capabilities and the identity
 // it was configured for. A zero UUID is not compared.
 type Reader struct {
-	Caps    Capabilities
-	Cluster fsapi.UUID
-	Node    fsapi.UUID
-	Volume  fsapi.UUID
+	// MatchNormalStream requires every decoded normal frame to belong
+	// to its complete stream path in the daemon's normal-journal tree.
+	MatchNormalStream bool
+	Caps              Capabilities
+	Cluster           fsapi.UUID
+	Node              fsapi.UUID
+	Volume            fsapi.UUID
 }
 
 // Surface numbers follow the Versioning surface table.
