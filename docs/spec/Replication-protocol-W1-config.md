@@ -379,13 +379,26 @@ Defaults (fail closed, smallest scope, feature deferred):
   - **Journal inspection.** Only the ordered test option supplies the
     read-only LOCAL_VERIFY disk. Each pass accepts up to 64 journal
     directories (including current ones), and 4096 files and 64 MiB total
-    across the earlier streams. Exceeding any limit stops the pass.
+    across earlier streams and copies. Exceeding any limit stops the pass.
     The scanner takes the listed streams once each in order. It requires
     immutable, private, complete histories from frame one, without anchors.
     It verifies seals and frame identities, checks repeat reads against
     the inspected bytes and leaves any partial final frame in place.
     It never repairs, releases, appends or treats a partial frame as a
     decision. There is still no daemon path through EXCLUDING.
+  - **Receiver inspection.** Before the final local scan returns, the
+    ordered pass checks up to 64 current copies under `replica-v3` (up
+    to 512 directory entries above the frame files). It uses the same
+    read-only inspection as for local journals. Each positive receiver
+    checkpoint in the old local streams must name the exact frame at
+    that position, including older confirmations. A partial received
+    copy, missing confirmed copy or conflicting frame quarantines local
+    evidence. No received frame enters the origin reports. Copies outside
+    the current authority, anchors, quarantine, loss, gated copies and
+    a closure store stop the pass. A store needs its own inventory check.
+    The trees must stay immutable during verification. Before live use,
+    stop copy advancement and record repeated damage as required by
+    [the damage table](Checkpoints-W3-noted-disks.md#the-places-that-learn-of-a-loss-or-of-damage).
 - **One pass per lifetime**, visible over the admin `readiness` operation.
   A failure is logged and leaves the daemon running with the gate closed.
 
