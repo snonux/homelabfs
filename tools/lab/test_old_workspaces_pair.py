@@ -237,6 +237,7 @@ KILLED = (
     ('second-kill.txt', r'^(LOG .*INFO removed .*\n)((?:.*\n)*?)(LOG .*the daemon serves the export.*\n)', r'\2\3\1', 'went alone, and that this began before'),
     ('second-kill.txt', r'^LOG .*stays volume.*\n', '', 'last evidence stays'),
     ('second-kill.txt', r'"old_workspaces_removed":1', '"old_workspaces_removed":0', 'nfs-status does not say'),
+    ('second-kill.txt', r'^LOG ', 'LOG {"time":"x","level":"ERROR","msg":"nothing may answer the export: the daemon is starting or ending","pid":7,"ending":false,"reason":""}\nLOG ', 'it was not so'),
     ('second-kill.txt', r'^LOG ', 'LOG homelabfs: x. With remove_old_workspaces 0 workspaces of earlier starts were removed before that\nLOG ', 'another reason than space'),
     ('room.txt', r'^READ quota \d+', 'READ quota 268435456', 'quota is not larger'),
     ('writes.txt', r'signal: killed', 'exit status 1', 'SIGKILL'),
@@ -298,9 +299,10 @@ class Faults(unittest.TestCase):
         """The start after two kills is over the limit, or refused once: the data is right, and PASS says what was over."""
         faults = (('slow-second-kill', r'measured: served after up to 2\d s, over 15\. The older evidence was gone up to 8'),
                   ('late-space', r'measured: REFUSED for want of space after up to 1\d s; the next one, asked for by hand, served after up to \d s, over 15'),
+                  ('minute-second-kill', r'measured: served after up to 7\d s, over 15'),
                   ('cut-removal', r'measured: served after up to 1\d s, within 15\. The 3 s cut the removal'))
         pairs = [Pair(type(self), fault) for fault, _ in faults]
-        with concurrent.futures.ThreadPoolExecutor(3) as pool:
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
             statuses = list(pool.map(Pair.drive, pairs))
         for (fault, text), pair, status in zip(faults, pairs, statuses):
             with self.subTest(fault=fault):

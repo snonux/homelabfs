@@ -47,6 +47,7 @@ FAULTS = {
     'late-look': 'the VM stalls while the daemon of clean-2 starts: the script sees the launch late',
     'no-return': 'the space of what clean-2 removed does not come back before the next step',
     'slow-second-kill': 'the start after two kills takes longer than the limit: measured, no FAIL',
+    'minute-second-kill': 'the start after two kills takes more than a minute, and the supervisor says so',
     'cut-removal': 'after two kills the removal is cut by its time, gives room all the same, and ends beside the daemon',
     'late-space': 'the space of the older evidence comes too late, so the start after two kills is refused, and the next one serves',
     'lost-write': 'a write that was acknowledged before the kill under writes is gone',
@@ -210,7 +211,13 @@ class World:
             self.evict(killed)
             self.w['removed'] = len(killed)
             return self.later(2, 'roomy', [])
+        if self.fault('minute-second-kill', 11):
+            self.later(52, 'reminder')
+            return self.later(64, 'serve')
         return self.later(14 if self.fault('slow-second-kill', 11) else 4, 'serve') if self.available() >= self.size() else self.on_no_room()
+
+    def on_reminder(self):
+        self.slog('ERROR', 'nothing may answer the export: the daemon is starting or ending', pid=self.w['daemon'], ending=False, reason='')
 
     def on_late(self):
         self.state('starting', pid=self.w['daemon'])

@@ -126,6 +126,8 @@ with the reading of the journal before it. So it reckons to 15 s before anything
   limit, `nfs_ready_timeout_ms` (120 s by default), which must hold the 10 s and the start. The owner reads the number before the key is on by default;
 - what is a FAIL all the same, however fast it was: a file lost, the last evidence touched, the older one still there, or a refusal for another reason than space.
 
+A start of more than a minute has the supervisor's ERROR `nothing may answer the export: the daemon is starting or ending`, once a minute. The judge counts it as time.
+
 **The verdict has two halves**, for each run: `DATA AND EVIDENCE right` or `wrong`, and `TIME within` or `over`, with the steps. A FAIL by the time alone says so.
 
 ### The kill while Rocky writes

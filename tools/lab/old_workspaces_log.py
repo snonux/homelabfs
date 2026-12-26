@@ -27,6 +27,9 @@ STAYS = plain(r'INFO a workspace of an earlier start stays volume=\S+ workspace=
 NO_ROOM = re.compile(r'^homelabfs: .*With remove_old_workspaces \d+ workspaces of earlier starts were removed before that')
 SERVES = slog('INFO', 'the daemon serves the export under supervision')
 ASKED = slog('INFO', '(?:restarting the daemon|starting the daemon on an operator\'s request)')
+# The supervisor says it once a minute until the daemon serves, so it is of the time; the judge compares it with that.
+LONG = slog('ERROR', 'nothing may answer the export: the daemon is starting or ending', r',"pid":(\d+),"ending":false,"reason":""\}')
+REMINDER_S = 60
 ANY = None
 KILLED = ('kill', 'first-kill', 'second-kill')
 REFUSING = KILLED + ('held', 'writes')            # where the supervisor comes to refuse-all
@@ -44,6 +47,7 @@ EXPECTED = (
     # "killed" is also what it says of a volume that never ran, and after refuse-all.
     ('the front end is there, not after a clean stop', slog('INFO', 'disposable NFS front end ready under CSI publication', r',.*"read_only":false,.*"last_stop":"killed",.*\}'),
      ('begin', 'freed', 'written') + KILLED),
+    ('a start of more than a minute', LONG, STARTING),
     ('the supervisor sees it serve', SERVES, STARTING),
     ('the stage of before serves again', slog('INFO', 'CSI stage readopted; the export serves'), ANY),
     ('an old workspace went', REMOVED, STARTING),

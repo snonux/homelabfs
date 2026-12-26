@@ -359,6 +359,16 @@ def limits(e):
             yield '%s: the stop took up to %d s, over %d' % (s, stop, STOP_S)
 
 
+def reminders(e):
+    """The supervisor's reminder that a daemon is still starting belongs to a start that was as long, and to that daemon."""
+    for s in e.starts:
+        step = e.steps[s]
+        pids = [m[1] for m in map(logs.LONG.fullmatch, step.log) if m]
+        began = min(int(step.read[k]) for k in ('asked', 'asked_refused') if k in step.read)
+        if len(pids) * logs.REMINDER_S > step.number('served') - began + 2 or not set(pids) <= set(re.findall(r'"supervisor":"starting",.*"pid":(\d+)', '\n'.join(step.said))):
+            yield '%s: the supervisor says that a start takes long, and it was not so, or another daemon' % s
+
+
 def serving(e):
     for s in e.starts:
         step = e.steps[s]
@@ -631,7 +641,7 @@ def snapshot(e):
             yield '%s: a snapshot holds space already, or still' % s
 
 
-RULES = (order, facts, belongs, when, program, one_life, readings, limits, serving, signals, log, full, kept_files, old_go, last_named, space_comes_back, evidence_stays, second_kill, kill_under_writes, written_files, snapshot)
+RULES = (order, facts, belongs, when, program, one_life, readings, limits, reminders, serving, signals, log, full, kept_files, old_go, last_named, space_comes_back, evidence_stays, second_kill, kill_under_writes, written_files, snapshot)
 
 
 # --- what a red of the limits means: it changes no verdict ---------------------------------------------------
