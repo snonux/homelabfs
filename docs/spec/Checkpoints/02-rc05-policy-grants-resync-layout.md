@@ -329,8 +329,8 @@ delegation, the owner may override).** A manifest names transaction frames
   below K is not listed: the baseline `Ledgers` carry it.
 - *Capture gate.* `Unresolved` still admits kind 3 grants only, so a
   checkpoint is captured between phase slots, never while a phase grant is
-  outstanding. `Capture` and `VerifyFrames` still handle kind 3 chains only;
-  a transaction chain's manifest is built by its caller.
+  outstanding. Since r15 slice 5c, `Capture` maps a mixed chain, phase grants
+  included, and `CaptureMixed` writes that chain as HFSNOBJ 3.5.
 - The cooperative transfer import still refuses a manifest with `Decisions`
   (Preferred-owner.md).
 

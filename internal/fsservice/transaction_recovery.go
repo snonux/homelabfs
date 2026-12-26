@@ -35,6 +35,10 @@ type TransactionRecovery struct {
 	Limits   storage.Limits
 	MaxBytes int64
 	Retain   func(context.Context, []origintxn.Equivalent) error
+	// Offered, if set, is the image a 5c checkpoint offers as the successor's
+	// base. It is taken only if the recovery proves it is the first baseline
+	// with every effect applied (part 10, item 4, B1). Empty: the first baseline.
+	Offered []storage.Snapshot
 }
 
 // TransactionHistory is the recovered history of a closure for one successor.
@@ -98,6 +102,9 @@ func RecoverTransactions(ctx context.Context, in TransactionRecovery) (*Transact
 			return nil, fmt.Errorf("replay request %d: %w", e.Transaction.ID.Request.Number, err)
 		}
 	}
+	if err := h.takeOffered(ctx, in); err != nil {
+		return nil, err
+	}
 	if kept := recovered.Volatile(); len(kept) > 0 {
 		if in.Retain == nil {
 			return nil, fmt.Errorf("%w: evidence that exists in RAM only must be kept first", fsapi.Unavailable)
@@ -148,6 +155,44 @@ func successorImages(ctx context.Context, in TransactionRecovery) ([]storage.Sna
 		out = append(out, image)
 	}
 	return out, nil
+}
+
+// takeOffered takes a checkpoint's image only if it is the replayed state (B1).
+func (h *TransactionHistory) takeOffered(ctx context.Context, in TransactionRecovery) error {
+	if len(in.Offered) == 0 {
+		return nil
+	}
+	if in.Evidence.Checkpoint == nil {
+		return fmt.Errorf("%w: an offered base without a 5c checkpoint", fsapi.Unsupported)
+	}
+	if len(in.Offered) != len(h.images) {
+		return fmt.Errorf("%w: an offered base of another closure", fsapi.Stale)
+	}
+	last, next := in.Evidence.Predecessors[len(in.Evidence.Predecessors)-1], in.Evidence.Successor
+	for _, want := range h.images {
+		got, err := offeredMember(ctx, in, last, next, want)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(got.Image, want.Image) {
+			return fmt.Errorf("%w: the offered checkpoint image is not the recovered state", fsapi.Stale)
+		}
+	}
+	return nil
+}
+
+func offeredMember(ctx context.Context, in TransactionRecovery, last, next record.NormalAuthority, want storage.Snapshot) (storage.Snapshot, error) {
+	at := slices.IndexFunc(in.Offered, func(s storage.Snapshot) bool { return s.Image.Volume == want.Image.Volume })
+	i := slices.IndexFunc(last.Volumes, func(v record.NormalVolume) bool { return v.Volume == want.Image.Volume })
+	if at < 0 || i < 0 {
+		return storage.Snapshot{}, fmt.Errorf("%w: the offered checkpoint image is not the recovered state", fsapi.Stale)
+	}
+	got, p := in.Offered[at], in.Offered[at].Image.Position
+	if p.Volume != last.Volumes[i].Volume || p.Epoch != last.Volumes[i].Epoch {
+		return storage.Snapshot{}, fmt.Errorf("%w: an offered image that the last authority was not over", fsapi.Stale)
+	}
+	got.Image.Position.Generation, got.Image.Position.Configuration, got.Image.Position.Epoch = next.Volumes[i].Generation, next.Volumes[i].Configuration, next.Volumes[i].Epoch
+	return storage.Project(ctx, got, nil, in.Limits, in.MaxBytes)
 }
 
 // replay applies one finished commit exactly as Plan projected it.

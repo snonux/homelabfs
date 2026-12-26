@@ -410,6 +410,9 @@ and `RetentionPin` encoded as their listed fields; `Name` is 1–64 bytes of
 concatenated chunk SHA-256 values. Digest D is SHA-256 of the payload. Implemented by RC22
 (`internal/journal/record/normal_closure*.go`); its set rules are in
 [Checkpoints E6](../Checkpoints.md#e6-closure-checkpoint-field-layout).
+A mixed-chain checkpoint of r15 slice 5c is the same kind at version 3.5: the
+3.0 payload, then the mixed chain (history digest, sessions, answers,
+identities, open transactions). A 3.0 reader refuses 3.5 as a version.
 
 **Staging control bodies** (`HFSNCTL`, after `ControlHeader`):
 

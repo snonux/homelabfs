@@ -203,6 +203,15 @@ stays behind `RoleConfig.runs`, which no daemon sets.
    - *5c, the checkpoint carries a mixed chain:* item 5 for the closure's checkpoint and the
      recovery from it, with the rest of item 4 (a base that a checkpoint offers, B1); then the
      trim below it.
+     Built so far (2026-12-26, off): `closure.Capture` maps a mixed chain, phase grants
+     included, and refuses a capture inside a run; `CaptureMixed` writes HFSNOBJ 3.5 with
+     the history digest, sessions, floors, affinity, answers, identities and open
+     transactions. A 3.0 reader refuses 3.5 as a version. A recovery offered a 3.0
+     checkpoint refuses it by name as a base before 5c; one offered a 5c checkpoint
+     proves its history digest against the journals read from the first baseline. An
+     offered image is taken only if it is that recovered state (B1). A trim below the
+     checkpoint stays refused: it is not proven safe, and no opt-in is wired. Snapshot
+     cuts, `ExportTransfer` (5d) and the client producer stay as they were.
    - *5d, the handoff:* item 5 for `ExportTransfer`.
    The key (part 6, item 8, 4d-6) needs 5a to 5c.
 

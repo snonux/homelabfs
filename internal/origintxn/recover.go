@@ -119,6 +119,11 @@ type RecoverInput struct {
 	// such a chain is refused, ErrUnsupported. It is decided as every slot, by O's choice in
 	// the evidence. Nothing applies such a write to a successor's view yet (5b).
 	OthersWrites bool
+	// Checkpoint, if set, is a 5c checkpoint of this history. A checkpoint of a
+	// build before 5c is refused by name. The recovery still reads the journals
+	// from the first baseline and proves that the checkpoint is that history at
+	// its place (part 10, items 4 and 5).
+	Checkpoint *record.MixedClosureCheckpoint
 }
 
 // OwnWrite is one chosen ordinary write of A's own as the recovery read it: by its choice
@@ -418,6 +423,11 @@ func Recover(in RecoverInput) (*Recovered, error) {
 	if err != nil {
 		return nil, err
 	}
+	if in.Checkpoint != nil {
+		if err := proveCheckpoint(*in.Checkpoint); err != nil {
+			return nil, err
+		}
+	}
 	chains, copies, err := readLineages(in)
 	if err != nil {
 		return nil, err
@@ -456,7 +466,10 @@ func Recover(in RecoverInput) (*Recovered, error) {
 		r.baseline = c.digest(r.baseline)
 		r.predecessors = append(r.predecessors, c.hash)
 	}
-	return r, r.close()
+	if err := r.close(); err != nil {
+		return r, err
+	}
+	return r, r.matchesCheckpoint(in.Checkpoint)
 }
 
 func (c *lineage) cover(ref record.NormalRef) {
