@@ -180,6 +180,11 @@ func TestReviewCSIViewsExtraWriterExclusiveAndRestart(t *testing.T) {
 	alias := reviewPortAddr(r, port)
 	reviewPutViews(t, r, []csiView{{View: "alias", Port: port}})
 	_, stop := startNFSServe(t, r.config)
+	// Listeners exist before each backend settles. Check the idle view's
+	// status first, then require IO on the first FSSTAT after readiness.
+	if st := reviewReady(t, r, "alias"); st.Stage != nil || st.Answer != csihostapi.AnswerRefusing {
+		t.Fatalf("idle alias: %+v", st)
+	}
 	if got := reviewFSSTAT(t, alias); got != nfs3StatusIO {
 		t.Fatalf("alias without a stage answers %d", got)
 	}
@@ -203,7 +208,7 @@ func TestReviewCSIViewsExtraWriterExclusiveAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, stop = startNFSServe(t, r.config)
-	if st := reviewStatus(t, r, "alias"); st.Stage == nil || st.Stage.Generation != staged.Stage {
+	if st := reviewReady(t, r, "alias"); st.Stage == nil || st.Stage.Generation != staged.Stage {
 		t.Fatalf("alias after restart %+v", st)
 	}
 	if got := reviewMKDIR(t, alias, "again"); got != 0 {
