@@ -485,13 +485,11 @@ Proof
     trim of a copy needs (F6; a stall, no loss). Going back to no key after a trim.
 15. A lab run with disposable volumes, a real disk and a real crash.
 
-16. **F7: done for copies.** A node that was killed between making a directory of a
-    copy and syncing its name found the directory after the restart and did not
-    sync it. A power cut could then take a confirmed copy away. `mkdirAll` of the
-    receiver now syncs every parent (`TestConfirmedCopySurvivesKillBeforeDirectorySync`).
-    The same pattern, by reading and not fixed here:
-    - before a trim, since it holds evidence of a journal: `mkdirPrivate`
-      (`segment/origin_source_torn.go`: torn and quarantined tails);
+16. **F7 covers copies and journal evidence.** A directory may exist even though its
+    creator never synced the name. The receiver's `mkdirAll` and the journal's
+    `mkdirPrivate` for torn and quarantined tails sync every parent even on reuse
+    (`TestConfirmedCopySurvivesKillBeforeDirectorySync`, `TestExistingEvidenceParents`).
+    The following paths still need the same check:
     - before their own feature is wired: `mkdirAll` (`emergency/admit/suffix.go`:
       suffix copies), `ensureDir` (`recovery/transition/store.go` and
       `placement/handoff/store.go`: logs), `ensureObjectsDir`
