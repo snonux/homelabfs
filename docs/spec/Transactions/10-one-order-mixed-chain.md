@@ -194,8 +194,11 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      keep, a recovery with the reading and without a keeper is refused by name, and the
      keeper that comes owes a test with a power cut between each two of its writes and a
      reader in between (V1 of the review of slice 5b1), before any daemon sets `Retain`.
-     Open in 5b: V1's history on real disks (a successor's first run taken back, with
-     writes of the others behind it).
+     V1's history runs on real disks
+     (`TestBehindAFirstRunThatWasTakenBackAnothersWriteIsRead`): a successor without B's
+     word has its first run taken back, a write of C that waited behind it and one more
+     are answered, and the next recovery reads both behind the transaction that is still
+     open; with the older rule it is refused.
    - *5c, the checkpoint carries a mixed chain:* item 5 for the closure's checkpoint and the
      recovery from it, with the rest of item 4 (a base that a checkpoint offers, B1); then the
      trim below it.
