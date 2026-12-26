@@ -24,10 +24,13 @@ func internalRequestCluster(t *testing.T) *evidenceCluster {
 			return normalnode.Planning{}, normalnode.ErrNotReady
 		}
 		p, err := (*plan)(ctx, c)
-		// Change only the decoded command on the first truncate. The
-		// sequencer has to refuse it against the original wire intent.
+		// Alter a scalar and the contents of a slice on separate plans.
+		// Both must differ from the original wire intent at the sequencer.
 		if err == nil && p.Command.Operation == fsapi.Truncate && p.Command.Size == 4001 {
 			p.Command.Size++
+		}
+		if err == nil && p.Command.Operation == fsapi.SymlinkOp && p.Command.Name == "changed-link" {
+			p.Command.Data[0] ^= 1
 		}
 		return p, err
 	})
@@ -70,12 +73,9 @@ func sendDeliveredIntent(t *testing.T, e *evidenceCluster, node int, intent reco
 	return op, st
 }
 
-func TestDeliveredBarrierInternalRequests(t *testing.T) {
-	e := internalRequestCluster(t)
-	truncate := func(size uint64) record.Intent {
-		return record.Intent{Kind: 9, Arguments: record.Truncate{Object: evidenceFile, Size: size}}
-	}
-	op, denied := sendDeliveredIntent(t, e, 1, truncate(4001))
+func requireChangedPlanDenied(t *testing.T, e *evidenceCluster, node int, intent record.Intent) {
+	t.Helper()
+	op, denied := sendDeliveredIntent(t, e, node, intent)
 	if denied.Grant != nil || denied.Denied == nil || denied.Denied.Code != uint16(fsapi.Unavailable) {
 		t.Fatalf("changed plan: %+v", denied)
 	}
@@ -84,10 +84,19 @@ func TestDeliveredBarrierInternalRequests(t *testing.T) {
 		defer e.mu.Unlock()
 		return e.replies[op].Code == uint16(fsapi.Unavailable)
 	})
+}
+
+func TestDeliveredBarrierInternalRequests(t *testing.T) {
+	e := internalRequestCluster(t)
+	truncate := func(size uint64) record.Intent {
+		return record.Intent{Kind: 9, Arguments: record.Truncate{Object: evidenceFile, Size: size}}
+	}
 	link := func(name, text string, id byte) record.Intent {
 		object := fsapi.ObjectID{Home: e.auth.Volumes[0].Volume, Allocation: uuidN(id)}
 		return record.Intent{Kind: 3, Arguments: record.Symlink{Parent: evidenceRoot, Name: name, Object: object, Text: []byte(text)}}
 	}
+	requireChangedPlanDenied(t, e, 1, truncate(4001))
+	requireChangedPlanDenied(t, e, 2, link("changed-link", "unchanged request", 0xa3))
 	for _, step := range []struct {
 		node   int
 		intent record.Intent

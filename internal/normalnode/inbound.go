@@ -31,13 +31,17 @@ type Planning struct {
 // InternalPlanner decodes the complete internal request for a fixed authority
 // volume and permission view. Use it with RoleConfig.ExactRequests. The
 // carrier still checks the session and authority. No daemon selects it.
-func InternalPlanner(volume, view fsapi.UUID) Planner {
+func InternalPlanner(volume, permissionView fsapi.UUID) Planner {
 	return func(_ context.Context, c record.NormalControl) (Planning, error) {
 		q, ok := c.Payload.(record.Request)
-		if !ok || !volume.Valid() || !view.Valid() || q.Origin.Volume != volume {
+		if !ok || !volume.Valid() || !permissionView.Valid() || q.Origin.Volume != volume {
 			return Planning{}, fmt.Errorf("normalnode: expected a REQUEST for the authority volume: %w", fsapi.Invalid)
 		}
-		return planningOf(q, volume, view)
+		p, err := planningOf(q, volume, permissionView)
+		// Exact compares against the original request. A change to the
+		// decoded command must leave its bytes and attribute values intact.
+		p.Command = p.Command.Clone()
+		return p, err
 	}
 }
 
