@@ -137,8 +137,9 @@ type Replication struct {
 	authority *record.NormalAuthority
 	hash      record.Hash
 	sessions  map[fsapi.UUID]*session
-	checked   record.Hash         // the authority this node's own disk passed the check for
-	confirmed map[fsapi.UUID]bool // nodes that said so of theirs, under hash (unconfirmed)
+	excluded  map[record.UUID]restartPeer // latched until installation, even on disconnect
+	checked   record.Hash                 // the authority this node's own disk passed the check for
+	confirmed map[fsapi.UUID]bool         // nodes that said so of theirs, under hash (unconfirmed)
 	// earlier refuses an authority over data on this node's disk, whoever installs it.
 	// Set before the first install, and only with the client path (takeJournal); or nil.
 	earlier func(context.Context, record.NormalAuthority) error

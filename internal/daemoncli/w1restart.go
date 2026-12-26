@@ -12,18 +12,13 @@ package daemoncli
 // reports WAITING(sequencer-transition) and a restarted B
 // WAITING(partner-transition), through the readiness gate (observable over
 // the admin socket), and never builds a restart machine. A node that is
-// neither needs its immediate predecessor for the 7r3 machine. Only the
-// test option orderLaunches supplies one. Otherwise the pass logs that
+// neither needs its immediate predecessor for the 7r3 machine. Only ordered launches from the
+// first lifetime supply one. Otherwise the pass logs that
 // there is nothing to restart.
 //
-// Even with a known predecessor the daemon has no recovery-only
-// sessions, no discovery over EXCLUDING, no seal path to A and no store
-// for INSTALLING. Revoke confirms no node, which is WAITING(exclusion)
-// even with a verified local boot change. Only the ordered
-// test option records an EXCLUDING intent and supplies a read-only scanner
-// for use after positive exclusion. Its RECONCILING record requires
-// confirmed discovery, still absent here. The gate is never
-// opened; a pass runs once per lifetime.
+// A separate opt-in control session confirms exclusion and verifies the
+// installed authority against continuous A. Without it the driver waits at
+// EXCLUDING. A report still requires a matching activation vector.
 
 import (
 	"context"
@@ -38,7 +33,7 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery"
 )
 
-// errRestartNotWired refuses every restart step past EXCLUDING.
+// errRestartNotWired refuses an unavailable restart step.
 var errRestartNotWired = errors.New("replication-serve: restart step not wired in the daemon (fail closed)")
 
 // serveRestart runs one restart pass with --restart. A node
@@ -70,7 +65,13 @@ func (s *replicationServe) restartConfig() normalnode.RestartConfig {
 	cfg := orderedRestart(s.journal, s.roles.Journal, s.opts.journals)
 	cfg.Previous = s.node.PreviousLaunch
 	cfg.Excluder = replicaExclusion{node: s.node}
-	if s.reopening != nil {
+	if s.recoveryEndpoint != nil {
+		peer := &restartExchange{replicaExclusion: replicaExclusion{node: s.node}, service: s}
+		cfg.Excluder, cfg.Discovery = peer, peer
+	}
+	if s.opts.activations != nil {
+		cfg.Activations = s.opts.activations
+	} else if s.reopening != nil {
 		cfg.Activations = s.reopening
 	} else if s.grants != nil {
 		cfg.Activations = s.grants

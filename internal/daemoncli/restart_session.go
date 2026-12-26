@@ -1,0 +1,160 @@
+package daemoncli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net/netip"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/recovery"
+	"git.buetow.org/homelabfs/internal/transport"
+)
+
+func checkRestartPort(c Config, o serveOptions) error {
+	if o.restartPort < 1 || o.restartPort > 65535 || o.restartPort == c.AllOriginPort || !c.AllOriginReadiness ||
+		o.versionGate || c.AllOriginTakeover || c.AllOriginClientIO || c.AllOriginSnapshotHolder != "" ||
+		c.AllOriginRetention || c.AllOriginEmergency || c.AllOriginEmergencyBootGate || o.assemble != nil || o.retention != nil {
+		return errors.New("ordered restart requires a distinct port, readiness and a plain replica-only deployment")
+	}
+	return nil
+}
+
+func (s *replicationServe) restartAddress(peer record.UUID) (netip.AddrPort, error) {
+	a, err := s.peerAddress(peer)
+	if err != nil {
+		return netip.AddrPort{}, err
+	}
+	return netip.AddrPortFrom(a.Addr(), uint16(s.opts.restartPort)), nil
+}
+
+func (s *replicationServe) startRestartEndpoint(ctx context.Context) error {
+	id := s.node.Identity()
+	local, err := s.restartAddress(id.Node)
+	if err != nil {
+		return err
+	}
+	e, err := transport.New(transport.Config{
+		Identity: id, Registry: s.registry, Local: local, Network: transport.TCP{}, Normal: true,
+		Authorizer: normalnode.RestartSessions{Node: s.node}, Timeout: s.opts.timeout, MaxConnections: 8,
+		Limits: transport.Limits{Message: 1 << 20, Queue: 4, Bytes: 2 << 20, Operations: 4},
+	})
+	if err != nil {
+		return err
+	}
+	s.recoveryEndpoint = e
+	return e.Listen(ctx)
+}
+
+// No grant, receipt, step or stream dispatch on this endpoint.
+func (s *replicationServe) acceptRestart(ctx context.Context) {
+	for {
+		c, err := s.recoveryEndpoint.Accept(ctx)
+		if err != nil {
+			return
+		}
+		s.report("restart session", c.Info().Peer, s.confirmRestart(ctx, c))
+		_ = c.Close()
+	}
+}
+
+func (s *replicationServe) confirmRestart(ctx context.Context, c *transport.Conn) error {
+	ctx, cancel := context.WithTimeout(ctx, s.opts.timeout)
+	defer cancel()
+	if c.Info().Class != transport.Control {
+		return normalnode.ErrNotReady
+	}
+	f, err := c.Receive(ctx)
+	if err != nil {
+		return err
+	}
+	if f.Kind != transport.Status {
+		return normalnode.ErrNotReady
+	}
+	if err := c.Send(ctx, transport.StatusReply, f.Binding, f.Session, f.Body); err != nil {
+		return err
+	}
+	// Keep the session current while the dialler verifies the answer.
+	_, _ = c.Receive(ctx)
+	return nil
+}
+
+type restartExchange struct {
+	replicaExclusion
+	service *replicationServe
+	found   recovery.Discovered
+}
+
+func (x *restartExchange) Revoke(ctx context.Context, nodes []record.UUID) ([]record.Launch, error) {
+	x.found = recovery.Discovered{}
+	old, known, err := x.node.PreviousLaunch(ctx)
+	if !known || err != nil {
+		return nil, err
+	}
+	a, h, ok := (normalnode.RestartSessions{Node: x.node}).Candidate()
+	if !ok || !slices.Contains(nodes, a.Sequencer.Node) {
+		return nil, ctx.Err()
+	}
+	// B has no acceptance role for this origin. Its absence cannot veto A.
+	for _, peer := range a.Admitted {
+		if peer == old.Node || peer == a.Sequencer.Node {
+			continue
+		}
+		c, err := x.dial(ctx, peer)
+		if err == nil {
+			_ = c.Close()
+		}
+	}
+	if err := x.confirm(ctx, a.Sequencer, old.Incarnation, h); err != nil {
+		x.service.report("restart confirmation", a.Sequencer.Node, err)
+		return nil, ctx.Err()
+	}
+	x.found = recovery.Discovered{Authority: a, Reachable: true, Continuous: true}
+	return []record.Launch{a.Sequencer}, ctx.Err()
+}
+
+func (x *restartExchange) dial(ctx context.Context, peer record.UUID) (*transport.Conn, error) {
+	addr, err := x.service.restartAddress(peer)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, x.service.opts.timeout)
+	defer cancel()
+	return x.service.recoveryEndpoint.Dial(ctx, peer, addr, transport.Control)
+}
+
+func (x *restartExchange) confirm(ctx context.Context, a record.Launch, old record.UUID, h record.Hash) error {
+	c, err := x.dial(ctx, a.Node)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = c.Close() }()
+	info := c.Info()
+	if info.Peer != a.Node || info.Incarnation != a.Incarnation {
+		return normalnode.ErrNotReady
+	}
+	ctx, cancel := context.WithTimeout(ctx, x.service.opts.timeout)
+	defer cancel()
+	if err := c.Send(ctx, transport.Status, old, info.Session, h[:]); err != nil {
+		return err
+	}
+	f, err := c.Receive(ctx)
+	if err != nil {
+		return err
+	}
+	if f.Kind != transport.StatusReply || f.Binding != old || f.Correlation != info.Session || !bytes.Equal(f.Body, h[:]) {
+		return normalnode.ErrNotReady
+	}
+	return nil
+}
+
+func (x *restartExchange) Discover(ctx context.Context) (recovery.Discovered, error) {
+	_, now, ok := (normalnode.RestartSessions{Node: x.node}).Candidate()
+	h, err := record.NormalAuthorityHash(x.found.Authority)
+	if !ok || err != nil || h != now {
+		return recovery.Discovered{}, ctx.Err()
+	}
+	return x.found, ctx.Err()
+}
