@@ -3,9 +3,11 @@
 > **What:** the steps M1 to M8 of [one restart after a kill](Guest-gate-run.md#addition-mc5-one-restart-after-a-kill) for two VMs
 > on a laptop: a supervisor in a FreeBSD jail on ZFS, and Rocky's kernel as NFS client. **When:** before running or reviewing it.
 > **Sections:** what the pair answers and what only the lab can; where; a jail and its pool; the steps; PASS; before the run;
-> the run; after it; if it stops; what was tried. This summary is not normative; the text below decides.
+> the run; after it; if it stops; the way back; what was tried. This summary is not normative; the text below decides.
 
-**Not run yet on a laptop.** It is a **local pair, not f3**: no lab host is contacted, and the scripts refuse a machine that is no VM guest.
+**Not run yet on a laptop.** It is a **local pair, not f3**: no lab host is contacted. The driver refuses a prefix that names `f0` to `f3`, `r0` to `r2`,
+`hfs-test*` or `rocky.lan`. Both scripts refuse a machine of such a name and one that is no VM guest; FreeBSD's also one with `vmm` loaded or with
+VMs in `/dev/vmm`, Rocky's a node of a k3s cluster. They end only processes in the run's own jail.
 `nfs_restart_after_kill` is on in the run's own files only, and stays off by default whatever comes out.
 
 ## What the pair answers, and what only the lab can
@@ -52,7 +54,7 @@ does not exist ("no such pool available"). Seen on 15.1 on 2026-12-26. That is t
 
 ## The steps
 
-`plan()` in `restart_pair_judge.py` has every turn. Each step begins with `up`, a stage and a mount, and ends with
+`plan()` in `restart_pair_judge.py` has every turn. A writer has 5 s before the first kill. Each step begins with `up`, a stage and a mount, and ends with
 `umount`, the end of the stage and an accepted stop of the supervisor.
 
 | Step | Turns |
@@ -64,7 +66,7 @@ does not exist ("no such pool available"). Seen on 15.1 on 2026-12-26. That is t
 | M4a | `kill`, SIGUSR1 while `starting`; a new call; SIGHUP |
 | M5 | `kill` twice without SIGHUP; a new call; SIGHUP |
 | M6 | `b` is written while `a` is killed and its new daemon held for 60 s with SIGSTOP; once with a small writer on `a`, once with 16 MiB of dirty pages |
-| M7 | `kill`, the new daemon held until the supervisor ends it; what the writer got; `umount`; SIGHUP |
+| M7 | `kill`, the new daemon held until the supervisor ends it; what the writer got; `umount`; SIGHUP; new mount; what was synced before is read back |
 | M8 | The same with a writer of dirty pages, and Rocky reboots inside the gap (`systemctl reboot`). Afterwards the new boot mounts and reads, and gives back the old boot's stage |
 
 A held daemon stands in for one that hangs: it lives, and neither serves nor ends by SIGQUIT. The supervisor ends it by SIGKILL.
@@ -73,48 +75,75 @@ A held daemon stands in for one that hangs: it lives, and neither serves nor end
 
 ## PASS
 
-What is missing is a FAIL. For every step: its turns are those of the plan, each once and with exit 0; the FreeBSD VM did not boot; each
-`umount` took at most 15 s, without `-f` or `-l`; after each SIGHUP one daemon serves, `killed.json` is gone and the alarm says 0.
+What is missing is a FAIL, and so is a value that is no number. For **every** step:
+
+- its turns are those of the plan, each once, with exit 0 and with its own name in the last line; the FreeBSD VM did not boot meanwhile;
+- each `umount` took at most 15 s, without `-f` or `-l`;
+- after each SIGHUP one daemon serves, `killed.json` is gone and the alarm says 0;
+- the clocks of the VMs were at most 2 s apart before the step and after it, because the next rule compares times of both.
+
+**The writers really wrote across the gap** (M1, M2, M3, M6, M7): each began more than 2 s before it and wrote more than 2 s after it. A writer whose
+every call needs an answer (`pulse`, `sync`, `names`) also had **one call that was under way for at least half of the gap and came back at its end**;
+in M1 one for each of the 12 gaps. The others (`plain`, `flood`) only fill Rocky's cache, so what counts for them is that `close` said no error
+and that every byte is there. What is read back must be as many records as were written.
 
 | Step | Passed if |
 |---|---|
-| M1 | The first call comes at most 60 s after somebody listens, 12 times. The writer got no error, and all its records are there |
-| M2 | One new process and one line "restarting the daemon by itself, once"; `killed.json` says `restarted`, the alarm says 1. Both writers wrote before and after the gap without an error, and every record is right |
+| M1 | The first call comes at most 60 s after somebody listens, 12 times. No writer error; all records are there |
+| M2 | One new process and one line "restarting the daemon by itself, once"; `killed.json` says `restarted`, the alarm says 1. No writer error, also not from `close`; every record is right |
 | M3 | The same. No `O_EXCL` or `O_CREAT` fails, and every name is there once. "File exists" of `mkdir` is counted, not a failure |
 | M4 | 21 restarts as in M2, 21 times `umount` |
 | M4a | It never served; no daemon; `refused` and SIGUSR1 in `killed.json`; a new call gets `EIO` |
 | M5 | The second kill gets no restart: no third daemon, `refused`; a new call gets `EIO` |
-| M6 | Two gaps of 60 s or more that end with a daemon that serves. No writer on `a` or `b` got an error; all records are right. The slowest `fsync` is recorded |
-| M7 | INCONCLUSIVE, if IO came within 190 s of the kill, the writer got `EIO` and nothing else, ended, and `umount` worked. Else FAIL |
-| M8 | Rocky booted again by itself; IO came within 190 s; what the writer had synced before is there |
+| M6 | Two gaps of 60 s or more that end with a daemon that serves. No writer on `a` or `b` got an error; all records are right. No call on `b` took 60 s: it did not stand still with `a`. Its slowest `fsync` is recorded |
+| M7 | INCONCLUSIVE, if IO came within 190 s of the kill, the writer got `EIO` and nothing else, and ended. What it had synced is there. Else FAIL |
+| M8 | Rocky was asked inside the gap and booted again by itself; IO came within 190 s; the writer wrote until the kill, and what it had synced is there. Whether Rocky was up again before the IO is recorded |
 
 ## Before the run
 
-In a clean checkout of the reviewed commit. The driver compares the commit in `homelabfs` with it.
+The commands are for a pair with these ports; `CONFIG` is its ssh configuration. For another pair only the two prefixes and the pool change.
+
+| | |
+|---|---|
+| FreeBSD 15.1, root | `ssh -F CONFIG -p 2341 root@127.0.0.1`, wire `10.99.0.1`, pool `hfsdata0` with 6 GiB free and `failmode=wait` (do not change it for this) |
+| Rocky 9.9, root | `ssh -F CONFIG -p 2342 root@127.0.0.1`, wire `10.99.0.2`, also after a reboot; `nfs-utils` and `python3` |
+
+**Build** in a clean checkout of the reviewed commit; the driver compares the commit in `homelabfs` with it. It takes 2 to 5 minutes without a cache:
 
 ```sh
-mkdir -p /tmp/pair && export CGO_ENABLED=0
+mkdir -p /tmp/pair && export GOTOOLCHAIN=go1.27.5 CGO_ENABLED=0
 GOOS=freebsd GOARCH=amd64 go build -trimpath -o /tmp/pair/homelabfs.freebsd ./cmd/homelabfs
 GOOS=freebsd GOARCH=amd64 go test -c -trimpath -o /tmp/pair/hfs-lab.freebsd ./internal/daemoncli
 GOOS=linux GOARCH=amd64 go test -c -trimpath -o /tmp/pair/hfs-lab.linux ./internal/daemoncli
 ```
 
-The pool needs 6 GiB free and `failmode=wait`; do not change it for this. Rocky needs `nfs-utils` and `python3`, and must have
-`10.99.0.2` again after a reboot. The clocks of the VMs must be at most 2 s apart. Each prefix must run one more argument as root in its
-VM, with stdin. **Look first**, which changes nothing: the command below with `--facts`.
+From here on nothing needs a network but the loopback. **Look first**; it changes nothing, takes seconds, and must exit 0 without a line `BAD`:
+
+```sh
+python3 tools/lab/restart-pair-drive.py --run restart-pair-20270101-r1 --bin /tmp/pair --pool hfsdata0 \
+    --freebsd 'ssh -F CONFIG -p 2341 root@127.0.0.1' --rocky 'ssh -F CONFIG -p 2342 root@127.0.0.1' --facts
+```
+
+`CONFIG` needs `BatchMode yes`, so that nothing waits for a password. A shared connection (`ControlMaster auto`, `ControlPath`, `ControlPersist 600`) saves
+some 250 logins; M8 ends Rocky's, and ssh then makes a new one. **Keep the laptop awake**: a suspended pair breaks the clocks and the limits.
 
 ## The run
 
-`POOL` is the pool in the FreeBSD VM. A run name is never used twice. All steps take about 70 minutes, M1 half of that.
+The same command without `--facts`. A run name is `restart-pair-YYYYMMDD-rN` and is never used twice.
 
 ```sh
-python3 tools/lab/restart-pair-drive.py --run restart-pair-YYYYMMDD-rN --bin /tmp/pair --pool POOL \
-    --freebsd 'ssh -o BatchMode=yes root@FREEBSD' --rocky 'ssh -o BatchMode=yes root@ROCKY'
+python3 tools/lab/restart-pair-drive.py --run restart-pair-20270101-r1 --bin /tmp/pair --pool hfsdata0 \
+    --freebsd 'ssh -F CONFIG -p 2341 root@127.0.0.1' --rocky 'ssh -F CONFIG -p 2342 root@127.0.0.1'
 ```
 
+@TIMES@
+
 `--steps m2,m3` runs only some, each run with a new name, and the verdicts of several runs may be read together. It writes
-`docs/lab/results/YYYYMMDD-restart-pair-rN` and ends with `RESULT PASS restart-pair-...` (exit 0), `RESULT STOP ...` or `RESULT FAIL ...` (1),
-or `REFUSED` (2: nothing was changed in a VM). Any other end is a STOP too.
+`docs/lab/results/YYYYMMDD-restart-pair-rN`.
+
+**The good end** is the table of verdicts with PASS for M1 to M6, M4a and M8 and INCONCLUSIVE for M7, then as the last line
+`RESULT PASS restart-pair-20270101-r1, a local pair, not f3: ...` and exit 0. `RESULT STOP ...` and `RESULT FAIL ...` exit 1, `REFUSED` exits 2: nothing
+was changed in a VM. Any other end is a STOP too.
 
 ## After it
 
@@ -128,17 +157,36 @@ or `REFUSED` (2: nothing was changed in a VM). Any other end is a STOP too.
 **Nothing is removed or repaired, and no step is repeated.** The first command that fails ends the run; the last file of the evidence has the
 reason. Read it before anything else. **Never force Rocky off**, also not in M8: if it does not come back within 30 minutes, look at the export first.
 
-Then a person clears it, in this order. `F` stands for `ssh root@FREEBSD 'exec /bin/sh -s --` with the script on stdin, `R` for the same with
-`exec python3 -I -` and `restart-pair-rocky.py`:
+Then a person clears it: [the way back](#the-way-back).
 
-1. **Rocky:** `umount /var/tmp/hfs-RUN/mnt-a` (and `mnt-b`). If it hangs, nobody answers: SIGHUP to the supervisor, or if there is none,
-   `F rescue RUN a`, which answers every call with `EIO`. Then `umount` again.
-2. **Rocky:** `R unstage RUN a`. A supervisor refuses SIGTERM as long as a stage is recorded. After a reboot it is `R unstage-booted RUN a`.
-3. **FreeBSD:** SIGTERM to the supervisor, then to the claim stores; `jail -r hfsmc5pair`; `umount /var/tmp/hfs-RUN/root/dev`;
-   `zfs destroy -r POOL/hfs-RUN`.
-4. `/var/tmp/hfs-RUN` in both VMs. The next try takes a new run name.
+## The way back
 
-A run that passed leaves the dataset and both folders too: steps 3 (from `zfs destroy`) and 4.
+**After a run that passed**, only the dataset and the two folders are left. Look at the names before you press return:
+
+```sh
+ssh -F CONFIG -p 2341 root@127.0.0.1 'zfs destroy -r hfsdata0/hfs-restart-pair-20270101-r1 && rm -r /var/tmp/hfs-restart-pair-20270101-r1'
+ssh -F CONFIG -p 2342 root@127.0.0.1 'grep hfs-restart-pair /proc/mounts || rm -r /var/tmp/hfs-restart-pair-20270101-r1'
+```
+
+**After one that stopped**, first this, in this order. `F ACTION...` and `R ACTION...` are:
+
+```sh
+F() { ssh -F CONFIG -p 2341 root@127.0.0.1 "exec /bin/sh -s -- $*" < tools/lab/restart-pair.sh; }
+R() { ssh -F CONFIG -p 2342 root@127.0.0.1 "exec python3 -I - $*" < tools/lab/restart-pair-rocky.py; }
+N=restart-pair-20270101-r1
+```
+
+| | Do | If it does not |
+|---|---|---|
+| 1 | `R finish $N m2-sync a`, for each writer of the step that still runs | It waits for an answer: 2 first |
+| 2 | `F do $N x-hup hup a`: a daemon serves again, and calls that wait go on | No supervisor: `F rescue $N a` in a second terminal answers every call with `EIO` |
+| 3 | `R umount $N a` | Never `-f` or `-l`: 2 again |
+| 4 | `R unstage $N a`; after a reboot of Rocky `R unstage-booted $N a` | A supervisor refuses SIGTERM as long as a stage is recorded |
+| 5 | `F do $N x-down down a`; for M1 `F do $N x-down alone-end a` | |
+| 6 | The same for `b` if M6 had begun, with names `x-hup-b` and `x-down-b` | |
+| 7 | `F do $N end end -`: the claim stores and the jail go | It says what is left in the jail |
+
+Then the two commands above. The next try takes a new run name.
 
 ## What was tried
 

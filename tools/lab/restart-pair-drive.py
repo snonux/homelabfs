@@ -160,12 +160,13 @@ class Drive:
         return min(abs(self.ahead('freebsd') - self.ahead('rocky')) for _ in range(3))
 
     def ahead(self, who):
-        before = time.time()
+        """The time is the last thing that the action says, so the end of the call is the moment to compare
+        it with: before it come ssh and the start of a shell or of python, which may take seconds."""
         _, out = self.script(who, 'clock', limit=ASK_S)
         clock = re.search(rb'^CLOCK ([0-9.]+)$', out, re.M)
         if not clock:
             return float('inf') if who == 'freebsd' else 0.0
-        return float(clock[1]) - (before + time.time()) / 2
+        return float(clock[1]) - time.time()
 
     def clocks(self, name):
         apart = self.apart()
