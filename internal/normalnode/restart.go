@@ -53,7 +53,8 @@ type RestartConfig struct {
 	// persists the attempt before asking for revocation, then any resulting
 	// proof before inventory. It refuses later phase intents and grants no rights.
 	RecordExclusion bool
-	// Activations supplies the G-06 startup hint, only on ordered starts.
+	// Activations supplies the G-06 pointer on ordered starts. Discovery
+	// retries the read only if coordination was unavailable at startup.
 	Activations ActivationReader
 	Observed    func() record.Time
 	Previous    func(ctx context.Context) (record.Launch, bool, error)
@@ -136,6 +137,9 @@ func (n *Node) restartMachine(ctx context.Context, c RestartConfig, a record.Nor
 			return nil, err
 		}
 		cfg.Hints.Pointer = p
+		if p == nil && c.Discovery != nil {
+			cfg.Discovery = coordinatedDiscovery{c.Activations, a, successor.Node, c.Discovery}
+		}
 	}
 	if c.ListAfterExclusion {
 		cfg.ListStreams = func(ctx context.Context) ([]record.OriginStream, error) { return c.Streams(ctx, a, previous) }

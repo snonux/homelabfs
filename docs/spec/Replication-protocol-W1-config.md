@@ -332,7 +332,10 @@ Defaults (fail closed, smallest scope, feature deferred):
     name the same activation, roles, lineage and transaction revision.
     A missing registration, invalid response or partial vector stops
     the pass. If the first read is unavailable, the candidate alone
-    supplies the initial wait set. DISCOVERING would still need (b).
+    supplies the initial wait set. In that case DISCOVERING reads (b)
+    again before consulting the peer. Continued unavailability gives
+    WAITING(coordination). A peer cannot supply the missing pointer.
+    A complete startup vector needs no second read.
     When the two hints name different sequencers both must confirm.
     A pointer naming this node in either role or a role outside S stops
     plain restart. Neither hint proves authority or revocation.

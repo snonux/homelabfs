@@ -12,9 +12,32 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery"
 )
 
-// ActivationReader reads the activation registration once per member.
+// ActivationReader reads the registration once per member per pass.
 type ActivationReader interface {
 	GetActivation(context.Context, record.UUID) (coord.ActivationRecord, error)
+}
+
+// coordinatedDiscovery supplies the missing STARTING pointer. A peer can
+// attest continuity and supply authority bytes, never speak for coordination.
+// The machine separately verifies the hash, lineage, inventory and revocation.
+type coordinatedDiscovery struct {
+	reader    ActivationReader
+	candidate record.NormalAuthority
+	self      record.UUID
+	peer      recovery.Discovery
+}
+
+func (d coordinatedDiscovery) Discover(ctx context.Context) (recovery.Discovered, error) {
+	p, err := restartPointer(ctx, d.reader, d.candidate, d.self)
+	if err != nil || p == nil {
+		return recovery.Discovered{}, err
+	}
+	found, err := d.peer.Discover(ctx)
+	if err != nil || ctx.Err() != nil {
+		return recovery.Discovered{}, errors.Join(err, ctx.Err())
+	}
+	found.Pointer = p
+	return found, nil
 }
 
 // All members must have been written by the same transaction. An
