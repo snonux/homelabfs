@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/checkpoint/closure"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/storage"
@@ -52,10 +53,17 @@ func look5cRecovered(t *testing.T) (*TransactionHistory, TransactionRecovery, re
 	f.idle()
 	f.down()
 	next, in := f.recovery(uid(6), uid(8))
+	v := checkpointEvidence(t, f, &in)
 	h, err := RecoverTransactions(t.Context(), in)
 	if err != nil {
 		t.Fatalf("recover: %v", err)
 	}
+	m := look5cCheckpoint(h.Baseline()).Manifest
+	ck, err := closure.CaptureMixed(v, closure.Meta{Checkpoint: m.Checkpoint, Baseline: m.Baseline, Catalog: m.Catalog, Payload: m.Payload, Ledgers: m.Ledgers}, h.recovered.CheckpointFacts(v.Cut))
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Evidence.Checkpoint = &ck
 	return h, in, next
 }
 
@@ -63,8 +71,6 @@ func look5cRecovered(t *testing.T) (*TransactionHistory, TransactionRecovery, re
 // history, is the recovered state after the successor's epoch.
 func TestLook5cAnOfferedImageOfTheRecoveredStateIsTaken(t *testing.T) {
 	h, in, next := look5cRecovered(t)
-	ck := look5cCheckpoint(h.Baseline())
-	in.Evidence.Checkpoint = &ck
 	offered := h.Images()
 	last := in.Evidence.Predecessors[len(in.Evidence.Predecessors)-1]
 	for i := range offered {
@@ -111,8 +117,6 @@ func TestLook5cACheckpointOfAnotherManifestIsRefused(t *testing.T) {
 // An offered image that is not the recovered state is refused (B1).
 func TestLook5cAnOfferedImageThatIsNotTheRecoveredStateIsRefused(t *testing.T) {
 	h, in, _ := look5cRecovered(t)
-	ck := look5cCheckpoint(h.Baseline())
-	in.Evidence.Checkpoint = &ck
 	offered := h.Images()
 	last := in.Evidence.Predecessors[len(in.Evidence.Predecessors)-1]
 	for i := range offered {
