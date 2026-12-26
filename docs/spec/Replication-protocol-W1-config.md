@@ -342,6 +342,15 @@ Defaults (fail closed, smallest scope, feature deferred):
     different attempt or damaged record refuses and preserves the file.
     This is no completion or proof of exclusion. Another lifetime uses its
     own file. No pass resumes automatically or opens serving.
+  - **Proof before inventory.** In that same ordered pass, if all facts
+    are available, every LOCAL_VERIFY first checks the original intent
+    again and stores the canonical G-12 exclusion attestation in the
+    control root as `restart-proof-v1-<closure>-<attempt>-<sha256>`.
+    The digest covers exactly the bytes reported to A. File creation,
+    readback and sync follow the intent rule above. Failure stops before
+    listing or scanning. Changed confirmations produce a separate file.
+    Tests supply confirmations. The daemon still has no source for them.
+    An old proof file cannot stand in for live confirmations.
 - **One pass per lifetime**, visible over the admin `readiness` operation.
   A failure is logged and leaves the daemon running with the gate closed.
 
