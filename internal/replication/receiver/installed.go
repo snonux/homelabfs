@@ -8,6 +8,47 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/segment"
 )
 
+// pendingInstall keeps only the cuts left to reopen. Open after a restart
+// already derives all copies from disk, so this is for a live retry only.
+type pendingInstall struct {
+	d     record.Hash
+	basis record.NormalRef
+	left  []record.SourceCut
+}
+
+// adoptPublished runs under resyncMu. A readback error after the rename of
+// ROOT used to leave the copies gated even after a successful retry.
+func (r *Receiver) adoptPublished(ctx context.Context) (*installedRoot, error) {
+	root, err := r.readPointer(ctx)
+	if err != nil || root == nil || r.pendingRoot == nil || r.pendingRoot.d != root.d {
+		return root, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.finishInstall(ctx, root); err != nil {
+		return nil, err
+	}
+	return root, nil
+}
+
+// finishInstall runs with both locks. Never reset a second time a copy
+// that could have received more frames between attempts.
+func (r *Receiver) finishInstall(ctx context.Context, root *installedRoot) error {
+	p := r.pendingRoot
+	if root.policy != p.basis {
+		return fmt.Errorf("receiver: installed policy changed: %w", ErrStagingBlocked)
+	}
+	r.installed = root
+	for len(p.left) > 0 {
+		if err := r.reloadCopies(ctx, record.ClosureCheckpoint{Sources: p.left[:1]}); err != nil {
+			return err
+		}
+		p.left = p.left[1:]
+	}
+	r.pendingRoot = nil
+	return nil
+}
+
 // verifyInstalledFiles checks the assembled files in the root. A manifest
 // and even a whole stage do not prove that these copies are still readable.
 // This proves local byte identity only, not a contiguous archive chain.

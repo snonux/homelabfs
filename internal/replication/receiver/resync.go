@@ -151,8 +151,12 @@ func (r *Receiver) AdvanceResync(ctx context.Context, rs Resync) (Phase, error) 
 	if err != nil {
 		return r.failedPhase(err)
 	}
-	if done, err := r.pointsTo(ctx, p.d); err != nil || done {
-		return PhaseReplaying, err
+	root, err := r.adoptPublished(ctx)
+	if err != nil {
+		return r.failedPhase(err)
+	}
+	if root != nil && root.d == p.d {
+		return PhaseReplaying, nil
 	}
 	if err := r.stage(ctx, p, rs); err != nil {
 		return r.failedPhase(err)
@@ -571,10 +575,13 @@ func (r *Receiver) readManifest(ctx context.Context, d record.Hash) (record.Clos
 	return m, nil
 }
 
-// InstalledCheckpoint returns D only after reading back its files. Nothing
+// InstalledCheckpoint returns D only after reading back its files and
+// finishing any outstanding adoption by this receiver. Nothing
 // of a stage is visible here before its pointer is published.
 func (r *Receiver) InstalledCheckpoint(ctx context.Context) (record.Hash, bool, error) {
-	root, err := r.readPointer(ctx)
+	r.resyncMu.Lock()
+	defer r.resyncMu.Unlock()
+	root, err := r.adoptPublished(ctx)
 	if err != nil || root == nil {
 		return record.Hash{}, false, err
 	}
@@ -596,6 +603,8 @@ func (r *Receiver) install(ctx context.Context, p *stagePlan) error {
 	if err := r.installCopies(ctx, p); err != nil {
 		return err
 	}
+	// Even a failed publication can have renamed ROOT before a sync failed.
+	r.pendingRoot = &pendingInstall{p.d, p.basis, p.m.Sources}
 	if err := r.publishPointer(ctx, p); err != nil {
 		return err
 	}
@@ -603,8 +612,10 @@ func (r *Receiver) install(ctx context.Context, p *stagePlan) error {
 	if err != nil {
 		return err
 	}
-	r.installed = root
-	return r.reloadCopies(ctx, p.m)
+	if root == nil || root.d != p.d {
+		return fmt.Errorf("receiver: ROOT changed during install: %w", ErrStagingBlocked)
+	}
+	return r.finishInstall(ctx, root)
 }
 
 func (r *Receiver) installDir(d record.Hash) string {
