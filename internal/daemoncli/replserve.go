@@ -89,21 +89,23 @@ var serveStoreLimits = storage.Limits{Objects: 4096, Entries: 16384, Operations:
 var serveViewLimits = logicalview.Limits{MaxSnapshotBytes: 64 << 10, MaxClaimBytes: 64 << 10, Versions: 64, Claims: 64, Handles: 256, Readers: 8, Dependencies: 64, Identities: 128}
 
 type replicationServe struct {
-	node      *normalnode.Node
-	registry  *cluster.Registry
-	port      uint16
-	journal   *vfs.OS
-	store     *vfs.OS  // all_origin_checkpoints: the journal root again, or nil
-	inUse     *os.File // holds the journal's directory against a start with trim
-	log       *slog.Logger
-	opts      serveOptions
-	roles     *normalnode.RoleConfig // the role state handed to Start
-	grants    *coord.Client          // all_origin_etcd grant client, or nil
-	reopening *reopeningGrants       // in its place with all_origin_takeover, or nil
-	admin     *adminService          // all_origin_admin socket, or nil
-	snapshot  *snapshotServe         // all_origin_snapshot_holder, or nil; the node closes it
-	catchUp   *normalnode.CatchUp    // all_origin_retention, or nil; the node closes it
-	watch     *etcdWatch             // all_origin_etcd_watch, or nil
+	node     *normalnode.Node
+	registry *cluster.Registry
+	port     uint16
+	journal  *vfs.OS
+	// controlDir is set once the journal root is open: a clean stop notes the journals' ends there.
+	controlDir string
+	store      *vfs.OS  // all_origin_checkpoints: the journal root again, or nil
+	inUse      *os.File // holds the journal's directory against a start with trim
+	log        *slog.Logger
+	opts       serveOptions
+	roles      *normalnode.RoleConfig // the role state handed to Start
+	grants     *coord.Client          // all_origin_etcd grant client, or nil
+	reopening  *reopeningGrants       // in its place with all_origin_takeover, or nil
+	admin      *adminService          // all_origin_admin socket, or nil
+	snapshot   *snapshotServe         // all_origin_snapshot_holder, or nil; the node closes it
+	catchUp    *normalnode.CatchUp    // all_origin_retention, or nil; the node closes it
+	watch      *etcdWatch             // all_origin_etcd_watch, or nil
 	// emergency is the read-only registry of all_origin_emergency_control
 	// and boot the decision of all_origin_emergency_boot_gate (nil without
 	// their keys). The registry is opened before the node starts.
@@ -197,8 +199,7 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	}
 	var newRoot bool // nothing was ever written into the journal root (birth.go)
 	if err == nil {
-		s.inUse, s.journal, err = openServedJournal(ctx, filepath.Join(c.ControlDir, "normal-journal"))
-		newRoot = err == nil && emptyDir(filepath.Join(c.ControlDir, "normal-journal"))
+		newRoot, err = s.openJournal(ctx, c)
 	}
 	if err == nil { // again, now that a start with trim can see this node's journal
 		err = checkTrimData(ctx, c)
@@ -294,6 +295,18 @@ func (s *replicationServe) localAddress(ctx context.Context, loader cluster.Load
 		return netip.AddrPort{}, fmt.Errorf("node %s is not an admitted registry node with a replication address", id)
 	}
 	return netip.AddrPortFrom(n.Addresses[0], s.port), nil
+}
+
+// openJournal opens the journal root of a start, says whether nothing was ever written into
+// it, and compares the journals with the note of the last clean stop before anything is
+// written to one (journal_ends.go).
+func (s *replicationServe) openJournal(ctx context.Context, c Config) (newRoot bool, err error) {
+	dir := filepath.Join(c.ControlDir, "normal-journal")
+	if s.inUse, s.journal, err = openServedJournal(ctx, dir); err != nil {
+		return false, err
+	}
+	newRoot, s.controlDir = emptyDir(dir), c.ControlDir
+	return newRoot, s.compareEnds(ctx, c.ControlDir)
 }
 
 // openJournalRoot opens (creating it 0700 once) the private directory of
@@ -410,6 +423,12 @@ func (s *replicationServe) run(ctx context.Context) error {
 	}
 	err = errors.Join(err, s.node.Close())
 	wg.Wait()
+	if err == nil && s.controlDir != "" { // a clean stop: nothing writes to a journal any more
+		if err = noteEnds(s.controlDir); err != nil {
+			s.log.Warn("the ends of the journals were not noted at this stop, so a journal that is set back before the next start is not told", "error", err)
+			err = nil
+		}
+	}
 	s.security.tell() // the last of them, now that nothing is left that refuses
 	return s.closeJournal(err)
 }

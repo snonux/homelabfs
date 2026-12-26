@@ -21,8 +21,10 @@ import (
 
 // withoutRecords are the names that hold no reference to a frame: identities, launches, a
 // formation's members and hashes, the journal root itself, which has its own scan, and the
-// sockets and logs of the operator's commands.
-var withoutRecords = []string{"normal-journal", "node.json", "node.json.tmp", "cluster.json", "cluster.json.tmp", incarnationsName, "formation-v1", serveAdminSocket, serveAdminAudit}
+// sockets and logs of the operator's commands. The note of the ends names numbers of frames and
+// no frame; it has its own look before the scan (journal_ends.go).
+var withoutRecords = []string{"normal-journal", "node.json", "node.json.tmp", "cluster.json", "cluster.json.tmp", incarnationsName, "formation-v1", serveAdminSocket, serveAdminAudit,
+	endsFile, endsFile + ".tmp"}
 
 const incarnationsName = "incarnations"
 

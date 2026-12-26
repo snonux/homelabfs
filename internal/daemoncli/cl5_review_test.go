@@ -172,6 +172,7 @@ func TestRcl5K6_AWitnessOfAnOlderBinary(t *testing.T) {
 		if err := os.RemoveAll(filepath.Join(s.configs[2].ControlDir, "normal-journal", tornwitness.BirthTree)); err != nil {
 			t.Fatal(err)
 		}
+		s.killed(2) // and without the note of the ends (S1), a name that it does not know
 		out, err := exec.Command(old, append([]string{"journal-witness", "--config", configName(s.configs[2]), "--disposable-validation"}, s.ask(stream, 6)...)...).Output()
 		if err != nil {
 			t.Fatalf("%v %s", err, out)

@@ -19,8 +19,28 @@ import (
 // acknowledged write, all stop, and a new authority meets what they left.
 
 // journalFiles reads every file below daemon m's journal root.
+//
+// Some callers ask while the daemon runs. Its stores publish by a temporary file and a rename, so a
+// name that the walk listed can be gone when it is read. That is no error of the disk and no state
+// that ever was whole, so the walk is done again until one finds every file that it listed
+// (REVIEW-cl5-9.md: TestR9d56c5aTheSameAuthorityAgain failed once in 300 runs by this). On a
+// stopped daemon no file goes, and nothing is asked less.
 func (s *catchUpCluster) journalFiles(m int) map[string]string {
 	s.t.Helper()
+	for range 1000 {
+		files, err := s.journalFilesOnce(m)
+		if err == nil {
+			return files
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			s.t.Fatal(err)
+		}
+	}
+	s.t.Fatal("the journal root changed in each of 1000 walks")
+	return nil
+}
+
+func (s *catchUpCluster) journalFilesOnce(m int) (map[string]string, error) {
 	files, root := map[string]string{}, filepath.Join(s.configs[m].ControlDir, "normal-journal")
 	err := filepath.WalkDir(root, func(name string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -36,10 +56,7 @@ func (s *catchUpCluster) journalFiles(m int) map[string]string {
 		files[strings.TrimPrefix(name, root+"/")] = string(raw)
 		return err
 	})
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	return files
+	return files, err
 }
 
 // reboot stops every daemon and gives each a byte-exact copy of its control
@@ -196,6 +213,9 @@ func TestNewAuthorityOverDataOnOne(t *testing.T) {
 					emptied(t, journal, "origin-v3", "replica-v3")
 				}
 			})
+			// The journals were emptied by hand: as after a kill, with no note of the ends (task cl5-traces, S1). With
+			// one the start writes the trace into the journal root, which is another test's matter (cl5_ends_test.go).
+			s.killed(test.holder)
 			before := s.journalFiles(test.holder)
 			s.start(retentionServeOptions)
 			s.install(0, 1)

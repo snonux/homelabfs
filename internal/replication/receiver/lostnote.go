@@ -288,10 +288,22 @@ func (r *Receiver) noteOpened(ctx context.Context, c *copyState) error {
 	return nil
 }
 
+// LostRoot is the directory of the notes in a journal root: the trace of a loss.
+const LostRoot = lostRoot
+
 // shortMark is the file beside lossNote that says where an own journal of this node ended when
 // an operator marked its loss (docs/spec/Checkpoints-W3-daemon-retention.md, "An own journal
 // that is short"). journal-repair-tail writes it, with no daemon running, and tornwitness reads it.
 const shortMark = "short"
+
+// MarkDoubt is for a caller outside a running receiver that learned that this disk lost
+// frames or was set back, and cannot say which (daemoncli: the note of the ends): it writes the
+// note of a loss for every journal on the disk, and the directory of the notes also if there is
+// none. That directory is the trace.
+func MarkDoubt(ctx context.Context, backend segment.Backend, text string) error {
+	r := &Receiver{cfg: Config{Backend: backend}, noted: map[record.OriginStream]bool{}}
+	return r.noteAll(ctx, text)
+}
 
 // MarkLost is for a stopped node whose own journal s lost a frame, which nobody gives back: it
 // writes the note of a loss for every journal on the disk, as noteLoss does for a copy, and

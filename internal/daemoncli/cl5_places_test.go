@@ -38,6 +38,7 @@ var cl5LossWords = []string{
 	"LostCopy", "RefusedCopy", // what normalnode and the receiver tell each other
 	"Damaged", "FindOwnCutEnd", "OpenCutOwn", // an own journal that does not open: a cut end, or damage within
 	"giveBirth", "noteLaunch", "checkBirth", "FitBirth", "EncodeBirth", "DecodeBirth", // the birth record (daemoncli, tornwitness)
+	"MarkDoubt", "checkEnds", "shorterThanNoted", "errShorter", // the note of the ends (daemoncli, receiver; S1)
 }
 
 // cl5LossPackages are the packages below internal/ whose program text is read.

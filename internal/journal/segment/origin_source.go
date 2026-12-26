@@ -172,7 +172,7 @@ func (s *OriginSource) verify(ctx context.Context, last uint64, seals []originSe
 			}
 		}
 		if n-s.openFirst >= uint64(s.limit.Segments) || int64(len(data)) > s.limit.Bytes-s.openBytes || n == math.MaxUint64 {
-			return ErrLimit
+			return s.overInstance(n)
 		}
 		s.openBytes += int64(len(data))
 		s.openHash.Write(data)
@@ -187,6 +187,17 @@ func (s *OriginSource) verify(ctx context.Context, last uint64, seals []originSe
 		return fmt.Errorf("origin source seal beyond last frame: %w", ErrCorrupt)
 	}
 	return nil
+}
+
+// overInstance is the error for a frame that does not fit into the open instance. A source
+// of one instance is over its limit. A rolling one seals a full instance before the next
+// frame, under the same limits, so there a synced seal is gone: damage, which once passed
+// for a limit (REVIEW-cl5-9.md, W1).
+func (s *OriginSource) overInstance(n uint64) error {
+	if s.instances > 1 && n != math.MaxUint64 {
+		return fmt.Errorf("origin source: an instance is full and has no seal before the next frame: %w", ErrCorrupt)
+	}
+	return ErrLimit
 }
 
 func (s *OriginSource) matchSeal(seal originSeal) error {
