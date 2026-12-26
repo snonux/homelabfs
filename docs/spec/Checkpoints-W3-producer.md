@@ -384,7 +384,7 @@ Task 9b5, 2026-12-23. A barrier needs, at the closed and drained gate
 | Evidence | From fb5's producer | In a daemon today |
 | --- | --- | --- |
 | K, A's own stream to its end, the view at K | yes | no: nothing is ever published |
-| A's durable copy of every other listed stream, at least to what K covers | reads it, refuses a gap | no copy exists |
+| A's durable copy of every other listed stream, at least to what K covers | reads it, refuses a gap | catch-up has copies with `all_origin_retention`, disconnected from the barrier |
 | baseline, archives, predecessor, promise | yes; the promise from the caller | no producer runs |
 | the manifest, durable before CUT | yes, on A's disk only | no |
 | B's copy of each barrier record, and B's decision | not its part: bb5 | yes, with the key |
@@ -399,21 +399,20 @@ Task 9b5, 2026-12-23. A barrier needs, at the closed and drained gate
 | "nothing is published, so there is no cut to capture". No REQUEST is planned (G-09), and `baselineOnlyTrust` refuses every phase but the baseline. `all_origin_client_io` lifts both for CREATE, WRITE and reads, but only over an empty baseline, and it excludes the barrier (`all_origin_snapshot_holder`) | a trust delegate over a real committed store (RC21/W1; `9d5` 6e with `ad5`), and an end of that exclusion |
 | No code refuses this one: a trim would take the barrier's records out of A's stream (13) | gb5 pins them (`ownEvidencePins`) |
 
-Also required before wiring: 7, 10, 12, 14, 15 and 16 of "Not done". The way of a
-checkpoint to other nodes (3) stops no barrier: a set holds every dataset, A's
-with the checkpoint included. It limits trims, and what can be restored without
-A's part.
+The set holds every dataset including A's checkpoint. Distributing that checkpoint
+(3) still limits trims and what can be restored without A's part.
 
-**The slice.** `snapshotServe` takes `Node.CheckpointCapturer` if the node runs a
-producer. No configuration starts one, so the first refusal stays. Tests start one
-through `serveOptions.assemble`, which no configuration sets either, and supply
-what the table says is missing: rolling journals, a planner for the REQUEST, a
-trust delegate that accepts, a grant reader without grants, and a copy of the
-others' streams on A appended frame by frame. Real are the three daemons and
-their sockets, origins, Machine, journals, promise floor, producer, barrier, book
-and `restore.Validate`. The data is a file in the committed baseline that is then
-truncated, and new files, directories and symbolic links. A `Write` needs an open
-handle in A's view, which nothing outside `normalnode` can get today.
+**Coverage.** `snapshotServe` takes `Node.CheckpointCapturer` when a gated producer
+runs. Only tests start one through `serveOptions.assemble`. Three daemons use
+their sockets, journals, promise floors, producer, barrier and record books.
+The REQUEST planner, trust delegate, grant answers and storage holds are fixtures.
+`TestSnapshotEvidenceEndToEnd` populates A's copies by hand for `restore.Validate`.
+`TestSnapshotFromDeliveredJournals` uses bulk delivery and checks both A's and B's
+cut against CURRENT. D7 excludes trailing receiver checkpoints from delivery debt.
+`TestDeliveredBarrierContinuation` reconstructs two consecutive baselines in fresh
+views, checking the predecessor digest, symlinks, file bytes and both truncations.
+These delivery tests cover no storage snapshot. A `Write` still needs an open
+handle in A's view.
 
 **Found on the way, fixed for every all-origin daemon.** A session was closed, and
 its origin gated until the next install, when a `DURABLE` overtook its DATA or
