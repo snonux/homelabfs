@@ -2,6 +2,7 @@ package normalnode
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -73,13 +74,19 @@ func TestReviewSnapshotReserveReinstall(t *testing.T) {
 	if before.Sets != 1 || before.Owed != 260 || before.Peers != 2 {
 		t.Fatalf("before %+v", before)
 	}
-	j.ExpectPeers(nil)
-	if !j.Reserve().PeersUnknown {
-		t.Fatal("fixture did not drop peers")
-	}
 	w.install()
 	if b.ownJournal(roleA, js) != j || j.Reserve() != before {
 		t.Fatalf("reinstall changed obligations: %+v -> %+v", before, j.Reserve())
+	}
+	// A changed peer set rebuilds the closure over the same journal.
+	next := w.authority
+	next.Admitted = append(slices.Clone(next.Admitted), id(250))
+	slices.SortFunc(next.Admitted, func(a, b record.UUID) int { return slices.Compare(a[:], b[:]) })
+	if err := w.nodes[roleA].r.Install(next); err != nil {
+		t.Fatal(err)
+	}
+	if r := j.Reserve(); r.Peers != 3 || r.Sets != before.Sets || r.Owed != before.Owed {
+		t.Fatalf("after admission %+v", r)
 	}
 }
 
