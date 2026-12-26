@@ -571,8 +571,8 @@ new install. For the gated producer they stay as written.
     [room for the whole set](Checkpoints-W3-cleanup.md#room-for-a-snapshot-set), or it
     is refused as `no-room` and nothing is closed
     (`TestSnapshotEvidenceReservedJournal`). Without the reserve this item stays:
-    `all_origin_snapshot_holder` does not need it, and no daemon turns it on before
-    it has a retention lease holder.
+    `all_origin_snapshot_holder` alone does not require it. The code-only
+    `FromCatchUp` producer reserves A's shared stream at install, even without trim.
 13. **Snapshot records in A's own stream.** The book looks up a record of a failed
     write in the stream, and a missing file leaves it in doubt. So a trim must keep
     these records. gb5 pins them (`ownEvidencePins`), since qb5 only from the first

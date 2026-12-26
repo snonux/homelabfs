@@ -315,15 +315,26 @@ func ownSource(f *fencedSource) (*segment.OriginSource, error) {
 	return nil, fmt.Errorf("normalnode: runs over a journal that is no segment journal: %w", fsapi.Unsupported)
 }
 
-// reserve turns the reserve of A's stream on, without which it keeps no room for a run. The
-// catch-up loop finds it on then (CatchUp.reserve).
+// reserve turns on the reserve of A's stream for runs or a gated producer
+// using catch-up. A repeated install must preserve spent room. Trimming
+// has its own peer updates, absent on the gated path.
 func (s *roleState) reserve(ctx context.Context, a record.NormalAuthority, c *closure) error {
 	src, err := ownSource(c.source)
-	if err != nil || src.Reserve().Withheld > 0 {
+	if err != nil || !s.cfg.reserveSnapshots && src.Reserve().Withheld > 0 {
 		return err
 	}
-	err = c.serial.Sequence(ctx, func(ctx context.Context) error { return src.ReserveRelease(ctx, peersOf(a, s.local.Node)) })
+	err = c.serial.Sequence(ctx, func(ctx context.Context) error {
+		peers := peersOf(a, s.local.Node)
+		if s.cfg.reserveSnapshots && src.Reserve().Withheld > 0 {
+			src.ExpectPeers(peers)
+			return nil
+		}
+		return src.ReserveRelease(ctx, peers)
+	})
 	if err != nil {
+		if s.cfg.reserveSnapshots {
+			return fmt.Errorf("normalnode: reserve A's snapshot journal: %w", err)
+		}
 		return fmt.Errorf("normalnode: runs need the reserve of A's journal, which only one that rolls has (SharedJournals): %w", err)
 	}
 	return nil

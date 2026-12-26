@@ -385,7 +385,15 @@ func attachConfigured(r *Replication, c ReplicationConfig) error {
 	case c.Roles != nil && (c.Dependencies != nil || c.Reads != nil):
 		return fmt.Errorf("replication role state replaces dependencies and reads")
 	case c.Roles != nil:
-		return r.AttachRoles(*c.Roles)
+		roles := *c.Roles
+		if c.Checkpoints != nil && c.Checkpoints.FromCatchUp {
+			js, ok := roles.Journals.(*SharedJournals)
+			if !ok || js == nil {
+				return fmt.Errorf("normalnode: catch-up checkpoints need shared journals")
+			}
+			roles.reserveSnapshots = true
+		}
+		return r.AttachRoles(roles)
 	case c.Reads != nil:
 		return r.AttachReads(c.Reads)
 	}
