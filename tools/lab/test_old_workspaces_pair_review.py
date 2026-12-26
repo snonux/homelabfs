@@ -147,8 +147,9 @@ class RealEvidence(unittest.TestCase):
         self.assertEqual(verdict.judge(self.RESULTS / '20261226-old-workspaces-pair-r2')[0], [])
 
     def test_r1_fails_by_its_time_alone(self):
-        wrong = verdict.judge(self.RESULTS / '20261226-old-workspaces-pair-r1')[0]
-        self.assertEqual([re.sub(r'\d+ s', 'N s', w) for w in wrong], ['%s: the start took up to N s, over 15' % s for s in verdict.STARTS[1:]])
+        wrong, e = verdict.judge(self.RESULTS / '20261226-old-workspaces-pair-r1')
+        self.assertEqual([re.sub(r'\d+ s', 'N s', w) for w in wrong], ['%s: the start took up to N s, over 15' % s for s in e.starts[1:]])
+        self.assertEqual([x.split(':')[0] for x in verdict.parts_of(wrong, e)], ['DATA AND EVIDENCE right', 'TIME over'])
 
 
     def test_r1_is_told_as_half_the_disks(self):
@@ -165,7 +166,7 @@ class RealEvidence(unittest.TestCase):
 class Stops(unittest.TestCase):
     """The connection is lost at each step. What is left is what the sheet says, and what it does not."""
 
-    TURNS = ('install', 'begin', 'full', 'clean-1', 'kill', 'clean-4', 'snapshot', 'held', 'freed', 'end')
+    TURNS = ('install', 'begin', 'full', 'clean-1', 'kill', 'clean-4', 'snapshot', 'held', 'freed', 'first-kill', 'second-kill', 'end')
 
     def cut(self, at):
         pair = author.Pair(type(self))

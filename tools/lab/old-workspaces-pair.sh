@@ -17,6 +17,9 @@
 #   snapshot RUN            a ZFS snapshot, then as clean
 #   held RUN                SIGHUP once more while the snapshot holds the space: the sheet expects a refusal
 #   freed RUN               destroy that snapshot, then SIGHUP: a start
+#   first-kill RUN          as kill, with room for one more workspace
+#   second-kill RUN         as kill, right after it: no room, and only evidence there. If the start is
+#                           refused for want of space, that is written down and it is asked for once more
 #   end RUN                 a clean stop of all; the dataset and the folder stay
 #   log RUN NAME            state, supervise or etcd: a whole log
 #   config RUN              the daemon's configuration
@@ -28,7 +31,7 @@
 #
 # begin to end are the steps. Each writes $DIR/evidence/STEP.txt, prints it, and ends with
 # "RESULT OK STEP" or "RESULT STOP STEP: why". A step runs once. Its lines:
-#   READ name value     a reading         BEFORE/AFTER ...   one workspace
+#   READ name value     a reading         BEFORE/AFTER ...   one workspace (KILLED: after the kill; LEFT: after a refused start)
 #   STATE {json}        the supervisor's  LOG ...            its log, the daemon's too
 #   STATUS {json}       nfs-status
 #   CPU t pid P age A time T ticks U N S I D free F   each second: the daemon's age and CPU time by ps,
@@ -182,7 +185,7 @@ nfs_status() { in_jail /bin/homelabfs nfs-status --config /lab/config.json 2>/de
 
 # --- readings ------------------------------------------------------------------------
 
-# workspaces WHEN (BEFORE, KILLED or AFTER): one line for each: its name, its marker or markers, whether the empty
+# workspaces WHEN (BEFORE, KILLED, LEFT or AFTER): one line for each: its name, its marker or markers, whether the empty
 # "progress" is there, its files and their bytes.
 workspaces() {
 	for w in "$ROOT"/vol/volume/workspaces/*/; do
@@ -268,8 +271,7 @@ until_said() {
 		sleep 0.1
 	done
 }
-# watch_answer ASKED: the times of a start that was asked for at ASKED, until the supervisor
-# serves or refuses. The age is ps's: a VM that stalls sees the launch late, but not that.
+# watch_answer: a start that was asked for, until the supervisor serves or refuses.
 watch_answer() {
 	launched='"supervisor":"starting",.*"pid":'
 	until_said "$WAIT_S" "$launched|\"supervisor\":\"(refusing|unanswered|waiting)\"" || { since; stop 'no daemon was launched'; }
@@ -277,15 +279,19 @@ watch_answer() {
 	said | grep -Eq "$launched" || { since; stop 'the supervisor starts no daemon'; }
 	until_said "$WAIT_S" '"supervisor":"(serving|refusing|unanswered|hung)"' || { since; stop "the daemon does not serve after $WAIT_S s"; }
 	served=$(now) seen=$(looks)
-	echo "READ asked $1"
-	echo "READ launched $at"
-	echo "READ served $served"
-	echo "READ daemon_served $seen"
 }
-# watch_start ASKED: a start that must serve. A daemon that does not come up ends with
+# times_of ASKED [SUFFIX]: what watch_answer saw of the start that was asked for at ASKED. The age is
+# ps's: a VM that stalls sees the launch late, but not that.
+times_of() {
+	echo "READ asked${2-} $1"
+	echo "READ launched${2-} $at"
+	echo "READ served${2-} $served"
+	echo "READ daemon_served${2-} $seen"
+}
+# came_up ASKED: the start that was watched must serve. A daemon that does not come up ends with
 # refuse-all, or with no word at all.
-watch_start() {
-	watch_answer "$1"
+came_up() {
+	times_of "$1"
 	space served
 	said | grep -q '"supervisor":"serving"' || { since; stop 'the start failed: the export answers IO'; }
 	SUP=$(supervisor) || { since; stop 'the supervisor is not there'; }
@@ -304,7 +310,11 @@ looked() {
 	echo "READ looked $(now)"
 }
 after_start() {
-	watch_start "$1"
+	watch_answer
+	came_up "$1"
+	came_after
+}
+came_after() {
 	looked
 	settle settled
 	space settled
@@ -349,12 +359,12 @@ full() {
 	echo "STATUS $(nfs_status)"
 	workspaces AFTER
 }
-# hup: the signal that asks for a daemon; the supervisor's own, and proved.
+# hup [SUFFIX]: the signal that asks for a daemon; the supervisor's own, and proved.
 hup() {
 	supervisor >/dev/null || stop 'the supervisor is not there'
 	asked=$(now)
 	kill -HUP "$SUP"
-	echo "READ signal_supervisor HUP"
+	echo "READ signal_supervisor${1-} HUP"
 }
 find_both() {
 	SUP=$(supervisor) || stop 'the supervisor is not there'
@@ -369,16 +379,39 @@ restart() {
 	hup
 	after_start "$asked"
 }
-kill_daemon() {
+# dies: the daemon gets SIGKILL, and the supervisor answers for it.
+dies() {
 	find_both
 	daemon_pid "$SUP" >/dev/null || stop 'the daemon is not there'
 	kill -KILL "$OLD"
 	echo "READ signal_daemon KILL"
 	until_said 60 '"supervisor":"refusing"' || { since; stop 'the supervisor does not refuse after the kill'; }
 	workspaces KILLED
-	SAID_AT=$(wc -l <"$STATES" | tr -d ' ')
+	said_so_far
+}
+said_so_far() { SAID_AT=$(wc -l <"$STATES" | tr -d ' '); }
+kill_daemon() {
+	dies
 	hup
 	after_start "$asked"
+}
+# second_kill: with room for no workspace and nothing free to go, the start waits 7 s before it takes the older
+# evidence, and has 3 s for its space. If that comes too late the start is refused, and the next one gets it.
+second_kill() {
+	dies
+	hup
+	watch_answer
+	if said | grep -q '"supervisor":"refusing"'; then
+		times_of "$asked" _refused
+		settle refused
+		space refused
+		workspaces LEFT
+		said_so_far
+		hup _refused
+		watch_answer
+	fi
+	came_up "$asked"
+	came_after
 }
 snapshots() { zfs list -H -o name -t snapshot -r "$DS" | tr '\n' ' ' | sed 's/ $//'; }
 snapshot() {
@@ -390,7 +423,8 @@ snapshot() {
 held() {
 	find_both
 	hup
-	watch_answer "$asked"
+	watch_answer
+	times_of "$asked"
 	echo "READ outcome $(said | sed -n 's/^{"supervisor":"\([a-z]*\)".*/\1/p' | tail -n 1)"
 	settle settled
 	space settled
@@ -451,7 +485,8 @@ step_body() {
 	held) held ;;
 	freed) freed ;;
 	clean-[1-4]) restart ;;
-	kill) kill_daemon ;;
+	kill | first-kill) kill_daemon ;;
+	second-kill) second_kill ;;
 	end) finish ;;
 	esac
 	disk_ends
@@ -482,7 +517,7 @@ main() {
 	case $action in
 	facts | log) want=1 ;;
 	setup | install) want=2 ;;
-	guest-files | config | load | begin | full | clean-[1-4] | kill | snapshot | held | freed | end) want=0 ;;
+	guest-files | config | load | begin | full | clean-[1-4] | kill | snapshot | held | freed | first-kill | second-kill | end) want=0 ;;
 	*) refuse "action: $action" ;;
 	esac
 	[ $# = "$want" ] || refuse "argument count: $action $#"

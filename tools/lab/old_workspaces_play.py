@@ -43,6 +43,8 @@ FAULTS = {
     'serves-under-snapshot': 'the second start under the snapshot serves',
     'late-look': 'the VM stalls while the daemon of clean-2 starts: the script sees the launch late',
     'no-return': 'the space of what clean-2 removed does not come back before the next step',
+    'slow-second-kill': 'the start after two kills takes longer than the limit: measured, no FAIL',
+    'late-space': 'the space of the older evidence comes too late, so the start after two kills is refused, and the next one serves',
     'marker-refused': 'the daemon of clean-3 warns that its marker could not be written',
 }
 RESERVE, QUOTA, CAPACITY = 115355231, 268435456, 14 << 20
@@ -142,8 +144,9 @@ class World:
         return self.w['pids']
 
     def on_launch(self):
-        """Start n: 1 is begin, 2 to 4 the clean ones, 5 after the kill, 6 clean-4, 7 the snapshot, 8 held, 9 freed."""
+        """Start n: 1 is begin, 2 to 4 the clean ones, 5 after the kill, 6 clean-4, 7 the snapshot, 8 held, 9 freed, 10 and 11 the two kills."""
         self.w['starts'] += 1
+        self.w['removed'] = 0
         parent = 1 if self.fault('foreign-pid', 3) else self.w['supervisor']
         self.w['daemon'] = self.pid('/bin/homelabfs nfs-serve --config /lab/config.json --disposable-validation', parent)
         if not self.fault('late-look', 3):
@@ -170,14 +173,14 @@ class World:
     def evict(self, names):
         for name in names:
             ws = self.spaces() / name
-            self.went(ws, 'STOPPED' if (ws / 'STOPPED').exists() else 'WORKSPACE', 2)
+            self.went(ws, 'STOPPED' if (ws / 'STOPPED').exists() else 'WORKSPACE', 6 if self.fault('late-space', 11) else 2)
 
     def on_roomy(self, killed):
         if killed:
             self.evict(killed)
             self.w['removed'] = len(killed)
             return self.later(2, 'roomy', [])
-        return self.later(5, 'serve') if self.available() >= self.size() else self.on_no_room()
+        return self.later(14 if self.fault('slow-second-kill', 11) else 4, 'serve') if self.available() >= self.size() else self.on_no_room()
 
     def on_late(self):
         self.state('starting', pid=self.w['daemon'])

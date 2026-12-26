@@ -79,7 +79,7 @@ class Passes(unittest.TestCase):
         self.assertEqual(self.status, 0, self.pair.said)
         self.assertIn('RESULT PASS %s, a local pair, not f3' % RUN, self.pair.said)
         readme = (self.pair.evidence / 'README.md').read_text()
-        for text in ('Local pair, not f3', "f3's disk speed", 'stays off by default', COMMIT, '`clean-4`', '`snapshot`', '`freed`', 'PASS.', 'LOAD clean-3: laptop ', ' s stolen from Rocky', 'quota', 'SHA-256 of 256 MiB'):
+        for text in ('Local pair, not f3', "f3's disk speed", 'stays off by default', COMMIT, '`clean-4`', '`snapshot`', '`freed`', '`second-kill`', 'PASS.', 'TIME within 15 s', 'TIME second-kill, measured: served after up to', 'DATA AND EVIDENCE right', 'LOAD clean-3: laptop ', ' s stolen from Rocky', 'quota', 'SHA-256 of 256 MiB'):
             self.assertIn(text, readme)
         w = self.pair.world()
         self.assertEqual((w['procs'], w['jail'], w['stage'], w['snapshot']), ({}, False, False, ''))
@@ -138,7 +138,7 @@ class Passes(unittest.TestCase):
         """Three seconds of the CPU, then three of the disk, then nobody's: each is a quarter or more."""
         step = verdict.Step('clean-1', 'READ served 109\nREAD daemon_served pid 7 age 9 time 0:03.20\n' + ''.join(
             'CPU %d pid 7 age %d time 0:0%.2f ticks 1 0 1 0 1 free 5\n' % (100 + i, i, min(i, 3) + i / 50) for i in range(1, 10)) + ''.join(
-            'DISK %d\nDISK t 1 2 0 %d 0 9 - %d - - - - -\n' % (100 + i, 1000, 900000 * (3 < i < 7)) for i in range(1, 10)))
+            'DISK %d\nDISK t 1 2 0 %d 0 9 - 9 - %d\n' % (100 + i, 1000, 900000 * (3 < i < 7)) for i in range(1, 10)))
         found = verdict.parts(step)
         self.assertEqual(found, {'cpu': 3, 'disk': 3, 'neither': 3})
         self.assertRegex(verdict.why(step, found), r'^MIXED, 3 s the product.*, and 3 s this VM.*, and 3 s neither')
@@ -200,6 +200,19 @@ MUTATIONS = (
 )
 # The same, for what the review of 2026-12-26 added: the snapshot's two last starts, the load, the clocks and the logs.
 LATER = (
+    ('plan.txt', r'^steps 2\n', '', 'order of the sheet'),
+    ('plan.txt', r'^steps 2', 'steps 3', 'does not know'),
+    ('first-kill.txt', r'^READ signal_daemon KILL\n', '', 'SIGKILL'),
+    ('first-kill.txt', r'^LOG .*stays volume.*\n', '', 'stays as evidence'),
+    ('second-kill.txt', r'signal: killed', 'exit status 2', 'SIGKILL'),
+    ('second-kill.txt', r'^(KILLED \S+-4009-\S+ .*progress) yes', r'\1 no', 'not there with all its files'),
+    ('second-kill.txt', r'^(AFTER \S+-400a-\S+ .* files) \d+', r'\1 61', 'as the kill left it'),
+    ('second-kill.txt', r'^LOG .*INFO removed .*\n', '', 'older evidence went'),
+    ('second-kill.txt', r'^(LOG .*INFO removed .*\n)((?:.*\n)*?)(LOG .*the daemon serves the export.*\n)', r'\2\3\1', 'alone and before the start'),
+    ('second-kill.txt', r'^LOG .*stays volume.*\n', '', 'last evidence stays'),
+    ('second-kill.txt', r'"old_workspaces_removed":1', '"old_workspaces_removed":0', 'nfs-status does not say'),
+    ('second-kill.txt', r'^LOG ', 'LOG homelabfs: x. With remove_old_workspaces 0 workspaces of earlier starts were removed before that\nLOG ', 'another reason than space'),
+    ('end.txt', r'^AFTER .*\n', '', 'came, went or changed'),
     ('held.txt', r'^READ outcome refusing', 'READ outcome serving', 'not refused for want of space'),
     ('held.txt', r'^LOG homelabfs: .*\n', '', 'not refused for want of space'),
     ('held.txt', r'^AFTER .*\n', '', 'did not leave the last workspace'),
@@ -254,6 +267,28 @@ class Faults(unittest.TestCase):
                   ('marker-refused', None, 'WARN the workspace goes on without its marker'), ('slow-start', None, 'READS clean-2: 17 s'), ('slow-stop', None, 'clean-2: the stop took up to'),
                   ('changed', None, 'kill: 1 ACKNOWLEDGED FILES ARE LOST OR CHANGED'), ('no-return', None, 'clean-2: the space of what it removed did not come back'), ('keeps-old', None, 'clean-1: 2 workspaces AFTER'),
                   ('drops-evidence', None, 'the killed workspace is not there'))
+
+    def test_measured(self):
+        """The start after two kills is over the limit, or refused once: the data is right, and PASS says what was over."""
+        faults = (('slow-second-kill', r'measured: served after up to 2\d s, over 15\. The older evidence was gone up to 8'),
+                  ('late-space', r'measured: REFUSED for want of space after up to 1\d s; the next one, asked for by hand, served after up to \d s, over 15'))
+        pairs = [Pair(type(self), fault) for fault, _ in faults]
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            statuses = list(pool.map(Pair.drive, pairs))
+        for (fault, text), pair, status in zip(faults, pairs, statuses):
+            with self.subTest(fault=fault):
+                self.assertEqual(status, 0, pair.said)
+                self.assertRegex(pair.said, text)
+                self.assertIn('DATA AND EVIDENCE right', pair.said)
+                self.assertIn('not f3; BUT over 15 s, as measured: second-kill', pair.said)
+                self.assertIn('PASS; BUT over 15 s, as measured: second-kill.', (pair.evidence / 'README.md').read_text())
+        path = pairs[1].evidence / 'second-kill.txt'
+        text = path.read_text()
+        for pattern, new, wrong in ((r'^(LEFT .* progress) yes', r'\1 no', 'touched the evidence of the last kill'), (r'^LEFT .*\n', '', 'touched the evidence of the last kill'),
+                                    (r'^LOG homelabfs: .*\n', '', 'another reason than space'), (r'^READ signal_supervisor_refused .*\n', '', 'not one refused start')):
+            path.write_text(re.sub(pattern, new, text, count=1, flags=re.M))
+            got = verdict.judge(pairs[1].evidence)[0]
+            self.assertTrue(any(wrong in g for g in got), (pattern, got))
 
     def test_stopped(self):
         self.ends(('no-start', 'freebsd clean-2', 'the start failed'), ('silent', 'freebsd clean-2', 'does not serve after'),

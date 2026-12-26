@@ -61,6 +61,9 @@ What else ran, at the start and the end of each step. The VMs' own load does not
 `held` is the second start after a snapshot. It is refused, as the spec says: the snapshot holds the space of what was removed. Without the
 snapshot the next one, `freed`, serves. **So with the key on, a dataset that a snapshot job covers needs room for what the snapshots hold.**
 
+`second-kill` is the slowest start there is: two killed workspaces, no room, and nothing free to go. The start waits 7 s before it takes the older one.
+Its time is measured and makes no FAIL, as the sheet says; for the key it counts all the same.
+
 **What it does not show:**
 
 - **f3's disk speed**, and its pool that others use too. The times above are of a laptop's disk;
@@ -195,7 +198,7 @@ class Drive:
         commit = git('rev-parse', 'HEAD')
         if git('status', '--porcelain', '--untracked-files=no'):
             raise Refused('the checkout is not clean')
-        lines = ['run ' + self.a.run, 'commit ' + commit, 'quota %d' % self.a.quota, 'dataset %s/hfs-%s' % (self.a.pool, self.a.run)]
+        lines = ['steps ' + verdict.FORM, 'run ' + self.a.run, 'commit ' + commit, 'quota %d' % self.a.quota, 'dataset %s/hfs-%s' % (self.a.pool, self.a.run)]
         for name in BINARIES:
             path = Path(self.a.bin) / name
             if not path.is_file():
@@ -278,24 +281,25 @@ class Drive:
 
     def judged(self):
         wrong, e = verdict.judge(self.evidence)
-        found = ['WRONG ' + w for w in wrong] + (verdict.reads_as(e) + verdict.loads_as(e) if e else [])
-        print('\n'.join(found))
+        found = ['WRONG ' + w for w in wrong] + (verdict.reads_as(e) + verdict.parts_of(wrong, e) if e else [])
+        load = verdict.loads_as(e) if e else []
+        print('\n'.join(found + load))
         table = ''
         try:
             table = verdict.table(e) if e else ''
         except (verdict.Missing, KeyError, TypeError, ValueError) as err:
             table = 'No table: %s' % err
-        self.write('verdict.txt', '\n'.join(found + [table, '']).encode())
+        self.write('verdict.txt', '\n'.join(found + load + [table, '']).encode())
         if e:
             self.write('README.md', README.format(
                 run=self.a.run, day=time.strftime('%Y-%m-%d', time.gmtime()), quota=self.a.quota >> 20, commit=e.plan.get('commit'), files=len(e.acked),
                 bytes=sum(size for size, _ in e.acked.values()), table=table, stop=verdict.STOP_S, start=verdict.READY_S,
-                speed=verdict.speed(e), load='\n'.join('- ' + x for x in verdict.loads_as(e)), verdict='FAIL.' if wrong else 'PASS.',
-                findings=('\n' + '\n'.join('- ' + f for f in found) + '\n') if wrong else 'All of them had their SHA-256 after each start.\n').encode())
+                speed=verdict.speed(e), load='\n'.join('- ' + x for x in load), verdict='FAIL.' if wrong else 'PASS%s.' % verdict.but(e),
+                findings=('' if wrong else 'All of them had their SHA-256 after each start.\n') + '\n' + '\n'.join('- ' + f for f in found) + '\n').encode())
         if wrong:
             print('RESULT FAIL %s: %s' % (self.a.run, self.evidence))
             return 1
-        print('RESULT PASS %s, a local pair, not f3: %s' % (self.a.run, self.evidence))
+        print('RESULT PASS %s, a local pair, not f3%s: %s' % (self.a.run, verdict.but(e), self.evidence))
         return 0
 
     def run(self):

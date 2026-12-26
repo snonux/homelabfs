@@ -9,6 +9,8 @@
 **Run r2 of 2026-12-26 passed** ([its evidence](results/20261226-old-workspaces-pair-r2/README.md)): each start served 8 to 9 s after the signal,
 with a journal of 75 MB on a quiet laptop. It says nothing of a longer journal or a slower disk. r1 of the same day had other work beside it, and
 its times count for nothing. [The review](../reviews/20261226-fl5-pair.md) takes r2 for D6's window and says what is due before the key is set.
+**Since then two kills in a row are in it too** (task 7m5, condition E5 of that review): `first-kill` and `second-kill`. They have not run on the
+pair yet, and [what a red of them means](#two-kills-in-a-row-said-before-the-run) is said now. r1 and r2 do not have them, and the judge says so of both.
 It is a **local pair, not f3**: no lab host is contacted, and the scripts refuse a machine that is no VM guest.
 
 ## Where, and what it does not show
@@ -54,6 +56,8 @@ Rocky mounts only for its own turn and unmounts before the next step, so each re
 | `snapshot` | `zfs snapshot`, then SIGHUP: it serves, and the snapshot holds what this start removed | reads all |
 | `held` | SIGHUP again. **It must be refused:** the space does not come back while the snapshot is there. The daemon waits 10 s and ends; the supervisor refuses | nothing: every call would get an I/O error |
 | `freed` | `zfs destroy` of that snapshot, which the run made itself, then SIGHUP: it serves | reads all, gives the stage back |
+| `first-kill` | as `kill`: SIGKILL, refuse-all, SIGHUP. There is room for one more workspace, so the start is an ordinary one, and the killed one stays | reads all |
+| `second-kill` | the same again at once: two killed workspaces, and room for no third. **The slowest start there is**, see below. If it is refused for want of space, that is written down and SIGHUP goes out once more | reads all |
 | `end` | SIGTERM to the supervisor, which stops cleanly; claim store and jail go. The dataset stays | - |
 
 **`clean-4` is one start more than the task asks for.** After `kill` a full dataset holds two workspaces. The rule lets the
@@ -71,15 +75,19 @@ Both `facts` have the VM's clock and its own address.
 
 `old_workspaces_judge.py` says PASS only if the evidence shows all of this. What is missing is a FAIL.
 
-1. **Each of the eight starts serves within the limits:** at most 15 s from the daemon's launch (`READY_S`) and, for a clean restart,
+1. **Each start but `second-kill` serves within the limits:** at most 15 s from the daemon's launch (`READY_S`) and, for a clean restart,
    at most 15 s from the signal to the end of the old one (`STOP_S`). The clock has whole seconds, so each time counts one second more than was read.
 2. **No acknowledged file is lost:** after each start, and before the first, every file has its size and SHA-256.
 3. **The volume was full by its disk:** Rocky got `ENOSPC` for 4 KiB, no more than 2 MiB over the reserve were free, and the budget was not used up.
 4. **Old workspaces go:** after each clean restart only the new one is there, and the log names each one that went.
 5. **The evidence of the kill stays as the spec says:** after `kill` the killed workspace is there with its marker `WORKSPACE`, its `progress` and
    all its files, and the log says why. After `clean-4` it is gone, and the log says so.
+   After `first-kill` the same as after `kill`. After `second-kill` the older evidence is gone, before the start and as the only one; the last killed one is
+   there as the kill left it, also after a start that was refused.
 6. **The snapshot holds the space:** after `snapshot` it is there, alone, with bytes of its own; `held` is refused for want of space and leaves the
    workspace that served last; `freed`, without the snapshot, serves with every file.
+   **The space of an old workspace comes back:** what a start removed after it served is free when ZFS has settled, no less than the files had.
+   `LAST` names the workspace that served last, before each step. The refused start of `held` left the last workspace its `progress`, its files and their bytes.
 7. **The log has nothing that nobody expected.** Every line of the supervisor's, the daemon's and the claim store's log must be one that
    `tools/lab/old_workspaces_log.py` names, in a step that may have it. An ERROR, a WARN, a panic or an unknown INFO is a FAIL. The only ERROR lines
    expected are those of the refusals in `kill` and `held`, and the claim store's own when it is told to end.
@@ -96,6 +104,25 @@ Both `facts` have the VM's clock and its own address.
   FAIL, D6 stays open, the key stays off. It loses no data, and the daemon still served later if the step ended with `RESULT OK`;
 - then either the start gets faster or the limit is decided anew, with a reason. The limit is not raised to make this run pass;
 - a red in a `clean-1..3` or `begin` is about each start, and has nothing to do with the removal.
+
+### Two kills in a row, said before the run
+
+**A red of the 15 s in `second-kill` is expected with the program of r2, and may come with a faster one too.** With no room, and only killed workspaces there, a start
+waits 7 s for late space before it takes the older evidence, and then up to 3 s for the space of that. Only then does it build its own, which took r2 about 8 s,
+with the reading of the journal before it. So it reckons to 15 s before anything of ZFS or of the laptop is slow, and to 18 s with the whole wait.
+6m5 makes the reading shorter and leaves the 7 s and the 3 s. Therefore, decided before the run:
+
+- **the step measures.** Its time makes no FAIL. The judge's `TIME second-kill, measured` line has the seconds, and how many of them had gone when the older evidence was gone.
+  A PASS with such a red reads `RESULT PASS ...; BUT over 15 s, as measured: second-kill`;
+- **a start that is refused once is a red of the time as well**, not of the data: the spec allows it when the space comes later than 3 s. The export then
+  answers I/O errors until somebody sends SIGHUP; on f3 that is a person. If the second start is refused too, the run stops;
+- what a red means for the key: **after two kills on a full volume the export is away for longer than the 15 s of `nfs7-serve.sh`**. No data is at risk. It says nothing against the product's own
+  limit, `nfs_ready_timeout_ms` (120 s by default), which must hold the 10 s and the start. The owner reads the number before the key is on by default;
+- what is a FAIL all the same, however fast it was: a file lost, the last evidence touched, the older one still there, or a refusal for another reason than space.
+
+**The verdict has two halves**, for each run: `DATA AND EVIDENCE right` or `wrong`, and `TIME within` or `over`, with the steps. A FAIL by the time alone says so.
+
+### Reading a slow start
 
 The judge prints a `READS` line for each start over the limit. It is advice for the reader and never changes the verdict:
 
