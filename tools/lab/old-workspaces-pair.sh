@@ -14,19 +14,25 @@
 #   clean-1 to clean-4 RUN  SIGHUP to the supervisor: a clean stop and a start
 #   kill RUN                SIGKILL to the daemon, then SIGHUP: a start
 #   snapshot RUN            a ZFS snapshot, then as clean
+#   held RUN                SIGHUP once more while the snapshot holds the space: the sheet expects a refusal
+#   freed RUN               destroy that snapshot, then SIGHUP: a start
 #   end RUN                 a clean stop of all; the dataset and the folder stay
 #   log RUN NAME            state, supervise or etcd: a whole log
 #   config RUN              the daemon's configuration
 #
-# NEVER on a lab host: every action refuses a machine that is no VM guest, or that has
-# bhyve loaded. It makes only what has the run's name, and removes nothing but the jail
-# and the jail's /dev at a clean end.
+# NEVER on a lab host: every action refuses a machine that is no VM guest or does not say so,
+# that has bhyve loaded, or that has not the wire's address (facts only says so). It makes only
+# what has the run's name, and removes nothing but its own snapshot in freed, and at a clean end
+# the jail and the jail's /dev.
 #
 # begin to end are the steps. Each writes $DIR/evidence/STEP.txt, prints it, and ends with
 # "RESULT OK STEP" or "RESULT STOP STEP: why". A step runs once. Its lines:
 #   READ name value     a reading         BEFORE/AFTER ...   one workspace
 #   STATE {json}        the supervisor's  LOG ...            its log, the daemon's too
 #   STATUS {json}       nfs-status
+#   CPU t pid P age A time T ticks U N S I D free F   each second: the daemon's age and CPU time by ps,
+#                       kern.cp_time of the VM (user nice sys interrupt idle), the dataset's free bytes
+#   DISK ...            zpool iostat -y -H -p -l -T u POOL 1: a line with the time, one with the values
 # This side judges nothing: old_workspaces_judge.py does.
 # Exit: 0 done, 1 a check failed or STOP, 2 refused.
 set -eu
@@ -44,13 +50,14 @@ WAIT_S=150  # for a start; over nfs-supervise's own two minutes, so that its ver
 LOOK_S=60   # for the daemon's look at the old workspaces
 QUIET_S=8   # so long the free space must stay the same: more than a transaction group's 5 s
 SETTLE_S=90 # but no longer than this
-BAD=0
+BAD=0 TICKED='' IOSTAT=''
 
 refuse() {
 	echo "REFUSED $*" >&2
 	exit 2
 }
 stop() {
+	[ -z "$IOSTAT" ] || disk_ends
 	echo "RESULT STOP $STEP: $*"
 	exit 1
 }
@@ -68,9 +75,12 @@ get() { zfs get -Hp -o value "$1" "$DS"; }
 guards() {
 	[ "$(uname -s)" = FreeBSD ] || refuse 'this runs in a FreeBSD VM'
 	[ "$(id -u)" = 0 ] || refuse 'this needs root in the VM'
-	[ "$(sysctl -n kern.vm_guest)" != none ] || refuse 'this machine is no VM guest; the script never runs on a lab host'
+	guest=$(sysctl -n kern.vm_guest) || guest=
+	[ -n "$guest" ] || refuse 'kern.vm_guest has no answer, so it is not known whether this is a VM guest'
+	[ "$guest" != none ] || refuse 'this machine is no VM guest; the script never runs on a lab host'
 	! kldstat -q -m vmm || refuse 'bhyve is loaded: this is a VM host, not a test VM'
 }
+here() { ifconfig | grep -q "inet $SERVER "; }
 port_free() {
 	others=$(sockstat -4l -p "$1" | awk 'NR > 1') || { bad "sockstat for port $1"; return 0; }
 	if [ -z "$others" ]; then ok "port $1 is free"; else bad "port $1 is taken"; fi
@@ -78,18 +88,21 @@ port_free() {
 facts() {
 	match "$1" '[A-Za-z][A-Za-z0-9_.-]*' || refuse 'the name of the pool'
 	missing=
-	for c in awk daemon date find ifconfig jail jexec jls mount ps sha256 sockstat sysctl tail tar umount zfs zpool; do
+	for c in awk daemon date dd find ifconfig jail jexec jls mount ps sha256 sockstat sysctl tail tar umount zfs zpool; do
 		command -v "$c" >/dev/null || missing="$missing $c"
 	done
 	if [ -z "$missing" ]; then ok 'commands'; else bad "commands missing:$missing"; fi
-	ok "release $(uname -r)"
-	if ifconfig | grep -q "inet $SERVER "; then ok "$SERVER is here"; else bad "$SERVER is not here"; fi
+	release=$(uname -r)
+	case $release in 15.1-*) ok "release $release" ;; *) bad "release $release, want 15.1" ;; esac
+	echo "READ clock $(now)"
+	if here; then ok "$SERVER is here"; else bad "$SERVER is not here"; fi
 	for p in "$PORT" "$APIPORT" "$ETCDPORT" "$PEERPORT"; do port_free "$p"; done
 	if jls -j "$JAIL" jid >/dev/null 2>&1; then bad "jail $JAIL exists: an earlier run is not cleared away"; else ok "no jail $JAIL"; fi
 	if [ -e "$DIR" ] || [ -L "$DIR" ]; then bad "$DIR exists: a run name is never used twice"; else ok 'the run name is new'; fi
 	free=$(zfs get -Hp -o value available "$1" 2>/dev/null) || free=
 	if match "$free" '[0-9]{1,18}' && [ "$free" -ge 1073741824 ]; then ok "$free bytes free in the pool"; else bad "free in the pool: '$free', want 1 GiB"; fi
 	if zfs list -H -o name "$1/hfs-$RUN" >/dev/null 2>&1; then bad "dataset $1/hfs-$RUN exists"; else ok 'the dataset is new'; fi
+	if [ "$BAD" = 0 ]; then echo 'RESULT OK facts'; else echo 'RESULT STOP facts: see BAD'; fi
 }
 
 # --- setup ----------------------------------------------------------------------------
@@ -188,15 +201,50 @@ space() {
 	echo "READ used_$1 $(get used)"
 	echo "READ held_by_snapshots_$1 $(get usedbysnapshots)"
 }
-# settle: ZFS gives space back some seconds after a removal.
+# --- the load, so that a slow start can be told from a slow VM -------------------------
+
+# looks: the daemon's age and CPU time by ps(1), or nothing. It only reads; a signal needs is_ours.
+looks() {
+	who=$(sed -n 's/^{"supervisor":"[a-z]*",.*"pid":\([0-9]*\).*/\1/p' "$STATES" | tail -n 1)
+	[ -n "$who" ] || return 0
+	ps -ww -o etimes= -o time= -o args= -p "$who" 2>/dev/null | awk -v p="$who" '/ nfs-serve --config / {print "pid", p, "age", $1, "time", $2}'
+}
+# tick: one CPU line in each second. Every loop that waits calls it, so nothing runs beside the step.
+tick() {
+	t=$(now)
+	[ "$t" != "$TICKED" ] || return 0
+	TICKED=$t
+	seen=$(looks)
+	echo "CPU $t ${seen:-pid - age - time -} ticks $(sysctl -n kern.cp_time) free $(get available)"
+}
+# disk and disk_ends: zpool iostat, which is a child of this step and ends with it.
+disk() {
+	zpool iostat -y -H -p -l -T u "${DS%%/*}" 1 >"$DIR/evidence/$STEP.disk" 2>&1 &
+	IOSTAT=$!
+	trap 'command kill "$IOSTAT" 2>/dev/null || :' EXIT
+}
+disk_ends() {
+	command kill "$IOSTAT" 2>/dev/null || :
+	wait "$IOSTAT" 2>/dev/null || :
+	trap - EXIT
+	sed 's/^/DISK /' "$DIR/evidence/$STEP.disk"
+}
+# speed: what this VM's CPU does with a known work, to compare it with another machine's.
+speed() {
+	echo "READ ncpu $(sysctl -n hw.ncpu)"
+	(dd if=/dev/zero bs=1048576 count=256 2>/dev/null | sha256 >/dev/null; times) | tail -n 1 | sed 's/^/READ cpu_of_sha256_256mib /'
+}
+
+# settle NAME: ZFS gives space back some seconds after a removal.
 settle() {
 	from=$(now) since=$(now) last=$(get available)
 	while [ $(($(now) - since)) -lt "$QUIET_S" ] && [ $(($(now) - from)) -lt "$SETTLE_S" ]; do
 		sleep 1
+		tick
 		free=$(get available)
 		[ "$free" = "$last" ] || since=$(now) last=$free
 	done
-	echo "READ settle_seconds $(($(now) - from))"
+	echo "READ settle_seconds_$1 $(($(now) - from))"
 }
 # since: what the supervisor said, and its log with the daemon's, from where mark was.
 mark() {
@@ -214,22 +262,29 @@ since() {
 until_said() {
 	end=$(($(now) + $1))
 	until said | grep -Eq "$2"; do
+		tick
 		[ "$(now)" -lt "$end" ] || return 1
 		sleep 0.1
 	done
 }
-# watch_start ASKED: the times of a start that was asked for at ASKED. A daemon that does not
-# come up ends with refuse-all, or with no word at all.
-watch_start() {
+# watch_answer ASKED: the times of a start that was asked for at ASKED, until the supervisor
+# serves or refuses. The age is ps's: a VM that stalls sees the launch late, but not that.
+watch_answer() {
 	launched='"supervisor":"starting",.*"pid":'
 	until_said "$WAIT_S" "$launched|\"supervisor\":\"(refusing|unanswered|waiting)\"" || { since; stop 'no daemon was launched'; }
 	at=$(now)
 	said | grep -Eq "$launched" || { since; stop 'the supervisor starts no daemon'; }
 	until_said "$WAIT_S" '"supervisor":"(serving|refusing|unanswered|hung)"' || { since; stop "the daemon does not serve after $WAIT_S s"; }
-	served=$(now)
+	served=$(now) seen=$(looks)
 	echo "READ asked $1"
 	echo "READ launched $at"
 	echo "READ served $served"
+	echo "READ daemon_served $seen"
+}
+# watch_start ASKED: a start that must serve. A daemon that does not come up ends with
+# refuse-all, or with no word at all.
+watch_start() {
+	watch_answer "$1"
 	space served
 	said | grep -q '"supervisor":"serving"' || { since; stop 'the start failed: the export answers IO'; }
 	SUP=$(supervisor) || { since; stop 'the supervisor is not there'; }
@@ -242,6 +297,7 @@ looked() {
 	end=$(($(now) + LOOK_S))
 	until status=$(nfs_status) && printf '%s\n' "$status" | grep '"old_workspaces_kept":' | grep -q '"binary_sha256":'; do
 		[ "$(now)" -lt "$end" ] || { since; stop "after $LOOK_S s nfs-status does not say what stays"; }
+		tick
 		sleep 0.2
 	done
 	echo "READ looked $(now)"
@@ -249,7 +305,7 @@ looked() {
 after_start() {
 	watch_start "$1"
 	looked
-	settle
+	settle settled
 	space settled
 	echo "STATUS $(nfs_status)"
 	workspaces AFTER
@@ -260,6 +316,7 @@ after_start() {
 
 boot() { echo "READ boot $(sysctl -n kern.boottime | sed -n 's/^{ sec = \([0-9]*\),.*/\1/p')"; }
 begin() {
+	speed
 	mount -t devfs -o ruleset=4 devfs "$ROOT/dev"
 	# The VM's own stack: no address is added or taken. Every other setting is jail(8)'s default.
 	jail -c name="$JAIL" path="$ROOT" host.hostname="$JAIL" ip4.addr="$SERVER,127.0.0.1" persist
@@ -285,7 +342,7 @@ begin() {
 	role claim
 }
 full() {
-	settle
+	settle settled
 	space settled
 	echo "READ quota $(get quota)"
 	echo "STATUS $(nfs_status)"
@@ -322,10 +379,38 @@ kill_daemon() {
 	hup
 	after_start "$asked"
 }
+snapshots() { zfs list -H -o name -t snapshot -r "$DS" | tr '\n' ' ' | sed 's/ $//'; }
 snapshot() {
 	zfs snapshot "$DS@$SNAP"
 	restart
-	echo "READ snapshots $(zfs list -H -o name -t snapshot -r "$DS" | tr '\n' ' ')"
+	echo "READ snapshots $(snapshots)"
+}
+# held: whatever the start comes to, it is written down; the judge says what it should have been.
+held() {
+	find_both
+	hup
+	watch_answer "$asked"
+	echo "READ outcome $(said | sed -n 's/^{"supervisor":"\([a-z]*\)".*/\1/p' | tail -n 1)"
+	settle settled
+	space settled
+	workspaces AFTER
+	echo "READ snapshots $(snapshots)"
+	since
+}
+# freed: only the run's own snapshot goes, and only if there is no other.
+freed() {
+	SUP=$(supervisor) || stop 'the supervisor is not there'
+	old=$(daemon_pid "$SUP") || old=none
+	echo "READ old_pid $old"
+	workspaces BEFORE
+	[ "$(snapshots)" = "$DS@$SNAP" ] || stop "the dataset does not have just the run's snapshot"
+	mark
+	zfs destroy "$DS@$SNAP"
+	settle destroyed
+	space destroyed
+	hup
+	after_start "$asked"
+	echo "READ snapshots $(snapshots)"
 }
 # finish: only a supervisor without a stage accepts it. Nothing is killed.
 finish() {
@@ -353,15 +438,23 @@ finish() {
 }
 
 step_body() {
+	echo "READ run $RUN"
+	echo "READ dataset $DS"
+	echo "READ step_began $(now)"
 	boot
+	disk
 	case $STEP in
 	begin) begin ;;
 	full) full ;;
 	snapshot) snapshot ;;
+	held) held ;;
+	freed) freed ;;
 	clean-[1-4]) restart ;;
 	kill) kill_daemon ;;
 	end) finish ;;
 	esac
+	disk_ends
+	echo "READ step_ended $(now)"
 	echo "RESULT OK $STEP"
 }
 # step: in a shell of its own with set -e, so that any command that fails ends it.
@@ -388,11 +481,12 @@ main() {
 	case $action in
 	facts | log) want=1 ;;
 	setup | install) want=2 ;;
-	guest-files | config | begin | full | clean-[1-4] | kill | snapshot | end) want=0 ;;
+	guest-files | config | begin | full | clean-[1-4] | kill | snapshot | held | freed | end) want=0 ;;
 	*) refuse "action: $action" ;;
 	esac
 	[ $# = "$want" ] || refuse "argument count: $action $#"
 	guards
+	[ "$action" = facts ] || here || refuse "$SERVER is not here: this is not the pair's FreeBSD VM"
 	case $action in
 	facts) facts "$1" ;;
 	setup) setup "$1" "$2" ;;

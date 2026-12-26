@@ -1,8 +1,7 @@
 """The reviewer's attacks on the window on a local pair of VMs (task fl5, D6; REVIEW-fl5-pair.md).
 
-Planted evidence, stops at each step and wrong variables. A test marked expectedFailure is a gap that the
-review found: it says what should be so. Once that is mended it "passes unexpectedly", which fails the
-run: then take the mark away. Run with:
+Planted evidence, stops at each step and wrong variables. The review found 19 gaps and marked them
+expectedFailure; all are mended, and the tests now hold them shut (FOUND and the tests after it). Run with:
 
     python3 -B -m unittest discover -s tools/lab -p 'test_old_workspaces_pair_review.py' -v
 """
@@ -76,8 +75,8 @@ SEEN = (
     ('a day between two clocks', sub('clean-1.txt', r'^READ boot \d+', 'READ boot 1767086400')),
 )
 
-# What the judge does not see, and a real run could leave behind.
-MISSED = {
+# What the judge did not see at cd3404e4, and a real run could leave behind.
+FOUND = {
     'the_daemon_reports_a_journal_without_its_end': said('clean-2.txt', 'ERROR the journal has lost its end: a workspace of an earlier start knows more'),
     'the_daemon_panics': said('clean-2.txt', 'panic: runtime error: index out of range'),
     'a_marker_that_the_disk_refused': said('clean-3.txt', 'WARN the workspace goes on without its marker, which the disk refused'),
@@ -113,31 +112,29 @@ class Evidence(unittest.TestCase):
             with self.subTest(name):
                 self.assertTrue(verdict.judge(self.planted(edit))[0])
 
-    @unittest.expectedFailure
-    def test_gap_one_verdict_for_one_evidence(self):
+    def test_one_verdict_for_one_evidence(self):
         """kill.txt and clean-4.txt name a killed workspace that clean-3 never left. Which one the judge
-        then takes for the new one is up to a set's order, so the same evidence gets PASS or FAIL."""
+        then took for the new one was up to a set's order, so the same evidence got PASS or FAIL."""
         to = self.planted(each(['kill.txt', 'clean-4.txt'], DEAD, '99999999-0000-4004-8000-000000000000'))
         statuses = [subprocess.run([sys.executable, '-B', str(author.JUDGE), str(to)], env={**os.environ, 'PYTHONHASHSEED': str(seed)},
                                    capture_output=True, check=False).returncode for seed in range(12)]
         self.assertEqual(set(statuses), {1}, statuses)
 
 
-def missed(edit):
-    @unittest.expectedFailure
+def found(edit):
     def test(self):
         self.assertTrue(verdict.judge(self.planted(edit))[0])
     return test
 
 
-for _name, _edit in MISSED.items():
-    setattr(Evidence, 'test_gap_' + _name, missed(_edit))
+for _name, _edit in FOUND.items():
+    setattr(Evidence, 'test_' + _name, found(_edit))
 
 
 class Stops(unittest.TestCase):
     """The connection is lost at each step. What is left is what the sheet says, and what it does not."""
 
-    TURNS = ('install', 'begin', 'full', 'clean-1', 'kill', 'clean-4', 'snapshot', 'end')
+    TURNS = ('install', 'begin', 'full', 'clean-1', 'kill', 'clean-4', 'snapshot', 'held', 'freed', 'end')
 
     def cut(self, at):
         pair = author.Pair(type(self))
@@ -160,13 +157,11 @@ class Stops(unittest.TestCase):
                 # With a stage the supervisor refuses SIGTERM: the sheet's removal by hand needs unstage first.
                 self.assertEqual(w['stage'], begun and at != 'end')
 
-    @unittest.expectedFailure
-    def test_gap_the_sheet_names_unstage(self):
+    def test_the_sheet_names_unstage(self):
         sheet = (HERE.parent.parent / 'docs/lab/Old-workspaces-pair.md').read_text()
         self.assertIn('unstage', sheet.split('## If it stops')[1].split('\n## ')[0])
 
-    @unittest.expectedFailure
-    def test_gap_refused_only_before_a_change(self):
+    def test_refused_only_before_a_change(self):
         """The prefix itself goes away in the middle. Exit 2 says that nothing was changed in a VM."""
         pair = author.Pair(type(self))
         real = pair.prefix('freebsd')
@@ -217,18 +212,22 @@ class Variables(unittest.TestCase):
         self.assertEqual(self.call(pair, 'snapshot', author.RUN)[0], 2)
         self.assertEqual(pair.world()['snapshot'], '')
 
-    @unittest.expectedFailure
-    def test_gap_no_answer_is_no_vm(self):
+    def test_no_answer_is_no_vm(self):
         """sysctl fails, so it is not known whether this is a VM. That must be a refusal too."""
         pair = author.Pair(type(self))
         play.program(pair.t / 'fbin/sysctl', 'exit 1')
         self.assertEqual(self.call(pair, 'facts', author.RUN, 'tank')[0], 2)
 
-    @unittest.expectedFailure
-    def test_gap_rocky_refuses_what_is_no_vm(self):
-        """The sheet says that the scripts refuse a machine that is no VM guest. Rocky's asks nothing, and
-        not whether 10.99.0.2 is here either."""
-        self.assertRegex(author.ROCKY.read_text(), r'10\.99\.0\.2|detect-virt|hypervisor')
+    def test_rocky_refuses_what_is_no_vm(self):
+        """Rocky's side refuses a machine that is no VM guest, and one without 10.99.0.2, before it makes anything."""
+        for name in ('virt', 'address'):
+            with self.subTest(name):
+                pair = author.Pair(type(self))
+                (pair.t / 'rocky' / name).write_text('none\n')
+                with open(author.ROCKY, 'rb') as script:
+                    done = subprocess.run(pair.prefix('rocky').split() + ['exec python3 -I - setup ' + author.RUN], stdin=script, capture_output=True, text=True, check=False)
+                self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+                self.assertEqual(list((pair.t / 'rocky/var/tmp').iterdir()), [])
 
 
 if __name__ == '__main__':

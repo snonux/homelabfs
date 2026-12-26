@@ -224,7 +224,8 @@ A build from before the key refuses a configuration that has it: take the key ou
 ## Not done
 
 - **Before the key is on by default**: one lab window (review of fl5, D6). Its [run sheet](../../lab/Old-workspaces-pair.md) is for a local
-  pair of VMs with ZFS. It has not run yet, and the key stays off by default.
+  pair of VMs with ZFS. It has not run yet, and the key stays off by default. It also shows the second start under a snapshot, which is
+  refused; it does not show a removal at the dataset's own quota.
 - [The gap of question 6](#the-gap-of-question-6). The evidence of a kill stays through the next daemon's life for that too.
 - On a file system that reorders writes a power cut can leave an index that does not read. Such a
   workspace stays until a person removes it. ZFS keeps the order.
