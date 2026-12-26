@@ -4,7 +4,7 @@
 > negotiation, import validators, downgrade and refusals. **When:** Before
 > changing a wire or on-disk version, or upgrade behavior. **Sections:**
 > Surface table; Where negotiation happens (gap G7); EM08 implementation
-> decisions; EM09 implementation decisions; Per-connection readiness binding;
+> decisions; EM09 implementation decisions; EW2 version gate; Per-connection readiness binding;
 > Source-version import validators; Whole-unit upgrade; Downgrade refusal; and
 > 3 more. This summary is not normative; the text below decides.
 
@@ -16,8 +16,8 @@ decisions](#em08-implementation-decisions). EM09 has implemented the read-only
 on-disk inventory (`internal/compat/inventory`), the cross-version golden
 matrix and sim [M03](Simulation.md#mixed-version-scenario-m03-em07)
 (`internal/compat/simtest`); see [EM09
-decisions](#em09-implementation-decisions). Nothing live uses them. EW2
-(post-zq3) wires them into the live Endpoint and daemon start. Decisions in this document are marked
+decisions](#em09-implementation-decisions). [EW2](#ew2-version-gate) adds an optional
+version gate to the live Endpoint and normal replication daemon. Decisions in this document are marked
 *decided 2026-12-13 under the owner's delegation; the owner may override*.
 
 This document collects every versioned surface in one place and fixes the
@@ -52,7 +52,7 @@ state it cannot read ([Journal-format](Journal-format.md) l.143–148,
 | S8 | E2 journal (`HFSJREC` major 2) and `/v2/` segment path | Emergency-format l.123–130 | none yet (EM01/`rw3`) | — (reserved) | A v1 reader rejects major 2 (Journal-format l.143); a normal3 reader rejects it (Normal-format l.12) |
 | S9 | E2 object (`HFS2OBJ` 2.0) | Emergency-format l.29–35 | none yet | — (reserved) | Unknown versions/kinds/tags/features fail closed (Emergency-format l.28) |
 | S10 | Transport envelope and greeting 1.0 (`HFST` protocol 1.0, HELLO journal 1.0) | Transport l.57–67, l.103–114; code `transport/handshake.go:43–64` | `transport.Endpoint` | protocol 1.0, journal 1.0 exactly | Connection fails before a session exists (Transport l.57–59; `handshake.go:57`) |
-| S11 | Normal3 capability `HFSNCAP` (features 1 or 3; 7 and 15 since r15, which no key offers) | Normal-format l.368–377; Transport l.193–197 | `transport` normal codec, `Negotiator` (`endpoint.go`: `Negotiator`, `AdvertiseNormal`, `NegotiateNormal`; `normal_session.go` for `Config.Normal`) | features 1 for the typed-frame seam, exactly 3 for tag 22 and the runtime HELLO, or exactly 7 on both sides for the transaction kinds too, or exactly 15 for the one order too | Any other value fails before stream traffic (Transport l.196). 18, for the takeover session, is known to the codec, but [no Endpoint offers or takes it](Takeover/12-participant-messages.md#the-takeover-session) |
+| S11 | Normal3 capability `HFSNCAP` (features 1 or 3; 7 and 15 since r15, which no key offers) | Normal-format l.368–377; Transport l.193–197 | `transport` normal codec, `Negotiator` (`endpoint.go`: `Negotiator`, `AdvertiseNormal`, `NegotiateNormal`; `normal_session.go` for `Config.Normal`) | features 1 for the typed-frame seam, exactly 3 for tag 22 and the runtime HELLO, or exactly 7 on both sides for the transaction kinds too, or exactly 15 for the one order too | Any other value fails before stream traffic (Transport l.196). 18 is for the separate [takeover session](Takeover/12-participant-messages.md#the-takeover-session), excluded by this gate |
 | S12 | Normal3 runtime HELLO (`HFST` protocol 3.0, 72-byte body, tag 22 CONTROL) | Transport l.187–207 | `transport` normal codec; `transport.Endpoint` with `Config.Normal` (off by default, task 135; Transport "Runtime normal sessions") | protocol 3.0, journal 3.0, `HFSNCAP` features 3 (or 7 or 15, as S11) | 1.0 envelope with tag 22 rejected (l.191); 1.0 HELLO decoder rejects journal 3.0 (l.203–204) |
 | S13 | E2 Hello (`HFSWIRE2` 2.0, feature 1 `emergency-2`; 2.1, features 3, Emergency-format D1) | Emergency-format l.13–18, l.811–816, l.1863 | `transport` E2 codec and `compat` (EM08; no Endpoint sends it) | — (reserved) | Peer without exact match gets status 5 unsupported version (l.827); a v1 peer never receives a v2 unit (l.816–817) |
 | S14 | Store marker `format.json` (`HOMELABFS-STORE`) | Backing-store "Version 1 private layout" (major 3, minor 0 since `g55`: block checksums in `data/index.db`, `HFSIDX` 1; since S4b (`m55`) `HFSIDX` 2.0 with the catalog buckets and the checkpoint record, a derived cache: a 1.x index is removed unread at start and rebuilt, a 2.x reader refuses 1.x, the store marker stays 3.0); E2 major 2 at Emergency-format l.866–873 | `storage.Open` (`storage/format.go`) | exactly major 3, minor 0, matching role, volume and root; 1.0 refused (no migration) | `fsapi.Invalid` mismatching marker; a v1 reader rejects major 2 before payloads (Emergency-format l.873); `compat/inventory` classifies 3.0 with capability `Store3`; `index.db` (HFSIDX 1 or 2) is a derived cache the inventory does not classify and leaves unchanged (`TestIndexHFSIDX2NotClassified`) |
@@ -105,8 +105,7 @@ live greeting, 2.0 reserved for E2 (Emergency-format l.13), 3.0 for normal3
    address, identity and pin checks (`session.go:35`, `session.go:132–154`).
    The order matters for classification: a peer at a wrong address that
    sends protocol 9 is recorded as an address refusal under this rule, but
-   as an unsupported version today. EW2 makes the reorder in the live
-   Endpoint.
+   as an unsupported version today. EW2 applies the new order when the gate is enabled.
 2. **The dialer's first HELLO selects the family.** The `HFST` envelope's
    protocol major on the dialer's first HELLO (Transport l.65) picks exactly
    one family for the whole connection: 1 selects the 1.0 greeting (S10), 3
@@ -248,8 +247,7 @@ Each closes a question that the rules above and Emergency-format leave open.
    incarnation can never bind again. Bindings plus retired incarnations are
    capped at 4096; the retired set never shrinks, so a process that sees
    about 4096 peer restarts fails closed with a binding-limit error until
-   EW2 prunes retired incarnations against the registry's expected
-   incarnation. The Endpoint has no session-end hook yet; EW2 calls
+   process restart. Safe pruning remains open. The gated Endpoint calls
    `Forget` on disconnect, `Revoke`, registry replacement and
    `ExpectIncarnation`.
 8. **One `NormalObjectRef` type.** The transport codec uses
@@ -287,13 +285,14 @@ outcomes](#refusal-outcomes) leave open for the inventory.
    manifest by magic, version and volume.
 2. **Path selects the family; one family per file.** A file below
    `segments/` is a v1 segment (S2), below `segments/v2/` an E2 segment (S8),
-   below `origin-v3/` a normal3 frame file or private marker (S6, S7). Every
+   below `origin-v3/` or its `replica-v3/` mirror a normal3 frame file or
+   private marker (S6, S7). Every
    frame in the file must be of the path's family; a frame of another known
    family is `CORRUPT` (Emergency-format l.130: one version per segment). The
    scan stops at the first refused frame and reads nothing after it
    (Journal-format l.143–148). A torn final frame inside a stream file is
    `CORRUPT`, as the outcomes table says: segment recovery owns torn tails,
-   so EW2 runs the inventory after segment recovery. That recovery moves an
+   so EW2 requires recovery to have finished before the inventory. That recovery moves an
    origin tail into `origin-v3/torn-evidence/…/s<seq>.<sha>.partial`
    (`segment.TornEvidencePath`) and keeps it, so a file below
    `torn-evidence/` is preserved evidence, torn by definition: it is checked
@@ -356,6 +355,40 @@ outcomes](#refusal-outcomes) leave open for the inventory.
    by N1 (no E2), because an E2 reader accepts 2.0 (decision 4); its kind-19
    frame labelled 3.0 is a kind-1 golden relabelled, since no kind-19 golden
    exists.
+
+## EW2 version gate
+
+`replication-serve --version-gate` is off by default. It checks an existing,
+quiescent normal unit on each start where the flag is supplied. It cannot
+initialize a unit. The control directory must already have a cluster binding
+and a private `normal-journal` directory. Takeover, emergency service and
+ordered launches are refused with the flag.
+
+1. Before opening the grant client or journal, the daemon walks the control
+   directory with EM09. It repeats the walk under the node lifetime lock
+   before writing any binding or incarnation. Both must pass. The reader
+   compares the admitted cluster, configured node and volume. Only S27
+   control bindings and S6/S7 normal journals (including replicas and
+   preserved evidence) are accepted. The daemon checks the journal path
+   prefix against the unit even for private markers. Either refusal ends
+   startup before listening. Neither pass repairs data. An unrecovered
+   torn stream, unreadable entry or unsupported marker stops this start.
+2. EM09 examines version markers only. Unknown names outside its journal
+   trees do not identify a format. The owners still validate private
+   layouts, the authority and the rest of the journal. This gate does not
+   inspect a separate local volume or prove a complete upgrade inventory.
+3. `transport.Config.VersionGate` checks the greeting at each exchange
+   and binds the exact descriptor to the confirmed control session through
+   `compat.Binder`. Legacy endpoints use 1.0, normal endpoints use 3.0
+   with the installed runtime capability. As before, normal live and bulk
+   connections use 1.0 for their handshake only, then adopt their bound
+   control session's protocol. E2 stays reserved. The reading daemon logs
+   a classified version refusal locally. The peer gets no new reply.
+   Session end forgets the binding. READY and serving checks still apply.
+
+The flag sets no persistent downgrade bar. Keep the existing whole-unit
+upgrade and downgrade rules. This change does not authorize mixed versions,
+write a new format or implement lab row M03.
 
 ## Per-connection readiness binding
 
@@ -501,6 +534,6 @@ fixture file hashed before and after); and sim M03 runs 1–7
 (`internal/compat/simtest`). The wire surfaces S10–S13 are covered by EM08 and
 the M03 negotiation run; S1, S3–S5 are covered through the frames they label;
 S15 and S21–S26 have no on-disk marker in a store root and stay with their
-readers. EW2
-(post-zq3): the live Endpoint and daemon start, and lab row M03
+readers. EW2 has unit tests for the gated Endpoint, the lifetime lock and
+the daemon startup inventory. Still open are E2 dispatch and lab row M03
 ([Integration-tests](../Integration-tests.md) l.74).
