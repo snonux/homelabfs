@@ -180,8 +180,8 @@ def m8(s):
     s.pause(5)
     s.f('hold')
     s.add('rocky', 'leave')
+    s.f('expire')  # before "back": it says when the IO came, however long Rocky takes
     s.add('rocky', 'back')
-    s.f('expire')
     s.f('hup')
     s.r('mount')
     s.writer('verify', 'pulse')

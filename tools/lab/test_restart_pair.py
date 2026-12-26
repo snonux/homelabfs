@@ -129,8 +129,10 @@ class World:
             return ['READ umount 0.30']
         if action == 'io':
             return ['READ io EIO 0.20']
+        if action == 'leave':
+            self.asked = self.after(1)
         if action == 'back':
-            return ['READ asked ' + self.after(1), 'READ next_boot %d' % (self.now + 90)]
+            return ['READ asked ' + self.asked, 'READ next_boot %d' % (float(self.asked) + 90)]
         return []
 
     def finish(self, name):
@@ -437,7 +439,7 @@ class Ends(unittest.TestCase):
         r = Run(type(self), ('m8',), {'back': stops})
         self.assertEqual(r.go(), 1, r.said)
         last = r.world.sent[[a for _, a in r.world.sent].index('leave') + 1:]
-        self.assertEqual({a for _, a in last}, {'back', 'log'}, 'after "leave" it only asks')
+        self.assertEqual({a for _, a in last}, {'expire', 'back', 'log'}, 'after "leave" it only looks and asks')
         self.assertGreater(len(last), 20)
 
     def test_refused_before_anything_is_changed(self):
@@ -657,9 +659,10 @@ class FreeBSD(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.t)
         for d in ('bin', 'var/tmp', 'rescue'):
             (self.t / d).mkdir(parents=True)
+        self.preamble = ''
         self.plays = {'uname': '[ "$1" = -s ] && echo FreeBSD || echo 15.1-RELEASE', 'id': 'echo 0', 'sysctl': 'echo generic', 'kldstat': 'exit 1', 'hostname': 'echo pair',
                       'ifconfig': 'printf "em1: flags\\n\\tinet 10.99.0.1 netmask 0xffffff00\\n"', 'sockstat': 'echo USER', 'jls': 'exit 1',
-                      'zfs': 'case $1 in get) echo 9000000000 ;; *) exit 1 ;; esac', 'zpool': 'echo wait', 'date': 'echo 1000.5',
+                      'zfs': 'case $1 in get) echo 9000000000 ;; *) exit 1 ;; esac', 'zpool': 'echo wait', 'date': 'case $2 in *N) echo 1000.500 ;; *) echo 1000 ;; esac',
                       **{c: ':' for c in ('daemon', 'jail', 'jexec', 'mount', 'umount', 'pgrep', 'ps', 'sha256', 'tcpdump')}}
 
     def script(self, *args, **plays):
@@ -667,7 +670,7 @@ class FreeBSD(unittest.TestCase):
         for name, text in {**self.plays, **plays}.items():
             subprocess.run(['sh', '-c', 'printf "%s\\n" "#!/bin/sh" "$2" >"$1" && chmod 755 "$1"', 'sh', str(self.t / 'bin' / name), text], check=True)
         subprocess.run(['cp', str(self.t / 'bin/zpool'), str(self.t / 'rescue/zpool')], check=True)
-        text = FREEBSD.read_text().replace('\nP=\n', '\nP=%s\n' % self.t, 1)
+        text = self.preamble + FREEBSD.read_text().replace('\nP=\n', '\nP=%s\n' % self.t, 1)
         done = subprocess.run(['sh', '-s', '--', *args], input=text, env={'PATH': '%s/bin:/usr/bin:/bin' % self.t}, capture_output=True, text=True, check=False)
         self.said = done.stdout + done.stderr
         return done.returncode
@@ -715,6 +718,28 @@ class FreeBSD(unittest.TestCase):
         for args in (('../x', 'kill', 'a'), ('y', 'kill', 'c'), ('y', 'rm', 'a'), ('y', 'gap', 'a'), ('y', 'kill', 'a', '5'), ('y', 'end', 'a')):
             with self.subTest(args=args):
                 self.assertEqual(self.script('do', RUN, *args), 2, self.said)
+
+    def test_the_new_daemon_is_held_however_fast_it_is(self):
+        """Not the killed one, which may still be listed, and only a child of this supervisor."""
+        d = self.made()
+        (d / 'evidence/begin.txt').write_text('RESULT OK begin\n')
+        (d / 'log').mkdir()
+        for name in ('state-a', 'supervise-a'):
+            (d / 'log' / (name + '.log')).write_text('{"supervisor":"serving","x":1,"pid":4100002}\n' if name == 'state-a' else '')
+        (d / 'supervise-a.pid').write_text('4100001\n')
+        sent, looked = self.t / 'signals', self.t / 'looked'
+        daemon = '7 0 /bin/homelabfs nfs-serve --config /lab-a/config.json --disposable-validation'
+        # The third look finds the new one. The kill of sh is a builtin, so a function takes its place.
+        pgrep = 'echo x >>%s; echo 4100002; [ $(wc -l <%s) -lt 3 ] || { echo 4100003; echo \'{"supervisor":"starting","x":1,"pid":4100003}\' >>%s; }' % (
+            looked, looked, d / 'log/state-a.log')
+        ps = ('case "$*" in *4100001) echo 4100001 1 7 0 /bin/homelabfs nfs-supervise --config /lab-a/config.json --disposable-validation ;; '
+              '*4100002) echo 4100002 4100001 %s ;; *) echo 4100003 4100001 %s ;; esac' % (daemon, daemon))
+        jls = 'case "$*" in "-j hfsmc5pair path") echo %s ;; *) echo 7 ;; esac' % (d / 'root')
+        self.preamble = 'kill() { echo "$@" >>%s; }\n' % sent
+        self.assertEqual(self.script('do', RUN, 'x', 'hold', 'a', pgrep=pgrep, ps=ps, jls=jls, sleep=':'), 0, self.said)
+        self.assertEqual(sent.read_text().splitlines(), ['-KILL 4100002', '-STOP 4100003'])
+        self.assertIn('READ new_pid 4100003', self.said)
+        self.assertEqual((d / 'held-a').read_text().split()[-1], '4100003')
 
     def test_the_end_touches_no_other_jail(self):
         d = self.made()

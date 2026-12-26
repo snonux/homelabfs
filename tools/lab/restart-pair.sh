@@ -21,7 +21,8 @@
 #     kill V         SIGKILL to the daemon, until it serves again or is refused
 #     look V         what that left: daemons, killed.json, the alarm, the log
 #     hup V          SIGHUP to the supervisor: a daemon serves, and the restart is allowed again
-#     fence V        SIGKILL to the daemon, then SIGUSR1 to the supervisor while it is starting
+#     fence V        SIGKILL to the daemon, then SIGUSR1 to the supervisor while it is starting;
+#                    the new daemon is held with SIGSTOP until then, so that it cannot serve before
 #     hold V         SIGKILL to the daemon, then SIGSTOP to the new one: nobody answers
 #     release V      SIGCONT to it: it serves             expire V      wait for IO instead
 #     end -          claim stores and jail go; the dataset and the folder stay
@@ -255,11 +256,24 @@ kill_daemon() {
 	kill -KILL "$DAEMON"
 	OLD=$DAEMON
 }
-# new_daemon: the PID of the one that the supervisor starts now; it has not served yet.
-new_daemon() {
-	until_true 60 said '"supervisor":"starting",.*"pid":' || fails 'no daemon was started'
-	daemon_pid starting && [ "$DAEMON" != "$OLD" ] || fails 'the new daemon is not there'
+# child_of_supervisor: DAEMON, if the supervisor has a daemon that is not the killed one.
+child_of_supervisor() {
+	DAEMON=$(pgrep -j "$JAIL" -P "$SUP" -f "nfs-serve --config $CONFIG" | grep -vx "$OLD" | head -n 1)
+	[ -n "$DAEMON" ] && is_ours "$DAEMON" "$SUP" homelabfs nfs-serve --config "$CONFIG"
+}
+# stop_new_daemon: SIGSTOP to the one that the supervisor starts now, before it can serve. It is
+# looked for without a pause: with a small volume on a fast machine it serves after some tenths of a second.
+stop_new_daemon() {
+	end=$(($(now) + 60))
+	until child_of_supervisor; do
+		[ "$(now)" -lt "$end" ] || fails 'no daemon was started'
+	done
+	kill -STOP "$DAEMON"
 	echo "READ new_pid $DAEMON"
+	echo "READ stopped $(fine)"
+	until_true 60 said "\"supervisor\":\"starting\",.*\"pid\":${DAEMON}[,}]" || fails 'the supervisor does not say that it starts it'
+	sleep 3
+	! said '"supervisor":"(serving|refusing)"' || fails 'too late: it had served, or was ended'
 }
 
 # --- the parts of the steps -----------------------------------------------------------
@@ -334,20 +348,19 @@ hup() {
 }
 fence() {
 	kill_daemon
-	new_daemon
+	stop_new_daemon
 	kill -USR1 "$SUP"
 	echo "READ signal_supervisor USR1"
+	sleep 1 # the supervisor has asked it to end by now, which it hears once it goes on
+	is_ours "$DAEMON" "$SUP" homelabfs nfs-serve --config "$CONFIG" || fails 'the held daemon is not there'
+	kill -CONT "$DAEMON"
 	verdict
 	left
 }
 hold() {
 	kill_daemon
-	new_daemon
-	kill -STOP "$DAEMON"
-	echo "READ stopped $(fine)"
+	stop_new_daemon
 	echo "$STATES_AT $LOG_AT $DAEMON" >"$DIR/held-$V"
-	sleep 3
-	! said '"supervisor":"(serving|refusing)"' || fails 'too late: it had served, or was ended'
 }
 held() {
 	supervisor || stop 'the supervisor is not there'
