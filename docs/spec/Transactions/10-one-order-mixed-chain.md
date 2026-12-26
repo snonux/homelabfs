@@ -231,7 +231,7 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      bytes and permits no release.
      With `ReplayArchive`, one prefix per requested origin (up to 32)
      replaces those journal input bytes, at most 4096 frames and 64 MiB
-     of artifacts in total. Each original sealed disk must still name every
+     of replayed artifacts in total. Each original sealed disk must name every
      frame from one through its end. Check both the archive and the
      nonempty journal suffix against those references before replay.
      Overlap, gaps or an ambiguous witness refuse recovery. No daemon
