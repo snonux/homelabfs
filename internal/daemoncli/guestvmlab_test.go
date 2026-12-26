@@ -95,7 +95,8 @@ func TestGuestVMLab(t *testing.T) {
 		t.Skip("HOMELABFS_LAB_ROLE names no role: only the lab window and its rehearsal run this")
 	}
 	run, ok := map[string]func(*testing.T, string){"prepare": labPrepare, "etcd": labEtcd, "serve": labServe,
-		"claim": labFirstClaim, "records": labRecords, "stage": labStage, "probe": labProbe}[role]
+		"claim": labFirstClaim, "records": labRecords, "stage": labStage, "probe": labProbe,
+		"prepare-pair": labPreparePair, "unstage": labUnstage}[role] // the last two: oldworkspaceslab_test.go
 	if !ok {
 		t.Fatal("unknown role", role)
 	}
@@ -167,16 +168,23 @@ func (c *labCA) issue(name string, usage x509.ExtKeyUsage, ip net.IP, id string)
 	labNoError(c.t, os.WriteFile(name+".key", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: raw}), 0o600))
 }
 
-// labPrepare makes the disposable volume, the keys and the configuration, all new and all
-// below dir, which must not exist. The CA's own key is not kept.
+// labPrepare is the guest_vm window's: the VM that HOMELABFS_LAB_VM names is the worker.
 func labPrepare(t *testing.T, dir string) {
-	for _, d := range []string{dir, dir + "/mount", dir + "/pki", dir + "/guest"} {
-		labNoError(t, createPrivate(d))
-	}
-	listen, vm := netip.MustParseAddr(os.Getenv("HOMELABFS_LAB_LISTEN")), os.Getenv("HOMELABFS_LAB_VM")
+	vm := os.Getenv("HOMELABFS_LAB_VM")
 	if vm == "" {
 		t.Fatal("HOMELABFS_LAB_VM is not set")
 	}
+	labMake(t, dir, func(_ *Config, f *csiFile) { f.GuestVM = vm })
+}
+
+// labMake makes the disposable volume, the keys and the configuration, all new and all
+// below dir, which must not exist. The CA's own key is not kept. own sets what one lab has
+// of its own in the two files, before anything is made from them.
+func labMake(t *testing.T, dir string, own func(*Config, *csiFile)) {
+	for _, d := range []string{dir, dir + "/mount", dir + "/pki", dir + "/guest"} {
+		labNoError(t, createPrivate(d))
+	}
+	listen := netip.MustParseAddr(os.Getenv("HOMELABFS_LAB_LISTEN"))
 	cluster, err := freshID()
 	labNoError(t, err)
 	volume, err := freshID()
@@ -198,16 +206,18 @@ func labPrepare(t *testing.T, dir string) {
 	export := net.JoinHostPort(listen.String(), labPort(t, "HOMELABFS_LAB_PORT"))
 	c := Config{FormatVersion: 1, NodeID: n.NodeID, VolumeID: volume.String(), ControlDir: dir + "/control", VolumeDir: dir + "/volume", Mountpoint: dir + "/mount",
 		NFSListen: export, NFSClient: os.Getenv("HOMELABFS_LAB_CLIENT"), NFSLogicalBytes: 64 << 20, NFSCSI: dir + "/csi.json"}
+	api := netip.MustParseAddrPort(net.JoinHostPort(listen.String(), labPort(t, "HOMELABFS_LAB_API_PORT")))
+	file := csiFile{FormatVersion: 1, ClusterID: cluster.String(), Worker: labWorker, View: labView, Dir: dir + "/csi", APIPort: int(api.Port()),
+		APICert: pki + "api.crt", APIKey: pki + "api.key", APIClientCA: pki + "ca.crt", EtcdEndpoints: []string{"https://127.0.0.1:" + labPort(t, "HOMELABFS_LAB_ETCD_PORT")},
+		EtcdCA: pki + "ca.crt", EtcdCert: pki + "etcd-client.crt", EtcdKey: pki + "etcd-client.key"}
+	own(&c, &file)
 	_, err = initVolume(t.Context(), c)
 	labNoError(t, err)
-	api := netip.MustParseAddrPort(net.JoinHostPort(listen.String(), labPort(t, "HOMELABFS_LAB_API_PORT")))
 	labNoError(t, writeNewJSON(t.Context(), dir+"/config.json", c))
-	labNoError(t, writeNewJSON(t.Context(), c.NFSCSI, csiFile{FormatVersion: 1, ClusterID: cluster.String(), Worker: labWorker, View: labView, Dir: dir + "/csi", APIPort: int(api.Port()),
-		APICert: pki + "api.crt", APIKey: pki + "api.key", APIClientCA: pki + "ca.crt", EtcdEndpoints: []string{"https://127.0.0.1:" + labPort(t, "HOMELABFS_LAB_ETCD_PORT")},
-		EtcdCA: pki + "ca.crt", EtcdCert: pki + "etcd-client.crt", EtcdKey: pki + "etcd-client.key", GuestVM: vm}))
+	labNoError(t, writeNewJSON(t.Context(), c.NFSCSI, file))
 	labNoError(t, writeNewJSON(t.Context(), dir+"/guest/guest.json", labGuest{csirecord.ID(cluster), csirecord.ID(volume), api, export, labFake() != ""}))
 	labNoError(t, Run(t.Context(), []string{"nfs-csi-init", "--config", dir + "/config.json", "--disposable-validation"}, os.Stdout, os.Stderr))
-	labSaid{Role: "prepare", UID: os.Geteuid()}.say()
+	labSaid{Role: os.Getenv("HOMELABFS_LAB_ROLE"), UID: os.Geteuid()}.say()
 }
 
 // labUntilSignal ends with SIGTERM or SIGINT.
@@ -312,10 +322,10 @@ func labGuestFile(t *testing.T, dir string) (g labGuest) {
 	return g
 }
 
-// labStage asks as the CSI node service does: the same client, certificate and boot ID. It
-// repeats a refusal for a minute, as kubelet does, and shows the last one.
-func labStage(t *testing.T, dir string) {
-	g := labGuestFile(t, dir)
+// labNode is the client of the CSI node service, with its certificate and boot ID.
+func labNode(t *testing.T, dir string) (g labGuest, client *csihostapi.Client, boot csirecord.ID) {
+	t.Helper()
+	g = labGuestFile(t, dir)
 	pair, err := tls.LoadX509KeyPair(dir+"/guest/node.crt", dir+"/guest/node.key")
 	labNoError(t, err)
 	raw, err := os.ReadFile(dir + "/guest/ca.crt")
@@ -323,10 +333,17 @@ func labStage(t *testing.T, dir string) {
 	block, _ := pem.Decode(raw)
 	ca, err := x509.ParseCertificate(block.Bytes)
 	labNoError(t, err)
-	client, err := csihostapi.NewClient(csihostapi.ClientConfig{Cluster: g.Cluster, Worker: labWorker, Host: g.API, Certificate: pair, ServerCA: ca})
+	client, err = csihostapi.NewClient(csihostapi.ClientConfig{Cluster: g.Cluster, Worker: labWorker, Host: g.API, Certificate: pair, ServerCA: ca})
 	labNoError(t, err)
-	boot, err := labBoot(g)
+	boot, err = labBoot(g)
 	labNoError(t, err)
+	return g, client, boot
+}
+
+// labStage asks as the CSI node service does. It repeats a refusal for a minute, as
+// kubelet does, and shows the last one.
+func labStage(t *testing.T, dir string) {
+	g, client, boot := labNode(t, dir)
 	for deadline := time.Now().Add(time.Minute); ; time.Sleep(time.Second) {
 		st, err := client.Status(t.Context(), g.Volume, labView)
 		if err == nil {
