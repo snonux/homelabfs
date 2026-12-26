@@ -66,6 +66,7 @@ bad() {
 match() { printf '%s\n' "$1" | grep -Eqx -- "$2"; }
 now() { date -u +%s; }
 fine() { date -u +%s.%3N; } # with milliseconds, for a reading
+millis() { date -u +%s%3N; } # the same as one whole number, to count with
 lines() { wc -l <"$1" | tr -d ' '; }
 
 # --- what must be so before anything is made ------------------------------------------
@@ -317,16 +318,18 @@ stop_alone() {
 }
 # gap SECONDS: while nobody listens a client can send no data, so the first segment with
 # data is its first call.
+# It lasts at least SECONDS, as the judge asks: counted in milliseconds, because whole seconds
+# ended it up to a second early (run restart-pair-20261226-r1, nine of the twelve gaps of M1).
 gap() {
 	match "$1" '[0-9]{1,3}' || refuse "gap $1"
 	stop_alone
-	from=$(now)
+	over=$(($(millis) + $1 * 1000))
 	first=$DIR/evidence/$LABEL.call
 	tcpdump -i "$(interface)" -n -tt -l -c 1 "src host $CLIENT and dst port $PORT and tcp[13] & 8 != 0" >"$first" 2>/dev/null </dev/null &
 	dump=$!
 	# However this part ends: tcpdump would else wait for one more packet, perhaps for ever.
 	trap 'kill "$dump" 2>/dev/null || true' EXIT
-	while [ $(($(now) - from)) -lt "$1" ]; do sleep 0.2; done
+	while [ "$(millis)" -lt "$over" ]; do sleep 0.2; done
 	echo "READ started $(fine)"
 	start_alone
 	until_true 150 listening "$PORT" || stop 'nobody listens'
