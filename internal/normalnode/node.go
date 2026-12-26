@@ -370,6 +370,9 @@ func (n *Node) installAtStart(ctx context.Context, clusterID fsapi.UUID) error {
 // makes it the role state's Carrier. It needs role state without a carrier
 // of its own. The carrier is closed before the Replication.
 func (n *Node) startCarrier(c ReplicationConfig) (ReplicationConfig, error) {
+	if err := c.checkSnapshotPlanner(); err != nil {
+		return c, err
+	}
 	if c.Carrier == nil {
 		return c, nil
 	}
@@ -377,6 +380,9 @@ func (n *Node) startCarrier(c ReplicationConfig) (ReplicationConfig, error) {
 		return c, fmt.Errorf("a session carrier needs role state without a carrier")
 	}
 	cfg := CarrierConfig{Replication: n.repl, Planner: c.Carrier.Planner, Observe: c.Carrier.Observe}
+	if c.PlanSnapshotRequests {
+		cfg.Planner = n.repl.planSnapshotRequest
+	}
 	if c.Roles.runs != nil {
 		cfg.Order = n.repl.order.end.Load
 	}

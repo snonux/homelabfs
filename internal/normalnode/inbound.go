@@ -37,11 +37,7 @@ func InternalPlanner(volume, permissionView fsapi.UUID) Planner {
 		if !ok || !volume.Valid() || !permissionView.Valid() || q.Origin.Volume != volume {
 			return Planning{}, fmt.Errorf("normalnode: expected a REQUEST for the authority volume: %w", fsapi.Invalid)
 		}
-		p, err := planningOf(q, volume, permissionView)
-		// Exact compares against the original request. A change to the
-		// decoded command must leave its bytes and attribute values intact.
-		p.Command = p.Command.Clone()
-		return p, err
+		return planningOf(q, volume, permissionView)
 	}
 }
 

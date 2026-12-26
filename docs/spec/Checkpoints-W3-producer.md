@@ -411,7 +411,7 @@ Trust, grant answers and storage holds are fixtures. Most tests supply the plan.
 cut against CURRENT. D7 excludes trailing receiver checkpoints from delivery debt.
 `TestDeliveredBarrierContinuation` reconstructs two consecutive baselines in fresh
 views, checking the predecessor digest, symlinks, file bytes and both truncations.
-`TestDeliveredBarrierInternalRequests` uses `InternalPlanner` on B and C's class 2 documents with A's volume and permission view.
+`TestDeliveredBarrierInternalRequests` uses `InternalPlanner` on B and C's class 2 documents. With `PlanSnapshotRequests` the carrier checks the admitted session and stream against A's installed volume and uses the role's permission view (test only).
 `ExactRequests` denies a changed plan before grant. No client or storage snapshot runs here. A `Write` still needs an open handle in A's view.
 
 **Found on the way, fixed for every all-origin daemon.** A session was closed, and
