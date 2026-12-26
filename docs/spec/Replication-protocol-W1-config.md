@@ -415,8 +415,13 @@ Defaults (fail closed, smallest scope, feature deferred):
     evidence. No received frame enters the origin reports. Copies outside
     the current authority, anchors, quarantine, loss, gated copies and
     a closure store stop the pass. A store needs its own inventory check.
-    The trees must stay immutable during verification. Before live use,
-    stop copy advancement and record repeated damage as required by
+    The trees must stay immutable during verification. On an ordered
+    `--restart` the daemon keeps rolling journals with retention but
+    starts no receiver or delivery service. It refuses clients, snapshots,
+    trim and custom assembly. The node reserves the copies for ordered
+    inspection or catch-up before either starts. That choice lasts
+    through errors and waits until shutdown. An ordinary launch keeps
+    its existing delivery behavior. Before live use, record repeated damage as required by
     [the damage table](Checkpoints-W3-noted-disks.md#the-places-that-learn-of-a-loss-or-of-damage).
 - **One pass per lifetime**, visible over the admin `readiness` operation.
   A failure is logged and leaves the daemon running with the gate closed.

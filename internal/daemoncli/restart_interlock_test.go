@@ -8,7 +8,24 @@ import (
 
 	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
+
+func TestOrderedRestartRefusesOtherServices(t *testing.T) {
+	for _, change := range []func(*Config, *serveOptions){
+		func(c *Config, _ *serveOptions) { c.AllOriginClientIO = true },
+		func(c *Config, _ *serveOptions) { c.AllOriginSnapshotHolder = "holder" },
+		func(_ *Config, o *serveOptions) { o.retention = &normalnode.CatchUpRetention{} },
+		func(_ *Config, o *serveOptions) { o.assemble = func(Config, *vfs.OS, *normalnode.ReplicationConfig) {} },
+	} {
+		c := Config{AllOrigin: true, AllOriginCluster: "unused", AllOriginPort: 1, AllOriginReadiness: true}
+		o := serveOptions{orderLaunches: true, restart: true}
+		change(&c, &o)
+		if _, err := startReplicationServe(t.Context(), c, nil, o); err == nil || !strings.Contains(err.Error(), "ordered restart") {
+			t.Fatalf("wanted refusal before opening the cluster, got %v", err)
+		}
+	}
+}
 
 func TestRestartAndCatchUpExcludeEachOther(t *testing.T) {
 	s := newServeCluster(t)

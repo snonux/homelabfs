@@ -50,6 +50,9 @@ const (
 func (n *Node) reserveCopies(use copyUse) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.closed {
+		return errors.New("normalnode: closed node cannot reserve copies")
+	}
 	if n.copyUse != 0 && n.copyUse != use {
 		return errors.New("normalnode: ordered restart and catch-up cannot share copies in one lifetime")
 	}
