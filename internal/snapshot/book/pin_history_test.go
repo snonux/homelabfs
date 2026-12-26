@@ -16,7 +16,7 @@ func openHistory(t *testing.T, n *node) {
 		t.Fatal(err)
 	}
 	n.book = b
-	if err := b.Scan(ctx, n.sim, n.stream.Journal); err != nil {
+	if err := b.ScanWithPinHistory(ctx, n.sim, n.stream.Journal); err != nil {
 		t.Fatal(err)
 	}
 }
