@@ -125,22 +125,23 @@ type Config struct {
 // single-caller event machine: Step advances at most one phase. It is not
 // safe for concurrent use.
 type Machine struct {
-	cfg         Config
-	status      Status
-	revoked     map[record.UUID]record.Launch
-	local       LocalFacts
-	attestation []byte
-	exclusion   record.Hash
-	scans       []Scan
-	authority   record.NormalAuthority
-	hash        record.Hash
-	scope       Scope
-	reports     map[record.Launch][]Report
-	seals       []sealed
-	resend      []Frame
-	declined    map[record.OriginStream][][]byte
-	coverage    []record.SourceCoverage
-	intended    map[Phase]bool
+	cfg           Config
+	status        Status
+	revoked       map[record.UUID]record.Launch
+	local         LocalFacts
+	attestation   []byte
+	exclusion     record.Hash
+	inventoryHash *record.Hash // candidate as verified at STARTING
+	scans         []Scan
+	authority     record.NormalAuthority
+	hash          record.Hash
+	scope         Scope
+	reports       map[record.Launch][]Report
+	seals         []sealed
+	resend        []Frame
+	declined      map[record.OriginStream][][]byte
+	coverage      []record.SourceCoverage
+	intended      map[Phase]bool
 }
 
 type sealed struct {

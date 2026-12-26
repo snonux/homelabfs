@@ -13,10 +13,14 @@ import (
 // start checks the verified hints. Nothing of the old journal is read.
 func (m *Machine) start(context.Context) error {
 	if c := m.cfg.Hints.Candidate; c != nil {
-		if _, err := record.NormalAuthorityHash(*c); err != nil {
+		h, err := record.NormalAuthorityHash(*c)
+		if err != nil {
 			m.hold(Quarantined, "authority-candidate")
 			m.status.LocalEvidence = true
 			return nil
+		}
+		if m.cfg.ListStreams != nil {
+			m.inventoryHash = &h
 		}
 	}
 	m.advance(Excluding)
@@ -238,9 +242,8 @@ func (m *Machine) inventoryFits(a record.NormalAuthority, hash record.Hash) bool
 	if a.Closure != m.cfg.Closure || a.Cluster != m.cfg.Cluster {
 		return false
 	}
-	if candidate := m.cfg.Hints.Candidate; candidate != nil {
-		pinned, err := record.NormalAuthorityHash(*candidate)
-		return err == nil && pinned == hash
+	if m.inventoryHash != nil && *m.inventoryHash != hash {
+		return false
 	}
 	seen := make(map[record.UUID]bool)
 	for _, scan := range m.scans {
@@ -249,7 +252,7 @@ func (m *Machine) inventoryFits(a record.NormalAuthority, hash record.Hash) bool
 		}
 		seen[scan.Stream.Volume] = true
 	}
-	return len(seen) == len(a.Volumes)
+	return m.inventoryHash != nil || len(seen) == len(a.Volumes)
 }
 
 // reexclude asks the verified A for revocation; on its confirmation the scans
