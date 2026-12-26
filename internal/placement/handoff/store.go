@@ -126,6 +126,11 @@ func (s *Store) Load(ctx context.Context, attempt, closure UUID, ctrl Launch) (*
 			return nil, err
 		}
 	}
+	// A failed append can leave a verified record under its final name.
+	// Finish the name sync before a controller can rely on the record.
+	if err := s.backend.SyncDir(ctx, dir); err != nil {
+		return nil, err
+	}
 	return l, nil
 }
 
@@ -190,7 +195,8 @@ func (l *Log) putEvidence(ctx context.Context, body []byte) (Hash, error) {
 	}
 	name := hex.EncodeToString(h[:]) + ".bin"
 	if old, err := l.store.readFile(ctx, dir+"/"+name, maxEvidenceBytes); err == nil && bytes.Equal(old, body) {
-		return h, nil
+		// The bytes precede the rename. Its directory sync may still be due.
+		return h, l.store.backend.SyncDir(ctx, dir)
 	} else if err == nil || !errors.Is(err, fs.ErrNotExist) {
 		if err := l.store.backend.Unlink(ctx, dir+"/"+name); err != nil {
 			return h, err

@@ -82,6 +82,13 @@ func (p *Peer) OpenSuffix(ctx context.Context, backend segment.Backend, want []e
 		}
 		s.coverage++
 	}
+	// A previous publish may have renamed the last frame but failed
+	// to sync its name. Recheck before reporting any recovered coverage.
+	if s.coverage != 0 {
+		if err := backend.SyncDir(ctx, s.dir); err != nil {
+			return nil, err
+		}
+	}
 	return s, nil
 }
 
