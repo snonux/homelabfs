@@ -207,7 +207,7 @@ class Captures(unittest.TestCase):
 class Played(World):
     """The pair, with one call of each kind inside each kill; "carried" says which had been carried out."""
 
-    MADE = {'fsync': 8, 'excl': 22, 'mkdir': 21, 'rm': 6, 'mv': 6}  # by twelve writers with four calls each
+    MADE = {'fsync': 8, 'excl': 19, 'mkdir': 21, 'rm': 6, 'mv': 9}  # by twelve writers with four calls each
 
     def __init__(self, fault=None, hit=inside.KINDS, carried=('excl', 'mkdir', 'rm', 'mv')):
         super().__init__(fault)
@@ -335,7 +335,7 @@ class Judged(unittest.TestCase):
         self.assertFalse(verdict.passed(found))
         to = self.copy()
         for path in sorted(to.glob('*.calls'))[:21]:
-            path.write_text(re.sub('CALLS mv before 6 after 0', 'CALLS mv before 0 after 6', path.read_text()))
+            path.write_text(re.sub('CALLS mv before 9 after 0', 'CALLS mv before 0 after 9', path.read_text()))
         self.assertEqual(verdict.judge(to)['k2 mv'][0], 'NOT SHOWN')
 
     def test_a_run_that_stops(self):
@@ -359,7 +359,7 @@ FAULTS = (
     ('burst', '.txt', r'EEXIST', 'EIO', 'mkdir', 'got EIO'),
     ('audit', '.txt', r'^(AUDIT 8 sync-1 4) 0', r'\1 1', 'fsync', '1 ACKNOWLEDGED CALLS ARE LOST'),
     ('audit', '.txt', r'^(AUDIT 8 mv-2 4 0) 0', r'\1 1', 'mv', '1 names are there that should not be'),
-    ('audit', '.txt', r'^(AUDIT 8 excl-3 4 0 0) 0', r'\1 1', 'excl', '1 were done twice'),
+    ('audit', '.txt', r'^(AUDIT 8 excl-2 4 0 0) 0', r'\1 1', 'excl', '1 were done twice'),
     ('audit', '.txt', r'^AUDIT 8 mv-2 .*\n', '', None, 'did not look at all'),
     ('audit', '.txt', r'^AUDIT 8 mv-2 4', 'AUDIT 8 mv-2 3', None, 'did not look at all'),
     ('audit', '.txt', r'^AUDIT 8 mv-2', 'AUDIT 8 mv-1', None, 'is there twice'),
@@ -368,7 +368,7 @@ FAULTS = (
     ('burst', '.txt', r'^WROTE mv-2 4 4 1', 'WROTE mv-2 4 4 0', None, 'did not write after the kill'),
     ('burst', '.txt', r'^WROTE mv-2 4 4 1', 'WROTE mv-2 4 4 5', None, 'did not write after the kill'),
     ('burst', '.txt', r'^(WROTE mv-2 .*\n)', r'\1\1', None, 'is there twice'),
-    ('burst', '.txt', r'^WROTE mv-2 4 4', 'WROTE mv-2 5 5', None, '6 calls mv on the wire, and the writers made 7'),
+    ('burst', '.txt', r'^WROTE mv-2 4 4', 'WROTE mv-2 5 5', None, '9 calls mv on the wire, and the writers made 10'),
     ('burst', '.txt', r'^READ broken \S+', 'READ broken 5', None, 'at another time than that of the kill'),
     ('wire', '.calls', r'^(CALLS rm before) 6', r'\1 7', None, '7 calls rm on the wire'),
     ('wire', '.calls', r'^(AGAIN fsync .*\n)', r'\1\1', None, 'a call is there twice'),

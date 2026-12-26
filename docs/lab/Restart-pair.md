@@ -118,8 +118,8 @@ no rule, and "unknown" is no fault. Read it before a broken limit (`umount`, 60 
 ## K2: kills that land inside a call
 
 [The review of r2](../reviews/20261226-mc5-pair-evidence.md) (finding 1) asks for it before the key may be set, task `8m5`. **Not run on the pair yet.** 40 kills. At each one
-12 writers run without a pause, each in a folder of its own: 2 with `fsync` after each record, 3 with `O_EXCL`, 2 with `mkdir`, 3 that make a file with `O_EXCL` and
-`rm` it, 2 with `mv`. **So each kill is a kill under all five kinds**, which is why 40 are enough and the run is short.
+12 writers run without a pause, each in a folder of its own: 2 with `fsync` after each record, 2 with `O_EXCL`, 2 with `mkdir`, 3 that make a file with `O_EXCL` and
+`rm` it, 3 with `mv`. **So each kill is a kill under all five kinds**, which is why 40 are enough and the run is short.
 
 | Turn | |
 |---|---|
@@ -145,7 +145,7 @@ kind but `fsync` are on the wire as the programs made. So a call that was sent t
 - **PASS** else. The line has how many kills came inside a call, how many calls that were, how many of them had been carried out, and what the programs saw.
 
 **Expect a FAIL of `O_EXCL` on today's server.** It makes the file and stores the verifier in two steps (`createExclusive` in `internal/nfsfront/durability.go`, "Known gap"). A kill between them
-gives a program "File exists" for its own file. The emulated pair showed it in 2 of 8 kills (`r52`, stopped by hand) and in 5 of 8 (`r53`). The rule stays as it is until the server or the promise changes.
+gives a program "File exists" for its own file. The emulated pair showed it in 2 of 8 kills (`r52`, stopped by hand) in 5 of 8 (`r53`) and in 2 of 8 (`r54`). The rule stays as it is until the server or the promise changes.
 
 **Not shown by it:** another process that makes the name anew between the two calls, `ln`, `rmdir` and `symlink`; more than one kill without a SIGHUP (M5); a power cut.
 
@@ -321,6 +321,19 @@ a new daemon could have served before it was held; the second file of an `end` h
 
 The scripts changed once more after the fourth review. With them M5 passed again. M6 passed by the rules of that day; by today's it is a FAIL,
 because the `close` of `flood` came back 76 s after the gap: tests kept the CPUs busy, and the table says that both VMs waited 287 s for one. The way back was played twice: after a `begin` that was stopped on purpose, as above, and with a rescue in M1.
+
+**K2, the same day, in four short trials, not the proof** (3, 8, 8 and 8 kills instead of 40; `r52` was stopped by hand, `r53` killed too early for some writers). The last, `r54`, with 2 of the 20 kills asked for a kind:
+
+| Kind | Verdict | Seen |
+|---|---|---|
+| K2 | PASS | 8 kills, one restart each; longest gap 40.9 s; every call accounted for on both sides |
+| `fsync` | PASS | 16 calls without an answer, sent again with the same XID; every one succeeded |
+| `O_EXCL` | **FAIL** | 17 calls, 1 carried out, 2 by half: "File exists" for the program's own file |
+| `mkdir` | PASS | 8 calls, 3 carried out: "File exists" 3 times |
+| `rm` | PASS | 5 calls, 1 carried out: "No such file" once |
+| `mv` | NOT SHOWN | 5 calls, none carried out; nor in the trials before. One more writer has done `mv` since |
+
+Nothing acknowledged was lost and nothing was made twice. Each start took about 4 s more than the one before, so 40 kills would not fit under the 120 s here; on the real pair a start took 4.9 s after a longer history.
 
 **Seen in the jail:** each start leaves a whole workspace behind, because `remove_old_workspaces` is off: ten starts made 88 MB of 8 MB of data. The
 quota of 6 GiB has room for that.

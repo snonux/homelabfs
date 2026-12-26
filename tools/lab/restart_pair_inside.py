@@ -11,7 +11,7 @@ from restart_pair_wire import KINDS
 
 KILLS, WANT = 40, 20           # so many kills; so many must have come while a kind was being written
 SLACK_S = 2                    # by so much later than SIGKILL the connection may end
-WRITERS = {'sync': 2, 'excl': 3, 'mkdir': 2, 'rm': 3, 'mv': 2}  # restart-pair-rocky.py: INSIDE
+WRITERS = {'sync': 2, 'excl': 2, 'mkdir': 2, 'rm': 3, 'mv': 3}  # restart-pair-rocky.py: INSIDE
 MAKES = {'sync': ('fsync',), 'excl': ('excl',), 'mkdir': ('mkdir',), 'rm': ('excl', 'rm'), 'mv': ('mv',)}
 # What the spec allows a repeated call to answer, and what the program then sees (docs/design/Restart-after-kill.md).
 ANSWERS = {'fsync': {'0': None}, 'excl': {'0': None}, 'mkdir': {'0': None, '17': 'EEXIST'},

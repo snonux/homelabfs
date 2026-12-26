@@ -62,7 +62,7 @@ KINDS = {
     'flood': (32768, False, 0.1, 512, 1 << 20),      # M6, M8: a backlog of dirty pages, 16 MiB
     'names': (0, False, 0.02, 0, 100000),            # M3: O_EXCL, O_CREAT and mkdir in turn
 }
-INSIDE = {'sync': 2, 'excl': 3, 'mkdir': 2, 'rm': 3, 'mv': 2}  # K2: so many writers of each kind at every kill
+INSIDE = {'sync': 2, 'excl': 2, 'mkdir': 2, 'rm': 3, 'mv': 3}  # K2: so many writers of each kind at every kill
 SIZE = 512    # K2: a record of "sync"
 OPS = 400     # K2: a writer that sees no kill ends after so many: each start reads all that was ever done
 FINISH_S, CALL_S = 300, 120
