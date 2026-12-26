@@ -33,6 +33,15 @@ H3 and `d18b174d`, `071ac91f`, `4401f37c`, `c442c4b6`, `014ca424`; not vk5's own
 failed the volume. **That is V2's own case, and the cure is seen for real:** at `77b04cfe` this was `RESULT PASS watch`; now the watcher writes `"serving":false`, gives no heartbeat, and the driver
 stops the daemon and says so. The cured watcher also wrote the history's use (`"history_operations":985`): A4's open half. Nothing after `watch` was seen on real systems at this head.
 
+**`8a78939a`: the launch guard's list. Met; the verdict carries over.** Only a test, `quickset.py` and two docs changed since `d7c69cc6`; nothing in `cmd/`, `tools/lab/` or the program's sources. A rehearsal
+with F3 that passes on `d7c69cc6` therefore meets Z1 for `8a78939a`. Z2 is the full suite on `8a78939a` itself. The day is planned and built from `8a78939a`.
+All three lines are rightly no launch of a fence target: `PLAYED` is only printed (`canary_rehearse.py:564`); the second is the `if` before a refusal; the third runs in Rocky, by `systemctl`, which no FreeBSD guest has.
+
+- **G1, before the guard is switched on (slice 5c):** `aClient` is a bare word. `otherVM` must have `vm start rocky;` in its line; `aClient` has no such rule. Tried: the open path `shutdown -r now` in
+  hfs-test0, relabelled `aClient`, passes every test, and with the guard on nobody would ask for it again, for that asks only for `open`. The cure: `aClient` wants `systemctl` in its line. (`onlyText` has the same hole, older than this commit.)
+- **G2, small:** "the script refuses a lab host" is not true of the names `hfs-test0` to `hfs-test2`, the fence targets themselves, nor of a bare `rocky`: `guards()` lets them in. A guest stops there all the same, for FreeBSD has no
+  `systemd-detect-virt`, and the lab's Rocky by its k3s. The cure: the names in `guards()`, after the freeze.
+
 **R2, small:** the second try of `load` writes over the first one's output, to which the line "the sheet tries again (FILE)" points, and `summary.json` has one `PASS`. The run's own `driver.log` and
 journal keep the stop. **U1:** what a boot makes anew under another name (a pod's `veth`) would still end a good canary on f3 as "not as before": too strict, never too mild.
 
