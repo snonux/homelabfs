@@ -210,9 +210,12 @@ PS_GONE_S=10
 # The small shell: beside the ps the loop that writes the time, and the ps
 # with the question's fifo open as 3. /bin/date and /bin/sleep by their
 # paths: it is the life of a real process, not a time of the run.
+# The loop ends 5 s after the last moment of `timeout -k`: a shell that is
+# killed before it hands the answer over (the mv) would else leave a
+# question that is under way for good. A ps that lives on holds the fifo.
 # One line, for those who take the PS_ lines out of this file.
 # shellcheck disable=SC2016 # the small shell expands them
-PS_ONE='k=$1 f=$2 s=$3; shift 3; exec </dev/null >/dev/null 2>&1; (while [ -e "$f" ] && [ ! -s "$f.rc" ]; do /bin/date +%s >"$k.beat"; /bin/sleep 1; done) & ([ ! -p "$k.life" ] || exec 3<>"$k.life"; timeout -k 2 "$s" ps "$@" >"$f" 2>/dev/null; echo $? >"$f.new"; mv "$f.new" "$f.rc") & wait $!'
+PS_ONE='k=$1 f=$2 s=$3; shift 3; exec </dev/null >/dev/null 2>&1; (i=$((s + 7)); while [ "$i" -gt 0 ] && [ -e "$f" ] && [ ! -s "$f.rc" ]; do i=$((i - 1)); /bin/date +%s >"$k.beat"; /bin/sleep 1; done) & ([ ! -p "$k.life" ] || exec 3<>"$k.life"; timeout -k 2 "$s" ps "$@" >"$f" 2>/dev/null; echo $? >"$f.new"; mv "$f.new" "$f.rc") & wait $!'
 ps() {
 	if ! ps_dir; then
 		timeout "$PS_SAY_S" ps "$@"
