@@ -2,6 +2,7 @@ package origintxn
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -150,4 +151,52 @@ func TestReviewMixedArchiveOtherListedStream(t *testing.T) {
 	if _, err := Recover(in); !errors.Is(err, ErrContradiction) {
 		t.Fatalf("different stream at same range: %v", err)
 	}
+}
+
+// A second sealed end of the same stream must not hide a conflict in
+// the first end at one of the archived positions.
+func TestReviewMixedArchiveContradictoryEnds(t *testing.T) {
+	w := mixedWorld(t)
+	v := mixedView(t, w)
+	r, in := mixedRecover(t, w)
+	for _, s := range v.Streams {
+		if len(s.Frames) < 5 || s.Stream.Origin != v.Authority.Sequencer.Node {
+			continue
+		}
+		s.Frames = s.Frames[:5]
+		one, two := reviewArchivePair(t, v, s)
+		in.Checkpoint = reviewArchiveCapture(t, v, r, one.ref, two.ref)
+		in.Archives = map[record.ArtifactRef][]byte{one.ref.Artifact: one.data, two.ref.Artifact: two.data}
+		if _, err := Recover(in); err != nil {
+			t.Fatal(err)
+		}
+		for i := range in.Witnesses {
+			d := &in.Witnesses[i].Disk
+			for j, e := range d.Ends {
+				if e.Stream != s.Stream {
+					continue
+				}
+				d.Ends = append(d.Ends, e)
+				d.Ends[j].Frames = maps.Clone(e.Frames)
+				f, err := record.DecodeNormal(s.Frames[1])
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.Payload = record.OriginSeal{Segment: id(89), First: 1, Last: 1, Bytes: 1, SHA256: record.Hash{1}}
+				raw, err := record.EncodeNormal(f)
+				if err != nil {
+					t.Fatal(err)
+				}
+				d.Ends[j].Frames[2], err = record.NormalReference(raw)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := Recover(in); err == nil {
+					t.Fatal("the last sealed end hid a different archived frame at sequence two")
+				}
+				return
+			}
+		}
+	}
+	t.Fatal("no suitable sequencer stream")
 }
