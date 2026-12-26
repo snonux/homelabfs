@@ -80,9 +80,16 @@ f3_now() {
 }
 
 # daemon_read: the daemon's PID and its lifetime's number into D_PID and D_LIFE.
+# ALIVE unknown (a ps gave no answer, as while the watcher asks it) is read again.
 daemon_read() {
+	local t0
+	t0=$(date +%s)
 	D_PID='' D_LIFE=''
-	rd daemon-status '^HEARTBEAT ' serve status --name "$CVOL" || return 1
+	while :; do
+		rd daemon-status '^HEARTBEAT ' serve status --name "$CVOL" || return 1
+		grep -q '^ALIVE unknown' "$RD" && [ $(($(date +%s) - t0)) -lt "$STATUS_S" ] || break
+		sleep 2
+	done
 	D_PID=$(sed -n 's/^ALIVE yes PID \([0-9][0-9]*\)$/\1/p' "$RD")
 	D_LIFE=$(sed -n 's/^LIFETIME life-\([0-9][0-9]*\) MODE run$/\1/p' "$RD")
 	[[ $D_PID =~ ^[0-9]+$ && $D_LIFE =~ ^[0-9]+$ ]] || { RD_WHY="no live daemon in mode run ($RD)"; return 1; }
