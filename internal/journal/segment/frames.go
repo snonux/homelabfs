@@ -43,19 +43,11 @@ func VerifyFrames(ctx context.Context, stream Stream, frames [][]byte) ([]Entry,
 			}
 			segments[p.Segment] = true
 		}
-		if err = consume(stream, &summary, &state, r, raw, previous); err != nil {
-			return nil, err
-		}
-		var ref record.FrameRef
-		if summary.Seal != nil {
-			ref = *cloneReference(summary.Seal)
-		} else {
-			ref, err = record.ReferenceTo(r, raw)
-		}
+		ref, err := consume(stream, &summary, &state, r, raw, previous)
 		if err != nil {
 			return nil, err
 		}
-		entries = append(entries, Entry{Bytes: append([]byte(nil), raw...), Record: r, Reference: ref})
+		entries = append(entries, Entry{Bytes: append([]byte(nil), raw...), Record: r, Reference: *cloneReference(&ref)})
 	}
 	if summary.Seal == nil {
 		return nil, corrupt("archived prefix must end on SEAL")

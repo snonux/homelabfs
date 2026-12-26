@@ -95,7 +95,7 @@ func (r *Result) SuspendRestart(ctx context.Context, source *segment.Reader, max
 // Reopen reconstructs a NEW store from the actual immutable protected catalog,
 // verifying all payload bytes, APPLIED and complete original journal first.
 // It never formats, replays, applies an effect or substitutes a saved RAM map.
-func (r *BarrieredRestart) Reopen(ctx context.Context, data, journal, progress storage.Filesystem, source *segment.Reader, authorizer Authorizer) (Result, error) {
+func (r *BarrieredRestart) Reopen(ctx context.Context, data, journal, progress storage.Filesystem, source EntrySource, authorizer Authorizer) (Result, error) {
 	if r == nil {
 		return Result{}, fsapi.Permission
 	}

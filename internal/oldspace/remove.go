@@ -76,7 +76,7 @@ func (r *removal) workspace(ctx context.Context, root vfs.Place, volume, id stri
 	if err := r.check(ctx, top, 0); err != nil {
 		return err
 	}
-	if err := begin(ctx, top); err != nil {
+	if r.gone.Begun, err = begin(ctx, top); err != nil {
 		return err
 	}
 	if err := r.tree(ctx, top, sign); err != nil {
@@ -96,11 +96,12 @@ func (r *removal) workspace(ctx context.Context, root vfs.Place, volume, id stri
 
 // begin says durably that the removal of top begins, in one step: the marker becomes Removing.
 // ZFS at its quota refuses a rename and allows what frees, so then the empty directory sign goes
-// instead. If something is in it no start made that, and Rmdir refuses.
-func begin(ctx context.Context, top vfs.Place) error {
+// instead. If something is in it no start made that, and Rmdir refuses. begun is true from that
+// step on, also when its sync did not come to its end: top says then that its removal began.
+func begin(ctx context.Context, top vfs.Place) (begun bool, err error) {
 	page, err := entries(ctx, top)
 	if err != nil {
-		return err
+		return false, err
 	}
 	name, signed := "", false
 	for _, e := range page {
@@ -120,9 +121,9 @@ func begin(ctx context.Context, top vfs.Place) error {
 		}
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
-	return top.Sync(ctx)
+	return true, top.Sync(ctx)
 }
 
 func (r *removal) objects(ctx context.Context, top vfs.Place) error {

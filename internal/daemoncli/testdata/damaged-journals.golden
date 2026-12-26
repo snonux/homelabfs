@@ -1,0 +1,1927 @@
+nfs-serve with the key: whole
+  serves
+  log level=INFO msg="removed a workspace of an earlier start" volume=ID workspace=ID marker=STOPPED files=84 bytes=N
+  log level=INFO msg="removed a workspace of an earlier start" volume=ID workspace=ID marker=STOPPED files=84 bytes=N
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+nfs-serve with the key: last frame one byte short
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235 of 140729; the last frame of the journal is not whole, and no start cuts it: keep the volume and follow docs/NFS-guest-path.md, "Half a frame at the end of the journal"
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235 of 140729"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140729 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: last frame cut in its payload
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235 of 140385; the last frame of the journal is not whole, and no start cuts it: keep the volume and follow docs/NFS-guest-path.md, "Half a frame at the end of the journal"
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235 of 140385"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140385 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: last frame cut in its header
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235 of 140335; the last frame of the journal is not whole, and no start cuts it: keep the volume and follow docs/NFS-guest-path.md, "Half a frame at the end of the journal"
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235 of 140335"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140335 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: last frame gone
+  serves
+  log level=INFO msg="removed a workspace of an earlier start" volume=ID workspace=ID marker=STOPPED files=84 bytes=N
+  log level=INFO msg="removed a workspace of an earlier start" volume=ID workspace=ID marker=STOPPED files=84 bytes=N
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140235 bytes, as before
+    LAST
+    workspace: WORKSPACE(0) data(5) journal(3) progress(0)
+nfs-serve with the key: zeros after the end
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140730: journal format 2: magic
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140730: journal format 2: magic"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 144826 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: text after the end
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140730 of 140741; the last frame of the journal is not whole, and no start cuts it: keep the volume and follow docs/NFS-guest-path.md, "Half a frame at the end of the journal"
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140730 of 140741"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140741 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: last frame twice
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: noncontiguous sequence
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal stream corruption: noncontiguous sequence"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 141225 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: another OPEN at the end
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: noncontiguous sequence
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal stream corruption: noncontiguous sequence"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 141013 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: open segment is empty
+  serves
+  log level=ERROR msg="the journal has lost its end: a workspace of an earlier start knows more, and may have the only copy of acknowledged files. It stays; copy it out of the volume before anything else" volume=ID workspace=ID error="the journal does not have all that this workspace knows: object ID"
+  log level=ERROR msg="the journal has lost its end: a workspace of an earlier start knows more, and may have the only copy of acknowledged files. It stays; copy it out of the volume before anything else" volume=ID workspace=ID error="the journal does not have all that this workspace knows: object ID"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: WORKSPACE(0) data(5) journal(3) progress(0)
+nfs-serve with the key: open segment is a part of its OPEN
+  serves
+  log level=ERROR msg="the journal has lost its end: a workspace of an earlier start knows more, and may have the only copy of acknowledged files. It stays; copy it out of the volume before anything else" volume=ID workspace=ID error="the journal does not have all that this workspace knows: object ID"
+  log level=ERROR msg="the journal has lost its end: a workspace of an earlier start knows more, and may have the only copy of acknowledged files. It stays; copy it out of the volume before anything else" volume=ID workspace=ID error="the journal does not have all that this workspace knows: object ID"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: WORKSPACE(0) data(5) journal(3) progress(0)
+nfs-serve with the key: open segment is a long part of its OPEN
+  serves
+  log level=ERROR msg="the journal has lost its end: a workspace of an earlier start knows more, and may have the only copy of acknowledged files. It stays; copy it out of the volume before anything else" volume=ID workspace=ID error="the journal does not have all that this workspace knows: object ID"
+  log level=ERROR msg="the journal has lost its end: a workspace of an earlier start knows more, and may have the only copy of acknowledged files. It stays; copy it out of the volume before anything else" volume=ID workspace=ID error="the journal does not have all that this workspace knows: object ID"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: WORKSPACE(0) data(5) journal(3) progress(0)
+nfs-serve with the key: open segment is gone
+  serves
+  log level=ERROR msg="the journal has lost its end: a workspace of an earlier start knows more, and may have the only copy of acknowledged files. It stays; copy it out of the volume before anything else" volume=ID workspace=ID error="the journal does not have all that this workspace knows: object ID"
+  log level=ERROR msg="the journal has lost its end: a workspace of an earlier start knows more, and may have the only copy of acknowledged files. It stays; copy it out of the volume before anything else" volume=ID workspace=ID error="the journal does not have all that this workspace knows: object ID"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: WORKSPACE(0) data(5) journal(3) progress(0)
+nfs-serve with the key: last SEAL is not published
+  serves
+  log level=ERROR msg="the journal has lost its end: a workspace of an earlier start knows more, and may have the only copy of acknowledged files. It stays; copy it out of the volume before anything else" volume=ID workspace=ID error="the journal does not have all that this workspace knows: object ID"
+  log level=ERROR msg="the journal has lost its end: a workspace of an earlier start knows more, and may have the only copy of acknowledged files. It stays; copy it out of the volume before anything else" volume=ID workspace=ID error="the journal does not have all that this workspace knows: object ID"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, new
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: WORKSPACE(0) data(5) journal(3) progress(0)
+nfs-serve with the key: bit in the first frame
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000001-00000000000000000151.hfj at 0: journal format 2: CRC32C
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000001-00000000000000000151.hfj at 0: journal format 2: CRC32C"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: bit in a payload
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000001-00000000000000000151.hfj at 2558: journal format 2: CRC32C
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000001-00000000000000000151.hfj at 2558: journal format 2: CRC32C"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: bit in a sequence
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000152-00000000000000000188.hfj at 34074: journal format 2: CRC32C
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000152-00000000000000000188.hfj at 34074: journal format 2: CRC32C"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: bit in a sum
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000152-00000000000000000188.hfj at 248918: journal format 2: CRC32C
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000152-00000000000000000188.hfj at 248918: journal format 2: CRC32C"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: bit in a SEAL
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000152-00000000000000000188.hfj at 249147: journal format 2: CRC32C
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000152-00000000000000000188.hfj at 249147: journal format 2: CRC32C"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: bit in the magic
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000152-00000000000000000188.hfj at 33579: journal format 2: magic
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000152-00000000000000000188.hfj at 33579: journal format 2: magic"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: bit in a length
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000152-00000000000000000188.hfj at 33579: journal format 2: frame lengths
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000152-00000000000000000188.hfj at 33579: journal format 2: frame lengths"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: bit in the last frame
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235: journal format 2: CRC32C
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235: journal format 2: CRC32C"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: bit under a mended sum
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000001-00000000000000000151.hfj at 2558: journal format 2: semantic invariant: record.ObjectEdit
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000001-00000000000000000151.hfj at 2558: journal format 2: semantic invariant: record.ObjectEdit"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: bit in the last frame under a mended sum
+  serves
+  log level=INFO msg="removed a workspace of an earlier start" volume=ID workspace=ID marker=STOPPED files=84 bytes=N
+  log level=INFO msg="removed a workspace of an earlier start" volume=ID workspace=ID marker=STOPPED files=84 bytes=N
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+nfs-serve with the key: bit in the header under a mended sum
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: frame history differs from stream
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal stream corruption: frame history differs from stream"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: two frames changed places
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: noncontiguous sequence
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal stream corruption: noncontiguous sequence"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: two frames changed places in a closed one
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: noncontiguous sequence
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal stream corruption: noncontiguous sequence"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: a frame is missing
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: noncontiguous sequence
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal stream corruption: noncontiguous sequence"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140235 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: segments changed places
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: OPEN/predecessor mismatch
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal stream corruption: OPEN/predecessor mismatch"
+    00000000000000000001-00000000000000000151.hfj 249375 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 1033794 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: first segment is gone
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: segment gap/overlap at 00000000000000000152-00000000000000000188.hfj
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal stream corruption: segment gap/overlap at 00000000000000000152-00000000000000000188.hfj"
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: second segment is gone
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: segment gap/overlap at 00000000000000000189-open.hfj
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal stream corruption: segment gap/overlap at 00000000000000000189-open.hfj"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: all segments are gone
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: INVALID
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: the journal's root is gone
+  refused: lstat BASE/volume/source: no such file or directory
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+nfs-serve with the key: closed segment is short
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: closed/interior truncation or interrupted OPEN in segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000001-00000000000000000151.hfj
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal stream corruption: closed/interior truncation or interrupted OPEN in segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000001-00000000000000000151.hfj"
+    00000000000000000001-00000000000000000151.hfj 1033787 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: bytes after a SEAL
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: bytes after SEAL
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal stream corruption: bytes after SEAL"
+    00000000000000000001-00000000000000000151.hfj 1033795 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: a frame after a SEAL
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: bytes after SEAL
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal stream corruption: bytes after SEAL"
+    00000000000000000001-00000000000000000151.hfj 1067090 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: closed segment under an open name
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: interior open segment
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal stream corruption: interior open segment"
+    00000000000000000001-open.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: open segment under a closed name
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: closed filename/seal mismatch
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal stream corruption: closed filename/seal mismatch"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-00000000000000099999.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: last frame of another volume
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: frame history differs from stream
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal stream corruption: frame history differs from stream"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: last frame of another epoch
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: frame history differs from stream
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal stream corruption: frame history differs from stream"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: inner frame of another generation
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: frame history differs from stream
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal stream corruption: frame history differs from stream"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: OPEN with the identity of the first segment
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: reused segment identity
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal stream corruption: reused segment identity"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: OPEN after another SEAL
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: OPEN/predecessor mismatch
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal stream corruption: OPEN/predecessor mismatch"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: a file that is no segment
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: journal stream corruption: invalid segment filename notes.txt
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal stream corruption: invalid segment filename notes.txt"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    notes.txt 1 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: a segment that is a link
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: discover journal: fstatat 00000000000000000152-00000000000000000188.hfj: invalid argument
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="discover journal: fstatat 00000000000000000152-00000000000000000188.hfj: invalid argument"
+    aside 249375 bytes, new
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: a segment with two names
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: journal entry 00000000000000000152-00000000000000000188.hfj: journal segment limit
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal entry 00000000000000000152-00000000000000000188.hfj: journal segment limit"
+    aside 249375 bytes, new
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: too many frames
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: NO_SPACE
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: too many bytes
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: NO_SPACE
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: too many frames, and a torn end
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235 of 140729; the last frame of the journal is not whole, and no start cuts it: keep the volume and follow docs/NFS-guest-path.md, "Half a frame at the end of the journal"
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235 of 140729"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140729 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: too many bytes, and a bit in the last frame
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235: journal format 2: CRC32C
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235: journal format 2: CRC32C"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: less journal than there is
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: journal entry 00000000000000000001-00000000000000000151.hfj: journal segment limit
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal entry 00000000000000000001-00000000000000000151.hfj: journal segment limit"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key: fewer segments than there are
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: journal segment limit
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal segment limit"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key, no room: whole
+  refused: not enough free space for a start: BASE/volume has 1048576 bytes free and a start needs up to 2748416 for a new workspace, so 1699840 more: raise the quota or free space in the pool, and start again; nothing was changed, and all acknowledged data is in the journal. If there is no more space to get: the number is a bound, and a start often takes less. nfs-serve with --start-with-less-space tries it once, to copy the data out or to remove files. It may run out of space in the middle; then the acknowledged data is still in the journal, but the part of a workspace that it leaves in BASE/volume/workspaces takes space too. If an older build filled this volume and still opens it: files that were cut count here by the largest size they had, as ZFS keeps them without compression, so this build can ask for more. Then more space helps, or the flag, or going on with the older build. With remove_old_workspaces 1 workspaces of earlier starts were removed before that, and nothing else, and the start waited 11s for space. It can still come: start again in a minute. It does not come while a snapshot holds what was removed, or while the workspaces that stay need it, which the log names
+  log level=INFO msg="removed a workspace of an earlier start" volume=ID workspace=ID marker=STOPPED files=84 bytes=N
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+nfs-serve with the key, no room: last frame one byte short
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235 of 140729; the last frame of the journal is not whole, and no start cuts it: keep the volume and follow docs/NFS-guest-path.md, "Half a frame at the end of the journal"
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235 of 140729"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140729 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key, no room: last frame cut in its payload
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235 of 140385; the last frame of the journal is not whole, and no start cuts it: keep the volume and follow docs/NFS-guest-path.md, "Half a frame at the end of the journal"
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235 of 140385"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140385 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key, no room: last frame cut in its header
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235 of 140335; the last frame of the journal is not whole, and no start cuts it: keep the volume and follow docs/NFS-guest-path.md, "Half a frame at the end of the journal"
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235 of 140335"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140335 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key, no room: last frame gone
+  refused: not enough free space for a start: BASE/volume has 1048576 bytes free and a start needs up to 2747904 for a new workspace, so 1699328 more: raise the quota or free space in the pool, and start again; nothing was changed, and all acknowledged data is in the journal. If there is no more space to get: the number is a bound, and a start often takes less. nfs-serve with --start-with-less-space tries it once, to copy the data out or to remove files. It may run out of space in the middle; then the acknowledged data is still in the journal, but the part of a workspace that it leaves in BASE/volume/workspaces takes space too. If an older build filled this volume and still opens it: files that were cut count here by the largest size they had, as ZFS keeps them without compression, so this build can ask for more. Then more space helps, or the flag, or going on with the older build. With remove_old_workspaces 1 workspaces of earlier starts were removed before that, and nothing else, and the start waited 11s for space. It can still come: start again in a minute. It does not come while a snapshot holds what was removed, or while the workspaces that stay need it, which the log names
+  log level=INFO msg="removed a workspace of an earlier start" volume=ID workspace=ID marker=STOPPED files=84 bytes=N
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140235 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+nfs-serve with the key, no room: zeros after the end
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140730: journal format 2: magic
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140730: journal format 2: magic"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 144826 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key, no room: text after the end
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140730 of 140741; the last frame of the journal is not whole, and no start cuts it: keep the volume and follow docs/NFS-guest-path.md, "Half a frame at the end of the journal"
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140730 of 140741"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140741 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key, no room: last frame twice
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: noncontiguous sequence
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal stream corruption: noncontiguous sequence"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 141225 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key, no room: another OPEN at the end
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: noncontiguous sequence
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal stream corruption: noncontiguous sequence"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 141013 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key, no room: open segment is empty
+  refused: not enough free space for a start: BASE/volume has 1048576 bytes free and a start needs up to 2527232 for a new workspace, so 1478656 more: raise the quota or free space in the pool, and start again; nothing was changed, and all acknowledged data is in the journal. If there is no more space to get: the number is a bound, and a start often takes less. nfs-serve with --start-with-less-space tries it once, to copy the data out or to remove files. It may run out of space in the middle; then the acknowledged data is still in the journal, but the part of a workspace that it leaves in BASE/volume/workspaces takes space too. If an older build filled this volume and still opens it: files that were cut count here by the largest size they had, as ZFS keeps them without compression, so this build can ask for more. Then more space helps, or the flag, or going on with the older build. With remove_old_workspaces 0 workspaces of earlier starts were removed before that, and nothing else, and the start waited 11s for space. It can still come: start again in a minute. It does not come while a snapshot holds what was removed, or while the workspaces that stay need it, which the log names
+  log level=ERROR msg="the journal has lost its end: a workspace of an earlier start knows more, and may have the only copy of acknowledged files. It stays; copy it out of the volume before anything else" volume=ID workspace=ID error="the journal does not have all that this workspace knows: object ID"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+nfs-serve with the key, no room: open segment is a part of its OPEN
+  refused: not enough free space for a start: BASE/volume has 1048576 bytes free and a start needs up to 2527232 for a new workspace, so 1478656 more: raise the quota or free space in the pool, and start again; nothing was changed, and all acknowledged data is in the journal. If there is no more space to get: the number is a bound, and a start often takes less. nfs-serve with --start-with-less-space tries it once, to copy the data out or to remove files. It may run out of space in the middle; then the acknowledged data is still in the journal, but the part of a workspace that it leaves in BASE/volume/workspaces takes space too. If an older build filled this volume and still opens it: files that were cut count here by the largest size they had, as ZFS keeps them without compression, so this build can ask for more. Then more space helps, or the flag, or going on with the older build. With remove_old_workspaces 0 workspaces of earlier starts were removed before that, and nothing else, and the start waited 11s for space. It can still come: start again in a minute. It does not come while a snapshot holds what was removed, or while the workspaces that stay need it, which the log names
+  log level=ERROR msg="the journal has lost its end: a workspace of an earlier start knows more, and may have the only copy of acknowledged files. It stays; copy it out of the volume before anything else" volume=ID workspace=ID error="the journal does not have all that this workspace knows: object ID"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+nfs-serve with the key, no room: open segment is a long part of its OPEN
+  refused: not enough free space for a start: BASE/volume has 1048576 bytes free and a start needs up to 2527232 for a new workspace, so 1478656 more: raise the quota or free space in the pool, and start again; nothing was changed, and all acknowledged data is in the journal. If there is no more space to get: the number is a bound, and a start often takes less. nfs-serve with --start-with-less-space tries it once, to copy the data out or to remove files. It may run out of space in the middle; then the acknowledged data is still in the journal, but the part of a workspace that it leaves in BASE/volume/workspaces takes space too. If an older build filled this volume and still opens it: files that were cut count here by the largest size they had, as ZFS keeps them without compression, so this build can ask for more. Then more space helps, or the flag, or going on with the older build. With remove_old_workspaces 0 workspaces of earlier starts were removed before that, and nothing else, and the start waited 11s for space. It can still come: start again in a minute. It does not come while a snapshot holds what was removed, or while the workspaces that stay need it, which the log names
+  log level=ERROR msg="the journal has lost its end: a workspace of an earlier start knows more, and may have the only copy of acknowledged files. It stays; copy it out of the volume before anything else" volume=ID workspace=ID error="the journal does not have all that this workspace knows: object ID"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+nfs-serve with the key, no room: open segment is gone
+  refused: not enough free space for a start: BASE/volume has 1048576 bytes free and a start needs up to 2527232 for a new workspace, so 1478656 more: raise the quota or free space in the pool, and start again; nothing was changed, and all acknowledged data is in the journal. If there is no more space to get: the number is a bound, and a start often takes less. nfs-serve with --start-with-less-space tries it once, to copy the data out or to remove files. It may run out of space in the middle; then the acknowledged data is still in the journal, but the part of a workspace that it leaves in BASE/volume/workspaces takes space too. If an older build filled this volume and still opens it: files that were cut count here by the largest size they had, as ZFS keeps them without compression, so this build can ask for more. Then more space helps, or the flag, or going on with the older build. With remove_old_workspaces 0 workspaces of earlier starts were removed before that, and nothing else, and the start waited 11s for space. It can still come: start again in a minute. It does not come while a snapshot holds what was removed, or while the workspaces that stay need it, which the log names
+  log level=ERROR msg="the journal has lost its end: a workspace of an earlier start knows more, and may have the only copy of acknowledged files. It stays; copy it out of the volume before anything else" volume=ID workspace=ID error="the journal does not have all that this workspace knows: object ID"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+nfs-serve with the key, no room: last SEAL is not published
+  refused: not enough free space for a start: BASE/volume has 1048576 bytes free and a start needs up to 2527232 for a new workspace, so 1478656 more: raise the quota or free space in the pool, and start again; nothing was changed, and all acknowledged data is in the journal. If there is no more space to get: the number is a bound, and a start often takes less. nfs-serve with --start-with-less-space tries it once, to copy the data out or to remove files. It may run out of space in the middle; then the acknowledged data is still in the journal, but the part of a workspace that it leaves in BASE/volume/workspaces takes space too. If an older build filled this volume and still opens it: files that were cut count here by the largest size they had, as ZFS keeps them without compression, so this build can ask for more. Then more space helps, or the flag, or going on with the older build. With remove_old_workspaces 0 workspaces of earlier starts were removed before that, and nothing else, and the start waited 11s for space. It can still come: start again in a minute. It does not come while a snapshot holds what was removed, or while the workspaces that stay need it, which the log names
+  log level=ERROR msg="the journal has lost its end: a workspace of an earlier start knows more, and may have the only copy of acknowledged files. It stays; copy it out of the volume before anything else" volume=ID workspace=ID error="the journal does not have all that this workspace knows: object ID"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, new
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+nfs-serve with the key, no room: too many frames
+  refused: not enough free space for a start: BASE/volume has 1048576 bytes free and a start needs up to 2748416 for a new workspace, so 1699840 more: raise the quota or free space in the pool, and start again; nothing was changed, and all acknowledged data is in the journal. If there is no more space to get: the number is a bound, and a start often takes less. nfs-serve with --start-with-less-space tries it once, to copy the data out or to remove files. It may run out of space in the middle; then the acknowledged data is still in the journal, but the part of a workspace that it leaves in BASE/volume/workspaces takes space too. If an older build filled this volume and still opens it: files that were cut count here by the largest size they had, as ZFS keeps them without compression, so this build can ask for more. Then more space helps, or the flag, or going on with the older build. With remove_old_workspaces 1 workspaces of earlier starts were removed before that, and nothing else, and the start waited 11s for space. It can still come: start again in a minute. It does not come while a snapshot holds what was removed, or while the workspaces that stay need it, which the log names
+  log level=INFO msg="removed a workspace of an earlier start" volume=ID workspace=ID marker=STOPPED files=84 bytes=N
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+nfs-serve with the key, no room: too many bytes
+  refused: not enough free space for a start: BASE/volume has 1048576 bytes free and a start needs up to 2748416 for a new workspace, so 1699840 more: raise the quota or free space in the pool, and start again; nothing was changed, and all acknowledged data is in the journal. If there is no more space to get: the number is a bound, and a start often takes less. nfs-serve with --start-with-less-space tries it once, to copy the data out or to remove files. It may run out of space in the middle; then the acknowledged data is still in the journal, but the part of a workspace that it leaves in BASE/volume/workspaces takes space too. If an older build filled this volume and still opens it: files that were cut count here by the largest size they had, as ZFS keeps them without compression, so this build can ask for more. Then more space helps, or the flag, or going on with the older build. With remove_old_workspaces 1 workspaces of earlier starts were removed before that, and nothing else, and the start waited 11s for space. It can still come: start again in a minute. It does not come while a snapshot holds what was removed, or while the workspaces that stay need it, which the log names
+  log level=INFO msg="removed a workspace of an earlier start" volume=ID workspace=ID marker=STOPPED files=84 bytes=N
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+nfs-serve with the key, no room: too many frames, and a torn end
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235 of 140729; the last frame of the journal is not whole, and no start cuts it: keep the volume and follow docs/NFS-guest-path.md, "Half a frame at the end of the journal"
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235 of 140729"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140729 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key, no room: too many bytes, and a bit in the last frame
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235: journal format 2: CRC32C
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235: journal format 2: CRC32C"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key, no room: less journal than there is
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: journal entry 00000000000000000001-00000000000000000151.hfj: journal segment limit
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal entry 00000000000000000001-00000000000000000151.hfj: journal segment limit"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with the key, no room: fewer segments than there are
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: journal segment limit
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal segment limit"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: whole
+  serves
+  log level=INFO msg="a workspace of an earlier start would go with remove_old_workspaces" volume=ID workspace=ID
+  log level=INFO msg="a workspace of an earlier start would go with remove_old_workspaces" volume=ID workspace=ID
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+nfs-serve: last frame one byte short
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235 of 140729; the last frame of the journal is not whole, and no start cuts it: keep the volume and follow docs/NFS-guest-path.md, "Half a frame at the end of the journal"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140729 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: last frame cut in its payload
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235 of 140385; the last frame of the journal is not whole, and no start cuts it: keep the volume and follow docs/NFS-guest-path.md, "Half a frame at the end of the journal"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140385 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: last frame cut in its header
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235 of 140335; the last frame of the journal is not whole, and no start cuts it: keep the volume and follow docs/NFS-guest-path.md, "Half a frame at the end of the journal"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140335 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: last frame gone
+  serves
+  log level=INFO msg="a workspace of an earlier start would go with remove_old_workspaces" volume=ID workspace=ID
+  log level=INFO msg="a workspace of an earlier start would go with remove_old_workspaces" volume=ID workspace=ID
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140235 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: WORKSPACE(0) data(5) journal(3) progress(0)
+nfs-serve: zeros after the end
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140730: journal format 2: magic
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 144826 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: text after the end
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140730 of 140741; the last frame of the journal is not whole, and no start cuts it: keep the volume and follow docs/NFS-guest-path.md, "Half a frame at the end of the journal"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140741 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: last frame twice
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: noncontiguous sequence
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 141225 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: another OPEN at the end
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: noncontiguous sequence
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 141013 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: open segment is empty
+  serves
+  log level=INFO msg="a workspace of an earlier start would go with remove_old_workspaces" volume=ID workspace=ID
+  log level=INFO msg="a workspace of an earlier start would go with remove_old_workspaces" volume=ID workspace=ID
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: WORKSPACE(0) data(5) journal(3) progress(0)
+nfs-serve: open segment is a part of its OPEN
+  serves
+  log level=INFO msg="a workspace of an earlier start would go with remove_old_workspaces" volume=ID workspace=ID
+  log level=INFO msg="a workspace of an earlier start would go with remove_old_workspaces" volume=ID workspace=ID
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: WORKSPACE(0) data(5) journal(3) progress(0)
+nfs-serve: open segment is a long part of its OPEN
+  serves
+  log level=INFO msg="a workspace of an earlier start would go with remove_old_workspaces" volume=ID workspace=ID
+  log level=INFO msg="a workspace of an earlier start would go with remove_old_workspaces" volume=ID workspace=ID
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: WORKSPACE(0) data(5) journal(3) progress(0)
+nfs-serve: open segment is gone
+  serves
+  log level=INFO msg="a workspace of an earlier start would go with remove_old_workspaces" volume=ID workspace=ID
+  log level=INFO msg="a workspace of an earlier start would go with remove_old_workspaces" volume=ID workspace=ID
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: WORKSPACE(0) data(5) journal(3) progress(0)
+nfs-serve: last SEAL is not published
+  serves
+  log level=INFO msg="a workspace of an earlier start would go with remove_old_workspaces" volume=ID workspace=ID
+  log level=INFO msg="a workspace of an earlier start would go with remove_old_workspaces" volume=ID workspace=ID
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, new
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: WORKSPACE(0) data(5) journal(3) progress(0)
+nfs-serve: bit in the first frame
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000001-00000000000000000151.hfj at 0: journal format 2: CRC32C
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: bit in a payload
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000001-00000000000000000151.hfj at 2558: journal format 2: CRC32C
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: bit in a sequence
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000152-00000000000000000188.hfj at 34074: journal format 2: CRC32C
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: bit in a sum
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000152-00000000000000000188.hfj at 248918: journal format 2: CRC32C
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: bit in a SEAL
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000152-00000000000000000188.hfj at 249147: journal format 2: CRC32C
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: bit in the magic
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000152-00000000000000000188.hfj at 33579: journal format 2: magic
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: bit in a length
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000152-00000000000000000188.hfj at 33579: journal format 2: frame lengths
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: bit in the last frame
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235: journal format 2: CRC32C
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: bit under a mended sum
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000001-00000000000000000151.hfj at 2558: journal format 2: semantic invariant: record.ObjectEdit
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: bit in the last frame under a mended sum
+  serves
+  log level=INFO msg="a workspace of an earlier start would go with remove_old_workspaces" volume=ID workspace=ID
+  log level=INFO msg="a workspace of an earlier start would go with remove_old_workspaces" volume=ID workspace=ID
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+nfs-serve: bit in the header under a mended sum
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: frame history differs from stream
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: two frames changed places
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: noncontiguous sequence
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: two frames changed places in a closed one
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: noncontiguous sequence
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: a frame is missing
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: noncontiguous sequence
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140235 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: segments changed places
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: OPEN/predecessor mismatch
+    00000000000000000001-00000000000000000151.hfj 249375 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 1033794 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: first segment is gone
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: segment gap/overlap at 00000000000000000152-00000000000000000188.hfj
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: second segment is gone
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: segment gap/overlap at 00000000000000000189-open.hfj
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: all segments are gone
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: INVALID
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: the journal's root is gone
+  refused: lstat BASE/volume/source: no such file or directory
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+nfs-serve: closed segment is short
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: closed/interior truncation or interrupted OPEN in segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000001-00000000000000000151.hfj
+    00000000000000000001-00000000000000000151.hfj 1033787 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: bytes after a SEAL
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: bytes after SEAL
+    00000000000000000001-00000000000000000151.hfj 1033795 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: a frame after a SEAL
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: bytes after SEAL
+    00000000000000000001-00000000000000000151.hfj 1067090 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: closed segment under an open name
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: interior open segment
+    00000000000000000001-open.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: open segment under a closed name
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: closed filename/seal mismatch
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-00000000000000099999.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: last frame of another volume
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: frame history differs from stream
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: last frame of another epoch
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: frame history differs from stream
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: inner frame of another generation
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: frame history differs from stream
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: OPEN with the identity of the first segment
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: reused segment identity
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: OPEN after another SEAL
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: OPEN/predecessor mismatch
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: a file that is no segment
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: journal stream corruption: invalid segment filename notes.txt
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    notes.txt 1 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: a segment that is a link
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: discover journal: fstatat 00000000000000000152-00000000000000000188.hfj: invalid argument
+    aside 249375 bytes, new
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: a segment with two names
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: journal entry 00000000000000000152-00000000000000000188.hfj: journal segment limit
+    aside 249375 bytes, new
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: too many frames
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: NO_SPACE
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: too many bytes
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: NO_SPACE
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: too many frames, and a torn end
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235 of 140729; the last frame of the journal is not whole, and no start cuts it: keep the volume and follow docs/NFS-guest-path.md, "Half a frame at the end of the journal"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140729 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: too many bytes, and a bit in the last frame
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235: journal format 2: CRC32C
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: less journal than there is
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: journal entry 00000000000000000001-00000000000000000151.hfj: journal segment limit
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve: fewer segments than there are
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: journal segment limit
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    LAST
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: STOPPED(0) data(5) journal(3) progress(0)
+    workspace: data(0) journal(0) progress(0)
+nfs-serve with trim: whole
+  serves
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: last frame one byte short
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235 of 140729; the last frame of the journal is not whole, and no start cuts it: keep the volume and follow docs/NFS-guest-path.md, "Half a frame at the end of the journal"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140729 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: last frame cut in its payload
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235 of 140385; the last frame of the journal is not whole, and no start cuts it: keep the volume and follow docs/NFS-guest-path.md, "Half a frame at the end of the journal"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140385 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: last frame cut in its header
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235 of 140335; the last frame of the journal is not whole, and no start cuts it: keep the volume and follow docs/NFS-guest-path.md, "Half a frame at the end of the journal"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140335 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: last frame gone
+  serves
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140235 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: zeros after the end
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140730: journal format 2: magic
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 144826 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: text after the end
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140730 of 140741; the last frame of the journal is not whole, and no start cuts it: keep the volume and follow docs/NFS-guest-path.md, "Half a frame at the end of the journal"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140741 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: last frame twice
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: noncontiguous sequence
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 141225 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: another OPEN at the end
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: noncontiguous sequence
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 141013 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: open segment is empty
+  serves
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: open segment is a part of its OPEN
+  serves
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: open segment is a long part of its OPEN
+  serves
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: open segment is gone
+  serves
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: last SEAL is not published
+  serves
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, new
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: bit in the first frame
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000001-00000000000000000151.hfj at 0: journal format 2: CRC32C
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: bit in a payload
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000001-00000000000000000151.hfj at 2558: journal format 2: CRC32C
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: bit in a sequence
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000152-00000000000000000188.hfj at 34074: journal format 2: CRC32C
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: bit in a sum
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000152-00000000000000000188.hfj at 248918: journal format 2: CRC32C
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: bit in a SEAL
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000152-00000000000000000188.hfj at 249147: journal format 2: CRC32C
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: bit in the magic
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000152-00000000000000000188.hfj at 33579: journal format 2: magic
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: bit in a length
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000152-00000000000000000188.hfj at 33579: journal format 2: frame lengths
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: bit in the last frame
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235: journal format 2: CRC32C
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: bit under a mended sum
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000001-00000000000000000151.hfj at 2558: journal format 2: semantic invariant: record.ObjectEdit
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: bit in the last frame under a mended sum
+  serves
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: bit in the header under a mended sum
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: frame history differs from stream
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: two frames changed places
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: noncontiguous sequence
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: two frames changed places in a closed one
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: noncontiguous sequence
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: a frame is missing
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: noncontiguous sequence
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140235 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: segments changed places
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: OPEN/predecessor mismatch
+    00000000000000000001-00000000000000000151.hfj 249375 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 1033794 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: first segment is gone
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: segment gap/overlap at 00000000000000000152-00000000000000000188.hfj
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: second segment is gone
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: segment gap/overlap at 00000000000000000189-open.hfj
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: all segments are gone
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: INVALID
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: the journal's root is gone
+  refused: lstat BASE/volume/source: no such file or directory
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: closed segment is short
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: closed/interior truncation or interrupted OPEN in segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000001-00000000000000000151.hfj
+    00000000000000000001-00000000000000000151.hfj 1033787 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: bytes after a SEAL
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: bytes after SEAL
+    00000000000000000001-00000000000000000151.hfj 1033795 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: a frame after a SEAL
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: bytes after SEAL
+    00000000000000000001-00000000000000000151.hfj 1067090 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: closed segment under an open name
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: interior open segment
+    00000000000000000001-open.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: open segment under a closed name
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: closed filename/seal mismatch
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-00000000000000099999.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: last frame of another volume
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: frame history differs from stream
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: last frame of another epoch
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: frame history differs from stream
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: inner frame of another generation
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: frame history differs from stream
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: OPEN with the identity of the first segment
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: reused segment identity
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: OPEN after another SEAL
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: OPEN/predecessor mismatch
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: a file that is no segment
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: journal stream corruption: invalid segment filename notes.txt
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    notes.txt 1 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: a segment that is a link
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: discover journal: fstatat 00000000000000000152-00000000000000000188.hfj: invalid argument
+    aside 249375 bytes, new
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: a segment with two names
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: journal entry 00000000000000000152-00000000000000000188.hfj: journal segment limit
+    aside 249375 bytes, new
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: too many frames
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: NO_SPACE
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: too many bytes
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: NO_SPACE
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: too many frames, and a torn end
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235 of 140729; the last frame of the journal is not whole, and no start cuts it: keep the volume and follow docs/NFS-guest-path.md, "Half a frame at the end of the journal"
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140729 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: too many bytes, and a bit in the last frame
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000189-open.hfj at 140235: journal format 2: CRC32C
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: less journal than there is
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: journal entry 00000000000000000001-00000000000000000151.hfj: journal segment limit
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve with trim: fewer segments than there are
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: journal segment limit
+    00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
+    00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
+    00000000000000000189-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: whole
+  serves
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: last frame one byte short
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000224-open.hfj at 140235 of 140729; the last frame of the journal is not whole, and no start cuts it: keep the volume and follow docs/NFS-guest-path.md, "Half a frame at the end of the journal"
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140729 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: last frame cut in its payload
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000224-open.hfj at 140235 of 140385; the last frame of the journal is not whole, and no start cuts it: keep the volume and follow docs/NFS-guest-path.md, "Half a frame at the end of the journal"
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140385 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: last frame cut in its header
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000224-open.hfj at 140235 of 140335; the last frame of the journal is not whole, and no start cuts it: keep the volume and follow docs/NFS-guest-path.md, "Half a frame at the end of the journal"
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140335 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: last frame gone
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: storage: kept store not reused: checkpoint 22 names frame 241, not a selected frame of this journal (131 frames after 109)
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140235 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: zeros after the end
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000224-open.hfj at 140730: journal format 2: magic
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 144826 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: text after the end
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000224-open.hfj at 140730 of 140741; the last frame of the journal is not whole, and no start cuts it: keep the volume and follow docs/NFS-guest-path.md, "Half a frame at the end of the journal"
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140741 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: last frame twice
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: noncontiguous sequence
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 141225 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: another OPEN at the end
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: noncontiguous sequence
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 141013 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: open segment is empty
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: storage: kept store not reused: checkpoint 22 names frame 241, not a selected frame of this journal (114 frames after 109)
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: open segment is a part of its OPEN
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: storage: kept store not reused: checkpoint 22 names frame 241, not a selected frame of this journal (114 frames after 109)
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: open segment is a long part of its OPEN
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: storage: kept store not reused: checkpoint 22 names frame 241, not a selected frame of this journal (114 frames after 109)
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: open segment is gone
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: storage: kept store not reused: checkpoint 22 names frame 241, not a selected frame of this journal (114 frames after 109)
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: last SEAL is not published
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: storage: kept store not reused: checkpoint 22 names frame 241, not a selected frame of this journal (114 frames after 109)
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, new
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: bit in the first frame
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000110-00000000000000000149.hfj at 0: journal format 2: CRC32C
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: bit in a payload
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000110-00000000000000000149.hfj at 35340: journal format 2: CRC32C
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: bit in a sequence
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000150-00000000000000000186.hfj at 34074: journal format 2: CRC32C
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: bit in a sum
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000150-00000000000000000186.hfj at 248918: journal format 2: CRC32C
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: bit in a SEAL
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000150-00000000000000000186.hfj at 249147: journal format 2: CRC32C
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: bit in the magic
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000150-00000000000000000186.hfj at 33579: journal format 2: magic
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: bit in a length
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000150-00000000000000000186.hfj at 33579: journal format 2: frame lengths
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: bit in the last frame
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000224-open.hfj at 140235: journal format 2: CRC32C
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: bit under a mended sum
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: SEAL hash/count/identity
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: bit in the last frame under a mended sum
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: storage: kept store not reused: checkpoint 22 names a different frame at sequence 241
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: bit in the header under a mended sum
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: frame history differs from stream
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: two frames changed places
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: noncontiguous sequence
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: two frames changed places in a closed one
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: noncontiguous sequence
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: a frame is missing
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: noncontiguous sequence
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140235 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: segments changed places
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: OPEN/predecessor mismatch
+    00000000000000000110-00000000000000000149.hfj 249375 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 251136 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: first segment is gone
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: storage: kept store not reused: the journal starts at 150, after neither the floor 109 nor the next floor 109 of the kept checkpoint: stale index
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: second segment is gone
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: segment gap/overlap at 00000000000000000187-00000000000000000223.hfj
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: all segments are gone
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: storage: kept store not reused: the journal starts at 0, after neither the floor 109 nor the next floor 109 of the kept checkpoint: stale index
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: the journal's root is gone
+  refused: lstat BASE/volume/source: no such file or directory
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: closed segment is short
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: closed/interior truncation or interrupted OPEN in segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000110-00000000000000000149.hfj
+    00000000000000000110-00000000000000000149.hfj 251129 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: bytes after a SEAL
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: bytes after SEAL
+    00000000000000000110-00000000000000000149.hfj 251137 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: a frame after a SEAL
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: bytes after SEAL
+    00000000000000000110-00000000000000000149.hfj 284432 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: closed segment under an open name
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: interior open segment
+    00000000000000000110-open.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: open segment under a closed name
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: closed filename/seal mismatch
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-00000000000000099999.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: last frame of another volume
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: frame history differs from stream
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: last frame of another epoch
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: frame history differs from stream
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: inner frame of another generation
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: frame history differs from stream
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: OPEN with the identity of the first segment
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: reused segment identity
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: OPEN after another SEAL
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: OPEN/predecessor mismatch
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: a file that is no segment
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal stream corruption: invalid segment filename notes.txt
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    notes.txt 1 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: a segment that is a link
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: discover journal: fstatat 00000000000000000150-00000000000000000186.hfj: invalid argument
+    aside 249375 bytes, new
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: a segment with two names
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal entry 00000000000000000150-00000000000000000186.hfj: journal segment limit
+    aside 249375 bytes, new
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: too many frames
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: NO_SPACE
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: too many bytes
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: NO_SPACE
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: too many frames, and a torn end
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: incomplete journal tail segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000224-open.hfj at 140235 of 140729; the last frame of the journal is not whole, and no start cuts it: keep the volume and follow docs/NFS-guest-path.md, "Half a frame at the end of the journal"
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140729 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: too many bytes, and a bit in the last frame
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: segments/ID/ID/ID/e00000000000000000001/owner/00000000000000000224-open.hfj at 140235: journal format 2: CRC32C
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: less journal than there is
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal entry 00000000000000000110-00000000000000000149.hfj: journal segment limit
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)
+nfs-serve after a trim: fewer segments than there are
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal segment limit
+    00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
+    00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
+    00000000000000000187-00000000000000000223.hfj 249375 bytes, as before
+    00000000000000000224-open.hfj 140730 bytes, as before
+    REUSE
+    workspace: data(5) journal(3) progress(0)

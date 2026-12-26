@@ -2,9 +2,7 @@ package fsservice
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"sync/atomic"
 
@@ -320,26 +318,12 @@ func (l *JournalLook) HasObject(allocation fsapi.UUID) bool { return l.objects[a
 // first frame, or does not read cleanly to its end, is an error.
 func ReadJournal(ctx context.Context, c Config) (l JournalLook, err error) {
 	first := fsapi.Position{Volume: c.Stream.Volume, Generation: c.Stream.Generation, Configuration: c.Stream.Configuration, Epoch: c.Stream.Epoch, Sequence: 1}
-	r, err := segment.OpenReader(ctx, c.Source, c.Stream, c.Segment.Recovery, first)
-	if err != nil {
-		return l, err
-	}
-	defer func() { err = errors.Join(err, r.Close()) }()
 	l.operations, l.objects = map[fsapi.UUID]bool{}, map[fsapi.UUID]bool{}
 	ever := map[fsapi.ObjectID]bool{c.Storage.Root: true} // a removed one keeps its directory, and so counts
 	l.objects[c.Storage.Root.Allocation] = true
 	var use payloadUse
 	var index indexUse
-	for {
-		e, err := r.Next(ctx)
-		if errors.Is(err, io.EOF) {
-			l.InPlace, l.Index, l.PayloadNow, l.PayloadPeak, l.Objects = index.small, index.disk(l.Frames), use.now, use.peak, int64(len(ever))
-			l.StartDisk = startSlack + startDisk(l.Index, l.Objects, use.peak)
-			return l, nil
-		}
-		if err != nil {
-			return l, err
-		}
+	err = segment.ReadVerified(ctx, c.Source, c.Stream, c.Segment.Recovery, first, func(e segment.Entry) error {
 		l.Frames++
 		index.see(e.Record.Payload)
 		use.see(e.Record.Payload)
@@ -349,7 +333,14 @@ func ReadJournal(ctx context.Context, c Config) (l JournalLook, err error) {
 				ever[o.Object], l.objects[o.Object.Allocation] = true, true
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		return JournalLook{}, err // what it gathered counts only for a whole journal
 	}
+	l.InPlace, l.Index, l.PayloadNow, l.PayloadPeak, l.Objects = index.small, index.disk(l.Frames), use.now, use.peak, int64(len(ever))
+	l.StartDisk = startSlack + startDisk(l.Index, l.Objects, use.peak)
+	return l, nil
 }
 
 // RemoveBound is what the reserve holds for the remove of one name.

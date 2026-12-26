@@ -104,21 +104,23 @@ func (o *oldWorkspaces) sweep(ctx context.Context, pause oldspace.Pause) error {
 }
 
 // remove removes these workspaces, but for each that knows more than the journal, and says how
-// many stay and how many bytes their files had. An error means that ctx ended it.
+// many stay and how many bytes their files had. An error means that ctx ended it, and is errCut
+// if that left a workspace of which a part is gone.
 func (o *oldWorkspaces) remove(ctx context.Context, old []oldspace.Workspace, pause oldspace.Pause) (stay, bytes uint64, err error) {
 	for _, w := range old {
+		begun := w.State == oldspace.Removing
 		if err := o.compare(ctx, w); err != nil {
 			stay++
 			if ctx.Err() != nil {
-				return stay, bytes, ctx.Err()
+				return stay, bytes, cutBy(ctx, begun)
 			}
 			o.sayAhead(w.ID, err)
 			continue
 		}
 		gone, err := oldspace.Remove(ctx, o.fs, o.c.VolumeID, w.ID, pause)
 		bytes += gone.Bytes
-		if ctx.Err() != nil {
-			return stay, bytes, ctx.Err()
+		if err != nil && ctx.Err() != nil {
+			return stay, bytes, cutBy(ctx, begun || gone.Begun)
 		}
 		if err != nil {
 			stay++
@@ -129,6 +131,21 @@ func (o *oldWorkspaces) remove(ctx context.Context, old []oldspace.Workspace, pa
 		slog.Default().Info("removed a workspace of an earlier start", "volume", o.c.VolumeID, "workspace", w.ID, "marker", w.State, "files", gone.Files, "bytes", gone.Bytes)
 	}
 	return stay, bytes, nil
+}
+
+// errCut says that a removal had begun and did not end. Its workspace is free for the next start as
+// long as it has its marker, which goes last; an empty directory without one stays, or nothing is left.
+var errCut = errors.New("a removal that had begun was cut")
+
+// saysCut is true at each place where the time can end a removal that had begun.
+const saysCut = "The time ended a removal that had begun. The next start goes on with what still has its marker; an empty directory without one stays."
+
+// cutBy is the error of ctx, which ended a removal that had begun or did not let one begin.
+func cutBy(ctx context.Context, begun bool) error {
+	if begun {
+		return errors.Join(errCut, ctx.Err())
+	}
+	return ctx.Err()
 }
 
 // errAhead says that a workspace knows what the journal does not have.
@@ -193,12 +210,13 @@ func startRoom(ctx context.Context, c Config, fc fsservice.Config, o *oldWorkspa
 	}
 	ask := c
 	ask.tightStart = false
-	err := checkStartRoom(ctx, ask, fc)
+	need := needOnce(o)
+	err := checkStartRoom(ctx, ask, fc, need)
 	if o != nil && errors.Is(err, errStartRoom) {
 		err = o.makeRoom(ctx, err)
 	}
 	if c.tightStart && errors.Is(err, errStartRoom) {
-		return checkStartRoom(ctx, c, fc)
+		return checkStartRoom(ctx, c, fc, need)
 	}
 	return err
 }
@@ -233,24 +251,25 @@ func (o *oldWorkspaces) makeRoom(ctx context.Context, refused error) error {
 		return err
 	}
 	// remove ends early only with the time, or because the daemon is told to stop.
-	_, gone, _ := o.remove(limited, p.Free, noRest)
+	_, gone, cut := o.remove(limited, p.Free, noRest)
 	until := end
 	if enough := before+gone >= uint64(o.journal.StartDisk); len(p.Killed) > 0 && !enough {
 		until = begin.Add(freedWait * 7 / 10)
 	}
 	room, err := o.waitRoom(ctx, until)
 	if err == nil && !room && until.Before(end) {
-		_, _, _ = o.remove(limited, p.Killed, noRest)
+		_, _, late := o.remove(limited, p.Killed, noRest)
+		cut = errors.Join(cut, late)
 		room, err = o.waitRoom(ctx, end)
 	}
 	if err != nil || room {
 		return err
 	}
-	cut := ""
-	if limited.Err() != nil && ctx.Err() == nil {
-		cut = " The time ended a removal that had begun; the next start goes on with it."
+	goesOn := ""
+	if errors.Is(cut, errCut) && ctx.Err() == nil {
+		goesOn = " " + saysCut
 	}
-	return fmt.Errorf("%w. With remove_old_workspaces %d workspaces of earlier starts were removed before that, and nothing else, and the start waited %v for space.%s It can still come: start again in a minute. It does not come while a snapshot holds what was removed, or while the workspaces that stay need it, which the log names", refused, o.removed.Load(), roomNow().Sub(begin).Round(time.Second), cut)
+	return fmt.Errorf("%w. With remove_old_workspaces %d workspaces of earlier starts were removed before that, and nothing else, and the start waited %v for space.%s It can still come: start again in a minute. It does not come while a snapshot holds what was removed, or while the workspaces that stay need it, which the log names", refused, o.removed.Load(), roomNow().Sub(begin).Round(time.Second), goesOn)
 }
 
 // waitRoom asks until the time is over whether there is room for the start.

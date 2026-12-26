@@ -78,13 +78,13 @@ func (s *Service) Reuse() ReuseStatus {
 	return s.reuse
 }
 
-func (s *Service) replayOrReuse(ctx context.Context, reader *segment.Reader, ac apply.Config) (apply.Result, error) {
+func (s *Service) replayOrReuse(ctx context.Context, held *heldJournal, ac apply.Config) (apply.Result, error) {
 	w := s.config.Workspace
 	s.mu.Lock()
 	s.reuse.Enabled = s.config.Storage.Reuse
 	s.mu.Unlock()
 	if !s.config.Storage.Reuse {
-		return apply.Replay(ctx, w.Data, w.Journal, w.Progress, reader, s.selection, ac)
+		return apply.Replay(ctx, w.Data, w.Journal, w.Progress, held, s.selection, ac)
 	}
 	defer s.logStart()
 	kept, err := holdsStore(ctx, w.Data)
@@ -92,9 +92,9 @@ func (s *Service) replayOrReuse(ctx context.Context, reader *segment.Reader, ac 
 		return apply.Result{}, err
 	}
 	if !kept {
-		return apply.Replay(ctx, w.Data, w.Journal, w.Progress, reader, s.selection, ac)
+		return apply.Replay(ctx, w.Data, w.Journal, w.Progress, held, s.selection, ac)
 	}
-	result, err := apply.Recover(ctx, w.Data, w.Journal, w.Progress, reader, s.selection, ac)
+	result, err := apply.Recover(ctx, w.Data, w.Journal, w.Progress, held, s.selection, ac)
 	if err == nil {
 		u := result.Store.RedoUnverified()
 		s.mu.Lock()
@@ -127,14 +127,14 @@ func (s *Service) replayOrReuse(ctx context.Context, reader *segment.Reader, ac 
 	if err := s.syncSuffix(ctx, index.Checkpoint{}); err != nil {
 		return apply.Result{}, err
 	}
-	full, rerr := s.reader(ctx)
-	if rerr != nil {
-		return apply.Result{}, rerr
+	// What was held is let go: after J0 the journal is read from the disk again.
+	*held = heldJournal{}
+	if err := s.readHeld(ctx, held, func(segment.Entry) error { return nil }); err != nil {
+		return apply.Result{}, err
 	}
-	defer func() { _ = full.Close() }()
 	s.config.Workspace = fresh
 	ac.Workspace = fresh.ID
-	return apply.Replay(ctx, fresh.Data, fresh.Journal, fresh.Progress, full, s.selection, ac)
+	return apply.Replay(ctx, fresh.Data, fresh.Journal, fresh.Progress, held, s.selection, ac)
 }
 
 // holdsStore reports whether a workspace data root holds a store (its

@@ -28,7 +28,7 @@ func (r *Result) Advance(ctx context.Context, source *segment.Reader, selection 
 	return r.advance(ctx, source, selection)
 }
 
-func (r *Result) advance(ctx context.Context, source entryReader, selection Selection) (err error) {
+func (r *Result) advance(ctx context.Context, source EntrySource, selection Selection) (err error) {
 	if r.blocked || r.Store == nil || len(r.selection.Effects) == 0 || source == nil {
 		r.blocked = true
 		return fsapi.Unavailable

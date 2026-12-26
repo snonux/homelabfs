@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"slices"
 
@@ -41,7 +40,8 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	if err := s.startAnchor(ctx); err != nil {
 		return nil, err
 	}
-	if err := s.discover(ctx); err != nil {
+	held, err := s.discover(ctx)
+	if err != nil {
 		return nil, err
 	}
 	if err := s.removeTorn(ctx); err != nil {
@@ -58,10 +58,6 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	if err := s.check(ctx); err != nil {
 		return nil, err
 	}
-	reader, err := s.reader(ctx)
-	if err != nil {
-		return nil, err
-	}
 	ac := c.Apply
 	ac.Storage = c.Storage
 	if ac.Storage.Logf == nil {
@@ -70,16 +66,12 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	ac.Workspace = c.Workspace.ID
 	ac.Authorizer = s.authorizer()
 	if restartApplied == nil {
-		s.applied, err = s.replayOrReuse(ctx, reader, ac)
+		s.applied, err = s.replayOrReuse(ctx, held, ac)
 	} else {
-		s.applied, err = restartApplied.Reopen(ctx, c.Workspace.Data, c.Workspace.Journal, c.Workspace.Progress, reader, ac.Authorizer)
+		s.applied, err = restartApplied.Reopen(ctx, c.Workspace.Data, c.Workspace.Journal, c.Workspace.Progress, held, ac.Authorizer)
 	}
-	closeErr := reader.Close()
 	if err != nil {
 		return nil, err
-	}
-	if closeErr != nil {
-		return nil, closeErr
 	}
 	// Task 7z4: commands plan against the store's running totals. Open
 	// recounts the whole catalog, compares it with the running totals and
@@ -418,88 +410,16 @@ func (s *Service) check(ctx context.Context) error {
 	}
 	return err
 }
+
+// firstFrame is where a complete reading of the journal begins.
+func (s *Service) firstFrame() fsapi.Position {
+	return fsapi.Position{Volume: s.config.Stream.Volume, Generation: s.config.Stream.Generation, Configuration: s.config.Stream.Configuration, Epoch: s.config.Stream.Epoch, Sequence: 1 + s.anchor.Frame.Position.Sequence}
+}
+
 func (s *Service) reader(ctx context.Context) (*segment.Reader, error) {
-	p := fsapi.Position{Volume: s.config.Stream.Volume, Generation: s.config.Stream.Generation, Configuration: s.config.Stream.Configuration, Epoch: s.config.Stream.Epoch, Sequence: 1 + s.anchor.Frame.Position.Sequence}
-	return segment.OpenReader(ctx, s.config.Source, s.config.Stream, s.recovery(), p)
+	return segment.OpenReader(ctx, s.config.Source, s.config.Stream, s.recovery(), s.firstFrame())
 }
-func (s *Service) discover(ctx context.Context) error {
-	r, err := s.reader(ctx)
-	if err != nil {
-		return s.tornHelp(err)
-	}
-	defer func() { _ = r.Close() }()
-	selected := apply.Selection{Proof: []byte("disposable-local-validation-v1"), Anchor: s.anchor}
-	type release struct {
-		object fsapi.ObjectID
-		ref    record.FrameRef
-	}
-	var releases []release
-	frames := 0
-	var total int64
-	for {
-		e, err := r.Next(ctx)
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return err
-		}
-		frames++
-		total += int64(len(e.Bytes))
-		s.prepared.see(e)
-		s.disk.see(e.Record.Payload)
-		if frames > s.config.Apply.MaxFrames || total > s.config.Apply.MaxBytes {
-			return fsapi.NoSpace
-		}
-		s.ids[e.Record.Header.Operation] = true
-		if r, ok := s.reserved[e.Record.Header.Operation]; ok {
-			r.journaled = true
-			s.reserved[e.Record.Header.Operation] = r
-		}
-		selected.Through = e.Reference
-		switch p := e.Record.Payload.(type) {
-		case record.VolumeInit:
-			s.allocations[p.Root] = true
-			selected.Effects = append(selected.Effects, e.Reference)
-		case record.Mutation:
-			for _, o := range p.Redo.Objects {
-				if o.ExpectedRevision == 0 {
-					s.allocations[o.Object] = true
-				}
-			}
-		case record.Prepared:
-			for _, o := range p.Operation.Redo.Objects {
-				if o.ExpectedRevision == 0 {
-					s.allocations[o.Object] = true
-				}
-			}
-		case record.HandleRelease:
-			releases = append(releases, release{p.Object, e.Reference})
-			selected.Effects = append(selected.Effects, e.Reference)
-		case record.Commit, record.HandlePin, record.Reclaim:
-			selected.Effects = append(selected.Effects, e.Reference)
-		}
-	}
-	if len(selected.Effects) == 0 {
-		return fsapi.Invalid
-	}
-	s.observedSource = selected.Through.Position
-	if s.config.Validation != nil {
-		s.selection = selected
-	} else {
-		s.selection = cloneSelection(s.config.Selection)
-	}
-	effects := make(map[record.FrameRef]bool, len(s.selection.Effects))
-	for _, ref := range s.selection.Effects {
-		effects[ref] = true
-	}
-	for _, r := range releases {
-		if effects[r.ref] {
-			s.releases[r.object] = append(s.releases[r.object], r.ref)
-		}
-	}
-	return nil
-}
+
 func (s *Service) protect(ctx context.Context, id fsapi.UUID, payloads ...any) error {
 	var later []any
 	for _, p := range payloads {

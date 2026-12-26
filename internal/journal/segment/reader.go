@@ -51,14 +51,54 @@ func OpenReader(ctx context.Context, backend Backend, stream Stream, options Rec
 	if err != nil {
 		return nil, err
 	}
+	if err = r.holds(first, options); err != nil {
+		return nil, err
+	}
+	return &Reader{fs: backend, recovery: r, first: first.Sequence, previous: cloneReference(options.PreviousSeal)}, nil
+}
+
+// holds requires that a reading may begin at first.
+func (r Recovery) holds(first record.Position, options RecoveryOptions) error {
 	start := uint64(1)
 	if options.PreviousSeal != nil {
 		start = options.PreviousSeal.Position.Sequence + 1
 	}
 	if first.Sequence < start || first.Sequence > r.Next {
-		return nil, fmt.Errorf("reader position outside retained stream")
+		return fmt.Errorf("reader position outside retained stream")
 	}
-	return &Reader{fs: backend, recovery: r, first: first.Sequence, previous: cloneReference(options.PreviousSeal)}, nil
+	return nil
+}
+
+// ReadVerified is OpenReader, Next to the end and Close in one reading of the
+// disk (task 6m5). It verifies the complete retained suffix as Recover does, with
+// the same repair and publication and the same errors, and visits the frames at or
+// after first with the very bytes that it verified.
+//
+// A visit comes before the rest of the stream is verified. So what visits gathered
+// counts only when ReadVerified has returned nil, and a visit must change nothing
+// outside the memory of its caller. A visit that fails is the last one, and its
+// error is returned only if the stream itself has none: with OpenReader the stream
+// is verified before the first frame is looked at.
+func ReadVerified(ctx context.Context, backend Backend, stream Stream, options RecoveryOptions, first record.Position, visit func(Entry) error) error {
+	if first.Sequence == 0 || first != stream.position(first.Sequence) {
+		return fmt.Errorf("invalid reader position")
+	}
+	var refused error
+	r, _, err := recoverStream(ctx, backend, stream, options, func(e Entry) {
+		if refused == nil && e.Record.Header.Sequence >= first.Sequence {
+			refused = visit(e)
+		}
+	})
+	if err != nil {
+		return err
+	}
+	if err = r.holds(first, options); err != nil {
+		return err
+	}
+	if refused != nil {
+		return refused
+	}
+	return ctx.Err()
 }
 
 // Next returns exact stored bytes and a stream-aware reference, or io.EOF.
@@ -131,15 +171,7 @@ func (r *Reader) next(ctx context.Context) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
-	if err := consume(r.recovery.Stream, &r.summary, &r.state, frame, data, r.previous); err != nil {
-		return Entry{}, err
-	}
-	var ref record.FrameRef
-	if r.summary.Seal != nil {
-		ref = *r.summary.Seal
-	} else {
-		ref, err = record.ReferenceTo(frame, data)
-	}
+	ref, err := consume(r.recovery.Stream, &r.summary, &r.state, frame, data, r.previous)
 	if err != nil {
 		return Entry{}, err
 	}

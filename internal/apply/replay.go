@@ -148,8 +148,10 @@ type sealAt struct {
 // APPLIED published by an earlier suspended workspace must belong to this
 // history) and writes nothing there. Preserve all old workspaces and source
 // history until a separate checkpoint/retention protocol permits reclamation.
-// source must be an OpenReader with its fixed files retained for this call.
-func Replay(ctx context.Context, data, journal, progress storage.Filesystem, source *segment.Reader, selection Selection, config Config) (Result, error) {
+// source must be an OpenReader with its fixed files retained for this call, or
+// hand on, in order, the frames that one segment.ReadVerified gave and that stayed
+// in memory since.
+func Replay(ctx context.Context, data, journal, progress storage.Filesystem, source EntrySource, selection Selection, config Config) (Result, error) {
 	maxFrames := config.MaxFrames
 	if maxFrames == 0 {
 		maxFrames = 4096
@@ -238,11 +240,12 @@ func Replay(ctx context.Context, data, journal, progress storage.Filesystem, sou
 	return result, nil
 }
 
-type entryReader interface {
+// EntrySource gives the verified frames of a stream one by one, then io.EOF.
+type EntrySource interface {
 	Next(context.Context) (segment.Entry, error)
 }
 
-func readHistory(ctx context.Context, r entryReader, selection Selection, c Config) (history, error) {
+func readHistory(ctx context.Context, r EntrySource, selection Selection, c Config) (history, error) {
 	var h history
 	maxFrames, maxBytes := c.MaxFrames, c.MaxBytes
 	if maxFrames == 0 {

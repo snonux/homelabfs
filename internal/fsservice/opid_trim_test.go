@@ -76,7 +76,7 @@ func restartSet(t *testing.T, s *Service) map[fsapi.UUID]bool {
 	if err := p.scanReservations(t.Context()); err != nil {
 		t.Fatalf("a restart refuses the reservations: %v", err)
 	}
-	if err := p.discover(t.Context()); err != nil {
+	if _, err := p.discover(t.Context()); err != nil {
 		t.Fatalf("a restart refuses the journal: %v", err)
 	}
 	return p.ids

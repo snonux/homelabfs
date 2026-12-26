@@ -5,7 +5,8 @@
 > (task v55), plus the vb5 section. **When:** for journal prefix verification,
 > interrupted rotation, unfinished reservation files, when a reservation file
 > may be removed, and the known limits of S4a and S4b.
-> **Sections:** Journal prefix verification (task f55, 2026-12-17);
+> **Sections:** Journal prefix verification (task f55, 2026-12-17), with the readings of
+> a start (task 6m5);
 > Interrupted segment rotation (task b65, 2026-12-18); Unfinished reservation
 > files (task f65, 2026-12-18); Removal of reservation files (task vb5,
 > 2026-12-22: only in the disposable validation profile, once the create is
@@ -129,11 +130,32 @@ it has compared with the applied history: a segment read back must hold
 exactly the frames already applied, or the service blocks.
 
 What still grows with history and has no trim: the verified history kept in
-memory (every frame's bytes, `apply.Result`), the restart time (complete
-verification and replay read the journal twice: once in replay and once to
-rebuild the tail). Since S4a (`m55`) no commit writes a catalog image to
+memory (every frame's bytes, `apply.Result`), the restart time (it
+reads the whole journal some times, see below). Since S4a (`m55`) no commit writes a catalog image to
 progress any more; only a controlled suspend publishes one (see
 [Performance](../../Performance.md)).
+
+### Readings of a start (task 6m5, 2026-12-26)
+
+A start reads the whole journal from the disk this often, and each reading verifies
+every frame, segment and SEAL:
+
+1. **Before anything is made**, with `remove_old_workspaces` or when less than 4 GiB is
+   free: once for both, what an old workspace is still worth and the space the start may
+   take. Nothing is removed before this reading has ended without an error.
+2. **After J0**, the sync of the journal: once, for the choice of the selection and for the
+   replay of the same frames, which stay in memory from the check to the use. Nothing is
+   written to a workspace before this reading has ended without an error.
+3. **The writer**: once, for the place where it goes on.
+4. **The last complete verification before the first serve**: once. It compares every frame
+   with the applied history and pins the hash of each segment for the background check.
+
+Bytes that stay in memory are not checked again; what is read from the disk again is. A
+stream that needs a repair or the publication of a SEAL is read more often: the complete
+verification decides that before a second reading uses the stream. A reused store that is
+refused costs one more reading, after a J0 of the whole journal. `TestStartReadings` counts
+the readings and the hashes, and `TestDamagedJournals` and `TestOneReadingRefusesWhatTwoDid`
+hold the refusals to those of the eleven readings that a start took before.
 
 ## Interrupted segment rotation (task b65, 2026-12-18)
 

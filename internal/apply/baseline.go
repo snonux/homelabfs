@@ -46,7 +46,7 @@ type BaselineAuthorizer interface {
 
 type baselineReader struct {
 	entries []segment.Entry
-	suffix  entryReader
+	suffix  EntrySource
 }
 
 // Capture freezes this successful result at a verified segment SEAL. The caller
