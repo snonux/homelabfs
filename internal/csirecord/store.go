@@ -240,7 +240,7 @@ func (s *Store) Look(ctx context.Context, volume ID) (Claim, error) {
 	}
 	defer done()
 	if cur == nil || !cur.WasComplete() {
-		r, err := s.claims.get(ctx, volume)
+		r, err := ReadClaim(ctx, s.claims, volume)
 		return r.Claim, err
 	}
 	return s.verify(ctx, *cur)
@@ -248,7 +248,7 @@ func (s *Store) Look(ctx context.Context, volume ID) (Claim, error) {
 
 // verify requires the claim to name the stage now or, for a Releasing one, to show its release.
 func (s *Store) verify(ctx context.Context, cur Stage) (Claim, error) {
-	r, err := s.claims.get(ctx, cur.Volume)
+	r, err := ReadClaim(ctx, s.claims, cur.Volume)
 	if err != nil {
 		return r.Claim, err
 	}
@@ -333,7 +333,7 @@ func (s *Store) Stage(ctx context.Context, r StageRequest, installed Authority) 
 // takeClaim drives a Claiming stage, or none yet, to Staged.
 func (s *Store) takeClaim(ctx context.Context, cur *Stage, r StageRequest) (uint64, error) {
 	for range claimAttempts {
-		c, err := s.claims.get(ctx, r.Volume)
+		c, err := ReadClaim(ctx, s.claims, r.Volume)
 		if err != nil {
 			return 0, err
 		}
@@ -347,7 +347,7 @@ func (s *Store) takeClaim(ctx context.Context, cur *Stage, r StageRequest) (uint
 				return cur.Generation, s.put(ctx, *cur)
 			}
 		}
-		if err := c.Claim.takeable(s.owner); err != nil {
+		if err := c.Claim.takeable(s.owner, r.Mode.ReadOnly()); err != nil {
 			// Another holder moved the revision, so no earlier swap of ours can
 			// still commit and the intent has nothing left to protect.
 			if cur != nil && errors.Is(err, ErrClaimHeld) {
@@ -505,7 +505,7 @@ func (s *Store) compare(cur *Stage, r StageRef) error {
 // claim shows the result, whoever made it visible.
 func (s *Store) release(ctx context.Context, cur Stage) error {
 	for range claimAttempts {
-		r, err := s.claims.get(ctx, cur.Volume)
+		r, err := ReadClaim(ctx, s.claims, cur.Volume)
 		if err != nil {
 			return err
 		}
@@ -516,8 +516,8 @@ func (s *Store) release(ctx context.Context, cur Stage) error {
 		}
 		switch {
 		case held:
-			c = c.drop(cur.End)
-		case cur.End == Abandoned && c.takeable(s.owner) == nil && c.Highest < cur.Generation:
+			c = c.endStage(cur)
+		case cur.End == Abandoned && c.takeable(s.owner, cur.ReadOnly) == nil && c.Highest < cur.Generation:
 			// The claim's own swap may still be on its way. Moving the revision
 			// makes it lose; raising Highest retires the generation.
 			c.Highest = cur.Generation

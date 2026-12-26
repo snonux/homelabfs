@@ -27,7 +27,8 @@ func provisionHook(b *csihost.Host) func(*admin.Config) {
 			if created {
 				state = admin.CSIClaimCreated
 			}
-			return admin.CSIClaim{State: state, Worker: claim.Worker, Stage: claim.Stage, Highest: claim.Highest, Unproven: len(claim.Unproven)}, nil
+			worker, stage, unproven, readers := claim.Summary()
+			return admin.CSIClaim{State: state, Worker: worker, Stage: stage, Highest: claim.Highest, Unproven: unproven, Readers: readers}, nil
 		}
 	}
 }

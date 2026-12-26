@@ -13,7 +13,8 @@ import (
 // worker with that many cannot stage the volume again.
 const MaxUnproven = 128
 
-// Claim is the shared RWO claim of one volume. An empty Worker means free.
+// Claim is one volume's claim. Format 2 uses Readers instead of the exclusive
+// fields. In format 1 an empty Worker means free.
 // A holder with Stage zero has nothing staged but still blocks every other
 // worker, because of Unproven. Highest is the largest stage generation that the
 // claim ever named or that was abandoned before the claim named it. It never
@@ -29,6 +30,7 @@ type Claim struct {
 	View     string
 	Boot     ID
 	Unproven []Unproven
+	Readers  []Reader `json:",omitempty"`
 }
 
 // owner is the immutable identity of a claim holder.
@@ -64,19 +66,23 @@ type ClaimStore interface {
 
 // ReadClaim returns the current claim of a volume.
 func ReadClaim(ctx context.Context, store ClaimStore, volume ID) (ClaimRecord, error) {
-	return store.get(ctx, volume)
+	r, err := store.get(ctx, volume)
+	if err == nil && r.Claim.Format != formatOf(store) {
+		return ClaimRecord{}, fmt.Errorf("%w: claim format does not match configured sharing", ErrCorrupt)
+	}
+	return r, err
 }
 
 // ProvisionClaim creates the free claim of a volume, once. It is an admin
 // step: staging never creates a missing key, because a lost key is not proof
 // that nobody holds the volume. An existing claim is coord.ErrConflict.
 func ProvisionClaim(ctx context.Context, store ClaimStore, volume ID) error {
-	return store.swap(ctx, 0, Claim{Format: claimFormat, Cluster: store.clusterID(), Volume: volume, Unproven: []Unproven{}})
+	return store.swap(ctx, 0, Claim{Format: formatOf(store), Cluster: store.clusterID(), Volume: volume, Unproven: []Unproven{}})
 }
 
 func (c Claim) validate() error {
 	bad := func(what string) error { return fmt.Errorf("%w: claim %s: %s", ErrCorrupt, c.Volume, what) }
-	if c.Format != claimFormat || !c.Cluster.Valid() || !c.Volume.Valid() || c.Unproven == nil || len(c.Unproven) > MaxUnproven {
+	if (c.Format != claimFormat && c.Format != readerFormat) || !c.validReaders() || !c.Cluster.Valid() || !c.Volume.Valid() || c.Unproven == nil || len(c.Unproven) > MaxUnproven {
 		return bad("header")
 	}
 	if c.Worker == "" {
@@ -100,6 +106,9 @@ func (c Claim) validate() error {
 // names reports whether the claim holds exactly this stage. A claim with the
 // same holder and generation but another view or boot is a contradiction.
 func (c Claim) names(o owner, s Stage) (bool, error) {
+	if c.Format == readerFormat {
+		return c.readerNames(o, s)
+	}
 	if c.Worker != o.Worker || c.Store != o.Store || c.Stage != s.Generation {
 		return false, nil
 	}
@@ -112,6 +121,18 @@ func (c Claim) names(o owner, s Stage) (bool, error) {
 // swapClaim replaces the claim that was read. It refuses a step that would lower
 // Highest or name a generation that may already have been returned.
 func swapClaim(ctx context.Context, store ClaimStore, old ClaimRecord, next Claim) error {
+	if next.Format != old.Claim.Format {
+		return ErrClaimMismatch
+	}
+	for _, r := range next.Readers {
+		if r.Stage <= old.Claim.Highest && !slices.Contains(old.Claim.Readers, r) {
+			prior := r
+			prior.Unproven = false
+			if !r.Unproven || !slices.Contains(old.Claim.Readers, prior) {
+				return ErrClaimMismatch
+			}
+		}
+	}
 	if next.Highest < old.Claim.Highest || next.Stage != 0 && next.Stage != old.Claim.Stage && next.Stage <= old.Claim.Highest {
 		return fmt.Errorf("%w: stage %d, highest %d after %d", ErrClaimMismatch, next.Stage, next.Highest, old.Claim.Highest)
 	}
@@ -119,7 +140,10 @@ func swapClaim(ctx context.Context, store ClaimStore, old ClaimRecord, next Clai
 }
 
 // takeable returns nil only if this host may put a stage into the claim.
-func (c Claim) takeable(o owner) error {
+func (c Claim) takeable(o owner, readOnly bool) error {
+	if c.Format == readerFormat {
+		return c.admitReader(o, readOnly)
+	}
 	switch {
 	case c.Worker == "":
 		return nil
@@ -137,6 +161,11 @@ func (c Claim) takeable(o owner) error {
 
 // take gives a takeable claim to the stage.
 func (c Claim) take(o owner, s Stage) Claim {
+	if c.Format == readerFormat {
+		c.Readers = append(slices.Clone(c.Readers), Reader{Worker: o.Worker, Store: o.Store, Stage: s.Generation, View: s.View, Boot: s.Boot})
+		c.Highest = s.Generation
+		return c
+	}
 	c.Worker, c.Store = o.Worker, o.Store
 	c.Stage, c.View, c.Boot, c.Highest = s.Generation, s.View, s.Boot, s.Generation
 	return c
@@ -157,6 +186,9 @@ func (c Claim) drop(end End) Claim {
 }
 
 func (c Claim) unproven(stage uint64) bool {
+	if c.Format == readerFormat {
+		return slices.ContainsFunc(c.Readers, func(r Reader) bool { return r.Stage == stage && r.Unproven })
+	}
 	return slices.ContainsFunc(c.Unproven, func(u Unproven) bool { return u.Stage == stage })
 }
 

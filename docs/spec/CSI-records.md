@@ -88,9 +88,17 @@ refused; creating one is a separate setup step.
   readoption accepts it. Later publications are then missing, their `g` can be
   issued again, and `Unstage` does not see them: only the node's `mountinfo`
   check protects those mounts.
-- **Read-only stages** take the claim exactly as a writer does, and the claim does not say
-  which kind holds it. So D7 holds between guests, but only one worker reads at a time.
-  Several readers need a claim format that names each of them.
+- **Read-only stages** take the exclusive claim by default. With
+  [shared readers](CSI-views.md#read-only-views), a claim names a stage only
+  through its own matching reader entry. The stage must be read-only. Compare
+  the worker, store, generation, view and boot even on readoption. Adding or
+  removing a reader preserves every other entry and the generation floor.
+  Abandoning a pending join advances the revision if that join can still land.
+  A lost reply is resolved against the complete list. An unproven end retains
+  its entry and blocks new admissions. No expiry or automatic clearing.
+  In the exclusive table below, for shared claims use membership for “names”,
+  absence below the stage generation as an older copy and absence at or above
+  that generation as a lost right. A format mismatch counts as corrupt.
 
 <a id="lost-claim-answers"></a>
 ## What a complete stage answers when its claim is in doubt (yb5)

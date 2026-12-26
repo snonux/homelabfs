@@ -542,7 +542,14 @@ func mainExport(c Config) [6]string {
 	return [6]string{c.NFSListen, c.NFSClient, c.NodeID, c.VolumeID, c.VolumeDir, c.ControlDir}
 }
 
-func csiExport(f csiFile) [3]string { return [3]string{f.Dir, f.ClusterID, f.Worker} }
+type csiIdentity struct {
+	dir, cluster, worker string
+	sharedReaders        bool
+}
+
+func csiExport(f csiFile) csiIdentity {
+	return csiIdentity{f.Dir, f.ClusterID, f.Worker, f.SharedReaders}
+}
 
 // checkView refuses a view, or a kind of it, that is not the recorded stage's: a daemon does
 // not start with it, so SIGHUP must not stop one that serves. What the supervisor was

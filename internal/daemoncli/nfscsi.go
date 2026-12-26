@@ -56,7 +56,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// csiFile is the file that nfs_csi names. Every field but read_only and guest_vm is
+// csiFile is the file that nfs_csi names. Every field but read_only, shared_readers and guest_vm is
 // required.
 type csiFile struct {
 	FormatVersion int    `json:"format_version"`
@@ -64,7 +64,8 @@ type csiFile struct {
 	Worker        string `json:"worker"`
 	View          string `json:"view"`
 	// ReadOnly makes the view read-only: the front end refuses every mutation.
-	ReadOnly bool `json:"read_only,omitempty"`
+	ReadOnly      bool `json:"read_only,omitempty"`
+	SharedReaders bool `json:"shared_readers,omitempty"`
 	// Dir belongs to this daemon alone: records/, stop and the lock on it.
 	Dir string `json:"dir"`
 	// APIPort is the host API's port, on nfs_listen's address.
@@ -347,6 +348,9 @@ func (h *csiHost) openRecords(ctx context.Context, records string) (err error) {
 		return err
 	}
 	h.closers = append(h.closers, closeClaims)
+	if h.file.SharedReaders {
+		h.claims = csirecord.SharedReaders(h.claims)
+	}
 	incarnation, err := freshID()
 	if err != nil {
 		return err
