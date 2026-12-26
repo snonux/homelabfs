@@ -1,6 +1,7 @@
 package origintxn
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -258,7 +259,8 @@ type Recovered struct {
 	affinity     []record.UUID // one operation per member, or none
 	transactions []*RecoveredTransaction
 	frames       map[record.NormalRef][]byte
-	volatile     []Equivalent
+	volatile     []Equivalent // copies, and what readLineages handed on
+	places       []Equivalent // the places this recovery kept, see Volatile
 	unledgered   []record.Hash
 	own          []OwnWrite
 	others       []OwnWrite // of the other origins; no image has them yet
@@ -321,7 +323,25 @@ func (r *Recovered) Affine() bool { return len(r.affinity) > 0 }
 // node's journal holds beyond the copy, a choice that M had not accepted, since
 // the successor's baseline includes it: a later recovery from these alone reads
 // the same history.
-func (r *Recovered) Volatile() []Equivalent { return slices.Clone(r.volatile) }
+//
+// The order is part of it (W1 of the review of O1 to O3): every copy comes before every
+// record of a place (Equivalent.EndsAt), and whoever keeps them writes them in this
+// order, each durable before the next, or all as one. A place says that a recovery ended
+// there. Without the copy that it decided from, a later recovery over a disk that lost a
+// choice would wait for ever, though nothing shows that the successor ever served. A
+// beginning of the list has no place without its copies.
+func (r *Recovered) Volatile() []Equivalent {
+	out := slices.Concat(r.volatile, r.places)
+	slices.SortStableFunc(out, func(a, b Equivalent) int { return cmp.Compare(btoi(a.EndsAt != nil), btoi(b.EndsAt != nil)) })
+	return out
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
 
 // Baseline is what the successor's chain binds: the hash of this history. The order and the
 // memory roles of a closure that resumes it are made with it (sequencer.Config.Baseline,
@@ -424,7 +444,8 @@ func Recover(in RecoverInput) (*Recovered, error) {
 		if err := c.reaches(); err != nil {
 			return nil, err
 		}
-		r.volatile = c.keeps(in, r.volatile)
+		copies, places := c.keeps(in)
+		r.volatile, r.places = append(r.volatile, copies...), append(r.places, places...)
 		r.baseline = c.digest(r.baseline)
 		r.predecessors = append(r.predecessors, c.hash)
 	}

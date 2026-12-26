@@ -255,9 +255,9 @@ func TestCertifyWaitsWhileALives(t *testing.T) {
 
 // O3 of the review of slice 5a: what a recovery keeps. With the reading on, each node but
 // A's gets a record of the place at which the cut ended, which is no copy; and a copy of
-// its frames beside it only where a write of the node was decided with no certificate of A
-// and no copy came in. A recovery that got a place keeps no other. Without the reading
-// nothing is kept.
+// its frames only where a write of the node was decided with no certificate of A and no
+// copy came in. A recovery that got a place keeps no other. Without the reading nothing is
+// kept. (keeps returns two lists since W1's cure; what it keeps is as before.)
 func TestWhatARecoveryKeepsOfItsCut(t *testing.T) {
 	w := newCertWorld()
 	b := w.c.authority.OwnerPartner
@@ -265,31 +265,51 @@ func TestWhatARecoveryKeepsOfItsCut(t *testing.T) {
 	w.c.grants[w.g.ref], w.c.chosen[w.g.ref] = w.g, w.choice
 	w.c.cut = []selection.Slot{{Serial: 2}, {Serial: 3, Grant: w.g.ref}}
 	w.c.journals = map[record.UUID][][]byte{w.o.Node: {{1}, {2}}}
-	if got := w.c.keeps(RecoverInput{}, nil); len(got) != 0 {
-		t.Fatalf("without the reading: %+v", got)
+	if copies, places := w.c.keeps(RecoverInput{}); len(copies)+len(places) != 0 {
+		t.Fatalf("without the reading: %+v %+v", copies, places)
 	}
 	in := RecoverInput{OthersWrites: true}
-	got := w.c.keeps(in, nil)
-	if len(got) != 3 || got[0].Missing != b.Node || got[1].Missing != w.o.Node || got[2].Missing != w.o.Node || got[1].Holder != w.a || got[2].Holder != w.a {
-		t.Fatalf("kept %+v", got)
+	copies, places := w.c.keeps(in)
+	if len(places) != 2 || places[0].Missing != b.Node || places[1].Missing != w.o.Node || places[1].Holder != w.a || *places[0].EndsAt != 3 || *places[1].EndsAt != 3 || len(places[0].Frames)+len(places[1].Frames) != 0 {
+		t.Fatalf("places %+v", places)
 	}
-	if *got[0].EndsAt != 3 || *got[1].EndsAt != 3 || len(got[0].Frames)+len(got[1].Frames) != 0 || got[2].EndsAt != nil || len(got[2].Frames) != 2 {
-		t.Fatalf("kept %+v", got)
+	if len(copies) != 1 || copies[0].Missing != w.o.Node || copies[0].Holder != w.a || copies[0].EndsAt != nil || len(copies[0].Frames) != 2 {
+		t.Fatalf("copies %+v", copies)
 	}
 	w.c.certificates[w.g.ref] = []certificate{w.cert(1)}
-	if got := w.c.keeps(in, nil); len(got) != 2 || got[0].EndsAt == nil || got[1].EndsAt == nil {
-		t.Fatalf("with A's certificate for the slot: %+v", got)
+	if copies, places := w.c.keeps(in); len(copies) != 0 || len(places) != 2 {
+		t.Fatalf("with A's certificate for the slot: %+v %+v", copies, places)
 	}
 	delete(w.c.certificates, w.g.ref)
 	one := uint64(1)
 	w.c.endsAt = &one
 	in.Equivalents = []Equivalent{{Authority: w.c.hash, Holder: w.a, Missing: w.o.Node, EndsAt: &one}}
-	if got := w.c.keeps(in, nil); len(got) != 1 || got[0].EndsAt != nil || len(got[0].Frames) != 2 {
-		t.Fatalf("with a place that an earlier recovery kept: %+v", got)
+	if copies, places := w.c.keeps(in); len(places) != 0 || len(copies) != 1 || len(copies[0].Frames) != 2 {
+		t.Fatalf("with a place that an earlier recovery kept: %+v %+v", copies, places)
 	}
 	in.Equivalents = append(in.Equivalents, Equivalent{Authority: w.c.hash, Holder: w.a, Missing: w.o.Node, Frames: [][]byte{{7}}})
-	if got := w.c.keeps(in, nil); len(got) != 0 {
-		t.Fatalf("with a place and a copy that came in: %+v", got)
+	if copies, places := w.c.keeps(in); len(copies)+len(places) != 0 {
+		t.Fatalf("with a place and a copy that came in: %+v %+v", copies, places)
+	}
+}
+
+// W1 of the review of O1 to O3: what is handed out to be kept has every copy before every
+// place, whatever the order in which they came in or were made.
+func TestWhatIsKeptHasEveryCopyBeforeEveryPlace(t *testing.T) {
+	n := uint64(4)
+	copyOf := func(b byte) Equivalent { return Equivalent{Missing: record.UUID{b}} }
+	placeOf := func(b byte) Equivalent { return Equivalent{Missing: record.UUID{b}, EndsAt: &n} }
+	r := &Recovered{volatile: []Equivalent{placeOf(1), copyOf(2), placeOf(3), copyOf(4)}, places: []Equivalent{placeOf(5)}}
+	got := r.Volatile()
+	var order []byte
+	for _, e := range got {
+		order = append(order, e.Missing[0])
+	}
+	if string(order) != string([]byte{2, 4, 1, 3, 5}) {
+		t.Fatalf("order %v", order)
+	}
+	if len(r.volatile) != 4 || r.volatile[0].EndsAt == nil {
+		t.Fatal("Volatile changed what the recovery holds")
 	}
 }
 
@@ -318,8 +338,9 @@ func TestARecordOfAPlaceIsNoCopy(t *testing.T) {
 	}
 }
 
-// An ordinary grant to another origin behind the place where an earlier recovery ended the
-// authority is left out; a certificate of A for one is a contradiction. A grant at or
+// A choice for an ordinary grant to another origin behind the place where an earlier
+// recovery ended the authority decides nothing; a certificate of A behind the place is a
+// contradiction (since N1's cure asked by stale, before the choices, for every kind of slot). A grant at or
 // before that place, a phase slot and A's own write are not touched by it.
 func TestAGrantBehindAnEarlierRecoverysEnd(t *testing.T) {
 	w := newCertWorld()
@@ -340,14 +361,26 @@ func TestAGrantBehindAnEarlierRecoverysEnd(t *testing.T) {
 	if w.c.ended(phase) || w.c.ended(own) {
 		t.Fatal("a phase slot or an own write of A is left out")
 	}
-	w.c.ledger = []grant{w.g}
-	in := RecoverInput{OthersWrites: true}
-	if err := w.c.certify(in); err != nil {
+	if err := w.c.stale(); err != nil {
 		t.Fatalf("without a certificate: %v", err)
 	}
-	w.c.certificates[w.g.ref] = []certificate{w.cert(1)}
-	if err := w.c.certify(in); !errors.Is(err, ErrContradiction) || !strings.Contains(err.Error(), "serial 3") {
+	// Any certificate of A behind the place, of whatever kind of slot, is the contradiction
+	// (N1, P1); one at the place or before it is none.
+	at := w.cert(1)
+	at.selection.Slot.Serial = 2
+	w.c.certificates[w.g.ref] = []certificate{at}
+	if err := w.c.stale(); err != nil {
+		t.Fatalf("with a certificate at the place: %v", err)
+	}
+	behind := w.cert(1)
+	behind.selection.Slot.Serial = 3
+	w.c.certificates[w.g.ref] = []certificate{at, behind}
+	if err := w.c.stale(); !errors.Is(err, ErrContradiction) || !strings.Contains(err.Error(), "serial 3, behind the place where an earlier recovery ended this authority (serial 2)") {
 		t.Fatalf("with a certificate behind the kept place: %v", err)
+	}
+	w.c.endsAt = nil
+	if err := w.c.stale(); err != nil {
+		t.Fatalf("without a kept place: %v", err)
 	}
 }
 
@@ -382,18 +415,25 @@ func TestOnlyTheNodesOwnJournalIsTakenOutOfTheComparison(t *testing.T) {
 }
 
 // A cut that ends before the place where an earlier recovery ended the authority waits, by
-// a name with both serials; one that reaches it, or goes on behind it, passes.
-func TestACutShorterThanAnEarlierRecoverysEndWaits(t *testing.T) {
+// a name with both serials; one that goes on behind it is a contradiction (P1); one that
+// ends at it passes.
+func TestACutThatDoesNotEndAtAnEarlierRecoverysEnd(t *testing.T) {
 	w := newCertWorld()
 	w.c.cut = []selection.Slot{{Serial: 1}, {Serial: 3}, {Serial: 2}}
 	if err := w.c.reaches(); err != nil {
 		t.Fatalf("without a kept place: %v", err)
 	}
-	for at, waits := range map[uint64]bool{0: false, 3: false, 4: true} {
+	for at, want := range map[uint64]error{0: ErrContradiction, 2: ErrContradiction, 3: nil, 4: ErrWaiting} {
 		w.c.endsAt = &at
 		err := w.c.reaches()
-		if waits != errors.Is(err, ErrWaiting) || !waits && err != nil || waits && !strings.Contains(err.Error(), "reach serial 3, and an earlier recovery ended this authority at serial 4") {
+		if want == nil && err != nil || want != nil && !errors.Is(err, want) {
 			t.Fatalf("kept place %d, cut to 3: %v", at, err)
+		}
+		if at == 4 && !strings.Contains(err.Error(), "reach serial 3, and an earlier recovery ended this authority at serial 4") {
+			t.Fatalf("kept place 4: %v", err)
+		}
+		if at == 2 && !strings.Contains(err.Error(), "up to serial 3, behind the place where an earlier recovery ended this authority (serial 2)") {
+			t.Fatalf("kept place 2: %v", err)
 		}
 	}
 }

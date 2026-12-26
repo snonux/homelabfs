@@ -63,7 +63,7 @@ func (c diskCopies) released(predecessors []record.NormalAuthority, copies []ori
 			if err != nil {
 				return nil, err
 			}
-			if hash != x.Authority || x.Missing != a.Sequencer.Node || x.Holder != a.OwnerPartner || c[x.Holder.Node] == nil {
+			if hash != x.Authority || x.Missing != a.Sequencer.Node || x.Holder != a.OwnerPartner || c[x.Holder.Node] == nil || x.EndsAt != nil {
 				continue
 			}
 			if out[i].Frames, err = c.completed(a, x); err != nil {
