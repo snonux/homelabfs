@@ -178,8 +178,8 @@ func smokeRequest(p Plan, id string) (SmokeRequest, error) {
 		if err := ReadJSON(smokeOraclePath(p, req.Volume), &oracle); err != nil {
 			return SmokeRequest{}, fmt.Errorf("read external checkpoint oracle: %w", err)
 		}
-		if oracle.PlanHash != h || oracle.Volume != req.Volume || oracle.Checkpoint == 0 || !oracle.Success {
-			return SmokeRequest{}, errors.New("checkpoint oracle does not match this run/volume")
+		if err := validateSavedOracle(req, oracle); err != nil {
+			return SmokeRequest{}, fmt.Errorf("checkpoint oracle: %w", err)
 		}
 		req.Checkpoint = oracle.Checkpoint
 		req.OracleDigest = oracle.OracleDigest
@@ -309,13 +309,29 @@ func SmokeChecks(req SmokeRequest) []string {
 	return checks[req.Operation]
 }
 
+// Rebuild the required L07 request from the approved schedule. L08
+// must not inherit a checkpoint from another step, or a receipt whose
+// mount or replica evidence no longer meets the original checks.
+func validateSavedOracle(req SmokeRequest, r SmokeReceipt) error {
+	if !r.Terminal || !r.Success || r.Protocol != req.Protocol || r.PlanHash != req.PlanHash || r.Volume != req.Volume {
+		return errors.New("missing successful terminal L07 receipt for this run and volume")
+	}
+	for _, step := range req.Plan.Steps {
+		if step.ID == r.Step && step.Test == "L07" && step.Contract == "live-smoke-v1:L07:"+req.Volume {
+			req.Step, req.Operation = step, "L07"
+			return validateSmokeReceipt(req, r)
+		}
+	}
+	return errors.New("receipt does not name the planned L07 step for this volume")
+}
+
 func validateSmokeReceipt(req SmokeRequest, r SmokeReceipt) error {
 	if !reflect.DeepEqual(r.Checks, SmokeChecks(req)) {
 		return fmt.Errorf("%s lacks exact required evidence checks", req.Operation)
 	}
 	for _, check := range r.Checks {
 		raw := bytes.TrimSpace(r.Evidence[check])
-		if len(raw) < 3 || raw[0] != '{' && raw[0] != '[' || bytes.Equal(raw, []byte("{}")) || bytes.Equal(raw, []byte("[]")) || !json.Valid(raw) {
+		if len(raw) < 3 || raw[0] != '{' && raw[0] != '[' || !json.Valid(raw) || len(bytes.TrimSpace(raw[1:len(raw)-1])) == 0 {
 			return fmt.Errorf("%s requires structured supporting evidence", check)
 		}
 	}

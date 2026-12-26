@@ -469,8 +469,10 @@ canonical content **and metadata** at the common checkpoint. Missing inspection
 support fails the selected baseline; it never silently reduces the profile.
 The adapter derives the expected digest from its controller-side oracle for the
 run's known operations. The driver persists the L07 receipt under controller
-state, passes that checkpoint/digest in the L08 request, and rejects inspection
-of a different checkpoint or digest. Agreement between replicas alone cannot
+state. Before invoking L08 it checks the saved receipt again against the planned
+L07 step for this volume, including the terminal status, mount, checks, budget
+and replica positions. It passes that checkpoint and digest in the L08 request
+and rejects inspection of a different pair. Agreement between replicas alone cannot
 replace the expected oracle.
 
 I/O counters count reserved logical workload bytes and high-level operations.
