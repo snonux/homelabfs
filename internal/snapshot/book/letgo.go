@@ -134,7 +134,8 @@ func (b *Book) lackingLocked() map[record.Hash]bool {
 // and no stream does (streamed: what the scan found in them all). Only the note could
 // have let it go, so the note was lost or damaged. Writing is safe whatever the
 // reason: the book has the record durably, and the note asks for no more than that.
-// If the write fails the start goes on, and Durable lets nothing go until it succeeds.
+// If the note write fails the start goes on and Durable lets nothing go until
+// it succeeds. An opted-in warning must succeed before the repair begins.
 func (b *Book) mendNote(ctx context.Context, streamed map[record.Hash]bool, present record.UUID) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()

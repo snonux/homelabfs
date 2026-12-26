@@ -171,6 +171,8 @@ type Book struct {
 }
 
 // Open opens (creating it if absent) the book of volume in the file name.
+// Scan before use. Replay ignores a torn tail but leaves it for the scan,
+// which may need to record pin doubt before repairing it.
 func Open(ctx context.Context, fsys vfs.FS, name string, self record.Launch, cluster, volume record.UUID) (*Book, error) {
 	// The entries' own positions mean nothing; the stream only names the file.
 	stream := record.OriginStream{Cluster: cluster, Volume: volume, Generation: volume, Configuration: volume, Epoch: 1, Origin: self.Node, Journal: volume}

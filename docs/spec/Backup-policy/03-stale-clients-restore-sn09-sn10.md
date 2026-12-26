@@ -405,6 +405,11 @@ closed, smallest scope); the owner may override.*
   and changes no count. Older readers refuse a marked book. The daemon still
   uses ordinary `Scan`. A mark survives exchange and reopen. It does not stop
   admission when the pair has all known items.
+- Book replay leaves a damaged last entry in place until the scan. With the
+  optional scan a damaged book tail first leaves a synced empty file beside
+  the book, `snapshot-records.log.pin-doubt`. Its presence means doubt even
+  if writing kind 5 failed. A damaged or incomplete note is repaired only
+  after the book has its mark. Ordinary scans repair tails without marking.
 - Missing records, a dropped tail, a damaged note, an empty book with an earlier
   own stream or recovery of an absent own record all warrant a mark. A marks
   itself before repairing B on a LOST answer. `LocalPinHistoryError` reports
