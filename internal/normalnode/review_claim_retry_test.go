@@ -166,3 +166,40 @@ func TestReviewClaimRetireKeepsUnverifiableStage(t *testing.T) {
 		t.Fatalf("retry: %+v, %v", stats, err)
 	}
 }
+
+// A durable STAGED does not bypass the last check before installing
+// reused chunks. A read-only phase inquiry does not pay that sync.
+func TestConfirmClaimStageRetryWithoutHolder(t *testing.T) {
+	f := reviewRoomSetup(t, 5984)
+	ctx := t.Context()
+	dir, _, claim := reviewClaimInfo(t, f)
+	if phase, err := f.r.StageResync(ctx, f.rs); err != nil || phase != receiver.PhaseStaged {
+		t.Fatalf("initial staging: %v, %v", phase, err)
+	}
+	f.rs.Holders = nil
+	var calls int
+	block := true
+	check := func(op string) error {
+		if op == "syncdir "+path.Join(dir, claim.Name) {
+			calls++
+			if block {
+				return errInjected
+			}
+		}
+		return nil
+	}
+	f.own.step.Store(&check)
+	f.own.inTrim.Store(true)
+	defer f.own.inTrim.Store(false)
+	if phase, err := f.r.ResyncPhase(ctx, f.rs, nil); err != nil || phase != receiver.PhaseStaged || calls != 0 {
+		t.Fatalf("inquiry: %v, %v, %d syncs", phase, err, calls)
+	}
+	if _, err := f.r.AdvanceResync(ctx, f.rs); !errors.Is(err, errInjected) || calls == 0 || exists(f.own, f.pointer) || exists(f.own, f.root) {
+		t.Fatalf("install with sync refused: %v, %d syncs", err, calls)
+	}
+	calls = 0
+	block = false
+	if _, err := f.r.AdvanceResync(ctx, f.rs); err != nil || calls == 0 || !exists(f.own, f.pointer) {
+		t.Fatalf("retry without holder: %v, %d syncs", err, calls)
+	}
+}
