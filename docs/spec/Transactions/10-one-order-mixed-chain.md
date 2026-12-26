@@ -220,9 +220,15 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      is checked. A non-nil map needs a checkpoint and exactly its listed
      archives. Each must match its artifact reference and decode as one
      sealed instance of the named stream, index and range. Every archived
-     frame must match its position in the sealed journal. This checks only
-     the bytes supplied. It proves neither durable storage nor full coverage
-     of the cut and permits no release.
+     frame must match its position in the sealed journal.
+     With `ArchiveThrough` nil, gaps are allowed. A non-nil map must name
+     at least one exact source stream and needs the archive bytes. For each
+     named stream, consecutive sealed instances starting at index zero must
+     cover frames from one through the requested end, inclusive. The end
+     must be the last frame of an instance within the source cut. A gap
+     after it or an open tail can remain. Recovery still needs the full
+     journals. This proof says nothing about durable storage of the supplied
+     bytes and permits no release.
      Recovery also checks the sources, slot mappings, selections,
      volume cuts, open decisions and mixed facts. The result must name the
      exact last certificate. Recovery can check one set of images and payloads
