@@ -31,7 +31,7 @@ func (s RestartSessions) SealPublishedReplica(ctx context.Context, peer record.L
 	}
 	x := serialExclusion{authority: a, old: old, successor: peer, attempt: sub.Attempt, exclusion: sub.Exclusion, continuous: true}
 	t := &RestartSeal{sessions: s, prior: restartPeer{prior, peer.Incarnation, h}, report: sub.Reports[0].Ref, attestation: bytes.Clone(proof),
-		published: &x, proposal: bytes.Clone(raw)}
+		exclusion: &x, proposal: bytes.Clone(raw)}
 	ctx, release, err := r.lease.take(ctx)
 	if err != nil {
 		return nil, err

@@ -19,7 +19,7 @@ type RestartSeal struct {
 	prior            restartPeer
 	report           record.NormalRef
 	attestation, raw []byte
-	published        *serialExclusion
+	exclusion        *serialExclusion
 	proposal         []byte
 }
 
@@ -105,8 +105,8 @@ func (t *RestartSeal) Activate(ctx context.Context, report record.Hash) error {
 	if t.report.SHA256 != report {
 		return ErrNotReady
 	}
-	if t.published != nil {
-		return t.applyPublished(ctx, *t.published, t.proposal, true)
+	if t.exclusion != nil {
+		return t.applyPublished(ctx, *t.exclusion, t.proposal, true)
 	}
 	n := t.sessions.Node
 	r := n.repl
