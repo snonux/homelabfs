@@ -56,9 +56,16 @@ func TestCapturedCheckpointImages(t *testing.T) {
 		t.Errorf("captured without proof: %v", err)
 	}
 	in.Captured = slices.Clone(in.Captured)
-	in.Captured[0].Image.Receipts = slices.Clone(in.Captured[0].Image.Receipts)
-	in.Captured[0].Image.Receipts[0].SHA256[0] ^= 1
-	if _, err := RecoverTransactions(t.Context(), in); !errors.Is(err, fsapi.Stale) {
-		t.Errorf("changed original receipt: %v", err)
+	for i, s := range in.Captured {
+		if len(s.Image.Receipts) == 0 {
+			continue
+		}
+		in.Captured[i].Image.Receipts = slices.Clone(s.Image.Receipts)
+		in.Captured[i].Image.Receipts[0].SHA256[0] ^= 1
+		if _, err := RecoverTransactions(t.Context(), in); !errors.Is(err, fsapi.Stale) {
+			t.Errorf("changed original receipt: %v", err)
+		}
+		return
 	}
+	t.Fatal("no published receipt")
 }

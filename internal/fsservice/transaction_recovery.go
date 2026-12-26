@@ -174,21 +174,31 @@ func successorImages(ctx context.Context, in TransactionRecovery) ([]storage.Sna
 	return out, nil
 }
 
-// takeOffered verifies the base in its original successor epoch. A receipt
-// binds the whole operation, including that epoch. For a later successor keep
+// takeOffered verifies an image in its original epoch. A receipt binds
+// the whole operation, including that epoch. For a later successor keep
 // the freshly replayed prefix with its new receipts and apply only the suffix.
 func (h *TransactionHistory) takeOffered(ctx context.Context, in TransactionRecovery, prefix []origintxn.Effect) error {
-	if len(in.Offered) == 0 {
+	if in.Captured == nil && len(in.Offered) == 0 {
 		return nil
+	}
+	if in.Captured != nil && in.Offered != nil {
+		return fmt.Errorf("%w: cannot use both captured and prepared checkpoint images", fsapi.Invalid)
 	}
 	if in.Evidence.Checkpoint == nil {
 		return fmt.Errorf("%w: an offered base without a 5c checkpoint", fsapi.Unsupported)
 	}
+	if in.Captured != nil {
+		in.Offered = in.Captured
+	}
 	if len(in.Offered) != len(h.images) {
 		return fmt.Errorf("%w: an offered base of another closure", fsapi.Stale)
 	}
-	if len(in.Evidence.Predecessors) > 1 {
-		in.Evidence.Successor = in.Evidence.Predecessors[1]
+	if in.Captured != nil || len(in.Evidence.Predecessors) > 1 {
+		if in.Captured != nil {
+			in.Evidence.Successor = in.Evidence.Predecessors[0]
+		} else {
+			in.Evidence.Successor = in.Evidence.Predecessors[1]
+		}
 		images, err := successorImages(ctx, in)
 		if err != nil {
 			return err
