@@ -45,6 +45,9 @@ import (
 // no authority over earlier data that it finds there (CheckEarlierData).
 type ClientOptions struct {
 	ReadTimeout, HolderWait time.Duration
+	// Barriers enables Sync for remote origins in a single install. It
+	// requires the same option on A and every origin. No daemon selects it.
+	Barriers bool
 	// ReplyTimeout bounds an origin's wait after submitting a mutation.
 	// Zero waits for the protocol or session to end.
 	ReplyTimeout time.Duration
