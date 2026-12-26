@@ -4,6 +4,8 @@
 
 A test marked expectedFailure is a gap; its number (D1, D2) is the condition's in REVIEW-vk5.md. The rig is the second look's:
 the tools' own `ps` with 1, 3 and 2 s in place of 5, 30 and 10. The author's runs are not repeated.
+
+Changed by the author: D1's mark is off with its cure; D2's two marks stay, with the reason beside them.
 """
 from pathlib import Path
 import os
@@ -130,7 +132,6 @@ class Question(second.Question):
 
     # gaps
 
-    @gap
     @unittest.skipIf(os.getuid(), 'only root can mount')
     def test_a_file_system_that_is_nearly_full(self):
         """D1: the last block goes to the answer's file; then noclobber makes the question's file and cannot write into it: "not mine", at every
@@ -145,6 +146,8 @@ for i in 1 2 3 4; do ps -o pid= -p 1; echo "rc $?"; done'''
                     self.skipTest('no mount here')
                 self.assertTrue(p.stdout.endswith(self.ROW), p.stdout)
 
+    # D2, both tests: accepted as it is, decided by default on 2026-12-26: a lost reading or one ps too many, both safe
+    # (06-watcher.md). The marks stay.
     @gap
     def test_the_time_of_a_question_that_waited(self):
         """D2: ps_t is read before the wait for an earlier asker: the new question is as old as the wait from its first moment."""
