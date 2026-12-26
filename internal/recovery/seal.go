@@ -299,7 +299,8 @@ func (o *observed) frame(ref record.NormalRef, rec record.NormalRecord, grants m
 		o.staged[g] = ref
 	case record.OriginChoice:
 		own := grants[p.Grant] == ref.Stream
-		if own && !slices.Equal(p.Fragment, []record.NormalRef{o.staged[p.Grant]}) {
+		fragment := o.staged[p.Grant]
+		if own && (fragment.Sequence >= ref.Sequence || !slices.Equal(p.Fragment, []record.NormalRef{fragment})) {
 			return "choice-fragment"
 		}
 		if !own && (p.Choice != choiceDecline || !slices.Contains(earlier, p.Grant)) {
