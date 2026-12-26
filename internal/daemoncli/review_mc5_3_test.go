@@ -3,8 +3,8 @@
 package daemoncli
 
 // Attacks of the third review of mc5 (slice 3): homelabfs_supervisor_restart_spent across
-// supervisors, and SIGUSR1 while the supervisor decides. REVIEW-mc5-3.md says which of these
-// are red on purpose.
+// supervisors, and SIGUSR1 while the supervisor decides. TestReviewSpentAfterOneBadLook,
+// TestReviewSpentAfterUnusableRecords and TestReviewSighupWithoutStage were red until C1 and C2 were cured.
 
 import (
 	"errors"

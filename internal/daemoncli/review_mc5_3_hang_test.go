@@ -106,8 +106,8 @@ func hangingRig(t *testing.T, at int32) (*csiRig, *supervisor, *hangingLooks, ch
 
 // TestReviewProgramDiskHangs: the first look before the start, the one in launch and the one after
 // the start hang in turn, for good. Refuse-all must answer all the same, neither SIGHUP nor
-// SIGUSR1 may start anything, and a stop must work. No two daemons ever run at once. With -race,
-// look 1 is red: the abandoned look in prepare reads s.deadline, which notAfterAll writes.
+// SIGUSR1 may start anything, and a stop must work. No two daemons ever run at once. Look 1 is
+// also for -race: the abandoned look in prepare must read nothing that the loop writes, as s.deadline.
 func TestReviewProgramDiskHangs(t *testing.T) {
 	for at := int32(1); at <= 3; at++ {
 		t.Run(fmt.Sprint("look ", at), func(t *testing.T) { programDiskHangs(t, at) })

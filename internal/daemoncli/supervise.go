@@ -530,6 +530,7 @@ func (s *supervisor) attach(ctx context.Context) error {
 		return fmt.Errorf("another daemon uses %s: %w", rec.file.Dir, err)
 	}
 	s.rec = rec
+	s.remember()
 	return s.markKilled() // it could not when refuse-all began
 }
 
@@ -657,6 +658,7 @@ func (s *supervisor) prepare(ctx context.Context) error {
 			return err
 		}
 	}
+	itself := !s.deadline.IsZero() // read here: a look that is given up goes on beside this loop
 	c, err := within(&s.volume, "the check of the configuration and the volume", func() (checked, error) {
 		c, err := s.check(ctx)
 		if err != nil {
@@ -665,7 +667,7 @@ func (s *supervisor) prepare(ctx context.Context) error {
 		if volumeHeld(c.Config) {
 			return c, errVolumeHeld
 		}
-		if !s.deadline.IsZero() {
+		if itself {
 			if err := s.asStarted(c); err != nil {
 				return c, err
 			}
@@ -677,8 +679,12 @@ func (s *supervisor) prepare(ctx context.Context) error {
 	}
 	s.begun = c
 	s.rec.file.View, s.rec.file.ReadOnly = c.csi.View, c.csi.ReadOnly // supervised from now on
-	if s.judges = c.NFSRestartAfterKill; !s.judges {
+	judged := s.judges
+	switch s.judges = c.NFSRestartAfterKill; {
+	case !s.judges:
 		s.setUsed(false) // an operator switched it off, so there is no restart to be used
+	case !judged:
+		s.remember() // the first look may have failed, or an operator has switched it on since
 	}
 	s.ready = superviseReadyTimeout
 	if c.NFSReadyTimeoutMS != 0 {
