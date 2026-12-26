@@ -5,6 +5,11 @@
 [run sheet](../../Old-workspaces-pair.md). FreeBSD with ZFS and Rocky ran as two VMs on one laptop: `nfs-serve` in a jail under
 `nfs-supervise`, a dataset with a quota of 256 MiB, `"remove_old_workspaces": true`. Program: commit `ff4b05421dfb9c65747ce9651a95e743e25550e5`.
 
+**The times of this run are not reliable (added by hand after the run).** The laptop was not quiet: about 13 forgotten loops of
+other tests ran beside both VMs (load 11 to 12 on 8 cores). So the starts of 50 to 55 s are no measure of the product, and the `READS` lines
+below cannot tell the product's work from that load. What the run shows of the data, the removal and the logs does not depend on it.
+The run is to be repeated on a quiet laptop.
+
 **Verdict of `old_workspaces_judge.py`: FAIL.** 289 files with 72206896 bytes were acknowledged before the volume got `ENOSPC`.
 
 - WRONG clean-1: the start took up to 55 s, over 15
