@@ -37,6 +37,26 @@ import (
 // ErrNoRestart reports that this lifetime has no restart to drive.
 var ErrNoRestart = errors.New("normalnode: no restart to drive")
 
+type copyUse uint8
+
+const (
+	copyInspection copyUse = iota + 1
+	copyDelivery
+)
+
+// Choose before starting either user, including before the first
+// receiver open. A failed start may already have touched the copies.
+// Neither a return from LOCAL_VERIFY nor a wait authorizes an advance.
+func (n *Node) reserveCopies(use copyUse) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.copyUse != 0 && n.copyUse != use {
+		return errors.New("normalnode: ordered restart and catch-up cannot share copies in one lifetime")
+	}
+	n.copyUse = use
+	return nil
+}
+
 // RestartConfig supplies the 7r3 restart Machine's collaborators
 // (recovery.Config). Previous returns this node's immediate predecessor
 // launch, or false when it is not known (nothing is driven then). Streams
@@ -52,7 +72,8 @@ type RestartConfig struct {
 	// RecordExclusion replaces Store for an ordered daemon start. It
 	// persists the attempt before asking for revocation, then any resulting
 	// proof before inventory. With Activations it also records the full
-	// report plan before submission. No record grants serving rights.
+	// report plan before submission. It excludes StartCatchUp for this
+	// lifetime. No record grants serving rights.
 	RecordExclusion bool
 	// Activations supplies the G-06 pointer on ordered starts. Discovery
 	// retries the read only if coordination was unavailable at startup.
@@ -74,6 +95,11 @@ func (n *Node) RunRestart(ctx context.Context, c RestartConfig) (recovery.Status
 	}
 	if err := ctx.Err(); err != nil {
 		return recovery.Status{}, err
+	}
+	if c.RecordExclusion {
+		if err := n.reserveCopies(copyInspection); err != nil {
+			return recovery.Status{}, err
+		}
 	}
 	authority, hash, generation, ok := n.repl.installedAt()
 	if !ok {

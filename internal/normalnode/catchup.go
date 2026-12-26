@@ -122,13 +122,17 @@ type catchUpRound struct {
 // StartCatchUp starts the service on a node whose roles write to
 // SharedJournals. It must run before the node's first session, and on every
 // node of the cluster or on none: it makes this node open sessions with nodes
-// that it does not depend on.
+// that it does not depend on. An ordered restart reserves the copies
+// for inspection instead, for the entire lifetime.
 func (n *Node) StartCatchUp(o CatchUpOptions) (*CatchUp, error) {
 	if n.repl == nil || n.carrier == nil {
 		return nil, fmt.Errorf("normalnode: catch-up needs role state and a session carrier")
 	}
 	if o.Retention != nil && n.promises == nil {
 		return nil, fmt.Errorf("normalnode: retention needs the promise floor") // see startRetention
+	}
+	if err := n.reserveCopies(copyDelivery); err != nil {
+		return nil, err
 	}
 	c, err := newCatchUp(n.repl, n.carrier, o)
 	if err != nil {

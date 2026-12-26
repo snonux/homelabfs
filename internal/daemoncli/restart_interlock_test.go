@@ -23,7 +23,7 @@ func TestRestartAndCatchUpExcludeEachOther(t *testing.T) {
 			t.Fatal(err)
 		}
 		o := retentionServeOptions
-		o.restart, o.orderLaunches, o.replicaBoot = restart, true, func() string { return boot }
+		o.restart, o.orderLaunches, o.replicaBoot = restart, true, func() string { return strings.ReplaceAll(boot, "-", "") }
 		service, err := startReplicationServe(t.Context(), loaded, slog.New(slog.NewTextHandler(io.Discard, nil)), o)
 		if err != nil {
 			t.Fatal(err)

@@ -197,6 +197,9 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	if opts.restart && !c.AllOriginReadiness {
 		return nil, fmt.Errorf("replication-serve --restart requires all_origin_readiness")
 	}
+	if opts.restart && opts.orderLaunches && (c.AllOriginClientIO || c.AllOriginSnapshotHolder != "" || opts.retention != nil || opts.assemble != nil) {
+		return nil, errors.New("ordered restart requires a replica without clients, snapshots, trim or a custom assembly")
+	}
 	s := newReplicationServe(c, log, opts)
 	loader := cluster.JSONFile{Path: c.AllOriginCluster}
 	local, err := s.localAddress(ctx, loader, c.NodeID)
