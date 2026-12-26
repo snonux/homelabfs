@@ -236,6 +236,9 @@ func (m *Machine) discover(ctx context.Context) error {
 		return nil
 	}
 	m.authority, m.hash = d.Authority, h
+	// Keep the verified volume identities for G-10 even if Discovery
+	// reuses the buffer for its next answer. No replica lists are used.
+	m.authority.Volumes = slices.Clone(d.Authority.Volumes)
 	m.advance(Reconciling)
 	return nil
 }

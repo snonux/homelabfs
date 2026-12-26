@@ -81,6 +81,9 @@ func reviewReportMachine(t *testing.T) (*Machine, *reviewReportPeer, record.Laun
 	// The caller reuses its map after New. The machine must retain its snapshot.
 	c.PriorOrder[old], c.PriorOrder[c.Previous] = 2, 1
 	m.hash, m.exclusion, m.authority.Sequencer = seed.hash, seed.exclusion, p.owner
+	s := c.Streams[0]
+	m.authority.Cluster = s.Cluster
+	m.authority.Volumes = []record.NormalVolume{{Volume: s.Volume, Generation: s.Generation, Configuration: s.Configuration, Epoch: s.Epoch}}
 	m.advance(Reconciling)
 	return m, p, old
 }
