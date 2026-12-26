@@ -60,7 +60,8 @@ type SessionCarrier struct {
 	planner Planner
 	observe func(record.NormalControl)
 	// placement takes PlacementSummary and PlacementAck frames (W6); nil drops
-	// a summary. Set before the first session.
+	// a summary. Set before the first session: by startReplication
+	// (startPlacementExchange), before the node has an endpoint.
 	placement func(c record.NormalControl, frame []byte)
 	// progress takes PROGRESS frames (task gb5); without it one closes its
 	// session. It runs on the worker and must not wait. The catch-up service
@@ -69,7 +70,8 @@ type SessionCarrier struct {
 	// that comes before closes its session, one that comes after is taken.
 	progress atomic.Pointer[takeProgress]
 	// limit bounds one Send, which may hold A's stream lock; zero leaves it to
-	// the transport's write deadline. Set before the first session.
+	// the transport's write deadline. Set before the first session: by
+	// startReplication (startClient), before the node has an endpoint.
 	limit time.Duration
 	// order is this node's end of the one order (r15 4d-2); nil: there is none.
 	order func() *orderwire.End
