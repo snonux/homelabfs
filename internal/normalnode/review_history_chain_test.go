@@ -47,7 +47,7 @@ func TestReviewHistoryFirstFrameOfContinuation(t *testing.T) {
 	next := record.Launch{Node: s.Origin, Incarnation: id(32)}
 	d := orderedLocalDisk{order: map[record.Launch]int{old: 1, next: 2}}
 	f := earlierFrame(t, s, old, 1, record.OriginOpen{Segment: id(11), MaximumBytes: 2048})
-	g := earlierFrame(t, s, next, 2, record.OriginOpen{Segment: id(12), MaximumBytes: 2048})
+	g := earlierFrame(t, s, next, 2, record.ReplicaPolicy{Authority: record.Hash{3}, Volume: s.Volume, Replica: id(4), Serial: 1, Policy: record.PolicyIncremental, Reason: record.PolicyReasonOperator, Approval: record.Hash{1}})
 	p := record.LifetimeReport{Authority: record.Hash{3}, Old: old, Successor: next, Attempt: id(74), VerifiedThrough: 2, Last: &g.Ref, Exclusion: record.Hash{2}}
 	for _, mode := range []string{"absent", "late", "late-torn"} {
 		t.Run(mode, func(t *testing.T) {
@@ -63,5 +63,25 @@ func TestReviewHistoryFirstFrameOfContinuation(t *testing.T) {
 				t.Fatalf("successor wrote before report: %v", err)
 			}
 		})
+	}
+}
+
+// The second report is for the immediate predecessor, its prefix and
+// Last are exact and the report frames agree on the attempt. Only the
+// first report could have replaced the torn frame.
+func TestReviewHistorySecondReportTorn(t *testing.T) {
+	s := restartStreams(restartAuthority())[0]
+	old := record.Launch{Node: s.Origin, Incarnation: id(97)}
+	gap := record.Launch{Node: s.Origin, Incarnation: id(99)}
+	next := record.Launch{Node: s.Origin, Incarnation: id(32)}
+	d := orderedLocalDisk{order: map[record.Launch]int{old: 1, gap: 2, next: 3}}
+	f := earlierFrame(t, s, old, 1, record.OriginOpen{Segment: id(11), MaximumBytes: 2048})
+	p := record.LifetimeReport{Authority: record.Hash{3}, Old: old, Successor: next, Attempt: id(74), VerifiedThrough: 1, Last: &f.Ref, Exclusion: record.Hash{2}}
+	g := earlierFrame(t, s, next, 2, p)
+	p.Old, p.VerifiedThrough, p.Last = gap, 2, &g.Ref
+	p.Torn = &record.TornTail{Stream: s, Sequence: 3, Length: 7, SHA256: record.Hash{4}}
+	last := earlierFrame(t, s, next, 3, p)
+	if err := d.checkAuthors(recovery.Scan{Stream: s, Frames: []recovery.Frame{f, g, last}}); !errors.Is(err, segment.ErrCorrupt) {
+		t.Fatalf("second report replaced a torn frame: %v", err)
 	}
 }
