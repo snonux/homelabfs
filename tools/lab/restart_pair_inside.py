@@ -1,0 +1,163 @@
+"""restart_pair_inside.py (task 8m5): the plan and the rules of K2, kills that land inside a call.
+
+docs/lab/Restart-pair.md, "K2", has them in words. restart_pair_judge.py asks for both. Writers of all five
+kinds run at every kill, so one kill is a kill under each of them. A kind is NOT SHOWN, and never PASS, if no
+call of it was under way at any kill: got no answer, and was sent again with the same XID.
+"""
+import re
+
+from restart_pair_wire import KINDS
+
+KILLS, WANT = 30, 20           # so many kills; so many must have come while a kind was being written
+SLACK_S = 2                    # by so much later than SIGKILL the connection may end
+WRITERS = {'sync': 2, 'excl': 3, 'mkdir': 2, 'rm': 3, 'mv': 2}  # restart-pair-rocky.py: INSIDE
+MAKES = {'sync': ('fsync',), 'excl': ('excl',), 'mkdir': ('mkdir',), 'rm': ('excl', 'rm'), 'mv': ('mv',)}
+# What the spec allows a repeated call to answer, and what the program then sees (docs/design/Restart-after-kill.md).
+ANSWERS = {'fsync': {'0': None}, 'excl': {'0': None}, 'mkdir': {'0': None, '17': 'EEXIST'},
+           'rm': {'0': None, '2': 'ENOENT'}, 'mv': {'0': None, '2': 'ENOENT'}}
+SAYS = {'fsync': 'every fsync succeeded', 'excl': 'O_EXCL never failed for its own file', 'mkdir': 'EEXIST for its own directory',
+        'rm': 'ENOENT for its own file', 'mv': 'ENOENT for its own file'}
+
+
+def bytes_before(n):
+    """The kill comes when the capture has so many bytes: another moment each time, whatever the machine's speed."""
+    return 40000 + n * 7919 % 50000
+
+
+def plan(s):
+    s.enter()
+    for n in range(1, KILLS + 1):
+        s.f('arm')
+        s.f('strike', 'a', bytes_before(n))
+        s.r('burst', n, 'a')
+        s.f('wire')
+    s.f('hup')
+    s.again()
+    s.r('audit')
+    s.leave()
+
+
+class Wire:
+    """What restart_pair_wire.py told of one capture."""
+
+    def __init__(self, label, text):
+        self.label, self.calls, self.again, self.lost, self.read = label, {}, [], [], {}
+        for line in text.splitlines():
+            kind, *words = line.split()
+            if kind == 'CALLS':
+                self.calls[words[0]] = int(words[2])
+            elif kind == 'AGAIN':
+                self.again.append(dict(zip(('kind', 'proc', 'name', 'xid', 'at', 'was', 'status', 'done'), words, strict=True)))
+            elif kind == 'LOST':
+                self.lost.append(words)
+            else:
+                self.read.update(zip(words[::2], words[1::2], strict=True))
+        if set(self.calls) != set(KINDS) or not {'packets', 'connections', 'unread', 'at', 'closed'} <= set(self.read):
+            raise ValueError('%s: the capture was not read as a whole' % label)
+
+    def inside(self, kind):
+        """The calls that count: no answer before the kill, and sent again with the same XID."""
+        return [a for a in self.again if a['kind'] == kind and a['was'] == 'unanswered']
+
+
+class Burst:
+    """What the writers said of one kill: {writer: (calls, those that returned well, those begun after it)}, and each other word."""
+
+    def __init__(self, part):
+        self.label, self.wrote, self.odd = part.label, {}, []
+        for line in part.lines:
+            kind, *words = line.split()
+            if kind == 'WROTE':
+                name, *numbers = words
+                self.wrote[name] = tuple(map(int, numbers))
+            elif kind == 'ODD':
+                self.odd.append(tuple(words))
+        self.ended = part.word('ended') == 'yes'
+
+
+def wire_is_whole(part, wire):
+    """The capture has every packet, and the kill in it is the one of this turn."""
+    if part.number('dropped') or int(wire.read['unread']) or int(wire.read['packets']) < 3:
+        yield '%s: the capture is not whole: %s packets dropped, %s streams not read' % (part.label, part.word('dropped'), wire.read['unread'])
+    if wire.read['closed'] == 'never' or not 0 <= float(wire.read['closed']) <= SLACK_S:
+        yield '%s: on the wire the connection did not end with the kill: %s' % (part.label, wire.read['closed'])
+    for words in wire.lost:
+        yield '%s: a call got no answer and was never sent again: %s' % (part.label, ' '.join(words))
+
+
+def writers_ran(burst):
+    want = {'%s-%d' % (kind, n) for kind, many in WRITERS.items() for n in range(1, many + 1)}
+    if set(burst.wrote) != want or not burst.ended:
+        yield '%s: not all writers ran and ended' % burst.label
+    for name, (calls, ok, after) in burst.wrote.items():
+        odd = sum(len(o) == 3 and o[1].startswith(name + '-') for o in burst.odd)
+        if ok + odd != calls or not 0 < after < calls:
+            yield '%s: %s did not write before and after the kill, or a call is not accounted for' % (burst.label, name)
+
+
+def as_the_spec_says(kind, burst, wire):
+    """The program's words against the answers on the wire: "exists" or "no such file" only where the same call
+    had come before, and wherever the server answered so; nothing else, and O_EXCL and fsync never."""
+    want = set()
+    for a in wire.again:
+        if a['kind'] != kind:
+            continue
+        if a['status'] not in ANSWERS[kind]:
+            yield '%s: %s %s, sent again, was answered with %s' % (wire.label, kind, a['name'], a['status'])
+        elif ANSWERS[kind][a['status']]:
+            want.add((a['name'], ANSWERS[kind][a['status']]))
+    said = {o[1:] for o in burst.odd if o[0] == kind}
+    for name, word in sorted(said - want):
+        yield '%s: %s of %s got %s, and the wire does not say why' % (burst.label, kind, name, word)
+    for name, word in sorted(want - said):
+        yield '%s: %s of %s was answered with %s, and the program did not see it' % (burst.label, kind, name, word)
+
+
+def audited(part, bursts):
+    """{kind: [what is wrong]}: the volume, read by a new mount, against the writers' logs. Every writer of every kill is there once."""
+    wrong, seen = {kind: [] for kind in KINDS}, {}
+    for line in part.lines:
+        if line.startswith('AUDIT '):
+            _, n, name, *numbers = line.split()
+            if (int(n), name) in seen:
+                raise ValueError('%s: %s of kill %s is there twice' % (part.label, name, n))
+            seen[int(n), name] = tuple(map(int, numbers))
+    want = {(n, name): numbers[0] for n, b in enumerate(bursts, 1) for name, numbers in b.wrote.items()}
+    if {k: v[0] for k, v in seen.items()} != want:
+        raise ValueError('%s: it did not look at all that the writers did' % part.label)
+    for (n, name), (_, lost, back, other) in seen.items():
+        if lost or back or other:
+            for kind in MAKES[name.split('-')[0]]:
+                wrong[kind].append('kill %d, %s: %d ACKNOWLEDGED CALLS ARE LOST, %d names are there that should not be, %d were done twice' % (n, name, lost, back, other))
+    return wrong
+
+
+def verdict_of(kind, wires, wrong):
+    """(verdict, what is wrong, the numbers) of one kind."""
+    under = sum(w.calls[kind] > 0 for w in wires)
+    inside = [w.inside(kind) for w in wires]
+    calls = [a for some in inside for a in some]
+    done = sum(a['done'] == 'yes' for a in calls)
+    facts = ['%d kills under it, %d inside a call' % (under, sum(map(bool, inside))),
+             '%d calls without an answer, sent again with the same XID' % len(calls)]
+    if kind != 'fsync':
+        facts.append('%d of them had been carried out' % done + ('' if done else ': WHAT A REPEATED ONE GETS IS NOT SHOWN'))
+    seen = sum(bool(ANSWERS[kind].get(a['status'])) for w in wires for a in w.again if a['kind'] == kind)
+    facts.append(SAYS[kind] if kind in ('fsync', 'excl') else '%s %d times' % (SAYS[kind], seen))
+    answered = sum(a['kind'] == kind and a['was'] == 'answered' for w in wires for a in w.again)
+    if answered:
+        facts.append('%d more came again although the answer had left the server' % answered)
+    if wrong:
+        return 'FAIL', wrong, facts
+    if not calls or under < WANT:
+        return 'NOT SHOWN', [], facts
+    return 'PASS', [], facts
+
+
+def judge(bursts, wires, audit):
+    """{kind: (verdict, wrong, facts)}, from the parts of all kills in their order."""
+    wrong = audited(audit, bursts)
+    for kind in KINDS:
+        for b, w in zip(bursts, wires, strict=True):
+            wrong[kind] += as_the_spec_says(kind, b, w)
+    return {kind: verdict_of(kind, wires, wrong[kind]) for kind in KINDS}

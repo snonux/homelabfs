@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""restart-pair-drive.py (task mc5): the driver of M1 to M8 on a local pair of VMs.
+"""restart-pair-drive.py (tasks mc5, 8m5): the driver of M1 to M8 and K2 on a local pair of VMs.
 
 docs/lab/Restart-pair.md binds; read it first. It runs on the laptop:
 
@@ -19,9 +19,10 @@ Beyond the two prefixes nothing here needs a network: this machine may have the 
 and not kept, since it can name hosts. --facts looks at both VMs and changes nothing.
 
 Exit: 0 every step PASS (M7 is always INCONCLUSIVE) or facts without a BAD, 1 STOP or FAIL,
-2 refused before anything was changed, 3 M7 alone: INCONCLUSIVE, which is no PASS.
+2 refused before anything was changed, 3 no FAIL and no PASS: M7 alone, or a kind of call of K2 is NOT SHOWN.
 """
 import argparse
+import concurrent.futures
 import getopt
 import hashlib
 import math
@@ -34,13 +35,16 @@ import time
 from pathlib import Path
 
 import restart_pair_judge as verdict
+import restart_pair_wire as wire
 
 LAB = Path(__file__).resolve().parent
 REPO = LAB.parent.parent
 SCRIPTS = {'freebsd': LAB / 'restart-pair.sh', 'rocky': LAB / 'restart-pair-rocky.py'}
 SHELLS = {'freebsd': 'exec /bin/sh -s -- ', 'rocky': 'exec python3 -I - '}
 BINARIES = ('homelabfs.freebsd', 'hfs-lab.freebsd', 'hfs-lab.linux')
-TOOLS = (*SCRIPTS.values(), LAB / 'restart-pair-drive.py', LAB / 'restart_pair_judge.py')
+TOOLS = (*SCRIPTS.values(), LAB / 'restart-pair-drive.py', LAB / 'restart_pair_judge.py',
+         LAB / 'restart_pair_inside.py', LAB / 'restart_pair_wire.py')
+PORT = 32049           # of volume a, which K2 uses
 CALL_S = 900           # one turn; the longest is a gap of 300 s with its start
 # Hosts that no prefix may name, also not as a jump or a user@host; f3 carries production.
 LAB_HOST = re.compile(r'(?:f[0-3]|r[0-2]|hfs-test[0-9]+)(?:\..*)?|rocky\.lan.*', re.I)
@@ -49,7 +53,7 @@ BACK_S, ASK_S = 1800, 60  # M8: until Rocky is back, and one question meanwhile
 
 README = """# The automatic restart on a local pair of VMs ({run})
 
-**Local pair, not f3.** {day}, task mc5, steps {steps} of the [run sheet](../../Restart-pair.md), which has the rules, and says what
+**Local pair, not f3.** {day}, tasks mc5 and 8m5, steps {steps} of the [run sheet](../../Restart-pair.md), which has the rules, and says what
 only the lab can show. FreeBSD with ZFS and Rocky ran as two VMs on one laptop: `nfs-supervise` with
 `"nfs_restart_after_kill": true` and `nfs-serve` in a jail, Rocky's kernel as client. Program: commit `{commit}`.
 
@@ -57,8 +61,8 @@ Verdicts of `restart_pair_judge.py`:
 
 {table}
 
-M7 needs a kubelet, so its verdict is always INCONCLUSIVE; what is measured is the mount's half. The key stays off by
-default. Whether this counts for mc5 is for the independent review to say.
+K2, if it ran: a call counts as hit only if the server had it before the kill, sent no answer, and got it again with the same XID. M7 needs a kubelet, so its verdict is always INCONCLUSIVE; what is measured is the mount's half. The key stays off by
+default. Whether this counts is for the independent review to say.
 """
 
 
@@ -168,8 +172,12 @@ class Drive:
         if status:
             raise Stop('%s ended with %d: %s' % (label, status, self.evidence / (label + '.txt')))
 
+    @staticmethod
+    def say(what):
+        print('== %s %s' % (time.strftime('%H:%M:%S'), getattr(what, 'label', what)), flush=True)
+
     def take(self, label, who, action, *args):
-        print('== %s %s' % (time.strftime('%H:%M:%S'), label), flush=True)
+        self.say(label)
         self.keep(label, who, *self.script(who, action, *args))
 
     def write(self, name, data):
@@ -294,6 +302,38 @@ class Drive:
             self.upload('rocky', self.fetch('freebsd', 'guest-files', v), 'tar -x -f - -C %s/lab-%s' % (there, v))
         self.take('ready-rocky', 'rocky', 'ready', hashes['hfs-lab.linux'])
 
+    def step(self, name):
+        """Turn after turn; only a strike waits for the writers of the turn after it, so these two run at once."""
+        turns = iter(verdict.plan([name]))
+        for t in turns:
+            if t.action == 'strike':
+                self.struck(t, next(turns))
+            else:
+                self.turn(t)
+
+    def struck(self, strike, burst):
+        self.say(strike)
+        self.say(burst)
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            waits = pool.submit(self.script, 'freebsd', 'do', strike.label, strike.action, *strike.args)
+            wrote = self.script('rocky', burst.action, *burst.args)
+            status, out = waits.result()
+        # Both are kept before either ends the run.
+        try:
+            self.keep(strike.label, 'freebsd', status, out)
+        finally:
+            self.keep(burst.label, 'rocky', *wrote)
+        self.killed = re.search(rb'^READ killed (\d+\.\d+)$', out, re.M)
+
+    def read_wire(self, t):
+        """The capture goes through this program's memory; only what it says of the calls is kept."""
+        data = self.fetch('freebsd', 'capture', self.armed)
+        try:
+            text = wire.told(data, PORT, float(self.killed[1]))
+        except (wire.Unreadable, TypeError) as e:
+            raise Stop('%s: the capture cannot be read: %s' % (t.label, e)) from None
+        self.write(t.label + '.calls', text.encode())
+
     def turn(self, t):
         if t.who == 'driver':
             time.sleep(t.args[0])
@@ -301,6 +341,10 @@ class Drive:
             self.wait_for_rocky(t)
         elif t.who == 'freebsd':
             self.take(t.label, 'freebsd', 'do', t.label, t.action, *t.args)
+            if t.action == 'arm':
+                self.armed = t.label
+            elif t.action == 'wire':
+                self.read_wire(t)
         else:
             self.take(t.label, 'rocky', t.action, *t.args)
 
@@ -334,8 +378,7 @@ class Drive:
             self.install()
             for name in self.a.steps:
                 self.clocks(name)
-                for t in verdict.plan([name]):
-                    self.turn(t)
+                self.step(name)
             self.clocks('end')
             self.take('end-freebsd', 'freebsd', 'do', 'end', 'end', '-')
         except (Stop, KeyboardInterrupt) as e:
@@ -352,6 +395,9 @@ class Drive:
         commit = re.search(r'(?m)^commit (\S+)$', (self.evidence / 'plan.txt').read_text())[1]
         self.write('README.md', README.format(run=self.a.run, day=time.strftime('%Y-%m-%d', time.gmtime()), commit=commit,
                                               steps=', '.join(s.replace('m', 'M', 1) for s in self.a.steps), table=verdict.table(found)).encode())
+        if verdict.unshown(found):
+            print('RESULT NOT SHOWN %s: %s; no FAIL: %s' % (self.a.run, ', '.join(map(verdict.title, verdict.unshown(found))), self.evidence))
+            return 3
         if not verdict.passed(found):
             print('RESULT INCONCLUSIVE %s, no step has a PASS: %s' % (self.a.run, self.evidence))
             return 3
@@ -363,7 +409,7 @@ def main(argv):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for name in ('--run', '--bin', '--pool', '--freebsd', '--rocky'):
         p.add_argument(name, required=True)
-    p.add_argument('--steps', default=','.join(verdict.STEPS))
+    p.add_argument('--steps', default=','.join(verdict.USUAL), help='default: all but k2, which has a run of its own')
     p.add_argument('--evidence')
     p.add_argument('--facts', action='store_true')
     a = p.parse_args(argv)

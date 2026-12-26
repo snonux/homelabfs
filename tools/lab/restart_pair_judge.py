@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""restart_pair_judge.py DIRECTORY (task mc5): the plan and the verdict of M1 to M8 on a local pair of VMs.
+"""restart_pair_judge.py DIRECTORY (tasks mc5, 8m5): the plan and the verdict of M1 to M8 and K2 on a local pair of VMs.
 
 docs/lab/Restart-pair.md, "PASS", has the rules. plan() says which command each step sends to which
 VM, and in which order; restart-pair-drive.py carries it out. The verdict reads nothing but the
 evidence: a step is PASS only if all that its rule wants is there, and what is missing is a FAIL.
-It works as well on evidence that evidence_scrub.py has cleaned.
+It works as well on evidence that evidence_scrub.py has cleaned. K2 (restart_pair_inside.py) has a line for each
+kind of call too, which is NOT SHOWN if no kill came inside such a call.
 
 Exit: 0 every step is PASS (M7: INCONCLUSIVE, always), 1 a FAIL or a step that did not run, 2 usage,
-3 no FAIL and no PASS either: M7 alone.
+3 no FAIL and no PASS either: M7 alone, or a kind of K2 is NOT SHOWN.
 """
 import json
 import math
@@ -15,6 +16,8 @@ import re
 import sys
 from collections import namedtuple
 from pathlib import Path
+
+import restart_pair_inside as inside
 
 CALL_S, UMOUNT_S, HELD_S, ENDED_S = 60, 15, 60, 190  # M1, M4, M6; the longest gap of the design
 CLOCK_S = 2          # by so much the clocks of the two VMs may be apart
@@ -192,7 +195,8 @@ def m8(s):
 
 
 STEPS = {'m1': m1, 'm2': lambda s: killed_while(s, 'sync', 'plain'), 'm3': lambda s: killed_while(s, 'names'),
-         'm4': m4, 'm4a': m4a, 'm5': m5, 'm6': m6, 'm7': m7, 'm8': m8}
+         'm4': m4, 'm4a': m4a, 'm5': m5, 'm6': m6, 'm7': m7, 'k2': inside.plan, 'm8': m8}
+USUAL = tuple(s for s in STEPS if s != 'k2')  # K2 has a run of its own: its many names make every later start slower
 
 
 def plan(names):
@@ -222,7 +226,7 @@ class Part:
     def __init__(self, turn, text):
         self.label, self.action, self.args = turn.label, turn.action, turn.args
         self.read, self.states, self.log, self.slow, self.errors, self.killed = {}, [], [], [], {}, 'unknown'
-        lines = text.splitlines()
+        self.lines = lines = text.splitlines()
         end = [turn.label] if turn.who == 'freebsd' else [turn.action, *turn.args]
         self.ok = bool(lines) and lines[-1] == ' '.join(['RESULT OK', *map(str, end)])
         for line in lines:
@@ -337,6 +341,7 @@ class Step:
                 if abs(p.number('boot') - e.boot) > BOOT_S:
                     raise Missing('%s: the FreeBSD VM has booted since the run began' % p.label)
         self.of_this_run(e, want)
+        self.wires = {p.label: inside.Wire(p.label, e.text(p.label + '.calls')) for p in self.all('wire')}
 
     @staticmethod
     def stopped(e, label, _who, status):
@@ -353,7 +358,8 @@ class Step:
             at = p.number('at')
             if any(at <= then - (0 if who == turn.who else CLOCK_S) for who, then in last.items()):
                 raise Missing('%s did not begin after the turn before it' % p.label)
-            last[turn.who] = at
+            if turn.action != 'strike':  # it waits for the writers of the turn after it, so the two begin together
+                last[turn.who] = at
 
     def all(self, action, *args):
         return [p for p in self.parts if p.action == action and p.args[:len(args)] == args]
@@ -635,8 +641,31 @@ def judge_m8(s, facts):
     yield from allowed(s)
 
 
+def judge_k2(s, facts):
+    """What is asked of every kill, whatever it hit. The kinds have verdicts of their own: inside.judge."""
+    arms, strikes, wires = s.all('arm'), s.all('strike'), s.all('wire')
+    facts.append('%d kills, longest gap %.1f s' % (len(strikes), max(map(gap_of, strikes))))
+    for arm, strike, burst, part in zip(arms, strikes, s.all('burst'), wires, strict=True):
+        yield from restarted(strike)
+        if strike.word('old_pid') != arm.word('old_pid'):
+            yield '%s: it did not kill the daemon that %s has seen' % (strike.label, arm.label)
+        yield from left(arm, 1, None, 0)
+        yield from left(part, 1, 'restarted', 1)
+        if s.wires[part.label].read['at'] != strike.word('killed'):
+            yield '%s: the capture was read for another kill' % part.label
+        yield from inside.wire_is_whole(part, s.wires[part.label])
+        yield from inside.writers_ran(inside.Burst(burst))
+    yield from allowed(s)
+
+
+def kinds_of_k2(s, wrong):
+    """The lines of the table for each kind of call. None is a PASS if the run's own evidence is not right."""
+    found = inside.judge([inside.Burst(p) for p in s.all('burst')], list(s.wires.values()), s.one('audit'))
+    return {'k2 ' + kind: ('FAIL', ['see K2', *w], f) if wrong else (v, w, f) for kind, (v, w, f) in found.items()}
+
+
 RULES = {'m1': judge_m1, 'm2': judge_killed, 'm3': judge_killed, 'm4': judge_m4, 'm4a': judge_m4a, 'm5': judge_m5,
-         'm6': judge_m6, 'm7': judge_m7, 'm8': judge_m8}
+         'm6': judge_m6, 'm7': judge_m7, 'k2': judge_k2, 'm8': judge_m8}
 
 
 def judge(directory):
@@ -649,32 +678,42 @@ def judge(directory):
     if not e.names or set(e.names) - set(STEPS):
         found['run'] = ('FAIL', ['plan.txt names no steps, or unknown ones'], [])
     for name in [n for n in STEPS if n in e.names]:
-        facts = []
+        facts, wrong, kinds = [], [], {}
         try:
             s = e.step(name)
             wrong = [*RULES[name](s, facts), *umounts(s), *e.clocks_agree(name)]
+            kinds = kinds_of_k2(s, wrong) if name == 'k2' else {}
         except NotRun:
             found[name] = ('not run', [], [])
             continue
-        except (Missing, ValueError, KeyError, TypeError) as err:
-            wrong = [str(err) or repr(err)]
+        except (Missing, ValueError, KeyError, TypeError, IndexError) as err:
+            wrong = [*wrong, str(err) or repr(err)]
         found[name] = ('FAIL' if wrong else 'INCONCLUSIVE' if name == 'm7' else 'PASS', wrong, [*facts, *e.load_of(name)])
+        found.update(kinds)
     return found
 
 
 def failed(found):
-    return any(v not in ('PASS', 'INCONCLUSIVE') for v, _, _ in found.values())
+    return any(v not in ('PASS', 'INCONCLUSIVE', 'NOT SHOWN') for v, _, _ in found.values())
+
+
+def unshown(found):
+    return [name for name, (v, _, _) in found.items() if v == 'NOT SHOWN']
 
 
 def passed(found):
-    """INCONCLUSIVE beside a PASS takes nothing from it; alone it is none."""
-    return not failed(found) and any(v == 'PASS' for v, _, _ in found.values())
+    """INCONCLUSIVE beside a PASS takes nothing from it; alone it is none. NOT SHOWN always does."""
+    return not failed(found) and not unshown(found) and any(v == 'PASS' for v, _, _ in found.values())
+
+
+def title(name):
+    return name[0].upper() + name[1:]
 
 
 def table(found):
     lines = ['| Step | Verdict | Measured |', '|---|---|---|']
     for name, (verdict, wrong, facts) in found.items():
-        lines.append('| %s | %s | %s |' % (name.replace('m', 'M', 1), verdict, '; '.join(wrong + facts)))
+        lines.append('| %s | %s | %s |' % (title(name), verdict, '; '.join(wrong + facts)))
     return '\n'.join(lines)
 
 

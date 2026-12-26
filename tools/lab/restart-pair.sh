@@ -1,5 +1,5 @@
 #!/bin/sh
-# restart-pair.sh (task mc5): the FreeBSD side of the steps M1 to M8 on a local pair of VMs.
+# restart-pair.sh (tasks mc5, 8m5): the FreeBSD side of the steps M1 to M8 and K2 on a local pair of VMs.
 # docs/lab/Restart-pair.md binds; read it first. Runs as root in the VM, on stdin,
 # called by restart-pair-drive.py:
 #
@@ -13,6 +13,8 @@
 #   config RUN V           the daemon's configuration
 #   clock RUN              what time it is here, and the load; FreeBSD does not count stolen CPU time
 #   log RUN NAME           a whole log: state-V, supervise-V, alone-V
+#   capture RUN LABEL      what tcpdump kept from the part "arm" with that label on, for the driver's eyes only:
+#                          it has the machines' names and hardware addresses
 #   rescue RUN V           BY HAND ONLY, if nobody answers and Rocky has a mount: IO for all calls
 #   rescue-end RUN V       SIGTERM to that
 #   do RUN LABEL WHAT [ARGS]   one part of a step; writes $DIR/evidence/LABEL.txt, once. Only the end and a
@@ -26,6 +28,9 @@
 #     fence V        SIGKILL to the daemon, then SIGUSR1 to the supervisor while it is starting;
 #                    the new daemon is held with SIGSTOP until then, so that it cannot serve before
 #     hold V         SIGKILL to the daemon, then SIGSTOP to the new one: nobody answers
+#     arm V          tcpdump begins, then hup: so each connection is in the capture from its first packet on
+#     strike V BYTES as kill, as soon as the capture has so many bytes: in the middle of Rocky's calls
+#     wire V         tcpdump ends; then what look says
 #     release V      SIGCONT to it: it serves             expire V      wait for IO instead
 #     end -          claim stores and jail go, also what a begin that stopped has left; the dataset
 #                    and the folder stay
@@ -408,8 +413,40 @@ again() {
 look() {
 	supervisor || stop 'the supervisor is not there'
 	read -r STATES_AT LOG_AT <"$DIR/killed-$V" || stop 'nothing was killed'
-	sleep 5 # a third daemon would be here by then
+	[ "$WHAT" = wire ] || sleep 5 # a third daemon would be here by then
 	left
+}
+# is_dump: tcpdump of this run runs. It is outside the jail, so the file that it writes to says whose it is.
+is_dump() {
+	DUMP=$(cat "$DIR/dump.pid" 2>/dev/null) && match "$DUMP" '[1-9][0-9]{1,9}' &&
+		ps -ww -o args= -p "$DUMP" 2>/dev/null | grep -Fq "tcpdump -i $(interface) -n -s 0 -U --immediate-mode -w $DIR/log/"
+}
+no_dump() { ! is_dump; }
+end_dump() {
+	is_dump || return 0
+	kill -INT "$DUMP"
+	until_true 30 no_dump || stop 'tcpdump does not end'
+}
+arm() {
+	no_dump || stop 'an earlier capture still runs'
+	echo "$LABEL" >"$DIR/dump"
+	daemon -f -p "$DIR/dump.pid" -o "$DIR/log/$LABEL.dump" tcpdump -i "$(interface)" -n -s 0 -U --immediate-mode \
+		-w "$DIR/log/$LABEL.pcap" "tcp port $PORT and host $CLIENT"
+	until_true 30 grep -q 'listening on' "$DIR/log/$LABEL.dump" || stop 'tcpdump does not listen'
+	hup
+}
+captured() { [ "$(stat -f %z "$DIR/log/$(cat "$DIR/dump").pcap")" -ge "$1" ]; }
+strike() {
+	match "$1" '[1-9][0-9]{3,6}' || refuse "bytes $1"
+	is_dump || stop 'nothing captures'
+	until_true 120 captured "$1" || stop 'Rocky sends nothing'
+	again
+}
+wire() {
+	is_dump || stop 'nothing captures'
+	end_dump
+	echo "READ dropped $(sed -n 's/^\([0-9]*\) packets\{0,1\} dropped by kernel$/\1/p' "$DIR/log/$(cat "$DIR/dump").dump")"
+	look
 }
 # down: only a supervisor without a stage accepts it. Nothing is killed.
 down() {
@@ -423,6 +460,7 @@ down() {
 # finish: what is not there needs no end. So it also clears a begin that stopped half way, and
 # may be asked again after an end that stopped.
 finish() {
+	end_dump
 	if our_jail; then
 		for v in a b; do
 			volume "$v"
@@ -470,6 +508,9 @@ part() {
 	hup) hup ;;
 	fence) fence ;;
 	hold) hold ;;
+	arm) arm ;;
+	strike) strike "$1" ;;
+	wire) wire ;;
 	release) release ;;
 	expire) expire ;;
 	down) down ;;
@@ -498,7 +539,9 @@ once() {
 	set -e
 	[ "$rc" = 0 ] || tail -n 1 "$file" | grep -q '^RESULT STOP ' || echo "RESULT STOP $LABEL: a command failed with $rc; the line before is its message" >>"$file"
 	cat "$file"
-	[ "$rc" = 0 ] || exit 1
+	[ "$rc" = 0 ] && return
+	end_dump # nobody else ends it once the run has stopped
+	exit 1
 }
 steps() {
 	[ $# -ge 3 ] || refuse 'do RUN LABEL WHAT V'
@@ -511,10 +554,11 @@ steps() {
 	shift 3
 	case $WHAT in
 	end) [ "$v" = - ] || refuse 'end takes no volume' ;;
-	alone | alone-end | up | kill | look | hup | fence | hold | release | expire | down | gap) volume "$v" ;;
+	alone | alone-end | up | kill | look | hup | fence | hold | release | arm | strike | wire | expire | down | gap) volume "$v" ;;
 	*) refuse "what: $WHAT" ;;
 	esac
-	[ $# = "$([ "$WHAT" = gap ] && echo 1 || echo 0)" ] || refuse "argument count: $WHAT $#"
+	case $WHAT in gap | strike) want=1 ;; *) want=0 ;; esac
+	[ $# = "$want" ] || refuse "argument count: $WHAT $#"
 	once "$@"
 }
 
@@ -525,7 +569,7 @@ main() {
 	DIR=$P/var/tmp/hfs-$RUN
 	ROOT=$DIR/root
 	case $action in
-	facts | setup | guest-files | config | log | rescue | rescue-end) want=1 ;;
+	facts | setup | guest-files | config | log | capture | rescue | rescue-end) want=1 ;;
 	install) want=2 ;;
 	begin | clock) want=0 ;;
 	do) want=$# ;;
@@ -545,6 +589,7 @@ main() {
 		;;
 	config) ours; volume "$1"; cat "$ROOT$CONFIG" ;;
 	log) match "$1" '(state|supervise|alone)-[ab]' || refuse "log $1"; ours; cat "$DIR/log/$1.log" ;;
+	capture) match "$1" 'k2-[0-9]{3}-arm' || refuse "capture $1"; ours; cat "$DIR/log/$1.pcap" ;;
 	rescue) ours; volume "$1"; rescue ;;
 	rescue-end) ours; volume "$1"; LABEL=rescue-end; rescue_end ;;
 	do) ours; steps "$@" ;;
