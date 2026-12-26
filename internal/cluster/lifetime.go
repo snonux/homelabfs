@@ -27,10 +27,12 @@ type Identity struct {
 // be copied. All sockets and services using its identity must stop before Close.
 // No API resumes a persisted incarnation or treats restart as tail continuity.
 type Lifetime struct {
-	mu       sync.Mutex
-	identity Identity
-	previous Identity // only StartOrdered, never an exclusion proof
-	lock     *os.File
+	mu          sync.Mutex
+	identity    Identity
+	ordered     []Identity // every ordered launch, ending in identity
+	replicaDir  string     // only StartReplicaOnly
+	replicaBoot fsapi.UUID
+	lock        *os.File
 }
 
 type nodeManifest struct {

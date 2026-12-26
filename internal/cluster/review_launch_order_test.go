@@ -114,10 +114,10 @@ func TestReviewLaunchDurability(t *testing.T) {
 			trace := &reviewLaunchDisk{lifetimeDisk: disk, fail: fail}
 			prev, err := recordOrder(t.Context(), trace, l.Identity())
 			if fail == "" {
-				if err != nil || prev != first || !slices.Equal(trace.events, milestones) {
+				if err != nil || !slices.Equal(prev, []Identity{first, l.Identity()}) || !slices.Equal(trace.events, milestones) {
 					t.Fatalf("previous %v, error %v, events %v", prev, err, trace.events)
 				}
-			} else if !errors.Is(err, errLaunchIO) || prev != (Identity{}) {
+			} else if !errors.Is(err, errLaunchIO) || prev != nil {
 				t.Fatalf("got %v, %v, events %v after %q", prev, err, trace.events, fail)
 			}
 			if err := l.Close(); err != nil {
