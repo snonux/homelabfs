@@ -59,6 +59,9 @@ type serveOptions struct {
 	// producer, so outside tests every barrier request is refused before any
 	// effect.
 	capture func(r *normalnode.Replication, generation uint64) barrier.Capturer
+	// trackSnapshotPins records local signs of a lost snapshot book. Only
+	// tests enable it. It supplies neither a lease nor a survey of other nodes.
+	trackSnapshotPins bool
 	// assemble completes the replication wiring right before the node starts.
 	// No configuration sets it: what it stands in for, the checkpoint producer
 	// with its journals and copies, a REQUEST planner and a trust delegate, is
