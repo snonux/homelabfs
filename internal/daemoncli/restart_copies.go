@@ -40,7 +40,7 @@ func (c *restartCopies) remember(scan recovery.Scan) error {
 // Run only at the end of the last origin scan. Keep the remaining
 // byte and entry budgets. No received frame enters the origin reports.
 func (c *restartCopies) verify(ctx context.Context, b *restartBudget, limits segment.OriginLimits) error {
-	if _, err := b.Backend.Stat(ctx, closurestore.Root); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := b.Stat(ctx, closurestore.Root); !errors.Is(err, fs.ErrNotExist) {
 		if err != nil {
 			return err
 		}
