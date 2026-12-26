@@ -220,7 +220,11 @@ that came again, or a new lifetime, ends the dead-man's count of tries (Z5).
   - **How late the dead-man is then** (found by the second review): it asks three questions before its signal (its
     look, `fail`'s look, the proof), and shares its first one with every `status`, the watcher's too, for which it
     may wait 30 s at each of the two looks. With a `ps` of nearly 30 s the signal comes **4 to 6 minutes after the
-    last heartbeat, not after the plan's 130 s**. The end is late, not wrong. The watcher's own `status` has 30 s for
+    last heartbeat, not after the plan's 130 s**. The end is late, not wrong. That is for a `ps` just under 30 s. **While
+    every `ps` takes over 30 s the dead-man gets no reading at all**, so neither the 130 s nor the 4 to 6 minutes hold
+    then and there is no upper limit in time: no signal without a proof. Once the host is well again, each `ps` that
+    ran into its limit costs about 30 s more (its question rests). The watcher's own `fail` comes back up to about
+    a minute after `FAIL_S`, when the `ps` under way has come back; in exchange it always comes. The watcher's own `status` has 30 s for
     two questions: from about 15 s for each `ps` it gives no heartbeat, and a healthy canary ends `INCONCLUSIVE`
     (D36; so at `082d7d90` too).
   - The answer goes to a file, and the caller's `timeout --foreground` ends the small shell that waits, not
@@ -232,7 +236,9 @@ that came again, or a new lifetime, ends the dead-man's count of tries (Z5).
   - **Where the files are (C1).** As root with no `TMPDIR`: `/var/run/hfs-ps`, where only root writes, which a boot
     empties and which is not on the volume. Otherwise `hfs-ps-UID` below `TMPDIR` or `/tmp`. Before each use the
     tool looks with `ls -ldn`: a directory and no link, its own, mode 0700. If not, it is not used, the tool says
-    so, and `ps` runs as on a full disk (below). `-O` of `test` is not in POSIX and not used.
+    so, and `ps` runs as on a full disk (below). `-O` of `test` is not in POSIX and not used. **The tools are started as
+    root without `TMPDIR`.** With a `TMPDIR` that others can write and that has no sticky bit, another user can swap
+    the directory after the look; two tools with different `TMPDIR` do not see each other's questions.
   - `ps` runs under its own `timeout -k`, which ends it after `PS_S` if it takes a signal at all. Of one question
     (the same arguments for the same volume) **one `ps` at a time** (B2, C2): the question's file is made with the
     shell's noclobber, so of two askers at one moment one has it; the other waits for the first one's end and then
@@ -253,12 +259,20 @@ that came again, or a new lifetime, ends the dead-man's count of tries (Z5).
   - An answer that came after its asker had gone is **not** taken later (the operator's proposal was to take it
     up to 30 s old): the proof and the written start time a `ps` by the clock before and after it, and an old
     answer would need its age in each of them. Its files are removed when the same question is asked again.
-  - Where no file takes the answer (a full disk, a directory that is refused), `ps` runs under `timeout` alone
-    for 5 s: the last guard still gets its reading; a slow `ps` is no reading there (two faults at once).
+  - **Accepted as it is (D2 of the third review; decided by default on 2026-12-26):** a question that waited for
+    an earlier asker begins with the time from before the wait, so the next asker may get "no reading" at once
+    and a rest is shorter; and an asker that stood still for over 32 s between its answer and its clean-up removes
+    the question of whoever took it in between, so a third asker starts a second `ps`. A lost reading or one `ps`
+    too many, each with its own answer: both safe. The review's two tests keep their marks.
+  - Where no file takes the answer (a full disk, a directory that is refused, or one free block that the
+    answer's file takes, so that the question's file gets no line: D1), `ps` runs under `timeout` alone
+    for 5 s. The question of a `ps` that is under way always has its line, so this way never starts a second `ps`
+    beside one that hangs: the last guard still gets its reading; a slow `ps` is no reading there (two faults at once).
   - `wait_exit` (after SIGTERM, and after the dead-man's SIGQUIT) counts seconds and not turns (C4): with a look
     of up to 30 s each, 150 turns held the volume's lock for over an hour.
-  - Not shown by a test: a `ps` that takes no SIGKILL (played by a `timeout` that sends none), and all of this
-    under FreeBSD's `sh`; `canary-alive-vm.sh` asks the fifo, the link and `/var/run` there.
+  - Not shown by a test: a `ps` that takes no SIGKILL (played by a `timeout` that sends none). Under FreeBSD's `sh`
+    `canary-alive-vm.sh` asked the fifo, the link and `/var/run` (below); `wait_exit` and the watcher's `fail` with
+    a slow `ps` did not run there.
 - **A3.** In the dead-man a line that `watchdog.log` or the journal does not take decides nothing; every other
   action still fails on it. The other side: the dead-man then signals without its word in the log; `deadman.fired`
   and the daemon's own output still show it.
@@ -388,7 +402,9 @@ above held but one assumption of the script, not of the tool: with the default s
 whole long command line of root's process, so "lives" was the right answer there. **No way to make a real `[name]`
 was found** for a process with arguments; the script now asks what `ps` shows to nobody, and takes a kernel thread
 for `[name]` (review of `vk5-gaps`, B4: the daemon as it is started today is never shown so while it lives). 37
-checks, about two minutes; **that form has not run on FreeBSD.** Not tried: the `security.bsd` settings. Not in it, for f3 only: a `ps` that
+checks, about two minutes; **on FreeBSD 15.1-RELEASE-p8 (a KVM guest, root, the system's `sh`), at `40d02671`: PASS,
+37 checks**, among them the fifo both ways, the link, `/var/run/hfs-ps` and two askers with one `ps`; root's `ps` shows
+nobody the whole long command line there. Not tried: the `security.bsd` settings. Not in it, for f3 only: a `ps` that
 really hangs in the kernel, and the real `daemon -r` between two starts.
 
 ## Found on the way: the dead-man failed a healthy volume

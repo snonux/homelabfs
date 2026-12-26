@@ -261,7 +261,14 @@ class OldPaths(unittest.TestCase):
     # ls -ldn), ps_take (the question's file by noclobber, its fifo), ps_held (the fifo says whether an earlier ps
     # lives); in ps, PS_ONE and ps_free the answer and exit status in the asker's own files, the fifo as 3, the rest
     # after a ps that was ended, mv in place of rm; in wait_exit the seconds.
-    VK5_SERVE = '828acca9ee9728e057dbfacfea36d72ea474e735ee79cfe8d6a4f851ae7afa9b'
+    # 373 since C1 to C4 (second review of vk5-gaps-look, which read the 347 at 437af3dd): 43 new lines, 18 of those
+    # changed or gone. They are: ps_dir (the directory of the questions: below /var/run for root, else checked by
+    # ls -ldn), ps_take (the question's file by noclobber, its fifo), ps_held (the fifo says whether an earlier ps
+    # lives); in ps, PS_ONE and ps_free the answer and exit status in the asker's own files, the fifo as 3, the rest
+    # after a ps that was ended, mv in place of rm; in wait_exit the seconds.
+    # 383 since D1 (third review, which read the 373 at 40d02671): 11 new lines, 2 of those changed or gone: ps_take
+    # says 2 when the question's file takes no line, and ps then asks without a file.
+    VK5_SERVE = '34d90f30489256e1f38d514af340a985a15754999fdf770652077807c5eb40ad'
 
     def test_the_code_differs_only_there(self):
         def code(text):
@@ -269,7 +276,7 @@ class OldPaths(unittest.TestCase):
             return [l for l in text.splitlines() if l.strip() and not l.lstrip().startswith('#')]
         # nfs7-jail.sh: 12 more lines since tk5 (reviews of tk5, D1 and E5), all in rollback, each held below: it leaves
         # a jail whose path is another run's, and takes nothing after its own rollback came to its end.
-        for tool, lines in (('nfs7-jail.sh', 13), ('nfs7-client.sh', 1), ('nfs7-serve.sh', 373)):
+        for tool, lines in (('nfs7-jail.sh', 13), ('nfs7-client.sh', 1), ('nfs7-serve.sh', 383)):
             with self.subTest(tool):
                 p = subprocess.run(['git', '-C', str(ck.REPO), 'show', OldCheckout.BASE + ':tools/lab/' + tool], text=True, capture_output=True)
                 if p.returncode:

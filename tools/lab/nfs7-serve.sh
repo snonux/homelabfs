@@ -200,7 +200,7 @@ watchdog() {
 #   minute, and a person has to look. A ps that was killed with its tool
 #   (a status ended by a key, a reboot) holds no fifo and keeps nothing.
 # - Where the files cannot be (ps_dir refuses the directory, or a full
-#   disk) ps runs under timeout alone, for PS_SAY_S: the last guard still
+#   disk, also one with a last block that the answer's file takes) ps runs under timeout alone, for PS_SAY_S: the last guard still
 #   gets its reading, and a ps that hangs there holds its caller for 5 s,
 #   if it takes a signal. A slow ps is no reading then: two faults at once.
 # --foreground: FreeBSD's timeout waits for all descendants without it.
@@ -226,8 +226,19 @@ ps() {
 		timeout "$PS_SAY_S" ps "$@"
 		return
 	fi
-	if ! ps_take && { ! ps_free || ! ps_take; }; then
+	ps_x=0
+	ps_take || ps_x=$?
+	if [ "$ps_x" = 1 ] && ps_free; then
+		ps_x=0
+		ps_take || ps_x=$?
+	fi
+	if [ "$ps_x" != 0 ]; then
 		rm -f "$ps_f"
+		if [ "$ps_x" = 2 ]; then
+			# No line fits into the question's file (review vk5, D1): the way without a file.
+			timeout "$PS_SAY_S" ps "$@"
+			return
+		fi
 		ps_late "an earlier ps with the same question has not ended: no other is started" >/dev/null 2>&1 || true
 		return 124
 	fi
@@ -271,10 +282,16 @@ ps_dir() {
 	return 1
 }
 # ps_take: the question is this asker's: its file did not exist and names
-# this asker's time and file now. noclobber makes that one step.
+# this asker's time and file now. noclobber makes that one step. 1: another
+# asker has it. 2: nobody has it and it cannot be written (one free block:
+# the file is made and takes no line; review vk5, D1). The question of a ps
+# that is under way always has its line, so 2 never stands beside one.
 ps_take() {
 	[ -p "$ps_k.life" ] || mkfifo -m 0600 "$ps_k.life" 2>/dev/null || true
-	(set -C && echo "$ps_t $ps_f" >"$ps_k.at") 2>/dev/null || return 1
+	if ! (set -C && echo "$ps_t $ps_f" >"$ps_k.at") 2>/dev/null; then
+		[ -s "$ps_k.at" ] || return 2
+		return 1
+	fi
 	(/bin/date +%s >"$ps_k.beat") 2>/dev/null || true
 }
 # ps_free: no ps of this question is under way; what an earlier asker left
