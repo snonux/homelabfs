@@ -113,6 +113,11 @@ serves_now() {
 	t0=$(date +%s)
 	while :; do
 		rd daemon-status '^HEARTBEAT ' serve status --name "$CVOL" || { echo "$RD_WHY"; return 4; }
+		if grep -q '^ALIVE unknown' "$RD"; then # a ps gave no answer, as while the watcher asks it: again
+			[ $(($(date +%s) - t0)) -lt "$STATUS_S" ] || { echo "whether the daemon lives was not read within $STATUS_S s ($RD)"; return 4; }
+			sleep 2
+			continue
+		fi
 		grep -q '^ALIVE yes PID [0-9][0-9]*$' "$RD" || { echo "the daemon is not alive after its start ($RD)"; return 1; }
 		SERVES=$(sed -n 's/^NFSSTATUS //p' "$RD")
 		says=$(nfs_says "$SERVES")

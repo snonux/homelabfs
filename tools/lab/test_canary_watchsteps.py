@@ -305,6 +305,21 @@ class Watch(Rig):
         self.assertFalse(self.serving()[0])
         self.assertEqual(self.act('cleanup', '--apply').last[:19], 'RESULT KEPT cleanup')
 
+    def test_a_ps_without_an_answer_is_asked_again(self):
+        """ALIVE unknown (the watcher asks ps the same at that moment) is no dead daemon, after the start and after the watcher's."""
+        self.prepared()
+        ssh = (self.t / 'bin/ssh').read_text()
+        old = "        print('ALIVE yes PID 419910\\nRSS 20000' if alive else 'ALIVE no\\nRSS -')\n"
+        self.assertEqual(ssh.count(old), 1)
+        (self.t / 'bin/ssh').write_text(ssh.replace(old, """        turn = T + '/asked'
+        n = int(open(turn).read()) + 1 if os.path.exists(turn) else 1
+        open(turn, 'w').write(str(n))
+        print('ALIVE unknown (no reading)\\nRSS -' if n % 2 else 'ALIVE yes PID 419910\\nRSS 20000' if alive else 'ALIVE no\\nRSS -')
+"""))
+        p = self.act('watch', '--apply')
+        self.assertEqual((p.returncode, p.last[:17]), (0, 'RESULT PASS watch'), p.stdout + p.stderr)
+        self.assertEqual((self.t / 'asked').read_text(), '4')
+
     def test_watch_starts_the_daemon_and_at_once_its_watcher(self):
         p = self.watched()
         self.assertEqual(p.changing, list(WATCH))

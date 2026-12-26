@@ -157,7 +157,7 @@ echo "== zfs calls"; p=$(ps -ax -ww -o pid= -o args=) || p="FAILED ps"; printf "
 # before anything is made (B12): in the first trial on a pair of VMs a missing
 # socat was found only after the connection and the table were there. Only what
 # a canary's own actions call: test_canary_trial.py reads the texts.
-NEEDS_F3='awk cat chmod cut daemon date fstat grep head id ifconfig jail jexec jls kill kldload kldstat ln ls mkdir mktemp mount mv netstat od pfctl pgrep ps readlink rm rmdir sed sh sha256 sleep sockstat sort swapinfo sysctl sysrc tail timeout touch tr uniq unlink uuidgen vm wc zfs zpool zrepl'
+NEEDS_F3='awk cat chmod cut daemon date fstat grep head id ifconfig jail jexec jls kill kldload kldstat ln ls mkdir mkfifo mktemp mount mv netstat od pfctl pgrep ps readlink rm rmdir sed sh sha256 sleep sockstat sort swapinfo sysctl sysrc tail timeout touch tr uniq unlink uuidgen vm wc zfs zpool zrepl'
 NEEDS_ROCKY='awk cat chmod cut date find findmnt grep id ip journalctl kill ls mkdir mktemp mount mv nft nmcli nsenter pgrep ping ps python3 readlink realpath rm rmdir rpm sed setsid sh sha256sum sleep socat sort stat systemctl systemd-inhibit systemd-run tail tee timeout tr udevadm umount uname uniq unlink unshare wc who'
 # tools_text HOST LIST: asks for each, and Rocky's python for the modules of the client's tools.
 tools_text() {
