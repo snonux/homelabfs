@@ -400,6 +400,12 @@ func (r *Receiver) ensureChunks(ctx context.Context, p *stagePlan, holders []Sta
 	if len(missing) > 0 && !p.fetch {
 		return errMissing
 	}
+	// A retry can see the last chunk after its rename but before a
+	// successful directory sync. Publishing any missing chunk syncs the
+	// directory too. Surveys and phase queries do not publish anything.
+	if p.fetch && len(missing) == 0 && a.Length != 0 {
+		return r.cfg.Backend.SyncDir(ctx, dir)
+	}
 	for _, i := range missing {
 		data, err := fetchChunk(ctx, holders, p.d, a, i, tableHash(p.tables[a.Name], i))
 		if err != nil {
