@@ -70,7 +70,7 @@ func TestGatedCoveredEnds(t *testing.T) {
 	copyC := []CheckpointStream{{Stream: w.covered.Stream, Source: src}}
 	end := record.SourceCut{Stream: w.covered.Stream, Anchor: 1, Through: w.covered.Sequence, Last: &w.covered}
 	check := func(out []CheckpointStream, cut record.SourceCut) error {
-		return r.checkCoveredCopies(t.Context(), w.authority, out, []record.SourceCut{cut})
+		return w.c.checkCoveredCopies(t.Context(), r, w.authority, out, []record.SourceCut{cut})
 	}
 	if err := check(copyC, end); err != nil {
 		t.Fatal(err)

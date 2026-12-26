@@ -48,7 +48,7 @@ func (n *Node) gatedInventory(ctx context.Context, a record.NormalAuthority) ([]
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCopyUnknown, err)
 	}
-	if err := r.checkCoveredCopies(ctx, a, out, cuts); err != nil {
+	if err := c.checkCoveredCopies(ctx, r, a, out, cuts); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCopyUnknown, err)
 	}
 	if err := c.checkGatedCopies(r, generation); err != nil {
@@ -62,8 +62,9 @@ func (n *Node) gatedInventory(ctx context.Context, a record.NormalAuthority) ([]
 
 // checkCoveredCopies checks one reading of the published cuts, including
 // a resync root when there is no CURRENT. No trim runs. Holds checks the
-// durable extent and reads the exact frame again, without the catch-up lock.
-func (r *catchUpRound) checkCoveredCopies(ctx context.Context, a record.NormalAuthority, out []CheckpointStream, cuts []record.SourceCut) error {
+// durable extent and reads the exact frame again. Keep the receiver live
+// through that read, as CopyExtent does.
+func (c *CatchUp) checkCoveredCopies(ctx context.Context, r *catchUpRound, a record.NormalAuthority, out []CheckpointStream, cuts []record.SourceCut) error {
 	listed := make(map[record.OriginStream]CheckpointSource, len(out))
 	for _, entry := range out {
 		s := entry.Stream
@@ -71,6 +72,11 @@ func (r *catchUpRound) checkCoveredCopies(ctx context.Context, a record.NormalAu
 			return errors.New("normalnode: checkpoint stream outside the installed history")
 		}
 		listed[s] = entry.Source
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.round != r {
+		return ErrNotReady
 	}
 	for _, cut := range cuts {
 		s := cut.Stream
