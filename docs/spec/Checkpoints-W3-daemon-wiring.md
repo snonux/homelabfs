@@ -494,8 +494,8 @@ Proof
       suffix copies), `ensureDir` (`recovery/transition/store.go` and
       `placement/handoff/store.go`: logs), `ensureObjectsDir`
       (`emergency/registry/vfsstore.go`);
-    - used by formation today: `mkdirs` (`normalnode/formation_store.go`).
 
+    Formation now syncs both parents on reuse (`TestFormationSyncsExistingParents`).
     `installRoot` and `DirPreserver.Preserve` sync existing names since `0641e34d`.
     Own journals, the spool, the reclaim intents, the closure store's archives and
     the promises sync every time. `openJournalRoot` syncs nothing itself; the node's
