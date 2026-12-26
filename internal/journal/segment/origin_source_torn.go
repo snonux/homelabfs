@@ -293,9 +293,9 @@ func moveAside(ctx context.Context, backend Backend, stream record.OriginStream,
 	return backend.Rename(ctx, source, target)
 }
 
-// mkdirPrivate creates each missing component below origin-v3 with mode 0700,
-// fsyncing its parent, and requires existing components to be private
-// directories (Stat does not follow symlinks); a non-private one is refusal.
+// mkdirPrivate requires private directories below origin-v3, creating missing
+// ones with mode 0700. Stat does not follow symlinks. Sync every parent even
+// on reuse, as an earlier mkdir may have succeeded without a durable name.
 func mkdirPrivate(ctx context.Context, backend Backend, dir string, refusal error) error {
 	parts := strings.Split(dir, "/")
 	parent := parts[0]
@@ -311,10 +311,10 @@ func mkdirPrivate(ctx context.Context, backend Backend, dir string, refusal erro
 			if err := backend.Mkdir(ctx, next, 0o700); err != nil {
 				return err
 			}
-			if err := backend.SyncDir(ctx, parent); err != nil {
-				return err
-			}
 		default:
+			return err
+		}
+		if err := backend.SyncDir(ctx, parent); err != nil {
 			return err
 		}
 		parent = next
