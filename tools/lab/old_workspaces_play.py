@@ -542,7 +542,7 @@ def whole(path, text):
 def wait_for_rocky(t):
     """In the step "writes" the clock stands still until Rocky has written, however slow this machine is."""
     world = World(t)
-    if not (world.dir and (world.dir / 'evidence/writes.txt').exists() and world.w['serving'] and world.w['starts'] == 11):
+    if not (world.dir and (world.dir / 'evidence/writes.txt').exists() and world.w['serving']):
         return
     end = time.monotonic() + 60
     while world.writes() < FIRST and time.monotonic() < end:
