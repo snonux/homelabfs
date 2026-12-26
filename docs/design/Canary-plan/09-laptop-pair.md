@@ -9,7 +9,7 @@
 **This is never "the canary on f3".** Task `zk5` stays open, whatever comes out here. Since 2026-12-25 f3 carries a
 production node with 12 of its 16 GiB, so the canary cannot run there until its owner gives a day for it. The tool
 writes this run's name into the evidence (`README.md`, run number `r924`) and before its last line.
-**Nothing of this has run on VMs yet**: the tests play both.
+**No whole run on VMs yet** (2026-12-26): the tests play both.
 
 ## The pair
 
@@ -20,7 +20,8 @@ writes this run's name into the evidence (`README.md`, run number `r924`) and be
 | Private wire | the bridge `vm-hfsnfs` | a second card in each VM; QEMU's UDP socket on the laptop's loopback |
 | The laptop | the workstation | ssh to both over its loopback |
 
-Nothing of it goes over the Wi-Fi: the laptop may change networks. How both are set up:
+Nothing of it goes over the Wi-Fi: the laptop may change networks. Both VMs and the script run in a network namespace
+that has the loopback alone (`canary-pair-net.sh`), so the real f3 cannot be reached; the script refuses any other. How both are set up:
 [Canary-rehearsal](../../lab/Canary-rehearsal.md).
 
 ## The same script
@@ -74,6 +75,7 @@ pair would be the full answer; it was not tried through the profile.
 for f3 is weaker.** The profile is a file of its own, `canary_rehearse.py`, which stands on `PATH` as `ssh` and only
 in the run's own disposable copy:
 
+- before each step the script asks `ssh` who it is; without the profile's own answer the step does not begin;
 - it takes the two hosts from the hosts file, and refuses the lab's names, any address that is not the loopback by
   `ssh -G`, and a jump or proxy, at **every call**;
 - it passes on only calls to those two names; the driver on f3 without it reaches f3 with all its checks;
@@ -102,7 +104,10 @@ rightly (`INCONCLUSIVE`, or a step that fails). So `canary_pair.py` watches besi
 - Rocky's restart in F3 is planned: each `intent rocky-started` of the journal explains one, no more.
 - **A step that had failed before the last good sample stays a FAIL.** What fails after it is INTERRUPTED.
 - A check that says `fail` is named first even then: an interruption may lose no acknowledged write.
-- A VM that does not answer is only noted: that may be HomelabFS, so it excuses nothing.
+- A VM that does not answer is noted: that may be HomelabFS, so it excuses no failed step. But a good end wants both clocks read
+  all along: a VM that nobody read for over 10 minutes, or never, makes it INTERRUPTED. Rocky may be down for an hour in all while the driver has it down.
+- A look that took over 2 s says nothing of the VM's clock, for a pause may lie in it, and counts as none. A pause under about 10 s can go by here;
+  the evaluator is INCONCLUSIVE from 10 s on.
 - A clock that drifts slowly over 5 s is noted, not interrupted; the evaluator allows 5 s.
 - A step that runs is let end by itself, for F3 may have Rocky down. No further step begins.
 
@@ -127,7 +132,7 @@ Turn automatic restarts off for the day.
 1. After a restart of the laptop: both VMs on again, as they are, then
    `tools/lab/canary-rehearse.sh --after DIR --hosts FILE`. It says why, and takes the VMs' files.
 2. Look at a `LOOK FIRST` line, if there is one, before anything is reset.
-3. Both VMs off, back to their snapshots, on again; the cache limit set.
+3. Both VMs `off`, `back`, `on` with `canary-pair-vm.sh`; the cache limit set.
 4. The same command. **A day is never continued:** 24 hours begin anew, in a new work directory.
 
 ## What stays unproved

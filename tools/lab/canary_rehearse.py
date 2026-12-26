@@ -14,8 +14,8 @@ Environment: REHEARSE_HOSTS (the hosts file), REHEARSE_WORK (the work directory)
 
 The hosts file is KEY=VALUE, outside every checkout of the repository:
 
-  F3_SSH=ssh -p 2201 root@127.0.0.1           the FreeBSD VM (doas there, as on f3)
-  ROCKY_SSH=ssh -p 2202 root@127.0.0.1        the Rocky VM
+  F3_SSH=ssh -p 2201 root@127.0.0.1           the FreeBSD VM (doas there, as on f3); the host is the last word
+  ROCKY_SSH=ssh -p 2202 root@127.0.0.1        the Rocky VM; the next three must be of this very VM
   ROCKY_STATE=CMD    prints a line with `running`, or with `stopped`, `shut off` or `off`
   ROCKY_START=CMD    starts the Rocky VM and returns
   ROCKY_STOP=CMD     asks it to go down cleanly; `guest` for `systemctl poweroff` in it
@@ -42,7 +42,12 @@ KEYS = ('F3_SSH', 'ROCKY_SSH', 'ROCKY_STATE', 'ROCKY_START', 'ROCKY_STOP', 'IMAG
 LAB = re.compile(r'(?:^|[@/\s=:,])(?:f[0-3]|rocky|r[0-3]|hfs-test[0-2])(?:\.lan|\.wg\S*)?(?=$|[\s:/,])|\.lan\b', re.I)
 LAB_POWER = re.compile(r'(?:^|[@/\s=:,])f[0-3](?:\.\S*)?(?=$|[\s:/,])|\.lan\b|\bssh\b', re.I)  # the VM itself may be named rocky
 FORCED = re.compile(r'\b(destroy|kill|pkill|killall|reset|poweroff\s+-f|quit|system_reset)\b|(?:^|\s)-9\b')
-OPTIONS = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3',
+REMOTE = re.compile(r'://[^/\s]|\+(?:tcp|tls|ssh|libssh2?)\b')  # a hypervisor on another host
+MACHINE = re.compile(r'(?:^|[;&|(\'"]|\b(?:sudo|doas|exec|env)\s)\s*(?:/\S*/)?(?:shutdown|poweroff|halt|reboot|init|telinit)(?=$|[\s;&|)\'"])'
+                     r'|\b(?:systemctl|loginctl)\b[^;&|]*\b(?:poweroff|halt|reboot|soft-reboot|kexec|suspend|hibernate|hybrid-sleep|sleep|exit|rescue|emergency|isolate|default)\b')
+RUNS = re.compile(r'\s*(?:LocalCommand|PermitLocalCommand|RemoteCommand|KnownHostsCommand|ProxyCommand|ProxyJump|Include)\b', re.I)
+SLOW_S = float(os.environ.get('PAIR_SLOW_S', 2))  # a call to a VM that takes longer says nothing of its clock
+OPTIONS = ['-o', 'BatchMode=yes', '-o', 'PermitLocalCommand=no', '-o', 'RemoteCommand=none', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3',
            '-o', 'ControlPath=none', '-o', 'ProxyJump=none', '-o', 'ClearAllForwardings=yes']
 STATE = '/var/run/hfs-rehearse'
 FIRST_PID = 90001  # of the played bhyve; FreeBSD's PIDs end at 99999
@@ -122,7 +127,7 @@ echo "POOL $(zpool list -H -o name,health zroot 2>/dev/null | tr '\t' ' ')"
 if b=$(ifconfig vm-hfsnfs 2>/dev/null); then echo "BRIDGE yes $(printf '%s\n' "$b" | awk '$1 == "member:" {m++} $1 == "inet" {a++} END {print m + 0, a + 0}')"; else echo "BRIDGE no"; fi
 if pfctl -sr >/dev/null 2>&1; then echo "PF yes"; else echo "PF no"; fi
 if grep -q zrepl /etc/rc.conf 2>/dev/null || pgrep -x zrepl >/dev/null 2>&1; then echo "ZREPL yes"; else echo "ZREPL no"; fi
-echo "LEFT $( (ls -d /var/tmp/hfs-nfs7-* 2>/dev/null; zfs list -H -o name -r zroot/hfs-canary 2>/dev/null | sed 1d; jls name 2>/dev/null | grep hfsnfs7) | tr '\n' ' ')"
+echo "LEFT $( (@RUNS@; zfs list -H -o name -r zroot/hfs-canary 2>/dev/null | sed 1d; jls name 2>/dev/null | grep hfsnfs7) | tr '\n' ' ')"
 echo "MEM $(sysctl -n hw.physmem)"
 echo "ARC $(sysctl -n vfs.zfs.arc.max)"
 echo "SWAP $(swapinfo -k | awk 'NR > 1 && $1 != "Total" {all += $2; used += $3} END {print all + 0, used + 0}')"
@@ -136,11 +141,20 @@ echo "LAN $(ip -o -4 addr show | grep -c ' @LAN_IP@/')"
 echo "CARD $(ip -o link show | grep -ic ' @MAC@ ')"
 echo "SELINUX $(getenforce 2>/dev/null)"
 echo "UTILS $(rpm -q nfs-utils 2>/dev/null | grep -c '^nfs-utils-[0-9]')"
+echo "MISSING $(for c in socat nft nmcli python3; do command -v "$c" >/dev/null 2>&1 || printf '%s ' "$c"; done)"
 echo "WHO $(who | wc -l | tr -d ' ')"
-echo "LEFT $(ls -d /var/tmp/hfs-nfs7-* /run/hfs-c6 2>/dev/null | tr '\n' ' ')"
+echo "LEFT $( (@RUNS@; ls -d /run/hfs-c6 2>/dev/null) | tr '\n' ' ')"
 echo "NOW $(date +%s)"
 echo "END"
 '''
+
+
+# What runs have left. The tools make the parent hfs-nfs7-keep and nobody removes it: empty it is nothing.
+RUNS_LEFT = r'''for d in /var/tmp/hfs-nfs7-*; do
+if [ ! -e "$d" ] && [ ! -L "$d" ]; then continue; fi
+if [ "$d" = /var/tmp/hfs-nfs7-keep ] && [ -d "$d" ] && [ ! -L "$d" ] && k=$(ls -A "$d") && [ -z "$k" ]; then continue; fi
+echo "$d"; done'''
+LOOK_F3, LOOK_ROCKY = (text.replace('@RUNS@', RUNS_LEFT) for text in (LOOK_F3, LOOK_ROCKY))
 
 
 class Refused(Exception):
@@ -149,6 +163,31 @@ class Refused(Exception):
 
 def constant(name):
     return re.search(r'(?m)^%s=(\S+)$' % name, (HERE / 'nfs7-rocky.sh').read_text())[1]
+
+
+def one_host(key, words):
+    """ssh, its options and the host: a word behind the host would stand before every command there."""
+    if words[0] not in ('ssh', '/usr/bin/ssh') or len(words) < 2:
+        raise Refused('%s is not "ssh [options] host"' % key)
+    i = 1
+    while i < len(words) and words[i].startswith('-'):
+        value = words[i + 1] if i + 1 < len(words) else ''
+        if words[i] == '-o' and RUNS.match(value):
+            raise Refused('%s: -o %s would run a command or go another way' % (key, value))
+        if not (words[i] in ('-p', '-l', '-i', '-F', '-o') and value) and not re.fullmatch(r'-p\d+|-4|-6', words[i]):
+            raise Refused('%s: the option %s; known are -p, -l, -i, -F, -o NAME=VALUE, -4 and -6' % (key, words[i]))
+        i += 2 if words[i] in ('-p', '-l', '-i', '-F', '-o') else 1
+    if len(words) != i + 1:
+        raise Refused('%s: the host must be its last word, and nothing behind it' % key)
+
+
+def power_command(key, value):
+    if FORCED.search(value):
+        raise Refused('%s would end the VM by force' % key)
+    if REMOTE.search(value):
+        raise Refused('%s asks a hypervisor on another host' % key)
+    if MACHINE.search(value):
+        raise Refused('%s would switch this machine off, not a VM' % key)
 
 
 def read_hosts():
@@ -173,14 +212,13 @@ def read_hosts():
         power = key.startswith('ROCKY_ST')
         if (LAB_POWER if power else LAB).search(value):
             raise Refused('%s names a host of the lab' % key)
-        if power and FORCED.search(value):
-            raise Refused('%s would end the VM by force' % key)
+        if power:
+            power_command(key, value)
         out[key] = shlex.split(value)
     if sorted(out) != sorted(KEYS):
         raise Refused('the hosts file has not all of %s' % ', '.join(KEYS))
     for key in ('F3_SSH', 'ROCKY_SSH'):
-        if out[key][0] not in ('ssh', '/usr/bin/ssh') or len(out[key]) < 2:
-            raise Refused('%s is not "ssh [options] host"' % key)
+        one_host(key, out[key])
     if out['F3_SSH'] == out['ROCKY_SSH']:
         raise Refused('F3_SSH and ROCKY_SSH are the same host')
     return out
@@ -211,9 +249,9 @@ def loopback(hosts, key):
         good = False
     if p.returncode or not good:
         raise Refused('%s does not go to the loopback (ssh -G: hostname %s)' % (key, host or 'not read'))
-    for name in ('proxycommand', 'proxyjump'):
+    for name in ('proxycommand', 'proxyjump', 'knownhostscommand'):
         if conf.get(name, 'none') not in ('none', ''):
-            raise Refused('%s goes through another host (%s)' % (key, name))
+            raise Refused('%s goes through another host or runs a command (%s)' % (key, name))
 
 
 def hosts_ok():
@@ -235,6 +273,22 @@ def ask(hosts, key, text):
     return got
 
 
+def call_s(hosts, key):
+    """The seconds of a call that does nothing: the better of two."""
+    took = []
+    for _ in range(2):
+        t0 = time.monotonic()
+        subprocess.run(command(hosts, key) + ['true'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+        took.append(time.monotonic() - t0)
+    return min(took)
+
+
+def slow_calls(hosts):
+    """A VM's sshd that looks up the caller's name waits 30 s where there is no DNS."""
+    return ['%s: a call takes %d s, not under %g: "10.0.2.2 pair-host" into its /etc/hosts' % (name, s, SLOW_S)
+            for name, s in (('f3', call_s(hosts, 'F3_SSH')), ('Rocky', call_s(hosts, 'ROCKY_SSH'))) if s > SLOW_S]
+
+
 def look():
     """The VMs are VMs, not the lab's hosts, and as the rehearsal needs them. Refused comes first."""
     hosts = hosts_ok()
@@ -246,6 +300,7 @@ def look():
         raise Refused('ROCKY_SSH is no Rocky in a local VM, or it runs under bhyve or has the address of the lab\'s Rocky')
     bridge = f3['BRIDGE'].split()
     wrong = [text for ok, text in (
+        (f3['GUEST'] == rocky['GUEST'] == 'kvm', 'a VM without KVM (f3 %s, Rocky %s): the daemon starts too slowly there, F1 then ends as NOT KNOWN' % (f3['GUEST'], rocky['GUEST'])),
         (f3['POOL'] == 'zroot ONLINE', 'f3: no healthy pool zroot'),
         (f3['UID'] == '0', 'f3: doas gives no root'),
         (bridge[0] == 'yes' and bridge[1:] == ['1', '0'], 'f3: the bridge vm-hfsnfs with the private card as its one member and no address'),
@@ -260,11 +315,12 @@ def look():
         (rocky['CARD'] == '1', 'Rocky: no card, or more than one, with the private MAC of nfs7-rocky.sh (MAC=)'),
         (rocky['SELINUX'] == 'Enforcing', 'Rocky: SELinux is not Enforcing'),
         (rocky['UTILS'] == '1', 'Rocky: nfs-utils is not installed'),
+        (not rocky['MISSING'].strip(), 'Rocky: not installed: %s' % rocky['MISSING'].strip()),
         (rocky['WHO'] == '0', 'Rocky: somebody is logged in; F3 refuses then'),
         (not rocky['LEFT'].strip(), 'Rocky: something of an earlier rehearsal is left (%s): take the VM back to its snapshot' % rocky['LEFT'].strip()),
         (max(f3['OFF'], rocky['OFF']) <= 2, 'a VM\'s clock is more than 2 s from this machine\'s'),
         (power_state(hosts) == 'on', 'ROCKY_STATE does not say that the Rocky VM runs'),
-    ) if not ok]
+    ) if not ok] + slow_calls(hosts)
     for text in wrong:
         print('NOT READY ' + text)
     print('VMS f3 %s (%s), Rocky %s (%s)' % (f3['OS'], f3['GUEST'], rocky['OS'], rocky['GUEST']))
@@ -296,6 +352,9 @@ def played_call(host, cmd, text):
 def ssh(argv):
     """One call of the driver or of the sheet: only its two hosts, and only on the VMs."""
     args = list(argv)
+    if args == ['--who']:  # canary-rehearse.sh asks before each step; no real ssh knows the word
+        print('STAND-IN ' + os.environ['REHEARSE_WORK'])
+        return 0
     while args and args[0].startswith('-'):
         if args[0] != '-o' or len(args) < 2:
             raise Refused('ssh %s: only -o is known here' % args[0])
@@ -356,6 +415,13 @@ def wait_power(hosts, want, seconds):
     return False
 
 
+def answers(hosts):
+    try:
+        return subprocess.run(command(hosts, 'ROCKY_SSH') + ['true'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60).returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
+
+
 def power_do(hosts, what, pid):
     """One request, never by force: a VM that does not go down stays, and the driver runs into its own limit."""
     want = 'off' if what == 'stop' else 'on'
@@ -367,6 +433,9 @@ def power_do(hosts, what, pid):
         note('power %s: status %d' % (what, p.returncode))
     if not wait_power(hosts, want, STOP_S):
         note('power %s: the VM is not %s after %d s; nothing is forced' % (what, want, STOP_S))
+        return False
+    if what == 'stop' and answers(hosts):
+        note('power stop: ROCKY_STATE says off, but the VM behind ROCKY_SSH still answers: ANOTHER VM WENT DOWN. The hosts file names a wrong one')
         return False
     say_state(hosts, 'Stopped' if what == 'stop' else 'Running %d %d' % (pid, time.time()), what)
     note('power %s: the VM is %s' % (what, want))
