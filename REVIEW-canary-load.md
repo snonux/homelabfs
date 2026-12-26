@@ -56,7 +56,8 @@ that path goes over the tool's own symlink `var/tmp/hfs-nfs7-RUN -> ../..`, and 
 the dead-man ends the volume after 120 s. The plays and the watcher's VM script stand another program in its place. The path as the jail sees it works,
 tried by hand in the same jail: `--textfile /use` gives the numbers, status 0. The cure: `/use` and `/watcher/metrics` there; keep the
 program's error text; and one test of the real program over such a symlink.
-**So tonight's rehearsal cannot get past `smoke` without this cure.**
+**So tonight's rehearsal cannot get past `smoke` without this cure.** With only these two paths changed, in a private copy that is not pushed, the real
+run goes on: `smoke`, `watch` and `load` pass.
 
 **B1: with some work directories the rehearsal talks to the REAL f3 and rocky.lan.** Everything rests on `$W/bin/ssh` being first on
 PATH (`environment`). An entry that cannot be used is passed over in silence, and the user's own `ssh` is next. Planted, with a
