@@ -404,6 +404,13 @@ func TestReviewT66i6TheFrontierWithTransactions(t *testing.T) {
 		w.create("other")
 		w.closure().drive(t.Context())
 		w.net.settle()
+		defer func() { // what watches the rights ends with them, and lets go of this world
+			for _, n := range w.nodes {
+				for _, r := range n.r.roles.rights[n.r.hash] {
+					r.Stop()
+				}
+			}
+		}()
 		service := w.closure().runs.service
 		q, err := fsapi.NewSessionRequest(w.session, roleOwner)
 		if err != nil {
