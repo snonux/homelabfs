@@ -526,3 +526,29 @@ func TestAnAnsweredWriteWithTheOriginsPowerCutOnEachDisk(t *testing.T) {
 		}
 	}
 }
+
+// O2: the check of a journal against its own sealed disk stays in force for a node whose
+// journal lacks a certified choice. Here C's journal as it is handed in ends before its
+// choice, and C's sealed disk still has the choice: the journal was not read whole, and the
+// recovery waits for the frame by name. A's certificate does not stand in for it.
+func TestAJournalShorterThanItsSealedDiskWaitsAlsoWithACertificate(t *testing.T) {
+	w := answeredOfC(t, 509)
+	c := w.nodes[roleC].launch.Node
+	in := w.othersInput(true)
+	cut := false
+	for i, j := range in.Journals {
+		for k, raw := range j.Frames {
+			r, err := record.DecodeNormal(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, choice := r.Payload.(record.OriginChoice); choice && j.Node == c && !cut {
+				in.Journals[i].Frames, cut = j.Frames[:k], true
+			}
+		}
+	}
+	_, err := origintxn.Recover(in)
+	if !cut || !errors.Is(err, origintxn.ErrWaiting) || !strings.Contains(err.Error(), "is on its sealed disk and not in its journal") {
+		t.Fatalf("cut %v: %v", cut, err)
+	}
+}
