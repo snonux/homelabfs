@@ -77,7 +77,7 @@ func TestTakeoverSessionCarriesNothingElse(t *testing.T) {
 // Every other set of features with bit 4 stays unknown.
 func TestTakeoverFeaturesAreExact(t *testing.T) {
 	for features := range uint64(256) {
-		known := features == 1 || features == 3 || features == 7 || features == 15 || features == 18
+		known := features == 1 || features == 3 || features == 7 || features == 15 || features == 18 || features == 34
 		if _, err := EncodeNormalCapability(NormalCapability{3, 3, 3, 3, features}); (err == nil) != known {
 			t.Errorf("features %d: %v", features, err)
 		}

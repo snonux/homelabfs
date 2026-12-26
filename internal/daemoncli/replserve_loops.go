@@ -156,6 +156,13 @@ func (s *replicationServe) step(ctx context.Context) {
 		return // without err there is none yet, which is no failure
 	}
 	r := s.node.Replication()
+	if s.recoveryEndpoint != nil && s.opts.restart {
+		closure, _, ok := r.InstalledAuthority()
+		status, known := s.node.Readiness().Status(closure)
+		if !ok || !known || !status.Readiness().ServingReady {
+			return
+		}
+	}
 	now := time.Now()
 	for _, peer := range r.DialPeers() {
 		if _, ok := r.SessionWith(peer.Node); ok {

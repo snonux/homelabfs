@@ -50,7 +50,7 @@ type session struct {
 // authority (authz Negotiate). Any earlier session of that peer node closes.
 func (r *Replication) Open(peer cluster.Identity, id fsapi.UUID, descriptor []byte) error {
 	r.mu.Lock()
-	if r.closed || r.authority == nil {
+	if r.closed || r.authority == nil || r.excluding(peer.Node) {
 		r.mu.Unlock()
 		return fmt.Errorf("%w: no installed authority", ErrNotReady)
 	}
