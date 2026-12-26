@@ -186,6 +186,9 @@ func (e *evidence) read(node record.UUID, only *record.Hash, frames [][]byte) (h
 			p := part{authority, node}
 			e.journals[p] = append(e.journals[p], raw)
 		}
+		if p, ok := d.rec.Payload.(record.SlotSelection); ok && only == nil {
+			e.certificate(d.ref, p)
+		}
 		if known, err := e.place(d.ref); err != nil {
 			return nil, err
 		} else if known || !named {
@@ -282,6 +285,9 @@ func (c *lineage) covered(in RecoverInput) error {
 		if !slices.ContainsFunc(in.Journals, func(j Journal) bool { return j.Node == node }) {
 			if in.OwnWrites && node == c.authority.Sequencer.Node {
 				return fmt.Errorf("%w: no journal of A (node %x) and no copy of its memory holder B", ErrOwnUndecided, node[:4])
+			}
+			if c.certifiable(in, node) {
+				continue // A's certificates stand for it, see certificate.go
 			}
 			return fmt.Errorf("%w: no journal of the admitted origin %x", ErrWaiting, node[:4])
 		}

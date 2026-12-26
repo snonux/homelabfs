@@ -226,6 +226,10 @@ func (w *powerWorld) hideC() {
 func TestWithoutTheOriginsDiskTheCertificateDecides(t *testing.T) {
 	w := answeredOfC(t, 505)
 	launch := w.nodes[roleC].launch
+	whole, err := origintxn.Recover(w.othersInput(true))
+	if err != nil || len(whole.OthersWrites()) != 1 {
+		t.Fatalf("with C's disk: %v", err)
+	}
 	w.hideC()
 	if _, err := origintxn.Recover(w.othersInput(false)); !errors.Is(err, origintxn.ErrWaiting) || !strings.Contains(err.Error(), "no journal of the admitted origin") {
 		t.Fatalf("without the reading: %v", err)
@@ -237,6 +241,11 @@ func TestWithoutTheOriginsDiskTheCertificateDecides(t *testing.T) {
 	got := r.OthersWrites()
 	if len(got) != 1 || got[0].Origin != launch || !got[0].Commit || got[0].Result != nil || got[0].Mutation.Intent.Kind == 0 {
 		t.Fatalf("without C's disk the recovery read %+v", got)
+	}
+	// The answer does not depend on whether C's disk is shown: the same slot, the same
+	// grant, and so the same history for the successor to bind.
+	if with := whole.OthersWrites()[0]; with.Serial != got[0].Serial || with.Grant != got[0].Grant || with.Operation != got[0].Operation || whole.Baseline() != r.Baseline() {
+		t.Fatalf("with C's disk %+v under history %x, without it %+v under %x", with, whole.Baseline(), got[0], r.Baseline())
 	}
 }
 

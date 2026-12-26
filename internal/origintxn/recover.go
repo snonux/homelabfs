@@ -355,6 +355,12 @@ type lineage struct {
 	later     []*lineage // the authorities after it
 	all       []*lineage
 	streams   []record.OriginStream // with a frame of any kind in a journal or copy
+	// See certificate.go: A's certificates by their grant, the nodes whose journal they
+	// stand for, the choices taken from them, and the first grant of such a node without one.
+	certificates map[record.NormalRef][]certificate
+	certified    map[record.UUID]bool
+	selections   []selection.Selection
+	uncertified  *grant
 }
 
 // Recover resolves every slot of every authority from the origins' durable
@@ -387,6 +393,9 @@ func Recover(in RecoverInput) (*Recovered, error) {
 			return nil, err
 		}
 		if err := c.covered(in); err != nil {
+			return nil, err
+		}
+		if err := c.certify(in); err != nil {
 			return nil, err
 		}
 		c.later = chains[i+1:]
@@ -439,19 +448,19 @@ func succeeds(a, b record.NormalAuthority) error {
 func (c *lineage) resolve(evidence RecoverInput, baseline record.Hash) error {
 	err := c.choose(evidence, baseline, nil)
 	open, one := c.open()
-	if !one || !errors.Is(err, ErrWaiting) {
+	if !errors.Is(err, ErrWaiting) {
 		return err
 	}
-	if c.choose(evidence, baseline, &open) == nil && c.decidedLater(c.digest(baseline)) {
+	if one && c.choose(evidence, baseline, &open) == nil && c.decidedLater(c.digest(baseline)) {
 		return nil
 	}
 	c.cut, c.verdicts = nil, nil
-	return err
+	return c.waitsForDisk(err)
 }
 
 // choose is resolve for all grants but without.
 func (c *lineage) choose(evidence RecoverInput, baseline record.Hash, without *record.NormalRef) error {
-	in := selection.Input{Choices: c.choices, Results: c.results, Frontier: selection.Frontier{Basis: selection.FrontierSurvey}}
+	in := selection.Input{Choices: c.choices, Selections: c.selections, Results: c.results, Frontier: selection.Frontier{Basis: selection.FrontierSurvey}}
 	last := map[record.Launch]uint64{}
 	phases, err := c.granted(evidence, baseline, without, &in, last)
 	if err != nil {

@@ -160,6 +160,8 @@ func (c *lineage) survey(in RecoverInput, out *selection.Input) (map[record.UUID
 				continue
 			}
 			gone[node] = true
+		case c.certified[node]:
+			gone[node] = true // A's certificates replace its journal
 		}
 	}
 	return gone, nil
