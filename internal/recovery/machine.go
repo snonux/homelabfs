@@ -121,6 +121,9 @@ type Config struct {
 	// SaveReportIntent replaces Store.Intent for RECONCILING on ordered
 	// starts. Check the entire original submission plan on every retry.
 	SaveReportIntent func(context.Context, ReportIntent) error
+	// SyncReports makes the inspected origins durable on every pass
+	// after saving the report intent and before submitting any group.
+	SyncReports func(context.Context, []ReportPrefix) error
 	// SaveInstallPlan checks and saves the planned frames on every
 	// INSTALLING pass. Store.Intent must still allow installation.
 	SaveInstallPlan func(context.Context, InstallPlan) error
@@ -178,6 +181,9 @@ func New(c Config) (*Machine, error) {
 	}
 	if c.SaveInstallPlan != nil && c.SaveReportIntent == nil {
 		return nil, errors.New("recovery: installation plan requires report intent")
+	}
+	if c.SyncReports != nil && c.SaveReportIntent == nil {
+		return nil, errors.New("recovery: report sync requires report intent")
 	}
 	if c.SaveReportIntent != nil && (c.PriorOrder == nil || c.ListStreams == nil || c.SaveExclusion == nil || c.Hints.Candidate == nil) {
 		return nil, errors.New("recovery: report intent requires ordered launch, candidate, proof and deferred inventory")

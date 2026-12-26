@@ -20,6 +20,30 @@ type ReportIntent struct {
 	Count                        int
 }
 
+// ReportPrefix binds the exact inspected frames and any partial final
+// file. Zero Torn means the inspection found no partial file.
+type ReportPrefix struct {
+	Stream  record.OriginStream
+	Through uint64
+	Digest  record.Hash
+	Torn    record.TornTail
+}
+
+// Prefix hashes a sequence of fixed-size frame hashes in journal order.
+func (s Scan) Prefix() ReportPrefix {
+	p := ReportPrefix{Stream: s.Stream, Through: s.Inspection.VerifiedThrough}
+	h := sha256.New()
+	for _, f := range s.Frames {
+		sum := sha256.Sum256(f.Raw)
+		h.Write(sum[:])
+	}
+	copy(p.Digest[:], h.Sum(nil))
+	if s.Inspection.Torn != nil {
+		p.Torn = *s.Inspection.Torn
+	}
+	return p
+}
+
 func (m *Machine) prepareReports(ctx context.Context) ([]record.Launch, error) {
 	save := m.cfg.SaveReportIntent
 	if save == nil {
@@ -42,6 +66,15 @@ func (m *Machine) prepareReports(ctx context.Context) ([]record.Launch, error) {
 	}
 	if err := save(ctx, p); err != nil {
 		return nil, fmt.Errorf("recovery: persist RECONCILING intent: %w", err)
+	}
+	if sync := m.cfg.SyncReports; sync != nil {
+		prefixes := make([]ReportPrefix, len(m.scans))
+		for i, s := range m.scans {
+			prefixes[i] = s.Prefix()
+		}
+		if err := sync(ctx, prefixes); err != nil {
+			return nil, fmt.Errorf("recovery: confirm report prefixes: %w", err)
+		}
 	}
 	return olds, nil
 }
