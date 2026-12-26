@@ -22,7 +22,10 @@ def output(*args):
 def notices():
     """Include the Go license and the notices of the target daemon's module graph."""
     root = Path(output('go', 'env', 'GOROOT'))
-    yield output('go', 'version'), root / 'LICENSE'
+    license_path = root / 'LICENSE'
+    if not license_path.exists() and root == Path('/usr/lib/golang'):
+        license_path = Path('/usr/share/licenses/golang/LICENSE')
+    yield output('go', 'version'), license_path
     template = '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}\t{{.Dir}}{{end}}{{end}}'
     deps = output('go', 'list', '-mod=readonly', '-deps', '-f', template, './cmd/homelabfs')
     for line in sorted(set(deps.splitlines())):
@@ -62,19 +65,22 @@ def create(tmp, revision, timestamp):
     manifest['annotations']['source_revision'] = revision
     root = tmp / 'root'
     stage(root, revision)
-    for name, metadata in manifest['files'].items():
-        file = root / name.lstrip('/')
-        file.chmod(int(metadata['perm'], 8))
-        metadata['sum'] = hashlib.sha256(file.read_bytes()).hexdigest()
+    files = {'/' + p.relative_to(root).as_posix(): p for p in root.rglob('*') if p.is_file()}
+    if files.keys() != manifest['files'].keys():
+        raise SystemExit('Manifest does not match the staged files')
+    for name, path in files.items():
+        path.chmod(int(manifest['files'][name]['perm'], 8))
     spec = tmp / '+MANIFEST'
     spec.write_text(json.dumps(manifest))
     subprocess.run([PKG, '-o', 'ABI=' + manifest['abi'], '-o', 'OSVERSION=1500000',
-                    'create', '-t', timestamp, '-T', '1', '-M', spec,
+                    'create', '-f', 'tzst', '-t', timestamp, '-T', '1', '-M', spec,
                     '-r', root, '-o', tmp], check=True)
     return tmp / (manifest['name'] + '-' + manifest['version'] + '.pkg')
 
 
 def main():
+    if not Path(PKG).is_absolute() or not os.access(PKG, os.X_OK) or Path(PKG).resolve() == Path('/usr/sbin/pkg'):
+        raise SystemExit('Set HFS_PKG to the absolute path of a built pkg, not the bootstrap program')
     if output('git', 'status', '--porcelain'):
         raise SystemExit('Build from a clean checkout')
     revision, timestamp = output('git', 'show', '-s', '--format=%H %ct', 'HEAD').split()

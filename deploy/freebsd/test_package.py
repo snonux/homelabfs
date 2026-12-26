@@ -25,6 +25,7 @@ run_rc_command() {
         start) "$start_cmd" ;;
         stop) "$stop_cmd" ;;
         status) "$status_cmd" ;;
+        restart) "$restart_cmd" ;;
     esac
 }
 ''')
@@ -50,6 +51,11 @@ run_rc_command() {
         run = self.run_rc('mount-session-volume', 'status')
         self.assertNotEqual(run.returncode, 0)
         self.assertEqual(run.stdout.splitlines(), [*STEPS[:3], 'onestatus', STEPS[-1]])
+
+    def test_restart_refused(self):
+        run = self.run_rc(action='restart')
+        self.assertNotEqual(run.returncode, 0)
+        self.assertEqual(run.stdout, '')
 
 
 class Package(unittest.TestCase):
