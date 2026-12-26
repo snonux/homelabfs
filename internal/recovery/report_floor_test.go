@@ -13,12 +13,16 @@ import (
 func floorReports(t *testing.T) (*world, recovery.Submission) {
 	t.Helper()
 	w := newWorld(t)
-	for i := range 2 {
-		if err := w.runTo(w.newClaim(byte(0x31+i), false), phaseStage); err != nil {
-			t.Fatal(err)
-		}
-		w.launches = append(w.launches, record.Launch{Node: nodeO, Incarnation: uid(byte(0xc1 + i))})
+	if err := w.runTo(w.newClaim(0x31, false), phaseStage); err != nil {
+		t.Fatal(err)
 	}
+	w.launches = append(w.launches, record.Launch{Node: nodeO, Incarnation: uid(0xc1)})
+	prior := w.submission().Reports[0].Payload
+	prior.Attempt = uid(0xdb)
+	if _, err := w.oAppend(prior.Attempt, prior); err != nil {
+		t.Fatal(err)
+	}
+	w.launches = append(w.launches, record.Launch{Node: nodeO, Incarnation: uid(0xc2)})
 	s := w.submission()
 	if len(s.Reports) != 2 || s.Reports[0].Ref.Sequence != 3 || s.Reports[1].Ref.Sequence != 4 {
 		t.Fatal("need consecutive reports")
@@ -38,7 +42,7 @@ func TestLedgerRequiresInspectedDurablePrefix(t *testing.T) {
 			l.Assertions = append(l.Assertions, segment.DurableAssertion{Stream: other, Through: 50}, segment.DurableAssertion{Stream: w.stream, Through: through})
 			got := recovery.Reconcile(l, s)
 			if through <= 2 {
-				if got.Hold != recovery.Running || len(got.Seal.Unresolved) != 1 {
+				if got.Hold != recovery.Running || len(got.Seal.Unresolved) != len(r.Payload.Fragments) {
 					t.Errorf("valid prefix, report %d, hold %v %s", r.Ref.Sequence, got.Hold, got.Reason)
 				}
 			} else if got.Hold != recovery.Quarantined || len(got.Seal.Reports)+len(got.Resend) != 0 {
