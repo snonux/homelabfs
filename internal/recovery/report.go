@@ -18,6 +18,9 @@ type Report struct {
 	Raw     []byte
 	Ref     record.NormalRef
 	Frames  map[record.NormalRef][]byte
+	// Prior holds earlier proposed reports of this attempt on this
+	// stream, in append order. They do not prove a longer disk prefix.
+	Prior [][]byte
 }
 
 // ReportInput is what every report of one attempt shares. Previous is the
@@ -44,6 +47,7 @@ func BuildReports(s Scan, in ReportInput) ([]Report, error) {
 		olds = append([]record.Launch{in.Previous}, slices.DeleteFunc(olds, func(l record.Launch) bool { return l == in.Previous })...)
 	}
 	var out []Report
+	prior := make([][]byte, 0, len(olds))
 	last := s.Inspection.Last
 	for i, old := range olds {
 		p := record.LifetimeReport{Authority: in.Authority, Old: old, Successor: in.Successor, Attempt: in.Attempt,
@@ -77,7 +81,8 @@ func BuildReports(s Scan, in ReportInput) ([]Report, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, Report{Stream: s.Stream, Payload: p, Raw: raw, Ref: ref, Frames: frames})
+		out = append(out, Report{Stream: s.Stream, Payload: p, Raw: raw, Ref: ref, Frames: frames, Prior: prior[:i:i]})
+		prior = append(prior, raw)
 		last = &ref
 	}
 	return out, nil

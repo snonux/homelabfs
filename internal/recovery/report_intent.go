@@ -77,6 +77,10 @@ func (m *Machine) submission(old record.Launch) Submission {
 	for i := range s.Reports {
 		r := &s.Reports[i]
 		r.Raw = slices.Clone(r.Raw)
+		r.Prior = slices.Clone(r.Prior)
+		for i, raw := range r.Prior {
+			r.Prior[i] = slices.Clone(raw)
+		}
 		r.Payload.Fragments = slices.Clone(r.Payload.Fragments)
 		r.Payload.Choices = slices.Clone(r.Payload.Choices)
 		r.Payload.Results = slices.Clone(r.Payload.Results)
