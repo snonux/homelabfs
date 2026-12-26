@@ -348,16 +348,24 @@ exec /bin/mkdir "$@"
         finally:
             sample.unlink()
 
-    def test_after_a_lost_start_look_and_cleanup_find_the_way(self):
+    def look_after_lost_start(self, unsigned, expected):
         self.prepare_lock_sample()
         p = self.lost_start()
         self.assertRegex(p.stdout, r'Its dead-man runs \(DEADMAN runs PID %d\)' % self.deadman_pid())  # read from the host, not assumed
         (self.t / 'net-gone').unlink()
-        # Since F4 the lost start has its dead-man: the watcher is what is missing.
-        self.assertRegex(self.sample_lock(True), '^RESULT END IT look: the watcher does not run')
+        self.assertRegex(self.sample_lock(unsigned), expected)
         p = self.act('cleanup', '--apply')
         self.assertEqual((p.returncode, p.last[:19]), (1, 'RESULT KEPT cleanup'), p.stdout + p.stderr)
         self.assertFalse(tw.alive(self.daemon_pid()))
+
+    def test_after_a_lost_start_look_and_cleanup_find_the_way(self):
+        # Since F4 the lost start has its dead-man: the watcher is what is missing.
+        self.look_after_lost_start(False, '^RESULT END IT look: the watcher does not run')
+
+    def test_look_while_the_deadman_has_not_signed_its_lock(self):
+        self.look_after_lost_start(True, r"^RESULT END IT look: nobody guards \(GUARD nobody if this stays: "
+                                         r"the watcher does not run, and while the volume's lock is held by PID none "
+                                         r"the dead-man cannot look\)")
 
     def test_F6_one_ps_that_fails_does_not_end_a_healthy_canary(self):
         self.begun()
