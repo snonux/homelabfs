@@ -94,7 +94,17 @@ words there: FAIL, "its turns are not those of the plan, each with exit 0". Bett
 
 ## What ran
 
-RESULTS
+| | Result |
+|---|---|
+| Quick set, on this branch and on `mc5-review-4-tests` | PASS. **It runs no test of `tools/lab`**: a red one there does not show in it |
+| `test_restart_pair.py`, once | 40 of 40 |
+| `test_review_mc5_4.py`, also as `nobody` | 4 green, 16 red, as meant |
+| Part 1: my tests of reviews 2b, 3 and 4 with `-race`; the two new ones with real daemons 10 times more | PASS. They start no goroutine of their own, so not 200 times |
+| Packages that use a changed one, without `-race`; `daemoncli` whole (1160 s) | PASS |
+| All `TestWho...` | PASS |
+| shellcheck 0.11.0 on `restart-pair.sh` | Clean |
+| golangci-lint 2.15.0, both limits 0, `daemoncli` and `metrics` | **One issue, not of this branch**: errcheck at `supervise_refuse.go:134` (`<-r.done`), a line of 23 December. The commit of review 3 has it too, whose report said 0; the quick set's lint does not show it |
+| btrfs, a machine without dash | Not run for the new tool tests |
 
 **Not shown:** nothing here ran on FreeBSD, on ZFS or with Rocky's kernel; the scripts met played commands only. How long Rocky 5.14 really takes to connect
 again (D2) is what M1 will say. No lab host was contacted. The files of fl5's pair were left out.
