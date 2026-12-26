@@ -39,10 +39,12 @@ This gives up finished 9p work to avoid more of it.**
   12 of 12, also on volumes trimmed before, in a first trim and 4 in a daemon's start.
 - **The `guest_vm` lab run passed** (12-25, `qc5` r1): six of six cases; a wrongly named VM
   is refused (one with a copied address is not), the end of a VM is noticed. Stays off.
-- **The canary's one-hour rehearsal passed** (12-26, `xk5`, on the final version `a80ac077`) in a
-  FreeBSD and a Rocky VM on the laptop: daemon killed, network cut 60 s, client restarted; nothing
-  acknowledged was lost. With a write lost on purpose the verdict was FAIL, as it must be.
-  Next: 24 hours on the same pair, on Paul's start. That is not the canary on f3 (`zk5`).
+- **The canary's one-hour rehearsal passed** (12-26, `xk5`, commit `a80ac077`) on the laptop's
+  FreeBSD and Rocky VMs. The daemon was killed, the network cut for 60 s and the client restarted.
+  No acknowledged write was lost. The judge caught a deliberately lost write.
+  **The 24-hour run waits until all code is complete.** Check out the final commit, rebuild the
+  daemon and repeat the full suite and one-hour rehearsal on that commit. Paul alone starts
+  the 24 hours on the laptop pair. The f3 canary (`zk5`) is separate.
 - **f3 is no longer a lab-only host** (since the evening of 12-25): f2 is out with a hardware
   defect and the production node r2 runs on f3. No lab work there until Paul decides; no
   replication of the lab data while f2 is off.
