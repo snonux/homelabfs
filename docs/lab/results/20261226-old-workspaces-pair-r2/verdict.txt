@@ -1,0 +1,10 @@
+| Start | PID | Workspaces before, after | Free MiB when it serves, when settled | Stop, at most s | Start, at most s | CPU s | Waiting for the disk | Removed, by the log | Files the same |
+|---|---:|---|---|---:|---:|---:|---:|---|---:|
+| `begin` | 1741 | 0, 1 | 256.0, 255.9 | - | 2 | 0.1 | 0.0 | - | - |
+| `clean-1` | 2312 | 1, 1 | 31.8, 107.8 | 1 | 9 | 6.8 | 0.1 | UUID-1 (STOPPED) | 289 |
+| `clean-2` | 3454 | 1, 1 | 31.7, 107.8 | 1 | 9 | 6.8 | 0.1 | UUID-2 (STOPPED) | 289 |
+| `clean-3` | 4472 | 1, 1 | 31.7, 107.8 | 1 | 9 | 6.7 | 0.1 | UUID-3 (STOPPED) | 289 |
+| `kill` | 5503 | 1, 2 | 32.1, 31.7 | - | 9 | 6.7 | 0.1 | - | 289 |
+| `clean-4` | 6488 | 2, 1 | 31.7, 107.8 | 1 | 9 | 6.9 | 0.1 | UUID-4 (WORKSPACE), UUID-5 (STOPPED) | 289 |
+| `snapshot` | 7516 | 1, 1 | 31.3, 31.7 | 1 | 10 | 6.9 | 0.1 | UUID-6 (STOPPED) | 289 |
+| `freed` | 9916 | 1, 1 | 32.0, 107.8 | - | 9 | 6.8 | 0.1 | UUID-7 (STOPPED) | 289 |

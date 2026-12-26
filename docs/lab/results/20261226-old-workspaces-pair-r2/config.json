@@ -1,0 +1,13 @@
+{
+  "format_version": 1,
+  "node_id": "UUID-10",
+  "volume_id": "UUID-9",
+  "control_dir": "/lab/control",
+  "volume_dir": "/vol/volume",
+  "mountpoint": "/lab/mount",
+  "nfs_listen": "ADDR-1:32049",
+  "nfs_client": "ADDR-2",
+  "nfs_logical_bytes": 134217728,
+  "nfs_csi": "/lab/csi.json",
+  "remove_old_workspaces": true
+}
