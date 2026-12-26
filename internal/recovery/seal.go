@@ -24,7 +24,7 @@ type LedgerGrant struct {
 // Ledger is A's view of one old launch of node O for one closure. Earlier are
 // grants A issued to earlier launches of the same node, which this launch's
 // frames may DECLINE (the R02 rule) or complete. Assertions are every
-// durable-prefix assertion A holds from O, for the torn-tail test.
+// durable-prefix assertion A holds from O, including clean ends.
 type Ledger struct {
 	Authority     record.NormalAuthority
 	Old           record.Launch
@@ -95,6 +95,9 @@ func Reconcile(l Ledger, s Submission) Reconciliation {
 		if segment.ClassifyTornTail(t, l.Assertions) == segment.TornQuarantine {
 			return stop(Quarantined, "torn-asserted-durable")
 		}
+	}
+	if reason := checkReportFloors(l.Assertions, s.Reports); reason != "" {
+		return stop(Quarantined, reason)
 	}
 	return seal(l, s, hash, o)
 }

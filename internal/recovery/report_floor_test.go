@@ -47,3 +47,32 @@ func TestLedgerRequiresInspectedDurablePrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestLedgerRequiresExactPlannedPrefix(t *testing.T) {
+	for _, fault := range []string{"absent", "different", "twice", "unexpected"} {
+		t.Run(fault, func(t *testing.T) {
+			w, s := floorReports(t)
+			earlier, r := s.Reports[0], s.Reports[1]
+			if len(r.Prior) != 1 {
+				t.Fatal("missing earlier plan")
+			}
+			switch fault {
+			case "absent":
+				r.Prior = nil
+			case "different":
+				r.Prior[0][0] ^= 1
+			case "twice":
+				r.Prior = append(r.Prior, r.Prior[0])
+			case "unexpected":
+				earlier.Prior = r.Prior
+				r = earlier
+			}
+			s.Old = r.Payload.Old
+			s.Reports = []recovery.Report{r}
+			got := recovery.Reconcile(w.ledger(s.Old), s)
+			if got.Hold != recovery.Quarantined || len(got.Seal.Reports)+len(got.Resend) != 0 {
+				t.Fatalf("bad plan accepted, hold %v %s", got.Hold, got.Reason)
+			}
+		})
+	}
+}
