@@ -269,8 +269,9 @@ with `--ordered-formation-dir DIR` and select `--ordered-restart-port PORT`.
 Use readiness, promises and coordination on all three nodes. Keep client
 service, retention, takeover and snapshots off. From first launch the
 ordered port also excludes the transition and accept-loss admin operations.
-The authority must admit
-all three replicas of one volume and match the activation registration.
+Admit exactly three replicas of one volume. For formation and installation
+read activation and grant together at one revision. Require the exact A launch,
+authority, recovery generation, volume history and P3 counter. Refuse any promise.
 
 1. Once installed, each member attests its first lifetime. Copy each
    `<node>.attestation.json` unchanged into the other two directories.
