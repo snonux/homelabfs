@@ -255,7 +255,7 @@ class Passes(unittest.TestCase):
                 turns.write_text(re.sub(r'(?m)^(%s \w+) 0$' % label, r'\1 1', all_))
                 self.assertEqual(verdict.judge(to)[name][0], 'FAIL')
                 turns.write_text(all_)
-        for name in ('turns.txt', 'plan.txt'):
+        for name in ('turns.txt', 'plan.txt', 'clocks.txt'):
             other = self.copy()
             (other / name).unlink()
             self.assertTrue(verdict.failed(verdict.judge(other)))
@@ -479,6 +479,7 @@ class Ends(unittest.TestCase):
                 self.assertEqual((r.evidence / 'turns.txt').read_text().splitlines()[-1].split()[::2], [label, '1'])
                 self.assertIn('Nothing was removed', r.said)
                 self.assertIn('RESULT STOP ' + RUN, r.said)
+                self.assertEqual('| M2 | not run |' in r.said, label == 'begin-freebsd', r.said)
                 self.assertFalse((r.evidence / 'README.md').exists())
                 self.assertTrue((r.evidence / 'supervise-a.log').is_file(), 'the logs of a stopped run')
                 self.assertNotIn(('freebsd', 'end'), r.world.sent)
@@ -895,6 +896,7 @@ class FreeBSD(unittest.TestCase):
     def test_a_person_may_ask_again_and_nothing_is_overwritten(self):
         d = self.made()
         (d / 'evidence/begin.txt').write_text('RESULT OK begin\n')
+        self.assertNotRegex(FREEBSD.read_text(), r'\bn=\$\(\(n \+ 1\)\) ', "FreeBSD's sh expands the next word before it assigns n")
         for _ in range(3):
             self.assertEqual(self.script('do', RUN, 'x-hup', 'hup', 'a'), 1, self.said)
             self.assertIn('RESULT STOP x-hup: the supervisor is not there', self.said)

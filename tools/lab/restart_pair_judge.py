@@ -269,7 +269,9 @@ class Evidence:
         self.plan = dict(line.split(' ', 1) for line in self.text('plan.txt').splitlines())
         self.names = self.plan.get('steps', '').split()
         self.turns = [line.split() for line in self.text('turns.txt').splitlines()]
-        self.clocks = dict(line.split() for line in self.text('clocks.txt').splitlines())
+        # A run that stopped before its first step has none. A step without them is a FAIL: clocks_agree.
+        clocks = self.text('clocks.txt') if (self.dir / 'clocks.txt').exists() else ''
+        self.clocks = dict(line.split() for line in clocks.splitlines())
         self.boot, self.loads = None, self.load()
 
     def text(self, name):

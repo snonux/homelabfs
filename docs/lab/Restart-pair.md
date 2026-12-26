@@ -275,7 +275,10 @@ of each step is named.
 | M4 | PASS | 21 `umount`s, the slowest 0.5 s; longest gap 9.1 s |
 
 Found by it, and cured: the played VMs expected another text in `killed.json` for M7 and M8; M8 read the end of the gap only after Rocky was back;
-a new daemon could have served before it was held; a run that began with M1 stopped at once, because only `up` gave a new volume its claim.
+a new daemon could have served before it was held; the second file of an `end` had the wrong number, since FreeBSD's `sh` expands a line first; a run that began with M1 stopped at once, because only `up` gave a new volume its claim.
+
+The scripts changed once more after the fourth review. With them M5 and M6 passed again (M6 while tests kept the CPUs busy: both VMs waited 287 s for one, and
+the table says so), and the way back was played twice: after a `begin` that was stopped on purpose, as above, and with a rescue in M1.
 
 **Seen in the jail:** each start leaves a whole workspace behind, because `remove_old_workspaces` is off: ten starts made 88 MB of 8 MB of data. The
 quota of 6 GiB has room for that.
