@@ -462,7 +462,7 @@ esac''',
     'ping': LOG + 'exit 0',
     'socat': LOG + 'cp "$FAKE/drops-probed" "$FAKE/drops"; exit 1',
     # --foreground is the tools' own ps (review vk5, A2): that one has its real limit.
-    'timeout': '[ "$1" != --foreground ] || exec /usr/bin/timeout "$@"; shift; exec "$@"',
+    'timeout': 'case $1 in --foreground | -k) exec /usr/bin/timeout "$@" ;; esac; shift; exec "$@"',
     'findmnt': 'exit 0',
 }
 NIC_IF = fx.NIC_IF
@@ -2139,7 +2139,7 @@ CLIENT_FAKES = {
     'nft': LOG + 'test -f "$FAKE/table" || exit 1; sed "s/@DROPS@/$(cat "$FAKE/drops")/" "$FAKE/nft-out"',
     'nsenter': LOG + 'while [ "$1" != -- ]; do shift; done; shift; exec "$@"',
     # --foreground is the tools' own ps (review vk5, A2): that one has its real limit.
-    'timeout': '[ "$1" != --foreground ] || exec /usr/bin/timeout "$@"; shift; exec "$@"',
+    'timeout': 'case $1 in --foreground | -k) exec /usr/bin/timeout "$@" ;; esac; shift; exec "$@"',
     'mount': LOG + 'for a; do last=$a; done; sed "s#@MNT@#$last#" "$FAKE/mountinfo-pin" >> "$FAKE/holder-mountinfo"',
     'umount': LOG + 'test -f "$FAKE/umount-fails" && exit 32; sed -i "\\# $1 #d" "$FAKE/holder-mountinfo"',
     'python3': LOG,
@@ -2305,7 +2305,7 @@ READ_ONLY_CALLS = [
     r'ip (-o link show|-o -4 addr show dev \S+|-br .*|route get \S+|route show default)', r'nmcli -t( -f [A-Z,]+)? connection show',
     r'nft (list table inet hfsnfs7|-a list chains|list chain inet hfsnfs7 out|-c -f -)',
     # alive's two questions (review vk5, Z1): it asks ps without asking `kill -0` first.
-    r'ps -ww -p \d+ -o command=', r'ps -ww -o pid= -o command= -p \d+(,\d+)+', r'timeout --foreground 5 /bin/sh -c .* ps \S+ .*',
+    r'ps -ww -p \d+ -o command=', r'ps -ww -o pid= -o command= -p \d+(,\d+)+', r'timeout --foreground \d+ /bin/sh -c .* ps \S+ .*', r'timeout -k 2 \d+ ps .*',
 ]
 
 

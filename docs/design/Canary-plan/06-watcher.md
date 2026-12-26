@@ -207,17 +207,37 @@ that came again, or a new lifetime, ends the dead-man's count of tries (Z5).
 
 - **A1.** A process whose arguments `ps` could not read is printed as `[homelabfs]`; a `ps` may also end with an
   error after its first rows. Both are `unknown` now, never `gone`. `stop` launches refuse-all, or sends the dead-man
-  home, only over a daemon that is gone for sure **and** with a free port. The other side: a daemon that is dead and
-  still shown as `[name]` would be asked for ever, with a line a minute; a zombie is `<defunct>` and gone.
-- **A2.** Every `ps` of `nfs7-serve.sh` (and of `guestgate-f3.sh`, which is joined onto it) and of the watcher goes
-  through a function `ps` with `PS_S` = 5 s. The answer goes to a file below `/tmp`, and `timeout --foreground` ends
-  the small shell around `ps`, not `ps`: a `ps` that hangs in the kernel takes no signal, `timeout` would wait for
-  it, and a pipe would stay open with it. So the caller always goes on; the `ps` that hangs **is left behind**, and
-  only a look from outside (`ps` by a person) sees it. No answer in time is exit status 124 and no reading. The
-  dead-man says so in `watchdog.log` and the watcher in `watcher.log`, once a minute at most (`ps-late` holds when).
-  Where no file takes the answer (a full disk), `ps` runs under `timeout` alone: the last guard still gets its
-  reading, and only there a `ps` that cannot be killed holds its caller. A tool that is killed while it asks leaves
-  one empty file `hfs-ps.*` below `/tmp`.
+  home, only over a daemon that is gone for sure **and** with a free port. The review of `vk5-gaps` read FreeBSD's sources: the daemon as it is
+  started today (162 bytes of arguments, under the 256 that the kernel keeps) is shown with its arguments while
+  it lives and while it ends, as `<defunct>` as a zombie, and as `[homelabfs]` only in the moment it is reaped;
+  then "unknown" for one look and "gone" at the next. The cure covers a longer command line or a lowered limit.
+- **A2, with B1 and B2** (the look at `f00adbc1`). Every `ps` of `nfs7-serve.sh` (and of `guestgate-f3.sh`, which
+  is joined onto it) and of the watcher goes through a function `ps`:
+  - The caller waits `PS_S` = 30 s for the answer, as the proof's `SLOW_S`: on a host that swaps `ps` takes
+    seconds, and that is where a daemon may hang (B1; with 5 s the dead-man never fired there). After `PS_SAY_S`
+    = 5 s the one that waits says so, the dead-man in `watchdog.log` and the watcher in `watcher.log`, once a minute
+    at most. A tick of the dead-man asks at most two such questions before its signal; with the proof that is under
+    the 120 s of the heartbeat.
+  - The answer goes to a file below `/tmp`, and the caller's `timeout --foreground` ends the small shell that
+    waits, not `ps`: a `ps` that hangs in the kernel takes no signal, `timeout` would wait for it, and a pipe would
+    stay open with it. So the caller always goes on, with exit status 124: no reading.
+  - `ps` runs under its own `timeout -k`, which ends it after `PS_S` if it takes a signal at all. Of one question
+    (the same arguments for the same volume) **one `ps` at a time** (B2): while an earlier one has not ended, no
+    other is started and the answer is "no reading" at once; a second asker of the same question waits for the
+    first one's end. After a `ps` that had to be ended the question rests for `PS_S`. Nothing piles up.
+  - **A `ps` that never ends:** nothing more is asked of that question, so nothing is signalled and nothing is
+    started on it. That is the safe side, because no signal goes out without a proof, and a guard that cannot see
+    must not act; it is said once a minute, and a person has to look. After `PS_FORGET_S` = 10 minutes the old one is
+    forgotten and one more is tried (6 an hour at most for a question): the guard may get its sight back, and a
+    file left by a killed tool or a reboot does not blind it for good.
+  - An answer that came after its asker had gone is **not** taken later (the operator's proposal was to take it
+    up to 30 s old): the proof and the written start time a `ps` by the clock before and after it, and an old
+    answer would need its age in each of them. Waiting 30 s for the answer gives the slow host its readings with
+    no second rule. Such an answer's files stay below `/tmp` until the same question is asked again.
+  - Where no file takes the answer (a full disk), `ps` runs under `timeout` alone for 5 s: the last guard still
+    gets its reading; a slow `ps` on a full disk is no reading (two faults at once).
+  - On a slow host `status` takes as long as its one question of `alive`; with a `ps` that hangs, 30 s once and
+    then no time.
 - **A3.** In the dead-man a line that `watchdog.log` or the journal does not take decides nothing; every other
   action still fails on it. The other side: the dead-man then signals without its word in the log; `deadman.fired`
   and the daemon's own output still show it.
@@ -329,16 +349,19 @@ proof's `ps` call with `jid` and `uid`, `ps -ww`, the watcher without a jail, an
 `ps -p GONE,SELF` ends with 0 and one row; a zombie is `<defunct>`; what `ps` shows the user nobody of root's
 process with more arguments than `kern.ps_arg_cache_limit` (the whole line or `[name]`), and that `alive` goes by
 it; `alive` says `unknown` of a `[name]` that a `ps` of the script's own prints; the daemon's own command line is
-shorter than that limit; `timeout --foreground` and the `mktemp` form exist; `alive` against real processes
-(lives, gone, a zombie, a supervisor that lives); a `ps` of its own that answers after 2 s is taken, and one that
-hangs and takes no SIGTERM is no reading after 5 s, is left behind, and leaves no file; the dead-man's word comes
-once; a log that takes no line ends every action but the dead-man.
+shorter than that limit; `timeout --foreground` and the `mktemp` form exist (`timeout -k` is used too and not asked alone); `alive` against real processes
+(lives, gone, a zombie, a supervisor that lives, a kernel thread, which the system's own `ps` shows as `[name]`:
+"unknown"); a `ps` of its own that answers after 2 s or after 7 s is taken; one that hangs and takes no SIGTERM is
+no reading after 30 s for two askers at once, who start one `ps` between them, and its own timeout ends it; the
+dead-man's word comes once; a log that takes no line ends every action but the dead-man. It refuses a host that
+is no VM (`kern.vm_guest` is `none`), and its last line names what was left out without root.
 
 **Run on FreeBSD 15.1-RELEASE-p8** (ZFS, root) at `162acb8f` (the operator, 2026-12-26): 27 of 29. All of the
 above held but one assumption of the script, not of the tool: with the default settings `ps` shows nobody the
 whole long command line of root's process, so "lives" was the right answer there. **No way to make a real `[name]`
-was found**; the script now asks what `ps` shows and makes `[name]` itself (30 checks; that form not yet run there).
-Not tried: a process that is just ending, and the `security.bsd` settings. Not in it, for f3 only: a `ps` that
+was found** for a process with arguments; the script now asks what `ps` shows to nobody, and takes a kernel thread
+for `[name]` (review of `vk5-gaps`, B4: the daemon as it is started today is never shown so while it lives). 33
+checks, about two minutes; **that form has not run on FreeBSD.** Not tried: the `security.bsd` settings. Not in it, for f3 only: a `ps` that
 really hangs in the kernel, and the real `daemon -r` between two starts.
 
 ## Found on the way: the dead-man failed a healthy volume

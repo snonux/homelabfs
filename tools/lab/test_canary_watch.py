@@ -133,7 +133,7 @@ esac'''
 SWAPINFO = '''[ "$*" = "-k" ] || { echo "swapinfo $*" >>"$FAKE/forbidden"; exit 64; }
 [ ! -e "$FAKE/swapinfo-fails" ] || exit 1
 /bin/cat "$FAKE/swapinfo"'''
-TIMEOUT = '''[ "$1" != --foreground ] || exec /usr/bin/timeout "$@"  # the tools' own ps (review vk5, A2): a real limit
+TIMEOUT = '''case $1 in --foreground | -k) exec /usr/bin/timeout "$@" ;; esac  # the tools' own ps (review vk5, A2): a real limit
 n=$1; shift
 for a; do case $a in status | metrics | zfs | swapinfo) what=$a; break ;; esac; done
 if [ -e "$FAKE/hang-$what" ]; then
@@ -1499,7 +1499,7 @@ class AliveVm(unittest.TestCase):
         if fake_uname:
             (tmp / 'uname').write_text('#!/bin/sh\ncase "$*" in -s) echo FreeBSD ;; -r) echo fake ;; *) exec /usr/bin/uname "$@" ;; esac\n')
             (tmp / 'uname').chmod(0o755)
-        return subprocess.run([*SH, str(HERE / 'canary-alive-vm.sh')], capture_output=True, text=True, timeout=240,
+        return subprocess.run([*SH, str(HERE / 'canary-alive-vm.sh')], capture_output=True, text=True, timeout=500,
                               env={'PATH': '%s:/usr/sbin:/usr/bin:/sbin:/bin' % tmp, 'TMPDIR': str(tmp / 'tmp'), 'SHELL': '/bin/sh'})  # SHELL: this system's `su -m` asks it
 
     def test_it_refuses_another_system(self):
@@ -1511,9 +1511,13 @@ class AliveVm(unittest.TestCase):
         lines = p.stdout.splitlines()
         bad = [l.split()[2].rstrip(':') for l in lines if l.startswith('not ok ')]
         self.assertEqual(sorted(bad), sorted(self.ONLY_FREEBSD), p.stdout + p.stderr)
-        self.assertGreaterEqual(sum(l.startswith('ok ') for l in lines), 28 if os.geteuid() == 0 else 24, p.stdout)
+        self.assertGreaterEqual(sum(l.startswith('ok ') for l in lines), 31 if os.geteuid() == 0 else 27, p.stdout)
         self.assertIn('ok alive-says-unknown-for-a-name-in-brackets\n', p.stdout)
         self.assertRegex(lines[-1], r'^RESULT FAIL %d of \d+: ' % len(bad))
+        self.assertEqual('LEFT OUT: what ps shows to the user nobody (not root)' in lines[-1], os.geteuid() != 0, lines[-1])
+        for name in ('alive-says-unknown-for-a-kernel-thread', 'a-ps-that-answers-after-7-s-is-taken', 'two-askers-start-one-ps',
+                     'the-ps-that-hangs-is-ended-by-its-own-timeout'):
+            self.assertIn('ok %s\n' % name, p.stdout)
         left = re.search(r'files in (/var/tmp/canary-alive-vm\.\w+) ', lines[0])
         self.assertIsNotNone(left, lines[0])
         shutil.rmtree(left.group(1), True)  # the script leaves it for a person; here nobody looks
@@ -1699,7 +1703,8 @@ class Real(unittest.TestCase):
         (self.r.fake / 'ps-hangs').touch()
 
     def test_a_ps_that_hangs_holds_no_action_and_is_no_reading(self):
-        """A2: each ps has 5 s. Status ends and says "unknown"; fail, hung and stop refuse; nothing is signalled or started."""
+        """A2: each ps has 30 s, and of one question only one is under way: status ends after them and says "unknown";
+        fail, hung and stop then refuse at once; nothing is signalled or started."""
         (self.vol / 'deadman.stop').write_text('the test acts alone\n')
         time.sleep(1.5)
         self.hang_ps()
@@ -1711,21 +1716,20 @@ class Real(unittest.TestCase):
                 q = self.r.run(args[0], '--run', RUN, '--name', NAME, '--apply', *args[1:])
                 self.assertNotEqual(q.returncode, 0)
                 self.assertIn('not known', q.stdout + q.stderr)
-        self.assertLess(time.time() - t0, 75)
+        self.assertLess(time.time() - t0, 50)
         self.assertNotRegex(self.log(), 'USR|QUIT|TERM')
         self.assertEqual((self.vol / 'current').read_text(), '1\n')
-        self.assertEqual([f.name for f in Path(tempfile.gettempdir()).glob('hfs-ps.*') if time.time() - f.stat().st_mtime < 5], [])
 
     def test_the_dead_man_says_that_ps_gives_no_answer(self):
-        """A2: the last guard waits, says so once a minute at most, and sends nothing."""
+        """A2: the last guard waits, says so after 5 s and once a minute at most, and sends nothing."""
         self.hang_ps()
         (self.vol / 'heartbeat').write_text('0\n')
         until = time.time() + 30
         log = self.rundir / 'watchdog.log'
-        while time.time() < until and 'ps gave no answer within 5 s' not in (log.read_text() if log.is_file() else ''):
+        while time.time() < until and 'ps has given no answer for 5 s' not in (log.read_text() if log.is_file() else ''):
             time.sleep(0.2)
         time.sleep(8)
-        self.assertEqual(log.read_text().count('ps gave no answer within 5 s'), 1, log.read_text())
+        self.assertEqual(log.read_text().count('ps has given no answer for 5 s'), 1, log.read_text())
         self.assertNotRegex(self.log(), 'USR|QUIT|TERM')
         (self.r.fake / 'ps-hangs').unlink()
         self.assertIsNotNone(self.failed_within(DEADMAN + 12), 'with ps back the dead-man did not fire')

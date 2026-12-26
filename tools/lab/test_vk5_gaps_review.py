@@ -102,7 +102,6 @@ class Cures(tw.Real):
         self.assertLess(time.time() - t0, 30)
         self.assertEqual(self.hanging(), [])
 
-    @gap
     def test_a_slow_ps_is_still_a_reading(self):
         """B1: on a host that swaps ps takes seconds; the proof takes up to 30 s (SLOW_S; Y5). With 7 s for each ps the dead-man at
         082d7d90 sent its signal; now PS_S = 5 makes each of them no reading, for as long as the host is slow."""
@@ -110,7 +109,6 @@ class Cures(tw.Real):
         self.ps('/bin/sleep 7\n')
         self.assertIsNotNone(self.failed_within(tw.DEADMAN + 44))
 
-    @gap
     def test_the_ps_that_hang_do_not_pile_up(self):
         """B2: timeout ends the shell around ps and never ps: each look leaves one or two more, on a host with other people's VMs."""
         (self.vol / 'heartbeat').write_text('0\n')

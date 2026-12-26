@@ -77,7 +77,9 @@ ASK_S=30              # for an answer of the daemon or of zfs (the plan's limit 
 LATE_S=120            # the dead-man's time: a look that comes later than this after the last heartbeat ends the volume
 JUMP_S=5              # a step of the clock that is said; set back by this much, the run ends
 LONGEST_S=93600       # a run's end is at most 26 h after its first start
-PS_S=5                # for an answer of ps; none in time is no reading
+PS_SAY_S=5            # a ps that has not answered by then: the watcher says that it waits
+PS_S=30               # for an answer of ps; none in time is no reading
+PS_FORGET_S=600       # a ps that never ended is forgotten after this, and one more is tried
 SLOW_S=30             # a ps call that takes longer than this is no reading for a proof
 SAME_S=2              # two readings of when one process began differ by at most this
 MISSED=3              # looks in a row without the dead-man: it is gone
@@ -117,27 +119,82 @@ mono() {
 	number "$boot" && echo $(($(now) - boot)) || echo ''
 }
 note() { printf '%s %s\n' "$(stamp)" "$*" >>"$W/watcher.log" 2>/dev/null || true; }
-# ps: every ps of the watcher, with PS_S seconds, as in nfs7-serve.sh (review
-# vk5, A2): the answer goes to a file, and timeout ends the small shell
-# around ps, so a ps that hangs in the kernel and takes no signal is left
-# behind and the look goes on. No answer in time is exit status 124 and no
-# output: no reading. The watcher says so in its log, once a minute at most.
+# ps: every ps of the watcher goes through here, as in nfs7-serve.sh (review vk5, A2, B1 and B2).
+# - The caller waits PS_S for the answer: 30 s, as the proof's SLOW_S, for on
+#   a host that swaps ps takes seconds and that is where a daemon may hang.
+#   After PS_SAY_S the one that waits says so (in watcher.log, once a minute at most).
+# - The answer goes to a file and not to a pipe, and the caller's timeout
+#   ends the small shell that waits, not ps: a ps that hangs in the kernel
+#   takes no signal, timeout(1) would wait for it, and a pipe would stay
+#   open with it. So the caller goes on in any case, with exit status 124
+#   and no output: "no reading".
+# - ps itself runs under its own `timeout -k`, which ends it after PS_S if
+#   it takes a signal at all. Of one question (the same arguments for the
+#   same watcher's directory) at most one ps is under way: while an earlier one has
+#   not ended no other is started, and the question is "no reading" at
+#   once. So nothing piles up. A second asker of the same question waits
+#   for the first one's end and then asks itself.
+# - A ps that never ends: nothing more is asked of that question, so
+#   nothing is signalled and nothing is started on it; that is the safe
+#   side, for no signal goes out without a proof. It is said once a minute,
+#   and a person has to look. After PS_FORGET_S the old one is forgotten and
+#   one more is tried (6 an hour at most): the guard may get its sight back,
+#   and a file left by a tool that was killed or by a reboot does not blind
+#   it for good.
+# - Where no file takes the answer (a full disk) ps runs under timeout
+#   alone, for PS_SAY_S: the last guard still gets its reading, and a ps
+#   that hangs there holds its caller for 5 s, if it takes a signal. A ps
+#   that is slow on a full disk is no reading: two faults at once.
+# --foreground: FreeBSD's timeout waits for all descendants without it.
+# The small shell: ps under its own timeout, in the background, and the wait for it.
+# shellcheck disable=SC2016 # the small shell expands them
+PS_ONE='k=$1 f=$2 s=$3; shift 3; (timeout -k 2 "$s" ps "$@" >"$f" 2>/dev/null; echo $? >"$k.new"; mv "$k.new" "$k.rc") </dev/null >/dev/null 2>&1 & wait $!'
 ps() {
+	ps_d=${TMPDIR:-/tmp}/hfs-ps-$(id -u 2>/dev/null)
+	mkdir -m 0700 "$ps_d" 2>/dev/null || true
+	ps_k=$ps_d/$(printf '%s %s' "${W-}" "$*" | sed "s/,$$\$//" | cksum | tr ' ' '-')
+	ps_t=$(now)
+	if [ -e "$ps_k.at" ] && ! ps_free; then
+		ps_late "an earlier ps with the same question has not ended: no other is started" >/dev/null 2>&1 || true
+		return 124
+	fi
 	ps_f=$(mktemp "${TMPDIR:-/tmp}/hfs-ps.XXXXXX" 2>/dev/null) || ps_f=''
-	if [ -z "$ps_f" ] || ! (echo >"$ps_f") 2>/dev/null; then
-		# No file takes the answer (a full disk): ps itself under timeout,
-		# which is all that is left; the last guard must still get its reading.
+	if [ -z "$ps_f" ] || ! (echo >"$ps_f") 2>/dev/null || ! (echo "$ps_t $ps_f" >"$ps_k.at") 2>/dev/null; then
 		[ -z "$ps_f" ] || rm -f "$ps_f"
-		timeout "$PS_S" ps "$@"
+		rm -f "$ps_k.at"
+		timeout "$PS_SAY_S" ps "$@"
 		return
 	fi
-	ps_rc=0
-	# shellcheck disable=SC2016 # the small shell expands them
-	timeout --foreground "$PS_S" /bin/sh -c 'f=$1; shift; ps "$@" >"$f" 2>/dev/null; exit $?' ps "$ps_f" "$@" </dev/null || ps_rc=$?
+	timeout --foreground "$PS_SAY_S" /bin/sh -c "$PS_ONE" ps "$ps_k" "$ps_f" "$PS_S" "$@" </dev/null || true
+	if [ ! -s "$ps_k.rc" ]; then
+		ps_late "ps has given no answer for $PS_SAY_S s: waiting for it up to $PS_S s" >/dev/null 2>&1 || true
+		# shellcheck disable=SC2016
+		timeout --foreground "$((PS_S - PS_SAY_S))" /bin/sh -c 'while [ ! -s "$1" ]; do sleep 0.2; done' ps "$ps_k.rc" </dev/null || true
+	fi
+	[ -s "$ps_k.rc" ] || return 124
+	ps_rc=$(cat "$ps_k.rc" 2>/dev/null) || ps_rc=1
 	[ "$ps_rc" = 124 ] || cat "$ps_f" 2>/dev/null || ps_rc=1
-	rm -f "$ps_f"
-	[ "$ps_rc" != 124 ] || ps_late >/dev/null 2>&1 || true
+	rm -f "$ps_f" "$ps_k.rc" "$ps_k.at"
 	return "$ps_rc"
+}
+# ps_free: no ps of this question is under way. One that started less than
+# PS_S ago is waited for; an answer that nobody took is dropped (its age is
+# not known to the caller's clock); one older than PS_FORGET_S is forgotten.
+# After a ps that its timeout had to end, the question rests for PS_S.
+ps_free() {
+	# shellcheck disable=SC2016
+	timeout --foreground "$PS_S" /bin/sh -c 'while [ -e "$1.at" ] && [ ! -s "$1.rc" ] && [ $(($(date +%s) - $2)) -lt "$3" ]; do sleep 0.2; done' \
+		ps "$ps_k" "$(cut -d' ' -f1 "$ps_k.at" 2>/dev/null | grep -x '[0-9][0-9]*' || echo 0)" "$PS_S" </dev/null || true
+	[ -e "$ps_k.at" ] || return 0
+	read -r pf_t pf_f <"$ps_k.at" 2>/dev/null || pf_t=''
+	case $pf_t in '' | *[!0-9]*) pf_t=0 ;; esac
+	case ${pf_f##*/} in hfs-ps.*) ;; *) pf_f='' ;; esac
+	ps_t=$(now)
+	if [ ! -s "$ps_k.rc" ] && [ $((ps_t - pf_t)) -ge 0 ] && [ $((ps_t - pf_t)) -lt "$PS_FORGET_S" ]; then return 1; fi
+	# One that had to be ended by its timeout (124): the same question is
+	# not asked again until PS_S after its end, or each caller would wait.
+	if [ "$(cat "$ps_k.rc" 2>/dev/null)" = 124 ] && [ $((ps_t - pf_t)) -ge 0 ] && [ $((ps_t - pf_t)) -lt $((PS_S * 2)) ]; then return 1; fi
+	rm -f "$ps_k.rc" "$ps_k.at" ${pf_f:+"$pf_f"}
 }
 ps_late() {
 	[ -d "${W-}" ] || return 0
@@ -146,7 +203,7 @@ ps_late() {
 	case $pl_o in '' | *[!0-9]*) pl_o=0 ;; esac
 	[ $((pl_t - pl_o)) -ge 60 ] || return 0
 	(echo "$pl_t" >"$W/ps-late") 2>/dev/null || true
-	note "ps gave no answer within $PS_S s: that is no reading; the watcher waits and asks again at the next look"
+	note "$1; without an answer that is no reading, and the watcher asks again at the next look"
 }
 
 parse() {
