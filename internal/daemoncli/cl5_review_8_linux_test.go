@@ -128,3 +128,31 @@ func TestRcl8WhatElseMovesTheTime(t *testing.T) {
 		t.Logf("%s: %q", name, rcl8Fits(t, root))
 	}
 }
+
+// Z1. ZFS writes the log again when a pool is imported after a power cut, and the replay of a rename is a new rename,
+// which gives the file the time of the replay (zfs_replay_rename, zfs_link_create). So a power cut within the first
+// transaction group, about five seconds, behind the birth record moves the time of born. ext4 and btrfs do not
+// (TestRcl8ThePowerGoesBehindTheRecord). Here the rename is done again by hand; REVIEW-cl5-8.md has the run on ZFS.
+func TestRcl8Z1_TheLogOfZFSRenamesAgain(t *testing.T) {
+	root := t.TempDir()
+	cl5Must(t, giveBirth(root, uuidN(1), uuidN(2)))
+	born := filepath.Join(root, tornwitness.BirthTree, tornwitness.BirthFile)
+	cl5Must(t, os.Rename(born, born+".tmp"), os.Rename(born+".tmp", born))
+	if says := rcl8Fits(t, root); says != "" {
+		t.Errorf("a power cut behind a whole record, nothing was lost, and the disk is out of every repair for good: %s", says)
+	}
+}
+
+// For a file system that this machine does not have: HFS_RCL8_DO=born makes the record in HFS_RCL8_ROOT and ends, and
+// HFS_RCL8_DO=fits says whether it counts there.
+func TestRcl8OnAnotherFileSystem(t *testing.T) {
+	root := os.Getenv("HFS_RCL8_ROOT")
+	switch os.Getenv("HFS_RCL8_DO") {
+	case "born":
+		cl5Must(t, giveBirth(root, uuidN(1), uuidN(2)))
+	case "fits":
+		t.Logf("fits: %q", rcl8Fits(t, root))
+	default:
+		t.Skip("HFS_RCL8_DO is not set")
+	}
+}

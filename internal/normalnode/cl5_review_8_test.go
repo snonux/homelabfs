@@ -80,13 +80,13 @@ func TestRcl8U6_HoldsIsAskedForATrimmedFrame(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.finish(s)
-	if _, err := w.disks[roleB].Simulator.Stat(t.Context(), "replica-lost-v3"); err == nil {
+	if _, err := w.disks[roleB].Stat(t.Context(), "replica-lost-v3"); err == nil {
 		t.Fatal("a trace before the question")
 	}
 	if err := rcv.Holds(t.Context(), early); err == nil {
 		t.Fatalf("frame 2 is still there; %v", src.Anchors())
 	}
-	if _, err := w.disks[roleB].Simulator.Stat(t.Context(), "replica-lost-v3"); err == nil {
+	if _, err := w.disks[roleB].Stat(t.Context(), "replica-lost-v3"); err == nil {
 		t.Error("the copy was trimmed as it should be, and B's disk has a trace")
 	}
 }
