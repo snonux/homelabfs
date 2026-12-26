@@ -28,10 +28,13 @@ import (
 
 // TakeoverOptions turns that start on. It needs Promises. Pause is the least time
 // between two grant reads of a startup floor that is not complete; zero is 5 s. Attempts tells
-// from etcd whose a takeover attempt is; without it every ask is refused.
+// from etcd whose a takeover attempt is; without it every ask is refused. Barred tells of an emergency that
+// began after the start (C40), which the boot gate does not see, and may be nil at a node that knows of no
+// registry. It is asked several times in each ask and waits no longer than a small part of one.
 type TakeoverOptions struct {
 	Pause    time.Duration
 	Attempts participant.Attempts
+	Barred   func() error
 }
 
 // noAttempts is a node without a client for etcd: nobody is the controller of anything.
@@ -106,6 +109,7 @@ type HeldCause struct {
 type takeoverStart struct {
 	pause   time.Duration
 	answers *participant.Store
+	barred  func() error // TakeoverOptions.Barred
 
 	door *participant.Door // to what this launch can answer under the authority known
 
@@ -138,7 +142,7 @@ func (n *Node) startTakeover(ctx context.Context, controlDir string, cluster rec
 		return err
 	}
 	n.services = append(n.services, root)
-	t := &takeoverStart{pause: o.Pause, held: Held{Reason: HeldNoAuthority, Since: time.Now(), Floor: FloorUnknown}, etcd: map[record.UUID]etcdSays{}, started: time.Now()}
+	t := &takeoverStart{pause: o.Pause, barred: o.Barred, held: Held{Reason: HeldNoAuthority, Since: time.Now(), Floor: FloorUnknown}, etcd: map[record.UUID]etcdSays{}, started: time.Now()}
 	if t.pause <= 0 {
 		t.pause = startupPause
 	}

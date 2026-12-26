@@ -46,7 +46,8 @@ and each other. The daemon creates none of them.
 The registry is opened once per start with no signer and no approval
 verifier. A defect, a registry never enrolled or lost continuity refuses
 the start. A pending publish opens and stays pending: nothing reconciles
-it but an authorized resume (C5).
+it but an authorized resume (C5). With `all_origin_takeover` each takeover ask
+[reads it again](Takeover/12-participant-messages.md#the-one-door), read-only too.
 
 ## Status and previews (C2)
 

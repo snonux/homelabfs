@@ -241,6 +241,9 @@ func (s *replicationServe) replication(c Config) normalnode.ReplicationConfig {
 	}
 	if r.Takeover != nil {
 		r.Takeover.Pause = startupPauseTicks * s.opts.tick
+		if s.emergency != nil { // with the boot gate or without it
+			r.Takeover.Barred = s.emergency.StillNormal(s.opts.timeout / 6) // three looks of an ask take three quarters of its time at most
+		}
 	}
 	if s.opts.assemble != nil {
 		s.opts.assemble(c, s.journal, &r)

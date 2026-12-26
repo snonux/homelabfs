@@ -11,6 +11,7 @@ import (
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/emergency/gate"
+	"git.buetow.org/homelabfs/internal/emergency/hostreg"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
@@ -35,6 +36,45 @@ func TestTakeoverWithTheBootGate(t *testing.T) {
 			t.Fatalf("active %v: %+v", active, serve.boot)
 		}
 		awaitHeld(t, s.configs[0], "no authority", func(h *admin.NotInstalled) bool { return h != nil })
+		if err := stop(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// C40: with a registry, behind the boot gate or without it, the door is given a look at the disk, which finds an
+// emergency that began after the start. Without one there is nothing to look at.
+func TestTakeoverLooksAtTheRegistry(t *testing.T) {
+	for _, keys := range []string{"none", "registry", "gate"} {
+		s := newServeCluster(t)
+		f := gateFixture(t, s, 1)
+		f.Enroll()
+		opts := takeoverOptions()
+		opts.timeout, opts.guard = time.Minute, readableGuard(3)
+		var barred func() error
+		opts.assemble = func(_ Config, _ *vfs.OS, r *normalnode.ReplicationConfig) { barred = r.Takeover.Barred }
+		takeover, policy := takeoverKeys(t, newEtcdPKI(t), closedEndpoint(t)), writePolicy(t, ew1Policy(), 0o600)
+		_, stop := runSolo(t, s, 0, opts, func(c *Config) {
+			takeover(c)
+			switch keys {
+			case "registry":
+				emergencyControlKeys(policy, f.BindingFile)(c)
+			case "gate":
+				gateKeys(policy, f.BindingFile, testLaunch)(c)
+			}
+		})
+		if (barred == nil) != (keys == "none") {
+			t.Fatalf("%s: a look %v", keys, barred != nil)
+		}
+		if barred != nil {
+			if err := barred(); err != nil {
+				t.Fatal(err)
+			}
+			f.Intent()
+			if err := barred(); !errors.Is(err, hostreg.ErrEmergency) {
+				t.Fatalf("%s: %v", keys, err)
+			}
+		}
 		if err := stop(); err != nil {
 			t.Fatal(err)
 		}
