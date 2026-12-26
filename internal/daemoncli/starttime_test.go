@@ -65,6 +65,7 @@ type startTrace struct {
 	phases []phaseCost
 	passes int // over the journal, by its first segment
 	fresh  bool
+	over   bool // the start has ended: what the service reads from now on is its own check
 }
 
 func cpuTime() time.Duration {
@@ -80,6 +81,9 @@ func cpuTime() time.Duration {
 func (s *startTrace) phase(name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.over {
+		return
+	}
 	s.end()
 	s.phases = append(s.phases, phaseCost{Phase: name, Ops: map[string]opCost{}})
 	s.began, s.cpu, s.work = time.Now(), cpuTime(), workstats.Read()
@@ -100,7 +104,7 @@ func ms(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
 func (s *startTrace) did(op string, bytes int, began time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.phases) == 0 {
+	if s.over || len(s.phases) == 0 {
 		return
 	}
 	o := s.phases[len(s.phases)-1].Ops
@@ -136,6 +140,12 @@ func (r tracedRoot) Open(ctx context.Context, name string, flag int, perm fs.Fil
 // new workspace.
 func (r tracedRoot) look(name string, flag int) {
 	t := r.trace
+	t.mu.Lock()
+	over := t.over
+	t.mu.Unlock()
+	if over {
+		return
+	}
 	if r.journal && strings.HasPrefix(filepath.Base(name), fmt.Sprintf("%020d-", 1)) {
 		t.passes++
 		t.phase(fmt.Sprintf("journal pass %d", t.passes))
@@ -302,6 +312,7 @@ func tracedStart(t *testing.T, c Config, trace *startTrace) (l *localService) {
 	must(err)
 	trace.mu.Lock()
 	trace.end()
+	trace.over = true
 	trace.mu.Unlock()
 	pprof.SetGoroutineLabels(ctx)
 	l.old.start()
