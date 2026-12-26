@@ -38,7 +38,7 @@ controlled runtime still refuse `all_origin`). Code:
 | `all_origin_checkpoints` | `ClientOptions.Checkpoints` over the journal root through a second `vfs.OS`; needs client io |
 | `all_origin_retirement` | `ClientOptions.Retirement`: A's memory role releases ([design](../design/Core-client-release.md)); also `Limits.Ledger`, the permanent ledger ([design](../design/Core-client-ledger.md)); needs checkpoints |
 | `all_origin_nameless_end` | `RoleConfig.NamelessEnd`: `logicalview.Config.NamelessEnd` of A's view ([design](../design/Core-client-receipts.md#the-space-of-an-object-without-a-name-tg5)); needs retirement |
-| `all_origin_takeover` | `ReplicationConfig.Takeover`, and a grant client that is opened anew after a failed read (ad5, T6): [not installed](#not-installed-ad5-t6); `transport.Config.Takeover`: the [takeover session](Takeover/12-participant-messages.md#the-takeover-session), which nothing reads yet; needs retirement, readiness and the etcd keys |
+| `all_origin_takeover` | `ReplicationConfig.Takeover`, and a grant client that is opened anew after a failed read (ad5, T6): [not installed](#not-installed-ad5-t6); `transport.Config.Takeover`: the [takeover session](Takeover/12-participant-messages.md#the-takeover-session), which the daemon reads since 6j; `Node.AskSelf` asks this node without a session; needs retirement, readiness and the etcd keys |
 
 ## Defaults
 

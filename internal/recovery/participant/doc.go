@@ -20,5 +20,6 @@
 //     their bytes. No log for them is here.
 //
 // Views close at C3, which is not here. The requests come by the takeover sessions
-// (session.go), in a daemon only with all_origin_takeover.
+// (session.go), or from the controller at its own node (normalnode.AskSelf), in a daemon
+// only with all_origin_takeover.
 package participant
