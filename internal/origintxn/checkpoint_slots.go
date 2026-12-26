@@ -52,15 +52,17 @@ func (c *lineage) currentSource(s record.OriginStream) bool {
 
 func (c *lineage) checkpointSlots(m record.ClosureCheckpoint, ends sealedEnds) error {
 	volumes := map[record.UUID]record.SelectedRef{}
+	seen := map[record.NormalRef]bool{}
 	var prior *record.SelectedRef
 	for i, s := range m.Slots {
 		g := c.grants[c.cut[i].Grant]
-		if s.Serial != c.cut[i].Serial || s.Grant != g.ref || s.Choice != c.chosen[g.ref] || !c.matchesMapping(s, ends) {
+		if seen[s.Selection] || s.Serial != c.cut[i].Serial || s.Grant != g.ref || s.Choice != c.chosen[g.ref] || !c.matchesMapping(s, ends) {
 			return fmt.Errorf("%w: checkpoint mapping at slot %d", ErrContradiction, i+1)
 		}
 		if p := g.header.Predecessor; (p == nil) != (prior == nil) || p != nil && *p != *prior {
 			return fmt.Errorf("%w: checkpoint predecessor at slot %d", ErrContradiction, i+1)
 		}
+		seen[s.Selection] = true
 		prior = &record.SelectedRef{Slot: g.header.Slot, Certificate: s.Selection}
 		volumes[g.header.Origin.Volume] = *prior
 	}
@@ -94,7 +96,9 @@ func (c *lineage) matchesMapping(s record.SlotMapping, ends sealedEnds) bool {
 	if s.Result == nil {
 		return result == (record.NormalRef{})
 	}
-	return *s.Result == result && ends.contains(result)
+	// K has no successor grant to authenticate its certificate. The exact
+	// origin result must name this slot and certificate, including at K.
+	return *s.Result == result && ends.contains(result) && c.resultSelections[result] == (record.SelectedRef{Slot: c.grants[s.Grant].header.Slot, Certificate: s.Selection})
 }
 
 func (c *lineage) checkpointDecisions() []record.NormalRef {

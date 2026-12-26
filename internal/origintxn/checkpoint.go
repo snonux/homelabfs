@@ -52,7 +52,10 @@ func (r *Recovered) matchesCheckpoint(cp *record.MixedClosureCheckpoint, chains 
 	if len(chains) == 0 {
 		return fmt.Errorf("%w: no recovered authority", ErrContradiction)
 	}
-	c := chains[len(chains)-1]
+	if len(chains) != 1 {
+		return fmt.Errorf("%w: a mixed checkpoint spanning several authorities", ErrUnsupported)
+	}
+	c := chains[0]
 	if err := c.checkpointEnd(cp.Manifest); err != nil {
 		return err
 	}
@@ -83,6 +86,9 @@ func (c *lineage) checkpointEnd(m record.ClosureCheckpoint) error {
 	last := m.Slots[n-1]
 	if m.Cut != (record.SelectedRef{Slot: c.grants[c.cut[n-1].Grant].header.Slot, Certificate: last.Selection}) || m.IssuedThrough != m.Cut.Slot.Serial {
 		return fmt.Errorf("%w: checkpoint is not at the last selection", ErrContradiction)
+	}
+	if last.Result == nil {
+		return fmt.Errorf("%w: checkpoint has no result for its final selection", ErrUnsupported)
 	}
 	if len(c.ledger) != n {
 		return fmt.Errorf("%w: mixed checkpoint needs the complete sequencer ledger", ErrUnsupported)

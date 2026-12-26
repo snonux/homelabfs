@@ -211,9 +211,14 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      `CaptureMixed` writes HFSNOBJ 3.5 with
      the history digest, sessions, floors, affinity, answers, identities and open
      transactions. A 3.0 reader refuses 3.5 as a version. A recovery offered a 3.0
-     checkpoint refuses it by name as a base before 5c; one offered a 5c checkpoint
-     proves its history digest against the journals read from the first baseline. An
-     offered image is taken only if it is that recovered state (B1). A trim below the
+     checkpoint refuses it by name as a base before 5c. With 3.5 it still replays
+     from the first baseline. The first implementation accepts only a complete
+     cut at the end of one authority with a sealed ledger and the final result.
+     It compares the sources, slot mappings, selections, volume cuts, open
+     decisions and mixed facts with that replay. The result names the exact
+     last certificate. An offered image must equal the replayed state after
+     moving to the successor epoch (B1). Recovery keeps the replayed state.
+     No checkpoint archive or artifact is used for bootstrap. A trim below the
      checkpoint stays refused: it is not proven safe, and no opt-in is wired. Snapshot
      cuts, `ExportTransfer` (5d) and the client producer stay as they were.
    - *5d, the handoff:* item 5 for `ExportTransfer`.

@@ -89,6 +89,9 @@ func readLineages(in RecoverInput) (order []*lineage, copies []Equivalent, err e
 			return nil, nil, err
 		}
 	}
+	if in.Checkpoint != nil && len(order) > 0 {
+		order[len(order)-1].resultSelections = make(map[record.NormalRef]record.SelectedRef)
+	}
 	if err := e.decisions(); err != nil {
 		return nil, nil, err
 	}
@@ -312,6 +315,9 @@ func (e *evidence) decisions() error {
 			return fmt.Errorf("%w: a result without the choice of its grant", ErrWaiting)
 		}
 		c.results = append(c.results, selection.ResultOf(d.ref, p))
+		if c.resultSelections != nil {
+			c.resultSelections[d.ref] = p.Selected
+		}
 	}
 	return nil
 }

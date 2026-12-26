@@ -382,21 +382,22 @@ func (r *Recovered) OthersWrites() []OwnWrite { return slices.Clone(r.others) }
 
 // lineage is one authority's chain as the evidence shows it.
 type lineage struct {
-	hash      record.Hash
-	authority record.NormalAuthority
-	grants    map[record.NormalRef]grant
-	chosen    map[record.NormalRef]record.NormalRef // a grant's choice
-	choices   []selection.Choice
-	results   []selection.Result
-	through   map[record.OriginStream]record.NormalRef
-	ends      []selection.End  // the journals of its slots
-	disks     []selection.Disk // of the witnesses
-	ledger    []grant          // on the disk of its sequencer
-	cut       []selection.Slot
-	verdicts  []selection.TxnVerdict
-	later     []*lineage // the authorities after it
-	all       []*lineage
-	streams   []record.OriginStream // with a frame of any kind in a journal or copy
+	hash             record.Hash
+	authority        record.NormalAuthority
+	grants           map[record.NormalRef]grant
+	chosen           map[record.NormalRef]record.NormalRef // a grant's choice
+	choices          []selection.Choice
+	results          []selection.Result
+	resultSelections map[record.NormalRef]record.SelectedRef // by result frame, only for a checkpoint proof
+	through          map[record.OriginStream]record.NormalRef
+	ends             []selection.End  // the journals of its slots
+	disks            []selection.Disk // of the witnesses
+	ledger           []grant          // on the disk of its sequencer
+	cut              []selection.Slot
+	verdicts         []selection.TxnVerdict
+	later            []*lineage // the authorities after it
+	all              []*lineage
+	streams          []record.OriginStream // with a frame of any kind in a journal or copy
 	// See certificate.go: A's certificates by their grant, the nodes whose journal they
 	// stand for, the choices taken from them, and the first grant of such a node without one.
 	certificates map[record.NormalRef][]certificate
