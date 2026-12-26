@@ -290,7 +290,7 @@ class ThePairsClocks(unittest.TestCase):
         place to ask once more: a last look in time of each VM, or it is UNREAD."""
         a = {'real': [-1, 0], 'up': [5, 6]}
         waits = {'real': [-1, 14], 'up': [5, 20]}
-        self.assertNotEqual(self.watched(lambda n: dict(waits if n > 8 else a, at=0, boot=n)), 'CLEAN')
+        self.assertNotEqual(self.watched(lambda n: dict(waits if n > 8 else a, at=0, boot=cp.clocks()['boot'])), 'CLEAN')
 
     def test_no_vm_ever_answers(self):
         self.assertNotEqual(self.watched(lambda n: None), 'CLEAN')
