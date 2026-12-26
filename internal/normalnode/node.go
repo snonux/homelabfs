@@ -394,6 +394,9 @@ func (n *Node) startCarrier(c ReplicationConfig) (ReplicationConfig, error) {
 	n.services = append(n.services, carrier)
 	roles := *c.Roles
 	roles.Carrier = carrier
+	if c.PlanSnapshotRequests {
+		roles.snapshotWrites = newDiskRoom(c.Checkpoints.Space, roles.Limits)
+	}
 	c.Roles = &roles
 	return c, nil
 }
