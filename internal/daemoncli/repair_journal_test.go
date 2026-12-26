@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -243,11 +244,48 @@ func TestJournalRepairNamesAcknowledgedFrames(t *testing.T) {
 			}
 			s.stop()
 			s.closureNames(streams[1], retirement)
+			s.scanBaselineAlone(streams[1])
 			for m, stream := range streams {
 				s.namesTheLast(m, stream)
 			}
 		})
 	}
+}
+
+// For diagnosis, scan a separate copy of the exact last baseline without
+// the manifest that lets the scanner interpret its ledger.
+func (s *catchUpCluster) scanBaselineAlone(stream record.OriginStream) {
+	t := s.t
+	t.Helper()
+	from := filepath.Join(s.configs[0].ControlDir, "normal-journal", "closure-v3", s.auth.Cluster.String(), s.auth.Closure.String())
+	source := s.disk(0)
+	defer func() { _ = source.Close() }()
+	m, _, err := closurestore.ReadCurrent(t.Context(), source, s.auth.Cluster, s.auth.Closure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := fmt.Sprintf("artifact-%x", m.Baseline.SHA256)
+	raw, err := os.ReadFile(filepath.Join(from, file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "closure-v3"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "closure-v3", file), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	disk, err := vfs.NewOS(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = disk.Close() }()
+	r, err := tornwitness.Scan(t.Context(), disk, tornwitness.Question{Stream: stream, Sequence: 1 << 40}, nil)
+	if err != nil || !slices.ContainsFunc(r.Found, func(f tornwitness.Finding) bool { return f.What == "the file names the journal as text" }) {
+		t.Fatalf("unexpected baseline evidence: %+v, %v", r.Found, err)
+	}
+	t.Logf("without its manifest, slot %d: %+v", m.Cut.Slot.Serial, r.Found)
 }
 
 // cutBack leaves half of frame held as the end of the stream, whose last frame is last, and
