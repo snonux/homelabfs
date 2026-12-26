@@ -66,26 +66,45 @@ func TestEffectsAreInTheOneOrderOfTheClosure(t *testing.T) {
 	}
 }
 
-// An own write of A behind the claim of a transaction that is still open is refused,
-// UNSUPPORTED, by its name: the successor publishes that transaction after its start, and
-// the write would come into the view before it. One before the claim, and any one beside a
-// transaction that ended, is not refused.
+// An own write of A behind the claim of a transaction that is still open follows V1 of
+// part 10, item 3, as a write of another origin does:
+//   - under the authority of the claim it is refused, UNSUPPORTED, by its name: a run
+//     holds the closure, so no such write is granted, and evidence that shows one is not
+//     built over;
+//   - under a later authority, behind a transaction without a COMMIT decision, it stands:
+//     that successor adopted the transaction as an ABORT and granted the write after its
+//     first run was taken back (part 6, item 3);
+//   - behind a COMMIT decision without a result it is refused under every authority.
+//
+// One before the claim, and any one beside a transaction that ended, is not refused.
+// (Until V1 every own write behind an open transaction was refused: "under the authority
+// behind" below changed its answer.)
 func TestAnOwnWriteBehindAnOpenTransactionIsRefused(t *testing.T) {
 	open := func() *RecoveredTransaction { return txnAt(7, place{1, 4}, place{}, 0) }
+	same := fmt.Sprintf("%v: an own write of A behind the open transaction of request 7", ErrUnsupported)
+	decided := fmt.Sprintf("%v: an own write of A behind the transaction of request 7, which has a COMMIT decision and no result", ErrUnsupported)
 	for _, c := range []struct {
-		name    string
-		own     OwnWrite
-		refused bool
+		name   string
+		own    OwnWrite
+		commit bool
+		want   string
 	}{
-		{"before the claim, under the same authority", ownAt(1, 3, true), false},
-		{"under the authority before", ownAt(0, 9, true), false},
-		{"behind the claim", ownAt(1, 5, true), true},
-		{"a DECLINE behind the claim", ownAt(1, 5, false), true},
-		{"under the authority behind", ownAt(2, 1, true), true},
+		{"before the claim, under the same authority", ownAt(1, 3, true), false, ""},
+		{"under the authority before", ownAt(0, 9, true), false, ""},
+		{"behind the claim", ownAt(1, 5, true), false, same},
+		{"a DECLINE behind the claim", ownAt(1, 5, false), false, same},
+		{"under the authority behind", ownAt(2, 1, true), false, ""},
+		{"behind the claim, with a COMMIT decision", ownAt(1, 5, true), true, decided},
+		{"under the authority behind, with a COMMIT decision", ownAt(2, 1, true), true, decided},
 	} {
-		r := &Recovered{sessions: []recoveredSession{{}}, transactions: []*RecoveredTransaction{open()}, own: []OwnWrite{c.own}}
+		txn := open()
+		txn.Commit = c.commit
+		if c.commit {
+			txn.Plan.Source = record.ObjectID{Allocation: record.UUID{1}}
+		}
+		r := &Recovered{sessions: []recoveredSession{{}}, transactions: []*RecoveredTransaction{txn}, own: []OwnWrite{c.own}}
 		err := r.close()
-		if c.refused != (errors.Is(err, ErrUnsupported) && err.Error() == fmt.Sprintf("%v: an own write of A behind the open transaction of request 7", ErrUnsupported)) || !c.refused && err != nil {
+		if c.want == "" && err != nil || c.want != "" && (!errors.Is(err, ErrUnsupported) || err.Error() != c.want) {
 			t.Fatalf("%s: %v", c.name, err)
 		}
 	}

@@ -1,0 +1,101 @@
+package origintxn
+
+import (
+	"fmt"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+)
+
+// CheckpointFacts is what a 5c checkpoint carries of this history at place
+// (part 10, item 5): answers, identities, sessions, floors, affinity and the
+// transactions that are still open.
+func (r *Recovered) CheckpointFacts(place record.SelectedRef) record.MixedChain {
+	m := record.MixedChain{Version: 1, Place: place, History: r.baseline, Affinity: append([]record.UUID{}, r.affinity...)}
+	for _, s := range r.sessions {
+		ms := record.MixedSession{Principal: s.id.Principal, Anchor: s.id.Anchor, Nonce: s.id.Nonce, Operation: s.operation, Creds: s.creds, Closed: s.closed}
+		for _, f := range s.floors {
+			ms.Floors = append(ms.Floors, record.MixedFloor{Operation: f.operation, Previous: f.previous, Floor: f.floor})
+		}
+		m.Sessions = append(m.Sessions, ms)
+	}
+	for _, t := range r.transactions {
+		m.Identities = append(m.Identities, record.MixedIdentity{Operation: t.Operation, Origin: t.Origin})
+		if t.Outcome != nil {
+			m.Answers = append(m.Answers, record.MixedAnswer{ID: t.ID, Outcome: *t.Outcome})
+			continue
+		}
+		m.Open = append(m.Open, record.MixedOpen{ID: t.ID, Operation: t.Operation, Commit: t.Commit, Code: t.Code})
+	}
+	for _, w := range append(append([]OwnWrite{}, r.own...), r.others...) {
+		m.Identities = append(m.Identities, record.MixedIdentity{Operation: w.Operation, Origin: w.Origin})
+	}
+	return m
+}
+
+func proveCheckpoint(c record.MixedClosureCheckpoint) error {
+	if c.Mixed.Version != 1 {
+		return fmt.Errorf("%w: a checkpoint of a build before 5c is no recovery base", ErrUnsupported)
+	}
+	if _, err := record.EncodeMixedClosureCheckpoint(c); err != nil {
+		return fmt.Errorf("%w: mixed checkpoint: %v", ErrUnsupported, err)
+	}
+	return nil
+}
+
+// The first implementation replays the whole history. Only a checkpoint
+// exactly at its end can replace that view. In particular its own digest
+// and self-consistent cut do not identify a place in the journals.
+func (r *Recovered) matchesCheckpoint(cp *record.MixedClosureCheckpoint, chains []*lineage) error {
+	if cp == nil {
+		return nil
+	}
+	if len(chains) == 0 {
+		return fmt.Errorf("%w: no recovered authority", ErrContradiction)
+	}
+	if len(chains) != 1 {
+		return fmt.Errorf("%w: a mixed checkpoint spanning several authorities", ErrUnsupported)
+	}
+	c := chains[0]
+	if err := c.checkpointEnd(cp.Manifest); err != nil {
+		return err
+	}
+	want := r.CheckpointFacts(cp.Manifest.Cut)
+	want.Highest = []record.AuthoritySerial{{Authority: c.hash, Serial: cp.Manifest.IssuedThrough}}
+	// Compare the canonical forms, including every answer, session, floor,
+	// identity and open transaction. Empty and nil slices encode alike.
+	a, err := record.MixedClosureCheckpointDigest(*cp)
+	if err != nil {
+		return err
+	}
+	b, err := record.MixedClosureCheckpointDigest(record.MixedClosureCheckpoint{Manifest: cp.Manifest, Mixed: want})
+	if err != nil || a != b {
+		return fmt.Errorf("%w: mixed facts differ from recovered history", ErrContradiction)
+	}
+	return nil
+}
+
+func (c *lineage) checkpointEnd(m record.ClosureCheckpoint) error {
+	a := c.authority
+	n := len(c.cut)
+	if m.Authority != c.hash || m.Cluster != a.Cluster || m.Closure != a.Closure || n == 0 || len(m.Slots) != n || len(m.Volumes) != len(a.Volumes) {
+		return fmt.Errorf("%w: checkpoint of another closure, authority or cut", ErrContradiction)
+	}
+	if m.Predecessor != nil || len(m.Unresolved)+len(m.Graph)+len(m.Results)+len(m.Policies) > 0 || m.Promise != nil {
+		return fmt.Errorf("%w: mixed recovery needs a complete first checkpoint", ErrUnsupported)
+	}
+	last := m.Slots[n-1]
+	if m.Cut != (record.SelectedRef{Slot: c.grants[c.cut[n-1].Grant].header.Slot, Certificate: last.Selection}) || m.IssuedThrough != m.Cut.Slot.Serial {
+		return fmt.Errorf("%w: checkpoint is not at the last selection", ErrContradiction)
+	}
+	if last.Result == nil {
+		return fmt.Errorf("%w: checkpoint has no result for its final selection", ErrUnsupported)
+	}
+	if len(c.ledger) != n {
+		return fmt.Errorf("%w: mixed checkpoint needs the complete sequencer ledger", ErrUnsupported)
+	}
+	ends, err := c.checkpointSources(m.Sources)
+	if err != nil {
+		return err
+	}
+	return c.checkpointSlots(m, ends)
+}

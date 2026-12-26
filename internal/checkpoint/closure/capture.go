@@ -50,6 +50,9 @@ type Meta struct {
 	// archived when that is below the view's first frame: the frames between
 	// were released. A stream it does not name starts at the view's Anchor.
 	Anchors map[record.OriginStream]uint64
+	// History is the digest of the history at K, which a 5c checkpoint carries
+	// and a recovery that starts at it cannot compute (part 10, item 5).
+	History record.Hash
 }
 
 // Frames indexes every frame of the view that is in memory by its exact ref.
@@ -69,20 +72,25 @@ type index struct {
 	frames     map[record.NormalRef][]byte
 	selections map[record.NormalRef]record.SlotSelection
 	grants     map[record.NormalRef]record.NormalGrant
+	phases     map[record.NormalRef]record.TxnSlot
 	choices    map[record.NormalRef]record.OriginChoice
 	results    map[record.NormalRef]record.NormalRef // selection certificate -> result
 	order      []record.NormalRef                    // grants in stream order
+	mixed      bool
 }
 
-func newIndex(v View) (*index, error) {
+func newIndex(v View, allowMixed bool) (*index, error) {
 	ix := &index{frames: map[record.NormalRef][]byte{}, selections: map[record.NormalRef]record.SlotSelection{}, grants: map[record.NormalRef]record.NormalGrant{},
-		choices: map[record.NormalRef]record.OriginChoice{}, results: map[record.NormalRef]record.NormalRef{}}
+		phases: map[record.NormalRef]record.TxnSlot{}, choices: map[record.NormalRef]record.OriginChoice{}, results: map[record.NormalRef]record.NormalRef{}}
 	for _, s := range v.Streams { // in order: of two results for one selection the later counts
-		if s.Read != nil && s.Read.phase != nil {
+		if !allowMixed && s.Read != nil && s.Read.phase != nil {
 			return nil, phaseSlot(*s.Read.phase)
 		}
+		if err := keptPhase(s); err != nil {
+			return nil, err
+		}
 		err := s.each(func(ref record.NormalRef, raw []byte) error {
-			if txnRange(ref.Kind) {
+			if !allowMixed && txnRange(ref.Kind) {
 				return phaseSlot(ref)
 			}
 			r, err := record.DecodeNormal(raw)
@@ -98,6 +106,20 @@ func newIndex(v View) (*index, error) {
 		}
 	}
 	return ix, nil
+}
+
+// keptPhase refuses a stream that read a phase grant and did not keep its bytes:
+// a mixed capture needs them, and a kind 3 capture still refuses the grant.
+func keptPhase(s Stream) error {
+	if s.Read == nil || s.Read.phase == nil {
+		return nil
+	}
+	for _, f := range s.Read.kept {
+		if f.sequence == s.Read.phase.Sequence {
+			return nil
+		}
+	}
+	return phaseSlot(*s.Read.phase)
 }
 
 // phaseSlot refuses a capture over a phase grant of a transaction or its setup
@@ -118,14 +140,25 @@ func (ix *index) add(ref record.NormalRef, payload any) {
 		ix.choices[ref] = p
 	case record.NormalResult:
 		ix.results[p.Selected.Certificate] = ref
+	default:
+		if h, ok := record.PhaseGrant(p); ok {
+			ix.phases[ref] = h
+			ix.order = append(ix.order, ref)
+			ix.mixed = true
+		}
 	}
 }
 
 // Capture builds the closure checkpoint manifest for K from a committed
-// view. It refuses a view with phase grants. It then runs Verify (with every view stream as the obligation
-// inventory) and VerifyFrames, so a returned manifest has passed both.
+// view. It refuses phase grants, which require CaptureMixed. It runs Verify
+// (with every view stream as the obligation inventory) and VerifyFrames, so a
+// returned manifest has passed both.
 func Capture(v View, meta Meta) (record.ClosureCheckpoint, error) {
-	ix, err := newIndex(v)
+	return capture(v, meta, false)
+}
+
+func capture(v View, meta Meta, allowMixed bool) (record.ClosureCheckpoint, error) {
+	ix, err := newIndex(v, allowMixed)
 	if err != nil {
 		return record.ClosureCheckpoint{}, err
 	}
@@ -157,6 +190,14 @@ func Capture(v View, meta Meta) (record.ClosureCheckpoint, error) {
 		return cmp.Or(bytes.Compare(streamKey(a.Stream), streamKey(b.Stream)), cmp.Compare(a.FirstIndex, b.FirstIndex))
 	})
 	ix.unresolved(&m)
+	if err := ix.openRun(m); err != nil {
+		return record.ClosureCheckpoint{}, err
+	}
+	if ix.mixed {
+		if err := ix.decisions(&m, v); err != nil {
+			return record.ClosureCheckpoint{}, err
+		}
+	}
 	return m, verifyCaptured(m, v, ix, meta.Predecessor)
 }
 
@@ -164,6 +205,13 @@ func verifyCaptured(m record.ClosureCheckpoint, v View, ix *index, pred *record.
 	in := Inputs{Authority: v.Authority, Predecessor: pred, Promise: m.Promise}
 	for _, s := range v.Streams {
 		in.Required = append(in.Required, s.Stream)
+	}
+	if ix.mixed {
+		g, err := ix.txnGraph(v)
+		if err != nil {
+			return err
+		}
+		in.Transactions = g
 	}
 	if err := Verify(m, in); err != nil {
 		return err
@@ -298,13 +346,23 @@ func (ix *index) unresolved(m *record.ClosureCheckpoint) {
 		return cmp.Compare(a.Sequence, b.Sequence)
 	})
 	for _, ref := range order {
-		g := ix.grants[ref]
-		if ref.Creator != k.Sequencer || g.Slot.Authority != k.Authority || g.Slot.Serial <= k.Serial {
+		slot, deps, ok := ix.grantAt(ref)
+		if !ok || ref.Creator != k.Sequencer || slot.Authority != k.Authority || slot.Serial <= k.Serial {
 			continue
 		}
-		m.IssuedThrough = max(m.IssuedThrough, g.Slot.Serial)
+		m.IssuedThrough = max(m.IssuedThrough, slot.Serial)
 		m.Unresolved = append(m.Unresolved, ref)
 		m.Results = append(m.Results, record.ResultObservation{Grant: ref, State: resultPending})
-		m.Graph = append(m.Graph, record.RecoveryNode{Frame: ref, Dependencies: g.Dependencies})
+		m.Graph = append(m.Graph, record.RecoveryNode{Frame: ref, Dependencies: deps})
 	}
+}
+
+func (ix *index) grantAt(ref record.NormalRef) (record.OrderedSlot, []record.NormalRef, bool) {
+	if g, ok := ix.grants[ref]; ok {
+		return g.Slot, g.Dependencies, true
+	}
+	if h, ok := ix.phases[ref]; ok {
+		return h.Slot, h.Dependencies, true
+	}
+	return record.OrderedSlot{}, nil, false
 }

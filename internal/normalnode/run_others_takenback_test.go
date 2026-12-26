@@ -102,8 +102,9 @@ func (w *powerWorld) takenBack() record.UUID {
 // first run for it gets no word of B and is taken back; C's write that waited behind it and
 // one more are granted and answered. After the next power cut the recovery reads both under
 // the successor's authority, behind the transaction that is still open, and the view of the
-// second successor has them and not the transaction. (Before slice 5b every write behind
-// an open transaction was refused; the finer rule is in Recovered.behindOpen.)
+// second successor has them and not the transaction. A's own write under that later
+// authority follows the same rule (`Recovered.behindOpen`). (Before slice 5b every write
+// behind an open transaction was refused; the finer rule is in Recovered.behindOpen.)
 func TestBehindAFirstRunThatWasTakenBackAnothersWriteIsRead(t *testing.T) {
 	var w *powerWorld
 	for at, open, more := 1, false, true; !open; at++ {

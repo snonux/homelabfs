@@ -55,12 +55,12 @@ func verifyUnresolvedFrames(m record.ClosureCheckpoint, frames map[record.Normal
 		if err != nil {
 			return err
 		}
-		g, ok := p.(record.NormalGrant)
-		if !ok || g.Slot.Serial <= m.Cut.Slot.Serial || g.Slot.Serial > m.IssuedThrough || serials[g.Slot.Serial] ||
-			g.Slot.Authority != m.Cut.Slot.Authority || g.Slot.Sequencer != m.Cut.Slot.Sequencer {
+		slot, ok := grantSlot(p)
+		if !ok || slot.Serial <= m.Cut.Slot.Serial || slot.Serial > m.IssuedThrough || serials[slot.Serial] ||
+			slot.Authority != m.Cut.Slot.Authority || slot.Sequencer != m.Cut.Slot.Sequencer {
 			return refuse(RuleFrames, "unresolved %s:%d is not a distinct grant of K's lineage in (K, IssuedThrough]", u.Stream.Origin, u.Sequence)
 		}
-		serials[g.Slot.Serial] = true
+		serials[slot.Serial] = true
 	}
 	return nil
 }
@@ -85,12 +85,12 @@ func verifySlotFrames(s record.SlotMapping, k record.OrderedSlot, previous *reco
 		payloads = append(payloads, p)
 	}
 	sel, ok1 := payloads[0].(record.SlotSelection)
-	grant, ok2 := payloads[1].(record.NormalGrant)
+	slot, ok2 := grantSlot(payloads[1])
 	choice, ok3 := payloads[2].(record.OriginChoice)
 	fragment, ok4 := payloads[3].(record.OriginFragment)
 	want := record.OrderedSlot{Authority: k.Authority, Sequencer: k.Sequencer, Serial: s.Serial}
 	ok := ok1 && ok2 && ok3 && ok4 && sel.Grant == s.Grant && sel.Choice == s.Choice && sel.Slot == want &&
-		grant.Slot == want && choice.Grant == s.Grant && slices.Contains(choice.Fragment, s.Fragment) &&
+		slot == want && choice.Grant == s.Grant && slices.Contains(choice.Fragment, s.Fragment) &&
 		sha256.Sum256(fragment.GrantBytes) == s.Grant.SHA256 && chains(sel, previous)
 	if ok && s.Result != nil {
 		result, isResult := payloads[4].(record.NormalResult)
@@ -100,6 +100,15 @@ func verifySlotFrames(s record.SlotMapping, k record.OrderedSlot, previous *reco
 		return refuse(RuleFrames, "slot %d frames do not bind one grant, choice, fragment and selection", s.Serial)
 	}
 	return nil
+}
+
+// grantSlot is the ordered slot of a kind 3 grant or of a phase grant.
+func grantSlot(payload any) (record.OrderedSlot, bool) {
+	if g, ok := payload.(record.NormalGrant); ok {
+		return g.Slot, true
+	}
+	h, ok := record.PhaseGrant(payload)
+	return h.Slot, ok
 }
 
 // chains requires the selection's predecessor certificate to be the

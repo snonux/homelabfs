@@ -119,6 +119,11 @@ type RecoverInput struct {
 	// such a chain is refused, ErrUnsupported. It is decided as every slot, by O's choice in
 	// the evidence. Nothing applies such a write to a successor's view yet (5b).
 	OthersWrites bool
+	// Checkpoint, if set, is a 5c checkpoint of this history. A checkpoint of a
+	// build before 5c is refused by name. The recovery still reads the journals
+	// from the first baseline and proves that the checkpoint is that history at
+	// its place (part 10, items 4 and 5).
+	Checkpoint *record.MixedClosureCheckpoint
 }
 
 // OwnWrite is one chosen ordinary write of A's own as the recovery read it: by its choice
@@ -377,21 +382,22 @@ func (r *Recovered) OthersWrites() []OwnWrite { return slices.Clone(r.others) }
 
 // lineage is one authority's chain as the evidence shows it.
 type lineage struct {
-	hash      record.Hash
-	authority record.NormalAuthority
-	grants    map[record.NormalRef]grant
-	chosen    map[record.NormalRef]record.NormalRef // a grant's choice
-	choices   []selection.Choice
-	results   []selection.Result
-	through   map[record.OriginStream]record.NormalRef
-	ends      []selection.End  // the journals of its slots
-	disks     []selection.Disk // of the witnesses
-	ledger    []grant          // on the disk of its sequencer
-	cut       []selection.Slot
-	verdicts  []selection.TxnVerdict
-	later     []*lineage // the authorities after it
-	all       []*lineage
-	streams   []record.OriginStream // with a frame of any kind in a journal or copy
+	hash             record.Hash
+	authority        record.NormalAuthority
+	grants           map[record.NormalRef]grant
+	chosen           map[record.NormalRef]record.NormalRef // a grant's choice
+	choices          []selection.Choice
+	results          []selection.Result
+	resultSelections map[record.NormalRef]record.SelectedRef // by result frame, only for a checkpoint proof
+	through          map[record.OriginStream]record.NormalRef
+	ends             []selection.End  // the journals of its slots
+	disks            []selection.Disk // of the witnesses
+	ledger           []grant          // on the disk of its sequencer
+	cut              []selection.Slot
+	verdicts         []selection.TxnVerdict
+	later            []*lineage // the authorities after it
+	all              []*lineage
+	streams          []record.OriginStream // with a frame of any kind in a journal or copy
 	// See certificate.go: A's certificates by their grant, the nodes whose journal they
 	// stand for, the choices taken from them, and the first grant of such a node without one.
 	certificates map[record.NormalRef][]certificate
@@ -417,6 +423,11 @@ func Recover(in RecoverInput) (*Recovered, error) {
 	successor, err := record.NormalAuthorityHash(in.Successor)
 	if err != nil {
 		return nil, err
+	}
+	if in.Checkpoint != nil {
+		if err := proveCheckpoint(*in.Checkpoint); err != nil {
+			return nil, err
+		}
 	}
 	chains, copies, err := readLineages(in)
 	if err != nil {
@@ -456,7 +467,10 @@ func Recover(in RecoverInput) (*Recovered, error) {
 		r.baseline = c.digest(r.baseline)
 		r.predecessors = append(r.predecessors, c.hash)
 	}
-	return r, r.close()
+	if err := r.close(); err != nil {
+		return r, err
+	}
+	return r, r.matchesCheckpoint(in.Checkpoint, chains)
 }
 
 func (c *lineage) cover(ref record.NormalRef) {
@@ -878,30 +892,40 @@ func (r *Recovered) terminal(c *lineage, t *RecoveredTransaction, ref record.Nor
 	return nil
 }
 
-// behindOpen refuses an ordinary write of another origin behind the claim of t, if t is
-// still open (V1 of part 10 of the transactions, item 3):
+// behindOpen refuses an ordinary write behind the claim of t, if t is still open
+// (V1 of part 10 of the transactions, item 3). A's own writes and those of the
+// other origins follow the same rule:
 //   - t has a COMMIT decision and no result: the successor publishes that COMMIT after its
 //     start, and the write would come into the view before it. Under such a transaction A
 //     answers every write UNAVAILABLE, so evidence that shows one is not built over.
 //   - the write is under the authority of the claim: a run holds the closure, so there is
 //     none; if the evidence shows one all the same, nothing is built over it.
 //
-// What is left stands: a write under a later authority behind a transaction without a
-// COMMIT decision. That successor adopted the transaction as an ABORT and granted the
-// write, which it does only once its first run is over; the run left no result, so it was
-// taken back (part 6, item 3). The ABORT has no effect, whenever it is published, and this
-// recovery's successor adopts it again.
+// What is left stands: a write of any origin under a later authority behind a
+// transaction without a COMMIT decision. That successor adopted the transaction as an
+// ABORT and granted the write, which it does only once its first run is over; the run
+// left no result, so it was taken back (part 6, item 3). The ABORT has no effect,
+// whenever it is published, and this recovery's successor adopts it again. After that
+// take-back A's own writes and C's may both stand behind the still-open transaction.
 func (r *Recovered) behindOpen(t *RecoveredTransaction) error {
 	if t.Outcome != nil {
 		return nil
 	}
-	for _, w := range r.others {
+	if err := writesBehind(t, r.own, "an own write of A"); err != nil {
+		return err
+	}
+	return writesBehind(t, r.others, "an ordinary write of another origin")
+}
+
+// writesBehind refuses one origin's ordinary writes behind t by the V1 names.
+func writesBehind(t *RecoveredTransaction, writes []OwnWrite, who string) error {
+	for _, w := range writes {
 		switch {
 		case !t.claimed.before(w.at):
 		case t.Commit:
-			return fmt.Errorf("%w: an ordinary write of another origin behind the transaction of request %d, which has a COMMIT decision and no result", ErrUnsupported, t.ID.Request.Number)
+			return fmt.Errorf("%w: %s behind the transaction of request %d, which has a COMMIT decision and no result", ErrUnsupported, who, t.ID.Request.Number)
 		case w.at.chain == t.claimed.chain:
-			return fmt.Errorf("%w: an ordinary write of another origin behind the open transaction of request %d", ErrUnsupported, t.ID.Request.Number)
+			return fmt.Errorf("%w: %s behind the open transaction of request %d", ErrUnsupported, who, t.ID.Request.Number)
 		}
 	}
 	return nil
@@ -910,12 +934,6 @@ func (r *Recovered) behindOpen(t *RecoveredTransaction) error {
 // close checks what the engine relies on.
 func (r *Recovered) close() error {
 	for _, t := range r.transactions {
-		// The successor publishes an open transaction after its start, so an own write
-		// behind its claim would come into the view before it. A run holds the closure, so
-		// there is none; if the evidence shows one all the same, nothing is built over it.
-		if t.Outcome == nil && slices.ContainsFunc(r.own, func(w OwnWrite) bool { return t.claimed.before(w.at) }) {
-			return fmt.Errorf("%w: an own write of A behind the open transaction of request %d", ErrUnsupported, t.ID.Request.Number)
-		}
 		if err := r.behindOpen(t); err != nil {
 			return err
 		}
