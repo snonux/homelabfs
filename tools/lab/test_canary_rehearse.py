@@ -438,7 +438,7 @@ class Refusals(Rig):
 
     def test_what_is_no_vm_of_a_rehearsal(self):
         for host, key, value, code in (('f3', 'GUEST', 'none', 2), ('f3', 'VMM', 'yes', 2), ('f3', 'OS', 'Linux 6', 2), ('rocky', 'GUEST', 'bhyve', 2), ('rocky', 'GUEST', 'none', 2),
-                                       ('rocky', 'LAN', '1', 2), ('rocky', 'SELINUX', 'Permissive', 1), ('rocky', 'LEFT', '/run/hfs-c6', 1), ('rocky', 'MISSING', 'socat ', 1), ('f3', 'BRIDGE', 'no', 1),
+                                       ('rocky', 'LAN', '1', 2), ('rocky', 'SELINUX', 'Permissive', 1), ('rocky', 'LEFT', '/run/hfs-c6', 1), ('rocky', 'MISSING', 'socat ', 1), ('rocky', 'GUEST', 'qemu', 1), ('f3', 'GUEST', 'generic', 1), ('f3', 'BRIDGE', 'no', 1),
                                        ('f3', 'BRIDGE', 'yes 1 1', 1), ('f3', 'POOL', '', 1), ('f3', 'ARC', '0', 1), ('f3', 'MEM', str(1 << 30), 1), ('f3', 'SWAP', '2097152 4', 1), ('rocky', 'CARD', '0', 1), ('f3', 'LEFT', 'zroot/hfs-canary/x', 1)):
             with self.subTest(host=host, key=key, value=value):
                 self.say(dict(GOOD, **{host: dict(GOOD[host], **{key: value})}))

@@ -299,6 +299,7 @@ def look():
         raise Refused('ROCKY_SSH is no Rocky in a local VM, or it runs under bhyve or has the address of the lab\'s Rocky')
     bridge = f3['BRIDGE'].split()
     wrong = [text for ok, text in (
+        (f3['GUEST'] == rocky['GUEST'] == 'kvm', 'a VM without KVM (f3 %s, Rocky %s): the daemon starts too slowly there, F1 then ends as NOT KNOWN' % (f3['GUEST'], rocky['GUEST'])),
         (f3['POOL'] == 'zroot ONLINE', 'f3: no healthy pool zroot'),
         (f3['UID'] == '0', 'f3: doas gives no root'),
         (bridge[0] == 'yes' and bridge[1:] == ['1', '0'], 'f3: the bridge vm-hfsnfs with the private card as its one member and no address'),

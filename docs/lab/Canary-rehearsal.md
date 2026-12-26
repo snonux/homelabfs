@@ -91,6 +91,7 @@ FreeBSD that is no VM or runs VMs itself (f3), and a Rocky under bhyve or with t
 | | FreeBSD, for f3 | Rocky, the client |
 |---|---|---|
 | System | 15.1, 2 CPUs, 2 GiB, 2 GiB of swap, root on ZFS with the pool `zroot` and 20 GiB free | 9.9, 2 CPUs, 2 GiB, SELinux enforcing |
+| KVM | **needed**: `sysctl kern.vm_guest` says `kvm`. Without it the daemon's start took 130 to 201 s, over the driver's 100 s and the dead-man's 120 s, and F1 ended as `NOT KNOWN` | **needed**: `systemd-detect-virt` says `kvm`, not `qemu` |
 | Login | a user with `doas` without a password for everything, as on f3; its shell `tcsh` | `root` |
 | First card | the user network with ssh forwarded to the loopback | the same |
 | Second card, QEMU's UDP socket on the loopback | the private wire, no address; the only member of the bridge `vm-hfsnfs`, which has no address | the private wire, no address and no connection; its MAC address is `MAC=` in `tools/lab/nfs7-rocky.sh` |
