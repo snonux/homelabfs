@@ -28,6 +28,11 @@ func deliveredWithPlanner(t *testing.T, exact normalnode.Planner) *evidenceClust
 
 func deliveredPlanning(t *testing.T, exact normalnode.Planner, installed bool) *evidenceCluster {
 	t.Helper()
+	return deliveredSetup(t, exact, installed, nil)
+}
+
+func deliveredSetup(t *testing.T, exact normalnode.Planner, installed bool, configure func(*normalnode.ReplicationConfig)) *evidenceCluster {
+	t.Helper()
 	e := &evidenceCluster{snapshotCluster: &snapshotCluster{serveCluster: newServeCluster(t)},
 		data: bytes.Repeat([]byte{7}, 5000), patience: 20 * time.Second,
 		plans: map[record.UUID]normalnode.Planning{}, replies: map[record.UUID]record.RequestReply{}}
@@ -50,6 +55,9 @@ func deliveredPlanning(t *testing.T, exact normalnode.Planner, installed bool) *
 			}
 			r.Checkpoints = &normalnode.CheckpointOptions{Backend: disk, Interval: time.Hour, FromCatchUp: true,
 				Space: func(context.Context) (vfs.Space, error) { return vfs.Space{Total: 1 << 40, Free: 1 << 40}, nil }}
+			if configure != nil {
+				configure(r)
+			}
 		}
 	}
 	e.begin(nil)
