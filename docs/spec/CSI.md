@@ -91,7 +91,7 @@ one guest, have no shared lock.
 | CSI mode | Meaning here | Status |
 |---|---|---|
 | `SINGLE_NODE_WRITER` / `SINGLE_NODE_MULTI_WRITER` (RWO) | Writers on one worker at a time; pods there share one staged mount and its locks | Default (D1) |
-| `MULTI_NODE_READER_ONLY` (ROX) | RO views published on several workers, each from its own colocated host | Default (D1). Built for **one worker at a time**, off by default ([read-only views](CSI-views.md#read-only-views)) |
+| `MULTI_NODE_READER_ONLY` (ROX) | RO views published on several workers, each from its own colocated host | Default (D1). Shared reader claims built, off by default ([read-only views](CSI-views.md#read-only-views)) |
 | `MULTI_NODE_MULTI_WRITER` (RWX) | Writers on several workers at once, each through its own colocated host as origin O | Refused (D1) |
 
 RWX, ROX for a view that can write and RWO for a read-only one are refused with
@@ -112,8 +112,8 @@ guest writes. `955` measured about 1 s between two mounts on one host, but
 nothing between two guests, so the default (D7) refuses it:
 while any staged mount holds a UUID RW, no other staged mount holds any view of
 that UUID, in another guest or in the same one. Several RO mounts may
-coexist while nothing holds the UUID RW: the rule, but not built. Today a read-only stage
-takes the same exclusive claim as a writer's, so it is the only stage of its volume.
+coexist on different workers with `shared_readers` on a fresh ROX-only claim.
+The default claim stays exclusive.
 
 ## Guest cache domains and generations
 
@@ -259,8 +259,7 @@ Left:
 
 - **Subtree views:** a [design only](CSI-views.md#subtree-views-design-only). The front end
   confines them, but nothing resolves the path at `Stage` or records which directory it was.
-- **A claim that several readers share**, so ROX can run on several workers and a reader
-  can serve beside another reader. Several views in one daemon do not add that.
+- Multi-worker ROX lab validation.
 - **Certificates.** All APIs of a host have one address, so a server certificate
   tells two volumes apart only if each daemon has a CA of its own. Nothing checks
   that, and issuing and renewing them is open.
@@ -543,7 +542,7 @@ are new (2026-12-22). All are defaults taken under Paul's standing rule
 
 ## Open
 
-- Subtree views (D8) and a claim that several readers share ([views](CSI-views.md#open)).
+- Subtree views (D8) and multi-worker lab validation ([views](CSI-views.md#open)).
 - [Provisioning a claim](CSI-records.md#provisioning-a-claim-yb5) has a command;
   restoring a lost one has none. Certificates are files that a daemon restart rereads;
   who issues and renews them is open.

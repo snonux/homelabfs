@@ -30,8 +30,10 @@ checks in order and the wire format.
   `Stage` and `Publish` of a subtree view are refused too, and so is a mode that is not of
   the [view's kind](CSI-views.md#read-only-views), read-only or not.
 - **What the answers say.** Refusals carry a code and a fixed reason, never
-  error text. `ClaimStatus` names the holding worker, its `s` and the number of
-  unproven stages, not the holder's view, boot ID or record store. `Status`
+  error text. `ClaimStatus` names the oldest holder, its `s` (zero after an
+  unproven end) and the number of unproven stages. For occupied shared claims
+  it adds `Readers`, the total slots retained (admin field `readers`). It
+  omits views, boots and record stores. `Status`
   also returns the view's own stage record, for a node that lost its own, and
   `ReadOnly` if the export refuses every mutation.
 - **Authority in requests.** `Stage`, `Unstage`, `Publish` and `Unpublish` carry

@@ -96,7 +96,7 @@ func (s *Store) retired(generation uint64) error {
 // claimOfRefused reads the claim and says whether it names the stage. Without alone it
 // refuses a claim that says nothing true about the other hosts.
 func (s *Store) claimOfRefused(ctx context.Context, cur Stage, alone bool) (r ClaimRecord, held bool, err error) {
-	if r, err = s.claims.get(ctx, cur.Volume); err != nil {
+	if r, err = ReadClaim(ctx, s.claims, cur.Volume); err != nil {
 		return r, false, err
 	}
 	if held, err = r.Claim.names(s.owner, cur); err != nil {
@@ -123,7 +123,7 @@ func (s *Store) releaseRefused(ctx context.Context, cur Stage, alone bool) error
 		if err != nil || !held {
 			return err
 		}
-		if err := swapClaim(ctx, s.claims, r, r.Claim.drop(cur.End)); !errors.Is(err, coord.ErrConflict) {
+		if err := swapClaim(ctx, s.claims, r, r.Claim.endStage(cur)); !errors.Is(err, coord.ErrConflict) {
 			return err
 		}
 	}

@@ -166,5 +166,6 @@ func (s *Server) claim(ctx context.Context, r ViewRequest) (any, error) {
 	if c.Volume != r.Volume {
 		return nil, errors.New("backend returned another volume's claim")
 	}
-	return ClaimResult{Worker: c.Worker, Stage: c.Stage, Unproven: len(c.Unproven)}, nil
+	worker, stage, unproven, readers := c.Summary()
+	return ClaimResult{Worker: worker, Stage: stage, Unproven: unproven, Readers: readers}, nil
 }

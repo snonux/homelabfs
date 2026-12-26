@@ -354,14 +354,14 @@ says when a claim may move; this section fixes the key and its bytes.
 
 | Suffix | Meaning | Publisher | Daemon, Controller, Operator |
 |---|---|---|---|
-| `claims/<volume-uuid>` | The worker that holds the volume RW, or blocks it | read/write | none |
+| `claims/<volume-uuid>` | Exclusive holder or shared readers | read/write | none |
 
 **Publisher** is a separate etcd identity for the host publication API, with this
 one range (`ClaimPermissions`). The three capabilities above and `Permissions`
 are unchanged. RBAC cannot limit a host to its own claims, because the key is per
 volume: every publisher identity is trusted to use this code.
 
-The value is canonical JSON, format 1, at most 64 KiB, exact re-encoding, with
+The value is canonical JSON, format 1 by default, at most 64 KiB, exact re-encoding, with
 hyphenated lowercase UUID strings. Fields in order:
 
 | Field | Meaning |
@@ -372,13 +372,20 @@ hyphenated lowercase UUID strings. Fields in order:
 | `Stage`, `View`, `Boot` | The holder's current stage; zero and empty if it has none |
 | `Unproven` | Ascending list of `Stage`, `View`, `Boot`: stages whose guest ended without proof, at most 128 |
 
-- **Compare-and-set.** Every write is one transaction that compares the key's
-  exact modification revision. A lost reply is an unknown outcome and is resolved
-  by reading the claim.
-- **Free** means a stored value with an empty `Worker`. A holder without a stage
-  but with `Unproven` entries is not free: it blocks every other worker.
-- **No expiry.** There is no lease, timestamp or takeover call. Only the holder's
-  own code writes a held claim. An unreachable holder keeps it.
+Format 2 is reserved for [shared readers](CSI-views.md#read-only-views).
+It uses the same fields with `Format` 2 and empty exclusive holder fields,
+including an empty `Unproven` list. When occupied it appends `Readers` in
+ascending stage order, up to eight entries. Each contains `Worker`, `Store`,
+`Stage`, `View`, `Boot`, `Unproven` (boolean), in order. Workers and stores
+are each unique. Stage numbers are positive and at most `Highest`.
+
+- **Compare-and-set.** Every write compares the exact modification revision.
+  Resolve a lost reply by reading the claim. Each worker changes only its own
+  slot and may advance the common generation floor.
+- **Free** means a stored value with no exclusive holder or reader entries.
+  A slot held without proof of unmount still blocks admission.
+- **No expiry.** There is no lease, timestamp or takeover call. An unreachable
+  holder keeps its slot.
 - **A missing key is not a free claim.** Staging refuses it. `ProvisionClaim`
   creates the free value once, as an [admin step](CSI-records.md#provisioning-a-claim-yb5)
   for each canary volume.

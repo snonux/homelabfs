@@ -56,7 +56,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// csiFile is the file that nfs_csi names. Every field but read_only and guest_vm is
+// csiFile is the file that nfs_csi names. Every field but read_only, shared_readers and guest_vm is
 // required.
 type csiFile struct {
 	FormatVersion int    `json:"format_version"`
@@ -64,7 +64,8 @@ type csiFile struct {
 	Worker        string `json:"worker"`
 	View          string `json:"view"`
 	// ReadOnly makes the view read-only: the front end refuses every mutation.
-	ReadOnly bool `json:"read_only,omitempty"`
+	ReadOnly      bool `json:"read_only,omitempty"`
+	SharedReaders bool `json:"shared_readers,omitempty"`
 	// Dir belongs to this daemon alone: records/, stop and the lock on it.
 	Dir string `json:"dir"`
 	// APIPort is the host API's port, on nfs_listen's address.
@@ -347,6 +348,9 @@ func (h *csiHost) openRecords(ctx context.Context, records string) (err error) {
 		return err
 	}
 	h.closers = append(h.closers, closeClaims)
+	if h.file.SharedReaders {
+		h.claims = csirecord.SharedReaders(h.claims)
+	}
 	incarnation, err := freshID()
 	if err != nil {
 		return err
@@ -443,7 +447,8 @@ type csiReady struct {
 	// Checked is the checkedDigest of what this daemon read; only with TellsNoRestart.
 	Checked string `json:"checked,omitempty"`
 	// ReadOnly says that the front end refuses every mutation.
-	ReadOnly bool `json:"read_only,omitempty"`
+	ReadOnly      bool `json:"read_only,omitempty"`
+	SharedReaders bool `json:"shared_readers,omitempty"`
 	// Views lists the primary and extra listeners only in multi-view mode.
 	Views []csiView `json:"views,omitempty"`
 }
@@ -658,7 +663,7 @@ func (d *csiServe) announce(output io.Writer) error {
 	d.logger.Info("disposable NFS front end ready under CSI publication", "listen", listen, "client", client, "volume", d.c.VolumeID, "view", d.h.file.View, "read_only", d.l.server.ReadOnly(), "csi_listen", api, "last_stop", string(d.h.stop), "guest_vm", d.h.file.GuestVM)
 	return d.tell.ready(output, csiReady{nfsReady: nfsReady{Profile: validationName, Listen: listen, Client: client, VolumeID: d.info.Volume.String(),
 		Generation: d.info.Generation.String(), LogicalBytes: d.n.budget.LogicalBytes, FailForGood: true, UnpinnedReads: d.n.unpinnedReads, Trim: d.c.Trim},
-		CSIListen: api, CSIDir: d.records, Checked: d.checked, ReadOnly: d.l.server.ReadOnly(), Views: d.h.file.readyViews()})
+		CSIListen: api, CSIDir: d.records, Checked: d.checked, ReadOnly: d.l.server.ReadOnly(), SharedReaders: d.h.file.SharedReaders, Views: d.h.file.readyViews()})
 }
 
 // wait serves until ctx ends or the listener does.
