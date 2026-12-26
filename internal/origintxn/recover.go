@@ -103,6 +103,8 @@ type RecoverInput struct {
 	// part 9 of the transactions. False, which every daemon has: such a chain is refused,
 	// ErrUnsupported. A chosen ordinary write of another origin is refused in both cases.
 	OwnWrites bool
+	// OthersWrites (stub).
+	OthersWrites bool
 }
 
 // OwnWrite is one chosen ordinary write of A's own as the recovery read it: by its choice
@@ -118,6 +120,8 @@ type OwnWrite struct {
 	// Volume and Mutation are the grant's: the redo of a COMMIT, as A's view applied it.
 	Volume   record.UUID
 	Mutation record.Mutation
+	// Origin is the launch that wrote: A's for an own write.
+	Origin record.Launch
 
 	at place
 }
@@ -323,6 +327,9 @@ func (r *Recovered) Unledgered() []record.Hash { return slices.Clone(r.unledgere
 // OwnWrites lists the chosen ordinary writes of A's own of every authority, in the order of
 // their slots. Empty unless RecoverInput.OwnWrites. No image of fsservice has them yet.
 func (r *Recovered) OwnWrites() []OwnWrite { return slices.Clone(r.own) }
+
+// OthersWrites (stub).
+func (r *Recovered) OthersWrites() []OwnWrite { return nil }
 
 // lineage is one authority's chain as the evidence shows it.
 type lineage struct {

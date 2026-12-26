@@ -55,6 +55,9 @@ func (h *TransactionHistory) OwnWrites() []origintxn.OwnWrite { return h.recover
 // origintxn.Recovered.Unledgered: the operator must hear of each.
 func (h *TransactionHistory) Unledgered() []record.Hash { return h.recovered.Unledgered() }
 
+// ErrOthersWritesRead (stub).
+var ErrOthersWritesRead = errors.New("fsservice: others' writes")
+
 // RecoverTransactions reads the closure's whole transaction history and builds
 // the images its successor serves: the first baseline with every finished
 // commit replayed in the closure's order. It decides nothing. fsapi.Unavailable
