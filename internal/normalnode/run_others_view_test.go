@@ -37,12 +37,12 @@ func namesOf(start *runStart) []string {
 	return names
 }
 
-// An answered write of C is in the view that the successor begins with, once, beside what
-// the transactions before and behind it made. (Until slice 5b such a history was refused,
-// fsservice.ErrOthersWritesRead: TestNoSuccessorBeginsOverAnothersWriteYet.)
+// Answered writes of C are in the view that the successor begins with, each once, in the one
+// order with the transaction between them. (Until slice 5b such a history was refused,
+// fsservice.ErrOthersWritesRead.)
 func TestTheSuccessorsViewHasAnAnsweredWriteOfAnotherOrigin(t *testing.T) {
 	w := newPowerWorld(t, 580, vfs.Lose)
-	if !w.begin() || !w.work(1) {
+	if !w.begin() {
 		t.Fatal("dark")
 	}
 	if _, effect := w.toldC(w.asksOfC("three")); !effect {
@@ -51,27 +51,38 @@ func TestTheSuccessorsViewHasAnAnsweredWriteOfAnotherOrigin(t *testing.T) {
 	if !w.work(1) {
 		t.Fatal("no transaction behind C's write")
 	}
+	if _, effect := w.toldC(w.asksOfC("four")); !effect {
+		t.Fatal("C's client was not answered for its second write")
+	}
 	w.cut(true)
-	without, err := w.recoverOwn()
-	if err == nil {
-		t.Fatalf("without the reading a successor begins over C's write: %v", namesOf(without))
+	if without, err := w.recoverOwn(); err == nil {
+		t.Fatalf("without the reading a successor begins over C's writes: %v", namesOf(without))
 	}
 	start, err := w.recoverOthers()
 	if err != nil {
 		t.Fatalf("the successor: %v", err)
 	}
 	names := namesOf(start)
-	if n := len(slices.DeleteFunc(slices.Clone(names), func(s string) bool { return s != "three" })); n != 1 {
-		t.Fatalf("the view has C's write %d times: %v", n, names)
+	for _, name := range []string{"three", "four"} {
+		if n := len(slices.DeleteFunc(slices.Clone(names), func(s string) bool { return s != name })); n != 1 {
+			t.Fatalf("the view has C's write %q %d times: %v", name, n, names)
+		}
 	}
-	// In the one order: C's write stands between the transactions, as it was granted.
+	// In the one order: the transaction stands between C's writes, as they were granted.
 	r, err := origintxn.Recover(w.othersInput(true))
 	if err != nil {
 		t.Fatal(err)
 	}
 	effects := r.Effects()
-	at := slices.IndexFunc(effects, func(e origintxn.Effect) bool { return e.Transaction == nil })
-	if at <= 0 || at == len(effects)-1 || len(effects) != len(names) {
-		t.Fatalf("C's write is at %d of %d effects, and the view has %v", at, len(effects), names)
+	if len(effects) != 3 || effects[0].Other == nil || effects[1].Transaction == nil || effects[2].Other == nil {
+		t.Fatalf("the effects are %+v, and the view has %v", effects, names)
+	}
+	for _, e := range []origintxn.Effect{effects[0], effects[2]} {
+		if e.Other.Origin != w.nodes[roleC].launch || !e.Other.Commit {
+			t.Fatalf("an effect of C: %+v", e.Other)
+		}
+	}
+	if effects[0].Other.Serial >= effects[2].Other.Serial {
+		t.Fatalf("C's writes are at serials %d and %d", effects[0].Other.Serial, effects[2].Other.Serial)
 	}
 }

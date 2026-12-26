@@ -151,15 +151,18 @@ func (p place) before(q place) bool {
 	return p.chain < q.chain || p.chain == q.chain && p.serial < q.serial
 }
 
-// Effect is one change of the successor's starting view: a terminal COMMITTED transaction
-// or a chosen COMMIT of an own write of A. Exactly one of the two is set.
+// Effect is one change of the successor's starting view: a terminal COMMITTED transaction,
+// a chosen COMMIT of an own write of A, or a chosen COMMIT of an ordinary write of another
+// origin (part 10 of the transactions, item 3). Exactly one of the three is set.
 type Effect struct {
 	Transaction *RecoveredTransaction
 	Own         *OwnWrite
+	Other       *OwnWrite
 }
 
-// Effects lists what Visible and the COMMITs of OwnWrites have, in the one order of the
-// closure. A run holds the closure until it ends, so a transaction stands as a whole where
+// Effects lists what Visible and the COMMITs of OwnWrites and OthersWrites have, in the one
+// order of the closure: a write of another origin joins by its place, with nothing else
+// changed. A run holds the closure until it ends, so a transaction stands as a whole where
 // its result does. Applied in this order over the first baseline they are the successor's
 // starting view.
 func (r *Recovered) Effects() []Effect {
@@ -174,6 +177,11 @@ func (r *Recovered) Effects() []Effect {
 	for _, w := range r.OwnWrites() {
 		if w.Commit {
 			all = append(all, placed{Effect{Own: &w}, w.at})
+		}
+	}
+	for _, w := range r.OthersWrites() {
+		if w.Commit {
+			all = append(all, placed{Effect{Other: &w}, w.at})
 		}
 	}
 	slices.SortStableFunc(all, func(a, b placed) int {
@@ -364,8 +372,7 @@ func (r *Recovered) OwnWrites() []OwnWrite { return slices.Clone(r.own) }
 
 // OthersWrites lists the chosen ordinary writes of the other origins of every authority,
 // in the order of their slots, each with its Origin. Empty unless RecoverInput.OthersWrites.
-// They are not among Effects: no image has them, and who builds a history over them must
-// refuse it (fsservice.ErrOthersWritesRead) until slice 5b.
+// The COMMITs among them are in Effects, each at its place (slice 5b).
 func (r *Recovered) OthersWrites() []OwnWrite { return slices.Clone(r.others) }
 
 // lineage is one authority's chain as the evidence shows it.
