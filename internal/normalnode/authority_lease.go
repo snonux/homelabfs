@@ -26,6 +26,7 @@ type authorityLease struct {
 }
 
 type authorityHold struct {
+	ctx    context.Context
 	cancel context.CancelCauseFunc
 	ended  chan struct{}
 }
@@ -49,7 +50,7 @@ func (l *authorityLease) take(ctx context.Context) (held context.Context, releas
 		return nil, nil, errAuthorityLeased
 	}
 	held, cancel := context.WithCancelCause(ctx)
-	h := &authorityHold{cancel: cancel, ended: make(chan struct{})}
+	h := &authorityHold{ctx: held, cancel: cancel, ended: make(chan struct{})}
 	l.holder = h
 	return held, sync.OnceFunc(func() {
 		l.mu.Lock()
@@ -58,6 +59,14 @@ func (l *authorityLease) take(ctx context.Context) (held context.Context, releas
 		cancel(nil)
 		close(h.ended)
 	}), nil
+}
+
+// owns checks the exact context returned by take. A simultaneous holder
+// of the lease does not protect another caller's inventory.
+func (l *authorityLease) owns(ctx context.Context) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.holder != nil && l.holder.ctx == ctx && ctx.Err() == nil
 }
 
 // taken reports whether a pass or a capture holds the lease.

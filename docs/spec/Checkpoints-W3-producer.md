@@ -395,7 +395,7 @@ Task 9b5, 2026-12-23. A barrier needs, at the closed and drained gate
 | Refusal | Lifted by |
 | --- | --- |
 | `barrier-conflict`: "this daemon has no checkpoint producer to capture the closure with" (`snapshotServe.config`), before any effect | the producer's wiring ("Not done" 2), after the next rows |
-| "the inventory has no stream of admitted node …" or "the durable copy of origin … ends at …": A holds no copies | `all_origin_retention` (gb5) has rolling journals, delivery and copies. The inventory and the promise still have to be connected |
+| "the inventory has no stream of admitted node …" or "the durable copy of origin … ends at …" | `all_origin_retention` (gb5) has rolling journals, delivery and copies. No daemon selects the producer's `FromCatchUp` option below. |
 | "nothing is published, so there is no cut to capture". No REQUEST is planned (G-09), and `baselineOnlyTrust` refuses every phase but the baseline. `all_origin_client_io` lifts both for CREATE, WRITE and reads, but only over an empty baseline, and it excludes the barrier (`all_origin_snapshot_holder`) | a trust delegate over a real committed store (RC21/W1; `9d5` 6e with `ad5`), and an end of that exclusion |
 | No code refuses this one: a trim would take the barrier's records out of A's stream (13) | gb5 pins them (`ownEvidencePins`) |
 
@@ -419,8 +419,8 @@ handle in A's view, which nothing outside `normalnode` can get today.
 its origin gated until the next install, when a `DURABLE` overtook its DATA or
 the first live message overtook READY ([Transport](Transport.md), "Ordering").
 
-**Wiring this for real** needs, in this order: the inventory from gb5's
-copies and the promise; 7, 10, 12, 14, 15 and 16; G-09 and RC21; then a key.
+**FromCatchUp** (code only) uses the single-volume sequencer's shared copies and earlier journals under the capture lease. Unknown history, refused or lost copies and any promise without its frame stop capture. No clients or trim.
+**Wiring this for real** needs the promise frame after transition, 7, 10, 12, 14 and 16, G-09 and RC21, then a key.
 
 ## Default path
 
