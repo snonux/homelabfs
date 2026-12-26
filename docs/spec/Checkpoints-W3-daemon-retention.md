@@ -577,12 +577,13 @@ busy machine). The loan stays as large as it was.
 2. Done, except for the lease holder (task gb5): the `replication-serve`
    [wiring](Checkpoints-W3-daemon-wiring.md), with what must come before a lease
    holder and its limits.
-3. Resync: task 4m5 drives `AdvanceResync` and writes the `ReplicaPolicy`
-   chain only with `RoleConfig.runs` and an explicit capacity policy for the
-   installed authority on both nodes. Only tests supply these. Floors of that
-   chain are not wired. A 4 MiB chunk does not fit the daemon's 1 MiB message
-   limit, so a send on that path fails closed.
-4. `fsservice` bootstrap from an installed baseline plus suffix.
+3. Only tests enable `RoleConfig.runs` with capacity policies on both sides
+   for resync and `ReplicaPolicy`. Floors remain unwired. The daemon's 1 MiB
+   message limit still blocks 4 MiB chunks.
+4. `receiver.RestoreInstalled` checks the adopted ROOT, original policy,
+   closure and claims for a private view. The caller must hold the lifetime
+   and closure gates and prove policy currency. Suffix replay and `fsservice`
+   bootstrap remain unwired. No release follows from a restored view.
 5. A replica floor in the v1 local trim (`internal/fsservice/trim.go`).
 6. Retiring superseded stages, old reclaim intents and spool files: done
    ([W3 cleanup](Checkpoints-W3-cleanup.md)), but nothing in the daemon calls

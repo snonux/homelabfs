@@ -53,8 +53,12 @@ func TestRestoreInstalledReplica(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	want, ok, err := f.r.InstalledCheckpoint(ctx)
+	if !ok || err != nil {
+		t.Fatal(ok, err)
+	}
 	d, err := record.ClosureCheckpointDigest(m)
-	if end := s.Frontiers().Visible; err != nil || d != f.rs.Holders[0].Checkpoint() || end == nil || *end != m.Cut || len(s.Claims()) != 0 {
+	if end := s.Frontiers().Visible; err != nil || d != want || end == nil || *end != m.Cut || len(s.Claims()) != 0 {
 		t.Fatalf("restored another checkpoint or kept retired claims: %v", err)
 	}
 	if !reflect.DeepEqual(before, diskFiles(t, f.own)) {
