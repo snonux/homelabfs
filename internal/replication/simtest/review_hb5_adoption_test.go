@@ -36,6 +36,7 @@ func (d *adoptionDisk) Mkdir(ctx context.Context, name string, mode fs.FileMode)
 }
 
 func TestReviewAdoptRetriesOnlyUnfinishedCopies(t *testing.T) {
+	t.Parallel()
 	f := newResyncFixture(t, 7832, vfs.Keep)
 	p := f.behind()
 	f.write(NodeE, "extra")

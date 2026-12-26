@@ -29,6 +29,7 @@ func (d *readbackDisk) Open(ctx context.Context, name string, flag int, mode fs.
 }
 
 func TestReviewReadbackRetryRestoresCopies(t *testing.T) {
+	t.Parallel()
 	f := newResyncFixture(t, 7830, vfs.Keep)
 	p := f.behind()
 	_, good := f.holders(p, -1)
@@ -60,6 +61,7 @@ func TestReviewReadbackRetryRestoresCopies(t *testing.T) {
 // A caller with the checkpoint already in hand sends precisely its suffix.
 // No status or installed checkpoint query intervenes between attempts.
 func TestReviewReadbackRetryTakesSuffix(t *testing.T) {
+	t.Parallel()
 	f := newResyncFixture(t, 7831, vfs.Keep)
 	p := f.behind()
 	_, good := f.holders(p, -1)
