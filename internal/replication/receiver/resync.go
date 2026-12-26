@@ -687,7 +687,7 @@ func verifyWhole(ctx context.Context, b segment.Backend, name string, a record.A
 	}
 	defer func() { retErr = errors.Join(retErr, f.Close()) }()
 	h := sha256.New()
-	buf := make([]byte, stagePiece)
+	buf := make([]byte, max(1, min(a.Length, stagePiece)))
 	var off int64
 	for {
 		n, err := f.ReadAt(ctx, buf, off)
@@ -696,11 +696,14 @@ func verifyWhole(ctx context.Context, b segment.Backend, name string, a record.A
 		}
 		h.Write(buf[:n])
 		off += int64(n)
-		if errors.Is(err, io.EOF) || (err == nil && n == 0) {
+		if err == io.EOF {
 			break
 		}
 		if err != nil {
 			return err
+		}
+		if n == 0 {
+			return io.ErrNoProgress
 		}
 	}
 	if uint64(off) != a.Length || !bytes.Equal(h.Sum(nil), a.SHA256[:]) {

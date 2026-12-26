@@ -224,10 +224,10 @@ path does not need it. An older A ends the session when its budget is full, whic
 ## The archive and its limit
 
 Trimmed frames live on only in the archive. Both producers check the limit and `replication-lag` reports it.
-**No daemon writes an archive yet**, and nothing is trimmed. The disabled replica driver checks the receiving
-disk before INTENT for staged chunks, tables, assembled files and control records. It checks again before each
-missing file and before changing any copy. This counts logical bytes. File system overhead, concurrent growth
-and journal anchors still need room. A refusal keeps the partial stage for retry and the journal pinned.
+**No daemon writes an archive yet.** The disabled replica driver checks free space before INTENT for
+chunks, tables, assembled files and controls. It rechecks before writing a missing file or changing copies.
+Overhead, growth and anchors need extra room. A refusal keeps the partial stage and pin. Reading ROOT checks
+the size and hash of every assembled file again. This proves local bytes only. Trims stay off.
 
 **What goes in, and when.** Every sealed instance of every stream in A's inventory, before each capture, with
 admission open ([format](Checkpoints-W3-producer.md#archive-artifact)). Never the open instance. It is a copy:
