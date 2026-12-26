@@ -174,12 +174,13 @@ type Book struct {
 func Open(ctx context.Context, fsys vfs.FS, name string, self record.Launch, cluster, volume record.UUID) (*Book, error) {
 	// The entries' own positions mean nothing; the stream only names the file.
 	stream := record.OriginStream{Cluster: cluster, Volume: volume, Generation: volume, Configuration: volume, Epoch: 1, Origin: self.Node, Journal: volume}
-	log, err := barrier.OpenLog(ctx, fsys, name, stream)
+	log, err := barrier.OpenLogKeepingTail(ctx, fsys, name, stream)
 	if err != nil {
 		return nil, err
 	}
 	b := &Book{self: self, cluster: cluster, volume: volume, log: log, at: map[position]record.NormalRef{}, final: map[record.NormalRef]any{},
 		filled: map[place]bool{}, known: map[[32]byte]bool{}, decided: map[placeEpoch][]byte{}, last: map[place]latest{}, letGo: map[record.Hash]bool{}, lacks: map[record.Hash]bool{}}
+	b.pins.fs, b.pins.file = fsys, name+".pin-doubt"
 	for _, e := range log.Entries() {
 		if err := b.replay(e); err != nil {
 			return nil, errors.Join(fmt.Errorf("snapshot book: entry %d: %w", e.Ref.Sequence, err), log.Close())
@@ -229,6 +230,9 @@ func (b *Book) Close() error {
 // records were let go. One that the book lacks then is no error yet: B may have it
 // (Entries). A note that lacks records is mended (mendNote), and NoteFault tells.
 func (b *Book) Scan(ctx context.Context, backend segment.Backend, skip record.UUID) error {
+	if err := b.finishBookReplay(ctx); err != nil {
+		return err
+	}
 	if err := b.scanLetGo(ctx, backend); err != nil {
 		return err
 	}
@@ -255,8 +259,7 @@ func (b *Book) Scan(ctx context.Context, backend segment.Backend, skip record.UU
 			return fmt.Errorf("snapshot book: scan journal %s: %w", s.Journal, err)
 		}
 	}
-	b.mendNote(ctx, streamed, skip)
-	return nil
+	return b.mendNote(ctx, streamed, skip)
 }
 
 // put makes i durable and remembers that want items exist. It does nothing
