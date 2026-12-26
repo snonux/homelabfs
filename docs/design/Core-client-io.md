@@ -539,7 +539,7 @@ Fixes come first and slice 6 precedes 5. Slices 1 (CREATE, WRITE and reads by ob
 |---|---|---|
 | 2b | READDIR with kind and revision, built (`client_readdir_test.go`; UNLINK, RMDIR, RENAME `client_names_test.go`) | every entry; a directory over one page |
 | 3 | O is A: loopback and the memory role on B | the same tests on A; B away |
-| 4 | BARRIER on the carrier: `Sync` | fsync covers other origins' writes; a gated origin fails it |
+| 4 | [Remote Sync](../spec/Replication-protocol/02-reads-and-daemon-wiring.md#remote-sync-9d5), test option only | covers other origins' writes, requires A's attestation |
 | 6 | 6c to 6e above: a committed store instead of the empty baseline; retirement; restart (6e with `ad5`) | acknowledged data is served after a restart |
 | 5 | Handles and references for the NFS front end; its domain closes before the authority goes | `nfs-serve` on loopback with a kernel client |
 | 7 | FUSE with the positive view barrier (G-08) | two mounts, no stale read |
@@ -568,7 +568,7 @@ Fixes come first and slice 6 precedes 5. Slices 1 (CREATE, WRITE and reads by ob
    after `HolderWait` from its first look at the same ungranted head, A drops any
    unwritten candidate, answers that write BUSY and those behind it UNAVAILABLE.
    A grant starts a separate holder wait. Runs keep their own rule. No daemon opts in.
-9. Slices 3, 4, 5 and 7.
+9. Slices 3, 5 and 7. Slice 4 needs barrier retirement, recovery and front-end drain.
 
 Without 6c5 the view retires nothing. Each authority takes at most 63 mutations, 64 KiB per volume and 16 KiB per write before `NoSpace`. After publishing, A exits with `Busy` because its view still holds claims.
 

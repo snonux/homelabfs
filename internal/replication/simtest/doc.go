@@ -31,9 +31,8 @@
 //   - every normal-path message is checked by the sender's (against the
 //     lifetime the frame addresses) and the receiver's normal-role
 //     authz.Authorizer (R03) as a transport frame on a READY session before
-//     its handler runs. REQUEST (G-09) and the barrier messages (no wire
-//     schema, no R01 rule; the authorizer refuses a NormalBarrier record as
-//     live DATA) travel unchecked; a barrier's DURABLE is checked.
+//     its handler runs. REQUEST (G-09) travels unchecked. Barrier calls
+//     select the remote client protocol for their participants.
 //
 // Glue the harness supplies, because no wire schema or runtime exists yet:
 //

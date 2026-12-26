@@ -68,6 +68,9 @@ func (s *slotHold) noteSeen(h sequencer.Holder, open bool, now time.Time) {
 func (c *closure) checkHolder(clock func() time.Time, limit time.Duration) error {
 	err := c.sequence(context.Background(), func(ctx context.Context) error {
 		now := clock()
+		if err := c.checkSyncHolder(ctx, now, limit); err != nil {
+			return err
+		}
 		h, open := c.noteHolder()
 		c.hold.noteSeen(h, open, now)
 		switch {
@@ -126,6 +129,9 @@ func (c *closure) refuseBehind(ctx context.Context, q sequencer.Request) (sequen
 	}
 	if errors.Is(c.view.AskLedger(q.Wire.Operation), fsapi.Stale) {
 		return c.deny(ctx, q, fsapi.Stale)
+	}
+	if c.syncRoute != nil && c.syncRoute.late {
+		return c.unavailable(ctx, q)
 	}
 	late := c.hold.late.Load()
 	if h, open := c.machine.Holder(); late == nil || !open || h != *late {

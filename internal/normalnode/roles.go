@@ -81,6 +81,7 @@ type RoleConfig struct {
 	// boundRoomWait lets the client path answer writes waiting for space in A's journal.
 	boundRoomWait  bool
 	isolateRetries bool // ClientOptions.IsolateDispatchRetries
+	barriers       bool // ClientOptions.Barriers
 	// room is the write floor of the client path, or nil.
 	room *diskRoom
 	// holds lets A's memory role release published slots (client_release.go); only

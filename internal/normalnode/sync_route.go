@@ -1,0 +1,187 @@
+package normalnode
+
+import (
+	"context"
+	"slices"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/replication/memory"
+	"git.buetow.org/homelabfs/internal/replication/origin"
+	"git.buetow.org/homelabfs/internal/replication/sequencer"
+	"git.buetow.org/homelabfs/internal/transport"
+)
+
+type syncPeer struct{ *SessionCarrier }
+
+func (s syncPeer) Barrier(ctx context.Context, to record.Launch, q origin.BarrierRequest) error {
+	return s.controlTo(ctx, to, record.BarrierRequest{Operation: q.Operation, Origin: q.Origin, Scope: uint8(q.Scope)})
+}
+
+// A accepts one remote barrier at a time. The machine orders it with grants.
+// The frame and DURABLE may arrive in either order. Both must be from the
+// session that submitted the barrier. A failed send never releases its cut.
+type syncRoute struct {
+	sequencer.Network
+	link    *SessionCarrier
+	count   int
+	header  record.ControlHeader
+	request record.BarrierRequest
+	issued  bool
+	since   time.Time
+	late    bool
+	frame   []byte
+	durable *record.Durable
+}
+
+func (s *syncRoute) send(ctx context.Context, to record.Launch, p any) error {
+	l, err := s.link.link(to)
+	if err != nil || l.header != reversed(s.header) {
+		return ErrNotReady
+	}
+	raw, err := record.EncodeControl(record.NormalControl{Header: l.header, Payload: p})
+	if err != nil {
+		return err
+	}
+	return s.link.sendOrEnd(ctx, l, transport.NormalControl, transport.Live, raw)
+}
+
+func (s *syncRoute) Barrier(ctx context.Context, to record.Launch, id record.UUID, body record.NormalBarrier) error {
+	if id != s.request.Operation || body.Origin != s.request.Origin {
+		return fsapi.Stale
+	}
+	s.issued = true
+	return s.send(ctx, to, record.BarrierCut{Operation: id, Body: body})
+}
+
+func (s *syncRoute) BarrierDone(ctx context.Context, to record.Launch, d sequencer.BarrierDone) error {
+	if d.Operation != s.request.Operation {
+		return fsapi.Stale
+	}
+	reply := record.BarrierDone{Operation: d.Operation, Code: uint16(d.Code)}
+	if !d.Empty && d.Code == fsapi.OK {
+		reply.Barrier = &d.Barrier
+	}
+	if err := s.send(ctx, to, reply); err != nil {
+		return err
+	}
+	s.clear()
+	return nil
+}
+
+func (s *syncRoute) clear() {
+	*s = syncRoute{Network: s.Network, link: s.link, count: s.count}
+}
+
+// A queued sync may be cancelled when its origin leaves. Once dispatched,
+// never take back its cut, even after losing its session. Bound how long
+// other callers have to wait behind it, as for a granted write.
+func (c *closure) checkSyncHolder(ctx context.Context, now time.Time, limit time.Duration) error {
+	s := c.syncRoute
+	if s == nil || !s.request.Operation.Valid() {
+		return nil
+	}
+	if s.since.IsZero() {
+		s.since = now
+	}
+	if now.Sub(s.since) >= limit {
+		s.late = true
+		return c.machine.DenyQueued(ctx, fsapi.Unavailable)
+	}
+	return nil
+}
+
+func (r *Replication) submitBarrier(ctx context.Context, h record.ControlHeader, q record.BarrierRequest) error {
+	c, err := r.admitClosure(h)
+	if err != nil {
+		return err
+	}
+	if c.syncRoute == nil || h.Sender.Node != q.Origin.Origin {
+		return fsapi.Unsupported
+	}
+	wait := r.FirstWriteWait() != nil
+	err = c.sequence(ctx, func(ctx context.Context) error {
+		s := c.syncRoute
+		if wait || s.request.Operation.Valid() || s.count >= maxClientBarriers {
+			return s.link.Control(ctx, h.Sender, record.NormalControl{Header: reversed(h), Payload: record.BarrierDone{Operation: q.Operation, Code: uint16(fsapi.Busy)}})
+		}
+		req := sequencer.BarrierRequest{Operation: q.Operation, Origin: q.Origin, Launch: h.Sender, Scope: sequencer.BarrierScope(q.Scope)}
+		if err := c.machine.SubmitBarrier(req); err != nil {
+			return err
+		}
+		s.count++
+		s.header, s.request = h, q
+		_, err := c.pump(ctx, q.Operation)
+		return err
+	})
+	if _, gone := r.sessionHeader(h.Session); gone != nil {
+		c.withdraw(h.Session)
+	}
+	return err
+}
+
+func (r *Replication) answerBarrier(ctx context.Context, msg record.NormalControl) error {
+	o, err := r.admitOrigin(msg.Header)
+	if err != nil {
+		return err
+	}
+	a, hash, err := r.clientAuthority()
+	if err != nil || !r.roles.cfg.barriers || a.Sequencer != msg.Header.Sender || hash != msg.Header.Authority {
+		return fsapi.Unsupported
+	}
+	switch b := msg.Payload.(type) {
+	case record.BarrierCut:
+		return o.HandleBarrier(ctx, b.Operation, b.Body)
+	case record.BarrierDone:
+		return o.HandleBarrierDone(ctx, b.Operation, b.Barrier, fsapi.Errno(b.Code))
+	}
+	return fsapi.Invalid
+}
+
+func (c *closure) barrierData(ctx context.Context, h record.ControlHeader, ref record.NormalRef, raw []byte) error {
+	return c.sequence(ctx, func(ctx context.Context) error {
+		s := c.syncRoute
+		if s == nil || !s.issued || s.header != h || ref.Creator != h.Sender || ref.Stream != s.request.Origin || s.frame != nil {
+			return fsapi.Stale
+		}
+		if err := c.machine.CheckBarrierFrame(s.request.Operation, raw); err != nil {
+			return err
+		}
+		s.frame = slices.Clone(raw)
+		return c.finishBarrier(ctx)
+	})
+}
+
+func (c *closure) barrierDurable(ctx context.Context, h record.ControlHeader, d record.Durable) error {
+	return c.sequence(ctx, func(ctx context.Context) error {
+		s := c.syncRoute
+		if s == nil || !s.issued || s.header != h || d.Stream != s.request.Origin || s.durable != nil {
+			return fsapi.Stale
+		}
+		s.durable = &d
+		return c.finishBarrier(ctx)
+	})
+}
+
+func (c *closure) finishBarrier(ctx context.Context) error {
+	s := c.syncRoute
+	if s.frame == nil || s.durable == nil {
+		return nil
+	}
+	ref, err := record.NormalReference(s.frame)
+	if err != nil || ref != s.durable.Last || s.durable.Through != ref.Sequence {
+		return fsapi.Stale
+	}
+	receipt, err := c.recipient.RetainBarrier(memory.BarrierRetain{Barrier: s.frame, Durable: *s.durable})
+	if err != nil {
+		return err
+	}
+	proof := sequencer.BarrierProof{Operation: s.request.Operation, Frame: s.frame, Durable: *s.durable,
+		Retained: sequencer.Retained{Barrier: receipt.Barrier, Recipient: receipt.Recipient, DurableThrough: receipt.DurableThrough}}
+	if err := c.machine.CompleteBarrier(ctx, proof); err != nil {
+		return err
+	}
+	_, err = c.pump(ctx, record.UUID{})
+	return err
+}

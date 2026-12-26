@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/replication/authz"
 	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/sim"
@@ -107,8 +108,7 @@ func TestTraceBarrierAfterOutsideWrite(t *testing.T) {
 }
 
 // requireBarrierFrame checks the barrier frame is durable in n's stream and
-// held by M=A, and pins that no R01 rule admits it as live DATA (the reason
-// the bus carries it unchecked).
+// held by M=A, and admitted as live DATA only with explicit opt-in.
 func requireBarrierFrame(t *testing.T, w *World, n Node, ref record.NormalRef) {
 	t.Helper()
 	frames := w.O[n].Frames()
@@ -125,8 +125,45 @@ func requireBarrierFrame(t *testing.T, w *World, n Node, ref record.NormalRef) {
 	src, dst := w.Launch(n), w.Launch(NodeA)
 	f := transport.Frame{Kind: transport.Data, Class: transport.Live, Session: w.Session(n, NodeA), Source: src.Node, SourceIncarnation: src.Incarnation,
 		Destination: dst.Node, DestinationIncarnation: dst.Incarnation, Body: raw}
-	if err := w.machines[NodeA].auth.Check(w.machines[n].identity(), f, transport.Incoming); err == nil {
-		t.Fatal("authz now admits a barrier frame: route it through the checked path")
+	if err := w.machines[NodeA].auth.Check(w.machines[n].identity(), f, transport.Incoming); err != nil {
+		t.Fatal(err)
+	}
+	requireDefaultBarrierRefusal(t, w, n, f)
+}
+
+func requireDefaultBarrierRefusal(t *testing.T, w *World, n Node, f transport.Frame) {
+	t.Helper()
+	dst, src := w.Launch(NodeA), w.Launch(n)
+	a, err := authz.New(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Install(w.Authority); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ExpectIncarnation(src); err != nil {
+		t.Fatal(err)
+	}
+	descriptor, err := w.machines[n].auth.Advertise()
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := w.machines[n].identity()
+	if err := a.Negotiate(peer, f.Session, descriptor); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Declare(f.Session, a.Permitted(dst), a.Permitted(src)); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.MarkReady(f.Session); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Check(peer, f, transport.Incoming); err == nil {
+		t.Fatal("default authorizer admitted a barrier frame")
+	}
+	a.AdmitClientBarriers()
+	if err := a.Check(peer, f, transport.Incoming); err != nil {
+		t.Fatal(err)
 	}
 }
 

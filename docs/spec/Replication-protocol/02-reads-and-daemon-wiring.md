@@ -63,6 +63,35 @@ O_DSYNC, fsync/fdatasync and directory fsync use [Durability](../Durability.md);
 second durable copy or implicit cross-file transaction is added. Requests not
 yet submitted by a buffered guest require the verified frontend drain contract.
 
+### Remote Sync (9d5)
+
+Only tests set `ClientOptions.Barriers`, on all nodes of one fresh install.
+It is refused with runs, checkpoints or retirement. There is no daemon key.
+O must differ from A. The client queues Sync behind its local mutations and
+checks the object and durability scope with GETATTR at A. It takes no handle.
+File, data and directory scopes all ask for the whole closure's cut.
+
+The [control messages](../Normal-format/02-control-async-release-transition.md)
+require a ready session from O to A, with A also the memory recipient.
+A queues one barrier at a time with the grants. While the cut is held,
+O syncs its own kind 8 frame. A checks its bytes against the captured cut,
+matches its DURABLE in either arrival order and retains the frame before DONE.
+Only the origin's matching successful DONE completes Sync. An empty cut needs
+no frame in the sequencer. Before the first publication GETATTR cannot
+name a cut, so even Sync on the root fails with UNAVAILABLE. A failure to
+send the cut ends only that origin’s session. The previous publisher still
+gets its answer. GETATTR and Sync share the read deadline. A lost session or
+timeout without confirmation is a failure, even if the frame reached disk.
+
+A lost session withdraws a queued barrier. A dispatched cut stays held if
+its proof or reply cannot be delivered. After the holder wait, A refuses
+queued and later writes with UNAVAILABLE. Neither time nor a reconnect
+releases the cut. Each client allows 32 submissions and A accepts at most
+32 per install because the evidence is retained. A second concurrent Sync
+or a full allowance gets BUSY. There is no recovery for a stuck cut, no
+O = A path and no mounted frontend. `TestClientSyncOverSockets` verifies
+the caller's journal against another daemon's write after a normal stop.
+
 ### All-origin adapter (R10 part 2)
 
 `internal/replication/allorigin` is the first fsservice all-origin adapter. It
@@ -269,8 +298,8 @@ default": fail closed, smallest scope, feature deferred):
   refuses, which stays unanswered and keeps the session; a REQUEST is
   refused without a `Planner` (G-09); a message to the local launch is
   refused (an O = A loopback is no transport session); RequestReply and
-  ReadReply go to `Observe` (nil drops them); CANCEL and barriers close the
-  session (not routed; CANCEL is with `all_origin_client_io`); the inbox holds 1024 messages, and a full inbox
+  ReadReply go to `Observe` (nil drops them). CANCEL needs `all_origin_client_io`
+  and barriers need the test option above. The inbox holds 1024 messages, and a full inbox
   refuses the envelope (`BUSY`) and closes its session. A three-node test
   (4 seeds) carries every message of C's create to publication and C's read
   through the carrier. `daemoncli` constructed no carrier until task 435.
@@ -378,7 +407,7 @@ Not in this slice: a real committed store and trust delegate (the serve
 path runs on an empty baseline and refuses every phase but `Baseline`), a
 keepalive for idle normal sessions (reconnect only), reconciliation of
 incarnations and of the peer's unresolved grants and retained acceptances,
-BARRIER routing in the node (CANCEL is routed only with
+BARRIER routing by default ([remote Sync](#remote-sync-9d5) is a test option, CANCEL is routed only with
 `all_origin_client_io`), an O = A loopback, replacing an
 installed authority (R17/R19), G-13 option (b), the G-09 request mapping
 (in part there with `all_origin_client_io`, see G-09 above),

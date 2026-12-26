@@ -26,9 +26,9 @@ const (
 	VolumeSync                            // conservative volume barrier
 )
 
-// BarrierRequest is one BARRIER submission O -> A. Its wire schema is not
-// specified yet (Replication-protocol.md, "Out of scope here"), so the caller
-// decodes and authenticates it. Operation shares the identity space of
+// BarrierRequest is one BARRIER submission O -> A. The carrier decodes
+// record.BarrierRequest and authenticates its sender as Launch.
+// Operation shares the identity space of
 // mutating requests.
 type BarrierRequest struct {
 	Operation record.UUID
@@ -224,6 +224,17 @@ func (m *Machine) CompleteBarrier(ctx context.Context, p BarrierProof) error {
 	m.cover([]record.SourceCoverage{{Stream: d.Stream, Holder: b.request.Launch, Through: d.Through, Last: d.Last}})
 	b.done = &BarrierDone{Operation: p.Operation, Barrier: ref, Cuts: slices.Clone(b.body.Cuts)}
 	return m.announceBarrier(ctx)
+}
+
+// CheckBarrierFrame verifies the outstanding cut before M retains bytes.
+// CompleteBarrier checks again with the durable assertion and M's receipt.
+func (m *Machine) CheckBarrierFrame(operation record.UUID, raw []byte) error {
+	b := m.barrier
+	if b == nil || !b.captured || b.done != nil || b.request.Operation != operation {
+		return reject(fsapi.Stale, "no such captured barrier")
+	}
+	_, err := m.checkBarrierFrame(b, raw)
+	return err
 }
 
 // checkBarrierFrame requires raw to be the captured body as written by O.

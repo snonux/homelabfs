@@ -109,6 +109,12 @@ func (r *Replication) Data(ctx context.Context, header record.ControlHeader, fra
 		return err // of A's own write, for B's ordinary memory role (run_partner_writes.go)
 	}
 	switch ref.Kind {
+	case record.NormalBarrierKind:
+		cl, err := r.admitClosure(header)
+		if err != nil {
+			return err
+		}
+		return cl.barrierData(ctx, header, ref, frame)
 	case record.NormalGrantKind, record.NormalAcceptanceKind, record.NormalSelectionKind:
 		o, err := r.admitOrigin(header)
 		if err != nil {
@@ -142,10 +148,14 @@ func toOrigin(ctx context.Context, o *origin.Origin, kind uint16, frame []byte) 
 
 // Control is one control body on a READY session: DURABLE goes to A's
 // closure, PUBLISHED to this node's origin, and with the client path CANCEL and
-// its reply go the same two ways. REQUEST takes Request; every other body
-// (barriers) is not routed yet and is refused.
+// its reply go the same two ways. REQUEST takes Request. Remote barriers
+// require ClientOptions.Barriers on both sides.
 func (r *Replication) Control(ctx context.Context, c record.NormalControl) error {
 	switch body := c.Payload.(type) {
+	case record.BarrierRequest:
+		return r.submitBarrier(ctx, c.Header, body)
+	case record.BarrierCut, record.BarrierDone:
+		return r.answerBarrier(ctx, c)
 	case record.Cancel:
 		if cl, err := r.admitClosure(c.Header); err != nil {
 			return err
@@ -344,6 +354,8 @@ func (c *closure) durable(ctx context.Context, header record.ControlHeader, d re
 		return fmt.Errorf("normalnode: DURABLE names a frame that is not from its sender: %w", fsapi.Invalid)
 	}
 	switch d.Last.Kind {
+	case record.NormalBarrierKind:
+		return c.barrierDurable(ctx, header, d)
 	case record.NormalFragmentKind, record.NormalChoiceKind, record.NormalResultKind:
 	default:
 		return fmt.Errorf("normalnode: DURABLE for kind %d is not routed: %w", d.Last.Kind, fsapi.Unsupported)

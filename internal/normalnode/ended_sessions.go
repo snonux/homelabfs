@@ -49,6 +49,9 @@ func (r *Replication) noteEndedLocked(id fsapi.UUID) {
 func (c *closure) withdrawEnded() {
 	for _, id := range c.ended.take() {
 		_ = c.machine.Withdraw(id)
+		if s := c.syncRoute; s != nil && s.header.Session == id && c.machine.CancelBarrier(s.request.Origin, s.request.Operation) {
+			s.clear()
+		}
 	}
 }
 

@@ -5,8 +5,9 @@ package normalnode
 //
 // A mutation becomes a REQUEST to A, runs through this node's origin and is
 // answered only once the origin says Replied: O's COMMIT and result are
-// durable, A retained both and A's view shows the write. No timer ends that
-// wait. A read goes to A's committed view.
+// durable, A retained both and A's view shows the write. By default no timer
+// ends that wait. A read goes to A's committed view. Optional Sync shares
+// the mutation queue and waits for A to attest the cut (client_sync.go).
 //
 // A caller must be able to tell three failures apart:
 //
@@ -45,6 +46,9 @@ import (
 // no authority over earlier data that it finds there (CheckEarlierData).
 type ClientOptions struct {
 	ReadTimeout, HolderWait time.Duration
+	// Barriers enables Sync for remote origins in a single install. It
+	// requires the same option on A and every origin. No daemon selects it.
+	Barriers bool
 	// ReplyTimeout bounds an origin's wait after submitting a mutation.
 	// Zero waits for the protocol or session to end.
 	ReplyTimeout time.Duration
@@ -91,6 +95,8 @@ type Client struct {
 	holder       time.Duration // ClientOptions.HolderWait
 	now          func() time.Time
 	forgets      bool // ClientOptions.Retirement
+	barriers     bool
+	syncs        int // run only, one call at a time
 	replies      clientReplies
 
 	ctx    context.Context
@@ -127,6 +133,9 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	if c.Client.ReplyTimeout < 0 {
 		return c, fmt.Errorf("a mutation reply timeout must be nonnegative")
 	}
+	if c.Client.Barriers && (c.Client.Retirement || c.Client.Checkpoints != nil || c.Roles != nil && c.Roles.runs != nil) {
+		return c, fmt.Errorf("client Sync needs a single install without runs, retirement or checkpoints")
+	}
 	if c.Roles == nil || c.Carrier == nil || c.Carrier.Planner != nil || c.Carrier.Observe != nil || c.SnapshotGate || c.Client.ReadTimeout < 0 || c.Client.HolderWait < 0 {
 		return c, fmt.Errorf("the client path needs role state and a carrier without planner and observer, and no snapshot gate")
 	}
@@ -139,6 +148,10 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	k.ctx, k.cancel = context.WithCancel(context.Background())
 	k.halted, k.halt = context.WithCancel(k.ctx)
 	roles := *c.Roles
+	k.barriers, roles.barriers = c.Client.Barriers, c.Client.Barriers
+	if k.barriers {
+		n.repl.auth.AdmitClientBarriers()
+	}
 	roles.boundRoomWait = c.Client.BoundRoomWait
 	roles.isolateRetries = c.Client.IsolateDispatchRetries
 	roles.room = newDiskRoom(c.Client.Space, l)
@@ -265,7 +278,8 @@ func (r *Replication) clientAuthority() (record.NormalAuthority, record.Hash, er
 // Dispatch admits CREATE (exclusive, without a handle), MKDIR, SYMLINK, LINK,
 // UNLINK, RMDIR, RENAME, WRITE, TRUNCATE, SETATTR (with explicit times), LOOKUP
 // (without a reference), GETATTR, READ, READDIR and READLINK by object ID. Everything
-// else is Unsupported, and so is every call on A. Cancelling ctx later changes nothing.
+// else except optional Sync is Unsupported, as is every call on A.
+// Cancelling ctx later changes nothing.
 func (c *Client) Dispatch(ctx context.Context, r *fsapi.Request, command fsapi.Command) error {
 	if err := errors.Join(r.Validate(), ctx.Err()); err != nil {
 		return err
@@ -304,6 +318,13 @@ func (c *Client) Dispatch(ctx context.Context, r *fsapi.Request, command fsapi.C
 // command is a read.
 func (c *Client) admits(command fsapi.Command) (read bool, err error) {
 	switch command.Operation {
+	case fsapi.Sync:
+		if !c.barriers {
+			return false, fsapi.Unsupported
+		}
+		if err := checkSync(command); err != nil {
+			return false, err
+		}
 	case fsapi.Lookup:
 		if !command.Unreferenced {
 			return false, fmt.Errorf("normalnode: LOOKUP gives no reference here: %w", fsapi.Unsupported)
@@ -348,7 +369,9 @@ func (c *Client) run() {
 				continue
 			}
 			run := c.mutate
-			if finds(call.command.Operation) {
+			if call.command.Operation == fsapi.Sync {
+				run = c.syncCall
+			} else if finds(call.command.Operation) {
 				run = c.mutateNames
 			}
 			result := run(call)

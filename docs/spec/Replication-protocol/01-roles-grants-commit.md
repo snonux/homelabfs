@@ -441,7 +441,8 @@ The [restart addendum](../Takeover.md#all-origin-restart-and-readiness-addendum-
 therefore defines two new versioned record kinds, `LifetimeReport` and
 `LifetimeSeal`; their codec is a follow-up to the R02 control-body codec.
 
-**Out of scope here:** the BARRIER submission and result schema, transaction
+See [remote Sync](02-reads-and-daemon-wiring.md#remote-sync-9d5) for the optional BARRIER path.
+**Out of scope here:** transaction
 phases (`8w3`), public-document grants (G-09, R05/R06; deferred, see
 [All-origin adapter](02-reads-and-daemon-wiring.md#all-origin-adapter-r10-part-2)), and where O durably
 keeps A's selection certificate bytes rather than only its ref (G-03, R13).
