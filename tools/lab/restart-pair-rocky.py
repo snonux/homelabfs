@@ -487,6 +487,10 @@ class Inside:
 
     def run(self):
         """Until the connection broke, and once more after that."""
+        with self.log:
+            self.rounds()
+
+    def rounds(self):
         kind = self.writer.split('-')[0]
         if kind == 'sync':
             self.fd = os.open(self.dir + '/data', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

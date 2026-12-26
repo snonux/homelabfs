@@ -11,7 +11,8 @@ told() gives these lines; times are seconds before or after the kill:
 
   CAPTURE packets N connections N unread N
   KILL at TIME closed SECONDS|never        the time of the kill, and when the server's side of the connection ended
-  CALLS KIND before N after N              all calls of a kind, whether answered or not
+  CALLS KIND before N after N later N      all calls of a kind, answered or not; one that is sent again is no second one.
+                                           later: to so many the server said JUKEBOX, so the client made a new one
   AGAIN KIND PROC NAME XID SECONDS answered|unanswered STATUS DONE    a call from before the kill that came again:
                                            what the server answered then, and whether it had been carried out before
   LOST KIND PROC NAME XID SECONDS          one that got no answer, and never came again
@@ -255,8 +256,11 @@ def told(data, port, killed):
     lines.append('KILL at %.3f closed ' % killed + ('never' if closed is None else '%.6f' % (closed - killed)))
     ours = [x for x in c.calls if x.kind]
     for kind in KINDS:
-        of = [x.at < killed for x in ours if x.kind == kind]
-        lines.append('CALLS %s before %d after %d' % (kind, sum(of), len(of) - sum(of)))
+        of, later = {}, {(x.xid, x.args) for x in ours if x.kind == kind and x.status == JUKEBOX}
+        for x in ours:
+            if x.kind == kind:
+                of.setdefault((x.xid, x.args), x.at < killed)
+        lines.append('CALLS %s before %d after %d later %d' % (kind, sum(of.values()), len(of) - sum(of.values()), len(later)))
     for x in ours:
         if x.at >= killed:
             continue

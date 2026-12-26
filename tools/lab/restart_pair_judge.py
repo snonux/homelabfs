@@ -655,6 +655,9 @@ def judge_k2(s, facts):
             yield '%s: the capture was read for another kill' % part.label
         yield from inside.wire_is_whole(part, s.wires[part.label])
         yield from inside.writers_ran(inside.Burst(burst))
+        yield from inside.both_say_the_same(inside.Burst(burst), s.wires[part.label])
+        if not strike.number('killed') - CLOCK_S <= burst.number('broken') <= strike.number('settled') + CLOCK_S:
+            yield '%s: Rocky lost its connection at another time than that of the kill' % burst.label
     yield from allowed(s)
 
 

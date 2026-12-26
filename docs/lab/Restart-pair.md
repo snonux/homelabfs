@@ -68,7 +68,7 @@ does not exist ("no such pool available"). Seen on 15.1 on 2026-12-26. That is t
 | M5 | `kill` twice without SIGHUP; a new call; SIGHUP |
 | M6 | `b` is written, with `fsync` after each record, while `a` is killed and its new daemon held for 60 s with SIGSTOP; once with a small writer on `a`, once with 16 MiB of dirty pages |
 | M7 | `kill`, the new daemon held until the supervisor ends it; what the writer got; `umount`; SIGHUP; new mount; what was synced before is read back |
-| K2 | 30 times: writers of five kinds without a pause, and a kill in the middle of their calls. [Its own section](#k2-kills-that-land-inside-a-call) |
+| K2 | 40 times: writers of five kinds without a pause, and a kill in the middle of their calls. [Its own section](#k2-kills-that-land-inside-a-call) |
 | M8 | The same with a writer of dirty pages, and Rocky is told to reboot inside the gap (`systemctl reboot`). Afterwards the new boot mounts and reads, and gives back the old boot's stage |
 
 A held daemon stands in for one that hangs: it lives, and neither serves nor ends by SIGQUIT. The supervisor ends it by SIGKILL. It is held before it
@@ -117,9 +117,9 @@ no rule, and "unknown" is no fault. Read it before a broken limit (`umount`, 60 
 
 ## K2: kills that land inside a call
 
-[The review of r2](../reviews/20261226-mc5-pair-evidence.md) (finding 1) asks for it before the key may be set, task `8m5`. **Not run on the pair yet.** 30 kills. At each one
+[The review of r2](../reviews/20261226-mc5-pair-evidence.md) (finding 1) asks for it before the key may be set, task `8m5`. **Not run on the pair yet.** 40 kills. At each one
 12 writers run without a pause, each in a folder of its own: 2 with `fsync` after each record, 3 with `O_EXCL`, 2 with `mkdir`, 3 that make a file with `O_EXCL` and
-`rm` it, 2 with `mv`. **So each kill is a kill under all five kinds**, which is why 30 are enough and the run is short.
+`rm` it, 2 with `mv`. **So each kill is a kill under all five kinds**, which is why 40 are enough and the run is short.
 
 | Turn | |
 |---|---|
@@ -134,7 +134,8 @@ later connection. `CREATE` counts only in its exclusive form, for `fsync` a `WRI
 a new XID and the same arguments, and that answer counts.
 
 **The table has a line for K2 and one for each kind.** K2 is what every kill needs: one restart, one daemon, `restarted` and the alarm, a capture without a gap and without a dropped packet, no call that never came back,
-and writers that all wrote before and after it. If K2 is a FAIL, so is every kind. A kind is
+and writers that all wrote before and after it. The wire and the writers must also agree: Rocky lost its connection at the time of the kill, and as many calls of each
+kind but `fsync` are on the wire as the programs made. So a call that was sent twice with two XIDs is seen too. If K2 is a FAIL, so is every kind. A kind is
 
 - **FAIL** if a program saw what the [table of repeated calls](../design/Restart-after-kill.md#a-call-that-is-sent-again) does not allow: any error for `fsync` or `O_EXCL`; "File exists" for `mkdir`, or "No such file" for `rm` or
   `mv`, where the wire does not show that this very call had come before; any other error. Or if the volume differs from the logs: something acknowledged is not there, a name is there that should be gone,
@@ -145,7 +146,7 @@ and writers that all wrote before and after it. If K2 is a FAIL, so is every kin
 
 **Not shown by it:** another process that makes the name anew between the two calls, `ln`, `rmdir` and `symlink`; more than one kill without a SIGHUP (M5); a power cut.
 
-**It takes 12 to 20 minutes** on a pair with KVM, by estimate: 30 rounds of SIGHUP (3 to 6 s, and up to 10 s until the restart is allowed), a gap of 3 to 8 s and the short turns between them. The starts get
+**It takes 15 to 25 minutes** on a pair with KVM, by estimate: 40 rounds of SIGHUP (3 to 6 s, and up to 10 s until the restart is allowed), a gap of 3 to 8 s and the short turns between them. The starts get
 slower with each round, as every start reads all that was ever done. The command is that of [the run](#the-run) with `--steps k2`; without `--steps` K2 does not run, since its names would make every later step slower.
 
 ## Before the run

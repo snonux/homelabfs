@@ -9,7 +9,7 @@ import re
 
 from restart_pair_wire import KINDS
 
-KILLS, WANT = 30, 20           # so many kills; so many must have come while a kind was being written
+KILLS, WANT = 40, 20           # so many kills; so many must have come while a kind was being written
 SLACK_S = 2                    # by so much later than SIGKILL the connection may end
 WRITERS = {'sync': 2, 'excl': 3, 'mkdir': 2, 'rm': 3, 'mv': 2}  # restart-pair-rocky.py: INSIDE
 MAKES = {'sync': ('fsync',), 'excl': ('excl',), 'mkdir': ('mkdir',), 'rm': ('excl', 'rm'), 'mv': ('mv',)}
@@ -42,19 +42,28 @@ class Wire:
     """What restart_pair_wire.py told of one capture."""
 
     def __init__(self, label, text):
-        self.label, self.calls, self.again, self.lost, self.read = label, {}, [], [], {}
+        self.label, self.calls, self.made, self.again, self.lost, self.read = label, {}, {}, [], [], {}
         for line in text.splitlines():
             kind, *words = line.split()
             if kind == 'CALLS':
-                self.calls[words[0]] = int(words[2])
+                self.once(self.calls, words[0], int(words[2]))
+                self.made[words[0]] = int(words[2]) + int(words[4]) - int(words[6])
             elif kind == 'AGAIN':
                 self.again.append(dict(zip(('kind', 'proc', 'name', 'xid', 'at', 'was', 'status', 'done'), words, strict=True)))
             elif kind == 'LOST':
                 self.lost.append(words)
             else:
-                self.read.update(zip(words[::2], words[1::2], strict=True))
+                for key, value in zip(words[::2], words[1::2], strict=True):
+                    self.once(self.read, key, value)
+        if len({(a['kind'], a['xid'], a['name']) for a in self.again}) != len(self.again):
+            raise ValueError('%s: a call is there twice' % label)
         if set(self.calls) != set(KINDS) or not {'packets', 'connections', 'unread', 'at', 'closed'} <= set(self.read):
             raise ValueError('%s: the capture was not read as a whole' % label)
+
+    def once(self, where, key, value):
+        if key in where:
+            raise ValueError('%s: %s is there twice' % (self.label, key))
+        where[key] = value
 
     def inside(self, kind):
         """The calls that count: no answer before the kill, and sent again with the same XID."""
@@ -70,6 +79,8 @@ class Burst:
             kind, *words = line.split()
             if kind == 'WROTE':
                 name, *numbers = words
+                if name in self.wrote:
+                    raise ValueError('%s: %s is there twice' % (part.label, name))
                 self.wrote[name] = tuple(map(int, numbers))
             elif kind == 'ODD':
                 self.odd.append(tuple(words))
@@ -94,6 +105,27 @@ def writers_ran(burst):
         odd = sum(len(o) == 3 and o[1].startswith(name + '-') for o in burst.odd)
         if ok + odd != calls or not 0 < after < calls:
             yield '%s: %s did not write before and after the kill, or a call is not accounted for' % (burst.label, name)
+
+
+def made(burst):
+    """{kind: how many calls the writers' programs made}, those of the writers' own folders and first files among them."""
+    n = dict.fromkeys(KINDS, 0)
+    n['mkdir'] = 1 + len(burst.wrote)
+    for name, (calls, _, _) in burst.wrote.items():
+        kind = name.split('-')[0]
+        first = {'sync': 1, 'mv': 1, 'rm': calls // 2}.get(kind, 0)  # made with O_EXCL before what the writer is for
+        n['excl'] += first
+        if kind != 'sync':
+            n[kind] += calls - first
+    return n
+
+
+def both_say_the_same(burst, wire):
+    """As many calls on the wire as the programs made. A WRITE or COMMIT may stand for several, so fsync is left out."""
+    want = made(burst)
+    for kind in KINDS[1:]:
+        if wire.made[kind] != want[kind]:
+            yield '%s: %d calls %s on the wire, and the writers made %d' % (wire.label, wire.made[kind], kind, want[kind])
 
 
 def as_the_spec_says(kind, burst, wire):

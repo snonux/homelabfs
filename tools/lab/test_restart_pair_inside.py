@@ -112,8 +112,8 @@ class Captures(unittest.TestCase):
     def test_a_call_inside(self):
         self.net.call(999.5, 0xabc, 'mkdir', 'mkdir-1-000004')
         self.again((1003.2, 17))
-        self.assertEqual(self.net.told(), ['CAPTURE packets 8 connections 2 unread 0', 'KILL at 1000.000 closed 0.010000', 'CALLS fsync before 0 after 0',
-                                           'CALLS excl before 0 after 0', 'CALLS mkdir before 1 after 1', 'CALLS rm before 0 after 0', 'CALLS mv before 0 after 0',
+        self.assertEqual(self.net.told(), ['CAPTURE packets 8 connections 2 unread 0', 'KILL at 1000.000 closed 0.010000', 'CALLS fsync before 0 after 0 later 0',
+                                           'CALLS excl before 0 after 0 later 0', 'CALLS mkdir before 1 after 0 later 0', 'CALLS rm before 0 after 0 later 0', 'CALLS mv before 0 after 0 later 0',
                                            'AGAIN mkdir MKDIR mkdir-1-000004 00000abc -0.500000 unanswered 17 yes'])
 
     def test_what_had_been_carried_out(self):
@@ -147,7 +147,7 @@ class Captures(unittest.TestCase):
         self.net.call(999.5, 0xabc, 'excl', 'excl-1-000004', mode=0)
         self.again((1003.2, 0), kind='excl', name='excl-1-000004', mode=0)
         self.assertEqual(self.line('AGAIN'), [])
-        self.assertEqual(self.line('CALLS excl'), 'CALLS excl before 0 after 0')
+        self.assertEqual(self.line('CALLS excl'), 'CALLS excl before 0 after 0 later 0')
 
     def test_a_server_that_says_later(self):
         """JUKEBOX: the client sends the call with a new XID, and that one's answer is the answer."""
@@ -157,6 +157,7 @@ class Captures(unittest.TestCase):
         self.net.call(1008, 0xfff, 'mkdir', 'mkdir-1-000004')
         self.net.answer(1008.1, 0xfff, 17)
         self.assertTrue(self.line('AGAIN').endswith('unanswered 17 yes'))
+        self.assertEqual(self.line('CALLS mkdir'), 'CALLS mkdir before 1 after 1 later 1')
 
     def test_a_commit_is_part_of_fsync(self):
         self.net.call(999.5, 0xabc, 'commit', '-')
@@ -200,11 +201,13 @@ class Captures(unittest.TestCase):
         self.net.call(999.5, 0xabc, 'mkdir', 'mkdir-1-000004')
         data = self.net.out.pop().replace(number(wire.NFS, 3), number(100227, 3))
         self.net.out.append(data)
-        self.assertEqual(self.line('CALLS mkdir'), 'CALLS mkdir before 0 after 0')
+        self.assertEqual(self.line('CALLS mkdir'), 'CALLS mkdir before 0 after 0 later 0')
 
 
 class Played(World):
     """The pair, with one call of each kind inside each kill; "carried" says which had been carried out."""
+
+    MADE = {'fsync': 8, 'excl': 22, 'mkdir': 21, 'rm': 6, 'mv': 6}  # by twelve writers with four calls each
 
     def __init__(self, fault=None, hit=inside.KINDS, carried=('excl', 'mkdir', 'rm', 'mv')):
         super().__init__(fault)
@@ -237,31 +240,32 @@ class Played(World):
             self.n = args[0]
             return self.burst()
         if action == 'audit':
-            return ['AUDIT %d %s 9 0 0 0' % (n, w) for n in range(1, inside.KILLS + 1) for w in rocky.inside_writers()]
+            return ['AUDIT %d %s 4 0 0 0' % (n, w) for n in range(1, inside.KILLS + 1) for w in rocky.inside_writers()]
         return super().rocky(action, args)
 
     def burst(self):
-        self.odd = [(k, '%s-1-000004' % k, s) for k, s in (('mkdir', 'EEXIST'), ('rm', 'ENOENT'), ('mv', 'ENOENT')) if k in self.hit and k in self.carried]
+        self.odd = [(k, '%s-1-000001' % k, s) for k, s in (('mkdir', 'EEXIST'), ('rm', 'ENOENT'), ('mv', 'ENOENT')) if k in self.hit and k in self.carried]
         odd = {name[:-7] for _, name, _ in self.odd}
-        return ['READ broken 1', 'READ ended yes', *('WROTE %s 9 %d 1' % (w, 9 - (w in odd)) for w in rocky.inside_writers()), *(' '.join(['ODD', *o]) for o in self.odd)]
+        return ['READ broken %.3f' % (self.now + 10), 'READ ended yes', *('WROTE %s 4 %d 1' % (w, 4 - (w in odd)) for w in rocky.inside_writers()), *(' '.join(['ODD', *o]) for o in self.odd)]
 
     def net(self):
         net, killed = Net(), self.gaps[-1][0]
         net.connect(killed - 9)
         for i, kind in enumerate(inside.KINDS):
-            name = ('sync' if kind == 'fsync' else kind) + '-1-00000%d'
-            net.call(killed - 1, 100 + i, kind, name % 3)
-            net.answer(killed - 0.9, 100 + i, 0, *([killed - 1] if kind == 'excl' else []))
+            name = ('sync' if kind == 'fsync' else kind) + '-1-000001'
+            for n in range(self.MADE[kind] - (kind in self.hit)):
+                net.call(killed - 1, 1000 * i + n, kind, 'other-%d' % n)
+                net.answer(killed - 0.9, 1000 * i + n, 0, *([killed - 1] if kind == 'excl' else []))
             if kind in self.hit:
-                net.call(killed - 0.5, 200 + i, kind, name % 4)
+                net.call(killed - 0.5, 90000 + i, kind, name)
         net.packet(killed + 0.01, False, 4)
         net.connect(killed + 3, (9, 9))
         for i, kind in enumerate(inside.KINDS):
             if kind in self.hit:
-                name = ('sync' if kind == 'fsync' else kind) + '-1-000004'
+                name = ('sync' if kind == 'fsync' else kind) + '-1-000001'
                 done = kind in self.carried
-                net.call(killed + 3.1, 200 + i, kind, name)
-                net.answer(killed + 3.2, 200 + i, wire.CARRIED_OUT.get(kind, 0) if done else 0, *([killed - 1 if done else killed + 3] if kind == 'excl' else []))
+                net.call(killed + 3.1, 90000 + i, kind, name)
+                net.answer(killed + 3.2, 90000 + i, wire.CARRIED_OUT.get(kind, 0) if done else 0, *([killed - 1 if done else killed + 3] if kind == 'excl' else []))
         return net
 
 
@@ -283,7 +287,7 @@ class Judged(unittest.TestCase):
         self.assertEqual(self.status, 0, self.run_.said)
         found = verdict.judge(self.run_.evidence)
         self.assertEqual({k: v for k, (v, _, _) in found.items()}, dict.fromkeys(['k2', *('k2 ' + k for k in inside.KINDS)], 'PASS'))
-        self.assertIn('30 kills under it, 30 inside a call; 30 calls without an answer, sent again with the same XID; 30 of them had been carried out; EEXIST for its own directory 30 times',
+        self.assertIn('40 kills under it, 40 inside a call; 40 calls without an answer, sent again with the same XID; 40 of them had been carried out; EEXIST for its own directory 40 times',
                       '; '.join(found['k2 mkdir'][2]))
         self.assertIn('| K2 mkdir | PASS |', (self.run_.evidence / 'README.md').read_text())
 
@@ -329,8 +333,8 @@ class Judged(unittest.TestCase):
         self.assertIn('0 of them had been carried out: WHAT A REPEATED ONE GETS IS NOT SHOWN', found['k2 rm'][2])
         self.assertFalse(verdict.passed(found))
         to = self.copy()
-        for path in sorted(to.glob('*.calls'))[:11]:
-            path.write_text(re.sub('CALLS mv before 2', 'CALLS mv before 0', path.read_text()))
+        for path in sorted(to.glob('*.calls'))[:21]:
+            path.write_text(re.sub('CALLS mv before 6 after 0', 'CALLS mv before 0 after 6', path.read_text()))
         self.assertEqual(verdict.judge(to)['k2 mv'][0], 'NOT SHOWN')
 
     def test_a_run_that_stops(self):
@@ -351,16 +355,22 @@ FAULTS = (
     ('burst', '.txt', r'^ODD mkdir', 'ODD excl', 'excl', 'got EEXIST'),
     ('burst', '.txt', r'^ODD mkdir', 'ODD excl', 'mkdir', 'the program did not see it'),
     ('burst', '.txt', r'EEXIST', 'EIO', 'mkdir', 'got EIO'),
-    ('audit', '.txt', r'^(AUDIT 8 sync-1 9) 0', r'\1 1', 'fsync', '1 ACKNOWLEDGED CALLS ARE LOST'),
-    ('audit', '.txt', r'^(AUDIT 8 mv-2 9 0) 0', r'\1 1', 'mv', '1 names are there that should not be'),
-    ('audit', '.txt', r'^(AUDIT 8 excl-3 9 0 0) 0', r'\1 1', 'excl', '1 were done twice'),
+    ('audit', '.txt', r'^(AUDIT 8 sync-1 4) 0', r'\1 1', 'fsync', '1 ACKNOWLEDGED CALLS ARE LOST'),
+    ('audit', '.txt', r'^(AUDIT 8 mv-2 4 0) 0', r'\1 1', 'mv', '1 names are there that should not be'),
+    ('audit', '.txt', r'^(AUDIT 8 excl-3 4 0 0) 0', r'\1 1', 'excl', '1 were done twice'),
     ('audit', '.txt', r'^AUDIT 8 mv-2 .*\n', '', None, 'did not look at all'),
-    ('audit', '.txt', r'^AUDIT 8 mv-2 9', 'AUDIT 8 mv-2 8', None, 'did not look at all'),
+    ('audit', '.txt', r'^AUDIT 8 mv-2 4', 'AUDIT 8 mv-2 3', None, 'did not look at all'),
     ('audit', '.txt', r'^AUDIT 8 mv-2', 'AUDIT 8 mv-1', None, 'is there twice'),
     ('burst', '.txt', r'^WROTE mv-2 .*\n', '', None, 'not all writers ran'),
-    ('burst', '.txt', r'^WROTE mv-2 9 9 1', 'WROTE mv-2 9 8 1', None, 'not accounted for'),
-    ('burst', '.txt', r'^WROTE mv-2 9 9 1', 'WROTE mv-2 9 9 0', None, 'before and after the kill'),
-    ('burst', '.txt', r'^WROTE mv-2 9 9 1', 'WROTE mv-2 9 9 9', None, 'before and after the kill'),
+    ('burst', '.txt', r'^WROTE mv-2 4 4 1', 'WROTE mv-2 4 3 1', None, 'not accounted for'),
+    ('burst', '.txt', r'^WROTE mv-2 4 4 1', 'WROTE mv-2 4 4 0', None, 'before and after the kill'),
+    ('burst', '.txt', r'^WROTE mv-2 4 4 1', 'WROTE mv-2 4 4 4', None, 'before and after the kill'),
+    ('burst', '.txt', r'^(WROTE mv-2 .*\n)', r'\1\1', None, 'is there twice'),
+    ('burst', '.txt', r'^WROTE mv-2 4 4', 'WROTE mv-2 5 5', None, '6 calls mv on the wire, and the writers made 7'),
+    ('burst', '.txt', r'^READ broken \S+', 'READ broken 5', None, 'at another time than that of the kill'),
+    ('wire', '.calls', r'^(CALLS rm before) 6', r'\1 7', None, '7 calls rm on the wire'),
+    ('wire', '.calls', r'^(AGAIN fsync .*\n)', r'\1\1', None, 'a call is there twice'),
+    ('wire', '.calls', r'^(CALLS mv .*\n)', r'\1\1', None, 'mv is there twice'),
     ('burst', '.txt', r'^READ ended yes', 'READ ended no', None, 'not all writers ran'),
     ('wire', '.txt', r'^READ dropped 0', 'READ dropped 3', None, 'capture is not whole'),
     ('wire', '.txt', r'^READ dropped 0', 'READ dropped', None, 'no reading dropped'),
@@ -405,8 +415,7 @@ class Writers(unittest.TestCase):
         self.path(1, writer).mkdir(parents=True)
         one = rocky.Inside(self.p, 1, 'a', writer, flag)
         self.addCleanup(lambda: [os.close(fd) for fd in [getattr(one, 'fd', None)] if fd])
-        with one.log:
-            one.run()
+        one.run()
         return rocky.entries(self.p, 1, 'a', writer)
 
     def audit(self, writer):
