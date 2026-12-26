@@ -41,6 +41,26 @@ var ErrPoisoned = errors.New(errPrefix + ": ledger poisoned")
 // have soon. Like NoSpace it says that the view kept nothing of it.
 var ErrLater = fmt.Errorf("%s: no room in the view yet: %w", errPrefix, fsapi.Unavailable)
 
+// dispatchRetry is returned only at the two points which leave the same
+// request at the head without a staged candidate or a ledger install.
+type dispatchRetry struct {
+	operation record.UUID
+	cause     error
+}
+
+func (e *dispatchRetry) Error() string { return e.cause.Error() }
+func (e *dispatchRetry) Unwrap() error { return e.cause }
+
+// WaitingOnRetry identifies a direct planning or staging retry from Step.
+// Do not look through wrappers: another step might have failed after it.
+func WaitingOnRetry(err error) (Event, bool) {
+	e, ok := err.(*dispatchRetry)
+	if !ok {
+		return Event{}, false
+	}
+	return Event{Kind: Waiting, Operation: e.operation}, true
+}
+
 type phase uint8
 
 const (
@@ -311,7 +331,7 @@ func (m *Machine) deny(ctx context.Context, err error) (Event, error) {
 	code = wireCode(code)
 	if !final || code == fsapi.OK || int(code) > maxReplyCode && code != fsapi.Busy {
 		s.phase = idle
-		return Event{}, fmt.Errorf("%s: planning: %w", errPrefix, err)
+		return Event{}, &dispatchRetry{s.request.Wire.Operation, fmt.Errorf("%s: planning: %w", errPrefix, err)}
 	}
 	m.slot = nil
 	if releaseErr := s.lease.Release(); releaseErr != nil {
@@ -398,7 +418,7 @@ func (m *Machine) issue(ctx context.Context) (Event, error) {
 			// staged, so DenyWaiting may answer the request.
 			s.waited = m.runs != nil
 			m.waits(s.request.Wire.Operation)
-			return Event{}, fmt.Errorf("%s: stage candidate: %w", errPrefix, err)
+			return Event{}, &dispatchRetry{s.request.Wire.Operation, fmt.Errorf("%s: stage candidate: %w", errPrefix, err)}
 		}
 		s.digest, s.staged = digest, true
 	}

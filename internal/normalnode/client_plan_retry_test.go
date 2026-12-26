@@ -29,7 +29,7 @@ func (p retryPlan) PlanExact(ctx context.Context, o *logicalview.Observation, cr
 
 func TestClientPlanRetryPreservesPublishingSession(t *testing.T) {
 	var attempts atomic.Int32
-	opts := ClientOptions{HolderWait: time.Hour}
+	opts := ClientOptions{HolderWait: time.Hour, IsolateDispatchRetries: true}
 	c := newClientWorldLimited(t, 3751, opts, simLimits, func(rc *RoleConfig) {
 		base := rc.planner
 		rc.planner = func(p *fsservice.LogicalPlanner) sequencer.Planner {
