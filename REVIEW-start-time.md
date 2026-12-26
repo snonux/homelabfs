@@ -1,7 +1,7 @@
 # Review: a start reads the journal 4 times and not 11 (6m5, `a835754e`), and the proposal to sync less
 
 > **What:** independent review, storage-critical, of branch `start-time` at `a835754e` against `87ad30d6`; and, as a second part, of
-> the proposal in words on `start-syncs` at `6b4aa876`. **When:** before the merge of 6m5, and before anybody takes the proposal.
+> the proposal in words on `start-syncs` at `335990ad`. **When:** before the merge of 6m5, and before anybody takes the proposal.
 > **Sections:** verdict and conditions; findings; the eight questions; the golden file; the proposal; what was run; what is not shown.
 > Tests: branch `start-time-review-tests`. No product code was changed.
 
@@ -61,7 +61,7 @@ no caller passes one. A journal of more than 65,536 frames costs one more partia
 4. **The hash from the SEAL.** It is compared with the digest of the bytes just read, each time. A SEAL that is right for other bytes is refused.
 5. **Bit rot in old, sealed segments** is noticed as before. None of the readings that went away was found to be the only one that
    checks something; what was lost is the error of one that stayed (F1).
-6. **Torn tails and power cuts.** `storagecrash` and `powercut` passed whole, and 150 seeds of the reuse case. The partner's side and a
+6. **Torn tails and power cuts.** `storagecrash` and `powercut` passed whole, and 600 seeds of each of the three `TestCrashSeeds*`. The partner's side and a
    takeover get a `*segment.Reader` as before; their packages passed.
 7. **Memory and time**, Linux VM, on tmpfs, old to new:
 
@@ -79,20 +79,21 @@ no caller passes one. A journal of more than 65,536 frames costs one more partia
 
 **`damaged-journals.golden`:** all its cases were run against the product code of `87ad30d6`: equal.
 
-## The proposal `start-syncs` (`6b4aa876`): do not take it as it is written
+## The proposal `start-syncs` (`335990ad`): take it, with one more sync; not as it is written
 
-**My word: the syncs stay for now.** The proposal is right that no start reads such a file, and that is most of it. One of the three
-sentences to refute falls: **the removal's comparison does rely on the directories that the replay syncs.** With one more sync, of the
-index, I would take it.
+**My word: yes, on condition P1.** It is right that no start reads such a file, and with its new section on time it is no matter of comfort:
+at 10 ms for a sync 3500 files take 250 s, and the restart after a kill has a fixed 120 s. But one of the three
+sentences to refute falls: **the removal's comparison does rely on the directories that the replay syncs.** One sync of the index, before
+`LAST`, cures that. Until that is in the code, the syncs stay.
 
 | To refute | Result |
 |---|---|
-| No start and no other reader relies on such a file after a power cut | Holds for starts, `trim`, kept store, checkpoints, controlled restart. **Falls for the removal** (P1). Evidence gets poorer, as the text says |
-| The comparison cannot take a half-written workspace for the proof that an older one is not needed | Holds for the older one: its own contents are asked, and the journal, never the newer workspace. **But the half-written one itself goes as evidence** (P1) |
+| No start and no other reader relies on such a file after a power cut | Holds for starts, `trim`, kept store, checkpoints, and for a suspend with the change of `Export` (P2). **Falls for the removal** (P1). Evidence gets poorer, as the text says |
+| The comparison cannot take a half-written workspace for the proof that an older one is not needed | Holds for the older one: its own contents are asked, and the journal, never the newer workspace. **But the half-written one itself goes, with its evidence** (P1) |
 | A disk that refuses a sync is noticed before a client is told that something is durable | Holds (P3) |
 
 **P1 (medium). Question 6 loses its only durable witness.** After a power cut the directories of the objects, which are synced, are today the
-only synced thing in such a workspace that says what the journal had. The index is never synced while the daemon runs, so after a cut on
+only synced thing about its contents in such a workspace that says what the journal had. The index is never synced while the daemon runs, so after a cut on
 a file system that reorders writes it can be one of an earlier commit of the same replay, or empty. If the journal has lost its end too:
 
 | After the cut | Today | As proposed |
@@ -113,10 +114,9 @@ so today's witness is good, not certain.) It needs the key, which is off by defa
 - On ZFS, which keeps the order, the directories may well be there without their own syncs, as a later sync carries the names along. That
   is from memory and was not tried.
 
-**P2 (low). "What `Export` syncs" is less than the text needs.** `Export` syncs the objects of the catalog and not the retired ones, but its image
-names those too, and `storage.Open` reads the `identity.json` of each. Today they are durable because the replay made them so. Nothing breaks: the only caller of
-`Open` for such an image, `BarrieredRestart.Reopen`, lives in the process that made it, and a power cut ends that. But an image that is
-durable and names files that are not is a trap for whoever reads it after a cut one day. Let `Export` sync the retired ones too, or say in the text that they are not.
+**P2 (closed by `335990ad`).** `Export` syncs the objects that live and not the retired ones, though its image names those too and
+`storage.Open` reads the `identity.json` of each. Found here in `6b4aa876` as well, by reading; the new text asks `Export` to sync them, and that is
+the right cure. It belongs into the same change: the replay's syncs must not go before `Export` has its own.
 
 **P3. A disk that refuses syncs.** J0 syncs the journal before it is read, each command syncs its frame before the answer, and the marker and `LAST`
 are synced. None of these goes. A failed write-back of an object's file is no longer seen at the start, but the bytes of the payloads are not
@@ -130,20 +130,50 @@ synced today either, so no promise to a client hangs on it.
 - *`Capture` and checkpoints:* they carry the payload in memory and read no file later. *Takeover and replication* read the journal.
 - *The stop:* `STOPPED` syncs the index first, so question 6 has its answer.
 
-**To take it:** (a) the index is synced before `LAST`, and row 4 of the test turns to "stays"; (b) the text names the `STARTING` case;
-(c) `Export` syncs retired objects or the text says so; (d) the tests that the proposal itself asks for. Each is due with the code, not after it.
-The gain is about a second for 578 files on FreeBSD, and 6m5 has already taken more than that; nothing is urgent here.
+**To take it**, each due with the code and not after it:
+
+| | Condition |
+|---|---|
+| S1 | The index is synced before `LAST` is written, whether the volume has the key or not, as it can be set later. The disk of the test's fourth row can then not come about by a cut after `LAST`; a cut in a test of the start shows that |
+| S2 | The text says that a cut before `LAST` leaves a `STARTING` workspace that question 6 may know nothing of |
+| S3 | `Export` syncs the retired objects, as the text asks |
+| S4 | The tests that the proposal names turn round, and a start on ZFS is measured with the sync of the index in it |
+
+**If it is not taken:** the limit for large volumes stays, and is worth a warning of its own. `nfs_ready_timeout_ms` can be raised, but
+[`nfs_restart_after_kill`](docs/spec/CSI-supervisor.md#one-restart-after-a-kill) allows 120 s at most, so on a slow disk such a volume cannot have it.
+
+**The new section on time.** Its form is right: 7 syncs for each file agree with 2034 for 289 and 4057 for 578. The times here on Linux, for
+446 MB in 23,444 frames, are 13.1 s; the formula, with its own factor of 0.75 undone, gives about 14.5 s. The part for `s` rests on one laptop, as it says itself.
 
 ## What was run
 
-RUNS
+All at `start-time-review-tests`, whose product code is that of `a835754e`; Linux, 4 CPUs, as root.
+
+| What | Result |
+|---|---|
+| Lint, 2.15.0, all findings, new since `start-time` | 0 |
+| Quick set, against `87ad30d6` (before the test of the proposal was added) | PASS, 194 s; 5 tests skipped for 3 reasons |
+| All packages that use a changed one, once, without `-race` | all pass, `normalnode` only in the second run |
+| `TestWho*`, the whole repository: 11 | all pass |
+| New tests with a running service, with `-race`, under load | at least 200 good runs of each: 3 of `daemoncli` 200 times, of `fsservice` 239, 210 and 210 |
+| `doc_index.py check` | complains of this file: like other reviews in the root it is not in the index |
+| `TestReviewRandomDamagesAsBefore` | once with `-race`; it has no goroutine and its seeds are fixed |
+
+Three runs did not end well, none by the code:
+
+- `normalnode` met my limit of 25 minutes while much else ran. Alone it passed in 36 minutes, 1,284 tests.
+- The first 200 repeats of `fsservice` failed 57 times at the end of both processes, all in one stretch in which the disk of this machine was full:
+  "no space left on device" in the test's own copy of a volume, and twice an I/O error in the fill. A run needs 229 MB and leaves nothing. The missing
+  repeats were made on a file system in memory, without a failure.
+- One of the four processes of those was killed for want of memory after 27 good tests.
+
 
 ## What is not shown
 
 - FreeBSD and ZFS: nothing was run there, neither times nor cuts.
 - A real power cut. The cuts here are those of `storagecrash`, `powercut` and of files changed by hand.
 - `ErrPrefixChanged` in F1, and the commit path: read, not run.
-- A journal of the full 512 MiB, and replication between two real nodes.
+- A journal of the full 512 MiB on this machine, and replication between two real nodes.
 - The syncing of the index that P1 asks for: its cost, and the proposal's own numbers, were not measured.
 
 ## What a next reviewer should attack first
