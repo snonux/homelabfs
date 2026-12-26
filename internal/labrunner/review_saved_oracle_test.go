@@ -81,8 +81,11 @@ func secondVolumeReviewReceipt(t *testing.T, p Plan, step string) SmokeReceipt {
 	r.Guest, r.Mount, r.HostDir = volume.Guest, volume.GuestMount, volume.HostDir
 	r.NFS.DaemonListen = "172.31.254.1:32050"
 	for i, option := range r.NFS.SuperOptions {
-		if option == "port=32049" {
+		switch option {
+		case "port=32049":
 			r.NFS.SuperOptions[i] = "port=32050"
+		case "mountport=32049":
+			r.NFS.SuperOptions[i] = "mountport=32050"
 		}
 	}
 	return r
