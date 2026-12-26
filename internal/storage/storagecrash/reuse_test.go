@@ -186,7 +186,7 @@ func (n *node) startReuse() error {
 	}
 	s, err := fsservice.New(context.Background(), n.c)
 	n.service = s
-	return err
+	return n.blame(err)
 }
 
 func randomID(t testing.TB) fsapi.UUID {
@@ -281,7 +281,7 @@ var damageCases = map[string]func(t *testing.T, v volume){
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err = os.WriteFile(filepath.Join(workspaceDir(v.Base, 1), "data", "index.db"), raw, 0o600); err != nil {
+		if err = writeSparse(filepath.Join(workspaceDir(v.Base, 1), "data", "index.db"), raw); err != nil {
 			t.Fatal(err)
 		}
 	},
