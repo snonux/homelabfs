@@ -20,7 +20,7 @@ import (
 // prefixes (Holder.Node == Stream.Origin) are origin coverage; a copy held by
 // the new pair is retention and is skipped. Per stream the longest prefix is
 // kept; two different entries at one prefix are STALE. The Machine must be
-// fresh (no slot, queue, barrier or recorded coverage), else STALE, except
+// fresh (no prior transfer, slot, queue, barrier or recorded coverage), else STALE, except
 // that an identical re-seed (same predecessors and entries, nothing changed
 // since) is accepted as a no-op, so an I3 retry completes. The batch is all
 // or nothing.
@@ -37,10 +37,11 @@ func (m *Machine) SeedReplacedA(predecessors []record.NormalAuthority, sources [
 	if err != nil {
 		return err
 	}
-	if m.slot != nil || len(m.queued) != 0 || len(m.barriers) != 0 || m.barrier != nil || m.runs.any() || m.runs.gave() {
+	if m.transfer != nil || m.slot != nil || len(m.queued) != 0 || len(m.barriers) != 0 || m.barrier != nil || m.runs.any() || m.runs.gave() {
 		return reject(fsapi.Stale, "replaced A seed of a machine that already has history")
 	}
-	if len(m.covered) != 0 {
+	// A recovery with only copies still installed its predecessors.
+	if m.replaced != nil || len(m.covered) != 0 {
 		if m.replaced.same(preds, seed, m) {
 			return nil // an identical retry (I3 after a lost answer)
 		}
@@ -108,26 +109,36 @@ func (m *Machine) replacedPredecessors(predecessors []record.NormalAuthority) ([
 // stream in first-seen stream order; two different entries at one prefix are
 // STALE.
 func longestOriginCoverage(sources []record.SourceCoverage) ([]record.SourceCoverage, error) {
+	type prefix struct {
+		stream record.OriginStream
+		end    uint64
+	}
+	seen := make(map[prefix]int)
 	longest := map[record.OriginStream]record.SourceCoverage{}
 	var order []record.OriginStream
-	for _, s := range sources {
+	for i, s := range sources {
 		if s.Holder.Node != s.Stream.Origin {
 			continue
 		}
+		key := prefix{s.Stream, s.Through}
+		if j, ok := seen[key]; ok && !sameCoverage(sources[j], s) {
+			return nil, reject(fsapi.Stale, "two recovered coverage entries at one prefix")
+		}
+		seen[key] = i
 		old, ok := longest[s.Stream]
 		switch {
 		case !ok:
 			order = append(order, s.Stream)
-		case s.Through < old.Through:
+		case s.Through <= old.Through:
 			continue
-		case s.Through == old.Through && !sameCoverage(s, old):
-			return nil, reject(fsapi.Stale, "two recovered coverage entries at one prefix")
 		}
 		longest[s.Stream] = s
 	}
 	seed := make([]record.SourceCoverage, 0, len(order))
 	for _, s := range order {
-		seed = append(seed, longest[s])
+		entry := longest[s]
+		entry.Dependencies = slices.Clone(entry.Dependencies)
+		seed = append(seed, entry)
 	}
 	return seed, nil
 }

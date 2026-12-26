@@ -324,6 +324,7 @@ func (m *Machine) cover(sources []record.SourceCoverage) {
 	}
 	for _, s := range sources {
 		if old, ok := m.covered[s.Stream]; !ok || s.Through > old.Through {
+			s.Dependencies = slices.Clone(s.Dependencies)
 			m.covered[s.Stream] = s
 		}
 	}
@@ -333,6 +334,7 @@ func (m *Machine) cover(sources []record.SourceCoverage) {
 func (m *Machine) coverage() []record.SourceCoverage {
 	out := make([]record.SourceCoverage, 0, len(m.covered))
 	for _, s := range m.covered {
+		s.Dependencies = slices.Clone(s.Dependencies)
 		out = append(out, s)
 	}
 	slices.SortFunc(out, func(a, b record.SourceCoverage) int {

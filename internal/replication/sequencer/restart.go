@@ -15,10 +15,12 @@ import (
 //
 // A seed replaces the recorded entry of its stream only at an equal or longer
 // prefix: a shorter one would mean durable bytes A already relies on are gone,
-// and is refused STALE (seedOver); so is a different holder or Last at the same prefix. Each entry must be a well-formed prefix of an admitted
-// origin's stream in this closure. The batch is all or nothing.
+// and is refused STALE (seedOver), as is changed evidence at the same
+// prefix. Each admitted origin stream has one verified value in the batch.
+// Identical repeats are harmless. The batch is all or nothing.
 func (m *Machine) SeedCoverage(sources []record.SourceCoverage) error {
-	for _, s := range sources {
+	pending := make(map[record.OriginStream]int, len(sources))
+	for i, s := range sources {
 		if !s.Holder.Incarnation.Valid() || s.Holder.Node != s.Stream.Origin || s.Through == 0 || s.Last.Stream != s.Stream || s.Last.Sequence != s.Through ||
 			s.Stream.Cluster != m.config.Authority.Cluster || !slices.Contains(m.config.Authority.Admitted, s.Stream.Origin) {
 			return reject(fsapi.Invalid, "malformed coverage seed")
@@ -28,13 +30,12 @@ func (m *Machine) SeedCoverage(sources []record.SourceCoverage) error {
 				return err
 			}
 		}
+		if prior, ok := pending[s.Stream]; ok && !sameCoverage(sources[prior], s) {
+			return reject(fsapi.Stale, "conflicting coverage seeds for one stream")
+		}
+		pending[s.Stream] = i
 	}
-	if m.covered == nil {
-		m.covered = map[record.OriginStream]record.SourceCoverage{}
-	}
-	for _, s := range sources {
-		m.covered[s.Stream] = s
-	}
+	m.cover(sources)
 	return nil
 }
 
@@ -43,14 +44,15 @@ func (m *Machine) SeedCoverage(sources []record.SourceCoverage) error {
 // recorded entry (same holder and same Last): a different Last is two frames
 // at one sequence, and a different holder at the same prefix cannot be a
 // successor, because a successor always appends at least one LifetimeReport
-// before it is seeded. Both are refused STALE. Incarnations are UUIDs with no
+// before it is seeded. A retry must also keep the same dependencies.
+// Incarnations are UUIDs with no
 // order, so an older holder at a longer prefix is not detectable here; the
 // caller seeds only from a verified recovery.
 func seedOver(old, s record.SourceCoverage) error {
 	switch {
 	case s.Through < old.Through:
 		return reject(fsapi.Stale, "coverage seed shorter than recorded coverage")
-	case s.Through == old.Through && (s.Holder != old.Holder || s.Last != old.Last):
+	case s.Through == old.Through && !sameCoverage(s, old):
 		return reject(fsapi.Stale, "coverage seed differs from recorded coverage at the same prefix")
 	}
 	return nil
