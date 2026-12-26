@@ -293,6 +293,15 @@ func (r *Receiver) noteOpened(ctx context.Context, c *copyState) error {
 // that is short"). journal-repair-tail writes it, with no daemon running, and tornwitness reads it.
 const shortMark = "short"
 
+// MarkDoubt is for a caller outside a running receiver that learned that this disk lost
+// frames or was set back, and cannot say which (daemoncli: the note of the ends): it writes the
+// note of a loss for every journal on the disk, and the directory of the notes also if there is
+// none. That directory is the trace.
+func MarkDoubt(ctx context.Context, backend segment.Backend, text string) error {
+	r := &Receiver{cfg: Config{Backend: backend}, noted: map[record.OriginStream]bool{}}
+	return r.noteAll(ctx, text)
+}
+
 // MarkLost is for a stopped node whose own journal s lost a frame, which nobody gives back: it
 // writes the note of a loss for every journal on the disk, as noteLoss does for a copy, and
 // then, last, mark beside the note of s. So whoever finds the mark knows that all the notes

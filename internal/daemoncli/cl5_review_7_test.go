@@ -49,16 +49,30 @@ func (s *catchUpCluster) rcl7Six(ofA record.OriginStream) {
 	cl5Refused(s.t, planned, said, "the file of frame 6 itself")
 }
 
-// S1 (named to the owner, not cured; see below). B's journal dataset alone is set back to a snapshot that was made after B's last start; its control directory is
-// not touched. The record names every start, so it fits. The spec says that the launches tell "the journal set back to
-// a snapshot alone", and case 3 names only a snapshot of both together. A start behind it changes nothing.
+// S1. B's journal dataset alone is set back to a snapshot that was made after B's last start; its control directory is
+// not touched. The record names every start, so it fits, and zfs rollback keeps the numbers and the times of the files
+// that stay: no sign in the journal root tells this state.
+//
+// Turned round twice (task cl5-traces, 2026-12-26). Cured for the usual way to it, the owner's decision: B was
+// stopped cleanly with frame 6, so its control directory has the note of the ends, and the tool or B's next start finds
+// the copy shorter than its note and makes the trace. Not cured and named in case 3 of the list: B was killed, so
+// there is no note. There the plan is made, and what is asked is that it names the case to the person.
 func TestRcl7S1_TheJournalAloneSetBackWithinTheLastStart(t *testing.T) {
-	for name, again := range map[string]bool{"asked at once": false, "started again first": true} {
-		t.Run(name, func(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		clean, starts bool
+	}{{"after a clean stop, asked at once", true, false}, {"after a clean stop, started again first", true, true},
+		{"after a kill, asked at once", false, false}, {"after a kill, started again first", false, true}} {
+		t.Run(c.name, func(t *testing.T) {
 			s, ofA := rcl7Born(t, nil)
 			root, snapshot := cl5Root(s, 1), filepath.Join(t.TempDir(), "snapshot")
 			cl5Must(t, cl5CopyFiles(root, snapshot))
 			s.rcl7Six(ofA)
+			if note := filepath.Join(s.configs[1].ControlDir, endsFile); c.clean {
+				cl5Must(t, noteEnds(s.configs[1].ControlDir)) // the daemon that took frame 6 was stopped
+			} else {
+				cl5Must(t, os.Remove(note)) // it was killed: its start took the note away, and no stop wrote one
+			}
 			// The rollback. The files that stay keep their numbers, as zfs rollback leaves them: only what is new goes.
 			cl5Must(t, filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 				if err != nil || d.IsDir() {
@@ -69,21 +83,23 @@ func TestRcl7S1_TheJournalAloneSetBackWithinTheLastStart(t *testing.T) {
 				}
 				return nil
 			}))
-			if again {
+			if c.starts {
 				cl5Must(t, os.Rename(s.framePath(0, "origin-v3", ofA, 6), filepath.Join(t.TempDir(), "half")))
 				s.restart(retentionServeOptions)
 				s.stop()
 				s.tear(0, ofA, 6, nextFrame(t, ofA, 6), 150)
 			}
-			// Turned round (task cl5-traces, 2026-12-26): no sign in the journal root tells this state, since
-			// zfs rollback keeps the numbers and the times of the files that stay. So it is case 3 of the loss
-			// without a trace, and what is asked is that the plan names it to the person, in the check and in
-			// the list. If a later cure refuses this disk, this test fails and is turned back.
 			cut, said := s.rcl6Cut(ofA)
+			if c.clean {
+				if cut || !s.rcl6Trace(1) {
+					t.Fatalf("B's journal is shorter than at its clean stop: cut %v, trace %v:\n%.400s", cut, s.rcl6Trace(1), said)
+				}
+				return
+			}
 			if !cut {
 				t.Fatalf("this is refused now; ask again for the refusal and take the case out of the list:\n%.300s", said)
 			}
-			for _, names := range []string{"its journal alone to a snapshot made\n     after the node's last start", "no node's journal was set back to a snapshot (zfs rollback), alone or"} {
+			for _, names := range []string{"Its journal alone, if that is from after the node's last start and\n     the node was killed or lost power before it was set back", "no node's disk was set back in time or copied", "and of the host below it"} {
 				if !strings.Contains(said, names) {
 					t.Errorf("the plan does not name the journal alone set back (%q):\n%s", names, said)
 				}

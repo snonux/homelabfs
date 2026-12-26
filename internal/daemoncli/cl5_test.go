@@ -83,6 +83,7 @@ func cl5Short(t *testing.T) (s *catchUpCluster, old, ofA record.OriginStream) {
 	if err := os.Remove(s.framePath(1, "origin-v3", old, 5)); err != nil {
 		t.Fatal(err)
 	}
+	s.killed(1) // the frame went while the node ran: behind a clean stop the note of the ends tells it, and the tool makes the trace itself
 	return s, old, ofA
 }
 
@@ -529,6 +530,14 @@ func TestCl5Format8AndOlderBuilds(t *testing.T) {
 		t.Fatalf("this build's witness is of %s", w.Format)
 	}
 	olds := strings.Split(os.Getenv("HFS_CL5_OLD"), ":")
+	// The note of the ends of a clean stop (task cl5-traces, S1) is a name that an older build does not know either.
+	for _, old := range olds {
+		args := append([]string{"journal-witness", "--config", configName(s.configs[2]), "--disposable-validation"}, s.ask(stream, 6)...)
+		if out, err := exec.Command(old, args...).CombinedOutput(); err == nil || !strings.Contains(string(out), endsFile+": this version does not know the name") {
+			t.Errorf("%s reads node 2's disk with a note of the ends: %v\n%s", filepath.Base(old), err, out)
+		}
+	}
+	s.killed()
 	// On disks with a birth record (task cl5-traces) an older build reads nothing: no plan and no witness, by the record's name.
 	const unknown = "birth-v1: a directory that this version does not know"
 	for _, old := range olds {
