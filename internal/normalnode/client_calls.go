@@ -99,7 +99,7 @@ func (c *Client) sendID(call clientCall, seen *namedObjects, id record.RequestID
 		return failed(err)
 	}
 	if id.Valid() {
-		if c.numbers.current(c, id.Session) != nil {
+		if c.checkMutationSession(id.Session) != nil {
 			return failed(fsapi.Stale)
 		}
 		request.Document.Internal.ID = id

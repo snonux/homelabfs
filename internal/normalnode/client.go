@@ -381,7 +381,7 @@ func (c *Client) run() {
 		case job := <-c.queue:
 			call := job.clientCall
 			if c.halted.Err() != nil {
-				finish(call.request, fsapi.Result{Code: fsapi.Unavailable})
+				c.finishStopped(job)
 				continue
 			}
 			result := c.executeJob(job)
@@ -391,7 +391,7 @@ func (c *Client) run() {
 		}
 	}
 	for len(c.queue) > 0 { // closed, so nothing is added any more
-		finish((<-c.queue).request, fsapi.Result{Code: fsapi.Unavailable})
+		c.finishStopped(<-c.queue)
 	}
 }
 

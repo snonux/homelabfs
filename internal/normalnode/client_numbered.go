@@ -70,7 +70,7 @@ func (c *Client) MutationSession() (fsapi.SessionID, error) {
 	return s.session, nil
 }
 
-func (s *requestSeries) current(c *Client, id fsapi.SessionID) error {
+func (c *Client) checkMutationSession(id fsapi.SessionID) error {
 	session, err := c.MutationSession()
 	if err != nil {
 		return err
@@ -88,7 +88,7 @@ func (c *Client) DispatchNumbered(ctx context.Context, r *fsapi.Request, id fsap
 	if !id.Valid() {
 		return fsapi.Invalid
 	}
-	if err := c.numbers.current(c, id.Session); err != nil {
+	if err := c.checkMutationSession(id.Session); err != nil {
 		return err
 	}
 	return c.dispatch(ctx, r, q, id)
@@ -109,18 +109,14 @@ func (c *Client) executeJob(job clientJob) fsapi.Result {
 
 func (c *Client) numbered(job clientJob) fsapi.Result {
 	s := c.numbers
-	if err := s.current(c, job.id.Session); err != nil {
+	if old, ok := c.replay(job); ok {
+		return old
+	}
+	if err := c.checkMutationSession(job.id.Session); err != nil {
 		return failed(err)
 	}
 	n := job.id.Number
 	cred := job.request.Credentials()
-	if n <= uint64(len(s.history)) {
-		old := s.history[n-1]
-		if !reflect.DeepEqual(old.cred, cred) || !reflect.DeepEqual(old.command, job.command) {
-			return failed(fsapi.Invalid)
-		}
-		return old.result
-	}
 	if n != uint64(len(s.history))+1 {
 		return failed(fsapi.Invalid)
 	}
@@ -134,4 +130,30 @@ func (c *Client) numbered(job clientJob) fsapi.Result {
 	s.history = append(s.history, numberedAnswer{job.command, cred, result})
 	s.uncertain = result.Code == fsapi.IO
 	return result
+}
+
+// replay runs only on the mutation worker. The queue checks the session
+// before admission. A duplicate may still be waiting as the original
+// times out and stops admission. Never call that duplicate "not sent".
+func (c *Client) replay(job clientJob) (fsapi.Result, bool) {
+	if !job.id.Valid() || job.id.Number > uint64(len(c.numbers.history)) {
+		return fsapi.Result{}, false
+	}
+	_, _, install, ok := c.repl.installedAt()
+	if !ok || install != c.numbers.install {
+		return failed(fsapi.Stale), true
+	}
+	old := c.numbers.history[job.id.Number-1]
+	if !reflect.DeepEqual(old.cred, job.request.Credentials()) || !reflect.DeepEqual(old.command, job.command) {
+		return failed(fsapi.Invalid), true
+	}
+	return old.result, true
+}
+
+func (c *Client) finishStopped(job clientJob) {
+	result, known := c.replay(job)
+	if !known {
+		result = failed(fsapi.Unavailable)
+	}
+	finish(job.request, result)
 }
