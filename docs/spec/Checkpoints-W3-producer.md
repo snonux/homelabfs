@@ -412,7 +412,7 @@ cut against CURRENT. D7 excludes trailing receiver checkpoints from delivery deb
 `TestDeliveredBarrierContinuation` reconstructs two consecutive baselines in fresh
 views, checking the predecessor digest, symlinks, file bytes and both truncations.
 `TestDeliveredBarrierInternalRequests` uses `InternalPlanner` on B and C's class 2 documents. With `PlanSnapshotRequests` the carrier checks the admitted session and stream against A's installed volume and uses the role's permission view (test only).
-`ExactRequests` denies a changed plan before grant. No client or storage snapshot runs here. A `Write` still needs an open handle in A's view.
+`ExactRequests` denies a changed plan before grant. No client or storage snapshot runs here. With the installed planner A checks space and opens and releases its own temporary handle for each WRITE. `TestDeliveredBarrierWrite` checks the resulting bytes from two origins with the shared empty baseline and unmounted client trust.
 
 **Found on the way, fixed for every all-origin daemon.** A session was closed, and
 its origin gated until the next install, when a `DURABLE` overtook its DATA or
