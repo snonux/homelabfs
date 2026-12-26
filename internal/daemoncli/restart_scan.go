@@ -49,7 +49,7 @@ func (d *restartDisk) list(ctx context.Context, a record.NormalAuthority, p reco
 		return nil, err
 	}
 	d.pending = slices.Clone(streams)
-	d.copies = restartCopies{a: a, self: p.Node, claims: make(map[record.OriginStream][]record.NormalRef)}
+	d.copies = restartCopies{a: a, previous: p, claims: make(map[record.OriginStream][]restartClaim)}
 	d.files = restartBudget{Backend: d.journal, entries: 4096, bytes: 64 << 20, listed: make(map[string]*restartEntry)}
 	return streams, nil
 }

@@ -48,7 +48,11 @@ func (s *replicationServe) serveRestart(ctx context.Context) {
 	if !s.opts.restart {
 		return
 	}
-	st, err := s.node.RunRestart(ctx, s.restartConfig())
+	cfg := s.restartConfig()
+	st, err := s.node.RunRestart(ctx, cfg)
+	if disk, ok := cfg.Disk.(*restartDisk); ok {
+		err = errors.Join(err, disk.traceLoss(ctx, s.journal, st))
+	}
 	switch {
 	case errors.Is(err, normalnode.ErrNoRestart):
 		s.log.Info("restart driver: nothing to restart", "reason", err.Error())
