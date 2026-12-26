@@ -14,7 +14,7 @@ made; before the 24 hours). New and small: P3, H3. My own attacks, on two real V
 | | Verdict | What was tried and seen |
 |---|---|---|
 | A2 | met | `socat` taken away on the real Rocky: `NOT READY Rocky: not installed: socat`. With it `prepare` passes |
-| A3 | @A3@ | Fresh VMs, nothing made by hand: `prepare` passes. The driver's own comparison in the `sh` of both systems: an empty `hfs-nfs7-keep` is not named; a name in it, a link or a file in its place is. The look says the same |
+| A3 | met | Fresh VMs, nothing made by hand: `prepare`, then `RESULT PASS cleanup` (both hosts as before); only the empty folder stays. The driver's own comparison in the `sh` of both systems: an empty `hfs-nfs7-keep` is not named; a name in it, a link or a file in its place is. The look says the same |
 | A4 | met | The real `smoke` at `77b04cfe` passes: `USE 0` before, `USE 956` after. The watcher asks with the path that gave it 985 operations in run 4; the cured watcher itself I have not seen write its number |
 | A5 | met | Without KVM: `NOT READY a VM without KVM` |
 | B1 | met | Refused: any second link (`veth`, `ifb`, bridge, `tun`), an open master to `root@rocky.lan`, no `ip`. From inside no link and no address can be made, no namespace; no capability is left. My four planted ways to the real `ssh` are refused before the step |
@@ -195,7 +195,7 @@ Two QEMU VMs in a container without KVM (loopback only), FreeBSD 15.1 and Rocky 
 | 4 | as 3 | `load`: the dead-man had failed the volume during a slow start, V2 |
 | 5 | as 3, with longer limits | ended by me during `prepare`, for the second look |
 | 6 | `77b04cfe`, no KVM check, in `canary-pair-net.sh` | `smoke` passes; `watch`: my own load |
-| 7 | the same, a second pair | `prepare`, then `cleanup`: see A3 |
+| 7 | the same, a second pair | `prepare`, then by hand `RESULT PASS cleanup` (A3) |
 
 ## What is not shown
 
