@@ -91,3 +91,37 @@ func TestReviewInventorySubstitutedScan(t *testing.T) {
 		t.Fatalf("wrong journal in scan: %v %v %v", s, err, w.log)
 	}
 }
+
+// A count alone cannot show whether a volume with no old directory
+// retained the identity under which the daemon looked for its journals.
+func TestReviewInventoryUnlistedEpoch(t *testing.T) {
+	for _, change := range []bool{false, true} {
+		w := newWorld(t)
+		w.crash()
+		candidate := w.authority
+		other := candidate.Volumes[0]
+		other.Volume = uid(0x12)
+		candidate.Volumes = append(slices.Clone(candidate.Volumes), other)
+		actual := candidate
+		actual.Volumes = slices.Clone(candidate.Volumes)
+		if change {
+			actual.ManifestVersion++
+			actual.Volumes[1].Epoch++
+		}
+		m := reviewInventoryMachine(t, w, candidate, actual, func(ctx context.Context) ([]record.OriginStream, error) {
+			return normalnode.EarlierStreams(ctx, w.disk, candidate, w.stream.Origin, uid(0xba))
+		})
+		for range 4 {
+			if _, err := m.Step(w.ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s := m.Status()
+		if change && (s.Phase != recovery.Discovering || s.Hold != recovery.Quarantined) {
+			t.Fatalf("unlisted volume changed: %+v", s)
+		}
+		if !change && s.Phase != recovery.Reconciling {
+			t.Fatalf("unlisted volume unchanged: %+v", s)
+		}
+	}
+}
