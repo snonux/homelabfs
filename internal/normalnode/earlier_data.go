@@ -402,7 +402,11 @@ func (n *Node) lookForEarlierData(ctx context.Context, a record.NormalAuthority)
 		return err // the scan did not end
 	}
 	if err != nil {
-		if wrong := n.wrongKeyFor(ctx, a); wrong != nil {
+		if wrong, problem := n.heldCheckpoint(ctx, a); problem != nil {
+			// A diagnostic must not change the cause or retry policy of
+			// the original refusal, even if a concurrent read failed.
+			err = fmt.Errorf("%w. Current checkpoint inspection failed for closure %s. %v", err, a.Closure, problem)
+		} else if wrong != nil {
 			n.repl.wrongKey.Store(wrong)
 			err = fmt.Errorf("%w. And: %w", err, wrong.err)
 		}

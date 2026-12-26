@@ -63,24 +63,22 @@ func (r *Replication) Ledger() (use logicalview.LedgerUse, view fsapi.UUID, ok b
 	return cl.view.Ledger(), cl.view.Generation(), true
 }
 
-// wrongKeyFor is the key that the newest checkpoint of a's closure on this node's disk does
-// not fit, or nil. A daemon reads its keys only when it starts, and an A that starts again
-// refuses its authority for the data on its disk (refuseEarlierData). So its producer never
-// runs, and nobody else would name the key. This only reads. A checkpoint that cannot be
-// read says nothing about a key, nor does a volume that has none yet.
-func (n *Node) wrongKeyFor(ctx context.Context, a record.NormalAuthority) *keyRefusal {
+// heldCheckpoint inspects the newest checkpoint of a refused authority's
+// closure. Its producer may never start. Report a failed read separately
+// from incompatible settings. Neither can lift the original refusal.
+func (n *Node) heldCheckpoint(ctx context.Context, a record.NormalAuthority) (*keyRefusal, error) {
 	if n.repl == nil || n.repl.roles == nil {
-		return nil
+		return nil, nil
 	}
 	m, raw, err := closurestore.ReadCurrent(ctx, n.journal, a.Cluster, a.Closure)
 	if err != nil || raw == nil {
-		return nil
+		return nil, err
 	}
 	b, err := baseline.Decode(m, raw)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("baseline decode: %w", err)
 	}
-	return refusedKey(b, n.repl.roles.cfg.Limits.Ledger > 0, n.repl.roles.cfg.NamelessEnd)
+	return refusedKey(b, n.repl.roles.cfg.Limits.Ledger > 0, n.repl.roles.cfg.NamelessEnd), nil
 }
 
 // adminLedger is Ledger for the admin socket, or nil. An A whose store does not fit one of

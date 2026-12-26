@@ -200,7 +200,8 @@ func (s *Store) pointerTo(c *Checkpoint) pointer {
 }
 
 // ReadCurrent returns the current manifest of a closure and the verified bytes of its
-// baseline, or no bytes if nothing is published. It needs no lock and writes nothing, not
+// baseline, or no bytes if nothing is published. It checks the length in
+// CURRENT just as Open does. It needs no lock and writes nothing, not
 // even the directory: Open makes, syncs and sweeps. So it says what the files say now, not
 // what is durable. A store that lost its pointer is ErrCorrupt, as for Open.
 //
@@ -223,17 +224,29 @@ func (s *Store) look(ctx context.Context) (m record.ClosureCheckpoint, raw []byt
 		if err = s.pointerLost(ctx); errors.Is(err, fs.ErrNotExist) {
 			err = nil // no directory either
 		}
+		if err != nil {
+			return m, nil, fmt.Errorf("CURRENT: %w", err)
+		}
 		return m, nil, err
 	}
-	if err != nil || p.digest == (record.Hash{}) && p.length == 0 {
-		return m, nil, err
+	if err != nil {
+		return m, nil, fmt.Errorf("CURRENT: %w", err)
+	}
+	if p.digest == (record.Hash{}) && p.length == 0 {
+		return m, nil, nil
 	}
 	c, err := s.load(ctx, p.digest)
 	if err != nil {
-		return m, nil, err
+		return m, nil, fmt.Errorf("manifest: %w", err)
+	}
+	if p.length != uint64(len(c.Object)) {
+		return m, nil, fmt.Errorf("%w: CURRENT gives another manifest length", ErrCorrupt)
 	}
 	raw, err = s.get(ctx, c.Manifest.Baseline)
-	return c.Manifest, raw, err
+	if err != nil {
+		return m, nil, fmt.Errorf("baseline: %w", err)
+	}
+	return c.Manifest, raw, nil
 }
 
 // readOnly is a backend for ReadCurrent, which asks for no lock.
