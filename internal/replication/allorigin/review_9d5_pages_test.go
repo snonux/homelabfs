@@ -14,12 +14,13 @@ func TestReview9d5RevisionChangedBetweenReplies(t *testing.T) {
 	a, h := newAdapter(t)
 	h.reads.answer = func(q record.ReadRequest, p *record.ReadReply) {
 		p.Attr = dirMeta()
-		if q.Cookie == 0 {
-			p.Entries = []record.ReadEntry{{Name: "first", Object: file, EntryRevision: 1, Cookie: 1, Kind: 1}}
+		p.Data = directoryData(1)
+		if q.Cookie == record.DirectoryPageFlag {
+			p.Entries = []record.ReadEntry{{Name: "first", Object: file, EntryRevision: 1, Cookie: record.DirectoryPageFlag + 1}}
 			return
 		}
 		p.Attr.Revision++
-		p.Entries = []record.ReadEntry{{Name: "second", Object: file, EntryRevision: 1, Cookie: 2, Kind: 1}}
+		p.Entries = []record.ReadEntry{{Name: "second", Object: file, EntryRevision: 1, Cookie: record.DirectoryPageFlag + 2}}
 		p.EOF = true
 	}
 	got, err := a.Dispatch(t.Context(), reader, fsapi.Command{Operation: fsapi.Readdir, Mount: volume, Object: file, Limit: 2})

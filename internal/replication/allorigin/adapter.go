@@ -119,7 +119,7 @@ func New(c Config) (*Adapter, error) {
 		return nil, reject(fsapi.Invalid, "incomplete adapter configuration")
 	case !slices.Contains(c.Authority.Admitted, c.Launch.Node):
 		return nil, reject(fsapi.Permission, "launch is not an admitted origin")
-	case !slices.ContainsFunc(c.Authority.Volumes, func(v record.NormalVolume) bool { return v.Volume == c.Volume }):
+	case !slices.ContainsFunc(c.Authority.Volumes, func(v record.NormalVolume) bool { return v.Volume == c.Volume && v.Generation == c.Generation }):
 		return nil, reject(fsapi.Invalid, "volume outside the closure")
 	}
 	hash, err := record.NormalAuthorityHash(c.Authority)

@@ -351,48 +351,61 @@ func metadataOf(a fsapi.Attr, text []byte) record.Metadata {
 		Atime: a.Atime, Mtime: a.Mtime, Ctime: a.Ctime, SymlinkText: slices.Clone(text)}
 }
 
-// readdir answers one page after Cookie. Cookies are 1-based positions in raw
-// name order at this cut. A continuation is safe only while the directory
-// revision is unchanged; the caller binds that with DirectoryRevision. Each
-// entry carries kind and revision. A cookie past the last name is Invalid.
+// The original READDIR serves one page and refuses continuation. A client
+// that asks for a bound page sets the cookie flag even on the first request.
 func (s *ReadServer) readdir(ctx context.Context, o *logicalview.Observation, cred fsapi.Cred, q record.ReadRequest, p *record.ReadReply) error {
-	rev, gen, err := s.readdirBound(ctx, o, cred, q)
-	if err != nil {
-		return err
+	page := q.Cookie&record.DirectoryPageFlag != 0
+	if !page && q.Cookie != 0 {
+		return fsapi.Unsupported
 	}
-	after, err := s.readdirAfter(ctx, o, cred, q, rev, gen)
-	if err != nil {
-		return err
+	gen := s.config.View.Generation()
+	var after string
+	var rev uint64
+	if page {
+		var err error
+		after, rev, err = s.readdirStart(ctx, o, cred, q, gen)
+		if err != nil {
+			return err
+		}
 	}
 	r, err := s.observeDir(ctx, o, cred, q, after, maxReadEntries, rev, gen)
 	if err != nil {
 		return err
 	}
-	if r.Attr == nil || r.Attr.Kind != fsapi.Directory || r.DirectoryRevision == 0 {
-		return fsapi.IO
+	if page {
+		if r.Attr == nil || r.Attr.Kind != fsapi.Directory || r.DirectoryRevision != rev || r.Attr.Revision != rev {
+			return fsapi.IO
+		}
+		m := metadataOf(*r.Attr, nil)
+		p.Attr = &m
+		p.Data = append(p.Data, gen[:]...)
 	}
-	m := metadataOf(*r.Attr, nil)
-	p.Attr = &m
 	for i, e := range r.Entries {
 		if e.Revision == 0 || e.Kind < fsapi.Regular || e.Kind > fsapi.Symlink || e.Object.Home != q.Volume {
 			return fsapi.IO
 		}
-		p.Entries = append(p.Entries, record.ReadEntry{Name: e.Name, Object: e.Object, EntryRevision: e.Revision, Kind: uint8(e.Kind), Cookie: q.Cookie + uint64(i+1)})
+		p.Entries = append(p.Entries, record.ReadEntry{Name: e.Name, Object: e.Object, EntryRevision: e.Revision, Cookie: q.Cookie + uint64(i+1)})
+		if page {
+			p.Data = append(p.Data, uint8(e.Kind))
+		}
 	}
 	p.EOF = len(r.Entries) < maxReadEntries
 	return nil
 }
 
-// readdirBound is the directory revision and serving generation of this cut.
-func (s *ReadServer) readdirBound(ctx context.Context, o *logicalview.Observation, cred fsapi.Cred, q record.ReadRequest) (uint64, fsapi.UUID, error) {
+// readdirStart finds the directory revision and exclusive name cursor at
+// this cut. A position past the last name is invalid.
+func (s *ReadServer) readdirStart(ctx context.Context, o *logicalview.Observation, cred fsapi.Cred, q record.ReadRequest, gen fsapi.UUID) (string, uint64, error) {
 	r, err := s.config.Observer.Observe(ctx, o, cred, fsapi.Command{Operation: fsapi.Getattr, Mount: q.Volume, Object: q.Object})
 	if err != nil {
-		return 0, fsapi.UUID{}, err
+		return "", 0, err
 	}
 	if r.Attr == nil || r.Attr.Kind != fsapi.Directory || r.Attr.Revision == 0 {
-		return 0, fsapi.UUID{}, fsapi.NotDirectory
+		return "", 0, fsapi.NotDirectory
 	}
-	return r.Attr.Revision, s.config.View.Generation(), nil
+	rev := r.Attr.Revision
+	after, err := s.readdirAfter(ctx, o, cred, q, rev, gen)
+	return after, rev, err
 }
 
 func (s *ReadServer) observeDir(ctx context.Context, o *logicalview.Observation, cred fsapi.Cred, q record.ReadRequest, after string, limit int, rev uint64, gen fsapi.UUID) (fsapi.Result, error) {
@@ -405,14 +418,17 @@ func (s *ReadServer) observeDir(ctx context.Context, o *logicalview.Observation,
 
 // readdirAfter maps a continuation cookie to the exclusive name cursor.
 func (s *ReadServer) readdirAfter(ctx context.Context, o *logicalview.Observation, cred fsapi.Cred, q record.ReadRequest, rev uint64, gen fsapi.UUID) (string, error) {
-	after, left := "", q.Cookie
+	after, left := "", q.Cookie&^record.DirectoryPageFlag
 	for left > 0 {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		n := int(min(left, uint64(maxReadEntries)))
 		r, err := s.observeDir(ctx, o, cred, q, after, n, rev, gen)
 		if err != nil {
 			return "", err
 		}
-		if len(r.Entries) == 0 || uint64(len(r.Entries)) < uint64(n) && left > uint64(len(r.Entries)) {
+		if len(r.Entries) != n || r.Entries[n-1].Name <= after {
 			return "", fsapi.Invalid
 		}
 		left -= uint64(len(r.Entries))

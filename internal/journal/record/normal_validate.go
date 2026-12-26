@@ -421,7 +421,11 @@ func CheckReadReply(request, reply NormalControl) error {
 	case 2:
 		valid = !object && attr && !entries && !data && !p.EOF
 	case 3:
-		valid = !object && attr && !data && (!entries || p.Entries[0].Cookie > q.Cookie)
+		if q.Cookie&DirectoryPageFlag != 0 {
+			valid = !object && attr && validDirectoryPage(q.Cookie, p)
+		} else {
+			valid = !object && !attr && !data && (!entries || p.Entries[0].Cookie > q.Cookie)
+		}
 	case 4:
 		valid = !object && !attr && !entries && len(p.Data) <= int(q.Length)
 	case 5:
@@ -433,4 +437,23 @@ func CheckReadReply(request, reply NormalControl) error {
 		return failure("read reply fields for request kind")
 	}
 	return nil
+}
+
+// A page carries A's serving UUID followed by one kind byte per entry.
+// The cookies must name consecutive positions, including across pages.
+func validDirectoryPage(cookie uint64, p ReadReply) bool {
+	if len(p.Entries) > 1024 || len(p.Data) != len(UUID{})+len(p.Entries) || !p.EOF && len(p.Entries) == 0 {
+		return false
+	}
+	if !UUID(p.Data).Valid() {
+		return false
+	}
+	for i, entry := range p.Entries {
+		kind := p.Data[len(UUID{})+i]
+		if kind < 1 || kind > 3 || cookie == math.MaxUint64 || entry.Cookie != cookie+1 {
+			return false
+		}
+		cookie = entry.Cookie
+	}
+	return true
 }

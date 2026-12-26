@@ -200,6 +200,9 @@ func (c *Client) claim(call clientCall, stream record.OriginStream, seen *namedO
 func (c *Client) read(call clientCall) fsapi.Result { return c.readUntil(c.ctx, call) }
 
 func (c *Client) readUntil(ctx context.Context, call clientCall) fsapi.Result {
+	// All pages of one directory call share one deadline.
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
 	a, _, err := c.repl.clientAuthority()
 	if err != nil {
 		return failed(err)

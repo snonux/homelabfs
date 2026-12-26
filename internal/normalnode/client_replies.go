@@ -115,8 +115,9 @@ func (r remoteReads) Serve(ctx context.Context, request record.NormalControl) (r
 	}
 	q.AtLeast = c.newest(request.Header.Authority) // of every call of this node
 	request.Payload = q
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
-	defer cancel()
+	if ctx.Err() != nil {
+		return record.NormalControl{}, fsapi.Unavailable
+	}
 	ctx, call := c.replies.add(ctx, q.Read, request.Header)
 	err := c.current(request.Header)
 	if err == nil {

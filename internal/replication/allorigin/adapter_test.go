@@ -286,6 +286,11 @@ func meta() *record.Metadata {
 	return &record.Metadata{Revision: 3, Type: uint8(fsapi.Regular), UID: 1000, GID: 1000, Mode: 0o644, Size: 5, Nlink: 1, Mtime: fsapi.Timestamp{Seconds: 9}}
 }
 
+func directoryData(kinds ...byte) []byte {
+	gen := uid(79)
+	return append(gen[:], kinds...)
+}
+
 func dirMeta() *record.Metadata {
 	return &record.Metadata{Revision: 3, Type: uint8(fsapi.Directory), UID: 1000, GID: 1000, Mode: 0o755, Nlink: 2}
 }
@@ -325,7 +330,8 @@ func TestReadKindsAreServedThroughReadServer(t *testing.T) {
 		case 2:
 			p.Attr = meta()
 		case 3:
-			p.Attr, p.Entries, p.EOF = dirMeta(), []record.ReadEntry{{Name: "a", Object: file, EntryRevision: 2, Kind: 1, Cookie: 1}}, true
+			p.Data = directoryData(1)
+			p.Attr, p.Entries, p.EOF = dirMeta(), []record.ReadEntry{{Name: "a", Object: file, EntryRevision: 2, Cookie: record.DirectoryPageFlag + 1}}, true
 		case 4:
 			p.Data, p.EOF = []byte("he"), false
 		case 6:
@@ -336,7 +342,7 @@ func TestReadKindsAreServedThroughReadServer(t *testing.T) {
 	if r, err := a.Dispatch(ctx, reader, fsapi.Command{Operation: fsapi.Getattr, Mount: volume, Object: file}); err != nil || r.Attr.Object != file || r.Attr.Size != 5 {
 		t.Fatalf("getattr %+v %v", r, err)
 	}
-	if r, err := a.Dispatch(ctx, reader, fsapi.Command{Operation: fsapi.Readdir, Mount: volume, Object: file, Limit: 1}); err != nil || len(r.Entries) != 1 || r.Entries[0] != (fsapi.DirEntry{Name: "a", Object: file, Revision: 2, Kind: fsapi.Regular}) || r.DirectoryRevision != 3 || r.Generation != uid(4) {
+	if r, err := a.Dispatch(ctx, reader, fsapi.Command{Operation: fsapi.Readdir, Mount: volume, Object: file, Limit: 1}); err != nil || len(r.Entries) != 1 || r.Entries[0] != (fsapi.DirEntry{Name: "a", Object: file, Revision: 2, Kind: fsapi.Regular}) || r.DirectoryRevision != 3 || r.Generation != uid(79) {
 		t.Fatalf("readdir %+v %v", r, err)
 	}
 	if r, err := a.Dispatch(ctx, reader, fsapi.Command{Operation: fsapi.Read, Mount: volume, Object: file, Offset: 3, Size: 2}); err != nil || string(r.Data) != "he" || r.Count != 2 {
@@ -447,18 +453,20 @@ func TestReaddirContinuesAndRefusesAStuckPage(t *testing.T) {
 	a, h := newAdapter(t)
 	h.reads.answer = func(q record.ReadRequest, p *record.ReadReply) {
 		p.Attr = dirMeta()
-		if q.Cookie == 0 {
-			p.Entries = []record.ReadEntry{{Name: "a", Object: file, EntryRevision: 2, Kind: 1, Cookie: 1}}
+		p.Data = directoryData(1)
+		if q.Cookie == record.DirectoryPageFlag {
+			p.Entries = []record.ReadEntry{{Name: "a", Object: file, EntryRevision: 2, Cookie: record.DirectoryPageFlag + 1}}
 			return
 		}
-		p.Entries, p.EOF = []record.ReadEntry{{Name: "b", Object: file, EntryRevision: 2, Kind: 1, Cookie: 2}}, true
+		p.Entries, p.EOF = []record.ReadEntry{{Name: "b", Object: file, EntryRevision: 2, Cookie: record.DirectoryPageFlag + 2}}, true
 	}
 	r, err := a.Dispatch(t.Context(), reader, fsapi.Command{Operation: fsapi.Readdir, Mount: volume, Object: file, Limit: 2})
 	if err != nil || len(r.Entries) != 2 || r.Entries[0].Name != "a" || r.Entries[1].Name != "b" {
 		t.Fatalf("continued listing %+v %v", r, err)
 	}
 	h.reads.answer = func(_ record.ReadRequest, p *record.ReadReply) {
-		p.Attr, p.Entries = dirMeta(), []record.ReadEntry{{Name: "a", Object: file, EntryRevision: 2, Kind: 1, Cookie: 1}}
+		p.Data = directoryData(1)
+		p.Attr, p.Entries = dirMeta(), []record.ReadEntry{{Name: "a", Object: file, EntryRevision: 2, Cookie: record.DirectoryPageFlag + 1}}
 	}
 	if _, err := a.Dispatch(t.Context(), reader, fsapi.Command{Operation: fsapi.Readdir, Mount: volume, Object: file, Limit: 2}); err == nil {
 		t.Fatal("a page that does not advance was accepted")
@@ -524,10 +532,11 @@ func TestReaddirWalksPastOnePageOfA(t *testing.T) {
 	a, h := newAdapter(t)
 	h.reads.answer = func(q record.ReadRequest, p *record.ReadReply) {
 		p.Attr = dirMeta()
-		start := int(q.Cookie)
+		start := int(q.Cookie &^ record.DirectoryPageFlag)
 		for i := start; i < 1025 && len(p.Entries) < 1024; i++ {
-			p.Entries = append(p.Entries, record.ReadEntry{Name: fmt.Sprintf("e%04d", i), Object: file, EntryRevision: 1, Kind: 1, Cookie: uint64(i + 1)})
+			p.Entries = append(p.Entries, record.ReadEntry{Name: fmt.Sprintf("e%04d", i), Object: file, EntryRevision: 1, Cookie: record.DirectoryPageFlag + uint64(i+1)})
 		}
+		p.Data = directoryData(slices.Repeat([]byte{1}, len(p.Entries))...)
 		p.EOF = start+len(p.Entries) == 1025
 	}
 	first, err := a.Dispatch(t.Context(), reader, fsapi.Command{Operation: fsapi.Readdir, Mount: volume, Object: file, Limit: 1024})
@@ -543,10 +552,42 @@ func TestReaddirWalksPastOnePageOfA(t *testing.T) {
 func TestReaddirRefusesAnEntryWithoutKind(t *testing.T) {
 	a, h := newAdapter(t)
 	h.reads.answer = func(_ record.ReadRequest, p *record.ReadReply) {
-		p.Attr, p.Entries, p.EOF = dirMeta(), []record.ReadEntry{{Name: "a", Object: file, EntryRevision: 1, Cookie: 1}}, true
+		p.Data = directoryData()
+		p.Attr, p.Entries, p.EOF = dirMeta(), []record.ReadEntry{{Name: "a", Object: file, EntryRevision: 1, Cookie: record.DirectoryPageFlag + 1}}, true
 	}
 	if _, err := a.Dispatch(t.Context(), reader, fsapi.Command{Operation: fsapi.Readdir, Mount: volume, Object: file, Limit: 1}); err == nil {
 		t.Fatal("an entry without kind was accepted")
+	}
+}
+
+// An old server refuses nonzero cookies. No partial result may escape,
+// even if a refusal comes after the first page.
+func TestReaddirRefusesPartialListing(t *testing.T) {
+	a, h := newAdapter(t)
+	h.reads.answer = func(q record.ReadRequest, p *record.ReadReply) {
+		if q.Cookie != record.DirectoryPageFlag {
+			p.Code = uint16(fsapi.Unsupported)
+			return
+		}
+		p.Attr, p.Data = dirMeta(), directoryData(1)
+		p.Entries = []record.ReadEntry{{Name: "a", Object: file, EntryRevision: 2, Cookie: q.Cookie + 1}}
+	}
+	got, err := a.Dispatch(t.Context(), reader, fsapi.Command{Operation: fsapi.Readdir, Mount: volume, Object: file, Limit: 2})
+	if !errors.Is(err, fsapi.Unsupported) || len(got.Entries) != 0 || got.Attr != nil || len(h.reads.requests) != 2 {
+		t.Fatalf("partial page: %+v, %v", got, err)
+	}
+}
+
+func TestReaddirRefusesMoreThanOnePage(t *testing.T) {
+	a, h := newAdapter(t)
+	h.reads.answer = func(q record.ReadRequest, p *record.ReadReply) {
+		p.Attr, p.Data, p.EOF = dirMeta(), directoryData(slices.Repeat([]byte{1}, 1025)...), true
+		for i := range 1025 {
+			p.Entries = append(p.Entries, record.ReadEntry{Name: fmt.Sprintf("e%04d", i), Object: file, EntryRevision: 1, Cookie: q.Cookie + uint64(i+1)})
+		}
+	}
+	if _, err := a.Dispatch(t.Context(), reader, fsapi.Command{Operation: fsapi.Readdir, Mount: volume, Object: file, Limit: 1024}); err == nil {
+		t.Fatal("a reply with 1025 names was accepted")
 	}
 }
 

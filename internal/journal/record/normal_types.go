@@ -376,13 +376,16 @@ type ReadRequest struct {
 	AtLeast            *SelectedRef
 }
 
-// ReadEntry is one directory entry of a READDIR reply. Kind is the object's
-// immutable type: regular (1), directory (2) or symlink (3).
+// DirectoryPageFlag in a READDIR cookie requests directory attributes,
+// the serving generation and entry kinds. Older servers refuse any nonzero
+// cookie. Every entry cookie in a page carries the same flag.
+const DirectoryPageFlag uint64 = 1 << 63
+
+// ReadEntry is one directory entry of a READDIR reply.
 type ReadEntry struct {
 	Name          string `wire:"name"`
 	Object        ObjectID
 	EntryRevision uint64 `wire:"min=1"`
-	Kind          uint8  `wire:"enum=1:3"`
 	Cookie        uint64
 }
 
