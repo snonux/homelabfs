@@ -145,12 +145,17 @@ func newController(t *testing.T, s *serveCluster, m int) *controller {
 	return c
 }
 
-// session opens one with daemon m, as soon as that takes it.
+// session opens one with daemon m, as soon as that takes it, and waits for the admin socket, which comes a moment
+// after the transport.
 func (c *controller) session(m int) (s *transport.TakeoverSession, launch record.Launch) {
 	c.t.Helper()
 	at := netip.AddrPortFrom(netip.MustParseAddr(serveAddress(m)), uint16(c.s.configs[m].AllOriginPort))
 	eventually(c.t, "a session", func() (err error) {
 		s, err = c.peer.DialTakeover(c.t.Context(), nodeOf(c.t, c.s.configs[m]), at)
+		return err
+	})
+	eventually(c.t, "the admin socket", func() error {
+		_, err := admin.Call(c.t.Context(), filepath.Join(c.s.configs[m].ControlDir, serveAdminSocket), admin.Request{Version: 1, Operation: "replication-lag"})
 		return err
 	})
 	i := s.Info()
