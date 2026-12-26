@@ -79,3 +79,19 @@ func TestReviewReaderReady(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestReviewReaderEndable(t *testing.T) {
+	r := reviewReaderRig(t, true)
+	r.putView(func(f *csiFile) { f.SharedReaders = false })
+	s, _ := inProcess(t, r)
+	h := &csiHost{file: s.rec.file}
+	if err := s.endableFile(t.Context(), h); err != nil {
+		t.Fatal(err)
+	}
+	if !h.file.SharedReaders || !h.file.ReadOnly {
+		t.Fatal("refusing host cannot unstage shared reader")
+	}
+	if err := s.checkView(r.file, nil); err == nil {
+		t.Fatal("changed sharing mode without a recorded stage")
+	}
+}
