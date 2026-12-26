@@ -12,18 +12,8 @@ import (
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
-// Barrier glue (R08). BARRIER O -> A, the captured body A -> O, O's synced
-// NormalBarrier frame O -> M and DONE A -> O have no wire schema
-// (Replication-protocol.md, "Out of scope here") and no R01 authz rule: the
-// authorizer refuses a NormalBarrier record as live DATA. They travel the
-// bus unchecked, like REQUEST. O's DURABLE for the barrier frame is an
-// ordinary control message and is checked.
-
-// sendUnchecked queues a message no authorizer rule covers yet. It still
-// rides one per-link FIFO queue and sees faults like any message.
-func (b *Bus) sendUnchecked(from, to Node, label string, class transport.Class, deliver func() error) {
-	b.enqueue(&Message{From: from, To: to, Label: label, Unchecked: true, Frame: transport.Frame{Class: class}, deliver: deliver})
-}
+// Barrier glue (R08). The two participants opt into the remote client
+// protocol. The bus checks all three controls, DATA and DURABLE.
 
 // BarrierDone records one DONE A handed to its network, with the number of
 // sequencer events A had produced by then (to order it against grants).
@@ -40,7 +30,10 @@ func (p originPeer) Barrier(_ context.Context, to record.Launch, req origin.Barr
 		return fmt.Errorf("simtest: BARRIER to %v, not A", to)
 	}
 	r := sequencer.BarrierRequest{Operation: req.Operation, Origin: req.Origin, Launch: w.Launch(from), Scope: sequencer.BarrierScope(req.Scope)}
-	w.Bus.sendUnchecked(from, NodeA, "barrier", transport.Live, func() error { return w.A.Machine.SubmitBarrier(r) })
+	w.machines[from].auth.AdmitClientBarriers()
+	w.machines[NodeA].auth.AdmitClientBarriers()
+	body := record.BarrierRequest{Operation: req.Operation, Origin: req.Origin, Scope: uint8(req.Scope)}
+	w.sendControl(from, NodeA, "barrier", transport.Live, body, func(record.NormalControl) error { return w.A.Machine.SubmitBarrier(r) })
 	return nil
 }
 
@@ -51,7 +44,8 @@ func (n seqNet) Barrier(_ context.Context, l record.Launch, operation record.UUI
 		return err
 	}
 	w := n.s.w
-	w.Bus.sendUnchecked(NodeA, to, "barrier body", transport.Live, func() error { return w.O[to].Origin.HandleBarrier(w.Ctx, operation, b) })
+	body := record.BarrierCut{Operation: operation, Body: b}
+	w.sendControl(NodeA, to, "barrier body", transport.Live, body, func(record.NormalControl) error { return w.O[to].Origin.HandleBarrier(w.Ctx, operation, b) })
 	return nil
 }
 
@@ -68,7 +62,10 @@ func (n seqNet) BarrierDone(_ context.Context, l record.Launch, d sequencer.Barr
 		r := d.Barrier
 		ref = &r
 	}
-	w.Bus.sendUnchecked(NodeA, to, "done", transport.Live, func() error { return w.O[to].Origin.HandleBarrierDone(w.Ctx, d.Operation, ref, d.Code) })
+	body := record.BarrierDone{Operation: d.Operation, Barrier: ref, Code: uint16(d.Code)}
+	w.sendControl(NodeA, to, "done", transport.Live, body, func(record.NormalControl) error {
+		return w.O[to].Origin.HandleBarrierDone(w.Ctx, d.Operation, ref, d.Code)
+	})
 	return nil
 }
 
@@ -82,10 +79,10 @@ func (n seqNet) remote(l record.Launch) (Node, error) {
 	return to, err
 }
 
-// barrierFrame sends O's synced barrier frame to M=A, unchecked.
+// barrierFrame sends O's synced barrier frame to M=A.
 func (p originPeer) barrierFrame(frame []byte) {
 	w, from, f := p.o.w, p.o.n, slices.Clone(frame)
-	w.Bus.sendUnchecked(from, NodeA, "barrier frame", transport.Live, func() error { return w.A.data(from, f) })
+	w.Bus.send(from, NodeA, "barrier frame", transport.Data, transport.Live, f, func() error { return w.A.data(from, f) })
 }
 
 // barrier is O's DURABLE for its barrier frame at A: M=A retains the frame

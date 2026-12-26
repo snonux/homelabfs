@@ -23,8 +23,8 @@ const (
 	VolumeSync                            // conservative volume barrier
 )
 
-// BarrierRequest is one BARRIER submission O -> A. Its wire schema is not
-// specified yet (Replication-protocol.md, "Out of scope here").
+// BarrierRequest is one BARRIER submission O -> A. The remote client
+// carrier uses record.BarrierRequest.
 type BarrierRequest struct {
 	Operation record.UUID
 	Origin    record.OriginStream

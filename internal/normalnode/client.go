@@ -5,8 +5,9 @@ package normalnode
 //
 // A mutation becomes a REQUEST to A, runs through this node's origin and is
 // answered only once the origin says Replied: O's COMMIT and result are
-// durable, A retained both and A's view shows the write. No timer ends that
-// wait. A read goes to A's committed view.
+// durable, A retained both and A's view shows the write. By default no timer
+// ends that wait. A read goes to A's committed view. Optional Sync shares
+// the mutation queue and waits for A to attest the cut (client_sync.go).
 //
 // A caller must be able to tell three failures apart:
 //

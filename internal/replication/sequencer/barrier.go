@@ -26,9 +26,9 @@ const (
 	VolumeSync                            // conservative volume barrier
 )
 
-// BarrierRequest is one BARRIER submission O -> A. Its wire schema is not
-// specified yet (Replication-protocol.md, "Out of scope here"), so the caller
-// decodes and authenticates it. Operation shares the identity space of
+// BarrierRequest is one BARRIER submission O -> A. The carrier decodes
+// record.BarrierRequest and authenticates its sender as Launch.
+// Operation shares the identity space of
 // mutating requests.
 type BarrierRequest struct {
 	Operation record.UUID
