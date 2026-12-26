@@ -3,6 +3,7 @@ package normalnode
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -72,9 +73,13 @@ func look5b0Alone(t *testing.T, seed uint64) (w *powerWorld, in origintxn.Recove
 //   - with the copy alone, or with everything, reads the COMMIT;
 //   - with the places and without the copy waits, for ever if C's choice is gone (W1): the
 //     place says that a recovery ended there, though nothing proves that its successor
-//     ever served. Before the cure this evidence was read as no write.
+//     ever served.
 //
-// So whoever writes what is kept (5b) must write the copies first and the places last.
+// Turned round with W1's cure (slice 5b1): what a recovery keeps comes with every copy
+// before every place, and is to be written in that order, each durable before the next.
+// So a power cut leaves a beginning of it, and with every beginning that is not empty the
+// later recovery reads the COMMIT. The places without the copy still wait; no cut write
+// leaves that state.
 func TestLook5b0APartOfWhatWasKept(t *testing.T) {
 	w, in, c, kept := look5b0Alone(t, 571)
 	places, copies := look5b0Places(kept)
@@ -84,6 +89,14 @@ func TestLook5b0APartOfWhatWasKept(t *testing.T) {
 	lost, ok := w.withoutCsChoice()
 	if !ok {
 		t.Fatal("C's journal has no choice")
+	}
+	for i, e := range kept {
+		if e.EndsAt == nil && slices.ContainsFunc(kept[:i], func(b origintxn.Equivalent) bool { return b.EndsAt != nil }) {
+			t.Fatalf("W1: what is kept has a place before the copy at %d", i)
+		}
+		if got, err := look5aRead(look5b0With(lost, kept[:i+1]...)); got != "COMMIT" {
+			t.Fatalf("W1: with the first %d of %d kept things written: %s (%v)", i+1, len(kept), got, err)
+		}
 	}
 	one := slices.DeleteFunc(slices.Clone(places), func(e origintxn.Equivalent) bool { return e.Missing == c })
 	for _, x := range []struct {
@@ -104,7 +117,7 @@ func TestLook5b0APartOfWhatWasKept(t *testing.T) {
 		case x.want != "" && got != x.want:
 			t.Fatalf("with %s kept: %s (%v)", x.name, got, err)
 		case x.want == "" && errors.Is(err, origintxn.ErrWaiting):
-			t.Logf("W1: with %s kept and without the copy, C's disk without its choice: the recovery waits: %v", x.name, err)
+			t.Logf("with %s kept and without the copy (no cut write leaves this), C's disk without its choice: the recovery waits: %v", x.name, err)
 		default:
 			t.Logf("with %s kept: %s (%v)", x.name, got, err)
 		}
@@ -160,13 +173,9 @@ func TestLook5b0AKeptPlaceThatDoesNotFitTheDisks(t *testing.T) {
 	}
 	certified, _ := look5b0Places(first.Volatile())
 	got, err := look5aRead(look5b0With(whole, moved(*certified[0].EndsAt-1, certified)...))
-	switch {
-	case got != "refused" && got != "waits":
-		t.Fatalf("a place before a certified write: %s (%v)", got, err)
-	case errors.Is(err, origintxn.ErrContradiction):
-		t.Logf("N1 is cured: a place before a certified write is the contradiction that the text names: %v", err)
-	default:
-		t.Logf("N1: a place before a certified write is no contradiction by name: an older check answers first: %s (%v)", got, err)
+	// Turned round with N1's cure (slice 5b1): the contradiction answers by its own name.
+	if got != "refused" || !errors.Is(err, origintxn.ErrContradiction) || !strings.Contains(err.Error(), "behind the place where an earlier recovery ended this authority") {
+		t.Fatalf("N1: a place before a certified write: %s (%v)", got, err)
 	}
 }
 
@@ -226,8 +235,7 @@ func TestLook5b0BehindAKeptPlaceThereAreRuns(t *testing.T) {
 	}
 	first, err := origintxn.Recover(look5b0Moment(t, w, in))
 	if err != nil {
-		t.Logf("the earlier moment is not read: %v", err)
-		return
+		t.Fatalf("the earlier moment is not read: %v", err)
 	}
 	if len(first.OthersWrites()) != 1 || len(first.Transactions()) != 0 || len(first.Sessions()) != 0 {
 		t.Fatalf("the earlier moment reads %d writes, %d transactions, %d sessions", len(first.OthersWrites()), len(first.Transactions()), len(first.Sessions()))
@@ -236,15 +244,15 @@ func TestLook5b0BehindAKeptPlaceThereAreRuns(t *testing.T) {
 	if len(places) == 0 {
 		t.Fatal("the first recovery kept no place")
 	}
+	// Turned round with P1's cure (slice 5b1): the later recovery is refused, by the name of
+	// the place. The first one's successor began without what lies behind it.
 	later, err := origintxn.Recover(look5b0With(in, first.Volatile()...))
-	switch {
-	case err != nil:
-		t.Logf("P1 is cured: behind a place at serial %d the later recovery does not go on over the runs behind it: %v", *places[0].EndsAt, err)
-	case later.Baseline() == first.Baseline():
-		t.Log("P1 is cured: the later recovery reads the first one's history")
-	default:
-		t.Logf("P1: the first recovery ended the authority at serial %d with no session and no transaction; the later one, with that place handed in, reads %d sessions and %d transactions behind it and another history, with no error",
-			*places[0].EndsAt, len(later.Sessions()), len(later.Transactions()))
+	if !errors.Is(err, origintxn.ErrContradiction) || !strings.Contains(err.Error(), "behind the place where an earlier recovery ended this authority") {
+		sessions, transactions := -1, -1
+		if err == nil {
+			sessions, transactions = len(later.Sessions()), len(later.Transactions())
+		}
+		t.Fatalf("P1: behind a place at serial %d the later recovery reads %d sessions and %d transactions: %v", *places[0].EndsAt, sessions, transactions, err)
 	}
 }
 
@@ -305,4 +313,35 @@ func TestLook5b0APlaceAndTheMarkOfACutEnd(t *testing.T) {
 		return
 	}
 	t.Logf("M1: at %d of %d cuts with a mark of a cut end on C's sealed disk, a record of a place for C takes the mark away", taken, marked)
+}
+
+// M1 of the review of O1 to O3: a record of a place is no copy for the node's reading of
+// the evidence either. A memory holder that is named as ended, with only a place handed in
+// for A's node under its authority: the copy is gone, as without the place. With a copy
+// (also an empty one) it is not.
+func TestAPlaceIsNoCopyForTheNode(t *testing.T) {
+	w := newPowerWorld(t, 576, vfs.Lose)
+	if !w.begin() {
+		t.Fatal("dark")
+	}
+	w.cut(true)
+	a := w.lineage[len(w.lineage)-1]
+	hash, err := record.NormalAuthorityHash(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zero := uint64(0)
+	place := origintxn.Equivalent{Authority: hash, Holder: a.OwnerPartner, Missing: a.Sequencer.Node, EndsAt: &zero}
+	e := runEvidence{Predecessors: []record.NormalAuthority{a}, Ended: []record.Launch{a.OwnerPartner}}
+	if !e.copyGone() {
+		t.Fatal("with nothing handed in the copy is not gone")
+	}
+	e.Copies = []origintxn.Equivalent{place}
+	if !e.copyGone() {
+		t.Fatal("M1: a record of a place counts as the copy of an ended memory holder")
+	}
+	e.Copies = append(e.Copies, origintxn.Equivalent{Authority: hash, Holder: a.OwnerPartner, Missing: a.Sequencer.Node})
+	if e.copyGone() {
+		t.Fatal("with a copy handed in the copy is gone")
+	}
 }
