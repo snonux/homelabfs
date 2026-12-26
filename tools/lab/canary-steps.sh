@@ -60,7 +60,7 @@ echo "== tables"; nft list tables || echo "FAILED nft"
 echo "== unit files"; u=$(systemctl list-unit-files --no-legend --no-pager) || u="FAILED systemctl"; printf "%s\n" "$u" | awk "\$2 != \"transient\" || \$1 ~ /hfs|homelabfs|canary/" | sort
 '
 # shellcheck disable=SC2016
-T_VAR_TMP='echo "== var tmp"; for d in hfs-nfs7-* hfs-nfs7-keep/*; do if [ -e "$d" ] || [ -L "$d" ]; then echo "$d"; fi; done
+T_VAR_TMP='echo "== var tmp"; for d in hfs-nfs7-* hfs-nfs7-keep/*; do [ "$d" = hfs-nfs7-keep ] && continue; if [ -e "$d" ] || [ -L "$d" ]; then echo "$d"; fi; done
 echo "== end"'
 # shellcheck disable=SC2016
 T_CALLS='echo "== calls"; p=$(ps -ax -ww -o pid= -o args=) || p="FAILED ps"
