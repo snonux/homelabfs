@@ -531,7 +531,7 @@ var startLine = regexp.MustCompile(`^(?:\d{4}/\d\d/\d\d \d\d:\d\d:\d\d )?fsservi
 const (
 	// maxStartLog is far more than one start and a few commands log.
 	maxStartLog = 16 << 20
-	// silentStart: the volume is no sample then.
+	// silentStart: the volume is no sample then, and a finding (daemonSilent).
 	silentStart = "unmeasured: the daemon's log does not say how it took the kept store"
 	// notReused goes into Fallback, which has no harmless reason of these words. The volume
 	// had served before its cut, so it had a store to keep.

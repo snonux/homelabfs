@@ -15,8 +15,8 @@ import (
 )
 
 // The review of rc5-daemon-reasons (REVIEW-rc5-reasons.md): what the judge learns from
-// daemon.log about the two starts after a cut. A test whose name has "Open" holds what the
-// code does today and the review objects to; whoever cures it changes that test.
+// daemon.log about the two starts after a cut. Its findings F1 to F4 are cured, and the tests
+// that held them are turned round.
 
 const (
 	// tearSecondEnv names a file that counts the starts of the stand-in. At the third one
@@ -198,55 +198,21 @@ func TestReasonsRetryLosesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	torn1(t, j, n)
+	if r := tornDaemon(t, j, n); r.Unmeasured != "" {
+		t.Errorf("%+v", r)
+	}
 	log, err := os.ReadFile(filepath.Join(j.Dir, "daemon.log"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	said := string(log[len(before):])
-	// The start of torn1, then the refused one, then two.
+	// The start of tornDaemon, then the refused one, then two.
 	torn := tornText.FindStringIndex(said)
 	if torn == nil {
 		t.Fatal(said)
 	}
 	if a, b := strings.Count(said[:torn[0]], "fsservice: start: reuse"), strings.Count(said[torn[0]:], "fsservice: start: reuse"); a != 1 || b != 2 {
 		t.Errorf("%d lines before the refusal, %d behind it:\n%s", a, b, said)
-	}
-}
-
-// torn1 is tornDaemon without its assumption that the kill comes behind the frame that
-// releases the file: under load it comes before, and the bytes that go are the command's own.
-// So the volume may stand before that command or behind it.
-func torn1(t *testing.T, j Job, commands int) {
-	t.Helper()
-	d, err := serveDaemon(j.Dir, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := j.script()
-	for range commands {
-		s.Next()
-	}
-	err = d.client.run(s.Next())
-	d.kill()
-	if err != nil {
-		t.Fatal(err)
-	}
-	files, err := journalFiles(daemonVolume(j.Dir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	last := files[len(files)-1]
-	info, err := os.Stat(last)
-	if err == nil {
-		err = os.Truncate(last, info.Size()-5)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := verifyDaemon(t.Context(), j, commands)
-	if r.Outcome != OutcomeTorn || r.Tail == nil || r.At > commands+1 || !r.Reused || r.Fallback != "" || r.Unmeasured != "" {
-		t.Errorf("half a frame: %+v, %+v", r, r.Tail)
 	}
 }
 
@@ -286,57 +252,96 @@ func silent() Result {
 	return r
 }
 
-// TestReasonsOpenSilentRoundsPass: four daemons of twelve said nothing, and the verdict is
-// PASS, for the case and for all. With a fifth it is not.
-func TestReasonsOpenSilentRoundsPass(t *testing.T) {
-	for n, want := range map[int]string{1: Pass, 4: Pass, 5: Inconclusive} {
+// TestReasonsSilentRoundsDoNotPass: one silent daemon of twelve is enough, for the case and
+// for all, and each is named.
+func TestReasonsSilentRoundsDoNotPass(t *testing.T) {
+	for _, n := range []int{1, 4, 5} {
 		e := madeUp(12, Options{Daemon: true})
 		for i := range n {
 			*result(e, i, "daemon") = silent()
 		}
 		vs := JudgeCuts(e, Options{})
-		if c, all := verdictOf(t, vs, CaseDaemon), verdictOf(t, vs, "all"); c.Verdict != want || all.Verdict != want {
-			t.Errorf("%d silent: %s\n%s", n, all.Verdict, said(vs))
+		for _, v := range []Verdict{verdictOf(t, vs, CaseDaemon), verdictOf(t, vs, "all")} {
+			if v.Verdict != Inconclusive || countOf(v, "FINDING round ", silentStart) != n {
+				t.Errorf("%d silent: %+v", n, v)
+			}
 		}
 	}
 }
 
-// TestReasonsOpenSilenceNotNamed: in a round that is no sample for another reason nobody
-// says that the daemon was silent.
-func TestReasonsOpenSilenceNotNamed(t *testing.T) {
+// countOf is how many reasons of a verdict begin with head and contain text.
+func countOf(v Verdict, head, text string) (n int) {
+	for _, why := range v.Why {
+		if strings.HasPrefix(why, head) && strings.Contains(why, text) {
+			n++
+		}
+	}
+	return n
+}
+
+// TestReasonsSilenceIsNamed: also in a round that is no sample for another reason.
+func TestReasonsSilenceIsNamed(t *testing.T) {
 	for name, change := range map[string]func(e *RoundEvidence){
 		"a round that does not count": func(e *RoundEvidence) { e.Cut.BootAfter = e.Cut.BootBefore },
 		"did not run at the cut":      func(e *RoundEvidence) { e.Acks.Missed = map[string]Miss{"daemon": {Torn: true, Error: "half a frame"}} },
+		"never stood at its point":    func(e *RoundEvidence) { delete(e.Acks.Held, "daemon") },
 	} {
 		e := madeUp(12, Options{Daemon: true})
 		*result(e, 4, "daemon") = silent()
 		change(&e[4])
 		vs := JudgeCuts(e, Options{})
-		if verdictOf(t, vs, "all").Verdict != Pass || strings.Contains(said(vs), silentStart) {
-			t.Errorf("%s: %s", name, said(vs))
+		for _, v := range []Verdict{verdictOf(t, vs, CaseDaemon), verdictOf(t, vs, "all")} {
+			if v.Verdict != Inconclusive || countOf(v, "FINDING round 5 daemon: ", silentStart) != 1 {
+				t.Errorf("%s: %+v", name, v)
+			}
 		}
 	}
 }
 
-// TestReasonsOpenEmptyFieldsPass: the fields of a tool that never asked, as in r6, are "not
-// reused, and no reason". This tool cannot write them, and the judge takes all twelve
-// without a word. "0 of 6 starts rebuilt" stands there also if six had rebuilt.
-func TestReasonsOpenEmptyFieldsPass(t *testing.T) {
-	const hollow = "0 of 6 starts rebuilt and were not cut in their start"
-	never := Result{Job: "daemon", Outcome: OutcomeOK, Logged: 500, At: 501}
-	e := madeUp(12, Options{Daemon: true})
-	for i := range e {
-		*result(e, i, "daemon") = never
+// TestReasonsEmptyFieldsDoNotPass: the fields of a tool that never asked are "not reused, and
+// no reason". Only r6 may have them, by its name, and its verdict says so.
+func TestReasonsEmptyFieldsDoNotPass(t *testing.T) {
+	const hollow = "starts rebuilt and were not cut in their start"
+	of := func(run string, change func(*Result)) (daemon, all Verdict) {
+		e := madeUp(12, Options{Daemon: true})
+		for i := range e {
+			e[i].Round.Run = run
+			change(result(e, i, "daemon"))
+		}
+		vs := JudgeCuts(e, Options{})
+		return verdictOf(t, vs, CaseDaemon), verdictOf(t, vs, "all")
 	}
-	v := verdictOf(t, JudgeCuts(e, Options{}), CaseDaemon)
-	if v.Verdict != Pass || !strings.Contains(strings.Join(v.Why, "\n"), hollow) || len(v.Why) != 3 {
+	empty := func(r *Result) { r.Reused = false }
+	for _, x := range []struct {
+		name, run, want, why string
+		findings             int
+		change               func(*Result)
+	}{
+		{"both reused", "power-cut-20270101-r1", Pass, "12 of 12 daemon volumes went on from their kept store", 0, func(*Result) {}},
+		{"empty", "power-cut-20270101-r1", Inconclusive, "0 of 12 daemon volumes went on from their kept store", 12, empty},
+		{"empty in r6", neverAsked[0], Pass, "0 of 12 daemon volumes went on from their kept store, and for 12 nobody asked", 0, empty},
+		{"rebuilt", "power-cut-20270101-r1", Inconclusive, "0 of 12 daemon volumes went on from their kept store", 12, func(r *Result) { r.took(storeTaken{refused: "x"}, nil) }},
+		{"rebuilt in r6", neverAsked[0], Inconclusive, "0 of 12 daemon volumes went on from their kept store", 12, func(r *Result) { r.took(storeTaken{refused: "x"}, nil) }},
+		{"the second start rebuilt", "power-cut-20270101-r1", Inconclusive, "0 of 12 daemon volumes went on from their kept store", 12, func(r *Result) { r.tookAgain(storeTaken{refused: "x"}, nil) }},
+	} {
+		d, all := of(x.run, x.change)
+		if d.Verdict != x.want || all.Verdict != x.want || countOf(d, x.why, "") != 1 || countOf(d, "FINDING", "") != x.findings || countOf(d, "", hollow) != 0 {
+			t.Errorf("%s: %+v\n%+v", x.name, d, all)
+		}
+	}
+}
+
+// TestReasonsOfR6: the evidence of r6 itself keeps its verdicts, and that of its daemon says
+// that nobody asked.
+func TestReasonsOfR6(t *testing.T) {
+	vs, err := JudgeAll([]string{"../../docs/lab/results/20261225-power-cut-r6"}, Options{Trimmed: true, Daemon: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := verdictOf(t, vs, CaseDaemon); v.Verdict != Pass || countOf(v, "0 of 12 daemon volumes", "for 12 nobody asked") != 1 || countOf(v, "12 samples", "") != 1 {
 		t.Errorf("%+v", v)
 	}
-	for i := range e {
-		result(e, i, "daemon").took(storeTaken{refused: "x"}, nil)
-	}
-	v = verdictOf(t, JudgeCuts(e, Options{}), CaseDaemon)
-	if v.Verdict != Inconclusive || !strings.Contains(strings.Join(v.Why, "\n"), hollow) {
+	if v := verdictOf(t, vs, "all"); v.Verdict != Inconclusive || countOf(v, "FINDING", "") != 0 || countOf(v, "", "is INCONCLUSIVE") != 1 {
 		t.Errorf("%+v", v)
 	}
 }
@@ -400,7 +405,9 @@ func TestReasonsOfARealDaemon(t *testing.T) {
 	if r.Outcome != OutcomeOK || !r.Reused || r.Fallback != "" || r.Block != nil || r.Unmeasured != "" {
 		t.Errorf("%+v", r)
 	}
-	torn1(t, j, r.At+after)
+	if r = tornDaemon(t, j, r.At+after); r.Unmeasured != "" {
+		t.Errorf("%+v", r)
+	}
 	raw, err := os.ReadFile(filepath.Join(j.Dir, "daemon.log"))
 	if err != nil {
 		t.Fatal(err)

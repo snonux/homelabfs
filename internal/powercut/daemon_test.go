@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/nfsbudget"
 	"git.buetow.org/homelabfs/internal/nfsfront"
@@ -395,7 +396,7 @@ func TestDaemonSaysThatItReused(t *testing.T) {
 	if r.Outcome != OutcomeOK || r.Reused || r.Fallback != "" || strings.Count(r.Unmeasured, silentStart+": 0 start lines") != 2 {
 		t.Errorf("a silent daemon: %+v", r)
 	}
-	if v, all := judgedWith(t, r); v.Verdict != Pass || !strings.Contains(all, "round 5 daemon is no sample: "+silentStart) || !strings.Contains(all, "11 samples") {
+	if v, all := judgedWith(t, r); v.Verdict != Inconclusive || !strings.Contains(all, "FINDING round 5 daemon: "+silentStart) || !strings.Contains(all, "11 samples") {
 		t.Error(all)
 	}
 }
@@ -568,8 +569,8 @@ func TestWhatTheStartsSaidIsJudged(t *testing.T) {
 		"no reason":            {storeTaken{}, good, nil, nil, Inconclusive, "FINDING round 5 daemon: " + notReused},
 		"a refused second one": {good, storeTaken{refused: block}, nil, nil, Inconclusive, "FINDING round 5 daemon: after a clean stop: " + block},
 		"a second one without": {good, storeTaken{}, nil, nil, Inconclusive, "after a clean stop: " + notReused},
-		"a silent first one":   {storeTaken{}, good, silent, nil, Pass, "11 samples"},
-		"a silent second one":  {good, storeTaken{}, nil, silent, Pass, "round 5 daemon is no sample: after a clean stop: " + silentStart},
+		"a silent first one":   {storeTaken{}, good, silent, nil, Inconclusive, "FINDING round 5 daemon: " + silentStart},
+		"a silent second one":  {good, storeTaken{}, nil, silent, Inconclusive, "FINDING round 5 daemon: after a clean stop: " + silentStart},
 	} {
 		r := Result{Job: "daemon", Outcome: OutcomeOK}
 		r.took(x.first, x.firstErr)
@@ -581,9 +582,11 @@ func TestWhatTheStartsSaidIsJudged(t *testing.T) {
 }
 
 // tornDaemon kills the daemon behind one more command, takes a few bytes off the last
-// frame and verifies. No checkpoint holds that frame, as after a real cut; it only
-// releases the file's handle, so the command stays. commands are in the volume already.
-func tornDaemon(t *testing.T, j Job, commands int) {
+// frame and verifies. commands are in the volume already. Behind a create the daemon writes a
+// frame for the file's handle, after its answer: this waits for it, and then the command has to
+// stay. Behind a write comes none, so the bytes are those of its COMMIT, which no cut could
+// take after the answer: the volume may stand before that command or behind it.
+func tornDaemon(t *testing.T, j Job, commands int) Result {
 	t.Helper()
 	d, err := serveDaemon(j.Dir, nil)
 	if err != nil {
@@ -593,7 +596,12 @@ func tornDaemon(t *testing.T, j Job, commands int) {
 	for range commands {
 		s.Next()
 	}
-	err = d.client.run(s.Next())
+	o, logged := s.Next(), commands
+	err = d.client.run(o)
+	if err == nil && o.Kind == "create" {
+		logged++
+		err = handleFrame(daemonVolume(j.Dir))
+	}
 	d.kill()
 	if err != nil {
 		t.Fatal(err)
@@ -609,10 +617,31 @@ func tornDaemon(t *testing.T, j Job, commands int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := verifyDaemon(t.Context(), j, commands+1)
-	if r.Outcome != OutcomeTorn || r.Tail == nil || r.Tail.At >= r.Tail.Size || r.At != commands+1 || !r.Reused || r.Fallback != "" || strings.Contains(r.Unmeasured, silentStart) {
+	r := verifyDaemon(t.Context(), j, logged)
+	if r.Outcome != OutcomeTorn || r.Tail == nil || r.Tail.At >= r.Tail.Size || r.At < logged || r.At > commands+1 || !r.Reused || r.Fallback != "" || strings.Contains(r.Unmeasured, silentStart) {
 		t.Errorf("half a frame: %+v, %+v", r, r.Tail)
 	}
+	return r
+}
+
+// handleFrame waits until the last frame of a journal is that of a handle.
+func handleFrame(dir string) error {
+	for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		files, err := journalFiles(dir)
+		if err != nil {
+			return err
+		}
+		raw, err := os.ReadFile(files[len(files)-1])
+		if err != nil {
+			return err
+		}
+		pinned := false
+		wholeFrames(raw, func(r record.Record) { _, pinned = r.Payload.(record.HandlePin) })
+		if pinned {
+			return nil
+		}
+	}
+	return errors.New("no frame of a handle came behind the create")
 }
 
 // TestARefusedDaemonStartIsALoss: the volume refused a start after a kill, under the
