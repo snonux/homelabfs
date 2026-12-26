@@ -95,6 +95,10 @@ E1): one that was never there is `INCONCLUSIVE`, although `SHA256SUMS` does not 
 | `client/kernel.log` | CN5 | See below |
 | `driver.log`, `daemon.log`, `metrics.prom` | CN5, CN7 | Kept and summed. The last line of `driver.log` begins with `RESULT PASS` and names the run, and no line names another run; anything else is `INCONCLUSIVE` (review uk5, E8; vk5, W11); `daemon.log` has a line and no crash or dump of the Go program (`INCONCLUSIVE`); `metrics.prom` holds `homelabfs_history_use` of the operations with its number |
 
+**What the dead-man said (`watchdog.log`, CN5; D103).** `nfs7-serve.sh` makes it with its first line, so none on f3 is an empty file here.
+More than 3 words in a row that it has no reading (a `ps` without an answer, `NOT KNOWN`, `NO SIG... was sent`), each at most
+600 s after the one before, are `INCONCLUSIVE`; so are a line without its time and a cut one. A line that a full disk did not take is not seen.
+
 **The guest's kernel log (CN5).** `journalctl -k --utc -o short-iso` (or `short-iso-precise`) from before the step
 `watch` to after `stop-workload`, then a line `END`. A line's time is read as `YYYY-MM-DDTHH:MM:SS`, an optional
 fraction, and `Z`, `+0000` or `+00:00`; any other offset counts as no time. The driver writes two marks into the
@@ -186,9 +190,9 @@ Rocky right before); it does not write by itself, so that the ledger stays the w
 ends within about 100 s and a good F2 within about 95 s. The evaluator does not judge when a failure began against
 the rounds: a failure begun at another time shows as a broken limit. F3 has 1,800 s and needs no such rule.
 
-**`taken.list`** (review uk5, E9; a line whose file is not in the evidence is `INCONCLUSIVE`, W11). The smoke outputs, `nfs-status.json`, both states, `daemon.log` and `metrics.prom`
+**`taken.list`** (review uk5, E9; a line whose file is not in the evidence is `INCONCLUSIVE`, W11). The smoke outputs, `nfs-status.json`, both states, `daemon.log`, `watchdog.log` and `metrics.prom`
 name neither their run nor their time. So when the driver takes one of them, it appends a line
-`TIME RUN SHA256  NAME` (the workstation's clock; two spaces before the name, as `sha256sum`): 14 lines, each name
+`TIME RUN SHA256  NAME` (the workstation's clock; two spaces before the name, as `sha256sum`): 15 lines, each name
 once. The file is the one that was taken (its hash), in the plan's run, between the intent of `check` and the result
 of `cleanup`; `state-before.json` inside `check`, `state-after.json` inside `cleanup`. Anything else is
 `INCONCLUSIVE`. The other files name their run themselves or are bound by the plan's hashes.

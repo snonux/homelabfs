@@ -64,6 +64,9 @@ RSS_RISE = 32 * MIB            # the last full hour's mean over the second hour'
 DATASET_LIMIT = 2560 * MIB     # 2.5 GiB of 4
 OPERATIONS = 16384
 LOGICAL = 64 * MIB
+UNREAD_FEW = 3                 # words of the dead-man in a row that it has no reading (D103)
+UNREAD_GAP = 600               # further apart they are not in a row: it speaks at every twelfth look, and a look with a slow ps takes 35 s
+UNREAD = re.compile(r'without a reading|is NOT KNOWN at this moment|dead-man: NO SIG[A-Z0-9]+ was sent')  # nfs7-serve.sh: ps_late, not_known_said, unproved
 MINUTE_GAP = 180               # seconds between two of the watcher's lines
 ROUND_WAIT = 60                # seconds for one round outside a planned failure
 BETWEEN_FAILURES = 900         # seconds of good watching between two
@@ -131,17 +134,18 @@ FILES = (
     ('client/kernel.log', 'CN5', 'the guest\'s kernel log with times and the two marks; "not responding" only in a planned failure; ends with END'),
     ('metrics.prom', 'CN7', 'kept; whole lines, the history\'s series in it'),
     ('daemon.log', 'CN5', 'kept; whole lines'),
+    ('watchdog.log', 'CN5', 'what the dead-man said; at most %d times in a row that it has no reading; empty if it said nothing' % UNREAD_FEW),
 )
 FIXED = ('plan.json', 'plan.sha256', 'nfs-status.json', 'journal', 'clocks.json', 'driver.log', 'taken.list', 'state-before.json', 'state-after.json',
          'smoke/use.json', 'workload/acks.log', 'workload/acks.log.run', 'workload/paced-01.out', 'workload/check-final.out',
-         'watcher/minutes.jsonl', 'client/kernel.log', 'metrics.prom', 'daemon.log')
+         'watcher/minutes.jsonl', 'client/kernel.log', 'metrics.prom', 'daemon.log', 'watchdog.log')
 STAMP = re.compile(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:[.,]\d+)?(?:Z|\+00:?00) ')  # journalctl -k --utc -o short-iso or short-iso-precise
 MARKED = re.compile(STAMP.pattern + r'\S+ (?:kernel|unknown): ' + MARK + r' ')  # journald's name for a line that a program wrote to /dev/kmsg is "unknown" (Rocky 9.9)
 
 
 def taken_names():
     """The files that name neither their run nor their time (review uk5, E9): taken.list ties them to the run."""
-    return ('nfs-status.json', 'state-before.json', 'state-after.json', 'daemon.log', 'metrics.prom') + tuple(
+    return ('nfs-status.json', 'state-before.json', 'state-after.json', 'daemon.log', 'metrics.prom', 'watchdog.log') + tuple(
         'smoke/%s.out' % e['name'] for e in smoke.entries())
 
 
@@ -1044,9 +1048,31 @@ def rising(ev, placed, c):
             c.gap('memory rises %s: %d bytes in hour %d, %d in hour %d' % (what, first, full[0] + 1, last, full[-1] + 1))
 
 
+def dead_man(ev, c):
+    """The last guard saw the daemon (D103): without a reading it signals nothing. A clock that went back is no pause."""
+    lines, cut = ev.whole_lines('watchdog.log')
+    if cut:
+        c.gap('watchdog.log is cut')
+    row, most, last = 0, 0, None
+    for line in lines:
+        m = re.match('(%s) ' % ISO, line)
+        if not m:
+            c.gap('watchdog.log: a line without its time')
+        elif UNREAD.search(line):
+            at = seconds(m[1], 'watchdog.log')
+            row = row + 1 if last is not None and at - last <= UNREAD_GAP else 1
+            most, last = max(most, row), at
+    if most > UNREAD_FEW:
+        c.gap('watchdog.log: the dead-man had no reading %d times in a row; at most %d' % (most, UNREAD_FEW))
+
+
 def part_watcher(ev, c):
     """Every whole line is judged first: a broken limit is told also if the file was cut after
     it, has no end line, or the journal is gone (review uk5, E3)."""
+    try:
+        dead_man(ev, c)
+    except Gap as e:
+        c.gap(str(e))
     name = 'watcher/minutes.jsonl'
     lines, cut = ev.whole_lines(name)
     try:

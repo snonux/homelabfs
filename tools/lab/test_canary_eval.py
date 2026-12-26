@@ -121,7 +121,8 @@ def build(top, played=True):
              'clocks.json': dump({'run': RUN, 'f3_seconds': 1, 'rocky_seconds': -2}),
              'smoke/use.json': dump({'run': RUN, 'before': 12, 'after': 700}), 'watcher/minutes.jsonl': minutes(),
              'client/kernel.log': kernel_log(),
-             'metrics.prom': 'homelabfs_history_use{limit="operations",volume="v"} 2600\n', 'daemon.log': 'ready\n'}
+             'metrics.prom': 'homelabfs_history_use{limit="operations",volume="v"} 2600\n', 'daemon.log': 'ready\n',
+             'watchdog.log': iso(STEP_AT['F1'] + 5) + ' canary SIGUSR1 to nfs-serve PID 4242 (life-1, fail_for_good)\n'}
     for e in ce.smoke.entries():
         sha = {'basic': basic, 'verify-basic': basic, 'verify-mmap': ce.smoke.mmap_sha()}.get(e['name'])
         files['smoke/%s.out' % e['name']] = smoke_line(e['workload'], **({'sha256': sha} if sha else {}))
@@ -591,7 +592,7 @@ class Lost(Whole):
     def test_every_file_is_tied_to_its_run(self):
         """Review uk5, E9: the smoke, the states, nfs-status.json, the daemon's log and the metrics name no
         run and no time. The driver's taken.list does it for them."""
-        self.assertEqual(len(ce.taken_names()), 14)
+        self.assertEqual(len(ce.taken_names()), 15)
         whole = (self.ev / 'taken.list').read_text()
         for name in ce.taken_names():
             with self.subTest(name=name):
@@ -834,6 +835,49 @@ class Steps(Whole):
         self.put('smoke/use.json', dump({'before': 0, 'after': 10}))
         self.put('smoke/locks.out', 'RESULT {"ok": false, "workload": "locks", "error": "EIO"}\n')
         self.assertVerdict(ce.FAIL, 'smoke', 'smoke locks: EIO')
+
+
+class DeadMan(Whole):
+    """watchdog.log: a dead-man without a reading guards nothing, so more than three such words in a row are no PASS (D103)."""
+
+    SAYS = ('dead-man: ps has given no answer for 5 s: waiting for it up to 30 s; it signals and starts nothing without a reading, and asks again at every look',
+            'dead-man: whether a daemon of life-1 lives is NOT KNOWN at this moment (ps gave no answer, or no PID is written down while port 2049 is in use; try 12): x; it asks again at every look',
+            'dead-man: NO SIGUSR1 was sent: the daemon of life-1 is not proved at this moment (try 12); it asks again at every look')
+
+    def says(self, *at, other=''):
+        self.put('watchdog.log', ''.join('%s canary %s\n' % (iso(t), self.SAYS[i % 3]) + other for i, t in enumerate(at)))
+
+    def test_the_words_are_those_of_the_tool(self):
+        text = (HERE / 'nfs7-serve.sh').read_text()
+        for word in ('it signals and starts nothing without a reading', 'is NOT KNOWN at this moment', 'dead-man: NO SIG$1 was sent'):
+            self.assertIn(word, text)
+
+    def test_a_few_in_a_row_and_one_more(self):
+        self.says(5000, 5060, 5120)
+        self.assertVerdict(ce.PASS)
+        self.says(5000, 5060, 5120, 5180)
+        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'the dead-man had no reading 4 times in a row')
+        self.says(5000, 5060, 5120, 5180, other=iso(5130) + ' canary dead-man: no heartbeat for 130 s\n')  # no reading either
+        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', '4 times in a row')
+
+    def test_apart_from_each_other(self):
+        self.says(5000, 5060, 5120, 5120 + 601, 5120 + 660)
+        self.assertVerdict(ce.PASS)
+        self.says(5000, 5600, 6200, 6800)  # twelve looks of a slow ps from one word to the next
+        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', '4 times in a row')
+        self.says(5000, 5060, 5120, 4000)  # a clock set back is no pause
+        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', '4 times in a row')
+
+    def test_an_empty_log_a_missing_and_a_cut_one(self):
+        self.put('watchdog.log', '')
+        self.assertVerdict(ce.PASS)
+        self.put('watchdog.log', 'no time\n')
+        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'watchdog.log: a line without its time')
+        self.put('watchdog.log', '2026')
+        self.assertVerdict(ce.INCONCLUSIVE, 'watcher', 'watchdog.log is cut')
+        (self.ev / 'watchdog.log').unlink()
+        self.seal()
+        self.assertVerdict(ce.INCONCLUSIVE, 'files', 'watchdog.log is missing')
 
 
 class Watcher(Whole):

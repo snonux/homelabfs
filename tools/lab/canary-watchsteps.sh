@@ -63,6 +63,22 @@ put_ev() {
 		printf '%s %s %s  %s\n' "$(utc)" "$RUN" "$sha" "$name" >>"$E/taken.list" || { say "not taken: $E/taken.list does not take a line"; return 1; }
 }
 
+# take_said: what the dead-man said (watchdog.log of the run). A file that is
+# not on f3 is an empty one here, for it is made with the first line; that it is absent was read, not guessed.
+take_said() {
+	local f=hfs-nfs7-$RUN/watchdog.log
+	FETCH_ODD=1 fetch f3 "$f" || return 1
+	if grep -qxF "== absent $f" "$RD"; then
+		: >"$STEPS/watchdog-none"
+		put_ev watchdog.log "$STEPS/watchdog-none" 1
+	elif grep -qF "== file $f " "$RD"; then
+		put_ev watchdog.log "$E/home/f3/$f" 1
+	else
+		say "not taken: watchdog.log is no plain file on f3"
+		return 1
+	fi
+}
+
 # take_all: the watcher's files, the metrics and the volume's logs come home
 # and into the evidence. Before nfs7-serve.sh cleanup, and it changes nothing.
 take_all() {
@@ -86,6 +102,7 @@ take_all() {
 		say "the volume's logs were not fetched"
 		rc=1
 	fi
+	take_said || rc=1
 	[ "$rc" = 0 ] && echo "TAKEN ok"
 	return "$rc"
 }
@@ -496,7 +513,7 @@ canary_unwatch() {
 	named watcher || die "this run's journal names no watcher: there is nothing to end. Go on with: $(way_out)"
 	if [ "$APPLY" != 1 ]; then
 		say "+ nfs7-rocky.sh pin-check: NOT PINNED, else nothing is begun"
-		say "+ canary-watch.sh stop --apply; nfs7-serve.sh stop --pin clear --apply; canary-watch.sh finish --apply; the watcher's files, metrics.prom and daemon.log are taken"
+		say "+ canary-watch.sh stop --apply; nfs7-serve.sh stop --pin clear --apply; canary-watch.sh finish --apply; the watcher's files, metrics.prom, daemon.log and watchdog.log are taken"
 		say "RESULT DRY RUN unwatch: nothing was changed"
 		return 3
 	fi
