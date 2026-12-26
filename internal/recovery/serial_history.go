@@ -1,0 +1,224 @@
+package recovery
+
+import (
+	"bytes"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+)
+
+// SerialFrontiers comes from continuous A under the same serialization as
+// the read of its journal. Next is the allocator's next position, Issued
+// is the flushed grant frontier and Published is the exact visible cut.
+// A nil Published means a known empty view. Unknowns withhold Frontiers.
+type SerialFrontiers struct {
+	Next, Issued uint64
+	Published    *record.SelectedRef
+}
+
+// SerialHistory covers the first reconciliation of one remote origin
+// under continuous A. The caller supplies the complete synced journal
+// from position one, plus every other durable assertion known to A. This
+// path has no prior seals, trim, owner writes, transactions or other
+// origins' grants. A report cannot establish continuity or publication.
+type SerialHistory struct {
+	Authority  record.NormalAuthority
+	Stream     record.OriginStream
+	Origin     record.Launch
+	Continuous bool
+	Frontiers  *SerialFrontiers
+	Frames     []Frame
+	Assertions []segment.DurableAssertion
+}
+
+// Reconcile derives grant decisions from the bytes A would have to
+// preserve for G-10. It does not write a seal or install the successor.
+func (h SerialHistory) Reconcile(s Submission) Reconciliation {
+	if !h.Continuous || h.Frontiers == nil {
+		return stop(Waiting, ReasonSequencer)
+	}
+	a := h.Authority
+	hash, err := record.NormalAuthorityHash(a)
+	if err != nil || !inventoryVolume(a, h.Stream) || !h.Stream.Journal.Valid() || h.Stream.Origin != a.Sequencer.Node ||
+		s.Old != h.Origin || !slices.Contains(a.Admitted, h.Origin.Node) || !h.Origin.Incarnation.Valid() {
+		return stop(Quarantined, "ledger-identity")
+	}
+	if len(a.Volumes) != 1 || h.Origin.Node == a.Sequencer.Node || h.Origin.Node == a.OwnerPartner.Node ||
+		len(h.Frames) > 4096 || len(h.Assertions) > 4096 {
+		return stop(Waiting, ReasonUnknownBoundary)
+	}
+	if h.Frontiers.Next != uint64(len(h.Frames))+1 {
+		return stop(Quarantined, "ledger-end")
+	}
+	l := Ledger{Authority: a, Old: h.Origin, Continuous: true, Assertions: slices.Clone(h.Assertions),
+		RetainedFrames: make(map[record.NormalRef][]byte)}
+	b := serialBuilder{l: &l, hash: hash, front: *h.Frontiers, claims: make(map[record.NormalRef]*serialClaim)}
+	if reason := b.read(h.Stream, h.Frames); reason != "" {
+		return stop(Quarantined, reason)
+	}
+	if l.IssuedThrough != b.front.Issued || !sameSelected(b.published, b.front.Published) {
+		return stop(Quarantined, "ledger-frontiers")
+	}
+	out := Reconcile(l, s)
+	if out.Hold == Running && !b.matches(s) {
+		return stop(Quarantined, "ledger-report")
+	}
+	return out
+}
+
+type serialBuilder struct {
+	l         *Ledger
+	hash      record.Hash
+	front     SerialFrontiers
+	published *record.SelectedRef
+	claims    map[record.NormalRef]*serialClaim
+	current   *serialClaim
+}
+
+type serialClaim struct {
+	grant              record.NormalGrant
+	prepared, accepted record.NormalRef
+	selection          *record.SelectedRef
+	outcome            uint8
+}
+
+func sameSelected(a, b *record.SelectedRef) bool {
+	return a == b || a != nil && b != nil && *a == *b
+}
+
+func (b *serialBuilder) read(stream record.OriginStream, frames []Frame) string {
+	room := 64 << 20
+	for i, f := range frames {
+		if len(f.Raw) > room {
+			return "ledger-limit"
+		}
+		room -= len(f.Raw)
+		ref, err := record.NormalReference(f.Raw)
+		if err != nil || ref != f.Ref || ref.Stream != stream || ref.Sequence != uint64(i)+1 || ref.Creator != b.l.Authority.Sequencer {
+			return "ledger-frame"
+		}
+		r, err := record.DecodeNormal(f.Raw)
+		if err != nil {
+			return "ledger-frame"
+		}
+		switch p := r.Payload.(type) {
+		case record.NormalGrant:
+			if !b.grant(ref, r.Operation, p) {
+				return "ledger-grant"
+			}
+		case record.MemoryAcceptance:
+			if !b.accept(f, r.Operation, p) {
+				return "ledger-acceptance"
+			}
+		case record.SlotSelection:
+			if !b.selectSlot(ref, r.Operation, p) {
+				return "ledger-selection"
+			}
+		default:
+			return "ledger-scope"
+		}
+	}
+	return ""
+}
+
+func (b *serialBuilder) grant(ref record.NormalRef, op record.UUID, p record.NormalGrant) bool {
+	l := b.l
+	if p.OriginLaunch != l.Old || p.Recipient != l.Authority.Sequencer || p.Operation != op ||
+		p.Slot.Authority != b.hash || p.Slot.Serial != l.IssuedThrough+1 || !sameSelected(p.Predecessor, b.published) ||
+		b.current != nil && l.Grants[len(l.Grants)-1].Published != Yes {
+		return false
+	}
+	b.current = &serialClaim{grant: p}
+	b.claims[ref] = b.current
+	l.IssuedThrough = p.Slot.Serial
+	l.Grants = append(l.Grants, LedgerGrant{Ref: ref, Origin: p.Origin, Selected: No, ResultProtected: No, Published: No})
+	return true
+}
+
+func (b *serialBuilder) accept(f Frame, op record.UUID, p record.MemoryAcceptance) bool {
+	c, l := b.current, b.l
+	if c == nil || p.Recipient != l.Authority.Sequencer || p.Origin != c.grant.Origin ||
+		p.Slot != c.grant.Slot || op != c.grant.Operation || b.claims[p.Grant] != c {
+		return false
+	}
+	g := &l.Grants[len(l.Grants)-1]
+	switch p.Phase {
+	case 1:
+		if c.prepared.Sequence != 0 || g.Choice != nil {
+			return false
+		}
+		c.prepared = f.Ref
+	case 2:
+		if g.Choice != nil || p.Target.Creator != l.Old {
+			return false
+		}
+		c.accepted = f.Ref
+		g.Choice = &p.Target
+	case 3:
+		if c.selection == nil || g.ResultProtected == Yes || p.Target.Creator != l.Old || p.Target.Sequence <= g.Choice.Sequence {
+			return false
+		}
+		g.ResultProtected = Yes
+		if cut := b.front.Published; cut != nil && p.Slot.Serial <= cut.Slot.Serial {
+			g.Published = Yes
+			b.published = c.selection
+		}
+	}
+	l.Retained = append(l.Retained, f.Ref)
+	l.RetainedFrames[f.Ref] = slices.Clone(f.Raw)
+	return true
+}
+
+func (b *serialBuilder) selectSlot(ref record.NormalRef, op record.UUID, p record.SlotSelection) bool {
+	c := b.current
+	if c == nil || b.claims[p.Grant] != c || c.selection != nil || p.Slot != c.grant.Slot || op != c.grant.Operation ||
+		!sameSelected(p.Predecessor, c.grant.Predecessor) || p.Acceptance != c.accepted ||
+		!slices.Equal(p.Volumes, []record.UUID{c.grant.Origin.Volume}) {
+		return false
+	}
+	g := &b.l.Grants[len(b.l.Grants)-1]
+	if g.Choice == nil || *g.Choice != p.Choice {
+		return false
+	}
+	g.Selected = Yes
+	c.selection = &record.SelectedRef{Slot: p.Slot, Certificate: ref}
+	c.outcome = p.Outcome
+	return true
+}
+
+// Reconcile checked the reported frame identities and grant references.
+// Compare the prepared reference, selected outcome and returned bytes too.
+func (b *serialBuilder) matches(s Submission) bool {
+	for _, r := range s.Reports {
+		for _, raw := range r.Frames {
+			f, err := record.DecodeNormal(raw)
+			if err != nil {
+				return false
+			}
+			switch p := f.Payload.(type) {
+			case record.OriginChoice:
+				c := b.claims[p.Grant]
+				if c == nil || p.Slot != c.grant.Slot || f.Operation != c.grant.Operation ||
+					p.Prepared != nil && *p.Prepared != c.prepared || c.selection != nil && c.outcome != p.Choice {
+					return false
+				}
+			case record.NormalResult:
+				c := b.claims[p.Grant]
+				if c == nil || c.selection == nil || p.Selected != *c.selection || f.Operation != c.grant.Operation {
+					return false
+				}
+				p.Value = c.grant.Result
+				if c.outcome == choiceDecline {
+					p.Value = c.grant.NoEffectResult
+				}
+				f.Payload = p
+				want, err := record.EncodeNormal(f)
+				if err != nil || !bytes.Equal(raw, want) {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
