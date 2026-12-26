@@ -145,6 +145,16 @@ class Clocks(unittest.TestCase):
         for d in RUNS.values():
             self.assertEqual(verdict.judge(d)[0], [])
 
+    def test_only_live_samples_of_the_recorded_daemon_bound_the_clock(self):
+        for change in (lambda s: re.sub(r'(?m)^(CPU \d+ pid )\d+', r'\g<1>1', s),
+                       lambda s: re.sub(r'(?m)^CPU (\d+)', lambda m: 'CPU %d' % (int(m[1]) + 6), s)):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / 'e'
+                shutil.copytree(RUNS['r4'], root)
+                writes = root / 'writes.txt'
+                writes.write_text(change(writes.read_text()))
+                self.assertRegex(' '.join(verdict.judge(root)[0]), 'FreeBSD clock')
+
 
 if __name__ == '__main__':
     unittest.main()

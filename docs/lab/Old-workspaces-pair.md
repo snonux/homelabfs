@@ -144,7 +144,15 @@ have an ERROR, the workspace would stay, and the run would be a FAIL. **What it 
 <a id="which-clock"></a>**By which clock.** The kill is read on FreeBSD, the first acknowledged write and the `EIO` on Rocky, and the two clocks may differ, up to 60 s. Both turns begin with a reading, beside the
 laptop's own, so the judge sets both against the laptop's clock again there: what they slipped since `facts` (up to 30 s) does not count. **The margin for the rest is 5 s:** whole
 seconds, the time of two connections, and a slip within this turn. So the `EIO` counts from 5 s before the kill to 30 s after it, and the first write must be 65 s before the kill, not 60. The
-script kills 80 s after it saw the dataset grow, which leaves a good run 15 s. **What stays open:** an `EIO` of a healthy daemon in the last 5 s before the kill passes.
+script kills 80 s after it saw the dataset grow, which leaves a good run 15 s.
+
+On FreeBSD the judge compares the start and end of `begin`, `room` and `writes` with
+the driver's corresponding timestamps. It also compares the first and last CPU samples
+of the live daemon with the ends of `writes`, and the signal with the return of that turn.
+All these offsets must fit inside one 5 s interval. On Rocky it checks the first reading
+against both the error at the end of the turn and the next check's clock. A slow connection
+or a slow return can cost the verdict. The samples cannot exclude a clock jump that
+reverts between them. An `EIO` in the last 5 s before the signal can still pass.
 
 The journal is a little longer in `written` and `clean-5` than before. Their 15 s count all the same, and a red of them alone says that length.
 

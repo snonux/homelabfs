@@ -276,8 +276,8 @@ def when(e):
         # that these steps still have the boot time recorded at begin.
         if not e.old and name in ('begin.txt', 'room.txt', 'writes.txt'):
             freebsd.extend((times[0] - began, times[-1] - ended))
-            if name == 'writes.txt' and max(freebsd) - min(freebsd) > MARGIN_S:
-                yield 'writes: FreeBSD clock disagrees with the end of room or the readings at begin'
+            if name == 'writes.txt':
+                yield from freebsd_write_clock(e.steps['writes'], freebsd, began, ended)
         if name in ('rocky-write.txt', 'rocky-check-written.txt'):
             clocks = re.findall(r'^READ clock (\d{1,12})$', e.text(name), re.M)
             if len(clocks) != 1:
@@ -286,6 +286,21 @@ def when(e):
                 rocky_start = int(clocks[0]) - began
             elif rocky_start is None or abs(int(clocks[0]) - began - rocky_start) > MARGIN_S:
                 yield 'rocky-write.txt: its times are not consistent with the next Rocky clock'
+
+
+def freebsd_write_clock(step, offsets, began, ended):
+    """The signal precedes the turn's return. Charge that delay to the same
+    five seconds as the connections. The live daemon samples bound both ends
+    independently of the step timestamps."""
+    pid = step.number('old_pid')
+    live = [int(m[1]) for line in step.cpu if (m := re.match(r'^(\d{1,12}) pid %d age \d+ ' % pid, line))]
+    if not live or live != sorted(live):
+        yield 'writes: FreeBSD clock has no ordered CPU readings of the live daemon'
+        return
+    signal = step.number('killed')
+    readings = [*offsets, signal - ended, live[0] - began, live[-1] - ended]
+    if max(readings) - min(readings) > MARGIN_S:
+        yield 'writes: FreeBSD clock disagrees with the end of room, begin, the signal or the live daemon readings'
 
 
 def times_of(step):
