@@ -173,9 +173,10 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      Left as it was: a journal of O that lost its end where A has no certificate is refused,
      `STALE`, because A's disk names it further than it reads. Until 5b every ordinary write
      of another origin behind any open transaction is refused, which is stricter than V1.
-     With the reading on, every recovery keeps something, so 5b must hand a way to keep
-     (`TransactionRecovery.Retain`) to every caller that sets it, and it keeps in the order
-     of item 2.
+     With the reading on, every recovery keeps something, so whoever sets it must have a way
+     to keep (`TransactionRecovery.Retain`), in the order of item 2. Built for no daemon yet:
+     5b has only the one of its tests, and without one such a recovery is refused by name
+     before a successor begins. The slice that lets a daemon set the reading hands it over.
    - *5b, the successor's view:* item 3 in `fsservice.RecoverTransactions` and the node's
      `recoverRuns`: the effects, the answers table, the images compared bit by bit with what the
      old A showed, and the history of V1. Item 4 as far as it needs no checkpoint (B1): the
