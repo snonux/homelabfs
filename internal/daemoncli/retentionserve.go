@@ -34,9 +34,10 @@ func serveConnections(c Config) int {
 }
 
 // startCatchUp starts the service; without the key it returns nil and builds
-// nothing.
+// nothing. Ordered restart keeps the rolling journals but reserves
+// their copies for inspection, even while waiting for exclusion.
 func (s *replicationServe) startCatchUp(c Config) (*normalnode.CatchUp, error) {
-	if !c.AllOriginRetention {
+	if !c.AllOriginRetention || s.opts.orderLaunches && s.opts.restart {
 		return nil, nil
 	}
 	return s.node.StartCatchUp(normalnode.CatchUpOptions{Dial: s.dialBulk, Interval: s.opts.tick, Report: s.report, Retention: s.opts.retention, Space: s.journal.Space})

@@ -111,6 +111,7 @@ type Node struct {
 	participant *TransitionParticipant // Node.TransitionParticipant (task 255), or nil
 	services    []io.Closer
 	catchUp     atomic.Pointer[CatchUp] // StartCatchUp (gb5), or nil
+	copyUse     copyUse                 // guarded by mu, fixed until shutdown
 
 	formationMu sync.Mutex // serializes the formation steps (W1)
 
