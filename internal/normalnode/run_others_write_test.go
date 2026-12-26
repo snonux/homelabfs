@@ -154,6 +154,7 @@ type cutsOfA struct {
 	both                 bool
 	none, read, answered int
 	refusals             map[string]int
+	hideC                bool // C's disk is not handed in
 }
 
 // cutAt runs one world whose A loses its power at its at-th sync behind C's request, and
@@ -174,6 +175,9 @@ func (c *cutsOfA) cutAt(at int) (cut bool) {
 	told, effect := w.toldC(operation)
 	w.net.lose.set(nil)
 	w.cut(c.both)
+	if c.hideC {
+		w.hideC()
+	}
 	say := func() (string, []origintxn.OwnWrite, error) {
 		r, err := origintxn.Recover(w.othersInput(true))
 		if err != nil {
@@ -207,18 +211,53 @@ func answeredOfC(t *testing.T, seed uint64) *powerWorld {
 	return w
 }
 
-// Not built yet (part 10, item 2, "O is gone too"): with C's disk not handed in, A's
-// certificate in A's journal would decide the slot. Until then the recovery waits for C's
-// disk by name. It never begins without the write.
-func TestWithoutTheOriginsDiskTheRecoveryWaits(t *testing.T) {
-	w := answeredOfC(t, 505)
+// hideC leaves C's sealed disk, and so its journal, out of the evidence.
+func (w *powerWorld) hideC() {
 	c := w.nodes[roleC].launch.Node
 	w.hide = func(e *runEvidence) {
 		e.Disks = slices.DeleteFunc(e.Disks, func(d sealedDisk) bool { return d.Reporter.Node == c })
 	}
-	_, err := origintxn.Recover(w.othersInput(true))
-	if !errors.Is(err, origintxn.ErrWaiting) || !strings.Contains(err.Error(), "no journal of the admitted origin") {
+}
+
+// With C's disk not handed in, A's certificate in A's journal decides the slot (part 10,
+// item 2, "O is gone too"): the answered write is read as a COMMIT of C under its
+// operation, with the grant's redo and without a result, which was in C's journal. Without
+// the reading the recovery waits for C's disk as before.
+func TestWithoutTheOriginsDiskTheCertificateDecides(t *testing.T) {
+	w := answeredOfC(t, 505)
+	launch := w.nodes[roleC].launch
+	w.hideC()
+	if _, err := origintxn.Recover(w.othersInput(false)); !errors.Is(err, origintxn.ErrWaiting) || !strings.Contains(err.Error(), "no journal of the admitted origin") {
+		t.Fatalf("without the reading: %v", err)
+	}
+	r, err := origintxn.Recover(w.othersInput(true))
+	if err != nil {
 		t.Fatalf("without C's disk: %v", err)
+	}
+	got := r.OthersWrites()
+	if len(got) != 1 || got[0].Origin != launch || !got[0].Commit || got[0].Result != nil || got[0].Mutation.Intent.Kind == 0 {
+		t.Fatalf("without C's disk the recovery read %+v", got)
+	}
+}
+
+// The same on every disk: C's disk is not handed in, and A's power is cut at each sync
+// behind C's request. An answered write is read by A's certificate or the recovery is
+// refused by a name; a grant without a certificate waits for C's disk and is never taken
+// for a write without effect.
+func TestAnAnsweredWriteWithoutTheOriginsDiskOnEachDisk(t *testing.T) {
+	for _, mode := range []vfs.LossMode{vfs.Keep, vfs.Tear, vfs.Random} {
+		for _, both := range []bool{false, true} {
+			t.Run(fmt.Sprintf("mode %d, B too %v", mode, both), func(t *testing.T) {
+				t.Parallel()
+				c := cutsOfA{t: t, mode: mode, both: both, refusals: map[string]int{}, hideC: true}
+				for at := 1; c.cutAt(at); at++ {
+				}
+				t.Logf("%d read nothing, %d read the write, %d answered, refused %v", c.none, c.read, c.answered, c.refusals)
+				if c.answered == 0 || c.read == 0 || c.refusals["waiting"] == 0 {
+					t.Fatal("no cut is behind an answer, no recovery read the write, or none waited for C's disk")
+				}
+			})
+		}
 	}
 }
 
