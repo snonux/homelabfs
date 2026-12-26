@@ -39,8 +39,8 @@ func deliveredCluster(t *testing.T) *evidenceCluster {
 	return e
 }
 
-// Freeze a lower bound once. Incoming delivery checkpoints may advance
-// the end after that. A must reach the fixed bound on its own receiver.
+// Freeze the owed end once (D7). Trailing receiver checkpoints do not
+// themselves require delivery. Include every other frame up to this point.
 func deliveredEnd(t *testing.T, e *evidenceCluster, i int) uint64 {
 	t.Helper()
 	stream := e.streamOf(i)
@@ -52,7 +52,23 @@ func deliveredEnd(t *testing.T, e *evidenceCluster, i int) uint64 {
 	if len(in) == 0 || in[len(in)-1].Last == 0 {
 		t.Fatal("empty origin after mutation")
 	}
-	end := in[len(in)-1].Last
+	cursor, err := j.Cursor(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var end uint64
+	for range in[len(in)-1].Last {
+		_, ref, err := cursor.Next(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ref.Kind != record.NormalFrontierKind {
+			end = ref.Sequence
+		}
+	}
+	if end == 0 {
+		t.Fatal("only receiver checkpoints after mutation")
+	}
 	e.await("A has the remote frames", func() bool {
 		got, err := e.serves[0].catchUp.CopyExtent(t.Context(), stream)
 		return err == nil && got >= end
