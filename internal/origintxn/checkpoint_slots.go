@@ -18,7 +18,11 @@ func (e sealedEnds) contains(ref record.NormalRef) bool {
 // Each artifact the current store writes holds one sealed instance. Check
 // even frames outside the slot mappings against the original sealed journal.
 // Neither the archive nor a matching seal substitutes for a missing journal.
-func (e sealedEnds) checkArchives(list []record.ArchiveRef, data map[record.ArtifactRef][]byte) error {
+func (e sealedEnds) checkArchives(input RecoverInput) error {
+	list, data := input.Checkpoint.Manifest.Archive, input.Archives
+	if input.ArchiveThrough != nil && (len(input.ArchiveThrough) == 0 || data == nil) {
+		return fmt.Errorf("%w: archive coverage needs streams and bytes", ErrContradiction)
+	}
 	if data == nil {
 		return nil
 	}
@@ -40,6 +44,34 @@ func (e sealedEnds) checkArchives(list []record.ArchiveRef, data map[record.Arti
 			if !e.contains(ref) {
 				return fmt.Errorf("%w: checkpoint archive %q differs from journal at %d", ErrContradiction, a.Artifact.Name, ref.Sequence)
 			}
+		}
+	}
+	return e.checkArchiveThrough(list, input.ArchiveThrough)
+}
+
+// The manifest orders each stream by instance. After checkArchives has
+// verified all its bytes, count consecutive instances from zero and frames
+// from one up to each requested boundary. A later gap is outside the proof.
+func (e sealedEnds) checkArchiveThrough(list []record.ArchiveRef, through map[record.OriginStream]uint64) error {
+	if through == nil {
+		return nil
+	}
+	type prefix struct{ instances, last uint64 }
+	proved := make(map[record.OriginStream]prefix)
+	for _, a := range list {
+		end, requested := through[a.Stream]
+		if !requested || a.First > end {
+			continue
+		}
+		p := proved[a.Stream]
+		if a.FirstIndex != p.instances || a.First != p.last+1 || a.Last > end {
+			return fmt.Errorf("%w: archive %q does not fit the requested prefix through %d", ErrContradiction, a.Artifact.Name, end)
+		}
+		proved[a.Stream] = prefix{instances: p.instances + 1, last: a.Last}
+	}
+	for stream, end := range through {
+		if end == 0 || end > e[stream].Through || proved[stream].last != end {
+			return fmt.Errorf("%w: no sealed archive prefix for %v through %d", ErrContradiction, stream, end)
 		}
 	}
 	return nil

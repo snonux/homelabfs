@@ -127,6 +127,11 @@ type RecoverInput struct {
 	// Archives, when non-nil, supplies the exact set of archive artifacts of
 	// Checkpoint. Full journals are still required. Nil checks metadata only.
 	Archives map[record.ArtifactRef][]byte
+	// ArchiveThrough requests a proof of each named stream's archived prefix
+	// from frame one through an inclusive sealed instance end. A request
+	// needs at least one stream, Checkpoint and Archives. Nil leaves gaps
+	// allowed between the listed archives and makes no coverage claim.
+	ArchiveThrough map[record.OriginStream]uint64
 }
 
 // OwnWrite is one chosen ordinary write of A's own as the recovery read it: by its choice
@@ -432,7 +437,7 @@ func Recover(in RecoverInput) (*Recovered, error) {
 		if err := proveCheckpoint(*in.Checkpoint); err != nil {
 			return nil, err
 		}
-	} else if in.Archives != nil {
+	} else if in.Archives != nil || in.ArchiveThrough != nil {
 		return nil, fmt.Errorf("%w: archives without a mixed checkpoint", ErrContradiction)
 	}
 	chains, copies, err := readLineages(in)
@@ -453,7 +458,7 @@ func Recover(in RecoverInput) (*Recovered, error) {
 			return nil, err
 		}
 		if i == 0 && in.Checkpoint != nil {
-			if err := r.checkFirstCheckpoint(*in.Checkpoint, c, in.Archives); err != nil {
+			if err := r.checkFirstCheckpoint(in, c); err != nil {
 				return nil, err
 			}
 		}
