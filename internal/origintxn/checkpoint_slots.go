@@ -2,9 +2,10 @@ package origintxn
 
 import (
 	"fmt"
+	"slices"
+
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/selection"
-	"slices"
 )
 
 type sealedEnds map[record.OriginStream]selection.End
@@ -15,7 +16,7 @@ func (e sealedEnds) contains(ref record.NormalRef) bool {
 
 // Only the origin's own sealed journal counts here. An unsealed equivalent
 // may suffice for replay, but cannot prove a durable checkpoint cut.
-func (c *lineage) checkpointSources(sources []record.SourceCut) (sealedEnds, error) {
+func (c *lineage) checkpointSources(m record.ClosureCheckpoint) (sealedEnds, error) {
 	ends := sealedEnds{}
 	for _, d := range c.disks {
 		for _, e := range d.Ends {
@@ -24,23 +25,44 @@ func (c *lineage) checkpointSources(sources []record.SourceCut) (sealedEnds, err
 			}
 		}
 	}
-	seen := map[record.OriginStream]bool{}
-	for _, s := range sources {
+	seen := map[record.OriginStream]record.SourceCut{}
+	for _, s := range m.Sources {
 		e := ends[s.Stream]
-		if s.Anchor != 1 || s.Through != e.Through || !c.currentSource(s.Stream) || seen[s.Stream] {
+		_, duplicate := seen[s.Stream]
+		if s.Anchor != 1 || s.Through != e.Through || !c.currentSource(s.Stream) || duplicate {
 			return nil, fmt.Errorf("%w: checkpoint source %v differs from sealed journal (through %d, sealed %d, current %t)", ErrContradiction, s.Stream, s.Through, e.Through, c.currentSource(s.Stream))
 		}
-		seen[s.Stream] = true
+		seen[s.Stream] = s
 		if s.Through != 0 && (e.First != 1 || s.Last == nil || *s.Last != e.Frames[e.Through]) {
 			return nil, fmt.Errorf("%w: checkpoint source end differs from sealed frame", ErrContradiction)
 		}
 	}
 	for stream := range ends {
-		if !seen[stream] {
+		if _, ok := seen[stream]; !ok {
 			return nil, fmt.Errorf("%w: checkpoint omits a sealed stream", ErrContradiction)
 		}
 	}
+	if err := checkRetentionSources(m, seen); err != nil {
+		return nil, err
+	}
 	return ends, nil
+}
+
+// Match the E6 archive and pin rules at capture. An empty listed stream
+// may carry a pin. No archive bytes or release authority follow from this.
+func checkRetentionSources(m record.ClosureCheckpoint, cuts map[record.OriginStream]record.SourceCut) error {
+	for _, a := range m.Archive {
+		s, ok := cuts[a.Stream]
+		if !ok || a.First < s.Anchor || a.Last > s.Through {
+			return fmt.Errorf("%w: checkpoint archive %q outside source cut", ErrContradiction, a.Artifact.Name)
+		}
+	}
+	for _, p := range m.Pins {
+		if _, ok := cuts[p.Stream]; !ok {
+			return fmt.Errorf("%w: checkpoint pin names an unlisted stream", ErrContradiction)
+		}
+	}
+	return nil
 }
 
 func (c *lineage) currentSource(s record.OriginStream) bool {
