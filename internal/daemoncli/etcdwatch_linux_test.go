@@ -317,20 +317,9 @@ func TestEtcdWatchQuorumLost(t *testing.T) {
 	p := newIcyProxy(t, e.endpoints[0])
 	s := watchedDaemon(t, e, watchedOptions(), p.endpoint, e.endpoints[1], e.endpoints[2])
 	s.awaitEtcd(0, etcdAnswers)
-	slow := e.witness(watchedOptions().etcdTimeout, e.endpoints[1], e.endpoints[2])
 	p.freeze()
 	time.Sleep(3 * time.Second)
-	if late := slow(); late == 0 {
-		s.saidOnly(0)
-	} else {
-		// The two members that nothing holds did not answer a read with a quorum in the
-		// watch's time either: the machine, not the frozen one.
-		t.Logf("%d reads of the members that are not frozen ended without an answer", late)
-		s.awaitLastLine(0, etcdAnswers)
-		if err := onlyTrueLosses(s.watchLines(0), late); err != nil {
-			t.Fatalf("daemon 0: %v:\n%s", err, s.logs[0].String())
-		}
-	}
+	s.saidOnly(0)
 	p.melt()
 	e.stop(1)
 	e.stop(2)
@@ -340,72 +329,6 @@ func TestEtcdWatchQuorumLost(t *testing.T) {
 	s.awaitLastLine(0, etcdAnswers)
 	if got := s.watchLines(0); got[len(got)-1] != etcdAnswers {
 		t.Fatalf("logged %v", got)
-	}
-}
-
-// witness reads with a quorum from endpoints, with the watch's time for a call and one read
-// after another, until the returned function is called; that returns how many reads ended
-// without an answer. With members that nothing holds it is the test's own proof that etcd
-// could not be read in that time on this machine.
-func (e *etcdMembers) witness(timeout time.Duration, endpoints ...string) (late func() int) {
-	e.t.Helper()
-	ca, cert, key := e.pki.client(e.t)
-	c, err := coord.NewEtcd(e.t.Context(), coord.EtcdConfig{Cluster: uuidN(1), Capability: coord.Daemon, Endpoints: endpoints, CAFile: ca, CertFile: cert, KeyFile: key,
-		DialTimeout: timeout, RequestTimeout: timeout})
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(e.t.Context())
-	done, lost := make(chan struct{}), 0
-	go func() {
-		defer close(done)
-		for ctx.Err() == nil {
-			if _, err := c.Observe(ctx, uuidN(7)); err != nil && ctx.Err() == nil {
-				lost++
-			}
-			select {
-			case <-ctx.Done():
-			case <-time.After(20 * time.Millisecond):
-			}
-		}
-	}()
-	stop := sync.OnceFunc(func() { cancel(); <-done; _ = c.Close() })
-	e.t.Cleanup(stop)
-	return func() int { stop(); return lost }
-}
-
-// onlyTrueLosses requires of the lines of a watch whose etcd lost one member of three that
-// they are whole pairs of NO_QUORUM and ANSWERS and not more pairs than late, the reads of
-// the test's witness that had no answer. No NO_ANSWER and no other line passes, and without
-// a late read no line at all.
-func onlyTrueLosses(lines []string, late int) error {
-	if len(lines)%2 != 0 || len(lines)/2 > late {
-		return fmt.Errorf("logged %v with %d late reads of the witness", lines, late)
-	}
-	for i, l := range lines {
-		if want := []string{etcdNoQuorum, etcdAnswers}[i%2]; l != want {
-			return fmt.Errorf("logged %v, line %d is not %s", lines, i, want)
-		}
-	}
-	return nil
-}
-
-// What onlyTrueLosses lets pass and what not.
-func TestOnlyTrueLosses(t *testing.T) {
-	pair := []string{etcdNoQuorum, etcdAnswers}
-	for _, c := range []struct {
-		lines []string
-		late  int
-		ok    bool
-	}{
-		{nil, 0, true}, {nil, 3, true}, {pair, 1, true}, {slices.Concat(pair, pair), 2, true},
-		{pair, 0, false}, {slices.Concat(pair, pair), 1, false}, {[]string{etcdNoQuorum}, 1, false},
-		{[]string{etcdNoAnswer, etcdAnswers}, 5, false}, {[]string{etcdAnswers, etcdNoQuorum}, 5, false},
-		{[]string{etcdNoQuorum, etcdNoAnswer}, 5, false}, {slices.Concat(pair, []string{authorityOther, etcdAnswers}), 5, false},
-	} {
-		if err := onlyTrueLosses(c.lines, c.late); (err == nil) != c.ok {
-			t.Errorf("%v with %d late reads: %v", c.lines, c.late, err)
-		}
 	}
 }
 
