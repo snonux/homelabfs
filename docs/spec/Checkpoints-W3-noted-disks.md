@@ -41,15 +41,31 @@ means "I never had it".
   [the loss without a trace](#the-loss-without-a-trace). With a trace on the origin the
   plan still prints the `journal-witness` line, and says that it is to find the frame
   and not for a repair (Q7).
-- **What is no damage** (`REVIEW-cl5-7.md`, S2, S4, S5, and the owner's decision of
-  2026-12-26). A power cut: a journal of the node or a copy, or both in the same moment,
-  that ends in the beginning of one frame or of one seal, of any length. An earlier
-  start that wrote no frame. A limit, and a stop of the daemon. One read or one listing
-  that fails and passes when it is repeated a moment later. Everything else that makes
-  a journal or a copy not open, or a frame not read again, is damage and makes the
-  trace: a changed byte, a missing or shortened file within, a read that fails twice,
-  and a cut end at or before a frame that a checkpoint which the start can read
-  confirms (`TestCl5HalfOfAConfirmedFrameIsDamage`).
+- **What is no damage** (`REVIEW-cl5-7.md`, S2, S4, S5; `REVIEW-cl5-8.md`, U1 to U6; the
+  owner's decision of 2026-12-26). A trace is for good, so it is made only for what a
+  power cut and a fault of the process cannot leave.
+  - *A power cut.* A journal of the node or a copy, or both in the same moment, that
+    ends in the beginning of one frame or of one seal, of any length. For a copy also a
+    last frame file of any content (some file systems keep the length of a cut write and
+    zeros in it). For a copy this holds only if nothing that this node confirmed lies
+    in or behind that end, and every frame before it is there, whole, and the one that
+    the node's checkpoints name: a cut end behind a loss is damage
+    (`TestCl5ACutEndAndALossBeforeItIsStillMarked`). It does not matter why the start
+    left the end in place: it repairs none (an own journal is cut too), there was no
+    room to set it aside, or the closure checkpoint failed one read.
+  - *Not the disk's.* An earlier start that wrote no frame. A limit that the journal
+    exceeds. A stop of the daemon. No file, no memory or no room left, and no right to
+    read (`segment.NotTheDisk`): nothing is recorded, the copy or journal stays closed
+    in that start, the next start looks again, and the tool refuses meanwhile.
+  - *A passing fault.* One read or one listing that fails and passes when it is
+    repeated a moment later.
+  - *Asked for what the copy need not have.* A frame that a trim took on purpose, and
+    a frame of another hash than the whole one that lies there (`Holds`).
+
+  Everything else that makes a journal or a copy not open, or a frame not read again,
+  is damage and makes the trace: a changed byte, a missing or shortened file within, a
+  read that fails twice, and an end at or before a frame that a checkpoint which the
+  start can read confirms (`TestCl5HalfOfAConfirmedFrameIsDamage`).
 - **What goes out with this rule** (it was on `cl5-l1` only, never on `main`): the proof
   that a copy is younger than a noting, the list `noted-own`, the start that finished a
   noting, and the order of notes that the list needed. Each look of the review found one
@@ -136,10 +152,22 @@ tool can set. *Tested on tmpfs, with `cp -a` onto a new file system; not tried o
 And the price of the rule, which is no loss: a node that once recorded a loss, a doubt or
 a mark, or whose disk has no whole birth record, takes part in no repair any more. Until
 it gets a new data directory, which is not built, the torn journals of all nodes stay and
-their disks are not trimmed. A healthy disk comes there too, for good, if a start could
-not write its file into the record (the dataset was full, the first start was killed
-before the record was whole), if somebody changed the owner or the mode of the files
-in `birth-v1`, or if the file system does not keep times to the nanosecond.
+their disks are not trimmed. A healthy disk comes there too, for good:
+
+- if a start could not write its file into the record: the dataset was full, or the
+  first start was killed before the record was whole;
+- **if the power goes in the first seconds after the record was made, on ZFS** (Z1,
+  `REVIEW-cl5-8.md`): at the next import ZFS writes its log again, the rename of `born`
+  among it, and that gives the file a new time. About one transaction group later
+  (5 s) the time is safe. Not cured: `fsync` and `sync` only write that log, and a later
+  start cannot tell this from a copy made file by file. ext4 and btrfs keep the time;
+- if somebody changes the owner, the mode or the links of `born` (a hard link made and
+  removed is enough), or a backup program puts its read time back
+  (`tar --atime-preserve`), or the journal is restored from a backup;
+- if the node's program has too few files or too little memory, or may not read, at
+  the wrong moment, nothing is recorded (U3); but a power cut that leaves zeros in a
+  frame within a copy, which ext4 and xfs can do and ZFS does not, is taken for
+  damage unless the zeros are in the last file (U5).
 **Every disk that was begun before `cl5-traces` has no birth
 record, so on a cluster of today nothing is repaired.**
 
@@ -214,10 +242,10 @@ the copy takes no frame until the next start.
 | Functions | What is learned | Who notes it, and before what |
 |---|---|---|
 | `receiver.Receiver.noteOpened`, `receiver.Receiver.noteLoss`, `receiver.copyState.unnoted` | a copy ends before a frame that this node confirmed | the receiver: trace and notes before the copy takes a frame; if that fails, every copy is closed and each later copy repeats the noting (Q2) |
-| `receiver.Receiver.load`, `receiver.Receiver.noteDamaged` | a copy does not open or does not fit its checkpoints | the receiver looks a second time: an end that one cut write left (when the open repairs none), a limit, a stop, and a look that passes now are no damage and leave the copy closed without a trace (S5); everything else is damage (a changed byte, a missing frame, a read that fails twice; S2): trace before any copy takes a frame, the damaged one stays closed (Q6); if the trace fails, as above |
+| `receiver.Receiver.load`, `receiver.Receiver.noteDamaged`, `receiver.Receiver.spared`, `receiver.Receiver.fitsBefore` | a copy does not open or does not fit its checkpoints | the receiver looks a second time, reading only (`secondlook.go`). No damage, and the copy stays closed without a trace: an error that is not the disk's; a copy that reads whole now; and a last file that nobody confirmed (a cut write, or any content) behind frames that are all there and are the confirmed ones (S5, U1, U2, U5). Everything else is damage (a changed byte, a missing frame, a read that fails twice, an end behind a loss; S2): trace before any copy takes a frame, the damaged one stays closed (Q6); if the trace fails, as above |
 | `receiver.Receiver.loadDeparted` | the copy of a node that left does not open, or ends before a frame that this node confirmed | the receiver, when it first looks at that copy in a start: trace as for `load` and `noteLoss`, before the next frame of any copy (S6); such a copy takes no frame itself |
-| `receiver.Receiver.Holds`, `receiver.Receiver.noteReadAgain` | a frame that an open copy took does not read any more: gone or changed | the receiver reads it once more; if that fails too: trace before the next frame of any copy (S7). The copy stays open; the next start's `load` closes it |
-| `receiver.Receiver.discover`, `receiver.Receiver.copiesUnlisted` | a directory of copies cannot be listed at the start, so its copies are not opened | the receiver lists it once more; if that fails too: trace before any copy takes a frame. A file in that place is a stray name and no damage |
+| `receiver.Receiver.Holds`, `receiver.Receiver.noteReadAgain` | a frame that an open copy took does not read any more: gone or changed | the receiver reads it once more; if that fails too, with an error of the disk, for a frame that the copy still has to have (not trimmed, no whole other frame in its place; U6): trace before the next frame of any copy (S7). The copy stays open; the next start's `load` closes it |
+| `receiver.Receiver.discover`, `receiver.Receiver.copiesUnlisted` | a directory of copies cannot be listed at the start, so its copies are not opened | the receiver lists it once more; if that fails too, with an error of the disk: trace before any copy takes a frame. A file in that place is a stray name and no damage |
 | `receiver.Receiver.NoteLost`, `receiver.Receiver.NoteDoubt` | the caller saw a loss in a closure checkpoint, or cannot read what the node confirmed | the receiver: trace before the caller lets a frame in; a failed doubt closes every copy |
 | `receiver.MarkLost`, `daemoncli.stoppedJournal.markLost` | the operator says that an own journal is short | `--mark-lost`, node stopped: trace first, then notes and mark |
 | `receiver.Receiver.openHeld`, `receiver.Receiver.releaseHeld` | the end of a copy is a cut write, with or without a confirmed frame behind it | cut and not confirmed: set aside, no loss; confirmed: `noteOpened` has made the trace before; other bytes come: the copy is closed |
@@ -225,7 +253,7 @@ the copy takes no frame until the next start.
 | `receiver.Receiver.TrimCopy`, `receiver.Receiver.trimmable` | a trim of a copy failed | the copy is closed; nothing is taken after it; the next start's `load` judges the disk |
 | `receiver.Receiver.readManifest`, `receiver.decodePointer` | a resync stage or a checkpoint pointer does not decode | the open fails: `load` notes the damage; a stage is not installed |
 | `receiver.Receiver.Copy`, `receiver.Receiver.reaches`, `receiver.Receiver.Lost`, `receiver.Receiver.Refused` | readers ask what a copy that lost or was closed still gives | they report and refuse to read; the trace was made where the loss was learned |
-| `normalnode.CatchUp.begin`, `normalnode.CatchUp.openReceiver`, `normalnode.CatchUp.noteLost`, `normalnode.SharedJournals.Damaged`, `normalnode.SharedJournals.Torn` | an earlier journal of this node does not open, or a closure checkpoint covers more than a copy has | the round: `NoteLost` for each short copy; `NoteDoubt` if the node's confirmations cannot be read, and if an own journal does not open and a look for its cut end fails twice (Q1; a cut end, and a journal without a frame, are no damage: S4); all before the receiver is given to the round, so before a frame |
+| `normalnode.CatchUp.begin`, `normalnode.CatchUp.openReceiver`, `normalnode.CatchUp.noteLost`, `normalnode.SharedJournals.Damaged`, `normalnode.SharedJournals.Torn` | an earlier journal of this node does not open, or a closure checkpoint covers more than a copy has | the round: `NoteLost` for each short copy; `NoteDoubt` if the node's confirmations cannot be read, and if an own journal does not open and a look for its cut end fails twice with an error of the disk (Q1; a cut end, a journal without a frame, a limit and an error that is not the disk's are no damage: S4, U3, U4); all before the receiver is given to the round, so before a frame |
 | `normalnode.CatchUp.CopyExtent`, `normalnode.CatchUp.holds`, `normalnode.CatchUp.refusedCopies`, `normalnode.retiredState.refusedCopies`, `normalnode.CatchUp.adminCopies`, `normalnode.CatchUp.refusals`, `normalnode.CatchUp.inventory` | the round does not know all that the node confirmed, or a copy lost frames | they refuse to release, retire or serve and show it in the status; the trace was made at `begin` |
 | `normalnode.CatchUp.trimAll`, `normalnode.CatchUp.holdBut`, `normalnode.heldRoom.release`, `normalnode.heldRoom.sparesTrim` | the same, asked by retention | nothing is trimmed and room is held; no trace of their own |
 | `normalnode.damaged`, `normalnode.checkpointer.retire`, `normalnode.contradiction` | a closure checkpoint on the disk is damaged or contradicts the node's view | this node publishes and retires nothing any more in this start; no trace: the checkpoint store is no journal, and a witness reads it whole or cannot be read |

@@ -114,7 +114,7 @@ func (r *Receiver) loadDeparted(ctx context.Context, c *copyState) {
 	}
 	if err != nil {
 		c.state, c.err = StateFailed, err
-		r.noteDamaged(ctx, c, err, true)
+		r.noteDamaged(ctx, c, err)
 	} else if last := c.lostBehind(); last > 0 {
 		// This disk lost what it confirmed, as with a copy that takes frames: the trace, before
 		// another copy takes one (REVIEW-cl5-7.md, S6). load is never called for this copy.

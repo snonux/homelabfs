@@ -34,7 +34,7 @@ var cl5LossWords = []string{
 	"ErrUnread",                         // tornwitness: a disk that cannot be read as a whole
 	"NoteLost", "NoteDoubt", "MarkLost", // receiver: the three ways to a trace
 	"noteLoss", "noteAll", "noteOpened", // receiver, within
-	"noteDamaged", "noteReadAgain", "copiesUnlisted", // receiver: a copy that does not open, a frame that does not read again, a directory that does not list (REVIEW-cl5-7.md, S7)
+	"noteDamaged", "noteReadAgain", "copiesUnlisted", "spared", "NotTheDisk", // receiver: a copy that does not open, a frame that does not read again, a directory that does not list (REVIEW-cl5-7.md, S7)
 	"LostCopy", "RefusedCopy", // what normalnode and the receiver tell each other
 	"Damaged", "FindOwnCutEnd", "OpenCutOwn", // an own journal that does not open: a cut end, or damage within
 	"giveBirth", "noteLaunch", "checkBirth", "FitBirth", "EncodeBirth", "DecodeBirth", // the birth record (daemoncli, tornwitness)

@@ -167,7 +167,7 @@ func (s *SharedJournals) Damaged(ctx context.Context, a record.NormalAuthority, 
 		if damage != nil && ctx.Err() == nil {
 			_, damage = segment.FindOwnCutEnd(ctx, s.backend, stream, s.limits)
 		}
-		if damage != nil {
+		if damage != nil && !segment.NotTheDisk(damage) { // a limit, no file or memory left, no right to read: REVIEW-cl5-8.md, U3 and U4
 			err = errors.Join(err, fmt.Errorf("earlier journal %s neither opens nor ends in one cut write: %w", stream.Journal, damage))
 		}
 	}

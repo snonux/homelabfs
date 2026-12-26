@@ -167,7 +167,7 @@ func (r *Result) FitBirth(cluster, node fsapi.UUID, incarnations []string, chang
 	case b.Cluster != cluster.String() || b.Node != node.String():
 		r.Unborn = fmt.Sprintf("its birth record is of node %s in cluster %s, not of this node: the journal of another node lies here", b.Node, b.Cluster)
 	case b.Since != changed:
-		r.Unborn = fmt.Sprintf("its birth record says that its file %s last changed at %d, and the file system says %d: the file was made or changed since, so this is a copy of a journal (cp, rsync, tar, a restore from a backup), not the journal, or somebody changed the file, its owner or its mode", BirthFile, b.Since, changed)
+		r.Unborn = fmt.Sprintf("its birth record says that its file %s last changed at %d, and the file system says %d: the file was made or changed since, so this is a copy of a journal (cp, rsync, tar, a restore from a backup), not the journal; or somebody changed the file, its owner, its mode or its links, or a backup put its read time back; or the power went in the first seconds after the record was made, and the file system wrote its log again (ZFS)", BirthFile, b.Since, changed)
 	case !slices.Equal(have, b.Launches):
 		r.Unborn = fmt.Sprintf("its birth record names %d starts of this node, and the node's control directory has %d (%s): the node started without this journal (another disk in its place, the dataset not mounted, the journal set back), or an older version ran on it, or a start was cut off before it could note itself", len(b.Launches), len(have), differ(have, b.Launches))
 	}

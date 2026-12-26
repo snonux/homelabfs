@@ -81,7 +81,7 @@ func (r *Receiver) openCut(ctx context.Context, c *copyState) (*segment.OriginSo
 		src, err := segment.OpenRollingOriginSource(ctx, r.copies, c.stream, r.cfg.CopyLimits)
 		return src, nil, err
 	}
-	c.closure = nil
+	c.closure, c.coveredAsked, c.coveredErr = nil, false, nil
 	src, cut, err := segment.OpenCutCopy(ctx, r.copies, c.stream, r.cfg.CopyLimits, func(ctx context.Context) ([]record.NormalRef, error) {
 		if r.cfg.Covered == nil {
 			return c.words(), nil
@@ -90,6 +90,7 @@ func (r *Receiver) openCut(ctx context.Context, c *copyState) (*segment.OriginSo
 		if err == nil && covered != nil {
 			c.closure = []record.NormalRef{*covered}
 		}
+		c.coveredAsked, c.coveredErr = true, err
 		return append(c.words(), c.closure...), err
 	})
 	if err != nil {

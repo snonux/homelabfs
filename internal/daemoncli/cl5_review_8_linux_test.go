@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -138,8 +139,17 @@ func TestRcl8Z1_TheLogOfZFSRenamesAgain(t *testing.T) {
 	cl5Must(t, giveBirth(root, uuidN(1), uuidN(2)))
 	born := filepath.Join(root, tornwitness.BirthTree, tornwitness.BirthFile)
 	cl5Must(t, os.Rename(born, born+".tmp"), os.Rename(born+".tmp", born))
-	if says := rcl8Fits(t, root); says != "" {
-		t.Errorf("a power cut behind a whole record, nothing was lost, and the disk is out of every repair for good: %s", says)
+	// Turned round (task cl5-traces, 2026-12-26): named as a price, not cured. Nothing that a program can ask of
+	// ZFS makes the time safe at once: fsync and sync only write the log, which is what is replayed, and a later
+	// start cannot tell a replay from a copy made file by file, which also has the number and a new time. So the
+	// disk is refused, and the refusal must name this cause to the person. If a cure makes the record fit, this
+	// test fails and is turned back.
+	says := rcl8Fits(t, root)
+	if says == "" {
+		t.Fatal("the record fits after the rename was done again: ask for that again, and take Z1 out of the price")
+	}
+	if !strings.Contains(says, "the power went in the first seconds after the record was made") {
+		t.Errorf("the refusal does not name the power cut behind the record: %s", says)
 	}
 }
 

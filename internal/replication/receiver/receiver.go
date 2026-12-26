@@ -164,12 +164,15 @@ type copyState struct {
 	// different one if there are several; ck can be a lower one since a loss. closure is what the closure checkpoint covers, if it was
 	// asked. missing are those that the open copy does not have, held the cut frame behind
 	// its end that waits for them (lost.go).
-	highest   []record.NormalRef
-	closure   []record.NormalRef
-	missing   []record.NormalRef
-	held      *record.TornTail
-	lastWrite time.Time
-	err       error
+	highest []record.NormalRef
+	closure []record.NormalRef
+	// coveredAsked: the open asked Config.Covered about this copy; coveredErr is its answer's error.
+	coveredAsked bool
+	coveredErr   error
+	missing      []record.NormalRef
+	held         *record.TornTail
+	lastWrite    time.Time
+	err          error
 }
 
 // Receiver ingests exact foreign frames into replica-v3/ copies and keeps
@@ -332,13 +335,13 @@ func (r *Receiver) load(ctx context.Context, s record.OriginStream) (*copyState,
 	src, err := r.openCopy(ctx, c)
 	if err != nil {
 		c.state, c.err = StateFailed, err
-		r.noteDamaged(ctx, c, err, r.cfg.EarlierUnknown)
+		r.noteDamaged(ctx, c, err)
 		return c, err
 	}
 	c.src = src
 	if err := r.reconcile(ctx, c); err != nil {
 		c.state, c.err = StateFailed, err
-		r.noteDamaged(ctx, c, err, r.cfg.EarlierUnknown)
+		r.noteDamaged(ctx, c, err)
 		return c, err
 	}
 	if err := r.noteOpened(ctx, c); err != nil {

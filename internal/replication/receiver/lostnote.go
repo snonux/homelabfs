@@ -2,7 +2,6 @@ package receiver
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -62,22 +61,10 @@ func (r *Receiver) unnotedAll(err error) {
 
 // noteDamaged is for a copy that does not open: it is damaged within, which a cut write does
 // not do, so the disk lost something and nobody can say what else (REVIEW-cl5-6.md, Q6). The
-// trace is made before any copy takes a frame; the damaged copy stays closed either way.
-// rolling says that the open repairs no cut end (openCut with EarlierUnknown, loadDeparted).
-//
-// What is no damage (REVIEW-cl5-7.md, S2 and S5): an ended ctx; a limit; a look that failed once
-// and not again, so a second look decides here; and, for an open that repairs no cut end, an end
-// that one cut write left, which is what a power cut does to a copy and to an own journal in
-// the same moment. A changed byte, a missing frame and a read that fails twice are damage, and
-// so is a cut end at or before a frame that a checkpoint which this start can read confirms:
-// the node had synced that frame, and no power cut leaves half of it.
-func (r *Receiver) noteDamaged(ctx context.Context, c *copyState, damage error, rolling bool) {
-	if ctx.Err() != nil || errors.Is(damage, segment.ErrLimit) {
-		return
-	}
-	end, again := segment.FindOwnCutEnd(ctx, r.copies, c.stream, r.cfg.CopyLimits)
-	cut := again == nil && end != nil && rolling && !r.confirmedFrom(ctx, c, end.Sequence)
-	if ctx.Err() != nil || cut || again == nil && end == nil && !errors.Is(damage, segment.ErrCorrupt) {
+// trace is made before any copy takes a frame; the damaged copy stays closed either way. What
+// is no damage, and makes none, is decided by a second look (secondlook.go).
+func (r *Receiver) noteDamaged(ctx context.Context, c *copyState, damage error) {
+	if r.spared(ctx, c, damage) {
 		return
 	}
 	r.doubt = true
@@ -87,33 +74,22 @@ func (r *Receiver) noteDamaged(ctx context.Context, c *copyState, damage error, 
 	}
 }
 
-// confirmedFrom reports whether a word of this node that this start can read names frame n of
-// c or a later one: a checkpoint of r, or the node's closure checkpoint. A closure store that
-// cannot be asked counts as such a word, which is the safe side.
-func (r *Receiver) confirmedFrom(ctx context.Context, c *copyState, n uint64) bool {
-	words := c.words()
-	if r.cfg.Covered != nil {
-		covered, err := r.cfg.Covered(ctx, c.stream)
-		if err != nil {
-			return true
-		}
-		if covered != nil {
-			words = append(words, *covered)
-		}
-	}
-	return slices.ContainsFunc(words, func(ref record.NormalRef) bool { return ref.Sequence >= n })
-}
-
 // noteReadAgain is for a frame that an open copy had and that does not read any more (Holds):
 // it is gone or changed, so the disk lost bytes that were synced (REVIEW-cl5-7.md, S7). The
 // frame is read once more, since one read that fails is no damage; if that fails too, the
 // trace is made before the next frame of any copy, as for a copy that does not open.
 func (r *Receiver) noteReadAgain(ctx context.Context, src *segment.OriginSource, ref record.NormalRef, damage error) {
-	if _, again := src.Read(ctx, ref); again == nil || ctx.Err() != nil {
+	// A frame below the copy's first one was trimmed on purpose, and a whole other frame in
+	// its place says that the asker names another one: neither is damage (REVIEW-cl5-8.md, U6).
+	_, again := src.Read(ctx, ref)
+	if again == nil || ctx.Err() != nil || segment.NotTheDisk(again) || src.Lacks(ref, again) {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if c := r.streams[ref.Stream]; c == nil || c.src != src {
+		return // not the copy that is open now
+	}
 	r.doubt = true
 	text := fmt.Sprintf("Frame %d of the copy of journal %s on this disk was read when it came and does not read any more, so the disk lost or changed bytes that were synced: %v\n", ref.Sequence, ref.Stream.Journal, damage)
 	if err := r.noteAll(ctx, text, ref.Stream); err != nil {
@@ -130,7 +106,7 @@ func (r *Receiver) copiesUnlisted(ctx context.Context, dir string) {
 	if err == nil && !info.Mode.IsDir() || ctx.Err() != nil {
 		return
 	}
-	if _, err = listNames(ctx, r.cfg.Backend, dir); err == nil || ctx.Err() != nil {
+	if _, err = listNames(ctx, r.cfg.Backend, dir); err == nil || ctx.Err() != nil || segment.NotTheDisk(err) {
 		return
 	}
 	r.doubt = true
