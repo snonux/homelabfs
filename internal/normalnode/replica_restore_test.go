@@ -18,11 +18,18 @@ func restoreSettings(t *testing.T, f roomCheckFixture) receiver.RestoreInput {
 		Authority: *f.b.authority, Budget: viewBudget(t), Verifier: allowChecks{}, Limits: cfg.Limits, NamelessEnd: cfg.NamelessEnd}}
 }
 
+func closeReplicaView(t *testing.T, s *logicalview.Store) {
+	t.Helper()
+	if err := s.Close(); err != nil {
+		t.Errorf("close replica view: %v", err)
+	}
+}
+
 func refuseReplicaView(t *testing.T, f roomCheckFixture, in receiver.RestoreInput) {
 	t.Helper()
 	s, m, err := f.r.RestoreInstalled(t.Context(), in)
 	if s != nil {
-		defer s.Close()
+		defer closeReplicaView(t, s)
 	}
 	if err == nil || s != nil || !reflect.DeepEqual(m, record.ClosureCheckpoint{}) {
 		t.Fatalf("returned private view %v or checkpoint %v: %v", s != nil, m.Checkpoint, err)
@@ -52,7 +59,7 @@ func TestRestoreInstalledReplica(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer closeReplicaView(t, s)
 	want, ok, err := f.r.InstalledCheckpoint(ctx)
 	if !ok || err != nil {
 		t.Fatal(ok, err)
