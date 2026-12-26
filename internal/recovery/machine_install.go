@@ -53,7 +53,9 @@ func (m *Machine) reconcile(ctx context.Context) error {
 }
 
 func (m *Machine) buildReports() error {
-	m.reports = map[record.Launch][]Report{}
+	// A failing stream must not leave the preceding streams eligible
+	// for submission when Step retries this phase.
+	all := map[record.Launch][]Report{}
 	in := ReportInput{Authority: m.hash, Successor: m.cfg.Successor, Previous: m.cfg.Previous, Attempt: m.cfg.Attempt, Exclusion: m.exclusion, Observed: m.cfg.Observed()}
 	for _, s := range m.scans {
 		reports, err := BuildReports(s, in)
@@ -61,16 +63,29 @@ func (m *Machine) buildReports() error {
 			return err
 		}
 		for _, r := range reports {
-			m.reports[r.Payload.Old] = append(m.reports[r.Payload.Old], r)
+			old := r.Payload.Old
+			if m.cfg.PriorOrder != nil && m.cfg.PriorOrder[old] == 0 {
+				return fmt.Errorf("recovery: report for unknown launch %v", old)
+			}
+			all[old] = append(all[old], r)
 		}
 	}
+	m.reports = all
 	return nil
 }
 
-// olds orders the old launches newest first (by their first report's
-// sequence), so A seals the lifetime it currently expects before older ones
-// and can install the successor at the first seal.
+// olds puts the newest launch first so A seals its current expectation
+// before earlier launches. Without verified launch history, legacy simulations
+// use the first report position, which only orders reports within one stream.
 func (m *Machine) olds() []record.Launch {
+	if order := m.cfg.PriorOrder; order != nil {
+		out := make([]record.Launch, 0, len(m.reports))
+		for l := range m.reports {
+			out = append(out, l)
+		}
+		slices.SortFunc(out, func(a, b record.Launch) int { return cmp.Compare(order[b], order[a]) })
+		return out
+	}
 	first := map[record.Launch]uint64{}
 	for l, reports := range m.reports {
 		for _, r := range reports {

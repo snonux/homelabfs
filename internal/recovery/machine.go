@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -105,8 +106,11 @@ type Store interface {
 type Config struct {
 	Cluster, Closure    record.UUID
 	Previous, Successor record.Launch
-	Attempt             record.UUID
-	Streams             []record.OriginStream
+	// PriorOrder, if supplied, ranks every earlier local launch from one
+	// through Previous, oldest first. A journal position orders only its stream.
+	PriorOrder map[record.Launch]int
+	Attempt    record.UUID
+	Streams    []record.OriginStream
 	// ListStreams replaces Streams when inventory requires the old disk.
 	// Call it at each LOCAL_VERIFY, after exclusion, never at construction.
 	ListStreams func(context.Context) ([]record.OriginStream, error)
@@ -164,6 +168,12 @@ func New(c Config) (*Machine, error) {
 	if c.Previous.Node != c.Successor.Node || c.Previous == c.Successor || !c.Previous.Incarnation.Valid() || !c.Successor.Incarnation.Valid() {
 		return nil, errors.New("recovery: successor must be a new incarnation of the previous lifetime's node")
 	}
+	if c.PriorOrder != nil {
+		if !c.validPriorOrder() {
+			return nil, errors.New("recovery: incomplete or inconsistent launch order")
+		}
+		c.PriorOrder = maps.Clone(c.PriorOrder)
+	}
 	if c.ListStreams != nil && c.Streams != nil {
 		return nil, errors.New("recovery: ambiguous stream inventory")
 	}
@@ -173,6 +183,21 @@ func New(c Config) (*Machine, error) {
 		}
 	}
 	return &Machine{cfg: c, status: Status{Closure: c.Closure, Phase: Starting}, revoked: map[record.UUID]record.Launch{}, intended: map[Phase]bool{}}, nil
+}
+
+func (c Config) validPriorOrder() bool {
+	n := len(c.PriorOrder)
+	if n == 0 || n > 4095 || c.PriorOrder[c.Previous] != n {
+		return false
+	}
+	seen := make([]bool, n+1)
+	for l, rank := range c.PriorOrder {
+		if l.Node != c.Successor.Node || l == c.Successor || !l.Incarnation.Valid() || rank < 1 || rank > n || seen[rank] {
+			return false
+		}
+		seen[rank] = true
+	}
+	return true
 }
 
 // Status returns the closure's current restart status.

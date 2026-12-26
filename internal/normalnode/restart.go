@@ -127,8 +127,9 @@ func (n *Node) restartMachine(ctx context.Context, c RestartConfig, a record.Nor
 		}
 		intent := restartIntent{node: n, prior: prior, successor: successor, authority: hash, closure: a.Closure, attempt: attempt}
 		cfg.Store, cfg.SaveExclusion = intent, intent.saveExclusion
+		cfg.PriorOrder = n.priorLaunches()
 		if c.Disk != nil {
-			cfg.Disk = orderedLocalDisk{Disk: c.Disk, order: n.priorLaunches()}
+			cfg.Disk = orderedLocalDisk{Disk: c.Disk, order: cfg.PriorOrder}
 		}
 	}
 	if c.Activations != nil {
