@@ -42,6 +42,9 @@ import (
 //
 // TestStartReadings holds the counts to a limit.
 
+// HFS_START_SIZE gives each file that many bytes instead of startSizes, and HFS_START_IO is the size of
+// a write: with 4096 the same bytes make many more frames.
+
 // startSizes is the order of the sizes in the fill of old-workspaces-pair-rocky.py: 72 MB in 289 files.
 var startSizes = []int{1048576, 16384, 131072, 4096, 4096, 300001}
 
@@ -239,18 +242,36 @@ func startConfig(v volumeIdentity) (fsservice.Config, error) {
 	return c, nil
 }
 
+// startNumber is the number in the environment, or without one the default.
+func startNumber(t *testing.T, name string, without int) int {
+	t.Helper()
+	v := os.Getenv(name)
+	if v == "" {
+		return without
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 {
+		t.Fatalf("%s: %q", name, v)
+	}
+	return n
+}
+
 // fillStart writes the files as the NFS front end hands them on: pieces of 64 KiB, a sync, a release.
 func fillStart(t *testing.T, l *localService, files int) (total int64) {
 	t.Helper()
 	root := l.service.FrontendInfo().Root
+	sizes, io := startSizes, startNumber(t, "HFS_START_IO", nfsbudget.IOBytes)
+	if n := startNumber(t, "HFS_START_SIZE", 0); n > 0 {
+		sizes = []int{n}
+	}
 	for i := range files {
-		data := make([]byte, startSizes[i%len(startSizes)])
+		data := make([]byte, sizes[i%len(sizes)])
 		for j := range data {
 			data[j] = byte(i*7 + j*13 + j>>8)
 		}
 		r := send(t, l, fsapi.Command{Operation: fsapi.Create, Parent: root, Name: fmt.Sprintf("f%06d", i), Mode: 0o600, Flags: fsapi.OpenFlags{Access: fsapi.ReadWrite, Create: true, Exclusive: true}})
-		for off := 0; off < len(data); off += nfsbudget.IOBytes {
-			send(t, l, fsapi.Command{Operation: fsapi.Write, Handle: r.Handle, Offset: int64(off), Data: data[off:min(off+nfsbudget.IOBytes, len(data))]})
+		for off := 0; off < len(data); off += io {
+			send(t, l, fsapi.Command{Operation: fsapi.Write, Handle: r.Handle, Offset: int64(off), Data: data[off:min(off+io, len(data))]})
 		}
 		send(t, l, fsapi.Command{Operation: fsapi.Sync, Handle: r.Handle, Durability: fsapi.FileDurability})
 		send(t, l, fsapi.Command{Operation: fsapi.Release, Handle: r.Handle})

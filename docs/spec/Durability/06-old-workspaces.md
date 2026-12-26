@@ -7,7 +7,7 @@
 > `LAST`, and when old workspaces fill a dataset. **Sections:** What a volume opens from; The marker;
 > The rule, with the gap of question 6; How a removal begins, also on a full dataset; After a kill,
 > a panic or a hang, with how to copy evidence; When, and how; Tests; Run on ZFS; An older build after
-> this one; Not done; Proposed, **not in force**: a start without `trim` syncs less. This summary is not normative; the text below decides.
+> this one; Before you set the key; How long a start takes, with a formula; Not done; Proposed, **not in force**: a start without `trim` syncs less. This summary is not normative; the text below decides.
 
 Nothing else removes a workspace: not `serve`, `mount`, the controlled runtime, or a start with `trim`.
 
@@ -227,12 +227,53 @@ A build from before the key refuses a configuration that has it: take the key ou
   and the export answers errors, until the snapshot goes or the quota grows. After a kill **and** a snapshot already the first start is
   refused, and it may take the evidence for nothing. So: no snapshot job over the dataset, or room for one more workspace for each start
   while a snapshot is kept.
-- **Time.** A start grows with the journal, and overwritten data stays in the journal, since the key excludes `trim`. The key adds a wait of
+- **Time.** A start [grows with the journal](#how-long-a-start-takes), and overwritten data stays in the journal, since the key excludes `trim`. The key adds a wait of
   up to 10 s. Set `nfs_ready_timeout_ms` to at least twice a start that was measured with the longest journal, and 10 s more: after that time
   the supervisor ends the daemon, and the export answers errors.
 - **Evidence.** After a kill copy the workspace out before the next clean restart, [with its empty directories](#after-a-kill-a-panic-or-a-hang).
 - **Watch** `old_workspaces_removed` and `old_workspaces_kept` in `nfs-status`. After an ERROR "the journal has lost its end" restart nothing
   before that workspace is copied.
+
+## How long a start takes
+
+**An estimate, not a promise.** For a start of `nfs-serve` without `trim`, from its launch until it serves:
+
+> **T = 15 ms × J + 0.18 ms × F + 7 × N × s**, and up to 10 s more if the key is on and the start must wait for space
+
+- **J**, MB of journal, and **F**, its frames: `homelabfs_history_use` with `limit="bytes"` and `limit="frames"`. It counts what is still owed too, so it is a little high.
+- **N**, the files and directories **that were ever made** in the volume. A removed one counts too (8 syncs, not 7). No metric has this number; the inodes
+  in use are its lower bound.
+- **s**, the mean time of one sync on the dataset. This is the part that differs most between disks.
+
+What was measured: FreeBSD 15.1 with ZFS, 2 CPUs, a VM on a laptop, task 6m5, commit `a835754e`, two runs each:
+
+| Files | Journal | Frames | Whole start | Of it, in the second run: readings; workspace without syncs; syncs | s |
+| --- | --- | --- | --- | --- | --- |
+| 289 | 75 MB | 3832 | 3.7 and 4.3 s | 1.3; 0.6; 2.5 s (2034 syncs) | 1.2 ms |
+| 578 | 149 MB | 7630 | 5.7 and 6.0 s | 2.5; 1.1; 2.3 s (4057 syncs) | 0.6 ms |
+
+**How sure is it?**
+
+- *The sum of the first two terms* fits both sizes within 1 %. *How it splits into J and F* does not come from FreeBSD: both runs had the same mix of files. It comes from
+  eight fills of other shapes on a Linux VM, scaled by the 0.75 that FreeBSD took of Linux's time for this mix. The fit there is within 10 %.
+- *s* changed by a factor of two between runs on the same disk, with the same calls. Reckon with 0.5 to 1.2 ms for that laptop and **with nothing for another disk**: at
+  10 ms a sync, the 289 files take 22 s.
+- Above 149 MB nothing was measured on FreeBSD. On Linux the time per MB stayed the same up to 512 MB, the largest journal of the largest budget (13 s for 120 files).
+- The CPU counts in the first two terms: one that hashes SHA-256 at half of the 1.1 to 1.2 GB/s measured here takes up to twice as long. So does a busy host.
+
+**What fits into 15 s**, on that laptop, by the formula:
+
+| Volume | Start |
+| --- | --- |
+| The mix above (0.26 MB of journal for each file) | 15 s are reached at 1000 to 1500 files, 265 to 400 MB. With a margin of two: 500 files, 130 MB |
+| The same, with the key's wait of 10 s | 340 files, 90 MB, without a margin |
+| 3500 empty files, a journal of only 10 MB | 16 to 33 s: **a small journal is no short start** |
+| 13 files of 4 MiB, written 4 KiB at a time: 68 MB, 26,808 frames | about 6 s, where the same bytes in large writes take about 1.5 s |
+
+**Which limit.** 15 s is `READY_S` in the lab's `nfs7-serve.sh`, not a limit of the product. For an operator `nfs_ready_timeout_ms` counts, 120 s by default. On a disk with
+10 ms for a sync, a volume that had 3500 files needs about 250 s, more than that. So use the formula to see whether a start comes near a limit, and **set the limit by a start that was measured on
+that host**, with the rule [above](#before-you-set-the-key): twice that, and 10 s more. `TestStartTime` measures one on a scratch dataset
+(its comment says how) and prints the syncs with their time, which give s.
 
 ## Not done
 
@@ -253,8 +294,8 @@ A build from before the key refuses a configuration that has it: take the key ou
 Task 6m5, point 4. Nothing here is implemented, and no text above or elsewhere changes until it is accepted.
 
 **Why.** The replay that builds the workspace makes 7 syncs for each file: 2 of files (`identity.json`, and the payload while it is
-still empty) and 5 of directories. The bytes of the payloads and the index are not synced. On FreeBSD 15.1 with ZFS these syncs took 1.2 of the 1.6 s in
-which the workspace of 289 files is written, and 4.5 of 5.4 s for 578 files.
+still empty) and 5 of directories. The bytes of the payloads and the index are not synced. On FreeBSD 15.1 with ZFS these syncs took 2.5 of the 3.0 s in
+which the workspace of 289 files is written, and 2.3 of 3.5 s for 578 files: the largest single part of [a start](#how-long-a-start-takes).
 A prototype, on a Linux VM, made 11 syncs instead of 2034 for 289 files: the workspace took 0.56 s instead of 0.9 s, and 1.1 s instead of
 1.8 s for 578. It is not measured on FreeBSD.
 
