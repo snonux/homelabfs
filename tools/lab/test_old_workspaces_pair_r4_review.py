@@ -126,6 +126,12 @@ class Clocks(unittest.TestCase):
                 self.assertEqual(self.judged((name, key, 5)), [])
                 self.assertRegex(' '.join(self.judged((name, key, 6))), 'clock')
 
+    def test_freebsd_endpoints_move_together(self):
+        """A common shift at the endpoints hides an early EIO if the kill did not move."""
+        got = self.judged(('writes.txt', 'step_began|writes_seen|step_ended', 10),
+                          ('rocky-write.txt', 'cut', -17), return_shift=-17)
+        self.assertRegex(' '.join(got), 'FreeBSD clock')
+
     def test_steady_clocks(self):
         for d in RUNS.values():
             self.assertEqual(verdict.judge(d)[0], [])
