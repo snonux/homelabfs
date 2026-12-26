@@ -45,12 +45,12 @@ type trimTail struct {
 func newTrimTail(t *testing.T, interval int64, pass time.Duration) *trimTail {
 	t.Helper()
 	f := setup(t, "sim")
-	x := &trimTail{fixture: f, sim: f.c.Source.(*vfs.Simulator), src: &checkedSource{Filesystem: f.c.Source}}
+	x := &trimTail{fixture: f, sim: f.c.Source.(*vfs.Simulator), src: &checkedSource{Filesystem: &harmedSource{Filesystem: f.c.Source}}}
 	f.c.Source = x.src
 	f.c.Storage.Reuse, f.c.Storage.Trim = true, true
 	f.c.Storage.IntervalBytes = interval
 	f.c.Segment.MaximumBytes = 4 << 10
-	f.c.PrefixCheck = PrefixCheck{Pass: pass}
+	f.c.PrefixCheck = PrefixCheck{Pass: pass, BusyInterval: time.Millisecond} // a pass that is due at once is quick
 	f.start()
 	h := f.create(f.c.Storage.Root, "f").Handle
 	x.w = func() { x.n++; f.writeCommit(h, x.n) }

@@ -321,6 +321,9 @@ env HFS_ZFS_FULL=$PWD HFS_ZFS_FULL_ACKED=N /root/segment.test -test.run '^TestZF
   FILE there to B bytes and run the second command on the copy; it must pass. `zfsfull` does that.
   Fewer than N records, in the volume or in the copy, are a loss, and any other error is a FAIL.
 
+**Done on 2026-12-26 in a VM**, from the commit of r6: 3 at `undone` pass, 3 at `failed` leave half a
+frame with all 48 records in front of it ([r99](results/20261226-power-cut-r99-vm/about.txt)).
+
 **What stays open:** a power loss within about 5 s of the failed write, before ZFS has written
 the cut's transaction group, can bring half a frame back. Every start then refuses the volume;
 nothing acknowledged is lost. That is task 9c5. A kill of the daemon alone does not cut a frame on
@@ -348,6 +351,8 @@ The recorder's own times still bound the whole round.
 **It is no lab run and never counts as one.** Its `plan.sha256sums` names the script, by which
 `judge` knows it: every verdict says `NOT the lab`, and beside a lab run it is refused. `flush` is
 not measured there, so the whole is INCONCLUSIVE at best; read the verdict of each case.
+Kept under `results/` it goes without its file `run`: with it the lab's drivers take the folder for
+a lab run that owes its `finish`, and refuse to start another.
 
 ## 6. If something stops
 

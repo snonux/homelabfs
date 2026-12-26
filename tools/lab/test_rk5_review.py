@@ -237,7 +237,14 @@ class OldPaths(unittest.TestCase):
     # 175 since review 5 of tk5 (F4): two more, the `say` that never ends the tool and the `trap '' HUP PIPE` after a
     # launch, so that a start whose ssh is lost still starts its dead-man. Part 2 of REVIEW-tk5-watcher.md read all
     # 175 at c46a1ee2 merged with e4ba1310, and every other user of the tool (the guest gate, the NFS7 window).
-    VK5_SERVE = '917f5828ddd51b697f0945c05df05070771b505379c43b8219edc0cf297b588f'
+    # 280 since vk5-alive (review vk5, Z1 to Z5; nobody has read these against a review yet): 111 new lines and 6 of
+    # the 175 changed or gone (the hash of the 175 was 917f5828...). They are: alive's three answers and what goes by
+    # them (live, gone, dead, not_known, mode_known, answers; start, stop with after_stop, hung, cleanup, the failed
+    # restart); the dead-man's tick in parts (heartbeat_read, deadman_lives, not_known_said, the tries' count that
+    # goes back); record_since and mono_again (the start only from a reading with the time since boot close before
+    # and after); the journal line after SIGUSR1 that may fail; three more if-then forms for shellcheck 0.11.0; and
+    # the reads with a bound (READ_MAX, ready_line, nfs-status in status).
+    VK5_SERVE = 'c7fe001a3a4f9e02982bf1b99edf210cc5e78394cae7b237abad037d56d2297d'
 
     def test_the_code_differs_only_there(self):
         def code(text):
@@ -245,7 +252,7 @@ class OldPaths(unittest.TestCase):
             return [l for l in text.splitlines() if l.strip() and not l.lstrip().startswith('#')]
         # nfs7-jail.sh: 12 more lines since tk5 (reviews of tk5, D1 and E5), all in rollback, each held below: it leaves
         # a jail whose path is another run's, and takes nothing after its own rollback came to its end.
-        for tool, lines in (('nfs7-jail.sh', 13), ('nfs7-client.sh', 1), ('nfs7-serve.sh', 175)):
+        for tool, lines in (('nfs7-jail.sh', 13), ('nfs7-client.sh', 1), ('nfs7-serve.sh', 280)):
             with self.subTest(tool):
                 p = subprocess.run(['git', '-C', str(ck.REPO), 'show', OldCheckout.BASE + ':tools/lab/' + tool], text=True, capture_output=True)
                 if p.returncode:

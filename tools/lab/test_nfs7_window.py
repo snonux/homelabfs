@@ -323,10 +323,12 @@ class Memory(unittest.TestCase):
 
     def test_rocky_start_retries_then_stops(self):
         (self.b.t / 's').write_text(snap(sysctl=LOW))
-        p = self.b.run('f3_snapshot() { log snapshot; cat "$T/s"; }\nsleep() { :; }\nMEM_WAIT=0\n'
+        # Whether f3's replication is idle is asked first, over ssh too: that is no start.
+        p = self.b.run('f3_snapshot() { log snapshot; cat "$T/s"; }\nsleep() { :; }\nMEM_WAIT=0\nrepl_idle() { log repl_idle; }\n'
                        'rocky_start; echo rc=$?')
         self.assertIn('rc=1', p.stdout)
         self.assertIn('Rocky stays stopped', p.stdout)
+        self.assertEqual(p.calls[0], 'repl_idle')
         self.assertNotIn('ssh', ''.join(p.calls))
         self.assertFalse((self.b.t / 'ssh').exists(), 'vms.sh start-rocky must not run')
 

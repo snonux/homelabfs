@@ -375,7 +375,8 @@ acknowledged command missing.
 
 **Not shown:** what section 7 names, unchanged. **Before the key is set on a disposable canary volume:**
 
-1. the undo of half a frame on a full dataset, with at least 3 + 3 power-offs; a VM is enough;
+1. the undo of half a frame on a full dataset, with at least 3 + 3 power-offs; a VM is enough.
+   **Met on 2026-12-26** in a VM, from `8853cefe` ([r99](results/20261226-power-cut-r99-vm/about.txt));
 2. these cuts again on the canary's build, or a canary built from `8853cefe`: `trim.go` and `lifecycle.go` have
    changed on `main` since;
 3. the 12 `daemon.log` files of r6 read before its dataset is cleaned;

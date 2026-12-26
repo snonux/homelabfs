@@ -37,7 +37,16 @@ VMS = Path(__file__).resolve().with_name("vms.sh")
 # Re-pinned on 2026-12-24 (task mb5): the lab guests start through start_guest,
 # whose launch guard is off, so the commands on f3 are the same; the a55 pin was
 # c22bafb3. The fencing review of mb5 before the merge has to cover this pin.
-GUARDED_VMS_SHA256 = "47ca4a3e9ce0152b54f99ba8347261f43e2a7f3c4aeffb617a8d64abc3affc56"
+# Re-pinned on 2026-12-25: start-rocky refuses beside any VM that is not Stopped (f3 carries
+# r2, production, since then) and start-lab says why it does; nothing starts that did not
+# before. The mb5 pin was 47ca4a3e.
+# Re-pinned once more on 2026-12-25 (task wk5, W2 of its review): start-rocky wants swap 0 and
+# 13 GiB available in the moment of the start, stop-rocky refuses beside another VM and with swap
+# in use; start-lab, stop-lab and start-guest0 are unchanged. The pin before was d2673f1b.
+# Re-pinned on 2026-12-26 (second review of wk5: X1, X2, X4, X5, X7): every start asks for all other
+# VMs by find_beside (inventory with AUTO, kernel contexts, processes), before each lab guest anew;
+# stop-rocky-stay-down is new and no driver uses it. The pin before was c5db96d3.
+GUARDED_VMS_SHA256 = "6ccb56568abb7321abadcbdc5ac3f762681ba4ae291eb928e0398331360ed14a"
 
 
 class Blocked(Exception):

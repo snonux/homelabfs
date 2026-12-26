@@ -626,6 +626,9 @@ func TestWhoRunsTheService(t *testing.T) {
 			"run_partner_release.go KeptPartner.release: p.Writes",
 			"run_partner_release.go Replication.releaseOwn: partners.of",
 		},
+		"B's pin of its copy of A's stream: it reads the receipts under B's lock and without B's right, for a stopped or sealed B must keep what it released; it only makes a trim keep more": {
+			"run_partner_pin.go Replication.partnerPins: partners.of",
+		},
 		"B's roles, ended or asked what they hold": {
 			"run_partners.go KeptPartners.Seal: p.Seal", // S1: both roles
 			"takeover_ledger.go Node.ledgerFor: roles.partners",

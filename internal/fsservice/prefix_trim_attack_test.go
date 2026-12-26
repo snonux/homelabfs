@@ -24,7 +24,7 @@ type harmedSource struct {
 	storage.Filesystem
 	unlink  func(name string, do func() error) error
 	syncDir func() error
-	gone    bool // every name is missing, as after an unmount
+	gone    bool // for the check of the test every name is missing, as after an unmount
 }
 
 func (s *harmedSource) Unlink(ctx context.Context, name string) error {
@@ -45,18 +45,17 @@ func (s *harmedSource) SyncDir(ctx context.Context, name string) error {
 }
 
 func (s *harmedSource) Open(ctx context.Context, name string, flag int, perm fs.FileMode) (vfs.File, error) {
-	if s.gone {
+	if ctx.Value(checkerKey{}) != nil && s.gone { // the volume's own check may be at its first open
 		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
 	}
 	return s.Filesystem.Open(ctx, name, flag, perm)
 }
 
-// harmed puts a harmedSource below the volume, while no commit and no trim runs.
+// harmed returns the harmedSource below the volume, while no commit and no trim runs. It is there from the
+// start: the volume's own check opens its first file at any time after it.
 func (x *trimTail) harmed() *harmedSource {
 	x.service.applied.Store.WaitTrimmed()
-	h := &harmedSource{Filesystem: x.src.Filesystem}
-	x.src.Filesystem = h
-	return h
+	return x.src.Filesystem.(*harmedSource)
 }
 
 func (x *trimTail) removed() int { return x.service.Trim().Removed }
@@ -392,12 +391,12 @@ func TestPrefixCheckTrimOffMovesNothing(t *testing.T) {
 	}
 }
 
-// Finding R1, older than this branch: a pass takes its interval from the pieces at its start, but it pins the open
-// segment when it comes to it. What that one grew meanwhile is read at the same slow interval, so the pass
-// takes many times as long as docs/spec/Durability/02 promises, and so does damage to be found. Every piece k waits
-// until k intervals after the start (pacer), so the count is the time. When this fails the gap is closed:
-// turn it round.
-func TestKnownGapAGrowingSegmentStretchesThePass(t *testing.T) {
+// Finding R1 of the review, closed: a pass took its interval from the pieces at its start, but it pins the
+// open segment when it comes to it. What that one had grown meanwhile was read at the same slow interval, and a
+// pass took many times as long as docs/spec/Durability/02 promises. Now it takes its period, by a clock that
+// only the waits of the pass move on: the first piece not right after the start, the last at the end, and no
+// two closer than BusyInterval.
+func TestAGrowingSegmentDoesNotStretchThePass(t *testing.T) {
 	f := setup(t, "sim")
 	x := &trimTail{fixture: f, sim: f.c.Source.(*vfs.Simulator), src: &checkedSource{Filesystem: f.c.Source}}
 	f.c.Source = x.src
@@ -410,12 +409,9 @@ func TestKnownGapAGrowingSegmentStretchesThePass(t *testing.T) {
 		f.ok(fsapi.Command{Operation: fsapi.Write, Handle: h, Data: make([]byte, 4<<10)})
 		f.ok(fsapi.Command{Operation: fsapi.Sync, Handle: h, Durability: fsapi.FileDurability})
 	}
-	x.service.sourceCut.Lock()
-	err := x.service.writer.Seal(t.Context()) // as the first step of the history does (takeStep)
-	x.service.sourceCut.Unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The next commit takes a step of the history, which seals (takeStep). Only a commit may: it holds
+	// sourceCut until the cursor has the new name, else the volume's own check finds a file missing.
+	x.service.pace.grown = x.service.pace.limits
 	f.ok(fsapi.Command{Operation: fsapi.Mkdir, Parent: f.c.Storage.Root, Name: "d", Mode: 0o755})
 	segments, planned := x.service.passSize()
 	if len(segments) != 2 {
@@ -423,17 +419,34 @@ func TestKnownGapAGrowingSegmentStretchesThePass(t *testing.T) {
 	}
 	before := x.service.tail.pieces.Load()
 	grown := false
-	if _, err := x.pass(func(string) {
+	x.src.opening = func(string) {
 		if !grown {
 			grown = true
 			x.commitUntil("a SEAL", func() bool { v, ok := x.service.tail.pinned(segments[1]); return !ok || v.Sealed })
 		}
-	}); err != nil {
-		t.Fatal(err)
+	}
+	hand := &handClock{at: paceStart}
+	clock := hand.clock()
+	clock.until = func(ctx context.Context, at time.Time) error {
+		hand.at = at
+		hand.reads = append(hand.reads, at)
+		return ctx.Err()
+	}
+	if _, done, err := x.service.prefixPassBy(x.checker(), paceStart, clock); err != nil || !done {
+		t.Fatalf("pass: done %t, %v", done, err)
 	}
 	read := x.service.tail.pieces.Load() - before
-	t.Logf("planned %d pieces, read %d: the pass takes %.1f times its period", planned, read, float64(read)/float64(planned))
+	t.Logf("planned %d pieces, read %d: the pass took %v of %v", planned, read, hand.at.Sub(paceStart), time.Hour)
 	if read <= 2*planned {
-		t.Error("the gap is closed")
+		t.Fatalf("fixture: planned %d pieces, read %d, so the segment did not grow", planned, read)
+	}
+	if took := hand.at.Sub(paceStart); (took - time.Hour).Abs() > time.Microsecond {
+		t.Errorf("the pass took %v, want its period of %v", took, time.Hour)
+	}
+	if first := hand.reads[0].Sub(paceStart); first < time.Hour/time.Duration(planned) {
+		t.Errorf("the first piece was read after %v", first)
+	}
+	if gap := hand.closest(); gap < DefaultPrefixCheckBusyInterval {
+		t.Errorf("two reads only %v apart", gap)
 	}
 }

@@ -5,6 +5,7 @@ package participant
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -103,22 +104,32 @@ func TestAStoredAnswerAboutOneThatIsGone(t *testing.T) {
 	}
 }
 
-// A launch that served under an authority answers no step about it, before any effect, for its whole life. The
-// header is compared first, and an emergency goes before all. Another authority is not concerned.
-func TestALaunchThatServedAnswersNothing(t *testing.T) {
-	var barred error
-	root, d, door := behindDoor(t, func() error { return barred })
-	self := launch(nodeA, life1)
+// promised are the two steps that keep a promise, and stops the two that only stop.
+var stops, promised = []uint16{StepGate, StepPreserve}, []uint16{StepPromise, StepRights}
+
+// servedDoor is a door whose launch served under one of the two authorities that each request names, and lost it.
+func servedDoor(t *testing.T, barred func() error) (*faultFS, daemon, *Door) {
+	t.Helper()
+	root, d, door := behindDoor(t, barred)
 	done, err := door.Shut(record.Hash{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	door.Served(hashOf(t, authority(0x30))) // one of the two that each request names
-	done(false)                             // the install failed after that
+	door.Served(hashOf(t, authority(0x30)))
+	done(false) // the install failed after that
+	return root, d, door
+}
+
+// A launch that served under an authority keeps no promise about it, before any effect, for its whole life. The
+// header is compared first, and an emergency goes before all. Another authority is not concerned.
+func TestALaunchThatServedKeepsNoPromise(t *testing.T) {
+	var barred error
+	root, d, door := servedDoor(t, func() error { return barred })
+	self := launch(nodeA, life1)
 	root.set(func(int, string, string) error { return nil })
-	refused := func(want error) {
+	refused := func(want error, steps []uint16) {
 		t.Helper()
-		for _, step := range fourSteps {
+		for _, step := range steps {
 			resp, err := askDoor(t, door, requestTo(t, step, self))
 			if verdict, reason := named(err); !errors.Is(err, want) || resp.Answer != nil || want == ErrServed && (verdict != record.StepPerson || reason != record.StepPersonOther) {
 				t.Fatalf("step %d: %v, %d %d", step, err, verdict, reason)
@@ -135,9 +146,9 @@ func TestALaunchThatServedAnswersNothing(t *testing.T) {
 			leave()
 		}
 	}
-	refused(ErrServed)
+	refused(ErrServed, promised)
 	barred = errors.New("the gate denies all")
-	refused(ErrEmergency)
+	refused(ErrEmergency, fourSteps)
 	barred = nil
 	wrong := requestTo(t, StepGate, self)
 	wrong.Closure = id(0x77)
@@ -147,9 +158,41 @@ func TestALaunchThatServedAnswersNothing(t *testing.T) {
 	if err := door.Open(d.stepsUnder(t, self, false), noEmergency); err != nil { // the node looks at its disk again
 		t.Fatal(err)
 	}
-	refused(ErrServed)
+	refused(ErrServed, promised)
 	if err := door.Open(d.stepsUnder(t, self, true), noEmergency); err != nil { // a successor is here
 		t.Fatal(err)
 	}
-	refused(ErrUnknownPredecessor)
+	refused(ErrUnknownPredecessor, fourSteps)
+}
+
+// It stops, and says what is only in RAM: D3 and D4 are answered, each as at a held node, and stored. The two
+// others go on being refused behind them, and leave the stop and the answers as they are.
+func TestALaunchThatServedStops(t *testing.T) {
+	for _, step := range stops {
+		_, d, door := servedDoor(t, noEmergency)
+		ask := requestTo(t, step, launch(nodeA, life1))
+		first, err := askDoor(t, door, ask)
+		if err != nil {
+			t.Fatalf("step %d: %v", step, err)
+		}
+		if a, handedOn, err := ReadResponse(ask, first); err != nil || handedOn || len(a.Results) != 2 || a.Results[0].Outcome != Done {
+			t.Fatalf("step %d: %+v, %v", step, a, err)
+		}
+		for _, r := range d.rights {
+			if _, err := r.Admit(); err == nil {
+				t.Fatalf("step %d: %s still acts", step, r.Domain().Kind)
+			}
+		}
+		if err := d.node.store.Held(hashOf(t, authority(0x30))); !errors.Is(err, ErrGatesStopped) || errors.Is(err, ErrGatesUnanswered) {
+			t.Fatalf("step %d: its answer does not hold the node: %v", step, err)
+		}
+		for _, late := range promised {
+			if _, err := askDoor(t, door, requestTo(t, late, launch(nodeA, life1))); !errors.Is(err, ErrServed) || kept(d, late) != nil {
+				t.Fatalf("step %d behind step %d: %v", late, step, err)
+			}
+		}
+		if again, err := askDoor(t, door, ask); err != nil || !slices.Equal(again.Answer, first.Answer) {
+			t.Fatalf("step %d again: %v", step, err)
+		}
+	}
 }
