@@ -5,8 +5,8 @@
 
 ## The rights are made at the install
 
-- **Only with `all_origin_takeover`.** Without the key there are no rights, and an origin asks nobody. Nothing can stop them there: only a step does, and without the key there is no door.
-- With the key every way to an authority makes the rights of this launch under it (`participant.Rights`), before a role under it is built. A role whose right is missing is not built.
+- **With `all_origin_takeover` or ordered replica installation.** The latter requires the promise floor and separate restart port. It has no takeover door. Otherwise there are no rights and an origin asks nobody.
+- With either option every way to an authority makes the rights of this launch under it (`participant.Rights`), before a role under it is built. A role whose right is missing is not built.
 - **An authority keeps its rights as long as the launch lives,** also stopped ones: installed again it gets the same, whatever was installed or refused in between. Only a successor passes [the look before an install](12-participant-messages.md#a-stored-answer-holds-the-node) after a step.
 - **`D3` and `D4` stop these rights since slice 6i-5b, and `C2` closes them since 6i-6,** [at a node with an authority too](16-the-steps-at-a-serving-node.md#the-door-of-a-serving-node); a daemon with the key reads asks since 6j. The steps have the rights since 6i-5a: they are the same objects for the roles and for the steps, also those of a node that was held before.
 
@@ -106,7 +106,7 @@ Everybody in the daemon's code who moves A's Machine or its memory role, or writ
 | Path | Begun by | Right |
 | --- | --- | --- |
 | `closure.serialSeal` checks the shared lock and gate | first restart, live only with an empty ledger | yes, `Sequence` holds the sequencer right and stream lock through `firstHistory`, `writeFirstSeal`, sync and readback. A stopped gate refuses both new seals and read-only reply replay. Replay checks the tip and never calls `writeFirstSeal` |
-| `RestartSeal.install` verifies the tip and seeds coverage of C | continuous A with the empty first seal and C’s synced report | `Sequence` holds the same gate through readback, `SeedCoverage` and incarnation installation. The ordinary session remains blocked until both expectations agree |
+| `RestartSeal.install` verifies the tip and seeds coverage of C | continuous A with the empty first seal and C’s synced report | `Sequence` holds the same gate through readback, `SeedCoverage` and the authorizer update. The transport pin and latch release follow outside the stream lock |
 | `Replication.enqueue`: plan, reservation, grant | REQUEST | yes; a denial instead of it, none |
 | `closure.accept`, with `repeat`: acceptance, selection, publication, and all of them again | DATA and DURABLE | yes, to the end of the send |
 | `closure.answerAgain`: PUBLISHED and RESULT_ACCEPT of a published slot | DURABLE, again | yes, to the end of the send |
@@ -164,6 +164,7 @@ Everything that reads A's committed view or its published history, and what beco
 
 | Path | Shows it to | After a stop |
 | --- | --- | --- |
+| `RestartSeal.install` constructs `recovery.Coverage` | only A, from the acknowledged report | `Sequence` holds the sequencer gate |
 | `closure.firstHistory` reads `view.Frontiers().Visible` | only A, to check its issued and published history | refused by the sequencer gate inside `Sequence` |
 | `closure.readConfig`, the read server | clients | refused |
 | `SnapshotGate.cut`, `cutWish.take` | snapshot, checkpoint | refused |

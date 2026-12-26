@@ -121,7 +121,7 @@ func (s RestartSessions) Check(peer cluster.Identity, f transport.Frame, d trans
 	reply := f.Kind == transport.StatusReply
 	if r.local == r.authority.Sequencer {
 		if reply && d == transport.Outgoing && len(f.Body) == 65 && f.Body[32] == transport.RestartActivate &&
-			!r.excluded[peer.Node].next.Valid() && r.auth.Permitted(record.Launch{Node: peer.Node, Incarnation: peer.Incarnation}) != 0 {
+			!r.excluding(peer.Node) && r.auth.Permitted(record.Launch{Node: peer.Node, Incarnation: peer.Incarnation}) != 0 {
 			return nil
 		}
 		x := restartPeer{f.Binding, peer.Incarnation, r.hash}

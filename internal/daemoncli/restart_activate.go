@@ -41,6 +41,12 @@ func (s *replicationServe) sealRestart(ctx context.Context, c *transport.Conn, f
 	end := 4 + int(binary.BigEndian.Uint32(msg))
 	sessions := normalnode.RestartSessions{Node: s.node}
 	next := record.Launch{Node: first.Source, Incarnation: first.SourceIncarnation}
+	check := func() error {
+		return sessions.CheckActivation(ctx, s.restartReader(), record.Hash(first.Body), next.Node)
+	}
+	if err := check(); err != nil {
+		return err
+	}
 	seal, err := sessions.SealReplica(ctx, next, first.Binding, msg[4:end], msg[end:])
 	if err != nil {
 		return err
@@ -55,6 +61,9 @@ func (s *replicationServe) sealRestart(ctx context.Context, c *transport.Conn, f
 	}
 	ack, err := receiveRestart(ctx, c, first, transport.RestartActivate)
 	if err != nil {
+		return err
+	}
+	if err := check(); err != nil {
 		return err
 	}
 	if err := seal.Activate(ctx, record.Hash(ack)); err != nil {
@@ -102,7 +111,7 @@ type installReplica struct {
 // A single report, no old choices, copies, partial bytes or resends.
 func (d *installReplica) Reconcile(ctx context.Context, s recovery.Submission) (recovery.Sealed, error) {
 	var none recovery.Sealed
-	if len(d.origins) != 1 || len(s.Reports) != 1 || d.origins[0].Through != 0 || d.origins[0].Torn != (record.TornTail{}) ||
+	if d.copies.present || len(d.origins) != 1 || len(s.Reports) != 1 || d.origins[0].Through != 0 || d.origins[0].Torn != (record.TornTail{}) ||
 		s.Reports[0].Ref.Sequence != 1 || s.Reports[0].Stream != d.origins[0].Stream || d.report.Sequence != 0 {
 		return recovery.Sealed{Hold: recovery.Waiting, Reason: "restart-inventory"}, nil
 	}
@@ -175,5 +184,5 @@ func (d *installReplica) Register(ctx context.Context, next record.Launch) error
 }
 
 func (d *installReplica) stillCurrent(ctx context.Context) error {
-	return (normalnode.RestartSessions{Node: d.exchange.node}).CheckActivation(ctx, d.reader, d.exchange.hash)
+	return (normalnode.RestartSessions{Node: d.exchange.node}).CheckActivation(ctx, d.reader, d.exchange.hash, d.exchange.node.Identity().Node)
 }

@@ -1,13 +1,25 @@
 package daemoncli
 
 import (
+	"context"
 	"fmt"
+	"git.buetow.org/homelabfs/internal/coord"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery"
 )
+
+type orderedPointer struct{ value atomic.Pointer[passPeer] }
+
+func (p *orderedPointer) GetActivation(ctx context.Context, v record.UUID) (coord.ActivationRecord, error) {
+	if peer := p.value.Load(); peer != nil {
+		return peer.GetActivation(ctx, v)
+	}
+	return coord.ActivationRecord{}, coord.ErrUnavailable
+}
 
 func orderedThree(t *testing.T, promises bool) (*serveCluster, serveOptions, record.NormalAuthority) {
 	t.Helper()
@@ -21,8 +33,10 @@ func orderedThree(t *testing.T, promises bool) (*serveCluster, serveOptions, rec
 		writeAllOrigin(t, configName(c), c)
 	}
 	opts := defaultServeOptions
+	pointer := new(orderedPointer)
 	if promises {
 		opts.grants = noGrants{}
+		opts.activations = pointer
 	}
 	opts.tick, opts.timeout = 20*time.Millisecond, 3*time.Second
 	opts.restartPort = freePort(t)
@@ -32,6 +46,7 @@ func orderedThree(t *testing.T, promises bool) (*serveCluster, serveOptions, rec
 	opts.replicaBoot = func() string { return fmt.Sprintf("%032x", 7) }
 	s.start(opts)
 	a := s.install(0, 1)
+	pointer.value.Store(&passPeer{a: a})
 	s.await("authority on all three", func() bool {
 		for _, serve := range s.serves {
 			if !serve.node.Replication().Installed() {

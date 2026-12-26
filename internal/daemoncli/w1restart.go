@@ -76,13 +76,7 @@ func (s *replicationServe) restartConfig() normalnode.RestartConfig {
 		peer := &restartExchange{replicaExclusion: replicaExclusion{node: s.node}, service: s}
 		cfg.Excluder, cfg.Discovery = peer, peer
 	}
-	if s.opts.activations != nil {
-		cfg.Activations = s.opts.activations
-	} else if s.reopening != nil {
-		cfg.Activations = s.reopening
-	} else if s.grants != nil {
-		cfg.Activations = s.grants
-	}
+	cfg.Activations = s.restartReader()
 	if peer, ok := cfg.Excluder.(*restartExchange); ok && cfg.Activations != nil && s.node.Promises() != nil {
 		d := &installReplica{restartDisk: cfg.Disk.(*restartDisk), exchange: peer, reader: cfg.Activations}
 		cfg.Sequencer, cfg.Frontend, cfg.Disk, cfg.InstallReplica = d, d, d, true
@@ -192,4 +186,17 @@ func (exclusionIntents) Intent(ctx context.Context, _ record.UUID, phase recover
 		return fmt.Errorf("%w: no durable intent store for %v", errRestartNotWired, phase)
 	}
 	return ctx.Err()
+}
+
+func (s *replicationServe) restartReader() normalnode.ActivationReader {
+	if s.opts.activations != nil {
+		return s.opts.activations
+	}
+	if s.reopening != nil {
+		return s.reopening
+	}
+	if s.grants != nil {
+		return s.grants
+	}
+	return nil
 }

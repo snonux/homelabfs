@@ -86,7 +86,7 @@ func (t *RestartSeal) closure() (*closure, error) {
 	node := t.report.Stream.Origin
 	old := record.Launch{Node: node, Incarnation: t.prior.old}
 	if !r.restartScopeLocked() || r.local != r.authority.Sequencer || r.roles == nil || r.hash != t.prior.hash ||
-		r.excluded[node] != t.prior || r.auth.Permitted(old) == 0 || r.readyLocked() != nil {
+		r.exclusion(node) != t.prior || r.auth.Permitted(old) == 0 || r.readyLocked() != nil {
 		return nil, ErrNotReady
 	}
 	return r.roles.closureFor(r.hash)
@@ -126,14 +126,14 @@ func (t *RestartSeal) Activate(ctx context.Context, report record.Hash) error {
 	next := payload.Successor
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if ctx.Err() != nil || !r.restartScopeLocked() || r.excluded[next.Node] != t.prior || r.auth.Permitted(next) == 0 ||
+	if ctx.Err() != nil || !r.restartScopeLocked() || r.exclusion(next.Node) != t.prior || r.auth.Permitted(next) == 0 ||
 		r.readyLocked() != nil {
 		return ErrNotReady
 	}
 	if err := n.Transport().ExpectIncarnation(next.Node, next.Incarnation); err != nil {
 		return err
 	}
-	delete(r.excluded, next.Node)
+	r.excluded.Store(nil)
 	return nil
 }
 
@@ -165,12 +165,12 @@ func (t *RestartSeal) install(ctx context.Context, cl *closure, p record.Lifetim
 }
 
 // CheckActivation refuses a moved or unavailable pointer at each boundary.
-func (s RestartSessions) CheckActivation(ctx context.Context, reader ActivationReader, hash record.Hash) error {
+func (s RestartSessions) CheckActivation(ctx context.Context, reader ActivationReader, hash record.Hash, origin record.UUID) error {
 	a, h, ok := s.Candidate()
-	if !ok || h != hash || reader == nil {
+	if !ok || h != hash || reader == nil || recovery.ScopeOf(a, origin).Path != recovery.Restart {
 		return ErrNotReady
 	}
-	p, err := restartPointer(ctx, reader, a, s.Node.Identity().Node)
+	p, err := restartPointer(ctx, reader, a, origin)
 	if err != nil {
 		return err
 	}

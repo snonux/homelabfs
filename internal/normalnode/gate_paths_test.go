@@ -300,6 +300,9 @@ func TestWhoShowsACut(t *testing.T) {
 		"nobody: A checks publication under Sequence before sealing": {
 			"serial_seal.go closure.firstHistory: view.Frontiers",
 		},
+		"nobody: seed the successor report under Sequence": {
+			"restart_activate.go RestartSeal.install: recovery.Coverage",
+		},
 		"nobody: A compares a message": {
 			"answers.go closure.repeated: published.complete",
 			"answers.go closure.repeated: published.resultAt",
