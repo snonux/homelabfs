@@ -309,7 +309,8 @@ Defaults (fail closed, smallest scope, feature deferred):
     counts even if startup later failed. A mixed history, missing entry,
     damaged file or more than 4096 starts refuses ordered startup and leaves
     the evidence in place. There is no conversion from an unordered history.
-    The ordering cannot detect a rollback of the whole control directory or
+    Losing the same suffix from both directories can hide a newer start,
+    even without a rollback of the whole control directory. Order cannot
     prove that a lifetime ran, held rights or was fenced. No peer can rely on
     it alone. Public use requires inventory and upgrade support first.
   - **Streams** are the node's origin journals of the authority's volumes
