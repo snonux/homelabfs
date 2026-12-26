@@ -62,7 +62,7 @@ run_ended() { # what this run's own files say against any step before its end
 # shellcheck disable=SC2016 # the server's sh expands it
 T_USE='u=hfs-nfs7-RUN/use j=$PWD/hfs-nfs7-RUN v=
 mkdir -p -m 0700 "$u" || echo "FAILED mkdir"
-timeout 30 jexec LIST "$j/bin/homelabfs" metrics --config "$j/canary/config.json" --textfile "$j/use" >/dev/null 2>&1 || echo "FAILED metrics"
+timeout 30 jexec LIST "$j/bin/homelabfs" metrics --config "$j/canary/config.json" --textfile /use >/dev/null 2>&1 || echo "FAILED metrics"
 for f in "$u"/*.prom; do
 	if [ -f "$f" ]; then v=$(sed -n "s/^homelabfs_history_use{[^}]*limit=\"operations\"[^}]*} \([0-9]*\)\$/\1/p" "$f"); unlink "$f"; fi
 done
