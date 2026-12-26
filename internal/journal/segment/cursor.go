@@ -49,6 +49,9 @@ type Cursor struct {
 	// identity is the file identity of the last scanned segment, which
 	// Extend requires unchanged (task f55).
 	identity vfs.Identity
+	// unfinished is where the last scan ended because something was unfinished
+	// there that Recover may complete or cut off; the zero place for all else.
+	unfinished place
 }
 
 // verifiedSegment pins the exact raw bytes [0,size) decoded so far, plus the
@@ -92,25 +95,37 @@ func (c *Cursor) Refresh(ctx context.Context, reset func(), visit func(Entry) er
 
 // rebuild is the complete verification. A stream that needs neither repair nor a
 // publication is verified, visited and pinned in one reading (task 6m5): scan
-// applies to every frame and segment the checks that Recover applies. Whatever it
-// finds wrong is decided as before that: by Recover, with its repair and SEAL
-// publication side effects, exactly as OpenReader, and then a second reading of
-// every frame from the first retained segment.
+// applies to every frame and segment the checks that Recover applies. When it
+// finds something wrong, Recover decides, with its repair and SEAL publication
+// side effects, exactly as OpenReader.
+//
+// What the first reading found is forgotten only if Recover repaired just that,
+// in that place; then a second reading visits every frame from the first retained
+// segment. Else it is the result, also when Recover finds nothing: an I/O error, a
+// wrong checksum or a refusal by visit that comes once is no less an error. Names
+// and sizes would not tell: a repair can leave them as they were, and one at the
+// end says nothing about damage before it.
 func (c *Cursor) rebuild(ctx context.Context, reset func(), visit func(Entry) error) error {
 	c.valid = false
-	if _, err := firstSequence(c.stream, c.options.PreviousSeal); err == nil {
-		if c.scanAll(ctx, reset, visit) == nil {
+	_, found := firstSequence(c.stream, c.options.PreviousSeal)
+	if found == nil {
+		if found = c.scanAll(ctx, reset, visit); found == nil {
 			return nil
 		}
 	}
-	if _, err := Recover(ctx, c.fs, c.stream, c.options); err != nil {
+	r, err := Recover(ctx, c.fs, c.stream, c.options)
+	if err != nil {
 		return err
+	}
+	if r.repaired == (place{}) || r.repaired != c.unfinished {
+		return found
 	}
 	return c.scanAll(ctx, reset, visit)
 }
 
 // scanAll scans from the first retained segment.
 func (c *Cursor) scanAll(ctx context.Context, reset func(), visit func(Entry) error) error {
+	c.unfinished = place{}
 	names, err := discoverRetained(ctx, c.fs, c.stream.Directory(), c.options)
 	if err != nil {
 		return err
@@ -241,6 +256,10 @@ func (c *Cursor) scanSegment(ctx context.Context, n segmentName, i int, last boo
 func (c *Cursor) scanFrame(ctx context.Context, window *scanWindow, n segmentName, visit func(Entry) error) error {
 	data, frame, err := readFrame(ctx, window, c.state.offset, n.size)
 	if err != nil {
+		var frameErr *record.Error
+		if errors.As(err, &frameErr) && frameErr.Kind == record.Torn {
+			c.unfinished = place{first: n.first, offset: c.state.offset}
+		}
 		return err
 	}
 	first := c.state.count == 0
@@ -274,12 +293,14 @@ func (c *Cursor) scanFrame(ctx context.Context, window *scanWindow, n segmentNam
 // publication that only the complete verification may complete.
 func (c *Cursor) finishSegment(n segmentName, i int) error {
 	if c.state.count == 0 {
+		c.unfinished = place{first: n.first}
 		return corrupt("missing/incomplete OPEN")
 	}
 	if !n.open && (c.summary.Seal == nil || n.last != c.summary.Last) {
 		return corrupt("closed filename/seal mismatch")
 	}
 	if n.open && c.summary.Seal != nil {
+		c.unfinished = place{first: n.first, offset: c.state.offset}
 		return corrupt("unpublished SEAL")
 	}
 	if c.summary.Last == math.MaxUint64 {

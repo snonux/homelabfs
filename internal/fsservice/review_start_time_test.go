@@ -288,10 +288,9 @@ func TestReviewDamageFromTheNthReadingOnIsRefused(t *testing.T) {
 }
 
 // swallowed is how many readings of a start meet an error of the disk or a wrong checksum and serve
-// all the same: finding F1 of the review of 6m5. Before 6m5 it was none. It is the last complete
-// verification: segment.Cursor.rebuild drops what its first scan found if the reading after it is
-// good. Whoever cures that sets it to 0.
-const swallowed = 1
+// all the same: finding F1 of the review of 6m5. Before 6m5 it was none; the head that was reviewed had
+// one, the last complete verification (segment.Cursor.rebuild), and the cure made it none again.
+const swallowed = 0
 
 // Damage that one reading meets and no other: that reading must not be for nothing.
 func TestReviewDamageInOneReadingOnly(t *testing.T) {

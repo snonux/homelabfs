@@ -119,6 +119,15 @@ type Recovery struct {
 	// leftovers are the files below the anchor of a trimmed journal, by first
 	// sequence (retained skips them), with their sizes.
 	leftovers map[uint64]int64
+	// repaired is the unfinished end that this recovery completed or cut off.
+	repaired place
+}
+
+// place is where a writer that died left something unfinished: the first sequence of the
+// segment, never zero, and the offset in it. The zero place is none.
+type place struct {
+	first  uint64
+	offset int64
 }
 
 // Writer serializes local appends and barriers. Any I/O/failpoint error poisons
