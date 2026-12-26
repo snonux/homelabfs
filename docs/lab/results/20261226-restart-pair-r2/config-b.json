@@ -1,0 +1,13 @@
+{
+  "format_version": 1,
+  "node_id": "UUID-16",
+  "volume_id": "UUID-17",
+  "control_dir": "/lab-b/control",
+  "volume_dir": "/vol/b",
+  "mountpoint": "/lab-b/mount",
+  "nfs_listen": "ADDR-1:32149",
+  "nfs_client": "ADDR-2",
+  "nfs_logical_bytes": 134217728,
+  "nfs_csi": "/lab-b/csi.json",
+  "nfs_restart_after_kill": true
+}

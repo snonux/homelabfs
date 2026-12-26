@@ -10,12 +10,21 @@
 #   install RUN SHA SHA     check the uploaded homelabfs and hfs-lab, make them runnable
 #   begin RUN               jail, volume, claim store, supervisor: the first start
 #   guest-files RUN         the client's files as a tar, a key among them
+#   load RUN                read-only: the VM's load now
 #   full RUN                the space after Rocky's last write; changes nothing
 #   clean-1 to clean-4 RUN  SIGHUP to the supervisor: a clean stop and a start
 #   kill RUN                SIGKILL to the daemon, then SIGHUP: a start
 #   snapshot RUN            a ZFS snapshot, then as clean
 #   held RUN                SIGHUP once more while the snapshot holds the space: the sheet expects a refusal
 #   freed RUN               destroy that snapshot, then SIGHUP: a start
+#   first-kill RUN          as kill, with room for one more workspace
+#   second-kill RUN         as kill, right after it: no room, and only evidence there. If the start is
+#                           refused for want of space, that is written down and it is asked for once more
+#   room RUN                a larger quota for the dataset: a full volume takes no write
+#   writes RUN              while Rocky writes, for longer than the index waits for its commit: SIGKILL to
+#                           the daemon. The export then answers I/O errors, which ends Rocky's writes
+#   written RUN             SIGHUP: the start after that
+#   clean-5 RUN             as the others; the workspace that was killed in the middle of writes goes
 #   end RUN                 a clean stop of all; the dataset and the folder stay
 #   log RUN NAME            state, supervise or etcd: a whole log
 #   config RUN              the daemon's configuration
@@ -27,7 +36,7 @@
 #
 # begin to end are the steps. Each writes $DIR/evidence/STEP.txt, prints it, and ends with
 # "RESULT OK STEP" or "RESULT STOP STEP: why". A step runs once. Its lines:
-#   READ name value     a reading         BEFORE/AFTER ...   one workspace
+#   READ name value     a reading         BEFORE/AFTER ...   one workspace (KILLED: after the kill; LEFT: after a refused start)
 #   STATE {json}        the supervisor's  LOG ...            its log, the daemon's too
 #   STATUS {json}       nfs-status
 #   CPU t pid P age A time T ticks U N S I D free F   each second: the daemon's age and CPU time by ps,
@@ -50,6 +59,8 @@ WAIT_S=150  # for a start; over nfs-supervise's own two minutes, so that its ver
 LOOK_S=60   # for the daemon's look at the old workspaces
 QUIET_S=8   # so long the free space must stay the same: more than a transaction group's 5 s
 SETTLE_S=90 # but no longer than this
+WRITES_S=80 # so long Rocky has written before the kill: the index is committed once a minute, and the clocks of the VMs differ
+MORE=402653184 # by so much room makes the quota larger, 384 MiB
 BAD=0 TICKED='' IOSTAT=''
 
 refuse() {
@@ -181,7 +192,7 @@ nfs_status() { in_jail /bin/homelabfs nfs-status --config /lab/config.json 2>/de
 
 # --- readings ------------------------------------------------------------------------
 
-# workspaces WHEN (BEFORE, KILLED or AFTER): one line for each: its name, its marker or markers, whether the empty
+# workspaces WHEN (BEFORE, KILLED, LEFT or AFTER): one line for each: its name, its marker or markers, whether the empty
 # "progress" is there, its files and their bytes.
 workspaces() {
 	for w in "$ROOT"/vol/volume/workspaces/*/; do
@@ -267,8 +278,7 @@ until_said() {
 		sleep 0.1
 	done
 }
-# watch_answer ASKED: the times of a start that was asked for at ASKED, until the supervisor
-# serves or refuses. The age is ps's: a VM that stalls sees the launch late, but not that.
+# watch_answer: a start that was asked for, until the supervisor serves or refuses.
 watch_answer() {
 	launched='"supervisor":"starting",.*"pid":'
 	until_said "$WAIT_S" "$launched|\"supervisor\":\"(refusing|unanswered|waiting)\"" || { since; stop 'no daemon was launched'; }
@@ -276,15 +286,19 @@ watch_answer() {
 	said | grep -Eq "$launched" || { since; stop 'the supervisor starts no daemon'; }
 	until_said "$WAIT_S" '"supervisor":"(serving|refusing|unanswered|hung)"' || { since; stop "the daemon does not serve after $WAIT_S s"; }
 	served=$(now) seen=$(looks)
-	echo "READ asked $1"
-	echo "READ launched $at"
-	echo "READ served $served"
-	echo "READ daemon_served $seen"
 }
-# watch_start ASKED: a start that must serve. A daemon that does not come up ends with
+# times_of ASKED [SUFFIX]: what watch_answer saw of the start that was asked for at ASKED. The age is
+# ps's: a VM that stalls sees the launch late, but not that.
+times_of() {
+	echo "READ asked${2-} $1"
+	echo "READ launched${2-} $at"
+	echo "READ served${2-} $served"
+	echo "READ daemon_served${2-} $seen"
+}
+# came_up ASKED: the start that was watched must serve. A daemon that does not come up ends with
 # refuse-all, or with no word at all.
-watch_start() {
-	watch_answer "$1"
+came_up() {
+	times_of "$1"
 	space served
 	said | grep -q '"supervisor":"serving"' || { since; stop 'the start failed: the export answers IO'; }
 	SUP=$(supervisor) || { since; stop 'the supervisor is not there'; }
@@ -303,7 +317,11 @@ looked() {
 	echo "READ looked $(now)"
 }
 after_start() {
-	watch_start "$1"
+	watch_answer
+	came_up "$1"
+	came_after
+}
+came_after() {
 	looked
 	settle settled
 	space settled
@@ -348,12 +366,12 @@ full() {
 	echo "STATUS $(nfs_status)"
 	workspaces AFTER
 }
-# hup: the signal that asks for a daemon; the supervisor's own, and proved.
+# hup [SUFFIX]: the signal that asks for a daemon; the supervisor's own, and proved.
 hup() {
 	supervisor >/dev/null || stop 'the supervisor is not there'
 	asked=$(now)
 	kill -HUP "$SUP"
-	echo "READ signal_supervisor HUP"
+	echo "READ signal_supervisor${1-} HUP"
 }
 find_both() {
 	SUP=$(supervisor) || stop 'the supervisor is not there'
@@ -368,16 +386,43 @@ restart() {
 	hup
 	after_start "$asked"
 }
-kill_daemon() {
+# dies: the daemon gets SIGKILL, and the supervisor answers for it.
+dies() {
 	find_both
+	killed
+}
+killed() {
 	daemon_pid "$SUP" >/dev/null || stop 'the daemon is not there'
+	echo "READ killed $(now)"
 	kill -KILL "$OLD"
 	echo "READ signal_daemon KILL"
 	until_said 60 '"supervisor":"refusing"' || { since; stop 'the supervisor does not refuse after the kill'; }
 	workspaces KILLED
-	SAID_AT=$(wc -l <"$STATES" | tr -d ' ')
+	said_so_far
+}
+said_so_far() { SAID_AT=$(wc -l <"$STATES" | tr -d ' '); }
+kill_daemon() {
+	dies
 	hup
 	after_start "$asked"
+}
+# second_kill: with room for no workspace and nothing free to go, the start waits 7 s before it takes the older
+# evidence, and has 3 s for its space. If that comes too late the start is refused, and the next one gets it.
+second_kill() {
+	dies
+	hup
+	watch_answer
+	if said | grep -q '"supervisor":"refusing"'; then
+		times_of "$asked" _refused
+		settle refused
+		space refused
+		workspaces LEFT
+		said_so_far
+		hup _refused
+		watch_answer
+	fi
+	came_up "$asked"
+	came_after
 }
 snapshots() { zfs list -H -o name -t snapshot -r "$DS" | tr '\n' ' ' | sed 's/ $//'; }
 snapshot() {
@@ -389,7 +434,8 @@ snapshot() {
 held() {
 	find_both
 	hup
-	watch_answer "$asked"
+	watch_answer
+	times_of "$asked"
 	echo "READ outcome $(said | sed -n 's/^{"supervisor":"\([a-z]*\)".*/\1/p' | tail -n 1)"
 	settle settled
 	space settled
@@ -397,20 +443,60 @@ held() {
 	echo "READ snapshots $(snapshots)"
 	since
 }
-# freed: only the run's own snapshot goes, and only if there is no other.
-freed() {
+# nobody: for a start after refuse-all.
+nobody() {
 	SUP=$(supervisor) || stop 'the supervisor is not there'
 	old=$(daemon_pid "$SUP") || old=none
 	echo "READ old_pid $old"
 	workspaces BEFORE
-	[ "$(snapshots)" = "$DS@$SNAP" ] || stop "the dataset does not have just the run's snapshot"
 	mark
+}
+# freed: only the run's own snapshot goes, and only if there is no other.
+freed() {
+	nobody
+	[ "$(snapshots)" = "$DS@$SNAP" ] || stop "the dataset does not have just the run's snapshot"
 	zfs destroy "$DS@$SNAP"
 	settle destroyed
 	space destroyed
 	hup
 	after_start "$asked"
 	echo "READ snapshots $(snapshots)"
+}
+room() {
+	quota=$(get quota)
+	zfs set quota="$((quota + MORE))" "$DS"
+	full
+}
+# writes: Rocky's writes are seen by the space that they take, which ZFS counts every 5 s.
+writes() {
+	find_both
+	from=$(get used)
+	end=$(($(now) + 60))
+	while [ $(($(get used) - from)) -lt 65536 ]; do
+		[ "$(now)" -lt "$end" ] || stop 'Rocky writes nothing'
+		tick
+		sleep 1
+	done
+	first=$(now) # not "seen", which tick has
+	echo "READ writes_seen $first"
+	while [ $(($(now) - first)) -lt "$WRITES_S" ]; do
+		tick
+		sleep 1
+	done
+	from=$(get used)
+	end=$(($(now) + 20))
+	while [ "$(get used)" = "$from" ]; do
+		[ "$(now)" -lt "$end" ] || stop 'the writes ended before the kill'
+		tick
+		sleep 0.2
+	done
+	killed
+	since
+}
+written() {
+	nobody
+	hup
+	after_start "$asked"
 }
 # finish: only a supervisor without a stage accepts it. Nothing is killed.
 finish() {
@@ -449,8 +535,12 @@ step_body() {
 	snapshot) snapshot ;;
 	held) held ;;
 	freed) freed ;;
-	clean-[1-4]) restart ;;
-	kill) kill_daemon ;;
+	clean-[1-5]) restart ;;
+	kill | first-kill) kill_daemon ;;
+	second-kill) second_kill ;;
+	room) room ;;
+	writes) writes ;;
+	written) written ;;
 	end) finish ;;
 	esac
 	disk_ends
@@ -481,7 +571,7 @@ main() {
 	case $action in
 	facts | log) want=1 ;;
 	setup | install) want=2 ;;
-	guest-files | config | begin | full | clean-[1-4] | kill | snapshot | held | freed | end) want=0 ;;
+	guest-files | config | load | begin | full | clean-[1-5] | kill | snapshot | held | freed | first-kill | second-kill | room | writes | written | end) want=0 ;;
 	*) refuse "action: $action" ;;
 	esac
 	[ $# = "$want" ] || refuse "argument count: $action $#"
@@ -492,6 +582,7 @@ main() {
 	setup) setup "$1" "$2" ;;
 	install) install "$1" "$2" ;;
 	guest-files) ours; tar -c -f - -C "$ROOT/lab" guest ;;
+	load) echo "READ load $(sysctl -n vm.loadavg | awk '{print $2}')" ;;
 	config) ours; cat "$ROOT/lab/config.json" ;;
 	log) match "$1" 'state|supervise|etcd' || refuse "log $1"; ours; cat "$DIR/log/$1.log" ;;
 	*) STEP=$action; step ;;

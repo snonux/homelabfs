@@ -56,7 +56,8 @@ type Door struct {
 }
 
 // NewDoor needs barred, which tells why this node answers nothing now, or nil. It is asked
-// up to three times for every ask, beside others, and must not wait. etcd tells whose an attempt is.
+// up to three times for every ask, beside others, and may read a file, but waits no longer than a small part
+// of limit. etcd tells whose an attempt is.
 // limit is the time of one ask, by the monotonic clock: two thirds of the transport's read timeout.
 // An install that waits goes first for as long, unless KeepMarks says longer.
 func NewDoor(barred func() error, etcd Attempts, limit time.Duration) (*Door, error) {

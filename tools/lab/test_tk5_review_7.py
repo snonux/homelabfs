@@ -13,7 +13,7 @@ import unittest
 import test_canary_steps as cs
 import test_canary_watch as tw
 import test_canary_watchsteps as ws
-from test_canary_review_seam import open_finding
+from test_canary_review_seam import in_call, open_finding
 from test_canary_watchsteps import RUN, VOL
 from test_tk5_review_6 import NOBODY, Readings as Readings6, Real
 
@@ -28,8 +28,7 @@ class Blind(Real):
     def blind(self, action):
         """No ps of the driver's own calls of ACTION (of both tools) answers while $T/blind is there; the watcher's and the dead-man's do."""
         real = (self.t / 'realbin/ps').read_text()
-        (self.t / 'realbin/ps').write_text(real.replace(
-            '#!/bin/sh\n', '#!/bin/sh\nif [ -e "%s/blind" ]; then case "$(tr "\\0" " " </proc/$PPID/cmdline)" in *"-s -- %s "*) exit 1 ;; esac; fi\n' % (self.t, action), 1))
+        (self.t / 'realbin/ps').write_text(real.replace('#!/bin/sh\n', '#!/bin/sh\nif [ -e "%s/blind" ]; then\n%sfi\n' % (self.t, in_call(action, 'exit 1')), 1))
         (self.t / 'blind').touch()
 
     def test_U1_a_ps_that_stays_without_an_answer_is_no_dead_daemon(self):
@@ -49,7 +48,7 @@ class Blind(Real):
         self.blind('fail')
         for _ in range(2):
             p = self.act('look', '--apply')
-            self.assertRegex(p.last, r'^RESULT NOT ENDED look: nobody guards .*no signal was sent .*At once again: \S+ look .* --apply$')
+            self.assertRegex(p.last, r'^RESULT NOT ENDED look: nobody guards .*no signal was sent .*At once again: bash \S+ look .* --apply$')
             self.assertEqual((p.returncode, self.got('USR1')), (1, []))
         (self.t / 'blind').unlink()
         p = self.act('look', '--apply')

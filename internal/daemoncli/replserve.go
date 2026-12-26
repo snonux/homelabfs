@@ -111,10 +111,11 @@ type replicationServe struct {
 	// their keys). The registry is opened before the node starts.
 	emergency *hostreg.Installed
 	boot      *hostreg.Boot
-	ready     bool        // dial loop only
-	backoff   dialBackoff // dial loop only
-	ledger    ledgerLog   // dial loop only
-	faults    *faultLog   // what report logs
+	ready     bool         // dial loop only
+	backoff   dialBackoff  // dial loop only
+	ledger    ledgerLog    // dial loop only
+	faults    *faultLog    // what report logs
+	security  *securityLog // what the transport and the takeover sessions refuse; nil without all_origin_takeover
 }
 
 // runReplicationServe is "replication-serve --config FILE": it runs the
@@ -170,6 +171,15 @@ func serveUntil(ctx context.Context, c Config, log *slog.Logger, opts serveOptio
 
 const endsAsItIs = "takeover: something is most likely at a disk that does not return; this daemon ends without closing anything"
 
+func newReplicationServe(c Config, log *slog.Logger, opts serveOptions) *replicationServe {
+	s := &replicationServe{port: uint16(c.AllOriginPort), log: log, opts: opts}
+	s.faults = newFaultLog(time.Now, s.logFault)
+	if c.AllOriginTakeover {
+		s.security = newSecurityLog(log)
+	}
+	return s
+}
+
 // startReplicationServe builds the normal node start. Without all_origin it
 // constructs nothing.
 func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts serveOptions) (*replicationServe, error) {
@@ -179,8 +189,7 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	if opts.restart && !c.AllOriginReadiness {
 		return nil, fmt.Errorf("replication-serve --restart requires all_origin_readiness")
 	}
-	s := &replicationServe{port: uint16(c.AllOriginPort), log: log, opts: opts}
-	s.faults = newFaultLog(time.Now, s.logFault)
+	s := newReplicationServe(c, log, opts)
 	loader := cluster.JSONFile{Path: c.AllOriginCluster}
 	local, err := s.localAddress(ctx, loader, c.NodeID)
 	if err == nil && c.AllOriginTakeover {
@@ -221,7 +230,7 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	replication := s.replication(c)
 	s.node, err = normalnode.Start(ctx, normalnode.Config{ControlDir: c.ControlDir, Node: node, Loader: loader,
 		Transport: transport.Config{Local: local, Network: transport.TCP{}, Limits: transport.Limits{Message: 1 << 20, Queue: 64, Bytes: 4 << 20, Operations: 64},
-			MaxConnections: serveConnections(c), Timeout: opts.timeout, Normal: true, Takeover: c.AllOriginTakeover},
+			MaxConnections: serveConnections(c), Timeout: opts.timeout, Normal: true, Takeover: c.AllOriginTakeover, SecurityEvents: s.security.hook()},
 		Replication: replication, Emergency: s.emergencyGate(c), Launched: s.launched(c, newRoot)})
 	if err != nil {
 		return nil, s.closeJournal(err)
@@ -244,6 +253,9 @@ func (s *replicationServe) replication(c Config) normalnode.ReplicationConfig {
 	}
 	if r.Takeover != nil {
 		r.Takeover.Pause = startupPauseTicks * s.opts.tick
+		if s.emergency != nil { // with the boot gate or without it
+			r.Takeover.Barred = s.emergency.StillNormal(s.opts.timeout / 6) // three looks of an ask take three quarters of its time at most
+		}
 	}
 	if s.opts.assemble != nil {
 		s.opts.assemble(c, s.journal, &r)
@@ -370,8 +382,9 @@ func (baselineOnlyTrust) Check(ctx context.Context, c logicalview.Check) error {
 	return ctx.Err()
 }
 
-// run runs the accept and dial loops until ctx is canceled, then ends the
-// takeover steps and closes the admin socket (if any), the node (sockets,
+// run runs the accept and dial loops, and with all_origin_takeover reads the
+// asks, until ctx is canceled. Then it ends the takeover steps, after them the
+// takeover sessions (C85), and closes the admin socket (if any), the node (sockets,
 // carrier, replication, lifetime), the grant client (if any) and the journal
 // root. If a takeover step hangs at the disk (C68), or with the key the dial
 // loop, which writes the startup floor and installs (C78), it closes none of
@@ -382,6 +395,8 @@ func (s *replicationServe) run(ctx context.Context) error {
 	var wg sync.WaitGroup
 	wg.Go(func() { s.acceptLoop(ctx) })
 	wg.Go(func() { s.watch.run(ctx) })
+	wg.Go(func() { s.security.run(ctx, securityLogEvery) })
+	endAsks := s.serveAsks(ctx)
 	dialed := make(chan struct{})
 	go func() { defer close(dialed); s.dialLoop(ctx) }()
 	<-ctx.Done()
@@ -392,10 +407,14 @@ func (s *replicationServe) run(ctx context.Context) error {
 	since := time.Now()
 	err := endSteps(s.node)
 	if err == nil {
+		err = endAsks()
+	}
+	if err == nil {
 		err = s.node.EndInstalls(dialed, since)
 	}
 	cancel()
 	if err != nil {
+		s.security.tell()
 		s.log.Error(endsAsItIs, "error", cutError(err))
 		return err
 	}
@@ -410,5 +429,6 @@ func (s *replicationServe) run(ctx context.Context) error {
 			err = nil
 		}
 	}
+	s.security.tell() // the last of them, now that nothing is left that refuses
 	return s.closeJournal(err)
 }

@@ -1,0 +1,10 @@
+m1 freebsd.load=0.07 laptop.load=1.93 laptop.vms_waited=11.25 rocky.load=0.00 rocky.stolen=0.13
+m2 freebsd.load=0.09 laptop.load=0.24 laptop.vms_waited=11.45 rocky.load=0.85 rocky.stolen=0.15
+m3 freebsd.load=0.06 laptop.load=0.24 laptop.vms_waited=11.49 rocky.load=0.56 rocky.stolen=0.16
+m4 freebsd.load=0.10 laptop.load=0.68 laptop.vms_waited=11.52 rocky.load=0.41 rocky.stolen=0.16
+m4a freebsd.load=0.70 laptop.load=1.42 laptop.vms_waited=9.35 rocky.load=0.00 rocky.stolen=0.23
+m5 freebsd.load=0.63 laptop.load=1.22 laptop.vms_waited=9.36 rocky.load=0.00 rocky.stolen=0.23
+m6 freebsd.load=0.60 laptop.load=1.54 laptop.vms_waited=9.68 rocky.load=0.00 rocky.stolen=0.24
+m7 freebsd.load=0.31 laptop.load=0.93 laptop.vms_waited=9.88 rocky.load=0.42 rocky.stolen=0.26
+m8 freebsd.load=0.15 laptop.load=0.48 laptop.vms_waited=9.93 rocky.load=0.68 rocky.stolen=0.26
+end freebsd.load=0.12 laptop.load=0.58 laptop.vms_waited=9.78 rocky.load=0.20 rocky.stolen=0.00

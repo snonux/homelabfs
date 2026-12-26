@@ -43,10 +43,10 @@ GIB = 1 << 30
 MODEL = (HERE / 'canary_zfsmodel.py').read_text()
 SMOKE = '20261225-guest-gate-r1'
 LINKS = ('20261223-nfs7-r8', '20261223-guest-gate-r9', '20261224-power-cut-r4', '20261224-power-cut-r5', '20261224-truncate-wait-vm')
-READS = ('f3', 'f3-more', 'f3-net', 'f3-dataset', 'rocky-status', 'rocky-lan', 'rocky-pins', 'rocky-left', 'rocky-iormesh', 'rocky-keep')
+READS = ('f3', 'f3-more', 'f3-net', 'f3-dataset', 'rocky-status', 'rocky-lan', 'rocky-pins', 'rocky-left', 'rocky-iormesh', 'rocky-keep', 'f3-tools', 'rocky-tools')
 # Which points a read carries: without it they are not true.
 CARRIES = {'f3': 'B9 B10 B13', 'f3-more': 'B13', 'f3-net': 'B12', 'f3-dataset': 'B11', 'rocky-status': 'B12', 'rocky-lan': 'B12',
-           'rocky-pins': 'B13', 'rocky-left': 'B13', 'rocky-iormesh': 'B9', 'rocky-keep': 'B13'}
+           'rocky-pins': 'B13', 'rocky-left': 'B13', 'rocky-iormesh': 'B9', 'rocky-keep': 'B13', 'f3-tools': 'B12', 'rocky-tools': 'B12'}
 
 # The played ssh. It names each call by host, words and text (KEY), writes it to
 # $T/calls, plays a fault of $T/faults ("KEY hang", "KEY slow SECONDS" or "KEY rc N"), runs the
@@ -58,6 +58,11 @@ a = sys.argv[1:]
 while a and a[0].startswith('-'):
     a = a[2:] if a[0] == '-o' else a[1:]
 host, cmd = a[0], ' '.join(a[1:])
+if 'rocky' in host and 'PQ_SAID' not in os.environ:  # what OpenSSH 10 says of Rocky's sshd, at every call (the first trial on the pair)
+    os.environ['PQ_SAID'] = '1'
+    print('** WARNING: connection is not using a post-quantum key exchange algorithm.\n'
+          '** This session may be vulnerable to "store now, decrypt later" attacks.\n'
+          '** The server may need to be upgraded. See https://openssh.com/pq.html', file=sys.stderr, flush=True)
 text = sys.stdin.read()
 words = cmd.split(' -- ', 1)[1].split() if ' -- ' in cmd else []
 if host == 'f3':
@@ -66,13 +71,13 @@ if host == 'f3':
     elif words:
         key = 'f3-dataset' if '# canary-dataset.sh' in text[:200] else 'f3-net' if '# nfs7-net.sh' in text[:200] else 'unknown'
     else:
-        key = 'f3' if "== vm list" in text else 'f3-more' if '== zfs calls' in text else 'unknown'
+        key = 'f3' if "== vm list" in text else 'f3-more' if '== zfs calls' in text else 'f3-tools' if '== tools' in text else 'unknown'
 elif 'rocky' in host and cmd.startswith('bash -s'):
     names = {'status': 'rocky-status', 'lan-check': 'rocky-lan', 'pin-check': 'rocky-pins', 'left': 'rocky-left'}
     if words:
         key = names.get(words[0], 'unknown')
     else:
-        key = 'rocky-iormesh' if 'iormesh-check' in text else 'rocky-keep' if '== keep' in text else 'unknown'
+        key = 'rocky-iormesh' if 'iormesh-check' in text else 'rocky-keep' if '== keep' in text else 'rocky-tools' if '== tools' in text else 'unknown'
 else:
     key = 'unknown'
 with open(T + '/calls', 'a') as f:
@@ -128,9 +133,15 @@ REAL = real_answers()
 # The played answers are the real ones. One line differs: on that day f3 had swap in use, which B10 refuses.
 # f3-dataset is not played: the tool runs on the model (the real answer was the refusal for the zrepl job).
 AGE = '== age\n38514 3600\n'  # the answers were given before B10 read the age
-F3_TXT = REAL['f3'].replace(SWAP_REAL, SWAP_NONE).replace('== end\n', AGE + '== end\n')
+ARC = 'vfs.zfs.arc.max: 1610612736\n'  # and before it read the cache's limit
+FWD = 'net.inet.ip.forwarding: '
+assert REAL['f3'].count(FWD) == 1
+F3_TXT = REAL['f3'].replace(SWAP_REAL, SWAP_NONE).replace(FWD, ARC + FWD).replace('== end\n', AGE + '== end\n')
 KEEP = REAL['rocky-keep']
 GOOD = dict({k: v for k, v in REAL.items() if k != 'f3-dataset'}, f3=F3_TXT)
+for _host, _extra in (('f3', []), ('rocky', ['modules-of-python3'])):  # B12 asks for the tools since the first trial on the pair
+    _list = re.search(r"(?m)^NEEDS_%s='([^']*)'$" % _host.upper(), (HERE / 'canary-window.sh').read_text())[1].split()
+    GOOD[_host + '-tools'] = '== tools\n' + ''.join('ok %s\n' % c for c in _list + _extra) + '== end\n'
 FIX = None
 
 
@@ -433,7 +444,7 @@ class Check(Rig):
         self.assertFalse((self.e / 'state.json').exists())
         reads = [d for d in sorted(self.e.iterdir()) if d.name.startswith('check-')]
         self.assertEqual(len(reads), 1)
-        self.assertEqual(sorted(f.name for f in reads[0].iterdir()), sorted([r + '.txt' for r in READS] + [r + '.rc' for r in READS] + ['lock.before', 'reads.log']))
+        self.assertEqual(sorted(f.name for f in reads[0].iterdir()), sorted([r + s for r in READS for s in ('.txt', '.err', '.rc')] + ['lock.before', 'reads.log']))
 
     def test_each_check_keeps_its_own_reads(self):
         self.passes()
@@ -1052,6 +1063,10 @@ class Static(unittest.TestCase):
         """The driver's own file: no --apply reaches a tool from it, no vm, service or zfs command is in its texts (canary-steps.sh: test_canary_steps.py)."""
         text = (HERE / 'canary-window.sh').read_text()
         code = [l for l in text.splitlines() if not l.lstrip().startswith('#')]
+        # The two lists of names that `check` asks `command -v` for (B12): words only, and read by tools_text and tools_there alone.
+        lists = [l for l in code if re.fullmatch(r"NEEDS_(F3|ROCKY)='[a-z0-9 -]+'", l)]
+        self.assertEqual(len(lists), 2)
+        code = [l for l in code if l not in lists]
         for word in ('"${AF[@]}"', 'vms.sh', 'vm start', 'vm stop', 'zfs destroy "', 'zfs create "', ' rm ', 'kill ', 'doas -n /bin/sh -c'):
             self.assertFalse([l for l in code if word in l], word)
 

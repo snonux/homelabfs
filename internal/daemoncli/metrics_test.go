@@ -187,6 +187,46 @@ func TestMetricsCommandsRefuse(t *testing.T) {
 	}
 }
 
+// The jail of the lab's NFS server has its run directory as root, and in it a
+// link from the directory's path on the host back to that root. The
+// configuration is found through the link; the textfile directory is refused
+// there, with the component named, and taken by its own path. The lab's
+// scripts rest on both (tools/lab/canary-watch.sh, canary-loadsteps.sh).
+func TestMetricsTextfileThroughALink(t *testing.T) {
+	withTestLoopback(t)
+	fastSampler(t)
+	withNFSSignals(t)
+	c, file := nfsFixture(t, loopbackNFS(t, "127.0.0.1"))
+	withRawKey(t, file, "metrics", true)
+	_, stop := startNFSServe(t, file)
+	dir := textfileDir(t)
+	link := filepath.Join(shortBase(t), "link")
+	if err := os.Symlink(filepath.Dir(dir), link); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(shortBase(t), "link")
+	if err := os.Symlink(filepath.Dir(file), config); err != nil {
+		t.Fatal(err)
+	}
+	config = filepath.Join(config, filepath.Base(file))
+	_, err := runCLI(t, "metrics", "--config", config, "--textfile", filepath.Join(link, "textfile"))
+	if err == nil || !strings.Contains(err.Error(), "path component is not a real directory: "+link) {
+		t.Fatalf("a textfile directory through a link: %v", err)
+	}
+	if got := listing(t, dir); len(got) != 0 {
+		t.Fatalf("the refused command wrote %v", got)
+	}
+	if out, err := runCLI(t, "metrics", "--config", config, "--textfile", dir); err != nil {
+		t.Fatalf("the directory's own path: %v %s", err, out)
+	}
+	if text := readTextfile(t, dir, c); !strings.Contains(text, "homelabfs_history_use{limit=\"operations\",") {
+		t.Fatalf("no use of the history in the form that the lab's scripts read:\n%s", text)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // adminLifetime opens the volume and admin socket of file and returns the
 // goroutines and files they hold, the control directory and the answer to
 // the metrics operation, then closes both.

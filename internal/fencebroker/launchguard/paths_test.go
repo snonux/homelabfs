@@ -27,6 +27,7 @@ const (
 	viaSwitch kind = iota // the line inside guardBlock: guarded once the switch is on
 	theGuard              // the guard's own start
 	otherVM               // starts a VM that is no fence target, by its literal name
+	aClient               // reboots an NFS client from inside: no fence target, and the script refuses lab hosts
 	onlyText              // prints or matches the words
 	proof                 // a person types it once to see it fail
 	open                  // starts an enrolled guest without the guard, until its configuration on f3 is closed
@@ -45,6 +46,11 @@ var inventory = map[string]kind{
 	`tools/lab/guest-vm-host.sh: if [ "$APPLY" = 0 ]; then echo '+ admission as in vms.sh start-guest0, then vm start hfs-test1'; return 0; fi`: onlyText,
 	`tools/lab/fence-host.sh: others=$(printf '%s\n' "$others" | grep -Ev '^([0-9]+ (bhyve: rocky \(bhyve\)|.*/vm _run rocky *))?$' || true)`:   onlyText,
 	`tools/lab/power-cut-host.sh: known=$(bhyve -s help) || refuse 'bhyve -s help failed'`:                                                      onlyText,
+	// The rehearsal on a local pair of VMs: the list of what it plays, and its stand-in for "ssh f3", which refuses these words.
+	"tools/lab/canary_rehearse.py: ('f3', '`vm list`, `vm switch list`, `vm stop rocky`, `vm start rocky`', 'a request in a file; the workstation switches the Rocky VM off and on'),": onlyText,
+	`tools/lab/canary_rehearse.py: if host == 'f3' and re.search(r'\b(vm|zrepl|swapinfo|bhyvectl|shutdown|reboot)\b(?! *=)', re.sub(r'/\S+', '', cmd)):`:                               onlyText,
+	// Step M8 of mc5: Rocky, in a VM on the laptop, restarts while nobody serves its mount.
+	`tools/lab/restart-pair-rocky.py: done = subprocess.run(['systemd-run', '--on-active=2', '--timer-property=AccuracySec=100ms', 'systemctl', 'reboot'], capture_output=True, text=True)`: aClient,
 	// The person's proof that a typed start ends without a guest.
 	"docs/lab/Fence-store.md: vm start hfs-test0": proof,
 	// A reboot from inside: vm-bhyve starts bhyve again by itself, until the

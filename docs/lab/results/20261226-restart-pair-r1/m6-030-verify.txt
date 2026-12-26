@@ -1,0 +1,11 @@
+READ run restart-pair-20261226-r1
+READ at 1798258262.987
+READ errors 0
+READ holes 0
+READ first 1798258167.979
+READ last 1798258247.489
+READ records 512
+READ bytes 16777216
+READ wrong 0
+READ missing 0
+RESULT OK verify m6-flood a

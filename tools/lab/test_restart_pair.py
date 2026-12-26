@@ -938,6 +938,41 @@ class FreeBSD(unittest.TestCase):
         self.assertFalse(sent.exists())
 
 
+class GapLasts(unittest.TestCase):
+    """The gap() of the script itself, with a clock that only its sleep moves."""
+
+    CLOCK = '''set -eu
+T=$1
+date() { case "$2" in +%s) echo $((T / 1000)) ;; +%s%3N) echo "$T" ;; *) printf '%d.%03d\\n' $((T / 1000)) $((T % 1000)) ;; esac; }
+sleep() { T=$((T + 200)); }
+stop_alone() { echo "READ gone $(fine)"; }
+refuse() { echo "REFUSED $*"; exit 2; }
+stop() { echo "STOP $*"; exit 1; }
+interface() { echo lo; }
+tcpdump() { :; }
+start_alone() { :; }
+until_true() { :; }
+DIR=$3 LABEL=g PORT=1 CLIENT=c CALL_S=1
+'''
+
+    def test_a_gap_is_never_shorter_than_asked_for(self):
+        # Run restart-pair-20261226-r1: 29.8 s for 30, because the script counted whole seconds.
+        text = FREEBSD.read_text()
+        own = re.findall(r'^(?:match|now|fine|millis)\(\) .*$', text, re.M) + re.findall(r'^gap\(\) \{\n.*?^\}$', text, re.M | re.S)
+        self.assertEqual(len(own), 5)
+        with tempfile.TemporaryDirectory() as t:
+            Path(t, 'evidence').mkdir()
+            for begin in range(1798256113000, 1798256114000, 90):
+                for gap in (5, 30, 300):
+                    with self.subTest(begin=begin, gap=gap):
+                        done = subprocess.run(['sh', '-c', '\n'.join([self.CLOCK, *own, 'gap "$2"']), 'sh', str(begin), str(gap), t],
+                                              capture_output=True, text=True, timeout=60)
+                        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                        gone, started = (float(re.search(r'^READ %s (\S+)$' % w, done.stdout, re.M)[1]) for w in ('gone', 'started'))
+                        self.assertGreaterEqual(round(started - gone, 3), gap)
+                        self.assertLess(started - gone, gap + 0.5)
+
+
 class Static(unittest.TestCase):
     def test_the_plan_names_only_what_the_scripts_know(self):
         sh = FREEBSD.read_text()

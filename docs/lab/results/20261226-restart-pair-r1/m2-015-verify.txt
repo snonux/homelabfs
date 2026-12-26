@@ -1,0 +1,11 @@
+READ run restart-pair-20261226-r1
+READ at 1798257583.946
+READ errors 0
+READ holes 0
+READ first 1798257565.620
+READ last 1798257582.996
+READ records 433
+READ bytes 3547136
+READ wrong 0
+READ missing 0
+RESULT OK verify m2-plain a

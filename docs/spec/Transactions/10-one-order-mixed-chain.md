@@ -7,7 +7,7 @@
 > successor's view; 4 the one baseline; 5 the checkpoint; 6 what stays refused; 7 the steps.
 
 Status: text of 2026-12-25, corrected after its review on 2026-12-26 (H1, H3, H4, S1, V1, B1, K1, K2, S2)
-and after the review of slice 5a (O1, O2, O3), decided under the owner's delegation; step 5a is built, off. It fills in
+and after the reviews of slice 5a (O1, O2, O3) and of its cures (P1, W1, N1, M1, E1), decided under the owner's delegation; step 5a is built, off. It fills in
 "slice 5" of [part 5](05-one-order.md), item 8, and uses the words of [part 9](09-one-order-own-writes-recovery.md),
 which did the same for a write of A's own. Each rule gets its test with its code, red first; all of it
 stays behind `RoleConfig.runs`, which no daemon sets.
@@ -69,20 +69,34 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      write whose bytes are nowhere while the choice is COMMIT is refused, `UNAVAILABLE`.
    - A client that waited at O hears a doubt, never an answer that the recovery did not prove.
    - *What a recovery decided is durable before the successor serves (H3, O3).* Two recoveries
-     over other disks never say otherwise. So each recovery, before its successor serves, keeps
-     for every other origin, under the name of its memory holder (`Recovered.Volatile`): a
-     record of the serial at which its cut of the authority ends (`Equivalent.EndsAt`); and, if
-     a write of that origin was decided from its journal with no certificate of A, a copy of
-     what that journal has of the authority. For a later recovery no choice for an ordinary
-     grant to another origin behind that serial decides, whatever a disk shows then: the grant
-     counts as one without a choice, as it was for the first. The first such place stands and
-     is handed on. A certificate of A behind it is a contradiction,
-     `STALE`: then A's journal was in an older state at the first recovery, and an answered
-     write is at stake. A cut that ends before that serial waits: a disk is older than then.
-     The record of the place is no copy and stands for no disk: without O's disk and without a
-     copy of its frames the later recovery waits, as above. Not covered: evidence in which
-     every disk that knows of a write is in an older state and nothing was kept yet, which
-     reads like the closure at an earlier moment.
+     over other disks never say otherwise, and two successors in turn never begin from other
+     histories. So each recovery, before its successor serves, keeps for every other origin,
+     under the name of its memory holder (`Recovered.Volatile`): if a write of that origin was
+     decided from its journal with no certificate of A, a copy of what that journal has of the
+     authority; and a record of the serial at which its cut of the authority ends
+     (`Equivalent.EndsAt`). The first such place stands and is handed on. It binds every slot
+     (P1 of the review of O1 to O3):
+     - a cut that ends before it waits: a disk is older than then;
+     - a cut that goes on behind it, with a session, a transaction, a write of A's own or any
+       other chosen slot, is a contradiction, `STALE`: the first successor began without it;
+     - a certificate of A for any slot behind it is the same contradiction, and it answers by
+       this name before any other check (N1);
+     - a choice for an ordinary write of another origin behind it decides nothing: the grant
+       counts as one without a choice, as it was for the first recovery.
+
+     The record of the place is no copy and stands for no disk, in the recovery and in the
+     node's reading of a sealed disk (`origintxn.Copied`, M1): without O's disk and without a
+     copy of its frames the later recovery waits, as above. What is kept is written with every
+     copy before every place, each durable before the next, or all as one (W1): a place
+     without the copy that the recovery decided from would make a later one wait for ever,
+     though nothing shows that the successor ever served.
+   - *Open, a condition of the key (E1):* if every disk that knows of a write comes back in an
+     older state, and nothing was kept yet, the evidence reads like the closure at an earlier
+     moment. The recovery goes on, and a write that a client was told is done is lost, with no
+     error. No rule over the disks alone can see this: the disks agree with each other. It
+     needs a word from outside the disks, the highest slot in the control root for one, or the
+     owner's word that the loss is accepted, and a rule for operators about disks that were
+     restored. Nothing turns the reading on for a daemon before this is decided.
 3. **The successor's view.** `Recovered.Effects` already puts transactions and A's own writes into
    the one order of the closure, and the successor applies them over the first baseline. The
    writes of the other origins join that list by their place, with nothing else changed. The table
@@ -156,7 +170,8 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      `STALE`, because A's disk names it further than it reads. Until 5b every ordinary write
      of another origin behind any open transaction is refused, which is stricter than V1.
      With the reading on, every recovery keeps something, so 5b must hand a way to keep
-     (`TransactionRecovery.Retain`) to every caller that sets it.
+     (`TransactionRecovery.Retain`) to every caller that sets it, and it keeps in the order
+     of item 2.
    - *5b, the successor's view:* item 3 in `fsservice.RecoverTransactions` and the node's
      `recoverRuns`: the effects, the answers table, the images compared bit by bit with what the
      old A showed, and the history of V1. Item 4 as far as it needs no checkpoint (B1): the

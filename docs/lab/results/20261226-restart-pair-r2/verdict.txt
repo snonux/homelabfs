@@ -1,0 +1,11 @@
+| Step | Verdict | Measured |
+|---|---|---|
+| M1 | PASS | after 5 s: 1.6, 1.6, 1.6 s; after 30 s: 0.7, 0.7, 0.7 s; after 120 s: 0.9, 0.8, 0.8 s; after 300 s: 0.6, 0.7, 1.4 s; pulse 82 records, slowest 300.9 s, close 0.0 s; load laptop 1.9 to 0.2, freebsd 0.1 to 0.1, rocky 0.0 to 0.8; stolen from rocky 0.0 s; both VMs waited for a CPU of the laptop 0.2 s |
+| M2 | PASS | gap 0.3 s; sync 243 records, slowest 3.0 s, close 0.0 s; plain 408 records, slowest 0.0 s, close 0.3 s; load laptop 0.2 to 0.2, freebsd 0.1 to 0.1, rocky 0.8 to 0.6; stolen from rocky 0.0 s; both VMs waited for a CPU of the laptop 0.0 s |
+| M3 | PASS | gap 2.6 s; names 427 records, slowest 3.1 s; load laptop 0.2 to 0.7, freebsd 0.1 to 0.1, rocky 0.6 to 0.4; stolen from rocky 0.0 s; both VMs waited for a CPU of the laptop 0.0 s |
+| M4 | PASS | 21 umounts, slowest 0.0 s; longest gap 5.3 s; load laptop 0.7 to 1.4, freebsd 0.1 to 0.7, rocky 0.4 to 0.0; stolen from rocky 0.1 s; both VMs waited for a CPU of the laptop 9.3 s |
+| M4a | PASS | EIO after 0.1 s; load laptop 1.4 to 1.2, freebsd 0.7 to 0.6, rocky 0.0 to 0.0; stolen from rocky 0.0 s; both VMs waited for a CPU of the laptop 0.0 s |
+| M5 | PASS | gap 6.1 s; IO 0.1 s after the second kill; EIO after 0.1 s; load laptop 1.2 to 1.5, freebsd 0.6 to 0.6, rocky 0.0 to 0.0; stolen from rocky 0.0 s; both VMs waited for a CPU of the laptop 0.3 s |
+| M6 | PASS | gap 69 s; gap 68 s; sync 1468 records, slowest 0.0 s, close 0.0 s; pulse 16 records, slowest 69.2 s, close 0.0 s; sync2 1450 records, slowest 0.1 s, close 0.0 s; flood 620 records, slowest 17.1 s, close 0.1 s; load laptop 1.5 to 0.9, freebsd 0.6 to 0.3, rocky 0.0 to 0.4; stolen from rocky 0.0 s; both VMs waited for a CPU of the laptop 0.2 s |
+| M7 | INCONCLUSIVE | nobody answered for 150 s; pulse 8 records, slowest 150.4 s, close 0.0 s; load laptop 0.9 to 0.5, freebsd 0.3 to 0.1, rocky 0.4 to 0.7; stolen from rocky 0.0 s; both VMs waited for a CPU of the laptop 0.0 s |
+| M8 | PASS | nobody answered for 150 s; Rocky booted again 150 s after it was asked to, after the gap; load laptop 0.5 to 0.6, freebsd 0.1 to 0.1, rocky 0.7 to 0.2; stolen from rocky 0.0 s; both VMs waited for a CPU of the laptop 9.8 s |

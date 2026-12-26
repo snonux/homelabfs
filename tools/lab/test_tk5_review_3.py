@@ -332,7 +332,7 @@ class Holds(Rig):
     def test_d5_as_sent_on_recorders(self):
         self.recorded([])
         ran = (self.t / 'ran').read_text().splitlines()
-        for must in ('vm list', 'zfs list -H -o name,guid -t filesystem,volume', 'sockstat -46l', 'pfctl -sr', 'jls name', 'nmcli -t -f NAME,UUID connection show',
+        for must in ('vm list', 'zfs list -H -o name,guid -t filesystem,volume', 'sockstat -46l', 'pfctl -sr', 'jls name', 'nmcli -t -f NAME,UUID,TYPE,FILENAME connection show',
                      'systemctl list-unit-files --no-legend --no-pager', 'kldstat -q -m if_epair'):
             self.assertIn(must, ran + ['kldstat -q -m if_epair'])
         reads = re.compile(r1.READS_ONLY.pattern + (

@@ -126,9 +126,7 @@ func (c *lineage) has(s record.OriginStream) bool {
 // copied reports whether the memory holder of node sealed a copy for c. A record of a place
 // (Equivalent.EndsAt) is none.
 func (c *lineage) copied(in RecoverInput, node record.UUID) bool {
-	return slices.ContainsFunc(in.Equivalents, func(e Equivalent) bool {
-		return e.Missing == node && e.Authority == c.hash && e.EndsAt == nil
-	})
+	return Copied(in.Equivalents, c.hash, node)
 }
 
 // unledgered reports whether the ledger is missing and not all copies are there instead.
@@ -234,4 +232,13 @@ func closeOrigins(in *selection.Input, last map[record.Launch]uint64, gone map[r
 		in.Origins, in.Excluded = append(in.Origins, l), append(in.Excluded, l)
 		in.Equivalents = append(in.Equivalents, selection.Equivalent{Missing: l, IssuedThrough: in.Frontier.Through, Proof: selection.FrontierSurvey})
 	}
+}
+
+// Copied reports whether kept has a copy for node under authority. A record of a place
+// (Equivalent.EndsAt) is none: it stands for no disk and no journal. Every spot that asks
+// "did a copy come in" asks here (M1 of the review of O1 to O3).
+func Copied(kept []Equivalent, authority record.Hash, node record.UUID) bool {
+	return slices.ContainsFunc(kept, func(e Equivalent) bool {
+		return e.Authority == authority && e.Missing == node && e.EndsAt == nil
+	})
 }

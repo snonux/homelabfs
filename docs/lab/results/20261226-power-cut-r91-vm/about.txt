@@ -1,0 +1,12 @@
+Task rc5, condition 2 of the review of window r6: twelve power cuts in a local FreeBSD VM with the program that the
+canary of 26 December runs (commit a80ac077, homelabfs.freebsd as in plan.sha256sums; the key trim is on in this test only).
+NOT the lab: it says nothing about f3, bhyve or its disk.
+
+  r90  12 rounds, no FAIL. trimmed-start INCONCLUSIVE: no start stood at storage.payload-written (rounds 4 and 9: the redo
+       wrote no file data; round 12 does not count: its control without fsync lost nothing). So a new run, as
+       docs/lab/Power-cut-trim-window.md says for want of samples.
+  r91  12 rounds, all count. PASS for every case of a run of `cuts`; 12 of 12 daemon volumes went on from their kept store.
+  both verdict-with-r90.txt: 23 rounds count, PASS for the same cases, no FAIL.
+
+"flush" and "full" are INCONCLUSIVE in each: they belong to other cases that were not run here (judge ends with 4).
+Command: tools/lab/power-cut-vm.sh --trimmed --daemon --last 12 cuts. The files run and vm.log were left out.

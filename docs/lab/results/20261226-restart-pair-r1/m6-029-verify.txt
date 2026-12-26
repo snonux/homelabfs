@@ -1,0 +1,11 @@
+READ run restart-pair-20261226-r1
+READ at 1798258262.823
+READ errors 0
+READ holes 0
+READ first 1798258069.610
+READ last 1798258152.938
+READ records 15
+READ bytes 61440
+READ wrong 0
+READ missing 0
+RESULT OK verify m6-pulse a

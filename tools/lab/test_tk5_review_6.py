@@ -19,7 +19,7 @@ import unittest
 import test_canary_steps as cs
 import test_canary_watch as tw
 import test_canary_watchsteps as ws
-from test_canary_review_seam import DEADMAN, Seam, open_finding
+from test_canary_review_seam import DEADMAN, Seam, in_call, open_finding
 from test_canary_watchsteps import RUN, VOL, W
 
 HUP = 1 << (signal.SIGHUP - 1)
@@ -61,8 +61,7 @@ class Real(Seam):
     def quiet_ps(self, asks, action):
         """The first `ps` of the driver's own call ACTION whose arguments have ASKS gives no answer."""
         real = (self.t / 'realbin/ps').read_text()
-        quiet = ('#!/bin/sh\ncase " $* " in *"%s"*) case "$(tr "\\0" " " </proc/$PPID/cmdline)" in *"-s -- %s "*) ! mkdir "%s/one" 2>/dev/null || exit 1 ;; esac ;; esac\n'
-                 % (asks, action, self.t))
+        quiet = '#!/bin/sh\ncase " $* " in *"%s"*)\n%s;; esac\n' % (asks, in_call(action, '! mkdir "%s/one" 2>/dev/null || exit 1' % self.t))
         (self.t / 'realbin/ps').write_text(real.replace('#!/bin/sh\n', quiet, 1))
 
     def answer_lost(self):

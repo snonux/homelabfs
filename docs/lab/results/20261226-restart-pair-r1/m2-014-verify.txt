@@ -1,0 +1,11 @@
+READ run restart-pair-20261226-r1
+READ at 1798257583.787
+READ errors 0
+READ holes 0
+READ first 1798257565.260
+READ last 1798257582.678
+READ records 268
+READ bytes 1097728
+READ wrong 0
+READ missing 0
+RESULT OK verify m2-sync a

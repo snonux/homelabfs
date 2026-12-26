@@ -1,0 +1,21 @@
+READ run restart-pair-20261226-r1
+READ at 1798258469.776
+READ boot 1798255727
+READ settled 1798258616.587
+READ daemons 0
+KILLED {  "format_version": 1,  "verdict": "refused",  "reason": "it was never ready",  "spent": true,  "time": "2026-12-26T04:16:56.488234161Z",  "pid": 65456,  "status": "signal killed"}
+READ spent 1
+STATE {"supervisor":"ending","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","reason":"the daemon exited: signal: killed; looking whether it can be started again"}
+STATE {"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","reason":"the only automatic restart: the daemon exited: signal: killed"}
+STATE {"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","pid":65456}
+STATE {"supervisor":"ending","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","pid":65456,"reason":"the restarted daemon did not serve within 2m0s of the kill (ready: false)"}
+STATE {"supervisor":"refusing","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","reason":"the restarted daemon did not serve within 2m0s of the kill (ready: false); the daemon exited: signal: killed; not restarting the daemon by itself: it was never ready"}
+LOG {"time":"2026-12-26T04:14:26.4849875Z","level":"WARN","msg":"restarting the daemon by itself, once: it was killed from outside, and nothing speaks against it. Find out who killed it (out of memory: dmesg or journalctl -k on Linux, /var/log/messages on FreeBSD), then send SIGHUP: until then no other kill is followed by a restart","pid":64998}
+LOG {"time":"2026-12-26T04:15:26.503164702Z","level":"ERROR","msg":"nothing may answer the export: the daemon is starting or ending","pid":65456,"ending":false,"reason":""}
+LOG {"time":"2026-12-26T04:16:26.494214578Z","level":"ERROR","msg":"nothing may answer the export: the daemon is starting or ending","pid":65456,"ending":true,"reason":"the restarted daemon did not serve within 2m0s of the kill (ready: false)"}
+LOG {"time":"2026-12-26T04:16:56.48758567Z","level":"ERROR","msg":"the daemon does not end","pid":65456,"signal":"killed"}
+LOG {"time":"2026-12-26T04:16:56.488261904Z","level":"WARN","msg":"not restarting the daemon by itself","because":"it was never ready"}
+LOG {"time":"2026-12-26T04:16:56.48842387Z","level":"WARN","msg":"NFS refuse-all front end ready: no volume opened, every volume call answers NFS3ERR_IO","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-1"}
+LOG {"time":"2026-12-26T04:16:56.48854857Z","level":"ERROR","msg":"the export is not served: every volume call answers NFS3ERR_IO until an operator repairs the cause and sends SIGHUP","reason":"the restarted daemon did not serve within 2m0s of the kill (ready: false); the daemon exited: signal: killed; not restarting the daemon by itself: it was never ready"}
+LOG {"time":"2026-12-26T04:16:56.504934102Z","level":"INFO","msg":"the host API answers Status, Unpublish and Unstage while the export refuses"}
+RESULT OK m8-009-expire

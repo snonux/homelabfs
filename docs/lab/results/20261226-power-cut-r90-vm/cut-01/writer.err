@@ -1,0 +1,7 @@
+2026/12/26 06:10:01 fsservice: start: reuse reused=false refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/26 06:10:01 fsservice: start: reuse reused=false refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/26 06:10:01 fsservice: start: reuse reused=false refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/26 06:10:01 fsservice: start: history used: Apply.MaxFrames 2, journal bytes 797, Storage.Limits.Operations 0, Segment.Recovery.Limits.Segments 1
+2026/12/26 06:10:19 fsservice: start: reuse reused=false refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/26 06:10:21 fsservice: start: history used: Apply.MaxFrames 2704, journal bytes 2298385, Storage.Limits.Operations 53, Segment.Recovery.Limits.Segments 22
+Connection to 127.0.0.1 closed by remote host.

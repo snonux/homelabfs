@@ -1,0 +1,13 @@
+READ run restart-pair-20261226-r2
+READ at 1798258830.811
+READ boot 1798255727
+READ failmode_in_jail wait
+=== RUN   TestGuestVMLab
+LAB {"role":"prepare-restart","uid":0}
+--- PASS: TestGuestVMLab (0.06s)
+PASS
+=== RUN   TestGuestVMLab
+LAB {"role":"prepare-restart","uid":0}
+--- PASS: TestGuestVMLab (0.04s)
+PASS
+RESULT OK begin

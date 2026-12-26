@@ -9,7 +9,8 @@
 3. all tests of the changed packages with -short, except the packages in SLOW,
    which alone would take longer than the whole quick set;
 4. FIXED: a write, restart, read back and a few crash points over the real daemon,
-   a formation of three daemons that run, and the rule that no other command links the CSI driver.
+   a formation of three daemons that run, and three rules: no other command links the CSI driver,
+   and every script that can start a VM or names a unix socket is in the list of its test.
 
 Tests that skip themselves are counted, and the quick set always ends with how
 many were skipped and why, the most frequent reason first (hl5: 358 tests that
@@ -47,6 +48,11 @@ FIXED = [
     ("internal/powercut", ["TestKillKeepsEveryAcknowledgement"]),
     # A rule about what every command links: a change anywhere can break it, as on 2026-12-24.
     ("internal/csidriver", ["TestNoCommandLinksTheDriver"]),
+    # Rules about every file, scripts too: what can start a VM, and what names a unix socket, must
+    # be in a list. Both forgotten on 2026-12-26, since no Go package had changed; only the full
+    # suite said so. 3 s and 1 s.
+    ("internal/fencebroker/launchguard", ["TestEveryLaunchPathIsKnown"]),
+    ("internal/sockpath", ["TestEverySocketSiteIsKnown"]),
 ]
 # golangci-lint 2.15.0 brings errcheck 1.30, the first that names a dropped error of a channel
 # receive ("<-ch" and "case <-ch:" of a chan error). On 2026-12-25 sessions with 2.14.0 said

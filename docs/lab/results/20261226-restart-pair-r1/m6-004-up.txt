@@ -1,0 +1,20 @@
+READ run restart-pair-20261226-r1
+READ at 1798258068.920
+READ boot 1798255727
+READ supervisor 51243
+READ old_pid 51251
+=== RUN   TestGuestVMLab
+{"state":"created","worker":"","stage":0,"highest":0,"unproven":0}
+LAB {"role":"claim","uid":0}
+--- PASS: TestGuestVMLab (0.01s)
+PASS
+READ daemons 1
+KILLED none
+READ spent 0
+STATE {"supervisor":"starting","listen":"ADDR-1:32149","client":"ADDR-2","volume_id":"UUID-17"}
+STATE {"supervisor":"starting","listen":"ADDR-1:32149","client":"ADDR-2","volume_id":"UUID-17","pid":51251}
+STATE {"supervisor":"serving","listen":"ADDR-1:32149","client":"ADDR-2","volume_id":"UUID-17","pid":51251}
+LOG 2026/12/26 04:07:49 fsservice: start: disk reserve 5267456 bytes, 5925256704 are free, 5919989248 are left to grow
+LOG {"time":"2026-12-26T04:07:49.010370774Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32149","client":"ADDR-2","volume":"UUID-17","view":"canary","read_only":false,"csi_listen":"ADDR-1:32151","last_stop":"killed","guest_vm":""}
+LOG {"time":"2026-12-26T04:07:49.01055891Z","level":"INFO","msg":"the daemon serves the export under supervision","pid":51251}
+RESULT OK m6-004-up

@@ -66,12 +66,10 @@ port_free() { %s; }
             with self.subTest(first=first, second=second):
                 self.assertEqual(self.ask(first, second), want)
 
-    @gap
     def test_a_living_process_whose_arguments_cannot_be_read(self):
         """A1: `[homelabfs]` says that the PID lives and that its command line was not read."""
         self.assertEqual(self.ask('[homelabfs]\n', 'ME sh\n777 [homelabfs]\n'), 'unknown')
 
-    @gap
     def test_a_ps_that_was_cut_off(self):
         """A1: the shell's own row came, and then ps ended with an error: that is no whole answer."""
         self.assertEqual(self.ask('', 'ME sh\n', rc=1), 'unknown')
@@ -124,7 +122,6 @@ esac
         """At the NTH question of `alive` ps cannot read the daemon's arguments, once."""
         (self.r.fake / 'nth').write_text('%d\n' % nth)
 
-    @gap
     def test_the_dead_man_and_one_answer_without_arguments(self):
         """A1: the tick's own question said `lives`; signal_daemon's says "gone": refused, taken for a daemon that hangs: SIGQUIT."""
         self.beat()
@@ -140,7 +137,6 @@ esac
         self.assertFalse((self.r.fake / 'nth').exists(), 'ps was not asked')
         self.assertNotIn('QUIT', self.log(), self.said())
 
-    @gap
     def test_a_stop_and_one_answer_without_arguments(self):
         """A1: "no live lifetime", the port is in use, rc 1, and then `dead` asks again: only if that one is unread too, the dead-man goes home."""
         self.beat()
@@ -150,7 +146,6 @@ esac
         time.sleep(1)
         self.assertFalse(tw.alive(self.daemon) and (self.vol / 'deadman.stop').exists(), p.stdout + p.stderr)
 
-    @gap
     def test_a_stop_then_refuse_all_and_one_answer_without_arguments(self):
         """A1: one such answer; the port is seen to be in use, and refuse-all is launched all the same: `current` leaves the living daemon."""
         self.beat()
@@ -159,7 +154,6 @@ esac
         p = self.call('stop', '--pin', 'held', '--then-refuse-all')
         self.assertFalse(tw.alive(self.daemon) and (self.vol / 'current').read_text() != '1\n', p.stdout + p.stderr)
 
-    @gap
     def test_a_ps_that_hangs(self):
         """A2: no ps of the two guards has a limit. Both wait for it, holding the lock; nothing is said and nobody ends the volume."""
         self.started()
@@ -172,7 +166,6 @@ esac
         self.assertTrue(log.read_text() != before or self.said(), 'nobody said a word in %d s; the heartbeat is %d s old' % (
             tw.DEADMAN + 6, time.time() - int((self.vol / 'heartbeat').read_text())))
 
-    @gap
     def test_the_last_guard_outlives_a_log_that_takes_no_line(self):
         """A3: a word of the dead-man that cannot be written ends it (set -e), before the signal."""
         (self.rundir / 'watchdog.log').unlink(missing_ok=True)
@@ -181,7 +174,6 @@ esac
         self.beat()
         self.assertIsNotNone(self.failed_within(tw.DEADMAN + 4), 'no signal; the dead-man %s' % ('lives' if tw.alive(dead_man) else 'has died'))
 
-    @gap
     def test_a_refuse_all_whose_supervisor_starts_it_again(self):
         """A4: daemon -r starts the server again a second after it died. A look between the two finds it gone and launches a second one."""
         self.assertEqual(self.call('stop', '--pin', 'held', '--then-refuse-all').returncode, 0)
@@ -241,7 +233,6 @@ class Look(_Base):
         print('ALIVE unknown (no reading)\\nRSS -' if n > 0 else 'ALIVE yes PID 419910\\nRSS 20000')''' % (str(count), str(count))))
         count.write_text(str(times))
 
-    @gap
     def test_one_silence_is_read_again(self):
         self.watched()
         self.unread(1)

@@ -1,0 +1,11 @@
+READ run restart-pair-20261226-r2
+READ at 1798261330.119
+READ boot 1798255727
+READ supervisor 28728
+READ old_pid 39297
+READ daemons 0
+STATE {"supervisor":"ending","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","pid":39297,"reason":"stop"}
+LOG {"time":"2026-12-26T05:02:10.136209453Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+LOG {"time":"2026-12-26T05:02:10.13624566Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+LOG {"time":"2026-12-26T05:02:10.149758985Z","level":"INFO","msg":"export supervisor stopped; no stage is recorded and nothing answers now"}
+RESULT OK m8-016-down

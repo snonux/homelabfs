@@ -9,14 +9,17 @@ they call is played: zfs, jail, ps, daemon and so on, and the supervisor with it
 process, dataset, mount or port is real, and root is not needed. T/world.json is all that the
 played machine knows.
 
-Time is played too. Only sleep moves the clock, and always to the next thing that happens, so
-no result depends on how fast this machine is. Rocky and the laptop have that same clock. The commands that the script calls most only print
+Time is played too. Only sleep moves the clock, and never past the next thing that happens, so
+no result depends on how fast this machine is. Rocky and the laptop have that same clock. In the step
+"writes" both VMs run at once: each command changes the world under a lock, FreeBSD's sleep waits until Rocky has
+written enough, and Rocky then writes once for each step of the clock. The commands that the script calls most only print
 a file of T/now, which the world writes each time it is saved. PIDs are over 99999, as on machines that are long up.
 
 world["fault"] is what goes wrong; see FAULTS. The states, log lines and nfs-status have the
 form that the real programs gave on 2026-12-25 (Linux, tmpfs). What only the real FreeBSD
 can show is in docs/lab/Old-workspaces-pair.md, "What only the run can show".
 """
+import fcntl
 import hashlib
 import json
 import os
@@ -42,17 +45,44 @@ FAULTS = {
     'never-full': 'the volume never gets full',
     'serves-under-snapshot': 'the second start under the snapshot serves',
     'late-look': 'the VM stalls while the daemon of clean-2 starts: the script sees the launch late',
+    'no-return': 'the space of what clean-2 removed does not come back before the next step',
+    'slow-second-kill': 'the start after two kills takes longer than the limit: measured, no FAIL',
+    'minute-second-kill': 'the start after two kills takes more than a minute, and the supervisor says so',
+    'cut-removal': 'after two kills the removal is cut by its time, gives room all the same, and ends beside the daemon',
+    'late-space': 'the space of the older evidence comes too late, so the start after two kills is refused, and the next one serves',
+    'lost-write': 'a write that was acknowledged before the kill under writes is gone',
+    'stray-write': 'after the kill under writes there is a file with a name like those of the writes, which none of them made',
+    'writes-stop':'Rocky writes nothing any more, long before the kill',
     'marker-refused': 'the daemon of clean-3 warns that its marker could not be written',
 }
 RESERVE, QUOTA, CAPACITY = 115355231, 268435456, 14 << 20
 VOLUME = 'a60f48c1-eb22-4461-a0b9-b2b9865c29e6'
 WHO = {'listen': '10.99.0.1:32049', 'client': '10.99.0.2', 'volume_id': VOLUME}
-# What the script on Rocky sees instead of a full volume. ENOSPC comes at the volume's CAPACITY.
-ROCKY = '''import errno, os, time
-time.time = lambda: float(open(%r).read()) + %d
+FIRST = 150  # writes of Rocky before the clock goes on
+# What the script on Rocky sees instead of a full volume. ENOSPC comes at the volume's CAPACITY, EIO once nothing serves.
+ROCKY = '''import errno, glob, json, os, time
+_real, _slept, _world, _alone = time.sleep, [0], %r, [0]
+def _said(text): return any(text in open(p).read() for p in glob.glob(_world + '/freebsd/var/tmp/*/evidence/writes.txt'))
+def _over():
+    """FreeBSD's step has ended without a kill, or a test says that it is lost: nothing moves the clock then but a sleep of Rocky's."""
+    return os.path.exists(_world + '/lost-step') or _said('\\nRESULT ')
+def _stopped():
+    """The writes that stop (a fault) do so once FreeBSD has seen some: a fast machine has made the first ones before FreeBSD looks."""
+    return %r and _said('\\nREAD writes_seen ')
+def _tick(): return open(_world + '/now/clock').read()
+def _serving(): return json.load(open(_world + '/world.json'))['serving']
+def _sleep(_):
+    _slept[0] += 1
+    was = _tick()
+    if _over(): _alone[0] += 100
+    while _slept[0] > %d and (_stopped() or _tick() == was) and _serving() and not _over():
+        _real(0.005)
+time.played = _sleep  # not time.sleep itself, with which subprocess waits
+time.time = lambda: float(open(%r).read()) + %d + _alone[0]
 _write, _left = os.write, [%d - sum(e.stat().st_size for e in os.scandir(%r))]
 def _full(fd, data):
     if %r in os.readlink('/proc/self/fd/%%d' %% fd):
+        if not _serving(): raise OSError(errno.EIO, 'played')
         if len(data) > _left[0]: raise OSError(errno.ENOSPC, 'played')
         _left[0] -= len(data)
     return _write(fd, data)
@@ -67,15 +97,43 @@ class World:
         self.dir = next(iter(sorted((self.t / 'freebsd/var/tmp').glob('hfs-*'))), None)
 
     def save(self):
-        (self.t / 'world.json').write_text(json.dumps(self.w))
-        full, clock = any((self.t / 'volume').iterdir()), int(self.w['clock'])
+        whole(self.t / 'world.json', json.dumps(self.w))
+        clock = int(self.w['clock'])
         ticks = 100 * (clock - 1797000000)
-        now = {'clock': clock, 'available': RESERVE + 287137 if full else QUOTA, 'used': 150 << 20, 'quota': QUOTA,
-               'usedbysnapshots': (70 << 20) * bool(self.w['snapshot']), 'jid': 7 if self.w['jail'] else '', 'dataset': self.w['dataset'],
+        now = {'clock': clock, 'available': self.available(), 'used': (150 << 20) + (self.writes() << 16), 'quota': QUOTA + self.w['more'],
+               'usedbysnapshots': self.w['held'], 'jid': 7 if self.w['jail'] else '', 'dataset': self.w['dataset'],
                'kern.vm_guest': self.w['vm_guest'], 'kern.boottime': '{ sec = 1767000000, usec = 5 } Thu Dec 25 09:20:00 2026',
-               'hw.ncpu': 2, 'kern.cp_time': '%d 0 %d 0 %d' % (ticks, ticks // 10, ticks // 2)}
+               'hw.ncpu': 2, 'vm.loadavg': '{ 0.51 0.60 0.70 }', 'kern.cp_time': '%d 0 %d 0 %d' % (ticks, ticks // 10, ticks // 2)}
         for name, value in now.items():
-            (self.t / 'now' / name).write_text('%s\n' % value)
+            whole(self.t / 'now' / name, '%s\n' % value)
+
+    def writes(self):
+        """How many writes Rocky has had acknowledged beside the volume's first files."""
+        kept = self.t / 'rocky/var/tmp' / (self.dir.name if self.dir else '') / 'written.txt'
+        return len(kept.read_text().splitlines()) if kept.is_file() else 0
+
+    # --- the space ---------------------------------------------------------------------------------
+
+    def size(self):
+        """What one workspace takes: five times the played files, so that a second one still fits and a third does not."""
+        return 5 * sum(f.stat().st_size for f in (self.t / 'volume').iterdir())
+
+    def available(self):
+        """With one workspace the dataset is as full as the volume lets it get. What was removed comes back late, or a snapshot holds it."""
+        size = self.size()
+        if not size:
+            return QUOTA
+        there = sum(p.is_dir() and not (p / 'REMOVING').exists() for p in self.spaces().iterdir())
+        return RESERVE + 287137 + self.w['more'] - (there - 1) * size - self.w['late'] - self.w['held']
+
+    def fill(self, ws):
+        """The volume's files in a workspace: when a start builds it, and when Rocky has written."""
+        for f in (self.t / 'volume').iterdir():
+            (ws / f.name).touch()
+            os.truncate(ws / f.name, 5 * f.stat().st_size)
+
+    def on_returns(self, size):
+        self.w['late'] -= size
 
     # --- the clock and what happens ------------------------------------------------------------
 
@@ -118,20 +176,53 @@ class World:
         return self.w['pids']
 
     def on_launch(self):
-        """Start n: 1 is begin, 2 to 4 the clean ones, 5 after the kill, 6 clean-4, 7 the snapshot, 8 held, 9 freed."""
+        """Start n: 1 is begin, 2 to 4 the clean ones, 5 after the kill, 6 clean-4, 7 the snapshot, 8 held, 9 freed, 10 and 11 the two kills, 12 after the writes, 13 clean-5."""
         self.w['starts'] += 1
+        self.w['removed'] = 0
         parent = 1 if self.fault('foreign-pid', 3) else self.w['supervisor']
         self.w['daemon'] = self.pid('/bin/homelabfs nfs-serve --config /lab/config.json --disposable-validation', parent)
         if not self.fault('late-look', 3):
             self.state('starting', pid=self.w['daemon'])
-        if self.w['starts'] == 8 and not self.fault('serves-under-snapshot'):
-            self.later(10, 'no_room')
-        elif self.fault('no-start', 3):
+        if self.fault('no-start', 3):
             self.later(2, 'refuse', 'the daemon exited: exit status 1')
         elif self.fault('late-look', 3):
             self.later(16, 'late')
         elif not self.fault('silent', 3):
-            self.later(16 if self.fault('slow-start', 3) else 5, 'serve')
+            self.room()
+
+    def room(self):
+        """What a start does without room: first the free workspaces go, or after 7 s the killed ones; it waits 10 s at most."""
+        if self.available() >= self.size() or self.fault('serves-under-snapshot', 8):
+            return self.later(16 if self.fault('slow-start', 3) else 5, 'serve')
+        others = [p for p in sorted(self.spaces().iterdir()) if p.is_dir() and p.name != self.w['own']]
+        free = others if self.w['last_stop'] == 'clean' else []
+        self.evict([p.name for p in free])
+        self.w['removed'] = len(free)
+        if free:
+            return self.later(3, 'roomy', [])
+        return self.later(7 if others else 10, 'roomy', [p.name for p in others])
+
+    def evict(self, names):
+        for name in names:
+            ws = self.spaces() / name
+            self.went(ws, 'STOPPED' if (ws / 'STOPPED').exists() else 'WORKSPACE', 6 if self.fault('late-space', 11) else 2)
+
+    def on_roomy(self, killed):
+        if killed and self.fault('cut-removal', 11):
+            ws = self.spaces() / killed[0]
+            (ws / 'WORKSPACE').rename(ws / 'REMOVING')
+            return self.later(3, 'roomy', [])
+        if killed:
+            self.evict(killed)
+            self.w['removed'] = len(killed)
+            return self.later(2, 'roomy', [])
+        if self.fault('minute-second-kill', 11):
+            self.later(52, 'reminder')
+            return self.later(64, 'serve')
+        return self.later(14 if self.fault('slow-second-kill', 11) else 4, 'serve') if self.available() >= self.size() else self.on_no_room()
+
+    def on_reminder(self):
+        self.slog('ERROR', 'nothing may answer the export: the daemon is starting or ending', pid=self.w['daemon'], ending=False, reason='')
 
     def on_late(self):
         self.state('starting', pid=self.w['daemon'])
@@ -154,14 +245,9 @@ class World:
         name = str(uuid.UUID(int=self.w['starts'] << 64 | 0x4000 << 64 | 0x8000 << 48))
         ws = self.spaces() / name
         (ws / 'progress').mkdir(parents=True)
-        for f in (self.t / 'volume').iterdir():
-            (ws / f.name).write_text('x')
+        self.fill(ws)
         (ws / 'WORKSPACE').write_text('x')
         self.w['own'] = name
-        if self.w['starts'] == 6:  # no room: the evidence, which may go now, goes before the start
-            for old in sorted(p for p in self.spaces().iterdir() if (p / 'WORKSPACE').exists() and p.name != name):
-                self.went(old, 'WORKSPACE')
-                self.w['removed'] = 1
         (self.spaces() / 'LAST').write_text(json.dumps({'workspace_id': name}, separators=(',', ':')))
         self.log('fsservice: start: disk reserve %d bytes, 37040128 are free, 0 are left to grow' % RESERVE)
         if self.fault('marker-refused', 4):
@@ -175,18 +261,30 @@ class World:
             self.slog('INFO', 'CSI stage readopted; the export serves', volume=VOLUME, stage=1)
         self.later(1, 'look')
 
-    def went(self, ws, marker):
+    def went(self, ws, marker, late=5):
         self.log('INFO removed a workspace of an earlier start volume=%s workspace=%s marker=%s files=%d bytes=%d' % (VOLUME, ws.name, marker, len(list(ws.iterdir())), 100))
         shutil.rmtree(ws)
+        if marker == 'REMOVING':
+            return
+        if self.w['snapshot']:
+            self.w['held'] += self.size()
+            return
+        self.w['late'] += self.size()
+        if not self.fault('no-return', 3):
+            self.later(late, 'returns', self.size())
 
     def on_look(self):
         """The rule of old workspaces, as far as this window needs it."""
         removed, kept = self.w['removed'], 0
         for ws in sorted(p for p in self.spaces().iterdir() if p.is_dir() and p.name != self.w['own']):
             stopped = (ws / 'STOPPED').exists()
+            newer = [p for p in self.spaces().iterdir() if ws.name < p.name != self.w['own'] and (p / 'WORKSPACE').exists()]
             if self.fault('keeps-old', 2):
                 kept += 1
-            elif stopped or self.w['last_stop'] == 'clean' or self.fault('drops-evidence'):
+            elif (ws / 'REMOVING').exists():
+                self.went(ws, 'REMOVING')
+                removed += 1
+            elif stopped or newer or self.w['last_stop'] == 'clean' or self.fault('drops-evidence'):
                 self.went(ws, 'STOPPED' if stopped else 'WORKSPACE')
                 removed += 1
             else:
@@ -213,6 +311,12 @@ class World:
         return self.dir / 'root/vol/volume/workspaces'
 
     def killed(self):
+        self.fill(self.spaces() / self.w['own'])
+        if self.fault('lost-write', 11):
+            with open(self.t / 'volume/wblocks', 'r+b') as f:
+                f.write(b'??')
+        if self.fault('stray-write', 11):
+            (self.t / 'volume/w00001').touch()
         self.w.update(last_stop='killed', removed=0)
         self.later(1, 'refuse', 'the daemon exited: signal: killed')
         first = sorted((self.t / 'volume').iterdir())[0]
@@ -225,6 +329,8 @@ class World:
         role = 'supervisor' if int(pid) == self.w['supervisor'] else 'daemon' if int(pid) == self.w['daemon'] else 'etcd'
         if pid not in self.w['procs']:
             return 1
+        if self.fault('no-return', 3):
+            self.w['late'] = 0
         if (role, sig) == ('supervisor', '-HUP'):
             if self.w['serving']:
                 self.slog('INFO', 'restarting the daemon')
@@ -263,10 +369,12 @@ def zfs(w, a):
         return int(a[4] != ds)
     elif a[0] == 'create' and 'quota=%d' % QUOTA in a:
         w.w['dataset'] = a[-1]
+    elif a[0] == 'set' and a[1].startswith('quota=') and a[2] == ds != '':
+        w.w['more'] = int(a[1][6:]) - QUOTA
     elif a[0] == 'snapshot' and a[1] == ds + '@pair':
         w.w['snapshot'] = a[1]
     elif a[0] == 'destroy' and a[1] == w.w['snapshot'] != '':
-        w.w['snapshot'] = ''
+        w.w.update(snapshot='', held=0)
     else:
         raise SystemExit('zfs %s' % a)
     return 0
@@ -381,6 +489,8 @@ def nfs_umount(w, a):
         return 32
     Path(a[-1]).unlink()
     Path(a[-1]).mkdir()
+    if w.w['serving']:
+        w.fill(w.spaces() / w.w['own'])
     (w.t / 'rocky/mountinfo').write_text('')
     return 0
 
@@ -397,11 +507,12 @@ def prefix(t, who, command):
         text = text.replace(b'\nP=\n', b'\nP=%s/freebsd\nkill() { play-kill "$@"; }\n' % t.encode(), 1)
     elif 'python3 -I -' in command:
         volume = t + '/volume'
-        room = 1 << 40 if World(t).fault('never-full') else CAPACITY
+        room = 1 << 40 if World(t).fault('never-full') else CAPACITY + World(t).w['more'] // 8
         text = text.replace(b"\nROOT = ''", b'\nROOT = %a' % (t + '/rocky')).replace(b"'/proc/self/mountinfo'", b'%a' % (t + '/rocky/mountinfo'))
+        text = text.replace(b'time.sleep(PAUSE_S', b'time.played(PAUSE_S')
         if World(t).fault('never-full'):
             text = text.replace(b'\nMOST = 4000', b'\nMOST = 70')
-        text = (ROCKY % (t + '/now/clock', World(t).w['rocky_ahead'], room, volume, volume)).encode() + text
+        text = (ROCKY % (t, World(t).fault('writes-stop'), FIRST, t + '/now/clock', World(t).w['rocky_ahead'], room, volume, volume)).encode() + text
     return subprocess.run(['/bin/sh', '-c', command], input=text, env=env, check=False).returncode
 
 
@@ -428,6 +539,23 @@ runpy.run_path(tool, run_name='__main__')
 '''
 
 
+def whole(path, text):
+    """A reader sees the old text or the new one."""
+    new = path.with_name(path.name + '.new')
+    new.write_text(text)
+    new.replace(path)
+
+
+def wait_for_rocky(t):
+    """In the step "writes" the clock stands still until Rocky has written, however slow this machine is."""
+    world = World(t)
+    if not (world.dir and (world.dir / 'evidence/writes.txt').exists() and world.w['serving']):
+        return
+    end = time.monotonic() + 60
+    while world.writes() < FIRST and time.monotonic() < end:
+        time.sleep(0.01)
+
+
 def program(path, *lines):
     path.write_text('#!/bin/sh\n' + '\n'.join(filter(None, lines)) + '\n')
     path.chmod(0o755)
@@ -437,9 +565,13 @@ def main(argv):
     t, kind, *rest = argv
     if kind != 'tool' and kind != 'rocky-tool':
         return prefix(t, kind, rest[0])
-    world = World(t)
-    status = (TOOLS if kind == 'tool' else ROCKY_TOOLS)[rest[0]](world, rest[1:])
-    world.save()
+    if rest[0] == 'sleep':
+        wait_for_rocky(t)
+    with open(t + '/lock', 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        world = World(t)
+        status = (TOOLS if kind == 'tool' else ROCKY_TOOLS)[rest[0]](world, rest[1:])
+        world.save()
     return status
 
 

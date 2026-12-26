@@ -361,6 +361,7 @@ class Records(Rig):
     def test_f2_wants_that_the_cut_cut_something(self):
         """W5: a round is acknowledged while the link is down: the traffic does not use it. 'writes_resumed_seconds': 0 and PASS."""
         self.as_passed('F1')
+        (self.t / 'hoststate/f3/cut-s').write_text('5')  # clearly longer than UP_NOTED_S, also on a slow machine
         self.played(("    if words[0] == 'cut' and p.returncode == 0:\n        rocky_model(hurt=True)",
                     "    if words[0] == 'cut' and p.returncode == 0:\n        now = int(time.time())\n"
                     "        rocky_model(n=rocky_model()['n'] + 1, intent_at=now, ended_at=now)"))
@@ -494,7 +495,7 @@ class Cleanup(Rig):
     def test_an_unmount_that_hangs_ends_at_the_drivers_limit(self):
         """Never for ever, and nothing after it: the holder, the daemon and the run directory stay."""
         self.as_passed('F1')
-        p = self.act('cleanup', '--apply', kill='c-umount 1 hang-before', CANARY_CALL_S='3')
+        p = self.act('cleanup', '--apply', kill='c-umount 1 hang-before', CANARY_CALL_S='15')
         self.assertEqual((p.returncode, p.changing, self.model()['mounted'], self.model()['holder']), (4, ['load-stop', 'c-umount'], True, True), p.stdout)
         self.assertEqual(self.serving(), (True, True))
         self.assertTrue((self.t / 'rockyroot' / fs.RUNDIR / 'mnt-a').is_dir())

@@ -1,0 +1,168 @@
+2026/12/26 03:35:06 fsservice: start: disk reserve 5267456 bytes, 6313059328 are free, 6307791872 are left to grow
+{"time":"2026-12-26T03:35:06.071827804Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-1","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"unknown","guest_vm":""}
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","generation":"UUID-2","logical_bytes":134217728,"fail_for_good":true,"drill_hold":false,"refuse_all":false,"csi_listen":"ADDR-1:32051","csi_dir":{"device":16916245733704510737,"inode":46},"tells_no_restart":true,"checked":"2e92704230c48230ffc182c58b6bf13d6a4ef689ca0937fc41d53fe8a4eb9e35"}
+{"no_restart":"told to end"}
+{"time":"2026-12-26T03:35:13.882642436Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-26T03:35:13.892974099Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+2026/12/26 03:35:18 fsservice: start: disk reserve 5712384 bytes, 6312901120 are free, 6307188736 are left to grow
+2026/12/26 03:35:18 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-2
+{"time":"2026-12-26T03:35:18.09189415Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-1","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"clean","guest_vm":""}
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","generation":"UUID-3","logical_bytes":134217728,"fail_for_good":true,"drill_hold":false,"refuse_all":false,"csi_listen":"ADDR-1:32051","csi_dir":{"device":16916245733704510737,"inode":46},"tells_no_restart":true,"checked":"2e92704230c48230ffc182c58b6bf13d6a4ef689ca0937fc41d53fe8a4eb9e35"}
+{"time":"2026-12-26T03:35:18.095427935Z","level":"INFO","msg":"CSI stage readopted; the export serves","volume":"UUID-1","view":"canary","stage":1,"epoch":1}
+{"no_restart":"told to end"}
+{"time":"2026-12-26T03:35:26.013713762Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-26T03:35:26.016067789Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+2026/12/26 03:35:31 fsservice: start: disk reserve 5758976 bytes, 6312760320 are free, 6307001344 are left to grow
+2026/12/26 03:35:31 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-2
+2026/12/26 03:35:31 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-3
+{"time":"2026-12-26T03:35:31.249685295Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-1","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"clean","guest_vm":""}
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","generation":"UUID-4","logical_bytes":134217728,"fail_for_good":true,"drill_hold":false,"refuse_all":false,"csi_listen":"ADDR-1:32051","csi_dir":{"device":16916245733704510737,"inode":46},"tells_no_restart":true,"checked":"2e92704230c48230ffc182c58b6bf13d6a4ef689ca0937fc41d53fe8a4eb9e35"}
+{"time":"2026-12-26T03:35:31.25491944Z","level":"INFO","msg":"CSI stage readopted; the export serves","volume":"UUID-1","view":"canary","stage":1,"epoch":1}
+{"no_restart":"told to end"}
+{"time":"2026-12-26T03:35:38.146993377Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-26T03:35:38.14985385Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+2026/12/26 03:35:43 fsservice: start: disk reserve 5805568 bytes, 6312592896 are free, 6306787328 are left to grow
+2026/12/26 03:35:43 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-2
+2026/12/26 03:35:43 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-3
+2026/12/26 03:35:43 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-4
+{"time":"2026-12-26T03:35:43.17621044Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-1","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"clean","guest_vm":""}
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","generation":"UUID-5","logical_bytes":134217728,"fail_for_good":true,"drill_hold":false,"refuse_all":false,"csi_listen":"ADDR-1:32051","csi_dir":{"device":16916245733704510737,"inode":46},"tells_no_restart":true,"checked":"2e92704230c48230ffc182c58b6bf13d6a4ef689ca0937fc41d53fe8a4eb9e35"}
+{"time":"2026-12-26T03:35:43.180426177Z","level":"INFO","msg":"CSI stage readopted; the export serves","volume":"UUID-1","view":"canary","stage":1,"epoch":1}
+{"no_restart":"told to end"}
+{"time":"2026-12-26T03:35:50.254102591Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-26T03:35:50.264246305Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+2026/12/26 03:36:20 fsservice: start: disk reserve 5852160 bytes, 6312288768 are free, 6306436608 are left to grow
+2026/12/26 03:36:20 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-2
+2026/12/26 03:36:20 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-3
+2026/12/26 03:36:20 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-4
+2026/12/26 03:36:20 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-5
+{"time":"2026-12-26T03:36:20.273722382Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-1","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"clean","guest_vm":""}
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","generation":"UUID-6","logical_bytes":134217728,"fail_for_good":true,"drill_hold":false,"refuse_all":false,"csi_listen":"ADDR-1:32051","csi_dir":{"device":16916245733704510737,"inode":46},"tells_no_restart":true,"checked":"2e92704230c48230ffc182c58b6bf13d6a4ef689ca0937fc41d53fe8a4eb9e35"}
+{"time":"2026-12-26T03:36:20.277086974Z","level":"INFO","msg":"CSI stage readopted; the export serves","volume":"UUID-1","view":"canary","stage":1,"epoch":1}
+{"no_restart":"told to end"}
+{"time":"2026-12-26T03:36:26.335044611Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-26T03:36:26.338036918Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+2026/12/26 03:36:56 fsservice: start: disk reserve 5898752 bytes, 6312104448 are free, 6306205696 are left to grow
+2026/12/26 03:36:56 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-2
+2026/12/26 03:36:56 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-3
+2026/12/26 03:36:56 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-4
+2026/12/26 03:36:56 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-5
+2026/12/26 03:36:56 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-6
+{"time":"2026-12-26T03:36:56.156242788Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-1","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"clean","guest_vm":""}
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","generation":"UUID-7","logical_bytes":134217728,"fail_for_good":true,"drill_hold":false,"refuse_all":false,"csi_listen":"ADDR-1:32051","csi_dir":{"device":16916245733704510737,"inode":46},"tells_no_restart":true,"checked":"2e92704230c48230ffc182c58b6bf13d6a4ef689ca0937fc41d53fe8a4eb9e35"}
+{"time":"2026-12-26T03:36:56.159453769Z","level":"INFO","msg":"CSI stage readopted; the export serves","volume":"UUID-1","view":"canary","stage":1,"epoch":1}
+{"no_restart":"told to end"}
+{"time":"2026-12-26T03:37:02.503152778Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-26T03:37:02.505937826Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+2026/12/26 03:37:32 fsservice: start: disk reserve 6073088 bytes, 6311777792 are free, 6305704704 are left to grow
+2026/12/26 03:37:32 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-2
+2026/12/26 03:37:32 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-3
+2026/12/26 03:37:32 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-4
+2026/12/26 03:37:32 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-5
+2026/12/26 03:37:32 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-6
+2026/12/26 03:37:32 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-7
+{"time":"2026-12-26T03:37:32.15913551Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-1","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"clean","guest_vm":""}
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","generation":"UUID-8","logical_bytes":134217728,"fail_for_good":true,"drill_hold":false,"refuse_all":false,"csi_listen":"ADDR-1:32051","csi_dir":{"device":16916245733704510737,"inode":46},"tells_no_restart":true,"checked":"2e92704230c48230ffc182c58b6bf13d6a4ef689ca0937fc41d53fe8a4eb9e35"}
+{"time":"2026-12-26T03:37:32.162641321Z","level":"INFO","msg":"CSI stage readopted; the export serves","volume":"UUID-1","view":"canary","stage":1,"epoch":1}
+{"no_restart":"told to end"}
+{"time":"2026-12-26T03:37:38.685591323Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-26T03:37:38.687949806Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+2026/12/26 03:39:38 fsservice: start: disk reserve 6095872 bytes, 6311447040 are free, 6305351168 are left to grow
+2026/12/26 03:39:38 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-2
+2026/12/26 03:39:38 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-3
+2026/12/26 03:39:38 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-4
+2026/12/26 03:39:38 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-5
+2026/12/26 03:39:38 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-6
+2026/12/26 03:39:38 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-7
+2026/12/26 03:39:38 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-8
+{"time":"2026-12-26T03:39:38.154921702Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-1","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"clean","guest_vm":""}
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","generation":"UUID-9","logical_bytes":134217728,"fail_for_good":true,"drill_hold":false,"refuse_all":false,"csi_listen":"ADDR-1:32051","csi_dir":{"device":16916245733704510737,"inode":46},"tells_no_restart":true,"checked":"2e92704230c48230ffc182c58b6bf13d6a4ef689ca0937fc41d53fe8a4eb9e35"}
+{"time":"2026-12-26T03:39:38.158441955Z","level":"INFO","msg":"CSI stage readopted; the export serves","volume":"UUID-1","view":"canary","stage":1,"epoch":1}
+{"no_restart":"told to end"}
+{"time":"2026-12-26T03:39:45.104910987Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-26T03:39:45.107114668Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+2026/12/26 03:41:45 fsservice: start: disk reserve 6118656 bytes, 6310986240 are free, 6304867584 are left to grow
+2026/12/26 03:41:45 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-2
+2026/12/26 03:41:45 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-3
+2026/12/26 03:41:45 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-4
+2026/12/26 03:41:45 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-5
+2026/12/26 03:41:45 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-6
+2026/12/26 03:41:45 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-7
+2026/12/26 03:41:45 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-8
+2026/12/26 03:41:45 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-9
+{"time":"2026-12-26T03:41:45.186979487Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-1","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"clean","guest_vm":""}
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","generation":"UUID-10","logical_bytes":134217728,"fail_for_good":true,"drill_hold":false,"refuse_all":false,"csi_listen":"ADDR-1:32051","csi_dir":{"device":16916245733704510737,"inode":46},"tells_no_restart":true,"checked":"2e92704230c48230ffc182c58b6bf13d6a4ef689ca0937fc41d53fe8a4eb9e35"}
+{"time":"2026-12-26T03:41:45.190039902Z","level":"INFO","msg":"CSI stage readopted; the export serves","volume":"UUID-1","view":"canary","stage":1,"epoch":1}
+{"no_restart":"told to end"}
+{"time":"2026-12-26T03:41:51.519149125Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-26T03:41:51.521847435Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+2026/12/26 03:43:51 fsservice: start: disk reserve 6141440 bytes, 6310648320 are free, 6304506880 are left to grow
+2026/12/26 03:43:51 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-2
+2026/12/26 03:43:51 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-3
+2026/12/26 03:43:51 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-4
+2026/12/26 03:43:51 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-5
+2026/12/26 03:43:51 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-6
+2026/12/26 03:43:51 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-7
+2026/12/26 03:43:51 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-8
+2026/12/26 03:43:51 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-9
+2026/12/26 03:43:51 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-10
+{"time":"2026-12-26T03:43:51.193848815Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-1","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"clean","guest_vm":""}
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","generation":"UUID-11","logical_bytes":134217728,"fail_for_good":true,"drill_hold":false,"refuse_all":false,"csi_listen":"ADDR-1:32051","csi_dir":{"device":16916245733704510737,"inode":46},"tells_no_restart":true,"checked":"2e92704230c48230ffc182c58b6bf13d6a4ef689ca0937fc41d53fe8a4eb9e35"}
+{"time":"2026-12-26T03:43:51.197120291Z","level":"INFO","msg":"CSI stage readopted; the export serves","volume":"UUID-1","view":"canary","stage":1,"epoch":1}
+{"no_restart":"told to end"}
+{"time":"2026-12-26T03:43:57.92952932Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-26T03:43:57.932084431Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+2026/12/26 03:48:58 fsservice: start: disk reserve 6164224 bytes, 6310305280 are free, 6304141056 are left to grow
+2026/12/26 03:48:58 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-2
+2026/12/26 03:48:58 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-3
+2026/12/26 03:48:58 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-4
+2026/12/26 03:48:58 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-5
+2026/12/26 03:48:58 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-6
+2026/12/26 03:48:58 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-7
+2026/12/26 03:48:58 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-8
+2026/12/26 03:48:58 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-9
+2026/12/26 03:48:58 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-10
+2026/12/26 03:48:58 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-11
+{"time":"2026-12-26T03:48:58.264161428Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-1","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"clean","guest_vm":""}
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","generation":"UUID-12","logical_bytes":134217728,"fail_for_good":true,"drill_hold":false,"refuse_all":false,"csi_listen":"ADDR-1:32051","csi_dir":{"device":16916245733704510737,"inode":46},"tells_no_restart":true,"checked":"2e92704230c48230ffc182c58b6bf13d6a4ef689ca0937fc41d53fe8a4eb9e35"}
+{"time":"2026-12-26T03:48:58.267709996Z","level":"INFO","msg":"CSI stage readopted; the export serves","volume":"UUID-1","view":"canary","stage":1,"epoch":1}
+{"no_restart":"told to end"}
+{"time":"2026-12-26T03:49:04.789395933Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-26T03:49:04.792528865Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+2026/12/26 03:54:04 fsservice: start: disk reserve 6334208 bytes, 6309818880 are free, 6303484672 are left to grow
+2026/12/26 03:54:04 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-2
+2026/12/26 03:54:04 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-3
+2026/12/26 03:54:04 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-4
+2026/12/26 03:54:04 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-5
+2026/12/26 03:54:04 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-6
+2026/12/26 03:54:04 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-7
+2026/12/26 03:54:04 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-8
+2026/12/26 03:54:04 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-9
+2026/12/26 03:54:04 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-10
+2026/12/26 03:54:04 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-11
+2026/12/26 03:54:04 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-12
+{"time":"2026-12-26T03:54:04.330564563Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-1","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"clean","guest_vm":""}
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","generation":"UUID-13","logical_bytes":134217728,"fail_for_good":true,"drill_hold":false,"refuse_all":false,"csi_listen":"ADDR-1:32051","csi_dir":{"device":16916245733704510737,"inode":46},"tells_no_restart":true,"checked":"2e92704230c48230ffc182c58b6bf13d6a4ef689ca0937fc41d53fe8a4eb9e35"}
+{"time":"2026-12-26T03:54:04.334403453Z","level":"INFO","msg":"CSI stage readopted; the export serves","volume":"UUID-1","view":"canary","stage":1,"epoch":1}
+{"no_restart":"told to end"}
+{"time":"2026-12-26T03:54:11.657752965Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-26T03:54:11.668217549Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+2026/12/26 03:59:11 fsservice: start: disk reserve 6356992 bytes, 6309190144 are free, 6302833152 are left to grow
+2026/12/26 03:59:11 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-2
+2026/12/26 03:59:11 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-3
+2026/12/26 03:59:11 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-4
+2026/12/26 03:59:11 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-5
+2026/12/26 03:59:11 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-6
+2026/12/26 03:59:11 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-7
+2026/12/26 03:59:11 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-8
+2026/12/26 03:59:11 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-9
+2026/12/26 03:59:11 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-10
+2026/12/26 03:59:11 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-11
+2026/12/26 03:59:11 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-12
+2026/12/26 03:59:11 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-13
+{"time":"2026-12-26T03:59:11.272675243Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-1","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"clean","guest_vm":""}
+{"profile":"homelabfs-cli-disposable-self-client-v1","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","generation":"UUID-14","logical_bytes":134217728,"fail_for_good":true,"drill_hold":false,"refuse_all":false,"csi_listen":"ADDR-1:32051","csi_dir":{"device":16916245733704510737,"inode":46},"tells_no_restart":true,"checked":"2e92704230c48230ffc182c58b6bf13d6a4ef689ca0937fc41d53fe8a4eb9e35"}
+{"time":"2026-12-26T03:59:11.27700173Z","level":"INFO","msg":"CSI stage readopted; the export serves","volume":"UUID-1","view":"canary","stage":1,"epoch":1}
+{"no_restart":"told to end"}
+{"time":"2026-12-26T03:59:23.495724331Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-26T03:59:23.49579675Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}

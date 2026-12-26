@@ -2,7 +2,7 @@
 # canary-watch-vm.sh (task vk5, CN7): what only a real FreeBSD can show about
 # canary-watch.sh. For a FreeBSD VM of one's own, never for f3: it refuses a
 # host with a bhyve guest or with the lab's jail. One call, as root or not:
-#     sh canary-watch-vm.sh [--step-clock] [--jail] [path/to/canary-watch.sh]
+#     sh canary-watch-vm.sh [--step-clock] [--jail] [--daemon path/to/homelabfs] [path/to/canary-watch.sh]
 # It asks the system's own ps, sysctl, swapinfo, timeout, date and daemon(8)
 # what the tests could only assume, then runs the watcher itself for half a
 # minute against a fake of nfs7-serve.sh, jexec and zfs, with looks of 1 s.
@@ -27,6 +27,15 @@
 # the same one outside the jail, with another start, or of another volume.
 # Then it removes the jail again, which ends that process.
 #
+# --daemon BINARY (D98: trial 2, review A4), given by hand and as root only: the
+# real daemon, a build of homelabfs for FreeBSD, serves a new volume in a jail
+# made as nfs7-jail.sh makes the lab's: its root is the run's directory, with
+# the link of the same name in it, and a network of its own (one address on its
+# own lo0; the host's network is not touched). It asks whether the program
+# refuses --textfile over that link, whether the smoke's own text (T_USE of
+# canary-loadsteps.sh, which lies beside this file) reads the history's use, and
+# whether the watcher's lines hold it. Then the jail and the daemon end.
+#
 # The last line is
 #     RESULT PASS n checks        or        RESULT FAIL k of n: names
 # Exit status: 0 PASS, 1 FAIL, 2 refused.
@@ -34,11 +43,16 @@
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-STEP=0 JAILED=0 VMJAIL=''
+STEP=0 JAILED=0 VMJAIL='' BINARY=''
 while :; do
 	case ${1-} in
 	--step-clock) STEP=7 ;;
 	--jail) JAILED=1 ;;
+	--daemon)
+		BINARY=${2-}
+		[ -f "$BINARY" ] || { echo "RESULT REFUSED --daemon wants a build of homelabfs for FreeBSD"; exit 2; }
+		shift
+		;;
 	*) break ;;
 	esac
 	shift
@@ -218,6 +232,52 @@ ask_jail() {
 	[ -z "$(ps -o pid= -p "$jp" 2>/dev/null)" ] && ! jls -j "canary-watch-vm-$$" >/dev/null 2>&1
 	check jail-removed $? "PID $jp or the jail is still there"
 }
+# real_daemon: a jail as the lab's with the real daemon in it, for the run of
+# the stage: its own network, and the link from the host's path to the root.
+real_daemon() {
+	VMJAIL=canary-watch-vm-$$
+	J=/var/tmp/hfs-nfs7-$RUN
+	NET=10.99.0 # any private net: it is on the jail's own lo0 only
+	rm "$B/bin/jexec" # the system's own from here on
+	sed "s|^JAIL=hfsnfs7\$|JAIL=$VMJAIL|" "$R/bin/canary-watch.sh" >"$B/w.sh" && grep -q "^JAIL=$VMJAIL\$" "$B/w.sh" && cp "$B/w.sh" "$R/bin/canary-watch.sh" || return 1
+	mkdir -p "$R/var/tmp" && ln -s ../.. "$R$J" && cp "$BINARY" "$R/bin/homelabfs" && chmod 755 "$R/bin/homelabfs" && chmod 700 "$R/$NAME" || return 1
+	jail -c name="$VMJAIL" path="$R" vnet persist && ifconfig -j "$VMJAIL" lo0 inet "$NET.1/32" up || return 1
+	node=$(jexec "$VMJAIL" "$J/bin/homelabfs" node-init --control "/$NAME/control" | sed -n 's/.*"node_id": *"\([^"]*\)".*/\1/p')
+	[ -n "$node" ] || return 1
+	(umask 077 && printf '{"format_version":1,"node_id":"%s","volume_id":"%s","control_dir":"/%s/control","volume_dir":"/%s/volume","mountpoint":"/%s/fuse-unused","nfs_listen":"%s.1:32049","nfs_client":"%s.2","nfs_logical_bytes":67108864,"metrics":true}\n' \
+		"$node" "$(uuidgen | tr 'A-F' 'a-f')" "$NAME" "$NAME" "$NAME" "$NET" "$NET" >"$R/$NAME/config.json")
+	jexec "$VMJAIL" "$J/bin/homelabfs" volume-init --config "$J/$NAME/config.json" --disposable-validation || return 1
+	jexec "$VMJAIL" "$J/bin/homelabfs" nfs-serve --config "$J/$NAME/config.json" --disposable-validation >"$B/served.out" 2>"$B/served.err" &
+	i=0
+	while ! grep -q '^{"profile"' "$B/served.out"; do
+		[ "$i" -lt 60 ] || return 1
+		i=$((i + 1))
+		sleep 1
+	done
+}
+# ask_daemon_use (--daemon, as root): the history's use, from the real daemon in
+# the real jail, as the smoke and the watcher read it.
+ask_daemon_use() {
+	stage "$D/real" canary-20261224-r4
+	check real-stage $? "a watcher's copy in $D/real"
+	real_daemon >"$B/daemon.out" 2>&1
+	check real-daemon-serves-in-a-jail-as-the-labs $? "$(cat "$B/daemon.out" "$B/served.err" 2>&1 | tail -n 5)"
+	out=$(jexec "$VMJAIL" "$J/bin/homelabfs" metrics --config "$J/$NAME/config.json" --textfile "$J/watcher/metrics" 2>&1)
+	[ $? != 0 ] && [ "${out#*path component is not a real directory: "$J"}" != "$out" ]
+	check real-metrics-refuses-the-link $? "'$out'"
+	sed -n "/^T_USE='/,/'\$/p" "$HERE/canary-loadsteps.sh" | sed "1s/^T_USE='//; \$s/'\$//; s/LIST/$VMJAIL/; s/RUN/$RUN/g; s|/canary/config|/$NAME/config|; s|\$PWD|/var/tmp|" >"$B/use.sh"
+	out=$(cd "$B/root/var/tmp" && /bin/sh "$B/use.sh" 2>&1)
+	printf '%s\n' "$out" | grep -Eq '^USE [0-9]+$' && [ "$(printf '%s\n' "$out" | tail -n 1)" = '== end' ] && [ ! -e "$R/use" ]
+	check real-use-as-the-smoke-reads-it $? "'$out'"
+	watch start --dataset zroot/vmtest --end $(($(date +%s) + 600)) --apply >"$B/start.out" 2>&1
+	sleep 8
+	[ "$(count "$W/minutes.jsonl")" -ge 2 ] && ! grep -Evq '"history_operations":[0-9]+,' "$W/minutes.jsonl" && ! grep -q 'use is not known' "$W/watcher.log"
+	check real-use-in-every-line-of-the-watcher $? "$(tail -n 1 "$W/minutes.jsonl" 2>&1); $(tail -n 3 "$W/watcher.log" 2>&1)"
+	unstage "$D/real"
+	unjail
+	! jls -j "canary-watch-vm-$$" >/dev/null 2>&1
+	check real-jail-removed $? "the jail is still there"
+}
 # unjail: the jail of this script, if it made one, with what runs in it.
 unjail() {
 	[ -n "$VMJAIL" ] || return 0
@@ -256,7 +316,7 @@ EOF
 	cat >"$B/bin/jexec" <<EOF
 #!/bin/sh
 for a; do last=\$a; done
-echo 'homelabfs_history_use{limit="operations",volume="v"} 2500' >"$B/root\$last/vm.prom"
+echo 'homelabfs_history_use{limit="operations",volume="v"} 2500' >"$R\$last/vm.prom"
 EOF
 	printf '#!/bin/sh\necho 1073741824\n' >"$B/bin/zfs"
 	chmod 755 "$B/bin/jexec" "$B/bin/zfs"
@@ -277,6 +337,7 @@ leave() {
 	unstage "$D"
 	unstage "$D/step"
 	unstage "$D/alone"
+	unstage "$D/real"
 }
 
 watch() { PATH=$B/bin:$PATH /bin/sh "$R/bin/canary-watch.sh" "$@" --run "$RUN" --name "$NAME"; }
@@ -398,6 +459,7 @@ eval "$(own_functions)"
 for f in now number mono near shows proc proved; do
 	command -v "$f" >/dev/null 2>&1 || refuse "$TOOL has no function $f"
 done
+[ -z "$BINARY" ] || [ "$(id -u)" = 0 ] || refuse "--daemon makes a jail: as root only"
 D=$(mktemp -d /var/tmp/canary-watch-vm.XXXXXX) || refuse "no directory below /var/tmp"
 trap leave EXIT
 trap 'exit 1' INT TERM HUP
@@ -412,6 +474,7 @@ ask_proof
 ask_watcher
 ask_no_signal
 [ "$JAILED" = 0 ] || ask_jail
+[ -z "$BINARY" ] || ask_daemon_use
 [ "$STEP" = 0 ] || ask_step
 if [ -z "$BAD" ]; then
 	echo "RESULT PASS $N checks"

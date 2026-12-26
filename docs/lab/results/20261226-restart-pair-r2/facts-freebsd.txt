@@ -1,0 +1,9 @@
+OK commands
+OK release 15.1-RELEASE-p8
+CLOCK 1798258828.571
+OK ADDR-1 is here
+OK no jail hfsmc5pair
+OK the run name is new
+OK the dataset is new
+OK 10675028480 bytes free in the pool
+OK failmode is wait

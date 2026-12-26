@@ -2,7 +2,7 @@
 
 > **What:** `tools/lab/canary-watch.sh`, the process on f3 that carries a canary while the workstation is away.
 > **When:** before writing `prepare` and `cleanup` of the driver, before the first canary, before changing a limit.
-> **Sections:** what it does; the limits; not known; time; who gets the signal; no reading is not a no; reads without a bound; one watcher; **the calls the driver
+> **Sections:** what it does; the limits; not known; time; who gets the signal; no reading is not a no (with A1 to A6); reads without a bound; one watcher; **the calls the driver
 > must make**; what ran; **what only a real FreeBSD can show**; defaults taken.
 > Not normative for the forms: [part 5](05-evidence.md) decides what `minutes.jsonl` must hold.
 
@@ -25,7 +25,7 @@ planned or not.
 | Read | With | Limit of 30 s |
 |---|---|---|
 | alive, PID, lifetime, memory, `nfs-status` | `nfs7-serve.sh status` | yes |
-| history operations | `jexec hfsnfs7 homelabfs metrics --textfile` into `watcher/metrics`, limit `operations` | yes |
+| history operations | `jexec hfsnfs7 homelabfs metrics --textfile /watcher/metrics` (the jail's own path, D98), limit `operations` | yes |
 | dataset used | `zfs get -Hp -o value used DATASET` | yes |
 | f3's swap in use and in all | `swapinfo -k`, all devices added; once a minute | yes |
 | pages swapped out, free, inactive, laundry | `sysctl -n vm.stats.vm.v_swappgsout v_free_count v_inactive_count v_laundry_count hw.pagesize`; once a minute | - |
@@ -203,6 +203,87 @@ that came again, or a new lifetime, ends the dead-man's count of tries (Z5).
 | `cat VOL/current` in the watcher's end | no `deadman.fired` is found: it ends the volume | **open**: the safe side |
 | `swapinfo`, `zfs get`, `sysctl`, `status` in the watcher | `null` in the line, never a value | as before |
 
+### After the look at 082d7d90 (A1 to A6; slice `vk5-gaps`)
+
+- **A1.** A process whose arguments `ps` could not read is printed as `[homelabfs]`; a `ps` may also end with an
+  error after its first rows. Both are `unknown` now, never `gone`. `stop` launches refuse-all, or sends the dead-man
+  home, only over a daemon that is gone for sure **and** with a free port. The review of `vk5-gaps` read FreeBSD's sources: the daemon as it is
+  started today (162 bytes of arguments, under the 256 that the kernel keeps) is shown with its arguments while
+  it lives and while it ends, as `<defunct>` as a zombie, and as `[homelabfs]` only in the moment it is reaped;
+  then "unknown" for one look and "gone" at the next. The cure covers a longer command line or a lowered limit.
+- **A2, with B1, B2 and C1 to C5** (the looks at `f00adbc1` and `437af3dd`). Every `ps` of `nfs7-serve.sh` (and of
+  `guestgate-f3.sh`, which is joined onto it) and of the watcher goes through a function `ps`:
+  - The caller waits `PS_S` = 30 s for the answer, as the proof's `SLOW_S`: on a host that swaps `ps` takes
+    seconds, and that is where a daemon may hang (B1; with 5 s the dead-man never fired there). After `PS_SAY_S`
+    = 5 s the one that waits says so, the dead-man in `watchdog.log` and the watcher in `watcher.log`, once a minute
+    at most.
+  - **How late the dead-man is then** (found by the second review): it asks three questions before its signal (its
+    look, `fail`'s look, the proof), and shares its first one with every `status`, the watcher's too, for which it
+    may wait 30 s at each of the two looks. With a `ps` of nearly 30 s the signal comes **4 to 6 minutes after the
+    last heartbeat, not after the plan's 130 s**. The end is late, not wrong. That is for a `ps` just under 30 s. **While
+    every `ps` takes over 30 s the dead-man gets no reading at all**, so neither the 130 s nor the 4 to 6 minutes hold
+    then and there is no upper limit in time: no signal without a proof. Once the host is well again, each `ps` that
+    ran into its limit costs about 30 s more (its question rests). For the same reason a new `start` just after a
+    watcher was killed may say that no dead-man is seen, for up to a minute: wait, then start it again. The watcher's own `fail` comes back up to about
+    a minute after `FAIL_S`, when the `ps` under way has come back; in exchange it always comes. The watcher's own `status` has 30 s for
+    two questions: from about 15 s for each `ps` it gives no heartbeat, and a healthy canary ends `INCONCLUSIVE`
+    (D36; so at `082d7d90` too).
+  - The answer goes to a file, and the caller's `timeout --foreground` ends the small shell that waits, not
+    `ps`: a `ps` that hangs in the kernel takes no signal, `timeout` would wait for it, and a pipe would stay open
+    with it. So the function always comes back, with exit status 124: no reading. The watcher's two calls of the
+    tool (`status`, `fail`) have `--foreground` as well (C5): without it FreeBSD's `timeout` waits for every
+    descendant, also a `ps` that cannot end. Linux does not show that; the test plays it with a `timeout` that
+    never comes back without `--foreground`.
+  - **Where the files are (C1).** As root with no `TMPDIR`: `/var/run/hfs-ps`, where only root writes, which a boot
+    empties and which is not on the volume. Otherwise `hfs-ps-UID` below `TMPDIR` or `/tmp`. Before each use the
+    tool looks with `ls -ldn`: a directory and no link, its own, mode 0700. If not, it is not used, the tool says
+    so, and `ps` runs as on a full disk (below). `-O` of `test` is not in POSIX and not used. **The tools are started as
+    root without `TMPDIR`.** With a `TMPDIR` that others can write and that has no sticky bit, another user can swap
+    the directory after the look; two tools with different `TMPDIR` do not see each other's questions.
+  - `ps` runs under its own `timeout -k`, which ends it after `PS_S` if it takes a signal at all. Of one question
+    (the same arguments for the same volume) **one `ps` at a time** (B2, C2): the question's file is made with the
+    shell's noclobber, so of two askers at one moment one has it; the other waits for the first one's end and then
+    asks itself. Each asker has the answer and the exit status in files of its own. After a `ps` that had to be
+    ended the question rests for a minute from its start. Nothing piles up.
+  - **Whether an earlier `ps` is still there (C3)** is read from a fifo that the `ps`, its `timeout` and its shell
+    hold open: an open for reading comes back at once while one of them lives, and waits when none does. That
+    needs no `ps` and no signal, and a host that swaps cannot turn it into "gone": no word from the small shell in
+    5 s counts as "under way". The time that a loop writes each second is only the cheaper sign, looked at first.
+  - **A `ps` that never ends** keeps its question for as long as it is there, not for 10 minutes: nothing more is
+    asked of it, so nothing is signalled and nothing is started on it. That is the safe side, because no signal goes
+    out without a proof, a guard that cannot see must not act, and a second `ps` would hang as the first; it is said
+    once a minute, and a person has to look.
+  - **What a killed asker or a reboot leaves** blinds nobody: nobody holds the fifo, so the next asker takes the
+    question. It first waits until 32 s after that question began, for an asker that lives may still take its
+    answer. Two askers that find such a left question at the same moment can each start a `ps` once, each with its
+    own answer.
+  - An answer that came after its asker had gone is **not** taken later (the operator's proposal was to take it
+    up to 30 s old): the proof and the written start time a `ps` by the clock before and after it, and an old
+    answer would need its age in each of them. Its files are removed when the same question is asked again.
+  - **Accepted as it is (D2 of the third review; decided by default on 2026-12-26):** a question that waited for
+    an earlier asker begins with the time from before the wait, so the next asker may get "no reading" at once
+    and a rest is shorter; and an asker that stood still for over 32 s between its answer and its clean-up removes
+    the question of whoever took it in between, so a third asker starts a second `ps`. A lost reading or one `ps`
+    too many, each with its own answer: both safe. The review's two tests keep their marks.
+  - Where no file takes the answer (a full disk, a directory that is refused, or one free block that the
+    answer's file takes, so that the question's file gets no line: D1), `ps` runs under `timeout` alone
+    for 5 s. The question of a `ps` that is under way always has its line, so this way never starts a second `ps`
+    beside one that hangs: the last guard still gets its reading; a slow `ps` is no reading there (two faults at once).
+  - `wait_exit` (after SIGTERM, and after the dead-man's SIGQUIT) counts seconds and not turns (C4): with a look
+    of up to 30 s each, 150 turns held the volume's lock for over an hour.
+  - Not shown by a test: a `ps` that takes no SIGKILL (played by a `timeout` that sends none). Under FreeBSD's `sh`
+    `canary-alive-vm.sh` asked the fifo, the link and `/var/run` (below); `wait_exit` and the watcher's `fail` with
+    a slow `ps` did not run there.
+- **A3.** In the dead-man a line that `watchdog.log` or the journal does not take decides nothing; every other
+  action still fails on it. The other side: the dead-man then signals without its word in the log; `deadman.fired`
+  and the daemon's own output still show it.
+- **A4.** A refuse-all lifetime is gone only when its supervisor (`supervisor.pid`) is gone too: between two starts
+  by `daemon -r` it is `unknown`, and no second server is launched beside it. The other side: if the supervisor has
+  died and another process got its PID, the lifetime stays `unknown` with a line a minute, and no refuse-all is
+  started again; nothing listens then, so every mount is refused all the same.
+- **A5.** `look` takes `ALIVE unknown` for a silence and reads again (in `canary-watchsteps.sh`).
+- **A6.** The tests take a shell other than dash only if it counts past 32 bits and takes `ps` and `sleep` from PATH.
+
 ## Reads without a bound
 
 f3 has little memory and Rocky runs beside the run. A tool that reads a file
@@ -291,7 +372,11 @@ lab's jail) and ends in one `RESULT` line. It changes nothing but a new director
   between, it steps back first; if something else set the clock meanwhile, it leaves it and says so. It asks whether
   `kern.boottime` moves with the step, whether `lstart` does (a note), whether the start since boot stays, and whether
   a second watcher runs through the step forward, keeps its lock, and ends its volume with the signal on the step back.
-- Not in the script, for f3 only: the real `homelabfs metrics` line; the 130 s with the real daemon; `daemon(8)`
+- With `--daemon BINARY` (a build of `homelabfs` for FreeBSD), by hand and as root only (D98; 36 checks then): the real
+  daemon serves a new volume in a jail made as the lab's, with the link in it and a network of its own. The program
+  refuses `--textfile` over the link; the smoke's own text and every line of the watcher have the history's use. Run
+  here on Linux with the real program in a `chroot` instead of the jail: passed. **Not yet run on FreeBSD.**
+- Not in the script, for f3 only: the 130 s with the real daemon; `daemon(8)`
   under an `ssh` that is cut; `/bin/kill -USR1` to the real daemon.
 
 **Run on FreeBSD 15.1** at `d7a67067` (the operator, 2026-12-26): 25 of 25 as root and as nobody, 34 of 34 with
@@ -299,6 +384,29 @@ lab's jail) and ends in one `RESULT` line. It changes nothing but a new director
 proof's `ps` call with `jid` and `uid`, `ps -ww`, the watcher without a jail, and `--jail`. Please run
 `sh tools/lab/canary-watch-vm.sh` as nobody and as root, and as root `sh tools/lab/canary-watch-vm.sh --jail
 --step-clock`.
+
+`tools/lab/canary-alive-vm.sh` (as root, about a minute; the same refusals) asks what A1 to A4 assume:
+`ps -p GONE,SELF` ends with 0 and one row; a zombie is `<defunct>`; what `ps` shows the user nobody of root's
+process with more arguments than `kern.ps_arg_cache_limit` (the whole line or `[name]`), and that `alive` goes by
+it; `alive` says `unknown` of a `[name]` that a `ps` of the script's own prints; the daemon's own command line is
+shorter than that limit; `timeout --foreground` and the `mktemp` form exist (`timeout -k` is used too and not asked alone); `alive` against real processes
+(lives, gone, a zombie, a supervisor that lives, a kernel thread, which the system's own `ps` shows as `[name]`:
+"unknown"); a `ps` of its own that answers after 2 s or after 7 s is taken; one that hangs and takes no SIGTERM is
+no reading after 30 s for two askers at once, who start one `ps` between them, and its own timeout ends it; the
+dead-man's word comes once; a log that takes no line ends every action but the dead-man; a fifo that is held opens at
+once and one that nobody holds makes the open wait; a link in place of the directory of the questions is not
+followed, and as root that directory lies below `/var/run`. It refuses a host that
+is no VM (`kern.vm_guest` is `none`), and its last line names what was left out without root.
+
+**Run on FreeBSD 15.1-RELEASE-p8** (ZFS, root) at `162acb8f` (the operator, 2026-12-26): 27 of 29. All of the
+above held but one assumption of the script, not of the tool: with the default settings `ps` shows nobody the
+whole long command line of root's process, so "lives" was the right answer there. **No way to make a real `[name]`
+was found** for a process with arguments; the script now asks what `ps` shows to nobody, and takes a kernel thread
+for `[name]` (review of `vk5-gaps`, B4: the daemon as it is started today is never shown so while it lives). 37
+checks, about two minutes; **on FreeBSD 15.1-RELEASE-p8 (a KVM guest, root, the system's `sh`), at `40d02671`: PASS,
+37 checks**, among them the fifo both ways, the link, `/var/run/hfs-ps` and two askers with one `ps`; root's `ps` shows
+nobody the whole long command line there. Not tried: the `security.bsd` settings. Not in it, for f3 only: a `ps` that
+really hangs in the kernel, and the real `daemon -r` between two starts.
 
 ## Found on the way: the dead-man failed a healthy volume
 

@@ -1,0 +1,30 @@
+READ run restart-pair-20261226-r2
+READ at 1798261314.981
+READ asked 1798261154.314
+READ next_boot 1798261304
+JOURNAL 1798261154.426 systemd: Unmounting RPC Pipe File System...
+JOURNAL 1798261154.426 systemd: Stopped Cloud-init: Final Stage.
+JOURNAL 1798261154.468 systemd: var-lib-nfs-rpc_pipefs.mount: Deactivated successfully.
+JOURNAL 1798261154.468 systemd: Unmounted RPC Pipe File System.
+JOURNAL 1798261154.490 systemd: Unmounting /var/tmp/hfs-restart-pair-20261226-r2/mnt-a...
+JOURNAL 1798261154.494 umount: umount.nfs: /var/tmp/hfs-restart-pair-20261226-r2/mnt-a: device is busy
+JOURNAL 1798261154.495 systemd: Failed unmounting /var/tmp/hfs-restart-pair-20261226-r2/mnt-a.
+JOURNAL 1798261244.633 systemd: session-3.scope: Stopping timed out. Killing.
+JOURNAL 1798261244.634 systemd: session-3.scope: Killing process 6707 (python3) with signal SIGKILL.
+JOURNAL 1798261244.634 systemd: session-3.scope: Killing process 6732 (python3) with signal SIGKILL.
+JOURNAL 1798261301.875 systemd: Unmounted /run/user/0.
+JOURNAL 1798261301.914 systemd: Unmounted /run/credentials/systemd-sysctl.service.
+JOURNAL 1798261301.940 systemd: Unmounting /boot/efi...
+JOURNAL 1798261301.941 systemd: Unmounting /run/credentials/systemd-tmpfiles-setup.service...
+JOURNAL 1798261301.942 systemd: Unmounting /run/credentials/systemd-tmpfiles-setup-dev.service...
+JOURNAL 1798261301.945 systemd: Unmounted /run/credentials/systemd-tmpfiles-setup.service.
+JOURNAL 1798261301.948 systemd: Unmounted /boot/efi.
+JOURNAL 1798261301.948 systemd: Unmounting /boot...
+JOURNAL 1798261301.949 systemd: Unmounted /run/credentials/systemd-tmpfiles-setup-dev.service.
+JOURNAL 1798261301.952 kernel: XFS (vda3): Unmounting Filesystem UUID-80
+JOURNAL 1798261301.963 systemd: Unmounted /boot.
+JOURNAL 1798261301.964 systemd: Reached target Unmount All Filesystems.
+JOURNAL 1798261301.971 systemd: Finished System Reboot.
+JOURNAL 1798261301.973 systemd: Reached target System Reboot.
+JOURNAL 1798261302.010 systemd-journald: Journal stopped
+RESULT OK back

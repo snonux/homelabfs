@@ -151,7 +151,7 @@ kernel, without Red Hat's many changes, and checked by the review. "Seen" is a r
 |---|---|
 | JUKEBOX, `hard` or `soft` | Repeats the call every 5 s without a limit. Seen: [r8](../lab/results/20261223-nfs7-r8/README.md) |
 | Nobody listens | `hard` tries without end, `soft` gives an error in the end |
-| Nobody listens, then a daemon does | For a refused connection a fixed 3 s between tries, no doubling: expect about 3 s, 60 s at worst (`xs_tcp_default_timeout`, not `timeo`). **To measure** |
+| Nobody listens, then a daemon does | For a refused connection a fixed 3 s between tries, no doubling: expect about 3 s, 60 s at worst (`xs_tcp_default_timeout`, not `timeo`). **Measured:** 0.6 to 2.6 s, 24 times, after gaps of 5 to 300 s |
 | IO for a WRITE | The page is dropped. The next `fsync` or `close` reports it, once: `close` does not see what an `fsync` has reported. Seen: r8 |
 | `fsync` or `close` while it waits | The wait for a page cannot be killed; the wait for the COMMIT after it can |
 | WRITE done, COMMIT missing | Sent again to the new daemon, whose write verifier differs |
@@ -264,9 +264,10 @@ supervisor that cannot read the file refuses, which has its own alarm. Default t
 stop, but again once a supervisor runs. Tests: real daemons and supervisors killed in turn, `promtool`
 for the rule, and the metrics bridge rejects a daemon's reply with the series.
 
-**Still open: real mounts. What Rocky must prove**, with `hard,timeo=600,retrans=2`, on lab volumes only. The steps are in the
-[gate's run sheet](../lab/Guest-gate-run.md#addition-mc5-one-restart-after-a-kill), not run. The key stays off
-until then. The tests here use a client of their own, not a kernel mount.
+**Real mounts: what Rocky must prove**, with `hard,timeo=600,retrans=2`. The steps are in the
+[gate's run sheet](../lab/Guest-gate-run.md#addition-mc5-one-restart-after-a-kill), not run on the lab. On a local pair of
+VMs with the real kernels [M1 to M6, M4a and M8 passed](../lab/results/20261226-restart-pair-r2/README.md) on 2026-12-26; M7 needs a kubelet. The key stays
+off. The tests here use a client of their own, not a kernel mount.
 
 1. The time from "listens again" to the first call, with the daemon away for 5, 30, 120 and 300 s.
 2. A writer without `fsync` keeps every byte through a kill; one with `fsync` gets success, no error.
@@ -299,7 +300,6 @@ until then. The tests here use a client of their own, not a kernel mount.
   refuses UFS and devfs, and `protect -p`, which covers the supervisor and no later child.
 - **Also seen there, 2026-12-26:** in a plain jail `zpool` does not find the pool, so every restart is refused. That is the
   safe side; [what the jail needs](../lab/Restart-pair.md#a-jail-and-its-pool) is not checked before a kill.
-- **Not known:** the reconnection delay on a real Rocky (in an emulated one it was at most 2.4 s, 12 times), and both memory peaks
-  on FreeBSD. M1 to M8 have a
-  [run sheet for a local pair](../lab/Restart-pair.md). [Tried in an emulated pair](../lab/Restart-pair.md#what-was-tried), which is not the proof;
-  M7 needs k3s.
+- **Not known:** both memory peaks on FreeBSD. M1 to M8 have a
+  [run sheet for a local pair](../lab/Restart-pair.md), run on 2026-12-26: [r2 passed](../lab/results/20261226-restart-pair-r2/README.md).
+  M7 needs k3s. What is due before the key is in the [review](../reviews/20261226-mc5-pair-evidence.md), task `8m5`.
