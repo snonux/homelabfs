@@ -44,7 +44,7 @@ func TestReviewPlanRetryOnEnqueue(t *testing.T) {
 	}
 }
 
-func checkRetryOnEnqueue(t *testing.T, enabled bool, failure error, waits bool) {
+func reviewPlanBus(t *testing.T, enabled bool, failure error) (*roleBus, *retryReviewPlanner) {
 	p := &retryReviewPlanner{failure: failure}
 	w, b := newRoleWorldWith(t, 33751, func(role int, rc *RoleConfig) {
 		if role == roleA {
@@ -55,6 +55,20 @@ func checkRetryOnEnqueue(t *testing.T, enabled bool, failure error, waits bool) 
 	w.install()
 	b.connectAll()
 	a := w.nodes[roleA].r
+	a.selfChecked(a.hash)
+	for _, role := range []int{roleB, roleC} {
+		if err := a.peerChecked(b.header(role, roleA).Session); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.FirstWriteWait(); err != nil {
+		t.Fatal(err)
+	}
+	return b, p
+}
+func checkRetryOnEnqueue(t *testing.T, enabled bool, failure error, waits bool) {
+	b, p := reviewPlanBus(t, enabled, failure)
+	a := b.w.nodes[roleA].r
 	submit := func(role int, name string) (record.UUID, sequencer.Event, error) {
 		q, plan := b.claim(role, name)
 		e, err := a.Request(t.Context(), record.NormalControl{Header: b.header(role, roleA), Payload: q}, plan)
