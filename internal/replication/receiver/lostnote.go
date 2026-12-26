@@ -68,13 +68,16 @@ func (r *Receiver) unnotedAll(err error) {
 // What is no damage (REVIEW-cl5-7.md, S2 and S5): an ended ctx; a limit; a look that failed once
 // and not again, so a second look decides here; and, for an open that repairs no cut end, an end
 // that one cut write left, which is what a power cut does to a copy and to an own journal in
-// the same moment. A changed byte, a missing frame and a read that fails twice are damage.
+// the same moment. A changed byte, a missing frame and a read that fails twice are damage, and
+// so is a cut end at or before a frame that a checkpoint which this start can read confirms:
+// the node had synced that frame, and no power cut leaves half of it.
 func (r *Receiver) noteDamaged(ctx context.Context, c *copyState, damage error, rolling bool) {
 	if ctx.Err() != nil || errors.Is(damage, segment.ErrLimit) {
 		return
 	}
 	end, again := segment.FindOwnCutEnd(ctx, r.copies, c.stream, r.cfg.CopyLimits)
-	if ctx.Err() != nil || again == nil && (end != nil && rolling || end == nil && !errors.Is(damage, segment.ErrCorrupt)) {
+	cut := again == nil && end != nil && rolling && !r.confirmedFrom(ctx, c, end.Sequence)
+	if ctx.Err() != nil || cut || again == nil && end == nil && !errors.Is(damage, segment.ErrCorrupt) {
 		return
 	}
 	r.doubt = true
@@ -82,6 +85,23 @@ func (r *Receiver) noteDamaged(ctx context.Context, c *copyState, damage error, 
 	if err := r.noteAll(ctx, text, c.stream); err != nil {
 		r.unnotedAll(err)
 	}
+}
+
+// confirmedFrom reports whether a word of this node that this start can read names frame n of
+// c or a later one: a checkpoint of r, or the node's closure checkpoint. A closure store that
+// cannot be asked counts as such a word, which is the safe side.
+func (r *Receiver) confirmedFrom(ctx context.Context, c *copyState, n uint64) bool {
+	words := c.words()
+	if r.cfg.Covered != nil {
+		covered, err := r.cfg.Covered(ctx, c.stream)
+		if err != nil {
+			return true
+		}
+		if covered != nil {
+			words = append(words, *covered)
+		}
+	}
+	return slices.ContainsFunc(words, func(ref record.NormalRef) bool { return ref.Sequence >= n })
 }
 
 // noteReadAgain is for a frame that an open copy had and that does not read any more (Holds):

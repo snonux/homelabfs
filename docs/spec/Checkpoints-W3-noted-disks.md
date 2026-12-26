@@ -47,8 +47,9 @@ means "I never had it".
   start that wrote no frame. A limit, and a stop of the daemon. One read or one listing
   that fails and passes when it is repeated a moment later. Everything else that makes
   a journal or a copy not open, or a frame not read again, is damage and makes the
-  trace: a changed byte, a missing or shortened file within, and a read that fails
-  twice.
+  trace: a changed byte, a missing or shortened file within, a read that fails twice,
+  and a cut end at or before a frame that a checkpoint which the start can read
+  confirms (`TestCl5HalfOfAConfirmedFrameIsDamage`).
 - **What goes out with this rule** (it was on `cl5-l1` only, never on `main`): the proof
   that a copy is younger than a noting, the list `noted-own`, the start that finished a
   noting, and the order of notes that the list needed. Each look of the review found one
@@ -98,7 +99,11 @@ same list):
 1. **A disk loses data and nothing is written down.** The node's program does not notice
    the loss, because the files that are left look whole. Or it notices, and the power
    goes or the disk is full before the record is safe. Or the disk later loses that
-   record too (`replica-lost-v3` with all in it) and keeps its birth record.
+   record too (`replica-lost-v3` with all in it) and keeps its birth record. Or a loss
+   falls together with a power cut that also cut the node's own journal: the node then
+   cannot read all that it confirmed, and half of a frame that it had confirmed looks
+   like what the power cut left. That is recorded only at the first start that can
+   read all its own journals again.
 2. **The program notices damage, and it is gone again before a record is made.** A file
    cannot be read once and can be read a moment later: that is taken for a passing
    fault, and nothing is written down. Or the damage is seen by a part of the program
