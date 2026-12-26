@@ -317,3 +317,33 @@ func TestAGrantBehindAnEarlierRecoverysEnd(t *testing.T) {
 		t.Fatalf("with a certificate behind the kept place: %v", err)
 	}
 }
+
+// O2 of the review of slice 5a: for a node whose journal lost a certified choice, only the
+// statements about that node's own journal are dropped, on every disk; what each disk says
+// of the other journals, and what the node's disk saw selected, stays. The node's own end
+// counts up to the certified choice.
+func TestOnlyTheNodesOwnJournalIsTakenOutOfTheComparison(t *testing.T) {
+	w := newCertWorld()
+	aStream, oStream := w.g.ref.Stream, w.choice.Stream
+	w.c.end(w.choice)
+	says := func() []selection.Statement {
+		return []selection.Statement{{Stream: aStream, Through: 9}, {Stream: oStream, Through: 5}, {Stream: aStream, Frame: &w.certRef}}
+	}
+	disks := []selection.Disk{
+		{Node: w.a.Node, Selected: 2, Statements: says()},
+		{Node: w.o.Node, Selected: 2, Mark: "m", Unread: "u", Statements: says(), Ends: []selection.End{{Stream: oStream, First: 1, Through: 1, Frames: map[uint64]record.NormalRef{}}}},
+	}
+	w.c.unheld(disks, w.o.Node)
+	for _, d := range disks {
+		if len(d.Statements) != 2 || d.Statements[0].Stream != aStream || d.Statements[0].Through != 9 || d.Statements[1].Frame == nil || d.Selected != 2 {
+			t.Fatalf("the disk of %x says %+v, selected %d", d.Node[:1], d.Statements, d.Selected)
+		}
+	}
+	own := disks[1]
+	if own.Mark != "m" || own.Unread != "u" || len(own.Ends) != 1 || own.Ends[0].Through != w.choice.Sequence || own.Ends[0].Frames[w.choice.Sequence] != w.choice {
+		t.Fatalf("the node's own disk: %+v", own)
+	}
+	if len(disks[0].Ends) != 0 {
+		t.Fatalf("A's disk got ends: %+v", disks[0].Ends)
+	}
+}
