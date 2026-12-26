@@ -27,6 +27,12 @@ H3 and `d18b174d`, `071ac91f`, `4401f37c`, `c442c4b6`, `014ca424`; not vk5's own
 | `ALIVE unknown` | met | Unknown, then `no`: not good. Unknown for ever: ends after 30 s, not good. Only `ALIVE yes PID` passes |
 | UUID | met | Forgiven: a new UUID of a connection in memory, by name and type. Still named: one more or one less, a second of the same name, another type, one that went from a file into memory or back, a new UUID of one in a file |
 
+**`d7c69cc6`** is `479763e1` with three changed test files and one sentence: no tool and no program changed, no test weakened. The verdict and the conditions are the same for it.
+
+**On my two real VMs, `479763e1`:** `prepare` and `smoke` pass; `watch` ends as `RESULT STOP watch`. No fault: without KVM the daemon's start took 147 s, the dead-man's 120 s had passed, and it
+failed the volume. **That is V2's own case, and the cure is seen for real:** at `77b04cfe` this was `RESULT PASS watch`; now the watcher writes `"serving":false`, gives no heartbeat, and the driver
+stops the daemon and says so. The cured watcher also wrote the history's use (`"history_operations":985`): A4's open half. Nothing after `watch` was seen on real systems at this head.
+
 **R2, small:** the second try of `load` writes over the first one's output, to which the line "the sheet tries again (FILE)" points, and `summary.json` has one `PASS`. The run's own `driver.log` and
 journal keep the stop. **U1:** what a boot makes anew under another name (a pod's `veth`) would still end a good canary on f3 as "not as before": too strict, never too mild.
 
