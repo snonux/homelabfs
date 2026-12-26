@@ -34,7 +34,7 @@ func (b *Book) finishBookReplay(ctx context.Context) error {
 	if !b.pins.enabled || b.pins.marked {
 		return b.log.FinishReplay(ctx)
 	}
-	flags := os.O_RDONLY
+	flags := os.O_WRONLY
 	if b.log.Dropped() != 0 {
 		flags = os.O_WRONLY | os.O_CREATE
 	}

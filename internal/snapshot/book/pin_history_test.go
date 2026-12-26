@@ -142,3 +142,56 @@ func TestPinHistoryRetryBeforeAnotherEntry(t *testing.T) {
 		t.Fatal("an unrelated write displaced a warning")
 	}
 }
+
+// A failed scan is closed and retried. Cover failures before, during and
+// after writing the warning, including when a sync took effect but failed.
+func TestPinHistoryRepairIOErrors(t *testing.T) {
+	for _, book := range []bool{false, true} {
+		for _, done := range []bool{false, true} {
+			for at := 1; at <= 10; at++ {
+				checkPinRepairError(t, book, done, at)
+			}
+		}
+	}
+}
+
+func checkPinRepairError(t *testing.T, book, done bool, at int) {
+	t.Helper()
+	ctx := t.Context()
+	a, b := newNode(t, 1), newNode(t, 2)
+	r, _ := join(t, a, b)
+	ref := write(t, r, requested())
+	settle(t, r)
+	if a.book.Durable(ctx, []record.NormalRef{ref}) != 1 {
+		t.Fatal("missing note")
+	}
+	n := a
+	if book {
+		n = b
+	}
+	closeHistory(t, n)
+	if book {
+		harmBook(t, b, "last entry", nil)
+	} else {
+		harmNote(t, a, "last byte")
+	}
+	disk := &stepDisk{Simulator: n.sim, done: done}
+	var err error
+	n.book, err = Open(ctx, disk, "records.log", n.launch(), cluster, volume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disk.at = disk.n + at
+	err = n.book.ScanWithPinHistory(ctx, n.sim, id(0x7f))
+	if disk.n >= disk.at && err == nil {
+		t.Errorf("book %v effect %v op %d: error ignored", book, done, at)
+	}
+	if !errors.Is(n.book.LocalPinHistoryError(), ErrPinDoubt) {
+		t.Errorf("book %v effect %v op %d: no warning on first scan", book, done, at)
+	}
+	closeHistory(t, n)
+	openHistory(t, n)
+	if !errors.Is(n.book.LocalPinHistoryError(), ErrPinDoubt) {
+		t.Errorf("book %v effect %v op %d: no warning after reopen", book, done, at)
+	}
+}
