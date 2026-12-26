@@ -151,15 +151,18 @@ func (p place) before(q place) bool {
 	return p.chain < q.chain || p.chain == q.chain && p.serial < q.serial
 }
 
-// Effect is one change of the successor's starting view: a terminal COMMITTED transaction
-// or a chosen COMMIT of an own write of A. Exactly one of the two is set.
+// Effect is one change of the successor's starting view: a terminal COMMITTED transaction,
+// a chosen COMMIT of an own write of A, or a chosen COMMIT of an ordinary write of another
+// origin (part 10 of the transactions, item 3). Exactly one of the three is set.
 type Effect struct {
 	Transaction *RecoveredTransaction
 	Own         *OwnWrite
+	Other       *OwnWrite
 }
 
-// Effects lists what Visible and the COMMITs of OwnWrites have, in the one order of the
-// closure. A run holds the closure until it ends, so a transaction stands as a whole where
+// Effects lists what Visible and the COMMITs of OwnWrites and OthersWrites have, in the one
+// order of the closure: a write of another origin joins by its place, with nothing else
+// changed. A run holds the closure until it ends, so a transaction stands as a whole where
 // its result does. Applied in this order over the first baseline they are the successor's
 // starting view.
 func (r *Recovered) Effects() []Effect {
@@ -174,6 +177,11 @@ func (r *Recovered) Effects() []Effect {
 	for _, w := range r.OwnWrites() {
 		if w.Commit {
 			all = append(all, placed{Effect{Own: &w}, w.at})
+		}
+	}
+	for _, w := range r.OthersWrites() {
+		if w.Commit {
+			all = append(all, placed{Effect{Other: &w}, w.at})
 		}
 	}
 	slices.SortStableFunc(all, func(a, b placed) int {
@@ -364,8 +372,7 @@ func (r *Recovered) OwnWrites() []OwnWrite { return slices.Clone(r.own) }
 
 // OthersWrites lists the chosen ordinary writes of the other origins of every authority,
 // in the order of their slots, each with its Origin. Empty unless RecoverInput.OthersWrites.
-// They are not among Effects: no image has them, and who builds a history over them must
-// refuse it (fsservice.ErrOthersWritesRead) until slice 5b.
+// The COMMITs among them are in Effects, each at its place (slice 5b).
 func (r *Recovered) OthersWrites() []OwnWrite { return slices.Clone(r.others) }
 
 // lineage is one authority's chain as the evidence shows it.
@@ -871,6 +878,35 @@ func (r *Recovered) terminal(c *lineage, t *RecoveredTransaction, ref record.Nor
 	return nil
 }
 
+// behindOpen refuses an ordinary write of another origin behind the claim of t, if t is
+// still open (V1 of part 10 of the transactions, item 3):
+//   - t has a COMMIT decision and no result: the successor publishes that COMMIT after its
+//     start, and the write would come into the view before it. Under such a transaction A
+//     answers every write UNAVAILABLE, so evidence that shows one is not built over.
+//   - the write is under the authority of the claim: a run holds the closure, so there is
+//     none; if the evidence shows one all the same, nothing is built over it.
+//
+// What is left stands: a write under a later authority behind a transaction without a
+// COMMIT decision. That successor adopted the transaction as an ABORT and granted the
+// write, which it does only once its first run is over; the run left no result, so it was
+// taken back (part 6, item 3). The ABORT has no effect, whenever it is published, and this
+// recovery's successor adopts it again.
+func (r *Recovered) behindOpen(t *RecoveredTransaction) error {
+	if t.Outcome != nil {
+		return nil
+	}
+	for _, w := range r.others {
+		switch {
+		case !t.claimed.before(w.at):
+		case t.Commit:
+			return fmt.Errorf("%w: an ordinary write of another origin behind the transaction of request %d, which has a COMMIT decision and no result", ErrUnsupported, t.ID.Request.Number)
+		case w.at.chain == t.claimed.chain:
+			return fmt.Errorf("%w: an ordinary write of another origin behind the open transaction of request %d", ErrUnsupported, t.ID.Request.Number)
+		}
+	}
+	return nil
+}
+
 // close checks what the engine relies on.
 func (r *Recovered) close() error {
 	for _, t := range r.transactions {
@@ -880,11 +916,8 @@ func (r *Recovered) close() error {
 		if t.Outcome == nil && slices.ContainsFunc(r.own, func(w OwnWrite) bool { return t.claimed.before(w.at) }) {
 			return fmt.Errorf("%w: an own write of A behind the open transaction of request %d", ErrUnsupported, t.ID.Request.Number)
 		}
-		// The same for a write of another origin, by its own name. Across authorities such
-		// evidence exists (a successor's first run that was taken back); slice 5b first
-		// aborts those transactions, and until then every such history is refused (V1).
-		if t.Outcome == nil && slices.ContainsFunc(r.others, func(w OwnWrite) bool { return t.claimed.before(w.at) }) {
-			return fmt.Errorf("%w: an ordinary write of another origin behind the open transaction of request %d", ErrUnsupported, t.ID.Request.Number)
+		if err := r.behindOpen(t); err != nil {
+			return err
 		}
 	}
 	for _, t := range r.transactions {

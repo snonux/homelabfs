@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"git.buetow.org/homelabfs/internal/fsapi"
-	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/replication/origin"
@@ -69,32 +67,38 @@ func TestTheRecoveryReadsAWriteOfAnotherOrigin(t *testing.T) {
 		if len(got) != 1 || got[0].Origin != c || !got[0].Commit || got[0].Volume != w.authority.Volumes[0].Volume || got[0].Serial == 0 {
 			t.Fatalf("both %v: the recovery read %+v", both, got)
 		}
-		if len(r.OwnWrites()) != 0 || len(r.Effects()) != 0 {
-			t.Fatalf("both %v: own writes %d, effects %d", both, len(r.OwnWrites()), len(r.Effects()))
+		// The write is an effect of the view since slice 5b (before, the effects had none).
+		if effects := r.Effects(); len(r.OwnWrites()) != 0 || len(effects) != 1 || effects[0].Other == nil || effects[0].Other.Operation != got[0].Operation {
+			t.Fatalf("both %v: own writes %d, effects %+v", both, len(r.OwnWrites()), effects)
 		}
 	}
 }
 
-// Until a view applies them (5b), no successor begins over a history with a write of
-// another origin: the history's builder refuses it by name, and so does the install, which
-// leaves the node without an authority. Nothing is lost in silence.
-func TestNoSuccessorBeginsOverAnothersWriteYet(t *testing.T) {
+// With the reading on, a successor begins over a history with a write of another origin and
+// shows the write. With it off, as in every daemon, the install is refused and the node has
+// no authority. (Until slice 5b this was TestNoSuccessorBeginsOverAnothersWriteYet: no view
+// applied such writes, and the history's builder refused it by a name of its own,
+// fsservice.ErrOthersWritesRead, which is gone with its reason.)
+func TestASuccessorBeginsOverAnothersWriteOnlyWithTheReading(t *testing.T) {
 	w := newPowerWorld(t, 502, vfs.Lose)
 	if !w.begin() {
 		t.Fatal("dark")
 	}
 	w.create("three")
 	w.cut(true)
+	w.lineage = append(w.lineage, w.authority)
+	err := w.nodes[roleA].r.Install(w.authority)
+	if !errors.Is(err, origintxn.ErrUnsupported) || !strings.Contains(err.Error(), "ordinary operation") || w.nodes[roleA].r.Installed() {
+		t.Fatalf("without the reading: %v, installed %v", err, w.nodes[roleA].r.Installed())
+	}
 	for _, n := range w.nodes {
 		n.r.roles.cfg.runs.othersWrites = true
 	}
-	w.lineage = append(w.lineage, w.authority)
-	err := w.nodes[roleA].r.Install(w.authority)
-	if !errors.Is(err, fsservice.ErrOthersWritesRead) || !errors.Is(err, fsapi.Unsupported) || strings.Contains(err.Error(), "ordinary operation") {
-		t.Fatalf("the successor: %v", err)
+	if err := w.nodes[roleA].r.Install(w.authority); err != nil || !w.nodes[roleA].r.Installed() {
+		t.Fatalf("with the reading: %v", err)
 	}
-	if w.nodes[roleA].r.Installed() {
-		t.Fatal("A has an authority")
+	if !w.shows("three") {
+		t.Fatal("the successor does not show the write of the other origin")
 	}
 }
 

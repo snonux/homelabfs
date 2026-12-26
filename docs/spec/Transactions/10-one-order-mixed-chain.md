@@ -78,7 +78,9 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      (P1 of the review of O1 to O3):
      - a cut that ends before it waits: a disk is older than then;
      - a cut that goes on behind it, with a session, a transaction, a write of A's own or any
-       other chosen slot, is a contradiction, `STALE`: the first successor began without it;
+       other chosen slot, is a contradiction, `STALE`: the first successor began without it.
+       The refusal names the way on: the evidence of the first recovery, the disks as they
+       were then (R1);
      - a certificate of A for any slot behind it is the same contradiction, and it answers by
        this name before any other check (N1);
      - a choice for an ordinary write of another origin behind it decides nothing: the grant
@@ -92,8 +94,10 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      though nothing shows that the successor ever served.
    - *Open, a condition of the key (E1):* if every disk that knows of a write comes back in an
      older state, and nothing was kept yet, the evidence reads like the closure at an earlier
-     moment. The recovery goes on, and a write that a client was told is done is lost, with no
-     error. No rule over the disks alone can see this: the disks agree with each other. It
+     moment. The recovery goes on, and what a client was told is done is lost, with no error:
+     not one write, but every write of every origin since that older state. The clients keep
+     their answers, which the chain no longer has, and a repeat of such a request is done as
+     a new one. No rule over the disks alone can see this: the disks agree with each other. It
      needs a word from outside the disks, the highest slot in the control root for one, or the
      owner's word that the loss is accepted, and a rule for operators about disks that were
      restored. Nothing turns the reading on for a daemon before this is decided.
@@ -178,6 +182,23 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      successor's base is the first baseline with every effect applied, at a generation not below
      the highest serial of any predecessor. The refusal of a base below the recovered generation
      stays until 5c, which alone can offer another base.
+     Built so far (2026-12-26, off): `Recovered.Effects` has each COMMIT of another origin at
+     its place, `fsservice.RecoverTransactions` replays it as it replays an own write of A,
+     and S1's refusal is gone with its reason. The image that the successor begins with is
+     what the old A showed, bit by bit; only the epoch, and with it the digests of the
+     receipts, is the successor's. A repeat of such a write is refused by its operation,
+     which the image's receipt carries into the successor's ledger. V1 as item 3 says: a
+     write under a later authority behind a transaction without a COMMIT decision stands;
+     behind a COMMIT decision without a result, or under the authority of the claim, it is
+     refused by name. B1 holds as it did (`runStart.base`). No keeper is built: only tests
+     keep, a recovery with the reading and without a keeper is refused by name, and the
+     keeper that comes owes a test with a power cut between each two of its writes and a
+     reader in between (V1 of the review of slice 5b1), before any daemon sets `Retain`.
+     V1's history runs on real disks
+     (`TestBehindAFirstRunThatWasTakenBackAnothersWriteIsRead`): a successor without B's
+     word has its first run taken back, a write of C that waited behind it and one more
+     are answered, and the next recovery reads both behind the transaction that is still
+     open; with the older rule it is refused.
    - *5c, the checkpoint carries a mixed chain:* item 5 for the closure's checkpoint and the
      recovery from it, with the rest of item 4 (a base that a checkpoint offers, B1); then the
      trim below it.
