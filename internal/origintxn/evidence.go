@@ -80,30 +80,9 @@ func readLineages(in RecoverInput) (order []*lineage, copies []Equivalent, err e
 		c := &lineage{hash: hash, authority: a, grants: map[record.NormalRef]grant{}, chosen: map[record.NormalRef]record.NormalRef{}, through: map[record.OriginStream]record.NormalRef{}}
 		e.chains[hash], order = c, append(order, c)
 	}
-	nodes := map[record.UUID]bool{}
-	for _, j := range in.Journals {
-		if nodes[j.Node] {
-			return nil, nil, fmt.Errorf("%w: two journals of one node", ErrContradiction)
-		}
-		nodes[j.Node] = true
-		if _, err := e.read(j.Node, nil, j.Frames); err != nil {
-			return nil, nil, err
-		}
-	}
-	var held []map[record.Hash]bool
-	for _, x := range in.Equivalents {
-		c := e.chains[x.Authority]
-		if c == nil {
-			return nil, nil, fmt.Errorf("%w: a copy for an authority that was never installed before", ErrContradiction)
-		}
-		sums, err := e.read(x.Missing, &x.Authority, x.Frames)
-		if err != nil {
-			return nil, nil, err
-		}
-		if m := memoryHolder(c.authority, x.Missing); x.Holder != m {
-			return nil, nil, fmt.Errorf("%w: a copy for origin %x from launch %x, which was not its memory holder: that was launch %x of node %x", ErrWaiting, x.Missing[:4], x.Holder.Incarnation[:4], m.Incarnation[:4], m.Node[:4])
-		}
-		held = append(held, sums)
+	held, err := e.sources(in)
+	if err != nil {
+		return nil, nil, err
 	}
 	if err := e.decisions(); err != nil {
 		return nil, nil, err
@@ -111,6 +90,54 @@ func readLineages(in RecoverInput) (order []*lineage, copies []Equivalent, err e
 	if err := e.witnesses(in); err != nil {
 		return nil, nil, err
 	}
+	e.index(order)
+	for i, x := range in.Equivalents {
+		x, err := e.complete(x, held[i])
+		if err != nil {
+			return nil, nil, err
+		}
+		copies = append(copies, x)
+	}
+	return order, copies, nil
+}
+
+// sources reads the journals and then the copies. held has, for each copy, the digest of
+// each of its frames. A copy also hands on the place where an earlier recovery ended its
+// authority (Equivalent.EndsAt); the first such place stands.
+func (e *evidence) sources(in RecoverInput) (held []map[record.Hash]bool, err error) {
+	nodes := map[record.UUID]bool{}
+	for _, j := range in.Journals {
+		if nodes[j.Node] {
+			return nil, fmt.Errorf("%w: two journals of one node", ErrContradiction)
+		}
+		nodes[j.Node] = true
+		if _, err := e.read(j.Node, nil, j.Frames); err != nil {
+			return nil, err
+		}
+	}
+	for _, x := range in.Equivalents {
+		c := e.chains[x.Authority]
+		if c == nil {
+			return nil, fmt.Errorf("%w: a copy for an authority that was never installed before", ErrContradiction)
+		}
+		sums, err := e.read(x.Missing, &x.Authority, x.Frames)
+		if err != nil {
+			return nil, err
+		}
+		if x.EndsAt != nil && (c.endsAt == nil || *x.EndsAt < *c.endsAt) {
+			c.endsAt = x.EndsAt
+		}
+		if m := memoryHolder(c.authority, x.Missing); x.Holder != m {
+			return nil, fmt.Errorf("%w: a copy for origin %x from launch %x, which was not its memory holder: that was launch %x of node %x", ErrWaiting, x.Missing[:4], x.Holder.Incarnation[:4], m.Incarnation[:4], m.Node[:4])
+		}
+		held = append(held, sums)
+	}
+	return held, nil
+}
+
+// index gives each authority what was read of it: each node's own frames of its slots, the
+// other authorities, and the streams of its epochs that have a frame.
+func (e *evidence) index(order []*lineage) {
 	for p, frames := range e.journals {
 		c := e.chains[p.authority]
 		if c.journals == nil {
@@ -126,14 +153,6 @@ func readLineages(in RecoverInput) (order []*lineage, copies []Equivalent, err e
 			}
 		}
 	}
-	for i, x := range in.Equivalents {
-		x, err := e.complete(x, held[i])
-		if err != nil {
-			return nil, nil, err
-		}
-		copies = append(copies, x)
-	}
-	return order, copies, nil
 }
 
 // complete checks that a copy, whose frames have the digests held, has the
@@ -261,6 +280,9 @@ func (e *evidence) decisions() error {
 		}
 		c := e.chains[p.Slot.Authority]
 		g, whole := c.grants[p.Grant]
+		if whole && c.ended(g) {
+			continue // an earlier recovery's successor began without it, see Equivalent.EndsAt
+		}
 		whole = whole && len(p.Fragment) > 0 && !slices.ContainsFunc(p.Fragment, func(f record.NormalRef) bool { return e.fragments[f] != p.Grant })
 		if !whole {
 			return fmt.Errorf("%w: a choice without the fragment of its grant", ErrWaiting)

@@ -2,6 +2,7 @@ package origintxn
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -68,10 +69,12 @@ func (c *lineage) certify(in RecoverInput) error {
 	if !in.OthersWrites {
 		return nil
 	}
-	for _, node := range c.authority.Admitted {
-		if c.copied(in, node) || !c.certifiable(in, node) {
-			continue
+	for _, g := range slices.Concat(slices.Collect(maps.Values(c.grants)), c.ledger) {
+		if c.ended(g) && len(c.certificates[g.ref]) > 0 {
+			return fmt.Errorf("%w: A has a certificate for serial %d, behind the place where an earlier recovery ended this authority, and its successor began without that write", ErrContradiction, g.header.Slot.Serial)
 		}
+	}
+	for _, node := range c.authority.Admitted {
 		own := slices.DeleteFunc(slices.Clone(c.ledger), func(g grant) bool { return g.header.OriginLaunch.Node != node })
 		lost, err := c.lostChoice(own)
 		if err != nil {
@@ -79,6 +82,9 @@ func (c *lineage) certify(in RecoverInput) error {
 		}
 		if !lost {
 			continue
+		}
+		if !c.certifiable(in, node) {
+			return fmt.Errorf("%w: A has a certificate for a choice of origin %x that no journal and no copy has, and A's certificates alone do not decide: hand in the disk of node %x, and seal A if it lives", ErrWaiting, node[:4], node[:4])
 		}
 		if c.certified == nil {
 			c.certified = map[record.UUID]bool{}
@@ -160,29 +166,67 @@ func (c *lineage) waitsForDisk(err error) error {
 	return err
 }
 
-// keeps returns what the successor must make durable of c before it serves (H3 of the
-// review of part 10's text): for each node with an ordinary write that was decided from its
-// own journal alone, with no certificate of A and no copy, a copy of what that journal has
-// of c, under the name of its memory holder. A's certificates cannot decide such a slot, so
-// without the copy a later recovery that lacks the node's disk would wait for it for ever,
-// over a closure that had served the write. The journal passed the selection, which held
-// it against the sealed disks, so it has what its memory holder retained. Nothing is kept
-// where the certificates have every chosen slot: the copy has every write of the node
-// under c, and that is paid only for a slot that needs it.
-func (c *lineage) keeps(in RecoverInput) []Equivalent {
-	var out []Equivalent
+// ended reports whether g is an ordinary grant to another origin behind the place where
+// an earlier recovery ended this authority (Equivalent.EndsAt): it is left out.
+func (c *lineage) ended(g grant) bool {
+	return c.endsAt != nil && g.header.Slot.Serial > *c.endsAt && c.othersWrite(g)
+}
+
+// keeps adds to volatile what the successor must make durable of c before it serves, so
+// that a later recovery over other disks decides as this one did. Only with the reading of
+// the others' writes. For each admitted node but A's:
+//   - O3 of the review of slice 5a: the serial at which this recovery's cut of c ends
+//     (Equivalent.EndsAt). An ordinary grant behind it was taken as without effect, or no
+//     disk showed it. Only the journals said so, and a later recovery that gets a disk with
+//     more would read a write that this one's successor began without. The first such
+//     place stands: a recovery that has one hands it on unchanged.
+//   - H3 of the review of part 10's text: if an ordinary write of the node was decided from
+//     its own journal alone, with no certificate of A, a copy of what that journal has of
+//     c. A's certificates cannot decide such a slot, so a later recovery that lacks the
+//     node's disk, or gets it in an older state, would wait or read no write. The journal
+//     passed the selection, which held it against the sealed disks, so it has what its
+//     memory holder retained. The copy has every write of the node under c, so it is kept
+//     only for such a slot.
+//
+// Both go into one Equivalent under the name of the node's memory holder; one that is there
+// already is completed.
+func (c *lineage) keeps(in RecoverInput, volatile []Equivalent) []Equivalent {
+	if !in.OthersWrites {
+		return volatile
+	}
+	end := c.endsAt
+	if end == nil {
+		last := uint64(0)
+		for _, slot := range c.cut {
+			last = max(last, slot.Serial)
+		}
+		end = &last
+	}
 	for _, node := range c.authority.Admitted {
-		alone := slices.ContainsFunc(c.cut, func(slot selection.Slot) bool {
-			g := c.grants[slot.Grant]
-			_, chosen := c.chosen[slot.Grant]
-			return chosen && g.header.OriginLaunch.Node == node && c.othersWrite(g) && len(c.certificates[slot.Grant]) == 0
-		})
-		if !alone || c.copied(in, node) || len(c.journals[node]) == 0 {
+		if node == c.authority.Sequencer.Node {
 			continue
 		}
-		out = append(out, Equivalent{Authority: c.hash, Holder: memoryHolder(c.authority, node), Missing: node, Frames: slices.Clone(c.journals[node])})
+		i := slices.IndexFunc(volatile, func(e Equivalent) bool { return e.Authority == c.hash && e.Missing == node })
+		if i < 0 {
+			i = len(volatile)
+			volatile = append(volatile, Equivalent{Authority: c.hash, Holder: memoryHolder(c.authority, node), Missing: node})
+			if c.decidedAlone(node) {
+				volatile[i].Frames = slices.Clone(c.journals[node])
+			}
+		}
+		volatile[i].EndsAt = end
 	}
-	return out
+	return volatile
+}
+
+// decidedAlone reports whether an ordinary write of node as another origin is in c's cut
+// by a choice that no certificate of A names.
+func (c *lineage) decidedAlone(node record.UUID) bool {
+	return slices.ContainsFunc(c.cut, func(slot selection.Slot) bool {
+		g := c.grants[slot.Grant]
+		_, chosen := c.chosen[slot.Grant]
+		return chosen && g.header.OriginLaunch.Node == node && c.othersWrite(g) && len(c.certificates[slot.Grant]) == 0
+	})
 }
 
 // unheld takes the own journal of a node that lost a certified choice out of the

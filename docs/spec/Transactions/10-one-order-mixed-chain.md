@@ -6,8 +6,8 @@
 > **Sections:** 1 what is refused today; 2 how an ordinary slot of another origin is decided; 3 the
 > successor's view; 4 the one baseline; 5 the checkpoint; 6 what stays refused; 7 the steps.
 
-Status: text of 2026-12-25, corrected after its review on 2026-12-26 (H1, H3, H4, S1, V1, B1, K1, K2, S2),
-decided under the owner's delegation; nothing of it is built. It fills in
+Status: text of 2026-12-25, corrected after its review on 2026-12-26 (H1, H3, H4, S1, V1, B1, K1, K2, S2)
+and after the review of slice 5a (O1, O2, O3), decided under the owner's delegation; step 5a is built, off. It fills in
 "slice 5" of [part 5](05-one-order.md), item 8, and uses the words of [part 9](09-one-order-own-writes-recovery.md),
 which did the same for a write of A's own. Each rule gets its test with its code, red first; all of it
 stays behind `RoleConfig.runs`, which no daemon sets.
@@ -28,7 +28,7 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      since 2026-12-26 the decision and no longer a deferral
      ([Replication protocol](../Replication-protocol/01-roles-grants-commit.md#message-schema-addendum-r01-gaps-g-01-and-g-13)).
      So A's journal has every grant and certificate that led to an answer, and "no certificate in
-     A's journal" proves that nobody was answered. Under option (b) a write that a client was
+     A's journal" proves that nobody was answered, as far as A's journal is whole (O1 below). Under option (b) a write that a client was
      answered for could be lost: its grant and certificate only in A's RAM, A loses its power,
      then O's disk is lost, and nothing is left that waits. No build may move that sync without
      taking this part back first. `TestAGrantAndItsCertificateAreDurableBeforeTheyAreSent` holds
@@ -43,19 +43,24 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      by the rule that holds for phase slots today. A choice in O's journal counts. A grant without
      a choice has no effect only if O's journal is whole and its end is vouched for; else it waits,
      by name.
-   - *O is gone too.* What is left of O's choice is A's certificate (`SlotSelection`) in A's
-     journal: A wrote it only after M, which is A, accepted O's choice, and it carries the outcome
-     (COMMIT or NO_EFFECT) and names the choice and the acceptance. A selected slot was shown to
-     readers and copied by the replicas, so the successor must have it: the certificate decides
-     the slot, and for a COMMIT the grant in A's journal has the redo. A grant without a
-     certificate and without O's journal waits for O's disk, by name. No clock, no reply and no
-     count of nodes decides.
+   - *O's disk is not handed in.* The recovery waits for it, by name (O1 of the review of slice
+     5a, decided 2026-12-26). A's certificate (`SlotSelection`) proves its own slot: A wrote it
+     only after M, which is A, accepted O's choice. But no number of certificates proves that A's
+     journal is whole. A disk of A that came back in an older state lacks the last grants and
+     their certificates and reads like a shorter history, and an answered write would be read as
+     nothing. Something else than A's journal must say how far A's stream went, at least up to
+     every grant to O. Only O's own sealed disk does: it names each frame of A that O received.
+     B's copy does not, since A does not wait for B before it sends a grant to another origin.
+     A copy of O's stream, or what an earlier recovery kept, stands for the disk as today.
    - *A certificate against O's journal (H4):* if O's journal has another choice than the
      certificate names, the recovery is refused as a contradiction, `STALE`. If O's journal has no
-     choice for that grant, the certificate decides: it proves that O chose, so O's journal lost
-     its end. That journal is then not whole, and every other grant of O without a choice and
-     without a certificate waits, as with O gone. The answer must not depend on whether O's disk
-     is shown.
+     choice for that grant, the certificate decides, with its outcome, and for a COMMIT the grant
+     in A's ledger has the redo: it proves that O chose, so O's journal lost its end. That
+     journal is then not whole, and every other grant of O without a choice and without a
+     certificate waits. Only O's own journal is taken out of the comparison of the disks (O2):
+     the check of the journal against its sealed disk, the slot that disk saw selected, what it
+     says of the other journals, and its marks stay in force. This needs O's journal and sealed
+     disk, A's journal and sealed disk, and A's launch ended.
    - *A choice in a copy of O's stream* on another node's disk counts as in O's journal, up to
      that copy's synced prefix, as B's copy of A's stream does in part 9, item 2 (H3).
    - *Two choices for one grant* are refused as a contradiction, `STALE`, as for an own write.
@@ -63,14 +68,18 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      operation identity, from what part 9, item 2 names for an own write, and with its refusal: a
      write whose bytes are nowhere while the choice is COMMIT is refused, `UNAVAILABLE`.
    - A client that waited at O hears a doubt, never an answer that the recovery did not prove.
-   - *What a recovery decided is durable before the successor serves (H3).* A slot that was
-     decided from one disk alone, or from RAM (O's journal, a copy, or what M sealed), is written
-     where the next recovery reads it, before the successor serves: the choice and, for a COMMIT,
-     what its effect needs, in the successor's own journal, as `Recovered.Volatile` does for A's
-     own writes. Else a successor that showed the write and then lost its power, with O's disk
-     lost meanwhile, would leave a recovery that waits for O's disk for ever over a closure that
-     had served. A recovery that is cut before it served decides the same again or waits; nothing
-     differs as long as nothing was served.
+   - *What a recovery decided is durable before the successor serves (H3, O3).* Two recoveries
+     over other disks never say otherwise. So each recovery, before its successor serves, keeps
+     for every other origin (`Recovered.Volatile`, an `Equivalent` under the name of its memory
+     holder): the serial at which its cut of the authority ends (`EndsAt`), and, if a write of
+     that origin was decided from its journal with no certificate of A, a copy of what that
+     journal has of the authority. A later recovery takes every ordinary grant to that origin
+     behind that serial as without effect, whatever a disk shows then; the first such place
+     stands and is handed on. A certificate of A behind it is a contradiction, `STALE`: then A's
+     journal was in an older state at the first recovery, and an answered write is at stake.
+     What is kept is on A's disk; a disk of A that comes back behind what a successor wrote on
+     it is not covered, and neither is evidence in which every disk that knows of a write is in
+     an older state, which reads like the closure at an earlier moment.
 3. **The successor's view.** `Recovered.Effects` already puts transactions and A's own writes into
    the one order of the closure, and the successor applies them over the first baseline. The
    writes of the other origins join that list by their place, with nothing else changed. The table
@@ -133,19 +142,18 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      another origin, as slice 3a did for own writes (`fsservice.OwnWritesRead`), and 5b lifts
      that refusal with the code that applies them. No world, a test's included, begins over
      such a history and loses the write in silence.
-     Built (2026-12-26, off, `origintxn/certificate.go`): a write of another origin is read
-     from O's journal, from a copy of O's stream, and from A's certificate where O's disk is
-     not handed in or O's journal lost the choice (H4), each with the same history's hash;
-     S1's refusal; and H3 as `Recovered.Volatile`. As built: A's certificates count only with
-     A's own journal and A's sealed disk in the evidence and A's launch ended (an A that lives
-     is asked to seal what it holds); a grant of such a node without a certificate, a phase
-     slot and a grant that another node holds wait, by a name that says the serial, the origin
-     and the disk; for H3 the successor keeps a copy of what O's journal has of the authority,
-     under the name of its memory holder, only if a slot was decided from O's journal with no
-     certificate (the copy has every write of O under that authority; 5c's trim ends it).
+     Built (2026-12-26, off, `origintxn/certificate.go`; with O1 to O3 of its review): a write
+     of another origin is read from O's journal, from a copy of O's stream, and from A's
+     certificate where O's journal lost the choice (H4), each with the same history's hash;
+     S1's refusal; and what item 2 says is kept. A grant of a node whose journal lost a
+     certified choice that has no certificate itself, a phase slot of it and a grant that
+     another node holds wait, by a name that says the serial, the origin and the disk. With A
+     alive, a certified choice that no journal has makes the recovery wait for A's seal.
      Left as it was: a journal of O that lost its end where A has no certificate is refused,
      `STALE`, because A's disk names it further than it reads. Until 5b every ordinary write
      of another origin behind any open transaction is refused, which is stricter than V1.
+     With the reading on, every recovery keeps something, so 5b must hand a way to keep
+     (`TransactionRecovery.Retain`) to every caller that sets it.
    - *5b, the successor's view:* item 3 in `fsservice.RecoverTransactions` and the node's
      `recoverRuns`: the effects, the answers table, the images compared bit by bit with what the
      old A showed, and the history of V1. Item 4 as far as it needs no checkpoint (B1): the
@@ -158,8 +166,10 @@ stays behind `RoleConfig.runs`, which no daemon sets.
    - *5d, the handoff:* item 5 for `ExportTransfer`.
    The key (part 6, item 8, 4d-6) needs 5a to 5c.
 
-Decided: G-13 stays at option (a) (owner, 2026-12-26, by the standing rule; item 2). Defaults
-taken: A's certificate alone decides a slot whose origin's disk is gone, with its outcome, and a
-grant without a certificate waits; no checkpoint inside a run; a repeat below a trim is refused by
+Decided: G-13 stays at option (a) (owner, 2026-12-26, by the standing rule; item 2); a recovery
+without an origin's disk waits, and A's certificates alone never let it go on (owner, 2026-12-26,
+O1). Defaults taken: A's certificate decides a slot whose choice the origin's journal lost, with
+its outcome, if that origin's sealed disk is there, and a grant without a certificate waits; the
+first recovery's end of an authority stands for every later one (O3); no checkpoint inside a run; a repeat below a trim is refused by
 identity (K2); an ordinary write behind a transaction that is still open after the recovery's
 aborts is refused by name (V1).

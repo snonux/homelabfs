@@ -189,7 +189,7 @@ func TestAMissingJournalWaitsWhateverACertifies(t *testing.T) {
 	if err := w.c.covered(in); !errors.Is(err, ErrWaiting) || !strings.Contains(err.Error(), "no journal of the admitted origin 03000000. A's certificates alone do not decide") {
 		t.Fatalf("with the reading: %v", err)
 	}
-	if err := w.c.certify(in); err != nil || len(w.c.chosen) != 0 || len(w.c.certified) != 0 {
+	if err := w.c.certify(in); !errors.Is(err, ErrWaiting) || len(w.c.chosen) != 0 || len(w.c.certified) != 0 {
 		t.Fatalf("certify took %v, %v (%v)", w.c.chosen, w.c.certified, err)
 	}
 	in.OthersWrites = false
@@ -228,10 +228,11 @@ func TestAJournalAgainstItsCertificate(t *testing.T) {
 	}
 }
 
-// certify takes a certificate's choice only where certificates may stand for the journal:
-// with A's launch not ended, a journal that lacks a certified choice stays as it is, and
-// the selection holds it against the sealed disks as before.
-func TestCertifyTakesNothingWhileALives(t *testing.T) {
+// certify takes a certificate's choice only where certificates may stand for the journal.
+// With A's launch not ended, a journal that lacks a certified choice makes the recovery
+// wait, by a name that asks for A's seal, and nothing is taken. (Before O1's cure this was
+// TestCertifyTakesNothingWhileALives, and the selection found the journal out.)
+func TestCertifyWaitsWhileALives(t *testing.T) {
 	for _, ended := range []bool{true, false} {
 		w := newCertWorld()
 		w.c.authority.Admitted = []record.UUID{w.a.Node, w.o.Node}
@@ -242,11 +243,77 @@ func TestCertifyTakesNothingWhileALives(t *testing.T) {
 		if ended {
 			in.Gone = []record.Launch{w.a}
 		}
-		if err := w.c.certify(in); err != nil {
-			t.Fatal(err)
+		err := w.c.certify(in)
+		if ended != (err == nil) || !ended && (!errors.Is(err, ErrWaiting) || !strings.Contains(err.Error(), "seal A if it lives")) {
+			t.Fatalf("A ended %v: %v", ended, err)
 		}
 		if taken := w.c.chosen[w.g.ref] == w.choice; taken != ended || w.c.certified[w.o.Node] != ended {
 			t.Fatalf("A ended %v: chosen %v, certified %v", ended, w.c.chosen, w.c.certified)
 		}
+	}
+}
+
+// O3 of the review of slice 5a: what a recovery keeps, and what a later one does with it.
+// With the reading on, each node but A's gets a record with the serial at which the cut
+// ended; frames only where a write of the node was decided with no certificate of A. A
+// place that an earlier recovery kept is handed on unchanged. Without the reading nothing
+// is kept.
+func TestWhatARecoveryKeepsOfItsCut(t *testing.T) {
+	w := newCertWorld()
+	b := w.c.authority.OwnerPartner
+	w.c.authority.Admitted = []record.UUID{w.a.Node, b.Node, w.o.Node}
+	w.c.grants[w.g.ref], w.c.chosen[w.g.ref] = w.g, w.choice
+	w.c.cut = []selection.Slot{{Serial: 2}, {Serial: 3, Grant: w.g.ref}}
+	w.c.journals = map[record.UUID][][]byte{w.o.Node: {{1}, {2}}}
+	if got := w.c.keeps(RecoverInput{}, nil); len(got) != 0 {
+		t.Fatalf("without the reading: %+v", got)
+	}
+	in := RecoverInput{OthersWrites: true}
+	got := w.c.keeps(in, nil)
+	if len(got) != 2 || got[0].Missing != b.Node || got[1].Missing != w.o.Node || got[1].Holder != w.a || *got[0].EndsAt != 3 || *got[1].EndsAt != 3 || len(got[0].Frames) != 0 || len(got[1].Frames) != 2 {
+		t.Fatalf("kept %+v", got)
+	}
+	w.c.certificates[w.g.ref] = []certificate{w.cert(1)}
+	if got := w.c.keeps(in, nil); len(got) != 2 || len(got[1].Frames) != 0 {
+		t.Fatalf("with A's certificate for the slot: %+v", got)
+	}
+	one := uint64(1)
+	w.c.endsAt = &one
+	had := []Equivalent{{Authority: w.c.hash, Holder: w.a, Missing: w.o.Node, Frames: [][]byte{{7}}, EndsAt: &one}}
+	if got := w.c.keeps(in, had); len(got) != 2 || *got[0].EndsAt != 1 || *got[1].EndsAt != 1 || len(got[0].Frames) != 1 {
+		t.Fatalf("with a place that an earlier recovery kept: %+v", got)
+	}
+}
+
+// An ordinary grant to another origin behind the place where an earlier recovery ended the
+// authority is left out; a certificate of A for one is a contradiction. A grant at or
+// before that place, a phase slot and A's own write are not touched by it.
+func TestAGrantBehindAnEarlierRecoverysEnd(t *testing.T) {
+	w := newCertWorld()
+	if w.c.ended(w.g) {
+		t.Fatal("without a kept place")
+	}
+	for at, out := range map[uint64]bool{0: true, 2: true, 3: false, 9: false} {
+		w.c.endsAt = &at
+		if w.c.ended(w.g) != out {
+			t.Fatalf("kept place %d, grant at 3: left out %v", at, !out)
+		}
+	}
+	two := uint64(2)
+	w.c.endsAt = &two
+	phase, own := w.g, w.g
+	phase.rec.Payload = record.TxnHome{}
+	own.header.OriginLaunch, own.header.Recipient = w.a, w.c.authority.OwnerPartner
+	if w.c.ended(phase) || w.c.ended(own) {
+		t.Fatal("a phase slot or an own write of A is left out")
+	}
+	w.c.ledger = []grant{w.g}
+	in := RecoverInput{OthersWrites: true}
+	if err := w.c.certify(in); err != nil {
+		t.Fatalf("without a certificate: %v", err)
+	}
+	w.c.certificates[w.g.ref] = []certificate{w.cert(1)}
+	if err := w.c.certify(in); !errors.Is(err, ErrContradiction) || !strings.Contains(err.Error(), "serial 3") {
+		t.Fatalf("with a certificate behind the kept place: %v", err)
 	}
 }

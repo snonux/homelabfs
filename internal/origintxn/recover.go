@@ -70,6 +70,13 @@ type Equivalent struct {
 	Missing   record.UUID
 	Frames    [][]byte
 	Fence     record.Hash
+	// EndsAt, if set, is the serial of the last slot in the cut of the recovery that kept this
+	// copy, zero for none (O3 of the review of slice 5a). Its successor began from that cut.
+	// So a later recovery takes every ordinary grant to Missing as another origin behind that
+	// serial as without effect, whatever a disk shows then: a choice for one decides nothing.
+	// Nobody was answered for it unless A's journal was in an older state then; a certificate
+	// of A for one is therefore a contradiction. See lineage.keeps.
+	EndsAt *uint64
 }
 
 // RecoverInput is the evidence for one closure. Predecessors are all
@@ -362,6 +369,7 @@ type lineage struct {
 	selections   []selection.Selection
 	uncertified  *grant
 	journals     map[record.UUID][][]byte // each node's own frames of this authority's slots
+	endsAt       *uint64                  // the first Equivalent.EndsAt of the copies for this authority
 }
 
 // Recover resolves every slot of every authority from the origins' durable
@@ -410,7 +418,7 @@ func Recover(in RecoverInput) (*Recovered, error) {
 			return nil, err
 		}
 		r.ownWrites(c)
-		r.volatile = append(r.volatile, c.keeps(in)...)
+		r.volatile = c.keeps(in, r.volatile)
 		r.baseline = c.digest(r.baseline)
 		r.predecessors = append(r.predecessors, c.hash)
 	}
@@ -472,7 +480,7 @@ func (c *lineage) choose(evidence RecoverInput, baseline record.Hash, without *r
 		if err := g.restsOn(baseline); err != nil {
 			return err
 		}
-		if _, known := c.grants[g.ref]; !known && (without == nil || g.ref != *without) {
+		if _, known := c.grants[g.ref]; !known && (without == nil || g.ref != *without) && !c.ended(g) {
 			in.Frontier.Through = max(in.Frontier.Through, g.header.Slot.Serial)
 			last[g.header.OriginLaunch] = max(last[g.header.OriginLaunch], g.header.Slot.Serial)
 			in.Grants = append(in.Grants, unchosen(g))
@@ -544,7 +552,7 @@ func (r *Recovered) ownWrites(c *lineage) {
 // cannot resume is refused: an ordinary write unless it is A's own and the evidence reads those.
 func (c *lineage) granted(evidence RecoverInput, baseline record.Hash, without *record.NormalRef, in *selection.Input, last map[record.Launch]uint64) (phases []selection.TxnPhase, err error) {
 	for ref, g := range c.grants {
-		if without != nil && ref == *without {
+		if without != nil && ref == *without || c.ended(g) {
 			continue
 		}
 		h := g.header

@@ -486,21 +486,25 @@ func keptOfC(t *testing.T, at int, in origintxn.RecoverInput, first *origintxn.R
 	if _, alone := origintxn.Recover(later); !errors.Is(alone, origintxn.ErrWaiting) || !strings.Contains(alone.Error(), "A's certificates alone") {
 		t.Fatalf("cut %d: without C's disk and without a copy: %v", at, alone)
 	}
-	if len(copies) == 0 {
-		later = lost
-	} else if len(copies) != 1 || copies[0].Holder != in.Predecessors[len(in.Predecessors)-1].Sequencer {
+	// One record for C each time: the place where the cut ended (O3), and C's frames only
+	// where a slot needs them.
+	if len(copies) != 1 || copies[0].Holder != in.Predecessors[len(in.Predecessors)-1].Sequencer || copies[0].EndsAt == nil || *copies[0].EndsAt != first.OthersWrites()[0].Serial {
 		t.Fatalf("cut %d: the recovery keeps %+v", at, copies)
+	}
+	needed = len(copies[0].Frames) > 0
+	if !needed {
+		later = lost
 	}
 	later.Equivalents = append(slices.Clone(later.Equivalents), copies...)
 	again, err := origintxn.Recover(later)
 	if err != nil {
-		t.Fatalf("cut %d: %d copies kept, and a later recovery without C's choice on its disk: %v", at, len(copies), err)
+		t.Fatalf("cut %d: frames kept %v, and a later recovery without C's choice on its disk: %v", at, needed, err)
 	}
 	was, is := first.OthersWrites()[0], again.OthersWrites()
 	if len(is) != 1 || is[0].Grant != was.Grant || is[0].Commit != was.Commit || again.Baseline() != first.Baseline() {
-		t.Fatalf("cut %d: %d copies kept, and the later recovery read %+v, at first %+v", at, len(copies), is, was)
+		t.Fatalf("cut %d: frames kept %v, and the later recovery read %+v, at first %+v", at, needed, is, was)
 	}
-	return len(copies) == 1
+	return needed
 }
 
 // C's own power is cut at each sync of C behind its request, and then A's, alone or with
