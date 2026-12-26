@@ -1,0 +1,49 @@
+package recovery_test
+
+import (
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/recovery"
+)
+
+// Only two actual frames. For the oldest launch, BuildReports allocates
+// the third position to another report before building the fourth.
+func floorReports(t *testing.T) (*world, recovery.Submission) {
+	t.Helper()
+	w := newWorld(t)
+	for i := range 2 {
+		if err := w.runTo(w.newClaim(byte(0x31+i), false), phaseStage); err != nil {
+			t.Fatal(err)
+		}
+		w.launches = append(w.launches, record.Launch{Node: nodeO, Incarnation: uid(byte(0xc1 + i))})
+	}
+	s := w.submission()
+	if len(s.Reports) != 2 || s.Reports[0].Ref.Sequence != 3 || s.Reports[1].Ref.Sequence != 4 {
+		t.Fatal("need consecutive reports")
+	}
+	return w, s
+}
+
+func TestLedgerRequiresInspectedDurablePrefix(t *testing.T) {
+	w, s := floorReports(t)
+	for _, r := range s.Reports {
+		s.Reports = []recovery.Report{r}
+		s.Old = r.Payload.Old
+		for _, through := range []uint64{0, 2, 3, 4} {
+			l := w.ledger(s.Old)
+			other := w.stream
+			other.Journal = uid(0x73)
+			l.Assertions = append(l.Assertions, segment.DurableAssertion{Stream: other, Through: 50}, segment.DurableAssertion{Stream: w.stream, Through: through})
+			got := recovery.Reconcile(l, s)
+			if through <= 2 {
+				if got.Hold != recovery.Running || len(got.Seal.Unresolved) != 1 {
+					t.Errorf("valid prefix, report %d, hold %v %s", r.Ref.Sequence, got.Hold, got.Reason)
+				}
+			} else if got.Hold != recovery.Quarantined || len(got.Seal.Reports)+len(got.Resend) != 0 {
+				t.Errorf("asserted %d, inspected 2, report %d, hold %v %s", through, r.Ref.Sequence, got.Hold, got.Reason)
+			}
+		}
+	}
+}
