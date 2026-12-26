@@ -18,7 +18,6 @@ import (
 func orderedPublishedOrigin(t *testing.T) (*serveCluster, serveOptions, record.NormalAuthority, record.OriginStream) {
 	t.Helper()
 	s, m, o, a := coordinatedMembers(t, true)
-	s.published = true
 	e := &evidenceCluster{snapshotCluster: &snapshotCluster{serveCluster: s, auth: a}, patience: 20 * time.Second}
 	for _, srv := range s.serves {
 		if srv.node.Client() != nil {
@@ -40,6 +39,7 @@ func orderedPublishedOrigin(t *testing.T) (*serveCluster, serveOptions, record.N
 	stream := e.streamOf(2)
 	old := s.serves[2].node.Identity()
 	s.stopOne(2)
+	s.published = true // only A retains published claims on shutdown
 	r := s.serves[0].node.Replication()
 	s.await("C drained", func() bool { _, ok := r.SessionWith(old.Node); return !ok })
 	d := orderedConnection(t, m, coord.Daemon)
