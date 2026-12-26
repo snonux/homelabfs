@@ -161,13 +161,13 @@ func (f *firstFormation) advance(ctx context.Context, n *normalnode.Node, a reco
 }
 
 func (f *firstFormation) finish(ctx context.Context, n *normalnode.Node, links normalnode.FormationLinks) (bool, error) {
-	err := n.FormationCommit(ctx, f.commit)
+	err := (normalnode.RestartSessions{Node: n}).CommitFormation(ctx, f.commit, links)
 	switch {
 	case err == nil:
 		f.sent = links
 	case errors.Is(err, normalnode.ErrCommittedNotSent):
 		// Commit succeeded. Retry delivery without reporting SERVING again.
-	case errors.Is(err, normalnode.ErrNotFormable):
+	case errors.Is(err, normalnode.ErrNotFormable), errors.Is(err, normalnode.ErrNotReady):
 		return false, nil // votes can still be in flight
 	default:
 		return false, err

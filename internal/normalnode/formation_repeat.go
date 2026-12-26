@@ -3,9 +3,9 @@ package normalnode
 import (
 	"bytes"
 	"context"
-	"errors"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/transport"
 )
 
 // FormationLinks identifies the original launches' READY sessions for
@@ -71,16 +71,51 @@ func (s RestartSessions) RepeatFormation(ctx context.Context, c FormationCommit,
 	if current, ok := s.FormationLinks(m); !ok || links != current || n.repl.Ready() != nil {
 		return ErrNotReady
 	}
-	if n.repl.local != a.Sequencer {
-		return n.sendVote(ctx, a.Sequencer, m, record.FormationPrepared)
+	return links.deliver(ctx, n, m, a.Sequencer)
+}
+
+// CommitFormation is the ordered first commit. A session that supplied
+// a vote must also carry the corresponding reply.
+func (s RestartSessions) CommitFormation(ctx context.Context, c FormationCommit, links FormationLinks) error {
+	return s.Node.commitFormation(ctx, c, &links)
+}
+
+// Capture the immutable carrier link *before* rechecking registrations.
+// Sending by launch after the check could select a replacement socket
+// that supplied no vote. Never hold either lock during socket I/O.
+func (links FormationLinks) deliver(ctx context.Context, n *Node, m FormationManifest, a record.Launch) error {
+	if n.carrier == nil {
+		return ErrNotReady
 	}
-	var errs []error
-	for _, peer := range m.Members {
-		if peer != a.Sequencer {
-			errs = append(errs, n.sendVote(ctx, peer, m, record.FormationCommitted))
+	h, err := m.Hash()
+	if err != nil {
+		return err
+	}
+	vote := record.FormationVote{Formation: m.Formation, Manifest: h, Phase: record.FormationPrepared}
+	if n.repl.local == a {
+		vote.Phase = record.FormationCommitted
+	}
+	for _, peer := range links.peers {
+		if peer == nil {
+			continue
+		}
+		l, err := n.carrier.link(peer.peer)
+		if err != nil {
+			return err
+		}
+		now, ok := (RestartSessions{Node: n}).FormationLinks(m)
+		if !ok || links != now || peer.header != l.header {
+			return ErrNotReady
+		}
+		raw, err := record.EncodeControl(record.NormalControl{Header: l.header, Payload: vote})
+		if err != nil {
+			return err
+		}
+		if err := n.carrier.send(ctx, l, transport.NormalControl, transport.Control, raw); err != nil {
+			return err
 		}
 	}
-	return errors.Join(errs...)
+	return nil
 }
 
 func (n *Node) checkCommitted(ctx context.Context, m FormationManifest) error {
