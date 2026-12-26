@@ -151,8 +151,12 @@ func (r *Receiver) AdvanceResync(ctx context.Context, rs Resync) (Phase, error) 
 	if err != nil {
 		return r.failedPhase(err)
 	}
-	if done, err := r.pointsTo(ctx, p.d); err != nil || done {
-		return PhaseReplaying, err
+	root, err := r.adoptPublished(ctx)
+	if err != nil {
+		return r.failedPhase(err)
+	}
+	if root != nil && root.d == p.d {
+		return PhaseReplaying, nil
 	}
 	if err := r.stage(ctx, p, rs); err != nil {
 		return r.failedPhase(err)
@@ -520,8 +524,8 @@ func (r *Receiver) pointsTo(ctx context.Context, d record.Hash) (bool, error) {
 	return root != nil && root.d == d, err
 }
 
-// readPointer loads the root pointer and the manifest it names; nil when no
-// pointer was ever published. It makes the pointer durable first: an install
+// readPointer loads the root pointer and checks the files it names. It
+// returns nil when no pointer was ever published. It makes the pointer durable first: an install
 // that ended before the sync of the directory left one that a power cut takes
 // back to the older root, after this one was reported as installed.
 func (r *Receiver) readPointer(ctx context.Context) (*installedRoot, error) {
@@ -543,6 +547,9 @@ func (r *Receiver) readPointer(ctx context.Context) (*installedRoot, error) {
 	}
 	m, err := r.readManifest(ctx, d)
 	if err != nil {
+		return nil, err
+	}
+	if err := verifyInstalledFiles(ctx, r.cfg.Backend, r.installDir(d), m); err != nil {
 		return nil, err
 	}
 	root := &installedRoot{d: d, policy: policy, cuts: map[record.OriginStream]record.SourceCut{}}
@@ -568,10 +575,13 @@ func (r *Receiver) readManifest(ctx context.Context, d record.Hash) (record.Clos
 	return m, nil
 }
 
-// InstalledCheckpoint returns the D the root pointer names, if any. Nothing
+// InstalledCheckpoint returns D only after reading back its files and
+// finishing any outstanding adoption by this receiver. Nothing
 // of a stage is visible here before its pointer is published.
 func (r *Receiver) InstalledCheckpoint(ctx context.Context) (record.Hash, bool, error) {
-	root, err := r.readPointer(ctx)
+	r.resyncMu.Lock()
+	defer r.resyncMu.Unlock()
+	root, err := r.adoptPublished(ctx)
 	if err != nil || root == nil {
 		return record.Hash{}, false, err
 	}
@@ -593,6 +603,8 @@ func (r *Receiver) install(ctx context.Context, p *stagePlan) error {
 	if err := r.installCopies(ctx, p); err != nil {
 		return err
 	}
+	// Even a failed publication can have renamed ROOT before a sync failed.
+	r.pendingRoot = &pendingInstall{p.d, p.basis, p.m.Sources}
 	if err := r.publishPointer(ctx, p); err != nil {
 		return err
 	}
@@ -600,8 +612,10 @@ func (r *Receiver) install(ctx context.Context, p *stagePlan) error {
 	if err != nil {
 		return err
 	}
-	r.installed = root
-	return r.reloadCopies(ctx, p.m)
+	if root == nil || root.d != p.d {
+		return fmt.Errorf("receiver: ROOT changed during install: %w", ErrStagingBlocked)
+	}
+	return r.finishInstall(ctx, root)
 }
 
 func (r *Receiver) installDir(d record.Hash) string {
@@ -684,17 +698,23 @@ func verifyWhole(ctx context.Context, b segment.Backend, name string, a record.A
 	}
 	defer func() { retErr = errors.Join(retErr, f.Close()) }()
 	h := sha256.New()
-	buf := make([]byte, stagePiece)
+	buf := make([]byte, max(1, min(a.Length, stagePiece)))
 	var off int64
 	for {
 		n, err := f.ReadAt(ctx, buf, off)
+		if uint64(n) > a.Length-uint64(off) {
+			return fmt.Errorf("receiver: install root %s exceeds declared size: %w", name, ErrStagingBlocked)
+		}
 		h.Write(buf[:n])
 		off += int64(n)
-		if errors.Is(err, io.EOF) || (err == nil && n == 0) {
+		if err == io.EOF {
 			break
 		}
 		if err != nil {
 			return err
+		}
+		if n == 0 {
+			return io.ErrNoProgress
 		}
 	}
 	if uint64(off) != a.Length || !bytes.Equal(h.Sum(nil), a.SHA256[:]) {
@@ -750,19 +770,15 @@ func (r *Receiver) publishPointer(ctx context.Context, p *stagePlan) error {
 	return publish(ctx, r.cfg.Backend, r.gatedDir(), pointerName, data, p.fail)
 }
 
-// reloadCopies reopens every foreign copy of the manifest from its anchor.
+// reloadCopy reopens a foreign copy of the manifest from its anchor.
 // The caller holds r.mu.
-func (r *Receiver) reloadCopies(ctx context.Context, m record.ClosureCheckpoint) error {
-	for _, sc := range m.Sources {
-		if !r.copyStream(sc.Stream) {
-			continue
-		}
-		r.state(sc.Stream).reset()
-		if _, err := r.load(ctx, sc.Stream); err != nil {
-			return err
-		}
+func (r *Receiver) reloadCopy(ctx context.Context, stream record.OriginStream) error {
+	if !r.copyStream(stream) {
+		return nil
 	}
-	return nil
+	r.state(stream).reset()
+	_, err := r.load(ctx, stream)
+	return err
 }
 
 // reset drops a copy's opened state so the next load reopens and

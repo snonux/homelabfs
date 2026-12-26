@@ -181,12 +181,13 @@ type Receiver struct {
 	mu sync.Mutex
 	// resyncMu serializes the resync transition (resync.go); install also
 	// takes mu while it changes copies.
-	resyncMu  sync.Mutex
-	installed *installedRoot
-	cfg       Config
-	copies    replicaBackend
-	vol       record.NormalVolume
-	streams   map[record.OriginStream]*copyState
+	resyncMu    sync.Mutex
+	pendingRoot *pendingInstall // guarded by resyncMu, from publication until adoption
+	installed   *installedRoot
+	cfg         Config
+	copies      replicaBackend
+	vol         record.NormalVolume
+	streams     map[record.OriginStream]*copyState
 	// departed: streams whose origin left S but whose latest checkpoint is
 	// still in r's own stream, or in one of an earlier launch (keep.go).
 	departed  map[record.OriginStream]*copyState
