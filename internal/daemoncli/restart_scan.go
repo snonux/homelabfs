@@ -94,6 +94,7 @@ type restartBudget struct {
 	entries     int
 	bytes       int64
 	listed      map[string]*restartEntry
+	opened      map[string]vfs.Info
 }
 
 type restartDir struct {
@@ -106,6 +107,16 @@ func (b *restartBudget) OpenDir(ctx context.Context, path string) (vfs.Dir, erro
 	dir, err := b.Backend.OpenDir(ctx, path)
 	if err != nil {
 		return nil, err
+	}
+	if !b.directories {
+		info, err := dir.Stat(ctx)
+		if err != nil {
+			return nil, errors.Join(err, dir.Close())
+		}
+		if b.opened == nil {
+			b.opened = make(map[string]vfs.Info)
+		}
+		b.opened[path] = info
 	}
 	return restartDir{dir, b, path}, nil
 }

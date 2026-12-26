@@ -36,13 +36,30 @@ func (d *restartDisk) syncReports(ctx context.Context, b segment.Backend, expect
 	}
 	// Like OpenRollingOriginSource, cover both sides of any unfinished
 	// publication rename. The spool is absent on a node that never used it.
-	if err := b.SyncDir(ctx, segment.OriginSpool); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := syncReportSpool(ctx, b); err != nil {
 		return err
 	}
 	if err := syncRestartParents(ctx, b, expected); err != nil {
 		return err
 	}
 	return d.confirmReports(ctx, expected)
+}
+
+// Only a consistently absent spool excuses ENOENT. A failed sync of
+// a directory known to exist is never evidence of durability.
+func syncReportSpool(ctx context.Context, b segment.Backend) error {
+	_, statErr := b.Stat(ctx, segment.OriginSpool)
+	if statErr != nil && !errors.Is(statErr, fs.ErrNotExist) {
+		return statErr
+	}
+	err := b.SyncDir(ctx, segment.OriginSpool)
+	if statErr == nil || !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if _, check := b.Stat(ctx, segment.OriginSpool); !errors.Is(check, fs.ErrNotExist) {
+		return errors.Join(err, check)
+	}
+	return ctx.Err()
 }
 
 func (b *restartBudget) syncInspected(ctx context.Context, name string) (err error) {
@@ -99,7 +116,7 @@ func (d *restartDisk) confirmReports(ctx context.Context, expected []recovery.Re
 		}
 	}
 	same := func(a, b *restartEntry) bool { return *a == *b }
-	if !slices.Equal(check.origins, expected) || !maps.EqualFunc(d.files.listed, check.files.listed, same) {
+	if !slices.Equal(check.origins, expected) || !maps.Equal(d.files.opened, check.files.opened) || !maps.EqualFunc(d.files.listed, check.files.listed, same) {
 		return errRestartInventory
 	}
 	return ctx.Err()
