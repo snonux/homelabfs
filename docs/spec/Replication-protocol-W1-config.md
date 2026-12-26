@@ -326,8 +326,16 @@ Defaults (fail closed, smallest scope, feature deferred):
     With the current daemon the pass stops at EXCLUDING, even when there are
     no streams. The clean-stop check of the journal at daemon start supplies
     no inventory or evidence to this pass.
-  - **Hints:** the installed authority (candidate (a)); the etcd pointer
-    (b) is not read.
+  - **Hints.** The installed authority is candidate (a). Only an ordered
+    test start with a coordination client also reads activation (b), once
+    per installed member before EXCLUDING (up to 32). All answers must
+    name the same activation, roles, lineage and transaction revision.
+    A missing registration, invalid response or partial vector stops
+    the pass. If the first read is unavailable, the candidate alone
+    supplies the initial wait set. DISCOVERING would still need (b).
+    When the two hints name different sequencers both must confirm.
+    A pointer naming this node in either role or a role outside S stops
+    plain restart. Neither hint proves authority or revocation.
   - **Collaborators.** The daemon has no recovery-only session, no local
     cache or client proof, no discovery over EXCLUDING, no seal path to A
     and no intent store past EXCLUDING. So `Revoke` confirms no node and `Local`

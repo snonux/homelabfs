@@ -78,6 +78,18 @@ func (g *reopeningGrants) GetGrant(ctx context.Context, volume fsapi.UUID) (coor
 	return readReopening(ctx, g, func(c grantClient) (coord.Allocation, error) { return c.GetGrant(ctx, volume) })
 }
 
+// GetActivation uses the same lifetime and reopening rules as GetGrant.
+// Only an ordered restart asks, once for each installed member.
+func (g *reopeningGrants) GetActivation(ctx context.Context, volume fsapi.UUID) (coord.ActivationRecord, error) {
+	return readReopening(ctx, g, func(c grantClient) (coord.ActivationRecord, error) {
+		reader, ok := c.(normalnode.ActivationReader)
+		if !ok {
+			return coord.ActivationRecord{}, coord.ErrDenied
+		}
+		return reader.GetActivation(ctx, volume)
+	})
+}
+
 // GetAttempt and GetReservation implement participant.Attempts.
 func (g *reopeningGrants) GetAttempt(ctx context.Context, attempt fsapi.UUID) (coord.AttemptRecord, error) {
 	return readReopening(ctx, g, func(c grantClient) (coord.AttemptRecord, error) { return c.GetAttempt(ctx, attempt) })
