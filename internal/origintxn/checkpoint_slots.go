@@ -28,7 +28,7 @@ func (c *lineage) checkpointSources(sources []record.SourceCut) (sealedEnds, err
 	for _, s := range sources {
 		e := ends[s.Stream]
 		if s.Anchor != 1 || s.Through != e.Through || !c.currentSource(s.Stream) || seen[s.Stream] {
-			return nil, fmt.Errorf("%w: checkpoint source differs from sealed journal", ErrContradiction)
+			return nil, fmt.Errorf("%w: checkpoint source %v differs from sealed journal (through %d, sealed %d, current %t)", ErrContradiction, s.Stream, s.Through, e.Through, c.currentSource(s.Stream))
 		}
 		seen[s.Stream] = true
 		if s.Through != 0 && (e.First != 1 || s.Last == nil || *s.Last != e.Frames[e.Through]) {
