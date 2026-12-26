@@ -105,6 +105,15 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 		}
 		return slices.Contains([]string{"Exclusive", "serial", "machine", "recipient", "sequence", "sequenceThen"}, name)
 	}), map[string][]string{
+		"first seal only: verify the shared lock and gate, then read and install inside Sequence": {
+			"serial_seal.go closure.firstHistory: c.serial",
+			"serial_seal.go closure.firstSerialSeal: c.serial",
+			"serial_seal.go closure.firstSerialSeal: serial.Sequence",
+			"serial_seal.go closure.firstSerialSeal: serial.gate",
+			"serial_seal.go closure.firstSerialSeal: serial.mu",
+			"serial_seal.go closure.writeFirstSeal: Ledger().Install",
+			"serial_seal.go closure.writeFirstSeal: serial.Ledger",
+		},
 		"a number, not the stream": {
 			"answers.go answer.acceptance: a.serial",
 			"answers.go answer.acceptance: accepted.sequence",
@@ -284,6 +293,9 @@ func TestWhoShowsACut(t *testing.T) {
 			"slot_holder.go closure.deny: published.Reply",
 			"slot_holder.go closure.repeat: published.again",
 			"snapshot_gate.go snapshotGate.refuse: published.Reply",
+		},
+		"nobody: A checks publication under Sequence before sealing": {
+			"serial_seal.go closure.firstHistory: view.Frontiers",
 		},
 		"nobody: A compares a message": {
 			"answers.go closure.repeated: published.complete",
