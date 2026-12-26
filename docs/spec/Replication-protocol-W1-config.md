@@ -330,7 +330,7 @@ Defaults (fail closed, smallest scope, feature deferred):
     (b) is not read.
   - **Collaborators.** The daemon has no recovery-only session, no local
     cache or client proof, no discovery over EXCLUDING, no seal path to A
-    and no durable intent store. So `Revoke` confirms no node and `Local`
+    and no intent store past EXCLUDING. So `Revoke` confirms no node and `Local`
     proves nothing (silence is never exclusion): such a pass would stop at
     WAITING(exclusion). Discovery, the disk, the sequencer and the frontend
     refuse; the intent store admits only EXCLUDING, whose collaborators
@@ -394,7 +394,7 @@ run (built with go1.25, refuses this go1.26 module).
 Not done: the `7r3` path in the daemon (ordered starts outside tests,
 then every collaborator past EXCLUDING: recovery-only sessions and
 revocation, the local cache and client proofs, discovery, the seal path,
-frontend registration, a durable intent store), er3/fr3 for a restarted A
+frontend registration, durable intents beyond EXCLUDING), er3/fr3 for a restarted A
 or B, and a periodic driver.
 
 ## Accept-loss key (W2)
