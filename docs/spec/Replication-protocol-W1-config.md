@@ -427,14 +427,12 @@ Defaults (fail closed, smallest scope, feature deferred):
     A's volatile receipt from successful sync and readback at the exact tip.
     Under the same right and lock recheck history and retention and reproduce
     the seal bytes with the original time. No receipt after restart or uncertain
-    write. No second append, installation or release. The seal remains void
-    until matching reports are durable.
+    write. No second append, installation or release. Only durable matching reports make the seal effective.
     Verify immutable private histories from frame one, seals and repeated reads.
     No anchors, repairs, origin appends or releases. Between report intent and
     submission sync inspected origin files, directories, spool if present and
     parents. Repeat bounded inspection for identical files, bytes and streams.
-    A partial final frame stays as evidence only. Tests supply peer answers.
-    The daemon still stops in EXCLUDING.
+    Partial tails are evidence only. Tests supply peers. The daemon stops in EXCLUDING.
   - **Receiver inspection.** Before the final local scan returns, the
     ordered pass checks up to 64 current copies under `replica-v3` (up
     to 512 directory entries above the frame files). It uses the same
