@@ -306,8 +306,8 @@ class Findings(Seam):
         self.assertTrue(tw.alive(self.daemon_pid()))
         self.assertTrue((self.f3(VOL) / 'deadman.pid').exists(), 'the daemon serves, and there is no dead-man that could end it')
 
-    def sample_lock(self, unsigned):
-        """Stop the played dead-man just before or just after mkdir, before lock_sign."""
+    def prepare_lock_sample(self):
+        """Put mkdir in place before the dead-man's shell caches its path."""
         mkdir = self.t / 'realbin/mkdir'
         self.assertFalse(mkdir.exists())
         staged = self.fake / 'mkdir'
@@ -317,11 +317,12 @@ case "$1" in
         if [ -e "$FAKE/sample" ] && [ "$PPID" = "$(cat "${1%/lock}/deadman.pid" 2>/dev/null)" ]; then
             if [ -f "$FAKE/unsigned" ]; then /bin/mkdir "$@" || exit 1; fi
             echo "$PPID" >"$FAKE/at-lock"
-            for_limit=300
-            while [ -e "$FAKE/sample" ] && [ "$for_limit" -gt 0 ]; do
+            left=300
+            while [ -e "$FAKE/sample" ] && [ "$left" -gt 0 ]; do
                 /bin/sleep 0.05
-                for_limit=$((for_limit - 1))
+                left=$((left - 1))
             done
+            if [ "$left" -eq 0 ]; then : >"$FAKE/expired"; fi
             if [ -f "$FAKE/unsigned" ]; then exit 0; fi
         fi ;;
 esac
@@ -329,6 +330,9 @@ exec /bin/mkdir "$@"
 ''')
         staged.chmod(0o755)
         staged.rename(mkdir)
+
+    def sample_lock(self, unsigned):
+        """Pause the played dead-man before or just after mkdir, before lock_sign."""
         if unsigned:
             (self.fake / 'unsigned').touch()
         sample = self.fake / 'sample'
@@ -338,11 +342,14 @@ exec /bin/mkdir "$@"
             self.until(lambda: mark.exists() and mark.read_text().strip() == str(self.deadman_pid()), 5, 'dead-man at mkdir')
             self.assertEqual((self.f3(VOL) / 'lock').exists(), unsigned)
             self.assertFalse((self.f3(VOL) / 'lock/pid').exists())
-            return self.act('look').last
+            last = self.act('look').last
+            self.assertFalse((self.fake / 'expired').exists())
+            return last
         finally:
             sample.unlink()
 
     def test_after_a_lost_start_look_and_cleanup_find_the_way(self):
+        self.prepare_lock_sample()
         p = self.lost_start()
         self.assertRegex(p.stdout, r'Its dead-man runs \(DEADMAN runs PID %d\)' % self.deadman_pid())  # read from the host, not assumed
         (self.t / 'net-gone').unlink()
