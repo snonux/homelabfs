@@ -1,11 +1,11 @@
 # Review of ad5, T6, fifth file: the session at the node, and the door of a serving node
 
-> **What:** independent safety reviews of slices 6i-4 (be944be7), 6i-5a (e47d4a66), 6i-5b (b23b29d9) and 6i-6 (777a4bba) of T6. Conditions C82 to C88, findings 80 to 86.
-> **When:** before 6j gives a daemon the session, or when a condition from C82 on is closed.
-> **Sections:** the two tables; Part 19: the session at the node; Part 20: one set of rights and the exchange at an install; Part 21: the steps at a serving node; Part 22: a promise and the close there. Each part: the attacks, the default configuration, the findings, the conditions, what ran, what was not checked.
+> **What:** independent safety reviews of slices 6i-4 (be944be7), 6i-5a (e47d4a66), 6i-5b (b23b29d9), 6i-6 (777a4bba) and 6j (db1d263f) of T6. Conditions C82 to C91, findings 80 to 89; what is open of all parts.
+> **When:** before the key is set on any node, or when a condition from C82 on is closed.
+> **Sections:** the two tables; Part 19: the session at the node; Part 20: one set of rights and the exchange at an install; Part 21: the steps at a serving node; Part 22: a promise and the close there; Part 23: the daemon reads asks; What is open of T6. Each part: the attacks, the default configuration, the findings, the conditions, what ran, what was not checked.
 
 Independent safety reviews of 2026-12-25 and 2026-12-26. They continue `REVIEW-ad5-t6-4.md`, which is on the branch of part 19; parts, findings and conditions go on from there. Report only: no product code or text changed.
-Tests: branch `ad5-review-t6-6i-4-tests` for part 19, `ad5-review-t6-6i-5a-tests` for part 20 (`review_t6_6i5a_test.go` in `internal/normalnode` and in `internal/recovery/participant`), `ad5-review-t6-6i-5b-tests` for part 21 (`internal/normalnode/review_t6_6i5b_test.go`), `ad5-review-t6-6i-6-tests` for part 22 (`review_t6_6i6_test.go` in `internal/normalnode` and in `internal/recovery/participant`).
+Tests: branch `ad5-review-t6-6i-4-tests` for part 19, `ad5-review-t6-6i-5a-tests` for part 20 (`review_t6_6i5a_test.go` in `internal/normalnode` and in `internal/recovery/participant`), `ad5-review-t6-6i-5b-tests` for part 21 (`internal/normalnode/review_t6_6i5b_test.go`), `ad5-review-t6-6i-6-tests` for part 22 (`review_t6_6i6_test.go` in `internal/normalnode` and in `internal/recovery/participant`), `ad5-review-t6-6j-tests` for part 23 (`review_t6_6j_test.go` in `internal/daemoncli` and in `internal/emergency/hostreg`, `review_t6_6j_live_linux_test.go` in `internal/daemoncli`).
 
 | Part | What | Verdict |
 |---|---|---|
@@ -13,6 +13,7 @@ Tests: branch `ad5-review-t6-6i-4-tests` for part 19, `ad5-review-t6-6i-5a-tests
 | 20 | 6i-5a, `ad5-t6-6i-5a`, e47d4a66 against 2da51b03: one set of rights, and the exchange at the install; C82 to C85 | **PASS with one condition**, C86 |
 | 21 | 6i-5b, `ad5-t6-6i-5b`, b23b29d9 against e47d4a66: `D3` and `D4` at a node that serves; C86 | **PASS with one condition**, C87 |
 | 22 | 6i-6, `claude/ad5-takeover-daemon-6i-6-1im076`, 777a4bba against 95669e71: `C1` and `C2` at a node that serves or served; C87 | **PASS with one condition**, C88 |
+| 23 | 6j, `ad5-t6-6j`, db1d263f against c8ffc9ff: the daemon reads asks; C33, C40, C85 | **PASS with conditions**, C89 to C91, none due for the merge |
 
 | Condition | Due before |
 |---|---|
@@ -21,11 +22,15 @@ Tests: branch `ad5-review-t6-6i-4-tests` for part 19, `ad5-review-t6-6i-5a-tests
 | **C82**, a bad message is told whatever else ended the session, over the real transport too | **closed** by 7d5bc711 and 8cae338a |
 | **C83**, one node cannot take the log of refusals away from all others | **closed** by 7d5bc711 and 8cae338a |
 | **C84**, an ask with a wrong closure does not look like an answered one | **closed** by 7d5bc711 and 8cae338a |
-| **C85**, 6j says what bounds the number of sessions, and ends them before what they use | the text **closed**; the code 6j |
+| **C85**, 6j says what bounds the number of sessions, and ends them before what they use | **closed** by 28c48167 |
 | **C70**, for slice 6i-5a; **C73** | **closed** by 82cc35a9; the refusal of C70 is gone with 6i-6, as planned |
 | **C86**, the log tells how many refusals it left out, also if nobody asks again | **closed** by b23b29d9, by its text |
 | **C87**, the status does not promise that a restart helps the volume at A or B | **closed** in 777a4bba |
-| **C88**, a test says again that an asker is answered while others ask | 6j |
+| **C88**, a test says again that an asker is answered while others ask | **closed** by 7a7666f8, my test is on main |
+| **C33**, no build before 6a; **C40**, an emergency that begins later | **closed** by 34a5b8a6 and c039279e, but see C89 |
+| **C89**, an operator meets the rule on older builds where they roll back | the key is set on any node |
+| **C90**, a mark that a build before 6a obeys | the key is set on a volume that may not be lost |
+| **C91**, a successor is activated only if its controller sees no emergency either | T9 |
 
 ## Part 19: be944be7, slice 6i-4, with C80 and C81
 
@@ -251,3 +256,86 @@ The test demanded one answer to the first attempt while three asked. That depend
 - An older build was not run on such a disk; that row is by reading.
 - What a controller does with these answers: there is none before T9.
 - The author's long runs were not repeated, and no full suite was run.
+
+## Part 23: db1d263f, slice 6j, with C33, C40 and C85
+
+**PASS with conditions**, C89 to C91. It may be merged: none of them is due for that. With the key on I found no answer that was given and then not held, no node that serves beside an answer, and no answer in an emergency that the registry on the disk shows. With the key off nothing changes.
+
+### The attacks, in the order asked
+
+| Attack | Result |
+|---|---|
+| 1. The end in the middle of a step | A real daemon, all four steps, a wrong asker beside: `SIGTERM` right behind the ask, two of them once the step is on the disk, and `kill -9` right behind one. What the controller got every later launch gives, byte for byte; what it did not get is `OTHER_LAUNCH`, or was stored. The node never serves beside it, and ends cleanly |
+| 1. A second signal | It does nothing: both are caught until everything is closed. One that comes behind that ends a process that had nothing left to do. Only `kill -9` cuts the end short, and that is a crash like any other |
+| 1. A disk that hangs, an answer after the close | By reading: each wait has a limit, and on a limit the process ends with everything open. The sessions are through before the store closes, so no answer leaves later. The author's tests hold a session and a step for this; I repeated neither |
+| 2. A registry that is damaged, cut, gone, or put back in part | Behind an emergency, each of the 8 files of both stores alone, 228 ways: never *normal*. A pipe in place of a file is refused at once and holds nobody |
+| 2. An emergency that begins during looks | Eight at once beside the operator's command: once one look has refused, or the command is through, none says *normal* again |
+| 2. The whole registry put back to the start, as from a snapshot | *Normal* again, though this process saw the emergency: finding 88 |
+| 2. Is the look under the lock of what it decides? | **No,** and it cannot be: another process writes the registry. Between the second look and the answer the third one catches it: the answer is kept and not given. Behind the third look it goes out, which is the same as an answer from just before the emergency: finding 89 |
+| 3. Many and bad sessions | One node opens session after session with four asks on each and reads nothing. Another one is answered each time; at most one session for each peer is served, and none behind the end |
+| 3. Two candidates at once | etcd takes one attempt for a volume. The second one, asking beside the first at all four steps, hears `PERSON(refused)` each time, and the first one gets the same bytes at each repeat |
+| 4. `kill -9` | Row 1, at points other than the author's |
+| 5. The older build | The author is right, and the text is in `Configuration.md`. It is missing where one rolls back: finding 87. A mark is possible: C90 |
+| 6. Can a flood hide the line that matters? | Not that of another node, nor another reason: names come from certificates, so there are fewer lines than places for them. **Within one node and one reason yes:** only the last event is shown, the others are in the count. That is enough to know which node it is; no condition. Test: `TestReviewT66jShowsWhatAFloodHides` |
+
+### With the default configuration
+
+**Nothing changes.** By reading: without the key there is no log of refusals and so no hook at the transport, `serveAsks` starts nothing, the node is given no look, and the two new calls at the end return at once. `barred` has the same two questions in the same order. The author's test compares sessions, goroutines and log with the key on and off. The default of the key is still off.
+
+### Finding 87: the rule on older builds is not where one rolls back
+
+`Configuration.md` and part 12 have it. The comment at the key in `config.go`, new in this slice, does not. Nor does the runbook part of `Versioning.md`, which names only the coming `participant-v2`, where the older build refuses by itself; here it does not. And `Packaging-and-rollout.md` tells one to keep a *known-good rollback set*, which is the very mistake. There are no release notes.
+
+### Finding 88: the look forgets that it saw an emergency
+
+`StillNormal` compares with the record of the start and remembers nothing. If host store and audit store are both put back while the daemon runs, it gives answers again. The next start does not find it either, as its witness is of that same record, unless one start saw the emergency with the boot gate on. To put back a registry is a grave mistake whatever this node answers. So **low**, and no condition; one word in RAM, *refused once, refused until the next start*, would end it for the running daemon. Test: `TestReviewT66jShowsALookForgetsAnEmergency`.
+
+### Finding 89: an answer from just before an emergency is still good after it
+
+A controller that has all its answers can go on although this node is in an emergency now. The look at the node cannot prevent that. What prevents it is the end of the takeover: `Activate` compares the policy in etcd, its mode and its revision. But an emergency begins just when etcd may be away, and then its policy is still the normal one. There is no controller today, so nobody can do this yet.
+
+### Conditions
+
+- **C89, text, before the key is set on any node:** the comment at the key, the runbook in `Versioning.md` and step 3 of the rollout in `Packaging-and-rollout.md` say that behind an answer no build before 6a may start, so the rollback set has none.
+- **C90, before the key is set on a volume that may not be lost:** a node that stored an answer also leaves a mark that a build before 6a obeys. **There is one:** that build refuses a volume in whose directory of `promise-v1` it finds a name that it does not know. I ran the real build of `4109aad2e^` behind a `D3` with such a file: `QUARANTINED`, where it installs without it. This build has to know the name first, and to write it before the answer. It helps only while the older build runs with the promise keys, and not against a control directory from before the answer, so the text stays. For a volume that may be lost the order of the upgrade is enough: a later build can write the mark for answers that are there already. Test: `TestReviewT66jAMarkThatTheOlderBuildObeys`.
+- **C91, before a controller activates a successor (T9):** it looks at the registry of its own node, as the door does, right before that; and T12 before `I3` at each node. Or the spec says why the policy in etcd is enough while etcd was away.
+
+### What ran
+
+- With the race detector, four cores, eight processes at once: the end in the middle of a step 200 times for each of the four steps, each with three ways to end; two candidates, many sessions, the pipe, and the looks beside a publish 200 times each. All pass, no race.
+- **A first round of the end failed in some runs, and does not count.** My test wanted a clean exit after two signals. The second one can come when the daemon has closed everything and catches none any more. The test now takes that only if the admin socket, which goes before the node is closed, is gone.
+- The quick set of my tests branch against c8ffc9ff: PASS, 295 s. It ran before that one change of a test.
+- Without the race detector, once, whole: `daemoncli`, `hostreg`, `normalnode`, `participant`, `transition`, `sequencer`, `simtest` and `transport`. All pass, and all `TestWho...` with them.
+- Eight changes that break the code on purpose. All are seen: four of them by my tests, the others by the author's, among them an end that does not wait for the sessions and a door that never looks.
+- golangci-lint 2.15.0 with both limits at 0 on `daemoncli` and `hostreg`: nothing in what 6j or I wrote. It names two older places, `supervise_refuse.go:134` and `launch.go:22`.
+- The documentation checks, on this branch, which is based on that of part 22, as `docs/Index.md` has little room.
+
+### Not checked in part 23
+
+- The lab, FreeBSD, a disk that really hangs, several nodes that are not on one machine.
+- How long a look takes at a registry with a long history. If it is over a sixth of the read timeout, 5 s by default, the node answers nobody: safe, but a takeover then needs a person.
+- An emergency entered by the real operator's command beside a real daemon in the moment between two looks; the tests write the registry by its library.
+- The author's runs were not repeated, and no full suite was run.
+
+## What is open of T6, parts 1 to 23
+
+**T6 is not done with 6j.** It is the last slice of step 6. Step 7, the asker's side, and step 8, the proof over three daemons, are still to be built.
+
+| Due | Open |
+|---|---|
+| **The merge of 6j** | Nothing |
+| **The key, on any node** | **C89.** Until T9 and T12 are there each step ends the volume for good, as `Configuration.md` says |
+| **The key, on a volume that may not be lost** | **C90** |
+| **The lab** | Nothing of its own: with the key on, C89 first. No part was ever run there |
+| **Step 7 of T6** | **C18**, an ask goes only on a session that will live long enough: built at both ends, unused; **C20**, the asker reads its reservation again before each repeat; **C21**, it does not read the reason of an unknown verdict. C22, `OTHER_LAUNCH` from the launch that was asked, is in the codec already |
+| **T7, or before `WayOut` has a caller** | **C66**, code: `worse` still does not ask for a retirement. **C49, C46**: a way to read `Kept` and one to end an attempt |
+| **T8** | **C61**, the seal of a stopped A that lives, before anybody hands in evidence. **The node's own stream promises** go to `Startup` before the first report is written |
+| **T9** | **C2**, `C4` asks for later launches too; **C5**, what completes a `C2` without a last frame; **C14**, `fence.Closer` goes on after *rediscover*, still so today; **C15**, the start of the next attempt; **C32**, the last frame is no frontier; **C91** |
+| **A second version of the store, or another step** | **C6** of the second file: the rule for a newer build that writes to another directory |
+
+All others of C1 to C88 are closed. This list is from my reports and the condition tables of the spec; C14 and C66 I looked up in the code again.
+
+**The two gaps that the author names** do not belong to T7, which is a library that makes a view.
+
+- **A controller cannot ask its own node.** Step 7 of T6: it needs a second carrier into the same door, with the launch of this node as the asker, so etcd is asked for it as for all others. At the latest before T9, whose controller is on B or C and must stop its own node too.
+- **No daemon reports a closure as SERVING**, so none with the key takes a write. The report for the successor is T12's (`V1`). But the first authority, which no takeover made, needs one as well, and no row has that: **T17 should get it,** as it puts that authority into etcd and can say that nothing is to be recovered. Until then the key can be shown in tests only. That is a gap of use and not of safety: it fails closed.
