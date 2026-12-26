@@ -45,6 +45,9 @@ import (
 // no authority over earlier data that it finds there (CheckEarlierData).
 type ClientOptions struct {
 	ReadTimeout, HolderWait time.Duration
+	// ReplyTimeout bounds an origin's wait after submitting a mutation.
+	// Zero waits for the protocol or session to end.
+	ReplyTimeout time.Duration
 	// BoundRoomWait applies HolderWait to writes waiting for space in A's
 	// journal before a grant. Runs have their own rule.
 	BoundRoomWait bool
