@@ -10,6 +10,7 @@
 #   install RUN SHA SHA     check the uploaded homelabfs and hfs-lab, make them runnable
 #   begin RUN               jail, volume, claim store, supervisor: the first start
 #   guest-files RUN         the client's files as a tar, a key among them
+#   load RUN                read-only: the VM's load now
 #   full RUN                the space after Rocky's last write; changes nothing
 #   clean-1 to clean-4 RUN  SIGHUP to the supervisor: a clean stop and a start
 #   kill RUN                SIGKILL to the daemon, then SIGHUP: a start
@@ -481,7 +482,7 @@ main() {
 	case $action in
 	facts | log) want=1 ;;
 	setup | install) want=2 ;;
-	guest-files | config | begin | full | clean-[1-4] | kill | snapshot | held | freed | end) want=0 ;;
+	guest-files | config | load | begin | full | clean-[1-4] | kill | snapshot | held | freed | end) want=0 ;;
 	*) refuse "action: $action" ;;
 	esac
 	[ $# = "$want" ] || refuse "argument count: $action $#"
@@ -492,6 +493,7 @@ main() {
 	setup) setup "$1" "$2" ;;
 	install) install "$1" "$2" ;;
 	guest-files) ours; tar -c -f - -C "$ROOT/lab" guest ;;
+	load) echo "READ load $(sysctl -n vm.loadavg | awk '{print $2}')" ;;
 	config) ours; cat "$ROOT/lab/config.json" ;;
 	log) match "$1" 'state|supervise|etcd' || refuse "log $1"; ours; cat "$DIR/log/$1.log" ;;
 	*) STEP=$action; step ;;

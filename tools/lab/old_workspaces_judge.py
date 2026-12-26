@@ -92,12 +92,21 @@ class Evidence:
         self.config = json.loads(self.text('config.json'))
         self.turns = [line.split() for line in self.text('turns.txt').splitlines()]
         self.acked = self.files('rocky-fill.txt')
+        self.loads = self.load()
 
     def text(self, name):
         try:
             return (self.dir / name).read_text(errors='replace')
         except OSError:
             raise Missing('no %s' % name) from None
+
+    def load(self):
+        """[(step, {what: number})] of load.txt, in its order. No number of it is ever needed."""
+        try:
+            lines = self.text('load.txt').splitlines()
+        except Missing:
+            return []
+        return [(x.split(' ', 1)[0], {k: float(v) for k, v in re.findall(r' (\S+)=(\d{1,12}(?:\.\d{1,6})?)(?= |$)', x)}) for x in lines if x.strip()]
 
     def files(self, name):
         """{file: (size, sha256)} of Rocky's lines."""
@@ -257,10 +266,15 @@ def daemon(step):
     m = re.fullmatch(r'pid (\d+) age (\d+) time ((?:\d+:)*\d+(?:\.\d+)?)', step.read.get('daemon_served', ''))
     if not m:
         raise Missing('%s: no reading of the daemon' % step.name)
-    seconds_ = 0.0
-    for part in m[3].split(':'):
-        seconds_ = seconds_ * 60 + float(part)
-    return int(m[1]), int(m[2]), seconds_
+    return int(m[1]), int(m[2]), clock_time(m[3])
+
+
+def clock_time(text):
+    """The seconds of ps's [[H:]M:]S."""
+    found = 0.0
+    for part in text.split(':'):
+        found = found * 60 + float(part)
+    return found
 
 
 def seconds(step):
@@ -276,6 +290,20 @@ def seconds(step):
         raise Missing('%s: by ps the daemon is older than the signal that asked for it' % step.name)
     launched = max(asked, min(launched, served - age))
     return (launched - asked + 1 if step.name in STOPPING else None), served - launched + 1
+
+
+def space_comes_back(e):
+    """What the key is for: what went after the start is free again, but under a snapshot. A file takes no less than its bytes."""
+    for s in STARTS:
+        step = e.steps[s]
+        late = set(logs.removed(step.log)) - set(logs.removed(step.log, before_serving=True))
+        if s == 'snapshot' or not late:
+            continue
+        want = sum(int(step.spaces['BEFORE'][w]['bytes']) for w in late) - SLACK
+        least = min([step.number('free_served')] + [int(m[1]) for m in (re.search(r' free (\d+)$', line) for line in step.cpu) if m])
+        came = step.number('free_settled') - least
+        if came < want:
+            yield '%s: the space of what it removed did not come back: %d bytes of at least %d' % (s, came, want)
 
 
 def limits(e):
@@ -365,6 +393,17 @@ def serves(step, own, files):
         yield '%s: the workspace that serves has fewer files than the volume' % step.name
 
 
+def last_named(e):
+    """LAST names the workspace that served last, before each step that starts or ends a daemon."""
+    own = None
+    for s in STEPS:
+        step = e.steps[s]
+        for when_ in ['BEFORE'] * (s in RESTARTS or s == 'end') + ['KILLED'] * ('signal_daemon' in step.read):
+            if step.read.get('last_' + when_) != own:
+                yield '%s: LAST does not name the workspace that served last (%s)' % (s, when_)
+        own = chain(e)[s][1] if s in STARTS else own
+
+
 def chain(e):
     """{step: (the workspaces that must be there before, the new one)}: each start finds what the last one left."""
     found, left = {}, []
@@ -427,8 +466,11 @@ def snapshot(e):
     if step.read.get('outcome') != 'refusing' or not any(map(logs.NO_ROOM.search, step.log)):
         yield 'held: the second start under a snapshot was not refused for want of space, as the spec says'
     left = e.steps['snapshot'].spaces['AFTER']
-    if set(step.spaces['BEFORE']) != set(left) or {w: x['marker'] for w, x in step.spaces['AFTER'].items()} != {w: 'STOPPED' for w in left}:
+    before, after = step.spaces['BEFORE'], step.spaces['AFTER']
+    if set(before) != set(left) or {w: x['marker'] for w, x in after.items()} != {w: 'STOPPED' for w in left}:
         yield 'held: the refused start did not leave the last workspace, and only that'
+    elif any(x['progress'] != 'yes' or x['files'] != before[w]['files'] or int(x['bytes']) < int(before[w]['bytes']) for w, x in after.items()):
+        yield 'held: the refused start began to remove the last workspace: %s, then %s' % (before, after)
     step = e.steps['freed']
     if step.read.get('snapshots') != '' or step.number('held_by_snapshots_destroyed'):
         yield 'freed: the snapshot is still there'
@@ -437,7 +479,7 @@ def snapshot(e):
             yield '%s: a snapshot holds space already, or still' % s
 
 
-RULES = (order, facts, belongs, when, program, one_life, readings, limits, signals, log, full, kept_files, old_go, evidence_stays, snapshot)
+RULES = (order, facts, belongs, when, program, one_life, readings, limits, signals, log, full, kept_files, old_go, last_named, space_comes_back, evidence_stays, snapshot)
 
 
 # --- what a red of the limits means: it changes no verdict ---------------------------------------------------
@@ -465,6 +507,38 @@ def load(step):
     return daemon(step)[2], idle, sum(waits) / len(waits) if waits else 0.0
 
 
+def parts(step):
+    """How many seconds of a start (the daemon computed, it waited for the disk, neither), by the CPU and DISK lines.
+    A second is the daemon's if it used 0.6 s of CPU or more in it, and else the disk's if on average a quarter of an
+    operation or more waited for it. So a start that computes first and then writes is told as both."""
+    launched, served = step.number('served') - daemon(step)[1], step.number('served')
+    looks = [(launched, 0.0)]
+    for m in (re.match(r'(\d+) pid %d age \d+ time ((?:\d+:)*\d+(?:\.\d+)?) ' % daemon(step)[0], line) for line in step.cpu):
+        if m and looks[-1][0] < int(m[1]) <= served:
+            looks.append((int(m[1]), clock_time(m[2])))
+    waits, found = samples(step), {'cpu': 0, 'disk': 0, 'neither': 0}
+    for (a, used), (b, now) in zip(looks, looks[1:]):
+        waited = [wait for at, _, wait in waits if a < at <= b]
+        if now - used >= 0.6 * (b - a):
+            found['cpu'] += b - a
+        elif waited and sum(waited) >= 0.25 * len(waited):
+            found['disk'] += b - a
+        else:
+            found['neither'] += b - a
+    return found
+
+
+def why(step, found):
+    """Each part that is a quarter of the start or more, in words: with two of them the start is a mixed one."""
+    nobody = ("the wait for ZFS to give space back, so the product's design" if logs.removed(step.log, before_serving=True) else
+              'neither the daemon nor the disk was busy: look at the CPU and DISK lines, and at what else the laptop did')
+    words = {'cpu': "the product's own work on the CPU, which grows with the volume; compare the CPU of this VM (cpu_of_sha256_256mib)",
+             'disk': "this VM's disk; it says nothing of the product, and f3's disk decides", 'neither': nobody}
+    large = sorted((k for k in found if found[k] and 4 * found[k] >= sum(found.values())), key=lambda k: -found[k])
+    said = ', and '.join('%d s %s' % (found[k], words[k]) for k in large)
+    return 'MIXED, ' + said if len(large) > 1 else said or 'no two CPU lines, so not to be told'
+
+
 def reads_as(e):
     """For each start over its limit, how the sheet reads the load beside it. The numbers stand there for a person."""
     lines = []
@@ -474,20 +548,25 @@ def reads_as(e):
             start = seconds(step)[1]
             if start <= READY_S:
                 continue
-            cpu, idle, waiting = load(step)
+            (cpu, idle, waiting), found = load(step), parts(step)
         except Missing as err:
             lines.append('READS %s: not to be told, %s' % (s, err))
             continue
-        if cpu >= 0.6 * start:
-            why = "the product's own work on the CPU, which grows with the volume; compare the CPU of this VM (cpu_of_sha256_256mib)"
-        elif waiting >= 0.5:
-            why = "this VM's disk; it says nothing of the product, and f3's disk decides"
-        elif logs.removed(step.log, before_serving=True):
-            why = "the wait for ZFS to give space back, so the product's design"
-        else:
-            why = 'neither the daemon nor the disk was busy: look at the CPU and DISK lines, and at what else the laptop did'
         lines.append('READS %s: %d s, of them %.1f s CPU of the daemon, VM idle %s, %.1f operations waiting for the disk on average: %s' % (
-            s, start, cpu, '-' if idle is None else '%d%%' % (100 * idle), waiting, why))
+            s, start, cpu, '-' if idle is None else '%d%%' % (100 * idle), waiting, why(step, found)))
+    return lines
+
+
+def loads_as(e):
+    """What the laptop and both VMs had to do from the start of each step to the next one, as the driver wrote it down."""
+    if not e.loads:
+        return ['LOAD unknown: this evidence has no load.txt, so it does not say what else the laptop did']
+    lines, say = [], lambda x: 'unknown' if x is None else '%.1f' % x
+    for (name, a), (_, b) in zip(e.loads, e.loads[1:]):
+        words = ['%s %s to %s' % (who, say(a.get(who + '.load')), say(b.get(who + '.load'))) for who in ('laptop', 'freebsd', 'rocky')]
+        for key, what in (('rocky.stolen', 'stolen from Rocky'), ('laptop.vms_waited', 'both VMs waited for a CPU of the laptop')):
+            words.append('%s s %s' % (say(b[key] - a[key] if key in a and key in b else None), what))
+        lines.append('LOAD %s: %s' % (name, ', '.join(words)))
     return lines
 
 
@@ -538,7 +617,7 @@ def main(argv):
     for w in wrong:
         print('WRONG', w)
     if e:
-        print('\n'.join(reads_as(e)))
+        print('\n'.join(reads_as(e) + loads_as(e)))
     if wrong:
         print('RESULT FAIL old-workspaces-pair: %d rules or readings' % len(wrong))
         return 1

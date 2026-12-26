@@ -7,6 +7,7 @@ old-workspaces-pair-drive.py:
     ssh ... 'exec python3 -I - ACTION RUN [ARGS]' < tools/lab/old-workspaces-pair-rocky.py
 
   facts RUN          read-only: what the run needs; exit 1 on any BAD
+  load RUN           read-only: the VM's load now, and the CPU time that its host took from it since boot
   setup RUN          the run's folder
   ready RUN SHA      check the uploaded hfs-lab and the client's files
   stage RUN          ask the daemon for the guest's stage, with this boot's own ID
@@ -247,6 +248,15 @@ def facts(p):
     return bad
 
 
+def load():
+    """The load, and the stolen seconds: field 8 of the cpu line. FreeBSD does not count those."""
+    with open('/proc/loadavg') as f:
+        say('READ load', f.read(100).split()[0])
+    with open('/proc/stat') as f:
+        say('READ stolen', '%.2f' % (int(f.readline().split()[8]) / os.sysconf('SC_CLK_TCK')))
+    return 0
+
+
 def ready(p, sha):
     h = hashlib.sha256()
     with open(p.dir + '/hfs-lab', 'rb') as f:
@@ -298,7 +308,7 @@ def main(argv):
     action, run, args = argv[0] if argv else '', argv[1] if len(argv) > 1 else '', argv[2:]
     if not re.fullmatch(r'old-pair-[0-9]{8}-r[0-9]{1,2}', run) or len(args) != (action == 'ready'):
         refuse('action, run or arguments: %r' % argv)
-    if action not in ACTIONS and action not in ('facts', 'setup'):
+    if action not in ACTIONS and action not in ('facts', 'load', 'setup'):
         refuse('action: %r' % action)
     p = Pair(run)
     guard()
@@ -308,6 +318,8 @@ def main(argv):
     say('READ clock', int(time.time()))
     if action == 'facts':
         return facts(p)
+    if action == 'load':
+        return load()
     if action != 'setup':
         p.ours()
     try:

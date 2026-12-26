@@ -9,7 +9,7 @@ they call is played: zfs, jail, ps, daemon and so on, and the supervisor with it
 process, dataset, mount or port is real, and root is not needed. T/world.json is all that the
 played machine knows.
 
-Time is played too. Only sleep moves the clock, and always to the next thing that happens, so
+Time is played too. Only sleep moves the clock, and never past the next thing that happens, so
 no result depends on how fast this machine is. Rocky and the laptop have that same clock. The commands that the script calls most only print
 a file of T/now, which the world writes each time it is saved. PIDs are over 99999, as on machines that are long up.
 
@@ -42,6 +42,7 @@ FAULTS = {
     'never-full': 'the volume never gets full',
     'serves-under-snapshot': 'the second start under the snapshot serves',
     'late-look': 'the VM stalls while the daemon of clean-2 starts: the script sees the launch late',
+    'no-return': 'the space of what clean-2 removed does not come back before the next step',
     'marker-refused': 'the daemon of clean-3 warns that its marker could not be written',
 }
 RESERVE, QUOTA, CAPACITY = 115355231, 268435456, 14 << 20
@@ -68,14 +69,37 @@ class World:
 
     def save(self):
         (self.t / 'world.json').write_text(json.dumps(self.w))
-        full, clock = any((self.t / 'volume').iterdir()), int(self.w['clock'])
+        clock = int(self.w['clock'])
         ticks = 100 * (clock - 1797000000)
-        now = {'clock': clock, 'available': RESERVE + 287137 if full else QUOTA, 'used': 150 << 20, 'quota': QUOTA,
-               'usedbysnapshots': (70 << 20) * bool(self.w['snapshot']), 'jid': 7 if self.w['jail'] else '', 'dataset': self.w['dataset'],
+        now = {'clock': clock, 'available': self.available(), 'used': 150 << 20, 'quota': QUOTA,
+               'usedbysnapshots': self.w['held'], 'jid': 7 if self.w['jail'] else '', 'dataset': self.w['dataset'],
                'kern.vm_guest': self.w['vm_guest'], 'kern.boottime': '{ sec = 1767000000, usec = 5 } Thu Dec 25 09:20:00 2026',
-               'hw.ncpu': 2, 'kern.cp_time': '%d 0 %d 0 %d' % (ticks, ticks // 10, ticks // 2)}
+               'hw.ncpu': 2, 'vm.loadavg': '{ 0.51 0.60 0.70 }', 'kern.cp_time': '%d 0 %d 0 %d' % (ticks, ticks // 10, ticks // 2)}
         for name, value in now.items():
             (self.t / 'now' / name).write_text('%s\n' % value)
+
+    # --- the space ---------------------------------------------------------------------------------
+
+    def size(self):
+        """What one workspace takes: five times the played files, so that a second one still fits and a third does not."""
+        return 5 * sum(f.stat().st_size for f in (self.t / 'volume').iterdir())
+
+    def available(self):
+        """With one workspace the dataset is as full as the volume lets it get. What was removed comes back late, or a snapshot holds it."""
+        size = self.size()
+        if not size:
+            return QUOTA
+        there = sum(p.is_dir() for p in self.spaces().iterdir())
+        return RESERVE + 287137 - (there - 1) * size - self.w['late'] - self.w['held']
+
+    def fill(self, ws):
+        """The volume's files in a workspace: when a start builds it, and when Rocky has written."""
+        for f in (self.t / 'volume').iterdir():
+            (ws / f.name).touch()
+            os.truncate(ws / f.name, 5 * f.stat().st_size)
+
+    def on_returns(self, size):
+        self.w['late'] -= size
 
     # --- the clock and what happens ------------------------------------------------------------
 
@@ -124,14 +148,36 @@ class World:
         self.w['daemon'] = self.pid('/bin/homelabfs nfs-serve --config /lab/config.json --disposable-validation', parent)
         if not self.fault('late-look', 3):
             self.state('starting', pid=self.w['daemon'])
-        if self.w['starts'] == 8 and not self.fault('serves-under-snapshot'):
-            self.later(10, 'no_room')
-        elif self.fault('no-start', 3):
+        if self.fault('no-start', 3):
             self.later(2, 'refuse', 'the daemon exited: exit status 1')
         elif self.fault('late-look', 3):
             self.later(16, 'late')
         elif not self.fault('silent', 3):
-            self.later(16 if self.fault('slow-start', 3) else 5, 'serve')
+            self.room()
+
+    def room(self):
+        """What a start does without room: first the free workspaces go, or after 7 s the killed ones; it waits 10 s at most."""
+        if self.available() >= self.size() or self.fault('serves-under-snapshot', 8):
+            return self.later(16 if self.fault('slow-start', 3) else 5, 'serve')
+        others = [p for p in sorted(self.spaces().iterdir()) if p.is_dir() and p.name != self.w['own']]
+        free = others if self.w['last_stop'] == 'clean' else []
+        self.evict([p.name for p in free])
+        self.w['removed'] = len(free)
+        if free:
+            return self.later(3, 'roomy', [])
+        return self.later(7 if others else 10, 'roomy', [p.name for p in others])
+
+    def evict(self, names):
+        for name in names:
+            ws = self.spaces() / name
+            self.went(ws, 'STOPPED' if (ws / 'STOPPED').exists() else 'WORKSPACE', 2)
+
+    def on_roomy(self, killed):
+        if killed:
+            self.evict(killed)
+            self.w['removed'] = len(killed)
+            return self.later(2, 'roomy', [])
+        return self.later(5, 'serve') if self.available() >= self.size() else self.on_no_room()
 
     def on_late(self):
         self.state('starting', pid=self.w['daemon'])
@@ -154,14 +200,9 @@ class World:
         name = str(uuid.UUID(int=self.w['starts'] << 64 | 0x4000 << 64 | 0x8000 << 48))
         ws = self.spaces() / name
         (ws / 'progress').mkdir(parents=True)
-        for f in (self.t / 'volume').iterdir():
-            (ws / f.name).write_text('x')
+        self.fill(ws)
         (ws / 'WORKSPACE').write_text('x')
         self.w['own'] = name
-        if self.w['starts'] == 6:  # no room: the evidence, which may go now, goes before the start
-            for old in sorted(p for p in self.spaces().iterdir() if (p / 'WORKSPACE').exists() and p.name != name):
-                self.went(old, 'WORKSPACE')
-                self.w['removed'] = 1
         (self.spaces() / 'LAST').write_text(json.dumps({'workspace_id': name}, separators=(',', ':')))
         self.log('fsservice: start: disk reserve %d bytes, 37040128 are free, 0 are left to grow' % RESERVE)
         if self.fault('marker-refused', 4):
@@ -175,9 +216,15 @@ class World:
             self.slog('INFO', 'CSI stage readopted; the export serves', volume=VOLUME, stage=1)
         self.later(1, 'look')
 
-    def went(self, ws, marker):
+    def went(self, ws, marker, late=5):
         self.log('INFO removed a workspace of an earlier start volume=%s workspace=%s marker=%s files=%d bytes=%d' % (VOLUME, ws.name, marker, len(list(ws.iterdir())), 100))
         shutil.rmtree(ws)
+        if self.w['snapshot']:
+            self.w['held'] += self.size()
+            return
+        self.w['late'] += self.size()
+        if not self.fault('no-return', 3):
+            self.later(late, 'returns', self.size())
 
     def on_look(self):
         """The rule of old workspaces, as far as this window needs it."""
@@ -225,6 +272,8 @@ class World:
         role = 'supervisor' if int(pid) == self.w['supervisor'] else 'daemon' if int(pid) == self.w['daemon'] else 'etcd'
         if pid not in self.w['procs']:
             return 1
+        if self.fault('no-return', 3):
+            self.w['late'] = 0
         if (role, sig) == ('supervisor', '-HUP'):
             if self.w['serving']:
                 self.slog('INFO', 'restarting the daemon')
@@ -266,7 +315,7 @@ def zfs(w, a):
     elif a[0] == 'snapshot' and a[1] == ds + '@pair':
         w.w['snapshot'] = a[1]
     elif a[0] == 'destroy' and a[1] == w.w['snapshot'] != '':
-        w.w['snapshot'] = ''
+        w.w.update(snapshot='', held=0)
     else:
         raise SystemExit('zfs %s' % a)
     return 0
@@ -381,6 +430,8 @@ def nfs_umount(w, a):
         return 32
     Path(a[-1]).unlink()
     Path(a[-1]).mkdir()
+    if w.w['serving']:
+        w.fill(w.spaces() / w.w['own'])
     (w.t / 'rocky/mountinfo').write_text('')
     return 0
 

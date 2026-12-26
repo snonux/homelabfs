@@ -99,12 +99,19 @@ Both `facts` have the VM's clock and its own address.
 
 The judge prints a `READS` line for each start over the limit. It is advice for the reader and never changes the verdict:
 
-| Beside the slow start | Reads as |
+| Each second of the start in which | Reads as |
 |---|---|
-| the daemon's CPU time is 60 % of the start or more | the product's own work, which grows with the volume. Compare `cpu_of_sha256_256mib` with another machine |
-| less CPU, and on average half an operation or more waits for the disk | this VM's disk. It says nothing of the product; f3's disk decides |
-| neither, and old workspaces went before the start | the wait for ZFS to free the space: the design |
+| the daemon used 0.6 s of CPU or more | the product's own work, which grows with the volume. Compare `cpu_of_sha256_256mib` with another machine |
+| less, and on average a quarter of an operation or more waited for the disk | this VM's disk. It says nothing of the product; f3's disk decides |
+| neither, in a start before which old workspaces went | the wait for ZFS to free the space: the design |
 | neither, and none went | look at the lines, and at what else the laptop did |
+
+It names each part that is a quarter of the start or more, and says `MIXED` if there are two. So told, r1's starts were half CPU and half disk: a start reads
+the journal first and then writes the workspace.
+
+**`LOAD` lines** say what else ran: before each step, and after the last, the driver writes the load of the laptop and of both VMs into `load.txt`, with the CPU
+time that the laptop took from the VMs (`stolen` as Rocky counts it; for both, the time that QEMU's threads waited for a CPU). A number that is not there is
+`unknown` and no fault. r1 and r2 have none of it.
 
 ## Before the run
 

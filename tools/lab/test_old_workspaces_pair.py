@@ -48,7 +48,7 @@ class Pair:
         self.sha = hashlib.sha256(b'played homelabfs.freebsd').hexdigest()
         (self.t / 'world.json').write_text(json.dumps({
             'clock': 1798000000.0, 'events': [], 'procs': {}, 'pids': 4100000, 'starts': 0, 'jail': False, 'dataset': '', 'snapshot': '',
-            'stage': False, 'serving': False, 'looked': False, 'last_stop': '', 'supervisor': 0, 'daemon': 0, 'own': '', 'removed': 0, 'kept': 0,
+            'stage': False, 'serving': False, 'looked': False, 'last_stop': '', 'supervisor': 0, 'daemon': 0, 'own': '', 'removed': 0, 'kept': 0, 'late': 0, 'held': 0,
             'vm_guest': 'generic', 'rocky_ahead': 0, 'sha': self.sha, 'fault': fault, **world}))
         play.World(self.t).save()  # and with it what T/now says
         self.evidence = self.t / 'evidence'
@@ -79,7 +79,7 @@ class Passes(unittest.TestCase):
         self.assertEqual(self.status, 0, self.pair.said)
         self.assertIn('RESULT PASS %s, a local pair, not f3' % RUN, self.pair.said)
         readme = (self.pair.evidence / 'README.md').read_text()
-        for text in ('Local pair, not f3', "f3's disk speed", 'stays off by default', COMMIT, '`clean-4`', '`snapshot`', '`freed`', 'PASS.', 'quota', 'SHA-256 of 256 MiB'):
+        for text in ('Local pair, not f3', "f3's disk speed", 'stays off by default', COMMIT, '`clean-4`', '`snapshot`', '`freed`', 'PASS.', 'LOAD clean-3: laptop ', ' s stolen from Rocky', 'quota', 'SHA-256 of 256 MiB'):
             self.assertIn(text, readme)
         w = self.pair.world()
         self.assertEqual((w['procs'], w['jail'], w['stage'], w['snapshot']), ({}, False, False, ''))
@@ -122,6 +122,27 @@ class Passes(unittest.TestCase):
                 (to / name).write_text(changed)
                 got = verdict.judge(to)[0]
                 self.assertTrue(any(re.search(wrong, g) for g in got), got)
+
+    def test_the_load_is_told_and_decides_nothing(self):
+        to = self.copy()
+        text = (to / 'load.txt').read_text()
+        self.assertEqual([x.split()[0] for x in text.splitlines()], [*verdict.STEPS, 'over'])
+        (to / 'load.txt').write_text('clean-1 laptop.load=0.50 laptop.vms_waited=7.00 rocky.load=1.00\nclean-2 laptop.load=11.00 laptop.vms_waited=48.50 freebsd.load=x\n')
+        wrong, e = verdict.judge(to)
+        self.assertEqual((wrong, verdict.loads_as(e)), ([], [
+            'LOAD clean-1: laptop 0.5 to 11.0, freebsd unknown to unknown, rocky 1.0 to unknown, unknown s stolen from Rocky, 41.5 s both VMs waited for a CPU of the laptop']))
+        (to / 'load.txt').unlink()
+        self.assertEqual(verdict.judge(to)[0], [])
+
+    def test_a_start_is_told_by_its_seconds(self):
+        """Three seconds of the CPU, then three of the disk, then nobody's: each is a quarter or more."""
+        step = verdict.Step('clean-1', 'READ served 109\nREAD daemon_served pid 7 age 9 time 0:03.20\n' + ''.join(
+            'CPU %d pid 7 age %d time 0:0%.2f ticks 1 0 1 0 1 free 5\n' % (100 + i, i, min(i, 3) + i / 50) for i in range(1, 10)) + ''.join(
+            'DISK %d\nDISK t 1 2 0 %d 0 9 - %d - - - - -\n' % (100 + i, 1000, 900000 * (3 < i < 7)) for i in range(1, 10)))
+        found = verdict.parts(step)
+        self.assertEqual(found, {'cpu': 3, 'disk': 3, 'neither': 3})
+        self.assertRegex(verdict.why(step, found), r'^MIXED, 3 s the product.*, and 3 s this VM.*, and 3 s neither')
+        self.assertRegex(verdict.why(step, {'cpu': 14, 'disk': 1, 'neither': 0}), r'^14 s the product')
 
     def test_every_reading_is_needed(self):
         """Without any one of the readings that a rule or the table asks for there is no PASS."""
@@ -182,6 +203,9 @@ LATER = (
     ('held.txt', r'^READ outcome refusing', 'READ outcome serving', 'not refused for want of space'),
     ('held.txt', r'^LOG homelabfs: .*\n', '', 'not refused for want of space'),
     ('held.txt', r'^AFTER .*\n', '', 'did not leave the last workspace'),
+    ('clean-3.txt', r'^READ last_BEFORE .*', 'READ last_BEFORE x', 'LAST does not name'),
+    ('kill.txt', r'^READ last_KILLED .*\n', '', 'LAST does not name'),
+    ('held.txt', r'^(AFTER .* bytes) \d+', r'\1 7', 'began to remove'),
     ('held.txt', r'^READ snapshots .*', 'READ snapshots', 'not there'),
     ('freed.txt', r'^READ held_by_snapshots_destroyed 0', 'READ held_by_snapshots_destroyed 7', 'still there'),
     ('freed.txt', r'^READ snapshots', 'READ snapshots tank/x@pair', 'still there'),
@@ -228,7 +252,7 @@ class Faults(unittest.TestCase):
     def test_judged(self):
         self.ends(('late-look', None, 'clean-2: the start took up to 18'), ('serves-under-snapshot', None, 'held: the second start under a snapshot was not refused'),
                   ('marker-refused', None, 'WARN the workspace goes on without its marker'), ('slow-start', None, 'READS clean-2: 17 s'), ('slow-stop', None, 'clean-2: the stop took up to'),
-                  ('changed', None, 'kill: 1 ACKNOWLEDGED FILES ARE LOST OR CHANGED'), ('keeps-old', None, 'clean-1: 2 workspaces AFTER'),
+                  ('changed', None, 'kill: 1 ACKNOWLEDGED FILES ARE LOST OR CHANGED'), ('no-return', None, 'clean-2: the space of what it removed did not come back'), ('keeps-old', None, 'clean-1: 2 workspaces AFTER'),
                   ('drops-evidence', None, 'the killed workspace is not there'))
 
     def test_stopped(self):
