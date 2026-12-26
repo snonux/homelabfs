@@ -48,6 +48,8 @@ func (d *reviewLaunchDisk) Open(ctx context.Context, name string, flag int, mode
 		stage = "append"
 	} else if strings.HasPrefix(name, orderDir+"/00000002-") {
 		stage = "readback"
+	} else if slices.Contains(d.events, "close prior") {
+		stage = "resync"
 	}
 	return &reviewLaunchFile{File: f, Statter: f.(vfs.Statter), disk: d, stage: stage}, nil
 }
@@ -77,8 +79,16 @@ func (f *reviewLaunchFile) ReadAt(ctx context.Context, raw []byte, off int64) (i
 	return f.File.ReadAt(ctx, raw, off)
 }
 
+func (f *reviewLaunchFile) WriteAt(ctx context.Context, data []byte, off int64) (int, error) {
+	if err := f.disk.event("write " + f.stage); err != nil {
+		n, writeErr := f.File.WriteAt(ctx, data[:len(data)/2], off)
+		return n, errors.Join(err, writeErr)
+	}
+	return f.File.WriteAt(ctx, data, off)
+}
+
 func TestReviewLaunchDurability(t *testing.T) {
-	milestones := []string{"read prior", "close prior", "sync prior", "close prior", "sync append", "close append", "dir " + orderDir, "dir .", "read readback", "close readback"}
+	milestones := []string{"read prior", "close prior", "sync resync", "close resync", "write append", "sync append", "close append", "dir " + orderDir, "dir .", "read readback", "close readback"}
 	for _, fail := range append(slices.Clone(milestones), "") {
 		t.Run("at "+fail, func(t *testing.T) {
 			dir := newControl(t)
@@ -109,6 +119,15 @@ func TestReviewLaunchDurability(t *testing.T) {
 				}
 			} else if !errors.Is(err, errLaunchIO) || prev != (Identity{}) {
 				t.Fatalf("got %v, %v, events %v after %q", prev, err, trace.events, fail)
+			}
+			if err := l.Close(); err != nil {
+				t.Fatal(err)
+			}
+			switch fail {
+			case "write append":
+				refuseOrder(t, dir)
+			case "sync append", "dir " + orderDir, "dir .":
+				orderedStart(t, dir, l.Identity())
 			}
 		})
 	}
