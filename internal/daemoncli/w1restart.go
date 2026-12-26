@@ -18,10 +18,11 @@ package daemoncli
 //
 // Even with a known predecessor the daemon has no recovery-only
 // sessions, no discovery over EXCLUDING, no seal path to A and no store
-// beyond EXCLUDING. Revoke confirms no node, which is WAITING(exclusion)
+// for INSTALLING. Revoke confirms no node, which is WAITING(exclusion)
 // even with a verified local boot change. Only the ordered
 // test option records an EXCLUDING intent and supplies a read-only scanner
-// for use after positive exclusion. Later operations refuse. The gate is never
+// for use after positive exclusion. Its RECONCILING record requires
+// confirmed discovery, still absent here. The gate is never
 // opened; a pass runs once per lifetime.
 
 import (

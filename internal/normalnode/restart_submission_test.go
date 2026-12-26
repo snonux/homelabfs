@@ -57,3 +57,39 @@ func TestRestartSubmissionRecorded(t *testing.T) {
 		t.Fatalf("status %+v err %v", st, err)
 	}
 }
+
+type beforeReports func() (recovery.Discovered, error)
+
+func (f beforeReports) Discover(context.Context) (recovery.Discovered, error) {
+	return f()
+}
+
+func TestRestartSubmissionRequiresSavedEvidence(t *testing.T) {
+	for _, prefix := range []string{"restart-proof-", "restart-excluding-"} {
+		t.Run(prefix, func(t *testing.T) {
+			a := restartAuthority()
+			n := proofNode(t, a)
+			peer, c := orderedDiscovery(t, a, n)
+			var moved string
+			c.Discovery = beforeReports(func() (recovery.Discovered, error) {
+				paths, err := filepath.Glob(filepath.Join(n.formation.control, prefix+"*"))
+				if err != nil || len(paths) != 1 {
+					t.Fatalf("evidence: %v %v", paths, err)
+				}
+				moved = paths[0]
+				if err := os.Rename(moved, moved+".aside"); err != nil {
+					t.Fatal(err)
+				}
+				return peer.answer, nil
+			})
+			c.Sequencer = submissionCheck(func(recovery.Submission) { t.Fatal("submitted after evidence loss") })
+			st, err := n.RunRestart(t.Context(), c)
+			if moved == "" || !errors.Is(err, os.ErrNotExist) || st.Phase != recovery.Reconciling || st.Readiness().ServingReady {
+				t.Fatalf("status %+v err %v", st, err)
+			}
+			if _, err := os.Stat(moved); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("restored absent evidence: %v", err)
+			}
+		})
+	}
+}

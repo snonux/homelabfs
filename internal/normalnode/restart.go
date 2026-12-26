@@ -51,7 +51,8 @@ type RestartConfig struct {
 	Store     recovery.Store
 	// RecordExclusion replaces Store for an ordered daemon start. It
 	// persists the attempt before asking for revocation, then any resulting
-	// proof before inventory. It refuses later phase intents and grants no rights.
+	// proof before inventory. With Activations it also records the full
+	// report plan before submission. No record grants serving rights.
 	RecordExclusion bool
 	// Activations supplies the G-06 pointer on ordered starts. Discovery
 	// retries the read only if coordination was unavailable at startup.
@@ -127,6 +128,9 @@ func (n *Node) restartMachine(ctx context.Context, c RestartConfig, a record.Nor
 		}
 		intent := restartIntent{node: n, prior: prior, successor: successor, authority: hash, closure: a.Closure, attempt: attempt}
 		cfg.Store, cfg.SaveExclusion = intent, intent.saveExclusion
+		if c.Activations != nil {
+			cfg.SaveReportIntent = intent.saveReports
+		}
 		cfg.PriorOrder = n.priorLaunches()
 		if c.Disk != nil {
 			cfg.Disk = orderedLocalDisk{Disk: c.Disk, order: cfg.PriorOrder}
