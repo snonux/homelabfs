@@ -48,6 +48,42 @@ func TestLedgerRequiresExactReportBytes(t *testing.T) {
 	}
 }
 
+// Last is evidence even when A did not receive the frame itself. A
+// report by this launch cannot simultaneously omit that very frame.
+func TestLedgerRequiresListedLast(t *testing.T) {
+	for _, phase := range []phase{phaseStage, phaseChoice, phaseResult} {
+		t.Run(phase.String(), func(t *testing.T) {
+			w, _ := crashedAt(t, phase)
+			l, s := w.ledger(w.previous()), w.submission()
+			l.Grants[0].Choice = nil
+			r := &s.Reports[0]
+			delete(r.Frames, *r.Payload.Last)
+			switch phase {
+			case phaseStage:
+				r.Payload.Fragments = nil
+			case phaseChoice:
+				r.Payload.Choices = nil
+			case phaseResult:
+				r.Payload.Results = nil
+			}
+			rec, err := record.DecodeNormal(r.Raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec.Payload = r.Payload
+			if r.Raw, err = record.EncodeNormal(rec); err != nil {
+				t.Fatal(err)
+			}
+			if r.Ref, err = record.NormalReference(r.Raw); err != nil {
+				t.Fatal(err)
+			}
+			if got := recovery.Reconcile(l, s); got.Hold != recovery.Quarantined || got.Seal.State != 0 {
+				t.Fatalf("omitted %v: hold %v, %q", r.Payload.Last.Kind, got.Hold, got.Reason)
+			}
+		})
+	}
+}
+
 // A list is grouped by kind. Membership in it does not prove that the
 // fragment was already durable when the choice was recorded.
 func TestLedgerRequiresFragmentBeforeChoice(t *testing.T) {
