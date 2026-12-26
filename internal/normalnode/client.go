@@ -16,7 +16,8 @@ package normalnode
 //   - an errno that A's planner gave: never granted, no effect;
 //   - IO for a mutation: in doubt. It was sent and may still take effect.
 //
-// Nothing is sent a second time: a second CREATE would be another operation.
+// Nothing is sent a second time. Dispatch treats a second CREATE as
+// another operation. The optional DispatchNumbered retains the reply.
 //
 // This file admits calls and owns their lifetime; client_calls.go runs them.
 
@@ -49,6 +50,9 @@ type ClientOptions struct {
 	// Barriers enables Sync for remote origins in a single install. It
 	// requires the same option on A and every origin. No daemon selects it.
 	Barriers bool
+	// Numbered enables an in-process session for retries of one-step
+	// mutations at a remote origin. No daemon enables it.
+	Numbered bool
 	// ReplyTimeout bounds an origin's wait after submitting a mutation.
 	// Zero waits for the protocol or session to end.
 	ReplyTimeout time.Duration
@@ -96,6 +100,7 @@ type Client struct {
 	now          func() time.Time
 	forgets      bool // ClientOptions.Retirement
 	barriers     bool
+	numbers      *requestSeries
 	syncs        int // run only, one call at a time
 	replies      clientReplies
 
@@ -104,7 +109,7 @@ type Client struct {
 	halted context.Context // ends with ctx or before (drain): no further mutation starts
 	halt   context.CancelFunc
 	idle   chan struct{} // closed once the last mutation has ended
-	queue  chan clientCall
+	queue  chan clientJob
 	reads  chan struct{} // one entry per running read
 	done   sync.WaitGroup
 
@@ -133,17 +138,20 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	if c.Client.ReplyTimeout < 0 {
 		return c, fmt.Errorf("a mutation reply timeout must be nonnegative")
 	}
-	if c.Client.Barriers && (c.Client.Retirement || c.Client.Checkpoints != nil || c.Roles != nil && c.Roles.runs != nil) {
-		return c, fmt.Errorf("client Sync needs a single install without runs, retirement or checkpoints")
+	if (c.Client.Barriers || c.Client.Numbered) && (c.Client.Retirement || c.Client.Checkpoints != nil || c.Roles != nil && c.Roles.runs != nil) {
+		return c, fmt.Errorf("client Sync and numbered requests need a single install without runs, retirement or checkpoints")
 	}
 	if c.Roles == nil || c.Carrier == nil || c.Carrier.Planner != nil || c.Carrier.Observe != nil || c.SnapshotGate || c.Client.ReadTimeout < 0 || c.Client.HolderWait < 0 {
 		return c, fmt.Errorf("the client path needs role state and a carrier without planner and observer, and no snapshot gate")
 	}
 	l := c.Roles.Limits
 	k := &Client{repl: n.repl, view: c.Roles.PermissionView, limit: int(min(l.MaxSnapshotBytes, l.MaxClaimBytes/4)), timeout: cmp.Or(c.Client.ReadTimeout, defaultReadTimeout), holder: cmp.Or(c.Client.HolderWait, slotHolderWait), forgets: c.Client.Retirement,
-		replyTimeout: c.Client.ReplyTimeout, replies: clientReplies{waiting: map[fsapi.UUID]*waiter{}}, queue: make(chan clientCall, clientQueue), reads: make(chan struct{}, clientReads), idle: make(chan struct{})}
+		replyTimeout: c.Client.ReplyTimeout, replies: clientReplies{waiting: map[fsapi.UUID]*waiter{}}, queue: make(chan clientJob, clientQueue), reads: make(chan struct{}, clientReads), idle: make(chan struct{})}
 	if k.now = c.Client.now; k.now == nil {
 		k.now = time.Now
+	}
+	if c.Client.Numbered {
+		k.numbers = &requestSeries{}
 	}
 	k.ctx, k.cancel = context.WithCancel(context.Background())
 	k.halted, k.halt = context.WithCancel(k.ctx)
@@ -281,12 +289,19 @@ func (r *Replication) clientAuthority() (record.NormalAuthority, record.Hash, er
 // else except optional Sync is Unsupported, as is every call on A.
 // Cancelling ctx later changes nothing.
 func (c *Client) Dispatch(ctx context.Context, r *fsapi.Request, command fsapi.Command) error {
+	return c.dispatch(ctx, r, command, record.RequestID{})
+}
+
+func (c *Client) dispatch(ctx context.Context, r *fsapi.Request, command fsapi.Command, id record.RequestID) error {
 	if err := errors.Join(r.Validate(), ctx.Err()); err != nil {
 		return err
 	}
 	read, err := c.admits(command)
 	if err != nil {
 		return err
+	}
+	if id.Valid() && (read || command.Operation == fsapi.Sync || finds(command.Operation)) {
+		return fsapi.Unsupported
 	}
 	call := clientCall{r, command.Clone()}
 	c.mu.Lock() // orders the call before Close
@@ -296,7 +311,7 @@ func (c *Client) Dispatch(ctx context.Context, r *fsapi.Request, command fsapi.C
 	}
 	if !read {
 		select {
-		case c.queue <- call:
+		case c.queue <- clientJob{call, id}:
 			return nil
 		default:
 			return fmt.Errorf("normalnode: %d mutations wait: %w", clientQueue, fsapi.Busy)
@@ -363,25 +378,20 @@ func (c *Client) run() {
 	defer close(c.idle)
 	for c.halted.Err() == nil {
 		select {
-		case call := <-c.queue:
+		case job := <-c.queue:
+			call := job.clientCall
 			if c.halted.Err() != nil {
-				finish(call.request, fsapi.Result{Code: fsapi.Unavailable})
+				c.finishStopped(job)
 				continue
 			}
-			run := c.mutate
-			if call.command.Operation == fsapi.Sync {
-				run = c.syncCall
-			} else if finds(call.command.Operation) {
-				run = c.mutateNames
-			}
-			result := run(call)
+			result := c.executeJob(job)
 			c.forget()
 			finish(call.request, result)
 		case <-c.halted.Done():
 		}
 	}
 	for len(c.queue) > 0 { // closed, so nothing is added any more
-		finish((<-c.queue).request, fsapi.Result{Code: fsapi.Unavailable})
+		c.finishStopped(<-c.queue)
 	}
 }
 

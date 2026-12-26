@@ -78,6 +78,10 @@ func (c *Client) mutate(call clientCall) fsapi.Result { return c.send(call, nil)
 // send is mutate; seen is what the origin found under the names of the call, if its
 // intent says so. Unavailable means that this REQUEST had no effect and never will.
 func (c *Client) send(call clientCall, seen *namedObjects) fsapi.Result {
+	return c.sendID(call, seen, record.RequestID{})
+}
+
+func (c *Client) sendID(call clientCall, seen *namedObjects, id record.RequestID) fsapi.Result {
 	if c.ctx.Err() != nil {
 		return fsapi.Result{Code: fsapi.Unavailable} // closed before it was sent
 	}
@@ -93,6 +97,12 @@ func (c *Client) send(call clientCall, seen *namedObjects) fsapi.Result {
 	request, object, err := c.claim(call, stream, seen)
 	if err != nil {
 		return failed(err)
+	}
+	if id.Valid() {
+		if c.checkMutationSession(id.Session) != nil {
+			return failed(fsapi.Stale)
+		}
+		request.Document.Internal.ID = id
 	}
 	ctx, wait := c.replies.add(c.ctx, request.Operation, header)
 	if err = c.current(header); err != nil {
@@ -205,8 +215,8 @@ func (c *Client) claim(call clientCall, stream record.OriginStream, seen *namedO
 	if err != nil {
 		return record.Request{}, object, err
 	}
-	// This names the operation only. No client's own request ID reaches this
-	// path yet, so nothing recognizes a client's second try by it.
+	// Ordinary dispatch uses the operation as its own session. For an
+	// explicit number, sendID replaces this ID before the first Submit.
 	id := record.RequestID{Number: 1, Session: fsapi.SessionID{Principal: fsapi.Principal{Realm: stream.Cluster, Subject: "client-path"}, Anchor: stream.Volume, Nonce: operation}}
 	return record.Request{Operation: operation, Origin: stream, Credentials: wireCredentials(call.request.Credentials()),
 		Document: record.RequestDocument{Class: 2, Internal: &record.InternalRequest{Version: 1, ID: id, NamespaceVolume: stream.Volume, View: c.view, Intent: intent}}}, object, nil
