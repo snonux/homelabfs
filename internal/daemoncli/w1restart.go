@@ -12,14 +12,11 @@ package daemoncli
 // reports WAITING(sequencer-transition) and a restarted B
 // WAITING(partner-transition), through the readiness gate (observable over
 // the admin socket), and never builds a restart machine. A node that is
-// neither would run the 7r3 machine, but the daemon does not know its
-// immediate predecessor launch (the lifetime store records no order of
-// incarnations), so that path is deferred: Previous always answers "not
-// known" and the pass logs that there is nothing to restart.
+// neither needs its immediate predecessor for the 7r3 machine. Only the
+// test option orderLaunches supplies one. Otherwise the pass logs that
+// there is nothing to restart.
 //
-// The 7r3 collaborators below are the fail-closed wiring that path will use
-// once its predecessor is known (Paul's standing rule: fail closed,
-// smallest scope, feature deferred). The daemon has no recovery-only
+// Even with a known predecessor the daemon has no recovery-only
 // sessions, no local cache or client proof, no discovery over EXCLUDING, no
 // seal path to A and no durable intent store yet: Revoke confirms no node
 // and Local proves nothing, which is WAITING(exclusion); every later
@@ -49,7 +46,11 @@ func (s *replicationServe) serveRestart(ctx context.Context) {
 	if !s.opts.restart {
 		return
 	}
-	st, err := s.node.RunRestart(ctx, daemonRestart(s.journal, s.roles.Journal))
+	cfg := daemonRestart(s.journal, s.roles.Journal)
+	if s.opts.orderLaunches {
+		cfg.Previous = s.node.PreviousLaunch
+	}
+	st, err := s.node.RunRestart(ctx, cfg)
 	switch {
 	case errors.Is(err, normalnode.ErrNoRestart):
 		s.log.Info("restart driver: nothing to restart", "reason", err.Error())
@@ -72,7 +73,7 @@ func daemonRestart(journal segment.Backend, current fsapi.UUID) normalnode.Resta
 		}}
 }
 
-// unknownPredecessor is the daemon's predecessor lookup: the lifetime store
+// unknownPredecessor is the default predecessor lookup: the lifetime store
 // keeps one unordered file per incarnation, so the immediate predecessor
 // launch is never known (7r3 deferred).
 func unknownPredecessor(ctx context.Context) (record.Launch, bool, error) {

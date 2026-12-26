@@ -47,6 +47,9 @@ import (
 type serveOptions struct {
 	timeout, tick, maxBackoff, etcdTimeout time.Duration
 	restart                                bool
+	// orderLaunches enables local restart ordering from the first launch.
+	// Only daemon tests select it. No flag changes the lifetime store.
+	orderLaunches bool
 	// etcdWatch is the pause between two rounds of the etcd watch
 	// (all_origin_etcd_watch); the spec's calls per minute follow from it.
 	etcdWatch time.Duration
@@ -228,7 +231,7 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	}
 	node, _ := fsapi.ParseUUID(c.NodeID) // checked by loadConfig and localAddress
 	replication := s.replication(c)
-	s.node, err = normalnode.Start(ctx, normalnode.Config{ControlDir: c.ControlDir, Node: node, Loader: loader,
+	s.node, err = normalnode.Start(ctx, normalnode.Config{ControlDir: c.ControlDir, Node: node, Loader: loader, OrderLaunches: opts.orderLaunches,
 		Transport: transport.Config{Local: local, Network: transport.TCP{}, Limits: transport.Limits{Message: 1 << 20, Queue: 64, Bytes: 4 << 20, Operations: 64},
 			MaxConnections: serveConnections(c), Timeout: opts.timeout, Normal: true, Takeover: c.AllOriginTakeover, SecurityEvents: s.security.hook()},
 		Replication: replication, Emergency: s.emergencyGate(c), Launched: s.launched(c, newRoot)})
