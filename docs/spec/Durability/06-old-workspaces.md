@@ -255,6 +255,8 @@ Task 6m5, point 4. Nothing here is implemented, and no text above or elsewhere c
 **Why.** The replay that builds the workspace makes 7 syncs for each file: 2 of files (`identity.json`, and the payload while it is
 still empty) and 5 of directories. The bytes of the payloads and the index are not synced. On FreeBSD 15.1 with ZFS these syncs took 1.2 of the 1.6 s in
 which the workspace of 289 files is written, and 4.5 of 5.4 s for 578 files.
+A prototype, on a Linux VM, made 11 syncs instead of 2034 for 289 files: the workspace took 0.56 s instead of 0.9 s, and 1.1 s instead of
+1.8 s for 578. It is not measured on FreeBSD.
 
 **Why it needs a text.** The spec says both. For it: "Applying or replaying an effect has no durability barrier"
 ([Backing store](../Backing-store.md), since S4a, and [Apply engine](../Apply-engine.md#effects-and-applied-progress)), and
