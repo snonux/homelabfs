@@ -26,6 +26,11 @@ made; before the 24 hours). New and small: P3, H3. My own attacks, on two real V
 | S1 | met | Both rows are there, and `kept` after `not as before prepare` |
 | V1 | **open** | Both tests are still expected failures. A step of f3's clock by +1 h is `FAIL`; one of -60 s in F3's pause is `PASS` |
 
+**F3-C: `next-stack-8` at `77b04cfe` cannot pass its `cleanup` after F3. Due: the rehearsal that counts.** The author found it (third trial) and cured it in `d18b174d4` on
+`canary-load-steps`, which is not in `next-stack-8`. Seen by me on the real Rocky VM with the text of each head, before and after a restart: the old one differs in
+`lo:UUID`, which NetworkManager makes anew at each boot, so `RESULT STOP cleanup: the hosts are not as before prepare`; the new one is the same.
+The new one still names a connection that a run would leave, in memory or in a file, also one with a colon in its name. My good `cleanup` for A3 was without F3 and could not show this.
+
 **P3, small: a pause of a VM in the very last look is still `CLEAN`.** The slow look rightly says nothing, but no other comes after it, and up to
 10 minutes at the end may have no reading. Seen with the real VM (14 s). By then the verdict is written, so no wrong PASS of the canary. The cure: at the end one more
 look in time of each VM, or `UNREAD`. Test: `test_a_pause_in_the_last_look`.
