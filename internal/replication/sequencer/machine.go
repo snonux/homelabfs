@@ -55,7 +55,7 @@ func (e *dispatchRetry) Unwrap() error { return e.cause }
 // Do not look through wrappers: another step might have failed after it.
 func WaitingOnRetry(err error) (Event, bool) {
 	e, ok := err.(*dispatchRetry)
-	if !ok {
+	if !ok || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return Event{}, false
 	}
 	return Event{Kind: Waiting, Operation: e.operation}, true
