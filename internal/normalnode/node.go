@@ -211,7 +211,7 @@ func (cfg Config) startLifetime(ctx context.Context, id fsapi.UUID) (*cluster.Li
 // startEndpoint opens replication and the listener under the held lifetime.
 func (n *Node) startEndpoint(ctx context.Context, cfg Config, registry *cluster.Registry, boot *EmergencyBoot) (*Node, error) {
 	var err error
-	if err = n.startReplication(ctx, cfg.Replication, registry.Cluster(), cfg.ControlDir); err != nil {
+	if err = n.startReplication(ctx, cfg.Replication, registry.Cluster(), cfg.ControlDir, cfg.OrderLaunches); err != nil {
 		return nil, errors.Join(err, n.Close())
 	}
 	if n.readiness != nil { // W1 first-start formation; touches no file here
@@ -262,7 +262,7 @@ func (n *Node) normalAuthorizer(t *transport.Config) error {
 // the local installer file when one exists. With a promise floor, an
 // authority whose startup floor is not ready is not installed: the node
 // stays unready and InstallAuthority retries (fail closed).
-func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, clusterID fsapi.UUID, controlDir string) error {
+func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, clusterID fsapi.UUID, controlDir string, ordered bool) error {
 	if !c.Enabled {
 		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil || c.Retention != nil || c.Readiness != nil || c.Promises != nil || c.Placement != nil || c.SnapshotGate || c.Checkpoints != nil || c.Client != nil || c.Takeover != nil {
 			return fmt.Errorf("replication role state, carrier, delivery, retention, readiness, promises, placement, snapshot gate, checkpoints, client path or takeover start without the all-origin wiring enabled")
@@ -274,7 +274,7 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 	if err != nil {
 		return err
 	}
-	r.ordered = c.OrderedReplica
+	r.ordered = ordered || c.OrderedReplica
 	n.repl = r
 	n.services = append(n.services, r)
 	if err := n.startPlacement(c.Placement); err != nil {
