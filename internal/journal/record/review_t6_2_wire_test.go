@@ -14,13 +14,13 @@ import (
 	"testing"
 )
 
-// The walk over every record type of before says and leaves exactly what it did: the
-// transcript of about 100,000 damaged payloads has the hash that bfc46988 gives, the last
-// commit before the change of wire.go. In it, for each payload: the error text, what was
-// decoded up to the error, and the bytes and the error of writing that half-decoded value.
-// The file compiles at bfc46988 too; that is how the hash was made.
+// The walk over every record type says and leaves exactly what it did: the
+// transcript of about 100,000 damaged payloads has a pinned hash. In it, for
+// each payload: the error text, what was decoded up to the error, and the
+// bytes and the error of writing that half-decoded value. Task 4m5 added
+// control kinds 32 and 33, so the hash is no longer that of bfc46988.
 func TestReviewT62WireSaysWhatItSaid(t *testing.T) {
-	const want = "00b400c00e864b2acbdfbb1117eeaf6efb6a8f1675c13bef52244711c3b013f9"
+	const want = "9b2f414fc028ebd4891bc24c5c6f9bba4652a6a5cfa955f094b0e825f3f390a9"
 	type sample struct {
 		of   reflect.Type
 		data []byte

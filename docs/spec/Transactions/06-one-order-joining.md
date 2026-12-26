@@ -189,7 +189,8 @@ owner's delegation, and the owner may override.
      slice 5 reads a mixed chain and a checkpoint carries phase slots, as part 5 demands. And not
      before the resync of a replica (Checkpoints E5) brings A's checkpoint to B's disk: without it
      nothing ends B's pin of its copy of A's stream but a takeover, and every B with runs reaches
-     `PIN_FULL` (part 9, item 4, P4). That transfer is a task of its own.
+     `PIN_FULL` (part 9, item 4, P4). Task 4m5 drives that transfer only when `RoleConfig.runs` is
+     set, which no daemon does.
      Two more from the review of that pin, before the key:
      *N1, cured (4m5):* a launch of B's node that finds its copy of A's stream empty at its first
      look notes nothing of that empty copy. Once the copy has frames, it pins the whole copy, under

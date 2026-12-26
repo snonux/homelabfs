@@ -1,0 +1,277 @@
+package normalnode
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"time"
+
+	ckpt "git.buetow.org/homelabfs/internal/checkpoint/closure"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
+)
+
+// The replica resync driver (task 4m5; Checkpoints E5). Only RoleConfig.runs
+// reaches it, which no daemon sets. A writes a BASELINE_REQUIRED policy for
+// every other replica of a published checkpoint. A B that is not A fetches
+// that checkpoint and installs it with receiver.AdvanceResync, so B's pin can
+// end.
+//
+// Approval is the digest of replicaResyncApproval, reason CAPACITY_POLICY:
+// there is no operator approval path here, and runs is already off by default.
+// A later checkpoint raises the serial. A named predecessor that this disk
+// does not have refuses the round.
+
+const replicaResyncApproval = "homelabfs replica resync capacity policy"
+
+var errNeedPredecessor = errors.New("normalnode: the checkpoint names a predecessor that this disk does not have")
+
+func driveReplicaResync(ctx context.Context, c *CatchUp) error {
+	if c == nil || c.repl == nil || c.repl.roles == nil || c.repl.roles.cfg.runs == nil {
+		return nil
+	}
+	a, _, _, ok := c.repl.installedAt()
+	if !ok {
+		return nil
+	}
+	if c.self.Node == a.Sequencer.Node {
+		return writeReplicaPolicies(ctx, c, a)
+	}
+	return fetchAndInstall(ctx, c, a)
+}
+
+func writeReplicaPolicies(ctx context.Context, c *CatchUp, a record.NormalAuthority) error {
+	h, m, err := storeHolder(ctx, c.journals.backend, a)
+	if err != nil || h == nil {
+		return err
+	}
+	own, err := c.ownJournal(ctx, a)
+	if err != nil {
+		return err
+	}
+	return own.Exclusive(ctx, func() error {
+		return appendMissingPolicies(ctx, own, c.self, a, m, h.Checkpoint())
+	})
+}
+
+func (c *CatchUp) ownJournal(ctx context.Context, a record.NormalAuthority) (*SharedJournal, error) {
+	if r := c.current(); r != nil && r.own != nil {
+		return r.own, nil
+	}
+	return c.journals.Journal(ctx, originStream(a, c.self.Node, c.roles.Journal))
+}
+
+func appendMissingPolicies(ctx context.Context, own *SharedJournal, self record.Launch, a record.NormalAuthority, m record.ClosureCheckpoint, d record.Hash) error {
+	latest, err := latestPolicies(ctx, own.OriginSource)
+	if err != nil {
+		return err
+	}
+	for _, replica := range a.Volumes[0].Replicas {
+		if replica == self.Node {
+			continue
+		}
+		if err := appendPolicyIfDue(ctx, own, self, a, m, d, replica, latest[replica]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func appendPolicyIfDue(ctx context.Context, own *SharedJournal, self record.Launch, a record.NormalAuthority, m record.ClosureCheckpoint, d record.Hash, replica record.UUID, prev policyAt) error {
+	if prev.raw != nil && prev.p.Policy == record.PolicyBaselineRequired && prev.p.Checkpoint != nil && *prev.p.Checkpoint == d {
+		return nil
+	}
+	raw, err := encodePolicy(own, self, a, m, d, replica, prev)
+	if err != nil {
+		return err
+	}
+	_, err = own.Append(ctx, raw)
+	return err
+}
+
+type policyAt struct {
+	raw []byte
+	ref record.NormalRef
+	p   record.ReplicaPolicy
+}
+
+func latestPolicies(ctx context.Context, src *segment.OriginSource) (map[record.UUID]policyAt, error) {
+	cur, err := src.Cursor(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	out := map[record.UUID]policyAt{}
+	for {
+		frame, ref, err := cur.Next(ctx)
+		if errors.Is(err, io.EOF) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		rec, err := record.DecodeNormal(frame)
+		if err != nil {
+			return nil, err
+		}
+		if p, ok := rec.Payload.(record.ReplicaPolicy); ok {
+			out[p.Replica] = policyAt{raw: frame, ref: ref, p: p}
+		}
+	}
+}
+
+func encodePolicy(own *SharedJournal, self record.Launch, a record.NormalAuthority, m record.ClosureCheckpoint, d record.Hash, replica record.UUID, prev policyAt) ([]byte, error) {
+	ahash, err := record.NormalAuthorityHash(a)
+	if err != nil {
+		return nil, err
+	}
+	pol := record.ReplicaPolicy{Authority: ahash, Volume: a.Volumes[0].Volume, Replica: replica, Serial: 1,
+		Policy: record.PolicyBaselineRequired, Reason: record.PolicyReasonCapacity, Approval: sha256.Sum256([]byte(replicaResyncApproval)),
+		Checkpoint: &d, Suffix: policySuffix(m, replica)}
+	if prev.raw != nil {
+		ref := prev.ref
+		pol.Serial, pol.Previous = prev.p.Serial+1, &ref
+	}
+	var op record.UUID
+	if _, err := rand.Read(op[:]); err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	return record.EncodeNormal(record.NormalRecord{Stream: own.Stream(), Sequence: own.Next(), Operation: op, Creator: self,
+		Observed: record.Time{Seconds: now.Unix(), Nanoseconds: uint32(now.Nanosecond())}, Payload: pol})
+}
+
+func policySuffix(m record.ClosureCheckpoint, replica record.UUID) []record.StreamStart {
+	var out []record.StreamStart
+	for _, sc := range m.Sources {
+		if sc.Stream.Origin != replica {
+			out = append(out, record.StreamStart{Stream: sc.Stream, Start: sc.Through + 1})
+		}
+	}
+	slices.SortFunc(out, func(a, b record.StreamStart) int { return compareStreams(a.Stream, b.Stream) })
+	return out
+}
+
+func fetchAndInstall(ctx context.Context, c *CatchUp, a record.NormalAuthority) error {
+	r := c.current()
+	if r == nil || r.receiver == nil {
+		return nil
+	}
+	policy, d, err := policyForSelf(ctx, r.receiver, a, c.self.Node)
+	if err != nil || policy == nil {
+		return err
+	}
+	if got, ok, err := r.receiver.InstalledCheckpoint(ctx); err != nil || ok && got == d {
+		return err
+	}
+	holders, pred, err := c.resyncHolders(ctx, a, d)
+	if err != nil || len(holders) == 0 {
+		return err
+	}
+	phase, err := r.receiver.AdvanceResync(ctx, receiver.Resync{Policy: policy, Inputs: ckpt.Inputs{Authority: a, Predecessor: pred}, Holders: holders})
+	if err != nil {
+		return err
+	}
+	if phase != receiver.PhaseReplaying && phase != receiver.PhaseCurrent {
+		return fmt.Errorf("normalnode: replica resync stopped in %s", phase)
+	}
+	return nil
+}
+
+func policyForSelf(ctx context.Context, rcv *receiver.Receiver, a record.NormalAuthority, self record.UUID) ([]byte, record.Hash, error) {
+	src := copyOf(rcv, a.Sequencer.Node)
+	if src == nil {
+		return nil, record.Hash{}, nil
+	}
+	latest, err := latestPolicies(ctx, src)
+	if err != nil {
+		return nil, record.Hash{}, err
+	}
+	got, ok := latest[self]
+	if !ok || got.p.Policy != record.PolicyBaselineRequired || got.p.Checkpoint == nil {
+		return nil, record.Hash{}, nil
+	}
+	return got.raw, *got.p.Checkpoint, nil
+}
+
+func copyOf(rcv *receiver.Receiver, origin record.UUID) *segment.OriginSource {
+	for _, s := range rcv.Copies() {
+		if s.Origin != origin {
+			continue
+		}
+		src, err := rcv.Copy(s)
+		if err != nil {
+			return nil
+		}
+		return src
+	}
+	return nil
+}
+
+func (c *CatchUp) resyncHolders(ctx context.Context, a record.NormalAuthority, d record.Hash) ([]receiver.StageSource, *record.ClosureCheckpoint, error) {
+	holders := slices.Clone(c.holders)
+	if h, _, err := localHolder(ctx, c.journals.backend, a); err != nil {
+		return nil, nil, err
+	} else if h != nil {
+		holders = append(holders, h)
+	}
+	if h := c.transportHolder(a); h != nil {
+		holders = append(holders, h)
+	}
+	pred, err := predecessorFor(ctx, c.journals.backend, a, d, holders)
+	return holders, pred, err
+}
+
+func predecessorFor(ctx context.Context, b segment.Backend, a record.NormalAuthority, d record.Hash, holders []receiver.StageSource) (*record.ClosureCheckpoint, error) {
+	raw, err := fetchManifest(ctx, holders, d)
+	if err != nil {
+		return nil, err
+	}
+	m, err := record.DecodeClosureCheckpoint(raw)
+	if err != nil || m.Predecessor == nil {
+		return nil, err
+	}
+	_, prev, ok, err := receiver.InstalledManifest(ctx, b, a)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		if got, err := record.ClosureCheckpointDigest(prev); err == nil && got == *m.Predecessor {
+			return &prev, nil
+		}
+	}
+	return nil, errNeedPredecessor
+}
+
+func fetchManifest(ctx context.Context, holders []receiver.StageSource, d record.Hash) ([]byte, error) {
+	for _, h := range holders {
+		raw, err := fetchPart(ctx, h, d)
+		if err == nil {
+			return raw, nil
+		}
+	}
+	return nil, receiver.ErrNoHolder
+}
+
+func fetchPart(ctx context.Context, h receiver.StageSource, d record.Hash) ([]byte, error) {
+	var out []byte
+	var length uint64
+	for i := uint64(0); i == 0 || uint64(len(out)) < length; i++ {
+		replies, err := h.Fetch(ctx, receiver.StageRequest{Checkpoint: d, Part: receiver.PartManifest, Index: i, Count: 1})
+		if err != nil || len(replies) != 1 || replies[0].Code != receiver.StageOK {
+			return nil, receiver.ErrNoHolder
+		}
+		if i == 0 {
+			length = replies[0].Length
+		}
+		if replies[0].Length != length || len(replies[0].Data) == 0 && length > 0 {
+			return nil, receiver.ErrNoHolder
+		}
+		out = append(out, replies[0].Data...)
+	}
+	return out, nil
+}

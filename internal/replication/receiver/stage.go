@@ -78,8 +78,8 @@ type StageChunk struct {
 	Data       []byte
 }
 
-// StageSource is one holder that may serve pieces of D. The HFSNCTL codec of
-// the bodies lands with the transport; pre-zq3 the bodies are Go values.
+// StageSource is one holder that may serve pieces of D. Task 4m5 encodes the
+// same bodies as HFSNCTL kinds 32 and 33 on a bulk connection.
 type StageSource interface {
 	Fetch(context.Context, StageRequest) ([]StageChunk, error)
 }

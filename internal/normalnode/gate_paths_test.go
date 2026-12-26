@@ -244,7 +244,8 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"serving_runs.go closure.lockedOrder: serial.Sequence",
 		},
 		"beside the roles, without a right: it grants, accepts, selects and publishes nothing": { // C50
-			"catchup.go catchUpRound.flush: own.Exclusive", // checkpoints of the receiver
+			"catchup.go catchUpRound.flush: own.Exclusive",          // checkpoints of the receiver
+			"replica_resync.go writeReplicaPolicies: own.Exclusive", // ReplicaPolicy of a published checkpoint
 			"retention.go Node.startRetention: o.Exclusive",
 			"retention.go gcTrim.run: o.Exclusive",             // the trim and its release
 			"retention_cleanup.go gcTrim.compact: o.Exclusive", // its cleaning

@@ -99,10 +99,12 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      journal no longer has the frames, so B's copy may then be the only journal that does (C copies
      A's stream too, and has them until its own trim, which no pin holds). From such a
      frame B may take one thing, which digest to fetch; the bytes of that digest on B's own disk are
-     what B can prove. The transfer that would bring them is the resync of a replica (Checkpoints E5,
-     `receiver.AdvanceResync`), which no node drives.
-     So on a B that is not A the pin under an authority ends with that authority only: with a
-     takeover, behind which the successor serves. Until then it grows to its bound.
+     what B can prove. The transfer that brings them is the resync of a replica (Checkpoints E5,
+     `receiver.AdvanceResync`). Only `RoleConfig.runs` drives it, which no daemon sets: A writes a
+     `BASELINE_REQUIRED` policy, B fetches the checkpoint onto its gated root, and the pin reads
+     that installed cut (`TestTheResyncDriverPutsAsCheckpointOnBsDiskAndEndsThePin`). Until a
+     daemon sets `runs`, on a B that is not A the pin under an authority still ends with that
+     authority only: with a takeover, behind which the successor serves.
      `TestOnlyACheckpointOnBsOwnDiskEndsBsPin` shows both sides with a checkpoint that A's producer
      wrote: on A's disk alone it frees nothing at B; the same bytes on B's disk end the pin.
    - *What a full pin ends in, and what the operator sees.* B takes no further frame of A's stream, so
