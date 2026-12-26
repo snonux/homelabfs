@@ -4,7 +4,6 @@ package daemoncli
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"os/exec"
 	"path/filepath"
@@ -42,12 +41,13 @@ func olderBuild(t *testing.T, commit string) string {
 	return program
 }
 
-// C33, no older build. A node answered D3, and an older command is started over its disk. One of before 6j holds
-// it as this one does. One of before 6a knows nothing of the answer and installs the authority: no code of today can
-// prevent that, only the order of the upgrade. A promise (C1) holds with each. After each this build finds its
-// answers as they were.
+// C33, an older build. A node answered D3, and an older command is started over its disk. One of before 6j holds
+// it as this one does. One of before 6a knows nothing of the answer. It holds the node all the same, for the birth
+// record of this build (birth-v1, docs/spec/Checkpoints-W3-noted-disks.md) is data to it that it does not know. A
+// disk without that record it would take: so C89, the order of the upgrade, still counts. A promise (C1) holds with
+// each. After each this build finds its answers as they were.
 func TestAnOlderBuildOnTheSameDisk(t *testing.T) {
-	for commit, holds := range map[string]bool{before6a: false, before6j: true} {
+	for commit, held := range map[string]string{before6a: normalnode.HeldEarlierData, before6j: normalnode.HeldGates} {
 		t.Run(commit, func(t *testing.T) {
 			t.Parallel()
 			older := olderBuild(t, commit)
@@ -62,7 +62,7 @@ func TestAnOlderBuildOnTheSameDisk(t *testing.T) {
 			gate := c.request(participant.StepGate, launch)
 			answer := c.answered(session, gate)
 			daemon.ends(t)
-			c.olderHolds(older, holds, normalnode.HeldGates)
+			c.olderHolds(older, held)
 
 			daemon = up(t, s, 0)
 			session, second := c.session(0)
@@ -72,7 +72,7 @@ func TestAnOlderBuildOnTheSameDisk(t *testing.T) {
 			c.stopped(0)
 			promised := c.answered(session, c.request(participant.StepPromise, second))
 			daemon.ends(t)
-			c.olderHolds(older, true, normalnode.HeldClosed)
+			c.olderHolds(older, normalnode.HeldClosed)
 
 			daemon = up(t, s, 0)
 			session, _ = c.session(0)
@@ -84,9 +84,8 @@ func TestAnOlderBuildOnTheSameDisk(t *testing.T) {
 	}
 }
 
-// olderHolds starts the command older over the disk of daemon 0, and ends it once it installed the authority, or
-// holds the node for the reason.
-func (c *controller) olderHolds(older string, holds bool, reason string) {
+// olderHolds starts the command older over the disk of daemon 0, and ends it once it holds the node for the reason.
+func (c *controller) olderHolds(older, reason string) {
 	c.t.Helper()
 	config := c.s.configs[0]
 	daemon := run(c.t, config, exec.CommandContext(c.t.Context(), older, "replication-serve", "--config", configName(config)))
@@ -96,15 +95,14 @@ func (c *controller) olderHolds(older string, holds bool, reason string) {
 			return err
 		}
 		switch h := r.ReplicationLag.NotInstalled; {
-		case holds && h != nil && h.Reason == reason, !holds && h == nil:
-			return nil
-		case holds && h == nil:
+		case h == nil:
 			c.t.Fatal("it serves")
 			return nil
-		case h != nil:
+		case h.Reason == reason:
+			return nil
+		default:
 			return fmt.Errorf("%+v", h)
 		}
-		return errors.New("installed")
 	})
 	daemon.ends(c.t)
 }
