@@ -1,10 +1,15 @@
 package normalnode
 
 import (
+	"context"
+	"errors"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/replication/verify"
+	"git.buetow.org/homelabfs/internal/storage"
 )
 
 // For O=C, M=A uses the sequencer's own serial allocator. All three
@@ -73,4 +78,72 @@ func changePreparedBinding(t *testing.T, name string, prep *record.NormalRecord,
 		t.Fatal(name)
 	}
 	prep.Payload = a
+}
+
+// Keep the real first COMMIT. The second choice instead declines and
+// protects the grant's no-effect result. No prepared receipt is available.
+func TestReviewBootstrapCommitThenDecline(t *testing.T) {
+	_, r, in := bootstrapFixture(t, 6548)
+	last := in.Published.Claims[1].Evidence
+	in.Frames = reviewDeclinedFrames(t, in.Frames, last)
+	in.Published.Through = last.Selected
+	checked := 0
+	in.CheckPublished = func(m record.ClosureCheckpoint) (logicalview.CheckPublication, error) {
+		check, err := fsservice.CheckReplicaPublications(m, in.View.Authority, in.Frames)
+		if err != nil {
+			return nil, err
+		}
+		return func(ctx context.Context, before storage.Image, c logicalview.Claim) error {
+			if err := check(ctx, before, c); err != nil {
+				return err
+			}
+			checked++
+			if c.Evidence.NoEffect {
+				return context.Canceled // discard the private reconstruction after both checks
+			}
+			return nil
+		}, nil
+	}
+	s, _, err := r.RestoreInstalled(t.Context(), in)
+	if checked != 2 || !errors.Is(err, context.Canceled) || s != nil {
+		t.Fatal("wanted a verified COMMIT and DECLINE", checked, err)
+	}
+}
+
+func reviewDeclinedFrames(t *testing.T, base verify.Frames, e *logicalview.Evidence) verify.Frames {
+	t.Helper()
+	overlay := verify.FrameMap{}
+	hold := func(f record.NormalRecord) record.NormalRef {
+		raw, ref := reviewBootstrapEncode(t, f)
+		overlay[ref] = raw
+		return ref
+	}
+	cert := reviewBootstrapRecord(t, base, e.Selected.Certificate)
+	sel := cert.Payload.(record.SlotSelection)
+	grant := reviewBootstrapRecord(t, base, sel.Grant).Payload.(record.NormalGrant)
+	choice := reviewBootstrapRecord(t, base, sel.Choice)
+	ch := choice.Payload.(record.OriginChoice)
+	dropped := *ch.Prepared
+	ch.Prepared, ch.Choice = nil, 2
+	choice.Payload = ch
+	sel.Choice, sel.Outcome = hold(choice), 2
+	result, err := record.DecodeNormal(e.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value := result.Payload.(record.NormalResult)
+	value.Value = grant.NoEffectResult
+	result.Payload = value
+	e.NoEffect = true
+	e.Result, _ = reviewBootstrapEncode(t, result)
+	bindOverlap(t, base, hold, e, cert, sel)
+	return reviewBootstrapRead(func(ref record.NormalRef) ([]byte, bool) {
+		if ref == dropped {
+			return nil, false
+		}
+		if raw, ok := overlay[ref]; ok {
+			return raw, true
+		}
+		return base.Frame(ref)
+	})
 }
