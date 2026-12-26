@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""old-workspaces-pair-drive.py (task fl5, D6): the driver of the window on a local pair of VMs.
+
+docs/lab/Old-workspaces-pair.md binds; read it first. It runs on the laptop:
+
+    old-workspaces-pair-drive.py --run old-pair-YYYYMMDD-rN --bin DIR --pool POOL
+        --freebsd PREFIX --rocky PREFIX [--quota BYTES] [--evidence DIR] [--facts]
+
+Each PREFIX is a command that runs one more argument as root in that VM, with stdin, such as
+'ssh -o BatchMode=yes root@VM'. DIR has homelabfs.freebsd, hfs-lab.freebsd and hfs-lab.linux.
+
+The VMs take turns because this program waits for each command to end before it sends the next
+one: they share nothing. The first command that fails ends the run. Then nothing is repeated,
+repaired or removed. The scripts go to the VMs on stdin; the client's key goes from one VM to
+the other through this program's memory and into no file here. What ssh says on its standard
+error is shown and not kept, since it can name hosts. --facts looks at both VMs and changes nothing.
+
+Exit: 0 PASS (or facts without a BAD), 1 STOP or FAIL, 2 refused before anything was changed.
+"""
+import argparse
+import hashlib
+import re
+import shlex
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import old_workspaces_judge as verdict
+
+LAB = Path(__file__).resolve().parent
+REPO = LAB.parent.parent
+FREEBSD, ROCKY = LAB / 'old-workspaces-pair.sh', LAB / 'old-workspaces-pair-rocky.py'
+BINARIES = ('homelabfs.freebsd', 'hfs-lab.freebsd', 'hfs-lab.linux')
+TOOLS = (FREEBSD, ROCKY, LAB / 'old-workspaces-pair-drive.py', LAB / 'old_workspaces_judge.py')
+QUOTA = 256 << 20
+CALL_S, FILL_S = 900, 5400  # one step; the writes of Rocky, each with an fsync
+
+README = """# Old workspaces on a local pair of VMs ({run})
+
+**Local pair, not f3.** {day}, task fl5, condition D6 of
+[old workspaces](../../../spec/Durability/06-old-workspaces.md#not-done). The rules and the steps are those of the
+[run sheet](../../Old-workspaces-pair.md). FreeBSD with ZFS and Rocky ran as two VMs on one laptop: `nfs-serve` in a jail under
+`nfs-supervise`, a dataset with a quota of {quota} MiB, `"remove_old_workspaces": true`. Program: commit `{commit}`.
+
+**Verdict of `old_workspaces_judge.py`: PASS.** {files} files with {bytes} bytes were acknowledged before the volume got `ENOSPC`.
+All of them had their SHA-256 after each start.
+
+{table}
+
+Times count one second more than was read, since the clock has whole seconds. The limits are {stop} s for a stop and {start} s for a start.
+
+**What it does not show:**
+
+- **f3's disk speed**, and its pool that others use too. The times above are of a laptop's disk;
+- bhyve, `pf` and a VNET jail; a power cut; a kill while a client writes; a full history; other sizes of volume.
+
+The key stays off by default. Whether this pair counts as D6's window is for the independent review to say.
+"""
+
+
+class Stop(Exception):
+    """The run ends; what is there stays."""
+
+
+class Refused(Exception):
+    """Nothing was changed yet."""
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for data in iter(lambda: f.read(1 << 20), b''):
+            h.update(data)
+    return h.hexdigest()
+
+
+def git(*args):
+    return subprocess.run(['git', '-C', str(REPO), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+class Drive:
+    def __init__(self, a):
+        self.a, self.turn = a, 0
+        self.prefix = {'freebsd': shlex.split(a.freebsd), 'rocky': shlex.split(a.rocky)}
+        self.evidence = Path(a.evidence) if a.evidence else REPO / 'docs/lab/results' / ('%s-old-workspaces-pair-%s' % tuple(a.run.split('-')[2:]))
+
+    # --- one command in one VM --------------------------------------------------------------------
+
+    def send(self, who, command, stdin, limit=CALL_S):
+        """(exit status, stdout). A time that is over is an exit status of its own."""
+        try:
+            done = subprocess.run(self.prefix[who] + [command], input=stdin, stdout=subprocess.PIPE, timeout=limit)
+            return done.returncode, done.stdout
+        except subprocess.TimeoutExpired as e:
+            return 124, (e.stdout or b'') + b'\nRESULT STOP the driver waited %d s\n' % limit
+        except OSError as e:
+            raise Refused("%s's prefix does not run: %s" % (who, e)) from None
+
+    def script(self, who, action, *args, limit=CALL_S):
+        shell = {'freebsd': 'exec /bin/sh -s -- ', 'rocky': 'exec python3 -I - '}[who]
+        words = [action, self.a.run, *map(str, args)]
+        return self.send(who, shell + ' '.join(map(shlex.quote, words)), {'freebsd': FREEBSD, 'rocky': ROCKY}[who].read_bytes(), limit)
+
+    def take(self, who, action, *args, keep, limit=CALL_S):
+        """One turn: its output goes into the evidence, and only a good end lets the run go on."""
+        print('== %s %s' % (who, action), flush=True)
+        status, out = self.script(who, action, *args, limit=limit)
+        self.write(keep, out)
+        self.turn += 1
+        with open(self.evidence / 'turns.txt', 'a') as f:
+            f.write('%d %s %s %d\n' % (self.turn, who, action, status))
+        lines = out.decode(errors='replace').splitlines()
+        print('\n'.join(x for x in lines if x.startswith(('BAD', 'RESULT', 'UNREAD', 'EXTRA'))), flush=True)
+        if status:
+            raise Stop('%s %s ended with %d: %s' % (who, action, status, self.evidence / keep))
+
+    def write(self, name, data):
+        with open(self.evidence / name, 'xb') as f:
+            f.write(data)
+
+    def fetch(self, who, action, *args):
+        status, out = self.script(who, action, *args)
+        if status:
+            raise Stop('%s %s ended with %d' % (who, action, status))
+        return out
+
+    def upload(self, who, name, to):
+        with open(Path(self.a.bin) / name, 'rb') as f:
+            status, _ = self.send(who, 'umask 077; exec cat >' + shlex.quote(to), f.read())
+        if status:
+            raise Stop('the upload of %s ended with %d' % (name, status))
+
+    # --- before the run -----------------------------------------------------------------------------
+
+    def plan(self):
+        """What runs: the commit, and the hashes of programs and tools. It refuses what does not fit."""
+        commit = git('rev-parse', 'HEAD')
+        if git('status', '--porcelain', '--untracked-files=no'):
+            raise Refused('the checkout is not clean')
+        lines = ['run ' + self.a.run, 'commit ' + commit, 'quota %d' % self.a.quota]
+        for name in BINARIES:
+            path = Path(self.a.bin) / name
+            if not path.is_file():
+                raise Refused('%s has no %s' % (self.a.bin, name))
+            lines.append('%s %s' % (name, sha256(path)))
+        built = subprocess.run(['go', 'version', '-m', str(Path(self.a.bin) / BINARIES[0])], check=True, capture_output=True, text=True).stdout
+        if 'vcs.revision=%s\n' % commit not in built or 'vcs.modified=false' not in built:
+            raise Refused('homelabfs.freebsd is not a clean build of %s' % commit)
+        lines += ['%s %s' % (t.name, sha256(t)) for t in TOOLS]
+        return '\n'.join(lines) + '\n'
+
+    def facts(self):
+        bad = 0
+        for who, args in (('freebsd', (self.a.pool,)), ('rocky', ())):
+            status, out = self.script(who, 'facts', *args)
+            print('== %s facts\n%s' % (who, out.decode(errors='replace').rstrip()), flush=True)
+            bad = bad or status
+        return 1 if bad else 0
+
+    # --- the run ----------------------------------------------------------------------------------
+
+    def install(self):
+        plan = self.plan()
+        try:
+            self.evidence.mkdir(parents=True)
+        except FileExistsError:
+            raise Refused('%s exists: a run name is never used twice' % self.evidence) from None
+        self.write('plan.txt', plan.encode())
+        hashes = dict(line.split(' ', 1) for line in plan.splitlines())
+        self.take('freebsd', 'facts', self.a.pool, keep='freebsd-facts.txt')
+        self.take('rocky', 'facts', keep='rocky-facts.txt')
+        there = '/var/tmp/hfs-' + self.a.run
+        self.take('freebsd', 'setup', self.a.pool, self.a.quota, keep='freebsd-setup.txt')
+        self.upload('freebsd', 'homelabfs.freebsd', there + '/root/bin/homelabfs')
+        self.upload('freebsd', 'hfs-lab.freebsd', there + '/root/bin/hfs-lab')
+        self.take('freebsd', 'install', hashes['homelabfs.freebsd'], hashes['hfs-lab.freebsd'], keep='freebsd-install.txt')
+        self.take('freebsd', 'begin', keep='begin.txt')
+        self.write('config.json', self.fetch('freebsd', 'config'))
+        self.take('rocky', 'setup', keep='rocky-setup.txt')
+        self.upload('rocky', 'hfs-lab.linux', there + '/hfs-lab')
+        status, _ = self.send('rocky', 'umask 077; exec tar -x -f - -C ' + shlex.quote(there), self.fetch('freebsd', 'guest-files'))
+        if status:
+            raise Stop("the client's files did not reach Rocky")
+        self.take('rocky', 'ready', hashes['hfs-lab.linux'], keep='rocky-ready.txt')
+        self.take('rocky', 'stage', keep='rocky-stage.txt')
+
+    def steps(self):
+        self.take('rocky', 'fill', keep='rocky-fill.txt', limit=FILL_S)
+        self.take('freebsd', 'full', keep='full.txt')
+        self.take('rocky', 'check', keep='rocky-check-full.txt')
+        for step in verdict.RESTARTS:
+            self.take('freebsd', step, keep=step + '.txt')
+            self.take('rocky', 'check', keep='rocky-check-%s.txt' % step)
+        self.take('rocky', 'unstage', keep='rocky-unstage.txt')
+        self.take('freebsd', 'end', keep='end.txt')
+
+    def logs(self):
+        """Whole logs, also of a run that stopped. A log that is not there is no fault of its own."""
+        for name in ('state', 'supervise', 'etcd'):
+            status, out = self.script('freebsd', 'log', name)
+            if status == 0:
+                self.write(name + '.log', out)
+
+    def judged(self):
+        wrong, e = verdict.judge(self.evidence)
+        for w in wrong:
+            print('WRONG', w)
+        self.write('verdict.txt', ('\n'.join(['WRONG ' + w for w in wrong]) or verdict.table(e)).encode() + b'\n')
+        if wrong:
+            print('RESULT FAIL %s: %s' % (self.a.run, self.evidence))
+            return 1
+        self.write('README.md', README.format(
+            run=self.a.run, day=time.strftime('%Y-%m-%d', time.gmtime()), quota=self.a.quota >> 20, commit=e.plan['commit'], files=len(e.acked),
+            bytes=sum(size for size, _ in e.acked.values()), table=verdict.table(e), stop=verdict.STOP_S, start=verdict.READY_S).encode())
+        print('RESULT PASS %s, a local pair, not f3: %s' % (self.a.run, self.evidence))
+        return 0
+
+    def run(self):
+        if self.a.facts:
+            return self.facts()
+        try:
+            self.install()
+            self.steps()
+        except Stop as e:
+            self.logs()
+            print('RESULT STOP %s: %s\nNothing was removed. Read "If it stops" in docs/lab/Old-workspaces-pair.md.' % (self.a.run, e))
+            return 1
+        self.logs()
+        return self.judged()
+
+
+def main(argv):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    for name in ('--run', '--bin', '--pool', '--freebsd', '--rocky'):
+        p.add_argument(name, required=True)
+    p.add_argument('--quota', type=int, default=QUOTA)
+    p.add_argument('--evidence')
+    p.add_argument('--facts', action='store_true')
+    a = p.parse_args(argv)
+    try:
+        if not re.fullmatch(r'old-pair-[0-9]{8}-r[0-9]{1,2}', a.run):
+            raise Refused('--run is old-pair-YYYYMMDD-rN')
+        return Drive(a).run()
+    except (Refused, FileNotFoundError, subprocess.CalledProcessError) as e:  # the last two: git or go, before the run
+        print('REFUSED %s' % e, file=sys.stderr)
+        return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
