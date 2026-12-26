@@ -54,3 +54,33 @@ func TestTheOthersWritesAreNoEffectYet(t *testing.T) {
 		t.Fatalf("OthersWrites is %+v", got)
 	}
 }
+
+// Only a write whose origin is not A and whose memory holder is A is read as a write of
+// another origin: that is the slot rule for O != A. A grant of another origin that names
+// anybody else as its recipient is not one, and so stays refused; A's own write is read by
+// its own rule and not by this one.
+func TestOnlyAWriteWhoseMemoryHolderIsAIsAnothersWrite(t *testing.T) {
+	a, b, o := record.Launch{Node: record.UUID{1}}, record.Launch{Node: record.UUID{2}}, record.Launch{Node: record.UUID{3}}
+	c := &lineage{authority: record.NormalAuthority{Sequencer: a, OwnerPartner: b}}
+	at := func(origin, recipient record.Launch, payload any) grant {
+		g := grant{header: record.TxnSlot{OriginLaunch: origin, Recipient: recipient}}
+		g.rec.Payload = payload
+		return g
+	}
+	for _, x := range []struct {
+		name          string
+		g             grant
+		others, ownOf bool
+	}{
+		{"of O, held by A", at(o, a, record.NormalGrant{}), true, false},
+		{"of O, held by B", at(o, b, record.NormalGrant{}), false, false},
+		{"of O, held by O itself", at(o, o, record.NormalGrant{}), false, false},
+		{"of A, held by B", at(a, b, record.NormalGrant{}), false, true},
+		{"of A, held by A", at(a, a, record.NormalGrant{}), false, false},
+		{"a phase slot of O, held by A", at(o, a, record.TxnHome{}), false, false},
+	} {
+		if got, own := c.othersWrite(x.g), c.ownWrite(x.g); got != x.others || own != x.ownOf {
+			t.Fatalf("%s: another's write %v, an own write %v", x.name, got, own)
+		}
+	}
+}
