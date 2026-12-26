@@ -10,8 +10,6 @@ import (
 	"os/exec"
 	"syscall"
 	"time"
-
-	"git.buetow.org/homelabfs/internal/csihostapi"
 )
 
 const (
@@ -36,7 +34,8 @@ type child struct {
 	tooLate                 bool        // SIGUSR1 came while it was starting or ending, and did nothing
 	output                  *firstLine
 	deadline                time.Time // until when it must serve, after an automatic restart; zero once it does
-	arms                    bool      // once it serves, one automatic restart is allowed again
+	arms                    bool      // once it is settled, one automatic restart is allowed again
+	unread                  bool      // the log says that the records could not be read for that
 }
 
 // serve runs the daemon until it was reaped, so that nothing of it is left: no
@@ -172,7 +171,7 @@ func (d *child) answered(ctx context.Context, a answer) {
 		d.prove(ctx, a)
 		return
 	}
-	if d.arms && a.err == nil && csihostapi.Answer(a.csi.Answer) == csihostapi.AnswerServing {
+	if d.arms && a.err == nil && d.settled(ctx, a) {
 		d.arms = false
 		d.s.arm()
 	}
