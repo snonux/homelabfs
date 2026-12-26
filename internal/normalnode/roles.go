@@ -75,6 +75,10 @@ type RoleConfig struct {
 	Limits         logicalview.Limits
 	NamelessEnd    bool // logicalview.Config.NamelessEnd of A's view (key all_origin_nameless_end)
 
+	// ExactRequests asks A to compare each plan with the internal request
+	// before granting it, even without a Client. Only tests set this field.
+	ExactRequests bool
+
 	// planner wraps the planner of A's Machine; only the client path sets it
 	// (client.go). Nil leaves the logical planner alone.
 	planner func(*fsservice.LogicalPlanner) sequencer.Planner

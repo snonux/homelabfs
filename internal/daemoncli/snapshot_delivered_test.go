@@ -18,6 +18,11 @@ import (
 // all three servers. Only the test can start this producer.
 func deliveredCluster(t *testing.T) *evidenceCluster {
 	t.Helper()
+	return deliveredWithPlanner(t, nil)
+}
+
+func deliveredWithPlanner(t *testing.T, exact normalnode.Planner) *evidenceCluster {
+	t.Helper()
 	e := &evidenceCluster{snapshotCluster: &snapshotCluster{serveCluster: newServeCluster(t)},
 		data: bytes.Repeat([]byte{7}, 5000), patience: 20 * time.Second,
 		plans: map[record.UUID]normalnode.Planning{}, replies: map[record.UUID]record.RequestReply{}}
@@ -30,6 +35,10 @@ func deliveredCluster(t *testing.T) *evidenceCluster {
 		o.assemble = func(_ Config, disk *vfs.OS, r *normalnode.ReplicationConfig) {
 			r.Roles.Committed, r.Roles.Trust = fileBaseline{e.data}, everyPhase{}
 			r.Carrier = &normalnode.CarrierOptions{Planner: e.plan, Observe: e.observe}
+			if exact != nil {
+				r.Roles.ExactRequests = true
+				r.Carrier.Planner = exact
+			}
 			r.Checkpoints = &normalnode.CheckpointOptions{Backend: disk, Interval: time.Hour, FromCatchUp: true,
 				Space: func(context.Context) (vfs.Space, error) { return vfs.Space{Total: 1 << 40, Free: 1 << 40}, nil }}
 		}

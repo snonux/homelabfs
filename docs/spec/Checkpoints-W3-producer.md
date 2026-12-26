@@ -405,14 +405,14 @@ The set holds every dataset including A's checkpoint. Distributing that checkpoi
 **Coverage.** `snapshotServe` takes `Node.CheckpointCapturer` when a gated producer
 runs. Only tests start one through `serveOptions.assemble`. Three daemons use
 their sockets, journals, promise floors, producer, barrier and record books.
-The REQUEST planner, trust delegate, grant answers and storage holds are fixtures.
+Trust, grant answers and storage holds are fixtures. Most tests supply the plan.
 `TestSnapshotEvidenceEndToEnd` populates A's copies by hand for `restore.Validate`.
 `TestSnapshotFromDeliveredJournals` uses bulk delivery and checks both A's and B's
 cut against CURRENT. D7 excludes trailing receiver checkpoints from delivery debt.
 `TestDeliveredBarrierContinuation` reconstructs two consecutive baselines in fresh
 views, checking the predecessor digest, symlinks, file bytes and both truncations.
-These delivery tests cover no storage snapshot. A `Write` still needs an open
-handle in A's view.
+`TestDeliveredBarrierInternalRequests` uses `InternalPlanner` on B and C's class 2 documents with A's volume and permission view.
+`ExactRequests` denies a changed plan before grant. No client or storage snapshot runs here. A `Write` still needs an open handle in A's view.
 
 **Found on the way, fixed for every all-origin daemon.** A session was closed, and
 its origin gated until the next install, when a `DURABLE` overtook its DATA or

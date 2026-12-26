@@ -20,12 +20,29 @@ import (
 // sender (Admit), so nothing reaches the Machine or the origin before
 // authority and READY.
 
-// Planning is the decoded planning input of one REQUEST. Mapping the request
-// document to a command is the open gap G-09, so the caller supplies it.
+// Planning is the decoded planning input of one REQUEST. The caller supplies
+// it. InternalPlanner decodes class 2 documents for a single volume (G-09).
 type Planning struct {
 	Command    fsapi.Command
 	Cred       fsapi.Cred
 	Allocation fsapi.ObjectID
+}
+
+// InternalPlanner decodes the complete internal request for a fixed authority
+// volume and permission view. Use it with RoleConfig.ExactRequests. The
+// carrier still checks the session and authority. No daemon selects it.
+func InternalPlanner(volume, permissionView fsapi.UUID) Planner {
+	return func(_ context.Context, c record.NormalControl) (Planning, error) {
+		q, ok := c.Payload.(record.Request)
+		if !ok || !volume.Valid() || !permissionView.Valid() || q.Origin.Volume != volume {
+			return Planning{}, fmt.Errorf("normalnode: expected a REQUEST for the authority volume: %w", fsapi.Invalid)
+		}
+		p, err := planningOf(q, volume, permissionView)
+		// Exact compares against the original request. A change to the
+		// decoded command must leave its bytes and attribute values intact.
+		p.Command = p.Command.Clone()
+		return p, err
+	}
 }
 
 // Request is REQUEST O -> A: A's Machine queues it and dispatches under the
