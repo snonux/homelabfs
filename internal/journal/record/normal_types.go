@@ -418,6 +418,9 @@ const (
 	ControlSnapshotAskKind    // A asks B about the snapshot barrier's records (bb5)
 	ControlSnapshotAnswerKind // B's answer
 	ControlEarlierCheckedKind // a node tells A that it looked for earlier data (9d5, 6a)
+	ControlBarrierRequestKind // a remote origin asks A for an all-origin cut
+	ControlBarrierCutKind     // A returns the body to sync
+	ControlBarrierDoneKind    // A attests the barrier or refuses it
 
 	// Kinds 32 and 33 are ControlStageRequestKind and ControlStageChunkKind
 	// (normal_stage_control.go).

@@ -87,6 +87,8 @@ type Authorizer struct {
 	// snapshots admits the snapshot barrier's asks and answers between A and
 	// B (task bb5); false by default.
 	snapshots bool
+	// barriers admits remote client sync under A as memory recipient.
+	barriers bool
 	// placement admits outgoing PlacementSummary and all PlacementAck frames
 	// (W6, q15); false by default.
 	placement bool
@@ -127,6 +129,14 @@ func (a *Authorizer) AdmitSnapshotRecords() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.snapshots = true
+}
+
+// AdmitClientBarriers enables all-origin sync between a remote origin
+// and its sequencer for this lifetime. Both peers must opt in.
+func (a *Authorizer) AdmitClientBarriers() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.barriers = true
 }
 
 // AdmitPlacementSummaries lets a lifetime send PlacementSummary frames and
