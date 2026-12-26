@@ -151,5 +151,10 @@ func (x *restartExchange) confirm(ctx context.Context, a record.Launch, old reco
 }
 
 func (x *restartExchange) Discover(ctx context.Context) (recovery.Discovered, error) {
+	_, now, ok := (normalnode.RestartSessions{Node: x.node}).Candidate()
+	h, err := record.NormalAuthorityHash(x.found.Authority)
+	if !ok || err != nil || h != now {
+		return recovery.Discovered{}, ctx.Err()
+	}
 	return x.found, ctx.Err()
 }

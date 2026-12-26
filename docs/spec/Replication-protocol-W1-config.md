@@ -275,7 +275,7 @@ node with `recovery.ScopeOf`
 | --- | --- |
 | A, named with an earlier incarnation | reports WAITING(sequencer-transition) at STARTING; no machine is built, no collaborator is asked |
 | B, named with an earlier incarnation | reports WAITING(partner-transition) at STARTING; likewise |
-| neither A nor B (an origin, a replica, or both) | the `7r3` `recovery.Machine` under `RunRecovery`, only with a known immediate predecessor launch; only the test option below supplies it, otherwise `ErrNoRestart` is logged |
+| neither A nor B (an origin, a replica, or both) | the `7r3` `recovery.Machine` under `RunRecovery`, only with a known immediate predecessor launch; only ordered launches supply it, otherwise `ErrNoRestart` is logged |
 | A or B named with this lifetime (a first start), outside S, or no authority installed | nothing to restart (`ErrNoRestart`, logged) |
 
 Every status goes through `Replication.ReportReadinessAt`, bound to the
@@ -294,8 +294,8 @@ Defaults (fail closed, smallest scope, feature deferred):
   anything is built.
 - **The `7r3` path** needs this node's immediate predecessor launch
   (`RestartConfig.Previous`). By default only an unordered set of
-  incarnations exists. The test option `serveOptions.orderLaunches` selects
-  `cluster.StartOrdered` from the first start. No flag sets it.
+  incarnations exists. Use `--ordered-restart-port PORT` from the first
+  launch on each replica of a fresh disposable unit. Zero (default) disables it.
   `TestServeRestartOrderedExclusion` shows two successive restarts under
   the same A and B reaching WAITING(exclusion). Both stay closed.
   - **Local order (9d5, 6d).** Under the lifetime lock each new start adds
@@ -323,11 +323,9 @@ Defaults (fail closed, smallest scope, feature deferred):
     histories must fit the installed candidate. The discovered authority
     must match its whole hash, including volumes with no streams. Without
     a candidate the library requires a matching scan for each volume.
-    With the current daemon the pass stops at EXCLUDING, even when there are
-    no streams. The clean-stop check of the journal at daemon start supplies
-    no inventory or evidence to this pass.
+    The clean-stop check at startup supplies no inventory to this pass.
   - **Hints.** The installed authority is candidate (a). Only an ordered
-    test start with a coordination client also reads activation (b), once
+    start with a coordination client also reads activation (b), once
     per installed member before EXCLUDING (up to 32). All answers must
     name the same activation, roles, lineage and transaction revision.
     A missing registration, invalid response or partial vector stops
@@ -339,7 +337,7 @@ Defaults (fail closed, smallest scope, feature deferred):
     When the two hints name different sequencers both must confirm.
     A pointer naming this node in either role or a role outside S stops
     plain restart. Neither hint proves authority or revocation.
-  - **Local exclusion.** Only ordered tests of a fresh replication-only
+  - **Local exclusion.** Only ordered starts of a fresh replication-only
     deployment with readiness, no client path, emergency service or custom
     assembly can record the no-frontend contract. Each start before the
     first listener writes a private `replica-only-v1-<incarnation>.json`
@@ -354,11 +352,13 @@ Defaults (fail closed, smallest scope, feature deferred):
     this contract leaves no proof. A same-boot restart needs mount evidence
     instead, still absent. A deployment that can enroll a guest cannot
     use this path even when no guest is connected.
-  - **Collaborators.** The daemon has no recovery-only session, no
-    discovery over EXCLUDING, no seal path to A and no intent store
-    for INSTALLING. `Revoke` confirms no node. A pass still stops at
-    WAITING(exclusion). Discovery, journal changes, the sequencer and the
-    frontend refuse. Only EXCLUDING is reachable in the daemon.
+  - **Sessions.** A separate port on each registry address uses the normal
+    handshake with features 34. Only one installation, one volume, three
+    admitted replicas, readiness and no mesh, takeover or clients. C contacts
+    B but needs only A. Before its final HELLO_OK A requires the old pin and
+    no bound session for C. A blocks both launches, even on disconnect.
+    STATUS and STATUS_REPLY bind the prior incarnation and authority hash
+    to this session. A rechecks the pin and permission. No ordinary messages.
   - **Intent before revocation.** Ordered daemon starts write one private
     `restart-excluding-v1-<successor>-<closure>.json` in the control root
     for the pass. It binds the cluster, node, both incarnations, attempt,
@@ -367,7 +367,7 @@ Defaults (fail closed, smallest scope, feature deferred):
     different attempt or damaged record refuses and preserves the file.
     This is no completion or proof of exclusion. Another lifetime uses its
     own file. No pass resumes automatically or opens serving.
-  - **Intent before submission.** With the coordination reader and test
+  - **Intent before submission.** With the coordination reader and
     peers that confirm discovery, ordered starts recheck the original
     intent and current saved proof before each RECONCILING pass. They
     sync a private `restart-reconciling-v1-<attempt>-<closure>.json` with
@@ -392,7 +392,7 @@ Defaults (fail closed, smallest scope, feature deferred):
     listing or scanning. Changed confirmations produce a separate file.
     Tests supply confirmations. The daemon still has no source for them.
     An old proof file cannot stand in for live confirmations.
-  - **Journal inspection.** Only the ordered test option supplies the
+  - **Journal inspection.** Only ordered startup supplies the
     read-only LOCAL_VERIFY disk. Each pass accepts up to 64 journal
     directories (including current ones), and 4096 files and 64 MiB total
     across earlier streams and copies. Exceeding any limit stops the pass.
@@ -432,7 +432,7 @@ Defaults (fail closed, smallest scope, feature deferred):
     No anchors, repairs, origin appends or releases. Between report intent and
     submission sync inspected origin files, directories, spool if present and
     parents. Repeat bounded inspection for identical files, bytes and streams.
-    Partial tails are evidence only. Tests supply peers. The daemon stops in EXCLUDING.
+    Partial tails are evidence only. Without a seal the daemon stops in RECONCILING.
   - **Receiver inspection.** Before the final local scan returns, the
     ordered pass checks up to 64 current copies under `replica-v3` (up
     to 512 directory entries above the frame files). It uses the same

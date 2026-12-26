@@ -32,6 +32,14 @@ func (s RestartSessions) Advertise() ([]byte, error) {
 	})
 }
 
+// Even reinstallation of the same bytes breaks continuity. A promise
+// floor can stop the authority without changing its generation.
+func (r *Replication) restartScopeLocked() bool {
+	a := r.authority
+	return !r.closed && a != nil && r.generation == 1 && !r.mesh && len(a.Admitted) == 3 &&
+		len(a.Volumes) == 1 && slices.Equal(a.Admitted, a.Volumes[0].Replicas) && r.auth.Permitted(r.local) != 0
+}
+
 // Negotiate runs before the acceptor's final confirmation. No changed
 // incarnation is installed as an ordinary session here. Only continuous A
 // may attest to a discontinuity. Other peers see the new launch but have
@@ -45,7 +53,7 @@ func (s RestartSessions) Negotiate(peer cluster.Identity, session record.UUID, d
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	a := r.authority
-	if r.closed || a == nil || r.mesh || peer.Cluster != a.Cluster || !slices.Contains(a.Admitted, peer.Node) || peer.Node == r.local.Node {
+	if !r.restartScopeLocked() || peer.Cluster != a.Cluster || !slices.Contains(a.Admitted, peer.Node) || peer.Node == r.local.Node {
 		return ErrNotReady
 	}
 	launch := record.Launch{Node: peer.Node, Incarnation: peer.Incarnation}
@@ -72,7 +80,7 @@ func (s RestartSessions) Negotiate(peer cluster.Identity, session record.UUID, d
 // A failed final hello, unanswered status or lost connection leaves it set.
 func (r *Replication) excludeLocked(peer record.Launch) error {
 	old, ok := r.auth.Expected(peer.Node)
-	if !ok || old == peer {
+	if !ok || old == peer || r.auth.Permitted(old) == 0 {
 		return ErrNotReady
 	}
 	for _, active := range r.sessions {
@@ -97,14 +105,15 @@ func (s RestartSessions) Check(peer cluster.Identity, f transport.Frame, d trans
 	r := s.Node.repl
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.closed || r.authority == nil || !bytes.Equal(r.hash[:], f.Body) || f.Class != transport.Control || !f.Binding.Valid() ||
+	if !r.restartScopeLocked() || peer.Cluster != r.authority.Cluster || !f.Session.Valid() || !bytes.Equal(r.hash[:], f.Body) || f.Class != transport.Control || !f.Binding.Valid() ||
 		f.Correlation != f.Session || f.Kind != transport.Status && f.Kind != transport.StatusReply {
 		return ErrNotReady
 	}
 	reply := f.Kind == transport.StatusReply
 	if r.local == r.authority.Sequencer {
 		x := restartPeer{f.Binding, peer.Incarnation, r.hash}
-		if r.excluded[peer.Node] == x && reply == (d == transport.Outgoing) {
+		old := record.Launch{Node: peer.Node, Incarnation: f.Binding}
+		if r.excluded[peer.Node] == x && r.auth.Permitted(old) != 0 && reply == (d == transport.Outgoing) {
 			return nil
 		}
 	} else if (record.Launch{Node: peer.Node, Incarnation: peer.Incarnation}) == r.authority.Sequencer && reply == (d == transport.Incoming) {
@@ -115,10 +124,13 @@ func (s RestartSessions) Check(peer cluster.Identity, f transport.Frame, d trans
 
 // Candidate returns a private copy for verification against A and coordination.
 func (s RestartSessions) Candidate() (record.NormalAuthority, record.Hash, bool) {
-	a, h, ok := s.Node.repl.installed()
-	if !ok {
-		return a, h, false
+	r := s.Node.repl
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.restartScopeLocked() {
+		return record.NormalAuthority{}, record.Hash{}, false
 	}
+	a, h := *r.authority, r.hash
 	raw, err := record.EncodeNormalAuthority(a)
 	if err != nil {
 		return record.NormalAuthority{}, record.Hash{}, false
