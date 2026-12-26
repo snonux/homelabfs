@@ -53,16 +53,17 @@ func (l *askingLog) Sync(_ context.Context, k transition.Key, n AskNote) error {
 
 type askPeer struct {
 	Ends
-	ask    record.StepAsk
-	header record.ControlHeader
-	reply  func(record.StepAsk) any
-	closed int
+	sendErr error
+	ask     record.StepAsk
+	header  record.ControlHeader
+	reply   func(record.StepAsk) any
+	closed  int
 }
 
 func (p *askPeer) Send(_ context.Context, a record.Hash, c record.UUID, q any) error {
 	p.ask = q.(record.StepAsk)
 	p.header = record.ControlHeader{Authority: a, Closure: c, Session: p.Session, Sender: p.Peer, Receiver: p.Self}
-	return nil
+	return p.sendErr
 }
 
 func (p *askPeer) Receive(context.Context) (record.NormalControl, error) {
@@ -119,22 +120,7 @@ func TestAskerRetriesFromStoredBytes(t *testing.T) {
 		w := asking(t)
 		raw := answerTo(t, w.log.intent.Request)
 		w.onDial = func(p *askPeer) {
-			p.reply = func(q record.StepAsk) any {
-				switch len(w.peers) {
-				case 1:
-					q.Closes[0].Promise[0] ^= 1
-					return nil
-				case 2:
-					return refusedAsk(q, record.StepBusy, 0)
-				case 3, 4:
-					return refusedAsk(q, record.StepNotYet, record.StepWaitsWork)
-				case 5:
-					return record.StepAnswer{Ask: q.Ask, Answer: raw}
-				default:
-					t.Fatal("asked after the answer")
-					return nil
-				}
-			}
+			p.reply = func(q record.StepAsk) any { return retryReplies(t, len(w.peers), q, raw) }
 		}
 		start := time.Now()
 		n, err := w.run(t)
@@ -159,6 +145,23 @@ func TestAskerRetriesFromStoredBytes(t *testing.T) {
 			t.Fatal(n.Action, err)
 		}
 	})
+}
+
+func retryReplies(t *testing.T, i int, q record.StepAsk, raw []byte) any {
+	switch i {
+	case 1:
+		q.Closes[0].Promise[0] ^= 1
+		return nil
+	case 2:
+		return refusedAsk(q, record.StepBusy, 0)
+	case 3, 4:
+		return refusedAsk(q, record.StepNotYet, record.StepWaitsWork)
+	case 5:
+		return record.StepAnswer{Ask: q.Ask, Answer: raw}
+	default:
+		t.Fatal("asked after the answer")
+		return nil
+	}
 }
 
 func TestAskerStopsAtAnotherReservation(t *testing.T) {
