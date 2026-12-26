@@ -59,11 +59,11 @@ func ordinaryPublication(c logicalview.Claim) bool {
 	if (p.Outcome == 2) != e.NoEffect || p.Acceptance != e.Acceptances[0] || p.Choice.Creator != g.OriginLaunch || p.Choice.Stream != g.Origin {
 		return false
 	}
-	if p.Grant.Creator != ref.Creator || p.Grant.Stream != ref.Stream || p.Grant.Sequence >= ref.Sequence {
+	if p.Grant.Kind != record.NormalGrantKind || p.Grant.Creator != ref.Creator || p.Grant.Stream != ref.Stream || p.Grant.Sequence >= ref.Sequence {
 		return false
 	}
 	last := e.Acceptances[1]
-	if last.Creator != g.Recipient || last.Kind != record.NormalAcceptanceKind || last.Stream != p.Acceptance.Stream || last.Sequence <= p.Acceptance.Sequence {
+	if !publicationRefs(g, ref, p, last) {
 		return false
 	}
 	res, err := record.DecodeNormal(e.Result)
@@ -72,4 +72,21 @@ func ordinaryPublication(c logicalview.Claim) bool {
 	}
 	value, ok := res.Payload.(record.NormalResult)
 	return ok && value.Grant == p.Grant && value.Selected == e.Selected
+}
+
+func publicationRefs(g logicalview.Stage, cert record.NormalRef, p record.SlotSelection, last record.NormalRef) bool {
+	if p.Acceptance.Creator != g.Recipient || last.Creator != g.Recipient || last.Kind != record.NormalAcceptanceKind || last.Stream != p.Acceptance.Stream || last.Sequence <= p.Acceptance.Sequence {
+		return false
+	}
+	for _, ref := range []record.NormalRef{cert, p.Grant, p.Choice, p.Acceptance, last} {
+		want := g.Origin
+		want.Origin, want.Journal = ref.Creator.Node, ref.Stream.Journal
+		if ref.Stream != want || ref.SHA256 == (record.Hash{}) || !want.Journal.Valid() {
+			return false
+		}
+	}
+	if cert.Stream == last.Stream && (p.Acceptance.Sequence <= p.Grant.Sequence || p.Acceptance.Sequence >= cert.Sequence || last.Sequence <= cert.Sequence) {
+		return false
+	}
+	return true
 }
