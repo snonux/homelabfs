@@ -578,7 +578,8 @@ busy machine). The loan stays as large as it was.
    [wiring](Checkpoints-W3-daemon-wiring.md), with what must come before a lease
    holder and its limits.
 3. Resync: task 4m5 drives `AdvanceResync` and writes the `ReplicaPolicy`
-   chain when `RoleConfig.runs` is set, which no daemon does. Floors of that
+   chain only with `RoleConfig.runs` and an explicit capacity policy for the
+   installed authority on both nodes. Only tests supply these. Floors of that
    chain are not wired. A 4 MiB chunk does not fit the daemon's 1 MiB message
    limit, so a send on that path fails closed.
 4. `fsservice` bootstrap from an installed baseline plus suffix.

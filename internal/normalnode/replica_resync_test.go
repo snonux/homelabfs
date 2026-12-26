@@ -52,6 +52,7 @@ func TestTheResyncDriverPutsAsCheckpointOnBsDiskAndEndsThePin(t *testing.T) {
 		t.Fatalf("A's holder: %v", err)
 	}
 	c.holders = []receiver.StageSource{h}
+	requireResyncPolicy(t, c, stream, covered)
 	if err := driveReplicaResync(t.Context(), c); err != nil {
 		t.Fatalf("the driver: %v", err)
 	}
@@ -62,6 +63,30 @@ func TestTheResyncDriverPutsAsCheckpointOnBsDiskAndEndsThePin(t *testing.T) {
 	if why, held := pinWhy(t, b, stream, covered+9); held {
 		t.Fatalf("B's disk has the checkpoint through frame %d, and the copy that ended there is pinned: %s", covered, why)
 	}
+}
+
+func requireResyncPolicy(t *testing.T, c *CatchUp, stream record.OriginStream, covered uint64) {
+	t.Helper()
+	_, hash, _, _ := c.repl.installedAt()
+	for _, test := range []struct {
+		policy   replicaCapacity
+		mismatch bool
+	}{
+		{replicaCapacity{}, false},
+		{replicaCapacity{authority: hash}, false},
+		{replicaCapacity{authority: record.Hash{9}, digest: record.Hash{1}}, false},
+		{replicaCapacity{authority: hash, digest: record.Hash{2}}, true},
+	} {
+		c.roles.runs.capacity = test.policy
+		err := driveReplicaResync(t.Context(), c)
+		if (err != nil) != test.mismatch {
+			t.Fatalf("policy %+v: %v", test.policy, err)
+		}
+		if _, held := pinWhy(t, c.repl, stream, covered); !held {
+			t.Fatal("runs without a matching capacity policy released B's pin")
+		}
+	}
+	c.roles.runs.capacity = replicaCapacity{authority: hash, digest: record.Hash{1}}
 }
 
 // Negative: without runs the driver writes nothing, and B's pin is unchanged.
@@ -188,7 +213,10 @@ func writePoliciesOnA(t *testing.T, w *coveredWorld) error {
 		return err
 	}
 	own := &SharedJournal{OriginSource: src, stream: stream}
-	return appendMissingPolicies(t.Context(), own, a.launch, w.authority, m, h.Checkpoint())
+	if err := appendMissingPolicies(t.Context(), own, a.launch, w.authority, m, h.Checkpoint(), replicaCapacity{}); err == nil {
+		t.Fatal("appended policies with no installed capacity policy")
+	}
+	return appendMissingPolicies(t.Context(), own, a.launch, w.authority, m, h.Checkpoint(), replicaCapacity{authority: m.Authority, digest: record.Hash{1}})
 }
 
 func copyJournalsTo(t *testing.T, w *coveredWorld, rcv *receiver.Receiver) {

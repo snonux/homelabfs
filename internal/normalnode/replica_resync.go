@@ -3,7 +3,6 @@ package normalnode
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -22,12 +21,16 @@ import (
 // that checkpoint and installs it with receiver.AdvanceResync, so B's pin can
 // end.
 //
-// Approval is the digest of replicaResyncApproval, reason CAPACITY_POLICY:
-// there is no operator approval path here, and runs is already off by default.
-// A later checkpoint raises the serial. A named predecessor that this disk
-// does not have refuses the round.
+// A capacity policy must be explicitly installed for this authority on
+// each participant. Only tests provide one. A new authority needs a new
+// snapshot, even when its sequencer happens to be the same launch.
+type replicaCapacity struct {
+	authority, digest record.Hash
+}
 
-const replicaResyncApproval = "homelabfs replica resync capacity policy"
+func (p replicaCapacity) permits(hash record.Hash) bool {
+	return p.authority == hash && hash != (record.Hash{}) && p.digest != (record.Hash{})
+}
 
 var errNeedPredecessor = errors.New("normalnode: the checkpoint names a predecessor that this disk does not have")
 
@@ -35,8 +38,8 @@ func driveReplicaResync(ctx context.Context, c *CatchUp) error {
 	if c == nil || c.repl == nil || c.repl.roles == nil || c.repl.roles.cfg.runs == nil {
 		return nil
 	}
-	a, _, _, ok := c.repl.installedAt()
-	if !ok {
+	a, hash, _, ok := c.repl.installedAt()
+	if !ok || !c.repl.roles.cfg.runs.capacity.permits(hash) {
 		return nil
 	}
 	if c.self.Node == a.Sequencer.Node {
@@ -55,7 +58,7 @@ func writeReplicaPolicies(ctx context.Context, c *CatchUp, a record.NormalAuthor
 		return err
 	}
 	return own.Exclusive(ctx, func() error {
-		return appendMissingPolicies(ctx, own, c.self, a, m, h.Checkpoint())
+		return appendMissingPolicies(ctx, own, c.self, a, m, h.Checkpoint(), c.repl.roles.cfg.runs.capacity)
 	})
 }
 
@@ -66,7 +69,11 @@ func (c *CatchUp) ownJournal(ctx context.Context, a record.NormalAuthority) (*Sh
 	return c.journals.Journal(ctx, originStream(a, c.self.Node, c.roles.Journal))
 }
 
-func appendMissingPolicies(ctx context.Context, own *SharedJournal, self record.Launch, a record.NormalAuthority, m record.ClosureCheckpoint, d record.Hash) error {
+func appendMissingPolicies(ctx context.Context, own *SharedJournal, self record.Launch, a record.NormalAuthority, m record.ClosureCheckpoint, d record.Hash, policy replicaCapacity) error {
+	hash, err := record.NormalAuthorityHash(a)
+	if err != nil || !policy.permits(hash) || self != a.Sequencer || m.Authority != hash {
+		return errors.New("normalnode: no matching installed resync policy")
+	}
 	latest, err := latestPolicies(ctx, own.OriginSource)
 	if err != nil {
 		return err
@@ -75,18 +82,21 @@ func appendMissingPolicies(ctx context.Context, own *SharedJournal, self record.
 		if replica == self.Node {
 			continue
 		}
-		if err := appendPolicyIfDue(ctx, own, self, a, m, d, replica, latest[replica]); err != nil {
+		if err := appendPolicyIfDue(ctx, own, self, a, m, d, replica, latest[replica], policy); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func appendPolicyIfDue(ctx context.Context, own *SharedJournal, self record.Launch, a record.NormalAuthority, m record.ClosureCheckpoint, d record.Hash, replica record.UUID, prev policyAt) error {
+func appendPolicyIfDue(ctx context.Context, own *SharedJournal, self record.Launch, a record.NormalAuthority, m record.ClosureCheckpoint, d record.Hash, replica record.UUID, prev policyAt, policy replicaCapacity) error {
+	if prev.raw != nil && (prev.p.Authority != policy.authority || prev.p.Approval != policy.digest || prev.p.Reason != record.PolicyReasonCapacity) {
+		return errors.New("normalnode: resync needs an explicit policy transition")
+	}
 	if prev.raw != nil && prev.p.Policy == record.PolicyBaselineRequired && prev.p.Checkpoint != nil && *prev.p.Checkpoint == d {
 		return nil
 	}
-	raw, err := encodePolicy(own, self, a, m, d, replica, prev)
+	raw, err := encodePolicy(own, self, a, m, d, replica, prev, policy.digest)
 	if err != nil {
 		return err
 	}
@@ -124,13 +134,13 @@ func latestPolicies(ctx context.Context, src *segment.OriginSource) (map[record.
 	}
 }
 
-func encodePolicy(own *SharedJournal, self record.Launch, a record.NormalAuthority, m record.ClosureCheckpoint, d record.Hash, replica record.UUID, prev policyAt) ([]byte, error) {
+func encodePolicy(own *SharedJournal, self record.Launch, a record.NormalAuthority, m record.ClosureCheckpoint, d record.Hash, replica record.UUID, prev policyAt, approval record.Hash) ([]byte, error) {
 	ahash, err := record.NormalAuthorityHash(a)
 	if err != nil {
 		return nil, err
 	}
 	pol := record.ReplicaPolicy{Authority: ahash, Volume: a.Volumes[0].Volume, Replica: replica, Serial: 1,
-		Policy: record.PolicyBaselineRequired, Reason: record.PolicyReasonCapacity, Approval: sha256.Sum256([]byte(replicaResyncApproval)),
+		Policy: record.PolicyBaselineRequired, Reason: record.PolicyReasonCapacity, Approval: approval,
 		Checkpoint: &d, Suffix: policySuffix(m, replica)}
 	if prev.raw != nil {
 		ref := prev.ref
@@ -161,7 +171,7 @@ func fetchAndInstall(ctx context.Context, c *CatchUp, a record.NormalAuthority) 
 	if r == nil || r.receiver == nil {
 		return nil
 	}
-	policy, d, err := policyForSelf(ctx, r.receiver, a, c.self.Node)
+	policy, d, err := policyForSelf(ctx, r.receiver, a, c.self.Node, c.repl.roles.cfg.runs.capacity)
 	if err != nil || policy == nil {
 		return err
 	}
@@ -182,7 +192,7 @@ func fetchAndInstall(ctx context.Context, c *CatchUp, a record.NormalAuthority) 
 	return nil
 }
 
-func policyForSelf(ctx context.Context, rcv *receiver.Receiver, a record.NormalAuthority, self record.UUID) ([]byte, record.Hash, error) {
+func policyForSelf(ctx context.Context, rcv *receiver.Receiver, a record.NormalAuthority, self record.UUID, policy replicaCapacity) ([]byte, record.Hash, error) {
 	src := copyOf(rcv, a.Sequencer.Node)
 	if src == nil {
 		return nil, record.Hash{}, nil
@@ -194,6 +204,9 @@ func policyForSelf(ctx context.Context, rcv *receiver.Receiver, a record.NormalA
 	got, ok := latest[self]
 	if !ok || got.p.Policy != record.PolicyBaselineRequired || got.p.Checkpoint == nil {
 		return nil, record.Hash{}, nil
+	}
+	if got.p.Authority != policy.authority || got.p.Reason != record.PolicyReasonCapacity || got.p.Approval != policy.digest {
+		return nil, record.Hash{}, errors.New("normalnode: checkpoint policy differs from the installed capacity policy")
 	}
 	return got.raw, *got.p.Checkpoint, nil
 }

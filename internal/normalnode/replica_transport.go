@@ -132,8 +132,8 @@ func (t *catchUpTransport) holdStage(req record.StageRequest) []receiver.StageCh
 	if c == nil || c.roles.runs == nil || c.journals == nil {
 		return none
 	}
-	a, _, _, ok := c.repl.installedAt()
-	if !ok {
+	a, hash, _, ok := c.repl.installedAt()
+	if !ok || !c.roles.runs.capacity.permits(hash) {
 		return none
 	}
 	h, _, err := localHolder(t.ctx, c.journals.backend, a)

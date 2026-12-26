@@ -21,8 +21,11 @@ import (
 
 // runsConfig is RoleConfig.runs.
 type runsConfig struct {
-	now     func() time.Time
-	domains []runDomain
+	// capacity is the installed replica resync policy for one authority.
+	// The zero value allows no policy writes or checkpoint transfers.
+	capacity replicaCapacity
+	now      func() time.Time
+	domains  []runDomain
 	// cleanLimit is RunGateConfig.CleanLimit.
 	cleanLimit time.Duration
 	// evidence is what was sealed before a new authority (run_recovery.go). Nil: a disk
