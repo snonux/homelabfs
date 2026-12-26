@@ -275,8 +275,8 @@ They default off. Setting any excludes `all_origin`, `serve` and `mount`.
   a repeated `rm` or `mv` can hit a name made anew: [calls that are sent again](../design/Restart-after-kill.md#a-call-that-is-sent-again).
 - <a id="remove-old-workspaces"></a>`remove_old_workspaces` (optional, default `false`) lets `nfs-serve` [permanently delete earlier workspaces](Durability/06-old-workspaces.md#before-you-set-the-key). Off, it logs what would go.
   - Snapshots retain deleted space. Avoid scheduled snapshots or reserve another workspace per start while any snapshot remains.
-    A full dataset can refuse the second start after a snapshot, or the first after both a kill and a snapshot. Even a failed start can erase evidence. The export then returns errors.
-  - The key excludes `trim`. The journal grows. Set `nfs_ready_timeout_ms` to at least twice the measured start time with the longest journal plus 10 seconds.
+    A full dataset can refuse the second start after a snapshot, or the first after both a kill and a snapshot. Even a failed start can erase evidence. The export returns errors until the snapshot is gone or the quota grows.
+  - The key excludes `trim`, so startup time grows with the journal. Set `nfs_ready_timeout_ms` to at least twice the measured start time with the longest journal plus 10 seconds.
   - After a kill, [copy the workspace including empty directories](Durability/06-old-workspaces.md#after-a-kill-a-panic-or-a-hang) before the next clean restart.
   - Watch `old_workspaces_removed` and `old_workspaces_kept` in `nfs-status`. If the log says “the journal has lost its end”, copy the workspace before any restart.
 - `nfs_csi` (absolute path, optional; needs the keys above): CSI publication, below.
