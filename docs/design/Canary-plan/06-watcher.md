@@ -316,7 +316,11 @@ lab's jail) and ends in one `RESULT` line. It changes nothing but a new director
   between, it steps back first; if something else set the clock meanwhile, it leaves it and says so. It asks whether
   `kern.boottime` moves with the step, whether `lstart` does (a note), whether the start since boot stays, and whether
   a second watcher runs through the step forward, keeps its lock, and ends its volume with the signal on the step back.
-- Not in the script, for f3 only: the real `homelabfs metrics` line; the 130 s with the real daemon; `daemon(8)`
+- With `--daemon BINARY` (a build of `homelabfs` for FreeBSD), by hand and as root only (D98; 36 checks then): the real
+  daemon serves a new volume in a jail made as the lab's, with the link in it and a network of its own. The program
+  refuses `--textfile` over the link; the smoke's own text and every line of the watcher have the history's use. Run
+  here on Linux with the real program in a `chroot` instead of the jail: passed. **Not yet run on FreeBSD.**
+- Not in the script, for f3 only: the 130 s with the real daemon; `daemon(8)`
   under an `ssh` that is cut; `/bin/kill -USR1` to the real daemon.
 
 **Run on FreeBSD 15.1** at `d7a67067` (the operator, 2026-12-26): 25 of 25 as root and as nobody, 34 of 34 with

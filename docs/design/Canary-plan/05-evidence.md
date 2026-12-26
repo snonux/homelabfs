@@ -93,7 +93,7 @@ E1): one that was never there is `INCONCLUSIVE`, although `SHA256SUMS` does not 
 | `watcher/minutes.jsonl` | CN7 | See below |
 | `failures/Fn.json`, `failures/Fn-check.out` | CN8 | See below; the output of `check` after each failure: `pass`, `direct` |
 | `client/kernel.log` | CN5 | See below |
-| `driver.log`, `daemon.log`, `metrics.prom` | CN5, CN7 | Kept and summed. The last line of `driver.log` begins with `RESULT PASS` and names the run, and no line names another run; anything else is `INCONCLUSIVE` (review uk5, E8; vk5, W11); `daemon.log` has a line; `metrics.prom` holds `homelabfs_history_use` |
+| `driver.log`, `daemon.log`, `metrics.prom` | CN5, CN7 | Kept and summed. The last line of `driver.log` begins with `RESULT PASS` and names the run, and no line names another run; anything else is `INCONCLUSIVE` (review uk5, E8; vk5, W11); `daemon.log` has a line and no crash or dump of the Go program (`INCONCLUSIVE`); `metrics.prom` holds `homelabfs_history_use` of the operations with its number |
 
 **The guest's kernel log (CN5).** `journalctl -k --utc -o short-iso` (or `short-iso-precise`) from before the step
 `watch` to after `stop-workload`, then a line `END`. A line's time is read as `YYYY-MM-DDTHH:MM:SS`, an optional

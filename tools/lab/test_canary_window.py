@@ -1063,6 +1063,10 @@ class Static(unittest.TestCase):
         """The driver's own file: no --apply reaches a tool from it, no vm, service or zfs command is in its texts (canary-steps.sh: test_canary_steps.py)."""
         text = (HERE / 'canary-window.sh').read_text()
         code = [l for l in text.splitlines() if not l.lstrip().startswith('#')]
+        # The two lists of names that `check` asks `command -v` for (B12): words only, and read by tools_text and tools_there alone.
+        lists = [l for l in code if re.fullmatch(r"NEEDS_(F3|ROCKY)='[a-z0-9 -]+'", l)]
+        self.assertEqual(len(lists), 2)
+        code = [l for l in code if l not in lists]
         for word in ('"${AF[@]}"', 'vms.sh', 'vm start', 'vm stop', 'zfs destroy "', 'zfs create "', ' rm ', 'kill ', 'doas -n /bin/sh -c'):
             self.assertFalse([l for l in code if word in l], word)
 

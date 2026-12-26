@@ -718,7 +718,7 @@ canary_cleanup() {
 			return 1
 		fi
 		canary_end
-		say "RESULT NOTHING TO UNDO cleanup: this run's journal has no line"
+		say "RESULT NOTHING TO UNDO cleanup: this run's journal has no line: no prepare of it began, it owes nothing and wants no 'kept'. Next: check, then prepare"
 		return 0
 	fi
 	may_undo_steps || return

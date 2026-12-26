@@ -363,8 +363,8 @@ class Watch(Rig):
         self.f3(VOL + '/alive').write_text('')  # the play's start refuses: a lifetime runs
         self.save('alive')
         for status, said in ((dict(), r'Its dead-man runs \(DEADMAN runs PID 419900\): the dead-man ends the volume 120 s after the last heartbeat'),
-                             (dict(DEADMAN='not seen (deadman.pid: none)'), r'NO dead-man is seen \(DEADMAN not seen \(deadman.pid: none\)\): if a daemon runs, nobody ends it. AT ONCE: \S+ look .* --apply'),
-                             (None, r'f3 was not read \(.*\): whether the dead-man ends the volume is not known. As soon as f3 answers: \S+ look ')):
+                             (dict(DEADMAN='not seen (deadman.pid: none)'), r'NO dead-man is seen \(DEADMAN not seen \(deadman.pid: none\)\): if a daemon runs, nobody ends it. AT ONCE: bash \S+ look .* --apply'),
+                             (None, r'f3 was not read \(.*\): whether the dead-man ends the volume is not known. As soon as f3 answers: bash \S+ look ')):
             with self.subTest(said[:20]):
                 self.back('alive')
                 if status is None:
@@ -463,9 +463,9 @@ class Look(Rig):
             with self.subTest(why + str(sorted(status))):
                 self.back('watched')
                 j = self.journal()
-                p = self.looks(1, '^RESULT END IT look: %s .*With --apply: nfs7-serve.sh fail --apply, then: \\S+canary-window.sh cleanup ' % re.escape(why), **status)
+                p = self.looks(1, '^RESULT END IT look: %s .*With --apply: nfs7-serve.sh fail --apply, then: bash \\S+canary-window.sh cleanup ' % re.escape(why), **status)
                 self.assertEqual((self.journal(), self.f3(VOL + '/failed').exists()), (j, False))  # dry: only read
-                p = self.looks(1, '^RESULT END IT look: %s .*The volume was ended. The one command: \\S+canary-window.sh cleanup ' % re.escape(why), ['fail'], apply=True, **status)
+                p = self.looks(1, '^RESULT END IT look: %s .*The volume was ended. The one command: bash \\S+canary-window.sh cleanup ' % re.escape(why), ['fail'], apply=True, **status)
                 self.assertTrue(self.f3(VOL + '/failed').exists())
                 self.assertEqual(self.journal()[-2:], ['intent end-volume', 'result end-volume rc=0'])
                 self.assertEqual(self.log()[-1], p.last)
@@ -563,7 +563,7 @@ class Look(Rig):
         for args in ((), ('--apply',)):
             p = self.act('look', *args)
             self.assertEqual((p.returncode, p.changing), (1, []), p.stdout)
-            self.assertRegex(p.last, r"^RESULT ENDED look: the canary's daemon is gone, a refuse-all server stands in its place \(LIFETIME life-1 MODE refuse-all\). The one command: \S+ cleanup ")
+            self.assertRegex(p.last, r"^RESULT ENDED look: the canary's daemon is gone, a refuse-all server stands in its place \(LIFETIME life-1 MODE refuse-all\). The one command: bash \S+ cleanup ")
             self.assertNotIn('reading again', p.stdout)
         self.assertEqual(self.journal(), j)  # the watcher wrote no end: no line says that it did
 
@@ -587,7 +587,7 @@ class Look(Rig):
         self.save('watched')
         nobody = dict(GUARD='nobody: the watcher does not run and no dead-man is seen: end the canary by hand', WATCHER='no')
         self.f3(VOL + '/fail-blind').write_text('')
-        p = self.looks(1, r'^RESULT NOT ENDED look: nobody guards .* fail found no live daemon or had no answer about it, and the status does not say that none lives: no signal was sent .*At once again: \S+ look .* --apply$',
+        p = self.looks(1, r'^RESULT NOT ENDED look: nobody guards .* fail found no live daemon or had no answer about it, and the status does not say that none lives: no signal was sent .*At once again: bash \S+ look .* --apply$',
                        ['fail'], apply=True, **nobody)
         self.assertEqual((self.journal()[-1], self.f3(VOL + '/failed').exists()), ('result end-volume rc=3', False))
         self.assertNotIn('was ended', p.stdout)

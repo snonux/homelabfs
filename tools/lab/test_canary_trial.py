@@ -206,7 +206,7 @@ class Trial(cs.Steps):
 
     # --- 5. the room that comes back late -----------------------------------------------------
 
-    LATE = 'FAIL zroot/hfs-canary/x uses 8388609 bytes although it looks empty'
+    LATE = 'FAIL zroot/hfs-canary/x uses 8388609 bytes although /x looks empty: after files were removed ZFS follows some seconds later, else a person looks'
 
     def test_a_refusal_that_is_waited_out_is_no_stop(self):
         self.prepared()

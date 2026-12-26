@@ -448,14 +448,14 @@ class Prepare(Steps):
         self.assertEqual((p.changing, self.hosts_now()), ([], now))
         p = self.act('prepare', '--apply')  # once only
         self.assertEqual(p.returncode, 2)
-        self.assertRegex(p.stderr, r'prepare runs once\. Go on with: \S+/reviewed/tools/lab/canary-window.sh cleanup --run %s' % RUN)
+        self.assertRegex(p.stderr, r'prepare runs once\. Go on with: bash \S+/reviewed/tools/lab/canary-window.sh cleanup --run %s' % RUN)
         self.assertEqual(p.steps, [])
         self.cleaned()
 
     def test_a_step_that_fails_stops_and_names_cleanup(self):
         p = self.act('prepare', '--apply', kill='volume-init 1 fail')
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
-        self.assertRegex(p.last, r'^RESULT STOP prepare: nothing more was started\. The one command: \S+canary-window.sh cleanup --run %s --evidence \S+ --apply$' % RUN)
+        self.assertRegex(p.last, r'^RESULT STOP prepare: nothing more was started\. The one command: bash \S+canary-window.sh cleanup --run %s --evidence \S+ --apply$' % RUN)
         self.assertEqual(self.journal()[-1], 'result vol canary rc=1')
         self.assertEqual(p.changing[-1], 'volume-init')
         self.cleaned()
@@ -582,7 +582,7 @@ class Kills(Steps):
                 self.back('planned')
                 p = self.act('prepare', '--apply', kill='jail-apply 1 ' + mode, CANARY_CALL_S='15')
                 self.assertEqual(p.returncode, 4, p.stdout + p.stderr)
-                self.assertRegex(p.last, r'^RESULT NOT KNOWN prepare at jail: nothing more was started\. The one command: \S+canary-window.sh cleanup --run %s --evidence \S+ --apply$' % RUN)
+                self.assertRegex(p.last, r'^RESULT NOT KNOWN prepare at jail: nothing more was started\. The one command: bash \S+canary-window.sh cleanup --run %s --evidence \S+ --apply$' % RUN)
                 self.assertRegex(self.journal()[-1], r'^not-known jail rc=(124|255) limit=15$')
                 self.assertNotIn('result jail', ' '.join(self.journal()))
                 self.assertEqual(p.changing.count('jail-apply'), 1)  # not tried again
@@ -734,6 +734,8 @@ class Cleanup(Steps):
         zfs.write_text(json.dumps(s))
         p, _ = self.stops('RESULT STOP cleanup')
         self.assertEqual(p.changing.count('ds-destroy'), 6)  # asked again for a minute, then it stops
+        # The real tool's refusal (status 2, on its stderr): only the last of the six is a STOP.
+        self.assertEqual((p.stdout.count('STOP undo-dataset (status 2'), p.stdout.count('WAIT undo-dataset: ')), (1, 5), p.stdout)
         s = json.loads(zfs.read_text())
         s['ds']['zroot/hfs-canary/' + RUN]['used'] = 98304
         zfs.write_text(json.dumps(s))

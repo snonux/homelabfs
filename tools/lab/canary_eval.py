@@ -77,6 +77,8 @@ SHOWN = 20                     # reasons of one kind that a part shows; the othe
 CRASHED = 4                    # exit status when the evaluator itself failed outside every part
 MARK = 'hfs-canary-mark'       # the driver's word in the guest's kernel log at `watch` and `stop-workload`
 RUN = re.compile(r'canary-\d{8}-r\d+')
+CRASH = re.compile(r'panic: |fatal error: |SIGQUIT: quit|goroutine \d+ \[')  # how Go begins the lines of a crash or a dump
+USE_LINE = re.compile(r'homelabfs_history_use\{[^}]*\blimit="operations"[^}]*\} \d+')
 ISO = r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ'
 STEPS = ('check', 'prepare', 'smoke-before', 'restart', 'smoke-after', 'watch', 'F1', 'F2', 'F3',
          'stop-workload', 'remount', 'final-check', 'cleanup')
@@ -573,10 +575,14 @@ def part_journal(ev, c):
         others = sorted({m for line in ev.lines('driver.log') for m in RUN.findall(line)} - {run})
         if others or (last and run not in last[0].split()):
             c.gap('driver.log is not of run %s alone: %s' % (run, ' '.join(others[:3]) or 'its last line does not name it'))
-    if not ev.lines('daemon.log'):
+    log = ev.lines('daemon.log')
+    if not log:
         c.gap('daemon.log is empty')
-    if not any(line.startswith('homelabfs_history_use') for line in ev.lines('metrics.prom')):
-        c.gap('metrics.prom has no homelabfs_history_use')
+    crash = next((line for line in log if CRASH.match(line)), None)
+    if crash is not None:  # a planned failure makes none; what it did is for a person to say
+        c.gap('daemon.log has a crash of the program: %s' % crash[:100])
+    if not any(USE_LINE.fullmatch(line) for line in ev.lines('metrics.prom')):
+        c.gap('metrics.prom has no homelabfs_history_use of the operations with its number')
 
 
 def part_state(ev, c):

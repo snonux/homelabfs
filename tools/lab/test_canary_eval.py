@@ -954,6 +954,17 @@ class Watcher(Whole):
                 self.with_row(3000 + 60 * i, **(values if i == 4 else low))
             self.assertVerdict(ce.PASS)
 
+    def test_what_the_daemon_said_and_its_last_numbers(self):
+        """Smaller findings of the review of 3m5: a crash in daemon.log, or a bare word for the numbers, is no PASS."""
+        for text in ('panic: runtime error: index out of range', 'fatal error: concurrent map writes', 'goroutine 1 [running]:', 'SIGQUIT: quit'):
+            self.put('daemon.log', 'ready\n%s\nmore\n' % text)
+            self.assertVerdict(ce.INCONCLUSIVE, None, 'daemon.log has a crash of the program: ' + text)
+        self.put('daemon.log', 'ready\n{"msg":"no panic: all is well"}\n')
+        self.assertVerdict(ce.PASS)
+        for text in ('homelabfs_history_use', 'homelabfs_history_use{limit="bytes",volume="v"} 1', 'homelabfs_history_use{limit="operations",volume="v"} x'):
+            self.put('metrics.prom', text + '\n')
+            self.assertVerdict(ce.INCONCLUSIVE, None, 'metrics.prom has no homelabfs_history_use of the operations')
+
     def test_lines_with_a_value_that_was_not_read_have_a_limit(self):
         """D40, as the operator set it on 2026-12-25 (review vk5, W15): null is "not read", and its line has no heartbeat.
         Such a line is excused at most once in fifty lines, all values together, and never twice in a row."""

@@ -1580,7 +1580,7 @@ HOMELABFS = nt.HOMELABFS.replace("refuse = '--refuse-all' in a\n", '''if a[0] ==
     at = os.environ.get('JAILROOT', '')
     for part in a[a.index('--textfile') + 1].strip('/').split('/'):
         at += '/' + part
-        if os.path.islink(at) or not os.path.isdir(at): sys.exit('path component is not a real directory: ' + at)
+        if os.path.islink(at) or not os.path.isdir(at): sys.exit('path component is not a real directory: ' + at[len(os.environ.get('JAILROOT', '')):])
     open(at + '/node.prom', 'w').write(
         'homelabfs_history_use{limit="operations",volume="v"} %d\\n' % int(open(fake + '/history').read()))
     sys.exit(0)
@@ -1861,7 +1861,12 @@ if [ "$2" = hfsnfs7 ]; then exit "$(cat "$FAKE/jls")"; fi
 [ -e "$FAKE/jail-$2" ] || exit 1
 case "${3-}" in jid) echo 5 ;; path) echo / ;; esac''',
     'jail': '''case "$1" in
--c) [ "$*" = "-c $2 path=/ persist" ] || exit 64; : >"$FAKE/jail-${2#name=}" ;;
+-c) case "$*" in
+	"-c $2 path=/ persist") ;;
+	"-c $2 path=/"*" vnet persist") echo "${3#path=}" >"$FAKE/path-${2#name=}" ;;
+	*) exit 64 ;;
+	esac
+	: >"$FAKE/jail-${2#name=}" ;;
 -r) [ -e "$FAKE/jail-$2" ] || exit 1
 	for p in $(cat "$FAKE/jail-$2"); do kill "$p" 2>/dev/null; done
 	rm "$FAKE/jail-$2" ;;
@@ -1869,8 +1874,15 @@ case "${3-}" in jid) echo 5 ;; path) echo / ;; esac''',
 esac''',
     'jexec': '''[ -e "$FAKE/jail-$1" ] || exit 1
 echo $$ >>"$FAKE/jail-$1"
+# A jail with a root of its own: the program there by its path below that root.
+if [ -e "$FAKE/path-$1" ]; then JAILROOT=$(cat "$FAKE/path-$1"); export JAILROOT; fi
 shift
-JAILJID=5 exec "$@"''',
+JAILJID=5
+export JAILJID
+[ -z "${JAILROOT-}" ] || { p=$JAILROOT$1; shift; set -- "$p" "$@"; }
+exec "$@"''',
+    'ifconfig': '[ "$1 $3 $4 $5" = "-j lo0 inet 10.99.0.1/32" ] && [ -e "$FAKE/path-$2" ]',
+    'uuidgen': 'echo 0F0E0D0C-0B0A-4908-8706-050403020100',
     'su': '[ "$1 $2 $3" = "-m nobody -c" ] || exit 64\nexec /bin/sh -c "$4"',
     # FreeBSD's ps: `-o jid=` (a process that the fake jexec started is in jail 5, any other on the host), and no
     # answer at all when one PID is over kern.pid_max, 99999 (seen on the operator's FreeBSD 15.1).
@@ -2001,6 +2013,27 @@ class VmScript(unittest.TestCase):
         for d in re.findall(r'files in (\S+)', Path(env['FAKE'], 'out').read_text()):
             self.addCleanup(shutil.rmtree, d, True)
         self.assertEqual(sorted(Path(env['FAKE']).glob('jail-*')), [], 'the jail was left')
+
+    def test_the_real_daemon_s_part(self):
+        """--daemon, with a played program that refuses a link as the real one does: the smoke's own text and the
+        watcher read the use. With the path of before (D98) both are found. Not as another user, not without a file."""
+        env, old = self.rig(uid='0\n', history='2500\n'), self.rig(uid='0\n', history='2500\n')
+        for e in (env, old):
+            Played.program(Path(e['FAKE'], 'homelabfs'), HOMELABFS)
+        before = Path(old['FAKE'], 'canary-watch.sh')
+        text = TOOL.read_text()
+        self.assertEqual(text.count('--textfile /watcher/metrics'), 1)
+        before.write_text(text.replace('--textfile /watcher/metrics', '--textfile "$JRUN/watcher/metrics"'))
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            p, q = pool.map(lambda a: self.call(*a), ((env, '--daemon', env['FAKE'] + '/homelabfs'), (old, '--daemon', old['FAKE'] + '/homelabfs', str(before))))
+        self.assertEqual((p.returncode, p.stdout.splitlines()[-1]), (0, 'RESULT PASS 36 checks'), p.stdout + p.stderr)
+        self.assertEqual((q.returncode, q.stdout.splitlines()[-1]), (1, 'RESULT FAIL 3 of 36: heartbeats-in-8-s minutes-without-null real-use-in-every-line-of-the-watcher'), q.stdout + q.stderr)
+        self.assertRegex(q.stdout, r'(?s)not ok real-use-in-.*"history_operations":null,.*; .*path component is not a real directory')
+        self.assertEqual(sorted(Path(env['FAKE']).glob('jail-*')), [])
+        p = self.call(self.rig(), '--daemon', env['FAKE'] + '/homelabfs')
+        self.assertEqual((p.returncode, p.stdout), (2, 'RESULT REFUSED --daemon makes a jail: as root only\n'))
+        p = self.call(self.rig(uid='0\n'), '--daemon', env['FAKE'] + '/none')
+        self.assertEqual((p.returncode, p.stdout.count('\n')), (2, 1))
 
     def test_a_step_that_is_cut_off(self):
         """A script that is ended after the step forward steps back before it leaves, and leaves nothing running."""

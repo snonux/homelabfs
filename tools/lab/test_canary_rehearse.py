@@ -892,7 +892,7 @@ class Static(unittest.TestCase):
         table = page[page.index(rows[0]):]
         self.assertEqual(len(table[:table.index('\n\n')].splitlines()), len(rows))
         functions = set(re.findall(r'(?m)^(\w+)\(\) \{', cr.PRELUDE)) - {'hfs_state', 'hfs_runs', 'hfs_ask'}
-        self.assertEqual(functions, {'vm', 'swapinfo', 'sysctl', 'ps', 'ls'})
+        self.assertEqual(functions, {'vm', 'zrepl', 'swapinfo', 'sysctl', 'ps', 'ls'})
 
     def test_functions_are_short(self):
         for f in ('canary-rehearse.sh', 'canary-pair-vm.sh', 'canary_pair.py', 'canary_rehearse.py', 'canary_c6.py', 'canary_sheet.py'):
