@@ -267,7 +267,9 @@ as its basename on each node. Keep it outside the volume, mount and control
 paths. Only on the first launch give `replication-serve` its absolute path
 with `--ordered-formation-dir DIR` and select `--ordered-restart-port PORT`.
 Use readiness, promises and coordination on all three nodes. Keep client
-service, retention, takeover and snapshots off. The authority must admit
+service, retention, takeover and snapshots off. From first launch the
+ordered port also excludes the transition and accept-loss admin operations.
+The authority must admit
 all three replicas of one volume and match the activation registration.
 
 1. Once installed, each member attests its first lifetime. Copy each

@@ -201,28 +201,34 @@ func newReplicationServe(c Config, log *slog.Logger, opts serveOptions) *replica
 	return s
 }
 
-// startReplicationServe builds the normal node start. Without all_origin it
-// constructs nothing.
-func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts serveOptions) (*replicationServe, error) {
+// checkStart selects ordered lifetime recording before any journal opens.
+func (opts *serveOptions) checkStart(c Config) error {
 	if !c.AllOrigin || c.AllOriginCluster == "" || c.AllOriginPort < 1 {
-		return nil, fmt.Errorf("replication-serve requires all_origin, all_origin_cluster and all_origin_port (the all-origin wiring is off by default)")
+		return fmt.Errorf("replication-serve requires all_origin, all_origin_cluster and all_origin_port (the all-origin wiring is off by default)")
 	}
 	if opts.restartPort != 0 {
-		if err := checkRestartPort(c, opts); err != nil {
-			return nil, err
+		if err := checkRestartPort(c, *opts); err != nil {
+			return err
 		}
 		opts.orderLaunches = true
 	}
 	if opts.restart && !c.AllOriginReadiness {
-		return nil, fmt.Errorf("replication-serve --restart requires all_origin_readiness")
+		return fmt.Errorf("replication-serve --restart requires all_origin_readiness")
 	}
 	if opts.restart && opts.orderLaunches && (c.AllOriginClientIO || c.AllOriginSnapshotHolder != "" || opts.retention != nil || opts.assemble != nil) {
-		return nil, errors.New("ordered restart requires a replica without clients, snapshots, trim or a custom assembly")
+		return errors.New("ordered restart requires a replica without clients, snapshots, trim or a custom assembly")
 	}
 	if opts.formationDir != "" {
-		if err := checkFormationDir(c, opts); err != nil {
-			return nil, err
-		}
+		return checkFormationDir(c, *opts)
+	}
+	return nil
+}
+
+// startReplicationServe builds the normal node start. Without all_origin it
+// constructs nothing.
+func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts serveOptions) (*replicationServe, error) {
+	if err := opts.checkStart(c); err != nil {
+		return nil, err
 	}
 	s := newReplicationServe(c, log, opts)
 	loader := cluster.JSONFile{Path: c.AllOriginCluster}
