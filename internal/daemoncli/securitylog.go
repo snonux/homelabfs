@@ -1,0 +1,115 @@
+package daemoncli
+
+import (
+	"context"
+	"log/slog"
+	"slices"
+	"sync"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/secevent"
+)
+
+const (
+	securityLogEvery = 10 * time.Second
+	maxSecurityLines = 64 // of reason and node; an event beyond them is counted under its reason alone
+)
+
+// securityLog is the sink of the daemon for the refusals of its transport and its takeover sessions (6j-2, task
+// ad5). It counts by reason and node and writes at most one line for each in each round, so that a node with
+// many refusals hides neither those of another nor another kind of its own.
+type securityLog struct {
+	log *slog.Logger
+
+	mu     sync.Mutex
+	counts map[securityLine]*securityCount
+}
+
+type securityLine struct {
+	reason secevent.Reason
+	peer   fsapi.UUID // zero: of too many
+}
+
+type securityCount struct {
+	total, told uint64
+	last        secevent.Event
+}
+
+func newSecurityLog(log *slog.Logger) *securityLog {
+	return &securityLog{log: log, counts: map[securityLine]*securityCount{}}
+}
+
+// hook is nil without a log, as for a daemon without the key.
+func (l *securityLog) hook() secevent.Hook {
+	if l == nil {
+		return nil
+	}
+	return l.record
+}
+
+// record is a secevent.Hook: it writes nothing and waits for nobody who writes.
+func (l *securityLog) record(e secevent.Event) {
+	if !e.Reason.Valid() {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	key := securityLine{e.Reason, e.Peer}
+	c := l.counts[key]
+	if c == nil && len(l.counts) >= maxSecurityLines {
+		key.peer = fsapi.UUID{}
+		c = l.counts[key]
+	}
+	if c == nil {
+		c = &securityCount{}
+		l.counts[key] = c
+	}
+	c.total, c.last = c.total+1, e
+}
+
+// tell writes what came since the last time.
+func (l *securityLog) tell() {
+	if l == nil {
+		return
+	}
+	type line struct {
+		count, total uint64
+		last         secevent.Event
+	}
+	var lines []line
+	l.mu.Lock()
+	for _, c := range l.counts {
+		if c.total > c.told {
+			lines = append(lines, line{c.total - c.told, c.total, c.last})
+			c.told = c.total
+		}
+	}
+	l.mu.Unlock()
+	slices.SortFunc(lines, func(a, b line) int {
+		if a.last.Reason != b.last.Reason {
+			return int(a.last.Reason) - int(b.last.Reason)
+		}
+		return slices.Compare(a.last.Peer[:], b.last.Peer[:])
+	})
+	for _, x := range lines {
+		l.log.Warn("security: the daemon refused what a node sent", "reason", x.last.Reason.String(), "peer", x.last.Peer.String(), "new", x.count, "total", x.total, "last", x.last.String())
+	}
+}
+
+// run tells every so often until ctx ends. What comes later is told by a last tell of the caller.
+func (l *securityLog) run(ctx context.Context, every time.Duration) {
+	if l == nil {
+		return
+	}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			l.tell()
+		}
+	}
+}

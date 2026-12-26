@@ -52,6 +52,9 @@ func (s *syncBuffer) Write(p []byte) (int, error) {
 }
 
 func (s *syncBuffer) String() string {
+	if s == nil {
+		return "" // of a daemon that nobody started
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.b.String()

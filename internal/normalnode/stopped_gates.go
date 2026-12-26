@@ -120,15 +120,21 @@ func (n *Node) bringSteps(a record.NormalAuthority) (record.Hash, error) {
 }
 
 // barred tells why this node answers no takeover step now (C31): an emergency was active at
-// its start, or the gate that decides about every normal frame is not in normal mode.
+// its start, the gate that decides about every normal frame is not in normal mode, or the registry on
+// the disk says that one began since (C40).
 func (n *Node) barred() error {
 	switch {
 	case n.emergencyActive:
 		return ErrEmergencyActive
 	case n.emergencyBarred != nil:
-		return n.emergencyBarred()
+		if err := n.emergencyBarred(); err != nil {
+			return err
+		}
 	}
-	return nil // no boot gate: this node knows of no emergency
+	if n.takeover != nil && n.takeover.barred != nil {
+		return n.takeover.barred()
+	}
+	return nil // without a registry this node knows of no emergency
 }
 
 // refuseStoppedGates is nil only if no stored answer of this node can be about a.
