@@ -322,7 +322,7 @@ a new daemon could have served before it was held; the second file of an `end` h
 The scripts changed once more after the fourth review. With them M5 passed again. M6 passed by the rules of that day; by today's it is a FAIL,
 because the `close` of `flood` came back 76 s after the gap: tests kept the CPUs busy, and the table says that both VMs waited 287 s for one. The way back was played twice: after a `begin` that was stopped on purpose, as above, and with a rescue in M1.
 
-**K2, the same day, in four short trials, not the proof** (3, 8, 8 and 8 kills instead of 40; `r52` was stopped by hand, `r53` killed too early for some writers). The last, `r54`, with 2 of the 20 kills asked for a kind:
+**K2, the same day, in five short trials, not the proof** (3, 8, 8, 8 and 3 kills instead of 40; `r52` was stopped by hand, `r53` killed too early for some writers). The best, `r54`, with 2 of the 20 kills asked for a kind:
 
 | Kind | Verdict | Seen |
 |---|---|---|
@@ -331,7 +331,7 @@ because the `close` of `flood` came back 76 s after the gap: tests kept the CPUs
 | `O_EXCL` | **FAIL** | 17 calls, 1 carried out, 2 by half: "File exists" for the program's own file |
 | `mkdir` | PASS | 8 calls, 3 carried out: "File exists" 3 times |
 | `rm` | PASS | 5 calls, 1 carried out: "No such file" once |
-| `mv` | NOT SHOWN | 5 calls, none carried out; nor in the trials before. One more writer has done `mv` since |
+| `mv` | NOT SHOWN | 5 calls, none carried out; nor in the trials before. One more writer does `mv` since; `r55`, 3 kills, only shows that this runs |
 
 Nothing acknowledged was lost and nothing was made twice. Each start took about 4 s more than the one before, so 40 kills would not fit under the 120 s here; on the real pair a start took 4.9 s after a longer history.
 
