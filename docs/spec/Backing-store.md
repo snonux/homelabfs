@@ -212,7 +212,8 @@ missing, empty, damaged or stale index leads to a rebuild, never to wrong
 data. It is never fsynced at S3. `identity.json` records
 `magic = "HOMELABFS-OBJECT"`, `major = 1`, the full ObjectID, immutable type and
 creation operation identity. Create it exclusively, sync it, and persist its
-name before relying on it. Matching IDs with conflicting descriptors are
+name before relying on it. The replay of a start without `Reuse`, whose workspace no start opens again, does not
+sync it ([what a start does not sync](Durability/06-old-workspaces.md#what-a-start-does-not-sync)); `Export` does, also for a retired object. Matching IDs with conflicting descriptors are
 corruption; a payload is never identified by whichever file happens to be at a
 user path. The backend owns the tree exclusively and rejects unexpected host
 symlinks, mounts, special files and aliases.

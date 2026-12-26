@@ -4,10 +4,10 @@
 > `nfs-serve` without `trim` removes what earlier starts left. **Off by default**: only the key
 > [`remove_old_workspaces`](../Configuration.md#remove-old-workspaces) removes anything, because that
 > deletes and cannot be undone. **When:** before turning the key on, before changing the markers or
-> `LAST`, and when old workspaces fill a dataset. **Sections:** What a volume opens from; The marker;
+> `LAST`, and when old workspaces fill a dataset. **Sections:** What a volume opens from, and what a start does not sync; The marker;
 > The rule, with the gap of question 6; How a removal begins, also on a full dataset; After a kill,
 > a panic or a hang, with how to copy evidence; When, and how; Tests; Run on ZFS; An older build after
-> this one; Before you set the key; How long a start takes, with a formula; Not done; Proposed, **not in force**: a start without `trim` syncs less. This summary is not normative; the text below decides.
+> this one; Before you set the key; How long a start takes, with a formula; Not done. This summary is not normative; the text below decides.
 
 Nothing else removes a workspace: not `serve`, `mount`, the controlled runtime, or a start with `trim`.
 
@@ -28,6 +28,39 @@ An old workspace is of use to a person, after a fault. So the rule keeps more th
 the last workspace from which a start could serve, what a failure or a kill left, and all that
 knows more than the journal.
 
+### What a start does not sync
+
+Since 2026-12-26 (task 6m5, point 4). **The replay with which a start without `Reuse` builds its workspace syncs no object**: not its directories,
+not `identity.json`, not the payload. Nothing relies on them before the workspace is given up: the journal, synced before it
+was read (J0), has every frame that made them. Before, that were 7 syncs for each file, the largest single part of
+[a start](#how-long-a-start-takes). All else is synced:
+
+- J0, the format markers, the root's own directory, the marker of the workspace before anything is in it, `LAST`, and what a command does after the replay.
+- **The index, once, before `LAST` names the workspace**, with the key or without it, as the key can be set later. It has committed the whole replay by
+  then, and [question 6](#the-rule) asks it. If the disk refuses that sync, the volume serves, `LAST` stays as it was, and the
+  workspace loses its marker, so it is not removed.
+- `Export` syncs each object that its image names, **the retired ones too**, because `Open` asks for their descriptors. Of the product only the controlled
+  runtime suspends, not `nfs-serve`.
+- A start with `Reuse`, so each one with `trim`, syncs every object, also when it builds a new workspace: the next start opens it.
+
+**A half-written workspace is never taken for a whole one.** This is decided in three places, and none of them asks what was synced:
+
+| Where the power goes | What the next start finds | Where it is decided |
+| --- | --- | --- |
+| In the replay, or before `LAST` | `STARTING`; any part of the objects | `chooseStart` (`trim.go`): without `REUSE` there is no kept workspace. `openLocalWith` (`lifecycle.go`) then takes a fresh ID, and `Format` refuses a directory that is not empty |
+| After `LAST`, before or after `WORKSPACE` | The same, named by `LAST`, with its whole index | The same. `LAST` is read only to say what may be **removed**, never to open anything |
+| With `trim` | `REUSE` names a whole one, or none | `keepWorkspace` (`trim.go`) writes `REUSE` only for a store with `Reuse`, and only once the start can serve |
+
+What it costs:
+
+- *Evidence.* After a power cut soon after a start, files of the workspace can be empty or missing that were there before this change. The bytes of
+  payloads could be missing before too, so such a workspace was never a copy to count on. After a kill without a power cut nothing is different.
+- *A cut before `LAST`* leaves a `STARTING` workspace whose index may be old or missing, and whose objects may be missing. **Question 6 may then
+  know nothing of what it had, and the next removal takes it.** Before, its directories spoke for it. A loss needs that cut and a journal that lost
+  frames which were synced before.
+- *A failed sync.* A disk that refuses these syncs ended the start. Now it is seen later: by a read, which checks each block, by the background pass, or by
+  the next sync of the journal. No acknowledgement hangs on it: each command syncs its frame first.
+
 ## The marker
 
 A start writes one file into its workspace, durably, before anything else is in there: the
@@ -42,7 +75,7 @@ how far the workspace came. It changes by a rename, so there is always exactly o
 | `REMOVING` | All questions below were answered, and [its removal began](#how-a-removal-begins-also-on-a-full-dataset). |
 | none | A start that failed, or a volume that stopped for a failure of its own (a failed write or sync, a damaged journal or store), took it away. So have workspaces of older programs, of `serve` and `mount`, and of starts with `trim`. |
 
-`workspaces/LAST` names the last workspace that could serve: its directories are synced, then the
+`workspaces/LAST` names the last workspace that could serve: its index and its directories are synced, then the
 new `LAST` and its name. Then the marker becomes `WORKSPACE`. If `LAST` cannot be written the volume
 serves all the same, and nothing goes.
 
@@ -90,7 +123,8 @@ A second gap is damage that looks whole. After a power cut on a file system that
 have its newest meta page and have lost others, and where they belong an older page lies, whose number and CRC are good. With a
 quarter of the last commit's pages lost, about 1 of 100 such indexes (10 and 23 of 2,810) read as whole ones that know less
 (`TestKnownGapFL5_ALostPageIsReadAsAnOlderIndex`). For a loss the journal must have lost its end as well. It cannot happen on ZFS, which keeps
-the order, nor by a kill alone. It is not cured: to refuse pages that the index's own list calls free left 4 of 2,810, and to
+the order, nor by a kill alone. Since
+the index is synced before `LAST`, only commits after the start can be hit so. It is not cured: to refuse pages that the index's own list calls free left 4 of 2,810, and to
 find all of them a start would have to read the whole index.
 
 ## How a removal begins, also on a full dataset
@@ -196,6 +230,21 @@ that stays, with the reason. `nfs-status` has `old_workspaces_removed` (by this 
 
 With it off: `TestNothingGoesWithoutTheKey` and `TestKnownGapFL5_*`.
 
+What a start does not sync:
+
+- `TestPowerCutAtEachChangeOfAReplay`, `TestPowerCutAtEachChangeOfASuspend` (`internal/apply`) and `TestPowerCutAtEachChangeOfAStart` (`internal/fsservice`): the
+  power goes after each change and each sync of a replay, a suspend, and a start with the commands after it; what was not synced is lost, kept, torn or mixed. Each
+  acknowledged byte is there, a workspace that `APPLIED` names opens again, and one that was cut is refused.
+- `TestAPowerCutAfterLASTLeavesTheIndex` (`internal/daemoncli`): the same at each change of the marker and `LAST`, with no object left, each unsynced byte of the index
+  lost and a journal without its end. After `LAST` the workspace stays; before the sync of the index it goes. `TestAStartWhoseIndexIsNotDurable`: a disk that
+  refuses that sync. `TestReviewQuestionSixNeedsTheSyncsOfTheReplay` has the disk that must not come about after `LAST`.
+- `TestNoStartTakesAHalfWrittenWorkspace` (`internal/daemoncli`): old workspaces whose files are empty, half, of other bytes or gone, under each marker, with and without
+  `LAST` and the key.
+- `TestAStartWithReuseSyncsEachObject`, `TestAStartWithoutReuseSyncsNoObject` (`internal/fsservice`): the exact syncs.
+
+These run in a simulator or on hand-built disks. `internal/storage/storagecrash` ends processes and not the power, so it says nothing about these syncs.
+The power cut runs of `internal/powercut` on a VM were not repeated with this change.
+
 ## Run on ZFS
 
 FreeBSD 15.1, pools with sectors of 512 bytes and of 4 KiB,
@@ -239,14 +288,15 @@ A build from before the key refuses a configuration that has it: take the key ou
 
 **An estimate, not a promise.** For a start of `nfs-serve` without `trim`, from its launch until it serves:
 
-> **T = 16 ms × J + 0.165 ms × F + 7 × N × s**, and up to 10 s more if the key is on and the start must wait for space
+> **T = 16 ms × J + 0.165 ms × F + I**, and up to 10 s more if the key is on and the start must wait for space
 
 - **J**, MB of journal, and **F**, its frames: `homelabfs_history_use` with `limit="bytes"` and `limit="frames"`. It counts what is still owed too, so it is a little high.
-- **N**, the files and directories **that were ever made** in the volume. A removed one counts too (8 syncs, not 7). No metric has this number; the inodes
-  in use are its lower bound.
-- **s**, the mean time of one sync on the dataset. This is the part that differs most between disks.
+- **I**, the one sync of the whole index before `LAST`, and about ten small ones. The index had 2.5 MB for 289 files and 4.9 MB for 578. On a Linux VM that sync took 2 and 4 ms. **On ZFS it
+  is not measured yet**, and neither is a whole start since the replay syncs no object.
 
-What was measured: FreeBSD 15.1 with ZFS, 2 CPUs, a VM on a laptop, task 6m5, two runs each. The first two rows are the mix of files of the run sheet at commit `a835754e`, the third is 13 files of 4 MiB written
+Until 2026-12-26 the last term was **7 × N × s**: 7 syncs for each of the N files and directories that were ever made in the volume, of s each. An older build still takes that.
+
+What was measured, all of it **with those syncs**: FreeBSD 15.1 with ZFS, 2 CPUs, a VM on a laptop, task 6m5, two runs each. The first two rows are the mix of files of the run sheet at commit `a835754e`, the third is 13 files of 4 MiB written
 4 KiB at a time, at `335990ad`, which has no other code in a start without replication:
 
 | Files | Journal | Frames | Whole start | Of it, in the second run: readings and the rest; workspace without syncs; syncs | s |
@@ -260,7 +310,7 @@ What was measured: FreeBSD 15.1 with ZFS, 2 CPUs, a VM on a laptop, task 6m5, tw
 - *The first two terms* are fitted to these three shapes, and give each run whose phases were noted (one of each of the first two, both of the third), without its syncs, within 3 %. The third was a test of the formula: its first version, 15 ms and 0.18 ms with
   a split that was scaled from Linux, said 5.9 to 6.0 s for it, 2 to 8 % too much. Now the split comes from FreeBSD.
 - *Many tiny files* were not measured on FreeBSD. On a Linux VM 3500 empty ones took, scaled, 10 % more without the syncs than the formula says. Next to their syncs that is little.
-- *s* changed by a factor of two between runs on the same disk, with the same calls. Reckon with 0.5 to 1.2 ms for that laptop (the 102 syncs of the third shape took 1.3 and 1.8 ms each, too few to
+- *With an older build* s changed by a factor of two between runs on the same disk, with the same calls. Reckon with 0.5 to 1.2 ms for that laptop (the 102 syncs of the third shape took 1.3 and 1.8 ms each, too few to
   matter there) and **with nothing for another disk**: at
   10 ms a sync, the 289 files take 22 s.
 - Above 149 MB nothing was measured on FreeBSD. On Linux the time per MB stayed the same up to 512 MB, the largest journal of the largest budget (13 s for 120 files).
@@ -268,17 +318,18 @@ What was measured: FreeBSD 15.1 with ZFS, 2 CPUs, a VM on a laptop, task 6m5, tw
 
 **What fits into 15 s**, on that laptop, by the formula:
 
-| Volume | Start |
-| --- | --- |
-| The mix above (0.26 MB of journal for each file) | 15 s are reached at 1000 to 1500 files, 265 to 400 MB. With a margin of two: 500 files, 130 MB |
-| The same, with the key's wait of 10 s | 340 files, 90 MB, without a margin |
-| 3500 empty files, a journal of only 10 MB | 16 to 33 s: **a small journal is no short start** |
-| 13 files of 4 MiB, written 4 KiB at a time: 68 MB, 26,808 frames | 5.5 and 5.8 s, **measured**; the same bytes in large writes take about 1.5 s by the formula |
+| Volume | Start, with I left out | Before, with 7 syncs for each file |
+| --- | --- | --- |
+| The mix above (0.26 MB of journal for each file) | 15 s are reached at about 2400 files, 620 MB, which is above the largest budget. With a margin of two: 1200 files, 310 MB | 1000 to 1500 files, 265 to 400 MB |
+| The same, with the key's wait of 10 s | 800 files, 205 MB, without a margin | 340 files, 90 MB |
+| 13 files of 4 MiB, written 4 KiB at a time: 68 MB, 26,808 frames | 5.5 s | 5.5 and 5.8 s, **measured** |
 
-**Which limit.** 15 s is `READY_S` in the lab's `nfs7-serve.sh`, not a limit of the product. For an operator `nfs_ready_timeout_ms` counts, 120 s by default. On a disk with
-10 ms for a sync, a volume that had 3500 files needs about 250 s, more than that. So use the formula to see whether a start comes near a limit, and **set the limit by a start that was measured on
+The same bytes in large writes take about 1.5 s.
+
+**Which limit.** 15 s is `READY_S` in the lab's `nfs7-serve.sh`, not a limit of the product. For an operator `nfs_ready_timeout_ms` counts, 120 s by default. With an older build,
+on a disk with 10 ms for a sync, a volume that had 3500 files needs about 250 s, more than that. So use the formula to see whether a start comes near a limit, and **set the limit by a start that was measured on
 that host**, with the rule [above](#before-you-set-the-key): twice that, and 10 s more. `TestStartTime` measures one on a scratch dataset
-(its comment says how) and prints the syncs with their time, which give s.
+(its comment says how) and prints the syncs with their time, the one of the index by itself, which gives I.
 
 ## Not done
 
@@ -293,68 +344,3 @@ that host**, with the rule [above](#before-you-set-the-key): twice that, and 10 
 - **Workspaces from before this change stay**, because nothing says what they are. A volume that is
   full of them still needs more quota.
 - The pause is counted in names, not in time: one large file on ZFS can take longer than its share.
-
-## Proposed, not in force: a start without trim syncs less
-
-Task 6m5, point 4. Nothing here is implemented, and no text above or elsewhere changes until it is accepted.
-
-**Why.** The replay that builds the workspace makes 7 syncs for each file: 2 of files (`identity.json`, and the payload while it is
-still empty) and 5 of directories. The bytes of the payloads and the index are not synced. On FreeBSD 15.1 with ZFS these syncs took 2.5 of the 3.0 s in
-which the workspace of 289 files is written, and 2.3 of 3.5 s for 578 files: the largest single part of [a start](#how-long-a-start-takes).
-A prototype, on a Linux VM, made 11 syncs instead of 2034 for 289 files: the workspace took 0.56 s instead of 0.9 s, and 1.1 s instead of
-1.8 s for 578. It is not measured on FreeBSD.
-
-**Why it needs a text.** The spec says both. For it: "Applying or replaying an effect has no durability barrier"
-([Backing store](../Backing-store.md), since S4a, and [Apply engine](../Apply-engine.md#effects-and-applied-progress)), and
-[above](#what-a-volume-opens-from), that the journal alone is what a volume opens from. Against it: `identity.json` is to be created
-"exclusively, sync it, and persist its name before relying on it" (Backing store), "the exclusive, synced write of immutable identity
-files" ([Storage](../Storage-implementation.md#immutable-publication-primitives)), and P11 of the
-[S4 plan](../../design/Storage-core-S4-plan.md), which kept these syncs until S5.
-
-**The text**, for "What a volume opens from":
-
-> The replay with which a start without `Reuse` builds its workspace syncs no object: not its directories, not `identity.json`, not the
-> payload. Nothing relies on them before the workspace is given up: the journal, synced before it was read (J0), has every frame that made
-> them. All else stays: J0, the format markers, the marker of the workspace before anything is in it, `LAST`, and what a
-> command does after the replay. `Export` syncs each object that its image names, **the retired ones too**. A start with `Reuse`, so each one with `trim`, syncs all that it does today, also
-> when it builds a new workspace.
-
-**`Export` must change with it.** The first version of this text said that what `Export` syncs stays, and that was not enough: `Open` asks for the
-descriptor of each retired object, `Export` syncs only those that live, and it is the replay that has synced the others. Without that a
-suspended workspace with a retired object does not open after a power cut. It is refused, never opened with something missing
-(`TestPowerCutAtEachChangeOfASuspend`). Of the product only the controlled runtime suspends, not `nfs-serve`.
-
-Backing store and Storage then say of `identity.json`: "synced, but in the replay of a start without `Reuse`".
-
-**A half-written workspace is never taken for a whole one.** This is decided in three places, and none of them asks what was synced:
-
-| Where the power goes | What the next start finds | Where it is decided |
-| --- | --- | --- |
-| In the replay, or before `LAST` | `STARTING`; any part of the objects | `chooseStart` (`trim.go`): without `REUSE` there is no kept workspace. `openLocalWith` (`lifecycle.go`) then takes a fresh ID, and `Format` refuses a directory that is not empty |
-| After `LAST`, before or after `WORKSPACE` | The same, named by `LAST` | The same. `LAST` is read only to say what may be **removed**, never to open anything |
-| With `trim` | `REUSE` names a whole one, or none | `keepWorkspace` (`trim.go`) writes `REUSE` only for a store with `Reuse`, whose syncs stay, and only once the start can serve |
-
-`TestNoStartTakesAHalfWrittenWorkspace` holds the first two: old workspaces whose files are empty, half, of other bytes or gone, under
-each marker, with and without `LAST` and the key.
-
-**What it costs.**
-
-- *Evidence.* After a power cut soon after a start, files of the workspace can be empty or missing that are there today. Their
-  bytes and the index can be missing today too, so such a workspace was never a copy to count on. After a kill without a power cut nothing changes.
-- *Question 6* sees an object by its directory. One that the replay made can then be missing after a power cut. The journal had it, synced, when the
-  start read it. So a loss needs a power cut, and a journal that lost frames which were synced before, and an index that does not know them
-  either. New files of commands are synced as today.
-- *A failed sync.* Today a disk that refuses these syncs ends the start. Then it would be seen later: by a read, which checks each block, by the
-  background pass, or by the next sync of the journal.
-
-**The crash tests.** They are there, and hold with the code of today. Each also runs with the syncs of the replay left out by the test:
-
-- `TestPowerCutAtEachChangeOfAReplay` (`internal/apply`): the power goes after each change and each sync of a replay, and what was not synced is lost, kept, torn or
-  mixed. A new workspace has everything, and a replay into the one that was cut is refused, unless nothing is left in it.
-- `TestPowerCutAtEachChangeOfASuspend` (`internal/apply`): a workspace that `APPLIED` names opens again. The retired object is the one exception, as said above.
-- `TestPowerCutAtEachChangeOfAStart` (`internal/fsservice`): the same for a whole start and the commands after it. Every acknowledged byte is there, and
-  question 6 sees each file that a command made. It sees those of the replay only with today's syncs: that is the cost above.
-- `TestAStartWithReuseSyncsEachObject` (`internal/fsservice`): the exact syncs of a start with `Reuse`, new, after a refusal and for a redo, with `Trim` and without.
-
-**With the code, not before:** the conditions of these tests for today's syncs of the replay, and the one for the retired object, turn round, and the power cut runs
-of `internal/powercut` are repeated on a VM. `internal/storage/storagecrash` ends processes and not the power, so it says nothing about these syncs.

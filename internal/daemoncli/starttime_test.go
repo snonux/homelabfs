@@ -330,6 +330,13 @@ func tracedStart(t *testing.T, c Config, trace *startTrace) (l *localService) {
 	fc.Workspace = fsservice.Workspace{ID: id, Data: see(w.Data), Journal: see(w.Journal), Progress: see(w.Progress)}
 	l.keepWorkspace(c, l.start, id.String(), &fc)
 	l.old.watch(&fc, id.String())
+	defer func() { syncIndex = storage.SyncIndex }()
+	syncIndex = func(ctx context.Context, data storage.Filesystem) error {
+		info, err := data.Stat(ctx, "index.db")
+		must(err)
+		defer trace.did("index sync", int(info.Size), time.Now())
+		return storage.SyncIndex(ctx, data)
+	}
 	l.service, err = fsservice.New(ctx, fc)
 	must(err)
 	trace.mu.Lock()
@@ -406,7 +413,7 @@ func (s *startTrace) table() string {
 	var wall, cpu float64
 	for _, p := range s.phases {
 		fmt.Fprintf(&b, "%-28s %9.0f %9.0f %11.1f %11.1f %11.1f ", p.Phase, p.WallMS, p.CPUMS, mb(p.Hashed), mb(p.Encoded), mb(p.RecordRead))
-		for _, op := range []string{"open", "create", "read", "write", "truncate", "fsync", "fdatasync", "syncdir", "mkdir", "rename", "unlink", "stat", "opendir"} {
+		for _, op := range []string{"open", "create", "read", "write", "truncate", "fsync", "fdatasync", "index sync", "syncdir", "mkdir", "rename", "unlink", "stat", "opendir"} {
 			if c := p.Ops[op]; c.Calls > 0 {
 				fmt.Fprintf(&b, " %s %d (%.0f)", op, c.Calls, c.MS)
 			}
