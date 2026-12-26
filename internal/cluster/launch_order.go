@@ -45,6 +45,15 @@ func (l *Lifetime) Previous() (Identity, bool) {
 	return l.ordered[len(l.ordered)-2], true
 }
 
+// Earlier returns the ordered identities before this lifetime. Failed
+// starts count. No ordinary start supplies a history.
+func (l *Lifetime) Earlier() []Identity {
+	if len(l.ordered) < 2 {
+		return nil
+	}
+	return slices.Clone(l.ordered[:len(l.ordered)-1])
+}
+
 type orderEntry struct {
 	incarnationManifest
 	Number   int    `json:"number"`

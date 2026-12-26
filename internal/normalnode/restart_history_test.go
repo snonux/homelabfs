@@ -66,3 +66,36 @@ func TestRestartHistoryRejectsCurrentOrUnknown(t *testing.T) {
 		})
 	}
 }
+
+func TestRestartHistoryReports(t *testing.T) {
+	s := restartStreams(restartAuthority())[0]
+	old := record.Launch{Node: s.Origin, Incarnation: id(91)}
+	next := record.Launch{Node: s.Origin, Incarnation: id(92)}
+	d := orderedLocalDisk{order: map[record.Launch]int{old: 1, next: 2}}
+	open := record.OriginOpen{Segment: id(76), MaximumBytes: 2048}
+	first := earlierFrame(t, s, old, 1, open)
+	report := record.LifetimeReport{Authority: record.Hash{1}, Old: old, Successor: next, Attempt: id(74), VerifiedThrough: 1, Last: &first.Ref, Exclusion: record.Hash{2}}
+	check := func(name string, want bool, p record.LifetimeReport, extra ...recovery.Frame) {
+		t.Helper()
+		frames := []recovery.Frame{first, earlierFrame(t, s, next, 2, p)}
+		err := d.checkAuthors(recovery.Scan{Stream: s, Frames: append(frames, extra...)})
+		if (err == nil) != want {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	check("continuation", true, report, earlierFrame(t, s, next, 3, open))
+	check("old again", false, report, earlierFrame(t, s, old, 3, open))
+	wrong := report
+	last := first.Ref
+	last.SHA256[0] ^= 1
+	wrong.Last = &last
+	check("different prior bytes", false, wrong)
+	wrong = report
+	wrong.Old.Incarnation = id(93)
+	check("unknown old", false, wrong)
+	fake := first.Ref
+	fake.Kind = record.NormalChoiceKind
+	wrong = report
+	wrong.Choices = []record.NormalRef{fake}
+	check("invented choice", false, wrong)
+}
