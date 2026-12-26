@@ -249,6 +249,9 @@ that came again, or a new lifetime, ends the dead-man's count of tries (Z5).
     hold open: an open for reading comes back at once while one of them lives, and waits when none does. That
     needs no `ps` and no signal, and a host that swaps cannot turn it into "gone": no word from the small shell in
     5 s counts as "under way". The time that a loop writes each second is only the cheaper sign, looked at first.
+    That loop ends by itself 5 s after the last moment of `timeout -k` (37 s in all): a shell that was killed between
+    the exit status and its hand-over, a full disk that took no
+    byte of it, or an `mv` that failed, would else leave a question "under way" for good.
   - **A `ps` that never ends** keeps its question for as long as it is there, not for 10 minutes: nothing more is
     asked of it, so nothing is signalled and nothing is started on it. That is the safe side, because no signal goes
     out without a proof, a guard that cannot see must not act, and a second `ps` would hang as the first; it is said

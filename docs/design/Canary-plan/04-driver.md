@@ -288,7 +288,7 @@ evidence is then `INCONCLUSIVE`, rightly. A closed run writes nothing more.
 NAME and appends `TIME RUN SHA256  NAME` (D44). A name is taken once. Taken again with the same bytes, nothing is
 written; with other bytes the first stays, the later bytes are kept beside it as `NAME.later-TIME`, and the driver
 says so: a name that the list does not have makes the evidence `INCONCLUSIVE`, so a second taking never lies unseen.
-Taken in this step: `nfs-status.json` (in `watch`), `daemon.log` and `metrics.prom` (in `unwatch`, or in `cleanup`
+Taken in this step: `nfs-status.json` (in `watch`), `daemon.log`, `watchdog.log` and `metrics.prom` (in `unwatch`, or in `cleanup`
 if there was none).
 
 **Not on f3 yet (2026-12-25):** the review of the seam between the driver and the real tools (`REVIEW-tk5-watcher.md`, branch `tk5-review-5`)
@@ -360,7 +360,7 @@ after its own, and changes nothing.
 | 1 | `watcher-stop` | `canary-watch.sh stop --apply` | `PASS no watcher of RUN runs` |
 | 2 | `daemon-stop` | `nfs7-serve.sh stop --pin clear --apply` | status 0, within the 120 s that no heartbeat comes |
 | 3 | `watcher-finish` | `canary-watch.sh finish --apply` | status 0; on a second call its refusal `has its end line` |
-| 4 | `take` | the watcher's files, `metrics.prom`, `daemon.log` | each whole, by the hash the host gave |
+| 4 | `take` | the watcher's files, `metrics.prom`, `daemon.log`, `watchdog.log` | each whole, by the hash the host gave |
 
 Step 4 puts `watcher/minutes.jsonl`, and `ended`, `not-ended`, `watcher.log`, `state`, `swap-warning`, `read-only`
 if they are there, under `watcher/`; the one file `watcher/metrics/*.prom` as `metrics.prom`; the volume's logs as `daemon.log`. What is no plain file on the host is said and left there, and the others come. It

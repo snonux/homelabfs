@@ -453,7 +453,7 @@ def back(p):
 def guards():
     """Only a disposable VM: never the lab's Rocky, a node of the cluster, or a machine of its own."""
     host = os.uname().nodename
-    if re.fullmatch(r'rocky\.lan.*|[fr][0-3](\..*)?', host):
+    if re.fullmatch(r'(rocky|[fr][0-3]|hfs-test[0-9]+)(\..*)?', host):
         refuse('this machine has the name of a lab host: ' + host)
     for path in ('/etc/rancher', '/var/lib/rancher', '/usr/local/bin/k3s'):
         if os.path.lexists(ROOT + path):

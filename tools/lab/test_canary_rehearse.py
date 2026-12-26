@@ -735,6 +735,18 @@ except OSError as e:
         self.assertIn('nothing is forced', p.stderr)
 
 
+class Monitor(unittest.TestCase):
+    def test_a_path_that_is_too_long_for_the_monitor(self):
+        """K1: refused before QEMU begins; one byte less goes on to the next question. Bytes count, not letters."""
+        t = Path(tempfile.mkdtemp(prefix='canary-mon-', dir='/tmp')).resolve()
+        self.addCleanup(shutil.rmtree, t, True)
+        for name, long in (('n' * (107 - len(str(t) + '/.mon')), False), ('n' * (108 - len(str(t) + '/.mon')), True), ('\u00e4' * 45, True)):
+            for end in ('.qcow2', '.args'):
+                (t / (name + end)).write_text('')
+            p = subprocess.run(['bash', str(VM), str(t / name), 'on'], capture_output=True, text=True, env={'PATH': '/usr/bin:/bin'})
+            self.assertEqual((p.returncode, 'over 107 bytes' in p.stderr), (2, long), p.stderr)
+
+
 # The VM has no system that hears the power button, so the test ends it itself. `written` stands for a run's data.
 VM_TEXT = r'''
 do_() { bash "$1" "$2" "$3" >/dev/null; echo "$3 $?"; }

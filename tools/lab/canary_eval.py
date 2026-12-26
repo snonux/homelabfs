@@ -64,6 +64,9 @@ RSS_RISE = 32 * MIB            # the last full hour's mean over the second hour'
 DATASET_LIMIT = 2560 * MIB     # 2.5 GiB of 4
 OPERATIONS = 16384
 LOGICAL = 64 * MIB
+UNREAD_FEW = 3                 # words of the dead-man in a row that it has no reading (D103)
+UNREAD_GAP = 600               # further apart they are not in a row: it speaks at every twelfth look, and a look with a slow ps takes 35 s
+UNREAD = re.compile(r'without a reading|is NOT KNOWN at this moment|dead-man: NO SIG[A-Z0-9]+ was sent')  # nfs7-serve.sh: ps_late, not_known_said, unproved
 MINUTE_GAP = 180               # seconds between two of the watcher's lines
 ROUND_WAIT = 60                # seconds for one round outside a planned failure
 BETWEEN_FAILURES = 900         # seconds of good watching between two
@@ -84,7 +87,7 @@ STEPS = ('check', 'prepare', 'smoke-before', 'restart', 'smoke-after', 'watch', 
          'stop-workload', 'remount', 'final-check', 'cleanup')
 PLANNED = ('F1', 'F2', 'F3')
 STATE_KEYS = ('datasets', 'listeners', 'pf_rules', 'vms')
-MINUTE_KEYS = ('at', 'daemon_pid', 'daemon_started', 'dataset_used_bytes', 'free_bytes', 'guard', 'heartbeat', 'history_operations', 'inactive_bytes',
+MINUTE_KEYS = ('at', 'boot_at', 'daemon_pid', 'daemon_started', 'dataset_used_bytes', 'free_bytes', 'guard', 'heartbeat', 'history_operations', 'inactive_bytes',
                'laundry_bytes', 'rss_bytes', 'serving', 'swap_bytes', 'swap_out_pages', 'swap_total_bytes')
 MINUTE_NUMBERS = tuple(k for k in MINUTE_KEYS if k not in ('at', 'guard', 'heartbeat', 'serving', 'daemon_started'))
 DAEMON_KEYS = ('daemon_pid', 'daemon_started', 'dataset_used_bytes', 'history_operations', 'rss_bytes', 'serving')  # null while no daemon runs
@@ -131,17 +134,18 @@ FILES = (
     ('client/kernel.log', 'CN5', 'the guest\'s kernel log with times and the two marks; "not responding" only in a planned failure; ends with END'),
     ('metrics.prom', 'CN7', 'kept; whole lines, the history\'s series in it'),
     ('daemon.log', 'CN5', 'kept; whole lines'),
+    ('watchdog.log', 'CN5', 'what the dead-man said; at most %d times in a row that it has no reading; empty if it said nothing' % UNREAD_FEW),
 )
 FIXED = ('plan.json', 'plan.sha256', 'nfs-status.json', 'journal', 'clocks.json', 'driver.log', 'taken.list', 'state-before.json', 'state-after.json',
          'smoke/use.json', 'workload/acks.log', 'workload/acks.log.run', 'workload/paced-01.out', 'workload/check-final.out',
-         'watcher/minutes.jsonl', 'client/kernel.log', 'metrics.prom', 'daemon.log')
+         'watcher/minutes.jsonl', 'client/kernel.log', 'metrics.prom', 'daemon.log', 'watchdog.log')
 STAMP = re.compile(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:[.,]\d+)?(?:Z|\+00:?00) ')  # journalctl -k --utc -o short-iso or short-iso-precise
 MARKED = re.compile(STAMP.pattern + r'\S+ (?:kernel|unknown): ' + MARK + r' ')  # journald's name for a line that a program wrote to /dev/kmsg is "unknown" (Rocky 9.9)
 
 
 def taken_names():
     """The files that name neither their run nor their time (review uk5, E9): taken.list ties them to the run."""
-    return ('nfs-status.json', 'state-before.json', 'state-after.json', 'daemon.log', 'metrics.prom') + tuple(
+    return ('nfs-status.json', 'state-before.json', 'state-after.json', 'daemon.log', 'metrics.prom', 'watchdog.log') + tuple(
         'smoke/%s.out' % e['name'] for e in smoke.entries())
 
 
@@ -204,7 +208,7 @@ class Evidence:
 
     def __init__(self, root, sealed=True):
         self.root = Path(root)
-        self._journal = self._excuse = None
+        self._journal = self._excuse = self._stepped = None
         self.notes = []   # what the output says beside the verdicts: how long, how much, what was not judged
         self.sealed = {}  # name -> hash, once SHA256SUMS was read whole
         try:
@@ -310,14 +314,41 @@ class Evidence:
             c.gap(str(e))
             return None, None
 
+    def stepped(self):
+        """[(at, seconds)]: from which line of the watcher on f3's clock was so far from where it
+        was at the first line: `boot_at` moves with each step of the clock, and only then."""
+        if self._stepped is None:
+            self._stepped, first, last = [], None, None
+            try:
+                lines = self.whole_lines('watcher/minutes.jsonl')[0]
+            except Gap:
+                lines = []
+            for line in lines:
+                try:
+                    row = self.json('watcher/minutes.jsonl', line)
+                except Gap:
+                    continue
+                boot = row.get('boot_at')
+                if not whole_number(boot):
+                    continue
+                # D99 detects a step between successive readings, but reports
+                # the offset from the first one for comparison with the journal.
+                if first is None:
+                    first = boot
+                elif abs(boot - last) > CLOCK:
+                    self._stepped.append((str(row.get('at'))[:20], boot - first))
+                last = boot
+        return self._stepped
+
     def excuse(self):
         """(windows, maybe): the times in which the server may be away. A window is a failure's
         own record, at most its limit long, and the clocks' difference wider on both sides.
         Maybe: where a record that cannot be used could have excused (review uk5, E12): its own
         step of the journal, at most its limit long; nothing if the step never began in a
-        journal that can be read; every time if the journal cannot be read."""
+        journal that can be read; every time if the journal cannot be read. If f3's clock was
+        set (D99), its records and its lines are that far from the journal: as much wider."""
         if self._excuse is None:
-            windows, maybe = [], []
+            windows, maybe, off = [], [], max((abs(by) for _, by in self.stepped()), default=0)
             for f in PLANNED:
                 try:
                     began, ended, _ = self.failure(f)
@@ -329,7 +360,7 @@ class Evidence:
                         step = (0, None)
                         maybe.append((float('-inf'), float('inf')))
                     if step and step[0]:
-                        maybe.append((step[0] - CLOCK, min(step[1] or step[0] + EXCUSE[f], step[0] + EXCUSE[f]) + CLOCK))
+                        maybe.append((step[0] - CLOCK - off, min(step[1] or step[0] + EXCUSE[f], step[0] + EXCUSE[f]) + CLOCK + off))
             self._excuse = (windows, maybe)
         return self._excuse
 
@@ -1020,9 +1051,31 @@ def rising(ev, placed, c):
             c.gap('memory rises %s: %d bytes in hour %d, %d in hour %d' % (what, first, full[0] + 1, last, full[-1] + 1))
 
 
+def dead_man(ev, c):
+    """The last guard saw the daemon (D103): without a reading it signals nothing. A clock that went back is no pause."""
+    lines, cut = ev.whole_lines('watchdog.log')
+    if cut:
+        c.gap('watchdog.log is cut')
+    row, most, last = 0, 0, None
+    for line in lines:
+        m = re.match('(%s) ' % ISO, line)
+        if not m:
+            c.gap('watchdog.log: a line without its time')
+        elif UNREAD.search(line):
+            at = seconds(m[1], 'watchdog.log')
+            row = row + 1 if last is not None and at - last <= UNREAD_GAP else 1
+            most, last = max(most, row), at
+    if most > UNREAD_FEW:
+        c.gap('watchdog.log: the dead-man had no reading %d times in a row; at most %d' % (most, UNREAD_FEW))
+
+
 def part_watcher(ev, c):
     """Every whole line is judged first: a broken limit is told also if the file was cut after
     it, has no end line, or the journal is gone (review uk5, E3)."""
+    try:
+        dead_man(ev, c)
+    except Gap as e:
+        c.gap(str(e))
     name = 'watcher/minutes.jsonl'
     lines, cut = ev.whole_lines(name)
     try:
@@ -1039,6 +1092,8 @@ def part_watcher(ev, c):
         except Gap as e:  # the lines after it are still looked at
             c.gap(str(e))
     odd_fields(odd, c)
+    for at, by in ev.stepped():
+        c.gap('watcher at %s: f3\'s clock was set, or f3 began anew: it is %+d s from where it was at the first line' % (at, by))
     not_read(ev, rows, c)
     host_memory(ev, [r for _, r in rows], c)
     ended_by_watcher(ev, c)

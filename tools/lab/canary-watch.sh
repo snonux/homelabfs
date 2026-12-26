@@ -156,9 +156,12 @@ note() { printf '%s %s\n' "$(stamp)" "$*" >>"$W/watcher.log" 2>/dev/null || true
 # The small shell: beside the ps the loop that writes the time, and the ps
 # with the question's fifo open as 3. /bin/date and /bin/sleep by their
 # paths: it is the life of a real process, not a time of the run.
+# The loop ends 5 s after the last moment of `timeout -k`: a shell that is
+# killed before it hands the answer over (the mv) would else leave a
+# question that is under way for good. A ps that lives on holds the fifo.
 # One line, for those who take the PS_ lines out of this file.
 # shellcheck disable=SC2016 # the small shell expands them
-PS_ONE='k=$1 f=$2 s=$3; shift 3; exec </dev/null >/dev/null 2>&1; (while [ -e "$f" ] && [ ! -s "$f.rc" ]; do /bin/date +%s >"$k.beat"; /bin/sleep 1; done) & ([ ! -p "$k.life" ] || exec 3<>"$k.life"; timeout -k 2 "$s" ps "$@" >"$f" 2>/dev/null; echo $? >"$f.new"; mv "$f.new" "$f.rc") & wait $!'
+PS_ONE='k=$1 f=$2 s=$3; shift 3; exec </dev/null >/dev/null 2>&1; (i=$((s + 7)); while [ "$i" -gt 0 ] && [ -e "$f" ] && [ ! -s "$f.rc" ]; do i=$((i - 1)); /bin/date +%s >"$k.beat"; /bin/sleep 1; done) & ([ ! -p "$k.life" ] || exec 3<>"$k.life"; timeout -k 2 "$s" ps "$@" >"$f" 2>/dev/null; echo $? >"$f.new"; mv "$f.new" "$f.rc") & wait $!'
 ps() {
 	if ! ps_dir; then
 		timeout "$PS_SAY_S" ps "$@"
@@ -712,8 +715,12 @@ minute() {
 	pid=null began=null
 	if number "$PID"; then pid=$PID; fi
 	case $BEGAN in '' | *[!A-Za-z0-9\ :]*) ;; *) began="\"$BEGAN\"" ;; esac
-	printf '{"at":"%s","daemon_pid":%s,"daemon_started":%s,"dataset_used_bytes":%s,"free_bytes":%s,"guard":%s,"heartbeat":%s,"history_operations":%s,"inactive_bytes":%s,"laundry_bytes":%s,"rss_bytes":%s,"serving":%s,"swap_bytes":%s,"swap_out_pages":%s,"swap_total_bytes":%s}\n' \
-		"$(stamp)" "$pid" "$began" "$USED" "$FREE" "$GUARD" "$1" "$HISTORY" "$INACTIVE" "$LAUNDRY" "$RSS" "$SERVING" "$SWAP" "$SWAP_OUT" "$SWAP_TOTAL" >>"$MINUTES" 2>/dev/null
+	# The second at which f3 began, by its clock now: FreeBSD moves it with every
+	# step of the clock, so the evaluator sees a step also between two lines (D99).
+	bt=$(sysctl -n kern.boottime 2>/dev/null | sed -n 's/^{ sec = \([0-9]*\),.*/\1/p') || bt=''
+	number "$bt" || bt=null
+	printf '{"at":"%s","boot_at":%s,"daemon_pid":%s,"daemon_started":%s,"dataset_used_bytes":%s,"free_bytes":%s,"guard":%s,"heartbeat":%s,"history_operations":%s,"inactive_bytes":%s,"laundry_bytes":%s,"rss_bytes":%s,"serving":%s,"swap_bytes":%s,"swap_out_pages":%s,"swap_total_bytes":%s}\n' \
+		"$(stamp)" "$bt" "$pid" "$began" "$USED" "$FREE" "$GUARD" "$1" "$HISTORY" "$INACTIVE" "$LAUNDRY" "$RSS" "$SERVING" "$SWAP" "$SWAP_OUT" "$SWAP_TOTAL" >>"$MINUTES" 2>/dev/null
 }
 
 # over T M JUMP: why the time is over, or nothing. The wall clock and the time
@@ -881,6 +888,9 @@ start() {
 	! swap_at "$SWAP_END" || refuse "host: swap $SWAP of $SWAP_TOTAL bytes in use, $SWAP_END% or more: no canary begins on this host now"
 	DM_MISSED=0
 	look_deadman
+	# Neither yes nor missed: ps gave no answer, as for up to a minute after a watcher
+	# that was killed while it waited for one. That says nothing of the dead-man.
+	[ "$DEADMAN" = yes ] || [ "$DM_MISSED" != 0 ] || refuse "no dead-man of $VOL is seen, for ps gave no answer: start again in a minute"
 	[ "$DEADMAN" = yes ] || refuse "no dead-man of $VOL is seen (nfs7-serve.sh start starts it): nobody would read the watcher's heartbeat"
 	# shellcheck disable=SC2174 # the run's directory is there already: only these two are made
 	mkdir -p -m 0700 "$W" "$W/metrics"

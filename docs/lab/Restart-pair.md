@@ -6,7 +6,7 @@
 > the run; after it; if it stops; the way back; what was tried. This summary is not normative; the text below decides.
 
 **Run on a laptop on 2026-12-26:** [r1 FAIL by a fault of the script, r2 PASS](results/20261226-restart-pair-r2/README.md). It is a **local pair, not f3**: no lab host is contacted. The driver refuses a prefix that names `f0` to `f3`, `r0` to `r2`,
-`hfs-test*` or `rocky.lan`, or any jump host. Both scripts refuse a machine of such a name and one that is no VM guest; FreeBSD's also one with `vmm` loaded or with
+`hfs-test*` or `rocky.lan`, or any jump host. Both scripts refuse a machine of such a name (Rocky's also plain `rocky`: give the pair's VM another) and one that is no VM guest; FreeBSD's also one with `vmm` loaded or with
 VMs in `/dev/vmm`, Rocky's a node of a k3s cluster. They end only processes in the run's own jail.
 `nfs_restart_after_kill` is on in the run's own files only, and stays off by default whatever comes out.
 

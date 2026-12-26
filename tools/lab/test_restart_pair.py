@@ -755,8 +755,9 @@ class Guards(unittest.TestCase):
 
     def test_only_a_disposable_vm(self):
         self.assertEqual(self.refused(), (0, ''))
-        self.assertEqual(self.refused(host='rocky')[0], 0, "the pair's own Rocky may have that name")
-        for why, kw in (('lab host', {'host': 'rocky.lan.example'}), ('lab host', {'host': 'r2'}), ('lab host', {'host': 'r2.lan'}), ('lab host', {'host': 'f3.lan'}),
+        for host in ('rocky-pair', 'pair-rocky', 'rockytest'):  # the pair's own Rocky has a name of its own
+            self.assertEqual(self.refused(host=host)[0], 0, host)
+        for why, kw in (('lab host', {'host': 'rocky'}), ('lab host', {'host': 'hfs-test0'}), ('lab host', {'host': 'hfs-test2.lan'}), ('lab host', {'host': 'rocky.lan.example'}), ('lab host', {'host': 'r2'}), ('lab host', {'host': 'r2.lan'}), ('lab host', {'host': 'f3.lan'}),
                         ('no VM', {'virt': 1}), ('node of a cluster', {'there': ('/etc/rancher',)}), ('node of a cluster', {'there': ('/usr/local/bin/k3s',)})):
             with self.subTest(why=why, kw=kw):
                 status, said = self.refused(**kw)

@@ -685,7 +685,7 @@ class Unwatch(Rig):
         steps = [l for l in self.journal() if l.startswith(('intent', 'result'))][-8:]
         self.assertEqual(steps, ['intent watcher-stop', 'result watcher-stop rc=0', 'intent daemon-stop', 'result daemon-stop rc=0',
                                  'intent watcher-finish', 'result watcher-finish rc=0', 'intent take', 'result take rc=0'])
-        self.assertEqual(sorted(self.taken()), ['daemon.log', 'metrics.prom', 'nfs-status.json', 'state-before.json'])
+        self.assertEqual(sorted(self.taken()), ['daemon.log', 'metrics.prom', 'nfs-status.json', 'state-before.json', 'watchdog.log'])
         minutes = (self.e / 'watcher/minutes.jsonl').read_text()
         self.assertEqual(minutes, self.f3(W + '/minutes.jsonl').read_text())
         self.assertEqual(json.loads(minutes.splitlines()[-1]), {'end': '2026-12-25T11:00:00Z', 'minutes': 1, 'run': RUN})
@@ -696,7 +696,7 @@ class Unwatch(Rig):
         self.assertFalse([n for n in names if '.later-' in n or n.endswith('.new')])
         p = self.act('unwatch', '--apply')  # again: every call is good a second time
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertEqual(sorted(self.taken()), ['daemon.log', 'metrics.prom', 'nfs-status.json', 'state-before.json'])
+        self.assertEqual(sorted(self.taken()), ['daemon.log', 'metrics.prom', 'nfs-status.json', 'state-before.json', 'watchdog.log'])
         p = self.kept()
         self.assertRegex(self.log()[-1], '^RESULT KEPT cleanup')  # no RESULT PASS: the evidence says so
 
@@ -717,7 +717,7 @@ class Unwatch(Rig):
         self.assertEqual(self.serving(), (False, False))
         self.assertEqual((self.e / 'watcher/ended').read_text(), '2026-12-25T10:30:00Z memory 600 MiB\n')
         self.assertNotIn('"end"', (self.e / 'watcher/minutes.jsonl').read_text())  # no finish: the file stays cut, and the evidence says so
-        self.assertEqual(sorted(self.taken()), ['daemon.log', 'metrics.prom', 'nfs-status.json', 'state-before.json'])
+        self.assertEqual(sorted(self.taken()), ['daemon.log', 'metrics.prom', 'nfs-status.json', 'state-before.json', 'watchdog.log'])
         self.assertTrue(self.f3(RUNDIR + '/bin/canary-watch.sh').exists())  # kept with the volume
 
     def test_a_file_taken_twice_with_other_bytes(self):
@@ -737,6 +737,26 @@ class Unwatch(Rig):
         p = self.kept()
         self.assertNotIn('TAKEN TWICE', p.stdout)
         self.assertEqual(len(list(self.e.rglob('*.later-*'))), 2)
+
+    def test_the_dead_mans_log_is_taken_and_its_absence_is_an_empty_file(self):
+        self.watched()
+        self.f3(RUNDIR + '/watchdog.log').unlink(missing_ok=True)
+        self.assertEqual(self.act('unwatch', '--apply').returncode, 0)
+        self.assertEqual((self.e / 'watchdog.log').read_text(), '')  # nothing was said: read, not guessed
+
+    def test_the_dead_mans_log_with_a_line(self):
+        self.watched()
+        self.f3(RUNDIR + '/watchdog.log').write_text('2026-12-25T10:30:00Z canary dead-man: x\n')
+        self.assertEqual(self.act('unwatch', '--apply').returncode, 0)
+        self.assertEqual((self.e / 'watchdog.log').read_text(), '2026-12-25T10:30:00Z canary dead-man: x\n')
+
+    def test_a_dead_mans_log_that_is_no_file_is_not_taken(self):
+        self.watched()
+        self.f3(RUNDIR + '/watchdog.log').unlink(missing_ok=True)
+        self.f3(RUNDIR + '/watchdog.log').mkdir()
+        p = self.act('unwatch', '--apply')
+        self.assertEqual((p.returncode != 0, (self.e / 'watchdog.log').exists()), (True, False), p.stdout)
+        self.assertIn('watchdog.log is no plain file on f3', next((self.e / 'unwatch').glob('*-take.txt')).read_text())
 
 
 class Static(unittest.TestCase):

@@ -95,6 +95,10 @@ E1): one that was never there is `INCONCLUSIVE`, although `SHA256SUMS` does not 
 | `client/kernel.log` | CN5 | See below |
 | `driver.log`, `daemon.log`, `metrics.prom` | CN5, CN7 | Kept and summed. The last line of `driver.log` begins with `RESULT PASS` and names the run, and no line names another run; anything else is `INCONCLUSIVE` (review uk5, E8; vk5, W11); `daemon.log` has a line and no crash or dump of the Go program (`INCONCLUSIVE`); `metrics.prom` holds `homelabfs_history_use` of the operations with its number |
 
+**What the dead-man said (`watchdog.log`, CN5; D103).** `nfs7-serve.sh` makes it with its first line, so none on f3 is an empty file here.
+More than 3 words in a row that it has no reading (a `ps` without an answer, `NOT KNOWN`, `NO SIG... was sent`), each at most
+600 s after the one before, are `INCONCLUSIVE`; so are a line without its time and a cut one. A line that a full disk did not take is not seen.
+
 **The guest's kernel log (CN5).** `journalctl -k --utc -o short-iso` (or `short-iso-precise`) from before the step
 `watch` to after `stop-workload`, then a line `END`. A line's time is read as `YYYY-MM-DDTHH:MM:SS`, an optional
 fraction, and `Z`, `+0000` or `+00:00`; any other offset counts as no time. The driver writes two marks into the
@@ -120,7 +124,7 @@ Between two lifetimes nothing counts as skipped, so the time itself is judged: f
 result of `stop-workload` no stretch without the begin of a round, outside the planned failures, is as long as three
 rounds at that pace.
 
-**The watcher's minutes ([CN7](06-watcher.md)).** One JSON line a minute with exactly `at`; of the daemon `daemon_pid`,
+**The watcher's minutes ([CN7](06-watcher.md)).** One JSON line a minute with exactly `at` and `boot_at` (below); of the daemon `daemon_pid`,
 `daemon_started` (its start time as `ps` prints it, a text), `rss_bytes`, `history_operations`, `dataset_used_bytes`,
 `serving`; of f3 itself `swap_bytes`, `swap_total_bytes`, `swap_out_pages` (since the last reading), `free_bytes`,
 `inactive_bytes`, `laundry_bytes`; `heartbeat`; and `guard`: true when the watcher's own readings were there (the
@@ -128,6 +132,12 @@ time since boot, the process behind the PID, the dead-man), `null` when one was 
 failed reading is "not read" and no `FAIL` (review vk5, X5). Whole numbers, but `serving` and `heartbeat` true or false. More
 lines than one a minute are allowed (the watcher writes one whenever its heartbeat changes); the times go on. The last
 line is `{"end": TIME, "minutes": N, "run": RUN}` with the number of lines before it; without it the file is cut.
+
+**f3's clock** (D99; review of 3m5, V1). `boot_at` is `kern.boottime` in seconds since 1970, which FreeBSD moves with every
+step of the clock and only then, so a step shows in the next line, also after the watcher's pause in F3. From one line to
+the next over 5 s is `INCONCLUSIVE`. The planned failures' records then lie at another time than the journal's steps, so
+where a record cannot be used, its step may excuse as many seconds more, both ways: what happened near a failure is
+`INCONCLUSIVE`, far from each it stays `FAIL`.
 
 **Each value is judged by itself** (review uk5, E11); nothing in a line hides another value of it.
 
@@ -180,9 +190,9 @@ Rocky right before); it does not write by itself, so that the ledger stays the w
 ends within about 100 s and a good F2 within about 95 s. The evaluator does not judge when a failure began against
 the rounds: a failure begun at another time shows as a broken limit. F3 has 1,800 s and needs no such rule.
 
-**`taken.list`** (review uk5, E9; a line whose file is not in the evidence is `INCONCLUSIVE`, W11). The smoke outputs, `nfs-status.json`, both states, `daemon.log` and `metrics.prom`
+**`taken.list`** (review uk5, E9; a line whose file is not in the evidence is `INCONCLUSIVE`, W11). The smoke outputs, `nfs-status.json`, both states, `daemon.log`, `watchdog.log` and `metrics.prom`
 name neither their run nor their time. So when the driver takes one of them, it appends a line
-`TIME RUN SHA256  NAME` (the workstation's clock; two spaces before the name, as `sha256sum`): 14 lines, each name
+`TIME RUN SHA256  NAME` (the workstation's clock; two spaces before the name, as `sha256sum`): 15 lines, each name
 once. The file is the one that was taken (its hash), in the plan's run, between the intent of `check` and the result
 of `cleanup`; `state-before.json` inside `check`, `state-after.json` inside `cleanup`. Anything else is
 `INCONCLUSIVE`. The other files name their run themselves or are bound by the plan's hashes.

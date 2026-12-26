@@ -268,7 +268,9 @@ class OldPaths(unittest.TestCase):
     # after a ps that was ended, mv in place of rm; in wait_exit the seconds.
     # 383 since D1 (third review, which read the 373 at 40d02671): 11 new lines, 2 of those changed or gone: ps_take
     # says 2 when the question's file takes no line, and ps then asks without a file.
-    VK5_SERVE = '34d90f30489256e1f38d514af340a985a15754999fdf770652077807c5eb40ad'
+    # 383 still, one of them changed (PS_ONE; no review has read it yet): its loop ends 5 s after the last moment of
+    # `timeout -k`, so that a shell killed before the hand-over leaves no question that is under way for good.
+    VK5_SERVE = 'e04def24b737456e06d24a7f01e193e8a25bea1797b28241ddefcd5632996d0e'
 
     def test_the_code_differs_only_there(self):
         def code(text):

@@ -107,7 +107,7 @@ file in `/etc/NetworkManager/conf.d` with `no-auto-default=*`. Packages need the
 
 ### Off, the snapshot, and back to it
 
-`tools/lab/canary-pair-vm.sh DIR/NAME {on|off|state|save|back}` runs one VM by QEMU, without root. The disk is `NAME.qcow2`; `NAME.args` has the other arguments, one on each
+`tools/lab/canary-pair-vm.sh DIR/NAME {on|off|state|save|back}` runs one VM by QEMU, without root. `on` refuses a `DIR/NAME.mon` over 107 bytes: no socket has a longer path. The disk is `NAME.qcow2`; `NAME.args` has the other arguments, one on each
 line. For FreeBSD, with KVM; Rocky has port 2202, the two UDP ports the other way round, and `,mac=` with the `MAC=` of `nfs7-rocky.sh` in the last line:
 
 ```

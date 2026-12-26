@@ -408,7 +408,7 @@ class Good(Played):
             self.assertEqual(sorted(r), list(ce.MINUTE_KEYS))
             self.assertEqual(r, dict(r, rss_bytes=100 * MIB, swap_bytes=0, history_operations=2500, dataset_used_bytes=1 << 30,
                                      serving=True, heartbeat=True, swap_total_bytes=2 * GIB, swap_out_pages=0, free_bytes=3 * GIB,
-                                     inactive_bytes=GIB, laundry_bytes=0, daemon_pid=PID, daemon_started=BEGAN))
+                                     inactive_bytes=GIB, laundry_bytes=0, boot_at=BOOT, daemon_pid=PID, daemon_started=BEGAN))
         self.assertEqual(self.times('vm-reads'), list(range(0, 601, 60)), 'the host is read once a minute')
 
     def test_the_heartbeat_is_the_serve_tools_file(self):
@@ -1244,6 +1244,7 @@ class Killed(Played):
             # clock stands still. No start before that time is over, and one after it.
             self.assertEqual((again.returncode, (self.w / 'lock').exists()), (2, True), k)
             self.assertIn((self.fake / 'killed/before').read_text().strip(), ('timeout', 'ps'), k)
+            self.assertIn('ps gave no answer: start again in a minute', again.stderr, k)
             self.clock(int((self.fake / 'clock').read_text()) + 2 * PS_S + 1)
             self.rested.append(k)
             again = self.act(*start)
@@ -1491,7 +1492,7 @@ class Driver(Played):
 
     def test_a_reading_of_its_own_that_failed_is_null_in_the_line(self):
         """Review vk5, X5: the time since boot, the process behind the PID and the dead-man have no value in the
-        line. `guard` is true when all three were read and null when one was not: so the evaluator counts the
+        line, but for `boot_at` (D99). `guard` is true when all three were read and null when one was not: so the evaluator counts the
         line as "not read", and a healthy run with one failed reading is no FAIL."""
         for what, sh in (('the time since boot', ': >"$FAKE/boot-fails"'), ('ps', ': >"$FAKE/ps-fails"'), ('the dead-man', '/bin/mv "$V/deadman.pid" "$FAKE/dm"')):
             with self.subTest(what):
@@ -1504,7 +1505,7 @@ class Driver(Played):
                 rows = self.rows()
                 bad = [r for r in rows if not r['heartbeat']]
                 self.assertEqual([(r['guard'], sorted(k for k, v in r.items() if v is None and k != 'guard')) for r in bad][:1],
-                                 [(None, [] if what == 'the dead-man' else ['daemon_started'])], rows)
+                                 [(None, {'the dead-man': [], 'ps': ['daemon_started']}.get(what, ['boot_at', 'daemon_started']))], rows)
                 self.assertEqual([r['guard'] for r in rows if r['heartbeat']], [True] * (len(rows) - len(bad)))
                 self.assertEqual(sorted(rows[0]), sorted(te.ce.MINUTE_KEYS))
                 self.assertEqual((self.fails(), self.ended()), ([], ''))
