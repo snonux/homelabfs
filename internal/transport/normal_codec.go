@@ -34,6 +34,11 @@ func (c NormalCapability) takeover() bool     { return c.Features&16 != 0 }
 // takeoverFeatures is the one value of a takeover session: control and bit 4.
 const takeoverFeatures = 2 | 16
 
+// RestartFeatures identifies a separate control-only endpoint. Its STATUS
+// pair binds a predecessor and a closure hash to a recovery session.
+// No normal carrier or takeover message belongs to this descriptor.
+const RestartFeatures = 2 | 32
+
 // minTakeoverMessage is the smallest message limit that a side of a takeover session may
 // offer: the largest stored answer then fits.
 const minTakeoverMessage = 1 << 20
@@ -184,13 +189,19 @@ func DecodeNormalFrame(b []byte, limit uint32, c NormalCapability) (Frame, error
 // features 7, the transaction kinds too; features 15, the one order too) and that
 // of a takeover session (features 18).
 func validateNormalCapability(c NormalCapability) error {
-	if c.Journal != 3 || c.Protocol != 3 || c.Control != 3 || c.Recovery != 3 || c.Features != 1 && c.Features != 3 && c.Features != 7 && c.Features != 15 && c.Features != takeoverFeatures {
+	if c.Journal != 3 || c.Protocol != 3 || c.Control != 3 || c.Recovery != 3 || c.Features != 1 && c.Features != 3 && c.Features != 7 && c.Features != 15 && c.Features != takeoverFeatures && c.Features != RestartFeatures {
 		return fmt.Errorf("unsupported normal component version/features")
 	}
 	return nil
 }
 
 func validateNormalMessage(f Frame, c NormalCapability) error {
+	if c.Features == RestartFeatures && f.Kind != Hello && f.Kind != HelloOK {
+		if f.Class != Control || f.Kind != Status && f.Kind != StatusReply || len(f.Body) != 32 || f.Correlation != f.Session {
+			return fmt.Errorf("invalid restart control")
+		}
+		return nil
+	}
 	switch f.Kind {
 	case Hello, HelloOK:
 		g, err := DecodeNormalGreeting(f.Body)

@@ -50,8 +50,10 @@ type serveOptions struct {
 	// versionGate checks an existing normal unit at start and each session.
 	versionGate bool
 	// orderLaunches enables local restart ordering from the first launch.
-	// Only daemon tests select it. No flag changes the lifetime store.
+	// restartPort selects the separate recovery listener on ordered launches.
 	orderLaunches bool
+	restartPort   int
+	activations   normalnode.ActivationReader // in-process coordination fixture only
 	// Test substitute for the kernel boot ID on ordered launches only.
 	replicaBoot func() string
 	// etcdWatch is the pause between two rounds of the etcd watch
@@ -104,18 +106,19 @@ type replicationServe struct {
 	port     uint16
 	journal  *vfs.OS
 	// controlDir is set once the journal root is open: a clean stop notes the journals' ends there.
-	controlDir string
-	store      *vfs.OS  // all_origin_checkpoints: the journal root again, or nil
-	inUse      *os.File // holds the journal's directory against a start with trim
-	log        *slog.Logger
-	opts       serveOptions
-	roles      *normalnode.RoleConfig // the role state handed to Start
-	grants     *coord.Client          // all_origin_etcd grant client, or nil
-	reopening  *reopeningGrants       // in its place with all_origin_takeover, or nil
-	admin      *adminService          // all_origin_admin socket, or nil
-	snapshot   *snapshotServe         // all_origin_snapshot_holder, or nil; the node closes it
-	catchUp    *normalnode.CatchUp    // all_origin_retention, or nil; the node closes it
-	watch      *etcdWatch             // all_origin_etcd_watch, or nil
+	controlDir       string
+	store            *vfs.OS  // all_origin_checkpoints: the journal root again, or nil
+	inUse            *os.File // holds the journal's directory against a start with trim
+	log              *slog.Logger
+	opts             serveOptions
+	roles            *normalnode.RoleConfig // the role state handed to Start
+	grants           *coord.Client          // all_origin_etcd grant client, or nil
+	reopening        *reopeningGrants       // in its place with all_origin_takeover, or nil
+	recoveryEndpoint *transport.Endpoint
+	admin            *adminService       // all_origin_admin socket, or nil
+	snapshot         *snapshotServe      // all_origin_snapshot_holder, or nil; the node closes it
+	catchUp          *normalnode.CatchUp // all_origin_retention, or nil; the node closes it
+	watch            *etcdWatch          // all_origin_etcd_watch, or nil
 	// emergency is the read-only registry of all_origin_emergency_control
 	// and boot the decision of all_origin_emergency_boot_gate (nil without
 	// their keys). The registry is opened before the node starts.
@@ -135,6 +138,7 @@ func runReplicationServe(ctx context.Context, args []string, stderr io.Writer) e
 	f.SetOutput(stderr)
 	config := f.String("config", "", "private version 1 JSON configuration file with all_origin, all_origin_cluster and all_origin_port set")
 	versionGate := f.Bool("version-gate", false, "require a compatible existing normal control tree and exact session versions")
+	restartPort := f.Int("ordered-restart-port", 0, "enable ordered replica recovery on a separate port from first launch")
 	restart := f.Bool("restart", false, "run one restart driver pass at start (needs all_origin_readiness; off by default)")
 	if err := f.Parse(args); err != nil {
 		return err
@@ -149,6 +153,7 @@ func runReplicationServe(ctx context.Context, args []string, stderr io.Writer) e
 	opts := defaultServeOptions
 	opts.versionGate = *versionGate
 	opts.restart = *restart
+	opts.restartPort = *restartPort
 	return serveUntil(ctx, c, slog.New(slog.NewJSONHandler(stderr, nil)), opts)
 }
 
@@ -197,6 +202,12 @@ func newReplicationServe(c Config, log *slog.Logger, opts serveOptions) *replica
 func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts serveOptions) (*replicationServe, error) {
 	if !c.AllOrigin || c.AllOriginCluster == "" || c.AllOriginPort < 1 {
 		return nil, fmt.Errorf("replication-serve requires all_origin, all_origin_cluster and all_origin_port (the all-origin wiring is off by default)")
+	}
+	if opts.restartPort != 0 {
+		if err := checkRestartPort(c, opts); err != nil {
+			return nil, err
+		}
+		opts.orderLaunches = true
 	}
 	if opts.restart && !c.AllOriginReadiness {
 		return nil, fmt.Errorf("replication-serve --restart requires all_origin_readiness")
@@ -297,6 +308,11 @@ func (s *replicationServe) replication(c Config) normalnode.ReplicationConfig {
 // startServices starts what runs beside the node, each only with its key. On an
 // error the caller closes the node, and with it the services that started.
 func (s *replicationServe) startServices(ctx context.Context, c Config) (err error) {
+	if s.opts.restartPort != 0 {
+		if err := s.startRestartEndpoint(ctx); err != nil {
+			return err
+		}
+	}
 	s.snapshot, err = startSnapshotServe(ctx, c, s.node, s.journal, s.roles.Journal, s.opts, func(op string, err error) { s.report(op, fsapi.UUID{}, err) })
 	if err != nil {
 		return err
@@ -356,6 +372,9 @@ func openJournalRoot(ctx context.Context, dir string) (*vfs.OS, error) {
 // closeJournal closes the journal root, the etcd watch and the grant client, the
 // resources a start opens around the node.
 func (s *replicationServe) closeJournal(err error) error {
+	if s.recoveryEndpoint != nil {
+		err = errors.Join(err, s.recoveryEndpoint.Close())
+	}
 	err = errors.Join(err, s.watch.close(), s.reopening.Close())
 	if s.grants != nil {
 		err = errors.Join(err, s.grants.Close())
@@ -425,6 +444,9 @@ func (s *replicationServe) run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	wg.Go(func() { s.acceptLoop(ctx) })
+	if s.recoveryEndpoint != nil {
+		wg.Go(func() { s.acceptRestart(ctx) })
+	}
 	wg.Go(func() { s.watch.run(ctx) })
 	wg.Go(func() { s.security.run(ctx, securityLogEvery) })
 	endAsks := s.serveAsks(ctx)
