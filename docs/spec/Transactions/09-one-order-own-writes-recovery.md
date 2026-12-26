@@ -131,7 +131,10 @@ A write of A's *own* has A as its origin O and B as its memory holder M. What th
      and is durable on B's disk, or a successor that serves). That is more than the pin of the launch
      before, never less. The copy's end is the frame at which the copy ended when that launch first
      found that it does not know: what a launch before released is below it, so a checkpoint that
-     covers that frame frees the copy for good, also if the copy has grown since.
+     covers that frame frees the copy for good, also if the copy has grown since. A first look that
+     finds the copy empty notes nothing: a disk that is filled again, or a look before catch-up
+     copied a frame, then pins what the copy has (N1,
+     `TestALaunchThatFoundAsStreamEmptyStillPinsWhatItCopiesLater`).
      The pin asks for B's node and not for B's launch (P5 of the review of slice 3c): another launch
      of that node that takes the old authority again has the same disk, and is such a launch that
      does not know. It has no role under that authority, since the authority names the launch

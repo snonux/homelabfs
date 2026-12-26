@@ -21,8 +21,8 @@ import (
 //     stream, however often it is asked and however the copy grows;
 //   - under the successor keeps the whole copy of the old stream.
 //
-// A launch that found the copy empty at its first look (a lost disk) is asked again once
-// the copy has frames: what it says is logged (N1).
+// A launch that found the copy empty at its first look (a lost disk) pins nothing of that
+// empty copy, and once the copy has frames it pins the whole copy (N1).
 func TestLook3cP5TheOtherLaunchesOfBsNode(t *testing.T) {
 	for _, lostDisk := range []bool{false, true} {
 		w := newReleasedWorld(t, 242)
@@ -57,12 +57,14 @@ func TestLook3cP5TheOtherLaunchesOfBsNode(t *testing.T) {
 		for i, last := range ends {
 			from, why, held := lookPins(t, b, stream, last)
 			switch {
-			case lostDisk && !held:
-				if i == 2 {
-					t.Log("N1: a launch of B's node that found its copy of A's stream empty at its first look pins nothing of what it copies later; the frames of slots that the launch before released are among them")
+			case lostDisk && last == 0:
+				if held {
+					t.Fatalf("look %d: an empty copy is pinned from %d (%s)", i, from, why)
 				}
-			case lostDisk && i >= 2:
-				t.Logf("N1 is cured: with a copy that ends at %d the launch pins from %d (%s)", last, from, why)
+			case lostDisk:
+				if !held || from != 0 || !strings.Contains(why, "does not know what was released") || !strings.Contains(why, "covers frame 250") {
+					t.Fatalf("look %d, the copy ends at %d after an empty first look: the other launch pins %v from %d (%s)", i, last, held, from, why)
+				}
 			case !held || from != 0 || !strings.Contains(why, "does not know what was released") || !strings.Contains(why, "covers frame 100"):
 				t.Fatalf("look %d, the copy ends at %d: the other launch pins %v from %d (%s)", i, last, held, from, why)
 			}
@@ -77,10 +79,7 @@ func TestLook3cP5TheOtherLaunchesOfBsNode(t *testing.T) {
 			t.Fatal("the successor does not begin")
 		}
 		from, why, held := lookPins(t, w.nodes[roleB].r, stream, 100)
-		switch {
-		case lostDisk && !held:
-			t.Log("N1, under the successor too: the end that the launch noted for the empty copy stays, so it pins nothing of the old stream")
-		case !held || from != 0 || !strings.Contains(why, "another authority"):
+		if !held || from != 0 || !strings.Contains(why, "another authority") {
 			t.Fatalf("under the successor the other launch pins %v from %d (%s)", held, from, why)
 		}
 	}
