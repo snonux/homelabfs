@@ -214,6 +214,7 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      checkpoint refuses it by name as a base before 5c. With 3.5 it still replays
      from the first baseline. The checkpoint must cover the first authority
      through its last selection with a sealed ledger and the final result.
+     Two ends for the same own stream are refused, even if one says empty.
      At that cut archive ranges must lie within the listed source cuts and
      pins must name listed streams. With `Archives` nil, only this metadata
      is checked. A non-nil map needs a checkpoint and exactly its listed
