@@ -1,6 +1,7 @@
 package recovery
 
 import (
+	"bytes"
 	"fmt"
 	"slices"
 
@@ -169,6 +170,9 @@ func evidence(g LedgerGrant, o observed) SlotEvidence {
 // observe verifies every report and its frames and collects what they prove.
 // It returns a quarantine reason on any mismatch.
 func observe(l Ledger, s Submission, hash record.Hash) (observed, string) {
+	if len(s.Reports) == 0 {
+		return observed{}, "missing-report"
+	}
 	o := observed{streams: map[record.OriginStream]bool{}, staged: map[record.NormalRef]record.NormalRef{},
 		choices: map[record.NormalRef]record.NormalRef{}, decision: map[record.NormalRef]uint8{}}
 	grants := map[record.NormalRef]bool{}
@@ -201,10 +205,17 @@ func checkReport(l Ledger, s Submission, hash record.Hash, r Report) string {
 	switch {
 	case err != nil || rerr != nil || !ok || ref != r.Ref || rec.Stream != r.Stream:
 		return "report-bytes"
-	case p.Old != l.Old || p.Successor != s.Successor || p.Attempt != s.Attempt || p.Authority != hash || p.Exclusion != s.Exclusion:
+	case p.Old != l.Old || p.Successor != s.Successor || p.Attempt != s.Attempt || rec.Operation != s.Attempt || p.Authority != hash || p.Exclusion != s.Exclusion:
 		return "report-identity"
-	case r.Stream.Origin != l.Old.Node || rec.Creator != s.Successor:
+	case r.Stream.Origin != l.Old.Node || rec.Creator != s.Successor || !inventoryVolume(l.Authority, r.Stream):
 		return "report-stream"
+	}
+	// observe uses the supplied payload to decide which frames to ask
+	// for and which tail to seal. Require it to encode to this very
+	// report, including absent fields and every listed reference.
+	rec.Payload = r.Payload
+	if raw, err := record.EncodeNormal(rec); err != nil || !bytes.Equal(raw, r.Raw) {
+		return "report-bytes"
 	}
 	return ""
 }

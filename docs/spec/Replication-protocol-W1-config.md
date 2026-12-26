@@ -402,7 +402,11 @@ Defaults (fail closed, smallest scope, feature deferred):
     Before INSTALLING the restart machine checks each returned seal
     against A and the discovered history of the lowest volume UUID
     (G-10). Every reported partial tail must be present exactly. The
-    daemon still has no source of durable seal replies.
+    daemon still has no source of durable seal replies. Both directions
+    require the frame operation to name the attempt, as the builders
+    write it. A requires at least one report, even for an empty stream.
+    Each stream must fit the authority and the supplied payload must
+    encode to the exact report bytes before A uses its frame lists.
     The scanner takes the listed streams once each in order. It requires
     immutable, private, complete histories from frame one, without anchors.
     It verifies seals and frame identities, checks repeat reads against
