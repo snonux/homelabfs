@@ -172,15 +172,9 @@ func (e *evidence) read(node record.UUID, only *record.Hash, frames [][]byte) (h
 			}
 			return nil, fmt.Errorf("%w: a frame of another origin in a journal", ErrContradiction)
 		}
-		authority, g, named, err := slotAuthority(d)
+		authority, g, named, err := e.slotOf(d, only)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrContradiction, err)
-		}
-		if named && only != nil && authority != *only {
-			return nil, fmt.Errorf("%w: a copy holds a frame of another authority", ErrContradiction)
-		}
-		if named && e.chains[authority] == nil {
-			return nil, fmt.Errorf("%w: a slot of an authority that was never installed before", ErrContradiction)
+			return nil, err
 		}
 		if named && only == nil {
 			p := part{authority, node}
@@ -200,14 +194,37 @@ func (e *evidence) read(node record.UUID, only *record.Hash, frames [][]byte) (h
 			e.later = append(e.later, d)
 			continue
 		}
-		if g.header.Origin != d.ref.Stream || g.header.OriginLaunch != d.ref.Creator || g.rec.Operation != d.rec.Operation {
-			return nil, fmt.Errorf("%w: a fragment encloses another origin's grant", ErrContradiction)
+		if err := e.fragment(d, g, authority); err != nil {
+			return nil, err
 		}
-		c := e.chains[authority]
-		c.grants[g.ref], e.fragments[d.ref] = g, g.ref
-		c.cover(d.ref)
 	}
 	return held, nil
+}
+
+// slotOf is slotAuthority for a frame of a journal, or of a copy for only: the authority
+// must be one that was installed, and in a copy the one the copy is for.
+func (e *evidence) slotOf(d decoded, only *record.Hash) (authority record.Hash, g grant, named bool, err error) {
+	authority, g, named, err = slotAuthority(d)
+	switch {
+	case err != nil:
+		return authority, g, false, fmt.Errorf("%w: %v", ErrContradiction, err)
+	case named && only != nil && authority != *only:
+		return authority, g, false, fmt.Errorf("%w: a copy holds a frame of another authority", ErrContradiction)
+	case named && e.chains[authority] == nil:
+		return authority, g, false, fmt.Errorf("%w: a slot of an authority that was never installed before", ErrContradiction)
+	}
+	return authority, g, named, nil
+}
+
+// fragment takes the grant g that the fragment d of authority encloses.
+func (e *evidence) fragment(d decoded, g grant, authority record.Hash) error {
+	if g.header.Origin != d.ref.Stream || g.header.OriginLaunch != d.ref.Creator || g.rec.Operation != d.rec.Operation {
+		return fmt.Errorf("%w: a fragment encloses another origin's grant", ErrContradiction)
+	}
+	c := e.chains[authority]
+	c.grants[g.ref], e.fragments[d.ref] = g, g.ref
+	c.cover(d.ref)
+	return nil
 }
 
 // place notes a frame's journal position and reports one that was read before,

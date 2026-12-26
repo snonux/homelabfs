@@ -46,20 +46,36 @@ func (c *lineage) certifiable(in RecoverInput, node record.UUID) bool {
 		slices.ContainsFunc(c.disks, func(d selection.Disk) bool { return d.Node == a.Node })
 }
 
-// certify takes, for every admitted node without a journal and without a copy, the choices
-// that A's certificates name for its ordinary writes. Any other grant of such a node stays
-// without a choice, and the selection waits for it: uncertified names the first.
+// certify takes the choices that A's certificates name for the ordinary writes of every
+// admitted node whose own journal does not have them: a node without a journal and without
+// a copy, and a node whose journal lost a choice that a certificate names (H4 of the review
+// of part 10's text). Such a journal is not whole, so the node counts as one without a
+// disk: what its journal still has is read, and nothing of it is taken for absent. Any
+// other grant of such a node stays without a choice, and the selection waits for it:
+// uncertified names the first. A choice in a journal against its certificate is a
+// contradiction.
 func (c *lineage) certify(in RecoverInput) error {
+	if !in.OthersWrites {
+		return nil
+	}
 	for _, node := range c.authority.Admitted {
-		if c.copied(in, node) || slices.ContainsFunc(in.Journals, func(j Journal) bool { return j.Node == node }) || !c.certifiable(in, node) {
+		if c.copied(in, node) || !c.certifiable(in, node) {
+			continue
+		}
+		own := slices.DeleteFunc(slices.Clone(c.ledger), func(g grant) bool { return g.header.OriginLaunch.Node != node })
+		lost, err := c.lostChoice(own)
+		if err != nil {
+			return err
+		}
+		if !lost && slices.ContainsFunc(in.Journals, func(j Journal) bool { return j.Node == node }) {
 			continue
 		}
 		if c.certified == nil {
 			c.certified = map[record.UUID]bool{}
 		}
 		c.certified[node] = true
-		for _, g := range c.ledger {
-			if g.header.OriginLaunch.Node != node {
+		for _, g := range own {
+			if _, chosen := c.chosen[g.ref]; chosen {
 				continue
 			}
 			if err := c.certifyGrant(g); err != nil {
@@ -68,6 +84,30 @@ func (c *lineage) certify(in RecoverInput) error {
 		}
 	}
 	return nil
+}
+
+// lostChoice reports whether one of the grants, all of one node, has a certificate of A and
+// no choice in the evidence. A choice that is there must be the one its certificate names,
+// with its outcome.
+func (c *lineage) lostChoice(own []grant) (lost bool, err error) {
+	for _, g := range own {
+		certs := c.certificates[g.ref]
+		if len(certs) == 0 || !c.othersWrite(g) {
+			continue
+		}
+		ref, chosen := c.chosen[g.ref]
+		if !chosen {
+			lost = true
+			continue
+		}
+		i := slices.IndexFunc(c.choices, func(x selection.Choice) bool { return x.Ref == ref })
+		for _, x := range certs {
+			if x.selection.Choice != ref || i < 0 || c.choices[i].Commit != (x.selection.Outcome == 1) {
+				return false, fmt.Errorf("%w: the journal of origin %x has another choice for serial %d than A's certificate names", ErrContradiction, g.header.OriginLaunch.Node[:4], g.header.Slot.Serial)
+			}
+		}
+	}
+	return lost, nil
 }
 
 // certifyGrant takes the choice that A's certificate names for g, a grant in A's ledger

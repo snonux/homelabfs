@@ -172,3 +172,33 @@ func TestWhenCertificatesMayStandForAJournal(t *testing.T) {
 		}
 	}
 }
+
+// H4: a grant with a certificate and no choice in the evidence shows a journal that lost a
+// choice. A choice that is there must be the one the certificate names, with its outcome:
+// another one is a contradiction. A grant without a certificate shows nothing.
+func TestAJournalAgainstItsCertificate(t *testing.T) {
+	w := newCertWorld()
+	if lost, err := w.c.lostChoice([]grant{w.g}); lost || err != nil {
+		t.Fatalf("without a certificate: lost %v, %v", lost, err)
+	}
+	w.c.certificates[w.g.ref] = []certificate{w.cert(1)}
+	if lost, err := w.c.lostChoice([]grant{w.g}); !lost || err != nil {
+		t.Fatalf("a certificate and no choice: lost %v, %v", lost, err)
+	}
+	for name, c := range map[string]struct {
+		ref    record.NormalRef
+		commit bool
+		stale  bool
+	}{
+		"the choice that the certificate names": {w.choice, true, false},
+		"another choice":                        {record.NormalRef{Stream: w.choice.Stream, Sequence: 4, Creator: w.o, SHA256: record.Hash{6}}, true, true},
+		"the same frame with another outcome":   {w.choice, false, true},
+	} {
+		w.c.chosen[w.g.ref] = c.ref
+		w.c.choices = []selection.Choice{{Ref: c.ref, Grant: w.g.ref, Commit: c.commit}}
+		lost, err := w.c.lostChoice([]grant{w.g})
+		if lost || c.stale != errors.Is(err, ErrContradiction) || !c.stale && err != nil {
+			t.Fatalf("%s: lost %v, %v", name, lost, err)
+		}
+	}
+}
