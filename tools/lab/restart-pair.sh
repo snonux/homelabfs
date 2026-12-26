@@ -481,7 +481,11 @@ once() {
 	case $LABEL in
 	end | x-*)
 		n=1
-		while [ -e "$file" ]; do n=$((n + 1)) file=$DIR/evidence/$LABEL-$n.txt; done
+		# Two commands: FreeBSD's sh gives "file" the old n if both stand in one.
+		while [ -e "$file" ]; do
+			n=$((n + 1))
+			file=$DIR/evidence/$LABEL-$n.txt
+		done
 		;;
 	esac
 	[ ! -e "$file" ] || refuse "$LABEL ran already: nothing is repeated"

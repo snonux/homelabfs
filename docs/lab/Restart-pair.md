@@ -230,12 +230,12 @@ Only if row 2 does not help: no supervisor is there and none can be started. The
 
 ### The way back, tried once on purpose
 
-A `begin` that stops half way, with the jail and the first claim store there. The port of the second one is taken as soon as the facts were looked at.
-**First terminal**, which waits, holds the port and ends by itself after 5 minutes:
+A `begin` that stops half way, with the jail and the first claim store there. As soon as the run's folder is there, a
+folder takes the place of the second one's PID file, so that it cannot start. **First terminal**, which waits for that and ends by itself:
 
 ```sh
 ssh -F CONFIG -p 2341 root@127.0.0.1 \
-    'until [ -e /var/tmp/hfs-restart-pair-20270101-r90/run ]; do sleep 0.1; done; exec timeout 300 nc -k -l 127.0.0.1 32479'
+    'until [ -e /var/tmp/hfs-restart-pair-20270101-r90/run ]; do sleep 0.1; done; mkdir /var/tmp/hfs-restart-pair-20270101-r90/etcd-b.pid'
 ```
 
 **Second terminal**, while the first one waits:
@@ -251,8 +251,8 @@ ssh -F CONFIG -p 2341 root@127.0.0.1 'jls; mount -p | grep r90; pgrep -fl hfs-la
 ssh -F CONFIG -p 2341 root@127.0.0.1 'zfs destroy -r hfsdata0/hfs-restart-pair-20270101-r90 && rm -r /var/tmp/hfs-restart-pair-20270101-r90'
 ```
 
-The driver ends after some two minutes with `RESULT STOP begin: the claim store is not ready`, "not run" for M5, and exit 1. After the end no jail is listed, no
-`devfs` and no `hfs-lab`; only the dataset is mounted. Rocky was not touched: it has no folder of that run.
+The driver ends within a minute or two; `begin-freebsd.txt` has `RESULT STOP begin: a command failed with ...`, the table has
+"not run" for M5, and exit 1. After the end no jail is listed, no `devfs` and no `hfs-lab`; only the dataset is mounted. Rocky was not touched: it has no folder of that run.
 
 ## What was tried
 
