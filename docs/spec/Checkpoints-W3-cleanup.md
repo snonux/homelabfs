@@ -535,14 +535,14 @@ visible and still be undone.
 | `tmp-*` in a stage or install root | with the stage; also from a directory without `INTENT`, which is no stage yet | those of a stage that stays |
 | `origin-spool-v3/tmp-<32 hex digits>` | always: installs hold the same lock | files of a trim (other names), unknown names |
 
-- **Order:** install root, chunks, tables and `STAGED`, manifest, `INTENT`, with
-  a directory sync after each group. After a crash the rest is a stage that
-  lacks parts, and the next call finishes it.
+- The install root goes first, then `STAGED`, claim chunks and their tables,
+  direct chunks and their tables, manifest and `INTENT`. Each group ends with a
+  directory sync. The baseline still names any remaining claims on a retry.
 - **Kept and reported.** Every file is checked before the first one goes. A
   stage with a damaged file (`STAGING_BLOCKED`), a file no stage writes, or one
   that cannot be checked any more because its table or manifest is missing,
-  stays whole and is listed in `Kept` for the operator. This reads the whole
-  stage once.
+  stays whole and is listed in `Kept` for the operator. The survey reads the
+  whole stage and reads baseline chunks again to find indirect claims.
 - If the pointer, its manifest or its `INTENT` cannot be read, or they name
   different policies, no stage is removed.
 - A stage that is pinned again later is staged from nothing.
