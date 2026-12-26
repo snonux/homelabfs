@@ -183,7 +183,8 @@ func (s RestartSessions) CheckActivation(ctx context.Context, reader ActivationR
 	if err != nil {
 		return err
 	}
-	if p == nil || p.Authority != h {
+	// Do not carry an answer across close, reinstallation or a raised floor.
+	if _, now, current := s.Candidate(); !current || now != h || p == nil || p.Authority != h {
 		return ErrNotReady
 	}
 	return ctx.Err()
