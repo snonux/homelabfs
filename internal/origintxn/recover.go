@@ -35,7 +35,8 @@ var (
 
 // Journal is one node's complete durable origin journal: its streams of every
 // epoch, in stream order. The caller vouches for three things: the frames are
-// synced, none is left out, and the node writes no more under any authority
+// synced, none is left out (ReplayArchive supplies one verified prefix
+// separately), and the node writes no more under any authority
 // they name (Origin.Seal, or a fenced and ended launch). A hole inside is found
 // here; a lost end is not, see RecoverInput.Gone.
 type Journal struct {
