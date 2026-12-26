@@ -38,6 +38,17 @@ func TestSerialHistoryAcrossBoundaries(t *testing.T) {
 	}
 }
 
+func TestSerialHistoryJointBudget(t *testing.T) {
+	w, _ := crashedAt(t, phasePrepared)
+	s := w.submission()
+	h := serialHistory(w)
+	h.Frames = make([]recovery.Frame, 4096)
+	h.Frontiers.Next = 4097
+	if got := h.Reconcile(s); got.Hold != recovery.Waiting || got.Reason != recovery.ReasonUnknownBoundary {
+		t.Fatalf("read a frame before counting the reported fragment: %v %q", got.Hold, got.Reason)
+	}
+}
+
 func TestSerialHistoryNoPartialProof(t *testing.T) {
 	cases := map[string]func(*recovery.SerialHistory){
 		"lost continuity":          func(h *recovery.SerialHistory) { h.Continuous = false },
