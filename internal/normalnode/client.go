@@ -94,6 +94,8 @@ type Client struct {
 	holder       time.Duration // ClientOptions.HolderWait
 	now          func() time.Time
 	forgets      bool // ClientOptions.Retirement
+	barriers     bool
+	syncs        int // run only, one call at a time
 	replies      clientReplies
 
 	ctx    context.Context
@@ -130,6 +132,9 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	if c.Client.ReplyTimeout < 0 {
 		return c, fmt.Errorf("a mutation reply timeout must be nonnegative")
 	}
+	if c.Client.Barriers && (c.Client.Retirement || c.Client.Checkpoints != nil || c.Roles != nil && c.Roles.runs != nil) {
+		return c, fmt.Errorf("client Sync needs a single install without runs, retirement or checkpoints")
+	}
 	if c.Roles == nil || c.Carrier == nil || c.Carrier.Planner != nil || c.Carrier.Observe != nil || c.SnapshotGate || c.Client.ReadTimeout < 0 || c.Client.HolderWait < 0 {
 		return c, fmt.Errorf("the client path needs role state and a carrier without planner and observer, and no snapshot gate")
 	}
@@ -142,6 +147,10 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	k.ctx, k.cancel = context.WithCancel(context.Background())
 	k.halted, k.halt = context.WithCancel(k.ctx)
 	roles := *c.Roles
+	k.barriers, roles.barriers = c.Client.Barriers, c.Client.Barriers
+	if k.barriers {
+		n.repl.auth.AdmitClientBarriers()
+	}
 	roles.boundRoomWait = c.Client.BoundRoomWait
 	roles.isolateRetries = c.Client.IsolateDispatchRetries
 	roles.room = newDiskRoom(c.Client.Space, l)
@@ -307,6 +316,13 @@ func (c *Client) Dispatch(ctx context.Context, r *fsapi.Request, command fsapi.C
 // command is a read.
 func (c *Client) admits(command fsapi.Command) (read bool, err error) {
 	switch command.Operation {
+	case fsapi.Sync:
+		if !c.barriers {
+			return false, fsapi.Unsupported
+		}
+		if err := checkSync(command); err != nil {
+			return false, err
+		}
 	case fsapi.Lookup:
 		if !command.Unreferenced {
 			return false, fmt.Errorf("normalnode: LOOKUP gives no reference here: %w", fsapi.Unsupported)
@@ -351,7 +367,9 @@ func (c *Client) run() {
 				continue
 			}
 			run := c.mutate
-			if finds(call.command.Operation) {
+			if call.command.Operation == fsapi.Sync {
+				run = c.syncCall
+			} else if finds(call.command.Operation) {
 				run = c.mutateNames
 			}
 			result := run(call)

@@ -1,0 +1,82 @@
+package normalnode
+
+import (
+	"context"
+	"reflect"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/replication/origin"
+)
+
+// Neither side retires a barrier yet. Bound the outstanding and retained
+// operations for the entire install, including those that lost an answer.
+const maxClientBarriers = 32
+
+func checkSync(q fsapi.Command) error {
+	if !q.Durability.Valid() || !q.Object.Valid() || q.Object.Home != q.Mount {
+		return fsapi.Invalid
+	}
+	want := fsapi.Command{Operation: fsapi.Sync, Mount: q.Mount, Object: q.Object, Durability: q.Durability}
+	if !reflect.DeepEqual(q, want) {
+		return fsapi.Unsupported
+	}
+	return nil
+}
+
+// Sync shares the mutation queue. Check the named object on A, then ask
+// for a conservative cut covering every origin. No object handle is held.
+func (c *Client) syncCall(call clientCall) fsapi.Result {
+	ctx, cancel := context.WithTimeout(c.ctx, c.timeout)
+	defer cancel()
+	if c.syncs >= maxClientBarriers {
+		return failed(fsapi.Busy)
+	}
+	mode := call.command.Durability
+	call.command.Operation, call.command.Durability = fsapi.Getattr, 0
+	got := c.readUntil(ctx, call)
+	if got.Code != fsapi.OK {
+		return got
+	}
+	if got.Attr == nil || got.Attr.Object != call.command.Object {
+		return failed(fsapi.IO)
+	}
+	if (mode == fsapi.DirectoryDurability) != (got.Attr.Kind == fsapi.Directory) {
+		return failed(fsapi.Invalid)
+	}
+	scope := origin.FileSync
+	if mode == fsapi.DataDurability {
+		scope = origin.DataSync
+	} else if mode == fsapi.DirectoryDurability {
+		scope = origin.DirectorySync
+	}
+	return c.syncBarrier(ctx, scope)
+}
+
+func (c *Client) syncBarrier(ctx context.Context, scope origin.BarrierScope) fsapi.Result {
+	a, _, err := c.repl.clientAuthority()
+	if err != nil {
+		return failed(err)
+	}
+	h, o, err := c.session(a)
+	if err != nil {
+		return failed(err)
+	}
+	id, err := newCorrelation()
+	if err != nil {
+		return failed(err)
+	}
+	ctx, wait := c.replies.add(ctx, id, h)
+	defer c.replies.take(id, wait)
+	if c.current(h) != nil || ctx.Err() != nil {
+		return failed(fsapi.Unavailable)
+	}
+	c.syncs++
+	if _, err := o.SubmitBarrier(sending(ctx), id, scope); err != nil {
+		return failed(err)
+	}
+	st, err := o.WaitBarrier(ctx, id)
+	if err != nil || st.State != origin.BarrierDone {
+		return failed(err)
+	}
+	return fsapi.Result{Code: fsapi.OK}
+}

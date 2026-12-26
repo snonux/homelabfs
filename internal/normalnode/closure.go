@@ -51,6 +51,7 @@ type closure struct {
 	early          earlyDurable
 	clients        bool // the client path: REQUESTs reach the Machine
 	isolateRetries bool
+	syncRoute      *syncRoute // optional, under the stream lock
 	ended          endedSessions
 	hold           slotHold
 	runs           *closureRuns            // the one order of writes and transactions, or nil
@@ -230,6 +231,14 @@ func (s *roleState) sequencer(a record.NormalAuthority, c *closure, baseline rec
 	if c.runs != nil {
 		err = s.machineWithRuns(a, c, config)
 	} else {
+		if s.cfg.barriers {
+			link, ok := c.carrier.(*SessionCarrier)
+			if !ok {
+				return fmt.Errorf("client Sync needs the session carrier")
+			}
+			c.syncRoute = &syncRoute{Network: c.published, link: link}
+			config.Network = c.syncRoute
+		}
 		c.machine, err = sequencer.New(config)
 	}
 	if err != nil {
@@ -316,6 +325,13 @@ func (s *roleState) buildOrigin(a record.NormalAuthority, hash record.Hash, sess
 	s.origin.release()
 	var source *fencedSource
 	cfg := origin.Config{Authority: a, Stream: originStream(a, s.local.Node, s.cfg.Journal), Launch: s.local, Session: session, Peer: s.carrier(), Resume: s.cfg.planner != nil}
+	if s.cfg.barriers && s.local != a.Sequencer {
+		link, ok := cfg.Peer.(*SessionCarrier)
+		if !ok {
+			return fmt.Errorf("client Sync needs the session carrier")
+		}
+		cfg.Peer = syncPeer{link}
+	}
 	if s.cfg.rights != nil { // else Right stays nil, and nobody is asked
 		right, err := s.rights[hash].of(fence.OriginChoice)
 		if err != nil {

@@ -50,8 +50,8 @@ type takeProgress func(from record.Launch, session record.UUID, frame []byte) er
 //     session: there is no transaction service here (r15).
 //   - A message to the local launch is refused: an O = A loopback is not a
 //     transport session and is not carried.
-//   - RequestReply and ReadReply go to Observe; nil drops them. Barriers are not
-//     routed and close the session, and so do CANCEL and CANCEL_REPLY without
+//   - RequestReply and ReadReply go to Observe; nil drops them. Barriers without
+//     ClientOptions.Barriers close the session, as do CANCEL and CANCEL_REPLY without
 //     the client path.
 //   - Binding is the closure ID; the inbox holds at most maxInbox messages,
 //     and a full inbox closes the session the message arrived on.

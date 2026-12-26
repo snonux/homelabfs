@@ -226,6 +226,17 @@ func (m *Machine) CompleteBarrier(ctx context.Context, p BarrierProof) error {
 	return m.announceBarrier(ctx)
 }
 
+// CheckBarrierFrame verifies the outstanding cut before M retains bytes.
+// CompleteBarrier checks again with the durable assertion and M's receipt.
+func (m *Machine) CheckBarrierFrame(operation record.UUID, raw []byte) error {
+	b := m.barrier
+	if b == nil || !b.captured || b.done != nil || b.request.Operation != operation {
+		return reject(fsapi.Stale, "no such captured barrier")
+	}
+	_, err := m.checkBarrierFrame(b, raw)
+	return err
+}
+
 // checkBarrierFrame requires raw to be the captured body as written by O.
 // Re-encoding O's header with the captured body must give the same bytes.
 func (m *Machine) checkBarrierFrame(b *barrier, raw []byte) (record.NormalRef, error) {
