@@ -398,7 +398,11 @@ def wrote(p, facts, errors=False):
         yield '%s: a writer got an error or did not end: %s' % (p.label, p.errors)
     if p.number('errors') != sum(named.values()):
         yield '%s: %s errors, and the lines name %d' % (p.label, p.word('errors'), sum(named.values()))
+    # A client that does not come back holds up a call, or the close if the calls only fill its cache.
+    # "finish" waits for both, so how long they took has to be asked here.
     close = '' if kind_of(p) == 'names' else ', close %.1f s' % p.number('close')
+    if close and p.number('close') > CALL_S:
+        yield '%s: the close took %.1f s' % (p.label, p.number('close'))
     facts.append('%s %d records, slowest %.1f s%s' % (kind_of(p), p.number('done'), slowest(p), close))
 
 
@@ -435,6 +439,9 @@ def waited(writers, start, end, within=CALL_S):
             yield '%s: no call of the writer waited for the end of the gap of %.1f s' % (p.label, end - start)
         elif kind_of(p) in BLOCKED and min(late) > within:
             yield '%s: the call that waited came back only %.1f s after the gap' % (p.label, min(late))
+        for began, took in p.slow:
+            if began >= end and took > within:
+                yield '%s: a call that began after the gap took %.1f s' % (p.label, took)
 
 
 def gap_of(p):

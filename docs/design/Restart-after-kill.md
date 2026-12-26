@@ -299,6 +299,7 @@ until then. The tests here use a client of their own, not a kernel mount.
   refuses UFS and devfs, and `protect -p`, which covers the supervisor and no later child.
 - **Also seen there, 2026-12-26:** in a plain jail `zpool` does not find the pool, so every restart is refused. That is the
   safe side; [what the jail needs](../lab/Restart-pair.md#a-jail-and-its-pool) is not checked before a kill.
-- **Not known:** the reconnection delay on Rocky, and both memory peaks on FreeBSD. M1 to M8 have a
+- **Not known:** the reconnection delay on a real Rocky (in an emulated one it was at most 2.4 s, 12 times), and both memory peaks
+  on FreeBSD. M1 to M8 have a
   [run sheet for a local pair](../lab/Restart-pair.md). [Tried in an emulated pair](../lab/Restart-pair.md#what-was-tried), which is not the proof;
   M7 needs k3s.

@@ -24,6 +24,7 @@ import tempfile
 import threading
 import unittest
 
+import evidence_scrub
 import restart_pair_judge as verdict
 
 HERE = Path(__file__).resolve().parent
@@ -324,6 +325,14 @@ class Passes(unittest.TestCase):
         found = self.planted(self.copy(), t, r'errors 0', 'errors 2\nREAD first_error 99999.0\nERROR EIO 2 from 1 to 2')
         self.assertEqual((found[0], '2 calls got an error' in found[2]), ('PASS', True), found)
 
+    def test_the_scrubbed_evidence_has_the_same_verdict(self):
+        """The run's name, the times and the load are no values that evidence_scrub.py replaces."""
+        to = self.copy()
+        with contextlib.redirect_stdout(io.StringIO()):
+            evidence_scrub.main([str(to)])
+        self.assertEqual(verdict.judge(to), verdict.judge(self.run_.evidence))
+        self.assertIn('READ run ' + RUN, (to / 'm2-001-up.txt').read_text())
+
     def test_the_load_stands_beside_the_numbers(self):
         """Also of a step that failed, and what nobody could read is unknown and no fault."""
         to = self.copy()
@@ -403,6 +412,9 @@ MUTATIONS = (
     ('m2', 'look', 0, r'^READ at \S+', 'READ at 5', 'did not begin after the turn before'),
     ('m2', 'umount', 0, r'^READ at \S+', 'READ at 5', 'did not begin after the turn before'),
     ('m2', 'finish', 0, r'^SLOW 0 (\S+) \S+', r'SLOW 0 \1 90.0', 'came back only 87.2 s after the gap'),
+    ('m2', 'finish', 0, r'^RESULT', 'SLOW 77 99999.0 61.0 ok\nRESULT', 'began after the gap took 61.0 s'),
+    ('m2', 'finish', 1, r'^READ close \S+', 'READ close 61.0', 'the close took 61.0 s'),
+    ('m6', 'finish', 3, r'^READ close \S+', 'READ close 61.0', 'the close took 61.0 s'),
     ('m2', 'verify', 0, r'holes 0', 'holes 2', 'no line for 2 records'),
     ('m2', 'verify', 0, r'errors 0', 'errors 2', 'has other errors'),
     ('m3', 'hup', 0, r'^KILLED none', 'KILLED {}', 'killed.json is not'),
