@@ -99,6 +99,21 @@ func TestIntentDropsNoField(t *testing.T) {
 	}
 }
 
+// A CREATE that brings its times (the NFS front end's verifier) has no form in an intent of O:
+// refused, so that no file is made without them.
+func TestIntentRefusesACreateWithTimes(t *testing.T) {
+	for _, set := range []func(*fsapi.Attributes){
+		func(a *fsapi.Attributes) { a.Atime = &fsapi.Timestamp{Seconds: 1} },
+		func(a *fsapi.Attributes) { a.Mtime = &fsapi.Timestamp{Seconds: 1} },
+	} {
+		c := intentCommands()["create"]
+		set(&c.Attributes)
+		if _, err := intentOf(c, fsapi.ObjectID{}, nil); err == nil {
+			t.Error("the times are dropped in silence")
+		}
+	}
+}
+
 // perturb changes the first settable scalar in v.
 func perturb(v reflect.Value) bool {
 	switch v.Kind() {
