@@ -303,6 +303,9 @@ func TestReviewDamageInOneReadingOnly(t *testing.T) {
 				served, met := 0, 0
 				for n := int64(1); n <= mostOpenings; n++ {
 					src, err := x.turn(damages[i], n, n)
+					if src.opened.Load() < n {
+						break // no start opens it so often
+					}
 					t.Logf("damage %d only at opening %d: %d reads of it, %v", i, n, src.hits.Load(), shortError(err))
 					if src.hits.Load() == 0 {
 						continue // J0 opens it and reads nothing

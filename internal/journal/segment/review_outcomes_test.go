@@ -261,28 +261,34 @@ func prefixOutcome(c *reviewStream, s Stream) string {
 
 const reviewCases = 6000
 
+func wholeStream(t *testing.T, s Stream) *reviewStream {
+	t.Helper()
+	sim := simulator(t, vfs.Config{}, s)
+	w := mustWriter(t, sim, s, testOptions(s))
+	for range 9 {
+		mustAppend(t, w, s)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	names, err := discover(context.Background(), sim, s.Directory(), Limits{})
+	if err != nil || len(names) < 3 {
+		t.Fatal(names, err)
+	}
+	whole := &reviewStream{}
+	for _, n := range names {
+		whole.names, whole.raws = append(whole.names, n.base), append(whole.raws, fileBytes(t, sim, s.Directory()+"/"+n.base))
+	}
+	return whole
+}
+
 func TestReviewRandomDamagesAsBefore(t *testing.T) {
 	repair := func(context.Context, Tail) error { return nil }
 	var said strings.Builder
 	good, bad := 0, 0
 	for _, kind := range []uint8{1, 2} {
 		s := testStream(kind)
-		sim := simulator(t, vfs.Config{}, s)
-		w := mustWriter(t, sim, s, testOptions(s))
-		for range 9 {
-			mustAppend(t, w, s)
-		}
-		if err := w.Close(); err != nil {
-			t.Fatal(err)
-		}
-		names, err := discover(context.Background(), sim, s.Directory(), Limits{})
-		if err != nil || len(names) < 3 {
-			t.Fatal(names, err)
-		}
-		whole := &reviewStream{}
-		for _, n := range names {
-			whole.names, whole.raws = append(whole.names, n.base), append(whole.raws, fileBytes(t, sim, s.Directory()+"/"+n.base))
-		}
+		whole := wholeStream(t, s)
 		for i := range reviewCases / 2 {
 			g := rand.New(rand.NewPCG(uint64(i), uint64(kind)))
 			c := whole.clone()

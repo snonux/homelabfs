@@ -44,6 +44,20 @@ func (c *cutter) change(ctx context.Context, what string, do func(context.Contex
 	return err
 }
 
+// use puts it between the daemon and its disk.
+func (c *cutter) use(t *testing.T) {
+	t.Cleanup(func() {
+		oldSpaceFS = func(f oldspace.FS) oldspace.FS { return f }
+		roomLimit = context.WithDeadline
+	})
+	oldSpaceFS = func(f oldspace.FS) oldspace.FS { return cutDisk{f, c} }
+	roomLimit = func(ctx context.Context, _ time.Time) (context.Context, context.CancelFunc) {
+		limited, cancel := context.WithCancel(ctx)
+		c.over = cancel
+		return limited, cancel
+	}
+}
+
 type cutPlace struct {
 	vfs.Place
 	c *cutter
@@ -116,16 +130,7 @@ func TestReviewTheSentenceOfACutAgainstTheDisk(t *testing.T) {
 	copyDir(dir, aside)
 	noRoomFor(t, 1<<30, freedWait)
 	cut := &cutter{}
-	oldSpaceFS = func(f oldspace.FS) oldspace.FS { return cutDisk{f, cut} }
-	roomLimit = func(ctx context.Context, _ time.Time) (context.Context, context.CancelFunc) {
-		limited, cancel := context.WithCancel(ctx)
-		cut.over = cancel
-		return limited, cancel
-	}
-	defer func() {
-		oldSpaceFS = func(f oldspace.FS) oldspace.FS { return f }
-		roomLimit = context.WithDeadline
-	}()
+	cut.use(t)
 	seen := map[string]int{}
 	for _, after := range []bool{false, true} {
 		for n := 1; ; n++ {
@@ -144,7 +149,7 @@ func TestReviewTheSentenceOfACutAgainstTheDisk(t *testing.T) {
 			}
 			says, state := strings.Contains(err.Error(), "The time ended a removal"), cutState(t, c, older)
 			seen[state]++
-			beginning := n <= 2 && !(after && n == 2) // the rename, or before its sync has ended: not durable yet
+			beginning := n == 1 || n == 2 && !after // the rename, or before its sync has ended: not durable yet
 			switch {
 			case state == "whole" && says, state == "begun" && !says && !beginning:
 				t.Errorf("cut at change %d (%s, after it: %v): the disk says %s, the sentence is there: %v", n, cut.did, after, state, says)
