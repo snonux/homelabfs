@@ -211,7 +211,7 @@ class NamesAndFill(Local):
             return self.run_gate('fill', '--kind', kind)
 
     def test_exhausted_budgets(self):
-        for kind, limit in (('objects', 2867), ('payload', 64), ('journal', 52)):
+        for kind, limit in (('objects', 3584), ('payload', 64), ('journal', 52)):
             with self.subTest(kind=kind):
                 shutil.rmtree(self.vol)
                 self.vol.mkdir()

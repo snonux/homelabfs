@@ -54,7 +54,8 @@ replaced this task's `drop` helper. main's split versions of
 unchanged: this task never edited them, so no assertion moved.
 
 **EXCLUSIVE CREATE.** The 8-byte verifier goes into the new file's atime and
-mtime seconds (as knfsd does), by a Setattr in the same call. Then a
+mtime seconds (as knfsd does), by a Setattr in the same call. (**Since task 8m5 by the Create itself**, in
+its one journal frame: a kill between the two left a file that its own client could not get.) Then a
 **FileDurability Sync of the new file** commits the verifier (file metadata;
 fsapi's DirectoryDurability covers only namespace changes, so the verifier
 rests on the fsapi contract, not on the current service flushing

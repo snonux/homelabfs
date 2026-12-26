@@ -132,11 +132,15 @@ type Command struct {
 	Limit             int
 	After             string
 	DirectoryRevision uint64
-	Attributes        Attributes
-	TruncateTimes     TruncateTimes
-	Durability        DurabilityRequest
-	Lock              Lock
-	Required          Position
+	// Attributes is for Setattr. An exclusive Create takes Atime and Mtime of it:
+	// the new file has them from its first moment, in the same record, so no
+	// crash leaves the file without them (the NFS front end's verifier). There
+	// every other field is Invalid, and with Mkdir and SymlinkOp all are.
+	Attributes    Attributes
+	TruncateTimes TruncateTimes
+	Durability    DurabilityRequest
+	Lock          Lock
+	Required      Position
 }
 
 // DirEntry owns a byte-preserving logical name and exact name revision.
@@ -160,6 +164,24 @@ type Capacity struct {
 // A result error after admission does not imply mutation rollback.
 type Filesystem interface {
 	Dispatch(context.Context, *Request, Command) error
+}
+
+// ValidateCreation refuses Attributes that the command that makes a name cannot
+// carry; nothing the caller asked for is dropped in silence.
+func (c Command) ValidateCreation() error {
+	if c.Operation != Create && c.Operation != Mkdir && c.Operation != SymlinkOp {
+		return nil
+	}
+	a := c.Attributes
+	for _, t := range []*Timestamp{a.Atime, a.Mtime} {
+		if t != nil && (c.Operation != Create || !c.Flags.Exclusive || !t.Valid()) {
+			return Invalid
+		}
+	}
+	if a.Atime, a.Mtime = nil, nil; a != (Attributes{}) {
+		return Invalid
+	}
+	return nil
 }
 
 // Clone returns an independent snapshot of every mutable argument.

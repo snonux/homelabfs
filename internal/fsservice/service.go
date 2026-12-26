@@ -180,6 +180,9 @@ func (s *Service) Dispatch(ctx context.Context, r *fsapi.Request, c fsapi.Comman
 	if c.Unpinned && (!onlyReads(c) || s.config.RequireControlledViews) {
 		return fsapi.Invalid
 	}
+	if err := c.ValidateCreation(); err != nil {
+		return err
+	}
 	if err := r.Validate(); err != nil {
 		return err
 	}

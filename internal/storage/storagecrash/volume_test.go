@@ -322,6 +322,19 @@ func (n *node) openFile(name string) (fsapi.OpenHandle, error) {
 	return o.Handle, err
 }
 
+// bornWhole requires the initial atime that the file's CREATE brought: the file
+// and its times are one frame.
+func (n *node) bornWhole(name string) error {
+	l, err := n.must(fsapi.Command{Operation: fsapi.Lookup, Parent: n.c.Storage.Root, Name: name})
+	if err != nil {
+		return err
+	}
+	if _, err = n.must(fsapi.Command{Operation: fsapi.Forget, Object: l.Attr.Object, Count: 1}); err == nil && l.Attr.Atime != bornAt {
+		err = fmt.Errorf("%s is there without the times of its CREATE: %+v", name, l.Attr.Atime)
+	}
+	return err
+}
+
 // snapshot reads every name of the root and every byte of each file.
 func (n *node) snapshot() (map[string][]byte, error) {
 	root := n.c.Storage.Root
@@ -345,6 +358,9 @@ func (n *node) snapshot() (map[string][]byte, error) {
 	for _, name := range names {
 		h, err := n.openFile(name)
 		if err != nil {
+			return nil, err
+		}
+		if err = n.bornWhole(name); err != nil {
 			return nil, err
 		}
 		data := []byte{}

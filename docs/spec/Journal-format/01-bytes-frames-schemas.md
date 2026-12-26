@@ -331,7 +331,8 @@ the Intent.selected_metadata subset whose ObjectID home equals header volume;
 no omitted, extra or altered after-image is allowed. The full global selection
 is retained in each immutable Binding/Intent, even on an anchor-only participant.
 Creation has the selected new object revision 1, exact initial owner/mode/times
-and required empty size/link/type state. SETATTR carries every masked requested
+and required empty size/link/type state. Its times are what the origin selected: its clock, or for an
+exclusive CREATE the atime and mtime of the request (an NFSv3 verifier); a reader takes them as they are. SETATTR carries every masked requested
 value below; its metadata must agree with those inputs and the recorded shared
 Unix policy, including induced ctime/special-bit changes. Unmasked fields remain
 at their expected old values except those explicit induced effects. It is an

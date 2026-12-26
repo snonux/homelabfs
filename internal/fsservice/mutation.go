@@ -177,6 +177,9 @@ func prepareMutation(ctx context.Context, cred fsapi.Cred, c fsapi.Command, p *p
 	var err error
 	switch c.Operation {
 	case fsapi.Create, fsapi.Mkdir, fsapi.SymlinkOp:
+		if err = c.ValidateCreation(); err != nil {
+			return preparedMutation{}, err
+		}
 		if err = validName(c.Name); err != nil {
 			return preparedMutation{}, err
 		}
@@ -210,6 +213,12 @@ func prepareMutation(ctx context.Context, cred fsapi.Cred, c fsapi.Command, p *p
 			return preparedMutation{}, err
 		}
 		o := storage.Object{Descriptor: storage.Descriptor{Object: id, Kind: fsapi.Regular, Creation: op}, Attr: fsapi.Attr{Object: id, Kind: fsapi.Regular, UID: cred.UID, GID: par.Attr.GID, Mode: c.Mode & ^c.Umask, Nlink: 1, Atime: p.now, Mtime: p.now, Ctime: p.now}}
+		if t := c.Attributes.Atime; t != nil {
+			o.Attr.Atime = *t
+		}
+		if t := c.Attributes.Mtime; t != nil {
+			o.Attr.Mtime = *t
+		}
 		kind = 1
 		args = record.Create{Parent: c.Parent, Name: c.Name, Object: id, Exclusive: c.Flags.Exclusive, RequestedMode: c.Mode, Umask: c.Umask}
 		if c.Operation == fsapi.Mkdir {

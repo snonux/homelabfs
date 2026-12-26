@@ -172,7 +172,7 @@ form of CREATE, MKDIR and REMOVE across a real kill; the other rows follow from 
 | Call | The second time | What a program sees |
 |---|---|---|
 | WRITE | The same bytes again | Nothing |
-| CREATE EXCLUSIVE, which Linux sends for `O_EXCL` | The same file: its verifier is durable. Another verifier gets "exists" | Nothing: `O_EXCL` stays exact, also for lock files |
+| CREATE EXCLUSIVE, which Linux sends for `O_EXCL` | The same file: its verifier came with it, in one journal frame, so no kill leaves the file without it (`TestExclusiveCreateKilledAtEveryStep`). A file that a server before task 8m5 left so gets "exists", as before. Another verifier gets "exists" | Nothing: `O_EXCL` stays exact, also for lock files |
 | CREATE UNCHECKED, for `O_CREAT` without `O_EXCL` | The same file | Nothing: Linux v5.14 (mainline source) never empties a file with this call |
 | SETATTR with size 0, which it sends for `O_TRUNC` on an existing file | Emptied again | What **another** process of the guest wrote to it between the two is lost. The program itself has not written yet: its `open` has not returned |
 | CREATE GUARDED | "exists" | Linux sends it only to a server without EXCLUSIVE, so not here |

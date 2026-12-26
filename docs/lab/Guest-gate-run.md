@@ -272,7 +272,7 @@ The orchestrator runs it on a Linux client (7.3, soft mounts). The last run, the
 2026-12-23 with the daemon of `772ac14a`, the commit of the fill, and the tools of
 `5d9b9bce`: 22 steps PASS, no FAIL, SKIP `G7-podman-selinux`, `G8-clean` and `G8-killed`.
 The third, with tools and daemon of `772ac14a`, gave the same. G4 ended after 2,867 files, 64 files and 52
-rounds, as computed (Guest-gate, "where a full volume stops"). So did the second, with
+rounds, as computed for that daemon; since task 8m5 it is 3,584 files (Guest-gate, "where a full volume stops"). So did the second, with
 `4ae17540`. `TestRealNFSMount`, which
 stands in for the two G8 cases, passed on `772ac14a` too, so with the umount command of
 kc5. The first run, with the
