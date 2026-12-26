@@ -1,0 +1,96 @@
+READ run old-pair-20261226-r3
+READ dataset hfsdata0/hfs-old-pair-20261226-r3
+READ step_began 1798271688
+READ boot 1798271523
+READ old_pid 2863
+READ free_before 112952832
+READ used_before 155482624
+READ held_by_snapshots_before 0
+BEFORE UUID-3 marker WORKSPACE progress yes files 581 bytes 74685569
+READ last_BEFORE UUID-3
+READ signal_supervisor HUP
+CPU 1798271688 pid 2863 age 20 time 0:02.59 ticks 1193 0 1814 146 38579 free 112952832
+CPU 1798271689 pid 3570 age 1 time 0:00.14 ticks 1211 0 1820 146 38587 free 112952832
+CPU 1798271690 pid 3570 age 2 time 0:00.88 ticks 1291 0 1840 147 38726 free 99801600
+CPU 1798271691 pid 3570 age 3 time 0:01.17 ticks 1319 0 1876 148 38925 free 59084800
+CPU 1798271692 pid 3570 age 4 time 0:01.34 ticks 1339 0 1919 149 39101 free 39832576
+CPU 1798271693 pid 3570 age 5 time 0:01.95 ticks 1409 0 1950 150 39267 free 33720832
+READ asked 1798271688
+READ launched 1798271689
+READ served 1798271693
+READ daemon_served pid 3570 age 5 time 0:02.03
+READ free_served 33591808
+READ used_served 234843648
+READ held_by_snapshots_served 0
+READ supervisor 1561
+READ pid 3570
+READ looked 1798271693
+CPU 1798271694 pid 3570 age 6 time 0:02.09 ticks 1419 0 1965 151 39635 free 107712512
+CPU 1798271695 pid 3570 age 7 time 0:02.09 ticks 1420 0 1966 151 39891 free 107712512
+CPU 1798271696 pid 3570 age 8 time 0:02.09 ticks 1421 0 1966 151 40146 free 107712512
+CPU 1798271697 pid 3570 age 9 time 0:02.09 ticks 1423 0 1966 151 40400 free 107712512
+CPU 1798271698 pid 3570 age 10 time 0:02.09 ticks 1424 0 1968 152 40654 free 112950784
+CPU 1798271699 pid 3570 age 11 time 0:02.09 ticks 1426 0 1968 152 40908 free 112950784
+CPU 1798271700 pid 3570 age 12 time 0:02.09 ticks 1427 0 1971 152 41162 free 112950784
+CPU 1798271701 pid 3570 age 13 time 0:02.09 ticks 1427 0 1974 152 41415 free 112950784
+CPU 1798271702 pid 3570 age 14 time 0:02.09 ticks 1428 0 1975 152 41669 free 112950784
+CPU 1798271703 pid 3570 age 15 time 0:02.10 ticks 1429 0 1977 152 41924 free 112950784
+CPU 1798271704 pid 3570 age 16 time 0:02.10 ticks 1430 0 1978 152 42178 free 112950784
+CPU 1798271705 pid 3570 age 17 time 0:02.10 ticks 1431 0 1978 152 42433 free 112950784
+CPU 1798271706 pid 3570 age 18 time 0:02.10 ticks 1433 0 1980 152 42687 free 112950784
+READ settle_seconds_settled 13
+READ free_settled 112950784
+READ used_settled 155484672
+READ held_by_snapshots_settled 0
+STATUS {"enabled":true,"listen":"ADDR-1:32049","client":"ADDR-2","max_connections":4,"logical_bytes":134217728,"epoch":1,"serving":true,"domain_closed":false,"open_connections":0,"accepted_connections":0,"refused_connections":2,"limited_connections":0,"calls":0,"jukebox_replies":0,"dropped_replies":0,"leaked_references":0,"root_file_id":2964785704896544807,"binary_sha256":"b2262e79c98b372832a0596aed4d180a265e05e374e7b2efd4e9fc3568a054b7","csi":{"operation_ms":0},"used_bytes":71968335,"disk_bytes":159628800,"history_disk_bytes":75688448,"disk_age_seconds":13,"reserve_bytes":113997105,"old_workspaces_removed":1,"old_workspaces_kept":0,"host":{"boot_id":"UUID-12","daemon_uptime_seconds":17,"daemon_memory_bytes":339036504,"daemon_memory_peak_bytes":360579072,"fs_total_bytes":268435456,"fs_free_bytes":112950784,"fs_age_seconds":3}}
+AFTER UUID-4 marker WORKSPACE progress yes files 581 bytes 74685569
+READ last_AFTER UUID-4
+STATE {"supervisor":"ending","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":2863,"reason":"restart"}
+STATE {"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13"}
+STATE {"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":3570}
+STATE {"supervisor":"serving","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":3570}
+LOG {"time":"2026-12-26T07:54:48.938474745Z","level":"INFO","msg":"restarting the daemon"}
+LOG {"time":"2026-12-26T07:54:48.938545663Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+LOG {"time":"2026-12-26T07:54:48.940822205Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+LOG 2026/12/26 07:54:53 fsservice: start: disk reserve 113997105 bytes, 33720832 are free, 0 are left to grow
+LOG {"time":"2026-12-26T07:54:53.062285631Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-13","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"clean","guest_vm":""}
+LOG {"time":"2026-12-26T07:54:53.062884659Z","level":"INFO","msg":"the daemon serves the export under supervision","pid":3570}
+LOG {"time":"2026-12-26T07:54:53.075444949Z","level":"INFO","msg":"CSI stage readopted; the export serves","volume":"UUID-13","view":"canary","stage":1,"epoch":1}
+LOG 2026/12/26 07:54:53 INFO removed a workspace of an earlier start volume=UUID-13 workspace=UUID-3 marker=STOPPED files=580 bytes=74685404
+DISK 1798271688
+DISK 1798271689
+DISK hfsdata0	7287328768	13650636800	0	473	0	13026966	-	235908	-	75516	-	439	-	260983	-	-	-
+DISK 1798271690
+DISK hfsdata0	7327369728	13610595840	0	3010	0	74752113	-	184740	-	60118	-	418	-	157226	-	48114	-
+DISK 1798271691
+DISK hfsdata0	7350648832	13587316736	0	9655	4094	189094098	98304	105152	98304	41805	384	406	-	66349	-	58704	-
+DISK 1798271692
+DISK hfsdata0	7357618176	13580347392	0	7849	0	122982404	-	87133	-	36892	-	329	-	53653	-	45035	-
+DISK 1798271693
+DISK hfsdata0	7312128512	13625837056	0	909	0	6493038	-	263354	-	77981	-	390	-	197048	-	-	-
+DISK 1798271694
+DISK hfsdata0	7312128512	13625837056	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798271695
+DISK hfsdata0	7312128512	13625837056	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798271696
+DISK hfsdata0	7312128512	13625837056	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798271697
+DISK hfsdata0	7312128512	13625837056	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798271698
+DISK hfsdata0	7300194304	13637771264	0	98	0	590065	-	141001	-	50020	-	192	-	92364	-	-	-
+DISK 1798271699
+DISK hfsdata0	7300194304	13637771264	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798271700
+DISK hfsdata0	7300194304	13637771264	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798271701
+DISK hfsdata0	7300194304	13637771264	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798271702
+DISK hfsdata0	7300194304	13637771264	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798271703
+DISK hfsdata0	7281682432	13656283136	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798271704
+DISK hfsdata0	7281682432	13656283136	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798271705
+DISK hfsdata0	7281682432	13656283136	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+READ step_ended 1798271706
+RESULT OK clean-3
