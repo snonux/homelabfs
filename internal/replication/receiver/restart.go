@@ -27,6 +27,13 @@ func RestartCopies(ctx context.Context, b segment.Backend, a record.NormalAuthor
 			return nil, nil, err
 		}
 	}
+	if st, err := b.Stat(ctx, replicaRoot); errors.Is(err, fs.ErrNotExist) {
+		return nil, segment.ReadOnly(replicaBackend{b}), ctx.Err()
+	} else if err != nil {
+		return nil, nil, err
+	} else if st.Mode != fs.ModeDir|0700 || st.UID != uint32(os.Geteuid()) {
+		return nil, nil, errors.New("receiver: expected a private copy tree")
+	}
 	tree := copyTree{disk: b, authority: a, self: self, left: 512}
 	if err := tree.walk(ctx, nil); err != nil {
 		return nil, nil, err
@@ -48,9 +55,6 @@ func (t *copyTree) walk(ctx context.Context, parts []string) (retErr error) {
 	}
 	name := strings.Join(append([]string{replicaRoot}, parts...), "/")
 	d, err := t.disk.OpenDir(ctx, name)
-	if len(parts) == 0 && errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
 	if err != nil {
 		return err
 	}
@@ -66,7 +70,7 @@ func (t *copyTree) walk(ctx context.Context, parts []string) (retErr error) {
 				return segment.ErrLimit
 			}
 			t.left--
-			if seen[e.Name] || e.Info.Mode != fs.ModeDir|0700 || e.Info.UID != uint32(os.Geteuid()) || !fs.ValidPath(e.Name) || e.Name == "." || strings.Contains(e.Name, "/") {
+			if seen[e.Name] || e.Info.Mode != fs.ModeDir|0700 || e.Info.UID != uint32(os.Geteuid()) || !copyComponent(e.Name, len(parts)) {
 				return fmt.Errorf("receiver: unexpected restart copy entry in %s", name)
 			}
 			seen[e.Name] = true
@@ -81,6 +85,16 @@ func (t *copyTree) walk(ctx context.Context, parts []string) (retErr error) {
 			return io.ErrNoProgress
 		}
 	}
+}
+
+func copyComponent(text string, depth int) bool {
+	if depth == 4 {
+		var epoch uint64
+		_, err := fmt.Sscanf(text, "e%d", &epoch)
+		return err == nil && epoch > 0 && fmt.Sprintf("e%020d", epoch) == text
+	}
+	_, err := parseUUID(text)
+	return err == nil
 }
 
 func (t *copyTree) add(parts []string) error {
