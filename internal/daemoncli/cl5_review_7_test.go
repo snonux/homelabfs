@@ -99,7 +99,7 @@ func TestRcl7S1_TheJournalAloneSetBackWithinTheLastStart(t *testing.T) {
 			if !cut {
 				t.Fatalf("this is refused now; ask again for the refusal and take the case out of the list:\n%.300s", said)
 			}
-			for _, names := range []string{"Its journal alone, if that is from after the node's last start and\n     the node was killed or lost power before it was set back", "no node's disk was set back in time or copied", "and of the host below it"} {
+			for _, names := range []string{"It\n     does not if the node was killed or lost power before", "no node's disk was set back in time or copied", "and of the host below it"} {
 				if !strings.Contains(said, names) {
 					t.Errorf("the plan does not name the journal alone set back (%q):\n%s", names, said)
 				}

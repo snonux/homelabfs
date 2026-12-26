@@ -25,11 +25,12 @@ import (
 // version, an emptied or replaced one and a dataset that is not mounted refuse by themselves.
 
 // launched is the hook of normalnode.Start: the incarnation of this start is durable, and no
-// frame was taken or written yet. An error is reported and does not stop the start: without
-// the record this disk is in no repair, which is the safe side.
-func (s *replicationServe) launched(c Config, newRoot bool) func(context.Context, cluster.Identity) {
+// frame was taken or written yet. An error of the birth record is reported and does not stop
+// the start: without the record this disk is in no repair, which is the safe side. A note of
+// the ends that cannot be taken away ends the start (journal_ends.go).
+func (s *replicationServe) launched(c Config, newRoot bool) func(context.Context, cluster.Identity) error {
 	root := filepath.Join(c.ControlDir, "normal-journal")
-	return func(_ context.Context, self cluster.Identity) {
+	return func(_ context.Context, self cluster.Identity) error {
 		ids, err := incarnations(c.ControlDir)
 		if err == nil && newRoot && len(ids) == 1 && ids[0] == self.Incarnation.String() {
 			err = giveBirth(root, self.Cluster, self.Node)
@@ -40,6 +41,12 @@ func (s *replicationServe) launched(c Config, newRoot bool) func(context.Context
 		if err != nil {
 			s.log.Warn("the birth record of the journal was not written, so this disk is in no journal repair", "error", err)
 		}
+		// Only now the note of the last clean stop goes: this start counts, so the birth record tells a
+		// journal that is set back behind it, and nothing was written to a journal yet (REVIEW-cl5-9.md, X1).
+		if err := dropEnds(c.ControlDir); err != nil {
+			return fmt.Errorf("the note of where the journals ended at the last clean stop (%s in control_dir) cannot be taken away, and it would be an old note beside a node that runs, so this start ends before it writes a frame. Find out why the file cannot be removed; do not remove it by hand before the next start has compared it: %w", endsFile, err)
+		}
+		return nil
 	}
 }
 

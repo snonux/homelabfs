@@ -2,6 +2,8 @@ package daemoncli
 
 import (
 	"errors"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +12,7 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/tornwitness"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -56,13 +59,17 @@ func (s *catchUpCluster) killed(nodes ...int) {
 	}
 }
 
-// cl5EndsLook is the look of a start: what it says, whether the disk has the trace, and its error.
+// cl5EndsLook is the look of the tool, or of a start: what it says, whether the disk has the trace, and its
+// error. A start that goes on (nothing found, or the trace made) takes the note away once it counts.
 func cl5EndsLook(t *testing.T, control string, start bool) (trace bool, err error) {
 	t.Helper()
 	root, err := vfs.NewOS(t.Context(), filepath.Join(control, "normal-journal"))
 	cl5Must(t, err)
 	defer func() { _ = root.Close() }()
-	err = checkEnds(t.Context(), control, root, start)
+	err = checkEnds(t.Context(), control, root)
+	if start && (err == nil || errors.Is(err, errShorter)) {
+		cl5Must(t, dropEnds(control))
+	}
 	_, missing := os.Stat(filepath.Join(control, "normal-journal", "replica-lost-v3"))
 	return missing == nil, err
 }
@@ -152,5 +159,92 @@ func TestCl5TheNoteOfTheEndsIsOneFile(t *testing.T) {
 	cl5Must(t, noteEnds(empty))
 	if _, err := os.Stat(filepath.Join(empty, endsFile)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a note without a journal root: %v", err)
+	}
+}
+
+// X3 (REVIEW-cl5-9.md) at a frame: the disk does not give the last frame of a copy. Once is nothing. Each time, the
+// disk gets the trace, the text says that it could not be read, and the start goes on: no look refuses it.
+func TestCl5TheEndsAndAFrameThatDoesNotRead(t *testing.T) {
+	for name, always := range map[string]bool{"once": false, "each time": true} {
+		control, _, copied := cl5EndsDisk(t)
+		cl5Must(t, noteEnds(control))
+		failed := false
+		readEndsFile = func(file string) ([]byte, error) {
+			if file == cl5EndsFile(copied, 6) && (always || !failed) {
+				failed = true
+				return nil, &os.PathError{Op: "read", Path: file, Err: syscall.EIO}
+			}
+			return os.ReadFile(file)
+		}
+		trace, err := cl5EndsLook(t, control, true)
+		readEndsFile = os.ReadFile
+		if !failed || trace != always || always != errors.Is(err, errShorter) || !always && err != nil {
+			t.Errorf("%s: the read failed %v, trace %v: %v", name, failed, trace, err)
+		}
+		if always && !strings.Contains(err.Error(), "cannot be read, twice") {
+			t.Errorf("the text does not say that the disk did not read: %v", err)
+		}
+	}
+}
+
+// X1 (REVIEW-cl5-9.md), what the review says to attack first: the note cannot be taken away when the start counts.
+// Then the start ends, no file of a journal was written or changed, and the note is still there for the next look.
+func TestCl5ANoteThatCannotBeTakenAwayEndsTheStart(t *testing.T) {
+	s, _ := rcl7Born(t, nil)
+	note := filepath.Join(s.configs[1].ControlDir, endsFile)
+	removeEndsFile = func(name string) error {
+		if name == note {
+			return &os.PathError{Op: "remove", Path: name, Err: syscall.EIO}
+		}
+		return os.Remove(name)
+	}
+	defer func() { removeEndsFile = os.Remove }()
+	before, launches := s.journalFiles(1), len(cl5Launches(t, s, 1))
+	d, err := startReplicationServe(t.Context(), s.configs[1], slog.New(slog.NewTextHandler(io.Discard, nil)), retentionServeOptions)
+	if err == nil {
+		_ = d.node.Close()
+		t.Fatal("it starts, with an old note beside it")
+	}
+	if !strings.Contains(err.Error(), "cannot be taken away") {
+		t.Errorf("the refusal does not say why: %v", err)
+	}
+	after := s.journalFiles(1)
+	for name, data := range after {
+		if _, was := before[name]; was && before[name] != data || !was && !strings.Contains(name, tornwitness.BirthTree) {
+			t.Errorf("%s was written before the start ended", name)
+		}
+	}
+	if len(cl5Launches(t, s, 1)) != launches+1 {
+		t.Error("the start did not count: the note would have been asked to go too early")
+	}
+	if _, err := os.Stat(note); err != nil {
+		t.Errorf("the note: %v", err)
+	}
+}
+
+// The list of losses that the owner signs is the same in the plan and in the spec, and it has what the ninth review
+// asked for (REVIEW-cl5-9.md): what a loss looks like, the disk that says "written", case 3 as true as the cures make
+// it, the memory that also a clean stop loses, and changes by hand.
+func TestCl5ThePlanAndTheSpecNameTheSameLosses(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/spec/Checkpoints-W3-noted-disks.md")
+	cl5Must(t, err)
+	flat := func(text string) string {
+		return strings.Join(strings.Fields(strings.NewReplacer("`", "", "*", "").Replace(text)), " ")
+	}
+	plan, spec := flat(journalStake), flat(string(raw))
+	for _, says := range []string{
+		"A file that a program was told is saved can be missing or old afterwards. All nodes agree on it, and no message says so.",
+		"Or the disk, or the host below it, reported data as written that it had only in a buffer. This is not checked for the lab's virtual disks.",
+		"After a clean stop the node or this command notices that its journal alone was set back. It does not if the node was killed or lost power before, or if the stop could not write its note (a full disk; that is only in the node's log).",
+		"A write was saved on one disk and otherwise only in the memory of another node. That memory is gone whenever that node's program ends, also at a normal stop, which this repair asks for first. If the one disk did not keep the write, it can be the one that is thrown out.",
+		"Somebody removed, moved or changed files in the journal by hand, above all replica-lost-v3.",
+		"None of this was tried on FreeBSD's ZFS.",
+	} {
+		if !strings.Contains(plan, says) {
+			t.Errorf("the plan does not say: %s", says)
+		}
+		if !strings.Contains(spec, says) {
+			t.Errorf("the spec does not say: %s", says)
+		}
 	}
 }

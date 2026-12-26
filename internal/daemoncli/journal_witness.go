@@ -135,7 +135,7 @@ func (j *stoppedJournal) scan(ctx context.Context, q tornwitness.Question, own *
 		return tornwitness.Result{}, err
 	}
 	// A journal shorter than its note of the last clean stop: the trace is made here, and the scan finds it.
-	if err := checkEnds(ctx, j.c.ControlDir, j.root, false); err != nil && !errors.Is(err, errShorter) {
+	if err := checkEnds(ctx, j.c.ControlDir, j.root); err != nil && !errors.Is(err, errShorter) {
 		return tornwitness.Result{}, err
 	}
 	r, err := tornwitness.Scan(ctx, j.root, q, own, extra...)

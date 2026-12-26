@@ -51,10 +51,14 @@ Check first:
 OPEN, and why this command is for disposable data only (REVIEW-cl5-6.md). The plan
 is made because no disk has a record of a loss and every disk has the birth
 record of its node. It throws a write that was confirmed as safe out of this
-journal for good, and no check here sees it, if:
+journal for good, and no check here sees it, in the cases below. What that looks
+like: A file that a program was told is saved can be missing or old afterwards.
+All nodes agree on it, and no message says so. The cases:
   1. a node's disk lost data and nothing was written down: its program did not
      notice, or the power went or the disk was full before the record was safe,
-     or the disk later lost that record too;
+     or the disk later lost that record too. Or the disk, or the host below
+     it, reported data as written that it had only in a buffer. This is not
+     checked for the lab's virtual disks.
   2. a node's program noticed damage, and it was gone again before a record was
      made: a file could not be read once and could be read a moment later; or
      a part of the program saw it that writes no record (a takeover, a start
@@ -63,15 +67,21 @@ journal for good, and no check here sees it, if:
   3. a node's disk was set back in time or is a copy, by any means that keeps
      file numbers and times: a snapshot, a clone, zfs send, a pool rewound at
      its import, or the disk of a virtual machine set back or copied by its
-     host. Its journal alone, if that is from after the node's last start and
-     the node was killed or lost power before it was set back (a clean stop
-     notes where the journals end, and that tells it); its journal and
-     control directory together, from any time. Often another node's copies
-     show it; not always;
+     host. Its journal and control directory together, from any time. Or its
+     journal alone, from after the node's last start. After a clean stop the
+     node or this command notices that its journal alone was set back. It
+     does not if the node was killed or lost power before, or if the stop
+     could not write its note (a full disk; that is only in the node's log).
+     Often another node's copies show it; not always;
   4. a node was set up again under its old name, with a new control directory
      and a new journal;
-  5. all nodes failed at the same moment and the write was acknowledged from
-     memory alone.
+  5. A write was saved on one disk and otherwise only in the memory of another
+     node. That memory is gone whenever that node's program ends, also at a
+     normal stop, which this repair asks for first. If the one disk did not
+     keep the write, it can be the one that is thrown out.
+  6. Somebody removed, moved or changed files in the journal by hand, above
+     all replica-lost-v3.
+None of this was tried on FreeBSD's ZFS.
 Look at every node by hand before you confirm: its log, its mounts, its status.
 `
 

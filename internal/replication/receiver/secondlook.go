@@ -29,7 +29,7 @@ import (
 
 // spared reports that damage, the error of an open of c, is no damage of the disk.
 func (r *Receiver) spared(ctx context.Context, c *copyState, damage error) bool {
-	if ctx.Err() != nil || errors.Is(damage, segment.ErrLimit) {
+	if ctx.Err() != nil {
 		return true
 	}
 	end, again := segment.FindOwnCutEnd(ctx, r.copies, c.stream, r.cfg.CopyLimits)
@@ -37,7 +37,9 @@ func (r *Receiver) spared(ctx context.Context, c *copyState, damage error) bool 
 	case ctx.Err() != nil || segment.NotTheDisk(again):
 		return true
 	case again == nil && end == nil:
-		return !errors.Is(damage, segment.ErrCorrupt)
+		// It reads whole now. Bytes that were not what was written stay damage, and so does a copy
+		// that ends before a frame which this node confirmed (REVIEW-cl5-9.md, W3).
+		return !errors.Is(damage, segment.ErrCorrupt) && r.fitsBefore(ctx, c, "", 0)
 	case again == nil:
 		return r.fitsBefore(ctx, c, end.Name, end.Sequence)
 	}
@@ -45,28 +47,37 @@ func (r *Receiver) spared(ctx context.Context, c *copyState, damage error) bool 
 	if errors.As(again, &io) {
 		return false // the disk does not give the bytes, twice
 	}
-	last, n, err := r.lastFrame(ctx, c.stream)
-	return err == nil && n > 0 && r.fitsBefore(ctx, c, last, n)
+	frame, seal, n, err := r.lastFiles(ctx, c.stream)
+	if err != nil || n == 0 {
+		return false
+	}
+	// The last file that was written is the seal behind the last frame, or the last frame (W4).
+	return seal != "" && r.fitsBefore(ctx, c, seal, n+1) || r.fitsBefore(ctx, c, frame, n)
 }
 
-// lastFrame names the frame file with the highest number in the copy of s, 0 if there is none.
-func (r *Receiver) lastFrame(ctx context.Context, s record.OriginStream) (name string, n uint64, err error) {
+// lastFiles names the frame file with the highest number n in the copy of s and its seal
+// file with the highest number; n is 0 without a frame.
+func (r *Receiver) lastFiles(ctx context.Context, s record.OriginStream) (frame, seal string, n uint64, err error) {
 	names, err := listNames(ctx, r.copies, segment.OriginDirectory(s))
+	var sealed uint64
 	for _, file := range names {
 		if number, ok := segment.FrameNumber(file); ok && number > n {
-			name, n = file, number
+			frame, n = file, number
+		}
+		if number, ok := segment.SealNumber(file); ok && (seal == "" || number > sealed) {
+			seal, sealed = file, number
 		}
 	}
-	return name, n, err
+	return frame, seal, n, err
 }
 
 // fitsBefore reports that the copy of c without its last file end, which is or begins frame n
 // or the seal before it, is whole, and that every word of this node about it names a frame
-// before n that is there. A closure store that cannot be asked, twice, is such a word of n.
+// before n that is there. Without end the whole copy is asked, and n is 0. A closure store
+// that cannot be asked, twice, is such a word of n.
 func (r *Receiver) fitsBefore(ctx context.Context, c *copyState, end string, n uint64) bool {
 	have, first := map[uint64]record.NormalRef{}, uint64(0)
-	hidden := without{r.copies, segment.OriginDirectory(c.stream), end}
-	err := segment.ScanOriginSource(ctx, hidden, c.stream, r.cfg.CopyLimits, func(ref record.NormalRef, _ []byte) error {
+	err := r.scanWithout(ctx, c.stream, end, func(ref record.NormalRef, _ []byte) error {
 		if have[ref.Sequence] = ref; first == 0 {
 			first = ref.Sequence
 		}
@@ -75,25 +86,51 @@ func (r *Receiver) fitsBefore(ctx context.Context, c *copyState, end string, n u
 	if err != nil {
 		return segment.NotTheDisk(err) || ctx.Err() != nil
 	}
-	if len(have) > 0 && have[n-1].Sequence != n-1 {
+	if n > 0 && len(have) > 0 && have[n-1].Sequence != n-1 {
 		return false // the frames end before the last file: a gap
 	}
-	words := c.words()
-	if r.cfg.Covered != nil && (!c.coveredAsked || c.coveredErr != nil) { // ask (again): one failed read is nothing
-		covered, err := r.cfg.Covered(ctx, c.stream)
-		if err != nil {
-			return ctx.Err() != nil
-		}
-		if c.closure = nil; covered != nil {
-			c.closure = []record.NormalRef{*covered}
-		}
+	if !r.askCovered(ctx, c) {
+		return ctx.Err() != nil
 	}
-	for _, word := range slices.Concat(words, c.closure) {
-		if got, ok := have[word.Sequence]; word.Sequence >= n || ok && got != word || !ok && (first == 0 || word.Sequence >= first) {
+	for _, word := range slices.Concat(c.words(), c.closure) {
+		if got, ok := have[word.Sequence]; n > 0 && word.Sequence >= n || ok && got != word || !ok && (first == 0 || word.Sequence >= first) {
 			return false
 		}
 	}
 	return true
+}
+
+// scanWithout reads the frames of the copy of s without the file end.
+func (r *Receiver) scanWithout(ctx context.Context, s record.OriginStream, end string, visit func(record.NormalRef, []byte) error) error {
+	if end == "" {
+		return segment.ScanOriginSource(ctx, r.copies, s, r.cfg.CopyLimits, visit)
+	}
+	return segment.ScanOriginSource(ctx, without{r.copies, segment.OriginDirectory(s), end}, s, r.cfg.CopyLimits, visit)
+}
+
+// askCovered makes sure that c.closure is the closure checkpoint's word about c. The store is
+// asked if the open did not ask or got an error, and then up to two times: one failed read is
+// nothing, whoever asks first (REVIEW-cl5-8.md, U2; REVIEW-cl5-9.md, W2). False: it cannot be asked.
+func (r *Receiver) askCovered(ctx context.Context, c *copyState) bool {
+	if r.cfg.Covered == nil || c.coveredAsked && c.coveredErr == nil {
+		return true
+	}
+	tries := 1
+	if !c.coveredAsked {
+		tries = 2
+	}
+	for range tries {
+		covered, err := r.cfg.Covered(ctx, c.stream)
+		if err != nil {
+			continue
+		}
+		if c.closure = nil; covered != nil {
+			c.closure = []record.NormalRef{*covered}
+		}
+		c.coveredAsked, c.coveredErr = true, nil
+		return true
+	}
+	return false
 }
 
 // without is a disk on which one file of one directory is not there.

@@ -48,21 +48,26 @@ means "I never had it".
   - *A power cut.* A journal of the node or a copy, or both in the same moment, that
     ends in the beginning of one frame or of one seal, of any length. For a copy also a
     last frame file of any content (some file systems keep the length of a cut write and
-    zeros in it). For a copy this holds only if nothing that this node confirmed lies
+    zeros in it), and such a file in the place of the seal behind the last frame (W4
+    of `REVIEW-cl5-9.md`). For a copy this holds only if nothing that this node confirmed lies
     in or behind that end, and every frame before it is there, whole, and the one that
     the node's checkpoints name: a cut end behind a loss is damage
     (`TestCl5ACutEndAndALossBeforeItIsStillMarked`). It does not matter why the start
     left the end in place: it repairs none (an own journal is cut too), there was no
-    room to set it aside, or the closure checkpoint failed one read. A later start
+    room to set it aside, or the closure checkpoint failed one read, whoever asked
+    it first (W2). A later start
     sets a cut write aside and opens the copy. A last file of other content it does
     not: only the trace is spared, and that copy stays closed, since no command that
     sets such a file aside is built.
   - *Not the disk's.* An earlier start that wrote no frame. A limit that the journal
-    exceeds. A stop of the daemon. No file, no memory or no room left, and no right to
+    exceeds; but an instance of a rolling journal that is full and has no seal before
+    the next frame is no limit: its seal, which was synced, is gone (W1). A stop of
+    the daemon. No file, no memory or no room left, and no right to
     read (`segment.NotTheDisk`): nothing is recorded, the copy or journal stays closed
     in that start, the next start looks again, and the tool refuses meanwhile.
   - *A passing fault.* One read or one listing that fails and passes when it is
-    repeated a moment later.
+    repeated a moment later. A copy that reads whole then is still compared with what
+    this node confirmed: one that ends before a confirmed frame is damage (W3).
   - *Asked for what the copy need not have.* A frame that a trim took on purpose, and
     a frame of another hash than the whole one that lies there (`Holds`).
 
@@ -112,7 +117,8 @@ read) stay as they are and only refuse more.
 One state holds a loss and counts all the same, because no byte on the disk tells it from
 an honest one: **row 1 after a loss**. In each case below the repair can throw a write
 that was confirmed as safe out of the journal for good; only the half of it that is left
-is kept aside. The owner of the data has to accept each of them in writing before the
+is kept aside. What that looks like: A file that a program was told is saved can be
+missing or old afterwards. All nodes agree on it, and no message says so. The owner of the data has to accept each of them in writing before the
 repair is used on data that is not disposable (`REVIEW-cl5-6.md`; the plan prints the
 same list):
 
@@ -123,7 +129,9 @@ same list):
    falls together with a power cut that also cut the node's own journal: the node then
    cannot read all that it confirmed, and half of a frame that it had confirmed looks
    like what the power cut left. That is recorded only at the first start that can
-   read all its own journals again.
+   read all its own journals again. Or the disk, or the host below it, reported data
+   as written that it had only in a buffer. This is not checked for the lab's
+   virtual disks.
 2. **The program notices damage, and it is gone again before a record is made.** A file
    cannot be read once and can be read a moment later: that is taken for a passing
    fault, and nothing is written down. Or the damage is seen by a part of the program
@@ -134,20 +142,30 @@ same list):
 3. **A node's disk was set back in time or is a copy, by any means that keeps file**
    **numbers and times:** a snapshot, a clone, `zfs send`, a pool rewound at its import,
    or the disk of a virtual machine set back or copied by its host (the lab's own
-   recovery works that way). Its journal alone, if that is from after the node's last
-   start and the node was killed or lost power before it was set back: after a clean
-   stop the note of the ends tells it (below). Its journal and control directory
-   together, from any time. Often another node's copies show it, because the plan
-   refuses a journal that is shorter than a copy of it; not always: the node can
-   have confirmed a frame of which no other disk still has anything that came later.
-   In each the birth record fits. The operator checks on every node by hand that
+   recovery works that way). Its journal and control directory together, from any
+   time. Or its journal alone, from after the node's last start. After a clean stop
+   the node or this command notices that its journal alone was set back. It does not
+   if the node was killed or lost power before, or if the stop could not write its
+   note (a full disk; that is only in the node's log). Often another node's copies
+   show it, because the plan refuses a journal that is shorter than a copy of it; not
+   always: the node can have confirmed a frame of which no other disk still has
+   anything that came later. In each the birth record fits. The operator checks on every node by hand that
    none of this happened: the snapshots and the history of every pool, and of the
    host below it.
 4. **The node was set up again under its old name:** its control directory and its
    journal were both removed and made new. That is a new node for the program, with a
    birth record of its own, and the others still hold what the old one confirmed.
-5. **All nodes fail at the same moment.** A write that was acknowledged from memory
-   alone can be the one that is thrown out.
+5. **A write was saved on one disk and otherwise only in the memory of another node.**
+   That memory is gone whenever that node's program ends, also at a normal stop,
+   which this repair asks for first. If the one disk did not keep the write, it can be
+   the one that is thrown out. (By the contract a write counts with one disk and the
+   memory of one other node; all nodes failing at once is only the plainest way.)
+6. **Somebody removed, moved or changed files in the journal by hand, above all**
+   **`replica-lost-v3`.** Without the trace, or without a frame while no note of the
+   ends is there, the disk looks clean. A copy that stays closed with no command to
+   help (a last file of other content, above) tempts a person to.
+
+None of this was tried on FreeBSD's ZFS.
 
 Closed by the birth record, and no loss without a trace any more: an older version of
 the program that ran on the disk (it takes lost frames back and writes nothing, before
@@ -170,30 +188,43 @@ A journal dataset set back alone, to a snapshot from after the node's last start
 keeps a fitting birth record. For the usual way to it, a clean stop first, the node
 keeps a sign outside the journal:
 
-- **At a clean stop** `replication-serve` writes one file, `journal-ends-v1`, into the
-  control directory: for every directory of frames below `normal-journal` (own
-  journals and copies) the number of its last whole frame, with a checksum. One
-  file, two syncs. A stop that ends with an error writes none.
-- **At a start** `replication-serve` reads the note before anything is written to a
-  journal. If a directory of the note is gone or ends before its noted frame, or the
-  note is there and cannot be understood, the disk gets the trace before the node
-  runs; if the trace cannot be written, the start is refused. Then the note is
-  removed, synced, before the first frame: it says nothing about a node that runs.
+- **At a clean stop** `replication-serve` first syncs the last frame file of every
+  directory of frames below `normal-journal` (own journals and copies) and that
+  directory: a stop can come between the write of a frame and its sync, and the note
+  must name nothing that a power cut still takes (X2 of `REVIEW-cl5-9.md`). Then it
+  writes one file, `journal-ends-v1`, into the control directory: for each such
+  directory the number of its last whole frame, whether the disk had the trace of a
+  loss already (X4), and a checksum. A stop that ends with an error writes none.
+- **At a start** `replication-serve` compares before anything is written to a
+  journal. If a directory of the note is gone or ends before its noted frame, if the
+  note names the trace and the disk has none, or if the note is there and cannot be
+  understood, the disk gets the trace before the node runs; if the trace cannot be
+  written, the start is refused.
+- **The note goes when the start counts** (X1): in the hook that runs once the start's
+  incarnation is durable and its launch is in the birth record, and before the first
+  frame. A start that is refused before that leaves the note for the next look; one
+  that is refused later is told by the birth record. If the note cannot be removed
+  there, the start ends before it writes a frame: no old note lies beside a node
+  that runs (`TestCl5ANoteThatCannotBeTakenAwayEndsTheStart`).
 - **`journal-witness` and `journal-repair-tail`** do the same comparison when the note
   is there, make the trace and refuse. They leave the note in place; the half frame
   that the tool sets aside is no whole frame, so the note stays true.
-- An error that is not the disk's (`segment.NotTheDisk`) refuses the start or the
-  tool and records nothing.
-- A start that is refused for another reason after this look has taken the note
-  away all the same. A stop whose note cannot be written says so in the log and
-  stops; the next start then has nothing to compare.
+- **A disk that does not give the note or a journal's last file** (X3): one failed read
+  is nothing. If the second fails too, nobody can say that the disk was not set back:
+  it gets the trace, whose text says that it could not be read, and the node starts
+  as it did before there was a note. No start is refused for it.
+- An error that is not the disk's (`segment.NotTheDisk`: no file, no memory, no right
+  to read) refuses the start or the tool and records nothing; the note stays.
+- A stop whose note cannot be written says so in the log and stops; the next start
+  then has nothing to compare.
 - An older build does not know the name `journal-ends-v1` and reads nothing in such
   a control directory, by its rule for names that it does not know.
 
 What the note cannot tell stays in case 3: a journal set back after a kill or a
-power cut (there is no note), a journal set back to a state that ends where the note
-says (nothing was lost by it), and the control directory set back or copied together
-with the journal. `TestCl5TheEndsOfAllJournals*`, `TestRcl7S1_*`.
+power cut (there is no note), after a stop that could not write its note, a journal
+set back to a state that ends where the note says and has the trace as the note says
+(nothing was lost by it), and the control directory set back or copied together with
+the journal. `TestCl5TheEnds*`, `TestRcl7S1_*`, `TestRcl9X*`.
 
 And the price of the rule, which is no loss: a node that once recorded a loss, a doubt or
 a mark, or whose disk has no whole birth record, takes part in no repair any more. Until
@@ -213,7 +244,8 @@ their disks are not trimmed. A healthy disk comes there too, for good:
 - if a power cut leaves zeros in a frame of a copy that is not in its last file,
   which ext4 and xfs can do in theory and ZFS does not (U5; zeros in the last
   file are no damage);
-- if the note of the ends in the control directory is damaged, or the control
+- if the note of the ends in the control directory is damaged or the disk does not
+  give it, or the last file of a journal, at two reads in a row, or the control
   directory alone was set back to an older clean stop.
 
 **Every disk that was begun before `cl5-traces` has no birth
@@ -294,7 +326,7 @@ the copy takes no frame until the next start.
 | `receiver.Receiver.loadDeparted` | the copy of a node that left does not open, or ends before a frame that this node confirmed | the receiver, when it first looks at that copy in a start: trace as for `load` and `noteLoss`, before the next frame of any copy (S6); such a copy takes no frame itself |
 | `receiver.Receiver.Holds`, `receiver.Receiver.noteReadAgain` | a frame that an open copy took does not read any more: gone or changed | the receiver reads it once more; if that fails too, with an error of the disk, for a frame that the copy still has to have (not trimmed, no whole other frame in its place; U6): trace before the next frame of any copy (S7). The copy stays open; the next start's `load` closes it |
 | `receiver.Receiver.discover`, `receiver.Receiver.copiesUnlisted` | a directory of copies cannot be listed at the start, so its copies are not opened | the receiver lists it once more; if that fails too, with an error of the disk: trace before any copy takes a frame. A file in that place is a stray name and no damage |
-| `daemoncli.replicationServe.compareEnds`, `daemoncli.checkEnds`, `receiver.MarkDoubt` | a journal or a copy is shorter than the note of the last clean stop says, or that note cannot be understood (S1) | trace before the node runs, or before the scan of `journal-witness` and `journal-repair-tail`, which then find it; if the trace cannot be written the start or the tool refuses. An error that is not the disk's: refused, nothing recorded |
+| `daemoncli.replicationServe.compareEnds`, `daemoncli.checkEnds`, `receiver.MarkDoubt` | a journal or a copy is shorter than the note of the last clean stop says, the note names a trace that is gone (X4), the note cannot be understood (S1), or the disk does not give the note or a journal's last file at two reads (X3) | trace before the node runs, or before the scan of `journal-witness` and `journal-repair-tail`, which then find it; if the trace cannot be written the start or the tool refuses. An error that is not the disk's: refused, nothing recorded |
 | `receiver.Receiver.NoteLost`, `receiver.Receiver.NoteDoubt` | the caller saw a loss in a closure checkpoint, or cannot read what the node confirmed | the receiver: trace before the caller lets a frame in; a failed doubt closes every copy |
 | `receiver.MarkLost`, `daemoncli.stoppedJournal.markLost` | the operator says that an own journal is short | `--mark-lost`, node stopped: trace first, then notes and mark |
 | `receiver.Receiver.openHeld`, `receiver.Receiver.releaseHeld` | the end of a copy is a cut write, with or without a confirmed frame behind it | cut and not confirmed: set aside, no loss; confirmed: `noteOpened` has made the trace before; other bytes come: the copy is closed |
@@ -371,6 +403,12 @@ text at all, so in no row: a loss that leaves whole files (case 1 above).
   (`daemoncli`), `TestRcl7S1_*`, `TestRcl8S1_*` both ways and `TestRway1PutBackByHand`
   with the real daemons. Not tested: a real `zfs rollback`, and a real kill of the
   process between the look and the first frame.
+- The ninth review (`TestRcl9*`): W1 to W4 and X1 to X4 in the reviewer's form, with
+  the guards `TestRcl9EveryLossBeforeEveryEnd`, `TestRcl9NoLossBeforeAnyEnd` and
+  `TestRcl9TheNoteFollowsTheDaemon`; `TestCl5TheEndsAndAFrameThatDoesNotRead` (X3 at a
+  frame), `TestCl5ANoteThatCannotBeTakenAwayEndsTheStart` (X1), and
+  `TestCl5ThePlanAndTheSpecNameTheSameLosses` (the list, word for word in both).
+  X2 needs the right to mount ext4 and btrfs images and is skipped without.
 - An honest power cut is no damage: `TestCl5APowerCutAtEveryByteOfACopyIsNoDamage`
   (`receiver`: every byte of a cut frame and of a cut seal, with the node's own journals
   known and not, two starts), `TestRcl7EveryCutOfAnOwnJournalIsNoDamage` (`normalnode`),

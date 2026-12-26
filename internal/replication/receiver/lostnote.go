@@ -288,6 +288,9 @@ func (r *Receiver) noteOpened(ctx context.Context, c *copyState) error {
 	return nil
 }
 
+// LostRoot is the directory of the notes in a journal root: the trace of a loss.
+const LostRoot = lostRoot
+
 // shortMark is the file beside lossNote that says where an own journal of this node ended when
 // an operator marked its loss (docs/spec/Checkpoints-W3-daemon-retention.md, "An own journal
 // that is short"). journal-repair-tail writes it, with no daemon running, and tornwitness reads it.

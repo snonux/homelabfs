@@ -102,6 +102,12 @@ const (
 	originAnchorFile
 )
 
+// SealNumber reads the name of a seal file in a stream's directory.
+func SealNumber(name string) (uint64, bool) {
+	kind, n, err := parseOriginName(name)
+	return n, err == nil && kind == originSealFile
+}
+
 // FrameName is the name of frame n's file in a stream's directory.
 func FrameName(n uint64) string { return originName(n) }
 

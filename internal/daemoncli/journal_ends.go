@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,14 +35,19 @@ const (
 )
 
 // errShorter marks a disk that got the trace because of its note of the ends.
-var errShorter = errors.New("a journal on this disk ends before the place that the node noted at its last clean stop")
+var errShorter = errors.New("the journals on this disk do not fit what the node noted at its last clean stop")
 
-// readEndsFile reads the note; a test puts an error in its place.
-var readEndsFile = os.ReadFile
+// readEndsFile reads the note and the last frame of a journal, and removeEndsFile takes the
+// note away; a test puts an error in their place.
+var (
+	readEndsFile   = os.ReadFile
+	removeEndsFile = os.Remove
+)
 
 type endsNote struct {
 	Format string            `json:"format"`
-	Ends   map[string]uint64 `json:"ends"` // directory of frames below normal-journal -> its last whole frame
+	Ends   map[string]uint64 `json:"ends"`            // directory of frames below normal-journal -> its last whole frame
+	Trace  bool              `json:"trace,omitempty"` // the disk had the trace of a loss already (REVIEW-cl5-9.md, X4)
 	Check  string            `json:"check,omitempty"`
 }
 
@@ -52,32 +58,38 @@ func (n endsNote) sum() (string, error) {
 	return hex.EncodeToString(sum[:]), err
 }
 
+// hasTrace reports whether anything lies in the place of the trace of a loss.
+func hasTrace(root string) bool {
+	_, err := os.Lstat(filepath.Join(root, receiver.LostRoot))
+	return err == nil
+}
+
 // journalEnds gives, for every directory below root that holds frame files, the number of its
-// last whole frame: the highest file if that is a whole frame of its number, else the one before.
-func journalEnds(root string) (map[string]uint64, error) {
+// last whole frame: the highest file if that is a whole frame of its number, else the one
+// before. With synced, that file and its directory are synced first: a stop can come between
+// the write of a frame and its sync, and a note must name nothing that a power cut still takes
+// (REVIEW-cl5-9.md, X2).
+func journalEnds(root string, synced bool) (map[string]uint64, error) {
 	ends := map[string]uint64{}
 	err := filepath.WalkDir(root, func(name string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return err
 		}
-		entries, err := os.ReadDir(name)
-		if err != nil {
+		last, err := lastFrameFile(name)
+		if err != nil || last == 0 {
 			return err
-		}
-		var last uint64
-		for _, e := range entries {
-			if n, ok := segment.FrameNumber(e.Name()); ok && n > last && e.Type().IsRegular() {
-				last = n
-			}
-		}
-		if last == 0 {
-			return nil
 		}
 		rel, err := filepath.Rel(root, name)
 		if err != nil {
 			return err
 		}
-		whole, err := wholeFrame(filepath.Join(name, segment.FrameName(last)), last)
+		file := filepath.Join(name, segment.FrameName(last))
+		if synced {
+			if err := errors.Join(syncDirectory(file), syncDirectory(name)); err != nil {
+				return err
+			}
+		}
+		whole, err := wholeFrame(file, last)
 		if !whole {
 			last--
 		}
@@ -87,13 +99,24 @@ func journalEnds(root string) (map[string]uint64, error) {
 	return ends, err
 }
 
+// lastFrameFile gives the highest number of a frame file in dir, 0 without one.
+func lastFrameFile(dir string) (last uint64, err error) {
+	entries, err := os.ReadDir(dir)
+	for _, e := range entries {
+		if n, ok := segment.FrameNumber(e.Name()); ok && n > last && e.Type().IsRegular() {
+			last = n
+		}
+	}
+	return last, err
+}
+
 // wholeFrame reports whether the file is one whole frame with number n.
 func wholeFrame(name string, n uint64) (bool, error) {
 	info, err := os.Lstat(name)
 	if err != nil || info.Size() > record.MaxFrame {
 		return false, err
 	}
-	raw, err := os.ReadFile(name)
+	raw, err := readEndsFile(name)
 	if err != nil {
 		return false, err
 	}
@@ -101,18 +124,19 @@ func wholeFrame(name string, n uint64) (bool, error) {
 	return err == nil && ref.Sequence == n, nil
 }
 
-// noteEnds writes the note of a clean stop: one file, synced, renamed, and the directory synced.
+// noteEnds writes the note of a clean stop: the last file of every journal and its directory
+// are synced, then one file is written, synced and renamed, and the control directory synced.
 // A control directory without a journal root gets none.
-func noteEnds(controlDir string) (retErr error) {
+func noteEnds(controlDir string) error {
 	root := filepath.Join(controlDir, "normal-journal")
 	if _, err := os.Lstat(root); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	ends, err := journalEnds(root)
+	ends, err := journalEnds(root, true)
 	if err != nil {
 		return err
 	}
-	note := endsNote{Format: endsFormat, Ends: ends}
+	note := endsNote{Format: endsFormat, Ends: ends, Trace: hasTrace(root)}
 	if note.Check, err = note.sum(); err != nil {
 		return err
 	}
@@ -120,6 +144,10 @@ func noteEnds(controlDir string) (retErr error) {
 	if err != nil {
 		return err
 	}
+	return writeEnds(controlDir, raw)
+}
+
+func writeEnds(controlDir string, raw []byte) error {
 	tmp := filepath.Join(controlDir, endsFile+".tmp")
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
@@ -139,7 +167,7 @@ func noteEnds(controlDir string) (retErr error) {
 }
 
 // shorterThanNoted compares the journals with the note. It returns "" if there is no note or
-// every journal reaches its noted end, and else what is shorter.
+// the disk has all that the note names, and else what is missing.
 func shorterThanNoted(controlDir string) (string, error) {
 	raw, err := readEndsFile(filepath.Join(controlDir, endsFile))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -155,58 +183,64 @@ func shorterThanNoted(controlDir string) (string, error) {
 	if sum, err := note.sum(); err != nil || sum != note.Check {
 		return "the note of the ends does not fit its checksum", nil
 	}
-	now, err := journalEnds(filepath.Join(controlDir, "normal-journal"))
+	root := filepath.Join(controlDir, "normal-journal")
+	now, err := journalEnds(root, false)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
-	for _, dir := range slices.Sorted(func(yield func(string) bool) {
-		for dir := range note.Ends {
-			if !yield(dir) {
-				return
-			}
-		}
-	}) {
+	for _, dir := range slices.Sorted(maps.Keys(note.Ends)) {
 		if now[dir] < note.Ends[dir] {
 			return fmt.Sprintf("%s ended with frame %d at the node's last clean stop and ends with frame %d now", dir, note.Ends[dir], now[dir]), nil
 		}
 	}
+	if note.Trace && !hasTrace(root) {
+		return "the disk had the trace of a loss (" + receiver.LostRoot + ") at the node's last clean stop and has none now", nil
+	}
 	return "", nil
 }
 
-// compareEnds is checkEnds for a start. A disk that got the trace runs: the trace keeps it out of
-// every repair, and its copies take frames as after any noted loss. Everything else that
-// fails refuses the start, also a note that cannot be taken away.
+// compareEnds is checkEnds for a start, before anything is written to a journal. A disk that
+// got the trace runs: the trace keeps it out of every repair, and its copies take frames as
+// after any noted loss. The note stays until the start counts (birth.go, launched).
 func (s *replicationServe) compareEnds(ctx context.Context, controlDir string) error {
-	err := checkEnds(ctx, controlDir, s.journal, true)
-	if _, gone := os.Lstat(filepath.Join(controlDir, endsFile)); errors.Is(err, errShorter) && errors.Is(gone, fs.ErrNotExist) {
+	err := checkEnds(ctx, controlDir, s.journal)
+	if errors.Is(err, errShorter) {
 		s.log.Warn("this disk is in no journal repair any more", "error", err)
 		return nil
 	}
 	return err
 }
 
-// checkEnds is the look of a start (start is set) and of the tool at the note. A journal that
-// is shorter than its note gives the disk the trace, and the error is errShorter; if the trace
-// cannot be written, the error says so, and the caller does not go on either way for the tool.
-// A start then takes the note away, before the first frame. An error that is not the disk's
-// records nothing and leaves the note.
-func checkEnds(ctx context.Context, controlDir string, root *vfs.OS, start bool) error {
+// checkEnds is the look of a start and of the tool at the note. A disk that does not have what
+// its note names gets the trace, and the error is errShorter. So does a disk that does not give
+// the note or a journal's last file, twice: nobody can say then that it was not set back, and
+// the node starts all the same, as it did before there was a note (REVIEW-cl5-9.md, X3). If the
+// trace cannot be written, the error says so. An error that is not the disk's records nothing.
+// The note is left in place.
+func checkEnds(ctx context.Context, controlDir string, root *vfs.OS) error {
 	shorter, err := shorterThanNoted(controlDir)
-	if err != nil {
-		return fmt.Errorf("the note of where the journals ended at the last clean stop (%s) cannot be compared: %w", endsFile, err)
+	if err != nil && !segment.NotTheDisk(err) {
+		shorter, err = shorterThanNoted(controlDir) // a read that fails once is nothing
 	}
-	if shorter != "" {
-		text := fmt.Sprintf("A journal on this disk is shorter than at the node's last clean stop, so the disk was set back or lost frames: %s\n", shorter)
-		if err := receiver.MarkDoubt(ctx, root, text); err != nil {
-			return err
-		}
-		err = fmt.Errorf("%w: %s. The disk was set back in time (a snapshot, a clone, a copy) or lost frames, so it is in no journal repair any more", errShorter, shorter)
+	switch {
+	case segment.NotTheDisk(err):
+		return fmt.Errorf("the note of where the journals ended at the last clean stop (%s) cannot be compared now, and nothing was recorded: %w", endsFile, err)
+	case err != nil:
+		shorter = fmt.Sprintf("the note of the last clean stop or the end of a journal cannot be read, twice (%v)", err)
+	case shorter == "":
+		return nil
 	}
-	if !start {
+	text := fmt.Sprintf("This disk does not have what the node noted at its last clean stop, so it was set back or lost data: %s\n", shorter)
+	if err := receiver.MarkDoubt(ctx, root, text); err != nil {
 		return err
 	}
-	if gone := os.Remove(filepath.Join(controlDir, endsFile)); gone != nil && !errors.Is(gone, fs.ErrNotExist) {
-		return errors.Join(err, gone)
+	return fmt.Errorf("%w: %s. The disk was set back in time (a snapshot, a clone, a copy) or lost data, so it is in no journal repair any more", errShorter, shorter)
+}
+
+// dropEnds takes the note away, durably. A start does it once it counts and before it writes a frame.
+func dropEnds(controlDir string) error {
+	if err := removeEndsFile(filepath.Join(controlDir, endsFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
-	return errors.Join(err, syncDirectory(controlDir))
+	return syncDirectory(controlDir)
 }

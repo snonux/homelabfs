@@ -167,10 +167,11 @@ func TestOnlyACutEndAsksForTheClosureCheckpoint(t *testing.T) {
 		t.Fatalf("a whole copy: asked %d times, %+v", asked, l.rcv.Status(f.stream))
 	}
 	put(t, l.sim, copyFile(f.stream, 4), f.frames[1][:150], true) // the beginning of another frame
-	// The open still does not ask. The one question is the second look's, which decides whether the disk gets
+	// The open still does not ask. The questions are the second look's, which decides whether the disk gets
 	// a trace: a last file that is no cut write, behind whole frames, is spared only if nothing confirms it
-	// (REVIEW-cl5-8.md, U5). Here the store fails, so the trace is made.
-	if asked := l.covers(nil, errNoStore); asked != 1 || l.rcv.Status(f.stream).State != StateFailed {
+	// (REVIEW-cl5-8.md, U5). Here the store fails, also when it is asked once more, since one failed read is
+	// nothing whoever asks first (REVIEW-cl5-9.md, W2). So the trace is made.
+	if asked := l.covers(nil, errNoStore); asked != 2 || l.rcv.Status(f.stream).State != StateFailed {
 		t.Fatalf("other damage: asked %d times, %+v", asked, l.rcv.Status(f.stream))
 	}
 	if _, err := l.sim.Stat(t.Context(), lostRoot); err != nil {
