@@ -39,10 +39,13 @@ KEY = 'AAAAC3NzaC1lZDI1NTE5' + base64.b64encode(b'k' * 36).decode()
 # One program under many names: every FreeBSD command the scripts use whose
 # Linux namesake differs. State: files in $T.
 F3 = r'''#!%s -B
-import hashlib, json, os, re, signal, subprocess, sys, time
+import hashlib, json, os, re, signal, subprocess, sys, tempfile, time
 sys.path.insert(0, %r)
-import nfs7_fixtures as fx
 T = os.environ['T']
+# The lockf fake replaces this process with flock, skipping Python's exit
+# handlers. Lab.end also removes any private homes left by these commands.
+tempfile.tempdir = T
+import nfs7_fixtures as fx
 me, a = os.path.basename(sys.argv[0]), sys.argv[1:]
 def rd(n, d=''):
     try: return open(T + '/' + n).read().strip()
