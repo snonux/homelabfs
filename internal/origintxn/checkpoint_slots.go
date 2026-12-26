@@ -18,9 +18,19 @@ func (e sealedEnds) contains(ref record.NormalRef) bool {
 // may suffice for replay, but cannot prove a durable checkpoint cut.
 func (c *lineage) checkpointSources(m record.ClosureCheckpoint) (sealedEnds, error) {
 	ends := sealedEnds{}
+	listed := make(map[record.OriginStream]bool)
 	for _, d := range c.disks {
 		for _, e := range d.Ends {
-			if e.Stream.Origin == d.Node && e.Through != 0 {
+			if e.Stream.Origin != d.Node {
+				continue
+			}
+			// A second end could replace the one selection read, even
+			// when one of the two says the stream was empty.
+			if listed[e.Stream] {
+				return nil, fmt.Errorf("%w: duplicate checkpoint journal end for %v", ErrContradiction, e.Stream)
+			}
+			listed[e.Stream] = true
+			if e.Through != 0 {
 				ends[e.Stream] = e
 			}
 		}
