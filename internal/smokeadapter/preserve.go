@@ -50,6 +50,38 @@ func wasSent(e endedRecord) bool { return e.Sent }
 // did is for an end after which the work of the command is done.
 func did(e endedRecord) bool { return e.Sent && !e.Busy && e.Exit == scriptDone }
 
+// incompleteCreate reports only recorded command ends on this volume.
+// Keep counts so a retry cannot hide a prior outcome or grow the receipt.
+// Even a successful command says nothing about the current remote state.
+type incompleteCreate struct {
+	Recorded map[string]map[string]int `json:"recorded"`
+	Mount    string                    `json:"mount"`
+	Daemon   string                    `json:"daemon"`
+}
+
+func (c commandEnds) incompleteCreate() incompleteCreate {
+	counts := map[string]map[string]int{"volume-init": {}, "serve": {}, "mount": {}}
+	for key, end := range c {
+		_, rest, _ := strings.Cut(key, ".")
+		name, _, _ := strings.Cut(rest, ".")
+		byOutcome := counts[name]
+		if byOutcome == nil {
+			continue
+		}
+		switch {
+		case !end.Sent:
+			byOutcome["not_sent"]++
+		case end.Busy:
+			byOutcome["busy"]++
+		case did(end):
+			byOutcome["done"]++
+		default:
+			byOutcome["failed"]++
+		}
+	}
+	return incompleteCreate{Recorded: counts, Mount: "unknown", Daemon: "unknown"}
+}
+
 // preserve is L10 after a failed run: unmount and stop normally, each only if all before it
 // is proven, and look at what is kept.
 func (a adapter) preserve(ctx context.Context, req labrunner.SmokeRequest, f findings, r *labrunner.SmokeReceipt) error {
@@ -68,7 +100,8 @@ func (a adapter) preserve(ctx context.Context, req labrunner.SmokeRequest, f fin
 	m, err := readMade(req)
 	sent := slices.ContainsFunc(slices.Collect(maps.Values(ended)), wasSent)
 	if err != nil && (sent || !errors.Is(err, os.ErrNotExist)) {
-		return f.note("normal-unpublish", v.Guest, nil, refused("create did not end, so what it left, perhaps a daemon that serves, is for a person: %w", err))
+		return f.note("normal-unpublish", v.Guest, commands.incompleteCreate(),
+			refused("create did not end or its mount record is missing or invalid. A person must check the mount and daemon: %w", err))
 	}
 	t, cerr := a.connect(ctx, req, v, "connection", f)
 	if t == nil {

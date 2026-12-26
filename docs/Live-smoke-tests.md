@@ -82,8 +82,8 @@ If `create` never sent a command for the volume, it only looks that no path of i
 **What it refuses**, and then leaves the rest as it is:
 
 - A command with an open end: nothing at all is sent, until a person has looked and recorded the end.
-- A volume whose removal was begun, or a `create` that stopped before its mount was recorded. The second may leave a
-  serving daemon that was never mounted. The protocol has no receipt for that; the message says so, a person ends it.
+- A volume whose removal began, or a partial `create` without a usable mount record. For the latter, L10
+  reports [recorded command outcomes](Live-smoke-runner.md#create-and-l10-slice-a3). A person must check what still runs.
 - A mount that is not the recorded one, or in use (one try for each L10), or another view of the export.
 - A mounted volume whose daemon does not answer or serve, as after a boot of f3: `umount` could block. Both stay.
 - Never: `umount -f` or `-l`, SIGKILL, removing or renaming a file, another volume, starting a daemon again.
