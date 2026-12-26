@@ -581,7 +581,7 @@ busy machine). The loan stays as large as it was.
    for resync and `ReplicaPolicy`. Floors remain unwired. The daemon's 1 MiB
    message limit still blocks 4 MiB chunks.
 4. `receiver.RestoreInstalled` checks the adopted ROOT, original policy,
-   closure and claims for a private view. The caller must hold the lifetime
+   closure and separate claim ranges for a private view. The caller must hold the lifetime
    and closure gates and prove policy currency. Suffix replay and `fsservice`
    bootstrap remain unwired. No release follows from a restored view.
 5. A replica floor in the v1 local trim (`internal/fsservice/trim.go`).

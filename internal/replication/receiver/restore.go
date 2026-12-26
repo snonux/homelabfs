@@ -23,7 +23,8 @@ type RestoreInput struct {
 	Proof  []byte
 }
 
-// RestoreInstalled opens a private view of the adopted single-volume ROOT.
+// RestoreInstalled opens a private view of the adopted single-volume ROOT
+// with retired claims in separate artifacts.
 // The caller owns the returned store. It must keep the lifetime and closure
 // gates throughout, prove policy currency and verify and replay the suffix
 // before serving. This neither authorizes release nor checks archive chains.
@@ -127,6 +128,11 @@ func (r *Receiver) restoreImage(ctx context.Context, d record.Hash, m record.Clo
 	b, err := baseline.Decode(m, data)
 	if err != nil {
 		return baseline.Baseline{}, err
+	}
+	// Version 1 may still own handles or outstanding claims. Close could
+	// then refuse to free the private view on a late readback failure.
+	if !b.Ranged() {
+		return baseline.Baseline{}, fmt.Errorf("receiver: restore requires retired claim ranges: %w", ErrStagingBlocked)
 	}
 	return b.ClaimsFrom(read), nil
 }
