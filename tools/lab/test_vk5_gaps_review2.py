@@ -222,6 +222,10 @@ class Question(unittest.TestCase):
         d = next(self.dir.glob('hfs-ps-*'))
         self.said(a)  # no answer in time
         rc = next(d.glob('*.at')).with_suffix('.rc')
+        # The asker's timeout may expire just before PS_ONE renames .new.
+        # Finish that handover before clearing the files. The stale status
+        # is injected below while the second question is still outstanding.
+        self.wait(lambda: list(d.glob('*.rc')), 'first ps never handed over its status')
         for f in list(d.iterdir()):
             f.unlink()
         self.end()
