@@ -268,6 +268,9 @@ func TestOneReadingRefusesWhatTwoDid(t *testing.T) {
 					t.Fatal("another anchor was taken")
 				}
 			}
+			if !requireSameReading(t, "another anchor and no segments", streamFiles{}, s, RecoveryOptions{PreviousSeal: &other, Trimmed: true}) {
+				t.Fatal("the anchor of another stream was taken")
+			}
 			requireFaults(t, whole.with(names[0], nil), names[1:], s, o)
 		})
 	}
