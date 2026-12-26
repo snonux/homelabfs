@@ -364,11 +364,15 @@ so the receiver needs a read without all that (`closurestore.ReadCurrent`). `Tes
 - *After a trim* the last covered frame may lie below the base of the copy. Then a cut end is refused, and the extent unknown. With `all_origin_retirement` nothing is trimmed (U3).
 - *Only the current checkpoint of the installed closure counts.* The ones before it cover less.
 
-**7. A store that stays shut (6c5c).** Only the lifetime that published can heal. If `CURRENT`, the current manifest or its baseline is bad when A starts again,
-nothing puts it right, and today nobody says so: 6a refuses A its authority, so no producer opens the store. With 6e one bad bit there would keep everything shut,
-though each manifest names the one before it, and the frames are in the journals. So 6e first reads the store at the start (`ReadCurrent` can) and
-reports what is bad; and it needs a way from an older whole checkpoint plus the frames after it, never from an older one alone:
-that would lose acknowledged writes. Until then: shut, and nothing deleted. What an operator does is in [Configuration](../spec/Configuration.md#when-the-checkpoint-store-stays-shut).
+**7. A store that stays shut (6c5c).** Only the lifetime that published can heal.
+When 6a refuses an install over earlier data, the client path also reads the
+closure's `CURRENT`, manifest and baseline if present. `ReadCurrent` checks the
+recorded manifest length as `Open` does. The refusal identifies a failed read
+or baseline decode, even when no producer opens the store. This diagnostic
+does not check claims or archives and does not change the original retry rule.
+Recovery still needs an older whole checkpoint **and** the frames after it.
+Using the older checkpoint alone could lose acknowledged writes. Keep the
+store shut and preserve it as described in [Configuration](../spec/Configuration.md#when-the-checkpoint-store-stays-shut).
 
 ### How a loss ends (way 1 is built, 2 to 4 are a proposal)
 

@@ -246,7 +246,7 @@ starts again, the store does not open any more. While A ran it had the right byt
 - **What it means today:** no loss. A restarted A serves no data anyway (until `6e`), and
   every acknowledged write is still in the journals: on its origin's disk, and once published also in A's copy.
   Only a copy in `replica-v3` whose last write was cut off needs the store: it stays closed until the store can be read, and the log says so.
-  Another log line comes only from a daemon that opens the store; `zpool status -v` names files with bad blocks.
+  A client install refused over earlier data also reports failed checks of `CURRENT`, the manifest or the baseline. `zpool status -v` names files with bad blocks.
 - **Do not** delete or edit `closure-v3/`, `CURRENT` or the journals, and do not put an older `CURRENT` in place: a
   checkpoint from before would hide the writes after it. Do not take the volume for empty.
 - **Do** keep the disk as it is, replace a bad device by ZFS's own means, and let a scrub run. If the file is whole
