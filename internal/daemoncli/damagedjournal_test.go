@@ -303,7 +303,9 @@ var (
 	anyHash = regexp.MustCompile(`[0-9a-f]{64}`)
 	// the index of a workspace is not always of one size
 	anySize = regexp.MustCompile(`(removed a workspace.* bytes)=[0-9]+`)
-	atLimit = regexp.MustCompile(`journal entry (\S+\.hfj): journal segment limit`)
+	// how many checkpoints the writes made depends on the machine's load; the frame that the last one names does not
+	anyEpoch = regexp.MustCompile(`checkpoint [0-9]+ names (frame|a different frame at sequence)`)
+	atLimit  = regexp.MustCompile(`journal entry (\S+\.hfj): journal segment limit`)
 )
 
 // lessThanThereIs is the case whose limit is less than all segments together, but more than some of them.
@@ -327,6 +329,7 @@ func anyAtLimit(t *testing.T, s string, there map[string][]byte, dir string) str
 func plainText(s, base string) string {
 	s = strings.ReplaceAll(s, base, "BASE")
 	s = anySize.ReplaceAllString(s, "$1=N")
+	s = anyEpoch.ReplaceAllString(s, "checkpoint N names $1")
 	return anyHash.ReplaceAllString(anyID.ReplaceAllString(s, "ID"), "HASH")
 }
 
