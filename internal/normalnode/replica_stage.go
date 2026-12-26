@@ -37,8 +37,22 @@ func storeHolder(ctx context.Context, b segment.Backend, a record.NormalAuthorit
 	if err != nil {
 		return nil, m, err
 	}
-	h, err := receiver.NewStageHolder(manifest, arts)
+	h, err := pointedHolder(d, manifest, arts)
 	return h, m, err
+}
+
+// CURRENT or the installed pointer already selected d. A second valid
+// manifest may describe all the same artifacts under a different identity.
+// Never offer its bytes or use its digest with the first manifest's cuts.
+func pointedHolder(d record.Hash, manifest []byte, arts map[string][]byte) (*receiver.StageHolder, error) {
+	h, err := receiver.NewStageHolder(manifest, arts)
+	if err != nil {
+		return nil, err
+	}
+	if h.Checkpoint() != d {
+		return nil, fmt.Errorf("normalnode: holder manifest differs from selected checkpoint: %w", segment.ErrCorrupt)
+	}
+	return h, nil
 }
 
 func readHolderFiles(ctx context.Context, b segment.Backend, m record.ClosureCheckpoint, raw []byte, path func(record.ArtifactRef) string) (map[string][]byte, error) {
@@ -84,7 +98,7 @@ func gatedHolder(ctx context.Context, b segment.Backend, a record.NormalAuthorit
 	if err != nil {
 		return nil, m, err
 	}
-	h, err := receiver.NewStageHolder(manifest, arts)
+	h, err := pointedHolder(d, manifest, arts)
 	return h, m, err
 }
 
