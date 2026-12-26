@@ -93,8 +93,9 @@ type AskConfig struct {
 // Asker serializes asks of this controller. There is no queue and no
 // background work. The controller must not advance a step on any error.
 type Asker struct {
-	cfg AskConfig
-	mu  sync.Mutex
+	cfg     AskConfig
+	mu      sync.Mutex
+	stopped error // an observed decision could not be made durable
 }
 
 // NewAsker starts nothing. A missing route is refused when it is needed.
@@ -115,6 +116,9 @@ func (a *Asker) BeforeReserve(ctx context.Context, members []record.UUID) error 
 		return ErrBusy
 	}
 	defer a.mu.Unlock()
+	if a.stopped != nil {
+		return a.stopped
+	}
 	return a.checkFloor(ctx, members)
 }
 
@@ -147,6 +151,9 @@ func (a *Asker) Ask(ctx context.Context, k transition.Key) (AskNote, error) {
 		return AskNote{}, ErrBusy
 	}
 	defer a.mu.Unlock()
+	if a.stopped != nil {
+		return AskNote{}, a.stopped
+	}
 	p, err := a.cfg.Log.Load(ctx, k)
 	if err != nil {
 		return AskNote{}, err
@@ -186,9 +193,6 @@ func (a *Asker) repeat(ctx context.Context, p AskIntent) (AskNote, error) {
 		if err != nil {
 			return AskNote{}, err
 		}
-		if ctx.Err() != nil {
-			return AskNote{}, ctx.Err()
-		}
 		n.FirstNotYet = p.FirstNotYet
 		if n.Action == AskLeave {
 			return n, nil
@@ -199,9 +203,12 @@ func (a *Asker) repeat(ctx context.Context, p AskIntent) (AskNote, error) {
 			n.FirstNotYet = p.FirstNotYet
 		}
 		if first || n.Action != AskRepeat {
-			if err := a.cfg.Log.Sync(ctx, k, n.copy()); err != nil {
+			if err := a.save(ctx, k, n); err != nil {
 				return AskNote{}, err
 			}
+		}
+		if ctx.Err() != nil {
+			return AskNote{}, ctx.Err()
 		}
 		if n.Action != AskRepeat {
 			return n, nil
@@ -216,6 +223,19 @@ func (a *Asker) repeat(ctx context.Context, p AskIntent) (AskNote, error) {
 		}
 	}
 	return AskNote{}, ctx.Err()
+}
+
+// A caller can leave as the session closes, after a reply was checked.
+// Its cancellation cannot undo a conflict or lower the revision we know.
+// Finish this one log write under a separate deadline. Even a definite
+// failure leaves the log behind our knowledge, so retire this Asker.
+func (a *Asker) save(ctx context.Context, k transition.Key, n AskNote) error {
+	write, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.cfg.Timeout)
+	defer cancel()
+	if err := a.cfg.Log.Sync(write, k, n.copy()); err != nil {
+		a.stopped = fmt.Errorf("participant: asker stopped after log failure: %w", err)
+	}
+	return a.stopped
 }
 
 func (n AskNote) copy() AskNote {
