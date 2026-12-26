@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"strconv"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -32,10 +33,21 @@ func (r restartIntent) Intent(ctx context.Context, closure record.UUID, phase re
 	if phase != recovery.Excluding || closure != r.closure || !r.attempt.Valid() {
 		return fmt.Errorf("normalnode: unsupported restart intent %v for %v", phase, closure)
 	}
-	return r.record(ctx, nil, "")
+	return r.record(ctx, nil, "", nil)
 }
 
 func (r restartIntent) saveExclusion(ctx context.Context, hash record.Hash, raw []byte) error {
+	return r.withProof(ctx, hash, raw, nil)
+}
+
+func (r restartIntent) saveReports(ctx context.Context, plan recovery.ReportIntent) error {
+	if plan.Attempt != r.attempt || plan.Closure != r.closure || plan.Authority != r.authority || plan.Count < 1 {
+		return errors.New("normalnode: inconsistent restart report intent")
+	}
+	return r.withProof(ctx, plan.Exclusion, plan.Attestation, &plan)
+}
+
+func (r restartIntent) withProof(ctx context.Context, hash record.Hash, raw []byte, plan *recovery.ReportIntent) error {
 	proof, err := segment.DecodeExclusionAttestation(raw)
 	if err != nil {
 		return err
@@ -46,12 +58,12 @@ func (r restartIntent) saveExclusion(ctx context.Context, hash record.Hash, raw 
 		return errors.New("normalnode: inconsistent restart exclusion proof")
 	}
 	name := "restart-proof-v1-" + r.closure.String() + "-" + r.attempt.String() + "-" + hex.EncodeToString(hash[:])
-	return r.record(ctx, raw, name)
+	return r.record(ctx, raw, name, plan)
 }
 
 // Keep the lifetime lock through both file and parent sync. Saving proof
 // requires the original intent still present and unchanged.
-func (r restartIntent) record(ctx context.Context, proof []byte, proofName string) error {
+func (r restartIntent) record(ctx context.Context, proof []byte, proofName string, plan *recovery.ReportIntent) error {
 	r.node.mu.Lock()
 	defer r.node.mu.Unlock()
 	if r.node.closed {
@@ -76,9 +88,26 @@ func (r restartIntent) record(ctx context.Context, proof []byte, proofName strin
 	if proofName == "" {
 		err = saveIntent(ctx, disk, name, data)
 	} else if err = verifyIntent(ctx, disk, name, data); err == nil {
-		err = saveIntent(ctx, disk, proofName, proof)
+		if plan == nil {
+			err = saveIntent(ctx, disk, proofName, proof)
+		} else if err = verifyIntent(ctx, disk, proofName, proof); err == nil {
+			err = savePlan(ctx, disk, fields, *plan)
+		}
 	}
 	return errors.Join(err, disk.Close(), ctx.Err())
+}
+
+func savePlan(ctx context.Context, disk vfs.FS, fields map[string]string, plan recovery.ReportIntent) error {
+	fields["phase"] = recovery.Reconciling.String()
+	fields["proof"] = hex.EncodeToString(plan.Exclusion[:])
+	fields["reports"] = strconv.Itoa(plan.Count)
+	fields["digest"] = hex.EncodeToString(plan.Digest[:])
+	data, err := json.Marshal(fields)
+	if err != nil {
+		return err
+	}
+	name := "restart-reconciling-v1-" + plan.Attempt.String() + "-" + plan.Closure.String() + ".json"
+	return saveIntent(ctx, disk, name, append(data, '\n'))
 }
 
 // Use an exclusive file directly in the private control directory. A short

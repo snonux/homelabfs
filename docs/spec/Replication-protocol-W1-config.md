@@ -356,9 +356,9 @@ Defaults (fail closed, smallest scope, feature deferred):
     use this path even when no guest is connected.
   - **Collaborators.** The daemon has no recovery-only session, no
     discovery over EXCLUDING, no seal path to A and no intent store
-    past EXCLUDING. `Revoke` confirms no node. A pass still stops at
+    for INSTALLING. `Revoke` confirms no node. A pass still stops at
     WAITING(exclusion). Discovery, journal changes, the sequencer and the
-    frontend refuse. Only EXCLUDING can record an intent.
+    frontend refuse. Only EXCLUDING is reachable in the daemon.
   - **Intent before revocation.** Ordered daemon starts write one private
     `restart-excluding-v1-<successor>-<closure>.json` in the control root
     for the pass. It binds the cluster, node, both incarnations, attempt,
@@ -367,6 +367,14 @@ Defaults (fail closed, smallest scope, feature deferred):
     different attempt or damaged record refuses and preserves the file.
     This is no completion or proof of exclusion. Another lifetime uses its
     own file. No pass resumes automatically or opens serving.
+  - **Intent before submission.** With the coordination reader and test
+    peers that confirm discovery, ordered starts recheck the original
+    intent and current saved proof before each RECONCILING pass. They
+    sync a private `restart-reconciling-v1-<attempt>-<closure>.json` with
+    the same identities, phase RECONCILING, proof hash, report count and
+    SHA-256 of concatenated frame SHA-256s in submission order, including
+    groups already sealed on retry. Any difference stops submission.
+    This neither stores the frames nor permits installation or resume.
   - **Proof before inventory.** In that same ordered pass, if all facts
     are available, every LOCAL_VERIFY first checks the original intent
     again and stores the canonical G-12 exclusion attestation in the
@@ -469,7 +477,7 @@ run (built with go1.25, refuses this go1.26 module).
 Not done: the `7r3` path in the daemon (ordered starts outside tests,
 then every collaborator past EXCLUDING: recovery-only sessions and
 revocation, the local cache and client proofs, discovery, the seal path,
-frontend registration, durable intents beyond EXCLUDING), er3/fr3 for a restarted A
+frontend registration, remaining durable intents), er3/fr3 for a restarted A
 or B, and a periodic driver.
 
 ## Accept-loss key (W2)

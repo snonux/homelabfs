@@ -14,19 +14,15 @@ import (
 // least one report (BuildReports), so every attempt submits at least one old
 // launch.
 func (m *Machine) reconcile(ctx context.Context) error {
-	if err := m.intent(ctx, Reconciling); err != nil {
+	olds, err := m.prepareReports(ctx)
+	if err != nil {
 		return err
 	}
-	if m.reports == nil {
-		if err := m.buildReports(); err != nil {
-			return err
-		}
-	}
-	for _, old := range m.olds() {
+	for _, old := range olds {
 		if m.isSealed(old) {
 			continue
 		}
-		reply, err := m.cfg.Sequencer.Reconcile(ctx, Submission{Old: old, Successor: m.cfg.Successor, Attempt: m.cfg.Attempt, Exclusion: m.exclusion, Attestation: m.attestation, Reports: m.reports[old]})
+		reply, err := m.cfg.Sequencer.Reconcile(ctx, m.submission(old))
 		if err != nil {
 			return err
 		}
