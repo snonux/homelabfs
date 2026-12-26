@@ -50,3 +50,25 @@ func TestReviewReadbackRetryRestoresCopies(t *testing.T) {
 	}
 	f.replay(p)
 }
+
+// A caller with the checkpoint already in hand sends precisely its suffix.
+// No status or installed checkpoint query intervenes between attempts.
+func TestReviewReadbackRetryTakesSuffix(t *testing.T) {
+	f := newResyncFixture(t, 7831, vfs.Keep)
+	p := f.behind()
+	_, good := f.holders(p, -1)
+	fault := errors.New("temporary read error")
+	f.openOn(&readbackDisk{f.disk, fault})
+	if _, err := f.r.AdvanceResync(f.ctx, f.resync(p, good)); !errors.Is(err, fault) {
+		t.Fatalf("readback: %v", err)
+	}
+	if ph, err := f.r.AdvanceResync(f.ctx, f.resync(p, good)); err != nil || ph != receiver.PhaseReplaying {
+		t.Fatalf("retry: %s, %v", ph, err)
+	}
+	for _, cut := range p.m.Sources {
+		f.ingest(cut.Stream, cut.Through+1, uint64(len(f.frames[cut.Stream])))
+	}
+	if ph := f.phase(p); ph != receiver.PhaseCurrent {
+		t.Fatalf("phase after suffix: %s", ph)
+	}
+}
