@@ -84,7 +84,19 @@ func TestVersionGateStreamPath(t *testing.T) {
 		if foreign {
 			other.Epoch++
 		}
-		raw := append(restartCopyFrame(t, s, 1, 71), restartCopyFrame(t, other, 2, 72)...)
+		remote := other
+		remote.Origin, remote.Journal = uuidN(8), uuidN(9)
+		checkpoint := restartCheckpointFrame(t, other, record.Launch{Node: other.Origin, Incarnation: uuidN(99)}, restartCopyFrame(t, remote, 1, 72))
+		rec, err := record.DecodeNormal(checkpoint)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec.Sequence = 2
+		second, err := record.EncodeNormal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := append(restartCopyFrame(t, s, 1, 71), second...)
 		rep, err := inventory.Walk(fstest.MapFS{path: &fstest.MapFile{Data: raw}}, r)
 		if err != nil || len(rep.Findings) != 1 || rep.Supported() == foreign {
 			t.Fatal(foreign, rep, err)
