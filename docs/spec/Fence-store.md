@@ -230,8 +230,8 @@ records. It reads text: a command put together at run time can escape it.
 | not in the repository: `vm start` typed on f3 | **open until f3 is changed** |
 | not in the repository: start of f3 (`vm_list`) | names only Rocky today, and `inspect` refuses autostart of a guest; **open until f3 is changed** |
 
-While one is open the guard proves nothing, `GUARD` stays `none` and
-`sshexec.New` refuses.
+Client and text exceptions require the exact reviewed path and line. While any
+path is open the guard proves nothing, `GUARD` stays `none` and `sshexec.New` refuses.
 
 ### Closing the open paths
 
