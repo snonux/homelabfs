@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -84,5 +85,61 @@ func TestTheSuccessorsViewHasAnAnsweredWriteOfAnotherOrigin(t *testing.T) {
 	}
 	if effects[0].Other.Serial >= effects[2].Other.Serial {
 		t.Fatalf("C's writes are at serials %d and %d", effects[0].Other.Serial, effects[2].Other.Serial)
+	}
+}
+
+// A retried write of another origin is not done a second time by the successor (part 10 of
+// the transactions, item 3, as part 9 decided for own writes). C's write was answered, the
+// power of A and B went, and the successor began with the reading on. Its view's ledger
+// knows the operation as done, from the receipt of its slot in the recovered image, so the
+// same request of C gets no second grant, which the journals show behind another cut. A
+// new write of C behind it is granted and shown.
+func TestARetriedWriteOfAnotherOriginIsNotDoneASecondTimeByTheSuccessor(t *testing.T) {
+	w := newPowerWorld(t, 581, vfs.Lose)
+	if !w.begin() || !w.work(1) {
+		t.Fatal("dark")
+	}
+	q, p := w.net.b.claim(roleC, "three")
+	w.net.mu.Lock()
+	w.net.plans[q.Operation] = p
+	w.net.mu.Unlock()
+	q.Document.Internal.Intent = createIntent(p)
+	if err := w.net.send(roleC, roleA, q); err != nil {
+		t.Fatal(err)
+	}
+	w.net.settle()
+	if _, effect := w.toldC(q.Operation); !effect {
+		t.Fatal("C's client was not answered")
+	}
+	w.cut(true)
+	for _, n := range w.nodes {
+		n.r.roles.cfg.runs.othersWrites = true
+	}
+	if !w.begin() {
+		t.Fatal("the successor does not begin")
+	}
+	if err := w.closure().view.PlanIdentity(t.Context(), q.Operation, fsapi.ObjectID{}); err == nil {
+		t.Fatal("the ledger of the successor's view does not know C's operation")
+	}
+	if err := w.net.send(roleC, roleA, q); err != nil {
+		t.Logf("the retried request: %v", err)
+	}
+	w.net.settle()
+	if _, effect := w.toldC(w.asksOfC("four")); !effect {
+		t.Fatal("a new write of C behind the retry was not answered")
+	}
+	if !w.shows("three") || !w.shows("four") {
+		t.Fatal("the successor does not show both writes of C")
+	}
+	// What was granted is in the journals: behind another cut the recovery reads C's first
+	// operation once, under the first authority, and the new one under the successor's.
+	w.cut(true)
+	r, err := origintxn.Recover(w.othersInput(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := r.OthersWrites()
+	if len(got) != 2 || got[0].Operation != q.Operation || got[1].Operation == q.Operation || got[0].Authority == got[1].Authority || !got[0].Commit || !got[1].Commit {
+		t.Fatalf("behind the retry the journals have %+v", got)
 	}
 }
