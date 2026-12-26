@@ -159,12 +159,7 @@ func TestTheDaemonEndsBesideAStepThatHangs(t *testing.T) {
 		if !hangs {
 			continue
 		}
-		if h := notInstalled(t, s.configs[0]); h == nil { // the socket answers, the node is there
-			t.Fatal("no status")
-		}
-		if _, err := serve.journal.Space(t.Context()); err != nil {
-			t.Fatalf("the journals are closed: %v", err)
-		}
+		nothingClosed(t, s, serve)
 		grants.hang.Store(false)
 		close(grants.let)
 		if err := serve.closeJournal(errors.Join(serve.admin.close(), serve.node.Close())); err != nil {

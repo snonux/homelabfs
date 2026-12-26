@@ -277,7 +277,7 @@ Slice 6a. Every answered step has stopped the rights under the predecessors that
 C33. **A build before slice 6a knows nothing of stored answers.** On the control root of a node that answered a `D3` it installs the old authority and has all its rights again, with the key and without; no code can cure that. So:
 
 - **Before the first ask,** every node of the cluster runs a build with 6a to 6j, and only then the key is set, on any node. That is the upgrade order.
-- **After it** none of these nodes goes back to a build before 6a, not even for a try, as long as there is a directory `participant-v1` in its control directory. An older binary, an older image of the guest, and a copy of the control directory from before the answer all come to the same.
+- **After it** none of these nodes goes back to a build before 6a, not even for a try, as long as there is a directory `participant-v1` in its control directory. An older binary, an older image of the guest, and a copy of the control directory from before the answer all come to the same. Tried with real builds (6j-5): one before 6a installs the authority behind a `D3`, and holds behind a `C1`, whose promise it knows; the last one before 6j holds behind both. This build then finds its answers as they were.
 
 ## The one door
 

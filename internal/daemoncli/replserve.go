@@ -169,6 +169,15 @@ func serveUntil(ctx context.Context, c Config, log *slog.Logger, opts serveOptio
 
 const endsAsItIs = "takeover: something is most likely at a disk that does not return; this daemon ends without closing anything"
 
+func newReplicationServe(c Config, log *slog.Logger, opts serveOptions) *replicationServe {
+	s := &replicationServe{port: uint16(c.AllOriginPort), log: log, opts: opts}
+	s.faults = newFaultLog(time.Now, s.logFault)
+	if c.AllOriginTakeover {
+		s.security = newSecurityLog(log)
+	}
+	return s
+}
+
 // startReplicationServe builds the normal node start. Without all_origin it
 // constructs nothing.
 func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts serveOptions) (*replicationServe, error) {
@@ -178,11 +187,7 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	if opts.restart && !c.AllOriginReadiness {
 		return nil, fmt.Errorf("replication-serve --restart requires all_origin_readiness")
 	}
-	s := &replicationServe{port: uint16(c.AllOriginPort), log: log, opts: opts}
-	s.faults = newFaultLog(time.Now, s.logFault)
-	if c.AllOriginTakeover {
-		s.security = newSecurityLog(log)
-	}
+	s := newReplicationServe(c, log, opts)
 	loader := cluster.JSONFile{Path: c.AllOriginCluster}
 	local, err := s.localAddress(ctx, loader, c.NodeID)
 	if err == nil && c.AllOriginTakeover {

@@ -33,18 +33,22 @@ func (nothingAuthorized) Negotiate(cluster.Identity, fsapi.UUID, []byte) error {
 }
 
 // newAsker is a transport of node m of s, as the controller of a takeover on that node has it.
-func newAsker(t *testing.T, s *serveCluster, serve *replicationServe, m int, launch fsapi.UUID) *transport.Endpoint {
+func newAsker(t *testing.T, s *serveCluster, m int, launch fsapi.UUID) *transport.Endpoint {
 	t.Helper()
-	return newAskerOn(t, s, serve, m, launch, transport.TCP{})
+	return newAskerOn(t, s, m, launch, transport.TCP{})
 }
 
-func newAskerOn(t *testing.T, s *serveCluster, serve *replicationServe, m int, launch fsapi.UUID, network transport.Network) *transport.Endpoint {
+func newAskerOn(t *testing.T, s *serveCluster, m int, launch fsapi.UUID, network transport.Network) *transport.Endpoint {
 	t.Helper()
 	node, err := fsapi.ParseUUID(s.configs[m].NodeID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	peer, err := transport.New(transport.Config{Registry: serve.registry, Identity: cluster.Identity{Cluster: serve.registry.Cluster(), Node: node, Incarnation: launch},
+	registry, err := cluster.Load(t.Context(), cluster.JSONFile{Path: s.configs[m].AllOriginCluster})
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, err := transport.New(transport.Config{Registry: registry, Identity: cluster.Identity{Cluster: registry.Cluster(), Node: node, Incarnation: launch},
 		Local: netip.AddrPortFrom(netip.MustParseAddr(serveAddress(m)), 0), Network: network, Limits: transport.Limits{Message: 1 << 20, Queue: 64, Bytes: 4 << 20, Operations: 64},
 		MaxConnections: 4, Timeout: time.Minute, Authorizer: nothingAuthorized{}, Normal: true, Takeover: true})
 	if err != nil {
@@ -83,7 +87,7 @@ func TestTheDaemonTellsWhatItRefuses(t *testing.T) {
 	s.logs[0] = &syncBuffer{}
 	serve, stop := runSolo(t, s, 0, takeoverOptions(), takeoverKeys(t, newEtcdPKI(t), closedEndpoint(t)))
 	wire := &wiretap{}
-	session, err := openSession(t.Context(), t, newAskerOn(t, s, serve, 1, uuidN(77), wire), serve)
+	session, err := openSession(t.Context(), t, newAskerOn(t, s, 1, uuidN(77), wire), serve)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +132,7 @@ func TestTakeoverSessionWithADaemon(t *testing.T) {
 	opts := takeoverOptions()
 	opts.timeout, opts.grants = time.Minute, nil // the real client for etcd
 	serve, stop := runSolo(t, s, 0, opts, takeoverKeys(t, newEtcdPKI(t), closedEndpoint(t)))
-	peer := newAsker(t, s, serve, 1, uuidN(77)) // no authority and no pin names it
+	peer := newAsker(t, s, 1, uuidN(77)) // no authority and no pin names it
 	session, err := openSession(t.Context(), t, peer, serve)
 	if err != nil {
 		t.Fatal(err)
@@ -171,7 +175,7 @@ func TestTheDaemonEndsABadSession(t *testing.T) {
 	opts := takeoverOptions()
 	opts.timeout, opts.etcdTimeout, opts.grants = time.Minute, time.Minute, nil
 	serve, stop := runSolo(t, s, 0, opts, takeoverKeys(t, newEtcdPKI(t), "https://"+etcd.Addr().String()))
-	session, err := openSession(t.Context(), t, newAsker(t, s, serve, 1, uuidN(77)), serve)
+	session, err := openSession(t.Context(), t, newAsker(t, s, 1, uuidN(77)), serve)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +222,7 @@ func TestWithoutTheKeyNobodyReadsAsks(t *testing.T) {
 		if on {
 			s.await("somebody waits for a session", waits)
 		}
-		_, err := openSession(t.Context(), t, newAsker(t, s, serve, 1, uuidN(77)), serve)
+		_, err := openSession(t.Context(), t, newAsker(t, s, 1, uuidN(77)), serve)
 		if (err == nil) != on || waits() != on || (serve.security != nil) != on {
 			t.Fatalf("key %v: %v, waits %v, log %v", on, err, waits(), serve.security != nil)
 		}
@@ -248,6 +252,29 @@ func (l stuckLog) Handle(ctx context.Context, r slog.Record) error {
 	return l.Handler.Handle(ctx, r)
 }
 
+// withKey is the configuration of daemon 0 of s with the key, as the daemon loads it.
+func withKey(t *testing.T, s *serveCluster) Config {
+	t.Helper()
+	takeoverKeys(t, newEtcdPKI(t), closedEndpoint(t))(&s.configs[0])
+	writeAllOrigin(t, configName(s.configs[0]), s.configs[0])
+	c, err := loadConfig(t.Context(), configName(s.configs[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// nothingClosed: the socket answers, the node is there, and so are the journals.
+func nothingClosed(t *testing.T, s *serveCluster, serve *replicationServe) {
+	t.Helper()
+	if h := notInstalled(t, s.configs[0]); h == nil {
+		t.Fatal("no status")
+	}
+	if _, err := serve.journal.Space(t.Context()); err != nil {
+		t.Fatalf("the journals are closed: %v", err)
+	}
+}
+
 // C85. The end comes while a session is served. Nothing is closed under it: the daemon waits for it and closes
 // then, or if it does not come to its end, the process ends with everything as it is.
 func TestTheEndWaitsForTheSessions(t *testing.T) {
@@ -257,12 +284,7 @@ func TestTheEndWaitsForTheSessions(t *testing.T) {
 		if comes {
 			opts.timeout = time.Minute
 		}
-		takeoverKeys(t, newEtcdPKI(t), closedEndpoint(t))(&s.configs[0])
-		writeAllOrigin(t, configName(s.configs[0]), s.configs[0])
-		c, err := loadConfig(t.Context(), configName(s.configs[0]))
-		if err != nil {
-			t.Fatal(err)
-		}
+		c := withKey(t, s)
 		log := stuckLog{slog.NewTextHandler(io.Discard, nil), make(chan struct{}, 1), make(chan struct{})}
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -272,7 +294,7 @@ func TestTheEndWaitsForTheSessions(t *testing.T) {
 		}
 		done := make(chan error, 1)
 		go func() { done <- serve.run(ctx) }()
-		session, err := openSession(t.Context(), t, newAsker(t, s, serve, 1, uuidN(77)), serve)
+		session, err := openSession(t.Context(), t, newAsker(t, s, 1, uuidN(77)), serve)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -291,12 +313,7 @@ func TestTheEndWaitsForTheSessions(t *testing.T) {
 		} else if err := <-done; !errors.Is(err, errAsksHang) {
 			t.Fatal(err)
 		}
-		if h := notInstalled(t, s.configs[0]); h == nil { // the socket answers, the node is there
-			t.Fatal("no status")
-		}
-		if _, err := serve.journal.Space(t.Context()); err != nil {
-			t.Fatalf("the journals are closed: %v", err)
-		}
+		nothingClosed(t, s, serve)
 		close(log.let)
 		if comes {
 			err = <-done
