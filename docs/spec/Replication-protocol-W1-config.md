@@ -421,7 +421,19 @@ Defaults (fail closed, smallest scope, feature deferred):
     trim and custom assembly. The node reserves the copies for ordered
     inspection or catch-up before either starts. That choice lasts
     through errors and waits until shutdown. An ordinary launch keeps
-    its existing delivery behavior. Before live use, record repeated damage as required by
+    its existing delivery behavior.
+  - **Confirmed copy loss.** After LOCAL_VERIFY quarantines a missing,
+    short or different copy the daemon repeats the bounded read-only
+    inventory. If the identical local confirmation again lacks its exact
+    frame, the daemon writes a synced `replica-lost-v3` trace and loss
+    notes. Copies are checked in stable stream order on both passes.
+    This records doubt about the disk. The last local stream can still
+    lack its author history check, so the trace alone cannot prove
+    historical loss. A partial tail alone needs no trace. A failed
+    second read or trace is logged. Even a clean second pass cannot clear
+    quarantine. The live path still lacks peer exclusion. Before live
+    use, cover other repeated damage, including unreadable journals and
+    copies, as required by
     [the damage table](Checkpoints-W3-noted-disks.md#the-places-that-learn-of-a-loss-or-of-damage).
 - **One pass per lifetime**, visible over the admin `readiness` operation.
   A failure is logged and leaves the daemon running with the gate closed.
