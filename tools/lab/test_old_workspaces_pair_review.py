@@ -2,7 +2,7 @@
 
 Planted evidence, stops at each step and wrong variables. The review found 19 gaps and marked them
 expectedFailure; all are mended, and the tests now hold them shut (FOUND and the tests after it). The review of
-the evidence of 2026-12-26 found four more (STILL_OPEN), marked the same way: mend one, then take it to FOUND. Run with:
+the evidence of 2026-12-26 found four more, which are mended too (task 7m5). Run with:
 
     python3 -B -m unittest discover -s tools/lab -p 'test_old_workspaces_pair_review.py' -v
 """
@@ -92,10 +92,7 @@ FOUND = {
     'the_quota_is_not_the_planned_one': sub('full.txt', r'^READ quota \d+', 'READ quota 999999999999'),
     'a_step_from_the_day_before': later('clean-2.txt', -86400),
     'the_workspace_that_serves_is_empty': sub('clean-1.txt', r'^(AFTER .* files) \d+ bytes \d+', r'\1 0 bytes 0'),
-}
-
-# What the judge does not see at ff4b0542. The evidence of r1 and r2 has none of it: read by the reviewer.
-STILL_OPEN = {
+    # Of the review of the evidence, at ff4b0542.
     'the_space_of_the_old_workspace_does_not_come_back': lambda d: sub('clean-1.txt', r'^READ free_settled .*', 'READ free_settled ' + re.search(
         r'^READ free_served (\d+)', (d / 'clean-1.txt').read_text(), re.M)[1])(d),
     'a_removal_had_begun_in_the_refused_start': sub('held.txt', r'^(AFTER .* progress) yes', r'\1 no'),
@@ -139,8 +136,6 @@ def found(edit):
 
 for _name, _edit in FOUND.items():
     setattr(Evidence, 'test_' + _name, found(_edit))
-for _name, _edit in STILL_OPEN.items():
-    setattr(Evidence, 'test_open_' + _name, unittest.expectedFailure(found(_edit)))
 
 
 class RealEvidence(unittest.TestCase):
@@ -152,19 +147,31 @@ class RealEvidence(unittest.TestCase):
         self.assertEqual(verdict.judge(self.RESULTS / '20261226-old-workspaces-pair-r2')[0], [])
 
     def test_r1_fails_by_its_time_alone(self):
-        wrong = verdict.judge(self.RESULTS / '20261226-old-workspaces-pair-r1')[0]
-        self.assertEqual([re.sub(r'\d+ s', 'N s', w) for w in wrong], ['%s: the start took up to N s, over 15' % s for s in verdict.STARTS[1:]])
+        wrong, e = verdict.judge(self.RESULTS / '20261226-old-workspaces-pair-r1')
+        self.assertEqual([re.sub(r'\d+ s', 'N s', w) for w in wrong], ['%s: the start took up to N s, over 15' % s for s in e.starts[1:]])
+        self.assertEqual([x.split(':')[0] for x in verdict.parts_of(wrong, e)], ['DATA AND EVIDENCE right', 'TIME over'])
+
+
+    def test_r1_is_told_as_half_the_disks(self):
+        """F3: about 23 s of reading and 21 s of writing were called the product's own work, all of it."""
+        lines = verdict.reads_as(verdict.judge(self.RESULTS / '20261226-old-workspaces-pair-r1')[1])
+        self.assertEqual([bool(re.search(r"MIXED, \d+ s the product's own .* and 2\d s this VM's disk", x)) for x in lines], [True] * 7, lines)
+
+    def test_the_load_of_both_is_unknown(self):
+        for run in ('r1', 'r2'):
+            lines = verdict.loads_as(verdict.judge(self.RESULTS / ('20261226-old-workspaces-pair-' + run))[1])
+            self.assertEqual([x[:12] for x in lines], ['LOAD unknown'])
 
 
 class Stops(unittest.TestCase):
     """The connection is lost at each step. What is left is what the sheet says, and what it does not."""
 
-    TURNS = ('install', 'begin', 'full', 'clean-1', 'kill', 'clean-4', 'snapshot', 'held', 'freed', 'end')
+    TURNS = ('install', 'begin', 'full', 'clean-1', 'kill', 'clean-4', 'snapshot', 'held', 'freed', 'first-kill', 'second-kill', 'writes', 'written', 'end')
 
     def cut(self, at):
         pair = author.Pair(type(self))
         real = pair.prefix('freebsd')
-        play.program(pair.t / 'lost', 'case "$1" in *" %s "*) exit 255 ;; esac' % at, 'exec %s "$1"' % real)
+        play.program(pair.t / 'lost', 'case "$1" in *" %s "*) touch %s/lost-step; exit 255 ;; esac' % (at, pair.t), 'exec %s "$1"' % real)
         pair.prefix = lambda who, was=pair.prefix: str(pair.t / 'lost') if who == 'freebsd' else was(who)
         return pair
 

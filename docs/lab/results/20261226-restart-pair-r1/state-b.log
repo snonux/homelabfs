@@ -1,0 +1,4 @@
+{"supervisor":"starting","listen":"ADDR-1:32149","client":"ADDR-2","volume_id":"UUID-17"}
+{"supervisor":"starting","listen":"ADDR-1:32149","client":"ADDR-2","volume_id":"UUID-17","pid":51251}
+{"supervisor":"serving","listen":"ADDR-1:32149","client":"ADDR-2","volume_id":"UUID-17","pid":51251}
+{"supervisor":"ending","listen":"ADDR-1:32149","client":"ADDR-2","volume_id":"UUID-17","pid":51251,"reason":"stop"}

@@ -1,0 +1,63 @@
+READ run restart-pair-20261226-r2
+READ at 1798260499.218
+READ boot 1798255727
+READ asked 1798260499.224
+READ settled 1798260502.883
+READ allowed 1798260512.927
+READ supervisor 94060
+READ old_pid 2036
+READ daemons 1
+KILLED none
+READ spent 0
+STATE {"supervisor":"ending","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","pid":1747,"reason":"restart"}
+STATE {"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1"}
+STATE {"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","pid":2036}
+STATE {"supervisor":"serving","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","pid":2036}
+LOG {"time":"2026-12-26T04:48:19.226243506Z","level":"INFO","msg":"restarting the daemon"}
+LOG {"time":"2026-12-26T04:48:19.226587842Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+LOG {"time":"2026-12-26T04:48:19.226646198Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+LOG 2026/12/26 04:48:22 fsservice: start: disk reserve 37431168 bytes, 6140318208 are free, 6102887040 are left to grow
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-2
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-3
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-4
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-5
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-6
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-7
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-8
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-9
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-10
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-11
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-12
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-13
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-14
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-19
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-20
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-21
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-22
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-23
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-24
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-25
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-26
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-27
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-28
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-29
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-30
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-31
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-32
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-33
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-34
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-35
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-36
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-37
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-38
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-39
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-40
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-41
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-42
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-43
+LOG 2026/12/26 04:48:22 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-44
+LOG {"time":"2026-12-26T04:48:22.837342873Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-1","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"clean","guest_vm":""}
+LOG {"time":"2026-12-26T04:48:22.8375283Z","level":"INFO","msg":"the daemon serves the export under supervision","pid":2036}
+LOG {"time":"2026-12-26T04:48:22.887073568Z","level":"INFO","msg":"CSI stage readopted; the export serves","volume":"UUID-1","view":"canary","stage":4,"epoch":1}
+LOG {"time":"2026-12-26T04:48:32.89329323Z","level":"INFO","msg":"one automatic restart after a kill is allowed again"}
+RESULT OK m4-042-hup

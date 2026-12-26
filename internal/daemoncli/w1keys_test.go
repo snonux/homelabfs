@@ -672,7 +672,11 @@ func runSolo(t *testing.T, s *serveCluster, m int, opts serveOptions, set func(*
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
-	serve, err := startReplicationServe(ctx, loaded, slog.New(slog.NewTextHandler(io.Discard, nil)), opts)
+	logs := io.Discard
+	if s.logs[m] != nil {
+		logs = s.logs[m]
+	}
+	serve, err := startReplicationServe(ctx, loaded, slog.New(slog.NewTextHandler(logs, nil)), opts)
 	if err != nil {
 		cancel()
 		t.Fatal(err)

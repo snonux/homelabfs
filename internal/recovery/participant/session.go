@@ -2,7 +2,7 @@ package participant
 
 // The takeover session at the node (T6 slice 6i-4, task ad5;
 // docs/spec/Takeover/16-the-steps-at-a-serving-node.md, "The session at the node"): asks come in, and each gets
-// its answer or its refusal. No daemon has a carrier for it before 6j; only tests do.
+// its answer or its refusal. In a daemon normalnode.ServeTakeovers has the sessions.
 
 import (
 	"context"

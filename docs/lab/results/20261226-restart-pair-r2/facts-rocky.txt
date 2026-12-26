@@ -1,0 +1,9 @@
+OK kernel 5.14.0-741.22.1.el9_9.x86_64
+LOAD 0.00
+STOLEN 0.13
+CLOCK 1798258828.743
+OK commands
+OK the run name is new
+OK 512 MiB are free in /var/tmp
+OK nothing is mounted from ADDR-1
+OK ADDR-2 is here and reaches ADDR-1 directly

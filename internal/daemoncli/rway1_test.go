@@ -216,7 +216,7 @@ func TestRway1WitnessOfTheOlderFormat(t *testing.T) {
 	s, b, _ := rway1(t)
 	s.drop(0, b, 6)
 	_, w := s.witness(0, b, 6)
-	for format, taken := range map[string]bool{"homelabfs.journal-witness/8": true, "homelabfs.journal-witness/7": false, "homelabfs.journal-witness/6": false, "homelabfs.journal-witness/5": false, "homelabfs.journal-witness/4": false, "homelabfs.journal-witness/3": false, "homelabfs.journal-witness/2": false} {
+	for format, taken := range map[string]bool{"homelabfs.journal-witness/10": true, "homelabfs.journal-witness/9": false, "homelabfs.journal-witness/8": false, "homelabfs.journal-witness/7": false, "homelabfs.journal-witness/6": false, "homelabfs.journal-witness/5": false, "homelabfs.journal-witness/4": false, "homelabfs.journal-witness/3": false, "homelabfs.journal-witness/2": false} {
 		w.Format, w.Check = format, ""
 		raw, err := json.Marshal(w)
 		if err != nil {

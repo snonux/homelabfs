@@ -1,0 +1,13 @@
+READ run restart-pair-20261226-r1
+READ at 1798258044.111
+READ boot 1798255727
+READ daemons 0
+KILLED {  "format_version": 1,  "verdict": "refused",  "reason": "the one restart was made after the kill of 2026-12-26T04:07:14Z, and no operator has sent SIGHUP since",  "spent": true,  "time": "2026-12-26T04:07:23.887354854Z",  "pid": 49730,  "status": "signal killed"}
+READ spent 1
+STATE {"supervisor":"ending","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","reason":"the daemon exited: signal: killed; looking whether it can be started again"}
+STATE {"supervisor":"refusing","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","reason":"the daemon exited: signal: killed; not restarting the daemon by itself: the one restart was made after the kill of 2026-12-26T04:07:14Z, and no operator has sent SIGHUP since"}
+LOG {"time":"2026-12-26T04:07:23.887572396Z","level":"WARN","msg":"not restarting the daemon by itself","because":"the one restart was made after the kill of 2026-12-26T04:07:14Z, and no operator has sent SIGHUP since"}
+LOG {"time":"2026-12-26T04:07:23.887680979Z","level":"WARN","msg":"NFS refuse-all front end ready: no volume opened, every volume call answers NFS3ERR_IO","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-1"}
+LOG {"time":"2026-12-26T04:07:23.887736712Z","level":"ERROR","msg":"the export is not served: every volume call answers NFS3ERR_IO until an operator repairs the cause and sends SIGHUP","reason":"the daemon exited: signal: killed; not restarting the daemon by itself: the one restart was made after the kill of 2026-12-26T04:07:14Z, and no operator has sent SIGHUP since"}
+LOG {"time":"2026-12-26T04:07:23.903744809Z","level":"INFO","msg":"the host API answers Status, Unpublish and Unstage while the export refuses"}
+RESULT OK m5-007-look

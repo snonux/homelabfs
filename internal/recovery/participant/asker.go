@@ -1,7 +1,7 @@
 package participant
 
 // Who may ask (T6 slice 6d, C19, task ad5; docs/spec/Takeover/12-participant-messages.md, "Who
-// may ask"). The Door asks it for each request. No daemon asks a door yet.
+// may ask"). The Door asks it for each request.
 
 import (
 	"context"

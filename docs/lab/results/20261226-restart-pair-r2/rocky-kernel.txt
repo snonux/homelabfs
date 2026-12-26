@@ -1,0 +1,148 @@
+2026-12-26T04:32:27+0000 rehearsal-rocky kernel: nfs: server ADDR-3 not responding, still trying
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel: INFO: task python3:2598 blocked in I/O wait for more than 122 seconds.
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:       Not tainted 5.14.0-741.22.1.el9_9.x86_64 #1
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel: "echo 0 > /proc/sys/kernel/hung_task_timeout_secs" disables this message.
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel: task:python3         state:D stack:0     pid:2598  tgid:2598  ppid:1      flags:0x00000002
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel: Call Trace:
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  <TASK>
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  __schedule+0x215/0x560
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? __wb_update_bandwidth+0x37/0x1d0
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  schedule+0x2c/0xb0
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  io_schedule+0x41/0x70
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  folio_wait_bit+0xd9/0x200
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? __pfx_wake_page_function+0x10/0x10
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  folio_wait_writeback+0x27/0x80
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  __filemap_fdatawait_range+0x79/0xe0
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? filemap_fdatawrite_wbc+0x71/0x90
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? __filemap_fdatawrite_range+0x54/0x80
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  file_write_and_wait_range+0x88/0xb0
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  nfs_file_fsync+0x97/0x1e0 [nfs]
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  __x64_sys_fsync+0x33/0x60
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  do_syscall_64+0x5f/0xe0
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? syscall_exit_work+0xff/0x130
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? syscall_exit_to_user_mode+0x19/0x40
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? do_syscall_64+0x6b/0xe0
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? fpregs_restore_userregs+0x46/0xd0
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? arch_exit_to_user_mode_prepare.constprop.0+0x78/0x80
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? syscall_exit_to_user_mode+0x19/0x40
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? do_syscall_64+0x6b/0xe0
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? rseq_get_rseq_cs+0x1d/0x230
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? rseq_ip_fixup+0x6d/0x1b0
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? file_check_and_advance_wb_err+0x2e/0xd0
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? __rseq_handle_notify_resume+0x25/0xc0
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? exit_to_user_mode_loop+0xd8/0x130
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? arch_exit_to_user_mode_prepare.constprop.0+0x78/0x80
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? syscall_exit_to_user_mode+0x19/0x40
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? do_syscall_64+0x6b/0xe0
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? syscall_exit_to_user_mode+0x19/0x40
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? do_syscall_64+0x6b/0xe0
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? handle_softirqs+0x169/0x2b0
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? clear_bhb_loop+0x30/0x80
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? clear_bhb_loop+0x30/0x80
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? clear_bhb_loop+0x30/0x80
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? clear_bhb_loop+0x30/0x80
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  ? clear_bhb_loop+0x30/0x80
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  entry_SYSCALL_64_after_hwframe+0x76/0x7e
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel: RIP: 0033:0x7f2fa1105fa7
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel: RSP: 002b:00007fff46cb0c08 EFLAGS: 00000246 ORIG_RAX: 000000000000004a
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel: RAX: ffffffffffffffda RBX: 00007f2fa1105f90 RCX: 00007f2fa1105fa7
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel: RDX: 0000000000000000 RSI: 0000000000000000 RDI: 0000000000000005
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel: RBP: 0000000000000005 R08: 0000000000000000 R09: 0000000000000002
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel: R10: 00007f2fa0e027e0 R11: 0000000000000246 R12: 00007f2fa0e027e8
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel: R13: 00005587c48f88e0 R14: 00005587c48f6d90 R15: 00007f2fa0e027f0
+2026-12-26T04:33:25+0000 rehearsal-rocky kernel:  </TASK>
+2026-12-26T04:34:28+0000 rehearsal-rocky kernel: nfs: server ADDR-3 OK
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel: INFO: task python3:2598 blocked in I/O wait for more than 122 seconds.
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:       Not tainted 5.14.0-741.22.1.el9_9.x86_64 #1
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel: "echo 0 > /proc/sys/kernel/hung_task_timeout_secs" disables this message.
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel: task:python3         state:D stack:0     pid:2598  tgid:2598  ppid:1      flags:0x00000002
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel: Call Trace:
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  <TASK>
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  __schedule+0x215/0x560
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  ? __wb_update_bandwidth+0x37/0x1d0
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  schedule+0x2c/0xb0
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  io_schedule+0x41/0x70
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  folio_wait_bit+0xd9/0x200
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  ? __pfx_wake_page_function+0x10/0x10
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  folio_wait_writeback+0x27/0x80
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  __filemap_fdatawait_range+0x79/0xe0
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  ? filemap_fdatawrite_wbc+0x71/0x90
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  ? __filemap_fdatawrite_range+0x54/0x80
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  file_write_and_wait_range+0x88/0xb0
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  nfs_file_fsync+0x97/0x1e0 [nfs]
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  __x64_sys_fsync+0x33/0x60
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  do_syscall_64+0x5f/0xe0
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  ? syscall_exit_to_user_mode+0x19/0x40
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  ? do_syscall_64+0x6b/0xe0
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  ? do_syscall_64+0x6b/0xe0
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  ? syscall_exit_to_user_mode+0x19/0x40
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  ? do_syscall_64+0x6b/0xe0
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  ? handle_softirqs+0x169/0x2b0
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  ? clear_bhb_loop+0x30/0x80
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  ? clear_bhb_loop+0x30/0x80
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  ? clear_bhb_loop+0x30/0x80
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  ? clear_bhb_loop+0x30/0x80
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  ? clear_bhb_loop+0x30/0x80
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  entry_SYSCALL_64_after_hwframe+0x76/0x7e
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel: RIP: 0033:0x7f2fa1105fa7
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel: RSP: 002b:00007fff46cb0c08 EFLAGS: 00000246 ORIG_RAX: 000000000000004a
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel: RAX: ffffffffffffffda RBX: 00007f2fa1105f90 RCX: 00007f2fa1105fa7
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel: RDX: 0000000000000000 RSI: 0000000000000000 RDI: 0000000000000005
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel: RBP: 0000000000000005 R08: 0000000000000000 R09: 0000000000000002
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel: R10: 00007f2fa0e027e0 R11: 0000000000000246 R12: 00007f2fa0e027e8
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel: R13: 00005587c48f88e0 R14: 00005587c48f6d90 R15: 00007f2fa0e027f0
+2026-12-26T04:37:31+0000 rehearsal-rocky kernel:  </TASK>
+2026-12-26T04:37:33+0000 rehearsal-rocky kernel: nfs: server ADDR-3 not responding, still trying
+2026-12-26T04:39:34+0000 rehearsal-rocky kernel: nfs: server ADDR-3 OK
+2026-12-26T04:42:40+0000 rehearsal-rocky kernel: nfs: server ADDR-3 not responding, still trying
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel: INFO: task python3:2598 blocked in I/O wait for more than 122 seconds.
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel:       Not tainted 5.14.0-741.22.1.el9_9.x86_64 #1
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel: "echo 0 > /proc/sys/kernel/hung_task_timeout_secs" disables this message.
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel: task:python3         state:D stack:0     pid:2598  tgid:2598  ppid:1      flags:0x00000002
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel: Call Trace:
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel:  <TASK>
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel:  __schedule+0x215/0x560
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel:  ? __wb_update_bandwidth+0x37/0x1d0
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel:  schedule+0x2c/0xb0
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel:  io_schedule+0x41/0x70
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel:  folio_wait_bit+0xd9/0x200
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel:  ? __pfx_wake_page_function+0x10/0x10
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel:  folio_wait_writeback+0x27/0x80
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel:  __filemap_fdatawait_range+0x79/0xe0
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel:  ? filemap_fdatawrite_wbc+0x71/0x90
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel:  ? __filemap_fdatawrite_range+0x54/0x80
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel:  file_write_and_wait_range+0x88/0xb0
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel:  nfs_file_fsync+0x97/0x1e0 [nfs]
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel:  __x64_sys_fsync+0x33/0x60
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel:  do_syscall_64+0x5f/0xe0
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel:  ? irqtime_account_irq+0x2e/0xb0
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel:  ? handle_softirqs+0x169/0x2b0
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel:  ? clear_bhb_loop+0x30/0x80
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel:  ? clear_bhb_loop+0x30/0x80
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel:  ? clear_bhb_loop+0x30/0x80
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel:  ? clear_bhb_loop+0x30/0x80
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel:  ? clear_bhb_loop+0x30/0x80
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel:  entry_SYSCALL_64_after_hwframe+0x76/0x7e
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel: RIP: 0033:0x7f2fa1105fa7
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel: RSP: 002b:00007fff46cb0c08 EFLAGS: 00000246 ORIG_RAX: 000000000000004a
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel: RAX: ffffffffffffffda RBX: 00007f2fa1105f90 RCX: 00007f2fa1105fa7
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel: RDX: 0000000000000000 RSI: 0000000000000000 RDI: 0000000000000005
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel: RBP: 0000000000000005 R08: 0000000000000000 R09: 0000000000000002
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel: R10: 00007f2fa0e027e0 R11: 0000000000000246 R12: 00007f2fa0e027e8
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel: R13: 00005587c48f88e0 R14: 00005587c48f6d90 R15: 00007f2fa0e027f0
+2026-12-26T04:43:40+0000 rehearsal-rocky kernel:  </TASK>
+2026-12-26T04:44:41+0000 rehearsal-rocky kernel: nfs: server ADDR-3 OK
+2026-12-26T05:01:41+0000 rehearsal-rocky kernel: audit: type=1305 audit(1798261301.931:1009): op=set audit_pid=0 old=687 auid=4294967295 ses=4294967295 subj=system_u:system_r:auditd_t:s0 res=1
+2026-12-26T05:01:41+0000 rehearsal-rocky kernel: audit: type=1131 audit(1798261301.932:1010): pid=1 uid=0 auid=4294967295 ses=4294967295 subj=system_u:system_r:init_t:s0 msg='unit=auditd comm="systemd" exe="/usr/lib/systemd/systemd" hostname=? addr=? terminal=? res=success'
+2026-12-26T05:01:41+0000 rehearsal-rocky kernel: audit: type=1131 audit(1798261301.934:1011): pid=1 uid=0 auid=4294967295 ses=4294967295 subj=system_u:system_r:init_t:s0 msg='unit=systemd-tmpfiles-setup comm="systemd" exe="/usr/lib/systemd/systemd" hostname=? addr=? terminal=? res=success'
+2026-12-26T05:01:41+0000 rehearsal-rocky kernel: XFS (vda3): Unmounting Filesystem UUID-82
+2026-12-26T05:01:41+0000 rehearsal-rocky kernel: audit: type=1131 audit(1798261301.964:1012): pid=1 uid=0 auid=4294967295 ses=4294967295 subj=system_u:system_r:init_t:s0 msg='unit=systemd-remount-fs comm="systemd" exe="/usr/lib/systemd/systemd" hostname=? addr=? terminal=? res=success'
+2026-12-26T05:01:41+0000 rehearsal-rocky kernel: audit: type=1131 audit(1798261301.966:1013): pid=1 uid=0 auid=4294967295 ses=4294967295 subj=system_u:system_r:init_t:s0 msg='unit=systemd-fsck-root comm="systemd" exe="/usr/lib/systemd/systemd" hostname=? addr=? terminal=? res=success'
+2026-12-26T05:01:41+0000 rehearsal-rocky kernel: audit: type=1131 audit(1798261301.968:1014): pid=1 uid=0 auid=4294967295 ses=4294967295 subj=system_u:system_r:init_t:s0 msg='unit=systemd-tmpfiles-setup-dev comm="systemd" exe="/usr/lib/systemd/systemd" hostname=? addr=? terminal=? res=success'
+2026-12-26T05:01:41+0000 rehearsal-rocky kernel: audit: type=1130 audit(1798261301.971:1015): pid=1 uid=0 auid=4294967295 ses=4294967295 subj=system_u:system_r:init_t:s0 msg='unit=systemd-reboot comm="systemd" exe="/usr/lib/systemd/systemd" hostname=? addr=? terminal=? res=success'
+2026-12-26T05:01:41+0000 rehearsal-rocky kernel: audit: type=1131 audit(1798261301.971:1016): pid=1 uid=0 auid=4294967295 ses=4294967295 subj=system_u:system_r:init_t:s0 msg='unit=systemd-reboot comm="systemd" exe="/usr/lib/systemd/systemd" hostname=? addr=? terminal=? res=success'
+2026-12-26T05:01:41+0000 rehearsal-rocky kernel: audit: type=1334 audit(1798261301.975:1017): prog-id=17 op=UNLOAD
+2026-12-26T05:01:41+0000 rehearsal-rocky kernel: audit: type=1334 audit(1798261301.975:1018): prog-id=16 op=UNLOAD
+2026-12-26T05:01:42+0000 rehearsal-rocky systemd-shutdown[1]: Syncing filesystems and block devices.
+2026-12-26T05:01:42+0000 rehearsal-rocky systemd-shutdown[1]: Sending SIGTERM to remaining processes...
+2026-12-26T05:01:42+0000 rehearsal-rocky systemd-journald[611]: Received SIGTERM from PID 1 (systemd-shutdow).

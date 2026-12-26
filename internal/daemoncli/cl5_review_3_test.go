@@ -470,7 +470,8 @@ func TestRcl5cOlderBuilds(t *testing.T) {
 		// Since the cure of M1 the notes end with the list noted-own, which a build before it does not know: it
 		// gives no witness of such a disk, by that name. One that it does give is refused for its format, as before.
 		old, err := run(binary, 1, "journal-witness", s.ask(ofA, 6)...)
-		if err != nil && !strings.Contains(old, "replica-lost-v3/noted-own") {
+		// Since cl5-traces the same goes for the birth record that every disk of these tests has.
+		if err != nil && !strings.Contains(old, "replica-lost-v3/noted-own") && !strings.Contains(old, "birth-v1: a directory that this version does not know") {
 			t.Fatalf("%v %s", err, old)
 		}
 		if err == nil {

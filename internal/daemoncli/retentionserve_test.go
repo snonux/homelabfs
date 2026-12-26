@@ -46,8 +46,27 @@ func newCatchUpCluster(t *testing.T) *catchUpCluster {
 	for m := range s.configs {
 		withRetention(&s.configs[m])
 		writeAllOrigin(t, configName(s.configs[m]), s.configs[m])
+		s.born(m)
 	}
 	return s
+}
+
+// born gives node m's journal root its birth record, as the first start on a new root does
+// (birth.go). The fixtures of these tests write journals before a daemon runs, and without the
+// record no disk is in a repair. TestCl5TheFirstStartMakesTheBirthRecord asks the start itself.
+func (s *catchUpCluster) born(m int) {
+	s.t.Helper()
+	root := filepath.Join(s.configs[m].ControlDir, "normal-journal")
+	node, err := fsapi.ParseUUID(s.configs[m].NodeID)
+	if err == nil {
+		err = os.MkdirAll(root, 0o700)
+	}
+	if err == nil {
+		err = giveBirth(root, uuidN(1), node)
+	}
+	if err != nil {
+		s.t.Fatal(err)
+	}
 }
 
 // run starts the daemons and installs an authority over them; daemon 0 is A.

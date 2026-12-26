@@ -1,0 +1,11 @@
+READ run restart-pair-20261226-r2
+READ at 1798260947.563
+READ errors 0
+READ holes 0
+READ first 1798260764.116
+READ last 1798260843.768
+READ records 1468
+READ bytes 6012928
+READ wrong 0
+READ missing 0
+RESULT OK verify m6-sync b

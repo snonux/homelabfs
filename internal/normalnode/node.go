@@ -47,6 +47,9 @@ type Config struct {
 	// and before any replication state or listener exists; an error
 	// refuses the start. It needs a Normal endpoint.
 	Emergency EmergencyGate
+	// Launched, if set, is called once the incarnation is durable and before any replication
+	// state or listener exists (task cl5-traces: the birth record of the journal).
+	Launched func(context.Context, cluster.Identity)
 }
 
 // EmergencyGate decides the boot of one lifetime from evidence it loads
@@ -157,6 +160,9 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 		return nil, err
 	}
 	n := &Node{lifetime: lifetime, askTime: cfg.Transport.Timeout * 2 / 3}
+	if cfg.Launched != nil {
+		cfg.Launched(ctx, lifetime.Identity())
+	}
 	var boot *EmergencyBoot
 	if cfg.Emergency != nil {
 		if boot, err = cfg.Emergency(ctx, lifetime.Identity()); err == nil && (boot == nil || boot.Authorizer == nil || boot.Install == nil || !cfg.Transport.Normal || boot.Barred == nil && cfg.Replication.Takeover != nil) {

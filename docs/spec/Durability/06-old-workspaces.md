@@ -240,7 +240,7 @@ A build from before the key refuses a configuration that has it: take the key ou
   [run sheet](../../lab/Old-workspaces-pair.md) on a local pair of VMs with ZFS, for a journal of 75 MB. It also shows the second start under
   a snapshot, which is refused; it does not show a removal at the dataset's own quota. Before the key is on by default: two kills in a row on
   a full volume, and the time on f3's disk, on a pool that others use and under a snapshot job
-  ([review](../../reviews/20261226-fl5-pair.md), E5 and E6).
+  ([review](../../reviews/20261226-fl5-pair.md), E5 and E6). The sheet has the two kills now, and a kill while a client writes; neither has run on the pair.
 - [The gap of question 6](#the-gap-of-question-6). The evidence of a kill stays through the next daemon's life for that too.
 - On a file system that reorders writes a power cut can leave an index that does not read. Such a
   workspace stays until a person removes it. ZFS keeps the order.

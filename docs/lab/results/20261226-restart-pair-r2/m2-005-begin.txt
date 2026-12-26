@@ -1,0 +1,4 @@
+READ run restart-pair-20261226-r2
+READ at 1798260293.252
+READ writer 2971
+RESULT OK begin m2-plain a

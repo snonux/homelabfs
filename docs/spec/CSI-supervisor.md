@@ -92,8 +92,10 @@ restart the supervisor by itself (`Restart=no`); that would be this loop again.
 ## One restart after a kill
 
 **Off by default,** key [`nfs_restart_after_kill`](Configuration.md#nfs-csi) (task `mc5`,
-`supervise_restart.go`). **Not run on any host yet:** leave it off until the
-[steps on Rocky](../lab/Guest-gate-run.md#addition-mc5-one-restart-after-a-kill) have passed. With it, the supervisor
+`supervise_restart.go`). **Leave it off.** The [steps on Rocky](../lab/Guest-gate-run.md#addition-mc5-one-restart-after-a-kill)
+passed on [a local pair of VMs](../lab/results/20261226-restart-pair-r2/README.md), not on the lab. Before it may be set (task `8m5`, [K1 to K5](../reviews/20261226-mc5-pair-evidence.md)):
+a pod with a probe on the mount; kills that hit a call the server is working on; for each volume, a start with its whole history well below
+120 s; the client node's `kernel.hung_task_panic` is 0; on the host, a jail that sees its pool, the alarm, and one kill that a restart followed. With it, the supervisor
 starts a daemon again by itself, **once**, if a SIGKILL from outside ended it and nothing speaks
 against it. The guest's calls wait meanwhile and get no `NFS3ERR_IO`. The log has one line for each
 daemon that ended, except when it stopped cleanly for a SIGHUP or an accepted stop:

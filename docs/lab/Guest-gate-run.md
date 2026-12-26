@@ -6,7 +6,7 @@
 > of the verdicts are in [Guest-gate](Guest-gate.md). **Sections:** in short,
 > preconditions, placeholders, which binary, steps and times, undo of every step, after a fault,
 > unmount by hand, the five faults of review 7b5, rehearsal, assumptions, changes for
-> after the window, addition for one restart after a kill (`mc5`, not run).
+> after the window, addition for one restart after a kill (`mc5`, not run here).
 
 ## In short
 
@@ -317,7 +317,7 @@ get them in the tools:
 
 ## Addition (mc5): one restart after a kill
 
-**Not run, and not part of G1-G10.** All steps but M7 can also run on [two local VMs](Restart-pair.md), without f3. What only a real kernel mount can show of
+**Not run on the lab, and not part of G1-G10.** All steps but M7 [passed on two local VMs](Restart-pair.md) on 2026-12-26, without f3. What only a real kernel mount can show of
 [the restart](../spec/CSI-supervisor.md#one-restart-after-a-kill). It needs a fill and a review of its own,
 because `guestgate.sh` starts `nfs-serve` alone: these steps need `nfs-supervise` with `nfs_csi`, a lab
 claim store and a stage. Everything else of this sheet holds: disposable volumes, hard mounts with
