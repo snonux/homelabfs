@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 
@@ -20,11 +21,12 @@ import (
 // A fresh local directory per member. The operator copies two sets of
 // small public records. Only the normal sessions can supply actual votes.
 type firstFormation struct {
-	dir      *vfs.OS
-	id       record.UUID
-	local    normalnode.FormationAttestation
-	commit   normalnode.FormationCommit
-	finished bool
+	dir       *vfs.OS
+	id        record.UUID
+	local     normalnode.FormationAttestation
+	commit    normalnode.FormationCommit
+	finished  bool
+	announced record.UUID
 }
 
 func checkFormationDir(c Config, o serveOptions) error {
@@ -123,10 +125,8 @@ func (f *firstFormation) advance(ctx context.Context, n *normalnode.Node, a reco
 		f.commit.Receipts = receipts
 	}
 	if f.local.Member != a.Sequencer {
-		if _, ok := n.Replication().SessionWith(a.Sequencer.Node); !ok {
-			return false, nil
-		}
-		if err := n.FormationAnnounce(ctx); err != nil {
+		sent, err := f.announce(ctx, n, a.Sequencer)
+		if !sent || err != nil {
 			return false, err
 		}
 	}
@@ -246,4 +246,25 @@ func (f *firstFormation) read(ctx context.Context, name string) (_ []byte, retEr
 		return nil, errors.New("formation record changed during read")
 	}
 	return raw[:n], nil
+}
+
+// A changed control session loses its PREPARED vote. Before local commit,
+// send the same checked vote on that new session. Never rewrite a record.
+func (f *firstFormation) announce(ctx context.Context, n *normalnode.Node, a record.Launch) (bool, error) {
+	r := n.Replication()
+	id, ok := r.SessionWith(a.Node)
+	if !ok || !r.SessionReady(id) {
+		return false, nil
+	}
+	if f.announced == id {
+		return true, nil
+	}
+	if err := n.FormationAnnounce(ctx); err != nil {
+		if errors.Is(err, normalnode.ErrNotReady) || errors.Is(err, net.ErrClosed) || !r.SessionReady(id) {
+			return false, nil
+		}
+		return false, err
+	}
+	f.announced = id
+	return true, nil
 }
