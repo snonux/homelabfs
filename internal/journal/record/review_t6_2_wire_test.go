@@ -93,7 +93,7 @@ func addT62Golden(t *testing.T, add func(any)) {
 }
 
 func TestBarrierControlWireTranscript(t *testing.T) {
-	const want = ""
+	const want = "3dbe80b3de04ad38b12b54966e875e269883be84d1ab23f29ebb5a1d336c453d"
 	f := newControlFixture(t)
 	ref := f.result
 	ref.Kind = NormalBarrierKind
@@ -116,7 +116,7 @@ func TestBarrierControlWireTranscript(t *testing.T) {
 		}
 		samples = append(samples, t62WireSample{reflect.TypeOf(v), b})
 	}
-	checkT62Transcript(t, samples, want, 600, 7)
+	checkT62Transcript(t, samples, want, 1575, 10)
 }
 
 func TestStageControlWireTranscript(t *testing.T) {

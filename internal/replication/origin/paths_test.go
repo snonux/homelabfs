@@ -89,6 +89,7 @@ func TestWhoChoosesAndWhoTells(t *testing.T) {
 		own + "operation.go choose: OriginChoice",
 		own + "operation.go stage: OriginFragment",
 		"internal/replication/sequencer/barrier.go issueBarrier: NormalBarrier", // A's, 6f
+		sim + "barrier.go Barrier: SubmitBarrier",
 		sim + "fullrestart.go NewRestart: Status",
 		sim + "history.go poll: Status",
 		sim + "origin.go Conflicting: Submit",

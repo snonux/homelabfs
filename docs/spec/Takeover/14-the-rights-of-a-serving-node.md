@@ -22,7 +22,7 @@ The right is `OriginChoice`, at every node of S, at A too. The origin takes it (
 4. says that an operation is done (`Replied`), which is the only thing that a client hears as success;
 5. asks A for a new grant, since nobody would choose for it;
 6. sends again what was chosen, after a lost session;
-7. asks for a BARRIER, writes its frame and takes A's word that it is done. No daemon routes barriers yet.
+7. asks for a BARRIER, writes its frame and takes A's word that it is done. Only a test option routes remote Sync.
 
 **A DECLINE does not need it** and `Drain` of the right does not wait for it: it only rules a COMMIT out ([part 8](08-rc01-close-and-notes.md#per-domain-close-handshake-p6) allows it after the close). A stopped origin writes one only where it did before, for a staged operation that is cancelled, also when the node stops. It takes no grant in order to decline it.
 **Whatever else bars a DECLINE without a stop bars it after one too** (C47): a `Revoke`, a sync with an uncertain end, the end of the session. The origin notes it beside the stop, and nothing lifts it again under this authority. A return of the session takes the right too, so none happens after the stop, whether the origin heard of the stop or not (C74). The operation is then in doubt, and the successor decides. That holds for A's own origin as for the others, whose journal is fenced at the release besides. It does not matter which of the two came first.
@@ -122,7 +122,9 @@ Everybody in the daemon's code who moves A's Machine or its memory role, or writ
 | `streamLock`: the transaction service | each of its calls | yes, and `OriginChoice` too: [transactions at A](#transactions-at-a) |
 | `SharedJournal.Exclusive`: the receiver's checkpoints (`catchUpRound.flush`) and the reserve of releases (`CatchUp.reserve`), in the stream of each node | the catch-up | **none** (C50) |
 | `SharedJournal.Exclusive`: the releases, the trim and its cleaning (`gcTrim`) | the trim | **none** (C50) |
-| BARRIER at A (`sequencer`) | nobody: no daemon routes it | its step would be one of these |
+| `Replication.submitBarrier`, `closure.barrierData`, `barrierDurable` and `finishBarrier` | remote Sync in tests | yes, `closure.sequence` covers submission, verification, retention, completion and the reply |
+| `closure.checkSyncHolder` | the sweep of waiting requests behind an issued cut | yes, through `checkHolder` |
+| `closure.withdrawEnded` | a closed session | none for cancelling a queued barrier. An issued cut stays |
 
 **The writers without a right go on after a stop, so A's stream can grow after `Drain`,** and whoever counts on "A writes nothing after `D3`" is wrong. It is safe, for none of them grants, accepts, selects or publishes: a checkpoint of the receiver says only what A has on its disk of *other* streams, a release takes only what a checkpoint and the other nodes have, and the trim deletes only that. A successor that finds them learns nothing false, and they end when the floor closes the authority.
 
@@ -148,6 +150,8 @@ C48. What a client hears comes from one of these. The list is in `TestWhoAnswers
 | --- | --- | --- |
 | a read | A's answer | the rules above |
 | CREATE and every other write | the origin's outcome, or A's denial | [a stop in the middle](#a-stop-in-the-middle) |
+| numbered mutation (test option) | `sendID` and `settle` as for other writes. An exact retry may return the answer already recorded under this install | replay makes no choice, sends no frame and cannot cross an install. Draining may return a recorded answer, including IO in doubt |
+| remote Sync (test option) | GETATTR at A first, then `SubmitBarrier` and `WaitBarrier` | the read follows the rules above. Submission, the cut and DONE each need `OriginChoice`. A wait can tell an already completed outcome. A stop cannot complete an unconfirmed cut |
 | **UNLINK, RMDIR, RENAME** | they look up the names at A first. **If A refuses that read, its answer is the result of the write, and the origin is never asked** | as a read. Once A is stopped: `Unavailable`, also for a name that is missing. If only this node's `OriginChoice` is stopped and A serves: `NOT_FOUND` for a missing name, `Unavailable` for one that is there |
 
 So such a `NOT_FOUND` is a read and has its limits: an A that was not reached by a `D3` still gives it, and only `C3` proves that nobody hears it any more. Nothing was sent for it, so no write is lost.

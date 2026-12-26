@@ -172,6 +172,14 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"slot_holder.go closure.refuseBehind: machine.InUse",
 			"slot_holder.go closure.repeat: machine.Holder",
 			"slot_holder.go closure.repeat: machine.Resend",
+			"sync_route.go Replication.submitBarrier: c.sequence",
+			"sync_route.go Replication.submitBarrier: machine.SubmitBarrier",
+			"sync_route.go closure.barrierData: c.sequence",
+			"sync_route.go closure.barrierData: machine.CheckBarrierFrame",
+			"sync_route.go closure.barrierDurable: c.sequence",
+			"sync_route.go closure.checkSyncHolder: machine.DenyQueued",
+			"sync_route.go closure.finishBarrier: machine.CompleteBarrier",
+			"sync_route.go closure.finishBarrier: recipient.RetainBarrier",
 			"snapshot_gate.go snapshotGate.drainStep: cl.sequence",
 			"snapshot_gate.go snapshotGate.drainStep: machine.DenyWaiting",
 			"snapshot_gate.go snapshotGate.drainStep: machine.Quiescent",
@@ -224,6 +232,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"closure.go closure.release: serial.mu",
 			"ended_sessions.go closure.withdraw: serial.quiet",
 			"ended_sessions.go closure.withdrawEnded: machine.Withdraw",
+			"ended_sessions.go closure.withdrawEnded: machine.CancelBarrier",
 			"serving_gate.go closure.cancelStopped: carrier.Control",
 			"serving_gate.go closure.cancelStopped: machine.CancelFrom",
 			"serving_gate.go closure.cancelStopped: serial.quiet",
@@ -362,28 +371,43 @@ func TestWhoShowsACut(t *testing.T) {
 // write can end with the answer of a read: UNLINK, RMDIR and RENAME look the names up first.
 func TestWhoAnswersAClient(t *testing.T) {
 	compareUses(t, uses(t, func(x, name string) bool {
-		return name == "Dispatch" || name == "Completion" ||
-			x == "c" && slices.Contains([]string{"read", "readUntil", "lookup", "look", "mutateNames", "mutate", "send", "settle"}, name)
+		return name == "Dispatch" || name == "DispatchNumbered" || name == "Completion" ||
+			x == "c" && slices.Contains([]string{"read", "readUntil", "lookup", "look", "mutateNames", "mutate", "send", "settle",
+				"executeJob", "numbered", "replay", "sendID", "finishStopped", "syncCall", "syncBarrier"}, name)
 	}), map[string][]string{
 		"a read of A, which hangs on SequencerGate": {
-			"client.go Client.Dispatch: c.read",
+			"client.go Client.dispatch: c.read",
+			"client_sync.go Client.syncCall: c.readUntil",
 			"client_calls.go Client.read: c.readUntil",
 			"client_calls.go Client.readUntil: adapter.Dispatch",
 		},
 		"a write, which hangs on OriginChoice": {
-			"client.go Client.run: c.mutate",
+			"client_numbered.go Client.executeJob: c.mutate",
 			"client_calls.go Client.mutate: c.send",
-			"client_calls.go Client.send: c.settle",
+			"client_calls.go Client.send: c.sendID",
+			"client_numbered.go Client.numbered: c.sendID",
+			"client_calls.go Client.sendID: c.settle",
 			"client_names.go Client.mutateNames: c.send",
 		},
+		"an attested barrier, after the read": {
+			"client_numbered.go Client.executeJob: c.syncCall",
+			"client_sync.go Client.syncCall: c.syncBarrier",
+		},
+		"an earlier answer under the same install, no new choice": {
+			"client_numbered.go Client.executeJob: c.numbered",
+			"client_numbered.go Client.numbered: c.replay",
+			"client_numbered.go Client.finishStopped: c.replay",
+		},
 		"a write that a read of A can end": {
-			"client.go Client.run: c.mutateNames",
+			"client_numbered.go Client.executeJob: c.mutateNames",
 			"client_names.go Client.mutateNames: c.look",
 			"client_names.go Client.look: c.lookup",
 			"client_names.go Client.lookup: c.readUntil",
 		},
 		"hands on": {
 			"client.go finish: r.Completion",
+			"client.go Client.run: c.executeJob",
+			"client.go Client.run: c.finishStopped",
 			"placement.go placementFrontend.Dispatch: fs.Dispatch",
 		},
 	})
