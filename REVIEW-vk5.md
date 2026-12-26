@@ -5,7 +5,8 @@
 > starts the watcher and before the rehearsal (CN9). **Sections:** verdict, conditions, details, the author's list, E8 to E15, what ran;
 > then the **second look** at `d7a67067`, X1 to X10; then the **last look** at `19cc6415`,
 > Y1 to Y7; then **one more look** at `70cd6a65`, Z1 to Z5; then **vk5-alive** at `082d7d90`,
-> A1 to A6; then **vk5-gaps** at `f00adbc1` and `162acb8f`, B1 to B4, and corrects A1; then its **second look** at `437af3dd`, which has the conditions that are open: B3 and C1 to C5.
+> A1 to A6; then **vk5-gaps** at `f00adbc1` and `162acb8f`, B1 to B4, and corrects A1; then its **second look** at `437af3dd`, C1 to C5; then its **third look** at `40d02671`,
+> where these are met. Open: B3, D1 and D2.
 
 ## Verdict: PASS with conditions
 
@@ -656,3 +657,58 @@ function `ps` and not for these two callers. Linux does not show it, so there is
 - Not run: the author's runs, `canary-alive-vm.sh`, the full suite. No host was contacted.
 
 **Attack first at the next look:** the lock of a question that is left behind by a killed asker or a reboot (the cure of C2 and C3 must not blind the guard), and C1's check with `/bin/sh` of FreeBSD.
+
+# vk5-gaps, third look: `40d02671`
+
+## Verdict: PASS with conditions. Nothing stands in the way of the freeze
+
+Read and attacked: that commit only. **C1, C2, C3 and C5 are met, C4 too.** No way to a wrong signal found. Two gaps are left in `ps`; both end in "no reading" or in one `ps` too many. The freeze fixes the script they are in, so each is to be cured **or accepted in writing**.
+
+| # | What | Due |
+|---|---|---|
+| D1 | A file system with **one free block**: every question is "no reading", and the way without a file is never taken | before the 24 hours |
+| D2 | A question's time is read before the wait for an earlier asker; and an asker that stood still for over 32 s removes the next one's question | before the 24 hours |
+
+## C1 to C5
+
+| # | Met | By what |
+|---|---|---|
+| C1 | yes | a link, another user's directory, a file, a mode open to others, a link to nothing: refused, nothing written through it (my tests). `/var/run/hfs-ps` as root and the refused link: the operator's FreeBSD run |
+| C2 | yes | one of two askers has the question; answer and status are each asker's own |
+| C3 | yes | a `ps` whose shell, timeout and loop were all killed still keeps its question (my test) |
+| C4 | yes, by reading and the earlier test | seconds, not turns. The last look comes on top, up to about a minute. A step of the clock ends the wait early: a stop then says "did not exit", and the dead-man goes on to its SIGQUIT sooner |
+| C5 | yes, by reading and the author's played `timeout` | see "The watcher's `fail`" below |
+
+## The author's questions
+
+**The fifo.** On FreeBSD 15.1 an open for reading returns at once while a process holds it, and waits when none does (the operator's run of `canary-alive-vm.sh`, 37 of 37). Who else can open it: only the same user, it is 0600 in a 0700 directory. Another asker's look opens it for reading only and does not count as "held" (my test). If `mkfifo` fails, only the written time is left, as before.
+Each left question costs its finder 5 s for this look, after the wait of up to 32 s.
+
+**The break of a left lock.** Two askers forced to break it at the same moment: two `ps` at most, each asker has its own whole answer or none, and the next question is clean (my test). **Leaving this open is harmless.** Files of the old asker only are removed.
+
+**Check and use.** Below `/var/run`: nobody but root can get between. Elsewhere it holds as long as the directory above has the sticky bit, or only its owner writes there: then nobody else can rename or replace a directory that is one's own. With a `TMPDIR` that others can write and that has no sticky bit, another user can swap it after the check. So: **start the tools as root without `TMPDIR`**; one line in the document. Two tools with different `TMPDIR` also do not see each other's question.
+What is left of the attack below `/tmp`: a planted directory is refused, and then each `ps` has 5 s and not 30 (B1 for that case). It is said in the log. It does not concern root without `TMPDIR`.
+
+**noclobber on a full file system.** Quite full: the answer's own file cannot be written and `ps` runs alone. Good. One block free: D1.
+
+**No reading for a minute.** The minute counts from the start of the `ps` that had to be ended, so it is some 30 s after its end (my test, scaled). For the dead-man that is **one more delay of about 30 s for each `ps` that ran into its limit**, once the host is well again. While each `ps` takes over 30 s there is no reading at all, with or without the rest, so there is no upper limit in time: the plan's 130 s do not hold there, nor do the "4 to 6 minutes" of the document, which are for a `ps` just under 30 s. It is the safe side: no signal without a proof. The document should say that second half.
+
+**The watcher's `fail`** (by reading). With `--foreground` SIGTERM after 60 s reaches only the tool's shell. Its trap runs when the `ps` under way has come back, and it then ends without a signal: no left-over process can signal later. But the watcher's own signal comes up to about a minute later than `FAIL_S` says. In exchange it always comes. Worth a line in the document.
+
+## The conditions
+
+**D1.** `ps_take` returns 1 for "another has it" and for "made, but the line did not fit". In the test (a small tmpfs with one block left after the directory) the answer's file took the last block, the question's file was made empty, and `ps` called that "taken": `ps_free` removed it, `ps_take` failed again, and so four times out of four. At `437af3dd` a failed write went to `ps` alone. I do not know how close ZFS comes to this; it needs the file system of `/var/run` to be all but full, and lasts as long as that.
+Cure: when the second `ps_take` fails and the question's file is empty or gone, take the way without a file.
+
+**D2.** (a) `ps_t` is set at the start of `ps` and written after the wait: a question that waited 30 s is 30 s old when it begins. The next asker then does not wait for it but gets "no reading" at once, and the rest after a `ps` that had to be ended is shorter. (b) An asker that has its status and is stopped for over 32 s before its `rm` removes the files of whoever took the question in between: a third asker starts a second `ps` beside the running one.
+Both are safe: each has its own answer. Cure: set `ps_t` in `ps_take`; remove `.at` and `.life` only if `.at` still names one's own file.
+
+## What ran
+
+- `vk5-gaps-review-3-tests` at `ee39d2c84`, on top of `40d02671`: `tools/lab/test_vk5_gaps_review3.py`, eight attacks on the function `ps` of each of the two tools, three of them marked (D1, D2 twice). With the marks off each of the three fails for its reason. Limits 1, 3 and 2 s there.
+- On btrfs, as nobody, with high PIDs and dash: green; D1 needs root and was skipped there. With only busybox or mksh: skipped (A6).
+- The quick set against `origin/main` on that commit: PASS. All `TestWho...` green. No Go file was changed, so no package had to run again.
+- From the operator, not by me: `canary-alive-vm.sh` of `40d02671` on FreeBSD 15.1-RELEASE-p8 as root, PASS, 37 checks.
+- Not run: the author's runs again, the full suite, `wait_exit` and the watcher's `fail` with a slow `ps` on FreeBSD. No host was contacted.
+
+**Attack first at the next look:** D1's cure (the way without a file must not open a second `ps` beside one that hangs).
