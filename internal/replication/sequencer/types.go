@@ -183,8 +183,8 @@ const (
 )
 
 // Event reports one Step. Code is set for Denied and a refused barrier; Slot
-// for Granted, Waiting and BarrierIssued; Grant for Granted and a Waiting
-// grant.
+// for Granted, Waiting and BarrierIssued except while retrying before a
+// grant. Grant is set for Granted and a Waiting grant.
 type Event struct {
 	Kind      EventKind
 	Operation fsapi.UUID

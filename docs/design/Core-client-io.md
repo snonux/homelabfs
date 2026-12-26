@@ -561,8 +561,8 @@ Fixes come first and slice 6 precedes 5. Slices 1 (CREATE, WRITE and reads by ob
 4. *`IO` in doubt at an NFS client*: applications take it as failed, but it may be done.
 5. *A killed holder*: writes are refused until `ad5`; since 6a no new authority helps.
 6. *A holder that installs the same authority again* with its slot open: the same.
-7. *R2*: a passing planning or staging error of one node's request ends another's step;
-   that node's session ends, and it resumes.
+7. *R2*: by default another origin's planning or staging error ends the session. With `ClientOptions.IsolateDispatchRetries`
+   and without runs, a pre-grant retry waits for the next step or tick. Its own request and ledger errors still fail.
 8. *Waiting for room in A's journal* is unbounded by default without runs
    (`TestClientBehindARequestWithoutRoom`). With `ClientOptions.BoundRoomWait` on A,
    after `HolderWait` from its first look at the same ungranted head, A drops any

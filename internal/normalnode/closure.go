@@ -50,6 +50,7 @@ type closure struct {
 	carrier        Carrier
 	early          earlyDurable
 	clients        bool // the client path: REQUESTs reach the Machine
+	isolateRetries bool
 	ended          endedSessions
 	hold           slotHold
 	runs           *closureRuns            // the one order of writes and transactions, or nil
@@ -99,6 +100,7 @@ func (s *roleState) build(ctx context.Context, a record.NormalAuthority) (*closu
 	}
 	c := &closure{hash: hash, frames: sequencer.NewFrameStore(), carrier: s.carrier(), clients: s.cfg.planner != nil}
 	c.hold.boundRoomWait = s.cfg.boundRoomWait
+	c.isolateRetries = s.cfg.isolateRetries && s.cfg.runs == nil
 	c.budget = s.cfg.Budget // one budget for the view and the Machine
 	if s.cfg.runs != nil {
 		c.runs = &closureRuns{partner: a.OwnerPartner, carrier: s.cfg.Carrier.(orderCarrier), held: s.cfg.runs.held, looked: func() error { return s.order.repl.everyNodeLooked(hash) }}
@@ -285,6 +287,13 @@ func (c *closure) pump(ctx context.Context, own record.UUID) (sequencer.Event, e
 		c.offerCut(ctx)
 		var err error
 		e, err = c.machine.Step(ctx)
+		// The next message or holder tick tries the same head again. Stop
+		// dispatching here so this step can deliver the previous answer.
+		if err != nil && c.isolateRetries && ctx.Err() == nil {
+			if waiting, ok := sequencer.WaitingOnRetry(err); ok && waiting.Operation != own {
+				return waiting, nil
+			}
+		}
 		if unsent := e.Kind == sequencer.Granted || e.Kind == sequencer.Denied; err != nil && (!unsent || e.Operation == own) {
 			return e, err
 		}

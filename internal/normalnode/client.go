@@ -51,7 +51,10 @@ type ClientOptions struct {
 	// BoundRoomWait applies HolderWait to writes waiting for space in A's
 	// journal before a grant. Runs have their own rule.
 	BoundRoomWait bool
-	Journal       segment.Backend
+	// IsolateDispatchRetries keeps a different client's step alive while
+	// an ungranted request waits for the planner or view. Without runs only.
+	IsolateDispatchRetries bool
+	Journal                segment.Backend
 	// Space asks the disk of Journal for its free space, before this node sends a request,
 	// grants one or stores a copy (write_floor.go). nil, as in most tests, asks nothing.
 	Space SpaceSource
@@ -137,6 +140,7 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	k.halted, k.halt = context.WithCancel(k.ctx)
 	roles := *c.Roles
 	roles.boundRoomWait = c.Client.BoundRoomWait
+	roles.isolateRetries = c.Client.IsolateDispatchRetries
 	roles.room = newDiskRoom(c.Client.Space, l)
 	roles.planner = func(p *fsservice.LogicalPlanner) sequencer.Planner { return clientWrites{p, roles.room} }
 	if c.Client.Retirement {
