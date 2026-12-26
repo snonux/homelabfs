@@ -83,6 +83,11 @@ func (s RestartSessions) Negotiate(peer cluster.Identity, session record.UUID, d
 	if r.local != a.Sequencer {
 		return ErrNotReady
 	}
+	if c := s.Node.Carrier(); c != nil {
+		if in := c.dispatching.Load(); in != nil && in.launch.Node == peer.Node {
+			return ErrNotReady
+		}
+	}
 	return r.excludeLocked(launch)
 }
 
