@@ -1,0 +1,39 @@
+cat > /tmp/claude-0/s/767772924588/scratchpad/e8.py <<'EOF'
+import pathlib
+def edit(f,*prs):
+    p=pathlib.Path('/home/user/homelabfs/tools/lab/')/f; t=p.read_text()
+    for a,b in prs:
+        assert t.count(a)==1,(t.count(a),a); t=t.replace(a,b)
+    p.write_text(t)
+edit('restart-pair-rocky.py',
+("""    size, last = kind_of(name)[0], wanted(p, name, v)
+    if not size:
+        return verify_names(p, name, v)
+""","""    size = kind_of(name)[0]
+    if not size:
+        return verify_names(p, name, v)
+    last = wanted(p, name, v)
+"""),
+("""# With fewer records in the file than are written it is written over, again and again.
+""","""# With fewer records in the file than are written it is written over, again and again. The rates are
+# low on purpose: a start reads the whole journal, and has to be over before the 120 s are.
+"""),
+("""    'sync': (4096, True, 0.02, 1 << 20, 1 << 20),    # M2, M6: success of fsync means durable
+    'plain': (32768, False, 0.04, 1 << 20, 1 << 20),  # M2: nobody syncs, only close does
+    'flood': (65536, False, 0.0, 512, 1 << 24),      # M6: a backlog of dirty pages, 32 MiB
+""","""    'sync': (4096, True, 0.05, 1 << 20, 1 << 20),    # M2, M6: success of fsync means durable
+    'plain': (8192, False, 0.04, 1 << 20, 1 << 20),  # M2, M6: nobody syncs, only close does
+    'flood': (32768, False, 0.1, 512, 1 << 20),      # M6, M8: a backlog of dirty pages, 16 MiB
+"""),
+("    except (Stop, OSError) as e:\n        say('RESULT STOP","    except Exception as e:\n        say('RESULT STOP"),
+("%s: %s' % (action, e))\n        return 1","%s: %s' % (action, e if isinstance(e, (Stop, OSError)) else repr(e)))\n        return 1"),
+)
+edit('restart-pair-drive.py',
+("""        lines = out.decode(errors='replace').splitlines()
+        print('\\n'.join(x for x in lines if x.startswith(('BAD', 'RESULT STOP', 'READ io', 'READ umount'))), end='\\n' if status else '', flush=True)
+""","""        for line in out.decode(errors='replace').splitlines():
+            if line.startswith(('BAD', 'RESULT STOP', 'READ io', 'READ umount')):
+                print('   ' + line, flush=True)
+"""))
+EOF
+python3 /tmp/claude-0/s/767772924588/scratchpad/e8.py; S=/tmp/claude-0/s/767772924588/scratchpad; $S/vm/clear restart-pair-20261226-r92; (setsid $S/drive restart-pair-20261226-r93 m2,m3,m4a,m5 > $S/ev/r93.out 2>&1 &); grep -h "plain\|sync" $S/ev/*r92/m2-01[45]*.txt; cat $S/ev/*r92/m2-016-hup.txt | cut -c1-330

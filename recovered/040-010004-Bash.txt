@@ -1,0 +1,20 @@
+cat > /tmp/claude-0/s/767772924588/scratchpad/e9.py <<'EOF'
+import pathlib
+def edit(f,*prs):
+    p=pathlib.Path('/home/user/homelabfs/tools/lab/')/f; t=p.read_text()
+    for a,b in prs:
+        assert t.count(a)==1,(t.count(a),a); t=t.replace(a,b)
+    p.write_text(t)
+edit('test_restart_pair.py',
+("""        if words[1] == 'cat' or words[-1].startswith('/var/tmp') or 'tar' in words[:4]:
+            return 0, b''
+""","""        if words[0] == 'umask':
+            return 0, b''  # an upload
+"""),
+("""    ('m1', 'finish', 0, r'^SLOW 14 .*\\n(?:SLOW .*\\n)*', '', 'every gap') if False else ('m1', 'finish', 0, r'(?:^SLOW .*\\n){4}', '', 'every gap'),
+""","""    ('m1', 'finish', 0, r'(?:^SLOW .*\\n){4}', '', 'every gap'),
+"""),
+("        rocky.Path = None\n",""),
+)
+EOF
+python3 /tmp/claude-0/s/767772924588/scratchpad/e9.py;  python3 -B -m unittest discover -s tools/lab -p 'test_restart_pair.py' 2>&1 | grep -v "^  File\|^    " | tail -90; tail -5 /tmp/claude-0/s/767772924588/scratchpad/ev/r93.out

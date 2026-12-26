@@ -1,0 +1,27 @@
+rmdir /x 2>/dev/null; [ -s /x ] || unlink /x; cd /home/user/homelabfs; cat > /tmp/claude-0/s/767772924588/scratchpad/e11.py <<'EOF'
+import pathlib
+def edit(f,*prs):
+    p=pathlib.Path('/home/user/homelabfs/')/f; t=p.read_text()
+    for a,b in prs:
+        assert t.count(a)==1,(t.count(a),a); t=t.replace(a,b)
+    p.write_text(t)
+edit('docs/spec/CSI-supervisor.md',
+("""  new daemon refuses by itself if it read anything else than what was checked.
+""","""  new daemon refuses by itself if it read anything else than what was checked.
+- **In a jail the answer is no as well**, unless the pool can be seen there: `/sbin/zpool` and `/dev/zfs` in the
+  jail, and `zfs jail` for the volume's dataset ([how](../lab/Restart-pair.md#a-jail-and-its-pool)).
+"""))
+edit('docs/design/Restart-after-kill.md',
+("""- **Not known:** the reconnection delay on Rocky, and both memory peaks on FreeBSD.""","""- **Also seen there, 2026-12-26:** in a plain jail `zpool` does not find the pool, so every restart is refused. That is the
+  safe side; [what the jail needs](../lab/Restart-pair.md#a-jail-and-its-pool) is not checked before a kill.
+- **Not known:** the reconnection delay on Rocky, and both memory peaks on FreeBSD. M1 to M8 have a
+  [run sheet for a local pair](../lab/Restart-pair.md), not run yet; M7 needs k3s."""))
+edit('docs/lab/Guest-gate-run.md',
+("""**Not run, and not part of G1-G10.** What only""","""**Not run, and not part of G1-G10.** All steps but M7 can also run on [two local VMs](Restart-pair.md), without f3. What only"""))
+edit('tools/docs/doc_index.py',
+("""        ("docs/lab/Fence-exercise-sheet.md",""","""        ("docs/lab/Restart-pair.md", "Run sheet for one restart after a kill (mc5, M1 to M8) on a local pair of VMs (not run)."),
+        ("docs/lab/Fence-exercise-sheet.md","""))
+edit('docs/lab/Restart-pair.md',("`restart_pair_judge.py` has every turn in `PLAN` order.","`plan()` in `restart_pair_judge.py` has every turn."))
+EOF
+python3 /tmp/claude-0/s/767772924588/scratchpad/e11.py && sed -i 's/both VMs share\b/both VMs share/; s/^PLAN says which/plan() says which/; s/"PASS", has the rules\. PLAN says/"PASS", has the rules. plan() says/' tools/lab/restart_pair_judge.py
+python3 tools/docs/doc_index.py write; python3 tools/docs/doc_index.py check; wc -lc docs/Index.md; tail -5 /tmp/claude-0/s/767772924588/scratchpad/ev/r93.out; awk 'length>150' docs/lab/Restart-pair.md | wc -l

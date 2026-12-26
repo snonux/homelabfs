@@ -1,0 +1,23 @@
+S=/tmp/claude-0/s/767772924588/scratchpad; mkdir -p $S/stub $S/ev; cat > $S/stub/git <<'EOF'
+#!/bin/sh
+case "$*" in *rev-parse*) echo rehearsal;; esac
+EOF
+cat > $S/stub/go <<'EOF'
+#!/bin/sh
+printf '\tbuild\tvcs.revision=rehearsal\n\tbuild\tvcs.modified=false\n'
+EOF
+chmod +x $S/stub/*
+cat > $S/drive <<'EOF'
+#!/bin/sh
+# drive RUN STEPS
+S=/tmp/claude-0/s/767772924588/scratchpad
+PATH=$S/stub:$PATH exec python3 -B /home/user/homelabfs/tools/lab/restart-pair-drive.py --run $1 --bin $S/pairbin --pool zroot --freebsd "$S/vm/s fb" --rocky "$S/vm/s ro" --evidence $S/ev/$1 --steps $2
+EOF
+cat > $S/vm/clear <<'EOF'
+#!/bin/sh
+# clear RUN: takes away what a run of this rehearsal left in both VMs
+S=/tmp/claude-0/s/767772924588/scratchpad
+$S/vm/s ro "for v in a b; do timeout 60 umount /var/tmp/hfs-$1/mnt-\$v 2>/dev/null; done; grep -q hfs-$1 /proc/mounts || rm -r /var/tmp/hfs-$1"
+$S/vm/s fb "pkill -9 -j hfsmc5pair; sleep 1; jail -r hfsmc5pair 2>/dev/null; umount /var/tmp/hfs-$1/root/dev 2>/dev/null; zfs destroy -r zroot/hfs-$1; rm -r /var/tmp/hfs-$1; jls"
+EOF
+chmod +x $S/drive $S/vm/clear; time timeout 580 $S/drive restart-pair-20261226-r92 m2,m3,m4a,m5

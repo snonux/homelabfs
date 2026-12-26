@@ -1,0 +1,77 @@
+cat > /tmp/claude-0/s/767772924588/scratchpad/e5.py <<'EOF'
+import pathlib
+p=pathlib.Path('/home/user/homelabfs/tools/lab/restart-pair.sh'); t=p.read_text()
+def s(a,b):
+    global t
+    assert t.count(a)==1,(t.count(a),a); t=t.replace(a,b)
+s("#     kill V         SIGKILL to the daemon, and what the supervisor makes of it\n","#     kill V         SIGKILL to the daemon, until it serves again or is refused\n#     look V         what that left: daemons, killed.json, the alarm, the log\n")
+s("set -eu\numask","# shellcheck disable=SC2329 # some functions are called by until_true only\nset -eu\numask")
+s("# ports V: PORT, APIPORT, ETCDPORT, PEERPORT of a volume, and where it is in the jail and outside.\n","# volume V: its ports, and where it is in the jail and outside.\n")
+s("""	if daemon_pid serving; then echo "READ pid $DAEMON"; fi
+	left
+}
+""","""	if daemon_pid serving; then echo "READ pid $DAEMON"; fi
+}
+""")
+s("""	echo "READ signal_supervisor USR1"
+	verdict
+""","""	echo "READ signal_supervisor USR1"
+	verdict
+	left
+""")
+s("""	kill -CONT "$HELD"
+	verdict
+""","""	kill -CONT "$HELD"
+	verdict
+	left
+""")
+s("""expire() {
+	held
+	verdict
+}
+again() {
+	kill_daemon
+	verdict
+	sleep 5
+	echo "READ daemons_later $(count_daemons)"
+}
+""","""expire() {
+	held
+	verdict
+	left
+}
+# again: it ends at once, so that Rocky can unmount directly after the restart.
+again() {
+	kill_daemon
+	echo "$STATES_AT $LOG_AT" >"$DIR/killed-$V"
+	verdict
+}
+look() {
+	supervisor || stop 'the supervisor is not there'
+	read -r STATES_AT LOG_AT <"$DIR/killed-$V" || stop 'nothing was killed'
+	sleep 5 # a third daemon would be here by then
+	left
+}
+""")
+s("	kill) again ;;\n","	kill) again ;;\n	look) look ;;\n")
+s("up | kill | hup","up | kill | look | hup")
+s("""	facts | setup | install) "$action" "$@" ;;
+""","""	facts) facts "$1" ;;
+	setup) setup "$1" ;;
+	install) install "$1" "$2" ;;
+""")
+p.write_text(t)
+EOF
+S=/tmp/claude-0/s/767772924588/scratchpad; python3 $S/e5.py; $S/bin/shellcheck -s sh tools/lab/restart-pair.sh
+cat > $S/vm/setup.sh <<'EOF'
+#!/bin/sh
+# setup.sh RUN: what the driver does before the first step
+S=/tmp/claude-0/s/767772924588/scratchpad; R=$1; D=/var/tmp/hfs-$R
+set -e
+$S/vm/fbs setup $R zroot
+$S/vm/s fb "umask 077; exec cat >$D/root/bin/homelabfs" < $S/pairbin/homelabfs.freebsd
+$S/vm/s fb "umask 077; exec cat >$D/root/bin/hfs-lab" < $S/pairbin/hfs-lab.freebsd
+$S/vm/fbs install $R $(sha256sum < $S/pairbin/homelabfs.freebsd | cut -d' ' -f1) $(sha256sum < $S/pairbin/hfs-lab.freebsd | cut -d' ' -f1)
+$S/vm/fbs begin $R
+EOF
+chmod +x $S/vm/setup.sh; time $S/vm/setup.sh restart-pair-20261226-r90; for x in "m1-alone alone a" "m1-e alone-end a" "m2-up up a" "m2-down down a"; do time $S/vm/fbs do restart-pair-20261226-r90 $x; done

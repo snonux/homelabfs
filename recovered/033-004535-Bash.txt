@@ -1,0 +1,21 @@
+cat > /tmp/claude-0/s/767772924588/scratchpad/e6.py <<'EOF'
+import pathlib
+p=pathlib.Path('/home/user/homelabfs/tools/lab/restart-pair.sh'); t=p.read_text()
+def s(a,b):
+    global t
+    assert t.count(a)==1,(t.count(a),a); t=t.replace(a,b)
+s("""else ok "no jail $JAIL"; fi
+""","""else ok "no jail $JAIL"; fi
+	# Two jails cannot share an address: jail(8) refuses the second one.
+	if jls ip4.addr 2>/dev/null | tr ',' '\\n' | grep -Fqx "$SERVER"; then bad "another jail has $SERVER"; fi
+""")
+s("""	[ $# -ge 3 ] || refuse 'do RUN LABEL WHAT V'
+""","""	[ $# -ge 3 ] || refuse 'do RUN LABEL WHAT V'
+	[ "$(tail -n 1 "$DIR/evidence/begin.txt" 2>/dev/null)" = 'RESULT OK begin' ] || refuse 'begin did not end well'
+""")
+p.write_text(t)
+EOF
+S=/tmp/claude-0/s/767772924588/scratchpad; python3 $S/e6.py
+$S/vm/fbs facts restart-pair-20261226-r91 zroot | grep -v OK
+$S/vm/s fb 'jls ip4.addr; jail -r jt; umount /var/tmp/jt/dev; zfs set jailed=off zroot/jt; zfs destroy zroot/jt; umount /var/tmp/hfs-restart-pair-20261226-r90/root/dev; zfs destroy -r zroot/hfs-restart-pair-20261226-r90; rm -rf /var/tmp/hfs-* /var/tmp/jt; jls; df -h / | tail -1'
+$S/vm/setup.sh restart-pair-20261226-r91; for x in "m1-alone alone a" "m1-e alone-end a" "m2-up up a" "m2-down down a"; do time $S/vm/fbs do restart-pair-20261226-r91 $x || break; done

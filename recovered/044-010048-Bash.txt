@@ -1,0 +1,100 @@
+cd /home/user/homelabfs; S=/tmp/claude-0/s/767772924588/scratchpad; cat > $S/e10.py <<'EOF'
+import pathlib
+def edit(f,*prs):
+    p=pathlib.Path('/home/user/homelabfs/tools/lab/')/f; t=p.read_text()
+    for a,b in prs:
+        assert t.count(a)==1,(t.count(a),a); t=t.replace(a,b)
+    p.write_text(t)
+edit('restart_pair_judge.py',
+("""def data(s, facts):
+""","""def across(writers, start, end):
+    \"\"\"Each writer wrote before the gap and after it, whichever VM's clock is asked.\"\"\"
+    for p in writers:
+        if not p.number('first') + CLOCK_S < start or not end + CLOCK_S < p.number('last'):
+            yield '%s: it did not write before and after the gap' % p.label
+
+
+def gap_of(p):
+    return p.number('settled') - p.number('killed')
+
+
+def umounts(s):
+    for p in s.all('umount'):
+        if p.number('umount') > UMOUNT_S:
+            yield '%s: the umount took %.1f s' % (p.label, p.number('umount'))
+
+
+def data(s, facts):
+"""),
+("""    yield from data(s, facts)
+    if sum(t >= GAPS[0]""","""    yield from data(s, facts)
+    gaps = s.all('gap')
+    yield from across(s.all('finish'), gaps[0].number('gone'), gaps[-1].number('call'))
+    if sum(t >= GAPS[0]"""),
+("""def while_writing(s, facts):
+    \"\"\"The kill came while every writer wrote, seen on Rocky's clock.\"\"\"
+    k = s.one('kill')
+    facts.append('gap %.1f s' % (k.number('settled') - k.number('killed')))
+    for p in s.all('finish'):
+        if not p.number('first') + CLOCK_S < k.number('killed') < p.number('last') - CLOCK_S:
+            yield '%s: it did not write before and after the kill' % p.label
+
+
+""",""),
+("""    yield from restarted(s.one('kill'))
+    yield from left(s.one('look'), 1, 'restarted', 1)
+    yield from while_writing(s, facts)
+""","""    k = s.one('kill')
+    facts.append('gap %.1f s' % gap_of(k))
+    yield from restarted(k)
+    yield from left(s.one('look'), 1, 'restarted', 1)
+    yield from across(s.all('finish'), k.number('killed'), k.number('settled'))
+"""),
+("""    kills, umounts = s.all('kill'), s.all('umount')
+    for p in kills:
+        yield from restarted(p)
+    times = [p.number('umount') for p in umounts]
+    if len(times) != ROUNDS + 1 or max(times) > UMOUNT_S:
+        yield 'an umount took %.1f s' % max(times)
+    facts.append('%d umounts, slowest %.1f s' % (len(times), max(times)))
+""","""    for p in s.all('kill'):
+        yield from restarted(p)
+    times = [p.number('umount') for p in s.all('umount')]
+    facts.append('%d umounts, slowest %.1f s' % (len(times), max(times)))
+    facts.append('longest gap %.1f s' % max(map(gap_of, s.all('kill'))))
+"""),
+("""    yield from left(one, 1, 'restarted', 1)
+    if second""","""    yield from left(one, 1, 'restarted', 1)
+    facts.append('gap %.1f s; IO %.1f s after the second kill' % (gap_of(first), gap_of(second)))
+    if second.word('old_pid') != first.word('pid'):
+        yield '%s: it did not kill the restarted daemon' % second.label
+    if second"""),
+("""    for h, r in zip(s.all('hold'), s.all('release')):
+""","""    done = s.all('finish')
+    for i, (h, r) in enumerate(zip(s.all('hold'), s.all('release'))):
+        yield from across(done[2 * i:2 * i + 2], h.number('killed'), r.number('settled'))
+"""),
+("""    if s.one('umount').number('umount') > UMOUNT_S:
+        yield 'the umount took %.1f s' % s.one('umount').number('umount')
+""","""    yield from across([p], s.one('hold').number('killed'), s.one('expire').number('settled'))
+"""),
+("""            wrong = list(RULES[name](e.step(name), facts))
+""","""            s = e.step(name)
+            wrong = [*RULES[name](s, facts), *umounts(s)]
+"""),
+)
+edit('test_restart_pair.py',
+("'READ gone 1033.0', 'somebody","'READ gone 99999.0', 'somebody"),
+("'before and after the kill'),","'before and after the gap'),"),
+("(self.now - 30)","(self.now - 9000)"),
+("                    if line.split()[1] in OPTIONAL or t.action in ('hold', 'finish') and 'spent' in line:\n","                    if line.split()[1] in OPTIONAL or t.action == 'fence' and ' killed ' in line:\n"),
+("""    ('m6', 'finish', 0, r'^RESULT',""","""    ('m6', 'finish', 2, r'^READ last \\S+', 'READ last 5', 'before and after the gap'),
+    ('m6', 'umount', 3, r'0\\.30', '15.20', 'umount took'),
+    ('m7', 'finish', 0, r'^READ last \\S+', 'READ last 5', 'before and after the gap'),
+    ('m1', 'finish', 0, r'^READ first \\S+', 'READ first 99999', 'before and after the gap'),
+    ('m5', 'kill', 1, r'^READ old_pid \\d+', 'READ old_pid 5', 'did not kill the restarted'),
+    ('m6', 'finish', 0, r'^RESULT',"""),
+)
+EOF
+python3 $S/e10.py
+python3 -B -m unittest discover -s tools/lab -p 'test_restart_pair.py' > $S/t.out 2>&1; grep -E "^(FAIL|ERROR|Assert|Ran|FAILED|OK|[A-Za-z]*Error)" $S/t.out | cut -c1-300 | head -50; date -u +%T; tail -8 $S/ev/r93.out; ls $S/ev/*r93/ | wc -l

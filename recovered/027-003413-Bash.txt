@@ -1,0 +1,11 @@
+S=/tmp/claude-0/s/767772924588/scratchpad/vm; sleep 20; cat > $S/t1.sh <<'EOF'
+uname -r; date -u +%s.%N; zpool list; zpool get -H -o value failmode zroot; ls -l /rescue/zpool; which tcpdump sockstat
+R=/var/tmp/jt; mkdir -p $R/dev $R/sbin $R/vol $R/lib $R/libexec; cp /rescue/zpool $R/sbin/zpool; cp /rescue/sh $R/sbin/sh
+zfs create -o mountpoint=$R/vol zroot/jt
+mount -t devfs -o ruleset=4 devfs $R/dev; ls $R/dev | tr '\n' ' '
+jail -c name=jt path=$R ip4.addr=10.99.0.1,127.0.0.1 persist
+echo; echo "--- plain jail"; jexec jt /sbin/zpool get -H -o value failmode zroot; echo "exit $?"; jexec jt /sbin/zpool list; ls -l $R/dev/zfs
+echo "--- zfs jail, jailed off"; zfs jail jt zroot/jt; jexec jt /sbin/zpool get -H -o value failmode zroot; echo "exit $?"
+echo "--- jailed on"; zfs set jailed=on zroot/jt; echo "set $?"; jexec jt /sbin/zpool get -H -o value failmode zroot; echo "exit $?"; mount | grep jt; zfs get -H mounted,jailed zroot/jt
+EOF
+$S/s fb /bin/sh -s < $S/t1.sh

@@ -1,0 +1,99 @@
+cat > /tmp/claude-0/s/767772924588/scratchpad/e4.py <<'EOF'
+import pathlib
+R=pathlib.Path('/home/user/homelabfs/internal/daemoncli')
+p=R/'guestvmlab_test.go'; t=p.read_text()
+a='''"prepare-pair": labPreparePair, "unstage": labUnstage}[role] // the last two: oldworkspaceslab_test.go
+'''
+assert t.count(a)==1
+t=t.replace(a,'''"prepare-pair": labPreparePair, "unstage": labUnstage, // oldworkspaceslab_test.go
+		"prepare-restart": labPrepareRestart, "unstage-booted": labUnstageBooted}[role] // restartlab_test.go
+''')
+p.write_text(t)
+(R/'restartlab_test.go').write_text('''//go:build linux || freebsd
+
+package daemoncli
+
+// Two roles of TestGuestVMLab for the pair window of task mc5 (docs/lab/Restart-pair.md). The
+// daemon and its supervisor there are the product's own homelabfs.
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/csihostapi"
+	"git.buetow.org/homelabfs/internal/csirecord"
+)
+
+// labPrepareRestart makes the volume at HOMELABFS_LAB_VOLUME with nfs_restart_after_kill, and
+// every other key as it is by default. There is no guest_vm, which the product refuses.
+func labPrepareRestart(t *testing.T, dir string) {
+	volume := os.Getenv("HOMELABFS_LAB_VOLUME")
+	if !filepath.IsAbs(volume) {
+		t.Fatal("HOMELABFS_LAB_VOLUME must be absolute")
+	}
+	labMake(t, dir, func(c *Config, _ *csiFile) {
+		c.VolumeDir, c.NFSLogicalBytes, c.NFSRestartAfterKill = volume, 128<<20, true
+	})
+}
+
+// labUnstageBooted ends a stage of an earlier boot of this guest. That boot is over, and its
+// mounts with it, so "unmounted" is true of it. The product leaves this to the host, which knows
+// from guest_vm that the guest has ended; without that key only a person can say so.
+func labUnstageBooted(t *testing.T, dir string) {
+	g, client, boot := labNode(t, dir)
+	st, err := client.Status(t.Context(), g.Volume, labView)
+	labNoError(t, err)
+	if st.Stage == nil || st.Stage.Boot == boot {
+		t.Fatalf("no stage of an earlier boot is recorded: %+v", st.Stage)
+	}
+	ref := csirecord.StageRef{Volume: g.Volume, View: labView, Boot: st.Stage.Boot, Stage: st.Stage.Generation}
+	labNoError(t, client.Unstage(t.Context(), csihostapi.UnstageRequest{StageRef: ref, Authority: st.Authority}))
+	labSaid{Role: "unstage-booted", UID: os.Geteuid(), Stage: st.Stage.Generation}.say()
+}
+''')
+(R/'restartlab_linux_test.go').write_text('''package daemoncli
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// TestRestartLabRehearsal is what docs/lab/Restart-pair.md needs of this binary: a
+// configuration with the key, and the end of a stage whose boot is over.
+func TestRestartLabRehearsal(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root: the real client of the host API, which asks for the stage, takes a source port below 1024")
+	}
+	r := newLabRig(t)
+	volume := filepath.Join(filepath.Dir(r.base), "vol", "a")
+	labNoError(t, createPrivate(filepath.Dir(volume)))
+	r.once("prepare-restart", "HOMELABFS_LAB_VOLUME="+volume)
+	var c Config
+	raw, err := os.ReadFile(filepath.Join(r.base, "config.json"))
+	labNoError(t, err)
+	labNoError(t, json.Unmarshal(raw, &c))
+	if !c.NFSRestartAfterKill || c.VolumeDir != volume || c.RemoveOldWorkspaces {
+		t.Fatalf("the configuration is not the window's: %+v", c)
+	}
+	r.start("etcd")
+	r.start("serve")
+	r.once("claim")
+	first, second := "HOMELABFS_LAB_BOOT="+uuidN(61).String(), "HOMELABFS_LAB_BOOT="+uuidN(62).String()
+	staged := r.once("stage", first)
+	if out, err := r.command("unstage-booted", first).CombinedOutput(); err == nil {
+		t.Fatalf("the stage of this boot was given back as an old one:\\n%s", out)
+	}
+	if gave := r.once("unstage-booted", second); gave.Stage != staged.Stage {
+		t.Fatalf("staged %+v, gave back %+v", staged, gave)
+	}
+	if last := r.once("records"); last.State != "" || last.Claim == nil || last.Claim.Stage != 0 {
+		t.Fatalf("after the end %+v", last)
+	}
+	r.once("stage", second)
+}
+''')
+EOF
+python3 /tmp/claude-0/s/767772924588/scratchpad/e4.py; gofmt -l internal/daemoncli; CGO_ENABLED=1 go test -count=1 -run 'TestRestartLabRehearsal|TestOldWorkspacesLabRehearsal' ./internal/daemoncli; S=/tmp/claude-0/s/767772924588/scratchpad; export CGO_ENABLED=0; GOOS=freebsd go vet ./internal/daemoncli; GOOS=freebsd GOARCH=amd64 go test -c -trimpath -o $S/pairbin/hfs-lab.freebsd ./internal/daemoncli; GOOS=linux go test -c -trimpath -o $S/pairbin/hfs-lab.linux ./internal/daemoncli; $S/vm/s fb 'date -u +%s.%3N; ifconfig | grep "inet "; ls -l /rescue/zpool; which timeout'; $S/vm/s ro 'ip -br a; python3 -V; which tcpdump'
