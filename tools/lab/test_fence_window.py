@@ -606,6 +606,17 @@ class Window(Lab):
 
 
 class Sources(unittest.TestCase):
+    def test_lockf_exec_keeps_the_home_inside_the_fixture(self):
+        with tempfile.TemporaryDirectory() as root:
+            fixture = Path(root, 'fixture')
+            write(fixture / 'lockf', F3)
+            run = subprocess.run([str(fixture / 'lockf'), '-k', '-t', '3', str(fixture / 'lock'),
+                                  '/bin/sh', '-c', 'echo "$HOME"'],
+                                 env=dict(os.environ, T=str(fixture), TMPDIR=root),
+                                 text=True, capture_output=True, check=True, timeout=10)
+            self.assertTrue(Path(run.stdout.strip()).parent.samefile(fixture))
+            self.assertEqual(list(Path(root).glob('nfs7-home-*')), [])
+
     def test_fake_messages_are_the_real_ones(self):
         go = ''.join((REPO / 'internal/fencebroker/sshexec' / f).read_text() for f in ('cli.go', 'enrol.go', 'exercise.go', 'client.go'))
         for text in ('matches its enrolment', 'changed since enrolment', '%q is not enrolled', '"%s is %q, need %q"', 'sshexec: target refused',
