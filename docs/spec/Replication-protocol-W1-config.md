@@ -386,6 +386,9 @@ Defaults (fail closed, smallest scope, feature deferred):
     the exact preceding frame when present and all fragments, choices
     and results of that launch in this prefix. Contradictions quarantine
     local evidence before discovery. This check grants no authority.
+    The machine builds a complete report set before any submission.
+    With ordered launches it submits newest launch first across streams.
+    Journal positions on different streams cannot order two lifetimes.
     The scanner takes the listed streams once each in order. It requires
     immutable, private, complete histories from frame one, without anchors.
     It verifies seals and frame identities, checks repeat reads against

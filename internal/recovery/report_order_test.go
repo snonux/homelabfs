@@ -31,3 +31,32 @@ func TestReportOrderNoPartialRetry(t *testing.T) {
 		}
 	}
 }
+
+func TestReportOrderIndependentStreams(t *testing.T) {
+	m := orderMachine()
+	recent := m.cfg.Previous
+	older := recent
+	older.Incarnation = record.UUID{1}
+	m.cfg.PriorOrder = map[record.Launch]int{older: 1, recent: 2}
+	if !m.cfg.validPriorOrder() {
+		t.Fatal("valid order refused")
+	}
+	s := m.scans[0].Stream
+	other := s
+	other.Journal = record.UUID{23}
+	m.reports = map[record.Launch][]Report{
+		older:  {{Stream: s, Ref: record.NormalRef{Stream: s, Sequence: 2}}},
+		recent: {{Stream: other, Ref: record.NormalRef{Stream: other, Sequence: 300}}},
+	}
+	if got := m.olds(); len(got) != 2 || got[0] != recent || got[1] != older {
+		t.Fatalf("ordered by unrelated journal positions: %v", got)
+	}
+	for _, bad := range []map[record.Launch]int{
+		{}, {older: 1}, {recent: 2}, {older: 2, recent: 1}, {older: 2, recent: 2}, {m.cfg.Successor: 1, recent: 2},
+	} {
+		m.cfg.PriorOrder = bad
+		if m.cfg.validPriorOrder() {
+			t.Errorf("accepted %v", bad)
+		}
+	}
+}
