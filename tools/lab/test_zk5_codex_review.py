@@ -27,10 +27,12 @@ import test_canary_watch as tw  # noqa: E402
 import test_canary_watchsteps as ws  # noqa: E402
 import test_vk5_gaps_review2 as second  # noqa: E402
 
-LOG = Path(tempfile.mkdtemp(prefix='zk5-codex-', dir='/tmp'))
-
 
 def setUpModule():
+    global LOG
+    log = tempfile.TemporaryDirectory(prefix='zk5-codex-')
+    unittest.addModuleCleanup(log.cleanup)
+    LOG = Path(log.name)
     ws.setUpModule()
 
 
@@ -296,17 +298,22 @@ class MonitorPath(unittest.TestCase):
         t = Path(tempfile.mkdtemp(prefix='zk5-mon-', dir='/tmp')).resolve()
         self.addCleanup(shutil.rmtree, t, True)
         vm = HERE / 'canary-pair-vm.sh'
+        # A short path must reach the network check, never QEMU.
+        ip = t / 'ip'
+        ip.write_text('#!/bin/sh\necho "1: simulated:"\n')
+        ip.chmod(0o755)
         short = 'n' * (107 - len(str(t) + '/.mon'))
         long = short + 'n'
         for name, over in ((short, False), (long, True)):
             for end in ('.qcow2', '.args'):
                 (t / (name + end)).write_text('')
             p = subprocess.run(['bash', str(vm), str(t / name), 'on'], capture_output=True, text=True,
-                               env={'PATH': '/usr/bin:/bin'})
+                               env={'PATH': '%s:/usr/bin:/bin' % t}, timeout=10)
             dump_log('mon-%d.txt' % len(name), p.stdout + p.stderr)
             self.assertEqual('over 107 bytes' in p.stderr, over, p.stderr)
-            if over:
-                self.assertEqual(p.returncode, 2, p.stderr)
+            self.assertEqual(p.returncode, 2, p.stderr)
+            if not over:
+                self.assertIn('more than the loopback', p.stderr)
 
 
 if __name__ == '__main__':
