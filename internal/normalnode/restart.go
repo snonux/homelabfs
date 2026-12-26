@@ -79,6 +79,9 @@ type RestartConfig struct {
 	// the seals. Installation still refuses. It excludes StartCatchUp for this
 	// lifetime. No record grants serving rights.
 	RecordExclusion bool
+	// SyncReports confirms the immutable origin prefixes before the
+	// ordered driver hands any reports to the sequencer.
+	SyncReports func(context.Context, []recovery.ReportPrefix) error
 	// Activations supplies the G-06 pointer on ordered starts. Discovery
 	// retries the read only if coordination was unavailable at startup.
 	Activations ActivationReader
@@ -160,6 +163,7 @@ func (n *Node) restartMachine(ctx context.Context, c RestartConfig, a record.Nor
 		cfg.Store, cfg.SaveExclusion = intent, intent.saveExclusion
 		if c.Activations != nil {
 			cfg.SaveReportIntent = intent.saveReports
+			cfg.SyncReports = c.syncReports
 			cfg.SaveInstallPlan = intent.saveInstallPlan
 		}
 		cfg.PriorOrder = n.priorLaunches()
@@ -190,6 +194,13 @@ func (n *Node) restartMachine(ctx context.Context, c RestartConfig, a record.Nor
 		cfg.Streams = streams
 	}
 	return recovery.New(cfg)
+}
+
+func (c RestartConfig) syncReports(ctx context.Context, expected []recovery.ReportPrefix) error {
+	if c.SyncReports == nil {
+		return errors.New("normalnode: ordered report submission requires durable origins")
+	}
+	return c.SyncReports(ctx, expected)
 }
 
 // transitionHold reports the G-12 hold of a restarted A or B at STARTING.

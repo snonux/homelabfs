@@ -48,6 +48,13 @@ func orderedDiscovery(t *testing.T, a record.NormalAuthority, n *Node) (*discove
 	c.Previous, c.Excluder = n.PreviousLaunch, restartProof{a.Sequencer}
 	c.RecordExclusion, c.ListAfterExclusion, c.Store = true, true, nil
 	c.Disk, c.Discovery, c.Activations = peer, peer, r
+	// This peer supplies already durable, in-memory inventories.
+	c.SyncReports = func(ctx context.Context, expected []recovery.ReportPrefix) error {
+		if len(expected) != len(peer.streams) {
+			return errors.New("unexpected number of inspected journals")
+		}
+		return ctx.Err()
+	}
 	return peer, c
 }
 

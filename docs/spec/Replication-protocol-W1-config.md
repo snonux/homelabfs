@@ -415,24 +415,25 @@ Defaults (fail closed, smallest scope, feature deferred):
     write it. A requires at least one report, even for an empty stream.
     Each stream must fit the authority and the supplied payload must
     encode to the exact report bytes before A uses its frame lists.
-    A compares the inspected end of each reported stream with every
-    durable length it knows for that stream, even on a clean end. It
-    follows the exact Last links through earlier reports planned for
-    this attempt, which do not yet count as durable. An older report
-    already on disk counts. This T2 length check cannot establish
-    equality at every referenced position or a complete witness list.
-    For a first restart with one remote origin, `SerialHistory.Reconcile`
-    checks A's complete ordinary journal and the reported frames together
-    (4096 frames, 64 MiB with reports). A continuous A must also supply
-    the next journal position, issued frontier, visible cut or known empty
-    view, and all other durable assertions. Every origin position through
-    Last needs its ordinary frame. No prior seals, trim or other origins.
-    The scanner takes the listed streams once each in order. It requires
-    immutable, private, complete histories from frame one, without anchors.
-    It verifies seals and frame identities, checks repeat reads against
-    the inspected bytes and leaves any partial final frame in place.
-    It never repairs, releases, appends or treats a partial frame as a
-    decision. There is still no daemon path through EXCLUDING.
+    A follows Last links through proposed reports to the actual prefix.
+    Only reports on disk count. Even a clean end must cover all known
+    durable lengths (T2). This cannot prove completeness of witnesses.
+    On first restart `SerialHistory.Reconcile` checks the ordinary journals
+    of continuous A and one remote origin together (4096 frames, 64 MiB).
+    Every position through Last needs its frame. No prior seals or trim.
+    Only tests supply exclusion and other durable assertions. Under A's
+    right and stream lock, `firstSerialSeal` checks the next position,
+    issued frontier, visible cut and unretired frames, then syncs and
+    reads back the seal. A later error can leave it on disk. No retry
+    past a seal, installation or release. The seal remains void until
+    the matching reports are durable.
+    Each pass verifies immutable private histories from frame one, seals
+    and repeated reads. No anchors, repairs, appends or releases. After
+    saving the report intent and before submission, sync the inspected
+    origin files, directories, spool if present and parents. Repeat the
+    bounded inspection and require the same files, bytes and streams. A
+    partial final frame stays as evidence only. Tests supply the peer
+    answers. The daemon still stops in EXCLUDING.
   - **Receiver inspection.** Before the final local scan returns, the
     ordered pass checks up to 64 current copies under `replica-v3` (up
     to 512 directory entries above the frame files). It uses the same

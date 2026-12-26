@@ -579,11 +579,11 @@ busy machine). The loan stays as large as it was.
    for resync and `ReplicaPolicy`. Floors remain unwired. The daemon's 1 MiB
    message limit still blocks 4 MiB chunks.
 4. `normalnode.BootstrapReplica` opens a private view over an adopted ROOT,
-   original policy, separate claim ranges and a complete suffix of ordinary
-   published writes. One volume, no grant open at the cut. Only tests supply
-   the claims, independent frontier and verifier under the lifetime and
-   closure gates. The daemon still needs those sources and proof of current
-   policy. No release follows from a restored view.
+   separate claim ranges and a complete suffix of ordinary publications.
+   It checks retained frames from the cut and rederives each operation from
+   the grant and preceding image. One volume, no open grant at the cut.
+   Only tests supply authenticated claims, retained frames, policy and the
+   independent frontier under both gates. A restored view grants no release.
 5. A replica floor in the v1 local trim (`internal/fsservice/trim.go`).
 6. Retiring superseded stages, old reclaim intents and spool files: done
    ([W3 cleanup](Checkpoints-W3-cleanup.md)), but nothing in the daemon calls

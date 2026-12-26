@@ -9,6 +9,7 @@ import (
 	"git.buetow.org/homelabfs/internal/checkpoint/closure"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/replication/verify"
 	"git.buetow.org/homelabfs/internal/storage"
 )
 
@@ -24,9 +25,11 @@ type RestoreInput struct {
 	// Published requires a complete, verified suffix under the same gate.
 	// Nil restores the checkpoint only.
 	Published *logicalview.PublishedSuffix
-	// CheckPublished checks the retained claims in slot order against the
-	// checkpoint before the final ROOT readback. Required with Published.
-	CheckPublished func(record.ClosureCheckpoint, []logicalview.Claim) error
+	// Frames holds exact retained creator bytes for the suffix.
+	Frames verify.Frames
+	// CheckPublished binds a new checker to this checkpoint. The checker
+	// sees the retained claims in slot order before the final ROOT check.
+	CheckPublished func(record.ClosureCheckpoint) (logicalview.CheckPublication, error)
 }
 
 // RestoreInstalled opens a private view of the adopted single-volume ROOT
@@ -59,12 +62,12 @@ func (r *Receiver) RestoreInstalled(ctx context.Context, in RestoreInput) (*logi
 		if in.CheckPublished == nil {
 			return nil, empty, fmt.Errorf("receiver: missing publication check")
 		}
-		view, err := b.RestorePublished(ctx, in.View, in.Proof, *in.Published, func(ctx context.Context, claims []logicalview.Claim) error {
-			if err := in.CheckPublished(m, claims); err != nil {
-				return err
-			}
-			return r.checkRestoreRoot(ctx, d, ref)
-		})
+		check, err := in.CheckPublished(m)
+		if err != nil {
+			return nil, empty, err
+		}
+		replay := logicalview.RangedReplay{Suffix: *in.Published, Check: check, Confirm: func(ctx context.Context) error { return r.checkRestoreRoot(ctx, d, ref) }}
+		view, err := b.RestorePublished(ctx, in.View, in.Proof, replay)
 		if err != nil {
 			return nil, empty, err
 		}

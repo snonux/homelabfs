@@ -1,30 +1,90 @@
 package fsservice
 
 import (
+	"context"
 	"fmt"
+	"math"
 
+	"git.buetow.org/homelabfs/internal/apply"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/replication/verify"
+	"git.buetow.org/homelabfs/internal/storage"
 )
 
 // CheckReplicaPublications validates the ordering of ordinary writes.
 // No unresolved grant straddles the checkpoint in this path. Each journal
 // position used in a later slot must be beyond all earlier phases.
-func CheckReplicaPublications(m record.ClosureCheckpoint, claims []logicalview.Claim) error {
+func CheckReplicaPublications(m record.ClosureCheckpoint, a record.NormalAuthority, frames verify.Frames) (logicalview.CheckPublication, error) {
 	if m.IssuedThrough != m.Cut.Slot.Serial || len(m.Unresolved) != 0 {
-		return fsapi.Unsupported
+		return nil, fsapi.Unsupported
+	}
+	if frames == nil {
+		// The empty suffix needs no frames. Any grant lookup will fail.
+		frames = verify.FrameMap{}
+	}
+	v, err := verify.New(verify.Config{Authority: a, Frames: frames, Trusted: &m.Cut})
+	if err != nil {
+		return nil, err
 	}
 	ends := make(map[record.OriginStream]uint64)
 	for _, sc := range m.Sources {
 		ends[sc.Stream] = sc.Through
 	}
-	for _, claim := range claims {
+	return func(ctx context.Context, before storage.Image, claim logicalview.Claim) error {
 		if !ordinaryPublication(claim, ends) {
 			return fmt.Errorf("%w: inconsistent publication in slot %d", fsapi.Stale, claim.Stage.Slot.Serial)
 		}
+		if err := v.Check(ctx, logicalview.Check{Authority: a, Phase: logicalview.Publication, Stage: claim.Stage, Evidence: *claim.Evidence}); err != nil {
+			return err
+		}
+		return checkPublishedRedo(ctx, before, claim, frames)
+	}, nil
+}
+
+// The proof of a publication names a grant, not the storage afterimages
+// in the claim. Rebuild them at the actual predecessor's next position,
+// including the candidate of a declined write, and check the stage digest.
+func checkPublishedRedo(ctx context.Context, before storage.Image, c logicalview.Claim, frames verify.Frames) error {
+	r, err := record.DecodeNormal(c.Evidence.Result)
+	if err != nil {
+		return err
 	}
-	return nil
+	result, ok := r.Payload.(record.NormalResult)
+	if !ok || before.Position.Sequence == math.MaxUint64 {
+		return fsapi.Stale
+	}
+	raw, ok := frames.Frame(result.Grant)
+	if !ok {
+		return fsapi.Unavailable
+	}
+	ref, err := record.NormalReference(raw)
+	if err != nil || ref != result.Grant {
+		return fsapi.Stale
+	}
+	gr, err := record.DecodeNormal(raw)
+	if err != nil {
+		return err
+	}
+	g, ok := gr.Payload.(record.NormalGrant)
+	if !ok {
+		return fsapi.Stale
+	}
+	hash, err := record.NormalAuthorityHash(g.Authority)
+	if err != nil || hash != c.Stage.Slot.Authority {
+		return fsapi.Stale
+	}
+	at := before.Position
+	at.Sequence++
+	catalog := newClosureCatalog([]storage.Image{before})
+	op, err := apply.MutationOperation(ctx, catalog, g.Operation, at, g.Mutation)
+	if err != nil {
+		return err
+	}
+	restorePublishedText(catalog, op.Objects)
+	c.Stage.Operations = []storage.Operation{op}
+	return c.CheckResolved()
 }
 
 // Require the sequencer's actual certificate and the origin's result.
