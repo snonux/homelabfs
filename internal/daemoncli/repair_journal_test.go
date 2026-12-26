@@ -220,10 +220,19 @@ func TestJournalRepairNamesAcknowledgedFrames(t *testing.T) {
 				writeAllOrigin(t, configName(s.configs[m]), s.configs[m])
 			}
 			s.run(everyFourSlots())
+			// Stop only with every due checkpoint published and read back.
+			// Two publications can leave a third in flight at slot 12.
+			// A baseline left without its manifest then correctly counts
+			// as opaque evidence of a possible later frame.
 			for n := range 12 {
 				s.must(1+n%2, createCommand(s.root(1+n%2), fmt.Sprint("file ", n)))
+				if slot := uint64(n + 1); slot%4 == 0 {
+					s.await(fmt.Sprintf("checkpoint at slot %d", slot), func() bool {
+						o := s.checkpoints(0)
+						return o.Published >= slot/4 && o.ProvenCut == slot && o.Err == nil
+					})
+				}
 			}
-			s.writesUntil(2, 12)
 			for m := range s.serves {
 				own := s.own(m)
 				s.converged(m, own, 1)
