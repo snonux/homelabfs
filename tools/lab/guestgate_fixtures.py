@@ -183,7 +183,8 @@ def attempt(root, gate, case, n, run=RUN):
 def plan(root, run=RUN, **values):
     Path(root).mkdir(parents=True, exist_ok=True)
     entries = [{'name': k, 'value': v, 'from': 'test'} for k, v in dict(VALUES, **values).items()]
-    text = json.dumps({'run': run, 'placeholders': entries})
+    artifacts = {'homelabfs': values.get('HOMELABFS_SHA256', VALUES['HOMELABFS_SHA256'])}
+    text = json.dumps({'run': run, 'placeholders': entries, 'artifacts': artifacts})
     (Path(root) / 'plan.json').write_text(text)
     (Path(root) / 'plan.sha256').write_text(sha(text) + '\n')
 

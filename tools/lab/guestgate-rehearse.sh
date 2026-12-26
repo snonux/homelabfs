@@ -271,7 +271,8 @@ r_steps() {
 	python3 - "$E/plan.json" "$RUN" <<'PY' || r_die plan "plan.json not written"
 import json, sys
 v = {'R8_RUN': 'nfs7-20000101-r1', 'R8_W9': 'passed', 'KERNEL': '5.14.0-1.el9.x86_64', 'PROFILE': 'p2', 'HOMELABFS_COMMIT': '0' * 40, 'HOMELABFS_SHA256': '0' * 64, 'MSYNC_LIMIT_MS': 60000, 'OP_SLOWEST_MS': 500, 'G7_IMAGE': '0' * 64}
-json.dump({'run': sys.argv[2], 'placeholders': [{'name': k, 'value': x, 'from': 'rehearsal'} for k, x in v.items()]}, open(sys.argv[1], 'w'))
+json.dump({'run': sys.argv[2], 'artifacts': {'homelabfs': v['HOMELABFS_SHA256']},
+           'placeholders': [{'name': k, 'value': x, 'from': 'rehearsal'} for k, x in v.items()]}, open(sys.argv[1], 'w'))
 PY
 	sha_of "$E/plan.json" >"$E/plan.sha256"
 	# Only the clock is read through ROCKY; its fourth word is the time limit.

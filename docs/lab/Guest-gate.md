@@ -167,7 +167,11 @@ than it can hold. A volume that never refuses is too late.
 Measured off the lab with 2c5's daemon and a real client (Linux 7.3), in the orchestrator's
 rehearsal: 2,867 files, 64 files and 52 rounds. That is not Rocky's 5.14. Its create still took 5
 operations, with a setattr for the verifier; since task 8m5 it takes 4, and `TestRemoveOnVolumeFullOfEmptyFiles`
-at the daemon's own sizes made 3,584. **A daemon from before 8m5 fails this window.** A change of
+at the daemon's own sizes made 3,584. The judge selects one window before comparing the count.
+The reviewed commit and binary SHA-256 in [r9's plan](results/20261223-guest-gate-r9/plan.json)
+identify the five-operation build, which must fit 2,839 to 2,895. Other builds must meet the
+four-operation window. The sealed plan must name the build and its `homelabfs` artifact must
+match the reviewed digest. Missing or conflicting identities give INCONCLUSIVE. A change of
 these limits, of the operations of a create, or Trim on moves the window: change the
 constants in `guestgate_eval.py` with it. The limit of 4,096 objects is not reached.
 
