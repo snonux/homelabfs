@@ -1,0 +1,7 @@
+=== RUN   TestGuestVMLab
+LAB {"role":"etcd","uid":0}
+{"level":"error","ts":"2026-12-26T03:34:24.565656Z","caller":"embed/etcd.go:912","msg":"setting up serving from embedded etcd failed.","error":"http: Server closed","stacktrace":"go.etcd.io/etcd/server/v3/embed.(*Etcd).errHandler\n\tgo.etcd.io/etcd/server/v3@v3.6.16/embed/etcd.go:912\ngo.etcd.io/etcd/server/v3/embed.(*serveCtx).startHandler.func1\n\tgo.etcd.io/etcd/server/v3@v3.6.16/embed/serve.go:91"}
+{"level":"error","ts":"2026-12-26T03:34:24.565795Z","caller":"embed/etcd.go:912","msg":"setting up serving from embedded etcd failed.","error":"accept tcp 127.0.0.1:32379: use of closed network connection","stacktrace":"go.etcd.io/etcd/server/v3/embed.(*Etcd).errHandler\n\tgo.etcd.io/etcd/server/v3@v3.6.16/embed/etcd.go:912\ngo.etcd.io/etcd/server/v3/embed.(*Etcd).startHandler.func1\n\tgo.etcd.io/etcd/server/v3@v3.6.16/embed/etcd.go:906"}
+{"level":"error","ts":"2026-12-26T03:34:24.578650Z","caller":"embed/etcd.go:912","msg":"setting up serving from embedded etcd failed.","error":"accept tcp 127.0.0.1:32380: use of closed network connection","stacktrace":"go.etcd.io/etcd/server/v3/embed.(*Etcd).errHandler\n\tgo.etcd.io/etcd/server/v3@v3.6.16/embed/etcd.go:912\ngo.etcd.io/etcd/server/v3/embed.(*Etcd).startHandler.func1\n\tgo.etcd.io/etcd/server/v3@v3.6.16/embed/etcd.go:906"}
+--- PASS: TestGuestVMLab (225.46s)
+PASS

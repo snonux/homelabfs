@@ -1,0 +1,177 @@
+# Old workspaces on a local VM pair: run sheet (fl5, D6)
+
+> **What:** the last condition of [old workspaces](../spec/Durability/06-old-workspaces.md#not-done) before
+> `remove_old_workspaces` may be on by default: `nfs-serve` in a jail under `nfs-supervise`, on a full ZFS
+> dataset, through clean restarts, a SIGKILL and a snapshot. **When:** before running or reviewing it.
+> **Sections:** where, and what it does not show; what runs; the order; PASS; before the run; the run;
+> after it; if it stops; what only the run can show. This summary is not normative; the text below decides.
+
+**Run r2 of 2026-12-26 passed** ([its evidence](results/20261226-old-workspaces-pair-r2/README.md)): each start served 8 to 9 s after the signal,
+with a journal of 75 MB on a quiet laptop. It says nothing of a longer journal or a slower disk. r1 of the same day had other work beside it, and
+its times count for nothing. [The review](../reviews/20261226-fl5-pair.md) takes r2 for D6's window and says what is due before the key is set.
+It is a **local pair, not f3**: no lab host is contacted, and the scripts refuse a machine that is no VM guest.
+
+## Where, and what it does not show
+
+| | |
+|---|---|
+| FreeBSD 15.1 VM with ZFS, `10.99.0.1` | the daemon, in the jail `hfsoldpair`; a new dataset `POOL/hfs-RUN` with a quota of 256 MiB |
+| Rocky 9.9 VM, `10.99.0.2` | the kernel's NFS client, with the hard mount of the [NFS6 profile](../NFS6-result.md) |
+| The laptop | the driver, with one command prefix for each VM. The two VMs never talk about their turns |
+
+**Decided (default, 2026-12-25): the pair counts as D6's lab window**, because the condition is about ZFS, restarts and
+the time limits of `tools/lab/nfs7-serve.sh`. The reviewer of the evidence has the last word. **The key stays off by default**
+whatever comes out. Not shown: **f3's disk speed** and its pool, which others use too; bhyve, `pf`, a VNET jail; a power cut
+(task o55 has those); a kill while a client writes; a full history; other sizes of volume; a start after a kill **and** a snapshot,
+which the spec says is refused.
+
+**Not shown either: a removal at the dataset's own quota.** "Full" here means that no command that grows the volume gets in: the disk
+reserve is still free when each removal begins. The way for not one free block (the removal takes `progress` away first, since ZFS refuses the
+rename) never runs. A step for it is not cheap: with 0 bytes free the next start needs the space of two old workspaces that may go, and
+this run never has two. `TestZFSFullDatasets` has that way on ZFS, without the daemon.
+
+## What runs
+
+- The product's own `homelabfs`. Its supervisor serves a volume only for a CSI stage, so there is also a claim store and a
+  guest that asks for the stage. Both are roles of the test binary `hfs-lab` (`TestGuestVMLab`), as in the
+  [guest_vm window](Guest-vm-window.md). So **three files are built, not one**.
+- The jail shares the VM's network stack and has only `10.99.0.1` and `127.0.0.1`. That is enough here: nothing filters the wire.
+- The configuration is the run's own, with `"remove_old_workspaces": true`. Keys, records and claim store are outside the small dataset.
+- **No shared secret decides whose turn it is:** the driver runs one command after the other. The stage needs a client key.
+  It is made for the run, ends after 24 h, goes through the driver's memory to Rocky, and is written neither on the laptop nor into the evidence.
+
+## The order
+
+Rocky mounts only for its own turn and unmounts before the next step, so each read comes from the daemon and not from its cache.
+
+| Step | FreeBSD | Then Rocky |
+|---|---|---|
+| `begin` | dataset, jail, volume, supervisor, first start | takes the stage; writes files of 4 KiB to 1 MiB, each with `fsync`, until 4 KiB get `ENOSPC`, and keeps each SHA-256 |
+| `full` | reads the space: the dataset must be what is full, and not the budget | reads all |
+| `clean-1`, `clean-2`, `clean-3` | SIGHUP to the supervisor, its planned restart: SIGTERM, a clean end, a new daemon | reads all |
+| `kill` | SIGKILL to the daemon; the supervisor refuses; SIGHUP starts the next one | reads all |
+| `clean-4` | SIGHUP | reads all |
+| `snapshot` | `zfs snapshot`, then SIGHUP: it serves, and the snapshot holds what this start removed | reads all |
+| `held` | SIGHUP again. **It must be refused:** the space does not come back while the snapshot is there. The daemon waits 10 s and ends; the supervisor refuses | nothing: every call would get an I/O error |
+| `freed` | `zfs destroy` of that snapshot, which the run made itself, then SIGHUP: it serves | reads all, gives the stage back |
+| `end` | SIGTERM to the supervisor, which stops cleanly; claim store and jail go. The dataset stays | - |
+
+**`clean-4` is one start more than the task asks for.** After `kill` a full dataset holds two workspaces. The rule lets the
+evidence go at the start after the next clean stop, and only then is there room for another one. A snapshot before that holds both, and the next
+start is refused, [as the spec says](../spec/Durability/06-old-workspaces.md#run-on-zfs). **`held` and `freed` are the review's one start later:**
+the first start under a snapshot serves, and only the second shows what a snapshot job does to a full dataset. `clean-4` is also the hardest start: it has no room, removes the evidence first
+and waits for ZFS to give the space back, all within the limits.
+
+Every step records: the VM's boot time, the PIDs, the workspaces before and after with their markers, the free bytes at once and when ZFS has
+settled, the seconds, the supervisor's states and the daemon's log. Each start also has the load beside it: once a second the daemon's age and CPU
+time, the VM's CPU ticks and the free bytes (`CPU` lines), and `zpool iostat` with its waits (`DISK` lines). `begin` times SHA-256 of 256 MiB.
+Both `facts` have the VM's clock and its own address.
+
+## PASS
+
+`old_workspaces_judge.py` says PASS only if the evidence shows all of this. What is missing is a FAIL.
+
+1. **Each of the eight starts serves within the limits:** at most 15 s from the daemon's launch (`READY_S`) and, for a clean restart,
+   at most 15 s from the signal to the end of the old one (`STOP_S`). The clock has whole seconds, so each time counts one second more than was read.
+2. **No acknowledged file is lost:** after each start, and before the first, every file has its size and SHA-256.
+3. **The volume was full by its disk:** Rocky got `ENOSPC` for 4 KiB, no more than 2 MiB over the reserve were free, and the budget was not used up.
+4. **Old workspaces go:** after each clean restart only the new one is there, and the log names each one that went.
+5. **The evidence of the kill stays as the spec says:** after `kill` the killed workspace is there with its marker `WORKSPACE`, its `progress` and
+   all its files, and the log says why. After `clean-4` it is gone, and the log says so.
+6. **The snapshot holds the space:** after `snapshot` it is there, alone, with bytes of its own; `held` is refused for want of space and leaves the
+   workspace that served last; `freed`, without the snapshot, serves with every file.
+7. **The log has nothing that nobody expected.** Every line of the supervisor's, the daemon's and the claim store's log must be one that
+   `tools/lab/old_workspaces_log.py` names, in a step that may have it. An ERROR, a WARN, a panic or an unknown INFO is a FAIL. The only ERROR lines
+   expected are those of the refusals in `kill` and `held`, and the claim store's own when it is told to end.
+8. The VM did not boot in between, one supervisor lived through all, each daemon is another
+   process, and it is the program of the plan. All of it is of one run and one dataset, the clocks of the VMs are at most 60 s apart, each
+   time lies in its turn on the laptop, and each file's bytes are those that the run's name makes.
+
+## What a red of the 15 s means
+
+**Said before the run: `clean-4` may well be red, and that is then a finding and no fault of the scripts.** Without a disk a start took 9 to 10 of the
+15 s. `clean-4` also has to remove the killed workspace first and wait until ZFS gives the space back. So:
+
+- a red in `clean-4` alone says: **with the key on, a full volume may not come back within `READY_S` at the start after a kill's clean stop.** The verdict is
+  FAIL, D6 stays open, the key stays off. It loses no data, and the daemon still served later if the step ended with `RESULT OK`;
+- then either the start gets faster or the limit is decided anew, with a reason. The limit is not raised to make this run pass;
+- a red in a `clean-1..3` or `begin` is about each start, and has nothing to do with the removal.
+
+The judge prints a `READS` line for each start over the limit. It is advice for the reader and never changes the verdict:
+
+| Beside the slow start | Reads as |
+|---|---|
+| the daemon's CPU time is 60 % of the start or more | the product's own work, which grows with the volume. Compare `cpu_of_sha256_256mib` with another machine |
+| less CPU, and on average half an operation or more waits for the disk | this VM's disk. It says nothing of the product; f3's disk decides |
+| neither, and old workspaces went before the start | the wait for ZFS to free the space: the design |
+| neither, and none went | look at the lines, and at what else the laptop did |
+
+## Before the run
+
+In a clean checkout of the reviewed commit. The driver compares the commit in `homelabfs` with it.
+
+```sh
+mkdir -p /tmp/pair && export CGO_ENABLED=0
+GOOS=freebsd GOARCH=amd64 go build -trimpath -o /tmp/pair/homelabfs.freebsd ./cmd/homelabfs
+GOOS=freebsd GOARCH=amd64 go test -c -trimpath -o /tmp/pair/hfs-lab.freebsd ./internal/daemoncli
+GOOS=linux GOARCH=amd64 go test -c -trimpath -o /tmp/pair/hfs-lab.linux ./internal/daemoncli
+```
+
+Do nothing else on the laptop during the run: a compiler beside it cost a start 3 s. The pool needs 1 GiB free, Rocky `nfs-utils` and `python3`. Each prefix must run one more argument as root in its VM, with stdin.
+
+## The run
+
+`POOL` is the pool in the FreeBSD VM. A run name is never used twice.
+
+```sh
+python3 tools/lab/old-workspaces-pair-drive.py --run old-pair-YYYYMMDD-rN --bin /tmp/pair --pool POOL \
+    --freebsd 'ssh -o BatchMode=yes root@FREEBSD' --rocky 'ssh -o BatchMode=yes root@ROCKY'
+```
+
+It writes `docs/lab/results/YYYYMMDD-old-workspaces-pair-rN` and ends with `RESULT PASS old-pair-...` (exit 0) or `RESULT STOP ...` or
+`RESULT FAIL ...` (1), or `REFUSED` (2: nothing was changed in a VM, and the run name is still free). Any other end is a STOP too.
+
+**First the same line with `--facts` at its end:** it only looks. It names what is BAD: another release, no VM guest, `10.99.0.1` or `10.99.0.2` not on its VM or
+not on one wire, a port in use, clocks more than 60 s apart. The run asks the same again before it makes anything.
+
+## After it
+
+A FAIL has a `README.md` too, with what is wrong. A STOP has none.
+
+1. Copy the evidence, then clean the copy: `python3 tools/lab/evidence_scrub.py DIRECTORY`. Read it all the same: no names, addresses, serial numbers.
+2. Judge the cleaned copy again: `python3 tools/lab/old_workspaces_judge.py DIRECTORY`. The verdict must be the same.
+3. Commit it with its `README.md`, which the driver wrote, and with a line for that in `tools/docs/doc_index.py`.
+4. An independent review reads the evidence and says whether the pair counts as D6's window. Only then "Not done" in the spec changes.
+
+## If it stops
+
+**Nothing is removed or repaired, and no step is repeated.** The dataset, the jail, the processes and Rocky's files stay for a person.
+The evidence so far has the reason in its last file. The next try takes a new run name, after the ports are free again.
+A mount that is left on Rocky answers `EIO` as long as the supervisor lives: unmount it before anything on FreeBSD is ended.
+
+When everything was read, a person removes it by hand, in this order. Rocky: `umount` of what is mounted from `10.99.0.1`, then the stage goes
+back, or the supervisor refuses to end (`stop refused: a stage is recorded`):
+
+```sh
+ssh root@ROCKY 'exec python3 -I - unstage RUN' <tools/lab/old-workspaces-pair-rocky.py
+```
+
+FreeBSD: SIGTERM to the supervisor, the claim store,
+`jail -r hfsoldpair`, `umount` of the jail's `dev`, `zfs destroy -r POOL/hfs-RUN`, then `/var/tmp/hfs-RUN` in both VMs.
+
+## What only the run can show
+
+Tried on 2026-12-25 without a VM: all of it with played hosts (`tools/lab/test_old_workspaces_pair.py`), and twice with the real `homelabfs`,
+claim store and guest on Linux, with tmpfs in place of ZFS, stand-ins for the jail and FreeBSD's commands, and an NFS client in user space. Both
+runs passed the judge: 294 and 295 files, 74 MB. On 2026-12-26 once more with `held` and `freed`, 295 files, PASS, also after the scrub; the space that the
+snapshot holds was played there with open files, since tmpfs has no snapshots. **Each start with data took up to 10 s of the 15 s, and up to 13 s while a compiler ran beside it**,
+without any disk. The time grows with the volume: with 137 MB in the workspace a start took 14 s.
+A laptop's disk and ZFS come on top, so a FAIL of rule 1 is possible, and is then a finding and not a fault of the scripts.
+
+Assumed of FreeBSD, and seen first in `begin` or `clean-1`:
+
+- a jail that shares the stack binds and reaches `127.0.0.1` when that is in its `ip4.addr`;
+- `daemon -p` and `jexec` keep the PID, and in the jail the supervisor finds its own program to start the daemon;
+- `zpool iostat -y -H -p -l -T u POOL 1` has the columns that the judge reads: if not, the `DISK` lines are there and the rule on readings fails;
+- in the jail `statfs` hides where the dataset is mounted. The removal's mount check must work there all the same: if it does not,
+  `clean-1` keeps the old workspace, and the run fails.

@@ -1,0 +1,4 @@
+READ run old-pair-20261226-r2
+READ clock 1798256064
+LAB {"role":"unstage","uid":0,"boot":"UUID-12","stage":1}
+RESULT OK unstage: unstage
