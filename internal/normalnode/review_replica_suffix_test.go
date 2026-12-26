@@ -5,7 +5,6 @@ import (
 	"slices"
 	"testing"
 
-	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
 )
@@ -117,7 +116,7 @@ func TestReviewSuffixDecisionAfterPreflight(t *testing.T) {
 		}
 	})
 	before := in.View.Budget.Usage()
-	s, err := fsservice.BootstrapReplica(t.Context(), r, in)
+	s, err := BootstrapReplica(t.Context(), r, in)
 	if !last.NoEffect {
 		t.Fatal("recovery hook never ran")
 	}

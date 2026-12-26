@@ -9,35 +9,14 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
-	"git.buetow.org/homelabfs/internal/replication/receiver"
 	"git.buetow.org/homelabfs/internal/replication/verify"
 	"git.buetow.org/homelabfs/internal/storage"
 )
 
-// BootstrapReplica builds a private view from one installed checkpoint and
-// every subsequent ordinary publication. No caller admits clients yet.
-// The caller holds the closure and lifetime gates, proves current policy,
-// supplies the authenticated publication frontier independently of the
-// claims and authenticates sources, retention and private request bindings
-// through the view verifier. Exact retained frames additionally prove the
-// protocol links and the redo. No durable obligation ends at bootstrap.
-func BootstrapReplica(ctx context.Context, r *receiver.Receiver, in receiver.RestoreInput) (*logicalview.Store, error) {
-	if r == nil || in.Published == nil {
-		return nil, fsapi.Unavailable
-	}
-	if in.CheckPublished != nil {
-		return nil, fsapi.Invalid
-	}
-	in.CheckPublished = func(m record.ClosureCheckpoint) (logicalview.CheckPublication, error) {
-		return checkPublications(m, in.View.Authority, in.Frames)
-	}
-	view, _, err := r.RestoreInstalled(ctx, in)
-	return view, err
-}
-
+// CheckReplicaPublications validates the ordering of ordinary writes.
 // No unresolved grant straddles the checkpoint in this path. Each journal
 // position used in a later slot must be beyond all earlier phases.
-func checkPublications(m record.ClosureCheckpoint, a record.NormalAuthority, frames verify.Frames) (logicalview.CheckPublication, error) {
+func CheckReplicaPublications(m record.ClosureCheckpoint, a record.NormalAuthority, frames verify.Frames) (logicalview.CheckPublication, error) {
 	if m.IssuedThrough != m.Cut.Slot.Serial || len(m.Unresolved) != 0 {
 		return nil, fsapi.Unsupported
 	}
