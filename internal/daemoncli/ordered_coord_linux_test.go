@@ -1,0 +1,128 @@
+//go:build linux
+
+package daemoncli
+
+import (
+	"fmt"
+	"io"
+	"testing"
+	"time"
+
+	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
+)
+
+func orderedConnection(t *testing.T, m *coord.Memory, as coord.Capability) *coord.Client {
+	t.Helper()
+	c, err := m.Connect(as)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c.Client
+}
+
+// The predecessor and manifest are fixture digests. The coordinator computes
+// the grant, including the new configuration and both counters.
+func registerOrdered(t *testing.T, s *serveCluster, m *coord.Memory) record.NormalAuthority {
+	t.Helper()
+	revision := livePolicy(t, orderedConnection(t, m, coord.Operator), s)
+	ctl := orderedConnection(t, m, coord.Controller)
+	launch := func(i int) record.Launch {
+		id := s.serves[i].node.Identity()
+		return record.Launch{Node: id.Node, Incarnation: id.Incarnation}
+	}
+	a, b, c := launch(0), launch(1), launch(2)
+	ids := sortedIDs(a.Node, b.Node, c.Node)
+	members := []coord.MemberRevision{{Volume: uuidN(7)}}
+	pred := record.Hash{1}
+	r, err := ctl.Reserve(t.Context(), coord.ReserveRequest{Attempt: uuidN(51), Controller: coord.Launch(a),
+		Trigger: coord.TriggerSequencer, Members: members, Predecessors: []string{hexHash(pred)}, PolicyRevision: revision})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := r.Attempt.Reserved[0].History
+	auth := record.NormalAuthority{Cluster: uuidN(1), Registry: uuidN(10), RegistryRevision: 1, RecoveryGeneration: h.Generation,
+		Closure: uuidN(12), ManifestVersion: 1, Admitted: ids, Sequencer: a, OwnerPartner: b, FenceLineage: []record.Hash{pred},
+		Volumes: []record.NormalVolume{{Volume: uuidN(7), Generation: uuidN(14), Configuration: h.Configuration, Epoch: h.Epoch, Replicas: ids}}}
+	digest, err := record.NormalAuthorityHash(auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = ctl.Activate(t.Context(), coord.ActivateRequest{Attempt: r.Attempt.Attempt, Authority: hexHash(digest),
+		Manifest: hexHash(record.Hash{2}), Sequencer: coord.Launch(a), Partner: coord.Launch(b), Activations: members})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := writeSource(t, auth, nil)
+	for _, cfg := range s.configs {
+		args := []string{"--config", configName(cfg), "--cluster", auth.Cluster.String(), "--authority", source}
+		if err := runAuthorityInstall(t.Context(), args, io.Discard, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return auth
+}
+
+func checkOrderedFloors(t *testing.T, s *serveCluster, reader *coord.Client) {
+	t.Helper()
+	l := promise.Lineage{Cluster: uuidN(1), Generation: uuidN(11), Volume: uuidN(7)}
+	grant, err := reader.GetGrant(t.Context(), l.Volume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := grant.Grant
+	want := promise.Counter{Lineage: l, Configuration: g.History.Configuration, Epoch: g.History.Epoch, Term: g.History.CoordinatorTerm,
+		GrantRevision: uint64(grant.Revision), PolicyRevision: uint64(g.PolicyRevision)}
+	for i, srv := range s.serves {
+		f, err := srv.node.Promises().Floor(l)
+		if err != nil || f.Counter == nil || *f.Counter != want {
+			t.Fatalf("member %d floor %+v, want %+v: %v", i, f.Counter, want, err)
+		}
+	}
+}
+
+// No separate activation or missing-grant fixture. C reconnects to the
+// coordinator through a fresh daemon connection after its modeled reboot.
+func TestOrderedFormationCoordinator(t *testing.T) {
+	s := newServeCluster(t)
+	m, err := coord.NewMemory(uuidN(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.stop()
+	o := defaultServeOptions
+	o.tick, o.timeout = 20*time.Millisecond, 4*time.Second
+	o.restartPort = freePort(t)
+	o.replicaBoot = func() string { return fmt.Sprintf("%032x", 7) }
+	for i, c := range s.configs {
+		restartKeys(&c)
+		c.AllOriginPromises, c.AllOriginPromiseGeneration = true, uuidN(11).String()
+		s.configs[i] = c
+		writeAllOrigin(t, configName(c), c)
+		d := orderedConnection(t, m, coord.Daemon)
+		o.grants, o.activations, o.formationDir = d, d, freshFormationDir(t)
+		s.startOne(i, o)
+	}
+	a := registerOrdered(t, s, m)
+	carryOrderedRecords(t, s, "attestation")
+	carryOrderedRecords(t, s, "receipt")
+	s.await("coordinated formation", s.allReady)
+	d := orderedConnection(t, m, coord.Daemon)
+	checkOrderedFloors(t, s, d)
+	old := s.serves[2].node.Identity()
+	s.stopOne(2)
+	r := s.serves[0].node.Replication()
+	s.await("C drained", func() bool { _, ok := r.SessionWith(old.Node); return !ok })
+	o.grants, o.activations, o.restart, o.formationDir = d, d, true, ""
+	o.replicaBoot = func() string { return fmt.Sprintf("%032x", 8) }
+	s.startOne(2, o)
+	st, known := s.serves[2].node.Readiness().Status(a.Closure)
+	if !known || st.Phase != recovery.Serving {
+		t.Fatalf("restart %+v: %s", st, s.logs[2].String())
+	}
+	s.await("coordinated rejoin", s.allReady)
+	checkOrderedFloors(t, s, d)
+}
