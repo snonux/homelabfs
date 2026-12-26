@@ -103,7 +103,10 @@ type RecoverInput struct {
 	// part 9 of the transactions. False, which every daemon has: such a chain is refused,
 	// ErrUnsupported. A chosen ordinary write of another origin is refused in both cases.
 	OwnWrites bool
-	// OthersWrites (stub).
+	// OthersWrites lets the recovery read a chosen ordinary write of another origin (O is
+	// not A, M is A): part 10 of the transactions, item 2. False, which every daemon has:
+	// such a chain is refused, ErrUnsupported. It is decided as every slot, by O's choice in
+	// the evidence. Nothing applies such a write to a successor's view yet (5b).
 	OthersWrites bool
 }
 
@@ -248,6 +251,7 @@ type Recovered struct {
 	volatile     []Equivalent
 	unledgered   []record.Hash
 	own          []OwnWrite
+	others       []OwnWrite // of the other origins; no image has them yet
 }
 
 // Transactions lists every claimed transaction in the closure's order.
@@ -328,8 +332,11 @@ func (r *Recovered) Unledgered() []record.Hash { return slices.Clone(r.unledgere
 // their slots. Empty unless RecoverInput.OwnWrites. No image of fsservice has them yet.
 func (r *Recovered) OwnWrites() []OwnWrite { return slices.Clone(r.own) }
 
-// OthersWrites (stub).
-func (r *Recovered) OthersWrites() []OwnWrite { return nil }
+// OthersWrites lists the chosen ordinary writes of the other origins of every authority,
+// in the order of their slots, each with its Origin. Empty unless RecoverInput.OthersWrites.
+// They are not among Effects: no image has them, and who builds a history over them must
+// refuse it (fsservice.ErrOthersWritesRead) until slice 5b.
+func (r *Recovered) OthersWrites() []OwnWrite { return slices.Clone(r.others) }
 
 // lineage is one authority's chain as the evidence shows it.
 type lineage struct {
@@ -489,21 +496,35 @@ func (c *lineage) ownWrite(g grant) bool {
 	return ordinary && g.header.OriginLaunch == c.authority.Sequencer && g.header.Recipient == c.authority.OwnerPartner
 }
 
-// ownWrites notes the chosen own writes of c's cut, in the order of the slots: COMMIT if
-// the slot's outcome is, else DECLINE. A grant that nobody chose is no write.
+// othersWrite reports that g is an ordinary write of another origin under c: its origin is
+// not the sequencer's launch and its memory holder is the sequencer, as the slot rule has it
+// for O != A (part 10 of the transactions, item 2).
+func (c *lineage) othersWrite(g grant) bool {
+	_, ordinary := g.rec.Payload.(record.NormalGrant)
+	return ordinary && g.header.OriginLaunch != c.authority.Sequencer && g.header.Recipient == c.authority.Sequencer
+}
+
+// ownWrites notes the chosen ordinary writes of c's cut, in the order of the slots: A's own
+// and, apart from them, those of the other origins. COMMIT if the slot's outcome is, else
+// DECLINE. A grant that nobody chose is no write.
 func (r *Recovered) ownWrites(c *lineage) {
 	for _, slot := range c.cut {
 		g := c.grants[slot.Grant]
-		if _, chosen := c.chosen[slot.Grant]; !chosen || !c.ownWrite(g) {
+		own := c.ownWrite(g)
+		if _, chosen := c.chosen[slot.Grant]; !chosen || !own && !c.othersWrite(g) {
 			continue
 		}
 		p := g.rec.Payload.(record.NormalGrant)
 		w := OwnWrite{Authority: c.hash, Serial: slot.Serial, Grant: slot.Grant, Operation: g.rec.Operation, Commit: slot.Outcome == selection.OutcomeCommit,
-			Volume: p.Origin.Volume, Mutation: p.Mutation, at: place{len(r.predecessors), slot.Serial}}
+			Volume: p.Origin.Volume, Mutation: p.Mutation, Origin: g.header.OriginLaunch, at: place{len(r.predecessors), slot.Serial}}
 		if i := slices.IndexFunc(c.results, func(x selection.Result) bool { return x.Grant == slot.Grant }); i >= 0 {
 			w.Result = &c.results[i].Ref
 		}
-		r.own = append(r.own, w)
+		if own {
+			r.own = append(r.own, w)
+		} else {
+			r.others = append(r.others, w)
+		}
 	}
 }
 
@@ -529,7 +550,7 @@ func (c *lineage) granted(evidence RecoverInput, baseline record.Hash, without *
 		case record.TxnHome, record.TxnLifetime:
 			return nil, fmt.Errorf("%w: kind %d", ErrUnsupported, ref.Kind)
 		case record.NormalGrant:
-			if !evidence.OwnWrites || !c.ownWrite(g) {
+			if read := evidence.OwnWrites && c.ownWrite(g) || evidence.OthersWrites && c.othersWrite(g); !read {
 				return nil, fmt.Errorf("%w: ordinary operation", ErrUnsupported)
 			}
 			in.Grants = append(in.Grants, unchosen(g)) // no phase: its choice alone decides it

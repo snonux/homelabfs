@@ -31,7 +31,8 @@ type runsConfig struct {
 	// ownWrites lets the recovery read a chosen write of A's own (origintxn.RecoverInput.OwnWrites).
 	// Only tests set it; the successor over one is still refused, by another name (slice 3a).
 	ownWrites bool
-	// othersWrites (stub).
+	// othersWrites lets the recovery read a chosen ordinary write of another origin
+	// (origintxn.RecoverInput.OthersWrites). Until slice 5b a history with one is refused.
 	othersWrites bool
 	// partnerPin is Limits.PartnerPin of this node: the bound in bytes of B's pin of its copy of
 	// A's stream (run_partner_pin.go); 0: partnerPinDefault. It is here and not in the node's
