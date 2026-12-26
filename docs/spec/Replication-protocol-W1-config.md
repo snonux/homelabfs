@@ -385,7 +385,7 @@ Defaults (fail closed, smallest scope, feature deferred):
     handshake with features 34. Only one installation, one volume, three
     admitted replicas, readiness and no mesh, takeover or clients. C contacts
     B but needs only A. Before its final HELLO_OK A requires the old pin and
-    no bound session for C. A blocks both launches, even on disconnect.
+    no bound session or active dispatch for C. A blocks both launches even on disconnect.
     STATUS and STATUS_REPLY bind the prior incarnation and authority hash
     to this session. A rechecks the pin and permission. No ordinary messages.
   - **Intent before revocation.** Ordered daemon starts write one private
@@ -433,9 +433,8 @@ Defaults (fail closed, smallest scope, feature deferred):
     continuation with its reports in one batch, newest earlier launch
     first. Only the first may name a torn tail. Contradictions quarantine
     local evidence before discovery. This check grants no authority.
-    The machine builds a complete report set before any submission.
-    With ordered launches it submits newest launch first across streams.
-    Journal positions on different streams cannot order two lifetimes.
+    Build every report before submitting, newest launch first across streams.
+    Positions on different streams cannot order two lifetimes.
     Before INSTALLING the restart machine checks each returned seal
     against A and the discovered history of the lowest volume UUID
     (G-10). Every reported partial tail must be present exactly. Both directions
@@ -448,7 +447,7 @@ Defaults (fail closed, smallest scope, feature deferred):
     durable lengths (T2). This cannot prove completeness of witnesses.
     On first restart `SerialHistory.Reconcile` checks continuous A and one remote
     origin together (4096 frames, 64 MiB). Require every frame through Last, no
-    previous seal or trim. Only tests supply nonempty durable assertions.
+    previous seal or trim. Only tests exercise nonempty origin installation.
     Under A's right and stream lock, `firstSerialSeal` checks the next position,
     issued frontier, visible cut and unretired frames, then syncs and reads back
     the seal. A later error can leave it on disk. A lost reply requires continuous
@@ -456,8 +455,7 @@ Defaults (fail closed, smallest scope, feature deferred):
     Under the same right and lock recheck history and retention and reproduce
     the seal bytes with the original time. No receipt after restart or uncertain
     write. No second append on replay. Only durable matching reports make the seal effective.
-    Verify immutable private histories from frame one, seals and repeated reads.
-    No anchors, repairs or releases. Between report intent and
+    Verify from frame one and recheck all seals. No anchors, repairs or releases. Between report intent and
     submission sync inspected origin files, directories, spool if present and
     parents. Repeat bounded inspection for identical files, bytes and streams.
     Partial tails are evidence only.
@@ -469,7 +467,9 @@ Defaults (fail closed, smallest scope, feature deferred):
     A checks its seal again, seeds coverage and installs both expectations.
     Only the matching seal digest in reply and a final activation check let C
     report SERVING. Both sides recheck coordination before writes and activation.
-    No frontend exists to register. Disconnects leave evidence and stop the pass.
+    No frontend exists. Disconnects stop the pass. A separate in-process test
+    permits a full first prefix with all choices published. A compares every
+    retained frame, coverage and seal tip before installation. No CLI enables it.
   - **Receiver inspection.** Before the final local scan returns, the
     ordered pass checks up to 64 current copies under `replica-v3` (up
     to 512 directory entries above the frame files). It uses the same

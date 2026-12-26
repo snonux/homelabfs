@@ -55,6 +55,11 @@ func (s *replicationServe) sealRestart(ctx context.Context, c *transport.Conn, f
 	if err != nil {
 		return err
 	}
+	return finishRestart(ctx, c, first, seal, check)
+}
+
+// Keep the receipt on this connection through both acknowledgments.
+func finishRestart(ctx context.Context, c *transport.Conn, first transport.Frame, seal *normalnode.RestartSeal, check func() error) error {
 	raw := seal.Bytes()
 	send := func(tag byte, payload []byte) error {
 		b := append(bytes.Clone(first.Body), tag)
