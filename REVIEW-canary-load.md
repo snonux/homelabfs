@@ -3,8 +3,32 @@
 > **What:** the independent review of tasks `3m5` and `yk5`: `yk5-run-sheet` at `63489c9d`, looked at again at `4a38de64`
 > (it holds `canary-load-steps` at `4171d580`), against `next-stack-4`;
 > then the cures on `next-stack-8` (`77b04cfe`). **When:** before the rehearsal is started, and
-> before the 24 hours. **Sections:** the second look; the verdict; the conditions; what spoils tonight's rehearsal; before the 24 hours;
+> before the 24 hours. **Sections:** the third look (`next-stack-9`); the second look; the verdict; the conditions; what spoils tonight's rehearsal; before the 24 hours;
 > smaller findings; what was attacked and held; the real run; what is not shown; for the next reviewer.
+
+## The third look: `next-stack-9` at `479763e1` (2026-12-26)
+
+**PASS WITH CONDITIONS: it may be frozen for the rehearsal that counts and, after Paul's word, for the 24 hours on the laptop pair.** Looked at: V2, R1, P3,
+H3 and `d18b174d`, `071ac91f`, `4401f37c`, `c442c4b6`, `014ca424`; not vk5's own commits.
+
+| | Condition | Due |
+|---|---|---|
+| Z1 | A whole rehearsal with F3 on exactly the frozen head. Runs 1 and 2 were on `d18b174d`: since then the program, the evaluator and the dead-man's `ps` have changed | it is the rehearsal that counts |
+| Z2 | The full suite on exactly the frozen head passes | 24 hours |
+| V1 | A step of f3's clock is `INCONCLUSIVE`. On the pair its own watch says `INTERRUPTED` | lab step on f3 |
+| U1 | Which connections and tables the lab's Rocky has before and after a restart, read once and compared | lab step on f3 |
+
+| | Verdict | What was tried |
+|---|---|---|
+| V2 | met | After SIGUSR1 the real program says `"serving":false`; the review's test passes now. `watch` asks once more after its watcher is up. It is false only in the state `Blocked`, which never ends |
+| R1 | met | **Hides no load that never ran:** `PASS load` still wants a running unit and an acknowledged round; a unit that ended, or an I/O error, is a STOP each time. **No two at once:** the unit's name is one for systemd, the mark is not written twice. Two whole played days, one with a mount that failed, one with that and a lost answer of the start: one first life, `VERDICT PASS` |
+| P3 | met | Read, and its test: at the end each VM is asked until a look comes in time |
+| H3 | met | All five forms of the second look are refused; `virsh ... shutdown NAME` is taken |
+| `ALIVE unknown` | met | Unknown, then `no`: not good. Unknown for ever: ends after 30 s, not good. Only `ALIVE yes PID` passes |
+| UUID | met | Forgiven: a new UUID of a connection in memory, by name and type. Still named: one more or one less, a second of the same name, another type, one that went from a file into memory or back, a new UUID of one in a file |
+
+**R2, small:** the second try of `load` writes over the first one's output, to which the line "the sheet tries again (FILE)" points, and `summary.json` has one `PASS`. The run's own `driver.log` and
+journal keep the stop. **U1:** what a boot makes anew under another name (a pod's `veth`) would still end a good canary on f3 as "not as before": too strict, never too mild.
 
 ## The second look: the cures on `next-stack-8` (`77b04cfe`, 2026-12-26)
 
