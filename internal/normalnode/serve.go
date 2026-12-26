@@ -17,8 +17,8 @@ import (
 
 // CarrierOptions asks Start to build this lifetime's SessionCarrier over its
 // Replication and to make it the role state's Carrier. Planner and Observe
-// are passed to the carrier unchanged and may be nil (a nil Planner refuses
-// every REQUEST, G-09).
+// may be nil. Without a Planner, client or explicit PlanSnapshotRequests
+// option the carrier refuses every REQUEST (G-09).
 type CarrierOptions struct {
 	Planner Planner
 	Observe func(record.NormalControl)

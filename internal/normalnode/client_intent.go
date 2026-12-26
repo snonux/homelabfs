@@ -261,7 +261,9 @@ func planningOf(q record.Request, volume, view fsapi.UUID) (Planning, error) {
 		return Planning{}, err
 	}
 	w := q.Credentials
-	return Planning{Command: command, Allocation: allocation, Cred: fsapi.Cred{UID: w.UID, GID: w.GID, Groups: slices.Clone(w.Groups)}}, nil
+	// Exact compares against the original request. A plan must own its
+	// bytes and attributes even if its caller edits them in place.
+	return Planning{Command: command.Clone(), Allocation: allocation, Cred: fsapi.Cred{UID: w.UID, GID: w.GID, Groups: slices.Clone(w.Groups)}}, nil
 }
 
 // wireCredentials is cred in the wire's sorted form without duplicates.

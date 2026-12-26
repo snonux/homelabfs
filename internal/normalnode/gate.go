@@ -52,5 +52,11 @@ func (r *Replication) admitLocked(header record.ControlHeader) error {
 	if r.authority == nil || !ok || !s.ready || s.peer != header.Sender || header.Receiver != r.local || header.Authority != r.hash || header.Closure != r.authority.Closure {
 		return fmt.Errorf("%w: session not READY", ErrNotReady)
 	}
+	// Exact planning admits the header twice, before decode and before
+	// enqueue. A changed pin can drop the binding before its transport
+	// close reaches this session table. Restoring the pin cannot revive it.
+	if r.roles != nil && r.roles.cfg.ExactRequests && (r.auth.Permitted(header.Sender) == 0 || !r.auth.Ready(header.Session)) {
+		return fmt.Errorf("%w: session no longer bound", ErrNotReady)
+	}
 	return nil
 }
