@@ -7,7 +7,7 @@
 
 # Evidence of 2026-12-26
 
-Reviewed: `fl5-pair-run1` at cae9ade6, `docs/lab/results/20261226-old-workspaces-pair-r2` and `-r1`. Tests: `fl5-pair-review-tests` at 65da95c3.
+Reviewed: `fl5-pair-run1` at cae9ade6, `docs/lab/results/20261226-old-workspaces-pair-r2` and `-r1`. Tests: `fl5-pair-review-tests` at 11a7f14c.
 
 ## PASS with conditions: r2 is D6's window, and fl5 may be closed with the key off
 
