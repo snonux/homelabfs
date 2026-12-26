@@ -140,7 +140,8 @@ python3 tools/lab/restart-pair-drive.py --run restart-pair-20270101-r1 --bin /tm
     --freebsd 'ssh -F CONFIG -p 2341 root@127.0.0.1' --rocky 'ssh -F CONFIG -p 2342 root@127.0.0.1'
 ```
 
-@TIMES@
+**It takes about 50 to 60 minutes** on a pair with KVM (estimated, not measured): M1 26 (its gaps alone are 23), M2, M3, M4a and M5 one each, M4 7 to 10,
+M6 4, M7 4, M8 5 to 7. Nothing is asked meanwhile. Each start reads the volume's whole history, so later steps start more slowly.
 
 `--steps m2,m3` runs only some, each run with a new name, and the verdicts of several runs may be read together. It writes
 `docs/lab/results/YYYYMMDD-restart-pair-rN`.
@@ -194,4 +195,25 @@ Then the two commands above. The next try takes a new run name.
 
 ## What was tried
 
-@TRIED@
+**2026-12-26, an emulated pair, not the proof.** FreeBSD 15.1 with ZFS and a jail, and Rocky 9.9 with its stock kernel 5.14, ran under QEMU **without
+KVM** in a cloud container, in a network that had the loopback only (all but M2, M3 and M5). The scripts, programs and mounts were the real ones. Its disks
+ignored flushes, and it was many times slower than a CPU, so **no time below says anything about a laptop**. The evidence is not kept, except M5
+as a test (`tools/lab/testdata/restart-pair-m5.json`). Each group of steps had fresh volumes. The scripts changed between the runs; the last run
+of each step is named.
+
+| Step | Verdict | Seen |
+|---|---|---|
+| M2 | PASS | Gap 7.1 s. The `fsync` that was under way waited 6.4 s and succeeded; 244 and 865 records, all right |
+| M3 | PASS | Gap 31 s; 175 names, each there once |
+| M4a | PASS | `EIO` for a new call |
+| M5 | PASS | Gap 44 s; IO 0.8 s after the second kill |
+| M6 | PASS | Gaps 70 and 73 s. Volume `b` went on: 772 `fsync`s, the slowest 0.8 s |
+| M7 | INCONCLUSIVE | Nobody answered for 150 s; the waiting call got `EIO` after 153 s, and what was synced before was there |
+| M8 | PASS | Nobody answered for 151 s. Rocky ended only after that, and booted again 175 s after it was asked to |
+| M1, M4 | not finished | |
+
+Found by it, and cured: the played VMs expected another text in `killed.json` for M7 and M8; M8 read the end of the gap only after Rocky was back;
+a new daemon could have served before it was held.
+
+**Seen in the jail:** each start leaves a whole workspace behind, because `remove_old_workspaces` is off: ten starts made 88 MB of 8 MB of data. The
+quota of 6 GiB has room for that.
