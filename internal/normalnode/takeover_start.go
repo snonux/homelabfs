@@ -7,7 +7,7 @@ package normalnode
 // such a node has to run: it starts, installs nothing and serves nothing, says why
 // by a name, and goes on completing its startup floor (P3) so that it can take
 // promises. It has its answer store open and knows its closure from its own disk.
-// takeover_serve.go reads the asks for its door.
+// takeover_serve.go reads the asks of its sessions for its door; takeover_self.go is the ask of this node itself.
 
 import (
 	"context"

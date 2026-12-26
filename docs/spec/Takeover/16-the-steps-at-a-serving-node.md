@@ -121,7 +121,7 @@ Two texts have to stand before 6i is merged, and they do: [no older build](12-pa
 
 ## The cut
 
-Eight slices, each a change and a review of its own. All are behind the key. In all of them no daemon asks a door: `Door.Ask` gets its one caller with 6i-4, the function that serves a session, and `Node.ServeTakeovers` starts that one since 6j-3. A test keeps both lists.
+Eight slices, each a change and a review of its own. All are behind the key. In all of them no daemon asks a door of a peer: `Door.Ask` gets its caller for a session with 6i-4, and `Node.ServeTakeovers` starts that one since 6j-3. The controller at its own node asks the same door with `Node.AskSelf` (step 7). A test keeps the list of who asks.
 
 | # | Slice | Off how | The harm if it is wrong | Shown by |
 | --- | --- | --- | --- | --- |
