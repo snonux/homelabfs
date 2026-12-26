@@ -120,13 +120,17 @@ func TestReviewFirstFormationDelayedReceipt(t *testing.T) {
 		t.Fatalf("receipts %v, %v", receipts, err)
 	}
 	c := normalnode.FormationCommit{Manifest: m, Receipts: receipts}
-	s.await("only final vote missing", func() bool {
+	gotFirst := func() bool {
 		err := s.serves[0].node.FormationCommit(ctx, c)
 		if !errors.Is(err, normalnode.ErrNotFormable) {
 			t.Fatalf("premature commit %v", err)
 		}
 		return strings.Contains(err.Error(), fmt.Sprintf("from %v", peers[1]))
-	})
+	}
+	s.await("only final vote missing", gotFirst)
+	reviewFormationHeld(t, s, c)
+	reviewReplaceFirstSession(t, s, peers[0])
+	s.await("same vote on the replacement session", gotFirst)
 	reviewFormationHeld(t, s, c)
 	release()
 	s.await("all serving after delayed receipt", s.allReady)
@@ -165,4 +169,23 @@ func reviewDelayReceipt(t *testing.T, s *serveCluster, last record.Launch) func(
 			t.Fatal(err)
 		}
 	}
+}
+
+// Preserve the peer's identity, replace both of its sockets and wait for
+// the new session. Its predecessor's PREPARED vote is no longer evidence.
+func reviewReplaceFirstSession(t *testing.T, s *serveCluster, first record.Launch) {
+	t.Helper()
+	a := s.serves[0].node
+	r := a.Replication()
+	old, ok := r.SessionWith(first.Node)
+	if !ok {
+		t.Fatal("first voter has no session")
+	}
+	if err := a.Transport().ExpectIncarnation(first.Node, first.Incarnation); err != nil {
+		t.Fatal(err)
+	}
+	s.await("first voter reconnected", func() bool {
+		id, ok := r.SessionWith(first.Node)
+		return ok && id != old && r.SessionReady(id)
+	})
 }
