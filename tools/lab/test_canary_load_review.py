@@ -283,6 +283,15 @@ class ThePairsClocks(unittest.TestCase):
         looks = [a, waits, after]
         self.assertNotEqual(self.watched(lambda n: dict(looks[min((n - 1) // 2, 2)], at=0, boot=n)), 'CLEAN')
 
+    @unittest.expectedFailure
+    def test_a_pause_in_the_last_look(self):
+        """P3. The same pause, and the run is over before another look comes in time: up to ten minutes at the
+        end may have no reading, and the pair is CLEAN. Seen with a real VM that stood for 14 s. The end is the
+        place to ask once more: a last look in time of each VM, or it is UNREAD."""
+        a = {'real': [-1, 0], 'up': [5, 6]}
+        waits = {'real': [-1, 14], 'up': [5, 20]}
+        self.assertNotEqual(self.watched(lambda n: dict(waits if n > 8 else a, at=0, boot=n)), 'CLEAN')
+
     def test_no_vm_ever_answers(self):
         self.assertNotEqual(self.watched(lambda n: None), 'CLEAN')
 
