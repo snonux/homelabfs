@@ -1,0 +1,5 @@
+cdf012500c6d958b4731923f07f596a99686b0a31812d6cc407ea1124eac950b  tools/lab/power-cut-vm.sh
+e91a9edc87ec92940ca1e636d60fc97b9c9cf48b85b4309155c3fbac46578e2e  tools/lab/power-cut-guest.sh
+dcbcc69363021a18e2afc156297bac8c97b2f9b3051d13522e66793ec15be0d9  hfs-powercut
+a3e0f8f89a59a169983b537e233193fd19f8dee0ba0d0aeb4edea45b5a57903f  hfs-powercut.freebsd
+d50aeb4a9609fe8d99b5562470b85f3735885d2420b03d9a5fb019a988e206df  homelabfs.freebsd

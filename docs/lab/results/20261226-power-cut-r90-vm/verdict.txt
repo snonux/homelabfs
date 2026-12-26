@@ -1,0 +1,54 @@
+PASS runs
+  power-cut-20261226-r90: rounds 1 to 12, FreeBSD binary a3e0f8f89a59
+  power-cut-20261226-r90: a VM on a workstation, NOT the lab: it says nothing about f3
+  power-cut-20261226-r90: its state says that the window began, and no end: it runs yet, or its driver was killed
+  nothing else was read: every run that began has to be given, also one that ended early
+PASS write
+  round 1 reuse: rebuilt, not reused: storage: kept store not reused: redo source sequence 2129: IO: payload block checksum mismatch: block 0: block 0 of f000146 stands at the checkpoint (after 558); command 560 was the first to rewrite it
+  round 5 reuse: rebuilt, not reused: storage: kept store not reused: redo source sequence 2212: IO: payload block checksum mismatch: block 0: block 0 of f000146 stands at the checkpoint (after 582); command 583 was the first to rewrite it
+  22 samples, 16 needed
+  blocks behind the rebuilds: 2 at the checkpoint, 0 at a version since the checkpoint, 0 a mix
+PASS checkpoint
+  round 2 commit: rebuilt, not reused: storage: kept store not reused: redo source sequence 733: IO: payload block checksum mismatch: block 0: block 0 of f000058 holds what command 199 gave it (a version since the checkpoint; checkpoint after 197)
+  11 samples, 8 needed
+  blocks behind the rebuilds: 0 at the checkpoint, 1 at a version since the checkpoint, 0 a mix
+PASS rotation
+  11 samples, 6 needed
+PASS tear
+  132 samples, 96 needed
+INCONCLUSIVE trimmed-start
+  round 2 start: 1 blocks accepted by the redo merge rule
+  round 4 start: never stood at storage.payload-written: reused: the redo wrote no file data
+  round 9 start: never stood at storage.payload-written: reused: the redo wrote no file data
+  round 11 start: 1 blocks accepted by the redo merge rule
+  8 samples, 8 needed
+  storage.payload-written: 0 samples, 1 needed
+  0 of 11 starts rebuilt and were not cut in their start
+PASS first-trim
+  round 4 first: 2 blocks accepted by the redo merge rule
+  11 samples, 6 needed
+  0 of 12 starts rebuilt and were not cut in their start
+PASS daemon
+  11 samples, 8 needed
+  3 cuts fell into a start of the daemon, 2 needed
+  11 of 11 daemon volumes went on from their kept store
+COUNTED torn tails
+  tear4k: 0 of 44 streams end in half a frame
+  tear66k: 0 of 44 streams end in half a frame
+  tear1m: 0 of 44 streams end in half a frame
+  volumes: 0 of 84 starts were refused for half a frame
+INCONCLUSIVE flush
+  0 appends each: 0 syncs of the image with fsync, 0 without
+  the guest finished 0 and 0 of 0 appends, 100 needed
+INCONCLUSIVE full
+  0 of 4 attempts
+COUNTED full inside a frame
+  0 of 0 attempts with a write that failed inside a frame, at 0 different sizes
+INCONCLUSIVE all
+  round 12 does not count: blunt: the control without fsync lost nothing
+  11 of 12 rounds count, 8 needed
+  trimmed-start is INCONCLUSIVE
+  power-cut-20261226-r90: a VM on a workstation, NOT the lab: it says nothing about f3
+  power-cut-20261226-r90: its state says that the window began, and no end: it runs yet, or its driver was killed
+  flush is INCONCLUSIVE
+  full is INCONCLUSIVE

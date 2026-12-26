@@ -1,0 +1,8 @@
+2026/12/26 06:28:12 fsservice: start: reuse reused=false refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/26 06:28:12 fsservice: start: reuse reused=false refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/26 06:28:12 fsservice: start: reuse reused=false refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/26 06:28:12 fsservice: start: history used: Apply.MaxFrames 2, journal bytes 797, Storage.Limits.Operations 0, Segment.Recovery.Limits.Segments 1
+2026/12/26 06:28:31 fsservice: start: reuse reused=false refused="" fallbacks=0 redo_unverified=0 last_redo_unverified=0 records=[]
+2026/12/26 06:28:34 fsservice: start: history used: Apply.MaxFrames 2742, journal bytes 2202324, Storage.Limits.Operations 57, Segment.Recovery.Limits.Segments 21
+Read from remote host 127.0.0.1: Connection reset by peer
+client_loop: send disconnect: Broken pipe
