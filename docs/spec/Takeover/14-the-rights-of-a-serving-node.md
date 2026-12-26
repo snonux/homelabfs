@@ -123,7 +123,7 @@ Everybody in the daemon's code who moves A's Machine or its memory role, or writ
 | `SharedJournal.Exclusive`: the receiver's checkpoints (`catchUpRound.flush`) and the reserve of releases (`CatchUp.reserve`), in the stream of each node | the catch-up | **none** (C50) |
 | `SharedJournal.Exclusive`: the releases, the trim and its cleaning (`gcTrim`) | the trim | **none** (C50) |
 | `Replication.submitBarrier`, `closure.barrierData`, `barrierDurable` and `finishBarrier` | remote Sync in tests | yes, `closure.sequence` covers submission, verification, retention, completion and the reply |
-| `closure.checkSyncHolder` | the sweep of waiting requests behind an issued cut | yes, through `checkHolder` |
+| `closure.checkSyncHolder` | the sweep while a barrier is queued or issued, denying waiting writes if overdue | yes, through `checkHolder` |
 | `closure.withdrawEnded` | a closed session | none for cancelling a queued barrier. An issued cut stays |
 
 **The writers without a right go on after a stop, so A's stream can grow after `Drain`,** and whoever counts on "A writes nothing after `D3`" is wrong. It is safe, for none of them grants, accepts, selects or publishes: a checkpoint of the receiver says only what A has on its disk of *other* streams, a release takes only what a checkpoint and the other nodes have, and the trim deletes only that. A successor that finds them learns nothing false, and they end when the floor closes the authority.
