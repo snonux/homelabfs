@@ -11,9 +11,11 @@ Each PREFIX is a command that runs one more argument as root in that VM, with st
 Without --steps all of them run; M8 reboots Rocky and is the last.
 
 The turns are those of the plan in restart_pair_judge.py, one after the other: the VMs share
-nothing. The first command that fails ends the run. Then nothing is repeated, repaired or
+nothing. Before each step and at the end the driver compares their clocks, because the rules use
+the times of both. The first command that fails ends the run. Then nothing is repeated, repaired or
 removed. The scripts go to the VMs on stdin; the client's keys go from one VM to the other
-through this program's memory and into no file here. What ssh says on its standard error is shown
+through this program's memory and into no file here. A prefix that names a lab host is refused.
+Beyond the two prefixes nothing here needs a network: this machine may have the loopback only. What ssh says on its standard error is shown
 and not kept, since it can name hosts. --facts looks at both VMs and changes nothing.
 
 Exit: 0 every step PASS (M7 is always INCONCLUSIVE) or facts without a BAD, 1 STOP or FAIL,
@@ -21,6 +23,7 @@ Exit: 0 every step PASS (M7 is always INCONCLUSIVE) or facts without a BAD, 1 ST
 """
 import argparse
 import hashlib
+import os
 import re
 import shlex
 import subprocess
@@ -37,6 +40,8 @@ SHELLS = {'freebsd': 'exec /bin/sh -s -- ', 'rocky': 'exec python3 -I - '}
 BINARIES = ('homelabfs.freebsd', 'hfs-lab.freebsd', 'hfs-lab.linux')
 TOOLS = (*SCRIPTS.values(), LAB / 'restart-pair-drive.py', LAB / 'restart_pair_judge.py')
 CALL_S = 900           # one turn; the longest is a gap of 300 s with its start
+# Hosts that no prefix may name, also not as a jump or a user@host; f3 carries production.
+LAB_HOST = re.compile(r'(?:f[0-3]|r[0-2]|hfs-test[0-9]+)(?:\..*)?|rocky\.lan.*', re.I)
 BACK_S, ASK_S = 1800, 60  # M8: until Rocky is back, and one question meanwhile
 
 README = """# The automatic restart on a local pair of VMs ({run})
@@ -78,6 +83,9 @@ class Drive:
     def __init__(self, a):
         self.a = a
         self.prefix = {'freebsd': shlex.split(a.freebsd), 'rocky': shlex.split(a.rocky)}
+        for word in re.split(r'[\s@=,:/]+', ' '.join(self.prefix['freebsd'] + self.prefix['rocky'])):
+            if LAB_HOST.fullmatch(word):
+                raise Refused('%s is a lab host: this is for two disposable VMs only' % word)
         self.evidence = Path(a.evidence) if a.evidence else REPO / 'docs/lab/results' / ('%s-restart-pair-%s' % tuple(a.run.split('-')[2:]))
 
     # --- one command in one VM --------------------------------------------------------------------
@@ -139,24 +147,41 @@ class Drive:
             if not path.is_file():
                 raise Refused('%s has no %s' % (self.a.bin, name))
             lines.append('%s %s' % (name, sha256(path)))
-        built = subprocess.run(['go', 'version', '-m', str(Path(self.a.bin) / BINARIES[0])], check=True, capture_output=True, text=True).stdout
+        # In / and with the go that is here: else go may look for another one, over the network.
+        built = subprocess.run(['go', 'version', '-m', str((Path(self.a.bin) / BINARIES[0]).resolve())], check=True, capture_output=True, text=True,
+                               cwd='/', env=dict(os.environ, GOTOOLCHAIN='local')).stdout
         if 'vcs.revision=%s\n' % commit not in built or 'vcs.modified=false' not in built:
             raise Refused('homelabfs.freebsd is not a clean build of %s' % commit)
         lines += ['%s %s' % (t.name, sha256(t)) for t in TOOLS]
         return '\n'.join(lines) + '\n'
 
+    def apart(self):
+        """By how many seconds the clocks of the VMs differ. The best of three looks counts: a slow ssh blurs one."""
+        return min(abs(self.ahead('freebsd') - self.ahead('rocky')) for _ in range(3))
+
+    def ahead(self, who):
+        before = time.time()
+        _, out = self.script(who, 'clock', limit=ASK_S)
+        clock = re.search(rb'^CLOCK ([0-9.]+)$', out, re.M)
+        if not clock:
+            return float('inf') if who == 'freebsd' else 0.0
+        return float(clock[1]) - (before + time.time()) / 2
+
+    def clocks(self, name):
+        apart = self.apart()
+        with open(self.evidence / 'clocks.txt', 'a') as f:
+            f.write('%s %.2f\n' % (name, apart))
+        if not apart <= verdict.CLOCK_S:
+            raise Stop('before %s the clocks of the VMs are %.1f s apart' % (name, apart))
+
     def look(self):
         """(whether something is BAD, {who: output}) of both VMs. It changes nothing."""
-        bad, outs, clocks = False, {}, {}
+        bad, outs = False, {}
         for who, args in (('freebsd', (self.a.pool,)), ('rocky', ())):
-            before = time.time()
             status, out = self.script(who, 'facts', *args)
-            text = out.decode(errors='replace')
-            print('== %s facts\n%s' % (who, text.rstrip()), flush=True)
-            clock = re.search(r'^CLOCK ([0-9.]+)$', text, re.M)
-            clocks[who] = float(clock[1]) - (before + time.time()) / 2 if clock else 1e9
+            print('== %s facts\n%s' % (who, out.decode(errors='replace').rstrip()), flush=True)
             bad, outs[who] = bad or status != 0, out
-        apart = abs(clocks['freebsd'] - clocks['rocky'])
+        apart = self.apart()
         print('%s the clocks of the VMs are %.1f s apart' % ('OK' if apart <= verdict.CLOCK_S else 'BAD', apart), flush=True)
         return bad or apart > verdict.CLOCK_S, outs
 
@@ -226,8 +251,11 @@ class Drive:
             return int(self.look()[0])
         try:
             self.install()
-            for t in verdict.plan(self.a.steps):
-                self.turn(t)
+            for name in self.a.steps:
+                self.clocks(name)
+                for t in verdict.plan([name]):
+                    self.turn(t)
+            self.clocks('end')
             self.take('end-freebsd', 'freebsd', 'do', 'end', 'end', '-')
         except (Stop, KeyboardInterrupt) as e:
             self.logs()
@@ -239,7 +267,7 @@ class Drive:
         if verdict.failed(found):
             print('RESULT FAIL %s: %s' % (self.a.run, self.evidence))
             return 1
-        commit = git('rev-parse', 'HEAD')
+        commit = re.search(r'(?m)^commit (\S+)$', (self.evidence / 'plan.txt').read_text())[1]
         self.write('README.md', README.format(run=self.a.run, day=time.strftime('%Y-%m-%d', time.gmtime()), commit=commit,
                                               steps=', '.join(s.replace('m', 'M', 1) for s in self.a.steps), table=verdict.table(found)).encode())
         print('RESULT PASS %s, a local pair, not f3: %s' % (self.a.run, self.evidence))

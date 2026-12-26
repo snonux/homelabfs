@@ -47,7 +47,15 @@ class World:
     """Both VMs: what they answer to each action, and the clock they share."""
 
     def __init__(self, fault=None):
-        self.now, self.pid, self.kills, self.killed, self.fault, self.sent = 1000.0, 100, 0, None, fault or {}, []
+        self.now, self.pid, self.killed, self.fault, self.sent = 1000.0, 100, None, fault or {}, []
+        self.began, self.gaps, self.apart = {}, [], 0.0
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def gap(self, start, end):
+        """Nobody answered from start to end: each call of a writer that began then waited for so long."""
+        self.gaps.append((float(start), float(end)))
 
     def after(self, seconds):
         self.now += seconds
@@ -68,18 +76,25 @@ class World:
 
     def freebsd(self, action, args):
         if action == 'gap':
-            gone, listens = self.after(1), self.after(args[0] + 1)
+            gone, listens = self.after(1), self.after(args[1] + 1)
+            self.gap(gone, listens)
             return ['READ gone ' + gone, 'READ listens ' + listens, 'READ call ' + self.after(8), 'READ ready ' + listens]
         if action == 'kill':
             return self.kill()
         if action == 'hold':
             self.killed = dict(RESTARTED)
-            return ['READ killed ' + self.after(1), self.state('starting', self.new_pid())]
+            self.held = self.after(1)
+            return ['READ killed ' + self.held, self.state('starting', self.new_pid())]
         if action == 'release':
-            return ['READ settled ' + self.after(70), self.state('serving', self.pid), *self.left(1)]
+            settled = self.after(3)
+            self.gap(self.held, settled)
+            return ['READ settled ' + settled, self.state('serving', self.pid), *self.left(1)]
         if action == 'expire':
             self.killed = {'verdict': 'refused', 'spent': True, 'reason': 'the restarted daemon did not serve within 2m0s of the kill'}
-            return ['READ settled ' + self.after(151), self.state('refusing'), *self.left(0)]
+            settled = '%.3f' % (float(self.held) + 151)
+            self.now = max(self.now, float(settled))
+            self.gap(self.held, settled)
+            return ['READ settled ' + settled, self.state('refusing'), *self.left(0)]
         if action == 'fence':
             self.killed = {'verdict': 'refused', 'spent': True, 'reason': 'SIGUSR1 ended the automatic restart; the daemon exited'}
             return ['READ killed ' + self.after(1), self.state('starting', self.new_pid()), self.state('refusing'), *self.left(0)]
@@ -96,18 +111,20 @@ class World:
             self.killed = {'verdict': 'refused', 'spent': True, 'reason': 'the one restart was made after the kill of x'}
             return out + ['READ settled ' + self.after(1), self.state('refusing')]
         self.killed = dict(RESTARTED)
+        self.gap(self.now, self.now + 3)
         new = self.new_pid()
         return out + ['READ settled ' + self.after(3), 'READ pid %d' % new, self.state('starting', new), self.state('serving', new),
                       'LOG {"msg":"%s"}' % verdict.RESTARTING]
 
     def rocky(self, action, args):
+        if action == 'begin':
+            self.began[args[0]] = self.after(0)
         if action == 'finish':
-            errors = ['ERROR EIO 5 from 1 to 2'] if args[0] == 'm7-pulse' else []
-            slow = ['SLOW %d 1000.000 %.3f ok' % (i, 5 + i) for i in range(15)]
-            return ['READ done 500', 'READ errors %d' % len(errors), 'READ exists 0', 'READ ended yes', 'READ before_stop 400',
-                    'READ first %.3f' % (self.now - 9000), 'READ last ' + self.after(10), *slow, *errors]
+            return self.finish(args[0])
         if action == 'verify':
-            return ['READ records 500', 'READ missing 0', 'READ wrong 0', 'READ twice 0']
+            begun = self.began[args[0]]
+            return ['READ first ' + begun, 'READ last %.3f' % self.gaps[-1][0], 'READ records %d' % (512 if 'flood' in args[0] else 600),
+                    'READ missing 0', 'READ wrong 0', 'READ twice 0']
         if action == 'umount':
             return ['READ umount 0.30']
         if action == 'io':
@@ -115,6 +132,14 @@ class World:
         if action == 'back':
             return ['READ asked ' + self.after(1), 'READ next_boot %d' % (self.now + 90)]
         return []
+
+    def finish(self, name):
+        """What a writer did since begin. The one on volume b had no gap."""
+        begun, errors = self.began[name], ['ERROR EIO 5 from 1.000 to 2.000'] if name == 'm7-pulse' else []
+        gaps = [g for g in self.gaps if g[0] > float(begun)] if name not in ('m6-sync', 'm6-plain') else []
+        slow = ['SLOW %d %.3f %.3f ok' % (i, a + 0.2, b - a + 2) for i, (a, b) in enumerate(gaps)] + ['SLOW 99 %s 0.100 ok' % begun]
+        return ['READ done 600', 'READ errors %d' % (5 * len(errors)), 'READ exists 0', 'READ ended yes', 'READ before_stop 400',
+                'READ first ' + begun, 'READ last ' + self.after(10), *slow, *errors]
 
     def answer(self, who, command, _stdin, _limit=0):
         """What Drive.send gives."""
@@ -127,13 +152,16 @@ class World:
         if action == 'do':
             label, action, *args = args
         args = [int(a) if a.isdigit() else a for a in args]
-        self.sent.append((who, action))
+        if action != 'clock':
+            self.sent.append((who, action))
         if action == 'facts':
-            return 0, b'CLOCK %f\n' % drive.time.time()
+            return 0, b'CLOCK 1.0\n'
+        if action == 'clock':
+            return 0, b'CLOCK %.3f\n' % (self.now + (self.apart if who == 'rocky' else 0))
         if action in ('config', 'guest-files', 'log'):
             return 0, b'PLAYED SECRET' if action == 'guest-files' else b'{}'
         status, lines = self.fault.get(label, self.fault.get(action, lambda lines: (0, lines)))(self.part(who, action, args))
-        end = 'RESULT %s %s' % ('STOP' if status else 'OK', label)
+        end = ' '.join(['RESULT', 'STOP' if status else 'OK', label, *(map(str, args) if who == 'rocky' else ())])
         return status, '\n'.join([*lines, end, '']).encode()
 
     def part(self, who, action, args):
@@ -151,15 +179,16 @@ class Run:
         self.evidence, self.world, self.slept = self.t / 'evidence', World(fault), []
         self.argv = ['--run', RUN, '--bin', str(self.t), '--pool', 'tank', '--freebsd', 'x', '--rocky', 'x', '--evidence', str(self.evidence), '--steps', ','.join(steps)]
 
-    def go(self, *more, dirty='', built='vcs.revision=c0ffee\nvcs.modified=false\n'):
+    def go(self, *more, dirty='', built='vcs.revision=c0ffee\nvcs.modified=false\n', heads=None):
         """The exit status; self.said is what was printed."""
         out = io.StringIO()
         clock = itertools.count(0, 60)
         with contextlib.ExitStack() as stack:
             stack.enter_context(mock.patch.object(drive.Drive, 'send', lambda _, *a: self.world.answer(*a)))
-            stack.enter_context(mock.patch.object(drive, 'git', lambda *a: dirty if a[0] == 'status' else 'c0ffee'))
+            stack.enter_context(mock.patch.object(drive, 'git', lambda *a: dirty if a[0] == 'status' else next(heads) if heads else 'c0ffee'))
             stack.enter_context(mock.patch.object(drive.subprocess, 'run', lambda *_, **__: argparse.Namespace(stdout=built)))
-            stack.enter_context(mock.patch.object(drive.time, 'sleep', self.slept.append))
+            stack.enter_context(mock.patch.object(drive.time, 'sleep', lambda s: (self.slept.append(s), self.world.sleep(s))))
+            stack.enter_context(mock.patch.object(drive.time, 'time', lambda: self.world.now))
             stack.enter_context(mock.patch.object(drive.time, 'monotonic', lambda: next(clock)))
             stack.enter_context(contextlib.redirect_stdout(out))
             stack.enter_context(contextlib.redirect_stderr(out))
@@ -228,7 +257,7 @@ class Passes(unittest.TestCase):
     def test_each_rule_sees_its_fault(self):
         to = self.copy()
         for step, action, nth, pattern, new, wrong in MUTATIONS:
-            with self.subTest(step=step, action=action, wrong=wrong):
+            with self.subTest(step=step, action=action, nth=nth, wrong=wrong):
                 label = [t.label for t in verdict.plan([step]) if t.action == action][nth]
                 path = to / (label + '.txt')
                 text = path.read_text()
@@ -240,6 +269,18 @@ class Passes(unittest.TestCase):
                 self.assertEqual([s for s in got if got[s][0] == 'FAIL'], [step])
                 self.assertRegex(' '.join(got[step][1]), wrong)
 
+    def test_the_clocks_are_part_of_the_evidence(self):
+        to = self.copy()
+        path = to / 'clocks.txt'
+        text = path.read_text()
+        self.assertEqual([x.split()[0] for x in text.splitlines()], [*verdict.STEPS, 'end'])
+        for new in ('m5 2.10\n', 'm5 nan\n', ''):  # before M5 and so after M4a
+            path.write_text(text.replace('m5 0.00\n', new))
+            got = verdict.judge(to)
+            self.assertEqual([s for s in got if got[s][0] == 'FAIL'], ['m4a', 'm5'], new)
+        path.write_text(text.replace('end 0.00\n', ''))
+        self.assertEqual(verdict.judge(to)['m8'][0], 'FAIL')
+
     def test_every_reading_is_needed(self):
         to = self.copy()
         for step in verdict.STEPS:
@@ -249,7 +290,7 @@ class Passes(unittest.TestCase):
                     continue
                 text = path.read_text()
                 for line in re.findall(r'^(?:READ|KILLED) .*\n', text, re.M):
-                    if line.split()[1] in OPTIONAL or t.action == 'fence' and ' killed ' in line:
+                    if line.split()[1] in OPTIONAL or t.action == 'verify' and step != 'm8' and line.split()[1] in ('first', 'last') or t.action == 'fence' and ' killed ' in line:
                         continue
                     path.write_text(text.replace(line, ''))
                     with self.subTest(label=t.label, line=line):
@@ -258,19 +299,32 @@ class Passes(unittest.TestCase):
 
 
 # Readings for people: no rule asks for them. The step's boot is compared with that of the other parts.
-OPTIONAL = {'boot', 'ready', 'errors', 'exists', 'before_stop', 'twice'}
+OPTIONAL = {'boot', 'ready', 'before_stop', 'twice'}
 
 # (step, action, which of them, what in it, what instead, what the judge says)
 MUTATIONS = (
     ('m1', 'gap', 0, r'^READ call \S+', 'READ call 9999.0', 'first call came'),
     ('m1', 'gap', 11, r'^READ call \S+', 'READ call', 'no reading call'),
     ('m1', 'gap', 3, r'^READ gone \S+', 'READ gone 99999.0', 'somebody listened'),
-    ('m1', 'finish', 0, r'(?:^SLOW .*\n){4}', '', 'every gap'),
+    ('m1', 'finish', 0, r'^SLOW 7 .*\n', '', 'no call of the writer waited for the end of the gap of 1'),
+    ('m1', 'finish', 0, r'^SLOW 11 (\S+) \S+', r'SLOW 11 \1 60.0', 'no call of the writer waited for the end of the gap of 3'),
     ('m1', 'verify', 0, r'missing 0', 'missing 1', 'are missing'),
     ('m2', 'kill', 0, r'^STATE .*serving.*\n', '', 'does not serve again'),
     ('m2', 'kill', 0, r'^(STATE .*starting.*\n)', r'\1\1', 'not one start'),
     ('m2', 'kill', 0, r'^LOG .*\n', '', 'not one start'),
     ('m2', 'kill', 0, r'^READ boot 900', 'READ boot 990', 'has booted'),
+    ('m2', 'finish', 0, r'^SLOW 0 .*\n', '', 'no call of the writer waited'),
+    ('m2', 'finish', 1, r'^READ first \S+', 'READ first 99999', 'before and after the gap'),
+    ('m2', 'finish', 1, r'^READ errors 0', 'READ errors 1', '1 errors, and the lines name 0'),
+    ('m2', 'finish', 1, r'^RESULT', 'ERROR close-EIO 1 from 1 to 1\nRESULT', 'got an error'),
+    ('m2', 'finish', 1, r'^READ done 600', 'READ done 900', 'not all of its 900 records'),
+    ('m2', 'verify', 0, r'records 600', 'records 5', 'not all of its 600 records'),
+    ('m2', 'kill', 0, r'^READ settled \S+', 'READ settled 1.0', 'a gap of -'),
+    ('m2', 'kill', 0, r'^READ settled \S+', 'READ settled 99999', 'a gap of'),
+    ('m2', 'umount', 0, r'0\.30', '15.20', 'umount took'),
+    ('m2', 'umount', 1, r'0\.30', 'nan', 'no number'),
+    ('m2', 'umount', 1, r'^RESULT OK umount a', 'RESULT OK umount b', 'did not end with RESULT OK'),
+    ('m2', 'look', 0, r'^RESULT OK \S+', 'RESULT OK m2-012-look', 'did not end with RESULT OK'),
     ('m2', 'look', 0, r'daemons 1', 'daemons 2', '2 daemons'),
     ('m2', 'look', 0, r'spent 1', 'spent 0', 'alarm'),
     ('m2', 'finish', 0, r'^READ ended yes', 'READ ended OSError', 'did not end'),
@@ -281,6 +335,8 @@ MUTATIONS = (
     ('m2', 'hup', 0, r'spent 0', 'spent 1', 'alarm'),
     ('m3', 'finish', 0, r'^RESULT', 'ERROR EEXIST 1 from 1 to 2\nRESULT', 'got an error'),
     ('m3', 'verify', 0, r'twice 0', 'twice 1', '1 are there twice'),
+)
+MUTATIONS += (
     ('m4', 'umount', 7, r'0\.30', '15.20', 'umount took'),
     ('m4', 'kill', 19, r'^LOG .*\n', '', 'not one start'),
     ('m4', 'hup', 20, r'spent 0', 'spent 1', 'alarm'),
@@ -292,15 +348,25 @@ MUTATIONS = (
     ('m5', 'look', 1, r'"refused"', '"restarted"', 'killed.json is not'),
     ('m6', 'release', 1, r'^READ settled \S+', 'READ settled 1.0', 'no gap'),
     ('m6', 'finish', 2, r'^READ last \S+', 'READ last 5', 'before and after the gap'),
+    ('m6', 'finish', 1, r'^SLOW 0 .*\n', '', 'no call of the writer waited'),
+    ('m6', 'finish', 0, r'^SLOW 99 (\S+) \S+', r'SLOW 99 \1 61.0', 'stood still'),
+    ('m6', 'verify', 1, r'records 512', 'records 500', 'not all of its 512'),
     ('m6', 'umount', 3, r'0\.30', '15.20', 'umount took'),
     ('m7', 'finish', 0, r'^READ last \S+', 'READ last 5', 'before and after the gap'),
     ('m1', 'finish', 0, r'^READ first \S+', 'READ first 99999', 'before and after the gap'),
     ('m5', 'kill', 1, r'^READ old_pid \d+', 'READ old_pid 5', 'did not kill the restarted'),
     ('m6', 'finish', 0, r'^RESULT', 'ERROR EIO 1 from 1 to 2\nRESULT', 'got an error'),
     ('m7', 'expire', 0, r'^READ settled \S+', 'READ settled 99999.0', 'did not end with IO'),
+    ('m7', 'finish', 0, r'^READ first \S+', 'READ first 99999', 'before and after the gap'),
+    ('m7', 'finish', 0, r'^SLOW 0 .*\n', '', 'no call of the writer waited'),
+    ('m7', 'verify', 0, r'wrong 0', 'wrong 1', '1 are wrong'),
+    ('m7', 'umount', 0, r'0\.30', '15.20', 'umount took'),
     ('m7', 'finish', 0, r'^ERROR EIO', 'ERROR ESTALE', 'not EIO'),
     ('m7', 'finish', 0, r'^ERROR .*\n', '', 'not EIO'),
     ('m8', 'back', 0, r'^READ next_boot \d+', 'READ next_boot 5', 'not booted'),
+    ('m8', 'back', 0, r'^READ asked \S+', 'READ asked 99', 'not asked to reboot inside'),
+    ('m8', 'verify', 0, r'^READ last \S+', 'READ last 99', 'did not write until the kill'),
+    ('m8', 'umount', 0, r'0\.30', '15.20', 'umount took'),
     ('m8', 'verify', 0, r'missing 0', 'missing 2', 'are missing'),
 )
 
@@ -322,6 +388,12 @@ class Ends(unittest.TestCase):
                 self.assertFalse((r.evidence / 'README.md').exists())
                 self.assertTrue((r.evidence / 'supervise-a.log').is_file(), 'the logs of a stopped run')
                 self.assertNotIn(('freebsd', 'end'), r.world.sent)
+
+    def test_clocks_that_drift_end_the_run(self):
+        r = Run(type(self), ('m2', 'm5'), {'down': lambda lines: (setattr(r.world, 'apart', 2.5), (0, lines))[1]})
+        self.assertEqual(r.go(), 1, r.said)
+        self.assertIn('before m5 the clocks of the VMs are 2.5 s apart', r.said)
+        self.assertEqual(r.world.sent[-7][1], 'down', 'then only the logs are read')
 
     def test_a_bad_verdict_fails_the_run(self):
         r = Run(type(self), ('m5',), {'io': lambda _: (0, ['READ io done 0.1'])})
@@ -349,12 +421,28 @@ class Ends(unittest.TestCase):
         with mock.patch.object(World, 'answer', lambda *_: (1, b'BAD x\nCLOCK 5\n')):
             self.assertEqual((r.go(), 'a fact is BAD' in r.said, r.evidence.exists()), (2, True, False), r.said)
 
+    def test_the_readme_names_the_commit_that_ran(self):
+        """Not the one that the checkout has when the run is over."""
+        r, heads = Run(type(self), ('m5',)), iter(['c0ffee', 'later', 'later'])
+        self.assertEqual(r.go(heads=heads), 0, r.said)
+        self.assertIn('commit `c0ffee`', (r.evidence / 'README.md').read_text())
+
+    def test_no_lab_host_in_a_prefix(self):
+        for prefix in ('ssh root@f3', 'ssh f0.lan', 'ssh -J f2 root@127.0.0.1', 'ssh -oProxyJump=root@f1:22 x', 'ssh rocky.lan.buetow.org', 'ssh root@rocky.lan', 'ssh r2', 'ssh hfs-test0'):
+            r = Run(type(self))
+            at = r.argv.index('--rocky') + 1
+            r.argv[at] = prefix
+            with self.subTest(prefix=prefix):
+                self.assertEqual((r.go(), 'is a lab host' in r.said, r.world.sent), (2, True, []), r.said)
+        r = Run(type(self))
+        r.argv[r.argv.index('--rocky') + 1] = 'ssh -F /home/f3x/rocky.cfg -p 2342 root@127.0.0.1'
+        self.assertEqual(r.go('--facts'), 0, r.said)
+
     def test_facts_only_look(self):
         r = Run(type(self))
         self.assertEqual((r.go('--facts'), r.world.sent, r.evidence.exists()), (0, [('freebsd', 'facts'), ('rocky', 'facts')], False), r.said)
-        real = World.answer
-        with mock.patch.object(World, 'answer', lambda w, who, *a: (0, b'CLOCK 5\n') if who == 'rocky' else real(w, who, *a)):
-            self.assertEqual((r.go('--facts'), 'BAD the clocks' in r.said), (1, True), r.said)
+        r.world.apart = -2.5
+        self.assertEqual((r.go('--facts'), 'BAD the clocks' in r.said), (1, True), r.said)
 
 
 class Recorded(unittest.TestCase):
@@ -378,7 +466,7 @@ class Writers(unittest.TestCase):
         os.makedirs(self.t + '/var/tmp')
         out = io.StringIO()
         for patch in (mock.patch.object(rocky, 'ROOT', self.t), mock.patch.object(rocky, 'mounted', lambda _: True),
-                      mock.patch.object(rocky.os, 'O_DIRECT', 0), contextlib.redirect_stdout(out)):  # not every file system has O_DIRECT
+                      mock.patch.object(rocky.os, 'O_DIRECT', 0), mock.patch.object(rocky, 'guards', lambda: None), contextlib.redirect_stdout(out)):  # not every file system has O_DIRECT
             patch.__enter__()
             self.addCleanup(patch.__exit__, None, None, None)
         self.out, self.p = out, rocky.Pair(RUN)
@@ -451,6 +539,22 @@ class Writers(unittest.TestCase):
         self.assertEqual((w.done, w.exists, w.errors), (5, 1, 0))
         self.assertEqual(self.verified('m3-names')['missing'], '0')
 
+    def test_a_close_that_fails_is_told(self):
+        """A writer without fsync hears of lost data there and nowhere else."""
+        real = os.close
+
+        def close(fd):
+            real(fd)
+            raise OSError(5, 'played')
+        w, stop = rocky.Writer(self.p, 'm2-plain', 'a'), iter([False] * 5)
+        w.pause = 0
+        with mock.patch.object(rocky.os.path, 'exists', lambda _: next(stop, True)), mock.patch.object(rocky.os, 'close', close):
+            w.run()
+        rocky.summary(self.p, 'm2-plain', 'a', 5)
+        read, text = self.said()
+        self.assertEqual((read['done'], read['errors'], read['ended']), ('5', '1', 'yes'))
+        self.assertRegex(text, r'(?m)^ERROR close-EIO 1 from')
+
     def test_a_call_that_hangs_ends_the_step(self):
         self.assertEqual(rocky.in_child(lambda: None, 60), 'done')
         self.assertEqual(rocky.in_child(lambda: os.stat(self.t + '/none'), 60), 'ENOENT')
@@ -484,6 +588,35 @@ class Writers(unittest.TestCase):
         self.assertIn('RESULT STOP verify', self.said()[1])
 
 
+class Guards(unittest.TestCase):
+    """Where Rocky's side refuses to run."""
+
+    def refused(self, host='pair', virt=0, there=()):
+        with tempfile.TemporaryDirectory(prefix='hfs-restart-pair-') as root:
+            for path in there:
+                os.makedirs(root + path)
+            out = io.StringIO()
+            with contextlib.ExitStack() as stack:
+                stack.enter_context(mock.patch.object(rocky, 'ROOT', root))
+                stack.enter_context(mock.patch.object(rocky.os, 'uname', lambda: argparse.Namespace(nodename=host)))
+                stack.enter_context(mock.patch.object(rocky.subprocess, 'run', lambda *_, **__: argparse.Namespace(returncode=virt)))
+                stack.enter_context(contextlib.redirect_stderr(out))
+                stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                try:
+                    return rocky.main(['clock', RUN]), out.getvalue()
+                except SystemExit as e:
+                    return e.code, out.getvalue()
+
+    def test_only_a_disposable_vm(self):
+        self.assertEqual(self.refused(), (0, ''))
+        self.assertEqual(self.refused(host='rocky')[0], 0, "the pair's own Rocky may have that name")
+        for why, kw in (('lab host', {'host': 'rocky.lan.example'}), ('lab host', {'host': 'r2'}), ('lab host', {'host': 'r2.lan'}), ('lab host', {'host': 'f3.lan'}),
+                        ('no VM', {'virt': 1}), ('node of a cluster', {'there': ('/etc/rancher',)}), ('node of a cluster', {'there': ('/usr/local/bin/k3s',)})):
+            with self.subTest(why=why, kw=kw):
+                status, said = self.refused(**kw)
+                self.assertEqual((status, why in said), (2, True), said)
+
+
 class FreeBSD(unittest.TestCase):
     """The script of the FreeBSD side in this machine's sh; its commands are played."""
 
@@ -492,7 +625,7 @@ class FreeBSD(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.t)
         for d in ('bin', 'var/tmp', 'rescue'):
             (self.t / d).mkdir(parents=True)
-        self.plays = {'uname': '[ "$1" = -s ] && echo FreeBSD || echo 15.1-RELEASE', 'id': 'echo 0', 'sysctl': 'echo generic', 'kldstat': 'exit 1',
+        self.plays = {'uname': '[ "$1" = -s ] && echo FreeBSD || echo 15.1-RELEASE', 'id': 'echo 0', 'sysctl': 'echo generic', 'kldstat': 'exit 1', 'hostname': 'echo pair',
                       'ifconfig': 'printf "em1: flags\\n\\tinet 10.99.0.1 netmask 0xffffff00\\n"', 'sockstat': 'echo USER', 'jls': 'exit 1',
                       'zfs': 'case $1 in get) echo 9000000000 ;; *) exit 1 ;; esac', 'zpool': 'echo wait', 'date': 'echo 1000.5',
                       **{c: ':' for c in ('daemon', 'jail', 'jexec', 'mount', 'umount', 'pgrep', 'ps', 'sha256', 'tcpdump')}}
@@ -519,12 +652,19 @@ class FreeBSD(unittest.TestCase):
 
     def test_refused(self):
         for args, plays, why in ((('facts', RUN, 'tank'), {'sysctl': 'echo none'}, 'never runs on a lab host'), (('facts', RUN, 'tank'), {'kldstat': ':'}, 'bhyve'),
+                                 (('do', RUN, 'x', 'kill', 'a'), {'hostname': 'echo f3.lan.example'}, 'name of a lab host'), (('facts', RUN, 'tank'), {'hostname': 'echo f0'}, 'name of a lab host'),
                                  (('facts', RUN, 'tank'), {'id': 'echo 5'}, 'root'), (('facts', RUN, 'tank'), {'uname': 'echo Linux'}, 'FreeBSD VM'),
                                  (('facts', RUN, 'tank;x'), {}, 'name of the pool'), (('facts', '../x', 'tank'), {}, 'action and run'), (('other', RUN), {}, 'action'),
                                  (('begin', RUN), {}, "not this run's"), (('do', RUN, 'x', 'kill', 'a'), {}, "not this run's")):
             with self.subTest(why=why, args=args):
                 self.assertEqual(self.script(*args, **plays), 2, self.said)
                 self.assertIn(why, self.said)
+
+    def test_refused_where_vms_run(self):
+        (self.t / 'dev/vmm').mkdir(parents=True)
+        self.assertEqual(self.script('clock', RUN), 0, self.said)
+        (self.t / 'dev/vmm/guest').write_text('')
+        self.assertEqual((self.script('clock', RUN), 'VMs run here' in self.said), (2, True), self.said)
 
     def made(self):
         d = self.t / 'var/tmp' / ('hfs-' + RUN)
@@ -544,6 +684,15 @@ class FreeBSD(unittest.TestCase):
             with self.subTest(args=args):
                 self.assertEqual(self.script('do', RUN, *args), 2, self.said)
 
+    def test_the_end_touches_no_other_jail(self):
+        d = self.made()
+        (d / 'evidence/begin.txt').write_text('RESULT OK begin\n')
+        did = self.t / 'did'
+        plays = {c: 'echo %s "$@" >>%s' % (c, did) for c in ('jail', 'umount')}
+        self.assertEqual(self.script('do', RUN, 'end', 'end', '-', jls='echo /other', **plays), 1, self.said)
+        self.assertIn("the jail is not this run's", self.said)
+        self.assertFalse(did.exists())
+
     def test_no_signal_to_a_process_that_is_not_ours(self):
         d = self.made()
         (d / 'evidence/begin.txt').write_text('RESULT OK begin\n')
@@ -551,10 +700,13 @@ class FreeBSD(unittest.TestCase):
         (d / 'supervise-a.pid').write_text('4100001\n')
         sent = self.t / 'signals'
         ours = '4100001 1 7 0 /bin/homelabfs nfs-supervise --config /lab-a/config.json --disposable-validation'
-        for i, (line, why) in enumerate(((ours.replace(' 7 ', ' 8 '), 'supervisor is not there'), (ours.replace(' 0 /', ' 5 /'), 'supervisor is not there'),
-                                         (ours.replace('lab-a', 'lab-b'), 'supervisor is not there'), (ours, 'daemon is not there'))):
+        jail = 'case "$*" in "-j hfsmc5pair path") echo %s ;; *) echo 7 ;; esac'
+        cases = ((ours.replace(' 7 ', ' 8 '), 'supervisor is not there'), (ours.replace(' 0 /', ' 5 /'), 'supervisor is not there'),
+                                         (ours.replace('lab-a', 'lab-b'), 'supervisor is not there'), (ours, 'daemon is not there'), (ours, 'supervisor is not there'))
+        for i, (line, why) in enumerate(cases):
             (d / 'log/state-a.log').write_text('{"supervisor":"serving","x":1,"pid":4100002}\n')
-            self.plays.update(jls='echo 7', ps='case "$*" in *4100001) echo "%s" ;; *) echo 4100002 1 7 0 /bin/homelabfs nfs-serve --config /lab-a/config.json ;; esac' % line)
+            root = '/other' if i == 4 else d / 'root'  # the last one: another run's jail of the same name
+            self.plays.update(jls=jail % root, ps='case "$*" in *4100001) echo "%s" ;; *) echo 4100002 1 7 0 /bin/homelabfs nfs-serve --config /lab-a/config.json ;; esac' % line)
             self.assertEqual(self.script('do', RUN, 'x%d' % i, 'kill', 'a', kill='echo "$@" >>%s' % sent), 1, self.said)
             self.assertIn(why, self.said)
         self.assertFalse(sent.exists())

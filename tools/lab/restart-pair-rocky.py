@@ -18,12 +18,14 @@ docs/lab/Restart-pair.md binds. Runs as root on Rocky, on stdin, called by resta
   verify RUN NAME V      read back what it wrote, with O_DIRECT where it wrote bytes
   io RUN V               one new call must get EIO
   works RUN V            a file is made, synced, read and removed
+  clock RUN              what time it is here
   leave RUN              M8: a normal reboot, asked for with systemctl
   back RUN               M8: after it: when this VM had ended
 
 The writers' data comes from the run's name, so verify needs no copy of it. A writer notes each
 record in DIR/NAME-V.log on Rocky's own disk once its call has returned. This side does not
 judge: it says "READ name value" and "RESULT OK ..." or "RESULT STOP ...".
+Every action refuses a machine that is no VM, that has a name of the lab, or that is a k3s node.
 A mount that cannot be taken away stays, the run stops, and a person looks.
 Exit: 0 done, 1 a check failed or STOP, 2 refused.
 """
@@ -226,7 +228,7 @@ class Writer:
         try:
             os.close(fd)  # here a file that nobody synced becomes durable, or says that it is not
         except OSError as e:
-            self.errors += 1
+            self.errors += 1  # summary says it too: for a writer without fsync it is the only word
             self.log.write('close %.3f %.3f %s\n' % (begun, time.time() - begun, name_of(e)))
 
     def names(self):
@@ -287,6 +289,12 @@ def noted(p, name, v):
     return [(int(x[0]), float(x[1]), float(x[2]), x[3]) for x in lines if x[0] != 'close']
 
 
+def close_error(p, name, v):
+    """[(when, errno's name)] if the close of the file failed."""
+    with open(p.file(name, v, 'log')) as f:
+        return [(float(x[1]), x[3]) for x in map(str.split, f) if x[0] == 'close' and len(x) == 4]
+
+
 def finish(p, name, v):
     seen = len(noted(p, name, v))
     with open(p.file(name, v, 'stop'), 'x'):
@@ -314,6 +322,8 @@ def summary(p, name, v, seen):
     for said in sorted({x[3] for x in all_} - {'ok'}):
         with_it = [x for x in all_ if x[3] == said]
         say('ERROR %s %d from %.3f to %.3f' % (said, len(with_it), with_it[0][1], with_it[-1][1]))
+    for begun, said in close_error(p, name, v):
+        say('ERROR close-%s 1 from %.3f to %.3f' % (said, begun, begun))
 
 
 # --- what is there --------------------------------------------------------------------------------
@@ -359,6 +369,9 @@ def verify(p, name, v):
                 seen.add(at)
                 bad += rest[:size] != record(p, name, v, last[at])
             rest, at = rest[size:], at + 1
+    all_ = noted(p, name, v)
+    say('READ first %.3f' % all_[0][1])
+    say('READ last %.3f' % all_[-1][1])
     say('READ records', len(last))
     say('READ bytes', len(last) * size)
     say('READ wrong', bad)
@@ -406,6 +419,24 @@ def back(p):
                 say('JOURNAL %.3f %s: %s' % (int(j['__REALTIME_TIMESTAMP']) / 1e6, j.get('SYSLOG_IDENTIFIER', '-'), j['MESSAGE'][:200]))
 
 
+# --- where this may run ----------------------------------------------------------------------------
+
+def guards():
+    """Only a disposable VM: never the lab's Rocky, a node of the cluster, or a machine of its own."""
+    host = os.uname().nodename
+    if re.fullmatch(r'rocky\.lan.*|[fr][0-3](\..*)?', host):
+        refuse('this machine has the name of a lab host: ' + host)
+    for path in ('/etc/rancher', '/var/lib/rancher', '/usr/local/bin/k3s'):
+        if os.path.lexists(ROOT + path):
+            refuse('%s is here: this is a node of a cluster' % path)
+    if subprocess.run(['systemd-detect-virt', '--vm', '--quiet'], check=False).returncode:
+        refuse('this machine is no VM')
+
+
+def clock(_):
+    say('CLOCK %.3f' % time.time())
+
+
 # --- the rest -------------------------------------------------------------------------------------
 
 def facts(p):
@@ -415,7 +446,7 @@ def facts(p):
         left = any(' %s:/' % SERVER in line for line in f)
     route = subprocess.run(['ip', '-o', 'route', 'get', SERVER], capture_output=True, text=True).stdout
     say('OK kernel', os.uname().release)
-    say('CLOCK %.3f' % time.time())
+    clock(p)
     bad = 0
     for wrong, what in ((missing, 'commands' + ''.join(' no-' + c for c in missing)), (os.path.lexists(p.dir), 'the run name is new'),
                         (disk < 1 << 29, '512 MiB are free in /var/tmp'), (left, 'nothing is mounted from %s' % SERVER),
@@ -465,7 +496,7 @@ def setup(p):
 KIND, VOLUME, SHA = 'm[0-9a-z]{1,3}-(?:%s)' % '|'.join(KINDS), '|'.join(PORTS), '[0-9a-f]{64}'
 # action: (function, a pattern for each argument)
 ACTIONS = {
-    'setup': (setup,), 'ready': (ready, SHA), 'leave': (leave,), 'back': (back,),
+    'setup': (setup,), 'clock': (clock,), 'ready': (ready, SHA), 'leave': (leave,), 'back': (back,),
     'mount': (mount, VOLUME), 'umount': (umount, VOLUME), 'io': (io, VOLUME), 'works': (works, VOLUME),
     'begin': (begin, KIND, VOLUME), 'finish': (finish, KIND, VOLUME), 'verify': (verify, KIND, VOLUME),
     **{name: (lambda p, v, name=name: role(p, name, v), VOLUME) for name in ('stage', 'unstage', 'unstage-booted')},
@@ -480,10 +511,11 @@ def main(argv):
         refuse('action, run or arguments: %r' % argv)
     if action not in ACTIONS and action != 'facts':
         refuse('action: %r' % action)
+    guards()
     p = Pair(run)
     if action == 'facts':
         return facts(p)
-    if action != 'setup':
+    if action not in ('setup', 'clock'):
         p.ours()
     try:
         ACTIONS[action][0](p, *args)

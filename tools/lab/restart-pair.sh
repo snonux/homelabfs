@@ -11,6 +11,7 @@
 #   begin RUN              the jail, two volumes a and b, a claim store for each
 #   guest-files RUN V      the client's files of volume V as a tar, a key among them
 #   config RUN V           the daemon's configuration
+#   clock RUN              what time it is here
 #   log RUN NAME           a whole log: state-V, supervise-V, alone-V
 #   rescue RUN V           BY HAND ONLY, if nobody answers and Rocky has a mount: IO for all calls
 #   do RUN LABEL WHAT [ARGS]   one part of a step; writes $DIR/evidence/LABEL.txt, once:
@@ -25,8 +26,9 @@
 #     release V      SIGCONT to it: it serves             expire V      wait for IO instead
 #     end -          claim stores and jail go; the dataset and the folder stay
 #
-# NEVER on a lab host: every action refuses a machine that is no VM guest, or that has
-# bhyve loaded. It makes only what has the run's name. Only the daemon ever gets SIGKILL.
+# NEVER on a lab host: every action refuses a machine that is no VM guest, that has bhyve
+# loaded or VMs of its own, or that has a name of the lab. It makes only what has the run's name,
+# and ends only processes in the run's own jail. Only the daemon ever gets SIGKILL.
 # A part prints lines "READ name value", "STATE {json}", "LOG ...", "KILLED {json}|none", and ends
 # with "RESULT OK LABEL" or "RESULT STOP LABEL: why". It judges nothing: restart_pair_judge.py does.
 # Exit: 0 done, 1 a check failed or STOP, 2 refused.
@@ -69,6 +71,10 @@ guards() {
 	[ "$(id -u)" = 0 ] || refuse 'this needs root in the VM'
 	[ "$(sysctl -n kern.vm_guest)" != none ] || refuse 'this machine is no VM guest; the script never runs on a lab host'
 	! kldstat -q -m vmm || refuse 'bhyve is loaded: this is a VM host, not a test VM'
+	[ -z "$(ls "$P/dev/vmm" 2>/dev/null)" ] || refuse 'VMs run here: this is a VM host, not a test VM'
+	case $(hostname) in
+	f[0-3] | f[0-3].* | hfs-test[0-9]*) refuse 'this machine has the name of a lab host' ;;
+	esac
 }
 # volume V: its ports, and where it is in the jail and outside.
 volume() {
@@ -86,7 +92,7 @@ interface() { ifconfig | awk -v a="$SERVER" '/^[a-z]/ {i = $1; sub(":", "", i)} 
 facts() {
 	match "$1" '[A-Za-z][A-Za-z0-9_.-]*' || refuse 'the name of the pool'
 	missing=
-	for c in awk daemon date ifconfig jail jexec jls mount pgrep ps sed sha256 sockstat sysctl tail tar tcpdump umount zfs zpool; do
+	for c in awk daemon date hostname ifconfig jail jexec jls mount pgrep ps sed sha256 sockstat sysctl tail tar tcpdump umount zfs zpool; do
 		command -v "$c" >/dev/null || missing="$missing $c"
 	done
 	[ -x "$P/rescue/zpool" ] || missing="$missing /rescue/zpool"
@@ -178,12 +184,14 @@ until_true() { # SECONDS COMMAND...
 		sleep 0.1
 	done
 }
+# our_jail: the jail with that name is this run's, not one of an earlier run.
+our_jail() { [ "$(jls -j "$JAIL" path 2>/dev/null)" = "$ROOT" ]; }
 # is_ours PID PARENT WORD...: right now PID is a process of root in the run's jail, its
 # parent is PARENT (- for any), and its command line has the words, one after the other.
 # No signal goes out without this look.
 is_ours() {
 	match "$1" '[1-9][0-9]{0,9}' && [ "$1" != 1 ] || return 1
-	jid=$(jls -j "$JAIL" jid 2>/dev/null) || return 1
+	our_jail && jid=$(jls -j "$JAIL" jid 2>/dev/null) || return 1
 	who=$1 parent=$2
 	shift 2
 	ps -ww -o pid= -o ppid= -o jid= -o uid= -o args= -p "$who" 2>/dev/null |
@@ -382,6 +390,7 @@ down() {
 	since
 }
 finish() {
+	our_jail || stop "the jail is not this run's"
 	for v in a b; do
 		volume "$v"
 		etcd=$(cat "$DIR/etcd-$V.pid")
@@ -455,7 +464,7 @@ main() {
 	case $action in
 	facts | setup | guest-files | config | log | rescue) want=1 ;;
 	install) want=2 ;;
-	begin) want=0 ;;
+	begin | clock) want=0 ;;
 	do) want=$# ;;
 	*) refuse "action: $action" ;;
 	esac
@@ -467,6 +476,7 @@ main() {
 	install) install "$1" "$2" ;;
 	begin) ours; LABEL=begin WHAT=begin; once ;;
 	guest-files) ours; volume "$1"; tar -c -f - -C "$ROOT$LAB" guest ;;
+	clock) echo "CLOCK $(fine)" ;;
 	config) ours; volume "$1"; cat "$ROOT$CONFIG" ;;
 	log) match "$1" '(state|supervise|alone)-[ab]' || refuse "log $1"; ours; cat "$DIR/log/$1.log" ;;
 	rescue) ours; volume "$1"; rescue ;;

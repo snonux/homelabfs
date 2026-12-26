@@ -9,6 +9,7 @@ It works as well on evidence that evidence_scrub.py has cleaned.
 Exit: 0 every step that ran is PASS (M7: INCONCLUSIVE, always), 1 a FAIL, 2 usage.
 """
 import json
+import math
 import re
 import sys
 from collections import namedtuple
@@ -19,6 +20,9 @@ CLOCK_S = 2          # by so much the clocks of the two VMs may be apart
 BOOT_S = 5           # by so much a corrected clock may move the boot time
 GAPS = (5, 30, 120, 300)
 ROUNDS = 20
+SEEN_S = 1           # the supervisor asks its daemon each second, so it may say late that it serves
+BLOCKED = ('pulse', 'sync', 'names')  # writers whose every call needs an answer; the others fill Rocky's cache
+FLOOD = 512          # so many records are in the file of a flood: restart-pair-rocky.py, KINDS
 RESTARTING = 'restarting the daemon by itself, once'
 
 # who: freebsd, rocky or driver (a pause). The label is the name of its evidence file.
@@ -65,6 +69,7 @@ class Steps:
 def m1(s):
     s.enter(start='alone')
     s.writer('begin', 'pulse')
+    s.pause(5)
     for gap in GAPS:
         for _ in range(3):
             s.f('gap', 'a', gap)
@@ -143,6 +148,7 @@ def m6(s):
         s.writer('finish', kind)
         s.f('hup')
     s.again()
+    s.writer('verify', 'pulse')
     s.writer('verify', 'flood')
     s.leave('a')
     s.r('umount', 'b')
@@ -155,14 +161,16 @@ def m6(s):
 def m7(s):
     s.enter()
     s.writer('begin', 'pulse')
+    s.pause(5)
     s.f('hold')
     s.f('expire')
     s.pause(5)
     s.writer('finish', 'pulse')
     s.r('umount')
     s.f('hup')
-    s.r('unstage')
-    s.f('down')
+    s.r('mount')
+    s.writer('verify', 'pulse')
+    s.leave()
 
 
 def m8(s):
@@ -210,7 +218,8 @@ class Part:
         self.label, self.action, self.args = turn.label, turn.action, turn.args
         self.read, self.states, self.log, self.slow, self.errors, self.killed = {}, [], [], [], {}, 'unknown'
         lines = text.splitlines()
-        self.ok = bool(lines) and lines[-1].startswith('RESULT OK ')
+        end = [turn.label] if turn.who == 'freebsd' else [turn.action, *turn.args]
+        self.ok = bool(lines) and lines[-1] == ' '.join(['RESULT OK', *map(str, end)])
         for line in lines:
             kind, _, rest = line.partition(' ')
             if kind == 'READ':
@@ -225,7 +234,7 @@ class Part:
             elif kind == 'LOG':
                 self.log.append(rest)
             elif kind == 'SLOW':
-                self.slow.append(float(rest.split()[2]))
+                self.slow.append(tuple(map(float, rest.split()[1:3])))
             elif kind == 'ERROR':
                 self.errors[rest.split()[0]] = int(rest.split()[1])
 
@@ -237,9 +246,12 @@ class Part:
 
     def number(self, key, at=0):
         try:
-            return float(self.word(key, at))
+            n = float(self.word(key, at))
         except ValueError:
-            raise Missing('%s: %s is no number' % (self.label, key)) from None
+            n = math.nan
+        if not math.isfinite(n):  # no limit is ever passed by "nan"
+            raise Missing('%s: %s is no number' % (self.label, key))
+        return n
 
     def said(self, state, pid=False):
         return [s for s in self.states if s['supervisor'] == state and (not pid or s.get('pid'))]
@@ -251,6 +263,7 @@ class Evidence:
         self.plan = dict(line.split(' ', 1) for line in self.text('plan.txt').splitlines())
         self.names = self.plan.get('steps', '').split()
         self.turns = [line.split() for line in self.text('turns.txt').splitlines()]
+        self.clocks = dict(line.split() for line in self.text('clocks.txt').splitlines())
         self.boot = None
 
     def text(self, name):
@@ -261,6 +274,12 @@ class Evidence:
 
     def step(self, name):
         return Step(self, name)
+
+    def clocks_agree(self, name):
+        """Before the step and after it: the rules compare times of both VMs."""
+        for at in (name, [*self.names, 'end'][self.names.index(name) + 1]):
+            if not float(self.clocks.get(at, 'nan')) <= CLOCK_S:
+                yield 'before %s the clocks of the VMs were %s s apart' % (at, self.clocks.get(at, 'unknown'))
 
 
 class Step:
@@ -298,6 +317,8 @@ def restarted(p):
         yield '%s: the daemon does not serve again as a new process' % p.label
     if len(p.said('starting', pid=True)) != 1 or sum(RESTARTING in x for x in p.log) != 1:
         yield '%s: not one start and one line "%s"' % (p.label, RESTARTING)
+    if not 0 < gap_of(p) <= ENDED_S:
+        yield '%s: a gap of %.1f s' % (p.label, gap_of(p))
 
 
 def left(p, daemons, verdict, spent, reason=''):
@@ -318,15 +339,26 @@ def allowed(s):
 
 
 def wrote(p, facts, errors=False):
-    if p.word('ended') != 'yes' or p.number('done') < 3 or p.errors.keys() - {'mkdir-EEXIST'} and not errors:
-        yield '%s: %s' % (p.label, 'a writer got an error or did not end: %s' % p.errors)
-    facts.append('%s %d records, slowest %.1f s' % (p.args[0].split('-')[1], p.number('done'), max(p.slow, default=0)))
+    named = {k: n for k, n in p.errors.items() if k != 'mkdir-EEXIST'}
+    if p.word('ended') != 'yes' or p.number('done') < 3 or named and not errors:
+        yield '%s: a writer got an error or did not end: %s' % (p.label, p.errors)
+    if p.number('errors') != sum(named.values()):
+        yield '%s: %s errors, and the lines name %d' % (p.label, p.word('errors'), sum(named.values()))
+    facts.append('%s %d records, slowest %.1f s' % (kind_of(p), p.number('done'), slowest(p)))
 
 
 def there(p):
     if p.number('records') < 3 or p.number('missing') or p.number('wrong') or p.read.get('twice', ['0']) != ['0']:
         yield '%s: %s of %s records are missing, %s are wrong, %s are there twice' % (
             p.label, p.word('missing'), p.word('records'), p.word('wrong'), p.read.get('twice', ['0'])[0])
+
+
+def kind_of(p):
+    return p.args[0].split('-')[1]
+
+
+def slowest(p):
+    return max((took for _, took in p.slow), default=0)
 
 
 def across(writers, start, end):
@@ -336,8 +368,27 @@ def across(writers, start, end):
             yield '%s: it did not write before and after the gap' % p.label
 
 
+def waited(writers, start, end):
+    """Each writer that needs an answer had a call under way in the gap, which came back when it was over."""
+    for p in writers:
+        if kind_of(p) in BLOCKED and not any(
+                began < end and began + took > end - CLOCK_S - SEEN_S and took >= (end - start) / 2 for began, took in p.slow):
+            yield '%s: no call of the writer waited for the end of the gap of %.1f s' % (p.label, end - start)
+
+
 def gap_of(p):
     return p.number('settled') - p.number('killed')
+
+
+def all_read_back(s):
+    """What is read back is all that was written, and not only a part of it."""
+    checked = {p.args: p for p in s.all('verify')}
+    for p in s.all('finish'):
+        want = p.number('done') + p.number('exists')
+        if kind_of(p) == 'flood':
+            want = min(want, FLOOD)
+        if p.args not in checked or checked[p.args].number('records') != want:
+            yield '%s: not all of its %d records were read back' % (p.label, want)
 
 
 def umounts(s):
@@ -351,24 +402,24 @@ def data(s, facts):
         yield from wrote(p, facts)
     for p in s.all('verify'):
         yield from there(p)
+    yield from all_read_back(s)
 
 
 def judge_m1(s, facts):
     for gap in GAPS:
         calls = []
         for p in s.all('gap', 'a', gap):
-            waited, took = p.number('listens') - p.number('gone'), p.number('call') - p.number('listens')
-            if waited < gap:
-                yield '%s: somebody listened after %.1f s' % (p.label, waited)
+            nobody, took = p.number('listens') - p.number('gone'), p.number('call') - p.number('listens')
+            if nobody < gap:
+                yield '%s: somebody listened after %.1f s' % (p.label, nobody)
             if not -1 <= took <= CALL_S:  # the look at the port comes up to a second late
                 yield '%s: the first call came %.1f s after the daemon listened' % (p.label, took)
             calls.append(max(took, 0))
+            yield from waited(s.all('finish'), p.number('gone'), p.number('listens'))
         facts.append('after %d s: %s s' % (gap, ', '.join('%.1f' % c for c in calls)))
     yield from data(s, facts)
     gaps = s.all('gap')
     yield from across(s.all('finish'), gaps[0].number('gone'), gaps[-1].number('call'))
-    if sum(t >= GAPS[0] for t in s.one('finish').slow) < 3 * len(GAPS):
-        yield 'not every gap has a call of the writer that waited for it'
 
 
 def judge_killed(s, facts):
@@ -378,6 +429,7 @@ def judge_killed(s, facts):
     yield from restarted(k)
     yield from left(s.one('look'), 1, 'restarted', 1)
     yield from across(s.all('finish'), k.number('killed'), k.number('settled'))
+    yield from waited(s.all('finish'), k.number('killed'), k.number('settled'))
     yield from data(s, facts)
     yield from allowed(s)
     again = s.all('finish')[0].errors.get('mkdir-EEXIST', 0)
@@ -430,7 +482,11 @@ def judge_m5(s, facts):
 def judge_m6(s, facts):
     done = s.all('finish')
     for i, (h, r) in enumerate(zip(s.all('hold'), s.all('release'))):
-        yield from across(done[2 * i:2 * i + 2], h.number('killed'), r.number('settled'))
+        other, own = done[2 * i:2 * i + 2]
+        yield from across((other, own), h.number('killed'), r.number('settled'))
+        yield from waited([own], h.number('killed'), r.number('settled'))
+        if slowest(other) >= HELD_S:
+            yield '%s: volume b stood still as long as a' % other.label
         gap = r.number('settled') - h.number('killed')
         facts.append('gap %.0f s' % gap)
         if gap < HELD_S or not r.said('serving') or r.said('refusing'):
@@ -454,9 +510,13 @@ def judge_m7(s, facts):
     yield from expired(s, facts)
     p = s.one('finish')
     yield from wrote(p, facts, errors=True)
-    if set(p.errors) != {'EIO'}:
+    if p.errors.keys() - {'close-EIO'} != {'EIO'}:
         yield '%s: the writer got %s, not EIO' % (p.label, p.errors)
-    yield from across([p], s.one('hold').number('killed'), s.one('expire').number('settled'))
+    start, end = s.one('hold').number('killed'), s.one('expire').number('settled')
+    yield from across([p], start, end)
+    yield from waited([p], start, end)
+    yield from there(s.one('verify'))
+    yield from all_read_back(s)
     yield from allowed(s)
 
 
@@ -465,9 +525,16 @@ def judge_m8(s, facts):
     took = b.number('next_boot') - b.number('asked')
     if took <= 0:
         yield 'Rocky has not booted again'
-    facts.append('Rocky had ended %.0f s after it was asked to' % took)
     yield from expired(s, facts)
-    yield from there(s.one('verify'))
+    start, end = s.one('hold').number('killed'), s.one('expire').number('settled')
+    if not start < b.number('asked') < end:
+        yield 'Rocky was not asked to reboot inside the gap'
+    facts.append('Rocky booted again %.0f s after it was asked to, %s the gap' % (took, 'inside' if b.number('next_boot') < end else 'after'))
+    p = s.one('verify')
+    yield from there(p)
+    # Its last call began before the kill or in the gap, and never came back.
+    if not p.number('first') + CLOCK_S < start or not start - CLOCK_S - 5 < p.number('last'):
+        yield '%s: the writer did not write until the kill' % p.label
     yield from allowed(s)
 
 
@@ -488,7 +555,7 @@ def judge(directory):
         facts = []
         try:
             s = e.step(name)
-            wrong = [*RULES[name](s, facts), *umounts(s)]
+            wrong = [*RULES[name](s, facts), *umounts(s), *e.clocks_agree(name)]
         except (Missing, ValueError, KeyError, TypeError) as err:
             wrong = [str(err) or repr(err)]
         found[name] = ('FAIL' if wrong else 'INCONCLUSIVE' if name == 'm7' else 'PASS', wrong, facts)
