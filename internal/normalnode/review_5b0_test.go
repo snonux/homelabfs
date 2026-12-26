@@ -345,3 +345,30 @@ func TestAPlaceIsNoCopyForTheNode(t *testing.T) {
 		t.Fatal("with a copy handed in the copy is gone")
 	}
 }
+
+// M1 at the spot itself, the mark of a cut end on a sealed disk: a mark that is there
+// stays; a cut end becomes the mark unless a copy for the node came in; a record of a place
+// for the node, or a copy for another node or authority, takes no mark away.
+func TestAPlaceTakesNoMarkOfACutEndAway(t *testing.T) {
+	hash, node, zero := record.Hash{1}, record.UUID{2}, uint64(0)
+	place := origintxn.Equivalent{Authority: hash, Missing: node, EndsAt: &zero}
+	copied := origintxn.Equivalent{Authority: hash, Missing: node}
+	for name, x := range map[string]struct {
+		mark, end string
+		kept      []origintxn.Equivalent
+		want      string
+	}{
+		"nothing kept":              {"", "cut", nil, "cut"},
+		"a place":                   {"", "cut", []origintxn.Equivalent{place}, "cut"},
+		"a copy":                    {"", "cut", []origintxn.Equivalent{copied}, ""},
+		"a place and a copy":        {"", "cut", []origintxn.Equivalent{place, copied}, ""},
+		"a copy for another node":   {"", "cut", []origintxn.Equivalent{{Authority: hash, Missing: record.UUID{3}}}, "cut"},
+		"a copy, another authority": {"", "cut", []origintxn.Equivalent{{Authority: record.Hash{4}, Missing: node}}, "cut"},
+		"a mark and a copy":         {"set aside", "cut", []origintxn.Equivalent{copied}, "set aside"},
+		"no cut end":                {"", "", nil, ""},
+	} {
+		if got := cutEndMark(x.mark, x.end, x.kept, hash, node); got != x.want {
+			t.Fatalf("%s: mark %q, want %q", name, got, x.want)
+		}
+	}
+}

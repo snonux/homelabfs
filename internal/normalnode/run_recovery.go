@@ -146,7 +146,7 @@ func (e runEvidence) copyGone() bool {
 		if err != nil || !slices.Contains(e.Ended, a.OwnerPartner) {
 			continue
 		}
-		if !slices.ContainsFunc(e.Copies, func(c origintxn.Equivalent) bool { return c.Authority == hash && c.Missing == a.Sequencer.Node }) {
+		if !origintxn.Copied(e.Copies, hash, a.Sequencer.Node) {
 			return true
 		}
 	}
@@ -360,39 +360,15 @@ func (d sealedDisk) readAll(ctx context.Context, limits segment.OriginLimits, su
 			return journal, nil, nil, err
 		}
 		w := origintxn.Witness{Authority: hash}
-		disk, end := survey.Disk{Reporter: d.Reporter, Lifetimes: d.Lifetimes, Unread: l.unread, Mark: l.marks[hash]}, ""
-		for _, stream := range l.streams[hash] {
-			frames, cut, err := l.frames(ctx, stream, limits)
-			if ctx.Err() != nil {
-				return journal, nil, nil, ctx.Err()
-			}
-			if err != nil && disk.Unread == "" {
-				disk.Unread = err.Error()
-			}
-			if cut != "" {
-				end = cut
-			}
-			disk.Journals = append(disk.Journals, survey.Journal{Stream: stream, Frames: frames})
-			journal.Frames = append(journal.Frames, frames...)
-			for _, raw := range frames {
-				if err := raise(highest, raw); err != nil {
-					return journal, nil, nil, err
-				}
-				if grantOfSequencer(a, hash, raw) {
-					w.Ledger = append(w.Ledger, raw)
-				}
-			}
+		disk := survey.Disk{Reporter: d.Reporter, Lifetimes: d.Lifetimes, Unread: l.unread, Mark: l.marks[hash]}
+		end, err := l.ownStreams(ctx, limits, a, hash, &disk, &journal, &w, highest)
+		if err != nil {
+			return journal, nil, nil, err
 		}
 		for _, stream := range slices.SortedFunc(maps.Keys(l.copies), compareStreams) {
 			disk.Journals = append(disk.Journals, survey.Journal{Stream: stream, Frames: l.copies[stream]}) // Seal leaves out those of other authorities
 		}
-		// A cut end is a frame that was never synced, so nobody acted on it, unless a disk
-		// lost what it had synced. What the memory holder kept has every choice that A could
-		// select, so with that copy nothing is in doubt. An end that somebody set aside, or
-		// that diverged, stays in doubt.
-		if disk.Mark == "" && !slices.ContainsFunc(e.Copies, func(c origintxn.Equivalent) bool { return c.Authority == hash && c.Missing == d.Reporter.Node }) {
-			disk.Mark = end
-		}
+		disk.Mark = cutEndMark(disk.Mark, end, e.Copies, hash, d.Reporter.Node)
 		report, err := survey.Seal(a, record.TransitionPromise{PredecessorAuthority: hash}, disk)
 		if err != nil {
 			return journal, nil, nil, err
@@ -402,6 +378,48 @@ func (d sealedDisk) readAll(ctx context.Context, limits segment.OriginLimits, su
 		witnesses = append(witnesses, w)
 	}
 	return journal, witnesses, l.copies, nil
+}
+
+// cutEndMark is the mark of doubt of a sealed disk: mark if there is one, else end, the
+// name of a cut end among the node's own streams, unless a copy for the node came in.
+// A cut end is a frame that was never synced, so nobody acted on it, unless a disk lost
+// what it had synced. What the memory holder kept has every choice that A could select,
+// so with that copy nothing is in doubt. An end that somebody set aside, or that diverged,
+// stays in doubt. A record of a place is no copy and takes no mark away (origintxn.Copied,
+// M1 of the review of O1 to O3).
+func cutEndMark(mark, end string, kept []origintxn.Equivalent, authority record.Hash, node record.UUID) string {
+	if mark == "" && !origintxn.Copied(kept, authority, node) {
+		return end
+	}
+	return mark
+}
+
+// ownStreams reads the node's own streams under a into disk, journal and w's ledger, and raises
+// highest. end names a cut end, if one of the streams has one.
+func (l *diskLook) ownStreams(ctx context.Context, limits segment.OriginLimits, a record.NormalAuthority, hash record.Hash, disk *survey.Disk, journal *origintxn.Journal, w *origintxn.Witness, highest map[record.Hash]uint64) (end string, err error) {
+	for _, stream := range l.streams[hash] {
+		frames, cut, err := l.frames(ctx, stream, limits)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if err != nil && disk.Unread == "" {
+			disk.Unread = err.Error()
+		}
+		if cut != "" {
+			end = cut
+		}
+		disk.Journals = append(disk.Journals, survey.Journal{Stream: stream, Frames: frames})
+		journal.Frames = append(journal.Frames, frames...)
+		for _, raw := range frames {
+			if err := raise(highest, raw); err != nil {
+				return "", err
+			}
+			if grantOfSequencer(a, hash, raw) {
+				w.Ledger = append(w.Ledger, raw)
+			}
+		}
+	}
+	return end, nil
 }
 
 // grantOfSequencer reports a grant, ordinary or of a phase, that A gave under a.

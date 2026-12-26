@@ -2,7 +2,6 @@ package origintxn
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -68,11 +67,6 @@ func (c *lineage) certifiable(in RecoverInput, node record.UUID) bool {
 func (c *lineage) certify(in RecoverInput) error {
 	if !in.OthersWrites {
 		return nil
-	}
-	for _, g := range slices.Concat(slices.Collect(maps.Values(c.grants)), c.ledger) {
-		if c.ended(g) && len(c.certificates[g.ref]) > 0 {
-			return fmt.Errorf("%w: A has a certificate for serial %d, behind the place where an earlier recovery ended this authority, and its successor began without that write", ErrContradiction, g.header.Slot.Serial)
-		}
 	}
 	for _, node := range c.authority.Admitted {
 		own := slices.DeleteFunc(slices.Clone(c.ledger), func(g grant) bool { return g.header.OriginLaunch.Node != node })
@@ -169,8 +163,8 @@ func (c *lineage) waitsForDisk(err error) error {
 // ended reports whether g is an ordinary grant to another origin behind the place where
 // an earlier recovery ended this authority (Equivalent.EndsAt). A choice for such a grant
 // decides nothing (evidence.decisions), so it is a grant without a choice, and the recovery
-// treats it as the earlier one did; a certificate for it is a contradiction (certify).
-// Nothing else looks at the place: one rule in one spot.
+// treats it as the earlier one did. Every other slot behind the place is refused: by its
+// certificate (stale) or by the cut (reaches).
 func (c *lineage) ended(g grant) bool {
 	return c.endsAt != nil && g.header.Slot.Serial > *c.endsAt && c.othersWrite(g)
 }
@@ -184,26 +178,48 @@ func (c *lineage) last() uint64 {
 	return last
 }
 
-// reaches refuses a cut that ends before the place where an earlier recovery ended c: that
-// recovery's successor began with every slot up to there, so journals that show fewer are
-// in an older state, A's above all, and a write that was served would be read as nothing.
-// The recovery waits for the newer disks, by name.
-func (c *lineage) reaches() error {
-	if c.endsAt != nil && c.last() < *c.endsAt {
-		return fmt.Errorf("%w: the journals reach serial %d, and an earlier recovery ended this authority at serial %d: a disk is in an older state than then, A's above all. Hand in the disks as they were then", ErrWaiting, c.last(), *c.endsAt)
+// stale refuses a certificate of A for a slot behind the place where an earlier recovery
+// ended c, of whatever kind: that recovery's successor began without the slot, and A
+// selected it, so readers saw it. It asks before the choices are taken, so that this name
+// answers and no older check with a wait (N1 of the review of O1 to O3).
+func (c *lineage) stale() error {
+	for _, of := range c.certificates {
+		for _, x := range of {
+			if serial := x.selection.Slot.Serial; c.endsAt != nil && serial > *c.endsAt {
+				return fmt.Errorf("%w: A has a certificate for serial %d, behind the place where an earlier recovery ended this authority (serial %d), and its successor began without that slot", ErrContradiction, serial, *c.endsAt)
+			}
+		}
 	}
 	return nil
 }
 
-// keeps adds to volatile what the successor must make durable of c before it serves, so
-// that a later recovery over other disks decides as this one did. Only with the reading of
-// the others' writes. For each admitted node but A's, under the name of its memory holder:
-//   - O3 of the review of slice 5a: a record of the serial at which this recovery's cut of
-//     c ends (Equivalent.EndsAt). An ordinary grant behind it was taken as without effect,
-//     or no disk showed it. Only the journals said so, and a later recovery that gets a
-//     disk with more would read a write that this one's successor began without. The first
-//     such place stands: a recovery that got one keeps no other, and readLineages hands
-//     on what it got.
+// reaches holds c's cut against the place where an earlier recovery ended c. That
+// recovery's successor began with every slot up to there and with none behind it, and two
+// successors in turn must never begin from other histories.
+//   - A cut that ends before the place: the journals show fewer slots, so they are in an
+//     older state, A's above all, and a write that was served would be read as nothing.
+//     The recovery waits for the newer disks, by name.
+//   - A cut that goes on behind the place, with a session, a transaction, a write of A's
+//     own or any other chosen slot (P1 of the review of O1 to O3): the first recovery saw
+//     older disks, and its successor began without those slots. That is a contradiction,
+//     and no later disk mends it. An ordinary write of another origin behind the place
+//     does not get here: its choice decides nothing, see ended.
+func (c *lineage) reaches() error {
+	switch {
+	case c.endsAt == nil:
+		return nil
+	case c.last() < *c.endsAt:
+		return fmt.Errorf("%w: the journals reach serial %d, and an earlier recovery ended this authority at serial %d: a disk is in an older state than then, A's above all. Hand in the disks as they were then", ErrWaiting, c.last(), *c.endsAt)
+	case c.last() > *c.endsAt:
+		return fmt.Errorf("%w: the journals have chosen slots up to serial %d, behind the place where an earlier recovery ended this authority (serial %d): its successor began without them", ErrContradiction, c.last(), *c.endsAt)
+	}
+	return nil
+}
+
+// keeps returns what the successor must make durable of c before it serves, so that a
+// later recovery over other disks decides as this one did: copies and places. Only with
+// the reading of the others' writes. For each admitted node but A's, under the name of its
+// memory holder:
 //   - H3 of the review of part 10's text: if an ordinary write of the node was decided from
 //     its own journal alone, with no certificate of A, a copy of what that journal has of
 //     c. A's certificates cannot decide such a slot, so a later recovery that lacks the
@@ -211,9 +227,16 @@ func (c *lineage) reaches() error {
 //     passed the selection, which held it against the sealed disks, so it has what its
 //     memory holder retained. The copy has every write of the node under c, so it is kept
 //     only for such a slot, and only if no copy for the node came in.
-func (c *lineage) keeps(in RecoverInput, volatile []Equivalent) []Equivalent {
+//   - O3 of the review of slice 5a: a record of the serial at which this recovery's cut of
+//     c ends (Equivalent.EndsAt). Only the journals said that nothing lies behind it, and
+//     a later recovery that gets a disk with more would read a history that this one's
+//     successor began without. The first such place stands: a recovery that got one
+//     keeps no other, and readLineages hands on what it got.
+//
+// They are two lists because of their order: see Recovered.Volatile.
+func (c *lineage) keeps(in RecoverInput) (copies, places []Equivalent) {
 	if !in.OthersWrites {
-		return volatile
+		return nil, nil
 	}
 	last := c.last()
 	for _, node := range c.authority.Admitted {
@@ -224,14 +247,14 @@ func (c *lineage) keeps(in RecoverInput, volatile []Equivalent) []Equivalent {
 		if c.endsAt == nil {
 			place := kept
 			place.EndsAt = &last
-			volatile = append(volatile, place)
+			places = append(places, place)
 		}
 		if !c.copied(in, node) && c.decidedAlone(node) {
 			kept.Frames = slices.Clone(c.journals[node])
-			volatile = append(volatile, kept)
+			copies = append(copies, kept)
 		}
 	}
-	return volatile
+	return copies, places
 }
 
 // decidedAlone reports whether an ordinary write of node as another origin is in c's cut
