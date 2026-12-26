@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -56,5 +57,39 @@ func TestGatedInventoryReadsCutsOnce(t *testing.T) {
 	out, err = n.gatedInventory(ctx, c.w.authority)
 	if len(out) != 0 || !errors.Is(err, ErrCopyUnknown) || !errors.Is(err, errInjected) {
 		t.Fatalf("unreadable cuts yielded %d entries: %v", len(out), err)
+	}
+}
+
+func TestGatedCoveredEnds(t *testing.T) {
+	w := newCoveredWorld(t, 9038)
+	r := w.c.current()
+	src, err := r.receiver.Copy(w.covered.Stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyC := []CheckpointStream{{Stream: w.covered.Stream, Source: src}}
+	end := record.SourceCut{Stream: w.covered.Stream, Anchor: 1, Through: w.covered.Sequence, Last: &w.covered}
+	check := func(out []CheckpointStream, cut record.SourceCut) error {
+		return r.checkCoveredCopies(t.Context(), w.authority, out, []record.SourceCut{cut})
+	}
+	if err := check(copyC, end); err != nil {
+		t.Fatal(err)
+	}
+	if check(nil, end) == nil || check(nil, record.SourceCut{Stream: end.Stream, Anchor: 1}) == nil {
+		t.Fatal("omitted a covered stream")
+	}
+	if check([]CheckpointStream{{Stream: end.Stream, Source: r.own}}, end) == nil {
+		t.Fatal("copy changed during survey")
+	}
+	ahead := w.covered
+	ahead.Sequence = r.receiver.Status(end.Stream).Through + 1
+	if check(copyC, record.SourceCut{Stream: end.Stream, Anchor: 1, Through: ahead.Sequence, Last: &ahead}) == nil {
+		t.Fatal("covered end is beyond the durable copy")
+	}
+	other := w.covered
+	other.SHA256[0] ^= 1
+	end.Last = &other
+	if check(copyC, end) == nil {
+		t.Fatal("another hash at the covered end")
 	}
 }
