@@ -48,3 +48,29 @@ func TestReviewF7SuffixNeedsSyncedName(t *testing.T) {
 		t.Fatalf("after successful sync: %v", err)
 	}
 }
+
+// A partial prefix also requires a synced name before returning coverage.
+func TestConfirmF7PartialCoverage(t *testing.T) {
+	p, _ := openPeer(t, newWorld(t))
+	data, first := pin(2)
+	_, second := pin(3)
+	want := []em.RecordRef{first, second}
+	d := &f7Disk{Simulator: newDisk(t, 901)}
+	ctx := t.Context()
+	s, err := p.OpenSuffix(ctx, d, want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Accept(ctx, 0, data); err != nil {
+		t.Fatal(err)
+	}
+	d.path, d.failure = s.dir, errors.New("prefix sync unavailable")
+	if again, err := p.OpenSuffix(ctx, d, want); again != nil || !errors.Is(err, d.failure) {
+		t.Fatalf("prefix returned while sync unavailable: %v", err)
+	}
+	d.failure = nil
+	again, err := p.OpenSuffix(ctx, d, want)
+	if err != nil || again.Coverage() != 1 || again.Complete() {
+		t.Fatalf("expected one verified frame: %v", err)
+	}
+}
