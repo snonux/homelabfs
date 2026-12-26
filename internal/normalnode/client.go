@@ -45,7 +45,10 @@ import (
 // no authority over earlier data that it finds there (CheckEarlierData).
 type ClientOptions struct {
 	ReadTimeout, HolderWait time.Duration
-	Journal                 segment.Backend
+	// BoundRoomWait applies HolderWait to writes waiting for space in A's
+	// journal before a grant. Runs have their own rule.
+	BoundRoomWait bool
+	Journal       segment.Backend
 	// Space asks the disk of Journal for its free space, before this node sends a request,
 	// grants one or stores a copy (write_floor.go). nil, as in most tests, asks nothing.
 	Space SpaceSource
