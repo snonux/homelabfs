@@ -96,11 +96,16 @@ func mixedRecover(t *testing.T, w *world) (*Recovered, RecoverInput) {
 }
 
 // A capture of a finished mixed chain maps every slot, phase grants included, and
-// carries what a recovery from it needs. Until 5c Capture refused the first phase grant.
+// carries what a recovery from it needs. Ordinary capture must still refuse it.
 func TestCaptureCarriesAMixedChain(t *testing.T) {
 	w := mixedWorld(t)
 	v := mixedView(t, w)
-	m, err := closure.Capture(v, mixedMeta())
+	if _, err := closure.Capture(v, mixedMeta()); err == nil {
+		t.Fatal("ordinary capture emitted a mixed chain without the 3.5 envelope")
+	}
+	r, _ := mixedRecover(t, w)
+	mixed, err := closure.CaptureMixed(v, mixedMeta(), r.CheckpointFacts(v.Cut))
+	m := mixed.Manifest
 	if err != nil {
 		t.Fatalf("a capture of a mixed chain: %v", err)
 	}
@@ -124,7 +129,7 @@ func TestCaptureInsideARunIsRefused(t *testing.T) {
 	w.ready(w.lw)
 	w.settle()
 	w.submit(w.lw, 1) // issued, not settled: the run is open
-	_, err := closure.Capture(mixedView(t, w), mixedMeta())
+	_, err := closure.CaptureMixed(mixedView(t, w), mixedMeta(), record.MixedChain{})
 	if err == nil {
 		t.Fatal("captured inside a run")
 	}
@@ -168,12 +173,12 @@ func TestAMixedCheckpointIsVersion35(t *testing.T) {
 func TestACheckpointBefore5cIsNoMixedBase(t *testing.T) {
 	w := mixedWorld(t)
 	v := mixedView(t, w)
-	_, in := mixedRecover(t, w)
-	m, err := closure.Capture(v, mixedMeta())
+	r, in := mixedRecover(t, w)
+	mixed, err := closure.CaptureMixed(v, mixedMeta(), r.CheckpointFacts(v.Cut))
 	if err != nil {
 		t.Fatalf("capture: %v", err)
 	}
-	in.Checkpoint = &record.MixedClosureCheckpoint{Manifest: m}
+	in.Checkpoint = &record.MixedClosureCheckpoint{Manifest: mixed.Manifest}
 	_, err = Recover(in)
 	if !errors.Is(err, ErrUnsupported) || !strings.Contains(err.Error(), "before 5c") {
 		t.Fatalf("a 3.0 checkpoint as mixed base: %v", err)

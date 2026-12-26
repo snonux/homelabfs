@@ -50,7 +50,7 @@ func TestCaptureRefusesAPhaseGrant(t *testing.T) {
 					}
 				}
 				var refusal *Refusal
-				if _, err := Capture(v, simMeta()); !errors.As(err, &refusal) {
+				if _, err := Capture(v, simMeta()); !errors.As(err, &refusal) || refusal.Rule != RuleDecisions {
 					t.Fatalf("captured: %v", err)
 				}
 			})

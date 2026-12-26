@@ -95,7 +95,7 @@ func typedDeps(payload any) []record.NormalRef {
 // Capture, and what item 5 says it carries beside the image of today.
 // facts is the recovered history at K; History in facts or meta must match.
 func CaptureMixed(v View, meta Meta, facts record.MixedChain) (record.MixedClosureCheckpoint, error) {
-	m, err := Capture(v, meta)
+	m, err := capture(v, meta, true)
 	if err != nil {
 		return record.MixedClosureCheckpoint{}, err
 	}

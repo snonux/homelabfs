@@ -20,7 +20,7 @@
 //     frames (kinds 40-53) only when Inputs.Transactions carries the typed
 //     graph that record.VerifyTxnGraph accepts; Decisions must then be
 //     exactly the selected phase grants of the open transactions at K.
-//     Capture maps a mixed chain (r15 slice 5c); CaptureMixed writes it as
+//     Capture refuses phase grants. CaptureMixed maps a mixed chain as
 //     HFSNOBJ 3.5.
 //
 // Not covered: no service, daemon or fsservice integration; no baseline or
