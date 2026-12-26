@@ -1,0 +1,20 @@
+READ run old-pair-20261226-r3
+READ dataset hfsdata0/hfs-old-pair-20261226-r3
+READ step_began 1798272019
+READ boot 1798271523
+READ old_pid 12857
+READ free_before 479347712
+READ used_before 191740928
+READ held_by_snapshots_before 0
+BEFORE UUID-14 marker WORKSPACE progress yes files 1699 bytes 88814268
+READ last_BEFORE UUID-14
+READ signal_supervisor TERM
+AFTER UUID-14 marker STOPPED progress yes files 1699 bytes 89522876
+READ last_AFTER UUID-14
+STATE {"supervisor":"ending","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":12857,"reason":"stop"}
+LOG {"time":"2026-12-26T08:00:19.127939723Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+LOG {"time":"2026-12-26T08:00:19.127997773Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+LOG {"time":"2026-12-26T08:00:19.164975666Z","level":"INFO","msg":"export supervisor stopped; no stage is recorded and nothing answers now"}
+DISK 1798272019
+READ step_ended 1798272019
+RESULT OK end

@@ -1,0 +1,46 @@
+{"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13"}
+{"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":1576}
+{"supervisor":"serving","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":1576}
+{"supervisor":"ending","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":1576,"reason":"restart"}
+{"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13"}
+{"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":2148}
+{"supervisor":"serving","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":2148}
+{"supervisor":"ending","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":2148,"reason":"restart"}
+{"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13"}
+{"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":2863}
+{"supervisor":"serving","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":2863}
+{"supervisor":"ending","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":2863,"reason":"restart"}
+{"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13"}
+{"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":3570}
+{"supervisor":"serving","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":3570}
+{"supervisor":"refusing","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","reason":"the daemon exited: signal: killed"}
+{"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":4309}
+{"supervisor":"serving","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":4309}
+{"supervisor":"ending","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":4309,"reason":"restart"}
+{"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13"}
+{"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":4992}
+{"supervisor":"serving","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":4992}
+{"supervisor":"ending","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":4992,"reason":"restart"}
+{"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13"}
+{"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":5700}
+{"supervisor":"serving","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":5700}
+{"supervisor":"ending","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":5700,"reason":"restart"}
+{"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13"}
+{"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":6387}
+{"supervisor":"refusing","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","reason":"the daemon exited: exit status 1"}
+{"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":7630}
+{"supervisor":"serving","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":7630}
+{"supervisor":"refusing","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","reason":"the daemon exited: signal: killed"}
+{"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":8361}
+{"supervisor":"serving","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":8361}
+{"supervisor":"refusing","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","reason":"the daemon exited: signal: killed"}
+{"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":9085}
+{"supervisor":"serving","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":9085}
+{"supervisor":"refusing","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","reason":"the daemon exited: signal: killed"}
+{"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":11795}
+{"supervisor":"serving","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":11795}
+{"supervisor":"ending","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":11795,"reason":"restart"}
+{"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13"}
+{"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":12857}
+{"supervisor":"serving","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":12857}
+{"supervisor":"ending","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-13","pid":12857,"reason":"stop"}

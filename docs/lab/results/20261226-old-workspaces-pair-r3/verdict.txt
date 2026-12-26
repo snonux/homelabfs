@@ -1,0 +1,34 @@
+DATA AND EVIDENCE right: no file is lost, and what had to go or to stay did
+TIME within 15 s at each start but those that are only measured
+TIME second-kill, measured: served after up to 13 s, within 15. The older evidence was gone up to 8.3 s after the first signal
+LOAD begin: laptop 0.6 to 0.8, freebsd 0.2 to 0.2, rocky 0.0 to 0.2, 0.0 s stolen from Rocky, 0.1 s both VMs waited for a CPU of the laptop
+LOAD full: laptop 0.8 to 0.7, freebsd 0.2 to 0.2, rocky 0.2 to 0.2, 0.0 s stolen from Rocky, 0.0 s both VMs waited for a CPU of the laptop
+LOAD clean-1: laptop 0.7 to 0.8, freebsd 0.2 to 0.4, rocky 0.2 to 0.1, 0.0 s stolen from Rocky, 0.0 s both VMs waited for a CPU of the laptop
+LOAD clean-2: laptop 0.8 to 0.6, freebsd 0.4 to 0.3, rocky 0.1 to 0.1, 0.0 s stolen from Rocky, 0.0 s both VMs waited for a CPU of the laptop
+LOAD clean-3: laptop 0.6 to 0.8, freebsd 0.3 to 0.3, rocky 0.1 to 0.1, 0.0 s stolen from Rocky, 0.0 s both VMs waited for a CPU of the laptop
+LOAD kill: laptop 0.8 to 0.7, freebsd 0.3 to 0.2, rocky 0.1 to 0.1, 0.0 s stolen from Rocky, 0.0 s both VMs waited for a CPU of the laptop
+LOAD clean-4: laptop 0.7 to 0.7, freebsd 0.2 to 0.2, rocky 0.1 to 0.0, 0.0 s stolen from Rocky, 0.0 s both VMs waited for a CPU of the laptop
+LOAD snapshot: laptop 0.7 to 0.5, freebsd 0.2 to 0.1, rocky 0.0 to 0.0, 0.0 s stolen from Rocky, 0.0 s both VMs waited for a CPU of the laptop
+LOAD held: laptop 0.5 to 0.4, freebsd 0.1 to 0.1, rocky 0.0 to 0.0, 0.0 s stolen from Rocky, 0.0 s both VMs waited for a CPU of the laptop
+LOAD freed: laptop 0.4 to 0.3, freebsd 0.1 to 0.2, rocky 0.0 to 0.0, 0.0 s stolen from Rocky, 0.0 s both VMs waited for a CPU of the laptop
+LOAD first-kill: laptop 0.3 to 0.4, freebsd 0.2 to 0.1, rocky 0.0 to 0.0, 0.0 s stolen from Rocky, 0.0 s both VMs waited for a CPU of the laptop
+LOAD second-kill: laptop 0.4 to 0.4, freebsd 0.1 to 0.1, rocky 0.0 to 0.0, 0.0 s stolen from Rocky, 0.0 s both VMs waited for a CPU of the laptop
+LOAD room: laptop 0.4 to 0.4, freebsd 0.1 to 0.1, rocky 0.0 to 0.0, 0.0 s stolen from Rocky, 0.0 s both VMs waited for a CPU of the laptop
+LOAD writes: laptop 0.4 to 1.0, freebsd 0.1 to 0.3, rocky 0.0 to 0.4, 0.0 s stolen from Rocky, 0.1 s both VMs waited for a CPU of the laptop
+LOAD written: laptop 1.0 to 1.0, freebsd 0.3 to 0.3, rocky 0.4 to 0.3, 0.0 s stolen from Rocky, 0.0 s both VMs waited for a CPU of the laptop
+LOAD clean-5: laptop 1.0 to 1.2, freebsd 0.3 to 0.5, rocky 0.3 to 0.3, 0.0 s stolen from Rocky, 0.0 s both VMs waited for a CPU of the laptop
+LOAD end: laptop 1.2 to 1.2, freebsd 0.5 to 0.5, rocky 0.3 to 0.3, 0.0 s stolen from Rocky, 0.0 s both VMs waited for a CPU of the laptop
+| Start | PID | Workspaces before, after | Free MiB when it serves, when settled | Stop, at most s | Start, at most s | CPU s | Waiting for the disk | Removed, by the log | Files the same |
+|---|---:|---|---|---:|---:|---:|---:|---|---:|
+| `begin` | 1576 | 0, 1 | 256.0, 255.9 | - | 1 | 0.1 | 0.0 | - | - |
+| `clean-1` | 2148 | 1, 1 | 32.1, 108.0 | 2 | 5 | 2.1 | 0.2 | UUID-1 (STOPPED) | 287 |
+| `clean-2` | 2863 | 1, 1 | 31.9, 107.7 | 1 | 6 | 2.0 | 0.2 | UUID-2 (STOPPED) | 287 |
+| `clean-3` | 3570 | 1, 1 | 32.0, 107.7 | 1 | 6 | 2.0 | 0.2 | UUID-3 (STOPPED) | 287 |
+| `kill` | 4309 | 1, 2 | 31.9, 31.7 | - | 5 | 2.0 | 0.2 | - | 287 |
+| `clean-4` | 4992 | 2, 1 | 31.9, 107.7 | 1 | 6 | 2.1 | 0.2 | UUID-4 (WORKSPACE), UUID-5 (STOPPED) | 287 |
+| `snapshot` | 5700 | 1, 1 | 31.4, 31.6 | 1 | 5 | 2.0 | 0.2 | UUID-6 (STOPPED) | 287 |
+| `freed` | 7630 | 1, 1 | 31.7, 107.7 | - | 5 | 1.9 | 0.2 | UUID-7 (STOPPED) | 287 |
+| `first-kill` | 8361 | 1, 2 | 31.7, 31.7 | - | 6 | 2.0 | 0.2 | - | 287 |
+| `second-kill` | 9085 | 2, 2 | 32.2, 31.7 | - | 13 | 2.0 | 0.1 | UUID-8 (WORKSPACE) | 287 |
+| `written` | 11795 | 2, 2 | 299.8, 370.9 | - | 8 | 4.1 | 0.0 | UUID-9 (WORKSPACE) | 287 |
+| `clean-5` | 12857 | 2, 1 | 284.4, 457.5 | 3 | 8 | 4.1 | 0.0 | UUID-10 (WORKSPACE), UUID-11 (STOPPED) | 287 |

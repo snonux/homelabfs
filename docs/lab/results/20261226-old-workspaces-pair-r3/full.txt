@@ -1,0 +1,39 @@
+READ run old-pair-20261226-r3
+READ dataset hfsdata0/hfs-old-pair-20261226-r3
+READ step_began 1798271638
+READ boot 1798271523
+CPU 1798271639 pid 1576 age 26 time 0:03.40 ticks 573 0 1326 66 27225 free 114021888
+CPU 1798271640 pid 1576 age 27 time 0:03.40 ticks 575 0 1326 66 27479 free 114021888
+CPU 1798271641 pid 1576 age 28 time 0:03.40 ticks 576 0 1326 66 27734 free 114021888
+CPU 1798271642 pid 1576 age 29 time 0:03.40 ticks 578 0 1327 66 27987 free 114021888
+CPU 1798271643 pid 1576 age 30 time 0:03.40 ticks 579 0 1329 66 28242 free 114021888
+CPU 1798271644 pid 1576 age 31 time 0:03.40 ticks 580 0 1330 66 28496 free 114021888
+CPU 1798271645 pid 1576 age 32 time 0:03.40 ticks 581 0 1331 66 28750 free 114021888
+CPU 1798271646 pid 1576 age 33 time 0:03.40 ticks 581 0 1332 66 29005 free 114021888
+READ settle_seconds_settled 8
+READ free_settled 114021888
+READ used_settled 154413568
+READ held_by_snapshots_settled 0
+READ quota 268435456
+STATUS {"enabled":true,"listen":"ADDR-1:32049","client":"ADDR-2","max_connections":4,"logical_bytes":134217728,"epoch":1,"serving":true,"domain_closed":false,"open_connections":0,"accepted_connections":2,"refused_connections":4,"limited_connections":0,"calls":2127,"jukebox_replies":0,"dropped_replies":0,"leaked_references":0,"root_file_id":2964785704896544807,"binary_sha256":"b2262e79c98b372832a0596aed4d180a265e05e374e7b2efd4e9fc3568a054b7","csi":{"operation_ms":0},"used_bytes":71968335,"disk_bytes":9728,"history_disk_bytes":4096,"disk_age_seconds":32,"reserve_bytes":113727473,"old_workspaces_removed":0,"old_workspaces_kept":0,"host":{"boot_id":"UUID-12","daemon_uptime_seconds":32,"daemon_memory_bytes":325368136,"daemon_memory_peak_bytes":348176384,"fs_total_bytes":268435456,"fs_free_bytes":114021888,"fs_age_seconds":2}}
+AFTER UUID-1 marker WORKSPACE progress yes files 581 bytes 73772161
+READ last_AFTER UUID-1
+DISK 1798271638
+DISK 1798271639
+DISK hfsdata0	7282952192	13655013376	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798271640
+DISK hfsdata0	7282952192	13655013376	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798271641
+DISK hfsdata0	7282952192	13655013376	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798271642
+DISK hfsdata0	7282952192	13655013376	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798271643
+DISK hfsdata0	7279569408	13658396160	0	93	0	1064910	-	295173	-	68106	-	288	-	235699	-	-	-
+DISK 1798271644
+DISK hfsdata0	7279569408	13658396160	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798271645
+DISK hfsdata0	7279569408	13658396160	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+DISK 1798271646
+DISK hfsdata0	7279569408	13658396160	0	0	0	0	-	-	-	-	-	-	-	-	-	-	-
+READ step_ended 1798271646
+RESULT OK full

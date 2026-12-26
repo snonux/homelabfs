@@ -1,0 +1,4 @@
+READ run old-pair-20261226-r3
+READ clock 1798271628
+LAB {"role":"stage","uid":0,"boot":"UUID-16","stage":1}
+RESULT OK stage: stage

@@ -1,0 +1,113 @@
+2026/12/26 07:53:33 fsservice: start: disk reserve 5267456 bytes, 268410880 are free, 263143424 are left to grow
+{"time":"2026-12-26T07:53:33.914831394Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-13","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"killed","guest_vm":""}
+{"time":"2026-12-26T07:53:33.915145939Z","level":"INFO","msg":"the daemon serves the export under supervision","pid":1576}
+2026/12/26 07:53:58 fsservice: the disk is short of space: 114021888 bytes are free and a command that grows the volume must leave 114268145; until then such commands get NO_SPACE, and reads and removes go on
+{"time":"2026-12-26T07:54:08.577040562Z","level":"INFO","msg":"restarting the daemon"}
+{"time":"2026-12-26T07:54:08.577235066Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-26T07:54:09.318187268Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+2026/12/26 07:54:13 fsservice: start: disk reserve 113661233 bytes, 33613312 are free, 0 are left to grow
+{"time":"2026-12-26T07:54:13.618351024Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-13","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"clean","guest_vm":""}
+{"time":"2026-12-26T07:54:13.625959553Z","level":"INFO","msg":"the daemon serves the export under supervision","pid":2148}
+{"time":"2026-12-26T07:54:13.653444735Z","level":"INFO","msg":"CSI stage readopted; the export serves","volume":"UUID-13","view":"canary","stage":1,"epoch":1}
+2026/12/26 07:54:14 INFO removed a workspace of an earlier start volume=UUID-13 workspace=UUID-1 marker=STOPPED files=580 bytes=74652636
+{"time":"2026-12-26T07:54:28.77245074Z","level":"INFO","msg":"restarting the daemon"}
+{"time":"2026-12-26T07:54:28.772543511Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-26T07:54:28.845079608Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+2026/12/26 07:54:33 fsservice: start: disk reserve 113997105 bytes, 33461760 are free, 0 are left to grow
+{"time":"2026-12-26T07:54:33.066371259Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-13","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"clean","guest_vm":""}
+{"time":"2026-12-26T07:54:33.066612368Z","level":"INFO","msg":"the daemon serves the export under supervision","pid":2863}
+{"time":"2026-12-26T07:54:33.092730505Z","level":"INFO","msg":"CSI stage readopted; the export serves","volume":"UUID-13","view":"canary","stage":1,"epoch":1}
+2026/12/26 07:54:33 INFO removed a workspace of an earlier start volume=UUID-13 workspace=UUID-2 marker=STOPPED files=580 bytes=74951644
+{"time":"2026-12-26T07:54:48.938474745Z","level":"INFO","msg":"restarting the daemon"}
+{"time":"2026-12-26T07:54:48.938545663Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-26T07:54:48.940822205Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+2026/12/26 07:54:53 fsservice: start: disk reserve 113997105 bytes, 33720832 are free, 0 are left to grow
+{"time":"2026-12-26T07:54:53.062285631Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-13","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"clean","guest_vm":""}
+{"time":"2026-12-26T07:54:53.062884659Z","level":"INFO","msg":"the daemon serves the export under supervision","pid":3570}
+{"time":"2026-12-26T07:54:53.075444949Z","level":"INFO","msg":"CSI stage readopted; the export serves","volume":"UUID-13","view":"canary","stage":1,"epoch":1}
+2026/12/26 07:54:53 INFO removed a workspace of an earlier start volume=UUID-13 workspace=UUID-3 marker=STOPPED files=580 bytes=74685404
+{"time":"2026-12-26T07:55:08.339426188Z","level":"WARN","msg":"NFS refuse-all front end ready: no volume opened, every volume call answers NFS3ERR_IO","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-13"}
+{"time":"2026-12-26T07:55:08.339506393Z","level":"ERROR","msg":"the export is not served: every volume call answers NFS3ERR_IO until an operator repairs the cause and sends SIGHUP","reason":"the daemon exited: signal: killed"}
+{"time":"2026-12-26T07:55:08.344942086Z","level":"INFO","msg":"the host API answers Status, Unpublish and Unstage while the export refuses"}
+{"time":"2026-12-26T07:55:08.46974593Z","level":"INFO","msg":"stopping NFS refuse-all front end","reason":"context canceled"}
+{"time":"2026-12-26T07:55:08.469787404Z","level":"INFO","msg":"starting the daemon on an operator's request","refused_because":"the daemon exited: signal: killed"}
+2026/12/26 07:55:12 fsservice: start: disk reserve 113997105 bytes, 33454592 are free, 0 are left to grow
+2026/12/26 07:55:12 INFO a workspace of an earlier start stays volume=UUID-13 workspace=UUID-4 reason="it did not stop cleanly: evidence until a later start has stopped cleanly or was killed too, or has no room"
+{"time":"2026-12-26T07:55:12.641525458Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-13","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"killed","guest_vm":""}
+{"time":"2026-12-26T07:55:12.641702489Z","level":"INFO","msg":"the daemon serves the export under supervision","pid":4309}
+{"time":"2026-12-26T07:55:12.657160397Z","level":"INFO","msg":"CSI stage readopted; the export serves","volume":"UUID-13","view":"canary","stage":1,"epoch":1}
+{"time":"2026-12-26T07:55:27.72463058Z","level":"INFO","msg":"restarting the daemon"}
+{"time":"2026-12-26T07:55:27.724716399Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-26T07:55:27.726885812Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+2026/12/26 07:55:28 INFO removed a workspace of an earlier start volume=UUID-13 workspace=UUID-4 marker=WORKSPACE files=580 bytes=74685404
+2026/12/26 07:55:32 fsservice: start: disk reserve 113997105 bytes, 33458688 are free, 0 are left to grow
+{"time":"2026-12-26T07:55:32.007419945Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-13","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"clean","guest_vm":""}
+{"time":"2026-12-26T07:55:32.007610388Z","level":"INFO","msg":"the daemon serves the export under supervision","pid":4992}
+{"time":"2026-12-26T07:55:32.05671131Z","level":"INFO","msg":"CSI stage readopted; the export serves","volume":"UUID-13","view":"canary","stage":1,"epoch":1}
+2026/12/26 07:55:32 INFO removed a workspace of an earlier start volume=UUID-13 workspace=UUID-5 marker=STOPPED files=580 bytes=74685404
+{"time":"2026-12-26T07:55:48.168103457Z","level":"INFO","msg":"restarting the daemon"}
+{"time":"2026-12-26T07:55:48.168195586Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-26T07:55:48.170833457Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+2026/12/26 07:55:52 fsservice: start: disk reserve 113997105 bytes, 32892416 are free, 0 are left to grow
+{"time":"2026-12-26T07:55:52.264814653Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-13","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"clean","guest_vm":""}
+{"time":"2026-12-26T07:55:52.264979573Z","level":"INFO","msg":"the daemon serves the export under supervision","pid":5700}
+{"time":"2026-12-26T07:55:52.304029488Z","level":"INFO","msg":"CSI stage readopted; the export serves","volume":"UUID-13","view":"canary","stage":1,"epoch":1}
+2026/12/26 07:55:52 INFO removed a workspace of an earlier start volume=UUID-13 workspace=UUID-6 marker=STOPPED files=580 bytes=74685404
+{"time":"2026-12-26T07:56:07.507257434Z","level":"INFO","msg":"restarting the daemon"}
+{"time":"2026-12-26T07:56:07.507352891Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-26T07:56:07.509862749Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+homelabfs: not enough free space for a start: /vol/volume has 33171456 bytes free and a start needs up to 93779761 for a new workspace, so 60608305 more: raise the quota or free space in the pool, and start again; nothing was changed, and all acknowledged data is in the journal. If there is no more space to get: the number is a bound, and a start often takes less. nfs-serve with --start-with-less-space tries it once, to copy the data out or to remove files. It may run out of space in the middle; then the acknowledged data is still in the journal, but the part of a workspace that it leaves in /vol/volume/workspaces takes space too. If an older build filled this volume and still opens it: files that were cut count here by the largest size they had, as ZFS keeps them without compression, so this build can ask for more. Then more space helps, or the flag, or going on with the older build. With remove_old_workspaces 0 workspaces of earlier starts were removed before that, and nothing else, and the start waited 10s for space. It can still come: start again in a minute. It does not come while a snapshot holds what was removed, or while the workspaces that stay need it, which the log names
+{"time":"2026-12-26T07:56:18.068594607Z","level":"WARN","msg":"NFS refuse-all front end ready: no volume opened, every volume call answers NFS3ERR_IO","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-13"}
+{"time":"2026-12-26T07:56:18.068628966Z","level":"ERROR","msg":"the export is not served: every volume call answers NFS3ERR_IO until an operator repairs the cause and sends SIGHUP","reason":"the daemon exited: exit status 1"}
+{"time":"2026-12-26T07:56:18.083194818Z","level":"INFO","msg":"the host API answers Status, Unpublish and Unstage while the export refuses"}
+{"time":"2026-12-26T07:56:34.794349693Z","level":"INFO","msg":"stopping NFS refuse-all front end","reason":"context canceled"}
+{"time":"2026-12-26T07:56:34.794380082Z","level":"INFO","msg":"starting the daemon on an operator's request","refused_because":"the daemon exited: exit status 1"}
+2026/12/26 07:56:38 fsservice: start: disk reserve 113997105 bytes, 33189376 are free, 0 are left to grow
+{"time":"2026-12-26T07:56:38.880072488Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-13","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"killed","guest_vm":""}
+{"time":"2026-12-26T07:56:38.880255697Z","level":"INFO","msg":"the daemon serves the export under supervision","pid":7630}
+{"time":"2026-12-26T07:56:38.922321019Z","level":"INFO","msg":"CSI stage readopted; the export serves","volume":"UUID-13","view":"canary","stage":1,"epoch":1}
+2026/12/26 07:56:39 INFO removed a workspace of an earlier start volume=UUID-13 workspace=UUID-7 marker=STOPPED files=580 bytes=74685404
+{"time":"2026-12-26T07:56:53.774419189Z","level":"WARN","msg":"NFS refuse-all front end ready: no volume opened, every volume call answers NFS3ERR_IO","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-13"}
+{"time":"2026-12-26T07:56:53.774448128Z","level":"ERROR","msg":"the export is not served: every volume call answers NFS3ERR_IO until an operator repairs the cause and sends SIGHUP","reason":"the daemon exited: signal: killed"}
+{"time":"2026-12-26T07:56:53.786061517Z","level":"INFO","msg":"the host API answers Status, Unpublish and Unstage while the export refuses"}
+{"time":"2026-12-26T07:56:53.905308411Z","level":"INFO","msg":"stopping NFS refuse-all front end","reason":"context canceled"}
+{"time":"2026-12-26T07:56:53.905348024Z","level":"INFO","msg":"starting the daemon on an operator's request","refused_because":"the daemon exited: signal: killed"}
+2026/12/26 07:56:58 fsservice: start: disk reserve 113997105 bytes, 33189376 are free, 0 are left to grow
+2026/12/26 07:56:58 INFO a workspace of an earlier start stays volume=UUID-13 workspace=UUID-8 reason="it did not stop cleanly: evidence until a later start has stopped cleanly or was killed too, or has no room"
+{"time":"2026-12-26T07:56:58.02456886Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-13","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"killed","guest_vm":""}
+{"time":"2026-12-26T07:56:58.039386178Z","level":"INFO","msg":"the daemon serves the export under supervision","pid":8361}
+{"time":"2026-12-26T07:56:58.058505983Z","level":"INFO","msg":"CSI stage readopted; the export serves","volume":"UUID-13","view":"canary","stage":1,"epoch":1}
+{"time":"2026-12-26T07:57:12.602163368Z","level":"WARN","msg":"NFS refuse-all front end ready: no volume opened, every volume call answers NFS3ERR_IO","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-13"}
+{"time":"2026-12-26T07:57:12.602192991Z","level":"ERROR","msg":"the export is not served: every volume call answers NFS3ERR_IO until an operator repairs the cause and sends SIGHUP","reason":"the daemon exited: signal: killed"}
+{"time":"2026-12-26T07:57:12.606318348Z","level":"INFO","msg":"the host API answers Status, Unpublish and Unstage while the export refuses"}
+{"time":"2026-12-26T07:57:12.741044584Z","level":"INFO","msg":"stopping NFS refuse-all front end","reason":"context canceled"}
+{"time":"2026-12-26T07:57:12.741079801Z","level":"INFO","msg":"starting the daemon on an operator's request","refused_because":"the daemon exited: signal: killed"}
+2026/12/26 07:57:20 INFO removed a workspace of an earlier start volume=UUID-13 workspace=UUID-8 marker=WORKSPACE files=580 bytes=74685404
+2026/12/26 07:57:24 fsservice: start: disk reserve 113997105 bytes, 33715712 are free, 0 are left to grow
+2026/12/26 07:57:24 INFO a workspace of an earlier start stays volume=UUID-13 workspace=UUID-9 reason="it did not stop cleanly: evidence until a later start has stopped cleanly or was killed too, or has no room"
+{"time":"2026-12-26T07:57:24.704081689Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-13","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"killed","guest_vm":""}
+{"time":"2026-12-26T07:57:24.704307594Z","level":"INFO","msg":"the daemon serves the export under supervision","pid":9085}
+{"time":"2026-12-26T07:57:24.720448999Z","level":"INFO","msg":"CSI stage readopted; the export serves","volume":"UUID-13","view":"canary","stage":1,"epoch":1}
+{"time":"2026-12-26T07:59:19.425709005Z","level":"WARN","msg":"NFS refuse-all front end ready: no volume opened, every volume call answers NFS3ERR_IO","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-13"}
+{"time":"2026-12-26T07:59:19.425744306Z","level":"ERROR","msg":"the export is not served: every volume call answers NFS3ERR_IO until an operator repairs the cause and sends SIGHUP","reason":"the daemon exited: signal: killed"}
+{"time":"2026-12-26T07:59:19.429784864Z","level":"INFO","msg":"the host API answers Status, Unpublish and Unstage while the export refuses"}
+{"time":"2026-12-26T07:59:22.862786906Z","level":"INFO","msg":"stopping NFS refuse-all front end","reason":"context canceled"}
+{"time":"2026-12-26T07:59:22.862848191Z","level":"INFO","msg":"starting the daemon on an operator's request","refused_because":"the daemon exited: signal: killed"}
+2026/12/26 07:59:29 fsservice: start: disk reserve 157896753 bytes, 314400256 are free, 156503503 are left to grow
+2026/12/26 07:59:29 INFO a workspace of an earlier start stays volume=UUID-13 workspace=UUID-10 reason="it did not stop cleanly: evidence until a later start has stopped cleanly or was killed too, or has no room"
+{"time":"2026-12-26T07:59:29.684307477Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-13","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"killed","guest_vm":""}
+{"time":"2026-12-26T07:59:29.684446821Z","level":"INFO","msg":"the daemon serves the export under supervision","pid":11795}
+{"time":"2026-12-26T07:59:29.73392239Z","level":"INFO","msg":"CSI stage readopted; the export serves","volume":"UUID-13","view":"canary","stage":1,"epoch":1}
+2026/12/26 07:59:29 INFO removed a workspace of an earlier start volume=UUID-13 workspace=UUID-9 marker=WORKSPACE files=580 bytes=74685404
+{"time":"2026-12-26T07:59:47.539398001Z","level":"INFO","msg":"restarting the daemon"}
+{"time":"2026-12-26T07:59:47.53950197Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-26T07:59:49.173461793Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+2026/12/26 07:59:56 fsservice: start: disk reserve 164835377 bytes, 298207232 are free, 133371855 are left to grow
+{"time":"2026-12-26T07:59:56.478959154Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-13","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"clean","guest_vm":""}
+{"time":"2026-12-26T07:59:56.479129939Z","level":"INFO","msg":"the daemon serves the export under supervision","pid":12857}
+{"time":"2026-12-26T07:59:56.53957165Z","level":"INFO","msg":"CSI stage readopted; the export serves","volume":"UUID-13","view":"canary","stage":1,"epoch":1}
+2026/12/26 07:59:57 INFO removed a workspace of an earlier start volume=UUID-13 workspace=UUID-10 marker=WORKSPACE files=1698 bytes=86217238
+2026/12/26 07:59:57 INFO removed a workspace of an earlier start volume=UUID-13 workspace=UUID-11 marker=STOPPED files=1698 bytes=88502806
+{"time":"2026-12-26T08:00:19.127939723Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+{"time":"2026-12-26T08:00:19.127997773Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+{"time":"2026-12-26T08:00:19.164975666Z","level":"INFO","msg":"export supervisor stopped; no stage is recorded and nothing answers now"}
