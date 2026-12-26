@@ -22,7 +22,9 @@ size and SHA-256 go into DIR/acknowledged.txt, on Rocky's own disk. The lines of
   UNREAD name why          it could not be read, or has another length
   EXTRA name               a name that fill never made
 
-and at last "RESULT OK ..." or "RESULT STOP ...". This side does not compare: the judge does.
+The first lines are "READ run RUN" and "READ clock SECONDS". Every action refuses a machine that is
+no VM guest or does not say so, and all but facts one that has not the wire's address. The last line is
+"RESULT OK ..." or "RESULT STOP ...". This side does not compare: the judge does.
 The mount is hard, as in the NFS6 profile, and is there only during fill and check. If it cannot
 be taken away it stays, the run stops, and a person looks.
 Exit: 0 done, 1 a check failed or STOP, 2 refused.
@@ -34,9 +36,10 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
 ROOT = ''  # the tests' own
-SERVER, PORT = '10.99.0.1', 32049
+SERVER, CLIENT, PORT = '10.99.0.1', '10.99.0.2', 32049
 OPTIONS = ('vers=3,proto=tcp,port=%d,mountport=%d,mountproto=tcp,nolock,hard,timeo=600,retrans=2,'
            'actimeo=1,lookupcache=positive' % (PORT, PORT))
 # In turn, until one gets ENOSPC: then only smaller ones follow. About 240 KiB for each file.
@@ -192,17 +195,55 @@ def with_mount(p, work):
 
 # --- the rest -------------------------------------------------------------------------------------
 
+def said_by(*command):
+    """What a command prints; '' if it is not there or fails."""
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return ''
+    return '' if done.returncode else done.stdout.strip()
+
+
+def guard():
+    kind = said_by('systemd-detect-virt', '--vm')
+    if kind in ('', 'none'):
+        refuse('this machine is no VM guest, or systemd-detect-virt does not say so: %r' % kind)
+
+
+def here():
+    return ' %s/' % CLIENT in said_by('ip', '-o', '-4', 'addr', 'show')
+
+
+def wire():
+    """(whether the way to the server is the wire itself and from the wire's address, what ip says)."""
+    way = said_by('ip', '-o', 'route', 'get', SERVER)
+    return bool(way) and ' via ' not in way and (' src %s ' % CLIENT) in way + ' ', way or 'no answer'
+
+
+def release():
+    try:
+        with open(ROOT + '/etc/os-release') as f:
+            text = f.read(1 << 16)
+    except OSError:
+        return 'unknown'
+    return ' '.join(re.findall(r'^(?:ID|VERSION_ID)="?([\w.]+)"?$', text, re.M))
+
+
 def facts(p):
-    missing = [c for c in ('mount', 'umount', 'mount.nfs', 'timeout', 'tar') if not shutil.which(c)]
+    missing = [c for c in ('mount', 'umount', 'mount.nfs', 'timeout', 'tar', 'ip') if not shutil.which(c)]
     disk = shutil.disk_usage(ROOT + '/var/tmp').free
     with open('/proc/self/mountinfo') as f:
         left = any(' %s:/' % SERVER in line for line in f)
     say('OK kernel', os.uname().release)
+    system, (straight, way) = release(), wire()
     bad = 0
-    for wrong, what in ((missing, 'commands' + ''.join(' no-' + c for c in missing)), (os.path.lexists(p.dir), 'the run name is new'),
+    for wrong, what in ((sorted(system.split()) != ['9.9', 'rocky'], 'release %s, want rocky 9.9' % system),
+                        (missing, 'commands' + ''.join(' no-' + c for c in missing)), (os.path.lexists(p.dir), 'the run name is new'),
+                        (not here(), '%s is here' % CLIENT), (not straight, '%s is on the wire, from %s: %s' % (SERVER, CLIENT, way)),
                         (disk < 1 << 29, '512 MiB are free in /var/tmp'), (left, 'nothing is mounted from %s' % SERVER)):
-        say('BAD' if wrong else 'OK', what)
+        say('BAD, not so:' if wrong else 'OK', what)
         bad = 1 if wrong else bad
+    say('RESULT STOP facts: see BAD' if bad else 'RESULT OK facts')
     return bad
 
 
@@ -260,6 +301,11 @@ def main(argv):
     if action not in ACTIONS and action not in ('facts', 'setup'):
         refuse('action: %r' % action)
     p = Pair(run)
+    guard()
+    if action != 'facts' and not here():
+        refuse("%s is not here: this is not the pair's Rocky VM" % CLIENT)
+    say('READ run', run)
+    say('READ clock', int(time.time()))
     if action == 'facts':
         return facts(p)
     if action != 'setup':

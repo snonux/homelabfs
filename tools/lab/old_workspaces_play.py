@@ -10,7 +10,7 @@ process, dataset, mount or port is real, and root is not needed. T/world.json is
 played machine knows.
 
 Time is played too. Only sleep moves the clock, and always to the next thing that happens, so
-no result depends on how fast this machine is. The commands that the script calls most only print
+no result depends on how fast this machine is. Rocky and the laptop have that same clock. The commands that the script calls most only print
 a file of T/now, which the world writes each time it is saved. PIDs are over 99999, as on machines that are long up.
 
 world["fault"] is what goes wrong; see FAULTS. The states, log lines and nfs-status have the
@@ -23,6 +23,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import uuid
 from pathlib import Path
 
@@ -39,12 +40,16 @@ FAULTS = {
     'no-stage': 'the guest gets no stage',
     'umount': "Rocky's umount fails",
     'never-full': 'the volume never gets full',
+    'serves-under-snapshot': 'the second start under the snapshot serves',
+    'late-look': 'the VM stalls while the daemon of clean-2 starts: the script sees the launch late',
+    'marker-refused': 'the daemon of clean-3 warns that its marker could not be written',
 }
 RESERVE, QUOTA, CAPACITY = 115355231, 268435456, 14 << 20
 VOLUME = 'a60f48c1-eb22-4461-a0b9-b2b9865c29e6'
 WHO = {'listen': '10.99.0.1:32049', 'client': '10.99.0.2', 'volume_id': VOLUME}
 # What the script on Rocky sees instead of a full volume. ENOSPC comes at the volume's CAPACITY.
-ROCKY = '''import errno, os
+ROCKY = '''import errno, os, time
+time.time = lambda: float(open(%r).read()) + %d
 _write, _left = os.write, [%d - sum(e.stat().st_size for e in os.scandir(%r))]
 def _full(fd, data):
     if %r in os.readlink('/proc/self/fd/%%d' %% fd):
@@ -63,10 +68,12 @@ class World:
 
     def save(self):
         (self.t / 'world.json').write_text(json.dumps(self.w))
-        full = any((self.t / 'volume').iterdir())
-        now = {'clock': int(self.w['clock']), 'available': RESERVE + 287137 if full else QUOTA, 'used': 150 << 20, 'quota': QUOTA,
+        full, clock = any((self.t / 'volume').iterdir()), int(self.w['clock'])
+        ticks = 100 * (clock - 1797000000)
+        now = {'clock': clock, 'available': RESERVE + 287137 if full else QUOTA, 'used': 150 << 20, 'quota': QUOTA,
                'usedbysnapshots': (70 << 20) * bool(self.w['snapshot']), 'jid': 7 if self.w['jail'] else '', 'dataset': self.w['dataset'],
-               'kern.vm_guest': self.w['vm_guest'], 'kern.boottime': '{ sec = 1767000000, usec = 5 } Thu Dec 25 09:20:00 2026'}
+               'kern.vm_guest': self.w['vm_guest'], 'kern.boottime': '{ sec = 1767000000, usec = 5 } Thu Dec 25 09:20:00 2026',
+               'hw.ncpu': 2, 'kern.cp_time': '%d 0 %d 0 %d' % (ticks, ticks // 10, ticks // 2)}
         for name, value in now.items():
             (self.t / 'now' / name).write_text('%s\n' % value)
 
@@ -94,59 +101,96 @@ class World:
             f.write(json.dumps({'supervisor': name, **WHO, **more}, separators=(',', ':')) + '\n')
 
     def log(self, line):
+        """A line of the log package."""
+        self.raw(time.strftime('%Y/%m/%d %H:%M:%S ', time.gmtime(self.w['clock'])) + line)
+
+    def raw(self, line):
         with open(self.w['log'], 'a') as f:
             f.write(line + '\n')
 
+    def slog(self, level, message, **more):
+        stamp = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(self.w['clock'])) + '.123456789Z'
+        self.raw(json.dumps({'time': stamp, 'level': level, 'msg': message, **more}, separators=(',', ':')))
+
     def pid(self, args, parent):
         self.w['pids'] += 1
-        self.w['procs'][str(self.w['pids'])] = {'args': args, 'parent': parent}
+        self.w['procs'][str(self.w['pids'])] = {'args': args, 'parent': parent, 'since': self.w['clock']}
         return self.w['pids']
 
     def on_launch(self):
-        """Start n: 1 is begin, 2 to 4 the clean ones, 5 after the kill, 6 clean-4, 7 the snapshot."""
+        """Start n: 1 is begin, 2 to 4 the clean ones, 5 after the kill, 6 clean-4, 7 the snapshot, 8 held, 9 freed."""
         self.w['starts'] += 1
         parent = 1 if self.fault('foreign-pid', 3) else self.w['supervisor']
         self.w['daemon'] = self.pid('/bin/homelabfs nfs-serve --config /lab/config.json --disposable-validation', parent)
-        self.state('starting', pid=self.w['daemon'])
-        name = str(uuid.UUID(int=self.w['starts'] << 64 | 0x4000 << 64 | 0x8000 << 48))
-        ws = self.spaces() / name
-        (ws / 'progress').mkdir(parents=True)
-        (ws / 'STARTING').write_text('x')
-        for f in (self.t / 'volume').iterdir():
-            (ws / f.name).write_text('x')
-        self.w['own'] = name
-        if self.fault('no-start', 3):
+        if not self.fault('late-look', 3):
+            self.state('starting', pid=self.w['daemon'])
+        if self.w['starts'] == 8 and not self.fault('serves-under-snapshot'):
+            self.later(10, 'no_room')
+        elif self.fault('no-start', 3):
             self.later(2, 'refuse', 'the daemon exited: exit status 1')
+        elif self.fault('late-look', 3):
+            self.later(16, 'late')
         elif not self.fault('silent', 3):
             self.later(16 if self.fault('slow-start', 3) else 5, 'serve')
+
+    def on_late(self):
+        self.state('starting', pid=self.w['daemon'])
+        self.later(1, 'serve')
+
+    def on_no_room(self):
+        self.raw('homelabfs: the volume was not opened: a start needs 160000000 bytes free. With remove_old_workspaces 0 workspaces of earlier starts were '
+                 'removed before that, and nothing else, and the start waited 10s for space. It can still come: start again in a minute.')
+        self.on_refuse('the daemon exited: exit status 1')
 
     def on_refuse(self, why):
         self.w['procs'].pop(str(self.w['daemon']), None)
         self.w['serving'] = False
+        self.slog('WARN', 'NFS refuse-all front end ready: no volume opened, every volume call answers NFS3ERR_IO', listen=WHO['listen'])
         self.state('refusing', reason=why)
+        self.slog('ERROR', 'the export is not served: every volume call answers NFS3ERR_IO until an operator repairs the cause and sends SIGHUP', reason=why)
+        self.slog('INFO', 'the host API answers Status, Unpublish and Unstage while the export refuses')
 
     def on_serve(self):
-        ws = self.spaces() / self.w['own']
-        (ws / 'STARTING').rename(ws / 'WORKSPACE')
-        (self.spaces() / 'LAST').write_text(json.dumps({'workspace_id': self.w['own']}, separators=(',', ':')))
+        name = str(uuid.UUID(int=self.w['starts'] << 64 | 0x4000 << 64 | 0x8000 << 48))
+        ws = self.spaces() / name
+        (ws / 'progress').mkdir(parents=True)
+        for f in (self.t / 'volume').iterdir():
+            (ws / f.name).write_text('x')
+        (ws / 'WORKSPACE').write_text('x')
+        self.w['own'] = name
+        if self.w['starts'] == 6:  # no room: the evidence, which may go now, goes before the start
+            for old in sorted(p for p in self.spaces().iterdir() if (p / 'WORKSPACE').exists() and p.name != name):
+                self.went(old, 'WORKSPACE')
+                self.w['removed'] = 1
+        (self.spaces() / 'LAST').write_text(json.dumps({'workspace_id': name}, separators=(',', ':')))
+        self.log('fsservice: start: disk reserve %d bytes, 37040128 are free, 0 are left to grow' % RESERVE)
+        if self.fault('marker-refused', 4):
+            self.log('WARN the workspace goes on without its marker, which the disk refused')
+        self.slog('INFO', 'disposable NFS front end ready under CSI publication', listen=WHO['listen'], volume=VOLUME, read_only=False,
+                  last_stop=self.w['last_stop'] or 'killed', guest_vm='')
         self.w.update(serving=True, looked=False)
+        self.slog('INFO', 'the daemon serves the export under supervision', pid=self.w['daemon'])
         self.state('serving', pid=self.w['daemon'])
+        if self.w['stage']:
+            self.slog('INFO', 'CSI stage readopted; the export serves', volume=VOLUME, stage=1)
         self.later(1, 'look')
+
+    def went(self, ws, marker):
+        self.log('INFO removed a workspace of an earlier start volume=%s workspace=%s marker=%s files=%d bytes=%d' % (VOLUME, ws.name, marker, len(list(ws.iterdir())), 100))
+        shutil.rmtree(ws)
 
     def on_look(self):
         """The rule of old workspaces, as far as this window needs it."""
-        removed = kept = 0
+        removed, kept = self.w['removed'], 0
         for ws in sorted(p for p in self.spaces().iterdir() if p.is_dir() and p.name != self.w['own']):
             stopped = (ws / 'STOPPED').exists()
             if self.fault('keeps-old', 2):
                 kept += 1
             elif stopped or self.w['last_stop'] == 'clean' or self.fault('drops-evidence'):
-                self.log('2026/12/25 22:48:46 INFO removed a workspace of an earlier start volume=%s workspace=%s marker=%s files=%d bytes=%d' % (
-                    VOLUME, ws.name, 'STOPPED' if stopped else 'WORKSPACE', len(list(ws.iterdir())), 100))
-                shutil.rmtree(ws)
+                self.went(ws, 'STOPPED' if stopped else 'WORKSPACE')
                 removed += 1
             else:
-                self.log('2026/12/25 22:48:46 INFO a workspace of an earlier start stays volume=%s workspace=%s reason="it did not stop cleanly: '
+                self.log('INFO a workspace of an earlier start stays volume=%s workspace=%s reason="it did not stop cleanly: '
                          'evidence until a later start has stopped cleanly or was killed too, or has no room"' % (VOLUME, ws.name))
                 kept += 1
         self.w.update(looked=True, removed=removed, kept=kept)
@@ -154,19 +198,22 @@ class World:
     def on_ended(self):
         """A clean end of the daemon."""
         ws = self.spaces() / self.w['own']
+        self.slog('INFO', 'stopping NFS front end', reason='context canceled')
+        self.slog('INFO', 'NFS front end closed', leaked_references=0)
         (ws / 'WORKSPACE').rename(ws / 'STOPPED')
         del self.w['procs'][str(self.w['daemon'])]
-        self.w['last_stop'] = 'clean'
+        self.w.update(last_stop='clean', removed=0)
 
     def on_gone(self):
-        self.log('{"level":"INFO","msg":"export supervisor stopped; no stage is recorded"}')
+        self.slog('INFO', 'export supervisor stopped; no stage is recorded and nothing answers now')
+        (self.dir / 'log/etcd.log').open('a').write('--- PASS: TestGuestVMLab (99.00s)\nPASS\n')
         del self.w['procs'][str(self.w['supervisor'])]
 
     def spaces(self):
         return self.dir / 'root/vol/volume/workspaces'
 
     def killed(self):
-        self.w['last_stop'] = 'killed'
+        self.w.update(last_stop='killed', removed=0)
         self.later(1, 'refuse', 'the daemon exited: signal: killed')
         first = sorted((self.t / 'volume').iterdir())[0]
         if self.fault('lost'):
@@ -180,6 +227,7 @@ class World:
             return 1
         if (role, sig) == ('supervisor', '-HUP'):
             if self.w['serving']:
+                self.slog('INFO', 'restarting the daemon')
                 self.state('ending')
                 self.w['serving'] = False
                 stop = 17 if self.fault('slow-stop', 2) else 2
@@ -187,10 +235,12 @@ class World:
                 self.state('starting')
                 self.later(stop + 0.1, 'launch')
             else:
+                self.slog('INFO', 'stopping NFS refuse-all front end', reason='context canceled')
+                self.slog('INFO', "starting the daemon on an operator's request", refused_because='played')
                 self.later(0.1, 'launch')
         elif (role, sig) == ('supervisor', '-TERM'):
             if self.w['stage']:
-                self.log('{"level":"WARN","msg":"stop refused: a stage is recorded"}')
+                self.slog('ERROR', 'stop refused: a stage is recorded, so a guest may have the export mounted; unstage it first')
             else:
                 self.later(2, 'ended')
                 self.later(3, 'gone')
@@ -215,6 +265,8 @@ def zfs(w, a):
         w.w['dataset'] = a[-1]
     elif a[0] == 'snapshot' and a[1] == ds + '@pair':
         w.w['snapshot'] = a[1]
+    elif a[0] == 'destroy' and a[1] == w.w['snapshot'] != '':
+        w.w['snapshot'] = ''
     else:
         raise SystemExit('zfs %s' % a)
     return 0
@@ -263,13 +315,16 @@ def jexec(w, a):
 
 def ps(w, a):
     p = w.w['procs'].get(a[-1])
-    if p:
+    if p and 'etimes=' in a:
+        age = w.w['clock'] - p['since']
+        print(int(age), '%d:%05.2f' % divmod(0.7 * age, 60), p['args'])
+    elif p:
         print(a[-1], p['parent'], 7, 0, p['args'])
     return int(not p)
 
 
 def sha256(w, a):
-    print(hashlib.sha256(Path(a[1]).read_bytes()).hexdigest())
+    print(hashlib.sha256(Path(a[1]).read_bytes() if a else b'').hexdigest())
     return 0
 
 
@@ -280,9 +335,11 @@ TOOLS = {
 }
 # Those that need no Python: a line of sh, run in T/now.
 LINES = {
-    'date': 'cat clock', 'sysctl': 'cat "$2"', 'jls': '[ -n "$(cat jid)" ] && cat jid', 'uname': '[ "$1" = -s ] && echo FreeBSD || echo 15.1-RELEASE',
+    'date': 'cat clock', 'sysctl': 'cat "$2"', 'jls': '[ -n "$(cat jid)" ] && cat jid', 'uname': '[ "$1" = -s ] && echo FreeBSD || echo 15.1-RELEASE-p2',
     'id': 'echo 0', 'kldstat': 'exit 1', 'ifconfig': 'echo "    inet 10.99.0.1 netmask 0xffffff00"', 'sockstat': 'echo USER COMMAND PID',
-    'mount': ':', 'umount': ':', 'zpool': ':',
+    'mount': ':', 'umount': ':', 'dd': ':',
+    # Three seconds of zpool iostat at the present clock, and then it ends by itself.
+    'zpool': 'c=$(cat clock); for i in 1 2 3; do echo $((c + i)); printf "tank\\t1\\t2\\t3\\t100\\t0\\t9000\\t-\\t900000\\t-\\t800000\\t-\\t1\\t-\\t1\\t-\\t-\\t-\\n"; done',
 }
 # What stands before zfs's Python: "zfs get -Hp -o value PROPERTY DATASET".
 ZFS_GET = 'if [ "$1" = get ]; then case $6 in tank) echo 50000000000 ;; "$(cat dataset)") exec cat "$5" ;; *) exit 1 ;; esac; exit; fi'
@@ -299,6 +356,12 @@ def hfs_lab(w, _):
     w.w['stage'] = role == 'stage'
     print('LAB ' + json.dumps({'role': role}))
     return 0
+
+
+ROCKY_LINES = {
+    'systemd-detect-virt': 'cat virt',
+    'ip': 'case "$*" in *route*) cat route ;; *) cat address ;; esac',
+}
 
 
 def nfs_mount(w, a):
@@ -338,7 +401,7 @@ def prefix(t, who, command):
         text = text.replace(b"\nROOT = ''", b'\nROOT = %a' % (t + '/rocky')).replace(b"'/proc/self/mountinfo'", b'%a' % (t + '/rocky/mountinfo'))
         if World(t).fault('never-full'):
             text = text.replace(b'\nMOST = 4000', b'\nMOST = 70')
-        text = (ROCKY % (room, volume, volume)).encode() + text
+        text = (ROCKY % (t + '/now/clock', World(t).w['rocky_ahead'], room, volume, volume)).encode() + text
     return subprocess.run(['/bin/sh', '-c', command], input=text, env=env, check=False).returncode
 
 
@@ -350,7 +413,19 @@ def make(t, python):
         program(t / 'fbin' / name, 'cd %s/now || exit 99' % t, first, rest)
     for name in ('mount', 'umount', 'mount.nfs'):
         program(t / 'rbin' / name, '%s rocky-tool %s "$@"' % (python, name))
+    for name, line in ROCKY_LINES.items():
+        program(t / 'rbin' / name, 'cd %s/rocky || exit 99' % t, line)
     program(t / 'bin/hfs-lab.linux', '%s rocky-tool hfs-lab "$@"' % python)
+
+
+# The laptop's driver with the played clock: python3 -c LAPTOP T DRIVER ARGS...
+LAPTOP = '''import runpy, sys, time
+from pathlib import Path
+clock, tool = sys.argv[1] + '/now/clock', sys.argv[2]
+time.time = lambda: float(open(clock).read())
+sys.argv, sys.path[0] = sys.argv[2:], str(Path(tool).parent)
+runpy.run_path(tool, run_name='__main__')
+'''
 
 
 def program(path, *lines):

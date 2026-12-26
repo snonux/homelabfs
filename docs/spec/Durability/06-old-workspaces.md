@@ -221,10 +221,26 @@ workspace without `progress` for a whole one, and that misleads in two ways:
 
 A build from before the key refuses a configuration that has it: take the key out before going back.
 
+## Before you set the key
+
+- **Snapshots.** A snapshot keeps the space of what was removed. On a full dataset the second start after any snapshot is refused,
+  and the export answers errors, until the snapshot goes or the quota grows. After a kill **and** a snapshot already the first start is
+  refused, and it may take the evidence for nothing. So: no snapshot job over the dataset, or room for one more workspace for each start
+  while a snapshot is kept.
+- **Time.** A start grows with the journal, and overwritten data stays in the journal, since the key excludes `trim`. The key adds a wait of
+  up to 10 s. Set `nfs_ready_timeout_ms` to at least twice a start that was measured with the longest journal, and 10 s more: after that time
+  the supervisor ends the daemon, and the export answers errors.
+- **Evidence.** After a kill copy the workspace out before the next clean restart, [with its empty directories](#after-a-kill-a-panic-or-a-hang).
+- **Watch** `old_workspaces_removed` and `old_workspaces_kept` in `nfs-status`. After an ERROR "the journal has lost its end" restart nothing
+  before that workspace is copied.
+
 ## Not done
 
-- **Before the key is on by default**: one lab window (review of fl5, D6). Its [run sheet](../../lab/Old-workspaces-pair.md) is for a local
-  pair of VMs with ZFS. It has not run yet, and the key stays off by default.
+- **The key stays off by default.** The window that D6 of fl5's review asked for has passed: run r2 of the
+  [run sheet](../../lab/Old-workspaces-pair.md) on a local pair of VMs with ZFS, for a journal of 75 MB. It also shows the second start under
+  a snapshot, which is refused; it does not show a removal at the dataset's own quota. Before the key is on by default: two kills in a row on
+  a full volume, and the time on f3's disk, on a pool that others use and under a snapshot job
+  ([review](../../reviews/20261226-fl5-pair.md), E5 and E6).
 - [The gap of question 6](#the-gap-of-question-6). The evidence of a kill stays through the next daemon's life for that too.
 - On a file system that reorders writes a power cut can leave an index that does not read. Such a
   workspace stays until a person removes it. ZFS keeps the order.

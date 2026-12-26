@@ -18,6 +18,7 @@ import tempfile
 import unittest
 
 import old_workspaces_judge as verdict
+import old_workspaces_log as logs
 import old_workspaces_play as play
 
 HERE = Path(__file__).resolve().parent
@@ -32,9 +33,11 @@ class Pair:
     def __init__(self, test, fault='', **world):
         self.t = Path(tempfile.mkdtemp(prefix='hfs-pair-')).resolve()
         test.addClassCleanup(shutil.rmtree, self.t, ignore_errors=True)
-        for d in ('now', 'fbin', 'rbin', 'lbin', 'bin', 'volume', 'freebsd/var/tmp', 'rocky/var/tmp'):
+        for d in ('now', 'fbin', 'rbin', 'lbin', 'bin', 'volume', 'freebsd/var/tmp', 'rocky/var/tmp', 'rocky/etc'):
             (self.t / d).mkdir(parents=True)
-        (self.t / 'rocky/mountinfo').write_text('')
+        for name, text in (('mountinfo', ''), ('etc/os-release', 'NAME="Rocky Linux"\nVERSION_ID="9.9"\nID="rocky"\n'), ('virt', 'kvm\n'),
+                           ('address', '2: eth1    inet 10.99.0.2/24 brd 10.99.0.255 scope global eth1\n'), ('route', '10.99.0.1 dev eth1 src 10.99.0.2 uid 0\n')):
+            (self.t / 'rocky' / name).write_text(text)
         # As a module and with its bytecode kept, since a run calls it some hundred times.
         play.make(self.t, "exec %s -E -S -X pycache_prefix=%s/pyc -c 'import sys; sys.path.insert(0, \"%s\"); import old_workspaces_play as p; sys.exit(p.main(sys.argv[1:]))' %s" % (
             sys.executable, self.t, HERE, self.t))
@@ -46,7 +49,7 @@ class Pair:
         (self.t / 'world.json').write_text(json.dumps({
             'clock': 1798000000.0, 'events': [], 'procs': {}, 'pids': 4100000, 'starts': 0, 'jail': False, 'dataset': '', 'snapshot': '',
             'stage': False, 'serving': False, 'looked': False, 'last_stop': '', 'supervisor': 0, 'daemon': 0, 'own': '', 'removed': 0, 'kept': 0,
-            'vm_guest': 'generic', 'sha': self.sha, 'fault': fault, **world}))
+            'vm_guest': 'generic', 'rocky_ahead': 0, 'sha': self.sha, 'fault': fault, **world}))
         play.World(self.t).save()  # and with it what T/now says
         self.evidence = self.t / 'evidence'
 
@@ -57,7 +60,7 @@ class Pair:
         return '%s -I -B %s %s %s' % (sys.executable, PLAY, self.t, who)
 
     def drive(self, *more):
-        done = subprocess.run([sys.executable, '-B', str(DRIVE), '--run', RUN, '--bin', str(self.t / 'bin'), '--pool', 'tank', '--freebsd', self.prefix('freebsd'),
+        done = subprocess.run([sys.executable, '-B', '-c', play.LAPTOP, str(self.t), str(DRIVE), '--run', RUN, '--bin', str(self.t / 'bin'), '--pool', 'tank', '--freebsd', self.prefix('freebsd'),
                                '--rocky', self.prefix('rocky'), '--evidence', str(self.evidence), *more],
                               env={**os.environ, 'PATH': '%s:%s' % (self.t / 'lbin', os.environ['PATH'])}, capture_output=True, text=True, check=False)
         self.said = done.stdout + done.stderr
@@ -76,10 +79,10 @@ class Passes(unittest.TestCase):
         self.assertEqual(self.status, 0, self.pair.said)
         self.assertIn('RESULT PASS %s, a local pair, not f3' % RUN, self.pair.said)
         readme = (self.pair.evidence / 'README.md').read_text()
-        for text in ('Local pair, not f3', "f3's disk speed", 'stays off by default', COMMIT, '`clean-4`', '`snapshot`'):
+        for text in ('Local pair, not f3', "f3's disk speed", 'stays off by default', COMMIT, '`clean-4`', '`snapshot`', '`freed`', 'PASS.', 'quota', 'SHA-256 of 256 MiB'):
             self.assertIn(text, readme)
         w = self.pair.world()
-        self.assertEqual((w['procs'], w['jail'], w['stage'], w['snapshot']), ({}, False, False, 'tank/hfs-%s@pair' % RUN))
+        self.assertEqual((w['procs'], w['jail'], w['stage'], w['snapshot']), ({}, False, False, ''))
 
     def test_no_key_in_the_evidence(self):
         self.assertTrue((self.pair.t / 'rocky/var/tmp' / ('hfs-' + RUN) / 'guest/guest.json').is_file())
@@ -101,7 +104,7 @@ class Passes(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     def test_a_missing_file_is_a_fail(self):
-        for name in [s + '.txt' for s in verdict.STEPS] + ['rocky-check-%s.txt' % s for s in verdict.CHECKS] + ['plan.txt', 'config.json', 'turns.txt', 'rocky-fill.txt']:
+        for name in [s + '.txt' for s in verdict.STEPS] + ['rocky-check-%s.txt' % s for s in verdict.CHECKS] + list(set(OTHERS) | set(verdict.turn_files())):
             with self.subTest(name=name):
                 to = self.copy()
                 (to / name).unlink()
@@ -110,7 +113,7 @@ class Passes(unittest.TestCase):
                 self.assertTrue(verdict.judge(to)[0])
 
     def test_each_rule_sees_its_fault(self):
-        for name, pattern, new, wrong in MUTATIONS:
+        for name, pattern, new, wrong in MUTATIONS + LATER:
             with self.subTest(file=name, wrong=wrong):
                 to = self.copy()
                 text = (to / name).read_text()
@@ -123,7 +126,7 @@ class Passes(unittest.TestCase):
     def test_every_reading_is_needed(self):
         """Without any one of the readings that a rule or the table asks for there is no PASS."""
         for step in verdict.STARTS:
-            for key in ('boot', 'asked', 'launched', 'served', 'supervisor', 'pid', 'free_served', 'free_settled', 'held_by_snapshots_settled'):
+            for key in ('run', 'dataset', 'step_began', 'step_ended', 'daemon_served', 'boot', 'asked', 'launched', 'served', 'supervisor', 'pid', 'free_served', 'free_settled', 'held_by_snapshots_settled'):
                 with self.subTest(step=step, key=key):
                     to = self.copy()
                     path = to / (step + '.txt')
@@ -131,10 +134,11 @@ class Passes(unittest.TestCase):
                     self.assertTrue(verdict.judge(to)[0])
 
 
+OTHERS = ['plan.txt', 'config.json', 'turns.txt', 'state.log', 'supervise.log', 'etcd.log']
 # (file, what in it, what instead, what the judge says)
 MUTATIONS = (
     ('turns.txt', r'^12 .*\n', '', 'order of the sheet'),
-    ('turns.txt', r' 0$', ' 1', 'order of the sheet'),
+    ('turns.txt', r' 0 (\d+ \d+)$', r' 1 \1', 'order of the sheet'),
     ('clean-2.txt', r'^RESULT OK clean-2$', 'RESULT STOP clean-2: x', 'clean-2 did not end'),
     ('config.json', r'"remove_old_workspaces": true', '"remove_old_workspaces": false', 'configuration'),
     ('config.json', r'\{', '{"trim": true,', 'configuration'),
@@ -150,17 +154,18 @@ MUTATIONS = (
     ('clean-1.txt', r'"supervisor":"ending"', '"supervisor":"refusing"', 'not a clean restart'),
     ('kill.txt', r'signal: killed', 'signal: terminated', 'SIGKILL'),
     ('kill.txt', r'^READ signal_daemon KILL\n', '', 'SIGKILL'),
-    ('end.txt', r'export supervisor stopped', 'x', 'did not stop cleanly'),
+    ('end.txt', r'export supervisor stopped', 'x', 'not in supervise.log'),
+    ('end.txt', r'^READ signal_supervisor TERM', 'READ signal_supervisor KILL', 'no SIGTERM'),
     ('rocky-fill.txt', r'^REFUSED \S+ 4096 ENOSPC\n', '', '4 KiB'),
     ('full.txt', r'^READ free_settled \d+', 'READ free_settled 200000000', 'has room'),
     ('full.txt', r'"used_bytes":\d+', '"used_bytes":134217728', 'budget'),
     ('rocky-check-clean-4.txt', r'^FILE .*\n', '', '1 ACKNOWLEDGED FILES'),
-    ('rocky-check-full.txt', r'[0-9a-f]{8}$', '00000000', '1 ACKNOWLEDGED FILES'),
+    ('rocky-check-full.txt', r'^(FILE .*)[0-9a-f]{8}$', r'\g<1>00000000', '1 ACKNOWLEDGED FILES'),
     ('rocky-check-kill.txt', r'\A', 'UNREAD f00001-1 EIO\n', 'not read'),
     ('rocky-check-kill.txt', r'\A', "EXTRA 'x'\n", 'do not belong'),
     ('clean-2.txt', r'^LOG .*INFO removed .*\n', '', 'the log names'),
     ('clean-2.txt', r'"old_workspaces_removed":1', '"old_workspaces_removed":0', 'nfs-status does not say'),
-    ('clean-2.txt', r'^AFTER', 'AFTER x marker STOPPED progress yes files 1 bytes 1\nAFTER', '2 workspaces AFTER'),
+    ('clean-2.txt', r'^AFTER', 'AFTER x marker STOPPED progress yes files 1 bytes 1\nAFTER', '2 new workspaces AFTER'),
     ('clean-2.txt', r'^(AFTER \S+ marker) WORKSPACE', r'\1 STARTING', 'marker or LAST'),
     ('clean-2.txt', r'^READ last_AFTER .*', 'READ last_AFTER x', 'marker or LAST'),
     ('clean-4.txt', r'^BEFORE .*\n', '', 'other workspaces before'),
@@ -171,6 +176,29 @@ MUTATIONS = (
     ('snapshot.txt', r'^READ snapshots .*', 'READ snapshots ', 'not there'),
     ('snapshot.txt', r'^READ held_by_snapshots_settled \d+', 'READ held_by_snapshots_settled 0', 'holds no space'),
     ('clean-3.txt', r'^READ held_by_snapshots_settled 0', 'READ held_by_snapshots_settled 5', 'already'),
+)
+# The same, for what the review of 2026-12-26 added: the snapshot's two last starts, the load, the clocks and the logs.
+LATER = (
+    ('held.txt', r'^READ outcome refusing', 'READ outcome serving', 'not refused for want of space'),
+    ('held.txt', r'^LOG homelabfs: .*\n', '', 'not refused for want of space'),
+    ('held.txt', r'^AFTER .*\n', '', 'did not leave the last workspace'),
+    ('held.txt', r'^READ snapshots .*', 'READ snapshots', 'not there'),
+    ('freed.txt', r'^READ held_by_snapshots_destroyed 0', 'READ held_by_snapshots_destroyed 7', 'still there'),
+    ('freed.txt', r'^READ snapshots', 'READ snapshots tank/x@pair', 'still there'),
+    ('freed.txt', r'^READ old_pid none', 'READ old_pid 7', 'a daemon was there'),
+    ('clean-4.txt', r'^(LOG .*INFO removed .*marker=WORKSPACE.*\n)((?:.*\n)*?)(LOG .*the daemon serves the export.*\n)', r'\2\3\1', 'did not go before the start'),
+    ('clean-2.txt', r'^READ daemon_served (pid \d+) age \d+', r'READ daemon_served \1 age 17', 'older than the signal'),
+    ('clean-2.txt', r'^LOG (\{"time":"[^"]*T\d\d:)\d\d(:.*restarting the daemon)', r'LOG \g<1>00\2', 'more than the script saw'),
+    ('clean-2.txt', r'^DISK .*\n(DISK .*\n)*', '', 'no readings of CPU or disk'),
+    ('clean-2.txt', r'^CPU .*\n((?:.*\n)*?CPU .*\n)*', '', 'no readings of CPU or disk|do(es)? not answer'),
+    ('begin.txt', r'^READ cpu_of_.*\n', '', 'what the CPU can do'),
+    ('rocky-facts.txt', r'^READ clock \d+', 'READ clock 1798007200', 'apart'),
+    ('rocky-facts.txt', r'rocky 9.9,|9.9 rocky,', 'rocky 9.8,', 'another system'),
+    ('rocky-check-kill.txt', r'^READ clock \d+', 'READ clock 1798090000', 'not those of its turn'),
+    ('etcd.log', r'^LAB', '{"level":"panic","msg":"x"}\nLAB', 'nobody expected'),
+    ('state.log', r'\A(.*\n)', r'\1\1', 'between the steps'),
+    ('supervise.log', r'(.*readopted.*\n)', r'\1{"time":"x","level":"ERROR","msg":"the daemon hangs"}\n', 'not in supervise.log|nobody expected'),
+    ('supervise.log', r'\Z', 'goroutine 1 [running]:\n' * 9, '4 more lines'),
 )
 
 
@@ -187,17 +215,19 @@ class Faults(unittest.TestCase):
             with self.subTest(fault=fault):
                 self.assertEqual(status, 1, pair.said)
                 self.assertIn(text, pair.said)
-                self.assertFalse((pair.evidence / 'README.md').exists())
+                readme = pair.evidence / 'README.md'
+                self.assertEqual(readme.exists() and 'FAIL.' in readme.read_text(), not last, 'a README only with a verdict')
                 self.assertTrue(pair.world()['dataset'], 'a failed run keeps what it made')
                 self.assertIn('RESULT %s %s' % ('STOP' if last else 'FAIL', RUN), pair.said)
                 if last:
-                    self.assertEqual((pair.evidence / 'turns.txt').read_text().splitlines()[-1].split()[1:], last.split() + ['1'])
+                    self.assertEqual((pair.evidence / 'turns.txt').read_text().splitlines()[-1].split()[1:4], last.split() + ['1'])
                     self.assertIn('Nothing was removed', pair.said)
                     self.assertTrue(pair.world()['procs'], 'the processes stay')
                     self.assertTrue((pair.evidence / 'supervise.log').is_file(), 'the logs of a stopped run')
 
     def test_judged(self):
-        self.ends(('slow-start', None, 'clean-2: the start took up to'), ('slow-stop', None, 'clean-2: the stop took up to'),
+        self.ends(('late-look', None, 'clean-2: the start took up to 18'), ('serves-under-snapshot', None, 'held: the second start under a snapshot was not refused'),
+                  ('marker-refused', None, 'WARN the workspace goes on without its marker'), ('slow-start', None, 'READS clean-2: 17 s'), ('slow-stop', None, 'clean-2: the stop took up to'),
                   ('changed', None, 'kill: 1 ACKNOWLEDGED FILES ARE LOST OR CHANGED'), ('keeps-old', None, 'clean-1: 2 workspaces AFTER'),
                   ('drops-evidence', None, 'the killed workspace is not there'))
 
@@ -227,10 +257,29 @@ class Refusals(unittest.TestCase):
         self.assertEqual((pair.evidence.exists(), pair.world()['dataset'], list((pair.t / 'freebsd/var/tmp').iterdir())), (False, '', []))
 
     def test_no_vm_guest(self):
-        pair = Pair(type(self), vm_guest='none')
-        self.assertEqual(pair.drive(), 1, pair.said)
-        self.assertIn('never runs on a lab host', pair.said)
-        self.assertEqual((pair.world()['dataset'], list((pair.t / 'freebsd/var/tmp').iterdir())), ('', []))
+        self.refused(Pair(type(self), vm_guest='none'), 'never runs on a lab host')
+        self.refused(Pair(type(self), vm_guest=''), 'has no answer')
+        for name, text in (('virt', 'none\n'), ('virt', '')):
+            pair = Pair(type(self))
+            (pair.t / 'rocky' / name).write_text(text)
+            self.refused(pair, 'no VM guest')
+
+    def refused(self, pair, text):
+        self.assertEqual(pair.drive(), 2, pair.said)
+        self.assertIn(text, pair.said)
+        self.assertEqual((pair.evidence.exists(), pair.world()['dataset'], list((pair.t / 'freebsd/var/tmp').iterdir()), list((pair.t / 'rocky/var/tmp').iterdir())),
+                         (False, '', [], []))
+
+    def test_a_bad_fact_leaves_the_name_free(self):
+        for name, text, said in (('address', '2: eth0    inet 192.0.2.7/24 scope global eth0\n', 'BAD, not so: 10.99.0.2 is here'),
+                                 ('route', '10.99.0.1 via 192.0.2.1 dev eth0 src 192.0.2.7 uid 0\n', 'BAD, not so: 10.99.0.1 is on the wire'),
+                                 ('etc/os-release', 'ID="rocky"\nVERSION_ID="9.8"\n', 'BAD, not so: release')):
+            with self.subTest(name):
+                pair = Pair(type(self))
+                (pair.t / 'rocky' / name).write_text(text)
+                self.refused(pair, said)
+        self.refused(Pair(type(self), rocky_ahead=-7200), 'BAD the clocks of the two VMs are 7200 s apart, at most 60')
+        self.assertEqual(Pair(type(self), rocky_ahead=40).drive('--facts'), 0)
 
     def test_facts_change_nothing(self):
         pair = Pair(type(self))
@@ -244,7 +293,7 @@ class Refusals(unittest.TestCase):
         self.assertEqual(pair.drive(), 1)
         self.assertEqual((pair.drive(), 'never used twice' in pair.said), (2, True), pair.said)
         pair.evidence = pair.t / 'other'
-        self.assertEqual(pair.drive(), 1)
+        self.assertEqual(pair.drive(), 2)
         self.assertIn('BAD', pair.said)
         self.assertEqual(pair.world()['starts'], 1)
 
@@ -270,7 +319,7 @@ class Static(unittest.TestCase):
         for i, line in enumerate(lines):
             if re.match(r'^[a-z_]+\(\) \{$', line):
                 self.assertLess(lines.index('}', i) - i, 50, line)
-        for path in (DRIVE, ROCKY, JUDGE, PLAY, Path(__file__)):
+        for path in (DRIVE, ROCKY, JUDGE, PLAY, Path(logs.__file__), Path(__file__)):
             starts = [i for i, line in enumerate(path.read_text().splitlines()) if re.match(r'\s*(def|class) |[A-Z]', line)]
             for a, b in zip(starts, starts[1:]):
                 self.assertLess(b - a, 50, '%s line %d' % (path.name, a + 1))
