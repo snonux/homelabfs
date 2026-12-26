@@ -3,6 +3,7 @@ package normalnode
 import (
 	"context"
 	"slices"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -28,6 +29,8 @@ type syncRoute struct {
 	header  record.ControlHeader
 	request record.BarrierRequest
 	issued  bool
+	since   time.Time
+	late    bool
 	frame   []byte
 	durable *record.Durable
 }
@@ -63,7 +66,29 @@ func (s *syncRoute) BarrierDone(ctx context.Context, to record.Launch, d sequenc
 	if err := s.send(ctx, to, reply); err != nil {
 		return err
 	}
+	s.clear()
+	return nil
+}
+
+func (s *syncRoute) clear() {
 	*s = syncRoute{Network: s.Network, link: s.link, count: s.count}
+}
+
+// A queued sync may be cancelled when its origin leaves. Once dispatched,
+// never take back its cut, even after losing its session. Bound how long
+// other callers have to wait behind it, as for a granted write.
+func (c *closure) checkSyncHolder(ctx context.Context, now time.Time, limit time.Duration) error {
+	s := c.syncRoute
+	if s == nil || !s.request.Operation.Valid() {
+		return nil
+	}
+	if s.since.IsZero() {
+		s.since = now
+	}
+	if now.Sub(s.since) >= limit {
+		s.late = true
+		return c.machine.DenyQueued(ctx, fsapi.Unavailable)
+	}
 	return nil
 }
 
@@ -76,7 +101,7 @@ func (r *Replication) submitBarrier(ctx context.Context, h record.ControlHeader,
 		return fsapi.Unsupported
 	}
 	wait := r.FirstWriteWait() != nil
-	return c.sequence(ctx, func(ctx context.Context) error {
+	err = c.sequence(ctx, func(ctx context.Context) error {
 		s := c.syncRoute
 		if wait || s.request.Operation.Valid() || s.count >= maxClientBarriers {
 			return s.link.Control(ctx, h.Sender, record.NormalControl{Header: reversed(h), Payload: record.BarrierDone{Operation: q.Operation, Code: uint16(fsapi.Busy)}})
@@ -90,6 +115,10 @@ func (r *Replication) submitBarrier(ctx context.Context, h record.ControlHeader,
 		_, err := c.pump(ctx, q.Operation)
 		return err
 	})
+	if _, gone := r.sessionHeader(h.Session); gone != nil {
+		c.withdraw(h.Session)
+	}
+	return err
 }
 
 func (r *Replication) answerBarrier(ctx context.Context, msg record.NormalControl) error {
