@@ -6,11 +6,13 @@
 > **Sections:** where, and what it does not show; what runs; the order; PASS; before the run; the run;
 > after it; if it stops; what only the run can show. This summary is not normative; the text below decides.
 
-**Run r2 of 2026-12-26 passed** ([its evidence](results/20261226-old-workspaces-pair-r2/README.md)): each start served 8 to 9 s after the signal,
-with a journal of 75 MB on a quiet laptop. It says nothing of a longer journal or a slower disk. r1 of the same day had other work beside it, and
-its times count for nothing. [The review](../reviews/20261226-fl5-pair.md) takes r2 for D6's window and says what is due before the key is set.
-**Since then two kills in a row are in it too** (task 7m5, condition E5 of that review): `first-kill` and `second-kill`; and a kill while Rocky writes, `room` to `clean-5`. They have not run on the
-pair yet, and [what a red of them means](#two-kills-in-a-row-said-before-the-run) is said now. r1 and r2 do not have them, and the judge says so of both.
+**Run r4 of 2026-12-26 is the one that counts: it passed** ([its evidence](results/20261226-old-workspaces-pair-r4/README.md), [its review](../reviews/20261226-fl5-pair-r4.md)). Each
+start with data served within 4 to 5 s of the signal, `second-kill` within 11 s, with a journal of 75 MB on a quiet laptop. It says nothing of a longer
+journal or a slower disk, and no longer counts when the start or the removal changes again. It has all steps: two kills in a row, `first-kill` and `second-kill` (task 7m5, condition
+E5 of [r2's review](../reviews/20261226-fl5-pair.md)), and a kill while Rocky writes, `room` to `clean-5`.
+**What r4 did not play**, because a good run cannot: a start that is refused after two kills, with `LAST` after it (G3, G4), and a start over 15 s (`MIXED`, E4).
+Of the write that failed at the kill it has a new file only, not a write over an older block (G2).
+r3 of the same day, before the last change of the start, passed too. r1 and r2 do not have the new steps, and the judge says so of both; r1's times count for nothing.
 It is a **local pair, not f3**: no lab host is contacted, and the scripts refuse a machine that is no VM guest.
 
 ## Where, and what it does not show

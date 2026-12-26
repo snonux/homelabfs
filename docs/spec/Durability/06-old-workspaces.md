@@ -339,11 +339,12 @@ that host**, with the rule [above](#before-you-set-the-key): twice that, and 10 
 
 ## Not done
 
-- **The key stays off by default.** The window that D6 of fl5's review asked for has passed: run r2 of the
+- **The key stays off by default.** The window that D6 of fl5's review asked for has passed: run r4 of the
   [run sheet](../../lab/Old-workspaces-pair.md) on a local pair of VMs with ZFS, for a journal of 75 MB. It also shows the second start under
-  a snapshot, which is refused; it does not show a removal at the dataset's own quota. Before the key is on by default: two kills in a row on
-  a full volume, and the time on f3's disk, on a pool that others use and under a snapshot job
-  ([review](../../reviews/20261226-fl5-pair.md), E5 and E6). The sheet has the two kills now, and a kill while a client writes; neither has run on the pair.
+  a snapshot, which is refused; it does not show a removal at the dataset's own quota. Two kills in a row on a full
+  volume and a kill while a client writes have passed in it as well; a start that is refused after two kills did not come up
+  ([review](../../reviews/20261226-fl5-pair-r4.md)). Before the key is on by default: the time on f3's disk, on a pool that others use and under a snapshot job
+  ([review](../../reviews/20261226-fl5-pair.md), E6), and real power cuts on ZFS at a start, a stop and a removal (task 6m5, D2).
 - [The gap of question 6](#the-gap-of-question-6). The evidence of a kill stays through the next daemon's life for that too.
 - On a file system that reorders writes a power cut can leave an index that does not read. Such a
   workspace stays until a person removes it. ZFS keeps the order.
