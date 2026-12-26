@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/selection"
 )
@@ -12,6 +13,36 @@ type sealedEnds map[record.OriginStream]selection.End
 
 func (e sealedEnds) contains(ref record.NormalRef) bool {
 	return ref.Sequence != 0 && e[ref.Stream].Frames[ref.Sequence] == ref
+}
+
+// Each artifact the current store writes holds one sealed instance. Check
+// even frames outside the slot mappings against the original sealed journal.
+// Neither the archive nor a matching seal substitutes for a missing journal.
+func (e sealedEnds) checkArchives(list []record.ArchiveRef, data map[record.ArtifactRef][]byte) error {
+	if data == nil {
+		return nil
+	}
+	if len(data) != len(list) {
+		return fmt.Errorf("%w: checkpoint archive count differs", ErrContradiction)
+	}
+	seen := make(map[record.ArtifactRef]bool, len(list))
+	for _, a := range list {
+		raw, ok := data[a.Artifact]
+		if !ok || seen[a.Artifact] || closurestore.Reference(raw) != a.Artifact {
+			return fmt.Errorf("%w: checkpoint archive bytes for %q", ErrContradiction, a.Artifact.Name)
+		}
+		seen[a.Artifact] = true
+		in, refs, err := closurestore.DecodeArchive(a.Stream, raw)
+		if err != nil || uint64(in.Index) != a.FirstIndex || a.FirstIndex != a.LastIndex || in.First != a.First || in.Last != a.Last {
+			return fmt.Errorf("%w: checkpoint archive instance for %q", ErrContradiction, a.Artifact.Name)
+		}
+		for _, ref := range refs {
+			if !e.contains(ref) {
+				return fmt.Errorf("%w: checkpoint archive %q differs from journal at %d", ErrContradiction, a.Artifact.Name, ref.Sequence)
+			}
+		}
+	}
+	return nil
 }
 
 // Only the origin's own sealed journal counts here. An unsealed equivalent

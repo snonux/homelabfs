@@ -432,6 +432,8 @@ func Recover(in RecoverInput) (*Recovered, error) {
 		if err := proveCheckpoint(*in.Checkpoint); err != nil {
 			return nil, err
 		}
+	} else if in.Archives != nil {
+		return nil, fmt.Errorf("%w: archives without a mixed checkpoint", ErrContradiction)
 	}
 	chains, copies, err := readLineages(in)
 	if err != nil {
@@ -451,7 +453,7 @@ func Recover(in RecoverInput) (*Recovered, error) {
 			return nil, err
 		}
 		if i == 0 && in.Checkpoint != nil {
-			if err := r.checkFirstCheckpoint(*in.Checkpoint, c); err != nil {
+			if err := r.checkFirstCheckpoint(*in.Checkpoint, c, in.Archives); err != nil {
 				return nil, err
 			}
 		}

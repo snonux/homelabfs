@@ -215,7 +215,13 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      from the first baseline. The checkpoint must cover the first authority
      through its last selection with a sealed ledger and the final result.
      At that cut archive ranges must lie within the listed source cuts and
-     pins must name listed streams. This proves no archive bytes or release.
+     pins must name listed streams. With `Archives` nil, only this metadata
+     is checked. A non-nil map needs a checkpoint and exactly its listed
+     archives. Each must match its artifact reference and decode as one
+     sealed instance of the named stream, index and range. Every archived
+     frame must match its position in the sealed journal. This checks only
+     the bytes supplied. It proves neither durable storage nor full coverage
+     of the cut and permits no release.
      Recovery also checks the sources, slot mappings, selections,
      volume cuts, open decisions and mixed facts. The result must name the
      exact last certificate. Recovery can check one set of images and payloads
