@@ -1,9 +1,11 @@
 package book
 
 import (
+	"errors"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/snapshot/barrier"
 )
 
 func openHistory(t *testing.T, n *node) {
@@ -56,14 +58,87 @@ func TestPinHistoryOutlastsPartnerRepair(t *testing.T) {
 		if len(n.book.lacks) != 0 {
 			t.Fatal("still missing the known record")
 		}
+		if !errors.Is(n.book.LocalPinHistoryError(), ErrPinDoubt) {
+			t.Error("pair repair cleared the pin warning")
+		}
 		var marks int
 		for _, e := range n.book.log.Entries() {
-			if e.Kind == uint16(itemPair+1) {
+			if e.Kind == uint16(itemPinDoubt) {
 				marks++
 			}
 		}
 		if marks != 1 {
 			t.Errorf("node %d after repair and reopen: %d warnings about possibly forgotten sets, want one", n.n, marks)
 		}
+	}
+}
+
+func TestPinHistoryOnlyOnInitialScan(t *testing.T) {
+	n := newNode(t, 3)
+	ctx := t.Context()
+	if !errors.Is(n.book.LocalPinHistoryError(), ErrPinDoubt) || n.book.ScanWithPinHistory(ctx, n.sim, n.stream.Journal) == nil {
+		t.Fatal("upgraded an ordinary scan without observing its repairs")
+	}
+	closeHistory(t, n)
+	openHistory(t, n)
+	if err := n.book.LocalPinHistoryError(); err != nil || len(n.book.log.Entries()) != 0 {
+		t.Fatalf("new book: %v", err)
+	}
+	for _, body := range [][]byte{nil, make([]byte, 9), {0, 0, 0, 0, 0, 0, 0, 1}} {
+		if n.book.replay(barrier.Entry{Kind: uint16(itemPinDoubt), Body: body}) == nil {
+			t.Fatal("accepted malformed warning", body)
+		}
+	}
+	ask := record.SnapshotAsk{Op: record.SnapshotStore, Item: itemPinDoubt, Body: make([]byte, 8)}
+	if _, err := n.book.Answer(ctx, ask, nil); err == nil || len(n.book.log.Entries()) != 0 || n.book.LocalPinHistoryError() != nil {
+		t.Fatal("accepted an external warning as a book entry", err)
+	}
+}
+
+func TestPinHistoryBeforeRecoveringOwnJournal(t *testing.T) {
+	a, b := newNode(t, 1), newNode(t, 2)
+	r, _ := join(t, a, b)
+	ref := write(t, r, requested())
+	settle(t, r)
+	closeHistory(t, a)
+	harmBook(t, a, "gone", nil)
+	openHistory(t, a)
+	log := a.book.log.Entries()
+	if len(log) != 2 || log[0].Kind != uint16(itemPinDoubt) || log[1].Kind != uint16(record.SnapshotItemRecord) {
+		t.Fatalf("expected a warning followed by the recovered record, found %d entries", len(log))
+	}
+	es, err := a.book.Entries(t.Context())
+	if err != nil || len(es) != 1 || es[0].Ref != ref || a.book.countLocked() != 1 {
+		t.Fatal("warning changed admission or item count", err)
+	}
+	closeHistory(t, a)
+	openHistory(t, a)
+	if !errors.Is(a.book.LocalPinHistoryError(), ErrPinDoubt) || len(a.book.log.Entries()) != 2 {
+		t.Fatal("lost or repeated warning")
+	}
+}
+
+func TestPinHistoryRetryBeforeAnotherEntry(t *testing.T) {
+	n := newNode(t, 4)
+	closeHistory(t, n)
+	disk := &stepDisk{Simulator: n.sim}
+	ctx := t.Context()
+	b, err := Open(ctx, disk, "records.log", n.launch(), cluster, volume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.ScanWithPinHistory(ctx, n.sim, n.stream.Journal); err != nil {
+		t.Fatal(err)
+	}
+	disk.at = disk.n + 2 // sync after writing a warning
+	if err := b.notePartnerLoss(ctx); err == nil || !errors.Is(b.LocalPinHistoryError(), ErrPinDoubt) {
+		t.Fatal("failed warning was forgotten", err)
+	}
+	if err := b.put(ctx, item{kind: itemCount}, 1); err != nil {
+		t.Fatal(err)
+	}
+	log := b.log.Entries()
+	if len(log) != 2 || log[0].Kind != uint16(itemPinDoubt) || log[1].Kind != uint16(itemCount) {
+		t.Fatal("an unrelated write displaced a warning")
 	}
 }

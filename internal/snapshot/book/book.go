@@ -268,6 +268,11 @@ func (b *Book) put(ctx context.Context, i item, want uint64) error {
 }
 
 func (b *Book) putLocked(ctx context.Context, i item, want uint64) error {
+	if b.pins.pending {
+		if err := b.markPinDoubtLocked(ctx); err != nil {
+			return err
+		}
+	}
 	apply, err := b.check(i)
 	if err != nil {
 		return err
