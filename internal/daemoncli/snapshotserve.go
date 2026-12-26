@@ -66,12 +66,13 @@ type snapshotServe struct {
 	retry   time.Duration
 	// report takes the result of every try of an operation, success (nil)
 	// included, and logs what is new (faultLog).
-	report func(op string, err error)
-	disk   *vfs.OS
-	book   *book.Book
-	cancel context.CancelFunc
-	done   chan struct{}
-	served bool // a service was opened in this lifetime; run's goroutine only
+	report    func(op string, err error)
+	disk      *vfs.OS
+	book      *book.Book
+	checkPins func() error // local loss check when tracking pin history
+	cancel    context.CancelFunc
+	done      chan struct{}
+	served    bool // a service was opened in this lifetime; run's goroutine only
 
 	mu         sync.Mutex // guards the fields below; never held across a call
 	service    *barrier.Service
@@ -97,17 +98,9 @@ func startSnapshotServe(ctx context.Context, c Config, node *normalnode.Node, jo
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	disk, err := vfs.NewOS(ctx, dir)
+	disk, records, err := openSnapshotBook(ctx, dir, node, volume, journals, journal, opts.trackSnapshotPins)
 	if err != nil {
 		return nil, err
-	}
-	id := node.Identity()
-	records, err := book.Open(ctx, disk, snapshotBookName, record.Launch{Node: id.Node, Incarnation: id.Incarnation}, id.Cluster, volume)
-	if err != nil {
-		return nil, errors.Join(err, disk.Close())
-	}
-	if err := records.Scan(ctx, journals, journal); err != nil {
-		return nil, errors.Join(err, records.Close(), disk.Close())
 	}
 	if err := records.NoteFault(); err != nil {
 		report("snapshot records let go", err)
@@ -115,12 +108,35 @@ func startSnapshotServe(ctx context.Context, c Config, node *normalnode.Node, jo
 	run, cancel := context.WithCancel(context.Background())
 	s := &snapshotServe{node: node, repl: node.Replication(), holder: c.AllOriginSnapshotHolder, signer: snapshotSigner(c.AllOriginSnapshotSigner), capture: opts.capture, retry: opts.tick, report: report,
 		disk: disk, book: records, cancel: cancel, done: make(chan struct{})}
+	if opts.trackSnapshotPins {
+		s.checkPins = records.LocalPinHistoryError
+	}
 	s.repl.AnswerSnapshots(s.answer)
 	go s.run(run)
 	if err := node.Attach(s); err != nil {
 		return nil, errors.Join(err, s.Close())
 	}
 	return s, nil
+}
+
+func openSnapshotBook(ctx context.Context, dir string, node *normalnode.Node, volume record.UUID, journals *vfs.OS, journal record.UUID, trackPins bool) (*vfs.OS, *book.Book, error) {
+	disk, err := vfs.NewOS(ctx, dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	id := node.Identity()
+	records, err := book.Open(ctx, disk, snapshotBookName, record.Launch{Node: id.Node, Incarnation: id.Incarnation}, id.Cluster, volume)
+	if err != nil {
+		return nil, nil, errors.Join(err, disk.Close())
+	}
+	scan := records.Scan
+	if trackPins {
+		scan = records.ScanWithPinHistory
+	}
+	if err := scan(ctx, journals, journal); err != nil {
+		return nil, nil, errors.Join(err, records.Close(), disk.Close())
+	}
+	return disk, records, nil
 }
 
 func (s *snapshotServe) run(ctx context.Context) {
@@ -245,9 +261,25 @@ func (s *snapshotServe) set(service *barrier.Service, generation uint64, table *
 
 // Pins returns every pin the sets this node knows of hold, for the retention
 // lease holder (fb5). It fails while they are not known: on A until its
-// service is open and while an install failed, elsewhere while a part of the records is missing. Retention
-// must then report the SNAPSHOT category as not surveyed and release nothing.
+// service is open and while an install failed, elsewhere while records are
+// missing. With pin history enabled any local doubt also refuses the read.
+// Retention must then report SNAPSHOT as unsurveyed and release nothing.
 func (s *snapshotServe) Pins() ([]retention.Pin, error) {
+	if s.checkPins == nil {
+		return s.knownPins()
+	}
+	if err := s.checkPins(); err != nil {
+		return nil, err
+	}
+	pins, err := s.knownPins()
+	// Reconciliation can mark the book while we read the pins.
+	if doubt := s.checkPins(); doubt != nil {
+		return nil, errors.Join(doubt, err)
+	}
+	return pins, err
+}
+
+func (s *snapshotServe) knownPins() ([]retention.Pin, error) {
 	s.mu.Lock()
 	service, table := s.service, s.table
 	s.mu.Unlock()

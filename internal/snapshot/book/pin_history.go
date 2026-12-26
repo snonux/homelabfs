@@ -56,7 +56,7 @@ func (b *Book) finishBookReplay(ctx context.Context) error {
 
 // ScanWithPinHistory replaces Scan at startup when testing retention.
 // Persist signs of loss before adding back records that could hide them.
-// Older readers refuse a marked book. No daemon selects this scan yet.
+// Older readers refuse a marked book. Only daemon tests select this scan.
 func (b *Book) ScanWithPinHistory(ctx context.Context, backend segment.Backend, skip record.UUID) error {
 	b.mu.Lock()
 	if b.streams != nil || b.pins.enabled {
