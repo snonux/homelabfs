@@ -107,15 +107,18 @@ type Config struct {
 	Previous, Successor record.Launch
 	Attempt             record.UUID
 	Streams             []record.OriginStream
-	Admitted            []record.UUID
-	Hints               Hints
-	Observed            func() record.Time
-	Excluder            Excluder
-	Discovery           Discovery
-	Disk                Disk
-	Sequencer           Sequencer
-	Frontend            Frontend
-	Store               Store
+	// ListStreams replaces Streams when inventory requires the old disk.
+	// Call it at each LOCAL_VERIFY, after exclusion, never at construction.
+	ListStreams func(context.Context) ([]record.OriginStream, error)
+	Admitted    []record.UUID
+	Hints       Hints
+	Observed    func() record.Time
+	Excluder    Excluder
+	Discovery   Discovery
+	Disk        Disk
+	Sequencer   Sequencer
+	Frontend    Frontend
+	Store       Store
 }
 
 // Machine is the restart state machine of one closure. It is a pure,
@@ -150,11 +153,14 @@ func New(c Config) (*Machine, error) {
 	if c.Excluder == nil || c.Discovery == nil || c.Disk == nil || c.Sequencer == nil || c.Frontend == nil || c.Store == nil || c.Observed == nil {
 		return nil, errors.New("recovery: incomplete configuration")
 	}
-	if !c.Cluster.Valid() || !c.Closure.Valid() || !c.Attempt.Valid() || len(c.Streams) == 0 {
+	if !c.Cluster.Valid() || !c.Closure.Valid() || !c.Attempt.Valid() || (len(c.Streams) == 0 && c.ListStreams == nil) {
 		return nil, errors.New("recovery: missing cluster, closure, attempt or streams")
 	}
 	if c.Previous.Node != c.Successor.Node || c.Previous == c.Successor || !c.Previous.Incarnation.Valid() || !c.Successor.Incarnation.Valid() {
 		return nil, errors.New("recovery: successor must be a new incarnation of the previous lifetime's node")
+	}
+	if c.ListStreams != nil && c.Streams != nil {
+		return nil, errors.New("recovery: ambiguous stream inventory")
 	}
 	for _, s := range c.Streams {
 		if s.Origin != c.Successor.Node || s.Cluster != c.Cluster {

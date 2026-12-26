@@ -50,7 +50,9 @@ type RestartConfig struct {
 	Store     recovery.Store
 	Observed  func() record.Time
 	Previous  func(ctx context.Context) (record.Launch, bool, error)
-	Streams   func(ctx context.Context, authority record.NormalAuthority, previous record.Launch) ([]record.OriginStream, error)
+	// ListAfterExclusion is required if Streams reads the old disk.
+	ListAfterExclusion bool
+	Streams            func(ctx context.Context, authority record.NormalAuthority, previous record.Launch) ([]record.OriginStream, error)
 }
 
 // RunRestart runs one restart pass of the installed closure and returns its
@@ -88,22 +90,31 @@ func (n *Node) RunRestart(ctx context.Context, c RestartConfig) (recovery.Status
 	if !known {
 		return recovery.Status{}, fmt.Errorf("%w: 7r3 restart of node %v deferred: its immediate predecessor launch is not known", ErrNoRestart, successor.Node)
 	}
-	streams, err := c.Streams(ctx, authority, previous)
-	if err != nil {
-		return recovery.Status{}, err
-	}
-	var attempt record.UUID
-	if _, err := rand.Read(attempt[:]); err != nil {
-		return recovery.Status{}, err
-	}
-	candidate := authority
-	m, err := recovery.New(recovery.Config{Cluster: authority.Cluster, Closure: authority.Closure, Previous: previous, Successor: successor,
-		Attempt: attempt, Streams: streams, Admitted: authority.Admitted, Hints: recovery.Hints{Candidate: &candidate},
-		Observed: c.Observed, Excluder: c.Excluder, Discovery: c.Discovery, Disk: c.Disk, Sequencer: c.Sequencer, Frontend: c.Frontend, Store: c.Store})
+	m, err := c.machine(ctx, authority, previous, successor)
 	if err != nil {
 		return recovery.Status{}, err
 	}
 	return RunRecovery(ctx, report, hash, m)
+}
+
+func (c RestartConfig) machine(ctx context.Context, a record.NormalAuthority, previous, successor record.Launch) (*recovery.Machine, error) {
+	var attempt record.UUID
+	if _, err := rand.Read(attempt[:]); err != nil {
+		return nil, err
+	}
+	cfg := recovery.Config{Cluster: a.Cluster, Closure: a.Closure, Previous: previous, Successor: successor,
+		Attempt: attempt, Admitted: a.Admitted, Hints: recovery.Hints{Candidate: &a},
+		Observed: c.Observed, Excluder: c.Excluder, Discovery: c.Discovery, Disk: c.Disk, Sequencer: c.Sequencer, Frontend: c.Frontend, Store: c.Store}
+	if c.ListAfterExclusion {
+		cfg.ListStreams = func(ctx context.Context) ([]record.OriginStream, error) { return c.Streams(ctx, a, previous) }
+	} else {
+		streams, err := c.Streams(ctx, a, previous)
+		if err != nil {
+			return nil, err
+		}
+		cfg.Streams = streams
+	}
+	return recovery.New(cfg)
 }
 
 // transitionHold reports the G-12 hold of a restarted A or B at STARTING.

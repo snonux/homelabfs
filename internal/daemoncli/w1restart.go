@@ -67,7 +67,7 @@ func (s *replicationServe) serveRestart(ctx context.Context) {
 func daemonRestart(journal segment.Backend, current fsapi.UUID) normalnode.RestartConfig {
 	return normalnode.RestartConfig{Excluder: unprovenExclusion{}, Discovery: unwiredRestart{}, Disk: unwiredRestart{}, Sequencer: unwiredRestart{},
 		Frontend: unwiredRestart{}, Store: exclusionIntents{}, Observed: func() record.Time { return fsapi.WallClock{}.Now() },
-		Previous: unknownPredecessor,
+		Previous: unknownPredecessor, ListAfterExclusion: true,
 		Streams: func(ctx context.Context, a record.NormalAuthority, previous record.Launch) ([]record.OriginStream, error) {
 			return normalnode.EarlierStreams(ctx, journal, a, previous.Node, current)
 		}}

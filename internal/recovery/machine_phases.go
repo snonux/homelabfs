@@ -121,11 +121,38 @@ func (m *Machine) attest() error {
 	return nil
 }
 
+// localStreams never caches a directory listing. Discovery may establish
+// that the first inventory preceded revocation at the actual sequencer.
+func (m *Machine) localStreams(ctx context.Context) ([]record.OriginStream, error) {
+	if m.cfg.ListStreams == nil {
+		return m.cfg.Streams, nil
+	}
+	streams, err := m.cfg.ListStreams(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(streams) == 0 {
+		return nil, errors.New("recovery: no streams after exclusion")
+	}
+	seen := make(map[record.OriginStream]bool, len(streams))
+	for _, s := range streams {
+		if s.Origin != m.cfg.Successor.Node || s.Cluster != m.cfg.Cluster || seen[s] || !s.Journal.Valid() || !s.Volume.Valid() || !s.Configuration.Valid() || !s.Generation.Valid() || s.Epoch == 0 {
+			return nil, errors.New("recovery: invalid, duplicate or foreign stream in inventory")
+		}
+		seen[s] = true
+	}
+	return slices.Clone(streams), nil
+}
+
 // verify scans every local stream read-only. Corrupt local evidence
 // quarantines; completion sets RecoveryReady.
 func (m *Machine) verify(ctx context.Context) error {
-	scans := make([]Scan, 0, len(m.cfg.Streams))
-	for _, s := range m.cfg.Streams {
+	streams, err := m.localStreams(ctx)
+	if err != nil {
+		return err
+	}
+	scans := make([]Scan, 0, len(streams))
+	for _, s := range streams {
 		scan, err := m.cfg.Disk.Scan(ctx, s)
 		if errors.Is(err, segment.ErrCorrupt) {
 			m.hold(Quarantined, "local-stream")
@@ -134,6 +161,9 @@ func (m *Machine) verify(ctx context.Context) error {
 		}
 		if err != nil {
 			return err
+		}
+		if scan.Stream != s {
+			return errors.New("recovery: scan does not match the listed stream")
 		}
 		scans = append(scans, scan)
 	}
