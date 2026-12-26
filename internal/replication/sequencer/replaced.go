@@ -108,26 +108,36 @@ func (m *Machine) replacedPredecessors(predecessors []record.NormalAuthority) ([
 // stream in first-seen stream order; two different entries at one prefix are
 // STALE.
 func longestOriginCoverage(sources []record.SourceCoverage) ([]record.SourceCoverage, error) {
+	type prefix struct {
+		stream record.OriginStream
+		end    uint64
+	}
+	seen := make(map[prefix]int)
 	longest := map[record.OriginStream]record.SourceCoverage{}
 	var order []record.OriginStream
-	for _, s := range sources {
+	for i, s := range sources {
 		if s.Holder.Node != s.Stream.Origin {
 			continue
 		}
+		key := prefix{s.Stream, s.Through}
+		if j, ok := seen[key]; ok && !sameCoverage(sources[j], s) {
+			return nil, reject(fsapi.Stale, "two recovered coverage entries at one prefix")
+		}
+		seen[key] = i
 		old, ok := longest[s.Stream]
 		switch {
 		case !ok:
 			order = append(order, s.Stream)
-		case s.Through < old.Through:
+		case s.Through <= old.Through:
 			continue
-		case s.Through == old.Through && !sameCoverage(s, old):
-			return nil, reject(fsapi.Stale, "two recovered coverage entries at one prefix")
 		}
 		longest[s.Stream] = s
 	}
 	seed := make([]record.SourceCoverage, 0, len(order))
 	for _, s := range order {
-		seed = append(seed, longest[s])
+		entry := longest[s]
+		entry.Dependencies = slices.Clone(entry.Dependencies)
+		seed = append(seed, entry)
 	}
 	return seed, nil
 }
