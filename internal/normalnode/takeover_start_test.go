@@ -95,15 +95,26 @@ func askDoor(ctx context.Context, d *participant.Door, r participant.Request) (p
 	return d.Ask(context.WithValue(ctx, askedAttempt{}, r.Key.Attempt), asker, r)
 }
 
+// laterAttempt has the counters above those of every other one.
+var laterAttempt = id(93)
+
+func countersOf(attempt record.UUID) uint64 {
+	if attempt == laterAttempt {
+		return 6
+	}
+	return 5
+}
+
 // attemptsOver has every attempt over an authority, at the counters of heldNode.ask.
 type attemptsOver struct{ *heldNode }
 
-func (e *attemptsOver) GetAttempt(_ context.Context, id fsapi.UUID) (coord.AttemptRecord, error) {
+func (e *attemptsOver) GetAttempt(_ context.Context, attempt fsapi.UUID) (coord.AttemptRecord, error) {
 	hash, err := record.NormalAuthorityHash(e.auth)
-	a := coord.Attempt{Attempt: id, Controller: coord.Launch{Node: asker.Node, Incarnation: asker.Incarnation}, Trigger: coord.TriggerSequencer, Predecessors: []string{hex.EncodeToString(hash[:])}}
+	counters := cluster.History{Epoch: countersOf(attempt), CoordinatorTerm: countersOf(attempt)}
+	a := coord.Attempt{Attempt: attempt, Controller: coord.Launch{Node: asker.Node, Incarnation: asker.Incarnation}, Trigger: coord.TriggerSequencer, Predecessors: []string{hex.EncodeToString(hash[:])}}
 	for _, v := range e.auth.Volumes {
 		a.Members = append(a.Members, v.Volume)
-		a.Reserved = append(a.Reserved, coord.MemberReservation{Volume: v.Volume, History: cluster.History{Epoch: 5, CoordinatorTerm: 5}})
+		a.Reserved = append(a.Reserved, coord.MemberReservation{Volume: v.Volume, History: counters})
 	}
 	return coord.AttemptRecord{Attempt: a}, err
 }
@@ -145,11 +156,21 @@ func (h *heldNode) held(n *Node, reason, floor string) Held {
 
 func (h *heldNode) promise(epoch uint64) []byte {
 	h.t.Helper()
+	return h.promiseAt(epoch, h.auth.RegistryRevision)
+}
+
+func (h *heldNode) promiseAt(epoch, revision uint64) []byte {
+	h.t.Helper()
+	return h.promiseOf(id(90), epoch, revision)
+}
+
+func (h *heldNode) promiseOf(attempt record.UUID, epoch, revision uint64) []byte {
+	h.t.Helper()
 	hash, err := record.NormalAuthorityHash(h.auth)
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	raw, err := record.EncodeTransitionPromise(record.TransitionPromise{Transition: id(90), PredecessorAuthority: hash, RegistryRevision: h.auth.RegistryRevision, Epoch: epoch, Term: epoch,
+	raw, err := record.EncodeTransitionPromise(record.TransitionPromise{Transition: attempt, PredecessorAuthority: hash, RegistryRevision: revision, Epoch: epoch, Term: epoch,
 		Exclusions: []record.NormalRef{{Stream: record.OriginStream{Cluster: id(1), Volume: id(13), Generation: id(14), Configuration: id(15), Epoch: 1, Origin: id(3), Journal: id(6)},
 			Sequence: 1, Creator: record.Launch{Node: id(3), Incarnation: id(30)}, Kind: record.NormalCloseKind, SHA256: record.Hash{2}}}})
 	if err != nil {

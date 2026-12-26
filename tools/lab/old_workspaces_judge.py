@@ -1,0 +1,551 @@
+#!/usr/bin/env python3
+"""old_workspaces_judge.py DIRECTORY (task fl5, D6): the verdict on the window of a local pair of VMs.
+
+docs/lab/Old-workspaces-pair.md, "PASS", has the rules. It reads nothing but the evidence, says
+PASS only if everything that the rules want is there, and names each thing that is not. It works
+as well on evidence that evidence_scrub.py has cleaned: a workspace's name may be any word.
+
+The logs are read whole (old_workspaces_log.py): a line that nobody expected is a FAIL, whatever its level.
+
+Exit: 0 PASS, 1 FAIL, 2 usage.
+"""
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+import old_workspaces_log as logs
+
+READY_S, STOP_S = 15, 15  # those of nfs7-serve.sh; test_old_workspaces_pair.py compares them
+SLACK = 2 << 20           # free bytes over the reserve that still count as full
+BOOT_S = 5                # by so much a corrected clock may move the boot time
+CLOCK_S = 60              # so far apart the clocks of the two VMs may be. The certificates begin an hour before they are made
+SLIP_S = 30               # by so much a VM's clock may slip against the laptop's in the whole run
+FEWEST = 50               # files; a volume that is full with less was not filled by this run
+CLEAN = ('clean-1', 'clean-2', 'clean-3')
+RESTARTS = CLEAN + ('kill', 'clean-4', 'snapshot', 'held', 'freed')
+STOPPING = CLEAN + ('clean-4', 'snapshot', 'held')  # SIGHUP to a supervisor whose daemon serves
+STARTS = ('begin',) + tuple(s for s in RESTARTS if s != 'held')
+STEPS = ('begin', 'full') + RESTARTS + ('end',)
+CHECKS = ('full',) + STARTS[1:]
+# Whose turn it was, from the first look to the last change.
+TURNS = (['freebsd facts', 'rocky facts', 'freebsd setup', 'freebsd install', 'freebsd begin', 'rocky setup', 'rocky ready',
+          'rocky stage', 'rocky fill', 'freebsd full', 'rocky check'] +
+         [t for s in RESTARTS for t in ['freebsd ' + s] + ['rocky check'] * (s in CHECKS)] + ['rocky unstage', 'freebsd end'])
+SYSTEMS = {'freebsd': r'^OK release 15\.1-\S+$', 'rocky': r'^OK release (rocky 9\.9|9\.9 rocky),'}
+
+
+class Missing(Exception):
+    """The evidence does not have what a rule asks about."""
+
+
+class Step:
+    """What old-workspaces-pair.sh wrote in one step."""
+
+    def __init__(self, name, text):
+        self.name, self.read, self.status = name, {}, None
+        self.spaces = {'BEFORE': {}, 'KILLED': {}, 'AFTER': {}}
+        self.states, self.said, self.log, self.cpu, self.disk = [], [], [], [], []
+        lines = text.splitlines()
+        self.ok = bool(lines) and lines[-1] == 'RESULT OK ' + name
+        for line in lines:
+            kind, _, rest = line.partition(' ')
+            if kind == 'READ':
+                key, _, value = rest.partition(' ')
+                if key in self.read:
+                    raise Missing('%s: two readings of %s' % (name, key))
+                self.read[key] = value.strip()
+            elif kind in self.spaces:
+                self.space(self.spaces[kind], rest.split())
+            elif kind == 'STATE':
+                self.said.append(rest)
+                self.states.append(json.loads(rest))
+            elif kind == 'STATUS':
+                self.status = json.loads(rest)
+            elif kind in ('LOG', 'CPU', 'DISK'):
+                {'LOG': self.log, 'CPU': self.cpu, 'DISK': self.disk}[kind].append(rest)
+
+    def space(self, into, words):
+        if len(words) != 9 or words[1::2] != ['marker', 'progress', 'files', 'bytes'] or words[0] in into:
+            raise Missing('%s: a workspace is not to be read: %s' % (self.name, ' '.join(words)))
+        into[words[0]] = dict(zip(words[1::2], words[2::2]))
+
+    def number(self, key):
+        if not re.fullmatch(r'[0-9]{1,18}', self.read.get(key, '')):
+            raise Missing('%s: no number %s' % (self.name, key))
+        return int(self.read[key])
+
+    def said_by_status(self, key):
+        """A number of nfs-status."""
+        value = (self.status or {}).get(key)
+        if type(value) is not int:
+            raise Missing('%s: nfs-status has no %s' % (self.name, key))
+        return value
+
+
+class Evidence:
+    def __init__(self, directory):
+        self.dir = Path(directory)
+        self.steps = {s: Step(s, self.text(s + '.txt')) for s in STEPS}
+        self.plan = dict(line.split(' ', 1) for line in self.text('plan.txt').splitlines())
+        self.config = json.loads(self.text('config.json'))
+        self.turns = [line.split() for line in self.text('turns.txt').splitlines()]
+        self.acked = self.files('rocky-fill.txt')
+
+    def text(self, name):
+        try:
+            return (self.dir / name).read_text(errors='replace')
+        except OSError:
+            raise Missing('no %s' % name) from None
+
+    def files(self, name):
+        """{file: (size, sha256)} of Rocky's lines."""
+        found = {}
+        for line in self.text(name).splitlines():
+            words = line.split()
+            if words[:1] != ['FILE']:
+                continue
+            if len(words) != 4 or words[1] in found or not words[2].isdigit() or not re.fullmatch('[0-9a-f]{64}', words[3]):
+                raise Missing('%s: a line is not to be read' % name)
+            found[words[1]] = (int(words[2]), words[3])
+        return found
+
+
+# --- the rules: each yields what is wrong ------------------------------------------------------------
+
+def turn_files():
+    """The evidence file of each turn, in the order of TURNS."""
+    checks = iter(CHECKS)
+    for who, action in (t.split() for t in TURNS):
+        if action == 'check':
+            yield 'rocky-check-%s.txt' % next(checks)
+        else:
+            yield action + '.txt' if action in STEPS else '%s-%s.txt' % (who, action)
+
+
+def order(e):
+    """Every turn once, in the order of the sheet, each with exit 0 and its last line."""
+    if [' '.join(t[1:3]) for t in e.turns] != TURNS or any(len(t) != 6 or t[3] != '0' for t in e.turns):
+        yield 'turns.txt is not the order of the sheet, each with exit 0'
+    size = sum(n for n, _ in e.acked.values())
+    want = {'fill': 'RESULT OK fill: %d files, %d bytes acknowledged' % (len(e.acked), size), 'check': 'RESULT OK check: %d files read' % len(e.acked)}
+    for turn, name in zip(TURNS, turn_files()):
+        action = turn.split()[1]
+        last = (e.text(name).splitlines() or [''])[-1]
+        if name in ('freebsd-setup.txt', 'freebsd-install.txt'):
+            good = last.startswith('OK ')
+        elif action in want:
+            good = last == want[action]
+        else:
+            good = last.startswith('RESULT OK ' + action)
+        if not good:
+            yield '%s did not end with its RESULT OK, or that counts other files than are listed: %s' % (name[:-4], last[:80])
+
+
+def facts(e):
+    for who, system in SYSTEMS.items():
+        text = e.text(who + '-facts.txt')
+        if not re.search(system, text, re.M) or re.search('^BAD', text, re.M):
+            yield '%s-facts.txt: another system than the sheet names, or a fact is BAD' % who
+
+
+def belongs(e):
+    """Both sides and the plan are of one run. Each file's bytes are made from the run and its name, so its hash says so too."""
+    run, dataset = e.plan.get('run', ''), e.plan.get('dataset', '')
+    if not run or not dataset.endswith('/hfs-' + run):
+        yield 'plan.txt does not name its run and its dataset'
+    for s, step in e.steps.items():
+        if (step.read.get('run'), step.read.get('dataset')) != (run, dataset):
+            yield '%s: it is of another run or dataset than the plan' % s
+    for name in turn_files():
+        if name.startswith('rocky-') and 'READ run %s' % run not in e.text(name).splitlines():
+            yield '%s: it is of another run than the plan' % name
+    for name, (size, digest) in e.acked.items():
+        if hashlib.sha256(hashlib.shake_128(('%s %s' % (run, name)).encode()).digest(size)).hexdigest() != digest:
+            yield 'rocky-fill.txt: %s has not the bytes of this run' % name
+            break
+    if e.steps['full'].read.get('quota') != e.plan.get('quota'):
+        yield 'full: the quota is not that of the plan'
+
+
+def program(e):
+    if e.config.get('remove_old_workspaces') is not True or e.config.get('trim'):
+        yield 'the configuration does not have remove_old_workspaces on and trim off'
+    want = e.plan.get('homelabfs.freebsd', '')
+    for s in STARTS:
+        if not want or (e.steps[s].status or {}).get('binary_sha256') != want:
+            yield '%s: the daemon is not the program of the plan' % s
+
+
+def offsets(turns, texts):
+    """{who: by how many seconds its clock is ahead of the laptop's}, from the two facts; None without a clock."""
+    found = {}
+    for turn in turns:
+        words = turn.split() if isinstance(turn, str) else turn
+        clock = re.search(r'^READ clock (\d{1,12})$', texts.get(words[1], ''), re.M)
+        if words[2] == 'facts' and clock:
+            found[words[1]] = int(clock[1]) - (int(words[4]) + int(words[5])) / 2
+    return found if len(found) == 2 else None
+
+
+def clocks_apart(turns, texts):
+    found = offsets(turns, texts)
+    return None if found is None else round(abs(found['freebsd'] - found['rocky']))
+
+
+def when(e):
+    """The clocks agree, and what a step says of its time lies in the turn in which the driver had it."""
+    texts = {who: e.text(who + '-facts.txt') for who in SYSTEMS}
+    ahead = offsets(e.turns, texts)
+    if ahead is None or clocks_apart(e.turns, texts) > CLOCK_S:
+        yield 'the clocks of the two VMs are more than %d s apart, or were not read' % CLOCK_S
+        return
+    before = 0
+    for turn, name in zip(e.turns, turn_files()):
+        began, ended = int(turn[4]), int(turn[5])
+        if not before <= began <= ended:
+            yield '%s: its turn is not after the one before' % name
+        before = ended
+        if name[:-4] in STEPS:
+            step = e.steps[name[:-4]]
+            keys = ['step_began'] + [k for k in ('asked', 'launched', 'served', 'looked') if k in step.read] + ['step_ended']
+            times = [step.number(k) for k in keys]
+        elif name.startswith('rocky-'):
+            times = [int(x) for x in re.findall(r'^READ clock (\d{1,12})$', e.text(name), re.M)]
+        else:
+            continue
+        low, high = began + ahead[turn[1]] - SLIP_S, ended + ahead[turn[1]] + SLIP_S
+        if not times or times != sorted(times) or times[0] < low or times[-1] > high:
+            yield '%s: its times are not those of its turn' % name
+
+
+def one_life(e):
+    """One boot, one supervisor, and each daemon follows the one before."""
+    first, before = e.steps['begin'], None
+    for s in STEPS:
+        step = e.steps[s]
+        if abs(step.number('boot') - first.number('boot')) > BOOT_S:
+            yield '%s: the VM has booted since begin' % s
+        if s == 'freed':
+            if step.read.get('old_pid') != 'none':
+                yield 'freed: a daemon was there before it'
+        elif s in RESTARTS or s == 'end':
+            if step.number('old_pid') != before:
+                yield '%s: the daemon before it is not the one of the last start' % s
+        if s in STARTS:
+            if step.number('supervisor') != first.number('supervisor') or step.number('pid') == before:
+                yield '%s: another supervisor, or no new daemon' % s
+            before = step.number('pid')
+
+
+def readings(e):
+    """What decides nothing by itself: the free bytes, and the load, without which a red of limits says little."""
+    for s in STARTS:
+        step = e.steps[s]
+        for name in ('free_served', 'free_settled'):
+            step.number(name)
+        daemon(step)
+        if not step.cpu or not samples(step):
+            yield '%s: no readings of CPU or disk' % s
+    if not e.steps['begin'].read.get('cpu_of_sha256_256mib') or e.steps['begin'].number('ncpu') < 1:
+        yield 'begin: no reading of what the CPU can do'
+
+
+def daemon(step):
+    """(PID, age, CPU seconds) of the new daemon when it began to serve, by ps."""
+    m = re.fullmatch(r'pid (\d+) age (\d+) time ((?:\d+:)*\d+(?:\.\d+)?)', step.read.get('daemon_served', ''))
+    if not m:
+        raise Missing('%s: no reading of the daemon' % step.name)
+    seconds_ = 0.0
+    for part in m[3].split(':'):
+        seconds_ = seconds_ * 60 + float(part)
+    return int(m[1]), int(m[2]), seconds_
+
+
+def seconds(step):
+    """(stop or None, start), one more than read: the clock has whole seconds. The daemon's age by ps
+    counts if it is more than what the script saw: a VM that stalls sees the launch late."""
+    asked, launched, served = (step.number(k) for k in ('asked', 'launched', 'served'))
+    if not asked <= launched <= served:
+        raise Missing('%s: the times are not in order' % step.name)
+    pid, age, _ = daemon(step)
+    if step.name != 'held' and pid != step.number('pid'):
+        raise Missing('%s: ps read another daemon' % step.name)
+    if age > served - asked + 1:
+        raise Missing('%s: by ps the daemon is older than the signal that asked for it' % step.name)
+    launched = max(asked, min(launched, served - age))
+    return (launched - asked + 1 if step.name in STOPPING else None), served - launched + 1
+
+
+def limits(e):
+    for s in STARTS:
+        step = e.steps[s]
+        stop, start = seconds(step)
+        if start > READY_S:
+            yield '%s: the start took up to %d s, over %d' % (s, start, READY_S)
+        if stop is not None and stop > STOP_S:
+            yield '%s: the stop took up to %d s, over %d' % (s, stop, STOP_S)
+        whole = logs.took(step.log)
+        if s != 'begin' and (whole is None or whole > step.number('served') - step.number('asked') + 2):
+            yield "%s: the supervisor's log has %s s from the signal to serving, more than the script saw" % (s, whole)
+        last = step.states[-1] if step.states else {}
+        # nfs-status says "serving" only with a stage, which the guest takes after begin.
+        if last.get('supervisor') != 'serving' or last.get('pid') != step.number('pid') or (s != 'begin' and (step.status or {}).get('serving') is not True):
+            yield '%s: the new daemon does not serve at the end of the step' % s
+
+
+def signals(e):
+    for s in RESTARTS:
+        step, states = e.steps[s], [x.get('supervisor') for x in e.steps[s].states]
+        if step.read.get('signal_supervisor') != 'HUP':
+            yield '%s: no SIGHUP' % s
+        want = ['ending', 'starting', 'starting', 'serving']
+        if s == 'kill':
+            reasons = [x.get('reason', '') for x in step.states if x.get('supervisor') == 'refusing']
+            if step.read.get('signal_daemon') != 'KILL' or len(reasons) != 1 or 'signal: killed' not in reasons[0]:
+                yield 'kill: the supervisor does not say that a SIGKILL ended the daemon'
+            continue
+        if s == 'held':
+            want[-1] = 'refusing'
+        if s == 'freed':
+            want = want[-2:]
+        if 'signal_daemon' in step.read or states != want:
+            yield '%s: not a clean restart, want %s: %s' % (s, want, states)
+    if e.steps['end'].read.get('signal_supervisor') != 'TERM':
+        yield 'end: no SIGTERM to the supervisor'
+
+
+def log(e):
+    yield from logs.whole(e.text('supervise.log').splitlines(), [(s, e.steps[s].log) for s in STEPS])
+    if e.text('state.log').splitlines() != [line for s in STEPS for line in e.steps[s].said]:
+        yield 'state.log: the supervisor said something between the steps, or the steps are not of this log'
+    yield from logs.etcd(e.text('etcd.log').splitlines())
+
+
+def full(e):
+    fill, step = e.text('rocky-fill.txt').splitlines(), e.steps['full']
+    if not any(re.fullmatch(r'REFUSED \S+ 4096 ENOSPC', x) for x in fill):
+        yield 'full: no file of 4 KiB got ENOSPC'
+    if len(e.acked) < FEWEST:
+        yield 'full: only %d files were acknowledged' % len(e.acked)
+    over = step.number('free_settled') - step.said_by_status('reserve_bytes')
+    if over > SLACK:
+        yield 'full: the dataset has room: %d bytes over the reserve' % over
+    if step.said_by_status('used_bytes') + SLACK > step.said_by_status('logical_bytes'):
+        yield "full: the volume's budget is used up, so the dataset may not be what was full"
+
+
+def kept_files(e):
+    for s in CHECKS:
+        name = 'rocky-check-%s.txt' % s
+        text, back = e.text(name).splitlines(), e.files(name)
+        lost = sorted(n for n in e.acked if back.get(n) != e.acked[n])
+        if lost:
+            yield '%s: %d ACKNOWLEDGED FILES ARE LOST OR CHANGED, first %s' % (s, len(lost), lost[0])
+        if set(back) - set(e.acked) or any(x.startswith(('UNREAD', 'EXTRA')) for x in text):
+            yield '%s: names that do not belong there, or files that were not read' % s
+
+
+def goes(step, removed, own, files):
+    """After the start only its own workspace is there, and log and status name what went."""
+    named = logs.removed(step.log)
+    if named != removed:
+        yield '%s: the log names %s as removed, want %s' % (step.name, named, removed)
+    if (step.said_by_status('old_workspaces_removed'), step.said_by_status('old_workspaces_kept')) != (len(removed), 0):
+        yield '%s: nfs-status does not say that %d went and none stays' % (step.name, len(removed))
+    yield from serves(step, own, files)
+
+
+def serves(step, own, files):
+    new = step.spaces['AFTER'][own]
+    if new['marker'] != 'WORKSPACE' or step.read.get('last_AFTER') != own:
+        yield '%s: the marker or LAST does not say that the new workspace serves' % step.name
+    if int(new['files']) < files:
+        yield '%s: the workspace that serves has fewer files than the volume' % step.name
+
+
+def chain(e):
+    """{step: (the workspaces that must be there before, the new one)}: each start finds what the last one left."""
+    found, left = {}, []
+    for s in STARTS:
+        step = e.steps[s]
+        new = [w for w in step.spaces['AFTER'] if w not in left]
+        if len(new) != 1:
+            raise Missing('%s: %d new workspaces AFTER, want 1' % (s, len(new)))
+        found[s] = (left, new[0])
+        left = sorted(step.spaces['AFTER'])
+    return found
+
+
+def old_go(e):
+    starts = chain(e)
+    for s, (left, new) in starts.items():
+        step = e.steps[s]
+        if sorted(step.spaces['BEFORE']) != left:
+            yield '%s: other workspaces before it than the last start left' % s
+        if s == 'kill':
+            continue
+        if list(step.spaces['AFTER']) != [new]:
+            yield '%s: %d workspaces AFTER, want 1' % (s, len(step.spaces['AFTER']))
+        old = {w: 'STOPPED' for w in left}
+        if s == 'clean-4':
+            old[starts['kill'][0][0]] = 'WORKSPACE'
+            if logs.removed(step.log, before_serving=True) != {starts['kill'][0][0]: 'WORKSPACE'}:
+                yield 'clean-4: the evidence of the kill did not go before the start, or not alone'
+        yield from goes(step, old, new, len(e.acked) if s in CHECKS else 0)
+    end, own = e.steps['end'].spaces['AFTER'], starts['freed'][1]
+    if list(end) != [own] or end[own]['marker'] != 'STOPPED':
+        yield 'end: the last workspace is not marked STOPPED'
+
+
+def evidence_stays(e):
+    step = e.steps['kill']
+    (dead,), new = chain(e)['kill']
+    was, now = step.spaces['KILLED'].get(dead), step.spaces['AFTER'].get(dead)
+    if was is None or now != was or was['marker'] != 'WORKSPACE' or was['progress'] != 'yes' or int(was['files']) < len(e.acked):
+        yield 'kill: the killed workspace is not there as the kill left it: %s, then %s' % (was, now)
+    if set(step.spaces['AFTER']) != {dead, new} or logs.removed(step.log):
+        yield 'kill: not exactly the killed workspace and the new one are there'
+    if logs.stays(step.log) != [dead]:
+        yield 'kill: the log does not say that it stays as evidence'
+    if (step.said_by_status('old_workspaces_removed'), step.said_by_status('old_workspaces_kept')) != (0, 1):
+        yield 'kill: nfs-status does not say that one stays'
+    yield from serves(step, new, len(e.acked))
+
+
+def snapshot(e):
+    """It holds what a start removed, so the second start under it is refused, and without it the volume serves again."""
+    name = '%s@pair' % e.plan.get('dataset')
+    for s in ('snapshot', 'held'):
+        step = e.steps[s]
+        if step.read.get('snapshots') != name:
+            yield '%s: the snapshot of this dataset is not there, or not alone' % s
+        if step.number('held_by_snapshots_settled') == 0:
+            yield '%s: the snapshot holds no space' % s
+    step = e.steps['held']
+    if step.read.get('outcome') != 'refusing' or not any(map(logs.NO_ROOM.search, step.log)):
+        yield 'held: the second start under a snapshot was not refused for want of space, as the spec says'
+    left = e.steps['snapshot'].spaces['AFTER']
+    if set(step.spaces['BEFORE']) != set(left) or {w: x['marker'] for w, x in step.spaces['AFTER'].items()} != {w: 'STOPPED' for w in left}:
+        yield 'held: the refused start did not leave the last workspace, and only that'
+    step = e.steps['freed']
+    if step.read.get('snapshots') != '' or step.number('held_by_snapshots_destroyed'):
+        yield 'freed: the snapshot is still there'
+    for s in STARTS:
+        if s != 'snapshot' and e.steps[s].number('held_by_snapshots_settled'):
+            yield '%s: a snapshot holds space already, or still' % s
+
+
+RULES = (order, facts, belongs, when, program, one_life, readings, limits, signals, log, full, kept_files, old_go, evidence_stays, snapshot)
+
+
+# --- what a red of the limits means: it changes no verdict ---------------------------------------------------
+
+def samples(step):
+    """[(second, operations in it, seconds that they waited for the disk)] of zpool iostat -H -p -l -T u."""
+    found, at = [], None
+    for words in map(str.split, step.disk):
+        if len(words) == 1 and words[0].isdigit():
+            at = int(words[0])
+        elif len(words) >= 11 and at is not None:
+            n = [int(x) if x.isdigit() else 0 for x in words]
+            found.append((at, n[3] + n[4], (n[3] * n[9] + n[4] * n[10]) / 1e9))
+    return found
+
+
+def load(step):
+    """(CPU seconds of the daemon, share of the VM's CPU that was idle or None, mean of operations waiting for the disk)."""
+    launched, served = step.number('served') - daemon(step)[1], step.number('served')
+    waits = [wait for at, _, wait in samples(step) if launched <= at <= served + 1]
+    ticks = [[int(x) for x in m[2].split()] for m in (re.match(r'(\d+) .* ticks ((?:\d+ ){5})', line) for line in step.cpu) if m and launched <= int(m[1]) <= served]
+    idle = None
+    if len(ticks) > 1 and sum(ticks[-1]) > sum(ticks[0]):
+        idle = (ticks[-1][4] - ticks[0][4]) / (sum(ticks[-1]) - sum(ticks[0]))
+    return daemon(step)[2], idle, sum(waits) / len(waits) if waits else 0.0
+
+
+def reads_as(e):
+    """For each start over its limit, how the sheet reads the load beside it. The numbers stand there for a person."""
+    lines = []
+    for s in STARTS:
+        try:
+            step = e.steps[s]
+            start = seconds(step)[1]
+            if start <= READY_S:
+                continue
+            cpu, idle, waiting = load(step)
+        except Missing as err:
+            lines.append('READS %s: not to be told, %s' % (s, err))
+            continue
+        if cpu >= 0.6 * start:
+            why = "the product's own work on the CPU, which grows with the volume; compare the CPU of this VM (cpu_of_sha256_256mib)"
+        elif waiting >= 0.5:
+            why = "this VM's disk; it says nothing of the product, and f3's disk decides"
+        elif logs.removed(step.log, before_serving=True):
+            why = "the wait for ZFS to give space back, so the product's design"
+        else:
+            why = 'neither the daemon nor the disk was busy: look at the CPU and DISK lines, and at what else the laptop did'
+        lines.append('READS %s: %d s, of them %.1f s CPU of the daemon, VM idle %s, %.1f operations waiting for the disk on average: %s' % (
+            s, start, cpu, '-' if idle is None else '%d%%' % (100 * idle), waiting, why))
+    return lines
+
+
+def speed(e):
+    begin = e.steps['begin'].read
+    return 'The VM has %s CPUs, and SHA-256 of 256 MiB took it (user, system) %s.' % (begin.get('ncpu'), begin.get('cpu_of_sha256_256mib'))
+
+
+# --- the verdict -------------------------------------------------------------------------------------
+
+def judge(directory):
+    """(what is wrong, the evidence or None). Nothing wrong means PASS."""
+    try:
+        e = Evidence(directory)
+    except (Missing, ValueError) as err:
+        return ['the evidence is not whole: %s' % err], None
+    wrong = []
+    for rule in RULES:
+        try:
+            wrong += rule(e)
+        except (Missing, ValueError, KeyError, TypeError, AttributeError, IndexError) as err:
+            wrong.append('%s: the evidence does not answer it: %s %s' % (rule.__name__, type(err).__name__, err))
+    return wrong, e
+
+
+def table(e):
+    """The readings of each start, as Markdown. Only after a PASS is every one of them there."""
+    mib = lambda n: '%.1f' % (n / (1 << 20))
+    rows = ['| Start | PID | Workspaces before, after | Free MiB when it serves, when settled | Stop, at most s | Start, at most s | CPU s | Waiting for the disk | Removed, by the log | Files the same |',
+            '|---|---:|---|---|---:|---:|---:|---:|---|---:|']
+    for s in STARTS:
+        step = e.steps[s]
+        stop, start = seconds(step)
+        cpu, _, waiting = load(step)
+        gone = ', '.join('%s (%s)' % x for x in logs.removed(step.log).items()) or '-'
+        same = len(e.files('rocky-check-%s.txt' % s)) if s in CHECKS else '-'
+        rows.append('| `%s` | %d | %d, %d | %s, %s | %s | %d | %.1f | %.1f | %s | %s |' % (
+            s, step.number('pid'), len(step.spaces['BEFORE']), len(step.spaces['AFTER']), mib(step.number('free_served')),
+            mib(step.number('free_settled')), stop or '-', start, cpu, waiting, gone, same))
+    return '\n'.join(rows)
+
+
+def main(argv):
+    if len(argv) != 1 or argv[0].startswith('-') or not Path(argv[0]).is_dir():
+        print(__doc__, file=sys.stderr)
+        return 2
+    wrong, e = judge(argv[0])
+    for w in wrong:
+        print('WRONG', w)
+    if e:
+        print('\n'.join(reads_as(e)))
+    if wrong:
+        print('RESULT FAIL old-workspaces-pair: %d rules or readings' % len(wrong))
+        return 1
+    print(table(e))
+    print('RESULT PASS old-workspaces-pair, a local pair, not f3: %d starts, %d acknowledged files, all there after each' % (len(STARTS), len(e.acked)))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

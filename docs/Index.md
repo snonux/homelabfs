@@ -44,14 +44,14 @@
 - [docs/design/Storage-core-S5-plan.md](design/Storage-core-S5-plan.md) (M): Plan for k55 (storage steps S5 reuse and S6 journal trim): one floor mechanism, crash points, switches, rollback.
 - [docs/design/Storage-core-S6b-plan.md](design/Storage-core-S6b-plan.md) (S): Plan for m65 (storage step S6b): torn-block exception with a durable per-epoch L0, kill points, crash cases, probes on paper.
   - [docs/design/Storage-core-S6b-plan/](design/Storage-core-S6b-plan/) (3 parts, M): pick one part from the doc's Parts table; never load the folder whole.
-- [docs/design/Storage-crash-harness.md](design/Storage-crash-harness.md) (M): Storage crash harness (a65): SIGKILL at named points, reopen oracle, hook x outcome table, findings F1/F2, inventory of files outside the journal (g65), storage reuse cases (k55 S5).
-- [docs/design/Restart-after-kill.md](design/Restart-after-kill.md) (M): Design (mc5, built, off by default, not run on the lab): when the guest waits instead of getting IO after the NFS daemon was killed; one automatic restart, exclusivity, slices.
+- [docs/design/Storage-crash-harness.md](design/Storage-crash-harness.md) (M): Storage crash harness (a65): SIGKILL at named points, reopen oracle, outcome table, files outside the journal (g65), storage reuse (k55 S5).
+- [docs/design/Restart-after-kill.md](design/Restart-after-kill.md) (M): Design (mc5, off by default): when the guest waits, not gets IO, after its daemon was killed; one restart.
 - [docs/design/Core-client-io.md](design/Core-client-io.md) (L): Design (9d5): client writes and reads through the distributed core in the daemon: the rule, missing glue, fail-closed answers, slices, refusals.
-- [docs/design/Core-client-ledger.md](design/Core-client-ledger.md) (S): 9d5 slice 6c3 (built, off by default): A's permanent ledger of operation IDs and objects, what it costs, and what the next authority must take over; last, a proposal on links and the largest write.
+- [docs/design/Core-client-ledger.md](design/Core-client-ledger.md) (S): 9d5 slice 6c3 (built, off): A's permanent ledger of operation IDs and objects, its cost, what the next authority takes over; links, largest write.
 - [docs/design/Core-client-release.md](design/Core-client-release.md) (M): 9d5 slice 6c2 (built, off by default): when A's memory role forgets a published slot, and what it still answers about it.
 - [docs/design/Core-client-retirement.md](design/Core-client-retirement.md) (M): Design (9d5, slice 6c): how A frees finished mutations: proof, late frames, ID ledger, checkpoints, limits, sub-slices.
-- [docs/design/Core-client-receipts.md](design/Core-client-receipts.md) (M): 9d5 slice 6c6 (off by default): how a volume gets past 460 mutations: the receipt floor, the formats with it, the bounds and what it costs; last (tg5), the space of files without a name.
-- [docs/design/Takeover-in-the-daemon.md](design/Takeover-in-the-daemon.md) (M): Design (ad5, not built): a new sequencer after A is lost, in the real daemon: what exists, the steps with their crashes, safety, restarts, slices, open decisions.
+- [docs/design/Core-client-receipts.md](design/Core-client-receipts.md) (M): 9d5 slice 6c6 (off): how a volume gets past 460 mutations: the receipt floor, formats, bounds, cost; the space of files without a name (tg5).
+- [docs/design/Takeover-in-the-daemon.md](design/Takeover-in-the-daemon.md) (M): Design (ad5, partly built, off): a new sequencer after A is lost, in the real daemon: steps with their crashes, safety, restarts, slices, open decisions.
 - [docs/design/Torn-tail-repair.md](design/Torn-tail-repair.md) (M): 9c5 (built): when half a frame at the journal's end may be cut, by an offline operator command; conditions, proof, steps, tests.
 - [docs/design/Emergency-EW1b-plan.md](design/Emergency-EW1b-plan.md) (M): Plan for EW1b (e65): emergency wiring into the daemon, off by default; commits, rules, crash points, lab E02-E04 needs, open questions.
 - [docs/Platform-interfaces.md](Platform-interfaces.md) (M): Shared Go core, the FUSE adapters and guest paths.
@@ -61,7 +61,7 @@
 - [docs/spec/Replication-protocol.md](spec/Replication-protocol.md) (S): All-origin normal replication, commitment and visibility.
   - [docs/spec/Replication-protocol/](spec/Replication-protocol/) (5 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Replication-protocol-formation-recovery.md](spec/Replication-protocol-formation-recovery.md) (M): Part: operator recovery of a half-formed W1 formation group (055).
-- [docs/spec/Replication-protocol-W1-config.md](spec/Replication-protocol-W1-config.md) (M): Part of the replication protocol: replication-serve's W1 configuration keys (task 155) and the transition participant (255).
+- [docs/spec/Replication-protocol-W1-config.md](spec/Replication-protocol-W1-config.md) (M): Part of the replication protocol: replication-serve's W1 configuration keys (155), the transition participant (255).
 - [docs/spec/Takeover.md](spec/Takeover.md) (S): Ownership, fencing, takeover and closure recovery (safety spec).
   - [docs/spec/Takeover/](spec/Takeover/) (16 parts, S to L): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Fence-store.md](spec/Fence-store.md) (M): Fence broker store (8b5, lb5): file store, record checks, external tombstone copy, readers, installation check.
@@ -80,7 +80,7 @@
   - [docs/spec/Preferred-owner/](spec/Preferred-owner/) (2 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Preferred-owner-W6-wiring.md](spec/Preferred-owner-W6-wiring.md) (M): W6 placement request counters at frontend admission (off by default) and the remaining handoff slices.
 - [docs/spec/Transactions.md](spec/Transactions.md) (S): Cross-volume transactions.
-  - [docs/spec/Transactions/](spec/Transactions/) (9 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
+  - [docs/spec/Transactions/](spec/Transactions/) (10 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Volumes.md](spec/Volumes.md) (M): Volumes and replication-group boundaries.
 - [docs/spec/Public-claims.md](spec/Public-claims.md) (M): Ordinary public bindings and the durable claim ledger.
 - [docs/spec/Logical-views.md](spec/Logical-views.md) (S): Bounded committed owner RAM views.
@@ -145,21 +145,24 @@
 - [docs/Integration-tests.md](Integration-tests.md) (S): Native integration scenarios, assertions and gates.
 - [docs/Lab-operations.md](Lab-operations.md) (M): Lab operations, scripts, results and current state; read before lab work.
 - [docs/Lab-replication.md](Lab-replication.md) (S): Lab replication from f3 to f2; read before recovery.
-- [docs/lab/results/20261223-nfs7-r8/README.md](lab/results/20261223-nfs7-r8/README.md) (S): NFS7 window r8 (nfs7-20261223-r8): W0 to W9 PASS, hard NFS mounts from Rocky; results, limits and end state.
-- [docs/lab/results/20261223-guest-gate-r9/README.md](lab/results/20261223-guest-gate-r9/README.md) (S): NFS guest gate r9 (b55) on f3 and Rocky: G1 to G10 passed, 76 of 76 attempts; numbers, deviations and limits.
-- [docs/lab/results/20261223-fence-r2/README.md](lab/results/20261223-fence-r2/README.md) (S): Fence exercise r2 (7b5) with hfs-test0 on f3: all five cases passed; not a fence proof.
+- [docs/lab/results/20261223-nfs7-r8/README.md](lab/results/20261223-nfs7-r8/README.md) (S): NFS7 window r8: W0 to W9 PASS, hard mounts from Rocky; results, limits.
+- [docs/lab/results/20261223-guest-gate-r9/README.md](lab/results/20261223-guest-gate-r9/README.md) (S): NFS guest gate r9 (b55): G1 to G10 passed, 76 of 76; numbers, limits.
+- [docs/lab/results/20261223-fence-r2/README.md](lab/results/20261223-fence-r2/README.md) (S): Fence exercise r2 (7b5): all five cases passed; not a fence proof.
 - [docs/lab/NFS7-window-plan.md](lab/NFS7-window-plan.md) (M): NFS7 (task a55) lab window plan: network, tools, send-queue test, hard mounts, NFS6 profile (not run).
 - [docs/lab/Emergency-E01-E04-runbook.md](lab/Emergency-E01-E04-runbook.md) (S): EW1a/EW1b (tasks l15, e65) emergency lab profiles E01-E04: preconditions and steps (not run).
 - [docs/lab/Fence-store.md](lab/Fence-store.md) (M): Fence broker store (lb5): install store, copy and key on f3, check them, and act on an incident (not run).
-- [docs/lab/Fence-exercise.md](lab/Fence-exercise.md) (S): Isolated fence exercise (s15): install the f3 helper, enrol hfs-test0..2, dry run, bounded ACPI stop, negative cases (not run).
-- [docs/lab/Guest-vm-window.md](lab/Guest-vm-window.md) (L): Run sheet of the guest_vm window (qc5): the open conditions for guestVMReleased, one per step, with the guests, STOP rules and by-hand checks (not run).
-- [docs/lab/Fence-exercise-sheet.md](lab/Fence-exercise-sheet.md) (M): Run-sheet of the fence exercise (7b5): fence-window.sh steps, STOP rules, rollback, f3-only facts, fakes, store test on ZFS (not run).
-- [docs/lab/Power-cut-trim-window.md](lab/Power-cut-trim-window.md) (M): Run sheet of the window before the trim key is set (rc5): cuts of the real daemon with it, in a trimmed start and in a first trim (not run on the lab).
+- [docs/lab/Fence-exercise.md](lab/Fence-exercise.md) (S): Isolated fence exercise (s15): f3 helper, enrolment, dry run, bounded ACPI stop, negative cases.
+- [docs/lab/Guest-vm-window.md](lab/Guest-vm-window.md) (L): Run sheet of the guest_vm window (qc5, passed): the open conditions for guestVMReleased, STOP rules, by-hand checks.
+- [docs/lab/Old-workspaces-pair.md](lab/Old-workspaces-pair.md) (M): Run sheet: remove_old_workspaces on a local VM pair with ZFS (fl5, D6; r2 passed).
+- [docs/lab/results/20261226-old-workspaces-pair-r2/README.md](lab/results/20261226-old-workspaces-pair-r2/README.md) (S): Its run r2: PASS.
+- [docs/lab/Restart-pair.md](lab/Restart-pair.md) (M): Run sheet for one restart after a kill (mc5) on a local pair of VMs.
+- [docs/lab/Fence-exercise-sheet.md](lab/Fence-exercise-sheet.md) (M): Run sheet of the fence exercise (7b5, passed): steps, STOP rules, rollback, f3-only facts, store test on ZFS.
+- [docs/lab/Power-cut-trim-window.md](lab/Power-cut-trim-window.md) (M): Run sheet of the window before the trim key is set (rc5): cuts of the real daemon with it (not run on the lab).
 - [docs/lab/Power-cut-room.md](lab/Power-cut-room.md) (S): Power-cut runs: room on f3 and in the guest, and removing the datasets of older runs (`--clean`).
 - [docs/lab/Power-cut-verdict.md](lab/Power-cut-verdict.md) (M): Power-cut test: the rules for PASS, FAIL and INCONCLUSIVE, by which `judge` reads the evidence.
-- [docs/lab/Power-cut.md](lab/Power-cut.md) (M): Power-cut test of the storage core on ZFS (o55): cases, PASS rules, driver, full journal, J0, record size; result of 2026-12-24 (passed) and what it does not show.
-- [docs/lab/NFS7-r8-jail.md](lab/NFS7-r8-jail.md) (M): NFS7 fill r8 (B3): the server in a VNET jail on f3 so that pf never sees its traffic; setup, isolation, self-test W1a before Rocky stops, W0 facts, assumed FreeBSD behaviour.
-- [docs/lab/Guest-gate.md](lab/Guest-gate.md) (M): NFS guest gate G1-G10 (b55, tb5): pass, fail and inconclusive rules, workloads, limits, evidence files, placeholders (r9 passed).
+- [docs/lab/Power-cut.md](lab/Power-cut.md) (M): Power-cut test of the storage core on ZFS (o55): cases, PASS rules, driver, full journal, record size; passed on 2026-12-24, and its limits.
+- [docs/lab/NFS7-r8-jail.md](lab/NFS7-r8-jail.md) (M): NFS7 fill r8 (B3): the server in a VNET jail on f3, unseen by pf; setup, isolation, self-test.
+- [docs/lab/Guest-gate.md](lab/Guest-gate.md) (M): NFS guest gate G1-G10 (b55, tb5): rules of the verdicts, workloads, limits, evidence files (r9 passed).
 - [docs/lab/Guest-gate-run.md](lab/Guest-gate-run.md) (M): NFS guest gate run sheet (b55, tb5): preconditions, steps and times, undo, state after every fault, rehearsal (r9 passed).
 - [docs/Lab-readiness.md](Lab-readiness.md) (S): Plan-bound boot and restoration readiness.
 - [docs/Lab-runner.md](Lab-runner.md) (M): Plan-bound lab runner (hfs-lab).
@@ -187,7 +190,7 @@
 Frozen or superseded, one line per folder. Open a file only when a task names it.
 
 - [docs/Status-log.md](Status-log.md) (6 files): README status entries up to 2026-12-17, moved unchanged.
-- [docs/](./) (10 files): Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing (tasks 455 to 755). The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat). In `docs/reviews/`: reviews and task reconciliation of 2026-10-30.
-- [docs/lab/results/](lab/results/) (191 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), and NFS7 r1 to r7; later runs are live.
+- [docs/](./) (11 files): Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing (tasks 455 to 755). The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat). In `docs/reviews/`: reports of reviews.
+- [docs/lab/results/](lab/results/) (192 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), and NFS7 r1 to r7; later runs are live.
 - [docs/lab/](lab/) (32 files): 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2, r3 and r5 and of Rocky's LAN name (`NFS7-lan-pin.md`).
 - [docs/spec/](spec/) (13 files): Specs of the removed retained-9p bridge (`Retained-9p-*.md`) and, in `docs/design/`, design notes (et4, hh4, s64, vj4, vv4, xf4).

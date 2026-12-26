@@ -29,6 +29,8 @@ What a node with `all_origin_takeover` shows a person of a takeover, and what th
 
 **A restart is said only where it helps.** One exception to each of them, which each text of the status names: the node of B, while A's disk cannot be read. [What B retained](14-the-rights-of-a-serving-node.md#bs-memory-of-transactions) is in its RAM only and goes with the launch.
 
+**No restart makes a node A or B again** (C87, finding 85). An authority names the very launches of A and B. The next launch of such a node installs the same authority and has only the right to choose there, for which nobody asks it. So at the node of A or B every text that names a restart also says that the volume needs a successor in any case: the restart ends the stop of that daemon, and it is needed for what it finds out, but it brings no A back. Only at a node that was neither does it end the matter. That holds for a held node as for one that serves.
+
 ## An answer that cannot be read
 
 C34. The node holds every authority, a successor too, for nobody knows what was answered, and about whom. **To remove the file is to say that nothing was answered: it opens the gates.** So a person has two ways, and else the node stays out. The other two nodes go on without it.
@@ -73,16 +75,19 @@ Only what this node has on its disk or in its RAM is shown. A controller whose o
 
 ## A stopped node that serves
 
-C72. A step takes no authority away, so `not_installed` is not there, and `WAITING(sequencer-gate)` at A says only that something stopped. **So `takeover.stopped` says what a held node is told in `not_installed`:** one `reason`, its `error` and `needs`, with the words [above](#why-a-node-holds). It is there only while an authority is installed under which this node may not act any more, and goes when a successor is installed. After a step it is one of these:
+C72. A step takes no authority away, so `not_installed` is not there, and `WAITING(sequencer-gate)` at A says only that something stopped. **So `takeover.stopped` says what a held node is told in `not_installed`:** one `reason`, its `error` and `needs`, with the words [above](#why-a-node-holds). It is there only while an authority is installed under which this node may not act any more, and goes when a successor is installed. It is one of these, the first four after a step:
 
 | Reason | What ends it |
 | --- | --- |
 | `GATES_STOPPED` | the answer is stored: only a successor |
 | `GATES_STOPPED_UNANSWERED` | no answer is stored: wait, or a restart of this daemon if the attempt is given up; not at the node of B while A's disk cannot be read |
-| `STORE_FAILED` | the write of the answer has an uncertain end: the disk is kept, then a restart of this daemon shows whether the answer is there, and then it is `GATES_STOPPED`. If an earlier answer about this authority is stored, it is that at once |
-| `CLOSED` | a promise is kept, whether an answer is stored or not: only a successor. Such a promise comes with 6i-6; the status can say it before |
+| `STORE_FAILED` | the write of the answer has an uncertain end: the disk is kept, then a restart of this daemon shows whether the answer is there, and then it is `GATES_STOPPED`. If an earlier answer about this authority is stored, it is that at once. Also the write of a promise can end so; if the promise is there then, it is `CLOSED` |
+| `CLOSED` | a promise is kept, whether an answer is stored or not: only a successor. It is there from the moment that the promise is durable, so in the middle of a `C1` or `C2` |
+| `EARLIER_LAUNCH` | the authority names an earlier launch of this node as A or B, and that one is over: only a successor |
 
-**`STORE_FAILED` was added with 6i-5b:** without it the status would say that no answer is stored, which nobody knows, and that a restart opens the gates. **`CLOSED` is there already,** as the text of `GATES_STOPPED_UNANSWERED` would promise too much from the first kept promise on. What else the promise store says for good (`RETIRED`, `QUARANTINED`, a failed write) stops the rights of a serving node too, and is shown by the same name. A store of answers that failed at a node that no step stopped is not shown here: it stops nothing. There is no time in it: `not_installed` counts one hold after another, and this one ends only once.
+**`EARLIER_LAUNCH`** (C87) is what the status says behind a restart that ended a stop without an answer, and after every other restart of A or B with this key, for the node cannot know why it was started again and the volume lacks an A or B just the same. It needs no `--restart`, whose readiness line says it too. Each reason above goes before it. At C there is nothing to say.
+
+**`STORE_FAILED` was added with 6i-5b:** without it the status would say that no answer is stored, which nobody knows, and that a restart opens the gates. **`CLOSED` came with it too,** as the text of `GATES_STOPPED_UNANSWERED` would promise too much from the first kept promise on. **One gap stays:** while a promise is just being written, at a disk that hangs, the status still says `GATES_STOPPED_UNANSWERED`, as nobody knows yet whether it will be there. Who restarts the daemon then may find `CLOSED` behind it; that is safe, and says itself what it needs. What else the promise store says for good (`RETIRED`, `QUARANTINED`, a failed write) stops the rights of a serving node too, and is shown by the same name. A store of answers that failed at a node that no step stopped is not shown here: it stops nothing. There is no time in it: `not_installed` counts one hold after another, and this one ends only once.
 
 ## What a refusal needs
 
@@ -103,7 +108,7 @@ C72. A step takes no authority away, so `not_installed` is not there, and `WAITI
 A write of a frame, or of an answer, can end without a result: an error of the disk in a sync, or an append that was cancelled. Then **this launch never answers** `D4` or `C2` again (a frame), or any new step (the answer store), whatever is repeated and whoever asks. Whoever only waits, waits for ever. The refusal has a reason of its own for a frame, `PERSON(write-uncertain)`, 15; for the answer store it is `store-failed`, 4. What ends both, in this order:
 
 1. See to the disk: a restart on one that fails helps nobody. **Keep the disk,** also if a new one takes its place: what was written is on it and nowhere else, and step 4 needs its report.
-2. **Restart this daemon.** Not at the node of B while A's disk cannot be read ([above](#why-a-node-holds)). If this node is the controller's, its attempt ends with it.
+2. **Restart this daemon.** Not at the node of B while A's disk cannot be read ([above](#why-a-node-holds)). If this node is the controller's, its attempt ends with it. At the node of A or B the volume needs a successor [all the same](#why-a-node-holds).
 3. The controller asks again. It gets the stored answer if there is one, and else `OTHER_LAUNCH`. Then the old launch is closed by its own [exclusion](08-rc01-close-and-notes.md#t2-close-per-launch) (`C3`), and the new one is asked for itself.
 4. What the write left is on the disk, or it is not: only the report of that disk says it (`S1`, T8). For a grant that is the issued frontier too.
 

@@ -189,7 +189,7 @@ func Needs(r record.StepRefusal) string {
 		return "raise nothing and stop no guest; look at the promise and at the controller first, which are most likely wrong"
 	case verdict == record.StepPerson && (reason == record.StepPersonUncertain || reason == record.StepPersonStoreFailed):
 		return "see to the disk and keep it, then restart this daemon, as this launch never answers it: not at the node of B while A's disk cannot be read. " +
-			"The old launch then needs its own exclusion, and what was written is known from the report of this disk"
+			"That makes no node A or B again, so the volume needs a successor as before. The old launch then needs its own exclusion, and what was written is known from the report of this disk"
 	case verdict == record.StepNever:
 		return "the attempt is over; stop no guest for it"
 	}

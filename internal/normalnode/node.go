@@ -255,9 +255,6 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 	}
 	n.authorityFile = c.AuthorityFile
 	n.answered.controlDir, r.before = controlDir, n.beforeInstall
-	if n.takeover != nil {
-		r.served = n.takeover.door.Served
-	}
 	if err := n.takeJournal(c.Client); err != nil {
 		return err
 	}

@@ -80,36 +80,74 @@ func readLineages(in RecoverInput) (order []*lineage, copies []Equivalent, err e
 		c := &lineage{hash: hash, authority: a, grants: map[record.NormalRef]grant{}, chosen: map[record.NormalRef]record.NormalRef{}, through: map[record.OriginStream]record.NormalRef{}}
 		e.chains[hash], order = c, append(order, c)
 	}
-	nodes := map[record.UUID]bool{}
-	for _, j := range in.Journals {
-		if nodes[j.Node] {
-			return nil, nil, fmt.Errorf("%w: two journals of one node", ErrContradiction)
-		}
-		nodes[j.Node] = true
-		if _, err := e.read(j.Node, nil, j.Frames); err != nil {
-			return nil, nil, err
-		}
-	}
-	var held []map[record.Hash]bool
-	for _, x := range in.Equivalents {
-		c := e.chains[x.Authority]
-		if c == nil {
-			return nil, nil, fmt.Errorf("%w: a copy for an authority that was never installed before", ErrContradiction)
-		}
-		sums, err := e.read(x.Missing, &x.Authority, x.Frames)
-		if err != nil {
-			return nil, nil, err
-		}
-		if m := memoryHolder(c.authority, x.Missing); x.Holder != m {
-			return nil, nil, fmt.Errorf("%w: a copy for origin %x from launch %x, which was not its memory holder: that was launch %x of node %x", ErrWaiting, x.Missing[:4], x.Holder.Incarnation[:4], m.Incarnation[:4], m.Node[:4])
-		}
-		held = append(held, sums)
+	held, err := e.sources(in)
+	if err != nil {
+		return nil, nil, err
 	}
 	if err := e.decisions(); err != nil {
 		return nil, nil, err
 	}
 	if err := e.witnesses(in); err != nil {
 		return nil, nil, err
+	}
+	e.index(order)
+	for i, x := range in.Equivalents {
+		if x.EndsAt == nil { // a place is handed on as it is
+			if x, err = e.complete(x, held[i]); err != nil {
+				return nil, nil, err
+			}
+		}
+		copies = append(copies, x)
+	}
+	return order, copies, nil
+}
+
+// sources reads the journals and then the copies. held has, for each copy, the digest of
+// each of its frames. A copy also hands on the place where an earlier recovery ended its
+// authority (Equivalent.EndsAt); the first such place stands.
+func (e *evidence) sources(in RecoverInput) (held []map[record.Hash]bool, err error) {
+	nodes := map[record.UUID]bool{}
+	for _, j := range in.Journals {
+		if nodes[j.Node] {
+			return nil, fmt.Errorf("%w: two journals of one node", ErrContradiction)
+		}
+		nodes[j.Node] = true
+		if _, err := e.read(j.Node, nil, j.Frames); err != nil {
+			return nil, err
+		}
+	}
+	for _, x := range in.Equivalents {
+		c := e.chains[x.Authority]
+		if c == nil {
+			return nil, fmt.Errorf("%w: a copy for an authority that was never installed before", ErrContradiction)
+		}
+		if x.EndsAt != nil && (len(x.Frames) > 0 || x.Fence != (record.Hash{})) {
+			return nil, fmt.Errorf("%w: a record of the place where a recovery ended has frames or a fence", ErrContradiction)
+		}
+		if x.EndsAt != nil && (c.endsAt == nil || *x.EndsAt < *c.endsAt) {
+			c.endsAt = x.EndsAt
+		}
+		sums, err := e.read(x.Missing, &x.Authority, x.Frames)
+		if err != nil {
+			return nil, err
+		}
+		if m := memoryHolder(c.authority, x.Missing); x.Holder != m {
+			return nil, fmt.Errorf("%w: a copy for origin %x from launch %x, which was not its memory holder: that was launch %x of node %x", ErrWaiting, x.Missing[:4], x.Holder.Incarnation[:4], m.Incarnation[:4], m.Node[:4])
+		}
+		held = append(held, sums)
+	}
+	return held, nil
+}
+
+// index gives each authority what was read of it: each node's own frames of its slots, the
+// other authorities, and the streams of its epochs that have a frame.
+func (e *evidence) index(order []*lineage) {
+	for p, frames := range e.journals {
+		c := e.chains[p.authority]
+		if c.journals == nil {
+			c.journals = map[record.UUID][][]byte{}
+		}
+		c.journals[p.node] = frames
 	}
 	for _, c := range order {
 		c.all = order
@@ -119,14 +157,6 @@ func readLineages(in RecoverInput) (order []*lineage, copies []Equivalent, err e
 			}
 		}
 	}
-	for i, x := range in.Equivalents {
-		x, err := e.complete(x, held[i])
-		if err != nil {
-			return nil, nil, err
-		}
-		copies = append(copies, x)
-	}
-	return order, copies, nil
 }
 
 // complete checks that a copy, whose frames have the digests held, has the
@@ -172,19 +202,16 @@ func (e *evidence) read(node record.UUID, only *record.Hash, frames [][]byte) (h
 			}
 			return nil, fmt.Errorf("%w: a frame of another origin in a journal", ErrContradiction)
 		}
-		authority, g, named, err := slotAuthority(d)
+		authority, g, named, err := e.slotOf(d, only)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrContradiction, err)
-		}
-		if named && only != nil && authority != *only {
-			return nil, fmt.Errorf("%w: a copy holds a frame of another authority", ErrContradiction)
-		}
-		if named && e.chains[authority] == nil {
-			return nil, fmt.Errorf("%w: a slot of an authority that was never installed before", ErrContradiction)
+			return nil, err
 		}
 		if named && only == nil {
 			p := part{authority, node}
 			e.journals[p] = append(e.journals[p], raw)
+		}
+		if p, ok := d.rec.Payload.(record.SlotSelection); ok && only == nil {
+			e.certificate(d.ref, p)
 		}
 		if known, err := e.place(d.ref); err != nil {
 			return nil, err
@@ -197,14 +224,37 @@ func (e *evidence) read(node record.UUID, only *record.Hash, frames [][]byte) (h
 			e.later = append(e.later, d)
 			continue
 		}
-		if g.header.Origin != d.ref.Stream || g.header.OriginLaunch != d.ref.Creator || g.rec.Operation != d.rec.Operation {
-			return nil, fmt.Errorf("%w: a fragment encloses another origin's grant", ErrContradiction)
+		if err := e.fragment(d, g, authority); err != nil {
+			return nil, err
 		}
-		c := e.chains[authority]
-		c.grants[g.ref], e.fragments[d.ref] = g, g.ref
-		c.cover(d.ref)
 	}
 	return held, nil
+}
+
+// slotOf is slotAuthority for a frame of a journal, or of a copy for only: the authority
+// must be one that was installed, and in a copy the one the copy is for.
+func (e *evidence) slotOf(d decoded, only *record.Hash) (authority record.Hash, g grant, named bool, err error) {
+	authority, g, named, err = slotAuthority(d)
+	switch {
+	case err != nil:
+		return authority, g, false, fmt.Errorf("%w: %v", ErrContradiction, err)
+	case named && only != nil && authority != *only:
+		return authority, g, false, fmt.Errorf("%w: a copy holds a frame of another authority", ErrContradiction)
+	case named && e.chains[authority] == nil:
+		return authority, g, false, fmt.Errorf("%w: a slot of an authority that was never installed before", ErrContradiction)
+	}
+	return authority, g, named, nil
+}
+
+// fragment takes the grant g that the fragment d of authority encloses.
+func (e *evidence) fragment(d decoded, g grant, authority record.Hash) error {
+	if g.header.Origin != d.ref.Stream || g.header.OriginLaunch != d.ref.Creator || g.rec.Operation != d.rec.Operation {
+		return fmt.Errorf("%w: a fragment encloses another origin's grant", ErrContradiction)
+	}
+	c := e.chains[authority]
+	c.grants[g.ref], e.fragments[d.ref] = g, g.ref
+	c.cover(d.ref)
+	return nil
 }
 
 // place notes a frame's journal position and reports one that was read before,
@@ -234,6 +284,9 @@ func (e *evidence) decisions() error {
 		}
 		c := e.chains[p.Slot.Authority]
 		g, whole := c.grants[p.Grant]
+		if whole && c.ended(g) {
+			continue // an earlier recovery's successor began without it, see lineage.ended
+		}
 		whole = whole && len(p.Fragment) > 0 && !slices.ContainsFunc(p.Fragment, func(f record.NormalRef) bool { return e.fragments[f] != p.Grant })
 		if !whole {
 			return fmt.Errorf("%w: a choice without the fragment of its grant", ErrWaiting)
@@ -276,12 +329,15 @@ func memoryHolder(a record.NormalAuthority, origin record.UUID) record.Launch {
 // journal ends in a frame that was cut off, nothing else shows whether A acted on it.
 func (c *lineage) covered(in RecoverInput) error {
 	for _, node := range c.authority.Admitted {
-		if slices.ContainsFunc(in.Equivalents, func(e Equivalent) bool { return e.Missing == node && e.Authority == c.hash }) {
+		if c.copied(in, node) {
 			continue
 		}
 		if !slices.ContainsFunc(in.Journals, func(j Journal) bool { return j.Node == node }) {
 			if in.OwnWrites && node == c.authority.Sequencer.Node {
 				return fmt.Errorf("%w: no journal of A (node %x) and no copy of its memory holder B", ErrOwnUndecided, node[:4])
+			}
+			if in.OthersWrites && node != c.authority.Sequencer.Node {
+				return fmt.Errorf("%w: no journal of the admitted origin %x. A's certificates alone do not decide for it: only its own disk says how far A's stream went, see certificate.go", ErrWaiting, node[:4])
 			}
 			return fmt.Errorf("%w: no journal of the admitted origin %x", ErrWaiting, node[:4])
 		}

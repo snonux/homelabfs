@@ -53,7 +53,7 @@ func (c *toldClients) writer(node int, names ...string) {
 func (c *toldClients) stopping() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.fourth
+	return c.stops
 }
 
 func (c *toldClients) creates(node int, name string) fsapi.Errno {
@@ -75,11 +75,24 @@ func (c *toldClients) creates(node int, name string) fsapi.Errno {
 // D3 or D4 came to A, B or C, at each message and disk step, ends, and what it was told is what A has: OK only
 // with a published slot, Unavailable only without a claim, also after the others went on.
 func TestReviewT66i5bWhatTheClientsWereTold(t *testing.T) {
+	whatTheClientsWereTold(t, [2][]uint16{everyStep[:2], everyStep[1:2]})
+}
+
+// The same with a C2, behind a C1 and alone (T6 slice 6i-6).
+func TestWhatTheClientsWereToldBesideC2(t *testing.T) {
+	whatTheClientsWereTold(t, [2][]uint16{everyStep[2:], everyStep[3:]})
+}
+
+func whatTheClientsWereTold(t *testing.T, rows [2][]uint16) {
+	t.Helper()
 	for victim, name := range roleNames {
 		run := func(t *testing.T, seed uint64, at int) (points int, told map[fsapi.Errno]int, lateOK int) {
-			c := &toldClients{endless: at == 0, stopLife: newStopLife(t, seed, false, victim, at, at%2 == 0, false), open: map[string]*fsapi.Request{}, late: map[string]bool{}, code: map[string]fsapi.Errno{}}
+			c := &toldClients{endless: at == 0, stopLife: newStopLife(t, seed, false, victim, at, rows[at%2], false), open: map[string]*fsapi.Request{}, late: map[string]bool{}, code: map[string]fsapi.Errno{}}
 			var first sync.Once
-			hook := func(string) error {
+			hook := func(op string) error {
+				if !ofAnAnswer(op) {
+					return nil
+				}
 				first.Do(func() {
 					c.mine.Lock()
 					defer c.mine.Unlock()
@@ -198,7 +211,7 @@ func (p *pickyEtcd) GetReservation(ctx context.Context, v fsapi.UUID) (coord.Res
 	return r, err
 }
 
-// Nobody who is not entitled stops anything of a node that serves, with D3 or D4, in any role. The same steps and
+// Nobody who is not entitled stops anything of a node that serves, with any of the four steps, in any role. The same steps and
 // rights are behind this door as behind the node's own.
 func TestReviewT66i5bNothingBeforeTheRightOfTheAsker(t *testing.T) {
 	type wrong struct {
@@ -243,8 +256,7 @@ func TestReviewT66i5bNothingBeforeTheRightOfTheAsker(t *testing.T) {
 			if err := door.Open(steps, func() error { return nil }); err != nil {
 				t.Fatal(err)
 			}
-			door.Served(h.hash())
-			for _, step := range []uint16{participant.StepGate, participant.StepPreserve} {
+			for _, step := range everyStep {
 				r := h.ask(n, step)
 				if c.ask != nil {
 					c.ask(&r)
@@ -273,21 +285,19 @@ func TestReviewT66i5bNothingBeforeTheRightOfTheAsker(t *testing.T) {
 
 // The answer to a step is lost at each step of the disk: whoever asked is gone. Another attempt comes in the middle
 // and gets BUSY. The repeat gets the answer, byte for byte the same from then on, and the other one gets its own.
+// With a promise the other one has the higher counters, and whichever comes first, both get an answer that stays.
 func TestReviewT66i5bALostAnswerAndASecondAsker(t *testing.T) {
 	for role := range roleNames {
-		for _, step := range []uint16{participant.StepGate, participant.StepPreserve} {
+		for _, step := range everyStep {
 			for at := 1; ; at++ {
-				h, n := inRole(t, role)
-				alone(t, n)
-				disk := newStoreDisk(t, vfs.Config{})
-				h.answersAt(n, disk)
-				h.grants.say(nil)
-				if ok, err := n.InstallAuthority(); !ok || err != nil {
-					t.Fatal(ok, err)
-				}
+				h, n, disk := servesOn(t, role)
 				door, ask := n.takeover.door, h.ask(n, step)
-				other := ask
-				other.Key.Attempt = id(93)
+				other, reason := ask, HeldGates
+				other.Key.Attempt = laterAttempt
+				if step >= participant.StepPromise {
+					other.Closes = []participant.Close{{Predecessor: h.hash(), Promise: h.promiseOf(laterAttempt, countersOf(laterAttempt), h.auth.RegistryRevision)}}
+					reason = HeldClosed
+				}
 				ctx, cancel := context.WithCancel(t.Context())
 				seen := 0
 				hook := func(string) error {
@@ -326,7 +336,6 @@ func TestReviewT66i5bALostAnswerAndASecondAsker(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				again.Served(h.hash())
 				var asks sync.WaitGroup
 				var mu sync.Mutex
 				got := map[record.UUID][][]byte{}
@@ -359,7 +368,7 @@ func TestReviewT66i5bALostAnswerAndASecondAsker(t *testing.T) {
 				if len(got) != 2 {
 					t.Fatal("not both attempts are answered")
 				}
-				h.tells(n, "both are answered", HeldGates)
+				h.tells(n, "both are answered", reason)
 			}
 		}
 	}
@@ -371,14 +380,7 @@ func TestReviewT66i5bThePowerGoesWhileItAnswers(t *testing.T) {
 	saw := map[string]int{}
 	for _, step := range []uint16{participant.StepGate, participant.StepPreserve} {
 		for at := 1; ; at++ {
-			h, n := inRole(t, roleC)
-			alone(t, n)
-			disk := newStoreDisk(t, vfs.Config{})
-			h.answersAt(n, disk)
-			h.grants.say(nil)
-			if ok, err := n.InstallAuthority(); !ok || err != nil {
-				t.Fatal(ok, err)
-			}
+			h, n, disk := servesOn(t, roleC)
 			seen := 0
 			hook := func(string) error {
 				if seen++; seen >= at {
@@ -426,12 +428,14 @@ func TestReviewT66i5bABuildThatFailsBehindItsReserve(t *testing.T) {
 		c.room = nil // the Machine is refused, which is built behind the reserve
 	})
 	r := w.nodes[roleA].r
-	served := false
-	r.served = func(record.Hash) { served = true }
+	hash, err := record.NormalAuthorityHash(w.authority)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := r.Install(w.authority); !errors.Is(err, fsapi.Unsupported) || !strings.Contains(err.Error(), "room") {
 		t.Fatal("not the failure behind the reserve: ", err)
 	}
-	if served {
+	if _, none := r.roles.closureFor(hash); none == nil {
 		t.Fatal("it is served")
 	}
 	ledger := (&Node{repl: r}).ledgerFor(w.authority, r.local)
@@ -445,11 +449,11 @@ func TestReviewT66i5bABuildThatFailsBehindItsReserve(t *testing.T) {
 	}
 }
 
-// Finding 85. A step at A or B stops, and no answer is stored. The status says to restart this daemon once the attempt
-// is given up. But the authority names the very launches of A and B: the next one installs it, and may do nothing under
-// it but make a choice, which nobody asks for. So the volume gets no A back, and the status is silent then: it has
-// neither stopped nor not_installed. Only at C a restart ends the stop.
-func TestReviewT66i5bShowsThatARestartGivesNoABack(t *testing.T) {
+// Finding 85, cured with C87 and turned round. A step at A or B stops, and no answer is stored. The authority names
+// the very launches of A and B: the next one installs it, and may do nothing under it but make a choice, which nobody
+// asks for. So the volume gets no A back by a restart, and the status says that before it and after it. Only at C a
+// restart ends the stop, and there nothing is said behind it.
+func TestReviewT66i5bARestartGivesNoABack(t *testing.T) {
 	for role, name := range roleNames {
 		h, n, root := serves(t, role)
 		root.fail = participant.Directory // the first directory of the answers cannot be made
@@ -458,27 +462,34 @@ func TestReviewT66i5bShowsThatARestartGivesNoABack(t *testing.T) {
 		}
 		s := n.AdminTakeover().Stopped
 		if s == nil || s.Reason != HeldUnanswered || !strings.Contains(s.Needs, "restart this daemon") {
-			t.Fatalf("CURED? %s: %+v: turn this test round", name, s)
+			t.Fatalf("%s: %+v", name, s)
 		}
-		if err := n.Close(); err != nil {
-			t.Fatal(err)
+		if says := strings.Contains(s.Needs, "node of "+name+": no restart makes it "+name+" again, so the volume needs a successor"); says != (role != roleC) {
+			t.Fatalf("%s: %q", name, s.Needs)
 		}
-		roles := *h.cfg.Replication.Roles
-		roles.Journals = NewSharedJournals(roles.Journals.(*SharedJournals).backend, sharedLimits)
-		h.cfg.Replication.Roles = &roles
-		next := h.start()
+		next := h.restarted(n)
 		if ok, err := next.InstallAuthority(); !ok || err != nil {
 			t.Fatal(ok, err)
 		}
-		if permitted(next) != (role == roleC) || next.AdminTakeover().Stopped != nil || next.AdminNotInstalled() != nil {
-			t.Fatalf("CURED? %s: permitted %v, stopped %+v, not installed %+v: turn this test round", name, permitted(next), next.AdminTakeover().Stopped, next.AdminNotInstalled())
+		if permitted(next) != (role == roleC) || next.AdminNotInstalled() != nil {
+			t.Fatalf("%s: permitted %v, not installed %+v", name, permitted(next), next.AdminNotInstalled())
+		}
+		s = next.AdminTakeover().Stopped
+		if role == roleC {
+			if s != nil {
+				t.Fatalf("C: %+v", s)
+			}
+			continue
+		}
+		if s == nil || s.Reason != HeldEarlierLaunch || !strings.Contains(s.Error, "as "+name) || !strings.Contains(s.Needs, "successor") || !strings.Contains(s.Needs, "no restart helps") {
+			t.Fatalf("%s behind the restart: %+v", name, s)
 		}
 		var kinds []fence.Kind
 		for _, r := range next.repl.roles.rights[h.hash()] {
 			kinds = append(kinds, r.Domain().Kind)
 		}
 		if !slices.Equal(kinds, []fence.Kind{fence.OriginChoice}) {
-			t.Fatalf("CURED? %s has %v", name, kinds)
+			t.Fatalf("%s has %v", name, kinds)
 		}
 	}
 }

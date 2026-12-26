@@ -46,11 +46,12 @@ type Admitter interface {
 //
 // It is a Ledger for the Machine and a shared stream for origin.Config.Shared.
 // Each placement is synced before it returns, so a grant is durable on A
-// before the Machine sends it. That is option (a) of open gap G-13
-// (Replication-protocol.md, "Decision 2 (G-13)"), which the spec's delegated
-// decision (b) rejects for adding an A fsync to every remote write; the owner
-// may override (b), so the choice is not settled, and R11 must either move
-// the sync to the FIFO append queue of (b) or record the override. A refused
+// before the Machine sends it. That is option (a) of G-13, which the owner
+// decided on 2026-12-26 (Replication-protocol, "Decision 2 (G-13)"): a
+// successor decides a slot whose origin's disk is gone by A's certificate, and
+// that is sound only if A's journal has every grant and certificate that led
+// to an answer (Transactions part 10, item 2). No change may move this sync
+// behind the send. A refused
 // frame writes nothing and gates nothing, also when the source has no room for
 // it; a failed sync gates the allocator.
 //

@@ -173,8 +173,10 @@ default": fail closed, smallest scope, feature deferred):
   an install carrying the token cannot run after its call has ended. Each PUBLISHED is recorded in
   A's published history before it is sent (`normalnode.PublishedLog`).
 - **G-13 stays at option (a)** in the wiring: the allocator syncs each grant
-  before it is sent. Moving the sync to the FIFO append queue of decision (b)
-  is deferred; (a) is the fail-closed choice. Task y25 re-took this decision
+  before it is sent. Since 2026-12-26 that is the owner's decision and not a
+  deferral ([decision 2](01-roles-grants-commit.md#message-schema-addendum-r01-gaps-g-01-and-g-13)):
+  the recovery of a mixed chain rests on it. Before that: moving the sync to the FIFO append queue of decision (b)
+  was deferred; (a) is the fail-closed choice. Task y25 re-took this decision
   on 2026-12-15 under Paul's standing rule (defer the feature): option (b)
   removes A's grant sync from the send path, so it needs the FIFO append
   queue with its poisoning rule (decision 2, point 3), the

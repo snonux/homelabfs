@@ -188,7 +188,10 @@ If the kill came before the call was durable, the second one is simply the first
    cannot be read or is not understood counts as spent.
 2. **One, not a rate.** While it says that a restart was made, there is no second one, whatever time
    has passed: that bounds a deadly call and a slow leak without a clock.
-3. **Armed again by an operator only:** a SIGHUP whose daemon then serves removes the file.
+3. **Armed again by an operator only:** a SIGHUP removes the file once its daemon serves. If no stage is
+   recorded there is no guest to serve: then a good answer of that daemon is enough, or the alarm could not
+   be ended after an unstage. While a stage is recorded that is not served, or the records cannot
+   be read, the file stays, and the next answer is looked at again.
 4. **A "no" lasts too:** a new supervisor that finds one refuses until SIGHUP. Without the key it starts
    the daemon, as before. The "no" is written after the export answers IO, and tried again every
    second until it is there. Only a supervisor that is killed before that leaves none.
@@ -206,8 +209,11 @@ If the kill came before the call was durable, the second one is simply the first
    reads the same disk and has no bound, as in every start.
 7. **SIGUSR1 ends it.** Until the new daemon serves, an operator's SIGUSR1 ends it, and the export
    answers IO. One that comes during the decision does the same as soon as the daemon was started.
-   `killed.json` names SIGUSR1, whatever the daemon was doing. If it was being ended already, or an
-   operator's start failed after an ignored one, the reason says that SIGUSR1 came meanwhile.
+   `killed.json` names SIGUSR1, whatever that daemon was doing. If it was being ended already, or an
+   operator's start failed after an ignored one, the reason says that SIGUSR1 came meanwhile. **Not named**
+   there: a SIGUSR1 that comes during a decision that is a no, or before a start that then fails. There is no
+   daemon to end, the export answers IO all the same, and the reason in the file is the true one. The log
+   says that SIGUSR1 changed nothing.
 8. A daemon that is not its own child and ends gives IO, as today (`takeRecords`). `Restart=no` stays.
 
 ## Exclusivity
@@ -250,9 +256,10 @@ or IO" gives IO and no start; `killed.json` cannot be written, damaged volume, r
 never serving: IO within the deadline; another process takes the volume in the gap.
 
 **Slice 3, built: the alarm.** A series of its own, `homelabfs_supervisor_restart_spent`, because the state
-cannot carry it: it is `serving` again. It is 1 from the moment the restart is on disk until a daemon
-that was started by SIGHUP serves, the same moment that allows the next restart. `killed.json` carries it
+cannot carry it: it is `serving` again. It is 1 from the moment the restart is on disk until
+SIGHUP allows the next one (3. above). `killed.json` carries it
 over a new supervisor, behind a later refusal by the field `spent`; no decision reads that field. A
+new supervisor looks for it at once, and again before its first daemon, so one bad look does not lose it. A
 supervisor that cannot read the file refuses, which has its own alarm. Default taken: no page after an accepted
 stop, but again once a supervisor runs. Tests: real daemons and supervisors killed in turn, `promtool`
 for the rule, and the metrics bridge rejects a daemon's reply with the series.
@@ -290,4 +297,9 @@ until then. The tests here use a client of their own, not a kernel mount.
   send SIGHUP, or the next kill gives IO.
 - **Tried on FreeBSD 15.1 in a VM:** `zpool get failmode` as the supervisor calls it, which also
   refuses UFS and devfs, and `protect -p`, which covers the supervisor and no later child.
-- **Not known:** the reconnection delay on Rocky, and both memory peaks on FreeBSD.
+- **Also seen there, 2026-12-26:** in a plain jail `zpool` does not find the pool, so every restart is refused. That is the
+  safe side; [what the jail needs](../lab/Restart-pair.md#a-jail-and-its-pool) is not checked before a kill.
+- **Not known:** the reconnection delay on a real Rocky (in an emulated one it was at most 2.4 s, 12 times), and both memory peaks
+  on FreeBSD. M1 to M8 have a
+  [run sheet for a local pair](../lab/Restart-pair.md). [Tried in an emulated pair](../lab/Restart-pair.md#what-was-tried), which is not the proof;
+  M7 needs k3s.

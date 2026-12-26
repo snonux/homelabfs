@@ -290,7 +290,7 @@ func (s *roleState) recoverRuns(ctx context.Context, limits segment.OriginLimits
 // from B's disk for the slots that B released (run_recovery_partner_disk.go); copies has
 // what the disks hold of other nodes' journals.
 func (s *roleState) runInput(ctx context.Context, limits segment.OriginLimits, a record.NormalAuthority, e runEvidence, baseline record.Hash) (in origintxn.RecoverInput, highest map[record.Hash]uint64, copies diskCopies, err error) {
-	in = origintxn.RecoverInput{Predecessors: e.Predecessors, Successor: a, Baseline: baseline, Equivalents: e.Copies, Gone: e.Ended, OwnWrites: s.cfg.runs.ownWrites}
+	in = origintxn.RecoverInput{Predecessors: e.Predecessors, Successor: a, Baseline: baseline, Equivalents: e.Copies, Gone: e.Ended, OwnWrites: s.cfg.runs.ownWrites, OthersWrites: s.cfg.runs.othersWrites}
 	highest, copies = map[record.Hash]uint64{}, diskCopies{}
 	for _, d := range e.Disks {
 		journal, witnesses, held, err := d.readAll(ctx, limits, a, e, highest)
