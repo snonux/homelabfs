@@ -147,3 +147,27 @@ func TestClientNumberedReplyTimeout(t *testing.T) {
 		t.Fatal("late grant lost or repeated")
 	}
 }
+
+func TestClientNumberedNoEviction(t *testing.T) {
+	w := newClientWorldWith(t, 3926, ClientOptions{Numbered: true})
+	c := w.clients[roleC]
+	s, err := c.MutationSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := numberedCreate(w, "same")
+	run := func(n uint64) fsapi.Errno {
+		return w.code(numberedRequest(t, c, record.RequestID{Session: s, Number: n}, fsapi.Cred{}, q))
+	}
+	if run(2) != fsapi.Invalid || run(1) != fsapi.OK {
+		t.Fatal("gap took first number")
+	}
+	for n := uint64(2); n <= maxNumberedRequests; n++ {
+		if code := run(n); code != fsapi.Exists {
+			t.Fatalf("denied %d: %v", n, code)
+		}
+	}
+	if run(maxNumberedRequests+1) != fsapi.NoSpace || run(1) != fsapi.OK || run(2) != fsapi.Exists || w.net.requestsSent() != maxNumberedRequests {
+		t.Fatal("forgot an old ID or allowed another request")
+	}
+}
