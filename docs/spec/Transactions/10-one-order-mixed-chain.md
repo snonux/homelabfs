@@ -133,6 +133,13 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      another origin, as slice 3a did for own writes (`fsservice.OwnWritesRead`), and 5b lifts
      that refusal with the code that applies them. No world, a test's included, begins over
      such a history and loses the write in silence.
+     Built of 5a so far (2026-12-26, off): a write of another origin is read where O's journal
+     is in the evidence, with A or A and B cut, and the refusal of S1. Open in 5a, each a
+     refusal today and held by a test: A's certificate where O's disk is not handed in (the
+     recovery waits for it) and where O's journal lost its choice (H4; refused, since A's
+     disk names O's journal further than it reads); a choice in a copy of O's stream; and H3.
+     Until 5b every ordinary write of another origin behind any open transaction is refused,
+     which is stricter than V1.
    - *5b, the successor's view:* item 3 in `fsservice.RecoverTransactions` and the node's
      `recoverRuns`: the effects, the answers table, the images compared bit by bit with what the
      old A showed, and the history of V1. Item 4 as far as it needs no checkpoint (B1): the

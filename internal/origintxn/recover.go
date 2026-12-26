@@ -834,6 +834,12 @@ func (r *Recovered) close() error {
 		if t.Outcome == nil && slices.ContainsFunc(r.own, func(w OwnWrite) bool { return t.claimed.before(w.at) }) {
 			return fmt.Errorf("%w: an own write of A behind the open transaction of request %d", ErrUnsupported, t.ID.Request.Number)
 		}
+		// The same for a write of another origin, by its own name. Across authorities such
+		// evidence exists (a successor's first run that was taken back); slice 5b first
+		// aborts those transactions, and until then every such history is refused (V1).
+		if t.Outcome == nil && slices.ContainsFunc(r.others, func(w OwnWrite) bool { return t.claimed.before(w.at) }) {
+			return fmt.Errorf("%w: an ordinary write of another origin behind the open transaction of request %d", ErrUnsupported, t.ID.Request.Number)
+		}
 	}
 	for _, t := range r.transactions {
 		if t.Commit && t.Plan.Source == (record.ObjectID{}) {

@@ -185,31 +185,7 @@ func (c *cutsOfA) cutAt(at int) (cut bool) {
 	if again, _, _ := say(); again != first {
 		t.Fatalf("cut %d: two recoveries from the same evidence: %s, then %s", at, first, again)
 	}
-	switch {
-	case refused != nil:
-		name := ""
-		for n, e := range map[string]error{"waiting": origintxn.ErrWaiting, "unsupported": origintxn.ErrUnsupported, "contradiction": origintxn.ErrContradiction, "own undecided": origintxn.ErrOwnUndecided} {
-			if errors.Is(refused, e) {
-				name = n
-			}
-		}
-		if name == "" || name == "unsupported" {
-			t.Fatalf("cut %d: a refusal without a name, or of a write that is read now: %v", at, refused)
-		}
-		c.refusals[name]++
-	case len(got) == 0 && effect:
-		t.Fatalf("cut %d: C's client was answered %+v, and the recovery reads no write", at, told)
-	case len(got) == 0:
-		c.none++
-	case len(got) != 1 || got[0].Operation != operation || got[0].Origin != launch:
-		t.Fatalf("cut %d: the recovery reads %+v for operation %v of %v", at, got, operation, launch)
-	case effect && !got[0].Commit:
-		t.Fatalf("cut %d: C's client was answered %+v, and the recovery reads %+v", at, told, got[0])
-	case told.State == origin.Replied && told.NoEffect && got[0].Commit:
-		t.Fatalf("cut %d: C's client was answered no effect, and the recovery reads a COMMIT", at)
-	default:
-		c.read++
-	}
+	c.judge(at, got, refused, cOf{operation, launch, told, effect})
 	if effect {
 		c.answered++
 	}
@@ -306,5 +282,43 @@ func shortenDisk(t *testing.T, in *origintxn.RecoverInput, node record.UUID, thr
 	}
 	if !found {
 		t.Fatal("no sealed disk of the node with its own journal")
+	}
+}
+
+// cOf is C's write as its client saw it.
+type cOf struct {
+	operation record.UUID
+	launch    record.Launch
+	told      origin.Status
+	effect    bool
+}
+
+// judge holds what one recovery read, or its refusal, against what C's client was answered.
+func (c *cutsOfA) judge(at int, got []origintxn.OwnWrite, refused error, w cOf) {
+	t := c.t
+	switch {
+	case refused != nil:
+		name := ""
+		for n, e := range map[string]error{"waiting": origintxn.ErrWaiting, "unsupported": origintxn.ErrUnsupported, "contradiction": origintxn.ErrContradiction, "own undecided": origintxn.ErrOwnUndecided} {
+			if errors.Is(refused, e) {
+				name = n
+			}
+		}
+		if name == "" || name == "unsupported" {
+			t.Fatalf("cut %d: a refusal without a name, or of a write that is read now: %v", at, refused)
+		}
+		c.refusals[name]++
+	case len(got) == 0 && w.effect:
+		t.Fatalf("cut %d: C's client was answered %+v, and the recovery reads no write", at, w.told)
+	case len(got) == 0:
+		c.none++
+	case len(got) != 1 || got[0].Operation != w.operation || got[0].Origin != w.launch:
+		t.Fatalf("cut %d: the recovery reads %+v for w.operation %v of %v", at, got, w.operation, w.launch)
+	case w.effect && !got[0].Commit:
+		t.Fatalf("cut %d: C's client was answered %+v, and the recovery reads %+v", at, w.told, got[0])
+	case w.told.State == origin.Replied && w.told.NoEffect && got[0].Commit:
+		t.Fatalf("cut %d: C's client was answered no w.effect, and the recovery reads a COMMIT", at)
+	default:
+		c.read++
 	}
 }
