@@ -120,7 +120,7 @@ class Captures(unittest.TestCase):
         for kind, name, answer, want in (('mkdir', 'mkdir-1-000004', (0,), 'unanswered 0 no'), ('rm', 'rm-1-000004', (2,), 'unanswered 2 yes'),
                                          ('mv', 'mv-1-000004', (2,), 'unanswered 2 yes'), ('mv', 'mv-1-000004', (0,), 'unanswered 0 no'),
                                          ('excl', 'excl-1-000004', (0, 999), 'unanswered 0 yes'), ('excl', 'excl-1-000004', (0, 1003), 'unanswered 0 no'),
-                                         ('excl', 'excl-1-000004', (17,), 'unanswered 17 unknown'), ('fsync', 'sync-1-000004', (0,), 'unanswered 0 unknown'),
+                                         ('excl', 'excl-1-000004', (17,), 'unanswered 17 half'), ('fsync', 'sync-1-000004', (0,), 'unanswered 0 unknown'),
                                          ('mkdir', 'mkdir-1-000004', (13,), 'unanswered 13 unknown')):
             with self.subTest(kind=kind, answer=answer):
                 self.setUp()
@@ -320,6 +320,7 @@ class Judged(unittest.TestCase):
                 got = verdict.judge(to)
                 path.write_text(text)
                 self.assertRegex(' '.join(got['k2 ' + kind if kind else 'k2'][1]), wrong)
+                self.assertEqual('1 by half: the file was there' in str(got.get('k2 excl')), ' half' in str(new))
                 bad = {k for k, (v, _, _) in got.items() if v == 'FAIL'}
                 self.assertTrue('k2 ' + kind in bad and 'k2' not in bad if kind else bad == set(got), got)
 
@@ -350,7 +351,8 @@ FAULTS = (
     ('wire', '.calls', r'unanswered 17 yes', 'unanswered 0 no', 'mkdir', 'got EEXIST, and the wire does not say why'),
     ('wire', '.calls', r'^AGAIN rm .*\n', '', 'rm', 'got ENOENT, and the wire does not say why'),
     ('wire', '.calls', r'^(AGAIN mv .*) 2 yes', r'\1 13 unknown', 'mv', 'was answered with 13'),
-    ('wire', '.calls', r'^(AGAIN excl .*) 0 yes', r'\1 17 unknown', 'excl', 'was answered with 17'),
+    ('wire', '.calls', r'^(AGAIN excl .*) 0 yes', r'\1 17 half', 'excl', 'got "exists" for its own O_EXCL file'),
+    ('wire', '.calls', r'^(AGAIN excl .*) 0 yes', r'\1 13 unknown', 'excl', 'was answered with 13'),
     ('wire', '.calls', r'^(AGAIN fsync .*) 0 unknown', r'\1 5 unknown', 'fsync', 'was answered with 5'),
     ('burst', '.txt', r'^ODD mkdir', 'ODD excl', 'excl', 'got EEXIST'),
     ('burst', '.txt', r'^ODD mkdir', 'ODD excl', 'mkdir', 'the program did not see it'),
@@ -363,8 +365,8 @@ FAULTS = (
     ('audit', '.txt', r'^AUDIT 8 mv-2', 'AUDIT 8 mv-1', None, 'is there twice'),
     ('burst', '.txt', r'^WROTE mv-2 .*\n', '', None, 'not all writers ran'),
     ('burst', '.txt', r'^WROTE mv-2 4 4 1', 'WROTE mv-2 4 3 1', None, 'not accounted for'),
-    ('burst', '.txt', r'^WROTE mv-2 4 4 1', 'WROTE mv-2 4 4 0', None, 'before and after the kill'),
-    ('burst', '.txt', r'^WROTE mv-2 4 4 1', 'WROTE mv-2 4 4 4', None, 'before and after the kill'),
+    ('burst', '.txt', r'^WROTE mv-2 4 4 1', 'WROTE mv-2 4 4 0', None, 'did not write after the kill'),
+    ('burst', '.txt', r'^WROTE mv-2 4 4 1', 'WROTE mv-2 4 4 5', None, 'did not write after the kill'),
     ('burst', '.txt', r'^(WROTE mv-2 .*\n)', r'\1\1', None, 'is there twice'),
     ('burst', '.txt', r'^WROTE mv-2 4 4', 'WROTE mv-2 5 5', None, '6 calls mv on the wire, and the writers made 7'),
     ('burst', '.txt', r'^READ broken \S+', 'READ broken 5', None, 'at another time than that of the kill'),

@@ -244,6 +244,8 @@ def carried_out(call, answer, killed):
     if answer is None or call.kind == 'fsync':
         return 'unknown'  # a WRITE that is repeated looks like the first one
     if call.kind == 'excl':
+        if answer.status == 17:
+            return 'half'  # no name is used twice, so this call made the file, and the kill came before its verifier was stored
         return 'unknown' if answer.ctime is None else 'yes' if answer.ctime < killed else 'no'
     return {CARRIED_OUT[call.kind]: 'yes', 0: 'no'}.get(answer.status, 'unknown')
 

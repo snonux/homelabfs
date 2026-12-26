@@ -124,17 +124,17 @@ no rule, and "unknown" is no fault. Read it before a broken limit (`umount`, 60 
 | Turn | |
 |---|---|
 | `arm` | `tcpdump` begins in the FreeBSD VM, then SIGHUP: every connection is in the capture from its first packet on, and the next restart is allowed |
-| `strike`, `burst` | **Both at once.** The writers begin; SIGKILL comes as soon as the capture has 20 to 45 KB, another number each time. So the moment does not depend on the machine's speed, and the history stays short. Rocky sees the connection break in its own table; then each writer ends the call that waits, makes one more, and stops |
+| `strike`, `burst` | **Both at once.** The writers begin; SIGKILL comes as soon as the capture has 50 to 80 KB, another number each time. So the moment does not depend on the machine's speed, and the history stays short. Rocky sees the connection break in its own table; then each writer ends the call that waits, makes one more, and stops |
 | `wire` | `tcpdump` ends; `killed.json`, the alarm. The driver reads the capture and keeps only what it says of the calls (`*.calls`). **The capture stays in the VM**, in the run's folder: it has hardware addresses and names |
 | `audit` | Once, after the last kill, a SIGHUP and a new mount: the whole volume against the writers' logs on Rocky's own disk |
 
 **A call counts only if** the server's VM had it as a whole before the time read just before SIGKILL, no answer to it is in the capture, and the same call came again with the same XID on a
 later connection. `CREATE` counts only in its exclusive form, for `fsync` a `WRITE` or a `COMMIT`. **Whether it had been carried out** is told by the server's second answer: "exists" for
-`MKDIR`, "no such file" for `REMOVE` and `RENAME`, and for `CREATE` a file whose change time is before the kill. For `fsync` nobody can tell. If the server says "later" (`JUKEBOX`), the client asks again with
+`MKDIR`, "no such file" for `REMOVE` and `RENAME`, and for `CREATE` a file whose change time is before the kill. For `fsync` nobody can tell. "Exists" for `CREATE` means **by half**: the file was made, its verifier not yet stored. If the server says "later" (`JUKEBOX`), the client asks again with
 a new XID and the same arguments, and that answer counts.
 
 **The table has a line for K2 and one for each kind.** K2 is what every kill needs: one restart, one daemon, `restarted` and the alarm, a capture without a gap and without a dropped packet, no call that never came back,
-and writers that all wrote before and after it. The wire and the writers must also agree: Rocky lost its connection at the time of the kill, and as many calls of each
+and writers that all wrote after it. One that had not begun before it is no fault: kills that came under no call of a kind are not counted for it. The wire and the writers must also agree: Rocky lost its connection at the time of the kill, and as many calls of each
 kind but `fsync` are on the wire as the programs made. So a call that was sent twice with two XIDs is seen too. If K2 is a FAIL, so is every kind. A kind is
 
 - **FAIL** if a program saw what the [table of repeated calls](../design/Restart-after-kill.md#a-call-that-is-sent-again) does not allow: any error for `fsync` or `O_EXCL`; "File exists" for `mkdir`, or "No such file" for `rm` or
@@ -143,6 +143,9 @@ kind but `fsync` are on the wire as the programs made. So a call that was sent t
 - **NOT SHOWN**, never PASS, if no kill came inside a call of that kind, if fewer than 20 kills came while it was being written, or, but for `fsync`, if none of the calls had been carried out: then nothing says what a repeated one gets. The run
   then ends with `RESULT NOT SHOWN` and exit 3. It is no fault. Run it once more, with a new name; the kinds that were shown stay shown;
 - **PASS** else. The line has how many kills came inside a call, how many calls that were, how many of them had been carried out, and what the programs saw.
+
+**Expect a FAIL of `O_EXCL` on today's server.** It makes the file and stores the verifier in two steps (`createExclusive` in `internal/nfsfront/durability.go`, "Known gap"). A kill between them
+gives a program "File exists" for its own file. The emulated pair showed it in 2 of 8 kills (`r52`, stopped by hand) and in 5 of 8 (`r53`). The rule stays as it is until the server or the promise changes.
 
 **Not shown by it:** another process that makes the name anew between the two calls, `ln`, `rmdir` and `symlink`; more than one kill without a SIGHUP (M5); a power cut.
 

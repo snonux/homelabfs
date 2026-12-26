@@ -22,7 +22,7 @@ SAYS = {'fsync': 'every fsync succeeded', 'excl': 'O_EXCL never failed for its o
 
 def bytes_before(n):
     """The kill comes when the capture has so many bytes: another moment each time, whatever the machine's speed."""
-    return 20000 + n * 7919 % 25000
+    return 50000 + n * 7919 % 30000
 
 
 def plan(s):
@@ -103,8 +103,8 @@ def writers_ran(burst):
         yield '%s: not all writers ran and ended' % burst.label
     for name, (calls, ok, after) in burst.wrote.items():
         odd = sum(len(o) == 3 and o[1].startswith(name + '-') for o in burst.odd)
-        if ok + odd != calls or not 0 < after < calls:
-            yield '%s: %s did not write before and after the kill, or a call is not accounted for' % (burst.label, name)
+        if ok + odd != calls or not 0 < after <= calls:  # none before the kill is no fault: verdict_of counts the kills under a kind
+            yield '%s: %s did not write after the kill, or a call is not accounted for' % (burst.label, name)
 
 
 def made(burst):
@@ -135,7 +135,10 @@ def as_the_spec_says(kind, burst, wire):
     for a in wire.again:
         if a['kind'] != kind:
             continue
-        if a['status'] not in ANSWERS[kind]:
+        if a['done'] == 'half':
+            want.add((a['name'], 'EEXIST'))
+            yield '%s: %s got "exists" for its own O_EXCL file: made before the kill, but without its verifier' % (wire.label, a['name'])
+        elif a['status'] not in ANSWERS[kind]:
             yield '%s: %s %s, sent again, was answered with %s' % (wire.label, kind, a['name'], a['status'])
         elif ANSWERS[kind][a['status']]:
             want.add((a['name'], ANSWERS[kind][a['status']]))
@@ -175,6 +178,9 @@ def verdict_of(kind, wires, wrong):
              '%d calls without an answer, sent again with the same XID' % len(calls)]
     if kind != 'fsync':
         facts.append('%d of them had been carried out' % done + ('' if done else ': WHAT A REPEATED ONE GETS IS NOT SHOWN'))
+    half = sum(a['done'] == 'half' for a in calls)
+    if half:
+        facts.append('%d by half: the file was there, its verifier not (createExclusive in internal/nfsfront/durability.go)' % half)
     seen = sum(bool(ANSWERS[kind].get(a['status'])) for w in wires for a in w.again if a['kind'] == kind)
     if kind not in ('fsync', 'excl'):
         facts.append('%s %d times' % (SAYS[kind], seen))
