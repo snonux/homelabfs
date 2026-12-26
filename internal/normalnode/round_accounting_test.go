@@ -1,11 +1,11 @@
 package normalnode
 
 import (
+	"context"
 	"errors"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
-	"git.buetow.org/homelabfs/internal/replication/receiver"
 	"git.buetow.org/homelabfs/internal/retention"
 )
 
@@ -34,11 +34,22 @@ func TestAPassLooksOnlyWhenItReadItsStream(t *testing.T) {
 		}
 	}
 	unknown := gcPass{blocked: []retention.Reason{{Unknown: true, Detail: "UNKNOWN: no durable receiver checkpoint"}}}
-	if unknown.countsForLook(gcTarget{}) {
-		t.Error("an own stream that ended as blocked counted")
+	if !unknown.blockedUnknown() || unknown.lookedAtStream() {
+		t.Error("a blocked pass needs an independent release check, even for a copy")
 	}
-	if !unknown.countsForLook(gcTarget{copies: &receiver.Receiver{}}) {
-		t.Error("a copy that lacks this lifetime's checkpoint kept the round from counting")
+}
+
+func TestBlockedCopyNeedsProofOfNoRelease(t *testing.T) {
+	w := newTrimWorld(t, 8662)
+	own := w.own(roleB)
+	unseen := map[record.OriginStream]bool{w.kind(kindCopy): true}
+	if own.hasUnseenRelease(t.Context(), unseen) {
+		t.Fatal("a copy with no release frame kept the round from counting")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if !own.hasUnseenRelease(ctx, unseen) {
+		t.Fatal("a canceled scan proved the absence of a release")
 	}
 }
 
@@ -139,7 +150,7 @@ func TestARoundCountsWhenNoPassEndedBlocked(t *testing.T) {
 }
 
 // One pass of an own stream that ends as blocked is enough: the round does not count, and the
-// node stays unknown. A copy that lacks this lifetime's checkpoint does not keep the round.
+// node stays unknown. A blocked copy needs an independent check for a release.
 func TestARoundWithOneBlockedPassDoesNotCount(t *testing.T) {
 	w := newTrimWorld(t, 8630)
 	free, room := w.lowNode(roleB)

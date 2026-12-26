@@ -204,24 +204,6 @@ func (p gcPass) lookedAtStream() bool {
 	return true
 }
 
-// countsForLook is lookedAtStream, except that a copy whose pass ends as blocked for want of
-// this lifetime's checkpoint does not keep the round from counting: a low node cannot take that
-// checkpoint while it is unknown, and the releases of this node stand in its own streams.
-func (p gcPass) countsForLook(target gcTarget) bool {
-	if p.lookedAtStream() {
-		return true
-	}
-	if target.copies == nil || p.err != nil {
-		return false
-	}
-	for _, r := range p.blocked {
-		if r.Unknown {
-			return true
-		}
-	}
-	return false
-}
-
 // blockedUnknown reports that the pass ended as blocked with an unknown floor.
 func (p gcPass) blockedUnknown() bool {
 	if p.err != nil {

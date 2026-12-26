@@ -140,8 +140,8 @@ func (r *catchUpRound) targets() []gcTarget {
 
 // trimAll runs one pass on every stream of the round. The round cannot end
 // meanwhile, but an install cancels the pass in flight and the passes that
-// follow refuse to run. The round counts as a look only if no pass of an own
-// stream ended as blocked: a blocked pass has not read the releases in its stream.
+// follow refuse to run. A blocked pass cannot rule out a waiting release.
+// Before counting a round, check the releases it could have missed.
 func (c *CatchUp) trimAll(ctx context.Context) {
 	c.trimming.Lock()
 	defer c.trimming.Unlock()
@@ -157,32 +157,61 @@ func (c *CatchUp) trimAll(ctx context.Context) {
 	}
 	targets := r.targets()
 	counted := true
+	unchecked := make(map[record.OriginStream]bool)
 	for _, target := range targets {
 		if ctx.Err() != nil || c.trimsStopped() {
 			return
 		}
 		p := r.trims.passOn(ctx, target)
 		c.recordTrim(target.stream, p)
-		ok := p.countsForLook(target)
-		if !ok && target.copies == nil && target.stream == r.own.Stream() && p.blockedUnknown() && !c.ownHasRelease(ctx, r) {
-			ok = true // a new journal: no release of before stands in it
+		if p.lookedAtStream() {
+			continue
 		}
-		counted = counted && ok
+		if p.blockedUnknown() && (target.copies != nil || target.stream == r.own.Stream()) {
+			unchecked[target.stream] = true
+		} else {
+			counted = false
+		}
 	}
-	c.lookedRound(targets, counted)
+	if counted && len(unchecked) != 0 && c.hold().unknown {
+		counted = !r.own.hasUnseenRelease(ctx, unchecked)
+	}
+	c.lookedRound(targets, counted && ctx.Err() == nil)
 }
 
-// ownHasRelease reports that this lifetime's own stream holds a release frame. A scan that
-// fails counts as one: then a blocked pass of that stream keeps the round from counting.
-func (c *CatchUp) ownHasRelease(ctx context.Context, r *catchUpRound) bool {
-	found := false
-	err := segment.ScanOriginSource(ctx, c.journals.backend, r.own.Stream(), c.journals.limits, func(ref record.NormalRef, _ []byte) error {
-		if ref.Kind == record.NormalSourceReleaseKind {
-			found = true
+// An outstanding release of a copy stands in the current own journal. Its own
+// pass can miss that release even if every other pass has looked. When the
+// current own pass is blocked, any release keeps the round uncounted.
+// trimAll serializes releases and trims. Bound the cursor at the last verified
+// frame so that unrelated appends cannot keep the look running.
+func (j *SharedJournal) hasUnseenRelease(ctx context.Context, unchecked map[record.OriginStream]bool) bool {
+	if broken, err := j.ErrWithin(ctx); broken != nil || err != nil {
+		return true
+	}
+	last, err := j.LastFrame(ctx)
+	if err != nil || last == nil {
+		return err != nil
+	}
+	cursor, err := j.Cursor(ctx, nil)
+	if err != nil {
+		return true
+	}
+	for {
+		raw, ref, err := cursor.Next(ctx)
+		if err != nil {
+			return true
 		}
-		return nil
-	})
-	return found || err != nil
+		if ref.Kind == record.NormalSourceReleaseKind {
+			frame, err := record.DecodeNormal(raw)
+			release, ok := frame.Payload.(record.SourceRelease)
+			if err != nil || !ok || unchecked[j.Stream()] || unchecked[release.Stream] {
+				return true
+			}
+		}
+		if ref.Sequence >= last.Sequence {
+			return ref != *last
+		}
+	}
 }
 
 func (c *CatchUp) runTrims(ctx context.Context) {

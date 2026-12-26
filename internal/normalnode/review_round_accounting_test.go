@@ -109,9 +109,6 @@ func TestReviewCopyReleaseMissedWhileCopyBlocked(t *testing.T) {
 	if !h.unknown && h.owed == 0 {
 		t.Errorf("the round counted and the waiting release of the copy was not held: %+v", h)
 	}
-	if h.unknown {
-		return
-	}
 	free.Store(room.slot + uint64(ownRelease)*smallFile)
 	p := w.pass(w.earlier)
 	if p.trim.Release != (record.NormalRef{}) && !p.trim.Reused {
@@ -167,7 +164,7 @@ func TestReviewNewOwnStreamWithReleaseDoesNotCount(t *testing.T) {
 			break
 		}
 	}
-	if !wrote || !b.ownHasRelease(t.Context(), b.current()) {
+	if !wrote || !b.current().own.hasUnseenRelease(t.Context(), map[record.OriginStream]bool{copyOfC: true}) {
 		t.Fatal("the new journal has no release frame")
 	}
 	b.trimMu.Lock()
