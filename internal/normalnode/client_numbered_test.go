@@ -4,6 +4,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -99,5 +100,50 @@ func TestClientNumberedForeignAndOff(t *testing.T) {
 	}
 	if w.net.requestsSent()+off.net.requestsSent() != 0 {
 		t.Fatal("sent outside its session")
+	}
+}
+
+func TestClientNumberedSameAuthorityReinstalled(t *testing.T) {
+	w := newClientWorldWith(t, 3924, ClientOptions{Numbered: true})
+	c := w.clients[roleC]
+	s, err := c.MutationSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.repl.Install(w.authority); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.MutationSession(); !errors.Is(err, fsapi.Stale) {
+		t.Fatalf("session survived install: %v", err)
+	}
+	err = c.DispatchNumbered(t.Context(), fsapi.NewRequest(fsapi.Cred{}), record.RequestID{Session: s, Number: 1}, numberedCreate(w, "late"))
+	if !errors.Is(err, fsapi.Stale) || w.net.requestsSent() != 0 {
+		t.Fatalf("submitted into new generation: %v", err)
+	}
+}
+
+func TestClientNumberedReplyTimeout(t *testing.T) {
+	w := newClientWorldWith(t, 3925, ClientOptions{Numbered: true, ReplyTimeout: 500 * time.Millisecond})
+	c := w.clients[roleC]
+	session, err := c.MutationSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := record.RequestID{Session: session, Number: 1}
+	q := numberedCreate(w, "hang")
+	held, deliver := w.keepGrant(roleC)
+	a := numberedRequest(t, c, id, fsapi.Cred{}, q)
+	b := numberedRequest(t, c, id, fsapi.Cred{}, q)
+	grant := <-held
+	if got := w.code(a); got != fsapi.IO {
+		t.Fatalf("no reply: %v", got)
+	}
+	if got := w.code(b); got != fsapi.IO {
+		t.Errorf("same claim in doubt, retry answered %v", got)
+	}
+	deliver(grant)
+	w.until("numbered request finishes", w.quiescent)
+	if w.net.requestsSent() != 1 || w.published() != 1 {
+		t.Fatal("late grant lost or repeated")
 	}
 }
