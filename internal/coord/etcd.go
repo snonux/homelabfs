@@ -60,6 +60,45 @@ func NewEtcd(ctx context.Context, config EtcdConfig) (*Client, error) {
 	return &Client{store: &etcdBackend{client: client, timeout: config.RequestTimeout, refusals: refused}, cluster: config.Cluster, capability: config.Capability, prefix: keyPrefix(config.Cluster), close: client.Close}, nil
 }
 
+// NewEtcdMembers opens one client for each endpoint of config, under NewEtcd's
+// rules, for a caller that says itself which member a read goes to: the client
+// library sends a call to any member that it is connected to, and after an open
+// that may be one alone for a while. The clients share what they note of refused
+// TLS, so each reports a refusal as NewEtcd's one client of all of them does. No
+// client waits for its connection. The caller closes each.
+func NewEtcdMembers(ctx context.Context, config EtcdConfig) ([]*Client, error) {
+	if !config.Cluster.Valid() || config.Capability < Daemon || config.Capability > Operator || config.RequestTimeout <= 0 {
+		return nil, fmt.Errorf("invalid etcd configuration")
+	}
+	refused := &refusals{}
+	if config.Quiet {
+		hosts := map[string]bool{}
+		for _, endpoint := range config.Endpoints {
+			if u, err := url.Parse(endpoint); err == nil {
+				hosts[u.Host] = true
+			}
+		}
+		refused.endpoints = len(hosts) // before a connection can note anything
+	}
+	var members []*Client
+	for _, endpoint := range config.Endpoints {
+		one := config
+		one.Endpoints = []string{endpoint}
+		client, err := dialEtcd(ctx, one, refused)
+		if err != nil {
+			for _, m := range members {
+				_ = m.Close()
+			}
+			return nil, err
+		}
+		members = append(members, &Client{store: &etcdBackend{client: client, timeout: config.RequestTimeout, refusals: refused}, cluster: config.Cluster, capability: config.Capability, prefix: keyPrefix(config.Cluster), close: client.Close})
+	}
+	if len(members) == 0 {
+		return nil, fmt.Errorf("invalid etcd configuration")
+	}
+	return members, nil
+}
+
 // DialEtcd opens the bare client for a key range that is not coord's, such as
 // the CSI claims (csirecord.NewEtcdClaims), under NewEtcd's transport rules. It
 // does not wait for a connection. The caller closes it.
@@ -91,7 +130,9 @@ func dialEtcd(ctx context.Context, config EtcdConfig, refused *refusals) (*clien
 			u, _ := url.Parse(endpoint) // parsed above
 			hosts[u.Host] = true
 		}
-		refused.endpoints = len(hosts)
+		if refused.endpoints == 0 { // else NewEtcdMembers', of all its clients
+			refused.endpoints = len(hosts)
+		}
 		settings.Logger = zap.NewNop()
 		settings.DialOptions = []grpc.DialOption{grpc.WithTransportCredentials(notingCredentials{credentials.NewTLS(transport), refused})}
 	}
