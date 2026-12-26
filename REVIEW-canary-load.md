@@ -15,6 +15,7 @@ without evidence. The one wrong pass is in the script around it (B2: nothing don
 | A1 | The smoke that kills its own driver: use `4a38de64` or later | rehearsal; **cured** |
 | A2 | `socat` on the Rocky VM, and on the page | rehearsal |
 | A3 | The good `cleanup` on fresh VMs can pass | rehearsal |
+| A4 | The history's use can be read in the jail | rehearsal: **no way around it by hand** |
 | B1 | The steps can never reach the real `ssh` | rehearsal; by hand tonight, the cure before the 24 hours |
 | B2 | No step is no pass | 24 hours |
 | P1 | A pair whose VMs' clocks nobody read is not `CLEAN` | 24 hours |
@@ -46,6 +47,16 @@ the hosts file: `doas mkdir -m 700 /var/tmp/hfs-nfs7-keep` on the FreeBSD VM, `m
 The cure: the state leaves this one parent out when it is empty, and so does the look. On f3: does the folder exist there
 and on the lab's Rocky? If not, the canary would end the same way.
 *An earlier version of this note said to make it before the snapshots. That was wrong.*
+
+**A4: `smoke` cannot pass on any real FreeBSD, and the watcher cannot either.** Both read the history's use by
+`jexec hfsnfs7 .../homelabfs metrics --textfile /var/tmp/hfs-nfs7-RUN/...` (`canary-loadsteps.sh:65`, `canary-watch.sh:275`). In the jail
+that path goes over the tool's own symlink `var/tmp/hfs-nfs7-RUN -> ../..`, and the program takes no symlink there:
+`path component is not a real directory: /var/tmp/hfs-nfs7-RUN`, status 1. Both throw that text away. Seen in the real run at `4a38de64`:
+`smoke` ends 13 s after its daemon began with `FAILED metrics`, `RESULT FAILED smoke`. For the watcher the value stays `null`: no heartbeat, and
+the dead-man ends the volume after 120 s. The plays and the watcher's VM script stand another program in its place. The path as the jail sees it works,
+tried by hand in the same jail: `--textfile /use` gives the numbers, status 0. The cure: `/use` and `/watcher/metrics` there; keep the
+program's error text; and one test of the real program over such a symlink.
+**So tonight's rehearsal cannot get past `smoke` without this cure.**
 
 **B1: with some work directories the rehearsal talks to the REAL f3 and rocky.lan.** Everything rests on `$W/bin/ssh` being first on
 PATH (`environment`). An entry that cannot be used is passed over in silence, and the user's own `ssh` is next. Planted, with a
