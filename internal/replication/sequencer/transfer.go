@@ -3,7 +3,6 @@ package sequencer
 import (
 	"bytes"
 	"context"
-	"slices"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -73,9 +72,6 @@ func (m *Machine) ExportTransfer(ctx context.Context) (Transfer, error) {
 		return Transfer{}, err
 	}
 	t := Transfer{Authority: m.hash, Source: m.config.Authority.Sequencer, Cut: cut, IssuedThrough: cut.Slot.Serial, Holders: m.coverage()}
-	for i := range t.Holders {
-		t.Holders[i].Dependencies = slices.Clone(t.Holders[i].Dependencies)
-	}
 	if s := m.slot; s != nil {
 		if err := m.exportSlot(&t, s); err != nil {
 			return Transfer{}, err

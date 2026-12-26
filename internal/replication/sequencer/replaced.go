@@ -20,7 +20,7 @@ import (
 // prefixes (Holder.Node == Stream.Origin) are origin coverage; a copy held by
 // the new pair is retention and is skipped. Per stream the longest prefix is
 // kept; two different entries at one prefix are STALE. The Machine must be
-// fresh (no slot, queue, barrier or recorded coverage), else STALE, except
+// fresh (no prior transfer, slot, queue, barrier or recorded coverage), else STALE, except
 // that an identical re-seed (same predecessors and entries, nothing changed
 // since) is accepted as a no-op, so an I3 retry completes. The batch is all
 // or nothing.
@@ -37,10 +37,11 @@ func (m *Machine) SeedReplacedA(predecessors []record.NormalAuthority, sources [
 	if err != nil {
 		return err
 	}
-	if m.slot != nil || len(m.queued) != 0 || len(m.barriers) != 0 || m.barrier != nil || m.runs.any() || m.runs.gave() {
+	if m.transfer != nil || m.slot != nil || len(m.queued) != 0 || len(m.barriers) != 0 || m.barrier != nil || m.runs.any() || m.runs.gave() {
 		return reject(fsapi.Stale, "replaced A seed of a machine that already has history")
 	}
-	if len(m.covered) != 0 {
+	// A recovery with only copies still installed its predecessors.
+	if m.replaced != nil || len(m.covered) != 0 {
 		if m.replaced.same(preds, seed, m) {
 			return nil // an identical retry (I3 after a lost answer)
 		}
