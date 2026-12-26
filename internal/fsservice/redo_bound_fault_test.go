@@ -201,7 +201,8 @@ type failingSync struct {
 	storage.Filesystem
 	fail atomic.Pointer[error]
 	// When set, deliver the error only after the worker has answered.
-	afterReply atomic.Pointer[chan struct{}]
+	afterReply   atomic.Pointer[chan struct{}]
+	replyTimeout atomic.Bool
 }
 
 func (s *failingSync) HostPath() string {
@@ -227,7 +228,7 @@ func (f *failingSyncFile) Sync(ctx context.Context) error {
 			select {
 			case <-*ch:
 			case <-time.After(30 * time.Second):
-				return fmt.Errorf("payload sync timed out waiting for the reply")
+				f.s.replyTimeout.Store(true)
 			}
 		}
 		return *err

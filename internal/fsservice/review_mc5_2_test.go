@@ -37,6 +37,9 @@ func TestReviewFailedCommitIsTold(t *testing.T) {
 				t.Fatalf("fixture: write %d met the failure first: %v", i, r.Code)
 			}
 			f.service.applied.Store.WaitTrimmed() // the committer is idle, and so is the guest
+			if data.replyTimeout.Load() {
+				t.Fatal("the write waited for the failing sync instead of replying")
+			}
 			if _, err := f.service.applied.Store.Stat(t.Context(), f.c.Storage.Root); err == nil {
 				continue
 			}
