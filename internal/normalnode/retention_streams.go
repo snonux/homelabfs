@@ -167,7 +167,7 @@ func (c *CatchUp) trimAll(ctx context.Context) {
 		if p.lookedAtStream() {
 			continue
 		}
-		if p.blockedUnknown() && (target.copies != nil || target.stream == r.own.Stream()) {
+		if p.err == nil && (!p.blockedUnknown() || target.copies != nil || target.stream == r.own.Stream()) {
 			unchecked[target.stream] = true
 		} else {
 			counted = false
@@ -179,8 +179,8 @@ func (c *CatchUp) trimAll(ctx context.Context) {
 	c.lookedRound(targets, counted && ctx.Err() == nil)
 }
 
-// An outstanding release of a copy stands in the current own journal. Its own
-// pass can miss that release even if every other pass has looked. When the
+// Releases for every target stand in the current own journal. Known pins
+// and an empty trim decision can skip the release check too. When the
 // current own pass is blocked, any release keeps the round uncounted.
 // trimAll serializes releases and trims. Bound the cursor at the last verified
 // frame so that unrelated appends cannot keep the look running.

@@ -184,24 +184,12 @@ func (c *CatchUp) lookedRound(targets []gcTarget, counted bool) {
 	}
 }
 
-// lookedAtStream reports that the pass read the releases of its stream. A pass that ended as
-// blocked, with an unknown floor or with an error before Trim ran, has not: a waiting release
-// of that stream would still be unseen (R2 of the review of 8l5). A refusal of the write floor
-// comes from Trim, after that look: a waiting release would have ended the pass as not discharged.
+// A known floor alone says nothing about an earlier release. Even Trim
+// can return success before looking when it chooses no instance.
+// The write floor is checked only after the release search.
 func (p gcPass) lookedAtStream() bool {
-	looked := errors.Is(p.err, retention.ErrNotDischarged) || errors.Is(p.err, ErrWriteFloor)
-	if looked || p.trim.Through > 0 || p.trim.Release != (record.NormalRef{}) {
-		return true
-	}
-	if p.err != nil {
-		return false
-	}
-	for _, r := range p.blocked {
-		if r.Unknown {
-			return false
-		}
-	}
-	return true
+	return errors.Is(p.err, ErrWriteFloor) || errors.Is(p.err, retention.ErrNotDischarged) ||
+		p.trim.Through > 0 || p.trim.Release != (record.NormalRef{})
 }
 
 // blockedUnknown reports that the pass ended as blocked with an unknown floor.

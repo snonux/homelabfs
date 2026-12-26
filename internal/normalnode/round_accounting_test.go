@@ -13,8 +13,8 @@ import (
 // A pass that ends as blocked has not read the releases in its stream.
 
 // A pass that ended as blocked, or with an error before it read the stream, has not looked.
-// A waiting release, a write-floor refusal from Trim, a finished trim, and a pass that found
-// nothing to trim with known floors have.
+// A waiting release, a write-floor refusal from Trim, and a finished trim have.
+// Even a known pin can stop a pass before it reads the journal.
 func TestAPassLooksOnlyWhenItReadItsStream(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -26,8 +26,8 @@ func TestAPassLooksOnlyWhenItReadItsStream(t *testing.T) {
 		{"waiting release", gcPass{err: retention.ErrNotDischarged, trim: retention.TrimResult{Release: record.NormalRef{Sequence: 1}}}, true},
 		{"write floor after the look", gcPass{err: ErrWriteFloor}, true},
 		{"unlinks done", gcPass{trim: retention.TrimResult{Through: 8}}, true},
-		{"nothing to trim, floors known", gcPass{blocked: []retention.Reason{{Detail: "pinned"}}}, true},
-		{"nothing to trim, no reason", gcPass{}, true},
+		{"nothing to trim, floors known", gcPass{blocked: []retention.Reason{{Detail: "pinned"}}}, false},
+		{"nothing to trim, no reason", gcPass{}, false},
 	} {
 		if got := c.p.lookedAtStream(); got != c.want {
 			t.Errorf("%s: looked %v, want %v (%+v)", c.name, got, c.want, c.p)
