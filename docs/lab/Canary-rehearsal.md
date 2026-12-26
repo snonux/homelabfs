@@ -73,13 +73,13 @@ FreeBSD that is no VM or runs VMs itself (f3), and a Rocky under bhyve or with t
 | Login | a user with `doas` without a password for everything, as on f3; its shell `tcsh` | `root` |
 | First card | the user network with ssh forwarded to the loopback | the same |
 | Second card, QEMU's UDP socket on the loopback | the private wire, no address; the only member of the bridge `vm-hfsnfs`, which has no address | the private wire, no address and no connection; its MAC address is `MAC=` in `tools/lab/nfs7-rocky.sh` |
-| Installed | `doas`; `pf` loaded with a rule set that lets ssh in; no zrepl, no vm-bhyve | `nfs-utils`, `nftables`, NetworkManager, `python3` |
+| Installed | `doas`; `pf` loaded with a rule set that lets ssh in; no zrepl, no vm-bhyve | `nfs-utils`, `nftables`, `socat`, NetworkManager, `python3` |
 | Clock | within 2 s of this machine's: the driver wants 3. `kern.timecounter.hardware` is `kvmclock`; set once, then no `ntpd`: a step of it ends the run | the same; `chronyd` with the laptop's clock (`refclock PHC /dev/ptp0`, module `ptp_kvm`), no server |
 
 On the FreeBSD VM, once, as root (`vtnet1` is the second card): `sysrc cloned_interfaces="bridge0"
 ifconfig_bridge0_name="vm-hfsnfs" ifconfig_vm_hfsnfs="addm vtnet1 up" ifconfig_vtnet1="up" pf_enable="YES"`, then a restart. The bridge gets no address. By hand one call makes one change: FreeBSD's `ifconfig` does
 not take `addm X` and `inet A/30` together. `sysctl vfs.zfs.arc.max=536870912` after each start, or in `/etc/sysctl.conf`.
-On the Rocky VM: `dnf install nfs-utils nftables`, and a file in `/etc/NetworkManager/conf.d` with `no-auto-default=*`. Then the snapshots,
+On the Rocky VM: `dnf install nfs-utils nftables socat`, and a file in `/etc/NetworkManager/conf.d` with `no-auto-default=*`. Then the snapshots,
 of VMs that are **off**: one of a running VM brings back an old clock.
 
 ## What differs

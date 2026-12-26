@@ -86,6 +86,7 @@ vm() {
 	*) echo "canary-rehearse: vm $* is not played" >&2; return 1 ;;
 	esac
 }
+zrepl() { echo 'idle (played: there is no zrepl on the VM)'; }
 swapinfo() { printf '%s\n' 'Device 1K-blocks Used Avail Capacity' '/dev/played 2097152 0 2097152 0%'; }
 sysctl() {
 	hfs_f=3670016; if hfs_runs; then hfs_f=1572864; fi

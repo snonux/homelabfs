@@ -52,6 +52,11 @@ a = sys.argv[1:]
 while a and a[0].startswith('-'):
     a = a[2:] if a[0] == '-o' else a[1:]
 host = 'rocky' if 'rocky' in a[0] else a[0]
+if 'rocky' in host and 'PQ_SAID' not in os.environ:  # what OpenSSH 10 says of Rocky's sshd, at every call (the first trial on the pair)
+    os.environ['PQ_SAID'] = '1'
+    print('** WARNING: connection is not using a post-quantum key exchange algorithm.\n'
+          '** This session may be vulnerable to "store now, decrypt later" attacks.\n'
+          '** The server may need to be upgraded. See https://openssh.com/pq.html', file=sys.stderr, flush=True)
 cmd = ' '.join(a[1:])
 data = sys.stdin.buffer.read()
 text = data.decode('utf-8', 'replace')

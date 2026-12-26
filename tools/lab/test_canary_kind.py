@@ -285,7 +285,7 @@ WAIT = 'echo IN; until [ -e "$T/leave" ]; do sleep 0.05; done\n'
 OTHERS = ('gate', 'nfs7', 'fence', 'power')
 NAMES = {'gate': 'nfs7-20261224-r8', 'nfs7': 'nfs7-20261224-r9', 'fence': 'fence-20261224-r1', 'power': 'power-cut-20261224-r2',
          'canary': CR}
-CLEANUP = '%s/c/reviewed/tools/lab/canary-window.sh cleanup --run ' + CR + ' --evidence %s/c --apply'
+CLEANUP = 'bash %s/c/reviewed/tools/lab/canary-window.sh cleanup --run ' + CR + ' --evidence %s/c --apply'
 
 
 class World(unittest.TestCase):

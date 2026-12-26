@@ -59,8 +59,10 @@ T_STATE_ROCKY='echo "== connections"; nmcli -t -f NAME,UUID connection show || e
 echo "== tables"; nft list tables || echo "FAILED nft"
 echo "== unit files"; u=$(systemctl list-unit-files --no-legend --no-pager) || u="FAILED systemctl"; printf "%s\n" "$u" | awk "\$2 != \"transient\" || \$1 ~ /hfs|homelabfs|canary/" | sort
 '
+# The folder hfs-nfs7-keep itself is not named, only what is in it: it is every
+# run's, the first run on a new host makes it, and nobody takes it away.
 # shellcheck disable=SC2016
-T_VAR_TMP='echo "== var tmp"; for d in hfs-nfs7-* hfs-nfs7-keep/*; do if [ -e "$d" ] || [ -L "$d" ]; then echo "$d"; fi; done
+T_VAR_TMP='echo "== var tmp"; for d in hfs-nfs7-* hfs-nfs7-keep/*; do if [ "$d" = hfs-nfs7-keep ] && [ -d "$d" ] && [ ! -L "$d" ]; then continue; fi; if [ -e "$d" ] || [ -L "$d" ]; then echo "$d"; fi; done
 echo "== end"'
 # shellcheck disable=SC2016
 T_CALLS='echo "== calls"; p=$(ps -ax -ww -o pid= -o args=) || p="FAILED ps"
@@ -190,29 +192,35 @@ rd() {
 	RD=$D/$name.txt
 	RD_WHY=$(got "$name") || return 1
 	if [[ $(tail -n 1 "$RD") =~ $last ]] && { [ -n "${RD_FILES-}" ] || ! grep -q '^FAILED' "$RD"; }; then return 0; fi
-	RD_WHY="the read '$name' did not come to its last line, or a command in it failed ($RD): not known"
+	RD_WHY="the read '$name' did not come to its last line, or a command in it failed ($RD$(err_note "$RD")): not known"
 	return 1
 }
 
 # cstep NAME LAST CMD...: one changing step. 0 done; 4 not known (NOT_KNOWN is
-# its name); else failed. The call is never made a second time here.
+# its name); else failed. The call is never made a second time here. Its stderr
+# lies beside its answer (NAME.err, look). AGAIN, a regexp of the caller's: a
+# refusal with these words is one that the caller waits out: no STOP is said.
 cstep() {
-	local name=$1 last=$2 rc=0 f
+	local name=$1 last=$2 rc=0 f why
 	shift 2
 	f=$(out_of "$name").txt || return 1
 	jline "intent $name" || { say "STOP $name: $E/journal does not take its line; the step was not begun"; return 1; }
-	"$@" >"$f" 2>&1 </dev/null || rc=$?
+	"$@" >"$f" 2>"${f%.txt}.err" </dev/null || rc=$?
 	case $rc in
 	124 | 137 | 255)
 		jline "not-known $name rc=$rc limit=$CALL_S" || true
 		NOT_KNOWN=$name
-		say "NOT KNOWN $name: its call was ended by the driver's time limit of $CALL_S s ($LOOK_S s for status, heartbeat and fail of nfs7-serve.sh), or ssh lost it (status $rc). What it did, and whether it still runs on the host, is not known; it is not tried again ($f)"
+		say "NOT KNOWN $name: its call was ended by the driver's time limit of $CALL_S s ($LOOK_S s for status, heartbeat and fail of nfs7-serve.sh), or ssh lost it (status $rc). What it did, and whether it still runs on the host, is not known; it is not tried again ($f$(err_note "$f"))"
 		return 4
 		;;
 	esac
 	[ "$rc" != 0 ] || [[ $(tail -n 1 "$f") =~ $last ]] || rc=90 # no last line: not done
 	jline "result $name rc=$rc" || { say "STOP $name: $E/journal does not take its result"; return 1; }
-	[ "$rc" = 0 ] || say "STOP $name (status $rc; 90 is an answer without its last line; $f)"
+	[ "$rc" != 0 ] || return 0
+	if [ -n "${AGAIN-}" ] && grep -Eq "$AGAIN" <<<"$(told "$f")"; then return "$rc"; fi
+	why=$(err_note "$f")
+	[ "$rc" != 90 ] || why=": an answer without its last line$why"
+	say "STOP $name (status $rc; $f$why)"
 	return "$rc"
 }
 
@@ -266,7 +274,7 @@ state_read() {
 ds_verify() {
 	rd "$1" '^PASS verify ' f3_tool canary-dataset.sh verify --run "$RUN" && return 0
 	say "$RD_WHY"
-	grep -E '^(FAIL|REFUSED) ' "$RD" | sed 's/^/canary-dataset.sh verify: /'
+	told "$RD" | grep -E '^(FAIL|REFUSED) ' | sed 's/^/canary-dataset.sh verify: /'
 	return 1
 }
 
@@ -425,7 +433,7 @@ may_undo_steps() {
 	local debt unknown
 	debt=$(journal_debt "$E" "$RUN")
 	if grep -Eq '^rocky (stopped|starting)$' <<<"$debt"; then
-		say "RESULT STOP cleanup: this run stopped Rocky (F3) and did not see it start. This cleanup starts no VM. The one command that brings Rocky back, once f3 has swap 0 and 13 GiB available: $CANARY_SELF fail F3 --run $RUN --evidence $E --apply; then cleanup again"
+		say "RESULT STOP cleanup: this run stopped Rocky (F3) and did not see it start. This cleanup starts no VM. The one command that brings Rocky back, once f3 has swap 0 and 13 GiB available: $(cmd_of 'fail F3' --apply); then cleanup again"
 		return 1
 	fi
 	unknown=$(sed -n 's/^[^ ]* intent //p' "$E/journal" 2>/dev/null | grep -Ev "$KNOWN_STEPS" | sort -u | paste -sd, -)
@@ -547,15 +555,19 @@ undo_f3_files() {
 }
 
 # destroy_ds NAME DATASET: the dataset tool's destroy. "used" falls some seconds
-# after files were removed: only for that refusal it is asked again, for a minute.
+# after files were removed: only for that refusal it is asked again, for a minute,
+# and only the last such refusal is a STOP: nobody has to act before.
 # After a destroy that was cut before its rmdir, the tool's last line of a good
 # end is "+ rmdir" of the run's directory (E4).
 destroy_ds() {
-	local i rc=0
+	local i rc AGAIN='looks empty' f
 	for i in 1 2 3 4 5 6; do
 		rc=0
+		[ "$i" != 6 ] || AGAIN=''
 		cstep "$1" "^(PASS destroy | *[^ ]+ is absent\$|\\+ rmdir [^ ]*/var/tmp/hfs-nfs7-$RUN\$)" f3_tool canary-dataset.sh destroy --run "$RUN" --dataset "$2" --apply || rc=$?
-		[ "$rc" != 0 ] && [ "$rc" != 4 ] && grep -q 'looks empty' "$STEPS"/*-"$1".txt && [ "$i" != 6 ] || return "$rc"
+		f=$(last_of "$1")
+		[ "$rc" != 0 ] && [ "$rc" != 4 ] && [ -n "$AGAIN" ] && grep -q "$AGAIN" <<<"$(told "$f")" || return "$rc"
+		say "WAIT $1: ZFS gives the room of removed files back some seconds late, so the tool did not destroy $2 yet; it is asked again in ${CANARY_USED_S:-10} s, nobody has to act ($f)"
 		sleep "${CANARY_USED_S:-10}"
 	done
 }
@@ -637,7 +649,7 @@ cleanup_end() {
 	esac
 	if [ -n "$KEPT_WHY" ]; then
 		grep -q '^[^ ]* kept ' "$E/journal" || jline "kept $KEPT_WHY"
-		say "RESULT KEPT cleanup: $KEPT_WHY. Network and jail are gone; the dataset $DS_PARENT/$RUN, /var/tmp/hfs-nfs7-$RUN and /var/tmp/hfs-nfs7-keep/$RUN on f3 stay. The run is owed until a person has looked and types: $CANARY_SELF kept --run $RUN --evidence $E --apply"
+		say "RESULT KEPT cleanup: $KEPT_WHY. Network and jail are gone; the dataset $DS_PARENT/$RUN, /var/tmp/hfs-nfs7-$RUN and /var/tmp/hfs-nfs7-keep/$RUN on f3 stay. The run is owed until a person has looked and types: $(cmd_of kept --apply)"
 		return 1
 	fi
 	state_read after || { say "RESULT STOP cleanup: the state after was not read. The one command: $(way_out)"; return 1; }
@@ -646,7 +658,7 @@ cleanup_end() {
 		say "$diff"
 		printf '%s\n' "$diff" >"$E/after/diff.txt"
 		grep -q '^[^ ]* differs$' "$E/journal" || jline differs
-		say "RESULT STOP cleanup: the hosts are not as before prepare (above: < before, > after). If it is this run's, take it back and run: $(way_out). If it is not, a person closes the run with: $CANARY_SELF kept --run $RUN --evidence $E --apply"
+		say "RESULT STOP cleanup: the hosts are not as before prepare (above: < before, > after). If it is this run's, take it back and run: $(way_out). If it is not, a person closes the run with: $(cmd_of kept --apply)"
 		return 1
 	fi
 	state_json after || say "NOTE the evidence has no state-after.json (above): its verdict will not be PASS"
@@ -815,7 +827,7 @@ canary_texts() {
 dry_one() {
 	local rc=0
 	one "$@" || rc=1
-	! grep -E '^(FAIL|REFUSED) ' "$RD" || rc=1
+	! grep -E '^(FAIL|REFUSED) ' <<<"$(told "$RD")" || rc=1
 	return "$rc"
 }
 canary_dry_dataset() {

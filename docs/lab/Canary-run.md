@@ -202,7 +202,7 @@ bash tools/lab/canary-window.sh check --run "$RUN"
 | B9 | 1.2: another VM, or iormesh. Not this day |
 | B10 | Swap, the age of Rocky's bhyve, memory: 1.2, Rocky's restart |
 | B11 | zrepl's line, or less than 20% of the pool free after 4 GiB more. Nothing is deleted for it by hand |
-| B12 | The switch, the card or `nfs-utils` is gone: the window's work, not the canary's |
+| B12 | The switch, the card, `nfs-utils` or a tool that a step uses is gone (the line names it): the window's work, not the canary's |
 | B13 | Something is left of an earlier run: its cleanup, or 12.7 |
 ```bash step=state on=both rc=0 last="RESULT FIRST state"
 bash tools/lab/canary-window.sh state --run "$RUN"

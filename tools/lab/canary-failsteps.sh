@@ -639,8 +639,8 @@ canary_rocky_back() {
 	canary_end
 	case $rc in
 	0) say "RESULT ROCKY IS BACK fail F3 $RUN: F3 did not pass and this canary is over. The one command: $(way_out)"; return 1 ;;
-	4) say "RESULT NOT KNOWN fail F3 at $NOT_KNOWN. Again: $CANARY_SELF fail F3 --run $RUN --evidence $E --apply"; return 4 ;;
-	*) say "RESULT STOP fail F3: Rocky is not back (above). Again: $CANARY_SELF fail F3 --run $RUN --evidence $E --apply"; return 1 ;;
+	4) say "RESULT NOT KNOWN fail F3 at $NOT_KNOWN. Again: $(cmd_of 'fail F3' --apply)"; return 4 ;;
+	*) say "RESULT STOP fail F3: Rocky is not back (above). Again: $(cmd_of 'fail F3' --apply)"; return 1 ;;
 	esac
 }
 
@@ -706,7 +706,7 @@ canary_fail() {
 fail_end() {
 	local way
 	way=$(way_out)
-	! rocky_owed || way="$CANARY_SELF fail F3 --run $RUN --evidence $E --apply (it only brings Rocky back), then $way"
+	! rocky_owed || way="$(cmd_of 'fail F3' --apply) (it only brings Rocky back), then $way"
 	case $1 in
 	0) say "RESULT PASS fail $FN $RUN: it was survived; its record and check are in $E/failures. The next not before $BETWEEN_S s" ;;
 	4) say "RESULT NOT KNOWN fail $FN at $NOT_KNOWN: nothing more was started, and no other failure is made. The one command: $way"; return 4 ;;

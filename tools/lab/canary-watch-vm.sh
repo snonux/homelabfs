@@ -256,7 +256,7 @@ EOF
 	cat >"$B/bin/jexec" <<EOF
 #!/bin/sh
 for a; do last=\$a; done
-echo 'homelabfs_history_use{limit="operations",volume="v"} 2500' >"$B/root\$last/vm.prom"
+echo 'homelabfs_history_use{limit="operations",volume="v"} 2500' >"$R\$last/vm.prom"
 EOF
 	printf '#!/bin/sh\necho 1073741824\n' >"$B/bin/zfs"
 	chmod 755 "$B/bin/jexec" "$B/bin/zfs"

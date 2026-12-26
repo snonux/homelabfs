@@ -270,11 +270,22 @@ look_daemon() {
 }
 
 # look_history: the operations in use, from the textfile that the daemon's own
-# `metrics` writes below the watcher's directory.
+# `metrics` writes below the watcher's directory. --textfile is that
+# directory as the jail names it from its own root: there /var/tmp/hfs-nfs7-RUN is a
+# link, and the program refuses a --textfile with a link in it (D98). Why it
+# failed goes into the log, once for each new reason.
+METRICS_SAID=''
 look_history() {
-	HISTORY=null
+	HISTORY=null rc=0
 	rm -f "$W/metrics"/*.prom 2>/dev/null || true
-	timeout "$ASK_S" jexec "$JAIL" "$JBIN" metrics --config "$JCONFIG" --textfile "$JRUN/watcher/metrics" >/dev/null 2>&1 || return 0
+	why=$(timeout "$ASK_S" jexec "$JAIL" "$JBIN" metrics --config "$JCONFIG" --textfile /watcher/metrics 2>&1 >/dev/null) || rc=$?
+	if [ "$rc" != 0 ]; then
+		why="status $rc: $(printf '%s' "${why:-no word}" | tr '\n' ' ' | cut -c1-300)"
+		[ "$why" = "$METRICS_SAID" ] || note "the history's use is not known: homelabfs metrics, $why"
+		METRICS_SAID=$why
+		return 0
+	fi
+	METRICS_SAID=''
 	# The daemon wrote them: regular files only, and a megabyte of each at most.
 	h=$(for f in "$W/metrics"/*.prom; do if [ -f "$f" ]; then head -c 1048576 "$f"; fi; done 2>/dev/null | sed -n 's/^homelabfs_history_use{[^}]*limit="operations"[^}]*} \([0-9]*\)$/\1/p') || return 0
 	number "$h" && HISTORY=$h

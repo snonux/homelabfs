@@ -344,11 +344,9 @@ class TheUseInTheJail(unittest.TestCase):
         self.assertEqual(len(got), 1, name)
         return ''.join(got[0]).strip('"')
 
-    @unittest.expectedFailure
     def test_smoke(self):
         self.assertRegex(self.textfile('canary-loadsteps.sh'), r'^/use$')
 
-    @unittest.expectedFailure
     def test_the_watcher(self):
         self.assertRegex(self.textfile('canary-watch.sh'), r'^/watcher/metrics$')
 
@@ -357,7 +355,6 @@ class FreshHosts(ts.Steps):
     """A3. Two hosts that never had a run: the tools make hfs-nfs7-keep and nobody removes it, so the good
     cleanup finds them "not as before prepare", for ever. canary-rehearse.sh asks for just such VMs."""
 
-    @unittest.expectedFailure
     def test_prepare_then_cleanup(self):
         for host in ('f3', 'rocky'):
             (self.t / (host + 'root') / 'var/tmp/hfs-nfs7-keep').rmdir()
@@ -369,7 +366,6 @@ class FreshHosts(ts.Steps):
 class WhatThePageInstalls(unittest.TestCase):
     """A2. prep-net proves its filter with socat; a stock Rocky has none, and prepare then fails."""
 
-    @unittest.expectedFailure
     def test_socat_is_named(self):
         self.assertIn('socat', (HERE / 'nfs7-rocky.sh').read_text())
         self.assertIn('socat', (HERE.parents[1] / 'docs/lab/Canary-rehearsal.md').read_text())
