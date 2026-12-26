@@ -193,7 +193,8 @@ before it, an ID that the ledger does not have as retired, a last claim that is 
 
 - `Baseline.Restore` reads the artifacts through `ClaimsFrom`, checks each claim and keeps none. It needs a view with a permanent
   ledger. Software before 6c4 refuses version 2 as unknown, and that before 6c6 version 3. Version 1 is read and, without the key, written as before.
-- **Not to be offered to another node** until a resync copies the claim artifacts as well (`hb5`).
+- The disabled resync copies claim artifacts too. It refuses `HFSNBASE` images over 64 MiB while finding the ranges.
+  Keep daemon offers off until replica and archive coverage is proved (`hb5`).
 
 ### What a pass reads
 

@@ -240,8 +240,8 @@ func (r *Receiver) retireTemps(ctx context.Context, dir string) (int, error) {
 }
 
 // surveyStage checks every file of d's stage and install root and returns the
-// order in which they go: the install root, the chunks, the tables and
-// STAGED, the manifest, INTENT. A file that fails its check, that no stage
+// order in which they go: the install root, the indirect claims, the direct
+// files, the manifest, INTENT. A file that fails its check, that no stage
 // writes, or that can no longer be checked because what vouches for it is
 // missing makes it ErrStagingBlocked.
 func (r *Receiver) surveyStage(ctx context.Context, d record.Hash, intent bool) ([]retireStep, error) {
@@ -253,6 +253,12 @@ func (r *Receiver) surveyStage(ctx context.Context, d record.Hash, intent bool) 
 	if manifest && !intent {
 		return nil, unknownFile(p.dir + "/" + manifestName)
 	}
+	direct := len(p.refs)
+	if manifest {
+		if err := r.surveyClaims(ctx, p); err != nil {
+			return nil, err
+		}
+	}
 	steps, err := r.surveyRoot(ctx, p)
 	if err != nil {
 		return nil, err
@@ -261,31 +267,64 @@ func (r *Receiver) surveyStage(ctx context.Context, d record.Hash, intent bool) 
 	if err != nil {
 		return nil, err
 	}
-	var last []string
-	for _, a := range p.refs {
-		step, table, err := r.surveyArtifact(ctx, p, a)
-		if err != nil {
-			return nil, err
-		}
-		if slices.Contains(names, a.Name) {
-			steps = append(steps, step)
-			names = slices.DeleteFunc(names, func(name string) bool { return name == a.Name })
-		}
-		if table {
-			last = append(last, a.Name+".chunks")
-		}
+	return r.surveyChunks(ctx, p, direct, steps, names, intent)
+}
+
+// The stage may still be missing some baseline chunks. Then no indirect
+// file can be vouched for, and surveyChunks refuses any that it finds.
+func (r *Receiver) surveyClaims(ctx context.Context, p *stagePlan) error {
+	a := p.m.Baseline
+	err := r.ensureTable(ctx, p, nil, a)
+	if err == nil {
+		err = r.ensureChunks(ctx, p, nil, a)
 	}
+	if errors.Is(err, errMissing) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	p.refs, err = r.stagedRefs(ctx, p)
+	return err
+}
+
+// Keep the baseline chunks until all claim directories, their tables and
+// the STAGED record naming them have gone. An interrupted retirement then
+// always has the names it needs to check whatever is left.
+func (r *Receiver) surveyChunks(ctx context.Context, p *stagePlan, direct int, steps []retireStep, names []string, intent bool) ([]retireStep, error) {
+	manifest := direct != 0
 	if manifest && slices.Contains(names, stagedName) {
-		want := encodeStaged(d, p.refs)
+		want := encodeStaged(p.d, p.refs)
 		if got, err := readBounded(ctx, r.cfg.Backend, p.dir+"/"+stagedName, int64(len(want))); err != nil || !bytes.Equal(got, want) {
 			return nil, errors.Join(fmt.Errorf("receiver: %s/%s corrupt: %w", p.dir, stagedName, ErrStagingBlocked), err)
 		}
-		last = append(last, stagedName)
+		steps = append(steps, retireStep{dir: p.dir, names: []string{stagedName}})
+		names = slices.DeleteFunc(names, func(name string) bool { return name == stagedName })
 	}
+	for _, group := range [][]record.ArtifactRef{p.refs[direct:], p.refs[:direct]} {
+		var tables []string
+		for _, a := range group {
+			step, table, err := r.surveyArtifact(ctx, p, a)
+			if err != nil {
+				return nil, err
+			}
+			if slices.Contains(names, a.Name) {
+				steps = append(steps, step)
+			}
+			if table {
+				tables = append(tables, a.Name+".chunks")
+			}
+			names = slices.DeleteFunc(names, func(name string) bool { return name == a.Name || table && name == a.Name+".chunks" })
+		}
+		if len(group) > 0 {
+			steps = append(steps, retireStep{dir: p.dir, names: tables})
+		}
+	}
+	var last []string
 	for _, name := range names {
 		if stageTemp.MatchString(name) {
 			last = append(last, name)
-		} else if name != manifestName && name != intentName && !slices.Contains(last, name) {
+		} else if name != manifestName && name != intentName {
 			// An artifact directory that an earlier call emptied but could not remove.
 			if !r.emptyDir(ctx, p.dir+"/"+name) {
 				return nil, unknownFile(p.dir + "/" + name)

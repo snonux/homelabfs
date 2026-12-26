@@ -162,7 +162,7 @@ type StageHolder struct {
 
 type holderArtifact struct{ data, table []byte }
 
-// NewStageHolder checks every artifact the manifest names against its
+// NewStageHolder checks every direct and indirect artifact against its
 // length, SHA-256 and chunk root before serving anything.
 func NewStageHolder(manifest []byte, artifacts map[string][]byte) (*StageHolder, error) {
 	m, err := record.DecodeClosureCheckpoint(manifest)
@@ -173,7 +173,7 @@ func NewStageHolder(manifest []byte, artifacts map[string][]byte) (*StageHolder,
 	if err != nil {
 		return nil, err
 	}
-	refs, err := stageArtifacts(m)
+	refs, err := StageArtifacts(m, artifacts[m.Baseline.Name])
 	if err != nil {
 		return nil, err
 	}

@@ -253,12 +253,20 @@ func (r *Receiver) stage(ctx context.Context, p *stagePlan, rs Resync) error {
 	if err := r.ensureManifest(ctx, p, rs); err != nil {
 		return err
 	}
-	for _, a := range p.refs {
+	for i := 0; i < len(p.refs); i++ {
+		a := p.refs[i]
 		if err := r.ensureTable(ctx, p, rs.Holders, a); err != nil {
 			return err
 		}
 		if err := r.ensureChunks(ctx, p, rs.Holders, a); err != nil {
 			return err
+		}
+		if i == 0 {
+			refs, err := r.stagedRefs(ctx, p)
+			if err != nil {
+				return err
+			}
+			p.refs = refs
 		}
 	}
 	return r.ensureStaged(ctx, p, rs)
@@ -391,6 +399,12 @@ func (r *Receiver) ensureChunks(ctx context.Context, p *stagePlan, holders []Sta
 	}
 	if len(missing) > 0 && !p.fetch {
 		return errMissing
+	}
+	// A retry can see the last chunk after its rename but before a
+	// successful directory sync. Publishing any missing chunk syncs the
+	// directory too. Surveys and phase queries do not publish anything.
+	if p.fetch && len(missing) == 0 && a.Length != 0 {
+		return r.cfg.Backend.SyncDir(ctx, dir)
 	}
 	for _, i := range missing {
 		data, err := fetchChunk(ctx, holders, p.d, a, i, tableHash(p.tables[a.Name], i))
@@ -627,7 +641,9 @@ func (r *Receiver) installRoot(ctx context.Context, p *stagePlan) error {
 	if err := mkdirAll(ctx, r.cfg.Backend, dir); err != nil {
 		return err
 	}
-	for _, a := range p.refs {
+	// Assemble the baseline last, after every file it can refer to.
+	for i := range p.refs {
+		a := p.refs[(i+1)%len(p.refs)]
 		target := dir + "/" + a.Name
 		present, err := exists(ctx, r.cfg.Backend, target)
 		if err != nil {
@@ -691,7 +707,12 @@ func (r *Receiver) assemble(ctx context.Context, p *stagePlan, dir string, a rec
 
 // verifyWhole re-reads a present install-root artifact and checks its
 // length and SHA-256; a mismatch is corruption.
-func verifyWhole(ctx context.Context, b segment.Backend, name string, a record.ArtifactRef) (retErr error) {
+func verifyWhole(ctx context.Context, b segment.Backend, name string, a record.ArtifactRef) error {
+	return readVerified(ctx, b, name, a, nil)
+}
+
+// readVerified takes the prefix and digest from the very same reads.
+func readVerified(ctx context.Context, b segment.Backend, name string, a record.ArtifactRef, prefix []byte) (retErr error) {
 	f, err := b.Open(ctx, name, os.O_RDONLY, 0)
 	if err != nil {
 		return err
@@ -706,6 +727,7 @@ func verifyWhole(ctx context.Context, b segment.Backend, name string, a record.A
 			return fmt.Errorf("receiver: install root %s exceeds declared size: %w", name, ErrStagingBlocked)
 		}
 		h.Write(buf[:n])
+		prefix = prefix[copy(prefix, buf[:n]):]
 		off += int64(n)
 		if err == io.EOF {
 			break

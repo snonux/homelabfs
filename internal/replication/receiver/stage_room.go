@@ -36,8 +36,12 @@ func (r *Receiver) admitStage(ctx context.Context, p *stagePlan, rs Resync) erro
 		return err
 	}
 	intent := encodeIntent(p.d, r.cfg.Self, rs.Policy)
-	metadata := len(intent) + len(p.manifest) + len(encodeStaged(p.d, p.refs)) + len(pointer)
-	need, err := stageBytes(uint64(metadata), p.refs)
+	refs, err := offeredRefs(ctx, p, rs.Holders)
+	if err != nil {
+		return err
+	}
+	metadata := len(intent) + len(p.manifest) + len(encodeStaged(p.d, refs)) + len(pointer)
+	need, err := stageBytes(uint64(metadata), refs)
 	if err != nil {
 		return err
 	}
