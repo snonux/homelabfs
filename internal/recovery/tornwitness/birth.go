@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -22,9 +23,13 @@ import (
 
 // The names of the birth record in a journal root.
 const (
-	BirthTree    = "birth-v1"
-	BirthFile    = "born"
-	BirthLaunch  = "launch-"
+	BirthTree   = "birth-v1"
+	BirthFile   = "born"
+	BirthLaunch = "launch-"
+	// BirthSince is the beginning of the name of the one empty file that says when the file born
+	// last changed (its ctime in nanoseconds), as the file system said when the record was made.
+	// No tool that copies files can give a file that time again (REVIEW-cl5-7.md, S3).
+	BirthSince   = "since-"
 	birthFormat  = "homelabfs.journal-birth/1"
 	maxBirthSize = 1024
 )
@@ -35,6 +40,8 @@ type Birth struct {
 	Node    string `json:"node"`
 	// Launches are the incarnations of the starts that noted themselves here, sorted.
 	Launches []string `json:"launches"`
+	// Since is the change time that the record names for its file born, in nanoseconds.
+	Since int64 `json:"since"`
 }
 
 type birthText struct {
@@ -83,7 +90,7 @@ func DecodeBirth(raw []byte, file uint64) (Birth, error) {
 // Unborn texts. NoBirth is for a journal root without the record.
 const (
 	NoBirth     = "its journal root has no birth record (" + BirthTree + "). A journal that was begun by a version before the record has none, and so has a directory that is not this node's journal: emptied, replaced, begun again, or its dataset not mounted"
-	birthAdvice = "What to do: nothing to this journal, the cut end stays as it is, and this disk is in no repair. Never make or change " + BirthTree + " by hand: only a start on a new, empty journal root of a node that never started makes one"
+	birthAdvice = "What to do: nothing to this journal, the cut end stays as it is, and this disk is in no repair. Never make or change " + BirthTree + " by hand, also not the owner or the mode of its files: only a start on a new, empty journal root of a node that never started makes one"
 )
 
 // birth reads BirthTree. Anything there that this version did not write makes the disk one
@@ -94,7 +101,7 @@ func (s *scan) birth(ctx context.Context) error {
 		return unread(BirthTree, err)
 	}
 	var born *vfs.Entry
-	launches := []string{}
+	launches, since := []string{}, []int64{}
 	for i, e := range entries {
 		name := BirthTree + "/" + e.Name
 		id, isLaunch := strings.CutPrefix(e.Name, BirthLaunch)
@@ -107,6 +114,8 @@ func (s *scan) birth(ctx context.Context) error {
 		case e.Name == BirthFile+".tmp": // a birth that a kill cut off; there is none
 		case isLaunch && idErr == nil && e.Info.Size == 0:
 			launches = append(launches, id)
+		case sinceOf(e.Name) > 0 && e.Info.Size == 0:
+			since = append(since, sinceOf(e.Name))
 		default:
 			return unread(name, errors.New("a file that this version does not write into the birth record"))
 		}
@@ -125,15 +134,30 @@ func (s *scan) birth(ctx context.Context) error {
 		s.out.Unborn = fmt.Sprintf("its birth record %s/%s does not count: %v", BirthTree, BirthFile, err)
 		return nil
 	}
+	if len(since) != 1 {
+		s.out.Unborn = fmt.Sprintf("its birth record has %d files %sTIME and needs one: the start that began it was cut off, or a version before that file made it", len(since), BirthSince)
+		return nil
+	}
 	slices.Sort(launches)
-	b.Launches = launches
+	b.Launches, b.Since = launches, since[0]
 	s.out.Birth = &b
 	return nil
 }
 
-// FitBirth compares the record of r with the node whose disk it is: its cluster, its name and
-// the incarnations of its control directory. What does not fit is said in r.Unborn.
-func (r *Result) FitBirth(cluster, node fsapi.UUID, incarnations []string) {
+// sinceOf reads the name of the file BirthSince, 0 if name is none.
+func sinceOf(name string) int64 {
+	text, ok := strings.CutPrefix(name, BirthSince)
+	n, err := strconv.ParseInt(text, 10, 64)
+	if !ok || err != nil || n <= 0 || strconv.FormatInt(n, 10) != text {
+		return 0
+	}
+	return n
+}
+
+// FitBirth compares the record of r with the node whose disk it is: its cluster, its name,
+// the incarnations of its control directory, and changed, the change time in nanoseconds that
+// the file system gives for the file born now. What does not fit is said in r.Unborn.
+func (r *Result) FitBirth(cluster, node fsapi.UUID, incarnations []string, changed int64) {
 	if r.Birth == nil || r.Unborn != "" {
 		return
 	}
@@ -142,6 +166,8 @@ func (r *Result) FitBirth(cluster, node fsapi.UUID, incarnations []string) {
 	switch b := r.Birth; {
 	case b.Cluster != cluster.String() || b.Node != node.String():
 		r.Unborn = fmt.Sprintf("its birth record is of node %s in cluster %s, not of this node: the journal of another node lies here", b.Node, b.Cluster)
+	case b.Since != changed:
+		r.Unborn = fmt.Sprintf("its birth record says that its file %s last changed at %d, and the file system says %d: the file was made or changed since, so this is a copy of a journal (cp, rsync, tar, a restore from a backup), not the journal, or somebody changed the file, its owner or its mode", BirthFile, b.Since, changed)
 	case !slices.Equal(have, b.Launches):
 		r.Unborn = fmt.Sprintf("its birth record names %d starts of this node, and the node's control directory has %d (%s): the node started without this journal (another disk in its place, the dataset not mounted, the journal set back), or an older version ran on it, or a start was cut off before it could note itself", len(b.Launches), len(have), differ(have, b.Launches))
 	}

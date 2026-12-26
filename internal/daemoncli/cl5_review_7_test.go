@@ -49,7 +49,7 @@ func (s *catchUpCluster) rcl7Six(ofA record.OriginStream) {
 	cl5Refused(s.t, planned, said, "the file of frame 6 itself")
 }
 
-// S1. B's journal dataset alone is set back to a snapshot that was made after B's last start; its control directory is
+// S1 (named to the owner, not cured; see below). B's journal dataset alone is set back to a snapshot that was made after B's last start; its control directory is
 // not touched. The record names every start, so it fits. The spec says that the launches tell "the journal set back to
 // a snapshot alone", and case 3 names only a snapshot of both together. A start behind it changes nothing.
 func TestRcl7S1_TheJournalAloneSetBackWithinTheLastStart(t *testing.T) {
@@ -75,8 +75,18 @@ func TestRcl7S1_TheJournalAloneSetBackWithinTheLastStart(t *testing.T) {
 				s.stop()
 				s.tear(0, ofA, 6, nextFrame(t, ofA, 6), 150)
 			}
-			if cut, said := s.rcl6Cut(ofA); cut {
-				t.Errorf("B's journal alone was set back, behind frame 6; its birth record fits, and frame 6 is set aside:\n%.300s", said)
+			// Turned round (task cl5-traces, 2026-12-26): no sign in the journal root tells this state, since
+			// zfs rollback keeps the numbers and the times of the files that stay. So it is case 3 of the loss
+			// without a trace, and what is asked is that the plan names it to the person, in the check and in
+			// the list. If a later cure refuses this disk, this test fails and is turned back.
+			cut, said := s.rcl6Cut(ofA)
+			if !cut {
+				t.Fatalf("this is refused now; ask again for the refusal and take the case out of the list:\n%.300s", said)
+			}
+			for _, names := range []string{"its journal alone to a snapshot made\n     after the node's last start", "no node's journal was set back to a snapshot (zfs rollback), alone or"} {
+				if !strings.Contains(said, names) {
+					t.Errorf("the plan does not name the journal alone set back (%q):\n%s", names, said)
+				}
 			}
 		})
 	}

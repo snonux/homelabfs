@@ -62,15 +62,59 @@ func (r *Receiver) unnotedAll(err error) {
 
 // noteDamaged is for a copy that does not open: it is damaged within, which a cut write does
 // not do, so the disk lost something and nobody can say what else (REVIEW-cl5-6.md, Q6). The
-// trace is made before any copy takes a frame; the damaged copy stays closed either way. An
-// ended ctx is no damage.
-func (r *Receiver) noteDamaged(ctx context.Context, c *copyState, damage error) {
-	if ctx.Err() != nil || !errors.Is(damage, segment.ErrCorrupt) {
-		return // a read that failed can pass; the bytes that were read are not what was written only with ErrCorrupt
+// trace is made before any copy takes a frame; the damaged copy stays closed either way.
+// rolling says that the open repairs no cut end (openCut with EarlierUnknown, loadDeparted).
+//
+// What is no damage (REVIEW-cl5-7.md, S2 and S5): an ended ctx; a limit; a look that failed once
+// and not again, so a second look decides here; and, for an open that repairs no cut end, an end
+// that one cut write left, which is what a power cut does to a copy and to an own journal in
+// the same moment. A changed byte, a missing frame and a read that fails twice are damage.
+func (r *Receiver) noteDamaged(ctx context.Context, c *copyState, damage error, rolling bool) {
+	if ctx.Err() != nil || errors.Is(damage, segment.ErrLimit) {
+		return
+	}
+	end, again := segment.FindOwnCutEnd(ctx, r.copies, c.stream, r.cfg.CopyLimits)
+	if ctx.Err() != nil || again == nil && (end != nil && rolling || end == nil && !errors.Is(damage, segment.ErrCorrupt)) {
+		return
 	}
 	r.doubt = true
 	text := fmt.Sprintf("The copy of journal %s on this disk does not open, so the disk lost or changed bytes that were synced: %v\n", c.stream.Journal, damage)
 	if err := r.noteAll(ctx, text, c.stream); err != nil {
+		r.unnotedAll(err)
+	}
+}
+
+// noteReadAgain is for a frame that an open copy had and that does not read any more (Holds):
+// it is gone or changed, so the disk lost bytes that were synced (REVIEW-cl5-7.md, S7). The
+// frame is read once more, since one read that fails is no damage; if that fails too, the
+// trace is made before the next frame of any copy, as for a copy that does not open.
+func (r *Receiver) noteReadAgain(ctx context.Context, src *segment.OriginSource, ref record.NormalRef, damage error) {
+	if _, again := src.Read(ctx, ref); again == nil || ctx.Err() != nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.doubt = true
+	text := fmt.Sprintf("Frame %d of the copy of journal %s on this disk was read when it came and does not read any more, so the disk lost or changed bytes that were synced: %v\n", ref.Sequence, ref.Stream.Journal, damage)
+	if err := r.noteAll(ctx, text, ref.Stream); err != nil {
+		r.unnotedAll(err)
+	}
+}
+
+// copiesUnlisted is for a directory of copies that discover could not list, so its copies are not
+// opened and nobody sees whether they lost. A file in that place is a stray name and no more.
+// A directory is listed once more; if that fails too, it is a doubt about the disk, with the
+// trace before any copy takes a frame (REVIEW-cl5-7.md, the questions, 7).
+func (r *Receiver) copiesUnlisted(ctx context.Context, dir string) {
+	info, err := r.cfg.Backend.Stat(ctx, dir)
+	if err == nil && !info.Mode.IsDir() || ctx.Err() != nil {
+		return
+	}
+	if _, err = listNames(ctx, r.cfg.Backend, dir); err == nil || ctx.Err() != nil {
+		return
+	}
+	r.doubt = true
+	if err := r.noteAll(ctx, fmt.Sprintf("The directory %s of copies on this disk cannot be listed, so whether its copies lost frames is not known: %v\n", dir, err)); err != nil {
 		r.unnotedAll(err)
 	}
 }

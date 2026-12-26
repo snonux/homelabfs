@@ -379,7 +379,14 @@ func cl5SameDisk(root string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(name, raw, 0o600)
+	if err := os.WriteFile(name, raw, 0o600); err != nil {
+		return err
+	}
+	old, err := filepath.Glob(filepath.Join(filepath.Dir(name), tornwitness.BirthSince+"*"))
+	for _, since := range old { // and the time of the new file, as the first start notes it
+		err = errors.Join(err, os.Remove(since))
+	}
+	return errors.Join(err, noteSince(filepath.Dir(name)))
 }
 
 func cl5CopyFiles(from, to string) error {

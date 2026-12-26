@@ -7,8 +7,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -98,7 +101,35 @@ func giveBirth(root string, clusterID, node fsapi.UUID) (retErr error) {
 	if err := os.Rename(tmp, filepath.Join(dir, tornwitness.BirthFile)); err != nil {
 		return err
 	}
+	if err := noteSince(dir); err != nil {
+		return err
+	}
 	return errors.Join(syncDirectory(dir), syncDirectory(root))
+}
+
+// bornChanged is the change time of the file born in dir, as the file system gives it, in
+// nanoseconds. A rename, a write and a change of owner or mode move it, a read does not, and
+// no tool that copies files can set it (REVIEW-cl5-7.md, S3).
+func bornChanged(dir string) (int64, error) {
+	var st unix.Stat_t
+	if err := unix.Lstat(filepath.Join(dir, tornwitness.BirthFile), &st); err != nil {
+		return 0, err
+	}
+	return st.Ctim.Nano(), nil
+}
+
+// noteSince writes the empty file whose name says when born last changed. born has its name
+// by now, and nothing changes it after this.
+func noteSince(dir string) error {
+	changed, err := bornChanged(dir)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(filepath.Join(dir, tornwitness.BirthSince+strconv.FormatInt(changed, 10)), os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Sync(), f.Close())
 }
 
 // noteLaunch adds this start to a whole record of this node. Without one it writes nothing:
@@ -146,6 +177,12 @@ func (j *stoppedJournal) checkBirth(r *tornwitness.Result) error {
 	if err != nil {
 		return err
 	}
-	r.FitBirth(j.cluster, j.node, ids)
+	changed := int64(0)
+	if r.Birth != nil { // the scan read born, so it is there
+		if changed, err = bornChanged(filepath.Join(j.c.ControlDir, "normal-journal", tornwitness.BirthTree)); err != nil {
+			return fmt.Errorf("%w: %w", tornwitness.ErrUnread, err)
+		}
+	}
+	r.FitBirth(j.cluster, j.node, ids, changed)
 	return nil
 }

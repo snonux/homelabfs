@@ -290,6 +290,7 @@ func (r *Receiver) discover(ctx context.Context) ([]record.OriginStream, error) 
 		journals, err := listNames(ctx, r.cfg.Backend, dir+"/"+o)
 		if err != nil {
 			r.strays = append(r.strays, dir+"/"+o)
+			r.copiesUnlisted(ctx, dir+"/"+o)
 			continue
 		}
 		for _, j := range journals {
@@ -331,13 +332,13 @@ func (r *Receiver) load(ctx context.Context, s record.OriginStream) (*copyState,
 	src, err := r.openCopy(ctx, c)
 	if err != nil {
 		c.state, c.err = StateFailed, err
-		r.noteDamaged(ctx, c, err)
+		r.noteDamaged(ctx, c, err, r.cfg.EarlierUnknown)
 		return c, err
 	}
 	c.src = src
 	if err := r.reconcile(ctx, c); err != nil {
 		c.state, c.err = StateFailed, err
-		r.noteDamaged(ctx, c, err)
+		r.noteDamaged(ctx, c, err, r.cfg.EarlierUnknown)
 		return c, err
 	}
 	if err := r.noteOpened(ctx, c); err != nil {

@@ -525,7 +525,7 @@ func TestCl5Format8AndOlderBuilds(t *testing.T) {
 	}
 	of0, w := s.witness(0, stream, 6)
 	of2, _ := s.witness(2, stream, 6)
-	if w.Format != "homelabfs.journal-witness/9" {
+	if w.Format != "homelabfs.journal-witness/10" {
 		t.Fatalf("this build's witness is of %s", w.Format)
 	}
 	olds := strings.Split(os.Getenv("HFS_CL5_OLD"), ":")
@@ -551,7 +551,7 @@ func TestCl5Format8AndOlderBuilds(t *testing.T) {
 		out, err := exec.Command(old, append(append([]string{"journal-repair-tail"}, base...), "--journal", stream.Journal.String(), "--witness", of0, "--witness", of2)...).CombinedOutput()
 		// The file is refused, for its format or, by a build that reads the fields first, for the field "birth".
 		if err == nil || !strings.Contains(string(out), "format") && !strings.Contains(string(out), "no whole witness") {
-			t.Errorf("%s takes witnesses of format 9: %v\n%s", filepath.Base(old), err, out)
+			t.Errorf("%s takes witnesses of format 10: %v\n%s", filepath.Base(old), err, out)
 		}
 		base[1] = configName(s.configs[2])
 		raw, err := exec.Command(old, append(append([]string{"journal-witness"}, base...), s.ask(stream, 6)...)...).Output()

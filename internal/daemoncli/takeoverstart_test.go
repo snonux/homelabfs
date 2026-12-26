@@ -326,6 +326,9 @@ func TestTakeoverStartWritesOnlyItsDirectory(t *testing.T) {
 				if id, err := fsapi.ParseUUID(strings.TrimPrefix(strings.TrimSuffix(part, filepath.Ext(part)), tornwitness.BirthLaunch)); err == nil {
 					name = strings.ReplaceAll(name, id.String(), "ID")
 				}
+				if strings.HasPrefix(part, tornwitness.BirthSince) { // and the time of each record's file
+					name = strings.ReplaceAll(name, part, tornwitness.BirthSince+"TIME")
+				}
 			}
 			left[on] = append(left[on], name)
 		}

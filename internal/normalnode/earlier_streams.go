@@ -160,8 +160,15 @@ func (s *SharedJournals) Damaged(ctx context.Context, a record.NormalAuthority, 
 		if s.isOpen(stream) {
 			continue
 		}
-		if end, cut := segment.FindOwnCutEnd(ctx, s.backend, stream, s.limits); cut != nil || end == nil {
-			err = errors.Join(err, fmt.Errorf("earlier journal %s neither opens nor ends in one cut write: %w", stream.Journal, cut))
+		// Only an error counts. A journal without a cut end and without an error is whole: an earlier
+		// start that wrote no frame, which Earlier closes again (REVIEW-cl5-7.md, S4). A look that fails
+		// is repeated once: a read that fails once is no damage, one that fails again is (S2).
+		_, damage := segment.FindOwnCutEnd(ctx, s.backend, stream, s.limits)
+		if damage != nil && ctx.Err() == nil {
+			_, damage = segment.FindOwnCutEnd(ctx, s.backend, stream, s.limits)
+		}
+		if damage != nil {
+			err = errors.Join(err, fmt.Errorf("earlier journal %s neither opens nor ends in one cut write: %w", stream.Journal, damage))
 		}
 	}
 	if ctx.Err() != nil {

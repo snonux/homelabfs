@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -20,15 +22,26 @@ func cl5Root(s *catchUpCluster, m int) string {
 	return filepath.Join(s.configs[m].ControlDir, "normal-journal")
 }
 
-// cl5Launches gives the names in birth-v1 of node m.
+// cl5Launches gives the names in birth-v1 of node m, but for the one file that says when born
+// last changed: it is there exactly if born is, and it names the time that the file system gives.
 func cl5Launches(t *testing.T, s *catchUpCluster, m int) (names []string) {
 	t.Helper()
-	entries, err := os.ReadDir(filepath.Join(cl5Root(s, m), tornwitness.BirthTree))
+	dir := filepath.Join(cl5Root(s, m), tornwitness.BirthTree)
+	entries, err := os.ReadDir(dir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
+	var since []string
 	for _, e := range entries {
+		if text, ok := strings.CutPrefix(e.Name(), tornwitness.BirthSince); ok {
+			since = append(since, text)
+			continue
+		}
 		names = append(names, e.Name())
+	}
+	changed, err := bornChanged(dir)
+	if born := slices.Contains(names, tornwitness.BirthFile); born != (len(since) == 1) || born && (err != nil || since[0] != strconv.FormatInt(changed, 10)) {
+		t.Fatalf("node %d: the time files %q beside %q; born changed at %d, %v", m, since, names, changed, err)
 	}
 	return names
 }
@@ -128,6 +141,13 @@ func cl5UnbornDisks(other fsapi.UUID) []cl5Unborn {
 		{name: "the journal was copied file by file", says: []string{"this is a copy of a journal, not the journal"}, spoil: func(t *testing.T, root, _ string) {
 			raw, err := os.ReadFile(born(root))
 			cl5Must(t, err, os.Rename(born(root), born(root)+"-moved"), os.WriteFile(born(root), raw, 0o600), os.Remove(born(root)+"-moved"))
+		}},
+		{name: "the mode of the record's file was changed", says: []string{"the file was made or changed since"}, spoil: func(t *testing.T, root, _ string) {
+			cl5Must(t, os.Chmod(born(root), 0o640), os.Chmod(born(root), 0o600)) // the same file, number and bytes: only its change time moved (S3)
+		}},
+		{name: "the record has no time", says: []string{"has 0 files since-TIME"}, spoil: func(t *testing.T, root, _ string) {
+			since, err := filepath.Glob(filepath.Join(root, tornwitness.BirthTree, tornwitness.BirthSince+"*"))
+			cl5Must(t, err, os.Remove(since[0]))
 		}},
 		{name: "the journal of another node", says: []string{"not of this node"}, spoil: func(t *testing.T, root, _ string) {
 			cl5Must(t, os.RemoveAll(filepath.Join(root, tornwitness.BirthTree)), giveBirth(root, uuidN(1), other))
