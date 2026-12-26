@@ -91,7 +91,7 @@ func (c *lineage) checkpointEnd(m record.ClosureCheckpoint) error {
 	if len(c.ledger) != n {
 		return fmt.Errorf("%w: mixed checkpoint needs the complete sequencer ledger", ErrUnsupported)
 	}
-	ends, err := c.checkpointSources(m.Sources)
+	ends, err := c.checkpointSources(m)
 	if err != nil {
 		return err
 	}

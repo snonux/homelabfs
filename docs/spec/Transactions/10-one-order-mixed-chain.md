@@ -214,7 +214,9 @@ stays behind `RoleConfig.runs`, which no daemon sets.
      checkpoint refuses it by name as a base before 5c. With 3.5 it still replays
      from the first baseline. The checkpoint must cover the first authority
      through its last selection with a sealed ledger and the final result.
-     At that cut recovery checks the sources, slot mappings, selections,
+     At that cut archive ranges must lie within the listed source cuts and
+     pins must name listed streams. This proves no archive bytes or release.
+     Recovery also checks the sources, slot mappings, selections,
      volume cuts, open decisions and mixed facts. The result must name the
      exact last certificate. Recovery compares the offered image and payloads
      with replay through that cut in the immediate successor's epoch (B1).
