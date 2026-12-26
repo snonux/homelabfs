@@ -78,3 +78,36 @@ func TestReviewHistoryFailedWarningAfterDroppedTail(t *testing.T) {
 		t.Errorf("warning disappeared on reopen with %d records and %d dropped bytes", len(b.book.items), b.book.log.Dropped())
 	}
 }
+
+// Keep A's stream intact so a missing note entry alone cannot be
+// reconstructed from the difference between the book and that stream.
+func TestReviewHistoryFailedWarningAfterDroppedNote(t *testing.T) {
+	ctx := t.Context()
+	a, b := newNode(t, 1), newNode(t, 2)
+	r, _ := join(t, a, b)
+	ref := write(t, r, requested())
+	if a.book.Durable(ctx, []record.NormalRef{ref}) != 1 {
+		t.Fatal("expected to have recorded one release")
+	}
+	closeHistory(t, a)
+	harmNote(t, a, "last byte")
+	disk := &stepDisk{Simulator: a.sim}
+	book, err := Open(ctx, disk, "records.log", a.launch(), cluster, volume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disk.at = disk.n + 1
+	if err := book.ScanWithPinHistory(ctx, a.sim, id(0x7f)); err == nil {
+		t.Fatal("expected the injected write error")
+	}
+	if !errors.Is(book.LocalPinHistoryError(), ErrPinDoubt) {
+		t.Fatal("no doubt after failed scan")
+	}
+	if err := book.Close(); err != nil {
+		t.Fatal(err)
+	}
+	openHistory(t, a)
+	if !errors.Is(a.book.LocalPinHistoryError(), ErrPinDoubt) {
+		t.Errorf("warning disappeared on reopen with %d records and note fault %v", len(a.book.items), a.book.NoteFault())
+	}
+}
