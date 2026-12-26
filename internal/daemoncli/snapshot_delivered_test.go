@@ -81,8 +81,13 @@ func deliveredEnd(t *testing.T, e *evidenceCluster, i int) uint64 {
 func TestSnapshotFromDeliveredJournals(t *testing.T) {
 	e := deliveredCluster(t)
 	e.mutate()
+	captureDelivered(t, e, 0x69)
+}
+
+func captureDelivered(t *testing.T, e *evidenceCluster, id byte) (record.ClosureCheckpoint, []byte) {
+	t.Helper()
 	ends := []uint64{0, deliveredEnd(t, e, 1), deliveredEnd(t, e, 2)}
-	set := e.set(0x69)
+	set := e.set(id)
 	e.hold(set.id, e.auth)
 	m, raw, err := closurestore.ReadCurrent(t.Context(), e.serves[0].journal, e.auth.Cluster, e.auth.Closure)
 	if err != nil || len(raw) == 0 || len(m.Sources) != 3 {
@@ -118,4 +123,30 @@ func TestSnapshotFromDeliveredJournals(t *testing.T) {
 			t.Fatalf("node %d cut %v, want %x", i, cut, hash)
 		}
 	}
+	return m, raw
+}
+
+func TestDeliveredBarrierContinuation(t *testing.T) {
+	e := deliveredCluster(t)
+	e.mutate()
+	first, raw := captureDelivered(t, e, 0x69)
+	h, err := record.ClosureCheckpointDigest(first)
+	if err != nil || first.Predecessor != nil {
+		t.Fatalf("first checkpoint: predecessor %v, digest error %v", first.Predecessor, err)
+	}
+	e.awaitAdmission(0)
+	if err := e.link(0, 2, "from-c", "second cut"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.truncate(0, 1, 101); err != nil {
+		t.Fatal(err)
+	}
+	second, later := captureDelivered(t, e, 0x6a)
+	if second.Predecessor == nil || *second.Predecessor != h || second.Cut.Slot.Serial != first.Cut.Slot.Serial+2 {
+		t.Fatalf("cut %d after %d, predecessor %v want %x", second.Cut.Slot.Serial, first.Cut.Slot.Serial, second.Predecessor, h)
+	}
+	// Reconstruct both after the second publication. A later name or
+	// truncation in the first baseline would change the comparison.
+	e.set(0x69).compareBaseline(first, raw, map[string]string{"from-b": "written by B"}, 3000)
+	e.set(0x6a).compareBaseline(second, later, map[string]string{"from-b": "written by B", "from-c": "second cut"}, 101)
 }
