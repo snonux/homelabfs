@@ -79,7 +79,7 @@ log says why.
 - **`reason`**, the same from `since` on: `NO_AUTHORITY` (no file), `AUTHORITY_FILE` (not
   readable, or of another cluster), `CLOSED` (by the promise floor), `RETIRED`,
   `GATES_STOPPED` (the node [answered a takeover step](Takeover/12-participant-messages.md#a-stored-answer-holds-the-node) about it: only a successor helps),
-  `GATES_STOPPED_UNANSWERED` (a step of this launch stopped the gates and stored no answer: a restart helps, once the attempt is given up),
+  `GATES_STOPPED_UNANSWERED` (a step of this launch stopped the gates and stored no answer: a restart ends that, once the attempt is given up, but makes no node [A or B again](Takeover/15-the-status-of-a-takeover.md#why-a-node-holds)),
   `ANSWER_UNREADABLE` (a stored answer cannot be read, so it may be about any authority),
   `BEING_ASKED` (a takeover step [is being answered](Takeover/12-participant-messages.md#the-one-door), which keeps an install out; tried again), `BEING_INSTALLED` (so does another install),
   `QUARANTINED`, `STORE_FAILED`, `FOREIGN_GENERATION`, `EARLIER_DATA`, `STARTUP_FLOOR`,

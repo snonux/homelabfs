@@ -317,7 +317,7 @@ get them in the tools:
 
 ## Addition (mc5): one restart after a kill
 
-**Not run, and not part of G1-G10.** What only a real kernel mount can show of
+**Not run, and not part of G1-G10.** All steps but M7 can also run on [two local VMs](Restart-pair.md), without f3. What only a real kernel mount can show of
 [the restart](../spec/CSI-supervisor.md#one-restart-after-a-kill). It needs a fill and a review of its own,
 because `guestgate.sh` starts `nfs-serve` alone: these steps need `nfs-supervise` with `nfs_csi`, a lab
 claim store and a stage. Everything else of this sheet holds: disposable volumes, hard mounts with

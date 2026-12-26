@@ -157,7 +157,6 @@ func TestNobodyGoesRoundTheDoor(t *testing.T) {
 		"internal/emergency/hostreg/boot.go Install: Install of auth",
 		node + "node.go installAtStart: Install of repl",
 		node + "node.go startReplication: before of r",
-		node + "node.go startReplication: door.Served", // it only refuses
 		node + "replication.go Install: install of r",
 		node + "replication.go install: installChanging",
 		node + "replication.go installChanging: before of r",

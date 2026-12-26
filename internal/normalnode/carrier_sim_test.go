@@ -41,6 +41,8 @@ type memNet struct {
 	// side that ended it refuses the rest (ErrNotReady), which is right then and fatal
 	// in every other test.
 	ends bool
+	// closed says that a promise has closed the authority at one end while open runs, which may refuse it then; or nil.
+	closed func() bool
 	// The four hooks are set and cleared by tests while carriers send. So they are
 	// no plain fields: "net.lose = f" does not compile; write net.lose.set(f), and
 	// net.lose.set(nil) to clear it.
@@ -284,17 +286,25 @@ func (n *memNet) open(x, y int) fsapi.UUID {
 	conns := map[transport.Class]fsapi.UUID{transport.Control: sim.UUID(w.seed, fmt.Sprintf("conn/%d/c", w.sessions)), transport.Live: sim.UUID(w.seed, fmt.Sprintf("conn/%d/l", w.sessions))}
 	links := [2]*memLink{{net: n, from: x, to: y, conns: conns}, {net: n, from: y, to: x, conns: conns}}
 	n.links[id] = links
+	refused := func(err error) bool { return err != nil && n.closed != nil && n.closed() }
 	for i, p := range [][2]int{{x, y}, {y, x}} {
 		descriptor, err := w.nodes[p[1]].r.Authorizer().Advertise()
-		if err != nil {
-			w.t.Fatal(err)
+		if err == nil {
+			err = n.carriers[p[0]].Open(w.t.Context(), w.nodes[p[1]].identity(), id, descriptor, links[i])
 		}
-		if err := n.carriers[p[0]].Open(w.t.Context(), w.nodes[p[1]].identity(), id, descriptor, links[i]); err != nil {
+		if refused(err) {
+			n.settle()
+			return id
+		}
+		if err != nil {
 			w.t.Fatalf("open: %v", err)
 		}
 	}
 	for _, l := range links {
 		if err := l.start(); err != nil {
+			if refused(err) {
+				break
+			}
 			if n.ends && errors.Is(err, ErrNotReady) && (!w.nodes[x].r.SessionReady(id) || !w.nodes[y].r.SessionReady(id)) {
 				break // the connection is gone: what is still held goes nowhere
 			}

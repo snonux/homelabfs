@@ -71,7 +71,7 @@ func realBoot(t *testing.T, f *hostregtest.Fixture) EmergencyGate {
 
 var everyStep = []uint16{participant.StepGate, participant.StepPreserve, participant.StepPromise, participant.StepRights}
 
-// promiseSteps keep a promise, so a launch that served refuses them (C70).
+// promiseSteps keep a promise.
 var promiseSteps = everyStep[2:]
 
 // C31 with the real boot gate: it lets the steps through in normal mode, and once an emergency is
@@ -309,7 +309,7 @@ func TestDoorAfterAnInstall(t *testing.T) {
 	if err := n.knowClosure(h.auth); err != nil {
 		t.Fatal(err)
 	}
-	h.refusesAll(n, "it is on the disk", participant.ErrServed)
+	h.refusesAll(n, "it is on the disk", errAhead)
 	gate(h, n, nil)
 }
 

@@ -41,7 +41,7 @@ func (h *heldNode) tells(n *Node, when, reason string) {
 		if reason != "" {
 			h.t.Fatalf("%s: nothing is stopped, want %s", when, reason)
 		}
-	case s.Reason != reason || s.Error == "" || s.Needs != heldNeeds(reason, ""):
+	case s.Reason != reason || s.Error == "" || s.Needs != needsOf(reason, "", roleOf(h.auth, n.repl.local.Node), nil):
 		h.t.Fatalf("%s: %+v, want %s", when, s, reason)
 	}
 }
@@ -119,31 +119,26 @@ func TestAFailedStoreStopsNothingByItself(t *testing.T) {
 	h.tells(n, "nobody asked", "")
 }
 
-// A kept promise decides, with an answer or without: no restart helps. The door of the node keeps none
-// before slice 6i-6, so this one does it in its place, over the same steps.
+// A kept promise decides, with an answer or without: no restart helps, and the next start says the same.
 func TestAStoppedNodeThatKeptAPromise(t *testing.T) {
-	for _, step := range []uint16{participant.StepPromise, participant.StepRights} {
-		h, n, root := serves(t, roleC)
-		steps, err := n.stepsUnder(h.auth, h.hash())
-		if err != nil {
-			t.Fatal(err)
+	for role := range roleNames {
+		for _, step := range promiseSteps {
+			for _, answered := range []bool{true, false} {
+				h, n, root := serves(t, role)
+				ask := h.ask(n, step)
+				if !answered {
+					root.fail = ask.Key.Attempt.String()
+				}
+				if _, err := askDoor(t.Context(), n.takeover.door, ask); answered != (err == nil) || !answered && !errors.Is(err, participant.ErrFailed) {
+					t.Fatal(err)
+				}
+				if err := n.promises.Shut(h.auth); !errors.Is(err, promise.ErrClosed) {
+					t.Fatal(err)
+				}
+				h.tells(n, "the promise is kept", HeldClosed)
+				h.held(h.restarted(n), HeldClosed, FloorComplete)
+			}
 		}
-		door, err := participant.NewDoor(func() error { return nil }, &attemptsOver{h}, time.Minute)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := door.Open(steps, func() error { return nil }); err != nil {
-			t.Fatal(err)
-		}
-		ask := h.ask(n, step)
-		root.fail = ask.Key.Attempt.String()
-		if _, err := askDoor(t.Context(), door, ask); !errors.Is(err, participant.ErrFailed) {
-			t.Fatal(err)
-		}
-		if err := n.promises.Shut(h.auth); !errors.Is(err, promise.ErrClosed) {
-			t.Fatal(err)
-		}
-		h.tells(n, "the promise is kept", HeldClosed)
 	}
 }
 
@@ -166,6 +161,29 @@ func TestAHeldNodeHasNoStoppedAuthority(t *testing.T) {
 	}
 }
 
+// Every text that sends a person to a restart says at the node of A and B that it brings neither back (C87), also
+// the one of an attempt, which does not know what its node was. No other text says so.
+func TestEachTextWithARestartSaysWhatItDoesNotBringBack(t *testing.T) {
+	for _, reason := range []string{HeldNoAuthority, HeldFile, HeldClosed, HeldGates, HeldUnanswered, HeldAnswer, HeldAsked, HeldInstalling, HeldRetired, HeldQuarantined,
+		HeldStoreFailed, HeldGeneration, HeldEarlierData, HeldStartupFloor, HeldEmergency, HeldOther, HeldEarlierLaunch} {
+		plain := heldNeeds(reason, "")
+		names := strings.Contains(strings.ReplaceAll(plain, "no restart helps", ""), "restart")
+		for _, role := range []string{"A", "B"} {
+			if got := needsOf(reason, "", role, nil); names != strings.Contains(got, "no restart makes it "+role+" again") || !strings.HasPrefix(got, plain) {
+				t.Errorf("%s at %s: %q", reason, role, got)
+			}
+		}
+		if got := needsOf(reason, "", "", nil); got != plain {
+			t.Errorf("%s at C: %q", reason, got)
+		}
+	}
+	for _, reason := range []uint16{record.StepPersonUncertain, record.StepPersonStoreFailed} {
+		if got := participant.Needs(record.StepRefusal{Verdict: record.StepPerson, Reason: reason}); !strings.Contains(got, "restart this daemon") || !strings.Contains(got, "makes no node A or B again") {
+			t.Errorf("reason %d: %q", reason, got)
+		}
+	}
+}
+
 // The section of part 15 has every reason that these tests saw, and says that a restart helps where the status does.
 func TestTheReasonsOfAStoppedNodeAreInTheSpec(t *testing.T) {
 	doc, err := os.ReadFile("../../docs/spec/Takeover/15-the-status-of-a-takeover.md")
@@ -176,7 +194,7 @@ func TestTheReasonsOfAStoppedNodeAreInTheSpec(t *testing.T) {
 	if section, _, _ = strings.Cut(section, "\n## "); !ok {
 		t.Fatal("the section is gone")
 	}
-	for reason, restart := range map[string]bool{HeldGates: false, HeldUnanswered: true, HeldStoreFailed: true, HeldClosed: false} {
+	for reason, restart := range map[string]bool{HeldGates: false, HeldUnanswered: true, HeldStoreFailed: true, HeldClosed: false, HeldEarlierLaunch: false} {
 		_, row, ok := strings.Cut(section, "\n| `"+reason+"` | ")
 		row, _, _ = strings.Cut(row, "\n")
 		if !ok || strings.Contains(strings.ReplaceAll(row, "no restart helps", ""), "restart") != restart {

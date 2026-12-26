@@ -10,7 +10,7 @@ package daemoncli
 //
 //   - it is written to killed.json, durably, before the daemon is started. While that file
 //     is there, no other automatic restart is made, by whatever supervisor. Only an
-//     operator's SIGHUP whose daemon then serves removes it;
+//     operator's SIGHUP removes it, once its daemon serves or no stage is left to serve;
 //   - a no is written there too, and a new supervisor that finds it refuses until SIGHUP;
 //   - it takes over nothing that an operator prepared for later: the configuration and the
 //     program must be those that the killed daemon was started with, and the new daemon
@@ -58,6 +58,9 @@ type killedRecord struct {
 }
 
 var killedRecordFields = []string{"format_version", "verdict", "reason", "stage", "spent", "time", "pid", "status"}
+
+// used says whether the one automatic restart was made. Then only SIGHUP allows another.
+func (k killedRecord) used() bool { return k.Spent || k.Verdict == verdictRestarted }
 
 // readKilled gives fs.ErrNotExist without a file. What it cannot understand is an error.
 func readKilled(dir string) (k killedRecord, err error) {
@@ -125,15 +128,17 @@ func (s *supervisor) setUsed(used bool) {
 	s.report.setSpent(used)
 }
 
-// remember is for a new supervisor, before it does anything: an alarm that the last one gave must
-// not end because that one did. What cannot be read is no reason for this alarm; recall refuses
-// then, which has one of its own.
+// remember takes over what an earlier supervisor recorded: an alarm that it gave must not end
+// because it did. It runs before this supervisor does anything, and again whenever the first look
+// may have missed the file: once nfs_csi can be used, and before the first daemon under the key.
+// What cannot be read is no reason for this alarm; recall refuses then, which has one of its own.
 func (s *supervisor) remember() {
-	if s.rec == nil || !s.c.NFSRestartAfterKill {
+	if s.rec == nil || !s.c.NFSRestartAfterKill && !s.judges {
 		return
 	}
-	k, err := s.recorded()
-	s.setUsed(err == nil && (k.Spent || k.Verdict == verdictRestarted))
+	if k, err := s.recorded(); err == nil && k.used() {
+		s.setUsed(true)
+	}
 }
 
 // notAfterAll takes the decision back because the start itself is not possible any more.
@@ -190,7 +195,11 @@ func (s *supervisor) recall() error {
 		return nil
 	case err != nil:
 		return fmt.Errorf("%s cannot be read, so it is not known whether the last supervisor refused; look at it and send SIGHUP: %w", killedFile, err)
-	case k.Verdict == verdictRefused:
+	}
+	if k.used() {
+		s.setUsed(true) // the looks of remember may both have failed
+	}
+	if k.Verdict == verdictRefused {
 		return fmt.Errorf("the last supervisor refused at %s, and no operator has sent SIGHUP since: %s", k.Time.Format(time.RFC3339), k.Reason)
 	}
 	s.logger.Warn("the one automatic restart is spent until SIGHUP", "restarted_after", k.Time)
@@ -218,8 +227,29 @@ func (s *supervisor) keepNo(ctx context.Context) {
 	}
 }
 
+// settled says whether the daemon that an operator started with SIGHUP is what they wanted, so
+// that arm may follow: it serves the guest, or no stage is recorded and so there is no guest to
+// serve. As long as a stage is recorded that it does not serve, or the records cannot be read, it is not,
+// and the next answer is looked at again. A stage that is made after the look is served by a
+// daemon that was healthy before, as after every start.
+func (d *child) settled(ctx context.Context, a answer) bool {
+	switch csihostapi.Answer(a.csi.Answer) {
+	case csihostapi.AnswerServing:
+		return true
+	case csihostapi.AnswerRefusing, csihostapi.AnswerWaiting:
+	default:
+		return false
+	}
+	stages, err := d.s.stages(ctx)
+	if err != nil && !d.unread {
+		d.unread = true
+		d.s.logger.Warn("the automatic restart stays spent until it is known whether a stage is recorded", "error", err)
+	}
+	return err == nil && len(stages) == 0
+}
+
 // arm allows one automatic restart again. The operator who sent SIGHUP has looked, and the
-// daemon serves.
+// daemon is settled.
 func (s *supervisor) arm() {
 	dir := s.rec.file.Dir
 	removed, err := within(&s.records, "removing "+killedFile, func() (bool, error) {
