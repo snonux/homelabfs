@@ -179,6 +179,8 @@ func TestAuditRecordsLossLines(t *testing.T) {
 func TestLossHookSerializesRecovery(t *testing.T) {
 	c := testConfig(t)
 	var inflight, peak atomic.Int32
+	together := make(chan struct{}) // closed once two reads are in the hook
+	var once sync.Once
 	c.Loss = func(_ context.Context, _ Peer, r LossRequest) (LossReply, error) {
 		n := inflight.Add(1)
 		defer inflight.Add(-1)
@@ -188,7 +190,19 @@ func TestLossHookSerializesRecovery(t *testing.T) {
 				break
 			}
 		}
-		time.Sleep(50 * time.Millisecond)
+		if r.Operation != OpLossStatus {
+			time.Sleep(50 * time.Millisecond)
+			return LossReply{}, nil
+		}
+		// A read waits for a second one, for the callers need not come within
+		// 50 ms of each other. If reads were serialized, none would come.
+		if n >= 2 {
+			once.Do(func() { close(together) })
+		}
+		select {
+		case <-together:
+		case <-time.After(30 * time.Second):
+		}
 		return LossReply{}, nil
 	}
 	testServer(t, c)

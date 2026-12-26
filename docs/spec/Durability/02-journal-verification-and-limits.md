@@ -53,7 +53,8 @@ mismatch fails closed:
 - when the writer or the authority differs from the one the tail was verified
   for (takeover);
 - before a checkpoint relies on the prefix (the restart capture,
-  `SuspendControlled`); the service has no trim.
+  `SuspendControlled`, which refuses with `Storage.Trim` on). A trim relies on
+  the checkpoint that names its floor, not on this verification.
 
 **Background check.** A background goroutine rereads every verified segment in
 pieces (64 KiB by default), compares it with the SHA-256 pinned when it was
@@ -61,8 +62,13 @@ verified, and fails closed (`journal-prefix-check-failed`) on any difference,
 short file or missing file. It spreads one pass evenly over `PrefixCheck.Pass`
 (default 5 minutes), also on an idle volume, and starts the next pass when the
 period ends. It holds no lock that a commit needs, except that it decides a
-missing file under sourceCut's read lock, after any commit in flight (a SEAL
-rename), for the time of one cursor read. The
+missing file under sourceCut's read lock, after any commit or trim in flight,
+for the time of one cursor read. A missing file is a failure if the cursor still
+names that very file, and only then: a SEAL may have renamed the segment since the
+check looked, and with `Storage.Trim` on a trim may have unlinked it, also one after
+the other. The check then goes on with the new name, or is done with a trimmed
+segment. A pass goes by the segments' first sequences, not by their place in the
+cursor, so a trim during a pass leaves out no segment that stays. The
 default is about 3.6 MB/s at the 1 GiB journal ceiling. Any read or open error,
 including a transient one, fails closed (the service stops; a restart verifies
 completely).
@@ -74,8 +80,25 @@ pass takes at most `max(Pass, pieces × BusyInterval) + BusyInterval`, where
 `pieces` is counted per verified segment when the pass starts (each
 segment's size divided by the piece size, rounded up). By default this is
 5 minutes up to about 190 MiB of journal, and about 27 minutes at the 1 GiB
-ceiling. Damage to old bytes is found within two such passes, on
-an idle or a busy volume. It cannot be turned off.
+ceiling. One thing comes on top: the segment that is open when the pass starts
+grows until the pass comes to it. Its new pieces are read in the time that is
+left, and those that do not fit add one `BusyInterval` each: at most 1.6 s for a
+segment of 1 MiB, 26 s for one of 16 MiB. Damage to old bytes is found within
+two such passes, on an idle or a busy volume. It cannot be turned off.
+
+Before each piece the check divides the time left by the pieces left, which it
+counts again before each segment. So the first piece is read one interval after
+the start, not right after the verification at open, and the last one at the end of
+the period. A pass that is late, after a load or because the process did not run,
+does not read what it owes in one burst beside a client's commits: two reads of a
+pass are at least `min(BusyInterval, Pass / pieces)` apart, also on an idle volume
+(100 ms by default up to about 190 MiB of journal). The delay goes evenly into
+the time left. Only what does not fit there makes the pass end later: a process that
+stood still for a time adds at most that time to the bound above.
+Every wait also ends a little late, by the machine's timer, and the next one counts
+from there. Where `Pass / pieces` is at or below `BusyInterval` no slack takes that up,
+so it adds one such delay for each piece: with 1 ms, 303 s instead of 300 s for an idle
+journal of 190 MiB.
 
 The share's cost under steady load is a fixed rate, not a fraction of
 history: at most one 64 KiB read and SHA-256 per 100 ms (640 KiB/s), on the

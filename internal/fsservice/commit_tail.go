@@ -42,12 +42,14 @@ import (
 //     verified for (takeover; tailBound);
 //   - before a checkpoint relies on the prefix: SuspendControlled's restart
 //     capture (apply.SuspendRestart) reads and compares the complete history.
-//     This service has no trim.
+//     It refuses with Storage.Trim on (refuseTrimmed). A trim itself relies on
+//     the checkpoint that names its floor, not on this tail (trim.go).
 //
 // What is weaker: damage to OLD journal bytes while the service runs is no
 // longer found by the next commit, but by the background check below (within
 // two passes; a pass takes at most max(Pass, pieces*BusyInterval) +
-// BusyInterval, idle or under load) or by the next complete verification. See docs/spec/Durability.md "Journal prefix verification".
+// BusyInterval, idle or under load, and a little more if the open segment grows
+// late in it) or by the next complete verification. See docs/spec/Durability.md "Journal prefix verification".
 
 // DefaultPrefixCheckPass is the default target time for one complete
 // background pass over the verified journal. 5 minutes: at the default
@@ -74,7 +76,7 @@ const DefaultPrefixCheckPieceBytes = 64 << 10
 type PrefixCheck struct {
 	// Pass is the target time for one complete pass (zero: the default).
 	// Pieces are spread evenly over it; a pass that fell behind while
-	// commits were running catches up.
+	// commits were running spreads the rest over the time left (passPace).
 	Pass time.Duration
 	// PieceBytes bounds one read (zero: the default; at most 16 MiB).
 	PieceBytes int
@@ -286,126 +288,193 @@ func (s *Service) runPrefixCheck() {
 	}
 }
 
-// prefixPass rereads every verified segment once and returns the pieces it
-// read. done is false when there was no verified tail to check (it is being
-// rebuilt).
+// prefixPass rereads once every segment that is verified when it begins, less
+// those that a trim takes meanwhile, and returns the pieces it planned. done is
+// false when there was no verified tail to check (it is being rebuilt). It goes
+// by first sequences: a trim moves the segments to lower numbers in the cursor,
+// and a pass that counted would leave out as many as were trimmed behind it.
 func (s *Service) prefixPass(ctx context.Context, start time.Time) (int64, bool, error) {
-	n, pieces := s.passSize()
-	if n == 0 {
+	return s.prefixPassBy(ctx, start, wallClock)
+}
+
+func (s *Service) prefixPassBy(ctx context.Context, start time.Time, clock passClock) (int64, bool, error) {
+	segments, pieces := s.passSize()
+	if len(segments) == 0 {
 		return 0, false, nil
 	}
-	before := s.pacer(start, s.config.PrefixCheck.Pass/time.Duration(pieces))
-	for i := range n {
-		if err := s.checkSegment(ctx, i, before); err != nil {
+	pace := passPace{s: s, clock: clock, end: start.Add(s.config.PrefixCheck.Pass), last: start}
+	for i, first := range segments {
+		pace.plan(s.piecesOf(segments[i:]))
+		if err := s.checkSegment(ctx, first, pace.before); err != nil {
 			return 0, false, err
 		}
 	}
 	return pieces, true, nil
 }
 
-// passSize returns the verified segments and the pieces one pass reads,
+// passSize returns the first sequences of the verified segments, in order, and the
+// pieces one pass reads,
 // counted per segment (CheckVerified reads each segment in its own pieces).
-func (s *Service) passSize() (int, int64) {
+func (s *Service) passSize() ([]uint64, int64) {
 	t := &s.tail
-	piece := int64(s.config.PrefixCheck.PieceBytes)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.cursor == nil {
-		return 0, 0
+		return nil, 0
 	}
-	n := t.cursor.VerifiedSegments()
+	var segments []uint64
 	pieces := int64(0)
-	for i := range n {
+	for i := range t.cursor.VerifiedSegments() {
 		v, _ := t.cursor.Verified(i)
-		pieces += max(1, (v.Size+piece-1)/piece)
+		segments = append(segments, v.First)
+		pieces += s.piecesIn(v)
 	}
-	return n, max(1, pieces)
+	return segments, max(1, pieces)
 }
 
-// pacer returns the wait before each piece of a pass that started at start
-// with one piece due per interval.
-func (s *Service) pacer(start time.Time, interval time.Duration) func(context.Context) error {
-	t := &s.tail
-	k := 0
-	var lastRead time.Time
-	return func(ctx context.Context) error {
-		if s.stopReason.Load() != nil {
-			return errPrefixCheckStopped
+// piecesOf returns the pieces of those of the segments that are still verified, at
+// their size of now.
+func (s *Service) piecesOf(segments []uint64) (pieces int64) {
+	for _, first := range segments {
+		if v, ok := s.tail.pinned(first); ok {
+			pieces += s.piecesIn(v)
 		}
-		// Piece k is due at (k+1)/pieces of the period: nothing is read
-		// right after the complete verification at open, and the last
-		// piece is read by the end of the period.
-		k++
-		if err := sleepUntil(ctx, start.Add(time.Duration(k)*interval)); err != nil {
-			return err
-		}
-		shared, err := s.yield(ctx, lastRead)
-		if err != nil {
-			return err
-		}
-		if shared {
-			t.shares.Add(1)
-		}
-		lastRead = time.Now()
-		t.pieces.Add(1)
-		return nil
 	}
+	return pieces
+}
+
+func (s *Service) piecesIn(v segment.VerifiedSegment) int64 {
+	piece := int64(s.config.PrefixCheck.PieceBytes)
+	return max(1, (v.Size+piece-1)/piece)
+}
+
+// passClock is the time of one pass: the wall clock, or a test's own.
+type passClock struct {
+	now   func() time.Time
+	until func(context.Context, time.Time) error
+}
+
+var wallClock = passClock{now: time.Now, until: sleepUntil}
+
+// passPace spreads the pieces of one pass over its period. Before each piece it
+// divides the time that is left by the pieces that are left, so the first piece
+// is read one interval after the start (nothing right after the complete
+// verification at open) and the last one at the end of the period. What a pass
+// has to read is not fixed at its start: the open segment grows until the pass
+// comes to it, and a trim takes segments away. So the pieces left are counted
+// again before each segment (plan).
+//
+// A pass that is late, after a load or because the process had no processor,
+// does not read what it owes at once beside a client's commits: two reads of a
+// pass are never closer than least. The delay goes evenly into the time left,
+// or, if there is not enough, into the end of the pass.
+type passPace struct {
+	s     *Service
+	clock passClock
+	end   time.Time
+	last  time.Time // the last read, at first the start of the pass
+	read  int64     // pieces read
+	left  int64     // pieces left, as planned before the current segment
+}
+
+func (p *passPace) plan(left int64) { p.left = left }
+
+// least is the smallest time between two reads: BusyInterval, or the interval of
+// a pass of this size, if that is smaller. A journal so large that its pass has to
+// read faster than the guaranteed share still can, on an idle volume.
+func (p *passPace) least() time.Duration {
+	c := p.s.config.PrefixCheck
+	return min(c.BusyInterval, c.Pass/time.Duration(max(1, p.read+p.left)))
+}
+
+// next is when the next piece is due.
+func (p *passPace) next() time.Time {
+	return p.last.Add(max(p.end.Sub(p.last)/time.Duration(max(1, p.left)), p.least()))
+}
+
+// before waits until the next piece is due, and then for the worker.
+func (p *passPace) before(ctx context.Context) error {
+	t := &p.s.tail
+	if p.s.stopReason.Load() != nil {
+		return errPrefixCheckStopped
+	}
+	if err := p.clock.until(ctx, p.next()); err != nil {
+		return err
+	}
+	shared, err := p.yield(ctx)
+	if err != nil {
+		return err
+	}
+	if shared {
+		t.shares.Add(1)
+	}
+	p.last = p.clock.now()
+	p.read++
+	p.left--
+	t.pieces.Add(1)
+	return nil
 }
 
 // yield waits while the worker runs a command or commands wait, but at
 // most until BusyInterval after the last read (the guaranteed share): a
 // steady load cannot starve the check, and its cost under load is a fixed
 // rate, independent of journal size. shared reports a read under load.
-func (s *Service) yield(ctx context.Context, lastRead time.Time) (bool, error) {
-	t := &s.tail
-	for t.busy.Load() > 0 || len(s.queue) > 0 {
-		share := lastRead.Add(s.config.PrefixCheck.BusyInterval)
-		if !time.Now().Before(share) {
+func (p *passPace) yield(ctx context.Context) (bool, error) {
+	t := &p.s.tail
+	for t.busy.Load() > 0 || len(p.s.queue) > 0 {
+		now, share := p.clock.now(), p.last.Add(p.s.config.PrefixCheck.BusyInterval)
+		if !now.Before(share) {
 			return true, nil
 		}
-		next := time.Now().Add(time.Millisecond)
+		next := now.Add(time.Millisecond)
 		if share.Before(next) {
 			next = share
 		}
-		if err := sleepUntil(ctx, next); err != nil {
+		if err := p.clock.until(ctx, next); err != nil {
 			return false, err
 		}
 	}
 	return false, nil
 }
 
-// checkSegment rechecks verified segment i. A SEAL publication may rename
-// the open segment between the snapshot and the read; the renamed pin is
-// then checked instead. The rename happens in a commit's append, and the
-// cursor learns the sealed name only at that commit's advance, so a
-// missing file is decided under sourceCut (read side), after any commit in
-// flight. Any other missing file is a failure.
-func (s *Service) checkSegment(ctx context.Context, i int, before func(context.Context) error) error {
-	t := &s.tail
-	for attempt := 0; ; attempt++ {
-		t.mu.Lock()
-		v, ok := segment.VerifiedSegment{}, false
-		if t.cursor != nil {
-			v, ok = t.cursor.Verified(i)
-		}
-		t.mu.Unlock()
+// pinned returns the cursor's pin of the verified segment that starts at first.
+func (t *commitTail) pinned(first uint64) (segment.VerifiedSegment, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.cursor == nil {
+		return segment.VerifiedSegment{}, false
+	}
+	return t.cursor.VerifiedFrom(first)
+}
+
+// checkSegment rechecks the verified segment that starts at first. Between
+// the look at the cursor and the read, a SEAL publication may rename the file
+// and a trim may unlink it. Both happen, as seen by whoever holds sourceCut, in
+// one step with the cursor: a commit renames in its append and moves the cursor
+// at its advance, a trim unlinks and then drops the segments (trimTo), each
+// under one hold of the write side. So a missing file is decided under the read
+// side: it is a failure if the cursor still names that very file, and only then.
+//
+// Otherwise the check goes on with what the cursor names now: the sealed name,
+// or nothing once the segment is trimmed. It ends, however slow it is, for each
+// round needs a new name in the cursor, and a segment gets one new name in its
+// life, that of its SEAL.
+func (s *Service) checkSegment(ctx context.Context, first uint64, before func(context.Context) error) error {
+	for {
+		v, ok := s.tail.pinned(first)
 		if !ok {
-			// The tail is being rebuilt by a complete verification.
+			// Trimmed, or the cursor is invalid: then a complete verification
+			// failed and the volume stops.
 			return nil
 		}
 		err := segment.CheckVerified(ctx, s.config.Source, v, s.config.PrefixCheck.PieceBytes, before)
-		if !errors.Is(err, fs.ErrNotExist) || attempt > 0 {
+		if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 		s.sourceCut.RLock()
-		t.mu.Lock()
-		w, ok := segment.VerifiedSegment{}, false
-		if t.cursor != nil {
-			w, ok = t.cursor.Verified(i)
-		}
-		t.mu.Unlock()
+		now, ok := s.tail.pinned(first)
 		s.sourceCut.RUnlock()
-		if ok && w.Name == v.Name {
+		if ok && now.Name == v.Name {
 			return fmt.Errorf("%w: %s missing", segment.ErrPrefixChanged, v.Name)
 		}
 	}

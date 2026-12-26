@@ -113,6 +113,11 @@ func ReadFrame(r io.Reader, limit uint32) (Frame, error) {
 	return Decode(b, limit)
 }
 
+// frameError is about what was read, and not about the connection.
+type frameError struct{ error }
+
+func (e *frameError) Unwrap() error { return e.error }
+
 // readRaw reads one length-prefixed envelope of at most limit bytes, without
 // decoding it.
 func readRaw(r io.Reader, limit uint32) ([]byte, error) {
@@ -122,7 +127,7 @@ func readRaw(r io.Reader, limit uint32) ([]byte, error) {
 	}
 	n := binary.BigEndian.Uint32(prefix[:])
 	if limit < HeaderSize || limit > MaxMessage || n < HeaderSize || n > limit {
-		return nil, fmt.Errorf("transport frame length %d", n)
+		return nil, &frameError{fmt.Errorf("transport frame length %d", n)}
 	}
 	b := make([]byte, int(n))
 	copy(b, prefix[:])

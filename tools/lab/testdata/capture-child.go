@@ -34,7 +34,18 @@ func main() {
 			}
 		}
 	}()
-	// Read the receipt after the real supervisor has returned from exec.
+	// Only now may the supervisor's TERM come.
+	if err := os.WriteFile(filepath.Join(work, "ready"), []byte("yes"), 0o600); err != nil {
+		panic(err)
+	}
+	// Read the receipt after the real supervisor has returned from exec, and write once it is gone.
+	exit := filepath.Join(work, "evidence", "root-hfs-direct.exit.json")
+	for range 6000 {
+		if raw, err := os.ReadFile(exit); err == nil && json.Valid(raw) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	time.Sleep(time.Second)
 	raw, err := os.ReadFile(filepath.Join(work, "evidence", "root-hfs-direct.process.json"))
 	if err != nil {

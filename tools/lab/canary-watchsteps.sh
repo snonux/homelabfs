@@ -86,15 +86,25 @@ take_all() {
 # serves and has the plan's hash is taken (review 5, F3). The daemon hashes
 # its program after its ready line: the line is asked for until STATUS_S.
 daemon_up() {
-	local want line says t0
-	want=$(plan_field binary_sha256)
 	serve start --name "$CVOL" --apply || return
+	serves_now || return 1
+	printf '%s\n' "$SERVES" >"$STEPS/nfs-status.json"
+	put_ev nfs-status.json "$STEPS/nfs-status.json" 1 || return 1
+	echo "DAEMON ok"
+}
+
+# serves_now: the daemon that was just started serves the plan's program; its
+# NFSSTATUS line is SERVES. 4: its status was not read.
+SERVES=''
+serves_now() {
+	local want says t0
+	want=$(plan_field binary_sha256)
 	t0=$(date +%s)
 	while :; do
-		rd daemon-status '^HEARTBEAT ' serve status --name "$CVOL" || { echo "$RD_WHY"; return 1; }
+		rd daemon-status '^HEARTBEAT ' serve status --name "$CVOL" || { echo "$RD_WHY"; return 4; }
 		grep -q '^ALIVE yes PID [0-9][0-9]*$' "$RD" || { echo "the daemon is not alive after its start ($RD)"; return 1; }
-		line=$(sed -n 's/^NFSSTATUS //p' "$RD")
-		says=$(nfs_says "$line")
+		SERVES=$(sed -n 's/^NFSSTATUS //p' "$RD")
+		says=$(nfs_says "$SERVES")
 		case $says in
 		"serves $want") break ;;
 		closed) echo "the daemon does not serve after its start ($RD)"; return 1 ;;
@@ -104,18 +114,16 @@ daemon_up() {
 		[ $(($(date +%s) - t0)) -lt "$STATUS_S" ] || { echo "no NFSSTATUS line that serves and has the program's hash within $STATUS_S s ($RD)"; return 1; }
 		sleep 2
 	done
-	printf '%s\n' "$line" >"$STEPS/nfs-status.json"
-	put_ev nfs-status.json "$STEPS/nfs-status.json" 1 || return 1
-	echo "DAEMON ok"
 }
 
-# watcher_up END: the heartbeat that the watcher's start wants fresh, the
-# watcher, and its own word that it guards with the dead-man behind it.
+# watcher_up [END]: the heartbeat that the watcher's start wants fresh, the
+# watcher, and its own word that it guards with the dead-man behind it. Without
+# END (F3) the end time of the first start stays (part 6).
 watcher_up() {
 	serve heartbeat --name "$CVOL" --apply || return
 	local rc=0
 	# Its status goes on to cstep: a cut start is not known, not failed (review 5, F11).
-	watcher start --dataset "$DS_PARENT/$RUN" --end "$1" --apply >"$STEPS/watcher-start.txt" 2>&1 || rc=$?
+	watcher start --dataset "$DS_PARENT/$RUN" ${1:+--end "$1"} --apply >"$STEPS/watcher-start.txt" 2>&1 || rc=$?
 	cat "$STEPS/watcher-start.txt"
 	[ "$rc" = 0 ] || return "$rc"
 	[[ $(tail -n 1 "$STEPS/watcher-start.txt") =~ ^PASS\ watcher\ [0-9]+\ of\ $RUN\ runs$ ]] || return 90
@@ -328,7 +336,7 @@ look_settled() {
 
 # look_free: look --apply takes the lab's lock before its first reading and
 # holds it to its end: what it judges cannot change by a driver meanwhile
-# (S7). 1, with BUSY: a watch or unwatch of this run holds it, and look only
+# (S7). 1, with BUSY: a watch, unwatch or fail of this run holds it, and look only
 # reads: between the daemon's start and the watcher's it would end the canary
 # that just begins (F9). Another holder does not stop it: nobody else ends
 # this volume.
@@ -339,7 +347,7 @@ look_free() {
 	flock -n "$LOOK_FD" && return 0
 	holder=$(head -n 1 "$LOCK" 2>/dev/null)
 	# The line stays after its driver ended: it counts while that process is there.
-	if [[ $holder =~ ^pid\ ([0-9]+),\ $RUN\ (watch|unwatch)\  ]] && ps -p "${BASH_REMATCH[1]}" >/dev/null 2>&1; then
+	if [[ $holder =~ ^pid\ ([0-9]+),\ $RUN\ (watch|unwatch|fail)\  ]] && ps -p "${BASH_REMATCH[1]}" >/dev/null 2>&1; then
 		BUSY="${BASH_REMATCH[2]} of this run is under way (${holder%%,*})"
 		return 1
 	fi
@@ -347,15 +355,16 @@ look_free() {
 }
 
 # end_volume: nfs7-serve.sh fail, whose proof decides who gets the signal. A
-# fail that finds no live daemon proves no end: its ps may have given no
-# answer (S4). The status is read once more: only ALIVE no there is "no daemon
-# lives"; else 3, and no signal was sent.
+# fail that finds no live daemon proves no end (S4), and one that says that it
+# is not known whether the daemon lives (its ps gave no answer) even less; both
+# sent no signal. The status is read once more: only ALIVE no there is "no
+# daemon lives"; else 3: ask again at once.
 end_volume() {
 	local rc=0
 	serve fail --name "$CVOL" --apply >"$STEPS/fail.txt" 2>&1 || rc=$?
 	cat "$STEPS/fail.txt"
 	if [ "$rc" = 0 ]; then echo "VOLUME ended"; return 0; fi
-	grep -q 'no live nfs-serve' "$STEPS/fail.txt" || return "$rc"
+	grep -q -e '^REFUSED no live nfs-serve' -e '^REFUSED whether lifetime .* lives is not known at this moment' "$STEPS/fail.txt" || return "$rc"
 	rd status-after-fail '^HEARTBEAT ' serve status --name "$CVOL" || { echo "$RD_WHY"; return 3; }
 	grep '^ALIVE ' "$RD"
 	[ "$(grep -c '^ALIVE ' "$RD")" = 1 ] && grep -qx 'ALIVE no' "$RD" || return 3
@@ -425,7 +434,7 @@ canary_look() {
 	elif [ "$rc" = 0 ]; then
 		say "RESULT END IT look: $WHY. The volume was ended. The one command: $(way_out)"
 	elif [ "$rc" = 3 ]; then
-		say "RESULT NOT ENDED look: $WHY, and nfs7-serve.sh fail found no live daemon, which the status does not confirm: no signal was sent ($STEPS). At once again: $CANARY_SELF look --run $RUN --evidence $E --apply"
+		say "RESULT NOT ENDED look: $WHY, and nfs7-serve.sh fail found no live daemon or had no answer about it, and the status does not say that none lives: no signal was sent ($STEPS). At once again: $CANARY_SELF look --run $RUN --evidence $E --apply"
 	elif [ "$rc" = 4 ]; then
 		say "RESULT NOT KNOWN look: $WHY, and whether nfs7-serve.sh fail ended the volume is not known: its answer was lost. Look again"
 		return 4

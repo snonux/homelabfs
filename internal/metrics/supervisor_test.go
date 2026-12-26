@@ -10,8 +10,8 @@ import (
 
 func TestSupervisorExposition(t *testing.T) {
 	at := time.UnixMilli(1_700_000_000_500)
-	for _, state := range SupervisorStates {
-		body, err := Supervisor(nodeA, nodeB, state, at)
+	for i, state := range SupervisorStates {
+		body, err := Supervisor(nodeA, nodeB, state, i%2 == 1, at)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -23,6 +23,9 @@ func TestSupervisorExposition(t *testing.T) {
 		if v, ok := sampleOf(fams, famSupervisorUpdate, labels); !ok || v != 1_700_000_000.5 {
 			t.Errorf("last update %v %v", v, ok)
 		}
+		if v, ok := sampleOf(fams, famSupervisorSpent, labels); !ok || v != float64(i%2) {
+			t.Errorf("in %s: spent %v %v, want %d", state, v, ok, i%2)
+		}
 		for _, s := range SupervisorStates {
 			want := 0.0
 			if s == state {
@@ -33,7 +36,7 @@ func TestSupervisorExposition(t *testing.T) {
 			}
 		}
 	}
-	if _, err := Supervisor(nodeA, nodeB, "happy", at); err == nil {
+	if _, err := Supervisor(nodeA, nodeB, "happy", false, at); err == nil {
 		t.Error("an unknown state, which no alert knows")
 	}
 	if a, b := SupervisorFileName(nodeB), SupervisorFileName(nodeC); a == b || a == BridgeFileName(nodeB) || !strings.HasSuffix(a, ".prom") {

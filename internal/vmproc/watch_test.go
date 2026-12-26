@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -153,19 +154,24 @@ func script(m *machine, steps map[int]func()) {
 	}
 }
 
-func watched(t *testing.T, again bool, steps func(*machine, *network) map[int]func()) (string, error) {
+// watched follows a scripted machine. In a bubble its 300 ms are some 300 looks, however long
+// one look takes: on a busy machine 21 looks did not always fit.
+func watched(t *testing.T, again bool, steps func(*machine, *network) map[int]func()) (all string, err error) {
 	t.Helper()
-	m, n, o, _ := onF3(t)
-	var said []string
-	w, err := newWatcher(t.Context(), o, again, func(s string) { said = append(said, s) })
-	if err != nil {
-		t.Fatal(err)
-	}
-	script(m, steps(m, n))
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
-	defer cancel()
-	err = w.follow(ctx, time.Millisecond, 20*time.Millisecond)
-	return strings.Join(said, "\n"), err
+	synctest.Test(t, func(t *testing.T) {
+		m, n, o, _ := onF3(t)
+		var said []string
+		w, werr := newWatcher(t.Context(), o, again, func(s string) { said = append(said, s) })
+		if werr != nil {
+			t.Fatal(werr)
+		}
+		script(m, steps(m, n))
+		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		defer cancel()
+		err = w.follow(ctx, time.Millisecond, 20*time.Millisecond)
+		all = strings.Join(said, "\n")
+	})
+	return all, err
 }
 
 const oldPID, newPID = "Opened by PID 6387", "Opened by PID 7001"

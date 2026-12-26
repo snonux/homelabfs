@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -204,7 +207,8 @@ func TestR9d5C6PointerIsReplacedMeanwhile(t *testing.T) {
 }
 
 // A producer publishes on a real disk while others read. Each look finds a whole checkpoint,
-// never an older one than the look before.
+// never an older one than the look before. The producer goes on only as the readers do, so
+// that each of them has looked beside it, however late the machine lets one begin.
 func TestR9d5C6ReadersBesideAProducer(t *testing.T) {
 	root, err := vfs.NewOS(t.Context(), t.TempDir())
 	if err != nil {
@@ -220,9 +224,11 @@ func TestR9d5C6ReadersBesideAProducer(t *testing.T) {
 	}
 	f := newFixture(t, vfs.Config{}, 1)
 	stop, ended := make(chan struct{}), make(chan error, 3)
-	for range cap(ended) {
+	looked := make([]atomic.Int64, cap(ended))
+	for i := range looked {
+		looks := &looked[i]
 		go func() {
-			last, looks := uint64(0), 0
+			last := uint64(0)
 			for {
 				m, raw, err := ReadCurrent(t.Context(), root, id(1), id(9))
 				if err != nil {
@@ -236,11 +242,11 @@ func TestR9d5C6ReadersBesideAProducer(t *testing.T) {
 					}
 					last = m.Sources[0].Through
 				}
-				looks++
+				looks.Add(1)
 				select {
 				case <-stop:
-					if looks < 10 {
-						err = fmt.Errorf("only %d looks", looks)
+					if n := looks.Load(); n < 10 {
+						err = fmt.Errorf("only %d looks", n)
 					}
 					ended <- err
 					return
@@ -250,6 +256,11 @@ func TestR9d5C6ReadersBesideAProducer(t *testing.T) {
 		}()
 	}
 	for n := range 60 {
+		for end := time.Now().Add(time.Minute); len(ended) == 0 && slices.ContainsFunc([]int{0, 1, 2}, func(i int) bool { return looked[i].Load() < int64(n+5)/6 }); time.Sleep(100 * time.Microsecond) {
+			if time.Now().After(end) {
+				t.Fatalf("round %d: a reader does not look", n)
+			}
+		}
 		f.append(1)
 		base, err := s.Put(t.Context(), fmt.Appendf(nil, "baseline %d", n))
 		if err != nil {

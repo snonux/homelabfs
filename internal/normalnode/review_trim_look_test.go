@@ -217,7 +217,7 @@ func TestLookSeveralReleasesDoNotTakeTheRoomOfOne(t *testing.T) {
 	var free atomic.Uint64
 	free.Store(1 << 40)
 	room := newDiskRoom(func(context.Context) (vfs.Space, error) { return vfs.Space{Free: free.Load()}, nil }, simLimits)
-	w.svc[roleB].roles.room = room
+	setRoom(w.svc[roleB], room)
 	trims := w.svc[roleB].current().trims
 	real, releases := trims.room, 0
 	trims.room = func(target gcTarget, write func() error) error {
@@ -289,7 +289,7 @@ func TestLookShowsTwoLowNodesWaitForEachOther(t *testing.T) {
 			var freeB, freeC atomic.Uint64
 			for m, free := range map[int]*atomic.Uint64{roleB: &freeB, roleC: &freeC} {
 				free.Store(1 << 40)
-				w.svc[m].roles.room = newDiskRoom(func(context.Context) (vfs.Space, error) { return vfs.Space{Free: free.Load()}, nil }, simLimits)
+				setRoom(w.svc[m], newDiskRoom(func(context.Context) (vfs.Space, error) { return vfs.Space{Free: free.Load()}, nil }, simLimits))
 			}
 			low := w.svc[roleB].roles.room.kept()
 			if c.above >= 0 {
@@ -440,7 +440,7 @@ func TestLookALowNodeAfterItsRestart(t *testing.T) {
 	}
 	before := w.svc[roleB].transport.table
 	w.relaunch(true)
-	w.svc[roleB].roles.room = room
+	setRoom(w.svc[roleB], room)
 	table := w.svc[roleB].transport.table
 	if table == before || len(table.older) != 0 {
 		t.Fatal("the table outlived the restart")

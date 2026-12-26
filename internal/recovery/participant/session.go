@@ -39,7 +39,7 @@ var ErrProtocol = errors.New("participant: not a message of a controller")
 const (
 	maxOpenAsks = 4 // of one session; a controller has one
 	sayAgain    = time.Minute
-	maxSaid     = 256 // refusals of the last minute; more are not logged
+	maxSaid     = 32 // refusals of one node in a minute; more are not logged
 )
 
 // Sessions serves the takeover sessions of one node.
@@ -49,12 +49,20 @@ type Sessions struct {
 	events secevent.Hook
 
 	mu   sync.Mutex
-	said map[saying]time.Time
+	said map[record.UUID]*nodeSaid // by the node that asked, which the carrier has checked
+}
+
+// nodeSaid is what the log has of the refusals of one node. A launch is only what the node claims to be, so one
+// that comes back under many names uses up its own lines and nobody else's (C83).
+type nodeSaid struct {
+	said    map[saying]time.Time
+	leftOut int       // since the line that said so
+	saidOut time.Time // of that line
 }
 
 type saying struct {
-	asker   record.Launch
-	refusal string
+	incarnation record.UUID
+	refusal     string
 }
 
 // NewSessions needs a door and a log. events hears of every ErrProtocol, and may be nil.
@@ -62,7 +70,7 @@ func NewSessions(door *Door, log *slog.Logger, events secevent.Hook) (*Sessions,
 	if door == nil || log == nil {
 		return nil, fmt.Errorf("%w: sessions without a door or a log", ErrInvalid)
 	}
-	return &Sessions{door: door, log: log, events: events, said: map[saying]time.Time{}}, nil
+	return &Sessions{door: door, log: log, events: events, said: map[record.UUID]*nodeSaid{}}, nil
 }
 
 // session is one that is served.
@@ -74,12 +82,24 @@ type session struct {
 
 	mu   sync.Mutex
 	open map[record.UUID]bool // the asks without a reply
+	bad  error                // the first message that no controller sends
+}
+
+// over ends the session for err. The first cause ends it, but a bad message is told whatever came first (C82).
+func (v *session) over(err error) {
+	v.mu.Lock()
+	if v.bad == nil && errors.Is(err, ErrProtocol) {
+		v.bad = err
+	}
+	v.mu.Unlock()
+	v.end(err)
 }
 
 // Serve answers the asks of c until the session or ctx ends, and closes it. It goes on reading while a step
 // runs, so a second ask is told BUSY at once, and a step hears that its asker has gone. It returns as soon as
 // no ask of it waits any more, which is soon also beside a disk that hangs (Door.Ask). The error is nil if the
-// other end closed the session.
+// session ended by itself: the other end closed it, or the carrier did, which tells itself of what it refused.
+// It is an ErrProtocol if a message was read that no controller sends, whatever else ended the session.
 func (s *Sessions) Serve(ctx context.Context, e Ends, c Carrier) error {
 	ctx, end := context.WithCancelCause(ctx)
 	v := &session{Sessions: s, Ends: e, carrier: c, end: end, open: map[record.UUID]bool{}}
@@ -99,7 +119,7 @@ func (s *Sessions) Serve(ctx context.Context, e Ends, c Carrier) error {
 			}
 		}
 		if err != nil {
-			end(err) // and so each ask on it
+			v.over(err) // and so each ask on it
 			break
 		}
 		all.Go(func() { v.answer(ctx, m, at) })
@@ -107,11 +127,14 @@ func (s *Sessions) Serve(ctx context.Context, e Ends, c Carrier) error {
 	why := context.Cause(ctx)
 	closed := c.Close()
 	all.Wait()
-	switch {
-	case errors.Is(why, errGone):
-		return nil
-	case errors.Is(why, ErrProtocol):
+	if errors.Is(why, errGone) {
+		why, closed = nil, nil
+	}
+	if v.bad != nil { // nobody is left who writes it
 		s.events.Emit(secevent.Event{Reason: secevent.TakeoverAskRefused, Cluster: e.Cluster, Peer: e.Peer.Node, PeerIncarnation: e.Peer.Incarnation})
+		if !errors.Is(why, ErrProtocol) {
+			why = errors.Join(v.bad, why)
+		}
 	}
 	return errors.Join(why, closed)
 }
@@ -155,13 +178,13 @@ func (v *session) answer(ctx context.Context, m record.NormalControl, at time.Ti
 	}()
 	reply, err := v.reply(ctx, m.Header, ask, at)
 	if err != nil {
-		v.end(err)
+		v.over(err)
 		return
 	}
 	ctx, stop := context.WithTimeout(ctx, v.door.limit)
 	defer stop()
 	if err := v.carrier.Send(ctx, m.Header.Authority, m.Header.Closure, reply); err != nil {
-		v.end(fmt.Errorf("participant: a reply could not be sent: %w", err))
+		v.over(fmt.Errorf("participant: a reply could not be sent: %w", err))
 	}
 }
 
@@ -194,23 +217,47 @@ func (s *Sessions) refusal(h record.ControlHeader, ask record.StepAsk, err error
 }
 
 // say logs a refusal by its full name, which only the controller is told. The same one of the same asker comes
-// once a minute at most.
+// once a minute at most, and of one node no more than maxSaid in a minute. That some were left out is said, once
+// a minute too, and at the first one: so the number is what was left out so far, and the line says so. What
+// comes behind it is told only with a later refusal of that node (C86): nobody waits here to tell the rest.
 func (s *Sessions) say(asker record.Launch, ask record.StepAsk, told record.StepRefusal, err error) {
 	full, _ := Refused{Err: err}.Named(ask)
-	now, what := time.Now(), saying{asker, full.Name()}
+	says, leftOut := s.saysNow(asker, full.Name(), time.Now())
+	if says {
+		s.log.Warn("takeover: an ask is refused", "asker", asker.Node, "incarnation", asker.Incarnation, "attempt", ask.Attempt, "step", ask.Step,
+			"refusal", full.Name(), "told", told.Name(), "cause", record.StepDetail(err))
+	}
+	if leftOut > 0 {
+		s.log.Warn("takeover: refusals are left out of the log, as this node had too many in a minute; there may be more than this number, and they are told only if it is refused again after a minute",
+			"asker", asker.Node, "left out so far", leftOut)
+	}
+}
+
+// saysNow tells whether a refusal gets its line, and how many were left out if it is time to say that.
+func (s *Sessions) saysNow(asker record.Launch, refusal string, now time.Time) (says bool, leftOut int) {
 	s.mu.Lock()
-	for k, at := range s.said {
+	defer s.mu.Unlock()
+	n := s.said[asker.Node]
+	if n == nil {
+		n = &nodeSaid{said: map[saying]time.Time{}}
+		s.said[asker.Node] = n
+	}
+	for k, at := range n.said {
 		if now.Sub(at) >= sayAgain {
-			delete(s.said, k)
+			delete(n.said, k)
 		}
 	}
-	_, again := s.said[what]
-	if again = again || len(s.said) >= maxSaid; !again {
-		s.said[what] = now
+	what := saying{asker.Incarnation, refusal}
+	if _, again := n.said[what]; again {
+		return false, 0
 	}
-	s.mu.Unlock()
-	if !again {
-		s.log.Warn("takeover: an ask is refused", "asker", asker.Node, "incarnation", asker.Incarnation, "attempt", ask.Attempt, "step", ask.Step,
-			"refusal", what.refusal, "told", told.Name(), "cause", record.StepDetail(err))
+	if says = len(n.said) < maxSaid; says {
+		n.said[what] = now
+	} else {
+		n.leftOut++
 	}
+	if n.leftOut > 0 && (n.saidOut.IsZero() || now.Sub(n.saidOut) >= sayAgain) {
+		leftOut, n.leftOut, n.saidOut = n.leftOut, 0, now
+	}
+	return says, leftOut
 }

@@ -6,10 +6,12 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -246,11 +248,32 @@ func (s *catchUpCluster) watchLines(m int) (out []string) {
 	return out
 }
 
+// saidOnly requires that daemon m's watch logged want, in this order, and nothing else.
+//
+// The watch sets its state under its lock and logs the line after it (etcdWatch.setState and
+// setAuthority), so a test that has just seen a state over the admin socket may be a moment
+// ahead of the line. So the lines that are there must be the first of want at any time, a
+// line too many or another one fails at once, and the rest is waited for.
 func (s *catchUpCluster) saidOnly(m int, want ...string) {
 	s.t.Helper()
-	if got := s.watchLines(m); strings.Join(got, " ") != strings.Join(want, " ") {
-		s.t.Fatalf("daemon %d logged %v, want %v:\n%s", m, got, want, s.logs[m].String())
-	}
+	s.await(fmt.Sprintf("the lines %v of daemon %d's watch", want, m), func() bool {
+		got := s.watchLines(m)
+		if len(got) > len(want) || !slices.Equal(got, want[:len(got)]) {
+			s.t.Fatalf("daemon %d logged %v, want %v:\n%s", m, got, want, s.logs[m].String())
+		}
+		return len(got) == len(want)
+	})
+}
+
+// awaitLastLine waits until the last line of daemon m's watch is the one of state, which the
+// test has seen over the admin socket: the line comes after the state. The test then looks at
+// all the lines as before.
+func (s *catchUpCluster) awaitLastLine(m int, state string) {
+	s.t.Helper()
+	s.await("the line "+state+" of the watch", func() bool {
+		got := s.watchLines(m)
+		return len(got) > 0 && got[len(got)-1] == state
+	})
 }
 
 // A real etcd that is stopped and started again over its data.
@@ -268,6 +291,7 @@ func TestEtcdWatchStoppedAndBack(t *testing.T) {
 	s.saidOnly(0, etcdNoAnswer)
 	e.start(0)
 	s.awaitEtcd(0, etcdAnswers)
+	s.awaitLastLine(0, etcdAnswers)
 	// A member that starts may answer for itself before there is a leader.
 	if got := strings.Join(s.watchLines(0), " "); got != "NO_ANSWER ANSWERS" && got != "NO_ANSWER NO_QUORUM ANSWERS" {
 		t.Fatalf("logged %s", got)
@@ -302,6 +326,7 @@ func TestEtcdWatchQuorumLost(t *testing.T) {
 	s.awaitEtcd(0, etcdNoQuorum)
 	e.start(1)
 	s.awaitEtcd(0, etcdAnswers)
+	s.awaitLastLine(0, etcdAnswers)
 	if got := s.watchLines(0); got[len(got)-1] != etcdAnswers {
 		t.Fatalf("logged %v", got)
 	}
@@ -412,11 +437,16 @@ func TestEtcdWatchEndDuringACall(t *testing.T) {
 	s := watchedDaemon(t, e, opts, p.endpoint)
 	s.awaitEtcd(0, etcdAnswers)
 	p.freeze()
-	time.Sleep(200 * time.Millisecond) // ten pauses: a call hangs now
-	checked := s.etcd(0).Checked
-	time.Sleep(1200 * time.Millisecond)
-	if now := s.etcd(0); now.Checked != checked || now.State != etcdAnswers {
-		t.Fatalf("no call hangs: checked %s, then %+v", checked, now)
+	// A call hangs once Checked stands still. An answer from before the freeze can be noted late.
+	checked, since := s.etcd(0).Checked, time.Now()
+	for end := since.Add(30 * time.Second); time.Since(since) < 1400*time.Millisecond; time.Sleep(20 * time.Millisecond) {
+		now := s.etcd(0)
+		if now.State != etcdAnswers || time.Now().After(end) {
+			t.Fatalf("no call hangs: checked %s, then %+v", checked, now)
+		}
+		if now.Checked != checked {
+			checked, since = now.Checked, time.Now()
+		}
 	}
 	began := time.Now()
 	s.stopOne(0)

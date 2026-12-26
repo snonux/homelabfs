@@ -95,6 +95,12 @@ type Config struct {
 	// Without room the frame is not taken (Blocked), and nothing is written or lost: its
 	// creator still owes it. It must not call r.
 	Room func(size int, frame CopyFrame) bool
+	// Pinned is asked before a new frame of size bytes goes into the copy of s, with the copy
+	// as it is; nil means never. true: the frame is not taken (Blocked), as without room, and
+	// nothing is written, capped or lost: its creator still owes it. It is not asked for a
+	// frame that the copy has. It must not call r. Only a node with runs sets it
+	// (normalnode, run_partner_pin.go: the bound of B's pin of its copy of A's stream).
+	Pinned func(s record.OriginStream, src *segment.OriginSource, size int) bool
 	// Cuts reports r's selected, backing-installed and backing-durable cuts
 	// for a checkpoint of s; nil means all unknown.
 	Cuts     func(record.OriginStream) (selected, installed, checkpoint *record.SelectedRef)

@@ -241,7 +241,12 @@ func (t *gcTrim) runCopy(ctx context.Context, in delivery.Input, p *gcPass) erro
 		return err
 	}
 	pin := retention.Pin{Category: retention.CategoryRecovery, Stream: t.stream(), From: ev.Checkpoint, ID: "own receiver checkpoint"}
-	d, err := t.decide(ctx, in, ev.Source, []retention.Pin{pin}, p)
+	// With runs, B keeps what it released of A's own writes (run_partner_pin.go).
+	kept, err := t.g.repl.partnerPins(ctx, t.stream(), lastOf(ev.Source))
+	if err != nil {
+		return err
+	}
+	d, err := t.decide(ctx, in, ev.Source, append([]retention.Pin{pin}, kept...), p)
 	if err != nil || d.through == 0 {
 		return err
 	}

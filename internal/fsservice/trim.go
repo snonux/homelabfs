@@ -18,10 +18,11 @@ import (
 // docs/design/Storage-core-S5-plan.md 4, 6.1 and 7). With Storage.Trim on
 // (it requires Reuse), the store's committer chooses a floor for every
 // record (C3) and, after the record is reread (C5), calls Trim here: T2.
-// Trim takes the source lock, so no append, read-back, complete
-// verification or background recheck runs while segments go, and unlinks
+// Trim takes the source lock, so no append, read-back or complete
+// verification runs while segments go, and unlinks
 // the closed segments at or below the floor, oldest first, a directory
-// sync after each (segment.TrimClosed). The writer, the verified tail and
+// sync after each (segment.TrimClosed). The background recheck does run
+// meanwhile: it takes the lock only to decide a missing file (checkSegment). The writer, the verified tail and
 // the start position of every later read move to the floor. The worker
 // then drops the applied history, the selection, the operation IDs and the
 // release citations at or below it before its next journal command

@@ -7,12 +7,14 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/replication/delivery"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
 	"git.buetow.org/homelabfs/internal/retention"
 )
 
@@ -48,6 +50,36 @@ func (f *gcFixture) trimmed() bool {
 	return len(f.src.Anchors()) == 1 && len(f.src.LowerInstances()) == 0 && !f.src.Remnant()
 }
 
+// releasedThrough is the last frame below the authoritative anchor, 0 without one.
+func (f *gcFixture) releasedThrough() uint64 {
+	as := f.src.Anchors()
+	if len(as) == 0 {
+		return 0
+	}
+	return as[len(as)-1].First - 1
+}
+
+// wantNothingBelowTheAnchor requires of a source that says trimmed that no frame and no
+// seal below its anchor is left: a finished trim leaves none, however far it went.
+func (f *gcFixture) wantNothingBelowTheAnchor() {
+	f.t.Helper()
+	as, dir := f.src.Anchors(), segment.OriginDirectory(deliveryStream(id(2)))
+	if !f.trimmed() {
+		f.t.Fatal("not trimmed")
+	}
+	a := as[len(as)-1]
+	for seq := uint64(1); seq < a.First; seq++ {
+		if name := fmt.Sprintf("s%020d.hfsn", seq); exists(f.disk, dir+"/"+name) {
+			f.t.Fatalf("trimmed through %d, %s left", a.First-1, name)
+		}
+	}
+	for index := range a.Index {
+		if name := fmt.Sprintf("x%020d.seal", index); exists(f.disk, dir+"/"+name) {
+			f.t.Fatalf("trimmed through %d, %s left", a.First-1, name)
+		}
+	}
+}
+
 // setOffline cuts the replicas off before a Close: the fake receivers run in
 // this process and would be poisoned by the cancellation of a send, which
 // never reaches a real peer.
@@ -66,9 +98,13 @@ func (f *gcFixture) wantUsable(t *testing.T, crash bool) {
 	}
 	f.src = openGCSource(t, f.disk)
 	n := f.start(t)
+	// A trim releases what every replica has by then, so a replica that is slow leaves a
+	// whole trim through the first instance only, and the rest follows in a later pass
+	// (TestRetentionTrimsInStepsBehindASlowReplica). Whole and through the cover is the end.
 	waitGC(t, n, func(o RetentionObservation) bool {
-		return o.Err == nil && f.trimmed()
+		return o.Err == nil && f.trimmed() && f.releasedThrough() >= 6
 	})
+	f.wantNothingBelowTheAnchor()
 	f.wantReleasedGone(-1)
 	if err := n.Close(); err != nil {
 		t.Fatal(err)
@@ -411,4 +447,74 @@ func TestRetentionDeliveredReleaseSurvivesCrash(t *testing.T) {
 		f.write(1)
 		waitObservation(t, start(), delivered)
 	}
+}
+
+// A send that is already inside a replica when the origin is closed. setOffline stops only
+// the sends that begin after it, so the Close that follows cancels this one in the middle.
+//
+// The replica must take frames and confirm them afterwards all the same, and the next lifetime
+// of the origin must finish its trim: the cancellation of a sender ends at the wire, a real
+// receiver works under the context of its own service (catchUpTransport.read).
+func TestRetentionCloseCutsASendInsideAReplica(t *testing.T) {
+	for _, crash := range []bool{false, true} {
+		f := newGCFixture(t, 9, 7)
+		r := f.replicas[id(4)]
+		entered, once := make(chan struct{}), sync.Once{}
+		hold := func(ctx context.Context) {
+			first := false
+			once.Do(func() { first = true })
+			if first {
+				close(entered)
+				<-ctx.Done() // the Close below
+			}
+		}
+		r.inside.Store(&hold)
+		n := f.start(t)
+		<-entered
+		f.setOffline(true)
+		if err := n.Close(); err != nil {
+			t.Fatal(err)
+		}
+		r.inside.Store(nil)
+		if st := r.rcv.Status(deliveryStream(id(2))); st.State > receiver.StateHole {
+			t.Fatalf("crash %v: the replica's copy after a send that was cut: %+v", crash, st)
+		}
+		f.write(1)
+		f.setOffline(false)
+		f.wantUsable(t, crash)
+	}
+}
+
+// A replica that has three frames when the first pass decides: the trim releases the first
+// instance only and is whole, with nothing left below its anchor and without an error,
+// while the frames of the second instance are still there. The rest goes in a later pass.
+// So a whole trim does not say how far it went (wantUsable read it that way: one red in
+// 600 under load, "s00000000000000000006.hfsn left").
+func TestRetentionTrimsInStepsBehindASlowReplica(t *testing.T) {
+	f := newGCFixture(t, 9, 7)
+	var sends atomic.Int64
+	r := f.replicas[id(4)]
+	away := func(context.Context) {
+		if sends.Add(1) == 3 {
+			r.offline.Store(true) // this frame is still taken
+		}
+	}
+	r.inside.Store(&away)
+	n := f.start(t)
+	// The release frame is appended while the replica is at 3; it must get it to discharge it.
+	waitGC(t, n, func(RetentionObservation) bool { return nextSeq(f.src) > 10 })
+	r.inside.Store(nil)
+	r.offline.Store(false)
+	first := waitGC(t, n, func(o RetentionObservation) bool { return o.Trims >= 1 && o.Err == nil && f.trimmed() })
+	if got := f.releasedThrough(); first.Trims == 1 && got != 3 {
+		t.Fatalf("the first trim went through %d, the replica had 3: %+v", got, first)
+	}
+	f.wantNothingBelowTheAnchor()
+	waitGC(t, n, func(o RetentionObservation) bool { return o.Err == nil && f.trimmed() && f.releasedThrough() >= 6 })
+	f.wantNothingBelowTheAnchor()
+	f.wantReleasedGone(-1)
+	if err := n.Close(); err != nil {
+		t.Fatal(err)
+	}
+	openGCSource(t, f.disk)
 }

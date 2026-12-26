@@ -32,6 +32,11 @@ import (
 // already holds data, or something that it cannot read.
 var ErrEarlierData = errors.New("normalnode: this authority is not installed over what the disk already holds")
 
+// ErrPhaseSlots refuses a disk that holds a phase slot of a cross-volume transaction on a
+// node that has no key for runs: it cannot read such a chain, and what it wrote behind it
+// would build on images without the transaction's effect (Transactions part 6, item 3).
+var ErrPhaseSlots = errors.New("normalnode: the disk holds phase slots of transactions, which this node cannot read without the key for runs")
+
 // errSameAuthority ends a scan: the data is of the authority that is asked for.
 var errSameAuthority = errors.New("the same authority")
 
@@ -49,16 +54,30 @@ func CheckEarlierData(ctx context.Context, root segment.Backend, a record.Normal
 // checkEarlierData is CheckEarlierData. unread reports that a refusal rests on a
 // read that failed, which a later look may not meet again.
 func checkEarlierData(ctx context.Context, root segment.Backend, a record.NormalAuthority) (unread bool, err error) {
+	return lookAtEarlierData(ctx, root, a, false)
+}
+
+// lookAtEarlierData is checkEarlierData, and with whole the look of a node without the key
+// for runs that must know of every phase slot: it does not end at the first frame of a
+// itself but reads the whole disk, and refuses a's own chain too if it holds a phase slot.
+// That costs a read of every frame at each install, so it is not the default. What it
+// cannot decode under a's own chain is no phase slot to it, as it is no refusal without
+// whole: a power cut leaves such a frame, and the journal's readers decide on it.
+func lookAtEarlierData(ctx context.Context, root segment.Backend, a record.NormalAuthority, whole bool) (unread bool, err error) {
 	hash, err := record.NormalAuthorityHash(a)
 	if err != nil {
 		return false, err
 	}
-	s := &earlierScan{root: root, authority: a, hash: hash, trees: map[string]int{}}
+	s := &earlierScan{root: root, authority: a, hash: hash, trees: map[string]int{}, whole: whole}
 	switch err := s.directory(ctx, "."); {
 	case errors.Is(err, errSameAuthority):
 		return false, nil
 	case err != nil:
 		return false, err
+	case s.same && s.phase == nil:
+		return false, nil // the whole look: a's own chain, and no phase slot in it
+	case s.same:
+		return false, s.phaseRefusal()
 	case s.files == 0 && s.damage == nil:
 		return false, nil
 	}
@@ -76,6 +95,10 @@ type earlierScan struct {
 	first  string              // the first file, in the order of the walk
 	trees  map[string]int      // files by top directory
 	other  *record.OrderedSlot // the first slot of another authority
+	whole  bool                // read on behind a frame of the same authority, for phase slots
+	same   bool                // whole: a frame names the authority that is asked for
+	phase  *record.OrderedSlot // the first phase slot
+	phased string              // its file
 	damage error               // the first thing that could not be read or decoded
 	unread bool                // the disk failed a read, which can pass
 }
@@ -163,38 +186,45 @@ func (s *earlierScan) file(ctx context.Context, name string, info vfs.Info) erro
 	if base := path.Base(name); info.Mode.IsRegular() && (!strings.HasPrefix(base, "s") || !strings.HasSuffix(base, ".hfsn")) {
 		return nil // no frame: a seal, an anchor or a leftover
 	}
-	slot, named, err := s.frame(ctx, name, info)
+	slot, named, phase, err := s.frame(ctx, name, info)
+	if phase && s.phase == nil {
+		s.phase, s.phased = &slot, name
+	}
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case err != nil:
 		s.damaged(name, err)
-	case named && slot.Authority == s.hash:
+	case named && slot.Authority == s.hash && !s.whole:
 		return errSameAuthority
+	case named && slot.Authority == s.hash:
+		s.same = true
 	case named && s.other == nil:
 		s.other = &slot
 	}
 	return nil
 }
 
-// frame reads one frame and returns the slot it belongs to, if it names one.
-func (s *earlierScan) frame(ctx context.Context, name string, info vfs.Info) (slot record.OrderedSlot, named bool, err error) {
+// frame reads one frame and returns the slot it belongs to, if it names one, and whether
+// that is a phase slot of a transaction.
+func (s *earlierScan) frame(ctx context.Context, name string, info vfs.Info) (slot record.OrderedSlot, named, phase bool, err error) {
 	if !info.Mode.IsRegular() || info.Size < 1 || info.Size > record.MaxFrame {
-		return slot, false, fmt.Errorf("mode %v, %d bytes: %w", info.Mode, info.Size, segment.ErrCorrupt)
+		return slot, false, false, fmt.Errorf("mode %v, %d bytes: %w", info.Mode, info.Size, segment.ErrCorrupt)
 	}
 	raw, err := s.read(ctx, name, info.Size)
 	if err != nil {
 		s.unread = true
-		return slot, false, err
+		return slot, false, false, err
 	}
 	r, err := record.DecodeNormal(raw)
 	if err != nil {
-		return slot, false, err
+		return slot, false, false, err
 	}
 	if h, phase := phaseSlot(r.Payload); phase {
-		return h, true, nil
+		return h, true, true, nil
 	}
-	return slotOf(r.Payload)
+	slot, named, err = slotOf(r.Payload)
+	return slot, named, false, err
 }
 
 // phaseSlot is the slot of a phase grant of the transaction engine, or of the fragment that
@@ -287,10 +317,28 @@ func (s *earlierScan) refusal() error {
 	}
 	err := fmt.Errorf("%s: %w: volume %s: found %s. Nothing was written. %s",
 		status, ErrEarlierData, strings.Join(volumes, ", "), found, after)
+	if s.phase != nil {
+		err = fmt.Errorf("%w. And: %w", err, s.phaseFound())
+	}
 	if s.damage != nil {
 		err = fmt.Errorf("%w. Damaged: %w", err, s.damage)
 	}
 	return err
+}
+
+// phaseFound names the first phase slot of the walk.
+func (s *earlierScan) phaseFound() error {
+	return fmt.Errorf("%w: %w: %q is of phase slot %d of authority %x", fsapi.Unsupported, ErrPhaseSlots, s.phased, s.phase.Serial, s.phase.Authority[:6])
+}
+
+// phaseRefusal refuses the chain of the very authority that is asked for, on a node
+// without the key for runs. It is ErrEarlierData too, so the node keeps the finding as it
+// keeps the others: the frames do not go away.
+func (s *earlierScan) phaseRefusal() error {
+	return fmt.Errorf("UNSUPPORTED(phase-slots): %w: %w. Nothing was written. "+
+		"The chain of this authority holds cross-volume transactions. Start this node with the key for runs. "+
+		"The key may go off only after a clean end: no open transaction, and a new authority whose base holds no phase slot",
+		ErrEarlierData, s.phaseFound())
 }
 
 // cutFirstFrame is for damage beside which nothing shows an authority. The disk
@@ -349,7 +397,7 @@ func (n *Node) lookForEarlierData(ctx context.Context, a record.NormalAuthority)
 	if err := n.earlierKept(hash); err != nil {
 		return err
 	}
-	unread, err := checkEarlierData(ctx, n.journal, a) // without the lock: it can take long
+	unread, err := lookAtEarlierData(ctx, n.journal, a, n.phaseLook) // without the lock: it can take long
 	if err != nil && !errors.Is(err, ErrEarlierData) {
 		return err // the scan did not end
 	}

@@ -358,13 +358,13 @@ func TestReviewAd5T1EndDuringAHandshake(t *testing.T) {
 	e := startEtcdMembers(t, 1)
 	p := newIcyProxy(t, e.endpoints[0])
 	opts := watchedOptions()
-	opts.etcdTimeout = 100 * time.Millisecond
+	opts.etcdTimeout = time.Second // with 100 ms a slow answer from before the freeze was an outage in the log
 	before := goroutines()
 	s := watchedDaemon(t, e, opts, p.endpoint)
 	s.awaitEtcd(0, etcdAnswers)
 	p.freeze()
 	s.awaitEtcd(0, etcdNoAnswer)
-	time.Sleep(700 * time.Millisecond)
+	time.Sleep(5 * time.Second) // two more rounds of two calls each
 	began := time.Now()
 	s.stopOne(0)
 	if took := time.Since(began); took > 5*time.Second {

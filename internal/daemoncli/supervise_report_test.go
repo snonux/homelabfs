@@ -4,6 +4,7 @@ package daemoncli
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -76,6 +77,109 @@ func TestSuperviseTextfile(t *testing.T) {
 	s.signal(syscall.SIGKILL)
 	_ = s.ends()
 	reports(t, file, "serving")
+}
+
+// reportsSpent waits until the textfile has the state and this value of the spent restart.
+func reportsSpent(t *testing.T, file, state string, spent int) {
+	t.Helper()
+	want := regexp.MustCompile(fmt.Sprintf(`homelabfs_supervisor_restart_spent\{.*\} %d\n`, spent))
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
+		text := reports(t, file, state)
+		if want.MatchString(text) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("in %s never spent %d:\n%s", state, spent, text)
+		}
+	}
+}
+
+// TestSuperviseTextfileSpent (task mc5, slice 3): a restart that worked is in the textfile until
+// an operator's SIGHUP, whatever happens to the daemon and to the supervisor meanwhile. A clean
+// stop leaves nothing of the kind.
+func TestSuperviseTextfileSpent(t *testing.T) {
+	r := restartRig(t)
+	dir := textfileDir(t)
+	file := supervisorFile(t, r, dir)
+	env := []string{poolEnv + "=wait", probeEnv + "=" + restartProbe, textfileEnv + "=" + dir}
+	start := func() *supervised { return supervise(t, r, "daemon", env...) }
+	end := func(s *supervised) {
+		killGone(t, s.cmd.Process.Pid)
+		_ = s.ends()
+	}
+	s := start()
+	pid := s.want("serving", "").PID
+	reportsSpent(t, file, "serving", 0)
+	kill(t, pid)
+	pid = s.want("serving", "").PID
+	reportsSpent(t, file, "serving", 1)
+
+	end(s) // the daemon goes on without it
+	s = start()
+	s.want("waiting", "")
+	reportsSpent(t, file, "waiting", 1)
+	killGone(t, pid)
+	s.want("refusing", "")
+	reportsSpent(t, file, "refusing", 1)
+	end(s)
+	s = start() // killed.json says "restarted"
+	pid = s.want("serving", "").PID
+	reportsSpent(t, file, "serving", 1)
+	r.ready()
+	kill(t, pid)
+	s.refuses(spentLog)
+	reportsSpent(t, file, "refusing", 1)
+	if k := r.killedJSON(); !k.Spent {
+		t.Errorf("the refusal has forgotten the restart: %+v", k)
+	}
+	end(s)
+	s = start() // killed.json says "refused"
+	s.want("refusing", "the last supervisor refused")
+	reportsSpent(t, file, "refusing", 1)
+	s.signal(syscall.SIGHUP)
+	s.want("serving", "")
+	reportsSpent(t, file, "serving", 0)
+	r.unstage(r.ready().Stage.Generation)
+	s.signal(syscall.SIGTERM)
+	if err := s.ends(); err != nil {
+		t.Fatal(err)
+	}
+	reportsSpent(t, file, "stopped", 0)
+}
+
+// TestSupervisorRemembersTheRestart: what a new supervisor says of the last one's restart, and
+// that a key that is off ends it. A refusal alone is no used restart, and nor is a file that
+// cannot be read: both give a refusal, which has its own alarm.
+func TestSupervisorRemembersTheRestart(t *testing.T) {
+	r := newCSIRig(t)
+	r.init()
+	s, _ := inProcess(t, r)
+	name := filepath.Join(r.file.Dir, killedFile)
+	for _, c := range []struct {
+		text string
+		on   bool
+		want bool
+	}{
+		{`{"format_version":1,"verdict":"restarted"}`, true, true},
+		{`{"format_version":1,"verdict":"refused","spent":true}`, true, true},
+		{`{"format_version":1,"verdict":"refused"}`, true, false},
+		{`{`, true, false},
+		{`{"format_version":1,"verdict":"restarted"}`, false, false},
+	} {
+		put(t, name, []byte(c.text))
+		s.used, s.c.NFSRestartAfterKill = false, c.on
+		if s.remember(); s.used != c.want {
+			t.Errorf("%s with the key %t: used %t", c.text, c.on, s.used)
+		}
+	}
+	for _, on := range []bool{true, false} { // the key as an operator's SIGHUP finds it
+		r.c.NFSRestartAfterKill = on
+		writeAllOrigin(t, r.config, r.c)
+		s.used = true
+		if err := s.prepare(t.Context()); err != nil || s.used != on {
+			t.Errorf("the key %t: used %t, %v", on, s.used, err)
+		}
+	}
 }
 
 // TestReporterLogsOnce (review 1, N4): on a full disk each try fails with another temporary

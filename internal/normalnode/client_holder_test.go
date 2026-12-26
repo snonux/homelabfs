@@ -372,7 +372,8 @@ func TestDrainDoesNotWaitWithoutASession(t *testing.T) {
 	start := time.Now()
 	c.clients[roleC].drain()
 	c.clients[roleA].drain() // A has no origin of its own
-	if d := time.Since(start); d > clientDrainWait/2 {
+	// One that waits, waits for clientDrainWait.
+	if d := time.Since(start); d >= clientDrainWait {
 		t.Fatalf("waited %v", d)
 	}
 	if a, b := c.code(held), c.code(second); a != fsapi.IO || b != fsapi.Unavailable {

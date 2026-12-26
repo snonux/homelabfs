@@ -38,6 +38,8 @@ var socketCommands = map[string]struct{ does, args string }{
 	"journal-repair-tail": {sockReads, "--config FILE --disposable-validation"},
 	"journal-witness":     {sockReads, "--config FILE --disposable-validation --stream STREAM --sequence 1 --end MARK --origin-starts MARK"},
 	"authority-install":   {sockReads, "--config FILE --authority FILE --cluster 33333333-3333-4333-8333-333333333333"},
+	// Offline as authority-install. Off by default; the test switches it on.
+	"authority-replace":   {sockReads, "--config FILE --authority FILE --cluster 33333333-3333-4333-8333-333333333333 --replaces " + strings.Repeat("0", 64)},
 	"nfs-csi-init":        {sockReads, "--config FILE --disposable-validation"},
 	"status":              {sockAsks, "--config FILE"},
 	"nfs-status":          {sockAsks, "--config FILE"},
@@ -117,6 +119,8 @@ func commandLine(t *testing.T, command, args, file, dir string) []string {
 // goes as far as before, and volume-init and node-init go on with one line
 // that names the limit.
 func TestEveryCommandKnowsWhetherItAsksForTheSocketPath(t *testing.T) {
+	authorityReplaceOn = true // else that command ends before it reads anything
+	t.Cleanup(func() { authorityReplaceOn = false })
 	names := daemonCommands(t)
 	if len(names) != len(socketCommands) {
 		t.Errorf("cli.go dispatches %d commands, socketCommands lists %d", len(names), len(socketCommands))

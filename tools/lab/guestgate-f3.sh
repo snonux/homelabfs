@@ -47,13 +47,20 @@
 # Output: "KILLED pid=P life=N status=S"; 137 is death by SIGKILL.
 # "ENDED BY ITSELF life=N status=S ready=yes|no": S is server.exit, or unknown; ready
 # is whether that lifetime ever wrote its ready line.
+# With KILL_LATEST set (by a line before this text; canary-failsteps.sh), kill9 refuses later
+# than that second of f3's clock. It is read after the volume's lock and the proof (wk5, W1).
 # Exit status: 0 done, 1 failed, 2 refused.
 
 JOURNAL_LOGICAL=16777216
 
 # others: a process that serves this volume's config, by the process list.
-# shellcheck disable=SC2009 # pgrep has no fixed-string match
-others() { ps -ax -ww -o command= | grep -F -- "nfs-serve --config $JCONFIG" | grep -v grep; }
+# A process list that fails or is empty is no reading, and never "no other"
+# (review vk5, Z1): 1, and nothing is printed.
+others() {
+	# shellcheck disable=SC2009 # pgrep has no fixed-string match
+	ol=$(ps -ax -ww -o command=) && [ -n "$ol" ] || return 1
+	printf '%s\n' "$ol" | grep -F -- "nfs-serve --config $JCONFIG" | grep -v grep || true
+}
 
 # meant N: a tool ended lifetime N, or was about to: nfs7-serve.sh and kill9 write
 # that into the journal before they send a signal.
@@ -68,7 +75,7 @@ ended_by_itself() {
 	last=$(current)
 	while [ "$k" -le "${last:-0}" ]; do
 		D=$VOL/life-$k
-		if [ "$(mode_of "$D")" = run ] && ! alive "$D"; then
+		if [ "$(mode_of "$D")" = run ] && gone "$D"; then
 			found=$(sed -n "s/^[^ ]* $NAME found life-$k ended by itself status=\([^ ]*\)\$/\1/p" "$JOURNAL" 2>/dev/null | tail -n 1)
 			if [ -z "$found" ] && ! meant "$k"; then
 				i=0
@@ -100,6 +107,8 @@ kill9() {
 	[ -n "$NAME" ] || usage
 	L=$(life)
 	if ! live; then
+		# "No reading" is not "no daemon" (review vk5, Z1).
+		[ "$ALIVE" = gone ] || [ "$APPLY" = 0 ] || not_known "nothing is killed"
 		ended_by_itself
 		[ "$APPLY" = 0 ] || refuse "no live nfs-serve of $VOL to kill"
 		dry_check "the daemon of $VOL runs"
@@ -116,6 +125,7 @@ kill9() {
 	# this moment (review vk5, Y1; nfs7-serve.sh, "The proof before a signal"):
 	# asked before the journal's line, and again right before the signal.
 	need_proof KILL "$pid" "$L/server.since"
+	[ -z "${KILL_LATEST-}" ] || [ "$(date +%s)" -le "$KILL_LATEST" ] || refuse "too late: f3's clock is past $KILL_LATEST; nothing was killed"
 	journal "intent kill9 life-$(current) pid=$pid"
 	send KILL "$pid" "$L/server.since"
 	[ "$APPLY" = 1 ] || { say "+ remove $VOL/control/admin-$id.sock"; return 0; }
@@ -125,7 +135,8 @@ kill9() {
 		sleep 0.1
 		i=$((i + 1))
 	done
-	[ -z "$(others)" ] || { journal "result kill9 rc=1"; fail "another nfs-serve of $VOL runs; its admin socket stays"; }
+	o=$(others) || { journal "result kill9 rc=1"; fail "the process list gave no answer: whether another nfs-serve of $VOL runs is not known; its admin socket stays"; }
+	[ -z "$o" ] || { journal "result kill9 rc=1"; fail "another nfs-serve of $VOL runs; its admin socket stays"; }
 	sock=$VOL/control/admin-$id.sock
 	[ ! -S "$sock" ] || rm "$sock"
 	journal "result kill9 rc=0"

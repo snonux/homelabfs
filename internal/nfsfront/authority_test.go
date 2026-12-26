@@ -294,6 +294,7 @@ func TestRevokeBoundedWhileServiceCallRuns(t *testing.T) {
 	}
 	release()
 	assertNoReply(t, conn)
+	auth.drain = 3 * time.Second // the first Revoke had to run out, this one must not
 	if err := auth.Revoke(context.Background()); err != nil {
 		t.Fatal("Revoke after the call returned", err)
 	}
@@ -409,7 +410,7 @@ func TestRevokeCutsStalledReader(t *testing.T) {
 		t.Fatal(st)
 	}
 	auth := NewAuthority()
-	auth.drain = 200 * time.Millisecond
+	auth.drain = closeLinger * 3 / 4 // room for a slow owner of the connection
 	if err := auth.Grant(1); err != nil {
 		t.Fatal(err)
 	}

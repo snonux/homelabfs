@@ -125,7 +125,7 @@ func TestReviewAReleaseAsksForRoom(t *testing.T) {
 			var free atomic.Uint64
 			free.Store(1 << 40)
 			for _, svc := range w.svc {
-				svc.roles.room = newDiskRoom(func(context.Context) (vfs.Space, error) { return vfs.Space{Free: free.Load()}, nil }, simLimits)
+				setRoom(svc, newDiskRoom(func(context.Context) (vfs.Space, error) { return vfs.Space{Free: free.Load()}, nil }, simLimits))
 			}
 			s, own := w.kind(kind), w.own(roleB)
 			limit := w.svc[roleB].roles.room.slot + uint64(ownRelease)*smallFile

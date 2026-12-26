@@ -370,6 +370,16 @@ groups:
         annotations:
           summary: "No news of the NFS export supervisor of volume {{ $labels.volume }} on node {{ $labels.node }}"
           description: "It wrote no state for over 120 s, or its series are gone, and it did not say that it was stopped. If it is dead, the daemon may still serve, but nobody answers once that ends."
+      - alert: HomelabFSDaemonKilled
+        expr: >-
+          homelabfs_supervisor_restart_spent == 1
+          unless on (volume, node) homelabfs_supervisor_state{state="stopped"} == 1
+        for: 0m
+        labels:
+          severity: page
+        annotations:
+          summary: "The NFS daemon of volume {{ $labels.volume }} on node {{ $labels.node }} was killed, and its one automatic restart is used"
+          description: "It may serve again, but the next kill gives NFS3ERR_IO. Find out who killed it: dmesg or journalctl -k for a lack of memory, /var/log/messages on FreeBSD. Then look at the claim (docs/spec/CSI-records.md) and send SIGHUP to the supervisor, which ends this alert once the daemon serves."
       # The CSI node service. 14 days is also when its own log starts to warn.
       - alert: HomelabFSCSICredentialsExpire
         expr: homelabfs_csi_credentials_expiry_timestamp_seconds - time() < 1209600

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -46,13 +47,16 @@ func TestAZeroExplainsItself(t *testing.T) {
 }
 
 // TestAppendsEndInTime: a disk too slow for all appends gives a lower number,
-// which the judge calls INCONCLUSIVE, and no error.
+// which the judge calls INCONCLUSIVE, and no error. The time is synctest's, in which
+// only the pauses count: on a loaded machine the file alone could take all of it.
 func TestAppendsEndInTime(t *testing.T) {
-	n, err := Appends(filepath.Join(t.TempDir(), "a"), 1000, true, 5*time.Millisecond, 60*time.Millisecond)
-	if err != nil || n == 0 || n > 20 {
-		t.Errorf("%d, %v", n, err)
-	}
-	if n, err = Appends(filepath.Join(t.TempDir(), "b"), 3, false, 0, 0); err != nil || n != 3 {
+	synctest.Test(t, func(t *testing.T) {
+		n, err := Appends(filepath.Join(t.TempDir(), "a"), 1000, true, 5*time.Millisecond, time.Second)
+		if err != nil || n == 0 || n > 200 {
+			t.Errorf("%d, %v", n, err)
+		}
+	})
+	if n, err := Appends(filepath.Join(t.TempDir(), "b"), 3, false, 0, 0); err != nil || n != 3 {
 		t.Errorf("without a limit: %d, %v", n, err)
 	}
 }

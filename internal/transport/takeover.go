@@ -19,6 +19,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/secevent"
 )
 
 // takeoverSession is the one capability of a takeover session.
@@ -149,6 +150,14 @@ func (c *Conn) checkStep(f Frame, d Direction) error {
 		return ErrOldSession
 	}
 	return nil
+}
+
+// tellsOfTakeover emits the event for a message that ends a takeover session here, before whoever serves it can
+// see it (C82). A normal session has none, as before.
+func (e *Endpoint) tellsOfTakeover(c *Conn, k Kind) {
+	if c.place == placeTakeover {
+		e.cfg.SecurityEvents.Emit(e.securityEvent(secevent.TransportStreamDenied, c, k, Incoming))
+	}
 }
 
 // TakeoverSession is an open takeover session. It is no Conn, so that nothing which opens

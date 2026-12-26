@@ -86,7 +86,11 @@ type tally struct {
 	stores, reused int
 	// starts counts the start jobs of the rounds that were cut, passed those
 	// that ended without standing at their point, because they rebuilt.
+	// A daemon's volumes are not among them: its job never says that a start rebuilt.
 	starts, passed int
+	// wentOn counts the samples of a daemon whose two starts after the cut both went on from
+	// the kept store, unasked those of a run that did not ask (neverAsked).
+	wentOn, unasked int
 	// findings are starts that did not reuse their store, or did not stand at
 	// their point, and do not have a harmless reason for it.
 	failures, findings, notes []string
@@ -321,7 +325,7 @@ func (j *judge) round(e RoundEvidence) {
 	}
 	j.gaps(e)
 	for _, job := range e.Round.Jobs {
-		if job.starts() && e.Acks != nil {
+		if job.starts() && job.Kind != KindDaemon && e.Acks != nil {
 			t := j.of(job.Case)
 			t.starts++
 			if m, ok := e.missed(job); ok && m.Error == "" && m.Why != nothingToRedo && m.Why != noDataToRedo {
@@ -451,8 +455,8 @@ func (j *judge) addVolume(e RoundEvidence, job Job, r Result, fit bool) {
 	}
 	t.samples++
 	t.points[job.Point]++
-	if job.Point == daemonStarts && e.Acks.Daemon[job.Name] == stateStarts {
-		t.inStart++
+	if job.Kind == KindDaemon {
+		t.addDaemon(e, job, r)
 	}
 	// A start refused for half a frame says nothing about the kept store, and
 	// before its REUSE pointer a new store has no name yet.
@@ -462,6 +466,46 @@ func (j *judge) addVolume(e RoundEvidence, job Job, r Result, fit bool) {
 			t.reused++
 		}
 	}
+}
+
+// addDaemon counts a sample of a daemon.
+func (t *tally) addDaemon(e RoundEvidence, job Job, r Result) {
+	if job.Point == daemonStarts && e.Acks.Daemon[job.Name] == stateStarts {
+		t.inStart++
+	}
+	if r.Reused && r.Fallback == "" {
+		t.wentOn++
+	}
+	if e.notAsked(r) {
+		t.unasked++
+	}
+}
+
+// notAsked: the evidence does not say how the daemon took its kept store, and its run is one
+// that may lack it.
+func (e RoundEvidence) notAsked(r Result) bool {
+	return !r.Reused && r.Fallback == "" && slices.Contains(neverAsked, e.Round.Run)
+}
+
+// daemonSilent adds a finding for a daemon's volume of which nobody knows how it took its kept
+// store, whether it is a sample or not. No cut lies between those starts and the look at
+// their log, so silence is a fault of the measurement, and never a PASS. It is no rebuild
+// that is not explained.
+func (j *judge) daemonSilent(e RoundEvidence, job Job, r Result) {
+	var why string
+	switch {
+	case job.Kind != KindDaemon:
+	case strings.Contains(r.Unmeasured, silentStart):
+		why = r.Unmeasured
+	case !r.Reused && r.Fallback == "" && !e.notAsked(r):
+		why = "the evidence does not say how the daemon took its kept store"
+	}
+	if why == "" {
+		return
+	}
+	text := fmt.Sprintf("FINDING round %d %s: %s", e.Round.Number, job.Name, why)
+	t := j.of(job.Case)
+	t.findings, j.findings = append(t.findings, text), append(j.findings, text)
 }
 
 // started notes how the first start after a cut went that lost nothing.
@@ -481,6 +525,7 @@ func (j *judge) started(e RoundEvidence, job Job, r Result) {
 	if r.Unverified > 0 {
 		t.notes = append(t.notes, fmt.Sprintf("%s: %d blocks accepted by the redo merge rule", at, r.Unverified))
 	}
+	j.daemonSilent(e, job, r)
 	switch why := r.Fallback; {
 	case e.harmless(job, why, r.Block, j.synced(e, job).against(r.Block)):
 		if e.old && r.Block == nil {
@@ -596,7 +641,7 @@ func (j *judge) verdict(n need) Verdict {
 		if t.inStart < n.inStart {
 			v.Verdict = Inconclusive
 		}
-		v.Why = append(v.Why, fmt.Sprintf("%d cuts fell into a start of the daemon, %d needed", t.inStart, n.inStart))
+		v.Why = append(v.Why, fmt.Sprintf("%d cuts fell into a start of the daemon, %d needed", t.inStart, n.inStart), t.daemonStores())
 	}
 	if t.starts > 0 {
 		v.Why = append(v.Why, fmt.Sprintf("%d of %d starts rebuilt and were not cut in their start", t.passed, t.starts))
@@ -615,6 +660,15 @@ func (j *judge) verdict(n need) Verdict {
 		v.Verdict = Fail
 	}
 	return v
+}
+
+// daemonStores says how many samples of the daemon tested its kept store.
+func (t *tally) daemonStores() string {
+	text := fmt.Sprintf("%d of %d daemon volumes went on from their kept store", t.wentOn, t.samples)
+	if t.unasked > 0 {
+		text += fmt.Sprintf(", and for %d nobody asked: the tool of that run did not read the daemon's log", t.unasked)
+	}
+	return text
 }
 
 // tornTails counts for task 9c5; it judges nothing.
