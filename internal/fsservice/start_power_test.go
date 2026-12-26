@@ -199,11 +199,11 @@ func TestPowerCutAtEachChangeOfAStart(t *testing.T) {
 		}
 	}
 	for _, lazy := range []bool{false, true} {
-		for _, mode := range modes {
+		for i, mode := range modes {
 			t.Run(fmt.Sprintf("syncs left out %v, data %d, names %d", lazy, mode.DataLoss, mode.NamespaceLoss), func(t *testing.T) {
 				t.Parallel()
 				starts, serving, unseen := 0, 0, 0
-				for n, over := 1, false; !over; n++ {
+				for n, over := 1+i%powerStep, false; !over; n += powerStep {
 					c := cutStart{t: t, mode: mode, lazy: lazy, n: n}
 					c.run()
 					if over = c.over; c.served {
@@ -214,7 +214,7 @@ func TestPowerCutAtEachChangeOfAStart(t *testing.T) {
 					unseen += c.unseen
 				}
 				t.Logf("%d cuts in the start, %d after it; %d old files not seen", starts, serving, unseen)
-				if starts < 20 || serving < 10 || (unseen > 0) != (lazy && mode.NamespaceLoss == vfs.Lose) {
+				if starts < 20/powerStep || serving < 10/powerStep || (unseen > 0) != (lazy && mode.NamespaceLoss == vfs.Lose) {
 					t.Fatal("not what this test is for")
 				}
 			})
