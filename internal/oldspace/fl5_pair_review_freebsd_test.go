@@ -53,9 +53,17 @@ func jailCase(t *testing.T, m mounter, part string) {
 		base, err = os.MkdirTemp(base, "jailed")
 		must(t, err)
 	}
-	root, foreign := filepath.Join(base, "root"), filepath.Join(base, "source")
-	dir := filepath.Join(root, "workspaces")
-	for _, d := range []string{root, foreign, dir} {
+	// As in the window the volume is on a mount of its own, and not on that of the jail's root, whose
+	// name the jail would see as "/". And what nullfs mounts is of the volume's own file system.
+	root := filepath.Join(base, "root")
+	vol := filepath.Join(root, "vol")
+	foreign, dir := filepath.Join(vol, "source"), filepath.Join(vol, "workspaces")
+	must(t, os.MkdirAll(vol, 0o700))
+	if _, err := command(t, "mount", "-t", "tmpfs", "tmpfs", vol); err != nil {
+		t.Skip("no tmpfs here")
+	}
+	t.Cleanup(func() { _, _ = command(t, "umount", vol) })
+	for _, d := range []string{foreign, dir} {
 		must(t, os.Mkdir(d, 0o700))
 	}
 	copySelf(t, filepath.Join(root, "test"))
@@ -86,9 +94,13 @@ func jailCase(t *testing.T, m mounter, part string) {
 
 func removeInTheJail(t *testing.T, want string) {
 	var s unix.Statfs_t
-	must(t, unix.Statfs("/workspaces", &s))
-	t.Logf("statfs: name %q, identity %v", unix.ByteSliceToString(s.Mntonname[:]), s.Fsid)
-	f, err := vfs.NewOS(t.Context(), "/workspaces")
+	must(t, unix.Statfs("/vol/workspaces", &s))
+	name := unix.ByteSliceToString(s.Mntonname[:])
+	t.Logf("statfs: name %q, identity %v", name, s.Fsid)
+	if name == "/" || s.Fsid != (unix.Fsid{}) {
+		t.Error("this jail sees the mount, so the case shows nothing")
+	}
+	f, err := vfs.NewOS(t.Context(), "/vol/workspaces")
 	must(t, err)
 	defer func() { _ = f.Close() }()
 	_, err = Remove(t.Context(), f, volume, id(1), noPause)
