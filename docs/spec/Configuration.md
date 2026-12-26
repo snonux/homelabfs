@@ -272,6 +272,7 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
   ([limits](Durability/04-reads-of-a-full-history.md#step-b-nfs-reads-without-a-pin)).
 - `nfs_ready_timeout_ms` (optional, 1000-86400000, default 120000): how long
   `nfs-supervise` waits for `nfs-serve` to become ready; nothing else uses it.
+  [How long a start takes](Durability/06-old-workspaces.md#how-long-a-start-takes).
 - `nfs_restart_after_kill` (optional, default `false`; needs `nfs_csi`): after a kill of
   `nfs-serve` from outside, `nfs-supervise`
   [starts it again, once](CSI-supervisor.md#one-restart-after-a-kill). Leave it off: that part says what is due first.

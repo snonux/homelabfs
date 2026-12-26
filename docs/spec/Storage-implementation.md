@@ -145,7 +145,8 @@ checkpoint record to `index.db` in one transaction (synced only with
 back before it counts ([storage core](../design/Storage-core.md)). `Open` still
 admits files of those names, ignores them and leaves them unchanged. What
 remains of the publication file are the allocation reservations above and the
-exclusive, synced write of immutable identity files.
+exclusive write of immutable identity files, synced but in
+[the replay of a start without `Reuse`](Durability/06-old-workspaces.md#what-a-start-does-not-sync).
 
 `EncodeImage(image, limits)` and `DecodeImage(bytes, limits)` apply the same
 configured catalog and byte limits. Zero fields select the default caps; larger

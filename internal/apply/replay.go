@@ -196,6 +196,7 @@ func Replay(ctx context.Context, data, journal, progress storage.Filesystem, sou
 	if err != nil {
 		return Result{}, fmt.Errorf("fresh replay destination: %w", err)
 	}
+	defer s.ReplayObjects()()
 	result := Result{Store: s}
 	seen := make(map[fsapi.UUID][32]byte)
 	for n, index := range h.selected {
