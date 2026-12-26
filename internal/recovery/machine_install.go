@@ -36,7 +36,7 @@ func (m *Machine) reconcile(ctx context.Context) error {
 		}
 		s, reason := m.checkSeal(reply.Seal, old)
 		if reason == "" {
-			reason = m.collectResend(reply.Resend)
+			reason = m.checkDecisions(&s, reply.Resend)
 		}
 		if reason != "" {
 			m.hold(Quarantined, reason)
@@ -109,7 +109,7 @@ func (m *Machine) isSealed(old record.Launch) bool {
 
 // checkSeal verifies A's seal frame: creator A, this old launch, successor,
 // attempt, authority and exclusion, exactly our reports, our torn evidence,
-// and unresolved grants that this node staged (it must DECLINE them).
+// then checkDecisions verifies the grant decisions before accepting it.
 func (m *Machine) checkSeal(raw []byte, old record.Launch) (sealed, string) {
 	rec, err := record.DecodeNormal(raw)
 	if err != nil {
@@ -141,43 +141,7 @@ func (m *Machine) checkSeal(raw []byte, old record.Launch) (sealed, string) {
 	if !slices.Equal(p.Torn, torn) {
 		return sealed{}, "seal-torn"
 	}
-	for _, g := range p.Unresolved {
-		if _, ok := m.fragment(g); !ok {
-			return sealed{}, "seal-unresolved"
-		}
-	}
 	return sealed{raw: slices.Clone(raw), payload: p}, ""
-}
-
-func (m *Machine) collectResend(refs []record.NormalRef) string {
-	for _, ref := range refs {
-		f, ok := m.frame(ref)
-		if !ok {
-			return "resend-unknown"
-		}
-		m.resend = append(m.resend, f)
-	}
-	return ""
-}
-
-func (m *Machine) fragment(grant record.NormalRef) (Frame, bool) {
-	for _, s := range m.scans {
-		if f, ok := s.fragmentFor(grant); ok {
-			return f, true
-		}
-	}
-	return Frame{}, false
-}
-
-func (m *Machine) frame(ref record.NormalRef) (Frame, bool) {
-	for _, s := range m.scans {
-		for _, f := range s.Frames {
-			if f.Ref == ref {
-				return f, true
-			}
-		}
-	}
-	return Frame{}, false
 }
 
 // install releases sealed torn tails, appends the identical report bytes,
@@ -272,8 +236,8 @@ func (m *Machine) declines() (map[record.OriginStream][][]byte, error) {
 	when := m.cfg.Observed()
 	for _, s := range m.seals {
 		for _, g := range s.payload.Unresolved {
-			f, ok := m.fragment(g)
-			if !ok { // checkSeal refuses this; never decline a grant we did not stage
+			f, ok := s.unresolved[g]
+			if !ok { // checkDecisions refuses this; never decline a grant we did not stage
 				return nil, fmt.Errorf("recovery: sealed unresolved grant %v has no local fragment", g)
 			}
 			raw, err := declineFrame(f, g, next[f.Ref.Stream], m.cfg.Successor, when)

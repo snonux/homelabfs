@@ -156,8 +156,9 @@ type Machine struct {
 }
 
 type sealed struct {
-	raw     []byte
-	payload record.LifetimeSeal
+	unresolved map[record.NormalRef]Frame
+	raw        []byte
+	payload    record.LifetimeSeal
 }
 
 // New validates the configuration. The machine starts in STARTING.
