@@ -1,0 +1,34 @@
+READ run restart-pair-20261226-r1
+READ at 1798257632.031
+READ boot 1798255727
+READ supervisor 29152
+READ old_pid 29160
+READ daemons 1
+KILLED none
+READ spent 0
+STATE {"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1"}
+STATE {"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","pid":29160}
+STATE {"supervisor":"serving","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","pid":29160}
+LOG 2026/12/26 04:00:35 fsservice: start: disk reserve 39726208 bytes, 6262868992 are free, 6223142784 are left to grow
+LOG 2026/12/26 04:00:35 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-2
+LOG 2026/12/26 04:00:35 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-3
+LOG 2026/12/26 04:00:35 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-4
+LOG 2026/12/26 04:00:35 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-5
+LOG 2026/12/26 04:00:35 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-6
+LOG 2026/12/26 04:00:35 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-7
+LOG 2026/12/26 04:00:35 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-8
+LOG 2026/12/26 04:00:35 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-9
+LOG 2026/12/26 04:00:35 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-10
+LOG 2026/12/26 04:00:35 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-11
+LOG 2026/12/26 04:00:35 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-12
+LOG 2026/12/26 04:00:35 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-13
+LOG 2026/12/26 04:00:35 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-14
+LOG 2026/12/26 04:00:35 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-19
+LOG 2026/12/26 04:00:35 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-20
+LOG 2026/12/26 04:00:35 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-21
+LOG 2026/12/26 04:00:35 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-22
+LOG 2026/12/26 04:00:35 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-23
+LOG 2026/12/26 04:00:35 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-24
+LOG {"time":"2026-12-26T04:00:35.395900221Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-1","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"killed","guest_vm":""}
+LOG {"time":"2026-12-26T04:00:35.396990801Z","level":"INFO","msg":"the daemon serves the export under supervision","pid":29160}
+RESULT OK m4-001-up

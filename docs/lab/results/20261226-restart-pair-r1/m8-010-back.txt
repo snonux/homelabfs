@@ -1,0 +1,36 @@
+READ run restart-pair-20261226-r1
+READ at 1798258632.124
+READ asked 1798258471.642
+READ next_boot 1798258621
+JOURNAL 1798258471.802 systemd: Unmounting RPC Pipe File System...
+JOURNAL 1798258471.805 systemd: Stopped Cloud-init: Final Stage.
+JOURNAL 1798258471.833 systemd: var-lib-nfs-rpc_pipefs.mount: Deactivated successfully.
+JOURNAL 1798258471.833 systemd: Unmounted RPC Pipe File System.
+JOURNAL 1798258471.848 systemd: Unmounting /var/tmp/hfs-restart-pair-20261226-r1/mnt-a...
+JOURNAL 1798258471.853 umount: umount.nfs: /var/tmp/hfs-restart-pair-20261226-r1/mnt-a: device is busy
+JOURNAL 1798258471.854 systemd: Failed unmounting /var/tmp/hfs-restart-pair-20261226-r1/mnt-a.
+JOURNAL 1798258561.871 systemd: session-31.scope: Stopping timed out. Killing.
+JOURNAL 1798258561.872 systemd: session-31.scope: Killing process 7576 (python3) with signal SIGKILL.
+JOURNAL 1798258561.872 systemd: session-31.scope: Killing process 7601 (python3) with signal SIGKILL.
+JOURNAL 1798258600.458 kernel:  nfs_file_fsync+0x97/0x1e0 [nfs]
+JOURNAL 1798258600.458 kernel:  ? nfs_write_end+0xb2/0x250 [nfs]
+JOURNAL 1798258600.459 kernel:  ? nfs_file_write+0xe1/0x280 [nfs]
+JOURNAL 1798258600.459 kernel:  nfs_wb_all+0x22/0x130 [nfs]
+JOURNAL 1798258600.459 kernel:  nfs_file_flush+0x5f/0x90 [nfs]
+JOURNAL 1798258600.459 kernel:  ? nfs_file_write+0xe1/0x280 [nfs]
+JOURNAL 1798258619.247 systemd: Unmounted /run/user/0.
+JOURNAL 1798258619.289 systemd: Unmounted /run/credentials/systemd-sysctl.service.
+JOURNAL 1798258619.328 systemd: Unmounting /boot/efi...
+JOURNAL 1798258619.328 systemd: Unmounting /run/credentials/systemd-tmpfiles-setup.service...
+JOURNAL 1798258619.328 systemd: Unmounting /run/credentials/systemd-tmpfiles-setup-dev.service...
+JOURNAL 1798258619.331 systemd: Unmounted /run/credentials/systemd-tmpfiles-setup.service.
+JOURNAL 1798258619.333 systemd: Unmounted /run/credentials/systemd-tmpfiles-setup-dev.service.
+JOURNAL 1798258619.335 systemd: Unmounted /boot/efi.
+JOURNAL 1798258619.339 systemd: Unmounting /boot...
+JOURNAL 1798258619.358 kernel: XFS (vda3): Unmounting Filesystem UUID-80
+JOURNAL 1798258619.370 systemd: Unmounted /boot.
+JOURNAL 1798258619.371 systemd: Reached target Unmount All Filesystems.
+JOURNAL 1798258619.379 systemd: Finished System Reboot.
+JOURNAL 1798258619.382 systemd: Reached target System Reboot.
+JOURNAL 1798258619.422 systemd-journald: Journal stopped
+RESULT OK back

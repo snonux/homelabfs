@@ -1,0 +1,10 @@
+READ run restart-pair-20261226-r1
+READ at 1798256106.024
+READ boot 1798255727
+READ pid 11929
+=== RUN   TestGuestVMLab
+{"state":"created","worker":"","stage":0,"highest":0,"unproven":0}
+LAB {"role":"claim","uid":0}
+--- PASS: TestGuestVMLab (0.01s)
+PASS
+RESULT OK m1-001-alone

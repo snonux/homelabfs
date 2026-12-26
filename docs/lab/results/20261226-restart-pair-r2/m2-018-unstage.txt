@@ -1,0 +1,4 @@
+READ run restart-pair-20261226-r2
+READ at 1798260312.173
+LAB {"role":"unstage","uid":0,"boot":"UUID-18","stage":2}
+RESULT OK unstage a

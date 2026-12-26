@@ -1,0 +1,4 @@
+READ run restart-pair-20261226-r1
+READ at 1798258068.505
+LAB {"role":"stage","uid":0,"boot":"UUID-18","stage":7}
+RESULT OK stage a

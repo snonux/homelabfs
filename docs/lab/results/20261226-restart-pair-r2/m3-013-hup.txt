@@ -1,0 +1,42 @@
+READ run restart-pair-20261226-r2
+READ at 1798260333.676
+READ boot 1798255727
+READ asked 1798260333.683
+READ settled 1798260339.151
+READ allowed 1798260349.197
+READ supervisor 92856
+READ old_pid 93356
+READ daemons 1
+KILLED none
+READ spent 0
+STATE {"supervisor":"ending","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","pid":93015,"reason":"restart"}
+STATE {"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1"}
+STATE {"supervisor":"starting","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","pid":93356}
+STATE {"supervisor":"serving","listen":"ADDR-1:32049","client":"ADDR-2","volume_id":"UUID-1","pid":93356}
+LOG {"time":"2026-12-26T04:45:33.685365288Z","level":"INFO","msg":"restarting the daemon"}
+LOG {"time":"2026-12-26T04:45:33.68562309Z","level":"INFO","msg":"stopping NFS front end","reason":"context canceled"}
+LOG {"time":"2026-12-26T04:45:34.439130677Z","level":"INFO","msg":"NFS front end closed","leaked_references":0}
+LOG 2026/12/26 04:45:39 fsservice: start: disk reserve 36914048 bytes, 6280010240 are free, 6243096192 are left to grow
+LOG 2026/12/26 04:45:39 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-2
+LOG 2026/12/26 04:45:39 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-3
+LOG 2026/12/26 04:45:39 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-4
+LOG 2026/12/26 04:45:39 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-5
+LOG 2026/12/26 04:45:39 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-6
+LOG 2026/12/26 04:45:39 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-7
+LOG 2026/12/26 04:45:39 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-8
+LOG 2026/12/26 04:45:39 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-9
+LOG 2026/12/26 04:45:39 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-10
+LOG 2026/12/26 04:45:39 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-11
+LOG 2026/12/26 04:45:39 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-12
+LOG 2026/12/26 04:45:39 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-13
+LOG 2026/12/26 04:45:39 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-14
+LOG 2026/12/26 04:45:39 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-19
+LOG 2026/12/26 04:45:39 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-20
+LOG 2026/12/26 04:45:39 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-21
+LOG 2026/12/26 04:45:39 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-22
+LOG 2026/12/26 04:45:39 INFO a workspace of an earlier start would go with remove_old_workspaces volume=UUID-1 workspace=UUID-23
+LOG {"time":"2026-12-26T04:45:39.125649347Z","level":"INFO","msg":"disposable NFS front end ready under CSI publication","listen":"ADDR-1:32049","client":"ADDR-2","volume":"UUID-1","view":"canary","read_only":false,"csi_listen":"ADDR-1:32051","last_stop":"clean","guest_vm":""}
+LOG {"time":"2026-12-26T04:45:39.125790571Z","level":"INFO","msg":"the daemon serves the export under supervision","pid":93356}
+LOG {"time":"2026-12-26T04:45:39.154068223Z","level":"INFO","msg":"CSI stage readopted; the export serves","volume":"UUID-1","view":"canary","stage":3,"epoch":1}
+LOG {"time":"2026-12-26T04:45:49.160156109Z","level":"INFO","msg":"one automatic restart after a kill is allowed again"}
+RESULT OK m3-013-hup

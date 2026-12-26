@@ -1,0 +1,11 @@
+READ run restart-pair-20261226-r1
+READ at 1798258647.509
+READ errors 0
+READ holes 0
+READ first 1798258458.786
+READ last 1798258465.817
+READ records 8
+READ bytes 32768
+READ wrong 0
+READ missing 0
+RESULT OK verify m8-pulse a

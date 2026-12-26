@@ -5,7 +5,7 @@
 > **Sections:** what the pair answers and what only the lab can; where; a jail and its pool; the steps; PASS; before the run;
 > the run; after it; if it stops; the way back; what was tried. This summary is not normative; the text below decides.
 
-**Not run yet on a laptop.** It is a **local pair, not f3**: no lab host is contacted. The driver refuses a prefix that names `f0` to `f3`, `r0` to `r2`,
+**Run on a laptop on 2026-12-26:** [r1 FAIL by a fault of the script, r2 PASS](results/20261226-restart-pair-r2/README.md). It is a **local pair, not f3**: no lab host is contacted. The driver refuses a prefix that names `f0` to `f3`, `r0` to `r2`,
 `hfs-test*` or `rocky.lan`, or any jump host. Both scripts refuse a machine of such a name and one that is no VM guest; FreeBSD's also one with `vmm` loaded or with
 VMs in `/dev/vmm`, Rocky's a node of a k3s cluster. They end only processes in the run's own jail.
 `nfs_restart_after_kill` is on in the run's own files only, and stays off by default whatever comes out.
@@ -150,7 +150,7 @@ python3 tools/lab/restart-pair-drive.py --run restart-pair-20270101-r1 --bin /tm
     --freebsd 'ssh -F CONFIG -p 2341 root@127.0.0.1' --rocky 'ssh -F CONFIG -p 2342 root@127.0.0.1'
 ```
 
-**It takes about 50 to 60 minutes** on a pair with KVM (estimated, not measured): M1 26 (its gaps alone are 23), M2, M3, M4a and M5 one each, M4 7 to 10,
+**It takes 42 minutes** on a pair with KVM (r2). Estimated before it: M1 26 (its gaps alone are 23), M2, M3, M4a and M5 one each, M4 7 to 10,
 M6 4, M7 4, M8 5 to 7. Nothing is asked meanwhile. Each start reads the volume's whole history, so later steps start more slowly.
 
 `--steps m2,m3` runs only some, each run with a new name, and the verdicts of several runs may be read together. M7 alone ends with

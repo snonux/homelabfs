@@ -84,6 +84,11 @@ func readLineages(in RecoverInput) (order []*lineage, copies []Equivalent, err e
 	if err != nil {
 		return nil, nil, err
 	}
+	for _, c := range order {
+		if err := c.stale(); err != nil {
+			return nil, nil, err
+		}
+	}
 	if err := e.decisions(); err != nil {
 		return nil, nil, err
 	}

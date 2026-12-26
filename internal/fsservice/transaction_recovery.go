@@ -24,7 +24,10 @@ import (
 // recovery finds them, each completed with what the origin's journal holds
 // beyond it. The caller must keep what it is handed, not the sealed copy. It is
 // required when there are any: they may exist in one node's RAM only, and the
-// successor's history rests on them.
+// successor's history rests on them. It keeps them in the order it gets them,
+// each durable before the next, or all as one: the copies come before the
+// records of a place, and a place without its copy makes a later recovery wait
+// for ever (origintxn.Recovered.Volatile).
 type TransactionRecovery struct {
 	Evidence origintxn.RecoverInput
 	Images   []storage.Snapshot
