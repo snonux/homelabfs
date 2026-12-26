@@ -181,7 +181,7 @@ func TestCutSealRefusesOtherDamage(t *testing.T) {
 		"a frame behind it": {func(t *testing.T, l *lab, f *foreign) {
 			cut(t, l, f)
 			put(t, l.sim, copyFile(f.stream, 5), f.frames[4], true)
-		}, "segment limit"},
+		}, "an instance is full and has no seal before the next frame"}, // once "segment limit": a seal that is gone is damage, not a limit (REVIEW-cl5-9.md, W1)
 		"a cut frame behind it": {func(t *testing.T, l *lab, f *foreign) {
 			cut(t, l, f)
 			put(t, l.sim, copyFile(f.stream, 5), f.frames[4][:100], true)
