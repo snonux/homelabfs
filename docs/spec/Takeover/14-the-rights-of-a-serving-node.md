@@ -105,6 +105,7 @@ Everybody in the daemon's code who moves A's Machine or its memory role, or writ
 
 | Path | Begun by | Right |
 | --- | --- | --- |
+| `closure.firstSerialSeal` checks the shared lock and gate | first restart in tests only | yes, `Sequence` holds the sequencer right and stream lock through `firstHistory`, `writeFirstSeal`, sync and readback. A stopped gate refuses entry |
 | `Replication.enqueue`: plan, reservation, grant | REQUEST | yes; a denial instead of it, none |
 | `closure.accept`, with `repeat`: acceptance, selection, publication, and all of them again | DATA and DURABLE | yes, to the end of the send |
 | `closure.answerAgain`: PUBLISHED and RESULT_ACCEPT of a published slot | DURABLE, again | yes, to the end of the send |
@@ -162,6 +163,7 @@ Everything that reads A's committed view or its published history, and what beco
 
 | Path | Shows it to | After a stop |
 | --- | --- | --- |
+| `closure.firstHistory` reads `view.Frontiers().Visible` | only A, to check its issued and published history | refused by the sequencer gate inside `Sequence` |
 | `closure.readConfig`, the read server | clients | refused |
 | `SnapshotGate.cut`, `cutWish.take` | snapshot, checkpoint | refused |
 | `checkpointEvidence.capture`, for a cut taken before | the disk | goes on, but the pointer does not move (rule 7; today it may, once) |
