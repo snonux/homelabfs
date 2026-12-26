@@ -486,8 +486,8 @@ nfs-serve with the key: too many bytes, and a bit in the last frame
     workspace: STOPPED(0) data(5) journal(3) progress(0)
     workspace: data(0) journal(0) progress(0)
 nfs-serve with the key: less journal than there is
-  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: journal entry 00000000000000000001-00000000000000000151.hfj: journal segment limit
-  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal entry 00000000000000000001-00000000000000000151.hfj: journal segment limit"
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: journal entry ANY: journal segment limit
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal entry ANY: journal segment limit"
     00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
     00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
     00000000000000000189-open.hfj 140730 bytes, as before
@@ -668,8 +668,8 @@ nfs-serve with the key, no room: too many bytes, and a bit in the last frame
     workspace: STOPPED(0) data(5) journal(3) progress(0)
     workspace: data(0) journal(0) progress(0)
 nfs-serve with the key, no room: less journal than there is
-  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: journal entry 00000000000000000001-00000000000000000151.hfj: journal segment limit
-  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal entry 00000000000000000001-00000000000000000151.hfj: journal segment limit"
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: journal entry ANY: journal segment limit
+  log level=WARN msg="the workspaces of earlier starts stay: the journal does not read to its end" volume=ID error="journal entry ANY: journal segment limit"
     00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
     00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
     00000000000000000189-open.hfj 140730 bytes, as before
@@ -1143,7 +1143,7 @@ nfs-serve: too many bytes, and a bit in the last frame
     workspace: STOPPED(0) data(5) journal(3) progress(0)
     workspace: data(0) journal(0) progress(0)
 nfs-serve: less journal than there is
-  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: journal entry 00000000000000000001-00000000000000000151.hfj: journal segment limit
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: journal entry ANY: journal segment limit
     00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
     00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
     00000000000000000189-open.hfj 140730 bytes, as before
@@ -1508,7 +1508,7 @@ nfs-serve with trim: too many bytes, and a bit in the last frame
     REUSE
     workspace: data(5) journal(3) progress(0)
 nfs-serve with trim: less journal than there is
-  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: journal entry 00000000000000000001-00000000000000000151.hfj: journal segment limit
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: IO: journal entry ANY: journal segment limit
     00000000000000000001-00000000000000000151.hfj 1033794 bytes, as before
     00000000000000000152-00000000000000000188.hfj 249375 bytes, as before
     00000000000000000189-open.hfj 140730 bytes, as before
@@ -1910,7 +1910,7 @@ nfs-serve after a trim: too many bytes, and a bit in the last frame
     REUSE
     workspace: data(5) journal(3) progress(0)
 nfs-serve after a trim: less journal than there is
-  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal entry 00000000000000000110-00000000000000000149.hfj: journal segment limit
+  refused: recover genesis into retained workspace BASE/volume/workspaces/ID: journal entry ANY: journal segment limit
     00000000000000000110-00000000000000000149.hfj 251136 bytes, as before
     00000000000000000150-00000000000000000186.hfj 249375 bytes, as before
     00000000000000000187-00000000000000000223.hfj 249375 bytes, as before

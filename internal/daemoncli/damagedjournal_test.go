@@ -257,7 +257,7 @@ var limits = []damage{
 	limit("too many bytes", func(journalFiles) {}, fewBytes),
 	limit("too many frames, and a torn end", func(j journalFiles) { j.cut(j.open, 1) }, fewFrames),
 	limit("too many bytes, and a bit in the last frame", func(j journalFiles) { j.flip(j.open, -1, 150, false) }, fewBytes),
-	limit("less journal than there is", func(journalFiles) {}, func(c *fsservice.Config) { c.Segment.Recovery.Limits.Bytes = 300 << 10 }),
+	limit(lessThanThereIs, func(journalFiles) {}, func(c *fsservice.Config) { c.Segment.Recovery.Limits.Bytes = 300 << 10 }),
 	limit("fewer segments than there are", func(journalFiles) {}, func(c *fsservice.Config) { c.Segment.Recovery.Limits.Segments = 2 }),
 }
 
@@ -303,7 +303,25 @@ var (
 	anyHash = regexp.MustCompile(`[0-9a-f]{64}`)
 	// the index of a workspace is not always of one size
 	anySize = regexp.MustCompile(`(removed a workspace.* bytes)=[0-9]+`)
+	atLimit = regexp.MustCompile(`journal entry (\S+\.hfj): journal segment limit`)
 )
+
+// lessThanThereIs is the case whose limit is less than all segments together, but more than some of them.
+const lessThanThereIs = "less journal than there is"
+
+// anyAtLimit is s without the name of the segment that goes over such a limit: the sizes are added in the
+// order in which the directory gives its entries, and that differs between tmpfs and a disk. It must be
+// a segment that is there. The other cases have one segment that is to blame, and keep its name.
+func anyAtLimit(t *testing.T, s string, there map[string][]byte, dir string) string {
+	t.Helper()
+	return atLimit.ReplaceAllStringFunc(s, func(said string) string {
+		name := atLimit.FindStringSubmatch(said)[1]
+		if _, ok := there[filepath.Join(dir, name)]; !ok {
+			t.Errorf("%q names no segment of the journal", said)
+		}
+		return strings.Replace(said, name, "ANY", 1)
+	})
+}
 
 // plainText is s without what differs from run to run.
 func plainText(s, base string) string {
@@ -418,7 +436,11 @@ func damagedStart(t *testing.T, stopped Config, way startWay, d damage) string {
 			said += ", and the stop says " + err.Error()
 		}
 	}
-	return plainText("  "+said+"\n"+indent(log.String())+leftOnDisk(t, c, before), base)
+	told := "  " + said + "\n" + indent(log.String())
+	if d.name == lessThanThereIs {
+		told = anyAtLimit(t, told, before, j.dir)
+	}
+	return plainText(told+leftOnDisk(t, c, before), base)
 }
 
 func indent(s string) string {
