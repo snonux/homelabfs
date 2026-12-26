@@ -40,6 +40,12 @@ func TestReviewReadbackRetryRestoresCopies(t *testing.T) {
 	if d, ok, err := f.r.InstalledCheckpoint(f.ctx); err != nil || !ok || d != p.d {
 		t.Fatalf("expected the root to be readable again: %v, %v", ok, err)
 	}
+	// The driver returns at this point, without another AdvanceResync.
+	for _, cut := range p.m.Sources {
+		if st := f.r.Status(cut.Stream); st.Through < cut.Through {
+			t.Fatalf("installed query left through %d, want at least %d", st.Through, cut.Through)
+		}
+	}
 	if ph, err := f.r.AdvanceResync(f.ctx, f.resync(p, good)); err != nil || ph != receiver.PhaseReplaying {
 		t.Fatalf("retry: %s, %v", ph, err)
 	}

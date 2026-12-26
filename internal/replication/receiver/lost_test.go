@@ -388,7 +388,7 @@ func TestLostCopyAndAResync(t *testing.T) {
 			t.Fatal(err)
 		}
 		l.rcv.installed = &installedRoot{cuts: map[record.OriginStream]record.SourceCut{f.stream: sources[0]}}
-		if err := l.rcv.reloadCopies(t.Context(), plan.m); err != nil {
+		if err := l.rcv.reloadCopy(t.Context(), f.stream); err != nil {
 			t.Fatal(err)
 		}
 		if st := l.rcv.Status(f.stream); st.State != StateOK || st.Through != 5 || len(l.rcv.Lost()) != 0 {

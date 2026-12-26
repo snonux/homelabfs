@@ -31,8 +31,8 @@ func (r *Receiver) adoptPublished(ctx context.Context) (*installedRoot, error) {
 	return root, nil
 }
 
-// finishInstall runs with both locks. Never reset a second time a copy
-// that could have received more frames between attempts.
+// finishInstall runs with both locks. Reopen each copy once. A copy that
+// already reopened can have received more frames between attempts.
 func (r *Receiver) finishInstall(ctx context.Context, root *installedRoot) error {
 	p := r.pendingRoot
 	if root.policy != p.basis {
@@ -40,7 +40,7 @@ func (r *Receiver) finishInstall(ctx context.Context, root *installedRoot) error
 	}
 	r.installed = root
 	for len(p.left) > 0 {
-		if err := r.reloadCopies(ctx, record.ClosureCheckpoint{Sources: p.left[:1]}); err != nil {
+		if err := r.reloadCopy(ctx, p.left[0].Stream); err != nil {
 			return err
 		}
 		p.left = p.left[1:]

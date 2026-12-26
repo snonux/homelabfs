@@ -770,19 +770,15 @@ func (r *Receiver) publishPointer(ctx context.Context, p *stagePlan) error {
 	return publish(ctx, r.cfg.Backend, r.gatedDir(), pointerName, data, p.fail)
 }
 
-// reloadCopies reopens every foreign copy of the manifest from its anchor.
+// reloadCopy reopens a foreign copy of the manifest from its anchor.
 // The caller holds r.mu.
-func (r *Receiver) reloadCopies(ctx context.Context, m record.ClosureCheckpoint) error {
-	for _, sc := range m.Sources {
-		if !r.copyStream(sc.Stream) {
-			continue
-		}
-		r.state(sc.Stream).reset()
-		if _, err := r.load(ctx, sc.Stream); err != nil {
-			return err
-		}
+func (r *Receiver) reloadCopy(ctx context.Context, stream record.OriginStream) error {
+	if !r.copyStream(stream) {
+		return nil
 	}
-	return nil
+	r.state(stream).reset()
+	_, err := r.load(ctx, stream)
+	return err
 }
 
 // reset drops a copy's opened state so the next load reopens and
