@@ -1,10 +1,12 @@
-# Review: a start without trim syncs no object (6m5 point 4, `46aa78bf`)
+# Review: a start without trim syncs no object (6m5 point 4, `4d8bda2a`)
 
-> **What:** independent review, storage-critical, of branch `start-syncs` at `46aa78bf` against `start-time` at `85972d37`. **When:**
+> **What:** independent review, storage-critical, of branch `start-syncs` at `4d8bda2a` against `start-time` at `85972d37`. **When:**
 > before its merge, and before the real power cuts on ZFS. **Sections:** verdict and conditions; findings; what was attacked; the
 > power cuts wanted on ZFS; what was run; what is not shown. Tests: branch `start-syncs-review-tests`. No product code was changed.
 
-## Verdict: PASS with conditions
+## Verdict: PASS with conditions. `4d8bda2a` may be merged: yes
+
+No condition holds the merge. The attacks ran on `46aa78bf`; `4d8bda2a` changes only one text after it (how long a start takes), which I read, with its sums done again: they are right.
 
 No cut was found after which a start misses an acknowledged byte, takes a half-written workspace for a whole one, or removes the
 evidence of a workspace that `LAST`, `WORKSPACE` or `STOPPED` names, on a disk that keeps the order of its writes. The one sync of
@@ -12,7 +14,7 @@ the index does what the condition of the first review asked for.
 
 | | Condition | Due |
 |---|---|---|
-| D1 | The spec says that on a file system that reorders writes a cut in a commit **after** `LAST` can still take the evidence, and that the directories spoke for it before (F1) | merge; text only |
+| D1 | The spec says that on a file system that reorders writes a cut in a commit **after** `LAST` can still take the evidence, and that the directories spoke for it before (F1) | text only; before D2's build serves a volume |
 | D2 | The real cuts [below](#the-power-cuts-wanted-on-zfs), cases 1 to 4 | before a build with this change serves a volume with the key `remove_old_workspaces` |
 | D3 | The same, case 5 | before a build with this change serves a volume with `trim` |
 
@@ -23,7 +25,7 @@ the index does what the condition of the first review asked for.
 **F1 (low; text). After `LAST` the evidence is as good as the index, and the index is good only until its next commit.** Later commits are not
 synced while the daemon runs. If a cut keeps the newest meta page and loses other pages, older pages lie in their place that are good in
 themselves. Of 58,000 such mixtures, taken from the writes of the real daemon with an index that commits often, 39,205 do not read, so the
-workspace stays, and **2,644 (4.6 %) say less than they did at `LAST`** (`TestReviewAnIndexThatLosesPagesAfterLAST`). Then question 6 finds nothing ahead.
+workspace stays, and **2,644 (4.6 %; 2.6 % in a second run) say less than they did at `LAST`** (`TestReviewAnIndexThatLosesPagesAfterLAST`). Then question 6 finds nothing ahead.
 Before this change the synced directories of the objects caught that.
 
 - The spec knows the gap ("since the index is synced before `LAST`, only commits after the start can be hit so"), but "What it costs" names only
@@ -51,7 +53,7 @@ Each different disk is written out and started again, twice.
 |---|---|---|---|
 | With the key, index commits often | 455 | 1,392 | every acknowledged byte is there |
 | Without the key | 345 | 993 | the same |
-| `trim` set after two starts without it: a new kept store, then its reuse | 274 | 411 | the same |
+| `trim` set after two starts without it: a new kept store, then its reuse | 275 | 411 | the same |
 | With the key, then the journal loses its end, in four variants | 411 to 455 | 1,220 to 1,378 each | the evidence was to stay 925 to 1,399 times, and stayed each time |
 
 So a start, its commands, a clean stop and a removal are all cut at each step. In the evidence runs the journal is once that of one file, so that only
@@ -94,11 +96,19 @@ A pool on a slow disk is worth one start of case 1 without a cut, for the time.
 
 ## What was run
 
-The last runs still go on; this section follows.
+All on Linux (ext4), on `46aa78bf` with my tests on top (`16550661`):
 
-**Measured by the coordinating session, not here:** FreeBSD with ZFS, a quiet VM. 289 files: 3,202 ms at `85972d37`, 1,649 ms at `46aa78bf`. 3500 files of one byte:
-16,486 ms at `335990ad` with all syncs, 3,796 ms now; 7,003 syncs of files and 17,508 of directories became 3 and 8. The sync of the index took 19 ms. So the
-condition that a start on ZFS is measured with it is met. The spec still says "On ZFS it is not measured yet" and should have these numbers.
+- The quick set, measured from `85972d37`: PASS. Both skips are named by it: a ZFS dataset, and the child of my own test.
+- Once without `-race`: all packages whose code or tests use `apply`, `storage` or `daemoncli`, and `oldspace`: ok (`normalnode` alone 23 minutes). All `TestWho` tests: ok.
+- The cuts after each call, all disks of the table, twice: without `-race`, and with it: ok. By default the test cuts after each fifth call, which takes 2 minutes;
+  `HFS_REVIEW_EVERY_CALL=1` cuts after each.
+- **My tests that start the daemon ran 20 times (`TestReviewOneError*`) and once (the cuts, some 8,000 disks and two starts of each) with `-race`, not 200 times:** 20 runs took 27
+  minutes. They have no goroutines of their own.
+- `strace` is needed for the cuts. Without it they skip, and say so. A skip is not a pass.
+
+**Measured by the coordinating session, not here:** FreeBSD with ZFS, a quiet VM. 3500 files of one byte: 16,486 ms at `335990ad` with all syncs, 3,796 ms at `46aa78bf`; the sync of the
+index took 19 ms. That meets the condition S4 of the first review, and the text of `4d8bda2a` has the numbers. That session also reports a run of 32 dependent packages joined with
+`main`; I have not seen its result, and did not try the join myself.
 
 ## What is not shown
 
