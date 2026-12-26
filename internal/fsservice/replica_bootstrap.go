@@ -33,7 +33,7 @@ func CheckReplicaPublications(m record.ClosureCheckpoint, a record.NormalAuthori
 		ends[sc.Stream] = sc.Through
 	}
 	return func(ctx context.Context, before storage.Image, claim logicalview.Claim) error {
-		if !ordinaryPublication(claim, ends) {
+		if !ordinaryPublication(claim, frames, ends) {
 			return fmt.Errorf("%w: inconsistent publication in slot %d", fsapi.Stale, claim.Stage.Slot.Serial)
 		}
 		if err := v.Check(ctx, logicalview.Check{Authority: a, Phase: logicalview.Publication, Stage: claim.Stage, Evidence: *claim.Evidence}); err != nil {
@@ -89,7 +89,7 @@ func checkPublishedRedo(ctx context.Context, before storage.Image, c logicalview
 
 // Require the sequencer's actual certificate and the origin's result.
 // A matching slot number alone lets a different selection enter the view.
-func ordinaryPublication(c logicalview.Claim, ends map[record.OriginStream]uint64) bool {
+func ordinaryPublication(c logicalview.Claim, frames verify.Frames, ends map[record.OriginStream]uint64) bool {
 	e, g := c.Evidence, c.Stage
 	if e == nil || len(e.Acceptances) != 2 || len(g.Operations) != 1 || len(g.Dependencies) != 0 || len(e.Sources) != 1 {
 		return false
@@ -114,7 +114,7 @@ func ordinaryPublication(c logicalview.Claim, ends map[record.OriginStream]uint6
 	}
 	last := e.Acceptances[1]
 	result, err := record.NormalReference(e.Result)
-	if err != nil || e.Sources[0].Last != result || len(e.Sources[0].Dependencies) != 0 || !publicationRefs(g, ref, p, result, last, ends) {
+	if err != nil || e.Sources[0].Last != result || len(e.Sources[0].Dependencies) != 0 || !publicationRefs(g, ref, p, result, last, frames, ends) {
 		return false
 	}
 	res, err := record.DecodeNormal(e.Result)
@@ -125,11 +125,15 @@ func ordinaryPublication(c logicalview.Claim, ends map[record.OriginStream]uint6
 	return ok && value.Grant == p.Grant && value.Selected == e.Selected
 }
 
-func publicationRefs(g logicalview.Stage, cert record.NormalRef, p record.SlotSelection, result, last record.NormalRef, ends map[record.OriginStream]uint64) bool {
+func publicationRefs(g logicalview.Stage, cert record.NormalRef, p record.SlotSelection, result, last record.NormalRef, frames verify.Frames, ends map[record.OriginStream]uint64) bool {
 	if p.Acceptance.Creator != g.Recipient || last.Creator != g.Recipient || last.Kind != record.NormalAcceptanceKind || last.Stream != p.Acceptance.Stream || last.Sequence <= p.Acceptance.Sequence {
 		return false
 	}
-	for _, ref := range []record.NormalRef{p.Grant, p.Choice, p.Acceptance, cert, result, last} {
+	refs := earlyPositions(frames, p, g)
+	if refs == nil {
+		return false
+	}
+	for _, ref := range append(refs, p.Choice, p.Acceptance, cert, result, last) {
 		want := g.Origin
 		want.Origin, want.Journal = ref.Creator.Node, ref.Stream.Journal
 		if ref.Stream != want || ref.SHA256 == (record.Hash{}) || !want.Journal.Valid() || ref.Sequence <= ends[ref.Stream] {
@@ -138,4 +142,30 @@ func publicationRefs(g logicalview.Stage, cert record.NormalRef, p record.SlotSe
 		ends[ref.Stream] = ref.Sequence
 	}
 	return true
+}
+
+// The choice names two earlier phases that a selection does not name
+// directly. A valid single-slot graph cannot establish that their
+// positions are still free after the preceding publication.
+func earlyPositions(frames verify.Frames, p record.SlotSelection, g logicalview.Stage) []record.NormalRef {
+	raw, ok := frames.Frame(p.Choice)
+	if !ok {
+		return nil
+	}
+	if ref, err := record.NormalReference(raw); err != nil || ref != p.Choice {
+		return nil
+	}
+	f, err := record.DecodeNormal(raw)
+	c, ok := f.Payload.(record.OriginChoice)
+	if err != nil || !ok || len(c.Fragment) != 1 || c.Fragment[0].Stream != g.Origin || c.Fragment[0].Creator != g.OriginLaunch {
+		return nil
+	}
+	refs := []record.NormalRef{p.Grant, c.Fragment[0]}
+	if c.Prepared != nil {
+		if c.Prepared.Stream != p.Acceptance.Stream || c.Prepared.Creator != g.Recipient {
+			return nil
+		}
+		refs = append(refs, *c.Prepared)
+	}
+	return refs
 }
