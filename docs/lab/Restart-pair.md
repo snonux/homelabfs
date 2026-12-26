@@ -353,5 +353,8 @@ because the `close` of `flood` came back 76 s after the gap: tests kept the CPUs
 
 Nothing acknowledged was lost and nothing was made twice. Each start took about 4 s more than the one before, so 40 kills would not fit under the 120 s here; on the real pair a start took 4.9 s after a longer history.
 
+**After the review, with the server's change of `mc5-excl-one-step`** (8 kills each, 2 of the 20 asked for): `r61` with the tools of before, `O_EXCL` PASS, 2 calls carried out, none by half. Its captures read again by the later rules: all
+15 calls of `fsync` had waited unread, so NOT SHOWN. `r62` with today's tools: `fsync`, `O_EXCL` and `rm` PASS, `mkdir` and `mv` NOT SHOWN. `r63` was stopped by hand, then killed twice, so that the export refused: rows 3, 4, 5 and 7 of the way back each said `RESULT OK`.
+
 **Seen in the jail:** each start leaves a whole workspace behind, because `remove_old_workspaces` is off: ten starts made 88 MB of 8 MB of data. The
 quota of 6 GiB has room for that.

@@ -434,7 +434,7 @@ class Drive:
             self.stopped()
             self.logs()
             self.judged()
-            print('RESULT STOP %s: %s\nNothing was removed. Read "If it stops" in docs/lab/Restart-pair.md.' % (self.a.run, e or 'interrupted'))
+            print('RESULT STOP %s: %s\nNothing was removed. Read "If it stops" in docs/lab/Restart-pair.md.' % (self.a.run, str(e) or 'interrupted'))
             return 1
         self.logs()
         found = self.judged()
