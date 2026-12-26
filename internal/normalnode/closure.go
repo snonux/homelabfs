@@ -98,6 +98,7 @@ func (s *roleState) build(ctx context.Context, a record.NormalAuthority) (*closu
 		return nil, err
 	}
 	c := &closure{hash: hash, frames: sequencer.NewFrameStore(), carrier: s.carrier(), clients: s.cfg.planner != nil}
+	c.hold.boundRoomWait = s.cfg.boundRoomWait
 	c.budget = s.cfg.Budget // one budget for the view and the Machine
 	if s.cfg.runs != nil {
 		c.runs = &closureRuns{partner: a.OwnerPartner, carrier: s.cfg.Carrier.(orderCarrier), held: s.cfg.runs.held, looked: func() error { return s.order.repl.everyNodeLooked(hash) }}

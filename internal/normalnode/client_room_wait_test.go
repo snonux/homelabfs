@@ -8,7 +8,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
-// Put the periodic tick an hour's tenth away and move only the clock read
+// Put the first periodic tick six minutes away and move only the clock read
 // under the stream lock. The network still runs as for a real client.
 func roomWaitWorld(t *testing.T, seed uint64) (*clientWorld, *fullLedger, func(time.Duration)) {
 	t.Helper()

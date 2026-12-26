@@ -78,6 +78,8 @@ type RoleConfig struct {
 	// planner wraps the planner of A's Machine; only the client path sets it
 	// (client.go). Nil leaves the logical planner alone.
 	planner func(*fsservice.LogicalPlanner) sequencer.Planner
+	// boundRoomWait lets the client path answer writes waiting for space in A's journal.
+	boundRoomWait bool
 	// room is the write floor of the client path, or nil.
 	room *diskRoom
 	// holds lets A's memory role release published slots (client_release.go); only

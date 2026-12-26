@@ -129,6 +129,7 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	k.ctx, k.cancel = context.WithCancel(context.Background())
 	k.halted, k.halt = context.WithCancel(k.ctx)
 	roles := *c.Roles
+	roles.boundRoomWait = c.Client.BoundRoomWait
 	roles.room = newDiskRoom(c.Client.Space, l)
 	roles.planner = func(p *fsservice.LogicalPlanner) sequencer.Planner { return clientWrites{p, roles.room} }
 	if c.Client.Retirement {
@@ -156,7 +157,8 @@ func (n *Node) startClient() {
 	k.done.Go(k.watchHolder)
 }
 
-// watchHolder looks at the age of the open slot, if this node is A. An error is
+// watchHolder checks the age of an open slot and, with BoundRoomWait,
+// of a request waiting for journal room on A. An error is
 // that of one message or one plan, which the next look or A's next step repeats;
 // the carrier has ended the session that lost a message. The time of a tick is not
 // used: it can be old by the time the look starts (checkHolder).

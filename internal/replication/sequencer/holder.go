@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -61,4 +62,29 @@ func (m *Machine) DenyUngranted(ctx context.Context, code fsapi.Errno) error {
 	m.slot = nil
 	return errors.Join(denied, s.lease.Release(),
 		m.config.Network.Reply(ctx, s.request.Launch, record.RequestReply{Operation: s.request.Wire.Operation, State: replyDenied, Code: uint16(code)}))
+}
+
+// AnswerRoomWait bounds the wait for room in A's journal without runs.
+// Hold the stream lock from reading now through this call. Count from
+// the first look at this dispatched write. A withdrawal or a grant ends
+// its wait, even when the next write will use the same serial.
+func (m *Machine) AnswerRoomWait(ctx context.Context, now time.Time, limit time.Duration) error {
+	s := m.slot
+	if m.runs != nil || m.poisoned || s == nil || s.phase != planned || !s.waited || !s.full {
+		return nil
+	}
+	if s.roomSince == nil {
+		s.roomSince = new(now)
+		return nil
+	}
+	if now.Sub(*s.roomSince) < limit {
+		return nil
+	}
+	// The append itself can return ErrNoRoom before writing anything.
+	// In that case the view holds a candidate. Drop it before replying.
+	if err := m.unstage(); err != nil {
+		return err
+	}
+	_, err := m.deny(ctx, fsapi.Busy)
+	return errors.Join(err, m.DenyQueued(ctx, fsapi.Unavailable))
 }
