@@ -25,6 +25,8 @@ import json
 import os
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -531,6 +533,49 @@ class WholeWindowDryRun(unittest.TestCase):
                 if step == 'W1b':
                     self.assertIn('projected', out)
                 done.append(step)
+
+
+class FixtureHome(unittest.TestCase):
+    def test_cleanup_requires_creator_and_original_directory(self):
+        with tempfile.TemporaryDirectory() as root:
+            home = Path(root, 'nfs7-home-review')
+            home.mkdir(mode=0o700)
+            created = home.lstat()
+            fx._remove_home(home, os.getpid() + 1, created)
+            self.assertTrue(home.is_dir())
+            original = home.rename(Path(root, 'moved'))
+            home.mkdir(mode=0o700)
+            fx._remove_home(home, os.getpid(), created)
+            self.assertTrue(home.is_dir())
+            self.assertTrue(original.is_dir())
+
+    def test_exit_removes_read_only_module_cache_only_in_own_home(self):
+        with tempfile.TemporaryDirectory() as root:
+            other = Path(root, 'nfs7-home-other')
+            other.mkdir(mode=0o700)
+            marker = other / 'keep'
+            marker.write_text('other process')
+            program = """
+import os, sys
+from pathlib import Path
+import nfs7_fixtures
+home = Path(os.environ['HOME'])
+module = home / 'go/pkg/mod/example@v1'
+module.mkdir(parents=True)
+(module / 'data').write_text('cached')
+(module / 'link').symlink_to(sys.argv[1])
+module.chmod(0o555)
+os.environ['HOME'] = sys.argv[1]
+print(home)
+"""
+            run = subprocess.run([sys.executable, '-B', '-c', program, str(other)],
+                                 cwd=HERE, env=dict(os.environ, TMPDIR=root, HOME=str(other)),
+                                 check=True, capture_output=True, text=True, timeout=15)
+            home = Path(run.stdout.strip())
+            self.assertTrue(home.name.startswith('nfs7-home-'))
+            self.assertTrue(home.parent.samefile(root))
+            self.assertFalse(home.exists(), run.stderr)
+            self.assertEqual(marker.read_text(), 'other process')
 
 
 class OutsideRunBase(unittest.TestCase):
