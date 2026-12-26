@@ -2,6 +2,17 @@ package record
 
 import "reflect"
 
+// NormalFrameDependencies returns the references a recovery graph must
+// include for this frame, including an OriginFragment's embedded grant.
+// The caller orders and deduplicates them before encoding a RecoveryNode.
+func NormalFrameDependencies(raw []byte) ([]NormalRef, error) {
+	frame, err := DecodeNormal(raw)
+	if err != nil {
+		return nil, err
+	}
+	return normalDependencies(frame.Payload), nil
+}
+
 func normalDependencies(payload any) []NormalRef {
 	refs := []NormalRef{}
 	var walk func(reflect.Value)

@@ -1,7 +1,6 @@
 package recovery
 
 import (
-	"bytes"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -68,7 +67,7 @@ func (h SerialHistory) Reconcile(s Submission) Reconciliation {
 		return stop(Quarantined, "ledger-frontiers")
 	}
 	out := Reconcile(l, s)
-	if out.Hold == Running && !b.matches(s) {
+	if out.Hold == Running && !b.matches(h.Frames, s) {
 		return stop(Quarantined, "ledger-report")
 	}
 	return out
@@ -87,7 +86,7 @@ type serialClaim struct {
 	grant              record.NormalGrant
 	prepared, accepted record.NormalRef
 	selection          *record.SelectedRef
-	outcome            uint8
+	choice             record.NormalRef
 }
 
 func sameSelected(a, b *record.SelectedRef) bool {
@@ -164,6 +163,7 @@ func (b *serialBuilder) accept(f Frame, op record.UUID, p record.MemoryAcceptanc
 			return false
 		}
 		c.accepted = f.Ref
+		c.choice = p.Target
 		g.Choice = &p.Target
 	case 3:
 		if c.selection == nil || g.ResultProtected == Yes || p.Target.Creator != l.Old || p.Target.Sequence <= g.Choice.Sequence {
@@ -193,52 +193,62 @@ func (b *serialBuilder) selectSlot(ref record.NormalRef, op record.UUID, p recor
 	}
 	g.Selected = Yes
 	c.selection = &record.SelectedRef{Slot: p.Slot, Certificate: ref}
-	c.outcome = p.Outcome
 	return true
 }
 
-// Reconcile checked the reported frame identities and grant references.
-// Compare the prepared reference, selected outcome and returned bytes too.
-func (b *serialBuilder) matches(s Submission) bool {
-	results := make(map[record.NormalRef]bool)
+// Verify the complete typed dependency graph before returning a seal.
+// This also binds operations and anchored IDs uniquely, checks selections
+// against the choices and compares the stable result bytes to the grant.
+func (b *serialBuilder) matches(own []Frame, s Submission) bool {
+	graph := record.NormalRecovery{Authority: b.l.Authority, IssuedThrough: b.l.IssuedThrough, Selected: b.published}
+	frames := make(map[record.NormalRef][]byte)
+	room := 64 << 20
+	for _, f := range own {
+		frames[f.Ref] = f.Raw
+		room -= len(f.Raw)
+	}
 	for _, r := range s.Reports {
 		if len(r.Prior) != 0 {
 			return false
 		}
 		for ref, raw := range r.Frames {
-			f, err := record.DecodeNormal(raw)
-			if err != nil || ref.Creator != s.Old {
+			if len(frames) >= 4096 || len(raw) > room || ref.Creator != s.Old || !b.originOrder(ref, raw) {
 				return false
 			}
-			switch p := f.Payload.(type) {
-			case record.OriginFragment:
-				grant, err := record.NormalReference(p.GrantBytes)
-				if err != nil || b.claims[grant] == nil || b.claims[grant].grant.Operation != f.Operation {
-					return false
-				}
-			case record.OriginChoice:
-				c := b.claims[p.Grant]
-				if c == nil || p.Slot != c.grant.Slot || f.Operation != c.grant.Operation ||
-					p.Prepared != nil && *p.Prepared != c.prepared || c.selection != nil && c.outcome != p.Choice {
-					return false
-				}
-			case record.NormalResult:
-				c := b.claims[p.Grant]
-				if results[p.Grant] || c == nil || c.selection == nil || p.Selected != *c.selection || f.Operation != c.grant.Operation {
-					return false
-				}
-				results[p.Grant] = true
-				p.Value = c.grant.Result
-				if c.outcome == choiceDecline {
-					p.Value = c.grant.NoEffectResult
-				}
-				f.Payload = p
-				want, err := record.EncodeNormal(f)
-				if err != nil || !bytes.Equal(raw, want) {
-					return false
-				}
-			}
+			frames[ref] = raw
+			room -= len(raw)
 		}
 	}
-	return true
+	for ref, raw := range frames {
+		deps, err := record.NormalFrameDependencies(raw)
+		if err != nil {
+			return false
+		}
+		slices.SortFunc(deps, compareRef)
+		graph.Graph = append(graph.Graph, record.RecoveryNode{Frame: ref, Dependencies: slices.Compact(deps)})
+	}
+	slices.SortFunc(graph.Graph, func(x, y record.RecoveryNode) int { return compareRef(x.Frame, y.Frame) })
+	return record.VerifyNormalGraph(graph, frames) == nil
+}
+
+// A result follows the origin's own choice, even before A emits its
+// result acceptance. Graph reachability alone does not impose that order.
+func (b *serialBuilder) originOrder(ref record.NormalRef, raw []byte) bool {
+	f, err := record.DecodeNormal(raw)
+	if err != nil {
+		return false
+	}
+	switch p := f.Payload.(type) {
+	case record.OriginFragment:
+		grant, err := record.NormalReference(p.GrantBytes)
+		c := b.claims[grant]
+		return err == nil && c != nil && c.grant.Operation == f.Operation
+	case record.OriginChoice:
+		c := b.claims[p.Grant]
+		return c != nil && (p.Prepared == nil || *p.Prepared == c.prepared)
+	case record.NormalResult:
+		c := b.claims[p.Grant]
+		return c != nil && c.selection != nil && *c.selection == p.Selected && c.choice.Sequence < ref.Sequence
+	}
+	return false
 }
