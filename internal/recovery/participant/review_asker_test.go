@@ -137,3 +137,60 @@ func TestReviewAskerGateHandedOnCannotAdvance(t *testing.T) {
 		t.Fatal("old gate treated as current", n, err)
 	}
 }
+
+// Two nodes participate at C2. The second is part of the same step, and
+// must not be asked for more rights once the first node said CONFLICT.
+func TestReviewAskerFailedConflictSyncStopsAnotherNode(t *testing.T) {
+	w := asking(t)
+	r := w.log.intent.Request
+	answer, err := DecodeAnswer(answerTo(t, r))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := r.Closes[1]
+	answer.Results[1] = Result{Predecessor: c.Predecessor, Promise: c.Promise,
+		Outcome: Conflict, Existing: promiseBytes(t, c.Predecessor, 91, 2)}
+	raw, err := EncodeAnswer(answer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.config.Dial = func(_ context.Context, node record.UUID) (Ends, Carrier, error) {
+		if node != r.To.Node {
+			t.Fatal("sent another C2 after conflict")
+		}
+		p := &askPeer{Ends: Ends{Cluster: cluster, Session: id(72), Self: controller, Peer: r.To}}
+		p.reply = func(q record.StepAsk) any { return record.StepAnswer{Ask: q.Ask, Answer: raw} }
+		return p.Ends, p, nil
+	}
+	a, err := NewAsker(w.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.log.err = errCut
+	n, err := a.Ask(t.Context(), r.Key)
+	if !errors.Is(err, errCut) || n.Action != 0 {
+		t.Fatal(n, err)
+	}
+	w.log.err = nil
+	w.log.intent.Request = under(t, requestTo(t, StepRights, launch(nodeA, life1)))
+	n, err = a.Ask(t.Context(), w.log.intent.Request.Key)
+	if err == nil && n.Action != AskQuarantined {
+		t.Fatal("C2 continued", n)
+	}
+}
+
+func TestReviewAskerUnknownVerdictCannotBumpRegistryFloor(t *testing.T) {
+	w := asking(t)
+	w.onDial = func(p *askPeer) {
+		p.reply = func(q record.StepAsk) any {
+			f := refusedAsk(q, 84, record.StepNeverRevision)
+			f.Kept = 68
+			return f
+		}
+	}
+	n, err := w.run(t)
+	if err != nil || n.Action != AskNeedsOperator || n.Problem != "PERSON(unknown 84.1)" ||
+		n.Floor.Revision != 0 || w.log.kept.Revision != 0 || !w.log.stopped {
+		t.Fatal(n, err)
+	}
+}
