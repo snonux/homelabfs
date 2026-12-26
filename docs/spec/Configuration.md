@@ -274,7 +274,7 @@ are in [the NFS plan](../NFS-guest-path.md#nfs5-daemon-configuration):
   `nfs-supervise` waits for `nfs-serve` to become ready; nothing else uses it.
 - `nfs_restart_after_kill` (optional, default `false`; needs `nfs_csi`): after a kill of
   `nfs-serve` from outside, `nfs-supervise`
-  [starts it again, once](CSI-supervisor.md#one-restart-after-a-kill). Not run on any host yet.
+  [starts it again, once](CSI-supervisor.md#one-restart-after-a-kill). Leave it off: that part says what is due first.
   `mkdir`, `ln`, `rm`, `rmdir` and `mv` in the guest can then report an error although they worked, and
   a repeated `rm` or `mv` can hit a name made anew: [calls that are sent again](../design/Restart-after-kill.md#a-call-that-is-sent-again).
 - <a id="remove-old-workspaces"></a>`remove_old_workspaces` (optional, default `false`; refused with `trim`): `nfs-serve` [removes the workspaces](Durability/06-old-workspaces.md) that earlier starts left. **It deletes, and nothing undoes that: [read this first](Durability/06-old-workspaces.md#before-you-set-the-key)** (snapshots, time, evidence). Off, the log says what would go.

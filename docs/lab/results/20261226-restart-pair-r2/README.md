@@ -37,10 +37,24 @@ synced was there afterwards, and nobody got an error before the time was over.
 
 **By hand, in r2:** in M6 the last call and the `close` of every writer came at most 8 s after its gap (limit 60 s).
 
+## What else the evidence says
+
+By the [independent review](../../../reviews/20261226-mc5-pair-evidence.md), PASS with conditions:
+
+- **No kill is shown to have hit a call that the server was working on.** At best one call of a run was under way. So M3 does not show
+  what a repeated `OPEN` or `mkdir` gets on a real mount; a client of our own shows it (`TestRestartRepeatedCalls`).
+- **A start got slower with the history:** 0.3 s in M2, 1.5 s in M3, 3 to 4.2 s from M4 on, 4.9 s in M5, r1 the same. Beyond 120 s every restart
+  would end as IO.
+- **Rocky's kernel says "blocked in I/O wait for more than 122 seconds"** with a trace of the waiting process (`rocky-kernel.txt`): once in each gap of 300 s, and in r1's M8 for
+  both writers and for the `sync` of the shutdown. That is a notice. `kernel.hung_task_panic` was 0; with 1 the node would have stopped.
+  There is no other fault in the kernel's log.
+
 ## What it does not show
 
 - **M7**: what kubelet does with a pod whose mount waits. It needs a Rocky VM with k3s;
 - f3: its disk, a pool that others use too, `vm-bhyve`, `pf`, a VNET jail; how long a gap is there. No limit of the steps depends on it;
 - a power cut, a kill of the supervisor, a volume with a long history.
+
+What is due before the key may be set is task `8m5`.
 
 Addresses and UUIDs are replaced by names (`evidence_scrub.py`); the judge says the same of the cleaned files.
