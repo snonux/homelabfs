@@ -193,12 +193,13 @@ func startRoom(ctx context.Context, c Config, fc fsservice.Config, o *oldWorkspa
 	}
 	ask := c
 	ask.tightStart = false
-	err := checkStartRoom(ctx, ask, fc)
+	need := needOnce(o)
+	err := checkStartRoom(ctx, ask, fc, need)
 	if o != nil && errors.Is(err, errStartRoom) {
 		err = o.makeRoom(ctx, err)
 	}
 	if c.tightStart && errors.Is(err, errStartRoom) {
-		return checkStartRoom(ctx, c, fc)
+		return checkStartRoom(ctx, c, fc, need)
 	}
 	return err
 }

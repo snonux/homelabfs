@@ -447,8 +447,26 @@ func privateModes(t *testing.T, base string) {
 }
 
 // stoppedVolume has three segments at least, and the workspaces of two starts that stopped cleanly, or
-// with trim the one that is kept.
+// with trim the one that is kept. A trim goes on beside the commands, and on a busy machine it has
+// not always dropped the last segment that it may; then the volume is made anew, for the journal has
+// to be the same in each run.
 func stoppedVolume(t *testing.T, way startWay) Config {
+	t.Helper()
+	first := "00000000000000000001-"
+	if way.short {
+		first = "00000000000000000110-"
+	}
+	for range 50 {
+		c := makeStopped(t, way)
+		if strings.HasPrefix(filepath.Base(firstSegment(t, c)), first) {
+			return c
+		}
+	}
+	t.Fatalf("%s: no journal begins with %s", way.name, first)
+	return Config{}
+}
+
+func makeStopped(t *testing.T, way startWay) Config {
 	t.Helper()
 	c := trimVolume(t)
 	c.Trim = way.trim
@@ -469,17 +487,17 @@ func stoppedVolume(t *testing.T, way startWay) Config {
 		}
 	}
 	c.RemoveOldWorkspaces = way.key
-	if _, err := os.Stat(firstSegment(t, c)); err != nil || way.short == strings.HasPrefix(filepath.Base(firstSegment(t, c)), "00000000000000000001-") {
-		t.Fatalf("%s: the journal begins with %s, %v", way.name, firstSegment(t, c), err)
-	}
 	return c
 }
 
 func TestDamagedJournals(t *testing.T) {
 	space, period, now := startSpace, freedPeriod, roomNow
-	t.Cleanup(func() { startSpace, freedPeriod, roomNow = space, period, now })
-	// Each look at the clock is a second later, so the wait for space is over after some looks. The
-	// removal has all of its real time.
+	t.Cleanup(func() { startSpace, freedPeriod, roomNow, roomLimit = space, period, now, context.WithDeadline })
+	// Each look at the clock is a second later, so the wait for space is over after some looks, and
+	// the removal has no end in real time: nothing here depends on how fast the machine is.
+	roomLimit = func(ctx context.Context, _ time.Time) (context.Context, context.CancelFunc) {
+		return context.WithCancel(ctx)
+	}
 	begin, looks := time.Now(), 0
 	freedPeriod = time.Millisecond
 	roomNow = func() time.Time { looks++; return begin.Add(time.Duration(looks) * time.Second) }

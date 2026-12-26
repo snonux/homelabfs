@@ -25,7 +25,7 @@ func TestStartReadings(t *testing.T) {
 		trim, key bool
 		most      startWork
 	}{
-		{"nfs-serve with the key", false, true, startWork{11, 30.5, 17.5}},
+		{"nfs-serve with the key", false, true, startWork{9, 25.5, 14.5}},
 		{"nfs-serve", false, false, startWork{9, 25.5, 14.5}},
 		{"nfs-serve with trim", true, false, startWork{7, 18.2, 10.2}},
 	} {

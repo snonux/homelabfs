@@ -168,7 +168,8 @@ not enough free space for a start: DIR has N bytes free and a start needs up to 
 ```
 
 The bound is the second row of the table and 256 KiB; it is read from the journal, and only
-when less than 4 GiB is free. Room to stop or to grow is not in it: no volume is refused for
+when less than 4 GiB is free. With `remove_old_workspaces` the removal has read the whole journal
+already, under the same lock, and the bound comes from that reading (task 6m5). Room to stop or to grow is not in it: no volume is refused for
 being small, and one without room to grow starts and answers growing commands with
 `NO_SPACE`.
 
