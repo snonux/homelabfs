@@ -62,6 +62,9 @@ func TestAskerEndsOldSessionAndDiscardsLateReplies(t *testing.T) {
 			if len(w.peers) == 1 {
 				p.sendErr = transport.ErrOldSession
 			}
+			if len(w.peers) == 6 {
+				p.Peer.Incarnation = id(life2)
+			}
 			p.reply = func(q record.StepAsk) any {
 				switch len(w.peers) {
 				case 2:
@@ -72,8 +75,7 @@ func TestAskerEndsOldSessionAndDiscardsLateReplies(t *testing.T) {
 					return refusedAsk(q, record.StepOtherLaunch, 0)
 				case 5:
 					p.header.Session = id(0x74)
-				case 6:
-					p.Peer.Incarnation = id(life2)
+				case 6: // a restarted peer hands on the C2 answer
 				default:
 					t.Fatal("unexpected session")
 				}
@@ -89,7 +91,49 @@ func TestAskerEndsOldSessionAndDiscardsLateReplies(t *testing.T) {
 				t.Fatal(i, p.closed)
 			}
 		}
+		if n.Response.By.Incarnation != id(life2) {
+			t.Fatal(n.Response.By)
+		}
 	})
+}
+
+// C18. Dialling can take time. A fresh session still gets a full turn.
+func TestAskerDialDoesNotSpendTheReadTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := asking(t)
+		w.onDial = func(p *askPeer) {
+			if len(w.peers) > 1 {
+				t.Fatal("timely reply lost")
+			}
+			time.Sleep(20 * time.Second)
+			p.reply = func(q record.StepAsk) any {
+				time.Sleep(18 * time.Second)
+				return record.StepAnswer{Ask: q.Ask, Answer: answerTo(t, w.log.intent.Request)}
+			}
+		}
+		if n, err := w.run(t); err != nil || n.Action != AskAnswered {
+			t.Fatal(n, err)
+		}
+	})
+}
+
+func TestAskerChecksBeforeASecondRound(t *testing.T) {
+	w := asking(t)
+	a, err := NewAsker(w.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.onDial = func(p *askPeer) {
+		p.reply = func(q record.StepAsk) any {
+			if err := a.BeforeReserve(t.Context(), w.log.intent.Members); !errors.Is(err, ErrBusy) {
+				t.Fatal("another round could reserve before Kept was synced", err)
+			}
+			return refusedAsk(q, record.StepPerson, record.StepPersonDamage)
+		}
+	}
+	if _, err := a.Ask(t.Context(), w.log.intent.Request.Key); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestAskerSyncFailureGivesNothing(t *testing.T) {
