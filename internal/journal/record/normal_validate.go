@@ -421,7 +421,7 @@ func CheckReadReply(request, reply NormalControl) error {
 	case 2:
 		valid = !object && attr && !entries && !data && !p.EOF
 	case 3:
-		valid = !object && !attr && !data && (!entries || p.Entries[0].Cookie > q.Cookie)
+		valid = !object && attr && !data && (!entries || p.Entries[0].Cookie > q.Cookie)
 	case 4:
 		valid = !object && !attr && !entries && len(p.Data) <= int(q.Length)
 	case 5:

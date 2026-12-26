@@ -232,7 +232,7 @@ func (x *r20) getattr(i int) {
 }
 
 func (x *r20) readdir(i int) {
-	r, code, cut, at := x.dispatch(i, fsapi.Command{Operation: fsapi.Readdir, Object: x.root})
+	r, code, cut, at := x.dispatch(i, fsapi.Command{Operation: fsapi.Readdir, Object: x.root, Limit: 1024})
 	p := sim.ConcurrentProbe{Kind: "readdir", Path: x.path("."), Code: code}
 	for _, e := range r.Entries {
 		p.Names = append(p.Names, sim.ConcurrentName{Path: x.path(e.Name), Object: e.Object})

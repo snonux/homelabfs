@@ -115,6 +115,9 @@ func TestReadServerAnswersSixKindsFromCommittedView(t *testing.T) {
 	if dir.Code != 0 || len(dir.Entries) != 2 || dir.Entries[0].Name != "f" || dir.Entries[1].Name != "l" || dir.Entries[0].Cookie != 1 || dir.Entries[1].Cookie != 2 || !dir.EOF {
 		t.Fatalf("readdir %+v", dir)
 	}
+	if dir.Attr == nil || dir.Attr.Type != uint8(fsapi.Directory) || dir.Entries[0].Kind != uint8(fsapi.Regular) || dir.Entries[1].Kind != uint8(fsapi.Symlink) || dir.Entries[0].EntryRevision == 0 {
+		t.Fatalf("readdir kinds %+v attr %+v", dir.Entries, dir.Attr)
+	}
 	// More reads than the view has handle slots: none is retained.
 	for range 10 {
 		if r := serve(t, s, f.readRequest(record.ReadRequest{Kind: readRead, Object: file, Length: 64})); r.Code != 0 || string(r.Data) != "ab" || !r.EOF {
@@ -152,11 +155,11 @@ func TestReadServerAnswersRefusalsWithCode(t *testing.T) {
 		q    record.ReadRequest
 		want fsapi.Errno
 	}{
-		"stranger write access": {record.ReadRequest{Kind: readAccess, Object: file, Mask: 2, Credentials: stranger}, fsapi.Permission},
-		"missing name":          {record.ReadRequest{Kind: readLookup, Object: root, Name: &missing}, fsapi.NotFound},
-		"readlink regular":      {record.ReadRequest{Kind: readReadlink, Object: file}, fsapi.Invalid},
-		"readdir continuation":  {record.ReadRequest{Kind: readReaddir, Object: root, Cookie: 1}, fsapi.Unsupported},
-		"read beyond int64":     {record.ReadRequest{Kind: readRead, Object: file, Offset: 1 << 63, Length: 1}, fsapi.Invalid},
+		"stranger write access":       {record.ReadRequest{Kind: readAccess, Object: file, Mask: 2, Credentials: stranger}, fsapi.Permission},
+		"missing name":                {record.ReadRequest{Kind: readLookup, Object: root, Name: &missing}, fsapi.NotFound},
+		"readlink regular":            {record.ReadRequest{Kind: readReadlink, Object: file}, fsapi.Invalid},
+		"readdir cookie past the end": {record.ReadRequest{Kind: readReaddir, Object: root, Cookie: 3}, fsapi.Invalid},
+		"read beyond int64":           {record.ReadRequest{Kind: readRead, Object: file, Offset: 1 << 63, Length: 1}, fsapi.Invalid},
 	}
 	for name, c := range cases {
 		r := serve(t, s, f.readRequest(c.q))
@@ -343,9 +346,15 @@ func (p pagedObserver) Observe(ctx context.Context, o *logicalview.Observation, 
 	if c.Operation != fsapi.Readdir {
 		return p.Observer.Observe(ctx, o, cred, c)
 	}
-	r := fsapi.Result{}
+	r := fsapi.Result{DirectoryRevision: 1, Attr: &fsapi.Attr{Object: c.Object, Kind: fsapi.Directory, Mode: 0o755, Nlink: 2, Revision: 1}}
 	for i := range p.n {
-		r.Entries = append(r.Entries, fsapi.DirEntry{Name: fmt.Sprintf("e%04d", i), Object: file, Revision: 1, Kind: fsapi.Regular})
+		name := fmt.Sprintf("e%04d", i)
+		if name > c.After {
+			r.Entries = append(r.Entries, fsapi.DirEntry{Name: name, Object: file, Revision: 1, Kind: fsapi.Regular})
+		}
+		if c.Limit > 0 && len(r.Entries) == c.Limit {
+			break
+		}
 	}
 	return r, nil
 }
@@ -387,9 +396,8 @@ func linkedBaseline(n int) storage.Snapshot {
 
 // The real planner caps a READDIR page at the server's 1024 entries: with
 // 1025 committed entries in the root the first page holds the first 1024 in
-// name order, the 1025th is not in it, and the page is not EOF. The second
-// page cannot be asked for yet: a continuation cookie is Unsupported until
-// the protocol defines a cut-independent cookie (see readdir).
+// name order, the 1025th is not in it, and the page is not EOF. Cookie 1024
+// asks for the rest.
 func TestReadServerReaddirPageCapWithRealPlanner(t *testing.T) {
 	f := newFixtureWith(t, linkedBaseline(1023), logicalview.Limits{MaxSnapshotBytes: 1 << 20, MaxClaimBytes: 64 << 10, Versions: 8, Claims: 32, Handles: 8,
 		Readers: 4, Dependencies: 32, Identities: 64})
@@ -405,8 +413,16 @@ func TestReadServerReaddirPageCapWithRealPlanner(t *testing.T) {
 		}
 	}
 	next := serve(t, s, f.readRequest(record.ReadRequest{Kind: readReaddir, Object: root, Cookie: 1024}))
-	if next.Code != uint16(fsapi.Unsupported) {
-		t.Fatalf("second page: %+v, want Unsupported", next)
+	if next.Code != 0 || len(next.Entries) != 1 || next.Entries[0].Name != "l" || next.Entries[0].Cookie != 1025 || !next.EOF {
+		t.Fatalf("second page: %+v", next)
+	}
+	if next.Attr == nil || next.Attr.Type != uint8(fsapi.Directory) || next.Attr.Revision == 0 {
+		t.Fatalf("second page directory: %+v", next.Attr)
+	}
+	for _, e := range append(r.Entries, next.Entries...) {
+		if e.EntryRevision == 0 || e.Kind < uint8(fsapi.Regular) || e.Kind > uint8(fsapi.Symlink) {
+			t.Fatalf("entry %q: kind %d revision %d", e.Name, e.Kind, e.EntryRevision)
+		}
 	}
 }
 

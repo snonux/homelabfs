@@ -263,7 +263,7 @@ func TestControlRejectsAmbiguousBodies(t *testing.T) {
 		{"access with name", NormalControl{f.oa, r(func(v *ReadRequest) { v.Kind, v.Mask = 5, 4 })}},
 		{"readlink with cookie", NormalControl{f.oa, r(func(v *ReadRequest) { v.Kind, v.Name, v.Cookie = 6, nil, 1 })}},
 		{"getattr with length", NormalControl{f.oa, r(func(v *ReadRequest) { v.Kind, v.Name, v.Length = 2, nil, 1 })}},
-		{"unsorted entries", NormalControl{f.ao, ReadReply{Read: fixtureUUID(0xd0), Cut: f.selected, Generation: 1, Entries: []ReadEntry{{Name: name, Object: fixtureObject(), EntryRevision: 1, Cookie: 2}, {Name: "y", Object: fixtureObject(), EntryRevision: 1, Cookie: 2}}}}},
+		{"unsorted entries", NormalControl{f.ao, ReadReply{Read: fixtureUUID(0xd0), Cut: f.selected, Generation: 1, Entries: []ReadEntry{{Name: name, Object: fixtureObject(), EntryRevision: 1, Kind: 1, Cookie: 2}, {Name: "y", Object: fixtureObject(), EntryRevision: 1, Kind: 1, Cookie: 2}}}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if _, err := EncodeControl(test.c); err == nil {
@@ -407,13 +407,18 @@ func TestCheckReadReplyPerKind(t *testing.T) {
 	}
 	dir := f.read()
 	dir.Kind, dir.Name, dir.Cookie = 3, nil, 5
-	entries := ReadReply{Read: fixtureUUID(0xd0), Cut: f.selected, Generation: 1, Entries: []ReadEntry{{Name: "a", Object: object, EntryRevision: 1, Cookie: 5}}}
+	attr = fixtureMetadata(4, 2, 1000, 0755, 0, 2)
+	entries := ReadReply{Read: fixtureUUID(0xd0), Cut: f.selected, Generation: 1, Attr: &attr, Entries: []ReadEntry{{Name: "a", Object: object, EntryRevision: 1, Kind: 1, Cookie: 5}}}
 	if err := CheckReadReply(NormalControl{f.oa, dir}, NormalControl{f.ao, entries}); err == nil {
 		t.Fatal("READDIR entry at or before the request cookie accepted")
 	}
 	entries.Entries[0].Cookie = 6
 	if err := CheckReadReply(NormalControl{f.oa, dir}, NormalControl{f.ao, entries}); err != nil {
 		t.Fatal(err)
+	}
+	entries.Attr = nil
+	if err := CheckReadReply(NormalControl{f.oa, dir}, NormalControl{f.ao, entries}); err == nil {
+		t.Fatal("READDIR without the directory attributes accepted")
 	}
 }
 

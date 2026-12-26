@@ -133,7 +133,7 @@ func TestClientOperationErrors(t *testing.T) {
 		{"append", false, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Write, Object: file, Data: []byte("x"), Flags: fsapi.OpenFlags{Append: true}}, fsapi.Unsupported},
 		{"create that may find a file", false, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Create, Parent: root, Name: "new", Flags: fsapi.OpenFlags{Access: fsapi.ReadWrite, Create: true}}, fsapi.Unsupported},
 		{"create on another volume", false, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Create, Parent: foreign, Name: "new", Flags: clientFlags}, fsapi.Unsupported},
-		{"readdir", false, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Readdir, Object: root, Limit: 1}, fsapi.Unsupported},
+		{"readdir", false, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Readdir, Object: root, Limit: 1}, fsapi.OK},
 		{"sync", false, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Sync, Object: file}, fsapi.Unsupported},
 	} {
 		before := c.net.requestsSent()

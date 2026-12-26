@@ -27,15 +27,18 @@ const (
 )
 
 // Dispatch serves one filesystem command. Mutations are refused Unsupported
-// (G-09); LOOKUP, GETATTR, READDIR (first page only), READ (by object, with no
-// handle) and READLINK are routed to A's committed view; everything else is
-// Unsupported. A filesystem refusal in A's reply is returned as its
-// fsapi.Errno. A reply that does not answer the request, or names a cut older
-// than one this adapter already saw, is an error and no result.
+// (G-09); LOOKUP, GETATTR, READDIR, READ (by object, with no handle) and
+// READLINK are routed to A's committed view; everything else is Unsupported.
+// A filesystem refusal in A's reply is returned as its fsapi.Errno. A reply
+// that does not answer the request, or names a cut older than one this
+// adapter already saw, is an error and no result.
 func (a *Adapter) Dispatch(ctx context.Context, cred fsapi.Cred, c fsapi.Command) (fsapi.Result, error) {
 	switch c.Operation {
 	case fsapi.Create, fsapi.Write, fsapi.Truncate, fsapi.RenameOp, fsapi.LinkOp, fsapi.Unlink, fsapi.Mkdir, fsapi.Rmdir, fsapi.SymlinkOp, fsapi.Setattr:
 		return fsapi.Result{}, reject(fsapi.Unsupported, "application writes wait for G-09")
+	}
+	if c.Operation == fsapi.Readdir {
+		return a.readdir(ctx, cred, c)
 	}
 	q, err := a.request(c)
 	if err != nil {
@@ -57,8 +60,10 @@ func (a *Adapter) request(c fsapi.Command) (record.ReadRequest, error) {
 		return record.ReadRequest{}, reject(fsapi.Unsupported, "A reads its own committed view; only non-owner reads are routed")
 	case c.Mount != a.cfg.Volume:
 		return record.ReadRequest{}, reject(fsapi.Invalid, "read for another mount")
-	case c.Required != (fsapi.Position{}) || c.Generation.Valid() || c.Handle != 0:
-		return record.ReadRequest{}, reject(fsapi.Unsupported, "routed reads take no handle, generation or required source cut")
+	case c.Required != (fsapi.Position{}) || c.Handle != 0:
+		return record.ReadRequest{}, reject(fsapi.Unsupported, "routed reads take no handle or required source cut")
+	case c.Operation != fsapi.Readdir && c.Generation.Valid():
+		return record.ReadRequest{}, reject(fsapi.Unsupported, "routed reads take no generation")
 	}
 	q := record.ReadRequest{Volume: a.cfg.Volume, View: a.cfg.View, Object: c.Object}
 	switch c.Operation {
@@ -67,11 +72,6 @@ func (a *Adapter) request(c fsapi.Command) (record.ReadRequest, error) {
 		q.Kind, q.Object, q.Name = readLookup, c.Parent, &name
 	case fsapi.Getattr:
 		q.Kind = readGetattr
-	case fsapi.Readdir:
-		if c.After != "" || c.DirectoryRevision != 0 || c.Limit < 0 {
-			return q, reject(fsapi.Unsupported, "READDIR continuation is not routed")
-		}
-		q.Kind = readReaddir
 	case fsapi.Read:
 		if c.Offset < 0 || c.Size < 0 || c.Size > maxRead {
 			return q, reject(fsapi.Invalid, "read range")
@@ -128,13 +128,6 @@ func result(c fsapi.Command, p record.ReadReply) (fsapi.Result, error) {
 		r.Attr = attr(*p.Object, *p.Attr)
 	case fsapi.Getattr:
 		r.Attr = attr(c.Object, *p.Attr)
-	case fsapi.Readdir:
-		if !p.EOF || (c.Limit != 0 && len(p.Entries) > c.Limit) || len(p.Entries) > maxPage {
-			return fsapi.Result{}, reject(fsapi.Unsupported, "directory beyond A's first page or the caller's limit")
-		}
-		for _, e := range p.Entries {
-			r.Entries = append(r.Entries, fsapi.DirEntry{Name: e.Name, Object: e.Object, Revision: e.EntryRevision})
-		}
 	case fsapi.Read:
 		r.Data, r.Count = p.Data, int64(len(p.Data))
 	case fsapi.Readlink:
