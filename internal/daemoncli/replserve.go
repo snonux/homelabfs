@@ -362,8 +362,9 @@ func (baselineOnlyTrust) Check(ctx context.Context, c logicalview.Check) error {
 	return ctx.Err()
 }
 
-// run runs the accept and dial loops until ctx is canceled, then ends the
-// takeover steps and closes the admin socket (if any), the node (sockets,
+// run runs the accept and dial loops, and with all_origin_takeover reads the
+// asks, until ctx is canceled. Then it ends the takeover steps, after them the
+// takeover sessions (C85), and closes the admin socket (if any), the node (sockets,
 // carrier, replication, lifetime), the grant client (if any) and the journal
 // root. If a takeover step hangs at the disk (C68), or with the key the dial
 // loop, which writes the startup floor and installs (C78), it closes none of
@@ -375,6 +376,7 @@ func (s *replicationServe) run(ctx context.Context) error {
 	wg.Go(func() { s.acceptLoop(ctx) })
 	wg.Go(func() { s.watch.run(ctx) })
 	wg.Go(func() { s.security.run(ctx, securityLogEvery) })
+	endAsks := s.serveAsks(ctx)
 	dialed := make(chan struct{})
 	go func() { defer close(dialed); s.dialLoop(ctx) }()
 	<-ctx.Done()
@@ -384,6 +386,9 @@ func (s *replicationServe) run(ctx context.Context) error {
 	}
 	since := time.Now()
 	err := endSteps(s.node)
+	if err == nil {
+		err = endAsks()
+	}
 	if err == nil {
 		err = s.node.EndInstalls(dialed, since)
 	}

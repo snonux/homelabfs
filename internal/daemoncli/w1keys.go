@@ -166,7 +166,7 @@ func serveReplication(c Config, roles *normalnode.RoleConfig, grants promise.Gra
 		r.Promises = &normalnode.PromiseOptions{Generation: generation, Grants: grants}
 	}
 	if c.AllOriginTakeover {
-		attempts, _ := grants.(participant.Attempts)                 // the client of the grants; nobody asks it yet
+		attempts, _ := grants.(participant.Attempts)                 // the client of the grants
 		r.Takeover = &normalnode.TakeoverOptions{Attempts: attempts} // T6
 	}
 	if c.AllOriginPlacement {

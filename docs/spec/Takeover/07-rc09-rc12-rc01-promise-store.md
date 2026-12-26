@@ -493,7 +493,7 @@ also embeds floors as evidence is left to RC05 (closure checkpoint layout).
 ### Stored answers and record codecs (T5)
 
 *Decided 2026-12-24 under the owner's delegation (task `ad5`, T5); the owner may override.* **Built as a library** in
-`internal/recovery/participant`: formats, store and the four steps. No message brings a request yet, and no daemon calls it.
+`internal/recovery/participant`: formats, store and the four steps. A daemon with `all_origin_takeover` hands them the asks of its [takeover sessions](13-building-the-messages.md#what-6j-does-with-the-sessions); off by default.
 
 **One key, one answer.** A node keeps its answer to `D3`, `D4`, `C1` and `C2` under the key (attempt, step, node) and syncs it **before** it
 gives it. A repeat of the identical request gets the same bytes, also after a restart. Another request under an answered key is refused. The

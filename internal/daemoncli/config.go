@@ -134,11 +134,12 @@ type Config struct {
 	// takes it, and a removed name leave no trace (tg5; docs/spec/Configuration.md); needs
 	// AllOriginRetirement. It is fixed when the volume begins. Absent, both stay.
 	AllOriginNamelessEnd bool `json:"all_origin_nameless_end,omitempty"`
-	// AllOriginTakeover will let this node ask and answer the messages of a takeover (ad5,
-	// T6; docs/spec/Takeover/12-participant-messages.md); needs AllOriginRetirement,
-	// AllOriginReadiness and the etcd keys. So far a node whose promise floor closed its
-	// authority, or is not complete, runs on under none and says why (takeoverstart.go);
-	// nothing of a takeover is offered, accepted or sent. Absent, such a start fails.
+	// AllOriginTakeover lets this node answer the asks of a takeover (ad5, T6;
+	// docs/spec/Takeover/12-participant-messages.md); needs AllOriginRetirement,
+	// AllOriginReadiness and the etcd keys. What a step stops only a successor ends, and
+	// nothing makes one yet: not for a volume that matters. A node whose promise floor
+	// closed its authority, or is not complete, runs on under none and says why
+	// (takeoverstart.go). Absent, no takeover session is taken, and such a start fails.
 	AllOriginTakeover bool `json:"all_origin_takeover,omitempty"`
 	// PassPeriodMS is the period of the store's background checksum pass
 	// in milliseconds (g55, storage step S4a A6). The pass is always on;
