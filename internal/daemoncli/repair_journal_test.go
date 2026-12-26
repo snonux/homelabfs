@@ -313,6 +313,9 @@ func (s *catchUpCluster) closureNames(stream record.OriginStream, claimFiles boo
 func (s *catchUpCluster) namesTheLast(m int, stream record.OriginStream) {
 	t := s.t
 	t.Helper()
+	// The disk loses frames below, by hand. That stands for a loss while the node ran: behind a clean stop the note
+	// of the ends (task cl5-traces, S1) tells it, the disk gets the trace, and nobody is asked who names the frame.
+	s.killed(m)
 	last := s.lastFrame(m, stream)
 	raw := nextFrame(t, stream, last+1)
 	s.tear(m, stream, last+1, raw, len(raw)-1)
