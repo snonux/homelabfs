@@ -20,28 +20,37 @@ func BootstrapReplica(ctx context.Context, r *receiver.Receiver, in receiver.Res
 	if r == nil || in.Published == nil {
 		return nil, fsapi.Unavailable
 	}
-	suffix := *in.Published
-	if len(suffix.Claims) > in.View.Limits.WithDefaults().Claims {
-		return nil, logicalview.ErrFull
+	if in.CheckPublished != nil {
+		return nil, fsapi.Invalid
 	}
-	for _, claim := range suffix.Claims {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if !ordinaryPublication(claim) {
-			return nil, fmt.Errorf("%w: inconsistent publication in slot %d", fsapi.Stale, claim.Stage.Slot.Serial)
-		}
-	}
-	in.Published = &suffix
+	in.CheckPublished = checkPublications
 	view, _, err := r.RestoreInstalled(ctx, in)
 	return view, err
 }
 
+// No unresolved grant straddles the checkpoint in this path. Each journal
+// position used in a later slot must be beyond all earlier phases.
+func checkPublications(m record.ClosureCheckpoint, claims []logicalview.Claim) error {
+	if m.IssuedThrough != m.Cut.Slot.Serial || len(m.Unresolved) != 0 {
+		return fsapi.Unsupported
+	}
+	ends := make(map[record.OriginStream]uint64)
+	for _, sc := range m.Sources {
+		ends[sc.Stream] = sc.Through
+	}
+	for _, claim := range claims {
+		if !ordinaryPublication(claim, ends) {
+			return fmt.Errorf("%w: inconsistent publication in slot %d", fsapi.Stale, claim.Stage.Slot.Serial)
+		}
+	}
+	return nil
+}
+
 // Require the sequencer's actual certificate and the origin's result.
 // A matching slot number alone lets a different selection enter the view.
-func ordinaryPublication(c logicalview.Claim) bool {
+func ordinaryPublication(c logicalview.Claim, ends map[record.OriginStream]uint64) bool {
 	e, g := c.Evidence, c.Stage
-	if e == nil || len(e.Acceptances) != 2 || len(g.Operations) != 1 {
+	if e == nil || len(e.Acceptances) != 2 || len(g.Operations) != 1 || len(g.Dependencies) != 0 || len(e.Sources) != 1 {
 		return false
 	}
 	ref, err := record.NormalReference(e.Proof)
@@ -63,7 +72,8 @@ func ordinaryPublication(c logicalview.Claim) bool {
 		return false
 	}
 	last := e.Acceptances[1]
-	if !publicationRefs(g, ref, p, last) {
+	result, err := record.NormalReference(e.Result)
+	if err != nil || e.Sources[0].Last != result || len(e.Sources[0].Dependencies) != 0 || !publicationRefs(g, ref, p, result, last, ends) {
 		return false
 	}
 	res, err := record.DecodeNormal(e.Result)
@@ -74,19 +84,17 @@ func ordinaryPublication(c logicalview.Claim) bool {
 	return ok && value.Grant == p.Grant && value.Selected == e.Selected
 }
 
-func publicationRefs(g logicalview.Stage, cert record.NormalRef, p record.SlotSelection, last record.NormalRef) bool {
+func publicationRefs(g logicalview.Stage, cert record.NormalRef, p record.SlotSelection, result, last record.NormalRef, ends map[record.OriginStream]uint64) bool {
 	if p.Acceptance.Creator != g.Recipient || last.Creator != g.Recipient || last.Kind != record.NormalAcceptanceKind || last.Stream != p.Acceptance.Stream || last.Sequence <= p.Acceptance.Sequence {
 		return false
 	}
-	for _, ref := range []record.NormalRef{cert, p.Grant, p.Choice, p.Acceptance, last} {
+	for _, ref := range []record.NormalRef{p.Grant, p.Choice, p.Acceptance, cert, result, last} {
 		want := g.Origin
 		want.Origin, want.Journal = ref.Creator.Node, ref.Stream.Journal
-		if ref.Stream != want || ref.SHA256 == (record.Hash{}) || !want.Journal.Valid() {
+		if ref.Stream != want || ref.SHA256 == (record.Hash{}) || !want.Journal.Valid() || ref.Sequence <= ends[ref.Stream] {
 			return false
 		}
-	}
-	if cert.Stream == last.Stream && (p.Acceptance.Sequence <= p.Grant.Sequence || p.Acceptance.Sequence >= cert.Sequence || last.Sequence <= cert.Sequence) {
-		return false
+		ends[ref.Stream] = ref.Sequence
 	}
 	return true
 }

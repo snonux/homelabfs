@@ -151,7 +151,7 @@ func (b Baseline) Restore(ctx context.Context, c logicalview.Config, proof []byt
 // RestorePublished extends a ranged checkpoint by a verified suffix, with
 // the same retired claims and receipt floor as Restore. Confirm runs before
 // any view escapes, under the caller's gate.
-func (b Baseline) RestorePublished(ctx context.Context, c logicalview.Config, proof []byte, suffix logicalview.PublishedSuffix, confirm func(context.Context) error) (*logicalview.Store, error) {
+func (b Baseline) RestorePublished(ctx context.Context, c logicalview.Config, proof []byte, suffix logicalview.PublishedSuffix, confirm func(context.Context, []logicalview.Claim) error) (*logicalview.Store, error) {
 	if !b.Ranged() || c.Limits.Ledger == 0 {
 		return nil, ErrNeedsLedger
 	}

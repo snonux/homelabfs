@@ -24,6 +24,9 @@ type RestoreInput struct {
 	// Published requires a complete, verified suffix under the same gate.
 	// Nil restores the checkpoint only.
 	Published *logicalview.PublishedSuffix
+	// CheckPublished checks the retained claims in slot order against the
+	// checkpoint before the final ROOT readback. Required with Published.
+	CheckPublished func(record.ClosureCheckpoint, []logicalview.Claim) error
 }
 
 // RestoreInstalled opens a private view of the adopted single-volume ROOT
@@ -53,7 +56,13 @@ func (r *Receiver) RestoreInstalled(ctx context.Context, in RestoreInput) (*logi
 	}
 	in.View.Baseline = []storage.Snapshot{b.Snapshot}
 	if in.Published != nil {
-		view, err := b.RestorePublished(ctx, in.View, in.Proof, *in.Published, func(ctx context.Context) error {
+		if in.CheckPublished == nil {
+			return nil, empty, fmt.Errorf("receiver: missing publication check")
+		}
+		view, err := b.RestorePublished(ctx, in.View, in.Proof, *in.Published, func(ctx context.Context, claims []logicalview.Claim) error {
+			if err := in.CheckPublished(m, claims); err != nil {
+				return err
+			}
 			return r.checkRestoreRoot(ctx, d, ref)
 		})
 		if err != nil {

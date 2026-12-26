@@ -1,8 +1,10 @@
 package logicalview
 
 import (
+	"cmp"
 	"context"
 	"io"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -22,7 +24,7 @@ type RangedReplay struct {
 	Cut     record.SelectedRef
 	Retired func(context.Context, func(Claim) error) error
 	Suffix  PublishedSuffix
-	Confirm func(context.Context) error
+	Confirm func(context.Context, []Claim) error
 }
 
 // RestorePublished restores one settled ranged checkpoint, then checks
@@ -79,7 +81,11 @@ func (s *Store) rebuild(ctx context.Context, r RangedReplay) error {
 	if !sameCut(s.visible.cut, &r.Suffix.Through) {
 		return fsapi.Stale
 	}
-	if err := r.Confirm(ctx); err != nil {
+	// Check the evidence the store actually retained. A verifier may
+	// have reused the caller's input while opening the baseline.
+	claims := s.Claims()
+	slices.SortFunc(claims, func(a, b Claim) int { return cmp.Compare(a.Stage.Slot.Serial, b.Stage.Slot.Serial) })
+	if err := r.Confirm(ctx, claims); err != nil {
 		return err
 	}
 	return ctx.Err()
@@ -99,8 +105,12 @@ func (s *Store) replayPublished(ctx context.Context, c Claim) error {
 	if digest != c.Digest {
 		return fsapi.Stale
 	}
-	if err := s.Select(ctx, *c.Evidence); err != nil {
+	if err := evidenceSize(*c.Evidence, s.config.Limits); err != nil {
 		return err
 	}
-	return s.Publish(ctx, *c.Evidence)
+	e := cloneEvidence(*c.Evidence)
+	if err := s.Select(ctx, e); err != nil {
+		return err
+	}
+	return s.Publish(ctx, e)
 }
