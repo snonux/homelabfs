@@ -13,16 +13,23 @@ import (
 // single report. Reconstruct the listed bytes from A's unretired store.
 // This is not a client exclusion proof or permission to serve.
 func (c *closure) firstPublishedSeal(ctx context.Context, x serialExclusion, proof, raw []byte, at record.Time) (recovery.Sealed, error) {
+	s, ok := publishedSubmission(proof, raw)
+	if !ok || x.emptyOnly {
+		return recovery.Sealed{Hold: recovery.Quarantined, Reason: "published-report"}, nil
+	}
+	return c.serialSeal(ctx, x, s, at, sealPublished)
+}
+
+func publishedSubmission(proof, raw []byte) (recovery.Submission, bool) {
 	f, err := record.DecodeNormal(raw)
 	p, ok := f.Payload.(record.LifetimeReport)
 	ref, rerr := record.NormalReference(raw)
-	if err != nil || !ok || rerr != nil || p.Torn != nil || p.Last == nil || x.emptyOnly {
-		return recovery.Sealed{Hold: recovery.Quarantined, Reason: "published-report"}, nil
+	if err != nil || !ok || rerr != nil || p.Torn != nil || p.Last == nil {
+		return recovery.Submission{}, false
 	}
 	r := recovery.Report{Stream: f.Stream, Ref: ref, Payload: p, Raw: raw}
-	s := recovery.Submission{Old: p.Old, Successor: p.Successor, Attempt: p.Attempt, Exclusion: p.Exclusion,
-		Attestation: proof, Reports: []recovery.Report{r}}
-	return c.serialSeal(ctx, x, s, at, sealPublished)
+	return recovery.Submission{Old: p.Old, Successor: p.Successor, Attempt: p.Attempt, Exclusion: p.Exclusion,
+		Attestation: proof, Reports: []recovery.Report{r}}, true
 }
 
 // Called inside Sequence. Only the first single-origin serial history,
