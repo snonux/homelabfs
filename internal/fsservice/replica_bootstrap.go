@@ -18,7 +18,12 @@ import (
 // position used in a later slot must be beyond all earlier phases, and
 // each node writes all its phases to one journal: the one the cut names
 // for it, or else the first one it uses after the cut. A second journal
-// would start with no earlier cut and could reuse a position.
+// would start with no earlier cut and could reuse a position. So a node
+// that restarted before the cut or in the suffix is refused for now: the
+// daemon opens a new journal at every start. Lift this before any caller.
+//
+// The check serves one restore. It advances its positions before the last
+// checks, so after an error it refuses even the genuine publication.
 func CheckReplicaPublications(m record.ClosureCheckpoint, a record.NormalAuthority, frames verify.Frames) (logicalview.CheckPublication, error) {
 	if m.IssuedThrough != m.Cut.Slot.Serial || len(m.Unresolved) != 0 {
 		return nil, fsapi.Unsupported
