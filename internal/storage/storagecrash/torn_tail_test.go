@@ -87,21 +87,7 @@ func (r repairer) repair(t *testing.T, confirm string) error {
 func copyVolume(t *testing.T, v volume) volume {
 	t.Helper()
 	to := t.TempDir()
-	err := filepath.WalkDir(v.Base, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || p == v.Base {
-			return err
-		}
-		rel, _ := filepath.Rel(v.Base, p)
-		if d.IsDir() {
-			return os.Mkdir(filepath.Join(to, rel), 0o700)
-		}
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(filepath.Join(to, rel), raw, 0o600)
-	})
-	if err != nil {
+	if err := copyTree(v.Base, to); err != nil {
 		t.Fatal(err)
 	}
 	v.Base = to

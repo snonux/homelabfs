@@ -8,7 +8,7 @@
 - **Only with `all_origin_takeover`.** Without the key there are no rights, and an origin asks nobody. Nothing can stop them there: only a step does, and without the key there is no door.
 - With the key every way to an authority makes the rights of this launch under it (`participant.Rights`), before a role under it is built. A role whose right is missing is not built.
 - **An authority keeps its rights as long as the launch lives,** also stopped ones: installed again it gets the same, whatever was installed or refused in between. Only a successor passes [the look before an install](12-participant-messages.md#a-stored-answer-holds-the-node) after a step.
-- **`D3` and `D4` stop these rights since slice 6i-5b,** [at a node with an authority too](16-the-steps-at-a-serving-node.md#the-door-of-a-serving-node); `C1` and `C2` are refused there until 6i-6, and no daemon reads an ask before 6j. The steps have the rights since 6i-5a: they are the same objects for the roles and for the steps, also those of a node that was held before.
+- **`D3` and `D4` stop these rights since slice 6i-5b, and `C2` closes them since 6i-6,** [at a node with an authority too](16-the-steps-at-a-serving-node.md#the-door-of-a-serving-node); no daemon reads an ask before 6j. The steps have the rights since 6i-5a: they are the same objects for the roles and for the steps, also those of a node that was held before.
 
 **While nothing is stopped the key changes nothing** in the bytes of a frame, in their order, in the locks and in the calls to journal and peer. What is added is one question to the right for each message, which reads the promise floor in RAM and waits for nothing. It is asked under the origin's own lock, and no other lock is taken in it.
 

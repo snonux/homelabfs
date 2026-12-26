@@ -114,9 +114,11 @@ daemon that ended, except when it stopped cleanly for a SIGHUP or an accepted st
   file") **although they worked**, and a repeated `rm` or `mv` can hit a name that was made anew
   meanwhile. Files that are written and `O_EXCL` are safe. [Every call](../design/Restart-after-kill.md#a-call-that-is-sent-again).
 - **To get IO instead,** also while the state is `starting`: SIGUSR1. `killed.json` then names it as the reason.
+  If there is IO without it (the decision was a no, or the start failed), that reason stays, and only the log names SIGUSR1.
 - **What to do then:** find out who killed it, [look at the claim](CSI-records.md#lost-claim-answers), send
-  SIGHUP. Until a daemon that was started by SIGHUP serves, no other kill is followed by a restart,
-  however much time has passed. The log then says "one automatic restart after a kill is allowed again".
+  SIGHUP. Until a daemon that was started by SIGHUP serves, or runs well while no stage is recorded, no other
+  kill is followed by a restart, however much time has passed. While a stage is recorded that is not served, or the
+  records cannot be read, it stays so. In the end the log says "one automatic restart after a kill is allowed again".
 - **`killed.json`** in the `nfs_csi` directory holds the last verdict. With `restarted`, a new supervisor
   starts the daemon as ever, but the restart is spent. With `refused`, or if the file cannot be read, a new
   supervisor refuses until SIGHUP. Do not edit or remove it. Without the key it is neither read nor written,
@@ -291,7 +293,7 @@ until the disk answers.
 |---|---|
 | `homelabfs_supervisor_state{state}` | 1 for the present state, 0 for each other: those above and `stopped`, after an accepted stop |
 | `homelabfs_supervisor_last_update_timestamp_seconds` | When it was written |
-| `homelabfs_supervisor_restart_spent` | 1 if the daemon was killed and its [one automatic restart](#one-restart-after-a-kill) is used, until a daemon that an operator started by SIGHUP serves. It outlives this supervisor. Always 0 without `nfs_restart_after_kill` |
+| `homelabfs_supervisor_restart_spent` | 1 if the daemon was killed and its [one automatic restart](#one-restart-after-a-kill) is used, until a daemon that an operator started by SIGHUP serves, or runs well while no stage is recorded. It outlives this supervisor. Always 0 without `nfs_restart_after_kill` |
 
 They are about a time without a daemon, or about the daemon before this one, so no reply of a daemon may
 carry them: the metrics bridge rejects one that does.

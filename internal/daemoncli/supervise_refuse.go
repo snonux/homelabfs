@@ -153,6 +153,9 @@ func (r *refusal) signal(ctx context.Context, sig os.Signal) (stopped, done bool
 		return true, true
 	case sig == syscall.SIGHUP:
 		return false, r.handOver(ctx)
+	case sig == syscall.SIGUSR1 && r.s.judges:
+		// It may have come while the supervisor decided. The reason of that no stays.
+		r.s.logger.Info("SIGUSR1 changes nothing: no daemon of this supervisor runs, and only SIGHUP starts one", "reason", r.s.reason)
 	}
 	return false, false
 }
