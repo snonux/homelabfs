@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -62,6 +64,11 @@ func (c *restartCopies) verify(ctx context.Context, b *restartBudget, limits seg
 		return err
 	}
 	b.Backend = disk
+	// Directory enumeration can change between looks. Choose the same
+	// first dispute even if several copies are short or disagree.
+	slices.SortFunc(streams, func(a, b record.OriginStream) int {
+		return strings.Compare(segment.OriginDirectory(a), segment.OriginDirectory(b))
+	})
 	for _, s := range streams {
 		scan, err := recovery.ScanStream(ctx, b, s, limits)
 		if err != nil {
