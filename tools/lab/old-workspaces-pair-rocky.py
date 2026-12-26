@@ -7,11 +7,14 @@ old-workspaces-pair-drive.py:
     ssh ... 'exec python3 -I - ACTION RUN [ARGS]' < tools/lab/old-workspaces-pair-rocky.py
 
   facts RUN          read-only: what the run needs; exit 1 on any BAD
+  load RUN           read-only: the VM's load now, and the CPU time that its host took from it since boot
   setup RUN          the run's folder
   ready RUN SHA      check the uploaded hfs-lab and the client's files
   stage RUN          ask the daemon for the guest's stage, with this boot's own ID
   fill RUN           mount, write files until the smallest gets ENOSPC, unmount
   check RUN          mount, read every acknowledged file, unmount
+  write RUN          mount, write small files and over older bytes until the server ends it, unmount
+  reread RUN         mount, read each place that write went to, unmount
   unstage RUN        give the stage back; refused while something is mounted
 
 A file counts as acknowledged once its fsync and its close have returned. Then its name,
@@ -20,12 +23,20 @@ size and SHA-256 go into DIR/acknowledged.txt, on Rocky's own disk. The lines of
   FILE name size sha256    acknowledged, or as read back
   REFUSED name size ENOSPC never acknowledged; what is there of it stays
   UNREAD name why          it could not be read, or has another length
-  EXTRA name               a name that fill never made
+  EXTRA name               a name that neither fill nor write made
+
+Those of write and reread, for N bytes at an offset of a file:
+  WROTE n name offset size sha256       write n was acknowledged, in that order
+  CUT n name offset size sha256 error   the one after the last: it was not. Nobody knows what is there of it
+  BACK name offset size sha256          as read back, also where the one that failed went. In place of the hash
+                                        unread:ERROR, or unread:length=N for a new file of N bytes
+  READ first SECONDS                    when write 0 was acknowledged
+  READ cut SECONDS                      when that error came
 
 The first lines are "READ run RUN" and "READ clock SECONDS". Every action refuses a machine that is
 no VM guest or does not say so, and all but facts one that has not the wire's address. The last line is
 "RESULT OK ..." or "RESULT STOP ...". This side does not compare: the judge does.
-The mount is hard, as in the NFS6 profile, and is there only during fill and check. If it cannot
+The mount is hard, as in the NFS6 profile, and is there only during fill, check, write and reread. If it cannot
 be taken away it stays, the run stops, and a person looks.
 Exit: 0 done, 1 a check failed or STOP, 2 refused.
 """
@@ -46,6 +57,12 @@ OPTIONS = ('vers=3,proto=tcp,port=%d,mountport=%d,mountproto=tcp,nolock,hard,tim
 SIZES = (1048576, 16384, 131072, 4096, 4096, 300001)
 MOST = 4000  # files; far more than fit, so a volume that never gets full ends the run
 PIECE = 65536
+# write: in place, over one file of 64 blocks, and each fourth write a new file. At first with a pause, so that
+# the volume does not grow much until the index has some of it, and then without one, so that the kill, some 80 s
+# after the first write, comes in the middle of one.
+BLOCK, BLOCKS, NEW_SIZE = 4096, 64, 16384
+SLOW_S, PAUSE_S = 70, 0.2
+WRITE_S, WRITE_MOST = 300, 20000  # nothing ended the writes: the run stops
 
 
 class Stop(Exception):
@@ -55,7 +72,7 @@ class Stop(Exception):
 class Pair:
     def __init__(self, run):
         self.run, self.dir = run, ROOT + '/var/tmp/hfs-' + run
-        self.mnt, self.kept = self.dir + '/mnt', self.dir + '/acknowledged.txt'
+        self.mnt, self.kept, self.wrote = self.dir + '/mnt', self.dir + '/acknowledged.txt', self.dir + '/written.txt'
 
     def ours(self):
         try:
@@ -101,15 +118,16 @@ def unmount(p):
 
 # --- fill -----------------------------------------------------------------------------------------
 
-def write(path, data):
+def write(path, data, offset=0, how=os.O_EXCL):
     """0 once all of data is durable at the server, or the error's number."""
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | how, 0o600)
     except OSError as e:
         return e.errno
     failed = 0
     try:
         at = 0
+        os.lseek(fd, offset, os.SEEK_SET)
         while at < len(data):
             at += os.write(fd, data[at:at + PIECE])
         os.fsync(fd)
@@ -149,6 +167,64 @@ def fill(p):
     return '%d files, %d bytes acknowledged' % (count, total)
 
 
+# --- write, until the server ends it ------------------------------------------------------------------
+
+def place(n):
+    """(name, offset, size) of write n."""
+    if n < BLOCKS or n % 4:
+        return 'wblocks', (n if n < BLOCKS else n * 7 % BLOCKS) * BLOCK, BLOCK
+    return 'w%05d' % n, 0, NEW_SIZE
+
+
+def write_on(p):
+    began, n = time.time(), 0
+    with open(p.wrote, 'x') as kept:
+        while True:
+            if n == WRITE_MOST or time.time() - began > WRITE_S:
+                raise Stop('nothing ended the writes: %d in %d s' % (n, time.time() - began))
+            name, offset, size = place(n)
+            data = hashlib.shake_128(('%s %s %d' % (p.run, name, n)).encode()).digest(size)
+            line = '%d %s %d %d %s' % (n, name, offset, size, hashlib.sha256(data).hexdigest())
+            failed = write(p.mnt + '/' + name, data, offset, 0 if name == 'wblocks' else os.O_EXCL)
+            if failed:
+                say('CUT', line, errno.errorcode.get(failed, failed))
+                say('READ cut', int(time.time()))
+                return '%d writes acknowledged' % n
+            kept.write(line + '\n')
+            kept.flush()
+            os.fsync(kept.fileno())
+            say('WROTE', line)
+            if n == 0:
+                say('READ first', int(time.time()))
+            n += 1
+            time.sleep(PAUSE_S if time.time() - began < SLOW_S else 0)
+
+
+def written(p):
+    """The places of all writes, in their order: those of the acknowledged ones, and last that of the one that failed."""
+    with open(p.wrote) as f:
+        places = [line.split()[1:4] for line in f]
+    return [(name, int(offset), int(size)) for name, offset, size in places] + [place(len(places))]
+
+
+def reread(p):
+    """Each place that a write went to, once."""
+    places = dict.fromkeys(written(p))
+    for name, offset, size in places:
+        path = p.mnt + '/' + name
+        try:
+            if name == 'wblocks':
+                with open(path, 'rb', buffering=0) as f:
+                    said = hashlib.sha256(os.pread(f.fileno(), size, offset)).hexdigest()
+            else:
+                there = os.stat(path).st_size
+                said = digest(path, size) if there == size else 'unread:length=%d' % there
+        except (OSError, Stop) as e:
+            said = 'unread:' + (errno.errorcode.get(e.errno, str(e.errno)) if isinstance(e, OSError) else 'length')
+        say('BACK', name, offset, size, said)
+    return '%d places read' % len(places)
+
+
 # --- check ----------------------------------------------------------------------------------------
 
 def digest(path, size):
@@ -176,8 +252,9 @@ def check(p):
         except (OSError, Stop) as e:
             unread += 1
             say('UNREAD', name, errno.errorcode.get(e.errno, e.errno) if isinstance(e, OSError) else str(e))
+    ours = {name for name, _, _ in written(p)} if os.path.exists(p.wrote) else set()
     for name in sorted(os.listdir(p.mnt)):
-        if not re.fullmatch(r'f[0-9]{5}-[0-9]+', name):
+        if name not in ours and not re.fullmatch(r'f[0-9]{5}-[0-9]+', name):
             say('EXTRA', ascii(name))
     if unread:
         raise Stop('%d of %d files could not be read' % (unread, len(files)))
@@ -247,6 +324,15 @@ def facts(p):
     return bad
 
 
+def load():
+    """The load, and the stolen seconds: field 8 of the cpu line. FreeBSD does not count those."""
+    with open('/proc/loadavg') as f:
+        say('READ load', f.read(100).split()[0])
+    with open('/proc/stat') as f:
+        say('READ stolen', '%.2f' % (int(f.readline().split()[8]) / os.sysconf('SC_CLK_TCK')))
+    return 0
+
+
 def ready(p, sha):
     h = hashlib.sha256()
     with open(p.dir + '/hfs-lab', 'rb') as f:
@@ -290,6 +376,8 @@ ACTIONS = {
     'unstage': lambda p: role(p, 'unstage'),
     'fill': lambda p: with_mount(p, fill),
     'check': lambda p: with_mount(p, check),
+    'write': lambda p: with_mount(p, write_on),
+    'reread': lambda p: with_mount(p, reread),
 }
 
 
@@ -298,7 +386,7 @@ def main(argv):
     action, run, args = argv[0] if argv else '', argv[1] if len(argv) > 1 else '', argv[2:]
     if not re.fullmatch(r'old-pair-[0-9]{8}-r[0-9]{1,2}', run) or len(args) != (action == 'ready'):
         refuse('action, run or arguments: %r' % argv)
-    if action not in ACTIONS and action not in ('facts', 'setup'):
+    if action not in ACTIONS and action not in ('facts', 'load', 'setup'):
         refuse('action: %r' % action)
     p = Pair(run)
     guard()
@@ -308,6 +396,8 @@ def main(argv):
     say('READ clock', int(time.time()))
     if action == 'facts':
         return facts(p)
+    if action == 'load':
+        return load()
     if action != 'setup':
         p.ours()
     try:

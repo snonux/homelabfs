@@ -150,6 +150,33 @@ func (s *SharedJournals) Torn(ctx context.Context, a record.NormalAuthority, nod
 	return out, ctx.Err()
 }
 
+// Damaged reports an earlier journal of this node that Earlier could not open and that does not
+// end in one cut write either: it is damaged within, or cannot be read. A cut end is what a
+// kill leaves; this is what only a loss does, and what else the disk lost nobody can say. The
+// caller notes a doubt before a copy takes a frame (REVIEW-cl5-6.md, Q1).
+func (s *SharedJournals) Damaged(ctx context.Context, a record.NormalAuthority, node, current record.UUID) error {
+	streams, err := EarlierStreams(ctx, s.backend, a, node, current)
+	for _, stream := range streams {
+		if s.isOpen(stream) {
+			continue
+		}
+		// Only an error counts. A journal without a cut end and without an error is whole: an earlier
+		// start that wrote no frame, which Earlier closes again (REVIEW-cl5-7.md, S4). A look that fails
+		// is repeated once: a read that fails once is no damage, one that fails again is (S2).
+		_, damage := segment.FindOwnCutEnd(ctx, s.backend, stream, s.limits)
+		if damage != nil && ctx.Err() == nil {
+			_, damage = segment.FindOwnCutEnd(ctx, s.backend, stream, s.limits)
+		}
+		if damage != nil && !segment.NotTheDisk(damage) { // a limit, no file or memory left, no right to read: REVIEW-cl5-8.md, U3 and U4
+			err = errors.Join(err, fmt.Errorf("earlier journal %s neither opens nor ends in one cut write: %w", stream.Journal, damage))
+		}
+	}
+	if ctx.Err() != nil {
+		return nil // a stop is no doubt about the disk
+	}
+	return err
+}
+
 // isOpen: also one that an uncertain append closed for this lifetime.
 func (s *SharedJournals) isOpen(stream record.OriginStream) bool { return s.opened(stream) != nil }
 

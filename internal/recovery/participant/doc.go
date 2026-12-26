@@ -19,6 +19,6 @@
 //   - The codecs also give the P7 records and FENCE_COMPLETED of package fence
 //     their bytes. No log for them is here.
 //
-// Views close at C3, which is not here. No message brings a request yet (T6), so
-// outside of tests nothing makes a Node, and no daemon imports this package.
+// Views close at C3, which is not here. The requests come by the takeover sessions
+// (session.go), in a daemon only with all_origin_takeover.
 package participant

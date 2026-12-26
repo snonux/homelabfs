@@ -62,19 +62,20 @@ func TestRcl6Q2_AnotherCopyTakesFramesWithoutATrace(t *testing.T) {
 			}
 			r = wrong(t, c, f)
 			before := namesBelow(t, c, lostRoot)
-			// OPEN until step 2 (branch cl5-traces): this test shows the finding and fails once it is cured; turn
-			// it round then, to the reviewer's form (an error if g took a frame and there is no trace). The spec
-			// names both as losses without a trace (Checkpoints-W3-noted-disks.md, case 2).
+			// Cured on cl5-traces (unnotedAll, noteDamaged); the reviewer's form again, and each way is asked
+			// for what it must give: after a failed noting g is closed, after damage the trace is durable.
 			reply, err := r.Ingest(t.Context(), id(30), g.next())
+			if closed := err != nil; closed != strings.HasPrefix(name, "Q2") {
+				t.Fatalf("g closed: %v (%v)", closed, err)
+			}
 			if err != nil {
-				t.Fatalf("cured: g is closed too (%v). Turn this test round", err)
+				return // closed too: as the spec says
 			}
 			c.Crash()
 			_, err = c.Stat(t.Context(), lostRoot)
-			if reply.Action != Appended || err == nil {
-				t.Fatalf("cured: g took frame %d only with a trace (%v). Turn this test round", reply.Through, err)
+			if reply.Action == Appended && err != nil {
+				t.Errorf("g took frame %d, and there is no trace (below it before: %q)", reply.Through, before)
 			}
-			t.Logf("OPEN: g took frame %d, and there is no trace (below it before: %q)", reply.Through, before)
 		})
 	}
 }

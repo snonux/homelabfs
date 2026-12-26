@@ -1,7 +1,7 @@
 package participant
 
 // The refusals by name (T6 slice 6c, task ad5; docs/spec/Takeover/12-participant-messages.md,
-// "Refusals"): from an error of the Door to the body of kind 51. Nothing sends one yet.
+// "Refusals"): from an error of the Door to the body of kind 51, which session.go sends.
 
 import (
 	"context"

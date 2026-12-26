@@ -549,7 +549,8 @@ func TestRcl5bOlderBinaries(t *testing.T) {
 				}
 				out, err := run(by, m, "journal-witness", s.ask(young, 6)...)
 				// Since the cure of M1 a marked disk has the list noted-own, which a build before it does not know: it gives no witness, by that name.
-				if err != nil && by != "" && strings.Contains(out, "replica-lost-v3/noted-own") {
+				// Since cl5-traces every disk of these tests has a birth record, which a build before it does not know either.
+				if err != nil && by != "" && (strings.Contains(out, "replica-lost-v3/noted-own") || strings.Contains(out, "birth-v1: a directory that this version does not know")) {
 					unread = out
 					break
 				}

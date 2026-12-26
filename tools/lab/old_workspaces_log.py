@@ -22,16 +22,20 @@ def plain(text):
     return re.compile(DAY + text)
 
 
-REMOVED = plain(r'INFO removed a workspace of an earlier start volume=\S+ workspace=(\S+) marker=([A-Z]+) files=\d+ bytes=\d+')
+REMOVED = plain(r'INFO removed a workspace of an earlier start volume=\S+ workspace=(\S+) marker=([A-Z]+) files=\d+ bytes=(\d+)')
 STAYS = plain(r'INFO a workspace of an earlier start stays volume=\S+ workspace=(\S+) reason="it did not stop cleanly: evidence [^"]*"')
 NO_ROOM = re.compile(r'^homelabfs: .*With remove_old_workspaces \d+ workspaces of earlier starts were removed before that')
 SERVES = slog('INFO', 'the daemon serves the export under supervision')
 ASKED = slog('INFO', '(?:restarting the daemon|starting the daemon on an operator\'s request)')
+# The supervisor says it once a minute until the daemon serves, so it is of the time; the judge compares it with that.
+LONG = slog('ERROR', 'nothing may answer the export: the daemon is starting or ending', r',"pid":(\d+),"ending":false,"reason":""\}')
+REMINDER_S = 60
 ANY = None
-REFUSING = ('kill', 'held')            # where the supervisor comes to refuse-all
-FROM_REFUSING = ('kill', 'freed')      # where SIGHUP finds it refusing
-STOPPING = ('clean-1', 'clean-2', 'clean-3', 'clean-4', 'snapshot', 'held')
-STARTING = ('begin', 'clean-1', 'clean-2', 'clean-3', 'kill', 'clean-4', 'snapshot', 'freed')
+KILLED = ('kill', 'first-kill', 'second-kill')
+REFUSING = KILLED + ('held', 'writes')            # where the supervisor comes to refuse-all
+FROM_REFUSING = KILLED + ('freed', 'written')    # where SIGHUP finds it refusing
+STOPPING = ('clean-1', 'clean-2', 'clean-3', 'clean-4', 'snapshot', 'held', 'clean-5')
+STARTING = ('begin', 'clean-1', 'clean-2', 'clean-3', 'kill', 'clean-4', 'snapshot', 'freed', 'first-kill', 'second-kill', 'written', 'clean-5')
 # (what it is, its form, the steps that may have it; ANY also between two steps)
 EXPECTED = (
     ('the planned restart begins', slog('INFO', 'restarting the daemon', r'\}'), STOPPING),
@@ -39,21 +43,22 @@ EXPECTED = (
     ('it has closed, and leaks nothing', slog('INFO', 'NFS front end closed', r',"leaked_references":0\}'), STOPPING + ('end',)),
     ('the reserve at the start', plain(r'fsservice: start: disk reserve \d+ bytes, \d+ are free, \d+ are left to grow'), STARTING),
     ('the front end is there, after a clean stop', slog('INFO', 'disposable NFS front end ready under CSI publication', r',.*"read_only":false,.*"last_stop":"clean",.*\}'),
-     ('clean-1', 'clean-2', 'clean-3', 'clean-4', 'snapshot', 'freed')),
+     ('clean-1', 'clean-2', 'clean-3', 'clean-4', 'snapshot', 'freed', 'clean-5')),
     # "killed" is also what it says of a volume that never ran, and after refuse-all.
     ('the front end is there, not after a clean stop', slog('INFO', 'disposable NFS front end ready under CSI publication', r',.*"read_only":false,.*"last_stop":"killed",.*\}'),
-     ('begin', 'kill', 'freed')),
+     ('begin', 'freed', 'written') + KILLED),
+    ('a start of more than a minute', LONG, STARTING),
     ('the supervisor sees it serve', SERVES, STARTING),
     ('the stage of before serves again', slog('INFO', 'CSI stage readopted; the export serves'), ANY),
     ('an old workspace went', REMOVED, STARTING),
-    ('the evidence of the kill stays', STAYS, ('kill',)),
+    ('the evidence of the kill stays', STAYS, KILLED + ('written',)),
     ('the volume gets full, as it should', plain(r'fsservice: the disk is short of space: \d+ bytes are free and a command that grows the volume must leave \d+; '
                                                  r'until then such commands get NO_SPACE, and reads and removes go on'), ANY),
     ('and has room again', plain(r'fsservice: the disk has room again: \d+ bytes are free'), ANY),
     ('refuse-all answers', slog('WARN', 'NFS refuse-all front end ready: no volume opened, every volume call answers NFS3ERR_IO'), REFUSING),
-    ('after the kill', slog('ERROR', r'the export is not served: [^"]*', r',"reason":"the daemon exited: signal: killed"\}'), ('kill',)),
-    ('after the refused start', slog('ERROR', r'the export is not served: [^"]*', r',"reason":"the daemon exited: exit status 1"\}'), ('held',)),
-    ('why that start was refused', NO_ROOM, ('held',)),
+    ('after the kill', slog('ERROR', r'the export is not served: [^"]*', r',"reason":"the daemon exited: signal: killed"\}'), KILLED + ('writes',)),
+    ('after the refused start', slog('ERROR', r'the export is not served: [^"]*', r',"reason":"the daemon exited: exit status 1"\}'), ('held', 'second-kill')),
+    ('why that start was refused', NO_ROOM, ('held', 'second-kill')),
     ('the host API while it refuses', slog('INFO', 'the host API answers Status, Unpublish and Unstage while the export refuses'), REFUSING),
     ('refuse-all ends', slog('INFO', 'stopping NFS refuse-all front end', r',"reason":"context canceled"\}'), FROM_REFUSING),
     ('the start that was asked for', slog('INFO', "starting the daemon on an operator's request"), FROM_REFUSING),
@@ -96,7 +101,7 @@ def whole(lines, parts):
     if len(odd) > MOST:
         yield 'supervise.log: %d more lines that nobody expected' % (len(odd) - MOST)
     for name, steps in ONCE.items():
-        for step in steps:
+        for step in [s for s, _ in parts if s in steps]:
             if [names(x, step) for s, x in all_lines if s == step].count(name) != 1:
                 yield '%s: the log does not say once: %s' % (step, name)
 
@@ -121,18 +126,40 @@ def removed(lines, before_serving=False):
     return found
 
 
+def bytes_of(lines, workspace):
+    """How many bytes the files had that went with the workspace's last line: fewer than it had, if an earlier removal was cut."""
+    return next((int(m[3]) for m in map(REMOVED.fullmatch, reversed(lines)) if m and m[1] == workspace), 0)
+
+
 def stays(lines):
     return [m[1] for m in map(STAYS.fullmatch, lines) if m]
 
 
+def moment(line):
+    """The time of a JSON line, or of one of the log package, which has whole seconds."""
+    if not line.startswith('{'):
+        return datetime.datetime.strptime(line[:19], '%Y/%m/%d %H:%M:%S').timestamp()
+    whole_, _, part = json.loads(line)['time'].partition('.')
+    return datetime.datetime.strptime(whole_[:19], '%Y-%m-%dT%H:%M:%S').timestamp() + float('0.' + (re.match(r'\d*', part)[0] or '0'))
+
+
 def took(lines):
-    """Seconds from the supervisor's restart to its word that the daemon serves, by its own clock; None without both."""
-    times = []
-    for form in (ASKED, SERVES):
-        stamp = next((json.loads(x)['time'] for x in lines if form.fullmatch(x)), None)
-        if stamp is None:
-            return None
-        whole_, _, part = stamp.partition('.')
-        moment = datetime.datetime.strptime(whole_[:19], '%Y-%m-%dT%H:%M:%S')
-        times.append(moment.timestamp() + float('0.' + (re.match(r'\d*', part)[0] or '0')))
-    return round(times[1] - times[0], 3)
+    """Seconds from the last request for a daemon to the supervisor's word that it serves, by its own clock; None without both."""
+    asked = None
+    for line in lines:
+        if ASKED.fullmatch(line):
+            asked = moment(line)
+        elif SERVES.fullmatch(line):
+            return None if asked is None else round(moment(line) - asked, 3)
+    return None
+
+
+def until_removed(lines):
+    """Seconds from the first request to the first removal before the daemon served, at most: that line has whole seconds."""
+    asked = next((moment(x) for x in lines if ASKED.fullmatch(x)), None)
+    for line in lines:
+        if SERVES.fullmatch(line):
+            break
+        if REMOVED.fullmatch(line) and asked is not None:
+            return max(0.0, round(moment(line) + 1 - asked, 1))
+    return None

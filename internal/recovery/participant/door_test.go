@@ -170,6 +170,8 @@ func TestNobodyGoesRoundTheDoor(t *testing.T) {
 		node + "stopped_gates.go beforeInstall: door.ShutOwn",
 		node + "stopped_gates.go bringSteps: door.Next",
 		node + "stopped_gates.go held: participant.Look",
+		node + "takeover_serve.go ServeTakeovers: door",
+		node + "takeover_serve.go ServeTakeovers: participant.NewSessions", // for the sessions of its own transport only
 		node + "takeover_start.go EndSteps: door.End",
 		node + "takeover_start.go installOrHold: door.GiveUpOwn", // its own mark only
 		node + "takeover_start.go installOrHold: door.ShutOwn",   // to leave a mark; it opens again at once
@@ -181,7 +183,7 @@ func TestNobodyGoesRoundTheDoor(t *testing.T) {
 		node + "takeover_start.go startTakeover: participant.OpenStore",
 		node + "takeover_status.go shownAttempts: door.Asked", // for a person only
 		node + "transition_participant.go Install: installChanging",
-		"internal/recovery/participant/session.go reply: Ask", // for a session, which nobody serves before 6j
+		"internal/recovery/participant/session.go reply: Ask", // for a session, which only ServeTakeovers serves
 		"internal/recovery/transition/install_local.go InstallLocal: Install of Authz",
 		"internal/replication/simtest/fence.go ReplayAuthority: Install of auth",
 		sim + "participant.NewDoor",

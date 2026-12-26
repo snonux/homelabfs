@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 
-	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/recovery/tornwitness"
 )
@@ -108,18 +107,9 @@ func (j *stoppedJournal) promises(read func(name, as string) error) error {
 // starts names how often this node's daemon has started, by the files that each start
 // leaves (tornwitness.StartsText). A name of another form gives no answer.
 func (j *stoppedJournal) starts() (string, error) {
-	dir := filepath.Join(j.c.ControlDir, incarnationsName)
-	entries, err := os.ReadDir(dir)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	names, err := incarnations(j.c.ControlDir)
+	if err != nil {
 		return "", err
-	}
-	names := make([]string, 0, len(entries))
-	for _, e := range entries {
-		text, ok := strings.CutSuffix(e.Name(), ".json")
-		if _, err := fsapi.ParseUUID(text); err != nil || !ok {
-			return "", fmt.Errorf("%w: %s: no incarnation", tornwitness.ErrUnread, filepath.Join(dir, e.Name()))
-		}
-		names = append(names, text)
 	}
 	return tornwitness.StartsText(names), nil
 }

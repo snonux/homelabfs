@@ -2,7 +2,7 @@
 
 Slice 6i of T6 (task `ad5`), behind `all_origin_takeover`, which is off. It is the first slice in which a request can stop a right of a node that serves. Read it before touching the door, what runs a step, an install, or whoever reads asks from a session. The rights themselves are in [part 14](14-the-rights-of-a-serving-node.md), messages and refusals in [part 12](12-participant-messages.md). *Decided 2026-12-25 under the owner's delegation; the owner may override.*
 
-The [cut](#the-cut) says which slice brings which rule; a rule holds in the code once its row says *Built*. **Until [6j](13-building-the-messages.md#the-slices-of-step-6) no daemon reads an ask from a session,** so in a daemon nobody can ask any step, with the key either.
+The [cut](#the-cut) says which slice brings which rule; a rule holds in the code once its row says *Built*. **Since [6j](13-building-the-messages.md#what-6j-does-with-the-sessions) a daemon with the key reads the asks from its sessions,** so there any admitted node can ask; before, nobody could.
 
 ## What an asker can do here
 
@@ -115,13 +115,13 @@ Two texts have to stand before 6i is merged, and they do: [no older build](12-pa
 | C82 | A bad message is told in any order, over the real transport too | [The session](#the-session-at-the-node), rule 2 | 6i-5a, a commit of its own |
 | C83 | One node cannot take the log of refusals away from the others | there, rule 6 | the same |
 | C84 | An ask with a wrong closure does not look answered | there, rule 6 | the same |
-| C85 | What bounds the sessions, and their end before what they use | [6j](13-building-the-messages.md#what-6j-does-with-the-sessions) | text, now; code in 6j |
+| C85 | What bounds the sessions, and their end before what they use | [6j](13-building-the-messages.md#what-6j-does-with-the-sessions) | text first; code in 6j-3, built |
 | C86 | The number of the refusals that the log leaves out is what was left out so far, and the line says so | [The session](#the-session-at-the-node), rule 6 | 6i-5b, a commit of its own |
 | C87 | No text promises that a restart helps the volume at the node of A or B, and the status says so after such a restart | [part 15](15-the-status-of-a-takeover.md#why-a-node-holds) | 6i-6, built, commits of its own |
 
 ## The cut
 
-Eight slices, each a change and a review of its own. All are behind the key. In all of them no daemon asks a door: `Door.Ask` gets its one caller with 6i-4, the function that serves a session, and nobody but tests starts that one before 6j. A test keeps both lists.
+Eight slices, each a change and a review of its own. All are behind the key. In all of them no daemon asks a door: `Door.Ask` gets its one caller with 6i-4, the function that serves a session, and `Node.ServeTakeovers` starts that one since 6j-3. A test keeps both lists.
 
 | # | Slice | Off how | The harm if it is wrong | Shown by |
 | --- | --- | --- | --- | --- |
@@ -136,4 +136,4 @@ Eight slices, each a change and a review of its own. All are behind the key. In 
 
 **Order: 6i-2a and 6i-1, then 6i-2b, 6i-3, 6i-4, 6i-5a, 6i-5b, 6i-6.** What only refuses, stops or waits comes first, and what lets a serving node answer comes last, the harmless answers before the one that counts. 6i-1 and 6i-2a need none of the others, nor each other. 6i-2a is the only one that improves something of today. 6i-3 needs 6i-2b: without a limit of the step that runs, the mark helps nobody. 6i-5a needs all before it, 6i-5b needs 6i-5a, and 6i-6 needs that. Then comes 6j, with C40: only there does a daemon read asks.
 
-**Nobody asks a daemon that has only a part of this.** 6j is merged after all eight. From then on each node of the cluster has all of them before the key is set on any ([no older build](12-participant-messages.md#no-older-build)).
+**Nobody asks a daemon that has only a part of this.** 6j came after all eight. From then on each node of the cluster has all of them before the key is set on any ([no older build](12-participant-messages.md#no-older-build)).
