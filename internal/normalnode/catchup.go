@@ -42,7 +42,8 @@ const defaultCatchUpPass = 10 * time.Second
 // each with the peer it is about (zero: none), and nil once such an operation
 // succeeds; it must not block.
 // Retention, nil by default, also trims the streams. Space, nil by default, lets the admin
-// socket say whether the disk of the journals has room for an archive.
+// socket say whether the disk of the journals has room for an archive. The
+// opt-in replica resync driver also requires Space on the receiving node.
 type CatchUpOptions struct {
 	Dial      BulkDialer
 	Interval  time.Duration

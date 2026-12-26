@@ -182,6 +182,7 @@ func bCatchUp(t *testing.T, w *coveredWorld, b *Replication, disk *gcDisk) *Catc
 func readyB(t *testing.T, w *coveredWorld, b *Replication, disk *gcDisk) *CatchUp {
 	t.Helper()
 	c := bCatchUp(t, w, b, disk)
+	c.o.Space = roomy
 	ctx := t.Context()
 	ownStream := originStream(w.authority, b.local.Node, b.roles.cfg.Journal)
 	if err := makeOriginDirectory(ctx, disk, ownStream); err != nil {

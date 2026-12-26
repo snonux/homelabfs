@@ -54,9 +54,12 @@ func (p Phase) String() string {
 // Holders are tried in order for every missing part. Failpoint, when set, is
 // called after each durable step and may abort there (crash tests only).
 type Resync struct {
-	Policy    []byte
-	Inputs    closure.Inputs
-	Holders   []StageSource
+	Policy  []byte
+	Inputs  closure.Inputs
+	Holders []StageSource
+	// Room checks the replica's free-space reserve. The normal node supplies
+	// it for a resync. Standalone stages may use their own admission policy.
+	Room      func(context.Context, uint64) error
 	Failpoint func(string) error
 }
 
@@ -69,15 +72,17 @@ type installedRoot struct {
 
 // stagePlan is one stage's verified state.
 type stagePlan struct {
-	d      record.Hash
-	dir    string
-	policy record.ReplicaPolicy
-	basis  record.NormalRef
-	m      record.ClosureCheckpoint
-	refs   []record.ArtifactRef
-	tables map[string][]byte
-	fetch  bool
-	fail   failFunc
+	d        record.Hash
+	dir      string
+	policy   record.ReplicaPolicy
+	basis    record.NormalRef
+	m        record.ClosureCheckpoint
+	refs     []record.ArtifactRef
+	tables   map[string][]byte
+	fetch    bool
+	fail     failFunc
+	room     func(context.Context, uint64) error
+	manifest []byte // verified during admission of a new stage
 }
 
 // errMissing is a part not yet staged on a call that does not fetch.
@@ -174,6 +179,12 @@ func (r *Receiver) plan(ctx context.Context, rs Resync, fetch bool) (*stagePlan,
 	}
 	p := &stagePlan{d: *pol.Checkpoint, policy: pol, tables: map[string][]byte{}, fetch: fetch, fail: rs.Failpoint}
 	p.dir = StageDirectory(r.cfg.Authority.Cluster, r.vol.Volume, r.vol.Generation, p.d)
+	if fetch && rs.Room != nil {
+		p.room = rs.Room
+		if err := r.admitStage(ctx, p, rs); err != nil {
+			return nil, err
+		}
+	}
 	return p, r.ensureIntent(ctx, p, rs.Policy)
 }
 
@@ -194,7 +205,7 @@ func (r *Receiver) ensureIntent(ctx context.Context, p *stagePlan, policy []byte
 		if err := mkdirAll(ctx, r.cfg.Backend, p.dir); err != nil {
 			return err
 		}
-		if err := publishVerified(ctx, r.cfg.Backend, p.dir, intentName, encodeIntent(p.d, r.cfg.Self, policy), p.fail); err != nil {
+		if err := r.publishStage(ctx, p, p.dir, intentName, encodeIntent(p.d, r.cfg.Self, policy)); err != nil {
 			return err
 		}
 	}
@@ -288,13 +299,14 @@ func (r *Receiver) ensureManifest(ctx context.Context, p *stagePlan, rs Resync) 
 	if !p.fetch {
 		return errMissing
 	}
-	raw, err := fetchPart(ctx, rs.Holders, StageRequest{Checkpoint: p.d, Part: PartManifest}, -1, func(b []byte) bool {
-		return r.verifyManifest(p, rs, b, false) == nil
-	})
-	if err != nil {
-		return err
+	raw := p.manifest
+	if raw == nil {
+		raw, err = r.fetchManifest(ctx, p, rs)
+		if err != nil {
+			return err
+		}
 	}
-	if err := publishVerified(ctx, r.cfg.Backend, p.dir, manifestName, raw, p.fail); err != nil {
+	if err := r.publishStage(ctx, p, p.dir, manifestName, raw); err != nil {
 		return err
 	}
 	return p.fail.at("manifest")
@@ -326,7 +338,7 @@ func (r *Receiver) ensureTable(ctx context.Context, p *stagePlan, holders []Stag
 	if err != nil {
 		return err
 	}
-	if err := publishVerified(ctx, r.cfg.Backend, p.dir, name, table, p.fail); err != nil {
+	if err := r.publishStage(ctx, p, p.dir, name, table); err != nil {
 		return err
 	}
 	p.tables[a.Name] = table
@@ -381,7 +393,7 @@ func (r *Receiver) ensureChunks(ctx context.Context, p *stagePlan, holders []Sta
 		if err != nil {
 			return err
 		}
-		if err := publishVerified(ctx, r.cfg.Backend, dir, chunkName(i), data, p.fail); err != nil {
+		if err := r.publishStage(ctx, p, dir, chunkName(i), data); err != nil {
 			return err
 		}
 	}
@@ -422,7 +434,7 @@ func (r *Receiver) ensureStaged(ctx context.Context, p *stagePlan, rs Resync) er
 	if err := closure.Verify(p.m, in); err != nil {
 		return err
 	}
-	if err := publishVerified(ctx, r.cfg.Backend, p.dir, stagedName, staged, p.fail); err != nil {
+	if err := r.publishStage(ctx, p, p.dir, stagedName, staged); err != nil {
 		return err
 	}
 	return p.fail.at("staged")
@@ -573,6 +585,9 @@ func (r *Receiver) install(ctx context.Context, p *stagePlan) error {
 	if err := r.installRoot(ctx, p); err != nil {
 		return err
 	}
+	if err := p.checkPointerRoom(ctx); err != nil {
+		return err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err := r.installCopies(ctx, p); err != nil {
@@ -613,6 +628,11 @@ func (r *Receiver) installRoot(ctx context.Context, p *stagePlan) error {
 				return err
 			}
 			continue
+		}
+		if p.room != nil {
+			if err := p.room(ctx, a.Length); err != nil {
+				return err
+			}
 		}
 		tmp, err := r.assemble(ctx, p, dir, a)
 		if err != nil {
