@@ -96,7 +96,8 @@ func TestGuestVMLab(t *testing.T) {
 	}
 	run, ok := map[string]func(*testing.T, string){"prepare": labPrepare, "etcd": labEtcd, "serve": labServe,
 		"claim": labFirstClaim, "records": labRecords, "stage": labStage, "probe": labProbe,
-		"prepare-pair": labPreparePair, "unstage": labUnstage}[role] // the last two: oldworkspaceslab_test.go
+		"prepare-pair": labPreparePair, "unstage": labUnstage, // oldworkspaceslab_test.go
+		"prepare-restart": labPrepareRestart, "unstage-booted": labUnstageBooted}[role] // restartlab_test.go
 	if !ok {
 		t.Fatal("unknown role", role)
 	}

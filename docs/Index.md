@@ -153,6 +153,7 @@
 - [docs/lab/Fence-exercise.md](lab/Fence-exercise.md) (S): Isolated fence exercise (s15): f3 helper, enrolment, dry run, bounded ACPI stop, negative cases.
 - [docs/lab/Guest-vm-window.md](lab/Guest-vm-window.md) (L): Run sheet of the guest_vm window (qc5, passed): the open conditions for guestVMReleased, STOP rules, by-hand checks.
 - [docs/lab/Old-workspaces-pair.md](lab/Old-workspaces-pair.md) (S): Run sheet for remove_old_workspaces on a local pair of VMs with ZFS (fl5, D6): order, PASS rules (not run).
+- [docs/lab/Restart-pair.md](lab/Restart-pair.md) (S): Run sheet for one restart after a kill (mc5, M1 to M8) on a local pair of VMs (not run).
 - [docs/lab/Fence-exercise-sheet.md](lab/Fence-exercise-sheet.md) (M): Run sheet of the fence exercise (7b5, passed): steps, STOP rules, rollback, f3-only facts, store test on ZFS.
 - [docs/lab/Power-cut-trim-window.md](lab/Power-cut-trim-window.md) (M): Run sheet of the window before the trim key is set (rc5): cuts of the real daemon with it (not run on the lab).
 - [docs/lab/Power-cut-room.md](lab/Power-cut-room.md) (S): Power-cut runs: room on f3 and in the guest, and removing the datasets of older runs (`--clean`).

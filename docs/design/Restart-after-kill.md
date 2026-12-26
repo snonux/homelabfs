@@ -297,4 +297,7 @@ until then. The tests here use a client of their own, not a kernel mount.
   send SIGHUP, or the next kill gives IO.
 - **Tried on FreeBSD 15.1 in a VM:** `zpool get failmode` as the supervisor calls it, which also
   refuses UFS and devfs, and `protect -p`, which covers the supervisor and no later child.
-- **Not known:** the reconnection delay on Rocky, and both memory peaks on FreeBSD.
+- **Also seen there, 2026-12-26:** in a plain jail `zpool` does not find the pool, so every restart is refused. That is the
+  safe side; [what the jail needs](../lab/Restart-pair.md#a-jail-and-its-pool) is not checked before a kill.
+- **Not known:** the reconnection delay on Rocky, and both memory peaks on FreeBSD. M1 to M8 have a
+  [run sheet for a local pair](../lab/Restart-pair.md), not run yet; M7 needs k3s.

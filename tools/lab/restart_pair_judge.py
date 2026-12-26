@@ -1,0 +1,519 @@
+#!/usr/bin/env python3
+"""restart_pair_judge.py DIRECTORY (task mc5): the plan and the verdict of M1 to M8 on a local pair of VMs.
+
+docs/lab/Restart-pair.md, "PASS", has the rules. plan() says which command each step sends to which
+VM, and in which order; restart-pair-drive.py carries it out. The verdict reads nothing but the
+evidence: a step is PASS only if all that its rule wants is there, and what is missing is a FAIL.
+It works as well on evidence that evidence_scrub.py has cleaned.
+
+Exit: 0 every step that ran is PASS (M7: INCONCLUSIVE, always), 1 a FAIL, 2 usage.
+"""
+import json
+import re
+import sys
+from collections import namedtuple
+from pathlib import Path
+
+CALL_S, UMOUNT_S, HELD_S, ENDED_S = 60, 15, 60, 190  # M1, M4, M6; the longest gap of the design
+CLOCK_S = 2          # by so much the clocks of the two VMs may be apart
+BOOT_S = 5           # by so much a corrected clock may move the boot time
+GAPS = (5, 30, 120, 300)
+ROUNDS = 20
+RESTARTING = 'restarting the daemon by itself, once'
+
+# who: freebsd, rocky or driver (a pause). The label is the name of its evidence file.
+Turn = namedtuple('Turn', 'label who action args')
+
+
+class Steps:
+    """Collects the turns of one step; each gets the next number."""
+
+    def __init__(self, name):
+        self.name, self.turns = name, []
+
+    def add(self, who, action, *args):
+        self.turns.append(Turn('%s-%03d-%s' % (self.name, len(self.turns) + 1, action), who, action, args))
+
+    def f(self, action, *args):
+        self.add('freebsd', action, *(args or ('a',)))
+
+    def r(self, action, *args):
+        self.add('rocky', action, *(args or ('a',)))
+
+    def writer(self, action, kind, v='a'):
+        self.r(action, '%s-%s' % (self.name, kind), v)
+
+    def pause(self, seconds):
+        self.add('driver', 'pause', seconds)
+
+    def enter(self, v='a', start='up'):
+        self.f(start, v)
+        self.r('stage', v)
+        self.r('mount', v)
+
+    def leave(self, v='a', end='down'):
+        self.r('umount', v)
+        self.r('unstage', v)
+        self.f(end, v)
+
+    def again(self):
+        """A new mount, so that no answer comes from Rocky's cache."""
+        self.r('umount')
+        self.r('mount')
+
+
+def m1(s):
+    s.enter(start='alone')
+    s.writer('begin', 'pulse')
+    for gap in GAPS:
+        for _ in range(3):
+            s.f('gap', 'a', gap)
+            s.pause(5)
+    s.writer('finish', 'pulse')
+    s.again()
+    s.writer('verify', 'pulse')
+    s.leave(end='alone-end')
+
+
+def killed_while(s, *kinds):
+    s.enter()
+    for kind in kinds:
+        s.writer('begin', kind)
+    s.pause(5)
+    s.f('kill')
+    s.f('look')
+    s.pause(5)
+    for kind in kinds:
+        s.writer('finish', kind)
+    s.again()
+    for kind in kinds:
+        s.writer('verify', kind)
+    s.f('hup')
+    s.leave()
+
+
+def m4(s):
+    s.enter()
+    for _ in range(ROUNDS):
+        s.f('kill')
+        s.r('umount')
+        s.f('hup')
+        s.r('mount')
+    # Once more, and the guest gives its stage back before the operator sends SIGHUP (review 3, C1).
+    s.f('kill')
+    s.r('umount')
+    s.r('unstage')
+    s.f('look')
+    s.f('hup')
+    s.f('down')
+
+
+def m4a(s):
+    s.enter()
+    s.f('fence')
+    s.r('io')
+    s.f('hup')
+    s.r('works')
+    s.leave()
+
+
+def m5(s):
+    s.enter()
+    for _ in range(2):
+        s.f('kill')
+        s.f('look')
+    s.r('io')
+    s.f('hup')
+    s.r('works')
+    s.leave()
+
+
+def m6(s):
+    s.enter('a')
+    s.enter('b')
+    for kind, other in (('pulse', 'sync'), ('flood', 'plain')):
+        s.writer('begin', kind)
+        s.writer('begin', other, 'b')
+        s.pause(5)
+        s.f('hold')
+        s.pause(HELD_S)
+        s.f('release')
+        s.pause(5)
+        s.writer('finish', other, 'b')
+        s.writer('finish', kind)
+        s.f('hup')
+    s.again()
+    s.writer('verify', 'flood')
+    s.leave('a')
+    s.r('umount', 'b')
+    s.r('mount', 'b')
+    s.writer('verify', 'sync', 'b')
+    s.writer('verify', 'plain', 'b')
+    s.leave('b')
+
+
+def m7(s):
+    s.enter()
+    s.writer('begin', 'pulse')
+    s.f('hold')
+    s.f('expire')
+    s.pause(5)
+    s.writer('finish', 'pulse')
+    s.r('umount')
+    s.f('hup')
+    s.r('unstage')
+    s.f('down')
+
+
+def m8(s):
+    s.enter()
+    s.writer('begin', 'pulse')
+    s.writer('begin', 'flood')
+    s.pause(5)
+    s.f('hold')
+    s.add('rocky', 'leave')
+    s.add('rocky', 'back')
+    s.f('expire')
+    s.f('hup')
+    s.r('mount')
+    s.writer('verify', 'pulse')
+    s.r('umount')
+    s.r('unstage-booted')
+    s.f('down')
+
+
+STEPS = {'m1': m1, 'm2': lambda s: killed_while(s, 'sync', 'plain'), 'm3': lambda s: killed_while(s, 'names'),
+         'm4': m4, 'm4a': m4a, 'm5': m5, 'm6': m6, 'm7': m7, 'm8': m8}
+
+
+def plan(names):
+    """The turns of these steps, in the order of the sheet: M8 is the last."""
+    turns = []
+    for name, build in STEPS.items():
+        if name in names:
+            s = Steps(name)
+            build(s)
+            turns += s.turns
+    return turns
+
+
+# --- the evidence --------------------------------------------------------------------------------------
+
+class Missing(Exception):
+    """The evidence does not have what a rule asks about."""
+
+
+class Part:
+    """What one turn wrote."""
+
+    def __init__(self, turn, text):
+        self.label, self.action, self.args = turn.label, turn.action, turn.args
+        self.read, self.states, self.log, self.slow, self.errors, self.killed = {}, [], [], [], {}, 'unknown'
+        lines = text.splitlines()
+        self.ok = bool(lines) and lines[-1].startswith('RESULT OK ')
+        for line in lines:
+            kind, _, rest = line.partition(' ')
+            if kind == 'READ':
+                key, *words = rest.split()
+                if key in self.read:
+                    raise Missing('%s: two readings of %s' % (self.label, key))
+                self.read[key] = words
+            elif kind == 'STATE':
+                self.states.append(json.loads(rest))
+            elif kind == 'KILLED':
+                self.killed = None if rest == 'none' else json.loads(rest)
+            elif kind == 'LOG':
+                self.log.append(rest)
+            elif kind == 'SLOW':
+                self.slow.append(float(rest.split()[2]))
+            elif kind == 'ERROR':
+                self.errors[rest.split()[0]] = int(rest.split()[1])
+
+    def word(self, key, at=0):
+        try:
+            return self.read[key][at]
+        except (KeyError, IndexError):
+            raise Missing('%s: no reading %s' % (self.label, key)) from None
+
+    def number(self, key, at=0):
+        try:
+            return float(self.word(key, at))
+        except ValueError:
+            raise Missing('%s: %s is no number' % (self.label, key)) from None
+
+    def said(self, state, pid=False):
+        return [s for s in self.states if s['supervisor'] == state and (not pid or s.get('pid'))]
+
+
+class Evidence:
+    def __init__(self, directory):
+        self.dir = Path(directory)
+        self.plan = dict(line.split(' ', 1) for line in self.text('plan.txt').splitlines())
+        self.names = self.plan.get('steps', '').split()
+        self.turns = [line.split() for line in self.text('turns.txt').splitlines()]
+        self.boot = None
+
+    def text(self, name):
+        try:
+            return (self.dir / name).read_text(errors='replace')
+        except OSError:
+            raise Missing('no %s' % name) from None
+
+    def step(self, name):
+        return Step(self, name)
+
+
+class Step:
+    """The parts of one step. Every turn must have run once, in the plan's order, and ended well."""
+
+    def __init__(self, e, name):
+        want = [t for t in plan([name]) if t.who != 'driver']
+        ran = [t for t in e.turns if len(t) == 3 and t[0].split('-')[0] == name]
+        if [t[0] for t in ran] != [t.label for t in want] or any(t[2] != '0' for t in ran):
+            raise Missing('its turns are not those of the plan, each with exit 0')
+        self.parts = [Part(t, e.text(t.label + '.txt')) for t in want]
+        for p in self.parts:
+            if not p.ok:
+                raise Missing('%s did not end with RESULT OK' % p.label)
+            if 'boot' in p.read:
+                e.boot = e.boot or p.number('boot')
+                if abs(p.number('boot') - e.boot) > BOOT_S:
+                    raise Missing('%s: the FreeBSD VM has booted since the run began' % p.label)
+
+    def all(self, action, *args):
+        return [p for p in self.parts if p.action == action and p.args[:len(args)] == args]
+
+    def one(self, action, *args):
+        found = self.all(action, *args)
+        if len(found) != 1:
+            raise Missing('%d parts %s' % (len(found), action))
+        return found[0]
+
+
+# --- the rules: each yields what is wrong, and puts the numbers for the table into facts --------------------
+
+def restarted(p):
+    """The kill was followed by one restart, and that serves."""
+    if not p.said('serving') or p.said('refusing') or p.word('pid') == p.word('old_pid'):
+        yield '%s: the daemon does not serve again as a new process' % p.label
+    if len(p.said('starting', pid=True)) != 1 or sum(RESTARTING in x for x in p.log) != 1:
+        yield '%s: not one start and one line "%s"' % (p.label, RESTARTING)
+
+
+def left(p, daemons, verdict, spent, reason=''):
+    """What is there afterwards: the daemons, killed.json and the alarm."""
+    k = p.killed
+    if p.number('daemons') != daemons:
+        yield '%s: %s daemons, not %d' % (p.label, p.word('daemons'), daemons)
+    if k == 'unknown' or (k or {}).get('verdict') != verdict or reason not in (k or {}).get('reason', ''):
+        yield '%s: killed.json is not "%s" with "%s": %s' % (p.label, verdict, reason, k)
+    if p.number('spent') != spent:
+        yield '%s: the alarm says %s, not %d' % (p.label, p.word('spent'), spent)
+
+
+def allowed(s):
+    """After each SIGHUP: a daemon serves, killed.json is gone and the alarm is over."""
+    for p in s.all('hup'):
+        yield from left(p, 1, None, 0)
+
+
+def wrote(p, facts, errors=False):
+    if p.word('ended') != 'yes' or p.number('done') < 3 or p.errors.keys() - {'mkdir-EEXIST'} and not errors:
+        yield '%s: %s' % (p.label, 'a writer got an error or did not end: %s' % p.errors)
+    facts.append('%s %d records, slowest %.1f s' % (p.args[0].split('-')[1], p.number('done'), max(p.slow, default=0)))
+
+
+def there(p):
+    if p.number('records') < 3 or p.number('missing') or p.number('wrong') or p.read.get('twice', ['0']) != ['0']:
+        yield '%s: %s of %s records are missing, %s are wrong, %s are there twice' % (
+            p.label, p.word('missing'), p.word('records'), p.word('wrong'), p.read.get('twice', ['0'])[0])
+
+
+def across(writers, start, end):
+    """Each writer wrote before the gap and after it, whichever VM's clock is asked."""
+    for p in writers:
+        if not p.number('first') + CLOCK_S < start or not end + CLOCK_S < p.number('last'):
+            yield '%s: it did not write before and after the gap' % p.label
+
+
+def gap_of(p):
+    return p.number('settled') - p.number('killed')
+
+
+def umounts(s):
+    for p in s.all('umount'):
+        if p.number('umount') > UMOUNT_S:
+            yield '%s: the umount took %.1f s' % (p.label, p.number('umount'))
+
+
+def data(s, facts):
+    for p in s.all('finish'):
+        yield from wrote(p, facts)
+    for p in s.all('verify'):
+        yield from there(p)
+
+
+def judge_m1(s, facts):
+    for gap in GAPS:
+        calls = []
+        for p in s.all('gap', 'a', gap):
+            waited, took = p.number('listens') - p.number('gone'), p.number('call') - p.number('listens')
+            if waited < gap:
+                yield '%s: somebody listened after %.1f s' % (p.label, waited)
+            if not -1 <= took <= CALL_S:  # the look at the port comes up to a second late
+                yield '%s: the first call came %.1f s after the daemon listened' % (p.label, took)
+            calls.append(max(took, 0))
+        facts.append('after %d s: %s s' % (gap, ', '.join('%.1f' % c for c in calls)))
+    yield from data(s, facts)
+    gaps = s.all('gap')
+    yield from across(s.all('finish'), gaps[0].number('gone'), gaps[-1].number('call'))
+    if sum(t >= GAPS[0] for t in s.one('finish').slow) < 3 * len(GAPS):
+        yield 'not every gap has a call of the writer that waited for it'
+
+
+def judge_killed(s, facts):
+    """M2 and M3."""
+    k = s.one('kill')
+    facts.append('gap %.1f s' % gap_of(k))
+    yield from restarted(k)
+    yield from left(s.one('look'), 1, 'restarted', 1)
+    yield from across(s.all('finish'), k.number('killed'), k.number('settled'))
+    yield from data(s, facts)
+    yield from allowed(s)
+    again = s.all('finish')[0].errors.get('mkdir-EEXIST', 0)
+    if again:
+        facts.append('mkdir said "File exists" %d times' % again)
+
+
+def judge_m4(s, facts):
+    for p in s.all('kill'):
+        yield from restarted(p)
+    times = [p.number('umount') for p in s.all('umount')]
+    facts.append('%d umounts, slowest %.1f s' % (len(times), max(times)))
+    facts.append('longest gap %.1f s' % max(map(gap_of, s.all('kill'))))
+    yield from left(s.one('look'), 1, 'restarted', 1)
+    yield from allowed(s)
+
+
+def got_io(s, facts):
+    p = s.one('io')
+    if p.word('io') != 'EIO':
+        yield '%s: a new call got %s, not EIO' % (p.label, p.word('io'))
+    facts.append('EIO after %.1f s' % p.number('io', 1))
+
+
+def judge_m4a(s, facts):
+    p = s.one('fence')
+    if p.said('serving') or not p.said('refusing'):
+        yield '%s: the new daemon was not ended before it served' % p.label
+    yield from left(p, 0, 'refused', 1, 'SIGUSR1')
+    yield from got_io(s, facts)
+    yield from allowed(s)
+
+
+def judge_m5(s, facts):
+    (first, second), (one, two) = s.all('kill'), s.all('look')
+    yield from restarted(first)
+    yield from left(one, 1, 'restarted', 1)
+    facts.append('gap %.1f s; IO %.1f s after the second kill' % (gap_of(first), gap_of(second)))
+    if second.word('old_pid') != first.word('pid'):
+        yield '%s: it did not kill the restarted daemon' % second.label
+    if second.said('serving') or second.said('starting') or not second.said('refusing'):
+        yield '%s: the second kill was not answered with IO' % second.label
+    if two.said('starting'):
+        yield '%s: a third daemon' % two.label
+    yield from left(two, 0, 'refused', 1, 'the one restart was made')
+    yield from got_io(s, facts)
+    yield from allowed(s)
+
+
+def judge_m6(s, facts):
+    done = s.all('finish')
+    for i, (h, r) in enumerate(zip(s.all('hold'), s.all('release'))):
+        yield from across(done[2 * i:2 * i + 2], h.number('killed'), r.number('settled'))
+        gap = r.number('settled') - h.number('killed')
+        facts.append('gap %.0f s' % gap)
+        if gap < HELD_S or not r.said('serving') or r.said('refusing'):
+            yield '%s: no gap of %d s that ended with a daemon that serves' % (r.label, HELD_S)
+        yield from left(r, 1, 'restarted', 1)
+    yield from data(s, facts)
+    yield from allowed(s)
+
+
+def expired(s, facts):
+    h, x = s.one('hold'), s.one('expire')
+    gap = x.number('settled') - h.number('killed')
+    facts.append('nobody answered for %.0f s' % gap)
+    if gap > ENDED_S or x.said('serving') or not x.said('refusing'):
+        yield '%s: it did not end with IO within %d s' % (x.label, ENDED_S)
+    yield from left(x, 0, 'refused', 1, 'did not serve within')
+
+
+def judge_m7(s, facts):
+    """The mount's half only: the verdict stays INCONCLUSIVE."""
+    yield from expired(s, facts)
+    p = s.one('finish')
+    yield from wrote(p, facts, errors=True)
+    if set(p.errors) != {'EIO'}:
+        yield '%s: the writer got %s, not EIO' % (p.label, p.errors)
+    yield from across([p], s.one('hold').number('killed'), s.one('expire').number('settled'))
+    yield from allowed(s)
+
+
+def judge_m8(s, facts):
+    b = s.one('back')
+    took = b.number('next_boot') - b.number('asked')
+    if took <= 0:
+        yield 'Rocky has not booted again'
+    facts.append('Rocky had ended %.0f s after it was asked to' % took)
+    yield from expired(s, facts)
+    yield from there(s.one('verify'))
+    yield from allowed(s)
+
+
+RULES = {'m1': judge_m1, 'm2': judge_killed, 'm3': judge_killed, 'm4': judge_m4, 'm4a': judge_m4a, 'm5': judge_m5,
+         'm6': judge_m6, 'm7': judge_m7, 'm8': judge_m8}
+
+
+def judge(directory):
+    """{step: (verdict, [what is wrong], [numbers])} of every step that the plan has."""
+    try:
+        e = Evidence(directory)
+    except (Missing, ValueError) as err:
+        return {'run': ('FAIL', [str(err)], [])}
+    found = {}
+    if not e.names or set(e.names) - set(STEPS):
+        found['run'] = ('FAIL', ['plan.txt names no steps, or unknown ones'], [])
+    for name in [n for n in STEPS if n in e.names]:
+        facts = []
+        try:
+            s = e.step(name)
+            wrong = [*RULES[name](s, facts), *umounts(s)]
+        except (Missing, ValueError, KeyError, TypeError) as err:
+            wrong = [str(err) or repr(err)]
+        found[name] = ('FAIL' if wrong else 'INCONCLUSIVE' if name == 'm7' else 'PASS', wrong, facts)
+    return found
+
+
+def failed(found):
+    return any(v == 'FAIL' for v, _, _ in found.values())
+
+
+def table(found):
+    lines = ['| Step | Verdict | Measured |', '|---|---|---|']
+    for name, (verdict, wrong, facts) in found.items():
+        lines.append('| %s | %s | %s |' % (name.replace('m', 'M', 1), verdict, '; '.join(wrong or facts)))
+    return '\n'.join(lines)
+
+
+def main(argv):
+    if len(argv) != 1 or not re.fullmatch(r'[^-].*', argv[0]):
+        print(__doc__, file=sys.stderr)
+        return 2
+    found = judge(argv[0])
+    print(table(found))
+    return int(failed(found))
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

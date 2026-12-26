@@ -1,0 +1,498 @@
+#!/usr/bin/env python3
+"""restart-pair-rocky.py (task mc5): the Rocky side of the steps M1 to M8 on a local pair of VMs.
+
+docs/lab/Restart-pair.md binds. Runs as root on Rocky, on stdin, called by restart-pair-drive.py:
+
+    ssh ... 'exec python3 -I - ACTION RUN [ARGS]' < tools/lab/restart-pair-rocky.py
+
+  facts RUN              read-only: what the run needs; exit 1 on any BAD
+  setup RUN              the run's folder
+  ready RUN SHA          check the uploaded hfs-lab and the client's files
+  stage RUN V            ask the daemon of volume V (a or b) for the guest's stage
+  unstage RUN V          give it back; refused while the volume is mounted
+  unstage-booted RUN V   the same for a stage of the boot before this one
+  mount RUN V            the hard mount of the NFS6 profile, and one file with fsync
+  umount RUN V           one normal umount, with its time; never forced or lazy
+  begin RUN NAME V       a writer in the background, until finish. NAME is STEP-KIND; see KINDS
+  finish RUN NAME V      stop it, wait until it has ended, and say what it did
+  verify RUN NAME V      read back what it wrote, with O_DIRECT where it wrote bytes
+  io RUN V               one new call must get EIO
+  works RUN V            a file is made, synced, read and removed
+  leave RUN              M8: a normal reboot, asked for with systemctl
+  back RUN               M8: after it: when this VM had ended
+
+The writers' data comes from the run's name, so verify needs no copy of it. A writer notes each
+record in DIR/NAME-V.log on Rocky's own disk once its call has returned. This side does not
+judge: it says "READ name value" and "RESULT OK ..." or "RESULT STOP ...".
+A mount that cannot be taken away stays, the run stops, and a person looks.
+Exit: 0 done, 1 a check failed or STOP, 2 refused.
+"""
+import contextlib
+import errno
+import hashlib
+import json
+import mmap
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+ROOT = ''  # the tests' own
+SERVER, PORTS = '10.99.0.1', {'a': 32049, 'b': 32149}
+CLIENT = '10.99.0.2'
+OPTIONS = ('vers=3,proto=tcp,port=%d,mountport=%d,mountproto=tcp,nolock,hard,timeo=600,retrans=2,'
+           'actimeo=1,lookupcache=positive')
+# KIND: (bytes of a record, fsync after each, seconds between two, records in the file, most records)
+# With fewer records in the file than are written it is written over, again and again. The rates are
+# low on purpose: a start reads the whole journal, and has to be over before the 120 s are.
+KINDS = {
+    'pulse': (4096, True, 1.0, 1 << 20, 1 << 20),    # M1, M7, M8: a call at least each second
+    'sync': (4096, True, 0.05, 1 << 20, 1 << 20),    # M2, M6: success of fsync means durable
+    'plain': (8192, False, 0.04, 1 << 20, 1 << 20),  # M2, M6: nobody syncs, only close does
+    'flood': (32768, False, 0.1, 512, 1 << 20),      # M6, M8: a backlog of dirty pages, 16 MiB
+    'names': (0, False, 0.02, 0, 100000),            # M3: O_EXCL, O_CREAT and mkdir in turn
+}
+FINISH_S, CALL_S = 300, 120
+PIECE = 1 << 20
+
+
+class Stop(Exception):
+    pass
+
+
+class Pair:
+    def __init__(self, run):
+        self.run, self.dir = run, ROOT + '/var/tmp/hfs-' + run
+
+    def mnt(self, v):
+        return '%s/mnt-%s' % (self.dir, v)
+
+    def file(self, name, v, what):
+        return '%s/%s-%s.%s' % (self.dir, name, v, what)
+
+    def ours(self):
+        try:
+            with open(self.dir + '/run') as f:
+                if not os.path.islink(self.dir) and f.read(200).strip() == self.run:
+                    return
+        except OSError:
+            pass
+        refuse("%s is not this run's" % self.dir)
+
+
+def refuse(why):
+    print('REFUSED ' + why, file=sys.stderr)
+    sys.exit(2)
+
+
+def say(*words):
+    print(*words, flush=True)
+
+
+def name_of(e):
+    return errno.errorcode.get(e.errno, str(e.errno))
+
+
+def mounted(point):
+    """Whether something is mounted at point, from the kernel's own table: no call that a dead server holds up."""
+    with open('/proc/self/mountinfo') as f:
+        return any(line.split()[4] == point for line in f)
+
+
+def boot_id():
+    with open('/proc/sys/kernel/random/boot_id') as f:
+        return f.read().strip()
+
+
+# --- the mount ---------------------------------------------------------------------------------
+
+def mount(p, v):
+    if mounted(p.mnt(v)):
+        raise Stop('%s is mounted already' % p.mnt(v))
+    done = subprocess.run(['timeout', '120', 'mount', '-t', 'nfs', '-o', OPTIONS % (PORTS[v], PORTS[v]), SERVER + ':/', p.mnt(v)],
+                          capture_output=True, text=True)
+    if done.returncode or not mounted(p.mnt(v)):
+        raise Stop('mount ended with %d: %s' % (done.returncode, done.stderr.strip()[-300:]))
+    works(p, v)
+
+
+def umount(p, v):
+    begun = time.monotonic()
+    done = subprocess.run(['timeout', '120', 'umount', p.mnt(v)], capture_output=True, text=True)
+    say('READ umount %.2f' % (time.monotonic() - begun))
+    if done.returncode or mounted(p.mnt(v)):
+        raise Stop('A MOUNT IS LEFT at %s: umount ended with %d: %s' % (p.mnt(v), done.returncode, done.stderr.strip()[-300:]))
+
+
+def in_child(what, limit):
+    """What a call says, made by a child: with a hard mount it may never return, and this one must."""
+    r, w = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        said = 'done'
+        try:
+            what()
+        except OSError as e:
+            said = name_of(e)
+        except BaseException as e:
+            said = repr(e)
+        os.write(w, said.encode())
+        os._exit(0)
+    os.close(w)
+    end = time.monotonic() + limit
+    while time.monotonic() < end:
+        if os.waitpid(pid, os.WNOHANG)[0]:
+            with os.fdopen(r, 'rb') as f:
+                return f.read(500).decode()
+        time.sleep(0.05)
+    os.close(r)
+    raise Stop('a call has not returned after %d s; process %d is left' % (limit, pid))
+
+
+def one_file(p, v):
+    path = p.mnt(v) + '/works'
+    data = hashlib.shake_128(p.run.encode()).digest(8192)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        os.write(fd, data)
+        os.fsync(fd)
+        if os.pread(fd, len(data) + 1, 0) != data:
+            raise ValueError('other bytes came back')
+    finally:
+        os.close(fd)
+    os.unlink(path)
+
+
+def works(p, v):
+    begun = time.monotonic()
+    said = in_child(lambda: one_file(p, v), CALL_S)
+    say('READ works %s %.2f' % (said, time.monotonic() - begun))
+    if said != 'done':
+        raise Stop('the mount does not work: ' + said)
+
+
+def io(p, v):
+    begun = time.monotonic()
+    said = in_child(lambda: os.close(os.open('%s/io-%d' % (p.mnt(v), time.time_ns()), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)), CALL_S)
+    say('READ io %s %.2f' % (said, time.monotonic() - begun))
+
+
+# --- the writers ----------------------------------------------------------------------------------
+
+def kind_of(name):
+    return KINDS[name.split('-')[1]]
+
+
+def record(p, name, v, i):
+    return hashlib.shake_128(('%s %s %s %d' % (p.run, name, v, i)).encode()).digest(kind_of(name)[0])
+
+
+class Writer:
+    """One background writer. It goes on after an error, so that the evidence shows how long there were some."""
+
+    def __init__(self, p, name, v):
+        self.p, self.name, self.v = p, name, v
+        self.size, self.sync, self.pause, self.around, self.most = kind_of(name)
+        self.log = open(p.file(name, v, 'log'), 'x', buffering=1)
+        self.stop = p.file(name, v, 'stop')
+        self.done, self.errors, self.exists = 0, 0, 0
+
+    def note(self, i, begun, said):
+        """A line for each record: its number, when its call began, how long it took, what came."""
+        took = time.time() - begun
+        self.log.write('%d %.3f %.3f %s\n' % (i, begun, took, said))
+        self.done += said == 'ok'
+        self.exists += said == 'mkdir-EEXIST'
+        self.errors += said not in ('ok', 'mkdir-EEXIST')
+
+    def data(self):
+        fd = os.open('%s/%s' % (self.p.mnt(self.v), self.name), os.O_WRONLY | os.O_CREAT, 0o600)
+        i = 0
+        while i < self.most and not os.path.exists(self.stop):
+            begun, said = time.time(), 'ok'
+            try:
+                if os.pwrite(fd, record(self.p, self.name, self.v, i), i % self.around * self.size) != self.size:
+                    said = 'short'
+                if self.sync:
+                    os.fsync(fd)
+            except OSError as e:
+                said = name_of(e)
+            self.note(i, begun, said)
+            i += 1
+            time.sleep(self.pause)
+        begun = time.time()
+        try:
+            os.close(fd)  # here a file that nobody synced becomes durable, or says that it is not
+        except OSError as e:
+            self.errors += 1
+            self.log.write('close %.3f %.3f %s\n' % (begun, time.time() - begun, name_of(e)))
+
+    def names(self):
+        os.mkdir('%s/%s' % (self.p.mnt(self.v), self.name))
+        i = 0
+        while i < self.most and not os.path.exists(self.stop):
+            path = '%s/%s/%06d' % (self.p.mnt(self.v), self.name, i)
+            begun, said = time.time(), 'ok'
+            try:
+                if i % 3 == 2:
+                    os.mkdir(path)
+                else:
+                    os.close(os.open(path, os.O_WRONLY | os.O_CREAT | (os.O_EXCL if i % 3 == 0 else 0), 0o600))
+            except OSError as e:
+                said = ('mkdir-' if i % 3 == 2 else '') + name_of(e)
+            self.note(i, begun, said)
+            i += 1
+            time.sleep(self.pause)
+
+    def run(self):
+        ended = 'no'
+        try:
+            self.data() if self.size else self.names()
+            ended = 'yes'
+        except BaseException as e:
+            ended = repr(e)[:200]
+        with open(self.p.file(self.name, self.v, 'part'), 'w') as f:
+            json.dump({'done': self.done, 'errors': self.errors, 'exists': self.exists, 'ended': ended}, f)
+        os.rename(self.p.file(self.name, self.v, 'part'), self.p.file(self.name, self.v, 'done'))
+
+
+def begin(p, name, v):
+    if not mounted(p.mnt(v)):
+        raise Stop('nothing is mounted at %s' % p.mnt(v))
+    w = Writer(p, name, v)
+    sys.stdout.flush()
+    pid = os.fork()
+    if pid == 0:
+        os.setsid()
+        null = os.open('/dev/null', os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(null, fd)
+        w.run()
+        os._exit(0)
+    end = time.monotonic() + 60
+    while time.monotonic() < end:
+        if len(noted(p, name, v)) >= 3:
+            say('READ writer', pid)
+            return
+        time.sleep(0.1)
+    raise Stop('%s writes nothing' % name)
+
+
+def noted(p, name, v):
+    """[(number, begun, took, said)] of a writer's log; a line that is cut short is none."""
+    with open(p.file(name, v, 'log')) as f:
+        lines = [line.split() for line in f.read().split('\n')[:-1]]
+    return [(int(x[0]), float(x[1]), float(x[2]), x[3]) for x in lines if x[0] != 'close']
+
+
+def finish(p, name, v):
+    seen = len(noted(p, name, v))
+    with open(p.file(name, v, 'stop'), 'x'):
+        pass
+    end = time.monotonic() + FINISH_S
+    while not os.path.exists(p.file(name, v, 'done')):
+        if time.monotonic() > end:
+            raise Stop('%s has not ended after %d s' % (name, FINISH_S))
+        time.sleep(0.1)
+    summary(p, name, v, seen)
+
+
+def summary(p, name, v, seen):
+    with open(p.file(name, v, 'done')) as f:
+        d = json.load(f)
+    all_ = noted(p, name, v)
+    for key in ('done', 'errors', 'exists', 'ended'):
+        say('READ %s %s' % (key, d[key]))
+    say('READ before_stop', seen)
+    say('READ first %.3f' % all_[0][1])
+    say('READ last %.3f' % all_[-1][1])
+    slow = sorted(all_, key=lambda x: -x[2])[:15]
+    for i, begun, took, said in sorted(slow):
+        say('SLOW %d %.3f %.3f %s' % (i, begun, took, said))
+    for said in sorted({x[3] for x in all_} - {'ok'}):
+        with_it = [x for x in all_ if x[3] == said]
+        say('ERROR %s %d from %.3f to %.3f' % (said, len(with_it), with_it[0][1], with_it[-1][1]))
+
+
+# --- what is there --------------------------------------------------------------------------------
+
+def read_direct(path):
+    """The file's bytes as the server has them, in pieces: O_DIRECT passes this client's cache."""
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECT)
+    try:
+        with contextlib.closing(mmap.mmap(-1, PIECE)) as buffer:
+            at = 0
+            while True:
+                n = os.preadv(fd, [buffer], at)
+                yield buffer[:n]
+                at += n
+                if n < PIECE:
+                    return
+    finally:
+        os.close(fd)
+
+
+def wanted(p, name, v):
+    """{place in the file: number of its last record}, of the records whose call succeeded."""
+    around, last = kind_of(name)[3], {}
+    for i, _, _, said in noted(p, name, v):
+        if said == 'ok':
+            last[i % around] = i
+        else:
+            last.pop(i % around, None)  # it may be there or not
+    return last
+
+
+def verify(p, name, v):
+    size = kind_of(name)[0]
+    if not size:
+        return verify_names(p, name, v)
+    last = wanted(p, name, v)
+    at, bad, rest = 0, 0, b''
+    seen = set()
+    for piece in read_direct('%s/%s' % (p.mnt(v), name)):
+        rest += piece
+        while len(rest) >= size:
+            if at in last:
+                seen.add(at)
+                bad += rest[:size] != record(p, name, v, last[at])
+            rest, at = rest[size:], at + 1
+    say('READ records', len(last))
+    say('READ bytes', len(last) * size)
+    say('READ wrong', bad)
+    say('READ missing', len(last) - len(seen))
+
+
+def verify_names(p, name, v):
+    there = os.listdir('%s/%s' % (p.mnt(v), name))
+    want = {'%06d' % i for i, _, _, said in noted(p, name, v) if said in ('ok', 'mkdir-EEXIST')}
+    say('READ records', len(want))
+    say('READ missing', len(want - set(there)))
+    say('READ twice', len(there) - len(set(there)))
+    say('READ wrong', len(set(there) - want))
+
+
+# --- M8 ---------------------------------------------------------------------------------------------
+
+def leave(p):
+    if any(mounted(p.mnt(v)) for v in 'b'):
+        raise Stop('volume b is mounted')
+    with open(p.dir + '/left', 'x') as f:
+        json.dump({'boot': boot_id(), 'asked': time.time() + 2}, f)
+        f.flush()
+        os.fsync(f.fileno())
+    # In two seconds, so that this answer still arrives. systemd does the rest: no force anywhere.
+    done = subprocess.run(['systemd-run', '--on-active=2', '--timer-property=AccuracySec=100ms', 'systemctl', 'reboot'], capture_output=True, text=True)
+    if done.returncode:
+        raise Stop('systemd-run ended with %d: %s' % (done.returncode, done.stderr.strip()[-300:]))
+
+
+def back(p):
+    with open(p.dir + '/left') as f:
+        left = json.load(f)
+    if boot_id() == left['boot']:
+        raise Stop('this is still the old boot')
+    with open('/proc/stat') as f:
+        began = int(re.search(r'^btime (\d+)$', f.read(), re.M)[1])
+    say('READ asked %.3f' % left['asked'])
+    say('READ next_boot', began)
+    done = subprocess.run(['journalctl', '-b', '-1', '-o', 'json', '--no-pager', '--since', '@%d' % (left['asked'] - 1)], capture_output=True, text=True)
+    for line in done.stdout.splitlines()[-4000:]:
+        with contextlib.suppress(ValueError, KeyError, TypeError):
+            j = json.loads(line)
+            if re.search(r'hfs-%s|nfs|[Uu]nmount|timed out|SIGKILL|Final|Journal stopped|Reboot' % re.escape(p.run), j['MESSAGE']):
+                say('JOURNAL %.3f %s: %s' % (int(j['__REALTIME_TIMESTAMP']) / 1e6, j.get('SYSLOG_IDENTIFIER', '-'), j['MESSAGE'][:200]))
+
+
+# --- the rest -------------------------------------------------------------------------------------
+
+def facts(p):
+    missing = [c for c in ('mount', 'umount', 'mount.nfs', 'timeout', 'tar', 'ip', 'journalctl', 'systemctl', 'systemd-run') if not shutil.which(c)]
+    disk = shutil.disk_usage(ROOT + '/var/tmp').free
+    with open('/proc/self/mountinfo') as f:
+        left = any(' %s:/' % SERVER in line for line in f)
+    route = subprocess.run(['ip', '-o', 'route', 'get', SERVER], capture_output=True, text=True).stdout
+    say('OK kernel', os.uname().release)
+    say('CLOCK %.3f' % time.time())
+    bad = 0
+    for wrong, what in ((missing, 'commands' + ''.join(' no-' + c for c in missing)), (os.path.lexists(p.dir), 'the run name is new'),
+                        (disk < 1 << 29, '512 MiB are free in /var/tmp'), (left, 'nothing is mounted from %s' % SERVER),
+                        ('src %s ' % CLIENT not in route or ' via ' in route, '%s is here and reaches %s directly' % (CLIENT, SERVER))):
+        say('BAD' if wrong else 'OK', what)
+        bad = 1 if wrong else bad
+    return bad
+
+
+def ready(p, sha):
+    h = hashlib.sha256()
+    with open(p.dir + '/hfs-lab', 'rb') as f:
+        for data in iter(lambda: f.read(1 << 20), b''):
+            h.update(data)
+    if h.hexdigest() != sha:
+        refuse('the uploaded binary differs')
+    for v in PORTS:
+        if not os.path.isfile('%s/lab-%s/guest/guest.json' % (p.dir, v)):
+            refuse("no client's files of volume " + v)
+    os.chmod(p.dir + '/hfs-lab', 0o500)
+
+
+def role(p, name, v):
+    if mounted(p.mnt(v)):
+        raise Stop('%s is mounted' % p.mnt(v))
+    env = dict(os.environ, HOMELABFS_LAB_ROLE=name, HOMELABFS_LAB_DIR='%s/lab-%s' % (p.dir, v))
+    done = subprocess.run([p.dir + '/hfs-lab', '-test.run=^TestGuestVMLab$', '-test.v', '-test.timeout=100s'],
+                          env=env, cwd=p.dir, capture_output=True, text=True)
+    said = [line for line in done.stdout.splitlines() if line.startswith('LAB ')]
+    for line in said:
+        say(line)
+    if done.returncode or len(said) != 1:
+        raise Stop('%s ended with %d: %s' % (name, done.returncode, (done.stdout + done.stderr).strip()[-600:]))
+
+
+def setup(p):
+    if os.path.lexists(p.dir):
+        refuse('%s exists: a run name is never used twice' % p.dir)
+    os.mkdir(p.dir)
+    for v in PORTS:
+        os.mkdir(p.mnt(v))
+        os.mkdir('%s/lab-%s' % (p.dir, v))
+    with open(p.dir + '/run', 'x') as f:
+        f.write(p.run + '\n')
+
+
+KIND, VOLUME, SHA = 'm[0-9a-z]{1,3}-(?:%s)' % '|'.join(KINDS), '|'.join(PORTS), '[0-9a-f]{64}'
+# action: (function, a pattern for each argument)
+ACTIONS = {
+    'setup': (setup,), 'ready': (ready, SHA), 'leave': (leave,), 'back': (back,),
+    'mount': (mount, VOLUME), 'umount': (umount, VOLUME), 'io': (io, VOLUME), 'works': (works, VOLUME),
+    'begin': (begin, KIND, VOLUME), 'finish': (finish, KIND, VOLUME), 'verify': (verify, KIND, VOLUME),
+    **{name: (lambda p, v, name=name: role(p, name, v), VOLUME) for name in ('stage', 'unstage', 'unstage-booted')},
+}
+
+
+def main(argv):
+    os.umask(0o077)
+    action, run, args = argv[0] if argv else '', argv[1] if len(argv) > 1 else '', argv[2:]
+    want = ACTIONS.get(action, (None,))[1:]
+    if not re.fullmatch(r'restart-pair-[0-9]{8}-r[0-9]{1,2}', run) or len(args) != len(want) or not all(map(re.fullmatch, want, args)):
+        refuse('action, run or arguments: %r' % argv)
+    if action not in ACTIONS and action != 'facts':
+        refuse('action: %r' % action)
+    p = Pair(run)
+    if action == 'facts':
+        return facts(p)
+    if action != 'setup':
+        p.ours()
+    try:
+        ACTIONS[action][0](p, *args)
+    except Exception as e:
+        say('RESULT STOP %s: %s' % (action, e if isinstance(e, (Stop, OSError)) else repr(e)))
+        return 1
+    say('RESULT OK %s' % ' '.join([action] + [a for a in args if len(a) < 20]))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

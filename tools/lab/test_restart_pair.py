@@ -1,0 +1,607 @@
+"""Offline tests of the steps M1 to M8 on a local pair of VMs (task mc5; docs/lab/Restart-pair.md).
+
+The driver, the plan, the judge and Rocky's writers are the real ones. What the two VMs answer is
+played here, in the form that the real scripts gave on 2026-12-26 in an emulated pair;
+testdata/restart-pair-m5.json is one step as it was recorded there. No process, clock or mount of
+this machine decides anything. Run with:
+
+    python3 -B -m unittest discover -s tools/lab -p 'test_restart_pair.py' -v
+"""
+from pathlib import Path
+from unittest import mock
+import argparse
+import contextlib
+import importlib.util
+import io
+import itertools
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import tempfile
+import threading
+import unittest
+
+import restart_pair_judge as verdict
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent.parent
+FREEBSD, ROCKY, DRIVE = HERE / 'restart-pair.sh', HERE / 'restart-pair-rocky.py', HERE / 'restart-pair-drive.py'
+RUN = 'restart-pair-20270105-r1'
+RESTARTED = {'verdict': 'restarted', 'reason': 'killed from outside'}
+
+
+def load(path):
+    spec = importlib.util.spec_from_file_location(path.stem.replace('-', '_'), path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+drive, rocky = load(DRIVE), load(ROCKY)
+
+
+class World:
+    """Both VMs: what they answer to each action, and the clock they share."""
+
+    def __init__(self, fault=None):
+        self.now, self.pid, self.kills, self.killed, self.fault, self.sent = 1000.0, 100, 0, None, fault or {}, []
+
+    def after(self, seconds):
+        self.now += seconds
+        return '%.3f' % self.now
+
+    def new_pid(self):
+        self.pid += 1
+        return self.pid
+
+    @staticmethod
+    def state(name, pid=0):
+        return 'STATE ' + json.dumps({'supervisor': name, **({'pid': pid} if pid else {})})
+
+    def left(self, daemons):
+        k = self.killed
+        return ['READ daemons %d' % daemons, 'KILLED ' + (json.dumps(k) if k else 'none'),
+                'READ spent %d' % bool(k and (k.get('spent') or k['verdict'] == 'restarted'))]
+
+    def freebsd(self, action, args):
+        if action == 'gap':
+            gone, listens = self.after(1), self.after(args[0] + 1)
+            return ['READ gone ' + gone, 'READ listens ' + listens, 'READ call ' + self.after(8), 'READ ready ' + listens]
+        if action == 'kill':
+            return self.kill()
+        if action == 'hold':
+            self.killed = dict(RESTARTED)
+            return ['READ killed ' + self.after(1), self.state('starting', self.new_pid())]
+        if action == 'release':
+            return ['READ settled ' + self.after(70), self.state('serving', self.pid), *self.left(1)]
+        if action == 'expire':
+            self.killed = {'verdict': 'refused', 'spent': True, 'reason': 'the restarted daemon did not serve within 2m0s of the kill'}
+            return ['READ settled ' + self.after(151), self.state('refusing'), *self.left(0)]
+        if action == 'fence':
+            self.killed = {'verdict': 'refused', 'spent': True, 'reason': 'SIGUSR1 ended the automatic restart; the daemon exited'}
+            return ['READ killed ' + self.after(1), self.state('starting', self.new_pid()), self.state('refusing'), *self.left(0)]
+        if action == 'look':
+            return self.left(0 if self.killed['verdict'] == 'refused' else 1)
+        if action == 'hup':
+            self.killed = None
+            return [self.state('serving', self.new_pid()), *self.left(1)]
+        return []
+
+    def kill(self):
+        out = ['READ old_pid %d' % self.pid, 'READ killed ' + self.after(10)]
+        if self.killed:
+            self.killed = {'verdict': 'refused', 'spent': True, 'reason': 'the one restart was made after the kill of x'}
+            return out + ['READ settled ' + self.after(1), self.state('refusing')]
+        self.killed = dict(RESTARTED)
+        new = self.new_pid()
+        return out + ['READ settled ' + self.after(3), 'READ pid %d' % new, self.state('starting', new), self.state('serving', new),
+                      'LOG {"msg":"%s"}' % verdict.RESTARTING]
+
+    def rocky(self, action, args):
+        if action == 'finish':
+            errors = ['ERROR EIO 5 from 1 to 2'] if args[0] == 'm7-pulse' else []
+            slow = ['SLOW %d 1000.000 %.3f ok' % (i, 5 + i) for i in range(15)]
+            return ['READ done 500', 'READ errors %d' % len(errors), 'READ exists 0', 'READ ended yes', 'READ before_stop 400',
+                    'READ first %.3f' % (self.now - 9000), 'READ last ' + self.after(10), *slow, *errors]
+        if action == 'verify':
+            return ['READ records 500', 'READ missing 0', 'READ wrong 0', 'READ twice 0']
+        if action == 'umount':
+            return ['READ umount 0.30']
+        if action == 'io':
+            return ['READ io EIO 0.20']
+        if action == 'back':
+            return ['READ asked ' + self.after(1), 'READ next_boot %d' % (self.now + 90)]
+        return []
+
+    def answer(self, who, command, _stdin, _limit=0):
+        """What Drive.send gives."""
+        words = shlex.split(command)
+        if words[0] == 'umask':
+            return 0, b''  # an upload
+        action, run, *args = words[words.index('--' if who == 'freebsd' else '-') + 1:]
+        assert run == RUN, command
+        label = action
+        if action == 'do':
+            label, action, *args = args
+        args = [int(a) if a.isdigit() else a for a in args]
+        self.sent.append((who, action))
+        if action == 'facts':
+            return 0, b'CLOCK %f\n' % drive.time.time()
+        if action in ('config', 'guest-files', 'log'):
+            return 0, b'PLAYED SECRET' if action == 'guest-files' else b'{}'
+        status, lines = self.fault.get(label, self.fault.get(action, lambda lines: (0, lines)))(self.part(who, action, args))
+        end = 'RESULT %s %s' % ('STOP' if status else 'OK', label)
+        return status, '\n'.join([*lines, end, '']).encode()
+
+    def part(self, who, action, args):
+        return (['READ boot 900'] + self.freebsd(action, args)) if who == 'freebsd' else self.rocky(action, args)
+
+
+class Run:
+    """One run of the driver over a played world, in this process."""
+
+    def __init__(self, test, steps=tuple(verdict.STEPS), fault=None):
+        self.t = Path(tempfile.mkdtemp(prefix='hfs-restart-pair-'))
+        test.addClassCleanup(shutil.rmtree, self.t, ignore_errors=True)
+        for name in drive.BINARIES:
+            (self.t / name).write_text('played ' + name)
+        self.evidence, self.world, self.slept = self.t / 'evidence', World(fault), []
+        self.argv = ['--run', RUN, '--bin', str(self.t), '--pool', 'tank', '--freebsd', 'x', '--rocky', 'x', '--evidence', str(self.evidence), '--steps', ','.join(steps)]
+
+    def go(self, *more, dirty='', built='vcs.revision=c0ffee\nvcs.modified=false\n'):
+        """The exit status; self.said is what was printed."""
+        out = io.StringIO()
+        clock = itertools.count(0, 60)
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(drive.Drive, 'send', lambda _, *a: self.world.answer(*a)))
+            stack.enter_context(mock.patch.object(drive, 'git', lambda *a: dirty if a[0] == 'status' else 'c0ffee'))
+            stack.enter_context(mock.patch.object(drive.subprocess, 'run', lambda *_, **__: argparse.Namespace(stdout=built)))
+            stack.enter_context(mock.patch.object(drive.time, 'sleep', self.slept.append))
+            stack.enter_context(mock.patch.object(drive.time, 'monotonic', lambda: next(clock)))
+            stack.enter_context(contextlib.redirect_stdout(out))
+            stack.enter_context(contextlib.redirect_stderr(out))
+            status = drive.main([*self.argv, *more])
+        self.said = out.getvalue()
+        return status
+
+
+class Passes(unittest.TestCase):
+    """One good run of all steps, and what the judge says when one thing in its evidence is another."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.run_ = Run(cls)
+        cls.status = cls.run_.go()
+
+    def test_the_run_passes(self):
+        self.assertEqual(self.status, 0, self.run_.said)
+        self.assertIn('RESULT PASS %s, a local pair, not f3' % RUN, self.run_.said)
+        found = verdict.judge(self.run_.evidence)
+        self.assertEqual({k: v for k, (v, _, _) in found.items()}, {s: 'INCONCLUSIVE' if s == 'm7' else 'PASS' for s in verdict.STEPS})
+        readme = (self.run_.evidence / 'README.md').read_text()
+        for text in ('Local pair, not f3', 'M7 needs a kubelet', 'stays off by', '| M4a | PASS |', 'c0ffee'):
+            self.assertIn(text, readme)
+
+    def test_the_order_and_the_pauses(self):
+        turns = [t for t in verdict.plan(verdict.STEPS) if t.who != 'driver']
+        sent = [s for s in self.run_.world.sent if s[1] not in ('facts', 'config', 'guest-files', 'log', 'setup', 'install', 'begin', 'ready', 'end')]
+        self.assertEqual(sent, [(t.who, t.action) for t in turns if t.action != 'begin'])
+        self.assertEqual(sum(self.run_.slept), sum(t.args[0] for t in verdict.plan(verdict.STEPS) if t.who == 'driver'))
+        self.assertEqual(turns[-1].label.split('-')[0], 'm8', 'the step that reboots Rocky is the last')
+        self.assertEqual(self.run_.world.sent.count(('freebsd', 'gap')), 12)
+
+    def test_no_key_in_the_evidence(self):
+        for path in self.run_.evidence.iterdir():
+            self.assertNotIn(b'PLAYED SECRET', path.read_bytes(), path)
+
+    def copy(self):
+        to = Path(tempfile.mkdtemp(prefix='hfs-restart-pair-copy-')) / 'e'
+        self.addCleanup(shutil.rmtree, to.parent)
+        shutil.copytree(self.run_.evidence, to)
+        return to
+
+    def test_a_missing_file_or_turn_is_a_fail(self):
+        to = self.copy()
+        for name in verdict.STEPS:
+            label = [t.label for t in verdict.plan([name]) if t.who != 'driver'][2]
+            with self.subTest(label=label):
+                path, turns = to / (label + '.txt'), to / 'turns.txt'
+                text, all_ = path.read_text(), turns.read_text()
+                path.unlink()
+                self.assertEqual(verdict.judge(to)[name][0], 'FAIL')
+                path.write_text('')
+                self.assertEqual(verdict.judge(to)[name][0], 'FAIL')
+                path.write_text(text)
+                turns.write_text(re.sub(r'(?m)^%s .*\n' % label, '', all_))
+                self.assertEqual(verdict.judge(to)[name][0], 'FAIL')
+                turns.write_text(re.sub(r'(?m)^(%s \w+) 0$' % label, r'\1 1', all_))
+                self.assertEqual(verdict.judge(to)[name][0], 'FAIL')
+                turns.write_text(all_)
+        for name in ('turns.txt', 'plan.txt'):
+            other = self.copy()
+            (other / name).unlink()
+            self.assertTrue(verdict.failed(verdict.judge(other)))
+
+    def test_each_rule_sees_its_fault(self):
+        to = self.copy()
+        for step, action, nth, pattern, new, wrong in MUTATIONS:
+            with self.subTest(step=step, action=action, wrong=wrong):
+                label = [t.label for t in verdict.plan([step]) if t.action == action][nth]
+                path = to / (label + '.txt')
+                text = path.read_text()
+                changed = re.sub(pattern, new, text, count=1, flags=re.M)
+                self.assertNotEqual(text, changed, 'the mutation changes nothing')
+                path.write_text(changed)
+                got = verdict.judge(to)
+                path.write_text(text)
+                self.assertEqual([s for s in got if got[s][0] == 'FAIL'], [step])
+                self.assertRegex(' '.join(got[step][1]), wrong)
+
+    def test_every_reading_is_needed(self):
+        to = self.copy()
+        for step in verdict.STEPS:
+            for t in verdict.plan([step]):
+                path = to / (t.label + '.txt')
+                if t.who == 'driver' or step == 'm4' and t.label > 'm4-008':
+                    continue
+                text = path.read_text()
+                for line in re.findall(r'^(?:READ|KILLED) .*\n', text, re.M):
+                    if line.split()[1] in OPTIONAL or t.action == 'fence' and ' killed ' in line:
+                        continue
+                    path.write_text(text.replace(line, ''))
+                    with self.subTest(label=t.label, line=line):
+                        self.assertEqual(verdict.judge(to)[step][0], 'FAIL')
+                path.write_text(text)
+
+
+# Readings for people: no rule asks for them. The step's boot is compared with that of the other parts.
+OPTIONAL = {'boot', 'ready', 'errors', 'exists', 'before_stop', 'twice'}
+
+# (step, action, which of them, what in it, what instead, what the judge says)
+MUTATIONS = (
+    ('m1', 'gap', 0, r'^READ call \S+', 'READ call 9999.0', 'first call came'),
+    ('m1', 'gap', 11, r'^READ call \S+', 'READ call', 'no reading call'),
+    ('m1', 'gap', 3, r'^READ gone \S+', 'READ gone 99999.0', 'somebody listened'),
+    ('m1', 'finish', 0, r'(?:^SLOW .*\n){4}', '', 'every gap'),
+    ('m1', 'verify', 0, r'missing 0', 'missing 1', 'are missing'),
+    ('m2', 'kill', 0, r'^STATE .*serving.*\n', '', 'does not serve again'),
+    ('m2', 'kill', 0, r'^(STATE .*starting.*\n)', r'\1\1', 'not one start'),
+    ('m2', 'kill', 0, r'^LOG .*\n', '', 'not one start'),
+    ('m2', 'kill', 0, r'^READ boot 900', 'READ boot 990', 'has booted'),
+    ('m2', 'look', 0, r'daemons 1', 'daemons 2', '2 daemons'),
+    ('m2', 'look', 0, r'spent 1', 'spent 0', 'alarm'),
+    ('m2', 'finish', 0, r'^READ ended yes', 'READ ended OSError', 'did not end'),
+    ('m2', 'finish', 1, r'^RESULT', 'ERROR EIO 1 from 1 to 2\nRESULT', 'got an error'),
+    ('m2', 'finish', 1, r'^READ last \S+', 'READ last 5', 'before and after the gap'),
+    ('m2', 'verify', 1, r'wrong 0', 'wrong 3', '3 are wrong'),
+    ('m2', 'hup', 0, r'^KILLED none', 'KILLED {"verdict":"restarted","reason":""}', 'killed.json is not'),
+    ('m2', 'hup', 0, r'spent 0', 'spent 1', 'alarm'),
+    ('m3', 'finish', 0, r'^RESULT', 'ERROR EEXIST 1 from 1 to 2\nRESULT', 'got an error'),
+    ('m3', 'verify', 0, r'twice 0', 'twice 1', '1 are there twice'),
+    ('m4', 'umount', 7, r'0\.30', '15.20', 'umount took'),
+    ('m4', 'kill', 19, r'^LOG .*\n', '', 'not one start'),
+    ('m4', 'hup', 20, r'spent 0', 'spent 1', 'alarm'),
+    ('m4a', 'fence', 0, r'SIGUSR1', 'x', 'SIGUSR1'),
+    ('m4a', 'fence', 0, r'^RESULT', 'STATE {"supervisor":"serving"}\nRESULT', 'before it served'),
+    ('m4a', 'io', 0, r'EIO', 'done', 'not EIO'),
+    ('m5', 'kill', 1, r'^RESULT', 'STATE {"supervisor":"starting"}\nRESULT', 'not answered with IO'),
+    ('m5', 'look', 1, r'daemons 0', 'daemons 1', '1 daemons'),
+    ('m5', 'look', 1, r'"refused"', '"restarted"', 'killed.json is not'),
+    ('m6', 'release', 1, r'^READ settled \S+', 'READ settled 1.0', 'no gap'),
+    ('m6', 'finish', 2, r'^READ last \S+', 'READ last 5', 'before and after the gap'),
+    ('m6', 'umount', 3, r'0\.30', '15.20', 'umount took'),
+    ('m7', 'finish', 0, r'^READ last \S+', 'READ last 5', 'before and after the gap'),
+    ('m1', 'finish', 0, r'^READ first \S+', 'READ first 99999', 'before and after the gap'),
+    ('m5', 'kill', 1, r'^READ old_pid \d+', 'READ old_pid 5', 'did not kill the restarted'),
+    ('m6', 'finish', 0, r'^RESULT', 'ERROR EIO 1 from 1 to 2\nRESULT', 'got an error'),
+    ('m7', 'expire', 0, r'^READ settled \S+', 'READ settled 99999.0', 'did not end with IO'),
+    ('m7', 'finish', 0, r'^ERROR EIO', 'ERROR ESTALE', 'not EIO'),
+    ('m7', 'finish', 0, r'^ERROR .*\n', '', 'not EIO'),
+    ('m8', 'back', 0, r'^READ next_boot \d+', 'READ next_boot 5', 'not booted'),
+    ('m8', 'verify', 0, r'missing 0', 'missing 2', 'are missing'),
+)
+
+
+def stops(lines):
+    return 1, lines
+
+
+class Ends(unittest.TestCase):
+    def test_the_first_failure_ends_the_run(self):
+        for label, steps in (('begin-freebsd', ('m2',)), ('m2-007-kill', ('m2', 'm5')), ('m2-012-umount', ('m2',))):
+            with self.subTest(label=label):
+                name = {'begin-freebsd': 'begin', 'm2-012-umount': 'umount'}.get(label, label)
+                r = Run(type(self), steps, {name: stops})
+                self.assertEqual(r.go(), 1, r.said)
+                self.assertEqual((r.evidence / 'turns.txt').read_text().splitlines()[-1].split()[::2], [label, '1'])
+                self.assertIn('Nothing was removed', r.said)
+                self.assertIn('RESULT STOP ' + RUN, r.said)
+                self.assertFalse((r.evidence / 'README.md').exists())
+                self.assertTrue((r.evidence / 'supervise-a.log').is_file(), 'the logs of a stopped run')
+                self.assertNotIn(('freebsd', 'end'), r.world.sent)
+
+    def test_a_bad_verdict_fails_the_run(self):
+        r = Run(type(self), ('m5',), {'io': lambda _: (0, ['READ io done 0.1'])})
+        self.assertEqual(r.go(), 1, r.said)
+        self.assertIn('RESULT FAIL', r.said)
+        self.assertFalse((r.evidence / 'README.md').exists())
+
+    def test_rocky_that_does_not_come_back_is_not_forced(self):
+        r = Run(type(self), ('m8',), {'back': stops})
+        self.assertEqual(r.go(), 1, r.said)
+        last = r.world.sent[[a for _, a in r.world.sent].index('leave') + 1:]
+        self.assertEqual({a for _, a in last}, {'back', 'log'}, 'after "leave" it only asks')
+        self.assertGreater(len(last), 20)
+
+    def test_refused_before_anything_is_changed(self):
+        for text, kw in (('not clean', {'dirty': ' M x'}), ('not a clean build', {'built': 'vcs.revision=other'})):
+            r = Run(type(self))
+            self.assertEqual((r.go(**kw), text in r.said, r.evidence.exists(), r.world.sent), (2, True, False, []), r.said)
+        r = Run(type(self))
+        r.evidence.mkdir()
+        self.assertEqual((r.go(), 'never used twice' in r.said, r.world.sent), (2, True, []), r.said)
+        r = Run(type(self), ('m2', 'm9'))
+        self.assertEqual((r.go(), r.world.sent), (2, []), r.said)
+        r = Run(type(self))
+        with mock.patch.object(World, 'answer', lambda *_: (1, b'BAD x\nCLOCK 5\n')):
+            self.assertEqual((r.go(), 'a fact is BAD' in r.said, r.evidence.exists()), (2, True, False), r.said)
+
+    def test_facts_only_look(self):
+        r = Run(type(self))
+        self.assertEqual((r.go('--facts'), r.world.sent, r.evidence.exists()), (0, [('freebsd', 'facts'), ('rocky', 'facts')], False), r.said)
+        real = World.answer
+        with mock.patch.object(World, 'answer', lambda w, who, *a: (0, b'CLOCK 5\n') if who == 'rocky' else real(w, who, *a)):
+            self.assertEqual((r.go('--facts'), 'BAD the clocks' in r.said), (1, True), r.said)
+
+
+class Recorded(unittest.TestCase):
+    """One step as the emulated pair gave it: the judge reads what the real scripts write."""
+
+    def test_m5(self):
+        files = json.loads((HERE / 'testdata/restart-pair-m5.json').read_text())
+        with tempfile.TemporaryDirectory(prefix='hfs-restart-pair-') as d:
+            for name, text in files.items():
+                (Path(d) / name).write_text(text)
+            found = verdict.judge(d)
+            self.assertEqual((found['m5'][0], list(found)), ('PASS', ['m5']), found)
+
+
+class Writers(unittest.TestCase):
+    """Rocky's writers on a folder of this machine."""
+
+    def setUp(self):
+        self.t = tempfile.mkdtemp(prefix='hfs-restart-pair-')
+        self.addCleanup(shutil.rmtree, self.t)
+        os.makedirs(self.t + '/var/tmp')
+        out = io.StringIO()
+        for patch in (mock.patch.object(rocky, 'ROOT', self.t), mock.patch.object(rocky, 'mounted', lambda _: True),
+                      mock.patch.object(rocky.os, 'O_DIRECT', 0), contextlib.redirect_stdout(out)):  # not every file system has O_DIRECT
+            patch.__enter__()
+            self.addCleanup(patch.__exit__, None, None, None)
+        self.out, self.p = out, rocky.Pair(RUN)
+        rocky.setup(self.p)
+
+    def said(self):
+        text = self.out.getvalue()
+        self.out.seek(0)
+        self.out.truncate()
+        return dict(re.findall(r'^READ (\S+) (\S+)', text, re.M)), text
+
+    def write(self, name, records):
+        """A writer that is stopped after so many records, by a clock that no machine can slow down."""
+        w, stop = rocky.Writer(self.p, name, 'a'), iter([False] * records)
+        w.pause = 0
+        with mock.patch.object(rocky.os.path, 'exists', lambda _: next(stop, True)):
+            w.run()
+        rocky.summary(self.p, name, 'a', records)
+        read, _ = self.said()
+        self.assertEqual((read['done'], read['errors'], read['ended']), (str(records), '0', 'yes'))
+        return self.p.mnt('a') + '/' + name
+
+    def verified(self, name):
+        rocky.verify(self.p, name, 'a')
+        return self.said()[0]
+
+    def test_bytes(self):
+        for name, records, kept in (('m2-sync', 20, 20), ('m2-plain', 300, 300), ('m6-flood', 520, 512)):
+            with self.subTest(name=name):
+                path = self.write(name, records)
+                read = self.verified(name)
+                self.assertEqual((read['records'], read['missing'], read['wrong']), (str(kept), '0', '0'))
+                with open(path, 'r+b') as f:
+                    f.seek(5000)
+                    f.write(b'?')
+                self.assertEqual(self.verified(name)['wrong'], '1')
+                os.truncate(path, os.path.getsize(path) - 1)
+                self.assertEqual(self.verified(name)['missing'], '1')
+
+    def test_a_record_that_failed_may_be_there_or_not(self):
+        self.write('m7-pulse', 5)
+        log = Path(self.p.file('m7-pulse', 'a', 'log'))
+        lines = log.read_text().splitlines(True)
+        log.write_text(''.join(lines[:3]) + lines[3].replace(' ok', ' EIO') + lines[4] + '5 1.0')  # and the last line is cut short
+        self.assertEqual((self.verified('m7-pulse')['records'], self.verified('m7-pulse')['missing']), ('4', '0'))
+        Path(self.p.file('m7-pulse', 'a', 'done')).write_text('{"done": 4, "errors": 1, "exists": 0, "ended": "yes"}')
+        rocky.summary(self.p, 'm7-pulse', 'a', 5)
+        self.assertIn('ERROR EIO 1 from', self.said()[1])
+
+    def test_names(self):
+        path = self.write('m3-names', 30)
+        self.assertEqual(self.verified('m3-names'), {'records': '30', 'missing': '0', 'twice': '0', 'wrong': '0'})
+        os.rmdir(path + '/000002')
+        os.mkdir(path + '/zzz')
+        read = self.verified('m3-names')
+        self.assertEqual((read['missing'], read['wrong']), ('1', '1'))
+
+    def test_a_directory_that_is_there_already_is_counted_apart(self):
+        real = os.mkdir
+
+        def mkdir(path, *a):
+            real(path, *a)
+            if path.endswith('/000002'):
+                raise FileExistsError(17, 'played')
+        with mock.patch.object(rocky.os, 'mkdir', mkdir):
+            w, stop = rocky.Writer(self.p, 'm3-names', 'a'), iter([False] * 6)
+            w.pause = 0
+            with mock.patch.object(rocky.os.path, 'exists', lambda _: next(stop, True)):
+                w.run()
+        self.assertEqual((w.done, w.exists, w.errors), (5, 1, 0))
+        self.assertEqual(self.verified('m3-names')['missing'], '0')
+
+    def test_a_call_that_hangs_ends_the_step(self):
+        self.assertEqual(rocky.in_child(lambda: None, 60), 'done')
+        self.assertEqual(rocky.in_child(lambda: os.stat(self.t + '/none'), 60), 'ENOENT')
+        r, w = os.pipe()
+        try:
+            with self.assertRaisesRegex(rocky.Stop, 'has not returned'):
+                rocky.in_child(lambda: (os.close(w), os.read(r, 1)), 0.2)
+        finally:
+            os.close(w)  # the child reads the end of the pipe, and ends
+            os.close(r)
+            os.wait()
+
+    def test_works_and_io(self):
+        rocky.works(self.p, 'a')
+        self.assertEqual(self.said()[0]['works'], 'done')
+        rocky.io(self.p, 'a')
+        self.assertEqual(self.said()[0]['io'], 'done')
+        os.rename(self.p.mnt('a'), self.p.mnt('a') + '-gone')
+        rocky.io(self.p, 'a')
+        self.assertEqual(self.said()[0]['io'], 'ENOENT')
+        with self.assertRaises(rocky.Stop):
+            rocky.works(self.p, 'a')
+
+    def test_arguments(self):
+        for argv in ([], ['works', RUN], ['works', RUN, 'c'], ['begin', RUN, 'm2-other', 'a'], ['begin', RUN, '../m2-sync', 'a'],
+                     ['works', 'old-pair-20270105-r1', 'a'], ['x', RUN], ['works', RUN + '0', 'a']):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit) as e, contextlib.redirect_stderr(io.StringIO()):
+                rocky.main(argv)
+            self.assertEqual(e.exception.code, 2)
+        self.assertEqual(rocky.main(['verify', RUN, 'm2-sync', 'a']), 1)
+        self.assertIn('RESULT STOP verify', self.said()[1])
+
+
+class FreeBSD(unittest.TestCase):
+    """The script of the FreeBSD side in this machine's sh; its commands are played."""
+
+    def setUp(self):
+        self.t = Path(tempfile.mkdtemp(prefix='hfs-restart-pair-'))
+        self.addCleanup(shutil.rmtree, self.t)
+        for d in ('bin', 'var/tmp', 'rescue'):
+            (self.t / d).mkdir(parents=True)
+        self.plays = {'uname': '[ "$1" = -s ] && echo FreeBSD || echo 15.1-RELEASE', 'id': 'echo 0', 'sysctl': 'echo generic', 'kldstat': 'exit 1',
+                      'ifconfig': 'printf "em1: flags\\n\\tinet 10.99.0.1 netmask 0xffffff00\\n"', 'sockstat': 'echo USER', 'jls': 'exit 1',
+                      'zfs': 'case $1 in get) echo 9000000000 ;; *) exit 1 ;; esac', 'zpool': 'echo wait', 'date': 'echo 1000.5',
+                      **{c: ':' for c in ('daemon', 'jail', 'jexec', 'mount', 'umount', 'pgrep', 'ps', 'sha256', 'tcpdump')}}
+
+    def script(self, *args, **plays):
+        # Files that are run are written by a child of their own: a fork of another thread cannot hold them open.
+        for name, text in {**self.plays, **plays}.items():
+            subprocess.run(['sh', '-c', 'printf "%s\\n" "#!/bin/sh" "$2" >"$1" && chmod 755 "$1"', 'sh', str(self.t / 'bin' / name), text], check=True)
+        subprocess.run(['cp', str(self.t / 'bin/zpool'), str(self.t / 'rescue/zpool')], check=True)
+        text = FREEBSD.read_text().replace('\nP=\n', '\nP=%s\n' % self.t, 1)
+        done = subprocess.run(['sh', '-s', '--', *args], input=text, env={'PATH': '%s/bin:/usr/bin:/bin' % self.t}, capture_output=True, text=True, check=False)
+        self.said = done.stdout + done.stderr
+        return done.returncode
+
+    def test_facts(self):
+        self.assertEqual(self.script('facts', RUN, 'tank'), 0, self.said)
+        for what, plays in (('failmode', {'zpool': 'echo continue'}), ('is not here', {'ifconfig': ':'}), ('is taken', {'sockstat': 'printf "USER\\nroot\\n"'}),
+                            ('jail hfsmc5pair exists', {'jls': '[ "$1" = -j ]'}), ('another jail', {'jls': '[ "$1" = -j ] && exit 1; echo 127.0.0.1,10.99.0.1'}),
+                            ('6 GiB', {'zfs': '[ $1 = get ] && echo 5'})):
+            with self.subTest(what=what):
+                self.assertEqual(self.script('facts', RUN, 'tank', **plays), 1, self.said)
+                self.assertRegex(self.said, 'BAD .*' + what)
+        self.assertEqual(list((self.t / 'var/tmp').iterdir()), [], 'facts makes nothing')
+
+    def test_refused(self):
+        for args, plays, why in ((('facts', RUN, 'tank'), {'sysctl': 'echo none'}, 'never runs on a lab host'), (('facts', RUN, 'tank'), {'kldstat': ':'}, 'bhyve'),
+                                 (('facts', RUN, 'tank'), {'id': 'echo 5'}, 'root'), (('facts', RUN, 'tank'), {'uname': 'echo Linux'}, 'FreeBSD VM'),
+                                 (('facts', RUN, 'tank;x'), {}, 'name of the pool'), (('facts', '../x', 'tank'), {}, 'action and run'), (('other', RUN), {}, 'action'),
+                                 (('begin', RUN), {}, "not this run's"), (('do', RUN, 'x', 'kill', 'a'), {}, "not this run's")):
+            with self.subTest(why=why, args=args):
+                self.assertEqual(self.script(*args, **plays), 2, self.said)
+                self.assertIn(why, self.said)
+
+    def made(self):
+        d = self.t / 'var/tmp' / ('hfs-' + RUN)
+        (d / 'evidence').mkdir(parents=True)
+        (d / 'run').write_text(RUN)
+        (d / 'dataset').write_text('tank/x')
+        return d
+
+    def test_parts_run_once_and_only_after_begin(self):
+        d = self.made()
+        self.assertEqual((self.script('do', RUN, 'x', 'kill', 'a'), 'begin did not end well' in self.said), (2, True), self.said)
+        (d / 'evidence/begin.txt').write_text('RESULT OK begin\n')
+        self.assertEqual(self.script('do', RUN, 'x', 'kill', 'a'), 1, self.said)
+        self.assertIn('RESULT STOP x: the supervisor is not there', self.said)
+        self.assertEqual((self.script('do', RUN, 'x', 'kill', 'a'), 'ran already' in self.said), (2, True), self.said)
+        for args in (('../x', 'kill', 'a'), ('y', 'kill', 'c'), ('y', 'rm', 'a'), ('y', 'gap', 'a'), ('y', 'kill', 'a', '5'), ('y', 'end', 'a')):
+            with self.subTest(args=args):
+                self.assertEqual(self.script('do', RUN, *args), 2, self.said)
+
+    def test_no_signal_to_a_process_that_is_not_ours(self):
+        d = self.made()
+        (d / 'evidence/begin.txt').write_text('RESULT OK begin\n')
+        (d / 'log').mkdir()
+        (d / 'supervise-a.pid').write_text('4100001\n')
+        sent = self.t / 'signals'
+        ours = '4100001 1 7 0 /bin/homelabfs nfs-supervise --config /lab-a/config.json --disposable-validation'
+        for i, (line, why) in enumerate(((ours.replace(' 7 ', ' 8 '), 'supervisor is not there'), (ours.replace(' 0 /', ' 5 /'), 'supervisor is not there'),
+                                         (ours.replace('lab-a', 'lab-b'), 'supervisor is not there'), (ours, 'daemon is not there'))):
+            (d / 'log/state-a.log').write_text('{"supervisor":"serving","x":1,"pid":4100002}\n')
+            self.plays.update(jls='echo 7', ps='case "$*" in *4100001) echo "%s" ;; *) echo 4100002 1 7 0 /bin/homelabfs nfs-serve --config /lab-a/config.json ;; esac' % line)
+            self.assertEqual(self.script('do', RUN, 'x%d' % i, 'kill', 'a', kill='echo "$@" >>%s' % sent), 1, self.said)
+            self.assertIn(why, self.said)
+        self.assertFalse(sent.exists())
+
+
+class Static(unittest.TestCase):
+    def test_the_plan_names_only_what_the_scripts_know(self):
+        sh = FREEBSD.read_text()
+        for t in verdict.plan(verdict.STEPS):
+            if t.who == 'freebsd':
+                self.assertRegex(sh, r'(?m)^\t%s\) ' % re.escape(t.action))
+                self.assertRegex(t.label, r'^[a-z][a-z0-9-]{0,30}$')
+            elif t.who == 'rocky':
+                want = rocky.ACTIONS[t.action][1:]
+                self.assertTrue(len(want) == len(t.args) and all(map(re.fullmatch, want, t.args)) if t.args != ('a',) or want else True, t)
+        labels = [t.label for t in verdict.plan(verdict.STEPS)]
+        self.assertEqual(len(labels), len(set(labels)))
+
+    def test_only_the_daemon_gets_sigkill(self):
+        kills = re.findall(r'^.*\bkill -(\S+) "?(\S+?)"?$', FREEBSD.read_text(), re.M)
+        self.assertEqual({who for sig, who in kills if sig in ('KILL', 'STOP', '9')}, {'$DAEMON'})
+        for word in ('umount -f', 'umount -l', '--force', 'poweroff', 'reboot -f'):
+            self.assertNotIn(word, ROCKY.read_text() + FREEBSD.read_text())
+
+    def test_the_sheet_has_the_steps_and_the_limits(self):
+        sheet = (REPO / 'docs/lab/Restart-pair.md').read_text()
+        for step in verdict.STEPS:
+            self.assertRegex(sheet, r'(?m)^\| %s \|' % step.replace('m', 'M', 1))
+        for number in (verdict.CALL_S, verdict.UMOUNT_S, verdict.HELD_S, verdict.ENDED_S, verdict.ROUNDS):
+            self.assertRegex(sheet, r'\b%d\b' % number)
+
+    def test_parse_and_lint(self):
+        subprocess.run(['sh', '-n', str(FREEBSD)], check=True)
+        if not shutil.which('shellcheck'):
+            self.skipTest('shellcheck is not installed: the lint of %s did not run' % FREEBSD.name)
+        subprocess.run(['shellcheck', '-s', 'sh', str(FREEBSD)], check=True)
+
+    def test_functions_are_short(self):
+        lines = FREEBSD.read_text().splitlines()
+        for i, line in enumerate(lines):
+            if re.match(r'^[a-z_]+\(\) \{', line) and not line.endswith('}'):
+                self.assertLess(lines.index('}', i) - i, 50, line)
+        for path in (DRIVE, ROCKY, HERE / 'restart_pair_judge.py', Path(__file__)):
+            starts = [i for i, line in enumerate(path.read_text().splitlines()) if re.match(r'\s*(def|class) |[A-Z]', line)]
+            for a, b in zip(starts, starts[1:]):
+                self.assertLess(b - a, 50, '%s line %d' % (path.name, a + 1))
+
+
+if __name__ == '__main__':
+    unittest.main()

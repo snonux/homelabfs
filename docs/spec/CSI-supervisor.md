@@ -109,6 +109,8 @@ daemon that ended, except when it stopped cleanly for a SIGHUP or an accepted st
   with `failmode=wait`, on FreeBSD, and also after a change of the configuration, of a certificate or key
   that it names (a renewal too), or of the program since the last start: only SIGHUP takes that over. The
   new daemon refuses by itself if it read anything else than what was checked.
+- **In a jail the answer is no as well**, unless the pool can be seen there: `/sbin/zpool` and `/dev/zfs` in the
+  jail, and `zfs jail` for the volume's dataset ([how](../lab/Restart-pair.md#a-jail-and-its-pool)).
 - **What programs in the guest can notice:** a call that ran before the kill, but whose answer was
   lost, is sent again. So `mkdir`, `ln`, `rm`, `rmdir` and `mv` can report an error ("exists", "no such
   file") **although they worked**, and a repeated `rm` or `mv` can hit a name that was made anew
