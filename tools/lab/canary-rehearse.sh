@@ -218,15 +218,19 @@ record() {
 	say "$2 $1 ($3 s)"
 }
 
-# step NAME: one block of the sheet; repeated for as long as its wait= says.
+# step NAME: one block of the sheet; repeated for as long as its wait= says, and
+# only after an answer that its again= names.
 step() {
-	local name=$1 t0=$SECONDS wait why
+	local name=$1 t0=$SECONDS wait why rc
 	wait=$(sheet wait "$name") && script_of "$name" "$(sheet block "$name")" || return 1
 	while :; do
 		once "$(sheet tty "$name")"
 		[ "$NOW" = 0 ] || return 0
-		why=$(sheet good "$name" "$RUN" "$RC" "$STEP_OUT") && break
-		! interrupted && [ $((SECONDS - t0)) -lt "$wait" ] || { failed "$name" "$t0" "$why"; return 1; }
+		rc=0
+		why=$(sheet good "$name" "$RUN" "$RC" "$STEP_OUT") || rc=$?
+		[ "$rc" != 0 ] || break
+		[ "$rc" = 1 ] && ! interrupted && [ $((SECONDS - t0)) -lt "$wait" ] || { failed "$name" "$t0" "$why"; return 1; }
+		[ -z "$(sheet again "$name")" ] || say "  $why: the sheet tries again ($STEP_OUT)"
 		sleep "$AGAIN_S"
 	done
 	record "$name" PASS $((SECONDS - t0))

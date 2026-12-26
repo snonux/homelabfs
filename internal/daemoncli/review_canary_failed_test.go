@@ -14,8 +14,7 @@ import (
 // seen on a real FreeBSD: after SIGUSR1 every volume call answers NFS3ERR_IO, and
 // nfs-status still says "serving":true, "domain_closed":false with no other word.
 // The canary's `watch`, `look` and watcher ask nothing else: PASS, GOOD, and a
-// heartbeat every 10 s for a volume that is dead for good. An expected failure:
-// skipped while the finding is open, and a plain pass once the status tells it.
+// heartbeat every 10 s for a volume that is dead for good. Cured: serving is false then.
 func TestReviewCanaryFailedVolumeServes(t *testing.T) {
 	withTestLoopback(t)
 	sigs := withNFSSignals(t)
@@ -37,8 +36,8 @@ func TestReviewCanaryFailedVolumeServes(t *testing.T) {
 	if err != nil || reply.NFS == nil {
 		t.Fatalf("nfs-status: %v %+v", err, reply)
 	}
-	if reply.NFS.Serving && !reply.NFS.DomainClosed {
+	if reply.NFS.Serving {
 		text, _ := json.Marshal(reply.NFS)
-		t.Skipf("expected failure, V2 is open: the volume has failed for good, and nfs-status says %s", text)
+		t.Fatalf("the volume has failed for good, and nfs-status says %s", text)
 	}
 }

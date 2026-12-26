@@ -292,6 +292,19 @@ class Log(Rig):
 
 
 class Watch(Rig):
+    def test_a_volume_that_failed_while_the_watcher_came_is_no_pass(self):
+        """Review of 3m5, V2: the dead-man fired after a slow start, a second before `watch` said PASS. The daemon is asked again at the end."""
+        self.prepared()
+        ssh = (self.t / 'bin/ssh').read_text()
+        old = "        print('PASS watcher 419950 of %s runs' % run)\n"
+        self.assertEqual(ssh.count(old), 1)
+        (self.t / 'bin/ssh').write_text(ssh.replace(old, "        open(vol + '/failed', 'w').close()\n" + old))
+        p = self.act('watch', '--apply')
+        self.assertEqual((p.returncode, p.last[:17]), (1, 'RESULT STOP watch'), p.stdout + p.stderr)
+        self.assertIn('the daemon does not serve', ''.join(f.read_text() for f in (self.e / 'watch').glob('*watcher*.txt')))
+        self.assertFalse(self.serving()[0])
+        self.assertEqual(self.act('cleanup', '--apply').last[:19], 'RESULT KEPT cleanup')
+
     def test_watch_starts_the_daemon_and_at_once_its_watcher(self):
         p = self.watched()
         self.assertEqual(p.changing, list(WATCH))

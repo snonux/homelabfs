@@ -205,7 +205,8 @@ first (observer decisions under Paul's standing rule):
   workspace behind, unless `remove_old_workspaces` [is on](spec/Durability/06-old-workspaces.md)
   ([el5](spec/Durability/05-full-dataset.md)).
 - Status is the read-only admin operation `nfs` (`homelabfs nfs-status`);
-  `status` itself is unchanged.
+  `status` itself is unchanged. `serving` is false too once the volume has failed for good
+  (`SIGUSR1`, or a blocked service): then every volume call gets an error.
 
 ## Half a frame at the end of the journal
 

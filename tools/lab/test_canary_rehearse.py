@@ -198,6 +198,32 @@ class Whole(Rig):
         self.nothing_left()
 
 
+class Again(Rig):
+    def test_a_stopped_load_is_tried_again_as_the_sheet_says(self):
+        """R1 of the review of 3m5: the day ended at the first `RESULT STOP load`. A refusal still ends the step at once."""
+        self.env['REHEARSE_AGAIN_S'] = '1'
+        (self.t / 'kill').write_text('load-mark 1 fail')
+        p = self.rehearse('--kill', 'load-start', code=4)
+        self.assertEqual(p.stdout.count('the sheet tries again'), 1, p.stdout)
+        self.assertRegex(p.stdout, r"RESULT STOP load .*: the sheet tries again")
+        self.assertNotIn(('load', 'FAIL'), self.rows())
+        self.nothing_left()
+
+    def test_what_is_tried_again(self):
+        sheet, out = REPO / 'docs/lab/Canary-run.md', self.t / 'out'
+        for name, rc, last, want in (('load', 1, 'RESULT STOP load (above): the watcher goes on.', 1), ('load', 4, 'RESULT NOT KNOWN load at load-mark: x', 1),
+                                     ('load', 2, 'canary-window.sh: this canary cannot pass any more', 3), ('load', 1, '', 3), ('F1-dry', 1, 'RESULT STOP fail F1', 1),
+                                     ('load', 0, 'RESULT PASS load R', 0)):
+            with self.subTest(name=name, last=last):
+                out.write_text('x\n%s\n' % last)
+                p = subprocess.run(['python3', '-B', str(REPO / 'tools/lab/canary_sheet.py'), 'good', str(sheet), name, 'R', str(rc), str(out)], capture_output=True, text=True)
+                self.assertEqual(p.returncode, want, p.stdout + p.stderr)
+        bad = self.t / 'sheet.md'
+        bad.write_text('```bash step=a on=both rc=0 again="x"\ntrue\n```\n')
+        with self.assertRaises(canary_sheet.Bad):
+            canary_sheet.steps(bad)
+
+
 class Laptop(Rig):
     """24 hours on the laptop pair, and a laptop that did not run through."""
 
@@ -409,10 +435,16 @@ class Refusals(Rig):
                 ('lab@127.0.0.1', 'lab@127.0.0.1 ssh other', 'nothing behind it'), ('lab@127.0.0.1', '-o LocalCommand=x lab@127.0.0.1', 'would run a command'),
                 ('lab@127.0.0.1', '-W a:1 lab@127.0.0.1', 'the option -W'), ('ssh -p 2201 lab@127.0.0.1', 'ssh -p 2201', 'the host must be its last word'),
                 ('ROCKY_STOP=true', 'ROCKY_STOP=sudo systemctl poweroff', 'switch this machine off'), ('ROCKY_STOP=true', "ROCKY_STOP=sh -c 'shutdown -h now'", 'switch this machine off'),
+                *(('ROCKY_STOP=true', 'ROCKY_STOP=' + c, 'switch this machine off') for c in (
+                    'timeout 9 poweroff', 'nohup shutdown now', 'env A=1 poweroff', 'setsid -w halt', 'nice /sbin/reboot', 'virsh list; poweroff', 'timeout 9 sh -c "halt"',
+                    'busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager PowerOff b false')),
                 ('ROCKY_STATE=echo running', 'ROCKY_STATE=virsh -c qemu+tls://198.51.100.7/system domstate x', 'on another host')):
             with self.subTest(new=new):
                 self.file.write_text(good.replace(old, new))
                 self.refused(why)
+        for c in ('virsh -c qemu:///system shutdown rocky', 'timeout 20 virsh shutdown rocky', "virsh -c 'qemu:///system' shutdown rocky", 'sh /home/x/rocky-off', 'sh -c "echo system_powerdown | socat - UNIX:/x/shutdown.sock"'):
+            self.file.write_text(good.replace('ROCKY_STOP=true', 'ROCKY_STOP=' + c))
+            self.rehearse('--dry-run', code=3)
         self.file.write_text(good.replace('echo running', 'echo rocky is running'))  # a VM of this machine may have that name
         self.rehearse('--dry-run', code=3)
 

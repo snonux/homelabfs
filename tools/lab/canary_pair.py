@@ -186,6 +186,7 @@ class Watch:
             self.line('notes', '%s: %s' % (time.strftime('%H:%M:%SZ', time.gmtime()), text))
 
     def look_at(self, name):
+        """True if the VM's clock was read in time, or the driver has it down."""
         now = read_guest(self.hosts, name)
         slow = bool(now) and now['up'][1] - now['up'][0] - 1 > cr.SLOW_S
         row = dict(now or {'unread': True, 'at': time.time(), 'boot': clocks()['boot']}, vm=name)
@@ -200,7 +201,7 @@ class Watch:
         if slow:
             self.note_once('slow ' + name, 'a look at the VM %s took over %g s and says nothing of its clock' % (name, cr.SLOW_S))
         if slow or not now:
-            return
+            return bool(row.get('down'))
         why, restart = guest_moved(name, self.last[name], now, name == 'rocky' and self.planned()) if name in self.last else ('', False)
         if why:
             self.interrupted(why, self.last[name])
@@ -208,13 +209,25 @@ class Watch:
         self.last[name] = now
         if abs(apart([0, 0], now['real'])) > MOVED:
             self.note_once('drift ' + name, 'the clock of the VM %s is more than %d s off: the evaluator allows %d' % (name, MOVED, MOVED))
+        return True
 
     def guests(self):
         while not self.done():
             for name in READS:
                 self.look_at(name)
             self.pause(GUESTS_S)
+        self.last_looks()
         self.line('guests.jsonl', {'end': True, 'boot': clocks()['boot']})
+
+    def last_looks(self):
+        """The run is over: each VM once more, until one look came in time or a minute is over. A
+        pause in the look before could not be seen in it, and no other comes (review of 3m5, P3)."""
+        for name in READS:
+            t0 = time.monotonic()
+            for _ in range(5):
+                if self.look_at(name) or time.monotonic() - t0 > 60:
+                    break
+                time.sleep(2)
 
     def done(self):
         return (self.d / 'stop').exists()
@@ -250,7 +263,7 @@ class Watch:
             if plugged and not on:
                 self.line('notes', '%s: the laptop runs on its battery' % time.strftime('%H:%M:%SZ', time.gmtime()))
             plugged = on
-        t.join(90)  # two looks of 30 s at most
+        t.join(270)  # a look of 30 s at most is on its way, then last_looks
         self.line('host.jsonl', {'end': True})
         return 0
 
@@ -282,11 +295,14 @@ def unread():
     if not rows or not rows[-1].get('end'):
         return "the VMs' clocks were not read to the end"
     for name in READS:
-        answered, longest = silence([r for r in rows if r.get('vm') == name], host[0]['boot'], rows[-1]['boot'])
+        looks = [r for r in rows if r.get('vm') == name]
+        answered, longest = silence(looks, host[0]['boot'], rows[-1]['boot'])
         if not answered:
             return 'the clock of the VM %s was never read in time' % name
         if longest > UNREAD_S:
             return 'the clock of the VM %s was not read for %d minutes' % (name, longest // 60)
+        if (looks[-1].get('unread') or looks[-1].get('slow')) and not looks[-1].get('down'):
+            return 'the clock of the VM %s was not read in time at the end' % name
     return ''
 
 

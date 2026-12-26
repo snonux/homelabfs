@@ -43,8 +43,9 @@ LAB = re.compile(r'(?:^|[@/\s=:,])(?:f[0-3]|rocky|r[0-3]|hfs-test[0-2])(?:\.lan|
 LAB_POWER = re.compile(r'(?:^|[@/\s=:,])f[0-3](?:\.\S*)?(?=$|[\s:/,])|\.lan\b|\bssh\b', re.I)  # the VM itself may be named rocky
 FORCED = re.compile(r'\b(destroy|kill|pkill|killall|reset|poweroff\s+-f|quit|system_reset)\b|(?:^|\s)-9\b')
 REMOTE = re.compile(r'://[^/\s]|\+(?:tcp|tls|ssh|libssh2?)\b')  # a hypervisor on another host
-MACHINE = re.compile(r'(?:^|[;&|(\'"]|\b(?:sudo|doas|exec|env)\s)\s*(?:/\S*/)?(?:shutdown|poweroff|halt|reboot|init|telinit)(?=$|[\s;&|)\'"])'
-                     r'|\b(?:systemctl|loginctl)\b[^;&|]*\b(?:poweroff|halt|reboot|soft-reboot|kexec|suspend|hibernate|hybrid-sleep|sleep|exit|rescue|emergency|isolate|default)\b')
+MACHINE = re.compile(r'\b(?:login1|systemd1)\b|\bPowerOff\b|\b(?:systemctl|loginctl)\b[^;&|]*\b(?:poweroff|halt|reboot|soft-reboot|kexec|suspend|hibernate|hybrid-sleep|sleep|exit|rescue|emergency|isolate|default)\b')
+POWER_WORDS = {'shutdown', 'poweroff', 'halt', 'reboot', 'init', 'telinit'}  # this machine's own, but behind one of
+MANAGERS = {'virsh', 'qm', 'xl', 'vm', 'prlctl', 'VBoxManage', 'vboxmanage'}  # these, which speak of a VM
 RUNS = re.compile(r'\s*(?:LocalCommand|PermitLocalCommand|RemoteCommand|KnownHostsCommand|ProxyCommand|ProxyJump|Include)\b', re.I)
 SLOW_S = float(os.environ.get('PAIR_SLOW_S', 2))  # a call to a VM that takes longer says nothing of its clock
 OPTIONS = ['-o', 'BatchMode=yes', '-o', 'PermitLocalCommand=no', '-o', 'RemoteCommand=none', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3',
@@ -181,12 +182,21 @@ def one_host(key, words):
         raise Refused('%s: the host must be its last word, and nothing behind it' % key)
 
 
+def own_power(value):
+    """Does VALUE have a power word of this machine, whatever stands before it (timeout 9, nohup, env A=1)?"""
+    for part in re.split(r'[;&|()`\n]', re.sub(r'[\'"]', ' ', value)):
+        words = [w.rsplit('/', 1)[-1] for w in part.split()]
+        if any(w in POWER_WORDS and not MANAGERS & set(words[:i]) for i, w in enumerate(words)):
+            return True
+    return False
+
+
 def power_command(key, value):
     if FORCED.search(value):
         raise Refused('%s would end the VM by force' % key)
     if REMOTE.search(value):
         raise Refused('%s asks a hypervisor on another host' % key)
-    if MACHINE.search(value):
+    if MACHINE.search(value) or own_power(value):
         raise Refused('%s would switch this machine off, not a VM' % key)
 
 

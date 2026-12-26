@@ -340,7 +340,9 @@ func nfsFrontConfig(local *localService, n *nfsSettings, auth *nfsfront.Authorit
 		UnpinnedReads: n.unpinnedReads}
 }
 
-// nfsObservation is the read-only "nfs" admin observation.
+// nfsObservation is the read-only "nfs" admin observation. A volume that refuses for good
+// (SIGUSR1, or a failure that blocked its service) does not serve, though its authority
+// stands: every volume call gets an error, and who asks here must see that.
 func nfsObservation(n *nfsSettings, s *nfsfront.Server, a *nfsfront.Authority, l *localService) func(context.Context) (admin.NFS, error) {
 	return func(ctx context.Context) (admin.NFS, error) {
 		if err := ctx.Err(); err != nil {
@@ -348,13 +350,14 @@ func nfsObservation(n *nfsSettings, s *nfsfront.Server, a *nfsfront.Authority, l
 		}
 		st := s.Stats()
 		epoch, serving := a.Serving()
+		_, final := l.service.FinalRefusal()
 		var reserve *uint64
 		if n, known := l.service.DiskReserve(); known {
 			reserve = &n
 		}
 		removed, kept := l.old.counts()
 		return admin.NFS{Enabled: true, Listen: n.listen.String(), Client: n.client.String(), MaxConnections: n.maxConnections, LogicalBytes: n.budget.LogicalBytes,
-			Epoch: epoch, Serving: serving, DomainClosed: a.Quiesced(), Open: st.Open, Accepted: st.Accepted, Refused: st.Refused, Limited: st.Limited,
+			Epoch: epoch, Serving: serving && !final, DomainClosed: a.Quiesced(), Open: st.Open, Accepted: st.Accepted, Refused: st.Refused, Limited: st.Limited,
 			Calls: st.Calls, Jukebox: st.Jukebox, Dropped: st.Dropped, Leaked: s.LeakedReferences(),
 			RootFileID: s.RootFileID(), BinarySHA256: n.binary.SHA256(), Usage: l.self.usage(), ReserveBytes: reserve, OldWorkspacesRemoved: removed, OldWorkspacesKept: kept, Host: l.self.host()}, nil
 	}

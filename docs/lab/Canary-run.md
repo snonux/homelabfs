@@ -293,7 +293,7 @@ the evidence has a hole and the driver refuses.
 ```bash step=load-dry on=both rc=3 last="RESULT DRY RUN load: nothing was changed"
 bash tools/lab/canary-window.sh load --run "$RUN"
 ```
-```bash step=load on=both rc=0 last="RESULT PASS load RUN"
+```bash step=load on=both rc=0 last="RESULT PASS load RUN" wait=780 again="^RESULT (STOP|NOT KNOWN) load"
 bash tools/lab/canary-window.sh load --run "$RUN" --apply
 ```
 1 to 4 minutes. **From now on Rocky must not be restarted or stopped**, but by F3.

@@ -104,7 +104,7 @@ daemon_up() {
 	echo "DAEMON ok"
 }
 
-# serves_now: the daemon that was just started serves the plan's program; its
+# serves_now: the daemon serves the plan's program; its
 # NFSSTATUS line is SERVES. 4: its status was not read.
 SERVES=''
 serves_now() {
@@ -139,6 +139,9 @@ watcher_up() {
 	[[ $(tail -n 1 "$STEPS/watcher-start.txt") =~ ^PASS\ watcher\ [0-9]+\ of\ $RUN\ runs$ ]] || return 90
 	rd watcher-status '^LAST ' watcher status || { echo "$RD_WHY"; return 1; }
 	grep -qx 'GUARD the watcher' "$RD" || { echo "the watcher does not say that it guards with the dead-man behind it ($RD)"; return 1; }
+	# The daemon once more: a dead-man that fired after a slow start has failed
+	# the volume for good meanwhile (review of 3m5, V2).
+	serves_now || return 1
 	echo "WATCHER ok"
 }
 

@@ -12,7 +12,7 @@ const nfsOperation = "nfs"
 // not authority: no field opens a gate. DomainClosed is
 // nfsfront.Authority.Quiesced, the front end's cache domain only; a
 // guest's page cache lies outside it (docs/NFS-guest-path.md, Cache
-// domain rule).
+// domain rule). Serving is false once the volume has failed for good.
 type NFS struct {
 	Enabled        bool   `json:"enabled"`
 	Listen         string `json:"listen"`
