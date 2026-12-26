@@ -64,7 +64,7 @@ KINDS = {
 }
 INSIDE = {'sync': 2, 'excl': 2, 'mkdir': 2, 'rm': 3, 'mv': 3}  # K2: so many writers of each kind at every kill
 SIZE = 512    # K2: a record of "sync"
-STOCK = 6     # K2: so many files a writer of rm finds, made after the kill before: else it mostly waits in its own CREATE
+STOCK = 4     # K2: so many files a writer of rm finds, made after the kill before: else it mostly waits in its own CREATE
 OPS = 400     # K2: a writer that sees no kill ends after so many: each start reads all that was ever done
 FINISH_S, CALL_S = 300, 120
 AFTER = 3  # so many calls a writer begins after it was asked to stop

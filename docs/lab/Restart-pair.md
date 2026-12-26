@@ -119,7 +119,7 @@ no rule, and "unknown" is no fault. Read it before a broken limit (`umount`, 60 
 
 [The review of r2](../reviews/20261226-mc5-pair-evidence.md) (finding 1) asks for it before the key may be set, task `8m5`. The first whole run on the pair, `r3` of 2026-12-26, was a FAIL of `O_EXCL` (below). 40 kills. At each one
 12 writers run without a pause, each in a folder of its own: 2 with `fsync` after each record, 2 with `O_EXCL`, 2 with `mkdir`, 3 that `rm` files, 3 with `mv`.
-The files for `rm` are made after the kill before, 6 for each writer; then it makes one for each `rm`. In `r3` it made each one itself, and mostly waited for that. **So each kill is a kill under all five kinds**, which is why 40 are enough and the run is short.
+The files for `rm` are made after the kill before, 4 for each writer; then it makes one for each `rm`. In `r3` it made each one itself, and mostly waited for that. **So each kill is a kill under all five kinds**, which is why 40 are enough and the run is short.
 
 | Turn | |
 |---|---|
