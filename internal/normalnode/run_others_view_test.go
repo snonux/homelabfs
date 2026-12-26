@@ -1,11 +1,15 @@
 package normalnode
 
 import (
+	"errors"
+	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -222,4 +226,110 @@ func sameImage(t *testing.T, got, old storage.Image, receipts int) {
 		}
 	}
 	t.Fatal("the successor's image is not what the old A showed")
+}
+
+// B1 of part 10: the successor's base is not below the highest serial that any frame of a
+// predecessor speaks of, also where the last slot is a grant to another origin. The
+// recovered generation is not above the base.
+func TestTheSuccessorsBaseIsNotBelowAGrantToAnotherOrigin(t *testing.T) {
+	w := newPowerWorld(t, 583, vfs.Lose)
+	if !w.begin() || !w.work(1) {
+		t.Fatal("dark")
+	}
+	if _, effect := w.toldC(w.asksOfC("three")); !effect {
+		t.Fatal("C's client was not answered")
+	}
+	w.cut(true)
+	in := w.othersInput(true)
+	highest := uint64(0)
+	for _, j := range in.Journals {
+		for _, raw := range j.Frames {
+			r, err := record.DecodeNormal(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if g, ok := r.Payload.(record.NormalGrant); ok {
+				highest = max(highest, g.Slot.Serial)
+			}
+		}
+	}
+	start, err := w.recoverOthers()
+	if err != nil {
+		t.Fatalf("the successor: %v", err)
+	}
+	others := start.history.OthersWrites()
+	if len(others) != 1 || others[0].Serial != highest {
+		t.Fatalf("C's write is %+v, and the highest grant has serial %d", others, highest)
+	}
+	if start.base < highest || start.history.Generation() > start.base {
+		t.Fatalf("the base is %d, the highest serial %d, the recovered generation %d", start.base, highest, start.history.Generation())
+	}
+}
+
+// T1 of the review of slice 5b1: the check of the cut against a kept place is needed where
+// A has no certificate. A's power is cut at each sync while a session and a transaction
+// run; what was not synced is lost. At a cut whose last chosen slot has no certificate of A
+// in A's journal (it was never synced), a place one serial before that slot, as an earlier
+// recovery over older disks would have kept it, must refuse the recovery: by the name of
+// the cut, with the way on (R1). Without the check it would go on from another history.
+func TestAChosenSlotBehindAPlaceWithoutACertificateIsRefused(t *testing.T) {
+	found := 0
+	for at := 1; ; at++ {
+		w := newPowerWorld(t, 584, vfs.Lose)
+		if !w.begin() {
+			t.Fatal("dark")
+		}
+		p := w.power[roleA]
+		p.mu.Lock()
+		p.at = p.syncs + at
+		p.mu.Unlock()
+		w.work(1)
+		cut := w.dark()
+		w.net.lose.set(nil)
+		w.cut(true)
+		in := w.othersInput(true)
+		if whole, err := origintxn.Recover(in); err == nil {
+			found += refusedBehindAPlace(t, at, in, whole.Volatile())
+		}
+		if !cut {
+			break
+		}
+	}
+	if found == 0 {
+		t.Fatal("no cut left a chosen slot without a certificate of A at the end")
+	}
+	t.Logf("%d cuts end in a chosen slot without a certificate of A; each is refused by the cut", found)
+}
+
+// refusedBehindAPlace reports 1 if the last slot of the cut that kept has no certificate of
+// A in in, having asked that a place one serial before it refuses the recovery by the cut.
+func refusedBehindAPlace(t *testing.T, at int, in origintxn.RecoverInput, kept []origintxn.Equivalent) int {
+	t.Helper()
+	i := slices.IndexFunc(kept, func(e origintxn.Equivalent) bool { return e.EndsAt != nil })
+	if i < 0 || *kept[i].EndsAt == 0 {
+		return 0
+	}
+	last := *kept[i].EndsAt
+	for _, j := range in.Journals {
+		for _, raw := range j.Frames {
+			r, err := record.DecodeNormal(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s, ok := r.Payload.(record.SlotSelection); ok && s.Slot.Serial == last {
+				return 0
+			}
+		}
+	}
+	before := last - 1
+	place := kept[i]
+	place.EndsAt = &before
+	later := in
+	later.Equivalents = append(slices.Clone(in.Equivalents), place)
+	_, err := origintxn.Recover(later)
+	want := fmt.Sprintf("the journals have chosen slots up to serial %d, behind the place where an earlier recovery ended this authority (serial %d): its successor began without them. The way on is the evidence of that recovery: hand in the disks as they were then", last, before)
+	if !errors.Is(err, origintxn.ErrContradiction) || !strings.Contains(err.Error(), want) {
+		t.Fatalf("cut %d: a place at serial %d before a chosen slot without a certificate: %v", at, before, err)
+	}
+	return 1
 }

@@ -55,6 +55,10 @@ func (h *TransactionHistory) Generation() uint64 { return h.recovered.Generation
 // origintxn.Recovered.OwnWrites: the images have each COMMIT of them.
 func (h *TransactionHistory) OwnWrites() []origintxn.OwnWrite { return h.recovered.OwnWrites() }
 
+// OthersWrites lists the chosen ordinary writes of the other origins that the history has,
+// see origintxn.Recovered.OthersWrites: the images have each COMMIT of them.
+func (h *TransactionHistory) OthersWrites() []origintxn.OwnWrite { return h.recovered.OthersWrites() }
+
 // Unledgered lists the authorities of which nobody had the sequencer's ledger, see
 // origintxn.Recovered.Unledgered: the operator must hear of each.
 func (h *TransactionHistory) Unledgered() []record.Hash { return h.recovered.Unledgered() }
