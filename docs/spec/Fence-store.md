@@ -222,7 +222,8 @@ records. It reads text: a command put together at run time can escape it.
 | `guest-vm-host.sh`: `start-lab` (hfs-test1) | through the switch |
 | `launch.go` (`hfs-fence launch`) | the guard itself |
 | `vms.sh`: `start-rocky` | starts Rocky by its literal name, no fence target |
-| `fence-host.sh`, `power-cut-host.sh`; dry-run texts of the two scripts above | only text or help |
+| `fence-host.sh`, `power-cut-host.sh`; dry-run texts of the two scripts above; `canary_rehearse.py`, which refuses such words for f3 | only text or help |
+| `restart-pair-rocky.py`: `systemctl reboot` in a local Rocky VM | an NFS client, no fence target; the script refuses a lab host |
 | `Fence-store.md`, the runbook | hfs-test0, typed once by a person to see that it ends without a guest |
 | `guest-vm-window.sh`: `shutdown -r now` in hfs-test0 | **open until f3 is changed.** Then hfs-test0 stays down, and the case starts it through `vms.sh` |
 | not in the repository: any other reboot from inside, `vm restart` typed on f3 | **open until f3 is changed** |
