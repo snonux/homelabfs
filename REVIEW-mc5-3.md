@@ -144,7 +144,7 @@ the claim, which comes or does not come from run to run on both. **The only diff
 - **`tools/quickset.py origin/main`** on the tests branch, so with the slice in it: every step passes but
   "changed tests", where exactly the three red ones fail. 350 s beside other tests. Lint: 0 issues.
 - **Once without `-race`:** the packages that use `daemoncli` or `metrics`: PASS. All `TestWho...`: PASS.
-  `internal/daemoncli` whole, on `c6e26922`: still running.
+  `internal/daemoncli` whole, on `c6e26922`: PASS in 1192 s.
 - `promtool` (module v0.313.0) on the rule file and its tests: PASS.
 - **Not run:** the full suite, FreeBSD (built and vetted only), btrfs, a user that is not root, a real kernel
   mount, a disk that really hangs under a program (the look was made to hang), a really different program
