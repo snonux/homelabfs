@@ -269,9 +269,14 @@ files" ([Storage](../Storage-implementation.md#immutable-publication-primitives)
 
 > The replay with which a start without `Reuse` builds its workspace syncs no object: not its directories, not `identity.json`, not the
 > payload. Nothing relies on them before the workspace is given up: the journal, synced before it was read (J0), has every frame that made
-> them. All else stays: J0, the format markers, the marker of the workspace before anything is in it, `LAST`, what a
-> command does after the replay, and what `Export` syncs. A start with `Reuse`, so each one with `trim`, syncs all that it does today, also
+> them. All else stays: J0, the format markers, the marker of the workspace before anything is in it, `LAST`, and what a
+> command does after the replay. `Export` syncs each object that its image names, **the retired ones too**. A start with `Reuse`, so each one with `trim`, syncs all that it does today, also
 > when it builds a new workspace.
+
+**`Export` must change with it.** The first version of this text said that what `Export` syncs stays, and that was not enough: `Open` asks for the
+descriptor of each retired object, `Export` syncs only those that live, and it is the replay that has synced the others. Without that a
+suspended workspace with a retired object does not open after a power cut. It is refused, never opened with something missing
+(`TestPowerCutAtEachChangeOfASuspend`). Of the product only the controlled runtime suspends, not `nfs-serve`.
 
 Backing store and Storage then say of `identity.json`: "synced, but in the replay of a start without `Reuse`".
 
@@ -296,5 +301,14 @@ each marker, with and without `LAST` and the key.
 - *A failed sync.* Today a disk that refuses these syncs ends the start. Then it would be seen later: by a read, which checks each block, by the
   background pass, or by the next sync of the journal.
 
-**Before it is code:** the crash tests of the replay (`internal/apply`, `internal/storage/storagecrash`) with `Reuse` off run with
-the syncs left out, a test counts that a start with `Reuse` makes each sync of today, and the power cut runs of `internal/powercut` are repeated.
+**The crash tests.** They are there, and hold with the code of today. Each also runs with the syncs of the replay left out by the test:
+
+- `TestPowerCutAtEachChangeOfAReplay` (`internal/apply`): the power goes after each change and each sync of a replay, and what was not synced is lost, kept, torn or
+  mixed. A new workspace has everything, and a replay into the one that was cut is refused, unless nothing is left in it.
+- `TestPowerCutAtEachChangeOfASuspend` (`internal/apply`): a workspace that `APPLIED` names opens again. The retired object is the one exception, as said above.
+- `TestPowerCutAtEachChangeOfAStart` (`internal/fsservice`): the same for a whole start and the commands after it. Every acknowledged byte is there, and
+  question 6 sees each file that a command made. It sees those of the replay only with today's syncs: that is the cost above.
+- `TestAStartWithReuseSyncsEachObject` (`internal/fsservice`): the exact syncs of a start with `Reuse`, new, after a refusal and for a redo, with `Trim` and without.
+
+**With the code, not before:** the conditions of these tests for today's syncs of the replay, and the one for the retired object, turn round, and the power cut runs
+of `internal/powercut` are repeated on a VM. `internal/storage/storagecrash` ends processes and not the power, so it says nothing about these syncs.
