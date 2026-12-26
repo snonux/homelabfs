@@ -586,9 +586,9 @@ new install. For the gated producer they stay as written.
     slice 4, N3, from reading). This is safe, but the stream fills up. Nothing writes
     such frames to an own stream yet; whoever does must first add a survey that
     says which transactions are finished.
-15. **The cost of the survey** (review of slice 4, N8), not measured: each pass reads
-    A's whole stream once more under the authority lease. That holds back a capture of
-    the barrier, up to its cut timeout. Measure it before wiring.
+15. **Survey cost (N8, measured 2026-12-26).** The extra scan of A's stream holds the authority lease, delaying a barrier capture up to its cut timeout. Median times at 64, 1024 and 4096 small policy frames were 4.93, 78.64 and 311.61 ms.
+    Reproduce with `GOMAXPROCS=2 go test ./internal/normalnode -run '^$' -bench '^BenchmarkCheckpointSurveyOwn$' -benchtime=7x -count=5`. Each sample averages seven scans, checking every frame in order.
+    Linux EC2, EPYC 9R45, warm tmpfs, no race instrumentation. Includes lease take and release. Gathering evidence, verifying archives, other surveys and slow storage can add time. No upper bound or FreeBSD timing follows.
 16. **An origin with an operation in doubt does not come back after its session
     with its memory recipient closes (required before wiring; 9b5, 1d5).** It stays
     gated until the next install (RC/W), while its daemon reports READY and logs the
