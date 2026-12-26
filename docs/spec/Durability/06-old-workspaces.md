@@ -124,7 +124,8 @@ have its newest meta page and have lost others, and where they belong an older p
 quarter of the last commit's pages lost, about 1 of 100 such indexes (10 and 23 of 2,810) read as whole ones that know less
 (`TestKnownGapFL5_ALostPageIsReadAsAnOlderIndex`). For a loss the journal must have lost its end as well. It cannot happen on ZFS, which keeps
 the order, nor by a kill alone. Since
-the index is synced before `LAST`, only commits after the start can be hit so. It is not cured: to refuse pages that the index's own list calls free left 4 of 2,810, and to
+the index is synced before `LAST`, only commits after the start can be hit so. There such a cut **can still take the
+evidence**: a start does not sync the objects' directories any more, and before that these spoke for the workspace. It is not cured: to refuse pages that the index's own list calls free left 4 of 2,810, and to
 find all of them a start would have to read the whole index.
 
 ## How a removal begins, also on a full dataset
