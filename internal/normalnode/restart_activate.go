@@ -19,6 +19,8 @@ type RestartSeal struct {
 	prior            restartPeer
 	report           record.NormalRef
 	attestation, raw []byte
+	published        *serialExclusion
+	proposal         []byte
 }
 
 // SealReplica handles only an empty first report. The witness set is empty
@@ -103,6 +105,9 @@ func (t *RestartSeal) Activate(ctx context.Context, report record.Hash) error {
 	if t.report.SHA256 != report {
 		return ErrNotReady
 	}
+	if t.published != nil {
+		return t.applyPublished(ctx, *t.published, t.proposal, true)
+	}
 	n := t.sessions.Node
 	r := n.repl
 	ctx, release, err := r.lease.take(ctx)
@@ -125,7 +130,13 @@ func (t *RestartSeal) Activate(ctx context.Context, report record.Hash) error {
 	if err := t.install(ctx, cl, payload); err != nil {
 		return err
 	}
-	next := payload.Successor
+	return t.admitSuccessor(ctx, payload.Successor)
+}
+
+// Both paths retain the authority lease through the endpoint pin.
+func (t *RestartSeal) admitSuccessor(ctx context.Context, next record.Launch) error {
+	n := t.sessions.Node
+	r := n.repl
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if ctx.Err() != nil || !r.restartScopeLocked() || r.exclusion(next.Node) != t.prior || r.auth.Permitted(next) == 0 ||

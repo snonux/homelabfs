@@ -1,0 +1,53 @@
+package normalnode
+
+import (
+	"bytes"
+	"context"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/recovery"
+)
+
+// Only the first in-process ordered origin uses this path. No delivery,
+// retirement, mounted domains or clients. The accepting session supplies
+// the pinned old launch and the successor separately from the proposal.
+func (s RestartSessions) SealPublishedReplica(ctx context.Context, peer record.Launch, prior record.UUID, proof, raw []byte) (*RestartSeal, error) {
+	a, h, ok := s.Candidate()
+	r := s.Node.repl
+	if !ok || !r.ordered || s.Node.Client() != nil || s.Node.Promises() == nil || s.Node.Transport() == nil {
+		return nil, ErrNotReady
+	}
+	old := record.Launch{Node: peer.Node, Incarnation: prior}
+	att, err := segment.DecodeExclusionAttestation(proof)
+	if err != nil || att.Cluster != a.Cluster || att.Old != old || att.Successor != peer || att.Clients != segment.ClientsNone ||
+		att.LocalCache != segment.CacheBootChanged || len(att.Revocations) != 1 || att.Revocations[0] != a.Sequencer {
+		return nil, ErrNotReady
+	}
+	sub, ok := publishedSubmission(proof, raw)
+	if !ok || sub.Old != old || sub.Successor != peer || sub.Reports[0].Payload.Authority != h {
+		return nil, ErrNotReady
+	}
+	x := serialExclusion{authority: a, old: old, successor: peer, attempt: sub.Attempt, exclusion: sub.Exclusion, continuous: true}
+	t := &RestartSeal{sessions: s, prior: restartPeer{prior, peer.Incarnation, h}, report: sub.Reports[0].Ref, attestation: bytes.Clone(proof),
+		published: &x, proposal: bytes.Clone(raw)}
+	ctx, release, err := r.lease.take(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	cl, err := t.closure()
+	if err != nil {
+		return nil, err
+	}
+	out, err := cl.firstPublishedSeal(ctx, x, t.attestation, t.proposal, fsapi.WallClock{}.Now())
+	if err != nil {
+		return nil, err
+	}
+	if !out.Durable || out.Hold != recovery.Running || len(out.Resend) != 0 {
+		return nil, ErrNotReady
+	}
+	t.raw = out.Seal
+	return t, nil
+}

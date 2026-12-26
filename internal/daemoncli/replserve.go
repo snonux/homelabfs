@@ -220,6 +220,9 @@ func (opts *serveOptions) checkStart(c Config) error {
 	if opts.restart && opts.orderLaunches && (c.AllOriginClientIO || c.AllOriginSnapshotHolder != "" || opts.retention != nil || opts.assemble != nil) {
 		return errors.New("ordered restart requires a replica without clients, snapshots, trim or a custom assembly")
 	}
+	if opts.orderedPublished && (!opts.restart || opts.restartPort == 0 || !c.AllOriginPromises || opts.activations == nil || opts.grants == nil) {
+		return errors.New("published restart requires in-process ordered coordination")
+	}
 	if opts.orderedRequests && (opts.formationDir == "" || opts.activations == nil || opts.grants == nil) {
 		return errors.New("ordered requests require an in-process first formation")
 	}
