@@ -269,6 +269,38 @@ class Passes(unittest.TestCase):
                 self.assertEqual([s for s in got if got[s][0] == 'FAIL'], [step])
                 self.assertRegex(' '.join(got[step][1]), wrong)
 
+    def planted(self, to, turn, pattern, new):
+        """What the judge says of the turn's step when its file says something else."""
+        path = to / (turn.label + '.txt')
+        text = path.read_text()
+        changed, n = re.subn(pattern, new, text, flags=re.M)
+        self.assertGreater(n, 0, turn.label)
+        path.write_text(changed)
+        got = verdict.judge(to)
+        path.write_text(text)
+        return got[turn.label.split('-')[0]]
+
+    def test_every_umount_has_to_be_quick(self):
+        to, all_ = self.copy(), [t for t in verdict.plan(verdict.STEPS) if t.action == 'umount']
+        self.assertEqual({t.label.split('-')[0] for t in all_}, set(verdict.STEPS))
+        for t in all_:
+            with self.subTest(label=t.label):
+                found = self.planted(to, t, r'^READ umount \S+', 'READ umount 15.01')
+                self.assertEqual((found[0], '%s: the umount took 15.0 s' % t.label in found[1]), ('FAIL', True), found)
+
+    def test_every_writer_has_to_write_across_its_gap(self):
+        to, all_ = self.copy(), [t for t in verdict.plan(verdict.STEPS) if t.action == 'finish']
+        self.assertEqual({t.label.split('-')[0] for t in all_}, {'m1', 'm2', 'm3', 'm6', 'm7'})
+        for t in all_:
+            for pattern, new in ((r'^READ first \S+', 'READ first 99999'), (r'^READ last \S+', 'READ last 5')):
+                with self.subTest(label=t.label, new=new):
+                    found = self.planted(to, t, pattern, new)
+                    self.assertEqual((found[0], '%s: it did not write before and after the gap' % t.label in found[1]), ('FAIL', True), found)
+            if t.args[0].split('-')[1] in verdict.BLOCKED and t.args[1] == 'a':
+                with self.subTest(label=t.label, new='no call that waited'):
+                    found = self.planted(to, t, r'^SLOW (\S+) (\S+) \S+', r'SLOW \1 \2 0.2')
+                    self.assertEqual((found[0], 'no call of the writer waited' in ' '.join(found[1])), ('FAIL', True), found)
+
     def test_the_clocks_are_part_of_the_evidence(self):
         to = self.copy()
         path = to / 'clocks.txt'
