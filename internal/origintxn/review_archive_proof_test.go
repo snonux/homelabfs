@@ -1,0 +1,122 @@
+package origintxn
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/checkpoint/closure"
+	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+// The second instance can have a valid seal and a valid reference, with
+// only its last frame differing. The mixed facts and the journal stay put.
+func TestReviewMixedArchiveDifferentHistory(t *testing.T) {
+	w := mixedWorld(t)
+	v := mixedView(t, w)
+	r, in := mixedRecover(t, w)
+	var s closure.Stream
+	for _, candidate := range v.Streams {
+		if len(candidate.Frames) > len(s.Frames) {
+			s = candidate
+		}
+	}
+	if len(s.Frames) < 5 {
+		t.Fatalf("need five frames, got %d", len(s.Frames))
+	}
+	s.Frames = slices.Clone(s.Frames[:5])
+	one, two := reviewArchivePair(t, v, s)
+	in.Checkpoint = reviewArchiveCapture(t, v, r, one.ref, two.ref)
+	in.Archives = map[record.ArtifactRef][]byte{one.ref.Artifact: one.data, two.ref.Artifact: two.data}
+	if got, err := Recover(in); err != nil || got.Baseline() != r.Baseline() {
+		t.Fatalf("two complete instances: %v", err)
+	}
+	f, err := record.DecodeNormal(s.Frames[3])
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Payload = record.OriginSeal{Segment: id(88), First: 3, Last: 3, Bytes: 1, SHA256: record.Hash{1}}
+	s.Frames[3], err = record.EncodeNormal(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	same, other := reviewArchivePair(t, v, s)
+	if same.ref != one.ref || other.ref == two.ref {
+		t.Fatal("wanted a different history in the second instance alone")
+	}
+	in.Checkpoint = reviewArchiveCapture(t, v, r, same.ref, other.ref)
+	in.Archives = nil
+	if _, err := Recover(in); err != nil {
+		t.Fatalf("metadata only: %v", err)
+	}
+	in.Archives = map[record.ArtifactRef][]byte{same.ref.Artifact: same.data, other.ref.Artifact: other.data}
+	if _, err := Recover(in); !errors.Is(err, ErrContradiction) {
+		t.Fatalf("same positions, different history: %v", err)
+	}
+	in.Checkpoint = reviewArchiveCapture(t, v, r, one.ref, two.ref)
+	if _, err := Recover(in); !errors.Is(err, ErrContradiction) {
+		t.Fatalf("equal count, different set: %v", err)
+	}
+}
+
+func reviewArchiveCapture(t *testing.T, v closure.View, r *Recovered, refs ...record.ArchiveRef) *record.MixedClosureCheckpoint {
+	t.Helper()
+	meta := mixedMeta()
+	meta.Archive = refs
+	cp, err := closure.CaptureMixed(v, meta, r.CheckpointFacts(v.Cut))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &cp
+}
+
+type reviewArchive struct {
+	ref  record.ArchiveRef
+	data []byte
+}
+
+func reviewArchivePair(t *testing.T, v closure.View, s closure.Stream) (reviewArchive, reviewArchive) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, segment.OriginDirectory(s.Stream)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	disk, err := vfs.NewOS(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer disk.Close()
+	src, err := segment.OpenRollingOriginSource(ctx, disk, s.Stream, segment.OriginLimits{Instance: segment.Limits{Segments: 2}, Instances: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, frame := range s.Frames {
+		if _, err := src.Append(ctx, frame); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store, err := closurestore.Open(ctx, disk, v.Authority.Cluster, v.Authority.Closure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	refs, err := store.Archive(ctx, s.Stream, src)
+	if err != nil || len(refs) != 2 {
+		t.Fatalf("archive: %d %v", len(refs), err)
+	}
+	var out [2]reviewArchive
+	for i, a := range refs {
+		raw, err := store.Get(ctx, a.Artifact)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[i] = reviewArchive{a, raw}
+	}
+	return out[0], out[1]
+}
