@@ -9,7 +9,7 @@
 **Run r2 of 2026-12-26 passed** ([its evidence](results/20261226-old-workspaces-pair-r2/README.md)): each start served 8 to 9 s after the signal,
 with a journal of 75 MB on a quiet laptop. It says nothing of a longer journal or a slower disk. r1 of the same day had other work beside it, and
 its times count for nothing. [The review](../reviews/20261226-fl5-pair.md) takes r2 for D6's window and says what is due before the key is set.
-**Since then two kills in a row are in it too** (task 7m5, condition E5 of that review): `first-kill` and `second-kill`. They have not run on the
+**Since then two kills in a row are in it too** (task 7m5, condition E5 of that review): `first-kill` and `second-kill`; and a kill while Rocky writes, `room` to `clean-5`. They have not run on the
 pair yet, and [what a red of them means](#two-kills-in-a-row-said-before-the-run) is said now. r1 and r2 do not have them, and the judge says so of both.
 It is a **local pair, not f3**: no lab host is contacted, and the scripts refuse a machine that is no VM guest.
 
@@ -24,7 +24,7 @@ It is a **local pair, not f3**: no lab host is contacted, and the scripts refuse
 **Decided (default, 2026-12-25): the pair counts as D6's lab window**, because the condition is about ZFS, restarts and
 the time limits of `tools/lab/nfs7-serve.sh`. The reviewer of the evidence has the last word. **The key stays off by default**
 whatever comes out. Not shown: **f3's disk speed** and its pool, which others use too; bhyve, `pf`, a VNET jail; a power cut
-(task o55 has those); a kill while a client writes; a full history; other sizes of volume; a start after a kill **and** a snapshot,
+(task o55 has those); a full history; other sizes of volume; a start after a kill **and** a snapshot,
 which the spec says is refused.
 
 **Not shown either: a removal at the dataset's own quota.** "Full" here means that no command that grows the volume gets in: the disk
@@ -39,12 +39,12 @@ this run never has two. `TestZFSFullDatasets` has that way on ZFS, without the d
   [guest_vm window](Guest-vm-window.md). So **three files are built, not one**.
 - The jail shares the VM's network stack and has only `10.99.0.1` and `127.0.0.1`. That is enough here: nothing filters the wire.
 - The configuration is the run's own, with `"remove_old_workspaces": true`. Keys, records and claim store are outside the small dataset.
-- **No shared secret decides whose turn it is:** the driver runs one command after the other. The stage needs a client key.
+- **No shared secret decides whose turn it is:** the driver runs one command after the other, but for `writes`, which it runs beside Rocky's. The stage needs a client key.
   It is made for the run, ends after 24 h, goes through the driver's memory to Rocky, and is written neither on the laptop nor into the evidence.
 
 ## The order
 
-Rocky mounts only for its own turn and unmounts before the next step, so each read comes from the daemon and not from its cache.
+Rocky mounts only for its own turn and unmounts before the next step, so each read comes from the daemon and not from its cache. In `writes` alone both run at once.
 
 | Step | FreeBSD | Then Rocky |
 |---|---|---|
@@ -55,9 +55,13 @@ Rocky mounts only for its own turn and unmounts before the next step, so each re
 | `clean-4` | SIGHUP | reads all |
 | `snapshot` | `zfs snapshot`, then SIGHUP: it serves, and the snapshot holds what this start removed | reads all |
 | `held` | SIGHUP again. **It must be refused:** the space does not come back while the snapshot is there. The daemon waits 10 s and ends; the supervisor refuses | nothing: every call would get an I/O error |
-| `freed` | `zfs destroy` of that snapshot, which the run made itself, then SIGHUP: it serves | reads all, gives the stage back |
+| `freed` | `zfs destroy` of that snapshot, which the run made itself, then SIGHUP: it serves | reads all |
 | `first-kill` | as `kill`: SIGKILL, refuse-all, SIGHUP. There is room for one more workspace, so the start is an ordinary one, and the killed one stays | reads all |
 | `second-kill` | the same again at once: two killed workspaces, and room for no third. **The slowest start there is**, see below. If it is refused for want of space, that is written down and SIGHUP goes out once more | reads all |
+| `room` | the quota grows by 384 MiB: a full volume takes no write | - |
+| `writes` | **both at once:** after 70 s of Rocky's writes, SIGKILL to the daemon. The supervisor refuses, and stays so | mounts and writes, each write with `fsync`: over 64 blocks of one file, and each fourth a new file. The first error ends it |
+| `written` | SIGHUP: the start after that. The older evidence goes, the workspace of the daemon that died in the writes stays | reads all, then each place that a write was acknowledged for |
+| `clean-5` | SIGHUP: that workspace goes too | the same, gives the stage back |
 | `end` | SIGTERM to the supervisor, which stops cleanly; claim store and jail go. The dataset stays | - |
 
 **`clean-4` is one start more than the task asks for.** After `kill` a full dataset holds two workspaces. The rule lets the
@@ -88,6 +92,8 @@ Both `facts` have the VM's clock and its own address.
    workspace that served last; `freed`, without the snapshot, serves with every file.
    **The space of an old workspace comes back:** what a start removed after it served is free when ZFS has settled, no less than the files had.
    `LAST` names the workspace that served last, before each step. The refused start of `held` left the last workspace its `progress`, its files and their bytes.
+   **Nothing of the writes is lost:** `writes` has 100 acknowledged writes or more, in 60 s or more, and then one that got `EIO`. After `written` and `clean-5` each place has the
+   bytes of its last acknowledged write; only where the write that failed went may be its bytes instead. The dead daemon's workspace stays whole in `written` and goes in `clean-5`.
 7. **The log has nothing that nobody expected.** Every line of the supervisor's, the daemon's and the claim store's log must be one that
    `tools/lab/old_workspaces_log.py` names, in a step that may have it. An ERROR, a WARN, a panic or an unknown INFO is a FAIL. The only ERROR lines
    expected are those of the refusals in `kill` and `held`, and the claim store's own when it is told to end.
@@ -121,6 +127,15 @@ with the reading of the journal before it. So it reckons to 15 s before anything
 - what is a FAIL all the same, however fast it was: a file lost, the last evidence touched, the older one still there, or a refusal for another reason than space.
 
 **The verdict has two halves**, for each run: `DATA AND EVIDENCE right` or `wrong`, and `TIME within` or `over`, with the steps. A FAIL by the time alone says so.
+
+### The kill while Rocky writes
+
+Before, each daemon that was killed had written nothing, so its index knew no more than the journal by construction. The rule's
+[question 6](../spec/Durability/06-old-workspaces.md#the-rule), whether the journal has all that a workspace knows, was asked and could not fail. Here the index
+has committed some of the writes: it does so once a minute, and Rocky has written for 70 s. `clean-5` then asks the question of that workspace. If the journal lacked its end, the log would
+have an ERROR, the workspace would stay, and the run would be a FAIL. **What it does not show:** a journal that really lost its end. A kill alone does not take it, only a power cut can.
+
+The journal is a little longer in `written` and `clean-5` than before. Their 15 s count all the same, and a red of them alone says that length.
 
 ### Reading a slow start
 

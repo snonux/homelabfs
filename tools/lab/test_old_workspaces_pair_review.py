@@ -166,7 +166,7 @@ class RealEvidence(unittest.TestCase):
 class Stops(unittest.TestCase):
     """The connection is lost at each step. What is left is what the sheet says, and what it does not."""
 
-    TURNS = ('install', 'begin', 'full', 'clean-1', 'kill', 'clean-4', 'snapshot', 'held', 'freed', 'first-kill', 'second-kill', 'end')
+    TURNS = ('install', 'begin', 'full', 'clean-1', 'kill', 'clean-4', 'snapshot', 'held', 'freed', 'first-kill', 'second-kill', 'writes', 'written', 'end')
 
     def cut(self, at):
         pair = author.Pair(type(self))

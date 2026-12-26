@@ -48,7 +48,7 @@ class Pair:
         self.sha = hashlib.sha256(b'played homelabfs.freebsd').hexdigest()
         (self.t / 'world.json').write_text(json.dumps({
             'clock': 1798000000.0, 'events': [], 'procs': {}, 'pids': 4100000, 'starts': 0, 'jail': False, 'dataset': '', 'snapshot': '',
-            'stage': False, 'serving': False, 'looked': False, 'last_stop': '', 'supervisor': 0, 'daemon': 0, 'own': '', 'removed': 0, 'kept': 0, 'late': 0, 'held': 0,
+            'stage': False, 'serving': False, 'looked': False, 'last_stop': '', 'supervisor': 0, 'daemon': 0, 'own': '', 'removed': 0, 'kept': 0, 'late': 0, 'held': 0, 'more': 0,
             'vm_guest': 'generic', 'rocky_ahead': 0, 'sha': self.sha, 'fault': fault, **world}))
         play.World(self.t).save()  # and with it what T/now says
         self.evidence = self.t / 'evidence'
@@ -113,7 +113,7 @@ class Passes(unittest.TestCase):
                 self.assertTrue(verdict.judge(to)[0])
 
     def test_each_rule_sees_its_fault(self):
-        for name, pattern, new, wrong in MUTATIONS + LATER:
+        for name, pattern, new, wrong in MUTATIONS + LATER + KILLED:
             with self.subTest(file=name, wrong=wrong):
                 to = self.copy()
                 text = (to / name).read_text()
@@ -200,19 +200,6 @@ MUTATIONS = (
 )
 # The same, for what the review of 2026-12-26 added: the snapshot's two last starts, the load, the clocks and the logs.
 LATER = (
-    ('plan.txt', r'^steps 2\n', '', 'order of the sheet'),
-    ('plan.txt', r'^steps 2', 'steps 3', 'does not know'),
-    ('first-kill.txt', r'^READ signal_daemon KILL\n', '', 'SIGKILL'),
-    ('first-kill.txt', r'^LOG .*stays volume.*\n', '', 'stays as evidence'),
-    ('second-kill.txt', r'signal: killed', 'exit status 2', 'SIGKILL'),
-    ('second-kill.txt', r'^(KILLED \S+-4009-\S+ .*progress) yes', r'\1 no', 'not there with all its files'),
-    ('second-kill.txt', r'^(AFTER \S+-400a-\S+ .* files) \d+', r'\1 61', 'as the kill left it'),
-    ('second-kill.txt', r'^LOG .*INFO removed .*\n', '', 'older evidence went'),
-    ('second-kill.txt', r'^(LOG .*INFO removed .*\n)((?:.*\n)*?)(LOG .*the daemon serves the export.*\n)', r'\2\3\1', 'alone and before the start'),
-    ('second-kill.txt', r'^LOG .*stays volume.*\n', '', 'last evidence stays'),
-    ('second-kill.txt', r'"old_workspaces_removed":1', '"old_workspaces_removed":0', 'nfs-status does not say'),
-    ('second-kill.txt', r'^LOG ', 'LOG homelabfs: x. With remove_old_workspaces 0 workspaces of earlier starts were removed before that\nLOG ', 'another reason than space'),
-    ('end.txt', r'^AFTER .*\n', '', 'came, went or changed'),
     ('held.txt', r'^READ outcome refusing', 'READ outcome serving', 'not refused for want of space'),
     ('held.txt', r'^LOG homelabfs: .*\n', '', 'not refused for want of space'),
     ('held.txt', r'^AFTER .*\n', '', 'did not leave the last workspace'),
@@ -236,6 +223,41 @@ LATER = (
     ('state.log', r'\A(.*\n)', r'\1\1', 'between the steps'),
     ('supervise.log', r'(.*readopted.*\n)', r'\1{"time":"x","level":"ERROR","msg":"the daemon hangs"}\n', 'not in supervise.log|nobody expected'),
     ('supervise.log', r'\Z', 'goroutine 1 [running]:\n' * 9, '4 more lines'),
+)
+# The same, for the steps of task 7m5: two kills in a row, and a kill while Rocky writes.
+KILLED = (
+    ('plan.txt', r'^steps 2\n', '', 'order of the sheet'),
+    ('plan.txt', r'^steps 2', 'steps 3', 'does not know'),
+    ('first-kill.txt', r'^READ signal_daemon KILL\n', '', 'SIGKILL'),
+    ('first-kill.txt', r'^LOG .*stays volume.*\n', '', 'stays as evidence'),
+    ('second-kill.txt', r'signal: killed', 'exit status 2', 'SIGKILL'),
+    ('second-kill.txt', r'^(KILLED \S+-4009-\S+ .*progress) yes', r'\1 no', 'not there with all its files'),
+    ('second-kill.txt', r'^(AFTER \S+-400a-\S+ .* files) \d+', r'\1 61', 'as the kill left it'),
+    ('second-kill.txt', r'^LOG .*INFO removed .*\n', '', 'older evidence went'),
+    ('second-kill.txt', r'^(LOG .*INFO removed .*\n)((?:.*\n)*?)(LOG .*the daemon serves the export.*\n)', r'\2\3\1', 'alone and before the start'),
+    ('second-kill.txt', r'^LOG .*stays volume.*\n', '', 'last evidence stays'),
+    ('second-kill.txt', r'"old_workspaces_removed":1', '"old_workspaces_removed":0', 'nfs-status does not say'),
+    ('second-kill.txt', r'^LOG ', 'LOG homelabfs: x. With remove_old_workspaces 0 workspaces of earlier starts were removed before that\nLOG ', 'another reason than space'),
+    ('room.txt', r'^READ quota \d+', 'READ quota 268435456', 'quota is not larger'),
+    ('writes.txt', r'signal: killed', 'exit status 1', 'SIGKILL'),
+    ('writes.txt', r'^READ killed .*\n', '', 'no number killed'),
+    ('writes.txt', r'^(KILLED \S+-400a-\S+ .*progress) yes', r'\1 no', 'older evidence was touched'),
+    ('writes.txt', r'^READ last_BEFORE .*', 'READ last_BEFORE x', 'LAST does not name'),
+    ('written.txt', r'^(AFTER \S+-400b-\S+ .* files) \d+', r'\1 61', 'as the kill left it'),
+    ('written.txt', r'^LOG .*stays volume.*\n', '', 'the last one stays'),
+    ('written.txt', r'^LOG .*INFO removed .*\n', '', 'the last one stays'),
+    ('written.txt', r'^READ old_pid none', 'READ old_pid 7', 'a daemon was there'),
+    ('clean-5.txt', r'^(LOG .*INFO removed .*)marker=WORKSPACE', r'\1marker=STOPPED', 'the log names'),
+    ('clean-5.txt', r'^LOG ', 'LOG {"time":"x","level":"ERROR","msg":"the journal has lost its end"}\nLOG ', 'not in supervise.log'),
+    ('rocky-write.txt', r'^WROTE 70 .*\n', '', 'in their order'),
+    ('rocky-write.txt', r'^WROTE 70 .*', 'WROTE 70 x', 'not to be read'),
+    ('rocky-write.txt', r'^(CUT .*) EIO', r'\1 ENOSPC', 'then one that got EIO'),
+    ('rocky-write.txt', r'^(WROTE 70 .*)[0-9a-f]{4}$', r'\1abcd', 'not the bytes of this run'),
+    ('rocky-write.txt', r'^READ cut \d+', 'READ cut 1798090000', 'not those of its turn'),
+    ('rocky-reread-written.txt', r'^BACK .*\n', '', '1 ACKNOWLEDGED WRITES'),
+    ('rocky-reread-clean-5.txt', r'^(BACK .*)[0-9a-f]{4}$', r'\1abcd', '1 ACKNOWLEDGED WRITES'),
+    ('rocky-reread-clean-5.txt', r'^BACK', 'BACK x 0 1 y\nBACK', 'nobody wrote'),
+    ('end.txt', r'^AFTER .*\n', '', 'came, went or changed'),
 )
 
 
@@ -265,7 +287,7 @@ class Faults(unittest.TestCase):
     def test_judged(self):
         self.ends(('late-look', None, 'clean-2: the start took up to 18'), ('serves-under-snapshot', None, 'held: the second start under a snapshot was not refused'),
                   ('marker-refused', None, 'WARN the workspace goes on without its marker'), ('slow-start', None, 'READS clean-2: 17 s'), ('slow-stop', None, 'clean-2: the stop took up to'),
-                  ('changed', None, 'kill: 1 ACKNOWLEDGED FILES ARE LOST OR CHANGED'), ('no-return', None, 'clean-2: the space of what it removed did not come back'), ('keeps-old', None, 'clean-1: 2 workspaces AFTER'),
+                  ('changed', None, 'kill: 1 ACKNOWLEDGED FILES ARE LOST OR CHANGED'), ('lost-write', None, 'written: 1 ACKNOWLEDGED WRITES ARE LOST'), ('no-return', None, 'clean-2: the space of what it removed did not come back'), ('keeps-old', None, 'clean-1: 2 workspaces AFTER'),
                   ('drops-evidence', None, 'the killed workspace is not there'))
 
     def test_measured(self):
@@ -294,7 +316,7 @@ class Faults(unittest.TestCase):
         self.ends(('no-start', 'freebsd clean-2', 'the start failed'), ('silent', 'freebsd clean-2', 'does not serve after'),
                   ('foreign-pid', 'freebsd clean-2', 'the daemon is not there'), ('lost', 'rocky check', 'could not be read'),
                   ('no-stage', 'rocky stage', 'no stage'), ('umount', 'rocky fill', 'A MOUNT IS LEFT'),
-                  ('never-full', 'rocky fill', 'not full after'))
+                  ('writes-stop', 'rocky write', 'the writes ended before the kill'), ('never-full', 'rocky fill', 'not full after'))
 
     def test_every_fault_is_played(self):
         text = Path(__file__).read_text()
@@ -361,6 +383,7 @@ class Static(unittest.TestCase):
     def test_limits_are_those_of_the_tool(self):
         serve = (HERE / 'nfs7-serve.sh').read_text()
         self.assertEqual([re.search(r'^%s=(\d+)$' % k, serve, re.M)[1] for k in ('READY_S', 'STOP_S')], [str(verdict.READY_S), str(verdict.STOP_S)])
+        self.assertEqual(int(re.search(r'^MORE=(\d+) ', FREEBSD.read_text(), re.M)[1]), verdict.MORE)
 
     def test_the_sheet_has_the_steps(self):
         sheet = (HERE.parent.parent / 'docs/lab/Old-workspaces-pair.md').read_text()

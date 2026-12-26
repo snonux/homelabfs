@@ -10,7 +10,7 @@ Each PREFIX is a command that runs one more argument as root in that VM, with st
 'ssh -o BatchMode=yes root@VM'. DIR has homelabfs.freebsd, hfs-lab.freebsd and hfs-lab.linux.
 
 The VMs take turns because this program waits for each command to end before it sends the next
-one: they share nothing. The first command that fails ends the run. Then nothing is repeated,
+one: they share nothing. Only in the step writes both run at once: Rocky writes until FreeBSD has killed the daemon. The first command that fails ends the run. Then nothing is repeated,
 repaired or removed. The scripts go to the VMs on stdin; the client's key goes from one VM to
 the other through this program's memory and into no file here. What ssh says on its standard
 error is shown and not kept, since it can name hosts. --facts looks at both VMs and changes nothing.
@@ -21,6 +21,7 @@ CPU time that was taken from them. It decides nothing; a number that cannot be h
 Exit: 0 PASS (or facts without a BAD), 1 STOP or FAIL, 2 refused before anything was changed.
 """
 import argparse
+import concurrent.futures
 import hashlib
 import os
 import re
@@ -38,7 +39,7 @@ FREEBSD, ROCKY = LAB / 'old-workspaces-pair.sh', LAB / 'old-workspaces-pair-rock
 BINARIES = ('homelabfs.freebsd', 'hfs-lab.freebsd', 'hfs-lab.linux')
 TOOLS = (FREEBSD, ROCKY, LAB / 'old-workspaces-pair-drive.py', LAB / 'old_workspaces_judge.py', LAB / 'old_workspaces_log.py')
 QUOTA = 256 << 20
-CALL_S, FILL_S, LOAD_S = 900, 5400, 30  # one step; the writes of Rocky, each with an fsync; a look at the load
+CALL_S, FILL_S, LOAD_S = 900, 5400, 30  # one step; Rocky's fill, each file with an fsync; a look at the load
 
 README = """# Old workspaces on a local pair of VMs ({run})
 
@@ -64,13 +65,15 @@ snapshot the next one, `freed`, serves. **So with the key on, a dataset that a s
 `second-kill` is the slowest start there is: two killed workspaces, no room, and nothing free to go. The start waits 7 s before it takes the older one.
 Its time is measured and makes no FAIL, as the sheet says; for the key it counts all the same.
 
+`writes` is a kill while Rocky writes, on a larger quota, since a full volume takes no write: {writes} writes were acknowledged before it, and the next one was not.
+`clean-5` removed the workspace of that daemon, after the question whether the journal has all that it knows.
+
 **What it does not show:**
 
 - **f3's disk speed**, and its pool that others use too. The times above are of a laptop's disk;
 - **a removal at the dataset's own quota**: "full" here means that no command that grows the volume gets in. The reserve was still there when
   each removal began, so the way without a free block (`progress` instead of the rename) never ran. `TestZFSFullDatasets` has that way;
-- a start after a kill **and** a snapshot, which the spec says is refused; bhyve, `pf` and a VNET jail; a power cut; a kill while a client
-  writes; a full history; other sizes of volume.
+- a start after a kill **and** a snapshot, which the spec says is refused; bhyve, `pf` and a VNET jail; a power cut; a full history; other sizes of volume.
 
 The key stays off by default. Whether this pair counts as D6's window is for the independent review to say.
 """
@@ -138,14 +141,24 @@ class Drive:
     def ask(self, who, action, *args, limit=CALL_S):
         """One turn: (exit status, its output), and a line for turns.txt with the laptop's seconds before and after."""
         print('== %s %s' % (who, action), flush=True)
+        status, out, began, ended = self.timed(who, action, *args, limit=limit)
+        self.turned(who, action, status, began, ended)
+        return status, out
+
+    def timed(self, who, action, *args, limit=CALL_S):
         began = int(time.time())
         status, out = self.script(who, action, *args, limit=limit)
-        self.turns.append('%d %s %s %d %d %d\n' % (len(self.turns) + 1, who, action, status, began, int(time.time())))
-        return status, out
+        return status, out, began, int(time.time())
+
+    def turned(self, who, action, status, began, ended):
+        self.turns.append('%d %s %s %d %d %d\n' % (len(self.turns) + 1, who, action, status, began, ended))
 
     def take(self, who, action, *args, keep, limit=CALL_S):
         """A turn whose output goes into the evidence. Only a good end lets the run go on."""
         status, out = self.ask(who, action, *args, limit=limit)
+        self.keep(who, action, status, out, keep)
+
+    def keep(self, who, action, status, out, keep):
         self.write(keep, out)
         with open(self.evidence / 'turns.txt', 'a') as f:
             f.write(self.turns[-1])
@@ -170,6 +183,26 @@ class Drive:
                 found['%s.%s' % (who, key.decode())] = float(value)
         with open(self.evidence / 'load.txt', 'a') as f:
             f.write(' '.join([name] + ['%s=%.2f' % x for x in found.items()]) + '\n')
+
+    def writes(self):
+        """Rocky writes, and beside it FreeBSD kills the daemon. Rocky's turn began first, and is written down as the
+        second. Its end is waited for whatever FreeBSD says: it unmounts, or says that a mount is left."""
+        self.note_load('writes')
+        print('== rocky write, beside the next one', flush=True)
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            rocky, stopped = pool.submit(self.timed, 'rocky', 'write'), None
+            try:
+                self.take('freebsd', 'writes', keep='writes.txt')
+            except Stop as e:
+                stopped = e
+            status, out, began, ended = rocky.result()
+        self.turned('rocky', 'write', status, began, ended)
+        try:
+            self.keep('rocky', 'write', status, out, 'rocky-write.txt')
+        except Stop as e:
+            stopped = stopped or e
+        if stopped:
+            raise stopped
 
     def step(self, name):
         self.note_load(name)
@@ -263,10 +296,15 @@ class Drive:
         self.take('rocky', 'fill', keep='rocky-fill.txt', limit=FILL_S)
         self.step('full')
         self.take('rocky', 'check', keep='rocky-check-full.txt')
-        for step in verdict.RESTARTS:
+        for step in verdict.ORDER:
+            if step == 'writes':
+                self.writes()
+                continue
             self.step(step)
             if step in verdict.CHECKS:
                 self.take('rocky', 'check', keep='rocky-check-%s.txt' % step)
+            if step in verdict.REREADS:
+                self.take('rocky', 'reread', keep='rocky-reread-%s.txt' % step)
         self.take('rocky', 'unstage', keep='rocky-unstage.txt')
         self.step('end')
         self.note_load('over')
@@ -294,7 +332,7 @@ class Drive:
             self.write('README.md', README.format(
                 run=self.a.run, day=time.strftime('%Y-%m-%d', time.gmtime()), quota=self.a.quota >> 20, commit=e.plan.get('commit'), files=len(e.acked),
                 bytes=sum(size for size, _ in e.acked.values()), table=table, stop=verdict.STOP_S, start=verdict.READY_S,
-                speed=verdict.speed(e), load='\n'.join('- ' + x for x in load), verdict='FAIL.' if wrong else 'PASS%s.' % verdict.but(e),
+                speed=verdict.speed(e), writes=len(e.wrote[0]), load='\n'.join('- ' + x for x in load), verdict='FAIL.' if wrong else 'PASS%s.' % verdict.but(e),
                 findings=('' if wrong else 'All of them had their SHA-256 after each start.\n') + '\n' + '\n'.join('- ' + f for f in found) + '\n').encode())
         if wrong:
             print('RESULT FAIL %s: %s' % (self.a.run, self.evidence))

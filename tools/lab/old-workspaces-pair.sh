@@ -20,6 +20,11 @@
 #   first-kill RUN          as kill, with room for one more workspace
 #   second-kill RUN         as kill, right after it: no room, and only evidence there. If the start is
 #                           refused for want of space, that is written down and it is asked for once more
+#   room RUN                a larger quota for the dataset: a full volume takes no write
+#   writes RUN              while Rocky writes, for longer than the index waits for its commit: SIGKILL to
+#                           the daemon. The export then answers I/O errors, which ends Rocky's writes
+#   written RUN             SIGHUP: the start after that
+#   clean-5 RUN             as the others; the workspace that was killed in the middle of writes goes
 #   end RUN                 a clean stop of all; the dataset and the folder stay
 #   log RUN NAME            state, supervise or etcd: a whole log
 #   config RUN              the daemon's configuration
@@ -54,6 +59,8 @@ WAIT_S=150  # for a start; over nfs-supervise's own two minutes, so that its ver
 LOOK_S=60   # for the daemon's look at the old workspaces
 QUIET_S=8   # so long the free space must stay the same: more than a transaction group's 5 s
 SETTLE_S=90 # but no longer than this
+WRITES_S=70 # so long Rocky has written before the kill: the index is committed once a minute
+MORE=402653184 # by so much room makes the quota larger, 384 MiB
 BAD=0 TICKED='' IOSTAT=''
 
 refuse() {
@@ -382,7 +389,11 @@ restart() {
 # dies: the daemon gets SIGKILL, and the supervisor answers for it.
 dies() {
 	find_both
+	killed
+}
+killed() {
 	daemon_pid "$SUP" >/dev/null || stop 'the daemon is not there'
+	echo "READ killed $(now)"
 	kill -KILL "$OLD"
 	echo "READ signal_daemon KILL"
 	until_said 60 '"supervisor":"refusing"' || { since; stop 'the supervisor does not refuse after the kill'; }
@@ -432,20 +443,60 @@ held() {
 	echo "READ snapshots $(snapshots)"
 	since
 }
-# freed: only the run's own snapshot goes, and only if there is no other.
-freed() {
+# nobody: for a start after refuse-all.
+nobody() {
 	SUP=$(supervisor) || stop 'the supervisor is not there'
 	old=$(daemon_pid "$SUP") || old=none
 	echo "READ old_pid $old"
 	workspaces BEFORE
-	[ "$(snapshots)" = "$DS@$SNAP" ] || stop "the dataset does not have just the run's snapshot"
 	mark
+}
+# freed: only the run's own snapshot goes, and only if there is no other.
+freed() {
+	nobody
+	[ "$(snapshots)" = "$DS@$SNAP" ] || stop "the dataset does not have just the run's snapshot"
 	zfs destroy "$DS@$SNAP"
 	settle destroyed
 	space destroyed
 	hup
 	after_start "$asked"
 	echo "READ snapshots $(snapshots)"
+}
+room() {
+	quota=$(get quota)
+	zfs set quota="$((quota + MORE))" "$DS"
+	full
+}
+# writes: Rocky's writes are seen by the space that they take, which ZFS counts every 5 s.
+writes() {
+	find_both
+	from=$(get used)
+	end=$(($(now) + 60))
+	while [ $(($(get used) - from)) -lt 65536 ]; do
+		[ "$(now)" -lt "$end" ] || stop 'Rocky writes nothing'
+		tick
+		sleep 1
+	done
+	first=$(now) # not "seen", which tick has
+	echo "READ writes_seen $first"
+	while [ $(($(now) - first)) -lt "$WRITES_S" ]; do
+		tick
+		sleep 1
+	done
+	from=$(get used)
+	end=$(($(now) + 20))
+	while [ "$(get used)" = "$from" ]; do
+		[ "$(now)" -lt "$end" ] || stop 'the writes ended before the kill'
+		tick
+		sleep 0.2
+	done
+	killed
+	since
+}
+written() {
+	nobody
+	hup
+	after_start "$asked"
 }
 # finish: only a supervisor without a stage accepts it. Nothing is killed.
 finish() {
@@ -484,9 +535,12 @@ step_body() {
 	snapshot) snapshot ;;
 	held) held ;;
 	freed) freed ;;
-	clean-[1-4]) restart ;;
+	clean-[1-5]) restart ;;
 	kill | first-kill) kill_daemon ;;
 	second-kill) second_kill ;;
+	room) room ;;
+	writes) writes ;;
+	written) written ;;
 	end) finish ;;
 	esac
 	disk_ends
@@ -517,7 +571,7 @@ main() {
 	case $action in
 	facts | log) want=1 ;;
 	setup | install) want=2 ;;
-	guest-files | config | load | begin | full | clean-[1-4] | kill | snapshot | held | freed | first-kill | second-kill | end) want=0 ;;
+	guest-files | config | load | begin | full | clean-[1-5] | kill | snapshot | held | freed | first-kill | second-kill | room | writes | written | end) want=0 ;;
 	*) refuse "action: $action" ;;
 	esac
 	[ $# = "$want" ] || refuse "argument count: $action $#"
