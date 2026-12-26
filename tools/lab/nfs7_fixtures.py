@@ -28,10 +28,30 @@ import re
 import shutil
 import tempfile
 
+
+def _remove_home(home, owner, created):
+    """Only the creating process removes its own fixture directory."""
+    if os.getpid() != owner:
+        return
+    try:
+        current = os.lstat(home)
+    except FileNotFoundError:
+        return
+    if not os.path.samestat(created, current):
+        return
+    # Go leaves read-only directories under $HOME/go/pkg/mod. Unlinking
+    # their contents requires write access on the directories, not files.
+    for _, _, _, fd in os.fwalk(home, follow_symlinks=False):
+        if not os.fstat(fd).st_mode & 0o200:
+            os.fchmod(fd, 0o700)
+    shutil.rmtree(home)
+
+
 # The drivers take the lock of fence-owed.sh in $HOME (task vc5): no test uses
 # the user's, and two test processes never share one.
-os.environ['HOME'] = tempfile.mkdtemp(prefix='nfs7-home-')
-atexit.register(shutil.rmtree, os.environ['HOME'], True)
+_home = tempfile.mkdtemp(prefix='nfs7-home-')
+atexit.register(_remove_home, _home, os.getpid(), os.lstat(_home))
+os.environ['HOME'] = _home
 
 HERE = Path(__file__).resolve().parent
 
