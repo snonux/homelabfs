@@ -167,6 +167,11 @@ func inventoryVolume(a record.NormalAuthority, s record.OriginStream) bool {
 // verify scans every local stream read-only. Corrupt local evidence
 // quarantines; completion sets RecoveryReady.
 func (m *Machine) verify(ctx context.Context) error {
+	if save := m.cfg.SaveExclusion; save != nil {
+		if err := save(ctx, m.exclusion, slices.Clone(m.attestation)); err != nil {
+			return err
+		}
+	}
 	streams, err := m.localStreams(ctx)
 	if err != nil {
 		return err
@@ -272,6 +277,9 @@ func (m *Machine) reexclude(ctx context.Context, a record.Launch) error {
 		return nil
 	}
 	if err := m.attest(); err != nil {
+		// Discovery must ask again. Never let a retry use this new
+		// confirmation with the previous scans and attestation.
+		delete(m.revoked, a.Node)
 		m.hold(Waiting, ReasonExclusion)
 		return nil
 	}

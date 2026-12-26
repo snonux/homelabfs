@@ -3,6 +3,7 @@ package normalnode
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"os"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -30,6 +32,26 @@ func (r restartIntent) Intent(ctx context.Context, closure record.UUID, phase re
 	if phase != recovery.Excluding || closure != r.closure || !r.attempt.Valid() {
 		return fmt.Errorf("normalnode: unsupported restart intent %v for %v", phase, closure)
 	}
+	return r.record(ctx, nil, "")
+}
+
+func (r restartIntent) saveExclusion(ctx context.Context, hash record.Hash, raw []byte) error {
+	proof, err := segment.DecodeExclusionAttestation(raw)
+	if err != nil {
+		return err
+	}
+	self := r.node.Identity()
+	if proof.Cluster != self.Cluster || proof.Old != r.prior || proof.Successor != r.successor ||
+		proof.Successor.Node != self.Node || proof.Successor.Incarnation != self.Incarnation || sha256.Sum256(raw) != hash {
+		return errors.New("normalnode: inconsistent restart exclusion proof")
+	}
+	name := "restart-proof-v1-" + r.closure.String() + "-" + r.attempt.String() + "-" + hex.EncodeToString(hash[:])
+	return r.record(ctx, raw, name)
+}
+
+// Keep the lifetime lock through both file and parent sync. Saving proof
+// requires the original intent still present and unchanged.
+func (r restartIntent) record(ctx context.Context, proof []byte, proofName string) error {
 	r.node.mu.Lock()
 	defer r.node.mu.Unlock()
 	if r.node.closed {
@@ -37,7 +59,7 @@ func (r restartIntent) Intent(ctx context.Context, closure record.UUID, phase re
 	}
 	self := r.node.Identity()
 	fields := map[string]string{
-		"format": "1", "phase": phase.String(), "attempt": r.attempt.String(), "closure": closure.String(),
+		"format": "1", "phase": recovery.Excluding.String(), "attempt": r.attempt.String(), "closure": r.closure.String(),
 		"cluster": self.Cluster.String(), "node": self.Node.String(), "authority": hex.EncodeToString(r.authority[:]),
 		"previous": r.prior.Incarnation.String(), "successor": r.successor.Incarnation.String(),
 	}
@@ -49,8 +71,13 @@ func (r restartIntent) Intent(ctx context.Context, closure record.UUID, phase re
 	if err != nil {
 		return err
 	}
-	name := "restart-excluding-v1-" + self.Incarnation.String() + "-" + closure.String() + ".json"
-	err = saveIntent(ctx, disk, name, append(data, '\n'))
+	name := "restart-excluding-v1-" + self.Incarnation.String() + "-" + r.closure.String() + ".json"
+	data = append(data, '\n')
+	if proofName == "" {
+		err = saveIntent(ctx, disk, name, data)
+	} else if err = verifyIntent(ctx, disk, name, data); err == nil {
+		err = saveIntent(ctx, disk, proofName, proof)
+	}
 	return errors.Join(err, disk.Close(), ctx.Err())
 }
 

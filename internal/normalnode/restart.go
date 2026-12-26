@@ -49,8 +49,8 @@ type RestartConfig struct {
 	Frontend  recovery.Frontend
 	Store     recovery.Store
 	// RecordExclusion replaces Store for an ordered daemon start. It
-	// persists the attempt before asking for revocation and refuses later
-	// phase intents. It never grants any rights.
+	// persists the attempt before asking for revocation, then any resulting
+	// proof before inventory. It refuses later phase intents and grants no rights.
 	RecordExclusion bool
 	Observed        func() record.Time
 	Previous        func(ctx context.Context) (record.Launch, bool, error)
@@ -121,7 +121,8 @@ func (n *Node) restartMachine(ctx context.Context, c RestartConfig, a record.Nor
 		if err != nil {
 			return nil, err
 		}
-		cfg.Store = restartIntent{node: n, prior: prior, successor: successor, authority: hash, closure: a.Closure, attempt: attempt}
+		intent := restartIntent{node: n, prior: prior, successor: successor, authority: hash, closure: a.Closure, attempt: attempt}
+		cfg.Store, cfg.SaveExclusion = intent, intent.saveExclusion
 	}
 	if c.ListAfterExclusion {
 		cfg.ListStreams = func(ctx context.Context) ([]record.OriginStream, error) { return c.Streams(ctx, a, previous) }
