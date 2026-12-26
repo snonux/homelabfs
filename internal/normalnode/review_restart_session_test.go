@@ -152,7 +152,7 @@ func TestReviewRestartScope(t *testing.T) {
 		w := newSimWorld(t, 9963)
 		a := &w.authority
 		if extra {
-			a.Admitted = append(a.Admitted, id(199))
+			a.Admitted = append(slices.Clone(a.Admitted), id(199))
 			slices.SortFunc(a.Admitted, func(a, b record.UUID) int { return bytes.Compare(a[:], b[:]) })
 		} else {
 			v := a.Volumes[0]
