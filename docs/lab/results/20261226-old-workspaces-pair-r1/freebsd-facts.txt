@@ -1,0 +1,13 @@
+OK commands
+OK release 15.1-RELEASE-p8
+READ clock 1798250412
+OK ADDR-1 is here
+OK port 32049 is free
+OK port 32051 is free
+OK port 32379 is free
+OK port 32380 is free
+OK no jail hfsoldpair
+OK the run name is new
+OK 11726563328 bytes free in the pool
+OK the dataset is new
+RESULT OK facts
