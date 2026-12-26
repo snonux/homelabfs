@@ -90,3 +90,60 @@ func reviewOrderedActivation(t *testing.T, reported, installed bool) {
 		t.Fatalf("expected report %t, stat returned %v", reported, err)
 	}
 }
+
+// Keep C's coordination answer unchanged. Its read just before requesting
+// activation is after the local report readback and before A's final check.
+type reviewSequencerActivation struct {
+	passPeer
+	sequencer *orderedPointer
+	report    string
+}
+
+func (r *reviewSequencerActivation) GetActivation(ctx context.Context, volume record.UUID) (coord.ActivationRecord, error) {
+	if _, err := os.Stat(r.report); err == nil {
+		r.sequencer.value.Store(nil)
+	}
+	return r.passPeer.GetActivation(ctx, volume)
+}
+
+func TestReviewOrderedReplicaSequencerCoordination(t *testing.T) {
+	t.Run("before seal", func(t *testing.T) { reviewSequencerRefusal(t, false) })
+	t.Run("before install", func(t *testing.T) { reviewSequencerRefusal(t, true) })
+}
+
+func reviewSequencerRefusal(t *testing.T, afterReport bool) {
+	t.Helper()
+	s, opts, a := orderedThree(t, true)
+	old := s.serves[2].node.Identity()
+	seq := s.serves[0].node.Replication()
+	seal, report := reviewFirstFrame(s, a, 0), reviewFirstFrame(s, a, 2)
+	s.stopOne(2)
+	s.await("C left A", func() bool { _, ok := seq.SessionWith(old.Node); return !ok })
+	reader := opts.activations.(*orderedPointer)
+	want := recovery.Installing
+	if !afterReport {
+		want = recovery.Reconciling
+		reader.value.Store(nil)
+	}
+	opts.activations = &reviewSequencerActivation{passPeer: passPeer{a: a}, sequencer: reader, report: report}
+	opts.restart = true
+	opts.replicaBoot = func() string { return fmt.Sprintf("%032x", 8) }
+	s.startOne(2, opts)
+	next := s.serves[2].node
+	st, ok := next.Readiness().Status(a.Closure)
+	if reader.value.Load() != nil || !ok || st.Phase != want || st.Readiness().ServingReady || next.Replication().Ready() == nil {
+		t.Fatalf("want %v, got %+v, A %s C %s", want, st, s.logs[0], s.logs[2])
+	}
+	for _, file := range []string{seal, report} {
+		if _, err := os.Stat(file); afterReport && err != nil || !afterReport && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("expected file %t, stat %s returned %v", afterReport, file, err)
+		}
+	}
+	if got, ok := seq.Authorizer().Expected(old.Node); !ok || got.Incarnation != old.Incarnation {
+		t.Fatalf("A changed launch without coordination: %v", got)
+	}
+	desc, err := seq.Authorizer().Advertise()
+	if err != nil || seq.Open(old, uuidN(180), desc) == nil || seq.Open(next.Identity(), uuidN(181), desc) == nil {
+		t.Fatalf("expected latch to exclude both lifetimes: %v", err)
+	}
+}
