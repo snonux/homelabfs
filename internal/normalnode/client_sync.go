@@ -44,9 +44,10 @@ func (c *Client) syncCall(call clientCall) fsapi.Result {
 		return failed(fsapi.Invalid)
 	}
 	scope := origin.FileSync
-	if mode == fsapi.DataDurability {
+	switch mode {
+	case fsapi.DataDurability:
 		scope = origin.DataSync
-	} else if mode == fsapi.DirectoryDurability {
+	case fsapi.DirectoryDurability:
 		scope = origin.DirectorySync
 	}
 	return c.syncBarrier(ctx, scope)

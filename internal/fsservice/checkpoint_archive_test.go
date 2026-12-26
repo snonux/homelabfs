@@ -24,7 +24,11 @@ func mixedArchive(t *testing.T, v closure.View, s closure.Stream) (record.Archiv
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer disk.Close()
+	defer func() {
+		if err := disk.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	src, err := segment.OpenRollingOriginSource(t.Context(), disk, s.Stream, segment.OriginLimits{
 		Instance: segment.Limits{Segments: 1, Bytes: 1 << 20}, Instances: 3})
 	if err != nil {
@@ -39,7 +43,11 @@ func mixedArchive(t *testing.T, v closure.View, s closure.Stream) (record.Archiv
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	refs, err := store.Archive(t.Context(), s.Stream, src)
 	if err != nil || len(refs) != 1 {
 		t.Fatalf("archive: %v %v", refs, err)

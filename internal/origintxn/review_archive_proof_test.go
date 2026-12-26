@@ -92,7 +92,11 @@ func reviewArchivePair(t *testing.T, v closure.View, s closure.Stream) (reviewAr
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer disk.Close()
+	defer func() {
+		if err := disk.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	src, err := segment.OpenRollingOriginSource(ctx, disk, s.Stream, segment.OriginLimits{Instance: segment.Limits{Segments: 2}, Instances: 3})
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +110,11 @@ func reviewArchivePair(t *testing.T, v closure.View, s closure.Stream) (reviewAr
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	refs, err := store.Archive(ctx, s.Stream, src)
 	if err != nil || len(refs) != 2 {
 		t.Fatalf("archive: %d %v", len(refs), err)
